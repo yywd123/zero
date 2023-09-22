@@ -1,0 +1,6 @@
+[
+{
+  "directory": "/home/yywd_123/zero",
+  "arguments": ["/usr/bin/gcc", "-c", "-m64", "-Iinclude", "-std=c++20", "-fno-exceptions", "-fno-rtti", "-c", "-g", "-Os", "-fpic", "-ffreestanding", "-nostdlib", "-mcmodel=large", "-m64", "-fshort-wchar", "-o", "build/.objs/zero/linux/x86_64/release/src/main.cpp.o", "src/main.cpp"],
+  "file": "src/main.cpp"
+}]
