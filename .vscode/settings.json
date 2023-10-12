@@ -1,0 +1,12 @@
+{
+  "C_Cpp.errorSquiggles": "disabled",
+  "files.associations": {
+    "compare": "cpp",
+    "type_traits": "cpp"
+  },
+  "C_Cpp.codeAnalysis.clangTidy.checks.disabled": [
+    "clang-diagnostic-error",
+    "clang-diagnostic-non-c-typedef-for-linkage",
+    "clang-diagnostic-error"
+  ]
+}

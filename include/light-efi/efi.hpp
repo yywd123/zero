@@ -11,8 +11,6 @@
 constexpr uint64_t EFI_SPECIFICATION_MAJOR_REVISION = 2;
 constexpr uint64_t EFI_SPECIFICATION_MINOR_REVISION = 100;
 
-#define BIT(x) (1ull << (x))
-
 #define EFIAPI __attribute__((ms_abi))
 
 #define EFIMAKEERR(a) (a | BIT(63))
@@ -60,7 +58,7 @@ namespace LightEfi {
 
 namespace Builtins {
 
-void *memmove(void *dest, const void *src, size_t n) {
+static inline void *memmove(void *dest, const void *src, size_t n) {
 	uint8_t *tmp = (uint8_t *)dest;
 	const uint8_t *s = (uint8_t *)src;
 
@@ -119,7 +117,6 @@ typedef struct Guid {
 
 }	 // namespace LightEfi
 
-#include <light-efi/builtins.hpp>
 #include <light-efi/devpath.hpp>
 
 namespace LightEfi {
@@ -583,5 +580,7 @@ typedef struct SystemTable : public __TableHeader {
 } SystemTable;
 
 }	 // namespace LightEfi
+
+#include <light-efi/protocol.hpp>
 
 #undef LIGHTEFI_DECLAREA

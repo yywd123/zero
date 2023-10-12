@@ -5,12 +5,30 @@
   "version": "0.2.0",
   "configurations": [
     {
-      "type": "xmake",
-      "request": "launch",
-      "name": "Debug XMake target",
-      "target": "debug",
-      "cwd": "${workspaceFolder}",
-      "stopAtEntry": true
-    }
+      "type": "gdb",
+      "request": "attach",
+      "name": "调试(qemu)",
+      "target": ":1234",
+      "remote": true,
+      "cwd": "${workspaceRoot}",
+      "valuesFormatting": "parseText",
+      "debugger_args": [
+        "-x",
+        "gdbinit"
+      ]
+    },
+    {
+      "type": "gdb",
+      "request": "attach",
+      "name": "调试(vmware)",
+      "target": ":8864",
+      "remote": true,
+      "cwd": "${workspaceRoot}",
+      "valuesFormatting": "parseText",
+      "debugger_args": [
+        "-x",
+        "gdbinit"
+      ]
+    },
   ]
 }
