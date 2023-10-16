@@ -2,8 +2,6 @@
 
 #define LIGHTEFI_DECLAREA 1
 
-#include <cstddef>
-#include <cstdint>
 #include <type_traits>
 
 //	基础定义
@@ -56,52 +54,6 @@ constexpr uint64_t EFI_WARN_BUFFER_TOO_SMALL = 4;
 
 namespace LightEfi {
 
-namespace Builtins {
-
-static inline void *memmove(void *dest, const void *src, size_t n) {
-	uint8_t *tmp = (uint8_t *)dest;
-	const uint8_t *s = (uint8_t *)src;
-
-	if(dest <= src) {
-		while(n--)
-			*tmp++ = *s++;
-	} else {
-		tmp += n;
-		s += n;
-		while(n--)
-			*--tmp = *--s;
-	}
-	return dest;
-}
-
-static inline void *memcpy(void *dest, const void *src, size_t n) {
-	return memmove(dest, src, n);	 //  懒得分别搞memcpy和memmove的实现了(
-}
-
-static inline int memcmp(const void *buf1, const void *buf2, size_t size) {
-	size_t i = 0;
-	uint8_t *p1 = (uint8_t *)buf1;
-	uint8_t *p2 = (uint8_t *)buf2;
-	while(*p1++ == *p2++)
-		++i;
-
-	if(i != size)
-		return 1;
-
-	return 0;
-}
-
-static inline void *memset(void *p, int data, size_t size) {
-	uint8_t *p1 = (uint8_t *)p;
-	for(uint64_t i = 0; i < size; ++i) {
-		p1[i] = (uint8_t)data;
-	}
-
-	return p;
-}
-
-}	 // namespace Builtins
-
 typedef void *Handle;
 typedef uint64_t Status;
 typedef struct Guid {
@@ -111,7 +63,7 @@ typedef struct Guid {
 	uint8_t field4[8];
 
 	bool operator==(const Guid &guid) {
-		return Builtins::memcmp(this, &guid, sizeof(Guid)) == 0;
+		return __builtin_memcmp(this, &guid, sizeof(Guid)) == 0;
 	}
 } Guid;
 
@@ -129,7 +81,7 @@ typedef enum class AllocationType {
 	MaxAllocateType
 } AllocationType;
 
-typedef enum class MemoryType : uint32_t {
+enum class MemoryType : uint32_t {
 	ReservedMemoryType,
 	LoaderCode,
 	LoaderData,
@@ -146,7 +98,7 @@ typedef enum class MemoryType : uint32_t {
 	PalCode,
 	PersistentMemory,
 	MaxMemoryType
-} MemoryType;
+};
 
 typedef struct {
 	MemoryType type;

@@ -3,7 +3,7 @@
 #include <video/asciiRenderer.hpp>
 #include <video/framebufferConsole.hpp>
 
-namespace zero::Utils::Logger {
+namespace zero::Logger {
 
 static inline void
 print(char c) {
@@ -83,6 +83,12 @@ print(int64_t i) {
 static inline void
 print(uint64_t i) {
 	printUInt(i, 16);
+}
+
+static inline void
+print(index_t i) {
+	print('#');
+	printInt(i);
 }
 
 static inline void
@@ -182,6 +188,6 @@ log(LogLevel level, const char *msg, const Args... args) {
 	print("\r\n");	//	/\r\n用来防止串口终端之类换行不会自动回到行首的问题
 }
 
-}	 // namespace zero::Utils::Logger
+}	 // namespace zero::Logger
 
-using Utils::Logger::LogLevel;
+using Logger::LogLevel;

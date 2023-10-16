@@ -23,12 +23,11 @@ void setFontColor(Display::RGBColor color) {
 void print(char c) {
 	switch(c) {
 		case '\n': {
-			if(cursorY < row) {
+			if(cursorY < row - 1) {
 				++cursorY;
 			} else {
-				Framebuffer::copyArea(0, 16, 0, 0, column * 8, row * 16);
-				Framebuffer::drawRect(0, row * 16, column * 8, 16, 0);
-				--cursorY;
+				Framebuffer::copyArea(0, 16, 0, 0, column * 8, (row - 1) * 16);
+				Framebuffer::drawRect(0, (row - 1) * 16, column * 8, 16, 0);
 			}
 
 			goto cr;
@@ -41,7 +40,7 @@ void print(char c) {
 			cursorX = 0;
 		} break;
 		case '\t': {
-			cursorX = (cursorX + 4) & ~0b11;
+			cursorX = (cursorX + 2) & ~0b1;
 			if(cursorX >= column) print('\n');
 		} break;
 		default: {

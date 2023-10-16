@@ -30,3 +30,43 @@ using Ptr = T *;
  * @brief 在栈上new一个临时对象
  */
 #define __snew(type, ...) (new(__builtin_alloca(sizeof(type))) type(__VA_ARGS__))
+
+class BitArray {
+private:
+	size_t size;
+	uint8_t *data;
+
+public:
+	BitArray(void *buf, size_t arraySize) :
+		data((uint8_t *)buf), size(arraySize) {
+		clear();
+	}
+
+	bool
+	get(uint32_t index) {
+		if(index < size) {
+			return (data[index / 8] & BIT(index % 8));
+		}
+		return false;
+	}
+
+	void
+	set(uint32_t index, bool value) {
+		if(index < size) {
+			if(value)
+				data[index / 8] |= BIT(index % 8);
+			else
+				data[index / 8] &= ~BIT(index % 8);
+		}
+	}
+
+	size_t
+	getSize() {
+		return size;
+	}
+
+	void
+	clear() {
+		__builtin_memset(data, 0, __divceil(size, 8));
+	}
+};

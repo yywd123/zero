@@ -16,8 +16,8 @@ using DescriptorTable = struct _DescriptorTable<T>;
 namespace zero::Arch::DescriptorTables {
 
 void load(GlobalDescriptor *gdt, uint16_t gdtEntryCount, InterruptDescriptor idt[256]) {
-	ASM("lgdt %0" ::"m"(DescriptorTable<GlobalDescriptor>(gdt, gdtEntryCount)));
-	ASM("pushq $1 << 3\n\t"	 //  内核代码段选择子(1 << 3)
+	ASM("lgdt %0" ::"m"(DescriptorTable(gdt, gdtEntryCount)));
+	ASM("pushq $1 << 3\n\t"
 			"lea 3(%rip), %rax\n\t"
 			"pushq %rax\n\t"
 			"lretq\n\t"
@@ -30,7 +30,7 @@ void load(GlobalDescriptor *gdt, uint16_t gdtEntryCount, InterruptDescriptor idt
 			"mov $5 << 3, %ax\n\t"
 			"ltr %ax\n\t");
 
-	ASM("lidt %0" ::"m"(DescriptorTable<InterruptDescriptor>(idt, 256)));
+	ASM("lidt %0" ::"m"(DescriptorTable(idt, 256)));
 }
 
 }	 // namespace zero::Arch::DescriptorTables

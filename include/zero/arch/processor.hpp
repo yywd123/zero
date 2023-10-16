@@ -1,6 +1,6 @@
 #pragma once
 
-namespace zero::Arch {
+namespace zero::Arch::Processor {
 
 void initializeProcessor();
 

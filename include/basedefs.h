@@ -24,6 +24,8 @@ typedef long long index_t;
 #define __aligned(x) __attr(aligned(x))
 #define __naked __attr(naked);
 
+#define __UNREACHABLE __builtin_unreachable()
+
 #ifdef __cplusplus
 #include <basedefs.hpp>
 #endif

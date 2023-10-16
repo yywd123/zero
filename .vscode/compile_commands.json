@@ -1,41 +1,66 @@
 [
 {
   "directory": "/home/yywd_123/zero",
-  "arguments": ["/usr/bin/gcc", "-c", "-m64", "-fvisibility=hidden", "-fvisibility-inlines-hidden", "-O3", "-Iinclude", "-std=c++20", "-fno-exceptions", "-fno-rtti", "-c", "-g", "-Og", "-fpic", "-ffreestanding", "-nostdlib", "-mcmodel=large", "-m64", "-fshort-wchar", "-include", "basedefs.h", "-ffunction-sections", "-fdata-sections", "-DNDEBUG", "-o", "build/.objs/zero/linux/x86_64/release/src/main.cpp.o", "src/main.cpp"],
+  "arguments": ["/usr/bin/gcc", "-c", "-m64", "-fvisibility=hidden", "-fvisibility-inlines-hidden", "-O3", "-Iinclude", "-std=c++20", "-fno-exceptions", "-fno-rtti", "-c", "-g", "-Os", "-fpic", "-ffreestanding", "-nostdlib", "-mcmodel=large", "-m64", "-fshort-wchar", "-include", "basedefs.h", "-ffunction-sections", "-fdata-sections", "-DNDEBUG", "-o", "build/.objs/zero/linux/x86_64/release/src/main.cpp.o", "src/main.cpp"],
   "file": "src/main.cpp"
 },
 {
   "directory": "/home/yywd_123/zero",
-  "arguments": ["/usr/bin/gcc", "-c", "-m64", "-fvisibility=hidden", "-fvisibility-inlines-hidden", "-O3", "-Iinclude", "-std=c++20", "-fno-exceptions", "-fno-rtti", "-c", "-g", "-Og", "-fpic", "-ffreestanding", "-nostdlib", "-mcmodel=large", "-m64", "-fshort-wchar", "-include", "basedefs.h", "-ffunction-sections", "-fdata-sections", "-DNDEBUG", "-o", "build/.objs/zero/linux/x86_64/release/src/video/framebuffer.cpp.o", "src/video/framebuffer.cpp"],
+  "arguments": ["/usr/bin/gcc", "-c", "-m64", "-fvisibility=hidden", "-fvisibility-inlines-hidden", "-O3", "-Iinclude", "-std=c++20", "-fno-exceptions", "-fno-rtti", "-c", "-g", "-Os", "-fpic", "-ffreestanding", "-nostdlib", "-mcmodel=large", "-m64", "-fshort-wchar", "-include", "basedefs.h", "-ffunction-sections", "-fdata-sections", "-DNDEBUG", "-o", "build/.objs/zero/linux/x86_64/release/src/utils.cpp.o", "src/utils.cpp"],
+  "file": "src/utils.cpp"
+},
+{
+  "directory": "/home/yywd_123/zero",
+  "arguments": ["/usr/bin/gcc", "-c", "-m64", "-fvisibility=hidden", "-fvisibility-inlines-hidden", "-O3", "-Iinclude", "-std=c++20", "-fno-exceptions", "-fno-rtti", "-c", "-g", "-Os", "-fpic", "-ffreestanding", "-nostdlib", "-mcmodel=large", "-m64", "-fshort-wchar", "-include", "basedefs.h", "-ffunction-sections", "-fdata-sections", "-DNDEBUG", "-o", "build/.objs/zero/linux/x86_64/release/src/video/framebuffer.cpp.o", "src/video/framebuffer.cpp"],
   "file": "src/video/framebuffer.cpp"
 },
 {
   "directory": "/home/yywd_123/zero",
-  "arguments": ["/usr/bin/gcc", "-c", "-m64", "-fvisibility=hidden", "-fvisibility-inlines-hidden", "-O3", "-Iinclude", "-std=c++20", "-fno-exceptions", "-fno-rtti", "-c", "-g", "-Og", "-fpic", "-ffreestanding", "-nostdlib", "-mcmodel=large", "-m64", "-fshort-wchar", "-include", "basedefs.h", "-ffunction-sections", "-fdata-sections", "-DNDEBUG", "-o", "build/.objs/zero/linux/x86_64/release/src/video/asciiRenderer.cpp.o", "src/video/asciiRenderer.cpp"],
+  "arguments": ["/usr/bin/gcc", "-c", "-m64", "-fvisibility=hidden", "-fvisibility-inlines-hidden", "-O3", "-Iinclude", "-std=c++20", "-fno-exceptions", "-fno-rtti", "-c", "-g", "-Os", "-fpic", "-ffreestanding", "-nostdlib", "-mcmodel=large", "-m64", "-fshort-wchar", "-include", "basedefs.h", "-ffunction-sections", "-fdata-sections", "-DNDEBUG", "-o", "build/.objs/zero/linux/x86_64/release/src/video/asciiRenderer.cpp.o", "src/video/asciiRenderer.cpp"],
   "file": "src/video/asciiRenderer.cpp"
 },
 {
   "directory": "/home/yywd_123/zero",
-  "arguments": ["/usr/bin/gcc", "-c", "-m64", "-fvisibility=hidden", "-fvisibility-inlines-hidden", "-O3", "-Iinclude", "-std=c++20", "-fno-exceptions", "-fno-rtti", "-c", "-g", "-Og", "-fpic", "-ffreestanding", "-nostdlib", "-mcmodel=large", "-m64", "-fshort-wchar", "-include", "basedefs.h", "-ffunction-sections", "-fdata-sections", "-DNDEBUG", "-o", "build/.objs/zero/linux/x86_64/release/src/video/framebufferConsole.cpp.o", "src/video/framebufferConsole.cpp"],
+  "arguments": ["/usr/bin/gcc", "-c", "-m64", "-fvisibility=hidden", "-fvisibility-inlines-hidden", "-O3", "-Iinclude", "-std=c++20", "-fno-exceptions", "-fno-rtti", "-c", "-g", "-Os", "-fpic", "-ffreestanding", "-nostdlib", "-mcmodel=large", "-m64", "-fshort-wchar", "-include", "basedefs.h", "-ffunction-sections", "-fdata-sections", "-DNDEBUG", "-o", "build/.objs/zero/linux/x86_64/release/src/video/framebufferConsole.cpp.o", "src/video/framebufferConsole.cpp"],
   "file": "src/video/framebufferConsole.cpp"
 },
 {
   "directory": "/home/yywd_123/zero",
-  "arguments": ["/usr/bin/gcc", "-c", "-m64", "-fvisibility=hidden", "-fvisibility-inlines-hidden", "-O3", "-Iinclude", "-std=c++20", "-fno-exceptions", "-fno-rtti", "-c", "-g", "-Og", "-fpic", "-ffreestanding", "-nostdlib", "-mcmodel=large", "-m64", "-fshort-wchar", "-include", "basedefs.h", "-ffunction-sections", "-fdata-sections", "-DNDEBUG", "-o", "build/.objs/zero/linux/x86_64/release/src/arch/descriptorTables.cpp.o", "src/arch/descriptorTables.cpp"],
+  "arguments": ["/usr/bin/gcc", "-c", "-m64", "-fvisibility=hidden", "-fvisibility-inlines-hidden", "-O3", "-Iinclude", "-std=c++20", "-fno-exceptions", "-fno-rtti", "-c", "-g", "-Os", "-fpic", "-ffreestanding", "-nostdlib", "-mcmodel=large", "-m64", "-fshort-wchar", "-include", "basedefs.h", "-ffunction-sections", "-fdata-sections", "-DNDEBUG", "-o", "build/.objs/zero/linux/x86_64/release/src/arch/descriptorTables.cpp.o", "src/arch/descriptorTables.cpp"],
   "file": "src/arch/descriptorTables.cpp"
 },
 {
   "directory": "/home/yywd_123/zero",
-  "arguments": ["/usr/bin/gcc", "-c", "-m64", "-fvisibility=hidden", "-fvisibility-inlines-hidden", "-O3", "-Iinclude", "-std=c++20", "-fno-exceptions", "-fno-rtti", "-c", "-g", "-Og", "-fpic", "-ffreestanding", "-nostdlib", "-mcmodel=large", "-m64", "-fshort-wchar", "-include", "basedefs.h", "-ffunction-sections", "-fdata-sections", "-DNDEBUG", "-o", "build/.objs/zero/linux/x86_64/release/src/arch/processor.cpp.o", "src/arch/processor.cpp"],
+  "arguments": ["/usr/bin/gcc", "-c", "-m64", "-fvisibility=hidden", "-fvisibility-inlines-hidden", "-O3", "-Iinclude", "-std=c++20", "-fno-exceptions", "-fno-rtti", "-c", "-g", "-Os", "-fpic", "-ffreestanding", "-nostdlib", "-mcmodel=large", "-m64", "-fshort-wchar", "-include", "basedefs.h", "-ffunction-sections", "-fdata-sections", "-DNDEBUG", "-o", "build/.objs/zero/linux/x86_64/release/src/arch/processor.cpp.o", "src/arch/processor.cpp"],
   "file": "src/arch/processor.cpp"
 },
 {
   "directory": "/home/yywd_123/zero",
-  "arguments": ["/usr/bin/gcc", "-c", "-m64", "-fvisibility=hidden", "-fvisibility-inlines-hidden", "-O3", "-Iinclude", "-std=c++20", "-fno-exceptions", "-fno-rtti", "-c", "-g", "-Og", "-fpic", "-ffreestanding", "-nostdlib", "-mcmodel=large", "-m64", "-fshort-wchar", "-include", "basedefs.h", "-ffunction-sections", "-fdata-sections", "-DNDEBUG", "-o", "build/.objs/zero/linux/x86_64/release/src/arch/interrupt.cpp.o", "src/arch/interrupt.cpp"],
+  "arguments": ["/usr/bin/gcc", "-c", "-m64", "-fvisibility=hidden", "-fvisibility-inlines-hidden", "-O3", "-Iinclude", "-std=c++20", "-fno-exceptions", "-fno-rtti", "-c", "-g", "-Os", "-fpic", "-ffreestanding", "-nostdlib", "-mcmodel=large", "-m64", "-fshort-wchar", "-include", "basedefs.h", "-ffunction-sections", "-fdata-sections", "-DNDEBUG", "-o", "build/.objs/zero/linux/x86_64/release/src/arch/interrupt.cpp.o", "src/arch/interrupt.cpp"],
   "file": "src/arch/interrupt.cpp"
 },
 {
   "directory": "/home/yywd_123/zero",
-  "arguments": ["/usr/bin/gcc", "-c", "-m64", "-fvisibility=hidden", "-fvisibility-inlines-hidden", "-O3", "-Iinclude", "-std=c++20", "-fno-exceptions", "-fno-rtti", "-c", "-g", "-Og", "-fpic", "-ffreestanding", "-nostdlib", "-mcmodel=large", "-m64", "-fshort-wchar", "-include", "basedefs.h", "-ffunction-sections", "-fdata-sections", "-DNDEBUG", "-o", "build/.objs/zero/linux/x86_64/release/src/drivers/efi/gopFramebuffer.cpp.o", "src/drivers/efi/gopFramebuffer.cpp"],
+  "arguments": ["/usr/bin/gcc", "-c", "-m64", "-fvisibility=hidden", "-fvisibility-inlines-hidden", "-O3", "-Iinclude", "-std=c++20", "-fno-exceptions", "-fno-rtti", "-c", "-g", "-Os", "-fpic", "-ffreestanding", "-nostdlib", "-mcmodel=large", "-m64", "-fshort-wchar", "-include", "basedefs.h", "-ffunction-sections", "-fdata-sections", "-DNDEBUG", "-o", "build/.objs/zero/linux/x86_64/release/src/arch/paging.cpp.o", "src/arch/paging.cpp"],
+  "file": "src/arch/paging.cpp"
+},
+{
+  "directory": "/home/yywd_123/zero",
+  "arguments": ["/usr/bin/gcc", "-c", "-m64", "-fvisibility=hidden", "-fvisibility-inlines-hidden", "-O3", "-Iinclude", "-std=c++20", "-fno-exceptions", "-fno-rtti", "-c", "-g", "-Os", "-fpic", "-ffreestanding", "-nostdlib", "-mcmodel=large", "-m64", "-fshort-wchar", "-include", "basedefs.h", "-ffunction-sections", "-fdata-sections", "-DNDEBUG", "-o", "build/.objs/zero/linux/x86_64/release/src/mm/mm.cpp.o", "src/mm/mm.cpp"],
+  "file": "src/mm/mm.cpp"
+},
+{
+  "directory": "/home/yywd_123/zero",
+  "arguments": ["/usr/bin/gcc", "-c", "-m64", "-fvisibility=hidden", "-fvisibility-inlines-hidden", "-O3", "-Iinclude", "-std=c++20", "-fno-exceptions", "-fno-rtti", "-c", "-g", "-Os", "-fpic", "-ffreestanding", "-nostdlib", "-mcmodel=large", "-m64", "-fshort-wchar", "-include", "basedefs.h", "-ffunction-sections", "-fdata-sections", "-DNDEBUG", "-o", "build/.objs/zero/linux/x86_64/release/src/mm/pageAllocator.cpp.o", "src/mm/pageAllocator.cpp"],
+  "file": "src/mm/pageAllocator.cpp"
+},
+{
+  "directory": "/home/yywd_123/zero",
+  "arguments": ["/usr/bin/gcc", "-c", "-m64", "-fvisibility=hidden", "-fvisibility-inlines-hidden", "-O3", "-Iinclude", "-std=c++20", "-fno-exceptions", "-fno-rtti", "-c", "-g", "-Os", "-fpic", "-ffreestanding", "-nostdlib", "-mcmodel=large", "-m64", "-fshort-wchar", "-include", "basedefs.h", "-ffunction-sections", "-fdata-sections", "-DNDEBUG", "-o", "build/.objs/zero/linux/x86_64/release/src/drivers/efi/gopFramebuffer.cpp.o", "src/drivers/efi/gopFramebuffer.cpp"],
   "file": "src/drivers/efi/gopFramebuffer.cpp"
+},
+{
+  "directory": "/home/yywd_123/zero",
+  "arguments": ["/usr/bin/gcc", "-c", "-m64", "-fvisibility=hidden", "-O3", "-Iinclude", "-o", "build/.objs/zero/linux/x86_64/release/src/arch/interrupt.S.o", "src/arch/interrupt.S"],
+  "file": "src/arch/interrupt.S"
 }]
