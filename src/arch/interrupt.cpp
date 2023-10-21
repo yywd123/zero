@@ -268,7 +268,9 @@ void generateInterruptDescriptor(DescriptorTables::InterruptDescriptor *idt) {
 
 extern "C" InterruptFrame *
 handleInterrupt(InterruptFrame *frame) {
-	Logger::log(LogLevel::DEBUG, "irq @", (int)frame->irqIndex);
+	Logger::log(LogLevel::DEBUG, "irq @ rip @", (int)frame->irqIndex, frame->rip);
+	while(true)
+		;
 	return frame;
 }
 

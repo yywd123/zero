@@ -2,6 +2,8 @@
 
 extern "C++" {
 
+#include <initializer_list>
+
 namespace zero {
 }
 using namespace zero;
@@ -30,6 +32,15 @@ using Ptr = T *;
  * @brief 在栈上new一个临时对象
  */
 #define __snew(type, ...) (new(__builtin_alloca(sizeof(type))) type(__VA_ARGS__))
+
+template<typename T>
+static inline size_t
+length(const T *array) {
+	size_t size;
+	for(size = 0; array[size] != (T)0; ++size)
+		;
+	return size;
+}
 
 class BitArray {
 private:

@@ -1,13 +1,18 @@
 #include <light-efi/efi.hpp>
 #include <elf.h>
 
-#include <drivers/efi/gopFramebuffer.hpp>
-#include <video/framebuffer.hpp>
-#include <utils/logger.hpp>
-
 #include <zero/arch/processor.hpp>
 #include <zero/arch/paging.hpp>
 #include <zero/mm/pageAllocator.hpp>
+
+#include <drivers/efi/gopFramebuffer.hpp>
+#include <drivers/acpi/acpi.hpp>
+#include <drivers/acpi/hpet.hpp>
+#include <drivers/acpi/smp.hpp>
+
+#include <video/framebuffer.hpp>
+
+#include <utils/logger.hpp>
 
 uint16_t __attribute__((section(".reloc"))) __relocTable[5] = {0, 0, 0xa, 0, 0};
 
@@ -36,21 +41,30 @@ extern "C" EFIAPI LightEfi::Status _start(LightEfi::Handle imageHandle, LightEfi
 	Drivers::Efi::GopFb::enableIfAvaliable(systemTable);
 	Video::FbConsole::updateSize();
 
+#ifndef NDEBUG
 	uintptr_t imageBase = 0;
 	getAddressFromSymbol(imageBase, "_imageBase");
 	Logger::log(LogLevel::DEBUG, "kernel base 0x@", imageBase);
+#endif
 
 	uint64_t mapKey = Memory::PageAllocator::initialize(systemTable);
+	systemTable->bootServices->exitBootServices(imageHandle, mapKey);
 
 	ASM("cli");
+
+	Drivers::Acpi::initialize(systemTable->configurationTables);
 
 	Arch::Processor::initializeProcessor();
 	Arch::Paging::initialize();
 
-	Logger::log(LogLevel::INFO, "Initialization successful. Welcome to zero!");
+	Drivers::Acpi::SMP::startOtherCores();
 
-	while(1)
+	Logger::log(LogLevel::INFO, "Welcome to zero, Ciallo~(< Ow<)^");
+	Logger::log(LogLevel::INFO, "Build on @ @", __DATE__, __TIME__);
+
+	while(1) {
 		;
+	}
 
 	return 0;
 }

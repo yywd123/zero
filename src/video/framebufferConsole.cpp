@@ -13,7 +13,7 @@ namespace zero::Video::FbConsole {
 
 void updateSize() {
 	column = Framebuffer::getWidth() / 8;
-	row = Framebuffer::getHeight() / 16;
+	row = Framebuffer::getHeight() / 14;
 }
 
 void setFontColor(Display::RGBColor color) {
@@ -26,8 +26,8 @@ void print(char c) {
 			if(cursorY < row - 1) {
 				++cursorY;
 			} else {
-				Framebuffer::copyArea(0, 16, 0, 0, column * 8, (row - 1) * 16);
-				Framebuffer::drawRect(0, (row - 1) * 16, column * 8, 16, 0);
+				Framebuffer::copyArea(0, 14, 0, 0, column * 8, (row - 1) * 14);
+				Framebuffer::drawRect(0, (row - 1) * 14, column * 8, 14, 0);
 			}
 
 			goto cr;
@@ -46,7 +46,7 @@ void print(char c) {
 		default: {
 			if(cursorX >= column) print('\n');
 
-			AsciiRenderer::renderChar(cursorX * 8, cursorY * 16, fontColor, c);
+			AsciiRenderer::renderChar(cursorX * 8, cursorY * 14, fontColor, c);
 			++cursorX;
 		}
 	}

@@ -4,6 +4,9 @@
 
 #include <type_traits>
 
+#include <utils/string.hpp>
+#include <utils/guid.hpp>
+
 //	基础定义
 
 constexpr uint64_t EFI_SPECIFICATION_MAJOR_REVISION = 2;
@@ -56,16 +59,6 @@ namespace LightEfi {
 
 typedef void *Handle;
 typedef uint64_t Status;
-typedef struct Guid {
-	uint32_t field1;
-	uint16_t field2;
-	uint16_t field3;
-	uint8_t field4[8];
-
-	bool operator==(const Guid &guid) {
-		return __builtin_memcmp(this, &guid, sizeof(Guid)) == 0;
-	}
-} Guid;
 
 }	 // namespace LightEfi
 
@@ -188,7 +181,7 @@ typedef Status(EFIAPI *CheckEvent)(Event event);
 typedef Status(EFIAPI *CreateEventEx)(uint32_t type,
 																			TaskPriorityLevel notifyTpl,
 																			EventCallback callback,
-																			void *notifyContext, Guid eventGroup,
+																			void *notifyContext, GUID eventGroup,
 																			Event *event);
 }	 // namespace Event
 
@@ -201,28 +194,28 @@ typedef enum class ProtocolSearchType {
 } ProtocolSearchType;
 
 typedef Status(EFIAPI *InstallProtocolInterface)(Handle *Handle,
-																								 Guid *protocolGuid,
+																								 GUID *protocolGuid,
 																								 InterfaceType type,
 																								 void *interface);
 typedef Status(EFIAPI *ReinstallProtocolInterface)(Handle handle,
-																									 Guid *protocolGuid,
+																									 GUID *protocolGuid,
 																									 void *oldInterface,
 																									 void *newInterface);
 typedef Status(EFIAPI *UninstallProtocolInterface)(Handle handle,
-																									 Guid *protocolGuid,
+																									 GUID *protocolGuid,
 																									 void *interface);
-typedef Status(EFIAPI *HandleProtocol)(Handle handle, Guid *protocolGuid,
+typedef Status(EFIAPI *HandleProtocol)(Handle handle, GUID *protocolGuid,
 																			 void **Interface);
-typedef Status(EFIAPI *RegisterProtocolNotify)(Guid *protocolGuid,
+typedef Status(EFIAPI *RegisterProtocolNotify)(GUID *protocolGuid,
 																							 Event::Event event,
 																							 void **registration);
 typedef Status(EFIAPI *LocateHandle)(ProtocolSearchType searchType,
-																		 Guid *protocolGuid, void *searchKey,
+																		 GUID *protocolGuid, void *searchKey,
 																		 uint64_t *bufferSize, Handle *buffer);
-typedef Status(EFIAPI *LocateDevicePath)(Guid *protocolGuid,
+typedef Status(EFIAPI *LocateDevicePath)(GUID *protocolGuid,
 																				 DevicePath **devicePath,
 																				 Handle *device);
-typedef Status(EFIAPI *InstallConfigurationTable)(Guid *vendorGuid,
+typedef Status(EFIAPI *InstallConfigurationTable)(GUID *vendorGuid,
 																									void *table);
 
 typedef Status(EFIAPI *LoadImage)(bool bootPolicy, Handle parentImageHandle,
@@ -259,11 +252,11 @@ constexpr uint64_t EFI_OPEN_PROTOCOL_BY_CHILD_CONTROLLER = BIT(3);
 constexpr uint64_t EFI_OPEN_PROTOCOL_BY_DRIVER = BIT(4);
 constexpr uint64_t EFI_OPEN_PROTOCOL_EXCLUSIVE = BIT(5);
 
-typedef Status(EFIAPI *OpenProtocol)(Handle handle, Guid *protocolGuid,
+typedef Status(EFIAPI *OpenProtocol)(Handle handle, GUID *protocolGuid,
 																		 void **interface, Handle agentHandle,
 																		 Handle controllerHandle,
 																		 uint32_t attributes);
-typedef Status(EFIAPI *CloseProtocol)(Handle handle, Guid *protocolGuid,
+typedef Status(EFIAPI *CloseProtocol)(Handle handle, GUID *protocolGuid,
 																			Handle agentHandle,
 																			Handle controllerHandle);
 
@@ -275,15 +268,15 @@ typedef struct {
 } ProtocolInfomation;
 
 typedef Status(EFIAPI *OpenProtocolInfomation)(
-		Handle handle, Guid *protocolGuid, ProtocolInfomation **infomationList,
+		Handle handle, GUID *protocolGuid, ProtocolInfomation **infomationList,
 		uint64_t *listLength);
-typedef Status(EFIAPI *ProtocolsPerHandle)(Handle handle, Guid ***protocolList,
+typedef Status(EFIAPI *ProtocolsPerHandle)(Handle handle, GUID ***protocolList,
 																					 uint64_t *listLength);
 typedef Status(EFIAPI *LocateHandleBuffer)(ProtocolSearchType searchType,
-																					 Guid *protocolGuid, void *searchKey,
+																					 GUID *protocolGuid, void *searchKey,
 																					 uint64_t *listLength,
 																					 Handle **handleList);
-typedef Status(EFIAPI *LocateProtocol)(Guid *protocolGuid, void *registration,
+typedef Status(EFIAPI *LocateProtocol)(GUID *protocolGuid, void *registration,
 																			 void **interface);
 typedef Status(EFIAPI *InstallMultipleProtocolInterfaces)(Handle *handle, ...);
 typedef Status(EFIAPI *UninstallMultipleProtocolInterfaces)(Handle handle, ...);
@@ -334,13 +327,13 @@ constexpr uint64_t EFI_VARIABLE_APPEND_WRITE = BIT(6);
 constexpr uint64_t EFI_MAXIMUM_VARIABLE_SIZE = 1024;
 
 typedef Status(EFIAPI *GetVariable)(const char16_t *variableName,
-																		Guid *vendorGuid, uint32_t *attributes,
+																		GUID *vendorGuid, uint32_t *attributes,
 																		uint64_t *dataSize, void *data);
 typedef Status(EFIAPI *GetNextVariableName)(uint64_t *variableNameSize,
 																						const char16_t *variableName,
-																						Guid *vendorGuid);
+																						GUID *vendorGuid);
 typedef Status(EFIAPI *SetVariable)(const char16_t *variableName,
-																		Guid *vendorGuid, uint32_t attributes,
+																		GUID *vendorGuid, uint32_t attributes,
 																		uint64_t dataSize, void *data);
 
 typedef enum class ResetType { Cold,
@@ -360,7 +353,7 @@ typedef struct {
 } CapsuleBlockDescriptor;
 
 typedef struct {
-	Guid capsuleGuid;
+	GUID capsuleGuid;
 	uint32_t headerSize;
 	uint32_t flags;
 	uint32_t capsuleImageSize;
@@ -498,19 +491,20 @@ typedef struct RuntimeServices : public __TableHeader {
 typedef struct ConfigurationTables {
 	uint64_t tableEntryCount;
 	struct {
-		Guid guid;
+		GUID guid;
 		void *table;
 	} *tables;
 
-	void *findTable(Guid guid) {
+	template<typename T>
+	T *findTable(GUID guid) {
 		for(uint64_t i = 0; i < tableEntryCount; ++i) {
 			if(tables[i].guid == guid)
-				return tables[i].table;
+				return (T *)tables[i].table;
 		}
 		return nullptr;
 	}
 
-} ConfigurationTables;
+} __packed ConfigurationTables;
 
 typedef struct SystemTable : public __TableHeader {
 	const char16_t *firmwareVendor;

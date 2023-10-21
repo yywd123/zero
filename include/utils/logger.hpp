@@ -157,6 +157,10 @@ typedef enum class LogLevel {
 template<typename... Args>
 static inline void
 log(LogLevel level, const char *msg, const Args... args) {
+#ifdef NDEBUG
+	if(level == LogLevel::DEBUG) return;
+#endif
+
 	Video::FbConsole::setFontColor(Video::AsciiRenderer::defaultFontColor);
 	print('[');
 	switch(level) {

@@ -5,7 +5,8 @@
 
 typedef long long index_t;
 
-#define __iter(val, n) for(index_t val = 0; val < (index_t)(n); ++val)
+#define ___iter(type, val, n) for(type val = 0; val < (type)(n); ++val)
+#define __iter(val, n) ___iter(index_t, val, n)
 #define _iter(n) __iter(i, n)
 #define loop while(1)
 

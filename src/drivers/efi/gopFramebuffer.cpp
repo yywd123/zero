@@ -20,8 +20,8 @@ void enableIfAvaliable(LightEfi::SystemTable *systemTable) {
 	uint32_t bestHeight = 768;
 	LightEfi::Protocol::EdidActiveHandle *edidHandle = nullptr;
 
-	LightEfi::Guid edidGuid = EFI_EDID_ACTIVE_PROTOCOL_GUID;
-	LightEfi::Guid gopGuid = EFI_GRAPHICS_OUTPUT_PROTOCOL_GUID;
+	GUID edidGuid(EFI_EDID_ACTIVE_PROTOCOL_GUID);
+	GUID gopGuid(EFI_GRAPHICS_OUTPUT_PROTOCOL_GUID);
 
 	if(systemTable->bootServices->locateProtocol(&edidGuid, nullptr, (void **)&edidHandle) == 0) {
 		parseBestResolutionFormEdid(edidHandle->edid, &bestWidth, &bestHeight);
@@ -40,6 +40,8 @@ void enableIfAvaliable(LightEfi::SystemTable *systemTable) {
 				break;
 			}
 		}
+	} else {
+		return;
 	}
 
 ok:
@@ -73,6 +75,8 @@ ok:
 			.getHeight = ([]() {
 				return gopHandle->currentMode->info->verticalResolution;
 			})});
+
+	Video::Framebuffer::drawRect(0, 0, Video::Framebuffer::getWidth(), Video::Framebuffer::getHeight(), 0);
 }
 
 }	 // namespace zero::Drivers::Efi::GopFb
