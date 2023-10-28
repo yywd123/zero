@@ -1,4 +1,5 @@
 #include <utils/timeunit.hpp>
+#include <utils/logger.hpp>
 
 extern "C" void *memmove(void *dest, const void *src, size_t n) {
 	uint8_t *tmp = (uint8_t *)dest;
@@ -138,3 +139,7 @@ convert(Unit inputUnit, uint64_t time, Unit outputUnit) {
 }
 
 }	 // namespace zero::TimeUnit
+
+namespace zero::Logger {
+SpinLock loggerLock;
+}

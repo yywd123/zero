@@ -3,7 +3,11 @@
 #include <video/asciiRenderer.hpp>
 #include <video/framebufferConsole.hpp>
 
+#include <utils/lock.hpp>
+
 namespace zero::Logger {
+
+extern SpinLock loggerLock;
 
 static inline void
 print(char c) {
@@ -160,6 +164,7 @@ log(LogLevel level, const char *msg, const Args... args) {
 #ifdef NDEBUG
 	if(level == LogLevel::DEBUG) return;
 #endif
+	loggerLock.acquire();
 
 	Video::FbConsole::setFontColor(Video::AsciiRenderer::defaultFontColor);
 	print('[');
@@ -190,6 +195,8 @@ log(LogLevel level, const char *msg, const Args... args) {
 	print("] \t");
 	printf(msg, args...);
 	print("\r\n");	//	/\r\n用来防止串口终端之类换行不会自动回到行首的问题
+
+	loggerLock.release();
 }
 
 }	 // namespace zero::Logger

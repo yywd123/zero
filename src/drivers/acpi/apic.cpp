@@ -1,5 +1,4 @@
 #include <drivers/acpi/apic.hpp>
-#include <drivers/acpi/smp.hpp>
 
 #include <zero/arch/asmHelper.hpp>
 
@@ -116,8 +115,6 @@ parseMadt(Acpi::Madt *madt) {
 
 void initialize(Madt *table) {
 	parseMadt(table);
-
-	SMP::loadProcessorsInfo(table);
 
 	//  禁用PIC
 	AsmHelper::outb(0x21, 0xff);

@@ -8,7 +8,6 @@
 #include <drivers/efi/gopFramebuffer.hpp>
 #include <drivers/acpi/acpi.hpp>
 #include <drivers/acpi/hpet.hpp>
-#include <drivers/acpi/smp.hpp>
 
 #include <video/framebuffer.hpp>
 
@@ -38,6 +37,8 @@ extern "C" EFIAPI LightEfi::Status _start(LightEfi::Handle imageHandle, LightEfi
 		return EFI_LOAD_ERROR;
 	}
 
+	ASM("cli");
+
 	Drivers::Efi::GopFb::enableIfAvaliable(systemTable);
 	Video::FbConsole::updateSize();
 
@@ -47,24 +48,17 @@ extern "C" EFIAPI LightEfi::Status _start(LightEfi::Handle imageHandle, LightEfi
 	Logger::log(LogLevel::DEBUG, "kernel base 0x@", imageBase);
 #endif
 
-	uint64_t mapKey = Memory::PageAllocator::initialize(systemTable);
-	systemTable->bootServices->exitBootServices(imageHandle, mapKey);
-
-	ASM("cli");
+	systemTable->bootServices->exitBootServices(imageHandle, Memory::PageAllocator::initialize(systemTable));
 
 	Drivers::Acpi::initialize(systemTable->configurationTables);
 
 	Arch::Processor::initializeProcessor();
 	Arch::Paging::initialize();
 
-	Drivers::Acpi::SMP::startOtherCores();
-
 	Logger::log(LogLevel::INFO, "Welcome to zero, Ciallo~(< Ow<)^");
 	Logger::log(LogLevel::INFO, "Build on @ @", __DATE__, __TIME__);
 
-	while(1) {
-		;
-	}
+	loop;
 
 	return 0;
 }

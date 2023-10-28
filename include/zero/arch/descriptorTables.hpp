@@ -106,6 +106,19 @@ typedef struct {
 	uint16_t iopb;
 } __packed TaskStateSegment;
 
+template<typename T>
+struct _DescriptorTable {
+	uint16_t size;
+	Ptr<T> descriptor;
+
+	_DescriptorTable(Ptr<T> desc, uint16_t descCount) :
+		size(sizeof(T) * descCount - 1), descriptor(desc) {
+	}
+} __packed;
+
+template<typename T>
+using DescriptorTable = struct _DescriptorTable<T>;
+
 /**
  * @brief 加载给定的gdt和idt
  *

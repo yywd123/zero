@@ -52,10 +52,15 @@ void initialize(LightEfi::ConfigurationTables tables) {
 	Rsdp *rsdp = nullptr;
 	GUID guid;
 	if((rsdp = tables.findTable<Rsdp>(guid.fromString("8868e871-e4f1-11d3-bc22-0080c73c8881"))) == nullptr) {
-		Logger::log(LogLevel::FATAL, "can't find acpi 2.0+ rsdp");
-		while(true)
-			;
+		rsdp = tables.findTable<Rsdp>(guid.fromString("eb9d2d30-2d88-11d3-9a16-0090273fc14d"));
 	}
+
+	if(__builtin_memcmp(rsdp, "RSD PTR ", 8) != 0 || (rsdp->revision < 2)) {
+		Logger::log(LogLevel::FATAL, "can't find acpi rsdp 2.0+");
+		loop ASM("hlt");
+	}
+
+	Logger::log(LogLevel::DEBUG, "acpi: revision @", rsdp->revision);
 
 	xsdt = (Xsdt *)rsdp->xsdtAddress;
 	acpiTableCount = (xsdt->header.length - sizeof(TableHeader)) / sizeof(uintptr_t);
