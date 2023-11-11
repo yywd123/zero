@@ -13,14 +13,19 @@ namespace zero::Drivers::Acpi::Apic {
 
 static uint8_t *ioapicPtr = nullptr;
 static uint8_t *lapicPtr = nullptr;
+static bool x2apicEnabled = false;
 
 void writeLApic(uint32_t reg, uint32_t value) {
-	*(uint32_t *)(lapicPtr + reg) = value;
+	if(x2apicEnabled) {
+		AsmHelper::wrmsr(0x800 + (reg >> 4), value);
+	} else {
+		*(uint32_t *)(lapicPtr + reg) = value;
+	}
 }
 
 uint32_t
 readLApic(uint32_t reg) {
-	return *(uint32_t *)(lapicPtr + reg);
+	return x2apicEnabled ? AsmHelper::rdmsr(0x800 + (reg >> 4)) : *(uint32_t *)(lapicPtr + reg);
 }
 
 void writeLApicLVT(LVTIndex index, uint32_t value) {
@@ -97,7 +102,7 @@ void ioApicLevelAck(uint8_t irq) {
 }
 
 void sendLApicIpi(uint32_t dest, uint32_t value) {
-	writeLApic(0x310, dest << 24);
+	writeLApic(0x310, x2apicEnabled ? dest : dest << 24);
 	writeLApic(0x300, (Apic::readLApic(0x300) & 0xfff00000) | value);
 	while(readLApic(0x300) & BIT(12)) ASM("pause");
 }
@@ -128,9 +133,21 @@ void initialize(Madt *table) {
 	AsmHelper::outb(0x21, 0xff);
 	AsmHelper::outb(0xa1, 0xff);
 
-	lvt_iter({
+	lvt_iter {
 		writeLApicLVT(lvt, 0x10000);
-	});
+	};
+
+	uint64_t msr = AsmHelper::rdmsr(0x1b);
+	msr |= BIT(11);
+
+	uint32_t ecx, tmp;
+	__cpuid(1, tmp, tmp, ecx, tmp);
+	if(checkFlag(ecx, BIT(21))) msr |= BIT(10);
+
+	AsmHelper::wrmsr(0x1b, msr);
+
+	x2apicEnabled = checkFlag(AsmHelper::rdmsr(0x1b), BIT(10));
+	Logger::log(LogLevel::DEBUG, "x2apicEnabled=@", x2apicEnabled);
 
 	writeLApic(0xf0, 0x1ff);
 }

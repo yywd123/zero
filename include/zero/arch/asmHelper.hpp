@@ -43,17 +43,22 @@ static inline uint32_t inl(uint16_t port) {
 	return result;
 }
 
-static inline void wrmsr(uint32_t id, uint64_t value) {
-	Logger::log(LogLevel::DEBUG, "msrid @, value @", id, value);
-	ASM("wrmsr" ::"c"(id), "A"(value));
+static inline uint64_t rdmsr(uint32_t id) {
+	uint32_t low, high;
+
+	ASM("rdmsr"
+			: "=a"(low), "=d"(high)
+			: "c"(id));
+
+	return ((uint64_t)high << 32) | low;
 }
 
-static inline uint64_t rdmsr(uint32_t id) {
-	uint64_t value;
-	ASM("rdmsr"
-			: "=A"(value)
-			: "c"(id));
-	return value;
+static inline void wrmsr(uint32_t id, uint64_t val) {
+	Logger::log(LogLevel::DEBUG, "msrid @, value @", id, val);
+	uint32_t low = val & UINT32_MAX;
+	uint32_t high = (val >> 32) & UINT32_MAX;
+
+	ASM("wrmsr" ::"c"(id), "a"(low), "d"(high));
 }
 
 }	 // namespace zero::AsmHelper

@@ -61,8 +61,8 @@ typedef enum {
 	Error
 } LVTIndex;
 
-#define lvt_iter(x) \
-	for(LVTIndex lvt : {Timer, ThermalSensor, PerformanceMonitoringCounters, LINT0, LINT1, Error}) x
+#define lvt_iter \
+	for(LVTIndex lvt : {Timer, ThermalSensor, PerformanceMonitoringCounters, LINT0, LINT1, Error})
 
 void registerIOApicRTE(uint8_t index, uint64_t *entry);
 
