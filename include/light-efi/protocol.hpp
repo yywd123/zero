@@ -103,27 +103,4 @@ typedef struct {
 
 typedef EdidDiscoveredHandle EdidActiveHandle;
 
-#define EFI_MP_SERVICES_PROTOCOL_GUID                  \
-	{                                                    \
-		0x3fdda605, 0xa76e, 0x4f46,                        \
-		{ 0xad, 0x29, 0x12, 0xf4, 0x53, 0x1b, 0x3d, 0x08 } \
-	}
-
-typedef struct {
-private:
-	typedef Status(EFIAPI *_StartupAllAps)(void *instance, Fn<void, void *> apMain, bool isSingleThread, Event::Event waitEvent, uint64_t timeout, void *apArgument, uint64_t **failedApList);
-	void *_getNumberOfProcessors;
-	void *_getProcessorInfo;
-	_StartupAllAps _startupAllAPs;
-	void *_startupThisAP;
-	void *_switchBSP;
-	void *_enableDisableAP;
-	void *_whoAmI;
-
-public:
-	Status startupAllAps(Fn<void, void *> apMain) {
-		return _startupAllAPs(this, apMain, false, (Event::Event)1, 0, nullptr, nullptr);
-	}
-} MpProtocol;
-
 }	 // namespace LightEfi::Protocol

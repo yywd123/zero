@@ -2,7 +2,11 @@
 
 #include <drivers/acpi/acpi.hpp>
 
+#include <utils/timeunit.hpp>
+
 namespace zero::Drivers::Acpi::Apic {
+
+constexpr uint8_t timerFrequency = 1;	 //	毫秒为单位
 
 typedef struct {
 	uint8_t type;
@@ -102,35 +106,25 @@ typedef struct IOApicRTE {
 void initialize(Madt *table);
 
 void writeLApic(uint32_t reg, uint32_t value);
-
-uint32_t
-readLApic(uint32_t reg);
-
-void writeLApicLVT(LVTIndex index, uint32_t value);
-
-uint32_t
-readLApicLVT(LVTIndex index);
-
-void maskLApicLVT(LVTIndex index, bool enable);
-
+uint32_t readLApic(uint32_t reg);
 void lApicAck();
 
+void writeLApicLVT(LVTIndex index, uint32_t value);
+uint32_t readLApicLVT(LVTIndex index);
+void maskLApicLVT(LVTIndex index, bool enable);
+void setLApicLVTVector(LVTIndex index, uint8_t vector);
+
 void writeIOApic(uint8_t reg, uint32_t value);
-
-uint32_t
-readIOApic(uint8_t reg);
-
-void writeIOApicRTE(uint8_t index, uint64_t value);
-
-uint64_t
-readIOApicRTE(uint8_t index);
-
-void maskIOApicRTE(uint8_t index, bool enable);
-
+uint32_t readIOApic(uint8_t reg);
 void ioApicEdgeAck();
-
 void ioApicLevelAck(uint8_t irq);
 
+void writeIOApicRTE(uint8_t index, uint64_t value);
+uint64_t readIOApicRTE(uint8_t index);
+void maskIOApicRTE(uint8_t index, bool enable);
+
 void sendLApicIpi(uint32_t dest, uint32_t value);
+
+void enableTimer();
 
 }	 // namespace zero::Drivers::Acpi::Apic

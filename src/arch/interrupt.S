@@ -17,6 +17,7 @@ interruptEntry\n:
 
 INTENTRY 00 	//	#DE	除以0
 INTENTRY 01 	//	#DB	调试
+INTENTRY 02 	//	NMI中断
 INTENTRY 03 	//	#BP	断点
 INTENTRY 04 	//	#OF 溢出
 INTENTRY 05 	//	#BR 数组索引超限 不知道有什么用

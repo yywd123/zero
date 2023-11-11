@@ -1,4 +1,8 @@
 #include <zero/arch/interrupt.hpp>
+#include <zero/task/scheduler.hpp>
+
+#include <drivers/acpi/apic.hpp>
+
 #include <utils/logger.hpp>
 
 namespace zero::Arch::Interrupt {
@@ -11,6 +15,7 @@ void generateInterruptDescriptor(DescriptorTables::InterruptDescriptor *idt) {
 
 	SET_ENTRY(00, true);
 	SET_ENTRY(01, true);
+	SET_ENTRY(02, true);
 	SET_ENTRY(03, true);
 	SET_ENTRY(04, true);
 	SET_ENTRY(05, true);
@@ -269,7 +274,12 @@ void generateInterruptDescriptor(DescriptorTables::InterruptDescriptor *idt) {
 extern "C" InterruptFrame *
 handleInterrupt(InterruptFrame *frame) {
 	Logger::log(LogLevel::DEBUG, "irq @ rip @", (int)frame->irqIndex, frame->rip);
-	loop;
+	if(frame->irqIndex == 0x20) {
+		Task::Scheduler::schedule(frame);
+		Drivers::Acpi::Apic::lApicAck();
+	}
+
+	// loop;
 	return frame;
 }
 

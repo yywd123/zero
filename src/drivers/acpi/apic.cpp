@@ -1,4 +1,7 @@
+#pragma GCC optimize("O0")
+
 #include <drivers/acpi/apic.hpp>
+#include <drivers/acpi/hpet.hpp>
 
 #include <zero/arch/asmHelper.hpp>
 
@@ -26,12 +29,17 @@ void writeLApicLVT(LVTIndex index, uint32_t value) {
 
 uint32_t
 readLApicLVT(LVTIndex index) {
-	return readLApic(0x2f0 + index * 0x10);
+	return readLApic(0x320 + index * 0x10);
 }
 
 void maskLApicLVT(LVTIndex index, bool enable) {
 	uint32_t value = readLApicLVT(index);
 	writeLApicLVT(index, enable ? value & ~BIT(16) : value | BIT(16));
+}
+
+void setLApicLVTVector(LVTIndex index, uint8_t vector) {
+	uint32_t value = readLApicLVT(index);
+	writeLApicLVT(index, (value & ~0xff) | vector);
 }
 
 void lApicAck() {
@@ -121,17 +129,24 @@ void initialize(Madt *table) {
 	AsmHelper::outb(0xa1, 0xff);
 
 	lvt_iter({
-		maskLApicLVT(lvt, false);
+		writeLApicLVT(lvt, 0x10000);
 	});
 
-	uint64_t apicMsr = AsmHelper::rdmsr(0x1b);
-
-	if(!checkFlag(apicMsr, BIT(11))) {
-		//	并不是我偷懒 而是我手动初始化有问题 去掉反而可以
-		Logger::log(LogLevel::FATAL, "firmware have not enable apic");
-	}
-
 	writeLApic(0xf0, 0x1ff);
+}
+
+void enableTimer() {
+	ASM("cli");
+	Apic::writeLApic(0x3e0, 0b1011);	//	除数为1
+	Apic::writeLApic(0x380, ~0u);			//	清零计时器
+
+	Hpet::sleep(timerFrequency, TimeUnit::MILLISECONDS);
+
+	uint32_t ticks = ~Apic::readLApic(0x390);
+
+	Apic::writeLApicLVT(Timer, 0x20 | BIT(17));	 //	时钟中断将在irq0(0x20)产生
+	ASM("sti");
+	Apic::writeLApic(0x380, ticks);
 }
 
 }	 // namespace zero::Drivers::Acpi::Apic
