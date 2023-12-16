@@ -7,7 +7,7 @@
 
 namespace zero::Arch::Interrupt {
 
-void generateInterruptDescriptor(DescriptorTables::InterruptDescriptor *idt) {
+void generateVector(DescriptorTables::InterruptDescriptor *idt) {
 	uintptr_t fn = 0;
 #define SET_ENTRY(index, isException)                \
 	getAddressFromSymbol(fn, "interruptEntry" #index); \
@@ -273,9 +273,18 @@ void generateInterruptDescriptor(DescriptorTables::InterruptDescriptor *idt) {
 
 extern "C" InterruptFrame *
 handleInterrupt(InterruptFrame *frame) {
-	Logger::log(LogLevel::DEBUG, "irq @ rip @", (int)frame->irqIndex, frame->rip);
 	if(frame->irqIndex == 0x20) {
 		Task::Scheduler::schedule(frame);
+		Drivers::Acpi::Apic::lApicAck();
+	} else if(frame->irqIndex == 0x0e) {
+		Logger::log(LogLevel::DEBUG, "#PF triggered, rip=@", frame->rip);
+		uintptr_t cr2 = 0;
+		ASM("movq %%cr2, %0"
+				: "=r"(cr2));
+		SHOWVAL(cr2);
+		loop;
+	} else {
+		Logger::log(LogLevel::DEBUG, "irq @ rip @", (int)frame->irqIndex, frame->rip);
 		Drivers::Acpi::Apic::lApicAck();
 	}
 

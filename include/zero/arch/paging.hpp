@@ -22,7 +22,7 @@ constexpr uint64_t PAGE_PAT = BIT(7);			//  仅在PD/PTE中有效
 constexpr uint64_t PAGE_GLOBAL = BIT(8);	//  仅在PD/PTE中有效
 constexpr uint64_t PAGE_NX = BIT(63);
 
-constexpr uint64_t PT_ADDRMASK = 0x000ffffffffff000;
+constexpr uint64_t PT_ADDRMASK = 0x0000fffffffff000;
 
 void *
 getPageLevelMax();
@@ -35,40 +35,27 @@ getPageDirectory(bool kAddressSpace, uint32_t index);
 
 void initialize();
 
-void refreshPageTable();
-
-void invalidateTLB(void *page);
-
-bool spiltPageDirectory(bool kAddressSpace, uint32_t index);
-
-bool mergePageDirectory(bool kAddressSpace, uint32_t index);
-
-/**
- * @brief	将一个4kb的物理页映射到虚拟地址
- * @param paddr	物理页地址(自动4k对齐)
- * @param vaddr	虚拟页地址(自动4k对齐)
- * @param flags	映射页面的标志
- * @return 映射是否成功
- */
-bool map4KPage(uintptr_t paddr, uintptr_t vaddr, uint64_t flags);
-
-/**
- * @brief	将一个2mb的物理页映射到虚拟地址
- * @param paddr	物理页地址(强制2m对齐,否则失败)
- * @param vaddr	虚拟页地址(强制2m对齐,否则失败)
- * @param flags	映射页面的标志
- * @return 映射是否成功
- */
-bool map2MPage(uintptr_t paddr, uintptr_t vaddr, uint64_t flags);
+inline void refreshPageTable() {
+	ASM("movq %cr3, %rax\n\t"
+			"movq %rax, %cr3");
+}
 
 /**
  * @brief 将物理地址映射到虚拟地址
- * @param paddr	物理地址(自动4k对齐)
- * @param vaddr 虚拟地址(自动4k对齐)
+ * @param paddr	物理地址(强制4k对齐,否则失败)
+ * @param vaddr 虚拟地址(强制4k对齐,否则失败)
  * @param pageCount 映射的页数(4kb页)
  * @param flags	映射页面的标志
  * @return 映射是否成功
  */
-bool mapPages(uintptr_t paddr, uintptr_t vaddr, uint64_t pageCount, uint64_t flags);
+bool mmap(uintptr_t paddr, uintptr_t vaddr, uint64_t pageCount, uint64_t flags);
+
+bool munmap(uintptr_t vaddr, uint64_t count);
+
+inline bool isAddressCanonical(uintptr_t address) {
+	uint64_t mask = ~getCanonicalAddressMask();
+	uintptr_t upper = (address & mask);
+	return upper == 0 || upper == mask;
+}
 
 }	 // namespace zero::Arch::Paging

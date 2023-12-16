@@ -6,7 +6,16 @@
 
 namespace zero::Drivers::Acpi::Apic {
 
-constexpr uint8_t timerFrequency = 1;	 //	毫秒为单位
+constexpr int8_t timerFrequency = 10;	 // apic timer每产生一次中断的间隔时间 微秒为单位
+
+constexpr uint64_t INTR_FIXED = 0;
+constexpr uint64_t INTR_SMI = (0b010) << 8;
+constexpr uint64_t INTR_NMI = (0b100) << 8;
+constexpr uint64_t INTR_INIT = (0b101) << 8;
+constexpr uint64_t INTR_STARTUP = (0b110) << 8;
+
+constexpr uint64_t IPI_ASSERT = BIT(14);
+constexpr uint64_t IPI_LEVEL_TRIGGER = BIT(15);
 
 typedef struct {
 	uint8_t type;
@@ -42,7 +51,7 @@ typedef struct {
 	uintptr_t lapicAddr;
 } LAPICAddressEntry;
 
-enum {
+typedef enum {
 	ProcessorAPIC = 0,
 	IOAPIC,
 	IOAPICIntrruptSource,
@@ -50,7 +59,7 @@ enum {
 	LAPICNMI,
 	LAPICAddress,
 	Processorx2APIC = 9
-};
+} MadtEntryType;
 
 typedef enum {
 	Timer = 0,
@@ -105,8 +114,9 @@ typedef struct IOApicRTE {
 
 void initialize(Madt *table);
 
-void writeLApic(uint32_t reg, uint32_t value);
-uint32_t readLApic(uint32_t reg);
+void writeLApic(uint32_t reg, uint64_t value);
+uint64_t readLApic(uint32_t reg);
+void sendIpi(uint32_t dest, uint64_t value);
 void lApicAck();
 
 void writeLApicLVT(LVTIndex index, uint32_t value);
@@ -123,7 +133,7 @@ void writeIOApicRTE(uint8_t index, uint64_t value);
 uint64_t readIOApicRTE(uint8_t index);
 void maskIOApicRTE(uint8_t index, bool enable);
 
-void sendLApicIpi(uint32_t dest, uint32_t value);
+bool isX2apicEnabled();
 
 void enableTimer();
 

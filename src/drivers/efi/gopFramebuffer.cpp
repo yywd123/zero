@@ -57,7 +57,7 @@ ok:
 				}
 			}),
 			.copyArea = ([](uint32_t x1, uint32_t y1, uint32_t x2, uint32_t y2, uint32_t w, uint32_t h) {
-				if((x1 == x2 && y1 == y2 || (w == 0 || h == 0))) return;
+				if(((x1 == x2 && y1 == y2) || (w == 0 || h == 0))) return;
 				uint32_t *pixelData = (uint32_t *)gopHandle->currentMode->frameBufferBase;
 				uint32_t fbWidth = gopHandle->currentMode->info->horizontalResolution;
 				uint32_t fbHeight = gopHandle->currentMode->info->verticalResolution;

@@ -8,7 +8,7 @@ using namespace LightEfi;
 using namespace zero::Arch;
 
 typedef struct {
-	LightEfi::Memory::MemoryType type;
+	LightEfi::Memory::Type type;
 	uint32_t pad;
 	uintptr_t physicalStart;
 	uintptr_t virtualStart;
@@ -33,7 +33,7 @@ bool allocateMemoryMapPool(void **pool, size_t size, Status status, SystemTable 
 		if(*pool) systemTable->bootServices->freePool(*pool);
 	}
 
-	systemTable->bootServices->allocatePool(LightEfi::Memory::MemoryType::LoaderData, size, (void **)pool);
+	systemTable->bootServices->allocatePool(LightEfi::Memory::Type::LoaderData, size, (void **)pool);
 	return true;
 }
 
@@ -50,8 +50,8 @@ uint64_t getMemoryMap(PageBlock **buffer, uint64_t *mapKey, SystemTable *systemT
 
 	uint16_t lastIndex = 0, mergedEntryCount = 0;
 	for(uint16_t i = 0; i < orignalEntryCount; ++i) {
-		if((*buffer)[i].type == LightEfi::Memory::MemoryType::BootServicesCode || (*buffer)[i].type == LightEfi::Memory::MemoryType::BootServicesData)
-			(*buffer)[i].type = LightEfi::Memory::MemoryType::ConventionalMemory;
+		if((*buffer)[i].type == LightEfi::Memory::Type::BootServicesCode || (*buffer)[i].type == LightEfi::Memory::Type::BootServicesData)
+			(*buffer)[i].type = LightEfi::Memory::Type::ConventionalMemory;
 		(*buffer)[i].freePageCount = (*buffer)[i].pageCount;
 		if(i != lastIndex) {
 			if((*buffer)[i].type == (*buffer)[lastIndex].type) {
@@ -92,18 +92,18 @@ uint64_t initialize(SystemTable *systemTable) {
 
 	uint64_t freePageCount = 0;
 	_iter(mmapEntryCount) {
-		if(mmap[i].type == LightEfi::Memory::MemoryType::ConventionalMemory) freePageCount += mmap[i].pageCount;
+		if(mmap[i].type == LightEfi::Memory::Type::ConventionalMemory) freePageCount += mmap[i].pageCount;
 	}
 	mmap = nullptr;
 
 	void *buffer = nullptr;
-	systemTable->bootServices->allocatePool(LightEfi::Memory::MemoryType::LoaderData, __divceil(freePageCount, 8), &buffer);
+	systemTable->bootServices->allocatePool(LightEfi::Memory::Type::LoaderData, __divceil(freePageCount, 8), &buffer);
 	pageAllocationStatus = BitArray(buffer, freePageCount);
 
 	mmapEntryCount = getMemoryMap(&mmap, &mapKey, systemTable);
 	uint64_t allocationBase = 0;
 	_iter(mmapEntryCount) {
-		if(mmap[i].pageCount && mmap[i].type == LightEfi::Memory::MemoryType::ConventionalMemory) {
+		if(mmap[i].pageCount && mmap[i].type == LightEfi::Memory::Type::ConventionalMemory) {
 			mmap[i].allocationBase = allocationBase;
 			allocationBase += mmap[i].pageCount;
 		}
@@ -120,7 +120,7 @@ alloc4KPages(uint32_t count) {
 	if(count == 0) return nullptr;
 
 	_iter(mmapEntryCount) {
-		if(mmap[i].type != LightEfi::Memory::MemoryType::ConventionalMemory) continue;
+		if(mmap[i].type != LightEfi::Memory::Type::ConventionalMemory) continue;
 		if(mmap[i].freePageCount < count) continue;
 
 		uint32_t avaliableCount = 0;
@@ -150,7 +150,7 @@ alloc2MPages(uint32_t count) {
 	if(count == 0) return nullptr;
 
 	_iter(mmapEntryCount) {
-		if(mmap[i].type != LightEfi::Memory::MemoryType::ConventionalMemory) continue;
+		if(mmap[i].type != LightEfi::Memory::Type::ConventionalMemory) continue;
 		if(mmap[i].freePageCount < count * 512) continue;
 
 		uint32_t avaliableCount = 0;
@@ -183,7 +183,7 @@ void freePages(void *p, uint32_t count) {
 	uint64_t base = (uintptr_t)p >> Paging::PAGE_4KSHIFT;
 
 	_iter(mmapEntryCount) {
-		if(mmap[i].type != LightEfi::Memory::MemoryType::ConventionalMemory) continue;
+		if(mmap[i].type != LightEfi::Memory::Type::ConventionalMemory) continue;
 
 		if(mmap[i].allocationBase <= base) {
 			setPageRegionAllocationStatus(base, MathHelper::min<uint64_t>(mmap[i].allocationBase + mmap[i].pageCount, base + count) - mmap[i].allocationBase, false);

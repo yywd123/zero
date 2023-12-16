@@ -3,23 +3,26 @@
 #include <video/asciiRenderer.hpp>
 #include <video/framebufferConsole.hpp>
 
+#include <zero/arch/smp.hpp>
+#include <zero/arch/asmHelper.hpp>
+
 #include <utils/lock.hpp>
 
 namespace zero::Logger {
 
 extern SpinLock loggerLock;
 
-static inline void
+inline void
 print(char c) {
 	Video::FbConsole::print(c);
 }
 
-static inline void
+inline void
 print(const char *s) {
 	while(*s != 0) print(*s++);
 }
 
-static inline void
+inline void
 printInt(int64_t i) {
 	if(i < 0) {
 		print('-');
@@ -31,7 +34,7 @@ printInt(int64_t i) {
 	print('0' + i % 10);
 }
 
-static inline void
+inline void
 printUInt(uint64_t i, uint8_t n) {	//  统一打印十六进制
 	if(i == 0) {
 		for(uint8_t j = 0; j < n; ++j) print('0');
@@ -49,53 +52,53 @@ printUInt(uint64_t i, uint8_t n) {	//  统一打印十六进制
 	print(p);
 }
 
-static inline void
+inline void
 print(int8_t i) {
 	printInt(i);
 }
 
-static inline void
+inline void
 print(uint8_t byte) {
 	printUInt(byte, 2);
 }
 
-static inline void
+inline void
 print(int16_t i) {
 	printInt(i);
 }
 
-static inline void
+inline void
 print(uint16_t i) {
 	printUInt(i, 4);
 }
 
-static inline void
+inline void
 print(int32_t i) {
 	printInt(i);
 }
 
-static inline void
+inline void
 print(uint32_t i) {
 	printUInt(i, 8);
 }
 
-static inline void
+inline void
 print(int64_t i) {
 	printInt(i);
 }
 
-static inline void
+inline void
 print(uint64_t i) {
 	printUInt(i, 16);
 }
 
-static inline void
+inline void
 print(index_t i) {
 	print('#');
 	printInt(i);
 }
 
-static inline void
+inline void
 print(bool b) {
 	if(b)
 		print("true");
@@ -103,13 +106,13 @@ print(bool b) {
 		print("false");
 }
 
-static inline void
+inline void
 print(nullptr_t) {
 	print("nullptr");
 }
 
 template<typename T>
-static inline void
+inline void
 print(T *p) {
 	print("ptr[0x");
 	printUInt((uint64_t)p, 16);
@@ -117,12 +120,12 @@ print(T *p) {
 }
 
 template<typename T>
-static inline void
+inline void
 print(T) {
 	print("[unknown type]");
 }
 
-static inline void
+inline void
 printf(const char *fmt) {
 	while(*fmt) {
 		if(*fmt == '@' && *(++fmt) != '@') {
@@ -138,7 +141,7 @@ printf(const char *fmt) {
  * 			解决方法:	随便在fmt字符串里面加点什么就正常了 千万不要只有@
  */
 template<typename T, typename... Args>
-static inline void
+inline void
 printf(const char *fmt, const T value, const Args... args) {
 	while(*fmt) {
 		if(*fmt == '@' && *(++fmt) != '@') {
@@ -159,14 +162,22 @@ typedef enum class LogLevel {
 } LogLevel;
 
 template<typename... Args>
-static inline void
+inline void
 log(LogLevel level, const char *msg, const Args... args) {
 #ifdef NDEBUG
 	if(level == LogLevel::DEBUG) return;
 #endif
-	loggerLock.acquire();
+	if(level == LogLevel::FATAL) goto noAcquire;
 
-	Video::FbConsole::setFontColor(Video::AsciiRenderer::defaultFontColor);
+	//	单核情况下 还禁止中断 不返回就等于直接原地挂起了(
+	if(loggerLock.locked() && Arch::SMP::activeCores() == 1 && (AsmHelper::rflags() & BIT(9)) == 0)
+		return;
+
+	if(!loggerLock.acquire(1, TimeUnit::MILLISECONDS))
+		return;
+
+noAcquire:
+
 	print('[');
 	switch(level) {
 		default:
@@ -202,3 +213,9 @@ log(LogLevel level, const char *msg, const Args... args) {
 }	 // namespace zero::Logger
 
 using Logger::LogLevel;
+
+#ifndef NDEBUG
+#define SHOWVAL(val) Logger::log(LogLevel::DEBUG, #val "=@", val)
+#else
+#define SHOWVAL(val)
+#endif

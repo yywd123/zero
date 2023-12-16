@@ -38,8 +38,6 @@ extern "C" EFIAPI LightEfi::Status _start(LightEfi::Handle imageHandle, LightEfi
 		return EFI_LOAD_ERROR;
 	}
 
-	// ASM("cli");
-
 	Drivers::Efi::GopFb::enableIfAvaliable(systemTable);
 	Video::FbConsole::updateSize();
 
@@ -56,12 +54,10 @@ extern "C" EFIAPI LightEfi::Status _start(LightEfi::Handle imageHandle, LightEfi
 
 	Drivers::Acpi::initialize(systemTable->configurationTables);
 
-	Drivers::Acpi::Apic::enableTimer();
-
 	Logger::log(LogLevel::INFO, "Welcome to zero, Ciallo~(< Ow<)^");
 	Logger::log(LogLevel::INFO, "Build on @ @", __DATE__, __TIME__);
 
-	loop;
+	// Drivers::Acpi::Apic::enableTimer();
 
-	return 0;
+	loop;
 }

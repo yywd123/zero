@@ -58,7 +58,7 @@ void sleep(uint64_t nano) {
 			;
 	}
 	uint64_t targetTime = nanoTime() + nano;
-	while(nanoTime() < targetTime) ASM("pause");
+	while(nanoTime() < targetTime) ASM("nop");
 }
 
 }	 // namespace zero::Drivers::Acpi::Hpet

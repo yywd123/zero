@@ -1,3 +1,5 @@
+#include <zero/asm.h>
+
 .macro INTENTRY n
 .global interruptEntry\n
 interruptEntry\n:
@@ -46,6 +48,7 @@ INTENTRY 1c
 INTENTRY 1d
 INTENTRY 1e
 INTENTRY 1f
+
 INTENTRY 20
 INTENTRY 21
 INTENTRY 22
@@ -314,5 +317,3 @@ _handleIntr:
 	add $16, %rsp
 	sti
 	iretq
-
-.section .note.GNU-stack

@@ -33,6 +33,6 @@ typedef struct {
 	uint64_t ss;
 } __packed InterruptFrame;
 
-void generateInterruptDescriptor(DescriptorTables::InterruptDescriptor *idt);
+void generateVector(DescriptorTables::InterruptDescriptor *idt);
 
 }	 // namespace zero::Arch::Interrupt

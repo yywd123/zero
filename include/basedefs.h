@@ -5,8 +5,8 @@
 
 typedef long long index_t;
 
-#define ___iter(type, val, n) for(type val = 0; val < (type)(n); ++val)
-#define __iter(val, n) ___iter(index_t, val, n)
+#define ___iter(type, var, n) for(type var = 0; var < (type)(n); ++var)
+#define __iter(var, n) ___iter(index_t, var, n)
 #define _iter(n) __iter(i, n)
 #define loop while(1)
 
@@ -27,6 +27,15 @@ typedef long long index_t;
 
 #define __UNREACHABLE __builtin_unreachable()
 
+#define sizeof_binary(name) ((size_t)((uint8_t *)&__end_##name - (uint8_t *)&__##name))
+
 #ifdef __cplusplus
+#define __extern_binary(type, name) extern "C" type __##name, __end_##name
+
 #include <basedefs.hpp>
+
+#else
+#define __extern_binary(type, name) extern "C" type __##name, __end_##name
 #endif
+
+#define extern_binary(name) __extern_binary(const char, name)

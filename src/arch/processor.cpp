@@ -16,7 +16,7 @@ void initializeProcessor() {
 
 	gdt[5].toSystemGlobalDescriptor()->set(&tss, sizeof(DescriptorTables::TaskStateSegment), DescriptorTables::SystemGlobalDescriptor::DescriptorFlag::TSS_AVALIABLE);
 
-	Interrupt::generateInterruptDescriptor(idt);
+	Interrupt::generateVector(idt);
 
 	DescriptorTables::load(gdt, 7, idt);
 }

@@ -47,7 +47,7 @@ extern "C" void *memset(void *p, int data, size_t size) {
 
 namespace zero::TimeUnit {
 
-static inline uint64_t
+inline uint64_t
 x(uint64_t a, uint64_t b, uint64_t over) {
 	if(a > over) return ~0ull;
 	return a * b;

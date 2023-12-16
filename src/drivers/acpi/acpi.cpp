@@ -2,6 +2,8 @@
 #include <drivers/acpi/hpet.hpp>
 #include <drivers/acpi/apic.hpp>
 
+#include <zero/arch/smp.hpp>
+
 #include <utils/logger.hpp>
 
 namespace zero::Drivers::Acpi {
@@ -9,12 +11,12 @@ namespace zero::Drivers::Acpi {
 static Xsdt *xsdt = nullptr;
 static uint64_t acpiTableCount = 0;
 
-static inline bool
+inline bool
 compareSignature(uint32_t signature, const char *s) {
 	return signature == *(uint32_t *)s;
 }
 
-static inline void
+inline void
 showSignature(uint32_t signature) {
 	const char buf[5] = {0};
 	*((uint32_t *)&buf) = signature;
@@ -45,6 +47,7 @@ parseTable(TableHeader *table) {
 		Hpet::initialize((Acpi::HpetTable *)table);
 	} else if(compareSignature(table->signature, "APIC")) {
 		Apic::initialize((Acpi::Madt *)table);
+		Arch::SMP::startUpAllAps((Acpi::Madt *)table);
 	}
 }
 

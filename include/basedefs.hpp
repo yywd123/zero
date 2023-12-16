@@ -34,8 +34,8 @@ using Ptr = T *;
 #define __snew(type, ...) (new(__builtin_alloca(sizeof(type))) type(__VA_ARGS__))
 
 template<typename T>
-static inline size_t
-length(const T *array) {
+inline size_t
+__length(const T *array) {
 	size_t size;
 	for(size = 0; array[size] != (T)0; ++size)
 		;
@@ -49,7 +49,7 @@ private:
 
 public:
 	BitArray(void *buf, size_t arraySize) :
-		data((uint8_t *)buf), size(arraySize) {
+		size(arraySize), data((uint8_t *)buf) {
 		clear();
 	}
 

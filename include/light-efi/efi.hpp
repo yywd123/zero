@@ -74,7 +74,7 @@ typedef enum class AllocationType {
 	MaxAllocateType
 } AllocationType;
 
-enum class MemoryType : uint32_t {
+enum class Type : uint32_t {
 	ReservedMemoryType,
 	LoaderCode,
 	LoaderData,
@@ -94,7 +94,7 @@ enum class MemoryType : uint32_t {
 };
 
 typedef struct {
-	MemoryType type;
+	Type type;
 	uint32_t pad;
 	uintptr_t physicalStart;
 	uintptr_t virtualStart;
@@ -105,14 +105,14 @@ typedef struct {
 } MemoryDescriptor;
 
 typedef Status(EFIAPI *AllocatePages)(AllocationType type,
-																			MemoryType memoryType, uint64_t pageCount,
+																			Type memoryType, uint64_t pageCount,
 																			void **memory);
 typedef Status(EFIAPI *FreePages)(void *p, uint64_t pageCount);
 typedef Status(EFIAPI *GetMemoryMap)(uint64_t *memoryMapSize,
 																		 MemoryDescriptor *memoryMap,
 																		 uint64_t *mapKey, uint64_t *descriptorSize,
 																		 uint32_t *descriptorVersion);
-typedef Status(EFIAPI *AllocatePool)(MemoryType poolType, size_t size,
+typedef Status(EFIAPI *AllocatePool)(Type poolType, size_t size,
 																		 void **buffer);
 typedef Status(EFIAPI *FreePool)(void *p);
 

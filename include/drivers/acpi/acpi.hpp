@@ -148,7 +148,7 @@ void *
 __getTable(const char *name);
 
 template<typename T>
-static inline T *
+inline T *
 getTable(const char *name) {
 	return (T *)__getTable(name);
 }

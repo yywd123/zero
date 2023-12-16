@@ -16,7 +16,7 @@ uint64_t getPeriod();
 
 void sleep(uint64_t nano);
 
-static inline void
+inline void
 sleep(uint64_t time, TimeUnit::Unit unit) {
 	sleep(TimeUnit::convert(unit, time, TimeUnit::NANOSECONDS));
 }

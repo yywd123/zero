@@ -1,5 +1,8 @@
 #include <zero/arch/paging.hpp>
+#include <zero/arch/asmHelper.hpp>
+
 #include <zero/mm/pageAllocator.hpp>
+
 #include <cpuid.h>
 
 #include <utils/logger.hpp>
@@ -9,15 +12,15 @@ using namespace zero::Memory;
 namespace zero::Arch::Paging {
 
 static bool is5LevelPagingSupport = false;
-static uintptr_t kernelPageMap = 0;
-static uint64_t kernelPageDirectoryCount = 0;
+static uint8_t physicalAddressBits = 0;
+static uint8_t virtualAddressBits = 0;
 
 //  支持5级分页就是pml5 不然是pml4
-static uint64_t *pageMapLevelMax = nullptr;
+static void *pageMapLevelMax = nullptr;
 
 void *
 getPageLevelMax() {
-	return (void *)pageMapLevelMax;
+	return pageMapLevelMax;
 }
 
 uint64_t
@@ -25,39 +28,36 @@ getCanonicalAddressMask() {
 	return is5LevelPagingSupport ? 0x1ffffffffffffff : 0xffffffffffff;
 }
 
+//	传入的index等于地址>>PAGE_2MSHIFT了
 uint64_t *
-getPageDirectory(bool kAddressSpace, uint32_t index) {
-	if(kAddressSpace && index >= kernelPageDirectoryCount) return nullptr;
-	uint64_t *pml4Entry = nullptr;
-
-	if(is5LevelPagingSupport) {
-		uint64_t *pml5Entry = &((uint64_t *)kernelPageMap)[kAddressSpace ? 0 : 0x1ff];
-		if(!(*pml5Entry & PAGE_P)) return nullptr;
-		pml4Entry = (uint64_t *)(*pml5Entry & PT_ADDRMASK);
-	} else {
-		pml4Entry = &((uint64_t *)kernelPageMap)[kAddressSpace ? 0 : 0x1ff];
-		if(!(*pml4Entry & PAGE_P)) return nullptr;
+getPageDirectory(uint32_t index) {
+	index = ((index << PAGE_2MSHIFT) & getCanonicalAddressMask()) >> PAGE_2MSHIFT;
+	//	判断index是否超出界限
+	if(index >> (is5LevelPagingSupport ? 36 : 27)) {
+		return nullptr;
 	}
 
-	uint64_t *pdpEntry = (uint64_t *)(pml4Entry[index >> 18] & PT_ADDRMASK);
-	uint64_t *pdEntry = (uint64_t *)(pdpEntry[index >> 9] & PT_ADDRMASK);
-	return &pdEntry[index & 0x1ff];
+	uint64_t *pageMap = (uint64_t *)pageMapLevelMax;
+	uint64_t *pml4e = nullptr;
+
+	if(is5LevelPagingSupport) {
+		pml4e = (uint64_t *)(pageMap[index >> 27] & PT_ADDRMASK);					 //	此时获取的还是pml5e(指向pml4)
+		pml4e = (uint64_t *)(pml4e[(index >> 18) & 0x1ff] & PT_ADDRMASK);	 //	在pml4中取得pml4e
+	} else {
+		pml4e = (uint64_t *)(pageMap[index >> 18] & PT_ADDRMASK);
+	}
+
+	uint64_t *pdp = (uint64_t *)(pml4e[(index >> 9) & 0x1ff] & PT_ADDRMASK);	//	在pml4e中取得pdp
+	return &pdp[index & 0x1ff];																								//	在pdp中取得pd
 }
 
 void initialize() {
-	uint8_t physicalAddressBits = 0;
-
-	uint32_t pml5EntryCount = 1;
-	uint32_t pml4EntryCount = 1;
-	uint32_t pdpEntryCount = 1;
-	uint32_t kernelPageTableSize = 0;
-
 	uint32_t tmp;
 	uint32_t eax, ecx;
 	__cpuid(0x7, tmp, tmp, ecx, tmp);
 
 	is5LevelPagingSupport = (ecx & BIT(16)) != 0;
-	// Logger::log(Logger::DEBUG, "pml5 support = @", is5LevelPagingSupport);
+	virtualAddressBits = is5LevelPagingSupport ? 57 : 48;
 
 	__cpuid(0x80000000, eax, tmp, tmp, tmp);
 	if(eax >= 0x80000008) {
@@ -66,28 +66,15 @@ void initialize() {
 	} else
 		physicalAddressBits = 36;
 
-	// Logger::log(Logger::DEBUG, "physcal address size: @", (int8_t)physicalAddressBits);
+	uint32_t pml5EntryCount = is5LevelPagingSupport ? 512 : 1;
 
-	if(physicalAddressBits > 48) {
-		if(is5LevelPagingSupport) pml5EntryCount = BIT(physicalAddressBits - 48);
-		physicalAddressBits = 48;
-	}
+	/*
+		页目录数量: 0x40000	=	512个页目录指针 每个指针包含512个页目录
+		末尾的+1是用来装512个pml4e或者pml5e
+	 */
+	pageMapLevelMax = PageAllocator::alloc4KPages(0x40000 * pml5EntryCount + 1);
 
-	if(physicalAddressBits > 39) {
-		pml4EntryCount = BIT(physicalAddressBits - 39);
-		physicalAddressBits = 39;
-	}
-
-	pdpEntryCount = BIT(physicalAddressBits - 30);
-	kernelPageTableSize = ((pdpEntryCount + 1) * pml4EntryCount + 1) * pml5EntryCount + (is5LevelPagingSupport ? 1 : 0);
-	kernelPageDirectoryCount = ((pdpEntryCount)*pml4EntryCount) * pml5EntryCount * 512;
-
-	void *kernelPageTable = PageAllocator::alloc4KPages(kernelPageTableSize);
-	uintptr_t pageTableAddress = (uintptr_t)kernelPageTable;
-	kernelPageMap = pageTableAddress;
-
-	// Logger::log(Logger::DEBUG, "paging: pml5: @, pml4: @, pdp: @", (int32_t)pml5EntryCount, (int32_t)pml4EntryCount, (int32_t)pdpEntryCount);
-	// Logger::log(Logger::DEBUG, "paging: ptsize: @pages, pt: @", (int32_t)kernelPageTableSize, kernelPageTable);
+	uintptr_t pageTableAddress = (uintptr_t)pageMapLevelMax;
 
 	uint64_t *pml5Entry = nullptr;
 	uint64_t *pml4Entry = nullptr;
@@ -100,7 +87,7 @@ void initialize() {
 		pageTableAddress += PAGE_4K;
 	}
 
-	__iter(pml5Index, pml5EntryCount) {
+	__iter(pml5eIndex, pml5EntryCount) {
 		pml4Entry = (uint64_t *)pageTableAddress;
 		pageTableAddress += PAGE_4K;
 
@@ -108,19 +95,19 @@ void initialize() {
 			*pml5Entry++ = (uint64_t)pml4Entry | PAGE_P | PAGE_RW;
 		}
 
-		__iter(pml4Index, pml5EntryCount == 1 ? pml4EntryCount : 512) {
+		__iter(pml4eIndex, 512) {
 			pdpEntry = (uint64_t *)pageTableAddress;
 			pageTableAddress += PAGE_4K;
 
 			*pml4Entry++ = (uint64_t)pdpEntry | PAGE_P | PAGE_RW;
 
-			__iter(pdpIndex, pml4EntryCount == 1 ? pdpEntryCount : 512) {
+			__iter(pdpeIndex, 512) {
 				pdEntry = (uint64_t *)pageTableAddress;
 				pageTableAddress += PAGE_4K;
 
 				*pdpEntry++ = (uint64_t)pdEntry | PAGE_P | PAGE_RW;
 
-				__iter(pdIndex, 512) {
+				__iter(pdeIndex, 512) {
 					*pdEntry++ = (uint64_t)pageAddress | PAGE_P | PAGE_RW | BIT(7);
 					pageAddress += PAGE_2M;
 				}
@@ -128,119 +115,87 @@ void initialize() {
 		}
 	}
 
-	ASM("mov %0, %%cr3" ::"r"(kernelPageMap));
+	ASM("movq %0, %%cr3" ::"r"(pageMapLevelMax));
 }
 
-void refreshPageTable() {
-	ASM("movq %cr3, %rax\n\t"
-			"movq %rax, %cr3");
-}
+void map4KPage(uintptr_t paddr, uintptr_t vaddr, uint64_t flags) {
+	uint64_t *pdEntry = getPageDirectory(vaddr >> PAGE_2MSHIFT);
 
-void invalidateTLB(void *page) {
-	ASM("invlpg (%0)" ::"r"(page));
-}
+	uint64_t *ptEntry = nullptr;
+	uint16_t ptIndex = (vaddr >> PAGE_4KSHIFT) & 0x1ff;
 
-bool spiltPageDirectory(bool kAddressSpace, uint32_t index) {
-	uint64_t *pdEntry = getPageDirectory(kAddressSpace, index);
-
-	if(!pdEntry) return false;
-	if(!checkFlag(*pdEntry, BIT(7))) return true;
-
-	uintptr_t pageAddress = *pdEntry & PT_ADDRMASK;
-	uint64_t *ptEntry = (uint64_t *)PageAllocator::alloc4KPages(1);
-	_iter(512) {
-		ptEntry[i] = pageAddress + (i << PAGE_4KSHIFT) | PAGE_P | PAGE_RW | BIT(7);
-	}
-
-	*pdEntry = (*pdEntry & ~(PT_ADDRMASK | BIT(7))) | (uint64_t)ptEntry;
-	invalidateTLB((void *)pageAddress);
-
-	return true;
-}
-
-bool mergePageDirectory(bool kAddressSpace, uint32_t index) {
-	uint64_t *pdEntry = getPageDirectory(kAddressSpace, index);
-
-	if(!pdEntry) return false;
-	if(checkFlag(*pdEntry, BIT(7))) return true;
-
-	uint64_t *ptEntry = (uint64_t *)(*pdEntry & PT_ADDRMASK);
-	uintptr_t pageAddress = ptEntry[0] & PT_ADDRMASK;
-
-	*pdEntry = (*pdEntry & ~(PT_ADDRMASK)) | pageAddress | BIT(7);
-	PageAllocator::freePages(ptEntry, 1);
-
-	invalidateTLB((void *)pageAddress);
-
-	return true;
-}
-
-bool map4KPage(uintptr_t paddr, uintptr_t vaddr, uint64_t flags) {
-	bool addressSpace = !checkFlag(vaddr, BIT(63));
-	uint32_t pdIndex = (vaddr & getCanonicalAddressMask()) >> PAGE_2MSHIFT;
-	uint64_t *pdEntry = getPageDirectory(addressSpace, pdIndex);
-
-	if(!pdEntry) return false;
+	//	判断是否要拆分2m页为4k页
 	if(checkFlag(*pdEntry, BIT(7))) {
-		spiltPageDirectory(addressSpace, pdIndex);
-	}
+		uintptr_t pageAddress = *pdEntry & PT_ADDRMASK;
+		ptEntry = (uint64_t *)PageAllocator::alloc4KPages(1);
 
-	uint32_t ptIndex = (vaddr & PAGE_2MMASK) >> PAGE_4KSHIFT;
-	uint64_t *ptEntry = (uint64_t *)(*pdEntry & PT_ADDRMASK);
-
-	ptEntry[ptIndex] = (flags & ~(PT_ADDRMASK)) | paddr | BIT(7);
-
-	invalidateTLB((void *)vaddr);
-
-	return true;
-}
-
-bool map2MPage(uintptr_t paddr, uintptr_t vaddr, uint64_t flags) {
-	if((paddr & PAGE_2MMASK) || (vaddr & PAGE_2MMASK)) return false;
-	bool addressSpace = !checkFlag(vaddr, BIT(63));
-	uint32_t pdIndex = (vaddr & getCanonicalAddressMask()) >> PAGE_2MSHIFT;
-	uint64_t *pdEntry = getPageDirectory(addressSpace, pdIndex);
-
-	if(!pdEntry) return false;
-	if(checkFlag(*pdEntry, BIT(7))) {
-		*pdEntry = (flags & ~PT_ADDRMASK) | paddr | BIT(7);
-	} else {
-		uint64_t *ptEntry = (uint64_t *)(*pdEntry & PT_ADDRMASK);
 		_iter(512) {
-			ptEntry[i] = (flags & ~PT_ADDRMASK) | paddr + (i << PAGE_4KSHIFT) | BIT(7);
+			ptEntry[i] = pageAddress | PAGE_P | PAGE_RW | BIT(7);
+			pageAddress += PAGE_4K;
 		}
+		*pdEntry = (uint64_t)ptEntry | (*pdEntry & ~(PT_ADDRMASK | BIT(7)));
 	}
 
-	invalidateTLB((void *)vaddr);
+	ptEntry = (uint64_t *)(*pdEntry & PT_ADDRMASK);
+	ptEntry[ptIndex] = paddr | flags;
 
-	return true;
+	AsmHelper::invlpg(vaddr);
 }
 
-bool mapPages(uintptr_t paddr, uintptr_t vaddr, uint64_t pageCount, uint64_t flags) {
-	bool addressSpace = !checkFlag(vaddr, BIT(63));
-	uint32_t pdIndex = (vaddr & getCanonicalAddressMask()) >> PAGE_2MSHIFT;
-	if(!getPageDirectory(addressSpace, pdIndex + (pageCount + 511) / 512)) return false;
+void map2MPages(uintptr_t paddr, uintptr_t vaddr, uint64_t flags, uint64_t count) {
+	uint64_t *pdEntry = nullptr;
 
-	while(pageCount) {
-		if((vaddr & PAGE_2MMASK) >> PAGE_4KSHIFT) {
-		_:
-			map4KPage(paddr, vaddr, flags);
-			paddr += PAGE_4K;
-			vaddr += PAGE_4K;
-			--pageCount;
+	_iter(count) {
+		pdEntry = getPageDirectory((vaddr >> PAGE_2MSHIFT) + i);
+		SHOWVAL(pdEntry);
+		if(checkFlag(*pdEntry, BIT(7))) {
+			*pdEntry = paddr | flags | BIT(7);
+			paddr += PAGE_2M;
+			AsmHelper::invlpg(vaddr + (i << PAGE_2MSHIFT));
 		} else {
-			if(pageCount >= 512) {
-				if((paddr & PAGE_2MMASK) >> PAGE_4KSHIFT) goto _;	 //	映射2mb大页 物理地址和虚拟地址都要2mb对齐 任意一个地址没有2mb对齐就4kb映射
-				map2MPage(paddr, vaddr, flags);
-				paddr += PAGE_2M;
-				vaddr += PAGE_2M;
-				pageCount -= 512;
-			} else {
-				goto _;
+			uint64_t *ptEntry = (uint64_t *)(*pdEntry & PT_ADDRMASK);
+			__iter(j, 512) {
+				ptEntry[j] = paddr | flags | BIT(7);
+				paddr += PAGE_4K;
+				AsmHelper::invlpg(vaddr + (i << PAGE_2MSHIFT) + (j << PAGE_4KSHIFT));
 			}
 		}
 	}
+}
+
+//	TODO	优化这个函数
+bool mmap(uintptr_t paddr, uintptr_t vaddr, uint64_t flags, uint64_t count) {
+	//	检查地址是否规范且4kb对齐,和pageCount是否==0
+	if(!isAddressCanonical(paddr) || !isAddressCanonical(vaddr) || (paddr & PAGE_4KMASK) || (vaddr & PAGE_4KMASK) || count == 0) return false;
+	vaddr &= getCanonicalAddressMask();
+
+	//	检查是否超过限制
+	uint32_t pdeIndex = vaddr >> PAGE_2MSHIFT;
+	if((pdeIndex + __divceil(count, 512)) >> (virtualAddressBits - 21)) return false;
+
+	flags &= ~PT_ADDRMASK;
+
+	while(count) {
+		if(count >= 512 && ((paddr & PAGE_2MMASK) == 0 || (vaddr & PAGE_2MMASK) == 0)) {
+			uint64_t count2m = count / 512;
+			map2MPages(paddr, vaddr, flags, count2m);
+			count2m *= PAGE_2M;
+			paddr += count2m;
+			vaddr += count2m;
+			count &= 0x1ff;
+		} else {
+			map4KPage(paddr, vaddr, flags);
+			paddr += PAGE_4K;
+			vaddr += PAGE_4K;
+			--count;
+		}
+	}
 
 	return true;
 }
+
+bool munmap(uintptr_t vaddr, uint64_t count) {
+	return mmap(vaddr, vaddr, (vaddr >> physicalAddressBits) ? 0 : PAGE_P | PAGE_RW, count);
+}
+
 }	 // namespace zero::Arch::Paging

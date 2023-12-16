@@ -2,26 +2,26 @@
 
 namespace zero::String {
 
-static inline const char *
+inline const char *
 toLowerCase(const char *str) {
 	char *s = (char *)str;
-	_iter(length(str)) {
+	_iter(__length(str)) {
 		if(str[i] >= 'A' && str[i] <= 'Z') s[i] += 32;
 	}
 
 	return str;
 }
 
-static inline index_t
+inline index_t
 indexOf(const char *str, char c) {
-	_iter(length(str)) {
+	_iter(__length(str)) {
 		if(str[i] == c) return i;
 	}
 
 	return -1;
 }
 
-static inline uint64_t
+inline uint64_t
 parseHex(const char *str, size_t len) {
 	uint64_t result = 0;
 	const char *hexDigits = "0123456789abcdef";
@@ -36,30 +36,30 @@ parseHex(const char *str, size_t len) {
 	return result;
 }
 
-static inline uint8_t
+inline uint8_t
 parseHexByte(const char *str) {
 	return parseHex(str, 2);
 }
 
-static inline uint16_t
+inline uint16_t
 parseHexShort(const char *str) {
 	return parseHex(str, 4);
 }
 
-static inline uint32_t
+inline uint32_t
 parseHexInt(const char *str) {
 	return parseHex(str, 8);
 }
 
-static inline uint64_t
+inline uint64_t
 parseHexLong(const char *str) {
 	return parseHex(str, 16);
 }
 
-static inline int64_t
+inline int64_t
 parseInt(const char *str) {
 	int64_t result = 0;
-	size_t len = length(str);
+	size_t len = __length(str);
 	bool isNegative = false;
 
 	if(str[0] == '-') {
@@ -68,7 +68,7 @@ parseInt(const char *str) {
 		len--;
 	}
 
-	for(int i = 0; i < len; i++) {
+	for(size_t i = 0; i < len; i++) {
 		if(str[i] < '0' || str[i] > '9') break;
 		result *= 10;
 		result += str[i] - '0';
@@ -77,7 +77,7 @@ parseInt(const char *str) {
 	return isNegative ? (-result) : result;
 }
 
-static inline bool
+inline bool
 startsWith(const char *str, const char *prefix) {
 	const char *s = str;
 	while(*s && *s == *prefix) {
@@ -88,7 +88,7 @@ startsWith(const char *str, const char *prefix) {
 	return *prefix == 0;
 }
 
-static inline bool
+inline bool
 compare(const char *s1, const char *s2) {
 	while(*s1 != 0 && *s1++ == *s2++)
 		;

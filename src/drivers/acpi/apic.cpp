@@ -15,7 +15,7 @@ static uint8_t *ioapicPtr = nullptr;
 static uint8_t *lapicPtr = nullptr;
 static bool x2apicEnabled = false;
 
-void writeLApic(uint32_t reg, uint32_t value) {
+void writeLApic(uint32_t reg, uint64_t value) {
 	if(x2apicEnabled) {
 		AsmHelper::wrmsr(0x800 + (reg >> 4), value);
 	} else {
@@ -23,7 +23,7 @@ void writeLApic(uint32_t reg, uint32_t value) {
 	}
 }
 
-uint32_t
+uint64_t
 readLApic(uint32_t reg) {
 	return x2apicEnabled ? AsmHelper::rdmsr(0x800 + (reg >> 4)) : *(uint32_t *)(lapicPtr + reg);
 }
@@ -101,10 +101,19 @@ void ioApicLevelAck(uint8_t irq) {
 	writeIOApic(0xb0, irq);
 }
 
-void sendLApicIpi(uint32_t dest, uint32_t value) {
-	writeLApic(0x310, x2apicEnabled ? dest : dest << 24);
-	writeLApic(0x300, (Apic::readLApic(0x300) & 0xfff00000) | value);
+void sendIpi(uint32_t dest, uint64_t value) {
+	if(x2apicEnabled) {
+		writeLApic(0x300, (uint64_t)dest << 32 | value);
+	} else {
+		writeLApic(0x310, dest << 24);
+		writeLApic(0x300, (Apic::readLApic(0x300) & 0xfff00000) | value);
+	}
+
 	while(readLApic(0x300) & BIT(12)) ASM("pause");
+}
+
+bool isX2apicEnabled() {
+	return x2apicEnabled;
 }
 
 static void
@@ -154,10 +163,11 @@ void initialize(Madt *table) {
 
 void enableTimer() {
 	ASM("cli");
+	Logger::log(LogLevel::DEBUG, "apic timer frequency is @ microsecond", timerFrequency);
 	Apic::writeLApic(0x3e0, 0b1011);	//	除数为1
 	Apic::writeLApic(0x380, ~0u);			//	清零计时器
 
-	Hpet::sleep(timerFrequency, TimeUnit::MILLISECONDS);
+	Hpet::sleep(timerFrequency, TimeUnit::MICROSECONDS);
 
 	uint32_t ticks = ~Apic::readLApic(0x390);
 
