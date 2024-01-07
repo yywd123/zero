@@ -2,6 +2,7 @@
 #include <elf.h>
 
 #include <zero/arch/processor.hpp>
+#include <zero/arch/smp.hpp>
 #include <zero/arch/paging.hpp>
 #include <zero/mm/pageAllocator.hpp>
 
@@ -53,6 +54,8 @@ extern "C" EFIAPI LightEfi::Status _start(LightEfi::Handle imageHandle, LightEfi
 	Arch::Paging::initialize();
 
 	Drivers::Acpi::initialize(systemTable->configurationTables);
+
+	Logger::log(LogLevel::INFO, "@ processor cores up", (int)Arch::SMP::activeCores());
 
 	Logger::log(LogLevel::INFO, "Welcome to zero, Ciallo~(< Ow<)^");
 	Logger::log(LogLevel::INFO, "Build on @ @", __DATE__, __TIME__);

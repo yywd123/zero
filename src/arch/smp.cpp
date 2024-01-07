@@ -4,23 +4,29 @@
 #include <drivers/acpi/apic.hpp>
 #include <drivers/acpi/hpet.hpp>
 
+#include <zero/mm/pageAllocator.hpp>
+
 #include <utils/logger.hpp>
 
 using namespace Drivers::Acpi;
 
 extern_binary(ap);
 
-static uint32_t _activeCores = 1;
-
+static uint32_t __activeCores = 1;
+static SpinLock __apLock;
 namespace zero::Arch::SMP {
 
 static void apMain() {
-	Logger::log(LogLevel::INFO, "smp core");
+	++__activeCores;
+	__apLock.release();
 	loop;
 }
 
 static void startUpAp(uint32_t apicId) {
-	Logger::log(LogLevel::DEBUG, "starting up core: apicId=@", apicId);
+	*((void **)0x7c10) = Memory::PageAllocator::alloc4KPages(4);
+
+	__apLock.acquire();
+
 	Apic::sendIpi(apicId, Apic::INTR_INIT | Apic::IPI_ASSERT);
 	Apic::sendIpi(apicId, Apic::INTR_INIT);
 
@@ -31,9 +37,8 @@ static void startUpAp(uint32_t apicId) {
 
 void startUpAllAps(Madt *table) {
 	__builtin_memcpy((void *)apBootstrap, (const void *)&__ap, sizeof_binary(ap));
-	*((uint32_t *)0x7c00) = (uint32_t)(uintptr_t)Arch::Paging::getPageLevelMax();
+	*((uintptr_t *)0x7c00) = (uintptr_t)Arch::Paging::getPageLevelMax();
 	*((uintptr_t *)0x7c08) = (uintptr_t)&apMain;
-	Logger::log(LogLevel::INFO, "addr=@", *((uintptr_t *)0x7c08));
 	bool x2apicEnabled = Apic::isX2apicEnabled();
 	uint8_t bspId = 0;
 	ASM("cpuid\n\t"
@@ -59,7 +64,7 @@ void startUpAllAps(Madt *table) {
 }
 
 uint32_t activeCores() {
-	return _activeCores;
+	return __activeCores;
 }
 
 }	 // namespace zero::Arch::SMP

@@ -2,7 +2,7 @@ org 0x8000
 
 bits 16
 
-lidt [idtr]
+cli
 
 mov eax, 10100000b
 mov cr4, eax
@@ -21,7 +21,7 @@ mov cr0, ebx
 
 lgdt [gdtr]
 
-jmp 1 << 3:LongMode
+jmp 1 << 3:_
 
 gdt:
   dq 0x0000000000000000
@@ -30,16 +30,19 @@ gdt:
 gdtr:
   dw $ - gdt - 1
   dd gdt
-idtr:
-  dw 0
-  dd 0
+
 bits 64
-LongMode:
+_:
   mov ax, 0
   mov ds, ax
   mov es, ax
   mov fs, ax
   mov gs, ax
   mov ss, ax
+
+  mov qword rsp, [0x7c10]
+  mov rbp, rsp
+
+  call [0x7c08]
 
   hlt

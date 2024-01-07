@@ -11,13 +11,11 @@ typedef struct {
 	LightEfi::Memory::Type type;
 	uint32_t pad;
 	uintptr_t physicalStart;
-	uintptr_t virtualStart;
-	uint32_t pageCount;	 //  4kb页
-	uint32_t freePageCount;
+	uint64_t freePageCount;
+	uint64_t pageCount;	 //  4kb页
 	uint64_t attribute;
 
-	uint32_t allocationBase;
-	uint32_t reserved;
+	uint64_t allocationBase;
 } __packed PageBlock;
 
 namespace zero::Memory::PageAllocator {
