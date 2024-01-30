@@ -9,51 +9,51 @@
 
 //	基础定义
 
-constexpr uint64_t EFI_SPECIFICATION_MAJOR_REVISION = 2;
-constexpr uint64_t EFI_SPECIFICATION_MINOR_REVISION = 100;
+#define EFI_SPECIFICATION_MAJOR_REVISION 2
+#define EFI_SPECIFICATION_MINOR_REVISION 100
 
 #define EFIAPI __attribute__((ms_abi))
 
 #define EFIMAKEERR(a) (a | BIT(63))
 #define EFI_ERROR(a) (a & BIT(63))
 
-constexpr uint64_t EFI_SUCCESS = 0;
-constexpr uint64_t EFI_LOAD_ERROR = EFIMAKEERR(1);
-constexpr uint64_t EFI_INVALID_PARAMETER = EFIMAKEERR(2);
-constexpr uint64_t EFI_UNSUPPORTED = EFIMAKEERR(3);
-constexpr uint64_t EFI_BAD_BUFFER_SIZE = EFIMAKEERR(4);
-constexpr uint64_t EFI_BUFFER_TOO_SMALL = EFIMAKEERR(5);
-constexpr uint64_t EFI_NOT_READY = EFIMAKEERR(6);
-constexpr uint64_t EFI_DEVICE_ERROR = EFIMAKEERR(7);
-constexpr uint64_t EFI_WRITE_PROTECTED = EFIMAKEERR(8);
-constexpr uint64_t EFI_OUT_OF_RESOURCES = EFIMAKEERR(9);
-constexpr uint64_t EFI_VOLUME_CORRUPTED = EFIMAKEERR(10);
-constexpr uint64_t EFI_VOLUME_FULL = EFIMAKEERR(11);
-constexpr uint64_t EFI_NO_MEDIA = EFIMAKEERR(12);
-constexpr uint64_t EFI_MEDIA_CHANGED = EFIMAKEERR(13);
-constexpr uint64_t EFI_NOT_FOUND = EFIMAKEERR(14);
-constexpr uint64_t EFI_ACCESS_DENIED = EFIMAKEERR(15);
-constexpr uint64_t EFI_NO_RESPONSE = EFIMAKEERR(16);
-constexpr uint64_t EFI_NO_MAPPING = EFIMAKEERR(17);
-constexpr uint64_t EFI_TIMEOUT = EFIMAKEERR(18);
-constexpr uint64_t EFI_NOT_STARTED = EFIMAKEERR(19);
-constexpr uint64_t EFI_ALREADY_STARTED = EFIMAKEERR(20);
-constexpr uint64_t EFI_ABORTED = EFIMAKEERR(21);
-constexpr uint64_t EFI_ICMP_ERROR = EFIMAKEERR(22);
-constexpr uint64_t EFI_TFTP_ERROR = EFIMAKEERR(23);
-constexpr uint64_t EFI_PROTOCOL_ERROR = EFIMAKEERR(24);
-constexpr uint64_t EFI_INCOMPATIBLE_VERSION = EFIMAKEERR(25);
-constexpr uint64_t EFI_SECURITY_VIOLATION = EFIMAKEERR(26);
-constexpr uint64_t EFI_CRC_ERROR = EFIMAKEERR(27);
-constexpr uint64_t EFI_END_OF_MEDIA = EFIMAKEERR(28);
-constexpr uint64_t EFI_END_OF_FILE = EFIMAKEERR(31);
-constexpr uint64_t EFI_INVALID_LANGUAGE = EFIMAKEERR(32);
-constexpr uint64_t EFI_COMPROMISED_DATA = EFIMAKEERR(33);
+#define EFI_SUCCESS 0
+#define EFI_LOAD_ERROR EFIMAKEERR(1)
+#define EFI_INVALID_PARAMETER EFIMAKEERR(2)
+#define EFI_UNSUPPORTED EFIMAKEERR(3)
+#define EFI_BAD_BUFFER_SIZE EFIMAKEERR(4)
+#define EFI_BUFFER_TOO_SMALL EFIMAKEERR(5)
+#define EFI_NOT_READY EFIMAKEERR(6)
+#define EFI_DEVICE_ERROR EFIMAKEERR(7)
+#define EFI_WRITE_PROTECTED EFIMAKEERR(8)
+#define EFI_OUT_OF_RESOURCES EFIMAKEERR(9)
+#define EFI_VOLUME_CORRUPTED EFIMAKEERR(10)
+#define EFI_VOLUME_FULL EFIMAKEERR(11)
+#define EFI_NO_MEDIA EFIMAKEERR(12)
+#define EFI_MEDIA_CHANGED EFIMAKEERR(13)
+#define EFI_NOT_FOUND EFIMAKEERR(14)
+#define EFI_ACCESS_DENIED EFIMAKEERR(15)
+#define EFI_NO_RESPONSE EFIMAKEERR(16)
+#define EFI_NO_MAPPING EFIMAKEERR(17)
+#define EFI_TIMEOUT EFIMAKEERR(18)
+#define EFI_NOT_STARTED EFIMAKEERR(19)
+#define EFI_ALREADY_STARTED EFIMAKEERR(20)
+#define EFI_ABORTED EFIMAKEERR(21)
+#define EFI_ICMP_ERROR EFIMAKEERR(22)
+#define EFI_TFTP_ERROR EFIMAKEERR(23)
+#define EFI_PROTOCOL_ERROR EFIMAKEERR(24)
+#define EFI_INCOMPATIBLE_VERSION EFIMAKEERR(25)
+#define EFI_SECURITY_VIOLATION EFIMAKEERR(26)
+#define EFI_CRC_ERROR EFIMAKEERR(27)
+#define EFI_END_OF_MEDIA EFIMAKEERR(28)
+#define EFI_END_OF_FILE EFIMAKEERR(31)
+#define EFI_INVALID_LANGUAGE EFIMAKEERR(32)
+#define EFI_COMPROMISED_DATA EFIMAKEERR(33)
 
-constexpr uint64_t EFI_WARN_UNKOWN_GLYPH = 1;
-constexpr uint64_t EFI_WARN_DELETE_FAILURE = 2;
-constexpr uint64_t EFI_WARN_WRITE_FAILURE = 3;
-constexpr uint64_t EFI_WARN_BUFFER_TOO_SMALL = 4;
+#define EFI_WARN_UNKOWN_GLYPH (1)
+#define EFI_WARN_DELETE_FAILURE (2)
+#define EFI_WARN_WRITE_FAILURE (3)
+#define EFI_WARN_BUFFER_TOO_SMALL (4)
 
 namespace LightEfi {
 
@@ -122,7 +122,7 @@ typedef Status(EFIAPI *SetVituralMemoryMap)(uint64_t memoryMapSize,
 																						MemoryDescriptor *virtualMap);
 
 typedef enum class RuntimePointerType {
-	OptionalPointer = 1,
+	OptionalPointer,
 	InternalFunction,
 	InternalPointer
 } RuntimePointerType;
@@ -140,24 +140,23 @@ namespace Event {
 typedef uint64_t TaskPriorityLevel;
 typedef void *Event;
 
-constexpr uint64_t TPL_APPLICATION = 4;
-constexpr uint64_t TPL_CALLBACK = 8;
-constexpr uint64_t TPL_NOTIFY = 16;
-constexpr uint64_t TPL_HIGH_LEVEL = 31;
+#define TPL_APPLICATION (4)
+#define TPL_CALLBACK (8)
+#define TPL_NOTIFY (16)
+#define TPL_HIGH_LEVEL (31)
 
 typedef TaskPriorityLevel(EFIAPI *RaiseTaskPriorityLevel)(
 		TaskPriorityLevel tpl);
 typedef void(EFIAPI *RestoreTaskPriorityLevel)(TaskPriorityLevel tpl);
 
-constexpr uint64_t EVT_TIMER = BIT(31);
-constexpr uint64_t EVT_RUNTIME = BIT(30);
-constexpr uint64_t EVT_RUNTIME_CONTEXT = BIT(29);
-constexpr uint64_t EVT_NOTIFY_SIGNAL = BIT(9);
-constexpr uint64_t EVT_NOTIFY_WAIT = BIT(8);
+#define EVT_TIMER BIT(31)
+#define EVT_RUNTIME BIT(30)
+#define EVT_RUNTIME_CONTEXT BIT(29)
+#define EVT_NOTIFY_SIGNAL BIT(9)
+#define EVT_NOTIFY_WAIT BIT(8)
 
-constexpr uint64_t EVT_SIGNAL_EXIT_BOOT_SERVICES = EVT_NOTIFY_SIGNAL | 1;
-constexpr uint64_t EVT_SIGNAL_VIRTUAL_ADDRESS_CHANGE =
-		EVT_RUNTIME | EVT_RUNTIME_CONTEXT | EVT_NOTIFY_SIGNAL | 2;
+#define EVT_SIGNAL_EXIT_BOOT_SERVICES (EVT_NOTIFY_SIGNAL | 1)
+#define EVT_SIGNAL_VIRTUAL_ADDRESS_CHANGE (EVT_RUNTIME | EVT_RUNTIME_CONTEXT | EVT_NOTIFY_SIGNAL | 2)
 
 typedef enum class TimerDelayType {
 	Cancel,
@@ -181,41 +180,41 @@ typedef Status(EFIAPI *CheckEvent)(Event event);
 typedef Status(EFIAPI *CreateEventEx)(uint32_t type,
 																			TaskPriorityLevel notifyTpl,
 																			EventCallback callback,
-																			void *notifyContext, GUID eventGroup,
+																			void *notifyContext, Guid eventGroup,
 																			Event *event);
 }	 // namespace Event
 
-typedef enum class InterfaceType { NativeInterface } InterfaceType;
+enum class InterfaceType { NativeInterface };
 
-typedef enum class ProtocolSearchType {
+enum class ProtocolSearchType {
 	AllHandles,
 	ByRegisterNotify,
 	ByProtocol
-} ProtocolSearchType;
+};
 
 typedef Status(EFIAPI *InstallProtocolInterface)(Handle *Handle,
-																								 GUID *protocolGuid,
+																								 Guid *protocolGuid,
 																								 InterfaceType type,
 																								 void *interface);
 typedef Status(EFIAPI *ReinstallProtocolInterface)(Handle handle,
-																									 GUID *protocolGuid,
+																									 Guid *protocolGuid,
 																									 void *oldInterface,
 																									 void *newInterface);
 typedef Status(EFIAPI *UninstallProtocolInterface)(Handle handle,
-																									 GUID *protocolGuid,
+																									 Guid *protocolGuid,
 																									 void *interface);
-typedef Status(EFIAPI *HandleProtocol)(Handle handle, GUID *protocolGuid,
+typedef Status(EFIAPI *HandleProtocol)(Handle handle, Guid *protocolGuid,
 																			 void **Interface);
-typedef Status(EFIAPI *RegisterProtocolNotify)(GUID *protocolGuid,
+typedef Status(EFIAPI *RegisterProtocolNotify)(Guid *protocolGuid,
 																							 Event::Event event,
 																							 void **registration);
 typedef Status(EFIAPI *LocateHandle)(ProtocolSearchType searchType,
-																		 GUID *protocolGuid, void *searchKey,
+																		 Guid *protocolGuid, void *searchKey,
 																		 uint64_t *bufferSize, Handle *buffer);
-typedef Status(EFIAPI *LocateDevicePath)(GUID *protocolGuid,
+typedef Status(EFIAPI *LocateDevicePath)(Guid *protocolGuid,
 																				 DevicePath **devicePath,
 																				 Handle *device);
-typedef Status(EFIAPI *InstallConfigurationTable)(GUID *vendorGuid,
+typedef Status(EFIAPI *InstallConfigurationTable)(Guid *vendorGuid,
 																									void *table);
 
 typedef Status(EFIAPI *LoadImage)(bool bootPolicy, Handle parentImageHandle,
@@ -245,18 +244,18 @@ typedef Status(EFIAPI *DisconnectController)(Handle controllerHandle,
 																						 Handle driverImageHandle,
 																						 Handle childHandle);
 
-constexpr uint64_t EFI_OPEN_PROTOCOL_BY_HANDLE_PROTOCOL = BIT(0);
-constexpr uint64_t EFI_OPEN_PROTOCOL_GET_PROTOCOL = BIT(1);
-constexpr uint64_t EFI_OPEN_PROTOCOL_TEST_PROTOCOL = BIT(2);
-constexpr uint64_t EFI_OPEN_PROTOCOL_BY_CHILD_CONTROLLER = BIT(3);
-constexpr uint64_t EFI_OPEN_PROTOCOL_BY_DRIVER = BIT(4);
-constexpr uint64_t EFI_OPEN_PROTOCOL_EXCLUSIVE = BIT(5);
+#define EFI_OPEN_PROTOCOL_BY_HANDLE_PROTOCOL BIT(0)
+#define EFI_OPEN_PROTOCOL_GET_PROTOCOL BIT(1)
+#define EFI_OPEN_PROTOCOL_TEST_PROTOCOL BIT(2)
+#define EFI_OPEN_PROTOCOL_BY_CHILD_CONTROLLER BIT(3)
+#define EFI_OPEN_PROTOCOL_BY_DRIVER BIT(4)
+#define EFI_OPEN_PROTOCOL_EXCLUSIVE BIT(5)
 
-typedef Status(EFIAPI *OpenProtocol)(Handle handle, GUID *protocolGuid,
+typedef Status(EFIAPI *OpenProtocol)(Handle handle, Guid *protocolGuid,
 																		 void **interface, Handle agentHandle,
 																		 Handle controllerHandle,
 																		 uint32_t attributes);
-typedef Status(EFIAPI *CloseProtocol)(Handle handle, GUID *protocolGuid,
+typedef Status(EFIAPI *CloseProtocol)(Handle handle, Guid *protocolGuid,
 																			Handle agentHandle,
 																			Handle controllerHandle);
 
@@ -268,15 +267,15 @@ typedef struct {
 } ProtocolInfomation;
 
 typedef Status(EFIAPI *OpenProtocolInfomation)(
-		Handle handle, GUID *protocolGuid, ProtocolInfomation **infomationList,
+		Handle handle, Guid *protocolGuid, ProtocolInfomation **infomationList,
 		uint64_t *listLength);
-typedef Status(EFIAPI *ProtocolsPerHandle)(Handle handle, GUID ***protocolList,
+typedef Status(EFIAPI *ProtocolsPerHandle)(Handle handle, Guid ***protocolList,
 																					 uint64_t *listLength);
 typedef Status(EFIAPI *LocateHandleBuffer)(ProtocolSearchType searchType,
-																					 GUID *protocolGuid, void *searchKey,
+																					 Guid *protocolGuid, void *searchKey,
 																					 uint64_t *listLength,
 																					 Handle **handleList);
-typedef Status(EFIAPI *LocateProtocol)(GUID *protocolGuid, void *registration,
+typedef Status(EFIAPI *LocateProtocol)(Guid *protocolGuid, void *registration,
 																			 void **interface);
 typedef Status(EFIAPI *InstallMultipleProtocolInterfaces)(Handle *handle, ...);
 typedef Status(EFIAPI *UninstallMultipleProtocolInterfaces)(Handle handle, ...);
@@ -316,24 +315,24 @@ typedef Status(EFIAPI *SetWakeupTime)(bool rnable, Time *time);
 		}                                                \
 	}
 
-constexpr uint64_t EFI_VARIABLE_NON_VOLATILE = BIT(0);
-constexpr uint64_t EFI_VARIABLE_BOOTSERVICE_ACCESS = BIT(1);
-constexpr uint64_t EFI_VARIABLE_RUNTIME_ACCESS = BIT(2);
-constexpr uint64_t EFI_VARIABLE_HARDWARE_ERROR_RECORD = BIT(3);
-constexpr uint64_t EFI_VARIABLE_AUTHENTICATED_WRITE_ACCESS = BIT(4);
-constexpr uint64_t EFI_VARIABLE_TIME_BASED_AUTHENTICATED_WRITE_ACCESS = BIT(5);
-constexpr uint64_t EFI_VARIABLE_APPEND_WRITE = BIT(6);
+#define EFI_VARIABLE_NON_VOLATILE BIT(0)
+#define EFI_VARIABLE_BOOTSERVICE_ACCESS BIT(1)
+#define EFI_VARIABLE_RUNTIME_ACCESS BIT(2)
+#define EFI_VARIABLE_HARDWARE_ERROR_RECORD BIT(3)
+#define EFI_VARIABLE_AUTHENTICATED_WRITE_ACCESS BIT(4)
+#define EFI_VARIABLE_TIME_BASED_AUTHENTICATED_WRITE_ACCESS BIT(5)
+#define EFI_VARIABLE_APPEND_WRITE BIT(6)
 
-constexpr uint64_t EFI_MAXIMUM_VARIABLE_SIZE = 1024;
+#define EFI_MAXIMUM_VARIABLE_SIZE 1024;
 
 typedef Status(EFIAPI *GetVariable)(const char16_t *variableName,
-																		GUID *vendorGuid, uint32_t *attributes,
+																		Guid *vendorGuid, uint32_t *attributes,
 																		uint64_t *dataSize, void *data);
 typedef Status(EFIAPI *GetNextVariableName)(uint64_t *variableNameSize,
 																						const char16_t *variableName,
-																						GUID *vendorGuid);
+																						Guid *vendorGuid);
 typedef Status(EFIAPI *SetVariable)(const char16_t *variableName,
-																		GUID *vendorGuid, uint32_t attributes,
+																		Guid *vendorGuid, uint32_t attributes,
 																		uint64_t dataSize, void *data);
 
 typedef enum class ResetType { Cold,
@@ -353,15 +352,15 @@ typedef struct {
 } CapsuleBlockDescriptor;
 
 typedef struct {
-	GUID capsuleGuid;
+	Guid capsuleGuid;
 	uint32_t headerSize;
 	uint32_t flags;
 	uint32_t capsuleImageSize;
 } CapsuleHeader;
 
-constexpr uint64_t CAPSULE_FLAGS_PERSIST_ACROSS_RESET = BIT(16);
-constexpr uint64_t CAPSULE_FLAGS_POPULATE_SYSTEM_TABLE = BIT(17);
-constexpr uint64_t CAPSULE_FLAGS_INITIATE_RESET = BIT(18);
+#define CAPSULE_FLAGS_PERSIST_ACROSS_RESET BIT(16)
+#define CAPSULE_FLAGS_POPULATE_SYSTEM_TABLE BIT(17)
+#define CAPSULE_FLAGS_INITIATE_RESET BIT(18)
 
 typedef Status(EFIAPI *UpdateCapsule)(CapsuleHeader **capsuleHeaderList,
 																			uint64_t listLength,
@@ -379,11 +378,10 @@ typedef Status(EFIAPI *QueryVariableInfo)(
 
 namespace LightEfi {
 
-constexpr uint64_t EFI_TABLE_REVISION =
-		((EFI_SPECIFICATION_MAJOR_REVISION << 16) | EFI_SPECIFICATION_MINOR_REVISION);
-constexpr uint64_t EFI_BOOT_SERVICES_SIGNATURE = 0x56524553544f4f42;
-constexpr uint64_t EFI_RUNTIME_SERVICES_SIGNATURE = 0x56524553544e5552;
-constexpr uint64_t EFI_SYSTEM_TABLE_SIGNATURE = 0x5453595320494249;
+#define EFI_TABLE_REVISION ((EFI_SPECIFICATION_MAJOR_REVISION << 16) | EFI_SPECIFICATION_MINOR_REVISION)
+#define EFI_BOOT_SERVICES_SIGNATURE (0x56524553544f4f42)
+#define EFI_RUNTIME_SERVICES_SIGNATURE (0x56524553544e5552)
+#define EFI_SYSTEM_TABLE_SIGNATURE (0x5453595320494249)
 
 typedef struct __TableHeader {
 	uint64_t signature;
@@ -491,12 +489,12 @@ typedef struct RuntimeServices : public __TableHeader {
 typedef struct ConfigurationTables {
 	uint64_t tableEntryCount;
 	struct {
-		GUID guid;
+		Guid guid;
 		void *table;
 	} *tables;
 
 	template<typename T>
-	T *findTable(GUID guid) {
+	T *findTable(Guid guid) {
 		for(uint64_t i = 0; i < tableEntryCount; ++i) {
 			if(tables[i].guid == guid)
 				return (T *)tables[i].table;

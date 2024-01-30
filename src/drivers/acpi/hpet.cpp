@@ -1,7 +1,5 @@
 #include <drivers/acpi/hpet.hpp>
 
-#include <utils/logger.hpp>
-
 namespace zero::Drivers::Acpi::Hpet {
 
 typedef struct {
@@ -26,14 +24,19 @@ typedef struct {
 static HpetInfo *hpetInfo = nullptr;
 static uint64_t hpetPeriod = 0;
 
-void initialize(HpetTable *hpet) {
-	hpetInfo = (HpetInfo *)hpet->hpetAddress.address;
+void initialize() {
+	auto table = Acpi::getTable<HpetTable>("HPET");
+	if(!table) {
+		printf("hpet: can't get HPET table from acpi!");
+		loop ASM("hlt");
+	}
+	hpetInfo = (HpetInfo *)table->hpetAddress.address;
 
 	uint32_t counterClockPeriod = hpetInfo->generalCapabilities >> 32;
 	hpetPeriod = counterClockPeriod / 1000000;
 
 	hpetInfo->generalConfiguration |= BIT(0);	 //  启用hpet
-	Logger::log(LogLevel::DEBUG, "acpi: hpet enabled");
+	__debug printf("hpet: enabled\n");
 }
 
 uint64_t
@@ -53,12 +56,11 @@ getPeriod() {
 
 void sleep(uint64_t nano) {
 	if(!hpetInfo) {
-		Logger::log(LogLevel::FATAL, "hpet not present or not initialized");
-		while(1)
-			;
+		printf("hpet: not initialized?\n");
+		return;
 	}
-	uint64_t targetTime = nanoTime() + nano;
-	while(nanoTime() < targetTime) ASM("nop");
+	uint64_t targetTime = hpetInfo->mainCounterValue + (nano / hpetPeriod);
+	while(hpetInfo->mainCounterValue < targetTime) ASM("pause");
 }
 
 }	 // namespace zero::Drivers::Acpi::Hpet

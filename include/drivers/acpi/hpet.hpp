@@ -6,7 +6,7 @@
 
 namespace zero::Drivers::Acpi::Hpet {
 
-void initialize(Acpi::HpetTable *hpet);
+void initialize();
 
 uint64_t nanoTime();
 

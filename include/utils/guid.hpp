@@ -2,4 +2,4 @@
 
 #include <utils/uuid.hpp>
 
-using GUID = UUID;
+using Guid = Uuid;

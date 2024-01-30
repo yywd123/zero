@@ -45,17 +45,17 @@ fn(inl)
   ret
 
 fn(rdmsr)
-  movl %edi, %ecx
+  movq %rdi, %rcx
   rdmsr
-  shlq $32, %rdx
+  salq $32, %rdx
   orq %rdx, %rax
   ret
 
 fn(wrmsr)
-  movl %edi, %ecx
-  movl %esi, %eax
-  shrq $32, %rsi
-  movl %esi, %edx
+  movq %rsi, %rdx
+  movq %rsi, %rax
+  movq %rdi, %rcx
+  shrq $32, %rdx
   wrmsr
   ret
 

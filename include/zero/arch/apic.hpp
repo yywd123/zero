@@ -1,21 +1,19 @@
 #pragma once
 
-#include <drivers/acpi/acpi.hpp>
-
 #include <utils/timeunit.hpp>
 
-namespace zero::Drivers::Acpi::Apic {
+#define APIC_TIMER_FREQ (1000)	// apic timer每产生一次中断的间隔时间 微秒为单位
 
-constexpr int8_t timerFrequency = 10;	 // apic timer每产生一次中断的间隔时间 微秒为单位
+#define INTR_FIXED 0;
+#define INTR_SMI ((0b010) << 8)
+#define INTR_NMI ((0b100) << 8)
+#define INTR_INIT ((0b101) << 8)
+#define INTR_STARTUP ((0b110) << 8)
 
-constexpr uint64_t INTR_FIXED = 0;
-constexpr uint64_t INTR_SMI = (0b010) << 8;
-constexpr uint64_t INTR_NMI = (0b100) << 8;
-constexpr uint64_t INTR_INIT = (0b101) << 8;
-constexpr uint64_t INTR_STARTUP = (0b110) << 8;
+#define IPI_ASSERT BIT(14)
+#define IPI_LEVEL_TRIGGER BIT(15)
 
-constexpr uint64_t IPI_ASSERT = BIT(14);
-constexpr uint64_t IPI_LEVEL_TRIGGER = BIT(15);
+namespace zero::Arch::Apic {
 
 typedef struct {
 	uint8_t type;
@@ -112,7 +110,8 @@ typedef struct IOApicRTE {
 	}
 } IOApicRTE;
 
-void initialize(Madt *table);
+void initialize();
+void apInitialize();
 
 void writeLApic(uint32_t reg, uint64_t value);
 uint64_t readLApic(uint32_t reg);
@@ -137,4 +136,4 @@ bool isX2apicEnabled();
 
 void enableTimer();
 
-}	 // namespace zero::Drivers::Acpi::Apic
+}	 // namespace zero::Arch::Apic

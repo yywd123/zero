@@ -1,16 +1,13 @@
 add_rules("mode.debug", "mode.release")
 
-add_cxflags("-c -g -fpic -ffreestanding -nostdlib -mcmodel=large -m64 -include basedefs.h -Wall -Werror")
+add_cxflags("-c -g -fpic -ffreestanding -nostdlib -mcmodel=large -m64 -include basedefs.h -Wall -Werror -fdata-sections -ffunction-sections")
 add_cxxflags("-std=c++20 -fno-exceptions -fno-rtti")
-set_optimize("aggressive")
+set_optimize("smallest")
 
 target("zero")
     set_kind("binary")
-    add_includedirs("include/")
-    add_files("src/*.cpp")
-    add_files("src/*/*.cpp") 
-    add_files("src/*/*/*.cpp")
-    add_files("src/*/*.S")
+    add_includedirs("include/", "libs/")
+    add_files("src/*.cpp", "src/*/*.cpp", "src/*/*/*.cpp", "src/*/*.S")
 
     before_build(function (target) 
         --  编译需要使用nasm的源文件
@@ -29,14 +26,13 @@ target("zero")
         for key,val in pairs(target:objectfiles()) do 
             objectstr = objectstr..val.." "
         end
-        os.exec("g++ "..objectstr.."-flto -nostdlib -Tlinker.ld -shared -Wl,-Bsymbolic -Wl,-gc-sections -o "..objectdir.."/zero.so")
+        os.exec("g++ "..objectstr.."-flto -nostdlib -nostartfiles -Tlinker.ld -shared -Wl,-Bsymbolic -Wl,-gc-sections -o "..objectdir.."/zero.so")
         os.mkdir(rundir)
-        os.exec("objcopy -j .text -j .data -j .reloc --target efi-app-x86_64 --strip-all "..objectdir.."/zero.so "..rundir.."/zero.unstrip.efi")
-        os.exec("objcopy -R .reloc "..rundir.."/zero.unstrip.efi "..rundir.."/zero.efi")
+        os.exec("python gen_efiimage.py "..objectdir.."/zero.so "..target:rundir())
     end)
     
     on_run(function (target) 
         os.exec("python gen_gdbinit.py "..target:objectdir().."/zero.so")
-        os.exec("sudo kvm -bios /usr/share/OVMF/OVMF_CODE.fd -net none -smp 4 -rtc base=localtime -serial stdio -m 6g -s -hda fat:rw:"..target:rundir())
+        os.exec("qemu-system-x86_64 -enable-kvm -machine q35 -bios /usr/share/OVMF/OVMF_CODE.fd -net none -smp 2 -rtc base=localtime -serial stdio -m 128m -s -hda fat:rw:"..target:rundir())
     end)
 

@@ -1,37 +1,40 @@
 #include <video/framebuffer.hpp>
 
-static Display::FramebufferProvider provider{
-		([](uint32_t, uint32_t, Display::RGBColor) {}),
-		([](uint32_t, uint32_t, uint32_t, uint32_t, Display::RGBColor) {}),
-		([](uint32_t, uint32_t, uint32_t, uint32_t, uint32_t, uint32_t) {}),
-		([]() { return 0u; }),
-		([]() { return 0u; }),
-};
-
 namespace zero::Video::Framebuffer {
 
-void setProvider(Display::FramebufferProvider fbProvider) {
-	provider = fbProvider;
+static uint32_t fn() {
+	return 0;
+}
+
+static Device currentDevice{
+		(Fn<void, uint32_t, uint32_t, Display::RGBColor>)fn,
+		(Fn<void, uint32_t, uint32_t, uint32_t, uint32_t, Display::RGBColor>)fn,
+		(Fn<void, uint32_t, uint32_t, uint32_t, uint32_t, uint32_t, uint32_t>)fn,
+		fn,
+		fn};
+
+void useDevice(Device device) {
+	currentDevice = device;
 }
 
 void drawPixel(uint32_t x, uint32_t y, Display::RGBColor color) {
-	provider.drawPixel(x, y, color);
+	currentDevice.drawPixel(x, y, color);
 }
 
 void drawRect(uint32_t x, uint32_t y, uint32_t w, uint32_t h, Display::RGBColor color) {
-	provider.drawRect(x, y, w, h, color);
+	currentDevice.drawRect(x, y, w, h, color);
 }
 
 void copyArea(uint32_t x1, uint32_t y1, uint32_t x2, uint32_t y2, uint32_t w, uint32_t h) {
-	provider.copyArea(x1, y1, x2, y2, w, h);
+	currentDevice.copyArea(x1, y1, x2, y2, w, h);
 }
 
 uint32_t getWidth() {
-	return provider.getWidth();
+	return currentDevice.getWidth();
 }
 
 uint32_t getHeight() {
-	return provider.getHeight();
+	return currentDevice.getHeight();
 }
 
 }	 // namespace zero::Video::Framebuffer

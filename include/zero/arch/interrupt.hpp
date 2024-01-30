@@ -1,6 +1,6 @@
 #pragma once
 
-#include <zero/arch/descriptorTables.hpp>
+#include <zero/arch/descriptor_tables.hpp>
 
 namespace zero::Arch::Interrupt {
 
@@ -33,6 +33,6 @@ typedef struct {
 	uint64_t ss;
 } __packed InterruptFrame;
 
-void generateVector(DescriptorTables::InterruptDescriptor *idt);
+InterruptDescriptor *generateDescriptors(InterruptDescriptor *idt);
 
 }	 // namespace zero::Arch::Interrupt

@@ -6,7 +6,7 @@
 typedef long long index_t;
 
 #define ___iter(type, var, n) for(type var = 0; var < (type)(n); ++var)
-#define __iter(var, n) ___iter(index_t, var, n)
+#define __iter(var, n) ___iter(int, var, n)
 #define _iter(n) __iter(i, n)
 #define loop while(1)
 
@@ -27,6 +27,12 @@ typedef long long index_t;
 
 #define __UNREACHABLE __builtin_unreachable()
 
+#ifdef NDEBUG
+#define __debug if(0)
+#else
+#define __debug if(1)
+#endif
+
 #define sizeof_binary(name) ((size_t)((uint8_t *)&__end_##name - (uint8_t *)&__##name))
 
 #ifdef __cplusplus
@@ -39,3 +45,5 @@ typedef long long index_t;
 #endif
 
 #define extern_binary(name) __extern_binary(const char, name)
+
+extern "C" int printf(const char *fmt, ...);

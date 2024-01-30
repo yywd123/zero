@@ -2,7 +2,11 @@
 
 #include <light-efi/efi.hpp>
 
+#include <utils/lock.hpp>
+
 namespace zero::Memory::PageAllocator {
+
+extern SpinLock pageLock;
 
 uint64_t initialize(LightEfi::SystemTable *systemTable);
 

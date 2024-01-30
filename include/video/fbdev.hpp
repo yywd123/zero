@@ -2,7 +2,7 @@
 
 #include <zero/display/display.hpp>
 
-namespace zero::Display {
+namespace zero::Video::Framebuffer {
 
 typedef struct {
 	/**
@@ -12,7 +12,7 @@ typedef struct {
 	 * @param y 像素的y轴位置
 	 * @param color 像素的颜色
 	 */
-	Fn<void, uint32_t, uint32_t, RGBColor> drawPixel;
+	Fn<void, uint32_t, uint32_t, Display::RGBColor> drawPixel;
 
 	/**
 	 * @brief 画矩形
@@ -23,7 +23,7 @@ typedef struct {
 	 * @param h 矩形高度
 	 * @param color 矩形的颜色
 	 */
-	Fn<void, uint32_t, uint32_t, uint32_t, uint32_t, RGBColor> drawRect;
+	Fn<void, uint32_t, uint32_t, uint32_t, uint32_t, Display::RGBColor> drawRect;
 
 	/**
 	 * @brief 将显存中的某个矩形区域复制到显存的另一区域
@@ -46,6 +46,8 @@ typedef struct {
 	 * @brief 获取framebuffer的高度
 	 */
 	Fn<uint32_t> getHeight;
-} FramebufferProvider;
 
-}	 // namespace zero::Display
+	void *extension;
+} Device;
+
+}	 // namespace zero::Video::Framebuffer

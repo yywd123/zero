@@ -4,7 +4,7 @@
 
 namespace zero::Video::AsciiRenderer {
 
-constexpr Display::RGBColor defaultFontColor = 0xaaaaaa;
+#define ASCII_FONT_DEFAULT_COLOR (0xaaaaaa)
 
 /**
  * @brief 渲染一个字符

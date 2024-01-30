@@ -1,13 +1,12 @@
 #include <zero/arch/interrupt.hpp>
+#include <zero/arch/paging.hpp>
 #include <zero/task/scheduler.hpp>
 
-#include <drivers/acpi/apic.hpp>
-
-#include <utils/logger.hpp>
+#include <zero/arch/apic.hpp>
 
 namespace zero::Arch::Interrupt {
 
-void generateVector(DescriptorTables::InterruptDescriptor *idt) {
+InterruptDescriptor *generateDescriptors(InterruptDescriptor *idt) {
 	uintptr_t fn = 0;
 #define SET_ENTRY(index, isException)                \
 	getAddressFromSymbol(fn, "interruptEntry" #index); \
@@ -269,23 +268,40 @@ void generateVector(DescriptorTables::InterruptDescriptor *idt) {
 	SET_ENTRY(ff, false);
 
 #undef SET_ENTRY
+
+	return idt;
 }
 
 extern "C" InterruptFrame *
 handleInterrupt(InterruptFrame *frame) {
+	__debug {
+		uint8_t id = 0;
+		ASM("cpuid\n\t"
+				"shrl $24, %%ebx"
+				: "=b"(id)
+				: "a"(1));
+		printf("interrupt from core %d\n", id);
+	}
+
 	if(frame->irqIndex == 0x20) {
 		Task::Scheduler::schedule(frame);
-		Drivers::Acpi::Apic::lApicAck();
+		Arch::Apic::lApicAck();
 	} else if(frame->irqIndex == 0x0e) {
-		Logger::log(LogLevel::DEBUG, "#PF triggered, rip=@", frame->rip);
+		uintptr_t imageBase = 0;
+		getAddressFromSymbol(imageBase, "_imageBase");
+		printf(frame->rip >= imageBase ? "#PF triggered, rip=%p, kernel offset %p\n" : "#PF triggered, rip=%p\n", frame->rip, frame->rip - imageBase);
 		uintptr_t cr2 = 0;
 		ASM("movq %%cr2, %0"
 				: "=r"(cr2));
-		SHOWVAL(cr2);
+		printf("cr2=%p, pd=0x%x\n", cr2, *Paging::getPageDirectory(cr2 >> PAGE_2MSHIFT));
+		// *Paging::getPageDirectory(cr2 >> PAGE_2MSHIFT) = (cr2 & ~PAGE_2MMASK) | 0x83;
 		loop;
 	} else {
-		Logger::log(LogLevel::DEBUG, "irq @ rip @", (int)frame->irqIndex, frame->rip);
-		Drivers::Acpi::Apic::lApicAck();
+		uintptr_t imageBase = 0;
+		getAddressFromSymbol(imageBase, "_imageBase");
+		printf(frame->rip >= imageBase ? "irq 0x%x, rip=%p, kernel offset %p\n" : "irq 0x%x, rip=%p\n", frame->irqIndex, frame->rip, frame->rip - imageBase);
+		loop;
+		Arch::Apic::lApicAck();
 	}
 
 	// loop;

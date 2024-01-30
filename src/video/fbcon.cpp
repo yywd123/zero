@@ -1,13 +1,17 @@
-#include <video/framebufferConsole.hpp>
+#include <video/fbcon.hpp>
 #include <video/framebuffer.hpp>
-#include <video/asciiRenderer.hpp>
+#include <video/ascii_renderer.hpp>
+
+#include <utils/lock.hpp>
 
 static uint32_t column = 0;
 static uint32_t row = 0;
 static uint32_t cursorX = 0;
 static uint32_t cursorY = 0;
 
-static Display::RGBColor fontColor = Video::AsciiRenderer::defaultFontColor;
+static Display::RGBColor fontColor = ASCII_FONT_DEFAULT_COLOR;
+
+static SpinLock lock;
 
 namespace zero::Video::FbConsole {
 
@@ -53,7 +57,9 @@ void print(char c) {
 }
 
 void print(const char *str) {
+	lock.acquire();
 	while(*str != 0) print(*str++);
+	lock.release();
 }
 
 }	 // namespace zero::Video::FbConsole

@@ -1,10 +1,10 @@
 #pragma once
 
-#include <interface/display/framebufferProvider.hpp>
+#include <video/fbdev.hpp>
 
 namespace zero::Video::Framebuffer {
 
-void setProvider(Display::FramebufferProvider fbProvider);
+void useDevice(Device device);
 
 /**
  * @brief 画单个像素

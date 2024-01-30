@@ -13,8 +13,8 @@ extern "C" uint8_t inb(uint16_t port);
 extern "C" uint16_t inw(uint16_t port);
 extern "C" uint32_t inl(uint16_t port);
 
-extern "C" uint64_t rdmsr(uint32_t id);
-extern "C" void wrmsr(uint32_t id, uint64_t val);
+extern "C" uint64_t rdmsr(uint64_t id);
+extern "C" void wrmsr(uint64_t id, uint64_t val);
 
 extern "C" uint64_t rflags();
 

@@ -1,27 +1,7 @@
+#include <utils/string.hpp>
 #include <utils/timeunit.hpp>
-#include <utils/logger.hpp>
 
-extern "C" void *memmove(void *dest, const void *src, size_t n) {
-	uint8_t *tmp = (uint8_t *)dest;
-	const uint8_t *s = (uint8_t *)src;
-
-	if(dest <= src) {
-		while(n--)
-			*tmp++ = *s++;
-	} else {
-		tmp += n;
-		s += n;
-		while(n--)
-			*--tmp = *--s;
-	}
-	return dest;
-}
-
-extern "C" void *memcpy(void *dest, const void *src, size_t n) {
-	if(dest == src) return dest;
-	ASM("cld\n\trep movsb" ::"rdi"(dest), "rsi"(src), "c"(n));
-	return dest;
-}
+#include <video/fbcon.hpp>
 
 extern "C" int memcmp(const void *buf1, const void *buf2, size_t size) {
 	size_t i = 0;
@@ -36,16 +16,61 @@ extern "C" int memcmp(const void *buf1, const void *buf2, size_t size) {
 	return 0;
 }
 
-extern "C" void *memset(void *p, int data, size_t size) {
-	uint8_t *p1 = (uint8_t *)p;
-	for(uint64_t i = 0; i < size; ++i) {
-		p1[i] = (uint8_t)data;
+namespace zero {
+namespace String {
+const char *toLowerCase(const char *str) {
+	char *s = (char *)str;
+	_iter(__length(str)) {
+		if(str[i] >= 'A' && str[i] <= 'Z') s[i] += 32;
 	}
 
-	return p;
+	return str;
 }
 
-namespace zero::TimeUnit {
+index_t indexOf(const char *str, char c) {
+	_iter(__length(str)) {
+		if(str[i] == c) return i;
+	}
+
+	return -1;
+}
+
+uint64_t parseHex(const char *str, size_t len) {
+	uint64_t result = 0;
+	const char *hexDigits = "0123456789abcdef";
+
+	_iter(len) {
+		index_t j = 0;
+		if(str[i] == 0 || (j = indexOf(hexDigits, str[i])) == -1) break;
+		result *= 16;
+		result += j;
+	}
+
+	return result;
+}
+
+int64_t parseInt(const char *str) {
+	int64_t result = 0;
+	size_t len = __length(str);
+	bool isNegative = false;
+
+	if(str[0] == '-') {
+		isNegative = true;
+		str++;
+		len--;
+	}
+
+	for(size_t i = 0; i < len; i++) {
+		if(str[i] < '0' || str[i] > '9') break;
+		result *= 10;
+		result += str[i] - '0';
+	}
+
+	return isNegative ? (-result) : result;
+}
+}	 // namespace String
+
+namespace TimeUnit {
 
 inline uint64_t
 x(uint64_t a, uint64_t b, uint64_t over) {
@@ -138,8 +163,27 @@ convert(Unit inputUnit, uint64_t time, Unit outputUnit) {
 	return 0;
 }
 
-}	 // namespace zero::TimeUnit
+}	 // namespace TimeUnit
+}	 // namespace zero
 
-namespace zero::Logger {
-SpinLock loggerLock;
+#define NANOPRINTF_USE_FIELD_WIDTH_FORMAT_SPECIFIERS 1
+#define NANOPRINTF_USE_PRECISION_FORMAT_SPECIFIERS 1
+#define NANOPRINTF_USE_LARGE_FORMAT_SPECIFIERS 1
+#define NANOPRINTF_USE_FLOAT_FORMAT_SPECIFIERS 1
+#define NANOPRINTF_USE_BINARY_FORMAT_SPECIFIERS 1
+#define NANOPRINTF_USE_WRITEBACK_FORMAT_SPECIFIERS 1
+
+#define NANOPRINTF_IMPLEMENTATION
+#include <nanoprintf/nanoprintf.h>
+
+#define PRINTBUF_SZ 0x200
+
+extern "C" int printf(const char *fmt, ...) {
+	va_list ap;
+	va_start(ap, fmt);
+	char printBuf[PRINTBUF_SZ] = {0};
+	int i = npf_vsnprintf(printBuf, PRINTBUF_SZ, fmt, ap);
+	va_end(ap);
+	Video::FbConsole::print((const char *)printBuf);
+	return i;
 }

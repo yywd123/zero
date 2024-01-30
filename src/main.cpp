@@ -2,18 +2,17 @@
 #include <elf.h>
 
 #include <zero/arch/processor.hpp>
-#include <zero/arch/smp.hpp>
 #include <zero/arch/paging.hpp>
-#include <zero/mm/pageAllocator.hpp>
+#include <zero/mm/page_allocator.hpp>
 
-#include <drivers/efi/gopFramebuffer.hpp>
+#include <drivers/efi/gop.hpp>
+
 #include <drivers/acpi/acpi.hpp>
-#include <drivers/acpi/apic.hpp>
+#include <zero/arch/apic.hpp>
 #include <drivers/acpi/hpet.hpp>
 
 #include <video/framebuffer.hpp>
-
-#include <utils/logger.hpp>
+#include <video/fbcon.hpp>
 
 uint16_t __attribute__((section(".reloc"))) __relocTable[5] = {0, 0, 0xa, 0, 0};
 
@@ -39,14 +38,14 @@ extern "C" EFIAPI LightEfi::Status _start(LightEfi::Handle imageHandle, LightEfi
 		return EFI_LOAD_ERROR;
 	}
 
-	Drivers::Efi::GopFb::enableIfAvaliable(systemTable);
+	Drivers::Efi::GOP::enableIfAvaliable(systemTable);
 	Video::FbConsole::updateSize();
 
-#ifndef NDEBUG
-	uintptr_t imageBase = 0;
-	getAddressFromSymbol(imageBase, "_imageBase");
-	Logger::log(LogLevel::DEBUG, "kernel base 0x@", imageBase);
-#endif
+	__debug {
+		uintptr_t imageBase = 0;
+		getAddressFromSymbol(imageBase, "_imageBase");
+		printf("kernel base: %p\n", imageBase);
+	}
 
 	systemTable->bootServices->exitBootServices(imageHandle, Memory::PageAllocator::initialize(systemTable));
 
@@ -54,13 +53,13 @@ extern "C" EFIAPI LightEfi::Status _start(LightEfi::Handle imageHandle, LightEfi
 	Arch::Paging::initialize();
 
 	Drivers::Acpi::initialize(systemTable->configurationTables);
+	Drivers::Acpi::Hpet::initialize();
+	Arch::Apic::initialize();
 
-	Logger::log(LogLevel::INFO, "@ processor cores up", (int)Arch::SMP::activeCores());
+	printf("Welcome to zero, Ciallo~(< ^w<)~*\n");
+	printf("Build on %s %s\n", __DATE__, __TIME__);
 
-	Logger::log(LogLevel::INFO, "Welcome to zero, Ciallo~(< Ow<)^");
-	Logger::log(LogLevel::INFO, "Build on @ @", __DATE__, __TIME__);
-
-	// Drivers::Acpi::Apic::enableTimer();
+	Arch::Apic::enableTimer();
 
 	loop;
 }

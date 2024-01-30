@@ -1,21 +1,21 @@
 #pragma GCC optimize("O0")
 
-#include <drivers/acpi/apic.hpp>
+#include <zero/arch/apic.hpp>
+#include <zero/arch/asm_helpers.hpp>
+
+#include <drivers/acpi/acpi.hpp>
 #include <drivers/acpi/hpet.hpp>
-
-#include <zero/arch/asmHelper.hpp>
-
-#include <utils/logger.hpp>
 
 #include <cpuid.h>
 
-namespace zero::Drivers::Acpi::Apic {
+namespace zero::Arch::Apic {
 
 static uint8_t *ioapicPtr = nullptr;
 static uint8_t *lapicPtr = nullptr;
 static bool x2apicEnabled = false;
 
 void writeLApic(uint32_t reg, uint64_t value) {
+	printf("writeLapic: reg=0x%x, value=0x%lx\n", reg, value);
 	if(x2apicEnabled) {
 		AsmHelper::wrmsr(0x800 + (reg >> 4), value);
 	} else {
@@ -117,10 +117,10 @@ bool isX2apicEnabled() {
 }
 
 static void
-parseMadt(Acpi::Madt *madt) {
+parseMadt(Drivers::Acpi::Madt *madt) {
 	lapicPtr = (uint8_t *)(uintptr_t)madt->lapicAddr;
 	uint8_t *p = madt->data;
-	uint32_t length = madt->header.length - sizeof(Acpi::Madt);
+	uint32_t length = madt->header.length - sizeof(Drivers::Acpi::Madt);
 	while(length != 0) {
 		MadtEntry *entry = (MadtEntry *)p;
 		p += entry->length;
@@ -135,7 +135,13 @@ parseMadt(Acpi::Madt *madt) {
 	}
 }
 
-void initialize(Madt *table) {
+void initialize() {
+	auto table = Drivers::Acpi::getTable<Drivers::Acpi::Madt>("APIC");
+	if(!table) {
+		printf("apic: can't get APIC table from acpi!");
+		loop AsmHelper::hlt();
+	}
+
 	parseMadt(table);
 
 	//  禁用PIC
@@ -156,18 +162,26 @@ void initialize(Madt *table) {
 	AsmHelper::wrmsr(0x1b, msr);
 
 	x2apicEnabled = checkFlag(AsmHelper::rdmsr(0x1b), BIT(10));
-	Logger::log(LogLevel::DEBUG, "x2apicEnabled=@", x2apicEnabled);
+	__debug printf("x2apicEnabled=%d\n", x2apicEnabled);
 
 	writeLApic(0xf0, 0x1ff);
 }
 
+void apInitialize() {
+	uint64_t msr = AsmHelper::rdmsr(0x1b);
+	msr |= BIT(11);
+
+	if(x2apicEnabled) msr |= BIT(10);
+	AsmHelper::wrmsr(0x1b, msr);
+}
+
 void enableTimer() {
 	ASM("cli");
-	Logger::log(LogLevel::DEBUG, "apic timer frequency is @ microsecond", timerFrequency);
+	__debug printf("apic: timer frequency is %d microsecond\n", APIC_TIMER_FREQ);
 	Apic::writeLApic(0x3e0, 0b1011);	//	除数为1
 	Apic::writeLApic(0x380, ~0u);			//	清零计时器
 
-	Hpet::sleep(timerFrequency, TimeUnit::MICROSECONDS);
+	Drivers::Acpi::Hpet::sleep(APIC_TIMER_FREQ, TimeUnit::MICROSECONDS);
 
 	uint32_t ticks = ~Apic::readLApic(0x390);
 
@@ -176,4 +190,4 @@ void enableTimer() {
 	Apic::writeLApic(0x380, ticks);
 }
 
-}	 // namespace zero::Drivers::Acpi::Apic
+}	 // namespace zero::Arch::Apic

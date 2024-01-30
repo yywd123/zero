@@ -2,17 +2,17 @@
 
 #include <utils/string.hpp>
 
-typedef struct UUID {
+typedef struct Uuid {
 	uint32_t field1;
 	uint16_t field2;
 	uint16_t field3;
 	uint8_t field4[8];
 
-	bool operator==(const UUID &uuid) {
-		return __builtin_memcmp(this, &uuid, sizeof(UUID)) == 0;
+	bool operator==(const Uuid &uuid) {
+		return __builtin_memcmp(this, &uuid, sizeof(Uuid)) == 0;
 	}
 
-	struct UUID
+	struct Uuid
 	fromString(const char *str) {
 		const char *s = String::toLowerCase(str);
 		this->field1 = String::parseHexInt(s);
@@ -26,4 +26,4 @@ typedef struct UUID {
 
 		return *this;
 	}
-} __packed UUID;
+} __packed Uuid;

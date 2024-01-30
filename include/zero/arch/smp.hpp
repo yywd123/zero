@@ -4,9 +4,9 @@
 
 namespace zero::Arch::SMP {
 
-constexpr uint16_t apBootstrap = 0x8000;
+#define AP_BOOTSTRAP_ADDR 0x8000
 
-void startUpAllAps(Drivers::Acpi::Madt *table);
+void startUpAllAps();
 
 uint32_t activeCores();
 

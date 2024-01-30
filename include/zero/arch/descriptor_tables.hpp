@@ -1,6 +1,6 @@
 #pragma once
 
-namespace zero::Arch::DescriptorTables {
+namespace zero::Arch {
 
 typedef struct {
 private:
@@ -96,16 +96,6 @@ public:
 	}
 } __packed InterruptDescriptor;
 
-typedef struct {
-	uint32_t reserved0;
-	uintptr_t rsp[3];
-	uint64_t reserved1;
-	uintptr_t ist[7];
-	uint64_t reserved2;
-	uint16_t reserved3;
-	uint16_t iopb;
-} __packed TaskStateSegment;
-
 template<typename T>
 struct _DescriptorTable {
 	uint16_t size;
@@ -119,20 +109,4 @@ struct _DescriptorTable {
 template<typename T>
 using DescriptorTable = struct _DescriptorTable<T>;
 
-/**
- * @brief 加载给定的gdt和idt
- *
- * @param gdt gdt列表项数组
- * @param gdtEntryCount gdt列表项数组的元素数量
- * @param idt idt列表项数组
- *
- * @attention 关于gdt和idt的格式 有以下注意
- * idt:	项目数量必须为256个
- * gdt:	1. 第一个项必须置0	([0])
- * 			2. 第二个是ring0的代码段 ([1])
- * 			3. 从第三到第五个项目依次排列ring1-3的代码段	([2-4])
- * 			4. 第六个项用于tss	([5-6], 该项占两个普通项的位置)
- */
-void load(GlobalDescriptor *gdt, uint16_t gdtEntryCount, InterruptDescriptor idt[256]);
-
-}	 // namespace zero::Arch::DescriptorTables
+}	 // namespace zero::Arch
