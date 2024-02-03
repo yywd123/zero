@@ -274,32 +274,33 @@ InterruptDescriptor *generateDescriptors(InterruptDescriptor *idt) {
 
 extern "C" InterruptFrame *
 handleInterrupt(InterruptFrame *frame) {
-	__debug {
-		uint8_t id = 0;
-		ASM("cpuid\n\t"
-				"shrl $24, %%ebx"
-				: "=b"(id)
-				: "a"(1));
-		printf("interrupt from core %d\n", id);
-	}
+	// __debug {
+	// 	uint8_t id = 0;
+	// 	ASM("cpuid\n\t"
+	// 			"shrl $24, %%ebx"
+	// 			: "=b"(id)
+	// 			: "a"(1));
+	// 	klogd("interrupt from core %d\n", id);
+	// }
 
 	if(frame->irqIndex == 0x20) {
-		Task::Scheduler::schedule(frame);
+		frame = Task::Scheduler::schedule(frame);
 		Arch::Apic::lApicAck();
 	} else if(frame->irqIndex == 0x0e) {
 		uintptr_t imageBase = 0;
 		getAddressFromSymbol(imageBase, "_imageBase");
-		printf(frame->rip >= imageBase ? "#PF triggered, rip=%p, kernel offset %p\n" : "#PF triggered, rip=%p\n", frame->rip, frame->rip - imageBase);
+		klogd(frame->rip >= imageBase ? "#PF triggered, rip=%p, kernel offset %p\n" : "#PF triggered, rip=%p\n", frame->rip, frame->rip - imageBase);
 		uintptr_t cr2 = 0;
 		ASM("movq %%cr2, %0"
 				: "=r"(cr2));
-		printf("cr2=%p, pd=0x%x\n", cr2, *Paging::getPageDirectory(cr2 >> PAGE_2MSHIFT));
+		klogd("cr2=%p, pd=0x%x\n", cr2, *Paging::getPageDirectory(cr2 >> PAGE_2MSHIFT));
 		// *Paging::getPageDirectory(cr2 >> PAGE_2MSHIFT) = (cr2 & ~PAGE_2MMASK) | 0x83;
 		loop;
 	} else {
 		uintptr_t imageBase = 0;
 		getAddressFromSymbol(imageBase, "_imageBase");
-		printf(frame->rip >= imageBase ? "irq 0x%x, rip=%p, kernel offset %p\n" : "irq 0x%x, rip=%p\n", frame->irqIndex, frame->rip, frame->rip - imageBase);
+		klogd(frame->rip >= imageBase ? "irq 0x%x, rip=%p, kernel offset %p\n" : "irq 0x%x, rip=%p\n", frame->irqIndex, frame->rip, frame->rip - imageBase);
+		klogd("error: 0x%x\n", frame->errCode);
 		loop;
 		Arch::Apic::lApicAck();
 	}

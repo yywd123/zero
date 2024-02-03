@@ -15,7 +15,6 @@ static uint8_t *lapicPtr = nullptr;
 static bool x2apicEnabled = false;
 
 void writeLApic(uint32_t reg, uint64_t value) {
-	printf("writeLapic: reg=0x%x, value=0x%lx\n", reg, value);
 	if(x2apicEnabled) {
 		AsmHelper::wrmsr(0x800 + (reg >> 4), value);
 	} else {
@@ -138,7 +137,7 @@ parseMadt(Drivers::Acpi::Madt *madt) {
 void initialize() {
 	auto table = Drivers::Acpi::getTable<Drivers::Acpi::Madt>("APIC");
 	if(!table) {
-		printf("apic: can't get APIC table from acpi!");
+		klogf("apic: can't get APIC table from acpi!");
 		loop AsmHelper::hlt();
 	}
 
@@ -162,7 +161,7 @@ void initialize() {
 	AsmHelper::wrmsr(0x1b, msr);
 
 	x2apicEnabled = checkFlag(AsmHelper::rdmsr(0x1b), BIT(10));
-	__debug printf("x2apicEnabled=%d\n", x2apicEnabled);
+	klogd("x2apicEnabled=%d\n", x2apicEnabled);
 
 	writeLApic(0xf0, 0x1ff);
 }
@@ -177,7 +176,7 @@ void apInitialize() {
 
 void enableTimer() {
 	ASM("cli");
-	__debug printf("apic: timer frequency is %d microsecond\n", APIC_TIMER_FREQ);
+	klogd("apic: timer frequency is %d microsecond\n", APIC_TIMER_FREQ);
 	Apic::writeLApic(0x3e0, 0b1011);	//	除数为1
 	Apic::writeLApic(0x380, ~0u);			//	清零计时器
 

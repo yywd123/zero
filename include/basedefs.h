@@ -6,19 +6,19 @@
 typedef long long index_t;
 
 #define ___iter(type, var, n) for(type var = 0; var < (type)(n); ++var)
-#define __iter(var, n) ___iter(int, var, n)
+#define __iter(var, n) ___iter(uint64_t, var, n)
 #define _iter(n) __iter(i, n)
 #define loop while(1)
 
 #define BIT(n) (1ull << (n))
-#define checkFlag(var, flag) ((var & flag) != 0)
+#define checkFlag(val, flag) ((val & flag) != 0)
 
 #define ASM __asm__ __volatile__
 
 #define getAddressFromSymbol(out, symbol) ASM("lea " symbol "(%%rip), %0" \
 																							: "=r"(out))
 
-#define __divceil(a, b) (((a) + (b)-1) / (b))
+#define __roundup(a, b) (((a) + (b)-1) / (b))
 
 #define __attr(x, ...) __attribute__((x, ##__VA_ARGS__))
 #define __packed __attr(packed)
@@ -26,6 +26,9 @@ typedef long long index_t;
 #define __naked __attr(naked);
 
 #define __UNREACHABLE __builtin_unreachable()
+
+#define likely(x) __builtin_expect(!!(x), 1)
+#define unlikely(x) __builtin_expect(!!(x), 0)
 
 #ifdef NDEBUG
 #define __debug if(0)
@@ -46,4 +49,19 @@ typedef long long index_t;
 
 #define extern_binary(name) __extern_binary(const char, name)
 
+typedef enum {
+	__DEBUG__,
+	__INFO__,
+	__WARN__,
+	__ERROR__,
+	__FATAL__
+} LogLevel;
+
 extern "C" int printf(const char *fmt, ...);
+extern "C" void klog(LogLevel level, const char *fmt, ...);
+
+#define klogd(fmt, ...) __debug klog(__DEBUG__, fmt, ##__VA_ARGS__)
+#define klogi(fmt, ...) klog(__INFO__, fmt, ##__VA_ARGS__)
+#define klogw(fmt, ...) klog(__WARN__, fmt, ##__VA_ARGS__)
+#define kloge(fmt, ...) klog(__ERROR__, fmt, ##__VA_ARGS__)
+#define klogf(fmt, ...) klog(__FATAL__, fmt, ##__VA_ARGS__)

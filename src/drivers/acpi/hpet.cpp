@@ -27,7 +27,7 @@ static uint64_t hpetPeriod = 0;
 void initialize() {
 	auto table = Acpi::getTable<HpetTable>("HPET");
 	if(!table) {
-		printf("hpet: can't get HPET table from acpi!");
+		klogf("hpet: can't get HPET table from acpi!");
 		loop ASM("hlt");
 	}
 	hpetInfo = (HpetInfo *)table->hpetAddress.address;
@@ -36,7 +36,7 @@ void initialize() {
 	hpetPeriod = counterClockPeriod / 1000000;
 
 	hpetInfo->generalConfiguration |= BIT(0);	 //  启用hpet
-	__debug printf("hpet: enabled\n");
+	klogd("hpet: enabled\n");
 }
 
 uint64_t
@@ -56,7 +56,7 @@ getPeriod() {
 
 void sleep(uint64_t nano) {
 	if(!hpetInfo) {
-		printf("hpet: not initialized?\n");
+		klogw("hpet: not initialized?\n");
 		return;
 	}
 	uint64_t targetTime = hpetInfo->mainCounterValue + (nano / hpetPeriod);

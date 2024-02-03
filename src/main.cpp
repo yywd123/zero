@@ -3,18 +3,24 @@
 
 #include <zero/arch/processor.hpp>
 #include <zero/arch/paging.hpp>
+#include <zero/arch/apic.hpp>
+
 #include <zero/mm/page_allocator.hpp>
 
-#include <drivers/efi/gop.hpp>
+#include <zero/task/scheduler.hpp>
 
+#include <drivers/efi/gop.hpp>
 #include <drivers/acpi/acpi.hpp>
-#include <zero/arch/apic.hpp>
 #include <drivers/acpi/hpet.hpp>
+#include <drivers/pci/pci.hpp>
 
 #include <video/framebuffer.hpp>
 #include <video/fbcon.hpp>
+#include <video/ascii_renderer.hpp>
 
 uint16_t __attribute__((section(".reloc"))) __relocTable[5] = {0, 0, 0xa, 0, 0};
+
+volatile bool __continue = true;
 
 static LightEfi::Status relocateImage() {
 	uintptr_t imageBase = 0;
@@ -40,16 +46,23 @@ extern "C" EFIAPI LightEfi::Status _start(LightEfi::Handle imageHandle, LightEfi
 
 	Drivers::Efi::GOP::enableIfAvaliable(systemTable);
 	Video::FbConsole::updateSize();
+	Video::AsciiRenderer::initialize();
+
+	klogi("fb: using %dx%d resolution\n", Video::Framebuffer::getWidth(), Video::Framebuffer::getHeight());
+	klogi("fbcon: using %dx%d console\n", Video::FbConsole::getMaxColumn(), Video::FbConsole::getMaxRow());
 
 	__debug {
 		uintptr_t imageBase = 0;
 		getAddressFromSymbol(imageBase, "_imageBase");
-		printf("kernel base: %p\n", imageBase);
+		klogd("kernel base: %p\n", imageBase);
+
+		while(!__continue)
+			;
 	}
 
 	systemTable->bootServices->exitBootServices(imageHandle, Memory::PageAllocator::initialize(systemTable));
 
-	Arch::Processor::initializeProcessor();
+	Arch::Processor::initialize();
 	Arch::Paging::initialize();
 
 	Drivers::Acpi::initialize(systemTable->configurationTables);
@@ -58,8 +71,10 @@ extern "C" EFIAPI LightEfi::Status _start(LightEfi::Handle imageHandle, LightEfi
 
 	printf("Welcome to zero, Ciallo~(< ^w<)~*\n");
 	printf("Build on %s %s\n", __DATE__, __TIME__);
+	Drivers::Pci::initialize();
+	Drivers::Pci::scanPciBus(0);
 
-	Arch::Apic::enableTimer();
+	printf("\033c    \033[38;2;255;255;255;48;2;57;197;187mCiallo~(< ^w<)~*\033[m\033[Hqwq\n");
 
 	loop;
 }

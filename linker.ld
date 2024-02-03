@@ -26,6 +26,12 @@ SECTIONS
    _data = .;
    *(.got.plt)
    *(.got)
+
+  . = ALIGN(32);
+   __pci_drivers = .;
+   *(.pcidrv)
+   __pci_drivers_end = .;
+
    *(.data*)
    *(.sdata)
 

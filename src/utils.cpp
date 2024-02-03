@@ -2,6 +2,7 @@
 #include <utils/timeunit.hpp>
 
 #include <video/fbcon.hpp>
+#include <video/ascii_renderer.hpp>
 
 extern "C" int memcmp(const void *buf1, const void *buf2, size_t size) {
 	size_t i = 0;
@@ -61,7 +62,7 @@ int64_t parseInt(const char *str) {
 	}
 
 	for(size_t i = 0; i < len; i++) {
-		if(str[i] < '0' || str[i] > '9') break;
+		if(!String::isDigit(str[i])) break;
 		result *= 10;
 		result += str[i] - '0';
 	}
@@ -178,12 +179,53 @@ convert(Unit inputUnit, uint64_t time, Unit outputUnit) {
 
 #define PRINTBUF_SZ 0x200
 
+extern "C" int __printf(const char *fmt, va_list ap) {
+	char printBuf[PRINTBUF_SZ] = {0};
+	int i = npf_vsnprintf(printBuf, PRINTBUF_SZ, fmt, ap);
+	Video::FbConsole::print((const char *)printBuf);
+	return i;
+}
+
 extern "C" int printf(const char *fmt, ...) {
 	va_list ap;
 	va_start(ap, fmt);
-	char printBuf[PRINTBUF_SZ] = {0};
-	int i = npf_vsnprintf(printBuf, PRINTBUF_SZ, fmt, ap);
+	int i = __printf(fmt, ap);
 	va_end(ap);
-	Video::FbConsole::print((const char *)printBuf);
 	return i;
+}
+
+extern "C" void klog(LogLevel level, const char *fmt, ...) {
+	Video::FbConsole::setFontColor(ASCII_FONT_DEFAULT_COLOR);
+	Video::FbConsole::print('[');
+	switch(level) {
+		default:
+		case LogLevel::__DEBUG__:
+			Video::FbConsole::setFontColor(0x018070);
+			Video::FbConsole::print("DEBUG");
+			break;
+		case LogLevel::__INFO__:
+			Video::FbConsole::setFontColor(0x2ecc40);
+			Video::FbConsole::print("INFO");
+			break;
+		case LogLevel::__WARN__:
+			Video::FbConsole::setFontColor(0xff851b);
+			Video::FbConsole::print("WARN");
+			break;
+		case LogLevel::__ERROR__:
+			Video::FbConsole::setFontColor(0xff4136);
+			Video::FbConsole::print("ERROR");
+			break;
+		case LogLevel::__FATAL__:
+			Video::FbConsole::setFontColor(0xaa0000);
+			Video::FbConsole::print("FATAL");
+			break;
+	}
+
+	Video::FbConsole::setFontColor(ASCII_FONT_DEFAULT_COLOR);
+	Video::FbConsole::print("] ");
+
+	va_list ap;
+	va_start(ap, fmt);
+	__printf(fmt, ap);
+	va_end(ap);
 }

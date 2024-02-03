@@ -46,7 +46,7 @@ static void startUpAp(uint32_t apicId) {
 void startUpAllAps() {
 	auto table = Drivers::Acpi::getTable<Drivers::Acpi::Madt>("APIC");
 	if(!table) {
-		printf("smp: can't get APIC table from acpi!");
+		klogf("smp: can't get APIC table from acpi!");
 		loop ASM("hlt");
 	}
 

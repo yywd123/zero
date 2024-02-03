@@ -75,7 +75,7 @@ typedef enum class AllocationType {
 } AllocationType;
 
 enum class Type : uint32_t {
-	ReservedMemoryType,
+	ReservedMemory,
 	LoaderCode,
 	LoaderData,
 	BootServicesCode,

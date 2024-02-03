@@ -24,14 +24,15 @@ namespace zero::Arch::Paging {
 
 #define PT_ADDRMASK (0x0000fffffffff000)
 
-void *
-getPageLevelMax();
+void *getPageTable();
 
-uint64_t
-getCanonicalAddressMask();
+void setPageTable(void *table);
 
-uint64_t *
-getPageDirectory(uint32_t index);
+void loadPageTable();
+
+uint64_t getCanonicalAddressMask();
+
+uint64_t *getPageDirectory(uint32_t index);
 
 void initialize();
 

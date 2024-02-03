@@ -31,6 +31,11 @@
 },
 {
   "directory": "/home/yywd_123/Code/zero",
+  "arguments": ["/usr/bin/gcc", "-c", "-m64", "-g", "-Os", "-Iinclude", "-Ilibs", "-std=c++20", "-fno-exceptions", "-fno-rtti", "-c", "-g", "-fpic", "-ffreestanding", "-nostdlib", "-mcmodel=large", "-m64", "-include", "basedefs.h", "-Wall", "-Werror", "-fdata-sections", "-ffunction-sections", "-o", "build/.objs/zero/linux/x86_64/debug/src/arch/apic.cpp.o", "src/arch/apic.cpp"],
+  "file": "src/arch/apic.cpp"
+},
+{
+  "directory": "/home/yywd_123/Code/zero",
   "arguments": ["/usr/bin/gcc", "-c", "-m64", "-g", "-Os", "-Iinclude", "-Ilibs", "-std=c++20", "-fno-exceptions", "-fno-rtti", "-c", "-g", "-fpic", "-ffreestanding", "-nostdlib", "-mcmodel=large", "-m64", "-include", "basedefs.h", "-Wall", "-Werror", "-fdata-sections", "-ffunction-sections", "-o", "build/.objs/zero/linux/x86_64/debug/src/mm/page_allocator.cpp.o", "src/mm/page_allocator.cpp"],
   "file": "src/mm/page_allocator.cpp"
 },
@@ -61,11 +66,6 @@
 },
 {
   "directory": "/home/yywd_123/Code/zero",
-  "arguments": ["/usr/bin/gcc", "-c", "-m64", "-g", "-Os", "-Iinclude", "-Ilibs", "-std=c++20", "-fno-exceptions", "-fno-rtti", "-c", "-g", "-fpic", "-ffreestanding", "-nostdlib", "-mcmodel=large", "-m64", "-include", "basedefs.h", "-Wall", "-Werror", "-fdata-sections", "-ffunction-sections", "-o", "build/.objs/zero/linux/x86_64/debug/src/drivers/acpi/apic.cpp.o", "src/drivers/acpi/apic.cpp"],
-  "file": "src/drivers/acpi/apic.cpp"
-},
-{
-  "directory": "/home/yywd_123/Code/zero",
   "arguments": ["/usr/bin/gcc", "-c", "-m64", "-g", "-Os", "-Iinclude", "-Ilibs", "-std=c++20", "-fno-exceptions", "-fno-rtti", "-c", "-g", "-fpic", "-ffreestanding", "-nostdlib", "-mcmodel=large", "-m64", "-include", "basedefs.h", "-Wall", "-Werror", "-fdata-sections", "-ffunction-sections", "-o", "build/.objs/zero/linux/x86_64/debug/src/drivers/acpi/hpet.cpp.o", "src/drivers/acpi/hpet.cpp"],
   "file": "src/drivers/acpi/hpet.cpp"
 },
@@ -73,6 +73,11 @@
   "directory": "/home/yywd_123/Code/zero",
   "arguments": ["/usr/bin/gcc", "-c", "-m64", "-g", "-Os", "-Iinclude", "-Ilibs", "-std=c++20", "-fno-exceptions", "-fno-rtti", "-c", "-g", "-fpic", "-ffreestanding", "-nostdlib", "-mcmodel=large", "-m64", "-include", "basedefs.h", "-Wall", "-Werror", "-fdata-sections", "-ffunction-sections", "-o", "build/.objs/zero/linux/x86_64/debug/src/drivers/efi/gop.cpp.o", "src/drivers/efi/gop.cpp"],
   "file": "src/drivers/efi/gop.cpp"
+},
+{
+  "directory": "/home/yywd_123/Code/zero",
+  "arguments": ["/usr/bin/gcc", "-c", "-m64", "-g", "-Os", "-Iinclude", "-Ilibs", "-std=c++20", "-fno-exceptions", "-fno-rtti", "-c", "-g", "-fpic", "-ffreestanding", "-nostdlib", "-mcmodel=large", "-m64", "-include", "basedefs.h", "-Wall", "-Werror", "-fdata-sections", "-ffunction-sections", "-o", "build/.objs/zero/linux/x86_64/debug/src/drivers/pci/pci.cpp.o", "src/drivers/pci/pci.cpp"],
+  "file": "src/drivers/pci/pci.cpp"
 },
 {
   "directory": "/home/yywd_123/Code/zero",

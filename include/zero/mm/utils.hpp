@@ -33,6 +33,19 @@ public:
 		return (void *)(buf + offset - size);
 	}
 
+	/**
+	 * @brief 用于将一段数据转移到此buffer内的一片空间(不会对原指针进行free)
+	 * @param p 原指针
+	 * @param size 原数据大小
+	 * @return 此buffer内的一片空间
+	 */
+	template<typename T>
+	T *transport(T *p, size_t size) {
+		T *p1 = (T *)this->alloc(size);
+		__builtin_memcpy(p1, p, size);
+		return p1;
+	}
+
 	void free() {
 		PageAllocator::freePages(this->buf, this->bufSize >> 12);
 		this->buf = nullptr;
@@ -43,9 +56,11 @@ public:
 	void resize(uint16_t newPageCount) {
 		if(newPageCount <= this->bufSize >> 12) return;
 
+		PageAllocator::pageLock.acquire();
+		PageAllocator::freePages(this->buf, bufSize >> 12);
 		void *newBuf = PageAllocator::alloc4KPages(newPageCount);
 		__builtin_memcpy(newBuf, this->buf, this->offset);
-		PageAllocator::freePages(this->buf, bufSize >> 12);
+		PageAllocator::pageLock.release();
 		this->buf = (uint8_t *)newBuf;
 		this->bufSize = newPageCount << 12;
 	}
@@ -56,6 +71,10 @@ public:
 
 	uint32_t size() {
 		return this->bufSize;
+	}
+
+	uint32_t usedSize() {
+		return this->offset;
 	}
 };
 

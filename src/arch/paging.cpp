@@ -14,42 +14,77 @@ static uint8_t physicalAddressBits = 0;
 static uint8_t virtualAddressBits = 0;
 
 //  支持5级分页就是pml5 不然是pml4
-static void *pageMapLevelMax = nullptr;
+static void *pageTable = nullptr;
 
-void *
-getPageLevelMax() {
-	return pageMapLevelMax;
+void *getPageTable() {
+	return pageTable;
 }
 
-uint64_t
-getCanonicalAddressMask() {
+void setPageTable(void *table) {
+	pageTable = table;
+}
+
+void loadPageTable() {
+	ASM("movq %0, %%cr3" ::"r"(pageTable));
+}
+
+uint64_t getCanonicalAddressMask() {
 	return is5LevelPagingSupport ? 0x1ffffffffffffff : 0xffffffffffff;
 }
 
 //	传入的index等于地址>>PAGE_2MSHIFT了
-uint64_t *
-getPageDirectory(uint32_t index) {
+uint64_t *getPageDirectory(uint32_t index) {
 	index = ((index << PAGE_2MSHIFT) & getCanonicalAddressMask()) >> PAGE_2MSHIFT;
 	//	判断index是否超出界限
 	if(index >> (is5LevelPagingSupport ? 36 : 27)) {
 		return nullptr;
 	}
 
-	uint64_t *pageMap = (uint64_t *)pageMapLevelMax;
+	uint64_t *pageMap = (uint64_t *)pageTable;
 	uint64_t *pml4e = nullptr;
 
 	if(is5LevelPagingSupport) {
-		pml4e = (uint64_t *)(pageMap[index >> 27] & PT_ADDRMASK);					 //	此时获取的还是pml5e(指向pml4)
+		pml4e = (uint64_t *)(pageMap[index >> 27] & PT_ADDRMASK);	 //	此时获取的是pml5e(指向pml4)
+		if(!checkFlag(*pml4e, PAGE_P)) {
+			pml4e = (uint64_t *)PageAllocator::alloc4KPages(1);
+			__builtin_memset(pml4e, 0, PAGE_4K);
+			pageMap[index >> 27] = (uintptr_t)pml4e | PAGE_P | PAGE_RW;
+		}
 		pml4e = (uint64_t *)(pml4e[(index >> 18) & 0x1ff] & PT_ADDRMASK);	 //	在pml4中取得pml4e
 	} else {
 		pml4e = (uint64_t *)(pageMap[index >> 18] & PT_ADDRMASK);
 	}
 
+	if(!checkFlag(*pml4e, PAGE_P)) {
+		pml4e = (uint64_t *)PageAllocator::alloc4KPages(1);
+		__builtin_memset(pml4e, 0, PAGE_4K);
+		pageMap[index >> 18] = (uintptr_t)pml4e | PAGE_P | PAGE_RW;
+	}
+
 	uint64_t *pdp = (uint64_t *)(pml4e[(index >> 9) & 0x1ff] & PT_ADDRMASK);	//	在pml4e中取得pdp
-	return &pdp[index & 0x1ff];																								//	在pdp中取得pd
+	if(!checkFlag(*pdp, PAGE_P)) {
+		pdp = (uint64_t *)PageAllocator::alloc4KPages(1);
+		pml4e[index >> 9] = (uintptr_t)pdp | PAGE_P | PAGE_RW;
+		uint64_t base = index & ~0x1ff;
+		_iter(512) {
+			pdp[i] = ((base + i) << PAGE_2MSHIFT) | PAGE_P | PAGE_RW | BIT(7);
+		}
+	}
+	return &pdp[index & 0x1ff];	 //	在pdp中取得pd
 }
 
-//	bug: cr0 = pmlm | 0xfe0
+void generatePageTable() {
+	void *table = PageAllocator::alloc4KPages(1);
+	__builtin_memset(table, 0, PAGE_4K);
+
+	setPageTable(table);
+
+	_iter(0x800) {
+		getPageDirectory(i);
+	}
+}
+
+//	smp bug: cr2 = pmlm | 0xfe0
 void initialize() {
 	uint32_t tmp;
 	uint32_t eax, ecx;
@@ -65,47 +100,9 @@ void initialize() {
 	} else
 		physicalAddressBits = 36;
 
-	uint64_t initialSize = is5LevelPagingSupport ? 7 : 6;
-	pageMapLevelMax = PageAllocator::alloc4KPages(initialSize);
-	__builtin_memset(pageMapLevelMax, 0, initialSize << PAGE_4KSHIFT);
+	generatePageTable();
 
-	uintptr_t pageTableAddress = (uintptr_t)pageMapLevelMax;
-
-	uint64_t *pml5Entry = nullptr;
-	uint64_t *pml4Entry = nullptr;
-	uint64_t *pdpEntry = nullptr;
-	uint64_t *pdEntry = nullptr;
-	uintptr_t pageAddress = 0;
-
-	if(is5LevelPagingSupport) {
-		pml5Entry = (uint64_t *)pageTableAddress;
-		pageTableAddress += PAGE_4K;
-		pml4Entry = (uint64_t *)pageTableAddress;
-		pageTableAddress += PAGE_4K;
-		*pml5Entry = (uint64_t)pml4Entry | PAGE_P | PAGE_RW;
-	} else {
-		pml4Entry = (uint64_t *)pageTableAddress;
-		pageTableAddress += PAGE_4K;
-	}
-
-	pdpEntry = (uint64_t *)pageTableAddress;
-	pageTableAddress += PAGE_4K;
-
-	*pml4Entry = (uint64_t)pdpEntry | PAGE_P | PAGE_RW;
-
-	__iter(pdpeIndex, 4) {	//	只对4gb以下的内存地址进行映射
-		pdEntry = (uint64_t *)pageTableAddress;
-		pageTableAddress += PAGE_4K;
-
-		*pdpEntry++ = (uint64_t)pdEntry | PAGE_P | PAGE_RW;
-
-		__iter(pdeIndex, 512) {
-			*pdEntry++ = (uint64_t)pageAddress | PAGE_P | PAGE_RW | BIT(7);
-			pageAddress += PAGE_2M;
-		}
-	}
-
-	ASM("movq %0, %%cr3" ::"r"(pageMapLevelMax));
+	loadPageTable();
 }
 
 void map4KPage(uintptr_t paddr, uintptr_t vaddr, uint64_t flags) {
@@ -160,7 +157,7 @@ bool mmap(uintptr_t paddr, uintptr_t vaddr, uint64_t flags, uint64_t count) {
 
 	//	检查是否超过限制
 	uint32_t pdeIndex = vaddr >> PAGE_2MSHIFT;
-	if((pdeIndex + __divceil(count, 512)) >> (virtualAddressBits - 21)) return false;
+	if((pdeIndex + __roundup(count, 512)) >> (virtualAddressBits - 21)) return false;
 
 	flags &= ~PT_ADDRMASK;
 

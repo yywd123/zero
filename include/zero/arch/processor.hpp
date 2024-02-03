@@ -2,7 +2,7 @@
 
 namespace zero::Arch::Processor {
 
-void initializeProcessor();
+void initialize();
 void loadDescriptors();
 
 }	 // namespace zero::Arch::Processor

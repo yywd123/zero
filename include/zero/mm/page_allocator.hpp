@@ -4,6 +4,9 @@
 
 #include <utils/lock.hpp>
 
+#define ALIGN_4KPAGE(size) (__roundup(size, 0x1000))
+#define ALIGN_2MPAGE(size) (__roundup(size, 0x200000))
+
 namespace zero::Memory::PageAllocator {
 
 extern SpinLock pageLock;
@@ -11,14 +14,10 @@ extern SpinLock pageLock;
 uint64_t initialize(LightEfi::SystemTable *systemTable);
 
 bool isPageRegionAllocated(uint32_t base, uint32_t count);
-
 void setPageRegionAllocationStatus(uint32_t base, uint32_t count, bool allocated);
 
-void *
-alloc4KPages(uint32_t count);
-
-void *
-alloc2MPages(uint32_t count);
+void *alloc4KPages(uint32_t count);
+void *alloc2MPages(uint32_t count);
 
 /**
  * @brief 将指定内存页释放

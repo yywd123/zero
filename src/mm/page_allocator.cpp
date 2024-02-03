@@ -1,4 +1,6 @@
 #include <zero/mm/page_allocator.hpp>
+#include <zero/mm/utils.hpp>
+
 #include <zero/arch/paging.hpp>
 
 #include <utils/math_helper.hpp>
@@ -19,51 +21,73 @@ namespace zero::Memory::PageAllocator {
 static BitArray pageAllocationStatus{nullptr, 0};
 static PageBlock *mmap = nullptr;
 static uint16_t mmapEntryCount = 0;
+static DynamicBuffer __buffer;
 SpinLock pageLock;
 
-bool allocateMemoryMapPool(void **pool, size_t size, LightEfi::Status status, LightEfi::SystemTable *systemTable) {
-	if(status == EFI_SUCCESS) return false;
+uint64_t mergeMemoryMap(PageBlock *map, uint64_t entryCount) {
+	uintptr_t imageBase = 0;
+	getAddressFromSymbol(imageBase, "_imageBase");
 
-	if(status == EFI_BUFFER_TOO_SMALL) {
-		if(*pool) systemTable->bootServices->freePool(*pool);
+	uint64_t lastIndex = 0;
+	uint64_t mergedEntryCount = 0;
+	_iter(entryCount) {
+		switch(map[i].type) {
+			case LightEfi::Memory::Type::BootServicesCode:
+			case LightEfi::Memory::Type::BootServicesData:
+			case LightEfi::Memory::Type::LoaderCode:
+			case LightEfi::Memory::Type::LoaderData:
+				if(map[i].physicalStart == imageBase) break;
+				map[i].type = LightEfi::Memory::Type::ConventionalMemory;
+			case LightEfi::Memory::Type::ConventionalMemory:
+				map[i].freePageCount = map[i].pageCount;
+				break;
+			default:;
+		}
+
+		if(i == lastIndex) {
+			++mergedEntryCount;
+			continue;
+		}
+
+		if(map[i].type == map[lastIndex].type) {
+			map[lastIndex].pageCount += map[i].pageCount;
+			map[lastIndex].freePageCount += map[i].freePageCount;
+		} else {
+			map[++lastIndex] = map[i];
+			++mergedEntryCount;
+		}
 	}
 
-	systemTable->bootServices->allocatePool(LightEfi::Memory::Type::LoaderData, size, (void **)pool);
-	return true;
+	return mergedEntryCount;
 }
 
 uint64_t getMemoryMap(PageBlock **buffer, uint64_t *mapKey, LightEfi::SystemTable *systemTable) {
 	uint64_t bufferSize = sizeof(PageBlock);
-	uint64_t orignalEntryCount;
 	uint64_t descriptorSize;
 	uint32_t descriptorVersion;
+	LightEfi::Status status = EFI_SUCCESS;
 
-	while(allocateMemoryMapPool((void **)buffer, bufferSize, systemTable->bootServices->getMemoryMap(&bufferSize, (LightEfi::Memory::MemoryDescriptor *)*buffer, mapKey, &descriptorSize, &descriptorVersion), systemTable))
-		;
-
-	orignalEntryCount = bufferSize / descriptorSize;
-
-	uint16_t lastIndex = 0, mergedEntryCount = 0;
-	for(uint16_t i = 0; i < orignalEntryCount; ++i) {
-		if((*buffer)[i].type == LightEfi::Memory::Type::BootServicesCode || (*buffer)[i].type == LightEfi::Memory::Type::BootServicesData)
-			(*buffer)[i].type = LightEfi::Memory::Type::ConventionalMemory;
-		(*buffer)[i].freePageCount = (*buffer)[i].pageCount;
-		if(i != lastIndex) {
-			if((*buffer)[i].type == (*buffer)[lastIndex].type) {
-				(*buffer)[lastIndex].pageCount += (*buffer)[i].pageCount;
-				(*buffer)[lastIndex].freePageCount += (*buffer)[i].freePageCount;
-				continue;
-			} else {
-				__builtin_memcpy(&(*buffer)[++lastIndex], &(*buffer)[i], sizeof(PageBlock));
-				++mergedEntryCount;
-				continue;
-			}
+	do {
+		if(*buffer) {
+			systemTable->bootServices->freePool(*buffer);
 		}
-		lastIndex = i;
-		++mergedEntryCount;
-	}
 
-	return mergedEntryCount;
+		if(status == EFI_INVALID_PARAMETER) {
+			klogf("page_allocator: can't allocate enough memory for memory map(out of memory?)");
+			loop ASM("hlt");
+		}
+
+		systemTable->bootServices->allocatePool(LightEfi::Memory::Type::LoaderData, bufferSize, (void **)buffer);
+
+		status = systemTable->bootServices->getMemoryMap(
+				&bufferSize,
+				(LightEfi::Memory::MemoryDescriptor *)*buffer,
+				mapKey,
+				&descriptorSize,
+				&descriptorVersion);
+	} while(status != EFI_SUCCESS);
+
+	return mergeMemoryMap(*buffer, bufferSize / descriptorSize);
 }
 
 bool isPageRegionAllocated(uint32_t base, uint32_t count) {
@@ -75,7 +99,7 @@ bool isPageRegionAllocated(uint32_t base, uint32_t count) {
 }
 
 void setPageRegionAllocationStatus(uint32_t base, uint32_t count, bool allocated) {
-	__debug printf("page_allocator: setting page region allocation status: base 0x%x, count %d, allocated %d\n", base, count, allocated);
+	klogd("page_allocator: setting page region allocation status: base 0x%x, count %d, allocated %d\n", base, count, allocated);
 	_iter(count) {
 		pageAllocationStatus.set(base + i, allocated);
 	}
@@ -89,10 +113,9 @@ uint64_t initialize(LightEfi::SystemTable *systemTable) {
 	_iter(mmapEntryCount) {
 		if(mmap[i].type == LightEfi::Memory::Type::ConventionalMemory) freePageCount += mmap[i].pageCount;
 	}
-	mmap = nullptr;
 
 	void *buffer = nullptr;
-	systemTable->bootServices->allocatePool(LightEfi::Memory::Type::LoaderData, __divceil(freePageCount, 8), &buffer);
+	systemTable->bootServices->allocatePool(LightEfi::Memory::Type::LoaderData, __roundup(freePageCount, 8), &buffer);
 	pageAllocationStatus = BitArray(buffer, freePageCount);
 
 	mmapEntryCount = getMemoryMap(&mmap, &mapKey, systemTable);
@@ -102,16 +125,19 @@ uint64_t initialize(LightEfi::SystemTable *systemTable) {
 			mmap[i].allocationBase = allocationBase;
 			allocationBase += mmap[i].pageCount;
 		}
-		__debug printf("page_allocator: memory area %d: start %p, size %d pages, type %d, allocationBase 0x%x\n", i, mmap[i].physicalStart, mmap[i].pageCount, mmap[i].type, mmap[i].allocationBase);
+		klogd("page_allocator: memory area %d: start %p, size %d pages, type %d, allocationBase 0x%x\n", i, mmap[i].physicalStart, mmap[i].pageCount, mmap[i].type, mmap[i].allocationBase);
 	}
 
 	setPageRegionAllocationStatus(0, 0x100, true);	//	1mb一下一堆保留内存 还是不让他allocate了
 
+	__buffer = DynamicBuffer(__roundup((mmapEntryCount * sizeof(PageBlock) + __roundup(freePageCount, 8)), PAGE_4K));
+	pageAllocationStatus = BitArray(__buffer.transport(buffer, __roundup(freePageCount, 8)), freePageCount, false);
+	mmap = __buffer.transport(mmap, mmapEntryCount * sizeof(PageBlock));
+
 	return mapKey;
 }
 
-void *
-alloc4KPages(uint32_t count) {
+void *alloc4KPages(uint32_t count) {
 	if(count == 0) return nullptr;
 
 	pageLock.acquire();
@@ -143,8 +169,7 @@ alloc4KPages(uint32_t count) {
 	return nullptr;
 }
 
-void *
-alloc2MPages(uint32_t count) {
+void *alloc2MPages(uint32_t count) {
 	if(count == 0) return nullptr;
 
 	pageLock.acquire();
@@ -191,8 +216,7 @@ void freePages(void *p, uint32_t count) {
 		if(mmap[i].allocationBase <= base) {
 			setPageRegionAllocationStatus(base, MathHelper::min<uint64_t>(mmap[i].allocationBase + mmap[i].pageCount, base + count) - mmap[i].allocationBase, false);
 			mmap[i].freePageCount += count;
-			pageLock.release();
-			return;
+			break;
 		}
 	}
 	pageLock.release();
