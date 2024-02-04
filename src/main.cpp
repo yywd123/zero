@@ -45,8 +45,9 @@ extern "C" EFIAPI LightEfi::Status _start(LightEfi::Handle imageHandle, LightEfi
 	}
 
 	Drivers::Efi::GOP::enableIfAvaliable(systemTable);
-	Video::FbConsole::updateSize();
 	Video::AsciiRenderer::initialize();
+
+	printf("\n");
 
 	klogi("fb: using %dx%d resolution\n", Video::Framebuffer::getWidth(), Video::Framebuffer::getHeight());
 	klogi("fbcon: using %dx%d console\n", Video::FbConsole::getMaxColumn(), Video::FbConsole::getMaxRow());
@@ -61,6 +62,7 @@ extern "C" EFIAPI LightEfi::Status _start(LightEfi::Handle imageHandle, LightEfi
 	}
 
 	systemTable->bootServices->exitBootServices(imageHandle, Memory::PageAllocator::initialize(systemTable));
+	Drivers::Efi::GOP::allocateBackbuffer();
 
 	Arch::Processor::initialize();
 	Arch::Paging::initialize();
@@ -69,12 +71,10 @@ extern "C" EFIAPI LightEfi::Status _start(LightEfi::Handle imageHandle, LightEfi
 	Drivers::Acpi::Hpet::initialize();
 	Arch::Apic::initialize();
 
-	printf("Welcome to zero, Ciallo~(< ^w<)~*\n");
+	printf("Welcome to zero, \033[0;1;38;2;72;46;55;48;5;7mCiallo~\033[0;38;2;255;174;147;48;2;212;112;104m(< ^w<)~*\033[m\n");
 	printf("Build on %s %s\n", __DATE__, __TIME__);
 	Drivers::Pci::initialize();
 	Drivers::Pci::scanPciBus(0);
-
-	printf("\033c    \033[38;2;255;255;255;48;2;57;197;187mCiallo~(< ^w<)~*\033[m\033[Hqwq\n");
 
 	loop;
 }

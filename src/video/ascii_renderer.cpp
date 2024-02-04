@@ -1,5 +1,6 @@
 #include <video/ascii_renderer.hpp>
 #include <video/framebuffer.hpp>
+#include <video/fbcon.hpp>
 
 //	字体来源: https://github.com/hchargois/gohufont
 
@@ -393,9 +394,15 @@ namespace zero::Video::AsciiRenderer {
 
 static FontDescriptor *currentFont = nullptr;
 static uint8_t *currentFontData = nullptr;
+static uint32_t xOffset = 0;
+static uint32_t yOffset = 0;
 
 static FontDescriptor gohufont_14{
 		.name = "GohuFont-14",
+		.width = 8,
+		.height = 14,
+		.alignedWidth = 8,
+		.alignedHeight = 16,
 		.normal = gohufont_14_data,
 		.bold = gohufont_14b_data,
 		.italic = gohufont_14_data,
@@ -404,19 +411,25 @@ static FontDescriptor gohufont_14{
 void initialize() {
 	setFont(&gohufont_14);
 	setFontStyle(FontStyle::Normal);
+	FbConsole::updateSize();
 }
 
 void renderChar(uint32_t x, uint32_t y, Display::RGBColor fontColor, Display::RGBColor backgroundColor, char c) {
-	uint32_t offset = c < 0x20 ? 0 : (c - 0x20) * 14;
-	for(uint8_t i = 0; i < 14; ++i) {
-		for(uint8_t k = 0; k < 8; ++k) {
-			Framebuffer::drawPixel(x + k, y + i, currentFontData[offset + i] & (0x80 >> k) ? fontColor : backgroundColor);
+	uint32_t offset = c < 0x20 ? 0 : (c - 0x20) * currentFont->height;
+	Framebuffer::drawRect(x, y, currentFont->alignedWidth, currentFont->alignedHeight, backgroundColor);
+	x += xOffset;
+	y += yOffset;
+	for(uint8_t i = 0; i < currentFont->height; ++i) {
+		for(uint8_t k = 0; k < currentFont->width; ++k) {
+			if(currentFontData[offset + i] & (0x80 >> k)) Framebuffer::drawPixel(x + k, y + i, fontColor);
 		}
 	}
 }
 
 void setFont(FontDescriptor *font) {
 	currentFont = font;
+	xOffset = (currentFont->alignedWidth - currentFont->width) / 2;
+	yOffset = (currentFont->alignedHeight - currentFont->height) / 2;
 }
 
 void setFontStyle(FontStyle style) {
@@ -431,6 +444,26 @@ void setFontStyle(FontStyle style) {
 			currentFontData = (uint8_t *)currentFont->italic;
 			break;
 	}
+}
+
+const char *getFontName() {
+	return currentFont->name;
+}
+
+uint32_t getFontWidth() {
+	return currentFont->width;
+}
+
+uint32_t getFontHeight() {
+	return currentFont->height;
+}
+
+uint32_t getFontAlignedWidth() {
+	return currentFont->alignedWidth;
+}
+
+uint32_t getFontAlignedHeight() {
+	return currentFont->alignedHeight;
 }
 
 }	 // namespace zero::Video::AsciiRenderer

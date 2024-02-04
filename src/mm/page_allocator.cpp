@@ -214,7 +214,7 @@ void freePages(void *p, uint32_t count) {
 		if(mmap[i].type != LightEfi::Memory::Type::ConventionalMemory) continue;
 
 		if(mmap[i].allocationBase <= base) {
-			setPageRegionAllocationStatus(base, MathHelper::min<uint64_t>(mmap[i].allocationBase + mmap[i].pageCount, base + count) - mmap[i].allocationBase, false);
+			setPageRegionAllocationStatus(base, MathHelper::min<uint64_t>(mmap[i].pageCount - (base - mmap[i].allocationBase), count), false);
 			mmap[i].freePageCount += count;
 			break;
 		}

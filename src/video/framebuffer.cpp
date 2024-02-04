@@ -26,6 +26,7 @@ void drawRect(uint32_t x, uint32_t y, uint32_t w, uint32_t h, Display::RGBColor 
 }
 
 void copyArea(uint32_t x1, uint32_t y1, uint32_t x2, uint32_t y2, uint32_t w, uint32_t h) {
+	// klogi("copyArea: x1=%d, y1=%d, x2=%d, y2=%d, w=%d, h=%d\n", x1, y1, x2, y2, w, h);
 	currentDevice.copyArea(x1, y1, x2, y2, w, h);
 }
 

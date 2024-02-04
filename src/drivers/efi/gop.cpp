@@ -1,7 +1,11 @@
 #include <drivers/efi/gop.hpp>
+
 #include <video/framebuffer.hpp>
 
+#include <zero/mm/page_allocator.hpp>
+
 static LightEfi::Protocol::GopHandle *gopHandle = nullptr;
+static Display::RGBColor *backBuffer = nullptr;
 
 namespace zero::Drivers::Efi::GOP {
 
@@ -28,7 +32,14 @@ static void copyArea(uint32_t x1, uint32_t y1, uint32_t x2, uint32_t y2, uint32_
 	for(uint32_t i = 0; i < h; ++i) {
 		for(uint32_t j = 0; j < w; ++j) {
 			if(x1 + j < fbWidth && y1 + i < fbHeight && x2 + j < fbWidth && y2 + i < fbHeight)
-				drawPixel(x2 + j, y2 + i, pixelData[(y1 + i) * fbWidth + x1 + j]);
+				backBuffer[i * w + j] = pixelData[(y1 + i) * fbWidth + x1 + j];
+		}
+	}
+
+	for(uint32_t i = 0; i < h; ++i) {
+		for(uint32_t j = 0; j < w; ++j) {
+			if(x1 + j < fbWidth && y1 + i < fbHeight && x2 + j < fbWidth && y2 + i < fbHeight)
+				drawPixel(x2 + j, y2 + i, backBuffer[i * w + j]);
 		}
 	}
 }
@@ -56,6 +67,8 @@ void enableIfAvaliable(LightEfi::SystemTable *systemTable) {
 					break;
 				}
 			}
+
+			systemTable->bootServices->allocatePages(LightEfi::Memory::AllocationType::AllocateAnyPages, LightEfi::Memory::Type::BootServicesData, ALIGN_4KPAGE(gopHandle->currentMode->frameBufferSize), (void **)&backBuffer);
 		}
 
 		Video::Framebuffer::useDevice(Video::Framebuffer::Device{
@@ -68,6 +81,15 @@ void enableIfAvaliable(LightEfi::SystemTable *systemTable) {
 
 		Video::Framebuffer::drawRect(0, 0, Video::Framebuffer::getWidth(), Video::Framebuffer::getHeight(), 0);
 	}
+}
+
+void allocateBackbuffer() {
+	backBuffer = (uint32_t *)Memory::PageAllocator::alloc4KPages(ALIGN_4KPAGE(gopHandle->currentMode->frameBufferSize));
+}
+
+void freeBackbuffer() {
+	Memory::PageAllocator::freePages(backBuffer, ALIGN_4KPAGE(gopHandle->currentMode->frameBufferSize));
+	backBuffer = nullptr;
 }
 
 }	 // namespace zero::Drivers::Efi::GOP

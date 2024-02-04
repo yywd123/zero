@@ -81,6 +81,16 @@
 },
 {
   "directory": "/home/yywd_123/Code/zero",
+  "arguments": ["/usr/bin/gcc", "-c", "-m64", "-g", "-Os", "-Iinclude", "-Ilibs", "-std=c++20", "-fno-exceptions", "-fno-rtti", "-c", "-g", "-fpic", "-ffreestanding", "-nostdlib", "-mcmodel=large", "-m64", "-include", "basedefs.h", "-Wall", "-Werror", "-fdata-sections", "-ffunction-sections", "-o", "build/.objs/zero/linux/x86_64/debug/src/drivers/net/rtl8169.cpp.o", "src/drivers/net/rtl8169.cpp"],
+  "file": "src/drivers/net/rtl8169.cpp"
+},
+{
+  "directory": "/home/yywd_123/Code/zero",
+  "arguments": ["/usr/bin/gcc", "-c", "-m64", "-g", "-Os", "-Iinclude", "-Ilibs", "-std=c++20", "-fno-exceptions", "-fno-rtti", "-c", "-g", "-fpic", "-ffreestanding", "-nostdlib", "-mcmodel=large", "-m64", "-include", "basedefs.h", "-Wall", "-Werror", "-fdata-sections", "-ffunction-sections", "-o", "build/.objs/zero/linux/x86_64/debug/src/drivers/net/network.cpp.o", "src/drivers/net/network.cpp"],
+  "file": "src/drivers/net/network.cpp"
+},
+{
+  "directory": "/home/yywd_123/Code/zero",
   "arguments": ["/usr/bin/gcc", "-c", "-m64", "-g", "-Os", "-Iinclude", "-Ilibs", "-o", "build/.objs/zero/linux/x86_64/debug/src/arch/interrupt.S.o", "src/arch/interrupt.S"],
   "file": "src/arch/interrupt.S"
 },

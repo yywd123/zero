@@ -10,6 +10,8 @@ static uint32_t column = 0;
 static uint32_t row = 0;
 static uint32_t cursorX = 0;
 static uint32_t cursorY = 0;
+static uint32_t _cursorX = 0;
+static uint32_t _cursorY = 0;
 
 static Display::RGBColor fontColor = ASCII_FONT_DEFAULT_COLOR;
 static Display::RGBColor backgroundColor = 0;
@@ -53,8 +55,8 @@ static SpinLock lock;
 namespace zero::Video::FbConsole {
 
 void updateSize() {
-	column = Framebuffer::getWidth() / 8;
-	row = Framebuffer::getHeight() / 16;
+	column = Framebuffer::getWidth() / AsciiRenderer::getFontAlignedWidth();
+	row = Framebuffer::getHeight() / AsciiRenderer::getFontAlignedHeight();
 }
 
 void setFontColor(Display::RGBColor color) {
@@ -65,43 +67,7 @@ void setBackgroundColor(Display::RGBColor color) {
 	backgroundColor = color;
 }
 
-void print(char c) {
-	switch(c) {
-		case '\n': {
-			if(cursorY < row - 1) {
-				++cursorY;
-			} else {
-				Framebuffer::copyArea(0, 16, 0, 0, column * 8, (row - 1) * 16);
-				Framebuffer::drawRect(0, (row - 1) * 16, column * 8, 16, backgroundColor);
-			}
-
-			goto cr;
-		} break;
-		case '\b': {
-			if(cursorX != 0) --cursorX;
-		} break;
-		case '\r': {
-		cr:
-			cursorX = 0;
-		} break;
-		case '\t': {
-			cursorX = (cursorX + 2) & ~0b1;
-			if(cursorX >= column) print('\n');
-		} break;
-		case 0:
-		case '\e':
-		case '\a':
-			return;
-		default: {
-			if(cursorX >= column) print('\n');
-
-			AsciiRenderer::renderChar(cursorX * 8, cursorY * 16 + 1, fontColor, backgroundColor, c);
-			++cursorX;
-		}
-	}
-}
-
-inline void parseAnsi(const char *&str) {
+void parseAnsi(const char *&str) {
 	if(*str == 'c') {
 		cursorX = 0;
 		cursorY = 0;
@@ -121,38 +87,40 @@ inline void parseAnsi(const char *&str) {
 
 	while(*str) {
 		if(unlikely(String::isAlpha(*str))) {
+			uint32_t fw = AsciiRenderer::getFontAlignedWidth();
+			uint32_t fh = AsciiRenderer::getFontAlignedHeight();
 			// klogi("ansi: %u params detected, using method '%c'\n", paramCount, *str);
 			switch(*str) {
 				case 'A': {
 					if(!paramStack[0]) ++paramStack[0];
-					uint16_t offset = MathHelper::min<uint16_t>(cursorY, paramStack[0]);
+					uint32_t offset = MathHelper::min<uint32_t>(cursorY, paramStack[0]);
 					cursorY -= offset;
 				} break;
 				case 'B': {
 					if(!paramStack[0]) ++paramStack[0];
-					uint16_t offset = MathHelper::min<uint16_t>(row - cursorY, paramStack[0]);
+					uint32_t offset = MathHelper::min<uint32_t>(row - cursorY, paramStack[0]);
 					cursorY += offset;
 				} break;
 				case 'C': {
 					if(!paramStack[0]) ++paramStack[0];
-					uint16_t offset = MathHelper::min<uint16_t>(column - cursorX, paramStack[0]);
+					uint32_t offset = MathHelper::min<uint32_t>(column - cursorX, paramStack[0]);
 					cursorX += offset;
 				} break;
 				case 'D': {
 					if(!paramStack[0]) ++paramStack[0];
-					uint16_t offset = MathHelper::min<uint16_t>(cursorX, paramStack[0]);
+					uint32_t offset = MathHelper::min<uint32_t>(cursorX, paramStack[0]);
 					cursorX -= offset;
 				} break;
 				case 'E': {
 					if(!paramStack[0]) ++paramStack[0];
-					uint16_t offset = MathHelper::min<uint16_t>(cursorY, paramStack[0]);
-					cursorY -= offset;
+					uint32_t offset = MathHelper::min<uint32_t>(cursorY, paramStack[0]);
+					cursorY += offset;
 					cursorX = 0;
 				} break;
 				case 'F': {
 					if(!paramStack[0]) ++paramStack[0];
-					uint16_t offset = MathHelper::min<uint16_t>(row - cursorY, paramStack[0]);
-					cursorY += offset;
+					uint32_t offset = MathHelper::min<uint32_t>(row - cursorY, paramStack[0]);
+					cursorY -= offset;
 					cursorX = 0;
 				} break;
 				case 'G': {
@@ -170,31 +138,43 @@ inline void parseAnsi(const char *&str) {
 					if(paramStack[0] > 1) goto clear;
 
 					if(paramStack[0] == 0) {
-						Framebuffer::drawRect((cursorX + 1) * 8, cursorY * 16, (column - cursorX - 1) * 8, 16, backgroundColor);
+						Framebuffer::drawRect(0, (cursorY + 1) * fh, Framebuffer::getWidth(), (row - cursorY) * fh, backgroundColor);
 					} else {
-						Framebuffer::drawRect(0, cursorY * 16, cursorX * 8 - 1, 16, backgroundColor);
+						Framebuffer::drawRect(0, 0, Framebuffer::getWidth(), cursorY * fh - 1, backgroundColor);
 					}
 					goto eraseLine;
 				} break;
 				case 'K': {
 				eraseLine:
 					if(paramStack[0] == 0) {
-						Framebuffer::drawRect((cursorX + 1) * 8, cursorY * 16, (column - cursorX - 1) * 8, 16, backgroundColor);
+						Framebuffer::drawRect((cursorX + 1) * fw, cursorY * fh, (column - cursorX - 1) * fw, fh, backgroundColor);
 					} else if(paramStack[0] == 1) {
-						Framebuffer::drawRect(0, cursorY * 16, cursorX * 8 - 1, 16, backgroundColor);
+						Framebuffer::drawRect(0, cursorY * fh, cursorX * fw - 1, fh, backgroundColor);
 					} else {
-						Framebuffer::drawRect(0, cursorY * 16, Framebuffer::getWidth(), 16, backgroundColor);
+						Framebuffer::drawRect(0, cursorY * fh, Framebuffer::getWidth(), fh, backgroundColor);
 					}
 				} break;
 				case 'S': {
 					if(!paramStack[0]) ++paramStack[0];
-					Framebuffer::copyArea(0, 16, 0, 0, Framebuffer::getWidth(), Framebuffer::getHeight() - 16);
-					Framebuffer::drawRect(0, Framebuffer::getHeight() - 16, Framebuffer::getWidth(), 16, backgroundColor);
+
+					uint32_t offset = MathHelper::min<uint32_t>(row, paramStack[0]);
+					Framebuffer::copyArea(0, fh * offset, 0, 0, Framebuffer::getWidth(), fh * (row - offset));
+					Framebuffer::drawRect(0, fh * (row - offset), Framebuffer::getWidth(), fh * offset, backgroundColor);
 				} break;
 				case 'T': {
 					if(!paramStack[0]) ++paramStack[0];
-					Framebuffer::copyArea(0, 16, 0, 0, Framebuffer::getWidth(), Framebuffer::getHeight() - 16);
-					Framebuffer::drawRect(0, 0, Framebuffer::getWidth(), 16, backgroundColor);
+
+					uint32_t offset = MathHelper::min<uint32_t>(row, paramStack[0]);
+					Framebuffer::copyArea(0, 0, 0, fh * offset, Framebuffer::getWidth(), fh * (row - offset));
+					Framebuffer::drawRect(0, 0, Framebuffer::getWidth(), fh * offset, backgroundColor);
+				} break;
+				case 's': {
+					_cursorX = cursorX;
+					_cursorY = cursorY;
+				} break;
+				case 'u': {
+					cursorX = _cursorX;
+					cursorY = _cursorY;
 				} break;
 				case 'm': {
 					uint16_t paramIndex = 0;
@@ -214,14 +194,14 @@ inline void parseAnsi(const char *&str) {
 							case 3:
 								AsciiRenderer::setFontStyle(AsciiRenderer::FontStyle::Italic);
 								break;
-							case 30:
-							case 31:
-							case 32:
-							case 33:
-							case 34:
-							case 35:
-							case 36:
-							case 37:
+							case 7: {
+								Display::RGBColor tmp = backgroundColor;
+								backgroundColor = fontColor;
+								fontColor = tmp;
+							} break;
+							case 30 ... 37:
+								setFontColor(palette[paramIndex - 1]);
+								break;
 							case 38:
 								if(paramStack[paramIndex] == 5) {
 									setFontColor(palette[paramStack[++paramIndex]]);
@@ -230,21 +210,19 @@ inline void parseAnsi(const char *&str) {
 									Display::RGBColor color = 0;
 									++paramIndex;
 									color = paramStack[paramIndex++] & 0xff;
-									color <<= 8;
+									color <<= fw;
 									color |= paramStack[paramIndex++] & 0xff;
-									color <<= 8;
+									color <<= fw;
 									color |= paramStack[paramIndex++] & 0xff;
 									setFontColor(color);
 								}
 								break;
-							case 40:
-							case 41:
-							case 42:
-							case 43:
-							case 44:
-							case 45:
-							case 46:
-							case 47:
+							case 39:
+								setFontColor(ASCII_FONT_DEFAULT_COLOR);
+								break;
+							case 40 ... 47:
+								setBackgroundColor(palette[paramIndex - 1]);
+								break;
 							case 48:
 								if(paramStack[paramIndex] == 5) {
 									setBackgroundColor(palette[paramStack[++paramIndex]]);
@@ -253,12 +231,15 @@ inline void parseAnsi(const char *&str) {
 									Display::RGBColor color = 0;
 									++paramIndex;
 									color = paramStack[paramIndex++] & 0xff;
-									color <<= 8;
+									color <<= fw;
 									color |= paramStack[paramIndex++] & 0xff;
-									color <<= 8;
+									color <<= fw;
 									color |= paramStack[paramIndex++] & 0xff;
 									setBackgroundColor(color);
 								}
+								break;
+							case 49:
+								setBackgroundColor(0);
 								break;
 							default:;
 						}
@@ -281,6 +262,45 @@ inline void parseAnsi(const char *&str) {
 			} else {
 				++str;
 			}
+		}
+	}
+}
+
+void print(char c) {
+	uint32_t fw = AsciiRenderer::getFontAlignedWidth();
+	uint32_t fh = AsciiRenderer::getFontAlignedHeight();
+
+	switch(c) {
+		case '\n': {
+			if(cursorY < row - 1) {
+				++cursorY;
+			} else {
+				Framebuffer::copyArea(0, fh, 0, 0, column * fw, (row - 1) * fh);
+				Framebuffer::drawRect(0, (row - 1) * fh, column * fw, fh, backgroundColor);
+			}
+
+			goto cr;
+		} break;
+		case '\b': {
+			if(cursorX != 0) --cursorX;
+		} break;
+		case '\r': {
+		cr:
+			cursorX = 0;
+		} break;
+		case '\t': {
+			cursorX = (cursorX + 2) & ~0b1;
+			if(cursorX >= column) print('\n');
+		} break;
+		case 0:
+		case '\e':
+		case '\a':
+			return;
+		default: {
+			if(cursorX >= column) print('\n');
+
+			AsciiRenderer::renderChar(cursorX * fw, cursorY * fh, fontColor, backgroundColor, c);
+			++cursorX;
 		}
 	}
 }
