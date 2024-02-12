@@ -50,8 +50,11 @@ void initialize(LightEfi::ConfigurationTables tables) {
 
 	klogd("acpi: revision=%d\n", rsdp->revision);
 
-	xsdt = (Xsdt *)rsdp->xsdtAddress;
+	if(rsdp->revision >= 2) {
+		xsdt = (Xsdt *)rsdp->xsdtAddress;
+	}
 	rsdt = (Rsdt *)(uintptr_t)rsdp->rsdtAddress;
+
 	if(xsdt) {
 		acpiTableCount = (xsdt->header.length - sizeof(TableHeader)) / sizeof(uintptr_t);
 	} else {

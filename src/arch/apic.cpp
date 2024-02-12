@@ -2,6 +2,7 @@
 
 #include <zero/arch/apic.hpp>
 #include <zero/arch/asm_helpers.hpp>
+#include <zero/arch/mmio.hpp>
 
 #include <drivers/acpi/acpi.hpp>
 #include <drivers/acpi/hpet.hpp>
@@ -10,21 +11,21 @@
 
 namespace zero::Arch::Apic {
 
-static uint8_t *ioapicPtr = nullptr;
-static uint8_t *lapicPtr = nullptr;
+static MMIORegion ioApic;
+static MMIORegion lApic;
 static bool x2apicEnabled = false;
 
 void writeLApic(uint32_t reg, uint64_t value) {
 	if(x2apicEnabled) {
 		AsmHelper::wrmsr(0x800 + (reg >> 4), value);
 	} else {
-		*(uint32_t *)(lapicPtr + reg) = value;
+		lApic.out<uint32_t>(reg, value);
 	}
 }
 
 uint64_t
 readLApic(uint32_t reg) {
-	return x2apicEnabled ? AsmHelper::rdmsr(0x800 + (reg >> 4)) : *(uint32_t *)(lapicPtr + reg);
+	return x2apicEnabled ? AsmHelper::rdmsr(0x800 + (reg >> 4)) : lApic.in<uint32_t>(reg);
 }
 
 void writeLApicLVT(LVTIndex index, uint32_t value) {
@@ -51,14 +52,14 @@ void lApicAck() {
 }
 
 void writeIOApic(uint8_t reg, uint32_t value) {
-	*(uint32_t *)(ioapicPtr) = reg;
-	*(uint32_t *)(ioapicPtr + 0x10) = value;
+	ioApic.out<uint32_t>(0, reg);
+	ioApic.out<uint32_t>(0x10, value);
 }
 
 uint32_t
 readIOApic(uint8_t reg) {
-	*(uint32_t *)(ioapicPtr) = reg;
-	return *(uint32_t *)(ioapicPtr + 0x10);
+	ioApic.out<uint32_t>(0, reg);
+	return ioApic.in<uint32_t>(0x10);
 }
 
 void writeIOApicRTE(uint8_t index, uint64_t value) {
@@ -117,7 +118,7 @@ bool isX2apicEnabled() {
 
 static void
 parseMadt(Drivers::Acpi::Madt *madt) {
-	lapicPtr = (uint8_t *)(uintptr_t)madt->lapicAddr;
+	lApic = MMIORegion(madt->lapicAddr);
 	uint8_t *p = madt->data;
 	uint32_t length = madt->header.length - sizeof(Drivers::Acpi::Madt);
 	while(length != 0) {
@@ -126,10 +127,10 @@ parseMadt(Drivers::Acpi::Madt *madt) {
 		length -= entry->length;
 		if(entry->type == IOAPIC) {
 			IOAPICEntry *e = (IOAPICEntry *)entry;
-			ioapicPtr = (uint8_t *)(uintptr_t)e->ioapicAddress;
+			ioApic = MMIORegion(e->ioapicAddress);
 		} else if(entry->type == LAPICAddress) {
 			LAPICAddressEntry *e = (LAPICAddressEntry *)entry;
-			lapicPtr = (uint8_t *)e->lapicAddr;
+			lApic = MMIORegion(e->lapicAddr);
 		}
 	}
 }
@@ -142,6 +143,8 @@ void initialize() {
 	}
 
 	parseMadt(table);
+	ioApic.mapTo(ioApic.getPhysicalAddress(), 1);
+	lApic.mapTo(lApic.getPhysicalAddress(), 1);
 
 	//  禁用PIC
 	AsmHelper::outb(0x21, 0xff);

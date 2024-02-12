@@ -32,7 +32,7 @@ void loadPageTable();
 
 uint64_t getCanonicalAddressMask();
 
-uint64_t *getPageDirectory(uint32_t index);
+uint64_t *getPageDirectory(uint64_t index);
 
 void initialize();
 

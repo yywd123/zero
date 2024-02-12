@@ -26,6 +26,7 @@ typedef long long index_t;
 #define __naked __attr(naked);
 
 #define __UNREACHABLE __builtin_unreachable()
+#define __RET_IP (__builtin_return_address(0))
 
 #define likely(x) __builtin_expect(!!(x), 1)
 #define unlikely(x) __builtin_expect(!!(x), 0)

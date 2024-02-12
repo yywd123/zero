@@ -5,7 +5,13 @@
 #include <atomic>
 
 namespace zero {
-class SpinLock : std::atomic_flag {
+class AbstractLock {
+public:
+	virtual void acquire() = 0;
+	virtual void release() = 0;
+};
+
+class SpinLock : public AbstractLock, std::atomic_flag {
 public:
 	SpinLock(){};
 

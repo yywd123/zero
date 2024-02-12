@@ -99,7 +99,7 @@ bool isPageRegionAllocated(uint32_t base, uint32_t count) {
 }
 
 void setPageRegionAllocationStatus(uint32_t base, uint32_t count, bool allocated) {
-	klogd("page_allocator: setting page region allocation status: base 0x%x, count %d, allocated %d\n", base, count, allocated);
+	// klogd("page_allocator: setting page region allocation status: base 0x%x, count %d, allocated %d\n", base, count, allocated);
 	_iter(count) {
 		pageAllocationStatus.set(base + i, allocated);
 	}

@@ -17,6 +17,9 @@ void initialize() {
 		drivers[i].remove = relocatePointer(drivers[i].remove);
 		drivers[i].setPowerState = relocatePointer(drivers[i].setPowerState);
 	}
+
+	scanPciBus(0);
+	klogi("pci: bus scanning completed\n");
 }
 
 void scanPciBus(uint8_t bus) {
@@ -24,8 +27,12 @@ void scanPciBus(uint8_t bus) {
 		__iter(func, 8) {
 			Device device(bus, dev, func);
 			if(device.refreshDeviceInfo()) {
+				klogd("pci: found device [%02x:%02x.%1x - %04x:%04x]\n", bus, dev, func, device.ident.vendorId, device.ident.deviceId);
 				_iter(avaliableDriverCount) {
-					if(drivers[i].probe(device)) goto ok;
+					if(drivers[i].probe(device)) {
+						klogi("pci: initialized device [%s]\n", drivers[i].name);
+						goto ok;
+					}
 				}
 				if(device.classCode == 0x6 && (device.subClass == 0x4 || device.subClass == 0x9)) {
 					scanPciBus(device.inb(0x19));

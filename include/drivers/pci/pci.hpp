@@ -3,11 +3,26 @@
 #include <zero/arch/asm_helpers.hpp>
 
 #define DRIVER_EXPORT __attr(section(".pcidrv"), used) volatile
+#define PCI_IDENT(vendor, device) \
+	{ 0x##vendor, 0x##device }
 
 namespace zero::Drivers::Pci {
-typedef struct Device {
+enum class BARType {
+	MMIO = 0,
+	IO = 1
+};
+
+typedef struct DeviceIdentification {
 	uint16_t vendorId;
 	uint16_t deviceId;
+
+	bool operator==(struct DeviceIdentification ident) {
+		return this->vendorId == ident.vendorId && this->deviceId == ident.deviceId;
+	}
+} __packed DeviceIdentification;
+
+typedef struct Device {
+	DeviceIdentification ident;
 	uint8_t classCode;
 	uint8_t subClass;
 	uint16_t pad;
@@ -33,10 +48,11 @@ typedef struct Device {
 	 * @return 该pci设备是否存在
 	 */
 	bool refreshDeviceInfo() {
-		this->vendorId = this->inw(0);
-		if(this->vendorId == 0xffff) return false;
+		this->ident.vendorId = this->inw(0);
+		if(this->ident.vendorId == 0xffff) return false;
 
-		this->deviceId = this->inw(2);
+		this->ident.deviceId = this->inw(2);
+
 		this->subClass = this->inb(10);
 		this->classCode = this->inb(11);
 		return true;
@@ -76,7 +92,18 @@ typedef struct Device {
 		return AsmHelper::inl(0xcfc);
 	}
 
-	bool operator==(const Device &device) const {
+	uint32_t getBaseAddress(BARType type) {
+		uint8_t barCount = this->inb(0xe) == 0 ? 6 : 2;
+		_iter(barCount) {
+			uint32_t bar = this->inl(0x10 + i * 4);
+			if(bar != 0 && (bar & BIT(0)) == (uint32_t)type) return bar & ~BIT(0);
+		}
+
+		return 0;
+	}
+
+	bool
+	operator==(const Device &device) const {
 		return device.info.raw == this->info.raw;
 	}
 } __packed Device;
