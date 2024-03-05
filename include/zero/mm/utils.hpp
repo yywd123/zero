@@ -78,4 +78,39 @@ public:
 	}
 };
 
+template<typename T, uint32_t N>
+class ProtectedPageBuffer {
+private:
+	T *_ptr;
+
+public:
+	ProtectedPageBuffer(){};
+
+	void initialize() {
+		if(!this->_ptr) {
+			this->_ptr = (T *)PageAllocator::alloc4KPages(N);
+		}
+	}
+
+	~ProtectedPageBuffer() {
+		this->free();
+	}
+
+	T *ptr() {
+		return this->_ptr;
+	}
+
+	T *operator->() {
+		return this->_ptr;
+	}
+
+	void free() {
+		PageAllocator::freePages(_ptr, N);
+	}
+
+	uint32_t pageCount() const {
+		return N;
+	}
+};
+
 }	 // namespace zero::Memory

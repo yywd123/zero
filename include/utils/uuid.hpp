@@ -8,7 +8,7 @@ typedef struct Uuid {
 	uint16_t field3;
 	uint8_t field4[8];
 
-	bool operator==(const Uuid &uuid) {
+	bool operator==(Uuid uuid) {
 		return __builtin_memcmp(this, &uuid, sizeof(Uuid)) == 0;
 	}
 

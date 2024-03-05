@@ -20,7 +20,7 @@ if not posixpath.exists(elf_filepath):
 unstrip_path = posixpath.abspath(outputdir + "/zero_unstrip.efi")
 stripped_path = posixpath.abspath(outputdir + "/zero.efi")
 
-os.system("objcopy -j .text -j .data -j .reloc --target efi-app-x86_64 " +
+os.system("objcopy -j .text -j .data -j .rela.dyn -j .reloc --target efi-app-x86_64 " +
           elf_filepath + " " + unstrip_path)
 os.system("objcopy -R .reloc --strip-all " +
           unstrip_path + " " + stripped_path)

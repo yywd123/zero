@@ -2,8 +2,11 @@
 
 #include <stdint.h>
 #include <stddef.h>
+#include <errno.h>
 
 typedef long long index_t;
+
+#define KERNEL_VERSION "dev"
 
 #define ___iter(type, var, n) for(type var = 0; var < (type)(n); ++var)
 #define __iter(var, n) ___iter(uint64_t, var, n)
@@ -14,7 +17,6 @@ typedef long long index_t;
 #define checkFlag(val, flag) ((val & flag) != 0)
 
 #define ASM __asm__ __volatile__
-
 #define getAddressFromSymbol(out, symbol) ASM("lea " symbol "(%%rip), %0" \
 																							: "=r"(out))
 
@@ -39,17 +41,6 @@ typedef long long index_t;
 
 #define sizeof_binary(name) ((size_t)((uint8_t *)&__end_##name - (uint8_t *)&__##name))
 
-#ifdef __cplusplus
-#define __extern_binary(type, name) extern "C" type __##name, __end_##name
-
-#include <basedefs.hpp>
-
-#else
-#define __extern_binary(type, name) extern "C" type __##name, __end_##name
-#endif
-
-#define extern_binary(name) __extern_binary(const char, name)
-
 typedef enum {
 	__DEBUG__,
 	__INFO__,
@@ -58,11 +49,26 @@ typedef enum {
 	__FATAL__
 } LogLevel;
 
+#ifdef __cplusplus
+#define __extern_binary(type, name) extern "C" type __##name, __end_##name
+
 extern "C" int printf(const char *fmt, ...);
 extern "C" void klog(LogLevel level, const char *fmt, ...);
+
+#include <basedefs.hpp>
+
+#else
+#define __extern_binary(type, name) extern "C" type __##name, __end_##name
+
+int printf(const char *fmt, ...);
+void klog(LogLevel level, const char *fmt, ...);
+#endif
+
+#define extern_binary(name) __extern_binary(const char, name)
 
 #define klogd(fmt, ...) __debug klog(__DEBUG__, fmt, ##__VA_ARGS__)
 #define klogi(fmt, ...) klog(__INFO__, fmt, ##__VA_ARGS__)
 #define klogw(fmt, ...) klog(__WARN__, fmt, ##__VA_ARGS__)
 #define kloge(fmt, ...) klog(__ERROR__, fmt, ##__VA_ARGS__)
 #define klogf(fmt, ...) klog(__FATAL__, fmt, ##__VA_ARGS__)
+#define mdebug(fmt, ...) klogd(MODULE_LOGPREFIX fmt, ##__VA_ARGS__)

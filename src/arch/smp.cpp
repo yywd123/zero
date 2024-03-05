@@ -56,7 +56,7 @@ void startUpAllAps() {
 	*((uintptr_t *)0x7c08) = (uintptr_t)&apMain;
 	bool x2apicEnabled = Apic::isX2apicEnabled();
 	uint8_t bspId = 0;
-	ASM("cpuid\n\t"
+	ASM("cpuid;"
 			"shrl $24, %%ebx"
 			: "=b"(bspId)
 			: "a"(1));

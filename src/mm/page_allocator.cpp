@@ -99,7 +99,7 @@ bool isPageRegionAllocated(uint32_t base, uint32_t count) {
 }
 
 void setPageRegionAllocationStatus(uint32_t base, uint32_t count, bool allocated) {
-	// klogd("page_allocator: setting page region allocation status: base 0x%x, count %d, allocated %d\n", base, count, allocated);
+	// klogd("page_allocator: setting page region allocation status: base 0x%x, count %d, allocated %d", base, count, allocated);
 	_iter(count) {
 		pageAllocationStatus.set(base + i, allocated);
 	}
@@ -125,7 +125,7 @@ uint64_t initialize(LightEfi::SystemTable *systemTable) {
 			mmap[i].allocationBase = allocationBase;
 			allocationBase += mmap[i].pageCount;
 		}
-		klogd("page_allocator: memory area %d: start %p, size %d pages, type %d, allocationBase 0x%x\n", i, mmap[i].physicalStart, mmap[i].pageCount, mmap[i].type, mmap[i].allocationBase);
+		klogd("page_allocator: memory area %d: start %p, size %d pages, type %d, allocationBase 0x%x", i, mmap[i].physicalStart, mmap[i].pageCount, mmap[i].type, mmap[i].allocationBase);
 	}
 
 	setPageRegionAllocationStatus(0, 0x100, true);	//	1mb一下一堆保留内存 还是不让他allocate了
@@ -166,6 +166,7 @@ void *alloc4KPages(uint32_t count) {
 	}
 
 	//	TODO oom处理
+	klogf("page_allocator(4k): out of memory!");
 	return nullptr;
 }
 
@@ -200,6 +201,7 @@ void *alloc2MPages(uint32_t count) {
 	}
 
 	//	TODO oom处理
+	klogf("page_allocator(2m): out of memory!");
 	return nullptr;
 }
 

@@ -1,6 +1,6 @@
-#include <drivers/net/network.hpp>
+#include <net/network.hpp>
 
-namespace zero::Drivers::Network {
+namespace zero::Network {
 
 static Device deviceList{};
 
@@ -12,4 +12,4 @@ void registerDevice(Device *netdev) {
 	dev->next = netdev;
 }
 
-}	 // namespace zero::Drivers::Network
+}	 // namespace zero::Network

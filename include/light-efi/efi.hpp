@@ -116,7 +116,7 @@ typedef Status(EFIAPI *AllocatePool)(Type poolType, size_t size,
 																		 void **buffer);
 typedef Status(EFIAPI *FreePool)(void *p);
 
-typedef Status(EFIAPI *SetVituralMemoryMap)(uint64_t memoryMapSize,
+typedef Status(EFIAPI *SetVirtualMemoryMap)(uint64_t memoryMapSize,
 																						uint64_t descriptorSize,
 																						uint32_t descriptorVersion,
 																						MemoryDescriptor *virtualMap);
@@ -469,7 +469,7 @@ typedef struct RuntimeServices : public __TableHeader {
 	GetWakeupTime getWakeupTime;
 	SetWakeupTime setWakeupTime;
 
-	Memory::SetVituralMemoryMap setVirtualAddressMap;
+	Memory::SetVirtualMemoryMap setVirtualAddressMap;
 	Memory::ConvertRuntimePointer convertPointer;
 
 	GetVariable getVariable;

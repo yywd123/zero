@@ -4,17 +4,43 @@
 #include <video/fbcon.hpp>
 #include <video/ascii_renderer.hpp>
 
+extern "C" int *__errno_location() {
+  return nullptr;
+}
+
+extern "C" void *memmove(void *dest, const void *src, size_t n) {
+	uint8_t *tmp = (uint8_t *)dest;
+	const uint8_t *s = (uint8_t *)src;
+
+	if(dest <= src) {
+		while(n--)
+			*tmp++ = *s++;
+	} else {
+		tmp += n;
+		s += n;
+		while(n--)
+			*--tmp = *--s;
+	}
+	return dest;
+}
+
 extern "C" int memcmp(const void *buf1, const void *buf2, size_t size) {
-	size_t i = 0;
 	uint8_t *p1 = (uint8_t *)buf1;
 	uint8_t *p2 = (uint8_t *)buf2;
-	while(*p1++ == *p2++)
-		++i;
-
-	if(i != size)
-		return 1;
+	_iter(size) {
+		if(p1[i] != p2[i]) return 1;
+	}
 
 	return 0;
+}
+
+extern "C" void *memset(void *p, int data, size_t size) {
+	uint8_t *p1 = (uint8_t *)p;
+	_iter(size) {
+		p1[i] = (uint8_t)data;
+	}
+
+	return p;
 }
 
 namespace zero {
@@ -167,14 +193,6 @@ convert(Unit inputUnit, uint64_t time, Unit outputUnit) {
 }	 // namespace TimeUnit
 }	 // namespace zero
 
-#define NANOPRINTF_USE_FIELD_WIDTH_FORMAT_SPECIFIERS 1
-#define NANOPRINTF_USE_PRECISION_FORMAT_SPECIFIERS 1
-#define NANOPRINTF_USE_LARGE_FORMAT_SPECIFIERS 1
-#define NANOPRINTF_USE_FLOAT_FORMAT_SPECIFIERS 1
-#define NANOPRINTF_USE_BINARY_FORMAT_SPECIFIERS 1
-#define NANOPRINTF_USE_WRITEBACK_FORMAT_SPECIFIERS 1
-
-#define NANOPRINTF_IMPLEMENTATION
 #include <nanoprintf/nanoprintf.h>
 
 #define PRINTBUF_SZ 0x200
@@ -228,4 +246,5 @@ extern "C" void klog(LogLevel level, const char *fmt, ...) {
 	va_start(ap, fmt);
 	__printf(fmt, ap);
 	va_end(ap);
+	Video::FbConsole::print('\n');
 }

@@ -89,7 +89,7 @@ void parseAnsi(const char *&str) {
 		if(unlikely(String::isAlpha(*str))) {
 			uint32_t fw = AsciiRenderer::getFontAlignedWidth();
 			uint32_t fh = AsciiRenderer::getFontAlignedHeight();
-			// klogi("ansi: %u params detected, using method '%c'\n", paramCount, *str);
+			// klogi("ansi: %u params detected, using method '%c'", paramCount, *str);
 			switch(*str) {
 				case 'A': {
 					if(!paramStack[0]) ++paramStack[0];

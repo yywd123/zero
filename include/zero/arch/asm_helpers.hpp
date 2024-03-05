@@ -1,5 +1,7 @@
 #pragma once
 
+#define mfence ASM("mfence")
+
 namespace zero::AsmHelper {
 
 extern "C" void hlt();

@@ -1,3 +1,6 @@
 [submodule "libs/nanoprintf"]
 	path = libs/nanoprintf
 	url = https://github.com/charlesnicholson/nanoprintf.git
+[submodule "libs/rpmalloc"]
+	path = libs/rpmalloc
+	url = https://github.com/mjansson/rpmalloc

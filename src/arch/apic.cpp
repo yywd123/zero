@@ -164,7 +164,7 @@ void initialize() {
 	AsmHelper::wrmsr(0x1b, msr);
 
 	x2apicEnabled = checkFlag(AsmHelper::rdmsr(0x1b), BIT(10));
-	klogd("x2apicEnabled=%d\n", x2apicEnabled);
+	klogd("x2apicEnabled=%d", x2apicEnabled);
 
 	writeLApic(0xf0, 0x1ff);
 }
@@ -179,7 +179,7 @@ void apInitialize() {
 
 void enableTimer() {
 	ASM("cli");
-	klogd("apic: timer frequency is %d microsecond\n", APIC_TIMER_FREQ);
+	klogd("apic: timer frequency is %d microsecond", APIC_TIMER_FREQ);
 	Apic::writeLApic(0x3e0, 0b1011);	//	除数为1
 	Apic::writeLApic(0x380, ~0u);			//	清零计时器
 

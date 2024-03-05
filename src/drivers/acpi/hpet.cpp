@@ -36,7 +36,7 @@ void initialize() {
 	hpetPeriod = counterClockPeriod / 1000000;
 
 	hpetInfo->generalConfiguration |= BIT(0);	 //  启用hpet
-	klogd("hpet: enabled\n");
+	klogd("hpet: enabled");
 }
 
 uint64_t
@@ -56,7 +56,7 @@ getPeriod() {
 
 void sleep(uint64_t nano) {
 	if(!hpetInfo) {
-		klogw("hpet: not initialized?\n");
+		klogw("hpet: not initialized?");
 		return;
 	}
 	uint64_t targetTime = hpetInfo->mainCounterValue + (nano / hpetPeriod);

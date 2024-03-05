@@ -44,11 +44,11 @@ void initialize(LightEfi::ConfigurationTables tables) {
 	}
 
 	if(__builtin_memcmp(rsdp, "RSD PTR ", 8) != 0) {
-		klogf("can't find acpi\n");
+		klogf("can't find acpi rsdp");
 		loop ASM("hlt");
 	}
 
-	klogd("acpi: revision=%d\n", rsdp->revision);
+	klogd("acpi: revision=%d", rsdp->revision);
 
 	if(rsdp->revision >= 2) {
 		xsdt = (Xsdt *)rsdp->xsdtAddress;

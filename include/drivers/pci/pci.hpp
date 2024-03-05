@@ -25,7 +25,8 @@ typedef struct Device {
 	DeviceIdentification ident;
 	uint8_t classCode;
 	uint8_t subClass;
-	uint16_t pad;
+	uint8_t progIf;
+	uint8_t pad;
 	union {
 		uint32_t raw;
 		struct {
@@ -53,6 +54,7 @@ typedef struct Device {
 
 		this->ident.deviceId = this->inw(2);
 
+		this->progIf = this->inb(9);
 		this->subClass = this->inb(10);
 		this->classCode = this->inb(11);
 		return true;

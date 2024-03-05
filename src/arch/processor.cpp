@@ -27,16 +27,16 @@ void loadDescriptors() {
 	DescriptorTable gdtr(gdt, 5);
 	DescriptorTable idtr(idt, 256);
 	ASM("lgdt %0" ::"m"(gdtr));
-	ASM("pushq $1 << 3\n\t"
-			"lea 3(%rip), %rax\n\t"
-			"pushq %rax\n\t"
-			"lretq\n\t"
-			"mov $0, %rax\n\t"
-			"mov %rax, %ds\n\t"
-			"mov %rax, %es\n\t"
-			"mov %rax, %fs\n\t"
-			"mov %rax, %gs\n\t"
-			"mov %rax, %ss\n\t");
+	ASM("pushq $1 << 3;"
+			"lea 3(%rip), %rax;"
+			"pushq %rax;"
+			"lretq;"
+			"mov $0, %rax;"
+			"mov %rax, %ds;"
+			"mov %rax, %es;"
+			"mov %rax, %fs;"
+			"mov %rax, %gs;"
+			"mov %rax, %ss;");
 
 	ASM("lidt %0" ::"m"(idtr));
 }

@@ -37,7 +37,7 @@ uint64_t *getPageDirectory(uint64_t index);
 void initialize();
 
 inline void refreshPageTable() {
-	ASM("movq %cr3, %rax\n\t"
+	ASM("movq %cr3, %rax;"
 			"movq %rax, %cr3");
 }
 

@@ -2,7 +2,7 @@
 
 #include <drivers/pci/pci.hpp>
 
-namespace zero::Drivers::Network {
+namespace zero::Network {
 
 typedef struct {
 	uint8_t data[6];
@@ -14,10 +14,10 @@ typedef struct Device {
 	Fn<int, uint32_t &, void **> receive;
 	Fn<int, MACAddress &> getMAC;
 	Fn<int, MACAddress> setMAC;
-	Fn<Pci::DeviceIdentification> retrieveIdent;
+	Fn<Drivers::Pci::DeviceIdentification> retrieveIdent;
 	struct Device *next;
 } Device;
 
 void registerDevice(Device *netdev);
 
-}	 // namespace zero::Drivers::Network
+}	 // namespace zero::Network
