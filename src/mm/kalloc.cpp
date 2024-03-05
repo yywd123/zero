@@ -1,6 +1,7 @@
 #include <zero/mm/page_allocator.hpp>
 
 #define MAGIC_ALLOCATED (0x0d00)
+#define MAGIC_ALLOCATED_PAGES (0xabcd)
 #define MAGIC_RELEASED (0x0721)
 
 typedef struct {
@@ -67,7 +68,11 @@ void *malloc(size_t size) {
 	if(unlikely(size == 0)) return nullptr;
 
 	if(unlikely(size > 0xfff8)) {
-		return Memory::PageAllocator::alloc4KPages(ALIGN_4KPAGE(size));
+		uint32_t pageCount = ALIGN_4KPAGE(size + sizeof(AllocInfo));
+		AllocInfo *p = (AllocInfo *)Memory::PageAllocator::alloc4KPages(pageCount);
+		p->magic = MAGIC_ALLOCATED_PAGES;
+		p->size = pageCount;
+		return (void *)++p;
 	}
 
 	AllocNode *node = currentRootNode;
@@ -93,6 +98,11 @@ void *malloc(size_t size) {
 
 void free(void *p) {
 	if(p == nullptr) return;
+	if(((AllocInfo *)p - 1)->magic == MAGIC_ALLOCATED_PAGES) {
+		((AllocInfo *)p - 1)->magic = 0;
+		Memory::PageAllocator::freePages(p, ((AllocInfo *)p - 1)->size);
+		return;
+	}
 
 	uintptr_t address = (uintptr_t)p;
 	AllocNode *node = currentRootNode;
