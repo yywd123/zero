@@ -20,7 +20,7 @@ typedef long long index_t;
 #define getAddressFromSymbol(out, symbol) ASM("lea " symbol "(%%rip), %0" \
 																							: "=r"(out))
 
-#define __roundup(a, b) (((a) + (b)-1) / (b))
+#define __div_roundup(a, b) (((a) + (b)-1) / (b))
 
 #define __attr(x, ...) __attribute__((x, ##__VA_ARGS__))
 #define __packed __attr(packed)
@@ -34,9 +34,9 @@ typedef long long index_t;
 #define unlikely(x) __builtin_expect(!!(x), 0)
 
 #ifdef NDEBUG
-#define __debug if(0)
+#define __debug__ if(0)
 #else
-#define __debug if(1)
+#define __debug__ if(1)
 #endif
 
 #define sizeof_binary(name) ((size_t)((uint8_t *)&__end_##name - (uint8_t *)&__##name))
@@ -58,7 +58,7 @@ extern "C" void klog(LogLevel level, const char *fmt, ...);
 #include <basedefs.hpp>
 
 #else
-#define __extern_binary(type, name) extern "C" type __##name, __end_##name
+#define __extern_binary(type, name) extern type __##name, __end_##name
 
 int printf(const char *fmt, ...);
 void klog(LogLevel level, const char *fmt, ...);
@@ -66,7 +66,7 @@ void klog(LogLevel level, const char *fmt, ...);
 
 #define extern_binary(name) __extern_binary(const char, name)
 
-#define klogd(fmt, ...) __debug klog(__DEBUG__, fmt, ##__VA_ARGS__)
+#define klogd(fmt, ...) __debug__ klog(__DEBUG__, fmt, ##__VA_ARGS__)
 #define klogi(fmt, ...) klog(__INFO__, fmt, ##__VA_ARGS__)
 #define klogw(fmt, ...) klog(__WARN__, fmt, ##__VA_ARGS__)
 #define kloge(fmt, ...) klog(__ERROR__, fmt, ##__VA_ARGS__)

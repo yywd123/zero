@@ -13,7 +13,7 @@ typedef struct {
 	uint8_t oemTableID[8];
 	uint32_t oemVersion;
 	uint32_t creatorID;
-	uint32_t creatorVersion;
+	uint32_t creatorRevsion;
 } __packed TableHeader;
 
 typedef struct {
@@ -114,9 +114,10 @@ typedef Dsdt Ssdt;
 
 typedef struct {
 	TableHeader header;
+	uint16_t version;
 	uint8_t status;
 	uint8_t imageType;
-	void *imagePtr;
+	void *image;
 	uint32_t xOffset;
 	uint32_t yOffset;
 } __packed Bgrt;
@@ -145,12 +146,12 @@ typedef struct {
 void initialize(LightEfi::ConfigurationTables tables);
 
 void *
-__getTable(const char *name);
+__getTable(const char *signature);
 
 template<typename T>
 inline T *
-getTable(const char *name) {
-	return (T *)__getTable(name);
+getTable(const char *signature) {
+	return (T *)__getTable(signature);
 }
 
 }	 // namespace zero::Drivers::Acpi

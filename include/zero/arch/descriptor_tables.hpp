@@ -18,17 +18,12 @@ private:
 	uint32_t reserved;
 
 public:
-	enum class DescriptorFlag : uint8_t {
-		TSS_AVALIABLE = 0x9,
-		TSS_BUSY = 0xb
-	};
-
 	void
-	set(void *base, uint32_t limit, DescriptorFlag _flag) {
+	set(void *base, uint32_t limit, uint8_t _flag) {
 		this->isVaild = true;
 		this->descType = 0;
 		this->privilege = 0;
-		this->flag = (uint8_t)_flag;
+		this->flag = _flag;
 		this->limit0 = (limit & 0xffff);
 		this->limit1 = (limit >> 16) & 0b1111;
 		this->base0 = ((uintptr_t)base & 0xffff);
@@ -58,6 +53,7 @@ private:
 
 public:
 	void set(unsigned _privilege, unsigned _flag) {
+		clear();
 		this->isVaild = true;
 		this->isLongModeCode = checkFlag(_flag, BIT(3));
 		this->descType = 1;
@@ -65,7 +61,7 @@ public:
 		this->flag = _flag;
 	}
 
-	SystemGlobalDescriptor *toSystemGlobalDescriptor() {
+	SystemGlobalDescriptor *systemDescriptor() {
 		return (SystemGlobalDescriptor *)this;
 	}
 
@@ -96,12 +92,27 @@ public:
 	}
 } __packed InterruptDescriptor;
 
+typedef struct {
+	uint32_t reserved0;
+	uintptr_t rsp[3];
+	uint64_t reserved1;
+	uintptr_t ist[7];
+	uint64_t reserved2;
+	uint16_t reserved3;
+	uint16_t iopb;
+
+	enum {
+		Available = 0x9,
+		Busy = 0xb
+	};
+} __packed TaskStateSegment;
+
 template<typename T>
 struct _DescriptorTable {
 	uint16_t size;
-	Ptr<T> descriptor;
+	T *descriptor;
 
-	_DescriptorTable(Ptr<T> desc, uint16_t descCount) :
+	_DescriptorTable(T *desc, uint16_t descCount) :
 		size(sizeof(T) * descCount - 1), descriptor(desc) {
 	}
 } __packed;

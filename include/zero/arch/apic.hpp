@@ -2,7 +2,7 @@
 
 #include <utils/timeunit.hpp>
 
-#define APIC_TIMER_FREQ (1000)	// apic timer每产生一次中断的间隔时间 微秒为单位
+#define APIC_TIMER_FREQ (150)	 // apic timer每产生一次中断的间隔时间 微秒为单位
 
 #define INTR_FIXED 0;
 #define INTR_SMI ((0b010) << 8)

@@ -1,7 +1,7 @@
 add_rules("mode.debug", "mode.release")
 
 add_cxflags("-c -g -ffreestanding -nostdlib -mcmodel=large -m64 -include basedefs.h -Wall -Werror -fdata-sections -ffunction-sections")
-add_cxxflags("-std=c++20 -fno-exceptions -fno-rtti")
+add_cxxflags("-std=c++23 -fno-exceptions -fno-rtti")
 set_optimize("smallest")
 
 target("zero")
@@ -33,6 +33,6 @@ target("zero")
     
     on_run(function (target) 
         os.exec("python gen_gdbinit.py "..target:objectdir().."/zero.so")
-        os.exec("qemu-system-x86_64 -enable-kvm -machine q35 -bios /usr/share/OVMF/OVMF_CODE.fd -net none -smp 2 -rtc base=localtime -serial stdio -m 128m -s -drive if=ide,format=raw,bus=0,unit=0,file=fat:rw:"..target:rundir())
+        os.exec("qemu-system-x86_64 -machine q35 -bios /usr/share/OVMF/OVMF_CODE.fd -net none -smp 2 -rtc base=localtime -serial stdio -m 128m -s -drive if=ide,format=raw,bus=0,unit=0,file=fat:rw:"..target:rundir())
     end)
 

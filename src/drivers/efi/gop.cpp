@@ -84,11 +84,11 @@ void enableIfAvaliable(LightEfi::SystemTable *systemTable) {
 }
 
 void allocateBackbuffer() {
-	backBuffer = (uint32_t *)Memory::PageAllocator::alloc4KPages(ALIGN_4KPAGE(gopHandle->currentMode->frameBufferSize));
+	backBuffer = (uint32_t *)new uint8_t[gopHandle->currentMode->frameBufferSize];
 }
 
 void freeBackbuffer() {
-	Memory::PageAllocator::freePages(backBuffer, ALIGN_4KPAGE(gopHandle->currentMode->frameBufferSize));
+	delete[] backBuffer;
 	backBuffer = nullptr;
 }
 

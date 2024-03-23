@@ -4,8 +4,8 @@
 
 #include <utils/lock.hpp>
 
-#define ALIGN_4KPAGE(size) (__roundup(size, 0x1000))
-#define ALIGN_2MPAGE(size) (__roundup(size, 0x200000))
+#define ALIGN_4KPAGE(size) (__div_roundup(size, 0x1000))
+#define ALIGN_2MPAGE(size) (__div_roundup(size, 0x200000))
 
 namespace zero::Memory::PageAllocator {
 

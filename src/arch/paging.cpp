@@ -170,7 +170,7 @@ bool mmap(uintptr_t paddr, uintptr_t vaddr, uint64_t pageCount, uint64_t flags) 
 
 	//	检查是否超过限制
 	uint32_t pdeIndex = vaddr >> PAGE_2MSHIFT;
-	if((pdeIndex + __roundup(pageCount, 512)) >> (virtualAddressBits - 21)) return false;
+	if((pdeIndex + __div_roundup(pageCount, 512)) >> (virtualAddressBits - 21)) return false;
 
 	flags &= ~PT_ADDRMASK;
 

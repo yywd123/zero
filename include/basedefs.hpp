@@ -3,6 +3,7 @@
 extern "C++" {
 
 #include <initializer_list>
+#include <utility>
 
 namespace zero {
 }
@@ -23,9 +24,6 @@ using namespace zero;
  */
 template<typename R, typename... P>
 using Fn = R (*)(P...);
-
-template<typename T>
-using Ptr = T *;
 }
 
 /**
@@ -74,13 +72,6 @@ public:
 	}
 
 	void clear() {
-		__builtin_memset(data, 0, __roundup(size, 8));
+		__builtin_memset(data, 0, __div_roundup(size, 8));
 	}
 };
-
-template<typename T>
-inline T relocatePointer(T p) {
-	uintptr_t imageBase;
-	getAddressFromSymbol(imageBase, "_imageBase");
-	return (T)((uintptr_t)p + imageBase);
-}

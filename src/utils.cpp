@@ -4,9 +4,7 @@
 #include <video/fbcon.hpp>
 #include <video/ascii_renderer.hpp>
 
-extern "C" int *__errno_location() {
-  return nullptr;
-}
+#include <nanoprintf/nanoprintf.h>
 
 extern "C" void *memmove(void *dest, const void *src, size_t n) {
 	uint8_t *tmp = (uint8_t *)dest;
@@ -193,8 +191,6 @@ convert(Unit inputUnit, uint64_t time, Unit outputUnit) {
 }	 // namespace TimeUnit
 }	 // namespace zero
 
-#include <nanoprintf/nanoprintf.h>
-
 #define PRINTBUF_SZ 0x200
 
 extern "C" int __printf(const char *fmt, va_list ap) {
@@ -205,10 +201,12 @@ extern "C" int __printf(const char *fmt, va_list ap) {
 }
 
 extern "C" int printf(const char *fmt, ...) {
+	ASM("cli");
 	va_list ap;
 	va_start(ap, fmt);
 	int i = __printf(fmt, ap);
 	va_end(ap);
+	ASM("sti");
 	return i;
 }
 

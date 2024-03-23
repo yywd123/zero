@@ -115,7 +115,7 @@ uint64_t initialize(LightEfi::SystemTable *systemTable) {
 	}
 
 	void *buffer = nullptr;
-	systemTable->bootServices->allocatePool(LightEfi::Memory::Type::LoaderData, __roundup(freePageCount, 8), &buffer);
+	systemTable->bootServices->allocatePool(LightEfi::Memory::Type::LoaderData, __div_roundup(freePageCount, 8), &buffer);
 	pageAllocationStatus = BitArray(buffer, freePageCount);
 
 	mmapEntryCount = getMemoryMap(&mmap, &mapKey, systemTable);
@@ -130,8 +130,8 @@ uint64_t initialize(LightEfi::SystemTable *systemTable) {
 
 	setPageRegionAllocationStatus(0, 0x100, true);	//	1mb一下一堆保留内存 还是不让他allocate了
 
-	__buffer = DynamicBuffer(__roundup((mmapEntryCount * sizeof(PageBlock) + __roundup(freePageCount, 8)), PAGE_4K));
-	pageAllocationStatus = BitArray(__buffer.transport(buffer, __roundup(freePageCount, 8)), freePageCount, false);
+	__buffer = DynamicBuffer(__div_roundup((mmapEntryCount * sizeof(PageBlock) + __div_roundup(freePageCount, 8)), PAGE_4K));
+	pageAllocationStatus = BitArray(__buffer.transport(buffer, __div_roundup(freePageCount, 8)), freePageCount, false);
 	mmap = __buffer.transport(mmap, mmapEntryCount * sizeof(PageBlock));
 
 	return mapKey;

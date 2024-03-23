@@ -6,19 +6,13 @@ static DriverDescriptor *drivers = nullptr;
 static uint32_t avaliableDriverCount = 0;
 
 void initialize() {
-	// uintptr_t start, end;
-	// getAddressFromSymbol(start, "__pci_drivers");
-	// getAddressFromSymbol(end, "__pci_drivers_end");
-	// avaliableDriverCount = (uint32_t)(end - start) / sizeof(DriverDescriptor);
-	// drivers = (DriverDescriptor *)start;
-	// _iter(avaliableDriverCount) {
-	// 	drivers[i].name = relocatePointer(drivers[i].name);
-	// 	drivers[i].probe = relocatePointer(drivers[i].probe);
-	// 	drivers[i].remove = relocatePointer(drivers[i].remove);
-	// 	drivers[i].setPowerState = relocatePointer(drivers[i].setPowerState);
-	// }
+	uintptr_t start, end;
+	getAddressFromSymbol(start, "__pci_drivers");
+	getAddressFromSymbol(end, "__pci_drivers_end");
+	avaliableDriverCount = (uint32_t)(end - start) / sizeof(DriverDescriptor);
+	drivers = (DriverDescriptor *)start;
 
-	// scanPciBus(0);
+	scanPciBus(0);
 	klogd("pci: bus scanning completed");
 }
 

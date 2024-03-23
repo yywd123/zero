@@ -1,106 +1,132 @@
-#include <zero/task/scheduler.hpp>
+#include <zero/process/scheduler.hpp>
 
 #include <zero/arch/paging.hpp>
 
-#include <utils/lock.hpp>
-#include <utils/list.hpp>
+#include <zero/mm/page_allocator.hpp>
 
-namespace zero::Task::Scheduler {
+#include <utils/lock.hpp>
+#include <utils/vector.hpp>
+
+namespace zero::Process::Scheduler {
 
 static SpinLock lock;
-static StaticList<TaskBlock, 0x1000> taskList;
-// static uint32_t taskIndex = 0;
+static std::vector<ProcessBlock> processList;
+static uint64_t __taskIndex = 0;
+static uint64_t __lastProcessIndex = 0;
 
-// static TaskBlock *nextTask() {
-// 	TaskBlock *t = nullptr;
+static uint64_t __pid = 0;
 
-// 	lock.acquire();
-// 	while(true) {
-// 		if(taskIndex == taskList.capacity()) taskIndex = 0;
-// 		t = taskList.get(taskIndex++);
-// 		if((t->flag & TASK_P)) break;
-// 	}
-// 	lock.release();
+static ProcessBlock *currentProcess = nullptr;
 
-// 	return t;
-// }
+static inline uint64_t nextPid() {
+	return __pid++;
+}
 
-void createTask(void *taskArea, uint32_t taskArea2MPageCount, Fn<int, int, char **> entryPoint, int argc, char **argv, char **environ, uint8_t dpl, uint32_t flag) {
+void createProcess(void *taskArea, uint32_t taskArea2MPageCount, Fn<int, int, char **> entryPoint, int argc, char **argv, char **environ, bool user, uint32_t flag) {
 	if(!taskArea || !taskArea2MPageCount) {
-		kloge("scheduler: trying to create a task without a vaild task memory area");
+		kloge("scheduler: trying to create a process without a vaild process memory area");
 		return;
 	}
 
 	if(!entryPoint) {
-		kloge("scheduler: trying to create a task without an task entrypoint");
+		kloge("scheduler: trying to create a process without an process entrypoint");
 		return;
 	}
 
-	if(dpl > 3) {
-		kloge("scheduler: trying to create a task which is dpl greater than 3");
-		return;
-	}
+	ProcessBlock p = {0};
+	p.flag = flag | PROC_P;
+	p.pid = nextPid();
+	p.registers.rip = (uintptr_t)entryPoint;
+	p.registers.regs.rdi = (uint64_t)argc;
+	p.registers.regs.rsi = (uint64_t)argv;
+	p.registers.cs = user ? 0x13 : 0x8;
 
-	TaskBlock t = {0};
-	t.flag = flag | TASK_P;
-	t.registers.rip = (uintptr_t)entryPoint;
-	t.registers.regs.rdi = (uint64_t)argc;
-	t.registers.regs.rsi = (uint64_t)argv;
-	t.registers.cs = (uint64_t)((dpl + 1) << 3) | dpl;
-
-	t.pageTable = Memory::PageAllocator::alloc4KPages(1);
-	Arch::Paging::setPageTable(t.pageTable);
+	p.pageTable = Memory::PageAllocator::alloc4KPages(1);
+	Arch::Paging::setPageTable(p.pageTable);
 	_iter(taskArea2MPageCount) Arch::Paging::getPageDirectory(((uintptr_t)taskArea >> PAGE_2MSHIFT) + i);
 
-	t.environ = environ;
+	p.environ = environ;
 
-	t.registers.rsp = (uintptr_t)Memory::PageAllocator::alloc4KPages(4) + (4 >> PAGE_4KSHIFT);
-	t.registers.regs.rbp = t.registers.rsp;
+	p.registers.rsp = (uintptr_t)Memory::PageAllocator::alloc4KPages(4) + (4 >> PAGE_4KSHIFT);
+	p.registers.regs.rbp = p.registers.rsp;
 
-	t.registers.rflags = RFLAGS_IF | BIT(1);
+	p.registers.rflags = RFLAGS_IF | BIT(1);
 
-	uint32_t i = 0;
-	TaskBlock *t1 = nullptr;
 	lock.acquire();
-	do {
-		if(i == taskList.capacity()) i = 0;
+	for(auto &process : processList) {
+		if(checkFlag(process.flag, PROC_P)) continue;
 
-		if((t1 = taskList.get(i))->flag == 0) {
-			taskList.set(i, t);
-		} else {
-			++i;
-		}
-	} while(!t1->flag);
+		process = p;
+		goto ok;
+	}
+	processList.push_back(p);
+ok:
 	lock.release();
 }
 
 int main(int argc, char **argv) {
-	loop printf("i am task 1\n");
+	klogi("thread0: argc=%d, argv=%p", argc, argv);
+	_iter(argc) {
+		klogi("thread0: argv[%d]=%s", i, argv[i]);
+	}
+	loop;
 }
 
-int main2(int argc, char **argv) {
-	loop printf("i am task 2\n");
-}
+// int main2(int argc, char **argv) {
+// 	loop printf("2");
+// }
+
+const char *args[] = {"param1", "param2"};
 
 void initialize() {
-	taskList.initialize();
-	taskList.clear();
+	processList = std::vector<ProcessBlock>();
 
 	void *imageBase = nullptr;
 	uintptr_t imageEnd = 0;
 	getAddressFromSymbol(imageBase, "_imageBase");
 	getAddressFromSymbol(imageEnd, "_imageEnd");
-	createTask(imageBase, ALIGN_2MPAGE(imageEnd - (uintptr_t)imageBase), main, 0, nullptr, nullptr, 0, TASK_P);
-	createTask(imageBase, ALIGN_2MPAGE(imageEnd - (uintptr_t)imageBase), main2, 0, nullptr, nullptr, 0, TASK_P);
+	createProcess(imageBase, ALIGN_2MPAGE(imageEnd - (uintptr_t)imageBase), main, 2, reinterpret_cast<char **>(&args), nullptr, false, 0);
+	// createProcess(imageBase, ALIGN_2MPAGE(imageEnd - (uintptr_t)imageBase), main2, 0, nullptr, nullptr, false, 0);
 }
 
 Arch::Interrupt::InterruptFrame *schedule(Arch::Interrupt::InterruptFrame *frame) {
-	TaskBlock *currentTask = taskList.get(1);
-	klogi("currentTask=%p\n", currentTask);
-	// Arch::Paging::setPageTable(currentTask->pageTable);
+	// klogi("__lastProcessIndex=%d", __lastProcessIndex);
+	if(likely(checkFlag(processList[__lastProcessIndex].flag, PROC_SCHEDULED))) {
+		processList[__lastProcessIndex].registers = *frame;
+	}
+
+	currentProcess = nullptr;
+	while(currentProcess == nullptr) {
+		if(__taskIndex == processList.capacity()) {
+			__taskIndex = 0;
+			continue;
+		}
+
+		if(!checkFlag(processList[__taskIndex].flag, PROC_P)) goto next;
+
+		currentProcess = &processList[__taskIndex];
+		__lastProcessIndex = __taskIndex;
+
+	next:
+		++__taskIndex;
+	}
+	currentProcess->flag |= PROC_SCHEDULED;
+	// klogi("currentProcess=%p\n", currentProcess);
+	// Arch::Paging::setPageTable(currentProcess->pageTable);
 	// Arch::Paging::loadPageTable();;
 
-	return &currentTask->registers;
+	return &currentProcess->registers;
 }
 
-}	 // namespace zero::Task::Scheduler
+Arch::Interrupt::InterruptFrame *handleIrq(Arch::Interrupt::InterruptFrame *frame) {
+	if(frame->irqIndex < 0x20 && checkFlag(currentProcess->flag, PROC_P)) {
+		klogw("scheduler: hardware exception raised, killing current process(pid:%d)", currentProcess->pid);
+		currentProcess->flag &= ~PROC_P;
+	}
+
+	klogi("scheduler: handled irq 0x%x", frame->irqIndex);
+
+	return frame;
+}
+
+}	 // namespace zero::Process::Scheduler
