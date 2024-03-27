@@ -79,12 +79,12 @@ public:
 };
 
 template<typename T, uint32_t N>
-class ProtectedPageBuffer {
+class PageBuffer {
 private:
 	T *_ptr;
 
 public:
-	ProtectedPageBuffer(){};
+	PageBuffer(){};
 
 	void initialize() {
 		if(!this->_ptr) {
@@ -92,7 +92,7 @@ public:
 		}
 	}
 
-	~ProtectedPageBuffer() {
+	~PageBuffer() {
 		this->free();
 	}
 
@@ -105,7 +105,14 @@ public:
 	}
 
 	void free() {
-		PageAllocator::freePages(_ptr, N);
+		if(this->_ptr) {
+			PageAllocator::freePages(this->_ptr, N);
+			this->_ptr = nullptr;
+		}
+	}
+
+	void clear() {
+		__builtin_memset(this->_ptr, 0, (uint64_t)N << 12);
 	}
 
 	uint32_t pageCount() const {

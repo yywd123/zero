@@ -19,6 +19,8 @@
 #include <video/fbcon.hpp>
 #include <video/ascii_renderer.hpp>
 
+#include <storage/disk.hpp>
+
 #include <zero/display/utils/bmp.hpp>
 
 uint16_t __attribute__((section(".reloc"))) __relocTable[5] = {0, 0, 0xa, 0, 0};
@@ -76,11 +78,14 @@ extern "C" EFIAPI LightEfi::Status _start(LightEfi::Handle imageHandle, LightEfi
 	Drivers::Acpi::Hpet::initialize();
 
 	auto vendorLogo = static_cast<Display::Utils::Bitmap *>(Drivers::Acpi::getTable<Drivers::Acpi::Bgrt>("BGRT")->image);
-	vendorLogo->display((Video::Framebuffer::getWidth() - vendorLogo->frameWidth) / 2, (Video::Framebuffer::getHeight() - vendorLogo->frameHeight) / 2, true);
+	vendorLogo->display((Video::Framebuffer::getWidth() - vendorLogo->frameWidth) / 2, (Video::Framebuffer::getHeight() - vendorLogo->frameHeight) / 2.5, true);
 
 	Arch::Apic::initialize();
 
 	Drivers::Pci::initialize();
+
+	Storage::listDisk();
+
 	// Process::Scheduler::initialize();
 	// Arch::Apic::enableTimer();
 

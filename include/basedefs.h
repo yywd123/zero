@@ -15,6 +15,7 @@ typedef long long index_t;
 
 #define BIT(n) (1ull << (n))
 #define checkFlag(val, flag) ((val & flag) != 0)
+#define addFlag(flag, exp) ((exp) ? (flag) : 0)
 
 #define ASM __asm__ __volatile__
 #define getAddressFromSymbol(out, symbol) ASM("lea " symbol "(%%rip), %0" \

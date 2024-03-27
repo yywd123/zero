@@ -1,21 +1,6 @@
 [
 {
   "directory": "/home/yywd_123/Code/zero",
-  "arguments": ["/usr/bin/gcc", "-c", "-m64", "-g", "-Os", "-Iinclude", "-Ilibs", "-o", "build/.objs/zero/linux/x86_64/debug/src/arch/interrupt.S.o", "src/arch/interrupt.S"],
-  "file": "src/arch/interrupt.S"
-},
-{
-  "directory": "/home/yywd_123/Code/zero",
-  "arguments": ["/usr/bin/gcc", "-c", "-m64", "-g", "-Os", "-Iinclude", "-Ilibs", "-o", "build/.objs/zero/linux/x86_64/debug/src/arch/asm_helpers.S.o", "src/arch/asm_helpers.S"],
-  "file": "src/arch/asm_helpers.S"
-},
-{
-  "directory": "/home/yywd_123/Code/zero",
-  "arguments": ["/usr/bin/gcc", "-c", "-m64", "-g", "-Os", "-Iinclude", "-Ilibs", "-o", "build/.objs/zero/linux/x86_64/debug/src/binaries/container.S.o", "src/binaries/container.S"],
-  "file": "src/binaries/container.S"
-},
-{
-  "directory": "/home/yywd_123/Code/zero",
   "arguments": ["/usr/bin/gcc", "-c", "-m64", "-g", "-Os", "-Iinclude", "-Ilibs", "-std=c++23", "-fno-exceptions", "-fno-rtti", "-c", "-g", "-ffreestanding", "-nostdlib", "-mcmodel=large", "-m64", "-include", "basedefs.h", "-Wall", "-Werror", "-fdata-sections", "-ffunction-sections", "-o", "build/.objs/zero/linux/x86_64/debug/src/utils.cpp.o", "src/utils.cpp"],
   "file": "src/utils.cpp"
 },
@@ -118,4 +103,19 @@
   "directory": "/home/yywd_123/Code/zero",
   "arguments": ["/usr/bin/gcc", "-c", "-m64", "-g", "-Os", "-Iinclude", "-Ilibs", "-std=c++23", "-fno-exceptions", "-fno-rtti", "-c", "-g", "-ffreestanding", "-nostdlib", "-mcmodel=large", "-m64", "-include", "basedefs.h", "-Wall", "-Werror", "-fdata-sections", "-ffunction-sections", "-o", "build/.objs/zero/linux/x86_64/debug/libs/modules.cpp.o", "libs/modules.cpp"],
   "file": "libs/modules.cpp"
+},
+{
+  "directory": "/home/yywd_123/Code/zero",
+  "arguments": ["/usr/bin/gcc", "-c", "-m64", "-g", "-Os", "-Iinclude", "-Ilibs", "-o", "build/.objs/zero/linux/x86_64/debug/src/arch/interrupt.S.o", "src/arch/interrupt.S"],
+  "file": "src/arch/interrupt.S"
+},
+{
+  "directory": "/home/yywd_123/Code/zero",
+  "arguments": ["/usr/bin/gcc", "-c", "-m64", "-g", "-Os", "-Iinclude", "-Ilibs", "-o", "build/.objs/zero/linux/x86_64/debug/src/arch/asm_helpers.S.o", "src/arch/asm_helpers.S"],
+  "file": "src/arch/asm_helpers.S"
+},
+{
+  "directory": "/home/yywd_123/Code/zero",
+  "arguments": ["/usr/bin/gcc", "-c", "-m64", "-g", "-Os", "-Iinclude", "-Ilibs", "-o", "build/.objs/zero/linux/x86_64/debug/src/binaries/container.S.o", "src/binaries/container.S"],
+  "file": "src/binaries/container.S"
 }]

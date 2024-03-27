@@ -2,8 +2,6 @@
 
 #define LIGHTEFI_DECLAREA 1
 
-#include <type_traits>
-
 #include <utils/string.hpp>
 #include <utils/guid.hpp>
 

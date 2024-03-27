@@ -64,6 +64,10 @@ ok:
 	lock.release();
 }
 
+int loopFunction(int argc, char **argv) {
+	loop;
+}
+
 int main(int argc, char **argv) {
 	klogi("thread0: argc=%d, argv=%p", argc, argv);
 	_iter(argc) {
@@ -85,6 +89,7 @@ void initialize() {
 	uintptr_t imageEnd = 0;
 	getAddressFromSymbol(imageBase, "_imageBase");
 	getAddressFromSymbol(imageEnd, "_imageEnd");
+	createProcess(imageBase, ALIGN_2MPAGE(imageEnd - (uintptr_t)imageBase), loopFunction, 0, 0, nullptr, false, 0);
 	createProcess(imageBase, ALIGN_2MPAGE(imageEnd - (uintptr_t)imageBase), main, 2, reinterpret_cast<char **>(&args), nullptr, false, 0);
 	// createProcess(imageBase, ALIGN_2MPAGE(imageEnd - (uintptr_t)imageBase), main2, 0, nullptr, nullptr, false, 0);
 }
@@ -113,7 +118,7 @@ Arch::Interrupt::InterruptFrame *schedule(Arch::Interrupt::InterruptFrame *frame
 	currentProcess->flag |= PROC_SCHEDULED;
 	// klogi("currentProcess=%p\n", currentProcess);
 	// Arch::Paging::setPageTable(currentProcess->pageTable);
-	// Arch::Paging::loadPageTable();;
+	// Arch::Paging::loadPageTable();
 
 	return &currentProcess->registers;
 }

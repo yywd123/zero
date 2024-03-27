@@ -35,7 +35,8 @@ template<typename T>
 inline size_t
 __length(const T *array) {
 	size_t size;
-	for(size = 0; array[size] != (T)0; ++size)
+	T empty{};
+	for(size = 0; array[size] != empty; ++size)
 		;
 	return size;
 }

@@ -1,18 +1,25 @@
 #include <storage/disk.hpp>
 
-#include <utils/list.hpp>
+#include <utils/vector.hpp>
 
 namespace zero::Storage {
 
-static StaticList<Disk, 128> diskList;
-static uint16_t diskIndex = 0;
+static std::vector<Disk *> *diskList = nullptr;
 
-void registerDisk(Disk disk) {
-	if(unlikely(diskList.capacity() == 0)) {
-		diskList.initialize();
+void registerDisk(Disk *disk) {
+	if(unlikely(diskList == nullptr)) {
+		diskList = new std::vector<Disk *>();
 	}
 
-	diskList.set(diskIndex++, disk);
+	diskList->push_back(disk);
+}
+
+void listDisk() {
+	klogd("stroage: listing avaliable disks...");
+	for(auto disk : *diskList) {
+		auto info = disk->getDiskInfo();
+		klogd("storage: disk[flags=0x%x,size=%lluMB]", info.flags, info.size / 1024 / 1024);
+	}
 }
 
 }	 // namespace zero::Storage

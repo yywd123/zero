@@ -24,14 +24,14 @@ enum class PortSignature : uint32_t {
 };
 
 enum class FisType : uint8_t {
-	FIS_TYPE_REG_H2D = 0x27,
-	FIS_TYPE_REG_D2H = 0x34,
-	FIS_TYPE_DMA_ACT = 0x39,
-	FIS_TYPE_DMA_SETUP = 0x41,
-	FIS_TYPE_DATA = 0x46,
-	FIS_TYPE_BIST = 0x58,
-	FIS_TYPE_PIO_SETUP = 0x5F,
-	FIS_TYPE_DEV_BITS = 0xA1
+	REG_H2D = 0x27,
+	REG_D2H = 0x34,
+	DMA_ACT = 0x39,
+	DMA_SETUP = 0x41,
+	DATA = 0x46,
+	BIST = 0x58,
+	PIO_SETUP = 0x5F,
+	DEV_BITS = 0xA1
 };
 
 typedef struct {
@@ -139,7 +139,7 @@ typedef struct {
 } __packed HBARegisters;
 
 static Arch::MMIOLayout<HBARegisters> mmio;
-static Memory::ProtectedPageBuffer<uint8_t, 0x4a> ahciPortBase;
+static Memory::PageBuffer<uint8_t, 0x4a> ahciPortBase;
 
 #define SATA_PORT(disk) ((volatile AHCIPort *)((disk)->diskPrivate))
 
@@ -155,8 +155,8 @@ typedef struct {
 	uint64_t lba48Sectors;
 } ATAIdentifyPacket;
 
-static void setCommandEngineStatus(volatile AHCIPort *port, bool enabled) {
-	if(enabled) {
+static void setCommandEngineStatus(volatile AHCIPort *port, bool enable) {
+	if(enable) {
 		while(port->status & BIT(15))
 			;
 		port->command |= BIT(0) | BIT(4);
@@ -196,7 +196,7 @@ static void rebasePort(volatile AHCIPort *port, uint8_t index) {
 	setCommandEngineStatus(port, true);
 }
 
-static Memory::ProtectedPageBuffer<ATAIdentifyPacket, 1> ataGetIdentifyPacket(volatile AHCIPort *port) {
+static Memory::PageBuffer<ATAIdentifyPacket, 1> ataGetIdentifyPacket(volatile AHCIPort *port) {
 	volatile CommandHeader *cmdHeader = (volatile CommandHeader *)port->commandList;
 	volatile CommandTable *cmdTable = (volatile CommandTable *)cmdHeader->commandTable;
 
@@ -206,20 +206,20 @@ static Memory::ProtectedPageBuffer<ATAIdentifyPacket, 1> ataGetIdentifyPacket(vo
 	}
 
 	volatile FISHostToDevice *fis = (FISHostToDevice *)cmdTable->commandFIS;
+	Memory::PageBuffer<ATAIdentifyPacket, 1> packetBuffer;
 
 	cmdHeader->write = 0;
 	cmdHeader->clearBusy = 1;
 	cmdHeader->fisLength = sizeof(FISHostToDevice) / sizeof(uint32_t);
 
-	Memory::ProtectedPageBuffer<ATAIdentifyPacket, 1> buffer;
-	buffer.initialize();
+	packetBuffer.initialize();
+	packetBuffer.clear();
 
-	cmdTable->prdtEntries[0].dataBase = (void *)buffer.ptr();
+	cmdTable->prdtEntries[0].dataBase = (void *)packetBuffer.ptr();
 	cmdTable->prdtEntries[0].byteCount = 0x200 - 1;
-	cmdTable->prdtEntries[0].interruptOnCompletion = 1;	 // interrupt when identify complete
 
 	__builtin_memset((void *)fis, 0, sizeof(FISHostToDevice));
-	fis->fisType = FisType::FIS_TYPE_REG_H2D;
+	fis->fisType = FisType::REG_H2D;
 	fis->commandControl = 1;
 	fis->command = 0xec;
 
@@ -228,7 +228,7 @@ static Memory::ProtectedPageBuffer<ATAIdentifyPacket, 1> ataGetIdentifyPacket(vo
 	while(port->commandIssue)
 		;
 
-	return buffer;
+	return packetBuffer;
 }
 
 class SataDisk : public Storage::Disk {
@@ -249,16 +249,21 @@ public:
 		return 0;
 	}
 
-	void *getDiskInfo() {
-		ataGetIdentifyPacket(SATA_PORT(this));
-		return nullptr;
+	Info getDiskInfo() {
+		auto identifyPacket = ataGetIdentifyPacket(SATA_PORT(this));
+		bool lba48Support = identifyPacket->lba48Sectors != 0;
+		uint64_t sectorCount = lba48Support ? identifyPacket->lba48Sectors : identifyPacket->lbaSectors;
+		return Info{
+				.flags = addFlag(DISK_SUPPORT_LBA48, lba48Support),
+				.size = sectorCount << 9,
+		};
 	}
 };
 
 static bool probe(Pci::Device device) {
 	if(device.classCode != 1 || device.subClass != 6 || device.progIf != 1) return false;
 	if(mmio.getPhysicalAddress()) {
-		mdebug("already found a device, skip");
+		//	目前只支持单个ahci控制器 如果找到更多的就跳过
 		return true;
 	}
 
@@ -275,7 +280,7 @@ static bool probe(Pci::Device device) {
 	mmio->control.globalHostControl |= BIT(31);
 
 	ahciPortBase.initialize();
-	__builtin_memset(ahciPortBase.ptr(), 0, ahciPortBase.pageCount() << 12);
+	ahciPortBase.clear();
 	uint32_t portsImplemented = mmio->control.portsImplemented;
 	_iter(32) {
 		if(portsImplemented & BIT(i)) {
@@ -283,7 +288,7 @@ static bool probe(Pci::Device device) {
 				case PortSignature::ATA: {
 					mdebug("\t* port%u: Hard drive", i);
 					mdebug("\t\t  sata_status=%b", mmio->ports[i].sataStatus);
-					Storage::registerDisk(SataDisk((void *)&mmio->ports[i], i));
+					Storage::registerDisk(new SataDisk((void *)&mmio->ports[i], i));
 				} break;
 				case PortSignature::ATAPI: {
 					mdebug("\t* port%u: CD/DVD", i);

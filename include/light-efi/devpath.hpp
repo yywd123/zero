@@ -21,7 +21,7 @@ typedef struct DevicePath {
 	uint16_t length;
 
 	template<typename T>
-	T *convertType()
+	T *to()
 		requires(std::is_base_of<DevicePath, T>::value)
 	{
 		return (T *)this;
