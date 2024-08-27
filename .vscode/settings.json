@@ -1,6 +1,7 @@
 {
   "C_Cpp.errorSquiggles": "disabled",
   "files.associations": {
+    "*.cpp": "cpp",
     "compare": "cpp",
     "type_traits": "cpp",
     "cstdint": "cpp",
@@ -66,7 +67,25 @@
     "stop_token": "cpp",
     "thread": "cpp",
     "cinttypes": "cpp",
-    "source_location": "cpp"
+    "source_location": "cpp",
+    "ranges": "cpp",
+    "span": "cpp",
+    "variant": "cpp",
+    "stdarg.h": "c",
+    "features.h": "c",
+    "errno.h": "c",
+    "errno-base.h": "c",
+    "clflushoptintrin.h": "c",
+    "memutils.h": "c",
+    "page_allocator.h": "c",
+    "base.h": "c",
+    "stdbool.h": "c",
+    "stdint.h": "c",
+    "stddef.h": "c",
+    "__stddef_ptrdiff_t.h": "c",
+    "byteswap.h": "c",
+    "processor.h": "c",
+    "heap.h": "c"
   },
   "C_Cpp.codeAnalysis.clangTidy.checks.disabled": [
     "clang-diagnostic-error",

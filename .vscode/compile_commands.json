@@ -1,121 +1,61 @@
 [
 {
   "directory": "/home/yywd_123/Code/zero",
-  "arguments": ["/usr/bin/gcc", "-c", "-m64", "-g", "-Os", "-Iinclude", "-Ilibs", "-std=c++23", "-fno-exceptions", "-fno-rtti", "-c", "-g", "-ffreestanding", "-nostdlib", "-mcmodel=large", "-m64", "-include", "basedefs.h", "-Wall", "-Werror", "-fdata-sections", "-ffunction-sections", "-o", "build/.objs/zero/linux/x86_64/debug/src/utils.cpp.o", "src/utils.cpp"],
-  "file": "src/utils.cpp"
+  "arguments": ["/usr/bin/gcc", "-c", "-m64", "-g", "-O3", "-Iinclude", "-std=c2x", "-c", "-g", "-ffreestanding", "-nostdlib", "-mcmodel=large", "-m64", "-fdata-sections", "-ffunction-sections", "-Wall", "-Wextra", "-Werror", "-o", "build/.objs/zero/linux/x86_64/debug/src/main.c.o", "src/main.c"],
+  "file": "src/main.c"
 },
 {
   "directory": "/home/yywd_123/Code/zero",
-  "arguments": ["/usr/bin/gcc", "-c", "-m64", "-g", "-Os", "-Iinclude", "-Ilibs", "-std=c++23", "-fno-exceptions", "-fno-rtti", "-c", "-g", "-ffreestanding", "-nostdlib", "-mcmodel=large", "-m64", "-include", "basedefs.h", "-Wall", "-Werror", "-fdata-sections", "-ffunction-sections", "-o", "build/.objs/zero/linux/x86_64/debug/src/main.cpp.o", "src/main.cpp"],
-  "file": "src/main.cpp"
+  "arguments": ["/usr/bin/gcc", "-c", "-m64", "-g", "-O3", "-Iinclude", "-std=c2x", "-c", "-g", "-ffreestanding", "-nostdlib", "-mcmodel=large", "-m64", "-fdata-sections", "-ffunction-sections", "-Wall", "-Wextra", "-Werror", "-o", "build/.objs/zero/linux/x86_64/debug/src/utils/bitmap.c.o", "src/utils/bitmap.c"],
+  "file": "src/utils/bitmap.c"
 },
 {
   "directory": "/home/yywd_123/Code/zero",
-  "arguments": ["/usr/bin/gcc", "-c", "-m64", "-g", "-Os", "-Iinclude", "-Ilibs", "-std=c++23", "-fno-exceptions", "-fno-rtti", "-c", "-g", "-ffreestanding", "-nostdlib", "-mcmodel=large", "-m64", "-include", "basedefs.h", "-Wall", "-Werror", "-fdata-sections", "-ffunction-sections", "-o", "build/.objs/zero/linux/x86_64/debug/src/arch/interrupt.cpp.o", "src/arch/interrupt.cpp"],
-  "file": "src/arch/interrupt.cpp"
+  "arguments": ["/usr/bin/gcc", "-c", "-m64", "-g", "-O3", "-Iinclude", "-std=c2x", "-c", "-g", "-ffreestanding", "-nostdlib", "-mcmodel=large", "-m64", "-fdata-sections", "-ffunction-sections", "-Wall", "-Wextra", "-Werror", "-o", "build/.objs/zero/linux/x86_64/debug/src/utils/memutils.c.o", "src/utils/memutils.c"],
+  "file": "src/utils/memutils.c"
 },
 {
   "directory": "/home/yywd_123/Code/zero",
-  "arguments": ["/usr/bin/gcc", "-c", "-m64", "-g", "-Os", "-Iinclude", "-Ilibs", "-std=c++23", "-fno-exceptions", "-fno-rtti", "-c", "-g", "-ffreestanding", "-nostdlib", "-mcmodel=large", "-m64", "-include", "basedefs.h", "-Wall", "-Werror", "-fdata-sections", "-ffunction-sections", "-o", "build/.objs/zero/linux/x86_64/debug/src/arch/paging.cpp.o", "src/arch/paging.cpp"],
-  "file": "src/arch/paging.cpp"
+  "arguments": ["/usr/bin/gcc", "-c", "-m64", "-g", "-O3", "-Iinclude", "-std=c2x", "-c", "-g", "-ffreestanding", "-nostdlib", "-mcmodel=large", "-m64", "-fdata-sections", "-ffunction-sections", "-Wall", "-Wextra", "-Werror", "-o", "build/.objs/zero/linux/x86_64/debug/src/utils/list.c.o", "src/utils/list.c"],
+  "file": "src/utils/list.c"
 },
 {
   "directory": "/home/yywd_123/Code/zero",
-  "arguments": ["/usr/bin/gcc", "-c", "-m64", "-g", "-Os", "-Iinclude", "-Ilibs", "-std=c++23", "-fno-exceptions", "-fno-rtti", "-c", "-g", "-ffreestanding", "-nostdlib", "-mcmodel=large", "-m64", "-include", "basedefs.h", "-Wall", "-Werror", "-fdata-sections", "-ffunction-sections", "-o", "build/.objs/zero/linux/x86_64/debug/src/arch/processor.cpp.o", "src/arch/processor.cpp"],
-  "file": "src/arch/processor.cpp"
+  "arguments": ["/usr/bin/gcc", "-c", "-m64", "-g", "-O3", "-Iinclude", "-std=c2x", "-c", "-g", "-ffreestanding", "-nostdlib", "-mcmodel=large", "-m64", "-fdata-sections", "-ffunction-sections", "-Wall", "-Wextra", "-Werror", "-o", "build/.objs/zero/linux/x86_64/debug/src/mm/page_allocator.c.o", "src/mm/page_allocator.c"],
+  "file": "src/mm/page_allocator.c"
 },
 {
   "directory": "/home/yywd_123/Code/zero",
-  "arguments": ["/usr/bin/gcc", "-c", "-m64", "-g", "-Os", "-Iinclude", "-Ilibs", "-std=c++23", "-fno-exceptions", "-fno-rtti", "-c", "-g", "-ffreestanding", "-nostdlib", "-mcmodel=large", "-m64", "-include", "basedefs.h", "-Wall", "-Werror", "-fdata-sections", "-ffunction-sections", "-o", "build/.objs/zero/linux/x86_64/debug/src/arch/smp.cpp.o", "src/arch/smp.cpp"],
-  "file": "src/arch/smp.cpp"
+  "arguments": ["/usr/bin/gcc", "-c", "-m64", "-g", "-O3", "-Iinclude", "-std=c2x", "-c", "-g", "-ffreestanding", "-nostdlib", "-mcmodel=large", "-m64", "-fdata-sections", "-ffunction-sections", "-Wall", "-Wextra", "-Werror", "-o", "build/.objs/zero/linux/x86_64/debug/src/mm/paging.c.o", "src/mm/paging.c"],
+  "file": "src/mm/paging.c"
 },
 {
   "directory": "/home/yywd_123/Code/zero",
-  "arguments": ["/usr/bin/gcc", "-c", "-m64", "-g", "-Os", "-Iinclude", "-Ilibs", "-std=c++23", "-fno-exceptions", "-fno-rtti", "-c", "-g", "-ffreestanding", "-nostdlib", "-mcmodel=large", "-m64", "-include", "basedefs.h", "-Wall", "-Werror", "-fdata-sections", "-ffunction-sections", "-o", "build/.objs/zero/linux/x86_64/debug/src/arch/apic.cpp.o", "src/arch/apic.cpp"],
-  "file": "src/arch/apic.cpp"
+  "arguments": ["/usr/bin/gcc", "-c", "-m64", "-g", "-O3", "-Iinclude", "-std=c2x", "-c", "-g", "-ffreestanding", "-nostdlib", "-mcmodel=large", "-m64", "-fdata-sections", "-ffunction-sections", "-Wall", "-Wextra", "-Werror", "-o", "build/.objs/zero/linux/x86_64/debug/src/mm/heap.c.o", "src/mm/heap.c"],
+  "file": "src/mm/heap.c"
 },
 {
   "directory": "/home/yywd_123/Code/zero",
-  "arguments": ["/usr/bin/gcc", "-c", "-m64", "-g", "-Os", "-Iinclude", "-Ilibs", "-std=c++23", "-fno-exceptions", "-fno-rtti", "-c", "-g", "-ffreestanding", "-nostdlib", "-mcmodel=large", "-m64", "-include", "basedefs.h", "-Wall", "-Werror", "-fdata-sections", "-ffunction-sections", "-o", "build/.objs/zero/linux/x86_64/debug/src/mm/page_allocator.cpp.o", "src/mm/page_allocator.cpp"],
-  "file": "src/mm/page_allocator.cpp"
+  "arguments": ["/usr/bin/gcc", "-c", "-m64", "-g", "-O3", "-Iinclude", "-std=c2x", "-c", "-g", "-ffreestanding", "-nostdlib", "-mcmodel=large", "-m64", "-fdata-sections", "-ffunction-sections", "-Wall", "-Wextra", "-Werror", "-o", "build/.objs/zero/linux/x86_64/debug/src/drv/acpi.c.o", "src/drv/acpi.c"],
+  "file": "src/drv/acpi.c"
 },
 {
   "directory": "/home/yywd_123/Code/zero",
-  "arguments": ["/usr/bin/gcc", "-c", "-m64", "-g", "-Os", "-Iinclude", "-Ilibs", "-std=c++23", "-fno-exceptions", "-fno-rtti", "-c", "-g", "-ffreestanding", "-nostdlib", "-mcmodel=large", "-m64", "-include", "basedefs.h", "-Wall", "-Werror", "-fdata-sections", "-ffunction-sections", "-o", "build/.objs/zero/linux/x86_64/debug/src/mm/kalloc.cpp.o", "src/mm/kalloc.cpp"],
-  "file": "src/mm/kalloc.cpp"
+  "arguments": ["/usr/bin/gcc", "-c", "-m64", "-g", "-O3", "-Iinclude", "-std=c2x", "-c", "-g", "-ffreestanding", "-nostdlib", "-mcmodel=large", "-m64", "-fdata-sections", "-ffunction-sections", "-Wall", "-Wextra", "-Werror", "-o", "build/.objs/zero/linux/x86_64/debug/src/drv/hpet.c.o", "src/drv/hpet.c"],
+  "file": "src/drv/hpet.c"
 },
 {
   "directory": "/home/yywd_123/Code/zero",
-  "arguments": ["/usr/bin/gcc", "-c", "-m64", "-g", "-Os", "-Iinclude", "-Ilibs", "-std=c++23", "-fno-exceptions", "-fno-rtti", "-c", "-g", "-ffreestanding", "-nostdlib", "-mcmodel=large", "-m64", "-include", "basedefs.h", "-Wall", "-Werror", "-fdata-sections", "-ffunction-sections", "-o", "build/.objs/zero/linux/x86_64/debug/src/task/scheduler.cpp.o", "src/task/scheduler.cpp"],
-  "file": "src/task/scheduler.cpp"
+  "arguments": ["/usr/bin/gcc", "-c", "-m64", "-g", "-O3", "-Iinclude", "-std=c2x", "-c", "-g", "-ffreestanding", "-nostdlib", "-mcmodel=large", "-m64", "-fdata-sections", "-ffunction-sections", "-Wall", "-Wextra", "-Werror", "-o", "build/.objs/zero/linux/x86_64/debug/src/arch/apic.c.o", "src/arch/apic.c"],
+  "file": "src/arch/apic.c"
 },
 {
   "directory": "/home/yywd_123/Code/zero",
-  "arguments": ["/usr/bin/gcc", "-c", "-m64", "-g", "-Os", "-Iinclude", "-Ilibs", "-std=c++23", "-fno-exceptions", "-fno-rtti", "-c", "-g", "-ffreestanding", "-nostdlib", "-mcmodel=large", "-m64", "-include", "basedefs.h", "-Wall", "-Werror", "-fdata-sections", "-ffunction-sections", "-o", "build/.objs/zero/linux/x86_64/debug/src/video/framebuffer.cpp.o", "src/video/framebuffer.cpp"],
-  "file": "src/video/framebuffer.cpp"
+  "arguments": ["/usr/bin/gcc", "-c", "-m64", "-g", "-O3", "-Iinclude", "-std=c2x", "-c", "-g", "-ffreestanding", "-nostdlib", "-mcmodel=large", "-m64", "-fdata-sections", "-ffunction-sections", "-Wall", "-Wextra", "-Werror", "-o", "build/.objs/zero/linux/x86_64/debug/src/arch/processor.c.o", "src/arch/processor.c"],
+  "file": "src/arch/processor.c"
 },
 {
   "directory": "/home/yywd_123/Code/zero",
-  "arguments": ["/usr/bin/gcc", "-c", "-m64", "-g", "-Os", "-Iinclude", "-Ilibs", "-std=c++23", "-fno-exceptions", "-fno-rtti", "-c", "-g", "-ffreestanding", "-nostdlib", "-mcmodel=large", "-m64", "-include", "basedefs.h", "-Wall", "-Werror", "-fdata-sections", "-ffunction-sections", "-o", "build/.objs/zero/linux/x86_64/debug/src/video/ascii_renderer.cpp.o", "src/video/ascii_renderer.cpp"],
-  "file": "src/video/ascii_renderer.cpp"
-},
-{
-  "directory": "/home/yywd_123/Code/zero",
-  "arguments": ["/usr/bin/gcc", "-c", "-m64", "-g", "-Os", "-Iinclude", "-Ilibs", "-std=c++23", "-fno-exceptions", "-fno-rtti", "-c", "-g", "-ffreestanding", "-nostdlib", "-mcmodel=large", "-m64", "-include", "basedefs.h", "-Wall", "-Werror", "-fdata-sections", "-ffunction-sections", "-o", "build/.objs/zero/linux/x86_64/debug/src/video/fbcon.cpp.o", "src/video/fbcon.cpp"],
-  "file": "src/video/fbcon.cpp"
-},
-{
-  "directory": "/home/yywd_123/Code/zero",
-  "arguments": ["/usr/bin/gcc", "-c", "-m64", "-g", "-Os", "-Iinclude", "-Ilibs", "-std=c++23", "-fno-exceptions", "-fno-rtti", "-c", "-g", "-ffreestanding", "-nostdlib", "-mcmodel=large", "-m64", "-include", "basedefs.h", "-Wall", "-Werror", "-fdata-sections", "-ffunction-sections", "-o", "build/.objs/zero/linux/x86_64/debug/src/storgae/disk.cpp.o", "src/storgae/disk.cpp"],
-  "file": "src/storgae/disk.cpp"
-},
-{
-  "directory": "/home/yywd_123/Code/zero",
-  "arguments": ["/usr/bin/gcc", "-c", "-m64", "-g", "-Os", "-Iinclude", "-Ilibs", "-std=c++23", "-fno-exceptions", "-fno-rtti", "-c", "-g", "-ffreestanding", "-nostdlib", "-mcmodel=large", "-m64", "-include", "basedefs.h", "-Wall", "-Werror", "-fdata-sections", "-ffunction-sections", "-o", "build/.objs/zero/linux/x86_64/debug/src/net/network.cpp.o", "src/net/network.cpp"],
-  "file": "src/net/network.cpp"
-},
-{
-  "directory": "/home/yywd_123/Code/zero",
-  "arguments": ["/usr/bin/gcc", "-c", "-m64", "-g", "-Os", "-Iinclude", "-Ilibs", "-std=c++23", "-fno-exceptions", "-fno-rtti", "-c", "-g", "-ffreestanding", "-nostdlib", "-mcmodel=large", "-m64", "-include", "basedefs.h", "-Wall", "-Werror", "-fdata-sections", "-ffunction-sections", "-o", "build/.objs/zero/linux/x86_64/debug/src/drivers/acpi/acpi.cpp.o", "src/drivers/acpi/acpi.cpp"],
-  "file": "src/drivers/acpi/acpi.cpp"
-},
-{
-  "directory": "/home/yywd_123/Code/zero",
-  "arguments": ["/usr/bin/gcc", "-c", "-m64", "-g", "-Os", "-Iinclude", "-Ilibs", "-std=c++23", "-fno-exceptions", "-fno-rtti", "-c", "-g", "-ffreestanding", "-nostdlib", "-mcmodel=large", "-m64", "-include", "basedefs.h", "-Wall", "-Werror", "-fdata-sections", "-ffunction-sections", "-o", "build/.objs/zero/linux/x86_64/debug/src/drivers/acpi/hpet.cpp.o", "src/drivers/acpi/hpet.cpp"],
-  "file": "src/drivers/acpi/hpet.cpp"
-},
-{
-  "directory": "/home/yywd_123/Code/zero",
-  "arguments": ["/usr/bin/gcc", "-c", "-m64", "-g", "-Os", "-Iinclude", "-Ilibs", "-std=c++23", "-fno-exceptions", "-fno-rtti", "-c", "-g", "-ffreestanding", "-nostdlib", "-mcmodel=large", "-m64", "-include", "basedefs.h", "-Wall", "-Werror", "-fdata-sections", "-ffunction-sections", "-o", "build/.objs/zero/linux/x86_64/debug/src/drivers/efi/gop.cpp.o", "src/drivers/efi/gop.cpp"],
-  "file": "src/drivers/efi/gop.cpp"
-},
-{
-  "directory": "/home/yywd_123/Code/zero",
-  "arguments": ["/usr/bin/gcc", "-c", "-m64", "-g", "-Os", "-Iinclude", "-Ilibs", "-std=c++23", "-fno-exceptions", "-fno-rtti", "-c", "-g", "-ffreestanding", "-nostdlib", "-mcmodel=large", "-m64", "-include", "basedefs.h", "-Wall", "-Werror", "-fdata-sections", "-ffunction-sections", "-o", "build/.objs/zero/linux/x86_64/debug/src/drivers/pci/pci.cpp.o", "src/drivers/pci/pci.cpp"],
-  "file": "src/drivers/pci/pci.cpp"
-},
-{
-  "directory": "/home/yywd_123/Code/zero",
-  "arguments": ["/usr/bin/gcc", "-c", "-m64", "-g", "-Os", "-Iinclude", "-Ilibs", "-std=c++23", "-fno-exceptions", "-fno-rtti", "-c", "-g", "-ffreestanding", "-nostdlib", "-mcmodel=large", "-m64", "-include", "basedefs.h", "-Wall", "-Werror", "-fdata-sections", "-ffunction-sections", "-o", "build/.objs/zero/linux/x86_64/debug/src/drivers/ata/ahci.cpp.o", "src/drivers/ata/ahci.cpp"],
-  "file": "src/drivers/ata/ahci.cpp"
-},
-{
-  "directory": "/home/yywd_123/Code/zero",
-  "arguments": ["/usr/bin/gcc", "-c", "-m64", "-g", "-Os", "-Iinclude", "-Ilibs", "-std=c++23", "-fno-exceptions", "-fno-rtti", "-c", "-g", "-ffreestanding", "-nostdlib", "-mcmodel=large", "-m64", "-include", "basedefs.h", "-Wall", "-Werror", "-fdata-sections", "-ffunction-sections", "-o", "build/.objs/zero/linux/x86_64/debug/libs/modules.cpp.o", "libs/modules.cpp"],
-  "file": "libs/modules.cpp"
-},
-{
-  "directory": "/home/yywd_123/Code/zero",
-  "arguments": ["/usr/bin/gcc", "-c", "-m64", "-g", "-Os", "-Iinclude", "-Ilibs", "-o", "build/.objs/zero/linux/x86_64/debug/src/arch/interrupt.S.o", "src/arch/interrupt.S"],
-  "file": "src/arch/interrupt.S"
-},
-{
-  "directory": "/home/yywd_123/Code/zero",
-  "arguments": ["/usr/bin/gcc", "-c", "-m64", "-g", "-Os", "-Iinclude", "-Ilibs", "-o", "build/.objs/zero/linux/x86_64/debug/src/arch/asm_helpers.S.o", "src/arch/asm_helpers.S"],
-  "file": "src/arch/asm_helpers.S"
-},
-{
-  "directory": "/home/yywd_123/Code/zero",
-  "arguments": ["/usr/bin/gcc", "-c", "-m64", "-g", "-Os", "-Iinclude", "-Ilibs", "-o", "build/.objs/zero/linux/x86_64/debug/src/binaries/container.S.o", "src/binaries/container.S"],
-  "file": "src/binaries/container.S"
+  "arguments": ["/usr/bin/gcc", "-c", "-m64", "-g", "-O3", "-Iinclude", "-std=c2x", "-c", "-g", "-ffreestanding", "-nostdlib", "-mcmodel=large", "-m64", "-fdata-sections", "-ffunction-sections", "-Wall", "-Wextra", "-Werror", "-o", "build/.objs/zero/linux/x86_64/debug/src/arch/io.c.o", "src/arch/io.c"],
+  "file": "src/arch/io.c"
 }]

@@ -3,7 +3,7 @@ OUTPUT_ARCH(i386:x86-64)
 ENTRY(_start)
 SECTIONS
 {
-  _imageBase = .;
+  _image_base = .;
   . = 0x1000;
   .text :
   {
@@ -29,11 +29,6 @@ SECTIONS
     *(.bss.*)
     *(COMMON)
     *(.rel.local)
-
-    . = ALIGN(32);
-    __pci_drivers = .;
-    *(.pcidrv)
-    __pci_drivers_end = .;
   }
 
   _edata = .;
@@ -61,5 +56,5 @@ SECTIONS
     KEEP (*(.reloc))
   }
 
-  _imageEnd = .;
+  _image_end = .;
 }

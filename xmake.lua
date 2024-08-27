@@ -1,38 +1,66 @@
 add_rules("mode.debug", "mode.release")
 
-add_cxflags("-c -g -ffreestanding -nostdlib -mcmodel=large -m64 -include basedefs.h -Wall -Werror -fdata-sections -ffunction-sections")
-add_cxxflags("-std=c++23 -fno-exceptions -fno-rtti")
-set_optimize("smallest")
+local ovmf_path = "/usr/share/OVMF/OVMF_CODE_4M.fd"
+local subsystem = "efi-app"
+
+local ldflags = ""
 
 target("zero")
     set_kind("binary")
-    add_includedirs("include/", "libs/")
-    add_files("src/*.cpp", "src/*/*.cpp", "src/*/*/*.cpp", "src/*/*.S", "libs/modules.cpp")
 
-    before_build(function (target) 
-        --  编译需要使用nasm的源文件
-        os.exec("nasm src/binaries/ap.asm -o src/binaries/ap.bin")
+    add_cxflags("-c -g -ffreestanding -nostdlib -mcmodel=large -m64 -fdata-sections -ffunction-sections -Wall -Wextra -Werror")
+    add_cflags("-std=c2x")
+    set_optimize("fastest")
 
-        --  将他们打包
-        os.mkdir(target:objectdir().."/src/binaries")
-        os.exec("g++ -c -g -ffreestanding -nostdlib -mcmodel=large -m64 src/binaries/container.S -o "..target:objectdir().."/src/binaries/container.S.o")
+    add_includedirs("include")
+
+    add_files("src/**.c")
+
+    before_build("!linux|x86_64", function () 
+        raise("invaild platform, please use linux or cross compiler instead")
     end)
-    
+
+    before_build(function () 
+        if(subsystem == "") then
+            raise("please replace \"subsystem\" with the target subsystem in xmake.lua")
+        end
+    end)
+
     on_link(function (target)
-        print("链接内核中...")
         objectdir = target:objectdir()
         rundir = target:rundir()
-        objectstr = ""
-        for key,val in pairs(target:objectfiles()) do 
-            objectstr = objectstr..val.." "
-        end
-        os.exec("g++ "..objectstr.."-flto -nostdlib -nostartfiles -Tlinker.ld -shared -Wl,-Bsymbolic,-gc-sections -o "..objectdir.."/zero.so")
-        os.mkdir(rundir)
-        os.exec("python gen_efiimage.py "..objectdir.."/zero.so "..target:rundir())
-    end)
+        name = target:name()
+        compiler = target:tool("cxx")
+        objcopy, _ = path.filename(compiler):gsub("gcc", "objcopy")
+        objcopy = path.join(path.directory(compiler), objcopy)
     
-    on_run(function (target) 
-        os.exec("python gen_gdbinit.py "..target:objectdir().."/zero.so")
-        os.exec("qemu-system-x86_64 -machine q35 -bios /usr/share/OVMF/OVMF_CODE.fd -d cpu_reset,int -net none -rtc base=localtime -m 128m -s -hda fat:rw:"..target:rundir())
+        objlist = ""
+        for key,val in pairs(target:objectfiles()) do 
+            objlist = objlist..val.." "
+        end
+        
+        -- link
+        os.exec(compiler.." "..objlist.."-flto -nostdlib -nostartfiles -Tlinker.ld -shared -Wl,-Bsymbolic,-Bstatic,-gc-sections "..ldflags.." -o "..objectdir.."/"..name..".so")
+        
+        -- generate efi image
+        os.mkdir(rundir)
+        
+        os.exec(objcopy.." -j .text -j .data -j .rela.dyn -j .reloc --target efi-app-x86_64 --subsystem "..subsystem.." "..objectdir.."/"..name..".so "..rundir.."/"..name.."_unstrip.efi")
+        os.exec(objcopy.." -R .reloc --strip-all "..rundir.."/"..name.."_unstrip.efi "..rundir.."/"..name.."_stripped.efi")
     end)
 
+    on_run(function (target) 
+        if(ovmf_path == "") then
+            raise("please replace \"ovmf_path\" with your ovmf path in xmake.lua")
+        end
+
+        -- copy to build/esp
+        rundir = target:rundir()
+        name = target:name()
+        espdir = rundir.."/../../../esp/"
+
+        os.mkdir(espdir.."efi/boot/")
+        os.trycp(rundir.."/"..name.."_stripped.efi", espdir.."efi/boot/bootx64.efi")
+
+        os.exec("qemu-system-x86_64 -d cpu_reset,int -no-reboot -net none -m 6g -hda fat:rw:build/esp -serial stdio -pflash "..ovmf_path)
+    end)
