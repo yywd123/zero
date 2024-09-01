@@ -1,4 +1,5 @@
 #include <mm/page_allocator.h>
+#include <mm/paging.h>
 
 #include <utils/bitmap.h>
 

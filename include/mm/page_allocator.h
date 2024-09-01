@@ -1,7 +1,5 @@
 #pragma once
 
-#include <mm/paging.h>
-
 #include <efi.h>
 
 #define MR_PRESENT BIT(0)

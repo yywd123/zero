@@ -2,11 +2,16 @@
 
 #include <base.h>
 
+#define PROCESSOR_ONLINE BIT(0)
+#define PROCESSOR_ENABLED BIT(1)
 #define PROCESSOR_BSP BIT(63)
 
 #define GDT_KERNEL_CS_IDX (1)
 #define GDT_USER_CS_IDX (2)
 #define GDT_TSS_IDX (3)
+
+#define MAKE_GDT_CS64_ENTRY(dpl) (BIT(53) | BIT(47) | (((uint64_t)dpl & 3) << 45) | BIT(44) | BIT(43))
+#define MAKE_GDT_DS64_ENTRY(dpl) (BIT(47) | (((uint64_t)dpl & 3) << 45) | BIT(44) | BIT(41))
 
 typedef struct __packed {
 	uint32_t reserved0;
@@ -19,10 +24,19 @@ typedef struct __packed {
 } tss_t;
 
 typedef struct __packed {
-	tss_t tss;
+	uint32_t apic_id;
+	uint32_t acpi_id;
+
 	uint64_t gdt[5];
+	tss_t tss;
 
 	uint64_t attribute;
 } processor_t;
 
-void processor_init_self();
+void processor_register(uint32_t apic_id, uint32_t acpi_id, uint32_t flags);
+processor_t *processor_get(uint32_t apic_id);
+processor_t *processor_get_current();
+
+void processor_foreach(void (*visitor)(processor_t *));
+
+void processor_self_init();

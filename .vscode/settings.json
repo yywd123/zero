@@ -85,7 +85,11 @@
     "__stddef_ptrdiff_t.h": "c",
     "byteswap.h": "c",
     "processor.h": "c",
-    "heap.h": "c"
+    "heap.h": "c",
+    "io.h": "c",
+    "apic.h": "c",
+    "paging.h": "c",
+    "string.h": "c"
   },
   "C_Cpp.codeAnalysis.clangTidy.checks.disabled": [
     "clang-diagnostic-error",

@@ -1,23 +1,90 @@
 #include <arch/processor.h>
+#include <arch/apic.h>
 
-#define MAKE_GDT_CS64_ENTRY(dpl) (BIT(53) | BIT(47) | (((uint64_t)dpl & 3) << 45) | BIT(44) | BIT(43))
-#define MAKE_GDT_DS64_ENTRY(dpl) (BIT(47) | (((uint64_t)dpl & 3) << 45) | BIT(44) | BIT(41))
+#include <mm/heap.h>
 
-static uint64_t gdt_table[] = {
-		[0] = 0,
-		[GDT_KERNEL_CS_IDX] = MAKE_GDT_CS64_ENTRY(0),
-		[GDT_USER_CS_IDX] = MAKE_GDT_CS64_ENTRY(3),
-		[GDT_TSS_IDX] = 0,
-		[GDT_TSS_IDX + 1] = 0,
-};
+#include <utils/list.h>
 
-void processor_init_self() {
+#include <drv/serial.h>
+
+typedef struct {
+	list_node_t node;
+
+	processor_t info;
+} processor_node_t;
+
+static processor_node_t *processor_list;
+
+void processor_register(uint32_t apic_id, uint32_t acpi_id, uint32_t flags) {
+	processor_node_t *node = (processor_node_t *)mm_heap_zeroalloc(sizeof(processor_node_t));
+
+	node->info.apic_id = apic_id;
+	node->info.acpi_id = acpi_id;
+	node->info.attribute = flags;
+
+	if(__unlikely(!processor_list)) {
+		processor_list = node;
+	} else {
+		list_append(&processor_list->node, &node->node);
+	}
+}
+
+processor_t *processor_get(uint32_t apic_id) {
+	processor_node_t *node = processor_list;
+
+	while(node) {
+		if(node->info.apic_id == apic_id) {
+			return &node->info;
+		}
+
+		node = (processor_node_t *)list_next_node(&node->node);
+	}
+
+	return NULL;
+}
+
+processor_t *processor_get_current() {
+	return processor_get(apic_get_self_apic_id());
+}
+
+void processor_foreach(void (*visitor)(processor_t *)) {
+	processor_node_t *node = processor_list;
+
+	while(node) {
+		visitor(&node->info);
+
+		node = (processor_node_t *)list_next_node(&node->node);
+	}
+}
+
+void processor_self_init() {
+	processor_t *current = processor_get(apic_get_self_apic_id());
+
+	// 初始化SSE
+	uint64_t cr0, cr4;
+
+	__asm__ volatile("mov %%cr0, %0" : "=r"(cr0));
+	cr0 &= ~BIT(2);
+	cr0 |= BIT(1);
+	__asm__ volatile("mov %0, %%cr0" : : "r"(cr0));
+
+	__asm__ volatile("mov %%cr4, %0" : "=r"(cr4));
+	cr4 |= BIT(9) | BIT(10);
+	__asm__ volatile("mov %0, %%cr4" : : "r"(cr4));
+
+	// 初始化GDT
+	current->gdt[0] = 0;
+	current->gdt[GDT_KERNEL_CS_IDX] = MAKE_GDT_CS64_ENTRY(0);
+	current->gdt[GDT_USER_CS_IDX] = MAKE_GDT_CS64_ENTRY(3);
+	current->gdt[GDT_TSS_IDX] = 0;
+	current->gdt[GDT_TSS_IDX + 1] = 0;
+
 	struct __packed {
 		uint16_t limit;
 		uint64_t base;
 	} gdtr = {
-			.limit = sizeof(gdt_table) - 1,
-			.base = (uint64_t)gdt_table,
+			.limit = sizeof(current->gdt) - 1,
+			.base = (uint64_t)current->gdt,
 	};
 
 	__asm__ volatile(

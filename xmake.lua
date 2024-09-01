@@ -14,7 +14,7 @@ target("zero")
 
     add_includedirs("include")
 
-    add_files("src/**.c")
+    add_files("src/**.c", "src/**.S")
 
     before_build("!linux|x86_64", function () 
         raise("invaild platform, please use linux or cross compiler instead")
@@ -24,6 +24,11 @@ target("zero")
         if(subsystem == "") then
             raise("please replace \"subsystem\" with the target subsystem in xmake.lua")
         end
+
+        os.tryrm("build/.objs/zero/linux/x86_64/debug/src/bin/container.S.o")
+
+        os.tryrm("src/bin/ap_boot.bin")
+        os.exec("nasm src/bin/ap_boot.asm -o src/bin/ap_boot.bin")
     end)
 
     on_link(function (target)
@@ -62,5 +67,5 @@ target("zero")
         os.mkdir(espdir.."efi/boot/")
         os.trycp(rundir.."/"..name.."_stripped.efi", espdir.."efi/boot/bootx64.efi")
 
-        os.exec("qemu-system-x86_64 -d cpu_reset,int -no-reboot -net none -m 6g -hda fat:rw:build/esp -serial stdio -pflash "..ovmf_path)
+        os.exec("sudo qemu-system-x86_64 -enable-kvm -d cpu_reset,int,guest_errors -no-reboot -net none -m 6g -smp 4 -hda fat:rw:build/esp -serial stdio -pflash "..ovmf_path)
     end)

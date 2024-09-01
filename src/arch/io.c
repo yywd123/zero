@@ -1,3 +1,5 @@
+#pragma GCC optimize("O0")
+
 #include <arch/io.h>
 
 void mmio_write8(uintptr_t base, ptrdiff_t byte_off, uint8_t val) {
@@ -60,4 +62,14 @@ uint32_t io_read32(uint16_t port) {
 	uint32_t val;
 	__asm__ volatile("inl %1, %0" : "=a"(val) : "Nd"(port));
 	return val;
+}
+
+void io_wrmsr(uint32_t msr, uint64_t val) {
+	__asm__ volatile("wrmsr" : : "a"(val & 0xFFFFFFFF), "d"(val >> 32), "c"(msr));
+}
+
+uint64_t io_rdmsr(uint32_t msr) {
+	uint32_t low, high;
+	__asm__ volatile("rdmsr" : "=a"(low), "=d"(high) : "c"(msr));
+	return (uint64_t)high << 32 | low;
 }
