@@ -2,6 +2,8 @@
 
 #include <arch/io.h>
 
+#include <utils/lock.h>
+
 #include <third-party/nanoprintf.h>
 
 static uint16_t serial_port = 0;
@@ -62,19 +64,17 @@ static void serial_putc(int c, void *unused __attribute__((unused))) {
 	serial_write_byte((uint8_t)c);
 }
 
-static volatile bool serial_print_lock = false;
+static lock_t serial_print_lock;
 
 int serial_printf(const char *fmt, ...) {
-	while(serial_print_lock);
-
-	serial_print_lock = true;
+	lock_acquire(&serial_print_lock);
 
 	va_list args;
 	va_start(args, fmt);
 	int result = npf_vpprintf(serial_putc, NULL, fmt, args);
 	va_end(args);
 
-	serial_print_lock = false;
+	lock_release(&serial_print_lock);
 
 	return result;
 }

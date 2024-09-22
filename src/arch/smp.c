@@ -1,5 +1,5 @@
 #include <arch/smp.h>
-#include <arch/apic.h>
+#include <arch/lapic.h>
 #include <arch/processor.h>
 #include <arch/io.h>
 #include <arch/intr.h>
@@ -32,13 +32,13 @@ static void ap_ipi_sender(processor_t *processor) {
 	bootstrap_data->stack = mm_pallocator_alloc4k(4);
 	bootstrap_data->is_ready = 0;
 
-	apic_send_ipi(processor->apic_id, IPI_INIT | IPI_ASSERT, 0);
-	apic_send_ipi(processor->apic_id, IPI_INIT, 0);
+	lapic_send_ipi(processor->apic_id, IPI_INIT | IPI_ASSERT, 0);
+	lapic_send_ipi(processor->apic_id, IPI_INIT, 0);
 
 	hpet_sleep(100000);
 
 	for(uint64_t i = 0; i < 2; ++i) {
-		apic_send_ipi(processor->apic_id, IPI_STARTUP, ap_bootstrap_address >> PAGE_4KSHIFT);
+		lapic_send_ipi(processor->apic_id, IPI_STARTUP, ap_bootstrap_address >> PAGE_4KSHIFT);
 	}
 
 	hpet_sleep(1000000);
@@ -47,17 +47,16 @@ static void ap_ipi_sender(processor_t *processor) {
 }
 
 static void ap_main() {
-	uint32_t apic_id = apic_ap_init();
+	uint32_t apic_id = lapic_ap_init();
 
 	processor_self_init();
 	intr_load_idt();
 
-	io_wrmsr(MSR_GS_BASE, apic_id);
-	io_wrmsr(MSR_KERN_GS_BASE, apic_id);
-
 	serial_printf("ap %u is ready\n", apic_id);
 
 	bootstrap_data->is_ready = 1;
+
+	lapic_start_timer();
 
 	while(1);
 }

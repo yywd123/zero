@@ -34,7 +34,7 @@ void mm_paging_init() {
 	kernel_pagetable = (uint64_t *)mm_pallocator_alloc4k(1);
 	memset(kernel_pagetable, 0, 4096);
 
-	mm_paging_map_memory(kernel_pagetable, 0, 0, mm_pallocator_get_total_pages(), PAGE_P | PAGE_RW);
+	mm_paging_map_physical_mem(kernel_pagetable);
 
 	__asm__ volatile("movq %0, %%cr3" ::"r"(kernel_pagetable));
 }
@@ -152,4 +152,8 @@ uintptr_t mm_paging_get_paddr(uint64_t *pagetable, uintptr_t vaddr) {
 	}
 
 	return (pt[pte] & PT_ADDRMASK);
+}
+
+void mm_paging_map_physical_mem(uint64_t *pagetable) {
+	mm_paging_map_memory(pagetable, 0, 0, mm_pallocator_get_total_pages(), PAGE_P | PAGE_RW);
 }

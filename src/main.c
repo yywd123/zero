@@ -9,11 +9,14 @@
 #include <drv/hpet.h>
 
 #include <arch/processor.h>
-#include <arch/apic.h>
+#include <arch/lapic.h>
 #include <arch/smp.h>
 #include <arch/intr.h>
 
+#include <task/sched.h>
+
 #include <utils/memutils.h>
+#include <utils/bitmap.h>
 
 #include <elf.h>
 
@@ -64,7 +67,7 @@ status_t _start(efi_handle_t image_handle, efi_system_table *system_table) {
 
 	hpet_init();
 
-	apic_init();
+	lapic_init();
 
 	processor_self_init();
 	intr_init();
@@ -72,7 +75,19 @@ status_t _start(efi_handle_t image_handle, efi_system_table *system_table) {
 
 	smp_init();
 
-	__early_panic(0x11223344, 0x55667788);
+	task_add_test_tasks();
+
+	lapic_start_timer();
+
+	// for(int i = 0; i < 10; ++i) {
+	// 	hpet_sleep(1000000000);
+
+	// 	serial_printf("sched_get_tick: %u\n", sched_get_tick());
+	// }
+
+	// __asm__ volatile("cli");
+
+	// __early_panic(0x11223344, 0x55667788);
 
 	while(1);
 }

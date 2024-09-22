@@ -67,5 +67,5 @@ target("zero")
         os.mkdir(espdir.."efi/boot/")
         os.trycp(rundir.."/"..name.."_stripped.efi", espdir.."efi/boot/bootx64.efi")
 
-        os.exec("sudo qemu-system-x86_64 -enable-kvm -d cpu_reset,int,guest_errors -no-reboot -net none -m 6g -smp 4 -hda fat:rw:build/esp -serial stdio -pflash "..ovmf_path)
+        os.exec("sudo qemu-system-x86_64 -enable-kvm -no-reboot -net none -m 6g -smp 4 -hda fat:rw:build/esp -serial stdio -pflash "..ovmf_path)
     end)

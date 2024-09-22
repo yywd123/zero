@@ -43,9 +43,10 @@ int memcmp(const void *s1, const void *s2, size_t n) {
 
 void *memset(void *s, int c, size_t n) {
 	uint8_t *p = (uint8_t *)s;
+	uint8_t val = (uint8_t)c;
 
 	while(n--)
-		*p++ = (uint8_t)c;
+		*p++ = val;
 
 	return s;
 }

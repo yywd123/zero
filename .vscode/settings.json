@@ -87,9 +87,15 @@
     "processor.h": "c",
     "heap.h": "c",
     "io.h": "c",
-    "apic.h": "c",
+    "lapic.h": "c",
     "paging.h": "c",
-    "string.h": "c"
+    "string.h": "c",
+    "list.h": "c",
+    "memutils_sse2.h": "c",
+    "mmintrin.h": "c",
+    "xmmintrin.h": "c",
+    "emmintrin.h": "c",
+    "task.h": "c"
   },
   "C_Cpp.codeAnalysis.clangTidy.checks.disabled": [
     "clang-diagnostic-error",

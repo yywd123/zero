@@ -27,4 +27,8 @@ void mm_paging_init();
 int mm_paging_map_memory_4k(uint64_t *pagetable, uintptr_t vaddr, uintptr_t paddr, uint64_t flags);
 int mm_paging_map_memory(uint64_t *pagetable, uintptr_t vaddr, uintptr_t paddr, uint64_t count_4k, uint64_t flags);
 
+void mm_paging_map_physical_mem(uint64_t *pagetable);
+
 uintptr_t mm_paging_get_paddr(uint64_t *pagetable, uintptr_t vaddr);
+
+extern uint64_t *kernel_pagetable;

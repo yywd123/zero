@@ -10,8 +10,8 @@
 
 #define BIT(n) (1ull << (n))
 
-#define __unlikely(cond) __builtin_expect((cond), 0)
-#define __likely(cond) __builtin_expect((cond), 1)
+#define __unlikely(cond) __builtin_expect(!!(cond), 0)
+#define __likely(cond) __builtin_expect(!!(cond), 1)
 
 #define __early_panic(i, j) __asm__ volatile("movq %0, %%rcx; movq %1, %%rdx; movq $0x0d000721, %%rax;int $1" ::"r"((uint64_t)i), "r"((uint64_t)j) : "memory")
 

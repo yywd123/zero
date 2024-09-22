@@ -296,10 +296,24 @@ _intr_handler:
 	push %rbx
 	push %rax
 
+	sub $512, %rsp
+	fxsave64 (%rsp)
+
+	mov %cr3, %rax
+	push %rax
+
 	mov %rsp, %rdi
 	leaq intr_handler(%rip), %rax
 	call *%rax
 	mov %rax, %rsp
+
+	pop %rax
+	cmp $0, %rax
+	je skip_load_cr3
+	mov %rax, %cr3
+skip_load_cr3:
+	fxrstor64 (%rsp)
+	add $512, %rsp
 
 	pop %rax
 	pop %rbx
@@ -317,8 +331,9 @@ _intr_handler:
 	pop %r14
 	pop %r15
 
+	
 	add $16, %rsp
-	sti
+	// sti
 	iretq
 
 .section ".note.GNU-stack"

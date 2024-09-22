@@ -1,8 +1,10 @@
 #include <arch/intr.h>
-#include <arch/apic.h>
+#include <arch/lapic.h>
 
 #include <mm/paging.h>
 #include <mm/page_allocator.h>
+
+#include <task/sched.h>
 
 #include <drv/serial.h>
 
@@ -15,33 +17,6 @@ typedef struct __packed {
 	uint32_t offset2;
 	uint32_t reserved;
 } intr_gate_entry_t;
-
-typedef struct __packed {
-	uint64_t rax;
-	uint64_t rbx;
-	uint64_t rcx;
-	uint64_t rdx;
-	uint64_t rsi;
-	uint64_t rdi;
-	uint64_t rbp;
-	uint64_t r8;
-	uint64_t r9;
-	uint64_t r10;
-	uint64_t r11;
-	uint64_t r12;
-	uint64_t r13;
-	uint64_t r14;
-	uint64_t r15;
-
-	uint64_t irq_index;
-	uint64_t err_code;
-
-	uint64_t rip;
-	uint64_t cs;
-	uint64_t rflags;
-	uint64_t rsp;
-	uint64_t ss;
-} intr_regs_frame_t;
 
 static intr_gate_entry_t *idt = NULL;
 static const char *irq_names[] = {
@@ -80,25 +55,44 @@ static void intr_set_gate(intr_gate_entry_t *entry, uintptr_t entry_point, uint1
 	entry->reserved = 0;
 }
 
-intr_regs_frame_t *intr_handler(intr_regs_frame_t *regs_frame) {
+intr_regs_frame_t *intr_handler(intr_regs_frame_t *frame) {
+	if(frame->irq_index == 0x20) {
+		frame = sched_tick(frame);
+
+		// serial_printf("frame=%p\n", frame);
+
+		lapic_write32(0xb0, 0);
+
+		return frame;
+	}
+
 	const char *irq_name = NULL;
-	if(regs_frame->irq_index < sizeof(irq_names) / sizeof(irq_names[0])) {
-		irq_name = irq_names[regs_frame->irq_index];
+	if(frame->irq_index < sizeof(irq_names) / sizeof(irq_names[0])) {
+		irq_name = irq_names[frame->irq_index];
 	} else {
 		irq_name = "Other";
 	}
 
-	serial_printf("intr_handler: intr triggered!\nv=%02x(%s) e=%016x apic_id=%08x\n", regs_frame->irq_index, irq_name, regs_frame->err_code, apic_get_self_apic_id());
+	serial_printf("intr_handler: intr triggered!\n");
+	serial_printf("  v=%02x(%s) e=%04x cpl=%d next_ip=%04x:%016llx rflags=%08x apic_id=%08x\n", frame->irq_index, irq_name, frame->err_code, frame->cs & 3, frame->cs, frame->rip, frame->rflags, lapic_get_self_id());
 
-	if(regs_frame->irq_index < 14) {
+	if(frame->irq_index < 0x20) {
 		serial_printf("register dump:\n");
-		serial_printf("rax=%016x rbx=%016x rcx=%016x rdx=%016x\n", regs_frame->rax, regs_frame->rbx, regs_frame->rcx, regs_frame->rdx);
-		serial_printf("rsi=%016x rdi=%016x rsp=%016x rbp=%016x\n", regs_frame->rsi, regs_frame->rdi, regs_frame->rsp, regs_frame->rbp);
-		serial_printf("r8=%016x r9=%016x r10=%016x r11=%016x\n", regs_frame->r8, regs_frame->r9, regs_frame->r10, regs_frame->r11);
-		serial_printf("r12=%016x r13=%016x r14=%016x r15=%016x\n", regs_frame->r12, regs_frame->r13, regs_frame->r14, regs_frame->r15);
+		serial_printf("rax=%016llx rbx=%016llx rcx=%016llx rdx=%016llx\n", frame->regs.rax, frame->regs.rbx, frame->regs.rcx, frame->regs.rdx);
+		serial_printf("rsi=%016llx rdi=%016llx rsp=%016llx rbp=%016llx\n", frame->regs.rsi, frame->regs.rdi, frame->rsp, frame->regs.rbp);
+		serial_printf("r8 =%016llx r9 =%016llx r10=%016llx r11=%016llx\n", frame->regs.r8, frame->regs.r9, frame->regs.r10, frame->regs.r11);
+		serial_printf("r12=%016llx r13=%016llx r14=%016llx r15=%016llx\n", frame->regs.r12, frame->regs.r13, frame->regs.r14, frame->regs.r15);
 	}
 
-	return regs_frame;
+	if(frame->irq_index == 0x0e) {
+		uintptr_t cr2 = 0;
+		__asm__ volatile("mov %%cr2, %0" : "=r"(cr2));
+		serial_printf("cr2=%016llx\n", cr2);
+	}
+
+	while(1);
+
+	return frame;
 }
 
 void intr_init() {
@@ -132,18 +126,18 @@ void intr_init() {
 	INTR_GATE_SET(11, true);
 	INTR_GATE_SET(12, true);
 	INTR_GATE_SET(13, true);
-	INTR_GATE_SET(14, false);
-	INTR_GATE_SET(15, false);
-	INTR_GATE_SET(16, false);
-	INTR_GATE_SET(17, false);
-	INTR_GATE_SET(18, false);
-	INTR_GATE_SET(19, false);
-	INTR_GATE_SET(1a, false);
-	INTR_GATE_SET(1b, false);
-	INTR_GATE_SET(1c, false);
-	INTR_GATE_SET(1d, false);
-	INTR_GATE_SET(1e, false);
-	INTR_GATE_SET(1f, false);
+	INTR_GATE_SET(14, true);
+	INTR_GATE_SET(15, true);
+	INTR_GATE_SET(16, true);
+	INTR_GATE_SET(17, true);
+	INTR_GATE_SET(18, true);
+	INTR_GATE_SET(19, true);
+	INTR_GATE_SET(1a, true);
+	INTR_GATE_SET(1b, true);
+	INTR_GATE_SET(1c, true);
+	INTR_GATE_SET(1d, true);
+	INTR_GATE_SET(1e, true);
+	INTR_GATE_SET(1f, true);
 	INTR_GATE_SET(20, false);
 	INTR_GATE_SET(21, false);
 	INTR_GATE_SET(22, false);

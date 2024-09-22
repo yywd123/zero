@@ -11,3 +11,8 @@ void list_append(list_node_t *head, list_node_t *node);
 
 [[nodiscard]]
 list_node_t *list_remove(list_node_t *head, list_node_t *node);
+
+[[nodiscard]]
+list_node_t *list_get_last_node(list_node_t *head);
+
+void list_make_circular(list_node_t *head);

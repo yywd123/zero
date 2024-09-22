@@ -45,6 +45,7 @@ struct cache_info {
 		{191, 2048},
 		{765, 4096},
 		{1017, 8192},
+		{401, 16384},
 };
 
 static heap_cache_node_t heap_cache_list = {0};
