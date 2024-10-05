@@ -1,8 +1,8 @@
 [
 {
   "directory": "/home/yywd_123/Code/zero",
-  "arguments": ["/usr/bin/gcc", "-c", "-m64", "-g", "-O3", "-Iinclude", "-o", "build/.objs/zero/linux/x86_64/debug/src/utils/lock.S.o", "src/utils/lock.S"],
-  "file": "src/utils/lock.S"
+  "arguments": ["/usr/bin/gcc", "-c", "-m64", "-g", "-O3", "-Iinclude", "-o", "build/.objs/zero/linux/x86_64/debug/src/bin/container.S.o", "src/bin/container.S"],
+  "file": "src/bin/container.S"
 },
 {
   "directory": "/home/yywd_123/Code/zero",
@@ -11,53 +11,33 @@
 },
 {
   "directory": "/home/yywd_123/Code/zero",
-  "arguments": ["/usr/bin/gcc", "-c", "-m64", "-g", "-O3", "-Iinclude", "-o", "build/.objs/zero/linux/x86_64/debug/src/bin/container.S.o", "src/bin/container.S"],
-  "file": "src/bin/container.S"
+  "arguments": ["/usr/bin/gcc", "-c", "-m64", "-g", "-O3", "-Iinclude", "-o", "build/.objs/zero/linux/x86_64/debug/src/utils/lock.S.o", "src/utils/lock.S"],
+  "file": "src/utils/lock.S"
 },
 {
   "directory": "/home/yywd_123/Code/zero",
-  "arguments": ["/usr/bin/gcc", "-c", "-m64", "-g", "-O3", "-Iinclude", "-std=c2x", "-c", "-g", "-ffreestanding", "-nostdlib", "-mcmodel=large", "-m64", "-fdata-sections", "-ffunction-sections", "-Wall", "-Wextra", "-Werror", "-o", "build/.objs/zero/linux/x86_64/debug/src/main.c.o", "src/main.c"],
-  "file": "src/main.c"
+  "arguments": ["/usr/bin/gcc", "-c", "-m64", "-g", "-O3", "-Iinclude", "-std=c2x", "-c", "-g", "-ffreestanding", "-nostdlib", "-mcmodel=large", "-m64", "-fdata-sections", "-ffunction-sections", "-Wall", "-Wextra", "-Werror", "-o", "build/.objs/zero/linux/x86_64/debug/src/arch/intr.c.o", "src/arch/intr.c"],
+  "file": "src/arch/intr.c"
 },
 {
   "directory": "/home/yywd_123/Code/zero",
-  "arguments": ["/usr/bin/gcc", "-c", "-m64", "-g", "-O3", "-Iinclude", "-std=c2x", "-c", "-g", "-ffreestanding", "-nostdlib", "-mcmodel=large", "-m64", "-fdata-sections", "-ffunction-sections", "-Wall", "-Wextra", "-Werror", "-o", "build/.objs/zero/linux/x86_64/debug/src/utils/bitmap.c.o", "src/utils/bitmap.c"],
-  "file": "src/utils/bitmap.c"
+  "arguments": ["/usr/bin/gcc", "-c", "-m64", "-g", "-O3", "-Iinclude", "-std=c2x", "-c", "-g", "-ffreestanding", "-nostdlib", "-mcmodel=large", "-m64", "-fdata-sections", "-ffunction-sections", "-Wall", "-Wextra", "-Werror", "-o", "build/.objs/zero/linux/x86_64/debug/src/arch/io.c.o", "src/arch/io.c"],
+  "file": "src/arch/io.c"
 },
 {
   "directory": "/home/yywd_123/Code/zero",
-  "arguments": ["/usr/bin/gcc", "-c", "-m64", "-g", "-O3", "-Iinclude", "-std=c2x", "-c", "-g", "-ffreestanding", "-nostdlib", "-mcmodel=large", "-m64", "-fdata-sections", "-ffunction-sections", "-Wall", "-Wextra", "-Werror", "-o", "build/.objs/zero/linux/x86_64/debug/src/utils/memutils.c.o", "src/utils/memutils.c"],
-  "file": "src/utils/memutils.c"
+  "arguments": ["/usr/bin/gcc", "-c", "-m64", "-g", "-O3", "-Iinclude", "-std=c2x", "-c", "-g", "-ffreestanding", "-nostdlib", "-mcmodel=large", "-m64", "-fdata-sections", "-ffunction-sections", "-Wall", "-Wextra", "-Werror", "-o", "build/.objs/zero/linux/x86_64/debug/src/arch/lapic.c.o", "src/arch/lapic.c"],
+  "file": "src/arch/lapic.c"
 },
 {
   "directory": "/home/yywd_123/Code/zero",
-  "arguments": ["/usr/bin/gcc", "-c", "-m64", "-g", "-O3", "-Iinclude", "-std=c2x", "-c", "-g", "-ffreestanding", "-nostdlib", "-mcmodel=large", "-m64", "-fdata-sections", "-ffunction-sections", "-Wall", "-Wextra", "-Werror", "-o", "build/.objs/zero/linux/x86_64/debug/src/utils/list.c.o", "src/utils/list.c"],
-  "file": "src/utils/list.c"
+  "arguments": ["/usr/bin/gcc", "-c", "-m64", "-g", "-O3", "-Iinclude", "-std=c2x", "-c", "-g", "-ffreestanding", "-nostdlib", "-mcmodel=large", "-m64", "-fdata-sections", "-ffunction-sections", "-Wall", "-Wextra", "-Werror", "-o", "build/.objs/zero/linux/x86_64/debug/src/arch/processor.c.o", "src/arch/processor.c"],
+  "file": "src/arch/processor.c"
 },
 {
   "directory": "/home/yywd_123/Code/zero",
-  "arguments": ["/usr/bin/gcc", "-c", "-m64", "-g", "-O3", "-Iinclude", "-std=c2x", "-c", "-g", "-ffreestanding", "-nostdlib", "-mcmodel=large", "-m64", "-fdata-sections", "-ffunction-sections", "-Wall", "-Wextra", "-Werror", "-o", "build/.objs/zero/linux/x86_64/debug/src/utils/string.c.o", "src/utils/string.c"],
-  "file": "src/utils/string.c"
-},
-{
-  "directory": "/home/yywd_123/Code/zero",
-  "arguments": ["/usr/bin/gcc", "-c", "-m64", "-g", "-O3", "-Iinclude", "-std=c2x", "-c", "-g", "-ffreestanding", "-nostdlib", "-mcmodel=large", "-m64", "-fdata-sections", "-ffunction-sections", "-Wall", "-Wextra", "-Werror", "-o", "build/.objs/zero/linux/x86_64/debug/src/utils/stack_emulator.c.o", "src/utils/stack_emulator.c"],
-  "file": "src/utils/stack_emulator.c"
-},
-{
-  "directory": "/home/yywd_123/Code/zero",
-  "arguments": ["/usr/bin/gcc", "-c", "-m64", "-g", "-O3", "-Iinclude", "-std=c2x", "-c", "-g", "-ffreestanding", "-nostdlib", "-mcmodel=large", "-m64", "-fdata-sections", "-ffunction-sections", "-Wall", "-Wextra", "-Werror", "-o", "build/.objs/zero/linux/x86_64/debug/src/mm/page_allocator.c.o", "src/mm/page_allocator.c"],
-  "file": "src/mm/page_allocator.c"
-},
-{
-  "directory": "/home/yywd_123/Code/zero",
-  "arguments": ["/usr/bin/gcc", "-c", "-m64", "-g", "-O3", "-Iinclude", "-std=c2x", "-c", "-g", "-ffreestanding", "-nostdlib", "-mcmodel=large", "-m64", "-fdata-sections", "-ffunction-sections", "-Wall", "-Wextra", "-Werror", "-o", "build/.objs/zero/linux/x86_64/debug/src/mm/paging.c.o", "src/mm/paging.c"],
-  "file": "src/mm/paging.c"
-},
-{
-  "directory": "/home/yywd_123/Code/zero",
-  "arguments": ["/usr/bin/gcc", "-c", "-m64", "-g", "-O3", "-Iinclude", "-std=c2x", "-c", "-g", "-ffreestanding", "-nostdlib", "-mcmodel=large", "-m64", "-fdata-sections", "-ffunction-sections", "-Wall", "-Wextra", "-Werror", "-o", "build/.objs/zero/linux/x86_64/debug/src/mm/heap.c.o", "src/mm/heap.c"],
-  "file": "src/mm/heap.c"
+  "arguments": ["/usr/bin/gcc", "-c", "-m64", "-g", "-O3", "-Iinclude", "-std=c2x", "-c", "-g", "-ffreestanding", "-nostdlib", "-mcmodel=large", "-m64", "-fdata-sections", "-ffunction-sections", "-Wall", "-Wextra", "-Werror", "-o", "build/.objs/zero/linux/x86_64/debug/src/arch/smp.c.o", "src/arch/smp.c"],
+  "file": "src/arch/smp.c"
 },
 {
   "directory": "/home/yywd_123/Code/zero",
@@ -76,33 +56,23 @@
 },
 {
   "directory": "/home/yywd_123/Code/zero",
-  "arguments": ["/usr/bin/gcc", "-c", "-m64", "-g", "-O3", "-Iinclude", "-std=c2x", "-c", "-g", "-ffreestanding", "-nostdlib", "-mcmodel=large", "-m64", "-fdata-sections", "-ffunction-sections", "-Wall", "-Wextra", "-Werror", "-o", "build/.objs/zero/linux/x86_64/debug/src/arch/processor.c.o", "src/arch/processor.c"],
-  "file": "src/arch/processor.c"
+  "arguments": ["/usr/bin/gcc", "-c", "-m64", "-g", "-O3", "-Iinclude", "-std=c2x", "-c", "-g", "-ffreestanding", "-nostdlib", "-mcmodel=large", "-m64", "-fdata-sections", "-ffunction-sections", "-Wall", "-Wextra", "-Werror", "-o", "build/.objs/zero/linux/x86_64/debug/src/main.c.o", "src/main.c"],
+  "file": "src/main.c"
 },
 {
   "directory": "/home/yywd_123/Code/zero",
-  "arguments": ["/usr/bin/gcc", "-c", "-m64", "-g", "-O3", "-Iinclude", "-std=c2x", "-c", "-g", "-ffreestanding", "-nostdlib", "-mcmodel=large", "-m64", "-fdata-sections", "-ffunction-sections", "-Wall", "-Wextra", "-Werror", "-o", "build/.objs/zero/linux/x86_64/debug/src/arch/io.c.o", "src/arch/io.c"],
-  "file": "src/arch/io.c"
+  "arguments": ["/usr/bin/gcc", "-c", "-m64", "-g", "-O3", "-Iinclude", "-std=c2x", "-c", "-g", "-ffreestanding", "-nostdlib", "-mcmodel=large", "-m64", "-fdata-sections", "-ffunction-sections", "-Wall", "-Wextra", "-Werror", "-o", "build/.objs/zero/linux/x86_64/debug/src/mm/heap.c.o", "src/mm/heap.c"],
+  "file": "src/mm/heap.c"
 },
 {
   "directory": "/home/yywd_123/Code/zero",
-  "arguments": ["/usr/bin/gcc", "-c", "-m64", "-g", "-O3", "-Iinclude", "-std=c2x", "-c", "-g", "-ffreestanding", "-nostdlib", "-mcmodel=large", "-m64", "-fdata-sections", "-ffunction-sections", "-Wall", "-Wextra", "-Werror", "-o", "build/.objs/zero/linux/x86_64/debug/src/arch/smp.c.o", "src/arch/smp.c"],
-  "file": "src/arch/smp.c"
+  "arguments": ["/usr/bin/gcc", "-c", "-m64", "-g", "-O3", "-Iinclude", "-std=c2x", "-c", "-g", "-ffreestanding", "-nostdlib", "-mcmodel=large", "-m64", "-fdata-sections", "-ffunction-sections", "-Wall", "-Wextra", "-Werror", "-o", "build/.objs/zero/linux/x86_64/debug/src/mm/page_allocator.c.o", "src/mm/page_allocator.c"],
+  "file": "src/mm/page_allocator.c"
 },
 {
   "directory": "/home/yywd_123/Code/zero",
-  "arguments": ["/usr/bin/gcc", "-c", "-m64", "-g", "-O3", "-Iinclude", "-std=c2x", "-c", "-g", "-ffreestanding", "-nostdlib", "-mcmodel=large", "-m64", "-fdata-sections", "-ffunction-sections", "-Wall", "-Wextra", "-Werror", "-o", "build/.objs/zero/linux/x86_64/debug/src/arch/intr.c.o", "src/arch/intr.c"],
-  "file": "src/arch/intr.c"
-},
-{
-  "directory": "/home/yywd_123/Code/zero",
-  "arguments": ["/usr/bin/gcc", "-c", "-m64", "-g", "-O3", "-Iinclude", "-std=c2x", "-c", "-g", "-ffreestanding", "-nostdlib", "-mcmodel=large", "-m64", "-fdata-sections", "-ffunction-sections", "-Wall", "-Wextra", "-Werror", "-o", "build/.objs/zero/linux/x86_64/debug/src/arch/lapic.c.o", "src/arch/lapic.c"],
-  "file": "src/arch/lapic.c"
-},
-{
-  "directory": "/home/yywd_123/Code/zero",
-  "arguments": ["/usr/bin/gcc", "-c", "-m64", "-g", "-O3", "-Iinclude", "-std=c2x", "-c", "-g", "-ffreestanding", "-nostdlib", "-mcmodel=large", "-m64", "-fdata-sections", "-ffunction-sections", "-Wall", "-Wextra", "-Werror", "-o", "build/.objs/zero/linux/x86_64/debug/src/third-party/nanoprintf-impl.c.o", "src/third-party/nanoprintf-impl.c"],
-  "file": "src/third-party/nanoprintf-impl.c"
+  "arguments": ["/usr/bin/gcc", "-c", "-m64", "-g", "-O3", "-Iinclude", "-std=c2x", "-c", "-g", "-ffreestanding", "-nostdlib", "-mcmodel=large", "-m64", "-fdata-sections", "-ffunction-sections", "-Wall", "-Wextra", "-Werror", "-o", "build/.objs/zero/linux/x86_64/debug/src/mm/paging.c.o", "src/mm/paging.c"],
+  "file": "src/mm/paging.c"
 },
 {
   "directory": "/home/yywd_123/Code/zero",
@@ -113,4 +83,34 @@
   "directory": "/home/yywd_123/Code/zero",
   "arguments": ["/usr/bin/gcc", "-c", "-m64", "-g", "-O3", "-Iinclude", "-std=c2x", "-c", "-g", "-ffreestanding", "-nostdlib", "-mcmodel=large", "-m64", "-fdata-sections", "-ffunction-sections", "-Wall", "-Wextra", "-Werror", "-o", "build/.objs/zero/linux/x86_64/debug/src/task/task.c.o", "src/task/task.c"],
   "file": "src/task/task.c"
+},
+{
+  "directory": "/home/yywd_123/Code/zero",
+  "arguments": ["/usr/bin/gcc", "-c", "-m64", "-g", "-O3", "-Iinclude", "-std=c2x", "-c", "-g", "-ffreestanding", "-nostdlib", "-mcmodel=large", "-m64", "-fdata-sections", "-ffunction-sections", "-Wall", "-Wextra", "-Werror", "-o", "build/.objs/zero/linux/x86_64/debug/src/third-party/nanoprintf-impl.c.o", "src/third-party/nanoprintf-impl.c"],
+  "file": "src/third-party/nanoprintf-impl.c"
+},
+{
+  "directory": "/home/yywd_123/Code/zero",
+  "arguments": ["/usr/bin/gcc", "-c", "-m64", "-g", "-O3", "-Iinclude", "-std=c2x", "-c", "-g", "-ffreestanding", "-nostdlib", "-mcmodel=large", "-m64", "-fdata-sections", "-ffunction-sections", "-Wall", "-Wextra", "-Werror", "-o", "build/.objs/zero/linux/x86_64/debug/src/utils/bitmap.c.o", "src/utils/bitmap.c"],
+  "file": "src/utils/bitmap.c"
+},
+{
+  "directory": "/home/yywd_123/Code/zero",
+  "arguments": ["/usr/bin/gcc", "-c", "-m64", "-g", "-O3", "-Iinclude", "-std=c2x", "-c", "-g", "-ffreestanding", "-nostdlib", "-mcmodel=large", "-m64", "-fdata-sections", "-ffunction-sections", "-Wall", "-Wextra", "-Werror", "-o", "build/.objs/zero/linux/x86_64/debug/src/utils/list.c.o", "src/utils/list.c"],
+  "file": "src/utils/list.c"
+},
+{
+  "directory": "/home/yywd_123/Code/zero",
+  "arguments": ["/usr/bin/gcc", "-c", "-m64", "-g", "-O3", "-Iinclude", "-std=c2x", "-c", "-g", "-ffreestanding", "-nostdlib", "-mcmodel=large", "-m64", "-fdata-sections", "-ffunction-sections", "-Wall", "-Wextra", "-Werror", "-o", "build/.objs/zero/linux/x86_64/debug/src/utils/memutils.c.o", "src/utils/memutils.c"],
+  "file": "src/utils/memutils.c"
+},
+{
+  "directory": "/home/yywd_123/Code/zero",
+  "arguments": ["/usr/bin/gcc", "-c", "-m64", "-g", "-O3", "-Iinclude", "-std=c2x", "-c", "-g", "-ffreestanding", "-nostdlib", "-mcmodel=large", "-m64", "-fdata-sections", "-ffunction-sections", "-Wall", "-Wextra", "-Werror", "-o", "build/.objs/zero/linux/x86_64/debug/src/utils/stack_emulator.c.o", "src/utils/stack_emulator.c"],
+  "file": "src/utils/stack_emulator.c"
+},
+{
+  "directory": "/home/yywd_123/Code/zero",
+  "arguments": ["/usr/bin/gcc", "-c", "-m64", "-g", "-O3", "-Iinclude", "-std=c2x", "-c", "-g", "-ffreestanding", "-nostdlib", "-mcmodel=large", "-m64", "-fdata-sections", "-ffunction-sections", "-Wall", "-Wextra", "-Werror", "-o", "build/.objs/zero/linux/x86_64/debug/src/utils/string.c.o", "src/utils/string.c"],
+  "file": "src/utils/string.c"
 }]
