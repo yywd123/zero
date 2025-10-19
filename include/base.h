@@ -1,12 +1,17 @@
 #pragma once
 
+#ifndef __ASSEMBLER__
+
 #include <stdint.h>
 #include <stddef.h>
 #include <stdbool.h>
 
 #include <errno.h>
 
+#define _KERNEL_VERSION_ID "dev"
+
 #define __packed __attribute__((packed))
+#define __maybe_unused __attribute__((__unused__))
 
 #define BIT(n) (1ull << (n))
 
@@ -18,7 +23,15 @@
 #define incbin_sizeof(name) ((size_t)((uint8_t *)&__end_##name - (uint8_t *)&__##name))
 #define incbin_extern(name) extern char __##name, __end_##name
 
+#define container_of(ptr, type, member)                                        \
+	({                                                                           \
+		const typeof(((type *)0)->member) *__mptr = (ptr);                         \
+		(type *)((char *)__mptr - offsetof(type, member));                         \
+	})
+
 typedef int64_t status_t;
 
 typedef unsigned short char16_t;
 typedef unsigned int char32_t;
+
+#endif /* !__ASSEMBLER__ */

@@ -1,6 +1,5 @@
 #pragma once
 
-#include <base.h>
 
 typedef struct {
 	uint32_t field1;

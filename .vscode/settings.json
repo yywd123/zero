@@ -2,6 +2,7 @@
   "C_Cpp.errorSquiggles": "disabled",
   "files.associations": {
     "*.cpp": "cpp",
+    "*.h": "c",
     "compare": "cpp",
     "type_traits": "cpp",
     "cstdint": "cpp",
@@ -95,11 +96,13 @@
     "mmintrin.h": "c",
     "xmmintrin.h": "c",
     "emmintrin.h": "c",
-    "task.h": "c"
+    "task.h": "c",
+    "*.bak": "c"
   },
   "C_Cpp.codeAnalysis.clangTidy.checks.disabled": [
     "clang-diagnostic-error",
     "clang-diagnostic-non-c-typedef-for-linkage",
     "clang-diagnostic-error"
-  ]
+  ],
+  "Codegeex.RepoIndex": true
 }

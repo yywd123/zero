@@ -7,9 +7,12 @@
                 "${workspaceFolder}/include/"
             ],
             "defines": [],
-            "compilerPath": "/usr/bin/clangd",
+            "compilerPath": "/usr/bin/gcc",
             "cStandard": "gnu23",
-            "cppStandard": "c++23"
+            "cppStandard": "c++23",
+            "forcedInclude": [
+                "${workspaceFolder}/include/base.h"
+            ]
         }
     ],
     "version": 4

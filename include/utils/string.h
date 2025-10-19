@@ -1,6 +1,5 @@
 #pragma once
 
-#include <base.h>
 
 int strlen(const char *s);
 

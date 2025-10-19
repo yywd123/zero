@@ -1,0 +1,53 @@
+#pragma once
+
+#include <efi/efi.h>
+
+#include <utils/list.h>
+
+#ifndef NDEBUG
+size_t __pmem_validate_pfn(size_t pfn);
+#define pmem_validate_pfn(pfn) __pmem_validate_pfn(pfn)
+#else
+#define pmem_validate_pfn(pfn) (pfn)
+#endif
+
+#define MEM_4K (0x1000)
+#define MEM_4KSHIFT (12)
+#define MEM_4KMASK (MEM_4K - 1)
+
+#define PMEM_NBLOCKS (64)
+
+#define PG_USED (1 << 0)
+#define PG_SLUB (1 << 1)
+#define PG_BUDDY (1 << 2)
+
+typedef struct {
+	uint32_t flags;
+	union {
+		struct {
+			uint32_t inuse;
+			void *scache;
+			void *freelist;
+		} slub_priv;
+
+		struct {
+			uint8_t order;
+			uint8_t zone;
+			uint16_t allocated;
+			list_node_t node;
+		} buddy_priv;
+	};
+} page_t;
+
+extern uint64_t __mem_map_nentries;
+extern page_t *__mem_map;
+
+#define pmem_pfn_to_page(pfn) (&__mem_map[pmem_validate_pfn(pfn)])
+#define pmem_page_to_pfn(page) (pmem_validate_pfn((size_t)((page) - __mem_map)))
+
+void pmem_init(efi_handle_t image_handle, efi_system_table_t *system_table);
+void pmem_init_mmap(uintptr_t addr);
+
+void pmem_do_arch_init(efi_memory_descriptor_t *mmap, size_t nentries);
+
+#include_next <mm/pmem.h>

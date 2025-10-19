@@ -3,9 +3,9 @@
 typedef volatile struct {
 	uint32_t lock;
 	uint32_t rflags;
-} lock_t;
+} spinlock_t;
 
-// 实现位于src/utils/lock.S
+// 实现位于src/arch/<arch>/lib/lock.S
 
-extern void lock_acquire(lock_t *lock);
-extern void lock_release(lock_t *lock);
+extern void spinlock_acquire(spinlock_t *lock);
+extern void spinlock_release(spinlock_t *lock);
