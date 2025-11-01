@@ -13,8 +13,8 @@ static spinlock_t efi_system_table_lock = {0};
 
 extern char __image_base;
 
-extern EFIAPI status_t kernel_main(efi_handle_t image_handle,
-																	 efi_system_table_t *system_table);
+extern status_t kernel_main(efi_handle_t image_handle,
+														efi_system_table_t *system_table);
 
 static void relocate_kernel() {
 	uintptr_t image_base = 0;
@@ -31,7 +31,8 @@ static void relocate_kernel() {
 }
 
 EFIAPI
-status_t _start(efi_handle_t image_handle, efi_system_table_t *system_table) {
+status_t kernel_entry(efi_handle_t image_handle,
+											efi_system_table_t *system_table) {
 	relocate_kernel();
 
 	efi_system_table = system_table;

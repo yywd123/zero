@@ -2,10 +2,11 @@
 
 #include <mm/pmem.h>
 
-#define VIRT_OFFSET (0xffff800000000000)
+#define VADDR_HIGHER_HALF_MASK (0xffff800000000000)
 
-#define vmem_virt_to_phys(vaddr) ((uintptr_t)(vaddr) - VIRT_OFFSET)
-#define vmem_phys_to_virt(paddr) ((uintptr_t)(paddr) + VIRT_OFFSET)
+#define vmem_higher_half(paddr) ((uintptr_t)(paddr) | VADDR_HIGHER_HALF_MASK)
+#define vmem_higher_half_pfn(vaddr)                                            \
+	(((uintptr_t)(vaddr) & ~VADDR_HIGHER_HALF_MASK) >> MEM_4KSHIFT)
 
-#define vmem_virt_to_page(vaddr)                                               \
-	pmem_pfn_to_page(vmem_virt_to_phys(vaddr) >> MEM_4KSHIFT)
+#define vmem_higher_half_to_page(vaddr)                                        \
+	pmem_pfn_to_page(vmem_higher_half_pfn(vaddr))

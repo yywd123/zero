@@ -6,7 +6,7 @@
 #include <mm/vmem.h>
 #include <mm/buddy.h>
 
-void test_get_best_order() {
+void test_get_easist_order() {
 	int test_case_index = 0;
 
 	struct {
@@ -62,12 +62,12 @@ void test_get_best_order() {
 
 	for(test_case_index = 0; test_case_index < test_case_count;
 			test_case_index++) {
-		printf("test_get_best_order: 测试用例 %d: %s\n", test_case_index,
+		printf("test_get_easist_order: 测试用例 %d: %s\n", test_case_index,
 					 test_cases[test_case_index].desc);
 
 		uintptr_t base = test_cases[test_case_index].base;
 		uint64_t pagecount = test_cases[test_case_index].pagecount;
-		printf("test_get_best_order: 基址: 0x%lx, 页数: %ld(0x%lx~0x%lx)\n", base,
+		printf("test_get_easist_order: 基址: 0x%lx, 页数: %ld(0x%lx~0x%lx)\n", base,
 					 pagecount, (uintptr_t)base, (uintptr_t)(base + pagecount * MEM_4K));
 
 		uintptr_t current = base;
@@ -91,8 +91,8 @@ void test_get_best_order() {
 int buddy_test(int argc, char **argv) {
 	printf("开始执行buddy单元测试...\n");
 
-	test_get_best_order();
-	printf("test_get_best_order测试完成\n");
+	test_get_easist_order();
+	printf("test_get_easist_order测试完成\n");
 
 	printf("所有测试用例执行完毕\n");
 	return 0;

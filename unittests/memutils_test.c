@@ -69,24 +69,24 @@ void test_memset() {
 	printf("memset test 2: %s\n", buffer);
 }
 
-// 测试 memuniq
-void test_memuniq() {
+// 测试 memdiff
+void test_memdiff() {
 	uint8_t buffer[] = {2, 2, 2, 3, 3, 3, 4, 4, 4, 4};
 
 	// 基本测试
-	size_t count = memuniq(buffer, 10, 2);
-	printf("memuniq test 1.1: %zu\n", count);
-  
-  count = memuniq(buffer + 3, 7, 3);
-	printf("memuniq test 1.2: %zu\n", count);
+	size_t count = memdiff(buffer, 10, 2);
+	printf("memdiff test 1.1: %zu\n", count);
+
+	count = memdiff(buffer + 3, 7, 3);
+	printf("memdiff test 1.2: %zu\n", count);
 
 	// 不存在测试
-	count = memuniq(buffer, 10, 5);
-	printf("memuniq test 2: %zu\n", count);
+	count = memdiff(buffer, 10, 5);
+	printf("memdiff test 2: %zu\n", count);
 
 	// 边界测试
-	count = memuniq(buffer, 0, 2);
-	printf("memuniq test 3: %zu\n", count);
+	count = memdiff(buffer, 0, 2);
+	printf("memdiff test 3: %zu\n", count);
 }
 
 int memutils_test(int argc, char **argv) {
@@ -95,7 +95,7 @@ int memutils_test(int argc, char **argv) {
 	test_memcpy();
 	test_memcmp();
 	test_memset();
-	test_memuniq();
-  printf("memutils_test: end\n");
+	test_memdiff();
+	printf("memutils_test: end\n");
 	return 0;
 }

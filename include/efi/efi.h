@@ -78,6 +78,18 @@ typedef struct {
 } efi_boot_services_t;
 
 typedef struct {
+	efi_table_header_t hdr;
+
+	void *unused0[4];
+	efi_status_t(EFIAPI *set_virtual_address_map)(uint64_t mmap_size,
+																								uint64_t desc_size,
+																								uint32_t desc_version,
+																								efi_memory_descriptor_t *mmap);
+
+	void *unused1[9];
+} efi_runtime_services_t;
+
+typedef struct {
 	guid_t guid;
 	void *table;
 } efi_configuration_table_t;
@@ -96,7 +108,7 @@ typedef struct {
 	void *stderr_handle;
 	void *stderr;
 
-	void *runtime_services;
+	efi_runtime_services_t *runtime_services;
 	efi_boot_services_t *boot_services;
 
 	uint64_t number_of_configuration_table;

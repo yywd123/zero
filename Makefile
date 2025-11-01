@@ -29,7 +29,7 @@ CFLAGS = -c -g -ffreestanding -nostdlib -fdata-sections -ffunction-sections -Wal
 LDFLAGS = -flto -nostdlib -nostartfiles -Tsrc/arch/$(ARCH)/linker.ld -shared -Wl,-Bsymbolic,-Bstatic,-gc-sections,--build-id=sha1
 
 ifeq ($(BUILD_MODE),debug)
-CFLAGS += -DDEBUG -Og
+CFLAGS += -DDEBUG -O0
 else ifeq ($(BUILD_MODE),release)
 CFLAGS += -O2
 else
@@ -65,9 +65,6 @@ C_OBJS := $(patsubst src/%.c,$(OBJ_DIR)/src/%.c.o,$(C_SRCS))
 AS_OBJS := $(patsubst src/%.S,$(OBJ_DIR)/src/%.S.o,$(AS_SRCS))
 OBJS := $(C_OBJS) $(AS_OBJS)
 
-DEPS = $(OBJS:.o=.d)
--include $(DEPS)
-
 $(OBJ_DIR)/zero.efi: $(OBJ_DIR)/libzero.so
 	@echo "  EFI $@"
 	@$(OBJCOPY) -j .text -j .data -j .rela.dyn -j .reloc -j .note.gnu.build-id --target efi-app-x86_64 --subsystem efi-app $< $@
@@ -91,6 +88,9 @@ $(OBJ_DIR)/unittest: $(OBJ_DIR)/libzero.so
 	@echo "  MAKE-UNITTEST $@"
 	@$(CC) -DARCH=\"$(ARCH)\" -DBUILD_TRIPLE=\"$(BUILD_TRIPLE)\" -Iinclude -Iinclude/arch/$(ARCH) -include include/base.h -o $@ $(UNITTEST_SRCS) -lzero -L$(OBJ_DIR)
 
+.gdbinit:
+	echo "define load_dbgsym \nadd-symbol-file $(realpath $(OBJ_DIR)/libzero.so) -o \$$arg0 \nend" > .gdbinit
+
 all: $(OBJ_DIR)/zero.efi $(OBJ_DIR)/unittest
 
 clean:
@@ -99,7 +99,7 @@ clean:
 clean-all:
 	rm -rf $(OUTPUT_DIR)/
 
-run: $(OBJ_DIR)/zero.efi
+run: $(OBJ_DIR)/zero.efi .gdbinit
 	cp $(OBJ_DIR)/zero.efi $(ESP_DIR)/efi/boot/bootx64.efi
 	qemu-system-x86_64 -pflash $(OVMF_PATH) -hda fat:rw:$(ESP_DIR) -no-reboot -net none -m 1g -smp 4 -d guest_errors -serial stdio -s
 
@@ -107,4 +107,7 @@ run-unittest: $(OBJ_DIR)/unittest
 	@echo "  UNITTEST"
 	@LD_LIBRARY_PATH=$(OBJ_DIR) ./$(OBJ_DIR)/unittest
 
-.PHONY: all clean run run-unittest
+.PHONY: all clean run run-unittest $(OBJ_DIR)/unittest
+
+DEPS = $(OBJS:.o=.d)
+-include $(DEPS)

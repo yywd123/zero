@@ -1,6 +1,15 @@
 #include <utils/list.h>
 #include <utils/debug.h>
 
+void list_prepend(list_node_t *head, list_node_t *node) {
+	always_assert(head);
+	always_assert(node);
+	always_assert(head != node);
+
+	node->next = head->next;
+	head->next = node;
+}
+
 void list_append(list_node_t *head, list_node_t *node) {
 	always_assert(head);
 	always_assert(node);

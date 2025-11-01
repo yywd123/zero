@@ -25,15 +25,14 @@ typedef struct {
 	uint32_t flags;
 	union {
 		struct {
-			uint32_t inuse;
-			void *scache;
-			void *freelist;
+			list_node_t node;
+			list_node_t obj_list;
+			uint16_t freeobjs;
 		} slub_priv;
 
 		struct {
 			uint8_t order;
 			uint8_t zone;
-			uint16_t allocated;
 			list_node_t node;
 		} buddy_priv;
 	};
@@ -48,6 +47,7 @@ extern page_t *__mem_map;
 void pmem_init(efi_handle_t image_handle, efi_system_table_t *system_table);
 void pmem_init_mmap(uintptr_t addr);
 
-void pmem_do_arch_init(efi_memory_descriptor_t *mmap, size_t nentries);
+void pmem_do_arch_init(efi_memory_descriptor_t *mmap, size_t desc_size,
+											 size_t nentries);
 
 #include_next <mm/pmem.h>

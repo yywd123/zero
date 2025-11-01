@@ -95,7 +95,7 @@ int bitmap_is_any_set_as(bitmap_t *bitmap, size_t index, size_t count, bool valu
 	// 	}
 	// }
 
-	if (memuniq(&bitmap->data[byte_index], middle, middle_mask) != middle) {
+	if(memdiff(&bitmap->data[byte_index], middle, middle_mask) != middle) {
 		return 1;
 	}
 
@@ -150,7 +150,7 @@ int bitmap_is_all_set_as(bitmap_t *bitmap, size_t index, size_t count, bool valu
 	// 	}
 	// }
 
-	if (memuniq(&bitmap->data[byte_index], middle, middle_mask) != middle) {
+	if(memdiff(&bitmap->data[byte_index], middle, middle_mask) != middle) {
 		return 0;
 	}
 

@@ -24,6 +24,8 @@ typedef struct {
 } buddy_zone_t;
 
 int buddy_get_easist_order(uintptr_t base, uint64_t n4kpages_left);
+int buddy_get_suitable_order(uint64_t n4kpages);
+
 void buddy_add_region(uintptr_t base, uint64_t n4kpages);
 void buddy_zone_init();
 

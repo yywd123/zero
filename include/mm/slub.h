@@ -4,14 +4,9 @@
 #include <utils/lock.h>
 
 typedef struct {
-	uint64_t magic;
+	list_node_t node;
 	uint8_t obj[0];
 } slub_object_t;
-
-typedef struct {
-	list_node_t node;
-	uintptr_t base;
-} slub_area_t;
 
 typedef struct slub_cache_t {
 	spinlock_t lock;
@@ -21,13 +16,20 @@ typedef struct slub_cache_t {
 	uint16_t object_size;
 	uint16_t actual_size;
 
-	uint16_t objects_per_area;
-	slub_area_t area_list;
+	uint16_t objects_per_slub;
+	list_node_t slub_list;
 
 	void (*ctor)(struct slub_cache_t *, void *);
 	void (*dtor)(struct slub_cache_t *, void *);
 } slub_cache_t;
 
-#define SLUB_SMALL_OBJECT_MAXSIZE (256)
-#define SLUB_SMALL_OBJECT_AREA_SIZE (0x1000 - sizeof(slub_area_t))
+#define SLUB_SMALL_OBJECT_MAXSIZE (512)
+#define SLUB_SMALL_OBJECT_AREA_SIZE (0x1000)
 #define SLUB_LARGE_OBJECTS_PER_AREA (8)
+#define SLUB_MAX_OBJECT_SIZE (32768)
+
+void *slub_allocate(slub_cache_t *cache);
+void slub_free(slub_cache_t *cache, void *obj);
+slub_cache_t *slub_create_cache(uint16_t object_size, uint16_t align,
+																void (*ctor)(slub_cache_t *, void *),
+																void (*dtor)(slub_cache_t *, void *));

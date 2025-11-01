@@ -34,4 +34,6 @@ typedef int64_t status_t;
 typedef unsigned short char16_t;
 typedef unsigned int char32_t;
 
+#else
+
 #endif /* !__ASSEMBLER__ */

@@ -1,4 +1,4 @@
-.globl memmove, memcpy, memcmp, memset, memuniq
+.globl memmove, memcpy, memcmp, memset, memdiff
 
 // void *memmove(void *dest, const void *src, size_t n)
 memmove:
@@ -47,22 +47,22 @@ memset:
   rep stosb
   ret
 
-// size_t memuniq(void *buf, size_t bufsize, uint8_t byte)
-memuniq:
+// size_t memdiff(void *buf, size_t bufsize, uint8_t byte)
+memdiff:
   cmp $0, %rsi
-  je __memuniq_eq
+  je __memdiff_eq
 
   mov %rsi, %r8
   mov %rsi, %rcx
   mov %rdx, %rax
   cld
   repe scasb
-  je __memuniq_eq
+  je __memdiff_eq
 
   sub %rcx, %r8
   lea -1(%r8), %rax
   ret
-__memuniq_eq:
+__memdiff_eq:
   mov %rsi, %rax
   ret
 

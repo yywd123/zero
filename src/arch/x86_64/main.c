@@ -19,20 +19,23 @@ void *efi_get_vendor_table(efi_system_table_t *system_table, guid_t vendor) {
 	return NULL;
 }
 
-EFIAPI
 status_t kernel_main(efi_handle_t image_handle,
 										 efi_system_table_t *system_table) {
 	serial_init(0x3f8, 9600);
 
 	serial_printf("TODO: 规范一下链表的行为 主要是循环这块 好乱\n");
 
-	serial_printf("kernel loaded at %p\n", kmeta_get_imagebase());
+	serial_printf("kernel loaded at %p\n", (void *)kmeta_get_imagebase());
 	kmeta_show_kernel_info();
 
-	volatile uint8_t loop_flag = 0;
-	while(loop_flag) { asm volatile("pause"); }
+	volatile int break_flag = 1;
+	while(1) {
+		asm volatile("pause");
+		if(*(volatile int *)&break_flag) break;
+	}
 
 	pmem_init(image_handle, system_table);
+	asm("int3");
 
 	while(1) { }
 
