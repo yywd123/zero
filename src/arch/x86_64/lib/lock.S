@@ -13,11 +13,12 @@ spinlock_acquire:
   cli
 
   popq %rax
-  movl %eax, 4(%rdi)
-
+  
   _acquire:
   lock btsl $0, (%rdi)
   jc _spin
+  
+  movl %eax, 4(%rdi)
   ret
   
   _spin:

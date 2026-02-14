@@ -88,7 +88,7 @@
     "processor.h": "c",
     "heap.h": "c",
     "io.h": "c",
-    "lapic.h": "c",
+    "apic.h": "c",
     "paging.h": "c",
     "string.h": "c",
     "list.h": "c",

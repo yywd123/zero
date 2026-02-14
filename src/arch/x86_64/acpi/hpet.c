@@ -1,7 +1,13 @@
 #include <acpi/hpet.h>
 #include <acpi/acpi.h>
 
+#include <mm/vmem.h>
+
 #include <kernel/io.h>
+
+#include <drv/serial.h>
+
+#include <utils/debug.h>
 
 #define HPET_CAPABILITY 0x00
 #define HPET_CONFIG 0x10
@@ -22,16 +28,14 @@ typedef struct __packed {
 } acpi_hpet_t;
 
 static uintptr_t hpet_base = 0;
-static uint32_t tick_period = 0;	// in nanoseconds
+static uint32_t tick_period = 0;	// 纳秒
 
 void hpet_init() {
 	acpi_hpet_t *table = (acpi_hpet_t *)acpi_get_table("HPET");
 
-	if(!table) {
-		__asm__ volatile("hlt");
-	}
+	if(!table) panic("hpet: can't get HPET table from acpi");
 
-	hpet_base = table->hpet_address.address;
+	hpet_base = vmem_higher_half(table->hpet_address.address);
 
 	tick_period = mmio_read64(hpet_base, HPET_CAPABILITY) >> 32;
 	tick_period /= 1000000;

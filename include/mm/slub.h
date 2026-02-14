@@ -3,10 +3,7 @@
 #include <utils/list.h>
 #include <utils/lock.h>
 
-typedef struct {
-	list_node_t node;
-	uint8_t obj[0];
-} slub_object_t;
+typedef list_node_t slub_object_t;
 
 typedef struct slub_cache_t {
 	spinlock_t lock;
@@ -26,6 +23,7 @@ typedef struct slub_cache_t {
 #define SLUB_SMALL_OBJECT_MAXSIZE (512)
 #define SLUB_SMALL_OBJECT_AREA_SIZE (0x1000)
 #define SLUB_LARGE_OBJECTS_PER_AREA (8)
+#define SLUB_MIN_OBJECT_SIZE (sizeof(slub_object_t))
 #define SLUB_MAX_OBJECT_SIZE (32768)
 
 void *slub_allocate(slub_cache_t *cache);

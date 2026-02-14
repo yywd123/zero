@@ -17,9 +17,9 @@ size_t __pmem_validate_pfn(size_t pfn);
 
 #define PMEM_NBLOCKS (64)
 
-#define PG_USED (1 << 0)
-#define PG_SLUB (1 << 1)
-#define PG_BUDDY (1 << 2)
+#define PG_USED BIT(0)
+#define PG_SLUB BIT(1)
+#define PG_BUDDY BIT(2)
 
 typedef struct {
 	uint32_t flags;
@@ -41,10 +41,12 @@ typedef struct {
 extern uint64_t __mem_map_nentries;
 extern page_t *__mem_map;
 
-#define pmem_pfn_to_page(pfn) (&__mem_map[pmem_validate_pfn(pfn)])
 #define pmem_page_to_pfn(page) (pmem_validate_pfn((size_t)((page) - __mem_map)))
+#define pmem_pfn_to_page(pfn) (&__mem_map[pmem_validate_pfn(pfn)])
+#define pmem_paddr_from_pfn(pfn) ((pfn) << MEM_4KSHIFT)
+#define pmem_paddr_from_page(page) (pmem_paddr_from_pfn(pmem_page_to_pfn(page)))
 
-void pmem_init(efi_handle_t image_handle, efi_system_table_t *system_table);
+void pmem_init();
 void pmem_init_mmap(uintptr_t addr);
 
 void pmem_do_arch_init(efi_memory_descriptor_t *mmap, size_t desc_size,

@@ -1,12 +1,15 @@
 #include <kernel/intr.h>
-#include <kernel/lapic.h>
+#include <kernel/apic.h>
+#include <kernel/paging.h>
 
-#include <mm/paging.h>
-#include <mm/page_allocator.h>
+#include <mm/buddy.h>
+#include <mm/vmem.h>
 
-#include <task/sched.h>
+// #include <task/sched.h>
 
 #include <drv/serial.h>
+
+#include <utils/debug.h>
 
 typedef struct __packed {
 	uint16_t offset0;
@@ -42,9 +45,6 @@ static const char *irq_names[] = {
 		"SIMD floating-point exception",
 };
 
-void intr_set_idt() {
-}
-
 static void intr_set_gate(intr_gate_entry_t *entry, uintptr_t entry_point,
 													uint16_t selector, uint8_t ist, uint8_t type) {
 	entry->offset0 = (entry_point & 0xffff);
@@ -58,48 +58,42 @@ static void intr_set_gate(intr_gate_entry_t *entry, uintptr_t entry_point,
 
 intr_regs_frame_t *intr_handler(intr_regs_frame_t *frame) {
 	if(frame->irq_index == 0x20) {
-		frame = sched_tick(frame);
+		// frame = sched_tick(frame);
 
-		// serial_printf("frame=%p\n", frame);
-
-		lapic_write32(0xb0, 0);
+		apic_write32(0xb0, 0);
 
 		return frame;
 	}
 
-	const char *irq_name = NULL;
+	__maybe_unused const char *irq_name = NULL;
 	if(frame->irq_index < sizeof(irq_names) / sizeof(irq_names[0])) {
 		irq_name = irq_names[frame->irq_index];
 	} else {
 		irq_name = "Other";
 	}
 
-	serial_printf("intr_handler: intr triggered!\n");
-	serial_printf(
-			"  v=%02x(%s) e=%04x cpl=%d next_ip=%04x:%016llx rflags=%08x apic_id=%08x\n",
+	debug_msg("intr_handler: intr triggered!");
+	debug_msg(
+			"  v=%02lx(%s) e=%04lx cpl=%ld next_ip=%04lx:%016lx rflags=%08lx apic_id=%08x",
 			frame->irq_index, irq_name, frame->err_code, frame->cs & 3, frame->cs,
-			frame->rip, frame->rflags, lapic_get_self_id());
+			frame->rip, frame->rflags, apic_get_self_id());
 
 	if(frame->irq_index < 0x20) {
-		serial_printf("register dump:\n");
-		serial_printf("rax=%016llx rbx=%016llx rcx=%016llx rdx=%016llx\n",
-									frame->regs.rax, frame->regs.rbx, frame->regs.rcx,
-									frame->regs.rdx);
-		serial_printf("rsi=%016llx rdi=%016llx rsp=%016llx rbp=%016llx\n",
-									frame->regs.rsi, frame->regs.rdi, frame->rsp,
-									frame->regs.rbp);
-		serial_printf("r8 =%016llx r9 =%016llx r10=%016llx r11=%016llx\n",
-									frame->regs.r8, frame->regs.r9, frame->regs.r10,
-									frame->regs.r11);
-		serial_printf("r12=%016llx r13=%016llx r14=%016llx r15=%016llx\n",
-									frame->regs.r12, frame->regs.r13, frame->regs.r14,
-									frame->regs.r15);
+		debug_msg("register dump:");
+		debug_msg("rax=%016lx rbx=%016lx rcx=%016lx rdx=%016lx", frame->regs.rax,
+							frame->regs.rbx, frame->regs.rcx, frame->regs.rdx);
+		debug_msg("rsi=%016lx rdi=%016lx rsp=%016lx rbp=%016lx", frame->regs.rsi,
+							frame->regs.rdi, frame->rsp, frame->regs.rbp);
+		debug_msg("r8 =%016lx r9 =%016lx r10=%016lx r11=%016lx", frame->regs.r8,
+							frame->regs.r9, frame->regs.r10, frame->regs.r11);
+		debug_msg("r12=%016lx r13=%016lx r14=%016lx r15=%016lx", frame->regs.r12,
+							frame->regs.r13, frame->regs.r14, frame->regs.r15);
 	}
 
 	if(frame->irq_index == 0x0e) {
 		uintptr_t cr2 = 0;
 		__asm__ volatile("mov %%cr2, %0" : "=r"(cr2));
-		serial_printf("cr2=%016llx\n", cr2);
+		debug_msg("cr2=%016lx", cr2);
 	}
 
 	while(1);
@@ -108,9 +102,10 @@ intr_regs_frame_t *intr_handler(intr_regs_frame_t *frame) {
 }
 
 void intr_init() {
-	if(idt) { return; }
+	page_t *page = buddy_alloc(ZONE_NORMAL, 0);
+	if(!page) panic("intr: failed to alloc page for IDT");
 
-	idt = (intr_gate_entry_t *)pallocator_valloc4k(1, PAGE_P | PAGE_RW);
+	idt = (intr_gate_entry_t *)vmem_higher_half_from_page(page);
 
 	uintptr_t fn = 0;
 
@@ -377,8 +372,6 @@ void intr_init() {
 }
 
 void intr_load_idt() {
-	if(!idt) { __asm__ volatile("hlt"); }
-
 	struct __packed {
 		uint16_t limit;
 		uint64_t base;

@@ -1,5 +1,6 @@
 #pragma once
 
+#include <utils/timeunit.h>
 
 void hpet_init();
 

@@ -13,7 +13,6 @@ typedef struct {
 
 	uintptr_t start;
 	uint64_t n4kpages_total;
-	uint64_t n4kpages_free;
 } pmem_block_t;
 
 static void process_usable_block(pmem_block_t *block, int *mmap_initialized,
@@ -36,11 +35,13 @@ static void process_usable_block(pmem_block_t *block, int *mmap_initialized,
 
 void pmem_do_arch_init(efi_memory_descriptor_t *mmap, size_t desc_size,
 											 size_t nentries) {
-	pmem_block_t block = {0};
-	list_node_t block_list = {0};
+	pmem_block_t tmp_block = {0};
+	list_node_t block_list;
 	int mmap_initialized = 0;
 	size_t mmap_size =
 			math_roundup(__mem_map_nentries * sizeof(page_t), 0x1000) >> MEM_4KSHIFT;
+
+	list_init(&block_list);
 
 	for(size_t i = 0; i < nentries; i++) {
 		efi_memory_descriptor_t *entry =
@@ -50,36 +51,36 @@ void pmem_do_arch_init(efi_memory_descriptor_t *mmap, size_t desc_size,
 			case EfiConventionalMemory:
 			case EfiBootServicesCode:
 			case EfiBootServicesData:
-				if(!block.start) block.start = entry->virtual_start;
+				if(!tmp_block.start) tmp_block.start = entry->virtual_start;
 
-				block.n4kpages_total += entry->number_of_pages;
+				tmp_block.n4kpages_total += entry->number_of_pages;
 				break;
 			default:
-				if(!block.start) break;
+				if(!tmp_block.start) break;
 
-				process_usable_block(&block, &mmap_initialized, mmap_size);
+				process_usable_block(&tmp_block, &mmap_initialized, mmap_size);
 
 				pmem_block_t *new_block =
 						(pmem_block_t *)__builtin_alloca(sizeof(pmem_block_t));
-				*new_block = block;
+				*new_block = tmp_block;
 				list_prepend(&block_list, &new_block->node);
 
-				block.start = 0;
-				block.n4kpages_total = 0;
+				tmp_block.start = 0;
+				tmp_block.n4kpages_total = 0;
 		}
 	}
 
-	if(block.start) {
-		process_usable_block(&block, &mmap_initialized, mmap_size);
+	if(tmp_block.start) {
+		process_usable_block(&tmp_block, &mmap_initialized, mmap_size);
 
 		pmem_block_t *new_block =
 				(pmem_block_t *)__builtin_alloca(sizeof(pmem_block_t));
-		*new_block = block;
+		*new_block = tmp_block;
 		list_prepend(&block_list, &new_block->node);
 	}
 
-	pmem_block_t *b = (pmem_block_t *)&block_list;
-	while((b = (pmem_block_t *)list_next_node(&b->node)) != NULL) {
-		buddy_add_region(b->start, b->n4kpages_total);
+	pmem_block_t *entry = NULL;
+	list_for_each_entry(entry, &block_list, node) {
+		buddy_add_region(entry->start, entry->n4kpages_total);
 	}
 }

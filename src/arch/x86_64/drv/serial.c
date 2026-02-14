@@ -64,7 +64,7 @@ static void serial_putc(int c, void *unused __attribute__((unused))) {
 	serial_write_byte((uint8_t)c);
 }
 
-static spinlock_t serial_print_lock;
+static spinlock_t serial_print_lock = {0};
 
 int serial_printf(const char *fmt, ...) {
 	spinlock_acquire(&serial_print_lock);

@@ -24,6 +24,10 @@ SECTIONS
     *(.got.plt)
     *(.got)
 
+    . = ALIGN(16);
+    __global_list_heads_begin = .;
+    *(.__glob_list)
+    __global_list_heads_end = .;
     *(.data*)
     *(.rodata*)
     *(.bss.*)

@@ -72,10 +72,10 @@ void test_get_easist_order() {
 
 		uintptr_t current = base;
 		while(pagecount) {
-			int order = buddy_get_easist_order(current, pagecount);
+			int order = buddy_get_easiest_order(current, pagecount);
 
 			if(order < 0) {
-				printf("buddy_get_easist_order: (pagecount==0)=%d\n", pagecount == 0);
+				printf("buddy_get_easiest_order: (pagecount==0)=%d\n", pagecount == 0);
 				abort();
 			}
 

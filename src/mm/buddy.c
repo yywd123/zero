@@ -3,14 +3,27 @@
 
 #include <utils/list.h>
 #include <utils/debug.h>
+#include <utils/memutils.h>
 
 static buddy_zone_t zones[3] = {0};
 
-int buddy_get_easist_order(uintptr_t base, uint64_t n4kpages_left) {
-	uint64_t pfn = base >> MEM_4KSHIFT;
+int buddy_get_easiest_order(uintptr_t vaddr, uint64_t n4kpages_left) {
+	//	因为传进来的vaddr都是paddr的恒等映射 所以这里直接去掉mask得到paddr
+	uintptr_t paddr = vaddr & ~VADDR_HIGHER_HALF_MASK;
+	uint64_t pfn = paddr >> MEM_4KSHIFT;
+	uint64_t pfn_back = pfn;
+
+	uintptr_t next_limit_pfn = ~0;
+	uint8_t zone = buddy_calc_pfn_zone_id(pfn, 0);
+	if(zone == ZONE_DMA32) next_limit_pfn = ZONE_DMA32_LIMIT >> MEM_4KSHIFT;
+	if(zone == ZONE_DMA) next_limit_pfn = ZONE_DMA_LIMIT >> MEM_4KSHIFT;
 
 	for(int order = 0; order <= BUDDY_MAX_ORDER; ++order) {
-		if(n4kpages_left < (1ull << order)) return order - 1;
+		uint64_t page_count = 1ull << order;
+
+		if(pfn_back + page_count > next_limit_pfn) return order - 1;
+
+		if(n4kpages_left < page_count) return order - 1;
 		if(pfn & 1) return order;
 
 		pfn >>= 1;
@@ -28,8 +41,8 @@ int buddy_get_suitable_order(uint64_t n4kpages) {
 }
 
 void buddy_add_region(uintptr_t vaddr, uint64_t n4kpages) {
-	serial_printf("buddy_add_region: base: 0x%016lx, n4kpages: %ld\n", vaddr,
-								n4kpages);
+	debug_msg("buddy_add_region: vaddr: 0x%016lx, n4kpages: %ld", vaddr,
+						n4kpages);
 	assert((vaddr & MEM_4KMASK) == 0);
 
 	if(!n4kpages) return;
@@ -37,20 +50,16 @@ void buddy_add_region(uintptr_t vaddr, uint64_t n4kpages) {
 	uintptr_t current = vaddr;
 
 	while(n4kpages) {
-		int order = buddy_get_easist_order(current, n4kpages);
+		int order = buddy_get_easiest_order(current, n4kpages);
 
 		if(order < 0) panic("buddy_add_region: order < 0");
 
-		// serial_printf("buddy_add_region: appending 0x%016x to freelist[%d]\n",
-		// 							current, order);
-
 		page_t *page = vmem_higher_half_to_page(current);
+		page->flags = PG_USED | PG_BUDDY;
 		page->buddy_priv.order = order;
 		page->buddy_priv.zone = ZONE_NORMAL;
-		page->flags = PG_USED | PG_BUDDY;
 
-		always_assert(!page->buddy_priv.node.next && "next not null");
-
+		list_init(&page->buddy_priv.node);
 		list_prepend(&zones[ZONE_NORMAL].freelist[order], &page->buddy_priv.node);
 
 		current += (MEM_4K << order);
@@ -58,36 +67,25 @@ void buddy_add_region(uintptr_t vaddr, uint64_t n4kpages) {
 	}
 }
 
+void buddy_preinit() {
+	for(int z = 0; z <= ZONE_MAX; ++z)
+		for(int i = 0; i <= BUDDY_MAX_ORDER; ++i) list_init(&zones[z].freelist[i]);
+}
+
 void buddy_zone_init() {
-	for(int i = 0; i <= BUDDY_MAX_ORDER; ++i) {
-		// serial_printf("buddy_zone_init: scanning order %d\n", i);
-
-		list_node_t *node = list_next_node(&zones[ZONE_NORMAL].freelist[i]);
-		while(node) {
-			page_t *page = container_of(node, page_t, buddy_priv.node);
+	for(int order = 0; order <= BUDDY_MAX_ORDER; ++order) {
+		page_t *page = NULL;
+		list_for_each_entry(page, &zones[ZONE_NORMAL].freelist[order],
+												buddy_priv.node) {
 			size_t pfn = pmem_page_to_pfn(page);
+			uint8_t zone = buddy_calc_pfn_zone_id(pfn, order);
 
-			// serial_printf("buddy_zone_init: addr=0x%016x\n", pfn << MEM_4KSHIFT);
+			if(zone != ZONE_NORMAL) {
+				list_remove(&page->buddy_priv.node);
+				list_prepend(&zones[zone].freelist[order], &page->buddy_priv.node);
 
-			list_node_t *next = list_next_node(node);
-
-			if(pfn < (ZONE_DMA_LIMIT >> MEM_4KSHIFT)) {
-				// serial_printf("buddy_zone_init: addr=0x%016x is in zone DMA\n",
-				// 							pfn << MEM_4KSHIFT);
-				list_remove(&zones[ZONE_NORMAL].freelist[i], node);
-				list_prepend(&zones[ZONE_DMA].freelist[i], node);
-
-				page->buddy_priv.zone = ZONE_DMA;
-			} else if(pfn < (ZONE_DMA32_LIMIT >> MEM_4KSHIFT)) {
-				// serial_printf("buddy_zone_init: addr=0x%016x is in zone DMA32\n",
-				// 							pfn << MEM_4KSHIFT);
-				list_remove(&zones[ZONE_NORMAL].freelist[i], node);
-				list_prepend(&zones[ZONE_DMA32].freelist[i], node);
-
-				page->buddy_priv.zone = ZONE_DMA32;
+				page->buddy_priv.zone = zone;
 			}
-
-			node = next;
 		}
 	}
 }
@@ -97,8 +95,7 @@ static page_t *__buddy_alloc_fast(uint8_t zone, uint8_t order, bool locked) {
 
 	if(!locked) spinlock_acquire(&z->lock);
 
-	list_node_t *head = &z->freelist[order];
-	list_node_t *node = list_next_node(head);
+	list_node_t *node = list_pop(&z->freelist[order]);
 
 	if(!node) {
 		if(!locked) spinlock_release(&z->lock);
@@ -108,8 +105,6 @@ static page_t *__buddy_alloc_fast(uint8_t zone, uint8_t order, bool locked) {
 
 	page_t *page = container_of(node, page_t, buddy_priv.node);
 	page->flags &= ~PG_BUDDY;
-
-	list_remove(head, node);
 
 	if(!locked) spinlock_release(&z->lock);
 
@@ -128,31 +123,27 @@ static page_t *__buddy_alloc_slow(uint8_t zone, uint8_t order) {
 
 		uint64_t pfn = pmem_page_to_pfn(page);
 
+		// 从高order往低order 从高地址到低地址分裂 每次把高半部分放回freelist
 		for(int j = i - 1; j >= order; --j) {
-			page_t *buddy = pmem_pfn_to_page(pfn | (1 << j));
+			page_t *buddy = pmem_pfn_to_page(pfn | (1ull << j));
 
 			buddy->buddy_priv.order = j;
 			buddy->buddy_priv.zone = zone;
 			buddy->flags = PG_USED | PG_BUDDY;
 
-			// 检查未被初始化的buddy的next指针是否被污染
-			always_assert(!buddy->buddy_priv.node.next);
-
 			list_prepend(&z->freelist[j], &buddy->buddy_priv.node);
-
-			if(j == order) {
-				page->flags &= ~PG_BUDDY;
-				page->buddy_priv.order = j;
-
-				spinlock_release(&z->lock);
-
-				return page;
-			}
 		}
+
+		page->flags &= ~PG_BUDDY;
+		page->buddy_priv.order = order;
+
+		spinlock_release(&z->lock);
+
+		return page;
 	}
 
-	serial_printf("buddy_alloc_slow: failed to allocate order %d in zone %d\n",
-								order, zone);
+	debug_msg("buddy_alloc_slow: failed to allocate order %d in zone %d", order,
+						zone);
 
 	spinlock_release(&z->lock);
 
@@ -178,11 +169,19 @@ page_t *buddy_alloc(uint8_t zone, uint8_t order) {
 	panic("buddy_alloc: failed");
 }
 
+void buddy_return_page(page_t *page, uint8_t order, uint8_t zone) {
+	page->flags = PG_USED;
+	page->buddy_priv.order = order;
+	page->buddy_priv.zone = zone;
+
+	list_init(&page->buddy_priv.node);
+}
+
 void buddy_free(page_t *page) {
 	if(!page) return;
 
 	if(page->flags & PG_BUDDY) {
-		panic("buddy_free: trying to free an unallocated buddy(%p)\n", page);
+		panic("buddy_free: trying to free an unallocated buddy(%p)", page);
 		return;
 	}
 
@@ -196,56 +195,82 @@ void buddy_free(page_t *page) {
 	spinlock_acquire(&z->lock);
 
 	while(order < BUDDY_MAX_ORDER) {
-		uint64_t buddy_pfn = pfn ^ (1 << order);
+		uint64_t buddy_pfn = pfn ^ (1ull << order);
+		if(buddy_pfn >= __mem_map_nentries) break;
+
 		page_t *buddy = pmem_pfn_to_page(buddy_pfn);
 
 		if(!(buddy->flags & PG_BUDDY) || buddy->buddy_priv.order != order
 			 || buddy->buddy_priv.zone != zone)
 			break;
 
-		list_remove(&z->freelist[order], &buddy->buddy_priv.node);
+		list_remove(&buddy->buddy_priv.node);
 
 		buddy->flags &= ~PG_BUDDY;
+		memset(&buddy->buddy_priv, 0, sizeof(buddy->buddy_priv));
 
 		if(buddy_pfn < pfn) pfn = buddy_pfn;
 		++order;
 	}
 
-	serial_printf("buddy_free: merged_block: order=%d, zone=%d, pfn=0x%lx\n",
-								order, zone, pfn);
+	// debug_msg("buddy_free: merged_block: order=%d, zone=%d, pfn=0x%lx",
+	// 							order, zone, pfn);
 
 	page_t *merged_page = pmem_pfn_to_page(pfn);
+	merged_page->flags = PG_USED | PG_BUDDY;
 	merged_page->buddy_priv.order = order;
 	merged_page->buddy_priv.zone = zone;
-	merged_page->flags = PG_USED | PG_BUDDY;
+
+	list_init(&merged_page->buddy_priv.node);
 
 	list_prepend(&z->freelist[order], &merged_page->buddy_priv.node);
 
 	spinlock_release(&z->lock);
 }
 
+uint8_t buddy_calc_pfn_zone_id(uint64_t pfn, uint8_t order) {
+	uint64_t page_count = 1ull << order;
+
+	const uint64_t dma_limit_pfn = ZONE_DMA_LIMIT >> MEM_4KSHIFT;
+	const uint64_t dma32_limit_pfn = ZONE_DMA32_LIMIT >> MEM_4KSHIFT;
+
+	if(pfn < dma_limit_pfn) {
+		if(pfn + page_count <= dma_limit_pfn) return ZONE_DMA;
+
+		//	跨zone了
+		return ZONE_INVALID;
+	}
+
+	if(pfn < dma32_limit_pfn) {
+		if(pfn + page_count <= dma32_limit_pfn) return ZONE_DMA32;
+
+		//	跨zone了
+		return ZONE_INVALID;
+	}
+
+	return ZONE_NORMAL;
+}
+
 void buddy_dump_zone(int zone) {
-	int total_page = 0;
+	size_t total_page = 0;
 
 	serial_printf("dumping buddy zones[%d]:\n", zone);
 
 	for(int order = 0; order <= BUDDY_MAX_ORDER; ++order) {
 		int count = 0;
-		list_node_t *node = list_next_node(&zones[zone].freelist[order]);
+		page_t *page = NULL;
 
 		serial_printf("order %d:\n", order);
 
-		while(node) {
-			page_t *page = container_of(node, page_t, buddy_priv.node);
+		list_for_each_entry(page, &zones[zone].freelist[order], buddy_priv.node) {
 			serial_printf("\t#0x%016lx\n", pmem_page_to_pfn(page) << MEM_4KSHIFT);
-			node = node->next;
 			count++;
 		}
 
-		serial_printf("\tcount: %d(%d KB)\n", count, count * 4 * (1 << order));
+		serial_printf("\tcount: %d(%lld KB)\n", count, count * 4 * (1ull << order));
 
 		total_page += count * (1 << order);
 	}
 
-	serial_printf("total available pages: %d\n", total_page);
+	serial_printf("total available pages: %ld\n", total_page);
 }

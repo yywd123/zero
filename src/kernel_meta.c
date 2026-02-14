@@ -4,14 +4,18 @@
 
 #include <elf.h>
 
-extern char __image_base;
+extern char __image_base, __image_end;
 extern struct {
 	Elf64_Nhdr nhdr;
 	uint8_t data[1];
 } __build_id;
 
-uintptr_t kmeta_get_imagebase(void) {
+uintptr_t kmeta_get_image_base(void) {
 	return (uintptr_t)&__image_base;
+}
+
+uintptr_t kmeta_get_image_end(void) {
+	return (uintptr_t)&__image_end;
 }
 
 const char *kmeta_get_version_id(void) {
@@ -45,7 +49,7 @@ void kmeta_show_kernel_info(void) {
 
 	serial_printf("zero version '%s' (%s, ", kmeta_get_version_id(),
 								kmeta_get_build_triple());
-	for(uint32_t i = 0; i < build_id_name_len; ++i)
+	for(uint32_t i = 0; i < build_id_name_len && build_id_name[i]; ++i)
 		serial_printf("%c", build_id_name[i]);
 
 	serial_printf(" build-id ");

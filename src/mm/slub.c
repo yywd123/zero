@@ -1,5 +1,6 @@
 #include <mm/slub.h>
 #include <mm/buddy.h>
+#include <mm/vmem.h>
 
 #include <utils/memutils.h>
 #include <utils/math_helper.h>
@@ -15,52 +16,69 @@ static slub_cache_t internal_cache = {
 				/ math_roundup_const(sizeof(slub_cache_t) + sizeof(slub_object_t), 8),
 };
 
-static int __slub_calc_slub_order(uint16_t actual_size) {
+void slub_dump(page_t *slub) {
+	serial_printf("slub_dump: slub[%p]=>%p has %d free objects\n", slub,
+								(void *)vmem_higher_half_from_page(slub),
+								slub->slub_priv.freeobjs);
+}
+
+static int slub_calc_slub_order(uint16_t actual_size) {
 	if(actual_size <= SLUB_SMALL_OBJECT_MAXSIZE) return 0;
 
 	size_t base_size = actual_size * SLUB_LARGE_OBJECTS_PER_AREA;
 	return buddy_get_suitable_order(math_roundup(base_size, MEM_4K));
 }
 
-static int __slub_calc_large_obj_per_slub(uint16_t actual_size) {
-	int order = __slub_calc_slub_order(actual_size);
+static int slub_calc_large_obj_per_slub(uint16_t actual_size) {
+	int order = slub_calc_slub_order(actual_size);
 
 	return (MEM_4K << order) / actual_size;
 }
 
-static void __slub_init(slub_cache_t *cache, page_t *page) {
-	page->flags |= PG_SLUB;
-	page->slub_priv.freeobjs = cache->objects_per_slub;
-	page->slub_priv.node.next = NULL;
+static void slub_init_slub_page(slub_cache_t *cache, page_t *slub) {
+	slub->flags |= PG_SLUB;
+	slub->slub_priv.freeobjs = cache->objects_per_slub;
+	list_init(&slub->slub_priv.node);
+	list_init(&slub->slub_priv.obj_list);
 
-	list_node_t *list = &page->slub_priv.obj_list;
-	uintptr_t base = pmem_page_to_pfn(page) << MEM_4KSHIFT;
+	uintptr_t base = vmem_higher_half_from_page(slub);
 
-	list->next = NULL;
 	for(uint16_t i = 0; i < cache->objects_per_slub; i++) {
-		slub_object_t *obj = (slub_object_t *)(base + i * cache->actual_size);
-		if(cache->ctor) cache->ctor(cache, &obj->obj);
+		slub_object_t *obj =
+				ptr_index(slub_object_t *, base, cache->actual_size, i);
 
-		list_prepend(list, &obj->node);
+		list_init(obj);
+		list_append(&slub->slub_priv.obj_list, obj);
 	}
 }
 
-static page_t *__slub_extend_cache(slub_cache_t *cache) {
-	page_t *p = NULL;
+static page_t *slub_extend_cache(slub_cache_t *cache) {
+	page_t *slub = NULL;
 
 	if(cache->actual_size <= SLUB_SMALL_OBJECT_MAXSIZE) {
-		p = buddy_alloc(ZONE_NORMAL, 0);
-		if(!p) panic("__slub_extend_cache: failed to allocate new page");
+		slub = buddy_alloc(ZONE_NORMAL, 0);
+		if(!slub) panic("slub_extend_cache: failed to allocate new slub");
 	} else {
-		p = buddy_alloc(ZONE_NORMAL, __slub_calc_slub_order(cache->actual_size));
-		if(!p)
-			panic("__slub_extend_cache: failed to allocate new page(largeobj_slub)");
+		slub = buddy_alloc(ZONE_NORMAL, slub_calc_slub_order(cache->actual_size));
+		if(!slub)
+			panic("slub_extend_cache: failed to allocate new slub(largeobj_slub)");
 	}
 
-	__slub_init(cache, p);
-	list_prepend(&cache->slub_list, &p->slub_priv.node);
+	slub_init_slub_page(cache, slub);
+	list_prepend(&cache->slub_list, &slub->slub_priv.node);
 
-	return p;
+	// debug_msg("slub_extend_cache: slub[%p] added to cache[%p]", slub,
+	// 							cache);
+	slub_dump(slub);
+
+	return slub;
+}
+
+static void *slub_acquire_obj(page_t *slub) {
+	slub_object_t *obj = list_pop(&slub->slub_priv.obj_list);
+	if(obj) --slub->slub_priv.freeobjs;
+
+	return obj;
 }
 
 void *slub_allocate(slub_cache_t *cache) {
@@ -68,69 +86,53 @@ void *slub_allocate(slub_cache_t *cache) {
 	spinlock_acquire(&cache->lock);
 
 	slub_object_t *obj = NULL;
+	page_t *slub = NULL;
 
-	list_node_t *slub = &cache->slub_list;
-	while((slub = list_next_node(slub)) != NULL) {
-		page_t *page = container_of(slub, page_t, slub_priv.node);
-
-		obj = (slub_object_t *)list_next_node(&page->slub_priv.obj_list);
-		if(obj) {
-			--page->slub_priv.freeobjs;
-			list_remove(&page->slub_priv.obj_list, &obj->node);
-			spinlock_release(&cache->lock);
-
-			return (void *)&obj->obj;
-		}
+	list_for_each_entry(slub, &cache->slub_list, slub_priv.node) {
+		obj = slub_acquire_obj(slub);
+		if(obj) goto end;
 	}
 
-	page_t *new_page = __slub_extend_cache(cache);
-	if(new_page) {
-		obj = (slub_object_t *)list_next_node(&new_page->slub_priv.obj_list);
-		--new_page->slub_priv.freeobjs;
-		list_remove(&new_page->slub_priv.obj_list, &obj->node);
-		spinlock_release(&cache->lock);
+	slub = slub_extend_cache(cache);
+	if(slub) obj = slub_acquire_obj(slub);
 
-		return (void *)&obj->obj;
-	}
-
+end:
 	spinlock_release(&cache->lock);
 
-	return NULL;
+	if(obj && cache->ctor) cache->ctor(cache, obj);
+	return (void *)obj;
 }
 
 void slub_free(slub_cache_t *cache, void *obj) {
-	slub_object_t *sobj = container_of(obj, slub_object_t, obj);
+	slub_object_t *sobj = (slub_object_t *)obj;
 	uintptr_t addr = (uintptr_t)sobj;
 
 	spinlock_acquire(&cache->lock);
 
-	list_node_t *slub = &cache->slub_list;
-	while((slub = list_next_node(slub)) != NULL) {
-		page_t *page = container_of(slub, page_t, slub_priv.node);
-		uintptr_t base = pmem_page_to_pfn(page) << MEM_4KSHIFT;
+	page_t *slub = NULL;
+
+	list_for_each_entry(slub, &cache->slub_list, slub_priv.node) {
+		// debug_msg("slub_free: slub pfn=%ld", slub - __mem_map);
+		pmem_page_to_pfn(slub);
+		uintptr_t base = vmem_higher_half_from_page(slub);
 
 		if(addr >= base
 			 && addr < (base + cache->actual_size * cache->objects_per_slub)) {
 			if(cache->dtor) cache->dtor(cache, obj);
-			++page->slub_priv.freeobjs;
-			list_prepend(&page->slub_priv.obj_list, &sobj->node);
 
-			if(page->slub_priv.freeobjs == cache->objects_per_slub) {
-				list_remove(&cache->slub_list, slub);
-				page->flags &= ~PG_SLUB;
-				page->buddy_priv.order = __slub_calc_slub_order(cache->actual_size);
-				page->buddy_priv.node.next = NULL;
+			++slub->slub_priv.freeobjs;
+			list_init(sobj);
+			list_prepend(&slub->slub_priv.obj_list, sobj);
 
-				uint64_t pfn = pmem_page_to_pfn(page);
+			if(slub->slub_priv.freeobjs == cache->objects_per_slub) {
+				uint64_t pfn = pmem_page_to_pfn(slub);
+				uint8_t order = slub_calc_slub_order(cache->actual_size);
+				uint8_t zone = buddy_calc_pfn_zone_id(pfn, order);
 
-				if(pfn < (ZONE_DMA_LIMIT >> MEM_4KSHIFT))
-					page->buddy_priv.zone = ZONE_DMA;
-				else if(pfn < (ZONE_DMA32_LIMIT >> MEM_4KSHIFT))
-					page->buddy_priv.zone = ZONE_DMA32;
-				else
-					page->buddy_priv.zone = ZONE_NORMAL;
+				list_remove(&slub->slub_priv.node);
 
-				buddy_free(page);
+				buddy_return_page(slub, order, zone);
+				buddy_free(slub);
 			}
 
 			spinlock_release(&cache->lock);
@@ -157,13 +159,14 @@ slub_cache_t *slub_create_cache(uint16_t object_size, uint16_t align,
 	new_cache->align = align;
 	new_cache->object_size = object_size;
 	new_cache->actual_size =
-			math_roundup(object_size + sizeof(slub_object_t), align);
+			math_roundup(math_max(object_size, SLUB_MIN_OBJECT_SIZE), align);
 	new_cache->objects_per_slub =
 			new_cache->actual_size > SLUB_SMALL_OBJECT_MAXSIZE ?
-					__slub_calc_large_obj_per_slub(new_cache->actual_size) :
+					slub_calc_large_obj_per_slub(new_cache->actual_size) :
 					SLUB_SMALL_OBJECT_AREA_SIZE / new_cache->actual_size;
 	new_cache->ctor = ctor;
 	new_cache->dtor = dtor;
+	list_init(&new_cache->slub_list);
 
 	return new_cache;
 }

@@ -89,20 +89,20 @@ void test_large_blocks() {
 }
 
 int bitmap_test(int argc, char **argv) {
-    printf("开始执行bitmap单元测试...\n");
-    
-    test_single_bit();
-    printf("单个位操作测试通过\n");
-    
-    test_cross_byte();
-    printf("跨字节操作测试通过\n");
-    
-    test_boundary_conditions();
-    printf("边界条件测试通过\n");
-    
-    test_large_blocks();
-    printf("大块内存操作测试通过\n");
-    
-    printf("所有测试用例执行完毕\n");
-    return 0;
+	printf("开始执行bitmap单元测试...");
+
+	test_single_bit();
+	printf("单个位操作测试通过");
+
+	test_cross_byte();
+	printf("跨字节操作测试通过");
+
+	test_boundary_conditions();
+	printf("边界条件测试通过");
+
+	test_large_blocks();
+	printf("大块内存操作测试通过");
+
+	printf("所有测试用例执行完毕");
+	return 0;
 }

@@ -65,11 +65,14 @@ uint32_t io_read32(uint16_t port) {
 }
 
 void io_wrmsr(uint32_t msr, uint64_t val) {
-	__asm__ volatile("wrmsr" : : "a"(val & 0xFFFFFFFF), "d"(val >> 32), "c"(msr));
+	__asm__ volatile("wrmsr"
+									 :
+									 : "a"(val & 0xFFFFFFFF), "d"(val >> 32), "c"(msr)
+									 : "memory");
 }
 
 uint64_t io_rdmsr(uint32_t msr) {
 	uint32_t low, high;
-	__asm__ volatile("rdmsr" : "=a"(low), "=d"(high) : "c"(msr));
+	__asm__ volatile("rdmsr" : "=a"(low), "=d"(high) : "c"(msr) : "memory");
 	return (uint64_t)high << 32 | low;
 }

@@ -1,6 +1,7 @@
 #pragma once
 
-uintptr_t kmeta_get_imagebase(void);
+uintptr_t kmeta_get_image_base(void);
+uintptr_t kmeta_get_image_end(void);
 
 const char *kmeta_get_version_id(void);
 const char *kmeta_get_build_triple(void);

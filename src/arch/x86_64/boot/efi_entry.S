@@ -1,9 +1,12 @@
-.set pml4_5_addr, 0x8000    //  支持la57时为pml5 否则存放pml4
-.set pdpt_addr, 0x9000
-.set pml4_addr, 0xa000      //  支持la57时的pml4
+#include <kernel/machine_conf.h>
 
-.set pmln_flags, 0x3
-.set pdpt_flags, 0x83
+.set pgd_addr, 0x8000    //  支持la57时为pml5 否则存放pml4
+.set pud_addr, 0x9000
+.set p4d_addr, 0xa000    //  支持la57时的pml4
+
+.set pgd_flags, 0x3
+.set p4d_flags, 0x3
+.set pud_flags, 0x83
 
 //  kernel_entry使用ms_abi 避免覆盖rcx rdx的值 他们是参数
 
@@ -13,14 +16,19 @@ _start:
   push %rcx
   push %rdx
 
-  //  接下来初始化页表(512gb恒等映射)
-  mov $pml4_5_addr, %rdi
+  //  清空MACHINE_CONF
+  mov $MACHINE_CONF_ADDR, %rdi
   xor %rax, %rax
+  mov $MACHINE_CONF_MAX_SIZE / 8, %rcx
+  rep stosq
+
+  //  接下来初始化页表(512gb恒等映射)
+  mov $pgd_addr, %rdi
   mov $0x3000 / 8, %rcx
   rep stosq
 
-  mov $pdpt_addr, %rdi
-  mov $pdpt_flags, %rax
+  mov $pud_addr, %rdi
+  mov $pud_flags, %rax
   xor %rcx, %rcx
 
 1:
@@ -33,18 +41,21 @@ _start:
   //  检查LA57是否启用
   mov %cr4, %rax
   test $(1 << 12), %rax
-  mov $pml4_5_addr, %rdi  //  fill_pml4的填充目标
+  mov $pgd_addr, %rdi  //  fill_pml4的填充目标
   mov %rdi, %rsi          //  加载到cr3中的地址
   jz fill_pml4
 
-  mov $pml4_addr, %rdi
-  mov $pml4_5_addr, %rsi
+  mov $MACHINE_CONF_ADDR, %rdi
+  orq $MC_0_USE_LA57, (%rdi)
 
-  movq $pml4_addr | pmln_flags, 4088(%rsi) //  (uint64_t [])pml4_5[511] => offset = 8 * 511 = 4088
+  mov $p4d_addr, %rdi
+  mov $pgd_addr, %rsi
+  
+  movq $p4d_addr | pgd_flags, (%rsi) //  (uint64_t [])pml4_5[0] => offset = 0
+  movq $p4d_addr | pgd_flags, 4088(%rsi) //  (uint64_t [])pml4_5[511] => offset = 8 * 511 = 4088
 fill_pml4:
-  mov $pdpt_addr | pmln_flags, %rax
-  movq %rax, (%rdi)
-  movq %rax, 2048(%rdi)  //  (uint64_t [])pml4_5[256] => offset = 8 * 256 = 2048
+  movq $pud_addr | p4d_flags, (%rdi)
+  movq $pud_addr | p4d_flags, 2048(%rdi)  //  (uint64_t [])pml4_5[256] => offset = 8 * 256 = 2048
 
   mov %rsi, %cr3
 
@@ -66,5 +77,5 @@ fill_pml4:
 
 .align 16
 stack_bottom: 
-  .fill 0x4000, 1, 0xcc
+  .fill 0x10000, 1, 0xcc
 stack_top:

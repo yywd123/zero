@@ -1,8 +1,14 @@
-org 0x8000
+AP_STARTUP_ADDR equ 0x6000
+AP_PARAM_CR3 equ 0x7600
+AP_PARAM_STACK equ 0x7608
+AP_PARAM_JUMPADDR equ 0x7610
+
+AP_STACK_SIZE equ 1 << (12 + 4)
+
+org AP_STARTUP_ADDR
 
 bits 16
 
-; hlt
 cli
 cld
 
@@ -20,7 +26,7 @@ start:
   mov eax, 10100000b
   mov cr4, eax
 
-  mov dword eax, [0x7c00]
+  mov dword eax, [AP_PARAM_CR3]
   mov cr3, eax
 
   mov ecx, 0xc0000080
@@ -45,10 +51,10 @@ long_mode:
   mov gs, ax
   mov ss, ax
 
-  mov qword rbp, [0x7c08]
+  mov qword rbp, [AP_PARAM_STACK]
   mov rsp, rbp
-  add rsp, 0x4000
+  add rsp, AP_STACK_SIZE
 
-  call [0x7c10]
+  call [AP_PARAM_JUMPADDR]
 
   hlt
