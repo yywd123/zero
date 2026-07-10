@@ -1,206 +1,175 @@
 #include <efi/efi.h>
 
-#include <boot/cmdline.h>
+#include <kernel/paging.h>
 
 #include <mm/vmem.h>
 
-#include <drv/serial.h>
+#include <drv/early_serial.h>
 
+#include <utils/boot_cmdline.h>
+#include <utils/math_helper.h>
+#include <utils/encoding.h>
 #include <utils/lock.h>
-#include <utils/memutils.h>
 #include <utils/debug.h>
-#include <utils/string.h>
 
 #include <elf.h>
+#include <cpuid.h>
 
-static uint16_t __attribute__((section(".reloc"), used)) __relocTable[5] = {
-		0, 0, 0xa, 0, 0};
+efi_system_table_t *g_efi_system_table = NULL;
+efi_handle_t g_efi_image_handle = NULL;
 
-static efi_system_table_t *efi_system_table = NULL;
-static efi_handle_t efi_image_handle = NULL;
-static spinlock_t efi_system_table_lock = {0};
-static efi_main_framebuffer_t efi_main_framebuffer = {0};
-
-extern list_node_t __global_list_heads_begin, __global_list_heads_end;
-extern status_t kernel_main();
-
-static void relocate_kernel() {
-	uintptr_t image_base = 0;
-	Elf64_Rela *rela = NULL;
-
-	__asm__ volatile("leaq __image_base(%%rip), %0" : "=r"(image_base));
-	__asm__ volatile("leaq _rela(%%rip), %0" : "=r"(rela));
-
-	for(uint32_t i = 0; ELF64_R_TYPE(rela[i].r_info) != R_X86_64_NONE; ++i) {
-		if(ELF64_R_TYPE(rela[i].r_info) != R_X86_64_RELATIVE) continue;
-
-		*(uintptr_t *)(image_base + rela[i].r_offset) += image_base;
-	}
-}
+extern list_node_t __global_list_heads_begin[];
+extern list_node_t __global_list_heads_end[];
 
 static void init_global_list_heads() {
-	size_t n = &__global_list_heads_end - &__global_list_heads_begin;
-	list_node_t *p = &__global_list_heads_begin;
+	size_t nr = __global_list_heads_end - __global_list_heads_begin;
 
-	for(size_t i = 0; i < n; ++i) list_init(&p[i]);
+	for(size_t i = 0; i < nr; ++i) list_init(&__global_list_heads_begin[i]);
 }
 
-static void *relocate_service_table(efi_table_header_t *header) {
-	uintptr_t *p =
-			(uintptr_t *)(((uintptr_t)header) + sizeof(efi_table_header_t));
-	int nptrs =
-			(header->table_size - sizeof(efi_table_header_t)) / sizeof(void *);
+machine_conf_t g_machine_conf = {0};
 
-	for(int i = 0; i < nptrs; ++i) *p = vmem_higher_half_ptr(*p);
+static char *load_cmdline() {
+	efi_boot_services_t *bs = g_efi_system_table->boot_services;
+	efi_loaded_image_protocol_t *lip = NULL;
+	guid_t lip_guid = EFI_LOADED_IMAGE_PROTOCOL_GUID;
 
-	return (void *)vmem_higher_half_ptr(header);
+	USING(bs->open_protocol, open_protocol);
+	USING(bs->allocate_pages, allocate_pages);
+
+	status_t status = open_protocol(g_efi_image_handle,
+																	&lip_guid,
+																	(void **)&lip,
+																	NULL,
+																	NULL,
+																	EFI_OPEN_PROTOCOL_GET_PROTOCOL);
+
+	if(status || !lip) return NULL;
+
+	int load_options_len = lip->load_options_size / sizeof(uint16_t);
+	if(load_options_len == 0) return NULL;
+
+	uint16_t *utf16 = (uint16_t *)lip->load_options;
+
+	uint64_t output_len =
+			encoding_ucs2_to_utf8(utf16, load_options_len, NULL, INT32_MAX) + 1;
+	uint64_t nr_pages = math_roundup(output_len, MEM_4K);
+	char *buf = NULL;
+	status = allocate_pages(
+			EfiAllocateAnyPages, EfiLoaderData, nr_pages, (void **)&buf);
+	if(status) panic("boot_cmdline: AllocatePages failed\n");
+
+	int out_len = encoding_ucs2_to_utf8(utf16, load_options_len, buf, output_len);
+	if(out_len < 0) panic("boot_cmdline: invalid UTF-16 in load_options\n");
+	buf[out_len] = 0;
+
+	return buf;
 }
 
-static void init_main_efifb() {
-	efi_boot_services_t *bs = efi_system_table->boot_services;
-	efi_graphics_output_protocol_t *gop = NULL;
-	guid_t gop_guid = EFI_GRAPHICS_OUTPUT_PROTOCOL_GUID;
-	efi_gop_mode_info_t *info = NULL;
-
-	bs->locate_protocol(&gop_guid, NULL, (void **)&gop);
-	if(!gop) return;
-
-	const char *p = boot_cmdline_get_value_pos("efifb");
-	if(p && *p == '=') {
-		++p;
-		if(memcmp(p, "max_res", 7) == 0) {
-			size_t size = 0;
-			uint64_t max_pixel_count = 0;
-			int max_index = 0;
-			for(unsigned i = 0; i < gop->current_mode->max_mode_index; ++i) {
-				gop->query_mode(gop, i, &size, &info);
-
-				uint64_t pixel_count = info->width * info->height;
-				if(pixel_count > max_pixel_count) {
-					max_pixel_count = pixel_count;
-					max_index = i;
-				}
-			}
-
-			gop->set_mode(gop, max_index);
-		} else if(memcmp(p, "mode@", 5) == 0) {
-			p += 5;
-
-			int64_t width = atoll(&p);
-			if(*p != 'x') goto invalid;
-			++p;
-			int64_t height = atoll(&p);
-			if(width <= 0 || height <= 0) goto invalid;
-
-			size_t size = 0;
-			unsigned i;
-
-			for(i = 0; i < gop->current_mode->max_mode_index; ++i) {
-				gop->query_mode(gop, i, &size, &info);
-
-				debug_msg("efifb: mode[%d] %dx%d", i, info->width, info->height);
-
-				if(info->width == width && info->height == height) {
-					gop->set_mode(gop, i);
-					break;
-				}
-			}
-
-			if(i == gop->current_mode->max_mode_index)
-				serial_printf("efifb: unable to switch to mode %ldx%ld\n", width,
-											height);
-		} else {
-		invalid:
-			serial_printf("efifb: ignored unrecognized option\n");
+static void relocate_kernel(Elf64_Dyn *dynamic, uintptr_t image_base) {
+	int64_t total_size = 0;
+	uint64_t entry_size = 0;
+	Elf64_Rela *rela = NULL;
+	for(Elf64_Dyn *p = dynamic; p->d_tag != DT_NULL; ++p) {
+		if(p->d_tag == DT_RELA) {
+			rela = (Elf64_Rela *)(image_base + p->d_un.d_ptr);
 		}
+
+		if(p->d_tag == DT_RELASZ) total_size = p->d_un.d_val;
+		if(p->d_tag == DT_RELAENT) entry_size = p->d_un.d_val;
 	}
 
-	info = gop->current_mode->info;
+	while(total_size > 0) {
+		if(ELF64_R_TYPE(rela->r_info) == R_X86_64_NONE) break;
 
-	if(info->pixel_format > EfiPixelRGB) return;
+		if(ELF64_R_TYPE(rela->r_info) == R_X86_64_RELATIVE) {
+			*(uint64_t *)(image_base + rela->r_offset) = image_base + rela->r_addend;
+		}
 
-	efi_main_framebuffer.flags =
-			EFI_MAIN_FB_AVAILABLE
-			| (EFI_MAIN_FB_BGR * !!(info->pixel_format == EfiPixelBGR));
-	efi_main_framebuffer.width = info->width;
-	efi_main_framebuffer.actual_width = info->actual_width;
-	efi_main_framebuffer.height = info->height;
-	efi_main_framebuffer.framebuffer_base =
-			vmem_higher_half(gop->current_mode->framebuffer_base);
+		rela = (Elf64_Rela *)((uintptr_t)rela + entry_size);
+		total_size -= entry_size;
+	}
+}
+
+void probe_machine_features() {
+	//	检测 LA57
+	uint64_t cr4;
+	uintptr_t vmem_higher_half_mask = 0xFFFF800000000000;
+	asm volatile("mov %%cr4, %0" : "=r"(cr4));
+	if(cr4 & (1 << 12)) {
+		g_machine_conf.config0 |= MC_0_USE_LA57;
+		vmem_higher_half_mask = 0xFF00000000000000ULL;
+	}
+	g_machine_conf.vmem_higher_half_mask = vmem_higher_half_mask;
+
+	//	检测 PDPE1GB
+	uint32_t eax, ebx, ecx, edx;
+	__cpuid(0x80000001, eax, ebx, ecx, edx);
+	if(edx & (1 << 26)) g_machine_conf.config0 |= MC_0_PDPE1GB;
+
+	printk("machine_features:\n");
+	printk("  LA57: %s\n",
+								g_machine_conf.config0 & MC_0_USE_LA57 ? "yes" : "no");
+	printk("  PDPE1GB: %s\n",
+								g_machine_conf.config0 & MC_0_PDPE1GB ? "yes" : "no");
+	printk("\n");
+}
+
+__attribute__((noinline, used)) static void debugger_breakpoint() {
+	printk("Waiting for debugger...(image_base: 0x%lx)\n",
+								kmeta_get_image_base());
+	asm("jmp .");
+}
+
+// early_pagetable.c
+uintptr_t pagetable_prepare();
+
+// entry.S
+[[noreturn]] extern void bootstrap_higher_half(uintptr_t pgd,
+																							 uintptr_t addr_mask);
+
+// main.c
+status_t kernel_main(char *load_options);
+
+void higher_half_trampoline(Elf64_Dyn *dynamic, uintptr_t image_base) {
+	relocate_kernel(dynamic, vmem_higher_half(image_base));
+	init_global_list_heads();
+
+	early_serial_register();
+
+	char *load_options = load_cmdline();
+
+	kernel_main(load_options);
 }
 
 EFIAPI
 efi_status_t kernel_entry(efi_handle_t image_handle,
-													efi_system_table_t *system_table) {
-	relocate_kernel();
-	init_global_list_heads();
+													efi_system_table_t *system_table,
+													Elf64_Dyn *dynamic,
+													uintptr_t image_base) {
+	relocate_kernel(dynamic, image_base);
 
-	serial_init(0x3f8, 9600);
-
-	//	重定向system_table中的一些指针
-	efi_system_table = vmem_higher_half_ptr(system_table);
-	efi_image_handle = image_handle;	//	这个不能重定向
-
-	efi_system_table->boot_services =
-			(efi_boot_services_t *)relocate_service_table(
-					&efi_system_table->boot_services->header);
-	efi_system_table->runtime_services =
-			(efi_runtime_services_t *)relocate_service_table(
-					&efi_system_table->runtime_services->header);
-
-	int ntables = efi_system_table->number_of_configuration_table;
-	efi_system_table->configuration_tables =
-			vmem_higher_half_ptr(efi_system_table->configuration_tables);
-	for(int i = 0; i < ntables; ++i)
-		efi_system_table->configuration_tables[i].table =
-				vmem_higher_half_ptr(efi_system_table->configuration_tables[i].table);
-
-	//	将load_options转换为ascii字符串并存放在EFI_ASCII_LOAD_OPTION_ADDR
-	//	我们不打算在启动参数支持unicode 检测到非ascii字符我们就不干了(
-	efi_loaded_image_protocol_t *lip = NULL;
-	guid_t lip_guid = EFI_LOADED_IMAGE_PROTOCOL_GUID;
-
-	efi_status_t status = efi_system_table->boot_services->open_protocol(
-			efi_image_handle, &lip_guid, (void **)&lip, NULL, NULL,
-			EFI_OPEN_PROTOCOL_GET_PROTOCOL);
-
-	// __early_panic(efi_system_table->boot_services->open_protocol, lip);
-	if(status || !lip) return EFI_ABORTED;
-
-	int load_options_len = lip->load_options_size / sizeof(uint16_t);
-	if(load_options_len > EFI_ASCII_LOAD_OPTION_MAX_SIZE - 1) return EFI_ABORTED;
-
-	uint16_t *utf16 = (uint16_t *)lip->load_options;
-	char *ascii = (char *)EFI_ASCII_LOAD_OPTION_ADDR;
-	for(int i = 0; i < load_options_len; ++i) {
-		uint16_t c = utf16[i];
-		if(c > INT8_MAX) return EFI_ABORTED;
-		ascii[i] = (char)c;
+	if(image_base != kmeta_get_image_base()) {
+		panic("image_base mismatch(correct: 0x%lx, actual: 0x%lx)\n",
+					image_base,
+					kmeta_get_image_base());
 	}
 
-	ascii[load_options_len] = 0;
+	printk("kernel loaded at %p\n", (void *)image_base);
 
-	init_main_efifb();
+	probe_machine_features();
 
-	return kernel_main();
+	// debugger_breakpoint();
+
+	g_efi_image_handle = image_handle;
+	g_efi_system_table = system_table;
+
+	g_kernel_pgd_paddr = pagetable_prepare();
+
+	printk("jumping to higher half...\n");
+
+	bootstrap_higher_half(g_kernel_pgd_paddr,
+												g_machine_conf.vmem_higher_half_mask);
+	__builtin_unreachable();
 }
 
-efi_system_table_t *efi_acquire_system_table() {
-	spinlock_acquire(&efi_system_table_lock);
-
-	return efi_system_table;
-}
-
-void efi_release_system_table(efi_system_table_t __maybe_unused *system_table) {
-	assert(system_table == efi_system_table);
-
-	spinlock_release(&efi_system_table_lock);
-}
-
-efi_handle_t efi_get_image_handle() {
-	return efi_image_handle;
-}
-
-efi_main_framebuffer_t *efi_get_main_framebuffer() {
-	return &efi_main_framebuffer;
-}

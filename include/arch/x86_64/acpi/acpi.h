@@ -1,48 +1,12 @@
 #pragma once
 
-#define ACPI_COMPARE_SIGNATURE(var, sig) ((var) == *(uint32_t *)(sig))
+#include <kernel/device.h>
 
-typedef struct __packed {
-	uint32_t signature;
-	uint32_t length;
-	uint8_t revision;
-	uint8_t checksum;
-	uint8_t oem[6];
-	uint8_t oem_tableID[8];
-	uint32_t oem_version;
-	uint32_t creator_id;
-	uint32_t creator_revsion;
-} acpi_table_header_t;
+void acpi_init();
+void acpi_load_namespace();
+void acpi_save_rsdp(uint64_t phys);
 
-typedef struct __packed {
-	uint8_t address_space_id;	 // 0 - system memory, 1 - system I/O
-	uint8_t register_bit_width;
-	uint8_t register_bit_offset;
-	uint8_t reserved;
-	uint64_t address;
-} acpi_io_address_t;
+extern device_t *g_acpi_root_device;
 
-typedef struct __packed {
-	acpi_table_header_t header;
-	uint32_t tables[0];
-} acpi_rsdt_t;
-
-typedef struct __packed {
-	acpi_table_header_t header;
-	uintptr_t tables[0];
-} acpi_xsdt_t;
-
-typedef struct __packed {
-	char signature[8];
-	uint8_t checksum;
-	uint8_t oem_id[6];
-	uint8_t revision;
-	uint32_t rsdt_address;
-	uint32_t length;
-	acpi_xsdt_t *xsdt;
-	uint8_t extended_checksum;
-	uint8_t reserved[3];
-} acpi_rsdp_t;
-
-void acpi_init(void *rsdpv1, void *rsdpv2);
-acpi_table_header_t *acpi_get_table(const char *signature);
+void acpi_discover_devices();
+void acpi_dump_device_tree();

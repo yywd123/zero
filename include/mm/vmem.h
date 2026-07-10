@@ -1,10 +1,9 @@
 #pragma once
 
 #include <mm/pmem.h>
+#include <kernel/machine_conf.h>
 
-#define VADDR_HIGHER_HALF_MASK (0xffff800000000000)
-
-#define vmem_higher_half(paddr) ((uintptr_t)(paddr) | VADDR_HIGHER_HALF_MASK)
+#define vmem_higher_half(paddr) ((uintptr_t)(paddr) | g_machine_conf.vmem_higher_half_mask)
 #define vmem_higher_half_ptr(p) ((typeof(p))vmem_higher_half(p))
 #define vmem_higher_half_from_pfn(pfn)                                         \
 	vmem_higher_half(pmem_paddr_from_pfn(pfn))
@@ -12,6 +11,8 @@
 	vmem_higher_half(pmem_paddr_from_page(page))
 
 #define vmem_higher_half_pfn(vaddr)                                            \
-	(((uintptr_t)(vaddr) & ~VADDR_HIGHER_HALF_MASK) >> MEM_4KSHIFT)
+	(((uintptr_t)(vaddr) & ~g_machine_conf.vmem_higher_half_mask) >> MEM_4KSHIFT)
 #define vmem_higher_half_to_page(vaddr)                                        \
 	pmem_pfn_to_page(vmem_higher_half_pfn(vaddr))
+
+#define vmem_strip_mask(vaddr) ((uintptr_t)(vaddr) & ~g_machine_conf.vmem_higher_half_mask)

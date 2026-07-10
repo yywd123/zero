@@ -1,7 +1,0 @@
-#pragma once
-
-#define NS_PER_SEC 1000000000
-#define NS_PER_MSEC 1000000
-#define NS_PER_USEC 1000
-#define US_PER_SEC 1000000
-#define MS_PER_SEC 1000

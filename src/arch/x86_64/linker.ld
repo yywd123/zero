@@ -1,70 +1,95 @@
+/* modified from gnu-efi */
 OUTPUT_FORMAT("elf64-x86-64", "elf64-x86-64", "elf64-x86-64")
 OUTPUT_ARCH(i386:x86-64)
 ENTRY(_start)
 SECTIONS
 {
+  . = 0;
   __image_base = .;
-  . = 0x1000;
+  /* .hash and/or .gnu.hash MUST come first! */
+  .hash : { *(.hash) }
+  .gnu.hash : { *(.gnu.hash) }
+  . = ALIGN(4096);
+  .eh_frame : { *(.eh_frame) }
+  .gcc_except_table : { *(.gcc_except_table*) }
+  . = ALIGN(4096);
   .text :
   {
-    _text = .;
-    *(.text)
-    *(.text.*)
-    *(.gnu.linkonce.t.*)
-    *(.plt)
-    . = ALIGN(16);
+   _text = .;
+   *(.text)
+   *(.text.*)
+   *(.gnu.linkonce.t.*)
+   *(.plt)
+   . = ALIGN(16);
   }
   _etext = .;
   _text_size = _etext - _text;
+  . = ALIGN(4096);
+  .reloc :
+  {
+   KEEP (*(.reloc))
+  }
 
   . = ALIGN(4096);
   .data :
   {
-    _data = .;
-    *(.got.plt)
-    *(.got)
+   _data = .;
+   *(.got.plt)
+   *(.got)
+   *(.data*)
+   *(.sdata)
 
-    . = ALIGN(16);
+   . = ALIGN(16);
     __global_list_heads_begin = .;
-    *(.__glob_list)
+    KEEP(*(.__glob_list))
     __global_list_heads_end = .;
-    *(.data*)
-    *(.rodata*)
-    *(.bss.*)
-    *(COMMON)
-    *(.rel.local)
-  }
 
-  .note.gnu.build-id :
-  {
-    __build_id = .;
-    *(.note.gnu.build-id)
+    . = ALIGN(8);
+    __builtin_drivers_begin = .;
+    KEEP(*(.builtin_drivers))
+    __builtin_drivers_end = .;
+
+   *(.sbss)
+   *(.scommon)
+   *(.dynbss)
+   *(.bss*)
+   *(COMMON)
+   *(.rel.local)
   }
+  .note.gnu.build-id : { *(.note.gnu.build-id) }
 
   _edata = .;
-  _data_size = _edata - _data;
-
+  _data_size = _edata - _etext;
+  . = ALIGN(4096);
+  .dynamic  : { *(.dynamic) }
   . = ALIGN(4096);
   .rela.dyn :
   {
-    _rela = .;
     *(.rela.text*)
     *(.rela.data*)
     *(.rela.got)
+    *(.rela.dyn)
     *(.rela.stab)
     *(.rela.init_array*)
     *(.rela.fini_array*)
     *(.rela.ctors*)
     *(.rela.dtors*)
-    *(.rela.plt)
-    *(.rela.dyn)
   }
-  
   . = ALIGN(4096);
-  .reloc :
+  .rela.plt : { *(.rela.plt) }
+  . = ALIGN(4096);
+  .rodata : { *(.rodata*) }
+  . = ALIGN(4096);
+  .dynsym   : { *(.dynsym) }
+  . = ALIGN(4096);
+  .dynstr   : { *(.dynstr) }
+  . = ALIGN(4096);
+  .ignored.reloc :
   {
-    KEEP (*(.reloc))
+    *(.rela.reloc)
+    *(.note.GNU-stack)
   }
+  .comment 0 : { *(.comment) }
 
-  __image_end = .;
+  /*  __image_end是不准确的 不用了  */
 }

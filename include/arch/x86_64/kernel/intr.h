@@ -1,5 +1,16 @@
 #pragma once
 
+typedef struct intr_regs_frame intr_regs_frame_t;
+
+typedef void (*intr_handler_t)(intr_regs_frame_t *frame, void *data);
+
+struct irq_controller {
+	void (*ack)(struct irq_controller *ctrl, uintptr_t ctrl_data, uint8_t vector);
+	void (*mask)(struct irq_controller *ctrl, uintptr_t ctrl_data, uint8_t vector);
+	void (*unmask)(struct irq_controller *ctrl, uintptr_t ctrl_data, uint8_t vector);
+	void (*install)(struct irq_controller *ctrl, uintptr_t ctrl_data, uint8_t vector);
+	void (*uninstall)(struct irq_controller *ctrl, uintptr_t ctrl_data, uint8_t vector);
+};
 
 typedef struct __packed {
 	uint64_t rax;
@@ -19,7 +30,7 @@ typedef struct __packed {
 	uint64_t r15;
 } regs_block_t;
 
-typedef struct __packed {
+struct intr_regs_frame {
 	uint64_t cr3;
 	uint8_t fxsave_buf[512];
 	regs_block_t regs;
@@ -32,7 +43,11 @@ typedef struct __packed {
 	uint64_t rflags;
 	uint64_t rsp;
 	uint64_t ss;
-} intr_regs_frame_t;
+} __attribute__((packed));
+
+int intr_register_handler(uint8_t vector, intr_handler_t handler, void *data);
+int irq_register(uint8_t vector, intr_handler_t handler, void *data,
+	struct irq_controller *controller, uintptr_t ctrl_data);
 
 void intr_init();
 void intr_load_idt();

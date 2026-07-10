@@ -12,8 +12,6 @@
 #include <stddef.h>
 #include <stdbool.h>
 
-#include <errno.h>
-
 #define _KERNEL_VERSION_ID "dev"
 
 #define __packed __attribute__((packed))
@@ -21,6 +19,27 @@
 
 #define __unlikely(cond) __builtin_expect(!!(cond), 0)
 #define __likely(cond) __builtin_expect(!!(cond), 1)
+
+#define MEM_1K (1024)
+#define MEM_1M (MEM_1K * MEM_1K)
+
+#define MEM_4K (0x1000)
+#define MEM_4KSHIFT (12)
+#define MEM_4KMASK (MEM_4K - 1)
+
+#define MEM_2M (0x200000)
+#define MEM_2MSHIFT (21)
+#define MEM_2MMASK (MEM_2M - 1)
+
+#define MEM_1G (0x40000000)
+#define MEM_1GSHIFT (30)
+#define MEM_1GMASK (MEM_1G - 1)
+
+#define BAD_ADDR (0xdeadbeefdeadbeef)
+
+#define TIME_1US (1000ull)
+#define TIME_1MS (1000 * TIME_1US)
+#define TIME_1S  (1000 * TIME_1MS)
 
 #define static_assert _Static_assert
 #define __early_panic(i, j) __asm__ volatile("movq %0, %%rcx; movq %1, %%rdx; movq $0x0d000721, %%rax;int $1" ::"r"((uint64_t)i), "r"((uint64_t)j) : "memory")
@@ -38,6 +57,8 @@ typedef int64_t status_t;
 
 typedef unsigned short char16_t;
 typedef unsigned int char32_t;
+
+#define USING(ref, alias) typeof(ref) alias = ref
 
 #else
 

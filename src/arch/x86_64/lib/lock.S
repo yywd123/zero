@@ -1,4 +1,4 @@
-.globl spinlock_acquire, spinlock_release
+.globl spinlock_acquire, spinlock_try_acquire, spinlock_release
 
 /* 
   typedef volatile struct {
@@ -26,6 +26,26 @@ spinlock_acquire:
   testl $1, (%rdi)
   jnz _spin
   jmp _acquire
+
+//  int spinlock_try_acquire(lock_t *lock);
+//  成功返回 1，失败返回 0
+spinlock_try_acquire:
+  pushfq
+  cli
+  popq %rax
+
+  lock btsl $0, (%rdi)
+  jc _try_fail
+
+  movl %eax, 4(%rdi)
+  movl $1, %eax
+  ret
+
+  _try_fail:
+  pushq %rax
+  popfq
+  xorl %eax, %eax
+  ret
 
 //  void spinlock_release(lock_t *lock);
 spinlock_release:

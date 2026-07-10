@@ -5,13 +5,9 @@
 #define EFIAPI __attribute__((ms_abi))
 
 typedef void *efi_handle_t;
+typedef void *efi_event_t;
 typedef uint64_t efi_status_t;
 
-#ifdef __x86_64__
-//	!!该地址为物理地址!!
-#define EFI_ASCII_LOAD_OPTION_ADDR (0x7800)
-#endif
-#define EFI_ASCII_LOAD_OPTION_MAX_SIZE (0x800)
 
 #define EFI_OPEN_PROTOCOL_BY_HANDLE_PROTOCOL (1u << 0)
 #define EFI_OPEN_PROTOCOL_GET_PROTOCOL (1u << 1)
@@ -164,25 +160,92 @@ typedef struct {
 	void *table;
 } efi_configuration_table_t;
 
+#define EFI_SIMPLE_TEXT_INPUT_PROTOCOL_GUID                                    \
+	{0x387477c1, 0x69c7, 0x11d2, {0x8e, 0x39, 0x0, 0xa0, 0xc9, 0x69, 0x72, 0x3b}}
+
+typedef struct {
+	uint16_t scan_code;
+	char16_t unicode_char;
+} efi_input_key_t;
+
+typedef struct efi_simple_text_input_protocol_t {
+	efi_status_t(EFIAPI *reset)(struct efi_simple_text_input_protocol_t *this,
+															bool extended_verification);
+
+	efi_status_t(EFIAPI *read_key)(struct efi_simple_text_input_protocol_t *this,
+																 bool wait,
+																 efi_input_key_t *key);
+
+	efi_event_t key_event;
+} efi_simple_text_input_protocol_t;
+
+#define EFI_SIMPLE_TEXT_OUTPUT_PROTOCOL_GUID                                   \
+	{0x387477c2, 0x69c7, 0x11d2, {0x8e, 0x39, 0x0, 0xa0, 0xc9, 0x69, 0x72, 0x3b}}
+
+typedef struct {
+	int32_t max_mode;
+	int32_t mode;
+	int32_t attribute;
+	int32_t cursor_column;
+	int32_t cursor_row;
+	bool cursor_visible;
+} efi_simple_text_output_mode_t;
+
+typedef struct efi_simple_text_output_protocol_t {
+	efi_status_t(EFIAPI *reset)(struct efi_simple_text_output_protocol_t *this,
+															bool extended_verification);
+
+	efi_status_t(EFIAPI *output_string)(
+			struct efi_simple_text_output_protocol_t *this, char16_t *string);
+
+	efi_status_t(EFIAPI *test_string)(
+			struct efi_simple_text_output_protocol_t *this, char16_t *string);
+
+	efi_status_t(EFIAPI *query_mode)(
+			struct efi_simple_text_output_protocol_t *this,
+			size_t mode_number,
+			size_t *columns,
+			size_t *rows);
+
+	efi_status_t(EFIAPI *set_mode)(struct efi_simple_text_output_protocol_t *this,
+																 size_t mode_number);
+
+	efi_status_t(EFIAPI *set_attribute)(
+			struct efi_simple_text_output_protocol_t *this, size_t attribute);
+
+	efi_status_t(EFIAPI *clear_screen)(
+			struct efi_simple_text_output_protocol_t *this);
+
+	efi_status_t(EFIAPI *set_cursor_position)(
+			struct efi_simple_text_output_protocol_t *this,
+			size_t column,
+			size_t row);
+
+	efi_status_t(EFIAPI *enable_cursor)(
+			struct efi_simple_text_output_protocol_t *this, bool enable);
+
+	efi_simple_text_output_mode_t *mode;
+} efi_simple_text_output_protocol_t;
+
 typedef struct {
 	efi_table_header_t header;
 	const char16_t *firmware_vendor;
 	uint32_t firmware_revision;
 
-	void *conout_handle;
-	void *conout;
+	efi_handle_t conin_handle;
+	efi_simple_text_input_protocol_t *conin;
 
-	void *conin_handle;
-	void *conin;
+	efi_handle_t conout_handle;
+	efi_simple_text_output_protocol_t *conout;
 
-	void *stderr_handle;
-	void *stderr;
+	efi_handle_t stderr_handle;
+	efi_simple_text_output_protocol_t *stderr;
 
 	efi_runtime_services_t *runtime_services;
 	efi_boot_services_t *boot_services;
 
-	uint64_t number_of_configuration_table;
-	efi_configuration_table_t *configuration_tables;
+	uint64_t conf_table_nentries;
+	efi_configuration_table_t *conf_tables;
 } efi_system_table_t;
 
 #define EFI_LOADED_IMAGE_PROTOCOL_GUID                                         \
@@ -212,77 +275,5 @@ typedef struct {
 #define EFI_ACPI_2_TABLE_GUID                                                  \
 	{0x8868e871, 0xe4f1, 0x11d3, {0xbc, 0x22, 0x00, 0x80, 0xc7, 0x3c, 0x88, 0x81}}
 
-typedef enum {
-	EfiPixelBGR,
-	EfiPixelRGB,
-	EfiPixelBitMask,
-	EfiPixelBltOnly,
-	EfiPixelFormatMax
-} efi_graphics_pixel_format_enum_t;
-
-typedef struct {
-	uint32_t red;
-	uint32_t green;
-	uint32_t blue;
-	uint32_t reserved;
-} efi_pixel_bitmask_t;
-
-typedef struct {
-	uint32_t version;
-	uint32_t width;
-	uint32_t height;
-	efi_graphics_pixel_format_enum_t pixel_format;
-	efi_pixel_bitmask_t pixel_bitmask;
-	uint32_t actual_width;
-} efi_gop_mode_info_t;
-
-typedef struct {
-	uint32_t max_mode_index;
-	uint32_t current_mode_index;
-	efi_gop_mode_info_t *info;
-	size_t info_size;
-	uintptr_t framebuffer_base;
-	size_t framebuffer_size;
-} efi_gop_mode_t;
-
-typedef struct efi_graphics_output_protocol_t {
-	efi_status_t(EFIAPI *query_mode)(struct efi_graphics_output_protocol_t *this,
-																	 uint32_t mode_index, size_t *info_size,
-																	 efi_gop_mode_info_t **info);
-	efi_status_t(EFIAPI *set_mode)(struct efi_graphics_output_protocol_t *this,
-																 uint32_t mode_index);
-	uintptr_t blt;
-	efi_gop_mode_t *current_mode;
-} efi_graphics_output_protocol_t;
-
-#define EFI_GRAPHICS_OUTPUT_PROTOCOL_GUID                                      \
-	{0x9042a9de, 0x23dc, 0x4a38, {0x96, 0xfb, 0x7a, 0xde, 0xd0, 0x80, 0x51, 0x6a}}
-
-//	efientry.c
-
-#define EFI_MAIN_FB_AVAILABLE BIT(0)
-#define EFI_MAIN_FB_BGR BIT(1)
-
-typedef struct {
-	uint32_t flags;
-
-	//	width和actual_width的差别
-	//	比如遇到1366x768时 实际显示屏宽度(actual_width)为1376
-	//  但我们只应使用前1366(width)个像素
-	//	多出来的一些像素是冗余 用来保证屏幕质量的(唉历史遗留)
-
-	uint32_t width;
-	uint32_t actual_width;
-	uint32_t height;
-
-	uintptr_t framebuffer_base;
-} efi_main_framebuffer_t;
-
-//	当时写这两个函数的时候是考虑到uefi
-// spec提到runtimeservice的函数不能被多个核心同时执行
-efi_system_table_t *efi_acquire_system_table();
-void efi_release_system_table(efi_system_table_t __maybe_unused *system_table);
-
-efi_handle_t efi_get_image_handle();
-
-efi_main_framebuffer_t *efi_get_main_framebuffer();
+extern efi_system_table_t *g_efi_system_table;
+extern efi_handle_t g_efi_image_handle;

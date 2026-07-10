@@ -1,5 +1,7 @@
 #pragma once
 
+#define MSR_APIC_BASE 0x1b
+
 #define IPI_FIXED 0
 #define IPI_SMI (0b010)
 #define IPI_NMI (0b100)
@@ -13,7 +15,7 @@
 #define IPI_SHORTHAND_ALL (0b10 << 8)
 #define IPI_SHORTHAND_ALL_EXCLUDE_SELF (0b11 << 8)
 
-#define APIC_TIMER_FREQ (1000)	//  Hz
+#define APIC_TIMER_FREQ (10)	//  Hz
 #define APIC_TIMER_INTERVAL (1000000000 / APIC_TIMER_FREQ)
 
 #define LVT_IDX_TIMER 0

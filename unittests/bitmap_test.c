@@ -2,7 +2,7 @@
 #include <stdlib.h>
 #include <string.h>
 #include <assert.h>
-#include "utils/bitmap.h"
+#include <utils/bitmap.h>
 
 // 测试辅助函数：创建位图
 bitmap_t *create_bitmap(size_t size) {

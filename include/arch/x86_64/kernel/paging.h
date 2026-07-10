@@ -13,6 +13,7 @@
 #define PAGE_AC BIT(5)
 #define PAGE_PS BIT(7)
 #define PAGE_NX BIT(63)
+#define PAGE_FLAGMASK (MEM_4KMASK | PAGE_NX)
 
 #define PGD_LA57_SHIFT (P4D_SHIFT + 9)
 #define P4D_SHIFT (PUD_SHIFT + 9)
@@ -28,7 +29,11 @@ typedef page_entry_t pmd_t;
 typedef page_entry_t pte_t;
 
 static inline bool paging_is_la57() {
-	return ((machine_conf_t *)MACHINE_CONF_ADDR)->config0 & MC_0_USE_LA57;
+	return g_machine_conf.config0 & MC_0_USE_LA57;
+}
+
+static inline bool paging_pdpe1gb_usable() {
+	return g_machine_conf.config0 & MC_0_PDPE1GB;
 }
 
 static inline int paging_pgd_index(uintptr_t address) {
@@ -95,5 +100,8 @@ static inline pte_t *paging_pmd_to_pte(pmd_t *pmd) {
 	return (pte_t *)paging_entry_to_table(*pmd);
 }
 
-void paging_kpgd_clean_and_fit();
-pgd_t *paging_get_kpgd();
+static inline uintptr_t paging_leaf_base(page_entry_t entry, int level_shift) {
+	return (entry & ~MEM_4KMASK) & ~((1ULL << level_shift) - 1);
+}
+
+extern uintptr_t g_kernel_pgd_paddr;

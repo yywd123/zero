@@ -2,8 +2,6 @@
 #include <mm/buddy.h>
 #include <mm/vmem.h>
 
-#include <drv/serial.h>
-
 #include <utils/memutils.h>
 #include <utils/math_helper.h>
 #include <utils/list.h>
@@ -19,9 +17,14 @@ static void process_usable_block(pmem_block_t *block, int *mmap_initialized,
 																 size_t mmap_size) {
 	//	x86需要忽略前1mb内存 使用可能会与保留区域冲突
 	if(block->start < vmem_higher_half(0x100000)) {
-		block->n4kpages_total -=
+		uint64_t skip_pages =
 				(vmem_higher_half(0x100000) - block->start) >> MEM_4KSHIFT;
-		block->start = vmem_higher_half(0x100000);
+		if(skip_pages >= block->n4kpages_total) {
+			block->n4kpages_total = 0;
+		} else {
+			block->n4kpages_total -= skip_pages;
+			block->start = vmem_higher_half(0x100000);
+		}
 	}
 
 	//	找到足够大小的块存放页元数据
@@ -35,11 +38,12 @@ static void process_usable_block(pmem_block_t *block, int *mmap_initialized,
 
 void pmem_do_arch_init(efi_memory_descriptor_t *mmap, size_t desc_size,
 											 size_t nentries) {
-	pmem_block_t tmp_block = {0};
+	pmem_block_t tmp_block;
+	memset(&tmp_block, 0, sizeof(tmp_block));
 	list_node_t block_list;
 	int mmap_initialized = 0;
 	size_t mmap_size =
-			math_roundup(__mem_map_nentries * sizeof(page_t), 0x1000) >> MEM_4KSHIFT;
+			math_roundup(g_pages_nr_entries * sizeof(page_t), 0x1000) >> MEM_4KSHIFT;
 
 	list_init(&block_list);
 

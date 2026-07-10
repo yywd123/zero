@@ -1,4 +1,7 @@
 #include <utils/string.h>
+#include <utils/memutils.h>
+
+#include <mm/kmalloc.h>
 
 int strlen(const char *s) {
 	int len = 0;
@@ -25,4 +28,14 @@ int64_t atoll(const char **s) {
 
 	*s = p;
 	return n * sign;
+}
+
+char *strdup(const char *str) {
+	size_t len = strlen(str);
+	char *new_str = kmalloc(len + 1, 0);
+	
+	memcpy(new_str, str, len);
+	new_str[len] = 0;
+
+	return new_str;
 }

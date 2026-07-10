@@ -13,7 +13,7 @@
 #define ZONE_NORMAL (2)
 #define ZONE_INVALID (0xff)
 #define ZONE_MAX ZONE_NORMAL
-static_assert(ZONE_MAX < ZONE_INVALID);
+static_assert(ZONE_MAX < ZONE_INVALID, "too many buddy zones");
 
 #define ZONE_IS_INDEX_VALID(z) ((z) <= ZONE_MAX)
 
@@ -31,7 +31,7 @@ int buddy_get_easiest_order(uintptr_t base, uint64_t n4kpages_left);
 int buddy_get_suitable_order(uint64_t n4kpages);
 
 void buddy_add_region(uintptr_t base, uint64_t n4kpages);
-void buddy_preinit();
+void buddy_init();
 void buddy_zone_init();
 
 page_t *buddy_alloc_zone(uint8_t zone, uint8_t order);
@@ -46,3 +46,6 @@ void buddy_return_page(page_t *page, uint8_t order, uint8_t zone);
 uint8_t buddy_calc_pfn_zone_id(uint64_t pfn, uint8_t order);
 
 void buddy_dump_zone(int zone);
+
+uint64_t buddy_total_pages(void);
+uint64_t buddy_allocated_pages(void);

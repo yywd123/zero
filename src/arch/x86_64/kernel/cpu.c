@@ -1,23 +1,18 @@
 #include <kernel/cpu.h>
-
-#include <mm/vmem.h>
-#include <mm/buddy.h>
-
 #include <kernel/paging.h>
 #include <kernel/apic.h>
 #include <kernel/io.h>
 #include <kernel/intr.h>
+#include <kernel/clocksource.h>
 
-#include <acpi/hpet.h>
+#include <mm/vmem.h>
+#include <mm/buddy.h>
 
 #include <utils/memutils.h>
 #include <utils/debug.h>
 
 // 与src/arch/x86_64/bin/ap_boot.nasm同步
 #define AP_STARTUP_ADDR 0x6000
-// #define AP_PARAM_CR3 0x7600
-// #define AP_PARAM_RSP 0x7608
-// #define AP_PARAM_JUMPADDR 0x7610
 typedef struct __packed {
 	uint64_t cr3;
 	uintptr_t stack_bottom;
@@ -25,7 +20,7 @@ typedef struct __packed {
 	uint32_t is_ready;
 } ap_bootstrap_data_t;
 #define AP_PARAM                                                               \
-	((ap_bootstrap_data_t volatile *)(VADDR_HIGHER_HALF_MASK | 0x7600))
+	((ap_bootstrap_data_t volatile *)vmem_higher_half(0x7600))
 
 incbin_extern(ap_boot);
 
@@ -112,10 +107,10 @@ void cpu_init_self() {
 
 	struct __packed {
 		uint16_t limit;
-		uint64_t base;
+		uintptr_t base;
 	} gdtr = {
 			.limit = sizeof(cpu->gdt) - 1,
-			.base = (uint64_t)cpu->gdt,
+			.base = (uintptr_t)cpu->gdt,
 	};
 
 	__asm__ volatile("cli;"
@@ -146,15 +141,17 @@ void cpu_ap_startup_routine() {
 
 	AP_PARAM->is_ready = 1;
 
+	apic_start_timer();
+
 	while(1) {
-		serial_printf("我是%u号核心!\n", per_cpu->apic_id);
-		hpet_sleep(1000000000);
+		// printk("我是%u号核心!\n", per_cpu->apic_id);
+		clocksource_busywait(1000000000);
 	}
 }
 
 void apic_check_esr() {
 	uint32_t esr = apic_read32(APIC_REG_ESR);
-	if(esr) serial_printf("cpu: apic error: %x\n", esr);
+	if(esr) printk("cpu: apic error: %x\n", esr);
 }
 
 static void cpu_wakeup_ap(cpu_t *cpu) {
@@ -169,23 +166,23 @@ static void cpu_wakeup_ap(cpu_t *cpu) {
 
 	apic_check_esr();
 	apic_send_ipi(cpu->apic_id, IPI_INIT | IPI_ASSERT | IPI_LEVEL_TRIGGER, 0);
-	hpet_sleep(10 * NS_PER_MSEC);
+	clocksource_busywait(10 * TIME_1MS);
 
 	apic_check_esr();
 	apic_send_ipi(cpu->apic_id, IPI_INIT | IPI_LEVEL_TRIGGER, 0);
 
-	hpet_sleep(1 * NS_PER_MSEC);
+	clocksource_busywait(1 * TIME_1MS);
 
 	for(uint64_t i = 0; i < 2; ++i) {
 		apic_check_esr();
 		apic_send_ipi(cpu->apic_id, IPI_STARTUP,
 									(uint8_t)(AP_STARTUP_ADDR >> MEM_4KSHIFT));
-		hpet_sleep(200 * NS_PER_USEC);
+		clocksource_busywait(200 * TIME_1US);
 	}
 
 	apic_check_esr();
 
-	hpet_sleep(1000000);
+	clocksource_busywait(1000000);
 
 	while(!AP_PARAM->is_ready);
 
@@ -197,7 +194,7 @@ void cpu_wakeup_all_ap() {
 	memcpy((void *)vmem_higher_half(AP_STARTUP_ADDR), &__ap_boot,
 				 incbin_sizeof(ap_boot));
 
-	AP_PARAM->cr3 = (uintptr_t)paging_get_kpgd() & ~VADDR_HIGHER_HALF_MASK;
+	AP_PARAM->cr3 = g_kernel_pgd_paddr;
 	AP_PARAM->ap_main = (void *)cpu_ap_startup_routine;
 
 	cpu_t *cpu = NULL;

@@ -1,7 +1,5 @@
 #pragma once
 
-#include <utils/debug.h>
-
 //	我们会在进入内核后尽早遍历并初始化被此宏修饰的全局链表头
 #define GLOBAL_LIST_HEAD __attribute__((section(".__glob_list")))
 
@@ -62,7 +60,7 @@ static inline list_node_t *list_pop(list_node_t *head) {
 // 带类型的遍历(__node为当前pos对应的节点)
 #define list_for_each_entry(pos, head, node_member)                            \
 	for(list_node_t *__node = (head)->next;                                      \
-			(pos = container_of(__node, typeof(*(pos)), node_member))                \
+			__node && (pos = container_of(__node, typeof(*(pos)), node_member))      \
 			&& __node != (head) && (__node = __node->next);)
 
 static inline int list_length(list_node_t *head) {

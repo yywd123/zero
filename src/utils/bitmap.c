@@ -89,12 +89,6 @@ int bitmap_is_any_set_as(bitmap_t *bitmap, size_t index, size_t count, bool valu
 	uint8_t middle_mask = value ? 0 : 0xff;
 	size_t byte_index = index >> 3;
 
-	// for(uint64_t i = 0; i < middle; ++i, ++byte_index) {
-	// 	if(bitmap->data[byte_index] != middle_mask) {
-	// 		return 1;
-	// 	}
-	// }
-
 	if(memdiff(&bitmap->data[byte_index], middle, middle_mask) != middle) {
 		return 1;
 	}
@@ -143,12 +137,6 @@ int bitmap_is_all_set_as(bitmap_t *bitmap, size_t index, size_t count, bool valu
 	uint64_t middle = count >> 3;
 	uint8_t middle_mask = value ? 0xff : 0;
 	size_t byte_index = index >> 3;
-
-	// for(uint64_t i = 0; i < middle; ++i, ++byte_index) {
-	// 	if(bitmap->data[byte_index] != middle_mask) {
-	// 		return 0;
-	// 	}
-	// }
 
 	if(memdiff(&bitmap->data[byte_index], middle, middle_mask) != middle) {
 		return 0;

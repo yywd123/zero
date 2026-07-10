@@ -1,3 +1,4 @@
+#include <kernel/cpu.h>
 #include <kernel/intr.h>
 #include <kernel/apic.h>
 #include <kernel/paging.h>
@@ -5,11 +6,11 @@
 #include <mm/buddy.h>
 #include <mm/vmem.h>
 
-// #include <task/sched.h>
-
-#include <drv/serial.h>
-
 #include <utils/debug.h>
+
+#include <kernel_meta.h>
+
+#define INTR_HANDLER_MAX 256
 
 typedef struct __packed {
 	uint16_t offset0;
@@ -21,7 +22,15 @@ typedef struct __packed {
 	uint32_t reserved;
 } intr_gate_entry_t;
 
+typedef struct {
+	intr_handler_t handler;
+	void *data;
+	struct irq_controller *controller;
+	uintptr_t ctrl_data;
+} intr_entry_t;
+
 static intr_gate_entry_t *idt = NULL;
+static intr_entry_t intr_entries[INTR_HANDLER_MAX] = {0};
 static const char *irq_names[] = {
 		"Divide-by-zero",
 		"Debug",
@@ -45,8 +54,11 @@ static const char *irq_names[] = {
 		"SIMD floating-point exception",
 };
 
-static void intr_set_gate(intr_gate_entry_t *entry, uintptr_t entry_point,
-													uint16_t selector, uint8_t ist, uint8_t type) {
+static void intr_set_gate(intr_gate_entry_t *entry,
+													uintptr_t entry_point,
+													uint16_t selector,
+													uint8_t ist,
+													uint8_t type) {
 	entry->offset0 = (entry_point & 0xffff);
 	entry->selector = selector;
 	entry->ist = (ist & 7);
@@ -56,44 +68,104 @@ static void intr_set_gate(intr_gate_entry_t *entry, uintptr_t entry_point,
 	entry->reserved = 0;
 }
 
+int intr_register_handler(uint8_t vector, intr_handler_t handler, void *data) {
+	intr_entry_t *entry = &intr_entries[vector];
+
+	entry->handler = handler;
+	entry->data = data;
+	entry->controller = NULL;
+	entry->ctrl_data = 0;
+	return 0;
+}
+
+int irq_register(uint8_t vector,
+								 intr_handler_t handler,
+								 void *data,
+								 struct irq_controller *controller,
+								 uintptr_t ctrl_data) {
+	intr_entry_t *entry = &intr_entries[vector];
+
+	entry->handler = handler;
+	entry->data = data;
+	entry->controller = controller;
+	entry->ctrl_data = ctrl_data;
+	if(controller && controller->install) {
+		controller->install(controller, ctrl_data, vector);
+	}
+	return 0;
+}
+
 intr_regs_frame_t *intr_handler(intr_regs_frame_t *frame) {
-	if(frame->irq_index == 0x20) {
-		// frame = sched_tick(frame);
+	uint8_t vector = (uint8_t)frame->irq_index;
+	intr_entry_t *entry = &intr_entries[vector];
 
-		apic_write32(0xb0, 0);
-
+	if(entry->handler) {
+		entry->handler(frame, entry->data);
+		
+		if(entry->controller && entry->controller->ack)
+			entry->controller->ack(entry->controller, entry->ctrl_data, vector);
+		
+		if(vector >= 0x20)
+			apic_write32(0xb0, 0);
+		
 		return frame;
 	}
 
 	__maybe_unused const char *irq_name = NULL;
-	if(frame->irq_index < sizeof(irq_names) / sizeof(irq_names[0])) {
-		irq_name = irq_names[frame->irq_index];
+	if(vector < sizeof(irq_names) / sizeof(irq_names[0])) {
+		irq_name = irq_names[vector];
 	} else {
 		irq_name = "Other";
 	}
 
-	debug_msg("intr_handler: intr triggered!");
-	debug_msg(
-			"  v=%02lx(%s) e=%04lx cpl=%ld next_ip=%04lx:%016lx rflags=%08lx apic_id=%08x",
-			frame->irq_index, irq_name, frame->err_code, frame->cs & 3, frame->cs,
-			frame->rip, frame->rflags, apic_get_self_id());
+	printk("intr_handler: intr triggered!\n");
+	printk(
+			"  v=%02x(%s) e=%04lx cpl=%ld rflags=%08lx apic_id=%08x rip=%04lx:%016lx",
+			vector,
+			irq_name,
+			frame->err_code,
+			frame->cs & 3,
+			frame->rflags,
+			per_cpu->apic_id,
+			frame->cs,
+			frame->rip);
 
-	if(frame->irq_index < 0x20) {
-		debug_msg("register dump:");
-		debug_msg("rax=%016lx rbx=%016lx rcx=%016lx rdx=%016lx", frame->regs.rax,
-							frame->regs.rbx, frame->regs.rcx, frame->regs.rdx);
-		debug_msg("rsi=%016lx rdi=%016lx rsp=%016lx rbp=%016lx", frame->regs.rsi,
-							frame->regs.rdi, frame->rsp, frame->regs.rbp);
-		debug_msg("r8 =%016lx r9 =%016lx r10=%016lx r11=%016lx", frame->regs.r8,
-							frame->regs.r9, frame->regs.r10, frame->regs.r11);
-		debug_msg("r12=%016lx r13=%016lx r14=%016lx r15=%016lx", frame->regs.r12,
-							frame->regs.r13, frame->regs.r14, frame->regs.r15);
+	uintptr_t rip = frame->rip;
+	uintptr_t kbase = kmeta_get_image_base();
+	if(rip >= kbase && rip <= kbase + MEM_1M * 16) {	//	似乎拿不到内核镜像的准确结束地址 预测一下吧
+		printk("<base+0x%lx>", rip - kbase);
 	}
 
-	if(frame->irq_index == 0x0e) {
+	printk("\n");
+
+	if(vector < 0x20) {
+		printk("register dump:\n");
+		printk("rax=%016lx rbx=%016lx rcx=%016lx rdx=%016lx\n",
+									frame->regs.rax,
+									frame->regs.rbx,
+									frame->regs.rcx,
+									frame->regs.rdx);
+		printk("rsi=%016lx rdi=%016lx rsp=%016lx rbp=%016lx\n",
+									frame->regs.rsi,
+									frame->regs.rdi,
+									frame->rsp,
+									frame->regs.rbp);
+		printk(" r8=%016lx  r9=%016lx r10=%016lx r11=%016lx\n",
+									frame->regs.r8,
+									frame->regs.r9,
+									frame->regs.r10,
+									frame->regs.r11);
+		printk("r12=%016lx r13=%016lx r14=%016lx r15=%016lx\n",
+									frame->regs.r12,
+									frame->regs.r13,
+									frame->regs.r14,
+									frame->regs.r15);
+	}
+
+	if(vector == 0x0e) {
 		uintptr_t cr2 = 0;
 		__asm__ volatile("mov %%cr2, %0" : "=r"(cr2));
-		debug_msg("cr2=%016lx", cr2);
+		printk("cr2=%016lx\n", cr2);
 	}
 
 	while(1);
@@ -374,10 +446,10 @@ void intr_init() {
 void intr_load_idt() {
 	struct __packed {
 		uint16_t limit;
-		uint64_t base;
+		uintptr_t base;
 	} idtr = {
 			.limit = 0xfff,
-			.base = (uint64_t)idt,
+			.base = (uintptr_t)idt,
 	};
 
 	__asm__ volatile("lidt %0" : : "m"(idtr));

@@ -40,7 +40,6 @@ __memcpy_eq:
 
 // void *memset(void *s, int c, size_t n)
 memset:
-  mov %rdi, %rax
   mov %sil, %al
   mov %rdx, %rcx
   cld

@@ -1,5 +1,6 @@
-#include <drv/serial.h>
+#include <drv/early_serial.h>
 
+#include <kernel/console.h>
 #include <kernel/io.h>
 
 #include <utils/lock.h>
@@ -41,7 +42,7 @@ void serial_init(uint16_t port, uint32_t baudrate) {
 	serial_baudrate = baudrate;
 }
 
-void serial_write_byte(uint8_t byte) {
+static void serial_write_byte(uint8_t byte) {
 	if(serial_port == 0) {
 		return;
 	}
@@ -50,39 +51,40 @@ void serial_write_byte(uint8_t byte) {
 	io_write8(serial_port, byte);
 }
 
-void serial_write(void *data, uint32_t len) {
-	for(uint32_t i = 0; i < len; i++) {
-		serial_write_byte(((uint8_t *)data)[i]);
-	}
-}
-
-static void serial_putc(int c, void *unused __attribute__((unused))) {
-	if(c == '\n') {
+static void early_console_putc(char c) {
+	if (c == '\n')
 		serial_write_byte('\r');
-	}
-
 	serial_write_byte((uint8_t)c);
 }
 
-static spinlock_t serial_print_lock = {0};
-
-int serial_printf(const char *fmt, ...) {
-	spinlock_acquire(&serial_print_lock);
-
-	va_list args;
-	va_start(args, fmt);
-	int result = npf_vpprintf(serial_putc, NULL, fmt, args);
-	va_end(args);
-
-	spinlock_release(&serial_print_lock);
-
-	return result;
+static int early_console_getc(void) {
+	if (serial_port == 0) return -1;
+	if ((io_read8(serial_port + 5) & 1) == 0) return -1;
+	return io_read8(serial_port);
 }
 
-uint16_t serial_get_port() {
-	return serial_port;
+static console_t early_serial_console = {
+	.name = "early_serial",
+	.putc = early_console_putc,
+	.getc = early_console_getc,
+	.lock = {0},
+};
+
+void early_serial_register(void) {
+	serial_init(0x3f8, 115200);
+
+	console_register(&early_serial_console);
 }
 
-uint32_t serial_get_baudrate() {
-	return serial_baudrate;
+void early_serial_unregister(void) {
+	console_unregister(&early_serial_console);
+}
+
+void early_serial_reset(void) {
+	if (serial_port == 0)
+		return;
+
+	io_write8(serial_port + 1, 0x00);
+	io_write8(serial_port + 3, 0x00);
+	io_write8(serial_port + 4, 0x00);
 }
