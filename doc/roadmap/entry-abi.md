@@ -548,6 +548,12 @@ descriptor 或新 syscall，不改变这些 scalar 的值。
 static assertion 会检查 toolchain `<errno.h>` 与公共数值一致；新增内部 errno 不会自动成为
 用户 ABI，必须先加入该显式集合。
 
+Phase 3 V1 已确认需要表达 queue/futex retry、message size 和显式 wait cancel；建议加入
+Linux-compatible `EAGAIN=11`、`EMSGSIZE=90`、`ECANCELED=125`。这些数值和 Phase 3 syscall
+连续区间当前仍为 `PROPOSED`，以 `doc/dev/phase3-v1-abi.md` 为 review 事实源；完成 review 和
+static assertion 前不得写入公共 ABI。Phase 3 的 in/out receive descriptor 还必须在 authority
+commit 前保证结果可交付，不能先改变 capability/message 状态再执行可能失败的普通 user copy。
+
 ### 采用原因
 
 - 与成熟的 x86_64 syscall register practice 一致，工具链和汇编 stub 容易实现。

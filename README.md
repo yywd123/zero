@@ -1,6 +1,6 @@
 # Zero
 
-Zero 是一个从裸金属启动的 x86_64 内核，当前处于从单体内核向**微内核**迁移的过程中。
+Zero 目前是一个基于 x86_64 架构的内核，当前处于从单体内核向**微内核**迁移的过程中。
 
 ## Zero 当前是什么
 
@@ -28,13 +28,17 @@ Phase 2 代码候选的软件 Gate 当前已通过：两项 scheduler P1 与 AP 
 均已修复，Release 100 轮、interleaving、AHCI 三种错误注入、普通/partial-AP fatal-stop
 （x2APIC 与 xAPIC）和 xAPIC fallback 均已复跑成功。但这不等于
 已经完成正式硬件发布：非 OVMF 固件、多类真机 APIC/IOAPIC 拓扑和真实 AHCI 失控设备证据
-仍未关闭，正式 manifest 也只能由 clean、已提交的候选生成。Phase 3 的 `ipcbuf`/`wqueue`
-仍只是冻结的内核原型，不能视为已经开放的 IPC ABI。当前权威状态见
+仍未关闭，正式 manifest 也只能由 clean、已提交的候选生成。Phase 3 的 endpoint、memory
+slice、wait token 和 private futex 架构语义已经确认，但精确 ABI 仍待 review；`ipcbuf`/`wqueue`
+仍只是内部原型，不能视为已经开放的 IPC ABI。当前权威状态见
 [`doc/migration_status.md`](doc/migration_status.md) 末尾。
 x86_64 最低能力和可选扩展策略见
 [`doc/dev/cpu-baseline.md`](doc/dev/cpu-baseline.md)。
 
-详细进度见 [`doc/migration_status.md`](doc/migration_status.md)。各阶段目标与验收条件见 [`doc/roadmap/phases.md`](doc/roadmap/phases.md)。
+详细进度见 [`doc/migration_status.md`](doc/migration_status.md)。各阶段目标与验收条件见
+[`doc/roadmap/phases.md`](doc/roadmap/phases.md)。Phase 3 精确设计见
+[`doc/dev/phase3-v1-abi.md`](doc/dev/phase3-v1-abi.md)，后续阶段统一推进流程见
+[`doc/dev/phase-workflow.md`](doc/dev/phase-workflow.md)。
 
 ## 构建与运行
 
@@ -96,7 +100,7 @@ bounds、boot command line、IGFX、PCI、physical memory map、log formatting �
 |---|---|
 | Phase 2 core / syscall ABI / allocator | 新增 remote TLB 定向证据；host `12/12`、QEMU `30` 项、Release 100 轮通过 |
 | Boot OVMF | 正常启动与 x2APIC/xAPIC partial-start fatal-stop Gate 通过 |
-| IPC/wait | 内部 blocked wake/destroy/terminate 协议通过；无用户 endpoint ABI，继续冻结 |
+| IPC/wait | Phase 3 架构语义已确认，精确 ABI 待 review；内部 `wqueue`/`ipcbuf` 禁止直接公开 |
 | AHCI | 仅 boot-time IDENTIFY 诊断；masks `8/16/32` 可恢复错误与 mask `256` quiesce fatal-stop 通过，不绑定、不发布块服务 |
 | Logging / CPU interrupt | 普通、注入、xAPIC fallback 和四核 fatal-stop 软件 Gate 通过 |
 | Build/release | 本轮四组合 matrix、Release 100 轮、interleaving、relocation、xAPIC 与 fatal-stop 已复跑通过；clean commit 才能生成 manifest |
@@ -164,6 +168,10 @@ README.md
 ```
 
 学习文档见 [`doc/learning/`](doc/learning/)，roadmap 见 [`doc/roadmap/`](doc/roadmap/)。
+
+推进新的实施阶段前，先阅读 [`doc/dev/phase-workflow.md`](doc/dev/phase-workflow.md)。该流程要求
+先确认前一阶段 Gate，再基于当前文档和实现打磨架构；需要参考 Linux 实现时，会在当次任务中
+向用户询问本机 Linux 源码绝对路径，之后才进行 API 文档、公共头文件和具体实现。
 
 ## 常见概念入口
 

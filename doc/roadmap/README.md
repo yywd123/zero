@@ -86,6 +86,19 @@ phases.md
     实施顺序、阶段依赖、迁移边界和验收标准
 ```
 
+阶段的精确用户 API/ABI 和工程流程位于 `doc/dev/`：
+
+```text
+doc/dev/phase-workflow.md
+    架构参考、API 文档、头文件、实现和 Gate 的固定推进流程
+
+doc/dev/phase3-v1-abi.md
+    Phase 3 已确认语义、待 review 数值、事务和验收 checklist
+```
+
+Roadmap 专题负责长期语义；`phase*-abi.md` 负责阶段精确契约及 `PROPOSED/CONFIRMED` 数值；
+公共头文件只包含完成 ABI review 的编码；Gate 文档记录当前实现和验证事实。
+
 实际文件可以根据讨论结果继续拆分；如果一个专题过大，应优先拆成更小的独立决策文档。
 
 ## 讨论与落盘流程
@@ -99,6 +112,9 @@ phases.md
 5. 将确认结果写入对应专题文档。
 6. 检查该决策是否影响其他已确认文档。
 7. 需要实现时，再拆成可验证的小步骤进入阶段计划。
+
+涉及完整 Phase 推进时执行 `doc/dev/phase-workflow.md`。进入参考实现对照阶段时，执行者必须
+主动询问用户本机 Linux 内核源码绝对路径；路径在使用流程时询问，不在文档中假设固定位置。
 
 ## 与旧文档的关系
 
@@ -161,6 +177,9 @@ phases.md
 - thread start 只验证并提交手动配置完成的 context；用户 TLS 使用 FS base；IRQ 期间 thread 仍保持 RUNNING ownership；kernel SIMD 通过受控 section 使用 eager per-thread xstate，详见 `execution.md`。
 - ring0 可直接寻址 current process 用户 mapping，但所有访问必须经过 fault-safe user-copy；memory object 用于长期共享而不替代短 syscall copy，详见 `memory.md`。
 - IPC queue 默认 nonblocking，可用 WAIT+deadline 阻塞当前 thread；wait/wake 原子登记且不持有半完成 capability/message transaction 睡眠，详见 `ipc.md`。
+- Phase 3 endpoint 使用单 mailbox kobject和 rights分权；memory attachment使用强制范围的
+  immutable slice，显式 cancel使用一次性 wait token；精确设计见
+  `doc/dev/phase3-v1-abi.md`。
 - 普通用户锁采用 futex 快慢路径：无竞争 CAS 不进内核，竞争时 compare-and-sleep 阻塞当前 thread，wake 只使 waiter READY 并由用户态重新争锁，详见 `ipc.md`。
 - 剩余未决项已按用户易用、单人维护、正确性和合理性能的优先级统一拍板；高级机制均记录默认方向和重评条件，详见 `defaults.md`。
 - 首版系统服务允许 init/supervisor/loader/registry/device-manager 以单一可信 binary 内模块部署，协议稳定后再拆 process，详见 `services.md`。
@@ -168,6 +187,7 @@ phases.md
 - 日志、audit、panic 和不可授权 debug identity 的默认架构见 `observability.md`。
 - VFS 默认采用中央路径解析、open 后直连 backend、runtime fd table，详见 `vfs.md`。
 
-Phase 0/1 已完成，Phase 2 已进入发布前整改与软件 Gate 复跑阶段。下一步以
-`phases.md` 和 `doc/migration_status.md` 的当前事实源为准：关闭 Phase 2 review 阻断项后，
-再进入冻结中的 Phase 3 endpoint/wait/futex 前置设计。
+Phase 0/1 已完成，Phase 2 代码候选的软件/QEMU Gate 已通过；clean-commit candidate manifest
+和正式硬件矩阵仍是独立 pending 边界。Phase 3 架构语义已经确认，下一步先闭合 Phase 2
+manifest，再 review `doc/dev/phase3-v1-abi.md` 中仍标为 `PROPOSED` 的精确编码，之后按
+`doc/dev/phase-workflow.md` 进入头文件和实现。

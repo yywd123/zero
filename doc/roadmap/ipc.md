@@ -1,9 +1,33 @@
-# IPC、Endpoint、Waitset 与同步
+# IPC、Endpoint、Wait 与同步
 
-> 当前状态：本文是 Phase 3 长期设计，不是 Phase 2 用户 ABI。当前代码只有内部
-> `wqueue`/`ipcbuf` 原型；没有用户可调用的 endpoint send/receive、waitset 或 futex syscall。
+> 当前状态：Phase 3 V1 的 endpoint、直接 wait/cancel 和 private futex 架构语义已确认，但尚未
+> 进入公共头文件或实现。当前代码只有内部 `wqueue`/`ipcbuf` 原型。精确 syscall、descriptor、
+> rights bit 和 limit 见 `doc/dev/phase3-v1-abi.md`，其中未完成 review 的数值仍标为 `PROPOSED`。
 
-本文记录 Zero 的 endpoint queue、message transaction、blocking/nonblocking 操作、wait registration、notification、call 和 completion 约定。
+本文记录 Zero 的 endpoint queue、message transaction、blocking/nonblocking 操作、wait registration
+和 futex 约定。用户可见 waitset、notification、call 和 completion 属于 Phase 6，不是 Phase 3 V1。
+
+## Phase 3 V1 Object 与 API 边界
+
+状态：`CONFIRMED`
+
+- Endpoint V1 是单一 bounded FIFO mailbox kobject，以 capability rights 区分 SEND、RECEIVE、
+  SHUTDOWN 和 INSPECT。
+- 普通 capability `close` 只关闭当前 entry，不等于 peer-visible endpoint shutdown。
+- send shutdown 禁止新 send，但允许 receiver drain 已排队 message；队列清空后 receive 返回
+  `-EPIPE`。
+- receive shutdown 禁止新 send/receive，丢弃 queued messages、释放 escrow，并以 `-EPIPE`
+  完成相关 waiter。
+- message attachment 使用 COPY/MOVE，并与 enqueue/dequeue 组成单一 capability transaction。
+- queued attachment 位于 message escrow，持有稳定 authority 和 object reference。
+- memory attachment 只接受 immutable memory-slice capability；receive 只安装 capability，不自动 map。
+- 显式 cancel 使用一次性 wait-token capability，支持 cancel-before-arm，token 不可复用。
+- 每 thread 同时只允许一个 active blocking wait registration。
+- Phase 3 不提供用户 waitset；简单 worker 可使用 blocking API，dispatcher 可使用 nonblocking retry
+  或独立 worker，直到 Phase 6 提供多源 event-loop mechanism。
+
+精确 wire layout 和仍待 review 的数值不在本文重复，以 `doc/dev/phase3-v1-abi.md` 为唯一阶段
+API/ABI 事实源。
 
 ## Queue Send/Receive 的 Blocking 语义
 
@@ -151,7 +175,9 @@ if can commit:
 
 ### 系统服务建议
 
-blocking flag 为普通应用和简单 worker 提供易用同步 API，但系统 service 的唯一 dispatcher/event-loop thread 默认使用：
+blocking flag 为普通应用和简单 worker 提供易用同步 API。Phase 3 尚无用户 waitset，系统 service
+的唯一 dispatcher 不应同步等待下游 queue/RPC；可以使用 nonblocking retry、明确的 polling
+budget 或额外 worker thread。Phase 6 提供 waitset 后，默认模型升级为：
 
 ```text
 nonblocking operation
@@ -186,7 +212,7 @@ nonblocking operation
 
 - event-loop service 无法实现有界 admission/retry。
 - 分层服务容易因唯一 dispatcher 阻塞形成死锁。
-- caller 无法在一个 waitset 中组合多个 readiness source。
+- Phase 6 waitset 上线后，caller 仍需要 nonblocking 模式组合多个 readiness source。
 
 ### 实现不变量
 
@@ -207,18 +233,18 @@ nonblocking operation
 - `execution.md` 的 BLOCKED/READY 状态和 prepare-block 协议是 blocking IPC 的基础。
 - `capability.md` 的 attachment copy/move 与 message enqueue 必须组成单一 transaction。
 - `memory.md` 的 inline descriptor使用 user-copy，大 payload 使用 committed memory object slice。
-- `services.md` 的 event-loop 默认 nonblocking + waitset。
+- `services.md` 的 Phase 3 dispatcher 使用 nonblocking retry/worker；Phase 6 event-loop 默认
+  nonblocking + waitset。
 - `testing.md` 需要覆盖 lost wake、queue full/empty、multiple waiters、timeout/cancel/close race 和 process death cleanup。
 - `phases.md` 可以先实现 nonblocking endpoint，再增加正式 wait registration 和 blocking flags。
 
 ### 未决问题
 
-- WAIT/NONBLOCK 与 absolute deadline 的最终 flags/descriptor ABI。
-- sender/receiver wake-one、公平性和 priority ordering。
-- wait registration 存储在 thread、endpoint，还是独立 kobject/internal object。
-- blocking operation wake 后从头重试，还是保留有限 validated request state。
-- signal/interruption compatibility 是否需要 `-EINTR` 类结果。
-- queue writable readiness 表示至少一个 message slot，还是完整 requested message admission capacity。
+- WAIT/NONBLOCK、deadline、wait-token 和 descriptor 的精确 wire 编码，见
+  `doc/dev/phase3-v1-abi.md` 的 `PROPOSED` checklist。
+- wait registration 的最终 C 布局；语义上保持每 thread 单 active registration。
+- signal/interruption compatibility；Phase 3 V1 明确不实现 `-EINTR`。
+- endpoint/message/waiter 的精确 hard limit；WRITABLE 语义已确认是完整请求 admission。
 
 ## Futex 风格的用户态锁慢路径
 
@@ -392,9 +418,9 @@ lock futex bucket
 
 ### 未决问题
 
-- futex word 使用 32-bit 还是同时支持 64-bit；建议首版 32-bit。
-- private futex key 使用 process identity还是 address-space identity；当前一 process 一 address space 下等价，但实现需选定。
+- futex syscall 的精确寄存器和 flags 编码；V1 word 已确认是 aligned 32-bit。
+- address-space identity 和 mapping generation 的具体分配/耗尽实现。
 - mapping unmap 时如何高效定位并取消该 range 的 futex waiters。
-- shared futex 是否要求 mapping显式标记 FUTEX_SHARED。
-- wake waiter 选择 FIFO、priority-aware 还是近似公平。
+- shared futex 的显式 mapping/flag ABI，保留到后续阶段。
+- priority-aware wake；V1 同优先级 FIFO wake-one。
 - robust owner-death list 和 priority inheritance 的实施阶段。

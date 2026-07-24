@@ -77,22 +77,40 @@ Phase 2 已正式发布：非 OVMF、多 IOAPIC、非零 BSP
 APIC ID、xAPIC/x2APIC 真机和真实 AHCI 异常等硬件证据也仍未完成，正式 manifest 还要求 clean
 已提交候选。
 
-## Phase 3：Endpoint、Wait 与 Futex（冻结，等待前置 Gate）
+## Phase 3：Endpoint、Wait 与 Futex（架构语义已确认，精确 ABI 待 Review）
 
-当前只有 `wqueue` 和 `ipcbuf` 的内核原型，尚未形成用户可见 endpoint/futex ABI。
+当前只有 `wqueue` 和 `ipcbuf` 的内核原型，禁止直接开放给 ring 3。Phase 3 V1 的对象模型、
+transaction、blocking、cancel 和 futex 语义已经确认；syscall 编号、rights bit、descriptor 精确
+layout 和资源上限仍按 `doc/dev/phase3-v1-abi.md` 标为 `PROPOSED`，完成 ABI review 后才能进入
+公共头文件和实现。
 
-- 实现 bounded nonblocking endpoint queue。
-- 实现 inline message和 capability/memory attachments事务。
-- 实现每 thread单 active wait registration。
-- 增加 blocking send/receive + absolute deadline。
-- 实现 private 32-bit futex wait/wake。
-- 实现 peer death和process teardown waiter cleanup。
+前置 Gate：
+
+- 在 clean、已提交的 Phase 2 commit 上完成 `make phase2-release-candidate` 和 manifest 归档。
+- 完成 fault-safe `copy_to_user` 和 receive result-delivery 设计。
+- 完成 capability batch prepare/commit/abort 与 message escrow 设计。
+
+实施顺序：
+
+- 实现每 thread 单 active formal wait registration、deadline 和一次性 wait-token cancel。
+- 实现 immutable memory-slice kobject，强制 offset/length 和 maximum protections。
+- 实现 capability-backed bounded nonblocking endpoint queue。
+- 实现 inline message 和 capability/memory-slice attachments transaction。
+- 增加 blocking send/receive + absolute monotonic deadline。
+- 实现 private 32-bit futex wait/wake 和 unmap waiter index。
+- 实现 endpoint shutdown、authority revoke 和 process/thread teardown cleanup。
+
+Phase 3 不实现用户可见 waitset、notification、async call 或 completion；这些保留在 Phase 6。
+receive memory attachment 只安装 slice capability，不自动建立 mapping。
 
 验收：
 
 - queue full/empty、timeout、cancel、close竞态不丢 wake。
 - message与attachments全有或全无。
 - futex compare mismatch不睡眠，unmap/process death可清 waiter。
+- receive output fault不发布 target capability，也不消费 message。
+- memory slice不能扩大range或mapping protections。
+- cancel-before-arm不丢失，wait token不可复用，terminal event只有一个winner。
 
 ## Phase 4：Init、Spawn 与 Registry
 

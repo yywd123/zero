@@ -314,6 +314,31 @@ seal 不等于禁止系统进行受控调试。debugger 对 sealed code 的修�
 - JIT 是否使用独立 code object 和一次性 seal，还是支持受控多代 code replacement。
 - debug overlay detach 后如何恢复原始 sealed page 和 instruction state。
 
+## Phase 3 Immutable Memory Slice
+
+状态：`CONFIRMED`
+
+Phase 3 V1 引入独立、immutable、capability-visible memory-slice kobject。slice 持有 parent
+memory object strong reference，并在内核可信 metadata 中固定 page-aligned offset、length 和
+maximum mapping protections。
+
+Slice 是强制 authority 边界，不是 IPC descriptor 中可由 sender 重新声明的元数据：
+
+- `offset + length` 必须检查 overflow，范围完整落在 parent logical size 内。
+- V1 length 必须 non-zero，且 attachment range 必须已 committed。
+- map 只能建立该 slice 固定 object range 的 mapping，不能通过参数扩大。
+- requested protections 必须是 slice maximum protections 的子集，并继续满足 parent seal 和 W^X。
+- slice 不能 commit、seal、resize 或创建子 slice。
+- parent capability close/revoke 不销毁已创建 slice；slice 自身持有 parent strong reference。
+- slice capability close/revoke 不追溯撤销已经提交的 address-space-owned mapping。
+- IPC receive 只安装 slice capability，不自动选择 VA 或建立 mapping。
+
+选择独立 slice kobject，而不是在 Phase 3 同时把通用 capability entry 扩展为任意 object scope，
+用于把 memory range 强制语义局部化，避免将 IPC transaction、capability scope 和 VM mapping 三项
+高风险重构绑定在一起。长期若增加通用 scoped capability，也不能静默改变 V1 slice ABI。
+
+精确 syscall、rights bit、wire layout 和 quota 见 `doc/dev/phase3-v1-abi.md`。
+
 ## 基础 Memory Object 的 Backing 边界
 
 状态：`CONFIRMED`
@@ -414,7 +439,8 @@ file-backed mapping
 ### 专题影响
 
 - `capability.md` 需要为普通 memory object 定义 create/map/share/seal rights，并与 MMIO/DMA rights 分离。
-- `ipc.md` 的大 payload 使用 RAM memory object capability、offset 和 length。
+- `ipc.md` 的 Phase 3 大 payload 使用 immutable memory-slice capability；普通 RAM memory object
+  仍是 slice 的 backing identity。
 - `services.md` 的 loader 使用 RAM memory object 构造和 seal image。
 - `device.md` 必须定义独立 MMIO resource 和 DMA object，不能复用普通 memory map syscall 绕过 ownership。
 - `testing.md` 需要覆盖跨 process mapping、independent protection、mapping teardown 和 object lifetime。
@@ -751,3 +777,20 @@ clac
 - copy_to_user commit 后 fault 的 syscall result delivery 规则。
 - user-copy 是否使用手写汇编 exception table，还是统一 fault context metadata。
 - 是否引入 annotated `user_ptr<T>` 类型帮助静态审计。
+
+### Phase 3 Receive Result Delivery 补充
+
+Phase 3 endpoint receive 需要写回 inline payload、metadata 和 receiver-local capability handles。
+因此实现前必须补齐 fault-safe `copy_to_user`，并明确 writable user range 与 concurrent
+unmap/protect 的稳定化协议。
+
+状态改变型 receive 不允许：
+
+```text
+publish target capability / dequeue message
+    -> copy_to_user fails
+    -> caller 无法判断 commit 是否发生
+```
+
+必须在 commit 前建立有界 output reservation/stabilization，先保证结果可交付，再原子 publish
+target entries 和 dequeue message。精确 transaction 见 `doc/dev/phase3-v1-abi.md`。

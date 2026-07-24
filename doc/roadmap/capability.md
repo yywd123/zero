@@ -383,6 +383,32 @@ commit 后即使用户 output buffer 无法写回，也不能简单撤销已完�
 
 IPC capability attachment 使用同一事务原则，但与 message enqueue 作为一个更大的原子提交：不能出现 capability 已移动而 message 未入队，或 message 入队但 attachment 未安装。
 
+### Phase 3 Message Escrow 补充
+
+状态：`CONFIRMED`
+
+Phase 3 endpoint attachment 需要内核内部 batch prepare/reserve/commit/abort，并允许 capability
+lineage node 位于 message escrow。一个 node 任意时刻只有一个有效 location：
+
+```text
+NONE
+TABLE(table, slot)
+ESCROW(message, attachment index)
+```
+
+- COPY 在 source 下创建 attenuated child，并在 send commit 时放入 escrow。
+- MOVE 不创建平行 authority，在 send commit 时从 source TABLE 原子迁移到 ESCROW。
+- send commit 前失败不改变 source；source invalidation 和完整 message publish 是同一线性化点。
+- receive 先预留不可 lookup 的 target slots并确定 future handles；ESCROW 到 receiver TABLE、全部
+  target entry publish 和 message dequeue 是同一线性化点。
+- receive output fault或 target quota failure发生在 commit 前时，message 保持在 queue head。
+- endpoint shutdown/discard 关闭 escrow authority；已成功 MOVE 的 authority不退回 sender。
+- blocking wait 不跨 sleep保留 cap reservation、escrow half-state或 user descriptor。
+- blocking operation 需要稳定 authority guard；revoke 必须能结束依赖该 lineage 的无限 wait。
+
+精确内部 API 名称和数据结构不属于用户 ABI，但必须证明 prepared entry不可 lookup、abort资源
+闭合和 multi-attachment all-or-nothing。阶段 API 设计见 `doc/dev/phase3-v1-abi.md`。
+
 ### 采用原因
 
 - duplicate 支持同 process 的 fd/runtime alias 和独立 close。

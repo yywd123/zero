@@ -9,7 +9,9 @@
 - 当前 dirty tree 的软件与 QEMU Gate 为 **PASS**。
 - clean-commit code-candidate manifest 为 **PENDING**。
 - 非 OVMF 和真机硬件发布矩阵为 **PENDING**。
-- Phase 3 endpoint、waitset 和 futex 用户 ABI 仍冻结，当前只有内部 `wqueue`/`ipcbuf` 原型。
+- Phase 3 endpoint、immutable memory slice、formal wait registration、一次性 wait token 和 private
+  futex 的架构语义已确认；精确 syscall/descriptor/rights/limit 仍待 ABI review，当前只有内部
+  `wqueue`/`ipcbuf` 原型且禁止直接公开。用户 waitset 保留到 Phase 6。
 - 最新外部复审未发现核心数据结构背离当前设计；主要差距均已标记为 Phase 3 或长期性能目标。
 - roadmap 已明确映射长期 `DYING` 到实现 `THREAD_EXITED`，并把内部 `PROCESS_FINALIZING` 归入
   不可逆 teardown；kobject 概念 identity 与完整 deferred-reaper 布局也已区分。
@@ -109,9 +111,10 @@ QEMU/q35/OVMF Gate 不替代以下外部证据：
 ## 下一阶段
 
 1. 提交并在 clean tree 运行 `make phase2-release-candidate`。
-2. 完成并归档正式硬件矩阵。
-3. Phase 3 开始前先建立 capability-backed endpoint、wait registration 和 futex teardown 协议。
-4. 扩大 CPU、mapping 或实时目标前，再实施 resident mask、range shootdown 和 derivation lock 分片。
+2. 并行推进并归档正式硬件矩阵；它不替代也不阻塞已经明确的软件架构工作。
+3. Review `doc/dev/phase3-v1-abi.md` 中的 `PROPOSED` 编号、layout、rights 和 limit。
+4. 按 `doc/dev/phase-workflow.md` 依次落地公共头文件、底层机制、endpoint 和 futex 实现。
+5. 扩大 CPU、mapping 或实时目标前，再实施 resident mask、range shootdown 和 derivation lock 分片。
 
 ## 相关文档
 
@@ -121,3 +124,5 @@ QEMU/q35/OVMF Gate 不替代以下外部证据：
 - 并发协议：`doc/dev/concurrency-architecture.md`
 - 当前能力与阅读入口：`README.md`
 - 长期设计：`doc/roadmap/`
+- Phase 3 API/ABI：`doc/dev/phase3-v1-abi.md`
+- Phase 推进流程：`doc/dev/phase-workflow.md`

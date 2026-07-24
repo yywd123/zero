@@ -189,10 +189,16 @@ THREAD_TERMINATE
 
 - IPC 无 WAIT flag 即 nonblocking；WAIT 使用 absolute monotonic deadline，`UINT64_MAX` 表示无限等待。
 - 同优先级 waiter FIFO wake-one；scheduler 决定实际运行顺序。
-- Phase 1 每 thread 同时只允许一个 active blocking kernel wait registration。
+- Phase 3 V1 每 thread 同时只允许一个 active blocking kernel wait registration。
 - wake 后从头重新验证/重试，不跨 sleep 保存 capability reservation 或 user-copy descriptor。
-- Phase 1 不实现 signal interruption/`-EINTR`。
+- Phase 3 V1 不实现 signal interruption/`-EINTR`。
 - WRITABLE readiness 必须针对完整请求的 message、attachment 和 quota admission，而不是仅有一个空 slot。
+- Endpoint V1 使用单 mailbox kobject，以 SEND/RECEIVE/SHUTDOWN/INSPECT rights 分权。
+- capability close 不等于 endpoint shutdown；shutdown 是显式 peer-visible object operation。
+- 显式 wait cancel 使用一次性 wait-token capability，支持 cancel-before-arm且不可复用。
+- memory attachment 只接受 immutable memory-slice capability；slice 是内核强制 range/protection
+  边界，receive 只安装 capability，不自动 mapping。
+- 用户可见 waitset、notification、call 和 completion 不属于 Phase 3，保留到 Phase 6。
 - futex 首版只支持 aligned 32-bit word。
 - private futex key 使用不可复用 address-space internal identity + aligned VA。
 - shared futex 要求显式 SHARED flag，并使用 memory object identity/generation + offset。
