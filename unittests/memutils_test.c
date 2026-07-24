@@ -1,101 +1,45 @@
-#include <stdio.h>
 #include <stdint.h>
+
 #include <utils/memutils.h>
 
-long strlen(const char *str) {
-	const char *s;
-	for (s = str; *s; ++s);
-	return (s - str);
-}
+#include "test.h"
 
-// 测试 memmove
-void test_memmove() {
-	char src[] = "Hello World";
-	char dest[20];
+bool memutils_test(void) {
+	uint8_t source[] = {0x10, 0x20, 0x30, 0x40, 0x50};
+	uint8_t destination[] = {0xaa, 0xaa, 0xaa, 0xaa, 0xaa, 0xaa, 0xaa};
 
-	// 基本测试
-	memmove(dest, src, strlen(src) + 1);
-	printf("memmove test 1: %s\n", dest);
+	TEST_CHECK(memcpy(destination + 1, source, sizeof(source))
+		== destination + 1);
+	TEST_CHECK(destination[0] == 0xaa && destination[6] == 0xaa);
+	TEST_CHECK(memcmp(destination + 1, source, sizeof(source)) == 0);
+	TEST_CHECK(memcpy(destination, source, 0) == destination);
 
-	// 重叠测试 - dest 在 src 之后
-	memmove(src + 6, src, 5);
-	printf("memmove test 2: %s\n", src);
+	uint8_t overlap_right[] = {0, 1, 2, 3, 4, 5, 6, 7};
+	const uint8_t expected_right[] = {0, 1, 0, 1, 2, 3, 4, 5};
+	TEST_CHECK(memmove(overlap_right + 2, overlap_right, 6) == overlap_right + 2);
+	TEST_CHECK(memcmp(overlap_right, expected_right, sizeof(overlap_right)) == 0);
 
-	// 重叠测试 - dest 在 src 之前
-	memmove(src, src + 6, 5);
-	printf("memmove test 3: %s\n", src);
-}
+	uint8_t overlap_left[] = {0, 1, 2, 3, 4, 5, 6, 7};
+	const uint8_t expected_left[] = {2, 3, 4, 5, 6, 7, 6, 7};
+	TEST_CHECK(memmove(overlap_left, overlap_left + 2, 6) == overlap_left);
+	TEST_CHECK(memcmp(overlap_left, expected_left, sizeof(overlap_left)) == 0);
 
-// 测试 memcpy
-void test_memcpy() {
-	char src[] = "Hello World";
-	char dest[20];
+	uint8_t filled[] = {0xcc, 0, 0, 0, 0, 0xcc};
+	TEST_CHECK(memset(filled + 1, 0x5a, 4) == filled + 1);
+	TEST_CHECK(filled[0] == 0xcc && filled[5] == 0xcc);
+	for(size_t i = 1; i < 5; ++i) TEST_CHECK(filled[i] == 0x5a);
 
-	// 基本测试
-	memcpy(dest, src, strlen(src) + 1);
-	printf("memcpy test 1: %s\n", dest);
-}
+	const uint8_t lower[] = {0x00, 0x7f};
+	const uint8_t higher[] = {0x00, 0x80};
+	TEST_CHECK(memcmp(lower, higher, sizeof(lower)) < 0);
+	TEST_CHECK(memcmp(higher, lower, sizeof(lower)) > 0);
+	TEST_CHECK(memcmp(lower, higher, 1) == 0);
 
-// 测试 memcmp
-void test_memcmp() {
-	char s1[] = "Hello";
-	char s2[] = "Hello";
-	char s3[] = "Hellp";
+	uint8_t run[] = {2, 2, 2, 3, 3, 4};
+	TEST_CHECK(memdiff(run, sizeof(run), 2) == 3);
+	TEST_CHECK(memdiff(run + 3, 2, 3) == 2);
+	TEST_CHECK(memdiff(run, sizeof(run), 9) == 0);
+	TEST_CHECK(memdiff(run, 0, 2) == 0);
 
-	// 相等测试
-	int result = memcmp(s1, s2, 5);
-	printf("memcmp test 1: %d\n", result);
-
-	// 不等测试
-	result = memcmp(s1, s3, 5);
-	printf("memcmp test 2: %d\n", result);
-
-	// 部分相等测试
-	result = memcmp(s1, s3, 4);
-	printf("memcmp test 3: %d\n", result);
-}
-
-// 测试 memset
-void test_memset() {
-	char buffer[20];
-
-	// 基本测试
-	memset(buffer, 'A', 10);
-	buffer[10] = '\0';
-	printf("memset test 1: %s\n", buffer);
-
-	// 零测试
-	memset(buffer, 0, 10);
-	printf("memset test 2: %s\n", buffer);
-}
-
-// 测试 memdiff
-void test_memdiff() {
-	uint8_t buffer[] = {2, 2, 2, 3, 3, 3, 4, 4, 4, 4};
-
-	// 基本测试
-	size_t count = memdiff(buffer, 10, 2);
-	printf("memdiff test 1.1: %zu\n", count);
-
-	count = memdiff(buffer + 3, 7, 3);
-	printf("memdiff test 1.2: %zu\n", count);
-
-	// 不存在测试
-	count = memdiff(buffer, 10, 5);
-	printf("memdiff test 2: %zu\n", count);
-
-	// 边界测试
-	count = memdiff(buffer, 0, 2);
-	printf("memdiff test 3: %zu\n", count);
-}
-
-int memutils_test(int argc, char **argv) {
-  printf("memutils_test: start\n");
-	test_memmove();
-	test_memcpy();
-	test_memcmp();
-	test_memset();
-	test_memdiff();
-	printf("memutils_test: end\n");
-	return 0;
+	return true;
 }

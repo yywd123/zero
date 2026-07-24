@@ -14,6 +14,14 @@ typedef struct driver {
   list_node_t node;
 } driver_t;
 
+/*
+ * Release boundary: this registry is immutable after boot and has no
+ * remove/quiesce/resource-claim protocol.  A probe may return 1 only when all
+ * retained state is permanently owned by the bound driver.  Diagnostic probes
+ * must tear down hardware/DMA state and return 0; runtime/hotplug and userspace
+ * driver authority must not be built on this interface.
+ */
+
 typedef struct bus {
   const char *name;
   list_node_t devices;
@@ -30,7 +38,7 @@ typedef struct device {
 	list_node_t sibling;
   list_node_t children;
   struct device *parent;
-	
+
 	bus_t *bus;
   driver_t *driver;
 
@@ -41,7 +49,10 @@ typedef struct device {
   struct resource *resources;
   int nr_resources;
   int irq;
+  bool irq_valid;
 } device_t;
 
-void device_init(device_t *dev, const char *name, bus_t *bus);
+/* 初始化并复制 name；字符串分配失败返回 -ENOMEM，dev 不会被发布。 */
+int device_init(device_t *dev, const char *name, bus_t *bus);
+void device_deinit(device_t *dev);
 void device_dump_tree(device_t *root);

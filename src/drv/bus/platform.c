@@ -9,7 +9,8 @@
 #include <uacpi/uacpi.h>
 
 static int platform_match_driver(device_t *dev, driver_t *drv) {
-  return drv->probe(dev) == 1;
+	int ret = drv->probe(dev);
+	return ret < 0 ? ret : ret == 1;
 }
 
 bus_t g_platform_bus = {
@@ -27,7 +28,10 @@ platform_device_t *platform_device_register(const char *name,
 	platform_device_t *dev = kmalloc(sizeof(platform_device_t), 0);
 	if(!dev) return NULL;
 
-	device_init(&dev->meta, name, &g_platform_bus);
+	if(device_init(&dev->meta, name, &g_platform_bus) != 0) {
+		kfree(dev);
+		return NULL;
+	}
 	dev->meta.parent = parent;
 
 	if(parent) list_append(&parent->children, &dev->meta.sibling);

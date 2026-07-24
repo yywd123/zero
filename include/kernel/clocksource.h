@@ -3,12 +3,11 @@
 typedef struct clocksource {
 	const char *name;
 	uint64_t (*read)(void);
-	uint64_t period_fs;  // 飞秒/tick，原始值不做精度削
+	uint64_t period_fs;  // 每一刻经过的飞秒数
 } clocksource_t;
 
-void clocksource_init(void);
+/* 启动期一次性发布静态 clocksource；当前不支持运行时替换或注销。 */
 void clocksource_register(clocksource_t *cs);
-void clocksource_unregister(void);
 uint64_t clocksource_read(void);
 uint64_t clocksource_ns(void);
 void clocksource_busywait(uint64_t ns);

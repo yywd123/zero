@@ -1,4 +1,10 @@
-# AHCI 驱动
+# AHCI 启动期诊断器
+
+> 发布边界：当前代码只在单线程启动阶段临时取得控制器所有权并执行
+> IDENTIFY。它没有块设备 ABI、IRQ 生命周期、热插拔或通用 remove 回调，因此不会把
+> PCI device 标记为已绑定。探测结束会停止所有 port DMA、释放全部 DMA backing、恢复
+> GHC/PCI Command（IRQ enable 保持关闭）；若硬件无法 quiesce，内核 fail-stop，禁止带着
+> 失控 DMA 继续启动。
 
 ## 1. 从 PCI 到 AHCI
 
@@ -10,12 +16,14 @@ pci_enumerate()            ← kernel_main() 调用，发现并记录所有 PCI 
        └─ ahci_probe()    ← class 0x010601 匹配
 ```
 
-`ahci_probe()` 完成：
+`ahci_probe()` 临时完成：
 - 从 PCI BAR5 读出 ABAR（AHCI Base Address Register）物理地址
 - 通过 `vmem_higher_half()` 映射到更高半虚拟地址
 - 读取 CAP / PI 寄存器获得端口信息
 - 设置 GHC.AE（AHCI Enable）位，启用 AHCI 模式
 - 对每个已实现的端口调用 `ahci_probe_port()`
+- 停止所有端口并回收 CLB、Rx FIS、command table 和 IDENTIFY buffer
+- 恢复进入 probe 前的 GHC 与 PCI Command，返回未绑定
 
 ### BAR5 解码
 
@@ -47,7 +55,6 @@ bit 4:0   = NP (Number of Ports - 1)
 bit 13:8  = NCS (Number of Command Slots - 1)
 bit 18    = SAM (AHCI-only mode)
 bit 20    = SSS (Staggered Spin-up)
-bit 27    = SSS (Staggered Spin-up)
 bit 30    = NCQ (Native Command Queuing)
 bit 31    = 64 (64-bit DMA capable)
 ```
@@ -300,78 +307,20 @@ System Memory (物理内存):
 字节 16-19：Reserved
 ```
 
-## 5. Slot 布局抽象层
+## 5. 当前命令头编码
 
-### 为什么需要
-
-AHCI 规范定义的命令头 DWORD 布局和 Intel 实际硬件/驱动使用的布局**不一致**。两个 DW0-DW1 的差异：
-
-```
-               Intel (ICH9/Linux/QEMU)     AHCI 1.3 Spec
-DW0 bits 4:0:     CFL                          PRDTL
-DW0 bits 15:5:    flags (A/W/P/R/B/C)          PRDTL (cont.)
-DW0 bits 31:16:   PRDTL                        reserved
-DW1 bits 4:0:     reserved (PRDBC)             CFL
-DW1 bits 31:5:    reserved (PRDBC)             flags + PMP
-```
-
-其他所有 AHCI 寄存器（ABAR MMIO）在不同实现上布局一致，唯 一差异就在这 4 个 DWORD 的 bits 划分。
-
-### ahci_field_t + 专用 encoder/decoder
+当前实现直接按 AHCI command-header 的固定 DWORD 布局编码，不存在运行时 layout 或
+controller-specific quirk 选择：
 
 ```c
-typedef struct {
-    uint8_t dword;     // DW0-DW3
-    uint8_t lo;        // 起始 bit
-    uint8_t width;     // 宽度
-} ahci_field_t;
+ahci_chead_write_cfl(cl, 0, 5);          // DW0 bits 4:0
+ahci_chead_write_prdtl(cl, 0, 1);        // DW0 bits 31:16
+ahci_chead_write_ctba_lo(cl, 0, ct_paddr);       // DW2
+ahci_chead_write_ctba_hi(cl, 0, ct_paddr >> 32); // DW3
 ```
 
-两套预置 layout：
-
-```c
-// Intel 事实标准（默认）
-const ahci_slot_layout_t ahci_layout_intel = {
-    .cfl     = { 0, 0, 5 },     // DW0 bit 0
-    .prdtl   = { 0, 16, 16 },   // DW0 bit 16
-    .prdbc   = { 1, 0, 32 },    // DW1 整个
-    .atapi   = { 0, 5, 1 },
-    .write   = { 0, 6, 1 },
-    .ctba_lo = { 2, 0, 32 },
-    .ctba_hi = { 3, 0, 32 },
-};
-
-// AHCI 1.3 规范布局（用于非 Intel 控制器）
-const ahci_slot_layout_t ahci_layout_spec = {
-    .cfl     = { 1, 0, 5 },     // DW1 bit 0
-    .prdtl   = { 0, 0, 16 },    // DW0 bit 0
-    .prdbc   = { 0, 16, 8 },    // DW0 bit 16
-    .atapi   = { 1, 5, 1 },
-    .write   = { 1, 6, 1 },
-    .ctba_lo = { 2, 0, 32 },
-    .ctba_hi = { 3, 0, 32 },
-};
-```
-
-Encoder 每个 field 一个，编译后就是单条 `(v & mask) << lo`：
-
-```c
-cl_vaddr[0] = ahci_enc_cfl(l, 5)       // CFL=5 → 布局适配后放到正确 bit
-            | ahci_enc_prdtl(l, 1);     // PRDTL=1
-cl_vaddr[1] = 0;                         // status (HBA 写回)
-cl_vaddr[2] = (uint32_t)ct_paddr;       // ctba_lo
-cl_vaddr[3] = (uint32_t)(ct_paddr >> 32); // ctba_hi
-```
-
-Probe 时选择 layout，后续所有 slot 读写自动适配：
-
-```c
-ctrl->layout = &ahci_layout_intel;      // 默认
-// 遇到非 Intel 控制器时:
-if (need_quirk) ctrl->layout = &ahci_layout_spec;
-```
-
-新硬件出现时只需要加一行新 layout 表 + 一行设备匹配——不需要改命令提交逻辑。
+这些 helper 定义在 `include/drv/ahci.h`。如果后续真实硬件需要 controller quirk，必须
+依据硬件资料单独登记和验证，不能假设存在另一套通用的 command-header layout。
 
 ## 6. IDENTIFY DEVICE 完整流程
 
@@ -521,7 +470,8 @@ QEMU 的 AHCI 实现基于 Intel ICH9 芯片组。`-machine q35` 提供的恰好
 - AHCI 版本 1.0 (VS = 0x10000)
 - 6 个端口（CAP NP = 5，PI = 0x3F）
 - 32 个命令槽（CAP NCS = 31）
-- 不支持 NCQ（我们的实现在 CAP 中禁用了 NCQ 位）
-- command slot 布局 = Intel 事实标准（`ahci_layout_intel`）
+- 当前驱动只提交 slot 0 的 non-NCQ IDENTIFY 命令，不修改只读的 CAP 能力位
+- command header 使用 `include/drv/ahci.h` 中的固定 AHCI 编码 helper
 
-实际 ICH9 以外的控制器（如 Marvell 88SE9230、AMD SB7xx 等）可能遵循 AHCI 1.3 规范的 DW0/DW1 划分。遇到时切 `ahci_layout_spec`。
+真实 ICH9 以外控制器尚未覆盖；接入前需要验证 BIOS ownership handoff、DMA 地址能力、
+端口停止/恢复和错误恢复路径。

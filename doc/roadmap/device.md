@@ -1,0 +1,657 @@
+# Device、PIO、MMIO、IRQ 与 DMA
+
+本文记录 Zero 的用户态 driver、device ownership、传统 port I/O、MMIO、IRQ、DMA 和 IOMMU 约定。
+
+## Ring 3 Driver 的 TSS I/O Permission Bitmap
+
+状态：`CONFIRMED`
+
+### 决定范围
+
+本决策确定 ring 3 driver 是否可以直接执行传统 x86 port I/O 指令，以及 TSS I/O permission bitmap 的所有权、切换和撤销原则，不决定：
+
+- PIO resource capability 的最终 rights 编码。
+- I/O port interval allocator 的具体数据结构。
+- grant/revoke syscall 的名称和参数。
+- Phase 1 是否立即实现 direct PIO。
+- virtual machine 或 nested virtualization 的 I/O interception。
+
+### 决策
+
+Zero 长期保留 ring 3 driver 直接执行传统 x86 port I/O 指令的能力，但权限必须由 capability 和 TSS I/O permission bitmap 精确限制。
+
+基本模型：
+
+- 默认所有 ring 3 process 禁止全部 port I/O。
+- driver manager 不能仅凭 port number 授权；它必须持有对应 device/PIO resource capability。
+- 内核根据合法 resource capability，为目标 driver process 建立或更新 PIO permission set。
+- PIO permission 归属于 process，而不是单个 thread；同一 process 的 thread 共享 address space、capability space 和直接 PIO 权限。
+- 每个 CPU 拥有自己的 TSS 和实际供硬件读取的 I/O permission bitmap。
+- scheduler dispatch 用户 thread 时，确保当前 CPU TSS bitmap 与该 thread 所属 process 的 PIO permission set 和 generation 一致。
+- CPU idle 或运行无 direct-PIO authority 的 process 时，TSS bitmap 必须处于 deny-all 状态。
+- 用户态始终保持 `IOPL=0`，不通过提高 IOPL 允许通用 I/O。
+
+硬件不会修改 I/O permission bitmap，因此 context switch 不需要从 TSS “保存”变化。切换操作是把目标 process 的授权状态安装或同步到当前 CPU 的 per-CPU TSS bitmap：
+
+```text
+process PIO policy
+    ports/ranges + generation
+
+CPU dispatches thread from process
+    -> compare installed process/generation
+    -> if different, install target bitmap into this CPU TSS
+    -> return to ring 3
+
+ring 3 driver
+    -> IN/OUT instruction
+    -> CPU consults current TSS IOPB
+    -> allowed port executes directly
+    -> denied port raises #GP
+```
+
+禁止访问的 port 产生用户态 `#GP`，并遵守 `entry-abi.md` 的用户 fault policy。未被合法处理时，默认终止整个 driver process并触发 device resource revocation。
+
+### TSS 与 Bitmap 规则
+
+- TSS `iopb` offset 必须显式设置。
+- deny-all 场景可以使用完整全 1 bitmap，或把 `iopb` 设置到 TSS limit 之外；实际实现必须统一，不能保留默认零值。
+- 允许 direct PIO 时，TSS limit 必须覆盖 bitmap 和 x86 要求的结尾 sentinel byte。
+- bitmap 中 bit 为 0 表示允许对应 port，bit 为 1 表示拒绝。
+- bitmap 尾部必须提供值为 `0xff` 的额外 terminator/sentinel byte，防止跨边界访问绕过检查。
+- 8/16/32-bit I/O 必须要求操作覆盖的全部 port bytes 都被授权。
+- string I/O 指令和 REP I/O 若被允许，仍只能访问 bitmap 授权的 port；是否在初期主动禁止或限制以后单独决定。
+
+### Context Switch 与缓存
+
+process 的 PIO policy 可以用规范化 port interval set 和 materialized bitmap 表达。每次 thread switch 不必无条件复制完整 bitmap：
+
+- per-CPU 状态记录当前安装的 PIO owner process/debug ID 和 policy generation。
+- 切换到同一 process 的另一个 thread，且 generation 未变化时，不需要重新安装 bitmap。
+- 切换到不同 process、policy generation 改变或进入 idle 时，必须更新为目标 bitmap或 deny-all。
+- bitmap 更新必须在返回 ring 3 之前完成。
+- 初期可以直接复制完整 bitmap以优先保证正确性；后续再使用 dirty-word/range update 等优化。
+
+不能让 TSS bitmap 直接指向 process 内可被其他 CPU 并发修改的共享内存，因为硬件读取与 policy update 之间需要明确同步。每 CPU TSS 使用自己的稳定 bitmap storage。
+
+### Grant 与 Revocation
+
+授权流程：
+
+```text
+validate device/PIO resource capability
+    -> validate requested port range is within resource
+    -> reject overlap/conflicting ownership
+    -> update process PIO policy
+    -> increment policy generation
+    -> synchronize CPUs running that process
+    -> permission visible on next safe return to ring 3
+```
+
+撤销流程：
+
+```text
+mark PIO authority revoked
+    -> prevent new grants/uses through kernel API
+    -> increment policy generation
+    -> identify CPUs running target process
+    -> request owning CPUs enter kernel/safe point
+    -> install deny-all or updated bitmap
+    -> acknowledge synchronization
+    -> only then consider direct PIO access revoked
+```
+
+- 撤销不能只更新 process metadata并等待未来自然 context switch。
+- driver process 可能正在其他 CPU 的 ring 3 中直接执行 `IN/OUT`，因此 revoke 必须同步 active CPUs。
+- device reset、driver death、claim revocation 和 process DYING 都必须触发 PIO revocation。
+- 对正在执行的单条 I/O 指令无法“回滚”；撤销保证是在同步完成后不再允许新的 direct I/O。
+- process DYING 后不得返回 ring 3 继续使用旧 bitmap。
+
+### 保留与禁止范围
+
+direct PIO capability 只能覆盖 driver 实际拥有的 device port ranges。即使在 debug mode 或 driver process 中，也不能默认开放平台全局端口。
+
+默认禁止直接授权：
+
+- PCI configuration mechanism `0xcf8/0xcfc`。
+- PIC、PIT 等由内核全局拥有且会影响系统调度/中断的端口，除非未来明确移交整个控制器。
+- system reset、power-management 和 firmware global-control ports。
+- 可影响其他 device/resource domain 的 bridge 或 platform control ports。
+- 任何未由 resource manager 证明归属目标 device claim 的范围。
+
+PCI config、MSI、bus master、BAR 和 power state 继续通过受控 kernel mechanism/broker 管理，不能因 driver 获得某个 PIO BAR 就开放任意 PCI config access。
+
+### Mediated PIO 与 Direct PIO 的关系
+
+初期可以先提供 mediated syscall：
+
+```text
+pio_read8/16/32
+pio_write8/16/32
+```
+
+mediated PIO 和 direct IOPB PIO 使用同一 resource capability 与 ownership policy：
+
+- mediated path 适合早期实现、低频访问、审计和不希望安装 direct bitmap 的 driver。
+- direct path 适合性能敏感或大量传统 I/O 的 ring 3 driver。
+- direct path 是优化后的授权执行方式，不是绕过 capability 的第二套权限系统。
+- driver protocol 不应假设所有架构都支持 x86 IOPB；跨架构 runtime 可以回退到 mediated mechanism。
+
+### 采用原因
+
+- 传统串口、PS/2、部分 ACPI/平台设备和 legacy PCI device 仍依赖 port I/O。
+- 逐次 syscall 代理高频 `IN/OUT` 会产生不必要的 entry/exit 开销。
+- TSS IOPB 能以单 port 粒度在 CPL3 执行硬件检查，同时保持 IOPL=0。
+- process-owned policy 与 per-CPU installed bitmap 适配当前统一 process/thread 和 per-CPU TSS 模型。
+- generation 检查避免同 process thread switch 时重复复制完整 8 KiB bitmap。
+- 保留 mediated fallback 可以分阶段实现，并支持审计或非 x86 平台。
+
+### 不采用的方案
+
+不采用给 driver 设置 `IOPL=3`。
+
+主要原因：
+
+- driver 将可以访问全部 65536 个 I/O ports。
+- capability 和 device resource ownership 无法限制实际硬件访问。
+- driver compromise 可以修改系统全局控制器、PCI config 和 reset port。
+
+不采用每个 thread 独立拥有 PIO policy 的默认模型。
+
+主要原因：
+
+- device claim 和 driver authority属于 process 资源域。
+- 同一 driver process 内线程通常需要一致硬件权限。
+- per-thread bitmap 增加 memory 和 context-switch cost，却没有当前具体隔离需求。
+- 如未来需要 worker 级最小权限，应通过拆分 driver process/执行域或另行确认 thread-scoped authority。
+
+不采用仅更新共享 policy、等待下次普通调度时自然撤销。
+
+主要原因：
+
+- target driver 可能持续在 ring 3 运行并执行 direct I/O。
+- revoke 返回后权限仍实际有效会破坏 capability revocation 语义。
+
+### 实现不变量
+
+- 所有 CPU 的 TSS IOPB 默认 deny-all。
+- user RFLAGS 返回路径必须强制 `IOPL=0`。
+- direct PIO grant 必须来源于目标 process 有权接收的 device/PIO resource capability。
+- process policy 和 per-CPU installed bitmap 必须有 generation 或等价一致性标识。
+- CPU 返回 ring 3 前，installed bitmap 必须匹配 current process 和当前 policy generation。
+- bitmap copy/update 期间不得返回用户态，也不得让硬件读取半更新 policy。
+- revoke 完成前必须同步所有正在运行目标 process 的 CPUs。
+- process DYING/DEAD、device claim revoked 或 driver death 后，不能保留 direct PIO authority。
+- 16/32-bit 和 string I/O 不得跨越未授权 port bit。
+- denied I/O 产生用户 `#GP`，不能升级为 kernel fault。
+- debug capability 不自动赋予 PIO authority。
+- direct PIO 不自动赋予 MMIO、PCI config、IRQ、DMA 或 reset authority。
+- CPU offline/online 和 TSS reinitialization 后必须恢复 deny-all，直到 scheduler 安装合法 policy。
+
+### 专题影响
+
+- `execution.md` 的 process 需要 PIO policy/generation，per-CPU state 需要 installed owner/generation。
+- `entry-abi.md` 必须在用户返回路径强制 IOPL=0，并把 denied PIO `#GP` 作为用户 process fault。
+- `capability.md` 需要定义 PIO resource capability、rights attenuation、process grant 和 revocation。
+- `services.md` 的 driver manager 负责根据 device claim 派生最小 PIO ranges。
+- `debugging.md` 的 driver debugging 不得绕过 PIO resource authority。
+- `testing.md` 需要覆盖 allow/deny、跨宽度访问、SMP revoke、same-process switch cache 和 driver death cleanup。
+- `phases.md` 可以先实现 mediated PIO，再加入 process policy 与 per-CPU IOPB direct path。
+
+### 未决问题
+
+- direct PIO 首次进入哪个实施阶段。
+- process PIO policy 使用完整 bitmap、interval set，还是同时维护二者。
+- grant/revoke 是否允许 process 自己用已持有 resource capability配置，还是只能由 driver manager 操作。
+- string I/O 和 REP I/O 是否在首版 direct PIO 中开放。
+- policy update 时采用 stop-the-world、targeted IPI safe point 还是 return-to-user lazy barrier；无论选择哪种，revoke 返回前必须完成同步。
+- direct PIO 操作是否需要可选 trace/audit hardware support 或 sampling。
+
+## Device Tree、Claim 与 Resource Capability 的分层
+
+状态：`CONFIRMED`
+
+### 决定范围
+
+本决策确定从 ACPI/PCI/platform 信息构造的 device tree 如何参与 driver 匹配和资源授权，以及 device descriptor、device claim、resource capability 和硬件执行机制之间的关系，不决定：
+
+- device tree 最终由 ring 0 还是 ring 3 的哪一组件维护。
+- ACPI namespace 迁移到 ring 3 的具体阶段。
+- driver manifest 和匹配规则格式。
+- claim syscall 和 resource enumeration protocol。
+- isolation group、reset group 的具体算法。
+
+### 决策
+
+设备访问分为四层：
+
+```text
+device tree / descriptor
+    discovery and description
+
+device claim
+    exclusive ownership and lifecycle boundary
+
+resource capability
+    actual process-bound authority
+
+hardware enforcement mechanism
+    TSS IOPB / page table / IRQ object / IOMMU
+```
+
+#### Device Tree 与 Descriptor
+
+内核启动期或可信 device manager 根据 ACPI、PCI 和 platform discovery 构造规范化 device graph。device node 可以包含：
+
+```text
+identity
+    ACPI path, HID, CID, UID
+    PCI segment:BDF, vendor/device/class
+    platform identity
+
+state
+    discovered, unbound, claimed, active, quiescing, failed, removed
+
+resources
+    PIO ranges
+    MMIO ranges/BARs
+    IRQ/GSI/MSI possibilities
+    DMA constraints
+    controlled PCI config operations
+    reset/power dependencies
+
+relationships
+    parent/children
+    isolation group
+    reset group
+    shared resource dependencies
+```
+
+device descriptor 只说明系统发现了什么，不直接授予访问权限。用户态不能把自报的 descriptor、physical address、GSI 或 port number 当作 authority。
+
+ACPI `_CRS`、PCI BAR 和 platform 固定资源应尽量归一化为 typed resource descriptor：
+
+```text
+RESOURCE_PIO
+RESOURCE_MMIO
+RESOURCE_IRQ
+RESOURCE_DMA_CONSTRAINT
+RESOURCE_BUS_CONFIG
+RESOURCE_RESET
+RESOURCE_POWER
+```
+
+descriptor 中可以包含 base/length、trigger/polarity、cache policy、address width 等数据，但 driver 必须持有相应 capability 才能实际使用。
+
+#### Device Manager 与 Claim
+
+ring 3 device/driver manager 负责：
+
+- 枚举其有权管理的 device namespace。
+- 根据 identity、properties 和 driver manifest 匹配 driver。
+- 请求 claim 目标 device。
+- 启动 driver process。
+- 将经过衰减的 device/resource capabilities 作为 bootstrap capabilities 传入。
+- 观察 driver death 并决定 restart/rebind policy。
+
+claim 成功前，内核可信机制至少验证：
+
+- device 当前允许被 claim。
+- 没有冲突 owner。
+- isolation group 是否可安全分配。
+- reset group 和共享资源依赖是否允许独立控制。
+- resource ranges 与全局 resource ownership database 一致。
+- 当前 generation/state 未发生变化。
+
+device claim capability 表示对该 device 当前 claim generation 的所有权，不是设备树节点指针，也不是全局 device ID。
+
+#### Resource Capability 派生
+
+claim owner 可以在 policy 允许范围内获得或派生该 device 的资源 capability，例如：
+
+```text
+device claim capability
+    -> PIO resource capability
+    -> MMIO resource capability
+    -> IRQ capability
+    -> DMA/domain authority
+    -> controlled PCI config capability
+    -> reset capability
+```
+
+driver 通常获得驱动该设备所需的完整资源集合，但不是无条件获得 node 下所有描述内容：
+
+- inspect-only identity/property 不等于操作 authority。
+- shared/global resource 需要单独仲裁。
+- parent bridge、controller 或 platform-global resource 不因 claim child 自动下放。
+- capability 可以只覆盖 resource 的子范围或 rights 子集。
+- resource capability 必须绑定 device claim generation；reset、remove 或 rebind 后旧 capability 失效。
+
+普通 driver 默认只获得：
+
+- 自己的 device capability。
+- 启动和协议所需的只读 descriptor/properties。
+- 已派生给自己的 resource capabilities。
+- policy 明确允许的有限 parent relationship 信息。
+
+普通 driver 不默认获得完整 device tree 的枚举和管理能力。
+
+#### Hardware Enforcement
+
+不同 resource capability 使用不同内核机制落实：
+
+```text
+PIO capability
+    -> mediated pio syscall
+    -> or process PIO policy + per-CPU TSS IOPB
+
+MMIO capability
+    -> validated user mapping
+    -> resource bounds + NX + cache type
+
+IRQ capability
+    -> IRQ object
+    -> notification/waitset + ack/unmask
+
+DMA authority
+    -> DMA object
+    -> page pin + IOVA + IOMMU domain
+
+PCI config capability
+    -> filtered broker operations
+    -> no raw ECAM/CF8-CFC access
+```
+
+device tree 是描述/发现平面，claim 是所有权边界，resource capability 是实际授权，IOPB/page table/IRQ/IOMMU 是执行机制。
+
+### 示例
+
+Legacy UART：
+
+```text
+platform.uart0
+    PIO [0x3f8, 8]
+    IRQ 4
+
+device manager claims platform.uart0
+    -> uart claim capability
+
+kernel derives
+    -> PIO capability for 0x3f8-0x3ff
+    -> IRQ capability for IRQ 4
+
+driver bootstrap receives local handles
+    -> install direct PIO or use mediated PIO
+    -> bind IRQ notification
+```
+
+PCI MMIO device：
+
+```text
+pci:0000:00:02.0
+    BAR0 MMIO [base, length], prefetchable
+    MSI capability
+
+device manager claims function
+    -> device claim
+    -> BAR0 resource capability
+    -> IRQ/MSI capability
+
+driver maps BAR0
+    -> offset/length checked
+    -> user RW or R, NX
+    -> UC/WC selected by resource policy
+```
+
+driver 不获得 BAR 外的 physical range，也不能因持有 BAR capability 访问任意 PCI config、其他 function 或 parent bridge。
+
+### Shared 与 Global Resource
+
+以下资源不能因 claim 一个 node 自动全部下放：
+
+- parent PCI bridge configuration 和 windows。
+- 整个 PCI ECAM 或 `0xcf8/0xcfc`。
+- LAPIC、IOAPIC 和 platform interrupt controller。
+- ACPI PM/SMI global registers。
+- shared GPIO、clock、reset 或 power controller。
+- 同一 IOMMU/reset/isolation group 中其他 function 的资源。
+- system reset 和全局 power control。
+
+这些资源需要：
+
+- 保留在 kernel mechanism 中。
+- 由专门 controller service 拥有并提供协议。
+- 或通过更高层 group claim 整体分配。
+
+具体选择在各 resource/controller 专题确认。
+
+### Trust Boundary
+
+即使未来 ACPI namespace 和完整 device manager 运行在 ring 3，最终硬件授权仍由内核可信资源控制层验证。
+
+ring 3 service 可以提出：
+
+```text
+claim this discovered device
+derive resource index N
+map this resource subrange
+```
+
+但不能仅声明：
+
+```text
+this process should access physical address X
+this driver owns port Y
+deliver GSI Z to me
+```
+
+内核需要根据可信 discovery snapshot、受控 PCI config、resource ownership database、generation 和 claim state 重新验证。
+
+### 采用原因
+
+- 设备发现信息和实际权限明确分离。
+- driver manager 可以执行灵活匹配策略，而内核保持最终资源安全边界。
+- resource capability 精确表达最小权限和 generation，支持撤销、reset 和 rebind。
+- driver 不需要访问完整 device tree 即可操作自己的设备。
+- ACPI、PCI 和 platform device 可以通过统一 typed resource model 进入后续授权流程。
+- 专用硬件机制保留 PIO/MMIO/IRQ/DMA 各自正确的隔离与生命周期。
+
+### 不采用的方案
+
+不采用把 device tree node pointer 或全部裸 resource address 直接交给 driver。
+
+主要原因：
+
+- pointer 不是 capability，也无法稳定跨 address space。
+- node 生命周期、generation 和 reset 后 stale reference 难以控制。
+- driver 可以绕过 resource bounds、cache policy 和 shared-resource arbitration。
+
+不采用仅凭 device tree 可见性自动获得 resource authority。
+
+主要原因：
+
+- 可发现不等于可访问。
+- `/sys`、registry 或 inspect protocol 暴露节点后不能隐式扩大硬件权限。
+- 多个 driver 都可能看到同一 node，但只有 claim owner 可以使用资源。
+
+不采用让 ring 3 ACPI/device service 自报任意物理资源后内核无条件映射。
+
+主要原因：
+
+- compromised service 可以请求 kernel memory、其他 device BAR 或平台控制资源。
+- ring 3 policy service 不能成为物理资源真实性的唯一信任根。
+
+### 实现不变量
+
+- device descriptor 和 resource descriptor 本身不是授权凭据。
+- device claim 必须绑定 object identity 和 generation，不能只使用全局整数 ID。
+- 同一独占 device generation 同时最多有一个 claim owner。
+- resource capability 必须来源于有效 claim 或明确的上级 controller authority。
+- capability resource range 必须是 descriptor resource 的子集。
+- rights delegation 只能减少。
+- reset、remove、claim revoke 和 rebind 必须递增 generation，使旧 resource capability 失效。
+- shared/global resource 不得因 child claim 隐式授权。
+- driver process 只能使用安装在其 capability space 中的 local handles。
+- MMIO/PIO/IRQ/DMA 的最终内核操作必须重新验证 capability、generation 和 target process。
+- driver death/process DYING 必须启动 resource revoke，而不是等待 capability 自然关闭。
+- device manager 的完整树管理 authority 不得默认转移给 driver。
+- debug capability 不自动赋予 device tree 管理或 resource access authority。
+
+### 专题影响
+
+- `capability.md` 需要定义 device claim、resource derivation、generation 和 revocation tree。
+- `services.md` 需要定义 device manager、driver manifest、bootstrap capability 和 restart policy。
+- `memory.md` 的 MMIO mapping 只接受 MMIO resource capability，不接受裸 physical address。
+- `ipc.md` 可以传递 attenuated resource capability，但 transfer 必须服从 claim policy。
+- `vfs.md` 的 `/dev` 和 `/sys` node 只提供命名/inspect/connect，不直接包含 kernel pointer 或隐式 resource authority。
+- `testing.md` 需要覆盖 conflicting claim、stale generation、subrange derivation、driver death 和 shared resource denial。
+- `phases.md` 应先保留可信内核 discovery，再逐步把匹配和 device manager policy 移到 ring 3。
+
+### 未决问题
+
+- device tree 的 authoritative object 存储在内核还是 ring 3 device manager，及二者如何同步 generation。
+- resource descriptor 的稳定序列化 ABI 和版本。
+- driver bootstrap 是传单个 aggregate device capability，还是传一组已派生 resource capabilities。
+- shared controller resource 使用代理 service、subresource capability 还是 group ownership。
+- hotplug/remove 的 event、quiesce deadline 和 forced revoke 协议。
+
+## 最小安全 Device Claim Group
+
+状态：`CONFIRMED`
+
+### 决定范围
+
+本决策确定 caller 请求单个 device 时，内核如何决定实际 claim/revoke 单位，以及扩大到 group 时的显式确认要求，不决定：
+
+- PCI ACS、IOMMU group 和 reset dependency 的具体探测算法。
+- group descriptor 的最终序列化格式。
+- 一个 group 内由单 process 还是同 supervisor 下多个 process 协作。
+- SR-IOV、PASID、SVA 等高级隔离模型。
+- 无 IOMMU 平台的最终 trusted-driver policy。
+
+### 决策
+
+device manager 可以按单个 device node/function 发起 claim 请求，但该 node 只是请求目标，不保证是最终安全分配单位。
+
+内核可信 resource/isolation layer 计算包含目标 device 的最小安全 claim group。计算至少考虑：
+
+- IOMMU requester/domain isolation capability。
+- PCIe ACS 与 peer-to-peer forwarding 路径。
+- multifunction device 和共享 requester behavior。
+- reset dependency，包括 FLR、device-specific reset、secondary bus reset 和 platform reset 范围。
+- shared MMIO/PIO/IRQ/controller resource。
+- firmware reserved memory/RMRR 和不可分割 ownership constraint。
+- bridge、bus mastering 和 hotplug dependency。
+
+实际 claim 单位是该最小安全 group：
+
+```text
+request claim(device A)
+    -> compute minimum safe group G
+    -> return group members, reasons and resource summary
+    -> device manager explicitly accepts or rejects G
+    -> claim all members of G atomically
+```
+
+如果 group 只包含请求 device，可以直接继续普通单设备 claim。
+
+如果 group 包含额外 device/function：
+
+- 内核不能静默把额外成员和权限附带给 requester。
+- 必须向 device manager 明确返回完整成员集合、扩大原因和主要资源影响。
+- device manager 必须显式接受整个 group 后才能完成 claim。
+- group 内成员必须整体进入 compatible ownership domain。
+- group 的 claim、IOMMU attach、bus-master enable、quiesce、reset、revoke 和 release 按整体协调。
+- 不能把同一不可安全隔离 group 的成员同时分配给互不信任的 owner。
+
+claim group capability 表示当前 group generation 的所有权。单 member resource capability 从 group claim 派生，但不能脱离 group 生命周期继续有效。
+
+### Group 生命周期
+
+```text
+DISCOVERED/UNBOUND group
+    -> claim proposal
+    -> explicit accept
+    -> atomically CLAIMED
+    -> configure blocked/new IOMMU domain
+    -> derive member resource capabilities
+    -> ACTIVE
+
+driver death / revoke / remove / reset
+    -> group QUIESCING
+    -> stop all member resource access
+    -> mask/disable member IRQs
+    -> disable bus mastering for all affected members
+    -> detach/block IOMMU group
+    -> perform required group reset
+    -> revoke all member capabilities
+    -> generation++
+    -> UNBOUND / FAILED / REMOVED
+```
+
+如果 group reset 会影响 group 外 device，说明当前 group 计算不完整，必须扩大 reset group 或禁止独立 claim。
+
+### 采用原因
+
+- 单 function 是理想最小权限，但硬件不总能提供独立 DMA、P2P 和 reset 隔离。
+- 始终按大 parent bus 分配会过度扩大 driver 权限和故障影响面。
+- 动态计算最小安全 group 在安全与最小权限之间取得平衡。
+- 显式返回扩大原因避免 device manager 在不知情时接收额外硬件控制权。
+- group generation 和整体 revoke 可以保证 member capability 不会在 reset/rebind 后继续有效。
+
+### 不采用的方案
+
+不采用始终按单 PCI function/ACPI node 强制 claim。
+
+主要原因：
+
+- 无 ACS 时 peer-to-peer transaction 可能绕过预期 IOMMU隔离。
+- 某些 reset 操作会同时重置 sibling function 或整个 downstream bus。
+- multifunction/shared requester device 可能无法建立独立 DMA domain。
+- 两个不同 owner 会互相影响硬件状态和数据完整性。
+
+不采用始终按整个 parent bus 或最大 IOMMU group 之外更大范围 claim。
+
+主要原因：
+
+- 会把可安全独立的 device 不必要地交给同一 driver domain。
+- driver compromise 和 restart 的 blast radius 增大。
+- 降低系统并行使用不同 driver/service 的能力。
+
+不采用内核静默扩大 claim 范围。
+
+主要原因：
+
+- requester 无法审计实际获得的硬件 authority。
+- driver manifest 可能不支持额外 member。
+- 额外 function 可能需要不同协议或存在安全敏感资源。
+
+### 实现不变量
+
+- 同一安全 claim group 同时最多有一个不兼容 owner domain。
+- group member set 和扩大原因必须来自内核可信 discovery/isolation data。
+- group 大于请求 node 时，必须经过 device manager 显式接受。
+- group claim 必须原子完成；失败不能留下部分 claimed members。
+- member resource capability 必须引用 parent group claim generation。
+- group revoke/reset/remove 必须使全部 member resource capabilities 失效。
+- group 内任一 member 的 bus-master/IOMMU safety 不能依赖另一个不受控 owner 配合。
+- group reset 影响范围不能超出已 claim/协调的 reset group。
+- device manager 拒绝扩大 group 后，内核不得退回不安全的单 member claim。
+- 无法证明安全隔离且无法整体分配时，claim 必须失败或进入明确 trusted group policy，不能假装已隔离。
+- debug capability 不允许拆分或绕过 claim group。
+
+### 专题影响
+
+- `capability.md` 需要支持 group claim parent 和 member resource derivation/revocation。
+- `services.md` 的 driver manager 需要展示 claim proposal、成员和原因，并选择支持整个 group 的 driver domain。
+- `memory.md`/`device.md` 的 IOMMU 与 DMA object 必须绑定 group/domain，而不是仅绑定单 function。
+- `debugging.md` 调试某 driver 不能把同 group device 权限派生给 debugger。
+- `testing.md` 需要覆盖 multifunction、无 ACS bridge、shared reset、proposal reject 和 atomic group rollback。
+- `phases.md` 在无完整 IOMMU/ACS 支持前可以保守合并 group，但不能错误拆分。
+
+### 未决问题
+
+- group proposal/accept 是两步 syscall，还是 device manager 先 query group 再 claim generation。
+- group member driver protocol 不同的情况下，是启动一个复合 driver process 还是同一受信任 domain 中多个 process。
+- trusted no-IOMMU group 如何在 UI、日志和 capability metadata 中明确标记。
+- hotplug 导致 group topology 改变时，是否强制 revoke 全 group。
+- isolation group 与 reset group 不完全相同时，内部使用一个合并 claim group还是多个关联 group object。

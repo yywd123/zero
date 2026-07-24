@@ -1,0 +1,105 @@
+# Phase 2 build / release engineering Gate
+
+状态：**CODE CANDIDATE SOFTWARE GATE PASS；正式硬件发布 PENDING**
+（2026-07-24）。构建产物门禁已经机器化；固定 Release
+guest 曾在第 56 轮暴露两项 scheduler terminal wake/exit P1，修复后相同 100 轮和
+interleaving Gate 均已通过。该状态只覆盖仓库代码和 QEMU 自动 Gate，不替代真机支持矩阵，
+也不代表 dirty 工作树可以生成正式 manifest。下方 27 项记录是较早历史证据；本轮 30 项
+当前证据见后续“Paging/TLB 复验补充”。
+
+## 仓库内已闭合的门禁
+
+- `make build-matrix` 固定执行 GCC/Clang × Debug/Release 四组合的强制全量构建、host
+  tests、LTO 实效检查、ELF/PE 契约检查和 EFI 双转换可复现检查。
+- `-flto` 同时进入 compile 和 link；Gate 对 GCC object 的 `.gnu.lto_*` 和 Clang LLVM IR
+  object 做独立检查，避免只有链接参数的假 LTO。
+- kernel 改用 `-fPIC -mcmodel=small`。镜像小于 2 GiB且整体重定位，内部 RIP-relative
+  引用不依赖运行物理/高半基址；这同时消除了 GCC large-model LTO 产生未重定位 GOT slot
+  的 host crash。
+- EFI 时间戳固定为 Git commit 的 `SOURCE_DATE_EPOCH`；同一 ELF 连续转换的 SHA-256 必须
+  相同，而且重建结果必须与将被归档的 `zero.efi` 逐字节一致。
+- PE 保留一个合法的 DIR64 Base Relocation block，删除了 `entry.S` 的旧伪造 block；默认
+  preferred ImageBase 为 16 MiB。`make run-qemu-relocation-gate` 另生成 ImageBase=0 的镜像，
+  迫使 OVMF 非首选装载，用真实启动证明 relocation directory 被消费。
+- artifact Gate 拒绝 RWX LOAD、可执行栈、未解析符号、非 `R_X86_64_RELATIVE` 动态重定位、
+  缺失 GNU build-id、错误 PE timestamp/ImageBase，以及越界、截断、无 DIR64 或包含未知
+  relocation type 的 PE Base Relocation Directory。
+- integration object/ESP variant 包含 compiler、mode、seed、iteration、inject mask；并行的
+  GCC/Clang 或不同测试参数不再共享 bootx64.efi。
+- `clean` 清理整个 generated `output/` 与 NASM `.bin`；`.gdbinit` 是 ignored generated file，
+  不再提交开发机绝对路径，需要时由当前 variant 强制重写，`check-gdbinit` 校验其精确 ELF
+  路径。
+- `release-manifest` 首先拒绝 dirty tree，并要求同一 commit 的 aggregate Gate token；直接
+  跳过 `phase2-release-candidate` 调用会失败。clean tree 才能按完整 Git commit/tree、工具
+  版本、OVMF hash、SOURCE_DATE_EPOCH、ELF build-id 和 ELF/EFI SHA-256 生成 manifest。
+  manifest 明确标为 QEMU/q35/OVMF code candidate，不得冒充正式硬件发布。
+- 归档先复制到同一文件系统的临时目录，重新执行 artifact validation、计算归档副本 hash，
+  再原子 rename；目标 commit 目录已存在时拒绝覆盖，失败不会留下“manifest 已写但 artifact
+  尚未复制”的半归档。
+- integration 完成行报告 executed/skipped；正式 release targets 要求 `skipped=0`。
+  调度 pause（mask 7）与 AHCI allocation/timeout error injection（mask 8/16/32）已拆为不同
+  Gate，三种 AHCI 错误要求分别出现对应路径 marker，不能把 pause 当真实资源错误。
+
+## 2026-07-24 实测证据
+
+- `make build-matrix`：四种 compiler/mode 组合全部完成；每组 host tests `12/12`，LTO、
+  artifact 与 reproducibility Gate 全部 PASS。
+- `make run-qemu-relocation-gate`：ImageBase=0，OVMF 将 kernel 装载到非零地址；4 vCPU、
+  seed 424242、2 iterations、27 tests，`executed=54 skipped=0 failures=0`，页数 `131/131`。
+- `make release-guest-gate`：历史运行曾在第 56 轮暴露 scheduler P1；两项整改后使用相同
+  Release/O2/LTO、4 vCPU、seed 1592594996、100 iterations 复跑通过：27 项，
+  `executed=2700 skipped=0 failures=0`，页数 `131/131`。历史 panic marker 为：
+
+  ```text
+  sched: wake non-blocked thread=... state=6 owner=4294967295
+  ```
+
+- `make release-interleaving-gate`：Release、mask 7、10 iterations，27 项共执行 270 次，
+  `skipped=0 failures=0`，页数闭合。
+- `make release-error-injection-gate`：AHCI masks `8/16/32` 三组全部通过，对应 marker、无绑定
+  和页数平衡均满足。
+- scheduler 修复后的最终 `make build-matrix` 再次通过 GCC/Clang × Debug/Release 四组合；
+  每组 host 12/12、LTO、artifact 和 reproducibility 检查均为 PASS。
+- `make run-qemu-fatal-stop` 通过。
+- `make release-partial-ap-fatal-stop-gate` 在 x2APIC 与 xAPIC 两种模式均通过；AP1 已启动、
+  AP2 尚未启动时的受控 panic 收到全部 started remote CPU ACK。
+- xAPIC fallback（`max,-x2apic`、4 CPU、2 iterations）通过：27 项共执行 54 次，0 skip、
+  0 failure，页数 `132/132`。
+- `make check-clean-tree`：当前开发工作树 exit 2 并列出 dirty paths，拒绝行为符合契约。
+
+## 仍需区分的发布边界
+
+- `release-manifest` 只能在已提交、clean tree 的 release candidate 上生成；当前没有正式
+  manifest。
+- OVMF nonpreferred relocation 证明了当前自动平台，不替代不同厂商真实 UEFI、不同 MADT/
+  IOAPIC 拓扑和真实硬件证据。硬件 Gate 仍需外部测试记录。
+
+正式代码候选入口是 `make phase2-release-candidate`。它在单一有序 recipe 开始时快照 HEAD
+并检查 clean tree，依次执行全部 Gate，结束时再次检查 HEAD 未变化且工作树仍 clean，才以
+起始 commit 归档 `output/release/<commit>/manifest.txt`。aggregate 显式包含
+`release-xapic-gate`、`release-fatal-stop-gate` 与双模式
+`release-partial-ap-fatal-stop-gate`；外层传入 `make -j` 也不能打乱顺序。
+该归档仍不是正式硬件发布 manifest。
+
+## Paging/TLB 复验补充
+
+新增 `remote_tlb` 后，当前 guest 表为 30 项。本轮完整复验结果：
+
+- `make build-matrix`：GCC/Clang × Debug/Release、host `12/12`、LTO、artifact 和 EFI
+  reproducibility 全部 PASS。
+- `make release-guest-gate`：100 iterations，
+  `executed=3000 skipped=0 failures=0 pages=131/131`。
+- `make release-interleaving-gate`：10 iterations，
+  `executed=300 skipped=0 failures=0 pages=131/131`。
+- `make release-xapic-gate`：2 iterations，
+  `executed=60 skipped=0 failures=0 pages=132/132`。
+- `make run-qemu-relocation-gate`：2 iterations，
+  `executed=60 skipped=0 failures=0 pages=131/131`。
+- `make release-error-injection-gate`：masks `8/16/32` 各执行 30 项且页数闭合；mask `256`
+  命中预期 AHCI quiesce fatal-stop。
+- emergency serial 整条 record 共享预算后，普通 fatal-stop 与双模式 partial-AP Gate PASS。
+
+压力复验同时修复了 shootdown 读取 residency snapshot 的自等待风险：TLB receiver 可能在本
+CPU odd-generation CR3 commit 中断窗口运行，sender 也可能与另一 sender 形成 stable-snapshot
+环等。TLB 路径现在不等待 snapshot 变为 stable even；odd 或前后变化一律保守视为 target/flush。
+mailbox/ACK wait 使用 1 秒 monotonic deadline，并保留 clocksource 不可用时的固定自旋兜底。

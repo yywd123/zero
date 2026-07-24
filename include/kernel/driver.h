@@ -4,7 +4,7 @@
 #include <utils/list.h>
 
 void driver_register(driver_t *drv);
-void driver_init_all();
+void driver_init_all(void);
 
 #define BUILTIN_DRIVER(name, ...) \
 	static driver_t __builtin_drv_##name = __VA_ARGS__; \

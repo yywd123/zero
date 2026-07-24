@@ -3,6 +3,11 @@
 #include <kernel/cpu.h>
 #include <kernel/clocksource.h>
 #include <kernel/log.h>
+#include <kernel/paging.h>
+
+#include <drv/early_serial.h>
+
+#include <acpi/acpi.h>
 
 #include <mm/vmem.h>
 
@@ -14,10 +19,99 @@
 
 #include <cpuid.h>
 
-#define MSR_APIC_BASE_ENABLE_X2APIC BIT(10)
-#define MSR_APIC_BASE_ENABLE_APIC BIT(11)
+#define LEGACY_PIC_MASTER_DATA_PORT 0x21
+#define LEGACY_PIC_SLAVE_DATA_PORT 0xa1
+#define LEGACY_PIC_MASK_ALL 0xff
+#define APIC_IPI_SEND_TIMEOUT TIME_1S
+#define APIC_FATAL_ACK_SPIN_LIMIT 10000000U
 
 static uintptr_t mmio_base = 0;
+static uint64_t apic_physical_base;
+static volatile uint32_t nmi_stop_available;
+static volatile uint32_t fatal_stop_started;
+static volatile uint32_t fatal_stop_acks;
+
+static bool apic_cpu_has_x2apic(void) {
+	uint32_t eax, ebx, ecx, edx;
+	__cpuid(1, eax, ebx, ecx, edx);
+	return (ecx & CPUID_FEATURE_X2APIC) != 0;
+}
+
+static void apic_enable_local(bool use_x2apic) {
+	uint64_t apic_msr = io_rdmsr(MSR_APIC_BASE);
+	if(use_x2apic) {
+		if(!apic_cpu_has_x2apic())
+			panic("apic: BSP-selected x2APIC is unavailable on this CPU");
+		/* Disabled -> x2APIC is not a legal architectural transition. */
+		if(!(apic_msr & MSR_APIC_BASE_ENABLE_APIC)) {
+			apic_msr &= ~MSR_APIC_BASE_ENABLE_X2APIC;
+			io_wrmsr(MSR_APIC_BASE,
+				apic_msr | MSR_APIC_BASE_ENABLE_APIC);
+			apic_msr = io_rdmsr(MSR_APIC_BASE);
+		}
+		io_wrmsr(MSR_APIC_BASE, apic_msr | MSR_APIC_BASE_ENABLE_APIC
+			| MSR_APIC_BASE_ENABLE_X2APIC);
+	} else {
+		if(apic_physical_base & ~MSR_APIC_BASE_ADDRESS_MASK)
+			panic("apic: xAPIC base is not representable: 0x%lx",
+				apic_physical_base);
+		/* x2APIC -> disabled -> xAPIC is the only legal downgrade. */
+		if(apic_msr & MSR_APIC_BASE_ENABLE_X2APIC) {
+			io_wrmsr(MSR_APIC_BASE, apic_msr
+				& ~(MSR_APIC_BASE_ENABLE_APIC | MSR_APIC_BASE_ENABLE_X2APIC));
+			apic_msr = io_rdmsr(MSR_APIC_BASE);
+		}
+		apic_msr &= ~(MSR_APIC_BASE_ADDRESS_MASK
+			| MSR_APIC_BASE_ENABLE_X2APIC);
+		apic_msr |= apic_physical_base | MSR_APIC_BASE_ENABLE_APIC;
+		io_wrmsr(MSR_APIC_BASE, apic_msr);
+	}
+
+	apic_msr = io_rdmsr(MSR_APIC_BASE);
+	if(!(apic_msr & MSR_APIC_BASE_ENABLE_APIC)
+			|| ((apic_msr & MSR_APIC_BASE_ENABLE_X2APIC) != 0) != use_x2apic)
+		panic("apic: failed to enter selected local APIC mode");
+}
+
+struct apic_madt_context {
+	uint64_t physical_base;
+	bool address_overridden;
+};
+
+static int apic_madt_entry(const struct acpi_entry_hdr *entry, void *context) {
+	struct apic_madt_context *ctx = context;
+	switch(entry->type) {
+	case ACPI_MADT_ENTRY_TYPE_LAPIC: {
+		if(entry->length < sizeof(struct acpi_madt_lapic)) return -EINVAL;
+		const struct acpi_madt_lapic *lapic =
+			(const struct acpi_madt_lapic *)entry;
+		debug_msg("apic: madt_lapic: new processor 0x%x", lapic->uid);
+		cpu_register(lapic->id, lapic->uid, lapic->flags);
+		break;
+	}
+	case ACPI_MADT_ENTRY_TYPE_LOCAL_X2APIC: {
+		if(entry->length < sizeof(struct acpi_madt_x2apic)) return -EINVAL;
+		const struct acpi_madt_x2apic *lx2apic =
+			(const struct acpi_madt_x2apic *)entry;
+		debug_msg("apic: madt_x2apic: new processor 0x%x", lx2apic->uid);
+		cpu_register(lx2apic->id, lx2apic->uid, lx2apic->flags);
+		break;
+	}
+	case ACPI_MADT_ENTRY_TYPE_LAPIC_ADDRESS_OVERRIDE: {
+		if(entry->length < sizeof(struct acpi_madt_lapic_address_override)
+				|| ctx->address_overridden)
+			return -EINVAL;
+		const struct acpi_madt_lapic_address_override *override =
+			(const struct acpi_madt_lapic_address_override *)entry;
+		ctx->physical_base = override->address;
+		ctx->address_overridden = true;
+		break;
+	}
+	default:
+		break;
+	}
+	return 0;
+}
 
 void apic_init() {
 	uacpi_table tbl;
@@ -25,72 +119,56 @@ void apic_init() {
 		panic("apic: can't get MADT table from acpi");
 
 	struct acpi_madt *madt = tbl.ptr;
-	mmio_base = vmem_higher_half(madt->local_interrupt_controller_address);
+	struct apic_madt_context context = {
+		.physical_base = madt->local_interrupt_controller_address,
+	};
+	if(acpi_madt_for_each(madt, apic_madt_entry, &context) != 0)
+		panic("apic: malformed MADT");
+	uacpi_table_unref(&tbl);
 
-	struct acpi_entry_hdr *end = (struct acpi_entry_hdr *)((uintptr_t)madt->entries
-		+ madt->hdr.length - sizeof(struct acpi_madt));
-	for(struct acpi_entry_hdr *mentry = madt->entries; mentry < end;
-			mentry = (struct acpi_entry_hdr *)((uintptr_t)mentry + mentry->length)) {
-		switch(mentry->type) {
-			case ACPI_MADT_ENTRY_TYPE_LAPIC: {
-				struct acpi_madt_lapic *lapic = (struct acpi_madt_lapic *)mentry;
-				debug_msg("apic: madt_lapic: new processor 0x%x", lapic->uid);
-				cpu_register(lapic->id, lapic->uid, lapic->flags);
-				break;
-			}
-			case ACPI_MADT_ENTRY_TYPE_LOCAL_X2APIC: {
-				struct acpi_madt_x2apic *lx2apic =
-					(struct acpi_madt_x2apic *)mentry;
-				debug_msg("apic: madt_x2apic: new processor 0x%x", lx2apic->uid);
-				cpu_register(lx2apic->id, lx2apic->uid, lx2apic->flags);
-				break;
-			}
+	apic_physical_base = context.physical_base;
+	bool use_x2apic = apic_cpu_has_x2apic();
+	if(use_x2apic) {
+		mmio_base = 0;
+	} else {
+		cpu_t *cpu = NULL;
+		list_for_each_entry(cpu, &cpu_list, node) {
+			if(cpu->apic_id > UINT8_MAX)
+				panic("apic: xAPIC cannot address CPU APIC ID %u",
+					cpu->apic_id);
 		}
+		if(!acpi_physical_range_mapped(context.physical_base, MEM_4K))
+			panic("apic: LAPIC physical window 0x%lx is outside direct map",
+				context.physical_base);
+		if(paging_map_mmio_uc((uintptr_t)context.physical_base,
+				MEM_4K, &mmio_base) != 0)
+			panic("apic: failed to map LAPIC MMIO window");
 	}
 
 	//	禁用传统PIC
-	io_write8(0x21, 0xff);
-	io_write8(0xa1, 0xff);
+	io_write8(LEGACY_PIC_MASTER_DATA_PORT, LEGACY_PIC_MASK_ALL);
+	io_write8(LEGACY_PIC_SLAVE_DATA_PORT, LEGACY_PIC_MASK_ALL);
 
-	for(uint64_t i = 0; i < 6; ++i) apic_write_lvt(i, 0x10000);
-
+	apic_enable_local(use_x2apic);
 	uint64_t apic_msr = io_rdmsr(MSR_APIC_BASE);
 
-	// 如果x2apic存在 就尝试启用
-	uint32_t ecx, tmp;
-	__cpuid(1, tmp, tmp, ecx, tmp);
-	if(ecx & BIT(21)) apic_msr |= MSR_APIC_BASE_ENABLE_X2APIC;
-
-	io_wrmsr(MSR_APIC_BASE, apic_msr | MSR_APIC_BASE_ENABLE_APIC);
-	apic_msr = io_rdmsr(MSR_APIC_BASE);
-
-	if((apic_msr & MSR_APIC_BASE_ENABLE_APIC) == 0)
-		panic("apic: unable to enable xAPIC");
-
-	if(apic_msr & MSR_APIC_BASE_ENABLE_X2APIC) {
+	if((apic_msr & MSR_APIC_BASE_ENABLE_X2APIC) != 0) {
 		debug_msg("apic: using x2APIC");
 		mmio_base = 0;
 	} else {
 		debug_msg("apic: using xAPIC");
 	}
 
-	apic_write32(0xf0, 0x1ff);
+	for(uint64_t i = 0; i < 6; ++i) apic_write_lvt(i, APIC_LVT_MASKED);
+	apic_write32(APIC_REG_SVR, APIC_SVR_ENABLED);
 }
 
 uint32_t apic_ap_init() {
-	uint64_t apic_msr = io_rdmsr(MSR_APIC_BASE);
+	apic_enable_local(mmio_base == 0);
 
-	if(!mmio_base) apic_msr |= MSR_APIC_BASE_ENABLE_X2APIC;
+	for(uint64_t i = 0; i < 6; ++i) apic_write_lvt(i, APIC_LVT_MASKED);
 
-	io_wrmsr(MSR_APIC_BASE, apic_msr | MSR_APIC_BASE_ENABLE_APIC);
-	apic_msr = io_rdmsr(MSR_APIC_BASE);
-
-	if((apic_msr & MSR_APIC_BASE_ENABLE_APIC) == 0)
-		panic("apic: unable to enable xAPIC on ap 0x%x", apic_get_self_id());
-
-	for(uint64_t i = 0; i < 6; ++i) apic_write_lvt(i, 0x10000);
-
-	apic_write32(APIC_REG_SVR, 0x1ff);
+	apic_write32(APIC_REG_SVR, APIC_SVR_ENABLED);
 
 	return apic_get_self_id();
 }
@@ -130,27 +208,113 @@ uint64_t apic_read64(uint32_t reg) {
 }
 
 uint32_t apic_read_lvt(uint32_t index) {
-	return apic_read32(0x320 + (index << 4));
+	return apic_read32(APIC_REG_LVT_BASE + (index << 4));
 }
 
 void apic_write_lvt(uint32_t index, uint32_t val) {
-	apic_write32(0x320 + (index << 4), val);
+	apic_write32(APIC_REG_LVT_BASE + (index << 4), val);
 }
 
 void apic_mask_lvt(uint32_t index, bool enable) {
 	uint32_t lvt = apic_read_lvt(index);
 
-	apic_write_lvt(index, enable ? lvt & ~BIT(16) : lvt | BIT(16));
+	apic_write_lvt(index,
+		enable ? lvt & ~APIC_LVT_MASKED : lvt | APIC_LVT_MASKED);
 }
 
-void apic_send_ipi(uint32_t apic_id, uint32_t ipi_type, uint8_t vector) {
+void apic_ipi_send(uint32_t apic_id, uint32_t ipi_type, uint8_t vector) {
 	if(mmio_base) apic_id <<= 24;
 
 	apic_write64(APIC_REG_ICR,
 							 ((uint64_t)apic_id << 32) | (ipi_type << 8) | vector);
 
 	if(mmio_base) {
-		while(apic_read32(APIC_REG_ICR) & BIT(12)) __asm__ volatile("pause");
+		uint64_t start = clocksource_ns();
+		while(apic_read32(APIC_REG_ICR) & APIC_ICR_SEND_PENDING) {
+			if(clocksource_ns() - start >= APIC_IPI_SEND_TIMEOUT)
+				panic("apic: IPI send timed out target=%u type=%x vector=%u",
+					apic_id >> 24, ipi_type, vector);
+			__asm__ volatile("pause");
+		}
+	}
+}
+
+void apic_ipi_broadcast_excluding_self(uint8_t vector) {
+	apic_write64(APIC_REG_ICR,
+			(IPI_FIXED << 8) | IPI_SHORTHAND_ALL_EXCLUDE_SELF | vector);
+	if(mmio_base) {
+		uint64_t start = clocksource_ns();
+		while(apic_read32(APIC_REG_ICR) & APIC_ICR_SEND_PENDING) {
+			if(clocksource_ns() - start >= APIC_IPI_SEND_TIMEOUT)
+				panic("apic: broadcast IPI send timed out vector=%u", vector);
+			__asm__ volatile("pause");
+		}
+	}
+}
+
+void apic_mark_nmi_stop_available(void) {
+	atomic_store(&nmi_stop_available, 1, ATOMIC_RELEASE);
+}
+
+void apic_emergency_stop_acknowledge(void) {
+	if(atomic_load(&fatal_stop_started, ATOMIC_ACQUIRE))
+		atomic_fetch_add(&fatal_stop_acks, 1, ATOMIC_RELEASE);
+}
+
+void apic_emergency_stop_others(void) {
+	if(!atomic_load(&nmi_stop_available, ATOMIC_ACQUIRE)) return;
+	uint32_t expected = 0;
+	while(!atomic_compare_exchange_weak(&fatal_stop_started, &expected, 1,
+			ATOMIC_ACQ_REL, ATOMIC_RELAXED)) {
+		if(expected != 0) return;
+	}
+
+	uint32_t self = per_cpu->apic_id;
+	uint32_t targets = 0;
+	cpu_t *cpu = NULL;
+	atomic_store(&fatal_stop_acks, 0, ATOMIC_RELAXED);
+
+	/*
+	 * Partial AP startup leaves MADT CPUs which do not yet have a valid IDT/IST.
+	 * A shorthand broadcast would also hit those CPUs.  Send only to the
+	 * CPU_STARTED snapshot.  xAPIC serializes ICR writes with a fixed spin bound;
+	 * x2APIC MSR writes are architecturally serialized and have no pending bit.
+	 * The emergency path never takes a normal lock or depends on clocksource.
+	 */
+	bool delivery_failed = false;
+	list_for_each_entry(cpu, &cpu_list, node) {
+		if(cpu->apic_id == self
+				|| !(atomic_load(&cpu->flags, ATOMIC_ACQUIRE) & CPU_STARTED))
+			continue;
+		if(mmio_base) {
+			uint32_t spins = APIC_FATAL_ACK_SPIN_LIMIT;
+			while((apic_read32(APIC_REG_ICR) & APIC_ICR_SEND_PENDING)
+					&& --spins != 0)
+				asm volatile("pause");
+			if(apic_read32(APIC_REG_ICR) & APIC_ICR_SEND_PENDING) {
+				delivery_failed = true;
+				break;
+			}
+		}
+		uint32_t destination = mmio_base ? cpu->apic_id << 24 : cpu->apic_id;
+		apic_write64(APIC_REG_ICR,
+			((uint64_t)destination << 32) | (IPI_NMI << 8));
+		targets++;
+	}
+
+	uint32_t spins = APIC_FATAL_ACK_SPIN_LIMIT;
+	while(atomic_load(&fatal_stop_acks, ATOMIC_ACQUIRE) < targets
+			&& --spins != 0)
+		asm volatile("pause");
+	if(delivery_failed
+			|| atomic_load(&fatal_stop_acks, ATOMIC_ACQUIRE) < targets) {
+		static const char warning[] =
+			"fatal-stop incomplete: one or more CPUs did not enter NMI stop\n";
+		early_serial_emergency_write(warning, sizeof(warning) - 1);
+	} else if(targets != 0) {
+		static const char complete[] =
+			"fatal-stop complete: all started remote CPUs acknowledged\n";
+		early_serial_emergency_write(complete, sizeof(complete) - 1);
 	}
 }
 
@@ -163,18 +327,21 @@ uint32_t apic_get_self_id() {
 void apic_start_timer() {
 	__asm__ volatile("cli");
 
-	apic_write32(0x3e0, 0b1011);	// 除数为1
-	apic_write32(0x380, ~0u);			// 清零计时器
+	apic_write32(APIC_REG_TIMER_DIVIDE, APIC_TIMER_DIVIDE_BY_ONE);
+	apic_write32(APIC_REG_TIMER_INITIAL_COUNT, UINT32_MAX);
 
 	clocksource_busywait(APIC_TIMER_INTERVAL);
 
-	uint32_t tick = 0xffffffff - apic_read32(0x390);
+	uint32_t tick = UINT32_MAX - apic_read32(APIC_REG_TIMER_CURRENT_COUNT);
+	if(tick == 0)
+		panic("apic: timer calibration produced a zero initial count");
 
-	apic_write_lvt(LVT_IDX_TIMER, 0x20 | BIT(17));	// 时钟中断为irq 0x20
+	apic_write_lvt(LVT_IDX_TIMER,
+		INTERRUPT_VECTOR_APIC_TIMER | APIC_LVT_TIMER_PERIODIC);
 
-	apic_write32(0x3e0, 0b1011);	// 再次设置除数为1
+	apic_write32(APIC_REG_TIMER_DIVIDE, APIC_TIMER_DIVIDE_BY_ONE);
 
 	__asm__ volatile("sti");
 
-	apic_write32(0x380, tick);	// 开始计时
+	apic_write32(APIC_REG_TIMER_INITIAL_COUNT, tick);
 }

@@ -7,3 +7,4 @@ output
 *.out
 .cache
 compile_commands.json
+__pycache__/

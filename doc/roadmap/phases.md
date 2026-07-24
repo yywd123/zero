@@ -1,0 +1,159 @@
+# 实施阶段与验收 Gate
+
+本文将已确认架构转换为单人可持续推进的小阶段。每阶段必须自动验证后才能进入下一阶段。
+
+## Phase 0：Concurrency Gate（已闭合，持续回归）
+
+本阶段的权威验收条件见 `concurrency.md`。历史 gate 曾关闭，随后 Release 长压测复现两项
+scheduler terminal wake/exit P1 并重新打开。两项 P1 现已整改；相同 Release 100 轮、10 轮
+interleaving、fatal-stop 与 xAPIC fallback 均通过，所以当前代码候选的 Concurrency Gate 已
+重新闭合。真机和固件支持矩阵仍是独立发布边界，不能由 QEMU 软件 Gate 代替。
+
+- 完成安全 QEMU runner、guest success/panic/watchdog debug-exit。
+- 建立 kobject strong reference、`LIVE/CLOSING/DEAD` 和 operation reference。
+- 建立 typed bounded deferred reaper。
+- 修正每 CPU TSS deny-all IOPB、idle stack和 `#DF/NMI/#MC` IST。
+- 保持现有 SMP ownership、wait/wake、IPI和TLB shootdown回归测试。
+
+验收：
+
+- close-vs-operation无 UAF。
+- last-ref可在不安全 context排队并最终清理。
+- 四核自动测试能成功、panic或watchdog自行退出。
+- xAPIC/x2APIC 与 1/2/4/8 CPU matrix 均完成 SMP 生命周期和 TLB 压测。
+- address-space residency、dispatch transaction 和 retire/grace/reclaim 不变量均由
+  debug assertion 与自动测试验证。
+
+## Phase 1：最小 Ring 3
+
+- 拆分 process、thread、address space。
+- 实现每 thread 32 KiB kernel stack与 guard。
+- 实现用户 page table、固定 48-bit user range、NX/W^X。
+- 实现 RAM memory object create/commit/map/protect/unmap。
+- 实现 executable range seal。
+- 实现 user-copy exception fixup。
+- 实现 `0x80` DPL3 syscall、完整 frame和集中 return validation。
+- 实现 minimal bootstrap descriptor和首个 ring 3 test process。
+- 实现 user fault -> process teardown。
+
+最小用户 syscall：
+
+```text
+debug_write
+thread_yield
+thread_exit
+process_exit
+```
+
+process/thread/memory construction 初期可以由内核测试 helper和 init bootstrap path调用同一可信内部实现；正式用户 capability API在 Phase 2完整开放。
+
+验收：
+
+- ring 3 程序可 syscall、yield和退出。
+- 不能访问 kernel half、执行 stack或写 sealed code。
+- bad user pointer返回 `-EFAULT`。
+- 用户 `#PF/#UD/#GP` 只结束目标 process，其他 CPU继续运行。
+
+## Phase 2：Capability 与多线程
+
+- 实现两级稀疏 cap table、32+32 handle和 quota。
+- 实现 duplicate/derive/move/close/revoke transaction。
+- 实现 derivation tree和 bounded revoke cleanup。
+- 正式开放 process/thread/memory construction rights和 syscalls。
+- 实现多线程 start、safe-point preemption、exit和多原因 suspend token基础。
+- 实现 eager FXSAVE-compatible xstate context switch。
+
+验收：
+
+- stale handle永不命中新 object。
+- move失败源 authority不变。
+- 同一 thread永不在两个 CPU运行。
+- 最后 thread退出自动结束 process。
+
+当前状态：Phase 2 核心阻断项已整改；新增 remote TLB 定向测试后的当前表为 30 项，host
+12/12、Release 100 轮 `executed=3000 skipped=0`、interleaving 300 次、AHCI、relocation、xAPIC、
+fatal-stop 与双模式 partial-AP 均已按当前测试表复验，软件/QEMU Gate 为 **PASS**。这里不宣称
+Phase 2 已正式发布：非 OVMF、多 IOAPIC、非零 BSP
+APIC ID、xAPIC/x2APIC 真机和真实 AHCI 异常等硬件证据也仍未完成，正式 manifest 还要求 clean
+已提交候选。
+
+## Phase 3：Endpoint、Wait 与 Futex（冻结，等待前置 Gate）
+
+当前只有 `wqueue` 和 `ipcbuf` 的内核原型，尚未形成用户可见 endpoint/futex ABI。
+
+- 实现 bounded nonblocking endpoint queue。
+- 实现 inline message和 capability/memory attachments事务。
+- 实现每 thread单 active wait registration。
+- 增加 blocking send/receive + absolute deadline。
+- 实现 private 32-bit futex wait/wake。
+- 实现 peer death和process teardown waiter cleanup。
+
+验收：
+
+- queue full/empty、timeout、cancel、close竞态不丢 wake。
+- message与attachments全有或全无。
+- futex compare mismatch不睡眠，unmap/process death可清 waiter。
+
+## Phase 4：Init、Spawn 与 Registry
+
+- 启动 ring 3 init，初期合并 supervisor/loader/registry模块。
+- 实现标准 spawn transaction和bootstrap self caps。
+- 实现 publication lease、connect、watch/overflow和service generation。
+- 启动 observability service和有界 restart policy。
+
+验收：
+
+- spawn失败不留下已运行半进程。
+- provider death自动撤销publication。
+- restart后旧session不指向新实例。
+
+## Phase 5：Device 基础与第一个 Driver
+
+- 建立内核可信 device/resource snapshot和 ring 3镜像。
+- 实现 claim proposal/token/accept和minimum safe group。
+- 实现 mediated PIO、MMIO resource mapping和IRQ notification。
+- 选择 UART或 synthetic device作为首个 ring 3 driver。
+- 实现 driver death group revoke。
+
+验收：
+
+- 裸 port/physical address请求无法授权。
+- claim扩大明确可见且原子。
+- driver death后PIO/MMIO/IRQ全部失效，设备可重新绑定。
+
+## Phase 6：Async Call、Completion 与 Waitset
+
+- 在稳定 endpoint上实现 waitset、多源 registration、notification。
+- 实现 call object、reply capability、completion reservation、deadline和cancellation。
+- event-loop service默认使用 nonblocking+waitset。
+
+验收：
+
+- accepted call恰有一个 terminal completion。
+- reply/cancel/timeout/server death不双重完成。
+
+## Phase 7：DMA 与 IOMMU
+
+- 实现 DMA object、pin accounting、scatter/gather和direction。
+- 实现 IOMMU blocked domain、IOVA、fault和group绑定。
+- 明确 no-IOMMU `TRUSTED_UNISOLATED` 模式。
+- 迁移第一个 DMA driver，之后再迁移 AHCI/NVMe。
+
+## Phase 8：VFS 与存储服务
+
+- 实现 registry-backed devfs、filesystem session、VFS namespace和runtime fd table。
+- open后直接连接 backend service，VFS不代理每次I/O。
+- file-backed pager/mmap在独立子阶段实现。
+
+## 性能阶段
+
+只有基线测试和 profile支持时加入：
+
+- `SYSCALL/SYSRET` fast path。
+- direct TSS IOPB。
+- shared/PI/robust futex。
+- ASLR、JIT、debug overlay。
+- XSAVE/AVX kernel SIMD优化。
+- 通用 weak references。
+
+所有 fast path必须与基础路径语义等价，并保留可靠 fallback。

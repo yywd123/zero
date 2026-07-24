@@ -1,59 +1,73 @@
-.globl spinlock_acquire, spinlock_try_acquire, spinlock_release
+.globl raw_spinlock_acquire, raw_spinlock_try_acquire, raw_spinlock_release
+.globl irq_spinlock_acquire, irq_spinlock_try_acquire, irq_spinlock_release
 
-/* 
-  typedef volatile struct {
-    uint32_t lock;
-    uint32_t rflags;
-  } spinlock_t;
-*/
+// 裸自旋锁不更改rflags中的中断标志 调用者应自行管理中断上下文的状态
+raw_spinlock_acquire:
+  lock btsl $0, (%rdi)
+  jc _raw_spin
+  ret
 
-//  void spinlock_acquire(lock_t *lock);
-spinlock_acquire:
+_raw_spin:
+  pause
+  testl $1, (%rdi)
+  jnz _raw_spin
+  jmp raw_spinlock_acquire
+
+raw_spinlock_try_acquire:
+  lock btsl $0, (%rdi)
+  setnc %al
+  movzbl %al, %eax
+  ret
+
+raw_spinlock_release:
+  movl $0, (%rdi)
+  ret
+
+// irq_flags_t irq_spinlock_acquire(irq_spinlock_t *lock);
+irq_spinlock_acquire:
   pushfq
   cli
 
   popq %rax
-  
-  _acquire:
+
+_acquire:
   lock btsl $0, (%rdi)
   jc _spin
-  
-  movl %eax, 4(%rdi)
+
   ret
-  
-  _spin:
+
+_spin:
   pause
   testl $1, (%rdi)
   jnz _spin
   jmp _acquire
 
-//  int spinlock_try_acquire(lock_t *lock);
-//  成功返回 1，失败返回 0
-spinlock_try_acquire:
+// int irq_spinlock_try_acquire(irq_spinlock_t *lock, irq_flags_t *flags);
+irq_spinlock_try_acquire:
   pushfq
   cli
-  popq %rax
+
+  popq %rdx
 
   lock btsl $0, (%rdi)
   jc _try_fail
 
-  movl %eax, 4(%rdi)
+
+  movq %rdx, (%rsi)
   movl $1, %eax
   ret
 
-  _try_fail:
-  pushq %rax
+_try_fail:
+  pushq %rdx
   popfq
   xorl %eax, %eax
   ret
 
-//  void spinlock_release(lock_t *lock);
-spinlock_release:
+// void irq_spinlock_release(irq_spinlock_t *lock, irq_flags_t flags);
+irq_spinlock_release:
   movl $0, (%rdi)
 
-  xorq %rax, %rax
-  movl 4(%rdi), %eax
-  pushq %rax
+  pushq %rsi
   popfq
 
   ret

@@ -1,3 +1,18 @@
+/*
+ * x86_64 interrupt/exception 汇编入口。
+ *
+ * CPU 已自动压入 RIP/CS/RFLAGS；跨 privilege level 时还会压入 RSP/SS。
+ * 部分 exception 还会自动压入 error code。下面两组宏为无 error code 的
+ * vector 补一个 0，使所有入口都能交给 _intr_handler 构造统一 intr_regs_frame。
+ * _intr_handler 保存通用寄存器和 FXSAVE 状态、执行 cld 后调用 C 层 intr_handler；
+ * 返回时按 C 层选出的 frame 恢复状态并通过 iretq 回到 ring 3 或被中断的 ring 0。
+ *
+ * cld 是必需的：ring 3 可以设置 Direction Flag，内核字符串操作必须始终按正向执行。
+ * C 层分发见 src/arch/x86_64/kernel/intr.c，frame 布局见 include/kernel/intr.h。
+ * 详见 doc/learning/interrupt-and-syscall.md
+ */
+#include <kernel/cpu.h>
+
 .macro INTENTRY_NOERR n
 .global intr_entry_\n
 intr_entry_\n:
@@ -19,13 +34,11 @@ intr_entry_\n:
 
 INTENTRY_NOERR 00 	//	#DE	除以0
 INTENTRY_NOERR 01 	//	#DB	调试
-INTENTRY_NOERR 02 	//	NMI中断
 INTENTRY_NOERR 03 	//	#BP	断点
 INTENTRY_NOERR 04 	//	#OF 溢出
-INTENTRY_NOERR 05 	//	#BR 数组索引超限 不知道有什么用
+INTENTRY_NOERR 05 	//	#BR BOUND range exceeded
 INTENTRY_NOERR 06 	//	#UD	未定义指令
 INTENTRY_NOERR 07 	//	#NM	设备未就绪
-INTENTRY_WITHERR 08 	//	#DF	双重错误
 INTENTRY_WITHERR 0a 	//	#TS	无效的TSS
 INTENTRY_WITHERR 0b 	//	#NP	段不存在
 INTENTRY_WITHERR 0c 	//	#SS 堆栈段故障
@@ -33,11 +46,44 @@ INTENTRY_WITHERR 0d 	//	#GP 一般保护故障
 INTENTRY_WITHERR 0e 	//	#PF	缺页
 INTENTRY_NOERR 10 	//	#MF	x87浮点数异常
 INTENTRY_WITHERR 11 	//	#AC 内存数据引用未对齐 仅在Ring3触发
-INTENTRY_NOERR 12 	//	#MC	处理器内部错误
 INTENTRY_NOERR 13 	//	#XM	SIMD浮点数异常
 
+/*
+ * IST fatal entries deliberately avoid GS, FPU state, locks and scheduling.
+ * The C target is noreturn, so the interrupted register set need not be saved.
+ */
+.global intr_entry_02
+intr_entry_02:
+	mov %rsp, %rdx
+	xor %esi, %esi
+	mov $INTERRUPT_VECTOR_NMI, %edi
+	cld
+	andq $-16, %rsp
+	call arch_fatal_ist_entry
+	ud2
+
+.global intr_entry_08
+intr_entry_08:
+	mov (%rsp), %rsi
+	lea 8(%rsp), %rdx
+	mov $INTERRUPT_VECTOR_DOUBLE_FAULT, %edi
+	cld
+	andq $-16, %rsp
+	call arch_fatal_ist_entry
+	ud2
+
+.global intr_entry_12
+intr_entry_12:
+	mov %rsp, %rdx
+	xor %esi, %esi
+	mov $INTERRUPT_VECTOR_MACHINE_CHECK, %edi
+	cld
+	andq $-16, %rsp
+	call arch_fatal_ist_entry
+	ud2
+
 INTENTRY_NOERR 14
-INTENTRY_WITHERR 15
+INTENTRY_WITHERR 15 	// #CP Control-protection exception
 INTENTRY_NOERR 16
 INTENTRY_NOERR 17
 INTENTRY_NOERR 18
@@ -45,8 +91,8 @@ INTENTRY_NOERR 19
 INTENTRY_NOERR 1a
 INTENTRY_NOERR 1b
 INTENTRY_NOERR 1c
-INTENTRY_NOERR 1d
-INTENTRY_NOERR 1e
+INTENTRY_WITHERR 1d 	// #VC VMM communication exception (AMD)
+INTENTRY_WITHERR 1e 	// #SX Security exception (AMD)
 INTENTRY_NOERR 1f
 
 INTENTRY_NOERR 20
@@ -277,15 +323,17 @@ INTENTRY_NOERR ff
 .extern intr_handler
 _intr_handler:
 	cli
+	pop %rax                # 恢复宏中保存的rax原始值
 
-	pop %rax
-
-	testq $3, 24(%rsp)
+	# 如果从用户态切换来的 就swapgs 让内核能用上per_cpu
+	testq $SELECTOR_PRIVILEGE_MASK, HARDWARE_FRAME_CS_OFFSET(%rsp)
 	jz no_switch_gs
 	swapgs
 no_switch_gs:
+	cld
 
-  push %r15
+	# 1. 压入所有通用寄存器 顺序与struct regs_block一致
+	push %r15
 	push %r14
 	push %r13
 	push %r12
@@ -301,25 +349,83 @@ no_switch_gs:
 	push %rbx
 	push %rax
 
-	sub $512, %rsp
-	fxsave64 (%rsp)
+	# 2. 分配cr3和fx_state的空间（16 字节）
+	sub $16, %rsp
 
-	mov %cr3, %rax
-	push %rax
-
+	# 此时rsp为intr_handler的参数frame
 	mov %rsp, %rdi
+
+	# 3. 计算16字节对齐的fxsave缓冲区地址
+	#    这个缓冲区位于结构体下方 我们基于当前rsp向下分配512+15字节 再向下取整得到16字节对齐
+	mov %rsp, %rcx
+	sub $(FXSAVE_AREA_SIZE + FXSAVE_AREA_ALIGNMENT - 1), %rcx
+	andq $~(FXSAVE_AREA_ALIGNMENT - 1), %rcx
+
+	# 4. 保存cr3和fx_state到结构体中
+	mov %cr3, %rax
+	mov %rax, (%rsp)            # cr3
+	mov %rcx, 8(%rsp)           # fx_state
+
+	# 5. 将浮点状态保存到对齐的缓冲区
+	fxsave64 (%rcx)
+
+	# 6. 调整rsp到缓冲区下方 为c函数预留128字节栈空间
+	mov %rcx, %rsp
+	sub $INTERRUPT_CALL_SCRATCH_SIZE, %rsp
+
 	leaq intr_handler(%rip), %rax
 	call *%rax
+
+_intr_handler_restore_regs:
+	# 7. 开始恢复寄存器
+	# rax存储着intr_handler的返回值 是中断帧的起始地址 即&frame->cr3
 	mov %rax, %rsp
 
-	pop %rax
-	cmp $0, %rax
-	je skip_load_cr3
-	mov %rax, %cr3
-skip_load_cr3:
-	fxrstor64 (%rsp)
-	add $512, %rsp
+	# 8. 恢复cr3和fx_state
+	pop %rcx
+	test %rcx, %rcx
+	jz skip_load_cr3
+	cmpl $CPU_SCHED_COMMIT, %gs:CPU_SCHED_TRANSITION_STAGE_OFFSET
+	jne restore_cr3_without_switch_commit
 
+	incq %gs:CPU_SWITCH_GENERATION_OFFSET
+	movl $CPU_AS_SWITCHING, %gs:CPU_ADDRESS_SPACE_STATE_OFFSET
+	mov %rcx, %cr3
+	mov %rcx, %gs:CPU_ACTIVE_PGD_OFFSET
+	mov %gs:CPU_SCHED_NEXT_THREAD_OFFSET, %rdx
+	mov %rdx, %gs:CPU_CURRENT_THREAD_OFFSET
+	mov %gs:CPU_SCHED_NEXT_ADDRESS_SPACE_OFFSET, %rdx
+	mov %rdx, %gs:CPU_ACTIVE_ADDRESS_SPACE_OFFSET
+	movq $0, %gs:CPU_SCHED_NEXT_THREAD_OFFSET
+	movq $0, %gs:CPU_SCHED_NEXT_ADDRESS_SPACE_OFFSET
+	test %rdx, %rdx
+	jz commit_kernel_address_space
+	movl $CPU_AS_USER, %gs:CPU_ADDRESS_SPACE_STATE_OFFSET
+	jmp skip_load_cr3
+commit_kernel_address_space:
+	movl $CPU_AS_KERNEL, %gs:CPU_ADDRESS_SPACE_STATE_OFFSET
+	jmp skip_load_cr3
+restore_cr3_without_switch_commit:
+	mov %rcx, %cr3
+skip_load_cr3:
+	cmpl $CPU_SCHED_COMMIT, %gs:CPU_SCHED_TRANSITION_STAGE_OFFSET
+	jne skip_switch_commit_publish
+	incq %gs:CPU_SWITCH_GENERATION_OFFSET
+	movl $CPU_SCHED_OUTSIDE, %gs:CPU_SCHED_TRANSITION_STAGE_OFFSET
+skip_switch_commit_publish:
+
+	pop %rcx
+	fxrstor64 (%rcx)
+
+	# 最终 user-return validation 持有 reader，CPU residency 发布后才能释放。
+	mov %gs:CPU_USER_RETURN_ADDRESS_SPACE_OFFSET, %rax
+	test %rax, %rax
+	jz no_user_return_reader
+	lock decl ADDRESS_SPACE_USER_RETURN_GATE_OFFSET(%rax)
+	movq $0, %gs:CPU_USER_RETURN_ADDRESS_SPACE_OFFSET
+no_user_return_reader:
+
+	# 9. 恢复通用寄存器
 	pop %rax
 	pop %rbx
 	pop %rcx
@@ -336,13 +442,12 @@ skip_load_cr3:
 	pop %r14
 	pop %r15
 
-	testq $3, 24(%rsp)
+	# 10. 恢复gs
+	testq $SELECTOR_PRIVILEGE_MASK, HARDWARE_FRAME_CS_OFFSET(%rsp)
 	jz no_restore_gs
 	swapgs
 no_restore_gs:
-	
-	add $16, %rsp
-	sti
+	add $INTERRUPT_FRAME_PREFIX_SIZE, %rsp
 	iretq
 
 .section ".note.GNU-stack"

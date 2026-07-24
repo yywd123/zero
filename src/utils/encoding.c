@@ -28,9 +28,10 @@ int encoding_ucs2_to_utf8(const uint16_t *in, int in_len, char *out, int out_cap
 		} else {
 			return -1;
 		}
+		if(wp > INT32_MAX - need) return -1;
 
 		if(out) {
-			if(wp + need > out_cap) return -1;
+			if(out_cap < 0 || wp > out_cap - need) return -1;
 
 			if(need == 1) {
 				out[wp] = (char)cp;

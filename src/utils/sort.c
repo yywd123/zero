@@ -16,8 +16,12 @@ void sort(void *base, size_t nmemb, size_t size, bool reverse,
 	for (size_t i = 0; i < nmemb - 1; i++) {
 		int swapped = 0;
 		for(size_t j = 0; j < nmemb - i - 1; j++) {
-			if(reverse == !cmp_gt(p + j * size, p + (j + 1) * size)) {
-				__sort_swap(p + j * size, p + (j + 1) * size, size);
+			uint8_t *left = p + j * size;
+			uint8_t *right = p + (j + 1) * size;
+			bool should_swap = reverse ? cmp_gt(right, left) : cmp_gt(left, right);
+			if(should_swap) {
+				__sort_swap(left, right, size);
+				swapped = 1;
 			}
 		}
 

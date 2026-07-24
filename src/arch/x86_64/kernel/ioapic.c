@@ -1,111 +1,221 @@
 #include <kernel/ioapic.h>
 #include <kernel/apic.h>
 #include <kernel/io.h>
+#include <kernel/paging.h>
+
+#include <acpi/acpi.h>
 
 #include <mm/vmem.h>
 
 #include <utils/debug.h>
+#include <utils/memutils.h>
 
 #include <uacpi/tables.h>
 #include <uacpi/acpi.h>
 
-static uintptr_t ioapic_base = 0;
+#define IOAPIC_CTRL_GSI_MASK UINT32_MAX
+#define IOAPIC_CTRL_ACTIVE_LOW BIT(32)
+#define IOAPIC_CTRL_LEVEL BIT(33)
 
-static uint32_t ioapic_read(uint8_t reg) {
-	mmio_write32(ioapic_base, IOAPIC_REG_INDEX, reg);
-	return mmio_read32(ioapic_base, IOAPIC_REG_DATA);
+struct ioapic_instance {
+	uintptr_t base;
+	uint32_t gsi_base;
+	uint32_t redir_count;
+	uint8_t id;
+};
+
+static struct ioapic_instance ioapics[ACPI_MAX_IOAPICS];
+static size_t ioapic_count;
+static struct acpi_interrupt_topology interrupt_topology;
+static uint8_t ioapic_destination;
+static irq_spinlock_t ioapic_lock = {0};
+
+static struct ioapic_instance *ioapic_for_gsi(uint32_t gsi) {
+	for(size_t i = 0; i < ioapic_count; i++) {
+		struct ioapic_instance *ioapic = &ioapics[i];
+		if(gsi >= ioapic->gsi_base
+				&& gsi - ioapic->gsi_base < ioapic->redir_count)
+			return ioapic;
+	}
+	return NULL;
 }
 
-static void ioapic_write(uint8_t reg, uint32_t val) {
-	mmio_write32(ioapic_base, IOAPIC_REG_INDEX, reg);
-	mmio_write32(ioapic_base, IOAPIC_REG_DATA, val);
+bool ioapic_gsi_valid(uint32_t gsi) {
+	return ioapic_for_gsi(gsi) != NULL;
+}
+
+static uint32_t ioapic_ctrl_gsi(uintptr_t ctrl_data) {
+	return (uint32_t)(ctrl_data & IOAPIC_CTRL_GSI_MASK);
+}
+
+static struct ioapic_instance *ioapic_resolve(uintptr_t ctrl_data,
+		uint32_t *index) {
+	uint32_t gsi = ioapic_ctrl_gsi(ctrl_data);
+	struct ioapic_instance *ioapic = ioapic_for_gsi(gsi);
+	if(!ioapic)
+		panic("ioapic: GSI %u is not routed by MADT", gsi);
+	*index = gsi - ioapic->gsi_base;
+	return ioapic;
+}
+
+static uint32_t ioapic_read_unlocked(struct ioapic_instance *ioapic,
+		uint8_t reg) {
+	mmio_write32(ioapic->base, IOAPIC_REG_INDEX, reg);
+	return mmio_read32(ioapic->base, IOAPIC_REG_DATA);
+}
+
+static void ioapic_write_unlocked(struct ioapic_instance *ioapic,
+		uint8_t reg, uint32_t val) {
+	mmio_write32(ioapic->base, IOAPIC_REG_INDEX, reg);
+	mmio_write32(ioapic->base, IOAPIC_REG_DATA, val);
 }
 
 static void ioapic_do_ack(struct irq_controller *ctrl,
-													uintptr_t ctrl_data,
-													uint8_t vector) {
+		uintptr_t ctrl_data, uint8_t vector) {
 	(void)ctrl;
 	(void)ctrl_data;
 	(void)vector;
 }
 
 static void ioapic_do_mask(struct irq_controller *ctrl,
-													 uintptr_t ctrl_data,
-													 uint8_t vector) {
+		uintptr_t ctrl_data, uint8_t vector) {
 	(void)ctrl;
 	(void)vector;
-	uint8_t gsi = (uint8_t)ctrl_data;
-	uint32_t entry_low = ioapic_read(IOAPIC_REDIR_TBL + gsi * 2);
-	ioapic_write(IOAPIC_REDIR_TBL + gsi * 2, entry_low | IOAPIC_REDIR_MASKED);
+	uint32_t index;
+	struct ioapic_instance *ioapic = ioapic_resolve(ctrl_data, &index);
+	irq_flags_t flags = irq_spinlock_acquire(&ioapic_lock);
+	uint32_t low = ioapic_read_unlocked(ioapic,
+		IOAPIC_REDIR_TBL + index * 2);
+	ioapic_write_unlocked(ioapic, IOAPIC_REDIR_TBL + index * 2,
+		low | IOAPIC_REDIR_MASKED);
+	irq_spinlock_release(&ioapic_lock, flags);
 }
 
 static void ioapic_do_unmask(struct irq_controller *ctrl,
-														 uintptr_t ctrl_data,
-														 uint8_t vector) {
+		uintptr_t ctrl_data, uint8_t vector) {
 	(void)ctrl;
 	(void)vector;
-	uint8_t gsi = (uint8_t)ctrl_data;
-	uint32_t entry_low = ioapic_read(IOAPIC_REDIR_TBL + gsi * 2);
-	ioapic_write(IOAPIC_REDIR_TBL + gsi * 2, entry_low & ~IOAPIC_REDIR_MASKED);
+	uint32_t index;
+	struct ioapic_instance *ioapic = ioapic_resolve(ctrl_data, &index);
+	irq_flags_t flags = irq_spinlock_acquire(&ioapic_lock);
+	uint32_t low = ioapic_read_unlocked(ioapic,
+		IOAPIC_REDIR_TBL + index * 2);
+	ioapic_write_unlocked(ioapic, IOAPIC_REDIR_TBL + index * 2,
+		low & ~IOAPIC_REDIR_MASKED);
+	irq_spinlock_release(&ioapic_lock, flags);
 }
 
 static void ioapic_do_install(struct irq_controller *ctrl,
-															uintptr_t ctrl_data,
-															uint8_t vector) {
+		uintptr_t ctrl_data, uint8_t vector) {
 	(void)ctrl;
-	uint8_t gsi = (uint8_t)ctrl_data;
+	uint32_t index;
+	struct ioapic_instance *ioapic = ioapic_resolve(ctrl_data, &index);
+	uint32_t low = vector | IOAPIC_REDIR_MASKED;
+	if(ctrl_data & IOAPIC_CTRL_ACTIVE_LOW) low |= IOAPIC_REDIR_ACTIVE;
+	if(ctrl_data & IOAPIC_CTRL_LEVEL) low |= IOAPIC_REDIR_TRIGGER;
 
-	ioapic_write(IOAPIC_REDIR_TBL + gsi * 2, vector | IOAPIC_REDIR_MASKED);
-	ioapic_write(IOAPIC_REDIR_TBL + gsi * 2 + 1, 0);
-
-	(void)gsi;
-	(void)vector;
+	irq_flags_t flags = irq_spinlock_acquire(&ioapic_lock);
+	ioapic_write_unlocked(ioapic, IOAPIC_REDIR_TBL + index * 2, low);
+	ioapic_write_unlocked(ioapic, IOAPIC_REDIR_TBL + index * 2 + 1,
+		(uint32_t)ioapic_destination << 24);
+	irq_spinlock_release(&ioapic_lock, flags);
 }
 
 static void ioapic_do_uninstall(struct irq_controller *ctrl,
-																uintptr_t ctrl_data,
-																uint8_t vector) {
+		uintptr_t ctrl_data, uint8_t vector) {
 	ioapic_do_mask(ctrl, ctrl_data, vector);
 }
 
 struct irq_controller g_ioapic_controller = {
-		.ack = ioapic_do_ack,
-		.mask = ioapic_do_mask,
-		.unmask = ioapic_do_unmask,
-		.install = ioapic_do_install,
-		.uninstall = ioapic_do_uninstall,
+	.ack = ioapic_do_ack,
+	.mask = ioapic_do_mask,
+	.unmask = ioapic_do_unmask,
+	.install = ioapic_do_install,
+	.uninstall = ioapic_do_uninstall,
 };
+
+int ioapic_acpi_irq_route(uint32_t irq, uintptr_t *ctrl_data,
+		uint32_t *gsi) {
+	if(!ctrl_data || !gsi) return -EINVAL;
+	uint32_t routed_gsi = irq;
+	uint16_t flags = ACPI_MADT_POLARITY_ACTIVE_LOW
+		| ACPI_MADT_TRIGGERING_LEVEL;
+	/* uACPI uses this hook for SCI. ACPI requires SCI to be active-low and
+	 * level-triggered unless an ISO supplies explicit attributes. */
+	if(irq <= UINT8_MAX && acpi_madt_route_isa_irq(&interrupt_topology, irq,
+			flags, &routed_gsi, &flags) != 0)
+		return -EINVAL;
+
+	if(!ioapic_gsi_valid(routed_gsi)) return -EINVAL;
+	uintptr_t data = routed_gsi;
+	if((flags & ACPI_MADT_POLARITY_MASK) == ACPI_MADT_POLARITY_ACTIVE_LOW)
+		data |= IOAPIC_CTRL_ACTIVE_LOW;
+	if((flags & ACPI_MADT_TRIGGERING_MASK) == ACPI_MADT_TRIGGERING_LEVEL)
+		data |= IOAPIC_CTRL_LEVEL;
+	*ctrl_data = data;
+	*gsi = routed_gsi;
+	return 0;
+}
 
 void ioapic_init() {
 	uacpi_table tbl;
 	if(uacpi_unlikely_error(uacpi_table_find_by_signature("APIC", &tbl)))
 		panic("ioapic: can't get MADT table from acpi");
+	if(acpi_madt_parse_interrupt_topology(tbl.ptr,
+			&interrupt_topology) != 0)
+		panic("ioapic: malformed or unsupported MADT interrupt topology");
 
-	struct acpi_madt *madt = tbl.ptr;
-	int length = madt->hdr.length - sizeof(struct acpi_madt);
-	for(struct acpi_entry_hdr *mentry = madt->entries; length > 0;
-			length -= mentry->length) {
-		if(mentry->type == ACPI_MADT_ENTRY_TYPE_IOAPIC) {
-			struct acpi_madt_ioapic *ioapic =
-				(struct acpi_madt_ioapic *)mentry;
-			ioapic_base = vmem_higher_half(ioapic->address);
-			break;
+	uint32_t destination = apic_get_self_id();
+	if(destination > UINT8_MAX)
+		panic("ioapic: BSP APIC ID %u requires interrupt remapping",
+			destination);
+	ioapic_destination = destination;
+
+	for(size_t i = 0; i < interrupt_topology.ioapic_count; i++) {
+		const struct acpi_madt_ioapic *desc =
+			&interrupt_topology.ioapics[i];
+		struct ioapic_instance *ioapic = &ioapics[i];
+		if(!acpi_physical_range_mapped(desc->address, MEM_4K))
+			panic("ioapic: physical window 0x%x is outside direct map",
+				desc->address);
+		if(paging_map_mmio_uc(desc->address, MEM_4K, &ioapic->base) != 0)
+			panic("ioapic: failed to map MMIO window at 0x%x", desc->address);
+		ioapic->id = desc->id;
+		ioapic->gsi_base = desc->gsi_base;
+
+		uint32_t ver = ioapic_read_unlocked(ioapic, IOAPIC_VER);
+		uint32_t max_index = (ver >> 16) & 0xff;
+		if(max_index > (UINT8_MAX - IOAPIC_REDIR_TBL - 1) / 2)
+			panic("ioapic: redirection table exceeds register window");
+		ioapic->redir_count = max_index + 1;
+		if(ioapic->redir_count > UINT32_MAX - ioapic->gsi_base)
+			panic("ioapic: GSI range overflows");
+
+		for(size_t j = 0; j < i; j++) {
+			uint32_t start = ioapic->gsi_base;
+			uint32_t end = start + ioapic->redir_count;
+			uint32_t other_start = ioapics[j].gsi_base;
+			uint32_t other_end = other_start + ioapics[j].redir_count;
+			if(start < other_end && other_start < end)
+				panic("ioapic: overlapping GSI ranges");
 		}
 
-		mentry = (struct acpi_entry_hdr *)((uintptr_t)mentry + mentry->length);
+		for(uint32_t index = 0; index < ioapic->redir_count; index++) {
+			ioapic_write_unlocked(ioapic,
+				IOAPIC_REDIR_TBL + index * 2, IOAPIC_REDIR_MASKED);
+			ioapic_write_unlocked(ioapic,
+				IOAPIC_REDIR_TBL + index * 2 + 1, 0);
+		}
+		debug_msg("ioapic: id %u, version %x, %u entries, GSI [%u,%u), destination %u",
+			ioapic->id, ver, ioapic->redir_count, ioapic->gsi_base,
+			ioapic->gsi_base + ioapic->redir_count, ioapic_destination);
 	}
-
-	if(!ioapic_base) {
-		printk("ioapic: no IOAPIC found\n");
+	ioapic_count = interrupt_topology.ioapic_count;
+	for(size_t i = 0; i < interrupt_topology.override_count; i++) {
+		if(!ioapic_gsi_valid(interrupt_topology.overrides[i].gsi))
+			panic("ioapic: ISO source %u targets unrouted GSI %u",
+				interrupt_topology.overrides[i].source,
+				interrupt_topology.overrides[i].gsi);
 	}
-
-	uint32_t ver = ioapic_read(IOAPIC_VER);
-	uint32_t max_entries = (ver >> 16) & 0xff;
-	for(size_t i = 0; i <= max_entries; i++) {
-		ioapic_write(IOAPIC_REDIR_TBL + i * 2, IOAPIC_REDIR_MASKED);
-		ioapic_write(IOAPIC_REDIR_TBL + i * 2 + 1, 0);
-	}
-
-	debug_msg("ioapic: version %x, %d entries, base 0x%lx", ver, max_entries + 1,
-						ioapic_base);
+	uacpi_table_unref(&tbl);
 }

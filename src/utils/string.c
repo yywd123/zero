@@ -3,8 +3,8 @@
 
 #include <mm/kmalloc.h>
 
-int strlen(const char *s) {
-	int len = 0;
+size_t strlen(const char *s) {
+	size_t len = 0;
 	while(*s++) len++;
 	return len;
 }
@@ -14,26 +14,13 @@ int strcmp(const char *s1, const char *s2) {
 	return (uint8_t)*s1 - (uint8_t)*s2;
 }
 
-int64_t atoll(const char **s) {
-	const char *p = *s;
-	int64_t n = 0;
-	int sign = 1;
-
-	if(*p == '-' || *p == '+') {
-		p++;
-		sign = (*p == '-') ? -1 : 1;
-	}
-
-	while(*p >= '0' && *p <= '9') n = n * 10 + *p++ - '0';
-
-	*s = p;
-	return n * sign;
-}
-
 char *strdup(const char *str) {
+	if(!str) return NULL;
 	size_t len = strlen(str);
+	if(len == SIZE_MAX) return NULL;
 	char *new_str = kmalloc(len + 1, 0);
-	
+	if(!new_str) return NULL;
+
 	memcpy(new_str, str, len);
 	new_str[len] = 0;
 

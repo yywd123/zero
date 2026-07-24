@@ -48,12 +48,18 @@ bootstrap_higher_half:
 
   hlt
 
+.globl arch_switch_stack_and_call
+arch_switch_stack_and_call:
+  movq %rdi, %rax
+  movq %rdx, %rsp
+  andq $-16, %rsp
+  xorq %rbp, %rbp
+  movq %rsi, %rdi
+  call *%rax
+  ud2
+
 .section ".bss.stack", "aw", @nobits
 .align 16
 __kernel_stack_bottom:
   .skip 0x10000
 __kernel_stack_top:
-
-.section ".reloc", "a"
-//  伪造一个.reloc段骗过加载器
-.word 0, 0, 10, 0, 0 

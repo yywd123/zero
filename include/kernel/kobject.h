@@ -1,0 +1,59 @@
+/*
+ * Capability 可引用对象的公共生命周期。
+ *
+ * strong_refs 只保证对象内存仍然存在；具体操作仍要检查 lifecycle
+ * 和对象自己的状态。最后一个引用归零后，内核在 reaper 安全点调用 release；
+ * hosted 单测实现则同步调用 release。
+ *
+ * 引用规则：
+ *   kobject_init() 创建初始 strong reference。
+ *   kobject_try_get() 成功后，调用者必须最终调用 kobject_put()。
+ *   capability entry 和正在执行的 operation 分别持有独立引用。
+ *   release 回调只在最后一个引用释放时执行，且不得再次访问已释放对象。
+ */
+#pragma once
+
+typedef enum {
+	KOBJECT_TYPE_MEMORY_OBJECT = 1,
+	KOBJECT_TYPE_PROCESS,
+	KOBJECT_TYPE_THREAD,
+} kobject_type_t;
+
+typedef enum {
+	KOBJECT_LIVE,
+	KOBJECT_CLOSING,
+	KOBJECT_DEAD,
+} kobject_lifecycle_t;
+
+typedef struct kobject kobject_t;
+
+typedef void (*kobject_release_t)(kobject_t *object);
+
+struct kobject {
+	kobject_type_t type;
+	volatile uint32_t strong_refs;
+	volatile uint32_t lifecycle;
+	uint64_t debug_id;
+	kobject_release_t release;
+	struct kobject *retire_next;
+	bool retire_queued;
+};
+
+void kobject_init(kobject_t *object, kobject_type_t type,
+	kobject_release_t release);
+/* 仅在引用计数尚未归零时取得 strong reference。 */
+bool kobject_try_get(kobject_t *object);
+/*
+ * 取得只允许在 LIVE 阶段开始的 operation reference。
+ * 成功返回后，操作与并发 closing 的线性化顺序已经确定；失败不持有引用。
+ */
+bool kobject_try_get_live(kobject_t *object);
+/*
+ * 原子发布 LIVE -> CLOSING。成功返回 0；已经 closing/dead 返回 -EPIPE。
+ * 发布后，新 kobject_try_get_live() 不得成功，已有引用仍可安全完成。
+ */
+int kobject_begin_close(kobject_t *object);
+/* 释放一个 strong reference；内核的最后一个引用进入 retire queue。 */
+void kobject_put(kobject_t *object);
+/* 在无 ranked lock 的 scheduler/idle 安全点执行有界物理析构。 */
+void kobject_reap(size_t budget);

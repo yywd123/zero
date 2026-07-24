@@ -1,9 +1,24 @@
+/*
+ * buddy allocator -- 以 2^order 个连续物理页为单位分配释放
+ *
+ * 职责: 管理物理页的分配（aloc/free）、分裂（split）和合并（coalesce）
+ *       按 ZONE_DMA / ZONE_DMA32 / ZONE_NORMAL 划分 memory zone,
+ *       分配时自动从高 zone 向低 zone fallback
+ *
+ * 不变量:
+ *   - PG_BUDDY flag 表示页块在 freelist 中
+ *   - 释放时会尝试与相邻 buddy 合并为更高 order 的块
+ *   - buddy_alloc() 失败返回 NULL,由调用者决定是否 panic
+ *
+ * 详见 doc/learning/memory-layers.md
+ */
 #include <mm/buddy.h>
 #include <mm/vmem.h>
 
 #include <utils/list.h>
 #include <utils/debug.h>
 #include <utils/memutils.h>
+#include <utils/atomic.h>
 
 static buddy_zone_t zones[3] = {0};
 
@@ -40,7 +55,7 @@ int buddy_get_suitable_order(uint64_t n4kpages) {
 		if(n4kpages <= (1ull << order)) return order;
 	}
 
-	return BUDDY_MAX_ORDER;
+	return -E2BIG;
 }
 
 void buddy_add_region(uintptr_t vaddr, uint64_t n4kpages) {
@@ -97,21 +112,30 @@ void buddy_zone_init() {
 
 static page_t *__buddy_alloc_fast(uint8_t zone, uint8_t order, bool locked) {
 	buddy_zone_t *z = &zones[zone];
+	irq_flags_t irq_flags = 0;
 
-	if(!locked) spinlock_acquire(&z->lock);
+	if(!locked) irq_flags = irq_spinlock_acquire(&z->lock);
 
 	list_node_t *node = list_pop(&z->freelist[order]);
 
 	if(!node) {
-		if(!locked) spinlock_release(&z->lock);
+		if(!locked) irq_spinlock_release(&z->lock, irq_flags);
 
 		return NULL;
 	}
 
 	page_t *page = container_of(node, page_t, buddy_priv.node);
-	page->flags &= ~PG_BUDDY;
 
-	if(!locked) spinlock_release(&z->lock);
+	if(page->flags & (PG_SLUB | PG_BUDDY_ALLOCATED))
+		panic("buddy_alloc: free head has active ownership, page=%p flags=%x",
+			page, page->flags);
+
+	uint64_t count = 1ull << page->buddy_priv.order;
+	for(uint64_t i = 0; i < count; i++)
+		page[i].flags &= ~(PG_BUDDY | PG_BUDDY_ALLOCATED);
+	page->flags |= PG_BUDDY_ALLOCATED;
+
+	if(!locked) irq_spinlock_release(&z->lock, irq_flags);
 
 	return page;
 }
@@ -119,7 +143,7 @@ static page_t *__buddy_alloc_fast(uint8_t zone, uint8_t order, bool locked) {
 static page_t *__buddy_alloc_slow(uint8_t zone, uint8_t order) {
 	buddy_zone_t *z = &zones[zone];
 
-	spinlock_acquire(&z->lock);
+	irq_flags_t irq_flags = irq_spinlock_acquire(&z->lock);
 
 	for(int i = order + 1; i <= BUDDY_MAX_ORDER; ++i) {
 		page_t *page = __buddy_alloc_fast(zone, i, true);
@@ -142,14 +166,12 @@ static page_t *__buddy_alloc_slow(uint8_t zone, uint8_t order) {
 		page->flags &= ~PG_BUDDY;
 		page->buddy_priv.order = order;
 
-		spinlock_release(&z->lock);
+		irq_spinlock_release(&z->lock, irq_flags);
 
 		return page;
 	}
 
-	// fallback handled by caller (buddy_alloc)
-
-	spinlock_release(&z->lock);
+	irq_spinlock_release(&z->lock, irq_flags);
 
 	return NULL;
 }
@@ -161,11 +183,15 @@ page_t *buddy_alloc_zone(uint8_t zone, uint8_t order) {
 
 	if (!page) page = __buddy_alloc_slow(zone, order);
 
-	if (page) allocated_pages += (1 << order);
+	if(page) atomic_fetch_add(&allocated_pages, 1ULL << order, ATOMIC_RELAXED);
 
 	return page;
 }
 
+/*
+ * 从最高 zone 向下 fallback 分配物理页
+ * 失败时返回 NULL,由调用者根据上下文决定是否 panic（初始化必需资源）或返回错误
+ */
 page_t *buddy_alloc(uint8_t zone, uint8_t order) {
 	if(zone > ZONE_MAX || order > BUDDY_MAX_ORDER) return NULL;
 
@@ -181,41 +207,39 @@ page_t *buddy_alloc(uint8_t zone, uint8_t order) {
 		}
 	}
 
-	panic("buddy_alloc: failed");
+	return NULL;
 }
 
-void buddy_return_page(page_t *page, uint8_t order, uint8_t zone) {
-	page->flags = PG_USED;
-	page->buddy_priv.order = order;
-	page->buddy_priv.zone = zone;
-
-	list_init(&page->buddy_priv.node);
-}
-
-void buddy_free(page_t *page) {
-	if(!page) return;
-
-	if(page->flags & PG_BUDDY) {
-		panic("buddy_free: trying to free an unallocated buddy(%p)", page);
-		return;
-	}
-
-	page->flags = PG_USED | PG_BUDDY;
-
-	int order = page->buddy_priv.order;
-	int zone = page->buddy_priv.zone;
-	uint64_t pfn = pmem_page_to_pfn(page);
+static void buddy_free_block(page_t *page, uint8_t order, uint8_t zone,
+	bool metadata_intact) {
 	buddy_zone_t *z = &zones[zone];
 
-	spinlock_acquire(&z->lock);
+	irq_flags_t irq_flags = irq_spinlock_acquire(&z->lock);
+	if(!(page->flags & PG_BUDDY_ALLOCATED) || (page->flags & PG_BUDDY))
+		panic("buddy_free: duplicate/foreign free page=%p flags=%x",
+			page, page->flags);
+	if(metadata_intact && (page->buddy_priv.order != order
+			|| page->buddy_priv.zone != zone))
+		panic("buddy_free: duplicate/corrupt free page=%p flags=%x "
+			"order=%u/%d zone=%u/%d", page, page->flags,
+			page->buddy_priv.order, order, page->buddy_priv.zone, zone);
 
-	allocated_pages -= (1 << order);
+	/* This is the free operation's linearization point. */
+	page->flags = PG_USED | PG_BUDDY;
+	uint64_t pfn = pmem_page_to_pfn(page);
+
+	atomic_sub_fetch(&allocated_pages, 1ULL << order, ATOMIC_RELAXED);
 
 	while(order < BUDDY_MAX_ORDER) {
+		page_t *current = pmem_pfn_to_page(pfn);
 		uint64_t buddy_pfn = pfn ^ (1ull << order);
 		if(buddy_pfn >= g_pages_nr_entries) break;
 
 		page_t *buddy = pmem_pfn_to_page(buddy_pfn);
+		if((buddy->flags & (PG_BUDDY | PG_BUDDY_ALLOCATED))
+				== (PG_BUDDY | PG_BUDDY_ALLOCATED))
+			panic("buddy_free: free buddy retains allocation ownership page=%p",
+				buddy);
 
 		if(!(buddy->flags & PG_BUDDY) || buddy->buddy_priv.order != order
 			 || buddy->buddy_priv.zone != zone)
@@ -226,12 +250,14 @@ void buddy_free(page_t *page) {
 		buddy->flags &= ~PG_BUDDY;
 		memset(&buddy->buddy_priv, 0, sizeof(buddy->buddy_priv));
 
-		if(buddy_pfn < pfn) pfn = buddy_pfn;
+		if(buddy_pfn < pfn) {
+			/* 原高地址 head 变成合并块内部页，不得继续伪装成 freelist head。 */
+			current->flags &= ~PG_BUDDY;
+			memset(&current->buddy_priv, 0, sizeof(current->buddy_priv));
+			pfn = buddy_pfn;
+		}
 		++order;
 	}
-
-	// debug_msg("buddy_free: merged_block: order=%d, zone=%d, pfn=0x%lx",
-	// 							order, zone, pfn);
 
 	page_t *merged_page = pmem_pfn_to_page(pfn);
 	merged_page->flags = PG_USED | PG_BUDDY;
@@ -242,7 +268,40 @@ void buddy_free(page_t *page) {
 
 	list_prepend(&z->freelist[order], &merged_page->buddy_priv.node);
 
-	spinlock_release(&z->lock);
+	irq_spinlock_release(&z->lock, irq_flags);
+}
+
+void buddy_free(page_t *page) {
+	if(!page) return;
+
+	/* order/zone belong to an allocated block and select its single owner lock. */
+	int order = page->buddy_priv.order;
+	int zone = page->buddy_priv.zone;
+	if(order < 0 || order > BUDDY_MAX_ORDER || !ZONE_IS_INDEX_VALID(zone))
+		panic("buddy_free: invalid metadata page=%p order=%d zone=%d",
+			page, order, zone);
+	buddy_free_block(page, order, zone, true);
+}
+
+void buddy_free_reclaimed_block(page_t *page, uint8_t order) {
+	if(!page) return;
+	if(order > BUDDY_MAX_ORDER)
+		panic("buddy_free_reclaimed_block: invalid order=%u", order);
+	uint64_t pfn = pmem_page_to_pfn(page);
+	if(pfn & ((1ULL << order) - 1))
+		panic("buddy_free_reclaimed_block: unaligned page=%p pfn=%lu order=%u",
+			page, pfn, order);
+	uint8_t zone = buddy_calc_pfn_zone_id(pfn, order);
+	if(!ZONE_IS_INDEX_VALID(zone))
+		panic("buddy_free_reclaimed_block: block crosses zone page=%p order=%u",
+			page, order);
+	if(page->flags & PG_SLUB)
+		panic("buddy_free_reclaimed_block: block still owned by SLUB page=%p",
+			page);
+	if(!(page->flags & PG_BUDDY_ALLOCATED))
+		panic("buddy_free_reclaimed_block: block is not allocated page=%p flags=%x",
+			page, page->flags);
+	buddy_free_block(page, order, zone, false);
 }
 
 uint8_t buddy_calc_pfn_zone_id(uint64_t pfn, uint8_t order) {
@@ -297,5 +356,5 @@ uint64_t buddy_total_pages(void) {
 }
 
 uint64_t buddy_allocated_pages(void) {
-	return allocated_pages;
+	return atomic_load(&allocated_pages, ATOMIC_RELAXED);
 }

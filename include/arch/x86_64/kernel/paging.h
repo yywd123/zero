@@ -2,7 +2,6 @@
 
 #include <kernel/machine_conf.h>
 
-#include <mm/pmem.h>
 #include <mm/vmem.h>
 
 #define PAGE_P BIT(0)
@@ -14,6 +13,30 @@
 #define PAGE_PS BIT(7)
 #define PAGE_NX BIT(63)
 #define PAGE_FLAGMASK (MEM_4KMASK | PAGE_NX)
+
+#define PAGE_TABLE_INDEX_BITS 9
+#define PAGE_TABLE_INDEX_MASK 0x1ff
+#define PAGE_TABLE_ENTRIES 512
+#define PAGE_TABLE_KERNEL_HALF_INDEX 256
+#define AP_BOOTSTRAP_PADDR 0x6000
+
+#define GUARDED_STACK_ARENA_BASE 0xffffff0000000000ULL
+#define GUARDED_STACK_GUARD_PAGES 1
+#define THREAD_KERNEL_STACK_USABLE_PAGES_ORDER (3)
+#define THREAD_KERNEL_STACK_USABLE_PAGES                                       \
+	(1 << THREAD_KERNEL_STACK_USABLE_PAGES_ORDER)
+#define IST_STACK_USABLE_PAGES_ORDER (2)
+#define IST_STACK_USABLE_PAGES (1 << IST_STACK_USABLE_PAGES_ORDER)
+#define GUARDED_STACK_SLOT_PAGES                                               \
+	(GUARDED_STACK_GUARD_PAGES * 2 + THREAD_KERNEL_STACK_USABLE_PAGES)
+#define GUARDED_STACK_ARENA_SLOTS 4096
+#define USER_CANONICAL_TOP 0x0000800000000000ULL
+
+#define USER_ACCESS_READ BIT(0)
+#define USER_ACCESS_WRITE BIT(1)
+#define USER_ACCESS_EXECUTE BIT(2)
+#define USER_ACCESS_MASK                                                       \
+	(USER_ACCESS_READ | USER_ACCESS_WRITE | USER_ACCESS_EXECUTE)
 
 #define PGD_LA57_SHIFT (P4D_SHIFT + 9)
 #define P4D_SHIFT (PUD_SHIFT + 9)
@@ -28,6 +51,23 @@ typedef page_entry_t pud_t;
 typedef page_entry_t pmd_t;
 typedef page_entry_t pte_t;
 
+typedef struct paging_reclaim_batch {
+	list_node_t pages;
+} paging_reclaim_batch_t;
+
+/* bootstrap higher-half direct map 覆盖的物理地址上界（exclusive）。 */
+extern uintptr_t g_direct_map_phys_limit;
+
+typedef struct kernel_stack_mapping {
+	uintptr_t slot_base;
+	uintptr_t usable_bottom;
+	uintptr_t usable_top;
+
+	// buddy连续物理页块的首页 覆盖整个stack
+	page_t *page_block;
+	uint8_t usable_pages;
+} guarded_stack_mapping_t;
+
 static inline bool paging_is_la57() {
 	return g_machine_conf.config0 & MC_0_USE_LA57;
 }
@@ -36,24 +76,35 @@ static inline bool paging_pdpe1gb_usable() {
 	return g_machine_conf.config0 & MC_0_PDPE1GB;
 }
 
+static inline bool paging_vaddr_canonical(uintptr_t address) {
+	uint8_t bits = paging_is_la57() ? 57 : 48;
+	uint8_t shift = 64 - bits;
+	return (uintptr_t)(((int64_t)(address << shift)) >> shift) == address;
+}
+
+static inline bool paging_phys_addr_valid(uintptr_t address) {
+	uint8_t bits = g_machine_conf.physical_address_bits;
+	return bits >= 32 && bits <= 52 && (address >> bits) == 0;
+}
+
 static inline int paging_pgd_index(uintptr_t address) {
-	return (address >> PGD_LA57_SHIFT) & (0x1ff);
+	return (address >> PGD_LA57_SHIFT) & PAGE_TABLE_INDEX_MASK;
 }
 
 static inline int paging_p4d_index(uintptr_t address) {
-	return (address >> P4D_SHIFT) & (0x1ff);
+	return (address >> P4D_SHIFT) & PAGE_TABLE_INDEX_MASK;
 }
 
 static inline int paging_pud_index(uintptr_t address) {
-	return (address >> PUD_SHIFT) & (0x1ff);
+	return (address >> PUD_SHIFT) & PAGE_TABLE_INDEX_MASK;
 }
 
 static inline int paging_pmd_index(uintptr_t address) {
-	return (address >> PMD_SHIFT) & (0x1ff);
+	return (address >> PMD_SHIFT) & PAGE_TABLE_INDEX_MASK;
 }
 
 static inline int paging_pte_index(uintptr_t address) {
-	return (address >> PTE_SHIFT) & (0x1ff);
+	return (address >> PTE_SHIFT) & PAGE_TABLE_INDEX_MASK;
 }
 
 static inline pgd_t *paging_pgd_offset(pgd_t *pgd, uintptr_t address) {
@@ -82,26 +133,86 @@ static inline page_entry_t *paging_entry_to_table(page_entry_t entry_val) {
 	return (page_entry_t *)vmem_higher_half(entry_val & ~MEM_4KMASK);
 }
 
-static inline p4d_t *paging_pgd_to_p4d(pgd_t *pgd) {
+static inline p4d_t *paging_pgde_to_p4d(pgd_t *pgd) {
 	if(paging_is_la57()) return paging_entry_to_table(*pgd);
 
 	return pgd;
 }
 
-static inline pud_t *paging_p4d_to_pud(p4d_t *p4d) {
+static inline pud_t *paging_p4de_to_pud(p4d_t *p4d) {
 	return (pud_t *)paging_entry_to_table(*p4d);
 }
 
-static inline pmd_t *paging_pud_to_pmd(pud_t *pud) {
+static inline pmd_t *paging_pude_to_pmd(pud_t *pud) {
 	return (pmd_t *)paging_entry_to_table(*pud);
 }
 
-static inline pte_t *paging_pmd_to_pte(pmd_t *pmd) {
+static inline pte_t *paging_pmde_to_pte(pmd_t *pmd) {
 	return (pte_t *)paging_entry_to_table(*pmd);
 }
 
 static inline uintptr_t paging_leaf_base(page_entry_t entry, int level_shift) {
-	return (entry & ~MEM_4KMASK) & ~((1ULL << level_shift) - 1);
+	return (entry & ~PAGE_FLAGMASK) & ~((1ULL << level_shift) - 1);
 }
+
+static inline void paging_invlpg(uintptr_t vaddr) {
+	asm volatile("invlpg (%0)" : : "r"(vaddr) : "memory");
+}
+
+pgd_t *paging_create_pgd(void);
+void paging_cache_type_init(void);
+void paging_init_smp(void);
+void paging_direct_map_finalize_nx(void);
+/* AP trampoline 已复制后，将其共享 identity/direct-map leaf 收紧为 RX。 */
+void paging_ap_bootstrap_finalize_rx(void);
+pte_t *paging_lookup_pte(pgd_t *pgd, uintptr_t vaddr);
+/*
+ * 自动锁定入口只用于共享 kernel 高半，或尚未发布给 address_space_t 的独立 PGD。
+ * 受管理的用户低半必须持有 address_space_t::page_table_lock 并调用下方 unlocked
+ * 入口；两套锁不能并发保护同一个用户页表。
+ */
+int paging_map(pgd_t *pgd, uintptr_t vaddr, uintptr_t phys, page_entry_t flags);
+int paging_map_noreplace(pgd_t *pgd,
+												 uintptr_t vaddr,
+												 uintptr_t phys,
+												 page_entry_t flags);
+int paging_protect(pgd_t *pgd, uintptr_t vaddr, page_entry_t flags);
+int paging_unmap(pgd_t *pgd, uintptr_t vaddr);
+
+/*
+ * 调用者已持有对应 page-table domain 的锁时使用，只修改页表项，不执行同步
+ * shootdown。释放锁后必须对每个成功修改的地址调用 paging_flush_tlb()。
+ */
+int paging_map_unlocked(pgd_t *pgd,
+												uintptr_t vaddr,
+												uintptr_t phys,
+												page_entry_t flags);
+int paging_map_noreplace_unlocked(pgd_t *pgd,
+																	uintptr_t vaddr,
+																	uintptr_t phys,
+																	page_entry_t flags);
+int paging_protect_unlocked(pgd_t *pgd, uintptr_t vaddr, page_entry_t flags);
+void paging_reclaim_batch_init(paging_reclaim_batch_t *batch);
+void paging_reclaim_batch_release(paging_reclaim_batch_t *batch);
+int paging_unmap_unlocked(pgd_t *pgd, uintptr_t vaddr,
+	paging_reclaim_batch_t *reclaim);
+void paging_flush_tlb(pgd_t *pgd, uintptr_t vaddr);
+int paging_translate(pgd_t *pgd, uintptr_t vaddr, uintptr_t *out_paddr);
+/* 把现有 direct-map 物理窗口改成 UC，并返回同一 higher-half virtual address。 */
+int paging_map_mmio_uc(uintptr_t paddr, size_t size, uintptr_t *out_vaddr);
+bool paging_user_is_accessible(pgd_t *pgd, uintptr_t vaddr, uint32_t access);
+bool paging_user_stack_check_range(pgd_t *pgd, uintptr_t vaddr, size_t size);
+
+int paging_thread_kernel_stack_alloc(guarded_stack_mapping_t *out);
+int paging_ist_stack_alloc(guarded_stack_mapping_t *out);
+void paging_guarded_stack_release(guarded_stack_mapping_t *stack);
+void paging_destroy_user_root(pgd_t *pgd);
+
+#ifdef QEMU_INTEGRATION_TEST
+/* 仅供 guest 集成测试验证多级页表分配失败的事务回滚。 */
+void paging_test_fail_page_table_alloc_after(int32_t successful_allocations);
+/* 已完成 mailbox ACK 的 remote shootdown 数；仅用于定向并发证据。 */
+uint64_t paging_test_remote_shootdowns(void);
+#endif
 
 extern uintptr_t g_kernel_pgd_paddr;

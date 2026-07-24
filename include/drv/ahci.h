@@ -15,8 +15,13 @@
 #define AHCI_GHC_AE BIT(31)
 #define AHCI_GHC_IE BIT(1)
 #define AHCI_GHC_HR BIT(0)
+#define AHCI_CAP2_BOH BIT(0)
+#define AHCI_BOHC_BOS BIT(0)
+#define AHCI_BOHC_OOS BIT(1)
+#define AHCI_BOHC_BB BIT(4)
 
 #define AHCI_CAP_NP(cap) (((cap) >> 0) & 0x1f)
+#define AHCI_CAP_S64A(cap) ((cap) & BIT(31))
 #define AHCI_CAP_SAM(cap) ((cap) & BIT(18))
 #define AHCI_CAP_SSS(cap) ((cap) & BIT(20))
 #define AHCI_CAP_NCS(cap) ((((cap) >> 8) & 0x1f) + 1)
@@ -33,7 +38,7 @@
 #define AHCI_PxSIG 0x24
 #define AHCI_PxSSTS 0x28
 #define AHCI_PxSCTL 0x2C
-#define AHCI_PxSERR 0x30		//	写1清零指定位
+#define AHCI_PxSERR 0x30		//	对指定位写1来清零
 #define AHCI_PxSACT 0x34
 #define AHCI_PxCI 0x38
 
@@ -70,17 +75,21 @@
 #define AHCI_CMDTABLE_MEM_SIZE (256)
 
 typedef struct {
-	uintptr_t  cl_paddr;
-	uintptr_t  rx_fis_paddr;
+	/* All backing comes from SLUB_DMA32 and is range-checked before publish. */
+	uint32_t cl_paddr;
+	uint32_t rx_fis_paddr;
+	/* Published before PxCI: these buffers are then owned by this port. */
+	uint32_t cmd_table_paddr;
+	uint32_t identify_paddr;
 } ahci_port_data_t;
 
 typedef struct {
 	uintptr_t mmio_base;
 	uint32_t quirks;
+	bool supports_64bit_dma;
 	ahci_port_data_t port_data[AHCI_MAX_PORTS];
 } ahci_ctrl_t;
 
-/*  Command list entry helpers (fixed layout per AHCI spec)  */
 static inline void ahci_chead_write_cfl(void *cl, int slot, uint32_t v) {
 	uint32_t *p = (uint32_t *)cl + slot * 8;
 	*p = (*p & ~0x1f) | (v & 0x1f);

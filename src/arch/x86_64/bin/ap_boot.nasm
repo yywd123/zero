@@ -3,8 +3,6 @@ AP_PARAM_CR3 equ 0x7600
 AP_PARAM_STACK equ 0x7608
 AP_PARAM_JUMPADDR equ 0x7610
 
-AP_STACK_SIZE equ 1 << (12 + 4)
-
 org AP_STARTUP_ADDR
 
 bits 16
@@ -31,7 +29,7 @@ start:
 
   mov ecx, 0xc0000080
   rdmsr
-  or eax, 0x00000100
+  or eax, 0x00000900
   wrmsr
 
   mov ebx, cr0
@@ -51,9 +49,8 @@ long_mode:
   mov gs, ax
   mov ss, ax
 
-  mov qword rbp, [AP_PARAM_STACK]
-  mov rsp, rbp
-  add rsp, AP_STACK_SIZE
+  mov qword rsp, [AP_PARAM_STACK]
+  mov rbp, rsp
 
   call [AP_PARAM_JUMPADDR]
 

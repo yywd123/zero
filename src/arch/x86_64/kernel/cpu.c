@@ -4,21 +4,42 @@
 #include <kernel/io.h>
 #include <kernel/intr.h>
 #include <kernel/clocksource.h>
+#ifdef QEMU_INTEGRATION_TEST
+#include <kernel/integration_test.h>
+#endif
+#include <kernel/sched.h>
 
 #include <mm/vmem.h>
 #include <mm/buddy.h>
 
 #include <utils/memutils.h>
 #include <utils/debug.h>
+#include <utils/atomic.h>
+
+#include <cpuid.h>
 
 // 与src/arch/x86_64/bin/ap_boot.nasm同步
-#define AP_STARTUP_ADDR 0x6000
-typedef struct __packed {
+#define AP_STARTUP_TIMEOUT TIME_1S
+/* Every field already has the NASM-required natural offset.  Do not mark this
+ * structure packed: is_ready is shared atomically between BSP and AP and its
+ * type must retain at least uint32_t alignment for every supported compiler. */
+typedef struct {
 	uint64_t cr3;
-	uintptr_t stack_bottom;
+	uintptr_t stack_top;
 	void *ap_main;
 	uint32_t is_ready;
 } ap_bootstrap_data_t;
+static_assert(offsetof(ap_bootstrap_data_t, cr3) == 0,
+	"ap_boot.nasm CR3 offset mismatch");
+static_assert(offsetof(ap_bootstrap_data_t, stack_top) == 8,
+	"ap_boot.nasm stack offset mismatch");
+static_assert(offsetof(ap_bootstrap_data_t, ap_main) == 16,
+	"ap_boot.nasm entry offset mismatch");
+static_assert(offsetof(ap_bootstrap_data_t, is_ready) == 24,
+	"AP readiness offset mismatch");
+static_assert(0x7600 + sizeof(ap_bootstrap_data_t)
+	<= AP_BOOTSTRAP_PADDR + 2 * MEM_4K,
+	"AP parameters exceed reserved bootstrap pages");
 #define AP_PARAM                                                               \
 	((ap_bootstrap_data_t volatile *)vmem_higher_half(0x7600))
 
@@ -28,20 +49,46 @@ typedef struct __packed {
 	uint16_t limit0;
 	uint16_t base0;
 	uint8_t base1;
-	unsigned flag : 4;
-	unsigned desc_type : 1;
-	unsigned privilege : 2;
-	bool is_vaild : 1;
+	unsigned type : 4;
+	unsigned system : 1;
+	unsigned dpl : 2;
+	bool present : 1;
 	unsigned limit1 : 4;
-	unsigned usused : 4;
+	unsigned reserved0 : 4;
 	uint8_t base2;
 	uint32_t base3;
-	uint32_t reserved;
+	uint32_t reserved1;
 } tss_entry_t;
 
-GLOBAL_LIST_HEAD static list_node_t cpu_list = {0};
+GLOBAL_LIST_HEAD list_node_t cpu_list = {0};
+
+void cpu_validate_required_features(void) {
+	uint32_t eax, ebx, ecx, edx;
+	__cpuid(1, eax, ebx, ecx, edx);
+	(void)eax;
+	(void)ebx;
+	(void)ecx;
+	if(!(edx & BIT(4))) panic("cpu: TSC support is required");
+	if(!(edx & BIT(9))) panic("cpu: local APIC support is required");
+	if(!(edx & BIT(16))) panic("cpu: PAT support is required");
+	if(!(edx & BIT(24))) panic("cpu: FXSAVE/FXRSTOR support is required");
+	if(!(edx & BIT(25))) panic("cpu: SSE support is required");
+
+	__cpuid(0x80000000, eax, ebx, ecx, edx);
+	if(eax < 0x80000001)
+		panic("cpu: extended CPUID leaves are required");
+	__cpuid(0x80000001, eax, ebx, ecx, edx);
+	if(!(edx & BIT(20))) panic("cpu: NX support is required");
+}
 
 void cpu_register(uint32_t apic_id, uint32_t acpi_id, uint64_t flags) {
+	cpu_t *existing = NULL;
+	list_for_each_entry(existing, &cpu_list, node) {
+		if(existing->apic_id == apic_id || existing->acpi_id == acpi_id)
+			panic("cpu: duplicate MADT processor apic=%u acpi=%u",
+				apic_id, acpi_id);
+	}
+
 	page_t *page = buddy_alloc(ZONE_NORMAL, 0);
 	if(!page) panic("cpu: failed to allocate memory for percpu area");
 
@@ -66,6 +113,7 @@ cpu_t *cpu_get_by_apic_id(uint32_t apic_id) {
 }
 
 void cpu_init_self() {
+	cpu_validate_required_features();
 	cpu_t *cpu = cpu_get_by_apic_id(apic_get_self_id());
 	if(!cpu) panic("cpu: failed to get cpu for self");
 
@@ -73,13 +121,14 @@ void cpu_init_self() {
 	uint64_t cr0, cr4;
 
 	__asm__ volatile("mov %%cr0, %0" : "=r"(cr0));
-	cr0 &= ~BIT(2);
-	cr0 |= BIT(1);
+	cr0 &= ~CR0_EMULATE_COPROCESSOR;
+	cr0 |= CR0_MONITOR_COPROCESSOR | CR0_WRITE_PROTECT;
 	__asm__ volatile("mov %0, %%cr0" : : "r"(cr0));
 
 	__asm__ volatile("mov %%cr4, %0" : "=r"(cr4));
-	cr4 |= BIT(9) | BIT(10);
+	cr4 |= CR4_OS_FXSAVE | CR4_OS_UNMASKED_SIMD_EXCEPTIONS;
 	__asm__ volatile("mov %0, %%cr4" : : "r"(cr4));
+	io_wrmsr(MSR_EFER, io_rdmsr(MSR_EFER) | EFER_NXE);
 
 	// 初始化GDT
 	cpu->gdt[0] = 0;
@@ -90,14 +139,18 @@ void cpu_init_self() {
 	cpu->gdt[GDT_TSS_IDX + 1] = 0;
 
 	//	初始化TSS
+	uintptr_t current_rsp;
+	__asm__ volatile("mov %%rsp, %0" : "=r"(current_rsp));
+	cpu->tss.rsp[0] = current_rsp;
+	cpu->tss.iopb = sizeof(cpu->tss);
 	tss_entry_t *tss_entry = (tss_entry_t *)&cpu->gdt[GDT_TSS_IDX];
 	uint32_t tss_limit = sizeof(tss_t) - 1;
 	uintptr_t tss_base = (uintptr_t)&cpu->tss;
 
-	tss_entry->is_vaild = 1;
-	tss_entry->desc_type = 0;
-	tss_entry->privilege = 0;
-	tss_entry->flag = 0x9;
+	tss_entry->present = true;
+	tss_entry->system = 0;
+	tss_entry->dpl = PRIVILEGE_LEVEL_KERNEL;
+	tss_entry->type = GDT_SYSTEM_TYPE_TSS_AVAILABLE;
 	tss_entry->limit0 = (tss_limit & 0xffff);
 	tss_entry->limit1 = (tss_limit >> 16) & 0b1111;
 	tss_entry->base0 = (tss_base & 0xffff);
@@ -125,27 +178,37 @@ void cpu_init_self() {
 									 "mov %%rax, %%fs;"
 									 "mov %%rax, %%gs;"
 									 "mov %%rax, %%ss;"
-									 "mov $4 << 3, %%rax;"
-									 "ltr %%rax" ::"m"(gdtr));
+									 "mov $4 << 3, %%eax;"
+									 "ltr %%ax" ::"m"(gdtr) : "rax", "memory");
 
 	io_wrmsr(MSR_KERN_GS_BASE, (uintptr_t)cpu);
 	asm volatile("swapgs");
+	for(size_t i = 0; i < 3; i++) {
+		if(paging_ist_stack_alloc(&cpu->ist_stack[i]) != 0)
+			panic("cpu: failed to allocate guarded IST stack");
+		cpu->tss.ist[i] = cpu->ist_stack[i].usable_top;
+	}
+	atomic_store(&cpu->active_pgd_paddr,
+		g_kernel_pgd_paddr, ATOMIC_RELEASE);
+	atomic_store(&cpu->address_space_state, CPU_AS_KERNEL, ATOMIC_RELEASE);
+	cpu->active_address_space = NULL;
 
 	debug_msg("cpu: core 0x%x up", apic_get_self_id());
 }
 
 void cpu_ap_startup_routine() {
+	cpu_validate_required_features();
 	apic_ap_init();
 	cpu_init_self();
 	intr_load_idt();
+	sched_init_cpu();
 
-	AP_PARAM->is_ready = 1;
+	atomic_store(&AP_PARAM->is_ready, 1, ATOMIC_RELEASE);
 
 	apic_start_timer();
 
 	while(1) {
-		// printk("我是%u号核心!\n", per_cpu->apic_id);
-		clocksource_busywait(1000000000);
+		asm volatile("hlt");
 	}
 }
 
@@ -155,44 +218,70 @@ void apic_check_esr() {
 }
 
 static void cpu_wakeup_ap(cpu_t *cpu) {
-	page_t *stack = buddy_alloc(ZONE_NORMAL, CPU_STACK_ORDER);
-	if(!stack) panic("cpu: failed to allocate memory for ap stack");
+	if(paging_thread_kernel_stack_alloc(&cpu->bootstrap_stack) != 0)
+		panic("cpu: failed to allocate guarded AP bootstrap stack");
 
 	debug_msg("cpu_wakeup_ap: waking up core %d", cpu->apic_id);
 
-	AP_PARAM->stack_bottom = (uintptr_t)vmem_higher_half_from_page(stack);
+	AP_PARAM->stack_top = cpu->bootstrap_stack.usable_top;
 
-	AP_PARAM->is_ready = 0;
+	atomic_store(&AP_PARAM->is_ready, 0, ATOMIC_RELAXED);
 
 	apic_check_esr();
-	apic_send_ipi(cpu->apic_id, IPI_INIT | IPI_ASSERT | IPI_LEVEL_TRIGGER, 0);
+	apic_ipi_send(cpu->apic_id, IPI_INIT | IPI_ASSERT | IPI_LEVEL_TRIGGER, 0);
 	clocksource_busywait(10 * TIME_1MS);
 
 	apic_check_esr();
-	apic_send_ipi(cpu->apic_id, IPI_INIT | IPI_LEVEL_TRIGGER, 0);
+	apic_ipi_send(cpu->apic_id, IPI_INIT | IPI_LEVEL_TRIGGER, 0);
 
 	clocksource_busywait(1 * TIME_1MS);
 
 	for(uint64_t i = 0; i < 2; ++i) {
 		apic_check_esr();
-		apic_send_ipi(cpu->apic_id, IPI_STARTUP,
-									(uint8_t)(AP_STARTUP_ADDR >> MEM_4KSHIFT));
+		apic_ipi_send(cpu->apic_id, IPI_STARTUP,
+									(uint8_t)(AP_BOOTSTRAP_PADDR >> MEM_4KSHIFT));
 		clocksource_busywait(200 * TIME_1US);
 	}
 
 	apic_check_esr();
 
-	clocksource_busywait(1000000);
+	uint64_t deadline = clocksource_ns() + AP_STARTUP_TIMEOUT;
+	while(!atomic_load(&AP_PARAM->is_ready, ATOMIC_ACQUIRE)
+			&& clocksource_ns() < deadline)
+		asm volatile("pause");
+	if(!atomic_load(&AP_PARAM->is_ready, ATOMIC_ACQUIRE))
+		panic("cpu: AP startup timed out: apic_id=%u", cpu->apic_id);
 
-	while(!AP_PARAM->is_ready);
-
-	cpu->flags |= CPU_ENABLED;
 }
 
+#if defined(QEMU_INTEGRATION_TEST) \
+		&& (QEMU_TEST_INJECT_MASK & TEST_INJECT_AP_PARTIAL_START_FATAL)
+static uint32_t cpu_test_started_aps;
+
+static void cpu_test_before_ap_start(const cpu_t *cpu) {
+	if(cpu_test_started_aps != 1) return;
+	printk("test: triggering partial AP startup fatal-stop probe "
+		"started_aps=%u next_apic=%u\n", cpu_test_started_aps, cpu->apic_id);
+	panic("test: injected partial AP startup failure after one AP "
+		"started next_apic=%u", cpu->apic_id);
+}
+
+static void cpu_test_after_ap_start(void) {
+	cpu_test_started_aps++;
+}
+#endif
+
 void cpu_wakeup_all_ap() {
+	if(g_kernel_pgd_paddr > UINT32_MAX)
+		panic("cpu: AP bootstrap CR3 is above 4 GiB: 0x%lx",
+			g_kernel_pgd_paddr);
+	if(incbin_sizeof(ap_boot) > MEM_4K)
+		panic("cpu: AP bootstrap image exceeds one executable page: %zu",
+			incbin_sizeof(ap_boot));
 	memset((void *)AP_PARAM, 0, sizeof(ap_bootstrap_data_t));
-	memcpy((void *)vmem_higher_half(AP_STARTUP_ADDR), &__ap_boot,
+	memcpy((void *)vmem_higher_half(AP_BOOTSTRAP_PADDR), &__ap_boot,
 				 incbin_sizeof(ap_boot));
+	paging_ap_bootstrap_finalize_rx();
 
 	AP_PARAM->cr3 = g_kernel_pgd_paddr;
 	AP_PARAM->ap_main = (void *)cpu_ap_startup_routine;
@@ -200,13 +289,21 @@ void cpu_wakeup_all_ap() {
 	cpu_t *cpu = NULL;
 	list_for_each_entry(cpu, &cpu_list, node) {
 		if((cpu->flags & CPU_BSP) == 0) {
-			if((cpu->flags & 0b11) == 0) {
+			if((cpu->flags & CPU_USABLE_FLAGS) == 0) {
 				debug_msg("cpu: skipping unusable core@%016lx=> apic_id=%u, flags=%lx",
 									(uintptr_t)cpu, cpu->apic_id, cpu->flags);
 				continue;
 			}
 
+#if defined(QEMU_INTEGRATION_TEST) \
+			&& (QEMU_TEST_INJECT_MASK & TEST_INJECT_AP_PARTIAL_START_FATAL)
+			cpu_test_before_ap_start(cpu);
+#endif
 			cpu_wakeup_ap(cpu);
+#if defined(QEMU_INTEGRATION_TEST) \
+			&& (QEMU_TEST_INJECT_MASK & TEST_INJECT_AP_PARTIAL_START_FATAL)
+			cpu_test_after_ap_start();
+#endif
 		}
 	}
 }

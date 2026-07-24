@@ -8,6 +8,9 @@ typedef void *efi_handle_t;
 typedef void *efi_event_t;
 typedef uint64_t efi_status_t;
 
+#define EFI_SYSTEM_TABLE_SIGNATURE 0x5453595320494249ULL
+#define EFI_BOOT_SERVICES_SIGNATURE 0x56524553544f4f42ULL
+#define EFI_RUNTIME_SERVICES_SIGNATURE 0x56524553544e5552ULL
 
 #define EFI_OPEN_PROTOCOL_BY_HANDLE_PROTOCOL (1u << 0)
 #define EFI_OPEN_PROTOCOL_GET_PROTOCOL (1u << 1)
@@ -17,8 +20,8 @@ typedef uint64_t efi_status_t;
 #define EFI_OPEN_PROTOCOL_EXCLUSIVE (1u << 5)
 
 #define __EFI_MAKE_WARN(a) (a)
-#define __EFI_MAKE_ERR(a) (0x8000000000000000 | a)
-#define EFI_ERROR(a) (((efi_status_t)a) < 0)
+#define __EFI_MAKE_ERR(a) (BIT(63) | a)
+#define EFI_ERROR(a) (((efi_status_t)a) & BIT(63))
 
 #define EFI_SUCCESS 0
 #define EFI_LOAD_ERROR __EFI_MAKE_ERR(1)
@@ -98,6 +101,9 @@ enum efi_memory_type_t {
 	EfiMaxMemoryType
 };
 
+/* UEFI memory descriptor attribute bit: the range survives ExitBootServices. */
+#define EFI_MEMORY_RUNTIME BIT(63)
+
 typedef struct {
 	uint32_t type;
 	uint32_t pad;
@@ -120,8 +126,9 @@ typedef struct {
 
 	efi_status_t(EFIAPI *get_memory_map)(uint64_t *size, efi_memory_descriptor_t *map, uint64_t *map_key, uint64_t *descriptor_size, uint32_t *descriptor_version);
 	efi_status_t(EFIAPI *allocate_pool)(enum efi_memory_type_t type, uint64_t size, void **buffer);
+	efi_status_t(EFIAPI *free_pool)(void *buffer);
 
-	void *unused2[18];
+	void *unused2[17];
 
 	efi_status_t(EFIAPI *exit)(efi_handle_t image_handle, efi_status_t status, uint64_t exit_data_size, void *exit_data);
 	void *unused3;
@@ -248,6 +255,29 @@ typedef struct {
 	efi_configuration_table_t *conf_tables;
 } efi_system_table_t;
 
+/*
+ * These offsets are firmware ABI, not an implementation detail.  Keep the
+ * compact partial protocol definitions above honest when fields are added.
+ */
+static_assert(offsetof(efi_boot_services_t, allocate_pages) == 40,
+	"EFI_BOOT_SERVICES AllocatePages ABI offset changed");
+static_assert(offsetof(efi_boot_services_t, get_memory_map) == 56,
+	"EFI_BOOT_SERVICES GetMemoryMap ABI offset changed");
+static_assert(offsetof(efi_boot_services_t, exit_boot_services) == 232,
+	"EFI_BOOT_SERVICES ExitBootServices ABI offset changed");
+static_assert(offsetof(efi_boot_services_t, open_protocol) == 280,
+	"EFI_BOOT_SERVICES OpenProtocol ABI offset changed");
+static_assert(offsetof(efi_boot_services_t, locate_protocol) == 320,
+	"EFI_BOOT_SERVICES LocateProtocol ABI offset changed");
+static_assert(offsetof(efi_runtime_services_t, set_virtual_address_map) == 56,
+	"EFI_RUNTIME_SERVICES SetVirtualAddressMap ABI offset changed");
+static_assert(offsetof(efi_system_table_t, runtime_services) == 88,
+	"EFI_SYSTEM_TABLE RuntimeServices ABI offset changed");
+static_assert(offsetof(efi_system_table_t, boot_services) == 96,
+	"EFI_SYSTEM_TABLE BootServices ABI offset changed");
+static_assert(offsetof(efi_system_table_t, conf_tables) == 112,
+	"EFI_SYSTEM_TABLE ConfigurationTable ABI offset changed");
+
 #define EFI_LOADED_IMAGE_PROTOCOL_GUID                                         \
 	{0x5b1b31a1, 0x9562, 0x11d2, {0x8e, 0x3f, 0x00, 0xa0, 0xc9, 0x69, 0x72, 0x3b}}
 
@@ -269,6 +299,13 @@ typedef struct {
 	enum efi_memory_type_t data_mem_type;
 	efi_status_t(EFIAPI *unload)(efi_handle_t image_handle);
 } efi_loaded_image_protocol_t;
+
+static_assert(offsetof(efi_loaded_image_protocol_t, load_options_size) == 48,
+	"EFI_LOADED_IMAGE_PROTOCOL LoadOptionsSize ABI offset changed");
+static_assert(offsetof(efi_loaded_image_protocol_t, load_options) == 56,
+	"EFI_LOADED_IMAGE_PROTOCOL LoadOptions ABI offset changed");
+static_assert(offsetof(efi_loaded_image_protocol_t, image_base) == 64,
+	"EFI_LOADED_IMAGE_PROTOCOL ImageBase ABI offset changed");
 
 #define EFI_ACPI_1_TABLE_GUID                                                  \
 	{0xeb9d2d30, 0x2d88, 0x11d3, {0x9a, 0x16, 0x00, 0x90, 0x27, 0x3f, 0xc1, 0x4d}}

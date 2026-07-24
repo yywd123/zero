@@ -11,8 +11,11 @@
 #include <stdint.h>
 #include <stddef.h>
 #include <stdbool.h>
+#include <errno.h>
 
 #define _KERNEL_VERSION_ID "dev"
+
+#define asm __asm__
 
 #define __packed __attribute__((packed))
 #define __maybe_unused __attribute__((__unused__))
@@ -20,18 +23,18 @@
 #define __unlikely(cond) __builtin_expect(!!(cond), 0)
 #define __likely(cond) __builtin_expect(!!(cond), 1)
 
-#define MEM_1K (1024)
+#define MEM_1K (1024ull)
 #define MEM_1M (MEM_1K * MEM_1K)
 
-#define MEM_4K (0x1000)
+#define MEM_4K (0x1000ull)
 #define MEM_4KSHIFT (12)
 #define MEM_4KMASK (MEM_4K - 1)
 
-#define MEM_2M (0x200000)
+#define MEM_2M (0x200000ull)
 #define MEM_2MSHIFT (21)
 #define MEM_2MMASK (MEM_2M - 1)
 
-#define MEM_1G (0x40000000)
+#define MEM_1G (0x40000000ull)
 #define MEM_1GSHIFT (30)
 #define MEM_1GMASK (MEM_1G - 1)
 
@@ -52,8 +55,6 @@
 		const typeof(((type *)0)->member) *__mptr = (ptr);                         \
 		(type *)((char *)__mptr - offsetof(type, member));                         \
 	})
-
-typedef int64_t status_t;
 
 typedef unsigned short char16_t;
 typedef unsigned int char32_t;

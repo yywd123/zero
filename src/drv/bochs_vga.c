@@ -1,6 +1,7 @@
-#include <drv/driver.h>
+#include <kernel/driver.h>
 #include <drv/bochs_vga.h>
 #include <drv/pci.h>
+#include <acpi/acpi.h>
 
 #include <kernel/log.h>
 #include <kernel/io.h>
@@ -39,7 +40,7 @@ static int bochs_vga_probe(device_t *dev) {
 	printk("bochs_vga: VBE ID=0x%04x\n", id);
 	if(id < VBE_DISPI_ID(3)) {
 		printk("bochs_vga: no BGA found or BGA too old\n");
-		return -1;
+		return -ENODEV;
 	}
 
 	int xres = vbe_read(VBE_DISPI_INDEX_XRES);
@@ -49,17 +50,26 @@ static int bochs_vga_probe(device_t *dev) {
 	printk("bochs_vga: mode %dx%dx%d, mem=%dKB\n",
 		xres, yres, bpp_read, mem_64k * 64);
 
-	uintptr_t bar = pci_device_get_bar(pci_dev, 0);
-	if(PCI_BAR_IS_IO(bar)) {
-		bar = pci_device_get_bar(pci_dev, 2);
+	pci_bar_info_t fb_info;
+	if(!pci_device_get_bar_info(pci_dev, 0, &fb_info)
+			|| (fb_info.flags & PCI_BAR_INFO_IO)) {
+		if(!pci_device_get_bar_info(pci_dev, 2, &fb_info)
+				|| (fb_info.flags & PCI_BAR_INFO_IO)) {
+			printk("bochs_vga: no usable framebuffer BAR\n");
+			return 0;
+		}
+	}
+	if(fb_info.addr == 0 || fb_info.size == 0
+			|| !acpi_physical_range_mapped(fb_info.addr, fb_info.size)) {
+		printk("bochs_vga: framebuffer BAR is invalid or outside direct map\n");
+		return 0;
 	}
 
-	uintptr_t fb_paddr = PCI_BAR_MMIO_ADDRESS(bar);
-
-	uint32_t *fb = (uint32_t *)vmem_higher_half(fb_paddr);
-	printk("bochs_vga: got framebuffer=>%p\n", fb);
+	printk("bochs_vga: framebuffer physical range 0x%lx-0x%lx\n",
+		fb_info.addr, fb_info.addr + fb_info.size - 1);
 	
-	return 1;
+	/* 当前只做诊断，尚未创建可用的 display/framebuffer 设备。 */
+	return 0;
 }
 
 static pci_device_id_t bochs_vga_ids[] = {

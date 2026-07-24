@@ -4,14 +4,19 @@
 
 #include <drv/pci.h>
 
+#include <mm/kmalloc.h>
+
 #include <utils/list.h>
 #include <utils/string.h>
 
 #include <uacpi/utilities.h>
 #include <uacpi/uacpi.h>
 
-void device_init(device_t *dev, const char *name, bus_t *bus) {
+int device_init(device_t *dev, const char *name, bus_t *bus) {
+	if(!dev || !name) return -EINVAL;
+
 	dev->name = strdup(name);
+	if(!dev->name) return -ENOMEM;
 	dev->bus = bus;
 	dev->parent = NULL;
 	dev->driver = NULL;
@@ -20,22 +25,50 @@ void device_init(device_t *dev, const char *name, bus_t *bus) {
 	dev->resources = NULL;
 	dev->nr_resources = 0;
 	dev->irq = 0;
+	dev->irq_valid = false;
 
 	list_init(&dev->bus_node);
 	list_init(&dev->class_node);
 	list_init(&dev->sibling);
 	list_init(&dev->children);
+	return 0;
+}
+
+void device_deinit(device_t *dev) {
+	if(!dev) return;
+	if(dev->resources) kfree(dev->resources);
+	if(dev->name) kfree((void *)dev->name);
+	dev->resources = NULL;
+	dev->nr_resources = 0;
+	dev->name = NULL;
+}
+
+static void dump_acpi_id(const char *label, const uacpi_id_string *id) {
+	if(!id || !id->value || id->size == 0) return;
+	size_t length = id->size - 1;
+	if(length > 255) {
+		printk(" %s=<invalid-length:%lu>", label, length);
+		return;
+	}
+	printk(" %s=%.*s", label, (int)length, id->value);
 }
 
 static void dump_device(device_t *dev, int depth, bool last) {
 	for(int i = 0; i < depth; i++)
-		printk(i == depth - 1 ? (last ? "  └─ " : "  ├─ ") : "  │  ");
+		if(i != depth - 1) {
+			printk("  │  ");
+		} else if(last) {
+			printk("  └─ ");
+		} else {
+			printk("  ├─ ");
+		}
 
 	printk("%s [%s]", dev->name, dev->bus ? dev->bus->name : "?");
 
 	if(dev->bus && strcmp(dev->bus->name, "pci") == 0) {
 		pci_device_t *pci = container_of(dev, pci_device_t, meta);
-		printk(" %02x:%02x.%x %04x:%04x",
+		printk(" %04x:%02x:%02x.%x %04x:%04x",
+									pci->segment,
 									pci->bus,
 									pci->dev,
 									pci->func,
@@ -49,14 +82,20 @@ static void dump_device(device_t *dev, int depth, bool last) {
 		uacpi_namespace_node_info *info = NULL;
 		if(uacpi_get_namespace_node_info(dev->acpi_node, &info)
 			 == UACPI_STATUS_OK) {
-			if(info->flags & UACPI_NS_NODE_INFO_HAS_HID && info->hid.value)
-				printk(" hid=%s", info->hid.value);
+			if(info->flags & UACPI_NS_NODE_INFO_HAS_HID)
+				dump_acpi_id("hid", &info->hid);
       if(info->flags & UACPI_NS_NODE_INFO_HAS_CID && info->cid.num_ids) {
         printk(" cid=[");
         for (size_t i = 0; i < info->cid.num_ids; ++i) {
           if (i != 0) printk(",");
 
-          printk("%s", info->cid.ids[i].value);
+			if(info->cid.ids[i].value && info->cid.ids[i].size > 0) {
+				size_t length = info->cid.ids[i].size - 1;
+				if(length <= 255)
+					printk("%.*s", (int)length, info->cid.ids[i].value);
+				else
+					printk("<invalid-length:%lu>", length);
+			}
         }
         printk("]");
       }

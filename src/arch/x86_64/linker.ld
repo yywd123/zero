@@ -27,6 +27,16 @@ SECTIONS
   . = ALIGN(4096);
   .reloc :
   {
+   /*
+    * UEFI loads the PE image at an implementation-selected address.  Keep a
+    * real DIR64 relocation block so conforming loaders may relocate an image
+    * whose preferred ImageBase is zero.  The adjusted sentinel is otherwise
+    * unused; the kernel still applies its ELF .rela.dyn table to itself.
+    */
+   LONG(_pe_reloc_target)
+   LONG(12)
+   SHORT(0xa000)
+   SHORT(0)
    KEEP (*(.reloc))
   }
 
@@ -34,6 +44,8 @@ SECTIONS
   .data :
   {
    _data = .;
+   _pe_reloc_target = .;
+   QUAD(0)
    *(.got.plt)
    *(.got)
    *(.data*)
@@ -43,6 +55,11 @@ SECTIONS
     __global_list_heads_begin = .;
     KEEP(*(.__glob_list))
     __global_list_heads_end = .;
+
+    . = ALIGN(16);
+    __stage_hooks_begin = .;
+    KEEP(*(.__stage_hook))
+    __stage_hooks_end = .;
 
     . = ALIGN(8);
     __builtin_drivers_begin = .;

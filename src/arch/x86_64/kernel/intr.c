@@ -1,16 +1,39 @@
+/*
+ * x86_64 中断处理实现
+ *
+ * 职责: IDT 初始化、中断向量注册（intr_register_handler / irq_register）、
+ *       异常分类处理（CPL3 fault 终止 process,CPL0 fault panic）、
+ *       copy_from_user 的 #PF 异常恢复
+ *
+ * 汇编入口位于 intr.S每个中断向量先经过汇编保存/恢复寄存器,
+ * 然后调用本文件的 intr_handler() 进行 C 层分发
+ *
+ * 详见 doc/learning/interrupt-and-syscall.md
+ */
 #include <kernel/cpu.h>
+#include <kernel/io.h>
+#include <kernel/log.h>
 #include <kernel/intr.h>
+#include <kernel/sched.h>
 #include <kernel/apic.h>
 #include <kernel/paging.h>
+#include <kernel/process.h>
+#include <kernel/syscall.h>
 
 #include <mm/buddy.h>
+#include <mm/memory_object.h>
 #include <mm/vmem.h>
 
 #include <utils/debug.h>
 
-#include <kernel_meta.h>
+#include <drv/early_serial.h>
+#include <utils/memutils.h>
 
 #define INTR_HANDLER_MAX 256
+
+extern char copy_from_user_fault_begin;
+extern char copy_from_user_fault_end;
+extern char copy_from_user_fault_recovery;
 
 typedef struct __packed {
 	uint16_t offset0;
@@ -27,32 +50,215 @@ typedef struct {
 	void *data;
 	struct irq_controller *controller;
 	uintptr_t ctrl_data;
+	uint32_t active;
+	bool unregistering;
 } intr_entry_t;
 
 static intr_gate_entry_t *idt = NULL;
 static intr_entry_t intr_entries[INTR_HANDLER_MAX] = {0};
-static const char *irq_names[] = {
-		"Divide-by-zero",
-		"Debug",
-		"Non-maskable interrupt",
-		"Breakpoint",
-		"Overflow",
-		"Bound range exceeded",
-		"Invalid opcode",
-		"No coprocessor",
-		"Double fault",
-		"Coprocessor segment overrun",
-		"Invalid TSS",
-		"Segment not present",
-		"Stack-segment fault",
-		"General protection fault",
-		"Page fault",
-		"Unknown interrupt",
-		"FPU floating-point error",
-		"Alignment check",
-		"Machine check",
-		"SIMD floating-point exception",
-};
+static irq_spinlock_t intr_registration_lock = {0};
+static size_t fatal_append_text(char *buffer, size_t offset, size_t capacity,
+		const char *text) {
+	while(*text && offset < capacity) buffer[offset++] = *text++;
+	return offset;
+}
+
+static size_t fatal_append_hex(char *buffer, size_t offset, size_t capacity,
+		uint64_t value) {
+	static const char digits[] = "0123456789abcdef";
+	for(int shift = 60; shift >= 0 && offset < capacity; shift -= 4)
+		buffer[offset++] = digits[(value >> shift) & 0xf];
+	return offset;
+}
+
+[[noreturn]] void arch_fatal_ist_entry(uint64_t vector, uint64_t error_code,
+		const uint64_t *hardware_frame) {
+	char record[160];
+	size_t length = 0;
+	uint64_t rip = hardware_frame ? hardware_frame[0] : 0;
+	uint64_t cs = hardware_frame ? hardware_frame[1] : 0;
+	uint64_t rflags = hardware_frame ? hardware_frame[2] : 0;
+	uint64_t rsp = hardware_frame ? hardware_frame[3] : 0;
+
+	length = fatal_append_text(record, length, sizeof(record),
+		"\nfatal-ist vector=");
+	length = fatal_append_hex(record, length, sizeof(record), vector);
+	length = fatal_append_text(record, length, sizeof(record), " error=");
+	length = fatal_append_hex(record, length, sizeof(record), error_code);
+	length = fatal_append_text(record, length, sizeof(record), " rip=");
+	length = fatal_append_hex(record, length, sizeof(record), rip);
+	length = fatal_append_text(record, length, sizeof(record), " cs=");
+	length = fatal_append_hex(record, length, sizeof(record), cs);
+	length = fatal_append_text(record, length, sizeof(record), " flags=");
+	length = fatal_append_hex(record, length, sizeof(record), rflags);
+	length = fatal_append_text(record, length, sizeof(record), " rsp=");
+	length = fatal_append_hex(record, length, sizeof(record), rsp);
+	length = fatal_append_text(record, length, sizeof(record), "\n");
+	early_serial_emergency_write(record, length);
+	if(vector == INTERRUPT_VECTOR_NMI)
+		apic_emergency_stop_acknowledge();
+	apic_emergency_stop_others();
+	asm volatile("cli");
+	while(1) asm volatile("hlt");
+}
+
+[[noreturn]] static void fatal_kernel_exception(
+		const struct intr_regs_frame *frame) {
+	char record[320];
+	size_t length = 0;
+	uintptr_t fault_address = 0;
+	if(frame->vector == INTERRUPT_VECTOR_PAGE_FAULT)
+		asm volatile("mov %%cr2, %0" : "=r"(fault_address));
+
+	length = fatal_append_text(record, length, sizeof(record),
+		"\nfatal-kernel vector=");
+	length = fatal_append_hex(record, length, sizeof(record), frame->vector);
+	length = fatal_append_text(record, length, sizeof(record), " error=");
+	length = fatal_append_hex(record, length, sizeof(record), frame->error_code);
+	length = fatal_append_text(record, length, sizeof(record), " rip=");
+	length = fatal_append_hex(record, length, sizeof(record), frame->rip);
+	length = fatal_append_text(record, length, sizeof(record), " cs=");
+	length = fatal_append_hex(record, length, sizeof(record), frame->cs);
+	length = fatal_append_text(record, length, sizeof(record), " flags=");
+	length = fatal_append_hex(record, length, sizeof(record), frame->rflags);
+	length = fatal_append_text(record, length, sizeof(record), " rsp=");
+	length = fatal_append_hex(record, length, sizeof(record), frame->rsp);
+	length = fatal_append_text(record, length, sizeof(record), " cr2=");
+	length = fatal_append_hex(record, length, sizeof(record), fault_address);
+	length = fatal_append_text(record, length, sizeof(record), " cpu=");
+	length = fatal_append_hex(record, length, sizeof(record), per_cpu->apic_id);
+	length = fatal_append_text(record, length, sizeof(record), " thread=");
+	length = fatal_append_hex(record, length, sizeof(record),
+		(uintptr_t)per_cpu->current_thread);
+	length = fatal_append_text(record, length, sizeof(record), " stage=");
+	length = fatal_append_hex(record, length, sizeof(record), atomic_load(
+		&per_cpu->sched_transition_stage, ATOMIC_ACQUIRE));
+	length = fatal_append_text(record, length, sizeof(record), "\n");
+
+	early_serial_emergency_write(record, length);
+	apic_emergency_stop_others();
+	asm volatile("cli");
+	while(1) asm volatile("hlt");
+}
+
+[[noreturn]] static void fatal_nested_kernel_exception(void) {
+	static const char record[] =
+		"\nfatal-nested-kernel-exception: diagnostic frame unavailable\n";
+	early_serial_emergency_write(record, sizeof(record) - 1);
+	apic_emergency_stop_others();
+	asm volatile("cli");
+	while(1) asm volatile("hlt");
+}
+
+/*
+ * 只恢复当前 CPU 已发布的用户源读取 fault。目标 kernel buffer 的写 fault
+ * 必须走普通 fatal path，不能被掩盖成用户输入错误。
+ */
+static bool recover_user_copy_page_fault(struct intr_regs_frame *frame) {
+	uintptr_t begin = (uintptr_t)&copy_from_user_fault_begin;
+	uintptr_t end = (uintptr_t)&copy_from_user_fault_end;
+	if(frame->rip < begin || frame->rip >= end) return false;
+	if(frame->error_code & BIT(1)) return false;
+	if(atomic_load(&per_cpu->user_copy_state, ATOMIC_ACQUIRE) != 2)
+		return false;
+
+	uintptr_t fault_address;
+	asm volatile("mov %%cr2, %0" : "=r"(fault_address));
+	if(fault_address < per_cpu->user_copy_source_begin
+			|| fault_address >= per_cpu->user_copy_source_end)
+		return false;
+
+	frame->rip = (uintptr_t)&copy_from_user_fault_recovery;
+	return true;
+}
+
+typedef enum {
+	USER_RETURN_VALID,
+	USER_RETURN_RETRY,
+	USER_RETURN_INVALID,
+} user_return_validation_t;
+
+static user_return_validation_t user_return_frame_reserve(
+		struct intr_regs_frame *frame) {
+	uint32_t stage = atomic_load(
+		&per_cpu->sched_transition_stage, ATOMIC_ACQUIRE);
+	thread_t *thread = stage == CPU_SCHED_COMMIT
+		? per_cpu->sched_next_thread : per_cpu->current_thread;
+	if(stage != CPU_SCHED_OUTSIDE && stage != CPU_SCHED_COMMIT)
+		return USER_RETURN_INVALID;
+	if(!thread || !thread->process) return USER_RETURN_INVALID;
+	if(thread->state != THREAD_RUNNING
+			|| thread->running_cpu != per_cpu->apic_id)
+		return USER_RETURN_INVALID;
+	address_space_t *address_space = &thread->process->address_space;
+	if(!address_space_try_reserve_user_return(address_space))
+		return USER_RETURN_RETRY;
+	/* DYING is terminal: no thread may regain user execution once exit starts. */
+	if(process_state_load(thread->process) >= PROCESS_DYING) goto invalid;
+	if(frame->cs != GDT_USER_CS_SELECTOR || frame->ss != GDT_USER_DS_SELECTOR)
+		goto invalid;
+	if(!user_vaddr_range_allowed(frame->rip, 1) || frame->rsp == 0
+			|| !user_vaddr_range_allowed(frame->rsp - 1, 1))
+		goto invalid;
+	if(!address_space_user_access_ok_under_active_ref(
+			address_space,
+			frame->rip, USER_ACCESS_EXECUTE))
+		goto invalid;
+	if(!address_space_user_access_ok_under_active_ref(address_space,
+			frame->rsp - 1, USER_ACCESS_WRITE))
+		goto invalid;
+	if(per_cpu->user_return_address_space)
+		panic("intr: nested user-return reservation");
+	per_cpu->user_return_address_space = address_space;
+	return USER_RETURN_VALID;
+
+invalid:
+	address_space_release_user_return(address_space);
+	return USER_RETURN_INVALID;
+}
+
+static struct intr_regs_frame *validate_user_return(
+		struct intr_regs_frame *frame) {
+retry:
+	frame->rflags &= ~RFLAGS_USER_FORBIDDEN;
+	frame->rflags |= RFLAGS_USER_REQUIRED;
+	user_return_validation_t validation = user_return_frame_reserve(frame);
+	if(validation == USER_RETURN_VALID) return frame;
+
+	/*
+	 * A syscall may legitimately remove EXECUTE from its saved RIP mapping or
+	 * WRITE from its saved RSP mapping.  That invalidates this process, not the
+	 * kernel.  At CPU_SCHED_OUTSIDE the frame still belongs to current_thread,
+	 * so retire the process and switch using the outer interrupt frame rather
+	 * than attempting an iret that would fault in ring 0.
+	 */
+	uint32_t stage = atomic_load(
+		&per_cpu->sched_transition_stage, ATOMIC_ACQUIRE);
+	thread_t *thread = per_cpu->current_thread;
+	if(stage == CPU_SCHED_OUTSIDE && thread && thread->process
+			&& thread->running_cpu == per_cpu->apic_id) {
+		if(validation == USER_RETURN_INVALID) {
+			process_begin_exit(thread->process, -EFAULT);
+			sched_terminate_process_threads(thread->process);
+		}
+		if(validation == USER_RETURN_RETRY) {
+			frame = sched_defer_user_return(frame);
+			if(!interrupt_frame_from_user(frame)) return frame;
+			goto retry;
+		}
+		return thread_exit_current_from_interrupt(frame);
+	}
+	if(stage == CPU_SCHED_COMMIT) {
+		thread = per_cpu->sched_next_thread;
+		if(validation == USER_RETURN_INVALID && thread && thread->process) {
+			process_begin_exit(thread->process, -EFAULT);
+			sched_terminate_process_threads(thread->process);
+		}
+		return sched_abort_user_commit(frame);
+	}
+
+	panic("intr: invalid return-to-user frame stage=%u", stage);
+}
 
 static void intr_set_gate(intr_gate_entry_t *entry,
 													uintptr_t entry_point,
@@ -69,12 +275,21 @@ static void intr_set_gate(intr_gate_entry_t *entry,
 }
 
 int intr_register_handler(uint8_t vector, intr_handler_t handler, void *data) {
+	if(!handler) return -EINVAL;
+
+	irq_flags_t irq_flags = irq_spinlock_acquire(&intr_registration_lock);
 	intr_entry_t *entry = &intr_entries[vector];
 
-	entry->handler = handler;
+	if(atomic_load(&entry->handler, ATOMIC_RELAXED) || entry->unregistering) {
+		irq_spinlock_release(&intr_registration_lock, irq_flags);
+		return -EBUSY;
+	}
+
 	entry->data = data;
 	entry->controller = NULL;
 	entry->ctrl_data = 0;
+	atomic_store(&entry->handler, handler, ATOMIC_RELEASE);
+	irq_spinlock_release(&intr_registration_lock, irq_flags);
 	return 0;
 }
 
@@ -83,94 +298,123 @@ int irq_register(uint8_t vector,
 								 void *data,
 								 struct irq_controller *controller,
 								 uintptr_t ctrl_data) {
+	if(!handler) return -EINVAL;
+	irq_flags_t irq_flags = irq_spinlock_acquire(&intr_registration_lock);
 	intr_entry_t *entry = &intr_entries[vector];
-
-	entry->handler = handler;
+	if(atomic_load(&entry->handler, ATOMIC_RELAXED) || entry->unregistering) {
+		irq_spinlock_release(&intr_registration_lock, irq_flags);
+		return -EBUSY;
+	}
 	entry->data = data;
 	entry->controller = controller;
 	entry->ctrl_data = ctrl_data;
 	if(controller && controller->install) {
 		controller->install(controller, ctrl_data, vector);
 	}
+	atomic_store(&entry->handler, handler, ATOMIC_RELEASE);
+	if(controller && controller->unmask)
+		controller->unmask(controller, ctrl_data, vector);
+	irq_spinlock_release(&intr_registration_lock, irq_flags);
 	return 0;
 }
 
-intr_regs_frame_t *intr_handler(intr_regs_frame_t *frame) {
-	uint8_t vector = (uint8_t)frame->irq_index;
-	intr_entry_t *entry = &intr_entries[vector];
+int irq_unregister(uint8_t vector, intr_handler_t handler, void *data) {
+	if(!handler) return -EINVAL;
+	/* Any nested handler may keep an outer vector active on this CPU. */
+	if(per_cpu->interrupt_dispatch_depth != 0)
+		return -EDEADLK;
 
-	if(entry->handler) {
-		entry->handler(frame, entry->data);
-		
-		if(entry->controller && entry->controller->ack)
-			entry->controller->ack(entry->controller, entry->ctrl_data, vector);
-		
-		if(vector >= 0x20)
-			apic_write32(0xb0, 0);
-		
+	irq_flags_t irq_flags = irq_spinlock_acquire(&intr_registration_lock);
+	intr_entry_t *entry = &intr_entries[vector];
+	if(atomic_load(&entry->handler, ATOMIC_ACQUIRE) != handler
+			|| entry->data != data || entry->unregistering) {
+		irq_spinlock_release(&intr_registration_lock, irq_flags);
+		return -ENOENT;
+	}
+
+	entry->unregistering = true;
+	if(entry->controller && entry->controller->mask)
+		entry->controller->mask(entry->controller, entry->ctrl_data, vector);
+	atomic_store(&entry->handler, NULL, ATOMIC_RELEASE);
+	irq_spinlock_release(&intr_registration_lock, irq_flags);
+
+	while(atomic_load(&entry->active, ATOMIC_ACQUIRE) != 0)
+		asm volatile("pause");
+
+	irq_flags = irq_spinlock_acquire(&intr_registration_lock);
+	if(entry->controller && entry->controller->uninstall)
+		entry->controller->uninstall(entry->controller, entry->ctrl_data, vector);
+	entry->data = NULL;
+	entry->controller = NULL;
+	entry->ctrl_data = 0;
+	entry->unregistering = false;
+	irq_spinlock_release(&intr_registration_lock, irq_flags);
+	return 0;
+}
+
+struct intr_regs_frame *intr_handler(struct intr_regs_frame *frame) {
+	uint8_t vector = (uint8_t)frame->vector;
+	bool exception_path = vector < INTERRUPT_VECTOR_EXTERNAL_BASE;
+	bool guarded_kernel_exception = false;
+	intr_entry_t *entry = &intr_entries[vector];
+	if(vector == INTERRUPT_VECTOR_PAGE_FAULT
+			&& interrupt_frame_from_kernel(frame)
+			&& recover_user_copy_page_fault(frame))
+		return frame;
+	if(exception_path && !interrupt_frame_from_user(frame)
+			&& atomic_fetch_add(&per_cpu->exception_active, 1,
+			ATOMIC_ACQ_REL) != 0) {
+		fatal_nested_kernel_exception();
+	}
+	guarded_kernel_exception = exception_path
+		&& !interrupt_frame_from_user(frame);
+
+	atomic_fetch_add(&entry->active, 1, ATOMIC_ACQ_REL);
+	intr_handler_t handler = atomic_load(&entry->handler, ATOMIC_ACQUIRE);
+	if(handler) {
+		void *handler_data = entry->data;
+		struct irq_controller *controller = entry->controller;
+		uintptr_t ctrl_data = entry->ctrl_data;
+		uint32_t previous_vector = per_cpu->interrupt_dispatch_vector;
+		uint32_t previous_depth = per_cpu->interrupt_dispatch_depth;
+		per_cpu->interrupt_dispatch_vector = vector;
+		per_cpu->interrupt_dispatch_depth = previous_depth + 1;
+		frame = handler(frame, handler_data);
+		per_cpu->interrupt_dispatch_depth = previous_depth;
+		per_cpu->interrupt_dispatch_vector = previous_vector;
+		if(!frame) panic("intr: handler returned no resume frame");
+
+		if(controller && controller->ack)
+			controller->ack(controller, ctrl_data, vector);
+		atomic_sub_fetch(&entry->active, 1, ATOMIC_RELEASE);
+
+		if(vector >= INTERRUPT_VECTOR_EXTERNAL_BASE
+				&& vector != APIC_SPURIOUS_VECTOR)
+			apic_write32(APIC_REG_EOI, 0);
+		if(interrupt_frame_from_user(frame)) frame = validate_user_return(frame);
+		if(guarded_kernel_exception)
+			atomic_store(&per_cpu->exception_active, 0, ATOMIC_RELEASE);
+
+		return frame;
+	}
+	atomic_sub_fetch(&entry->active, 1, ATOMIC_RELEASE);
+
+	/* IRQ 卸载与硬件 mask 之间仍可能有已投递向量，只需 EOI。 */
+	if(vector >= INTERRUPT_VECTOR_EXTERNAL_BASE) {
+		if(vector != APIC_SPURIOUS_VECTOR)
+			apic_write32(APIC_REG_EOI, 0);
 		return frame;
 	}
 
-	__maybe_unused const char *irq_name = NULL;
-	if(vector < sizeof(irq_names) / sizeof(irq_names[0])) {
-		irq_name = irq_names[vector];
-	} else {
-		irq_name = "Other";
+	thread_t *thread = per_cpu->current_thread;
+	if(interrupt_frame_from_user(frame) && thread && thread->process) {
+		process_begin_exit(thread->process, -(int64_t)vector);
+		sched_terminate_process_threads(thread->process);
+		atomic_store(&per_cpu->exception_active, 0, ATOMIC_RELEASE);
+		return thread_exit_current_from_interrupt(frame);
 	}
 
-	printk("intr_handler: intr triggered!\n");
-	printk(
-			"  v=%02x(%s) e=%04lx cpl=%ld rflags=%08lx apic_id=%08x rip=%04lx:%016lx",
-			vector,
-			irq_name,
-			frame->err_code,
-			frame->cs & 3,
-			frame->rflags,
-			per_cpu->apic_id,
-			frame->cs,
-			frame->rip);
-
-	uintptr_t rip = frame->rip;
-	uintptr_t kbase = kmeta_get_image_base();
-	if(rip >= kbase && rip <= kbase + MEM_1M * 16) {	//	似乎拿不到内核镜像的准确结束地址 预测一下吧
-		printk("<base+0x%lx>", rip - kbase);
-	}
-
-	printk("\n");
-
-	if(vector < 0x20) {
-		printk("register dump:\n");
-		printk("rax=%016lx rbx=%016lx rcx=%016lx rdx=%016lx\n",
-									frame->regs.rax,
-									frame->regs.rbx,
-									frame->regs.rcx,
-									frame->regs.rdx);
-		printk("rsi=%016lx rdi=%016lx rsp=%016lx rbp=%016lx\n",
-									frame->regs.rsi,
-									frame->regs.rdi,
-									frame->rsp,
-									frame->regs.rbp);
-		printk(" r8=%016lx  r9=%016lx r10=%016lx r11=%016lx\n",
-									frame->regs.r8,
-									frame->regs.r9,
-									frame->regs.r10,
-									frame->regs.r11);
-		printk("r12=%016lx r13=%016lx r14=%016lx r15=%016lx\n",
-									frame->regs.r12,
-									frame->regs.r13,
-									frame->regs.r14,
-									frame->regs.r15);
-	}
-
-	if(vector == 0x0e) {
-		uintptr_t cr2 = 0;
-		__asm__ volatile("mov %%cr2, %0" : "=r"(cr2));
-		printk("cr2=%016lx\n", cr2);
-	}
-
-	while(1);
-
-	return frame;
+	fatal_kernel_exception(frame);
 }
 
 void intr_init() {
@@ -178,43 +422,45 @@ void intr_init() {
 	if(!page) panic("intr: failed to alloc page for IDT");
 
 	idt = (intr_gate_entry_t *)vmem_higher_half_from_page(page);
+	memset(idt, 0, MEM_4K);
 
 	uintptr_t fn = 0;
 
-#define INTR_GATE_SET(n, is_exception)                                         \
+#define INTR_GATE_SET(n, use_trap_gate)                                        \
 	__asm__ volatile("leaq intr_entry_" #n "(%%rip), %0;" : "=r"(fn));           \
-	intr_set_gate(&idt[0x##n], fn, 1 << 3, 0, (is_exception) ? 0x8f : 0x8e)
+	intr_set_gate(&idt[0x##n], fn, GDT_KERNEL_CS_SELECTOR, 0, \
+		(use_trap_gate) ? IDT_KERNEL_TRAP_GATE : IDT_KERNEL_INTERRUPT_GATE)
 
-	INTR_GATE_SET(00, true);
-	INTR_GATE_SET(01, true);
-	INTR_GATE_SET(02, true);
+	INTR_GATE_SET(00, false);
+	INTR_GATE_SET(01, false);
+	INTR_GATE_SET(02, false);
 	INTR_GATE_SET(03, true);
 	INTR_GATE_SET(04, true);
-	INTR_GATE_SET(05, true);
-	INTR_GATE_SET(06, true);
-	INTR_GATE_SET(07, true);
-	INTR_GATE_SET(08, true);
-	INTR_GATE_SET(0a, true);
-	INTR_GATE_SET(0b, true);
-	INTR_GATE_SET(0c, true);
-	INTR_GATE_SET(0d, true);
-	INTR_GATE_SET(0e, true);
-	INTR_GATE_SET(10, true);
-	INTR_GATE_SET(11, true);
-	INTR_GATE_SET(12, true);
-	INTR_GATE_SET(13, true);
-	INTR_GATE_SET(14, true);
-	INTR_GATE_SET(15, true);
-	INTR_GATE_SET(16, true);
-	INTR_GATE_SET(17, true);
-	INTR_GATE_SET(18, true);
-	INTR_GATE_SET(19, true);
-	INTR_GATE_SET(1a, true);
-	INTR_GATE_SET(1b, true);
-	INTR_GATE_SET(1c, true);
-	INTR_GATE_SET(1d, true);
-	INTR_GATE_SET(1e, true);
-	INTR_GATE_SET(1f, true);
+	INTR_GATE_SET(05, false);
+	INTR_GATE_SET(06, false);
+	INTR_GATE_SET(07, false);
+	INTR_GATE_SET(08, false);
+	INTR_GATE_SET(0a, false);
+	INTR_GATE_SET(0b, false);
+	INTR_GATE_SET(0c, false);
+	INTR_GATE_SET(0d, false);
+	INTR_GATE_SET(0e, false);
+	INTR_GATE_SET(10, false);
+	INTR_GATE_SET(11, false);
+	INTR_GATE_SET(12, false);
+	INTR_GATE_SET(13, false);
+	INTR_GATE_SET(14, false);
+	INTR_GATE_SET(15, false);
+	INTR_GATE_SET(16, false);
+	INTR_GATE_SET(17, false);
+	INTR_GATE_SET(18, false);
+	INTR_GATE_SET(19, false);
+	INTR_GATE_SET(1a, false);
+	INTR_GATE_SET(1b, false);
+	INTR_GATE_SET(1c, false);
+	INTR_GATE_SET(1d, false);
+	INTR_GATE_SET(1e, false);
+	INTR_GATE_SET(1f, false);
 	INTR_GATE_SET(20, false);
 	INTR_GATE_SET(21, false);
 	INTR_GATE_SET(22, false);
@@ -439,6 +685,10 @@ void intr_init() {
 	INTR_GATE_SET(fd, false);
 	INTR_GATE_SET(fe, false);
 	INTR_GATE_SET(ff, false);
+	idt[SYSCALL_VECTOR].attributes = IDT_USER_INTERRUPT_GATE;
+	idt[INTERRUPT_VECTOR_DOUBLE_FAULT].ist = IST_INDEX_DOUBLE_FAULT;
+	idt[INTERRUPT_VECTOR_NMI].ist = IST_INDEX_NMI;
+	idt[INTERRUPT_VECTOR_MACHINE_CHECK].ist = IST_INDEX_MACHINE_CHECK;
 
 #undef INTR_GATE_SET
 }

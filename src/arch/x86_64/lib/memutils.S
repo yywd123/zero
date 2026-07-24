@@ -40,10 +40,12 @@ __memcpy_eq:
 
 // void *memset(void *s, int c, size_t n)
 memset:
+  mov %rdi, %r8
   mov %sil, %al
   mov %rdx, %rcx
   cld
   rep stosb
+  mov %r8, %rax
   ret
 
 // size_t memdiff(void *buf, size_t bufsize, uint8_t byte)

@@ -1,6 +1,22 @@
+/*
+ * 侵入式双向循环链表
+ *
+ * 链表节点 (list_node_t) 嵌入在目标结构体内部,不单独分配
+ * 使用 container_of 从节点地址反推所属结构体地址
+ *
+ * 示例:
+ *   thread_t *thread = container_of(node, thread_t, run_queue_node);
+ *   已知 node 是某个 thread_t 的 run_queue_node 成员,反推出该 thread_t 的指针
+ *
+ * container_of 使用了 GCC 的 typeof 和语句表达式扩展 (include/base.h)
+ */
 #pragma once
 
-//	我们会在进入内核后尽早遍历并初始化被此宏修饰的全局链表头
+/*
+ * 我们会在进入内核后尽早遍历并初始化被此宏修饰的全局链表头
+ * GLOBAL_LIST_HEAD 将变量放入特殊的 .__glob_list section,
+ * efi_entry.c 的 init_global_list_heads() 负责初始化它们
+ */
 #define GLOBAL_LIST_HEAD __attribute__((section(".__glob_list")))
 
 typedef struct list_node_t {
@@ -37,8 +53,7 @@ static inline void list_append(list_node_t *head, list_node_t *node) {
 static inline void list_remove(list_node_t *node) {
 	node->prev->next = node->next;
 	node->next->prev = node->prev;
-	node->prev = NULL;
-	node->next = NULL;
+	list_init(node);
 }
 
 // 删除并返回head之后的第一个节点 空链表返回NULL

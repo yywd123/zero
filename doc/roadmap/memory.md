@@ -1,0 +1,753 @@
+# Address Space 与 Memory Object
+
+本文记录 Zero 的用户/内核虚拟地址边界、address space、mapping、memory object、用户内存访问和 TLB 一致性约定。
+
+## 固定 48-bit 用户虚拟地址 ABI
+
+状态：`CONFIRMED`
+
+### 决定范围
+
+本决策确定 x86_64 用户态可使用的 canonical address 范围与 kernel half 的基本边界，不决定：
+
+- ELF image、heap、stack 和 mmap region 的具体地址。
+- kernel image、direct map、vmalloc 和 MMIO window 的具体高半布局。
+- ASLR entropy 和随机化算法。
+- 用户虚拟地址分配器的数据结构。
+- 是否支持 32-bit compatibility process。
+
+### 决策
+
+Zero 初始和长期默认用户 ABI 固定使用低半 48-bit canonical virtual address range：
+
+```text
+user canonical lower half
+    0x0000000000000000
+    ...
+    0x00007fffffffffff
+
+non-canonical hole
+    0x0000800000000000
+    ...
+    0xffff7fffffffffff
+
+kernel canonical higher half
+    0xffff800000000000
+    ...
+    0xffffffffffffffff
+```
+
+约定：
+
+- 用户 mapping 只能位于低半 48-bit canonical range。
+- 高半 canonical range 全部保留给 supervisor-only kernel mappings。
+- 用户页表项不得把高半页面标记为 user-accessible。
+- 即使 CPU 和 kernel page-table implementation 启用 LA57，用户 ABI 仍保持 48-bit lower-half boundary。
+- LA57 初期只用于内核物理 direct map、kernel virtual layout 或其他 supervisor mapping 的扩展能力。
+- 未来若确有需求扩大用户地址范围，必须作为显式 ABI 版本或 process property 单独设计，不能因运行机器是否支持 LA57 而静默改变。
+- 用户最低页面范围保留不可映射 null guard；最少包含 virtual page zero。
+- 用户最高边界附近保留不可映射 top guard，防止长度运算跨入 non-canonical hole 或 kernel range。
+- 精确 guard 大小在后续布局议题确定，但所有公共验证 helper 必须使用统一常量，而不是散布 magic address。
+
+### 采用原因
+
+- 用户 pointer validation、loader、runtime 和 IPC descriptor 不依赖机器是否启用 LA57。
+- 同一用户二进制和服务协议在不同 x86_64 平台保持相同地址语义。
+- 高半全部为 kernel 可以简化 U/S permission auditing 和 canonical range checks。
+- 128 TiB 用户地址范围足以满足当前系统目标。
+- LA57 可以独立用于解决大物理内存 direct map 等内核需求，而不扩大早期 ABI 面。
+- 预留 null/top guard 可以更稳定地检测空指针和边界 overflow。
+
+### 不采用的方案
+
+不采用用户地址范围随 LA57 自动扩展到 57-bit lower half 的方案。
+
+主要原因：
+
+- user/kernel boundary、pointer sanitizer 和 address allocator 会依赖启动机器。
+- 同一进程镜像在不同机器上的可映射地址集合不同。
+- IPC、debugger 和 core/fault record 处理需要额外区分 address-width mode。
+- 当前没有需要超过 128 TiB 用户虚拟空间的具体需求。
+
+也不采用把用户空间限制在明显小于低半 48-bit range 的固定窗口。
+
+主要原因：
+
+- 没有安全收益要求牺牲大量可用 VA。
+- 具体 stack/mmap 隔离可以通过区域布局和 guard page 实现，不需要缩小整个 ABI range。
+
+### 实现不变量
+
+- 所有用户 RIP、RSP、FS base、用户 pointer 和 mapping range 必须先通过 canonical lower-half 验证。
+- range validation 必须检查 `start + length` overflow，不能只验证起始地址。
+- 长度为零的参数语义必须由各 syscall 明确规定，不能绕过 pointer validation 后被后续代码重新解释。
+- 用户 mapping 的每一级 page-table entry 都必须满足 user-accessible chain 要求；kernel mappings 的 U/S 位必须关闭。
+- 用户 mapping 不得覆盖 null guard、top guard、kernel half 或 non-canonical hole。
+- kernel 不得通过仅比较单个地址来验证跨页 buffer；必须验证完整区间和访问类型。
+- LA57 开关不得改变公开的用户地址上限常量。
+- 用户返回 context 中的 RIP/RSP 超出用户范围时不得执行 `IRETQ/SYSRETQ`。
+- TLB shootdown 和 address-space active CPU tracking 必须适用于四级和五级 kernel page-table mode。
+- 用户提供的裸地址只在其所属 process address space 内有意义，不能跨 process 解释。
+
+### 专题影响
+
+- `entry-abi.md` 的返回用户态验证必须使用统一 user range helper。
+- `execution.md` 的 thread context 中 RIP、RSP 和 TLS base 必须限制在该范围。
+- `capability.md` 和 `ipc.md` 不能把用户 virtual address 当作全局对象 identity。
+- `testing.md` 需要覆盖 non-canonical pointer、跨 top boundary、overflow length、null page 和 kernel-half access。
+- `phases.md` 的 Phase 1 page table 必须把高半映射设为 supervisor-only，并验证用户 fault isolation。
+
+### 未决问题
+
+- null guard 和 top guard 的精确大小。
+- 用户 ELF、heap、shared mapping、stack 和 bootstrap page 的区域布局。
+- PIE/ASLR 是否从 Phase 1 开始启用。
+- 用户 stack 最大大小、增长方向和 guard policy。
+- kernel high-half 的 image/direct-map/vmalloc/MMIO 具体布局。
+- LA57 是否默认启用，还是只在物理内存布局需要时启用。
+
+## 用户 Mapping 权限基线与 W^X
+
+状态：`CONFIRMED`
+
+### 决定范围
+
+本决策确定普通用户 mapping 的默认 executable policy、Phase 1 的 W^X 要求和典型区域权限，不决定：
+
+- memory object rights 的完整位集合。
+- JIT/code generation 的最终 seal 和 transition API。
+- file-backed executable mapping 的 pager 协议。
+- execute-only mapping 是否支持。
+- kernel text/data/direct-map 的精确 page permission 切分。
+
+### 决策
+
+Zero 从 Phase 1 起对用户 mapping 强制严格 W^X，并采用 NX-by-default：
+
+- 同一用户 mapping 不允许同时具有 WRITE 和 EXECUTE 权限。
+- 普通 map/protect 接口不得创建 RWX mapping。
+- 未显式请求并获准 EXECUTE 的用户 mapping 必须设置 NX。
+- 用户 stack、heap、anonymous memory、shared memory 和普通 writable data 均为 RW + NX。
+- 用户 executable code 为 R + X，不可写。
+- 用户 read-only data 为 R + NX。
+- guard page 不 present，不以仅清除 READ/WRITE 模拟。
+- kernel 为用户 process 建立的 bootstrap data、IPC buffer 和 capability descriptor pages 默认不可执行。
+- MMIO mapping 必须 NX，即使底层 resource 可读写。
+
+典型权限：
+
+```text
+ELF text       R-X user
+ELF rodata     R-- user, NX
+ELF data       RW- user, NX
+heap           RW- user, NX
+stack          RW- user, NX
+shared memory  RW- or R-- user, NX
+MMIO           RW- or R-- user, NX, explicit cache type
+guard          not present
+```
+
+ELF/loader 构造 executable image 时，不直接映射 RWX：
+
+```text
+create/map writable NX pages
+    -> copy and relocate image
+    -> validate final segments
+    -> protect code mapping to RX
+    -> start thread
+```
+
+从 writable NX 到 executable RX 的转换必须执行所需 page-table synchronization 和 TLB invalidation。
+
+未来支持 JIT 时，必须使用显式的 write-to-execute transition、seal 或双 mapping policy。不能通过放宽普通 map flags 允许长期 RWX。
+
+### 采用原因
+
+- 防止用户进程把可写数据页直接作为代码执行，降低代码注入面。
+- 从 Phase 1 建立正确 ABI，避免 runtime 和 loader 先依赖 RWX 后再难以收紧。
+- NX-by-default 让 executable permission 成为显式授予，而不是遗漏 flag 时的默认结果。
+- loader 的 writable-build、RX-finalize 流程足以加载静态和动态重定位代码。
+- MMIO、stack 和 shared IPC memory 不应成为意外执行来源。
+
+### 不采用的方案
+
+不采用 Phase 1 暂时允许 RWX、以后再收紧的方案。
+
+主要原因：
+
+- 用户 runtime、loader 和测试容易形成对 RWX 的长期依赖。
+- 后续收紧会变成用户 ABI 破坏，而不是内部加固。
+- 页表和 protect API 从一开始就需要正确表达 execute permission，额外实现成本有限。
+
+不采用通过普通“特权 process” capability 直接允许长期 RWX 的方案。
+
+主要原因：
+
+- RWX capability 一旦泄漏会直接扩大代码注入能力。
+- JIT 需要的是受控状态转换和 cache/TLB synchronization，不是永久绕过 W^X。
+- driver 和系统服务没有创建 RWX 页面的正常需求。
+
+### 实现不变量
+
+- page-table API 必须拒绝用户 mapping 中 WRITE 与 EXECUTE 同时出现。
+- 用户 mapping 默认 NX；调用方省略 execute flag 时不能得到 executable page。
+- `protect` 不能通过一步请求产生 RWX 中间态。
+- writable-to-executable 转换完成 TLB shootdown 前，不能认为旧 writable translation 已失效。
+- executable mapping 的 backing memory 必须满足来源和 rights policy，不能仅因 caller 请求 EXECUTE 就授权。
+- process 没有 target mapping right 时，不能修改其 segment permissions。
+- shared memory 在一个 process 中映射 RX，不自动允许其他 process 获得 EXECUTE。
+- kernel copy_to_user 或 loader 写入只能发生在 writable mapping 阶段。
+- thread start 前，entry RIP 所在 mapping 必须 user-accessible 且 executable，但不可写。
+- user RSP 所在 mapping 必须 user-accessible、writable 且 NX。
+- MMIO、kernel-shared metadata 和 kernel entry stack 永远不得作为用户 executable mapping。
+- W^X violation 必须返回稳定错误，不能静默删减 caller 请求的权限。
+
+### 专题影响
+
+- `entry-abi.md` 的 thread start validation 必须检查 RIP mapping executable、RSP mapping writable/NX。
+- `capability.md` 需要把 memory object 的 WRITE 与允许建立 EXECUTE mapping 的 authority 分开表达。
+- `services.md` 的 loader 必须先构造 writable NX image，再 finalize 为 RX/R+NX/RW+NX segments。
+- `device.md` 的 MMIO mapping 必须固定 NX，并受 cache-type policy 约束。
+- `testing.md` 需要验证 RWX request 被拒绝、stack execute fault、code write fault 和 protect shootdown。
+- `phases.md` 的 Phase 1 ELF loader 不得依赖 RWX shortcut。
+
+### 未决问题
+
+- JIT 使用同一 mapping 的 staged transition，还是 writable/executable 两个互斥 alias。
+- executable authority 是 memory object right、process right，还是 loader 专用 operation。
+- execute-only page 是否值得支持。
+- file-backed executable mapping 的内容验证和 page cache ownership。
+- 修改 executable mapping 时是否需要显式 instruction-cache synchronization abstraction，以支持未来非 x86 架构。
+
+## Executable Mapping 的显式 Seal
+
+状态：`CONFIRMED`
+
+### 决定范围
+
+本决策确定 loader 构造 executable mapping 的最终提交点，以及 seal 对普通 process/memory 权限的不可逆语义，不决定：
+
+- seal syscall 的名称和参数。
+- executable authority 的具体 capability right。
+- JIT object 和动态代码生成协议。
+- debugger software breakpoint的具体 overlay 数据结构。
+- file-backed executable mapping 的 pager 实现。
+
+### 决策
+
+executable image 使用显式 seal 提交：
+
+```text
+map writable + NX
+    -> copy image
+    -> apply relocations
+    -> validate final content and segment boundaries
+    -> change final code mapping to RX
+    -> seal executable range/object
+    -> allow thread start at sealed entry
+```
+
+seal 语义：
+
+- seal 是普通 memory/process 管理权限下不可逆的状态转换。
+- sealed executable mapping 不得重新获得 WRITE。
+- sealed executable backing range 不得 resize、truncate 或以会改变 executable bytes 的方式重绑定。
+- 普通 map/protect 接口不能撤销 seal。
+- 复制或转移 capability 不能增加突破 seal 的权限。
+- 普通 thread 的 initial RIP 必须位于已 seal、user-accessible、executable 且不可写的 mapping。
+- 共享 executable backing object 被 seal 后，任一普通映射者都不能修改其内容。
+- seal 不关闭或弱化 NX/W^X；它在 W^X 基础上提供最终代码完整性边界。
+
+seal 不等于禁止系统进行受控调试。debugger 对 sealed code 的修改不通过普通 WRITE/protect 权限完成，而通过独立、目标绑定的 debug capability 和内核 debug mechanism 完成。该机制不得把 sealed mapping 暴露为用户可见 RWX，也不得默认修改共享 executable backing page。
+
+### 采用原因
+
+- loader 在重定位期间仍可使用 writable NX mapping，不需要提前永久锁定半构造 image。
+- 显式提交点清楚区分 construction phase 和 executable phase。
+- thread start validation 可以要求 entry mapping 已完成最终 seal。
+- seal 后普通 process compromise 不能仅凭残留 mapping/protect authority 修改已执行代码。
+- debugger 可以通过正交 debug authority 工作，不需要破坏全系统 W^X 和 seal 语义。
+
+### 不采用的方案
+
+不采用 mapping 第一次获得 EXECUTE 就自动永久 seal。
+
+主要原因：
+
+- loader 的验证、重定位失败回滚和多 segment 原子提交更难组织。
+- execute permission 与 image 最终提交不是完全相同的生命周期事件。
+- 显式 seal 可以把多个 mapping 的最终状态作为 loader transaction 的明确边界。
+
+不采用持有普通 process protect right 即可把 sealed RX 改回 writable NX。
+
+主要原因：
+
+- protect authority 泄漏会直接变成修改已执行代码的能力。
+- sealed code 的完整性无法成为稳定安全不变量。
+- debugger、JIT 和 loader 的特殊需求应由专门协议表达，而不是削弱普通 mapping API。
+
+### 实现不变量
+
+- seal 前 mapping 仍必须遵守 W^X，不能用 RWX 作为中间态。
+- seal 提交必须验证目标范围当前不可写且具有允许的 executable backing authority。
+- seal 后所有普通 WRITE、resize 和重新绑定请求必须稳定失败。
+- seal 状态必须属于内核可信 metadata，不能由用户 descriptor 声称。
+- seal 与 capability transfer、mapping creation 和 process teardown 的竞争必须有唯一原子结果。
+- shared sealed backing object 不能因某一 process 的 debug 操作被全局修改。
+- thread initial start 时必须重新验证 RIP mapping 的 seal、execute、user 和 non-write 属性。
+- debug patch 不得改变 backing object 的普通 seal 状态。
+- process exit 后，private debug overlay 和 sealed mapping references 必须按对象生命周期安全释放。
+
+### 专题影响
+
+- `entry-abi.md` 的 thread start validation 增加 executable seal 检查。
+- `capability.md` 需要区分 WRITE、MAP_EXECUTE 和 SEAL 等 authority，具体划分后续确认。
+- `services.md` 的 loader 负责执行 image finalize 和 seal，然后才启动首个 thread。
+- `debugging.md` 定义不破坏普通 seal 的 debug attach 和 code patch authority。
+- `testing.md` 需要验证 seal 后 write/protect/resize/transfer escalation 均失败。
+
+### 未决问题
+
+- seal 作用于整个 memory object、指定 page range，还是独立 executable image object。
+- 多个 code/rodata/data segment 的 seal transaction 如何原子提交。
+- dynamic linker 在 process 内运行时由谁持有 finalize/seal authority。
+- JIT 是否使用独立 code object 和一次性 seal，还是支持受控多代 code replacement。
+- debug overlay detach 后如何恢复原始 sealed page 和 instruction state。
+
+## 基础 Memory Object 的 Backing 边界
+
+状态：`CONFIRMED`
+
+### 决定范围
+
+本决策确定基础 memory object 表示的物理资源类型，以及 MMIO、DMA 和 file-backed memory 是否复用同一基础对象，不决定：
+
+- 普通 RAM pages 是 eager 还是 lazy allocation。
+- memory object 的 resize 和 page commitment API。
+- page array、radix tree 或其他内部索引结构。
+- file-backed pager protocol。
+- DMA object 和 MMIO resource capability 的具体接口。
+- copy-on-write 和 snapshot。
+
+### 决策
+
+Zero 的基础 memory object 只表示由内核普通物理内存管理器拥有和记账的 RAM pages：
+
+- backing pages 来自普通可分配 RAM，而不是设备 BAR、任意 physical range 或未受管固件内存。
+- memory object 具有明确 byte size，并按 page 管理其 backing。
+- memory object 可以在同一 process 或多个 process 的 address space 中建立独立 mapping。
+- 每个 mapping 独立选择 virtual address、offset、length 和不超过 object/capability authority 的 protection。
+- memory object 可以作为 ELF/image 构造、anonymous memory、shared memory、IPC bulk payload 和普通 bootstrap data 的基础。
+- memory object 生命周期独立于任一 mapping；关闭一个 mapping 不自动销毁仍被 capability/reference 持有的 object。
+- backing page 在 object、mapping、pin 或其他合法 reference 仍存在时不得返回物理 allocator。
+- memory object 支持 seal metadata；executable seal 的范围粒度后续继续确认。
+
+以下资源不伪装为普通 RAM memory object：
+
+- MMIO 使用 device/MMIO resource capability 和专用 mapping path。
+- DMA 使用 DMA object，负责 pin、direction、device/domain 和 IOVA 生命周期。
+- 任意 physical address 不通过通用 memory object 暴露给用户态。
+- file-backed memory 不让基础 object 理解文件、inode 或 filesystem protocol；以后通过明确的 pager/backing extension 或独立对象类型实现。
+
+关系：
+
+```text
+RAM memory object
+    -> ordinary managed pages
+    -> anonymous/shared/image/IPC mappings
+
+MMIO resource
+    -> device-owned physical range
+    -> cache-type constrained MMIO mapping
+
+DMA object
+    -> pinned pages + device/domain + IOVA
+    -> explicit teardown ordering
+
+file-backed mapping
+    -> future pager/backing protocol
+    -> not embedded filesystem logic in base memory object
+```
+
+### 采用原因
+
+- 普通 RAM、MMIO 和 DMA 的权限、cache type、回收和撤销规则本质不同。
+- 基础 memory object 保持简单，适合作为 capability transfer 和 shared memory 的通用对象。
+- MMIO 需要绑定 device resource ownership，不能仅凭普通 MAP right 建立。
+- DMA 需要 pin accounting、IOMMU mapping 和 device quiesce，不能由普通 mapping 生命周期隐式表达。
+- file-backed fault 需要与 filesystem/page-cache/pager 协议交互，不应让 ring 0 理解 inode 或文件路径。
+- 专用对象可以在 API 层保持明确的权限边界，避免一个接受任意 backing/type/flags 的危险通用 map 接口。
+
+### 不采用的方案
+
+不采用一个统一 memory object 从一开始同时表示 RAM、MMIO、DMA 和 file-backed backing。
+
+主要原因：
+
+- 通用 rights 很难同时安全表达 WRITE、EXECUTE、device access、pin 和 pager authority。
+- object destroy 必须按 backing type 分叉复杂 teardown，容易出现错误回收顺序。
+- MMIO cache attributes 和 device revocation 与普通 RAM mapping 不兼容。
+- DMA page ownership和 CPU mapping reference 不是同一概念。
+- file-backed object 会把高层 filesystem policy带入基础内核对象。
+
+也不采用 Phase 1 只提供“直接向 process 分配并映射匿名页”、以后再抽象 object 的方案。
+
+主要原因：
+
+- ELF loading、shared bootstrap、IPC payload 和跨进程 mapping 会很快需要稳定 backing identity。
+- 直接 mapping API 会把 page ownership 绑定到 address space，随后迁移到 object model 时需要重写生命周期。
+- 从一开始使用最小 RAM object 可以避免形成不可转移的私有页特例。
+
+### 实现不变量
+
+- 普通 memory object 只能引用由内核普通 RAM allocator 管理的合法 pages。
+- 用户不能通过 memory object create/import 传入任意 physical address。
+- object size、page count、offset 和 mapping length 运算必须检查 overflow 和 page alignment。
+- mapping protection 必须同时受 object state、capability rights、process mapping right 和 W^X policy 限制。
+- object 被多个 process 映射时，每个 mapping 必须有独立 metadata 和 teardown。
+- object backing page 在最后一个 object/page reference 释放前不得归还 allocator。
+- executable seal、read-only seal 或未来 resize seal 必须存储在内核可信 object metadata。
+- MMIO mapping 不得通过普通 memory object map path 建立。
+- DMA pin 不得仅通过普通 mapping reference 表达，必须由 DMA object/reference 单独记账。
+- file-backed pager 以后加入时不能让 filesystem service 向内核传递裸 kernel pointer 或任意 physical page ownership。
+
+### 专题影响
+
+- `capability.md` 需要为普通 memory object 定义 create/map/share/seal rights，并与 MMIO/DMA rights 分离。
+- `ipc.md` 的大 payload 使用 RAM memory object capability、offset 和 length。
+- `services.md` 的 loader 使用 RAM memory object 构造和 seal image。
+- `device.md` 必须定义独立 MMIO resource 和 DMA object，不能复用普通 memory map syscall 绕过 ownership。
+- `testing.md` 需要覆盖跨 process mapping、independent protection、mapping teardown 和 object lifetime。
+- `phases.md` 应在 capability/IPC 大对象传输前建立最小 RAM memory object。
+
+### 未决问题
+
+- object 是否允许 grow/shrink，以及 seal 后的规则。
+- sparse object 是否进入基础实现。
+- memory object page metadata 使用连续 array 还是稀疏索引。
+- object mapping 是否允许同一 process 内 alias，以及如何执行 W^X alias policy。
+- read-only、write seal 和 executable seal 的统一状态模型。
+
+## Memory Object Size 与 Commitment 分离
+
+状态：`CONFIRMED`
+
+### 决定范围
+
+本决策确定 memory object 的逻辑 size、backing page commitment 和 zero-fill 时机，不决定：
+
+- commit syscall 的名称和 descriptor ABI。
+- object grow/shrink。
+- 自动 lazy commit mapping policy。
+- overcommit、swap 或 page reclamation。
+- huge page commitment。
+- file-backed pager fault。
+
+### 决策
+
+memory object 的逻辑大小与物理页面 commitment 分离：
+
+- object create 定义 page-aligned logical size，但不要求立即分配全部 backing pages。
+- 未 committed range 在 object metadata 中明确表示为 absent/uncommitted。
+- 显式 commit 操作为指定 page-aligned range 分配普通 RAM pages。
+- 新 committed pages 在操作对用户可见前必须完成 zero-fill。
+- commit 对请求范围呈现全有或全无语义；失败时不能留下调用者不可预期的部分 commitment。
+- 已 committed range 的重复 commit 要么是幂等成功，要么返回明确状态；具体 API 以后确定，但不能重复分配新 page 覆盖原内容。
+- mapping 可以覆盖 object logical range，但访问 uncommitted page 的行为必须由 mapping policy 明确。
+- Phase 1 不启用自动 lazy commit；访问 uncommitted page 视为未处理用户 page fault。
+- 以后可以增加允许 fault-time zero-page/lazy commit 的 mapping/object policy，但必须明确 quota reservation、OOM、并发 fault 和 cancellation 语义。
+
+Phase 1 loader 流程：
+
+```text
+create object with logical size
+    -> explicitly commit image pages
+    -> zero-filled pages become available
+    -> map writable NX
+    -> copy/relocate
+    -> protect/seal final segments
+
+create stack object
+    -> explicitly commit initial stack pages
+    -> map RW + NX with guard
+
+create bootstrap object
+    -> explicitly commit all required pages
+    -> fill bootstrap data
+    -> map with final protection
+
+validate all required pages committed
+    -> thread_start
+```
+
+### 采用原因
+
+- 大 object 不必在 create 时立即消耗全部 physical memory。
+- loader 可以在 thread start 前显式发现 allocation failure，避免首个 instruction 或 stack access 才 OOM。
+- commit 提供明确的 zero-fill 和 quota accounting 点。
+- logical size 稳定后，可以逐步增加 sparse/lazy behavior，而不修改 object identity 和 mapping API。
+- Phase 1 不需要在 page-fault path 中实现 allocator failure、并发 commit 和 process quota rollback。
+
+### 不采用的方案
+
+不采用 create 时无条件 eager 分配全部 pages。
+
+主要原因：
+
+- 大 shared object、未来 sparse object 和预留地址范围会浪费物理内存。
+- create size 与实际使用量无法分开记账。
+- 以后增加 lazy allocation 会改变 create failure 和 zero-fill 语义。
+
+Phase 1 不采用所有页面首次访问自动 lazy allocation。
+
+主要原因：
+
+- page fault handler 立即需要处理 OOM、quota、并发 fault 和 teardown race。
+- process 可能在已经运行并产生副作用后才发现关键 stack/image page 无法分配。
+- fault-time allocation 扩大初始 ring3 bring-up 的调试面。
+
+### 实现不变量
+
+- object logical size 和 committed page set 必须在内核可信 metadata 中分开记录。
+- commit range 必须 page-aligned、位于 object size 内，并检查 offset + length overflow。
+- 新 page 在安装到 object page index 前必须清零，或保证其他 CPU/process 在清零完成前不可见。
+- commit failure 必须回滚本次新分配 pages 和 quota reservation。
+- 并发 commit 同一 page 只能安装一个 backing page，其他竞争者不能泄漏 page 或覆盖内容。
+- committed page 在 object reference、mapping、pin 或其他合法 reference 存在时不得释放。
+- uncommitted page 不能意外映射到未清零的 allocator memory。
+- Phase 1 thread start validation 必须确认 entry、initial stack 和 required bootstrap ranges 已 committed。
+- uncommitted fault 不能被错误记录为 kernel page-table corruption；它是明确的 object/mapping state。
+- 以后增加 lazy commit 时，不能绕过 process/object quota 和 zero-fill 保证。
+
+### 专题影响
+
+- `entry-abi.md` 的 initial thread context validation 需要检查关键 mappings 已 committed。
+- `capability.md` 需要定义谁拥有 COMMIT authority，以及 authority 是否可转移/衰减。
+- `services.md` 的 loader 显式 commit image、stack 和 bootstrap ranges。
+- `ipc.md` 发送 memory slice 时必须验证 attachment range 已 committed，或协议明确允许 sparse input。
+- `testing.md` 需要覆盖 commit rollback、zero-fill、concurrent commit、uncommitted fault 和 quota failure。
+- `phases.md` 的初始实现可以先用简单 page array，支持 create/commit/map/unmap，不要求 lazy fault。
+
+### 未决问题
+
+- commit authority 是独立 right，还是包含在 resize/write-management right 中。
+- decommit 是否支持，以及对现有 mappings、pins 和 contents 的语义。
+- object grow 后的新范围默认 uncommitted；shrink 如何处理 mappings。
+- commit 是否允许指定 physical constraints，例如 DMA32；普通 object 默认不应承担 DMA policy。
+- lazy commit 是否要求 create/commit 时预留 quota，还是 fault 时实时申请。
+- 全零 committed pages 是否可以内部共享只读 zero page，并在写入时 copy-on-write。
+
+## Mapping 地址选择与冲突语义
+
+状态：`CONFIRMED`
+
+### 决定范围
+
+本决策确定普通 memory mapping 的地址选择模式、hint 语义和已有 mapping 冲突行为，不决定：
+
+- 用户 VA allocator 的 tree/interval 数据结构。
+- ELF、heap、stack 和 mmap region 的具体地址布局。
+- ASLR 算法。
+- atomic mapping replacement 的 API 和支持对象。
+- guard reservation 是否作为独立 mapping object。
+
+### 决策
+
+普通 mapping 支持两种明确模式：
+
+```text
+ANYWHERE
+FIXED_NOREPLACE
+```
+
+#### ANYWHERE
+
+- caller 提供 length、alignment 和可选 address hint。
+- 内核在目标 process 允许的用户 VA range 内选择完整空闲区间。
+- 返回实际选择的 base address。
+- hint 只是搜索偏好，不保证命中。
+- 内核选择必须满足 alignment、guard、user range、mapping policy 和 ASLR policy。
+- ANYWHERE 不得覆盖或拆分已有 mapping。
+
+#### FIXED_NOREPLACE
+
+- caller 提供精确 page-aligned base address 和 length。
+- 只有完整目标范围当前空闲且满足所有 policy 时才成功。
+- 与任意已有 mapping、guard reservation 或保留范围重叠时稳定失败。
+- 不执行隐式 unmap、truncate、split 或 replace。
+- 适用于非 PIE image、固定 ABI page、明确 stack layout 和 loader 构造。
+
+普通 map 接口永不隐式覆盖已有 mapping。
+
+需要替换现有 mapping 的场景，例如：
+
+- debug private executable overlay。
+- future pager page replacement。
+- atomic image replacement。
+- copy-on-write resolution。
+
+必须使用专用 atomic replace mechanism。该机制单独验证旧 mapping identity/generation、expected range、new backing、permissions 和 shootdown，不复用普通 FIXED map 形成 `unmap + map` 窗口。
+
+### 采用原因
+
+- ANYWHERE 支持 ASLR、普通 shared memory 和 runtime 自动分配。
+- FIXED_NOREPLACE 支持 loader 和固定 ABI，同时不会误删现有 mapping。
+- 显式 no-replace 避免错误地址参数成为任意内存覆盖原语。
+- 并发 loader/runtime mapping 时，冲突结果清晰且可重试。
+- 专用 atomic replace 可以保证 executable/debug/pager 场景不存在短暂无映射或错误权限窗口。
+
+### 不采用的方案
+
+不采用所有 mapping 地址必须由 caller 精确指定。
+
+主要原因：
+
+- 每个 runtime 都需要重复实现安全 VA allocator 和并发冲突处理。
+- ASLR 和 guard placement 难以形成统一 policy。
+- service/IPC shared mapping 的调用者通常只需要任意合适地址。
+
+不采用所有 mapping 地址都由内核决定且 fixed address 只作为 hint。
+
+主要原因：
+
+- 非 PIE image 和某些明确 ABI mapping 需要精确位置。
+- loader 必须能够验证并构造固定 virtual layout。
+- hint 失败后静默换址可能产生不可执行 image，而不是明确错误。
+
+不采用类似传统 `MAP_FIXED` 的隐式覆盖语义。
+
+主要原因：
+
+- 一个错误 pointer 可以静默销毁 stack、code 或 bootstrap mapping。
+- unmap old + map new 的中间状态与其他 CPU、fault 和 debugger 竞争复杂。
+- replace 需要比普通 map 更强的 authority 和事务验证。
+
+### 实现不变量
+
+- 所有 mapping range 必须 page-aligned并检查 base + length overflow。
+- ANYWHERE 返回范围必须完整位于统一 user range，且不触碰 null/top guard。
+- FIXED_NOREPLACE 与任何现有 mapping/reservation 重叠时不得产生部分修改。
+- map failure 不能留下部分 PTE、mapping metadata 或 object references。
+- mapping metadata 的插入与页表安装必须具有定义明确的提交/rollback 顺序。
+- 普通 map 不得隐式调用 unmap existing range。
+- concurrent map 同一空闲范围只能有一个成功者。
+- address hint 不能绕过 alignment、W^X、object rights 或 process mapping rights。
+- atomic replace 以后实现时必须验证 expected old mapping identity/generation，防止 ABA replacement。
+- replacement 对 active CPUs 完成 TLB shootdown 前，不得释放旧 backing 或恢复目标执行。
+- kernel internal mapping API 与 user mapping API 必须分开，不能用 ANYWHERE/FIXED 用户 flags 映射任意 kernel physical page。
+
+### 专题影响
+
+- `entry-abi.md` 的 loader/thread bootstrap 可以对固定 ABI range 使用 FIXED_NOREPLACE。
+- `services.md` 的 loader 对 PIE image 可使用 ANYWHERE，对固定 image 使用 FIXED_NOREPLACE。
+- `debugging.md` 的 code overlay 使用专用 atomic replace，不调用普通 fixed map 覆盖 sealed code。
+- `capability.md` 需要区分普通 MAP authority 和更强的 REPLACE authority，若后者公开。
+- `testing.md` 需要覆盖 overlap、concurrent map、hint fallback、fixed collision、rollback 和 replace ABA。
+- `phases.md` 的初始 VM allocator 至少实现空闲区间查询、ANYWHERE 和 FIXED_NOREPLACE。
+
+### 未决问题
+
+- ANYWHERE 默认 alignment、large alignment 上限和 hint 搜索方向。
+- guard reservation 是特殊 mapping metadata 还是 allocator reservation。
+- address selection policy 位于内核固定规则，还是可由 process property/loader 提供 region hint。
+- atomic replace 是否只允许内核内部机制，还是向 pager/debug capability 受控开放。
+- mapping metadata generation 的位宽和更新规则。
+- 同一 object 在同一 process 多次 alias mapping 的限制。
+
+## 当前 Address Space 的 Fault-Safe User Copy
+
+状态：`CONFIRMED`
+
+### 决策
+
+每个 process address space 包含统一的 supervisor-only kernel high-half mappings。因此 CPU 正在使用目标 process CR3 时，ring 0 可以通过该 process 的低半 virtual address直接访问其用户 mapping。
+
+但所有来自用户态的 pointer/buffer/string/descriptor 访问必须通过统一 fault-safe user-copy abstraction，普通 kernel code 不得直接解引用用户 pointer。
+
+基础 helper：
+
+```text
+copy_from_user
+copy_to_user
+clear_user
+copy_string_from_user
+validate_user_range
+```
+
+Phase 1 推荐语义：
+
+```text
+validate canonical lower-half range
+    -> check start + length overflow
+    -> enter controlled user-access region
+    -> direct copy using current address space
+    -> user-access page fault uses exception fixup
+    -> return success or -EFAULT
+```
+
+- 不要求每次 copy 前完整 walk 所有 PTE；硬件实际访问检查和 fault-fixup 提供最终验证。
+- syscall descriptor 必须先复制到 kernel-owned buffer，再从稳定副本验证和使用，避免重复读取造成 TOCTOU。
+- copy helper 不在返回后保留裸 user pointer。
+- 长期共享、大 payload、跨 process 共享和异步 I/O 使用 memory object capability/slice，而不是让 kernel 长期 pin 或保存普通用户地址。
+- `ipcbuf`/memory object 解决长期共享和大数据生命周期，但不能替代所有短小 syscall 参数的安全 copy。
+- 跨 process 调试/管理访问使用专用 process/debug mechanism，不允许普通 kernel caller 随意切 CR3 后解引用另一 process pointer。
+
+### Mapping 并发
+
+同 process 其他 thread 可能并发 unmap/protect。user-copy 必须使用明确同步策略：
+
+- copy path 与 mapping mutation 建立 address-space read-side stabilization，或使用可恢复 fault/sequence retry protocol。
+- 不在持有不允许 fault/block 的 spinlock 时执行可能 page fault 的 user copy。
+- mapping 在 copy 中途失效时，helper 返回明确 failure/partial result policy；Phase 1 建议基础 fixed-size descriptor copy 全部失败，不向 caller 暴露半初始化 kernel struct。
+- 需要跨 syscall 长期稳定的内存必须转为 memory object mapping/pin，而不是依赖一次 range validation。
+
+### SMAP 准备
+
+Phase 1 helper API 必须为以后启用 SMAP 保持单一入口：
+
+```text
+stac
+    -> minimal fault-safe copy region
+clac
+```
+
+- AC flag 不能跨 block、schedule 或返回用户态泄漏。
+- exception fixup 必须恢复 user-access state。
+- 不允许各子系统自行散布 `STAC/CLAC`。
+
+### 采用原因
+
+- 直接使用当前 CR3 的用户 mapping 性能好，不需要 bounce address space 或逐页预遍历。
+- fault fixup 把坏用户 pointer 转换为 syscall `-EFAULT`，而不是 kernel panic。
+- kernel-owned descriptor copy 消除常见用户并发修改 TOCTOU。
+- memory object 保持其擅长的长期共享语义，user-copy 保持短参数接口简单。
+- 统一 helper 为 SMAP、统计和 fault injection 提供集中控制点。
+
+### 实现不变量
+
+- user-copy 必须验证完整 range 和 overflow，不能只验证起始地址。
+- kernel-mode user-access fault 只有在明确 fixup region 内才能转换为 `-EFAULT`；其他 CPL0 page fault 仍为 kernel bug。
+- user-copy 不得访问 kernel half 或 non-canonical range。
+- copy_from_user 的 destination 必须是 kernel-owned valid buffer。
+- descriptor 验证后只能使用 kernel copy，不能再次读取用户原结构作关键决定。
+- user pointer 不得存入长期 kernel object 作为跨 syscall identity。
+- user-copy active 状态必须 per-CPU/per-thread正确处理 nested exception。
+- copy helper 不得在 active kernel SIMD section 或不允许 fault 的 context 中调用，除非以后明确支持。
+- mapping teardown 和 user-copy 竞争不能造成 kernel use-after-free 或访问已重分配 physical page。
+- 将来启用 SMAP 后，普通 kernel code 默认不能访问 user pages。
+
+### 专题影响
+
+- `entry-abi.md` 的 syscall dispatcher 使用 user-copy helper 读取 descriptor和写回结果。
+- `execution.md` 的 kernel preemption/blocking 规则需要定义 user-copy critical region。
+- `ipc.md` 的 inline descriptor 使用 copy，大 payload 使用 memory object attachment。
+- `debugging.md` 的跨 process access 使用专用目标检查，不复用 current-process user pointer helper。
+- `testing.md` 需要覆盖跨页 bad pointer、concurrent unmap、partial range、non-canonical address、fixup 和未来 SMAP。
+
+### 未决问题
+
+- address-space read-side stabilization 使用 rwlock、sequence counter、fault retry 还是组合。
+- large copy 是否允许返回 partial byte count，基础 syscall descriptor copy 默认全失败。
+- copy_to_user commit 后 fault 的 syscall result delivery 规则。
+- user-copy 是否使用手写汇编 exception table，还是统一 fault context metadata。
+- 是否引入 annotated `user_ptr<T>` 类型帮助静态审计。

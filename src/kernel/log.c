@@ -2,15 +2,19 @@
 #include <kernel/console.h>
 
 #include <utils/lock.h>
+#include <utils/atomic.h>
+#include <utils/memutils.h>
 
 #include <third-party/nanoprintf.h>
 
 #define LOG_BUF_SIZE (32 * 1024)
 
 static char log_buf[LOG_BUF_SIZE] __attribute__((aligned(64)));
-static uint32_t log_head;
+static uint32_t log_head = 0;
 static uint32_t nr_rotated = 0;
-static spinlock_t log_lock;
+static irq_spinlock_t log_lock = {0};
+static char log_flush_buf[LOG_BUF_SIZE] __attribute__((aligned(64)));
+static uint32_t log_flush_active;
 
 static void ringbuf_write(const char *data, int len) {
 	for (int i = 0; i < len; i++) {
@@ -21,38 +25,52 @@ static void ringbuf_write(const char *data, int len) {
 	}
 }
 
-static void ringbuf_dump_to(console_t *con) {
-	spinlock_acquire(&con->lock);
-	if (nr_rotated != 0) {
-		for (uint32_t i = log_head; i < LOG_BUF_SIZE; i++)
-			con->putc(log_buf[i]);
-		for (uint32_t i = 0; i < log_head; i++)
-			con->putc(log_buf[i]);
+static void console_write(console_t *con, const char *data, size_t length) {
+	if(!raw_spinlock_try_acquire(&con->lock)) return;
+	if(con->write) {
+		con->write(data, length);
 	} else {
-		for (uint32_t i = 0; i < log_head; i++)
-			con->putc(log_buf[i]);
+		for(size_t i = 0; i < length; ++i) con->putc(data[i]);
 	}
-	spinlock_release(&con->lock);
+	raw_spinlock_release(&con->lock);
 }
 
-void log_flush_to_console(console_t *con) {
-	spinlock_acquire(&log_lock);
+static size_t ringbuf_snapshot(void) {
+	irq_flags_t irq_flags = irq_spinlock_acquire(&log_lock);
+	size_t length = 0;
+	if(nr_rotated > 0) {
+		length = LOG_BUF_SIZE - log_head;
+		memcpy(log_flush_buf, log_buf + log_head, length);
+	}
+	memcpy(log_flush_buf + length, log_buf, log_head);
+	length += log_head;
+	irq_spinlock_release(&log_lock, irq_flags);
+	return length;
+}
 
-	ringbuf_dump_to(con);
+static bool log_flush_begin(void) {
+	uint32_t expected = 0;
+	while(!atomic_compare_exchange_weak(&log_flush_active, &expected, 1,
+			ATOMIC_ACQUIRE, ATOMIC_RELAXED)) {
+		if(expected != 0) return false;
+	}
+	return true;
+}
 
-	spinlock_release(&log_lock);
+static void log_flush_end(void) {
+	atomic_store(&log_flush_active, 0, ATOMIC_RELEASE);
 }
 
 void log_flush(void) {
-	spinlock_acquire(&log_lock);
-
-	list_node_t *pos;
-	list_for_each(pos, &g_console_list) {
-		console_t *con = container_of(pos, console_t, node);
-		ringbuf_dump_to(con);
+	if(!log_flush_begin()) return;
+	console_t *consoles[CONSOLE_SNAPSHOT_CAPACITY];
+	size_t count = console_snapshot(consoles, CONSOLE_SNAPSHOT_CAPACITY);
+	size_t length = ringbuf_snapshot();
+	for(size_t i = 0; i < count; ++i) {
+		console_write(consoles[i], log_flush_buf, length);
+		console_release(consoles[i]);
 	}
-
-	spinlock_release(&log_lock);
+	log_flush_end();
 }
 
 int printk(const char *fmt, ...) {
@@ -66,17 +84,15 @@ int printk(const char *fmt, ...) {
 	if (n <= 0) return n;
 	if ((size_t)n >= sizeof(buf)) n = sizeof(buf) - 1;
 
-	spinlock_acquire(&log_lock);
+	irq_flags_t irq_flags = irq_spinlock_acquire(&log_lock);
 	ringbuf_write(buf, n);
-	spinlock_release(&log_lock);
+	irq_spinlock_release(&log_lock, irq_flags);
 
-	console_t *con = NULL;
-	list_for_each_entry(con, &g_console_list, node) {
-		if (spinlock_try_acquire(&con->lock)) {
-			for (int i = 0; i < n; i++)
-				con->putc(buf[i]);
-			spinlock_release(&con->lock);
-		}
+	console_t *consoles[CONSOLE_SNAPSHOT_CAPACITY];
+	size_t count = console_snapshot(consoles, CONSOLE_SNAPSHOT_CAPACITY);
+	for(size_t i = 0; i < count; ++i) {
+		console_write(consoles[i], buf, (size_t)n);
+		console_release(consoles[i]);
 	}
 
 	return n;

@@ -4,8 +4,13 @@ ARCH ?= x86_64
 BUILD_MODE ?= debug
 BUILD_PLATFORM ?= linux
 COMPILER_PREFIX :=
+SOURCE_DATE_EPOCH ?= $(shell git log -1 --format=%ct 2>/dev/null || echo 0)
 
-QEMU_EXTRA_ARGS :=
+QEMU_EXTRA_ARGS ?=
+QEMU_INTEGRATION_TEST ?= 0
+QEMU_TEST_SEED ?= 1
+QEMU_TEST_ITERATIONS ?= 100
+QEMU_TEST_INJECT_MASK ?= 0
 
 GIT_DESCRIBE := $(shell git describe --tags --always --dirty 2>/dev/null || echo unknown)
 BUILD_ID ?= $(if $(GIT_DESCRIBE),$(subst -,_,git_$(GIT_DESCRIBE)),unknown)
@@ -15,21 +20,30 @@ ifeq ($(BUILD_MODE),debug)
 		BUILD_TRIPLE := $(BUILD_TRIPLE)\#debug
 endif
 
-NASM = nasm
-CC = $(COMPILER_PREFIX)gcc
-CXX = $(COMPILER_PREFIX)g++
-LD = $(COMPILER_PREFIX)ld
-AR = $(COMPILER_PREFIX)ar
-STRIP = $(COMPILER_PREFIX)strip
-OBJCOPY = $(COMPILER_PREFIX)objcopy
+NASM ?= nasm
+CC ?= $(COMPILER_PREFIX)gcc
+CXX ?= $(COMPILER_PREFIX)g++
+LD ?= $(COMPILER_PREFIX)ld
+AR ?= $(COMPILER_PREFIX)ar
+STRIP ?= $(COMPILER_PREFIX)strip
+OBJCOPY ?= $(COMPILER_PREFIX)objcopy
+
+CC_IS_CLANG := $(findstring clang,$(shell $(CC) --version 2>/dev/null | head -1))
+TOOLCHAIN_ID := $(if $(CC_IS_CLANG),clang,gcc)
+AS_DRIVER_FLAGS :=
+ifneq ($(CC_IS_CLANG),)
+AS_DRIVER_FLAGS += -fno-integrated-as
+endif
 
 OVMF_PATH ?= ./OVMF_CODE_4M.fd
 
 OUTPUT_DIR := output
-OBJ_DIR := $(OUTPUT_DIR)/obj/$(BUILD_MODE)/$(ARCH)
-ESP_DIR := $(OUTPUT_DIR)/esp/$(ARCH)
+OBJ_VARIANT := $(if $(filter 1,$(QEMU_INTEGRATION_TEST)),-qemu-integration-$(TOOLCHAIN_ID)-s$(QEMU_TEST_SEED)-n$(QEMU_TEST_ITERATIONS)-i$(QEMU_TEST_INJECT_MASK),)
+OBJ_DIR := $(OUTPUT_DIR)/obj/$(BUILD_MODE)/$(ARCH)$(OBJ_VARIANT)
+ESP_DIR := $(OUTPUT_DIR)/esp/$(BUILD_MODE)/$(ARCH)$(OBJ_VARIANT)
+CONFIG_STAMP := $(OBJ_DIR)/.build-config
 
-CFLAGS = -c -g -ffreestanding -nostdlib -fdata-sections -ffunction-sections -Wall -Wextra -Werror -trigraphs -Iinclude -include include/base.h -MMD -MP
+CFLAGS = -c -std=c23 -g -flto -fPIC -ffreestanding -nostdlib -fdata-sections -ffunction-sections -mno-red-zone -fno-stack-protector -fno-omit-frame-pointer -Wall -Wextra -Wformat-security -Werror -trigraphs -Iinclude -include include/base.h -MMD -MP
 LDFLAGS = -flto -nostdlib -nostartfiles -shared -Wl,-Tsrc/arch/$(ARCH)/linker.ld,-Bsymbolic,-Bstatic,-gc-sections,--build-id=sha1
 
 ifeq ($(BUILD_MODE),debug)
@@ -41,12 +55,22 @@ $(error Invalid build mode: $(BUILD_MODE))
 endif
 
 ifeq ($(ARCH),x86_64)
-CFLAGS += -mcmodel=large -m64
+# The image is smaller than 2 GiB and is relocated as one unit.  PIC small
+# model keeps all intra-image references RIP-relative after the higher-half
+# move; large-model GOT sequences are not safely relaxed by every LTO linker.
+CFLAGS += -mcmodel=small -m64 -march=x86-64
 else
 $(error Invalid target arch: $(ARCH))
 endif
 
 CFLAGS += -DARCH=\"$(ARCH)\" -DBUILD_TRIPLE=\"$(BUILD_TRIPLE)\" -Iinclude/arch/$(ARCH)
+
+ifeq ($(QEMU_INTEGRATION_TEST),1)
+CFLAGS += -DQEMU_INTEGRATION_TEST \
+	-DQEMU_TEST_SEED=$(QEMU_TEST_SEED) \
+	-DQEMU_TEST_ITERATIONS=$(QEMU_TEST_ITERATIONS) \
+	-DQEMU_TEST_INJECT_MASK=$(QEMU_TEST_INJECT_MASK)
+endif
 
 $(shell mkdir -p $(OBJ_DIR) $(ESP_DIR)/efi/boot)
 
@@ -61,10 +85,11 @@ endef
 
 C_SRCS := $(call find_files,src,! -path "src/arch/*" ! -path "src/third-party/*",".*\.c$$")
 C_SRCS += $(call find_files,src/arch/$(ARCH),,".*\.c$$")
+ifneq ($(QEMU_INTEGRATION_TEST),1)
+C_SRCS := $(filter-out src/arch/$(ARCH)/kernel/integration_test.c,$(C_SRCS))
+endif
 AS_SRCS := $(call find_files,src,! -path "src/arch/*",".*\.S$$")
 AS_SRCS += $(call find_files,src/arch/$(ARCH),,".*\.S$$")
-UNITTEST_SRCS := $(call find_files,unittests,,".*\.c$$")
-
 # third-party
 CFLAGS += -Isrc/third-party/uacpi/include
 C_SRCS += $(call find_files,src/third-party/,,".*-impl\.c$$")
@@ -76,18 +101,39 @@ AS_OBJS := $(patsubst src/%.S,$(OBJ_DIR)/src/%.S.o,$(AS_SRCS))
 OBJS := $(C_OBJS) $(AS_OBJS)
 
 BIN_SRCS := $(call find_files,src/arch/$(ARCH)/bin/,,".*\.nasm$$")
+ifneq ($(QEMU_INTEGRATION_TEST),1)
+BIN_SRCS := $(filter %/ap_boot.nasm,$(BIN_SRCS))
+endif
 BIN_OBJS := $(patsubst src/arch/$(ARCH)/bin/%.nasm,src/arch/$(ARCH)/bin/%.bin,$(BIN_SRCS))
+
+include mk/tests.mk
 
 $(OBJ_DIR)/zero.efi: $(OBJ_DIR)/libzero.so
 	@echo "  EFI $@"
-	@$(OBJCOPY) -j .text -j .data -j .rodata -j .dynamic -j .rela* -j .reloc --target efi-app-x86_64 --subsystem efi-app $< $@
-	@$(OBJCOPY) -R .reloc --strip-all $@
+	@SOURCE_DATE_EPOCH=$(SOURCE_DATE_EPOCH) $(OBJCOPY) \
+		-j .text -j .data -j .rodata -j .dynamic -j .rela* -j .reloc \
+		--target efi-app-x86_64 --subsystem efi-app \
+		--change-addresses=0x1000000 --image-base=0x1000000 $< $@
+	@SOURCE_DATE_EPOCH=$(SOURCE_DATE_EPOCH) $(OBJCOPY) --strip-all $@
 
-$(OBJ_DIR)/libzero.so: $(BIN_OBJS) $(OBJS) 
+$(OBJ_DIR)/libzero.so: $(BIN_OBJS) $(OBJS)
 	@echo "  LINK $@"
 	@$(CC) $(LDFLAGS) -o $@ $(OBJS)
 
-$(OBJ_DIR)/%.c.o: %.c
+$(CONFIG_STAMP): FORCE Makefile mk/tests.mk
+	@mkdir -p $(dir $@)
+	@printf '%s\n' \
+		"CC=$(CC)" \
+		"CFLAGS=$(CFLAGS)" \
+		"AS_DRIVER_FLAGS=$(AS_DRIVER_FLAGS)" \
+		"LDFLAGS=$(LDFLAGS)" \
+		"BUILD_TRIPLE=$(BUILD_TRIPLE)" \
+		"UNITTEST_CFLAGS=$(UNITTEST_CFLAGS)" \
+		"UNITTEST_LDFLAGS=$(UNITTEST_LDFLAGS)" > $@.tmp
+	@cmp -s $@.tmp $@ || mv $@.tmp $@
+	@rm -f $@.tmp
+
+$(OBJ_DIR)/%.c.o: %.c $(CONFIG_STAMP)
 	@echo "  CC $@"
 	$(shell mkdir -p $(dir $@))
 	@$(CC) $(CFLAGS) -o $@ $<
@@ -96,28 +142,27 @@ $(OBJ_DIR)/%.c.o: %.c
 	@echo "  NASM $@"
 	@$(NASM) -o $@ $<
 
-$(OBJ_DIR)/%.S.o: %.S
+$(OBJ_DIR)/%.S.o: %.S $(CONFIG_STAMP)
 	@echo "  AS $@"
 	$(shell mkdir -p $(dir $@))
-	@$(CC) $(CFLAGS) -Wa,--MD,$@.d.tmp -o $@ $< # 这里源文件名.d是gcc生成的依赖 原文件名.o.d是gas生成的依赖
+	@$(CC) $(CFLAGS) $(AS_DRIVER_FLAGS) -Wa,--MD,$@.d.tmp -o $@ $< # 这里源文件名.d是gcc生成的依赖 原文件名.o.d是gas生成的依赖
 	@sed -e 's| /tmp/[^ ]*\.[sS]||g' $@.d.tmp > $@.d
 	@rm $@.d.tmp
 
-$(OBJ_DIR)/unittest: $(OBJ_DIR)/libzero.so
-	@echo "  MAKE-UNITTEST $@"
-	@$(CC) -DARCH=\"$(ARCH)\" -DBUILD_TRIPLE=\"$(BUILD_TRIPLE)\" -Iinclude -Iinclude/arch/$(ARCH) -include include/base.h -o $@ $(UNITTEST_SRCS) -lzero -L$(OBJ_DIR)
-
-.gdbinit:
-	@echo "define zero_load_dbgsym \nadd-symbol-file $(realpath $(OBJ_DIR)/libzero.so) -o \$$arg0 \nend" > .gdbinit
+.gdbinit: FORCE
+	@printf 'define zero_load_dbgsym\nadd-symbol-file %s -o $$arg0\nend\n' \
+		"$(realpath $(OBJ_DIR)/libzero.so)" > .gdbinit
 
 DEPS = $(OBJS:.o=.d)
 DEPS += $(AS_OBJS:.o=.o.d)
 -include $(DEPS)
 
-all: $(OBJ_DIR)/zero.efi $(OBJ_DIR)/unittest
+all: $(OBJ_DIR)/zero.efi
 
 clean:
-	rm -f $(OBJS) $(DEPS) $(BIN_OBJS)
+	@echo "  CLEAN $(abspath $(OUTPUT_DIR)) and generated NASM binaries"
+	@find $(OUTPUT_DIR) -mindepth 1 -delete 2>/dev/null || true
+	@rm -f $(BIN_OBJS)
 
 copy-esp:
 	cp $(OBJ_DIR)/zero.efi $(ESP_DIR)/efi/boot/bootx64.efi
@@ -127,8 +172,4 @@ run-only: .gdbinit
 
 build-run: $(OBJ_DIR)/zero.efi copy-esp run-only
 
-run-unittest: $(OBJ_DIR)/unittest
-	@echo "  UNITTEST"
-	@LD_LIBRARY_PATH=$(OBJ_DIR) ./$(OBJ_DIR)/unittest
-
-.PHONY: all clean run-only build-run run-unittest $(OBJ_DIR)/unittest .gdbinit
+.PHONY: all clean copy-esp run-only build-run .gdbinit FORCE

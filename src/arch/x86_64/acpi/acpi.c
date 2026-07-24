@@ -6,6 +6,7 @@
 
 #include <kernel/log.h>
 #include <kernel/device.h>
+#include <kernel/paging.h>
 #include <drv/platform.h>
 #include <drv/pci.h>
 
@@ -24,7 +25,9 @@
 
 struct acpi_visit_ctx {
 	device_t *ancestor_stack[MAX_ANCESTOR_DEPTH];
+	uacpi_namespace_node *ancestor_nodes[MAX_ANCESTOR_DEPTH];
 	int ancestor_sp;
+	uint16_t pci_segment_stack[MAX_BUS_DEPTH];
 	int pci_bus_stack[MAX_BUS_DEPTH];
 	int pci_bus_sp;
 	bool bus_pushed[MAX_ANCESTOR_DEPTH];
@@ -32,6 +35,168 @@ struct acpi_visit_ctx {
 };
 
 device_t *g_acpi_root_device;
+
+#define ACPI_RSDP_V1_SIZE 20
+
+static bool acpi_checksum_valid(const void *table, size_t length) {
+	const uint8_t *bytes = table;
+	uint8_t checksum = 0;
+	for(size_t i = 0; i < length; i++) checksum += bytes[i];
+	return checksum == 0;
+}
+
+int acpi_validate_rsdp(const struct acpi_rsdp *rsdp, size_t mapped_size) {
+	static const char signature[8] = { 'R', 'S', 'D', ' ', 'P', 'T', 'R', ' ' };
+	if(!rsdp || mapped_size < ACPI_RSDP_V1_SIZE
+			|| memcmp(rsdp->signature, signature, sizeof(signature)) != 0
+			|| !acpi_checksum_valid(rsdp, ACPI_RSDP_V1_SIZE))
+		return -EINVAL;
+
+	if(rsdp->revision == 0) return 0;
+	if(rsdp->revision < 2 || mapped_size < sizeof(*rsdp)
+			|| rsdp->length < sizeof(*rsdp)
+			|| rsdp->length > mapped_size
+			|| !acpi_checksum_valid(rsdp, rsdp->length))
+		return -EINVAL;
+	return 0;
+}
+
+bool acpi_physical_range_mapped(uint64_t base, size_t length) {
+	if(length == 0 || base > UINTPTR_MAX) return false;
+	uintptr_t start = (uintptr_t)base;
+	if(length - 1 > UINTPTR_MAX - start) return false;
+	return start < g_direct_map_phys_limit
+		&& length <= g_direct_map_phys_limit - start;
+}
+
+static uintptr_t acpi_efi_pointer_phys(const void *pointer) {
+	uintptr_t address = (uintptr_t)pointer;
+	if((address & g_machine_conf.vmem_higher_half_mask)
+			== g_machine_conf.vmem_higher_half_mask)
+		return vmem_strip_mask(address);
+	return address;
+}
+
+int acpi_madt_for_each(const struct acpi_madt *madt,
+		acpi_madt_entry_callback_t callback, void *context) {
+	if(!madt || !callback || madt->hdr.length < sizeof(*madt)) return -EINVAL;
+
+	size_t remaining = madt->hdr.length - sizeof(*madt);
+	const uint8_t *cursor = (const uint8_t *)madt->entries;
+	while(remaining > 0) {
+		if(remaining < sizeof(struct acpi_entry_hdr)) return -EINVAL;
+		const struct acpi_entry_hdr *entry =
+			(const struct acpi_entry_hdr *)cursor;
+		if(entry->length < sizeof(*entry) || entry->length > remaining)
+			return -EINVAL;
+
+		int ret = callback(entry, context);
+		if(ret != 0) return ret;
+		cursor += entry->length;
+		remaining -= entry->length;
+	}
+	return 0;
+}
+
+static bool madt_interrupt_flags_valid(uint16_t flags) {
+	uint16_t polarity = flags & ACPI_MADT_POLARITY_MASK;
+	uint16_t triggering = flags & ACPI_MADT_TRIGGERING_MASK;
+	return (polarity == ACPI_MADT_POLARITY_CONFORMING
+			|| polarity == ACPI_MADT_POLARITY_ACTIVE_HIGH
+			|| polarity == ACPI_MADT_POLARITY_ACTIVE_LOW)
+		&& (triggering == ACPI_MADT_TRIGGERING_CONFORMING
+			|| triggering == ACPI_MADT_TRIGGERING_EDGE
+			|| triggering == ACPI_MADT_TRIGGERING_LEVEL)
+		&& (flags & ~(ACPI_MADT_POLARITY_MASK
+			| ACPI_MADT_TRIGGERING_MASK)) == 0;
+}
+
+static int acpi_interrupt_topology_entry(
+		const struct acpi_entry_hdr *entry, void *context) {
+	struct acpi_interrupt_topology *topology = context;
+	if(entry->type == ACPI_MADT_ENTRY_TYPE_IOAPIC) {
+		if(entry->length < sizeof(struct acpi_madt_ioapic)
+				|| topology->ioapic_count == ACPI_MAX_IOAPICS)
+			return -EINVAL;
+		const struct acpi_madt_ioapic *ioapic =
+			(const struct acpi_madt_ioapic *)entry;
+		if(ioapic->address == 0) return -EINVAL;
+		for(size_t i = 0; i < topology->ioapic_count; i++) {
+			if(topology->ioapics[i].id == ioapic->id
+					|| topology->ioapics[i].address == ioapic->address
+					|| topology->ioapics[i].gsi_base == ioapic->gsi_base)
+				return -EINVAL;
+		}
+		topology->ioapics[topology->ioapic_count++] = *ioapic;
+		return 0;
+	}
+
+	if(entry->type == ACPI_MADT_ENTRY_TYPE_INTERRUPT_SOURCE_OVERRIDE) {
+		if(entry->length < sizeof(
+				struct acpi_madt_interrupt_source_override)
+				|| topology->override_count == ACPI_MAX_INTERRUPT_OVERRIDES)
+			return -EINVAL;
+		const struct acpi_madt_interrupt_source_override *override =
+			(const struct acpi_madt_interrupt_source_override *)entry;
+		/* ACPI defines ISO bus 0 as ISA. Other buses need a bus-specific model. */
+		if(override->bus != 0 || !madt_interrupt_flags_valid(override->flags))
+			return -EINVAL;
+		for(size_t i = 0; i < topology->override_count; i++) {
+			if(topology->overrides[i].source == override->source
+					|| topology->overrides[i].gsi == override->gsi)
+				return -EINVAL;
+		}
+		topology->overrides[topology->override_count++] = *override;
+	}
+	return 0;
+}
+
+int acpi_madt_parse_interrupt_topology(const struct acpi_madt *madt,
+		struct acpi_interrupt_topology *topology) {
+	if(!topology) return -EINVAL;
+	memset(topology, 0, sizeof(*topology));
+	int ret = acpi_madt_for_each(madt, acpi_interrupt_topology_entry,
+		topology);
+	if(ret != 0 || topology->ioapic_count == 0) return -EINVAL;
+	return 0;
+}
+
+int acpi_madt_route_isa_irq(const struct acpi_interrupt_topology *topology,
+		uint8_t source, uint16_t default_flags, uint32_t *gsi,
+		uint16_t *flags) {
+	if(!topology || !gsi || !flags
+			|| !madt_interrupt_flags_valid(default_flags))
+		return -EINVAL;
+	*gsi = source;
+	*flags = default_flags;
+	for(size_t i = 0; i < topology->override_count; i++) {
+		const struct acpi_madt_interrupt_source_override *override =
+			&topology->overrides[i];
+		if(override->source != source) continue;
+		*gsi = override->gsi;
+		*flags = override->flags;
+		/* ISO conforming attributes inherit the ISA bus defaults. */
+		if((*flags & ACPI_MADT_POLARITY_MASK)
+				== ACPI_MADT_POLARITY_CONFORMING)
+			*flags |= default_flags & ACPI_MADT_POLARITY_MASK;
+		if((*flags & ACPI_MADT_TRIGGERING_MASK)
+				== ACPI_MADT_TRIGGERING_CONFORMING)
+			*flags |= default_flags & ACPI_MADT_TRIGGERING_MASK;
+		break;
+	}
+	return 0;
+}
+
+bool acpi_device_sta_enabled(uint64_t sta) {
+	return (sta & 0x0b) == 0x0b;
+}
+
+bool acpi_pci_adr_decode(uint64_t adr, uint8_t *device, uint8_t *function) {
+	if(!device || !function || (adr & ~0x001f0007ULL) != 0) return false;
+	*device = (uint8_t)(adr >> 16);
+	*function = (uint8_t)adr;
+	return true;
+}
 
 static device_t *current_parent(struct acpi_visit_ctx *ctx) {
 	if(ctx->ancestor_sp > 0) return ctx->ancestor_stack[ctx->ancestor_sp - 1];
@@ -43,16 +208,53 @@ static int current_bus(struct acpi_visit_ctx *ctx) {
 	return 0;
 }
 
-static bool has_pnp_id(uacpi_namespace_node_info *info, const char *id) {
-	size_t len = strlen(id);
+static uint16_t current_segment(struct acpi_visit_ctx *ctx) {
+	if(ctx->pci_bus_sp > 0)
+		return ctx->pci_segment_stack[ctx->pci_bus_sp - 1];
+	return 0;
+}
 
-	if((info->flags & UACPI_NS_NODE_INFO_HAS_HID) && info->hid.value) {
-		if(memcmp(info->hid.value, id, len) == 0) return true;
-	}
+static void push_pci_bus(struct acpi_visit_ctx *ctx, uint16_t segment,
+		uint8_t bus) {
+	if(ctx->pci_bus_sp >= MAX_BUS_DEPTH)
+		panic("acpi: PCI bridge nesting exceeds %d", MAX_BUS_DEPTH);
+	ctx->pci_segment_stack[ctx->pci_bus_sp] = segment;
+	ctx->pci_bus_stack[ctx->pci_bus_sp] = bus;
+	ctx->pci_bus_sp++;
+}
+
+static void push_ancestor(struct acpi_visit_ctx *ctx,
+		uacpi_namespace_node *node, device_t *dev, bool bus_changed) {
+	if(ctx->ancestor_sp >= MAX_ANCESTOR_DEPTH)
+		panic("acpi: device nesting exceeds %d", MAX_ANCESTOR_DEPTH);
+	ctx->ancestor_stack[ctx->ancestor_sp] = dev;
+	ctx->ancestor_nodes[ctx->ancestor_sp] = node;
+	ctx->bus_pushed[ctx->ancestor_sp] = bus_changed;
+	ctx->ancestor_sp++;
+}
+
+static platform_device_t *register_platform_device(
+		const char *path, device_t *parent) {
+	platform_device_t *plat = platform_device_register(path, parent);
+	if(!plat) panic("acpi: OOM registering platform device %s", path);
+	return plat;
+}
+
+static bool pnp_id_equal(const uacpi_id_string *candidate, const char *id) {
+	if(!candidate || !candidate->value || !id) return false;
+	size_t id_size = strlen(id) + 1;
+	return candidate->size == id_size
+		&& memcmp(candidate->value, id, id_size) == 0;
+}
+
+static bool has_pnp_id(uacpi_namespace_node_info *info, const char *id) {
+	if((info->flags & UACPI_NS_NODE_INFO_HAS_HID)
+			&& pnp_id_equal(&info->hid, id))
+		return true;
 
 	if(info->flags & UACPI_NS_NODE_INFO_HAS_CID) {
 		for(uacpi_u32 i = 0; i < info->cid.num_ids; i++) {
-			if(info->cid.ids[i].value && memcmp(info->cid.ids[i].value, id, len) == 0)
+			if(pnp_id_equal(&info->cid.ids[i], id))
 				return true;
 		}
 	}
@@ -64,35 +266,82 @@ static bool is_pci_root_bridge(uacpi_namespace_node_info *info) {
 }
 
 struct acpi_crs_count_ctx {
-	int nr_mem_io;
+	size_t nr_mem_io;
 };
+
+static bool acpi_resource_get_range(uacpi_resource *res,
+		resource_type_t *out_type, uintptr_t *out_start, uintptr_t *out_end) {
+	uacpi_u64 start;
+	uacpi_u64 length;
+	resource_type_t type;
+
+	switch(res->type) {
+	case UACPI_RESOURCE_TYPE_IO:
+		type = RESOURCE_IO;
+		start = res->io.minimum;
+		length = res->io.length;
+		break;
+	case UACPI_RESOURCE_TYPE_FIXED_IO:
+		type = RESOURCE_IO;
+		start = res->fixed_io.address;
+		length = res->fixed_io.length;
+		break;
+	case UACPI_RESOURCE_TYPE_FIXED_MEMORY32:
+		type = RESOURCE_MEM;
+		start = res->fixed_memory32.address;
+		length = res->fixed_memory32.length;
+		break;
+	case UACPI_RESOURCE_TYPE_ADDRESS16:
+		if(res->address16.common.direction != UACPI_CONSUMER
+				|| (res->address16.common.type != UACPI_RANGE_IO
+					&& res->address16.common.type != UACPI_RANGE_MEMORY))
+			return false;
+		type = res->address16.common.type == UACPI_RANGE_IO
+			? RESOURCE_IO : RESOURCE_MEM;
+		start = res->address16.minimum;
+		length = res->address16.address_length;
+		break;
+	case UACPI_RESOURCE_TYPE_ADDRESS32:
+		if(res->address32.common.direction != UACPI_CONSUMER
+				|| (res->address32.common.type != UACPI_RANGE_IO
+					&& res->address32.common.type != UACPI_RANGE_MEMORY))
+			return false;
+		type = res->address32.common.type == UACPI_RANGE_IO
+			? RESOURCE_IO : RESOURCE_MEM;
+		start = res->address32.minimum;
+		length = res->address32.address_length;
+		break;
+	case UACPI_RESOURCE_TYPE_ADDRESS64:
+		if(res->address64.common.direction != UACPI_CONSUMER
+				|| (res->address64.common.type != UACPI_RANGE_IO
+					&& res->address64.common.type != UACPI_RANGE_MEMORY))
+			return false;
+		type = res->address64.common.type == UACPI_RANGE_IO
+			? RESOURCE_IO : RESOURCE_MEM;
+		start = res->address64.minimum;
+		length = res->address64.address_length;
+		break;
+	default:
+		return false;
+	}
+
+	if(length == 0 || start > UINTPTR_MAX
+			|| length - 1 > UINTPTR_MAX - (uintptr_t)start)
+		return false;
+
+	*out_type = type;
+	*out_start = (uintptr_t)start;
+	*out_end = (uintptr_t)start + (uintptr_t)length - 1;
+	return true;
+}
 
 static uacpi_iteration_decision acpi_crs_count_cb(void *user, uacpi_resource *res) {
 	struct acpi_crs_count_ctx *ctx = user;
-
-	switch (res->type) {
-	case UACPI_RESOURCE_TYPE_IO:
-	case UACPI_RESOURCE_TYPE_FIXED_IO:
-	case UACPI_RESOURCE_TYPE_FIXED_MEMORY32:
-		ctx->nr_mem_io++;
-		break;
-	case UACPI_RESOURCE_TYPE_ADDRESS16:
-	case UACPI_RESOURCE_TYPE_ADDRESS32:
-	case UACPI_RESOURCE_TYPE_ADDRESS64: {
-		uacpi_resource_address_common *common;
-		if (res->type == UACPI_RESOURCE_TYPE_ADDRESS16)
-			common = &res->address16.common;
-		else if (res->type == UACPI_RESOURCE_TYPE_ADDRESS32)
-			common = &res->address32.common;
-		else
-			common = &res->address64.common;
-
-		if (common->direction == UACPI_CONSUMER)
-			ctx->nr_mem_io++;
-		break;
-	}
-	default:
-		break;
+	resource_type_t type;
+	uintptr_t start;
+	uintptr_t end;
+	if(acpi_resource_get_range(res, &type, &start, &end)) {
+		if(ctx->nr_mem_io != SIZE_MAX) ctx->nr_mem_io++;
 	}
 
 	return UACPI_ITERATION_DECISION_CONTINUE;
@@ -100,65 +349,38 @@ static uacpi_iteration_decision acpi_crs_count_cb(void *user, uacpi_resource *re
 
 struct acpi_crs_fill_ctx {
 	device_t *dev;
-	int idx;
+	size_t idx;
+	size_t capacity;
 };
 
 static uacpi_iteration_decision acpi_crs_fill_cb(void *user, uacpi_resource *res) {
 	struct acpi_crs_fill_ctx *ctx = user;
+	resource_type_t type;
+	uintptr_t start;
+	uintptr_t end;
+	if(acpi_resource_get_range(res, &type, &start, &end)) {
+		if(ctx->idx >= ctx->capacity)
+			panic("acpi: _CRS changed while populating device %s",
+				ctx->dev->name);
+		resource_t *r = &ctx->dev->resources[ctx->idx++];
+		r->type = type;
+		r->start = start;
+		r->end = end;
+		return UACPI_ITERATION_DECISION_CONTINUE;
+	}
 
 	switch (res->type) {
-	case UACPI_RESOURCE_TYPE_IO: {
-		resource_t *r = &ctx->dev->resources[ctx->idx++];
-		r->type = RESOURCE_IO;
-		r->start = res->io.minimum;
-		r->end = res->io.minimum + res->io.length - 1;
-		break;
-	}
-	case UACPI_RESOURCE_TYPE_FIXED_IO: {
-		resource_t *r = &ctx->dev->resources[ctx->idx++];
-		r->type = RESOURCE_IO;
-		r->start = res->fixed_io.address;
-		r->end = res->fixed_io.address + res->fixed_io.length - 1;
-		break;
-	}
-	case UACPI_RESOURCE_TYPE_FIXED_MEMORY32: {
-		resource_t *r = &ctx->dev->resources[ctx->idx++];
-		r->type = RESOURCE_MEM;
-		r->start = res->fixed_memory32.address;
-		r->end = res->fixed_memory32.address + res->fixed_memory32.length - 1;
-		break;
-	}
-	case UACPI_RESOURCE_TYPE_ADDRESS16: {
-		if (res->address16.common.direction != UACPI_CONSUMER) break;
-		resource_t *r = &ctx->dev->resources[ctx->idx++];
-		r->type = res->address16.common.type == UACPI_RANGE_IO ? RESOURCE_IO : RESOURCE_MEM;
-		r->start = res->address16.minimum;
-		r->end = res->address16.minimum + res->address16.address_length - 1;
-		break;
-	}
-	case UACPI_RESOURCE_TYPE_ADDRESS32: {
-		if (res->address32.common.direction != UACPI_CONSUMER) break;
-		resource_t *r = &ctx->dev->resources[ctx->idx++];
-		r->type = res->address32.common.type == UACPI_RANGE_IO ? RESOURCE_IO : RESOURCE_MEM;
-		r->start = res->address32.minimum;
-		r->end = res->address32.minimum + res->address32.address_length - 1;
-		break;
-	}
-	case UACPI_RESOURCE_TYPE_ADDRESS64: {
-		if (res->address64.common.direction != UACPI_CONSUMER) break;
-		resource_t *r = &ctx->dev->resources[ctx->idx++];
-		r->type = res->address64.common.type == UACPI_RANGE_IO ? RESOURCE_IO : RESOURCE_MEM;
-		r->start = res->address64.minimum;
-		r->end = res->address64.minimum + res->address64.address_length - 1;
-		break;
-	}
 	case UACPI_RESOURCE_TYPE_IRQ:
-		if (res->irq.num_irqs > 0)
+		if (res->irq.num_irqs > 0) {
 			ctx->dev->irq = res->irq.irqs[0];
+			ctx->dev->irq_valid = true;
+		}
 		break;
 	case UACPI_RESOURCE_TYPE_EXTENDED_IRQ:
-		if (res->extended_irq.num_irqs > 0)
+		if (res->extended_irq.num_irqs > 0) {
 			ctx->dev->irq = res->extended_irq.irqs[0];
+			ctx->dev->irq_valid = true;
+		}
 		break;
 	default:
 		break;
@@ -177,19 +399,26 @@ static void acpi_platform_dev_populate_resources(device_t *dev) {
 	struct acpi_crs_count_ctx count_ctx = {0};
 	uacpi_for_each_resource(resources, acpi_crs_count_cb, &count_ctx);
 
-	if (count_ctx.nr_mem_io == 0) {
+	if(count_ctx.nr_mem_io > KMALLOC_MAX_OBJECT_SIZE / sizeof(resource_t)
+			|| count_ctx.nr_mem_io > INT32_MAX) {
 		uacpi_free_resources(resources);
-		return;
+		panic("acpi: too many resources for device %s: %lu",
+			dev->name, count_ctx.nr_mem_io);
 	}
-
-	dev->resources = kmalloc(count_ctx.nr_mem_io * sizeof(resource_t), 0);
-	if (!dev->resources) {
-		uacpi_free_resources(resources);
-		return;
+	if(count_ctx.nr_mem_io > 0) {
+		dev->resources = kmalloc(count_ctx.nr_mem_io * sizeof(resource_t), 0);
+		if(!dev->resources) {
+			uacpi_free_resources(resources);
+			panic("acpi: OOM allocating resources for device %s", dev->name);
+		}
 	}
 	dev->nr_resources = count_ctx.nr_mem_io;
 
-	struct acpi_crs_fill_ctx fill_ctx = { .dev = dev, .idx = 0 };
+	struct acpi_crs_fill_ctx fill_ctx = {
+		.dev = dev,
+		.idx = 0,
+		.capacity = count_ctx.nr_mem_io,
+	};
 	uacpi_for_each_resource(resources, acpi_crs_fill_cb, &fill_ctx);
 
 	uacpi_free_resources(resources);
@@ -205,40 +434,78 @@ static uacpi_iteration_decision discoder_cb_descending(void *user, uacpi_namespa
 	uacpi_status ret = uacpi_get_namespace_node_info(node, &info);
 	if(uacpi_unlikely_error(ret)) return UACPI_ITERATION_DECISION_CONTINUE;
 
+	/* _STA absent means present/enabled/functioning. Evaluation errors are not
+	 * absence and must not publish a device with unknown firmware state. */
+	uacpi_u64 sta = 0x0f;
+	ret = uacpi_eval_simple_integer(node, "_STA", &sta);
+	if(ret != UACPI_STATUS_OK && ret != UACPI_STATUS_NOT_FOUND) {
+		printk("acpi: skipping device after _STA failure: %s\n",
+			uacpi_status_to_string(ret));
+		uacpi_free_namespace_node_info(info);
+		return UACPI_ITERATION_DECISION_NEXT_PEER;
+	}
+	if(!acpi_device_sta_enabled(sta)) {
+		uacpi_free_namespace_node_info(info);
+		return UACPI_ITERATION_DECISION_NEXT_PEER;
+	}
+
 	const uacpi_char *path = uacpi_namespace_node_generate_absolute_path(node);
+	if(!path) panic("acpi: OOM generating namespace path");
 
 	bool bus_changed = false;
+	uacpi_iteration_decision decision = UACPI_ITERATION_DECISION_CONTINUE;
 
 	if(is_pci_root_bridge(info)) {
-		platform_device_t *plat = platform_device_register(path, parent);
+		platform_device_t *plat = register_platform_device(path, parent);
 		plat->meta.acpi_node = node;
 		acpi_platform_dev_populate_resources(&plat->meta);
 
-		int bus = 0;
+		uacpi_u64 value;
+		uint16_t segment = 0;
+		uint8_t bus = 0;
+		if(uacpi_eval_simple_integer(node, "_SEG", &value) == UACPI_STATUS_OK) {
+			if(value > UINT16_MAX) panic("acpi: PCI _SEG out of range: %lu", value);
+			segment = value;
+		}
+		if(uacpi_eval_simple_integer(node, "_BBN", &value) == UACPI_STATUS_OK) {
+			if(value > UINT8_MAX) panic("acpi: PCI _BBN out of range: %lu", value);
+			bus = value;
+		}
+		if(!pci_config_available(segment, bus))
+			panic("acpi: no PCI config access for segment %u bus %u",
+				segment, bus);
 
-		ctx->pci_bus_stack[ctx->pci_bus_sp++] = bus;
+		push_pci_bus(ctx, segment, bus);
 		bus_changed = true;
 
-		// printk("acpi: PCI root bridge %s (bus %d)\n", path, bus);
-		pci_enumerate_bus(&plat->meta, bus);
+		int nr_devices = pci_enumerate_bus(&plat->meta, segment, bus);
+		if(nr_devices < 0)
+			panic("acpi: PCI enumeration failed for %u:%u: %d",
+				segment, bus, nr_devices);
 
-		ctx->ancestor_stack[ctx->ancestor_sp++] = &plat->meta;
+		push_ancestor(ctx, node, &plat->meta, bus_changed);
 
 	} else if(info->flags & UACPI_NS_NODE_INFO_HAS_ADR) {
 		uacpi_u64 adr = info->adr;
-		int dev_nr = (adr >> 16) & 0xFFFF;
-		int func_nr = adr & 0xFFFF;
+		uint8_t dev_nr;
+		uint8_t func_nr;
+		if(!acpi_pci_adr_decode(adr, &dev_nr, &func_nr)) {
+			printk("acpi: skipping invalid PCI _ADR 0x%lx for %s\n", adr, path);
+			decision = UACPI_ITERATION_DECISION_NEXT_PEER;
+			goto next_peer;
+		}
 		int bus_nr = current_bus(ctx);
+		uint16_t segment = current_segment(ctx);
 
-		pci_device_t *pci_dev = pci_find_device(bus_nr, dev_nr, func_nr);
+		pci_device_t *pci_dev = pci_find_device(segment, bus_nr, dev_nr, func_nr);
 		if(pci_dev) {
 			pci_dev->meta.acpi_node = node;
-			ctx->ancestor_stack[ctx->ancestor_sp++] = &pci_dev->meta;
 
 			if(PCI_HEADER_TYPE(pci_dev->header_type) == PCI_HEADER_TYPE_BRIDGE) {
 				uint8_t sec_bus =
-						pci_read_config(bus_nr, dev_nr, func_nr, PCI_CONFIG_SEC_BUS, 1);
-				ctx->pci_bus_stack[ctx->pci_bus_sp++] = sec_bus;
+						pci_read_config_segment(segment, bus_nr, dev_nr, func_nr,
+							PCI_CONFIG_SEC_BUS, 1);
+				push_pci_bus(ctx, segment, sec_bus);
 				bus_changed = true;
 				// debug_msg("acpi: PCI bridge %s (%02x:%02x.%x -> sec=%d)",
 				// 					path,
@@ -253,11 +520,12 @@ static uacpi_iteration_decision discoder_cb_descending(void *user, uacpi_namespa
 				// 					dev_nr,
 				// 					func_nr);
 			}
+			push_ancestor(ctx, node, &pci_dev->meta, bus_changed);
 		} else {
-			platform_device_t *plat = platform_device_register(path, parent);
+			platform_device_t *plat = register_platform_device(path, parent);
 			plat->meta.acpi_node = node;
 			acpi_platform_dev_populate_resources(&plat->meta);
-			ctx->ancestor_stack[ctx->ancestor_sp++] = &plat->meta;
+			push_ancestor(ctx, node, &plat->meta, false);
 			// debug_msg("acpi: PCI device %s (%02x:%02x.%x) unclaimed -> platform",
 			// 					path,
 			// 					bus_nr,
@@ -265,29 +533,29 @@ static uacpi_iteration_decision discoder_cb_descending(void *user, uacpi_namespa
 			// 					func_nr);
 		}
 	} else {
-		platform_device_t *plat = platform_device_register(path, parent);
+		platform_device_t *plat = register_platform_device(path, parent);
 		plat->meta.acpi_node = node;
 		acpi_platform_dev_populate_resources(&plat->meta);
-		ctx->ancestor_stack[ctx->ancestor_sp++] = &plat->meta;
+		push_ancestor(ctx, node, &plat->meta, false);
 		// debug_msg("acpi: platform device %s", path);
 	}
 
-	ctx->bus_pushed[ctx->ancestor_sp - 1] = bus_changed;
 
+next_peer:
 	uacpi_free_namespace_node_info(info);
 	uacpi_free_absolute_path(path);
 
-	return UACPI_ITERATION_DECISION_CONTINUE;
+	return decision;
 }
 
 static uacpi_iteration_decision
 discover_cb_ascending(void *user, uacpi_namespace_node *node, uacpi_u32 depth) {
-	(void)node;
 	(void)depth;
 
 	struct acpi_visit_ctx *ctx = user;
 
-	if(ctx->ancestor_sp > 0) {
+	if(ctx->ancestor_sp > 0
+			&& ctx->ancestor_nodes[ctx->ancestor_sp - 1] == node) {
 		ctx->ancestor_sp--;
 		if(ctx->bus_pushed[ctx->ancestor_sp] && ctx->pci_bus_sp > 0)
 			ctx->pci_bus_sp--;
@@ -301,13 +569,22 @@ void acpi_init() {
 	guid_t acpiv2_guid = EFI_ACPI_2_TABLE_GUID;
 
 	efi_system_table_t *st = g_efi_system_table;
-	USING(st->conf_tables, tables);
+	if(!st || !st->conf_tables)
+		panic("acpi: EFI configuration table is unavailable");
+	uintptr_t tables_phys = acpi_efi_pointer_phys(st->conf_tables);
+	efi_configuration_table_t *tables =
+		(efi_configuration_table_t *)vmem_higher_half(tables_phys);
 
 	uintptr_t acpiv1_rsdp = 0;
 	uintptr_t acpiv2_rsdp = 0;
 
-	int n = st->conf_table_nentries;
-	for(int i = 0; i < n; ++i) {
+	uint64_t n = st->conf_table_nentries;
+	if(n > SIZE_MAX / sizeof(*tables))
+		panic("acpi: EFI configuration table count is invalid: %lu", n);
+	if(n == 0 || !acpi_physical_range_mapped(tables_phys,
+			n * sizeof(*tables)))
+		panic("acpi: EFI configuration table is outside direct map");
+	for(uint64_t i = 0; i < n; ++i) {
 		if(memcmp(&tables[i].guid, &acpiv1_guid, sizeof(guid_t)) == 0) {
 			acpiv1_rsdp = (uintptr_t)tables[i].table;
 		}
@@ -317,37 +594,69 @@ void acpi_init() {
 		}
 	}
 
-	acpi_save_rsdp(acpiv2_rsdp ? acpiv2_rsdp : acpiv1_rsdp);
+	uintptr_t rsdp_phys = acpi_efi_pointer_phys(
+		(void *)(acpiv2_rsdp ? acpiv2_rsdp : acpiv1_rsdp));
+	if(!acpi_physical_range_mapped(rsdp_phys, ACPI_RSDP_V1_SIZE))
+		panic("acpi: valid RSDP configuration table is missing");
+	const struct acpi_rsdp *rsdp =
+		(const struct acpi_rsdp *)vmem_higher_half(rsdp_phys);
+	size_t rsdp_length = ACPI_RSDP_V1_SIZE;
+	if(rsdp->revision >= 2) {
+		if(!acpi_physical_range_mapped(rsdp_phys, sizeof(*rsdp)))
+			panic("acpi: RSDP v2 header lies outside direct map");
+		rsdp_length = rsdp->length;
+	}
+	if(!acpi_physical_range_mapped(rsdp_phys, rsdp_length)
+			|| acpi_validate_rsdp(rsdp, rsdp_length) != 0)
+		panic("acpi: invalid RSDP signature, revision, length or checksum");
+	acpi_save_rsdp(rsdp_phys);
 
-	if(uacpi_unlikely_error(uacpi_initialize(0)))
+	uint64_t uacpi_flags = UACPI_FLAG_BAD_CSUM_FATAL
+		| UACPI_FLAG_BAD_TBL_SIGNATURE_FATAL
+		| UACPI_FLAG_PROACTIVE_TBL_CSUM;
+	if(uacpi_unlikely_error(uacpi_initialize(uacpi_flags)))
 		panic("uacpi: initialization failed");
 }
 
-void acpi_load_namespace() {
-	if(uacpi_unlikely_error(uacpi_namespace_load())) {
-		printk("uacpi: namespace load failed\n");
-		return;
+uacpi_status acpi_load_namespace() {
+	uacpi_status ret = uacpi_namespace_load();
+	if(uacpi_unlikely_error(ret)) {
+		printk("uacpi: namespace load failed: %s\n",
+			uacpi_status_to_string(ret));
+		return ret;
 	}
 
-	if(uacpi_unlikely_error(uacpi_namespace_initialize()))
-		printk("uacpi: namespace init failed\n");
+	ret = uacpi_namespace_initialize();
+	if(uacpi_unlikely_error(ret)) {
+		printk("uacpi: namespace init failed: %s\n",
+			uacpi_status_to_string(ret));
+		return ret;
+	}
 
-	uacpi_set_interrupt_model(UACPI_INTERRUPT_MODEL_IOAPIC);
+	ret = uacpi_set_interrupt_model(UACPI_INTERRUPT_MODEL_IOAPIC);
+	if(uacpi_unlikely_error(ret))
+		printk("uacpi: IOAPIC interrupt model failed: %s\n",
+			uacpi_status_to_string(ret));
+	return ret;
 }
 
 void acpi_discover_devices() {
-	g_acpi_root_device = &platform_device_register("\\_SB", NULL)->meta;
+	platform_device_t *root = platform_device_register("\\_SB", NULL);
+	if(!root) panic("acpi: OOM registering namespace root");
+	g_acpi_root_device = &root->meta;
 
 	struct acpi_visit_ctx ctx;
 	memset(&ctx, 0, sizeof(ctx));
 	ctx.acpi_root = g_acpi_root_device;
 
-	uacpi_namespace_for_each_child(uacpi_namespace_root(),
-																 discoder_cb_descending,
+	uacpi_status ret = uacpi_namespace_for_each_child(uacpi_namespace_root(),
+															 discoder_cb_descending,
 																 discover_cb_ascending,
 																 UACPI_OBJECT_DEVICE_BIT,
-																 UACPI_MAX_DEPTH_ANY,
-																 &ctx);
+															 UACPI_MAX_DEPTH_ANY,
+															 &ctx);
+	if(uacpi_unlikely_error(ret))
+		panic("acpi: namespace discovery failed: %s", uacpi_status_to_string(ret));
 
 	printk("acpi: discovery complete\n");
 }

@@ -1,4 +1,4 @@
-#include <drv/driver.h>
+#include <kernel/driver.h>
 #include <drv/platform.h>
 #include <drv/pci.h>
 
@@ -18,12 +18,16 @@ static bus_t *find_bus(const char *name) {
 }
 
 void driver_register(driver_t *drv) {
+	if(!drv || !drv->name || !drv->bus_name || !drv->probe)
+		panic("driver: malformed builtin driver descriptor");
 	bus_t *bus = find_bus(drv->bus_name);
 	if (!bus) {
 		debug_msg("driver: unknown bus '%s' for driver '%s'",
 		          drv->bus_name, drv->name);
 		return;
 	}
+	if(bus == &g_pci_bus && !drv->id_table)
+		panic("driver: PCI driver '%s' has no ID table", drv->name);
 
 	list_init(&drv->node);
 	list_append(&bus->drivers, &drv->node);
@@ -54,7 +58,13 @@ void driver_init_all() {
 			list_for_each(drv_pos, &bus->drivers) {
 				driver_t *drv = container_of(drv_pos, driver_t, node);
 
-				if (bus->match && bus->match(dev, drv)) {
+				int match = bus->match ? bus->match(dev, drv) : 0;
+				if(match < 0) {
+					debug_msg("driver: probe '%s' for '%s' failed: %d",
+						drv->name, dev->name, match);
+					continue;
+				}
+				if(match > 0) {
 					dev->driver = drv;
 					nr_matched++;
 					break;
@@ -64,5 +74,6 @@ void driver_init_all() {
 
 		debug_msg("driver: %d/%d devices matched on '%s'",
 		          nr_matched, list_length(&bus->devices), bus->name);
+		(void)nr_matched;
 	}
 }

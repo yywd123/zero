@@ -1,10 +1,33 @@
+/*
+ * UEFI 启动入口
+ *
+ * 职责: 从 UEFI 固件接收控制权,完成 ELF 动态重定位（relocate_kernel）、
+ *       读取加载选项（load_cmdline）、探测 CPU 特性（LA57 / PDPE1GB）、
+ *       构建早期 higher-half 页表,最后跳转到高半地址继续执行 kernel_main
+ *
+ * 启动流程:
+ *   1. kernel_entry()       UEFI → 内核入口完成重定位和特性探测
+ *   2. pagetable_prepare()  构建覆盖所有物理内存的 early 页表
+ *   3. bootstrap_higher_half()  加载新页表并通过长跳转进入 higher half
+ *   4. higher_half_trampoline() 在 higher half 重新重定位,初始化链表头,调用 kernel_main()
+ *
+ * 关键约束: 在调用 ExitBootServices() 之前（在 pmem_init() 中完成）,
+ *           只能使用 UEFI 提供的 AllocatePages/AllocatePool 分配内存
+ *
+ * 详见 doc/learning/boot-flow.md
+ */
 #include <efi/efi.h>
 
 #include <kernel/paging.h>
+#include <kernel/stage_hook.h>
+#include <kernel/io.h>
+#include <kernel/cpu.h>
 
 #include <mm/vmem.h>
 
 #include <drv/early_serial.h>
+#include <drv/hpet.h>
+#include <drv/pc_speaker.h>
 
 #include <utils/boot_cmdline.h>
 #include <utils/math_helper.h>
@@ -29,6 +52,31 @@ static void init_global_list_heads() {
 
 machine_conf_t g_machine_conf = {0};
 
+static char empty_load_options[] = "";
+#define BOOT_LOAD_OPTIONS_MAX_BYTES (64 * 1024)
+
+static void validate_efi_entry(efi_handle_t image_handle,
+		efi_system_table_t *system_table) {
+	if(!image_handle || !system_table)
+		panic("efi: entry received a null image handle or system table");
+	if(system_table->header.signature != EFI_SYSTEM_TABLE_SIGNATURE
+			|| system_table->header.table_size < sizeof(*system_table))
+		panic("efi: invalid system table signature/size");
+	if(!system_table->boot_services || !system_table->runtime_services)
+		panic("efi: missing boot or runtime services table");
+	if(system_table->boot_services->header.signature
+			!= EFI_BOOT_SERVICES_SIGNATURE
+			|| system_table->boot_services->header.table_size
+				< offsetof(efi_boot_services_t, setmem) + sizeof(void *))
+		panic("efi: invalid boot services table signature/size");
+	if(system_table->runtime_services->header.signature
+			!= EFI_RUNTIME_SERVICES_SIGNATURE
+			|| system_table->runtime_services->header.table_size
+				< offsetof(efi_runtime_services_t, set_virtual_address_map)
+					+ sizeof(void *))
+		panic("efi: invalid runtime services table signature/size");
+}
+
 static char *load_cmdline() {
 	efi_boot_services_t *bs = g_efi_system_table->boot_services;
 	efi_loaded_image_protocol_t *lip = NULL;
@@ -37,23 +85,32 @@ static char *load_cmdline() {
 	USING(bs->open_protocol, open_protocol);
 	USING(bs->allocate_pages, allocate_pages);
 
-	status_t status = open_protocol(g_efi_image_handle,
+	efi_status_t status = open_protocol(g_efi_image_handle,
 																	&lip_guid,
 																	(void **)&lip,
 																	NULL,
 																	NULL,
 																	EFI_OPEN_PROTOCOL_GET_PROTOCOL);
 
-	if(status || !lip) return NULL;
+	if(status || !lip || lip->load_options_size == 0)
+		return empty_load_options;
+	if(!lip->load_options
+			|| (lip->load_options_size % sizeof(uint16_t)) != 0)
+		panic("boot_cmdline: malformed load_options buffer\n");
+	if(lip->load_options_size > BOOT_LOAD_OPTIONS_MAX_BYTES)
+		panic("boot_cmdline: load_options exceeds 64 KiB limit\n");
+	if(lip->load_options_size / sizeof(uint16_t) > INT32_MAX)
+		panic("boot_cmdline: load_options is too large\n");
 
 	int load_options_len = lip->load_options_size / sizeof(uint16_t);
-	if(load_options_len == 0) return NULL;
 
 	uint16_t *utf16 = (uint16_t *)lip->load_options;
 
-	uint64_t output_len =
-			encoding_ucs2_to_utf8(utf16, load_options_len, NULL, INT32_MAX) + 1;
-	uint64_t nr_pages = math_roundup(output_len, MEM_4K);
+	int encoded_len =
+			encoding_ucs2_to_utf8(utf16, load_options_len, NULL, INT32_MAX);
+	if(encoded_len < 0) panic("boot_cmdline: invalid UTF-16 in load_options\n");
+	uint64_t output_len = (uint64_t)encoded_len + 1;
+	uint64_t nr_pages = math_roundup(output_len, MEM_4K) >> MEM_4KSHIFT;
 	char *buf = NULL;
 	status = allocate_pages(
 			EfiAllocateAnyPages, EfiLoaderData, nr_pages, (void **)&buf);
@@ -67,9 +124,10 @@ static char *load_cmdline() {
 }
 
 static void relocate_kernel(Elf64_Dyn *dynamic, uintptr_t image_base) {
-	int64_t total_size = 0;
+	uint64_t total_size = 0;
 	uint64_t entry_size = 0;
 	Elf64_Rela *rela = NULL;
+	if(!dynamic) panic("relocate: missing dynamic table");
 	for(Elf64_Dyn *p = dynamic; p->d_tag != DT_NULL; ++p) {
 		if(p->d_tag == DT_RELA) {
 			rela = (Elf64_Rela *)(image_base + p->d_un.d_ptr);
@@ -79,39 +137,73 @@ static void relocate_kernel(Elf64_Dyn *dynamic, uintptr_t image_base) {
 		if(p->d_tag == DT_RELAENT) entry_size = p->d_un.d_val;
 	}
 
-	while(total_size > 0) {
-		if(ELF64_R_TYPE(rela->r_info) == R_X86_64_NONE) break;
+	if(total_size == 0) return;
+	if(!rela || entry_size != sizeof(Elf64_Rela)
+			|| total_size % entry_size != 0)
+		panic("relocate: malformed RELA metadata size=%lu entry=%lu",
+			total_size, entry_size);
 
-		if(ELF64_R_TYPE(rela->r_info) == R_X86_64_RELATIVE) {
-			*(uint64_t *)(image_base + rela->r_offset) = image_base + rela->r_addend;
+	uint64_t count = total_size / entry_size;
+	for(uint64_t i = 0; i < count; i++, rela++) {
+		uint32_t type = ELF64_R_TYPE(rela->r_info);
+		if(type == R_X86_64_NONE) continue;
+		if(type != R_X86_64_RELATIVE)
+			panic("relocate: unsupported relocation type %u", type);
+		if(rela->r_offset > UINTPTR_MAX - image_base)
+			panic("relocate: destination address overflow");
+		uintptr_t value;
+		if(rela->r_addend >= 0) {
+			if((uint64_t)rela->r_addend > UINTPTR_MAX - image_base)
+				panic("relocate: positive addend overflow");
+			value = image_base + (uintptr_t)rela->r_addend;
+		} else {
+			uint64_t magnitude = (uint64_t)(-(rela->r_addend + 1)) + 1;
+			if(magnitude > image_base)
+				panic("relocate: negative addend underflow");
+			value = image_base - magnitude;
 		}
-
-		rela = (Elf64_Rela *)((uintptr_t)rela + entry_size);
-		total_size -= entry_size;
+		*(uintptr_t *)(image_base + rela->r_offset) = value;
 	}
 }
 
 void probe_machine_features() {
 	//	检测 LA57
 	uint64_t cr4;
-	uintptr_t vmem_higher_half_mask = 0xFFFF800000000000;
+	uint32_t eax, ebx, ecx, edx;
+	uintptr_t vmem_higher_half_mask = 0xffff800000000000;
 	asm volatile("mov %%cr4, %0" : "=r"(cr4));
 	if(cr4 & (1 << 12)) {
-		g_machine_conf.config0 |= MC_0_USE_LA57;
-		vmem_higher_half_mask = 0xFF00000000000000ULL;
+		panic("Phase 1 requires four-level paging; LA57 firmware mode unsupported");
 	}
+	cpu_validate_required_features();
 	g_machine_conf.vmem_higher_half_mask = vmem_higher_half_mask;
+	__cpuid(1, eax, ebx, ecx, edx);
 
-	//	检测 PDPE1GB
-	uint32_t eax, ebx, ecx, edx;
+	//	检测扩展能力和物理地址宽度
+	__cpuid(0x80000000, eax, ebx, ecx, edx);
+	uint32_t max_extended_leaf = eax;
+	if(max_extended_leaf < 0x80000001)
+		panic("x86_64 extended CPUID leaves are required");
 	__cpuid(0x80000001, eax, ebx, ecx, edx);
 	if(edx & (1 << 26)) g_machine_conf.config0 |= MC_0_PDPE1GB;
+	uint32_t physical_address_bits = 40;
+	if(max_extended_leaf >= 0x80000008) {
+		__cpuid(0x80000008, eax, ebx, ecx, edx);
+		physical_address_bits = eax & 0xff;
+	}
+	if(physical_address_bits < 32 || physical_address_bits > 52)
+		panic("x86_64 invalid physical address width %u",
+			physical_address_bits);
+	g_machine_conf.physical_address_bits = physical_address_bits;
+	io_wrmsr(MSR_EFER, io_rdmsr(MSR_EFER) | EFER_NXE);
 
 	printk("machine_features:\n");
 	printk("  LA57: %s\n",
 								g_machine_conf.config0 & MC_0_USE_LA57 ? "yes" : "no");
 	printk("  PDPE1GB: %s\n",
 								g_machine_conf.config0 & MC_0_PDPE1GB ? "yes" : "no");
+	printk("  physical address bits: %u\n",
+		g_machine_conf.physical_address_bits);
 	printk("\n");
 }
 
@@ -121,20 +213,18 @@ __attribute__((noinline, used)) static void debugger_breakpoint() {
 	asm("jmp .");
 }
 
-// early_pagetable.c
 uintptr_t pagetable_prepare();
 
-// entry.S
 [[noreturn]] extern void bootstrap_higher_half(uintptr_t pgd,
-																							 uintptr_t addr_mask);
+															 uintptr_t addr_mask);
 
-// main.c
-status_t kernel_main(char *load_options);
+[[noreturn]] void kernel_main(char *load_options);
 
 void higher_half_trampoline(Elf64_Dyn *dynamic, uintptr_t image_base) {
+	//	内核基址重定向至内核高半端地址空间
 	relocate_kernel(dynamic, vmem_higher_half(image_base));
-	init_global_list_heads();
 
+	init_global_list_heads();
 	early_serial_register();
 
 	char *load_options = load_cmdline();
@@ -146,8 +236,17 @@ EFIAPI
 efi_status_t kernel_entry(efi_handle_t image_handle,
 													efi_system_table_t *system_table,
 													Elf64_Dyn *dynamic,
-													uintptr_t image_base) {
+											uintptr_t image_base) {
+	serial_init(0x3f8, 115200);
+	//	内核基址由0重定向至实际物理地址
 	relocate_kernel(dynamic, image_base);
+	validate_efi_entry(image_handle, system_table);
+	/*
+	 * UEFI 的 RCX/RDX home slots 只属于入口调用边界。立即转存，后续
+	 * printk/CPUID 调用不再依赖固件栈上的参数副本。
+	 */
+	g_efi_image_handle = image_handle;
+	g_efi_system_table = system_table;
 
 	if(image_base != kmeta_get_image_base()) {
 		panic("image_base mismatch(correct: 0x%lx, actual: 0x%lx)\n",
@@ -159,12 +258,9 @@ efi_status_t kernel_entry(efi_handle_t image_handle,
 
 	probe_machine_features();
 
-	// debugger_breakpoint();
-
-	g_efi_image_handle = image_handle;
-	g_efi_system_table = system_table;
-
 	g_kernel_pgd_paddr = pagetable_prepare();
+
+	stage_hook_run(STAGE_HOOK_BEFORE_HIGHER_HALF, NULL);
 
 	printk("jumping to higher half...\n");
 
@@ -172,4 +268,3 @@ efi_status_t kernel_entry(efi_handle_t image_handle,
 												g_machine_conf.vmem_higher_half_mask);
 	__builtin_unreachable();
 }
-

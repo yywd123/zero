@@ -1,0 +1,9 @@
+SLUB 压力自适应 order（规划中）
+
+- 已完成前置结构：cache 分离 partial/full 链表；每个 slab 独立记录 order、对象容量和
+  object offset，新/重新可用 slab 插入 partial 首部，分配集中访问首项。
+- 后续可在持续分配压力下尝试更高 order，使一批对象位于更大的连续区域，减少进入
+  buddy 的频率，并评估 TLB/空间局部性收益。
+- 不能把“更大连续块”直接等同于更少碎片：高 order 可能增加 buddy 外部碎片和 slab
+  内部驻留。启用前需要压力统计、最大 order 上限、逐级 fallback、衰减策略和基准数据。
+- 详细设计与启用条件见 `doc/dev/slub-architecture.md`。
