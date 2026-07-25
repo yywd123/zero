@@ -9,6 +9,9 @@
 #endif
 
 static volatile uint64_t next_debug_id = 1;
+#ifdef ZERO_HOST_TEST
+static kobject_test_retire_t test_retire;
+#endif
 #if !__STDC_HOSTED__
 static irq_spinlock_t retire_lock;
 static kobject_t *retire_head;
@@ -26,6 +29,12 @@ void kobject_init(kobject_t *object, kobject_type_t type,
 	object->retire_next = NULL;
 	object->retire_queued = false;
 }
+
+#ifdef ZERO_HOST_TEST
+void kobject_set_test_retire(kobject_test_retire_t retire) {
+	test_retire = retire;
+}
+#endif
 
 bool kobject_try_get(kobject_t *object) {
 	if(!object) return false;
@@ -78,6 +87,9 @@ void kobject_put(kobject_t *object) {
 			break;
 	}
 	if(references == 1) {
+#ifdef ZERO_HOST_TEST
+		if(test_retire && test_retire(object)) return;
+#endif
 #if !__STDC_HOSTED__
 		cpu_t volatile *cpu = per_cpu;
 		if(cpu->lockdep_depth != 0) {
@@ -119,8 +131,8 @@ void kobject_reap(size_t budget) {
 		irq_spinlock_release(&retire_lock, flags);
 		if(!object) return;
 		if(atomic_load(&object->strong_refs, ATOMIC_ACQUIRE) != 0
-				|| object->type < KOBJECT_TYPE_MEMORY_OBJECT
-				|| object->type > KOBJECT_TYPE_THREAD)
+				|| object->type < KOBJECT_TYPE_FIRST
+				|| object->type > KOBJECT_TYPE_LAST)
 			panic("kobject: invalid retired object id=%lu type=%u refs=%u",
 				object->debug_id, object->type,
 				atomic_load(&object->strong_refs, ATOMIC_RELAXED));

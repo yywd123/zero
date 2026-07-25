@@ -17,7 +17,7 @@
     -> 公共头文件声明与 ABI 测试
     -> 分层填充实现
     -> 自动验证与故障注入
-    -> clean candidate manifest
+    -> clean milestone snapshot
     -> 同步当前状态
 ```
 
@@ -44,12 +44,12 @@
 必须确认：
 
 - 前一 Phase 的软件正确性 Gate 是否通过。
-- 是否存在 clean、已提交候选生成的 manifest。
+- 是否存在 clean、已提交版本生成的 milestone snapshot。
 - 尚未完成的是实现阻断项，还是可以并行推进的硬件发布证据。
 - 当前 Phase 的范围、明确非目标、依赖和验收条件。
 - 当前工作树中的已有改动，不得覆盖或回退其他工作。
 
-软件/QEMU Gate、code-candidate manifest 和正式硬件发布是三个不同边界。后续 Phase 是否可以与
+软件/QEMU Gate、milestone snapshot 和正式硬件发布是三个不同边界。后续 Phase 是否可以与
 硬件矩阵并行推进，必须在阶段文档中明确，不能用 QEMU 结果宣称真机发布，也不能默认所有真机
 证据都阻塞架构开发。
 
@@ -298,6 +298,51 @@ slice；blocking endpoint 和 futex 依赖 wait/deadline core。允许 subagent 
 - 不通过放宽 scheduler、kobject 或 lockdep assertion 掩盖竞态。
 - last-put、复杂析构和无界遍历移到安全的锁外或 bounded deferred path。
 
+### 5.1 测试代码隔离
+
+测试代码不得直接嵌入正常业务路径或 production artifact。该约束适用于 host unit test、QEMU
+integration test、fault injection、mock allocator/lock、测试 syscall、测试对象和测试数据。
+
+允许的组织方式：
+
+- 优先把测试实现放在 `unittests/`、独立 integration test 文件或独立 test adapter 中。
+- 业务代码需要暴露可测试机制时，抽象稳定、通用、非测试专用的内部函数，由测试从外部调用。
+- 只有无法通过正常机制测试的架构路径，才允许使用预处理开关编译 test-only 代码。
+- Host-only 适配统一使用明确的 `ZERO_HOST_TEST` 或等价构建宏。
+- QEMU guest/integration-only 代码统一使用 `QEMU_INTEGRATION_TEST` 或等价构建宏。
+- fault injection hook必须由测试构建宏控制，production build中不产生代码、数据或未解析符号。
+
+禁止：
+
+- 在正常业务函数中保留运行时 `test_mode`、`test_backend`、mock allocator或mock lock分支。
+- 通过 weak symbol、链接时同名函数或全局可变函数指针，让测试悄悄替换production算法。
+- 在公共业务头文件中无条件声明`*_test_*`类型、setter、hook或测试专用状态。
+- 将test syscall、test object type、test rights、test payload或test marker加入稳定用户ABI。
+- 让production artifact包含integration binary、测试字符串、测试symbol、测试registration或故障注入
+  分支。
+- 为了host test方便而绕过真实refcount、lifecycle、lock order、transaction或teardown算法。
+
+如果测试需要不同执行环境：
+
+```text
+same production source
+    -> production compile: no test macro, only real mechanism
+    -> host-test compile: ZERO_HOST_TEST, explicit test adapter enabled
+    -> integration compile: QEMU_INTEGRATION_TEST, guest-only probe enabled
+```
+
+Test adapter必须整组启用，不能分别探测allocator、free、lock和release hook后形成混合backend。即使
+由预处理控制，测试路径也应尽量复用相同状态机和事务逻辑；适配层只替换host环境无法执行的最小
+底层设施，例如特权IRQ lock指令或物理allocator。
+
+验证要求：
+
+- production build运行artifact test-isolation检查。
+- release artifact不得有未解析test hook或test-only relocation。
+- host-test和integration variant使用独立输出目录，禁止共享会并发覆盖的构建产物。
+- code review必须检查新增测试符号是否被预处理边界完整包围。
+- 测试结束后object/ref/page/capability/accounting仍回到基线，不能因mock路径跳过真实清理。
+
 ## 6. 验证和阶段 Gate
 
 最低验证层次：
@@ -331,7 +376,7 @@ slice；blocking endpoint 和 futex 依赖 wait/deadline core。允许 subagent 
 - 所有失败路径有明确结果并完成资源回收。
 - clean tree 上的 aggregate Gate 通过。
 - HEAD 在 Gate 前后不变。
-- 生成与该 commit 对应的 candidate manifest。
+- 生成与该 commit 对应的 milestone snapshot。
 - README、`migration_status.md` 和阶段 Gate 已同步。
 
 ## 7. 实现反馈和设计变更

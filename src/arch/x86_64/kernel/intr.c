@@ -34,6 +34,9 @@
 extern char copy_from_user_fault_begin;
 extern char copy_from_user_fault_end;
 extern char copy_from_user_fault_recovery;
+extern char copy_to_user_fault_begin;
+extern char copy_to_user_fault_end;
+extern char copy_to_user_fault_recovery;
 
 typedef struct __packed {
 	uint16_t offset0;
@@ -150,15 +153,24 @@ static size_t fatal_append_hex(char *buffer, size_t offset, size_t capacity,
 	while(1) asm volatile("hlt");
 }
 
-/*
- * 只恢复当前 CPU 已发布的用户源读取 fault。目标 kernel buffer 的写 fault
- * 必须走普通 fatal path，不能被掩盖成用户输入错误。
- */
+/* Only recover faults against the user-side range published by user-copy. */
 static bool recover_user_copy_page_fault(struct intr_regs_frame *frame) {
-	uintptr_t begin = (uintptr_t)&copy_from_user_fault_begin;
-	uintptr_t end = (uintptr_t)&copy_from_user_fault_end;
-	if(frame->rip < begin || frame->rip >= end) return false;
-	if(frame->error_code & BIT(1)) return false;
+	uintptr_t recovery;
+	uintptr_t from_begin = (uintptr_t)&copy_from_user_fault_begin;
+	uintptr_t from_end = (uintptr_t)&copy_from_user_fault_end;
+	uintptr_t to_begin = (uintptr_t)&copy_to_user_fault_begin;
+	uintptr_t to_end = (uintptr_t)&copy_to_user_fault_end;
+	if(frame->rip >= from_begin && frame->rip < from_end) {
+		/* A kernel destination fault is not a user input error. */
+		if(frame->error_code & BIT(1)) return false;
+		recovery = (uintptr_t)&copy_from_user_fault_recovery;
+	} else if(frame->rip >= to_begin && frame->rip < to_end) {
+		/* A kernel source fault must remain fatal. */
+		if(!(frame->error_code & BIT(1))) return false;
+		recovery = (uintptr_t)&copy_to_user_fault_recovery;
+	} else {
+		return false;
+	}
 	if(atomic_load(&per_cpu->user_copy_state, ATOMIC_ACQUIRE) != 2)
 		return false;
 
@@ -168,7 +180,7 @@ static bool recover_user_copy_page_fault(struct intr_regs_frame *frame) {
 			|| fault_address >= per_cpu->user_copy_source_end)
 		return false;
 
-	frame->rip = (uintptr_t)&copy_from_user_fault_recovery;
+	frame->rip = recovery;
 	return true;
 }
 

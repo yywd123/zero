@@ -1,0 +1,94 @@
+#include <kernel/wait_token_capability.h>
+
+#include <kernel/syscall_descriptor.h>
+
+static int wait_token_capability_lookup(process_t *process,
+		cap_handle_t handle, uint64_t rights,
+		wait_token_object_t **out_token) {
+	if(!process || !out_token) return -EINVAL;
+	*out_token = NULL;
+	kobject_t *base = NULL;
+	int ret = capability_lookup(&process->capabilities, handle,
+		KOBJECT_TYPE_WAIT_TOKEN, rights, &base);
+	if(ret == 0)
+		*out_token = container_of(base, wait_token_object_t, object);
+	return ret;
+}
+
+int wait_token_capability_lookup_bind(process_t *process, cap_handle_t handle,
+		wait_token_object_t **out_token) {
+	return wait_token_capability_lookup(process, handle, CAP_RIGHT_WAIT_BIND,
+		out_token);
+}
+
+int wait_token_capability_bind_lookup(wait_token_object_t *token) {
+	return wait_token_object_bind(token);
+}
+
+int wait_token_capability_create(process_t *process, uint64_t rights,
+		uint32_t flags, cap_handle_t *out_handle) {
+	if(!process || !out_handle) return -EINVAL;
+	*out_handle = CAP_HANDLE_INVALID;
+	if(rights == 0 || (rights & ~CAP_RIGHT_WAIT_TOKEN_ALL)) return -EINVAL;
+	if(flags & ~CAP_ENTRY_FLAGS_MASK) return -EINVAL;
+
+	wait_token_object_t *token = NULL;
+	int ret = wait_token_object_create(&token);
+	if(ret == 0) ret = capability_install(&process->capabilities,
+		&token->object, rights, flags, out_handle);
+	if(token) wait_token_object_put(token);
+	return ret;
+}
+
+int wait_token_capability_create_descriptor(process_t *process,
+		const syscall_wait_token_create_descriptor_t *descriptor,
+		cap_handle_t *out_handle) {
+	if(out_handle) *out_handle = CAP_HANDLE_INVALID;
+	if(!descriptor) return -EINVAL;
+	if(descriptor->size < SYSCALL_WAIT_TOKEN_CREATE_DESCRIPTOR_V1_SIZE)
+		return -EINVAL;
+	if(descriptor->size > SYSCALL_DESCRIPTOR_MAX_SIZE) return -E2BIG;
+	if(descriptor->version != SYSCALL_ABI_VERSION)
+		return -EPROTONOSUPPORT;
+	if(descriptor->flags != 0 || descriptor->reserved0 != 0
+			|| descriptor->reserved1 != 0)
+		return -EINVAL;
+	return wait_token_capability_create(process, descriptor->rights,
+		descriptor->capability_flags, out_handle);
+}
+
+int64_t wait_token_capability_create_syscall(process_t *process,
+		uintptr_t user_descriptor) {
+	syscall_wait_token_create_descriptor_t descriptor;
+	int ret = syscall_descriptor_copy_fixed(user_descriptor, &descriptor,
+		SYSCALL_WAIT_TOKEN_CREATE_DESCRIPTOR_V1_SIZE, 0);
+	if(ret != 0) return ret;
+	cap_handle_t result = CAP_HANDLE_INVALID;
+	ret = wait_token_capability_create_descriptor(process, &descriptor,
+		&result);
+	return ret == 0 ? (int64_t)result : ret;
+}
+
+int wait_token_capability_bind(process_t *process, cap_handle_t handle,
+		wait_token_object_t **out_token) {
+	if(!out_token) return -EINVAL;
+	*out_token = NULL;
+	wait_token_object_t *token = NULL;
+	int ret = wait_token_capability_lookup_bind(process, handle, &token);
+	if(ret == 0) ret = wait_token_capability_bind_lookup(token);
+	if(ret == 0) {
+		*out_token = token;
+		return 0;
+	}
+	if(token) wait_token_object_put(token);
+	return ret;
+}
+
+int wait_token_capability_cancel(process_t *process, cap_handle_t handle) {
+	wait_token_object_t *token = NULL;
+	int ret = wait_token_capability_lookup(process, handle,
+		CAP_RIGHT_WAIT_CANCEL, &token);
+	if(ret == 0) ret = wait_token_object_cancel(token);
+	if(token) wait_token_object_put(token);
+	return ret;
+}

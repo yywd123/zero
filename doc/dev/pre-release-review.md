@@ -406,7 +406,7 @@ grep -R -n "需要清理的旧名称或旧约定" src include doc
 - guest 启动时打印的 seed/mask/test count 必须与 runner 请求一致，必要时校验 artifact hash。
 - 普通 production ELF 必须拒绝 integration helper、test marker、ring3 payload 和注入字符串；只有
   明确的 test artifact Gate 可以有范围受限的例外。
-- clean-tree/commit manifest、QEMU code-candidate 和正式硬件证据必须分开声明。
+- clean-commit milestone snapshot、QEMU软件证据和正式硬件发布证据必须分开声明。
 
 ## 十一、发布前 Checklist
 

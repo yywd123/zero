@@ -10,8 +10,10 @@
  * 详见 doc/learning/virtual-memory.md
  */
 #include <mm/memory_object.h>
+#include <mm/memory_slice.h>
 
 #include <kernel/paging.h>
+#include <kernel/futex.h>
 
 #include <mm/buddy.h>
 #include <mm/kmalloc.h>
@@ -23,8 +25,11 @@
 
 typedef struct memory_mapping {
 	memory_object_t *object;
+	memory_slice_t *slice;
 	address_space_t *address_space;
 	uintptr_t vaddr;
+	size_t parent_offset;
+	size_t page_count;
 	uint32_t protections;
 	list_node_t object_node;
 	list_node_t address_space_node;
@@ -61,14 +66,28 @@ static void memory_object_end_operation(memory_object_t *object) {
 }
 
 static memory_mapping_t *memory_object_find_mapping_unlocked(
-	memory_object_t *object, address_space_t *address_space) {
+	memory_object_t *object, memory_slice_t *slice,
+	address_space_t *address_space) {
 	list_node_t *node;
 	list_for_each(node, &object->mappings) {
 		memory_mapping_t *mapping = container_of(node, memory_mapping_t,
 			object_node);
-		if(mapping->address_space == address_space) return mapping;
+		if(mapping->slice == slice && mapping->address_space == address_space)
+			return mapping;
 	}
 	return NULL;
+}
+
+static bool memory_object_mapping_conflicts_unlocked(memory_object_t *object,
+		memory_slice_t *slice, address_space_t *address_space) {
+	list_node_t *node;
+	list_for_each(node, &object->mappings) {
+		memory_mapping_t *mapping = container_of(node, memory_mapping_t,
+			object_node);
+		if(mapping->address_space != address_space) continue;
+		if(!slice || !mapping->slice || mapping->slice == slice) return true;
+	}
+	return false;
 }
 
 static int memory_object_reserve_address_space(address_space_t *address_space) {
@@ -99,9 +118,8 @@ static void memory_object_release(kobject_t *base) {
 	kfree(object);
 }
 
-static int memory_object_validate_protections(
-	memory_object_t *object, uint32_t protections
-) {
+static int memory_object_validate_range_protections(memory_object_t *object,
+	size_t offset, size_t length, uint32_t protections) {
 	if(protections & ~(MEMORY_PROT_READ | MEMORY_PROT_WRITE | MEMORY_PROT_EXEC))
 		return -EINVAL;
 	/* x86 present user pages cannot independently deny reads. */
@@ -109,7 +127,9 @@ static int memory_object_validate_protections(
 		return -EINVAL;
 	if((protections & MEMORY_PROT_WRITE) && (protections & MEMORY_PROT_EXEC))
 		return -EPERM;
-	for(size_t i = 0; i < object->nr_pages; i++) {
+	size_t first_page = offset >> MEM_4KSHIFT;
+	size_t end_page = (offset + length) >> MEM_4KSHIFT;
+	for(size_t i = first_page; i < end_page; i++) {
 		if((protections & MEMORY_PROT_EXEC)
 				&& !(object->page_seals[i] & MEMORY_SEAL_EXEC_FINAL))
 			return -EPERM;
@@ -121,14 +141,30 @@ static int memory_object_validate_protections(
 }
 
 static int memory_object_map_validate(address_space_t *address_space,
-	memory_object_t *object, uintptr_t vaddr, uint32_t protections) {
+	memory_object_t *object, memory_slice_t *slice, size_t parent_offset,
+	size_t page_count, uintptr_t vaddr, uint32_t protections) {
 	if(!address_space || !object) return -EINVAL;
 	if(!address_space->pgd || !object->committed) return -EFAULT;
-	if(memory_object_find_mapping_unlocked(object, address_space)) return -EBUSY;
+	if(page_count == 0 || parent_offset & MEM_4KMASK) return -EINVAL;
+	size_t first_page = parent_offset >> MEM_4KSHIFT;
+	if(first_page > object->nr_pages
+			|| page_count > object->nr_pages - first_page)
+		return -ERANGE;
+	if(slice && (slice->parent != object || slice->offset != parent_offset
+			|| slice->length != page_count * MEM_4K))
+		return -EINVAL;
+	if(slice && atomic_load(&slice->object.lifecycle, ATOMIC_ACQUIRE)
+			!= KOBJECT_LIVE)
+		return -EPIPE;
+	if(slice && protections & ~slice->maximum_protections) return -EPERM;
+	if(memory_object_mapping_conflicts_unlocked(object, slice, address_space))
+		return -EBUSY;
 	if(vaddr & MEM_4KMASK) return -EINVAL;
-	if(!user_vaddr_range_allowed(vaddr, object->nr_pages * MEM_4K))
+	if(page_count > SIZE_MAX >> MEM_4KSHIFT
+			|| !user_vaddr_range_allowed(vaddr, page_count * MEM_4K))
 		return -EFAULT;
-	return memory_object_validate_protections(object, protections);
+	return memory_object_validate_range_protections(object, parent_offset,
+		page_count * MEM_4K, protections);
 }
 
 static int memory_object_seal_validate(memory_object_t *object, size_t offset,
@@ -144,7 +180,12 @@ static int memory_object_seal_validate(memory_object_t *object, size_t offset,
 	list_for_each(node, &object->mappings) {
 		memory_mapping_t *mapping = container_of(node, memory_mapping_t,
 			object_node);
-		if(mapping->protections & MEMORY_PROT_WRITE) return -EBUSY;
+		size_t mapping_offset = mapping->parent_offset;
+		size_t mapping_length = mapping->page_count * MEM_4K;
+		if((mapping->protections & MEMORY_PROT_WRITE)
+				&& offset < mapping_offset + mapping_length
+				&& mapping_offset < offset + length)
+			return -EBUSY;
 	}
 	return 0;
 }
@@ -254,8 +295,52 @@ int memory_object_commit(memory_object_t *object) {
 	return 0;
 }
 
+int memory_object_range_acquire(memory_object_t *object, size_t offset,
+		size_t length, uint32_t protections) {
+	int ret = memory_object_begin_operation(object);
+	if(ret != 0) return ret;
+
+	irq_flags_t irq_flags = ranked_spinlock_acquire(&object->lock);
+	ret = memory_object_range_validate_locked(object, offset, length,
+		protections);
+	ranked_spinlock_release(&object->lock, irq_flags);
+	if(ret != 0) memory_object_end_operation(object);
+	return ret;
+}
+
+int memory_object_range_validate_locked(memory_object_t *object, size_t offset,
+		size_t length, uint32_t protections) {
+	if(!object) return -EINVAL;
+	int ret;
+	if(length == 0 || (offset & MEM_4KMASK) || (length & MEM_4KMASK)) {
+		ret = -EINVAL;
+	} else if(offset > object->size || length > object->size - offset) {
+		ret = -ERANGE;
+	} else if(!object->committed) {
+		ret = -EFAULT;
+	} else {
+		ret = memory_object_validate_range_protections(object, offset,
+			length, protections);
+	}
+	return ret;
+}
+
+void memory_object_range_release(memory_object_t *object) {
+	if(!object) return;
+	memory_object_end_operation(object);
+}
+
 int memory_object_map_fixed(address_space_t *address_space,
 	memory_object_t *object, uintptr_t vaddr, uint32_t protections) {
+	if(!object) return -EINVAL;
+	return memory_object_map_range_fixed(address_space, object, NULL, 0,
+		object->nr_pages, vaddr, protections);
+}
+
+int memory_object_map_range_fixed(address_space_t *address_space,
+		memory_object_t *object, memory_slice_t *slice,
+		size_t parent_offset, size_t page_count, uintptr_t vaddr,
+		uint32_t protections) {
 	if(!address_space || !object || !address_space->owner) return -EINVAL;
 	int operation_ret = memory_object_begin_operation(object);
 	if(operation_ret != 0) return operation_ret;
@@ -286,8 +371,8 @@ int memory_object_map_fixed(address_space_t *address_space,
 	irq_flags_t object_irq_flags = ranked_spinlock_acquire(&object->lock);
 	irq_flags_t page_table_irq_flags = ranked_spinlock_acquire(
 		&address_space->page_table_lock);
-	ret = memory_object_map_validate(address_space, object, vaddr,
-		protections);
+	ret = memory_object_map_validate(address_space, object, slice,
+		parent_offset, page_count, vaddr, protections);
 	if(ret != 0) {
 		ranked_spinlock_release(&address_space->page_table_lock, page_table_irq_flags);
 		ranked_spinlock_release(&object->lock, object_irq_flags);
@@ -300,10 +385,11 @@ int memory_object_map_fixed(address_space_t *address_space,
 
 	page_entry_t flags = memory_object_page_flags(protections);
 
-	for(size_t i = 0; i < object->nr_pages; i++) {
+	size_t first_page = parent_offset >> MEM_4KSHIFT;
+	for(size_t i = 0; i < page_count; i++) {
 		uintptr_t page_vaddr = vaddr + i * MEM_4K;
 		ret = paging_map_noreplace_unlocked(address_space->pgd, page_vaddr,
-			pmem_paddr_from_page(object->pages[i]), flags);
+			pmem_paddr_from_page(object->pages[first_page + i]), flags);
 		if(ret != 0) {
 			size_t mapped_pages = i;
 			paging_reclaim_batch_t reclaim;
@@ -325,17 +411,23 @@ int memory_object_map_fixed(address_space_t *address_space,
 	}
 
 	mapping->object = object;
+	mapping->slice = slice;
 	mapping->address_space = address_space;
 	mapping->vaddr = vaddr;
+	mapping->parent_offset = parent_offset;
+	mapping->page_count = page_count;
 	mapping->protections = protections;
 	if(!kobject_try_get(&object->object))
 		panic("memory_object: failed to retain mapping reference");
+	if(slice && !kobject_try_get(&slice->object))
+		panic("memory_object: failed to retain slice mapping reference");
+	if(slice) slice->mapping_count++;
 	list_append(&object->mappings, &mapping->object_node);
 	list_append(&address_space->mappings, &mapping->address_space_node);
 	ranked_spinlock_release(&address_space->page_table_lock, page_table_irq_flags);
 	ranked_spinlock_release(&object->lock, object_irq_flags);
 	ranked_spinlock_release(&process->state_lock, state_irq_flags);
-	for(size_t i = 0; i < object->nr_pages; i++)
+	for(size_t i = 0; i < page_count; i++)
 		paging_flush_tlb(address_space->pgd, vaddr + i * MEM_4K);
 	address_space_release_active(address_space);
 	memory_object_end_operation(object);
@@ -344,6 +436,13 @@ int memory_object_map_fixed(address_space_t *address_space,
 
 int memory_object_protect_in(memory_object_t *object,
 	address_space_t *address_space, uint32_t protections) {
+	return memory_object_protect_range_in(object, NULL, address_space,
+		protections);
+}
+
+int memory_object_protect_range_in(memory_object_t *object,
+		memory_slice_t *slice, address_space_t *address_space,
+		uint32_t protections) {
 	if(!address_space) return -EINVAL;
 	int operation_ret = memory_object_begin_operation(object);
 	if(operation_ret != 0) return operation_ret;
@@ -355,7 +454,7 @@ int memory_object_protect_in(memory_object_t *object,
 	address_space_exclude_user_return(address_space);
 	irq_flags_t object_irq_flags = ranked_spinlock_acquire(&object->lock);
 	memory_mapping_t *mapping = memory_object_find_mapping_unlocked(object,
-		address_space);
+		slice, address_space);
 	if(!mapping) {
 		ranked_spinlock_release(&object->lock, object_irq_flags);
 		address_space_allow_user_return(address_space);
@@ -365,7 +464,8 @@ int memory_object_protect_in(memory_object_t *object,
 	}
 	irq_flags_t page_table_irq_flags = ranked_spinlock_acquire(
 		&address_space->page_table_lock);
-	if(memory_object_find_mapping_unlocked(object, address_space) != mapping) {
+	if(memory_object_find_mapping_unlocked(object, slice, address_space)
+			!= mapping) {
 		ranked_spinlock_release(&address_space->page_table_lock, page_table_irq_flags);
 		ranked_spinlock_release(&object->lock, object_irq_flags);
 		address_space_allow_user_return(address_space);
@@ -373,7 +473,8 @@ int memory_object_protect_in(memory_object_t *object,
 		memory_object_end_operation(object);
 		return -EINVAL;
 	}
-	ret = memory_object_validate_protections(object, protections);
+	ret = memory_object_validate_range_protections(object,
+		mapping->parent_offset, mapping->page_count * MEM_4K, protections);
 	if(ret != 0) {
 		ranked_spinlock_release(&address_space->page_table_lock, page_table_irq_flags);
 		ranked_spinlock_release(&object->lock, object_irq_flags);
@@ -384,7 +485,7 @@ int memory_object_protect_in(memory_object_t *object,
 	}
 
 	page_entry_t flags = memory_object_page_flags(protections);
-	for(size_t i = 0; i < object->nr_pages; i++) {
+	for(size_t i = 0; i < mapping->page_count; i++) {
 		ret = paging_protect_unlocked(address_space->pgd,
 			mapping->vaddr + i * MEM_4K, flags);
 		if(ret != 0) {
@@ -412,7 +513,7 @@ int memory_object_protect_in(memory_object_t *object,
 
 	mapping->protections = protections;
 	uintptr_t mapped_vaddr = mapping->vaddr;
-	size_t nr_pages = object->nr_pages;
+	size_t nr_pages = mapping->page_count;
 	ranked_spinlock_release(&address_space->page_table_lock, page_table_irq_flags);
 	ranked_spinlock_release(&object->lock, object_irq_flags);
 	for(size_t i = 0; i < nr_pages; i++)
@@ -441,7 +542,8 @@ int memory_object_protect(memory_object_t *object, uint32_t protections) {
 }
 
 static int memory_object_unmap_in_mode(memory_object_t *object,
-	address_space_t *address_space, bool flush_tlb, bool reserve_operation) {
+	memory_slice_t *slice, address_space_t *address_space, bool flush_tlb,
+	bool reserve_operation) {
 	if(!address_space) return -EINVAL;
 	int operation_ret = memory_object_begin_operation(object);
 	if(operation_ret != 0) return operation_ret;
@@ -455,7 +557,7 @@ static int memory_object_unmap_in_mode(memory_object_t *object,
 	}
 	irq_flags_t object_irq_flags = ranked_spinlock_acquire(&object->lock);
 	memory_mapping_t *mapping = memory_object_find_mapping_unlocked(object,
-		address_space);
+		slice, address_space);
 	if(!mapping) {
 		ranked_spinlock_release(&object->lock, object_irq_flags);
 		if(reserve_operation) address_space_allow_user_return(address_space);
@@ -465,7 +567,8 @@ static int memory_object_unmap_in_mode(memory_object_t *object,
 	}
 	irq_flags_t page_table_irq_flags = ranked_spinlock_acquire(
 		&address_space->page_table_lock);
-	if(memory_object_find_mapping_unlocked(object, address_space) != mapping) {
+	if(memory_object_find_mapping_unlocked(object, slice, address_space)
+			!= mapping) {
 		ranked_spinlock_release(&address_space->page_table_lock, page_table_irq_flags);
 		ranked_spinlock_release(&object->lock, object_irq_flags);
 		if(reserve_operation) address_space_allow_user_return(address_space);
@@ -474,9 +577,11 @@ static int memory_object_unmap_in_mode(memory_object_t *object,
 		return -EINVAL;
 	}
 
-	for(size_t i = 0; i < object->nr_pages; i++) {
+	size_t first_page = mapping->parent_offset >> MEM_4KSHIFT;
+	for(size_t i = 0; i < mapping->page_count; i++) {
 		uintptr_t vaddr = mapping->vaddr + i * MEM_4K;
-		uintptr_t expected = pmem_paddr_from_page(object->pages[i]);
+		uintptr_t expected = pmem_paddr_from_page(
+			object->pages[first_page + i]);
 		uintptr_t actual;
 		if(paging_translate(address_space->pgd, vaddr, &actual) != 0
 				|| (actual & ~MEM_4KMASK) != expected) {
@@ -489,25 +594,37 @@ static int memory_object_unmap_in_mode(memory_object_t *object,
 			return -EFAULT;
 		}
 	}
+	futex_invalidation_batch_t futex_batch;
+	futex_invalidation_batch_init(&futex_batch);
+	futex_address_space_invalidate_locked(address_space, mapping->vaddr,
+		mapping->page_count * MEM_4K, WAIT_RESULT_UNMAPPED, &futex_batch);
 	paging_reclaim_batch_t reclaim;
 	paging_reclaim_batch_init(&reclaim);
-	for(size_t i = 0; i < object->nr_pages; i++)
+	for(size_t i = 0; i < mapping->page_count; i++)
 		paging_unmap_unlocked(address_space->pgd,
 			mapping->vaddr + i * MEM_4K, &reclaim);
 
 	uintptr_t mapped_vaddr = mapping->vaddr;
-	size_t nr_pages = object->nr_pages;
+	size_t nr_pages = mapping->page_count;
+	memory_slice_t *mapped_slice = mapping->slice;
 	/* PTE removal and both mapping indices are one page-table transaction. */
 	list_remove(&mapping->object_node);
 	list_remove(&mapping->address_space_node);
+	if(mapped_slice) {
+		if(mapped_slice->mapping_count == 0)
+			panic("memory_object: slice mapping count underflow");
+		mapped_slice->mapping_count--;
+	}
 	ranked_spinlock_release(&address_space->page_table_lock, page_table_irq_flags);
 	ranked_spinlock_release(&object->lock, object_irq_flags);
+	futex_invalidation_complete(&futex_batch);
 	if(flush_tlb) {
 		for(size_t i = 0; i < nr_pages; i++)
 			paging_flush_tlb(address_space->pgd, mapped_vaddr + i * MEM_4K);
 	}
 	paging_reclaim_batch_release(&reclaim);
 	kfree(mapping);
+	if(mapped_slice) kobject_put(&mapped_slice->object);
 	kobject_put(&object->object);
 	if(reserve_operation) address_space_allow_user_return(address_space);
 	if(reserve_operation) address_space_release_active(address_space);
@@ -517,7 +634,14 @@ static int memory_object_unmap_in_mode(memory_object_t *object,
 
 int memory_object_unmap_in(memory_object_t *object,
 	address_space_t *address_space) {
-	return memory_object_unmap_in_mode(object, address_space, true, true);
+	return memory_object_unmap_in_mode(object, NULL, address_space, true, true);
+}
+
+int memory_object_unmap_range_in(memory_object_t *object,
+		memory_slice_t *slice, address_space_t *address_space) {
+	if(!slice) return -EINVAL;
+	return memory_object_unmap_in_mode(object, slice, address_space, true,
+		true);
 }
 
 int memory_object_unmap_in_quiescent(memory_object_t *object,
@@ -525,7 +649,8 @@ int memory_object_unmap_in_quiescent(memory_object_t *object,
 	if(!address_space || address_space_state_load(address_space)
 			!= ADDRESS_SPACE_QUIESCENT)
 		return -EBUSY;
-	return memory_object_unmap_in_mode(object, address_space, false, false);
+	return memory_object_unmap_in_mode(object, NULL, address_space, false,
+		false);
 }
 
 int memory_object_unmap(memory_object_t *object) {
@@ -555,15 +680,20 @@ int memory_object_unmap_address_space_first(address_space_t *address_space) {
 		: container_of(address_space->mappings.next, memory_mapping_t,
 			address_space_node);
 	memory_object_t *object = mapping ? mapping->object : NULL;
+	memory_slice_t *slice = mapping ? mapping->slice : NULL;
 	if(object && !kobject_try_get(&object->object))
 		panic("memory_object: process mapping lost its reference");
+	if(slice && !kobject_try_get(&slice->object))
+		panic("memory_object: process slice mapping lost its reference");
 	ranked_spinlock_release(&address_space->page_table_lock, irq_flags);
 	if(!object) {
 		address_space_allow_user_return(address_space);
 		address_space_release_active(address_space);
 		return -ENOENT;
 	}
-	ret = memory_object_unmap_in_mode(object, address_space, true, false);
+	ret = memory_object_unmap_in_mode(object, slice, address_space,
+		true, false);
+	if(slice) kobject_put(&slice->object);
 	kobject_put(&object->object);
 	address_space_allow_user_return(address_space);
 	address_space_release_active(address_space);
@@ -581,12 +711,16 @@ int memory_object_unmap_address_space_first_quiescent(
 		: container_of(address_space->mappings.next, memory_mapping_t,
 			address_space_node);
 	memory_object_t *object = mapping ? mapping->object : NULL;
+	memory_slice_t *slice = mapping ? mapping->slice : NULL;
 	if(object && !kobject_try_get(&object->object))
 		panic("memory_object: finalizer mapping lost its reference");
+	if(slice && !kobject_try_get(&slice->object))
+		panic("memory_object: finalizer slice mapping lost its reference");
 	ranked_spinlock_release(&address_space->page_table_lock, irq_flags);
 	if(!object) return -ENOENT;
 	int ret = memory_object_unmap_in_mode(
-		object, address_space, false, false);
+		object, slice, address_space, false, false);
+	if(slice) kobject_put(&slice->object);
 	kobject_put(&object->object);
 	return ret;
 }

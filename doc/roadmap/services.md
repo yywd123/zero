@@ -73,6 +73,9 @@ process_create
 - `thread_start` 成功后不承诺透明回滚；失败处理是 terminate 新 process。
 - argv、environment、service handles 和 runtime metadata 使用 versioned bootstrap descriptor，不固化到内核 spawn syscall。
 - caller 默认得到 process wait/inspect capability；是否得到 terminate/debug authority由 spawn policy决定。
+- 未来非native ABI process只能在首次启动前由loader/supervisor通过受限spawn authority绑定ABI
+  identity、ABI-server authorization lease和内核可验证的native hostcall class；该authority仅作用于
+  本次构造的child，不能attach任意既有process。精确descriptor字段等interception实现阶段再review。
 
 ## Service Registry
 

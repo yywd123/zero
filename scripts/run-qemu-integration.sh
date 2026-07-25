@@ -13,6 +13,7 @@ qmp_socket="$run_dir/qmp.sock"
 timeout_marker="$run_dir/host-timeout"
 qemu_smp=${ZERO_QEMU_SMP:-4}
 qemu_cpu=${ZERO_QEMU_CPU:-max}
+qemu_accel=${ZERO_QEMU_ACCEL:-tcg}
 test_iterations=${ZERO_TEST_ITERATIONS:-100}
 case $qemu_smp in
 	''|*[!0-9]*|0) printf 'ZERO_QEMU_SMP must be a positive integer\n' >&2; exit 1 ;;
@@ -20,6 +21,14 @@ esac
 case $test_iterations in
 	''|*[!0-9]*|0) printf 'ZERO_TEST_ITERATIONS must be a positive integer\n' >&2; exit 1 ;;
 esac
+case $qemu_accel in
+	tcg|kvm) ;;
+	*) printf 'ZERO_QEMU_ACCEL must be tcg or kvm\n' >&2; exit 1 ;;
+esac
+if [ "$qemu_accel" = kvm ] && [ ! -r /dev/kvm -o ! -w /dev/kvm ]; then
+	printf 'ZERO_QEMU_ACCEL=kvm requires readable and writable /dev/kvm\n' >&2
+	exit 1
+fi
 # Scale the host watchdog with work and topology.  The in-guest watchdog still
 # catches a stuck individual case; this deadline only bounds the whole VM.
 if [ -n "${ZERO_QEMU_TIMEOUT:-}" ]; then
@@ -55,10 +64,12 @@ cleanup() {
 }
 trap cleanup EXIT HUP INT TERM
 
+printf 'QEMU integration: accel=%s cpu=%s smp=%s iterations=%s timeout=%ss\n' \
+	"$qemu_accel" "$qemu_cpu" "$qemu_smp" "$test_iterations" "$qemu_timeout"
 qemu-system-x86_64 \
 	-drive "if=pflash,format=raw,unit=0,readonly=on,file=$ovmf_path" \
 	-drive "file=fat:rw:$esp_dir,format=raw" \
-	-machine q35 -net none -smp "$qemu_smp" -display none -monitor none -no-reboot \
+	-machine "q35,accel=$qemu_accel" -net none -smp "$qemu_smp" -display none -monitor none -no-reboot \
 	-cpu "$qemu_cpu" \
 	-chardev "file,id=serial0,path=$serial_log" -serial chardev:serial0 \
 	-device isa-debug-exit,iobase=0xf4,iosize=0x04 \

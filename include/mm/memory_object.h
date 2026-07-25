@@ -52,6 +52,8 @@ typedef struct memory_object {
 	list_node_t mappings;          /* memory_mapping_t::object_node 链表 */
 } memory_object_t;
 
+struct memory_slice;
+
 /*
  * 检查数值范围是否在用户态虚拟地址空间内
  * 不检查页映射或权限
@@ -72,6 +74,18 @@ int memory_object_create(size_t size, memory_object_t **out_object);
  */
 int memory_object_commit(memory_object_t *object);
 /*
+ * 取得一个已 committed 页范围的只读 operation guard。
+ * offset/length 必须页对齐且 length 非零，范围按 logical size 检查；
+ * protections 同时检查 READ、W^X 和该范围内的 page seals。
+ * 成功后必须调用 memory_object_range_release()。
+ */
+int memory_object_range_acquire(memory_object_t *object, size_t offset,
+	size_t length, uint32_t protections);
+void memory_object_range_release(memory_object_t *object);
+/* Caller must hold object->lock; exposed for internal composition/tests only. */
+int memory_object_range_validate_locked(memory_object_t *object, size_t offset,
+	size_t length, uint32_t protections);
+/*
  * 将 object 的物理页映射到指定虚拟地址（使用 paging_map_noreplace）
  * 同一 object 可映射到多个 address space，但每个 address space 最多一次
  * 函数内部保留 address-space operation reference，直至所有 TLB flush 完成
@@ -81,6 +95,11 @@ int memory_object_commit(memory_object_t *object);
  */
 int memory_object_map_fixed(address_space_t *address_space,
 	memory_object_t *object, uintptr_t vaddr, uint32_t protections);
+/* Internal fixed-range path used by immutable memory slices. */
+int memory_object_map_range_fixed(address_space_t *address_space,
+	memory_object_t *object, struct memory_slice *slice,
+	size_t parent_offset, size_t page_count, uintptr_t vaddr,
+	uint32_t protections);
 /*
  * 修改已映射 object 的权限会检查 seal 约束
  * 普通入口内部保留 address-space operation reference；QUIESCENT finalizer 不使用此入口
@@ -89,6 +108,9 @@ int memory_object_map_fixed(address_space_t *address_space,
  */
 int memory_object_protect_in(memory_object_t *object,
 	address_space_t *address_space, uint32_t protections);
+int memory_object_protect_range_in(memory_object_t *object,
+	struct memory_slice *slice, address_space_t *address_space,
+	uint32_t protections);
 int memory_object_protect(memory_object_t *object, uint32_t protections);
 /*
  * 取消当前映射物理页不被释放,可重新 map
@@ -98,6 +120,8 @@ int memory_object_protect(memory_object_t *object, uint32_t protections);
  */
 int memory_object_unmap_in(memory_object_t *object,
 	address_space_t *address_space);
+int memory_object_unmap_range_in(memory_object_t *object,
+	struct memory_slice *slice, address_space_t *address_space);
 int memory_object_unmap_in_quiescent(memory_object_t *object,
 	address_space_t *address_space);
 int memory_object_unmap(memory_object_t *object);

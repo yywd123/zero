@@ -47,6 +47,7 @@ static uint64_t tlb_generation;
 #ifdef QEMU_INTEGRATION_TEST
 static volatile int32_t paging_test_allocations_before_failure = -1;
 static volatile uint64_t paging_test_completed_remote_shootdowns;
+static volatile uint64_t paging_test_cooperative_service_count;
 
 void paging_test_fail_page_table_alloc_after(int32_t successful_allocations) {
 	atomic_store(&paging_test_allocations_before_failure,
@@ -70,6 +71,25 @@ static bool paging_test_fail_page_table_alloc(void) {
 uint64_t paging_test_remote_shootdowns(void) {
 	return atomic_load(&paging_test_completed_remote_shootdowns,
 		ATOMIC_ACQUIRE);
+}
+
+uint64_t paging_test_cooperative_services(void) {
+	return atomic_load(&paging_test_cooperative_service_count, ATOMIC_ACQUIRE);
+}
+
+void paging_test_service_local_request(void) {
+	uint32_t expected = 0;
+	if(!atomic_compare_exchange_strong(&per_cpu->tlb_request_busy, &expected, 1,
+			ATOMIC_ACQUIRE, ATOMIC_RELAXED))
+		panic("paging: local service probe found busy mailbox");
+	uint64_t generation = atomic_add_fetch(&tlb_generation, 1, ATOMIC_RELAXED);
+	per_cpu->tlb_request_pgd_paddr = 0;
+	per_cpu->tlb_request_vaddr = 0;
+	atomic_store(&per_cpu->tlb_request_generation, generation, ATOMIC_RELEASE);
+	paging_service_pending_tlb();
+	if(atomic_load(&per_cpu->tlb_ack_generation, ATOMIC_ACQUIRE) < generation)
+		panic("paging: local service probe did not ACK generation=%lu", generation);
+	atomic_store(&per_cpu->tlb_request_busy, 0, ATOMIC_RELEASE);
 }
 #endif
 
@@ -114,7 +134,8 @@ static bool paging_tlb_wait_expired(uint64_t start, uint32_t *spins) {
 static void paging_tlb_wait_failed(const char *reason, cpu_t *cpu,
 	uint64_t generation) {
 	panic("paging: TLB wait stalled reason=%s target=%u generation=%lu "
-		"request=%lu ack=%lu as_state=%u active_as=%p pgd=%lx",
+		"request=%lu ack=%lu as_state=%u active_as=%p pgd=%lx "
+		"switch=%lu sched_stage=%u intr={vector=%u depth=%u} lock_depth=%u",
 		reason,
 		cpu ? cpu->apic_id : UINT32_MAX,
 		generation,
@@ -122,7 +143,12 @@ static void paging_tlb_wait_failed(const char *reason, cpu_t *cpu,
 		cpu ? atomic_load(&cpu->tlb_ack_generation, ATOMIC_ACQUIRE) : 0,
 		cpu ? atomic_load(&cpu->address_space_state, ATOMIC_ACQUIRE) : 0,
 		cpu ? atomic_load(&cpu->active_address_space, ATOMIC_ACQUIRE) : NULL,
-		cpu ? atomic_load(&cpu->active_pgd_paddr, ATOMIC_ACQUIRE) : 0);
+		cpu ? atomic_load(&cpu->active_pgd_paddr, ATOMIC_ACQUIRE) : 0,
+		cpu ? atomic_load(&cpu->switch_generation, ATOMIC_ACQUIRE) : 0,
+		cpu ? atomic_load(&cpu->sched_transition_stage, ATOMIC_ACQUIRE) : 0,
+		cpu ? atomic_load(&cpu->interrupt_dispatch_vector, ATOMIC_ACQUIRE) : 0,
+		cpu ? atomic_load(&cpu->interrupt_dispatch_depth, ATOMIC_ACQUIRE) : 0,
+		cpu ? atomic_load(&cpu->lockdep_depth, ATOMIC_ACQUIRE) : 0);
 }
 
 static void paging_tlb_service_local_request(void) {
@@ -149,6 +175,13 @@ static void paging_tlb_service_local_request(void) {
 				&& snapshot.active_pgd_paddr == pgd_paddr))
 		paging_invlpg(vaddr);
 	atomic_store(&per_cpu->tlb_ack_generation, generation, ATOMIC_RELEASE);
+}
+
+void paging_service_pending_tlb(void) {
+#ifdef QEMU_INTEGRATION_TEST
+	atomic_fetch_add(&paging_test_cooperative_service_count, 1, ATOMIC_RELEASE);
+#endif
+	paging_tlb_service_local_request();
 }
 
 void paging_cache_type_init(void) {
@@ -467,10 +500,6 @@ static pte_t *paging_walk_pte_domain(pgd_t *pgd, uintptr_t vaddr,
 	bool alloc, bool user) {
 	page_entry_t table_flags = PAGE_P | PAGE_RW | (user ? PAGE_US : 0);
 	pgd_t *pgd_e = paging_pgd_offset(pgd, vaddr);
-	if(paging_is_la57() && !(*pgd_e & PAGE_P)) {
-		if(!alloc) return NULL;
-		return paging_install_missing_path(pgd_e, 4, vaddr, table_flags);
-	}
 	p4d_t *p4d = paging_pgde_to_p4d(pgd_e);
 	p4d_t *p4d_e = paging_p4d_offset(p4d, vaddr);
 
@@ -593,7 +622,6 @@ int paging_unmap_unlocked(pgd_t *pgd, uintptr_t vaddr,
 	if(!pgd || !reclaim || !paging_vaddr_canonical(vaddr)
 			|| (vaddr & MEM_4KMASK)) return -EINVAL;
 	pgd_t *pgd_e = paging_pgd_offset(pgd, vaddr);
-	if(paging_is_la57() && !(*pgd_e & PAGE_P)) goto not_mapped;
 	p4d_t *p4d = paging_pgde_to_p4d(pgd_e);
 	p4d_t *p4d_e = paging_p4d_offset(p4d, vaddr);
 	if(!(*p4d_e & PAGE_P)) goto not_mapped;
@@ -622,8 +650,6 @@ int paging_unmap_unlocked(pgd_t *pgd, uintptr_t vaddr,
 			paging_reclaim_table(pud_e, pmd, reclaim);
 			if(paging_table_empty(pud)) {
 				paging_reclaim_table(p4d_e, pud, reclaim);
-				if(paging_is_la57() && paging_table_empty(p4d))
-					paging_reclaim_table(pgd_e, p4d, reclaim);
 			}
 		}
 	}
@@ -687,7 +713,6 @@ int paging_translate(pgd_t *pgd, uintptr_t vaddr, uintptr_t *out_paddr) {
 	if(!pgd || !out_paddr || !paging_vaddr_canonical(vaddr)) return -EINVAL;
 	*out_paddr = 0;
 	pgd_t *pgd_e = paging_pgd_offset(pgd, vaddr);
-	if(paging_is_la57() && !(*pgd_e & PAGE_P)) return -ENOENT;
 	p4d_t *p4d = paging_pgde_to_p4d(pgd_e);
 	p4d_t *p4d_e = paging_p4d_offset(p4d, vaddr);
 	if(!(*p4d_e & PAGE_P) || (*p4d_e & PAGE_PS)) return -ENOENT;
@@ -725,7 +750,6 @@ static bool paging_reflag_direct_2m_uc(uintptr_t paddr) {
 	irq_flags_t irq_flags = irq_spinlock_acquire(&paging_lock);
 
 	pgd_t *pgd_e = paging_pgd_offset(pgd, vaddr);
-	if(paging_is_la57() && !(*pgd_e & PAGE_P)) goto done;
 	p4d_t *p4d = paging_pgde_to_p4d(pgd_e);
 	p4d_t *p4d_e = paging_p4d_offset(p4d, vaddr);
 	if(!(*p4d_e & PAGE_P) || (*p4d_e & PAGE_PS)) goto done;
@@ -929,12 +953,11 @@ static void paging_destroy_level(page_entry_t *table, int level) {
 
 void paging_destroy_user_root(pgd_t *pgd) {
 	if(!pgd) return;
-	int root_level = paging_is_la57() ? 5 : 4;
 	for(size_t i = 0; i < PAGE_TABLE_KERNEL_HALF_INDEX; i++) {
 		page_entry_t entry = pgd[i];
 		if(!(entry & PAGE_P)) continue;
 		page_entry_t *child = paging_entry_to_table(entry);
-		paging_destroy_level(child, root_level - 1);
+		paging_destroy_level(child, 3);
 		page_t *page = vmem_higher_half_to_page(child);
 		page->flags &= ~PG_PAGETABLE;
 		buddy_free(page);

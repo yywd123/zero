@@ -35,9 +35,69 @@ bool syscall_abi_test(void) {
 	TEST_CHECK(SYSCALL_DEBUG_WRITE == 0);
 	TEST_CHECK(SYSCALL_PROCESS_START == 10);
 	TEST_CHECK(SYSCALL_THREAD_INSPECT == 24);
+	TEST_CHECK(SYSCALL_MEMORY_SLICE_CREATE == 25);
+	TEST_CHECK(SYSCALL_ENDPOINT_CREATE == 26);
+	TEST_CHECK(SYSCALL_ENDPOINT_SEND == 27);
+	TEST_CHECK(SYSCALL_ENDPOINT_RECEIVE == 28);
+	TEST_CHECK(SYSCALL_ENDPOINT_SHUTDOWN == 29);
+	TEST_CHECK(SYSCALL_ENDPOINT_INSPECT == 30);
+	TEST_CHECK(SYSCALL_WAIT_TOKEN_CREATE == 31);
+	TEST_CHECK(SYSCALL_WAIT_CANCEL == 32);
+	TEST_CHECK(SYSCALL_FUTEX_WAIT == 33);
+	TEST_CHECK(SYSCALL_FUTEX_WAKE == 34);
 	TEST_CHECK(SYSCALL_ENOSYS == 38);
 	TEST_CHECK(SYSCALL_ENOTSUP == 95);
+	TEST_CHECK(SYSCALL_EAGAIN == 11);
+	TEST_CHECK(SYSCALL_EMSGSIZE == 90);
+	TEST_CHECK(SYSCALL_ECANCELED == 125);
 	TEST_CHECK(CAP_RIGHT_PROCESS_START_RESERVED == BIT(18));
 	TEST_CHECK((CAP_RIGHT_PROCESS_ALL & CAP_RIGHT_PROCESS_START_RESERVED) == 0);
+	TEST_CHECK(KOBJECT_TYPE_MEMORY_OBJECT == 1);
+	TEST_CHECK(KOBJECT_TYPE_PROCESS == 2);
+	TEST_CHECK(KOBJECT_TYPE_THREAD == 3);
+	TEST_CHECK(KOBJECT_TYPE_MEMORY_SLICE == 4);
+	TEST_CHECK(KOBJECT_TYPE_ENDPOINT == 5);
+	TEST_CHECK(KOBJECT_TYPE_WAIT_TOKEN == 6);
+	TEST_CHECK(CAP_RIGHT_MEMORY_CREATE_SLICE == BIT(7));
+	TEST_CHECK(CAP_RIGHT_ENDPOINT_SEND == BIT(32));
+	TEST_CHECK(CAP_RIGHT_ENDPOINT_RECEIVE == BIT(33));
+	TEST_CHECK(CAP_RIGHT_ENDPOINT_SHUTDOWN == BIT(34));
+	TEST_CHECK(CAP_RIGHT_ENDPOINT_INSPECT == BIT(35));
+	TEST_CHECK(CAP_RIGHT_WAIT_BIND == BIT(36));
+	TEST_CHECK(CAP_RIGHT_WAIT_CANCEL == BIT(37));
+	TEST_CHECK((CAP_RIGHT_MEMORY_SLICE_ALL & CAP_RIGHT_MEMORY_SEAL) == 0);
+	TEST_CHECK((CAP_RIGHT_MEMORY_SLICE_ALL
+		& CAP_RIGHT_MEMORY_CREATE_SLICE) == 0);
+
+	TEST_CHECK(sizeof(syscall_memory_slice_create_descriptor_t) == 56);
+	TEST_CHECK(offsetof(syscall_memory_slice_create_descriptor_t,
+		parent_memory) == 16);
+	TEST_CHECK(offsetof(syscall_memory_slice_create_descriptor_t, rights) == 48);
+	TEST_CHECK(sizeof(syscall_endpoint_create_descriptor_t) == 64);
+	TEST_CHECK(offsetof(syscall_endpoint_create_descriptor_t, queue_depth) == 16);
+	TEST_CHECK(offsetof(syscall_endpoint_create_descriptor_t, rights) == 48);
+	TEST_CHECK(sizeof(syscall_endpoint_send_descriptor_t) == 80);
+	TEST_CHECK(offsetof(syscall_endpoint_send_descriptor_t, deadline_ns) == 16);
+	TEST_CHECK(offsetof(syscall_endpoint_send_descriptor_t,
+		attachments_offset) == 64);
+	TEST_CHECK(sizeof(syscall_endpoint_attachment_t) == 32);
+	TEST_CHECK(offsetof(syscall_endpoint_attachment_t, operation) == 20);
+	TEST_CHECK(sizeof(syscall_endpoint_receive_descriptor_t) == 88);
+	TEST_CHECK(offsetof(syscall_endpoint_receive_descriptor_t,
+		inline_capacity) == 32);
+	TEST_CHECK(offsetof(syscall_endpoint_receive_descriptor_t,
+		transaction_tag) == 48);
+	TEST_CHECK(offsetof(syscall_endpoint_receive_descriptor_t,
+		required_size) == 80);
+	TEST_CHECK(sizeof(syscall_endpoint_attachment_result_t) == 24);
+	TEST_CHECK(offsetof(syscall_endpoint_attachment_result_t,
+		object_type) == 16);
+	TEST_CHECK(sizeof(syscall_endpoint_inspect_descriptor_t) == 64);
+	TEST_CHECK(offsetof(syscall_endpoint_inspect_descriptor_t,
+		lifecycle) == 16);
+	TEST_CHECK(offsetof(syscall_endpoint_inspect_descriptor_t,
+		state_sequence) == 56);
+	TEST_CHECK(sizeof(syscall_wait_token_create_descriptor_t) == 32);
+	TEST_CHECK(offsetof(syscall_wait_token_create_descriptor_t, rights) == 16);
 	return true;
 }

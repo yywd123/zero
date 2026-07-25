@@ -76,6 +76,9 @@ vfs.md
 debugging.md
     debug boot authority、debug manager、target capability 和安全代码 patch
 
+syscall-interception.md
+    target-bound syscall拦截、frame重写、多ABI server和模拟i386边界
+
 observability.md
     logging、debug ID、trace、panic 和故障诊断
 
@@ -160,6 +163,16 @@ Roadmap 专题负责长期语义；`phase*-abi.md` 负责阶段精确契约及 `
 - executable image 由 loader 显式 seal；seal 对普通权限不可逆，debugging 通过正交 authority 完成，详见 `memory.md`。
 - debug mode 仅向 ring 3 debug manager 提供 `DEBUG_ROOT`；PID/TID 只用于发现，实际操作依赖目标绑定的受限 debug capability，内核负责安全修改，详见 `debugging.md`。
 - target debug capability 依附 debug-manager authorization lease，并可附加只能缩短授权的 absolute monotonic expiry；manager death/revoke 会立即安全 detach，详见 `debugging.md`。
+- syscall interception使用独立target-bound session capability及可撤销authorization lease；lease可由
+  debug attach或spawn-time child binding派生。session可按rights观察、过滤、改写或模拟entry/exit
+  frame；内核只投递versioned architectural snapshot，不暴露原始trap frame，详见
+  `syscall-interception.md`。
+- production ABI server可由loader/supervisor在child首次启动前绑定，不依赖`DEBUG_ROOT`；调试式
+  attach任意既有target仍要求独立授权，native hostcall逃生路径必须由内核验证，不能依赖秘密vector
+  或trampoline地址，详见`syscall-interception.md`。
+- Zero保持64位内核和64位用户执行环境；多ABI能力允许64位server/runtime翻译Linux x86-64或模拟
+  i386 syscall/ILP32数据模型，但不承诺compatibility mode、ELF32、`SYSENTER`或直接执行32位程序，
+  详见 `syscall-interception.md`。
 - 基础 memory object 只承载普通受管 RAM pages；MMIO、DMA 和 file-backed memory 使用专用对象或后续明确扩展，详见 `memory.md`。
 - memory object 的 logical size 与 physical commitment 分离；显式 commit 原子分配并 zero-fill，Phase 1 不自动 lazy commit，详见 `memory.md`。
 - 普通 mapping 支持 `ANYWHERE` 和 `FIXED_NOREPLACE`，永不隐式覆盖已有 mapping；替换使用后续专用原子机制，详见 `memory.md`。
@@ -187,7 +200,6 @@ Roadmap 专题负责长期语义；`phase*-abi.md` 负责阶段精确契约及 `
 - 日志、audit、panic 和不可授权 debug identity 的默认架构见 `observability.md`。
 - VFS 默认采用中央路径解析、open 后直连 backend、runtime fd table，详见 `vfs.md`。
 
-Phase 0/1 已完成，Phase 2 代码候选的软件/QEMU Gate 已通过；clean-commit candidate manifest
-和正式硬件矩阵仍是独立 pending 边界。Phase 3 架构语义已经确认，下一步先闭合 Phase 2
-manifest，再 review `doc/dev/phase3-v1-abi.md` 中仍标为 `PROPOSED` 的精确编码，之后按
-`doc/dev/phase-workflow.md` 进入头文件和实现。
+Phase 0/1 已完成，Phase 2 的软件/QEMU Gate 已通过；clean-commit milestone snapshot
+和正式硬件矩阵仍是独立边界。Phase 3 V1 已在当前 dirty tree 实现并通过软件压力，下一步在
+clean commit 上生成 Phase 3 milestone snapshot，再按 `doc/dev/phase-workflow.md` 推进后续阶段。

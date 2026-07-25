@@ -42,8 +42,10 @@ kernel canonical higher half
 - 用户 mapping 只能位于低半 48-bit canonical range。
 - 高半 canonical range 全部保留给 supervisor-only kernel mappings。
 - 用户页表项不得把高半页面标记为 user-accessible。
-- 即使 CPU 和 kernel page-table implementation 启用 LA57，用户 ABI 仍保持 48-bit lower-half boundary。
-- LA57 初期只用于内核物理 direct map、kernel virtual layout 或其他 supervisor mapping 的扩展能力。
+- 当前实现只支持四级分页；固件已设置`CR4.LA57`时在boot早期明确panic。页表运行时代码不保留
+  未验证的五级构造、遍历或销毁分支。
+- 未来如果实现LA57，用户ABI仍保持48-bit lower-half boundary；LA57只能先用于内核physical direct
+  map、kernel virtual layout或其他supervisor mapping扩展。
 - 未来若确有需求扩大用户地址范围，必须作为显式 ABI 版本或 process property 单独设计，不能因运行机器是否支持 LA57 而静默改变。
 - 用户最低页面范围保留不可映射 null guard；最少包含 virtual page zero。
 - 用户最高边界附近保留不可映射 top guard，防止长度运算跨入 non-canonical hole 或 kernel range。
@@ -55,7 +57,7 @@ kernel canonical higher half
 - 同一用户二进制和服务协议在不同 x86_64 平台保持相同地址语义。
 - 高半全部为 kernel 可以简化 U/S permission auditing 和 canonical range checks。
 - 128 TiB 用户地址范围足以满足当前系统目标。
-- LA57 可以独立用于解决大物理内存 direct map 等内核需求，而不扩大早期 ABI 面。
+- 未来LA57可以独立用于解决大物理内存direct map等内核需求，而不扩大用户ABI面。
 - 预留 null/top guard 可以更稳定地检测空指针和边界 overflow。
 
 ### 不采用的方案
@@ -84,9 +86,28 @@ kernel canonical higher half
 - 用户 mapping 的每一级 page-table entry 都必须满足 user-accessible chain 要求；kernel mappings 的 U/S 位必须关闭。
 - 用户 mapping 不得覆盖 null guard、top guard、kernel half 或 non-canonical hole。
 - kernel 不得通过仅比较单个地址来验证跨页 buffer；必须验证完整区间和访问类型。
-- LA57 开关不得改变公开的用户地址上限常量。
+- 未来LA57开关不得改变公开的用户地址上限常量。
 - 用户返回 context 中的 RIP/RSP 超出用户范围时不得执行 `IRETQ/SYSRETQ`。
-- TLB shootdown 和 address-space active CPU tracking 必须适用于四级和五级 kernel page-table mode。
+- 当前TLB shootdown和address-space active CPU tracking只对四级分页负责。未来引入五级模式时必须
+  重新执行同等SMP Gate，不能把现有四级证明直接外推。
+
+### 五级分页重评边界
+
+当前四级`paging_create_pgd()`复制PML4 entries `[256, 511]`，其含义是共享48-bit canonical高半。
+该操作不能原样用于五级分页：LA57下CR3指向PML5，root entries `[256, 511]`表示57-bit canonical
+高半，不等于Zero当前从`0xffff800000000000`开始的48-bit kernel高半。
+
+若未来重新实现LA57，至少必须明确构造：
+
+```text
+PML5[0]   -> process-private user PML4
+PML5[511] -> shared or explicitly managed kernel PML4
+```
+
+其中user PML4只允许当前48-bit低半，kernel PML4只暴露明确的supervisor mappings。若kernel需要
+扩展到多个PML5 entry，应使用显式kernel root-entry集合和传播协议，不能机械复制`[256, 511]`。
+直接执行LA57工作还必须同时重做early page table、AP bootstrap、root create/destroy、canonical
+validation、TLB shootdown和测试矩阵。
 - 用户提供的裸地址只在其所属 process address space 内有意义，不能跨 process 解释。
 
 ### 专题影响
@@ -104,7 +125,7 @@ kernel canonical higher half
 - PIE/ASLR 是否从 Phase 1 开始启用。
 - 用户 stack 最大大小、增长方向和 guard policy。
 - kernel high-half 的 image/direct-map/vmalloc/MMIO 具体布局。
-- LA57 是否默认启用，还是只在物理内存布局需要时启用。
+- 在出现超过四级kernel VA/direct-map能力的真实需求后，是否以及如何重新实现LA57。
 
 ## 用户 Mapping 权限基线与 W^X
 

@@ -21,6 +21,7 @@
 #include <kernel/paging.h>
 #include <kernel/capability.h>
 #include <kernel/kobject.h>
+#include <kernel/resource_account.h>
 #include <utils/list.h>
 #include <utils/lock.h>
 #include <utils/atomic.h>
@@ -41,7 +42,17 @@ typedef enum {
 } address_space_state_t;
 
 struct memory_object;
+struct endpoint;
 typedef struct process process_t;
+
+enum process_resource_category {
+	PROCESS_RESOURCE_ENDPOINT_FIXED,
+	PROCESS_RESOURCE_QUEUED_MESSAGE,
+	PROCESS_RESOURCE_WAITER,
+	PROCESS_RESOURCE_DEADLINE,
+	PROCESS_RESOURCE_FUTEX_REGISTRATION,
+	PROCESS_RESOURCE_CATEGORY_COUNT,
+};
 
 /*
  * page_table_lock 只保护该 process 私有的用户低半页表。所有 process 共享的
@@ -60,6 +71,10 @@ typedef struct address_space {
 	pgd_t *pgd;
 	ranked_spinlock_t page_table_lock;
 	list_node_t mappings;
+	uint64_t identity;
+	ranked_spinlock_t futex_range_lock;
+	list_node_t futex_waiters;
+	uint32_t futex_waiter_count;
 	process_t *owner;
 	volatile uint32_t state;
 } address_space_t;
@@ -100,6 +115,20 @@ bool address_space_user_access_ok_under_active_ref(
 bool address_space_user_stack_range_ok_under_active_ref(
 	address_space_t *address_space, uintptr_t vaddr, size_t size);
 
+typedef struct address_space_user_range_reservation {
+	address_space_t *address_space;
+	uintptr_t vaddr;
+	size_t size;
+	bool active;
+} address_space_user_range_reservation_t;
+
+/* Prevent unmap/protect while a bounded user delivery transaction commits. */
+int address_space_user_range_stabilize(address_space_t *address_space,
+	uintptr_t vaddr, size_t size, uint32_t access,
+	address_space_user_range_reservation_t *reservation);
+void address_space_user_range_release(
+	address_space_user_range_reservation_t *reservation);
+
 struct process {
 	kobject_t object;              /* process capability 与 thread ownership */
 	volatile uint32_t state;
@@ -109,7 +138,9 @@ struct process {
 	volatile uint32_t thread_count;      /* 尚未完成 reaper 的全部 thread */
 	volatile uint32_t live_thread_count; /* 已启动且尚未进入 EXITED 的 thread */
 	list_node_t threads;         /* 所属 thread_t 的 process_node 链表 */
+	list_node_t owned_endpoints; /* creator-owned endpoint_t registry */
 	capability_table_t capabilities; /* 本 process 独立的 capability namespace */
+	resource_account_t *resource_account;
 	list_node_t reap_node;
 	bool reap_queued;
 };

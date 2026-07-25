@@ -25,6 +25,7 @@
 #include <kernel/intr.h>
 #include <kernel/paging.h>
 #include <kernel/process.h>
+#include <kernel/wait.h>
 
 #define PRIORITY_LEVELS 32
 #define PRIORITY_HIGH    0    /* 最高优先级 */
@@ -36,6 +37,7 @@
 
 typedef uint64_t thread_suspend_token_t;
 typedef void (*thread_wait_cancel_t)(void *context);
+typedef wait_cleanup_t thread_wait_cleanup_t;
 
 typedef enum {
 	THREAD_INERT,    /* 已构造但尚未首次启动 */
@@ -60,6 +62,8 @@ typedef struct thread_start_context {
 	size_t stack_size;              /* 4K 对齐的栈大小 */
 } thread_start_context_t;
 
+struct wait_token_object;
+
 typedef struct thread {
 	kobject_t object;                  /* thread capability 与 scheduler 引用 */
 	list_node_t run_queue_node;     /* ready queue 链表节点 */
@@ -71,6 +75,11 @@ typedef struct thread {
 	ranked_spinlock_t *wait_lock;   /* BLOCKED 时保护 wait_queue_node 的条件锁 */
 	thread_wait_cancel_t wait_cancel;
 	void *wait_cancel_context;
+	wait_registration_t wait_registration; /* 每 thread 唯一通用等待登记 */
+	uint64_t wait_generation;       /* 当前 scheduler-owned generation */
+	struct wait_token_object *wait_token; /* link reference owns token lifetime */
+	thread_wait_cleanup_t wait_cleanup; /* external detach outside sched_lock */
+	void *wait_cleanup_context;
 	process_t *process;             /* 所属 process */
 	list_node_t process_node;       /* owning process 的 threads 链表节点 */
 	uintptr_t stack_bottom;         /* 内核栈起始（usable） */
@@ -179,6 +188,27 @@ void sched_block_current_on_locked(list_node_t *wait_list,
 	ranked_spinlock_t *wait_lock, thread_wait_cancel_t cancel,
 	void *cancel_context);
 void sched_wait_complete_current(void);
+
+/*
+ * 通用 registration 阻塞协议，不绑定具体 source：
+ *   prepare 在锁外取得当前 thread 的唯一 generation；
+ *   调用者持有 source lock 完成 source 登记后调用 arm_and_block_locked；
+ *   winner 通过 sched_wait_win() 取得唯一 wake authorization；
+ *   授权持有者调用 sched_wait_wake()，其 runnable commit 可安全重复；
+ *   thread 恢复后调用 sched_wait_finish_current() 取得结果并释放 ownership。
+ */
+int sched_wait_prepare_current(uint64_t *out_generation);
+bool sched_wait_abort_current(uint64_t generation);
+int sched_wait_link_token_current(uint64_t generation,
+	struct wait_token_object *token);
+int sched_wait_set_cleanup_current(uint64_t generation, uint32_t cleanup_bits,
+	thread_wait_cleanup_t cleanup, void *cleanup_context);
+bool sched_wait_arm_and_block_locked(uint64_t generation);
+bool sched_wait_block_current(uint64_t generation);
+bool sched_wait_win(thread_t *thread, uint64_t generation,
+	wait_result_t result);
+bool sched_wait_wake(thread_t *thread, uint64_t generation);
+wait_result_t sched_wait_finish_current(uint64_t generation);
 
 /* 唤醒单个 thread 并将其加入 ready queue */
 void sched_wake(thread_t *thread);

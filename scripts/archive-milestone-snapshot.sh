@@ -10,17 +10,17 @@ ovmf=$6
 gate_commit=$7
 commit=$(git rev-parse HEAD)
 if [ -z "$gate_commit" ] || [ "$gate_commit" != "$commit" ]; then
-	printf 'release manifest: invoke through phase2-release-candidate for this commit\n' >&2
+	printf 'milestone snapshot: invoke through milestone-snapshot for this commit\n' >&2
 	exit 1
 fi
-release_dir="output/release/$commit"
-release_parent=output/release
-staging_dir="$release_parent/.${commit}.tmp.$$"
-if [ -e "$release_dir" ]; then
-	printf 'release manifest: archive already exists: %s\n' "$release_dir" >&2
+snapshot_dir="milestone-snapshots/$commit"
+snapshot_parent=milestone-snapshots
+staging_dir="$snapshot_parent/.${commit}.tmp.$$"
+if [ -e "$snapshot_dir" ]; then
+	printf 'milestone snapshot: archive already exists: %s\n' "$snapshot_dir" >&2
 	exit 1
 fi
-mkdir -p "$release_parent" "$staging_dir"
+mkdir -p "$snapshot_parent" "$staging_dir"
 trap 'find "$staging_dir" -mindepth 1 -delete 2>/dev/null || true; rmdir "$staging_dir" 2>/dev/null || true' EXIT HUP INT TERM
 cp "$obj_dir/libzero.so" "$obj_dir/zero.efi" "$staging_dir/"
 cmp "$obj_dir/libzero.so" "$staging_dir/libzero.so"
@@ -30,8 +30,8 @@ python3 scripts/check-release-artifacts.py "$staging_dir/libzero.so" \
 manifest="$staging_dir/manifest.txt"
 
 {
-	printf 'format=zero-phase2-code-candidate-manifest-v2\n'
-	printf 'scope=code-candidate-qemu-q35-ovmf\n'
+	printf 'format=zero-milestone-snapshot-v1\n'
+	printf 'scope=validated-software-qemu-q35-ovmf\n'
 	printf 'formal_hardware_release=false\n'
 	printf 'gate_profile=build-matrix,release-guest-100,interleaving-10,ahci-injection,efi-relocation,xapic-fallback,fatal-stop,partial-ap-fatal-stop-x2apic,partial-ap-fatal-stop-xapic\n'
 	printf 'git_commit=%s\n' "$commit"
@@ -46,7 +46,7 @@ manifest="$staging_dir/manifest.txt"
 	printf 'elf_sha256=%s\n' "$(sha256sum "$staging_dir/libzero.so" | awk '{print $1}')"
 	printf 'efi_sha256=%s\n' "$(sha256sum "$staging_dir/zero.efi" | awk '{print $1}')"
 } > "$manifest"
-mv "$staging_dir" "$release_dir"
+mv "$staging_dir" "$snapshot_dir"
 trap - EXIT HUP INT TERM
-manifest="$release_dir/manifest.txt"
-printf 'release manifest: %s\n' "$manifest"
+manifest="$snapshot_dir/manifest.txt"
+printf 'milestone snapshot: %s\n' "$manifest"

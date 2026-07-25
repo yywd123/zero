@@ -36,7 +36,6 @@
 - PCID、INVPCID。
 - x2APIC。
 - 1 GiB page。
-- LA57。
 - invariant TSC、TSC deadline timer。
 
 AVX 不能只检查 CPUID AVX bit，还必须同时满足 XSAVE、OSXSAVE，并确认 XCR0 已启用
@@ -64,9 +63,12 @@ Zero 不因以下能力缺失而拒绝启动：
 - x2APIC。
 - PCID/INVPCID。
 - 1 GiB page。
-- LA57。
 
 这些特性只能优化实现，不能改变 capability、调度、内存隔离等公开语义。
+
+LA57不属于当前可选fallback集合。Zero只支持四级分页；如果固件已经设置`CR4.LA57`，boot早期
+明确拒绝启动。未来加入LA57必须作为独立paging architecture项目重新设计和验证，不能只增加CPUID
+feature bit或恢复旧条件分支。
 
 ## 验证要求
 

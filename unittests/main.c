@@ -8,6 +8,7 @@ bool memutils_test(void);
 bool buddy_test(void);
 bool atomic_test(void);
 bool capability_handle_test(void);
+bool capability_batch_test(void);
 bool sort_test(void);
 bool acpi_test(void);
 bool boot_cmdline_test(void);
@@ -16,6 +17,14 @@ bool pci_test(void);
 bool pmem_test(void);
 bool log_format_test(void);
 bool syscall_abi_test(void);
+bool resource_account_test(void);
+bool wait_test(void);
+bool deadline_test(void);
+bool wait_token_test(void);
+bool memory_slice_test(void);
+bool endpoint_test(void);
+bool capability_adapter_test(void);
+bool futex_test(void);
 
 typedef bool (*test_function_t)(void);
 
@@ -33,6 +42,7 @@ int main(int argc, char **argv) {
 		{"buddy", buddy_test},
 		{"atomic", atomic_test},
 		{"capability handle", capability_handle_test},
+		{"capability batch escrow", capability_batch_test},
 		{"sort", sort_test},
 		{"ACPI bounds", acpi_test},
 		{"boot command line", boot_cmdline_test},
@@ -41,6 +51,14 @@ int main(int argc, char **argv) {
 		{"physical memory map", pmem_test},
 		{"log formatting", log_format_test},
 		{"syscall ABI", syscall_abi_test},
+		{"resource account", resource_account_test},
+		{"formal wait", wait_test},
+		{"deadline", deadline_test},
+		{"wait token kobject", wait_token_test},
+		{"memory slice", memory_slice_test},
+		{"endpoint", endpoint_test},
+		{"capability adapters", capability_adapter_test},
+		{"private futex key", futex_test},
 	};
 
 	printf("zero host unit tests (%s)\n", kmeta_get_build_triple());

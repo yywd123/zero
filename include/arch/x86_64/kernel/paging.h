@@ -38,7 +38,6 @@
 #define USER_ACCESS_MASK                                                       \
 	(USER_ACCESS_READ | USER_ACCESS_WRITE | USER_ACCESS_EXECUTE)
 
-#define PGD_LA57_SHIFT (P4D_SHIFT + 9)
 #define P4D_SHIFT (PUD_SHIFT + 9)
 #define PUD_SHIFT (PMD_SHIFT + 9)
 #define PMD_SHIFT (PTE_SHIFT + 9)
@@ -68,27 +67,17 @@ typedef struct kernel_stack_mapping {
 	uint8_t usable_pages;
 } guarded_stack_mapping_t;
 
-static inline bool paging_is_la57() {
-	return g_machine_conf.config0 & MC_0_USE_LA57;
-}
-
 static inline bool paging_pdpe1gb_usable() {
 	return g_machine_conf.config0 & MC_0_PDPE1GB;
 }
 
 static inline bool paging_vaddr_canonical(uintptr_t address) {
-	uint8_t bits = paging_is_la57() ? 57 : 48;
-	uint8_t shift = 64 - bits;
-	return (uintptr_t)(((int64_t)(address << shift)) >> shift) == address;
+	return (uintptr_t)(((int64_t)(address << 16)) >> 16) == address;
 }
 
 static inline bool paging_phys_addr_valid(uintptr_t address) {
 	uint8_t bits = g_machine_conf.physical_address_bits;
 	return bits >= 32 && bits <= 52 && (address >> bits) == 0;
-}
-
-static inline int paging_pgd_index(uintptr_t address) {
-	return (address >> PGD_LA57_SHIFT) & PAGE_TABLE_INDEX_MASK;
 }
 
 static inline int paging_p4d_index(uintptr_t address) {
@@ -108,8 +97,7 @@ static inline int paging_pte_index(uintptr_t address) {
 }
 
 static inline pgd_t *paging_pgd_offset(pgd_t *pgd, uintptr_t address) {
-	if(paging_is_la57()) return pgd + paging_pgd_index(address);
-
+	(void)address;
 	return pgd;
 }
 
@@ -134,8 +122,6 @@ static inline page_entry_t *paging_entry_to_table(page_entry_t entry_val) {
 }
 
 static inline p4d_t *paging_pgde_to_p4d(pgd_t *pgd) {
-	if(paging_is_la57()) return paging_entry_to_table(*pgd);
-
 	return pgd;
 }
 
@@ -197,6 +183,7 @@ void paging_reclaim_batch_release(paging_reclaim_batch_t *batch);
 int paging_unmap_unlocked(pgd_t *pgd, uintptr_t vaddr,
 	paging_reclaim_batch_t *reclaim);
 void paging_flush_tlb(pgd_t *pgd, uintptr_t vaddr);
+void paging_service_pending_tlb(void);
 int paging_translate(pgd_t *pgd, uintptr_t vaddr, uintptr_t *out_paddr);
 /* 把现有 direct-map 物理窗口改成 UC，并返回同一 higher-half virtual address。 */
 int paging_map_mmio_uc(uintptr_t paddr, size_t size, uintptr_t *out_vaddr);
@@ -213,6 +200,8 @@ void paging_destroy_user_root(pgd_t *pgd);
 void paging_test_fail_page_table_alloc_after(int32_t successful_allocations);
 /* 已完成 mailbox ACK 的 remote shootdown 数；仅用于定向并发证据。 */
 uint64_t paging_test_remote_shootdowns(void);
+uint64_t paging_test_cooperative_services(void);
+void paging_test_service_local_request(void);
 #endif
 
 extern uintptr_t g_kernel_pgd_paddr;

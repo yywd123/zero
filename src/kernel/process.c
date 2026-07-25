@@ -18,6 +18,8 @@
 #include <mm/memory_object.h>
 
 #include <kernel/sched.h>
+#include <kernel/endpoint.h>
+#include <kernel/futex.h>
 #ifdef QEMU_INTEGRATION_TEST
 #include <kernel/integration_test.h>
 #endif
@@ -32,6 +34,30 @@ static irq_spinlock_t process_reaper_lock = {0};
 #define ADDRESS_SPACE_USER_RETURN_WRITER BIT(31)
 #define ADDRESS_SPACE_USER_RETURN_READERS_MASK (ADDRESS_SPACE_USER_RETURN_WRITER - 1)
 
+#define PROCESS_ENDPOINT_FIXED_QUOTA (4ULL * MEM_1M)
+#define PROCESS_QUEUED_MESSAGE_QUOTA (64ULL * MEM_1M)
+#define PROCESS_WAITER_QUOTA 256ULL
+#define PROCESS_DEADLINE_QUOTA 256ULL
+#define PROCESS_FUTEX_REGISTRATION_QUOTA 256ULL
+
+static volatile uint64_t address_space_next_identity = 1;
+
+static int address_space_allocate_identity(uint64_t *out_identity) {
+	uint64_t identity = atomic_load(&address_space_next_identity, ATOMIC_RELAXED);
+	while(identity != UINT64_MAX) {
+		if(atomic_compare_exchange_weak(&address_space_next_identity, &identity,
+				identity + 1, ATOMIC_ACQ_REL, ATOMIC_RELAXED)) {
+			*out_identity = identity;
+			return 0;
+		}
+	}
+	return -EOVERFLOW;
+}
+
+static void process_resource_account_release(resource_account_t *account) {
+	kfree(account);
+}
+
 static void process_release(kobject_t *base) {
 	process_t *process = container_of(base, process_t, object);
 	if(process_state_load(process) == PROCESS_INERT
@@ -40,6 +66,7 @@ static void process_release(kobject_t *base) {
 			panic("process: failed to close discarded inert process");
 		process_state_store(process, PROCESS_DYING);
 		address_space_begin_drain(&process->address_space, false);
+		endpoint_shutdown_process_owned(process);
 		if(process_finalize_if_quiescent(process) != 0)
 			panic("process: failed to discard inert process");
 	}
@@ -58,6 +85,18 @@ void address_space_begin_drain(address_space_t *address_space,
 		was_process_active ? ADDRESS_SPACE_DRAINING : ADDRESS_SPACE_QUIESCENT,
 		ATOMIC_RELEASE);
 	ranked_spinlock_release(&address_space->lifecycle_lock, irq_flags);
+}
+
+static void address_space_terminate_futex_waiters(
+		address_space_t *address_space) {
+	futex_invalidation_batch_t batch;
+	futex_invalidation_batch_init(&batch);
+	irq_flags_t flags = ranked_spinlock_acquire(
+		&address_space->page_table_lock);
+	futex_address_space_invalidate_locked(address_space, USER_VADDR_MIN,
+		USER_VADDR_MAX - USER_VADDR_MIN, WAIT_RESULT_THREAD_DEATH, &batch);
+	ranked_spinlock_release(&address_space->page_table_lock, flags);
+	futex_invalidation_complete(&batch);
 }
 
 bool address_space_mark_quiescent(address_space_t *address_space) {
@@ -122,6 +161,8 @@ void address_space_exclude_user_return(address_space_t *address_space) {
 		ATOMIC_RELAXED);
 	while(1) {
 		if(gate & ADDRESS_SPACE_USER_RETURN_WRITER) {
+			/* Syscall paths run with interrupts disabled; keep shootdowns live. */
+			paging_service_pending_tlb();
 			asm volatile("pause");
 			gate = atomic_load(&address_space->user_return_gate,
 				ATOMIC_RELAXED);
@@ -213,6 +254,53 @@ bool address_space_user_stack_range_ok(address_space_t *address_space,
 	return allowed;
 }
 
+int address_space_user_range_stabilize(address_space_t *address_space,
+		uintptr_t vaddr, size_t size, uint32_t access,
+		address_space_user_range_reservation_t *reservation) {
+	if(!address_space || !reservation || access == 0
+			|| (access & ~USER_ACCESS_MASK)
+			|| !user_vaddr_range_allowed(vaddr, size))
+		return -EINVAL;
+	memset(reservation, 0, sizeof(*reservation));
+	if(!address_space_try_reserve_operation(address_space)) return -EPIPE;
+	address_space_exclude_user_return(address_space);
+
+	irq_flags_t flags = ranked_spinlock_acquire(&address_space->page_table_lock);
+	uintptr_t page = vaddr & ~MEM_4KMASK;
+	uintptr_t last = (vaddr + size - 1) & ~MEM_4KMASK;
+	bool valid = true;
+	while(1) {
+		if(!paging_user_is_accessible(address_space->pgd, page, access)) {
+			valid = false;
+			break;
+		}
+		if(page == last) break;
+		page += MEM_4K;
+	}
+	ranked_spinlock_release(&address_space->page_table_lock, flags);
+	if(!valid) {
+		address_space_allow_user_return(address_space);
+		address_space_release_active(address_space);
+		return -EFAULT;
+	}
+	reservation->address_space = address_space;
+	reservation->vaddr = vaddr;
+	reservation->size = size;
+	reservation->active = true;
+	return 0;
+}
+
+void address_space_user_range_release(
+		address_space_user_range_reservation_t *reservation) {
+	if(!reservation || !reservation->active || !reservation->address_space)
+		return;
+	address_space_t *address_space = reservation->address_space;
+	reservation->active = false;
+	reservation->address_space = NULL;
+	address_space_allow_user_return(address_space);
+	address_space_release_active(address_space);
+}
+
 int address_space_translate(address_space_t *address_space, uintptr_t vaddr,
 	uintptr_t *out_paddr) {
 	if(!address_space || !out_paddr) return -EINVAL;
@@ -238,12 +326,43 @@ int process_create(process_t **out_process) {
 		LOCK_RANK_ADDRESS_SPACE_LIFECYCLE, "address_space.lifecycle");
 	ranked_spinlock_init(&process->address_space.page_table_lock,
 		LOCK_RANK_ADDRESS_SPACE, "address_space.page_table");
+	ranked_spinlock_init(&process->address_space.futex_range_lock,
+		LOCK_RANK_FUTEX_RANGE, "address_space.futex_range");
 	kobject_init(&process->object, KOBJECT_TYPE_PROCESS, process_release);
 	process_state_store(process, PROCESS_INERT);
 	list_init(&process->address_space.mappings);
+	list_init(&process->address_space.futex_waiters);
 	list_init(&process->threads);
+	list_init(&process->owned_endpoints);
 	list_init(&process->reap_node);
 	capability_table_init(&process->capabilities, CAP_TABLE_DEFAULT_QUOTA);
+	process->resource_account = kmalloc(sizeof(*process->resource_account), 0);
+	if(!process->resource_account) {
+		process_state_store(process, PROCESS_DEAD);
+		atomic_store(&process->object.lifecycle, KOBJECT_DEAD, ATOMIC_RELEASE);
+		kobject_put(&process->object);
+		return -ENOMEM;
+	}
+	const uint64_t resource_quotas[PROCESS_RESOURCE_CATEGORY_COUNT] = {
+		[PROCESS_RESOURCE_ENDPOINT_FIXED] = PROCESS_ENDPOINT_FIXED_QUOTA,
+		[PROCESS_RESOURCE_QUEUED_MESSAGE] = PROCESS_QUEUED_MESSAGE_QUOTA,
+		[PROCESS_RESOURCE_WAITER] = PROCESS_WAITER_QUOTA,
+		[PROCESS_RESOURCE_DEADLINE] = PROCESS_DEADLINE_QUOTA,
+		[PROCESS_RESOURCE_FUTEX_REGISTRATION]
+			= PROCESS_FUTEX_REGISTRATION_QUOTA,
+	};
+	if(resource_account_init(process->resource_account, resource_quotas,
+			PROCESS_RESOURCE_CATEGORY_COUNT,
+			process_resource_account_release) != 0)
+		panic("process: invalid resource account policy");
+	if(address_space_allocate_identity(&process->address_space.identity) != 0) {
+		resource_account_release(process->resource_account);
+		process->resource_account = NULL;
+		process_state_store(process, PROCESS_DEAD);
+		atomic_store(&process->object.lifecycle, KOBJECT_DEAD, ATOMIC_RELEASE);
+		kobject_put(&process->object);
+		return -EOVERFLOW;
+	}
 	process->address_space.pgd = paging_create_pgd();
 	process->address_space.owner = process;
 	atomic_store(&process->address_space.state, ADDRESS_SPACE_ACTIVE,
@@ -251,6 +370,8 @@ int process_create(process_t **out_process) {
 	atomic_store(&process->address_space.active_refs, 0, ATOMIC_RELAXED);
 	atomic_store(&process->address_space.user_return_gate, 0, ATOMIC_RELAXED);
 	if(!process->address_space.pgd) {
+		resource_account_release(process->resource_account);
+		process->resource_account = NULL;
 		atomic_store(&process->address_space.state, ADDRESS_SPACE_DEAD,
 			ATOMIC_RELAXED);
 		process_state_store(process, PROCESS_DEAD);
@@ -318,12 +439,10 @@ int process_start(process_t *process) {
 
 bool process_begin_exit(process_t *process, int64_t exit_status) {
 	if(!process) return false;
-	address_space_exclude_user_return(&process->address_space);
 	irq_flags_t irq_flags = ranked_spinlock_acquire(&process->state_lock);
 	process_state_t state = process_state_load(process);
 	if(state != PROCESS_ACTIVE && state != PROCESS_INERT) {
 		ranked_spinlock_release(&process->state_lock, irq_flags);
-		address_space_allow_user_return(&process->address_space);
 		return false;
 	}
 	/*
@@ -338,8 +457,12 @@ bool process_begin_exit(process_t *process, int64_t exit_status) {
 	address_space_begin_drain(&process->address_space,
 		state == PROCESS_ACTIVE);
 	ranked_spinlock_release(&process->state_lock, irq_flags);
-	address_space_allow_user_return(&process->address_space);
+	address_space_terminate_futex_waiters(&process->address_space);
+	endpoint_shutdown_process_owned(process);
 	sched_reschedule_all();
+	/* Block return only after blocked syscalls have been made runnable. */
+	address_space_exclude_user_return(&process->address_space);
+	address_space_allow_user_return(&process->address_space);
 	return true;
 }
 
@@ -377,6 +500,10 @@ int process_finalize_if_quiescent(process_t *process) {
 	}
 
 	capability_table_destroy(&process->capabilities);
+	if(!list_empty(&process->owned_endpoints))
+		panic("process: finalizing with owned endpoints");
+	resource_account_release(process->resource_account);
+	process->resource_account = NULL;
 
 	paging_destroy_user_root(process->address_space.pgd);
 	state_irq_flags = ranked_spinlock_acquire(&process->state_lock);

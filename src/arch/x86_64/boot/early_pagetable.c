@@ -9,9 +9,8 @@
  *   (物理地址 + vmem_higher_half_mask),保证跳转后仍能访问所有设备和内存
  *
  * 分页级支持:
- *   当前明确只支持 4 级分页（48-bit 虚拟地址）
- *   若固件以 LA57（5 级分页）启动,会在 boot 早期 panic
- *   代码中仍可见 LA57 分支,仅用于探测时的诊断输出
+ *   当前明确只支持 4 级分页（48-bit 虚拟地址）。若固件以 LA57
+ *   启动，会在进入本文件前明确 panic；这里不保留未验证的五级骨架。
  *
  * 大页处理: 当前始终构造 PMD 级 2 MiB direct-map leaf，使每个 leaf 能独立继承
  *   firmware cache/NX 属性。PDPE1GB 只记录为机器能力，不用于 early direct map。
@@ -159,38 +158,7 @@ static int collect_pud(pud_t *pud, map_region_t *out, int n) {
 	return n;
 }
 
-static int collect_p4d(p4d_t *p4d, map_region_t *out, int n) {
-	for(int i = 0; i < 512; i++) {
-		uint64_t e = p4d[i];
-		if(!(e & PAGE_P)) continue;
-
-		uintptr_t table_phys = e & ~PAGE_FLAGMASK;
-
-		if(e & PAGE_PS) {
-			uintptr_t base = paging_leaf_base(e, 39);
-			if(!is_phys_addr_sane(base)) continue;
-			uint64_t flags = e & PT_USEFUL_FLAGS;
-			uint64_t n4kpages = 1ull << 27;
-
-			n += region_append(out, n, base, n4kpages, flags, 39);
-		} else {
-			if(!is_phys_addr_sane(table_phys)) continue;
-			pud_t *pud = (pud_t *)table_phys;
-			n = collect_pud(pud, out, n);
-		}
-	}
-	return n;
-}
-
 static int collect_map_regions(pgd_t *uefi_pgd, map_region_t *out) {
-	if(paging_is_la57()) {
-		if(!(uefi_pgd[0] & PAGE_P)) return 0;
-		uintptr_t p4d_phys = uefi_pgd[0] & ~PAGE_FLAGMASK;
-		if(!is_phys_addr_sane(p4d_phys)) return 0;
-		p4d_t *p4d = (p4d_t *)p4d_phys;
-		return collect_p4d(p4d, out, 0);
-	}
-
 	if(!(uefi_pgd[0] & PAGE_P)) return 0;
 	uintptr_t pud_phys = uefi_pgd[0] & ~PAGE_FLAGMASK;
 	if(!is_phys_addr_sane(pud_phys)) return 0;
@@ -252,7 +220,6 @@ uintptr_t pagetable_prepare() {
 
 	if(max_phys < 16 * MEM_1M) max_phys = 16 * MEM_1M;
 
-	bool la57 = paging_is_la57();
 	bool use_1gb = false; /* 属性粒度要求当前固定使用 2 MiB leaf。 */
 	if(max_phys > BOOTSTRAP_PHYS_LIMIT)
 		panic("early_pagetable: max physical address 0x%lx exceeds 512 GiB bootstrap window",
@@ -262,9 +229,8 @@ uintptr_t pagetable_prepare() {
 		panic("early_pagetable: invalid PUD entry count %d", ngb);
 	g_direct_map_phys_limit = (uintptr_t)ngb << MEM_1GSHIFT;
 
-	printk("early_pagetable: max_phys=0x%lx la57=%d pdpe1gb=%d ngb=%d\n",
+	printk("early_pagetable: max_phys=0x%lx pdpe1gb=%d ngb=%d\n",
 								max_phys,
-								la57,
 								use_1gb,
 								ngb);
 
@@ -301,21 +267,8 @@ uintptr_t pagetable_prepare() {
 		}
 	}
 
-	if(la57) {
-		uintptr_t p4d_phys;
-		if(alloc_one_page(&p4d_phys) != 0)
-			panic("early_pagetable: alloc P4D failed\n");
-		memset((void *)p4d_phys, 0, MEM_4K);
-
-		pgd_t *p4d = (pgd_t *)p4d_phys;
-		p4d[0] = pud_phys | EARLYPT_INIT_FLAG;
-
-		pgd[0] = p4d_phys | EARLYPT_INIT_FLAG;
-		pgd[256] = p4d_phys | EARLYPT_INIT_FLAG;
-	} else {
-		pgd[0] = pud_phys | EARLYPT_INIT_FLAG;
-		pgd[256] = pud_phys | EARLYPT_INIT_FLAG;
-	}
+	pgd[0] = pud_phys | EARLYPT_INIT_FLAG;
+	pgd[256] = pud_phys | EARLYPT_INIT_FLAG;
 
 	return pgd_phys;
 }

@@ -1,7 +1,5 @@
 #pragma once
 
-#define MC_0_USE_LA57_BITOFF (0)
-#define MC_0_USE_LA57 BIT(MC_0_USE_LA57_BITOFF)
 #define MC_0_PDPE1GB_BITOFF (1)
 #define MC_0_PDPE1GB BIT(MC_0_PDPE1GB_BITOFF)
 

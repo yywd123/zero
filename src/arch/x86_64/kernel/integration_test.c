@@ -8,12 +8,15 @@
 #include <kernel/cpu.h>
 #include <kernel/intr.h>
 #include <kernel/io.h>
+#include <kernel/endpoint.h>
+#include <kernel/futex.h>
 #include <kernel/log.h>
 #include <kernel/process.h>
 #include <kernel/sched.h>
 #include <kernel/wqueue.h>
 #include <kernel/syscall.h>
 #include <kernel/user_copy.h>
+#include <kernel/wait_token.h>
 
 #include <mm/buddy.h>
 #include <mm/kmalloc.h>
@@ -27,6 +30,7 @@
 
 #define TEST_CODE_VADDR 0x0000000000400000ULL
 #define TEST_REMAP_PROBE_VADDR 0x0000000000600000ULL
+#define TEST_REMAP_RESULT_VADDR 0x0000000000610000ULL
 #define TEST_STACK_PAGES 4
 #define TEST_STACK_BASE (USER_VADDR_MAX - TEST_STACK_PAGES * MEM_4K)
 #define TEST_STACK_ALIGNMENT 16
@@ -41,6 +45,8 @@
 #define QEMU_TEST_TIMEOUT 2
 #define QEMU_SYSCALL_ABI_PROBE 0x7ffffffeU
 #define QEMU_SYSCALL_ABI_PROBE_RESULT 0x5a17c0deU
+#define QEMU_COPY_TO_USER_PROBE 0x7ffffffdU
+#define QEMU_COPY_TO_USER_PROBE_VALUE 0xa5U
 #define DEBUG_WRITE_MAX 4096
 
 #define BOOTSTRAP_DESCRIPTOR_VERSION 1
@@ -66,16 +72,37 @@ incbin_extern(ring3_spin);
 incbin_extern(ring3_self_unmap_code);
 incbin_extern(ring3_self_protect_stack);
 incbin_extern(ring3_wait_hook);
+incbin_extern(ring3_phase3_nonblocking);
+incbin_extern(ring3_futex_abi);
+incbin_extern(ring3_futex_wait);
+incbin_extern(ring3_futex_result);
+incbin_extern(ring3_futex_remap);
+incbin_extern(ring3_endpoint_wait);
+
+extern char __end_ring3_copy_to_user;
+[[gnu::used, gnu::naked]] static void ring3_copy_to_user_image(void) {
+	asm volatile(
+		".incbin \"src/arch/x86_64/bin/ring3_copy_to_user.bin\"\n"
+		".global __end_ring3_copy_to_user\n"
+		"__end_ring3_copy_to_user:\n");
+}
 
 typedef enum {
 	WAIT_HOOK_NONE,
 	WAIT_HOOK_READER,
 	WAIT_HOOK_WRITER,
+	WAIT_HOOK_REGISTRATION_EARLY_WAKE,
+	WAIT_HOOK_TOKEN_CANCEL,
+	WAIT_HOOK_TOKEN_TERMINATE,
 } wait_hook_action_t;
 
 static volatile uint32_t g_wait_hook_action;
 static wq_id_t g_wait_hook_queue;
 static ipcbuf_handle_t g_wait_hook_value;
+static ranked_spinlock_t g_registration_wait_lock =
+	RANKED_SPINLOCK_INITIALIZER(LOCK_RANK_WAIT_QUEUE,
+		"test_registration_wait");
+static wait_token_object_t *volatile g_registration_wait_token;
 
 static bool integration_test_thread_yield_override(int64_t *result) {
 	wait_hook_action_t action = atomic_load(&g_wait_hook_action,
@@ -90,6 +117,52 @@ static bool integration_test_thread_yield_override(int64_t *result) {
 	if(action == WAIT_HOOK_WRITER) {
 		*result = wq_enqueue(g_wait_hook_queue, g_wait_hook_value,
 			WQ_WAIT_BLOCKING);
+		return true;
+	}
+	if(action == WAIT_HOOK_REGISTRATION_EARLY_WAKE) {
+		uint64_t generation;
+		int ret = sched_wait_prepare_current(&generation);
+		if(ret != 0) {
+			*result = ret;
+			return true;
+		}
+		irq_flags_t irq_flags = ranked_spinlock_acquire(
+			&g_registration_wait_lock);
+		thread_t *current = per_cpu->current_thread;
+		if(!sched_wait_arm_and_block_locked(generation)
+				|| !sched_wait_win(current, generation, WAIT_RESULT_CONDITION)
+				|| !sched_wait_wake(current, generation)
+				|| !sched_wait_wake(current, generation))
+			panic("test: registration early wake protocol failed");
+		ranked_spinlock_release(&g_registration_wait_lock, irq_flags);
+		sched_yield();
+		*result = sched_wait_finish_current(generation);
+		return true;
+	}
+	if(action == WAIT_HOOK_TOKEN_CANCEL || action == WAIT_HOOK_TOKEN_TERMINATE) {
+		wait_token_object_t *token = NULL;
+		int ret = wait_token_object_create(&token);
+		if(ret == 0) ret = wait_token_object_bind(token);
+		uint64_t generation = 0;
+		if(ret == 0) ret = sched_wait_prepare_current(&generation);
+		if(ret == 0) ret = sched_wait_link_token_current(generation, token);
+		if(ret != 0) {
+			if(generation != 0) (void)sched_wait_abort_current(generation);
+			if(token) wait_token_object_put(token);
+			*result = ret;
+			return true;
+		}
+		if(action == WAIT_HOOK_TOKEN_CANCEL && !kobject_try_get(&token->object))
+			panic("test: failed to retain cancellation token");
+		atomic_store(&g_registration_wait_token, token, ATOMIC_RELEASE);
+		irq_flags_t irq_flags = ranked_spinlock_acquire(
+			&g_registration_wait_lock);
+		if(!sched_wait_arm_and_block_locked(generation))
+			panic("test: token wait failed to arm");
+		ranked_spinlock_release(&g_registration_wait_lock, irq_flags);
+		sched_yield();
+		*result = sched_wait_finish_current(generation);
+		wait_token_object_put(token);
 		return true;
 	}
 	*result = -EINVAL;
@@ -126,6 +199,12 @@ bool integration_test_syscall_override(struct intr_regs_frame *frame) {
 		int64_t result;
 		if(!integration_test_thread_yield_override(&result)) return false;
 		frame->regs.rax = result;
+		return true;
+	}
+	if(frame->regs.rax == QEMU_COPY_TO_USER_PROBE) {
+		const uint8_t value = QEMU_COPY_TO_USER_PROBE_VALUE;
+		frame->regs.rax = copy_to_user((void *)frame->regs.rdi, &value,
+			sizeof(value));
 		return true;
 	}
 	if(frame->regs.rax != QEMU_SYSCALL_ABI_PROBE) return false;
@@ -396,6 +475,382 @@ static int64_t do_test_ring3(const void *image, size_t image_size,
 static int64_t test_smoke(void) {
 	return do_test_ring3(&__ring3_smoke, incbin_sizeof(ring3_smoke), 0);
 }
+static int64_t test_copy_to_user(void) {
+	return do_test_ring3(ring3_copy_to_user_image,
+		(uintptr_t)&__end_ring3_copy_to_user
+			- (uintptr_t)ring3_copy_to_user_image, 0);
+}
+static int64_t test_phase3_nonblocking(void) {
+	return do_test_ring3(&__ring3_phase3_nonblocking,
+		incbin_sizeof(ring3_phase3_nonblocking), 0);
+}
+
+static int64_t test_futex_abi(void) {
+	process_t *process;
+	thread_t *thread = create_test_process(&__ring3_futex_abi,
+		incbin_sizeof(ring3_futex_abi), &process);
+	if(thread_start(thread) != 0) panic("test: futex ABI start failed");
+	kobject_put(&thread->object);
+	int64_t status = wait_for_process_dead(process);
+	kobject_put(&process->object);
+	if(status != 0) printk("test: futex ABI ring3 status=%ld\n", status);
+	return status == 0 ? 0 : -EINVAL;
+}
+
+static int64_t test_futex_fifo_count(void) {
+	uint64_t baseline = buddy_allocated_pages();
+	process_t *process;
+	thread_t *threads[3];
+	threads[0] = create_test_process(&__ring3_futex_wait,
+		incbin_sizeof(ring3_futex_wait), &process);
+	threads[1] = create_additional_test_thread(process,
+		TEST_STACK_BASE - TEST_STACK_PAGES * MEM_4K);
+	threads[2] = create_additional_test_thread(process,
+		TEST_STACK_BASE - 2 * TEST_STACK_PAGES * MEM_4K);
+	memory_object_t *shared;
+	if(memory_object_create(MEM_4K, &shared) != 0
+			|| memory_object_commit(shared) != 0
+			|| memory_object_map_fixed(&process->address_space, shared,
+				TEST_REMAP_PROBE_VADDR,
+				MEMORY_PROT_READ | MEMORY_PROT_WRITE) != 0)
+		panic("test: futex shared page setup failed");
+	volatile uint32_t *words = (void *)vmem_higher_half_from_page(shared->pages[0]);
+	words[0] = 1;
+	words[4] = UINT32_MAX;
+	words[5] = UINT32_MAX;
+	words[6] = UINT32_MAX;
+	for(uint32_t i = 0; i < 3; i++) {
+		if(thread_start(threads[i]) != 0)
+			panic("test: futex waiter start failed");
+		uint64_t deadline = clocksource_ns() + TEST_WATCHDOG_TIMEOUT;
+		while(process->address_space.futex_waiter_count != i + 1
+				&& clocksource_ns() < deadline)
+			asm volatile("pause");
+		if(process->address_space.futex_waiter_count != i + 1)
+			panic("test: futex waiter did not publish");
+	}
+	if(futex_wake_syscall(process, TEST_REMAP_PROBE_VADDR, 2, 0) != 2)
+		panic("test: futex wake count failed");
+	uint64_t deadline = clocksource_ns() + TEST_WATCHDOG_TIMEOUT;
+	while(words[8 / 4] != 2 && clocksource_ns() < deadline)
+		asm volatile("pause");
+	if(words[8 / 4] != 2 || words[4] != 0 || words[5] != 0
+			|| words[6] != UINT32_MAX)
+		panic("test: futex FIFO selection failed done=%u status=%x/%x/%x",
+			words[8 / 4], words[4], words[5], words[6]);
+	if(futex_wake_syscall(process, TEST_REMAP_PROBE_VADDR, 1, 0) != 1)
+		panic("test: futex final wake failed");
+	for(uint32_t i = 0; i < 3; i++) kobject_put(&threads[i]->object);
+	if(wait_for_process_dead(process) != 0)
+		panic("test: futex waiter process failed");
+	kobject_put(&process->object);
+	kobject_put(&shared->object);
+	kobject_reap(CAP_TABLE_DEFAULT_QUOTA * 2);
+	return buddy_allocated_pages() == baseline ? 0 : -ENOMEM;
+}
+
+static memory_object_t *test_map_control_page(process_t *process,
+		volatile uint64_t **out_words) {
+	memory_object_t *object;
+	if(memory_object_create(MEM_4K, &object) != 0
+			|| memory_object_commit(object) != 0
+			|| memory_object_map_fixed(&process->address_space, object,
+				TEST_REMAP_PROBE_VADDR,
+				MEMORY_PROT_READ | MEMORY_PROT_WRITE) != 0)
+		panic("test: control page setup failed");
+	*out_words = (void *)vmem_higher_half_from_page(object->pages[0]);
+	memset((void *)*out_words, 0, MEM_4K);
+	return object;
+}
+
+static void test_wait_for_futex_count(process_t *process, uint32_t count) {
+	uint64_t deadline = clocksource_ns() + TEST_WATCHDOG_TIMEOUT;
+	while(process->address_space.futex_waiter_count != count
+			&& clocksource_ns() < deadline)
+		asm volatile("hlt");
+	if(process->address_space.futex_waiter_count != count)
+		panic("test: futex waiter count=%u expected=%u",
+			process->address_space.futex_waiter_count, count);
+}
+
+static int64_t test_futex_unmap_remap(void) {
+	uint64_t baseline = buddy_allocated_pages();
+	process_t *process;
+	thread_t *thread = create_test_process(&__ring3_futex_remap,
+		incbin_sizeof(ring3_futex_remap), &process);
+	volatile uint64_t *words;
+	memory_object_t *old = test_map_control_page(process, &words);
+	memory_object_t *result;
+	if(memory_object_create(MEM_4K, &result) != 0
+			|| memory_object_commit(result) != 0
+			|| memory_object_map_fixed(&process->address_space, result,
+				TEST_REMAP_RESULT_VADDR,
+				MEMORY_PROT_READ | MEMORY_PROT_WRITE) != 0)
+		panic("test: futex remap result page setup failed");
+	volatile uint64_t *result_words = (void *)vmem_higher_half_from_page(
+		result->pages[0]);
+	memset((void *)result_words, 0, MEM_4K);
+	*(volatile uint32_t *)words = 1;
+	if(thread_start(thread) != 0) panic("test: futex unmap start failed");
+	test_wait_for_futex_count(process, 1);
+	if(memory_object_unmap_in(old, &process->address_space) != 0)
+		panic("test: futex explicit unmap failed");
+	uint64_t deadline = clocksource_ns() + TEST_WATCHDOG_TIMEOUT;
+	while(result_words[1] == 0 && clocksource_ns() < deadline)
+		asm volatile("hlt");
+	if(result_words[1] != 1 || (int64_t)result_words[0] != -EFAULT
+			|| process_state_load(process) != PROCESS_ACTIVE
+			|| process->address_space.futex_waiter_count != 0)
+		panic("test: futex unmap result not synchronized result=%ld published=%lu "
+			"process=%u waiters=%u", (int64_t)result_words[0], result_words[1],
+			process_state_load(process),
+			process->address_space.futex_waiter_count);
+
+	memory_object_t *replacement;
+	int create_ret = memory_object_create(MEM_4K, &replacement);
+	int commit_ret = create_ret == 0 ? memory_object_commit(replacement) : 0;
+	int map_ret = create_ret == 0 && commit_ret == 0
+		? memory_object_map_fixed(&process->address_space, replacement,
+			TEST_REMAP_PROBE_VADDR,
+			MEMORY_PROT_READ | MEMORY_PROT_WRITE) : 0;
+	if(create_ret != 0 || commit_ret != 0 || map_ret != 0) {
+		uintptr_t translated;
+		int translate_ret = paging_translate(process->address_space.pgd,
+			TEST_REMAP_PROBE_VADDR, &translated);
+		panic("test: futex same-VA remap failed create=%d commit=%d map=%d "
+			"process=%u as=%u refs=%u gate=%x waiters=%u pte=%d/%lx "
+			"mappings_empty=%u",
+			create_ret, commit_ret, map_ret, process_state_load(process),
+			address_space_state_load(&process->address_space),
+			atomic_load(&process->address_space.active_refs, ATOMIC_ACQUIRE),
+			atomic_load(&process->address_space.user_return_gate,
+				ATOMIC_ACQUIRE),
+			process->address_space.futex_waiter_count, translate_ret,
+			translate_ret == 0 ? translated : 0,
+			list_empty(&process->address_space.mappings));
+	}
+	*(volatile uint32_t *)vmem_higher_half_from_page(replacement->pages[0]) = 1;
+	if(process->address_space.futex_waiter_count != 0
+			|| futex_wake_syscall(process, TEST_REMAP_PROBE_VADDR, 1, 0) != 0)
+		panic("test: old futex waiter survived same-VA remap");
+	result_words[2] = 1;
+	int64_t status = wait_for_process_dead(process);
+	kobject_put(&thread->object);
+	kobject_put(&process->object);
+	kobject_put(&old->object);
+	kobject_put(&result->object);
+	kobject_put(&replacement->object);
+	kobject_reap(CAP_TABLE_DEFAULT_QUOTA * 2);
+	return status == -EFAULT && buddy_allocated_pages() == baseline ? 0 : -EINVAL;
+}
+
+static int64_t test_futex_address_space_isolation(void) {
+	uint64_t baseline = buddy_allocated_pages();
+	process_t *processes[2];
+	thread_t *threads[2];
+	memory_object_t *objects[2];
+	for(uint32_t i = 0; i < 2; i++) {
+		threads[i] = create_test_process(&__ring3_futex_result,
+			incbin_sizeof(ring3_futex_result), &processes[i]);
+		volatile uint64_t *words;
+		objects[i] = test_map_control_page(processes[i], &words);
+		*(volatile uint32_t *)words = 1;
+		if(thread_start(threads[i]) != 0)
+			panic("test: isolated futex start failed");
+		test_wait_for_futex_count(processes[i], 1);
+	}
+	if(futex_wake_syscall(processes[0], TEST_REMAP_PROBE_VADDR, 1, 0) != 1
+			|| processes[1]->address_space.futex_waiter_count != 1)
+		panic("test: private futex crossed address spaces");
+	if(futex_wake_syscall(processes[1], TEST_REMAP_PROBE_VADDR, 1, 0) != 1)
+		panic("test: isolated futex second wake failed");
+	for(uint32_t i = 0; i < 2; i++) {
+		if(wait_for_process_dead(processes[i]) != 0)
+			panic("test: isolated futex waiter failed");
+		kobject_put(&threads[i]->object);
+		kobject_put(&processes[i]->object);
+		kobject_put(&objects[i]->object);
+	}
+	kobject_reap(CAP_TABLE_DEFAULT_QUOTA * 4);
+	return buddy_allocated_pages() == baseline ? 0 : -ENOMEM;
+}
+
+static int64_t test_futex_death_cleanup(void) {
+	uint64_t baseline = buddy_allocated_pages();
+	for(uint32_t process_death = 0; process_death < 2; process_death++) {
+		process_t *process;
+		thread_t *thread = create_test_process(&__ring3_futex_result,
+			incbin_sizeof(ring3_futex_result), &process);
+		volatile uint64_t *words;
+		memory_object_t *object = test_map_control_page(process, &words);
+		*(volatile uint32_t *)words = 1;
+		if(thread_start(thread) != 0) panic("test: futex death start failed");
+		test_wait_for_futex_count(process, 1);
+		if(process_death) {
+			if(!process_begin_exit(process, 77))
+				panic("test: futex process death begin failed");
+			sched_terminate_process_threads(process);
+		} else if(thread_terminate(thread) != 0) {
+			panic("test: futex thread death failed");
+		}
+		kobject_put(&thread->object);
+		uint64_t deadline = clocksource_ns() + 6 * TEST_WATCHDOG_TIMEOUT;
+		while((process->address_space.futex_waiter_count != 0
+				|| atomic_load(&process->thread_count, ATOMIC_ACQUIRE) != 0)
+				&& clocksource_ns() < deadline) {
+			sched_reschedule_all();
+			sched_reap(CAP_TABLE_DEFAULT_QUOTA);
+			asm volatile("hlt");
+		}
+		if(process->address_space.futex_waiter_count != 0
+				|| atomic_load(&process->thread_count, ATOMIC_ACQUIRE) != 0
+				|| process_state_load(process) != PROCESS_DEAD
+				|| (process_death ? process->exit_status != 77
+					: process->exit_status != 0))
+			panic("test: futex death cleanup failed state=%u threads=%u status=%ld",
+				process_state_load(process),
+				atomic_load(&process->thread_count, ATOMIC_ACQUIRE),
+				process->exit_status);
+		kobject_put(&process->object);
+		kobject_put(&object->object);
+	}
+	kobject_reap(CAP_TABLE_DEFAULT_QUOTA * 4);
+	return buddy_allocated_pages() == baseline ? 0 : -ENOMEM;
+}
+
+typedef enum {
+	ENDPOINT_BLOCK_RECEIVE_WAKE,
+	ENDPOINT_BLOCK_SEND_WAKE,
+	ENDPOINT_BLOCK_EXPIRED,
+	ENDPOINT_BLOCK_FUTURE,
+	ENDPOINT_BLOCK_CANCEL,
+	ENDPOINT_BLOCK_SHUTDOWN,
+	ENDPOINT_BLOCK_OWNER_DEATH,
+	ENDPOINT_BLOCK_RECEIVE_RETRY,
+} endpoint_block_case_t;
+
+static void test_wait_for_endpoint_waiter(endpoint_t *endpoint,
+		bool sender) {
+	uint64_t deadline = clocksource_ns() + TEST_WATCHDOG_TIMEOUT;
+	endpoint_inspect_t inspect;
+	do {
+		if(endpoint_inspect(endpoint, &inspect) != 0)
+			panic("test: endpoint waiter inspect failed");
+		if(sender ? inspect.send_waiter_count == 1
+				: inspect.receive_waiter_count == 1)
+			return;
+		asm volatile("hlt");
+	} while(clocksource_ns() < deadline);
+	panic("test: endpoint waiter did not publish send=%u receive=%u",
+		inspect.send_waiter_count, inspect.receive_waiter_count);
+}
+
+static int64_t run_endpoint_block_case(endpoint_block_case_t test_case) {
+	uint64_t baseline = buddy_allocated_pages();
+	process_t *process;
+	thread_t *thread = create_test_process(&__ring3_endpoint_wait,
+		incbin_sizeof(ring3_endpoint_wait), &process);
+	volatile uint64_t *control;
+	memory_object_t *control_object = test_map_control_page(process, &control);
+	endpoint_limits_t limits = {
+		.queue_depth = 1,
+		.maximum_inline_bytes = 8,
+		.maximum_queued_inline_bytes = 8,
+	};
+	endpoint_t *endpoint;
+	if(endpoint_create(process->resource_account, PROCESS_RESOURCE_ENDPOINT_FIXED,
+			PROCESS_RESOURCE_QUEUED_MESSAGE, &limits, &endpoint) != 0
+			|| endpoint_bind_owner(endpoint, process) != 0)
+		panic("test: blocking endpoint setup failed");
+	cap_handle_t endpoint_handle;
+	if(capability_install(&process->capabilities, endpoint_kobject(endpoint),
+			CAP_RIGHT_ENDPOINT_ALL, 0, &endpoint_handle) != 0)
+		panic("test: blocking endpoint install failed");
+	control[0] = endpoint_handle;
+	control[1] = UINT64_MAX;
+	control[2] = 0;
+	control[3] = test_case == ENDPOINT_BLOCK_SEND_WAKE ? 2
+		: test_case == ENDPOINT_BLOCK_RECEIVE_RETRY ? 3 : 1;
+
+	wait_token_object_t *token = NULL;
+	if(test_case == ENDPOINT_BLOCK_EXPIRED) control[1] = 0;
+	if(test_case == ENDPOINT_BLOCK_FUTURE)
+		control[1] = clocksource_ns() + TIME_1MS;
+	if(test_case == ENDPOINT_BLOCK_CANCEL) {
+		cap_handle_t token_handle;
+		if(wait_token_object_create(&token) != 0
+				|| capability_install(&process->capabilities, &token->object,
+					CAP_RIGHT_WAIT_BIND | CAP_RIGHT_WAIT_CANCEL | CAP_RIGHT_CLOSE,
+					0, &token_handle) != 0)
+			panic("test: blocking endpoint token setup failed");
+		control[2] = token_handle;
+	}
+
+	endpoint_message_header_t header = {
+		.transaction_tag = 0x1234,
+		.user_cookie = 0x5678,
+		.opcode = 9,
+	};
+	if(test_case == ENDPOINT_BLOCK_SEND_WAKE
+			|| test_case == ENDPOINT_BLOCK_RECEIVE_RETRY) {
+		if(endpoint_send(endpoint, process->resource_account,
+				PROCESS_RESOURCE_QUEUED_MESSAGE, &header, "wake", 4) != 0)
+			panic("test: blocking endpoint prefill failed");
+	}
+	if(thread_start(thread) != 0) panic("test: blocking endpoint start failed");
+
+	if(test_case == ENDPOINT_BLOCK_RECEIVE_WAKE) {
+		test_wait_for_endpoint_waiter(endpoint, false);
+		if(endpoint_send(endpoint, process->resource_account,
+				PROCESS_RESOURCE_QUEUED_MESSAGE, &header, "wake", 4) != 0)
+			panic("test: blocking receive wake failed");
+	} else if(test_case == ENDPOINT_BLOCK_SEND_WAKE) {
+		test_wait_for_endpoint_waiter(endpoint, true);
+		char payload[8];
+		uint32_t length;
+		if(endpoint_receive(endpoint, payload, sizeof(payload), &header,
+				&length) != 0 || length != 4)
+			panic("test: blocking send wake failed");
+	} else if(test_case == ENDPOINT_BLOCK_CANCEL) {
+		test_wait_for_endpoint_waiter(endpoint, false);
+		if(wait_token_object_cancel(token) != 0)
+			panic("test: blocking endpoint cancel failed");
+	} else if(test_case == ENDPOINT_BLOCK_SHUTDOWN) {
+		test_wait_for_endpoint_waiter(endpoint, false);
+		if(endpoint_shutdown(endpoint, ENDPOINT_SHUTDOWN_SEND) != 0)
+			panic("test: blocking endpoint shutdown failed");
+	} else if(test_case == ENDPOINT_BLOCK_OWNER_DEATH) {
+		test_wait_for_endpoint_waiter(endpoint, false);
+		if(endpoint_owner_dead(endpoint) != 0)
+			panic("test: blocking endpoint owner death failed");
+	}
+
+	int64_t status = wait_for_process_dead(process);
+	int64_t expected = test_case == ENDPOINT_BLOCK_EXPIRED
+		|| test_case == ENDPOINT_BLOCK_FUTURE ? -ETIMEDOUT
+		: test_case == ENDPOINT_BLOCK_CANCEL ? -ECANCELED
+		: test_case == ENDPOINT_BLOCK_SHUTDOWN
+			|| test_case == ENDPOINT_BLOCK_OWNER_DEATH ? -EPIPE : 0;
+	endpoint_inspect_t inspect;
+	if(endpoint_inspect(endpoint, &inspect) != 0
+			|| inspect.send_waiter_count != 0 || inspect.receive_waiter_count != 0)
+		panic("test: blocking endpoint waiter leak");
+	if(token) wait_token_object_put(token);
+	kobject_put(&thread->object);
+	kobject_put(&process->object);
+	kobject_put(&control_object->object);
+	endpoint_put(endpoint);
+	kobject_reap(CAP_TABLE_DEFAULT_QUOTA * 4);
+	return status == expected && buddy_allocated_pages() == baseline ? 0 : -EINVAL;
+}
+
+static int64_t test_endpoint_blocking(void) {
+	for(endpoint_block_case_t test_case = ENDPOINT_BLOCK_RECEIVE_WAKE;
+			test_case <= ENDPOINT_BLOCK_RECEIVE_RETRY; test_case++)
+		if(run_endpoint_block_case(test_case) != 0) return -EINVAL;
+	return 0;
+}
+
 static int64_t test_kernel_half_fault(void) {
 	return do_test_ring3(&__ring3_fault, incbin_sizeof(ring3_fault),
 		-INTERRUPT_VECTOR_PAGE_FAULT);
@@ -527,6 +982,12 @@ static int64_t test_remote_tlb_shootdown(void) {
 	if(status == -EAGAIN) return status;
 	if(status != -INTERRUPT_VECTOR_PAGE_FAULT) return -EINVAL;
 	return buddy_allocated_pages() == baseline ? 0 : -ENOMEM;
+}
+
+static int64_t test_cooperative_tlb_service(void) {
+	uint64_t before = paging_test_cooperative_services();
+	paging_test_service_local_request();
+	return paging_test_cooperative_services() == before + 1 ? 0 : -EIO;
 }
 
 static int64_t test_capability_probe(void) {
@@ -1251,6 +1712,59 @@ static int64_t test_wqueue_blocked_races(void) {
 	return 0;
 }
 
+static int64_t test_registration_wake_before_switch(void) {
+	atomic_store(&g_wait_hook_action, WAIT_HOOK_REGISTRATION_EARLY_WAKE,
+		ATOMIC_RELEASE);
+	int64_t result = do_test_ring3(&__ring3_wait_hook,
+		incbin_sizeof(ring3_wait_hook), WAIT_RESULT_CONDITION);
+	atomic_store(&g_wait_hook_action, WAIT_HOOK_NONE, ATOMIC_RELEASE);
+	return result;
+}
+
+static int64_t test_registration_token_cancel(void) {
+	atomic_store(&g_registration_wait_token, NULL, ATOMIC_RELEASE);
+	atomic_store(&g_wait_hook_action, WAIT_HOOK_TOKEN_CANCEL, ATOMIC_RELEASE);
+	process_t *process;
+	thread_t *thread = create_test_process(&__ring3_wait_hook,
+		incbin_sizeof(ring3_wait_hook), &process);
+	if(thread_start(thread) != 0)
+		panic("test: token waiter thread_start failed");
+	wait_until_thread_blocked(thread);
+	wait_token_object_t *token = atomic_load(&g_registration_wait_token,
+		ATOMIC_ACQUIRE);
+	if(!token || wait_token_object_cancel(token) != 0)
+		panic("test: token waiter cancel failed");
+	wait_token_object_put(token);
+	atomic_store(&g_registration_wait_token, NULL, ATOMIC_RELEASE);
+	int64_t status = wait_for_process_dead(process);
+	kobject_put(&thread->object);
+	kobject_put(&process->object);
+	return status == WAIT_RESULT_CANCELED ? 0 : -EINVAL;
+}
+
+static int64_t test_registration_token_terminate(void) {
+	atomic_store(&g_registration_wait_token, NULL, ATOMIC_RELEASE);
+	atomic_store(&g_wait_hook_action, WAIT_HOOK_TOKEN_TERMINATE, ATOMIC_RELEASE);
+	process_t *process;
+	thread_t *thread = create_test_process(&__ring3_wait_hook,
+		incbin_sizeof(ring3_wait_hook), &process);
+	if(thread_start(thread) != 0)
+		panic("test: token termination thread_start failed");
+	wait_until_thread_blocked(thread);
+	wait_token_object_t *token = atomic_load(&g_registration_wait_token,
+		ATOMIC_ACQUIRE);
+	if(!token || thread_terminate(thread) != 0)
+		panic("test: token waiter terminate failed");
+	int64_t status = wait_for_process_dead(process);
+	if(wait_token_object_cancel(token) != 0)
+		panic("test: detached token cancel failed");
+	wait_token_object_put(token);
+	atomic_store(&g_registration_wait_token, NULL, ATOMIC_RELEASE);
+	kobject_put(&thread->object);
+	kobject_put(&process->object);
+	return status == 0 ? 0 : -EINVAL;
+}
+
 static int64_t test_wqueue_lifecycle(void) {
 	wq_id_t first;
 	if(wq_create(2, &first) != 0) panic("test: wqueue create failed");
@@ -1484,6 +1998,14 @@ typedef struct {
 
 static const test_case_t g_tests[] = {
 	{ "smoke",             test_smoke, 1 },
+	{ "copy_to_user",      test_copy_to_user, 1 },
+	{ "phase3_nonblocking", test_phase3_nonblocking, 1 },
+	{ "futex_abi",         test_futex_abi, 1 },
+	{ "futex_fifo_count",  test_futex_fifo_count, 2 },
+	{ "futex_unmap_remap", test_futex_unmap_remap, 2 },
+	{ "futex_as_isolation", test_futex_address_space_isolation, 2 },
+	{ "futex_death_cleanup", test_futex_death_cleanup, 2 },
+	{ "endpoint_blocking", test_endpoint_blocking, 2 },
 	{ "kernel_half_fault", test_kernel_half_fault, 1 },
 	{ "sealed_write",      test_sealed_write, 1 },
 	{ "nx_stack_exec",     test_nx_stack_exec, 1 },
@@ -1494,6 +2016,7 @@ static const test_case_t g_tests[] = {
 	{ "multithread",       test_multithread, 1 },
 	{ "remote_stop",       test_remote_stop, 2 },
 	{ "remote_tlb",        test_remote_tlb_shootdown, 2 },
+	{ "cooperative_tlb",   test_cooperative_tlb_service, 1 },
 	{ "capability_probe",  test_capability_probe, 1 },
 	{ "mapped_cap_exit",   test_mapped_cap_exit, 1 },
 	{ "remote_map_gate",   test_remote_map_operation_gate, 1 },
@@ -1506,6 +2029,9 @@ static const test_case_t g_tests[] = {
 	{ "dead_inspect",      test_dead_process_inspect_and_operation_gate, 1 },
 	{ "as_last_release",   test_address_space_last_release_handoff, 1 },
 	{ "sched_commit_exit", test_scheduler_commit_exit, 1 },
+	{ "wait_early_wake",   test_registration_wake_before_switch, 1 },
+	{ "wait_token_cancel", test_registration_token_cancel, 1 },
+	{ "wait_token_terminate", test_registration_token_terminate, 1 },
 	{ "wqueue_blocked",    test_wqueue_blocked_races, 2 },
 	{ "wqueue_lifecycle",  test_wqueue_lifecycle, 1 },
 	{ "sparse_pt_reclaim", test_sparse_page_table_reclaim, 1 },
@@ -1620,7 +2146,7 @@ static uint32_t test_order_hash(const test_case_t *tests, size_t n) {
 	uint32_t total_failures = 0;
 	uint32_t total_executed = 0;
 	uint32_t total_skipped = 0;
-		test_case_t queue[32];
+	test_case_t queue[64];
 	if(g_test_count > sizeof(queue) / sizeof(queue[0]))
 		panic("test: too many tests for queue");
 
@@ -1670,12 +2196,14 @@ static uint32_t test_order_hash(const test_case_t *tests, size_t n) {
 	}
 
 	uint64_t final_pages = buddy_allocated_pages();
+	uint64_t cooperative_tlb = paging_test_cooperative_services();
 	bool passed = total_failures == 0 && final_pages == start_pages;
 
 	printk("test: complete iterations=%d executed=%u skipped=%u failures=%u "
-		"pages=%lu/%lu seed=%u inject=%x %s\n", TEST_ITERATIONS,
+		"pages=%lu/%lu cooperative_tlb=%lu seed=%u inject=%x %s\n",
+		TEST_ITERATIONS,
 		total_executed, total_skipped, total_failures,
-		final_pages, start_pages, (uint32_t)QEMU_TEST_SEED,
+		final_pages, start_pages, cooperative_tlb, (uint32_t)QEMU_TEST_SEED,
 		(uint32_t)QEMU_TEST_INJECT_MASK,
 		passed ? "PASS" : "FAIL");
 

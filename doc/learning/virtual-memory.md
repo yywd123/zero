@@ -4,7 +4,8 @@
 
 ## 页表结构
 
-当前 Zero 使用 x86_64 标准 4 级分页（暂不支持 LA57 5 级分页）：
+当前 Zero 只使用x86_64标准四级分页。固件已启用LA57五级分页时会在boot早期panic；运行时代码
+不保留看似可用但未经验证的五级分支：
 
 ```text
 虚拟地址（48-bit）
@@ -32,7 +33,9 @@
 
 - 用户态代码只能访问低半地址。
 - 内核使用 higher-half 映射访问所有物理内存（物理地址 + `g_machine_conf.vmem_higher_half_mask`）。
-- 用户 PGD 的高半部分（PAGE_TABLE_KERNEL_HALF_INDEX 及以上）直接复制内核 PGD，保证内核代码在切换地址空间后仍可运行。
+- 用户PGD实际是PML4 root。其`[256,511]`直接复制内核PML4高半，保证切换地址空间后内核仍可运行。
+- 代码中的`p4d_t`/`paging_p4d_offset()`在当前四级模式是folded命名：没有真实PML5层，helper实际
+  选择PML4 entry。它不表示LA57已部分支持。
 - 所有公共 map/protect/unmap/translate 入口都验证 canonical virtual address；物理地址还
   必须落在 CPUID `MAXPHYADDR` 内，调用者错误不会被页表索引静默截断。
 
@@ -58,6 +61,10 @@ int paging_unmap(pgd_t *pgd, vaddr);                       // 取消映射
 int paging_translate(pgd_t *pgd, vaddr, *out_paddr);       // 虚拟地址 → 物理地址
 void paging_destroy_user_root(pgd_t *pgd);                 // 销毁整个用户 PGD
 ```
+
+不能把当前复制PML4 `[256,511]`的做法原样用于LA57。五级分页下CR3 root是PML5，同一entry范围
+代表57-bit高半。未来若支持LA57，需要独立的private user PML4和kernel PML4，通常分别挂到
+`PML5[0]`与`PML5[511]`，并重新验证bootstrap、销毁和TLB协议。
 
 ### 映射时的大页拆分
 

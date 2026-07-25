@@ -7,11 +7,14 @@
 
 - Phase 0 并发基础、Phase 1 最小 Ring 3 和 Phase 2 capability/多线程代码候选已经完成。
 - 当前 dirty tree 的软件与 QEMU Gate 为 **PASS**。
-- clean-commit code-candidate manifest 为 **PENDING**。
+- clean-commit milestone snapshot 为 **PENDING**。
 - 非 OVMF 和真机硬件发布矩阵为 **PENDING**。
-- Phase 3 endpoint、immutable memory slice、formal wait registration、一次性 wait token 和 private
-  futex 的架构语义已确认；精确 syscall/descriptor/rights/limit 仍待 ABI review，当前只有内部
-  `wqueue`/`ipcbuf` 原型且禁止直接公开。用户 waitset 保留到 Phase 6。
+- Phase 3 V1 的 syscall `25..34`、descriptor、rights 和 object type ABI 已冻结并在当前dirty tree完整
+  开放：memory slice `25`、bounded endpoint create/send/receive/shutdown/inspect `26..30`、wait-token
+  create/cancel `31/32`、process-private futex wait/wake `33/34`。
+- Endpoint WAIT支持absolute monotonic deadline、一次性cancel token和attachment source incarnation
+  dependency；deadline、endpoint/futex source、unmap/process death和thread teardown竞争同一formal wait
+  terminal CAS。用户waitset、notification、call和completion仍保留到Phase 6。
 - 最新外部复审未发现核心数据结构背离当前设计；主要差距均已标记为 Phase 3 或长期性能目标。
 - roadmap 已明确映射长期 `DYING` 到实现 `THREAD_EXITED`，并把内部 `PROCESS_FINALIZING` 归入
   不可逆 teardown；kobject 概念 identity 与完整 deferred-reaper 布局也已区分。
@@ -26,6 +29,12 @@
 - Ring 3、用户异常隔离、user-copy fixup、固定 syscall ABI 和 return-to-user validation。
 - memory object whole-object commit、map/protect/unmap、W^X、seal 和页表回收。
 - capability table、derive/duplicate/move/close/revoke、quota 和 stale-handle 防护。
+- immutable memory slice及现有map/protect/unmap适配；独立resource account、creator-owned endpoint
+  registry、bounded endpoint queue、blocking/nonblocking send/receive、COPY/MOVE attachment escrow、
+  source close/move/revoke dependency和owner-death shutdown。
+- Absolute monotonic deadline queue、一次性wait-token cancel、single-owner formal-wait cleanup以及
+  process-private aligned 32-bit futex；futex key使用不可复用address-space identity+VA，unmap range
+  index在mapping mutation中清除旧waiter。
 - 每 address-space 用户页表锁、共享 kernel paging lock 和 generation-based TLB shootdown。
 - buddy、SLUB、kmalloc、EFI memory map、ACPI、APIC/IOAPIC、PCI 和 boot-time AHCI 诊断 Gate。
 - fatal IST lane、remote CPU stop ACK、有界 emergency serial 和机器化 release artifact Gate。
@@ -69,14 +78,37 @@ ACTIVE -> DRAINING -> QUIESCENT -> DEAD
 - `paging_lock` 是 raw IRQ-safe lock，尚未进入 ranked lockdep。
 - `address_space_t` 仍暴露 PGD；resident CPU mask、per-AS generation、range batching、PCID、CPU
   hotplug 和动态 kernel 顶层传播尚未实现。
+- 当前只支持四级分页并在boot早期拒绝`CR4.LA57`；已删除会误导为部分支持的五级页表分支。未来
+  LA57必须重新设计PML5 user/kernel root边界，不能复用四级PML4 `[256,511]`复制逻辑。
 - capability derivation 使用全局锁；当前 quota/depth 上限保证有界，但不承诺大规模 SMP 或
   hard real-time。
 - AHCI 只做 boot-time IDENTIFY 与 teardown，不绑定设备、不提供块服务。
 - `wqueue`/`ipcbuf` 使用全局 ID 且没有 process owner、rights 或 quota；`ipcbuf` 映射固定 RW+NX，
   不存在 executable bypass，但仍绕过 memory-object authority/seal，禁止直接开放给 ring 3。
 - weak reference、SLUB adaptive order、通用 object revoke callback 均为后续架构工作。
+- Phase 3只实现private futex；shared/PI/robust/requeue/wake-op仍未开放。Endpoint不提供waitset、async
+  call、reply capability或completion object，这些属于Phase 6。
+- Deadline由当前100 Hz APIC timer驱动，首次实现保证不提前到期但可能在下一个timer tick完成；若以后
+  需要更细粒度，再评估one-shot/TSC deadline优化，不改变absolute deadline语义。
 
-## 当前验证
+## 当前 Phase 3 验证
+
+- Host tests：`21/21`，含resource account、formal wait cleanup ownership、deadline、wait-token、memory
+  slice、endpoint waiter、capability dependency/table teardown、adapter和private futex key。
+- 永久QEMU表为`42 tests`。Release 100轮：`executed=4200 skipped=0 failures=0 pages=131/131`；Release
+  injection mask `7` 10轮Gate连续通过，并另有30轮`executed=1260`压力通过。
+- 1/2/8 CPU Release注入各5轮：单核`executed=170 skipped=40 failures=0 pages=67/67`，remote-only项目
+  按设计skip；2核和8核均`executed=210 skipped=0 failures=0`，pages分别`88/88`、`216/216`。
+- xAPIC Release 2轮与EFI relocation 2轮均`executed=84 skipped=0 failures=0`；四组合GCC/Clang x
+  Debug/Release build、LTO、artifact test-isolation和EFI reproducibility通过。
+- Ring3 Phase 3覆盖nonblocking基础、blocking endpoint实际send/receive wake、expired/future timeout、
+  cancel、shutdown/owner death、EMSGSIZE/copyout retry，以及futex mismatch/token ordering、FIFO/count、
+  unmap/remap ABA、同VA跨address-space隔离和thread/process death cleanup。
+- Gate中关闭了formal-wait双cleanup ownership、process exit/user-return barrier、futex invalidation reader
+  cycle，以及关中断syscall等待user-return writer时无法响应TLB mailbox的进展环；后者现在协作服务
+  本CPU pending TLB request，仍保留完整target/PGD校验和ACK。
+
+## Phase 2 历史验证
 
 - `make build-matrix`：GCC/Clang × Debug/Release PASS；每组 host tests `12/12`，LTO、artifact、
   production test-isolation 和 EFI reproducibility PASS。
@@ -93,13 +125,13 @@ ACTIVE -> DRAINING -> QUIESCENT -> DEAD
 
 ## 发布边界
 
-正式 code-candidate 只能在已提交且 clean 的工作树运行：
+阶段性 milestone snapshot 只能在已提交且 clean 的工作树运行：
 
 ```sh
-make phase2-release-candidate
+make milestone-snapshot
 ```
 
-当前工作树未提交，因此不能生成或宣称 clean-commit manifest。
+当前工作树未提交，因此不能生成或宣称 clean-commit milestone snapshot。
 
 QEMU/q35/OVMF Gate 不替代以下外部证据：
 
@@ -110,11 +142,14 @@ QEMU/q35/OVMF Gate 不替代以下外部证据：
 
 ## 下一阶段
 
-1. 提交并在 clean tree 运行 `make phase2-release-candidate`。
+1. 提交并在 clean tree 运行 `make milestone-snapshot`。
 2. 并行推进并归档正式硬件矩阵；它不替代也不阻塞已经明确的软件架构工作。
-3. Review `doc/dev/phase3-v1-abi.md` 中的 `PROPOSED` 编号、layout、rights 和 limit。
-4. 按 `doc/dev/phase-workflow.md` 依次落地公共头文件、底层机制、endpoint 和 futex 实现。
-5. 扩大 CPU、mapping 或实时目标前，再实施 resident mask、range shootdown 和 derivation lock 分片。
+3. 将当前Phase 3 dirty tree整理为已提交版本，并在clean tree运行`make milestone-snapshot`；
+   dirty tree结果不能替代clean milestone snapshot。
+4. 扩大 CPU、mapping 或实时目标前，再实施 resident mask、range shootdown、kernel paging lock-domain
+   cleanup和derivation lock分片。
+5. 按Phase 4推进init、spawn和registry；syscall interception只保留已确认roadmap设计，不提前塞入
+   Phase 3发布面。
 
 ## 相关文档
 

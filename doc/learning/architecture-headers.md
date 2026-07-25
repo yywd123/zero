@@ -4,7 +4,7 @@
 
 ## 问题
 
-x86_64 架构有特定类型（如 `pgd_t`、`pte_t`、`pud_t`）和底层操作（如 `paging_invlpg`、`paging_is_la57`），这些类型和操作在通用内核代码中也会用到。但是：
+x86_64 架构有特定类型（如 `pgd_t`、`pte_t`、`pud_t`）和底层操作（如 `paging_invlpg`），这些类型和操作在通用内核代码中也会用到。但是：
 
 - 通用调用者（如调度器、内存管理器）依赖的是 paging 功能，而不是"x86_64 分页"。
 - 如果每个调用者都写 `#include <arch/x86_64/kernel/paging.h>`，未来移植到其他架构时需要修改所有包含点。
@@ -25,7 +25,7 @@ include/kernel/paging.h             （通用入口）
 include/arch/x86_64/kernel/paging.h （架构补充）
     - 定义 x86_64 专属类型（pgd_t / pte_t / ...）
     - 定义页表常量（PAGE_P / PAGE_RW / ...）
-    - 声明架构底层操作（paging_invlpg / paging_is_la57）
+    - 声明架构底层操作（如`paging_invlpg`）
 ```
 
 搜索路径 `-Iinclude/arch/x86_64` 被放在 `-Iinclude` 之后，所以 `#include_next` 会跳过 `include/kernel/paging.h` 自身，从 `include/arch/x86_64/kernel/paging.h` 继续。

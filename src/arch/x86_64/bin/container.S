@@ -19,6 +19,12 @@ IMPORT_BIN(ring3_spin, "src/arch/x86_64/bin/ring3_spin.bin")
 IMPORT_BIN(ring3_self_unmap_code, "src/arch/x86_64/bin/ring3_self_unmap_code.bin")
 IMPORT_BIN(ring3_self_protect_stack, "src/arch/x86_64/bin/ring3_self_protect_stack.bin")
 IMPORT_BIN(ring3_wait_hook, "src/arch/x86_64/bin/ring3_wait_hook.bin")
+IMPORT_BIN(ring3_phase3_nonblocking, "src/arch/x86_64/bin/ring3_phase3_nonblocking.bin")
+IMPORT_BIN(ring3_futex_abi, "src/arch/x86_64/bin/ring3_futex_abi.bin")
+IMPORT_BIN(ring3_futex_wait, "src/arch/x86_64/bin/ring3_futex_wait.bin")
+IMPORT_BIN(ring3_futex_result, "src/arch/x86_64/bin/ring3_futex_result.bin")
+IMPORT_BIN(ring3_futex_remap, "src/arch/x86_64/bin/ring3_futex_remap.bin")
+IMPORT_BIN(ring3_endpoint_wait, "src/arch/x86_64/bin/ring3_endpoint_wait.bin")
 #endif
 
 .section ".note.GNU-stack"

@@ -606,6 +606,9 @@ derivation tree 必须有界：
 ### 专题影响
 
 - `debugging.md` 的 authorization lease 是 target debug capability subtree 的 parent，可一次 revoke 全部 sessions/rights。
+- `syscall-interception.md` 的 target session使用独立可撤销lease；该lease可以来自debug attach
+  authority，也可以来自仅能绑定新child的spawn-time ABI authority，不能因共同使用target identity
+  和expiry模型而互相隐式升级rights。
 - `device.md` 的 group claim 是 member resource capabilities 的 parent，group revoke 覆盖全部 descendants。
 - `services.md` 的 publication lease 和 client authority 是否绑定同一 subtree 需要协议明确。
 - `ipc.md` 的 capability attachments 必须在 message transaction 中建立 lineage。

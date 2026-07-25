@@ -2,7 +2,7 @@
  * UEFI 启动入口
  *
  * 职责: 从 UEFI 固件接收控制权,完成 ELF 动态重定位（relocate_kernel）、
- *       读取加载选项（load_cmdline）、探测 CPU 特性（LA57 / PDPE1GB）、
+ *       读取加载选项（load_cmdline）、拒绝 LA57 固件模式并探测 PDPE1GB、
  *       构建早期 higher-half 页表,最后跳转到高半地址继续执行 kernel_main
  *
  * 启动流程:
@@ -167,13 +167,12 @@ static void relocate_kernel(Elf64_Dyn *dynamic, uintptr_t image_base) {
 }
 
 void probe_machine_features() {
-	//	检测 LA57
 	uint64_t cr4;
 	uint32_t eax, ebx, ecx, edx;
 	uintptr_t vmem_higher_half_mask = 0xffff800000000000;
 	asm volatile("mov %%cr4, %0" : "=r"(cr4));
 	if(cr4 & (1 << 12)) {
-		panic("Phase 1 requires four-level paging; LA57 firmware mode unsupported");
+		panic("Zero supports only four-level paging; LA57 firmware mode unsupported");
 	}
 	cpu_validate_required_features();
 	g_machine_conf.vmem_higher_half_mask = vmem_higher_half_mask;
@@ -198,8 +197,7 @@ void probe_machine_features() {
 	io_wrmsr(MSR_EFER, io_rdmsr(MSR_EFER) | EFER_NXE);
 
 	printk("machine_features:\n");
-	printk("  LA57: %s\n",
-								g_machine_conf.config0 & MC_0_USE_LA57 ? "yes" : "no");
+	printk("  paging: four-level (LA57 rejected)\n");
 	printk("  PDPE1GB: %s\n",
 								g_machine_conf.config0 & MC_0_PDPE1GB ? "yes" : "no");
 	printk("  physical address bits: %u\n",

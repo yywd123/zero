@@ -1,15 +1,19 @@
 #include <kernel/syscall.h>
 
 #include <kernel/cpu.h>
+#include <kernel/endpoint_capability.h>
 #include <kernel/intr.h>
 #include <kernel/io.h>
+#include <kernel/futex.h>
 #include <kernel/log.h>
 #include <kernel/process.h>
 #include <kernel/sched.h>
 #include <kernel/user_copy.h>
+#include <kernel/wait_token_capability.h>
 
 #include <mm/memory_object.h>
 #include <mm/memory_capability.h>
+#include <mm/memory_slice_capability.h>
 
 #include <utils/memutils.h>
 #include <utils/debug.h>
@@ -347,6 +351,47 @@ static struct intr_regs_frame *syscall_handler(
 		case SYSCALL_THREAD_INSPECT:
 			frame->regs.rax = syscall_thread_inspect(process, frame->regs.rdi);
 			break;
+		case SYSCALL_MEMORY_SLICE_CREATE:
+			frame->regs.rax = memory_slice_capability_create_syscall(process,
+				frame->regs.rdi);
+			break;
+		case SYSCALL_ENDPOINT_CREATE:
+			frame->regs.rax = endpoint_capability_create_syscall(process,
+				frame->regs.rdi);
+			break;
+		case SYSCALL_ENDPOINT_SEND:
+			frame->regs.rax = endpoint_capability_send_syscall(process,
+				frame->regs.rdi, frame->regs.rsi);
+			break;
+		case SYSCALL_ENDPOINT_RECEIVE:
+			frame->regs.rax = endpoint_capability_receive_syscall(process,
+				frame->regs.rdi, frame->regs.rsi);
+			break;
+		case SYSCALL_ENDPOINT_SHUTDOWN:
+			frame->regs.rax = endpoint_capability_shutdown(process,
+				frame->regs.rdi, frame->regs.rsi);
+			break;
+		case SYSCALL_ENDPOINT_INSPECT:
+			frame->regs.rax = endpoint_capability_inspect_syscall(process,
+				frame->regs.rdi, frame->regs.rsi);
+			break;
+		case SYSCALL_WAIT_TOKEN_CREATE:
+			frame->regs.rax = wait_token_capability_create_syscall(process,
+				frame->regs.rdi);
+			break;
+		case SYSCALL_WAIT_CANCEL:
+			frame->regs.rax = wait_token_capability_cancel(process,
+				frame->regs.rdi);
+			break;
+		case SYSCALL_FUTEX_WAIT:
+			frame->regs.rax = futex_wait_syscall(process, frame->regs.rdi,
+				frame->regs.rsi, frame->regs.rdx, frame->regs.r10,
+				frame->regs.r8, frame->regs.r9);
+			break;
+		case SYSCALL_FUTEX_WAKE:
+			frame->regs.rax = futex_wake_syscall(process, frame->regs.rdi,
+				frame->regs.rsi, frame->regs.rdx);
+			break;
 		default:
 			frame->regs.rax = (uint64_t)-ENOSYS;
 			break;
@@ -356,6 +401,7 @@ static struct intr_regs_frame *syscall_handler(
 }
 
 void syscall_init(void) {
+	futex_init();
 	if(intr_register_handler(SYSCALL_VECTOR, syscall_handler, NULL) != 0)
 		panic("syscall: failed to register syscall vector");
 }

@@ -15,9 +15,15 @@
 
 typedef enum {
 	KOBJECT_TYPE_MEMORY_OBJECT = 1,
-	KOBJECT_TYPE_PROCESS,
-	KOBJECT_TYPE_THREAD,
+	KOBJECT_TYPE_PROCESS = 2,
+	KOBJECT_TYPE_THREAD = 3,
+	KOBJECT_TYPE_MEMORY_SLICE = 4,
+	KOBJECT_TYPE_ENDPOINT = 5,
+	KOBJECT_TYPE_WAIT_TOKEN = 6,
 } kobject_type_t;
+
+#define KOBJECT_TYPE_FIRST KOBJECT_TYPE_MEMORY_OBJECT
+#define KOBJECT_TYPE_LAST KOBJECT_TYPE_WAIT_TOKEN
 
 typedef enum {
 	KOBJECT_LIVE,
@@ -57,3 +63,8 @@ int kobject_begin_close(kobject_t *object);
 void kobject_put(kobject_t *object);
 /* 在无 ranked lock 的 scheduler/idle 安全点执行有界物理析构。 */
 void kobject_reap(size_t budget);
+
+#ifdef ZERO_HOST_TEST
+typedef bool (*kobject_test_retire_t)(kobject_t *object);
+void kobject_set_test_retire(kobject_test_retire_t retire);
+#endif

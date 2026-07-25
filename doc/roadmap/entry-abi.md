@@ -438,6 +438,9 @@ Phase 1 不直接以 `SYSCALL/SYSRET` 作为唯一入口。
 - syscall entry 必须验证 saved CS/CPL 确实来自用户态。
 - entry 后必须在可信 kernel stack 上保存完整且可验证的用户返回 context。
 - syscall dispatcher 不能依赖调用来自 interrupt gate 还是未来 `SYSCALL` path。
+- entry mechanism、CPU execution mode、process syscall ABI identity 和 interception policy 必须保持
+  正交；software interrupt 或 `SYSCALL` 只说明 transport，不能单独决定使用 Zero、Linux 或模拟
+  ABI。
 - 用户传入 syscall number、handle、pointer 和 length 在使用前都必须验证。
 - 返回 ring 3 前必须验证 RIP、RSP、selectors、RFLAGS 和 canonical/user range。
 - 初期 `IRETQ` 路径不得直接信任用户可控 frame 字段。
@@ -461,6 +464,18 @@ Phase 1 不直接以 `SYSCALL/SYSRET` 作为唯一入口。
 - `SYSCALL` fast path 的 GS/per-CPU scratch state 和用户 RSP 保存方案。
 - `SYSRETQ` 允许使用的条件和强制 `IRETQ` fallback 列表。
 - 是否长期保留 interrupt-gate path 作为兼容、测试和 fallback 入口。
+
+### Syscall Interception 扩展边界
+
+未来授权的 syscall interception 使用 kernel-owned、versioned architectural frame snapshot，不把
+内核栈上的原始 `intr_regs_frame` 布局暴露为用户 ABI。snapshot 可以保存完整用户可见 GPR、RIP、
+RSP 和 RFLAGS，但 reply 只能按 session rights、处理阶段和显式 write mask 回写，随后仍经过本文件
+定义的集中 user-return validation。
+
+Zero 继续只支持 64 位内核和 64 位用户执行环境。多 ABI 支持不等于加入 x86 compatibility mode：
+64 位 runtime/interceptor 可以模拟 i386 syscall calling convention 和 ILP32 data model，但这不提供
+ELF32 execution、`SYSENTER`、32 位 `int 0x80` 硬件入口或 32 位 signal/return frame。完整设计和
+低 4 GiB guest pointer 规则见 `syscall-interception.md`。
 
 ## Syscall Register 与 Error ABI
 

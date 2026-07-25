@@ -1,4 +1,4 @@
-# Phase 2 build / release engineering Gate
+# Build / release engineering Gate
 
 状态：**CODE CANDIDATE SOFTWARE GATE PASS；正式硬件发布 PENDING**
 （2026-07-24）。构建产物门禁已经机器化；固定 Release
@@ -29,8 +29,8 @@ interleaving Gate 均已通过。该状态只覆盖仓库代码和 QEMU 自动 G
 - `clean` 清理整个 generated `output/` 与 NASM `.bin`；`.gdbinit` 是 ignored generated file，
   不再提交开发机绝对路径，需要时由当前 variant 强制重写，`check-gdbinit` 校验其精确 ELF
   路径。
-- `release-manifest` 首先拒绝 dirty tree，并要求同一 commit 的 aggregate Gate token；直接
-  跳过 `phase2-release-candidate` 调用会失败。clean tree 才能按完整 Git commit/tree、工具
+- `archive-milestone-snapshot` 首先拒绝 dirty tree，并要求同一 commit 的 aggregate Gate token；直接
+  跳过 `milestone-snapshot` 调用会失败。clean tree 才能按完整 Git commit/tree、工具
   版本、OVMF hash、SOURCE_DATE_EPOCH、ELF build-id 和 ELF/EFI SHA-256 生成 manifest。
   manifest 明确标为 QEMU/q35/OVMF code candidate，不得冒充正式硬件发布。
 - 归档先复制到同一文件系统的临时目录，重新执行 artifact validation、计算归档副本 hash，
@@ -69,17 +69,20 @@ interleaving Gate 均已通过。该状态只覆盖仓库代码和 QEMU 自动 G
 
 ## 仍需区分的发布边界
 
-- `release-manifest` 只能在已提交、clean tree 的 release candidate 上生成；当前没有正式
-  manifest。
+- milestone manifest 只能在已提交、clean tree 的验证快照上生成；当前没有新的 Phase 3
+  snapshot。
 - OVMF nonpreferred relocation 证明了当前自动平台，不替代不同厂商真实 UEFI、不同 MADT/
   IOAPIC 拓扑和真实硬件证据。硬件 Gate 仍需外部测试记录。
+- 各测试层级的作用、seed/iteration/injection含义、TCG/KVM证据区别、watchdog分类和失败重放流程见
+  `doc/roadmap/testing.md`。默认release Gate继续使用TCG；`ZERO_QEMU_ACCEL=kvm`只用于显式本机压力，
+  不能静默改变归档Gate的执行环境。
 
-正式代码候选入口是 `make phase2-release-candidate`。它在单一有序 recipe 开始时快照 HEAD
+阶段性验证归档入口是 `make milestone-snapshot`。该入口不编码 Phase 名称；它在单一有序 recipe 开始时快照 HEAD
 并检查 clean tree，依次执行全部 Gate，结束时再次检查 HEAD 未变化且工作树仍 clean，才以
-起始 commit 归档 `output/release/<commit>/manifest.txt`。aggregate 显式包含
+起始 commit 归档 `milestone-snapshots/<commit>/` 下的二进制与 `manifest.txt`。aggregate 显式包含
 `release-xapic-gate`、`release-fatal-stop-gate` 与双模式
 `release-partial-ap-fatal-stop-gate`；外层传入 `make -j` 也不能打乱顺序。
-该归档仍不是正式硬件发布 manifest。
+该快照仍不是正式硬件发布 manifest；目录独立于 `output/`，不会被 `make clean` 删除。
 
 ## Paging/TLB 复验补充
 

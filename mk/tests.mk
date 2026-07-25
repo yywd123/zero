@@ -4,12 +4,34 @@ endif
 
 UNITTEST_SRCS := $(call find_files,unittests,,".*\.c$$")
 UNITTEST_CFLAGS := -std=c23 -g -Wall -Wextra -Werror -pthread
-UNITTEST_CFLAGS += -DARCH=\"$(ARCH)\" -DBUILD_TRIPLE=\"$(BUILD_TRIPLE)\"
+UNITTEST_CFLAGS += -DZERO_HOST_TEST -DARCH=\"$(ARCH)\" -DBUILD_TRIPLE=\"$(BUILD_TRIPLE)\"
 UNITTEST_CFLAGS += -Iinclude -Iinclude/arch/$(ARCH) -include include/base.h
 UNITTEST_CFLAGS += -Isrc/third-party/uacpi/include
-UNITTEST_LDFLAGS := -L$(OBJ_DIR) -lzero -Wl,-z,origin,-rpath,'$$ORIGIN'
+HOST_TEST_OBJ_DIR := $(OBJ_DIR)/host-test
+HOST_TEST_C_OBJS := $(patsubst src/%.c,$(HOST_TEST_OBJ_DIR)/src/%.c.o,$(C_SRCS))
+HOST_TEST_AS_OBJS := $(patsubst src/%.S,$(HOST_TEST_OBJ_DIR)/src/%.S.o,$(AS_SRCS))
+HOST_TEST_OBJS := $(HOST_TEST_C_OBJS) $(HOST_TEST_AS_OBJS)
+HOST_TEST_DEPS := $(HOST_TEST_C_OBJS:.o=.d) $(HOST_TEST_AS_OBJS:.o=.o.d)
+HOST_TEST_LIB := $(OBJ_DIR)/libzero-host-test.so
+UNITTEST_LDFLAGS := -L$(OBJ_DIR) -lzero-host-test -Wl,-z,origin,-rpath,'$$ORIGIN'
 
-$(OBJ_DIR)/unittest: $(OBJ_DIR)/libzero.so $(CONFIG_STAMP)
+$(HOST_TEST_OBJ_DIR)/src/%.c.o: src/%.c $(CONFIG_STAMP)
+	@echo "  HOST-CC $@"
+	$(shell mkdir -p $(dir $@))
+	@$(CC) $(CFLAGS) -DZERO_HOST_TEST -o $@ $<
+
+$(HOST_TEST_OBJ_DIR)/src/%.S.o: src/%.S $(CONFIG_STAMP)
+	@echo "  HOST-AS $@"
+	$(shell mkdir -p $(dir $@))
+	@$(CC) $(CFLAGS) -DZERO_HOST_TEST $(AS_DRIVER_FLAGS) -o $@ $<
+
+$(HOST_TEST_LIB): $(BIN_OBJS) $(HOST_TEST_OBJS)
+	@echo "  HOST-LINK $@"
+	@$(CC) $(LDFLAGS) -o $@ $(HOST_TEST_OBJS)
+
+-include $(HOST_TEST_DEPS)
+
+$(OBJ_DIR)/unittest: $(HOST_TEST_LIB) $(CONFIG_STAMP)
 	@echo "  MAKE-UNITTEST $@"
 	@$(CC) $(UNITTEST_CFLAGS) -o $@ $(UNITTEST_SRCS) $(UNITTEST_LDFLAGS)
 
@@ -76,12 +98,12 @@ release-partial-ap-fatal-stop-gate:
 	@ZERO_QEMU_SMP=4 ZERO_QEMU_CPU=max,-x2apic ZERO_QEMU_TIMEOUT=30 \
 		$(MAKE) BUILD_MODE=release run-qemu-partial-ap-fatal-stop
 
-release-manifest: check-clean-tree all check-lto check-release-artifacts check-efi-reproducible
-	@sh scripts/write-release-manifest.sh "$(OBJ_DIR)" "$(BUILD_TRIPLE)" \
+archive-milestone-snapshot: check-clean-tree all check-lto check-release-artifacts check-efi-reproducible
+	@sh scripts/archive-milestone-snapshot.sh "$(OBJ_DIR)" "$(BUILD_TRIPLE)" \
 		"$(SOURCE_DATE_EPOCH)" "$(CC)" "$(OBJCOPY)" "$(OVMF_PATH)" \
-		"$${PHASE2_GATE_COMMIT:-}"
+		"$${MILESTONE_GATE_COMMIT:-}"
 
-phase2-release-candidate:
+milestone-snapshot:
 	@set -eu; \
 		start_commit=$$(git rev-parse HEAD); \
 		$(MAKE) check-clean-tree; \
@@ -100,9 +122,9 @@ phase2-release-candidate:
 			exit 1; \
 		fi; \
 		$(MAKE) check-clean-tree; \
-		PHASE2_GATE_COMMIT=$$start_commit \
+		MILESTONE_GATE_COMMIT=$$start_commit \
 			$(MAKE) BUILD_MODE=release BUILD_ID=git_$$start_commit \
-			release-manifest
+			archive-milestone-snapshot
 
 run-qemu-integration:
 	@$(MAKE) run-qemu-integration-variant QEMU_INTEGRATION_TEST=1 \
@@ -142,11 +164,11 @@ run-unittest: $(OBJ_DIR)/unittest
 	release-xapic-gate release-fatal-stop-gate \
 	release-partial-ap-fatal-stop-gate \
 	run-qemu-relocation-gate run-qemu-relocation-gate-variant \
-	release-manifest phase2-release-candidate run-qemu-integration \
+	archive-milestone-snapshot milestone-snapshot run-qemu-integration \
 	run-qemu-fatal-stop run-qemu-partial-ap-fatal-stop \
 	run-qemu-ahci-quiesce-fatal-stop \
 	run-qemu-integration-variant run-unittest $(OBJ_DIR)/unittest
 
 # Release prerequisites share generated variants for some runtime-only CPU
 # modes. Keep the authoritative aggregate serial when invoked with `make -j`.
-.NOTPARALLEL: phase2-release-candidate
+.NOTPARALLEL: milestone-snapshot

@@ -43,11 +43,11 @@ nonblocking retry 或专用 worker thread，但不能假设已有多源 event lo
 
 Phase 3 公共头文件和实现编码前必须：
 
-1. 在已提交且 clean 的 Phase 2 commit 上运行 `make phase2-release-candidate`。
+1. 在已提交且 clean 的前置 commit 上运行 `make milestone-snapshot`。
 2. 确认 Gate 前后 HEAD 不变且工作树 clean。
-3. 归档 `output/release/<commit>/manifest.txt`。
+3. 归档 `milestone-snapshots/<commit>/` 下的二进制和 `manifest.txt`。
 4. 在 `doc/migration_status.md` 和 build release Gate 中记录实际 commit、manifest 和 scope。
-5. 保持 `scope=code-candidate-qemu-q35-ovmf` 与正式硬件发布边界的区别。
+5. 保持 `scope=validated-software-qemu-q35-ovmf` 与正式硬件发布边界的区别。
 6. 完成公共头文件所需数值的 ABI review；实现相关 limit 和 lock rank 可在对应机制 Gate 前冻结。
 
 非 OVMF 和完整真机矩阵可作为独立发布工作并行推进，不改变 Phase 3 的软件正确性前置要求。
@@ -1045,7 +1045,7 @@ revoke后的旧handle仍遵循通用table状态，可能返回`-EBADF/-ESTALE`�
 
 ## 15. Resource Limits
 
-状态：`PROPOSED`
+状态：`CONFIRMED`（实现级上限，不是永久wire ABI）
 
 初始 review 建议值：
 
@@ -1057,6 +1057,10 @@ revoke后的旧handle仍遵循通用table状态，可能返回`-EBADF/-ESTALE`�
 | queued inline bytes | 16 KiB/endpoint |
 | active blocking registration | 1/thread，语义已确认 |
 | descriptor | 4096 bytes，已冻结基础 ABI |
+| endpoint send waiters | 64/endpoint |
+| endpoint receive waiters | 64/endpoint |
+| private futex bucket waiters | 256/bucket |
+| private futex waiters | 256/address space |
 
 Queued slice bytes按每个attachment暴露的logical length逐项累加，即使多个attachment引用同一
 slice也不去重。Endpoint fixed storage计入lifetime-owner resource account；queued message和escrow
@@ -1067,19 +1071,19 @@ fault-injection结果review，不能把当前实现限制误写为永久wire ABI
 
 ## 16. 锁序和禁止操作
 
-状态：`CONFIRMED` 的原则，新增 rank 数值为 `PROPOSED`
+状态：`CONFIRMED`
 
 建议扩展当前锁序：
 
 ```text
 endpoint/futex wait source       5
-deadline queue                   7   PROPOSED
+deadline queue                   7
 scheduler                       10
 process.state                   20
 address_space.lifecycle         25
 memory_object                   30
 address_space.page_table        40
-futex unmap index               45   PROPOSED
+futex unmap index               45
 capability.derivation           60
 capability.table                70
 ```
@@ -1100,7 +1104,7 @@ derivation->endpoint、page-table->futex bucket或deadline->source的逆序。
 
 状态：`CONFIRMED`
 
-1. 闭合 Phase 2 clean candidate manifest。
+1. 闭合前置阶段的 clean milestone snapshot。
 2. 完成剩余resource limit、mapping syscall复用和lock rank的ABI/实现review。
 3. 实现 fault-safe `copy_to_user` 和 writable-range stabilization Gate。
 4. 实现 formal wait registration、deadline 和 wait-token core。
@@ -1110,7 +1114,7 @@ derivation->endpoint、page-table->futex bucket或deadline->source的逆序。
 8. 接入 capability/memory-slice attachments。
 9. 接入 blocking endpoint、deadline 和 explicit cancel。
 10. 实现 private futex 和 unmap index。
-11. 完成 Phase 3 release Gate 和 clean candidate manifest。
+11. 完成 Phase 3 aggregate Gate 和 clean milestone snapshot。
 
 具体工程方法遵循 `doc/dev/phase-workflow.md`。
 
@@ -1151,13 +1155,13 @@ Phase 3 V1 至少验证：
 - endpoint inspect lifecycle/state flags。
 - `EAGAIN/EMSGSIZE/ECANCELED`数值。
 
-进入公共头文件或对应实现前仍需确认：
+实现review已关闭：
 
-- memory slice复用现有map/unmap/protect syscall的range-aware实现可行性。
-- endpoint/message/waiter/slice-byte和resource-account quota数值。
-- deadline queue和futex index lock rank。
-- receive writable-range stabilization的线性化证明。
-- capability TABLE/ESCROW transaction的commit/abort证明。
+- memory slice复用现有map/unmap/protect syscall并执行range/protection衰减。
+- endpoint/message/slice-byte上限、waiter/deadline/futex resource account和实现级quota均已落地。
+- deadline queue rank `7`、futex range index rank `45`已进入ranked lockdep。
+- receive writable-range stabilization保证copyout成功后才publish target capability/dequeue。
+- capability TABLE/ESCROW及blocking source-incarnation dependency已有commit/abort/teardown测试。
 
-剩余checklist未完成前，本文件是已确认架构和部分冻结ABI的设计事实源，不是已经进入公共头文件
-并可供用户程序依赖的已发布ABI。
+当前ABI和实现已完成dirty-tree软件Gate，但还不是clean、已提交并带manifest的Phase 3发布候选；正式
+milestone snapshot仍必须按`doc/dev/phase-workflow.md`在clean commit上重新执行aggregate Gate。

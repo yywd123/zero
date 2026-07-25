@@ -21,6 +21,8 @@
 
 - trace默认关闭或按 subsystem采样，不作为正确性依赖。
 - debug grant/write/patch、device claim/revoke、root authority delegation等敏感 audit event由内核生成，用户服务不能伪造。
+- syscall interception attach、rights grant、rewrite/emulate/deny、timeout、server death和detach属于敏感
+  audit event；默认record只保存identity、action和result，不记录完整register参数或用户内存内容。
 - syscall、IPC、fault、process exit和service restart通过 debug ID/generation关联。
 - audit记录 grant、renew、expire、revoke、detach和失败结果。
 

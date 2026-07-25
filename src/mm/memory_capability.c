@@ -21,6 +21,18 @@ static int memory_capability_lookup(process_t *process, cap_handle_t handle,
 	return 0;
 }
 
+static int memory_mapping_capability_lookup(process_t *process,
+		cap_handle_t handle, uint64_t rights, kobject_t **out_object) {
+	if(!process || !out_object) return -EINVAL;
+	*out_object = NULL;
+	int ret = capability_lookup(&process->capabilities, handle,
+		KOBJECT_TYPE_MEMORY_OBJECT, rights, out_object);
+	if(ret == -EINVAL)
+		ret = capability_lookup(&process->capabilities, handle,
+			KOBJECT_TYPE_MEMORY_SLICE, rights, out_object);
+	return ret;
+}
+
 int memory_capability_create(process_t *process, size_t size,
 	uint64_t rights, uint32_t flags, cap_handle_t *out_handle) {
 	if(!out_handle) return -EINVAL;
@@ -54,33 +66,49 @@ int memory_capability_map_process(process_t *source_process,
 	cap_handle_t memory_handle, process_t *target_process,
 	uintptr_t vaddr, uint32_t protections) {
 	if(!source_process || !target_process) return -EINVAL;
-	memory_object_t *object = NULL;
-	int ret = memory_capability_lookup(source_process, memory_handle,
+	kobject_t *object = NULL;
+	int ret = memory_mapping_capability_lookup(source_process, memory_handle,
 		CAP_RIGHT_MEMORY_MAP, &object);
-	if(ret == 0) ret = memory_object_map_fixed(&target_process->address_space,
-		object, vaddr, protections);
-	if(object) kobject_put(&object->object);
+	if(ret == 0 && object->type == KOBJECT_TYPE_MEMORY_OBJECT)
+		ret = memory_object_map_fixed(&target_process->address_space,
+			container_of(object, memory_object_t, object), vaddr, protections);
+	else if(ret == 0)
+		ret = memory_slice_map_fixed(&target_process->address_space,
+			container_of(object, memory_slice_t, object), vaddr, protections);
+	if(object) kobject_put(object);
 	return ret;
 }
 
 int memory_capability_unmap(process_t *process, cap_handle_t handle) {
-	memory_object_t *object = NULL;
-	int ret = memory_capability_lookup(process, handle,
+	kobject_t *object = NULL;
+	int ret = memory_mapping_capability_lookup(process, handle,
 		CAP_RIGHT_MEMORY_MAP, &object);
-	if(ret == 0) ret = memory_object_unmap_in(object,
-		&process->address_space);
-	if(object) kobject_put(&object->object);
+	if(ret == 0 && object->type == KOBJECT_TYPE_MEMORY_OBJECT)
+		ret = memory_object_unmap_in(
+			container_of(object, memory_object_t, object),
+			&process->address_space);
+	else if(ret == 0)
+		ret = memory_slice_unmap_in(
+			container_of(object, memory_slice_t, object),
+			&process->address_space);
+	if(object) kobject_put(object);
 	return ret;
 }
 
 int memory_capability_protect(process_t *process, cap_handle_t handle,
 	uint32_t protections) {
-	memory_object_t *object = NULL;
-	int ret = memory_capability_lookup(process, handle,
+	kobject_t *object = NULL;
+	int ret = memory_mapping_capability_lookup(process, handle,
 		CAP_RIGHT_MEMORY_PROTECT, &object);
-	if(ret == 0) ret = memory_object_protect_in(object,
-		&process->address_space, protections);
-	if(object) kobject_put(&object->object);
+	if(ret == 0 && object->type == KOBJECT_TYPE_MEMORY_OBJECT)
+		ret = memory_object_protect_in(
+			container_of(object, memory_object_t, object),
+			&process->address_space, protections);
+	else if(ret == 0)
+		ret = memory_slice_protect_in(
+			container_of(object, memory_slice_t, object),
+			&process->address_space, protections);
+	if(object) kobject_put(object);
 	return ret;
 }
 

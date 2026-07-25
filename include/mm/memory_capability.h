@@ -10,6 +10,7 @@
 #include <kernel/process.h>
 
 #include <mm/memory_object.h>
+#include <mm/memory_slice.h>
 
 int memory_capability_create(process_t *process, size_t size,
 	uint64_t rights, uint32_t flags, cap_handle_t *out_handle);

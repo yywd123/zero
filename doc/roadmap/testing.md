@@ -91,3 +91,117 @@ lifecycle
 - 每个 Phase有独立自动验收集合，不能只以“能启动”作为完成。
 - 每次架构优化必须运行基础路径和fast path等价测试。
 - `git diff --check`、强制全量构建和现有 unit tests继续作为每步最低门槛。
+
+## 测试流程、作用与证据边界
+
+状态：`CONFIRMED`
+
+测试结果必须回答“验证了哪个不变量”，不能只记录命令成功。推荐从便宜、确定的层级逐步进入昂贵
+压力层级；前一层失败时停止后续Gate，先保存seed、topology、inject mask和guest完成行。
+
+### 1. 静态与构建门槛
+
+```text
+git diff --check
+make run-unittest
+make all
+make BUILD_MODE=release all
+make BUILD_MODE=release check-release-artifacts
+```
+
+- `git diff --check`只证明patch没有空白/冲突标记等机械问题，不证明代码正确。
+- host unit tests用于纯状态机、parser、overflow、rights、transaction rollback和确定性并发helper；它们
+  不经过真实ring3 entry、CR3、IPI或中断栈。
+- Debug构建保留断言和低优化路径，适合尽早暴露状态机不变量。
+- Release构建验证`-O2`/LTO下没有依赖未定义行为、调试时序或未优化布局。
+- artifact Gate验证ELF/PE W^X、stack、relocation、build-id、未解析符号和测试代码隔离；它不启动VM。
+
+### 2. 短Integration
+
+短QEMU运行通常使用1到2 iterations，验证：
+
+- EFI能够启动并进入完整guest test registry。
+- ring3 entry/syscall/fault、scheduler、page table、IPC/futex和teardown真实路径可执行。
+- 每项测试有明确PASS/FAIL，guest自行通过`isa-debug-exit`退出。
+- 完成行的`pages=start/end`相等，证明本轮受监控的buddy page资源回到基线。
+
+页数闭合不等于不存在所有泄漏：非buddy资源还要由对象计数、waiter count、resource account和artifact
+检查覆盖。短运行也不能替代竞态压力。
+
+### 3. Seed、Iteration 与随机顺序
+
+- `ZERO_TEST_SEED`控制测试排列和软件注入决策，必须记录在失败报告中。
+- 相同seed用于重放相同软件决策，但QEMU/KVM和SMP的真实指令交错仍可能不同。
+- `ZERO_TEST_ITERATIONS`表示完整guest test registry重复次数，不是单个测试内部循环次数。
+- `executed = 实际执行测试项总数`；`skipped`必须解释原因。正式多CPUGate设置
+  `ZERO_QEMU_REQUIRE_NO_SKIPS=1`，单CPU允许明确标记的remote-only skip。
+- 多seed用于改变测试顺序和注入选择；多iteration用于重复生命周期、回收和资源基线验证。两者不能
+  相互替代。
+
+### 4. Injection Mask
+
+`ZERO_TEST_INJECT_MASK`在实现明确标记的publication、scheduler prepare/commit、blocked cancel或
+driver failure边界制造延迟/失败。它的作用是把低概率窗口变成可重复状态，不是模拟任意硬件故障。
+
+- mask `0`验证无主动扰动的基础路径。
+- scheduler/interleaving mask `7`验证wait publication、switch commit、terminate/cleanup、TLB progress
+  等竞争。
+- AHCI allocation/timeout/quiesce使用独立mask和required marker；不能用scheduler pause通过来声称
+  driver fault injection已覆盖。
+- 新增inject bit时必须记录命中位置、预期结果和required log marker。
+
+### 5. CPU与APIC矩阵
+
+- 1 CPU验证不依赖remote progress的基础语义，并允许明确的remote-only skip。
+- 2 CPU是形成真正owner/waker、sender/receiver和TLB sender/target竞争的最小SMP配置。
+- 4 CPU是当前默认发布拓扑。
+- 8 CPU扩大同时sender、mailbox和scheduler ownership竞争，不代表无限扩展性证明。
+- `max`验证x2APIC默认路径；`max,-x2apic`验证xAPIC fallback。二者通过都只属于QEMU CPU模型证据。
+
+### 6. TCG 与 KVM
+
+runner默认`ZERO_QEMU_ACCEL=tcg`。TCG较慢，但执行环境更可控，适合作为可移植自动Gate和固定
+release evidence。开发者可显式设置：
+
+```sh
+ZERO_QEMU_ACCEL=kvm make run-qemu-integration
+```
+
+KVM用于本机长时间压力和更接近硬件速度的SMP交错，不写入默认Gate。使用KVM前runner验证
+`/dev/kvm`可读写，并打印实际accelerator。KVM通过不能替代TCG：host CPU、KVM版本和真实调度会影响
+交错，可重复性弱于固定TCG环境；反过来，TCG通过也不能替代KVM/真机并发证据。
+
+### 7. Watchdog 与退出码
+
+- guest每个关键等待使用absolute deadline，负责发现单项无进展。
+- host watchdog只限制整个VM，超时先通过QMP请求退出，再有界终止本次runner创建的QEMU。
+- 正常PASS要求QEMU debug-exit host status为`1`且serial包含`test: complete ... PASS`。
+- 受控panic/fatal-stop使用独立预期status和marker；它不能计入普通integration PASS。
+- host timeout、guest watchdog、kernel panic和普通assert failure必须分别记录，不能统一写成“QEMU失败”。
+
+### 8. 长压测与失败处理
+
+长压测至少记录：
+
+```text
+commit/dirty state
+compiler + Debug/Release
+accelerator + QEMU version
+CPU model + SMP count
+seed + iterations + inject mask
+executed/skipped/failures
+start/end pages
+首个panic或watchdog marker
+```
+
+失败后先用原参数重放，再缩小到单seed、单topology和最少iteration；不得通过删除测试、放宽断言、
+增加timeout或无证明跳过target来制造PASS。修复后必须重跑原失败参数，并至少再运行一个更长或不同
+seed的矩阵。
+
+### 9. Milestone Snapshot
+
+- dirty-tree压力通过只说明当前工作目录的软件证据，不能生成milestone snapshot。
+- `make milestone-snapshot`必须在开始和结束检查同一HEAD及clean tree，并串行执行完整Gate。
+- snapshot manifest绑定commit、工具链、OVMF hash、ELF build-id和artifact hash；它证明该归档产物来自已验证
+  clean commit。
+- QEMU/q35/OVMF snapshot仍不是非OVMF、真机APIC/IOAPIC、真实设备异常或IOMMU隔离证明。

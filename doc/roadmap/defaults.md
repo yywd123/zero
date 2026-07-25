@@ -99,6 +99,9 @@ THREAD_TERMINATE
 - Phase 1 entry frame 内部保存全部 GPR，用户 ABI 只保证 `RBX/RBP/R12-R15` 和正常恢复的 `RSP`；caller-saved registers 可被破坏。
 - 返回用户态只使用一个集中 validation helper：检查 lower-half canonical RIP/RSP、固定 CS/SS、允许 RFLAGS、IOPL=0、mapping permissions 和 committed state。
 - syscall number 使用单一稳定 32-bit namespace，按 subsystem 预留连续区间，不在 number 中编码 ABI version。
+- native Zero syscall namespace 与 process ABI identity 分离；未来 target-bound interception 可以解释
+  Linux x86-64 或模拟 ILP32 frame，但 entry instruction 本身不选择 ABI，非 native ABI 也不得在
+  interceptor失败后落入 Zero dispatcher。
 - 公共 descriptor 头统一为 `size/version/flags/reserved`；未知 critical flags 拒绝，已知版本的较大尾部可忽略。
 - 单 scalar/handle 用 `RAX` 返回；多结果使用 versioned output descriptor 或 completion object。
 - Zero 定义稳定 errno 表，常见错误尽量采用 POSIX/Linux 通行数值。
@@ -109,7 +112,8 @@ THREAD_TERMINATE
   x86-64-v2 是未来可评估的提升项，必须与编译参数和启动 CPUID gate 同步。完整契约见
   `doc/dev/cpu-baseline.md`。
 - Phase 1 先使用 FXSAVE/FXRSTOR-compatible 内部抽象和 eager thread context switching。
-- XSAVE、AVX、PCID、x2APIC、1 GiB page 和 LA57 都是运行时探测的可选能力。
+- XSAVE、AVX、PCID、x2APIC和1 GiB page是运行时探测的可选能力。LA57当前明确不支持：boot检测
+  到已启用的五级分页会panic，未来实现必须重新设计真实PML5 root和kernel-entry传播。
 - 若真实用户态需要 AVX/扩展 xstate，再把内部实现迁移到 XSAVE/XRSTOR；不支持
   XSAVE 的基线 CPU 保留 FXSAVE fallback，用户 ABI 不暴露内部 buffer layout。
 - kernel SIMD 使用每 CPU clean kernel SIMD buffer。
@@ -131,7 +135,8 @@ THREAD_TERMINATE
 - user top guard 固定 2 MiB。
 - 用户 stack 向低地址增长，默认保留最多 8 MiB VA；Phase 1 只显式 commit 初始页，不自动增长。
 - 不硬编码互斥 ELF/heap/mmap 大区；loader/runtime 使用 `ANYWHERE` 和有限 typed region hint。
-- LA57 默认关闭；仅 kernel direct-map/VA 明确需要时启用，用户 ABI 不变。
+- LA57 deferred且当前没有运行时分支；只有kernel direct-map/VA出现四级能力无法满足的真实需求时
+  才重新设计，用户ABI仍保持48-bit。
 - Phase 1 可使用确定地址便于调试；PIE loader 从一开始保持可重定位设计。ASLR 在可靠 CSPRNG 和可复现诊断就绪后默认启用。
 
 ### Memory Object
@@ -217,6 +222,13 @@ THREAD_TERMINATE
 - expiry/revoke 时已取得 operation ref 的有界只读 inspect可完成；write/control/patch进入 cancel/settle。
 - safe detach 失败时保持 target suspended并通知 supervisor，不自动恢复或终止。
 - Phase 1 只允许一个 modifying debug session；多个 read-only session可并存。
+- syscall interception复用普通debug的authorization lease语义，但使用独立target-bound session和
+  rights；lease可以由debug attach或spawn-time child binding派生。frame observe不自动授予memory
+  access，rewrite/emulate也不暴露原始kernel trap frame。
+- production ABI server可以由loader/supervisor在child首次启动前通过受限spawn authority绑定，不
+  依赖`DEBUG_ROOT`；对任意既有target的attach仍要求debug、target consent或显式上级authority。
+- 内核和用户执行环境保持x86-64-only。可选32位兼容只指64位runtime/interceptor翻译i386 syscall
+  calling convention和ILP32数据，不包括compatibility mode、ELF32或直接执行32位机器码。
 
 ## Device 默认值
 
@@ -254,6 +266,8 @@ THREAD_TERMINATE
 | debug software overlay | page粒度 private RX overlay | inspect/safe-stop稳定且debugger需要 |
 | hardware breakpoint/single-step | per-thread debug-register ownership | debugger frontend需求 |
 | multiple modifying debuggers | session/token合并 | 真实并行调试需求 |
+| syscall interception | target-bound session + Phase 6 call/reply | Linux兼容、sandbox或高级调试实现 |
+| simulated i386 syscall ABI | 64位DBT/runtime +低4 GiB guest pointers | 存在真实legacy workload使用者 |
 | direct TSS IOPB | interval+bitmap+targeted revoke | mediated PIO和SMP revoke稳定 |
 | string/REP PIO | 明确资源宽度审计 | legacy driver真实需要 |
 | DMA/IOMMU advanced features | 专用阶段逐项实现 | 第一个DMA driver |

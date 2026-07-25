@@ -86,7 +86,7 @@ layout 和资源上限仍按 `doc/dev/phase3-v1-abi.md` 标为 `PROPOSED`，完�
 
 前置 Gate：
 
-- 在 clean、已提交的 Phase 2 commit 上完成 `make phase2-release-candidate` 和 manifest 归档。
+- 在 clean、已提交的前置 commit 上完成 `make milestone-snapshot` 和快照归档。
 - 完成 fault-safe `copy_to_user` 和 receive result-delivery 设计。
 - 完成 capability batch prepare/commit/abort 与 message escrow 设计。
 
@@ -118,6 +118,8 @@ receive memory attachment 只安装 slice capability，不自动建立 mapping�
 - 实现标准 spawn transaction和bootstrap self caps。
 - 实现 publication lease、connect、watch/overflow和service generation。
 - 启动 observability service和有界 restart policy。
+- spawn/bootstrap descriptor为process ABI identity和受控native hostcall class保留可扩展字段；本阶段
+  未实现syscall interception时只接受native Zero identity。
 
 验收：
 
@@ -149,6 +151,28 @@ receive memory attachment 只安装 slice capability，不自动建立 mapping�
 
 - accepted call恰有一个 terminal completion。
 - reply/cancel/timeout/server death不双重完成。
+
+## Phase 6 后子阶段：Syscall Interception 与 ABI Server
+
+- 依赖稳定的debug authorization lease、target safe-stop/memory authority以及Phase 6
+  call/reply/completion terminal semantics。
+- 实现target-bound syscall-intercept session、versioned x86-64 architectural frame、entry/exit
+  observe/filter/rewrite/emulate和safe detach。
+- 支持debug attach与spawn-time child ABI binding两种授权来源，production ABI server不依赖
+  `DEBUG_ROOT`，但spawn authority不能attach任意既有process。
+- 明确内核可验证的native hostcall防递归路径、deadline、cancel、server death、target death和lease
+  revoke策略；不能只依赖秘密vector或trampoline地址。
+- 先验证64位自定义ABI/Linux x86-64 server；VFS稳定后再扩大Linux兼容范围。
+- i386只允许由64位DBT/runtime提交模拟syscall ABI frame，不加入compatibility mode、ELF32、
+  `SYSENTER`或直接32位执行。
+
+验收：
+
+- unauthorized attach、target generation reuse和late reply不能获得控制权。
+- rewrite不能修改未授权寄存器或绕过user-return validation。
+- timeout/cancel/revoke/server death/target death恰有一个terminal result，blocked target不泄漏。
+- interceptor递归、guest伪造native hostcall和非native ABI fail-open被明确阻止。
+- 模拟i386 pointer被限制在低4 GiB，并覆盖sign/zero extension、structure marshalling和overflow测试。
 
 ## Phase 7：DMA 与 IOMMU
 

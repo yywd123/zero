@@ -50,7 +50,7 @@ owner 仅作固定上界等待，不取普通锁、不依赖 clocksource，也�
 
 发布 aggregate 使用 Release 构建的 `make release-fatal-stop-gate` 和
 `make release-partial-ap-fatal-stop-gate`；xAPIC fallback 使用 `make release-xapic-gate`。
-三者均由 `make phase2-release-candidate` 的有序 recipe 强制执行。
+三者均由 `make milestone-snapshot` 的有序 recipe 强制执行。
 
 ## 当前验证证据
 

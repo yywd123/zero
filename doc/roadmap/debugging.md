@@ -1,6 +1,6 @@
 # Debug Authority 与用户态调试
 
-本文记录 Zero 的 debug boot policy、debug capability、ring 3 debug manager、目标发现、调试数据路径和 sealed code patch 原则。
+本文记录 Zero 的 debug boot policy、debug capability、ring 3 debug manager、目标发现、调试数据路径和 sealed code patch 原则。自动 syscall entry/exit 拦截使用独立 session capability，详见 `syscall-interception.md`。
 
 ## Debug Root 与目标绑定的调试授权
 
@@ -85,6 +85,12 @@ DEBUG_TERMINATE
 - rights delegation 只能减少，不能超过 debug manager 持有的 authority。
 - debug capability 默认不可通过普通 transfer 任意扩散；若需要转交，必须由明确 delegation policy 允许或由 debug manager 重新派生。
 - debug manager 自身默认不可被其普通客户端调试，避免递归取得 `DEBUG_ROOT`；如需调试 debug manager，必须通过更高层启动/控制策略单独授权。
+- syscall observe/filter/rewrite/emulate 不合并进上述普通 debug rights；它们使用同一 authorization
+  lease 下独立派生的 target-bound syscall-intercept session，避免 register inspect 自动升级为持续
+  syscall interception，或 observe-only session 自动获得目标 memory authority。
+- debug authority用于对既有目标进行调试式attach；production ABI server还可以由loader/supervisor
+  在child首次启动前通过受限spawn authority绑定，不要求release boot创建`DEBUG_ROOT`，但该路径不能
+  attach任意既有process，详见`syscall-interception.md`。
 
 #### Sealed Code Patch
 
@@ -163,6 +169,8 @@ Phase 1 可以只实现 inspect、safe stop、register/memory read 和 fault rec
 - debug patch 不得修改共享 sealed backing page。
 - debug attach、rights grant、register write、memory write、code patch、resume 和 terminate 必须产生可审计事件。
 - debug mode 不改变普通用户异常、syscall validation 和 process teardown 规则。
+- syscall interception reply 不能绕过集中 user-return validation；原始 kernel trap frame 不得通过
+  debug capability 暴露给 ring 3。
 - driver debug capability 不自动授予 MMIO、PIO、IRQ、DMA 或 device reset authority。
 
 ### 专题影响
