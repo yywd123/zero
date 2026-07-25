@@ -3,6 +3,7 @@
 #include <pthread.h>
 
 #include <kernel/endpoint.h>
+#include <kernel/process.h>
 #include <mm/memory_slice.h>
 
 #include "test.h"
@@ -64,6 +65,21 @@ static bool account_init(test_account_t *account, size_t *release_count,
 	account->release_count = release_count;
 	return resource_account_init(&account->account, quotas,
 		TEST_ACCOUNT_CATEGORIES, test_account_release) == 0;
+}
+
+static bool process_account_init(test_account_t *account,
+		size_t *release_count, uint64_t waiter_quota, uint64_t deadline_quota) {
+	uint64_t quotas[PROCESS_RESOURCE_CATEGORY_COUNT] = {
+		[PROCESS_RESOURCE_ENDPOINT_FIXED] = UINT64_MAX,
+		[PROCESS_RESOURCE_QUEUED_MESSAGE] = UINT64_MAX,
+		[PROCESS_RESOURCE_WAITER] = waiter_quota,
+		[PROCESS_RESOURCE_DEADLINE] = deadline_quota,
+		[PROCESS_RESOURCE_FUTEX_REGISTRATION] = UINT64_MAX,
+	};
+	memset(account, 0, sizeof(*account));
+	account->release_count = release_count;
+	return resource_account_init(&account->account, quotas,
+		PROCESS_RESOURCE_CATEGORY_COUNT, test_account_release) == 0;
 }
 
 static uint64_t account_usage(resource_account_t *account, size_t category) {
@@ -177,6 +193,75 @@ static bool endpoint_waiter_test(void) {
 	endpoint_waiter_detach(&send_waiter);
 	endpoint_waiter_detach(&close_waiter);
 	endpoint_put(endpoint);
+	resource_account_release(&account.account);
+	TEST_CHECK(releases == 1);
+	return true;
+}
+
+static bool endpoint_wait_accounting_test(void) {
+	size_t releases = 0;
+	test_account_t account;
+	TEST_CHECK(process_account_init(&account, &releases, 2, 1));
+	endpoint_limits_t limits = {
+		.queue_depth = 1,
+		.maximum_inline_bytes = 1,
+		.maximum_queued_inline_bytes = 1,
+	};
+	endpoint_t *endpoints[3] = {0};
+	for(size_t i = 0; i < TEST_ARRAY_SIZE(endpoints); i++)
+		TEST_CHECK(endpoint_create(&account.account,
+			PROCESS_RESOURCE_ENDPOINT_FIXED,
+			PROCESS_RESOURCE_QUEUED_MESSAGE, &limits, &endpoints[i]) == 0);
+
+	endpoint_test_accounted_wait_t waits[3];
+	endpoint_wait_record_t records[3] = {0};
+	TEST_CHECK(endpoint_test_accounted_wait_attach(endpoints[0], &waits[0],
+		&account.account, false, ENDPOINT_WAIT_RECEIVE,
+		endpoint_wait_record_wake, &records[0]) == 0);
+	TEST_CHECK(endpoint_test_accounted_wait_attach(endpoints[1], &waits[1],
+		&account.account, true, ENDPOINT_WAIT_RECEIVE,
+		endpoint_wait_record_wake, &records[1]) == 0);
+	TEST_CHECK(account_usage(&account.account, PROCESS_RESOURCE_WAITER) == 2);
+	TEST_CHECK(account_usage(&account.account, PROCESS_RESOURCE_DEADLINE) == 1);
+
+	TEST_CHECK(endpoint_test_accounted_wait_attach(endpoints[2], &waits[2],
+		&account.account, false, ENDPOINT_WAIT_RECEIVE,
+		endpoint_wait_record_wake, &records[2]) == -EDQUOT);
+	TEST_CHECK(account_usage(&account.account, PROCESS_RESOURCE_WAITER) == 2);
+	TEST_CHECK(endpoint_test_accounted_wait_attach(endpoints[2], &waits[2],
+		&account.account, true, ENDPOINT_WAIT_RECEIVE,
+		endpoint_wait_record_wake, &records[2]) == -EDQUOT);
+	TEST_CHECK(account_usage(&account.account, PROCESS_RESOURCE_WAITER) == 2);
+	TEST_CHECK(account_usage(&account.account, PROCESS_RESOURCE_DEADLINE) == 1);
+
+	endpoint_test_accounted_wait_cleanup(&waits[0]);
+	TEST_CHECK(account_usage(&account.account, PROCESS_RESOURCE_WAITER) == 1);
+	TEST_CHECK(endpoint_test_accounted_wait_attach(endpoints[2], &waits[2],
+		&account.account, true, ENDPOINT_WAIT_RECEIVE,
+		endpoint_wait_record_wake, &records[2]) == -EDQUOT);
+	TEST_CHECK(account_usage(&account.account, PROCESS_RESOURCE_WAITER) == 1);
+	TEST_CHECK(account_usage(&account.account, PROCESS_RESOURCE_DEADLINE) == 1);
+
+	endpoint_message_header_t header = {0};
+	TEST_CHECK(endpoint_send(endpoints[0], &account.account,
+		PROCESS_RESOURCE_QUEUED_MESSAGE, &header, "x", 1) == 0);
+	TEST_CHECK(endpoint_test_accounted_wait_attach(endpoints[0], &waits[0],
+		&account.account, false, ENDPOINT_WAIT_RECEIVE,
+		endpoint_wait_record_wake, &records[0]) == 1);
+	TEST_CHECK(account_usage(&account.account, PROCESS_RESOURCE_WAITER) == 1);
+
+	TEST_CHECK(endpoint_shutdown(endpoints[1], ENDPOINT_SHUTDOWN_RECEIVE) == 0);
+	TEST_CHECK(records[1].wakes == 1
+		&& records[1].result == WAIT_RESULT_CLOSED);
+	TEST_CHECK(account_usage(&account.account, PROCESS_RESOURCE_WAITER) == 1);
+	TEST_CHECK(account_usage(&account.account, PROCESS_RESOURCE_DEADLINE) == 1);
+	endpoint_test_accounted_wait_cleanup(&waits[1]);
+	endpoint_test_accounted_wait_cleanup(&waits[1]);
+	TEST_CHECK(account_usage(&account.account, PROCESS_RESOURCE_WAITER) == 0);
+	TEST_CHECK(account_usage(&account.account, PROCESS_RESOURCE_DEADLINE) == 0);
+
+	for(size_t i = 0; i < TEST_ARRAY_SIZE(endpoints); i++)
+		endpoint_put(endpoints[i]);
 	resource_account_release(&account.account);
 	TEST_CHECK(releases == 1);
 	return true;
@@ -620,6 +705,7 @@ bool endpoint_test(void) {
 	TEST_CHECK(endpoint_attachment_transaction_test());
 	TEST_CHECK(endpoint_discard_move_test());
 	TEST_CHECK(endpoint_waiter_test());
+	TEST_CHECK(endpoint_wait_accounting_test());
 	TEST_CHECK(endpoint_allocations - endpoint_frees == allocation_baseline);
 	capability_set_test_backend(NULL);
 	endpoint_set_test_backend(NULL);

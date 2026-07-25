@@ -851,6 +851,62 @@ static int64_t test_endpoint_blocking(void) {
 	return 0;
 }
 
+static int64_t test_endpoint_owner_last_thread_exit(void) {
+	uint64_t baseline = buddy_allocated_pages();
+	process_t *owner;
+	thread_t *owner_thread = create_test_process(&__ring3_thread_exit,
+		incbin_sizeof(ring3_thread_exit), &owner);
+	process_t *waiter;
+	thread_t *waiter_thread = create_test_process(&__ring3_endpoint_wait,
+		incbin_sizeof(ring3_endpoint_wait), &waiter);
+	volatile uint64_t *control;
+	memory_object_t *control_object = test_map_control_page(waiter, &control);
+	endpoint_limits_t limits = {
+		.queue_depth = 1,
+		.maximum_inline_bytes = 8,
+		.maximum_queued_inline_bytes = 8,
+	};
+	endpoint_t *endpoint;
+	if(endpoint_create(owner->resource_account,
+			PROCESS_RESOURCE_ENDPOINT_FIXED, PROCESS_RESOURCE_QUEUED_MESSAGE,
+			&limits, &endpoint) != 0
+			|| endpoint_bind_owner(endpoint, owner) != 0)
+		panic("test: endpoint last-thread owner setup failed");
+	cap_handle_t endpoint_handle;
+	if(capability_install(&waiter->capabilities, endpoint_kobject(endpoint),
+			CAP_RIGHT_ENDPOINT_RECEIVE, 0, &endpoint_handle) != 0)
+		panic("test: endpoint last-thread waiter install failed");
+	control[0] = endpoint_handle;
+	control[1] = UINT64_MAX;
+	control[2] = 0;
+	control[3] = 1;
+
+	if(thread_start(waiter_thread) != 0)
+		panic("test: endpoint last-thread waiter start failed");
+	test_wait_for_endpoint_waiter(endpoint, false);
+	if(thread_start(owner_thread) != 0)
+		panic("test: endpoint last-thread owner start failed");
+
+	int64_t owner_status = wait_for_process_dead(owner);
+	int64_t waiter_status = wait_for_process_dead(waiter);
+	endpoint_inspect_t inspect;
+	if(endpoint_inspect(endpoint, &inspect) != 0
+			|| inspect.send_waiter_count != 0
+			|| inspect.receive_waiter_count != 0
+			|| !(inspect.state_flags & ENDPOINT_STATE_OWNER_DEATH_TRIGGERED))
+		panic("test: endpoint last-thread waiter leak or owner shutdown missing");
+
+	kobject_put(&owner_thread->object);
+	kobject_put(&waiter_thread->object);
+	kobject_put(&owner->object);
+	kobject_put(&waiter->object);
+	kobject_put(&control_object->object);
+	endpoint_put(endpoint);
+	kobject_reap(CAP_TABLE_DEFAULT_QUOTA * 4);
+	return owner_status == 0 && waiter_status == -EPIPE
+		&& buddy_allocated_pages() == baseline ? 0 : -EINVAL;
+}
+
 static int64_t test_kernel_half_fault(void) {
 	return do_test_ring3(&__ring3_fault, incbin_sizeof(ring3_fault),
 		-INTERRUPT_VECTOR_PAGE_FAULT);
@@ -2006,6 +2062,7 @@ static const test_case_t g_tests[] = {
 	{ "futex_as_isolation", test_futex_address_space_isolation, 2 },
 	{ "futex_death_cleanup", test_futex_death_cleanup, 2 },
 	{ "endpoint_blocking", test_endpoint_blocking, 2 },
+	{ "endpoint_owner_exit", test_endpoint_owner_last_thread_exit, 2 },
 	{ "kernel_half_fault", test_kernel_half_fault, 1 },
 	{ "sealed_write",      test_sealed_write, 1 },
 	{ "nx_stack_exec",     test_nx_stack_exec, 1 },

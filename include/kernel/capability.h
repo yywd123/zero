@@ -165,6 +165,11 @@ typedef struct capability_authority_ref {
 
 typedef void (*capability_dependency_wake_t)(void *context, int error);
 
+typedef enum {
+	CAPABILITY_DEPENDENCY_ALL_DETACHES,
+	CAPABILITY_DEPENDENCY_REVOKE_ONLY,
+} capability_dependency_mode_t;
+
 typedef struct capability_dependency {
 	list_node_t node;
 	uintptr_t authority_node;
@@ -175,6 +180,7 @@ typedef struct capability_dependency {
 	void *wake_context;
 	volatile uint32_t readers;
 	volatile int32_t terminal_error;
+	capability_dependency_mode_t mode;
 	bool attached;
 } capability_dependency_t;
 
@@ -300,6 +306,11 @@ int capability_dependency_attach(capability_table_t *table,
 	cap_handle_t handle, const capability_authority_ref_t *authority,
 	capability_dependency_wake_t wake, void *wake_context,
 	capability_dependency_t *dependency);
+/* REVOKE_ONLY follows a moved node and ignores close/destroy/MOVE detaches. */
+int capability_dependency_attach_mode(capability_table_t *table,
+	cap_handle_t handle, const capability_authority_ref_t *authority,
+	capability_dependency_mode_t mode, capability_dependency_wake_t wake,
+	void *wake_context, capability_dependency_t *dependency);
 void capability_dependency_detach(capability_dependency_t *dependency);
 int capability_dependency_error(const capability_dependency_t *dependency);
 int capability_authority_validate_frozen(capability_table_t *table,

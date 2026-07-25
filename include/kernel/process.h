@@ -141,7 +141,9 @@ struct process {
 	list_node_t owned_endpoints; /* creator-owned endpoint_t registry */
 	capability_table_t capabilities; /* 本 process 独立的 capability namespace */
 	resource_account_t *resource_account;
+	list_node_t exit_completion_node;
 	list_node_t reap_node;
+	bool exit_completion_pending;
 	bool reap_queued;
 };
 
@@ -173,6 +175,15 @@ int process_start(process_t *process);
  * 不可重入
  */
 bool process_begin_exit(process_t *process, int64_t exit_status);
+
+/*
+ * Scheduler paths may claim exit while holding sched_lock, but must defer all
+ * wake-producing completion work until after dropping it. The completion list
+ * owns one strong process reference per successful claim.
+ */
+bool process_begin_exit_deferred(process_t *process, int64_t exit_status,
+	list_node_t *completions);
+void process_complete_exit_deferred(list_node_t *completions);
 
 /*
  * 如果 process 处于 PROCESS_DYING、thread_count == 0 且 address space

@@ -37,7 +37,9 @@ static void wait_token_object_release(kobject_t *base) {
 		object);
 	if(atomic_load(&object->token.link_claim, ATOMIC_ACQUIRE) != 0
 			|| atomic_load(&object->token.registration, ATOMIC_ACQUIRE) != 0
-			|| atomic_load(&object->token.link_readers, ATOMIC_ACQUIRE) != 0)
+			|| atomic_load(&object->token.link_readers, ATOMIC_ACQUIRE) != 0
+			|| object->bound_authority.attached
+			|| atomic_load(&object->bound_authority.readers, ATOMIC_ACQUIRE) != 0)
 		panic("wait token: release with active registration id=%lu",
 			base->debug_id);
 	wait_token_object_free(object);
@@ -57,6 +59,7 @@ int wait_token_object_create(wait_token_object_t **out_object) {
 	kobject_init(&object->object, KOBJECT_TYPE_WAIT_TOKEN,
 		wait_token_object_release);
 	wait_token_init(&object->token);
+	capability_dependency_init(&object->bound_authority);
 	*out_object = object;
 	return 0;
 }
@@ -95,14 +98,23 @@ int wait_token_object_cancel(wait_token_object_t *object) {
 	if(!object) return -EINVAL;
 	if(!kobject_try_get_live(&object->object)) return -EPIPE;
 	int ret = wait_token_cancel(&object->token);
+	if(ret == 0 && object->bound_authority.table)
+		capability_dependency_detach(&object->bound_authority);
 	wait_token_object_put(object);
 	return ret;
+}
+
+int wait_token_object_revoke(wait_token_object_t *object) {
+	if(!object) return -EINVAL;
+	return wait_token_revoke(&object->token);
 }
 
 bool wait_token_object_finish(wait_token_object_t *object,
 		wait_result_t result) {
 	if(!object || !kobject_try_get(&object->object)) return false;
 	bool finished = wait_token_finish(&object->token, result);
+	if(finished && object->bound_authority.table)
+		capability_dependency_detach(&object->bound_authority);
 	wait_token_object_put(object);
 	return finished;
 }

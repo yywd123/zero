@@ -1,7 +1,8 @@
 # Syscall Interception 与多 ABI 模拟
 
 本文记录目标绑定的 syscall interception capability、架构 frame 投递、调试/过滤/模拟边界，
-以及只运行 64 位用户态时模拟 32 位 syscall ABI 的能力范围。
+以及只运行 64 位用户态时模拟 32 位 syscall ABI 的能力范围。Linux/Windows应用兼容服务、loader、
+profile和prefix见`compatibility.md`，第三方实现与许可证边界见`distribution.md`。
 
 ## 目标绑定的 Syscall Interception
 
@@ -334,7 +335,8 @@ CPU mode switch、loader、address-space layout、signal/exception、TLS、debug
 - Phase 6 的 call/reply/completion、deadline、cancel 和 server-death terminal semantics 是 syscall
   interception 的直接前置条件。
 - Phase 6 后设置独立的 ABI/interception 子阶段，先实现 x86-64 observe/filter/emulate 和失败竞态。
-- VFS 与基础系统服务稳定后再实现有实用价值的 Linux x86-64 server。
+- VFS 与基础系统服务稳定后再按`compatibility.md`实现有实用价值的Linux x86-64 profile；Windows
+  x64 runtime/server不以内核NT syscall table为主要兼容接口。
 - `EMULATED_LINUX_I386` 只有在存在 64 位 DBT/runtime 使用者时实现，不作为 Linux x86-64兼容的
   前置条件。
 

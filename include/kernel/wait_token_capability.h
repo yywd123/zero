@@ -15,7 +15,4 @@ int64_t wait_token_capability_create_syscall(process_t *process,
 	uintptr_t user_descriptor);
 int wait_token_capability_bind(process_t *process, cap_handle_t handle,
 	wait_token_object_t **out_token);
-int wait_token_capability_lookup_bind(process_t *process, cap_handle_t handle,
-	wait_token_object_t **out_token);
-int wait_token_capability_bind_lookup(wait_token_object_t *token);
 int wait_token_capability_cancel(process_t *process, cap_handle_t handle);

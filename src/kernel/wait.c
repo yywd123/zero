@@ -439,6 +439,20 @@ int wait_token_cancel(wait_token_t *token) {
 	}
 }
 
+int wait_token_revoke(wait_token_t *token) {
+	if(!token) return -EINVAL;
+	uint32_t state = atomic_load(&token->state, ATOMIC_ACQUIRE);
+	for(;;) {
+		if(state != WAIT_TOKEN_IDLE && state != WAIT_TOKEN_BOUND)
+			return -EALREADY;
+		if(atomic_compare_exchange_weak(&token->state, &state,
+				WAIT_TOKEN_REVOKED, ATOMIC_ACQ_REL, ATOMIC_ACQUIRE)) {
+			wait_token_propagate(token, WAIT_TOKEN_REVOKED);
+			return 0;
+		}
+	}
+}
+
 bool wait_token_finish(wait_token_t *token, wait_result_t result) {
 	if(!token || !wait_result_valid(result)) return false;
 	uint32_t expected = WAIT_TOKEN_BOUND;

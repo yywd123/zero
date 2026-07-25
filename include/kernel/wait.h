@@ -112,6 +112,7 @@ int wait_token_link_registration(wait_token_t *token,
 bool wait_token_unlink_registration(wait_token_t *token,
 	wait_registration_t *registration, uint64_t generation);
 int wait_token_cancel(wait_token_t *token);
+int wait_token_revoke(wait_token_t *token);
 /* CONDITION here means operation commit, not a condition-only registration wake. */
 bool wait_token_finish(wait_token_t *token, wait_result_t result);
 wait_token_state_t wait_token_state(const wait_token_t *token);

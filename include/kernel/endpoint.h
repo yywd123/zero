@@ -174,4 +174,14 @@ typedef struct endpoint_test_backend {
 	void (*unlock)(void);
 } endpoint_test_backend_t;
 void endpoint_set_test_backend(const endpoint_test_backend_t *backend);
+/* Opaque storage for exercising syscall wait accounting without a scheduler. */
+typedef union endpoint_test_accounted_wait {
+	max_align_t alignment;
+	uint8_t storage[2048];
+} endpoint_test_accounted_wait_t;
+int endpoint_test_accounted_wait_attach(endpoint_t *endpoint,
+	endpoint_test_accounted_wait_t *wait, resource_account_t *account,
+	bool finite_deadline, endpoint_wait_kind_t kind,
+	endpoint_wait_wake_t wake, void *wake_context);
+void endpoint_test_accounted_wait_cleanup(endpoint_test_accounted_wait_t *wait);
 #endif

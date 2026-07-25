@@ -1,11 +1,13 @@
 #pragma once
 
+#include <kernel/capability.h>
 #include <kernel/kobject.h>
 #include <kernel/wait.h>
 
 typedef struct wait_token_object {
 	kobject_t object;
 	wait_token_t token;
+	capability_dependency_t bound_authority;
 } wait_token_object_t;
 
 /* Returns the creator reference. */
@@ -19,6 +21,7 @@ int wait_token_object_link_registration(wait_token_object_t *object,
 bool wait_token_object_unlink_registration(wait_token_object_t *object,
 	wait_registration_t *registration, uint64_t generation);
 int wait_token_object_cancel(wait_token_object_t *object);
+int wait_token_object_revoke(wait_token_object_t *object);
 /* Settlement operations remain valid for an operation that began before close. */
 bool wait_token_object_finish(wait_token_object_t *object,
 	wait_result_t result);

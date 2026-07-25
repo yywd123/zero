@@ -6,10 +6,11 @@
 ## 当前结论
 
 - Phase 0 并发基础、Phase 1 最小 Ring 3 和 Phase 2 capability/多线程代码候选已经完成。
-- 当前 dirty tree 的软件与 QEMU Gate 为 **PASS**。
-- clean-commit milestone snapshot 为 **PENDING**。
+- Phase 3 clean commit `f58ca021186dadab535547077a1c2e1b4e395d56` 的软件与 QEMU Gate 为 **PASS**。
+- 对应 milestone snapshot 已归档到
+  `milestone-snapshots/f58ca021186dadab535547077a1c2e1b4e395d56/`。
 - 非 OVMF 和真机硬件发布矩阵为 **PENDING**。
-- Phase 3 V1 的 syscall `25..34`、descriptor、rights 和 object type ABI 已冻结并在当前dirty tree完整
+- Phase 3 V1 的 syscall `25..34`、descriptor、rights 和 object type ABI 已冻结并在该里程碑完整
   开放：memory slice `25`、bounded endpoint create/send/receive/shutdown/inspect `26..30`、wait-token
   create/cancel `31/32`、process-private futex wait/wake `33/34`。
 - Endpoint WAIT支持absolute monotonic deadline、一次性cancel token和attachment source incarnation
@@ -131,7 +132,8 @@ ACTIVE -> DRAINING -> QUIESCENT -> DEAD
 make milestone-snapshot
 ```
 
-当前工作树未提交，因此不能生成或宣称 clean-commit milestone snapshot。
+Phase 3 milestone snapshot已绑定clean commit `f58ca021186dadab535547077a1c2e1b4e395d56`；后续代码
+修改只有重新提交并完整运行该命令，才能生成新的里程碑快照。
 
 QEMU/q35/OVMF Gate 不替代以下外部证据：
 
@@ -142,14 +144,11 @@ QEMU/q35/OVMF Gate 不替代以下外部证据：
 
 ## 下一阶段
 
-1. 提交并在 clean tree 运行 `make milestone-snapshot`。
+1. 按Phase 4推进init、spawn和registry。
 2. 并行推进并归档正式硬件矩阵；它不替代也不阻塞已经明确的软件架构工作。
-3. 将当前Phase 3 dirty tree整理为已提交版本，并在clean tree运行`make milestone-snapshot`；
-   dirty tree结果不能替代clean milestone snapshot。
+3. Syscall interception和外部ABI兼容只保留已确认roadmap设计，等待Phase 4/6、VFS和service前置机制。
 4. 扩大 CPU、mapping 或实时目标前，再实施 resident mask、range shootdown、kernel paging lock-domain
    cleanup和derivation lock分片。
-5. 按Phase 4推进init、spawn和registry；syscall interception只保留已确认roadmap设计，不提前塞入
-   Phase 3发布面。
 
 ## 相关文档
 

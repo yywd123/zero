@@ -4,8 +4,8 @@
 （2026-07-24）。构建产物门禁已经机器化；固定 Release
 guest 曾在第 56 轮暴露两项 scheduler terminal wake/exit P1，修复后相同 100 轮和
 interleaving Gate 均已通过。该状态只覆盖仓库代码和 QEMU 自动 Gate，不替代真机支持矩阵，
-也不代表 dirty 工作树可以生成正式 manifest。下方 27 项记录是较早历史证据；本轮 30 项
-当前证据见后续“Paging/TLB 复验补充”。
+也不代表 dirty 工作树可以生成正式 manifest。下方 27 项与 30 项记录均为 Phase 2 历史证据；
+当前 Phase 3 的 42 项里程碑证据见后文。
 
 ## 仓库内已闭合的门禁
 
@@ -29,8 +29,10 @@ interleaving Gate 均已通过。该状态只覆盖仓库代码和 QEMU 自动 G
 - `clean` 清理整个 generated `output/` 与 NASM `.bin`；`.gdbinit` 是 ignored generated file，
   不再提交开发机绝对路径，需要时由当前 variant 强制重写，`check-gdbinit` 校验其精确 ELF
   路径。
-- `archive-milestone-snapshot` 首先拒绝 dirty tree，并要求同一 commit 的 aggregate Gate token；直接
-  跳过 `milestone-snapshot` 调用会失败。clean tree 才能按完整 Git commit/tree、工具
+- 不再公开独立archive make target；`milestone-snapshot`在同一shell完成全部Gate、production重建和
+  归档调用。aggregate结束后才生成一次性临时receipt，绑定commit/tree、随机nonce、实际`OBJ_DIR`
+  artifact路径与hash、TCG和本次实际完成的Gate profile；归档脚本严格消费并删除receipt，缺失、格式
+  错误、HEAD/tree或artifact不匹配均失败。clean tree 才能按完整 Git commit/tree、工具
   版本、OVMF hash、SOURCE_DATE_EPOCH、ELF build-id 和 ELF/EFI SHA-256 生成 manifest。
   manifest 明确标为 QEMU/q35/OVMF code candidate，不得冒充正式硬件发布。
 - 归档先复制到同一文件系统的临时目录，重新执行 artifact validation、计算归档副本 hash，
@@ -40,7 +42,7 @@ interleaving Gate 均已通过。该状态只覆盖仓库代码和 QEMU 自动 G
   调度 pause（mask 7）与 AHCI allocation/timeout error injection（mask 8/16/32）已拆为不同
   Gate，三种 AHCI 错误要求分别出现对应路径 marker，不能把 pause 当真实资源错误。
 
-## 2026-07-24 实测证据
+## 2026-07-24 Phase 2 历史实测证据
 
 - `make build-matrix`：四种 compiler/mode 组合全部完成；每组 host tests `12/12`，LTO、
   artifact 与 reproducibility Gate 全部 PASS。
@@ -69,24 +71,39 @@ interleaving Gate 均已通过。该状态只覆盖仓库代码和 QEMU 自动 G
 
 ## 仍需区分的发布边界
 
-- milestone manifest 只能在已提交、clean tree 的验证快照上生成；当前没有新的 Phase 3
-  snapshot。
+- milestone manifest 只能在已提交、clean tree 的验证快照上生成；Phase 3 已在clean commit
+  `f58ca02`完成，并由commit `7d9ab19`归档对应snapshot。
 - OVMF nonpreferred relocation 证明了当前自动平台，不替代不同厂商真实 UEFI、不同 MADT/
   IOAPIC 拓扑和真实硬件证据。硬件 Gate 仍需外部测试记录。
 - 各测试层级的作用、seed/iteration/injection含义、TCG/KVM证据区别、watchdog分类和失败重放流程见
-  `doc/roadmap/testing.md`。默认release Gate继续使用TCG；`ZERO_QEMU_ACCEL=kvm`只用于显式本机压力，
-  不能静默改变归档Gate的执行环境。
+  `doc/roadmap/testing.md`。正式release targets显式固定`ZERO_QEMU_ACCEL=tcg`；KVM只用于非正式本机压力，
+  ambient环境不能改变归档Gate的执行环境。
 
 阶段性验证归档入口是 `make milestone-snapshot`。该入口不编码 Phase 名称；它在单一有序 recipe 开始时快照 HEAD
 并检查 clean tree，依次执行全部 Gate，结束时再次检查 HEAD 未变化且工作树仍 clean，才以
 起始 commit 归档 `milestone-snapshots/<commit>/` 下的二进制与 `manifest.txt`。aggregate 显式包含
 `release-xapic-gate`、`release-fatal-stop-gate` 与双模式
 `release-partial-ap-fatal-stop-gate`；外层传入 `make -j` 也不能打乱顺序。
-该快照仍不是正式硬件发布 manifest；目录独立于 `output/`，不会被 `make clean` 删除。
+QEMU Gate运行的是integration variant；随后重建并归档的production variant只由test marker隔离、
+ELF/PE契约和可复现性静态检查覆盖，不声称被本次QEMU Gate直接启动。该快照仍不是正式硬件发布
+manifest；目录独立于 `output/`，不会被 `make clean` 删除。
 
-## Paging/TLB 复验补充
+这里的receipt用于防止误绕过aggregate、误拿旧产物或把其他一次运行的公开HEAD字符串当作本次Gate
+证据，并准确连接同一命令中的Gate与归档。它是同一工作区内的工程防误用机制，不是签名或远端证明，
+不声称能抵抗拥有仓库、脚本或构建产物写权限的恶意维护者。
 
-新增 `remote_tlb` 后，当前 guest 表为 30 项。本轮完整复验结果：
+## Phase 3 42项里程碑证据
+
+- clean commit `f58ca02`的永久guest表为42项；Release 100轮为
+  `executed=4200 skipped=0 failures=0 pages=131/131`。
+- Release injection mask `7` 10轮通过，并另有30轮`executed=1260`压力通过；1/2/8 CPU、xAPIC、
+  EFI relocation、四组合构建、LTO、artifact test-isolation和EFI reproducibility均已闭合。
+- 对应production artifact与manifest由commit `7d9ab19`归档；QEMU只直接启动integration variant，
+  production artifact的边界仍是test隔离、ELF/PE契约和可复现性静态检查。
+
+## Paging/TLB Phase 2 历史复验补充
+
+新增 `remote_tlb` 后，当时的 guest 表为 30 项。该轮完整复验结果：
 
 - `make build-matrix`：GCC/Clang × Debug/Release、host `12/12`、LTO、artifact 和 EFI
   reproducibility 全部 PASS。

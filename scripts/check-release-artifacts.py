@@ -1,6 +1,5 @@
 #!/usr/bin/env python3
 import pathlib
-import os
 import struct
 import subprocess
 import sys
@@ -10,13 +9,19 @@ def fail(message: str) -> None:
     raise SystemExit(f"release artifact gate: {message}")
 
 
-if len(sys.argv) not in (4, 5):
-    fail("usage: check-release-artifacts.py ELF EFI SOURCE_DATE_EPOCH [IMAGE_BASE]")
+if len(sys.argv) not in (5, 6):
+    fail(
+        "usage: check-release-artifacts.py ARTIFACT_KIND ELF EFI "
+        "SOURCE_DATE_EPOCH [IMAGE_BASE]"
+    )
 
-elf = pathlib.Path(sys.argv[1])
-efi = pathlib.Path(sys.argv[2])
-epoch = int(sys.argv[3])
-expected_image_base = int(sys.argv[4], 0) if len(sys.argv) == 5 else 0x1000000
+artifact_kind = sys.argv[1]
+if artifact_kind not in ("production", "integration"):
+    fail("ARTIFACT_KIND must be production or integration")
+elf = pathlib.Path(sys.argv[2])
+efi = pathlib.Path(sys.argv[3])
+epoch = int(sys.argv[4])
+expected_image_base = int(sys.argv[5], 0) if len(sys.argv) == 6 else 0x1000000
 data = efi.read_bytes()
 if len(data) < 0x40 or data[:2] != b"MZ":
     fail(f"{efi} is not a DOS/PE image")
@@ -102,7 +107,7 @@ test_symbol_markers = (
     "sched_test_",
     "ring3_",
 )
-if os.environ.get("ZERO_ALLOW_TEST_ARTIFACT") != "1":
+if artifact_kind == "production":
     for marker in test_symbol_markers:
         if marker in symbols:
             fail(f"production ELF contains test symbol marker {marker!r}")
@@ -123,7 +128,7 @@ test_text_markers = (
     b"test: running",
     b"integration-probe",
 )
-if os.environ.get("ZERO_ALLOW_TEST_ARTIFACT") != "1":
+if artifact_kind == "production":
     for marker in test_text_markers:
         if marker in elf_data:
             fail(f"production ELF contains test text marker {marker!r}")

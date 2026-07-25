@@ -223,10 +223,7 @@ static int futex_publish_waiter(futex_waiter_t *waiter, uint32_t expected,
 	ranked_spinlock_release(&address_space->futex_range_lock, range_flags);
 	ranked_spinlock_release(&address_space->page_table_lock, page_flags);
 	if(ret == 0 && waiter->token) {
-		ret = wait_token_capability_bind_lookup(waiter->token);
-		if(ret == 0)
-			ret = sched_wait_link_token_current(waiter->generation,
-				waiter->token);
+		ret = sched_wait_link_token_current(waiter->generation, waiter->token);
 		if(ret != 0)
 			(void)sched_wait_win(waiter->thread, waiter->generation,
 				WAIT_RESULT_CANCELED);
@@ -279,7 +276,7 @@ int64_t futex_wait_syscall(process_t *process, uintptr_t user_address,
 	futex_init();
 	wait_token_object_t *token = NULL;
 	if(token_handle != 0) {
-		ret = wait_token_capability_lookup_bind(process, token_handle, &token);
+		ret = wait_token_capability_bind(process, token_handle, &token);
 		if(ret != 0) return ret;
 	}
 

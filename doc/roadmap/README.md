@@ -79,6 +79,12 @@ debugging.md
 syscall-interception.md
     target-bound syscall拦截、frame重写、多ABI server和模拟i386边界
 
+compatibility.md
+    Linux/Windows用户态profile、loader/runtime、ABI server、prefix和专有应用边界
+
+distribution.md
+    Wine等第三方兼容组件、许可证域、发行版package、SBOM和专有文件分发边界
+
 observability.md
     logging、debug ID、trace、panic 和故障诊断
 
@@ -173,6 +179,12 @@ Roadmap 专题负责长期语义；`phase*-abi.md` 负责阶段精确契约及 `
 - Zero保持64位内核和64位用户执行环境；多ABI能力允许64位server/runtime翻译Linux x86-64或模拟
   i386 syscall/ILP32数据模型，但不承诺compatibility mode、ELF32、`SYSENTER`或直接执行32位程序，
   详见 `syscall-interception.md`。
+- 长期以版本化profile提供Linux x86-64、Windows x64 console/desktop及可选x86 DBT用户态兼容；
+  外部ABI语义、fd/HANDLE、loader、runtime和quirk位于可替换ring 3 provider，不进入Zero内核ABI，
+  详见`compatibility.md`。
+- compatibility provider作为独立package由发行版聚合；允许合规维护明确标记的Wine衍生用户态组件，
+  但独立仓库/process不消除上游许可证义务。Zero core、第三方来源、SBOM和专有文件边界见
+  `distribution.md`。
 - 基础 memory object 只承载普通受管 RAM pages；MMIO、DMA 和 file-backed memory 使用专用对象或后续明确扩展，详见 `memory.md`。
 - memory object 的 logical size 与 physical commitment 分离；显式 commit 原子分配并 zero-fill，Phase 1 不自动 lazy commit，详见 `memory.md`。
 - 普通 mapping 支持 `ANYWHERE` 和 `FIXED_NOREPLACE`，永不隐式覆盖已有 mapping；替换使用后续专用原子机制，详见 `memory.md`。
@@ -200,6 +212,7 @@ Roadmap 专题负责长期语义；`phase*-abi.md` 负责阶段精确契约及 `
 - 日志、audit、panic 和不可授权 debug identity 的默认架构见 `observability.md`。
 - VFS 默认采用中央路径解析、open 后直连 backend、runtime fd table，详见 `vfs.md`。
 
-Phase 0/1 已完成，Phase 2 的软件/QEMU Gate 已通过；clean-commit milestone snapshot
-和正式硬件矩阵仍是独立边界。Phase 3 V1 已在当前 dirty tree 实现并通过软件压力，下一步在
-clean commit 上生成 Phase 3 milestone snapshot，再按 `doc/dev/phase-workflow.md` 推进后续阶段。
+Phase 0/1 已完成，Phase 2 的软件/QEMU Gate 已通过。Phase 3 V1 已在clean commit
+`f58ca021186dadab535547077a1c2e1b4e395d56`完成aggregate Gate，并归档对应milestone snapshot；
+正式硬件矩阵仍是独立边界。下一步按`doc/dev/phase-workflow.md`推进Phase 4，外部ABI兼容等待
+spawn、service、completion、VFS等前置机制成熟后实施。

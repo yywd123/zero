@@ -6,7 +6,7 @@
 
 状态：`CONFIRMED`
 
-- init、loader/spawn manager、service registry、device manager、driver manager、debug manager、observability service 和 VFS 都是普通 ring 3 process。
+- init、loader/spawn manager、service registry、device manager、driver manager、debug manager、observability service、VFS 和外部ABI compatibility provider 都是普通 ring 3 process。
 - 内核只提供 process/thread、memory、capability、IPC、wait、device resource 和安全 revoke mechanism。
 - 服务名称、PID、路径和 descriptor 只用于发现；实际访问必须取得 capability/session。
 - service process death 不能依赖服务主动清理；owner-bound publication、lease、device claim 和 debug authorization 由内核机制撤销。
@@ -76,6 +76,9 @@ process_create
 - 未来非native ABI process只能在首次启动前由loader/supervisor通过受限spawn authority绑定ABI
   identity、ABI-server authorization lease和内核可验证的native hostcall class；该authority仅作用于
   本次构造的child，不能attach任意既有process。精确descriptor字段等interception实现阶段再review。
+- loader依据版本化personality选择Linux/Windows runtime、ABI server、prefix和service namespace；
+  compatibility provider是可选package，不进入init或内核的固定trusted computing base，详见
+  `compatibility.md`和`distribution.md`。
 
 ## Service Registry
 
@@ -87,7 +90,7 @@ process_create
 - provider death、lease close 或 revoke 自动撤销 publication。
 - 同名服务重启产生新 generation；旧 session 不得静默指向新实例。
 - watch 使用 bounded event queue；overflow 必须发送 OVERFLOW，要求 client rescan。
-- Phase 1/3 名称先使用受限 ASCII hierarchical names；UTF-8 normalization 和复杂查询以后扩展。
+- Phase 4 V1 名称先使用受限 ASCII hierarchical names；UTF-8 normalization 和复杂查询以后扩展。
 
 ## Supervisor 与 Restart
 

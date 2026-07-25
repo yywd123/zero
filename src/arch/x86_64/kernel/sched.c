@@ -48,17 +48,19 @@ static struct intr_regs_frame *sched_irq_handler(struct intr_regs_frame *frame,
 																								 void *data);
 static void sched_enqueue_unlocked(thread_t *thread);
 static void sched_remove_ready_unlocked(thread_t *thread);
-static thread_t *sched_pick_next_unlocked(void);
+static thread_t *sched_pick_next_unlocked(list_node_t *exit_completions);
 static void sched_activate_prio(uint32_t prio);
 static void sched_reaper_enqueue_unlocked(thread_t *thread);
-static void thread_mark_exited_unlocked(thread_t *thread);
+static void thread_mark_exited_unlocked(thread_t *thread,
+	list_node_t *exit_completions);
 
 static void sched_finish_pending_unlocked(cpu_t volatile *cpu,
 		thread_wait_cancel_t *out_wait_cancel,
 		void **out_wait_cancel_context,
 		thread_t **out_blocked_termination,
 		thread_t **out_formal_wait_termination,
-		uint64_t *out_formal_wait_generation) {
+		uint64_t *out_formal_wait_generation,
+		list_node_t *exit_completions) {
 	thread_t *previous = cpu->sched_prev_thread;
 	if(previous) {
 		if(previous->running_cpu != cpu->apic_id)
@@ -100,7 +102,7 @@ static void sched_finish_pending_unlocked(cpu_t volatile *cpu,
 			*out_wait_cancel_context = previous->wait_cancel_context;
 			previous->wait_cancel = NULL;
 			previous->wait_cancel_context = NULL;
-			thread_mark_exited_unlocked(previous);
+			thread_mark_exited_unlocked(previous, exit_completions);
 		}
 		if(previous->state == THREAD_EXITED) {
 			sched_reaper_enqueue_unlocked(previous);
@@ -232,6 +234,8 @@ static void sched_finish_formal_wait_termination(thread_t *thread,
 static void sched_finish_blocked_termination(thread_t *thread) {
 	if(!thread) return;
 
+	list_node_t exit_completions;
+	list_init(&exit_completions);
 	thread_wait_cancel_t wait_cancel = NULL;
 	void *wait_cancel_context = NULL;
 	ranked_spinlock_t *wait_lock = NULL;
@@ -251,13 +255,14 @@ static void sched_finish_blocked_termination(thread_t *thread) {
 			wait_cancel_context = thread->wait_cancel_context;
 			thread->wait_cancel = NULL;
 			thread->wait_cancel_context = NULL;
-			thread_mark_exited_unlocked(thread);
+			thread_mark_exited_unlocked(thread, &exit_completions);
 			sched_reaper_enqueue_unlocked(thread);
 		}
 		ranked_spinlock_release(&sched_lock, irq_flags);
 		ranked_spinlock_release(wait_lock, wait_irq_flags);
 	}
 
+	process_complete_exit_deferred(&exit_completions);
 	if(wait_cancel) wait_cancel(wait_cancel_context);
 	kobject_put(&thread->object);
 }
@@ -292,14 +297,15 @@ static void sched_validate_commit(cpu_t volatile *cpu,
 			frame->cr3);
 }
 
-static void thread_account_exit_unlocked(thread_t *thread) {
+static void thread_account_exit_unlocked(thread_t *thread,
+		list_node_t *exit_completions) {
 	if(thread->exit_accounted) return;
 	thread->exit_accounted = true;
 	uint32_t remaining =
 			atomic_sub_fetch(&thread->process->live_thread_count, 1, ATOMIC_ACQ_REL);
 	if(remaining == 0
-			&& process_begin_exit(thread->process,
-				thread->process->exit_status)) {
+			&& process_begin_exit_deferred(thread->process,
+				thread->process->exit_status, exit_completions)) {
 		/*
 		 * live_thread_count 归零时不会再有 BLOCKED/RUNNING thread，
 		 * 但 process 仍可能含有从未 start 的 INERT thread。
@@ -330,7 +336,8 @@ static void thread_account_exit_unlocked(thread_t *thread) {
 	}
 }
 
-static void thread_mark_exited_unlocked(thread_t *thread) {
+static void thread_mark_exited_unlocked(thread_t *thread,
+		list_node_t *exit_completions) {
 	if(thread->state == THREAD_EXITED || thread->state == THREAD_DEAD) return;
 	if(thread->state == THREAD_INERT) {
 		if(thread->scheduler_ref_held || !kobject_try_get(&thread->object))
@@ -340,7 +347,7 @@ static void thread_mark_exited_unlocked(thread_t *thread) {
 	if(kobject_begin_close(&thread->object) != 0)
 		panic("sched: live thread state without live kobject lifecycle");
 	thread->state = THREAD_EXITED;
-	thread_account_exit_unlocked(thread);
+	thread_account_exit_unlocked(thread, exit_completions);
 }
 
 static void thread_release(kobject_t *base) {
@@ -742,6 +749,8 @@ static void sched_test_wait_for_blocked_owner_release(thread_t *thread,
 int thread_terminate(thread_t *thread) {
 	if(!thread) return -EINVAL;
 
+	list_node_t exit_completions;
+	list_init(&exit_completions);
 	bool reschedule = false;
 	bool formal_wait_cleanup = false;
 	bool formal_wait_retained = false;
@@ -786,7 +795,7 @@ int thread_terminate(thread_t *thread) {
 		wait_cancel_context = thread->wait_cancel_context;
 		thread->wait_cancel = NULL;
 		thread->wait_cancel_context = NULL;
-		thread_mark_exited_unlocked(thread);
+		thread_mark_exited_unlocked(thread, &exit_completions);
 		sched_reaper_enqueue_unlocked(thread);
 	} else if(thread->state == THREAD_SUSPENDED) {
 		if(thread->wait_generation != 0) {
@@ -802,7 +811,7 @@ int thread_terminate(thread_t *thread) {
 		wait_cancel_context = thread->wait_cancel_context;
 		thread->wait_cancel = NULL;
 		thread->wait_cancel_context = NULL;
-		thread_mark_exited_unlocked(thread);
+		thread_mark_exited_unlocked(thread, &exit_completions);
 		sched_reaper_enqueue_unlocked(thread);
 	} else if(thread->state == THREAD_RUNNING) {
 		reschedule = true;
@@ -820,6 +829,7 @@ int thread_terminate(thread_t *thread) {
 		reschedule = thread->running_cpu != THREAD_CPU_NONE;
 	}
 	ranked_spinlock_release(&sched_lock, irq_flags);
+	process_complete_exit_deferred(&exit_completions);
 	if(reschedule) sched_reschedule_all();
 	if(formal_wait_cleanup) {
 		(void)sched_wait_wake(thread, formal_wait_generation);
@@ -843,11 +853,12 @@ int thread_terminate(thread_t *thread) {
 			wait_cancel_context = thread->wait_cancel_context;
 			thread->wait_cancel = NULL;
 			thread->wait_cancel_context = NULL;
-			thread_mark_exited_unlocked(thread);
+			thread_mark_exited_unlocked(thread, &exit_completions);
 			sched_reaper_enqueue_unlocked(thread);
 		}
 		ranked_spinlock_release(&sched_lock, irq_flags);
 		ranked_spinlock_release(wait_lock, wait_irq_flags);
+		process_complete_exit_deferred(&exit_completions);
 		if(wait_cancel) wait_cancel(wait_cancel_context);
 	} else if(wait_cancel) {
 		wait_cancel(wait_cancel_context);
@@ -1247,6 +1258,8 @@ bool sched_wait_wake(thread_t *thread, uint64_t generation) {
 	bool enqueued = false;
 	bool authorized = false;
 	bool cleanup_terminated_wait = false;
+	list_node_t exit_completions;
+	list_init(&exit_completions);
 	irq_flags_t irq_flags = ranked_spinlock_acquire(&sched_lock);
 	if(thread->wait_generation == generation) {
 		authorized = true;
@@ -1256,7 +1269,7 @@ bool sched_wait_wake(thread_t *thread, uint64_t generation) {
 				if(!kobject_try_get(&thread->object))
 					panic("sched: failed to retain dying formal waiter");
 				cleanup_terminated_wait = true;
-				thread_mark_exited_unlocked(thread);
+				thread_mark_exited_unlocked(thread, &exit_completions);
 				sched_reaper_enqueue_unlocked(thread);
 			} else {
 				thread->state = thread->suspend_token_mask
@@ -1270,6 +1283,7 @@ bool sched_wait_wake(thread_t *thread, uint64_t generation) {
 		}
 	}
 	ranked_spinlock_release(&sched_lock, irq_flags);
+	process_complete_exit_deferred(&exit_completions);
 	if(enqueued) sched_reschedule_all();
 	if(cleanup_terminated_wait) {
 		sched_wait_cleanup_registration(thread, generation);
@@ -1300,6 +1314,8 @@ wait_result_t sched_wait_finish_current(uint64_t generation) {
 
 void sched_wake(thread_t *thread) {
 	bool enqueued = false;
+	list_node_t exit_completions;
+	list_init(&exit_completions);
 	thread_wait_cancel_t wait_cancel = NULL;
 	void *wait_cancel_context = NULL;
 	irq_flags_t irq_flags = ranked_spinlock_acquire(&sched_lock);
@@ -1317,9 +1333,10 @@ void sched_wake(thread_t *thread) {
 		wait_cancel_context = thread->wait_cancel_context;
 		thread->wait_cancel = NULL;
 		thread->wait_cancel_context = NULL;
-		thread_mark_exited_unlocked(thread);
+		thread_mark_exited_unlocked(thread, &exit_completions);
 		sched_reaper_enqueue_unlocked(thread);
 		ranked_spinlock_release(&sched_lock, irq_flags);
+		process_complete_exit_deferred(&exit_completions);
 		if(wait_cancel) wait_cancel(wait_cancel_context);
 		return;
 	}
@@ -1330,6 +1347,7 @@ void sched_wake(thread_t *thread) {
 		enqueued = true;
 	}
 	ranked_spinlock_release(&sched_lock, irq_flags);
+	process_complete_exit_deferred(&exit_completions);
 
 	if(enqueued)
 		apic_ipi_broadcast_excluding_self(INTERRUPT_VECTOR_SCHED_RESCHEDULE);
@@ -1349,7 +1367,7 @@ void sched_wake_all(list_node_t *wait_list) {
 	while(sched_wake_one(wait_list)) {}
 }
 
-static thread_t *sched_pick_next_unlocked(void) {
+static thread_t *sched_pick_next_unlocked(list_node_t *exit_completions) {
 	while(ready_bitmap != 0) {
 		uint32_t prio;
 		if(sched_prio_remain > 0 && (ready_bitmap & BIT(sched_prio_active))) {
@@ -1387,7 +1405,7 @@ static thread_t *sched_pick_next_unlocked(void) {
 			}
 
 			if(process_state_load(thread->process) >= PROCESS_DYING) {
-				thread_mark_exited_unlocked(thread);
+				thread_mark_exited_unlocked(thread, exit_completions);
 				sched_reaper_enqueue_unlocked(thread);
 				continue;
 			}
@@ -1424,6 +1442,8 @@ static struct intr_regs_frame *sched_irq_handler(struct intr_regs_frame *frame,
 	thread_t *blocked_termination = NULL;
 	thread_t *formal_wait_termination = NULL;
 	uint64_t formal_wait_generation = 0;
+	list_node_t exit_completions;
+	list_init(&exit_completions);
 #ifdef QEMU_INTEGRATION_TEST
 	integration_test_inject(TEST_INJECT_SCHED_PREPARE);
 #endif
@@ -1434,7 +1454,7 @@ static struct intr_regs_frame *sched_irq_handler(struct intr_regs_frame *frame,
 	irq_flags_t irq_flags = ranked_spinlock_acquire(&sched_lock);
 	sched_finish_pending_unlocked(cpu, &wait_cancel, &wait_cancel_context,
 		&blocked_termination, &formal_wait_termination,
-		&formal_wait_generation);
+		&formal_wait_generation, &exit_completions);
 
 	if(current) {
 		if(current->running_cpu != cpu->apic_id) {
@@ -1473,12 +1493,12 @@ static struct intr_regs_frame *sched_irq_handler(struct intr_regs_frame *frame,
 
 	sched_transition(cpu, CPU_SCHED_PREPARE, CPU_SCHED_PICK);
 	thread_t *next;
-	while((next = sched_pick_next_unlocked()) != NULL) {
+	while((next = sched_pick_next_unlocked(&exit_completions)) != NULL) {
 		address_space_t *next_as = &next->process->address_space;
 		if(next_as == cpu->active_address_space
 				|| address_space_try_reserve_active(next_as))
 			break;
-		thread_mark_exited_unlocked(next);
+		thread_mark_exited_unlocked(next, &exit_completions);
 		sched_reaper_enqueue_unlocked(next);
 	}
 	if(!next) {
@@ -1490,6 +1510,7 @@ static struct intr_regs_frame *sched_irq_handler(struct intr_regs_frame *frame,
 		if(!idle_frame && frame->cr3 != g_kernel_pgd_paddr)
 			panic("sched: no idle frame while leaving user address space");
 		ranked_spinlock_release(&sched_lock, irq_flags);
+		process_complete_exit_deferred(&exit_completions);
 		sched_finish_blocked_termination(blocked_termination);
 		sched_finish_formal_wait_termination(formal_wait_termination,
 			formal_wait_generation);
@@ -1534,6 +1555,7 @@ static struct intr_regs_frame *sched_irq_handler(struct intr_regs_frame *frame,
 
 	struct intr_regs_frame *next_frame = next->saved_context;
 	ranked_spinlock_release(&sched_lock, irq_flags);
+	process_complete_exit_deferred(&exit_completions);
 	sched_finish_blocked_termination(blocked_termination);
 	sched_finish_formal_wait_termination(formal_wait_termination,
 		formal_wait_generation);
@@ -1558,6 +1580,8 @@ struct intr_regs_frame *sched_defer_user_return(
 struct intr_regs_frame *sched_abort_user_commit(
 		struct intr_regs_frame *rejected_frame) {
 	cpu_t *cpu = (cpu_t *)per_cpu;
+	list_node_t exit_completions;
+	list_init(&exit_completions);
 	sched_transition(cpu, CPU_SCHED_COMMIT, CPU_SCHED_PICK);
 
 	irq_flags_t irq_flags = ranked_spinlock_acquire(&sched_lock);
@@ -1574,7 +1598,7 @@ struct intr_regs_frame *sched_abort_user_commit(
 	next->running_cpu = THREAD_CPU_NONE;
 	if(next->terminate_requested
 			|| process_state_load(next->process) >= PROCESS_DYING) {
-		thread_mark_exited_unlocked(next);
+		thread_mark_exited_unlocked(next, &exit_completions);
 		sched_reaper_enqueue_unlocked(next);
 	} else if(next->suspend_token_mask) {
 		next->state = THREAD_SUSPENDED;
@@ -1590,6 +1614,7 @@ struct intr_regs_frame *sched_abort_user_commit(
 		panic("sched: no idle frame for aborted user commit cpu=%u", cpu->apic_id);
 	idle_frame->cr3 = g_kernel_pgd_paddr;
 	ranked_spinlock_release(&sched_lock, irq_flags);
+	process_complete_exit_deferred(&exit_completions);
 
 	if(release_next_as) address_space_release_active(next_as);
 	sched_validate_commit(cpu, idle_frame);
@@ -1694,9 +1719,12 @@ void sched_reap(size_t budget) {
 					(void *)current,
 					current ? current->running_cpu : THREAD_CPU_NONE,
 					per_cpu->apic_id);
+	list_node_t exit_completions;
+	list_init(&exit_completions);
 	irq_flags_t irq_flags = ranked_spinlock_acquire(&sched_lock);
-	thread_mark_exited_unlocked(current);
+	thread_mark_exited_unlocked(current, &exit_completions);
 	ranked_spinlock_release(&sched_lock, irq_flags);
+	process_complete_exit_deferred(&exit_completions);
 
 	while(1) {
 		asm volatile("int %0" : : "i"(INTERRUPT_VECTOR_SCHED_YIELD));
@@ -1720,9 +1748,12 @@ struct intr_regs_frame *thread_exit_current_from_interrupt(
 	 * ring-0-only hardware frame on top of the user exception frame; such a
 	 * frame has no saved RSP/SS and must not become the thread's resume context.
 	 */
+	list_node_t exit_completions;
+	list_init(&exit_completions);
 	irq_flags_t irq_flags = ranked_spinlock_acquire(&sched_lock);
-	thread_mark_exited_unlocked(current);
+	thread_mark_exited_unlocked(current, &exit_completions);
 	ranked_spinlock_release(&sched_lock, irq_flags);
+	process_complete_exit_deferred(&exit_completions);
 
 	return sched_irq_handler(frame, (void *)(uintptr_t)SCHED_ENTRY_YIELD);
 }

@@ -1163,5 +1163,5 @@ Phase 3 V1 至少验证：
 - receive writable-range stabilization保证copyout成功后才publish target capability/dequeue。
 - capability TABLE/ESCROW及blocking source-incarnation dependency已有commit/abort/teardown测试。
 
-当前ABI和实现已完成dirty-tree软件Gate，但还不是clean、已提交并带manifest的Phase 3发布候选；正式
-milestone snapshot仍必须按`doc/dev/phase-workflow.md`在clean commit上重新执行aggregate Gate。
+当前ABI和实现已在clean commit `f58ca02`完成aggregate软件/QEMU Gate；对应milestone snapshot已由
+归档commit `7d9ab19`纳入仓库。该里程碑仍只覆盖既定QEMU软件范围，不代表正式硬件发布。

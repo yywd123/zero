@@ -8,7 +8,7 @@ Concurrency Gate 关闭前，任何后续 Phase 的功能测试通过都不构�
 
 状态：`CONFIRMED`
 
-所有 QEMU integration test 必须自行退出，不依赖宿主发送信号：
+QEMU integration 的正常完成和受控故障必须自行退出；全局卡死当前由 host watchdog 兜底：
 
 ```text
 success
@@ -18,15 +18,18 @@ kernel panic
     -> bounded panic dump
     -> guest writes panic code
 
-guest watchdog
-    -> detects test deadline/no progress
-    -> writes watchdog code
+局部 guest deadline
+    -> 对应等待检测自身 deadline
+    -> 写入对应失败码
+
+global guest watchdog
+    -> 尚未实现
 ```
 
 - runner必须配置 `isa-debug-exit`。
 - 构建/运行开关使用 `QEMU_INTEGRATION_TEST=1`；Makefile 自动定义 guest 测试宏，并向 `QEMU_EXTRA_ARGS` 追加 `-device isa-debug-exit,iobase=0xf4,iosize=0x04`。
 - QEMU integration mode 使用独立 `output/obj/<mode>/<arch>-qemu-integration/` 构建目录，避免与普通构建共享带不同预处理宏的对象文件。
-- 每个测试使用 absolute deadline。
+- 当前只有部分关键等待使用 absolute deadline；覆盖整个 guest registry 的 global guest watchdog 尚未实现。
 - 超时输出 current CPU/thread、wait reason、scheduler state和最后 progress marker。
 
 ## 测试层级
@@ -173,11 +176,11 @@ KVM用于本机长时间压力和更接近硬件速度的SMP交错，不写入�
 
 ### 7. Watchdog 与退出码
 
-- guest每个关键等待使用absolute deadline，负责发现单项无进展。
+- guest当前只有局部关键等待使用absolute deadline，负责发现对应单项无进展；global guest watchdog仍为pending。
 - host watchdog只限制整个VM，超时先通过QMP请求退出，再有界终止本次runner创建的QEMU。
 - 正常PASS要求QEMU debug-exit host status为`1`且serial包含`test: complete ... PASS`。
 - 受控panic/fatal-stop使用独立预期status和marker；它不能计入普通integration PASS。
-- host timeout、guest watchdog、kernel panic和普通assert failure必须分别记录，不能统一写成“QEMU失败”。
+- host timeout、局部guest deadline、未来global guest watchdog、kernel panic和普通assert failure必须分别记录，不能统一写成“QEMU失败”。
 
 ### 8. 长压测与失败处理
 
@@ -191,7 +194,7 @@ CPU model + SMP count
 seed + iterations + inject mask
 executed/skipped/failures
 start/end pages
-首个panic或watchdog marker
+首个panic、局部deadline或watchdog marker
 ```
 
 失败后先用原参数重放，再缩小到单seed、单topology和最少iteration；不得通过删除测试、放宽断言、
@@ -201,7 +204,12 @@ seed的矩阵。
 ### 9. Milestone Snapshot
 
 - dirty-tree压力通过只说明当前工作目录的软件证据，不能生成milestone snapshot。
-- `make milestone-snapshot`必须在开始和结束检查同一HEAD及clean tree，并串行执行完整Gate。
-- snapshot manifest绑定commit、工具链、OVMF hash、ELF build-id和artifact hash；它证明该归档产物来自已验证
-  clean commit。
+- `make milestone-snapshot`必须在开始和结束检查同一HEAD及clean tree，固定
+  `ZERO_QEMU_ACCEL=tcg`，并串行执行完整Gate；同时执行`git diff --check`和所有Git跟踪shell脚本的
+  `sh -n`。
+- QEMU运行证明的是带测试代码的integration variant在固定矩阵下通过；归档前另行重建production
+  variant，并对其执行test marker隔离、ELF/PE契约和可复现性静态检查。snapshot不声称QEMU直接启动过
+  归档的production二进制。
+- snapshot manifest绑定commit、工具链、OVMF hash、production ELF build-id和artifact hash；它证明
+  归档产物来自同一clean commit并通过production静态检查。
 - QEMU/q35/OVMF snapshot仍不是非OVMF、真机APIC/IOAPIC、真实设备异常或IOMMU隔离证明。

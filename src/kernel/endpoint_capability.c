@@ -11,18 +11,50 @@
 #include <mm/kmalloc.h>
 #include <mm/memory_slice.h>
 
+#include <utils/debug.h>
 #include <utils/memutils.h>
 
 typedef struct endpoint_syscall_wait {
 	endpoint_waiter_t source;
 	deadline_node_t deadline;
 	capability_dependency_t dependencies[ENDPOINT_MAX_ATTACHMENTS];
+	resource_account_t *account;
 	thread_t *thread;
 	uint64_t generation;
 	uint32_t dependency_count;
 	volatile int32_t dependency_error;
 	volatile uint32_t pending_result;
+	bool waiter_charged;
+	bool deadline_charged;
 } endpoint_syscall_wait_t;
+
+static int endpoint_syscall_wait_charge(endpoint_syscall_wait_t *wait,
+		uint64_t deadline_ns) {
+	int ret = resource_account_charge(wait->account, PROCESS_RESOURCE_WAITER, 1);
+	if(ret != 0) return ret;
+	wait->waiter_charged = true;
+	if(deadline_ns != UINT64_MAX) {
+		ret = resource_account_charge(wait->account, PROCESS_RESOURCE_DEADLINE, 1);
+		if(ret != 0) return ret;
+		wait->deadline_charged = true;
+	}
+	return 0;
+}
+
+static void endpoint_syscall_wait_debit(endpoint_syscall_wait_t *wait) {
+	if(wait->deadline_charged) {
+		if(resource_account_debit(wait->account, PROCESS_RESOURCE_DEADLINE, 1)
+				!= 0)
+			panic("endpoint: deadline charge mismatch");
+		wait->deadline_charged = false;
+	}
+	if(wait->waiter_charged) {
+		if(resource_account_debit(wait->account, PROCESS_RESOURCE_WAITER, 1)
+				!= 0)
+			panic("endpoint: waiter charge mismatch");
+		wait->waiter_charged = false;
+	}
+}
 
 static void endpoint_syscall_wait_wake(void *context, wait_result_t result) {
 	endpoint_syscall_wait_t *wait = context;
@@ -53,14 +85,17 @@ static void endpoint_syscall_wait_cleanup(void *context,
 	(void)deadline_detach(&wait->deadline, generation);
 	for(uint32_t i = 0; i < wait->dependency_count; i++)
 		capability_dependency_detach(&wait->dependencies[i]);
+	endpoint_syscall_wait_debit(wait);
 }
 
 static int endpoint_syscall_wait_once(endpoint_t *endpoint,
 		endpoint_wait_kind_t kind, uint32_t inline_length, uint64_t slice_bytes,
 		uint64_t deadline_ns, wait_token_object_t *token,
+		resource_account_t *account,
 		capability_table_t *source_table, const capability_batch_item_t *items,
 		const capability_authority_ref_t *authorities, uint32_t dependency_count) {
 	endpoint_syscall_wait_t wait = {
+		.account = account,
 		.thread = per_cpu->current_thread,
 		.dependency_count = dependency_count,
 	};
@@ -70,6 +105,14 @@ static int endpoint_syscall_wait_once(endpoint_t *endpoint,
 		capability_dependency_init(&wait.dependencies[i]);
 	int ret = sched_wait_prepare_current(&wait.generation);
 	if(ret != 0) return ret;
+	ret = endpoint_syscall_wait_charge(&wait, deadline_ns);
+	if(ret != 0) goto abort_local;
+	uint32_t cleanup = WAIT_CLEANUP_SOURCE;
+	if(dependency_count != 0) cleanup |= WAIT_CLEANUP_DEPENDENCY;
+	if(deadline_ns != UINT64_MAX) cleanup |= WAIT_CLEANUP_DEADLINE;
+	ret = sched_wait_set_cleanup_current(wait.generation, cleanup,
+		endpoint_syscall_wait_cleanup, &wait);
+	if(ret != 0) goto abort_local;
 	if(token) {
 		ret = sched_wait_link_token_current(wait.generation, token);
 		if(ret != 0) goto abort;
@@ -83,17 +126,11 @@ static int endpoint_syscall_wait_once(endpoint_t *endpoint,
 	ret = endpoint_waiter_attach(endpoint, &wait.source, kind, inline_length,
 		slice_bytes, endpoint_syscall_wait_wake, &wait);
 	if(ret != 0) goto abort;
-	uint32_t cleanup = WAIT_CLEANUP_SOURCE;
-	if(dependency_count != 0) cleanup |= WAIT_CLEANUP_DEPENDENCY;
 	if(deadline_ns != UINT64_MAX) {
 		ret = deadline_attach(&wait.deadline, deadline_ns, wait.generation,
 			endpoint_syscall_deadline_expire, &wait);
 		if(ret != 0) goto abort;
-		cleanup |= WAIT_CLEANUP_DEADLINE;
 	}
-	ret = sched_wait_set_cleanup_current(wait.generation, cleanup,
-		endpoint_syscall_wait_cleanup, &wait);
-	if(ret != 0) goto abort;
 	if(!sched_wait_arm_and_block_locked(wait.generation)) {
 		ret = -ECANCELED;
 		goto abort;
@@ -117,7 +154,6 @@ static int endpoint_syscall_wait_once(endpoint_t *endpoint,
 	}
 
 abort:
-	endpoint_syscall_wait_cleanup(&wait, wait.generation);
 	if(!sched_wait_abort_current(wait.generation)) {
 		wait_result_t result = sched_wait_finish_current(wait.generation);
 		if(result == WAIT_RESULT_CANCELED) return -ECANCELED;
@@ -129,7 +165,38 @@ abort:
 		}
 	}
 	return ret == 1 ? 0 : ret;
+
+abort_local:
+	endpoint_syscall_wait_cleanup(&wait, wait.generation);
+	if(!sched_wait_abort_current(wait.generation))
+		panic("endpoint: unpublished wait abort lost ownership");
+	return ret;
 }
+
+#ifdef ZERO_HOST_TEST
+int endpoint_test_accounted_wait_attach(endpoint_t *endpoint,
+		endpoint_test_accounted_wait_t *wait, resource_account_t *account,
+		bool finite_deadline, endpoint_wait_kind_t kind,
+		endpoint_wait_wake_t wake, void *wake_context) {
+	if(!wait || !account) return -EINVAL;
+	memset(wait, 0, sizeof(*wait));
+	endpoint_syscall_wait_t *internal = (void *)wait;
+	static_assert(sizeof(*internal) <= sizeof(*wait));
+	endpoint_waiter_init(&internal->source);
+	internal->account = account;
+	int ret = endpoint_syscall_wait_charge(internal,
+		finite_deadline ? 1 : UINT64_MAX);
+	if(ret == 0)
+		ret = endpoint_waiter_attach(endpoint, &internal->source, kind, 0, 0,
+			wake, wake_context);
+	if(ret != 0) endpoint_syscall_wait_cleanup(internal, 0);
+	return ret;
+}
+
+void endpoint_test_accounted_wait_cleanup(endpoint_test_accounted_wait_t *wait) {
+	if(wait) endpoint_syscall_wait_cleanup((void *)wait, 0);
+}
+#endif
 
 static void endpoint_syscall_finish_token(wait_token_object_t *token, int ret) {
 	if(!token) return;
@@ -382,7 +449,7 @@ int64_t endpoint_capability_send_syscall(process_t *process,
 		}
 		ret = endpoint_syscall_wait_once(endpoint, ENDPOINT_WAIT_SEND,
 			descriptor->inline_length, slice_bytes, descriptor->deadline_ns,
-			token, &process->capabilities, items, frozen,
+			token, process->resource_account, &process->capabilities, items, frozen,
 			descriptor->attachment_count);
 		if(ret != 0) break;
 	}
@@ -468,7 +535,8 @@ int endpoint_capability_receive_syscall(process_t *process,
 			if(ret != 0) break;
 		}
 		ret = endpoint_syscall_wait_once(endpoint, ENDPOINT_WAIT_RECEIVE,
-			0, 0, request->deadline_ns, token, NULL, NULL, NULL, 0);
+			0, 0, request->deadline_ns, token, process->resource_account,
+			NULL, NULL, NULL, 0);
 		if(ret != 0) break;
 	}
 	endpoint_put(endpoint);

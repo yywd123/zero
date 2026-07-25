@@ -70,9 +70,9 @@ process/thread/memory construction 初期可以由内核测试 helper和 init bo
 - 同一 thread永不在两个 CPU运行。
 - 最后 thread退出自动结束 process。
 
-当前状态：Phase 2 核心阻断项已整改；新增 remote TLB 定向测试后的当前表为 30 项，host
+历史状态（Phase 2 闭合时）：核心阻断项已整改；新增 remote TLB 定向测试后当时的表为 30 项，host
 12/12、Release 100 轮 `executed=3000 skipped=0`、interleaving 300 次、AHCI、relocation、xAPIC、
-fatal-stop 与双模式 partial-AP 均已按当前测试表复验，软件/QEMU Gate 为 **PASS**。这里不宣称
+fatal-stop 与双模式 partial-AP 均已按当时测试表复验，软件/QEMU Gate 为 **PASS**。这里不宣称
 Phase 2 已正式发布：非 OVMF、多 IOAPIC、非零 BSP
 APIC ID、xAPIC/x2APIC 真机和真实 AHCI 异常等硬件证据也仍未完成，正式 manifest 还要求 clean
 已提交候选。
@@ -186,6 +186,24 @@ receive memory attachment 只安装 slice capability，不自动建立 mapping�
 - 实现 registry-backed devfs、filesystem session、VFS namespace和runtime fd table。
 - open后直接连接 backend service，VFS不代理每次I/O。
 - file-backed pager/mmap在独立子阶段实现。
+
+## Phase 8 后：外部用户态 ABI 兼容
+
+- 先完成通用personality、interception、native hostcall、marshalling和ABI server supervision。
+- 首个实用profile为Linux x86-64，闭合ELF loader、动态链接、thread/signal/futex、文件和网络。
+- 随后实现Windows x64 console profile，包括PE loader、runtime DLL、SEH、文件、线程、同步和WinSock。
+- Windows desktop、COM、USER/GDI、图形和音频作为后续子阶段，不阻塞console profile。
+- 32位Linux/Windows应用只通过64位DBT/runtime支持，不加入内核compatibility mode。
+- compatibility provider独立于内核，以可选package由发行版聚合；Wine衍生实现必须位于明确许可证域。
+
+验收：
+
+- profile有版本化支持表和conformance matrix，不能以单个应用启动宣称兼容完成。
+- guest fd/HANDLE、root/Administrator和quirk不能扩大Zero capability authority。
+- provider death、timeout、cancel和target death只有一个terminal result，foreign syscall不fail-open。
+- 发行版可追溯每个第三方文件、许可证、上游commit、本地patch和对应源码。
+
+架构见`compatibility.md`，第三方与发行版政策见`distribution.md`。
 
 ## 性能阶段
 

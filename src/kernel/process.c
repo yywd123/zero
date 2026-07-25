@@ -334,6 +334,7 @@ int process_create(process_t **out_process) {
 	list_init(&process->address_space.futex_waiters);
 	list_init(&process->threads);
 	list_init(&process->owned_endpoints);
+	list_init(&process->exit_completion_node);
 	list_init(&process->reap_node);
 	capability_table_init(&process->capabilities, CAP_TABLE_DEFAULT_QUOTA);
 	process->resource_account = kmalloc(sizeof(*process->resource_account), 0);
@@ -437,8 +438,9 @@ int process_start(process_t *process) {
 	return -ENOTSUP;
 }
 
-bool process_begin_exit(process_t *process, int64_t exit_status) {
-	if(!process) return false;
+bool process_begin_exit_deferred(process_t *process, int64_t exit_status,
+		list_node_t *completions) {
+	if(!process || !completions) return false;
 	irq_flags_t irq_flags = ranked_spinlock_acquire(&process->state_lock);
 	process_state_t state = process_state_load(process);
 	if(state != PROCESS_ACTIVE && state != PROCESS_INERT) {
@@ -450,20 +452,50 @@ bool process_begin_exit(process_t *process, int64_t exit_status) {
 	 * 属于退出前事务；尚未 reserve 的 derive/move/install 会看到 -EPIPE。
 	 */
 	capability_table_stop_accepting(&process->capabilities);
+	if(!kobject_try_get(&process->object))
+		panic("process: failed to retain deferred exit completion");
 	if(kobject_begin_close(&process->object) != 0)
 		panic("process: LIVE state without live kobject lifecycle");
 	process->exit_status = exit_status;
+	process->exit_completion_pending = true;
 	process_state_store(process, PROCESS_DYING);
 	address_space_begin_drain(&process->address_space,
 		state == PROCESS_ACTIVE);
 	ranked_spinlock_release(&process->state_lock, irq_flags);
-	address_space_terminate_futex_waiters(&process->address_space);
-	endpoint_shutdown_process_owned(process);
-	sched_reschedule_all();
-	/* Block return only after blocked syscalls have been made runnable. */
-	address_space_exclude_user_return(&process->address_space);
-	address_space_allow_user_return(&process->address_space);
+	list_append(completions, &process->exit_completion_node);
 	return true;
+}
+
+void process_complete_exit_deferred(list_node_t *completions) {
+	if(!completions) return;
+	list_node_t *node;
+	while((node = list_pop(completions)) != NULL) {
+		process_t *process = container_of(node, process_t, exit_completion_node);
+		list_init(&process->exit_completion_node);
+		address_space_terminate_futex_waiters(&process->address_space);
+		endpoint_shutdown_process_owned(process);
+		sched_reschedule_all();
+		/* Block return only after blocked syscalls have been made runnable. */
+		address_space_exclude_user_return(&process->address_space);
+		address_space_allow_user_return(&process->address_space);
+		irq_flags_t irq_flags = ranked_spinlock_acquire(&process->state_lock);
+		if(!process->exit_completion_pending
+				|| process_state_load(process) != PROCESS_DYING)
+			panic("process: invalid deferred exit completion state=%u pending=%u",
+				process_state_load(process), process->exit_completion_pending);
+		process->exit_completion_pending = false;
+		ranked_spinlock_release(&process->state_lock, irq_flags);
+		kobject_put(&process->object);
+	}
+}
+
+bool process_begin_exit(process_t *process, int64_t exit_status) {
+	list_node_t completions;
+	list_init(&completions);
+	bool claimed = process_begin_exit_deferred(process, exit_status,
+		&completions);
+	process_complete_exit_deferred(&completions);
+	return claimed;
 }
 
 int process_finalize_if_quiescent(process_t *process) {
@@ -472,6 +504,7 @@ int process_finalize_if_quiescent(process_t *process) {
 	irq_flags_t lifecycle_irq_flags = ranked_spinlock_acquire(
 		&process->address_space.lifecycle_lock);
 	if(process_state_load(process) != PROCESS_DYING
+			|| process->exit_completion_pending
 			|| atomic_load(&process->thread_count, ATOMIC_ACQUIRE) != 0
 			|| atomic_load(&process->address_space.active_refs, ATOMIC_ACQUIRE) != 0
 			|| address_space_state_load(&process->address_space)

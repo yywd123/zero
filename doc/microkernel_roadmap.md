@@ -4,6 +4,8 @@
 
 这是一份长期参照和活文档，不是当前 ABI，也不要求保留现有 `task_t`、`wqueue`、`ipcbuf`、内核驱动接口或其他原型的兼容性。实现过程中可以根据验证结果修改具体结构、命名和协议，但应尽量保持本文描述的责任边界与安全原则。
 
+本文原有 Phase 编号已废弃；当前实施阶段的唯一编号以 `doc/roadmap/phases.md` 为准。
+
 VFS、service registry、file descriptor、命名 queue 和设备节点的专题设计见 `doc/vfs_service_architecture.md`。
 
 ## 1. 总体愿景
@@ -1767,6 +1769,9 @@ task_exit spin/yield
 - user memory copy/validation
 
 ## 30. 分阶段迁移路线
+
+本节仅保留已废弃的历史分解，不再定义当前 Phase 编号；所有当前阶段名称、编号和 Gate 均以
+`doc/roadmap/phases.md` 为唯一依据。
 
 ### Phase 0：稳定当前 SMP 基础
 

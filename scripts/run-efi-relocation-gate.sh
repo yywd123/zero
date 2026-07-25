@@ -20,6 +20,6 @@ SOURCE_DATE_EPOCH=$epoch "$objcopy" \
 	--change-addresses=0 --image-base=0 "$elf" "$esp/efi/boot/bootx64.efi"
 SOURCE_DATE_EPOCH=$epoch "$objcopy" --strip-all "$esp/efi/boot/bootx64.efi"
 
-ZERO_ALLOW_TEST_ARTIFACT=1 python3 scripts/check-release-artifacts.py "$elf" \
+python3 scripts/check-release-artifacts.py integration "$elf" \
 	"$esp/efi/boot/bootx64.efi" "$epoch" 0
 sh scripts/run-qemu-integration.sh "$ovmf" "$esp"

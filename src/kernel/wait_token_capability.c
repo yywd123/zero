@@ -15,14 +15,10 @@ static int wait_token_capability_lookup(process_t *process,
 	return ret;
 }
 
-int wait_token_capability_lookup_bind(process_t *process, cap_handle_t handle,
-		wait_token_object_t **out_token) {
-	return wait_token_capability_lookup(process, handle, CAP_RIGHT_WAIT_BIND,
-		out_token);
-}
-
-int wait_token_capability_bind_lookup(wait_token_object_t *token) {
-	return wait_token_object_bind(token);
+static void wait_token_capability_revoked(void *context, int error) {
+	wait_token_object_t *token = context;
+	if(error == -EKEYREVOKED)
+		(void)wait_token_object_revoke(token);
 }
 
 int wait_token_capability_create(process_t *process, uint64_t rights,
@@ -71,11 +67,22 @@ int64_t wait_token_capability_create_syscall(process_t *process,
 
 int wait_token_capability_bind(process_t *process, cap_handle_t handle,
 		wait_token_object_t **out_token) {
-	if(!out_token) return -EINVAL;
+	if(!process || !out_token) return -EINVAL;
 	*out_token = NULL;
 	wait_token_object_t *token = NULL;
-	int ret = wait_token_capability_lookup_bind(process, handle, &token);
-	if(ret == 0) ret = wait_token_capability_bind_lookup(token);
+	int ret = wait_token_capability_lookup(process, handle, CAP_RIGHT_WAIT_BIND,
+		&token);
+	capability_authority_ref_t authority = {0};
+	if(ret == 0) ret = capability_authority_ref_acquire(
+		&process->capabilities, handle, &authority);
+	if(ret == 0) ret = capability_dependency_attach_mode(
+		&process->capabilities, handle, &authority,
+		CAPABILITY_DEPENDENCY_REVOKE_ONLY, wait_token_capability_revoked, token,
+		&token->bound_authority);
+	if(ret == 0) ret = wait_token_object_bind(token);
+	if(ret != 0 && token)
+		capability_dependency_detach(&token->bound_authority);
+	capability_authority_ref_release(&authority);
 	if(ret == 0) {
 		*out_token = token;
 		return 0;

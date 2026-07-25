@@ -401,9 +401,14 @@ static void capability_node_schedule_prune(capability_node_t *node,
 
 static void capability_dependency_complete_locked(capability_node_t *node,
 		int error, list_node_t *completed) {
-	while(!list_empty(&node->dependencies)) {
-		capability_dependency_t *dependency = container_of(
-			node->dependencies.next, capability_dependency_t, node);
+	list_node_t *item = node->dependencies.next;
+	while(item != &node->dependencies) {
+		capability_dependency_t *dependency = container_of(item,
+			capability_dependency_t, node);
+		item = item->next;
+		if(dependency->mode == CAPABILITY_DEPENDENCY_REVOKE_ONLY
+				&& error != -EKEYREVOKED)
+			continue;
 		list_remove(&dependency->node);
 		dependency->attached = false;
 		dependency->authority_node = 0;
@@ -896,9 +901,19 @@ int capability_dependency_attach(capability_table_t *table,
 		cap_handle_t handle, const capability_authority_ref_t *authority,
 		capability_dependency_wake_t wake, void *wake_context,
 		capability_dependency_t *dependency) {
+	return capability_dependency_attach_mode(table, handle, authority,
+		CAPABILITY_DEPENDENCY_ALL_DETACHES, wake, wake_context, dependency);
+}
+
+int capability_dependency_attach_mode(capability_table_t *table,
+		cap_handle_t handle, const capability_authority_ref_t *authority,
+		capability_dependency_mode_t mode, capability_dependency_wake_t wake,
+		void *wake_context, capability_dependency_t *dependency) {
 	if(!table || handle == CAP_HANDLE_INVALID || !authority
 			|| !authority->object || authority->incarnation == 0 || !wake
 			|| !dependency || dependency->attached
+			|| (mode != CAPABILITY_DEPENDENCY_ALL_DETACHES
+				&& mode != CAPABILITY_DEPENDENCY_REVOKE_ONLY)
 			|| atomic_load(&dependency->readers, ATOMIC_ACQUIRE) != 0)
 		return -EINVAL;
 	irq_flags_t derivation_irq_flags = ranked_spinlock_acquire(
@@ -921,6 +936,7 @@ int capability_dependency_attach(capability_table_t *table,
 		dependency->authority = *authority;
 		dependency->wake = wake;
 		dependency->wake_context = wake_context;
+		dependency->mode = mode;
 		atomic_store(&dependency->terminal_error, 0, ATOMIC_RELEASE);
 		dependency->attached = true;
 		list_append(&entry->derivation->dependencies, &dependency->node);
