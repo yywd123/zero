@@ -137,7 +137,7 @@ Phase 4.0不声称存在通用spawn service、native image loader、registry con
 process-wait supervisor orchestration或observability service。clean commit `88d9a93`和对应snapshot只证明
 kernel mechanisms、production bootstrap、userspace core及测试场景。
 
-## Phase 4.1：Production Spawn、Registry Service 与 Supervision（dirty实现完成）
+## Phase 4.1：Production Spawn、Registry Service 与 Supervision（已完成）
 
 - 已建立共享freestanding userspace runtime、受限native image解析/装载和唯一production
   `spawn_v1_transaction`提交/回滚路径；production init与QEMU integration复用同一userspace组件。
@@ -167,8 +167,8 @@ kernel mechanisms、production bootstrap、userspace core及测试场景。
 - provider death自动撤销publication，supervisor等待稳定exit record后创建新process和新generation。
 - 旧session不静默指向新provider；失败路径capability、mapping、process和resource charge回到基线。
 
-当前dirty实现满足上述production spawn/registry/supervision闭环；正式milestone仍要求clean commit和完整
-software/QEMU Gate。该状态不宣称非OVMF或真机硬件验证。
+clean commit `3fd9aca32dc7d19fbc4c8654fce2c9d959df52f2`已通过完整software/QEMU Gate并归档
+milestone snapshot。该状态不宣称非OVMF或真机硬件验证。
 
 ## Phase 5：Device 基础与第一个 Driver
 

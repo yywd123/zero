@@ -149,7 +149,7 @@ ACTIVE -> DRAINING -> QUIESCENT -> DEAD
   EFI在TCG下启动，普通child不能使用bootstrap-only `DEBUG_WRITE`，init输出唯一ready marker后通过
   futex阻塞。该Gate只证明bootstrap和core smoke，不证明registry/spawn/supervisor service loop。
 
-当前dirty Phase 4.1增量：
+Phase 4.1 clean milestone：
 
 - Host tests：`28/28`；QEMU integration表：`52 tests`。
 - production ready路径链接共享runtime/native-image/spawn/registry actor/supervisor runtime，创建provider和
@@ -160,7 +160,9 @@ ACTIVE -> DRAINING -> QUIESCENT -> DEAD
 - registry watch/overflow/rescan core、wire codec、immutable snapshot/result-slice和host worker事务已覆盖；
   production ready smoke当前没有发送真实`WATCH_CREATE`/`RESCAN`，因此没有production watch/rescan端到端
   smoke声明。
-- 这些是dirty工作树的软件/QEMU实现状态，不是clean milestone，也不宣称真机硬件验证。
+- clean commit `3fd9aca32dc7d19fbc4c8654fce2c9d959df52f2`已通过authoritative software/QEMU Gate；
+  snapshot归档于`milestone-snapshots/3fd9aca32dc7d19fbc4c8654fce2c9d959df52f2/`。该证据不宣称真机
+  硬件验证。
 
 ## Phase 2 历史验证
 
@@ -197,7 +199,8 @@ QEMU/q35/OVMF Gate 不替代以下外部证据：
 
 ## 下一阶段
 
-1. 将当前Phase 4.1 dirty完成态提交为clean候选并运行完整software/QEMU milestone Gate；硬件矩阵独立推进。
+1. 推进Phase 5可信device/resource snapshot、claim proposal/token/accept和首个synthetic ring 3 driver；
+   DMA/IOMMU仍留在Phase 7。
 2. 若要把watch/rescan写入production ready端到端证据，增加真实`WATCH_CREATE`/overflow/`RESCAN` smoke，
    在实际运行前不升级现有声明。
 3. waitset/call/completion仍保留到Phase 6；无waitset时继续固定同步调度和worker上限，扩大registry并发
