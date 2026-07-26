@@ -1,8 +1,8 @@
 # IPC、Endpoint、Wait 与同步
 
-> 当前状态：Phase 3 V1 的 endpoint、直接 wait/cancel 和 private futex 架构语义已确认，但尚未
-> 进入公共头文件或实现。当前代码只有内部 `wqueue`/`ipcbuf` 原型。精确 syscall、descriptor、
-> rights bit 和 limit 见 `doc/dev/phase3-v1-abi.md`，其中未完成 review 的数值仍标为 `PROPOSED`。
+> 当前状态：Phase 3 V1 endpoint、直接wait/cancel、immutable memory slice和private futex已经进入
+> 公共头文件与实现，并在clean commit `f58ca02`完成software/QEMU Gate。内部`wqueue`/`ipcbuf`仍不是
+> public ABI；用户waitset、notification、call和completion属于Phase 6。
 
 本文记录 Zero 的 endpoint queue、message transaction、blocking/nonblocking 操作、wait registration
 和 futex 约定。用户可见 waitset、notification、call 和 completion 属于 Phase 6，不是 Phase 3 V1。
@@ -245,6 +245,25 @@ nonblocking operation
 - wait registration 的最终 C 布局；语义上保持每 thread 单 active registration。
 - signal/interruption compatibility；Phase 3 V1 明确不实现 `-EINTR`。
 - endpoint/message/waiter 的精确 hard limit；WRITABLE 语义已确认是完整请求 admission。
+
+### Phase 6 前置重构：独立 Wait Operation
+
+状态：`REQUIRED BEFORE EXPANSION`
+
+当前Phase 3实现以每thread内嵌registration和syscall kernel-stack context编排source、deadline、
+wait-token、capability dependency及scheduler cleanup。该实现已经覆盖现有endpoint、process wait和
+private futex，但不能继续复制到wait-many、waitset、notification或新的wait source。
+
+在实现Phase 6 waitset或增加第四类formal wait source前，必须引入不位于thread kernel stack上的
+引用计数`wait_operation`：
+
+- scheduler只持有`wait_operation *`并负责block、wake和thread-death participant。
+- source、deadline、token和authority dependency各自注册participant并拥有自己的detach/settle。
+- winner只发布唯一terminal result；operation在全部participant settle后销毁。
+- scheduler reaper不得认识endpoint、process、deadline或capability-specific destructor。
+- thread退出不能依赖仍位于其旧kernel stack上的wait transaction context。
+
+该重构不改变Phase 3 V1用户ABI；它是Phase 6横向扩展的实现Gate。
 
 ## Futex 风格的用户态锁慢路径
 

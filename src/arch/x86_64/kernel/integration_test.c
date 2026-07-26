@@ -1651,6 +1651,54 @@ static int64_t test_remote_stop(void) {
 	return 0;
 }
 
+static int64_t test_thread_reap_while_address_space_resident(void) {
+	uint64_t baseline = buddy_allocated_pages();
+	process_t *process;
+	thread_t *resident = create_test_process(&__ring3_spin,
+		incbin_sizeof(ring3_spin), &process);
+	thread_t *exiting = create_additional_test_thread(process,
+		TEST_STACK_BASE - TEST_STACK_PAGES * MEM_4K);
+
+	if(thread_start(exiting) != 0)
+		panic("test: exiting thread_start failed");
+	uint64_t deadline = clocksource_ns() + TEST_WATCHDOG_TIMEOUT;
+	while(thread_state_load(exiting) != THREAD_RUNNING
+			&& clocksource_ns() < deadline)
+		asm volatile("pause");
+	if(thread_state_load(exiting) != THREAD_RUNNING
+			|| thread_terminate(exiting) != 0)
+		panic("test: exiting thread terminate failed");
+	if(thread_start(resident) != 0)
+		panic("test: resident thread_start failed");
+	deadline = clocksource_ns() + TEST_WATCHDOG_TIMEOUT;
+	while(thread_state_load(resident) != THREAD_RUNNING
+			&& clocksource_ns() < deadline)
+		asm volatile("pause");
+	if(thread_state_load(resident) != THREAD_RUNNING)
+		panic("test: resident thread did not run");
+
+	deadline = clocksource_ns() + TEST_WATCHDOG_TIMEOUT;
+	while(thread_state_load(exiting) != THREAD_DEAD
+			&& clocksource_ns() < deadline) {
+		sched_reap(TEST_REAPER_BUDGET);
+		asm volatile("hlt");
+	}
+	if(thread_state_load(exiting) != THREAD_DEAD)
+		panic("test: exited thread remained bound to address-space residency");
+	if(thread_state_load(resident) != THREAD_RUNNING)
+		panic("test: address-space resident thread stopped before reap");
+
+	kobject_put(&exiting->object);
+	if(thread_terminate(resident) != 0)
+		panic("test: resident thread terminate failed");
+	kobject_put(&resident->object);
+	int64_t status = wait_for_process_dead(process);
+	kobject_put(&process->object);
+	if(status == -EAGAIN) return status;
+	if(status != 0) return -EINVAL;
+	return test_drain_deferred_reclaim(baseline) ? 0 : -ENOMEM;
+}
+
 static int64_t test_remote_tlb_shootdown(void) {
 	uint64_t baseline = buddy_allocated_pages();
 	process_t *process;
@@ -2852,6 +2900,7 @@ static const test_case_t g_tests[] = {
 	{ "gp",                test_gp, 1 },
 	{ "multithread",       test_multithread, 1 },
 	{ "remote_stop",       test_remote_stop, 2 },
+	{ "thread_reap_resident", test_thread_reap_while_address_space_resident, 2 },
 	{ "remote_tlb",        test_remote_tlb_shootdown, 2 },
 	{ "cooperative_tlb",   test_cooperative_tlb_service, 1 },
 	{ "capability_probe",  test_capability_probe, 1 },

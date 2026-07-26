@@ -1,65 +1,14 @@
+#include <zero/abi.h>
 #include <service/registry_v1.h>
-
-#define SYSCALL_DEBUG_WRITE 0
-#define SYSCALL_PROCESS_EXIT 3
-#define SYSCALL_CAP_CLOSE 4
-#define SYSCALL_MEMORY_CREATE 7
-#define SYSCALL_MEMORY_MAP 8
-#define SYSCALL_THREAD_CREATE 11
-#define SYSCALL_THREAD_START 12
-#define SYSCALL_MEMORY_PROTECT 16
-#define SYSCALL_MEMORY_SEAL 17
-#define SYSCALL_MEMORY_MAP_PROCESS 20
-#define SYSCALL_FUTEX_WAIT 33
-#define SYSCALL_PROCESS_CREATE_V2 36
-#define SYSCALL_PROCESS_WAIT 37
-
-#define CAP_RIGHT_MEMORY_MAP (1ULL << 0)
-#define CAP_RIGHT_MEMORY_PROTECT (1ULL << 1)
-#define CAP_RIGHT_MEMORY_SEAL (1ULL << 2)
-#define CAP_RIGHT_CLOSE (1ULL << 5)
-#define CAP_RIGHT_PROCESS_CREATE_THREAD (1ULL << 16)
-#define CAP_RIGHT_PROCESS_MAP_MEMORY (1ULL << 17)
-#define CAP_RIGHT_PROCESS_INSTALL_CAPABILITY (1ULL << 21)
-#define CAP_RIGHT_THREAD_START (1ULL << 24)
-#define CAP_RIGHT_PROCESS_WAIT (1ULL << 38)
-
-#define MEMORY_PROT_READ (1U << 0)
-#define MEMORY_PROT_WRITE (1U << 1)
-#define MEMORY_PROT_EXEC (1U << 2)
-#define MEMORY_SEAL_EXEC_FINAL (1U << 1)
 
 #define CHILD_CODE_SOURCE 0x0000000000600000ULL
 #define CHILD_CODE_VADDR 0x0000000000400000ULL
 #define CHILD_STACK_BASE 0x00007fffffdfc000ULL
+#define REGISTRY_ARENA_VADDR 0x0000000000700000ULL
+#define REGISTRY_ARENA_PAGES 18ULL
 
-#define BOOTSTRAP_MAGIC 0x5a425354U
-#define BOOTSTRAP_VERSION 1U
-#define BOOTSTRAP_SIZE 128U
-#define BOOTSTRAP_PAGE_SIZE 4096ULL
-#define BOOTSTRAP_USER_MIN 0x10000ULL
-#define BOOTSTRAP_USER_MAX 0x00007fffffe00000ULL
 #define BOOTSTRAP_AUDIT_COOKIE 0x5048494e49543031ULL
 #define OWNER_COOKIE 0x4f574e45525f5631ULL
-
-typedef struct production_bootstrap_block {
-	uint32_t magic;
-	uint16_t version;
-	uint16_t flags;
-	uint32_t size;
-	uint32_t reserved0;
-	uint64_t process_self;
-	uint64_t thread_self;
-	uint64_t root_resource_domain;
-	uint64_t reserved_authority0;
-	uint64_t boot_timestamp_ns;
-	uint64_t boot_generation;
-	uint64_t page_size;
-	uint64_t user_vaddr_min;
-	uint64_t user_vaddr_max;
-	uint64_t audit_cookie;
-	uint64_t reserved1[4];
-} production_bootstrap_block_t;
 
 typedef struct owner_context {
 	uint64_t cookie;
@@ -67,74 +16,11 @@ typedef struct owner_context {
 	bool failed;
 } owner_context_t;
 
-typedef struct process_create_descriptor {
-	uint32_t size;
-	uint16_t version;
-	uint16_t flags;
-	uint64_t reserved0;
-	uint64_t resource_domain;
-	uint64_t rights;
-	uint32_t capability_flags;
-	uint32_t process_policy_flags;
-	uint64_t audit_cookie;
-	uint64_t abi_identity;
-	uint64_t reserved1;
-} process_create_descriptor_t;
-
-typedef struct thread_create_descriptor {
-	uint32_t size;
-	uint16_t version;
-	uint16_t flags;
-	uint64_t reserved0;
-	uint64_t process;
-	uint64_t instruction_pointer;
-	uint64_t stack_pointer;
-	uint64_t stack_base;
-	uint64_t stack_size;
-	uint64_t rights;
-	uint32_t capability_flags;
-	uint32_t reserved1;
-	uint64_t initial_argument0;
-	uint64_t initial_argument1;
-	uint64_t fs_base;
-} thread_create_descriptor_t;
-
-typedef struct process_exit_record {
-	uint32_t record_size;
-	uint16_t record_version;
-	uint16_t reason;
-	uint32_t flags;
-	uint32_t fault_vector;
-	int64_t status;
-	uint64_t process_identity;
-	uint64_t winning_thread_identity;
-	uint64_t timestamp_ns;
-	uint64_t fault_address;
-	uint64_t fault_instruction_pointer;
-	uint64_t audit_cookie;
-	uint64_t reserved;
-} process_exit_record_t;
-
-typedef struct process_wait_descriptor {
-	uint32_t size;
-	uint16_t version;
-	uint16_t flags;
-	uint64_t reserved0;
-	uint64_t deadline_ns;
-	uint64_t wait_token;
-	process_exit_record_t exit_record;
-} process_wait_descriptor_t;
-
 extern const uint8_t production_debug_child_start[];
 extern const uint8_t production_debug_child_end[];
 
-static_assert(sizeof(production_bootstrap_block_t) == BOOTSTRAP_SIZE);
-static_assert(offsetof(production_bootstrap_block_t, process_self) == 16);
-static_assert(offsetof(production_bootstrap_block_t, reserved_authority0) == 40);
-static_assert(sizeof(process_create_descriptor_t) == 64);
-static_assert(sizeof(thread_create_descriptor_t) == 96);
-static_assert(sizeof(process_exit_record_t) == 80);
-static_assert(sizeof(process_wait_descriptor_t) == 112);
+static_assert(sizeof(registry_v1_t)
+	<= REGISTRY_ARENA_PAGES * ZERO_PAGE_SIZE);
 
 void *memset(void *destination, int value, size_t size) {
 	uint8_t *bytes = destination;
@@ -170,18 +56,21 @@ __attribute__((noreturn)) static void process_exit(uint64_t status) {
 	__builtin_trap();
 }
 
-static bool bootstrap_valid(const production_bootstrap_block_t *block,
+static bool bootstrap_valid(const zero_production_bootstrap_v1_t *block,
 		size_t size) {
-	if(!block || ((uintptr_t)block & 7) || size != BOOTSTRAP_SIZE)
+	if(!block || ((uintptr_t)block & 7)
+			|| size != ZERO_PRODUCTION_BOOTSTRAP_V1_SIZE)
 		return false;
-	if(block->magic != BOOTSTRAP_MAGIC || block->version != BOOTSTRAP_VERSION
-			|| block->flags != 0 || block->size != BOOTSTRAP_SIZE
+	if(block->magic != ZERO_PRODUCTION_BOOTSTRAP_V1_MAGIC
+			|| block->version != ZERO_PRODUCTION_BOOTSTRAP_V1_VERSION
+			|| block->flags != 0
+			|| block->size != ZERO_PRODUCTION_BOOTSTRAP_V1_SIZE
 			|| block->reserved0 != 0 || block->process_self == 0
 			|| block->thread_self == 0 || block->root_resource_domain == 0
 			|| block->reserved_authority0 != 0
-			|| block->page_size != BOOTSTRAP_PAGE_SIZE
-			|| block->user_vaddr_min != BOOTSTRAP_USER_MIN
-			|| block->user_vaddr_max != BOOTSTRAP_USER_MAX
+			|| block->page_size != ZERO_PAGE_SIZE
+			|| block->user_vaddr_min != ZERO_USER_VADDR_MIN
+			|| block->user_vaddr_max != ZERO_USER_VADDR_MAX
 			|| block->audit_cookie != BOOTSTRAP_AUDIT_COOKIE)
 		return false;
 	for(size_t i = 0; i < 4; i++) if(block->reserved1[i] != 0) return false;
@@ -198,15 +87,15 @@ static void assert_owner(void *opaque) {
 }
 
 static bool debug_write_child_denied(uint64_t root_resource_domain) {
-	process_create_descriptor_t process_descriptor = {
+	syscall_process_create_v2_descriptor_t process_descriptor = {
 		.size = sizeof(process_descriptor),
-		.version = 1,
+		.version = SYSCALL_ABI_VERSION,
 		.resource_domain = root_resource_domain,
 		.rights = CAP_RIGHT_PROCESS_CREATE_THREAD
 			| CAP_RIGHT_PROCESS_MAP_MEMORY
 			| CAP_RIGHT_PROCESS_INSTALL_CAPABILITY | CAP_RIGHT_PROCESS_WAIT
 			| CAP_RIGHT_CLOSE,
-		.abi_identity = 1,
+		.abi_identity = SYSCALL_ABI_IDENTITY_ZERO_NATIVE,
 	};
 	int64_t child = syscall6(SYSCALL_PROCESS_CREATE_V2,
 		(uintptr_t)&process_descriptor, 0, 0, 0, 0, 0);
@@ -214,10 +103,10 @@ static bool debug_write_child_denied(uint64_t root_resource_domain) {
 
 	const size_t child_size = (size_t)(production_debug_child_end
 		- production_debug_child_start);
-	int64_t code = syscall6(SYSCALL_MEMORY_CREATE, BOOTSTRAP_PAGE_SIZE,
+	int64_t code = syscall6(SYSCALL_MEMORY_CREATE, ZERO_PAGE_SIZE,
 		CAP_RIGHT_MEMORY_MAP | CAP_RIGHT_MEMORY_PROTECT | CAP_RIGHT_MEMORY_SEAL
 			| CAP_RIGHT_CLOSE, 0, 0, 0, 0);
-	if(code < 0 || child_size == 0 || child_size > BOOTSTRAP_PAGE_SIZE)
+	if(code < 0 || child_size == 0 || child_size > ZERO_PAGE_SIZE)
 		return false;
 	if(syscall6(SYSCALL_MEMORY_MAP, code, CHILD_CODE_SOURCE,
 			MEMORY_PROT_READ | MEMORY_PROT_WRITE, 0, 0, 0) != 0)
@@ -225,26 +114,26 @@ static bool debug_write_child_denied(uint64_t root_resource_domain) {
 	memcpy((void *)CHILD_CODE_SOURCE, production_debug_child_start, child_size);
 	if(syscall6(SYSCALL_MEMORY_PROTECT, code, MEMORY_PROT_READ, 0, 0, 0, 0)
 			!= 0
-			|| syscall6(SYSCALL_MEMORY_SEAL, code, 0, BOOTSTRAP_PAGE_SIZE,
+			|| syscall6(SYSCALL_MEMORY_SEAL, code, 0, ZERO_PAGE_SIZE,
 				MEMORY_SEAL_EXEC_FINAL, 0, 0) != 0
 			|| syscall6(SYSCALL_MEMORY_MAP_PROCESS, code, child,
 				CHILD_CODE_VADDR, MEMORY_PROT_READ | MEMORY_PROT_EXEC, 0, 0) != 0)
 		return false;
 
-	int64_t stack = syscall6(SYSCALL_MEMORY_CREATE, BOOTSTRAP_PAGE_SIZE,
+	int64_t stack = syscall6(SYSCALL_MEMORY_CREATE, ZERO_PAGE_SIZE,
 		CAP_RIGHT_MEMORY_MAP | CAP_RIGHT_CLOSE, 0, 0, 0, 0);
 	if(stack < 0 || syscall6(SYSCALL_MEMORY_MAP_PROCESS, stack, child,
 			CHILD_STACK_BASE, MEMORY_PROT_READ | MEMORY_PROT_WRITE, 0, 0) != 0)
 		return false;
 
-	thread_create_descriptor_t thread_descriptor = {
+	syscall_thread_create_descriptor_t thread_descriptor = {
 		.size = sizeof(thread_descriptor),
-		.version = 2,
+		.version = SYSCALL_THREAD_CREATE_DESCRIPTOR_VERSION_V2,
 		.process = (uint64_t)child,
 		.instruction_pointer = CHILD_CODE_VADDR,
-		.stack_pointer = CHILD_STACK_BASE + BOOTSTRAP_PAGE_SIZE - 16,
+		.stack_pointer = CHILD_STACK_BASE + ZERO_PAGE_SIZE - 16,
 		.stack_base = CHILD_STACK_BASE,
-		.stack_size = BOOTSTRAP_PAGE_SIZE,
+		.stack_size = ZERO_PAGE_SIZE,
 		.rights = CAP_RIGHT_THREAD_START | CAP_RIGHT_CLOSE,
 	};
 	int64_t thread = syscall6(SYSCALL_THREAD_CREATE,
@@ -253,14 +142,15 @@ static bool debug_write_child_denied(uint64_t root_resource_domain) {
 			!= 0)
 		return false;
 
-	process_wait_descriptor_t wait_descriptor = {
+	syscall_process_wait_descriptor_t wait_descriptor = {
 		.size = sizeof(wait_descriptor),
-		.version = 1,
+		.version = SYSCALL_ABI_VERSION,
 		.deadline_ns = UINT64_MAX,
 	};
 	if(syscall6(SYSCALL_PROCESS_WAIT, child, (uintptr_t)&wait_descriptor,
 			0, 0, 0, 0) != 0
-			|| wait_descriptor.exit_record.reason != 1
+			|| wait_descriptor.exit_record.reason
+				!= SYSCALL_PROCESS_EXIT_REASON_NORMAL
 			|| wait_descriptor.exit_record.status != 0)
 		return false;
 	(void)syscall6(SYSCALL_CAP_CLOSE, thread, 0, 0, 0, 0, 0);
@@ -271,23 +161,41 @@ static bool debug_write_child_denied(uint64_t root_resource_domain) {
 }
 
 __attribute__((noreturn)) void init_main(
-		const production_bootstrap_block_t *block, size_t size) {
+		const zero_production_bootstrap_v1_t *block, size_t size) {
 	if(!bootstrap_valid(block, size)) process_exit(1);
 
-	registry_v1_t registry;
+	const uint64_t arena_size = REGISTRY_ARENA_PAGES * ZERO_PAGE_SIZE;
+	if(arena_size == 0 || (arena_size & (ZERO_PAGE_SIZE - 1)) != 0
+			|| (REGISTRY_ARENA_VADDR & (ZERO_PAGE_SIZE - 1)) != 0
+			|| REGISTRY_ARENA_VADDR < ZERO_USER_VADDR_MIN
+			|| REGISTRY_ARENA_VADDR >= ZERO_USER_VADDR_MAX
+			|| arena_size > ZERO_USER_VADDR_MAX - REGISTRY_ARENA_VADDR)
+		process_exit(2);
+	int64_t registry_handle = syscall6(SYSCALL_MEMORY_CREATE,
+		arena_size,
+		CAP_RIGHT_MEMORY_MAP | CAP_RIGHT_CLOSE, 0, 0, 0, 0);
+	if(registry_handle < 0) process_exit(2);
+	if(syscall6(SYSCALL_MEMORY_MAP, registry_handle, REGISTRY_ARENA_VADDR,
+			MEMORY_PROT_READ | MEMORY_PROT_WRITE, 0, 0, 0) != 0) {
+		(void)syscall6(SYSCALL_CAP_CLOSE, registry_handle, 0, 0, 0, 0, 0);
+		process_exit(2);
+	}
+	if(syscall6(SYSCALL_CAP_CLOSE, registry_handle, 0, 0, 0, 0, 0) != 0)
+		process_exit(2);
+	registry_v1_t *registry = (registry_v1_t *)REGISTRY_ARENA_VADDR;
 	supervisor_v1_t supervisor;
 	owner_context_t owner = { .cookie = OWNER_COOKIE };
-	registry_v1_init(&registry, block->boot_generation);
-	registry_v1_set_owner_assert(&registry, assert_owner, &owner);
+	registry_v1_init(registry, block->boot_generation);
+	registry_v1_set_owner_assert(registry, assert_owner, &owner);
 	supervisor_v1_init(&supervisor, 2, 1000000, 4000000);
 
-	if(registry.epoch != (block->boot_generation ? block->boot_generation : 1)
-			|| registry_v1_enroll(&registry, block->process_self,
+	if(registry->epoch != (block->boot_generation ? block->boot_generation : 1)
+			|| registry_v1_enroll(registry, block->process_self,
 				block->root_resource_domain, block->thread_self, 0, true)
 				!= REGISTRY_V1_OK
 			|| owner.failed || owner.assertions != 1
-			|| !registry.enrollments[0].occupied
-			|| registry.enrollments[0].identity != block->process_self)
+			|| !registry->enrollments[0].occupied
+			|| registry->enrollments[0].identity != block->process_self)
 		process_exit(2);
 
 	uint64_t restart_at = 0;

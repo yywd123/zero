@@ -585,6 +585,24 @@ last-put typed retire 和 scheduler transaction assertions。
   时序、拖垮 watchdog，并制造“中断风暴”假象。未处理的 CPL0 exception 仍保留完整首故障
   记录。
 
+## 后续横向扩展 Gate
+
+当前Concurrency Gate对已实现Phase 3/4.0路径保持关闭，但以下结构性收敛是对应扩展前的强制条件：
+
+- Phase 6 waitset/wait-many或新增formal wait source前，实现独立、引用计数的`wait_operation`，禁止
+  scheduler继续承担source/deadline/capability-specific cleanup ownership。
+- 扩大capability attachment、增加第二种transport或异步receive reservation前，实现capability-owned
+  opaque escrow，消除lineage node到transport-owned storage的反向裸指针。
+- 第二种owner-bound kobject出现前，实现通用lifetime anchor/death subscription，process不得增加新的
+  object-type-specific owner list。
+- richer supervisor、低延迟death observation或兼容wait语义实现前，review并机械区分process EXITED
+  publication与resource REAPED completion。
+- Phase 5/6 integration用例继续增长前，拆分integration harness，并让service场景复用production
+  userspace runtime而不是kernel test adapter。
+
+这些项目不重新打开已经通过的Phase 3/4.0 Gate，也不要求现在重写稳定协议；它们阻止现有阶段性
+耦合被新的功能横向复制和固化。
+
 ## 参考资料
 
 - [Linux kernel lock types](https://docs.kernel.org/locking/locktypes.html)

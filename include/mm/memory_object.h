@@ -21,18 +21,12 @@
  */
 #pragma once
 
+#include <zero/abi.h>
 #include <kernel/process.h>
 #include <kernel/kobject.h>
 #include <mm/pmem.h>
 #include <utils/list.h>
 #include <utils/lock.h>
-
-#define MEMORY_PROT_READ  BIT(0)   /* 可读 */
-#define MEMORY_PROT_WRITE BIT(1)   /* 可写 */
-#define MEMORY_PROT_EXEC  BIT(2)   /* 可执行 */
-
-#define MEMORY_SEAL_NO_WRITE  BIT(0)      /* 该页不可写 */
-#define MEMORY_SEAL_EXEC_FINAL BIT(1)     /* 该页可执行（自动附带 NO_WRITE） */
 
 /* 用户态虚拟地址范围 */
 #define USER_VADDR_MIN 0x0000000000010000ULL   /* 64 KiB null guard */

@@ -201,7 +201,7 @@ milestone-snapshot:
 		"$$make_cmd" -B OUTPUT_DIR="$$private_output" BUILD_MODE=release BUILD_ID=git_$$start_commit \
 			all check-lto check-release-artifacts check-efi-reproducible; \
 		record_gate production-static-full-commit true; \
-		production_obj_dir="$$private_output/obj/release/$(ARCH)"; \
+		production_obj_dir="$$private_output/obj/release/$(ARCH)-$(TOOLCHAIN_ID)"; \
 		production_elf="$$production_obj_dir/libzero.so"; \
 		production_efi="$$production_obj_dir/zero.efi"; \
 		production_init="$$production_obj_dir/src/arch/$(ARCH)/bin/production_init.bin"; \

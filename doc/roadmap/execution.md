@@ -569,6 +569,33 @@ DYING -> DEAD
 - INERT process 是否允许被转交给另一个 loader/creator 继续构造。
 - ACTIVE process 是否允许原子 image replacement，以及如何停止全部 thread。
 
+### Exit Publication 与 Resource Reap 分离
+
+状态：`DEFERRED, REQUIRED BEFORE RICH SUPERVISION`
+
+当前V1 `PROCESS_WAIT`只在process进入`DEAD`、owner-bound关系和地址空间资源完成teardown后返回。
+这提供了强完成语义，但也使supervisor观察退出的延迟受thread reaper、wait cleanup、capability table和
+mapping回收进展影响。
+
+在实现需要低延迟death notification、独立reap观察或长期保留tombstone的supervisor前，应评估并
+实现两个明确事件：
+
+```text
+PROCESS_EXITED
+    primary death record不可变并可立即观察
+
+PROCESS_REAPED
+    threads、address space、capability table和resource charges完成回收
+```
+
+要求：
+
+- primary death record只有一个事实源，不能同时维护可漂移的status副本。
+- syscall wire record由adapter从内部death info转换，内部生命周期不直接依赖wire struct布局。
+- EXITED publication不能等待持有process capability的waiter释放其自身reference。
+- 若保持V1 `PROCESS_WAIT == REAPED`语义，必须另设versioned API才能暴露EXITED，不能静默改变ABI。
+- 该分离不是当前Phase 4.0 blocker，但应在复杂service supervision和兼容层wait语义前完成review。
+
 ## Thread Exit 与 Process Exit 的关系
 
 状态：`CONFIRMED`

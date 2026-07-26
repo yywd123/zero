@@ -217,3 +217,29 @@ seed的矩阵。
 - QEMU/q35/OVMF snapshot仍不是非OVMF、真机APIC/IOAPIC、真实设备异常或IOMMU隔离证明。
 - Milestone Gate的命令、receipt、私有构建目录与精确skip校验用于防止诚实维护者误用或复用旧产物；
   它们不是对恶意本机进程、被替换工具链或归档内容的密码学证明。
+
+## Integration Harness 拆分 Gate
+
+状态：`REQUIRED BEFORE PHASE 5/6 TEST GROWTH`
+
+当前x86_64 integration translation unit同时承载runner、guest loader、test syscall transport、fault hooks、
+registry test backend和多领域测试。现有覆盖和输出格式继续作为权威证据，但在加入Phase 5 device
+service或Phase 6 waitset/call测试前必须机械拆分职责，不能继续扩大单一translation unit。
+
+目标边界：
+
+```text
+integration_main / integration_harness
+guest_process loader
+test syscall transport
+subsystem-local fault hooks
+tests/process, scheduler, memory, endpoint, registry, device
+```
+
+- 保留单一runner、seed、order hash、page baseline和debug-exit协议。
+- production代码只引用subsystem-local、语义化、production构建为空的test seam。
+- `QEMU_INTEGRATION_TEST`不再同时表示image personality、fault injection、syscall override和panic backend；
+  后续拆为独立config capability。
+- 测试不得维护production transaction的平行近似实现；fault injection必须进入真实transaction边界。
+- production userspace service出现后，integration guest应复用同一runtime/service组件，kernel harness不再
+  充当registry或supervisor actor。

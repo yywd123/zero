@@ -38,7 +38,7 @@ endif
 OVMF_PATH ?= ./OVMF_CODE_4M.fd
 
 OUTPUT_DIR := output
-OBJ_VARIANT := $(if $(filter 1,$(QEMU_INTEGRATION_TEST)),-qemu-integration-$(TOOLCHAIN_ID)-s$(QEMU_TEST_SEED)-n$(QEMU_TEST_ITERATIONS)-i$(QEMU_TEST_INJECT_MASK),)
+OBJ_VARIANT := -$(TOOLCHAIN_ID)$(if $(filter 1,$(QEMU_INTEGRATION_TEST)),-qemu-integration-s$(QEMU_TEST_SEED)-n$(QEMU_TEST_ITERATIONS)-i$(QEMU_TEST_INJECT_MASK),)
 OBJ_DIR := $(OUTPUT_DIR)/obj/$(BUILD_MODE)/$(ARCH)$(OBJ_VARIANT)
 ESP_DIR := $(OUTPUT_DIR)/esp/$(BUILD_MODE)/$(ARCH)$(OBJ_VARIANT)
 CONFIG_STAMP := $(OBJ_DIR)/.build-config
@@ -46,7 +46,10 @@ PRODUCTION_INIT_BIN := $(OBJ_DIR)/src/arch/$(ARCH)/bin/production_init.bin
 PRODUCTION_INIT_ELF := $(OBJ_DIR)/src/arch/$(ARCH)/bin/production_init.elf
 PRODUCTION_INIT_START_OBJ := $(OBJ_DIR)/src/arch/$(ARCH)/bin/production_init.nasm.o
 PRODUCTION_INIT_C_OBJ := $(OBJ_DIR)/user/production_init.c.o
-PRODUCTION_INIT_REGISTRY_OBJ := $(OBJ_DIR)/user/registry_v1.c.o
+PRODUCTION_INIT_REGISTRY_CORE_OBJ := $(OBJ_DIR)/user/registry_v1.c.o
+PRODUCTION_INIT_SUPERVISOR_OBJ := $(OBJ_DIR)/user/supervisor_v1.c.o
+PRODUCTION_INIT_SERVICE_OBJS := $(PRODUCTION_INIT_REGISTRY_CORE_OBJ) \
+	$(PRODUCTION_INIT_SUPERVISOR_OBJ)
 
 CFLAGS = -c -std=c23 -g -flto -fPIC -ffreestanding -nostdlib -fdata-sections -ffunction-sections -mno-red-zone -fno-stack-protector -fno-omit-frame-pointer -Wall -Wextra -Wformat-security -Werror -trigraphs -Iinclude -include include/base.h -MMD -MP
 LDFLAGS = -flto -nostdlib -nostartfiles -shared -Wl,-Tsrc/arch/$(ARCH)/linker.ld,-Bsymbolic,-Bstatic,-gc-sections,--build-id=sha1
@@ -143,7 +146,7 @@ $(OBJ_DIR)/libzero.so: $(BIN_OBJS) $(OBJS)
 
 $(CONFIG_STAMP): FORCE Makefile mk/tests.mk
 	@mkdir -p $(dir $@)
-	@printf '%s\n' \
+	@tmp="$@.$$$$.tmp"; printf '%s\n' \
 		"CC=$(CC)" \
 		"CFLAGS=$(CFLAGS)" \
 		"AS_DRIVER_FLAGS=$(AS_DRIVER_FLAGS)" \
@@ -152,9 +155,9 @@ $(CONFIG_STAMP): FORCE Makefile mk/tests.mk
 		"PRODUCTION_INIT_LDFLAGS=$(PRODUCTION_INIT_LDFLAGS)" \
 		"BUILD_TRIPLE=$(BUILD_TRIPLE)" \
 		"UNITTEST_CFLAGS=$(UNITTEST_CFLAGS)" \
-		"UNITTEST_LDFLAGS=$(UNITTEST_LDFLAGS)" > $@.tmp
-	@cmp -s $@.tmp $@ || mv $@.tmp $@
-	@rm -f $@.tmp
+		"UNITTEST_LDFLAGS=$(UNITTEST_LDFLAGS)" > "$$tmp"; \
+	cmp -s "$$tmp" "$@" || mv "$$tmp" "$@"; \
+	rm -f "$$tmp"
 
 $(OBJ_DIR)/%.c.o: %.c $(CONFIG_STAMP)
 	@echo "  CC $@"
@@ -175,16 +178,23 @@ $(PRODUCTION_INIT_C_OBJ): user/production_init.c $(CONFIG_STAMP)
 	@mkdir -p $(dir $@)
 	@$(CC) $(PRODUCTION_INIT_CFLAGS) -o $@ $<
 
-$(PRODUCTION_INIT_REGISTRY_OBJ): src/service/registry_v1.c $(CONFIG_STAMP)
+$(PRODUCTION_INIT_REGISTRY_CORE_OBJ): src/service/registry_v1.c \
+		src/service/registry_v1_internal.h $(CONFIG_STAMP)
+	@echo "  USER-CC $@"
+	@mkdir -p $(dir $@)
+	@$(CC) $(PRODUCTION_INIT_CFLAGS) -o $@ $<
+
+$(PRODUCTION_INIT_SUPERVISOR_OBJ): src/service/supervisor_v1.c \
+		$(CONFIG_STAMP)
 	@echo "  USER-CC $@"
 	@mkdir -p $(dir $@)
 	@$(CC) $(PRODUCTION_INIT_CFLAGS) -o $@ $<
 
 $(PRODUCTION_INIT_ELF): $(PRODUCTION_INIT_START_OBJ) $(PRODUCTION_INIT_C_OBJ) \
-		$(PRODUCTION_INIT_REGISTRY_OBJ) src/arch/$(ARCH)/bin/production_init.ld
+		$(PRODUCTION_INIT_SERVICE_OBJS) src/arch/$(ARCH)/bin/production_init.ld
 	@echo "  USER-LINK $@"
 	@$(LD) $(PRODUCTION_INIT_LDFLAGS) -o $@ $(PRODUCTION_INIT_START_OBJ) \
-		$(PRODUCTION_INIT_C_OBJ) $(PRODUCTION_INIT_REGISTRY_OBJ)
+		$(PRODUCTION_INIT_C_OBJ) $(PRODUCTION_INIT_SERVICE_OBJS)
 
 $(PRODUCTION_INIT_BIN): $(PRODUCTION_INIT_ELF)
 	@echo "  USER-BIN $@"
@@ -194,6 +204,7 @@ $(PRODUCTION_INIT_BIN): $(PRODUCTION_INIT_ELF)
 
 ifneq ($(QEMU_INTEGRATION_TEST),1)
 $(OBJ_DIR)/src/arch/$(ARCH)/bin/container.S.o: $(PRODUCTION_INIT_BIN)
+$(HOST_TEST_OBJ_DIR)/src/arch/$(ARCH)/bin/container.S.o: $(PRODUCTION_INIT_BIN)
 endif
 
 $(OBJ_DIR)/%.S.o: %.S $(CONFIG_STAMP)
@@ -209,7 +220,7 @@ $(OBJ_DIR)/%.S.o: %.S $(CONFIG_STAMP)
 
 DEPS = $(OBJS:.o=.d)
 DEPS += $(AS_OBJS:.o=.o.d)
-DEPS += $(PRODUCTION_INIT_C_OBJ:.o=.d) $(PRODUCTION_INIT_REGISTRY_OBJ:.o=.d)
+DEPS += $(PRODUCTION_INIT_C_OBJ:.o=.d) $(PRODUCTION_INIT_SERVICE_OBJS:.o=.d)
 -include $(DEPS)
 
 all: $(OBJ_DIR)/zero.efi

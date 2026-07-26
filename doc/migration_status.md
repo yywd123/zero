@@ -21,9 +21,11 @@
   不可逆 teardown；kobject 概念 identity 与完整 deferred-reaper 布局也已区分。
 - kobject reaper 已有调用方预算，live lookup 的 lifecycle 线性化成立；suspend 同步域、V1
   process/thread rights 和 retired-slot 观测边界已写入公共/roadmap 契约。
-- Phase 4 V1 clean commit `88d9a93d346bc8ddbdd04d3658ddbad586214a96` 已完成：resource domain、`PROCESS_CREATE_V2`、`THREAD_CREATE`
-  V2 initial arguments/FS base、stable `PROCESS_WAIT`、owner-bound endpoint V2、production init，以及
-  ring 3 可复用的 registry/spawn/supervisor core。milestone snapshot已归档到
+- Phase 4.0 clean commit `88d9a93d346bc8ddbdd04d3658ddbad586214a96` 已完成kernel mechanism和
+  userspace core candidate：resource domain、`PROCESS_CREATE_V2`、`THREAD_CREATE` V2 initial
+  arguments/FS base、stable `PROCESS_WAIT`、owner-bound endpoint V2、production init bootstrap、
+  registry状态机/codec/worker core和restart-backoff policy。通用spawn service、native loader、registry
+  endpoint loop和真实supervisor lifecycle属于Phase 4.1，不计入该snapshot。milestone snapshot已归档到
   `milestone-snapshots/88d9a93d346bc8ddbdd04d3658ddbad586214a96/`。
 
 ## 已完成能力
@@ -91,6 +93,13 @@ ACTIVE -> DRAINING -> QUIESCENT -> DEAD
 - `wqueue`/`ipcbuf` 使用全局 ID 且没有 process owner、rights 或 quota；`ipcbuf` 映射固定 RW+NX，
   不存在 executable bypass，但仍绕过 memory-object authority/seal，禁止直接开放给 ring 3。
 - weak reference、SLUB adaptive order、通用 object revoke callback 均为后续架构工作。
+- 新增formal wait source或实现wait-many/waitset前，必须把当前thread stack-local cleanup编排迁移为
+  独立、引用计数的wait operation；scheduler不能继续增加对source/deadline/dependency析构的认识。
+- 扩大endpoint capability attachment或增加第二种transport前，必须把当前transport-owned batch
+  transaction迁移为capability-owned opaque escrow object，禁止新增capability node到transport storage
+  的反向裸指针。
+- 第二种owner-bound kobject出现前，应以通用lifetime anchor/death subscription替代process中的
+  object-type-specific owner list。
 - Phase 3只实现private futex；shared/PI/robust/requeue/wake-op仍未开放。Endpoint不提供waitset、async
   call、reply capability或completion object，这些属于Phase 6。
 - Deadline由当前100 Hz APIC timer驱动，首次实现保证不提前到期但可能在下一个timer tick完成；若以后
@@ -113,11 +122,12 @@ ACTIVE -> DRAINING -> QUIESCENT -> DEAD
   cycle，以及关中断syscall等待user-return writer时无法响应TLB mailbox的进展环；后者现在协作服务
   本CPU pending TLB request，仍保留完整target/PGD校验和ACK。
 
-## 当前 Phase 4 候选验证
+## 当前 Phase 4.0 候选验证
 
 - Host tests：`24/24`，新增resource domain、registry/spawn/supervisor V1、capability MOVE层级
   accounting和Phase 4 fault transaction model。
-- 永久QEMU表为`50 tests`。Release 4 CPU、mask `7` 20轮：
+- `88d9a93` snapshot的永久QEMU表为`50 tests`；当前新增thread/address-space独立回收回归后为
+  `51 tests`。该snapshot的Release 4 CPU、mask `7` 20轮：
   `executed=1000 skipped=0 failures=0 pages=131/131`。
 - Release topology：1 CPU `executed=40 skipped=10 failures=0 pages=67/67`，skip集合严格限定为
   10个`min_cpus=2`项目；2/4/8 CPU均`executed=50 skipped=0 failures=0`，pages分别为
@@ -125,9 +135,9 @@ ACTIVE -> DRAINING -> QUIESCENT -> DEAD
 - Phase 4 fault Gate：host `hook_hits=fff`、QEMU `hook_hits=3ff`，production artifact isolation通过。
 - GCC/Clang x Debug/Release build matrix、LTO、production init静态契约、ELF/PE artifact检查与EFI
   双转换可复现性通过。
-- Production init由tracked NASM+C源码构建，实际链接registry/supervisor core；exact-hash production
+- Production init由tracked NASM+C源码构建，实际链接registry core和restart-backoff policy；exact-hash production
   EFI在TCG下启动，普通child不能使用bootstrap-only `DEBUG_WRITE`，init输出唯一ready marker后通过
-  futex阻塞。
+  futex阻塞。该Gate只证明bootstrap和core smoke，不证明registry/spawn/supervisor service loop。
 
 ## Phase 2 历史验证
 
@@ -164,11 +174,14 @@ QEMU/q35/OVMF Gate 不替代以下外部证据：
 
 ## 下一阶段
 
-1. 按Phase 4.1继续推进受限native image loader、production service loop和服务拆分。
-2. 并行推进并归档正式硬件矩阵；它不替代也不阻塞已经明确的软件架构工作。
-3. waitset/call/completion仍保留到Phase 6。
-4. Syscall interception和外部ABI兼容只保留已确认roadmap设计，等待Phase 6、VFS和service前置机制。
-5. 扩大 CPU、mapping 或实时目标前，再实施 resident mask、range shootdown、kernel paging lock-domain
+1. 按Phase 4.1继续推进受限native image loader、production registry endpoint loop、真实process-wait
+   supervisor和服务拆分。
+2. Phase 4.1应让integration guest复用production userspace runtime；kernel harness只保留fault injection、
+   timeout、leak和底层invariant观察，不再充当registry actor/backend。
+3. 并行推进并归档正式硬件矩阵；它不替代也不阻塞已经明确的软件架构工作。
+4. waitset/call/completion仍保留到Phase 6，并以前述wait operation重构为前置Gate。
+5. Syscall interception和外部ABI兼容只保留已确认roadmap设计，等待Phase 6、VFS和service前置机制。
+6. 扩大 CPU、mapping 或实时目标前，再实施 resident mask、range shootdown、kernel paging lock-domain
    cleanup和derivation lock分片。
 
 ## 相关文档

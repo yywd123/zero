@@ -77,12 +77,11 @@ Phase 2 已正式发布：非 OVMF、多 IOAPIC、非零 BSP
 APIC ID、xAPIC/x2APIC 真机和真实 AHCI 异常等硬件证据也仍未完成，正式 manifest 还要求 clean
 已提交候选。
 
-## Phase 3：Endpoint、Wait 与 Futex（架构语义已确认，精确 ABI 待 Review）
+## Phase 3：Endpoint、Wait 与 Futex（software/QEMU Gate 已闭合）
 
-当前只有 `wqueue` 和 `ipcbuf` 的内核原型，禁止直接开放给 ring 3。Phase 3 V1 的对象模型、
-transaction、blocking、cancel 和 futex 语义已经确认；syscall 编号、rights bit、descriptor 精确
-layout 和资源上限仍按 `doc/dev/phase3-v1-abi.md` 标为 `PROPOSED`，完成 ABI review 后才能进入
-公共头文件和实现。
+Phase 3 V1 endpoint、blocking wait/cancel、immutable memory slice和private futex已进入公共ABI与实现，
+clean commit `f58ca02`的软件/QEMU Gate和milestone snapshot均已完成。`wqueue`和`ipcbuf`仍只是禁止
+直接开放给ring 3的内部原型；用户waitset、notification、call和completion保留到Phase 6。
 
 前置 Gate：
 
@@ -112,15 +111,17 @@ receive memory attachment 只安装 slice capability，不自动建立 mapping�
 - memory slice不能扩大range或mapping protections。
 - cancel-before-arm不丢失，wait token不可复用，terminal event只有一个winner。
 
-## Phase 4：Init、Spawn 与 Registry
+## Phase 4.0：Init Mechanism 与 Registry Core（candidate complete）
 
 - 精确 V1 ABI、resource/factory authority、descriptor、limits、teardown和测试 Gate见
   `doc/dev/phase4-v1-abi.md`；新增 syscall 从35开始，既有 `THREAD_CREATE`/`ENDPOINT_CREATE` 使用
   descriptor V2扩展。
-- 启动 ring 3 init，初期合并 supervisor/loader/registry模块。
-- 实现标准 spawn transaction和bootstrap self caps。
-- 实现 publication lease、connect、watch/overflow和service generation。
-- 启动 observability service和有界 restart policy。
+- 启动独立ring 3 production init并安装bootstrap self capabilities。
+- 提供组合spawn所需的resource-domain、process/thread construction、memory、capability、endpoint和
+  process-wait机制。
+- 实现registry wire codec、single-actor状态机、worker backend接口、watch/overflow、generation和
+  immutable rescan result core。
+- 实现有界restart-backoff policy primitive。
 - spawn/bootstrap descriptor为process ABI identity和受控native hostcall class保留可扩展字段；本阶段
   未实现syscall interception时只接受native Zero identity。
 
@@ -131,6 +132,26 @@ receive memory attachment 只安装 slice capability，不自动建立 mapping�
 - restart后旧session不指向新实例。
 - spawn和registry不新增内核策略syscall；registry control protocol不扩大Phase 3 endpoint attachment
   allowlist。
+
+Phase 4.0不声称存在通用spawn service、native image loader、registry control endpoint/service loop、
+process-wait supervisor orchestration或observability service。clean commit `88d9a93`和对应snapshot只证明
+kernel mechanisms、production bootstrap、userspace core及测试场景。
+
+## Phase 4.1：Production Spawn、Registry Service 与 Supervision
+
+- 建立共享freestanding userspace runtime和public ABI header。
+- 实现受限native image loader及唯一production spawn transaction/rollback ledger。
+- 实现registry control endpoint、receive/dispatch/reply loop和真实capability/result-slice backend。
+- 连接provider death、publication withdrawal、watch delivery、process wait和bounded restart。
+- 让QEMU integration复用production userspace实现；kernel harness只提供fault injection和invariant观察。
+- 根据最小启动闭环决定是否在本阶段启动observability service；未实现前不得写入Phase 4完成声明。
+
+验收：
+
+- init通过共享spawn core创建真实provider和client。
+- provider经真实endpoint publish，client经真实endpoint connect并完成一次通信。
+- provider death自动撤销publication，supervisor等待稳定exit record后创建新process和新generation。
+- 旧session不静默指向新provider；失败路径capability、mapping、process和resource charge回到基线。
 
 ## Phase 5：Device 基础与第一个 Driver
 

@@ -31,10 +31,11 @@ APIC/IOAPIC拓扑和真实AHCI失控设备证据仍未关闭。Phase 3 V1 ABI已
 不能视为公开IPC ABI；对应snapshot已由归档commit `7d9ab19`纳入仓库，用户waitset/call/completion
 仍保留到Phase 6。
 
-Phase 4 V1 implementation candidate现已实现resource domain、显式process factory、thread V2参数与FS
-base、stable process wait、owner-bound endpoint、production init，以及可复用的ring 3 registry/spawn/
-supervisor core。当前dirty-tree验证为host `24/24`、QEMU `50 tests`、1/2/4/8 CPU topology、Phase 4
-fault Gate和exact-hash production EFI smoke通过；clean commit为`88d9a93`，snapshot已归档到
+Phase 4.0 mechanism/core candidate现已实现resource domain、显式process factory、thread V2参数与FS
+base、stable process wait、owner-bound endpoint、production init bootstrap、registry状态机/codec/worker
+core和restart-backoff policy。它不表示通用spawn service、native loader、registry endpoint loop或完整
+supervisor已经投入production运行。clean commit `88d9a93`的host `24/24`、QEMU `50 tests`、1/2/4/8 CPU
+topology、Phase 4 fault Gate和exact-hash production EFI smoke均通过；snapshot已归档到
 `milestone-snapshots/88d9a93d346bc8ddbdd04d3658ddbad586214a96/`。当前权威状态见
 [`doc/migration_status.md`](doc/migration_status.md) 末尾。
 x86_64 最低能力和可选扩展策略见
@@ -64,7 +65,8 @@ make all
 
 使用 Clang 时可执行 `make all CC=clang CXX=clang++`。
 
-输出：`output/obj/debug/x86_64/zero.efi`
+默认 GCC 输出：`output/obj/debug/x86_64-gcc/zero.efi`；Clang 使用并行隔离的
+`output/obj/debug/x86_64-clang/zero.efi`。
 
 ### 运行 QEMU
 

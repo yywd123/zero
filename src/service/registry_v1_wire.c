@@ -1,0 +1,574 @@
+#include <service/registry_v1.h>
+
+#include "registry_v1_internal.h"
+
+static registry_v1_status_t descriptor_validate(const void *snapshot,
+		size_t snapshot_size, size_t fixed_size, const uint8_t **out_bytes) {
+	if(!snapshot || !out_bytes || ((uintptr_t)snapshot & 7)
+			|| snapshot_size < fixed_size
+			|| snapshot_size > REGISTRY_V1_DESCRIPTOR_MAX)
+		return REGISTRY_V1_INVALID_ARGUMENT;
+	const uint8_t *bytes = snapshot;
+	if(read_u32(bytes) != snapshot_size
+			|| read_u16(bytes + 4) != REGISTRY_V1_DESCRIPTOR_VERSION
+			|| read_u16(bytes + 6) != 0 || read_u64(bytes + 8) != 0)
+		return REGISTRY_V1_INVALID_ARGUMENT;
+	*out_bytes = bytes;
+	return REGISTRY_V1_OK;
+}
+
+static registry_v1_status_t parse_key(const uint8_t *name,
+		uint8_t name_length, const uint8_t interface_id[16],
+		registry_v1_key_t *out_key) {
+	if(!out_key || name_length == 0 || name_length > REGISTRY_V1_NAME_MAX
+			|| !bytes_zeroed(name + name_length,
+				REGISTRY_V1_NAME_MAX - name_length))
+		return REGISTRY_V1_INVALID_ARGUMENT;
+	bytes_zero(out_key, sizeof(*out_key));
+	out_key->name_length = name_length;
+	bytes_copy(out_key->name, name, name_length);
+	bytes_copy(out_key->interface_id, interface_id, 16);
+	return key_valid(out_key) ? REGISTRY_V1_OK : REGISTRY_V1_INVALID_ARGUMENT;
+}
+
+static registry_v1_status_t parse_properties(const uint8_t *bytes,
+		size_t descriptor_size, size_t fixed_size, uint8_t count,
+		uint32_t offset,
+		registry_v1_property_t out_properties[REGISTRY_V1_PROPERTY_MAX]) {
+	if(count > REGISTRY_V1_PROPERTY_MAX || (count == 0) != (offset == 0))
+		return REGISTRY_V1_INVALID_ARGUMENT;
+	if(count == 0) return REGISTRY_V1_OK;
+	size_t property_bytes = (size_t)count * sizeof(registry_v1_property_record_t);
+	if((offset & 7) || offset < fixed_size || offset > descriptor_size
+			|| property_bytes > descriptor_size - offset)
+		return REGISTRY_V1_INVALID_ARGUMENT;
+	for(uint8_t i = 0; i < count; i++) {
+		const uint8_t *record = bytes + offset
+			+ i * sizeof(registry_v1_property_record_t);
+		uint8_t key_length = record[0];
+		uint8_t value_length = record[1];
+		if(key_length == 0 || key_length > REGISTRY_V1_PROPERTY_KEY_MAX
+				|| value_length > REGISTRY_V1_PROPERTY_VALUE_MAX
+				|| read_u16(record + 2) != 0 || read_u32(record + 60) != 0
+				|| !bytes_zeroed(record + 4 + key_length,
+					REGISTRY_V1_PROPERTY_KEY_MAX - key_length)
+				|| !bytes_zeroed(record + 28 + value_length,
+					REGISTRY_V1_PROPERTY_VALUE_MAX - value_length))
+			return REGISTRY_V1_INVALID_ARGUMENT;
+		registry_v1_property_t *property = &out_properties[i];
+		bytes_zero(property, sizeof(*property));
+		property->key_length = key_length;
+		property->value_length = value_length;
+		bytes_copy(property->key, record + 4, key_length);
+		bytes_copy(property->value, record + 28, value_length);
+	}
+	return properties_valid(out_properties, count)
+		? REGISTRY_V1_OK : REGISTRY_V1_INVALID_ARGUMENT;
+}
+
+registry_v1_status_t registry_v1_parse_publish_descriptor(
+		const void *snapshot, size_t snapshot_size, registry_v1_key_t *out_key,
+		uint16_t *out_major, uint16_t *out_minor,
+		registry_v1_property_t out_properties[REGISTRY_V1_PROPERTY_MAX],
+		uint8_t *out_property_count, uint64_t *out_provider_nonce,
+		uint64_t *out_expected_generation) {
+	if(!out_key || !out_major || !out_minor || !out_properties
+			|| !out_property_count || !out_provider_nonce
+			|| !out_expected_generation) return REGISTRY_V1_INVALID_ARGUMENT;
+	const uint8_t *bytes;
+	registry_v1_status_t status = descriptor_validate(snapshot, snapshot_size,
+		192, &bytes);
+	if(status != REGISTRY_V1_OK) return status;
+	uint8_t property_count = bytes[17];
+	if(read_u16(bytes + 18) == 0 || read_u16(bytes + 22) != 0
+			|| read_u32(bytes + 136) == 0 || read_u32(bytes + 136) > 64
+			|| read_u32(bytes + 140) == 0 || read_u32(bytes + 140) > 256
+			|| read_u32(bytes + 144) == 0 || read_u32(bytes + 144) > 16384
+			|| read_u32(bytes + 148) != 0 || read_u64(bytes + 152) == 0
+			|| read_u32(bytes + 172) != 0
+			|| !bytes_zeroed(bytes + 176, 16))
+		return REGISTRY_V1_INVALID_ARGUMENT;
+	status = parse_key(bytes + 40, bytes[16], bytes + 24, out_key);
+	if(status != REGISTRY_V1_OK) return status;
+	status = parse_properties(bytes, snapshot_size, 192, property_count,
+		read_u32(bytes + 168), out_properties);
+	if(status != REGISTRY_V1_OK) return status;
+	*out_major = read_u16(bytes + 18);
+	*out_minor = read_u16(bytes + 20);
+	*out_property_count = property_count;
+	*out_provider_nonce = read_u64(bytes + 152);
+	*out_expected_generation = read_u64(bytes + 160);
+	return REGISTRY_V1_OK;
+}
+
+static void descriptor_header_write(uint8_t *bytes, uint32_t size) {
+	write_u32(bytes, size);
+	write_u16(bytes + 4, REGISTRY_V1_DESCRIPTOR_VERSION);
+}
+
+registry_v1_status_t registry_v1_serialize_publish_descriptor(
+		const registry_v1_key_t *key, uint16_t major, uint16_t minor,
+		const registry_v1_property_t *properties, uint8_t property_count,
+		uint32_t listener_queue_depth, uint32_t maximum_inline_bytes,
+		uint32_t maximum_queued_inline_bytes, uint64_t provider_nonce,
+		uint64_t expected_generation, void *out_descriptor, size_t out_capacity,
+		size_t *out_size) {
+	if(!key_valid(key) || major == 0 || !properties_valid(properties,
+			property_count) || listener_queue_depth == 0
+			|| listener_queue_depth > 64 || maximum_inline_bytes == 0
+			|| maximum_inline_bytes > 256 || maximum_queued_inline_bytes == 0
+			|| maximum_queued_inline_bytes > 16384 || provider_nonce == 0
+			|| !out_descriptor || ((uintptr_t)out_descriptor & 7) || !out_size)
+		return REGISTRY_V1_INVALID_ARGUMENT;
+	size_t size = 192 + property_count * sizeof(registry_v1_property_record_t);
+	if(out_capacity < size) return REGISTRY_V1_RESOURCE_EXHAUSTED;
+	uint8_t *bytes = out_descriptor;
+	bytes_zero(bytes, size);
+	descriptor_header_write(bytes, (uint32_t)size);
+	bytes[16] = key->name_length;
+	bytes[17] = property_count;
+	write_u16(bytes + 18, major);
+	write_u16(bytes + 20, minor);
+	bytes_copy(bytes + 24, key->interface_id, 16);
+	bytes_copy(bytes + 40, key->name, key->name_length);
+	write_u32(bytes + 136, listener_queue_depth);
+	write_u32(bytes + 140, maximum_inline_bytes);
+	write_u32(bytes + 144, maximum_queued_inline_bytes);
+	write_u64(bytes + 152, provider_nonce);
+	write_u64(bytes + 160, expected_generation);
+	if(property_count) {
+		write_u32(bytes + 168, 192);
+		serialize_properties(bytes, 192, properties, property_count);
+	}
+	*out_size = size;
+	return REGISTRY_V1_OK;
+}
+
+registry_v1_status_t registry_v1_parse_connect_descriptor(
+		const void *snapshot, size_t snapshot_size, registry_v1_key_t *out_key,
+		uint16_t *out_major, uint16_t *out_minimum_minor,
+		registry_v1_property_t out_properties[REGISTRY_V1_PROPERTY_MAX],
+		uint8_t *out_property_count, uint64_t *out_minimum_generation) {
+	if(!out_key || !out_major || !out_minimum_minor || !out_properties
+			|| !out_property_count || !out_minimum_generation)
+		return REGISTRY_V1_INVALID_ARGUMENT;
+	const uint8_t *bytes;
+	registry_v1_status_t status = descriptor_validate(snapshot, snapshot_size,
+		192, &bytes);
+	if(status != REGISTRY_V1_OK) return status;
+	uint8_t property_count = bytes[17];
+	if(read_u16(bytes + 18) == 0 || read_u16(bytes + 22) != 0
+			|| read_u64(bytes + 136) == 0 || read_u32(bytes + 148) != 0
+			|| read_u64(bytes + 160) != 0 || read_u32(bytes + 172) != 0
+			|| !bytes_zeroed(bytes + 176, 16))
+		return REGISTRY_V1_INVALID_ARGUMENT;
+	status = parse_key(bytes + 40, bytes[16], bytes + 24, out_key);
+	if(status != REGISTRY_V1_OK) return status;
+	status = parse_properties(bytes, snapshot_size, 192, property_count,
+		read_u32(bytes + 168), out_properties);
+	if(status != REGISTRY_V1_OK) return status;
+	*out_major = read_u16(bytes + 18);
+	*out_minimum_minor = read_u16(bytes + 20);
+	*out_property_count = property_count;
+	*out_minimum_generation = read_u64(bytes + 152);
+	return REGISTRY_V1_OK;
+}
+
+registry_v1_status_t registry_v1_serialize_connect_descriptor(
+		const registry_v1_key_t *key, uint16_t major, uint16_t minimum_minor,
+		const registry_v1_property_t *properties, uint8_t property_count,
+		uint64_t requested_endpoint_rights, uint32_t requested_capability_flags,
+		uint64_t minimum_generation, void *out_descriptor, size_t out_capacity,
+		size_t *out_size) {
+	if(!key_valid(key) || major == 0 || !properties_valid(properties,
+			property_count) || requested_endpoint_rights == 0 || !out_descriptor
+			|| ((uintptr_t)out_descriptor & 7) || !out_size)
+		return REGISTRY_V1_INVALID_ARGUMENT;
+	size_t size = 192 + property_count * sizeof(registry_v1_property_record_t);
+	if(out_capacity < size) return REGISTRY_V1_RESOURCE_EXHAUSTED;
+	uint8_t *bytes = out_descriptor;
+	bytes_zero(bytes, size);
+	descriptor_header_write(bytes, (uint32_t)size);
+	bytes[16] = key->name_length;
+	bytes[17] = property_count;
+	write_u16(bytes + 18, major);
+	write_u16(bytes + 20, minimum_minor);
+	bytes_copy(bytes + 24, key->interface_id, 16);
+	bytes_copy(bytes + 40, key->name, key->name_length);
+	write_u64(bytes + 136, requested_endpoint_rights);
+	write_u32(bytes + 144, requested_capability_flags);
+	write_u64(bytes + 152, minimum_generation);
+	if(property_count) {
+		write_u32(bytes + 168, 192);
+		serialize_properties(bytes, 192, properties, property_count);
+	}
+	*out_size = size;
+	return REGISTRY_V1_OK;
+}
+
+registry_v1_status_t registry_v1_parse_watch_descriptor(
+		const void *snapshot, size_t snapshot_size, registry_v1_key_t *out_filter,
+		bool *out_interface_present, bool *out_include_existing) {
+	if(!out_filter || !out_interface_present || !out_include_existing)
+		return REGISTRY_V1_INVALID_ARGUMENT;
+	const uint8_t *bytes;
+	registry_v1_status_t status = descriptor_validate(snapshot, snapshot_size,
+		160, &bytes);
+	if(status != REGISTRY_V1_OK) return status;
+	uint8_t prefix_length = bytes[16];
+	uint8_t interface_present = bytes[17];
+	uint32_t flags = read_u32(bytes + 132);
+	if(prefix_length > REGISTRY_V1_NAME_MAX || interface_present > 1
+			|| read_u16(bytes + 18) != 0
+			|| flags & ~REGISTRY_V1_WATCH_INCLUDE_EXISTING
+			|| !bytes_zeroed(bytes + 136, 24)
+			|| !bytes_zeroed(bytes + 36 + prefix_length,
+				REGISTRY_V1_NAME_MAX - prefix_length)
+			|| (!interface_present && !bytes_zeroed(bytes + 20, 16)))
+		return REGISTRY_V1_INVALID_ARGUMENT;
+	bytes_zero(out_filter, sizeof(*out_filter));
+	out_filter->name_length = prefix_length;
+	bytes_copy(out_filter->name, bytes + 36, prefix_length);
+	if(interface_present) {
+		bytes_copy(out_filter->interface_id, bytes + 20, 16);
+		if(bytes_zeroed(out_filter->interface_id, 16))
+			return REGISTRY_V1_INVALID_ARGUMENT;
+	}
+	if(!prefix_valid(out_filter, interface_present != 0))
+		return REGISTRY_V1_INVALID_ARGUMENT;
+	*out_interface_present = interface_present != 0;
+	*out_include_existing = flags & REGISTRY_V1_WATCH_INCLUDE_EXISTING;
+	return REGISTRY_V1_OK;
+}
+
+registry_v1_status_t registry_v1_serialize_watch_descriptor(
+		const registry_v1_key_t *filter, bool interface_present,
+		bool include_existing, void *out_descriptor, size_t out_capacity,
+		size_t *out_size) {
+	if(!prefix_valid(filter, interface_present) || !out_descriptor
+			|| ((uintptr_t)out_descriptor & 7) || !out_size
+			)
+		return REGISTRY_V1_INVALID_ARGUMENT;
+	if(out_capacity < 160) return REGISTRY_V1_RESOURCE_EXHAUSTED;
+	uint8_t *bytes = out_descriptor;
+	bytes_zero(bytes, 160);
+	descriptor_header_write(bytes, 160);
+	bytes[16] = filter->name_length;
+	bytes[17] = interface_present;
+	if(interface_present) bytes_copy(bytes + 20, filter->interface_id, 16);
+	bytes_copy(bytes + 36, filter->name, filter->name_length);
+	if(include_existing) write_u32(bytes + 132,
+		REGISTRY_V1_WATCH_INCLUDE_EXISTING);
+	*out_size = 160;
+	return REGISTRY_V1_OK;
+}
+
+registry_v1_status_t registry_v1_parse_rescan_descriptor(
+		const void *snapshot, size_t snapshot_size, uint64_t *out_watch_identity,
+		uint64_t *out_cursor, uint64_t *out_expected_epoch) {
+	if(!out_watch_identity || !out_cursor || !out_expected_epoch)
+		return REGISTRY_V1_INVALID_ARGUMENT;
+	const uint8_t *bytes;
+	registry_v1_status_t status = descriptor_validate(snapshot, snapshot_size,
+		48, &bytes);
+	if(status != REGISTRY_V1_OK) return status;
+	if(read_u64(bytes + 16) == 0 || read_u64(bytes + 32) == 0
+			|| read_u64(bytes + 40) != 0) return REGISTRY_V1_INVALID_ARGUMENT;
+	*out_watch_identity = read_u64(bytes + 16);
+	*out_cursor = read_u64(bytes + 24);
+	*out_expected_epoch = read_u64(bytes + 32);
+	return REGISTRY_V1_OK;
+}
+
+registry_v1_status_t registry_v1_serialize_rescan_descriptor(
+		uint64_t watch_identity, uint64_t cursor, uint64_t expected_epoch,
+		void *out_descriptor, size_t out_capacity, size_t *out_size) {
+	if(!watch_identity || !expected_epoch || !out_descriptor
+			|| ((uintptr_t)out_descriptor & 7) || !out_size)
+		return REGISTRY_V1_INVALID_ARGUMENT;
+	if(out_capacity < 48) return REGISTRY_V1_RESOURCE_EXHAUSTED;
+	uint8_t *bytes = out_descriptor;
+	bytes_zero(bytes, 48);
+	descriptor_header_write(bytes, 48);
+	write_u64(bytes + 16, watch_identity);
+	write_u64(bytes + 24, cursor);
+	write_u64(bytes + 32, expected_epoch);
+	*out_size = 48;
+	return REGISTRY_V1_OK;
+}
+
+static void message_header_write(uint8_t *bytes, uint16_t opcode,
+		uint32_t size, uint64_t request_id) {
+	write_u32(bytes, REGISTRY_V1_MAGIC);
+	write_u16(bytes + 4, REGISTRY_V1_PROTOCOL_VERSION);
+	write_u16(bytes + 6, opcode);
+	write_u32(bytes + 8, size);
+	write_u32(bytes + 12, 0);
+	write_u64(bytes + 16, request_id);
+	write_u64(bytes + 24, 0);
+}
+
+static void reply_begin(registry_v1_dispatch_output_t *out, uint16_t opcode,
+		uint32_t size, uint64_t request_id, registry_v1_status_t status) {
+	bytes_zero(out, sizeof(*out));
+	out->inline_size = size;
+	out->status = status;
+	out->opcode = opcode;
+	message_header_write(out->inline_bytes, opcode, size, request_id);
+	write_u32(out->inline_bytes + 32, status);
+}
+
+registry_v1_status_t registry_v1_serialize_watch_event(
+		const registry_v1_event_t *event, uint64_t request_id,
+		uint8_t out_inline[REGISTRY_V1_INLINE_MAX], uint32_t *out_size) {
+	if(!event || !out_inline || !out_size
+			|| event->type < REGISTRY_V1_EVENT_ADDED
+			|| event->type > REGISTRY_V1_EVENT_OVERFLOW)
+		return REGISTRY_V1_INVALID_ARGUMENT;
+	bytes_zero(out_inline, REGISTRY_V1_INLINE_MAX);
+	message_header_write(out_inline, REGISTRY_V1_WATCH_EVENT, 176, request_id);
+	write_u16(out_inline + 32, event->type);
+	if(event->type == REGISTRY_V1_EVENT_REMOVED)
+		write_u16(out_inline + 34, event->remove_reason);
+	if(event->type != REGISTRY_V1_EVENT_OVERFLOW) {
+		if(!key_valid(&event->key) || event->major == 0)
+			return REGISTRY_V1_INVALID_ARGUMENT;
+		out_inline[36] = event->key.name_length;
+		write_u16(out_inline + 38, event->major);
+		write_u16(out_inline + 40, event->minor);
+		bytes_copy(out_inline + 44, event->key.interface_id, 16);
+		bytes_copy(out_inline + 60, event->key.name, event->key.name_length);
+		write_u64(out_inline + 160, event->generation);
+	}
+	write_u64(out_inline + 168, event->sequence);
+	*out_size = 176;
+	return REGISTRY_V1_OK;
+}
+
+static registry_v1_status_t message_validate(const void *inline_message,
+		size_t inline_size, registry_v1_message_header_t *out_header) {
+	if(!inline_message || !out_header || inline_size < 32
+			|| inline_size > REGISTRY_V1_INLINE_MAX) return REGISTRY_V1_INVALID_ARGUMENT;
+	const uint8_t *bytes = inline_message;
+	out_header->magic = read_u32(bytes);
+	out_header->version = read_u16(bytes + 4);
+	out_header->opcode = read_u16(bytes + 6);
+	out_header->size = read_u32(bytes + 8);
+	out_header->flags = read_u32(bytes + 12);
+	out_header->request_id = read_u64(bytes + 16);
+	out_header->descriptor_handle = read_u64(bytes + 24);
+	if(out_header->magic != REGISTRY_V1_MAGIC
+			|| out_header->version != REGISTRY_V1_PROTOCOL_VERSION
+			|| out_header->size != inline_size || out_header->flags != 0)
+		return REGISTRY_V1_INVALID_ARGUMENT;
+	return REGISTRY_V1_OK;
+}
+
+registry_v1_status_t registry_v1_dispatch(registry_v1_t *registry,
+		uint64_t enrollment_identity, const void *inline_message,
+		size_t inline_size, const void *descriptor_snapshot,
+		size_t descriptor_size, const registry_v1_dispatch_completion_t *completion,
+		registry_v1_dispatch_output_t *out) {
+	if(!registry || !out) return REGISTRY_V1_INVALID_ARGUMENT;
+	registry_v1_message_header_t header;
+	registry_v1_status_t status = message_validate(inline_message, inline_size,
+		&header);
+	uint64_t request_id = status == REGISTRY_V1_OK ? header.request_id : 0;
+	uint16_t reply_opcode = status == REGISTRY_V1_OK
+		? (header.opcode == REGISTRY_V1_PUBLISH ? REGISTRY_V1_PUBLISH_REPLY
+		: header.opcode == REGISTRY_V1_UNPUBLISH ? REGISTRY_V1_UNPUBLISH_REPLY
+		: header.opcode == REGISTRY_V1_CONNECT ? REGISTRY_V1_CONNECT_REPLY
+		: header.opcode == REGISTRY_V1_WATCH_CREATE ? REGISTRY_V1_WATCH_REPLY
+		: header.opcode == REGISTRY_V1_RESCAN ? REGISTRY_V1_RESCAN_REPLY : 0) : 0;
+	if(status != REGISTRY_V1_OK) {
+		reply_begin(out, reply_opcode, 40, request_id, status);
+		return status;
+	}
+	if(!registry_enter(registry)) {
+		reply_begin(out, reply_opcode, 40, request_id,
+			REGISTRY_V1_INTERNAL_ERROR);
+		return REGISTRY_V1_INTERNAL_ERROR;
+	}
+	if(!enrollment_find(registry, enrollment_identity)) {
+		reply_begin(out, reply_opcode, 40, request_id,
+			REGISTRY_V1_NOT_AUTHORIZED);
+		return REGISTRY_V1_NOT_AUTHORIZED;
+	}
+	if(reply_opcode == 0) {
+		reply_begin(out, header.opcode, 40, request_id,
+			REGISTRY_V1_NOT_SUPPORTED);
+		return REGISTRY_V1_NOT_SUPPORTED;
+	}
+	bool needs_descriptor = header.opcode != REGISTRY_V1_UNPUBLISH;
+	if((needs_descriptor && (header.descriptor_handle == 0
+				|| !descriptor_snapshot || descriptor_size == 0))
+			|| (!needs_descriptor && (header.descriptor_handle != 0
+				|| descriptor_snapshot || descriptor_size != 0))) {
+		reply_begin(out, reply_opcode, 40, request_id,
+			REGISTRY_V1_INVALID_ARGUMENT);
+		return REGISTRY_V1_INVALID_ARGUMENT;
+	}
+	out->close_descriptor = needs_descriptor;
+	const registry_v1_dispatch_completion_t empty_completion = {0};
+	if(!completion) completion = &empty_completion;
+
+	if(header.opcode == REGISTRY_V1_PUBLISH) {
+		registry_v1_key_t key;
+		registry_v1_property_t properties[REGISTRY_V1_PROPERTY_MAX];
+		uint8_t count;
+		uint16_t major, minor;
+		uint64_t nonce, expected;
+		status = registry_v1_parse_publish_descriptor(descriptor_snapshot,
+			descriptor_size, &key, &major, &minor, properties, &count, &nonce,
+			&expected);
+		registry_v1_publish_tx_t transaction;
+		if(status == REGISTRY_V1_OK)
+			status = registry_v1_publish_prepare_properties(registry,
+				enrollment_identity, &key, major, minor, properties, count, nonce,
+				expected, &transaction);
+		uint64_t generation = 0;
+		if(status == REGISTRY_V1_OK) {
+			if(!completion->listener_handle || !completion->lease_handle) {
+				registry_v1_publish_abort(registry, &transaction);
+				status = REGISTRY_V1_RESOURCE_EXHAUSTED;
+			} else {
+				status = registry_v1_publish_commit(registry, &transaction,
+					completion->listener_handle, completion->lease_handle, &generation);
+				if(status != REGISTRY_V1_OK)
+					registry_v1_publish_abort(registry, &transaction);
+			}
+		}
+		reply_begin(out, reply_opcode, 72, request_id, status);
+		if(status == REGISTRY_V1_OK) {
+			write_u64(out->inline_bytes + 40, generation);
+			write_u64(out->inline_bytes + 48, registry->epoch);
+			write_u64(out->inline_bytes + 56, completion->listener_handle);
+			write_u64(out->inline_bytes + 64, completion->lease_handle);
+		}
+		out->close_descriptor = true;
+		return status;
+	}
+
+	if(header.opcode == REGISTRY_V1_UNPUBLISH) {
+		if(inline_size != sizeof(registry_v1_unpublish_request_t))
+			status = REGISTRY_V1_INVALID_ARGUMENT;
+		else {
+			const uint8_t *bytes = inline_message;
+			registry_v1_key_t key;
+			if(!bytes_zeroed(bytes + 33, 7)) status = REGISTRY_V1_INVALID_ARGUMENT;
+			else status = parse_key(bytes + 56, bytes[32], bytes + 40, &key);
+			if(status == REGISTRY_V1_OK)
+				status = registry_v1_unpublish(registry, enrollment_identity, &key,
+					read_u64(bytes + 152), 1);
+		}
+		reply_begin(out, reply_opcode, 40, request_id, status);
+		return status;
+	}
+
+	if(header.opcode == REGISTRY_V1_CONNECT) {
+		registry_v1_key_t key;
+		registry_v1_property_t properties[REGISTRY_V1_PROPERTY_MAX];
+		uint8_t count;
+		uint16_t major, minor;
+		uint64_t minimum_generation;
+		status = registry_v1_parse_connect_descriptor(descriptor_snapshot,
+			descriptor_size, &key, &major, &minor, properties, &count,
+			&minimum_generation);
+		registry_v1_connect_tx_t transaction = {0};
+		if(status == REGISTRY_V1_OK)
+			status = registry_v1_connect_prepare_properties(registry,
+				enrollment_identity, &key, major, minor, properties, count,
+				minimum_generation, &transaction);
+		if(status == REGISTRY_V1_OK) {
+			const uint8_t *connect_bytes = descriptor_snapshot;
+			transaction.actual_rights = read_u64(connect_bytes + 136);
+			transaction.actual_flags = read_u32(connect_bytes + 144);
+		}
+		uint64_t handle = 0, generation = 0;
+		if(status == REGISTRY_V1_OK) {
+			if(!completion->installed_client_handle) {
+				registry_v1_connect_abort(registry, &transaction);
+				status = REGISTRY_V1_RESOURCE_EXHAUSTED;
+			} else status = registry_v1_connect_commit(registry, &transaction,
+				completion->installed_client_handle, &handle, &generation);
+		}
+		reply_begin(out, reply_opcode, 72, request_id, status);
+		out->actual_major = transaction.selected_major;
+		out->actual_minor = transaction.selected_minor;
+		out->actual_endpoint_rights = transaction.actual_rights;
+		out->actual_capability_flags = transaction.actual_flags;
+		if(status == REGISTRY_V1_PROVIDER_DEAD
+				|| status == REGISTRY_V1_STALE_GENERATION
+				|| status == REGISTRY_V1_INTERNAL_ERROR) {
+			out->rollback_required = completion->installed_client_handle != 0;
+			out->rollback_handle = completion->installed_client_handle;
+		}
+		if(status == REGISTRY_V1_OK) {
+			write_u64(out->inline_bytes + 40, handle);
+			write_u64(out->inline_bytes + 48, generation);
+			write_u64(out->inline_bytes + 56, registry->epoch);
+			write_u16(out->inline_bytes + 64, transaction.selected_major);
+			write_u16(out->inline_bytes + 66, transaction.selected_minor);
+		}
+		out->close_descriptor = true;
+		return status;
+	}
+
+	if(header.opcode == REGISTRY_V1_WATCH_CREATE) {
+		registry_v1_key_t filter;
+		bool interface_present, include_existing;
+		status = registry_v1_parse_watch_descriptor(descriptor_snapshot,
+			descriptor_size, &filter, &interface_present, &include_existing);
+		uint64_t watch_identity = 0;
+		if(status == REGISTRY_V1_OK && !completion->watch_endpoint_handle)
+			status = REGISTRY_V1_RESOURCE_EXHAUSTED;
+		if(status == REGISTRY_V1_OK)
+			status = registry_v1_watch_create(registry, enrollment_identity,
+				&filter, interface_present, completion->watch_endpoint_handle,
+				include_existing, &watch_identity);
+		reply_begin(out, reply_opcode, 72, request_id, status);
+		if(status == REGISTRY_V1_OK) {
+			write_u64(out->inline_bytes + 40, watch_identity);
+			write_u64(out->inline_bytes + 48, completion->watch_endpoint_handle);
+			write_u64(out->inline_bytes + 56, registry->sequence);
+			write_u64(out->inline_bytes + 64, registry->epoch);
+		}
+		out->close_descriptor = true;
+		return status;
+	}
+
+	uint64_t watch_identity, cursor, expected_epoch;
+	status = registry_v1_parse_rescan_descriptor(descriptor_snapshot,
+		descriptor_size, &watch_identity, &cursor, &expected_epoch);
+	registry_v1_rescan_page_t page;
+	registry_v1_rescan_tx_t transaction;
+	if(status == REGISTRY_V1_OK)
+		status = registry_v1_rescan_prepare(registry, completion->now_ns,
+			enrollment_identity, watch_identity, cursor, expected_epoch,
+			&transaction, &page);
+	if(status == REGISTRY_V1_OK && page.count != 0
+			&& (!completion->result_slice_handle
+				|| !completion->result_slice_delivered)) {
+		registry_v1_rescan_abort(registry, &transaction);
+		status = REGISTRY_V1_RESOURCE_EXHAUSTED;
+	}
+	if(status == REGISTRY_V1_OK) {
+		status = registry_v1_rescan_commit(registry, &transaction);
+	}
+	reply_begin(out, reply_opcode, 88, request_id, status);
+	if(status != REGISTRY_V1_OK && completion->result_slice_handle) {
+		out->rollback_required = true;
+		out->rollback_handle = completion->result_slice_handle;
+	}
+	if(status == REGISTRY_V1_OK) {
+		write_u64(out->inline_bytes + 40, page.snapshot_sequence);
+		write_u64(out->inline_bytes + 48, page.next_cursor);
+		write_u64(out->inline_bytes + 56,
+			page.count ? completion->result_slice_handle : 0);
+		write_u32(out->inline_bytes + 64, page.count);
+		write_u32(out->inline_bytes + 68, REGISTRY_V1_SNAPSHOT_RECORD_STRIDE);
+		write_u64(out->inline_bytes + 72, registry->epoch);
+	}
+	out->close_descriptor = true;
+	return status;
+}

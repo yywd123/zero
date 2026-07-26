@@ -6,6 +6,10 @@
 
 状态：`CONFIRMED`
 
+当前实现状态：Phase 4.0只启动production init并链接registry core/restart-backoff policy做自检；
+通用spawn manager、registry endpoint loop、真实supervisor lifecycle和下列完整启动顺序属于Phase 4.1
+及后续阶段。`CONFIRMED`表示责任边界已确认，不表示对应service已经运行。
+
 - init、loader/spawn manager、service registry、device manager、driver manager、debug manager、observability service、VFS 和外部ABI compatibility provider 都是普通 ring 3 process。
 - 内核只提供 process/thread、memory、capability、IPC、wait、device resource 和安全 revoke mechanism。
 - 服务名称、PID、路径和 descriptor 只用于发现；实际访问必须取得 capability/session。
@@ -73,7 +77,8 @@ process_create
 - `thread_start` 成功后不承诺透明回滚；失败处理是 terminate 新 process。
 - argv、environment、service handles 和 runtime metadata 使用 versioned bootstrap descriptor，不固化到内核 spawn syscall。
 - Phase 4 V1 只新增resource-domain/process-wait等通用机制；spawn仍由ring 3组合，精确提交和回滚
-  边界见`doc/dev/phase4-v1-abi.md`。
+  边界见`doc/dev/phase4-v1-abi.md`。Phase 4.0仅有production child-construction smoke和integration
+  scenario，标准spawn protocol/loader仍是Phase 4.1 candidate。
 - caller 默认得到 process wait/inspect capability；是否得到 terminate/debug authority由 spawn policy决定。
 - 未来非native ABI process只能在首次启动前由loader/supervisor通过受限spawn authority绑定ABI
   identity、ABI-server authorization lease和内核可验证的native hostcall class；该authority仅作用于
@@ -96,6 +101,8 @@ process_create
 - Phase 4 V1 名称先使用受限 ASCII hierarchical names；UTF-8 normalization 和复杂查询以后扩展。
 - Phase 4 V1 registry消息只使用bounded inline control record，不增加endpoint attachment类型；capability
   交付使用已有construction期跨表derive/move，publication lease由owner-bound endpoint表达。
+- Phase 4.0已实现parser、single-actor core和可注入worker backend，但production init尚未创建registry
+  control endpoint或运行service loop；provider-death到publication withdrawal的production接线属于Phase 4.1。
 
 ## Supervisor 与 Restart
 

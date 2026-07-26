@@ -1634,10 +1634,8 @@ struct intr_regs_frame *sched_abort_user_commit(
 static bool sched_thread_quiescent(thread_t *thread) {
 	/*
 	 * EXITED may be published while the old CPU still owns the kernel stack in
-	 * the deferred switch-commit window.  retire_switch_generation alone is not
-	 * sufficient: it describes the most recently recorded switch, while a
-	 * concurrent wake/terminate may enqueue the reaper before ownership is
-	 * cleared by sched_finish_pending_unlocked().
+	 * the deferred switch-commit window.  running_cpu covers scheduler ownership;
+	 * the generation and explicit CPU pointers cover the assembly commit window.
 	 */
 	irq_flags_t irq_flags = ranked_spinlock_acquire(&sched_lock);
 	if(thread->state != THREAD_EXITED)
@@ -1656,26 +1654,43 @@ static bool sched_thread_quiescent(thread_t *thread) {
 		return false;
 	}
 	bool owner_released = thread->running_cpu == THREAD_CPU_NONE;
-	ranked_spinlock_release(&sched_lock, irq_flags);
-	if(!owner_released) return false;
+	if(!owner_released) {
+		ranked_spinlock_release(&sched_lock, irq_flags);
+		return false;
+	}
 
 	if(thread->retire_cpu != THREAD_CPU_NONE) {
 		cpu_t *retire_cpu = cpu_get_by_apic_id(thread->retire_cpu);
 		if(!retire_cpu || atomic_load(&retire_cpu->switch_generation,
-				ATOMIC_ACQUIRE) < thread->retire_switch_generation)
+				ATOMIC_ACQUIRE) < thread->retire_switch_generation) {
+			ranked_spinlock_release(&sched_lock, irq_flags);
 			return false;
+		}
 	}
 	cpu_t *cpu = NULL;
-	address_space_t *address_space = &thread->process->address_space;
 	list_for_each_entry(cpu, &cpu_list, node) {
-		cpu_address_space_snapshot_t snapshot =
-			cpu_address_space_snapshot_load(cpu);
-		assert(cpu_address_space_snapshot_valid(&snapshot));
-		if(snapshot.state == CPU_AS_SWITCHING) return false;
-		if(snapshot.state == CPU_AS_USER
-				&& snapshot.active_address_space == address_space)
+		uint64_t generation_before = atomic_load(&cpu->switch_generation,
+			ATOMIC_ACQUIRE);
+		if(generation_before & 1) {
+			ranked_spinlock_release(&sched_lock, irq_flags);
 			return false;
+		}
+		thread_t *current = atomic_load(&cpu->current_thread, ATOMIC_ACQUIRE);
+		thread_t *previous = atomic_load(&cpu->sched_prev_thread,
+			ATOMIC_ACQUIRE);
+		thread_t *next = atomic_load(&cpu->sched_next_thread, ATOMIC_ACQUIRE);
+		uint64_t generation_after = atomic_load(&cpu->switch_generation,
+			ATOMIC_ACQUIRE);
+		if(generation_before != generation_after || (generation_after & 1)) {
+			ranked_spinlock_release(&sched_lock, irq_flags);
+			return false;
+		}
+		if(current == thread || previous == thread || next == thread) {
+			ranked_spinlock_release(&sched_lock, irq_flags);
+			return false;
+		}
 	}
+	ranked_spinlock_release(&sched_lock, irq_flags);
 	return true;
 }
 

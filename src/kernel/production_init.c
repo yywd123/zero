@@ -1,5 +1,6 @@
 #include <kernel/production_init.h>
 
+#include <zero/abi.h>
 #include <kernel/capability.h>
 #include <kernel/clocksource.h>
 #include <kernel/process.h>
@@ -18,35 +19,6 @@
 #define PRODUCTION_INIT_STACK_BASE \
 	(USER_VADDR_MAX - PRODUCTION_INIT_STACK_PAGES * MEM_4K)
 #define PRODUCTION_INIT_AUDIT_COOKIE 0x5048494e49543031ULL
-
-#define PRODUCTION_BOOTSTRAP_MAGIC 0x5a425354U
-#define PRODUCTION_BOOTSTRAP_VERSION 1U
-#define PRODUCTION_BOOTSTRAP_SIZE 128U
-
-typedef struct production_bootstrap_block {
-	uint32_t magic;
-	uint16_t version;
-	uint16_t flags;
-	uint32_t size;
-	uint32_t reserved0;
-	uint64_t process_self;
-	uint64_t thread_self;
-	uint64_t root_resource_domain;
-	uint64_t reserved_authority0;
-	uint64_t boot_timestamp_ns;
-	uint64_t boot_generation;
-	uint64_t page_size;
-	uint64_t user_vaddr_min;
-	uint64_t user_vaddr_max;
-	uint64_t audit_cookie;
-	uint64_t reserved1[4];
-} production_bootstrap_block_t;
-
-static_assert(sizeof(production_bootstrap_block_t) == PRODUCTION_BOOTSTRAP_SIZE);
-static_assert(alignof(production_bootstrap_block_t) == 8);
-static_assert(offsetof(production_bootstrap_block_t, process_self) == 16);
-static_assert(offsetof(production_bootstrap_block_t, thread_self) == 24);
-static_assert(offsetof(production_bootstrap_block_t, root_resource_domain) == 32);
 
 extern const uint8_t __production_init_start[];
 extern const uint8_t __production_init_end[];
@@ -114,7 +86,7 @@ void production_init_bootstrap(void) {
 		.stack_base = PRODUCTION_INIT_STACK_BASE,
 		.stack_size = PRODUCTION_INIT_STACK_PAGES * MEM_4K,
 		.initial_argument0 = PRODUCTION_INIT_BOOTSTRAP_VADDR,
-		.initial_argument1 = PRODUCTION_BOOTSTRAP_SIZE,
+		.initial_argument1 = ZERO_PRODUCTION_BOOTSTRAP_V1_SIZE,
 		.fs_base = 0,
 	};
 	thread_t *thread = NULL;
@@ -144,10 +116,10 @@ void production_init_bootstrap(void) {
 				CAP_ENTRY_DELEGATABLE | CAP_ENTRY_REVOCABLE, &root_handle)) != 0)
 		production_init_fail("capability-install", ret);
 
-	production_bootstrap_block_t block = {
-		.magic = PRODUCTION_BOOTSTRAP_MAGIC,
-		.version = PRODUCTION_BOOTSTRAP_VERSION,
-		.size = PRODUCTION_BOOTSTRAP_SIZE,
+	zero_production_bootstrap_v1_t block = {
+		.magic = ZERO_PRODUCTION_BOOTSTRAP_V1_MAGIC,
+		.version = ZERO_PRODUCTION_BOOTSTRAP_V1_VERSION,
+		.size = ZERO_PRODUCTION_BOOTSTRAP_V1_SIZE,
 		.process_self = process_self,
 		.thread_self = thread_self,
 		.root_resource_domain = root_handle,

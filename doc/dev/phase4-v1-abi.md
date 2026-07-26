@@ -5,9 +5,10 @@
 readiness 审查为长期语义来源。本文是公共头文件、ring 3 init/loader/registry 协议和实现 Gate
 之间的精确 review 边界。
 
-除明确标为“实现级上限”的数值外，本文中的 syscall 编号、rights、object type、descriptor
-layout、稳定枚举和 registry wire layout 均为 Phase 4 V1 冻结 ABI。实现若发现本文与当前公共头文件
-的已发布数值冲突，必须停止编码并重新 review，不能静默换号。
+本文分为两类契约：syscall编号、rights、object type、kernel descriptor和production bootstrap layout
+已经进入SDK-facing `include/zero/abi.h`及公共kernel头，属于已实现冻结ABI；spawn和registry wire属于Phase 4.1
+candidate protocol，在进入独立public userspace wire header、被production endpoint service消费并通过
+端到端Gate前，不视为已发布ABI。实现若发现已发布数值冲突，必须停止编码并重新review，不能静默换号。
 
 ## 1. 目标与边界
 
@@ -642,7 +643,7 @@ V1 implementation limits：
 |---|---:|
 | argv entries | 64 |
 | environment entries | 64 |
-| argv+environment UTF-8 bytes | 16 KiB |
+| argv+environment UTF-8 bytes | 由4096-byte total descriptor剩余空间决定 |
 | explicit bootstrap capabilities | 32 |
 | load segments | 32 |
 | total spawn descriptor | 4096 bytes |
@@ -1019,23 +1020,23 @@ Wire ABI limits：
 | interface ID | 16 bytes |
 | properties | 8/publication |
 | property key/value | 24/32 bytes |
-| spawn argv/env aggregate | 16 KiB |
+| spawn argv/env aggregate | 必须完整包含在4096-byte total descriptor内 |
 
 初始实现级 hard limits，不是永久wire ABI：
 
 | Resource | Limit |
 |---|---:|
-| child domains/root domain | 64 |
-| processes/domain | 64 |
-| threads/process | 64 |
+| child domains/root domain | 由resource-domain quota决定 |
+| processes/domain | 由resource-domain quota决定 |
+| threads/process | 由resource-domain quota决定 |
 | publications | 16 |
-| publications/provider | 32 |
-| watches | 128 |
-| watches/client | 16 |
+| publications/provider | 16（受全局上限约束） |
+| watches | 8 |
+| watches/client | 8（受全局上限约束） |
 | watch queue | 16 events |
 | snapshot cursors | 4 |
 | concurrent connect transactions | 16 |
-| publication lease workers without waitset | 64 |
+| publication lease workers without waitset | production worker loop尚未实现 |
 
 超过wire field能力返回 `-ERANGE` 或registry `INVALID_ARGUMENT`；超过policy quota返回 `-EDQUOT`/
 `RESOURCE_EXHAUSTED`；固定table/ring耗尽返回 `-ENOSPC`；allocator失败返回 `-ENOMEM`。实现不得通过

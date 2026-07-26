@@ -409,6 +409,37 @@ ESCROW(message, attachment index)
 精确内部 API 名称和数据结构不属于用户 ABI，但必须证明 prepared entry不可 lookup、abort资源
 闭合和 multi-attachment all-or-nothing。阶段 API 设计见 `doc/dev/phase3-v1-abi.md`。
 
+### Escrow Ownership 收敛 Gate
+
+状态：`REQUIRED BEFORE EXPANSION`
+
+当前Phase 3 endpoint实现允许capability lineage node记录transport-owned batch transaction地址，
+以完成revoke、discard和receive commit的原子协议。该布局只允许作为现有bounded endpoint attachment
+的阶段性实现，不能扩展为通用transport contract。
+
+在增加第二种capability transport、扩大attachment类型、实现异步receive reservation或多跳转发前，
+必须改为capability层拥有的opaque、引用计数escrow object：
+
+- transport只保存`cap_escrow`引用，不暴露或内嵌capability record布局。
+- derivation node不得反向保存指向endpoint/message storage的裸指针。
+- revoke、discard、reserve-receive和install通过单向escrow API完成。
+- transport publication callback不得在全局derivation lock下执行可能失败或获取未知锁的操作。
+- accounting provenance和MOVE transfer reservation由escrow/accounting ticket拥有，不扩散到transport。
+
+该重构不改变Phase 3 V1 attachment wire ABI；它是扩大capability IPC能力的实现Gate。
+
+### Owner-Death Lifetime Anchor
+
+状态：`REQUIRED BEFORE SECOND OBJECT TYPE`
+
+当前只有endpoint需要process-owner death binding，因此process中的object-type-specific owner registry可
+作为V1实现。出现第二种owner-bound kobject前，必须引入通用lifetime anchor/death subscription：
+
+- process只发布anchor death，不认识每一种被绑定对象类型。
+- concrete object通过subscription定义shutdown/detach policy。
+- capability transfer与lifetime binding保持正交，转移handle不自动改变owner。
+- process teardown不得继续增长`owned_endpoints/owned_notifications/owned_*`式类型列表。
+
 ### 采用原因
 
 - duplicate 支持同 process 的 fd/runtime alias 和独立 close。
