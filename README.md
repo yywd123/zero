@@ -34,7 +34,8 @@ APIC/IOAPIC拓扑和真实AHCI失控设备证据仍未关闭。Phase 3 V1 ABI已
 Phase 4 V1 implementation candidate现已实现resource domain、显式process factory、thread V2参数与FS
 base、stable process wait、owner-bound endpoint、production init，以及可复用的ring 3 registry/spawn/
 supervisor core。当前dirty-tree验证为host `24/24`、QEMU `50 tests`、1/2/4/8 CPU topology、Phase 4
-fault Gate和exact-hash production EFI smoke通过；clean commit和snapshot将在本轮提交后生成。当前权威状态见
+fault Gate和exact-hash production EFI smoke通过；clean commit为`88d9a93`，snapshot已归档到
+`milestone-snapshots/88d9a93d346bc8ddbdd04d3658ddbad586214a96/`。当前权威状态见
 [`doc/migration_status.md`](doc/migration_status.md) 末尾。
 x86_64 最低能力和可选扩展策略见
 [`doc/dev/cpu-baseline.md`](doc/dev/cpu-baseline.md)。
@@ -115,7 +116,7 @@ registry/spawn/supervisor状态机和Phase 4故障事务。
 | Phase 2 core / syscall ABI / allocator | 新增 remote TLB 定向证据；host `12/12`、QEMU `30` 项、Release 100 轮通过 |
 | Boot OVMF | 正常启动与 x2APIC/xAPIC partial-start fatal-stop Gate 通过 |
 | IPC/wait | Phase 3 ABI已冻结；clean commit `f58ca02`已开放blocking endpoint、deadline/cancel和private futex `25..34`，snapshot归档commit为`7d9ab19`；waitset/call仍保留到Phase 6 |
-| Init / spawn / registry | Phase 4 V1 candidate已实现resource domain、process/thread/endpoint V2、process wait、production init及bounded registry watch/result-slice；clean snapshot待本轮提交后生成 |
+| Init / spawn / registry | Phase 4 V1 clean commit `88d9a93`已实现resource domain、process/thread/endpoint V2、process wait、production init及bounded registry watch/result-slice；snapshot已归档 |
 | AHCI | 仅 boot-time IDENTIFY 诊断；masks `8/16/32` 可恢复错误与 mask `256` quiesce fatal-stop 通过，不绑定、不发布块服务 |
 | Logging / CPU interrupt | 普通、注入、xAPIC fallback 和四核 fatal-stop 软件 Gate 通过 |
 | Build/release | 本轮四组合 matrix、Release 100 轮、interleaving、relocation、xAPIC 与 fatal-stop 已复跑通过；clean commit 才能生成 manifest |
