@@ -8,7 +8,9 @@ UNITTEST_CFLAGS += -DZERO_HOST_TEST -DARCH=\"$(ARCH)\" -DBUILD_TRIPLE=\"$(BUILD_
 UNITTEST_CFLAGS += -Iinclude -Iinclude/arch/$(ARCH) -include include/base.h
 UNITTEST_CFLAGS += -Isrc/third-party/uacpi/include
 HOST_TEST_OBJ_DIR := $(OBJ_DIR)/host-test
-HOST_TEST_C_OBJS := $(patsubst src/%.c,$(HOST_TEST_OBJ_DIR)/src/%.c.o,$(C_SRCS))
+HOST_TEST_C_SRCS := $(C_SRCS) $(SERVICE_SRCS)
+HOST_TEST_C_OBJS := $(patsubst src/%.c,$(HOST_TEST_OBJ_DIR)/src/%.c.o,\
+	$(HOST_TEST_C_SRCS))
 HOST_TEST_AS_OBJS := $(patsubst src/%.S,$(HOST_TEST_OBJ_DIR)/src/%.S.o,$(AS_SRCS))
 HOST_TEST_OBJS := $(HOST_TEST_C_OBJS) $(HOST_TEST_AS_OBJS)
 HOST_TEST_DEPS := $(HOST_TEST_C_OBJS:.o=.d) $(HOST_TEST_AS_OBJS:.o=.o.d)
@@ -41,11 +43,23 @@ check-clean-tree:
 check-repository-static:
 	@git diff --check HEAD --
 	@git ls-files -z -- '*.sh' | xargs -0 -n 1 sh -n
+	@$(MAKE) check-no-generated-source-artifacts
+
+check-no-generated-source-artifacts:
+	@set -eu; artifacts=$$(find src/arch/$(ARCH)/bin -maxdepth 1 -type f -name '*.bin' -print); \
+		if [ -n "$$artifacts" ]; then \
+			printf 'generated source artifact gate: stale NASM binaries found:\n%s\n' "$$artifacts" >&2; \
+			exit 1; \
+		fi; \
+		printf 'generated source artifact gate: PASS\n'
 
 check-lto: $(OBJ_DIR)/libzero.so
 	@sh scripts/check-lto.sh "$(CC)" "$(CONFIG_STAMP)" "$(firstword $(C_OBJS))"
 
-check-release-artifacts: $(OBJ_DIR)/zero.efi
+check-kernel-service-isolation: $(OBJ_DIR)/libzero.so
+	@python3 scripts/check-kernel-service-isolation.py "$(OBJ_DIR)/libzero.so"
+
+check-release-artifacts: $(OBJ_DIR)/zero.efi check-kernel-service-isolation
 	@python3 scripts/check-release-artifacts.py production \
 		"$(OBJ_DIR)/libzero.so" "$(OBJ_DIR)/zero.efi" "$(SOURCE_DATE_EPOCH)" \
 		0x1000000 "$(PRODUCTION_INIT_BIN)"
@@ -55,11 +69,23 @@ check-production-init: $(PRODUCTION_INIT_BIN)
 		"$(PRODUCTION_INIT_ELF)" "$(PRODUCTION_INIT_BIN)"
 
 check-integration-artifacts:
-	@$(MAKE) check-integration-artifacts-variant QEMU_INTEGRATION_TEST=1
+	@$(MAKE) check-integration-artifacts-release-toolchains
 
-check-integration-artifacts-variant: $(OBJ_DIR)/zero.efi
+check-integration-artifacts-release-toolchains:
+	@set -eu; \
+		for toolchain in gcc clang; do \
+			case $$toolchain in gcc) cc=gcc; cxx=g++;; clang) cc=clang; cxx=clang++;; esac; \
+			printf 'integration artifact gate: compiler=%s mode=release\n' "$$toolchain"; \
+			$(MAKE) -B check-integration-artifacts-variant QEMU_INTEGRATION_TEST=1 \
+				BUILD_MODE=release CC="$$cc" CXX="$$cxx"; \
+		done
+
+check-integration-artifacts-variant: $(OBJ_DIR)/zero.efi $(INTEGRATION_PHASE4_ELF)
 	@python3 scripts/check-release-artifacts.py integration \
 		"$(OBJ_DIR)/libzero.so" "$(OBJ_DIR)/zero.efi" "$(SOURCE_DATE_EPOCH)"
+	@python3 scripts/check-kernel-service-isolation.py "$(OBJ_DIR)/libzero.so" \
+		"zero_registry_,zero_supervisor_,zero_spawn_,zero_native_" \
+		"$(INTEGRATION_PHASE4_ELF)"
 
 run-production-ready-smoke: $(OBJ_DIR)/zero.efi
 	@efi_hash=$$(sha256sum "$(OBJ_DIR)/zero.efi" | awk '{print $$1}'); \
@@ -93,6 +119,15 @@ check-gdbinit: .gdbinit
 
 build-matrix:
 	@sh scripts/run-build-matrix.sh
+
+run-registry-backend-host-test:
+	@sh scripts/test-registry-backend-v1.sh
+
+run-registry-actor-host-test:
+	@sh scripts/test-registry-actor-v1.sh
+
+run-supervisor-backend-host-test:
+	@sh scripts/test-supervisor-backend-v1.sh
 
 release-guest-gate:
 	@ZERO_QEMU_SMP=4 ZERO_QEMU_CPU=max ZERO_QEMU_TIMEOUT=120 \
@@ -137,7 +172,7 @@ release-topology-gate:
 				"$$(if [ "$$smp" -eq 1 ]; then printf remote-only-allowed; else printf none; fi)"; \
 			if [ "$$smp" -eq 1 ]; then \
 				require_no_skips=0; require_skips=1; \
-				expected_skip_names=phase4_registry,futex_fifo_count,futex_unmap_remap,futex_as_isolation,futex_death_cleanup,endpoint_blocking,endpoint_owner_exit,remote_stop,remote_tlb,wqueue_blocked; \
+				expected_skip_names=phase4_registry,futex_fifo_count,futex_unmap_remap,futex_as_isolation,futex_death_cleanup,endpoint_blocking,endpoint_owner_exit,remote_stop,thread_reap_resident,remote_tlb,wqueue_blocked; \
 			else \
 				require_no_skips=1; require_skips=0; expected_skip_names=; \
 			fi; \
@@ -173,7 +208,15 @@ milestone-snapshot:
 		}; \
 		"$$make_cmd" check-clean-tree; \
 		"$$make_cmd" check-repository-static; \
+		record_gate registry-backend-host-gcc-clang \
+			"$$make_cmd" run-registry-backend-host-test; \
+		record_gate registry-actor-host-gcc-clang \
+			"$$make_cmd" run-registry-actor-host-test; \
+		record_gate supervisor-backend-host-gcc-clang \
+			"$$make_cmd" run-supervisor-backend-host-test; \
 		record_gate build-matrix "$$make_cmd" build-matrix; \
+		record_gate integration-artifacts-release-gcc-clang \
+			"$$make_cmd" check-integration-artifacts; \
 		record_gate release-guest-100 "$$make_cmd" release-guest-gate; \
 		record_gate interleaving-10 "$$make_cmd" release-interleaving-gate; \
 		record_gate ahci-injection "$$make_cmd" release-error-injection-gate; \
@@ -254,7 +297,8 @@ run-qemu-integration:
 		QEMU_TEST_INJECT_MASK=$${ZERO_TEST_INJECT_MASK:-0}
 
 run-qemu-integration-variant: all copy-esp
-	@sh scripts/run-qemu-integration.sh "$(OVMF_PATH)" "$(ESP_DIR)"
+	@sh scripts/run-qemu-integration.sh "$(OVMF_PATH)" "$(ESP_DIR)" \
+		"$${ZERO_QEMU_EXPECTED_TEST_COUNT:-52}"
 
 run-qemu-fatal-stop:
 	@$(MAKE) run-qemu-integration-variant QEMU_INTEGRATION_TEST=1 \
@@ -275,15 +319,21 @@ run-qemu-ahci-quiesce-fatal-stop:
 		QEMU_TEST_SEED=1 QEMU_TEST_ITERATIONS=1 \
 		QEMU_TEST_INJECT_MASK=256 ZERO_QEMU_EXPECT_FATAL_STOP=1
 
-run-unittest: $(OBJ_DIR)/unittest
+run-unittest: run-registry-backend-host-test run-registry-actor-host-test \
+		$(OBJ_DIR)/unittest
 	@echo "  UNITTEST $(abspath $(OBJ_DIR)/unittest)"
 	@./$(OBJ_DIR)/unittest
 
-.PHONY: check-clean-tree check-repository-static check-lto check-release-artifacts \
+.PHONY: check-clean-tree check-repository-static check-no-generated-source-artifacts \
+	check-lto check-release-artifacts \
+	check-kernel-service-isolation \
 	check-production-init \
-	check-integration-artifacts check-integration-artifacts-variant \
+	check-integration-artifacts check-integration-artifacts-release-toolchains \
+	check-integration-artifacts-variant \
 	run-production-ready-smoke \
-	check-efi-reproducible build-matrix release-guest-gate \
+	check-efi-reproducible build-matrix run-registry-backend-host-test \
+	run-registry-actor-host-test \
+	run-supervisor-backend-host-test release-guest-gate \
 	check-gdbinit release-interleaving-gate release-error-injection-gate \
 	phase4-fault-gate \
 	release-xapic-gate release-fatal-stop-gate \

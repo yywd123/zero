@@ -46,6 +46,7 @@ org 0x400000
 %define CAP_RIGHT_THREAD_INSPECT (1 << 27)
 %define CAP_ENTRY_TRANSFERABLE 1
 %define CAP_ENTRY_DELEGATABLE 2
+%define CAP_OBJECT_MEMORY 1
 
 %define MEMORY_PROT_READ 1
 %define MEMORY_PROT_WRITE 2
@@ -225,6 +226,7 @@ start:
 	mov rsi, r13
 	mov rdx, CAP_RIGHT_MEMORY_MAP | CAP_RIGHT_CLOSE
 	xor r10, r10
+	mov r8, CAP_OBJECT_MEMORY
 	int 0x80
 	test rax, rax
 	js failed
@@ -268,6 +270,7 @@ start:
 	mov rsi, r13
 	mov rdx, CAP_RIGHT_MEMORY_MAP | CAP_RIGHT_CLOSE
 	xor r10, r10
+	mov r8, CAP_OBJECT_MEMORY
 	int 0x80
 	test rax, rax
 	js failed

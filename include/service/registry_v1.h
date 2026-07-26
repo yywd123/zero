@@ -207,6 +207,20 @@ typedef struct registry_v1_publication {
 	registry_v1_publication_state_t state;
 } registry_v1_publication_t;
 
+typedef struct registry_v1_publication_cleanup {
+	uint64_t listener_source_handle;
+	uint64_t lease_source_handle;
+} registry_v1_publication_cleanup_t;
+
+typedef struct registry_v1_unenroll_result {
+	uint64_t install_capability_handle;
+	uint64_t control_endpoint_handle;
+	registry_v1_publication_cleanup_t publications[REGISTRY_V1_MAX_PUBLICATIONS];
+	uint64_t watch_send_handles[REGISTRY_V1_MAX_WATCHES];
+	uint8_t publication_count;
+	uint8_t watch_count;
+} registry_v1_unenroll_result_t;
+
 typedef struct registry_v1_publish_tx {
 	uint16_t slot;
 	uint64_t provider_identity;
@@ -214,6 +228,15 @@ typedef struct registry_v1_publish_tx {
 	uint64_t incarnation;
 	bool active;
 } registry_v1_publish_tx_t;
+
+typedef struct registry_v1_unpublish_tx {
+	uint16_t slot;
+	uint16_t reason;
+	uint64_t provider_identity;
+	uint64_t generation;
+	uint64_t publication_incarnation;
+	bool active;
+} registry_v1_unpublish_tx_t;
 
 typedef struct registry_v1_connect_tx {
 	uint16_t slot;
@@ -227,8 +250,24 @@ typedef struct registry_v1_connect_tx {
 	uint32_t actual_flags;
 	uint16_t selected_major;
 	uint16_t selected_minor;
+	uint64_t cleanup_branch;
+	registry_v1_status_t cleanup_status;
+	bool cleanup_rollback;
+	bool cleanup_pending;
 	bool active;
 } registry_v1_connect_tx_t;
+
+typedef struct registry_v1_watch_create_tx {
+	registry_v1_key_t filter;
+	uint16_t slot;
+	uint64_t client_identity;
+	uint64_t event_endpoint;
+	uint64_t identity;
+	uint64_t previous_next_watch_identity;
+	bool interface_present;
+	bool include_existing;
+	bool active;
+} registry_v1_watch_create_tx_t;
 
 typedef enum registry_v1_event_type {
 	REGISTRY_V1_EVENT_ADDED = 1,
@@ -287,10 +326,13 @@ typedef struct registry_v1_cursor {
 } registry_v1_cursor_t;
 
 typedef struct registry_v1_rescan_tx {
+	registry_v1_cursor_t staged_cursor;
 	uint16_t cursor_slot;
 	uint8_t start;
 	uint8_t end;
 	uint64_t cursor_incarnation;
+	uint64_t previous_next_cursor_identity;
+	uint64_t previous_next_incarnation;
 	bool new_cursor;
 	bool active;
 } registry_v1_rescan_tx_t;
@@ -330,6 +372,9 @@ void registry_v1_set_owner_assert(registry_v1_t *registry,
 registry_v1_status_t registry_v1_enroll(registry_v1_t *registry,
 	uint64_t identity, uint64_t install_capability, uint64_t control_endpoint,
 	uint32_t policy_class, bool provider);
+registry_v1_status_t registry_v1_unenroll(registry_v1_t *registry,
+	uint64_t identity, uint16_t publication_reason,
+	registry_v1_unenroll_result_t *out_result);
 registry_v1_status_t registry_v1_publish_prepare(registry_v1_t *registry,
 	uint64_t provider_identity, const registry_v1_key_t *key, uint16_t major,
 	uint16_t minor, uint64_t provider_nonce, uint64_t expected_generation,
@@ -348,8 +393,25 @@ void registry_v1_publish_abort(registry_v1_t *registry,
 registry_v1_status_t registry_v1_unpublish(registry_v1_t *registry,
 	uint64_t provider_identity, const registry_v1_key_t *key,
 	uint64_t generation, uint16_t reason);
+registry_v1_status_t registry_v1_unpublish_collect(registry_v1_t *registry,
+	uint64_t provider_identity, const registry_v1_key_t *key,
+	uint64_t generation, uint16_t reason,
+	registry_v1_publication_cleanup_t *out_cleanup);
+registry_v1_status_t registry_v1_unpublish_prepare(registry_v1_t *registry,
+	uint64_t provider_identity, const registry_v1_key_t *key,
+	uint64_t generation, uint16_t reason,
+	registry_v1_unpublish_tx_t *transaction,
+	registry_v1_publication_cleanup_t *out_cleanup);
+registry_v1_status_t registry_v1_unpublish_commit(registry_v1_t *registry,
+	registry_v1_unpublish_tx_t *transaction);
+void registry_v1_unpublish_abort(registry_v1_t *registry,
+	registry_v1_unpublish_tx_t *transaction);
 void registry_v1_provider_dead(registry_v1_t *registry,
 	uint64_t provider_identity, uint16_t reason);
+registry_v1_status_t registry_v1_provider_dead_collect(registry_v1_t *registry,
+	uint64_t provider_identity, uint16_t reason,
+	registry_v1_publication_cleanup_t out_cleanup[REGISTRY_V1_MAX_PUBLICATIONS],
+	uint8_t *out_count);
 registry_v1_status_t registry_v1_connect_prepare(registry_v1_t *registry,
 	uint64_t client_identity, const registry_v1_key_t *key, uint16_t major,
 	uint16_t minimum_minor, uint64_t minimum_generation,
@@ -368,6 +430,15 @@ registry_v1_status_t registry_v1_watch_create(registry_v1_t *registry,
 	uint64_t client_identity, const registry_v1_key_t *filter,
 	bool interface_present, uint64_t event_endpoint, bool include_existing,
 	uint64_t *out_watch_identity);
+registry_v1_status_t registry_v1_watch_create_prepare(registry_v1_t *registry,
+	uint64_t client_identity, const registry_v1_key_t *filter,
+	bool interface_present, uint64_t event_endpoint, bool include_existing,
+	registry_v1_watch_create_tx_t *transaction,
+	uint64_t *out_watch_identity);
+registry_v1_status_t registry_v1_watch_create_commit(registry_v1_t *registry,
+	registry_v1_watch_create_tx_t *transaction);
+void registry_v1_watch_create_abort(registry_v1_t *registry,
+	registry_v1_watch_create_tx_t *transaction);
 registry_v1_status_t registry_v1_watch_pop(registry_v1_t *registry,
 	uint64_t client_identity, uint64_t watch_identity,
 	registry_v1_event_t *out_event);
@@ -384,6 +455,15 @@ registry_v1_status_t registry_v1_rescan(registry_v1_t *registry,
 	uint64_t cursor, uint64_t expected_epoch, registry_v1_rescan_page_t *out_page);
 
 typedef struct registry_v1_dispatch_completion {
+	uint64_t publication_listener_source_handle;
+	uint64_t publication_lease_source_handle;
+	uint64_t provider_listener_reply_handle;
+	uint64_t provider_lease_reply_handle;
+	uint64_t watch_send_handle;
+	uint64_t client_watch_receive_handle;
+	uint64_t installed_client_branch;
+	uint64_t result_slice_branch;
+	/* Compatibility fields for the existing integration harness. */
 	uint64_t listener_handle;
 	uint64_t lease_handle;
 	uint64_t installed_client_handle;
@@ -401,18 +481,45 @@ typedef struct registry_v1_dispatch_output {
 	bool close_descriptor;
 	bool rollback_required;
 	uint64_t rollback_handle;
+	uint64_t rollback_branch;
+	registry_v1_publication_cleanup_t publication_cleanup;
+	registry_v1_rescan_tx_t rescan_transaction;
+	bool rescan_commit_required;
 	uint64_t actual_endpoint_rights;
 	uint32_t actual_capability_flags;
 	uint16_t actual_major;
 	uint16_t actual_minor;
 } registry_v1_dispatch_output_t;
 
+typedef enum registry_v1_dispatch_disposition {
+	REGISTRY_V1_DISPATCH_NONE = 0,
+	REGISTRY_V1_DISPATCH_COMMIT_AFTER_REPLY = 1,
+	REGISTRY_V1_DISPATCH_ROLLBACK = 2,
+} registry_v1_dispatch_disposition_t;
+
+typedef struct registry_v1_dispatch_tx {
+	registry_v1_publish_tx_t publish;
+	registry_v1_unpublish_tx_t unpublish;
+	registry_v1_connect_tx_t connect;
+	registry_v1_watch_create_tx_t watch;
+	registry_v1_rescan_tx_t rescan;
+	uint64_t listener;
+	uint64_t lease;
+	uint64_t installed_client_handle;
+	uint64_t previous_next_incarnation;
+	uint16_t opcode;
+	registry_v1_dispatch_disposition_t disposition;
+	bool active;
+} registry_v1_dispatch_tx_t;
+
 registry_v1_status_t registry_v1_parse_publish_descriptor(
 	const void *snapshot, size_t snapshot_size, registry_v1_key_t *out_key,
 	uint16_t *out_major, uint16_t *out_minor,
 	registry_v1_property_t out_properties[REGISTRY_V1_PROPERTY_MAX],
 	uint8_t *out_property_count, uint64_t *out_provider_nonce,
-	uint64_t *out_expected_generation);
+	uint64_t *out_expected_generation, uint32_t *out_listener_queue_depth,
+	uint32_t *out_maximum_inline_bytes,
+	uint32_t *out_maximum_queued_inline_bytes);
 registry_v1_status_t registry_v1_serialize_publish_descriptor(
 	const registry_v1_key_t *key, uint16_t major, uint16_t minor,
 	const registry_v1_property_t *properties, uint8_t property_count,
@@ -447,11 +554,22 @@ registry_v1_status_t registry_v1_serialize_rescan_descriptor(
 registry_v1_status_t registry_v1_serialize_watch_event(
 	const registry_v1_event_t *event, uint64_t request_id,
 	uint8_t out_inline[REGISTRY_V1_INLINE_MAX], uint32_t *out_size);
+/* Compatibility helper: prepares and commits before returning the reply. */
 registry_v1_status_t registry_v1_dispatch(registry_v1_t *registry,
 	uint64_t enrollment_identity, const void *inline_message,
 	size_t inline_size, const void *descriptor_snapshot,
 	size_t descriptor_size, const registry_v1_dispatch_completion_t *completion,
 	registry_v1_dispatch_output_t *out);
+registry_v1_status_t registry_v1_dispatch_prepare(registry_v1_t *registry,
+	uint64_t enrollment_identity, const void *inline_message,
+	size_t inline_size, const void *descriptor_snapshot,
+	size_t descriptor_size, const registry_v1_dispatch_completion_t *completion,
+	registry_v1_dispatch_tx_t *transaction,
+	registry_v1_dispatch_output_t *out);
+registry_v1_status_t registry_v1_dispatch_commit(registry_v1_t *registry,
+	registry_v1_dispatch_tx_t *transaction);
+void registry_v1_dispatch_abort(registry_v1_t *registry,
+	registry_v1_dispatch_tx_t *transaction);
 
 enum registry_v1_worker_result {
 	REGISTRY_V1_WORKER_OK = 0,
@@ -468,11 +586,19 @@ typedef struct registry_v1_worker_backend {
 		uint64_t *out_target_handle);
 	int (*capability_close)(void *context, uint64_t target_install_capability,
 		uint64_t handle);
+	int (*capability_branch_prepare)(void *context, uint64_t source_handle,
+		uint64_t target_install_capability, uint64_t rights, uint32_t flags,
+		uint64_t *out_branch, uint64_t *out_target_handle);
+	int (*capability_branch_commit)(void *context, uint64_t branch);
+	int (*capability_branch_rollback)(void *context, uint64_t branch);
 	int (*result_slice_create)(void *context, const void *bytes, size_t size,
 		uint64_t *out_source_handle);
 	int (*result_slice_seal)(void *context, uint64_t source_handle);
 	int (*result_slice_install)(void *context, uint64_t source_handle,
 		uint64_t target_install_capability, uint64_t *out_target_handle);
+	int (*result_slice_install_prepare)(void *context, uint64_t source_handle,
+		uint64_t target_install_capability, uint64_t *out_branch,
+		uint64_t *out_target_handle);
 } registry_v1_worker_backend_t;
 
 typedef struct registry_v1_worker_rescan_result {
@@ -483,6 +609,15 @@ typedef struct registry_v1_worker_rescan_result {
 	uint32_t record_count;
 	uint32_t wire_size;
 } registry_v1_worker_rescan_result_t;
+
+typedef struct registry_v1_worker_rescan_tx {
+	registry_v1_rescan_tx_t cursor;
+	uint64_t capability_branch;
+	registry_v1_status_t cleanup_status;
+	bool cursor_committed;
+	bool rollback_pending;
+	bool active;
+} registry_v1_worker_rescan_tx_t;
 
 int registry_v1_worker_drain_watch(registry_v1_t *registry,
 	uint64_t watch_identity, const registry_v1_worker_backend_t *backend,
@@ -497,6 +632,19 @@ registry_v1_status_t registry_v1_worker_rescan(registry_v1_t *registry,
 	const registry_v1_worker_backend_t *backend, void *backend_context,
 	uint8_t wire_buffer[REGISTRY_V1_RESULT_WIRE_MAX],
 	registry_v1_worker_rescan_result_t *out_result);
+registry_v1_status_t registry_v1_worker_rescan_prepare(
+	registry_v1_t *registry, uint64_t now_ns, uint64_t client_identity,
+	uint64_t watch_identity, uint64_t cursor, uint64_t expected_epoch,
+	const registry_v1_worker_backend_t *backend, void *backend_context,
+	uint8_t wire_buffer[REGISTRY_V1_RESULT_WIRE_MAX],
+	registry_v1_worker_rescan_tx_t *transaction,
+	registry_v1_worker_rescan_result_t *out_result);
+registry_v1_status_t registry_v1_worker_rescan_commit(registry_v1_t *registry,
+	const registry_v1_worker_backend_t *backend, void *backend_context,
+	registry_v1_worker_rescan_tx_t *transaction);
+void registry_v1_worker_rescan_abort(registry_v1_t *registry,
+	const registry_v1_worker_backend_t *backend, void *backend_context,
+	registry_v1_worker_rescan_tx_t *transaction);
 
 typedef struct supervisor_v1 {
 	uint32_t restart_budget;

@@ -208,6 +208,7 @@ void cpu_ap_startup_routine() {
 	apic_start_timer();
 
 	while(1) {
+		sched_reap(16);
 		asm volatile("hlt");
 	}
 }

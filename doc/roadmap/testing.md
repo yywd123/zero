@@ -243,3 +243,17 @@ tests/process, scheduler, memory, endpoint, registry, device
 - 测试不得维护production transaction的平行近似实现；fault injection必须进入真实transaction边界。
 - production userspace service出现后，integration guest应复用同一runtime/service组件，kernel harness不再
   充当registry或supervisor actor。
+
+## 当前 Phase 4.1 Dirty 实现证据
+
+- host unit表为`28/28`；QEMU integration永久表为`52 tests`。
+- Phase 4 userspace integration与production init共同链接freestanding runtime、native image、spawn、
+  registry actor和supervisor runtime；kernel harness只提供启动/transport、fault injection和invariant观察。
+- `scripts/check-kernel-service-isolation.py`检查kernel service与production userspace边界，防止integration
+  harness实现被误链接为production registry/supervisor路径。
+- production ready smoke覆盖真实spawn、每enrollment双单向control endpoint、descriptor token/snapshot、
+  publish/connect、provider death、nonblocking process wait、generation 2 restart和旧session不重定向。
+- watch/overflow/rescan core、wire和host backend transaction已有host覆盖，但当前production ready smoke
+  没有发出真实`WATCH_CREATE`或`RESCAN`；不得把host/core覆盖升级描述为production端到端smoke。
+- 当前dirty工作树证据不是milestone snapshot，也不构成非OVMF或真机硬件证据。
+- 无waitset时固定同步调度和worker上限仍是明确限制；扩大production并发watch/lease处理是Phase 6 gate。

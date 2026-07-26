@@ -48,9 +48,17 @@ required = (
     "registry_v1_init",
     "registry_v1_set_owner_assert",
     "registry_v1_enroll",
-    "supervisor_v1_init",
-    "supervisor_v1_record_failure",
-    "supervisor_v1_record_stable",
+    "registry_v1_dispatch_prepare",
+    "registry_v1_dispatch_commit",
+    "registry_v1_dispatch_abort",
+    "zero_registry_actor_v1_process_one",
+    "zero_registry_actor_v1_maintenance",
+    "zero_registry_actor_v1_loop",
+    "supervisor_runtime_v1_init",
+    "supervisor_runtime_v1_poll",
+    "zero_supervisor_v1_process_wait_poll",
+    "native_image_v1_parse",
+    "spawn_v1_transaction_run",
 )
 for symbol in required:
     if not any(
@@ -88,6 +96,8 @@ if not flat or len(flat) > 128 * 1024:
     fail("flat binary is empty or exceeds 128 KiB")
 if flat.count(b"zero: production init ready\n") != 1:
     fail("flat binary must contain exactly one ready marker")
+if flat.count(b"zero: production lifecycle verified\n") != 1:
+    fail("flat binary must contain exactly one lifecycle marker")
 if flat.count(b"zero: unauthorized child debug marker\n") != 1:
     fail("flat binary must contain exactly one denied child marker")
 

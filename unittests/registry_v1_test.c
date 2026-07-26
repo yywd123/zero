@@ -1,6 +1,7 @@
 #include <string.h>
 
 #include <service/registry_v1.h>
+#include <zero/abi.h>
 
 #include "test.h"
 
@@ -236,11 +237,17 @@ static bool registry_wire_dispatch_test(void) {
 	uint8_t parsed_count;
 	uint16_t parsed_major, parsed_minor;
 	uint64_t parsed_nonce, parsed_generation;
+	uint32_t parsed_queue_depth, parsed_maximum_inline,
+		parsed_maximum_queued_inline;
 	TEST_CHECK(registry_v1_parse_publish_descriptor(descriptor.bytes,
 		serialized_size, &parsed_key, &parsed_major, &parsed_minor,
-		parsed_properties, &parsed_count, &parsed_nonce, &parsed_generation)
+		parsed_properties, &parsed_count, &parsed_nonce, &parsed_generation,
+		&parsed_queue_depth, &parsed_maximum_inline,
+		&parsed_maximum_queued_inline)
 		== REGISTRY_V1_OK && parsed_count == 2 && parsed_major == 1
-		&& parsed_minor == 3 && parsed_nonce == 0xabc);
+		&& parsed_minor == 3 && parsed_nonce == 0xabc
+		&& parsed_queue_depth == 4 && parsed_maximum_inline == 64
+		&& parsed_maximum_queued_inline == 256);
 	size_t descriptor_size = init_publish_descriptor(&descriptor, true);
 	init_message(&message, REGISTRY_V1_PUBLISH, 90, sizeof(message));
 	TEST_CHECK(registry_v1_dispatch(&registry, 1, &message, sizeof(message),
@@ -540,13 +547,10 @@ static bool registry_generation_poisoning_test(void) {
 	TEST_CHECK(registry_v1_publish_commit(&registry, &transaction, 0, 51, NULL)
 		== REGISTRY_V1_INVALID_ARGUMENT && !transaction.active
 		&& !registry.generation_key_used[0]);
-	TEST_CHECK(registry_v1_publish_prepare(&registry, 1, &key, 1, 0, 101, 0,
-		&transaction) == REGISTRY_V1_OK);
 	registry.sequence = UINT64_MAX;
-	TEST_CHECK(registry_v1_publish_commit(&registry, &transaction, 50, 51, NULL)
-		== REGISTRY_V1_RESOURCE_EXHAUSTED && !transaction.active
-		&& registry.publications[transaction.slot].state
-			== REGISTRY_V1_PUBLICATION_FREE
+	TEST_CHECK(registry_v1_publish_prepare(&registry, 1, &key, 1, 0, 101, 0,
+		&transaction) == REGISTRY_V1_RESOURCE_EXHAUSTED && !transaction.active
+		&& registry.publications[0].state == REGISTRY_V1_PUBLICATION_FREE
 		&& registry.generation_floor[0] == 0 && registry.failed);
 	TEST_CHECK(registry_v1_enroll(&registry, 2, 20, 21, 1, false)
 		== REGISTRY_V1_INTERNAL_ERROR);
@@ -587,7 +591,8 @@ static bool registry_rescan_transaction_test(void) {
 		102, &first_tx, &first) == REGISTRY_V1_OK
 		&& first.count == REGISTRY_V1_RESCAN_PAGE
 		&& first.next_cursor != 0
-		&& registry.cursors[first_tx.cursor_slot].expiry_ns == UINT64_MAX);
+		&& first_tx.staged_cursor.expiry_ns == UINT64_MAX
+		&& !registry.cursors[first_tx.cursor_slot].occupied);
 	TEST_CHECK(registry_v1_rescan_commit(&registry, &first_tx) == REGISTRY_V1_OK);
 	uint64_t cursor = first.next_cursor;
 	registry_v1_rescan_page_t retry1, retry2;
@@ -724,7 +729,19 @@ typedef struct worker_fake {
 	int install_result;
 	uint64_t next_handle;
 	uint64_t closed[8];
+	uint64_t close_targets[8];
 	uint32_t close_count;
+	uint64_t next_branch;
+	uint64_t prepared_branches[8];
+	uint64_t branch_sources[8];
+	uint64_t branch_targets[8];
+	uint32_t branch_prepare_count;
+	uint32_t branch_commit_count;
+	uint32_t branch_rollback_count;
+	int branch_prepare_result;
+	bool branch_prepare_returns_ownership;
+	int branch_commit_result;
+	int branch_rollback_result;
 	uint8_t created_bytes[REGISTRY_V1_RESULT_WIRE_MAX];
 	uint32_t created_size;
 } worker_fake_t;
@@ -762,6 +779,7 @@ static int worker_fake_derive(void *opaque, uint64_t source,
 	worker_fake_t *fake = opaque;
 	(void)flags;
 	if(!source || !target || !rights) return -1;
+	if(fake->branch_prepare_result != 0) return fake->branch_prepare_result;
 	if(fake->derive_result != 0) return fake->derive_result;
 	*out = ++fake->next_handle;
 	return 0;
@@ -769,10 +787,46 @@ static int worker_fake_derive(void *opaque, uint64_t source,
 
 static int worker_fake_close(void *opaque, uint64_t target, uint64_t handle) {
 	worker_fake_t *fake = opaque;
-	(void)target;
-	if(fake->close_count < TEST_ARRAY_SIZE(fake->closed))
+	if(fake->close_count < TEST_ARRAY_SIZE(fake->closed)) {
 		fake->closed[fake->close_count++] = handle;
+		fake->close_targets[fake->close_count - 1] = target;
+	}
 	return 0;
+}
+
+static int worker_fake_branch_prepare(void *opaque, uint64_t source,
+		uint64_t target, uint64_t rights, uint32_t flags, uint64_t *out_branch,
+		uint64_t *out_handle) {
+	worker_fake_t *fake = opaque;
+	(void)flags;
+	if(!source || !target || !rights) return -1;
+	if(fake->branch_prepare_result != 0) {
+		if(fake->branch_prepare_returns_ownership)
+			*out_branch = ++fake->next_branch;
+		return fake->branch_prepare_result;
+	}
+	uint32_t index = fake->branch_prepare_count++;
+	*out_branch = ++fake->next_branch;
+	*out_handle = ++fake->next_handle;
+	if(index < TEST_ARRAY_SIZE(fake->prepared_branches)) {
+		fake->prepared_branches[index] = *out_branch;
+		fake->branch_sources[index] = source;
+		fake->branch_targets[index] = target;
+	}
+	return 0;
+}
+
+static int worker_fake_branch_commit(void *opaque, uint64_t branch) {
+	worker_fake_t *fake = opaque;
+	if(!branch) return -1;
+	fake->branch_commit_count++;
+	return fake->branch_commit_result;
+}
+
+static int worker_fake_branch_rollback(void *opaque, uint64_t branch) {
+	worker_fake_t *fake = opaque;
+	if(branch) fake->branch_rollback_count++;
+	return fake->branch_rollback_result;
 }
 
 static int worker_fake_create(void *opaque, const void *bytes, size_t size,
@@ -800,13 +854,23 @@ static int worker_fake_install(void *opaque, uint64_t source,
 	return 0;
 }
 
+static int worker_fake_install_prepare(void *opaque, uint64_t source,
+		uint64_t target, uint64_t *out_branch, uint64_t *out) {
+	return worker_fake_branch_prepare(opaque, source, target, 1, 0, out_branch,
+		out);
+}
+
 static const registry_v1_worker_backend_t worker_fake_backend = {
 	.endpoint_send = worker_fake_send,
 	.capability_derive = worker_fake_derive,
 	.capability_close = worker_fake_close,
+	.capability_branch_prepare = worker_fake_branch_prepare,
+	.capability_branch_commit = worker_fake_branch_commit,
+	.capability_branch_rollback = worker_fake_branch_rollback,
 	.result_slice_create = worker_fake_create,
 	.result_slice_seal = worker_fake_seal,
 	.result_slice_install = worker_fake_install,
+	.result_slice_install_prepare = worker_fake_install_prepare,
 };
 
 static bool registry_worker_watch_test(void) {
@@ -845,7 +909,7 @@ static bool registry_worker_watch_test(void) {
 		== REGISTRY_V1_OK);
 	TEST_CHECK(registry_v1_worker_drain_watch(&registry, watch,
 		&worker_fake_backend, &fake, 1, &sent) == REGISTRY_V1_WORKER_CLOSED
-		&& !registry.watches[0].occupied);
+		&& registry.watches[0].occupied);
 	return true;
 }
 
@@ -884,7 +948,23 @@ static bool registry_worker_connect_test(void) {
 	uint64_t handle, generation;
 	TEST_CHECK(registry_v1_worker_connect(&registry, &connect,
 		&worker_fake_backend, &fake, &handle, &generation) == REGISTRY_V1_OK
-		&& handle == 101 && generation == 1 && fake.close_count == 0);
+		&& handle == 101 && generation == 1 && fake.close_count == 0
+		&& fake.branch_sources[0] == 40 && fake.branch_targets[0] == 20
+		&& fake.branch_commit_count == 1);
+	TEST_CHECK(registry_v1_connect_prepare(&registry, 2, &key, 1, 0, 1,
+		&connect) == REGISTRY_V1_OK);
+	connect.actual_rights = 0x55;
+	fake = (worker_fake_t) { .next_handle = 200, .branch_commit_result = -1 };
+	TEST_CHECK(registry_v1_worker_connect(&registry, &connect,
+		&worker_fake_backend, &fake, &handle, &generation) == REGISTRY_V1_OK
+		&& handle == 201 && generation == 1 && connect.cleanup_pending
+		&& !connect.cleanup_rollback && fake.branch_commit_count == 1
+		&& fake.branch_rollback_count == 0);
+	fake.branch_commit_result = 0;
+	TEST_CHECK(registry_v1_worker_connect(&registry, &connect,
+		&worker_fake_backend, &fake, &handle, &generation) == REGISTRY_V1_OK
+		&& !connect.cleanup_pending && fake.branch_commit_count == 2
+		&& fake.branch_rollback_count == 0);
 	TEST_CHECK(registry_v1_connect_prepare(&registry, 2, &key, 1, 0, 1,
 		&connect) == REGISTRY_V1_OK);
 	connect.actual_rights = 0x55;
@@ -892,8 +972,33 @@ static bool registry_worker_connect_test(void) {
 	registry_v1_set_owner_assert(&registry, worker_invalidate_connect, &recheck);
 	TEST_CHECK(registry_v1_worker_connect(&registry, &connect,
 		&worker_fake_backend, &fake, &handle, &generation)
-		== REGISTRY_V1_PROVIDER_DEAD && fake.close_count == 1
-		&& fake.closed[0] == 102);
+		== REGISTRY_V1_PROVIDER_DEAD && fake.close_count == 0
+		&& fake.branch_rollback_count == 1);
+
+	registry_v1_init(&registry, 201);
+	TEST_CHECK(registry_v1_enroll(&registry, 1, 10, 11, 1, true)
+		== REGISTRY_V1_OK);
+	TEST_CHECK(registry_v1_enroll(&registry, 2, 20, 21, 1, false)
+		== REGISTRY_V1_OK);
+	TEST_CHECK(registry_v1_publish_prepare(&registry, 1, &key, 1, 0, 1, 0,
+		&publish) == REGISTRY_V1_OK);
+	TEST_CHECK(registry_v1_publish_commit(&registry, &publish, 40, 41, NULL)
+		== REGISTRY_V1_OK);
+	TEST_CHECK(registry_v1_connect_prepare(&registry, 2, &key, 1, 0, 1,
+		&connect) == REGISTRY_V1_OK);
+	connect.actual_rights = 0x55;
+	fake = (worker_fake_t) { .branch_prepare_result = -1,
+		.branch_prepare_returns_ownership = true, .branch_rollback_result = -1 };
+	TEST_CHECK(registry_v1_worker_connect(&registry, &connect,
+		&worker_fake_backend,
+		&fake, &handle, &generation) == REGISTRY_V1_RESOURCE_EXHAUSTED);
+	TEST_CHECK(connect.cleanup_pending && connect.cleanup_rollback
+		&& connect.active && fake.branch_rollback_count == 1);
+	fake.branch_rollback_result = 0;
+	TEST_CHECK(registry_v1_worker_connect(&registry, &connect,
+		&worker_fake_backend, &fake, &handle, &generation)
+		== REGISTRY_V1_RESOURCE_EXHAUSTED && !connect.cleanup_pending
+		&& !connect.active && fake.branch_rollback_count == 2);
 	return true;
 }
 
@@ -953,15 +1058,401 @@ static bool registry_worker_rescan_test(void) {
 		&worker_fake_backend, &fake, wire, &result)
 		== REGISTRY_V1_INTERNAL_ERROR && fake.close_count == 1
 		&& fake.closed[0] == 401);
-	fake = (worker_fake_t) { .next_handle = 500, .install_result = -1 };
+	fake = (worker_fake_t) { .next_handle = 500, .branch_prepare_result = -1 };
 	TEST_CHECK(registry_v1_worker_rescan(&registry, 102, 2, watch, cursor, 202,
 		&worker_fake_backend, &fake, wire, &result)
-		== REGISTRY_V1_RESOURCE_EXHAUSTED && fake.close_count == 1
-		&& fake.closed[0] == 501);
+		== REGISTRY_V1_RESOURCE_EXHAUSTED);
+	TEST_CHECK(fake.close_count == 1 && fake.closed[0] == 501
+		&& fake.close_targets[0] == 0);
 	fake = (worker_fake_t) { .next_handle = 600 };
 	TEST_CHECK(registry_v1_worker_rescan(&registry, 103, 2, watch, cursor, 202,
 		&worker_fake_backend, &fake, wire, &result) == REGISTRY_V1_OK
 		&& result.next_cursor == 0 && result.client_handle == 602);
+	return true;
+}
+
+static bool registry_cleanup_and_handle_context_test(void) {
+	registry_v1_t registry;
+	registry_v1_init(&registry, 203);
+	TEST_CHECK(registry_v1_enroll(&registry, 1, 10, 11, 1, true)
+		== REGISTRY_V1_OK);
+	TEST_CHECK(registry_v1_enroll(&registry, 2, 20, 21, 1, false)
+		== REGISTRY_V1_OK);
+	registry_v1_key_t filter = { .name_length = 4, .name = "svc/" };
+	uint64_t watch;
+	TEST_CHECK(registry_v1_watch_create(&registry, 2, &filter, false, 700, false,
+		&watch) == REGISTRY_V1_OK);
+	registry_v1_key_t key = test_key(0);
+	registry_v1_publish_tx_t publish;
+	TEST_CHECK(registry_v1_publish_prepare(&registry, 1, &key, 1, 0, 1, 0,
+		&publish) == REGISTRY_V1_OK);
+	TEST_CHECK(registry_v1_publish_commit(&registry, &publish, 100, 101, NULL)
+		== REGISTRY_V1_OK);
+	registry_v1_rescan_tx_t cursor_tx;
+	registry_v1_rescan_page_t page;
+	for(unsigned i = 1; i < REGISTRY_V1_MAX_PUBLICATIONS; i++) {
+		registry_v1_key_t extra = test_key(i);
+		TEST_CHECK(registry_v1_publish_prepare(&registry, 1, &extra, 1, 0, i + 1,
+			0, &publish) == REGISTRY_V1_OK);
+		TEST_CHECK(registry_v1_publish_commit(&registry, &publish, 100 + i,
+			200 + i, NULL) == REGISTRY_V1_OK);
+	}
+	TEST_CHECK(registry_v1_rescan_prepare(&registry, 1, 2, watch, 0, 203,
+		&cursor_tx, &page) == REGISTRY_V1_OK && page.next_cursor != 0);
+	TEST_CHECK(registry_v1_rescan_commit(&registry, &cursor_tx) == REGISTRY_V1_OK);
+
+	registry_v1_unenroll_result_t client_cleanup;
+	TEST_CHECK(registry_v1_unenroll(&registry, 2, 9, &client_cleanup)
+		== REGISTRY_V1_OK
+		&& client_cleanup.install_capability_handle == 20
+		&& client_cleanup.control_endpoint_handle == 21
+		&& client_cleanup.watch_count == 1
+		&& client_cleanup.watch_send_handles[0] == 700);
+	for(size_t i = 0; i < REGISTRY_V1_MAX_WATCHES; i++)
+		TEST_CHECK(!registry.watches[i].occupied);
+	for(size_t i = 0; i < REGISTRY_V1_MAX_CURSORS; i++)
+		TEST_CHECK(!registry.cursors[i].occupied);
+
+	registry_v1_unenroll_result_t provider_cleanup;
+	TEST_CHECK(registry_v1_unenroll(&registry, 1, 9, &provider_cleanup)
+		== REGISTRY_V1_OK
+		&& provider_cleanup.install_capability_handle == 10
+		&& provider_cleanup.control_endpoint_handle == 11
+		&& provider_cleanup.publication_count == REGISTRY_V1_MAX_PUBLICATIONS);
+	for(unsigned i = 0; i < REGISTRY_V1_MAX_PUBLICATIONS; i++)
+		TEST_CHECK(provider_cleanup.publications[i].listener_source_handle
+			== 100 + i);
+	for(size_t i = 0; i < REGISTRY_V1_MAX_PUBLICATIONS; i++)
+		TEST_CHECK(registry.publications[i].state == REGISTRY_V1_PUBLICATION_FREE);
+
+	for(unsigned round = 0; round < 4; round++) {
+		uint64_t identity = 10 + round;
+		TEST_CHECK(registry_v1_enroll(&registry, identity, 1000 + round,
+			2000 + round, 1, true) == REGISTRY_V1_OK);
+		for(unsigned i = 0; i < REGISTRY_V1_MAX_PUBLICATIONS; i++) {
+			registry_v1_key_t restart_key = test_key(i);
+			TEST_CHECK(registry_v1_publish_prepare(&registry, identity, &restart_key,
+				1, 0, 100 + round * REGISTRY_V1_MAX_PUBLICATIONS + i,
+				round == 0 ? 1 : round + 1, &publish) == REGISTRY_V1_OK);
+			TEST_CHECK(registry_v1_publish_commit(&registry, &publish, 3000 + i,
+				4000 + i, NULL) == REGISTRY_V1_OK);
+		}
+		TEST_CHECK(registry_v1_unenroll(&registry, identity, 2, &provider_cleanup)
+			== REGISTRY_V1_OK
+			&& provider_cleanup.publication_count
+				== REGISTRY_V1_MAX_PUBLICATIONS);
+	}
+	return true;
+}
+
+static bool registry_reply_failure_transaction_test(void) {
+	registry_v1_t registry;
+	registry_v1_init(&registry, 204);
+	TEST_CHECK(registry_v1_enroll(&registry, 1, 10, 11, 1, true)
+		== REGISTRY_V1_OK);
+	TEST_CHECK(registry_v1_enroll(&registry, 2, 20, 21, 1, false)
+		== REGISTRY_V1_OK);
+	for(unsigned i = 0; i < REGISTRY_V1_MAX_PUBLICATIONS; i++) {
+		registry_v1_key_t key = test_key(i);
+		registry_v1_publish_tx_t publish;
+		TEST_CHECK(registry_v1_publish_prepare(&registry, 1, &key, 1, 0, i + 1,
+			0, &publish) == REGISTRY_V1_OK);
+		TEST_CHECK(registry_v1_publish_commit(&registry, &publish, 100 + i,
+			200 + i, NULL) == REGISTRY_V1_OK);
+	}
+	registry_v1_key_t filter = { .name_length = 4, .name = "svc/" };
+	uint64_t watch;
+	TEST_CHECK(registry_v1_watch_create(&registry, 2, &filter, false, 30, false,
+		&watch) == REGISTRY_V1_OK);
+	uint8_t wire[REGISTRY_V1_RESULT_WIRE_MAX];
+	registry_v1_worker_rescan_result_t result;
+	worker_fake_t fake = { .next_handle = 500 };
+	TEST_CHECK(registry_v1_worker_rescan(&registry, 1, 2, watch, 0, 204,
+		&worker_fake_backend, &fake, wire, &result) == REGISTRY_V1_OK);
+	uint64_t cursor = result.next_cursor;
+	registry_v1_worker_rescan_tx_t transaction;
+	fake = (worker_fake_t) { .next_handle = 600 };
+	TEST_CHECK(registry_v1_worker_rescan_prepare(&registry, 2, 2, watch, cursor,
+		204, &worker_fake_backend, &fake, wire, &transaction, &result)
+		== REGISTRY_V1_OK && transaction.active
+		&& registry.cursors[transaction.cursor.cursor_slot].next
+			== transaction.cursor.start);
+	registry_v1_worker_rescan_abort(&registry, &worker_fake_backend, &fake,
+		&transaction);
+	TEST_CHECK(fake.branch_rollback_count == 1);
+	fake = (worker_fake_t) { .next_handle = 700 };
+	TEST_CHECK(registry_v1_worker_rescan_prepare(&registry, 3, 2, watch, cursor,
+		204, &worker_fake_backend, &fake, wire, &transaction, &result)
+		== REGISTRY_V1_OK && result.record_count == REGISTRY_V1_RESCAN_PAGE);
+	TEST_CHECK(registry_v1_worker_rescan_commit(&registry, &worker_fake_backend,
+		&fake, &transaction) == REGISTRY_V1_OK
+		&& fake.branch_commit_count == 1);
+	fake = (worker_fake_t) { .next_handle = 800 };
+	TEST_CHECK(registry_v1_worker_rescan_prepare(&registry, 4, 2, watch, 0,
+		204, &worker_fake_backend, &fake, wire, &transaction, &result)
+		== REGISTRY_V1_OK);
+	registry.cursors[transaction.cursor.cursor_slot].occupied = true;
+	TEST_CHECK(registry_v1_worker_rescan_commit(&registry, &worker_fake_backend,
+		&fake, &transaction) == REGISTRY_V1_STALE_GENERATION
+		&& fake.branch_commit_count == 0 && fake.branch_rollback_count == 1);
+	memset(&registry.cursors[transaction.cursor.cursor_slot], 0,
+		sizeof(registry.cursors[transaction.cursor.cursor_slot]));
+	fake = (worker_fake_t) { .next_handle = 850,
+		.branch_rollback_result = -1 };
+	TEST_CHECK(registry_v1_worker_rescan_prepare(&registry, 5, 2, watch, 0,
+		204, &worker_fake_backend, &fake, wire, &transaction, &result)
+		== REGISTRY_V1_OK);
+	registry.cursors[transaction.cursor.cursor_slot].occupied = true;
+	TEST_CHECK(registry_v1_worker_rescan_commit(&registry, &worker_fake_backend,
+		&fake, &transaction) == REGISTRY_V1_STALE_GENERATION
+		&& transaction.active && transaction.rollback_pending
+		&& fake.branch_rollback_count == 1);
+	fake.branch_rollback_result = 0;
+	TEST_CHECK(registry_v1_worker_rescan_commit(&registry, &worker_fake_backend,
+		&fake, &transaction) == REGISTRY_V1_STALE_GENERATION
+		&& !transaction.active && !transaction.rollback_pending
+		&& fake.branch_rollback_count == 2);
+	memset(&registry.cursors[transaction.cursor.cursor_slot], 0,
+		sizeof(registry.cursors[transaction.cursor.cursor_slot]));
+	fake = (worker_fake_t) { .next_handle = 900, .branch_commit_result = -1 };
+	TEST_CHECK(registry_v1_worker_rescan_prepare(&registry, 6, 2, watch, 0,
+		204, &worker_fake_backend, &fake, wire, &transaction, &result)
+		== REGISTRY_V1_OK);
+	uint8_t committed_next = transaction.cursor.end;
+	uint16_t committed_slot = transaction.cursor.cursor_slot;
+	TEST_CHECK(registry_v1_worker_rescan_commit(&registry, &worker_fake_backend,
+		&fake, &transaction) == REGISTRY_V1_OK && transaction.active
+		&& registry.cursors[committed_slot].next == committed_next
+		&& fake.branch_commit_count == 1 && fake.branch_rollback_count == 0);
+	fake.branch_commit_result = 0;
+	TEST_CHECK(registry_v1_worker_rescan_commit(&registry, &worker_fake_backend,
+		&fake, &transaction) == REGISTRY_V1_OK && !transaction.active
+		&& fake.branch_commit_count == 2);
+	return true;
+}
+
+static int reply_epipe(const registry_v1_dispatch_output_t *output) {
+	(void)output;
+	return -SYSCALL_EPIPE;
+}
+
+static bool registry_wire_reply_epipe_test(void) {
+	registry_v1_t registry;
+	memset(&registry, 0, sizeof(registry));
+	registry_v1_init(&registry, 206);
+	TEST_CHECK(registry_v1_enroll(&registry, 1, 10, 11, 1, true)
+		== REGISTRY_V1_OK);
+	TEST_CHECK(registry_v1_enroll(&registry, 2, 20, 21, 1, false)
+		== REGISTRY_V1_OK);
+	test_descriptor_buffer_t descriptor;
+	registry_v1_message_header_t message;
+	registry_v1_dispatch_completion_t completion = {
+		.publication_listener_source_handle = 100,
+		.publication_lease_source_handle = 101,
+	};
+	registry_v1_dispatch_output_t output;
+	registry_v1_dispatch_tx_t dispatch;
+	size_t descriptor_size = init_publish_descriptor(&descriptor, true);
+	init_message(&message, REGISTRY_V1_PUBLISH, 90, sizeof(message));
+	uint64_t sequence = registry.sequence;
+	uint64_t next_incarnation = registry.next_incarnation;
+	TEST_CHECK(registry_v1_dispatch_prepare(&registry, 1, &message,
+		sizeof(message), descriptor.bytes, descriptor_size, &completion,
+		&dispatch, &output) == REGISTRY_V1_OK
+		&& dispatch.disposition == REGISTRY_V1_DISPATCH_COMMIT_AFTER_REPLY
+		&& registry.publications[0].state == REGISTRY_V1_PUBLICATION_PREPARED
+		&& registry.generation_floor[0] == 0 && registry.sequence == sequence);
+	TEST_CHECK(reply_epipe(&output) == -SYSCALL_EPIPE);
+	registry_v1_dispatch_abort(&registry, &dispatch);
+	TEST_CHECK(registry.publications[0].state == REGISTRY_V1_PUBLICATION_FREE
+		&& registry.generation_floor[0] == 0 && registry.sequence == sequence
+		&& registry.next_incarnation == next_incarnation
+		&& output.publication_cleanup.listener_source_handle == 100
+		&& output.publication_cleanup.lease_source_handle == 101);
+
+	registry_v1_key_t wire_key = {
+		.name_length = 8,
+		.name = "svc/wire",
+	};
+	wire_key.interface_id[0] = 0x5a;
+	registry_v1_property_t wire_property = {
+		.key_length = 4,
+		.value_length = 4,
+		.key = "mode",
+		.value = "fast",
+	};
+	registry_v1_publish_tx_t publish;
+	TEST_CHECK(registry_v1_publish_prepare_properties(&registry, 1, &wire_key,
+		1, 3, &wire_property, 1, 0xabc, 0, &publish) == REGISTRY_V1_OK);
+	TEST_CHECK(registry_v1_publish_commit(&registry, &publish, 110, 111, NULL)
+		== REGISTRY_V1_OK);
+	sequence = registry.sequence;
+	registry_v1_unpublish_request_t unpublish;
+	memset(&unpublish, 0, sizeof(unpublish));
+	init_message(&unpublish.header, REGISTRY_V1_UNPUBLISH, 0,
+		sizeof(unpublish));
+	unpublish.name_length = wire_key.name_length;
+	memcpy(unpublish.interface_id, wire_key.interface_id, 16);
+	memcpy(unpublish.name, wire_key.name, wire_key.name_length);
+	unpublish.generation = 1;
+	TEST_CHECK(registry_v1_dispatch_prepare(&registry, 1, &unpublish,
+		sizeof(unpublish), NULL, 0, NULL, &dispatch, &output) == REGISTRY_V1_OK
+		&& registry.publications[0].state == REGISTRY_V1_PUBLICATION_LIVE
+		&& registry.sequence == sequence);
+	TEST_CHECK(reply_epipe(&output) == -SYSCALL_EPIPE);
+	registry_v1_dispatch_abort(&registry, &dispatch);
+	TEST_CHECK(registry.publications[0].state == REGISTRY_V1_PUBLICATION_LIVE
+		&& registry.sequence == sequence
+		&& output.publication_cleanup.listener_source_handle == 110
+		&& output.publication_cleanup.lease_source_handle == 111);
+
+	descriptor_size = init_connect_descriptor(&descriptor, "fast");
+	init_message(&message, REGISTRY_V1_CONNECT, 91, sizeof(message));
+	completion = (registry_v1_dispatch_completion_t) {
+		.installed_client_handle = 200,
+		.installed_client_branch = 201,
+	};
+	next_incarnation = registry.next_incarnation;
+	TEST_CHECK(registry_v1_dispatch_prepare(&registry, 2, &message,
+		sizeof(message), descriptor.bytes, descriptor_size, &completion,
+		&dispatch, &output) == REGISTRY_V1_OK
+		&& dispatch.disposition == REGISTRY_V1_DISPATCH_COMMIT_AFTER_REPLY
+		&& output.rollback_required && output.rollback_branch == 201);
+	TEST_CHECK(reply_epipe(&output) == -SYSCALL_EPIPE);
+	registry_v1_dispatch_abort(&registry, &dispatch);
+	for(size_t i = 0; i < REGISTRY_V1_MAX_PUBLICATIONS; i++)
+		TEST_CHECK(registry.connect_incarnations[i] == 0);
+	TEST_CHECK(registry.next_incarnation == next_incarnation);
+
+	memset(&descriptor, 0, sizeof(descriptor));
+	registry_v1_watch_descriptor_t *watch_descriptor = (void *)descriptor.bytes;
+	watch_descriptor->header.size = sizeof(*watch_descriptor);
+	watch_descriptor->header.version = REGISTRY_V1_DESCRIPTOR_VERSION;
+	watch_descriptor->prefix_length = 4;
+	memcpy(watch_descriptor->prefix, "svc/", 4);
+	init_message(&message, REGISTRY_V1_WATCH_CREATE, 92, sizeof(message));
+	completion = (registry_v1_dispatch_completion_t) {
+		.watch_send_handle = 300,
+		.client_watch_receive_handle = 301,
+	};
+	uint64_t next_watch = registry.next_watch_identity;
+	TEST_CHECK(registry_v1_dispatch_prepare(&registry, 2, &message,
+		sizeof(message), descriptor.bytes, sizeof(*watch_descriptor), &completion,
+		&dispatch, &output) == REGISTRY_V1_OK
+		&& !registry.watches[0].occupied
+		&& registry.next_watch_identity == next_watch
+		&& output.rollback_required && output.rollback_handle == 300);
+	TEST_CHECK(reply_epipe(&output) == -SYSCALL_EPIPE);
+	registry_v1_dispatch_abort(&registry, &dispatch);
+	TEST_CHECK(!registry.watches[0].occupied
+		&& registry.next_watch_identity == next_watch);
+
+	registry_v1_key_t filter = { .name_length = 4, .name = "svc/" };
+	uint64_t watch;
+	TEST_CHECK(registry_v1_watch_create(&registry, 2, &filter, false, 310,
+		false, &watch) == REGISTRY_V1_OK);
+	for(unsigned i = 1; i < REGISTRY_V1_MAX_PUBLICATIONS; i++) {
+		registry_v1_key_t key = test_key(i);
+		TEST_CHECK(registry_v1_publish_prepare(&registry, 1, &key, 1, 0,
+			i + 1, 0, &publish) == REGISTRY_V1_OK);
+		TEST_CHECK(registry_v1_publish_commit(&registry, &publish, 400 + i,
+			500 + i, NULL) == REGISTRY_V1_OK);
+	}
+	registry_v1_rescan_page_t page;
+	registry_v1_rescan_tx_t cursor_tx;
+	TEST_CHECK(registry_v1_rescan_prepare(&registry, 1, 2, watch, 0, 206,
+		&cursor_tx, &page) == REGISTRY_V1_OK && page.next_cursor != 0);
+	TEST_CHECK(registry_v1_rescan_commit(&registry, &cursor_tx)
+		== REGISTRY_V1_OK);
+	uint64_t cursor = page.next_cursor;
+	uint16_t cursor_slot = UINT16_MAX;
+	for(uint16_t i = 0; i < REGISTRY_V1_MAX_CURSORS; i++)
+		if(registry.cursors[i].occupied && registry.cursors[i].identity == cursor)
+			cursor_slot = i;
+	TEST_CHECK(cursor_slot != UINT16_MAX);
+	uint8_t cursor_next = registry.cursors[cursor_slot].next;
+	memset(&descriptor, 0, sizeof(descriptor));
+	registry_v1_rescan_descriptor_t *rescan = (void *)descriptor.bytes;
+	rescan->header.size = sizeof(*rescan);
+	rescan->header.version = REGISTRY_V1_DESCRIPTOR_VERSION;
+	rescan->watch_identity = watch;
+	rescan->snapshot_cursor = cursor;
+	rescan->expected_registry_epoch = 206;
+	init_message(&message, REGISTRY_V1_RESCAN, 93, sizeof(message));
+	completion = (registry_v1_dispatch_completion_t) {
+		.result_slice_handle = 600,
+		.result_slice_branch = 601,
+		.now_ns = 2,
+	};
+	TEST_CHECK(registry_v1_dispatch_prepare(&registry, 2, &message,
+		sizeof(message), descriptor.bytes, sizeof(*rescan), &completion,
+		&dispatch, &output) == REGISTRY_V1_OK
+		&& registry.cursors[cursor_slot].next == cursor_next
+		&& output.rollback_required && output.rollback_branch == 601);
+	TEST_CHECK(reply_epipe(&output) == -SYSCALL_EPIPE);
+	registry_v1_dispatch_abort(&registry, &dispatch);
+	TEST_CHECK(registry.cursors[cursor_slot].next == cursor_next);
+	return true;
+}
+
+static bool registry_wire_handle_context_test(void) {
+	registry_v1_t registry;
+	registry_v1_init(&registry, 205);
+	TEST_CHECK(registry_v1_enroll(&registry, 1, 10, 11, 1, true)
+		== REGISTRY_V1_OK);
+	TEST_CHECK(registry_v1_enroll(&registry, 2, 20, 21, 1, false)
+		== REGISTRY_V1_OK);
+	test_descriptor_buffer_t descriptor;
+	registry_v1_message_header_t message;
+	registry_v1_dispatch_output_t output;
+	size_t descriptor_size = init_publish_descriptor(&descriptor, false);
+	init_message(&message, REGISTRY_V1_PUBLISH, 90, sizeof(message));
+	registry_v1_dispatch_completion_t completion = {
+		.publication_listener_source_handle = 100,
+		.publication_lease_source_handle = 101,
+		.provider_listener_reply_handle = 500,
+		.provider_lease_reply_handle = 501,
+	};
+	TEST_CHECK(registry_v1_dispatch(&registry, 1, &message, sizeof(message),
+		descriptor.bytes, descriptor_size, &completion, &output)
+		== REGISTRY_V1_OK
+		&& registry.publications[0].listener == 100
+		&& test_read_u64(output.inline_bytes + 56) == 500
+		&& test_read_u64(output.inline_bytes + 64) == 501);
+
+	memset(&descriptor, 0, sizeof(descriptor));
+	registry_v1_watch_descriptor_t *watch_descriptor = (void *)descriptor.bytes;
+	watch_descriptor->header.size = sizeof(*watch_descriptor);
+	watch_descriptor->header.version = 1;
+	watch_descriptor->prefix_length = 4;
+	memcpy(watch_descriptor->prefix, "svc/", 4);
+	init_message(&message, REGISTRY_V1_WATCH_CREATE, 91, sizeof(message));
+	completion = (registry_v1_dispatch_completion_t) {
+		.watch_send_handle = 600,
+		.client_watch_receive_handle = 601,
+	};
+	TEST_CHECK(registry_v1_dispatch(&registry, 2, &message, sizeof(message),
+		descriptor.bytes, sizeof(*watch_descriptor), &completion, &output)
+		== REGISTRY_V1_OK && registry.watches[0].event_endpoint == 600
+		&& test_read_u64(output.inline_bytes + 48) == 601);
+	uint64_t watch_identity = test_read_u64(output.inline_bytes + 40);
+	memset(&descriptor, 0, sizeof(descriptor));
+	registry_v1_rescan_descriptor_t *rescan = (void *)descriptor.bytes;
+	rescan->header.size = sizeof(*rescan);
+	rescan->header.version = 1;
+	rescan->watch_identity = watch_identity;
+	rescan->expected_registry_epoch = 205;
+	init_message(&message, REGISTRY_V1_RESCAN, 92, sizeof(message));
+	completion = (registry_v1_dispatch_completion_t) {
+		.result_slice_handle = 800,
+		.result_slice_branch = 801,
+		.now_ns = 1,
+	};
+	TEST_CHECK(registry_v1_dispatch(&registry, 2, &message, sizeof(message),
+		descriptor.bytes, sizeof(*rescan), &completion, &output)
+		== REGISTRY_V1_OK && output.rescan_commit_required
+		&& output.rescan_transaction.active);
+	registry_v1_rescan_abort(&registry, &output.rescan_transaction);
 	return true;
 }
 
@@ -974,5 +1465,9 @@ bool registry_v1_test(void) {
 		&& registry_dispatch_rollback_test()
 		&& registry_canonical_identity_test()
 		&& registry_worker_watch_test() && registry_worker_connect_test()
-		&& registry_worker_rescan_test();
+		&& registry_worker_rescan_test()
+		&& registry_cleanup_and_handle_context_test()
+		&& registry_reply_failure_transaction_test()
+		&& registry_wire_reply_epipe_test()
+		&& registry_wire_handle_context_test();
 }

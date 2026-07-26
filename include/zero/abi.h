@@ -173,6 +173,8 @@ enum syscall_number {
 	SYSCALL_RESOURCE_DOMAIN_CREATE = 35,
 	SYSCALL_PROCESS_CREATE_V2 = 36,
 	SYSCALL_PROCESS_WAIT = 37,
+	SYSCALL_CLOCK_MONOTONIC = 38,
+	SYSCALL_PROCESS_INSPECT_V2 = 39,
 };
 
 enum syscall_process_state {
@@ -190,6 +192,32 @@ enum syscall_thread_state {
 	SYSCALL_THREAD_STATE_SUSPENDED = 5,
 	SYSCALL_THREAD_STATE_EXITED = 6,
 };
+
+typedef struct syscall_process_inspect_v2_descriptor {
+	uint32_t size;
+	uint16_t version;
+	uint16_t flags;
+	uint64_t reserved0;
+	uint32_t state;
+	uint32_t reserved1;
+	uint64_t process_identity;
+	uint64_t audit_cookie;
+	uint64_t reserved2[3];
+} syscall_process_inspect_v2_descriptor_t;
+
+#define SYSCALL_PROCESS_INSPECT_V2_DESCRIPTOR_V1_SIZE 64U
+#define SYSCALL_PROCESS_INSPECT_V2_DESCRIPTOR_VERSION 1U
+
+static_assert(sizeof(syscall_process_inspect_v2_descriptor_t)
+	== SYSCALL_PROCESS_INSPECT_V2_DESCRIPTOR_V1_SIZE);
+static_assert(alignof(syscall_process_inspect_v2_descriptor_t) == 8);
+static_assert(offsetof(syscall_process_inspect_v2_descriptor_t, state) == 16);
+static_assert(offsetof(syscall_process_inspect_v2_descriptor_t,
+	process_identity) == 24);
+static_assert(offsetof(syscall_process_inspect_v2_descriptor_t,
+	audit_cookie) == 32);
+static_assert(offsetof(syscall_process_inspect_v2_descriptor_t, reserved2)
+	== 40);
 
 enum syscall_error_number {
 	SYSCALL_EPERM = 1,

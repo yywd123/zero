@@ -40,6 +40,65 @@ registry_v1_status_t registry_v1_enroll(registry_v1_t *registry,
 	return REGISTRY_V1_RESOURCE_EXHAUSTED;
 }
 
+registry_v1_status_t registry_v1_unenroll(registry_v1_t *registry,
+		uint64_t identity, uint16_t publication_reason,
+		registry_v1_unenroll_result_t *out_result) {
+	if(!registry || !identity || !out_result) return REGISTRY_V1_INVALID_ARGUMENT;
+	bytes_zero(out_result, sizeof(*out_result));
+	if(!registry_enter(registry)) return REGISTRY_V1_INTERNAL_ERROR;
+	registry_v1_enrollment_t *enrollment = enrollment_find(registry, identity);
+	if(!enrollment) return REGISTRY_V1_NOT_FOUND;
+	uint64_t live_publications = 0;
+	for(size_t i = 0; i < REGISTRY_V1_MAX_PUBLICATIONS; i++)
+		if(registry->publications[i].provider_identity == identity
+				&& registry->publications[i].state == REGISTRY_V1_PUBLICATION_LIVE)
+			live_publications++;
+	if(live_publications > UINT64_MAX - registry->sequence) {
+		registry->failed = true;
+		return REGISTRY_V1_RESOURCE_EXHAUSTED;
+	}
+	out_result->install_capability_handle = enrollment->install_capability;
+	out_result->control_endpoint_handle = enrollment->control_endpoint;
+	for(size_t i = 0; i < REGISTRY_V1_MAX_PUBLICATIONS; i++) {
+		registry_v1_publication_t *publication = &registry->publications[i];
+		if(publication->provider_identity != identity
+				|| publication->state == REGISTRY_V1_PUBLICATION_FREE) continue;
+		registry_v1_publication_cleanup_t *cleanup =
+			&out_result->publications[out_result->publication_count++];
+		cleanup->listener_source_handle = publication->listener;
+		cleanup->lease_source_handle = publication->lease;
+		if(publication->state == REGISTRY_V1_PUBLICATION_LIVE) {
+			publication->state = REGISTRY_V1_PUBLICATION_REMOVING;
+			publication->sequence = ++registry->sequence;
+			emit_event(registry, publication, REGISTRY_V1_EVENT_REMOVED,
+				publication_reason);
+		}
+		if(publication->state == REGISTRY_V1_PUBLICATION_PREPARED) {
+			int floor_slot = generation_slot(registry, &publication->key, false);
+			if(floor_slot >= 0 && registry->generation_floor[floor_slot] == 0) {
+				registry->generation_key_used[floor_slot] = false;
+				bytes_zero(&registry->generation_keys[floor_slot],
+					sizeof(registry->generation_keys[floor_slot]));
+			}
+		}
+		bytes_zero(publication, sizeof(*publication));
+	}
+	for(size_t i = 0; i < REGISTRY_V1_MAX_WATCHES; i++) {
+		registry_v1_watch_t *watch = &registry->watches[i];
+		if(!watch->occupied || watch->client_identity != identity) continue;
+		out_result->watch_send_handles[out_result->watch_count++] =
+			watch->event_endpoint;
+		uint64_t watch_identity = watch->identity;
+		bytes_zero(watch, sizeof(*watch));
+		for(size_t c = 0; c < REGISTRY_V1_MAX_CURSORS; c++)
+			if(registry->cursors[c].occupied
+					&& registry->cursors[c].watch_identity == watch_identity)
+				bytes_zero(&registry->cursors[c], sizeof(registry->cursors[c]));
+	}
+	bytes_zero(enrollment, sizeof(*enrollment));
+	return REGISTRY_V1_OK;
+}
+
 registry_v1_status_t registry_v1_publish_prepare(registry_v1_t *registry,
 		uint64_t provider_identity, const registry_v1_key_t *key, uint16_t major,
 		uint16_t minor, uint64_t provider_nonce, uint64_t expected_generation,
@@ -77,6 +136,10 @@ registry_v1_status_t registry_v1_publish_prepare_properties(
 	uint64_t floor = floor_slot < 0 ? 0 : registry->generation_floor[floor_slot];
 	if(expected_generation != floor) return REGISTRY_V1_STALE_GENERATION;
 	if(floor == UINT64_MAX) {
+		registry->failed = true;
+		return REGISTRY_V1_RESOURCE_EXHAUSTED;
+	}
+	if(registry->sequence == UINT64_MAX) {
 		registry->failed = true;
 		return REGISTRY_V1_RESOURCE_EXHAUSTED;
 	}
@@ -134,7 +197,7 @@ registry_v1_status_t registry_v1_publish_commit(registry_v1_t *registry,
 		return REGISTRY_V1_STALE_GENERATION;
 	}
 	int floor_slot = generation_slot(registry, &publication->key, false);
-	if(floor_slot < 0 || registry->sequence == UINT64_MAX) {
+	if(floor_slot < 0) {
 		registry->failed = true;
 		registry_v1_publish_abort(registry, transaction);
 		return REGISTRY_V1_RESOURCE_EXHAUSTED;
@@ -187,7 +250,16 @@ static registry_v1_status_t remove_publication(registry_v1_t *registry,
 registry_v1_status_t registry_v1_unpublish(registry_v1_t *registry,
 		uint64_t provider_identity, const registry_v1_key_t *key,
 		uint64_t generation, uint16_t reason) {
+	return registry_v1_unpublish_collect(registry, provider_identity, key,
+		generation, reason, NULL);
+}
+
+registry_v1_status_t registry_v1_unpublish_collect(registry_v1_t *registry,
+		uint64_t provider_identity, const registry_v1_key_t *key,
+		uint64_t generation, uint16_t reason,
+		registry_v1_publication_cleanup_t *out_cleanup) {
 	if(!registry || !key_valid(key)) return REGISTRY_V1_INVALID_ARGUMENT;
+	if(out_cleanup) bytes_zero(out_cleanup, sizeof(*out_cleanup));
 	if(!registry_enter(registry)) return REGISTRY_V1_INTERNAL_ERROR;
 	for(size_t i = 0; i < REGISTRY_V1_MAX_PUBLICATIONS; i++) {
 		registry_v1_publication_t *publication = &registry->publications[i];
@@ -197,18 +269,115 @@ registry_v1_status_t registry_v1_unpublish(registry_v1_t *registry,
 			return REGISTRY_V1_NOT_AUTHORIZED;
 		if(publication->generation != generation)
 			return REGISTRY_V1_STALE_GENERATION;
+		if(out_cleanup) {
+			out_cleanup->listener_source_handle = publication->listener;
+			out_cleanup->lease_source_handle = publication->lease;
+		}
 		return remove_publication(registry, publication, reason);
 	}
 	return REGISTRY_V1_NOT_FOUND;
 }
 
+registry_v1_status_t registry_v1_unpublish_prepare(registry_v1_t *registry,
+		uint64_t provider_identity, const registry_v1_key_t *key,
+		uint64_t generation, uint16_t reason,
+		registry_v1_unpublish_tx_t *transaction,
+		registry_v1_publication_cleanup_t *out_cleanup) {
+	if(!registry || !key_valid(key) || !transaction)
+		return REGISTRY_V1_INVALID_ARGUMENT;
+	bytes_zero(transaction, sizeof(*transaction));
+	if(out_cleanup) bytes_zero(out_cleanup, sizeof(*out_cleanup));
+	if(!registry_enter(registry)) return REGISTRY_V1_INTERNAL_ERROR;
+	for(size_t i = 0; i < REGISTRY_V1_MAX_PUBLICATIONS; i++) {
+		registry_v1_publication_t *publication = &registry->publications[i];
+		if(publication->state != REGISTRY_V1_PUBLICATION_LIVE
+				|| !key_equal(&publication->key, key)) continue;
+		if(publication->provider_identity != provider_identity)
+			return REGISTRY_V1_NOT_AUTHORIZED;
+		if(publication->generation != generation)
+			return REGISTRY_V1_STALE_GENERATION;
+		if(out_cleanup) {
+			out_cleanup->listener_source_handle = publication->listener;
+			out_cleanup->lease_source_handle = publication->lease;
+		}
+		*transaction = (registry_v1_unpublish_tx_t) {
+			.slot = (uint16_t)i,
+			.reason = reason,
+			.provider_identity = provider_identity,
+			.generation = generation,
+			.publication_incarnation = publication->incarnation,
+			.active = true,
+		};
+		return REGISTRY_V1_OK;
+	}
+	return REGISTRY_V1_NOT_FOUND;
+}
+
+registry_v1_status_t registry_v1_unpublish_commit(registry_v1_t *registry,
+		registry_v1_unpublish_tx_t *transaction) {
+	if(!registry || !transaction || !transaction->active
+			|| transaction->slot >= REGISTRY_V1_MAX_PUBLICATIONS)
+		return REGISTRY_V1_INVALID_ARGUMENT;
+	if(!registry_enter(registry)) {
+		transaction->active = false;
+		return REGISTRY_V1_INTERNAL_ERROR;
+	}
+	registry_v1_publication_t *publication =
+		&registry->publications[transaction->slot];
+	if(publication->state != REGISTRY_V1_PUBLICATION_LIVE
+			|| publication->provider_identity != transaction->provider_identity
+			|| publication->generation != transaction->generation
+			|| publication->incarnation != transaction->publication_incarnation) {
+		transaction->active = false;
+		return REGISTRY_V1_STALE_GENERATION;
+	}
+	transaction->active = false;
+	return remove_publication(registry, publication, transaction->reason);
+}
+
+void registry_v1_unpublish_abort(registry_v1_t *registry,
+		registry_v1_unpublish_tx_t *transaction) {
+	(void)registry;
+	if(transaction) transaction->active = false;
+}
+
 void registry_v1_provider_dead(registry_v1_t *registry,
 		uint64_t provider_identity, uint16_t reason) {
-	if(!registry_enter(registry)) return;
+	registry_v1_publication_cleanup_t cleanup[REGISTRY_V1_MAX_PUBLICATIONS];
+	uint8_t count;
+	(void)registry_v1_provider_dead_collect(registry, provider_identity, reason,
+		cleanup, &count);
+}
+
+registry_v1_status_t registry_v1_provider_dead_collect(registry_v1_t *registry,
+		uint64_t provider_identity, uint16_t reason,
+		registry_v1_publication_cleanup_t out_cleanup[REGISTRY_V1_MAX_PUBLICATIONS],
+		uint8_t *out_count) {
+	if(!registry || !out_cleanup || !out_count)
+		return REGISTRY_V1_INVALID_ARGUMENT;
+	*out_count = 0;
+	if(!registry_enter(registry)) return REGISTRY_V1_INTERNAL_ERROR;
+	uint64_t count = 0;
 	for(size_t i = 0; i < REGISTRY_V1_MAX_PUBLICATIONS; i++)
 		if(registry->publications[i].state == REGISTRY_V1_PUBLICATION_LIVE
 				&& registry->publications[i].provider_identity == provider_identity)
-			(void)remove_publication(registry, &registry->publications[i], reason);
+			count++;
+	if(count > UINT64_MAX - registry->sequence) {
+		registry->failed = true;
+		return REGISTRY_V1_RESOURCE_EXHAUSTED;
+	}
+	for(size_t i = 0; i < REGISTRY_V1_MAX_PUBLICATIONS; i++) {
+		registry_v1_publication_t *publication = &registry->publications[i];
+		if(publication->state != REGISTRY_V1_PUBLICATION_LIVE
+				|| publication->provider_identity != provider_identity) continue;
+		out_cleanup[*out_count] = (registry_v1_publication_cleanup_t) {
+			.listener_source_handle = publication->listener,
+			.lease_source_handle = publication->lease,
+		};
+		(*out_count)++;
+		(void)remove_publication(registry, publication, reason);
+	}
+	return REGISTRY_V1_OK;
 }
 
 registry_v1_status_t registry_v1_connect_prepare(registry_v1_t *registry,
@@ -318,48 +487,99 @@ registry_v1_status_t registry_v1_watch_create(registry_v1_t *registry,
 		uint64_t client_identity, const registry_v1_key_t *filter,
 		bool interface_present, uint64_t event_endpoint, bool include_existing,
 		uint64_t *out_watch_identity) {
-	if(!registry || !filter || !event_endpoint || !out_watch_identity
-			|| !prefix_valid(filter, interface_present))
+	registry_v1_watch_create_tx_t transaction;
+	registry_v1_status_t status = registry_v1_watch_create_prepare(registry,
+		client_identity, filter, interface_present, event_endpoint,
+		include_existing, &transaction, out_watch_identity);
+	if(status != REGISTRY_V1_OK) return status;
+	return registry_v1_watch_create_commit(registry, &transaction);
+}
+
+registry_v1_status_t registry_v1_watch_create_prepare(registry_v1_t *registry,
+		uint64_t client_identity, const registry_v1_key_t *filter,
+		bool interface_present, uint64_t event_endpoint, bool include_existing,
+		registry_v1_watch_create_tx_t *transaction,
+		uint64_t *out_watch_identity) {
+	if(!registry || !filter || !event_endpoint || !transaction
+			|| !out_watch_identity || !prefix_valid(filter, interface_present))
 		return REGISTRY_V1_INVALID_ARGUMENT;
+	bytes_zero(transaction, sizeof(*transaction));
 	if(!registry_enter(registry)) return REGISTRY_V1_INTERNAL_ERROR;
 	if(!enrollment_find(registry, client_identity))
 		return REGISTRY_V1_NOT_AUTHORIZED;
+	if(registry->next_watch_identity == 0
+			|| registry->next_watch_identity == UINT64_MAX) {
+		registry->failed = true;
+		return REGISTRY_V1_RESOURCE_EXHAUSTED;
+	}
 	for(size_t i = 0; i < REGISTRY_V1_MAX_WATCHES; i++) {
 		if(registry->watches[i].occupied) continue;
-		uint64_t identity;
-		if(!identity_allocate(registry, &registry->next_watch_identity,
-				&identity)) {
-			return REGISTRY_V1_RESOURCE_EXHAUSTED;
-		}
-		registry_v1_watch_t *watch = &registry->watches[i];
-		bytes_zero(watch, sizeof(*watch));
-		watch->identity = identity;
-		watch->client_identity = client_identity;
-		watch->event_endpoint = event_endpoint;
-		watch->filter = *filter;
-		watch->interface_present = interface_present;
-		watch->occupied = true;
-		*out_watch_identity = identity;
-		if(include_existing) {
-			for(size_t p = 0; p < REGISTRY_V1_MAX_PUBLICATIONS; p++) {
-				registry_v1_publication_t *publication = &registry->publications[p];
-				if(publication->state == REGISTRY_V1_PUBLICATION_LIVE
-						&& watch_matches(watch, &publication->key)) {
-					registry_v1_event_t event = {
-						.key = publication->key,
-						.generation = publication->generation,
-						.sequence = publication->sequence,
-						.type = REGISTRY_V1_EVENT_ADDED,
-						.major = publication->major,
-						.minor = publication->minor,
-					};
-					watch_enqueue(watch, &event);
-				}
-			}
-		}
+		*transaction = (registry_v1_watch_create_tx_t) {
+			.filter = *filter,
+			.slot = (uint16_t)i,
+			.client_identity = client_identity,
+			.event_endpoint = event_endpoint,
+			.identity = registry->next_watch_identity,
+			.previous_next_watch_identity = registry->next_watch_identity,
+			.interface_present = interface_present,
+			.include_existing = include_existing,
+			.active = true,
+		};
+		*out_watch_identity = transaction->identity;
 		return REGISTRY_V1_OK;
 	}
 	return REGISTRY_V1_RESOURCE_EXHAUSTED;
+}
+
+registry_v1_status_t registry_v1_watch_create_commit(registry_v1_t *registry,
+		registry_v1_watch_create_tx_t *transaction) {
+	if(!registry || !transaction || !transaction->active
+			|| transaction->slot >= REGISTRY_V1_MAX_WATCHES)
+		return REGISTRY_V1_INVALID_ARGUMENT;
+	if(!registry_enter(registry)) {
+		transaction->active = false;
+		return REGISTRY_V1_INTERNAL_ERROR;
+	}
+	if(registry->watches[transaction->slot].occupied
+			|| registry->next_watch_identity != transaction->identity) {
+		transaction->active = false;
+		return REGISTRY_V1_STALE_GENERATION;
+	}
+	registry->next_watch_identity++;
+	registry_v1_watch_t *watch = &registry->watches[transaction->slot];
+	*watch = (registry_v1_watch_t) {
+		.identity = transaction->identity,
+		.client_identity = transaction->client_identity,
+		.event_endpoint = transaction->event_endpoint,
+		.filter = transaction->filter,
+		.interface_present = transaction->interface_present,
+		.occupied = true,
+	};
+	if(transaction->include_existing) {
+		for(size_t p = 0; p < REGISTRY_V1_MAX_PUBLICATIONS; p++) {
+			registry_v1_publication_t *publication = &registry->publications[p];
+			if(publication->state == REGISTRY_V1_PUBLICATION_LIVE
+					&& watch_matches(watch, &publication->key)) {
+				registry_v1_event_t event = {
+					.key = publication->key,
+					.generation = publication->generation,
+					.sequence = publication->sequence,
+					.type = REGISTRY_V1_EVENT_ADDED,
+					.major = publication->major,
+					.minor = publication->minor,
+				};
+				watch_enqueue(watch, &event);
+			}
+		}
+	}
+	transaction->active = false;
+	return REGISTRY_V1_OK;
+}
+
+void registry_v1_watch_create_abort(registry_v1_t *registry,
+		registry_v1_watch_create_tx_t *transaction) {
+	(void)registry;
+	if(transaction) transaction->active = false;
 }
 
 registry_v1_status_t registry_v1_watch_pop(registry_v1_t *registry,
@@ -462,19 +682,23 @@ registry_v1_status_t registry_v1_rescan_prepare(registry_v1_t *registry,
 			for(size_t i = 0; i < REGISTRY_V1_MAX_CURSORS; i++)
 				if(!registry->cursors[i].occupied) { stored = &registry->cursors[i]; break; }
 			if(!stored) return REGISTRY_V1_RESOURCE_EXHAUSTED;
-			uint64_t identity, incarnation;
-			if(!identity_allocate(registry, &registry->next_cursor_identity,
-					&identity) || !incarnation_allocate(registry, &incarnation))
+			if(registry->next_cursor_identity == 0
+					|| registry->next_cursor_identity == UINT64_MAX
+					|| registry->next_incarnation == 0
+					|| registry->next_incarnation == UINT64_MAX)
 				return REGISTRY_V1_RESOURCE_EXHAUSTED;
-			*stored = *snapshot;
-			stored->identity = identity;
-			stored->incarnation = incarnation;
-			stored->expiry_ns = now_ns > UINT64_MAX - 5000000000ULL
+			transaction->staged_cursor = *snapshot;
+			transaction->staged_cursor.identity = registry->next_cursor_identity;
+			transaction->staged_cursor.incarnation = registry->next_incarnation;
+			transaction->staged_cursor.expiry_ns = now_ns > UINT64_MAX - 5000000000ULL
 				? UINT64_MAX : now_ns + 5000000000ULL;
-			stored->occupied = true;
-			snapshot = stored;
+			transaction->staged_cursor.occupied = true;
+			snapshot = &transaction->staged_cursor;
 			cursor_slot = (int)(stored - registry->cursors);
 			transaction->new_cursor = true;
+			transaction->previous_next_cursor_identity =
+				registry->next_cursor_identity;
+			transaction->previous_next_incarnation = registry->next_incarnation;
 		}
 		out_page->next_cursor = snapshot->identity;
 	}
@@ -499,6 +723,19 @@ registry_v1_status_t registry_v1_rescan_commit(registry_v1_t *registry,
 			return REGISTRY_V1_INVALID_ARGUMENT;
 		registry_v1_cursor_t *cursor =
 			&registry->cursors[transaction->cursor_slot];
+		if(transaction->new_cursor) {
+			if(cursor->occupied
+					|| registry->next_cursor_identity
+						!= transaction->previous_next_cursor_identity
+					|| registry->next_incarnation
+						!= transaction->previous_next_incarnation) {
+				transaction->active = false;
+				return REGISTRY_V1_STALE_GENERATION;
+			}
+			*cursor = transaction->staged_cursor;
+			registry->next_cursor_identity++;
+			registry->next_incarnation++;
+		}
 		if(!cursor->occupied || cursor->incarnation != transaction->cursor_incarnation
 				|| cursor->next != transaction->start) {
 			transaction->active = false;
@@ -513,15 +750,8 @@ registry_v1_status_t registry_v1_rescan_commit(registry_v1_t *registry,
 
 void registry_v1_rescan_abort(registry_v1_t *registry,
 		registry_v1_rescan_tx_t *transaction) {
+	(void)registry;
 	if(!transaction) return;
-	if(registry && transaction->active && transaction->new_cursor
-			&& transaction->cursor_slot < REGISTRY_V1_MAX_CURSORS) {
-		registry_v1_cursor_t *cursor =
-			&registry->cursors[transaction->cursor_slot];
-		if(cursor->occupied
-				&& cursor->incarnation == transaction->cursor_incarnation)
-			bytes_zero(cursor, sizeof(*cursor));
-	}
 	transaction->active = false;
 }
 

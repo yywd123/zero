@@ -3,32 +3,36 @@
 __##name:;	\
 .incbin path;	\
 __end_##name:;
+#define STRINGIFY_INNER(value) #value
+#define STRINGIFY(value) STRINGIFY_INNER(value)
+#define GENERATED_BIN(name) STRINGIFY(ZERO_BIN_OUTPUT_DIR/name.bin)
 
 .data
 
-IMPORT_BIN(ap_boot, "src/arch/x86_64/bin/ap_boot.bin")
+IMPORT_BIN(ap_boot, GENERATED_BIN(ap_boot))
 #ifdef QEMU_INTEGRATION_TEST
-IMPORT_BIN(ring3_smoke, "src/arch/x86_64/bin/ring3_smoke.bin")
-IMPORT_BIN(ring3_fault, "src/arch/x86_64/bin/ring3_fault.bin")
-IMPORT_BIN(ring3_write_code, "src/arch/x86_64/bin/ring3_write_code.bin")
-IMPORT_BIN(ring3_exec_stack, "src/arch/x86_64/bin/ring3_exec_stack.bin")
-IMPORT_BIN(ring3_ud, "src/arch/x86_64/bin/ring3_ud.bin")
-IMPORT_BIN(ring3_gp, "src/arch/x86_64/bin/ring3_gp.bin")
-IMPORT_BIN(ring3_thread_exit, "src/arch/x86_64/bin/ring3_thread_exit.bin")
-IMPORT_BIN(ring3_spin, "src/arch/x86_64/bin/ring3_spin.bin")
-IMPORT_BIN(ring3_self_unmap_code, "src/arch/x86_64/bin/ring3_self_unmap_code.bin")
-IMPORT_BIN(ring3_self_protect_stack, "src/arch/x86_64/bin/ring3_self_protect_stack.bin")
-IMPORT_BIN(ring3_wait_hook, "src/arch/x86_64/bin/ring3_wait_hook.bin")
-IMPORT_BIN(ring3_phase3_nonblocking, "src/arch/x86_64/bin/ring3_phase3_nonblocking.bin")
-IMPORT_BIN(ring3_futex_abi, "src/arch/x86_64/bin/ring3_futex_abi.bin")
-IMPORT_BIN(ring3_futex_wait, "src/arch/x86_64/bin/ring3_futex_wait.bin")
-IMPORT_BIN(ring3_futex_result, "src/arch/x86_64/bin/ring3_futex_result.bin")
-IMPORT_BIN(ring3_futex_remap, "src/arch/x86_64/bin/ring3_futex_remap.bin")
-IMPORT_BIN(ring3_endpoint_wait, "src/arch/x86_64/bin/ring3_endpoint_wait.bin")
-IMPORT_BIN(ring3_thread_v2_tls, "src/arch/x86_64/bin/ring3_thread_v2_tls.bin")
-IMPORT_BIN(ring3_process_wait, "src/arch/x86_64/bin/ring3_process_wait.bin")
-IMPORT_BIN(ring3_process_wait_block, "src/arch/x86_64/bin/ring3_process_wait_block.bin")
-IMPORT_BIN(ring3_phase4_broker, "src/arch/x86_64/bin/ring3_phase4_broker.bin")
+IMPORT_BIN(ring3_smoke, GENERATED_BIN(ring3_smoke))
+IMPORT_BIN(ring3_fault, GENERATED_BIN(ring3_fault))
+IMPORT_BIN(ring3_write_code, GENERATED_BIN(ring3_write_code))
+IMPORT_BIN(ring3_exec_stack, GENERATED_BIN(ring3_exec_stack))
+IMPORT_BIN(ring3_ud, GENERATED_BIN(ring3_ud))
+IMPORT_BIN(ring3_gp, GENERATED_BIN(ring3_gp))
+IMPORT_BIN(ring3_thread_exit, GENERATED_BIN(ring3_thread_exit))
+IMPORT_BIN(ring3_spin, GENERATED_BIN(ring3_spin))
+IMPORT_BIN(ring3_self_unmap_code, GENERATED_BIN(ring3_self_unmap_code))
+IMPORT_BIN(ring3_self_protect_stack, GENERATED_BIN(ring3_self_protect_stack))
+IMPORT_BIN(ring3_wait_hook, GENERATED_BIN(ring3_wait_hook))
+IMPORT_BIN(ring3_phase3_nonblocking, GENERATED_BIN(ring3_phase3_nonblocking))
+IMPORT_BIN(ring3_futex_abi, GENERATED_BIN(ring3_futex_abi))
+IMPORT_BIN(ring3_futex_wait, GENERATED_BIN(ring3_futex_wait))
+IMPORT_BIN(ring3_futex_result, GENERATED_BIN(ring3_futex_result))
+IMPORT_BIN(ring3_futex_remap, GENERATED_BIN(ring3_futex_remap))
+IMPORT_BIN(ring3_endpoint_wait, GENERATED_BIN(ring3_endpoint_wait))
+IMPORT_BIN(ring3_thread_v2_tls, GENERATED_BIN(ring3_thread_v2_tls))
+IMPORT_BIN(ring3_process_wait, GENERATED_BIN(ring3_process_wait))
+IMPORT_BIN(ring3_process_wait_block, GENERATED_BIN(ring3_process_wait_block))
+IMPORT_BIN(ring3_common_abi, GENERATED_BIN(ring3_common_abi))
+IMPORT_BIN(ring3_phase4_broker, INTEGRATION_PHASE4_BIN)
 #else
 .section .production_init,"a",@progbits
 .balign 16

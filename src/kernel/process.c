@@ -23,6 +23,9 @@
 #include <kernel/clocksource.h>
 #include <kernel/syscall.h>
 #include <kernel/syscall_descriptor.h>
+#if !__STDC_HOSTED__
+#include <kernel/cpu.h>
+#endif
 #ifdef QEMU_INTEGRATION_TEST
 #include <kernel/integration_test.h>
 #endif
@@ -33,6 +36,9 @@
 
 static list_node_t process_reaper_queue GLOBAL_LIST_HEAD;
 static irq_spinlock_t process_reaper_lock = {0};
+#if !__STDC_HOSTED__
+static volatile uintptr_t process_reaper_owner;
+#endif
 
 #define ADDRESS_SPACE_USER_RETURN_WRITER BIT(31)
 #define ADDRESS_SPACE_USER_RETURN_READERS_MASK (ADDRESS_SPACE_USER_RETURN_WRITER - 1)
@@ -782,6 +788,18 @@ void process_retire(process_t *process) {
 }
 
 void process_reap(size_t budget) {
+#if !__STDC_HOSTED__
+	uintptr_t owner = (uintptr_t)per_cpu;
+	uintptr_t expected = 0;
+	bool outer = false;
+	while(!atomic_compare_exchange_weak(&process_reaper_owner, &expected, owner,
+			ATOMIC_ACQUIRE, ATOMIC_RELAXED)) {
+		if(expected == owner) break;
+		expected = 0;
+		asm volatile("pause");
+	}
+	if(expected == 0) outer = true;
+#endif
 	while(budget-- > 0) {
 		irq_flags_t irq_flags = irq_spinlock_acquire(&process_reaper_lock);
 		list_node_t *node = list_pop(&process_reaper_queue);
@@ -809,4 +827,7 @@ complete:
 		irq_spinlock_release(&process_reaper_lock, irq_flags);
 		kobject_put(&process->object);
 	}
+#if !__STDC_HOSTED__
+	if(outer) atomic_store(&process_reaper_owner, 0, ATOMIC_RELEASE);
+#endif
 }

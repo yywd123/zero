@@ -1,6 +1,7 @@
 #include <kernel/syscall.h>
 
 #include <kernel/cpu.h>
+#include <kernel/clocksource.h>
 #include <kernel/endpoint_capability.h>
 #include <kernel/intr.h>
 #include <kernel/io.h>
@@ -149,9 +150,18 @@ static int64_t syscall_thread_resume(process_t *caller, cap_handle_t handle,
 
 static int64_t syscall_cap_transfer(process_t *caller, cap_handle_t source,
 	cap_handle_t target_process_handle, uint64_t rights, uint32_t flags,
-	bool move) {
+	uint16_t expected_object_type, bool move) {
+	if(expected_object_type > KOBJECT_TYPE_LAST) return -EINVAL;
+	kobject_t *source_object = NULL;
+	int ret = 0;
+	if(expected_object_type != 0) {
+		ret = capability_lookup(&caller->capabilities, source,
+			(kobject_type_t)expected_object_type, rights, &source_object);
+		if(source_object) kobject_put(source_object);
+		if(ret != 0) return ret;
+	}
 	process_t *target = NULL;
-	int ret = process_capability_lookup(caller, target_process_handle,
+	ret = process_capability_lookup(caller, target_process_handle,
 		CAP_RIGHT_PROCESS_INSTALL_CAPABILITY, &target);
 	cap_handle_t result = CAP_HANDLE_INVALID;
 	if(ret == 0) {
@@ -221,6 +231,57 @@ static int64_t syscall_process_inspect(process_t *caller,
 			case PROCESS_DEAD: ret = SYSCALL_PROCESS_STATE_EXITED; break;
 			default: ret = -EIO; break;
 		}
+	}
+	if(target) kobject_put(&target->object);
+	return ret;
+}
+
+static int syscall_process_state_abi(process_t *process, uint32_t *out_state) {
+	switch(process_state_load(process)) {
+		case PROCESS_INERT: *out_state = SYSCALL_PROCESS_STATE_INERT; break;
+		case PROCESS_ACTIVE: *out_state = SYSCALL_PROCESS_STATE_ACTIVE; break;
+		case PROCESS_DYING:
+		case PROCESS_FINALIZING:
+			*out_state = SYSCALL_PROCESS_STATE_TERMINATING;
+			break;
+		case PROCESS_DEAD: *out_state = SYSCALL_PROCESS_STATE_EXITED; break;
+		default: return -EIO;
+	}
+	return 0;
+}
+
+static int64_t syscall_clock_monotonic(void) {
+	uint64_t now;
+	if(!clocksource_ns_checked(&now) || now > INT64_MAX) return -EOVERFLOW;
+	return (int64_t)now;
+}
+
+static int64_t syscall_process_inspect_v2(process_t *caller,
+		cap_handle_t handle, uintptr_t user_descriptor) {
+	if(user_descriptor & 7) return -EINVAL;
+	syscall_process_inspect_v2_descriptor_t descriptor;
+	int ret = copy_from_user(&descriptor, (const void *)user_descriptor,
+		sizeof(descriptor));
+	if(ret != 0) return ret;
+	if(descriptor.size < SYSCALL_PROCESS_INSPECT_V2_DESCRIPTOR_V1_SIZE)
+		return -EINVAL;
+	if(descriptor.size > SYSCALL_DESCRIPTOR_MAX_SIZE) return -E2BIG;
+	if(descriptor.version != SYSCALL_PROCESS_INSPECT_V2_DESCRIPTOR_VERSION)
+		return -EPROTONOSUPPORT;
+	if(descriptor.flags != 0 || descriptor.reserved0 != 0
+			|| descriptor.reserved1 != 0 || descriptor.reserved2[0] != 0
+			|| descriptor.reserved2[1] != 0 || descriptor.reserved2[2] != 0)
+		return -EINVAL;
+
+	process_t *target = NULL;
+	ret = process_capability_lookup_inspect(caller, handle,
+		CAP_RIGHT_PROCESS_INSPECT, &target);
+	if(ret == 0) ret = syscall_process_state_abi(target, &descriptor.state);
+	if(ret == 0) {
+		descriptor.process_identity = target->address_space.identity;
+		descriptor.audit_cookie = target->audit_cookie;
+		ret = copy_to_user((void *)user_descriptor, &descriptor,
+			sizeof(descriptor));
 	}
 	if(target) kobject_put(&target->object);
 	return ret;
@@ -355,11 +416,13 @@ static struct intr_regs_frame *syscall_handler(
 			break;
 		case SYSCALL_CAP_DERIVE:
 			frame->regs.rax = syscall_cap_transfer(process, frame->regs.rdi,
-				frame->regs.rsi, frame->regs.rdx, frame->regs.r10, false);
+				frame->regs.rsi, frame->regs.rdx, frame->regs.r10,
+				frame->regs.r8, false);
 			break;
 		case SYSCALL_CAP_MOVE:
 			frame->regs.rax = syscall_cap_transfer(process, frame->regs.rdi,
-				frame->regs.rsi, frame->regs.rdx, frame->regs.r10, true);
+				frame->regs.rsi, frame->regs.rdx, frame->regs.r10,
+				frame->regs.r8, true);
 			break;
 		case SYSCALL_MEMORY_MAP_PROCESS:
 			frame->regs.rax = syscall_memory_map_process(process, frame->regs.rdi,
@@ -438,6 +501,13 @@ static struct intr_regs_frame *syscall_handler(
 			break;
 		case SYSCALL_PROCESS_WAIT:
 			frame->regs.rax = process_wait_syscall(process, frame->regs.rdi,
+				frame->regs.rsi);
+			break;
+		case SYSCALL_CLOCK_MONOTONIC:
+			frame->regs.rax = syscall_clock_monotonic();
+			break;
+		case SYSCALL_PROCESS_INSPECT_V2:
+			frame->regs.rax = syscall_process_inspect_v2(process, frame->regs.rdi,
 				frame->regs.rsi);
 			break;
 		default:

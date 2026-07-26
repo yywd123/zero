@@ -111,7 +111,7 @@ receive memory attachment 只安装 slice capability，不自动建立 mapping�
 - memory slice不能扩大range或mapping protections。
 - cancel-before-arm不丢失，wait token不可复用，terminal event只有一个winner。
 
-## Phase 4.0：Init Mechanism 与 Registry Core（candidate complete）
+## Phase 4.0：Init Mechanism 与 Registry Core（已完成）
 
 - 精确 V1 ABI、resource/factory authority、descriptor、limits、teardown和测试 Gate见
   `doc/dev/phase4-v1-abi.md`；新增 syscall 从35开始，既有 `THREAD_CREATE`/`ENDPOINT_CREATE` 使用
@@ -137,14 +137,28 @@ Phase 4.0不声称存在通用spawn service、native image loader、registry con
 process-wait supervisor orchestration或observability service。clean commit `88d9a93`和对应snapshot只证明
 kernel mechanisms、production bootstrap、userspace core及测试场景。
 
-## Phase 4.1：Production Spawn、Registry Service 与 Supervision
+## Phase 4.1：Production Spawn、Registry Service 与 Supervision（dirty实现完成）
 
-- 建立共享freestanding userspace runtime和public ABI header。
-- 实现受限native image loader及唯一production spawn transaction/rollback ledger。
-- 实现registry control endpoint、receive/dispatch/reply loop和真实capability/result-slice backend。
-- 连接provider death、publication withdrawal、watch delivery、process wait和bounded restart。
-- 让QEMU integration复用production userspace实现；kernel harness只提供fault injection和invariant观察。
-- 根据最小启动闭环决定是否在本阶段启动observability service；未实现前不得写入Phase 4完成声明。
+- 已建立共享freestanding userspace runtime、受限native image解析/装载和唯一production
+  `spawn_v1_transaction`提交/回滚路径；production init与QEMU integration复用同一userspace组件。
+- 已增加通用`CLOCK_MONOTONIC=38`和versioned `PROCESS_INSPECT_V2=39`，spawn在启动前固化process
+  identity，不依赖integration-only probe。
+- production registry actor使用每个enrollment一对单向endpoint（request SEND -> RECEIVE、reply SEND
+  -> RECEIVE），request只携带descriptor token；actor映射只读slice并形成actor-owned
+  snapshot后再dispatch，不信任跨capability-table裸handle。
+- production闭环已完成publish/connect、provider death撤销、process wait、bounded restart和generation 2
+  republish；旧session/旧listener保持关闭，不重定向到新provider。
+- supervisor lifecycle使用nonblocking `PROCESS_WAIT` poll；terminate、unenroll、source/target capability close
+  和失败补偿均可形成有界、可重试cleanup debt，已提交业务状态不因cleanup close失败回滚。
+- watch/overflow/rescan core、wire codec、host worker transaction和immutable result-slice事务已完成；当前
+  production ready smoke未发送真实`WATCH_CREATE`/`RESCAN`，因此不把该smoke记作production
+  watch/rescan端到端证据。
+- integration userspace复用production runtime/native image/spawn/registry actor/supervisor runtime；静态
+  isolation Gate禁止production kernel/service依赖integration harness，kernel harness只保留fault injection、
+  transport驱动和invariant观察。
+- Phase 4.1没有引入waitset。ready前仍以固定同步调度一次处理一个enrollment，后台poll/worker数量保持
+  固定上限；扩大并发registry/watch/lease处理必须先通过Phase 6 waitset gate。
+- observability service未在本阶段启动，不属于Phase 4.1完成范围。
 
 验收：
 
@@ -152,6 +166,9 @@ kernel mechanisms、production bootstrap、userspace core及测试场景。
 - provider经真实endpoint publish，client经真实endpoint connect并完成一次通信。
 - provider death自动撤销publication，supervisor等待稳定exit record后创建新process和新generation。
 - 旧session不静默指向新provider；失败路径capability、mapping、process和resource charge回到基线。
+
+当前dirty实现满足上述production spawn/registry/supervision闭环；正式milestone仍要求clean commit和完整
+software/QEMU Gate。该状态不宣称非OVMF或真机硬件验证。
 
 ## Phase 5：Device 基础与第一个 Driver
 

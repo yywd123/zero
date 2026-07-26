@@ -42,6 +42,7 @@ static ranked_spinlock_t sched_lock = RANKED_SPINLOCK_INITIALIZER(
 static list_node_t reaper_queue;
 static irq_spinlock_t reaper_lock = {0};
 static size_t reaper_queue_length;
+static volatile uintptr_t reaper_owner;
 #define SCHED_REMOTE_STOP_TIMEOUT TIME_1S
 
 static struct intr_regs_frame *sched_irq_handler(struct intr_regs_frame *frame,
@@ -346,6 +347,13 @@ static void thread_release(kobject_t *base) {
 	thread_t *thread = container_of(base, thread_t, object);
 	if(thread->state == THREAD_INERT) {
 		process_t *process = thread->process;
+		/* Settle the charge before thread_count can make the process finalizable. */
+		if(thread->resource_charge_held) {
+			if(resource_account_debit(process->resource_account,
+					RESOURCE_THREADS, 1) != 0)
+				panic("sched: inert thread resource charge underflow");
+			thread->resource_charge_held = false;
+		}
 		irq_flags_t irq_flags = ranked_spinlock_acquire(&process->state_lock);
 		list_remove(&thread->process_node);
 		uint32_t remaining = atomic_sub_fetch(
@@ -357,12 +365,6 @@ static void thread_release(kobject_t *base) {
 		paging_guarded_stack_release(&thread->kernel_stack);
 		thread->state = THREAD_DEAD;
 		atomic_store(&thread->object.lifecycle, KOBJECT_DEAD, ATOMIC_RELEASE);
-		if(thread->resource_charge_held) {
-			if(resource_account_debit(process->resource_account,
-					RESOURCE_THREADS, 1) != 0)
-				panic("sched: inert thread resource charge underflow");
-			thread->resource_charge_held = false;
-		}
 		kobject_put(&process->object);
 	}
 	if(thread->state != THREAD_DEAD)
@@ -1695,6 +1697,17 @@ static bool sched_thread_quiescent(thread_t *thread) {
 }
 
 void sched_reap(size_t budget) {
+	uintptr_t owner = (uintptr_t)per_cpu;
+	uintptr_t expected = 0;
+	bool outer = false;
+	while(!atomic_compare_exchange_weak(&reaper_owner, &expected, owner,
+			ATOMIC_ACQUIRE, ATOMIC_RELAXED)) {
+		if(expected == owner) break;
+		expected = 0;
+		asm volatile("pause");
+	}
+	if(expected == 0) outer = true;
+
 	size_t object_budget = budget;
 	while(budget-- > 0) {
 		irq_flags_t irq_flags = irq_spinlock_acquire(&reaper_lock);
@@ -1750,6 +1763,7 @@ void sched_reap(size_t budget) {
 	}
 	process_reap(object_budget);
 	kobject_reap(object_budget);
+	if(outer) atomic_store(&reaper_owner, 0, ATOMIC_RELEASE);
 }
 
 [[noreturn]] void thread_exit_current(void) {

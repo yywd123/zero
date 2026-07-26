@@ -217,6 +217,7 @@ Phase 0/1 已完成，Phase 2 的软件/QEMU Gate 已通过。Phase 3 V1 已在c
 正式硬件矩阵仍是独立边界。Phase 4.0 clean commit
 `88d9a93d346bc8ddbdd04d3658ddbad586214a96`已实现resource domain、production init bootstrap、
 registry状态机/codec/worker core、restart-backoff policy、watch/overflow和immutable result slice，并归档
-对应milestone snapshot。它不表示通用spawn service、registry endpoint loop或supervisor orchestration已完成。
-Phase 4.1继续推进native loader和production service loop，外部ABI兼容等待Phase 6、VFS等
-前置机制成熟后实施。
+对应milestone snapshot。当前dirty Phase 4.1已完成shared freestanding runtime、native image/spawn、
+production registry actor和supervisor lifecycle；host表为`28/28`，QEMU integration表为`52 tests`。
+Production ready smoke没有执行真实watch/rescan，无waitset并发扩展仍是Phase 6 gate；该dirty状态不是新
+milestone，也不宣称真机硬件验证。外部ABI兼容等待Phase 6、VFS等前置机制成熟后实施。

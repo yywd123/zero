@@ -18,8 +18,6 @@
 #include <kernel/syscall.h>
 #include <kernel/user_copy.h>
 #include <kernel/wait_token.h>
-#include <service/registry_v1.h>
-
 #include <mm/buddy.h>
 #include <mm/kmalloc.h>
 #include <mm/memory_capability.h>
@@ -37,6 +35,8 @@
 #define TEST_STACK_PAGES 4
 #define TEST_STACK_BASE (USER_VADDR_MAX - TEST_STACK_PAGES * MEM_4K)
 #define TEST_STACK_ALIGNMENT 16
+#define STRINGIFY_INNER(value) #value
+#define STRINGIFY(value) STRINGIFY_INNER(value)
 
 #define TEST_ITERATIONS QEMU_TEST_ITERATIONS
 #define TEST_WATCHDOG_TIMEOUT (5 * TIME_1S)
@@ -50,7 +50,6 @@
 #define QEMU_SYSCALL_ABI_PROBE_RESULT 0x5a17c0deU
 #define QEMU_COPY_TO_USER_PROBE 0x7ffffffdU
 #define QEMU_COPY_TO_USER_PROBE_VALUE 0xa5U
-#define QEMU_MONOTONIC_NS_PROBE 0x7ffffffcU
 #define DEBUG_WRITE_MAX 4096
 
 #define BOOTSTRAP_DESCRIPTOR_VERSION 1
@@ -86,6 +85,7 @@ incbin_extern(ring3_phase4_broker);
 incbin_extern(ring3_thread_v2_tls);
 incbin_extern(ring3_process_wait);
 incbin_extern(ring3_process_wait_block);
+incbin_extern(ring3_common_abi);
 
 static memory_object_t *test_map_control_page(process_t *process,
 	volatile uint64_t **out_words);
@@ -96,7 +96,7 @@ static void copy_image_to_memory_object(memory_object_t *object,
 extern char __end_ring3_copy_to_user;
 [[gnu::used, gnu::naked]] static void ring3_copy_to_user_image(void) {
 	asm volatile(
-		".incbin \"src/arch/x86_64/bin/ring3_copy_to_user.bin\"\n"
+		".incbin \"" STRINGIFY(ZERO_BIN_OUTPUT_DIR/ring3_copy_to_user.bin) "\"\n"
 		".global __end_ring3_copy_to_user\n"
 		"__end_ring3_copy_to_user:\n");
 }
@@ -224,10 +224,6 @@ bool integration_test_syscall_override(struct intr_regs_frame *frame) {
 			sizeof(value));
 		return true;
 	}
-	if(frame->regs.rax == QEMU_MONOTONIC_NS_PROBE) {
-		frame->regs.rax = clocksource_ns();
-		return true;
-	}
 	if(frame->regs.rax != QEMU_SYSCALL_ABI_PROBE) return false;
 	frame->regs.rax = frame->regs.rdi == 0x1111111111111111ULL
 		&& frame->regs.rsi == 0x2222222222222222ULL
@@ -255,119 +251,6 @@ static volatile uint32_t g_last_release_reap_armed;
 static volatile uint32_t g_last_release_reap_seen;
 static volatile uint32_t g_thread_create_fault;
 static volatile uint32_t g_phase4_fault_hits;
-static registry_v1_t g_phase4_registry;
-static struct {
-	registry_v1_publish_descriptor_t descriptor;
-	registry_v1_property_record_t properties[REGISTRY_V1_PROPERTY_MAX];
-} g_phase4_publish_descriptor;
-static registry_v1_dispatch_output_t g_phase4_dispatch_output;
-static uint8_t g_phase4_wire_message[REGISTRY_V1_INLINE_MAX];
-static uint8_t g_phase4_result_wire[REGISTRY_V1_RESULT_WIRE_MAX];
-
-typedef struct phase4_worker_context {
-	process_t *broker;
-	size_t result_range_size;
-} phase4_worker_context_t;
-
-static int phase4_worker_endpoint_send(void *opaque, uint64_t handle,
-		const void *bytes, uint32_t size) {
-	phase4_worker_context_t *context = opaque;
-	kobject_t *object = NULL;
-	int ret = capability_lookup(&context->broker->capabilities, handle,
-		KOBJECT_TYPE_ENDPOINT, CAP_RIGHT_ENDPOINT_SEND, &object);
-	if(ret != 0) return ret == -EPIPE ? REGISTRY_V1_WORKER_CLOSED
-		: REGISTRY_V1_WORKER_FAILED;
-	endpoint_t *endpoint = endpoint_from_kobject(object);
-	ret = endpoint_send(endpoint, context->broker->resource_account,
-		PROCESS_RESOURCE_QUEUED_MESSAGE, &(endpoint_message_header_t) {
-			.opcode = REGISTRY_V1_WATCH_EVENT,
-		}, bytes, size);
-	endpoint_put(endpoint);
-	return ret == 0 ? REGISTRY_V1_WORKER_OK
-		: ret == -EAGAIN ? REGISTRY_V1_WORKER_AGAIN
-		: ret == -EPIPE ? REGISTRY_V1_WORKER_CLOSED
-		: REGISTRY_V1_WORKER_FAILED;
-}
-
-static int phase4_worker_target(void *opaque, uint64_t install_handle,
-		process_t **out_target) {
-	phase4_worker_context_t *context = opaque;
-	return process_capability_lookup(context->broker, install_handle,
-		CAP_RIGHT_PROCESS_INSTALL_CAPABILITY, out_target);
-}
-
-static int phase4_worker_derive(void *opaque, uint64_t source_handle,
-		uint64_t install_handle, uint64_t rights, uint32_t flags,
-		uint64_t *out_handle) {
-	phase4_worker_context_t *context = opaque;
-	process_t *target = NULL;
-	int ret = phase4_worker_target(opaque, install_handle, &target);
-	if(ret == 0) ret = capability_derive(&context->broker->capabilities,
-		source_handle, &target->capabilities, rights, flags, out_handle);
-	if(target) kobject_put(&target->object);
-	return ret;
-}
-
-static int phase4_worker_close(void *opaque, uint64_t install_handle,
-		uint64_t handle) {
-	phase4_worker_context_t *context = opaque;
-	if(install_handle == 0)
-		return capability_close(&context->broker->capabilities, handle);
-	process_t *target = NULL;
-	int ret = phase4_worker_target(opaque, install_handle, &target);
-	if(ret == 0) ret = capability_close(&target->capabilities, handle);
-	if(target) kobject_put(&target->object);
-	return ret;
-}
-
-static int phase4_worker_result_create(void *opaque, const void *bytes,
-		size_t size, uint64_t *out_handle) {
-	phase4_worker_context_t *context = opaque;
-	if(size == 0 || size > REGISTRY_V1_RESULT_WIRE_MAX) return -E2BIG;
-	size_t range_size = (size + MEM_4KMASK) & ~MEM_4KMASK;
-	memory_object_t *object = NULL;
-	int ret = memory_object_create(range_size, &object);
-	if(ret == 0) ret = memory_object_commit(object);
-	if(ret == 0) copy_image_to_memory_object(object, bytes, size);
-	if(ret == 0) ret = capability_install(&context->broker->capabilities,
-		&object->object, CAP_RIGHT_MEMORY_MAP | CAP_RIGHT_MEMORY_SEAL
-			| CAP_RIGHT_MEMORY_CREATE_SLICE | CAP_RIGHT_DUPLICATE
-			| CAP_RIGHT_CLOSE, CAP_ENTRY_DELEGATABLE, out_handle);
-	if(ret == 0) context->result_range_size = range_size;
-	if(object) kobject_put(&object->object);
-	return ret;
-}
-
-static int phase4_worker_result_seal(void *opaque, uint64_t handle) {
-	phase4_worker_context_t *context = opaque;
-	return memory_capability_seal(context->broker, handle, 0,
-		context->result_range_size,
-		MEMORY_SEAL_NO_WRITE);
-}
-
-static int phase4_worker_result_install(void *opaque, uint64_t source_handle,
-		uint64_t install_handle, uint64_t *out_handle) {
-	phase4_worker_context_t *context = opaque;
-	cap_handle_t slice_handle = CAP_HANDLE_INVALID;
-	int ret = memory_slice_capability_create(context->broker, source_handle, 0,
-		context->result_range_size, MEMORY_PROT_READ,
-		CAP_RIGHT_MEMORY_MAP | CAP_RIGHT_DUPLICATE | CAP_RIGHT_CLOSE,
-		CAP_ENTRY_DELEGATABLE, &slice_handle);
-	if(ret == 0) ret = phase4_worker_derive(opaque, slice_handle, install_handle,
-		CAP_RIGHT_MEMORY_MAP | CAP_RIGHT_CLOSE, 0, out_handle);
-	if(slice_handle) (void)capability_close(&context->broker->capabilities,
-		slice_handle);
-	return ret;
-}
-
-static const registry_v1_worker_backend_t g_phase4_worker_backend = {
-	.endpoint_send = phase4_worker_endpoint_send,
-	.capability_derive = phase4_worker_derive,
-	.capability_close = phase4_worker_close,
-	.result_slice_create = phase4_worker_result_create,
-	.result_slice_seal = phase4_worker_result_seal,
-	.result_slice_install = phase4_worker_result_install,
-};
 
 static char g_console_probe_buffer[128];
 static size_t g_console_probe_length;
@@ -444,7 +327,9 @@ static thread_t *create_test_process_internal(const void *image,
 				0x54455354, &test_domain) != 0)
 		panic("test: failed to create resource domain");
 	process_t *process;
-	if(process_create_in_domain(test_domain, 0, &process) != 0)
+	uint64_t audit_cookie = image == &__ring3_common_abi
+		? 0x434f4d4d4f4e4142ULL : 0;
+	if(process_create_in_domain(test_domain, audit_cookie, &process) != 0)
 		panic("test: failed to create process");
 	if(image == &__ring3_smoke || image == &__ring3_process_wait
 			|| image == &__ring3_phase4_broker) {
@@ -692,6 +577,26 @@ static int64_t test_process_wait(void) {
 		incbin_sizeof(ring3_process_wait), 0);
 }
 
+static int64_t test_common_abi(void) {
+	process_t *process;
+	thread_t *thread = create_test_process(&__ring3_common_abi,
+		incbin_sizeof(ring3_common_abi), &process);
+	cap_handle_t inspect_handle;
+	cap_handle_t no_inspect_handle;
+	if(capability_install(&process->capabilities, &process->object,
+			CAP_RIGHT_PROCESS_INSPECT, 0, &inspect_handle) != 0
+			|| capability_install(&process->capabilities, &process->object,
+				CAP_RIGHT_CLOSE, 0, &no_inspect_handle) != 0)
+		panic("test: failed to install common ABI process capabilities");
+	thread->saved_context->regs.rdi = inspect_handle;
+	thread->saved_context->regs.rsi = no_inspect_handle;
+	if(thread_start(thread) != 0) panic("test: common ABI thread_start failed");
+	kobject_put(&thread->object);
+	int64_t status = wait_for_process_dead(process);
+	kobject_put(&process->object);
+	return status == 0 ? 0 : -EINVAL;
+}
+
 enum {
 	FORMAL_WAIT_CALLBACK_NONE,
 	FORMAL_WAIT_CALLBACK_SOURCE,
@@ -760,351 +665,94 @@ static int64_t test_process_wait_revoke_terminate(void) {
 	return test_process_wait_callback_termination(true);
 }
 
-static registry_v1_key_t phase4_registry_key(uint8_t suffix) {
-	registry_v1_key_t key = {
-		.name_length = 7,
-		.name = "svc/p00",
-	};
-	key.name[5] = (char)('0' + suffix / 10);
-	key.name[6] = (char)('0' + suffix % 10);
-	key.interface_id[0] = 0x5a;
-	key.interface_id[15] = suffix + 1;
-	return key;
-}
-
-static void phase4_registry_properties(
-		registry_v1_property_t properties[REGISTRY_V1_PROPERTY_MAX]) {
-	memset(properties, 0,
-		REGISTRY_V1_PROPERTY_MAX * sizeof(*properties));
-	for(uint8_t i = 0; i < REGISTRY_V1_PROPERTY_MAX; i++) {
-		properties[i].key_length = 2;
-		properties[i].key[0] = 'p';
-		properties[i].key[1] = (uint8_t)('0' + i);
-		properties[i].value_length = REGISTRY_V1_PROPERTY_VALUE_MAX;
-		memset(properties[i].value, 'a' + i, sizeof(properties[i].value));
-	}
-}
-
-static void phase4_wait_control(process_t *broker, volatile uint64_t *control,
-		size_t word, uint64_t value) {
+static void phase4_userspace_wait_control(process_t *broker,
+		volatile uint64_t *control, size_t word, uint64_t value) {
 	uint64_t deadline = clocksource_ns() + TEST_WATCHDOG_TIMEOUT;
 	while(control[word] != value && clocksource_ns() < deadline) {
 		sched_reap(TEST_REAPER_BUDGET);
 		if(process_state_load(broker) == PROCESS_DEAD)
-			panic("test: phase4 broker exited before control word=%zu status=%ld "
-				"reason=%u", word, broker->exit_record.status,
-				broker->exit_record.reason);
+			panic("test: phase4 userspace exited status=%ld reason=%u control=%lu "
+				"fault=%lx ip=%lx",
+				broker->exit_record.status, broker->exit_record.reason,
+				control[word], broker->exit_record.fault_address,
+				broker->exit_record.fault_instruction_pointer);
 		asm volatile("hlt");
 	}
 	if(control[word] != value)
-		panic("test: phase4 broker control timeout word=%zu value=%lu got=%lu",
-			word, value, control[word]);
+		panic("test: phase4 userspace control timeout word=%zu got=%lu",
+			word, control[word]);
 }
 
-static void phase4_wait_client_control(process_t *client,
-		volatile uint64_t *control, size_t word, uint64_t value) {
-	uint64_t deadline = clocksource_ns() + TEST_WATCHDOG_TIMEOUT;
-	while(control[word] != value && clocksource_ns() < deadline) {
-		asm volatile("hlt");
-	}
-	if(control[word] != value)
-		panic("test: phase4 client control timeout word=%zu state=%u status=%ld",
-			word, process_state_load(client), client->exit_record.status);
-}
-
-static endpoint_t *phase4_lookup_endpoint(process_t *broker,
+static endpoint_t *phase4_userspace_lookup_endpoint(process_t *broker,
 		cap_handle_t handle) {
 	kobject_t *object = NULL;
 	if(capability_lookup_inspect(&broker->capabilities, handle,
 			KOBJECT_TYPE_ENDPOINT, CAP_RIGHT_ENDPOINT_INSPECT, &object) != 0)
-		panic("test: phase4 endpoint lookup failed handle=%lx", handle);
+		panic("test: phase4 userspace endpoint lookup failed handle=%lx", handle);
 	return endpoint_from_kobject(object);
 }
 
-static int64_t test_phase4_registry_spawn(void) {
+static int64_t test_phase4_userspace_registry(void) {
 	uint64_t baseline = buddy_allocated_pages();
 	process_t *broker;
 	thread_t *broker_thread = create_test_process(&__ring3_phase4_broker,
 		incbin_sizeof(ring3_phase4_broker), &broker);
 	volatile uint64_t *control;
 	memory_object_t *control_object = test_map_control_page(broker, &control);
+	cap_handle_t control_handle;
+	if(capability_install(&broker->capabilities, &control_object->object,
+			CAP_RIGHT_MEMORY_MAP | CAP_RIGHT_DUPLICATE | CAP_RIGHT_REVOKE
+				| CAP_RIGHT_CLOSE,
+			CAP_ENTRY_DELEGATABLE | CAP_ENTRY_REVOCABLE, &control_handle) != 0
+			|| control_handle != cap_handle_make(2, 1))
+		panic("test: phase4 control capability install failed");
 	if(thread_start(broker_thread) != 0)
-		panic("test: phase4 broker start failed");
-	phase4_wait_control(broker, control, 0, 1);
-	if(control[15] != 0)
-		panic("test: phase4 pre-start rollback payload ran");
+		panic("test: phase4 userspace start failed");
+	phase4_userspace_wait_control(broker, control, 0, 2);
+	endpoint_t *old_listener = phase4_userspace_lookup_endpoint(broker,
+		control[1]);
+	endpoint_t *old_lease = phase4_userspace_lookup_endpoint(broker, control[2]);
+	control[61] = 1;
+	phase4_userspace_wait_control(broker, control, 0, 3);
+	endpoint_t *new_listener = phase4_userspace_lookup_endpoint(broker,
+		control[3]);
+	endpoint_t *new_lease = phase4_userspace_lookup_endpoint(broker, control[6]);
+	endpoint_t *accounting_probe = phase4_userspace_lookup_endpoint(broker,
+		control[10]);
+	control[62] = 1;
+	phase4_userspace_wait_control(broker, control, 0, 1);
+	if(control[15] != 0 || control[7] != 2 || control[8] != 2
+			|| control[11] == 0 || control[11] != control[12]
+			|| control[11] == control[13]
+			|| (control[11] & (MEM_4K - 1)) != 0
+			|| (control[13] & (MEM_4K - 1)) != 0)
+		panic("test: phase4 userspace policy result invalid");
 
-	registry_v1_t *registry = &g_phase4_registry;
-	registry_v1_init(registry, 0x44);
-	process_t *provider = NULL;
-	process_t *client = NULL;
-	if(process_capability_lookup(broker, control[1],
-			CAP_RIGHT_PROCESS_INSTALL_CAPABILITY, &provider) != 0
-			|| process_capability_lookup(broker, control[2],
-				CAP_RIGHT_PROCESS_INSTALL_CAPABILITY, &client) != 0)
-		panic("test: phase4 enrollment process lookup failed");
-	uint64_t provider_identity = provider->address_space.identity;
-	uint64_t client_identity = client->address_space.identity;
-	if(memory_object_map_fixed(&client->address_space, control_object,
-			TEST_REMAP_PROBE_VADDR,
-			MEMORY_PROT_READ | MEMORY_PROT_WRITE) != 0)
-		panic("test: phase4 client control map failed");
-	kobject_put(&provider->object);
-	if(registry_v1_enroll(registry, provider_identity, control[1], 0x501,
-			1, true) != REGISTRY_V1_OK
-			|| registry_v1_enroll(registry, client_identity, control[2], 0x502,
-				2, false) != REGISTRY_V1_OK)
-		panic("test: phase4 enrollment failed");
-
-	registry_v1_key_t key = phase4_registry_key(0);
-	uint64_t generation;
-	endpoint_t *wire_endpoint = phase4_lookup_endpoint(broker, control[21]);
-	endpoint_message_header_t wire_header;
-	uint32_t wire_size;
-	if(endpoint_receive(wire_endpoint, g_phase4_wire_message,
-			sizeof(g_phase4_wire_message), &wire_header, &wire_size) != 0
-			|| wire_size != sizeof(registry_v1_message_header_t))
-		panic("test: phase4 registry wire endpoint receive failed");
-	memset(&g_phase4_publish_descriptor, 0,
-		sizeof(g_phase4_publish_descriptor));
-	registry_v1_publish_descriptor_t *publish_descriptor =
-		&g_phase4_publish_descriptor.descriptor;
-	publish_descriptor->header.size =
-		sizeof(g_phase4_publish_descriptor);
-	publish_descriptor->header.version = 1;
-	publish_descriptor->name_length = key.name_length;
-	publish_descriptor->property_count = REGISTRY_V1_PROPERTY_MAX;
-	publish_descriptor->major = 1;
-	memcpy(publish_descriptor->interface_id, key.interface_id, 16);
-	memcpy(publish_descriptor->name, key.name, key.name_length);
-	publish_descriptor->listener_queue_depth = 4;
-	publish_descriptor->maximum_inline_bytes = 64;
-	publish_descriptor->maximum_queued_inline_bytes = 256;
-	publish_descriptor->provider_nonce = 0x111;
-	publish_descriptor->properties_offset = sizeof(*publish_descriptor);
-	registry_v1_property_t phase4_properties[REGISTRY_V1_PROPERTY_MAX];
-	phase4_registry_properties(phase4_properties);
-	for(uint8_t i = 0; i < REGISTRY_V1_PROPERTY_MAX; i++) {
-		registry_v1_property_record_t *property =
-			&g_phase4_publish_descriptor.properties[i];
-		property->key_length = phase4_properties[i].key_length;
-		property->value_length = phase4_properties[i].value_length;
-		memcpy(property->key, phase4_properties[i].key,
-			phase4_properties[i].key_length);
-		memcpy(property->value, phase4_properties[i].value,
-			phase4_properties[i].value_length);
-	}
-	registry_v1_dispatch_completion_t wire_completion = {
-		.listener_handle = control[3],
-		.lease_handle = control[17],
-	};
-	if(registry_v1_dispatch(registry, provider_identity,
-			g_phase4_wire_message, wire_size, publish_descriptor,
-			sizeof(g_phase4_publish_descriptor), &wire_completion,
-			&g_phase4_dispatch_output) != REGISTRY_V1_OK
-			|| g_phase4_dispatch_output.inline_size != 72
-			|| g_phase4_dispatch_output.opcode != REGISTRY_V1_PUBLISH_REPLY
-			|| memcmp(g_phase4_dispatch_output.inline_bytes + 16,
-				g_phase4_wire_message + 16, 8) != 0)
-		panic("test: phase4 registry wire publish dispatch failed");
-	memcpy(&generation, g_phase4_dispatch_output.inline_bytes + 40,
-		sizeof(generation));
-	if(generation != 1)
-		panic("test: phase4 wire publish generation failed");
-	endpoint_put(wire_endpoint);
-	registry_v1_connect_tx_t connect;
-	if(registry_v1_connect_prepare(registry, client_identity, &key, 1, 0, 1,
-			&connect) != REGISTRY_V1_OK || connect.listener != control[3])
-		panic("test: phase4 connect prepare failed");
-	connect.actual_rights = CAP_RIGHT_ENDPOINT_SEND | CAP_RIGHT_CLOSE;
-	connect.actual_flags = 0;
-	phase4_worker_context_t worker = { .broker = broker };
-	uint64_t client_handle;
-	if(registry_v1_worker_connect(registry, &connect,
-			&g_phase4_worker_backend, &worker, &client_handle, &generation)
-			!= REGISTRY_V1_OK || client_handle == 0 || generation != 1)
-		panic("test: phase4 connect commit failed");
-	control[4] = client_handle;
-	thread_t *client_thread = NULL;
-	if(thread_capability_lookup_inspect(broker, control[16],
-			CAP_RIGHT_THREAD_START, &client_thread) != 0)
-		panic("test: phase4 client thread lookup failed");
-	client_thread->saved_context->regs.rsi = client_handle;
-	kobject_put(&client_thread->object);
-
-	endpoint_limits_t watch_limits = {
-		.queue_depth = 1,
-		.maximum_inline_bytes = REGISTRY_V1_INLINE_MAX,
-		.maximum_queued_inline_bytes = REGISTRY_V1_INLINE_MAX,
-	};
-	endpoint_t *watch_endpoint = NULL;
-	if(endpoint_create(broker->resource_account, PROCESS_RESOURCE_ENDPOINT_FIXED,
-			PROCESS_RESOURCE_QUEUED_MESSAGE, &watch_limits, &watch_endpoint) != 0
-			|| endpoint_bind_owner(watch_endpoint, client) != 0)
-		panic("test: phase4 watch endpoint create failed");
-	cap_handle_t watch_source = CAP_HANDLE_INVALID;
-	if(capability_install(&broker->capabilities, endpoint_kobject(watch_endpoint),
-			CAP_RIGHT_ENDPOINT_SEND | CAP_RIGHT_ENDPOINT_RECEIVE
-				| CAP_RIGHT_ENDPOINT_INSPECT
-				| CAP_RIGHT_ENDPOINT_SHUTDOWN | CAP_RIGHT_DUPLICATE
-				| CAP_RIGHT_CLOSE, CAP_ENTRY_DELEGATABLE, &watch_source) != 0)
-		panic("test: phase4 watch source install failed");
-	uint64_t watch_client_handle = 0;
-	if(phase4_worker_derive(&worker, watch_source, control[2],
-			CAP_RIGHT_ENDPOINT_RECEIVE | CAP_RIGHT_ENDPOINT_SHUTDOWN
-				| CAP_RIGHT_CLOSE, 0, &watch_client_handle) != 0)
-		panic("test: phase4 watch client install failed");
-	registry_v1_key_t filter = { .name_length = 4, .name = "svc/" };
-	uint64_t watch;
-	if(registry_v1_watch_create(registry, client_identity, &filter, false,
-			watch_source, true, &watch) != REGISTRY_V1_OK)
-		panic("test: phase4 watch create failed");
-	uint32_t watch_sent;
-	if(registry_v1_worker_drain_watch(registry, watch,
-			&g_phase4_worker_backend, &worker, 1, &watch_sent)
-			!= REGISTRY_V1_WORKER_OK || watch_sent != 1)
-		panic("test: phase4 watch ADDED send failed");
-	endpoint_inspect_t watch_inspect;
-	if(endpoint_inspect(watch_endpoint, &watch_inspect) != 0
-			|| watch_inspect.queue_count != 1)
-		panic("test: phase4 watch ADDED not queued count=%u waiters=%u",
-			watch_inspect.queue_count, watch_inspect.receive_waiter_count);
-	control[23] = watch_client_handle;
-	control[22] = 1;
-
-	for(uint8_t i = 1; i < REGISTRY_V1_MAX_PUBLICATIONS; i++) {
-		registry_v1_key_t extra = phase4_registry_key(i);
-		registry_v1_publish_tx_t extra_tx;
-		if(registry_v1_publish_prepare_properties(registry, provider_identity,
-				&extra, 1, 0, phase4_properties, REGISTRY_V1_PROPERTY_MAX,
-				i + 1, 0, &extra_tx) != REGISTRY_V1_OK
-				|| registry_v1_publish_commit(registry, &extra_tx, 0x700 + i,
-					0x800 + i, NULL) != REGISTRY_V1_OK)
-			panic("test: phase4 watch fill failed index=%u", i);
-	}
-	registry_v1_key_t removed1 = phase4_registry_key(1);
-	registry_v1_key_t removed2 = phase4_registry_key(2);
-	if(registry_v1_unpublish(registry, provider_identity, &removed1, 1, 3)
-			!= REGISTRY_V1_OK
-			|| registry_v1_unpublish(registry, provider_identity, &removed2, 1, 3)
-				!= REGISTRY_V1_OK)
-		panic("test: phase4 watch overflow setup failed");
-
-	endpoint_t *old_listener = phase4_lookup_endpoint(broker, control[3]);
-	endpoint_t *old_lease = phase4_lookup_endpoint(broker, control[17]);
-	control[8] = 1;
-	phase4_wait_client_control(client, control, 24, 1);
-	if(registry_v1_worker_drain_watch(registry, watch,
-			&g_phase4_worker_backend, &worker, REGISTRY_V1_WATCH_QUEUE_DEPTH,
-			&watch_sent) != REGISTRY_V1_WORKER_AGAIN || watch_sent != 1)
-		panic("test: phase4 watch backpressure missing");
-	control[25] = 1;
-	phase4_wait_client_control(client, control, 35, 1);
-	if(registry_v1_worker_drain_watch(registry, watch,
-			&g_phase4_worker_backend, &worker, 1, &watch_sent)
-			!= REGISTRY_V1_WORKER_OK || watch_sent != 1)
-		panic("test: phase4 watch OVERFLOW send failed");
-	control[36] = 1;
-	phase4_wait_client_control(client, control, 26, 1);
-
-	registry_v1_worker_rescan_result_t rescan_result;
-	if(registry_v1_worker_rescan(registry, clocksource_ns(), client_identity,
-			watch, 0, registry->epoch, &g_phase4_worker_backend, &worker,
-			g_phase4_result_wire, &rescan_result) != REGISTRY_V1_OK
-			|| rescan_result.record_count != REGISTRY_V1_RESCAN_PAGE
-			|| rescan_result.wire_size != REGISTRY_V1_RESULT_WIRE_MAX
-			|| rescan_result.next_cursor == 0 || rescan_result.client_handle == 0)
-		panic("test: phase4 worker rescan first page failed");
-	control[27] = rescan_result.client_handle;
-	control[28] = rescan_result.record_count;
-	control[29] = 1;
-	phase4_wait_client_control(client, control, 30, 1);
-	if(registry_v1_worker_rescan(registry, clocksource_ns(), client_identity,
-			watch, rescan_result.next_cursor, registry->epoch,
-			&g_phase4_worker_backend, &worker, g_phase4_result_wire,
-			&rescan_result) != REGISTRY_V1_OK
-			|| rescan_result.record_count != REGISTRY_V1_MAX_PUBLICATIONS
-				- REGISTRY_V1_RESCAN_PAGE - 2
-			|| rescan_result.next_cursor != 0 || rescan_result.client_handle == 0)
-		panic("test: phase4 worker rescan second page failed");
-	for(size_t i = 0; i < REGISTRY_V1_MAX_CURSORS; i++)
-		if(registry->cursors[i].occupied)
-			panic("test: phase4 committed cursor was not cleaned up");
-	control[31] = rescan_result.client_handle;
-	control[32] = rescan_result.record_count;
-	control[33] = 1;
-	phase4_wait_client_control(client, control, 34, 1);
-	kobject_put(&client->object);
-	phase4_wait_control(broker, control, 9, 1);
-	endpoint_inspect_t old_inspect;
-	if(endpoint_inspect(old_listener, &old_inspect) != 0
-			|| !(old_inspect.state_flags & ENDPOINT_STATE_OWNER_DEATH_TRIGGERED))
-		panic("test: phase4 provider death did not close old listener");
-	endpoint_inspect_t old_lease_inspect;
-	if(endpoint_inspect(old_lease, &old_lease_inspect) != 0
-			|| !(old_lease_inspect.state_flags
-				& ENDPOINT_STATE_OWNER_DEATH_TRIGGERED))
-		panic("test: phase4 provider death did not close old lease");
-	registry_v1_provider_dead(registry, provider_identity, 2);
-	if(registry_v1_connect_prepare(registry, client_identity, &key, 1, 0, 0,
-			&connect) != REGISTRY_V1_NOT_FOUND)
-		panic("test: phase4 dead provider remained connectable");
-
-	phase4_wait_control(broker, control, 12, 1);
-	process_t *restart = NULL;
-	if(process_capability_lookup(broker, control[10],
-			CAP_RIGHT_PROCESS_INSTALL_CAPABILITY, &restart) != 0)
-		panic("test: phase4 restart process lookup failed");
-	uint64_t restart_identity = restart->address_space.identity;
-	kobject_put(&restart->object);
-	registry_v1_publish_tx_t publish;
-	if(registry_v1_enroll(registry, restart_identity, control[10], 0x503,
-			1, true) != REGISTRY_V1_OK
-			|| registry_v1_publish_prepare(registry, restart_identity, &key, 1, 1,
-				0x222, 1, &publish) != REGISTRY_V1_OK
-			|| registry_v1_publish_commit(registry, &publish, control[11],
-				control[19], &generation) != REGISTRY_V1_OK
-			|| generation != 2 || control[11] == control[3])
-		panic("test: phase4 restart generation/listener failed");
-	endpoint_inspect_t still_old;
-	if(endpoint_inspect(old_listener, &still_old) != 0
-			|| !(still_old.state_flags & ENDPOINT_STATE_OWNER_DEATH_TRIGGERED))
-		panic("test: phase4 old session redirected on restart");
-	endpoint_t *new_listener = phase4_lookup_endpoint(broker, control[11]);
-	endpoint_t *new_lease = phase4_lookup_endpoint(broker, control[19]);
-	endpoint_inspect_t new_inspect;
-	if(endpoint_inspect(new_listener, &new_inspect) != 0
-			|| (new_inspect.state_flags & ENDPOINT_STATE_OWNER_DEATH_TRIGGERED))
-		panic("test: phase4 new listener not live before restart commit");
-	endpoint_inspect_t new_lease_inspect;
-	if(endpoint_inspect(new_lease, &new_lease_inspect) != 0
-			|| (new_lease_inspect.state_flags
-				& ENDPOINT_STATE_OWNER_DEATH_TRIGGERED))
-		panic("test: phase4 new lease not live before restart commit");
-
-	supervisor_v1_t supervisor;
-	supervisor_v1_init(&supervisor, 2, TIME_1MS, 4 * TIME_1MS);
-	uint64_t restart_at;
-	if(!supervisor_v1_record_failure(&supervisor, clocksource_ns(), &restart_at)
-			|| restart_at == 0)
-		panic("test: phase4 supervisor backoff failed");
-	supervisor_v1_record_stable(&supervisor);
-	control[13] = 1;
-	phase4_wait_control(broker, control, 14, 1);
-	if(endpoint_inspect(new_listener, &new_inspect) != 0
-			|| !(new_inspect.state_flags & ENDPOINT_STATE_OWNER_DEATH_TRIGGERED))
-		panic("test: phase4 restart owner death did not close listener");
-	if(endpoint_inspect(new_lease, &new_lease_inspect) != 0
-			|| !(new_lease_inspect.state_flags
-				& ENDPOINT_STATE_OWNER_DEATH_TRIGGERED))
-		panic("test: phase4 restart owner death did not close lease");
-
+	endpoint_inspect_t inspect;
+	if(endpoint_inspect(old_listener, &inspect) != 0
+			|| !(inspect.state_flags & ENDPOINT_STATE_OWNER_DEATH_TRIGGERED))
+		panic("test: phase4 old listener remained live");
+	if(endpoint_inspect(old_lease, &inspect) != 0
+			|| !(inspect.state_flags & ENDPOINT_STATE_OWNER_DEATH_TRIGGERED))
+		panic("test: phase4 old lease remained live");
+	if(endpoint_inspect(new_listener, &inspect) != 0
+			|| !(inspect.state_flags & ENDPOINT_STATE_OWNER_DEATH_TRIGGERED))
+		panic("test: phase4 restarted listener remained live");
+	if(endpoint_inspect(new_lease, &inspect) != 0
+			|| !(inspect.state_flags & ENDPOINT_STATE_OWNER_DEATH_TRIGGERED))
+		panic("test: phase4 restarted lease remained live");
+	if(endpoint_inspect(accounting_probe, &inspect) != 0
+			|| inspect.lifecycle != SYSCALL_ENDPOINT_LIFECYCLE_LIVE)
+		panic("test: phase4 endpoint accounting probe invalid");
+	printk("test: phase4 mechanism observations owner-death=4 accounting=live\n");
 	endpoint_put(old_listener);
 	endpoint_put(old_lease);
 	endpoint_put(new_listener);
 	endpoint_put(new_lease);
-	endpoint_put(watch_endpoint);
-	(void)capability_close(&broker->capabilities, watch_source);
+	endpoint_put(accounting_probe);
+
+	control[63] = 1;
+	printk("test: phase4 control-page final PASS\n");
 	kobject_put(&broker_thread->object);
 	int64_t status = wait_for_process_dead(broker);
 	kobject_put(&broker->object);
@@ -1950,12 +1598,17 @@ static int64_t test_mapped_cap_exit(void) {
 
 	if(!process_begin_exit(process, 0))
 		panic("test: mapped-cap-exit begin failed");
-	/* 覆盖 queued process 被另一条路径同步 finalize 后的 reaper drain。 */
+	/*
+	 * 入队后 AP reaper 可以先取得 finalizer ownership；也可能由当前路径
+	 * 同步完成。两种顺序都必须由 process reaper drain 到 DEAD。
+	 */
 	process_retire(process);
-	if(process_finalize_if_quiescent(process) != 0
-			|| process_state_load(process) != PROCESS_DEAD)
+	int finalize_ret = process_finalize_if_quiescent(process);
+	if(finalize_ret != 0 && finalize_ret != -EBUSY)
 		panic("test: mapped capability prevented finalization");
 	process_reap(CAP_TABLE_DEFAULT_QUOTA);
+	if(process_state_load(process) != PROCESS_DEAD)
+		panic("test: mapped capability finalization did not drain");
 
 	kobject_put(&process->object);
 	return 0;
@@ -2109,7 +1762,8 @@ static int64_t test_inert_process_terminate(void) {
 			&process_handle) != 0
 			|| capability_install(&process->capabilities, &thread->object,
 				CAP_RIGHT_THREAD_INSPECT | CAP_RIGHT_CLOSE, 0,
-				&thread_handle) != 0)
+				&thread_handle) != 0
+			|| !address_space_try_reserve_operation(&process->address_space))
 		panic("test: lifecycle gate capability setup failed");
 
 	if(!process_begin_exit(process, 0))
@@ -2136,6 +1790,7 @@ static int64_t test_inert_process_terminate(void) {
 	if(capability_close(&process->capabilities, thread_handle) != 0
 			|| capability_close(&process->capabilities, process_handle) != 0)
 		panic("test: lifecycle gate capability cleanup failed");
+	address_space_release_active(&process->address_space);
 	kobject_put(&thread->object);
 	int64_t status = wait_for_process_dead(process);
 	kobject_put(&process->object);
@@ -2878,9 +2533,10 @@ static const test_case_t g_tests[] = {
 	{ "smoke",             test_smoke, 1 },
 	{ "thread_v2_tls",     test_thread_v2_tls, 1 },
 	{ "process_wait",      test_process_wait, 1 },
+	{ "common_abi",        test_common_abi, 1 },
 	{ "process_wait_dead_terminate", test_process_wait_dead_terminate, 1 },
 	{ "process_wait_revoke_terminate", test_process_wait_revoke_terminate, 1 },
-	{ "phase4_registry",   test_phase4_registry_spawn, 2 },
+	{ "phase4_registry",   test_phase4_userspace_registry, 2 },
 	{ "phase4_faults",     test_phase4_resource_endpoint_faults, 1 },
 	{ "copy_to_user",      test_copy_to_user, 1 },
 	{ "phase3_nonblocking", test_phase3_nonblocking, 1 },

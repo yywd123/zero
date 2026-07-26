@@ -1,14 +1,14 @@
 # Phase 4 V1 Init、Spawn 与 Registry ABI
 
-本文冻结 Phase 4 V1 的最小实现边界。事实基线是 clean commit `b687b98`，并以
+本文冻结 Phase 4 V1 的最小实现边界。当前通用 ABI 扩展事实基线是 clean commit `10d31e3`，并以
 `doc/roadmap/services.md`、`doc/roadmap/phases.md`、`doc/roadmap/defaults.md` 和 Phase 4 前置
 readiness 审查为长期语义来源。本文是公共头文件、ring 3 init/loader/registry 协议和实现 Gate
 之间的精确 review 边界。
 
 本文分为两类契约：syscall编号、rights、object type、kernel descriptor和production bootstrap layout
-已经进入SDK-facing `include/zero/abi.h`及公共kernel头，属于已实现冻结ABI；spawn和registry wire属于Phase 4.1
-candidate protocol，在进入独立public userspace wire header、被production endpoint service消费并通过
-端到端Gate前，不视为已发布ABI。实现若发现已发布数值冲突，必须停止编码并重新review，不能静默换号。
+已经进入SDK-facing `include/zero/abi.h`及公共kernel头，属于已实现冻结ABI；spawn和registry wire已进入
+Phase 4.1 shared public userspace header并由production endpoint actor消费，但当前仍是dirty实现协议，需在
+clean milestone Gate后才视为已发布ABI。实现若发现已发布数值冲突，必须停止编码并重新review，不能静默换号。
 
 ## 1. 目标与边界
 
@@ -17,6 +17,8 @@ Phase 4 V1 包含：
 - capability-visible resource domain，作为 process/endpoint factory authority 和资源记账边界。
 - `THREAD_CREATE` V2，增加两个初始整数参数和用户 FS base。
 - `PROCESS_WAIT`，阻塞等待稳定、可重复读取的 process exit record。
+- 通用 monotonic clock 和 versioned process inspect descriptor，供 ring 3 runtime
+  使用而不依赖 integration-only probe。
 - `ENDPOINT_CREATE` V2，允许显式选择 resource domain 和 optional lifetime owner。
 - production init bootstrap block，以及 init 的 self process、initial thread 和 root resource-domain
   capabilities。
@@ -38,6 +40,11 @@ Phase 4 V1 不包含：
   发布前设置。`PROCESS_CREATE_V2`、audit cookie、ABI identity、bootstrap data 和 capabilities 均不能
   设置、继承或转移该授权，普通 child 稳定返回 `-EPERM`，且拒绝发生在用户 buffer copy 之前。
 - resource-domain hierarchy重绑定、quota借贷、动态扩容、跨domain迁移或统计订阅。
+
+Production init 当前在 ready 前用确定性同步调度驱动单 enrollment：child 先 SEND request、
+再阻塞 RECEIVE reply，init 调用 `zero_registry_actor_v1_process_one()` 完成一次事务。actor 同时保留
+可调用的 `zero_registry_actor_v1_loop()`，但 ready 后扩展到多个并发 enrollment 时必须使用独立
+workers 或 waitset 做公平 multiplex；不得让一个 endpoint 的阻塞 receive 饿死其他 enrollment。
 - UTF-8 service name normalization、通配查询、持久 registry、分布式 registry 或多 namespace。
 
 ## 2. 已有 ABI 与空位检查
@@ -53,13 +60,13 @@ Phase 4 V1 不包含：
 因此 Phase 4 V1 选择：
 
 ```text
-syscall 35..37
+syscall 35..39
 KOBJECT_TYPE_RESOURCE_DOMAIN = 7
 rights bit 38..42
 ```
 
 进入公共头文件前必须搜索整个 `include/` 和 `src/`，并用 static assertions 再次证明这些位置仍为
-空位。若并行开发已占用任一数值，不得让两个名称共享编码，也不得移动 `0..37` 的既有 rights；应
+空位。若并行开发已占用任一数值，不得让两个名称共享编码，也不得移动 `0..39` 的既有 rights；应
 重新进行 ABI review。
 
 ## 3. Resource Domain 与 Factory Authority
@@ -177,6 +184,8 @@ V1 quota categories：
 | 35 | `RESOURCE_DOMAIN_CREATE` | 从 parent domain 创建 child domain |
 | 36 | `PROCESS_CREATE_V2` | 从 resource domain 创建 inert process |
 | 37 | `PROCESS_WAIT` | 等待 process DEAD 并读取 exit record |
+| 38 | `CLOCK_MONOTONIC` | 读取通用 monotonic nanoseconds |
+| 39 | `PROCESS_INSPECT_V2` | 读取稳定 state、identity 和 audit cookie |
 
 既有 syscall 保持原号：
 
@@ -197,8 +206,33 @@ V1 quota categories：
 | `RESOURCE_DOMAIN_CREATE` | descriptor pointer | unused | unused | unused | unused | unused | child domain handle |
 | `PROCESS_CREATE_V2` | descriptor pointer | unused | unused | unused | unused | unused | process handle |
 | `PROCESS_WAIT` | process handle | descriptor pointer | unused | unused | unused | unused | 0 |
+| `CLOCK_MONOTONIC` | unused | unused | unused | unused | unused | unused | non-negative ns |
+| `PROCESS_INSPECT_V2` | process handle | descriptor pointer | unused | unused | unused | unused | 0 |
 
 Unused registers被忽略。descriptor pointer必须 8-byte aligned。
+
+`CLOCK_MONOTONIC` 没有参数。结果以 nanoseconds 表示且不因 wall-clock 调整回退；若当前值无法用
+非负 `int64_t` 表示，稳定返回 `-EOVERFLOW`。QEMU integration 原有私有 monotonic probe 已移除，
+deadline 测试直接调用 syscall 38。
+
+`PROCESS_INSPECT_V2` 要求 process capability 具有 `PROCESS_INSPECT`。V1 descriptor固定输出前缀为
+64 bytes：
+
+| Offset | Size | Direction | Field |
+|---:|---:|---|---|
+| 0 | 4 | in/out | `size`，至少64且不超过4096 |
+| 4 | 2 | in/out | `version=1` |
+| 6 | 2 | in/out | `flags=0` |
+| 8 | 8 | in/out | `reserved0=0` |
+| 16 | 4 | out | stable `SYSCALL_PROCESS_STATE_*` |
+| 20 | 4 | in/out | `reserved1=0` |
+| 24 | 8 | out | non-reused `process_identity` |
+| 32 | 8 | out | process create `audit_cookie` |
+| 40 | 24 | in/out | `reserved2[3]=0` |
+
+内核先 copyin 并严格验证全部 reserved，再 lookup authority并形成 kernel-owned snapshot，最后一次
+fault-safe copyout。copyout `-EFAULT` 不消费、不修改 target，也不改变 capability authority，可用同一
+handle重试。旧 `PROCESS_INSPECT=22` 继续只返回 stable scalar state，编号和行为不变。
 
 ## 5. 通用 Descriptor 规则
 
@@ -569,6 +603,13 @@ reserve spawn-service request state
   failure。
 - spawn response只在 supervisor已取得 process wait authority并记录 child identity后返回成功。
 
+当前共享 `spawn_v1_transaction` backend在 `THREAD_START` 前通过
+`PROCESS_INSPECT_V2` 固化 process identity，并支持以 revocable `CAP_DERIVE`
+安装 process-self、thread-self和显式 source handle。production unauthorized-debug
+probe使用同一 native-image parser和transaction，但其最小 child不读取bootstrap block，
+因此该 probe请求零 bootstrap capabilities；这不改变共享transaction的self-capability
+construction能力。
+
 ### 12.3 Spawn Service Descriptor
 
 Spawn是 ring 3 protocol，不是 syscall。Phase 4 protocol完全不使用endpoint attachment。Client先通过
@@ -871,7 +912,7 @@ Registry V1使用现有跨process `CAP_DERIVE`/`CAP_MOVE` construction path，�
    provider process identity；provider不获得向registry任意安装capability的authority。
 2. `PUBLISH` 时registry使用`ENDPOINT_CREATE` V2创建listener和lease，resource domain由registry policy
    选择，两个endpoint的lifetime owner都设为provider process。
-3. Registry把listener `RECEIVE|SHUTDOWN`和lease `SEND|SHUTDOWN` derive到provider cap table；registry
+3. Registry把listener `RECEIVE|SHUTDOWN|CLOSE`和lease `SEND|SHUTDOWN|CLOSE` derive到provider cap table；registry
    保留listener `SEND|INSPECT|SHUTDOWN`和lease `RECEIVE|INSPECT|SHUTDOWN`。
 4. listener固定禁止attachment和slice bytes；业务session negotiation只使用provider协议的inline消息。
 5. connect成功时，registry从自己的listener source entry向enrolled client cap table derive attenuated
@@ -909,6 +950,16 @@ Registry只有在listener、lease、provider target slots、policy和record stor
 提交provider handles和publication record。失败不消耗generation，不留下provider handle或可connect的
 partial record。
 
+Actor在single-owner串行区内先完成core commit，再发送成功reply。Publish prepare必须预检generation floor
+和global sequence耗尽，使该owner不被打断时commit不再因资源条件失败。若已commit后reply send失败，actor
+执行显式unpublish compensation：保留已消耗的generation floor，提交带新global sequence的REMOVED事件，
+再撤销尚未交付的provider target branch并清理source handles。不得把generation倒退成“从未发生”。
+
+Target branch在成功reply交付后仅剩本地staging source的`CAP_CLOSE`。Close失败是可重试cleanup debt：target
+capability继续有效，已确认的publication/connect core状态不回滚，也不得对branch执行revoke。Prepare或reply
+失败需要rollback时，必须先`CAP_REVOKE`再`CAP_CLOSE`；任一步失败都保留branch ownership和transaction/debt，
+由actor后续`process_one()`/loop重试，不能关闭root source或清零状态伪装成功。
+
 Registry V1状态机遵循single-actor contract：所有public API必须由同一registry actor串行调用，异步
 capability安装、result构造和endpoint I/O只能发生在prepare与commit之间。实现提供owner assertion hook供
 host/runtime在每次状态入口验证actor归属；hook不是锁，也不得用于放宽串行调用要求。Publish/connect每次
@@ -934,13 +985,15 @@ authenticate enrolled client session
     -> select one LIVE publication under registry lock
     -> retain record/listener authority and generation
     -> release registry lock
-    -> derive attenuated endpoint capability into client
-    -> recheck record is same LIVE generation
-    -> reply with client-local handle + generation + selected version
+	-> derive attenuated endpoint capability into client
+	-> recheck record is same LIVE generation
+	-> commit connect transaction while actor ownership is still exclusive
+	-> reply with client-local handle + generation + selected version
 ```
 
-若final recheck发现owner death、unpublish或replacement：关闭刚安装的client entry并返回
-`PROVIDER_DEAD`或`STALE_GENERATION`。不得把旧record的handle标成新generation。
+若final recheck发现owner death、unpublish或replacement：撤销刚安装的target branch并返回
+`PROVIDER_DEAD`或`STALE_GENERATION`。撤销失败时保留branch和transaction ownership作为cleanup debt，重试
+成功前不得清零。不得把旧record的handle标成新generation。
 状态机输出必须设置`rollback_required`并保留installed client-local handle；同时保留prepare阶段实际选择的
 major/minor及attenuated rights/flags，使worker即使在final recheck失败后也能精确关闭entry并审计选择结果。
 
@@ -982,8 +1035,10 @@ Watch queue规则：
 
 V1当前实现rescan每页最多8条record，cursor是 registry生成的 opaque `uint64_t` snapshot cursor；cursor
 绑定watch identity、owner identity和snapshot sequence，最多存活5秒。Cursor保存创建时完整、immutable的
-record与properties，不保存publication slot。每页使用prepare/commit/abort，只有result slice已安装且reply已
-交付时才推进cursor；过期、不匹配或跨client使用返回`STALE_GENERATION`/`NOT_AUTHORIZED`，client从第一页
+record与properties，不保存publication slot。每页使用prepare/commit/abort；成功reply对应的cursor commit
+一旦完成即不回滚。随后本地result branch close失败只形成cleanup debt，client slice保持有效、协议仍返回成功，
+后续worker调用重试close。Reply尚未交付时的abort若revoke失败则保留branch与cursor transaction，重试成功前
+不推进cursor。过期、不匹配或跨client使用返回`STALE_GENERATION`/`NOT_AUTHORIZED`，client从第一页
 重试。当前固定内存实现最多同时保留4个snapshot cursor。
 
 ### 13.8 Restart 与 Registry 自身故障
@@ -1036,12 +1091,33 @@ Wire ABI limits：
 | watch queue | 16 events |
 | snapshot cursors | 4 |
 | concurrent connect transactions | 16 |
-| publication lease workers without waitset | production worker loop尚未实现 |
+| enrollment dispatch without waitset | ready前固定同步一次处理一个enrollment |
+| supervisor poll work per call | 固定budget，由caller提供且不创建无界worker |
 
 超过wire field能力返回 `-ERANGE` 或registry `INVALID_ARGUMENT`；超过policy quota返回 `-EDQUOT`/
 `RESOURCE_EXHAUSTED`；固定table/ring耗尽返回 `-ENOSPC`；allocator失败返回 `-ENOMEM`。实现不得通过
 无界链表、每请求永久thread或busy polling绕过limit。超过64个publication lease时，V1 registry必须
 拒绝新publish，等待Phase 6 waitset后再提高，而不是创建无界worker。
+
+### 14.1 Phase 4.1 Production 完成边界
+
+- production init、QEMU integration共用freestanding runtime、native image parser、spawn transaction、
+  registry actor和supervisor runtime；kernel service isolation静态Gate禁止production kernel/service引用
+  integration harness actor/backend。
+- 每个registry enrollment由request和reply两个单向endpoint组成。inline request携带descriptor token，
+  actor只接受enrollment中预登记的token/slice，映射后复制到私有snapshot，再执行publish/connect等解析。
+- production ready闭环覆盖provider/client spawn、publish/connect、provider death withdrawal、nonblocking
+  process inspect/wait、generation 2 republish和old session no redirect。
+- supervisor terminate/wait/unenroll/close及registry target/source branch rollback允许形成有界、可重试
+  cleanup debt；已提交publication/connect不因staging close失败回滚，未交付branch则保持ownership直到
+  revoke/close补偿完成。
+- watch/overflow/rescan core、wire codec、immutable snapshot/result-slice和host worker prepare/commit/abort
+  已完成。当前production ready smoke没有实际发送`WATCH_CREATE`/`RESCAN`，所以该smoke不构成production
+  watch/rescan端到端证据。
+- Phase 4.1没有waitset。固定同步调度与worker上限是当前production约束；增加公平多enrollment、watch或
+  lease multiplex必须以Phase 6 waitset为前置Gate。
+- 当前host test count为`28/28`，QEMU integration表为`52 tests`。这些dirty软件/QEMU事实不宣称
+  非OVMF或真机硬件验证。
 
 ## 15. Error 与 Terminal Mapping
 
@@ -1120,7 +1196,7 @@ process DYING + stable primary exit record
 
 公共头文件实现时至少加入：
 
-- syscall `35/36/37` 数值 assertions，且 `FUTEX_WAKE==34`。
+- syscall `35..39` 数值 assertions，且 `FUTEX_WAKE==34`。
 - `KOBJECT_TYPE_RESOURCE_DOMAIN==7`、`KOBJECT_TYPE_LAST==7`。
 - rights bit `38..42` 与既有mask互不重叠，`PROCESS_START_RESERVED==BIT(18)`保持不变。
 - 所有 descriptor/record 的 `sizeof`、`_Alignof==8` 和本文列出的每个关键 `offsetof`。
@@ -1158,6 +1234,8 @@ packing选项偶然通过。禁止使用 `#pragma pack` 修正错误layout；字
 - syscall/object type/rights/descriptor/registry wire static assertions全部通过。
 - unknown version/flags、non-zero reserved、short/oversize descriptor、unaligned pointer和overflow均返回
   指定错误。
+- ring 3 实际调用 syscall 38/39，验证 monotonic 非负不回退、inspect authority/layout、旧 syscall 22、
+  reserved/alignment/version错误以及 copyout fault 后重试。
 - legacy syscall `0..34` 和 Phase 3 aggregate Gate无回归。
 - `THREAD_CREATE` V1 binary仍得到FS=0、initial args=0；V2参数和FS base在1/2/4/8 CPU切换后保持。
 - `ENDPOINT_CREATE` V1 owner/account语义不变；V2 zero owner确实不因creator death自动shutdown。
@@ -1219,3 +1297,7 @@ Phase 4 V1 的内核职责止于resource/factory authority、精确construction�
 owner-bound endpoint和production init bootstrap。Spawn原子性由ring 3在唯一`THREAD_START`提交点周围
 组织；registry的名称、policy、generation、watch和restart全部留在ring 3。V1不通过新增内核spawn/
 registry syscall或扩大endpoint attachment类型来绕过这些边界。
+
+Phase 4.1当前dirty实现已满足shared runtime/native image/spawn、production registry actor和supervisor
+lifecycle完成边界；正式ABI发布与milestone仍要求clean commit及完整Gate。Production watch/rescan真实
+smoke、waitset并发扩展和真机硬件证据不包含在该完成声明中。

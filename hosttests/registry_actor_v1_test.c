@@ -1,0 +1,182 @@
+#include <stdio.h>
+#include <string.h>
+
+#include <zero/registry_actor_v1.h>
+
+typedef struct fake_syscalls {
+	uint64_t numbers[128];
+	uint64_t handles[128];
+	uint32_t count;
+	uint64_t failure_numbers[8];
+	int64_t failure_results[8];
+	uint32_t failure_count;
+	uint32_t failure_index;
+} fake_syscalls_t;
+
+static fake_syscalls_t fake;
+
+static void fail_next(uint64_t number, int64_t result) {
+	uint32_t index = fake.failure_count++;
+	fake.failure_numbers[index] = number;
+	fake.failure_results[index] = result;
+}
+
+int64_t zero_syscall6(uint64_t number, uint64_t argument0,
+		uint64_t argument1, uint64_t argument2, uint64_t argument3,
+		uint64_t argument4, uint64_t argument5) {
+	(void)argument1;
+	(void)argument2;
+	(void)argument3;
+	(void)argument4;
+	(void)argument5;
+	uint32_t index = fake.count++;
+	fake.numbers[index] = number;
+	fake.handles[index] = argument0;
+	if(fake.failure_index < fake.failure_count
+			&& fake.failure_numbers[fake.failure_index] == number)
+		return fake.failure_results[fake.failure_index++];
+	return 0;
+}
+
+int64_t zero_cap_revoke(uint64_t handle) {
+	return zero_syscall6(SYSCALL_CAP_REVOKE, handle, 0, 0, 0, 0, 0);
+}
+
+int64_t zero_cap_close(uint64_t handle) {
+	return zero_syscall6(SYSCALL_CAP_CLOSE, handle, 0, 0, 0, 0, 0);
+}
+
+int64_t zero_endpoint_create_v2(
+		const syscall_endpoint_create_descriptor_v2_t *descriptor) {
+	return zero_syscall6(SYSCALL_ENDPOINT_CREATE, (uintptr_t)descriptor,
+		0, 0, 0, 0, 0);
+}
+
+int64_t zero_endpoint_send(uint64_t endpoint,
+		const syscall_endpoint_send_descriptor_t *descriptor) {
+	return zero_syscall6(SYSCALL_ENDPOINT_SEND, endpoint,
+		(uintptr_t)descriptor, 0, 0, 0, 0);
+}
+
+int64_t zero_endpoint_receive(uint64_t endpoint,
+		syscall_endpoint_receive_descriptor_t *descriptor) {
+	return zero_syscall6(SYSCALL_ENDPOINT_RECEIVE, endpoint,
+		(uintptr_t)descriptor, 0, 0, 0, 0);
+}
+
+int64_t zero_memory_map(uint64_t memory, uintptr_t address,
+		uint64_t protections) {
+	return zero_syscall6(SYSCALL_MEMORY_MAP, memory, address, protections,
+		0, 0, 0);
+}
+
+int64_t zero_memory_unmap(uint64_t memory) {
+	return zero_syscall6(SYSCALL_MEMORY_UNMAP, memory, 0, 0, 0, 0, 0);
+}
+
+__attribute__((noreturn)) void process_exit(uint64_t status) {
+	(void)status;
+	__builtin_trap();
+}
+
+static int check(bool condition, const char *message) {
+	if(condition) return 0;
+	fprintf(stderr, "registry actor test: %s\n", message);
+	return 1;
+}
+
+static zero_registry_actor_v1_enrollment_t enrollment(uint64_t identity) {
+	return (zero_registry_actor_v1_enrollment_t) {
+		.identity = identity,
+		.process_install_capability = 10,
+		.request_receive_endpoint = 11,
+		.reply_send_endpoint = 12,
+		.descriptor_slice = 13,
+		.descriptor_memory = 14,
+		.descriptor_token = 15,
+		.descriptor_scratch_address = ZERO_PAGE_SIZE,
+		.descriptor_size = ZERO_PAGE_SIZE,
+	};
+}
+
+static int source_fault_test(void) {
+	zero_registry_actor_v1_t actor;
+	zero_registry_actor_v1_init(&actor, 1, 2);
+	zero_registry_actor_v1_enrollment_t item = enrollment(20);
+	if(check(zero_registry_actor_v1_enroll(&actor, &item) == REGISTRY_V1_OK,
+			"enroll for cleanup fault test")) return 1;
+	fail_next(SYSCALL_CAP_REVOKE, -SYSCALL_EBUSY);
+	fail_next(SYSCALL_CAP_CLOSE, -SYSCALL_EIO);
+	if(check(zero_registry_actor_v1_unenroll(&actor, item.identity)
+			== REGISTRY_V1_OK, "core removal survives cleanup faults")) return 1;
+	if(check(actor.cleanup_debts[0].handle == 11
+			&& actor.cleanup_debts[0].stage == 1
+			&& actor.cleanup_debts[1].handle == 12
+			&& actor.cleanup_debts[1].stage == 2,
+			"source revoke and close phases are recorded")) return 1;
+	uint32_t retry_start = fake.count;
+	if(check(zero_registry_actor_v1_maintenance(&actor) == 0,
+			"maintenance retries cleanup debt")) return 1;
+	bool revoked_11 = false;
+	bool revoked_12 = false;
+	bool closed_12 = false;
+	for(uint32_t i = retry_start; i < fake.count; i++) {
+		if(fake.numbers[i] == SYSCALL_CAP_REVOKE && fake.handles[i] == 11)
+			revoked_11 = true;
+		if(fake.numbers[i] == SYSCALL_CAP_REVOKE && fake.handles[i] == 12)
+			revoked_12 = true;
+		if(fake.numbers[i] == SYSCALL_CAP_CLOSE && fake.handles[i] == 12)
+			closed_12 = true;
+	}
+	return check(revoked_11 && closed_12 && !revoked_12,
+		"close-stage retry does not revoke an invalid source handle");
+}
+
+static int reservation_test(void) {
+	memset(&fake, 0, sizeof(fake));
+	zero_registry_actor_v1_t actor;
+	zero_registry_actor_v1_init(&actor, 1, 2);
+	zero_registry_actor_v1_enrollment_t item = enrollment(30);
+	if(check(zero_registry_actor_v1_enroll(&actor, &item) == REGISTRY_V1_OK,
+			"enroll for reservation test")) return 1;
+	for(size_t i = 0; i < ZERO_REGISTRY_ACTOR_V1_MAX_CLEANUP_DEBTS; i++)
+		actor.cleanup_debts[i].handle = 100 + i;
+	if(check(zero_registry_actor_v1_unenroll(&actor, item.identity)
+			== REGISTRY_V1_RESOURCE_EXHAUSTED,
+			"full debt rejects mutation before ownership removal")) return 1;
+	bool actor_owned = actor.enrollments[0].occupied;
+	bool core_owned = false;
+	for(size_t i = 0; i < REGISTRY_V1_MAX_ENROLLMENTS; i++)
+		if(actor.core.enrollments[i].occupied
+				&& actor.core.enrollments[i].identity == item.identity)
+			core_owned = true;
+	return check(actor_owned && core_owned && fake.count == 0,
+		"reservation failure preserves actor and core ownership");
+}
+
+static int scratch_ownership_test(void) {
+	memset(&fake, 0, sizeof(fake));
+	zero_registry_actor_v1_t actor;
+	zero_registry_actor_v1_init(&actor, 1, 2);
+	zero_registry_actor_v1_enrollment_t first = enrollment(40);
+	zero_registry_actor_v1_enrollment_t second = enrollment(41);
+	second.process_install_capability++;
+	second.request_receive_endpoint++;
+	second.reply_send_endpoint++;
+	second.descriptor_slice++;
+	second.descriptor_memory++;
+	second.descriptor_token++;
+	if(check(zero_registry_actor_v1_enroll(&actor, &first) == REGISTRY_V1_OK,
+			"first scratch owner enrolls")) return 1;
+	if(check(zero_registry_actor_v1_enroll(&actor, &second)
+			== REGISTRY_V1_INVALID_ARGUMENT,
+			"active enrollments cannot share scratch")) return 1;
+	if(check(zero_registry_actor_v1_unenroll(&actor, first.identity)
+			== REGISTRY_V1_OK, "first scratch owner unenrolls")) return 1;
+	return check(zero_registry_actor_v1_enroll(&actor, &second) == REGISTRY_V1_OK,
+		"scratch is reusable after unenroll cleanup");
+}
+
+int main(void) {
+	return source_fault_test() || reservation_test() || scratch_ownership_test();
+}

@@ -27,6 +27,16 @@
   registry状态机/codec/worker core和restart-backoff policy。通用spawn service、native loader、registry
   endpoint loop和真实supervisor lifecycle属于Phase 4.1，不计入该snapshot。milestone snapshot已归档到
   `milestone-snapshots/88d9a93d346bc8ddbdd04d3658ddbad586214a96/`。
+- 当前dirty Phase 4.1实现已完成共享freestanding runtime、受限native image、production spawn transaction、
+  registry actor和supervisor lifecycle闭环。公共syscall新增`CLOCK_MONOTONIC=38`和
+  `PROCESS_INSPECT_V2=39`。
+- production registry enrollment使用request/reply两个单向endpoint；descriptor以token引用预安装只读
+  slice，actor一次映射并复制snapshot后dispatch。publish/connect、provider death撤销、generation 2
+  restart和old session no redirect已接入production init。
+- supervisor以nonblocking process-wait poll推进，失败补偿和handle关闭形成有界可重试cleanup debt。
+  watch/rescan core、wire和host事务已完成，但当前production ready smoke没有执行真实watch/rescan。
+- integration userspace复用production runtime/service组件，并有kernel service isolation静态检查。当前没有
+  waitset，固定同步调度/worker上限继续有效，扩大并发处理仍是Phase 6 gate。
 
 ## 已完成能力
 
@@ -122,7 +132,7 @@ ACTIVE -> DRAINING -> QUIESCENT -> DEAD
   cycle，以及关中断syscall等待user-return writer时无法响应TLB mailbox的进展环；后者现在协作服务
   本CPU pending TLB request，仍保留完整target/PGD校验和ACK。
 
-## 当前 Phase 4.0 候选验证
+## 当前 Phase 4 验证
 
 - Host tests：`24/24`，新增resource domain、registry/spawn/supervisor V1、capability MOVE层级
   accounting和Phase 4 fault transaction model。
@@ -138,6 +148,19 @@ ACTIVE -> DRAINING -> QUIESCENT -> DEAD
 - Production init由tracked NASM+C源码构建，实际链接registry core和restart-backoff policy；exact-hash production
   EFI在TCG下启动，普通child不能使用bootstrap-only `DEBUG_WRITE`，init输出唯一ready marker后通过
   futex阻塞。该Gate只证明bootstrap和core smoke，不证明registry/spawn/supervisor service loop。
+
+当前dirty Phase 4.1增量：
+
+- Host tests：`28/28`；QEMU integration表：`52 tests`。
+- production ready路径链接共享runtime/native-image/spawn/registry actor/supervisor runtime，创建provider和
+  client，通过双单向control endpoint和descriptor token/snapshot完成publish/connect；provider death后
+  nonblocking wait/cleanup/restart产生generation 2，旧listener/session不指向新provider。
+- integration Phase 4 userspace复用上述production组件；kernel service isolation检查用于防止kernel harness
+  成为另一套registry/supervisor实现。
+- registry watch/overflow/rescan core、wire codec、immutable snapshot/result-slice和host worker事务已覆盖；
+  production ready smoke当前没有发送真实`WATCH_CREATE`/`RESCAN`，因此没有production watch/rescan端到端
+  smoke声明。
+- 这些是dirty工作树的软件/QEMU实现状态，不是clean milestone，也不宣称真机硬件验证。
 
 ## Phase 2 历史验证
 
@@ -174,14 +197,13 @@ QEMU/q35/OVMF Gate 不替代以下外部证据：
 
 ## 下一阶段
 
-1. 按Phase 4.1继续推进受限native image loader、production registry endpoint loop、真实process-wait
-   supervisor和服务拆分。
-2. Phase 4.1应让integration guest复用production userspace runtime；kernel harness只保留fault injection、
-   timeout、leak和底层invariant观察，不再充当registry actor/backend。
-3. 并行推进并归档正式硬件矩阵；它不替代也不阻塞已经明确的软件架构工作。
-4. waitset/call/completion仍保留到Phase 6，并以前述wait operation重构为前置Gate。
-5. Syscall interception和外部ABI兼容只保留已确认roadmap设计，等待Phase 6、VFS和service前置机制。
-6. 扩大 CPU、mapping 或实时目标前，再实施 resident mask、range shootdown、kernel paging lock-domain
+1. 将当前Phase 4.1 dirty完成态提交为clean候选并运行完整software/QEMU milestone Gate；硬件矩阵独立推进。
+2. 若要把watch/rescan写入production ready端到端证据，增加真实`WATCH_CREATE`/overflow/`RESCAN` smoke，
+   在实际运行前不升级现有声明。
+3. waitset/call/completion仍保留到Phase 6；无waitset时继续固定同步调度和worker上限，扩大registry并发
+   enrollment/watch/lease处理必须以waitset为前置Gate。
+4. Syscall interception和外部ABI兼容只保留已确认roadmap设计，等待Phase 6、VFS和service前置机制。
+5. 扩大 CPU、mapping 或实时目标前，再实施 resident mask、range shootdown、kernel paging lock-domain
    cleanup和derivation lock分片。
 
 ## 相关文档

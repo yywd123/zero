@@ -94,7 +94,7 @@ if [ "${#nonce}" -ne 64 ] || [ "${#expected_nonce}" -ne 64 ] || \
 	exit 1
 fi
 
-authoritative_gate_profile='build-matrix,release-guest-100,interleaving-10,ahci-injection,phase4-fault-gate,efi-relocation,xapic-fallback,fatal-stop,partial-ap-fatal-stop-x2apic-and-xapic,release-topology-1-2-4-8,production-static-full-commit,production-smoke-exact-hash'
+authoritative_gate_profile='registry-backend-host-gcc-clang,registry-actor-host-gcc-clang,supervisor-backend-host-gcc-clang,build-matrix,integration-artifacts-release-gcc-clang,release-guest-100,interleaving-10,ahci-injection,phase4-fault-gate,efi-relocation,xapic-fallback,fatal-stop,partial-ap-fatal-stop-x2apic-and-xapic,release-topology-1-2-4-8,production-static-full-commit,production-smoke-exact-hash'
 build_platform=${MILESTONE_BUILD_PLATFORM:-}
 build_arch=${MILESTONE_ARCH:-}
 case $build_platform in

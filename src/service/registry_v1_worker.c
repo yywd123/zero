@@ -2,10 +2,6 @@
 
 #include "registry_v1_internal.h"
 
-static void watch_remove(registry_v1_watch_t *watch) {
-	if(watch) bytes_zero(watch, sizeof(*watch));
-}
-
 int registry_v1_worker_drain_watch(registry_v1_t *registry,
 		uint64_t watch_identity, const registry_v1_worker_backend_t *backend,
 		void *backend_context, uint32_t budget, uint32_t *out_sent) {
@@ -49,7 +45,6 @@ int registry_v1_worker_drain_watch(registry_v1_t *registry,
 			return REGISTRY_V1_WORKER_AGAIN;
 		}
 		if(result == REGISTRY_V1_WORKER_CLOSED) {
-			watch_remove(watch);
 			if(out_sent) *out_sent = sent;
 			return REGISTRY_V1_WORKER_CLOSED;
 		}
@@ -82,8 +77,27 @@ registry_v1_status_t registry_v1_worker_connect(registry_v1_t *registry,
 		uint64_t *out_client_handle, uint64_t *out_generation) {
 	if(out_client_handle) *out_client_handle = 0;
 	if(out_generation) *out_generation = 0;
+	if(transaction && transaction->cleanup_pending && backend) {
+		if((transaction->cleanup_rollback
+				&& !backend->capability_branch_rollback)
+				|| (!transaction->cleanup_rollback
+					&& !backend->capability_branch_commit))
+			return transaction->cleanup_status;
+		int cleanup = transaction->cleanup_rollback
+			? backend->capability_branch_rollback(backend_context,
+				transaction->cleanup_branch)
+			: backend->capability_branch_commit(backend_context,
+				transaction->cleanup_branch);
+		if(cleanup != 0) return transaction->cleanup_status;
+		transaction->cleanup_pending = false;
+		transaction->cleanup_branch = 0;
+		if(transaction->cleanup_rollback)
+			registry_v1_connect_abort(registry, transaction);
+		return transaction->cleanup_status;
+	}
 	if(!registry || !transaction || !transaction->active || !backend
-			|| !backend->capability_derive || !backend->capability_close
+			|| (!backend->capability_branch_prepare
+				&& (!backend->capability_derive || !backend->capability_close))
 			|| transaction->actual_rights == 0) {
 		if(registry && transaction) registry_v1_connect_abort(registry,
 			transaction);
@@ -96,12 +110,28 @@ registry_v1_status_t registry_v1_worker_connect(registry_v1_t *registry,
 		return REGISTRY_V1_NOT_AUTHORIZED;
 	}
 	uint64_t installed_handle = 0;
-	if(backend->capability_derive(backend_context, transaction->listener,
+	uint64_t branch = 0;
+	int derive_result = backend->capability_branch_prepare
+		? backend->capability_branch_prepare(backend_context, transaction->listener,
 			client->install_capability, transaction->actual_rights,
-			transaction->actual_flags, &installed_handle) != 0
+			transaction->actual_flags, &branch, &installed_handle)
+		: backend->capability_derive(backend_context, transaction->listener,
+			client->install_capability, transaction->actual_rights,
+			transaction->actual_flags, &installed_handle);
+	if(derive_result != 0
 			|| installed_handle == 0) {
-		if(installed_handle) (void)backend->capability_close(backend_context,
-			client->install_capability, installed_handle);
+		if(branch && backend->capability_branch_rollback) {
+			if(backend->capability_branch_rollback(backend_context, branch) != 0) {
+				transaction->cleanup_branch = branch;
+				transaction->cleanup_status = REGISTRY_V1_RESOURCE_EXHAUSTED;
+				transaction->cleanup_rollback = true;
+				transaction->cleanup_pending = true;
+				return REGISTRY_V1_RESOURCE_EXHAUSTED;
+			}
+		}
+		else if(installed_handle && backend->capability_close)
+			(void)backend->capability_close(backend_context,
+				client->install_capability, installed_handle);
 		registry_v1_connect_abort(registry, transaction);
 		return REGISTRY_V1_RESOURCE_EXHAUSTED;
 	}
@@ -109,9 +139,26 @@ registry_v1_status_t registry_v1_worker_connect(registry_v1_t *registry,
 	registry_v1_status_t status = registry_v1_connect_commit(registry,
 		transaction, installed_handle, out_client_handle, &generation);
 	if(status != REGISTRY_V1_OK) {
-		(void)backend->capability_close(backend_context,
-			client->install_capability, installed_handle);
+		if(branch && backend->capability_branch_rollback) {
+			if(backend->capability_branch_rollback(backend_context, branch) != 0) {
+				transaction->cleanup_branch = branch;
+				transaction->cleanup_status = status;
+				transaction->cleanup_rollback = true;
+				transaction->cleanup_pending = true;
+				return status;
+			}
+		}
+		else if(backend->capability_close)
+			(void)backend->capability_close(backend_context,
+				client->install_capability, installed_handle);
 		return status;
+	}
+	if(branch && (!backend->capability_branch_commit
+			|| backend->capability_branch_commit(backend_context, branch) != 0)) {
+		transaction->cleanup_branch = branch;
+		transaction->cleanup_status = REGISTRY_V1_OK;
+		transaction->cleanup_rollback = false;
+		transaction->cleanup_pending = true;
 	}
 	if(out_generation) *out_generation = generation;
 	return REGISTRY_V1_OK;
@@ -163,23 +210,27 @@ static registry_v1_status_t snapshot_wire_serialize(
 	return REGISTRY_V1_OK;
 }
 
-registry_v1_status_t registry_v1_worker_rescan(registry_v1_t *registry,
+registry_v1_status_t registry_v1_worker_rescan_prepare(registry_v1_t *registry,
 		uint64_t now_ns, uint64_t client_identity, uint64_t watch_identity,
 		uint64_t cursor, uint64_t expected_epoch,
 		const registry_v1_worker_backend_t *backend, void *backend_context,
 		uint8_t wire_buffer[REGISTRY_V1_RESULT_WIRE_MAX],
+		registry_v1_worker_rescan_tx_t *transaction,
 		registry_v1_worker_rescan_result_t *out_result) {
 	if(out_result) bytes_zero(out_result, sizeof(*out_result));
-	if(!registry || !backend || !backend->capability_close
+	if(transaction) bytes_zero(transaction, sizeof(*transaction));
+	if(!registry || !backend
 			|| !backend->result_slice_create || !backend->result_slice_seal
-			|| !backend->result_slice_install || !wire_buffer || !out_result)
+			|| (!backend->result_slice_install_prepare
+				&& (!backend->result_slice_install || !backend->capability_close))
+			|| !wire_buffer || !transaction || !out_result)
 		return REGISTRY_V1_INVALID_ARGUMENT;
 	registry_v1_enrollment_t *client = enrollment_find(registry, client_identity);
 	if(!client) return REGISTRY_V1_NOT_AUTHORIZED;
-	registry_v1_rescan_tx_t transaction;
 	registry_v1_rescan_page_t page;
 	registry_v1_status_t status = registry_v1_rescan_prepare(registry, now_ns,
-		client_identity, watch_identity, cursor, expected_epoch, &transaction,
+		client_identity, watch_identity, cursor, expected_epoch,
+		&transaction->cursor,
 		&page);
 	if(status != REGISTRY_V1_OK) return status;
 	uint32_t wire_size = 0;
@@ -194,20 +245,32 @@ registry_v1_status_t registry_v1_worker_rescan(registry_v1_t *registry,
 			&& backend->result_slice_seal(backend_context, source_handle) != 0)
 		status = REGISTRY_V1_INTERNAL_ERROR;
 	if(status == REGISTRY_V1_OK && source_handle
-			&& (backend->result_slice_install(backend_context, source_handle,
-				client->install_capability, &client_handle) != 0
+			&& ((backend->result_slice_install_prepare
+				? backend->result_slice_install_prepare(backend_context, source_handle,
+					client->install_capability, &transaction->capability_branch,
+					&client_handle)
+				: backend->result_slice_install(backend_context, source_handle,
+					client->install_capability, &client_handle)) != 0
 				|| client_handle == 0))
 		status = REGISTRY_V1_RESOURCE_EXHAUSTED;
-	if(status == REGISTRY_V1_OK)
-		status = registry_v1_rescan_commit(registry, &transaction);
-	else
-		registry_v1_rescan_abort(registry, &transaction);
-	if(source_handle) (void)backend->capability_close(backend_context, 0,
-		source_handle);
-	if(status != REGISTRY_V1_OK && client_handle)
-		(void)backend->capability_close(backend_context,
-			client->install_capability, client_handle);
+	if(source_handle && backend->capability_close)
+		(void)backend->capability_close(backend_context, 0, source_handle);
+	if(status != REGISTRY_V1_OK) {
+		if(transaction->capability_branch && backend->capability_branch_rollback
+				&& backend->capability_branch_rollback(backend_context,
+					transaction->capability_branch) != 0) {
+			transaction->cleanup_status = status;
+			transaction->rollback_pending = true;
+			transaction->active = true;
+			return status;
+		}
+		else if(client_handle && backend->capability_close)
+			(void)backend->capability_close(backend_context,
+				client->install_capability, client_handle);
+		registry_v1_rescan_abort(registry, &transaction->cursor);
+	}
 	if(status != REGISTRY_V1_OK) return status;
+	transaction->active = true;
 	out_result->client_handle = client_handle;
 	out_result->snapshot_sequence = page.snapshot_sequence;
 	out_result->next_cursor = page.next_cursor;
@@ -215,4 +278,82 @@ registry_v1_status_t registry_v1_worker_rescan(registry_v1_t *registry,
 	out_result->record_count = page.count;
 	out_result->wire_size = wire_size;
 	return REGISTRY_V1_OK;
+}
+
+registry_v1_status_t registry_v1_worker_rescan_commit(registry_v1_t *registry,
+		const registry_v1_worker_backend_t *backend, void *backend_context,
+		registry_v1_worker_rescan_tx_t *transaction) {
+	if(!registry || !backend || !transaction || !transaction->active)
+		return REGISTRY_V1_INVALID_ARGUMENT;
+	if(transaction->rollback_pending) {
+		if(!backend->capability_branch_rollback
+				|| backend->capability_branch_rollback(backend_context,
+					transaction->capability_branch) != 0)
+			return transaction->cleanup_status;
+		transaction->capability_branch = 0;
+		transaction->rollback_pending = false;
+		transaction->active = false;
+		return transaction->cleanup_status;
+	}
+	if(transaction->cursor_committed) {
+		if(transaction->capability_branch
+				&& backend->capability_branch_commit(backend_context,
+					transaction->capability_branch) != 0)
+			return REGISTRY_V1_OK;
+		transaction->capability_branch = 0;
+		transaction->active = false;
+		return REGISTRY_V1_OK;
+	}
+	registry_v1_status_t status = registry_v1_rescan_commit(registry,
+		&transaction->cursor);
+	if(status != REGISTRY_V1_OK && transaction->capability_branch
+			&& backend->capability_branch_rollback) {
+		if(backend->capability_branch_rollback(backend_context,
+				transaction->capability_branch) != 0) {
+			transaction->cleanup_status = status;
+			transaction->rollback_pending = true;
+			return status;
+		}
+	}
+	else if(status == REGISTRY_V1_OK && transaction->capability_branch
+			&& (!backend->capability_branch_commit
+				|| backend->capability_branch_commit(backend_context,
+					transaction->capability_branch) != 0)) {
+		transaction->cursor_committed = true;
+		return REGISTRY_V1_OK;
+	}
+	transaction->capability_branch = 0;
+	transaction->active = false;
+	return status;
+}
+
+void registry_v1_worker_rescan_abort(registry_v1_t *registry,
+		const registry_v1_worker_backend_t *backend, void *backend_context,
+		registry_v1_worker_rescan_tx_t *transaction) {
+	if(!transaction || !transaction->active) return;
+	if(transaction->capability_branch && backend
+			&& backend->capability_branch_rollback
+			&& backend->capability_branch_rollback(backend_context,
+				transaction->capability_branch) != 0) {
+		transaction->rollback_pending = true;
+		return;
+	}
+	transaction->capability_branch = 0;
+	registry_v1_rescan_abort(registry, &transaction->cursor);
+	transaction->active = false;
+}
+
+registry_v1_status_t registry_v1_worker_rescan(registry_v1_t *registry,
+		uint64_t now_ns, uint64_t client_identity, uint64_t watch_identity,
+		uint64_t cursor, uint64_t expected_epoch,
+		const registry_v1_worker_backend_t *backend, void *backend_context,
+		uint8_t wire_buffer[REGISTRY_V1_RESULT_WIRE_MAX],
+		registry_v1_worker_rescan_result_t *out_result) {
+	registry_v1_worker_rescan_tx_t transaction;
+	registry_v1_status_t status = registry_v1_worker_rescan_prepare(registry,
+		now_ns, client_identity, watch_identity, cursor, expected_epoch, backend,
+		backend_context, wire_buffer, &transaction, out_result);
+	if(status != REGISTRY_V1_OK) return status;
+	return registry_v1_worker_rescan_commit(registry, backend, backend_context,
+		&transaction);
 }

@@ -3,6 +3,10 @@ set -u
 
 ovmf_path=${1:-./OVMF_CODE_4M.fd}
 esp_dir=${2:-output/esp/x86_64}
+if [ "$#" -gt 3 ]; then
+	printf 'usage: %s [OVMF_PATH] [ESP_DIR] [EXPECTED_TEST_COUNT]\n' "$0" >&2
+	exit 2
+fi
 if ! command -v socat >/dev/null 2>&1; then
 	printf 'QEMU integration requires socat for bounded QMP shutdown\n' >&2
 	exit 1
@@ -15,11 +19,23 @@ qemu_smp=${ZERO_QEMU_SMP:-4}
 qemu_cpu=${ZERO_QEMU_CPU:-max}
 qemu_accel=${ZERO_QEMU_ACCEL:-tcg}
 test_iterations=${ZERO_TEST_ITERATIONS:-100}
+test_seed=${ZERO_TEST_SEED:-1}
+test_inject=${ZERO_TEST_INJECT_MASK:-0}
+expected_test_count=${3:-${ZERO_QEMU_EXPECTED_TEST_COUNT:-52}}
 case $qemu_smp in
 	''|*[!0-9]*|0) printf 'ZERO_QEMU_SMP must be a positive integer\n' >&2; exit 1 ;;
 esac
 case $test_iterations in
 	''|*[!0-9]*|0) printf 'ZERO_TEST_ITERATIONS must be a positive integer\n' >&2; exit 1 ;;
+esac
+case $test_seed in
+	''|*[!0-9]*) printf 'ZERO_TEST_SEED must be a non-negative integer\n' >&2; exit 1 ;;
+esac
+case $test_inject in
+	''|*[!0-9]*) printf 'ZERO_TEST_INJECT_MASK must be a non-negative integer\n' >&2; exit 1 ;;
+esac
+case $expected_test_count in
+	''|*[!0-9]*|0) printf 'ZERO_QEMU_EXPECTED_TEST_COUNT must be a positive integer\n' >&2; exit 1 ;;
 esac
 case $qemu_accel in
 	tcg|kvm) ;;
@@ -147,14 +163,62 @@ if [ "$qemu_status" -ne 1 ]; then
 		"$qemu_status" >&2
 	exit 1
 fi
-if grep -q 'test: complete.*PASS' "$serial_log"; then
-	if [ "${ZERO_QEMU_REQUIRE_NO_SKIPS:-0}" = 1 ] \
-			&& ! grep -q 'test: complete.*skipped=0 .*PASS' "$serial_log"; then
+complete_line=$(tr -d '\r' < "$serial_log" | awk '
+	/^test: complete / { count++; line = $0 }
+	END {
+		if(count != 1) exit 1
+		print line
+	}') || {
+	printf 'QEMU integration requires exactly one test: complete line\n' >&2
+	exit 1
+}
+set -- $complete_line
+if [ "$#" -ne 11 ] || [ "$1" != test: ] || [ "$2" != complete ] \
+		|| [ "${11}" != PASS ]; then
+	printf 'QEMU integration has malformed or non-PASS complete line: %s\n' \
+		"$complete_line" >&2
+	exit 1
+fi
+iterations=${3#iterations=}
+executed=${4#executed=}
+skipped=${5#skipped=}
+failures=${6#failures=}
+pages=${7#pages=}
+cooperative_tlb=${8#cooperative_tlb=}
+seed=${9#seed=}
+inject=${10#inject=}
+case "$3 $4 $5 $6 $7 $8 $9 ${10}" in
+	iterations=*' executed='*' skipped='*' failures='*' pages='*/*' cooperative_tlb='*' seed='*' inject='*) ;;
+	*) printf 'QEMU integration complete fields are malformed: %s\n' "$complete_line" >&2; exit 1 ;;
+esac
+for value in "$iterations" "$executed" "$skipped" "$failures" \
+		"$cooperative_tlb" "$seed"; do
+	case $value in ''|*[!0-9]*) printf 'QEMU integration complete has non-numeric fields\n' >&2; exit 1 ;; esac
+done
+case $inject in ''|*[!0123456789abcdefABCDEF]*) printf 'QEMU integration complete has invalid inject mask\n' >&2; exit 1 ;; esac
+final_pages=${pages%/*}
+start_pages=${pages#*/}
+case "$final_pages $start_pages" in
+	*[!0-9\ ]*|' '*) printf 'QEMU integration complete has invalid pages\n' >&2; exit 1 ;;
+esac
+expected_total=$((expected_test_count * test_iterations))
+expected_inject=$(printf '%x' "$test_inject")
+if [ "$iterations" -ne "$test_iterations" ] \
+		|| [ $((executed + skipped)) -ne "$expected_total" ] \
+		|| [ "$failures" -ne 0 ] || [ "$final_pages" -ne "$start_pages" ] \
+		|| [ "$seed" -ne "$test_seed" ] || [ "$inject" != "$expected_inject" ]; then
+	printf 'QEMU integration complete metadata mismatch: expected iterations=%s total=%s failures=0 pages=N/N seed=%s inject=%s; got %s\n' \
+		"$test_iterations" "$expected_total" "$test_seed" "$expected_inject" \
+		"$complete_line" >&2
+	exit 1
+fi
+
+if [ "${11}" = PASS ]; then
+	if [ "${ZERO_QEMU_REQUIRE_NO_SKIPS:-0}" = 1 ] && [ "$skipped" -ne 0 ]; then
 		printf 'QEMU integration completed with skipped tests\n' >&2
 		exit 1
 	fi
-	if [ "${ZERO_QEMU_REQUIRE_SKIPS:-0}" = 1 ] \
-			&& grep -q 'test: complete.*skipped=0 .*PASS' "$serial_log"; then
+	if [ "${ZERO_QEMU_REQUIRE_SKIPS:-0}" = 1 ] && [ "$skipped" -eq 0 ]; then
 		printf 'QEMU integration expected explicit topology skips but recorded none\n' >&2
 		exit 1
 	fi

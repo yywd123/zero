@@ -6,9 +6,9 @@
 
 状态：`CONFIRMED`
 
-当前实现状态：Phase 4.0只启动production init并链接registry core/restart-backoff policy做自检；
-通用spawn manager、registry endpoint loop、真实supervisor lifecycle和下列完整启动顺序属于Phase 4.1
-及后续阶段。`CONFIRMED`表示责任边界已确认，不表示对应service已经运行。
+当前实现状态：Phase 4.1 dirty实现已在production init内运行共享native image/spawn、registry actor和
+supervisor runtime，完成provider/client publish/connect、provider death、generation 2 restart闭环。
+device/debug/observability/VFS等后续服务仍未因此变成已运行服务；`CONFIRMED`表示责任边界已确认。
 
 - init、loader/spawn manager、service registry、device manager、driver manager、debug manager、observability service、VFS 和外部ABI compatibility provider 都是普通 ring 3 process。
 - 内核只提供 process/thread、memory、capability、IPC、wait、device resource 和安全 revoke mechanism。
@@ -76,9 +76,9 @@ process_create
 - start 前任一步失败必须回滚未运行 process。
 - `thread_start` 成功后不承诺透明回滚；失败处理是 terminate 新 process。
 - argv、environment、service handles 和 runtime metadata 使用 versioned bootstrap descriptor，不固化到内核 spawn syscall。
-- Phase 4 V1 只新增resource-domain/process-wait等通用机制；spawn仍由ring 3组合，精确提交和回滚
-  边界见`doc/dev/phase4-v1-abi.md`。Phase 4.0仅有production child-construction smoke和integration
-  scenario，标准spawn protocol/loader仍是Phase 4.1 candidate。
+- Phase 4 V1新增resource-domain/process-wait、clock syscall 38和process inspect V2 syscall 39等通用
+  机制；spawn仍由ring 3组合，精确提交和回滚边界见`doc/dev/phase4-v1-abi.md`。Phase 4.1 production
+  init和integration均复用freestanding runtime、受限native image loader及`spawn_v1_transaction`。
 - caller 默认得到 process wait/inspect capability；是否得到 terminate/debug authority由 spawn policy决定。
 - 未来非native ABI process只能在首次启动前由loader/supervisor通过受限spawn authority绑定ABI
   identity、ABI-server authorization lease和内核可验证的native hostcall class；该authority仅作用于
@@ -101,8 +101,11 @@ process_create
 - Phase 4 V1 名称先使用受限 ASCII hierarchical names；UTF-8 normalization 和复杂查询以后扩展。
 - Phase 4 V1 registry消息只使用bounded inline control record，不增加endpoint attachment类型；capability
   交付使用已有construction期跨表derive/move，publication lease由owner-bound endpoint表达。
-- Phase 4.0已实现parser、single-actor core和可注入worker backend，但production init尚未创建registry
-  control endpoint或运行service loop；provider-death到publication withdrawal的production接线属于Phase 4.1。
+- Phase 4.1 production registry为每个enrollment建立request/reply两个单向endpoint；request只传
+  descriptor token，actor把预安装只读slice映射成私有descriptor snapshot后dispatch。production闭环已
+  验证publish/connect、provider death withdrawal、restart generation 2和旧session不重定向。
+- watch/overflow/rescan core、host worker transaction和immutable result-slice已完成；当前production ready
+  smoke没有实际发送`WATCH_CREATE`/`RESCAN`，不能写成production watch/rescan端到端已跑。
 
 ## Supervisor 与 Restart
 
@@ -113,6 +116,10 @@ process_create
 - crash loop 使用 bounded restart budget和 exponential backoff；超限进入 FAILED/degraded状态并记录。
 - graceful shutdown通过服务协议请求并给出 absolute deadline；超时后 supervisor 使用 kernel terminate。
 - registry/loader/device manager 等 critical component失败时，由 init 决定 restart或 degraded mode，内核不硬编码策略。
+- 当前supervisor runtime以nonblocking `PROCESS_WAIT` poll推进lifecycle；terminate、provider-dead、unenroll
+  和handle close失败进入有界可重试cleanup debt，不撤销已经确认的publish/connect状态。
+- 当前无waitset，production ready前采用固定同步调度，runtime poll和worker容量固定有界。增加并发
+  enrollment、watch或lease multiplex前必须先完成Phase 6 waitset gate，不能用无界thread或busy poll替代。
 
 ## Driver Manager
 

@@ -5,6 +5,7 @@ ovmf_path=${1:?OVMF path is required}
 efi_path=${2:?production EFI path is required}
 expected_hash=${3:?exact production EFI SHA-256 is required}
 marker='zero: production init ready'
+lifecycle_marker='zero: production lifecycle verified'
 denied_marker='zero: unauthorized child debug marker'
 
 if ! command -v socat >/dev/null 2>&1; then
@@ -76,11 +77,14 @@ while [ "$elapsed" -lt "$qemu_timeout" ]; do
 done
 
 marker_count=$(tr -d '\r' < "$serial_log" | grep -Fxc "$marker" || true)
+lifecycle_marker_count=$(tr -d '\r' < "$serial_log" \
+	| grep -Fxc "$lifecycle_marker" || true)
 denied_marker_count=$(tr -d '\r' < "$serial_log" \
 	| grep -Fxc "$denied_marker" || true)
-if [ "$marker_count" -ne 1 ] || [ "$denied_marker_count" -ne 0 ]; then
-	printf 'production EFI marker mismatch: ready=%s denied-child=%s\n' \
-		"$marker_count" "$denied_marker_count" >&2
+if [ "$marker_count" -ne 1 ] || [ "$lifecycle_marker_count" -ne 1 ] \
+		|| [ "$denied_marker_count" -ne 0 ]; then
+	printf 'production EFI marker mismatch: ready=%s lifecycle=%s denied-child=%s\n' \
+		"$marker_count" "$lifecycle_marker_count" "$denied_marker_count" >&2
 	tee < "$serial_log"
 	exit 1
 fi
@@ -99,11 +103,14 @@ if [ "$qemu_status" -ne 0 ]; then
 	exit 1
 fi
 marker_count=$(tr -d '\r' < "$serial_log" | grep -Fxc "$marker" || true)
+lifecycle_marker_count=$(tr -d '\r' < "$serial_log" \
+	| grep -Fxc "$lifecycle_marker" || true)
 denied_marker_count=$(tr -d '\r' < "$serial_log" \
 	| grep -Fxc "$denied_marker" || true)
-if [ "$marker_count" -ne 1 ] || [ "$denied_marker_count" -ne 0 ]; then
-	printf 'production EFI marker count changed: ready=%s denied-child=%s\n' \
-		"$marker_count" "$denied_marker_count" >&2
+if [ "$marker_count" -ne 1 ] || [ "$lifecycle_marker_count" -ne 1 ] \
+		|| [ "$denied_marker_count" -ne 0 ]; then
+	printf 'production EFI marker count changed: ready=%s lifecycle=%s denied-child=%s\n' \
+		"$marker_count" "$lifecycle_marker_count" "$denied_marker_count" >&2
 	exit 1
 fi
-printf 'production EFI ready smoke: exact marker/hash and QMP quit PASS\n'
+printf 'production EFI ready smoke: exact lifecycle/ready markers, hash and QMP quit PASS\n'

@@ -6,7 +6,7 @@ BITS 64
 %define SYSCALL_WAIT_CANCEL 32
 %define SYSCALL_PROCESS_CREATE_V2 36
 %define SYSCALL_PROCESS_WAIT 37
-%define QEMU_MONOTONIC_NS_PROBE 0x7ffffffc
+%define SYSCALL_CLOCK_MONOTONIC 38
 
 %define CAP_RIGHT_CLOSE (1 << 5)
 %define CAP_RIGHT_PROCESS_TERMINATE (1 << 19)
@@ -59,7 +59,7 @@ start:
 	jne failed
 
 	; A finite deadline uses the formal deadline registration.
-	mov rax, QEMU_MONOTONIC_NS_PROBE
+	mov rax, SYSCALL_CLOCK_MONOTONIC
 	int 0x80
 	add rax, 1000000
 	mov word [r13 + 6], 0

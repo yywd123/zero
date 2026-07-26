@@ -10,4 +10,9 @@ typedef struct clocksource {
 void clocksource_register(clocksource_t *cs);
 uint64_t clocksource_read(void);
 uint64_t clocksource_ns(void);
+bool clocksource_counter_ns_checked(uint64_t counter, uint64_t period_fs,
+	uint64_t *out_ns);
+uint64_t clocksource_monotonic_clamp(uint64_t candidate_ns,
+	uint64_t *last_ns);
+bool clocksource_ns_checked(uint64_t *out_ns);
 void clocksource_busywait(uint64_t ns);

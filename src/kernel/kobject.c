@@ -16,6 +16,7 @@ static kobject_test_retire_t test_retire;
 static irq_spinlock_t retire_lock;
 static kobject_t *retire_head;
 static kobject_t *retire_tail;
+static volatile uintptr_t retire_reaper_owner;
 #endif
 
 void kobject_init(kobject_t *object, kobject_type_t type,
@@ -117,6 +118,16 @@ void kobject_put(kobject_t *object) {
 
 void kobject_reap(size_t budget) {
 #if !__STDC_HOSTED__
+	uintptr_t owner = (uintptr_t)per_cpu;
+	uintptr_t expected = 0;
+	bool outer = false;
+	while(!atomic_compare_exchange_weak(&retire_reaper_owner, &expected, owner,
+			ATOMIC_ACQUIRE, ATOMIC_RELAXED)) {
+		if(expected == owner) break;
+		expected = 0;
+		asm volatile("pause");
+	}
+	if(expected == 0) outer = true;
 	while(budget-- > 0) {
 		if(per_cpu->lockdep_depth != 0)
 			panic("kobject: reaper entered under ranked lock");
@@ -129,7 +140,7 @@ void kobject_reap(size_t budget) {
 			object->retire_queued = false;
 		}
 		irq_spinlock_release(&retire_lock, flags);
-		if(!object) return;
+		if(!object) break;
 		if(atomic_load(&object->strong_refs, ATOMIC_ACQUIRE) != 0
 				|| object->type < KOBJECT_TYPE_FIRST
 				|| object->type > KOBJECT_TYPE_LAST)
@@ -138,6 +149,7 @@ void kobject_reap(size_t budget) {
 				atomic_load(&object->strong_refs, ATOMIC_RELAXED));
 		object->release(object);
 	}
+	if(outer) atomic_store(&retire_reaper_owner, 0, ATOMIC_RELEASE);
 #else
 	(void)budget;
 #endif

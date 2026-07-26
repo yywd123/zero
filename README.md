@@ -31,12 +31,17 @@ APIC/IOAPIC拓扑和真实AHCI失控设备证据仍未关闭。Phase 3 V1 ABI已
 不能视为公开IPC ABI；对应snapshot已由归档commit `7d9ab19`纳入仓库，用户waitset/call/completion
 仍保留到Phase 6。
 
-Phase 4.0 mechanism/core candidate现已实现resource domain、显式process factory、thread V2参数与FS
-base、stable process wait、owner-bound endpoint、production init bootstrap、registry状态机/codec/worker
-core和restart-backoff policy。它不表示通用spawn service、native loader、registry endpoint loop或完整
-supervisor已经投入production运行。clean commit `88d9a93`的host `24/24`、QEMU `50 tests`、1/2/4/8 CPU
-topology、Phase 4 fault Gate和exact-hash production EFI smoke均通过；snapshot已归档到
-`milestone-snapshots/88d9a93d346bc8ddbdd04d3658ddbad586214a96/`。当前权威状态见
+Phase 4.1当前dirty实现已完成共享freestanding runtime、受限native image、production spawn、registry
+actor和supervisor闭环，并新增clock syscall 38与process inspect V2 syscall 39。Registry每个enrollment
+使用request/reply两个单向endpoint，descriptor通过token引用只读slice并在actor内snapshot；production
+ready路径已覆盖publish/connect、provider death、nonblocking process wait、generation 2 restart和旧session
+不重定向。integration userspace复用同一production组件，并有kernel service isolation检查。
+
+当前host表为`28/28`，QEMU integration表为`52 tests`。watch/overflow/rescan core、wire和host transaction
+已完成，但production ready smoke尚未发送真实`WATCH_CREATE`/`RESCAN`，因此不宣称production watch/rescan
+端到端已跑。无waitset时仍采用固定同步调度和worker上限，扩大并发处理是Phase 6 gate。clean Phase 4.0
+commit `88d9a93`及snapshot仍保留为前一里程碑；当前dirty状态不构成新snapshot，也不宣称真机硬件验证。
+当前权威状态见
 [`doc/migration_status.md`](doc/migration_status.md) 末尾。
 x86_64 最低能力和可选扩展策略见
 [`doc/dev/cpu-baseline.md`](doc/dev/cpu-baseline.md)。
@@ -107,9 +112,9 @@ KVM不是默认release Gate，测试流程、seed/injection、skip和证据边�
 make run-unittest
 ```
 
-运行24组non-boot单元测试；除原有基础组外，还覆盖capability batch/dependency、层级resource domain、
+运行28组non-boot单元测试；除原有基础组外，还覆盖capability batch/dependency、层级resource domain、
 formal wait cleanup ownership、deadline、wait token、memory slice、blocking endpoint、private futex、
-registry/spawn/supervisor状态机和Phase 4故障事务。
+clocksource、native image、production spawn、registry/supervisor runtime状态机和Phase 4故障事务。
 
 ### 里程碑快照
 
@@ -118,7 +123,7 @@ registry/spawn/supervisor状态机和Phase 4故障事务。
 | Phase 2 core / syscall ABI / allocator | 新增 remote TLB 定向证据；host `12/12`、QEMU `30` 项、Release 100 轮通过 |
 | Boot OVMF | 正常启动与 x2APIC/xAPIC partial-start fatal-stop Gate 通过 |
 | IPC/wait | Phase 3 ABI已冻结；clean commit `f58ca02`已开放blocking endpoint、deadline/cancel和private futex `25..34`，snapshot归档commit为`7d9ab19`；waitset/call仍保留到Phase 6 |
-| Init / spawn / registry | Phase 4 V1 clean commit `88d9a93`已实现resource domain、process/thread/endpoint V2、process wait、production init及bounded registry watch/result-slice；snapshot已归档 |
+| Init / spawn / registry | Phase 4.1 dirty实现已完成shared runtime/native image/spawn、双单向registry actor endpoint、descriptor snapshot、death/restart generation 2和supervisor lifecycle；host `28/28`、QEMU表`52`项。production ready smoke尚未跑真实watch/rescan；无waitset并发扩展仍是Phase 6 gate |
 | AHCI | 仅 boot-time IDENTIFY 诊断；masks `8/16/32` 可恢复错误与 mask `256` quiesce fatal-stop 通过，不绑定、不发布块服务 |
 | Logging / CPU interrupt | 普通、注入、xAPIC fallback 和四核 fatal-stop 软件 Gate 通过 |
 | Build/release | 本轮四组合 matrix、Release 100 轮、interleaving、relocation、xAPIC 与 fatal-stop 已复跑通过；clean commit 才能生成 manifest |

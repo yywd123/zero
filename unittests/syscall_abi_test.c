@@ -55,6 +55,8 @@ bool syscall_abi_test(void) {
 	TEST_CHECK(SYSCALL_RESOURCE_DOMAIN_CREATE == 35);
 	TEST_CHECK(SYSCALL_PROCESS_CREATE_V2 == 36);
 	TEST_CHECK(SYSCALL_PROCESS_WAIT == 37);
+	TEST_CHECK(SYSCALL_CLOCK_MONOTONIC == 38);
+	TEST_CHECK(SYSCALL_PROCESS_INSPECT_V2 == 39);
 	TEST_CHECK(SYSCALL_ENOSYS == 38);
 	TEST_CHECK(SYSCALL_ENOTSUP == 95);
 	TEST_CHECK(SYSCALL_EAGAIN == 11);
@@ -85,6 +87,15 @@ bool syscall_abi_test(void) {
 	TEST_CHECK((CAP_RIGHT_MEMORY_SLICE_ALL & CAP_RIGHT_MEMORY_SEAL) == 0);
 	TEST_CHECK((CAP_RIGHT_MEMORY_SLICE_ALL
 		& CAP_RIGHT_MEMORY_CREATE_SLICE) == 0);
+	TEST_CHECK(sizeof(syscall_process_inspect_v2_descriptor_t) == 64);
+	TEST_CHECK(alignof(syscall_process_inspect_v2_descriptor_t) == 8);
+	TEST_CHECK(offsetof(syscall_process_inspect_v2_descriptor_t, state) == 16);
+	TEST_CHECK(offsetof(syscall_process_inspect_v2_descriptor_t,
+		process_identity) == 24);
+	TEST_CHECK(offsetof(syscall_process_inspect_v2_descriptor_t,
+		audit_cookie) == 32);
+	TEST_CHECK(offsetof(syscall_process_inspect_v2_descriptor_t,
+		reserved2) == 40);
 
 	TEST_CHECK(sizeof(syscall_memory_slice_create_descriptor_t) == 56);
 	TEST_CHECK(offsetof(syscall_memory_slice_create_descriptor_t,

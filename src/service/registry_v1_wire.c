@@ -71,10 +71,14 @@ registry_v1_status_t registry_v1_parse_publish_descriptor(
 		uint16_t *out_major, uint16_t *out_minor,
 		registry_v1_property_t out_properties[REGISTRY_V1_PROPERTY_MAX],
 		uint8_t *out_property_count, uint64_t *out_provider_nonce,
-		uint64_t *out_expected_generation) {
+		uint64_t *out_expected_generation, uint32_t *out_listener_queue_depth,
+		uint32_t *out_maximum_inline_bytes,
+		uint32_t *out_maximum_queued_inline_bytes) {
 	if(!out_key || !out_major || !out_minor || !out_properties
 			|| !out_property_count || !out_provider_nonce
-			|| !out_expected_generation) return REGISTRY_V1_INVALID_ARGUMENT;
+			|| !out_expected_generation || !out_listener_queue_depth
+			|| !out_maximum_inline_bytes || !out_maximum_queued_inline_bytes)
+		return REGISTRY_V1_INVALID_ARGUMENT;
 	const uint8_t *bytes;
 	registry_v1_status_t status = descriptor_validate(snapshot, snapshot_size,
 		192, &bytes);
@@ -98,6 +102,9 @@ registry_v1_status_t registry_v1_parse_publish_descriptor(
 	*out_property_count = property_count;
 	*out_provider_nonce = read_u64(bytes + 152);
 	*out_expected_generation = read_u64(bytes + 160);
+	*out_listener_queue_depth = read_u32(bytes + 136);
+	*out_maximum_inline_bytes = read_u32(bytes + 140);
+	*out_maximum_queued_inline_bytes = read_u32(bytes + 144);
 	return REGISTRY_V1_OK;
 }
 
@@ -364,12 +371,15 @@ static registry_v1_status_t message_validate(const void *inline_message,
 	return REGISTRY_V1_OK;
 }
 
-registry_v1_status_t registry_v1_dispatch(registry_v1_t *registry,
+registry_v1_status_t registry_v1_dispatch_prepare(registry_v1_t *registry,
 		uint64_t enrollment_identity, const void *inline_message,
 		size_t inline_size, const void *descriptor_snapshot,
 		size_t descriptor_size, const registry_v1_dispatch_completion_t *completion,
+		registry_v1_dispatch_tx_t *transaction,
 		registry_v1_dispatch_output_t *out) {
-	if(!registry || !out) return REGISTRY_V1_INVALID_ARGUMENT;
+	if(!registry || !transaction || !out) return REGISTRY_V1_INVALID_ARGUMENT;
+	bytes_zero(transaction, sizeof(*transaction));
+	transaction->previous_next_incarnation = registry->next_incarnation;
 	registry_v1_message_header_t header;
 	registry_v1_status_t status = message_validate(inline_message, inline_size,
 		&header);
@@ -418,38 +428,51 @@ registry_v1_status_t registry_v1_dispatch(registry_v1_t *registry,
 		uint8_t count;
 		uint16_t major, minor;
 		uint64_t nonce, expected;
+		uint32_t queue_depth, maximum_inline, maximum_queued_inline;
 		status = registry_v1_parse_publish_descriptor(descriptor_snapshot,
 			descriptor_size, &key, &major, &minor, properties, &count, &nonce,
-			&expected);
-		registry_v1_publish_tx_t transaction;
+			&expected, &queue_depth, &maximum_inline, &maximum_queued_inline);
 		if(status == REGISTRY_V1_OK)
 			status = registry_v1_publish_prepare_properties(registry,
 				enrollment_identity, &key, major, minor, properties, count, nonce,
-				expected, &transaction);
-		uint64_t generation = 0;
+				expected, &transaction->publish);
 		if(status == REGISTRY_V1_OK) {
-			if(!completion->listener_handle || !completion->lease_handle) {
-				registry_v1_publish_abort(registry, &transaction);
+			transaction->listener = completion->publication_listener_source_handle
+				? completion->publication_listener_source_handle
+				: completion->listener_handle;
+			transaction->lease = completion->publication_lease_source_handle
+				? completion->publication_lease_source_handle
+				: completion->lease_handle;
+			if(!transaction->listener || !transaction->lease) {
+				registry_v1_publish_abort(registry, &transaction->publish);
 				status = REGISTRY_V1_RESOURCE_EXHAUSTED;
-			} else {
-				status = registry_v1_publish_commit(registry, &transaction,
-					completion->listener_handle, completion->lease_handle, &generation);
-				if(status != REGISTRY_V1_OK)
-					registry_v1_publish_abort(registry, &transaction);
 			}
 		}
 		reply_begin(out, reply_opcode, 72, request_id, status);
+		out->publication_cleanup.listener_source_handle = transaction->listener;
+		out->publication_cleanup.lease_source_handle = transaction->lease;
 		if(status == REGISTRY_V1_OK) {
-			write_u64(out->inline_bytes + 40, generation);
+			write_u64(out->inline_bytes + 40, transaction->publish.generation);
 			write_u64(out->inline_bytes + 48, registry->epoch);
-			write_u64(out->inline_bytes + 56, completion->listener_handle);
-			write_u64(out->inline_bytes + 64, completion->lease_handle);
+			write_u64(out->inline_bytes + 56,
+				completion->provider_listener_reply_handle);
+			write_u64(out->inline_bytes + 64,
+				completion->provider_lease_reply_handle);
 		}
+		if(status == REGISTRY_V1_OK) {
+			transaction->opcode = header.opcode;
+			transaction->disposition = REGISTRY_V1_DISPATCH_COMMIT_AFTER_REPLY;
+			transaction->active = true;
+		}
+		(void)queue_depth;
+		(void)maximum_inline;
+		(void)maximum_queued_inline;
 		out->close_descriptor = true;
 		return status;
 	}
 
 	if(header.opcode == REGISTRY_V1_UNPUBLISH) {
+		registry_v1_publication_cleanup_t cleanup = {0};
 		if(inline_size != sizeof(registry_v1_unpublish_request_t))
 			status = REGISTRY_V1_INVALID_ARGUMENT;
 		else {
@@ -458,10 +481,17 @@ registry_v1_status_t registry_v1_dispatch(registry_v1_t *registry,
 			if(!bytes_zeroed(bytes + 33, 7)) status = REGISTRY_V1_INVALID_ARGUMENT;
 			else status = parse_key(bytes + 56, bytes[32], bytes + 40, &key);
 			if(status == REGISTRY_V1_OK)
-				status = registry_v1_unpublish(registry, enrollment_identity, &key,
-					read_u64(bytes + 152), 1);
+				status = registry_v1_unpublish_prepare(registry,
+					enrollment_identity, &key, read_u64(bytes + 152), 1,
+					&transaction->unpublish, &cleanup);
 		}
 		reply_begin(out, reply_opcode, 40, request_id, status);
+		if(status == REGISTRY_V1_OK) {
+			out->publication_cleanup = cleanup;
+			transaction->opcode = header.opcode;
+			transaction->disposition = REGISTRY_V1_DISPATCH_COMMIT_AFTER_REPLY;
+			transaction->active = true;
+		}
 		return status;
 	}
 
@@ -474,42 +504,50 @@ registry_v1_status_t registry_v1_dispatch(registry_v1_t *registry,
 		status = registry_v1_parse_connect_descriptor(descriptor_snapshot,
 			descriptor_size, &key, &major, &minor, properties, &count,
 			&minimum_generation);
-		registry_v1_connect_tx_t transaction = {0};
 		if(status == REGISTRY_V1_OK)
 			status = registry_v1_connect_prepare_properties(registry,
 				enrollment_identity, &key, major, minor, properties, count,
-				minimum_generation, &transaction);
+				minimum_generation, &transaction->connect);
 		if(status == REGISTRY_V1_OK) {
 			const uint8_t *connect_bytes = descriptor_snapshot;
-			transaction.actual_rights = read_u64(connect_bytes + 136);
-			transaction.actual_flags = read_u32(connect_bytes + 144);
+			transaction->connect.actual_rights = read_u64(connect_bytes + 136);
+			transaction->connect.actual_flags = read_u32(connect_bytes + 144);
 		}
-		uint64_t handle = 0, generation = 0;
 		if(status == REGISTRY_V1_OK) {
-			if(!completion->installed_client_handle) {
-				registry_v1_connect_abort(registry, &transaction);
+			transaction->installed_client_handle = completion->installed_client_handle;
+			if(!transaction->installed_client_handle) {
+				registry_v1_connect_abort(registry, &transaction->connect);
 				status = REGISTRY_V1_RESOURCE_EXHAUSTED;
-			} else status = registry_v1_connect_commit(registry, &transaction,
-				completion->installed_client_handle, &handle, &generation);
+			}
 		}
 		reply_begin(out, reply_opcode, 72, request_id, status);
-		out->actual_major = transaction.selected_major;
-		out->actual_minor = transaction.selected_minor;
-		out->actual_endpoint_rights = transaction.actual_rights;
-		out->actual_capability_flags = transaction.actual_flags;
-		if(status == REGISTRY_V1_PROVIDER_DEAD
-				|| status == REGISTRY_V1_STALE_GENERATION
-				|| status == REGISTRY_V1_INTERNAL_ERROR) {
-			out->rollback_required = completion->installed_client_handle != 0;
+		out->actual_major = transaction->connect.selected_major;
+		out->actual_minor = transaction->connect.selected_minor;
+		out->actual_endpoint_rights = transaction->connect.actual_rights;
+		out->actual_capability_flags = transaction->connect.actual_flags;
+		if(completion->installed_client_branch) {
+			out->rollback_required = true;
+			out->rollback_branch = completion->installed_client_branch;
+		} else if(completion->installed_client_handle) {
+			out->rollback_required = true;
 			out->rollback_handle = completion->installed_client_handle;
 		}
-		if(status == REGISTRY_V1_OK) {
-			write_u64(out->inline_bytes + 40, handle);
-			write_u64(out->inline_bytes + 48, generation);
-			write_u64(out->inline_bytes + 56, registry->epoch);
-			write_u16(out->inline_bytes + 64, transaction.selected_major);
-			write_u16(out->inline_bytes + 66, transaction.selected_minor);
+		if(status != REGISTRY_V1_OK) {
+			registry_v1_connect_abort(registry, &transaction->connect);
 		}
+		if(status == REGISTRY_V1_OK) {
+			write_u64(out->inline_bytes + 40,
+				transaction->installed_client_handle);
+			write_u64(out->inline_bytes + 48, transaction->connect.generation);
+			write_u64(out->inline_bytes + 56, registry->epoch);
+			write_u16(out->inline_bytes + 64, transaction->connect.selected_major);
+			write_u16(out->inline_bytes + 66, transaction->connect.selected_minor);
+			transaction->disposition = REGISTRY_V1_DISPATCH_COMMIT_AFTER_REPLY;
+		} else {
+			transaction->disposition = REGISTRY_V1_DISPATCH_ROLLBACK;
+		}
+		transaction->opcode = header.opcode;
+		transaction->active = true;
 		out->close_descriptor = true;
 		return status;
 	}
@@ -520,18 +558,26 @@ registry_v1_status_t registry_v1_dispatch(registry_v1_t *registry,
 		status = registry_v1_parse_watch_descriptor(descriptor_snapshot,
 			descriptor_size, &filter, &interface_present, &include_existing);
 		uint64_t watch_identity = 0;
-		if(status == REGISTRY_V1_OK && !completion->watch_endpoint_handle)
+		uint64_t watch_send = completion->watch_send_handle
+			? completion->watch_send_handle : completion->watch_endpoint_handle;
+		if(status == REGISTRY_V1_OK && !watch_send)
 			status = REGISTRY_V1_RESOURCE_EXHAUSTED;
 		if(status == REGISTRY_V1_OK)
-			status = registry_v1_watch_create(registry, enrollment_identity,
-				&filter, interface_present, completion->watch_endpoint_handle,
-				include_existing, &watch_identity);
+			status = registry_v1_watch_create_prepare(registry, enrollment_identity,
+				&filter, interface_present, watch_send,
+				include_existing, &transaction->watch, &watch_identity);
 		reply_begin(out, reply_opcode, 72, request_id, status);
 		if(status == REGISTRY_V1_OK) {
 			write_u64(out->inline_bytes + 40, watch_identity);
-			write_u64(out->inline_bytes + 48, completion->watch_endpoint_handle);
+			write_u64(out->inline_bytes + 48,
+				completion->client_watch_receive_handle);
 			write_u64(out->inline_bytes + 56, registry->sequence);
 			write_u64(out->inline_bytes + 64, registry->epoch);
+			transaction->opcode = header.opcode;
+			transaction->disposition = REGISTRY_V1_DISPATCH_COMMIT_AFTER_REPLY;
+			transaction->active = true;
+			out->rollback_required = true;
+			out->rollback_handle = watch_send;
 		}
 		out->close_descriptor = true;
 		return status;
@@ -541,26 +587,28 @@ registry_v1_status_t registry_v1_dispatch(registry_v1_t *registry,
 	status = registry_v1_parse_rescan_descriptor(descriptor_snapshot,
 		descriptor_size, &watch_identity, &cursor, &expected_epoch);
 	registry_v1_rescan_page_t page;
-	registry_v1_rescan_tx_t transaction;
 	if(status == REGISTRY_V1_OK)
 		status = registry_v1_rescan_prepare(registry, completion->now_ns,
 			enrollment_identity, watch_identity, cursor, expected_epoch,
-			&transaction, &page);
+			&transaction->rescan, &page);
 	if(status == REGISTRY_V1_OK && page.count != 0
-			&& (!completion->result_slice_handle
-				|| !completion->result_slice_delivered)) {
-		registry_v1_rescan_abort(registry, &transaction);
+			&& !completion->result_slice_handle) {
+		registry_v1_rescan_abort(registry, &transaction->rescan);
 		status = REGISTRY_V1_RESOURCE_EXHAUSTED;
 	}
-	if(status == REGISTRY_V1_OK) {
-		status = registry_v1_rescan_commit(registry, &transaction);
-	}
 	reply_begin(out, reply_opcode, 88, request_id, status);
-	if(status != REGISTRY_V1_OK && completion->result_slice_handle) {
+	if(completion->result_slice_handle) {
 		out->rollback_required = true;
-		out->rollback_handle = completion->result_slice_handle;
+		if(completion->result_slice_branch)
+			out->rollback_branch = completion->result_slice_branch;
+		else
+			out->rollback_handle = completion->result_slice_handle;
 	}
 	if(status == REGISTRY_V1_OK) {
+		if(transaction->rescan.active) {
+			out->rescan_transaction = transaction->rescan;
+			out->rescan_commit_required = true;
+		}
 		write_u64(out->inline_bytes + 40, page.snapshot_sequence);
 		write_u64(out->inline_bytes + 48, page.next_cursor);
 		write_u64(out->inline_bytes + 56,
@@ -568,7 +616,102 @@ registry_v1_status_t registry_v1_dispatch(registry_v1_t *registry,
 		write_u32(out->inline_bytes + 64, page.count);
 		write_u32(out->inline_bytes + 68, REGISTRY_V1_SNAPSHOT_RECORD_STRIDE);
 		write_u64(out->inline_bytes + 72, registry->epoch);
+		transaction->opcode = header.opcode;
+		transaction->disposition = REGISTRY_V1_DISPATCH_COMMIT_AFTER_REPLY;
+		transaction->active = true;
 	}
 	out->close_descriptor = true;
+	return status;
+}
+
+registry_v1_status_t registry_v1_dispatch_commit(registry_v1_t *registry,
+		registry_v1_dispatch_tx_t *transaction) {
+	if(!registry || !transaction || !transaction->active
+			|| transaction->disposition != REGISTRY_V1_DISPATCH_COMMIT_AFTER_REPLY)
+		return REGISTRY_V1_INVALID_ARGUMENT;
+	registry_v1_status_t status;
+	switch(transaction->opcode) {
+		case REGISTRY_V1_PUBLISH:
+			status = registry_v1_publish_commit(registry, &transaction->publish,
+				transaction->listener, transaction->lease, NULL);
+			break;
+		case REGISTRY_V1_UNPUBLISH:
+			status = registry_v1_unpublish_commit(registry,
+				&transaction->unpublish);
+			break;
+		case REGISTRY_V1_CONNECT:
+			status = registry_v1_connect_commit(registry, &transaction->connect,
+				transaction->installed_client_handle, NULL, NULL);
+			break;
+		case REGISTRY_V1_WATCH_CREATE:
+			status = registry_v1_watch_create_commit(registry,
+				&transaction->watch);
+			break;
+		case REGISTRY_V1_RESCAN:
+			status = registry_v1_rescan_commit(registry, &transaction->rescan);
+			break;
+		default:
+			status = REGISTRY_V1_INVALID_ARGUMENT;
+			break;
+	}
+	transaction->active = false;
+	return status;
+}
+
+void registry_v1_dispatch_abort(registry_v1_t *registry,
+		registry_v1_dispatch_tx_t *transaction) {
+	if(!transaction || !transaction->active) return;
+	switch(transaction->opcode) {
+		case REGISTRY_V1_PUBLISH:
+			registry_v1_publish_abort(registry, &transaction->publish);
+			break;
+		case REGISTRY_V1_UNPUBLISH:
+			registry_v1_unpublish_abort(registry, &transaction->unpublish);
+			break;
+		case REGISTRY_V1_CONNECT:
+			registry_v1_connect_abort(registry, &transaction->connect);
+			break;
+		case REGISTRY_V1_WATCH_CREATE:
+			registry_v1_watch_create_abort(registry, &transaction->watch);
+			break;
+		case REGISTRY_V1_RESCAN:
+			registry_v1_rescan_abort(registry, &transaction->rescan);
+			break;
+		default:
+			break;
+	}
+	if(registry && (transaction->opcode == REGISTRY_V1_PUBLISH
+			|| transaction->opcode == REGISTRY_V1_CONNECT)
+			&& registry->next_incarnation
+				== transaction->previous_next_incarnation + 1)
+		registry->next_incarnation = transaction->previous_next_incarnation;
+	transaction->active = false;
+}
+
+/* Host compatibility: this commits before the caller can deliver the reply. */
+registry_v1_status_t registry_v1_dispatch(registry_v1_t *registry,
+		uint64_t enrollment_identity, const void *inline_message,
+		size_t inline_size, const void *descriptor_snapshot,
+		size_t descriptor_size, const registry_v1_dispatch_completion_t *completion,
+		registry_v1_dispatch_output_t *out) {
+	registry_v1_dispatch_tx_t transaction;
+	registry_v1_status_t status = registry_v1_dispatch_prepare(registry,
+		enrollment_identity, inline_message, inline_size, descriptor_snapshot,
+		descriptor_size, completion, &transaction, out);
+	if(status != REGISTRY_V1_OK) {
+		registry_v1_dispatch_abort(registry, &transaction);
+		return status;
+	}
+	status = registry_v1_dispatch_commit(registry, &transaction);
+	if(status != REGISTRY_V1_OK && transaction.opcode == REGISTRY_V1_CONNECT
+			&& completion) {
+		out->status = status;
+		write_u32(out->inline_bytes + 32, status);
+		out->rollback_required = completion->installed_client_branch
+			|| completion->installed_client_handle;
+		out->rollback_branch = completion->installed_client_branch;
+		out->rollback_handle = completion->installed_client_branch ? 0
+			: completion->installed_client_handle;
+	}
 	return status;
 }
