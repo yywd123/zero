@@ -47,7 +47,30 @@ check-lto: $(OBJ_DIR)/libzero.so
 
 check-release-artifacts: $(OBJ_DIR)/zero.efi
 	@python3 scripts/check-release-artifacts.py production \
+		"$(OBJ_DIR)/libzero.so" "$(OBJ_DIR)/zero.efi" "$(SOURCE_DATE_EPOCH)" \
+		0x1000000 "$(PRODUCTION_INIT_BIN)"
+
+check-production-init: $(PRODUCTION_INIT_BIN)
+	@python3 scripts/check-production-init.py \
+		"$(PRODUCTION_INIT_ELF)" "$(PRODUCTION_INIT_BIN)"
+
+check-integration-artifacts:
+	@$(MAKE) check-integration-artifacts-variant QEMU_INTEGRATION_TEST=1
+
+check-integration-artifacts-variant: $(OBJ_DIR)/zero.efi
+	@python3 scripts/check-release-artifacts.py integration \
 		"$(OBJ_DIR)/libzero.so" "$(OBJ_DIR)/zero.efi" "$(SOURCE_DATE_EPOCH)"
+
+run-production-ready-smoke: $(OBJ_DIR)/zero.efi
+	@efi_hash=$$(sha256sum "$(OBJ_DIR)/zero.efi" | awk '{print $$1}'); \
+		ZERO_QEMU_ACCEL=$${ZERO_QEMU_ACCEL:-tcg} \
+		ZERO_QEMU_CPU=$${ZERO_QEMU_CPU:-max} \
+		ZERO_QEMU_SMP=$${ZERO_QEMU_SMP:-4} \
+		ZERO_QEMU_TIMEOUT=$${ZERO_QEMU_TIMEOUT:-60} \
+		sh scripts/run-production-efi-ready-smoke.sh "$(OVMF_PATH)" \
+			"$(OBJ_DIR)/zero.efi" "$$efi_hash"
+
+run-production-efi-ready-smoke: run-production-ready-smoke
 
 check-efi-reproducible: $(OBJ_DIR)/libzero.so
 	@sh scripts/check-efi-reproducible.sh "$(OBJCOPY)" \
@@ -86,6 +109,9 @@ release-interleaving-gate:
 release-error-injection-gate:
 	@sh scripts/run-error-injection-gate.sh
 
+phase4-fault-gate:
+	@MAKE_COMMAND='$(MAKE)' sh scripts/run-phase4-fault-gate.sh
+
 release-xapic-gate:
 	@ZERO_QEMU_SMP=4 ZERO_QEMU_CPU=max,-x2apic ZERO_QEMU_TIMEOUT=120 \
 		ZERO_TEST_SEED=424242 ZERO_TEST_ITERATIONS=2 \
@@ -102,11 +128,35 @@ release-partial-ap-fatal-stop-gate:
 	@ZERO_QEMU_SMP=4 ZERO_QEMU_CPU=max,-x2apic ZERO_QEMU_TIMEOUT=30 \
 		$(MAKE) BUILD_MODE=release ZERO_QEMU_ACCEL=tcg run-qemu-partial-ap-fatal-stop
 
+release-topology-gate:
+	@set -eu; \
+		makeflags_short=$${MAKEFLAGS%% *}; case $$makeflags_short in *n*) exit 0;; esac; \
+		make_cmd=$$(MAKE_COMMAND='$(MAKE)' sh scripts/resolve-make-command.sh); \
+		for smp in 1 2 4 8; do \
+			printf 'Release topology Gate: smp=%s skip_policy=%s\n' "$$smp" \
+				"$$(if [ "$$smp" -eq 1 ]; then printf remote-only-allowed; else printf none; fi)"; \
+			if [ "$$smp" -eq 1 ]; then \
+				require_no_skips=0; require_skips=1; \
+				expected_skip_names=phase4_registry,futex_fifo_count,futex_unmap_remap,futex_as_isolation,futex_death_cleanup,endpoint_blocking,endpoint_owner_exit,remote_stop,remote_tlb,wqueue_blocked; \
+			else \
+				require_no_skips=1; require_skips=0; expected_skip_names=; \
+			fi; \
+			ZERO_QEMU_SMP=$$smp ZERO_QEMU_CPU=max ZERO_QEMU_TIMEOUT=120 \
+				ZERO_TEST_SEED=1 ZERO_TEST_ITERATIONS=1 \
+				ZERO_TEST_INJECT_MASK=0 ZERO_QEMU_REQUIRE_NO_SKIPS=$$require_no_skips \
+				ZERO_QEMU_REQUIRE_SKIPS=$$require_skips \
+				ZERO_QEMU_EXPECTED_SKIP_NAMES=$$expected_skip_names \
+				"$$make_cmd" BUILD_MODE=release ZERO_QEMU_ACCEL=tcg run-qemu-integration; \
+		done
+
 milestone-snapshot:
 	@set -eu; \
+		makeflags_short=$${MAKEFLAGS%% *}; case $$makeflags_short in *n*) exit 0;; esac; \
+		make_cmd=$$(MAKE_COMMAND='$(MAKE)' sh scripts/resolve-make-command.sh); \
 		receipt_dir=$$(mktemp -d "$${TMPDIR:-/tmp}/zero-milestone-receipt.XXXXXX"); \
 		receipt="$$receipt_dir/receipt"; \
-		cleanup() { rm -f "$$receipt" "$$receipt.tmp."*; rmdir "$$receipt_dir" 2>/dev/null || true; }; \
+		private_output="$$receipt_dir/output"; \
+		cleanup() { rm -rf -- "$$private_output"; rm -f "$$receipt" "$$receipt.tmp."*; rmdir "$$receipt_dir" 2>/dev/null || true; }; \
 		trap cleanup 0 HUP INT TERM; \
 		nonce=$$(od -An -N32 -tx1 /dev/urandom | tr -d ' \n'); \
 		if [ $${#nonce} -ne 64 ]; then \
@@ -121,69 +171,71 @@ milestone-snapshot:
 			if [ -n "$$gate_profile" ]; then gate_profile="$$gate_profile,$$gate_name"; \
 			else gate_profile=$$gate_name; fi; \
 		}; \
-		$(MAKE) check-clean-tree; \
-		$(MAKE) check-repository-static; \
-		record_gate build-matrix $(MAKE) build-matrix; \
-		record_gate release-guest-100 $(MAKE) release-guest-gate; \
-		record_gate interleaving-10 $(MAKE) release-interleaving-gate; \
-		record_gate ahci-injection $(MAKE) release-error-injection-gate; \
-		record_gate efi-relocation $(MAKE) run-qemu-relocation-gate; \
-		record_gate xapic-fallback $(MAKE) release-xapic-gate; \
-		record_gate fatal-stop $(MAKE) release-fatal-stop-gate; \
+		"$$make_cmd" check-clean-tree; \
+		"$$make_cmd" check-repository-static; \
+		record_gate build-matrix "$$make_cmd" build-matrix; \
+		record_gate release-guest-100 "$$make_cmd" release-guest-gate; \
+		record_gate interleaving-10 "$$make_cmd" release-interleaving-gate; \
+		record_gate ahci-injection "$$make_cmd" release-error-injection-gate; \
+		record_gate phase4-fault-gate "$$make_cmd" phase4-fault-gate; \
+		record_gate efi-relocation "$$make_cmd" run-qemu-relocation-gate; \
+		record_gate xapic-fallback "$$make_cmd" release-xapic-gate; \
+		record_gate fatal-stop "$$make_cmd" release-fatal-stop-gate; \
 		record_gate partial-ap-fatal-stop-x2apic-and-xapic \
-			$(MAKE) release-partial-ap-fatal-stop-gate; \
+			"$$make_cmd" release-partial-ap-fatal-stop-gate; \
+		record_gate release-topology-1-2-4-8 "$$make_cmd" release-topology-gate; \
 		end_commit=$$(git rev-parse HEAD); \
 		end_tree=$$(git rev-parse HEAD^{tree}); \
 		if [ "$$end_commit" != "$$start_commit" ] || [ "$$end_tree" != "$$start_tree" ]; then \
 			printf 'release gate: commit/tree changed during Gate run\n' >&2; \
 			exit 1; \
 		fi; \
-		$(MAKE) check-clean-tree; \
-		$(MAKE) BUILD_MODE=release BUILD_ID=git_$$start_commit \
-			MILESTONE_RECEIPT="$$receipt" MILESTONE_GATE_NONCE="$$nonce" \
-			MILESTONE_GATE_COMMIT="$$start_commit" MILESTONE_GATE_TREE="$$start_tree" \
-			MILESTONE_GATE_PROFILE="$$gate_profile" milestone-snapshot-receipt; \
-		sh scripts/archive-milestone-snapshot.sh "$$receipt" "$$nonce"
-
-milestone-snapshot-receipt: all check-lto check-release-artifacts check-efi-reproducible
-	@set -eu; \
-		receipt=$${MILESTONE_RECEIPT:-}; \
-		nonce=$${MILESTONE_GATE_NONCE:-}; \
-		gate_commit=$${MILESTONE_GATE_COMMIT:-}; \
-		gate_tree=$${MILESTONE_GATE_TREE:-}; \
-		gate_profile=$${MILESTONE_GATE_PROFILE:-}; \
-		case $$receipt in \
-			*/zero-milestone-receipt.*/receipt) ;; \
-			*) printf 'release gate: invalid receipt path\n' >&2; exit 1 ;; \
-		esac; \
-		if [ -z "$$receipt" ] || [ -z "$$nonce" ] || [ -z "$$gate_commit" ] || \
-		   [ -z "$$gate_tree" ] || [ -z "$$gate_profile" ]; then \
-			printf 'release gate: receipt context is incomplete\n' >&2; \
-			exit 1; \
+		"$$make_cmd" check-clean-tree; \
+		receipt_parent=$$(realpath "$$receipt_dir"); \
+		private_parent=$$(realpath "$$(dirname "$$private_output")"); \
+		if [ ! -d "$$receipt_dir" ] || [ "$$private_parent" != "$$receipt_parent" ] || \
+		   [ -e "$$private_output" ]; then \
+			printf 'release gate: invalid private output parent/state\n' >&2; exit 1; \
 		fi; \
-		if [ "$$(git rev-parse HEAD)" != "$$gate_commit" ] || \
-		   [ "$$(git rev-parse HEAD^{tree})" != "$$gate_tree" ]; then \
+		mkdir "$$private_output"; \
+		"$$make_cmd" -B OUTPUT_DIR="$$private_output" BUILD_MODE=release BUILD_ID=git_$$start_commit \
+			all check-lto check-release-artifacts check-efi-reproducible; \
+		record_gate production-static-full-commit true; \
+		production_obj_dir="$$private_output/obj/release/$(ARCH)"; \
+		production_elf="$$production_obj_dir/libzero.so"; \
+		production_efi="$$production_obj_dir/zero.efi"; \
+		production_init="$$production_obj_dir/src/arch/$(ARCH)/bin/production_init.bin"; \
+		production_hash=$$(sha256sum "$$production_efi" | awk '{print $$1}'); \
+		ZERO_QEMU_ACCEL=tcg ZERO_QEMU_CPU=max ZERO_QEMU_SMP=4 ZERO_QEMU_TIMEOUT=60 \
+			sh scripts/run-production-efi-ready-smoke.sh "$(OVMF_PATH)" \
+				"$$production_efi" "$$production_hash"; \
+		record_gate production-smoke-exact-hash true; \
+		if [ "$$(git rev-parse HEAD)" != "$$start_commit" ] || \
+		   [ "$$(git rev-parse HEAD^{tree})" != "$$start_tree" ]; then \
 			printf 'release gate: commit/tree changed before receipt generation\n' >&2; \
 			exit 1; \
 		fi; \
 		sh scripts/check-clean-tree.sh; \
 		tmp="$$receipt.tmp.$$$$"; \
-		trap 'rm -f "$$tmp"' 0 HUP INT TERM; \
 		{ \
 			printf 'format=zero-milestone-gate-receipt-v1\n'; \
-			printf 'git_commit=%s\n' "$$gate_commit"; \
-			printf 'git_tree=%s\n' "$$gate_tree"; \
+			printf 'git_commit=%s\n' "$$start_commit"; \
+			printf 'git_tree=%s\n' "$$start_tree"; \
 			printf 'nonce=%s\n' "$$nonce"; \
 			printf 'qemu_accel=tcg\n'; \
-			printf 'qemu_artifact_kind=integration\n'; \
+			printf 'qemu_artifact_kind=integration-and-production-smoke\n'; \
 			printf 'archived_artifact_kind=production\n'; \
-			printf 'archived_artifact_qemu_tested=false\n'; \
+			printf 'archived_artifact_qemu_tested=true\n'; \
+			printf 'production_smoke_sha256=%s\n' "$$production_hash"; \
 			printf 'gate_profile=%s\n' "$$gate_profile"; \
-			printf 'elf_path=%s\n' "$(abspath $(OBJ_DIR)/libzero.so)"; \
-			printf 'elf_sha256=%s\n' "$$(sha256sum "$(OBJ_DIR)/libzero.so" | awk '{print $$1}')"; \
-			printf 'efi_path=%s\n' "$(abspath $(OBJ_DIR)/zero.efi)"; \
-			printf 'efi_sha256=%s\n' "$$(sha256sum "$(OBJ_DIR)/zero.efi" | awk '{print $$1}')"; \
-			printf 'build_triple=%s\n' "$(BUILD_TRIPLE)"; \
+			printf 'elf_path=%s\n' "$$(realpath "$$production_elf")"; \
+			printf 'elf_sha256=%s\n' "$$(sha256sum "$$production_elf" | awk '{print $$1}')"; \
+			printf 'efi_path=%s\n' "$$(realpath "$$production_efi")"; \
+			printf 'efi_sha256=%s\n' "$$production_hash"; \
+			printf 'production_init_path=%s\n' "$$(realpath "$$production_init")"; \
+			printf 'production_init_sha256=%s\n' "$$(sha256sum "$$production_init" | awk '{print $$1}')"; \
+			printf 'build_triple=%s\n' "$$(awk -F= '$$1 == "BUILD_TRIPLE" { print $$2; exit }' \
+				"$$production_obj_dir/.build-config")"; \
 			printf 'source_date_epoch=%s\n' "$(SOURCE_DATE_EPOCH)"; \
 			printf 'compiler=%s\n' "$$($(CC) --version | awk 'NR == 1 { print; exit }')"; \
 			printf 'objcopy=%s\n' "$$($(OBJCOPY) --version | awk 'NR == 1 { print; exit }')"; \
@@ -192,7 +244,8 @@ milestone-snapshot-receipt: all check-lto check-release-artifacts check-efi-repr
 			printf 'ovmf_sha256=%s\n' "$$(sha256sum "$(OVMF_PATH)" | awk '{print $$1}')"; \
 		} > "$$tmp"; \
 		mv "$$tmp" "$$receipt"; \
-		trap - 0 HUP INT TERM
+		MILESTONE_BUILD_PLATFORM='$(BUILD_PLATFORM)' MILESTONE_ARCH='$(ARCH)' \
+			sh scripts/archive-milestone-snapshot.sh "$$receipt" "$$nonce"
 
 run-qemu-integration:
 	@$(MAKE) run-qemu-integration-variant QEMU_INTEGRATION_TEST=1 \
@@ -227,16 +280,21 @@ run-unittest: $(OBJ_DIR)/unittest
 	@./$(OBJ_DIR)/unittest
 
 .PHONY: check-clean-tree check-repository-static check-lto check-release-artifacts \
+	check-production-init \
+	check-integration-artifacts check-integration-artifacts-variant \
+	run-production-ready-smoke \
 	check-efi-reproducible build-matrix release-guest-gate \
 	check-gdbinit release-interleaving-gate release-error-injection-gate \
+	phase4-fault-gate \
 	release-xapic-gate release-fatal-stop-gate \
-	release-partial-ap-fatal-stop-gate \
+	release-partial-ap-fatal-stop-gate release-topology-gate \
 	run-qemu-relocation-gate run-qemu-relocation-gate-variant \
-	milestone-snapshot milestone-snapshot-receipt run-qemu-integration \
+	milestone-snapshot run-production-ready-smoke \
+	run-production-efi-ready-smoke run-qemu-integration \
 	run-qemu-fatal-stop run-qemu-partial-ap-fatal-stop \
 	run-qemu-ahci-quiesce-fatal-stop \
 	run-qemu-integration-variant run-unittest $(OBJ_DIR)/unittest
 
 # Release prerequisites share generated variants for some runtime-only CPU
 # modes. Keep the authoritative aggregate serial when invoked with `make -j`.
-.NOTPARALLEL: milestone-snapshot milestone-snapshot-receipt
+.NOTPARALLEL: milestone-snapshot

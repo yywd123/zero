@@ -12,6 +12,7 @@
  * 详见 doc/learning/interrupt-and-syscall.md
  */
 #include <kernel/cpu.h>
+#include <kernel/io.h>
 
 .macro INTENTRY_NOERR n
 .global intr_entry_\n
@@ -349,6 +350,13 @@ no_switch_gs:
 	push %rbx
 	push %rax
 
+	# Kernel C code never observes a user TLS base.
+	xor %eax, %eax
+	xor %edx, %edx
+	mov $MSR_FS_BASE, %ecx
+	wrmsr
+	movq $0, %gs:CPU_USER_FS_BASE_OFFSET
+
 	# 2. 分配cr3和fx_state的空间（16 字节）
 	sub $16, %rsp
 
@@ -424,6 +432,11 @@ skip_switch_commit_publish:
 	lock decl ADDRESS_SPACE_USER_RETURN_GATE_OFFSET(%rax)
 	movq $0, %gs:CPU_USER_RETURN_ADDRESS_SPACE_OFFSET
 no_user_return_reader:
+	mov %gs:CPU_USER_FS_BASE_OFFSET, %rax
+	mov %rax, %rdx
+	shr $32, %rdx
+	mov $MSR_FS_BASE, %ecx
+	wrmsr
 
 	# 9. 恢复通用寄存器
 	pop %rax

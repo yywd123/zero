@@ -67,6 +67,19 @@ static bool account_init(test_account_t *account, size_t *release_count,
 		TEST_ACCOUNT_CATEGORIES, test_account_release) == 0;
 }
 
+static bool account_init_child(test_account_t *account, size_t *release_count,
+		resource_account_t *parent, uint64_t fixed_quota,
+		uint64_t queued_quota) {
+	uint64_t quotas[TEST_ACCOUNT_CATEGORIES] = {
+		[TEST_FIXED] = fixed_quota,
+		[TEST_QUEUED] = queued_quota,
+	};
+	memset(account, 0, sizeof(*account));
+	account->release_count = release_count;
+	return resource_account_init_child(&account->account, parent, quotas,
+		TEST_ACCOUNT_CATEGORIES, test_account_release) == 0;
+}
+
 static bool process_account_init(test_account_t *account,
 		size_t *release_count, uint64_t waiter_quota, uint64_t deadline_quota) {
 	uint64_t quotas[PROCESS_RESOURCE_CATEGORY_COUNT] = {
@@ -683,6 +696,82 @@ static bool endpoint_discard_move_test(void) {
 	return true;
 }
 
+static bool endpoint_move_accounting_test(void) {
+	size_t endpoint_releases = 0;
+	test_account_t endpoint_account;
+	TEST_CHECK(account_init(&endpoint_account, &endpoint_releases, UINT64_MAX,
+		UINT64_MAX));
+	endpoint_limits_t limits = {
+		.queue_depth = 1,
+		.maximum_inline_bytes = 0,
+		.maximum_attachments = 1,
+		.maximum_queued_inline_bytes = 0,
+		.maximum_queued_slice_bytes = MEM_4K,
+		.maximum_slice_bytes_per_message = MEM_4K,
+	};
+	endpoint_t *endpoint = NULL;
+	TEST_CHECK(endpoint_create(&endpoint_account.account, TEST_FIXED, TEST_QUEUED,
+		&limits, &endpoint) == 0);
+
+	size_t root_releases = 0;
+	size_t source_releases = 0;
+	size_t target_releases = 0;
+	test_account_t root;
+	test_account_t source_account;
+	test_account_t target_account;
+	TEST_CHECK(account_init(&root, &root_releases, 1, UINT64_MAX));
+	TEST_CHECK(account_init_child(&source_account, &source_releases,
+		&root.account, 1, UINT64_MAX));
+	TEST_CHECK(account_init_child(&target_account, &target_releases,
+		&root.account, 1, UINT64_MAX));
+	capability_table_t source;
+	capability_table_t target;
+	capability_table_init(&source, 2);
+	capability_table_init(&target, 2);
+	capability_table_bind_resource_account(&source, &source_account.account,
+		TEST_FIXED);
+	capability_table_bind_resource_account(&target, &target_account.account,
+		TEST_FIXED);
+	endpoint_test_slice_t slice;
+	endpoint_test_slice_init(&slice, MEM_4K);
+	const uint64_t rights = CAP_RIGHT_MEMORY_MAP | CAP_RIGHT_TRANSFER
+		| CAP_RIGHT_CLOSE;
+	cap_handle_t handle;
+	TEST_CHECK(capability_install(&source, &slice.slice.object, rights,
+		CAP_ENTRY_TRANSFERABLE, &handle) == 0);
+	capability_batch_item_t item = endpoint_test_attachment(handle,
+		CAP_BATCH_MOVE);
+	capability_batch_transaction_t send;
+	TEST_CHECK(capability_batch_prepare(&source, &item, 1, &send) == 0);
+	TEST_CHECK(endpoint_send_prepared(endpoint, &endpoint_account.account,
+		TEST_QUEUED, &(endpoint_message_header_t){0}, NULL, 0, &send) == 0);
+	TEST_CHECK(account_usage(&root.account, TEST_FIXED) == 1
+		&& account_usage(&source_account.account, TEST_FIXED) == 1);
+	endpoint_receive_transaction_t receive;
+	endpoint_receive_result_t result;
+	TEST_CHECK(endpoint_receive_prepare(endpoint, &target, 0, 1, &receive,
+		&result) == 0);
+	TEST_CHECK(account_usage(&target_account.account, TEST_FIXED) == 0);
+	TEST_CHECK(endpoint_receive_commit(&receive) == 0);
+	TEST_CHECK(account_usage(&root.account, TEST_FIXED) == 1
+		&& account_usage(&source_account.account, TEST_FIXED) == 0
+		&& account_usage(&target_account.account, TEST_FIXED) == 1);
+	TEST_CHECK(endpoint_test_slice_lookup(&target,
+		result.attachments[0].handle) == 0);
+
+	capability_table_destroy(&source);
+	capability_table_destroy(&target);
+	endpoint_put(endpoint);
+	resource_account_release(&source_account.account);
+	resource_account_release(&target_account.account);
+	resource_account_release(&root.account);
+	resource_account_release(&endpoint_account.account);
+	kobject_put(&slice.slice.object);
+	TEST_CHECK(root_releases == 1 && source_releases == 1
+		&& target_releases == 1 && endpoint_releases == 1 && slice.releases == 1);
+	return true;
+}
+
 bool endpoint_test(void) {
 	const endpoint_test_backend_t backend = {
 		.allocate = endpoint_host_allocate,
@@ -704,6 +793,7 @@ bool endpoint_test(void) {
 	TEST_CHECK(endpoint_accounting_and_lifecycle_test());
 	TEST_CHECK(endpoint_attachment_transaction_test());
 	TEST_CHECK(endpoint_discard_move_test());
+	TEST_CHECK(endpoint_move_accounting_test());
 	TEST_CHECK(endpoint_waiter_test());
 	TEST_CHECK(endpoint_wait_accounting_test());
 	TEST_CHECK(endpoint_allocations - endpoint_frees == allocation_baseline);

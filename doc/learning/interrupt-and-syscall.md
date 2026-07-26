@@ -111,7 +111,7 @@ syscall_handler(frame, data) {
 
 | Syscall 号 | 函数 | 说明 |
 |------------|------|------|
-| `SYSCALL_DEBUG_WRITE` | QEMU 集成测试输出 | 仅 `QEMU_INTEGRATION_TEST` 构建可用；普通构建返回 `-ENOSYS` |
+| `SYSCALL_DEBUG_WRITE` | 有界诊断输出 | production 仅内核内部 bootstrap constructor 创建的 init process 可用；普通 child 返回 `-EPERM`。`QEMU_INTEGRATION_TEST` 通过编译期 syscall override 明确开放 |
 | `SYSCALL_THREAD_YIELD` | 主动让出 CPU | 调用 sched_yield() |
 | `SYSCALL_THREAD_EXIT` | 当前 thread 退出 | 如果 process 只剩一个 thread 则触发 process 退出 |
 | `SYSCALL_PROCESS_EXIT` | 当前 process 退出 | 标记 PROCESS_DYING，当前 thread 退出 |

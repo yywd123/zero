@@ -99,6 +99,28 @@
 		| CAP_RIGHT_DUPLICATE | CAP_RIGHT_TRANSFER | CAP_RIGHT_CLOSE \
 		| CAP_RIGHT_REVOKE)
 
+#define CAP_RIGHT_PROCESS_WAIT BIT(38)
+#define CAP_RIGHT_RESOURCE_DOMAIN_CREATE_CHILD BIT(39)
+#define CAP_RIGHT_RESOURCE_DOMAIN_CREATE_PROCESS BIT(40)
+#define CAP_RIGHT_RESOURCE_DOMAIN_CREATE_ENDPOINT BIT(41)
+#define CAP_RIGHT_PROCESS_BIND_LIFETIME BIT(42)
+#define CAP_RIGHT_RESOURCE_DOMAIN_ALL \
+	(CAP_RIGHT_RESOURCE_DOMAIN_CREATE_CHILD \
+		| CAP_RIGHT_RESOURCE_DOMAIN_CREATE_PROCESS \
+		| CAP_RIGHT_RESOURCE_DOMAIN_CREATE_ENDPOINT \
+		| CAP_RIGHT_DUPLICATE | CAP_RIGHT_TRANSFER | CAP_RIGHT_CLOSE \
+		| CAP_RIGHT_REVOKE)
+
+#undef CAP_RIGHT_PROCESS_ALL
+#define CAP_RIGHT_PROCESS_ALL \
+	(CAP_RIGHT_PROCESS_CREATE_THREAD | CAP_RIGHT_PROCESS_MAP_MEMORY \
+		| CAP_RIGHT_PROCESS_TERMINATE | CAP_RIGHT_PROCESS_INSPECT \
+		| CAP_RIGHT_PROCESS_INSTALL_CAPABILITY | CAP_RIGHT_PROCESS_WAIT \
+		| CAP_RIGHT_PROCESS_BIND_LIFETIME | CAP_RIGHT_DUPLICATE \
+		| CAP_RIGHT_TRANSFER | CAP_RIGHT_CLOSE | CAP_RIGHT_REVOKE)
+
+static_assert(CAP_RIGHT_PROCESS_WAIT == BIT(38));
+
 /* Phase 2 compatibility name for the ordinary memory-object mask. */
 #define CAP_RIGHT_MEMORY_ALL CAP_RIGHT_MEMORY_OBJECT_ALL
 
@@ -140,6 +162,8 @@ typedef struct capability_table {
 	uint32_t quota;
 	uint32_t allocation_hint;
 	bool accepting; /* false 后不再允许 reserve 新 slot */
+	struct resource_account *resource_account;
+	size_t resource_category;
 } capability_table_t;
 
 typedef enum {
@@ -204,6 +228,9 @@ struct capability_batch_receive;
 /* The address of a transaction must remain stable while its state is ESCROW. */
 typedef struct capability_batch_transaction {
 	capability_table_t *source_table;
+	struct resource_account *move_source_account;
+	size_t move_resource_category;
+	uint32_t move_count;
 	uint32_t count;
 	capability_batch_transaction_state_t state;
 	bool receive_reserved;
@@ -245,6 +272,8 @@ static inline cap_handle_t cap_handle_make(uint32_t slot,
 }
 
 void capability_table_init(capability_table_t *table, uint32_t quota);
+void capability_table_bind_resource_account(capability_table_t *table,
+	struct resource_account *account, size_t category);
 /*
  * 关闭新 slot reserve；已经安装的 entry 和已经取得的 operation reference 保持有效。
  * 返回后，所有尚未提交的 install/derive/move 都会失败为 -EPIPE。

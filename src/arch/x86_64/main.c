@@ -8,6 +8,9 @@
 #endif
 #include <kernel/sched.h>
 #include <kernel/syscall.h>
+#ifndef QEMU_INTEGRATION_TEST
+#include <kernel/production_init.h>
+#endif
 
 #include <mm/kmalloc.h>
 
@@ -140,6 +143,8 @@ restore_interrupts:
 
 #ifdef QEMU_INTEGRATION_TEST
 	integration_test_run();
+#else
+	production_init_bootstrap();
 #endif
 
 	while(1) {

@@ -18,6 +18,7 @@ bool pmem_test(void);
 bool log_format_test(void);
 bool syscall_abi_test(void);
 bool resource_account_test(void);
+bool resource_domain_test(void);
 bool wait_test(void);
 bool deadline_test(void);
 bool wait_token_test(void);
@@ -25,6 +26,8 @@ bool memory_slice_test(void);
 bool endpoint_test(void);
 bool capability_adapter_test(void);
 bool futex_test(void);
+bool registry_v1_test(void);
+bool phase4_fault_gate_test(void);
 
 typedef bool (*test_function_t)(void);
 
@@ -52,6 +55,7 @@ int main(int argc, char **argv) {
 		{"log formatting", log_format_test},
 		{"syscall ABI", syscall_abi_test},
 		{"resource account", resource_account_test},
+		{"resource domain", resource_domain_test},
 		{"formal wait", wait_test},
 		{"deadline", deadline_test},
 		{"wait token kobject", wait_token_test},
@@ -59,6 +63,8 @@ int main(int argc, char **argv) {
 		{"endpoint", endpoint_test},
 		{"capability adapters", capability_adapter_test},
 		{"private futex key", futex_test},
+		{"registry/spawn supervisor V1", registry_v1_test},
+		{"phase4 fault gate", phase4_fault_gate_test},
 	};
 
 	printf("zero host unit tests (%s)\n", kmeta_get_build_triple());

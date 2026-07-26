@@ -25,6 +25,7 @@ fi
 format= git_commit= git_tree= nonce= qemu_accel= qemu_artifact_kind=
 archived_artifact_kind= archived_artifact_qemu_tested= gate_profile=
 elf_path= elf_sha256= efi_path= efi_sha256= build_triple=
+production_smoke_sha256= production_init_path= production_init_sha256=
 source_date_epoch= compiler= objcopy= qemu= ovmf_path= ovmf_sha256=
 seen_keys=
 while IFS= read -r line || [ -n "$line" ]; do
@@ -44,11 +45,14 @@ while IFS= read -r line || [ -n "$line" ]; do
 		qemu_artifact_kind) qemu_artifact_kind=$value ;;
 		archived_artifact_kind) archived_artifact_kind=$value ;;
 		archived_artifact_qemu_tested) archived_artifact_qemu_tested=$value ;;
+		production_smoke_sha256) production_smoke_sha256=$value ;;
 		gate_profile) gate_profile=$value ;;
 		elf_path) elf_path=$value ;;
 		elf_sha256) elf_sha256=$value ;;
 		efi_path) efi_path=$value ;;
 		efi_sha256) efi_sha256=$value ;;
+		production_init_path) production_init_path=$value ;;
+		production_init_sha256) production_init_sha256=$value ;;
 		build_triple) build_triple=$value ;;
 		source_date_epoch) source_date_epoch=$value ;;
 		compiler) compiler=$value ;;
@@ -63,7 +67,8 @@ done < "$receipt"
 
 for required in format git_commit git_tree nonce qemu_accel qemu_artifact_kind \
 	archived_artifact_kind archived_artifact_qemu_tested gate_profile \
-	elf_path elf_sha256 efi_path efi_sha256 build_triple source_date_epoch \
+	production_smoke_sha256 elf_path elf_sha256 efi_path efi_sha256 \
+	production_init_path production_init_sha256 build_triple source_date_epoch \
 	compiler objcopy qemu ovmf_path ovmf_sha256; do
 	case " $seen_keys " in
 		*" $required "*) ;;
@@ -80,10 +85,30 @@ esac
 if [ "${#nonce}" -ne 64 ] || [ "${#expected_nonce}" -ne 64 ] || \
    [ "$nonce" != "$expected_nonce" ] || \
    [ "$format" != zero-milestone-gate-receipt-v1 ] || \
-   [ "$qemu_accel" != tcg ] || [ "$qemu_artifact_kind" != integration ] || \
+   [ "$qemu_accel" != tcg ] || \
+   [ "$qemu_artifact_kind" != integration-and-production-smoke ] || \
    [ "$archived_artifact_kind" != production ] || \
-   [ "$archived_artifact_qemu_tested" != false ] || [ -z "$gate_profile" ]; then
+   [ "$archived_artifact_qemu_tested" != true ] || \
+   [ "$production_smoke_sha256" != "$efi_sha256" ] || [ -z "$gate_profile" ]; then
 	printf 'milestone snapshot: invalid Gate receipt metadata\n' >&2
+	exit 1
+fi
+
+authoritative_gate_profile='build-matrix,release-guest-100,interleaving-10,ahci-injection,phase4-fault-gate,efi-relocation,xapic-fallback,fatal-stop,partial-ap-fatal-stop-x2apic-and-xapic,release-topology-1-2-4-8,production-static-full-commit,production-smoke-exact-hash'
+build_platform=${MILESTONE_BUILD_PLATFORM:-}
+build_arch=${MILESTONE_ARCH:-}
+case $build_platform in
+	linux) ;;
+	*) printf 'milestone snapshot: invalid authoritative build platform\n' >&2; exit 1 ;;
+esac
+case $build_arch in
+	x86_64) ;;
+	*) printf 'milestone snapshot: invalid authoritative architecture\n' >&2; exit 1 ;;
+esac
+expected_build_triple="$build_platform-$build_arch-git_$git_commit"
+if [ "$gate_profile" != "$authoritative_gate_profile" ] || \
+   [ "$build_triple" != "$expected_build_triple" ]; then
+	printf 'milestone snapshot: Gate profile/build triple is not authoritative\n' >&2
 	exit 1
 fi
 
@@ -94,12 +119,14 @@ if [ "$git_commit" != "$commit" ] || [ "$git_tree" != "$tree" ]; then
 	exit 1
 fi
 sh scripts/check-clean-tree.sh
-if [ ! -f "$elf_path" ] || [ ! -f "$efi_path" ] || [ ! -f "$ovmf_path" ]; then
+if [ ! -f "$elf_path" ] || [ ! -f "$efi_path" ] || \
+   [ ! -f "$production_init_path" ] || [ ! -f "$ovmf_path" ]; then
 	printf 'milestone snapshot: receipt artifact is missing\n' >&2
 	exit 1
 fi
 if [ "$(sha256sum "$elf_path" | awk '{print $1}')" != "$elf_sha256" ] || \
    [ "$(sha256sum "$efi_path" | awk '{print $1}')" != "$efi_sha256" ] || \
+   [ "$(sha256sum "$production_init_path" | awk '{print $1}')" != "$production_init_sha256" ] || \
    [ "$(sha256sum "$ovmf_path" | awk '{print $1}')" != "$ovmf_sha256" ]; then
 	printf 'milestone snapshot: receipt artifact hash mismatch\n' >&2
 	exit 1
@@ -127,7 +154,8 @@ if [ "$(sha256sum "$staging_dir/libzero.so" | awk '{print $1}')" != "$elf_sha256
 	exit 1
 fi
 python3 scripts/check-release-artifacts.py production "$staging_dir/libzero.so" \
-	"$staging_dir/zero.efi" "$source_date_epoch"
+	"$staging_dir/zero.efi" "$source_date_epoch" 0x1000000 \
+	"$production_init_path"
 manifest="$staging_dir/manifest.txt"
 
 {
@@ -140,6 +168,7 @@ manifest="$staging_dir/manifest.txt"
 	printf 'qemu_artifact_kind=%s\n' "$qemu_artifact_kind"
 	printf 'archived_artifact_kind=%s\n' "$archived_artifact_kind"
 	printf 'archived_artifact_qemu_tested=%s\n' "$archived_artifact_qemu_tested"
+	printf 'production_smoke_sha256=%s\n' "$production_smoke_sha256"
 	printf 'gate_profile=%s\n' "$gate_profile"
 	printf 'git_commit=%s\n' "$git_commit"
 	printf 'git_tree=%s\n' "$git_tree"
@@ -152,6 +181,7 @@ manifest="$staging_dir/manifest.txt"
 	printf 'elf_build_id=%s\n' "$(readelf -n "$staging_dir/libzero.so" | awk '/Build ID:/ {print $3; exit}')"
 	printf 'elf_sha256=%s\n' "$elf_sha256"
 	printf 'efi_sha256=%s\n' "$efi_sha256"
+	printf 'production_init_sha256=%s\n' "$production_init_sha256"
 } > "$manifest"
 mv "$staging_dir" "$snapshot_dir"
 trap cleanup_receipt 0 HUP INT TERM

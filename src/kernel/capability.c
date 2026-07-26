@@ -13,10 +13,16 @@
  * derive/move 在撤销过程中重新接入节点；离开全局锁后才释放 object reference 和
  * node 内存。table slot、CAP_DERIVATION_MAX_DEPTH 和 authority-tree 总节点配额
  * 共同为同步关键区提供硬上限。
+ * resource-account transfer is invoked only after derivation/table locks are
+ * held; accounting never calls back into capability code.
  *
  * 详见 doc/learning/capability-and-kobject.md
  */
 #include <kernel/capability.h>
+#include <kernel/resource_account.h>
+#ifdef QEMU_INTEGRATION_TEST
+#include <kernel/integration_test.h>
+#endif
 
 #include <mm/kmalloc.h>
 
@@ -198,7 +204,8 @@ static int capability_entry_validate(capability_entry_t *entry,
 }
 
 static int capability_reserve_slot_locked(capability_table_t *table,
-	cap_slot_state_t state, capability_entry_t **out_entry, uint32_t *out_slot) {
+		cap_slot_state_t state, bool charge_account,
+		capability_entry_t **out_entry, uint32_t *out_slot) {
 	if(!table->accepting) return -EPIPE;
 	if(table->occupied >= table->quota) return -EDQUOT;
 
@@ -212,6 +219,11 @@ static int capability_reserve_slot_locked(capability_table_t *table,
 		if(entry->generation >= CAP_GENERATION_MAX) {
 			entry->state = CAP_SLOT_RETIRED;
 			continue;
+		}
+		if(charge_account && table->resource_account) {
+			int ret = resource_account_charge(table->resource_account,
+				table->resource_category, 1);
+			if(ret != 0) return ret;
 		}
 		uint32_t generation = entry->generation + 1;
 
@@ -233,7 +245,7 @@ static int capability_reserve_slot_locked(capability_table_t *table,
 }
 
 static void capability_release_slot_locked(capability_table_t *table,
-	capability_entry_t *entry) {
+		capability_entry_t *entry, bool debit_account) {
 	entry->object = NULL;
 	entry->rights = 0;
 	entry->flags = 0;
@@ -241,6 +253,10 @@ static void capability_release_slot_locked(capability_table_t *table,
 	entry->state = entry->generation >= CAP_GENERATION_MAX
 		? CAP_SLOT_RETIRED : CAP_SLOT_FREE;
 	table->occupied--;
+	if(debit_account && table->resource_account
+			&& resource_account_debit(table->resource_account,
+				table->resource_category, 1) != 0)
+		panic("capability: resource entry underflow");
 }
 
 static int capability_attenuation_validate(uint64_t source_rights,
@@ -424,6 +440,9 @@ static void capability_dependency_wake_completed(list_node_t *completed) {
 		capability_dependency_t *dependency = container_of(item,
 			capability_dependency_t, node);
 		list_init(&dependency->node);
+#ifdef QEMU_INTEGRATION_TEST
+		qemu_test_formal_wait_callback_hook(true);
+#endif
 		dependency->wake(dependency->wake_context,
 			atomic_load(&dependency->terminal_error, ATOMIC_ACQUIRE));
 		atomic_sub_fetch(&dependency->readers, 1, ATOMIC_RELEASE);
@@ -460,6 +479,14 @@ void capability_table_init(capability_table_t *table, uint32_t quota) {
 	table->accepting = true;
 }
 
+void capability_table_bind_resource_account(capability_table_t *table,
+		resource_account_t *account, size_t category) {
+	if(!table || !account || category >= account->category_count)
+		panic("capability: invalid resource account binding");
+	table->resource_account = account;
+	table->resource_category = category;
+}
+
 void capability_table_stop_accepting(capability_table_t *table) {
 	if(!table) return;
 
@@ -492,7 +519,7 @@ void capability_table_destroy(capability_table_t *table) {
 				&completed_dependencies);
 			node->location = CAP_NODE_NOWHERE;
 			node->table = NULL;
-			capability_release_slot_locked(table, entry);
+			capability_release_slot_locked(table, entry, true);
 			entry->last_detach_error = -EBADF;
 			capability_node_schedule_prune(node, &cleanup);
 		}
@@ -530,7 +557,8 @@ int capability_install(capability_table_t *table, kobject_t *object,
 
 	capability_entry_t *entry = NULL;
 	uint32_t slot = 0;
-	ret = capability_reserve_slot_locked(table, CAP_SLOT_OCCUPIED, &entry, &slot);
+	ret = capability_reserve_slot_locked(table, CAP_SLOT_OCCUPIED, true,
+		&entry, &slot);
 	if(ret == 0) {
 		capability_node_attach(node, table, slot, entry, rights, flags);
 		*out_handle = cap_handle_make(slot, entry->generation);
@@ -623,7 +651,7 @@ int capability_close(capability_table_t *table, cap_handle_t handle) {
 			&completed_dependencies);
 		node->location = CAP_NODE_NOWHERE;
 		node->table = NULL;
-		capability_release_slot_locked(table, entry);
+		capability_release_slot_locked(table, entry, true);
 		entry->last_detach_error = -EBADF;
 		capability_node_schedule_prune(node, &cleanup);
 	}
@@ -678,7 +706,7 @@ static int capability_copy(capability_table_t *source_table,
 	if(ret == 0) ret = capability_node_initialize(child,
 		source_entry->object, source_entry->derivation);
 	if(ret == 0) ret = capability_reserve_slot_locked(target_table,
-		CAP_SLOT_OCCUPIED, &target_entry, &target_slot);
+		CAP_SLOT_OCCUPIED, true, &target_entry, &target_slot);
 	if(ret == 0) {
 		capability_node_attach(child, target_table, target_slot, target_entry,
 			rights, flags);
@@ -751,17 +779,33 @@ int capability_move(capability_table_t *source_table, cap_handle_t source,
 	capability_entry_t *target_entry = NULL;
 	uint32_t target_slot = 0;
 	if(ret == 0) ret = capability_reserve_slot_locked(target_table,
-		CAP_SLOT_OCCUPIED, &target_entry, &target_slot);
+		CAP_SLOT_OCCUPIED, false, &target_entry, &target_slot);
+	if(ret == 0) {
+		if(!source_table->resource_account && !target_table->resource_account) {
+			ret = 0;
+		} else if(source_table->resource_account && target_table->resource_account
+				&& source_table->resource_category
+					!= target_table->resource_category)
+			ret = -EINVAL;
+		else {
+			size_t category = source_table->resource_account
+				? source_table->resource_category : target_table->resource_category;
+			ret = resource_account_transfer(category, 1,
+				source_table->resource_account, target_table->resource_account);
+		}
+	}
 	if(ret == 0) {
 		capability_node_t *node = source_entry->derivation;
 		capability_dependency_complete_locked(node, -ESTALE,
 			&completed_dependencies);
-		capability_release_slot_locked(source_table, source_entry);
+		capability_release_slot_locked(source_table, source_entry, false);
 		source_entry->last_detach_error = -ESTALE;
 		capability_node_attach(node, target_table, target_slot, target_entry,
 			rights, flags);
 		*out_handle = cap_handle_make(target_slot, target_entry->generation);
 	}
+	if(ret != 0 && target_entry)
+		capability_release_slot_locked(target_table, target_entry, false);
 
 	ranked_spinlock_release(&second->lock, second_irq_flags);
 	ranked_spinlock_release(&first->lock, first_irq_flags);
@@ -789,7 +833,7 @@ static void capability_revoke_subtree_locked(capability_node_t *node,
 		capability_entry_t *entry = capability_entry_at(table, node->slot);
 		if(entry && entry->state == CAP_SLOT_OCCUPIED
 				&& entry->derivation == node) {
-			capability_release_slot_locked(table, entry);
+			capability_release_slot_locked(table, entry, true);
 			entry->last_detach_error = -EKEYREVOKED;
 		}
 		ranked_spinlock_release(&table->lock, table_irq_flags);
@@ -1161,8 +1205,9 @@ int capability_batch_commit_send(capability_batch_transaction_t *transaction,
 			node = entry->derivation;
 			capability_dependency_complete_locked(node, -ESTALE,
 				&completed_dependencies);
-			capability_release_slot_locked(source_table, entry);
+			capability_release_slot_locked(source_table, entry, false);
 			entry->last_detach_error = -ESTALE;
+			transaction->move_count++;
 		} else {
 			node = record->allocated_node;
 			record->allocated_node = NULL;
@@ -1172,6 +1217,12 @@ int capability_batch_commit_send(capability_batch_transaction_t *transaction,
 		node->escrow_owner = transaction;
 		node->escrow_index = i;
 		record->escrow_node = node;
+	}
+	if(transaction->move_count && source_table->resource_account) {
+		if(!resource_account_try_get(source_table->resource_account))
+			panic("capability: live source account lost during escrow");
+		transaction->move_source_account = source_table->resource_account;
+		transaction->move_resource_category = source_table->resource_category;
 	}
 	transaction->state = CAP_BATCH_TRANSACTION_ESCROW;
 	publish(context);
@@ -1210,8 +1261,9 @@ int capability_batch_receive_prepare(capability_batch_transaction_t *transaction
 	for(; ret == 0 && reserved < transaction->count; reserved++) {
 		capability_entry_t *entry = NULL;
 		uint32_t slot = 0;
+		bool charge = transaction->records[reserved].item.mode == CAP_BATCH_COPY;
 		ret = capability_reserve_slot_locked(target_table, CAP_SLOT_RESERVED,
-			&entry, &slot);
+			charge, &entry, &slot);
 		if(ret != 0) break;
 		receive->handles[reserved] = cap_handle_make(slot, entry->generation);
 	}
@@ -1219,7 +1271,8 @@ int capability_batch_receive_prepare(capability_batch_transaction_t *transaction
 		for(uint32_t i = 0; i < reserved; i++) {
 			capability_entry_t *entry = capability_entry_at(target_table,
 				cap_handle_slot(receive->handles[i]));
-			capability_release_slot_locked(target_table, entry);
+			bool charged = transaction->records[i].item.mode == CAP_BATCH_COPY;
+			capability_release_slot_locked(target_table, entry, charged);
 		}
 	} else {
 		transaction->receive_reserved = true;
@@ -1247,8 +1300,11 @@ void capability_batch_receive_abort(capability_batch_receive_t *receive) {
 		capability_entry_t *entry = capability_entry_at(table,
 			cap_handle_slot(receive->handles[i]));
 		if(entry && entry->state == CAP_SLOT_RESERVED
-				&& entry->generation == cap_handle_generation(receive->handles[i]))
-			capability_release_slot_locked(table, entry);
+				&& entry->generation == cap_handle_generation(receive->handles[i])) {
+			bool charged = receive->transaction->records[i].item.mode
+				== CAP_BATCH_COPY;
+			capability_release_slot_locked(table, entry, charged);
+		}
 	}
 	if(receive->transaction) {
 		receive->transaction->receive_reserved = false;
@@ -1281,6 +1337,19 @@ int capability_batch_receive_commit(capability_batch_receive_t *receive,
 				|| node->escrow_owner != transaction || node->escrow_index != i)
 			ret = -EKEYREVOKED;
 	}
+	if(ret == 0 && transaction->move_count) {
+		if(!transaction->move_source_account && !table->resource_account) {
+			ret = 0;
+		} else if(transaction->move_source_account && table->resource_account
+				&& transaction->move_resource_category != table->resource_category)
+			ret = -EINVAL;
+		else {
+			size_t category = transaction->move_source_account
+				? transaction->move_resource_category : table->resource_category;
+			ret = resource_account_transfer(category, transaction->move_count,
+				transaction->move_source_account, table->resource_account);
+		}
+	}
 	if(ret == 0) {
 		for(uint32_t i = 0; i < receive->count; i++) {
 			capability_entry_t *entry = capability_entry_at(table,
@@ -1301,6 +1370,10 @@ int capability_batch_receive_commit(capability_batch_receive_t *receive,
 	ranked_spinlock_release(&table->lock, table_irq_flags);
 	ranked_spinlock_release(&capability_derivation_lock, derivation_irq_flags);
 	if(ret == 0) capability_batch_release_authorities(transaction);
+	if(ret == 0 && transaction->move_source_account) {
+		resource_account_release(transaction->move_source_account);
+		transaction->move_source_account = NULL;
+	}
 	return ret;
 }
 
@@ -1319,8 +1392,10 @@ void capability_batch_discard(capability_batch_transaction_t *transaction) {
 				cap_handle_slot(receive->handles[i]));
 			if(entry && entry->state == CAP_SLOT_RESERVED
 					&& entry->generation
-						== cap_handle_generation(receive->handles[i]))
-				capability_release_slot_locked(table, entry);
+						== cap_handle_generation(receive->handles[i])) {
+				bool charged = transaction->records[i].item.mode == CAP_BATCH_COPY;
+				capability_release_slot_locked(table, entry, charged);
+			}
 		}
 		receive->state = CAP_BATCH_RECEIVE_CLOSED;
 		ranked_spinlock_release(&table->lock, table_irq_flags);
@@ -1339,6 +1414,14 @@ void capability_batch_discard(capability_batch_transaction_t *transaction) {
 	}
 	transaction->state = CAP_BATCH_TRANSACTION_CLOSED;
 	ranked_spinlock_release(&capability_derivation_lock, derivation_irq_flags);
+	if(transaction->move_count && transaction->move_source_account) {
+		if(resource_account_debit(transaction->move_source_account,
+				transaction->move_resource_category,
+				transaction->move_count) != 0)
+			panic("capability: escrow source accounting underflow");
+		resource_account_release(transaction->move_source_account);
+		transaction->move_source_account = NULL;
+	}
 	capability_cleanup_nodes(&cleanup);
 	capability_batch_release_authorities(transaction);
 }

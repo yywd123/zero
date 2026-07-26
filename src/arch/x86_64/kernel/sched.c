@@ -58,8 +58,6 @@ static void sched_finish_pending_unlocked(cpu_t volatile *cpu,
 		thread_wait_cancel_t *out_wait_cancel,
 		void **out_wait_cancel_context,
 		thread_t **out_blocked_termination,
-		thread_t **out_formal_wait_termination,
-		uint64_t *out_formal_wait_generation,
 		list_node_t *exit_completions) {
 	thread_t *previous = cpu->sched_prev_thread;
 	if(previous) {
@@ -93,10 +91,6 @@ static void sched_finish_pending_unlocked(cpu_t volatile *cpu,
 			if(previous->wait_generation != 0) {
 				wait_registration_win(&previous->wait_registration,
 					previous->wait_generation, WAIT_RESULT_THREAD_DEATH);
-				if(!kobject_try_get(&previous->object))
-					panic("sched: failed to retain formal wait termination");
-				*out_formal_wait_termination = previous;
-				*out_formal_wait_generation = previous->wait_generation;
 			}
 			*out_wait_cancel = previous->wait_cancel;
 			*out_wait_cancel_context = previous->wait_cancel_context;
@@ -224,13 +218,6 @@ static void sched_wait_cleanup_registration(thread_t *thread,
 	}
 }
 
-static void sched_finish_formal_wait_termination(thread_t *thread,
-		uint64_t generation) {
-	if(!thread) return;
-	sched_wait_cleanup_registration(thread, generation);
-	kobject_put(&thread->object);
-}
-
 static void sched_finish_blocked_termination(thread_t *thread) {
 	if(!thread) return;
 
@@ -304,8 +291,13 @@ static void thread_account_exit_unlocked(thread_t *thread,
 	uint32_t remaining =
 			atomic_sub_fetch(&thread->process->live_thread_count, 1, ATOMIC_ACQ_REL);
 	if(remaining == 0
-			&& process_begin_exit_deferred(thread->process,
-				thread->process->exit_status, exit_completions)) {
+			&& process_begin_exit_info_deferred(thread->process,
+				&(process_exit_info_t) {
+					.reason = SYSCALL_PROCESS_EXIT_REASON_LAST_THREAD,
+					.flags = SYSCALL_PROCESS_EXIT_FLAG_LAST_THREAD,
+					.status = thread->process->exit_status,
+					.winning_thread_identity = thread->object.debug_id,
+				}, exit_completions)) {
 		/*
 		 * live_thread_count 归零时不会再有 BLOCKED/RUNNING thread，
 		 * 但 process 仍可能含有从未 start 的 INERT thread。
@@ -365,10 +357,18 @@ static void thread_release(kobject_t *base) {
 		paging_guarded_stack_release(&thread->kernel_stack);
 		thread->state = THREAD_DEAD;
 		atomic_store(&thread->object.lifecycle, KOBJECT_DEAD, ATOMIC_RELEASE);
+		if(thread->resource_charge_held) {
+			if(resource_account_debit(process->resource_account,
+					RESOURCE_THREADS, 1) != 0)
+				panic("sched: inert thread resource charge underflow");
+			thread->resource_charge_held = false;
+		}
 		kobject_put(&process->object);
 	}
 	if(thread->state != THREAD_DEAD)
 		panic("sched: releasing non-dead thread state=%u", thread->state);
+	if(thread->resource_charge_held)
+		panic("sched: releasing thread with resource charge");
 	kfree(thread);
 }
 
@@ -385,16 +385,23 @@ thread_start_context_validate(process_t *process,
 	uintptr_t stack_pointer = context->stack_pointer;
 	uintptr_t stack_base = context->stack_base;
 	size_t stack_size = context->stack_size;
+	uintptr_t fs_base = context->fs_base;
 	if(entry == 0 || stack_pointer == 0 || stack_size == 0
 		 || (stack_base & MEM_4KMASK) || (stack_size & MEM_4KMASK))
 		return -EINVAL;
 	if(stack_size > UINTPTR_MAX - stack_base) return -EOVERFLOW;
+	if(fs_base != 0 && (!paging_vaddr_canonical(fs_base)
+			|| fs_base >= USER_CANONICAL_TOP))
+		return -EFAULT;
 	if(!user_vaddr_range_allowed(entry, 1)
 		 || !user_vaddr_range_allowed(stack_base, stack_size))
 		return -EFAULT;
 	if(stack_pointer <= stack_base || stack_pointer > stack_base + stack_size
-		 || (stack_pointer & 0xf))
+			 || (stack_pointer & 0xf))
 		return -EINVAL;
+	if(context->fs_base != 0
+			&& !user_vaddr_range_allowed(context->fs_base, 1))
+		return -EFAULT;
 	if(!address_space_user_access_ok_under_active_ref(
 				 &process->address_space, entry, USER_ACCESS_EXECUTE)
 		 || !address_space_user_stack_range_ok_under_active_ref(
@@ -434,6 +441,7 @@ void sched_init_cpu(void) {
 	per_cpu->sched_prev_address_space = NULL;
 	per_cpu->sched_prev_thread = NULL;
 	per_cpu->sched_idle_frame = NULL;
+	per_cpu->user_fs_base = 0;
 	atomic_store(&per_cpu->sched_transition_stage,
 		CPU_SCHED_OUTSIDE, ATOMIC_RELAXED);
 	atomic_store(&per_cpu->active_pgd_paddr, g_kernel_pgd_paddr, ATOMIC_RELEASE);
@@ -441,13 +449,21 @@ void sched_init_cpu(void) {
 	atomic_fetch_or(&per_cpu->flags, CPU_STARTED, ATOMIC_RELEASE);
 }
 
-int thread_create(process_t *process,
-									const thread_start_context_t *start_context,
-									thread_t **out_thread) {
+static int thread_create_internal(process_t *process,
+		const thread_start_context_t *start_context,
+		capability_table_t *install_table, uint64_t rights, uint32_t flags,
+		cap_handle_t *out_handle, thread_t **out_thread) {
 	if(!out_thread) return -EINVAL;
 	*out_thread = NULL;
+	if(out_handle) *out_handle = CAP_HANDLE_INVALID;
 
 	if(!process) return -EINVAL;
+	bool address_space_ref_held = false;
+	bool resource_charge_held = false;
+	bool process_ref_held = false;
+	bool kernel_stack_held = false;
+	thread_t *thread = NULL;
+	resource_account_t *account = process->resource_account;
 	irq_flags_t state_irq_flags = ranked_spinlock_acquire(&process->state_lock);
 	process_state_t process_state = process_state_load(process);
 	bool reserved = (process_state == PROCESS_INERT
@@ -455,21 +471,24 @@ int thread_create(process_t *process,
 		&& address_space_try_reserve_operation(&process->address_space);
 	ranked_spinlock_release(&process->state_lock, state_irq_flags);
 	if(!reserved) return -EPERM;
+	address_space_ref_held = true;
 
 	int ret = thread_start_context_validate(process, start_context);
-	if(ret != 0) {
-		address_space_release_active(&process->address_space);
-		return ret;
-	}
+	if(ret != 0) goto unwind;
+	ret = resource_account_charge(account, RESOURCE_THREADS, 1);
+	if(ret != 0) goto unwind;
+	resource_charge_held = true;
 
-	thread_t *thread = kmalloc(sizeof(thread_t), 0);
+	thread = kmalloc(sizeof(thread_t), 0);
 	if(!thread) {
-		address_space_release_active(&process->address_space);
-		return -ENOMEM;
+		ret = -ENOMEM;
+		goto unwind;
 	}
 
 	memset(thread, 0, sizeof(thread_t));
 	kobject_init(&thread->object, KOBJECT_TYPE_THREAD, thread_release);
+	thread->state = THREAD_DEAD;
+	thread->resource_charge_held = true;
 	list_init(&thread->run_queue_node);
 	list_init(&thread->wait_queue_node);
 	list_init(&thread->reap_queue_node);
@@ -477,28 +496,33 @@ int thread_create(process_t *process,
 	wait_registration_init(&thread->wait_registration);
 
 	if(!kobject_try_get(&process->object)) {
-		thread->state = THREAD_DEAD;
-		kobject_put(&thread->object);
-		address_space_release_active(&process->address_space);
-		return -EPIPE;
+		ret = -EPIPE;
+		goto unwind;
 	}
-	thread->state = THREAD_INERT;
+	process_ref_held = true;
 	thread->running_cpu = THREAD_CPU_NONE;
 	thread->retire_cpu = THREAD_CPU_NONE;
 	thread->priority = PRIORITY_DEFAULT;
 	thread->process = process;
 
-	if(paging_thread_kernel_stack_alloc(&thread->kernel_stack) < 0) {
-		thread->state = THREAD_DEAD;
-		kobject_put(&thread->object);
-		address_space_release_active(&process->address_space);
-		kobject_put(&process->object);
-		return -ENOMEM;
+#ifdef QEMU_INTEGRATION_TEST
+	if(qemu_test_thread_create_fault(TEST_THREAD_CREATE_FAULT_KERNEL_STACK,
+			process)) {
+		ret = -ENOMEM;
+		goto unwind;
 	}
+#endif
+	ret = paging_thread_kernel_stack_alloc(&thread->kernel_stack);
+	if(ret < 0) {
+		ret = -ENOMEM;
+		goto unwind;
+	}
+	kernel_stack_held = true;
 	thread->stack_bottom = thread->kernel_stack.usable_bottom;
 	thread->stack_top = thread->kernel_stack.usable_top;
 	thread->user_stack_base = start_context->stack_base;
 	thread->user_stack_size = start_context->stack_size;
+	thread->user_fs_base = start_context->fs_base;
 
 	struct intr_regs_frame *frame =
 			(struct intr_regs_frame *)(thread->stack_top - 16
@@ -511,30 +535,59 @@ int thread_create(process_t *process,
 	frame->cr3 = vmem_strip_mask((uintptr_t)process->address_space.pgd);
 	frame->rsp = start_context->stack_pointer;
 	frame->rip = start_context->instruction_pointer;
+	frame->regs.rdi = start_context->initial_argument0;
+	frame->regs.rsi = start_context->initial_argument1;
 	frame->cs = GDT_USER_CS_SELECTOR;
 	frame->ss = GDT_USER_DS_SELECTOR;
 	frame->rflags = INITIAL_THREAD_RFLAGS;
 	thread->saved_context = frame;
 
+#ifdef QEMU_INTEGRATION_TEST
+	(void)qemu_test_thread_create_fault(TEST_THREAD_CREATE_FAULT_PROCESS_DYING,
+		process);
+#endif
 	irq_flags_t irq_flags = ranked_spinlock_acquire(&process->state_lock);
 	process_state_t state = process_state_load(process);
 	if(state != PROCESS_INERT && state != PROCESS_ACTIVE) {
-		ranked_spinlock_release(&process->state_lock, irq_flags);
-		paging_guarded_stack_release(&thread->kernel_stack);
-		thread->state = THREAD_DEAD;
-		kobject_put(&thread->object);
-		address_space_release_active(&process->address_space);
-		kobject_put(&process->object);
-
-		return -EPERM;
+		ret = -EPERM;
+		goto unlock_unwind;
 	}
+	if(install_table) {
+		ret = capability_install(install_table, &thread->object, rights, flags,
+			out_handle);
+		if(ret != 0) goto unlock_unwind;
+	}
+	thread->state = THREAD_INERT;
 	list_append(&process->threads, &thread->process_node);
 	atomic_add_fetch(&process->thread_count, 1, ATOMIC_RELAXED);
 	ranked_spinlock_release(&process->state_lock, irq_flags);
 	address_space_release_active(&process->address_space);
+	address_space_ref_held = false;
 
 	*out_thread = thread;
 	return 0;
+
+unlock_unwind:
+	ranked_spinlock_release(&process->state_lock, irq_flags);
+unwind:
+	if(kernel_stack_held)
+		paging_guarded_stack_release(&thread->kernel_stack);
+	if(process_ref_held) kobject_put(&process->object);
+	if(resource_charge_held) {
+		if(resource_account_debit(account, RESOURCE_THREADS, 1) != 0)
+			panic("sched: thread create resource charge underflow");
+		if(thread) thread->resource_charge_held = false;
+	}
+	if(address_space_ref_held)
+		address_space_release_active(&process->address_space);
+	if(thread) kobject_put(&thread->object);
+	return ret;
+}
+
+int thread_create(process_t *process,
+		const thread_start_context_t *start_context, thread_t **out_thread) {
+	return thread_create_internal(process, start_context, NULL, 0, 0, NULL,
+		out_thread);
 }
 
 int thread_start(thread_t *thread) {
@@ -565,7 +618,10 @@ int thread_start(thread_t *thread) {
 	bool context_valid = paging_user_is_accessible(address_space->pgd,
 		thread->saved_context->rip, USER_ACCESS_EXECUTE)
 		&& paging_user_stack_check_range(address_space->pgd,
-			thread->user_stack_base, thread->user_stack_size);
+			thread->user_stack_base, thread->user_stack_size)
+		&& (thread->user_fs_base == 0
+			|| (paging_vaddr_canonical(thread->user_fs_base)
+				&& thread->user_fs_base < USER_CANONICAL_TOP));
 	if(!context_valid) {
 		ranked_spinlock_release(&address_space->page_table_lock, page_irq_flags);
 		ranked_spinlock_release(&thread->process->state_lock, process_irq_flags);
@@ -752,8 +808,6 @@ int thread_terminate(thread_t *thread) {
 	list_node_t exit_completions;
 	list_init(&exit_completions);
 	bool reschedule = false;
-	bool formal_wait_cleanup = false;
-	bool formal_wait_retained = false;
 	uint64_t formal_wait_generation = 0;
 	ranked_spinlock_t *wait_lock = NULL;
 	thread_wait_cancel_t wait_cancel = NULL;
@@ -786,10 +840,6 @@ int thread_terminate(thread_t *thread) {
 			formal_wait_generation = thread->wait_generation;
 			wait_registration_win(&thread->wait_registration,
 				formal_wait_generation, WAIT_RESULT_THREAD_DEATH);
-			if(!kobject_try_get(&thread->object))
-				panic("sched: failed to retain formal wait termination");
-			formal_wait_retained = true;
-			formal_wait_cleanup = true;
 		}
 		wait_cancel = thread->wait_cancel;
 		wait_cancel_context = thread->wait_cancel_context;
@@ -802,10 +852,6 @@ int thread_terminate(thread_t *thread) {
 			formal_wait_generation = thread->wait_generation;
 			wait_registration_win(&thread->wait_registration,
 				formal_wait_generation, WAIT_RESULT_THREAD_DEATH);
-			if(!kobject_try_get(&thread->object))
-				panic("sched: failed to retain formal wait termination");
-			formal_wait_retained = true;
-			formal_wait_cleanup = true;
 		}
 		wait_cancel = thread->wait_cancel;
 		wait_cancel_context = thread->wait_cancel_context;
@@ -821,21 +867,14 @@ int thread_terminate(thread_t *thread) {
 			formal_wait_generation = thread->wait_generation;
 			wait_registration_win(&thread->wait_registration,
 				formal_wait_generation, WAIT_RESULT_THREAD_DEATH);
-			if(!kobject_try_get(&thread->object))
-				panic("sched: failed to retain formal wait termination");
-			formal_wait_retained = true;
-			formal_wait_cleanup = true;
 		}
 		reschedule = thread->running_cpu != THREAD_CPU_NONE;
 	}
 	ranked_spinlock_release(&sched_lock, irq_flags);
 	process_complete_exit_deferred(&exit_completions);
 	if(reschedule) sched_reschedule_all();
-	if(formal_wait_cleanup) {
+	if(formal_wait_generation != 0)
 		(void)sched_wait_wake(thread, formal_wait_generation);
-		sched_wait_cleanup_registration(thread, formal_wait_generation);
-		if(formal_wait_retained) kobject_put(&thread->object);
-	}
 
 #if defined(QEMU_INTEGRATION_TEST) \
 		&& (QEMU_TEST_INJECT_MASK & TEST_INJECT_SCHED_BLOCKED_CANCEL)
@@ -968,28 +1007,13 @@ int thread_capability_create(process_t *caller,
 	if(ret != 0) return ret;
 
 	thread_t *thread;
-	ret = thread_create(process, start_context, &thread);
+	ret = thread_create_internal(process, start_context, &caller->capabilities,
+		rights, flags, out_handle, &thread);
 	kobject_put(&process->object);
 	if(ret != 0) return ret;
 
-	ret = capability_install(
-			&caller->capabilities, &thread->object, rights, flags, out_handle);
-	if(ret != 0) {
-		/*
-		 * 发布后的 thread 只能由 scheduler reaper 回收。即使目标 process
-		 * 同时 terminate，也由 thread_terminate() 在 sched_lock 下竞争唯一
-		 * EXITED/reaper ownership；creator reference 最后单独释放。
-		 */
-		int terminate_ret = thread_terminate(thread);
-		if(terminate_ret != 0 && terminate_ret != -EPIPE)
-			panic("sched: failed to retire uninstalled thread ret=%d",
-				terminate_ret);
-		kobject_put(&thread->object);
-	} else {
-		kobject_put(&thread->object);
-	}
-
-	return ret;
+	kobject_put(&thread->object);
+	return 0;
 }
 
 void sched_yield(void) {
@@ -1257,7 +1281,6 @@ bool sched_wait_wake(thread_t *thread, uint64_t generation) {
 
 	bool enqueued = false;
 	bool authorized = false;
-	bool cleanup_terminated_wait = false;
 	list_node_t exit_completions;
 	list_init(&exit_completions);
 	irq_flags_t irq_flags = ranked_spinlock_acquire(&sched_lock);
@@ -1266,9 +1289,6 @@ bool sched_wait_wake(thread_t *thread, uint64_t generation) {
 		if(thread->state == THREAD_BLOCKED && thread->wait_lock == NULL) {
 			if(thread->terminate_requested
 					|| process_state_load(thread->process) >= PROCESS_DYING) {
-				if(!kobject_try_get(&thread->object))
-					panic("sched: failed to retain dying formal waiter");
-				cleanup_terminated_wait = true;
 				thread_mark_exited_unlocked(thread, &exit_completions);
 				sched_reaper_enqueue_unlocked(thread);
 			} else {
@@ -1285,10 +1305,6 @@ bool sched_wait_wake(thread_t *thread, uint64_t generation) {
 	ranked_spinlock_release(&sched_lock, irq_flags);
 	process_complete_exit_deferred(&exit_completions);
 	if(enqueued) sched_reschedule_all();
-	if(cleanup_terminated_wait) {
-		sched_wait_cleanup_registration(thread, generation);
-		kobject_put(&thread->object);
-	}
 	return authorized;
 }
 
@@ -1440,8 +1456,6 @@ static struct intr_regs_frame *sched_irq_handler(struct intr_regs_frame *frame,
 	thread_wait_cancel_t wait_cancel = NULL;
 	void *wait_cancel_context = NULL;
 	thread_t *blocked_termination = NULL;
-	thread_t *formal_wait_termination = NULL;
-	uint64_t formal_wait_generation = 0;
 	list_node_t exit_completions;
 	list_init(&exit_completions);
 #ifdef QEMU_INTEGRATION_TEST
@@ -1453,8 +1467,7 @@ static struct intr_regs_frame *sched_irq_handler(struct intr_regs_frame *frame,
 
 	irq_flags_t irq_flags = ranked_spinlock_acquire(&sched_lock);
 	sched_finish_pending_unlocked(cpu, &wait_cancel, &wait_cancel_context,
-		&blocked_termination, &formal_wait_termination,
-		&formal_wait_generation, &exit_completions);
+		&blocked_termination, &exit_completions);
 
 	if(current) {
 		if(current->running_cpu != cpu->apic_id) {
@@ -1512,8 +1525,6 @@ static struct intr_regs_frame *sched_irq_handler(struct intr_regs_frame *frame,
 		ranked_spinlock_release(&sched_lock, irq_flags);
 		process_complete_exit_deferred(&exit_completions);
 		sched_finish_blocked_termination(blocked_termination);
-		sched_finish_formal_wait_termination(formal_wait_termination,
-			formal_wait_generation);
 		if(wait_cancel) wait_cancel(wait_cancel_context);
 		struct intr_regs_frame *commit_frame = idle_frame ? idle_frame : frame;
 		sched_validate_commit(cpu, commit_frame);
@@ -1557,8 +1568,6 @@ static struct intr_regs_frame *sched_irq_handler(struct intr_regs_frame *frame,
 	ranked_spinlock_release(&sched_lock, irq_flags);
 	process_complete_exit_deferred(&exit_completions);
 	sched_finish_blocked_termination(blocked_termination);
-	sched_finish_formal_wait_termination(formal_wait_termination,
-		formal_wait_generation);
 	if(wait_cancel) wait_cancel(wait_cancel_context);
 	sched_validate_commit(cpu, next_frame);
 #ifdef QEMU_INTEGRATION_TEST
@@ -1680,6 +1689,16 @@ void sched_reap(size_t budget) {
 		if(!node) break;
 
 		thread_t *thread = container_of(node, thread_t, reap_queue_node);
+		/*
+		 * Wake callbacks may hold source/dependency reader references.  Never run
+		 * their detach-and-drain cleanup on the callback stack: terminated formal
+		 * waits are owned by this independent reaper phase instead.
+		 */
+		irq_flags_t sched_irq_flags = ranked_spinlock_acquire(&sched_lock);
+		uint64_t wait_generation = thread->wait_generation;
+		ranked_spinlock_release(&sched_lock, sched_irq_flags);
+		if(wait_generation != 0)
+			sched_wait_cleanup_registration(thread, wait_generation);
 		if(!sched_thread_quiescent(thread)) {
 			irq_flags = irq_spinlock_acquire(&reaper_lock);
 			list_append(&reaper_queue, &thread->reap_queue_node);
@@ -1700,6 +1719,12 @@ void sched_reap(size_t budget) {
 		thread->state = THREAD_DEAD;
 		ranked_spinlock_release(&sched_lock, irq_flags);
 		atomic_store(&thread->object.lifecycle, KOBJECT_DEAD, ATOMIC_RELEASE);
+		if(thread->resource_charge_held) {
+			if(resource_account_debit(process->resource_account,
+					RESOURCE_THREADS, 1) != 0)
+				panic("sched: thread resource charge underflow");
+			thread->resource_charge_held = false;
+		}
 		if(atomic_sub_fetch(&process->thread_count, 1, ATOMIC_ACQ_REL) == 0)
 			process_retire(process);
 		if(!thread->scheduler_ref_held)

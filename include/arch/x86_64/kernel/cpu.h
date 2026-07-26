@@ -24,7 +24,8 @@
 #define CPU_SWITCH_GENERATION_OFFSET 80
 #define CPU_SCHED_PREV_THREAD_OFFSET 88
 #define CPU_USER_RETURN_ADDRESS_SPACE_OFFSET 96
-#define CPU_SCHED_TRANSITION_STAGE_OFFSET 428
+#define CPU_USER_FS_BASE_OFFSET 104
+#define CPU_SCHED_TRANSITION_STAGE_OFFSET 436
 #define ADDRESS_SPACE_ACTIVE_REFS_OFFSET 0
 #define ADDRESS_SPACE_USER_RETURN_GATE_OFFSET 4
 
@@ -110,6 +111,7 @@ typedef struct cpu_t {
 	volatile uint64_t switch_generation;
 	struct thread *sched_prev_thread;
 	struct address_space *user_return_address_space;
+	uintptr_t user_fs_base;
 
 	uint32_t apic_id;
 	uint32_t acpi_id;
@@ -214,6 +216,7 @@ static_assert(offsetof(cpu_t, sched_prev_thread)
 	== CPU_SCHED_PREV_THREAD_OFFSET);
 static_assert(offsetof(cpu_t, user_return_address_space)
 	== CPU_USER_RETURN_ADDRESS_SPACE_OFFSET);
+static_assert(offsetof(cpu_t, user_fs_base) == CPU_USER_FS_BASE_OFFSET);
 static_assert(offsetof(cpu_t, sched_transition_stage)
 	== CPU_SCHED_TRANSITION_STAGE_OFFSET);
 

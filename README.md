@@ -24,15 +24,17 @@ Zero 的最终形态是一个以**消息传递和 capability 为核心的微内�
 
 ## 当前迁移进度
 
-Phase 2 代码候选的软件 Gate 当前已通过：两项 scheduler P1 与 AP partial-start fail-stop P1
-均已修复，Release 100 轮、interleaving、AHCI 三种错误注入、普通/partial-AP fatal-stop
-（x2APIC 与 xAPIC）和 xAPIC fallback 均已复跑成功。但这不等于
-已经完成正式硬件发布：非 OVMF 固件、多类真机 APIC/IOAPIC 拓扑和真实 AHCI 失控设备证据
-仍未关闭，正式 manifest 也只能由 clean、已提交的候选生成。Phase 3 V1 ABI 已冻结；clean commit
+Phase 2和Phase 3的软件Gate已通过，但这不等于完成正式硬件发布：非OVMF固件、多类真机
+APIC/IOAPIC拓扑和真实AHCI失控设备证据仍未关闭。Phase 3 V1 ABI已冻结；clean commit
 `f58ca02`已开放memory slice、bounded endpoint create/send/receive/shutdown/inspect、WAIT+absolute deadline、
 一次性wait-token cancel以及process-private 32-bit futex wait/wake。`ipcbuf`/`wqueue`仍只是内部原型，
 不能视为公开IPC ABI；对应snapshot已由归档commit `7d9ab19`纳入仓库，用户waitset/call/completion
-仍保留到Phase 6。当前权威状态见
+仍保留到Phase 6。
+
+Phase 4 V1 implementation candidate现已实现resource domain、显式process factory、thread V2参数与FS
+base、stable process wait、owner-bound endpoint、production init，以及可复用的ring 3 registry/spawn/
+supervisor core。当前dirty-tree验证为host `24/24`、QEMU `50 tests`、1/2/4/8 CPU topology、Phase 4
+fault Gate和exact-hash production EFI smoke通过；clean commit和snapshot将在本轮提交后生成。当前权威状态见
 [`doc/migration_status.md`](doc/migration_status.md) 末尾。
 x86_64 最低能力和可选扩展策略见
 [`doc/dev/cpu-baseline.md`](doc/dev/cpu-baseline.md)。
@@ -102,8 +104,9 @@ KVM不是默认release Gate，测试流程、seed/injection、skip和证据边�
 make run-unittest
 ```
 
-运行21组non-boot单元测试；除原有基础组外，还覆盖capability batch/dependency、resource account、
-formal wait cleanup ownership、deadline、wait token、memory slice、blocking endpoint和private futex key。
+运行24组non-boot单元测试；除原有基础组外，还覆盖capability batch/dependency、层级resource domain、
+formal wait cleanup ownership、deadline、wait token、memory slice、blocking endpoint、private futex、
+registry/spawn/supervisor状态机和Phase 4故障事务。
 
 ### 里程碑快照
 
@@ -112,6 +115,7 @@ formal wait cleanup ownership、deadline、wait token、memory slice、blocking 
 | Phase 2 core / syscall ABI / allocator | 新增 remote TLB 定向证据；host `12/12`、QEMU `30` 项、Release 100 轮通过 |
 | Boot OVMF | 正常启动与 x2APIC/xAPIC partial-start fatal-stop Gate 通过 |
 | IPC/wait | Phase 3 ABI已冻结；clean commit `f58ca02`已开放blocking endpoint、deadline/cancel和private futex `25..34`，snapshot归档commit为`7d9ab19`；waitset/call仍保留到Phase 6 |
+| Init / spawn / registry | Phase 4 V1 candidate已实现resource domain、process/thread/endpoint V2、process wait、production init及bounded registry watch/result-slice；clean snapshot待本轮提交后生成 |
 | AHCI | 仅 boot-time IDENTIFY 诊断；masks `8/16/32` 可恢复错误与 mask `256` quiesce fatal-stop 通过，不绑定、不发布块服务 |
 | Logging / CPU interrupt | 普通、注入、xAPIC fallback 和四核 fatal-stop 软件 Gate 通过 |
 | Build/release | 本轮四组合 matrix、Release 100 轮、interleaving、relocation、xAPIC 与 fatal-stop 已复跑通过；clean commit 才能生成 manifest |
@@ -120,14 +124,15 @@ formal wait cleanup ownership、deadline、wait token、memory slice、blocking 
 阶段性验证归档入口是 `make milestone-snapshot`。入口不绑定具体 Phase，会依次要求 clean tree、机械静态检查、四组合构建、
 Release 长压测、interleaving、AHCI error injection、EFI relocation、xAPIC fallback、
 四核普通/partial-AP fatal-stop；正式Gate显式固定TCG。QEMU证明带测试代码的integration variant运行，
-随后production variant仅经test隔离、ELF/PE契约与可复现性静态检查，并将其二进制和环境manifest归档到
+随后在私有output中强制重建production variant，经test隔离、ELF/PE契约与可复现性静态检查，并对
+最终同hash EFI执行production init smoke，再将其二进制和环境manifest归档到
 `milestone-snapshots/<commit>/`；任一
 前置 Gate 失败，后续未运行项不能记录为通过。详情见
 [`doc/dev/build-release-gate.md`](doc/dev/build-release-gate.md)。
 
 该 manifest 会明确写入 `scope=validated-software-qemu-q35-ovmf` 和
 `formal_hardware_release=false`。里程碑快照是阶段性开发检查点，不是非 OVMF/真机发布证明；正式硬件支持仍以各设备、
-固件和 CPU Gate 中列出的外部证据为准，也不声称QEMU直接启动过归档的production二进制。
+固件和 CPU Gate 中列出的外部证据为准。
 
 ## 仓库目录结构
 

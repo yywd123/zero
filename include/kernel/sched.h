@@ -60,6 +60,9 @@ typedef struct thread_start_context {
 	uintptr_t stack_pointer;        /* ring 3 初始 RSP */
 	uintptr_t stack_base;           /* 4K 对齐的栈底 */
 	size_t stack_size;              /* 4K 对齐的栈大小 */
+	uint64_t initial_argument0;
+	uint64_t initial_argument1;
+	uintptr_t fs_base;
 } thread_start_context_t;
 
 struct wait_token_object;
@@ -86,12 +89,14 @@ typedef struct thread {
 	uintptr_t stack_top;            /* 内核栈结束（RSP0） */
 	uintptr_t user_stack_base;      /* 首次启动时最终重验的用户栈范围 */
 	size_t user_stack_size;
+	uintptr_t user_fs_base;         /* V1 is zero; V2 is restored on user return. */
 	guarded_stack_mapping_t kernel_stack; /* 两侧带 guard page 的内核栈 */
 	list_node_t reap_queue_node;    /* reaper 队列链表节点 */
 	bool reaper_queued;             /* 是否已加入 reaper 队列 */
 	bool scheduler_ref_held;        /* 已 start/terminate 后由 reaper 释放 */
 	bool exit_accounted;            /* 是否已从 process live_thread_count 扣除 */
 	bool terminate_requested;       /* 在 owning CPU 或 wake 路径进入 EXITED */
+	bool resource_charge_held;
 	/* 以下 suspend/terminate 协议字段全部由 sched_lock 保护，不做无锁读取。 */
 	uint8_t suspend_token_mask;      /* 每一位表示一个仍有效的暂停原因 */
 	uint8_t suspend_generation_exhausted_mask; /* generation 耗尽后永久 retire */

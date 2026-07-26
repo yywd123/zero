@@ -4,11 +4,15 @@
 #define wmb()  __asm__ volatile("sfence" ::: "memory")
 #define rmb()  __asm__ volatile("lfence" ::: "memory")
 
+#define MSR_FS_BASE 0xc0000100
 #define MSR_GS_BASE 0xc0000101
 #define MSR_KERN_GS_BASE 0xc0000102
 #define MSR_EFER 0xc0000080
 #define EFER_NXE BIT(11)
 
+#ifndef __ASSEMBLER__
+
+#ifndef __ASSEMBLER__
 static inline void mmio_write8(uintptr_t base, ptrdiff_t byte_off, uint8_t val) {
 	*((volatile uint8_t *)(base + byte_off)) = val;
 }
@@ -69,3 +73,6 @@ static inline uint64_t io_rdmsr(uint32_t msr) {
 	__asm__ volatile("rdmsr" : "=a"(lo), "=d"(hi) : "c"(msr));
 	return ((uint64_t)hi << 32) | lo;
 }
+
+#endif
+#endif

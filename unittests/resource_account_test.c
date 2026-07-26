@@ -17,9 +17,74 @@ typedef struct {
 } account_worker_context_t;
 
 typedef struct {
+	resource_account_t *left;
+	resource_account_t *right;
+	volatile uint32_t *failures;
+} transfer_worker_context_t;
+
+typedef struct {
 	resource_account_t account;
 	uint32_t releases;
 } test_account_t;
+
+static void test_account_release(resource_account_t *account);
+
+static bool hierarchical_account_test(void) {
+	uint64_t root_quotas[RESOURCE_ACCOUNT_MAX_CATEGORIES];
+	uint64_t child_quotas[RESOURCE_ACCOUNT_MAX_CATEGORIES];
+	uint64_t sibling_quotas[RESOURCE_ACCOUNT_MAX_CATEGORIES];
+	for(size_t category = 0; category < RESOURCE_ACCOUNT_MAX_CATEGORIES;
+			category++) {
+		root_quotas[category] = category == 0 ? 10 : 3;
+		child_quotas[category] = category == 0 ? 8 : 3;
+		sibling_quotas[category] = category == 0 ? 8 : 3;
+	}
+	test_account_t root = {0};
+	test_account_t child = {0};
+	test_account_t sibling = {0};
+	TEST_CHECK(resource_account_init(&root.account, root_quotas,
+		RESOURCE_ACCOUNT_MAX_CATEGORIES,
+		test_account_release) == 0);
+	TEST_CHECK(resource_account_init_child(&child.account, &root.account,
+		child_quotas, RESOURCE_ACCOUNT_MAX_CATEGORIES,
+		test_account_release) == 0);
+	TEST_CHECK(resource_account_init_child(&sibling.account, &root.account,
+		sibling_quotas, RESOURCE_ACCOUNT_MAX_CATEGORIES,
+		test_account_release) == 0);
+	TEST_CHECK(child.account.depth == 1 && sibling.account.depth == 1);
+
+	TEST_CHECK(resource_account_charge(&child.account, 0, 7) == 0);
+	TEST_CHECK(resource_account_charge(&sibling.account, 0, 4) == -EDQUOT);
+	uint64_t usage;
+	TEST_CHECK(resource_account_read(&sibling.account, 0, &usage, NULL) == 0
+		&& usage == 0);
+	TEST_CHECK(resource_account_read(&root.account, 0, &usage, NULL) == 0
+		&& usage == 7);
+	TEST_CHECK(resource_account_debit(&child.account, 0, 3) == 0);
+	TEST_CHECK(resource_account_charge(&sibling.account, 0, 4) == 0);
+	TEST_CHECK(resource_account_read(&root.account, 0, &usage, NULL) == 0
+		&& usage == 8);
+
+	/* Factory and runtime categories all use the same ancestor rollback. */
+	for(size_t category = 1; category < RESOURCE_ACCOUNT_MAX_CATEGORIES;
+			category++) {
+		TEST_CHECK(resource_account_charge(&child.account, category, 3) == 0);
+		TEST_CHECK(resource_account_charge(&sibling.account, category, 1)
+			== -EDQUOT);
+		TEST_CHECK(resource_account_read(&sibling.account, category, &usage, NULL)
+			== 0 && usage == 0);
+		TEST_CHECK(resource_account_debit(&child.account, category, 3) == 0);
+	}
+	TEST_CHECK(resource_account_debit(&child.account, 0, 4) == 0);
+	TEST_CHECK(resource_account_debit(&sibling.account, 0, 4) == 0);
+
+	resource_account_release(&child.account);
+	resource_account_release(&sibling.account);
+	TEST_CHECK(child.releases == 1 && sibling.releases == 1);
+	resource_account_release(&root.account);
+	TEST_CHECK(root.releases == 1);
+	return true;
+}
 
 static void test_account_release(resource_account_t *account) {
 	test_account_t *test_account = container_of(account, test_account_t, account);
@@ -49,6 +114,95 @@ static void *debit_worker(void *argument) {
 	return NULL;
 }
 
+static void *transfer_worker(void *argument) {
+	transfer_worker_context_t *context = argument;
+	for(size_t attempt = 0; attempt < ACCOUNT_ATTEMPTS; attempt++) {
+		resource_account_t *source = attempt & 1 ? context->left : context->right;
+		resource_account_t *target = attempt & 1 ? context->right : context->left;
+		int ret = resource_account_transfer(0, 1, source, target);
+		if(ret != 0 && ret != -EDQUOT && ret != -ERANGE)
+			atomic_fetch_add(context->failures, 1, ATOMIC_RELAXED);
+		uint64_t left_usage;
+		uint64_t right_usage;
+		if(resource_account_read(context->left, 0, &left_usage, NULL) != 0
+				|| resource_account_read(context->right, 0, &right_usage, NULL)
+					!= 0
+				|| left_usage > 10 || right_usage > 5)
+			atomic_fetch_add(context->failures, 1, ATOMIC_RELAXED);
+	}
+	return NULL;
+}
+
+static bool transfer_test(void) {
+	const uint64_t root_quota[] = {10};
+	const uint64_t child_quota[] = {10};
+	test_account_t root = {0};
+	test_account_t left = {0};
+	test_account_t right = {0};
+	TEST_CHECK(resource_account_init(&root.account, root_quota, 1,
+		test_account_release) == 0);
+	TEST_CHECK(resource_account_init_child(&left.account, &root.account,
+		child_quota, 1, test_account_release) == 0);
+	TEST_CHECK(resource_account_init_child(&right.account, &root.account,
+		child_quota, 1, test_account_release) == 0);
+	TEST_CHECK(resource_account_charge(&left.account, 0, 10) == 0);
+	TEST_CHECK(resource_account_transfer(0, 10, &left.account,
+		&left.account) == 0);
+	TEST_CHECK(resource_account_transfer(0, 10, &left.account,
+		&right.account) == 0);
+	uint64_t usage;
+	TEST_CHECK(resource_account_read(&root.account, 0, &usage, NULL) == 0
+		&& usage == 10);
+	TEST_CHECK(resource_account_read(&left.account, 0, &usage, NULL) == 0
+		&& usage == 0);
+	TEST_CHECK(resource_account_read(&right.account, 0, &usage, NULL) == 0
+		&& usage == 10);
+
+	test_account_t other = {0};
+	const uint64_t other_quota[] = {5};
+	TEST_CHECK(resource_account_init(&other.account, other_quota, 1,
+		test_account_release) == 0);
+	TEST_CHECK(resource_account_charge(&other.account, 0, 5) == 0);
+	TEST_CHECK(resource_account_transfer(0, 1, &right.account,
+		&other.account) == -EDQUOT);
+	TEST_CHECK(resource_account_read(&right.account, 0, &usage, NULL) == 0
+		&& usage == 10);
+	TEST_CHECK(resource_account_read(&other.account, 0, &usage, NULL) == 0
+		&& usage == 5);
+
+	TEST_CHECK(resource_account_debit(&right.account, 0, 5) == 0);
+	TEST_CHECK(resource_account_debit(&other.account, 0, 5) == 0);
+	pthread_t threads[ACCOUNT_WORKERS];
+	transfer_worker_context_t context = {
+		.left = &right.account,
+		.right = &other.account,
+	};
+	volatile uint32_t failures = 0;
+	context.failures = &failures;
+	for(size_t i = 0; i < TEST_ARRAY_SIZE(threads); i++)
+		TEST_CHECK(pthread_create(&threads[i], NULL, transfer_worker,
+			&context) == 0);
+	for(size_t i = 0; i < TEST_ARRAY_SIZE(threads); i++)
+		TEST_CHECK(pthread_join(threads[i], NULL) == 0);
+	TEST_CHECK(atomic_load(&failures, ATOMIC_RELAXED) == 0);
+	uint64_t left_usage;
+	uint64_t right_usage;
+	TEST_CHECK(resource_account_read(&right.account, 0, &left_usage, NULL) == 0);
+	TEST_CHECK(resource_account_read(&other.account, 0, &right_usage, NULL) == 0);
+	TEST_CHECK(left_usage <= 10 && right_usage <= 5
+		&& left_usage + right_usage == 5);
+
+	TEST_CHECK(resource_account_debit(&right.account, 0, left_usage) == 0);
+	TEST_CHECK(resource_account_debit(&other.account, 0, right_usage) == 0);
+	resource_account_release(&left.account);
+	resource_account_release(&right.account);
+	resource_account_release(&root.account);
+	resource_account_release(&other.account);
+	TEST_CHECK(root.releases == 1 && left.releases == 1 && right.releases == 1
+		&& other.releases == 1);
+	return true;
+}
+
 static bool run_workers(resource_account_t *account,
 	void *(*worker)(void *), volatile uint32_t *successes,
 	volatile uint32_t *failures) {
@@ -70,6 +224,8 @@ static bool run_workers(resource_account_t *account,
 }
 
 bool resource_account_test(void) {
+	TEST_CHECK(hierarchical_account_test());
+	TEST_CHECK(transfer_test());
 	const uint64_t quotas[] = {10, UINT64_MAX, 0};
 	test_account_t test_account = {0};
 	resource_account_t *account = &test_account.account;

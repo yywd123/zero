@@ -21,6 +21,10 @@
   不可逆 teardown；kobject 概念 identity 与完整 deferred-reaper 布局也已区分。
 - kobject reaper 已有调用方预算，live lookup 的 lifecycle 线性化成立；suspend 同步域、V1
   process/thread rights 和 retired-slot 观测边界已写入公共/roadmap 契约。
+- Phase 4 V1 implementation candidate 已完成：resource domain、`PROCESS_CREATE_V2`、`THREAD_CREATE`
+  V2 initial arguments/FS base、stable `PROCESS_WAIT`、owner-bound endpoint V2、production init，以及
+  ring 3 可复用的 registry/spawn/supervisor core。当前工作树 Gate 已通过，clean commit 与 milestone
+  snapshot 尚待本轮提交后生成。
 
 ## 已完成能力
 
@@ -109,6 +113,22 @@ ACTIVE -> DRAINING -> QUIESCENT -> DEAD
   cycle，以及关中断syscall等待user-return writer时无法响应TLB mailbox的进展环；后者现在协作服务
   本CPU pending TLB request，仍保留完整target/PGD校验和ACK。
 
+## 当前 Phase 4 候选验证
+
+- Host tests：`24/24`，新增resource domain、registry/spawn/supervisor V1、capability MOVE层级
+  accounting和Phase 4 fault transaction model。
+- 永久QEMU表为`50 tests`。Release 4 CPU、mask `7` 20轮：
+  `executed=1000 skipped=0 failures=0 pages=131/131`。
+- Release topology：1 CPU `executed=40 skipped=10 failures=0 pages=67/67`，skip集合严格限定为
+  10个`min_cpus=2`项目；2/4/8 CPU均`executed=50 skipped=0 failures=0`，pages分别为
+  `88/88`、`131/131`、`216/216`。
+- Phase 4 fault Gate：host `hook_hits=fff`、QEMU `hook_hits=3ff`，production artifact isolation通过。
+- GCC/Clang x Debug/Release build matrix、LTO、production init静态契约、ELF/PE artifact检查与EFI
+  双转换可复现性通过。
+- Production init由tracked NASM+C源码构建，实际链接registry/supervisor core；exact-hash production
+  EFI在TCG下启动，普通child不能使用bootstrap-only `DEBUG_WRITE`，init输出唯一ready marker后通过
+  futex阻塞。
+
 ## Phase 2 历史验证
 
 - `make build-matrix`：GCC/Clang × Debug/Release PASS；每组 host tests `12/12`，LTO、artifact、
@@ -144,10 +164,12 @@ QEMU/q35/OVMF Gate 不替代以下外部证据：
 
 ## 下一阶段
 
-1. 按Phase 4推进init、spawn和registry。
+1. 提交当前 Phase 4 candidate，在clean commit上执行`make milestone-snapshot`并归档结果。
 2. 并行推进并归档正式硬件矩阵；它不替代也不阻塞已经明确的软件架构工作。
-3. Syscall interception和外部ABI兼容只保留已确认roadmap设计，等待Phase 4/6、VFS和service前置机制。
-4. 扩大 CPU、mapping 或实时目标前，再实施 resident mask、range shootdown、kernel paging lock-domain
+3. Phase 4.1继续完善受限native image loader、production service loop和服务拆分；waitset/call/completion
+   仍保留到Phase 6。
+4. Syscall interception和外部ABI兼容只保留已确认roadmap设计，等待Phase 6、VFS和service前置机制。
+5. 扩大 CPU、mapping 或实时目标前，再实施 resident mask、range shootdown、kernel paging lock-domain
    cleanup和derivation lock分片。
 
 ## 相关文档
@@ -159,4 +181,5 @@ QEMU/q35/OVMF Gate 不替代以下外部证据：
 - 当前能力与阅读入口：`README.md`
 - 长期设计：`doc/roadmap/`
 - Phase 3 API/ABI：`doc/dev/phase3-v1-abi.md`
+- Phase 4 API/ABI：`doc/dev/phase4-v1-abi.md`
 - Phase 推进流程：`doc/dev/phase-workflow.md`

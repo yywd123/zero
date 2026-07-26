@@ -1,8 +1,10 @@
 #include <string.h>
 #include <stdatomic.h>
 #include <stdlib.h>
+#include <pthread.h>
 
 #include <kernel/capability.h>
+#include <kernel/resource_account.h>
 
 #include "test.h"
 
@@ -10,6 +12,21 @@ typedef struct test_slice {
 	kobject_t object;
 	uint32_t releases;
 } test_slice_t;
+
+typedef struct batch_account {
+	resource_account_t account;
+	bool released;
+} batch_account_t;
+
+static void batch_account_release(resource_account_t *account) {
+	container_of(account, batch_account_t, account)->released = true;
+}
+
+static uint64_t batch_account_usage(resource_account_t *account) {
+	uint64_t usage = UINT64_MAX;
+	if(resource_account_read(account, 0, &usage, NULL) != 0) abort();
+	return usage;
+}
 
 static atomic_flag capability_mutex = ATOMIC_FLAG_INIT;
 static _Thread_local uint32_t capability_lock_depth;
@@ -71,11 +88,90 @@ typedef struct dependency_record {
 	bool callback_outside_lock;
 } dependency_record_t;
 
+typedef struct dependency_race {
+	capability_table_t *table;
+	cap_handle_t handle;
+	capability_dependency_t *dependency;
+	_Atomic uint32_t callback_entered;
+	_Atomic uint32_t callback_release;
+	_Atomic uint32_t cleanup_done;
+	int revoke_result;
+} dependency_race_t;
+
 static void dependency_wake(void *context, int error) {
 	dependency_record_t *record = context;
 	record->wakes++;
 	record->error = error;
 	record->callback_outside_lock = capability_lock_depth == 0;
+}
+
+static uint32_t dependency_readers(const capability_dependency_t *dependency) {
+	return __atomic_load_n(&dependency->readers, __ATOMIC_ACQUIRE);
+}
+
+static void dependency_race_wake(void *context, int error) {
+	dependency_race_t *race = context;
+	if(error != -EKEYREVOKED) return;
+	atomic_store_explicit(&race->callback_entered, 1, memory_order_release);
+	while(!atomic_load_explicit(&race->callback_release,
+			memory_order_acquire)) { }
+}
+
+static void *dependency_revoke_worker(void *context) {
+	dependency_race_t *race = context;
+	race->revoke_result = capability_revoke(race->table, race->handle);
+	return NULL;
+}
+
+static void *dependency_cleanup_worker(void *context) {
+	dependency_race_t *race = context;
+	while(!atomic_load_explicit(&race->callback_entered,
+			memory_order_acquire)) { }
+	capability_dependency_detach(race->dependency);
+	atomic_store_explicit(&race->cleanup_done, 1, memory_order_release);
+	return NULL;
+}
+
+static bool dependency_deferred_cleanup_race_test(uint64_t rights,
+		uint32_t flags) {
+	capability_table_t table;
+	capability_table_init(&table, 4);
+	test_slice_t slice;
+	test_slice_init(&slice);
+	cap_handle_t handle;
+	TEST_CHECK(capability_install(&table, &slice.object, rights, flags,
+		&handle) == 0);
+	capability_authority_ref_t authority;
+	TEST_CHECK(capability_authority_ref_acquire(&table, handle, &authority) == 0);
+	capability_dependency_t dependency;
+	capability_dependency_init(&dependency);
+	dependency_race_t race = {
+		.table = &table,
+		.handle = handle,
+		.dependency = &dependency,
+	};
+	TEST_CHECK(capability_dependency_attach(&table, handle, &authority,
+		dependency_race_wake, &race, &dependency) == 0);
+	pthread_t revoke_thread;
+	pthread_t cleanup_thread;
+	TEST_CHECK(pthread_create(&revoke_thread, NULL, dependency_revoke_worker,
+		&race) == 0);
+	TEST_CHECK(pthread_create(&cleanup_thread, NULL, dependency_cleanup_worker,
+		&race) == 0);
+	while(!atomic_load_explicit(&race.callback_entered,
+			memory_order_acquire)) { }
+	TEST_CHECK(!atomic_load_explicit(&race.cleanup_done, memory_order_acquire));
+	atomic_store_explicit(&race.callback_release, 1, memory_order_release);
+	TEST_CHECK(pthread_join(revoke_thread, NULL) == 0);
+	TEST_CHECK(pthread_join(cleanup_thread, NULL) == 0);
+	TEST_CHECK(race.revoke_result == 0 && race.cleanup_done == 1);
+	TEST_CHECK(dependency_readers(&dependency) == 0
+		&& !dependency.attached);
+	capability_authority_ref_release(&authority);
+	capability_table_destroy(&table);
+	kobject_put(&slice.object);
+	TEST_CHECK(slice.releases == 1);
+	return true;
 }
 
 static bool dependency_observer_test(uint64_t source_rights,
@@ -144,6 +240,65 @@ bool capability_batch_test(void) {
 	const uint32_t source_flags = CAP_ENTRY_TRANSFERABLE
 		| CAP_ENTRY_DELEGATABLE | CAP_ENTRY_REVOCABLE;
 	TEST_CHECK(dependency_observer_test(source_rights, source_flags));
+	TEST_CHECK(dependency_deferred_cleanup_race_test(source_rights,
+		source_flags));
+
+	/* MOVE escrow retains the source charge, then commits it without charging
+	 * a full common ancestor a second time. */
+	const uint64_t cap_quota[] = {1};
+	batch_account_t cap_root = {0};
+	batch_account_t cap_source = {0};
+	batch_account_t cap_target = {0};
+	TEST_CHECK(resource_account_init(&cap_root.account, cap_quota, 1,
+		batch_account_release) == 0);
+	TEST_CHECK(resource_account_init_child(&cap_source.account,
+		&cap_root.account, cap_quota, 1, batch_account_release) == 0);
+	TEST_CHECK(resource_account_init_child(&cap_target.account,
+		&cap_root.account, cap_quota, 1, batch_account_release) == 0);
+	capability_table_t accounted_source;
+	capability_table_t accounted_target;
+	capability_table_init(&accounted_source, 2);
+	capability_table_init(&accounted_target, 2);
+	capability_table_bind_resource_account(&accounted_source,
+		&cap_source.account, 0);
+	capability_table_bind_resource_account(&accounted_target,
+		&cap_target.account, 0);
+	test_slice_t accounted_slice;
+	test_slice_init(&accounted_slice);
+	cap_handle_t accounted_handle;
+	TEST_CHECK(capability_install(&accounted_source, &accounted_slice.object,
+		source_rights, source_flags, &accounted_handle) == 0);
+	capability_batch_item_t accounted_move = batch_item(accounted_handle,
+		CAP_BATCH_MOVE);
+	capability_batch_transaction_t accounted_transaction;
+	TEST_CHECK(capability_batch_prepare(&accounted_source, &accounted_move, 1,
+		&accounted_transaction) == 0);
+	bool accounted_published = false;
+	TEST_CHECK(capability_batch_commit_send(&accounted_transaction, publish_flag,
+		&accounted_published) == 0 && accounted_published);
+	TEST_CHECK(batch_account_usage(&cap_root.account) == 1
+		&& batch_account_usage(&cap_source.account) == 1);
+	capability_batch_receive_t accounted_receive;
+	cap_handle_t accounted_future[CAP_BATCH_MAX_ATTACHMENTS];
+	TEST_CHECK(capability_batch_receive_prepare(&accounted_transaction,
+		&accounted_target, &accounted_receive, accounted_future) == 0);
+	TEST_CHECK(batch_account_usage(&cap_root.account) == 1
+		&& batch_account_usage(&cap_target.account) == 0);
+	accounted_published = false;
+	TEST_CHECK(capability_batch_receive_commit(&accounted_receive, publish_flag,
+		&accounted_published) == 0 && accounted_published);
+	TEST_CHECK(batch_account_usage(&cap_root.account) == 1
+		&& batch_account_usage(&cap_source.account) == 0
+		&& batch_account_usage(&cap_target.account) == 1);
+	TEST_CHECK(lookup_slice(&accounted_target, accounted_future[0]));
+	capability_table_destroy(&accounted_source);
+	capability_table_destroy(&accounted_target);
+	kobject_put(&accounted_slice.object);
+	resource_account_release(&cap_source.account);
+	resource_account_release(&cap_target.account);
+	resource_account_release(&cap_root.account);
+	TEST_CHECK(cap_root.released && cap_source.released && cap_target.released
+		&& accounted_slice.releases == 1);
 
 	/* A failed send revalidation moves none of the batch. */
 	capability_table_t source;

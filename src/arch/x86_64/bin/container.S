@@ -25,6 +25,17 @@ IMPORT_BIN(ring3_futex_wait, "src/arch/x86_64/bin/ring3_futex_wait.bin")
 IMPORT_BIN(ring3_futex_result, "src/arch/x86_64/bin/ring3_futex_result.bin")
 IMPORT_BIN(ring3_futex_remap, "src/arch/x86_64/bin/ring3_futex_remap.bin")
 IMPORT_BIN(ring3_endpoint_wait, "src/arch/x86_64/bin/ring3_endpoint_wait.bin")
+IMPORT_BIN(ring3_thread_v2_tls, "src/arch/x86_64/bin/ring3_thread_v2_tls.bin")
+IMPORT_BIN(ring3_process_wait, "src/arch/x86_64/bin/ring3_process_wait.bin")
+IMPORT_BIN(ring3_process_wait_block, "src/arch/x86_64/bin/ring3_process_wait_block.bin")
+IMPORT_BIN(ring3_phase4_broker, "src/arch/x86_64/bin/ring3_phase4_broker.bin")
+#else
+.section .production_init,"a",@progbits
+.balign 16
+.global __production_init_start, __production_init_end
+__production_init_start:
+.incbin PRODUCTION_INIT_BIN
+__production_init_end:
 #endif
 
 .section ".note.GNU-stack"

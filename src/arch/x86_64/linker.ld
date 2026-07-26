@@ -97,6 +97,13 @@ SECTIONS
   . = ALIGN(4096);
   .rodata : { *(.rodata*) }
   . = ALIGN(4096);
+  .production_init :
+  {
+    PROVIDE(__production_init_section_start = .);
+    KEEP(*(.production_init))
+    PROVIDE(__production_init_section_end = .);
+  }
+  . = ALIGN(4096);
   .dynsym   : { *(.dynsym) }
   . = ALIGN(4096);
   .dynstr   : { *(.dynstr) }

@@ -214,5 +214,7 @@ Roadmap 专题负责长期语义；`phase*-abi.md` 负责阶段精确契约及 `
 
 Phase 0/1 已完成，Phase 2 的软件/QEMU Gate 已通过。Phase 3 V1 已在clean commit
 `f58ca021186dadab535547077a1c2e1b4e395d56`完成aggregate Gate，并归档对应milestone snapshot；
-正式硬件矩阵仍是独立边界。下一步按`doc/dev/phase-workflow.md`推进Phase 4，外部ABI兼容等待
-spawn、service、completion、VFS等前置机制成熟后实施。
+正式硬件矩阵仍是独立边界。Phase 4 V1 implementation candidate已实现resource domain、production
+init、spawn/registry/supervisor core、watch/overflow和immutable result slice；clean milestone待本轮提交
+后生成。Phase 4.1继续推进native loader和production service loop，外部ABI兼容等待Phase 6、VFS等
+前置机制成熟后实施。

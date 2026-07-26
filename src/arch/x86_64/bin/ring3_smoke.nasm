@@ -5,6 +5,7 @@ org 0x400000
 %define SYSCALL_THREAD_YIELD 1
 %define SYSCALL_PROCESS_EXIT 3
 %define SYSCALL_CAP_CLOSE 4
+%define SYSCALL_CAP_DUPLICATE 5
 %define SYSCALL_MEMORY_CREATE 7
 %define SYSCALL_MEMORY_MAP 8
 %define SYSCALL_PROCESS_CREATE 9
@@ -23,6 +24,7 @@ org 0x400000
 %define SYSCALL_PROCESS_INSPECT 22
 %define SYSCALL_THREAD_TERMINATE 23
 %define SYSCALL_THREAD_INSPECT 24
+%define SYSCALL_PROCESS_CREATE_V2 36
 %define QEMU_SYSCALL_ABI_PROBE 0x7ffffffe
 %define QEMU_SYSCALL_ABI_PROBE_RESULT 0x5a17c0de
 
@@ -37,6 +39,7 @@ org 0x400000
 %define CAP_RIGHT_PROCESS_TERMINATE (1 << 19)
 %define CAP_RIGHT_PROCESS_INSPECT (1 << 20)
 %define CAP_RIGHT_PROCESS_INSTALL_CAPABILITY (1 << 21)
+%define CAP_RIGHT_RESOURCE_DOMAIN_CREATE_PROCESS (1 << 40)
 %define CAP_RIGHT_THREAD_START (1 << 24)
 %define CAP_RIGHT_THREAD_SUSPEND (1 << 25)
 %define CAP_RIGHT_THREAD_TERMINATE (1 << 26)
@@ -157,12 +160,32 @@ start:
 	cmp rax, -1
 	jne failed
 
-	; 创建 inert process，并验证跨 process map/derive/move 和 inspect。
+	; Legacy factory bypass is permanently denied.
 	mov r15, 20
 	mov rax, SYSCALL_PROCESS_CREATE
-	mov rdi, CAP_RIGHT_PROCESS_MAP_MEMORY | CAP_RIGHT_PROCESS_TERMINATE | CAP_RIGHT_PROCESS_INSPECT | CAP_RIGHT_PROCESS_INSTALL_CAPABILITY | CAP_RIGHT_CLOSE
-	xor rsi, rsi
 	int 0x80
+	cmp rax, -1
+	jne failed
+
+	; 创建 inert process，并验证跨 process map/derive/move 和 inspect。
+	sub rsp, 64
+	mov dword [rsp + 0], 64
+	mov word [rsp + 4], 1
+	mov word [rsp + 6], 0
+	mov qword [rsp + 8], 0
+	mov rax, 0x100000001
+	mov [rsp + 16], rax
+	mov rax, CAP_RIGHT_PROCESS_MAP_MEMORY | CAP_RIGHT_PROCESS_TERMINATE | CAP_RIGHT_PROCESS_INSPECT | CAP_RIGHT_PROCESS_INSTALL_CAPABILITY | CAP_RIGHT_CLOSE
+	mov [rsp + 24], rax
+	mov dword [rsp + 32], 0
+	mov dword [rsp + 36], 0
+	mov qword [rsp + 40], 0x20
+	mov qword [rsp + 48], 1
+	mov qword [rsp + 56], 0
+	mov rax, SYSCALL_PROCESS_CREATE_V2
+	mov rdi, rsp
+	int 0x80
+	add rsp, 64
 	test rax, rax
 	js failed
 	mov r13, rax
@@ -209,7 +232,7 @@ start:
 	mov r15, 24
 	mov rax, SYSCALL_MEMORY_CREATE
 	mov rdi, 4096
-	mov rsi, CAP_RIGHT_MEMORY_MAP | CAP_RIGHT_TRANSFER | CAP_RIGHT_CLOSE
+	mov rsi, CAP_RIGHT_MEMORY_MAP | CAP_RIGHT_DUPLICATE | CAP_RIGHT_TRANSFER | CAP_RIGHT_CLOSE
 	mov rdx, CAP_ENTRY_TRANSFERABLE
 	int 0x80
 	test rax, rax
@@ -217,6 +240,29 @@ start:
 	mov r14, rax
 
 	mov r15, 25
+	; Fill the shared resource-domain cap-entry quota. The next duplicate must
+	; fail with EDQUOT, while MOVE into another process in the same domain is
+	; net-zero and must still succeed.
+	sub rsp, 2048
+	xor ebx, ebx
+.fill_cap_quota:
+	mov rax, SYSCALL_CAP_DUPLICATE
+	mov rdi, r14
+	mov rsi, CAP_RIGHT_MEMORY_MAP | CAP_RIGHT_CLOSE
+	xor edx, edx
+	int 0x80
+	test rax, rax
+	js .cap_quota_full
+	mov [rsp + rbx * 8], rax
+	inc ebx
+	cmp ebx, 256
+	jb .fill_cap_quota
+	jmp failed
+.cap_quota_full:
+	cmp rax, -122
+	jne failed
+	test ebx, ebx
+	jz failed
 	mov rax, SYSCALL_CAP_MOVE
 	mov rdi, r14
 	mov rsi, r13
@@ -225,6 +271,16 @@ start:
 	int 0x80
 	test rax, rax
 	js failed
+	dec ebx
+.close_cap_fillers:
+	mov rax, SYSCALL_CAP_CLOSE
+	mov rdi, [rsp + rbx * 8]
+	int 0x80
+	test rax, rax
+	jnz failed
+	dec ebx
+	jns .close_cap_fillers
+	add rsp, 2048
 
 	mov r15, 26
 	mov rax, SYSCALL_PROCESS_TERMINATE
@@ -257,10 +313,24 @@ start:
 
 	; 完全由 ring3 构造并控制一个新 process/thread。
 	mov r15, 30
-	mov rax, SYSCALL_PROCESS_CREATE
-	mov rdi, CAP_RIGHT_PROCESS_CREATE_THREAD | CAP_RIGHT_PROCESS_MAP_MEMORY | CAP_RIGHT_PROCESS_TERMINATE | CAP_RIGHT_PROCESS_INSPECT | CAP_RIGHT_CLOSE
-	xor rsi, rsi
+	sub rsp, 64
+	mov dword [rsp + 0], 64
+	mov word [rsp + 4], 1
+	mov word [rsp + 6], 0
+	mov qword [rsp + 8], 0
+	mov rax, 0x100000001
+	mov [rsp + 16], rax
+	mov rax, CAP_RIGHT_PROCESS_CREATE_THREAD | CAP_RIGHT_PROCESS_MAP_MEMORY | CAP_RIGHT_PROCESS_TERMINATE | CAP_RIGHT_PROCESS_INSPECT | CAP_RIGHT_CLOSE
+	mov [rsp + 24], rax
+	mov dword [rsp + 32], 0
+	mov dword [rsp + 36], 0
+	mov qword [rsp + 40], 0x30
+	mov qword [rsp + 48], 1
+	mov qword [rsp + 56], 0
+	mov rax, SYSCALL_PROCESS_CREATE_V2
+	mov rdi, rsp
 	int 0x80
+	add rsp, 64
 	test rax, rax
 	js failed
 	mov r13, rax
@@ -362,7 +432,7 @@ start:
 	cmp rax, -22
 	jne failed
 	mov dword [rsp + 0], 80
-	mov word [rsp + 4], 2
+	mov word [rsp + 4], 3
 	mov rax, SYSCALL_THREAD_CREATE
 	mov rdi, rsp
 	int 0x80

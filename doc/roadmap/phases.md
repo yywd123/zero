@@ -114,6 +114,9 @@ receive memory attachment 只安装 slice capability，不自动建立 mapping�
 
 ## Phase 4：Init、Spawn 与 Registry
 
+- 精确 V1 ABI、resource/factory authority、descriptor、limits、teardown和测试 Gate见
+  `doc/dev/phase4-v1-abi.md`；新增 syscall 从35开始，既有 `THREAD_CREATE`/`ENDPOINT_CREATE` 使用
+  descriptor V2扩展。
 - 启动 ring 3 init，初期合并 supervisor/loader/registry模块。
 - 实现标准 spawn transaction和bootstrap self caps。
 - 实现 publication lease、connect、watch/overflow和service generation。
@@ -126,6 +129,8 @@ receive memory attachment 只安装 slice capability，不自动建立 mapping�
 - spawn失败不留下已运行半进程。
 - provider death自动撤销publication。
 - restart后旧session不指向新实例。
+- spawn和registry不新增内核策略syscall；registry control protocol不扩大Phase 3 endpoint attachment
+  allowlist。
 
 ## Phase 5：Device 基础与第一个 Driver
 

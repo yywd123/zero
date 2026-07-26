@@ -1,4 +1,5 @@
 #include <kernel/endpoint_capability.h>
+#include <kernel/resource_domain.h>
 
 #include <kernel/syscall_descriptor.h>
 #include <kernel/user_copy.h>
@@ -20,6 +21,8 @@ typedef struct endpoint_syscall_wait {
 	capability_dependency_t dependencies[ENDPOINT_MAX_ATTACHMENTS];
 	resource_account_t *account;
 	thread_t *thread;
+	void (*death_cleanup)(void *context);
+	void *death_cleanup_context;
 	uint64_t generation;
 	uint32_t dependency_count;
 	volatile int32_t dependency_error;
@@ -86,6 +89,8 @@ static void endpoint_syscall_wait_cleanup(void *context,
 	for(uint32_t i = 0; i < wait->dependency_count; i++)
 		capability_dependency_detach(&wait->dependencies[i]);
 	endpoint_syscall_wait_debit(wait);
+	if(thread_state_load(wait->thread) == THREAD_EXITED && wait->death_cleanup)
+		wait->death_cleanup(wait->death_cleanup_context);
 }
 
 static int endpoint_syscall_wait_once(endpoint_t *endpoint,
@@ -93,11 +98,14 @@ static int endpoint_syscall_wait_once(endpoint_t *endpoint,
 		uint64_t deadline_ns, wait_token_object_t *token,
 		resource_account_t *account,
 		capability_table_t *source_table, const capability_batch_item_t *items,
-		const capability_authority_ref_t *authorities, uint32_t dependency_count) {
+		const capability_authority_ref_t *authorities, uint32_t dependency_count,
+		void (*death_cleanup)(void *context), void *death_cleanup_context) {
 	endpoint_syscall_wait_t wait = {
 		.account = account,
 		.thread = per_cpu->current_thread,
 		.dependency_count = dependency_count,
+		.death_cleanup = death_cleanup,
+		.death_cleanup_context = death_cleanup_context,
 	};
 	endpoint_waiter_init(&wait.source);
 	deadline_node_init(&wait.deadline);
@@ -259,11 +267,28 @@ static int endpoint_capability_lookup(process_t *process, cap_handle_t handle,
 
 int64_t endpoint_capability_create_syscall(process_t *process,
 		uintptr_t user_descriptor) {
-	syscall_endpoint_create_descriptor_t descriptor;
-	int ret = syscall_descriptor_copy_fixed(user_descriptor, &descriptor,
-		SYSCALL_ENDPOINT_CREATE_DESCRIPTOR_V1_SIZE, 0);
+	if(user_descriptor & 7) return -EINVAL;
+	syscall_descriptor_header_t header;
+	int ret = copy_from_user(&header, (const void *)user_descriptor,
+		sizeof(header));
 	if(ret != 0) return ret;
-	if(descriptor.reserved0 != 0 || descriptor.reserved1 != 0
+	size_t fixed_size;
+	if(header.version == 1)
+		fixed_size = SYSCALL_ENDPOINT_CREATE_DESCRIPTOR_V1_SIZE;
+	else if(header.version == 2)
+		fixed_size = SYSCALL_ENDPOINT_CREATE_DESCRIPTOR_V2_SIZE;
+	else
+		return -EPROTONOSUPPORT;
+	if(header.size < fixed_size) return -EINVAL;
+	if(header.size > SYSCALL_DESCRIPTOR_MAX_SIZE) return -E2BIG;
+	if(header.flags != 0) return -EINVAL;
+	syscall_endpoint_create_descriptor_v2_t snapshot = {0};
+	ret = copy_from_user(&snapshot, (const void *)user_descriptor, fixed_size);
+	if(ret != 0) return ret;
+	syscall_endpoint_create_descriptor_t descriptor = snapshot.v1;
+	if(descriptor.size != header.size || descriptor.version != header.version
+			|| descriptor.flags != header.flags || descriptor.reserved0 != 0
+			|| descriptor.reserved1 != 0
 			|| descriptor.reserved2 != 0 || descriptor.rights == 0
 			|| (descriptor.rights & ~CAP_RIGHT_ENDPOINT_ALL)
 			|| (descriptor.capability_flags & ~CAP_ENTRY_FLAGS_MASK))
@@ -278,19 +303,77 @@ int64_t endpoint_capability_create_syscall(process_t *process,
 		.maximum_slice_bytes_per_message
 			= descriptor.maximum_slice_bytes_per_message,
 	};
+	resource_domain_t *domain = NULL;
+	process_t *owner = process;
+	resource_account_t *account = process->resource_account;
+	if(header.version == 2) {
+		if(snapshot.resource_domain == 0) return -EINVAL;
+		ret = resource_domain_lookup(process, snapshot.resource_domain,
+			CAP_RIGHT_RESOURCE_DOMAIN_CREATE_ENDPOINT, &domain);
+		if(ret != 0) return ret;
+		account = &domain->account;
+		owner = NULL;
+		if(snapshot.lifetime_owner_process != 0) {
+			ret = process_capability_lookup(process,
+				snapshot.lifetime_owner_process,
+				CAP_RIGHT_PROCESS_BIND_LIFETIME, &owner);
+			if(ret != 0) {
+				kobject_put(&domain->object);
+				return ret;
+			}
+		}
+	}
 	endpoint_t *endpoint = NULL;
-	ret = endpoint_create(process->resource_account,
+	ret = endpoint_create(account,
 		PROCESS_RESOURCE_ENDPOINT_FIXED, PROCESS_RESOURCE_QUEUED_MESSAGE,
 		&limits, &endpoint);
-	if(ret == 0) ret = endpoint_bind_owner(endpoint, process);
+	if(ret == 0 && owner) ret = endpoint_bind_owner(endpoint, owner);
 	cap_handle_t handle = CAP_HANDLE_INVALID;
 	if(ret == 0) ret = capability_install(&process->capabilities,
 		endpoint_kobject(endpoint), descriptor.rights,
 		descriptor.capability_flags, &handle);
 	if(ret != 0 && endpoint) endpoint_unbind_owner(endpoint);
 	if(endpoint) endpoint_put(endpoint);
+	if(header.version == 2 && owner) kobject_put(&owner->object);
+	if(domain) kobject_put(&domain->object);
 	return ret == 0 ? (int64_t)handle : ret;
 }
+
+#ifdef QEMU_INTEGRATION_TEST
+#include <kernel/integration_test.h>
+
+int endpoint_test_v2_fault_transaction(process_t *installer,
+		resource_account_t *account, process_t *owner, uint32_t fault_point) {
+	if(!installer || !account || !owner) return -EINVAL;
+	if(fault_point == TEST_ENDPOINT_V2_FAULT_DOMAIN) {
+		qemu_test_phase4_fault_hit(PHASE4_FAULT_ENDPOINT_DOMAIN);
+		return -ENOMEM;
+	}
+	endpoint_limits_t limits = {
+		.queue_depth = 1,
+		.maximum_inline_bytes = 1,
+		.maximum_queued_inline_bytes = 1,
+	};
+	endpoint_t *endpoint = NULL;
+	int ret = endpoint_create(account, RESOURCE_ENDPOINT_FIXED_BYTES,
+		RESOURCE_QUEUED_MESSAGE_BYTES, &limits, &endpoint);
+	if(ret != 0) return ret;
+	if(fault_point == TEST_ENDPOINT_V2_FAULT_OWNER_BIND) {
+		qemu_test_phase4_fault_hit(PHASE4_FAULT_ENDPOINT_OWNER_BIND);
+		ret = -ENOMEM;
+	} else ret = endpoint_bind_owner(endpoint, owner);
+	cap_handle_t handle = CAP_HANDLE_INVALID;
+	if(ret == 0 && fault_point == TEST_ENDPOINT_V2_FAULT_CAP_INSTALL) {
+		qemu_test_phase4_fault_hit(PHASE4_FAULT_ENDPOINT_CAP_INSTALL);
+		ret = -ENOMEM;
+	} else if(ret == 0) ret = capability_install(&installer->capabilities,
+		endpoint_kobject(endpoint), CAP_RIGHT_ENDPOINT_INSPECT, 0, &handle);
+	if(ret != 0) endpoint_unbind_owner(endpoint);
+	if(ret == 0) (void)capability_close(&installer->capabilities, handle);
+	endpoint_put(endpoint);
+	return ret;
+}
+#endif
 
 static bool endpoint_section_valid(uint32_t offset, uint32_t length,
 		uint32_t descriptor_size, uint32_t fixed_size) {
@@ -304,6 +387,37 @@ static bool endpoint_sections_overlap(uint32_t first_offset,
 	if(first_length == 0 || second_length == 0) return false;
 	return first_offset < second_offset + second_length
 		&& second_offset < first_offset + first_length;
+}
+
+typedef struct endpoint_syscall_owners {
+	endpoint_t **endpoint;
+	wait_token_object_t **token;
+	uint8_t **snapshot;
+	capability_authority_ref_t *authorities;
+	uint32_t authority_count;
+	bool *authorities_frozen;
+} endpoint_syscall_owners_t;
+
+static void endpoint_syscall_release_owners(void *context) {
+	endpoint_syscall_owners_t *owners = context;
+	if(!owners) return;
+	if(owners->authorities_frozen && *owners->authorities_frozen) {
+		endpoint_syscall_release_authorities(owners->authorities,
+			owners->authority_count);
+		*owners->authorities_frozen = false;
+	}
+	if(owners->token && *owners->token) {
+		wait_token_object_put(*owners->token);
+		*owners->token = NULL;
+	}
+	if(owners->endpoint && *owners->endpoint) {
+		endpoint_put(*owners->endpoint);
+		*owners->endpoint = NULL;
+	}
+	if(owners->snapshot && *owners->snapshot) {
+		kfree(*owners->snapshot);
+		*owners->snapshot = NULL;
+	}
 }
 
 int64_t endpoint_capability_send_syscall(process_t *process,
@@ -392,6 +506,14 @@ int64_t endpoint_capability_send_syscall(process_t *process,
 		: snapshot + descriptor->inline_offset;
 	capability_authority_ref_t frozen[ENDPOINT_MAX_ATTACHMENTS] = {0};
 	bool authorities_frozen = false;
+	endpoint_syscall_owners_t owners = {
+		.endpoint = &endpoint,
+		.token = &token,
+		.snapshot = &snapshot,
+		.authorities = frozen,
+		.authority_count = descriptor->attachment_count,
+		.authorities_frozen = &authorities_frozen,
+	};
 	while(ret == 0) {
 		capability_batch_transaction_t transaction = {0};
 		uint64_t slice_bytes = 0;
@@ -450,7 +572,7 @@ int64_t endpoint_capability_send_syscall(process_t *process,
 		ret = endpoint_syscall_wait_once(endpoint, ENDPOINT_WAIT_SEND,
 			descriptor->inline_length, slice_bytes, descriptor->deadline_ns,
 			token, process->resource_account, &process->capabilities, items, frozen,
-			descriptor->attachment_count);
+			descriptor->attachment_count, endpoint_syscall_release_owners, &owners);
 		if(ret != 0) break;
 	}
 	if(authorities_frozen) endpoint_syscall_release_authorities(frozen,
@@ -517,6 +639,11 @@ int endpoint_capability_receive_syscall(process_t *process,
 		CAP_RIGHT_ENDPOINT_RECEIVE, false, &endpoint);
 	if(ret != 0) goto out_snapshot;
 	wait_token_object_t *token = NULL;
+	endpoint_syscall_owners_t owners = {
+		.endpoint = &endpoint,
+		.token = &token,
+		.snapshot = &snapshot,
+	};
 	endpoint_receive_transaction_t transaction;
 	endpoint_receive_result_t result;
 	while(ret == 0) {
@@ -536,7 +663,7 @@ int endpoint_capability_receive_syscall(process_t *process,
 		}
 		ret = endpoint_syscall_wait_once(endpoint, ENDPOINT_WAIT_RECEIVE,
 			0, 0, request->deadline_ns, token, process->resource_account,
-			NULL, NULL, NULL, 0);
+			NULL, NULL, NULL, 0, endpoint_syscall_release_owners, &owners);
 		if(ret != 0) break;
 	}
 	endpoint_put(endpoint);

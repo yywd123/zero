@@ -3,16 +3,17 @@ import pathlib
 import struct
 import subprocess
 import sys
+import tempfile
 
 
 def fail(message: str) -> None:
     raise SystemExit(f"release artifact gate: {message}")
 
 
-if len(sys.argv) not in (5, 6):
+if len(sys.argv) not in (5, 6, 7):
     fail(
         "usage: check-release-artifacts.py ARTIFACT_KIND ELF EFI "
-        "SOURCE_DATE_EPOCH [IMAGE_BASE]"
+        "SOURCE_DATE_EPOCH [IMAGE_BASE] [PRODUCTION_INIT_BIN]"
     )
 
 artifact_kind = sys.argv[1]
@@ -22,6 +23,13 @@ elf = pathlib.Path(sys.argv[2])
 efi = pathlib.Path(sys.argv[3])
 epoch = int(sys.argv[4])
 expected_image_base = int(sys.argv[5], 0) if len(sys.argv) == 6 else 0x1000000
+if len(sys.argv) == 7:
+    expected_image_base = int(sys.argv[5], 0)
+production_init_bin = pathlib.Path(sys.argv[6]) if len(sys.argv) == 7 else None
+if artifact_kind == "production" and production_init_bin is None:
+    fail("production checks require the generated PRODUCTION_INIT_BIN")
+if artifact_kind == "integration" and production_init_bin is not None:
+    fail("integration checks do not accept PRODUCTION_INIT_BIN")
 data = efi.read_bytes()
 if len(data) < 0x40 or data[:2] != b"MZ":
     fail(f"{efi} is not a DOS/PE image")
@@ -112,6 +120,77 @@ if artifact_kind == "production":
         if marker in symbols:
             fail(f"production ELF contains test symbol marker {marker!r}")
 
+section_headers = subprocess.check_output(
+    ["readelf", "-W", "-S", str(elf)], text=True
+)
+production_section_lines = [
+    line for line in section_headers.splitlines()
+    if "] .production_init " in line
+]
+production_symbols = (
+    "__production_init_start",
+    "__production_init_end",
+)
+if artifact_kind == "production":
+    if len(production_section_lines) != 1:
+        fail("production ELF must contain exactly one .production_init section")
+    fields = production_section_lines[0].split()
+    name_index = fields.index(".production_init")
+    if len(fields) <= name_index + 7 or fields[name_index + 1] != "PROGBITS":
+        fail("production init section is not PROGBITS")
+    section_address = int(fields[name_index + 2], 16)
+    section_size = int(fields[name_index + 4], 16)
+    flags = fields[name_index + 6]
+    if "A" not in flags or "W" in flags or "X" in flags:
+        fail("production init section must be alloc, read-only, and non-executable")
+    for symbol in production_symbols:
+        values = {
+            int(line.split()[1], 16)
+            for line in symbols.splitlines()
+            if len(line.split()) >= 8 and line.split()[7] == symbol
+        }
+        if not values:
+            fail(f"production ELF is missing symbol {symbol}")
+        expected = section_address + (
+            section_size if symbol == "__production_init_end" else 0
+        )
+        if values != {expected}:
+            fail(
+                f"{symbol} does not exactly bound .production_init "
+                f"(expected 0x{expected:x}, found {sorted(hex(value) for value in values)})"
+            )
+    generated_blob = production_init_bin.read_bytes()
+    production_init_elf = production_init_bin.with_suffix(".elf")
+    production_init_checker = pathlib.Path(__file__).with_name(
+        "check-production-init.py"
+    )
+    subprocess.check_call(
+        [sys.executable, str(production_init_checker),
+         str(production_init_elf), str(production_init_bin)]
+    )
+    if len(generated_blob) != section_size:
+        fail("production init section size does not match the generated NASM artifact")
+    with tempfile.TemporaryDirectory(prefix="zero-production-init-") as tmp:
+        extracted = pathlib.Path(tmp) / "production-init.bin"
+        subprocess.check_call(
+            [
+                "objcopy",
+                "--dump-section",
+                f".production_init={extracted}",
+                str(elf),
+            ]
+        )
+        if extracted.read_bytes() != generated_blob:
+            fail("production init section does not exactly match the NASM artifact")
+else:
+    if production_section_lines:
+        fail("integration ELF contains the production init section")
+    for symbol in production_symbols:
+        if symbol in symbols:
+            fail(f"integration ELF contains production init symbol {symbol}")
+    if b"zero: production init ready\n" in elf.read_bytes():
+        fail("integration ELF contains the production init ready marker")
+
 undefined = []
 for line in symbols.splitlines():
     fields = line.split()
@@ -150,5 +229,5 @@ if "Build ID:" not in notes:
 
 print(
     "release artifact gate: PE timestamp/base reloc, ELF W^X/stack/"
-    "relocations/symbols/build-id/test-isolation PASS"
+    "relocations/symbols/build-id/test-isolation/production-init PASS"
 )

@@ -20,6 +20,9 @@
 #include <kernel/sched.h>
 #include <kernel/endpoint.h>
 #include <kernel/futex.h>
+#include <kernel/clocksource.h>
+#include <kernel/syscall.h>
+#include <kernel/syscall_descriptor.h>
 #ifdef QEMU_INTEGRATION_TEST
 #include <kernel/integration_test.h>
 #endif
@@ -34,13 +37,72 @@ static irq_spinlock_t process_reaper_lock = {0};
 #define ADDRESS_SPACE_USER_RETURN_WRITER BIT(31)
 #define ADDRESS_SPACE_USER_RETURN_READERS_MASK (ADDRESS_SPACE_USER_RETURN_WRITER - 1)
 
-#define PROCESS_ENDPOINT_FIXED_QUOTA (4ULL * MEM_1M)
-#define PROCESS_QUEUED_MESSAGE_QUOTA (64ULL * MEM_1M)
-#define PROCESS_WAITER_QUOTA 256ULL
-#define PROCESS_DEADLINE_QUOTA 256ULL
-#define PROCESS_FUTEX_REGISTRATION_QUOTA 256ULL
-
 static volatile uint64_t address_space_next_identity = 1;
+
+typedef struct process_wait_wake_batch {
+	process_waiter_t *waiters[PROCESS_MAX_WAITERS];
+	uint32_t count;
+} process_wait_wake_batch_t;
+
+static void process_exit_record_freeze_locked(process_t *process,
+		const process_exit_info_t *info) {
+	if(process->exit_record_frozen) {
+		process->exit_record.flags |= info->flags
+			& (SYSCALL_PROCESS_EXIT_FLAG_SECONDARY_TERMINATE
+				| SYSCALL_PROCESS_EXIT_FLAG_SECONDARY_FAULT
+				| SYSCALL_PROCESS_EXIT_FLAG_LAST_THREAD
+				| SYSCALL_PROCESS_EXIT_FLAG_OWNER_TEARDOWN);
+		return;
+	}
+	process->exit_record = (syscall_process_exit_record_t) {
+		.record_size = SYSCALL_PROCESS_EXIT_RECORD_V1_SIZE,
+		.record_version = SYSCALL_PROCESS_EXIT_RECORD_VERSION,
+		.reason = info->reason,
+		.flags = info->flags
+			& ~(SYSCALL_PROCESS_EXIT_FLAG_SECONDARY_TERMINATE
+				| SYSCALL_PROCESS_EXIT_FLAG_SECONDARY_FAULT),
+		.fault_vector = info->fault_vector,
+		.status = info->status,
+		.process_identity = process->address_space.identity,
+		.winning_thread_identity = info->winning_thread_identity,
+		.timestamp_ns = clocksource_ns(),
+		.fault_address = info->fault_address,
+		.fault_instruction_pointer = info->fault_instruction_pointer,
+		.audit_cookie = process->audit_cookie,
+	};
+	process->exit_status = info->status;
+	process->exit_record_frozen = true;
+}
+
+static void process_waiters_collect(process_t *process,
+		process_wait_wake_batch_t *batch) {
+	irq_flags_t flags = ranked_spinlock_acquire(&process->wait_lock);
+	while(!list_empty(&process->waiters)) {
+		if(batch->count == PROCESS_MAX_WAITERS)
+			panic("process: waiter count exceeds fixed bound");
+		process_waiter_t *waiter = container_of(process->waiters.next,
+			process_waiter_t, node);
+		list_remove(&waiter->node);
+		list_init(&waiter->node);
+		waiter->attached = false;
+		waiter->process = NULL;
+		atomic_add_fetch(&waiter->readers, 1, ATOMIC_RELAXED);
+		process->waiter_count--;
+		batch->waiters[batch->count++] = waiter;
+	}
+	ranked_spinlock_release(&process->wait_lock, flags);
+}
+
+static void process_waiters_wake(process_wait_wake_batch_t *batch) {
+	for(uint32_t i = 0; i < batch->count; i++) {
+		process_waiter_t *waiter = batch->waiters[i];
+#ifdef QEMU_INTEGRATION_TEST
+		qemu_test_formal_wait_callback_hook(false);
+#endif
+		waiter->wake(waiter->wake_context, WAIT_RESULT_CONDITION);
+		atomic_sub_fetch(&waiter->readers, 1, ATOMIC_RELEASE);
+	}
+}
 
 static int address_space_allocate_identity(uint64_t *out_identity) {
 	uint64_t identity = atomic_load(&address_space_next_identity, ATOMIC_RELAXED);
@@ -54,17 +116,19 @@ static int address_space_allocate_identity(uint64_t *out_identity) {
 	return -EOVERFLOW;
 }
 
-static void process_resource_account_release(resource_account_t *account) {
-	kfree(account);
-}
-
 static void process_release(kobject_t *base) {
 	process_t *process = container_of(base, process_t, object);
 	if(process_state_load(process) == PROCESS_INERT
 			&& atomic_load(&process->thread_count, ATOMIC_ACQUIRE) == 0) {
 		if(kobject_begin_close(&process->object) != 0)
 			panic("process: failed to close discarded inert process");
+		irq_flags_t flags = ranked_spinlock_acquire(&process->state_lock);
+		process_exit_record_freeze_locked(process, &(process_exit_info_t) {
+			.reason = SYSCALL_PROCESS_EXIT_REASON_CONSTRUCTION,
+			.status = -ECANCELED,
+		});
 		process_state_store(process, PROCESS_DYING);
+		ranked_spinlock_release(&process->state_lock, flags);
 		address_space_begin_drain(&process->address_space, false);
 		endpoint_shutdown_process_owned(process);
 		if(process_finalize_if_quiescent(process) != 0)
@@ -313,13 +377,28 @@ int address_space_translate(address_space_t *address_space, uintptr_t vaddr,
 	return ret;
 }
 
-int process_create(process_t **out_process) {
+static int process_create_in_domain_internal(resource_domain_t *domain,
+		uint64_t audit_cookie, bool bootstrap_debug_write_authorized,
+		process_t **out_process) {
 	if(!out_process) return -EINVAL;
 	*out_process = NULL;
+	if(!domain) return -EINVAL;
+	int ret = resource_account_charge(&domain->account, RESOURCE_PROCESSES, 1);
+	if(ret != 0) return ret;
+	if(!resource_account_try_get(&domain->account)) {
+		resource_account_debit(&domain->account, RESOURCE_PROCESSES, 1);
+		return -EPIPE;
+	}
 	process_t *process = kmalloc(sizeof(*process), 0);
-	if(!process) return -ENOMEM;
+	if(!process) {
+		resource_account_debit(&domain->account, RESOURCE_PROCESSES, 1);
+		resource_account_release(&domain->account);
+		return -ENOMEM;
+	}
 
 	memset(process, 0, sizeof(*process));
+	ranked_spinlock_init(&process->wait_lock,
+		LOCK_RANK_WAIT_QUEUE, "process.wait");
 	ranked_spinlock_init(&process->state_lock,
 		LOCK_RANK_PROCESS_STATE, "process.state");
 	ranked_spinlock_init(&process->address_space.lifecycle_lock,
@@ -333,30 +412,21 @@ int process_create(process_t **out_process) {
 	list_init(&process->address_space.mappings);
 	list_init(&process->address_space.futex_waiters);
 	list_init(&process->threads);
+	list_init(&process->waiters);
 	list_init(&process->owned_endpoints);
 	list_init(&process->exit_completion_node);
 	list_init(&process->reap_node);
 	capability_table_init(&process->capabilities, CAP_TABLE_DEFAULT_QUOTA);
-	process->resource_account = kmalloc(sizeof(*process->resource_account), 0);
-	if(!process->resource_account) {
-		process_state_store(process, PROCESS_DEAD);
-		atomic_store(&process->object.lifecycle, KOBJECT_DEAD, ATOMIC_RELEASE);
-		kobject_put(&process->object);
-		return -ENOMEM;
-	}
-	const uint64_t resource_quotas[PROCESS_RESOURCE_CATEGORY_COUNT] = {
-		[PROCESS_RESOURCE_ENDPOINT_FIXED] = PROCESS_ENDPOINT_FIXED_QUOTA,
-		[PROCESS_RESOURCE_QUEUED_MESSAGE] = PROCESS_QUEUED_MESSAGE_QUOTA,
-		[PROCESS_RESOURCE_WAITER] = PROCESS_WAITER_QUOTA,
-		[PROCESS_RESOURCE_DEADLINE] = PROCESS_DEADLINE_QUOTA,
-		[PROCESS_RESOURCE_FUTEX_REGISTRATION]
-			= PROCESS_FUTEX_REGISTRATION_QUOTA,
-	};
-	if(resource_account_init(process->resource_account, resource_quotas,
-			PROCESS_RESOURCE_CATEGORY_COUNT,
-			process_resource_account_release) != 0)
-		panic("process: invalid resource account policy");
+	process->resource_account = &domain->account;
+	process->audit_cookie = audit_cookie;
+	process->bootstrap_debug_write_authorized
+		= bootstrap_debug_write_authorized;
+	process->process_charge_held = true;
+	capability_table_bind_resource_account(&process->capabilities,
+		process->resource_account, RESOURCE_CAP_ENTRIES);
 	if(address_space_allocate_identity(&process->address_space.identity) != 0) {
+		resource_account_debit(process->resource_account, RESOURCE_PROCESSES, 1);
+		process->process_charge_held = false;
 		resource_account_release(process->resource_account);
 		process->resource_account = NULL;
 		process_state_store(process, PROCESS_DEAD);
@@ -371,6 +441,8 @@ int process_create(process_t **out_process) {
 	atomic_store(&process->address_space.active_refs, 0, ATOMIC_RELAXED);
 	atomic_store(&process->address_space.user_return_gate, 0, ATOMIC_RELAXED);
 	if(!process->address_space.pgd) {
+		resource_account_debit(process->resource_account, RESOURCE_PROCESSES, 1);
+		process->process_charge_held = false;
 		resource_account_release(process->resource_account);
 		process->resource_account = NULL;
 		atomic_store(&process->address_space.state, ADDRESS_SPACE_DEAD,
@@ -385,6 +457,27 @@ int process_create(process_t **out_process) {
 	return 0;
 }
 
+int process_create_in_domain(resource_domain_t *domain, uint64_t audit_cookie,
+		process_t **out_process) {
+	return process_create_in_domain_internal(domain, audit_cookie, false,
+		out_process);
+}
+
+int process_create_production_bootstrap(resource_domain_t *domain,
+		uint64_t audit_cookie, process_t **out_process) {
+	return process_create_in_domain_internal(domain, audit_cookie, true,
+		out_process);
+}
+
+int process_create(process_t **out_process) {
+	resource_domain_t *root = NULL;
+	int ret = resource_domain_create_root(&root);
+	if(ret != 0) return ret;
+	ret = process_create_in_domain(root, 0, out_process);
+	kobject_put(&root->object);
+	return ret;
+}
+
 int process_capability_create(process_t *creator, uint64_t rights,
 	uint32_t flags, cap_handle_t *out_handle) {
 	if(!creator || !out_handle || rights == 0
@@ -396,10 +489,10 @@ int process_capability_create(process_t *creator, uint64_t rights,
 	ret = capability_install(&creator->capabilities, &process->object,
 		rights, flags, out_handle);
 	if(ret != 0) {
-		if(kobject_begin_close(&process->object) != 0)
-			panic("process: failed to close unpublished process");
-		process_state_store(process, PROCESS_DYING);
-		address_space_begin_drain(&process->address_space, false);
+		if(!process_begin_exit_info(process, &(process_exit_info_t) {
+			.reason = SYSCALL_PROCESS_EXIT_REASON_CONSTRUCTION,
+			.status = ret,
+		})) panic("process: failed to close unpublished process");
 		process_finalize_if_quiescent(process);
 		kobject_put(&process->object);
 		return ret;
@@ -407,6 +500,41 @@ int process_capability_create(process_t *creator, uint64_t rights,
 	/* capability entry 接管 creator 可见引用。 */
 	kobject_put(&process->object);
 	return 0;
+}
+
+int64_t process_capability_create_v2_syscall(process_t *creator,
+		uintptr_t user_descriptor) {
+	syscall_process_create_v2_descriptor_t descriptor;
+	int ret = syscall_descriptor_copy_fixed(user_descriptor, &descriptor,
+		SYSCALL_PROCESS_CREATE_V2_DESCRIPTOR_V1_SIZE, 0);
+	if(ret != 0) return ret;
+	if(descriptor.reserved0 != 0 || descriptor.reserved1 != 0
+			|| descriptor.process_policy_flags != 0 || descriptor.rights == 0
+			|| (descriptor.rights & ~CAP_RIGHT_PROCESS_ALL)
+			|| (descriptor.capability_flags & ~CAP_ENTRY_FLAGS_MASK))
+		return -EINVAL;
+	if(descriptor.abi_identity != SYSCALL_ABI_IDENTITY_ZERO_NATIVE)
+		return -ENOTSUP;
+	resource_domain_t *domain = NULL;
+	ret = resource_domain_lookup(creator, descriptor.resource_domain,
+		CAP_RIGHT_RESOURCE_DOMAIN_CREATE_PROCESS, &domain);
+	if(ret != 0) return ret;
+	process_t *process = NULL;
+	ret = process_create_in_domain(domain, descriptor.audit_cookie, &process);
+	cap_handle_t handle = CAP_HANDLE_INVALID;
+	if(ret == 0) ret = capability_install(&creator->capabilities,
+		&process->object, descriptor.rights, descriptor.capability_flags,
+		&handle);
+	if(ret != 0 && process) {
+		if(!process_begin_exit_info(process, &(process_exit_info_t) {
+			.reason = SYSCALL_PROCESS_EXIT_REASON_CONSTRUCTION,
+			.status = ret,
+		})) panic("process: failed to close unpublished V2 process");
+		process_finalize_if_quiescent(process);
+	}
+	if(process) kobject_put(&process->object);
+	kobject_put(&domain->object);
+	return ret == 0 ? (int64_t)handle : ret;
 }
 
 int process_capability_lookup(process_t *caller, cap_handle_t handle,
@@ -438,12 +566,14 @@ int process_start(process_t *process) {
 	return -ENOTSUP;
 }
 
-bool process_begin_exit_deferred(process_t *process, int64_t exit_status,
-		list_node_t *completions) {
-	if(!process || !completions) return false;
+bool process_begin_exit_info_deferred(process_t *process,
+		const process_exit_info_t *exit_info, list_node_t *completions) {
+	if(!process || !exit_info || !completions) return false;
 	irq_flags_t irq_flags = ranked_spinlock_acquire(&process->state_lock);
 	process_state_t state = process_state_load(process);
 	if(state != PROCESS_ACTIVE && state != PROCESS_INERT) {
+		if(state == PROCESS_DYING || state == PROCESS_FINALIZING)
+			process_exit_record_freeze_locked(process, exit_info);
 		ranked_spinlock_release(&process->state_lock, irq_flags);
 		return false;
 	}
@@ -456,7 +586,7 @@ bool process_begin_exit_deferred(process_t *process, int64_t exit_status,
 		panic("process: failed to retain deferred exit completion");
 	if(kobject_begin_close(&process->object) != 0)
 		panic("process: LIVE state without live kobject lifecycle");
-	process->exit_status = exit_status;
+	process_exit_record_freeze_locked(process, exit_info);
 	process->exit_completion_pending = true;
 	process_state_store(process, PROCESS_DYING);
 	address_space_begin_drain(&process->address_space,
@@ -464,6 +594,15 @@ bool process_begin_exit_deferred(process_t *process, int64_t exit_status,
 	ranked_spinlock_release(&process->state_lock, irq_flags);
 	list_append(completions, &process->exit_completion_node);
 	return true;
+}
+
+bool process_begin_exit_deferred(process_t *process, int64_t exit_status,
+		list_node_t *completions) {
+	return process_begin_exit_info_deferred(process, &(process_exit_info_t) {
+		.reason = SYSCALL_PROCESS_EXIT_REASON_TERMINATED,
+		.flags = SYSCALL_PROCESS_EXIT_FLAG_SECONDARY_TERMINATE,
+		.status = exit_status,
+	}, completions);
 }
 
 void process_complete_exit_deferred(list_node_t *completions) {
@@ -490,9 +629,18 @@ void process_complete_exit_deferred(list_node_t *completions) {
 }
 
 bool process_begin_exit(process_t *process, int64_t exit_status) {
+	return process_begin_exit_info(process, &(process_exit_info_t) {
+		.reason = SYSCALL_PROCESS_EXIT_REASON_TERMINATED,
+		.flags = SYSCALL_PROCESS_EXIT_FLAG_SECONDARY_TERMINATE,
+		.status = exit_status,
+	});
+}
+
+bool process_begin_exit_info(process_t *process,
+		const process_exit_info_t *exit_info) {
 	list_node_t completions;
 	list_init(&completions);
-	bool claimed = process_begin_exit_deferred(process, exit_status,
+	bool claimed = process_begin_exit_info_deferred(process, exit_info,
 		&completions);
 	process_complete_exit_deferred(&completions);
 	return claimed;
@@ -535,6 +683,12 @@ int process_finalize_if_quiescent(process_t *process) {
 	capability_table_destroy(&process->capabilities);
 	if(!list_empty(&process->owned_endpoints))
 		panic("process: finalizing with owned endpoints");
+	if(process->process_charge_held) {
+		if(resource_account_debit(process->resource_account,
+				RESOURCE_PROCESSES, 1) != 0)
+			panic("process: process charge underflow");
+		process->process_charge_held = false;
+	}
 	resource_account_release(process->resource_account);
 	process->resource_account = NULL;
 
@@ -555,7 +709,61 @@ int process_finalize_if_quiescent(process_t *process) {
 	ranked_spinlock_release(&process->address_space.lifecycle_lock,
 		lifecycle_irq_flags);
 	ranked_spinlock_release(&process->state_lock, state_irq_flags);
+	process_wait_wake_batch_t wake_batch = {0};
+	process_waiters_collect(process, &wake_batch);
+	process_waiters_wake(&wake_batch);
 	return 0;
+}
+
+void process_waiter_init(process_waiter_t *waiter) {
+	if(!waiter) return;
+	memset(waiter, 0, sizeof(*waiter));
+	list_init(&waiter->node);
+}
+
+int process_waiter_attach(process_t *process, process_waiter_t *waiter,
+		process_wait_wake_t wake, void *wake_context) {
+	if(!process || !waiter || !wake || waiter->attached) return -EINVAL;
+	irq_flags_t flags = ranked_spinlock_acquire(&process->wait_lock);
+	int ret = 0;
+	if(process_state_load(process) == PROCESS_DEAD) ret = 1;
+	else if(process->waiter_count >= PROCESS_MAX_WAITERS) ret = -ENOSPC;
+	else {
+		waiter->process = process;
+		waiter->wake = wake;
+		waiter->wake_context = wake_context;
+		waiter->attached = true;
+		list_append(&process->waiters, &waiter->node);
+		process->waiter_count++;
+	}
+	ranked_spinlock_release(&process->wait_lock, flags);
+	return ret;
+}
+
+void process_waiter_detach(process_waiter_t *waiter) {
+	if(!waiter) return;
+	process_t *process = waiter->process;
+	if(process) {
+		irq_flags_t flags = ranked_spinlock_acquire(&process->wait_lock);
+		if(waiter->attached && waiter->process == process) {
+			list_remove(&waiter->node);
+			list_init(&waiter->node);
+			waiter->attached = false;
+			waiter->process = NULL;
+			process->waiter_count--;
+		}
+		ranked_spinlock_release(&process->wait_lock, flags);
+	}
+	while(atomic_load(&waiter->readers, ATOMIC_ACQUIRE) != 0)
+		asm volatile("pause");
+}
+
+int process_exit_record_read(process_t *process,
+		syscall_process_exit_record_t *out_record) {
+	if(!process || !out_record) return -EINVAL;
+	if(process_state_load(process) != PROCESS_DEAD) return -EAGAIN;
+	*out_record = process->exit_record;
+	return process->exit_record_frozen ? 0 : -EIO;
 }
 
 void process_retire(process_t *process) {

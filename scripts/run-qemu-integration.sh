@@ -153,6 +153,28 @@ if grep -q 'test: complete.*PASS' "$serial_log"; then
 		printf 'QEMU integration completed with skipped tests\n' >&2
 		exit 1
 	fi
+	if [ "${ZERO_QEMU_REQUIRE_SKIPS:-0}" = 1 ] \
+			&& grep -q 'test: complete.*skipped=0 .*PASS' "$serial_log"; then
+		printf 'QEMU integration expected explicit topology skips but recorded none\n' >&2
+		exit 1
+	fi
+	if [ -n "${ZERO_QEMU_EXPECTED_SKIP_NAMES:-}" ]; then
+		expected_skips="$run_dir/expected-skips"
+		actual_skips="$run_dir/actual-skips"
+		printf '%s\n' "$ZERO_QEMU_EXPECTED_SKIP_NAMES" | tr ',' '\n' \
+			| awk '{ printf "  [SKIP] iter=0 test=%s min_cpus=2 online_cpus=1\n", $0 }' \
+			| sort > "$expected_skips"
+		tr -d '\r' < "$serial_log" \
+			| awk '/^  \[SKIP\] / { print }' | sort > "$actual_skips"
+		if ! cmp -s "$expected_skips" "$actual_skips"; then
+			printf 'QEMU integration topology skip names/count do not match expectation\n' >&2
+			printf 'expected skips:\n' >&2
+			tee < "$expected_skips" >&2
+			printf 'actual skips:\n' >&2
+			tee < "$actual_skips" >&2
+			exit 1
+		fi
+	fi
 	if [ -n "${ZERO_QEMU_REQUIRED_LOG:-}" ] \
 			&& ! grep -Fq "$ZERO_QEMU_REQUIRED_LOG" "$serial_log"; then
 		printf 'QEMU integration did not exercise required path: %s\n' \

@@ -7,6 +7,8 @@
 #include <kernel/futex.h>
 #include <kernel/log.h>
 #include <kernel/process.h>
+#include <kernel/process_wait.h>
+#include <kernel/resource_domain.h>
 #include <kernel/sched.h>
 #include <kernel/user_copy.h>
 #include <kernel/wait_token_capability.h>
@@ -27,6 +29,27 @@ static process_t *syscall_current_process(void) {
 	return thread ? thread->process : NULL;
 }
 
+#define SYSCALL_DEBUG_WRITE_MAX 4096U
+
+static int64_t syscall_debug_write(process_t *process, uintptr_t user_buffer,
+		size_t size) {
+	if(!process->bootstrap_debug_write_authorized) return -EPERM;
+	if(size > SYSCALL_DEBUG_WRITE_MAX) return -E2BIG;
+	char buffer[128];
+	size_t copied = 0;
+	while(copied < size) {
+		size_t chunk = size - copied;
+		if(chunk > sizeof(buffer) - 1) chunk = sizeof(buffer) - 1;
+		int ret = copy_from_user(buffer, (const void *)(user_buffer + copied),
+			chunk);
+		if(ret != 0) return ret;
+		buffer[chunk] = '\0';
+		printk("%s", buffer);
+		copied += chunk;
+	}
+	return (int64_t)size;
+}
+
 static int64_t syscall_cap_duplicate(process_t *process, cap_handle_t source,
 	uint64_t rights, uint32_t flags) {
 	cap_handle_t result;
@@ -42,15 +65,9 @@ static int64_t syscall_memory_create(process_t *process, size_t size,
 	return ret == 0 ? (int64_t)result : ret;
 }
 
-static int64_t syscall_process_create(process_t *process, uint64_t rights,
-	uint32_t flags) {
-	cap_handle_t result;
-	int ret = process_capability_create(process, rights, flags, &result);
-	return ret == 0 ? (int64_t)result : ret;
-}
-
 static int64_t syscall_thread_create(process_t *process,
 	uintptr_t user_descriptor) {
+	if(user_descriptor & 7) return -EINVAL;
 	syscall_thread_create_descriptor_t descriptor;
 	struct {
 		uint32_t size;
@@ -63,10 +80,15 @@ static int64_t syscall_thread_create(process_t *process,
 	if(header.size < SYSCALL_THREAD_CREATE_DESCRIPTOR_V1_SIZE)
 		return -EINVAL;
 	if(header.size > SYSCALL_DESCRIPTOR_MAX_SIZE) return -E2BIG;
-	if(header.version != SYSCALL_ABI_VERSION) return -EPROTONOSUPPORT;
+	if(header.version != 1 && header.version != 2) return -EPROTONOSUPPORT;
 	if(header.flags != 0) return -EINVAL;
+	size_t descriptor_size = header.version == 1
+		? SYSCALL_THREAD_CREATE_DESCRIPTOR_V1_SIZE
+		: SYSCALL_THREAD_CREATE_DESCRIPTOR_V2_SIZE;
+	if(header.size < descriptor_size) return -EINVAL;
+	memset(&descriptor, 0, sizeof(descriptor));
 	ret = copy_from_user(&descriptor, (const void *)user_descriptor,
-		SYSCALL_THREAD_CREATE_DESCRIPTOR_V1_SIZE);
+		descriptor_size);
 	if(ret != 0) return ret;
 	if(descriptor.size != header.size || descriptor.version != header.version
 			|| descriptor.flags != header.flags || descriptor.reserved0 != 0
@@ -77,11 +99,15 @@ static int64_t syscall_thread_create(process_t *process,
 		.stack_pointer = (uintptr_t)descriptor.stack_pointer,
 		.stack_base = (uintptr_t)descriptor.stack_base,
 		.stack_size = (size_t)descriptor.stack_size,
+		.initial_argument0 = descriptor.initial_argument0,
+		.initial_argument1 = descriptor.initial_argument1,
+		.fs_base = (uintptr_t)descriptor.fs_base,
 	};
 	if((uint64_t)context.instruction_pointer != descriptor.instruction_pointer
 			|| (uint64_t)context.stack_pointer != descriptor.stack_pointer
 			|| (uint64_t)context.stack_base != descriptor.stack_base
-			|| (uint64_t)context.stack_size != descriptor.stack_size)
+			|| (uint64_t)context.stack_size != descriptor.stack_size
+			|| (uint64_t)context.fs_base != descriptor.fs_base)
 		return -ERANGE;
 	cap_handle_t result;
 	ret = thread_capability_create(process, (cap_handle_t)descriptor.process,
@@ -159,7 +185,13 @@ static int64_t syscall_process_terminate(process_t *caller,
 		CAP_RIGHT_PROCESS_TERMINATE, &target);
 	if(ret == 0 && terminating_current)
 		*terminating_current = target == caller;
-	if(ret == 0 && !process_begin_exit(target, exit_status)) ret = -EALREADY;
+	if(ret == 0 && !process_begin_exit_info(target, &(process_exit_info_t) {
+		.reason = SYSCALL_PROCESS_EXIT_REASON_TERMINATED,
+		.flags = SYSCALL_PROCESS_EXIT_FLAG_SECONDARY_TERMINATE,
+		.status = exit_status,
+		.winning_thread_identity = per_cpu->current_thread
+			? per_cpu->current_thread->object.debug_id : 0,
+	})) ret = -EALREADY;
 	if(ret == 0) sched_terminate_process_threads(target);
 	if(ret == 0 && atomic_load(&target->thread_count, ATOMIC_ACQUIRE) == 0) {
 		ret = process_finalize_if_quiescent(target);
@@ -249,7 +281,8 @@ static struct intr_regs_frame *syscall_handler(
 
 	switch(frame->regs.rax) {
 		case SYSCALL_DEBUG_WRITE:
-			frame->regs.rax = (uint64_t)-ENOSYS;
+			frame->regs.rax = syscall_debug_write(process, frame->regs.rdi,
+				frame->regs.rsi);
 			break;
 		case SYSCALL_THREAD_YIELD:
 			frame->regs.rax = 0;
@@ -261,7 +294,11 @@ static struct intr_regs_frame *syscall_handler(
 			thread_t *thread = per_cpu->current_thread;
 			if(!thread || !thread->process)
 				return thread_exit_current_from_interrupt(frame);
-			process_begin_exit(thread->process, (int64_t)frame->regs.rdi);
+			process_begin_exit_info(thread->process, &(process_exit_info_t) {
+				.reason = SYSCALL_PROCESS_EXIT_REASON_NORMAL,
+				.status = (int64_t)frame->regs.rdi,
+				.winning_thread_identity = thread->object.debug_id,
+			});
 			sched_terminate_process_threads(thread->process);
 			return thread_exit_current_from_interrupt(frame);
 			}
@@ -286,8 +323,7 @@ static struct intr_regs_frame *syscall_handler(
 				frame->regs.rsi, frame->regs.rdx);
 			break;
 		case SYSCALL_PROCESS_CREATE:
-			frame->regs.rax = syscall_process_create(process, frame->regs.rdi,
-				frame->regs.rsi);
+			frame->regs.rax = (uint64_t)-EPERM;
 			break;
 		case SYSCALL_PROCESS_START:
 			/* Permanently reserved legacy slot; it does not consult authority. */
@@ -391,6 +427,18 @@ static struct intr_regs_frame *syscall_handler(
 		case SYSCALL_FUTEX_WAKE:
 			frame->regs.rax = futex_wake_syscall(process, frame->regs.rdi,
 				frame->regs.rsi, frame->regs.rdx);
+			break;
+		case SYSCALL_RESOURCE_DOMAIN_CREATE:
+			frame->regs.rax = resource_domain_capability_create_syscall(process,
+				frame->regs.rdi);
+			break;
+		case SYSCALL_PROCESS_CREATE_V2:
+			frame->regs.rax = process_capability_create_v2_syscall(process,
+				frame->regs.rdi);
+			break;
+		case SYSCALL_PROCESS_WAIT:
+			frame->regs.rax = process_wait_syscall(process, frame->regs.rdi,
+				frame->regs.rsi);
 			break;
 		default:
 			frame->regs.rax = (uint64_t)-ENOSYS;

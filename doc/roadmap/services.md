@@ -72,6 +72,8 @@ process_create
 - start 前任一步失败必须回滚未运行 process。
 - `thread_start` 成功后不承诺透明回滚；失败处理是 terminate 新 process。
 - argv、environment、service handles 和 runtime metadata 使用 versioned bootstrap descriptor，不固化到内核 spawn syscall。
+- Phase 4 V1 只新增resource-domain/process-wait等通用机制；spawn仍由ring 3组合，精确提交和回滚
+  边界见`doc/dev/phase4-v1-abi.md`。
 - caller 默认得到 process wait/inspect capability；是否得到 terminate/debug authority由 spawn policy决定。
 - 未来非native ABI process只能在首次启动前由loader/supervisor通过受限spawn authority绑定ABI
   identity、ABI-server authorization lease和内核可验证的native hostcall class；该authority仅作用于
@@ -87,10 +89,13 @@ process_create
 - provider 使用 publication lease 发布 listener/session-factory capability、interface identity、version 和 bounded properties。
 - client 按名称/interface发现，registry执行 caller policy 后返回 attenuated connect/session capability。
 - 知道名称不等于有权 connect。
-- provider death、lease close 或 revoke 自动撤销 publication。
+- provider death自动撤销publication；Phase 4 V1 provider通过显式`UNPUBLISH`释放publication lease，
+  普通capability close不改变endpoint语义。未来close-detectable lease若有需要使用独立object设计。
 - 同名服务重启产生新 generation；旧 session 不得静默指向新实例。
 - watch 使用 bounded event queue；overflow 必须发送 OVERFLOW，要求 client rescan。
 - Phase 4 V1 名称先使用受限 ASCII hierarchical names；UTF-8 normalization 和复杂查询以后扩展。
+- Phase 4 V1 registry消息只使用bounded inline control record，不增加endpoint attachment类型；capability
+  交付使用已有construction期跨表derive/move，publication lease由owner-bound endpoint表达。
 
 ## Supervisor 与 Restart
 

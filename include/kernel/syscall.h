@@ -2,7 +2,6 @@
 
 #include <kernel/intr.h>
 #include <kernel/capability.h>
-#include <kernel/sched.h>
 
 #define SYSCALL_VECTOR INTERRUPT_VECTOR_SYSCALL
 
@@ -49,6 +48,9 @@ enum syscall_number {
 	SYSCALL_WAIT_CANCEL = 32,
 	SYSCALL_FUTEX_WAIT = 33,
 	SYSCALL_FUTEX_WAKE = 34,
+	SYSCALL_RESOURCE_DOMAIN_CREATE = 35,
+	SYSCALL_PROCESS_CREATE_V2 = 36,
+	SYSCALL_PROCESS_WAIT = 37,
 };
 
 /* Stable user-visible state encodings; never expose internal enum ordinals. */
@@ -136,14 +138,142 @@ typedef struct syscall_thread_create_descriptor {
 	uint64_t rights;
 	uint32_t capability_flags;
 	uint32_t reserved1;
+	uint64_t initial_argument0;
+	uint64_t initial_argument1;
+	uint64_t fs_base;
 } syscall_thread_create_descriptor_t;
 
 #define SYSCALL_THREAD_CREATE_DESCRIPTOR_V1_SIZE 72U
+#define SYSCALL_THREAD_CREATE_DESCRIPTOR_V2_SIZE 96U
+#define SYSCALL_THREAD_CREATE_DESCRIPTOR_VERSION_V1 1U
+#define SYSCALL_THREAD_CREATE_DESCRIPTOR_VERSION_V2 2U
 
 static_assert(sizeof(syscall_thread_create_descriptor_t)
-	== SYSCALL_THREAD_CREATE_DESCRIPTOR_V1_SIZE);
+	== SYSCALL_THREAD_CREATE_DESCRIPTOR_V2_SIZE);
+static_assert(alignof(syscall_thread_create_descriptor_t) == 8);
 static_assert(offsetof(syscall_thread_create_descriptor_t, process) == 16);
 static_assert(offsetof(syscall_thread_create_descriptor_t, rights) == 56);
+
+typedef struct syscall_resource_domain_create_descriptor {
+	uint32_t size;
+	uint16_t version;
+	uint16_t flags;
+	uint64_t reserved0;
+	uint64_t parent_domain;
+	uint64_t child_domain_quota;
+	uint64_t process_quota;
+	uint64_t thread_quota;
+	uint64_t cap_entry_quota;
+	uint64_t committed_page_quota;
+	uint64_t endpoint_fixed_byte_quota;
+	uint64_t queued_message_byte_quota;
+	uint64_t waiter_quota;
+	uint64_t deadline_quota;
+	uint64_t futex_registration_quota;
+	uint64_t rights;
+	uint32_t capability_flags;
+	uint32_t reserved1;
+	uint64_t audit_cookie;
+	uint64_t reserved2;
+} syscall_resource_domain_create_descriptor_t;
+
+#define SYSCALL_RESOURCE_DOMAIN_CREATE_DESCRIPTOR_V1_SIZE 136U
+
+typedef struct syscall_process_create_v2_descriptor {
+	uint32_t size;
+	uint16_t version;
+	uint16_t flags;
+	uint64_t reserved0;
+	uint64_t resource_domain;
+	uint64_t rights;
+	uint32_t capability_flags;
+	uint32_t process_policy_flags;
+	uint64_t audit_cookie;
+	uint64_t abi_identity;
+	uint64_t reserved1;
+} syscall_process_create_v2_descriptor_t;
+
+#define SYSCALL_PROCESS_CREATE_V2_DESCRIPTOR_V1_SIZE 64U
+#define SYSCALL_ABI_IDENTITY_ZERO_NATIVE 1U
+
+static_assert(sizeof(syscall_resource_domain_create_descriptor_t) == 136);
+static_assert(alignof(syscall_resource_domain_create_descriptor_t) == 8);
+static_assert(offsetof(syscall_resource_domain_create_descriptor_t,
+	parent_domain) == 16);
+static_assert(offsetof(syscall_resource_domain_create_descriptor_t, rights)
+	== 104);
+static_assert(offsetof(syscall_resource_domain_create_descriptor_t,
+	audit_cookie) == 120);
+static_assert(sizeof(syscall_process_create_v2_descriptor_t) == 64);
+static_assert(alignof(syscall_process_create_v2_descriptor_t) == 8);
+static_assert(offsetof(syscall_process_create_v2_descriptor_t,
+	resource_domain) == 16);
+static_assert(offsetof(syscall_process_create_v2_descriptor_t, rights) == 24);
+static_assert(offsetof(syscall_process_create_v2_descriptor_t, abi_identity)
+	== 48);
+static_assert(offsetof(syscall_thread_create_descriptor_t, initial_argument0) == 72);
+static_assert(offsetof(syscall_thread_create_descriptor_t, fs_base) == 88);
+
+enum syscall_process_exit_reason {
+	SYSCALL_PROCESS_EXIT_REASON_NORMAL = 1,
+	SYSCALL_PROCESS_EXIT_REASON_TERMINATED = 2,
+	SYSCALL_PROCESS_EXIT_REASON_USER_FAULT = 3,
+	SYSCALL_PROCESS_EXIT_REASON_LAST_THREAD = 4,
+	SYSCALL_PROCESS_EXIT_REASON_CONSTRUCTION = 5,
+};
+
+#define SYSCALL_PROCESS_EXIT_FLAG_SECONDARY_TERMINATE BIT(0)
+#define SYSCALL_PROCESS_EXIT_FLAG_SECONDARY_FAULT     BIT(1)
+#define SYSCALL_PROCESS_EXIT_FLAG_LAST_THREAD         BIT(2)
+#define SYSCALL_PROCESS_EXIT_FLAG_OWNER_TEARDOWN      BIT(3)
+
+typedef struct syscall_process_exit_record {
+	uint32_t record_size;
+	uint16_t record_version;
+	uint16_t reason;
+	uint32_t flags;
+	uint32_t fault_vector;
+	int64_t status;
+	uint64_t process_identity;
+	uint64_t winning_thread_identity;
+	uint64_t timestamp_ns;
+	uint64_t fault_address;
+	uint64_t fault_instruction_pointer;
+	uint64_t audit_cookie;
+	uint64_t reserved;
+} syscall_process_exit_record_t;
+
+#define SYSCALL_PROCESS_EXIT_RECORD_V1_SIZE 80U
+#define SYSCALL_PROCESS_EXIT_RECORD_VERSION 1U
+#define SYSCALL_PROCESS_WAIT_NONBLOCK BIT(0)
+
+typedef struct syscall_process_wait_descriptor {
+	uint32_t size;
+	uint16_t version;
+	uint16_t flags;
+	uint64_t reserved0;
+	uint64_t deadline_ns;
+	uint64_t wait_token;
+	syscall_process_exit_record_t exit_record;
+} syscall_process_wait_descriptor_t;
+
+#define SYSCALL_PROCESS_WAIT_DESCRIPTOR_V1_SIZE 112U
+
+static_assert(sizeof(syscall_process_exit_record_t)
+	== SYSCALL_PROCESS_EXIT_RECORD_V1_SIZE);
+static_assert(alignof(syscall_process_exit_record_t) == 8);
+static_assert(offsetof(syscall_process_exit_record_t, reason) == 6);
+static_assert(offsetof(syscall_process_exit_record_t, status) == 16);
+static_assert(offsetof(syscall_process_exit_record_t, process_identity) == 24);
+static_assert(offsetof(syscall_process_exit_record_t, timestamp_ns) == 40);
+static_assert(offsetof(syscall_process_exit_record_t, fault_address) == 48);
+static_assert(offsetof(syscall_process_exit_record_t, audit_cookie) == 64);
+static_assert(sizeof(syscall_process_wait_descriptor_t)
+	== SYSCALL_PROCESS_WAIT_DESCRIPTOR_V1_SIZE);
+static_assert(alignof(syscall_process_wait_descriptor_t) == 8);
+static_assert(offsetof(syscall_process_wait_descriptor_t, deadline_ns) == 16);
+static_assert(offsetof(syscall_process_wait_descriptor_t, wait_token) == 24);
+static_assert(offsetof(syscall_process_wait_descriptor_t, exit_record) == 32);
 
 #define SYSCALL_ENDPOINT_OP_WAIT BIT(0)
 
@@ -200,6 +330,17 @@ typedef struct syscall_endpoint_create_descriptor {
 } syscall_endpoint_create_descriptor_t;
 
 #define SYSCALL_ENDPOINT_CREATE_DESCRIPTOR_V1_SIZE 64U
+
+typedef struct syscall_endpoint_create_descriptor_v2 {
+	syscall_endpoint_create_descriptor_t v1;
+	uint64_t resource_domain;
+	uint64_t lifetime_owner_process;
+} syscall_endpoint_create_descriptor_v2_t;
+
+#define SYSCALL_ENDPOINT_CREATE_DESCRIPTOR_V2_SIZE 80U
+static_assert(sizeof(syscall_endpoint_create_descriptor_v2_t) == 80);
+static_assert(offsetof(syscall_endpoint_create_descriptor_v2_t,
+	resource_domain) == 64);
 
 typedef struct syscall_endpoint_send_descriptor {
 	uint32_t size;

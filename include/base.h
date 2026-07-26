@@ -48,7 +48,9 @@
 #define __early_panic(i, j) __asm__ volatile("movq %0, %%rcx; movq %1, %%rdx; movq $0x0d000721, %%rax;int $1" ::"r"((uint64_t)i), "r"((uint64_t)j) : "memory")
 
 #define incbin_sizeof(name) ((size_t)((uint8_t *)&__end_##name - (uint8_t *)&__##name))
-#define incbin_extern(name) extern char __##name, __end_##name
+#define incbin_extern(name) \
+	extern char __##name __attribute__((visibility("hidden"))), \
+		__end_##name __attribute__((visibility("hidden")))
 
 #define container_of(ptr, type, member)                                        \
 	({                                                                           \

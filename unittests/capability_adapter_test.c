@@ -2,6 +2,7 @@
 #include <string.h>
 
 #include <kernel/wait_token_capability.h>
+#include <kernel/resource_account.h>
 
 #include <mm/memory_slice_capability.h>
 
@@ -23,6 +24,15 @@ static void adapter_unlock(void) {
 
 static size_t adapter_tokens_allocated;
 static size_t adapter_tokens_released;
+
+typedef struct adapter_account {
+	resource_account_t account;
+	bool released;
+} adapter_account_t;
+
+static void adapter_account_release(resource_account_t *account) {
+	container_of(account, adapter_account_t, account)->released = true;
+}
 
 static void *adapter_token_allocate(size_t size) {
 	void *allocation = calloc(1, size);
@@ -77,6 +87,109 @@ static void adapter_parent_init(memory_object_t *parent, uint8_t *seals) {
 	parent->nr_pages = 2;
 	parent->page_seals = seals;
 	parent->committed = true;
+}
+
+static bool adapter_capability_accounting_test(void) {
+	uint64_t quotas[] = {2};
+	adapter_account_t owner = {0};
+	TEST_CHECK(resource_account_init(&owner.account, quotas, 1,
+		adapter_account_release) == 0);
+	capability_table_t table;
+	capability_table_init(&table, 4);
+	capability_table_bind_resource_account(&table, &owner.account, 0);
+	memory_object_t object = {0};
+	uint8_t seals[2] = {0};
+	adapter_parent_init(&object, seals);
+	cap_handle_t first;
+	cap_handle_t second;
+	cap_handle_t third;
+	TEST_CHECK(capability_install(&table, &object.object, CAP_RIGHT_CLOSE, 0,
+		&first) == 0);
+	TEST_CHECK(capability_install(&table, &object.object, CAP_RIGHT_CLOSE, 0,
+		&second) == 0);
+	TEST_CHECK(capability_install(&table, &object.object, CAP_RIGHT_CLOSE, 0,
+		&third) == -EDQUOT);
+	uint64_t usage;
+	TEST_CHECK(resource_account_read(&owner.account, 0, &usage, NULL) == 0
+		&& usage == 2);
+	TEST_CHECK(capability_close(&table, first) == 0);
+	TEST_CHECK(capability_close(&table, second) == 0);
+	TEST_CHECK(resource_account_read(&owner.account, 0, &usage, NULL) == 0
+		&& usage == 0);
+	capability_table_destroy(&table);
+	kobject_put(&object.object);
+	resource_account_release(&owner.account);
+	TEST_CHECK(owner.released);
+	return true;
+}
+
+static bool adapter_capability_transfer_accounting_test(void) {
+	const uint64_t one[] = {1};
+	const uint64_t zero[] = {0};
+	adapter_account_t root = {0};
+	adapter_account_t left = {0};
+	adapter_account_t right = {0};
+	adapter_account_t full_target = {0};
+	TEST_CHECK(resource_account_init(&root.account, one, 1,
+		adapter_account_release) == 0);
+	TEST_CHECK(resource_account_init_child(&left.account, &root.account, one, 1,
+		adapter_account_release) == 0);
+	TEST_CHECK(resource_account_init_child(&right.account, &root.account, one, 1,
+		adapter_account_release) == 0);
+	TEST_CHECK(resource_account_init(&full_target.account, zero, 1,
+		adapter_account_release) == 0);
+
+	capability_table_t source;
+	capability_table_t same;
+	capability_table_t sibling;
+	capability_table_t blocked;
+	capability_table_init(&source, 4);
+	capability_table_init(&same, 4);
+	capability_table_init(&sibling, 4);
+	capability_table_init(&blocked, 4);
+	capability_table_bind_resource_account(&source, &left.account, 0);
+	capability_table_bind_resource_account(&same, &left.account, 0);
+	capability_table_bind_resource_account(&sibling, &right.account, 0);
+	capability_table_bind_resource_account(&blocked, &full_target.account, 0);
+	memory_object_t object = {0};
+	uint8_t seals[2] = {0};
+	adapter_parent_init(&object, seals);
+	const uint64_t rights = CAP_RIGHT_MEMORY_MAP | CAP_RIGHT_TRANSFER
+		| CAP_RIGHT_CLOSE;
+	cap_handle_t handle;
+	cap_handle_t moved;
+	TEST_CHECK(capability_install(&source, &object.object, rights,
+		CAP_ENTRY_TRANSFERABLE, &handle) == 0);
+	TEST_CHECK(capability_move(&source, handle, &same, rights,
+		CAP_ENTRY_TRANSFERABLE, &moved) == 0);
+	TEST_CHECK(capability_move(&same, moved, &sibling, rights,
+		CAP_ENTRY_TRANSFERABLE, &handle) == 0);
+	TEST_CHECK(capability_move(&sibling, handle, &blocked, rights,
+		CAP_ENTRY_TRANSFERABLE, &moved) == -EDQUOT);
+	kobject_t *lookup = NULL;
+	TEST_CHECK(capability_lookup(&sibling, handle, KOBJECT_TYPE_MEMORY_OBJECT,
+		CAP_RIGHT_MEMORY_MAP, &lookup) == 0);
+	kobject_put(lookup);
+	uint64_t usage;
+	TEST_CHECK(resource_account_read(&root.account, 0, &usage, NULL) == 0
+		&& usage == 1);
+	TEST_CHECK(resource_account_read(&right.account, 0, &usage, NULL) == 0
+		&& usage == 1);
+	TEST_CHECK(resource_account_read(&full_target.account, 0, &usage, NULL) == 0
+		&& usage == 0);
+
+	capability_table_destroy(&source);
+	capability_table_destroy(&same);
+	capability_table_destroy(&sibling);
+	capability_table_destroy(&blocked);
+	kobject_put(&object.object);
+	resource_account_release(&left.account);
+	resource_account_release(&right.account);
+	resource_account_release(&root.account);
+	resource_account_release(&full_target.account);
+	TEST_CHECK(root.released && left.released && right.released
+		&& full_target.released);
+	return true;
 }
 
 static bool memory_slice_capability_adapter_test(process_t *process) {
@@ -390,6 +503,8 @@ bool capability_adapter_test(void) {
 	TEST_CHECK(wait_token_capability_adapter_test(&process));
 	capability_table_destroy(&process.capabilities);
 	TEST_CHECK(wait_token_lineage_revoke_test());
+	TEST_CHECK(adapter_capability_accounting_test());
+	TEST_CHECK(adapter_capability_transfer_accounting_test());
 
 	wait_token_set_test_backend(NULL);
 	memory_slice_set_test_backend(NULL);

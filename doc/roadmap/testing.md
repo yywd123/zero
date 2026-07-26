@@ -207,9 +207,13 @@ seed的矩阵。
 - `make milestone-snapshot`必须在开始和结束检查同一HEAD及clean tree，固定
   `ZERO_QEMU_ACCEL=tcg`，并串行执行完整Gate；同时执行`git diff --check`和所有Git跟踪shell脚本的
   `sh -n`。
-- QEMU运行证明的是带测试代码的integration variant在固定矩阵下通过；归档前另行重建production
-  variant，并对其执行test marker隔离、ELF/PE契约和可复现性静态检查。snapshot不声称QEMU直接启动过
-  归档的production二进制。
-- snapshot manifest绑定commit、工具链、OVMF hash、production ELF build-id和artifact hash；它证明
-  归档产物来自同一clean commit并通过production静态检查。
+- QEMU aggregate包含Release 1/2/4/8 CPU topology；1 CPU必须明确记录remote-only skip，2/4/8 CPU
+  必须`skipped=0`。integration矩阵完成后，以full commit `BUILD_ID`构建最终production variant，先执行
+  production init、test marker隔离、ELF/PE契约和包含`.production_init`的可复现性静态检查，再对将要
+  归档的同一EFI hash运行production ready smoke；不得用更早或不同`BUILD_ID`的production构建代替。
+- snapshot manifest绑定commit、工具链、OVMF hash、production ELF build-id、artifact hash、生成的
+  production init hash和production smoke hash，并记录`archived_artifact_qemu_tested=true`。receipt只在
+  aggregate shell内联生成，不提供可直接传入profile的公共make target。
 - QEMU/q35/OVMF snapshot仍不是非OVMF、真机APIC/IOAPIC、真实设备异常或IOMMU隔离证明。
+- Milestone Gate的命令、receipt、私有构建目录与精确skip校验用于防止诚实维护者误用或复用旧产物；
+  它们不是对恶意本机进程、被替换工具链或归档内容的密码学证明。

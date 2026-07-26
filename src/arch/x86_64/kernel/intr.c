@@ -222,6 +222,7 @@ static user_return_validation_t user_return_frame_reserve(
 	if(per_cpu->user_return_address_space)
 		panic("intr: nested user-return reservation");
 	per_cpu->user_return_address_space = address_space;
+	per_cpu->user_fs_base = thread->user_fs_base;
 	return USER_RETURN_VALID;
 
 invalid:
@@ -232,6 +233,7 @@ invalid:
 static struct intr_regs_frame *validate_user_return(
 		struct intr_regs_frame *frame) {
 retry:
+	per_cpu->user_fs_base = 0;
 	frame->rflags &= ~RFLAGS_USER_FORBIDDEN;
 	frame->rflags |= RFLAGS_USER_REQUIRED;
 	user_return_validation_t validation = user_return_frame_reserve(frame);
@@ -250,7 +252,13 @@ retry:
 	if(stage == CPU_SCHED_OUTSIDE && thread && thread->process
 			&& thread->running_cpu == per_cpu->apic_id) {
 		if(validation == USER_RETURN_INVALID) {
-			process_begin_exit(thread->process, -EFAULT);
+			process_begin_exit_info(thread->process, &(process_exit_info_t) {
+				.reason = SYSCALL_PROCESS_EXIT_REASON_USER_FAULT,
+				.flags = SYSCALL_PROCESS_EXIT_FLAG_SECONDARY_FAULT,
+				.status = -EFAULT,
+				.fault_instruction_pointer = frame->rip,
+				.winning_thread_identity = thread->object.debug_id,
+			});
 			sched_terminate_process_threads(thread->process);
 		}
 		if(validation == USER_RETURN_RETRY) {
@@ -263,7 +271,13 @@ retry:
 	if(stage == CPU_SCHED_COMMIT) {
 		thread = per_cpu->sched_next_thread;
 		if(validation == USER_RETURN_INVALID && thread && thread->process) {
-			process_begin_exit(thread->process, -EFAULT);
+			process_begin_exit_info(thread->process, &(process_exit_info_t) {
+				.reason = SYSCALL_PROCESS_EXIT_REASON_USER_FAULT,
+				.flags = SYSCALL_PROCESS_EXIT_FLAG_SECONDARY_FAULT,
+				.status = -EFAULT,
+				.fault_instruction_pointer = frame->rip,
+				.winning_thread_identity = thread->object.debug_id,
+			});
 			sched_terminate_process_threads(thread->process);
 		}
 		return sched_abort_user_commit(frame);
@@ -420,7 +434,18 @@ struct intr_regs_frame *intr_handler(struct intr_regs_frame *frame) {
 
 	thread_t *thread = per_cpu->current_thread;
 	if(interrupt_frame_from_user(frame) && thread && thread->process) {
-		process_begin_exit(thread->process, -(int64_t)vector);
+		uintptr_t fault_address = 0;
+		if(vector == INTERRUPT_VECTOR_PAGE_FAULT)
+			asm volatile("mov %%cr2, %0" : "=r"(fault_address));
+		process_begin_exit_info(thread->process, &(process_exit_info_t) {
+			.reason = SYSCALL_PROCESS_EXIT_REASON_USER_FAULT,
+			.flags = SYSCALL_PROCESS_EXIT_FLAG_SECONDARY_FAULT,
+			.fault_vector = vector,
+			.status = -(int64_t)vector,
+			.winning_thread_identity = thread->object.debug_id,
+			.fault_address = fault_address,
+			.fault_instruction_pointer = frame->rip,
+		});
 		sched_terminate_process_threads(thread->process);
 		atomic_store(&per_cpu->exception_active, 0, ATOMIC_RELEASE);
 		return thread_exit_current_from_interrupt(frame);

@@ -14,3 +14,8 @@ int endpoint_capability_shutdown(process_t *process,
 	cap_handle_t endpoint_handle, uint32_t flags);
 int endpoint_capability_inspect_syscall(process_t *process,
 	cap_handle_t endpoint_handle, uintptr_t user_descriptor);
+
+#ifdef QEMU_INTEGRATION_TEST
+int endpoint_test_v2_fault_transaction(process_t *installer,
+	resource_account_t *account, process_t *owner, uint32_t fault_point);
+#endif

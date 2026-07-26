@@ -5,7 +5,9 @@
 bool syscall_abi_test(void) {
 	TEST_CHECK(SYSCALL_ABI_VERSION == 1);
 	TEST_CHECK(SYSCALL_THREAD_CREATE_DESCRIPTOR_V1_SIZE == 72);
-	TEST_CHECK(sizeof(syscall_thread_create_descriptor_t) == 72);
+	TEST_CHECK(SYSCALL_THREAD_CREATE_DESCRIPTOR_V2_SIZE == 96);
+	TEST_CHECK(sizeof(syscall_thread_create_descriptor_t) == 96);
+	TEST_CHECK(alignof(syscall_thread_create_descriptor_t) == 8);
 	TEST_CHECK(offsetof(syscall_thread_create_descriptor_t, size) == 0);
 	TEST_CHECK(offsetof(syscall_thread_create_descriptor_t, version) == 4);
 	TEST_CHECK(offsetof(syscall_thread_create_descriptor_t, flags) == 6);
@@ -20,6 +22,11 @@ bool syscall_abi_test(void) {
 	TEST_CHECK(offsetof(syscall_thread_create_descriptor_t,
 		capability_flags) == 64);
 	TEST_CHECK(offsetof(syscall_thread_create_descriptor_t, reserved1) == 68);
+	TEST_CHECK(offsetof(syscall_thread_create_descriptor_t,
+		initial_argument0) == 72);
+	TEST_CHECK(offsetof(syscall_thread_create_descriptor_t,
+		initial_argument1) == 80);
+	TEST_CHECK(offsetof(syscall_thread_create_descriptor_t, fs_base) == 88);
 
 	TEST_CHECK(SYSCALL_PROCESS_STATE_INERT == 1);
 	TEST_CHECK(SYSCALL_PROCESS_STATE_ACTIVE == 2);
@@ -45,6 +52,9 @@ bool syscall_abi_test(void) {
 	TEST_CHECK(SYSCALL_WAIT_CANCEL == 32);
 	TEST_CHECK(SYSCALL_FUTEX_WAIT == 33);
 	TEST_CHECK(SYSCALL_FUTEX_WAKE == 34);
+	TEST_CHECK(SYSCALL_RESOURCE_DOMAIN_CREATE == 35);
+	TEST_CHECK(SYSCALL_PROCESS_CREATE_V2 == 36);
+	TEST_CHECK(SYSCALL_PROCESS_WAIT == 37);
 	TEST_CHECK(SYSCALL_ENOSYS == 38);
 	TEST_CHECK(SYSCALL_ENOTSUP == 95);
 	TEST_CHECK(SYSCALL_EAGAIN == 11);
@@ -58,6 +68,8 @@ bool syscall_abi_test(void) {
 	TEST_CHECK(KOBJECT_TYPE_MEMORY_SLICE == 4);
 	TEST_CHECK(KOBJECT_TYPE_ENDPOINT == 5);
 	TEST_CHECK(KOBJECT_TYPE_WAIT_TOKEN == 6);
+	TEST_CHECK(KOBJECT_TYPE_RESOURCE_DOMAIN == 7);
+	TEST_CHECK(KOBJECT_TYPE_LAST == 7);
 	TEST_CHECK(CAP_RIGHT_MEMORY_CREATE_SLICE == BIT(7));
 	TEST_CHECK(CAP_RIGHT_ENDPOINT_SEND == BIT(32));
 	TEST_CHECK(CAP_RIGHT_ENDPOINT_RECEIVE == BIT(33));
@@ -65,6 +77,11 @@ bool syscall_abi_test(void) {
 	TEST_CHECK(CAP_RIGHT_ENDPOINT_INSPECT == BIT(35));
 	TEST_CHECK(CAP_RIGHT_WAIT_BIND == BIT(36));
 	TEST_CHECK(CAP_RIGHT_WAIT_CANCEL == BIT(37));
+	TEST_CHECK(CAP_RIGHT_PROCESS_WAIT == BIT(38));
+	TEST_CHECK(CAP_RIGHT_RESOURCE_DOMAIN_CREATE_CHILD == BIT(39));
+	TEST_CHECK(CAP_RIGHT_RESOURCE_DOMAIN_CREATE_PROCESS == BIT(40));
+	TEST_CHECK(CAP_RIGHT_RESOURCE_DOMAIN_CREATE_ENDPOINT == BIT(41));
+	TEST_CHECK(CAP_RIGHT_PROCESS_BIND_LIFETIME == BIT(42));
 	TEST_CHECK((CAP_RIGHT_MEMORY_SLICE_ALL & CAP_RIGHT_MEMORY_SEAL) == 0);
 	TEST_CHECK((CAP_RIGHT_MEMORY_SLICE_ALL
 		& CAP_RIGHT_MEMORY_CREATE_SLICE) == 0);
@@ -74,6 +91,7 @@ bool syscall_abi_test(void) {
 		parent_memory) == 16);
 	TEST_CHECK(offsetof(syscall_memory_slice_create_descriptor_t, rights) == 48);
 	TEST_CHECK(sizeof(syscall_endpoint_create_descriptor_t) == 64);
+	TEST_CHECK(sizeof(syscall_endpoint_create_descriptor_v2_t) == 80);
 	TEST_CHECK(offsetof(syscall_endpoint_create_descriptor_t, queue_depth) == 16);
 	TEST_CHECK(offsetof(syscall_endpoint_create_descriptor_t, rights) == 48);
 	TEST_CHECK(sizeof(syscall_endpoint_send_descriptor_t) == 80);
@@ -99,5 +117,32 @@ bool syscall_abi_test(void) {
 		state_sequence) == 56);
 	TEST_CHECK(sizeof(syscall_wait_token_create_descriptor_t) == 32);
 	TEST_CHECK(offsetof(syscall_wait_token_create_descriptor_t, rights) == 16);
+	TEST_CHECK(sizeof(syscall_resource_domain_create_descriptor_t) == 136);
+	TEST_CHECK(offsetof(syscall_resource_domain_create_descriptor_t,
+		parent_domain) == 16);
+	TEST_CHECK(offsetof(syscall_resource_domain_create_descriptor_t,
+		rights) == 104);
+	TEST_CHECK(sizeof(syscall_process_create_v2_descriptor_t) == 64);
+	TEST_CHECK(offsetof(syscall_process_create_v2_descriptor_t,
+		resource_domain) == 16);
+	TEST_CHECK(sizeof(syscall_process_exit_record_t) == 80);
+	TEST_CHECK(alignof(syscall_process_exit_record_t) == 8);
+	TEST_CHECK(offsetof(syscall_process_exit_record_t, reason) == 6);
+	TEST_CHECK(offsetof(syscall_process_exit_record_t, status) == 16);
+	TEST_CHECK(offsetof(syscall_process_exit_record_t,
+		process_identity) == 24);
+	TEST_CHECK(offsetof(syscall_process_exit_record_t, timestamp_ns) == 40);
+	TEST_CHECK(offsetof(syscall_process_exit_record_t, fault_address) == 48);
+	TEST_CHECK(offsetof(syscall_process_exit_record_t, audit_cookie) == 64);
+	TEST_CHECK(sizeof(syscall_process_wait_descriptor_t) == 112);
+	TEST_CHECK(alignof(syscall_process_wait_descriptor_t) == 8);
+	TEST_CHECK(offsetof(syscall_process_wait_descriptor_t, deadline_ns) == 16);
+	TEST_CHECK(offsetof(syscall_process_wait_descriptor_t, wait_token) == 24);
+	TEST_CHECK(offsetof(syscall_process_wait_descriptor_t, exit_record) == 32);
+	TEST_CHECK(SYSCALL_PROCESS_EXIT_REASON_NORMAL == 1);
+	TEST_CHECK(SYSCALL_PROCESS_EXIT_REASON_TERMINATED == 2);
+	TEST_CHECK(SYSCALL_PROCESS_EXIT_REASON_USER_FAULT == 3);
+	TEST_CHECK(SYSCALL_PROCESS_EXIT_REASON_LAST_THREAD == 4);
+	TEST_CHECK(SYSCALL_PROCESS_EXIT_REASON_CONSTRUCTION == 5);
 	return true;
 }

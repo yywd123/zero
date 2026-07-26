@@ -42,9 +42,21 @@ OBJ_VARIANT := $(if $(filter 1,$(QEMU_INTEGRATION_TEST)),-qemu-integration-$(TOO
 OBJ_DIR := $(OUTPUT_DIR)/obj/$(BUILD_MODE)/$(ARCH)$(OBJ_VARIANT)
 ESP_DIR := $(OUTPUT_DIR)/esp/$(BUILD_MODE)/$(ARCH)$(OBJ_VARIANT)
 CONFIG_STAMP := $(OBJ_DIR)/.build-config
+PRODUCTION_INIT_BIN := $(OBJ_DIR)/src/arch/$(ARCH)/bin/production_init.bin
+PRODUCTION_INIT_ELF := $(OBJ_DIR)/src/arch/$(ARCH)/bin/production_init.elf
+PRODUCTION_INIT_START_OBJ := $(OBJ_DIR)/src/arch/$(ARCH)/bin/production_init.nasm.o
+PRODUCTION_INIT_C_OBJ := $(OBJ_DIR)/user/production_init.c.o
+PRODUCTION_INIT_REGISTRY_OBJ := $(OBJ_DIR)/user/registry_v1.c.o
 
 CFLAGS = -c -std=c23 -g -flto -fPIC -ffreestanding -nostdlib -fdata-sections -ffunction-sections -mno-red-zone -fno-stack-protector -fno-omit-frame-pointer -Wall -Wextra -Wformat-security -Werror -trigraphs -Iinclude -include include/base.h -MMD -MP
 LDFLAGS = -flto -nostdlib -nostartfiles -shared -Wl,-Tsrc/arch/$(ARCH)/linker.ld,-Bsymbolic,-Bstatic,-gc-sections,--build-id=sha1
+PRODUCTION_INIT_CFLAGS = -c -std=c23 -O2 -ffreestanding -nostdlib \
+	-fno-pic -fno-pie -fno-stack-protector -fno-asynchronous-unwind-tables \
+	-fno-unwind-tables -fno-ident -fno-builtin -ffunction-sections \
+	-fdata-sections -mno-red-zone -mcmodel=small -m64 -march=x86-64 \
+	-Wall -Wextra -Werror -Iinclude -include include/base.h -MMD -MP
+PRODUCTION_INIT_LDFLAGS = -nostdlib --gc-sections -z noexecstack \
+	-T src/arch/$(ARCH)/bin/production_init.ld
 
 ifeq ($(BUILD_MODE),debug)
 CFLAGS += -DDEBUG -O0
@@ -64,6 +76,7 @@ $(error Invalid target arch: $(ARCH))
 endif
 
 CFLAGS += -DARCH=\"$(ARCH)\" -DBUILD_TRIPLE=\"$(BUILD_TRIPLE)\" -Iinclude/arch/$(ARCH)
+CFLAGS += -DPRODUCTION_INIT_BIN=\"$(abspath $(PRODUCTION_INIT_BIN))\"
 
 ifeq ($(QEMU_INTEGRATION_TEST),1)
 CFLAGS += -DQEMU_INTEGRATION_TEST \
@@ -87,6 +100,8 @@ C_SRCS := $(call find_files,src,! -path "src/arch/*" ! -path "src/third-party/*"
 C_SRCS += $(call find_files,src/arch/$(ARCH),,".*\.c$$")
 ifneq ($(QEMU_INTEGRATION_TEST),1)
 C_SRCS := $(filter-out src/arch/$(ARCH)/kernel/integration_test.c,$(C_SRCS))
+else
+C_SRCS := $(filter-out src/kernel/production_init.c,$(C_SRCS))
 endif
 AS_SRCS := $(call find_files,src,! -path "src/arch/*",".*\.S$$")
 AS_SRCS += $(call find_files,src/arch/$(ARCH),,".*\.S$$")
@@ -103,15 +118,21 @@ OBJS := $(C_OBJS) $(AS_OBJS)
 BIN_SRCS := $(call find_files,src/arch/$(ARCH)/bin/,,".*\.nasm$$")
 ifneq ($(QEMU_INTEGRATION_TEST),1)
 BIN_SRCS := $(filter %/ap_boot.nasm,$(BIN_SRCS))
+else
+BIN_SRCS := $(filter-out %/production_init.nasm,$(BIN_SRCS))
 endif
 BIN_OBJS := $(patsubst src/arch/$(ARCH)/bin/%.nasm,src/arch/$(ARCH)/bin/%.bin,$(BIN_SRCS))
+ifneq ($(QEMU_INTEGRATION_TEST),1)
+BIN_OBJS += $(PRODUCTION_INIT_BIN)
+endif
 
 include mk/tests.mk
 
 $(OBJ_DIR)/zero.efi: $(OBJ_DIR)/libzero.so
 	@echo "  EFI $@"
 	@SOURCE_DATE_EPOCH=$(SOURCE_DATE_EPOCH) $(OBJCOPY) \
-		-j .text -j .data -j .rodata -j .dynamic -j .rela* -j .reloc \
+		-j .text -j .data -j .rodata -j .production_init \
+		-j .dynamic -j .rela* -j .reloc \
 		--target efi-app-x86_64 --subsystem efi-app \
 		--change-addresses=0x1000000 --image-base=0x1000000 $< $@
 	@SOURCE_DATE_EPOCH=$(SOURCE_DATE_EPOCH) $(OBJCOPY) --strip-all $@
@@ -127,6 +148,8 @@ $(CONFIG_STAMP): FORCE Makefile mk/tests.mk
 		"CFLAGS=$(CFLAGS)" \
 		"AS_DRIVER_FLAGS=$(AS_DRIVER_FLAGS)" \
 		"LDFLAGS=$(LDFLAGS)" \
+		"PRODUCTION_INIT_CFLAGS=$(PRODUCTION_INIT_CFLAGS)" \
+		"PRODUCTION_INIT_LDFLAGS=$(PRODUCTION_INIT_LDFLAGS)" \
 		"BUILD_TRIPLE=$(BUILD_TRIPLE)" \
 		"UNITTEST_CFLAGS=$(UNITTEST_CFLAGS)" \
 		"UNITTEST_LDFLAGS=$(UNITTEST_LDFLAGS)" > $@.tmp
@@ -142,6 +165,37 @@ $(OBJ_DIR)/%.c.o: %.c $(CONFIG_STAMP)
 	@echo "  NASM $@"
 	@$(NASM) -o $@ $<
 
+$(PRODUCTION_INIT_START_OBJ): src/arch/$(ARCH)/bin/production_init.nasm $(CONFIG_STAMP)
+	@echo "  USER-NASM $@"
+	@mkdir -p $(dir $@)
+	@$(NASM) -f elf64 -o $@ $<
+
+$(PRODUCTION_INIT_C_OBJ): user/production_init.c $(CONFIG_STAMP)
+	@echo "  USER-CC $@"
+	@mkdir -p $(dir $@)
+	@$(CC) $(PRODUCTION_INIT_CFLAGS) -o $@ $<
+
+$(PRODUCTION_INIT_REGISTRY_OBJ): src/service/registry_v1.c $(CONFIG_STAMP)
+	@echo "  USER-CC $@"
+	@mkdir -p $(dir $@)
+	@$(CC) $(PRODUCTION_INIT_CFLAGS) -o $@ $<
+
+$(PRODUCTION_INIT_ELF): $(PRODUCTION_INIT_START_OBJ) $(PRODUCTION_INIT_C_OBJ) \
+		$(PRODUCTION_INIT_REGISTRY_OBJ) src/arch/$(ARCH)/bin/production_init.ld
+	@echo "  USER-LINK $@"
+	@$(LD) $(PRODUCTION_INIT_LDFLAGS) -o $@ $(PRODUCTION_INIT_START_OBJ) \
+		$(PRODUCTION_INIT_C_OBJ) $(PRODUCTION_INIT_REGISTRY_OBJ)
+
+$(PRODUCTION_INIT_BIN): $(PRODUCTION_INIT_ELF)
+	@echo "  USER-BIN $@"
+	@mkdir -p $(dir $@)
+	@$(OBJCOPY) -O binary $< $@
+	@python3 scripts/check-production-init.py $(PRODUCTION_INIT_ELF) $@
+
+ifneq ($(QEMU_INTEGRATION_TEST),1)
+$(OBJ_DIR)/src/arch/$(ARCH)/bin/container.S.o: $(PRODUCTION_INIT_BIN)
+endif
+
 $(OBJ_DIR)/%.S.o: %.S $(CONFIG_STAMP)
 	@echo "  AS $@"
 	$(shell mkdir -p $(dir $@))
@@ -155,16 +209,17 @@ $(OBJ_DIR)/%.S.o: %.S $(CONFIG_STAMP)
 
 DEPS = $(OBJS:.o=.d)
 DEPS += $(AS_OBJS:.o=.o.d)
+DEPS += $(PRODUCTION_INIT_C_OBJ:.o=.d) $(PRODUCTION_INIT_REGISTRY_OBJ:.o=.d)
 -include $(DEPS)
 
 all: $(OBJ_DIR)/zero.efi
 
 clean:
-	@echo "  CLEAN $(abspath $(OUTPUT_DIR)) and generated NASM binaries"
+	@echo "  CLEAN $(abspath $(OUTPUT_DIR)) and generated source-tree NASM binaries"
 	@find $(OUTPUT_DIR) -mindepth 1 -delete 2>/dev/null || true
 	@rm -f $(BIN_OBJS)
 
-copy-esp:
+copy-esp: $(OBJ_DIR)/zero.efi
 	cp $(OBJ_DIR)/zero.efi $(ESP_DIR)/efi/boot/bootx64.efi
 
 run-only: .gdbinit

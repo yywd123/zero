@@ -9,6 +9,7 @@
 #include <kernel/intr.h>
 #include <kernel/io.h>
 #include <kernel/endpoint.h>
+#include <kernel/endpoint_capability.h>
 #include <kernel/futex.h>
 #include <kernel/log.h>
 #include <kernel/process.h>
@@ -17,11 +18,13 @@
 #include <kernel/syscall.h>
 #include <kernel/user_copy.h>
 #include <kernel/wait_token.h>
+#include <service/registry_v1.h>
 
 #include <mm/buddy.h>
 #include <mm/kmalloc.h>
 #include <mm/memory_capability.h>
 #include <mm/memory_object.h>
+#include <mm/memory_slice_capability.h>
 #include <mm/slub.h>
 #include <mm/vmem.h>
 
@@ -47,6 +50,7 @@
 #define QEMU_SYSCALL_ABI_PROBE_RESULT 0x5a17c0deU
 #define QEMU_COPY_TO_USER_PROBE 0x7ffffffdU
 #define QEMU_COPY_TO_USER_PROBE_VALUE 0xa5U
+#define QEMU_MONOTONIC_NS_PROBE 0x7ffffffcU
 #define DEBUG_WRITE_MAX 4096
 
 #define BOOTSTRAP_DESCRIPTOR_VERSION 1
@@ -78,6 +82,16 @@ incbin_extern(ring3_futex_wait);
 incbin_extern(ring3_futex_result);
 incbin_extern(ring3_futex_remap);
 incbin_extern(ring3_endpoint_wait);
+incbin_extern(ring3_phase4_broker);
+incbin_extern(ring3_thread_v2_tls);
+incbin_extern(ring3_process_wait);
+incbin_extern(ring3_process_wait_block);
+
+static memory_object_t *test_map_control_page(process_t *process,
+	volatile uint64_t **out_words);
+static void wait_until_thread_blocked(thread_t *thread);
+static void copy_image_to_memory_object(memory_object_t *object,
+	const void *source, size_t size);
 
 extern char __end_ring3_copy_to_user;
 [[gnu::used, gnu::naked]] static void ring3_copy_to_user_image(void) {
@@ -103,6 +117,9 @@ static ranked_spinlock_t g_registration_wait_lock =
 	RANKED_SPINLOCK_INITIALIZER(LOCK_RANK_WAIT_QUEUE,
 		"test_registration_wait");
 static wait_token_object_t *volatile g_registration_wait_token;
+static thread_t *volatile g_formal_wait_callback_thread;
+static volatile uint32_t g_formal_wait_callback_kind;
+static volatile uint32_t g_formal_wait_callback_fired;
 
 static bool integration_test_thread_yield_override(int64_t *result) {
 	wait_hook_action_t action = atomic_load(&g_wait_hook_action,
@@ -207,6 +224,10 @@ bool integration_test_syscall_override(struct intr_regs_frame *frame) {
 			sizeof(value));
 		return true;
 	}
+	if(frame->regs.rax == QEMU_MONOTONIC_NS_PROBE) {
+		frame->regs.rax = clocksource_ns();
+		return true;
+	}
 	if(frame->regs.rax != QEMU_SYSCALL_ABI_PROBE) return false;
 	frame->regs.rax = frame->regs.rdi == 0x1111111111111111ULL
 		&& frame->regs.rsi == 0x2222222222222222ULL
@@ -232,6 +253,121 @@ static process_t *volatile g_commit_exit_process;
 static volatile uint32_t g_commit_exit_seen;
 static volatile uint32_t g_last_release_reap_armed;
 static volatile uint32_t g_last_release_reap_seen;
+static volatile uint32_t g_thread_create_fault;
+static volatile uint32_t g_phase4_fault_hits;
+static registry_v1_t g_phase4_registry;
+static struct {
+	registry_v1_publish_descriptor_t descriptor;
+	registry_v1_property_record_t properties[REGISTRY_V1_PROPERTY_MAX];
+} g_phase4_publish_descriptor;
+static registry_v1_dispatch_output_t g_phase4_dispatch_output;
+static uint8_t g_phase4_wire_message[REGISTRY_V1_INLINE_MAX];
+static uint8_t g_phase4_result_wire[REGISTRY_V1_RESULT_WIRE_MAX];
+
+typedef struct phase4_worker_context {
+	process_t *broker;
+	size_t result_range_size;
+} phase4_worker_context_t;
+
+static int phase4_worker_endpoint_send(void *opaque, uint64_t handle,
+		const void *bytes, uint32_t size) {
+	phase4_worker_context_t *context = opaque;
+	kobject_t *object = NULL;
+	int ret = capability_lookup(&context->broker->capabilities, handle,
+		KOBJECT_TYPE_ENDPOINT, CAP_RIGHT_ENDPOINT_SEND, &object);
+	if(ret != 0) return ret == -EPIPE ? REGISTRY_V1_WORKER_CLOSED
+		: REGISTRY_V1_WORKER_FAILED;
+	endpoint_t *endpoint = endpoint_from_kobject(object);
+	ret = endpoint_send(endpoint, context->broker->resource_account,
+		PROCESS_RESOURCE_QUEUED_MESSAGE, &(endpoint_message_header_t) {
+			.opcode = REGISTRY_V1_WATCH_EVENT,
+		}, bytes, size);
+	endpoint_put(endpoint);
+	return ret == 0 ? REGISTRY_V1_WORKER_OK
+		: ret == -EAGAIN ? REGISTRY_V1_WORKER_AGAIN
+		: ret == -EPIPE ? REGISTRY_V1_WORKER_CLOSED
+		: REGISTRY_V1_WORKER_FAILED;
+}
+
+static int phase4_worker_target(void *opaque, uint64_t install_handle,
+		process_t **out_target) {
+	phase4_worker_context_t *context = opaque;
+	return process_capability_lookup(context->broker, install_handle,
+		CAP_RIGHT_PROCESS_INSTALL_CAPABILITY, out_target);
+}
+
+static int phase4_worker_derive(void *opaque, uint64_t source_handle,
+		uint64_t install_handle, uint64_t rights, uint32_t flags,
+		uint64_t *out_handle) {
+	phase4_worker_context_t *context = opaque;
+	process_t *target = NULL;
+	int ret = phase4_worker_target(opaque, install_handle, &target);
+	if(ret == 0) ret = capability_derive(&context->broker->capabilities,
+		source_handle, &target->capabilities, rights, flags, out_handle);
+	if(target) kobject_put(&target->object);
+	return ret;
+}
+
+static int phase4_worker_close(void *opaque, uint64_t install_handle,
+		uint64_t handle) {
+	phase4_worker_context_t *context = opaque;
+	if(install_handle == 0)
+		return capability_close(&context->broker->capabilities, handle);
+	process_t *target = NULL;
+	int ret = phase4_worker_target(opaque, install_handle, &target);
+	if(ret == 0) ret = capability_close(&target->capabilities, handle);
+	if(target) kobject_put(&target->object);
+	return ret;
+}
+
+static int phase4_worker_result_create(void *opaque, const void *bytes,
+		size_t size, uint64_t *out_handle) {
+	phase4_worker_context_t *context = opaque;
+	if(size == 0 || size > REGISTRY_V1_RESULT_WIRE_MAX) return -E2BIG;
+	size_t range_size = (size + MEM_4KMASK) & ~MEM_4KMASK;
+	memory_object_t *object = NULL;
+	int ret = memory_object_create(range_size, &object);
+	if(ret == 0) ret = memory_object_commit(object);
+	if(ret == 0) copy_image_to_memory_object(object, bytes, size);
+	if(ret == 0) ret = capability_install(&context->broker->capabilities,
+		&object->object, CAP_RIGHT_MEMORY_MAP | CAP_RIGHT_MEMORY_SEAL
+			| CAP_RIGHT_MEMORY_CREATE_SLICE | CAP_RIGHT_DUPLICATE
+			| CAP_RIGHT_CLOSE, CAP_ENTRY_DELEGATABLE, out_handle);
+	if(ret == 0) context->result_range_size = range_size;
+	if(object) kobject_put(&object->object);
+	return ret;
+}
+
+static int phase4_worker_result_seal(void *opaque, uint64_t handle) {
+	phase4_worker_context_t *context = opaque;
+	return memory_capability_seal(context->broker, handle, 0,
+		context->result_range_size,
+		MEMORY_SEAL_NO_WRITE);
+}
+
+static int phase4_worker_result_install(void *opaque, uint64_t source_handle,
+		uint64_t install_handle, uint64_t *out_handle) {
+	phase4_worker_context_t *context = opaque;
+	cap_handle_t slice_handle = CAP_HANDLE_INVALID;
+	int ret = memory_slice_capability_create(context->broker, source_handle, 0,
+		context->result_range_size, MEMORY_PROT_READ,
+		CAP_RIGHT_MEMORY_MAP | CAP_RIGHT_DUPLICATE | CAP_RIGHT_CLOSE,
+		CAP_ENTRY_DELEGATABLE, &slice_handle);
+	if(ret == 0) ret = phase4_worker_derive(opaque, slice_handle, install_handle,
+		CAP_RIGHT_MEMORY_MAP | CAP_RIGHT_CLOSE, 0, out_handle);
+	if(slice_handle) (void)capability_close(&context->broker->capabilities,
+		slice_handle);
+	return ret;
+}
+
+static const registry_v1_worker_backend_t g_phase4_worker_backend = {
+	.endpoint_send = phase4_worker_endpoint_send,
+	.capability_derive = phase4_worker_derive,
+	.capability_close = phase4_worker_close,
+	.result_slice_create = phase4_worker_result_create,
+	.result_slice_seal = phase4_worker_result_seal,
+	.result_slice_install = phase4_worker_result_install,
+};
 
 static char g_console_probe_buffer[128];
 static size_t g_console_probe_length;
@@ -291,8 +427,35 @@ static void copy_image_to_memory_object(memory_object_t *object,
 static thread_t *create_test_process_internal(const void *image,
 	size_t image_size, process_t **process_out, bool install_self_caps,
 	memory_object_t **code_out) {
+	resource_domain_t *root_domain = NULL;
+	resource_domain_t *test_domain = NULL;
+	uint64_t quotas[RESOURCE_CATEGORY_COUNT];
+	for(size_t category = 0; category < RESOURCE_CATEGORY_COUNT; category++)
+		quotas[category] = 1024 * 1024;
+	quotas[RESOURCE_CHILD_DOMAINS] = 64;
+	quotas[RESOURCE_PROCESSES] = 64;
+	quotas[RESOURCE_THREADS] = 64;
+	/* Keep the smoke quota below the independent authority-node limit so its
+	 * fill/MOVE probe reaches the resource-domain boundary unambiguously. */
+	quotas[RESOURCE_CAP_ENTRIES] = image == &__ring3_smoke
+		? 32 : CAP_TABLE_DEFAULT_QUOTA;
+	if(resource_domain_create_root(&root_domain) != 0
+			|| resource_domain_create_child(root_domain, quotas,
+				0x54455354, &test_domain) != 0)
+		panic("test: failed to create resource domain");
 	process_t *process;
-	if(process_create(&process) != 0) panic("test: failed to create process");
+	if(process_create_in_domain(test_domain, 0, &process) != 0)
+		panic("test: failed to create process");
+	if(image == &__ring3_smoke || image == &__ring3_process_wait
+			|| image == &__ring3_phase4_broker) {
+		cap_handle_t domain_handle;
+		if(capability_install(&process->capabilities, &test_domain->object,
+				CAP_RIGHT_RESOURCE_DOMAIN_ALL, CAP_ENTRY_DELEGATABLE,
+				&domain_handle) != 0 || domain_handle != cap_handle_make(1, 1))
+			panic("test: failed to install smoke resource domain");
+	}
+	kobject_put(&test_domain->object);
+	kobject_put(&root_domain->object);
 
 	memory_object_t *code;
 	if(memory_object_create(image_size, &code) != 0
@@ -325,12 +488,13 @@ static thread_t *create_test_process_internal(const void *image,
 	if(install_self_caps) {
 		cap_handle_t code_handle;
 		cap_handle_t stack_handle;
+		uint32_t first_slot = image == &__ring3_smoke ? 2 : 1;
 		if(capability_install(&process->capabilities, &code->object,
 				CAP_RIGHT_MEMORY_MAP, 0, &code_handle) != 0
-				|| code_handle != cap_handle_make(1, 1)
+				|| code_handle != cap_handle_make(first_slot, 1)
 				|| capability_install(&process->capabilities, &stack->object,
 					CAP_RIGHT_MEMORY_PROTECT, 0, &stack_handle) != 0
-				|| stack_handle != cap_handle_make(2, 1))
+					|| stack_handle != cap_handle_make(first_slot + 1, 1))
 			panic("test: failed to install deterministic self memory caps");
 	}
 
@@ -460,6 +624,17 @@ static int64_t wait_for_process_dead(process_t *process) {
 	return -EAGAIN;
 }
 
+static bool test_drain_deferred_reclaim(uint64_t baseline) {
+	uint64_t deadline = clocksource_ns() + TEST_WATCHDOG_TIMEOUT;
+	while(buddy_allocated_pages() != baseline && clocksource_ns() < deadline) {
+		/* Remote switch commit may be the final owner of an exited stack. */
+		sched_reschedule_all();
+		sched_reap(TEST_REAPER_BUDGET);
+		asm volatile("hlt");
+	}
+	return buddy_allocated_pages() == baseline;
+}
+
 static int64_t do_test_ring3(const void *image, size_t image_size,
 	int64_t expected_exit) {
 	process_t *process;
@@ -467,6 +642,10 @@ static int64_t do_test_ring3(const void *image, size_t image_size,
 	if(thread_start(thread) != 0) panic("test: thread_start failed");
 	kobject_put(&thread->object);
 	int64_t status = wait_for_process_dead(process);
+	if(status != expected_exit)
+		printk("test: ring3 exit status=%ld expected=%ld reason=%u flags=%x\n",
+			status, expected_exit, process->exit_record.reason,
+			process->exit_record.flags);
 	kobject_put(&process->object);
 	if(status == -EAGAIN) return -EAGAIN;
 	return status == expected_exit ? 0 : -EINVAL;
@@ -474,6 +653,29 @@ static int64_t do_test_ring3(const void *image, size_t image_size,
 
 static int64_t test_smoke(void) {
 	return do_test_ring3(&__ring3_smoke, incbin_sizeof(ring3_smoke), 0);
+}
+
+static int64_t test_thread_v2_tls(void) {
+	process_t *process;
+	thread_t *thread = create_test_process(&__ring3_thread_v2_tls,
+		incbin_sizeof(ring3_thread_v2_tls), &process);
+	thread->saved_context->regs.rdi = 0x1122334455667788ULL;
+	thread->saved_context->regs.rsi = 0x8877665544332211ULL;
+	thread->user_fs_base = TEST_STACK_BASE;
+	uintptr_t stack_phys;
+	if(address_space_translate(&process->address_space, TEST_STACK_BASE,
+			&stack_phys) != 0)
+		panic("test: thread V2 TLS stack translation failed");
+	*(uint64_t *)vmem_higher_half(stack_phys) = 0xa5a55a5adeadbeefULL;
+	if(thread_start(thread) != 0) panic("test: thread V2 TLS start failed");
+	kobject_put(&thread->object);
+	int64_t status = wait_for_process_dead(process);
+	if(status == 0 && (process->exit_record.reason
+			!= SYSCALL_PROCESS_EXIT_REASON_NORMAL
+			|| process->exit_record.status != 0))
+		status = -EINVAL;
+	kobject_put(&process->object);
+	return status == 0 ? 0 : -EINVAL;
 }
 static int64_t test_copy_to_user(void) {
 	return do_test_ring3(ring3_copy_to_user_image,
@@ -483,6 +685,432 @@ static int64_t test_copy_to_user(void) {
 static int64_t test_phase3_nonblocking(void) {
 	return do_test_ring3(&__ring3_phase3_nonblocking,
 		incbin_sizeof(ring3_phase3_nonblocking), 0);
+}
+
+static int64_t test_process_wait(void) {
+	return do_test_ring3(&__ring3_process_wait,
+		incbin_sizeof(ring3_process_wait), 0);
+}
+
+enum {
+	FORMAL_WAIT_CALLBACK_NONE,
+	FORMAL_WAIT_CALLBACK_SOURCE,
+	FORMAL_WAIT_CALLBACK_DEPENDENCY,
+};
+
+static int64_t test_process_wait_callback_termination(bool dependency) {
+	uint64_t baseline = buddy_allocated_pages();
+	process_t *target;
+	if(process_create(&target) != 0)
+		panic("test: formal wait target create failed");
+	process_t *caller;
+	thread_t *thread = create_test_process(&__ring3_process_wait_block,
+		incbin_sizeof(ring3_process_wait_block), &caller);
+	cap_handle_t handle;
+	uint64_t rights = CAP_RIGHT_PROCESS_WAIT | CAP_RIGHT_CLOSE;
+	uint32_t flags = 0;
+	if(dependency) {
+		rights |= CAP_RIGHT_REVOKE;
+		flags |= CAP_ENTRY_REVOCABLE;
+	}
+	if(capability_install(&caller->capabilities, &target->object, rights, flags,
+			&handle) != 0)
+		panic("test: formal wait capability install failed");
+	thread->saved_context->regs.rdi = handle;
+	atomic_store(&g_formal_wait_callback_thread, thread, ATOMIC_RELEASE);
+	atomic_store(&g_formal_wait_callback_kind, dependency
+		? FORMAL_WAIT_CALLBACK_DEPENDENCY : FORMAL_WAIT_CALLBACK_SOURCE,
+		ATOMIC_RELEASE);
+	atomic_store(&g_formal_wait_callback_fired, 0, ATOMIC_RELAXED);
+	if(thread_start(thread) != 0)
+		panic("test: formal wait caller start failed");
+	wait_until_thread_blocked(thread);
+
+	if(dependency) {
+		if(capability_revoke(&caller->capabilities, handle) != 0)
+			panic("test: formal wait capability revoke failed");
+	} else if(!process_begin_exit(target, 17)
+			|| process_finalize_if_quiescent(target) != 0) {
+		panic("test: formal wait target finalization failed");
+	}
+	if(atomic_load(&g_formal_wait_callback_fired, ATOMIC_ACQUIRE) != 1)
+		panic("test: formal wait callback termination hook did not fire");
+	qemu_test_phase4_fault_hit(dependency ? PHASE4_FAULT_WAIT_REVOKE
+		: PHASE4_FAULT_WAIT_TARGET_DEATH);
+	atomic_store(&g_formal_wait_callback_kind, FORMAL_WAIT_CALLBACK_NONE,
+		ATOMIC_RELEASE);
+	atomic_store(&g_formal_wait_callback_thread, NULL, ATOMIC_RELEASE);
+
+	int64_t status = wait_for_process_dead(caller);
+	if(dependency && (!process_begin_exit(target, 0)
+			|| process_finalize_if_quiescent(target) != 0))
+		panic("test: revoked formal wait target cleanup failed");
+	kobject_put(&thread->object);
+	kobject_put(&caller->object);
+	kobject_put(&target->object);
+	if(status != 0) return -EINVAL;
+	return test_drain_deferred_reclaim(baseline) ? 0 : -ENOMEM;
+}
+
+static int64_t test_process_wait_dead_terminate(void) {
+	return test_process_wait_callback_termination(false);
+}
+
+static int64_t test_process_wait_revoke_terminate(void) {
+	return test_process_wait_callback_termination(true);
+}
+
+static registry_v1_key_t phase4_registry_key(uint8_t suffix) {
+	registry_v1_key_t key = {
+		.name_length = 7,
+		.name = "svc/p00",
+	};
+	key.name[5] = (char)('0' + suffix / 10);
+	key.name[6] = (char)('0' + suffix % 10);
+	key.interface_id[0] = 0x5a;
+	key.interface_id[15] = suffix + 1;
+	return key;
+}
+
+static void phase4_registry_properties(
+		registry_v1_property_t properties[REGISTRY_V1_PROPERTY_MAX]) {
+	memset(properties, 0,
+		REGISTRY_V1_PROPERTY_MAX * sizeof(*properties));
+	for(uint8_t i = 0; i < REGISTRY_V1_PROPERTY_MAX; i++) {
+		properties[i].key_length = 2;
+		properties[i].key[0] = 'p';
+		properties[i].key[1] = (uint8_t)('0' + i);
+		properties[i].value_length = REGISTRY_V1_PROPERTY_VALUE_MAX;
+		memset(properties[i].value, 'a' + i, sizeof(properties[i].value));
+	}
+}
+
+static void phase4_wait_control(process_t *broker, volatile uint64_t *control,
+		size_t word, uint64_t value) {
+	uint64_t deadline = clocksource_ns() + TEST_WATCHDOG_TIMEOUT;
+	while(control[word] != value && clocksource_ns() < deadline) {
+		sched_reap(TEST_REAPER_BUDGET);
+		if(process_state_load(broker) == PROCESS_DEAD)
+			panic("test: phase4 broker exited before control word=%zu status=%ld "
+				"reason=%u", word, broker->exit_record.status,
+				broker->exit_record.reason);
+		asm volatile("hlt");
+	}
+	if(control[word] != value)
+		panic("test: phase4 broker control timeout word=%zu value=%lu got=%lu",
+			word, value, control[word]);
+}
+
+static void phase4_wait_client_control(process_t *client,
+		volatile uint64_t *control, size_t word, uint64_t value) {
+	uint64_t deadline = clocksource_ns() + TEST_WATCHDOG_TIMEOUT;
+	while(control[word] != value && clocksource_ns() < deadline) {
+		asm volatile("hlt");
+	}
+	if(control[word] != value)
+		panic("test: phase4 client control timeout word=%zu state=%u status=%ld",
+			word, process_state_load(client), client->exit_record.status);
+}
+
+static endpoint_t *phase4_lookup_endpoint(process_t *broker,
+		cap_handle_t handle) {
+	kobject_t *object = NULL;
+	if(capability_lookup_inspect(&broker->capabilities, handle,
+			KOBJECT_TYPE_ENDPOINT, CAP_RIGHT_ENDPOINT_INSPECT, &object) != 0)
+		panic("test: phase4 endpoint lookup failed handle=%lx", handle);
+	return endpoint_from_kobject(object);
+}
+
+static int64_t test_phase4_registry_spawn(void) {
+	uint64_t baseline = buddy_allocated_pages();
+	process_t *broker;
+	thread_t *broker_thread = create_test_process(&__ring3_phase4_broker,
+		incbin_sizeof(ring3_phase4_broker), &broker);
+	volatile uint64_t *control;
+	memory_object_t *control_object = test_map_control_page(broker, &control);
+	if(thread_start(broker_thread) != 0)
+		panic("test: phase4 broker start failed");
+	phase4_wait_control(broker, control, 0, 1);
+	if(control[15] != 0)
+		panic("test: phase4 pre-start rollback payload ran");
+
+	registry_v1_t *registry = &g_phase4_registry;
+	registry_v1_init(registry, 0x44);
+	process_t *provider = NULL;
+	process_t *client = NULL;
+	if(process_capability_lookup(broker, control[1],
+			CAP_RIGHT_PROCESS_INSTALL_CAPABILITY, &provider) != 0
+			|| process_capability_lookup(broker, control[2],
+				CAP_RIGHT_PROCESS_INSTALL_CAPABILITY, &client) != 0)
+		panic("test: phase4 enrollment process lookup failed");
+	uint64_t provider_identity = provider->address_space.identity;
+	uint64_t client_identity = client->address_space.identity;
+	if(memory_object_map_fixed(&client->address_space, control_object,
+			TEST_REMAP_PROBE_VADDR,
+			MEMORY_PROT_READ | MEMORY_PROT_WRITE) != 0)
+		panic("test: phase4 client control map failed");
+	kobject_put(&provider->object);
+	if(registry_v1_enroll(registry, provider_identity, control[1], 0x501,
+			1, true) != REGISTRY_V1_OK
+			|| registry_v1_enroll(registry, client_identity, control[2], 0x502,
+				2, false) != REGISTRY_V1_OK)
+		panic("test: phase4 enrollment failed");
+
+	registry_v1_key_t key = phase4_registry_key(0);
+	uint64_t generation;
+	endpoint_t *wire_endpoint = phase4_lookup_endpoint(broker, control[21]);
+	endpoint_message_header_t wire_header;
+	uint32_t wire_size;
+	if(endpoint_receive(wire_endpoint, g_phase4_wire_message,
+			sizeof(g_phase4_wire_message), &wire_header, &wire_size) != 0
+			|| wire_size != sizeof(registry_v1_message_header_t))
+		panic("test: phase4 registry wire endpoint receive failed");
+	memset(&g_phase4_publish_descriptor, 0,
+		sizeof(g_phase4_publish_descriptor));
+	registry_v1_publish_descriptor_t *publish_descriptor =
+		&g_phase4_publish_descriptor.descriptor;
+	publish_descriptor->header.size =
+		sizeof(g_phase4_publish_descriptor);
+	publish_descriptor->header.version = 1;
+	publish_descriptor->name_length = key.name_length;
+	publish_descriptor->property_count = REGISTRY_V1_PROPERTY_MAX;
+	publish_descriptor->major = 1;
+	memcpy(publish_descriptor->interface_id, key.interface_id, 16);
+	memcpy(publish_descriptor->name, key.name, key.name_length);
+	publish_descriptor->listener_queue_depth = 4;
+	publish_descriptor->maximum_inline_bytes = 64;
+	publish_descriptor->maximum_queued_inline_bytes = 256;
+	publish_descriptor->provider_nonce = 0x111;
+	publish_descriptor->properties_offset = sizeof(*publish_descriptor);
+	registry_v1_property_t phase4_properties[REGISTRY_V1_PROPERTY_MAX];
+	phase4_registry_properties(phase4_properties);
+	for(uint8_t i = 0; i < REGISTRY_V1_PROPERTY_MAX; i++) {
+		registry_v1_property_record_t *property =
+			&g_phase4_publish_descriptor.properties[i];
+		property->key_length = phase4_properties[i].key_length;
+		property->value_length = phase4_properties[i].value_length;
+		memcpy(property->key, phase4_properties[i].key,
+			phase4_properties[i].key_length);
+		memcpy(property->value, phase4_properties[i].value,
+			phase4_properties[i].value_length);
+	}
+	registry_v1_dispatch_completion_t wire_completion = {
+		.listener_handle = control[3],
+		.lease_handle = control[17],
+	};
+	if(registry_v1_dispatch(registry, provider_identity,
+			g_phase4_wire_message, wire_size, publish_descriptor,
+			sizeof(g_phase4_publish_descriptor), &wire_completion,
+			&g_phase4_dispatch_output) != REGISTRY_V1_OK
+			|| g_phase4_dispatch_output.inline_size != 72
+			|| g_phase4_dispatch_output.opcode != REGISTRY_V1_PUBLISH_REPLY
+			|| memcmp(g_phase4_dispatch_output.inline_bytes + 16,
+				g_phase4_wire_message + 16, 8) != 0)
+		panic("test: phase4 registry wire publish dispatch failed");
+	memcpy(&generation, g_phase4_dispatch_output.inline_bytes + 40,
+		sizeof(generation));
+	if(generation != 1)
+		panic("test: phase4 wire publish generation failed");
+	endpoint_put(wire_endpoint);
+	registry_v1_connect_tx_t connect;
+	if(registry_v1_connect_prepare(registry, client_identity, &key, 1, 0, 1,
+			&connect) != REGISTRY_V1_OK || connect.listener != control[3])
+		panic("test: phase4 connect prepare failed");
+	connect.actual_rights = CAP_RIGHT_ENDPOINT_SEND | CAP_RIGHT_CLOSE;
+	connect.actual_flags = 0;
+	phase4_worker_context_t worker = { .broker = broker };
+	uint64_t client_handle;
+	if(registry_v1_worker_connect(registry, &connect,
+			&g_phase4_worker_backend, &worker, &client_handle, &generation)
+			!= REGISTRY_V1_OK || client_handle == 0 || generation != 1)
+		panic("test: phase4 connect commit failed");
+	control[4] = client_handle;
+	thread_t *client_thread = NULL;
+	if(thread_capability_lookup_inspect(broker, control[16],
+			CAP_RIGHT_THREAD_START, &client_thread) != 0)
+		panic("test: phase4 client thread lookup failed");
+	client_thread->saved_context->regs.rsi = client_handle;
+	kobject_put(&client_thread->object);
+
+	endpoint_limits_t watch_limits = {
+		.queue_depth = 1,
+		.maximum_inline_bytes = REGISTRY_V1_INLINE_MAX,
+		.maximum_queued_inline_bytes = REGISTRY_V1_INLINE_MAX,
+	};
+	endpoint_t *watch_endpoint = NULL;
+	if(endpoint_create(broker->resource_account, PROCESS_RESOURCE_ENDPOINT_FIXED,
+			PROCESS_RESOURCE_QUEUED_MESSAGE, &watch_limits, &watch_endpoint) != 0
+			|| endpoint_bind_owner(watch_endpoint, client) != 0)
+		panic("test: phase4 watch endpoint create failed");
+	cap_handle_t watch_source = CAP_HANDLE_INVALID;
+	if(capability_install(&broker->capabilities, endpoint_kobject(watch_endpoint),
+			CAP_RIGHT_ENDPOINT_SEND | CAP_RIGHT_ENDPOINT_RECEIVE
+				| CAP_RIGHT_ENDPOINT_INSPECT
+				| CAP_RIGHT_ENDPOINT_SHUTDOWN | CAP_RIGHT_DUPLICATE
+				| CAP_RIGHT_CLOSE, CAP_ENTRY_DELEGATABLE, &watch_source) != 0)
+		panic("test: phase4 watch source install failed");
+	uint64_t watch_client_handle = 0;
+	if(phase4_worker_derive(&worker, watch_source, control[2],
+			CAP_RIGHT_ENDPOINT_RECEIVE | CAP_RIGHT_ENDPOINT_SHUTDOWN
+				| CAP_RIGHT_CLOSE, 0, &watch_client_handle) != 0)
+		panic("test: phase4 watch client install failed");
+	registry_v1_key_t filter = { .name_length = 4, .name = "svc/" };
+	uint64_t watch;
+	if(registry_v1_watch_create(registry, client_identity, &filter, false,
+			watch_source, true, &watch) != REGISTRY_V1_OK)
+		panic("test: phase4 watch create failed");
+	uint32_t watch_sent;
+	if(registry_v1_worker_drain_watch(registry, watch,
+			&g_phase4_worker_backend, &worker, 1, &watch_sent)
+			!= REGISTRY_V1_WORKER_OK || watch_sent != 1)
+		panic("test: phase4 watch ADDED send failed");
+	endpoint_inspect_t watch_inspect;
+	if(endpoint_inspect(watch_endpoint, &watch_inspect) != 0
+			|| watch_inspect.queue_count != 1)
+		panic("test: phase4 watch ADDED not queued count=%u waiters=%u",
+			watch_inspect.queue_count, watch_inspect.receive_waiter_count);
+	control[23] = watch_client_handle;
+	control[22] = 1;
+
+	for(uint8_t i = 1; i < REGISTRY_V1_MAX_PUBLICATIONS; i++) {
+		registry_v1_key_t extra = phase4_registry_key(i);
+		registry_v1_publish_tx_t extra_tx;
+		if(registry_v1_publish_prepare_properties(registry, provider_identity,
+				&extra, 1, 0, phase4_properties, REGISTRY_V1_PROPERTY_MAX,
+				i + 1, 0, &extra_tx) != REGISTRY_V1_OK
+				|| registry_v1_publish_commit(registry, &extra_tx, 0x700 + i,
+					0x800 + i, NULL) != REGISTRY_V1_OK)
+			panic("test: phase4 watch fill failed index=%u", i);
+	}
+	registry_v1_key_t removed1 = phase4_registry_key(1);
+	registry_v1_key_t removed2 = phase4_registry_key(2);
+	if(registry_v1_unpublish(registry, provider_identity, &removed1, 1, 3)
+			!= REGISTRY_V1_OK
+			|| registry_v1_unpublish(registry, provider_identity, &removed2, 1, 3)
+				!= REGISTRY_V1_OK)
+		panic("test: phase4 watch overflow setup failed");
+
+	endpoint_t *old_listener = phase4_lookup_endpoint(broker, control[3]);
+	endpoint_t *old_lease = phase4_lookup_endpoint(broker, control[17]);
+	control[8] = 1;
+	phase4_wait_client_control(client, control, 24, 1);
+	if(registry_v1_worker_drain_watch(registry, watch,
+			&g_phase4_worker_backend, &worker, REGISTRY_V1_WATCH_QUEUE_DEPTH,
+			&watch_sent) != REGISTRY_V1_WORKER_AGAIN || watch_sent != 1)
+		panic("test: phase4 watch backpressure missing");
+	control[25] = 1;
+	phase4_wait_client_control(client, control, 35, 1);
+	if(registry_v1_worker_drain_watch(registry, watch,
+			&g_phase4_worker_backend, &worker, 1, &watch_sent)
+			!= REGISTRY_V1_WORKER_OK || watch_sent != 1)
+		panic("test: phase4 watch OVERFLOW send failed");
+	control[36] = 1;
+	phase4_wait_client_control(client, control, 26, 1);
+
+	registry_v1_worker_rescan_result_t rescan_result;
+	if(registry_v1_worker_rescan(registry, clocksource_ns(), client_identity,
+			watch, 0, registry->epoch, &g_phase4_worker_backend, &worker,
+			g_phase4_result_wire, &rescan_result) != REGISTRY_V1_OK
+			|| rescan_result.record_count != REGISTRY_V1_RESCAN_PAGE
+			|| rescan_result.wire_size != REGISTRY_V1_RESULT_WIRE_MAX
+			|| rescan_result.next_cursor == 0 || rescan_result.client_handle == 0)
+		panic("test: phase4 worker rescan first page failed");
+	control[27] = rescan_result.client_handle;
+	control[28] = rescan_result.record_count;
+	control[29] = 1;
+	phase4_wait_client_control(client, control, 30, 1);
+	if(registry_v1_worker_rescan(registry, clocksource_ns(), client_identity,
+			watch, rescan_result.next_cursor, registry->epoch,
+			&g_phase4_worker_backend, &worker, g_phase4_result_wire,
+			&rescan_result) != REGISTRY_V1_OK
+			|| rescan_result.record_count != REGISTRY_V1_MAX_PUBLICATIONS
+				- REGISTRY_V1_RESCAN_PAGE - 2
+			|| rescan_result.next_cursor != 0 || rescan_result.client_handle == 0)
+		panic("test: phase4 worker rescan second page failed");
+	for(size_t i = 0; i < REGISTRY_V1_MAX_CURSORS; i++)
+		if(registry->cursors[i].occupied)
+			panic("test: phase4 committed cursor was not cleaned up");
+	control[31] = rescan_result.client_handle;
+	control[32] = rescan_result.record_count;
+	control[33] = 1;
+	phase4_wait_client_control(client, control, 34, 1);
+	kobject_put(&client->object);
+	phase4_wait_control(broker, control, 9, 1);
+	endpoint_inspect_t old_inspect;
+	if(endpoint_inspect(old_listener, &old_inspect) != 0
+			|| !(old_inspect.state_flags & ENDPOINT_STATE_OWNER_DEATH_TRIGGERED))
+		panic("test: phase4 provider death did not close old listener");
+	endpoint_inspect_t old_lease_inspect;
+	if(endpoint_inspect(old_lease, &old_lease_inspect) != 0
+			|| !(old_lease_inspect.state_flags
+				& ENDPOINT_STATE_OWNER_DEATH_TRIGGERED))
+		panic("test: phase4 provider death did not close old lease");
+	registry_v1_provider_dead(registry, provider_identity, 2);
+	if(registry_v1_connect_prepare(registry, client_identity, &key, 1, 0, 0,
+			&connect) != REGISTRY_V1_NOT_FOUND)
+		panic("test: phase4 dead provider remained connectable");
+
+	phase4_wait_control(broker, control, 12, 1);
+	process_t *restart = NULL;
+	if(process_capability_lookup(broker, control[10],
+			CAP_RIGHT_PROCESS_INSTALL_CAPABILITY, &restart) != 0)
+		panic("test: phase4 restart process lookup failed");
+	uint64_t restart_identity = restart->address_space.identity;
+	kobject_put(&restart->object);
+	registry_v1_publish_tx_t publish;
+	if(registry_v1_enroll(registry, restart_identity, control[10], 0x503,
+			1, true) != REGISTRY_V1_OK
+			|| registry_v1_publish_prepare(registry, restart_identity, &key, 1, 1,
+				0x222, 1, &publish) != REGISTRY_V1_OK
+			|| registry_v1_publish_commit(registry, &publish, control[11],
+				control[19], &generation) != REGISTRY_V1_OK
+			|| generation != 2 || control[11] == control[3])
+		panic("test: phase4 restart generation/listener failed");
+	endpoint_inspect_t still_old;
+	if(endpoint_inspect(old_listener, &still_old) != 0
+			|| !(still_old.state_flags & ENDPOINT_STATE_OWNER_DEATH_TRIGGERED))
+		panic("test: phase4 old session redirected on restart");
+	endpoint_t *new_listener = phase4_lookup_endpoint(broker, control[11]);
+	endpoint_t *new_lease = phase4_lookup_endpoint(broker, control[19]);
+	endpoint_inspect_t new_inspect;
+	if(endpoint_inspect(new_listener, &new_inspect) != 0
+			|| (new_inspect.state_flags & ENDPOINT_STATE_OWNER_DEATH_TRIGGERED))
+		panic("test: phase4 new listener not live before restart commit");
+	endpoint_inspect_t new_lease_inspect;
+	if(endpoint_inspect(new_lease, &new_lease_inspect) != 0
+			|| (new_lease_inspect.state_flags
+				& ENDPOINT_STATE_OWNER_DEATH_TRIGGERED))
+		panic("test: phase4 new lease not live before restart commit");
+
+	supervisor_v1_t supervisor;
+	supervisor_v1_init(&supervisor, 2, TIME_1MS, 4 * TIME_1MS);
+	uint64_t restart_at;
+	if(!supervisor_v1_record_failure(&supervisor, clocksource_ns(), &restart_at)
+			|| restart_at == 0)
+		panic("test: phase4 supervisor backoff failed");
+	supervisor_v1_record_stable(&supervisor);
+	control[13] = 1;
+	phase4_wait_control(broker, control, 14, 1);
+	if(endpoint_inspect(new_listener, &new_inspect) != 0
+			|| !(new_inspect.state_flags & ENDPOINT_STATE_OWNER_DEATH_TRIGGERED))
+		panic("test: phase4 restart owner death did not close listener");
+	if(endpoint_inspect(new_lease, &new_lease_inspect) != 0
+			|| !(new_lease_inspect.state_flags
+				& ENDPOINT_STATE_OWNER_DEATH_TRIGGERED))
+		panic("test: phase4 restart owner death did not close lease");
+
+	endpoint_put(old_listener);
+	endpoint_put(old_lease);
+	endpoint_put(new_listener);
+	endpoint_put(new_lease);
+	endpoint_put(watch_endpoint);
+	(void)capability_close(&broker->capabilities, watch_source);
+	kobject_put(&broker_thread->object);
+	int64_t status = wait_for_process_dead(broker);
+	kobject_put(&broker->object);
+	kobject_put(&control_object->object);
+	if(status != 0) return -EINVAL;
+	return test_drain_deferred_reclaim(baseline) ? 0 : -ENOMEM;
 }
 
 static int64_t test_futex_abi(void) {
@@ -908,8 +1536,19 @@ static int64_t test_endpoint_owner_last_thread_exit(void) {
 }
 
 static int64_t test_kernel_half_fault(void) {
-	return do_test_ring3(&__ring3_fault, incbin_sizeof(ring3_fault),
-		-INTERRUPT_VECTOR_PAGE_FAULT);
+	process_t *process;
+	thread_t *thread = create_test_process(&__ring3_fault,
+		incbin_sizeof(ring3_fault), &process);
+	if(thread_start(thread) != 0) panic("test: fault thread start failed");
+	kobject_put(&thread->object);
+	int64_t status = wait_for_process_dead(process);
+	bool valid = status == -INTERRUPT_VECTOR_PAGE_FAULT
+		&& process->exit_record.reason == SYSCALL_PROCESS_EXIT_REASON_USER_FAULT
+		&& process->exit_record.fault_vector == INTERRUPT_VECTOR_PAGE_FAULT
+		&& process->exit_record.fault_address == 0xffff800000000000ULL
+		&& process->exit_record.fault_instruction_pointer != 0;
+	kobject_put(&process->object);
+	return valid ? 0 : -EINVAL;
 }
 static int64_t test_sealed_write(void) {
 	return do_test_ring3(&__ring3_write_code, incbin_sizeof(ring3_write_code),
@@ -974,7 +1613,7 @@ static int64_t test_multithread(void) {
 
 	if(status == -EAGAIN) return -EAGAIN;
 	if(status != 0) return -EINVAL;
-	if(buddy_allocated_pages() != baseline) return -ENOMEM;
+	if(!test_drain_deferred_reclaim(baseline)) return -ENOMEM;
 	return 0;
 }
 
@@ -1008,7 +1647,7 @@ static int64_t test_remote_stop(void) {
 
 	if(status == -EAGAIN) return -EAGAIN;
 	if(status != 0) return -EINVAL;
-	if(buddy_allocated_pages() != baseline) return -ENOMEM;
+	if(!test_drain_deferred_reclaim(baseline)) return -ENOMEM;
 	return 0;
 }
 
@@ -1526,11 +2165,13 @@ static int64_t test_thread_start_revalidates_context(void) {
 
 	thread = create_test_process_internal(&__ring3_spin,
 		incbin_sizeof(ring3_spin), &process, true, NULL);
-	if(memory_capability_protect(process, cap_handle_make(2, 1),
-			MEMORY_PROT_READ) != 0
-			|| thread_start(thread) != -EFAULT
+	int protect_ret = memory_capability_protect(process, cap_handle_make(2, 1),
+		MEMORY_PROT_READ);
+	int start_ret = thread_start(thread);
+	if(protect_ret != 0 || start_ret != -EFAULT
 			|| process_state_load(process) != PROCESS_INERT)
-		panic("test: thread start accepted stale stack mapping");
+		panic("test: thread start accepted stale stack mapping protect=%d start=%d",
+			protect_ret, start_ret);
 	if(!process_begin_exit(process, 0) || thread_terminate(thread) != 0)
 		panic("test: stale stack cleanup failed");
 	kobject_put(&thread->object);
@@ -1562,16 +2203,25 @@ static int64_t test_thread_capability_install_failure_reap(void) {
 		.stack_base = TEST_STACK_BASE,
 		.stack_size = TEST_STACK_PAGES * MEM_4K,
 	};
+	uint64_t thread_usage_baseline;
+	if(resource_account_read(target->resource_account, RESOURCE_THREADS,
+			&thread_usage_baseline, NULL) != 0)
+		panic("test: failed to read thread usage baseline");
 	cap_handle_t rejected = CAP_HANDLE_INVALID;
 	if(thread_capability_create(caller, process_handle, &context,
 			CAP_RIGHT_THREAD_INSPECT, 0, &rejected) != -EDQUOT
 			|| rejected != CAP_HANDLE_INVALID)
 		panic("test: thread capability install failure not reported");
+	qemu_test_phase4_fault_hit(PHASE4_FAULT_THREAD_CAP_INSTALL);
 
 	/* Failed publication must leave exactly the pre-existing inert thread. */
 	sched_reap(TEST_REAPER_BUDGET);
 	kobject_reap(CAP_TABLE_DEFAULT_QUOTA);
-	if(atomic_load(&target->thread_count, ATOMIC_ACQUIRE) != 1)
+	uint64_t thread_usage;
+	if(resource_account_read(target->resource_account, RESOURCE_THREADS,
+			&thread_usage, NULL) != 0
+			|| thread_usage != thread_usage_baseline
+			|| atomic_load(&target->thread_count, ATOMIC_ACQUIRE) != 1)
 		panic("test: failed thread publication leaked process membership");
 	if(capability_close(&caller->capabilities, process_handle) != 0
 			|| !process_begin_exit(caller, 0)
@@ -1586,6 +2236,130 @@ static int64_t test_thread_capability_install_failure_reap(void) {
 		panic("test: failed-install target did not retire");
 	kobject_put(&target->object);
 	kobject_reap(CAP_TABLE_DEFAULT_QUOTA * 2);
+	return buddy_allocated_pages() == baseline ? 0 : -ENOMEM;
+}
+
+static int64_t test_thread_create_failure_unwind(void) {
+	uint64_t baseline = buddy_allocated_pages();
+	process_t *process;
+	thread_t *initial = create_test_process(&__ring3_spin,
+		incbin_sizeof(ring3_spin), &process);
+	thread_start_context_t context = {
+		.instruction_pointer = TEST_CODE_VADDR,
+		.stack_pointer = USER_VADDR_MAX - TEST_STACK_ALIGNMENT,
+		.stack_base = TEST_STACK_BASE,
+		.stack_size = TEST_STACK_PAGES * MEM_4K,
+	};
+	uint64_t usage_baseline;
+	if(resource_account_read(process->resource_account, RESOURCE_THREADS,
+			&usage_baseline, NULL) != 0)
+		panic("test: failed to read create unwind baseline");
+
+	thread_t *rejected = NULL;
+	qemu_test_thread_create_fault_arm(TEST_THREAD_CREATE_FAULT_KERNEL_STACK);
+	if(thread_create(process, &context, &rejected) != -ENOMEM || rejected)
+		panic("test: kernel stack failure injection did not fail create");
+	uint64_t usage;
+	if(resource_account_read(process->resource_account, RESOURCE_THREADS,
+			&usage, NULL) != 0 || usage != usage_baseline)
+		panic("test: kernel stack failure leaked thread charge");
+	sched_reap(TEST_REAPER_BUDGET);
+	kobject_reap(CAP_TABLE_DEFAULT_QUOTA);
+
+	qemu_test_thread_create_fault_arm(TEST_THREAD_CREATE_FAULT_PROCESS_DYING);
+	if(thread_create(process, &context, &rejected) != -EPERM || rejected
+			|| process_state_load(process) != PROCESS_DYING)
+		panic("test: process DYING revalidation injection did not fail create");
+	if(resource_account_read(process->resource_account, RESOURCE_THREADS,
+			&usage, NULL) != 0 || usage != usage_baseline
+			|| atomic_load(&process->thread_count, ATOMIC_ACQUIRE) != 1)
+		panic("test: process DYING revalidation leaked thread ownership");
+	sched_reap(TEST_REAPER_BUDGET);
+	kobject_reap(CAP_TABLE_DEFAULT_QUOTA);
+
+	if(thread_terminate(initial) != 0)
+		panic("test: create unwind process cleanup failed");
+	kobject_put(&initial->object);
+	if(wait_for_process_dead(process) != -ECANCELED)
+		panic("test: create unwind process did not retire");
+	kobject_put(&process->object);
+	kobject_reap(CAP_TABLE_DEFAULT_QUOTA * 2);
+	return buddy_allocated_pages() == baseline ? 0 : -ENOMEM;
+}
+
+static uint64_t phase4_resource_usage(resource_account_t *account,
+		size_t category) {
+	uint64_t usage = UINT64_MAX;
+	if(resource_account_read(account, category, &usage, NULL) != 0)
+		panic("test: phase4 resource usage read failed category=%zu", category);
+	return usage;
+}
+
+static int64_t test_phase4_resource_endpoint_faults(void) {
+	uint64_t baseline = buddy_allocated_pages();
+	resource_domain_t *root = NULL;
+	resource_domain_t *domain = NULL;
+	uint64_t quotas[RESOURCE_CATEGORY_COUNT];
+	for(size_t i = 0; i < RESOURCE_CATEGORY_COUNT; i++) quotas[i] = 16;
+	quotas[RESOURCE_CHILD_DOMAINS] = 1;
+	quotas[RESOURCE_PROCESSES] = 2;
+	quotas[RESOURCE_ENDPOINT_FIXED_BYTES] = 4096;
+	quotas[RESOURCE_QUEUED_MESSAGE_BYTES] = 4096;
+	if(resource_domain_create_root(&root) != 0
+			|| resource_domain_create_child(root, quotas, 0, &domain) != 0)
+		panic("test: phase4 fault resource setup failed");
+	resource_domain_t *held_domain = NULL;
+	resource_domain_t *rejected_domain = NULL;
+	if(resource_domain_create_child(domain, quotas, 0, &held_domain) != 0)
+		panic("test: phase4 child quota fill failed");
+	uint64_t child_baseline = phase4_resource_usage(&domain->account,
+		RESOURCE_CHILD_DOMAINS);
+	if(resource_domain_create_child(domain, quotas, 0, &rejected_domain) != -EDQUOT
+			|| rejected_domain
+			|| phase4_resource_usage(&domain->account, RESOURCE_CHILD_DOMAINS)
+				!= child_baseline)
+		panic("test: phase4 child quota rollback failed");
+	qemu_test_phase4_fault_hit(PHASE4_FAULT_RESOURCE_CHILD_QUOTA);
+
+	process_t *owner = NULL;
+	process_t *installer = NULL;
+	process_t *rejected_process = NULL;
+	if(process_create_in_domain(domain, 0, &owner) != 0
+			|| process_create_in_domain(domain, 0, &installer) != 0)
+		panic("test: phase4 fault process setup failed");
+	uint64_t process_usage = phase4_resource_usage(&domain->account,
+		RESOURCE_PROCESSES);
+	if(process_create_in_domain(domain, 0, &rejected_process) != -EDQUOT
+			|| rejected_process
+			|| phase4_resource_usage(&domain->account, RESOURCE_PROCESSES)
+				!= process_usage)
+		panic("test: phase4 process quota rollback failed");
+	qemu_test_phase4_fault_hit(PHASE4_FAULT_RESOURCE_PROCESS_QUOTA);
+
+	uint64_t fixed_baseline = phase4_resource_usage(&domain->account,
+		RESOURCE_ENDPOINT_FIXED_BYTES);
+	for(uint32_t point = TEST_ENDPOINT_V2_FAULT_DOMAIN;
+			point <= TEST_ENDPOINT_V2_FAULT_CAP_INSTALL; point++) {
+		if(endpoint_test_v2_fault_transaction(installer, &domain->account, owner,
+				point) != -ENOMEM)
+			panic("test: phase4 endpoint V2 rollback failed point=%u", point);
+		kobject_reap(CAP_TABLE_DEFAULT_QUOTA);
+		if(phase4_resource_usage(&domain->account,
+				RESOURCE_ENDPOINT_FIXED_BYTES) != fixed_baseline
+				|| !list_empty(&owner->owned_endpoints))
+			panic("test: phase4 endpoint V2 rollback leaked point=%u", point);
+	}
+
+	if(!process_begin_exit(owner, 0) || process_finalize_if_quiescent(owner) != 0
+			|| !process_begin_exit(installer, 0)
+			|| process_finalize_if_quiescent(installer) != 0)
+		panic("test: phase4 fault process cleanup failed");
+	kobject_put(&owner->object);
+	kobject_put(&installer->object);
+	kobject_put(&held_domain->object);
+	kobject_put(&domain->object);
+	kobject_put(&root->object);
+	kobject_reap(CAP_TABLE_DEFAULT_QUOTA * 4);
 	return buddy_allocated_pages() == baseline ? 0 : -ENOMEM;
 }
 
@@ -2054,6 +2828,12 @@ typedef struct {
 
 static const test_case_t g_tests[] = {
 	{ "smoke",             test_smoke, 1 },
+	{ "thread_v2_tls",     test_thread_v2_tls, 1 },
+	{ "process_wait",      test_process_wait, 1 },
+	{ "process_wait_dead_terminate", test_process_wait_dead_terminate, 1 },
+	{ "process_wait_revoke_terminate", test_process_wait_revoke_terminate, 1 },
+	{ "phase4_registry",   test_phase4_registry_spawn, 2 },
+	{ "phase4_faults",     test_phase4_resource_endpoint_faults, 1 },
 	{ "copy_to_user",      test_copy_to_user, 1 },
 	{ "phase3_nonblocking", test_phase3_nonblocking, 1 },
 	{ "futex_abi",         test_futex_abi, 1 },
@@ -2083,6 +2863,7 @@ static const test_case_t g_tests[] = {
 	{ "inert_cap_close",   test_inert_thread_capability_close, 1 },
 	{ "start_revalidate",  test_thread_start_revalidates_context, 1 },
 	{ "cap_install_fail",  test_thread_capability_install_failure_reap, 1 },
+	{ "thread_create_unwind", test_thread_create_failure_unwind, 1 },
 	{ "dead_inspect",      test_dead_process_inspect_and_operation_gate, 1 },
 	{ "as_last_release",   test_address_space_last_release_handoff, 1 },
 	{ "sched_commit_exit", test_scheduler_commit_exit, 1 },
@@ -2141,6 +2922,44 @@ void qemu_test_address_space_last_release_hook(void) {
 	process_reap(CAP_TABLE_DEFAULT_QUOTA);
 	kobject_reap(CAP_TABLE_DEFAULT_QUOTA);
 	atomic_store(&g_last_release_reap_seen, 1, ATOMIC_RELEASE);
+}
+
+void qemu_test_formal_wait_callback_hook(bool dependency) {
+	uint32_t expected = dependency ? FORMAL_WAIT_CALLBACK_DEPENDENCY
+		: FORMAL_WAIT_CALLBACK_SOURCE;
+	if(atomic_load(&g_formal_wait_callback_kind, ATOMIC_ACQUIRE) != expected)
+		return;
+	if(atomic_fetch_add(&g_formal_wait_callback_fired, 1, ATOMIC_ACQ_REL) != 0)
+		panic("test: formal wait callback hook fired more than once");
+	thread_t *thread = atomic_load(&g_formal_wait_callback_thread,
+		ATOMIC_ACQUIRE);
+	if(!thread || thread_terminate(thread) != 0)
+		panic("test: formal wait callback could not terminate caller");
+}
+
+void qemu_test_thread_create_fault_arm(uint32_t point) {
+	atomic_store(&g_thread_create_fault, point, ATOMIC_RELEASE);
+}
+
+bool qemu_test_thread_create_fault(uint32_t point, process_t *process) {
+	uint32_t expected = point;
+	if(!atomic_compare_exchange_strong(&g_thread_create_fault, &expected, 0,
+			ATOMIC_ACQ_REL, ATOMIC_RELAXED))
+		return false;
+	if(point == TEST_THREAD_CREATE_FAULT_PROCESS_DYING
+			&& !process_begin_exit(process, -ECANCELED))
+		panic("test: could not inject process DYING thread-create revalidation");
+	qemu_test_phase4_fault_hit(point == TEST_THREAD_CREATE_FAULT_KERNEL_STACK
+		? PHASE4_FAULT_THREAD_STACK : PHASE4_FAULT_THREAD_REVALIDATE);
+	return true;
+}
+
+void qemu_test_phase4_fault_hit(uint32_t point) {
+	atomic_fetch_or(&g_phase4_fault_hits, point, ATOMIC_RELAXED);
+}
+
+uint32_t qemu_test_phase4_fault_hits(void) {
+	return atomic_load(&g_phase4_fault_hits, ATOMIC_ACQUIRE);
 }
 static void shuffle_tests(test_case_t *tests, size_t n) {
 	for(size_t i = n - 1; i > 0; i--) {
@@ -2218,6 +3037,8 @@ static uint32_t test_order_hash(const test_case_t *tests, size_t n) {
 			test_case_t *t = &queue[i];
 			if(online_cpus < t->min_cpus) {
 				total_skipped++;
+				printk("  [SKIP] iter=%d test=%s min_cpus=%u online_cpus=%u\n",
+					iter, t->name, t->min_cpus, online_cpus);
 				continue;
 			}
 			total_executed++;
@@ -2226,14 +3047,9 @@ static uint32_t test_order_hash(const test_case_t *tests, size_t n) {
 			integration_test_inject(TEST_INJECT_BOUNDARY);
 			uint64_t test_baseline = buddy_allocated_pages();
 			int64_t result = t->run();
-			/*
-			 * kobject_put() publishes logical retirement. Resource-balance
-			 * assertions are physical-reclaim checkpoints and must explicitly
-			 * drain the typed retire queue first.
-			 */
-			kobject_reap(CAP_TABLE_DEFAULT_QUOTA * 4);
-			if(result == 0 && buddy_allocated_pages() != test_baseline)
-				result = -ENOMEM;
+			/* Physical reclaim spans scheduler, process, and kobject queues. */
+			bool reclaimed = test_drain_deferred_reclaim(test_baseline);
+			if(result == 0 && !reclaimed) result = -ENOMEM;
 			if(result != 0) {
 				total_failures++;
 				printk("  [FAIL] iter=%d test=%s result=%ld seed=%u inject=%x\n",
@@ -2243,6 +3059,7 @@ static uint32_t test_order_hash(const test_case_t *tests, size_t n) {
 		}
 		g_current_test_name = NULL;
 
+		(void)test_drain_deferred_reclaim(iter_baseline);
 		uint64_t iter_final = buddy_allocated_pages();
 		if(iter_final != iter_baseline)
 			printk("  [WARN] iteration %d leaked %ld pages\n", iter,
@@ -2254,7 +3071,12 @@ static uint32_t test_order_hash(const test_case_t *tests, size_t n) {
 
 	uint64_t final_pages = buddy_allocated_pages();
 	uint64_t cooperative_tlb = paging_test_cooperative_services();
-	bool passed = total_failures == 0 && final_pages == start_pages;
+	uint32_t phase4_fault_hits = qemu_test_phase4_fault_hits();
+	bool passed = total_failures == 0 && final_pages == start_pages
+		&& phase4_fault_hits == PHASE4_FAULT_EXPECTED;
+	printk("phase4-fault-gate: qemu hook_hits=%x expected=%x %s\n",
+		phase4_fault_hits, PHASE4_FAULT_EXPECTED,
+		phase4_fault_hits == PHASE4_FAULT_EXPECTED ? "PASS" : "FAIL");
 
 	printk("test: complete iterations=%d executed=%u skipped=%u failures=%u "
 		"pages=%lu/%lu cooperative_tlb=%lu seed=%u inject=%x %s\n",

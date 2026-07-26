@@ -17,7 +17,8 @@ interleaving Gate 均已通过。该状态只覆盖仓库代码和 QEMU 自动 G
   引用不依赖运行物理/高半基址；这同时消除了 GCC large-model LTO 产生未重定位 GOT slot
   的 host crash。
 - EFI 时间戳固定为 Git commit 的 `SOURCE_DATE_EPOCH`；同一 ELF 连续转换的 SHA-256 必须
-  相同，而且重建结果必须与将被归档的 `zero.efi` 逐字节一致。
+  相同，而且重建结果必须与将被归档的 `zero.efi` 逐字节一致；转换显式包含
+  `.production_init`。
 - PE 保留一个合法的 DIR64 Base Relocation block，删除了 `entry.S` 的旧伪造 block；默认
   preferred ImageBase 为 16 MiB。`make run-qemu-relocation-gate` 另生成 ImageBase=0 的镜像，
   迫使 OVMF 非首选装载，用真实启动证明 relocation directory 被消费。
@@ -26,11 +27,15 @@ interleaving Gate 均已通过。该状态只覆盖仓库代码和 QEMU 自动 G
   relocation type 的 PE Base Relocation Directory。
 - integration object/ESP variant 包含 compiler、mode、seed、iteration、inject mask；并行的
   GCC/Clang 或不同测试参数不再共享 bootx64.efi。
+- production init只由Git跟踪的`production_init.nasm`确定生成到当前`OBJ_DIR`；`container.S`显式
+  依赖并`incbin`该variant路径。artifact Gate接收本次生成的bin，拒绝把ignored源码树bin作为输入或
+  oracle，并验证start/end符号精确覆盖整个`.production_init` section。
 - `clean` 清理整个 generated `output/` 与 NASM `.bin`；`.gdbinit` 是 ignored generated file，
   不再提交开发机绝对路径，需要时由当前 variant 强制重写，`check-gdbinit` 校验其精确 ELF
   路径。
-- 不再公开独立archive make target；`milestone-snapshot`在同一shell完成全部Gate、production重建和
-  归档调用。aggregate结束后才生成一次性临时receipt，绑定commit/tree、随机nonce、实际`OBJ_DIR`
+- 不再公开独立archive或receipt make target；`milestone-snapshot`在同一shell完成全部Gate、full-commit
+  production重建、静态校验、同hash production smoke和归档调用。smoke通过后才内联生成一次性临时
+  receipt，绑定commit/tree、随机nonce、实际`OBJ_DIR`
   artifact路径与hash、TCG和本次实际完成的Gate profile；归档脚本严格消费并删除receipt，缺失、格式
   错误、HEAD/tree或artifact不匹配均失败。clean tree 才能按完整 Git commit/tree、工具
   版本、OVMF hash、SOURCE_DATE_EPOCH、ELF build-id 和 ELF/EFI SHA-256 生成 manifest。
@@ -38,7 +43,8 @@ interleaving Gate 均已通过。该状态只覆盖仓库代码和 QEMU 自动 G
 - 归档先复制到同一文件系统的临时目录，重新执行 artifact validation、计算归档副本 hash，
   再原子 rename；目标 commit 目录已存在时拒绝覆盖，失败不会留下“manifest 已写但 artifact
   尚未复制”的半归档。
-- integration 完成行报告 executed/skipped；正式 release targets 要求 `skipped=0`。
+- integration 完成行报告 executed/skipped；Release topology固定1/2/4/8 CPU，单核明确允许并要求
+  remote-only skip，2/4/8核要求`skipped=0`。其他正式release targets要求`skipped=0`。
   调度 pause（mask 7）与 AHCI allocation/timeout error injection（mask 8/16/32）已拆为不同
   Gate，三种 AHCI 错误要求分别出现对应路径 marker，不能把 pause 当真实资源错误。
 
@@ -83,9 +89,10 @@ interleaving Gate 均已通过。该状态只覆盖仓库代码和 QEMU 自动 G
 并检查 clean tree，依次执行全部 Gate，结束时再次检查 HEAD 未变化且工作树仍 clean，才以
 起始 commit 归档 `milestone-snapshots/<commit>/` 下的二进制与 `manifest.txt`。aggregate 显式包含
 `release-xapic-gate`、`release-fatal-stop-gate` 与双模式
-`release-partial-ap-fatal-stop-gate`；外层传入 `make -j` 也不能打乱顺序。
-QEMU Gate运行的是integration variant；随后重建并归档的production variant只由test marker隔离、
-ELF/PE契约和可复现性静态检查覆盖，不声称被本次QEMU Gate直接启动。该快照仍不是正式硬件发布
+`release-partial-ap-fatal-stop-gate`和`release-topology-gate`；外层传入 `make -j` 也不能打乱顺序。
+integration Gate之后以full commit `BUILD_ID`构建最终production variant，先静态校验，再对精确EFI
+hash运行production ready smoke；receipt与manifest记录该smoke hash及
+`archived_artifact_qemu_tested=true`。该快照仍不是正式硬件发布
 manifest；目录独立于 `output/`，不会被 `make clean` 删除。
 
 这里的receipt用于防止误绕过aggregate、误拿旧产物或把其他一次运行的公开HEAD字符串当作本次Gate
