@@ -91,6 +91,12 @@ process B
 - `entry-abi.md` 在 context switch 时从 current thread 的 process 获得 address space。
 - `phases.md` 拆分现有 `task_t` 时需要建立 `process -> address_space` 和 `thread -> process` 关系。
 
+### 当前 ABI 边界
+
+Process/thread construction的active native contract是Experimental Construction epoch 1，精确syscall、rights、
+descriptor和state ordinal见`doc/abi/experimental/construction.md`。Phase 2/4 V1或V2名称只描述历史checkpoint，
+不对当前epoch建立兼容义务。
+
 ### 未决问题
 
 - `exec` 是替换现有 address space 内容，还是原子创建并切换到新 address space。
@@ -190,8 +196,8 @@ memory object capability
 
 ### 未决问题
 
-- Phase 2 V1 已固定 process/thread construction、map、start、suspend/resume、terminate 和
-  inspect rights；未来增加 debugger、wait 或调度属性时如何分配新 rights/version。
+- 当前Construction epoch 1已分配process/thread construction、map、start、suspend/resume、terminate和
+  inspect rights；未来增加debugger或调度属性时推进experimental epoch或分配明确扩展。
 - 创建 process 后，creator 默认获得哪些 capabilities 和 rights。
 - process self 和 thread self 是否作为显式 bootstrap capability 提供。
 - debugger 如何安全读取或修改目标 thread registers 和 process memory。
@@ -438,8 +444,8 @@ DYING -> DEAD
 
 - `entry-abi.md` 需要单独记录 thread execution mode，不能用调度状态表示 CPL3/CPL0。
 - `ipc.md` 和 `memory.md` 的等待操作需要正式 wait registration，不能只把 thread 标记为 BLOCKED。
-- `capability.md` 的后续 thread control rights 扩展不能重解释已冻结的 V1
-  start/suspend-resume/terminate/inspect 位。
+- `capability.md` 的后续 thread control rights 扩展不能在同一 checkpoint 内静默重解释既有
+  start/suspend-resume/terminate/inspect 位；长期兼容义务由 ABI promotion 决定。
 - `observability.md` 应输出 thread state、execution mode、running CPU、wait reason 和 exit result。
 - `phases.md` 在拆分现有 `task_t` 时需要逐步迁移到该状态机，并保留运行时断言。
 
@@ -450,9 +456,9 @@ DYING -> DEAD
 - `suspend_token_mask`、各 token generation、remote request/ACK generation 和
   `terminate_requested` 全部由 `sched_lock` 保护。等待远端停止的调用者每轮重新取得
   `sched_lock` 检查状态，不依赖把字段声明为 `volatile` 或分散的 atomic load/store。
-- Phase 2 thread capability rights 已冻结为 V1：`START`、`SUSPEND`（同时授权 resume）、
-  `TERMINATE`、`INSPECT`，再加通用 duplicate/transfer/close/revoke。未来若拆分 suspend/resume
-  或增加调度属性，必须分配新 bit/版本，不能重解释现有权利。
+- 当前Experimental Construction epoch 1 thread rights为`START`、`SUSPEND`（同时授权resume）、
+  `TERMINATE`、`INSPECT`，再加明确授予的generic rights。未来若拆分suspend/resume或增加调度属性，
+  必须推进epoch或分配新bit，不能重解释现有权利。
 
 ### 未决问题
 

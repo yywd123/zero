@@ -1,0 +1,756 @@
+#include <kernel/device_discovery.h>
+
+#include <utils/memutils.h>
+
+static irq_flags_t discovery_lock_acquire(device_discovery_domain_t *domain) {
+#ifdef ZERO_HOST_TEST
+	raw_spinlock_acquire(&domain->lock.raw);
+	return 0;
+#else
+	return ranked_spinlock_acquire(&domain->lock);
+#endif
+}
+
+static void discovery_lock_release(device_discovery_domain_t *domain,
+		irq_flags_t flags) {
+#ifdef ZERO_HOST_TEST
+	(void)flags;
+	raw_spinlock_release(&domain->lock.raw);
+#else
+	ranked_spinlock_release(&domain->lock, flags);
+#endif
+}
+
+#define ranked_spinlock_acquire(lock_ptr) \
+	discovery_lock_acquire(container_of(lock_ptr, device_discovery_domain_t, lock))
+#define ranked_spinlock_release(lock_ptr, flags) \
+	discovery_lock_release(\
+		container_of(lock_ptr, device_discovery_domain_t, lock), flags)
+
+#define DEVICE_DISCOVERY_OPERATION_CLOSING (UINT32_C(1) << 31)
+#define DEVICE_DISCOVERY_OPERATION_FINALIZING (UINT32_C(1) << 30)
+#define DEVICE_DISCOVERY_OPERATION_CLOSED (UINT32_C(1) << 29)
+#define DEVICE_DISCOVERY_OPERATION_ACTIVE_MASK \
+	(~(DEVICE_DISCOVERY_OPERATION_CLOSING \
+		| DEVICE_DISCOVERY_OPERATION_FINALIZING \
+		| DEVICE_DISCOVERY_OPERATION_CLOSED))
+
+static bool operation_enter(uint32_t *state) {
+	uint32_t observed = atomic_load(state, ATOMIC_ACQUIRE);
+	for(;;) {
+		if(observed & (DEVICE_DISCOVERY_OPERATION_CLOSING
+				| DEVICE_DISCOVERY_OPERATION_FINALIZING
+				| DEVICE_DISCOVERY_OPERATION_CLOSED))
+			return false;
+		if((observed & DEVICE_DISCOVERY_OPERATION_ACTIVE_MASK)
+				== DEVICE_DISCOVERY_OPERATION_ACTIVE_MASK)
+			return false;
+		uint32_t desired = observed + 1;
+		if(atomic_compare_exchange_weak(state, &observed, desired,
+				ATOMIC_ACQUIRE, ATOMIC_RELAXED))
+			return true;
+	}
+}
+
+static void operation_leave(uint32_t *state) {
+	atomic_sub_fetch(state, 1, ATOMIC_RELEASE);
+}
+
+static bool operation_claim_close(uint32_t *state) {
+	uint32_t observed = atomic_load(state, ATOMIC_ACQUIRE);
+	for(;;) {
+		if(observed & DEVICE_DISCOVERY_OPERATION_CLOSED) return false;
+		if(observed & DEVICE_DISCOVERY_OPERATION_FINALIZING) return false;
+		if(observed & DEVICE_DISCOVERY_OPERATION_CLOSING)
+			break;
+		uint32_t desired = observed | DEVICE_DISCOVERY_OPERATION_CLOSING;
+		if(atomic_compare_exchange_weak(state, &observed, desired,
+				ATOMIC_ACQ_REL, ATOMIC_ACQUIRE)) {
+			observed = desired;
+			break;
+		}
+	}
+	if(observed & DEVICE_DISCOVERY_OPERATION_ACTIVE_MASK) return false;
+	uint32_t expected = DEVICE_DISCOVERY_OPERATION_CLOSING;
+	return atomic_compare_exchange_strong(state, &expected,
+		DEVICE_DISCOVERY_OPERATION_CLOSING
+			| DEVICE_DISCOVERY_OPERATION_FINALIZING,
+		ATOMIC_ACQ_REL, ATOMIC_ACQUIRE);
+}
+
+static bool identity_equal(const zero_experimental_device_identity_t *a,
+		const zero_experimental_device_identity_t *b) {
+	return a->low == b->low && a->high == b->high;
+}
+
+static bool identity_valid(const zero_experimental_device_identity_t *identity) {
+	return identity && (identity->low != 0 || identity->high != 0);
+}
+
+static device_discovery_slot_t *find_slot(device_discovery_domain_t *domain,
+		const zero_experimental_device_identity_t *identity) {
+	for(uint32_t i = 0; i < DEVICE_DISCOVERY_MAX_DEVICES; i++)
+		if(domain->slots[i].used
+				&& identity_equal(&domain->slots[i].publication.identity, identity))
+			return &domain->slots[i];
+	return NULL;
+}
+
+void device_discovery_domain_init(device_discovery_domain_t *domain) {
+	if(!domain) return;
+	memset(domain, 0, sizeof(*domain));
+	ranked_spinlock_init(&domain->lock, LOCK_RANK_DEVICE_DISCOVERY,
+		"device.discovery");
+	domain->live = true;
+	domain->implementation_refs = 1;
+}
+
+void device_discovery_domain_kill(device_discovery_domain_t *domain) {
+	if(!domain) return;
+	irq_flags_t flags = ranked_spinlock_acquire(&domain->lock);
+	domain->live = false;
+	ranked_spinlock_release(&domain->lock, flags);
+}
+
+bool device_discovery_domain_release(device_discovery_domain_t *domain) {
+	if(!domain) return true;
+	irq_flags_t flags = ranked_spinlock_acquire(&domain->lock);
+	if(domain->live || domain->implementation_refs != 1) {
+		ranked_spinlock_release(&domain->lock, flags);
+		return false;
+	}
+	domain->implementation_refs--;
+	bool released = domain->implementation_refs == 0;
+	ranked_spinlock_release(&domain->lock, flags);
+	return released;
+}
+
+static int validate_resource(const device_discovery_resource_t *resource) {
+	if(resource->key == 0 || resource->length == 0
+			|| resource->operation_rights == 0
+			|| resource->minimum_granularity == 0
+			|| resource->resource_epoch == 0
+			|| resource->flags != 0 || resource->policy_flags != 0)
+		return -EINVAL;
+	switch(resource->type) {
+		case DEVICE_DISCOVERY_RESOURCE_PIO:
+			if(resource->operation_rights
+					& ~ZERO_EXPERIMENTAL_DEVICE_PIO_RIGHT_MASK
+					|| resource->minimum_granularity != 1
+					|| resource->policy0 == 0
+					|| (resource->policy0
+						& ~ZERO_EXPERIMENTAL_DEVICE_PIO_WIDTH_MASK)
+					|| resource->policy1 != 0
+					|| resource->detail.pio.base > UINT64_MAX - resource->length
+					|| resource->detail.pio.length != resource->length
+					|| resource->detail.pio.width_mask != resource->policy0)
+				return -ENOTSUP;
+			break;
+		case DEVICE_DISCOVERY_RESOURCE_MMIO:
+			if(resource->operation_rights
+					!= ZERO_EXPERIMENTAL_DEVICE_MMIO_RIGHT_MAP
+					|| (resource->minimum_granularity & 4095)
+					|| resource->length % resource->minimum_granularity != 0
+					|| resource->policy0 != resource->minimum_granularity
+					|| resource->policy1
+						!= ZERO_EXPERIMENTAL_DEVICE_MMIO_CACHE_UC
+					|| (resource->detail.mmio.physical_base
+						% resource->minimum_granularity) != 0
+					|| resource->detail.mmio.physical_base
+						> UINT64_MAX - resource->length
+					|| resource->detail.mmio.length != resource->length
+					|| resource->detail.mmio.page_granularity
+						!= resource->minimum_granularity
+					|| resource->detail.mmio.cache_policy
+						!= ZERO_EXPERIMENTAL_DEVICE_MMIO_CACHE_UC)
+				return -ENOTSUP;
+			break;
+		case DEVICE_DISCOVERY_RESOURCE_IRQ:
+			if(resource->operation_rights
+					& ~ZERO_EXPERIMENTAL_DEVICE_IRQ_RIGHT_MASK
+					|| resource->minimum_granularity != 1
+					|| resource->policy0
+						!= ZERO_EXPERIMENTAL_DEVICE_IRQ_POLICY_LEVEL_SERVICE
+					|| resource->policy1 != 0
+					|| resource->detail.irq.route_kind
+						!= ZERO_EXPERIMENTAL_DEVICE_IRQ_ROUTE_GSI
+					|| (resource->detail.irq.trigger
+						!= ZERO_EXPERIMENTAL_DEVICE_IRQ_TRIGGER_LEVEL
+						&& resource->detail.irq.trigger
+							!= ZERO_EXPERIMENTAL_DEVICE_IRQ_TRIGGER_EDGE)
+					|| (resource->detail.irq.polarity
+						!= ZERO_EXPERIMENTAL_DEVICE_IRQ_POLARITY_HIGH
+						&& resource->detail.irq.polarity
+							!= ZERO_EXPERIMENTAL_DEVICE_IRQ_POLARITY_LOW))
+				return -ENOTSUP;
+			break;
+		default:
+			return -ENOTSUP;
+	}
+	return 0;
+}
+
+int device_discovery_publish(device_discovery_domain_t *domain,
+		const device_discovery_publication_t *publication) {
+	if(!domain || !publication || !identity_valid(&publication->identity)
+			|| !identity_valid(&publication->class_identity)
+			|| publication->generation == 0
+			|| publication->resource_count > DEVICE_DISCOVERY_MAX_RESOURCES
+			|| publication->property_count > DEVICE_DISCOVERY_MAX_PROPERTIES
+			|| (publication->flags & ~ZERO_EXPERIMENTAL_DEVICE_FLAG_MASK))
+		return -EINVAL;
+	irq_flags_t flags = ranked_spinlock_acquire(&domain->lock);
+	if(!domain->live) {
+		ranked_spinlock_release(&domain->lock, flags);
+		return -EPERM;
+	}
+	device_discovery_slot_t *slot = find_slot(domain, &publication->identity);
+	if(slot && publication->generation <= slot->generation_floor) {
+		ranked_spinlock_release(&domain->lock, flags);
+		return -ESTALE;
+	}
+	if(!slot) {
+		for(uint32_t i = 0; i < DEVICE_DISCOVERY_MAX_DEVICES; i++)
+			if(!domain->slots[i].used) {
+				slot = &domain->slots[i];
+				break;
+			}
+	}
+	for(uint16_t i = 0; i < publication->property_count; i++) {
+		const device_discovery_property_t *property = &publication->properties[i];
+		bool valid = property->namespace_id
+			== ZERO_EXPERIMENTAL_DEVICE_PROPERTY_NAMESPACE_PLATFORM
+			? property->key == ZERO_EXPERIMENTAL_DEVICE_PROPERTY_PLATFORM_INSTANCE
+			: property->namespace_id
+				== ZERO_EXPERIMENTAL_DEVICE_PROPERTY_NAMESPACE_PCI
+				&& property->key >= ZERO_EXPERIMENTAL_DEVICE_PROPERTY_PCI_VENDOR_ID
+				&& property->key <= ZERO_EXPERIMENTAL_DEVICE_PROPERTY_PCI_PROG_IF;
+		if(!valid) {
+			ranked_spinlock_release(&domain->lock, flags);
+			return -ENOTSUP;
+		}
+		if(i != 0) {
+			const device_discovery_property_t *prior
+				= &publication->properties[i - 1];
+			if(property->namespace_id < prior->namespace_id
+					|| (property->namespace_id == prior->namespace_id
+						&& property->key <= prior->key)) {
+				ranked_spinlock_release(&domain->lock, flags);
+				return -EINVAL;
+			}
+		}
+	}
+	if(!slot) {
+		ranked_spinlock_release(&domain->lock, flags);
+		return -ENOSPC;
+	}
+	for(uint16_t i = 0; i < publication->resource_count; i++) {
+		const device_discovery_resource_t *resource = &publication->resources[i];
+		int resource_ret = validate_resource(resource);
+		if(resource_ret != 0) {
+			ranked_spinlock_release(&domain->lock, flags);
+			return resource_ret;
+		}
+		if(i != 0 && publication->resources[i - 1].key >= resource->key) {
+			ranked_spinlock_release(&domain->lock, flags);
+			return publication->resources[i - 1].key == resource->key
+				? -EEXIST : -EINVAL;
+		}
+	}
+	if(domain->next_publication_ticket == UINT64_MAX
+			|| domain->topology_generation == UINT64_MAX) {
+		ranked_spinlock_release(&domain->lock, flags);
+		return -EOVERFLOW;
+	}
+	uint64_t ticket = domain->next_publication_ticket + 1;
+	domain->next_publication_ticket = ticket;
+	domain->topology_generation++;
+	slot->publication = *publication;
+	slot->publication.topology_generation = domain->topology_generation;
+	slot->generation_floor = publication->generation;
+	slot->publication_ticket = ticket;
+	slot->used = true;
+	slot->present = true;
+	ranked_spinlock_release(&domain->lock, flags);
+	return 0;
+}
+
+int device_discovery_remove(device_discovery_domain_t *domain,
+		const zero_experimental_device_identity_t *identity) {
+	if(!domain || !identity_valid(identity)) return -EINVAL;
+	irq_flags_t flags = ranked_spinlock_acquire(&domain->lock);
+	if(!domain->live) {
+		ranked_spinlock_release(&domain->lock, flags);
+		return -EPERM;
+	}
+	device_discovery_slot_t *slot = find_slot(domain, identity);
+	if(!slot || !slot->present) {
+		ranked_spinlock_release(&domain->lock, flags);
+		return -ENODEV;
+	}
+	if(domain->next_publication_ticket == UINT64_MAX
+			|| domain->topology_generation == UINT64_MAX) {
+		ranked_spinlock_release(&domain->lock, flags);
+		return -EOVERFLOW;
+	}
+	uint64_t ticket = domain->next_publication_ticket + 1;
+	domain->next_publication_ticket = ticket;
+	domain->topology_generation++;
+	slot->present = false;
+	slot->publication_ticket = ticket;
+	ranked_spinlock_release(&domain->lock, flags);
+	return 0;
+}
+
+int device_discovery_scan_open(device_discovery_domain_t *domain,
+		bool include_hardware_details, device_discovery_scan_t *scan) {
+	if(!domain || !scan) return -EINVAL;
+	irq_flags_t flags = ranked_spinlock_acquire(&domain->lock);
+	if(!domain->live) {
+		ranked_spinlock_release(&domain->lock, flags);
+		return -EPERM;
+	}
+	if(domain->live_scans >= DEVICE_DISCOVERY_MAX_SCANS) {
+		ranked_spinlock_release(&domain->lock, flags);
+		return -EDQUOT;
+	}
+	memset(scan, 0, sizeof(*scan));
+	scan->domain = domain;
+	scan->next_ticket = 1;
+	scan->open = true;
+	scan->include_hardware_details = include_hardware_details;
+	domain->live_scans++;
+	domain->implementation_refs++;
+	ranked_spinlock_release(&domain->lock, flags);
+	return 0;
+}
+
+bool device_discovery_scan_close(device_discovery_scan_t *scan) {
+	if(!scan) return true;
+	if(atomic_load(&scan->operation_state, ATOMIC_ACQUIRE)
+			& DEVICE_DISCOVERY_OPERATION_CLOSED)
+		return true;
+	if(!operation_claim_close(&scan->operation_state)) return false;
+	device_discovery_domain_t *domain = scan->domain;
+	if(!domain) {
+		atomic_store(&scan->operation_state, DEVICE_DISCOVERY_OPERATION_CLOSED,
+			ATOMIC_RELEASE);
+		return true;
+	}
+	irq_flags_t flags = ranked_spinlock_acquire(&domain->lock);
+	if(!scan->open) {
+		ranked_spinlock_release(&domain->lock, flags);
+		scan->domain = NULL;
+		atomic_store(&scan->operation_state, DEVICE_DISCOVERY_OPERATION_CLOSED,
+			ATOMIC_RELEASE);
+		return true;
+	}
+	if(domain->live_scans == 0 || domain->implementation_refs <= 1) {
+		ranked_spinlock_release(&domain->lock, flags);
+		return false;
+	}
+	domain->live_scans--;
+	domain->implementation_refs--;
+	scan->open = false;
+	scan->domain = NULL;
+	ranked_spinlock_release(&domain->lock, flags);
+	atomic_store(&scan->operation_state, DEVICE_DISCOVERY_OPERATION_CLOSED,
+		ATOMIC_RELEASE);
+	return true;
+}
+
+static int append_record(device_discovery_view_t *view, const void *record,
+		uint32_t span) {
+	if(view->record_bytes > DEVICE_DISCOVERY_MAX_RECORD_BYTES - span)
+		return -E2BIG;
+	memcpy(view->records + view->record_bytes, record, span);
+	view->record_bytes += span;
+	return 0;
+}
+
+static int build_view(device_discovery_domain_t *domain,
+		const device_discovery_slot_t *slot, bool include_hardware_details,
+		device_discovery_view_t *view) {
+	if(domain->live_views >= DEVICE_DISCOVERY_MAX_VIEWS) return -EDQUOT;
+	memset(view, 0, sizeof(*view));
+	zero_experimental_device_summary_record_t summary = {
+		.header = {
+			.type = ZERO_EXPERIMENTAL_DEVICE_RECORD_DEVICE_SUMMARY,
+			.flags = ZERO_EXPERIMENTAL_DEVICE_RECORD_CRITICAL,
+			.size = sizeof(summary),
+		},
+		.identity = slot->publication.identity,
+		.generation = slot->publication.generation,
+		.topology_generation = slot->publication.topology_generation,
+		.class_identity = slot->publication.class_identity,
+		.flags = slot->publication.flags,
+		.resource_count = slot->publication.resource_count,
+		.property_count = slot->publication.property_count,
+	};
+	int ret = append_record(view, &summary, sizeof(summary));
+	if(ret != 0) return ret;
+	for(uint16_t i = 0; i < slot->publication.property_count; i++) {
+		const device_discovery_property_t *property
+			= &slot->publication.properties[i];
+		zero_experimental_device_property_u32_record_t record = {
+			.header = {
+				.type = ZERO_EXPERIMENTAL_DEVICE_RECORD_DEVICE_PROPERTY,
+				.size = 36,
+			},
+			.namespace_id = property->namespace_id,
+			.key = property->key,
+			.value_type = ZERO_EXPERIMENTAL_DEVICE_PROPERTY_VALUE_U32,
+			.value_length = 4,
+			.value = property->value,
+		};
+		ret = append_record(view, &record, sizeof(record));
+		if(ret != 0) return ret;
+	}
+	for(uint16_t i = 0; i < slot->publication.resource_count; i++) {
+		const device_discovery_resource_t *resource
+			= &slot->publication.resources[i];
+		zero_experimental_device_view_resource_record_t record = {
+			.header = {
+				.type = ZERO_EXPERIMENTAL_DEVICE_RECORD_VIEW_RESOURCE,
+				.flags = ZERO_EXPERIMENTAL_DEVICE_RECORD_CRITICAL,
+				.size = sizeof(record),
+			},
+			.resource_key = resource->key,
+			.resource_type = resource->type,
+			.resource_flags = resource->flags,
+			.policy_flags = resource->policy_flags,
+			.operation_rights = resource->operation_rights,
+			.logical_length = resource->length,
+			.minimum_granularity = resource->minimum_granularity,
+			.policy0 = resource->policy0,
+			.policy1 = resource->policy1,
+			.owning_identity = slot->publication.identity,
+			.owning_generation = slot->publication.generation,
+			.resource_epoch = resource->resource_epoch,
+		};
+		ret = append_record(view, &record, sizeof(record));
+		if(ret != 0) return ret;
+		if(!include_hardware_details) continue;
+		if(resource->type == DEVICE_DISCOVERY_RESOURCE_PIO) {
+			zero_experimental_device_pio_detail_record_t detail = {
+				.header = {
+					.type = ZERO_EXPERIMENTAL_DEVICE_RECORD_PIO_DETAIL,
+					.flags = ZERO_EXPERIMENTAL_DEVICE_RECORD_CRITICAL
+						| ZERO_EXPERIMENTAL_DEVICE_RECORD_PRIVILEGED_DETAIL,
+					.size = sizeof(detail),
+				},
+				.resource_key = resource->key,
+				.base = resource->detail.pio.base,
+				.length = resource->detail.pio.length,
+				.width_mask = resource->detail.pio.width_mask,
+			};
+			ret = append_record(view, &detail, sizeof(detail));
+		} else if(resource->type == DEVICE_DISCOVERY_RESOURCE_MMIO) {
+			zero_experimental_device_mmio_detail_record_t detail = {
+				.header = {
+					.type = ZERO_EXPERIMENTAL_DEVICE_RECORD_MMIO_DETAIL,
+					.flags = ZERO_EXPERIMENTAL_DEVICE_RECORD_CRITICAL
+						| ZERO_EXPERIMENTAL_DEVICE_RECORD_PRIVILEGED_DETAIL,
+					.size = sizeof(detail),
+				},
+				.resource_key = resource->key,
+				.physical_base = resource->detail.mmio.physical_base,
+				.length = resource->detail.mmio.length,
+				.page_granularity = resource->detail.mmio.page_granularity,
+				.cache_policy = resource->detail.mmio.cache_policy,
+			};
+			ret = append_record(view, &detail, sizeof(detail));
+		} else {
+			zero_experimental_device_irq_detail_record_t detail = {
+				.header = {
+					.type = ZERO_EXPERIMENTAL_DEVICE_RECORD_IRQ_DETAIL,
+					.flags = ZERO_EXPERIMENTAL_DEVICE_RECORD_CRITICAL
+						| ZERO_EXPERIMENTAL_DEVICE_RECORD_PRIVILEGED_DETAIL,
+					.size = sizeof(detail),
+				},
+				.resource_key = resource->key,
+				.route_kind = resource->detail.irq.route_kind,
+				.source = resource->detail.irq.source,
+				.trigger = resource->detail.irq.trigger,
+				.polarity = resource->detail.irq.polarity,
+			};
+			ret = append_record(view, &detail, sizeof(detail));
+		}
+		if(ret != 0) return ret;
+	}
+	view->domain = domain;
+	view->identity = slot->publication.identity;
+	view->generation = slot->publication.generation;
+	view->open = true;
+	domain->live_views++;
+	domain->implementation_refs++;
+	return 0;
+}
+
+int device_discovery_scan_next(device_discovery_scan_t *scan,
+		device_discovery_view_t *view) {
+	int ret = device_discovery_scan_prepare_next(scan, view);
+	if(ret != 1) return ret;
+	ret = device_discovery_scan_finish_next(scan, true);
+	if(ret != 0) {
+		device_discovery_view_close(view);
+		return ret;
+	}
+	return 1;
+}
+
+int device_discovery_scan_probe_next(device_discovery_scan_t *scan) {
+	if(!scan) return -EINVAL;
+	if(!operation_enter(&scan->operation_state)) return -EBADF;
+	device_discovery_domain_t *domain = scan->domain;
+	if(!domain) {
+		operation_leave(&scan->operation_state);
+		return -EBADF;
+	}
+	irq_flags_t flags = ranked_spinlock_acquire(&domain->lock);
+	if(!scan->open) {
+		ranked_spinlock_release(&domain->lock, flags);
+		operation_leave(&scan->operation_state);
+		return -EBADF;
+	}
+	if(!domain->live) {
+		ranked_spinlock_release(&domain->lock, flags);
+		operation_leave(&scan->operation_state);
+		return -EPERM;
+	}
+	if(scan->next_pending) {
+		ranked_spinlock_release(&domain->lock, flags);
+		operation_leave(&scan->operation_state);
+		return -EBUSY;
+	}
+	if(scan->end) {
+		ranked_spinlock_release(&domain->lock, flags);
+		operation_leave(&scan->operation_state);
+		return 0;
+	}
+	for(uint32_t i = 0; i < DEVICE_DISCOVERY_MAX_DEVICES; i++) {
+		device_discovery_slot_t *slot = &domain->slots[i];
+		if(slot->used && slot->present
+				&& slot->publication_ticket >= scan->next_ticket) {
+			ranked_spinlock_release(&domain->lock, flags);
+			operation_leave(&scan->operation_state);
+			return 1;
+		}
+	}
+	scan->end = true;
+	ranked_spinlock_release(&domain->lock, flags);
+	operation_leave(&scan->operation_state);
+	return 0;
+}
+
+int device_discovery_scan_prepare_next(device_discovery_scan_t *scan,
+		device_discovery_view_t *view) {
+	if(!scan || !view) return -EINVAL;
+	if(!operation_enter(&scan->operation_state)) return -EBADF;
+	device_discovery_domain_t *domain = scan->domain;
+	if(!domain) {
+		operation_leave(&scan->operation_state);
+		return -EBADF;
+	}
+	irq_flags_t flags = ranked_spinlock_acquire(&domain->lock);
+	if(!scan->open) {
+		ranked_spinlock_release(&domain->lock, flags);
+		operation_leave(&scan->operation_state);
+		return -EBADF;
+	}
+	if(!domain->live) {
+		ranked_spinlock_release(&domain->lock, flags);
+		operation_leave(&scan->operation_state);
+		return -EPERM;
+	}
+	if(scan->next_pending) {
+		ranked_spinlock_release(&domain->lock, flags);
+		operation_leave(&scan->operation_state);
+		return -EBUSY;
+	}
+	if(scan->end) {
+		ranked_spinlock_release(&domain->lock, flags);
+		operation_leave(&scan->operation_state);
+		return 0;
+	}
+	device_discovery_slot_t *selected = NULL;
+	for(uint32_t i = 0; i < DEVICE_DISCOVERY_MAX_DEVICES; i++) {
+		device_discovery_slot_t *slot = &domain->slots[i];
+		if(!slot->used || !slot->present
+				|| slot->publication_ticket < scan->next_ticket)
+			continue;
+		if(!selected || slot->publication_ticket < selected->publication_ticket)
+			selected = slot;
+	}
+	if(!selected) {
+		scan->end = true;
+		ranked_spinlock_release(&domain->lock, flags);
+		operation_leave(&scan->operation_state);
+		return 0;
+	}
+	int ret = build_view(domain, selected,
+		scan->include_hardware_details, view);
+	if(ret != 0) {
+		ranked_spinlock_release(&domain->lock, flags);
+		operation_leave(&scan->operation_state);
+		return ret;
+	}
+	scan->next_pending = true;
+	scan->pending_ticket = selected->publication_ticket;
+	ranked_spinlock_release(&domain->lock, flags);
+	operation_leave(&scan->operation_state);
+	return 1;
+}
+
+int device_discovery_scan_finish_next(device_discovery_scan_t *scan,
+		bool commit) {
+	if(!scan) return -EINVAL;
+	if(!operation_enter(&scan->operation_state)) return -EBADF;
+	device_discovery_domain_t *domain = scan->domain;
+	if(!domain) {
+		operation_leave(&scan->operation_state);
+		return -EBADF;
+	}
+	irq_flags_t flags = ranked_spinlock_acquire(&domain->lock);
+	if(!scan->open || !scan->next_pending) {
+		ranked_spinlock_release(&domain->lock, flags);
+		operation_leave(&scan->operation_state);
+		return -EINVAL;
+	}
+	if(commit) {
+		if(scan->pending_ticket == UINT64_MAX) scan->end = true;
+		else scan->next_ticket = scan->pending_ticket + 1;
+	}
+	scan->next_pending = false;
+	scan->pending_ticket = 0;
+	ranked_spinlock_release(&domain->lock, flags);
+	operation_leave(&scan->operation_state);
+	return 0;
+}
+
+bool device_discovery_view_close(device_discovery_view_t *view) {
+	if(!view) return true;
+	if(atomic_load(&view->operation_state, ATOMIC_ACQUIRE)
+			& DEVICE_DISCOVERY_OPERATION_CLOSED)
+		return true;
+	if(!operation_claim_close(&view->operation_state)) return false;
+	device_discovery_domain_t *domain = view->domain;
+	if(!domain) {
+		atomic_store(&view->operation_state, DEVICE_DISCOVERY_OPERATION_CLOSED,
+			ATOMIC_RELEASE);
+		return true;
+	}
+	irq_flags_t flags = ranked_spinlock_acquire(&domain->lock);
+	if(!view->open) {
+		ranked_spinlock_release(&domain->lock, flags);
+		view->domain = NULL;
+		atomic_store(&view->operation_state, DEVICE_DISCOVERY_OPERATION_CLOSED,
+			ATOMIC_RELEASE);
+		return true;
+	}
+	if(domain->live_views == 0 || domain->implementation_refs <= 1) {
+		ranked_spinlock_release(&domain->lock, flags);
+		return false;
+	}
+	domain->live_views--;
+	domain->implementation_refs--;
+	view->open = false;
+	view->domain = NULL;
+	ranked_spinlock_release(&domain->lock, flags);
+	atomic_store(&view->operation_state, DEVICE_DISCOVERY_OPERATION_CLOSED,
+		ATOMIC_RELEASE);
+	return true;
+}
+
+int device_discovery_view_describe(device_discovery_view_t *view,
+		uint32_t cursor, void *buffer, uint32_t capacity, uint32_t flags) {
+	if(!view || flags != 0 || (cursor & 7)) return -EINVAL;
+	if(!operation_enter(&view->operation_state)) return -EBADF;
+	device_discovery_domain_t *domain = view->domain;
+	if(!domain) {
+		operation_leave(&view->operation_state);
+		return -EBADF;
+	}
+	irq_flags_t lock_flags = ranked_spinlock_acquire(&domain->lock);
+	if(!view->open) {
+		ranked_spinlock_release(&domain->lock, lock_flags);
+		operation_leave(&view->operation_state);
+		return -EBADF;
+	}
+	if(cursor == view->record_bytes) {
+		ranked_spinlock_release(&domain->lock, lock_flags);
+		operation_leave(&view->operation_state);
+		return 0;
+	}
+	if(cursor > view->record_bytes) {
+		ranked_spinlock_release(&domain->lock, lock_flags);
+		operation_leave(&view->operation_state);
+		return -EINVAL;
+	}
+	uint32_t current = 0;
+	while(current < view->record_bytes) {
+		zero_experimental_device_record_header_t header;
+		memcpy(&header, view->records + current, sizeof(header));
+		uint32_t span = (header.size + 7) & ~7U;
+		if(current == cursor) {
+			if(capacity == 0) {
+				ranked_spinlock_release(&domain->lock, lock_flags);
+				operation_leave(&view->operation_state);
+				return (int)span;
+			}
+			if(!buffer) {
+				ranked_spinlock_release(&domain->lock, lock_flags);
+				operation_leave(&view->operation_state);
+				return -EFAULT;
+			}
+			if(capacity < span) {
+				ranked_spinlock_release(&domain->lock, lock_flags);
+				operation_leave(&view->operation_state);
+				return -EMSGSIZE;
+			}
+			memcpy(buffer, view->records + current, span);
+			ranked_spinlock_release(&domain->lock, lock_flags);
+			operation_leave(&view->operation_state);
+			return (int)span;
+		}
+		current += span;
+	}
+	ranked_spinlock_release(&domain->lock, lock_flags);
+	operation_leave(&view->operation_state);
+	return -EINVAL;
+}
+
+int device_discovery_view_revalidate(device_discovery_view_t *view) {
+	if(!view) return -EINVAL;
+	if(!operation_enter(&view->operation_state)) return -EBADF;
+	device_discovery_domain_t *domain = view->domain;
+	if(!domain) {
+		operation_leave(&view->operation_state);
+		return -EBADF;
+	}
+	irq_flags_t flags = ranked_spinlock_acquire(&domain->lock);
+	if(!view->open) {
+		ranked_spinlock_release(&domain->lock, flags);
+		operation_leave(&view->operation_state);
+		return -EBADF;
+	}
+	if(!domain->live) {
+		ranked_spinlock_release(&domain->lock, flags);
+		operation_leave(&view->operation_state);
+		return -EPERM;
+	}
+	device_discovery_slot_t *slot = find_slot(domain, &view->identity);
+	if(!slot || !slot->present) {
+		ranked_spinlock_release(&domain->lock, flags);
+		operation_leave(&view->operation_state);
+		return -ENODEV;
+	}
+	if(slot->publication.generation != view->generation) {
+		ranked_spinlock_release(&domain->lock, flags);
+		operation_leave(&view->operation_state);
+		return -ESTALE;
+	}
+	ranked_spinlock_release(&domain->lock, flags);
+	operation_leave(&view->operation_state);
+	return 0;
+}

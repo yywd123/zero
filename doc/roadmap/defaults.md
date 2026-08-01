@@ -110,7 +110,7 @@ THREAD_TERMINATE
 
 - 当前 CPU 最低能力采用通用 x86-64 标量基线，只支持 64 位内核和 64 位用户态；
   x86-64-v2 是未来可评估的提升项，必须与编译参数和启动 CPUID gate 同步。完整契约见
-  `doc/dev/cpu-baseline.md`。
+  `doc/implementation/x86-64-cpu-baseline.md`。
 - Phase 1 先使用 FXSAVE/FXRSTOR-compatible 内部抽象和 eager thread context switching。
 - XSAVE、AVX、PCID、x2APIC和1 GiB page是运行时探测的可选能力。LA57当前明确不支持：boot检测
   到已启用的五级分页会panic，未来实现必须重新设计真实PML5 root和kernel-entry传播。
@@ -194,11 +194,11 @@ THREAD_TERMINATE
 
 - IPC 无 WAIT flag 即 nonblocking；WAIT 使用 absolute monotonic deadline，`UINT64_MAX` 表示无限等待。
 - 同优先级 waiter FIFO wake-one；scheduler 决定实际运行顺序。
-- Phase 3 V1 每 thread 同时只允许一个 active blocking kernel wait registration。
+- Experimental Wait/Endpoint epoch 1每thread同时只允许一个active blocking kernel wait registration。
 - wake 后从头重新验证/重试，不跨 sleep 保存 capability reservation 或 user-copy descriptor。
-- Phase 3 V1 不实现 signal interruption/`-EINTR`。
+- Experimental Wait epoch 1不实现signal interruption/`-EINTR`。
 - WRITABLE readiness 必须针对完整请求的 message、attachment 和 quota admission，而不是仅有一个空 slot。
-- Endpoint V1 使用单 mailbox kobject，以 SEND/RECEIVE/SHUTDOWN/INSPECT rights 分权。
+- Experimental Endpoint epoch 1使用单mailbox kobject，以SEND/RECEIVE/SHUTDOWN/INSPECT rights分权。
 - capability close 不等于 endpoint shutdown；shutdown 是显式 peer-visible object operation。
 - 显式 wait cancel 使用一次性 wait-token capability，支持 cancel-before-arm且不可复用。
 - memory attachment 只接受 immutable memory-slice capability；slice 是内核强制 range/protection
@@ -232,12 +232,20 @@ THREAD_TERMINATE
 
 ## Device 默认值
 
-- 内核保留可信最小 device/resource/generation snapshot；ring 3 device manager维护丰富镜像、匹配和策略。
-- descriptor 使用 size/version/type 的 versioned TLV 或等价可跳过格式。
-- driver bootstrap 同时获得 aggregate claim capability 和预派生的最小 resource capabilities。
+- Device V1 snapshot/index/token/逐资源derive workflow已被取代；Experimental Device epoch 1字段级
+  契约和实现已完成当前review，但尚未promotion到stable namespace，不保留旧接口兼容层。
+- 内核保留可信 device/resource/generation authority；ring 3 device manager维护丰富镜像、匹配和策略。
+- discovery 使用 scan handle 和 inspect-only device handle；公共 record 使用扁平、可跳过的有界 framing，
+  不暴露固定容量 nested descriptor 或 kernel index。
+- proposal 是 immutable capability-visible review object；claim commit原子验证proposal、建立ownership并安装
+  claim/resource bundle authority，不能要求调用者在accept后手工逐项derive和rollback。
+- driver bootstrap 原子获得 claim、resource bundle和启动所需其他capability；typed PIO/MMIO/IRQ authority从
+  bundle按已审查selector打开，不信任裸port、physical address、GSI或resource index。
 - shared controller 默认由专用代理 service拥有；只有硬件可证明隔离时才派生 subresource。
 - hotplug/remove：event -> QUIESCING -> absolute deadline -> forced revoke -> generation update。
-- claim 使用 query proposal + generation/token，再显式 accept；topology变化使 token失效。
+- topology变化使inspect/proposal失效；用户不可提交裸token作为authority lookup key。
+- revoke是kernel-owned irreversible transaction；停止新operation、硬件neutralize、unmap、TLB ACK、lease释放
+  和generation commit由kernel持有cleanup debt并最终推进。
 - no-IOMMU unsafe group 标记 `TRUSTED_UNISOLATED`，默认拒绝普通不可信 driver。
 - hotplug 改变 group topology 时强制 whole-group revoke/recompute。
 - isolation group与 reset group内部独立保存，实际 claim group取所有不可分约束的安全闭包。

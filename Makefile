@@ -8,9 +8,15 @@ SOURCE_DATE_EPOCH ?= $(shell git log -1 --format=%ct 2>/dev/null || echo 0)
 
 QEMU_EXTRA_ARGS ?=
 QEMU_INTEGRATION_TEST ?= 0
+ZERO_DEVICE_V1_REGRESSION ?= 0
 QEMU_TEST_SEED ?= 1
 QEMU_TEST_ITERATIONS ?= 100
 QEMU_TEST_INJECT_MASK ?= 0
+QEMU_ACTIVE_DEVICE_ONLY ?= 0
+QEMU_ENDPOINT_ONLY ?= 0
+QEMU_WAIT_OPERATION_ONLY ?= 0
+QEMU_WAITSET_ONLY ?= 0
+QEMU_CALL_COMPLETION_ONLY ?= 0
 
 GIT_DESCRIBE := $(shell git describe --tags --always --dirty 2>/dev/null || echo unknown)
 BUILD_ID ?= $(if $(GIT_DESCRIBE),$(subst -,_,git_$(GIT_DESCRIBE)),unknown)
@@ -38,26 +44,31 @@ endif
 OVMF_PATH ?= ./OVMF_CODE_4M.fd
 
 OUTPUT_DIR := output
-OBJ_VARIANT := -$(TOOLCHAIN_ID)$(if $(filter 1,$(QEMU_INTEGRATION_TEST)),-qemu-integration-s$(QEMU_TEST_SEED)-n$(QEMU_TEST_ITERATIONS)-i$(QEMU_TEST_INJECT_MASK),)
+OBJ_VARIANT := -$(TOOLCHAIN_ID)$(if $(filter 1,$(QEMU_INTEGRATION_TEST)),-qemu-integration-s$(QEMU_TEST_SEED)-n$(QEMU_TEST_ITERATIONS)-i$(QEMU_TEST_INJECT_MASK),)$(if $(filter 1,$(QEMU_ACTIVE_DEVICE_ONLY)),-active-device-only,)$(if $(filter 1,$(QEMU_ENDPOINT_ONLY)),-endpoint-only,)$(if $(filter 1,$(QEMU_WAIT_OPERATION_ONLY)),-wait-operation-only,)$(if $(filter 1,$(QEMU_WAITSET_ONLY)),-waitset-only,)$(if $(filter 1,$(QEMU_CALL_COMPLETION_ONLY)),-call-completion-only,)$(if $(filter 1,$(ZERO_DEVICE_V1_REGRESSION)),-device-v1-regression,)
 OBJ_DIR := $(OUTPUT_DIR)/obj/$(BUILD_MODE)/$(ARCH)$(OBJ_VARIANT)
 ESP_DIR := $(OUTPUT_DIR)/esp/$(BUILD_MODE)/$(ARCH)$(OBJ_VARIANT)
 CONFIG_STAMP := $(OBJ_DIR)/.build-config
 PRODUCTION_INIT_BIN := $(OBJ_DIR)/src/arch/$(ARCH)/bin/production_init.bin
 PRODUCTION_INIT_ELF := $(OBJ_DIR)/src/arch/$(ARCH)/bin/production_init.elf
 PRODUCTION_INIT_START_OBJ := $(OBJ_DIR)/src/arch/$(ARCH)/bin/production_init.nasm.o
-PRODUCTION_INIT_C_OBJ := $(OBJ_DIR)/user/production_init.c.o
-PRODUCTION_INIT_RUNTIME_OBJ := $(OBJ_DIR)/user/runtime.c.o
-PRODUCTION_INIT_REGISTRY_BACKEND_OBJ := $(OBJ_DIR)/user/registry_backend_v1.c.o
-PRODUCTION_INIT_REGISTRY_ACTOR_OBJ := $(OBJ_DIR)/user/registry_actor_v1.c.o
-PRODUCTION_INIT_REGISTRY_CORE_OBJ := $(OBJ_DIR)/user/registry_v1.c.o
-PRODUCTION_INIT_REGISTRY_WIRE_OBJ := $(OBJ_DIR)/user/registry_v1_wire.c.o
-PRODUCTION_INIT_SUPERVISOR_OBJ := $(OBJ_DIR)/user/supervisor_v1.c.o
+PRODUCTION_INIT_C_OBJ := $(OBJ_DIR)/user/init/production_init.c.o
+PRODUCTION_INIT_RUNTIME_OBJ := $(OBJ_DIR)/user/runtime/runtime.c.o
+DEVICE_V1_REGRESSION_RUNTIME_OBJ := \
+	$(OBJ_DIR)/regression/user/device_v1_regression_runtime.c.o
+PRODUCTION_INIT_REGISTRY_BACKEND_OBJ := \
+	$(OBJ_DIR)/user/service/registry_backend.c.o
+PRODUCTION_INIT_REGISTRY_ACTOR_OBJ := $(OBJ_DIR)/user/service/registry_actor.c.o
+PRODUCTION_INIT_REGISTRY_CORE_OBJ := $(OBJ_DIR)/src/service/registry/registry.c.o
+PRODUCTION_INIT_REGISTRY_WIRE_OBJ := $(OBJ_DIR)/src/service/registry/registry_wire.c.o
+PRODUCTION_INIT_SUPERVISOR_OBJ := $(OBJ_DIR)/src/service/supervisor/supervisor.c.o
 PRODUCTION_INIT_SUPERVISOR_RUNTIME_OBJ := \
-	$(OBJ_DIR)/user/supervisor_runtime_v1.c.o
+	$(OBJ_DIR)/src/service/supervisor/supervisor_runtime.c.o
 PRODUCTION_INIT_SUPERVISOR_BACKEND_OBJ := \
-	$(OBJ_DIR)/user/supervisor_backend_v1.c.o
-PRODUCTION_INIT_NATIVE_IMAGE_OBJ := $(OBJ_DIR)/user/native_image_v1.c.o
-PRODUCTION_INIT_SPAWN_OBJ := $(OBJ_DIR)/user/spawn_v1.c.o
+	$(OBJ_DIR)/user/service/supervisor_backend.c.o
+PRODUCTION_INIT_NATIVE_IMAGE_OBJ := $(OBJ_DIR)/src/service/native_image.c.o
+PRODUCTION_INIT_SPAWN_OBJ := $(OBJ_DIR)/src/service/spawn.c.o
+INTEGRATION_PHASE5_SYNTHETIC_MANAGER_OBJ := \
+	$(OBJ_DIR)/regression/user/synthetic_manager_v1.c.o
 USERSPACE_SERVICE_OBJS := $(PRODUCTION_INIT_REGISTRY_CORE_OBJ) \
 	$(PRODUCTION_INIT_REGISTRY_WIRE_OBJ) \
 	$(PRODUCTION_INIT_SUPERVISOR_OBJ) \
@@ -68,10 +79,27 @@ PRODUCTION_INIT_USER_OBJS := $(PRODUCTION_INIT_RUNTIME_OBJ) \
 	$(PRODUCTION_INIT_REGISTRY_BACKEND_OBJ) \
 	$(PRODUCTION_INIT_REGISTRY_ACTOR_OBJ) \
 	$(PRODUCTION_INIT_SUPERVISOR_BACKEND_OBJ)
-INTEGRATION_PHASE4_BIN := $(OBJ_DIR)/src/arch/$(ARCH)/bin/ring3_phase4_broker.bin
-INTEGRATION_PHASE4_ELF := $(OBJ_DIR)/src/arch/$(ARCH)/bin/ring3_phase4_broker.elf
-INTEGRATION_PHASE4_START_OBJ := $(OBJ_DIR)/src/arch/$(ARCH)/bin/ring3_phase4_broker.nasm.o
-INTEGRATION_PHASE4_C_OBJ := $(OBJ_DIR)/user/integration_phase4.c.o
+REGISTRY_BROKER_BIN := $(OBJ_DIR)/src/arch/$(ARCH)/bin/ring3_registry_broker.bin
+REGISTRY_BROKER_ELF := $(OBJ_DIR)/src/arch/$(ARCH)/bin/ring3_registry_broker.elf
+REGISTRY_BROKER_START_OBJ := \
+	$(OBJ_DIR)/src/arch/$(ARCH)/bin/ring3_registry_broker.nasm.o
+REGISTRY_BROKER_C_OBJ := $(OBJ_DIR)/src/integration/user/registry_broker.c.o
+SYNTHETIC_DRIVER_V1_BIN := $(OBJ_DIR)/src/arch/$(ARCH)/bin/synthetic_driver_v1.bin
+SYNTHETIC_DRIVER_V1_ELF := $(OBJ_DIR)/src/arch/$(ARCH)/bin/synthetic_driver_v1.elf
+SYNTHETIC_DRIVER_V1_START_OBJ := \
+	$(OBJ_DIR)/regression/src/arch/$(ARCH)/bin/synthetic_driver_v1.nasm.o
+SYNTHETIC_DRIVER_V1_C_OBJ := \
+	$(OBJ_DIR)/regression/user/synthetic_driver_v1.c.o
+INTEGRATION_PHASE5_BIN := \
+	$(OBJ_DIR)/src/arch/$(ARCH)/bin/ring3_phase5_synthetic.bin
+INTEGRATION_PHASE5_ELF := \
+	$(OBJ_DIR)/src/arch/$(ARCH)/bin/ring3_phase5_synthetic.elf
+INTEGRATION_PHASE5_START_OBJ := \
+	$(OBJ_DIR)/regression/src/arch/$(ARCH)/bin/ring3_phase5_synthetic.nasm.o
+INTEGRATION_PHASE5_C_OBJ := \
+	$(OBJ_DIR)/regression/user/integration_phase5_synthetic.c.o
+RING3_SYNTHETIC_WAIT_BIN := \
+	$(OBJ_DIR)/src/arch/$(ARCH)/bin/ring3_synthetic_wait.bin
 
 CFLAGS = -c -std=c23 -g -flto -fPIC -ffreestanding -nostdlib -fdata-sections -ffunction-sections -mno-red-zone -fno-stack-protector -fno-omit-frame-pointer -Wall -Wextra -Wformat-security -Werror -trigraphs -Iinclude -include include/base.h -MMD -MP
 LDFLAGS = -flto -nostdlib -nostartfiles -shared -Wl,-Tsrc/arch/$(ARCH)/linker.ld,-Bsymbolic,-Bstatic,-gc-sections,--build-id=sha1
@@ -109,7 +137,36 @@ CFLAGS += -DQEMU_INTEGRATION_TEST \
 	-DQEMU_TEST_SEED=$(QEMU_TEST_SEED) \
 	-DQEMU_TEST_ITERATIONS=$(QEMU_TEST_ITERATIONS) \
 	-DQEMU_TEST_INJECT_MASK=$(QEMU_TEST_INJECT_MASK) \
-	-DINTEGRATION_PHASE4_BIN=\"$(abspath $(INTEGRATION_PHASE4_BIN))\"
+	-DREGISTRY_BROKER_BIN=\"$(abspath $(REGISTRY_BROKER_BIN))\" \
+	-DINTEGRATION_PHASE5_BIN=\"$(abspath $(INTEGRATION_PHASE5_BIN))\"
+endif
+
+ifeq ($(QEMU_ACTIVE_DEVICE_ONLY),1)
+CFLAGS += -DQEMU_ACTIVE_DEVICE_ONLY
+endif
+
+ifeq ($(QEMU_ENDPOINT_ONLY),1)
+CFLAGS += -DQEMU_ENDPOINT_ONLY
+endif
+
+ifeq ($(QEMU_WAIT_OPERATION_ONLY),1)
+CFLAGS += -DQEMU_WAIT_OPERATION_ONLY
+endif
+
+ifeq ($(QEMU_WAITSET_ONLY),1)
+CFLAGS += -DQEMU_WAITSET_ONLY
+endif
+
+ifeq ($(QEMU_CALL_COMPLETION_ONLY),1)
+CFLAGS += -DQEMU_CALL_COMPLETION_ONLY
+endif
+
+CFLAGS += -DZERO_DEVICE_V1_REGRESSION=$(ZERO_DEVICE_V1_REGRESSION)
+PRODUCTION_INIT_CFLAGS += \
+	-DZERO_DEVICE_V1_REGRESSION=$(ZERO_DEVICE_V1_REGRESSION)
+ifeq ($(ZERO_DEVICE_V1_REGRESSION),1)
+CFLAGS += -Iregression/include
+PRODUCTION_INIT_CFLAGS += -Iregression/include
 endif
 
 $(shell mkdir -p $(OBJ_DIR) $(ESP_DIR)/efi/boot)
@@ -125,13 +182,26 @@ endef
 
 SERVICE_SRCS := $(call find_files,src/service, ,".*\.c$$")
 
-C_SRCS := $(call find_files,src,! -path "src/arch/*" ! -path "src/third-party/*",".*\.c$$")
-C_SRCS := $(filter-out $(SERVICE_SRCS),$(C_SRCS))
-C_SRCS += $(call find_files,src/arch/$(ARCH),,".*\.c$$")
-ifneq ($(QEMU_INTEGRATION_TEST),1)
-C_SRCS := $(filter-out src/arch/$(ARCH)/kernel/integration_test.c,$(C_SRCS))
-else
+include mk/device_v1_regression.mk
+
+CORE_PRODUCTION_SRCS := $(call find_files,src/kernel, ,".*\.c$$") \
+	$(call find_files,src/mm, ,".*\.c$$") \
+	$(call find_files,src/drv, ,".*\.c$$") \
+	$(call find_files,src/utils, ,".*\.c$$")
+ARCH_PRODUCTION_SRCS := $(call find_files,src/arch/$(ARCH), \
+	! -path "src/arch/$(ARCH)/integration/*",".*\.c$$")
+INTEGRATION_COMMON_SRCS := $(call find_files,src/integration, \
+	! -path "src/integration/user/*",".*\.c$$")
+INTEGRATION_ARCH_SRCS := $(call find_files,src/arch/$(ARCH)/integration, ,".*\.c$$")
+INTEGRATION_TEST_SRCS := $(INTEGRATION_COMMON_SRCS) $(INTEGRATION_ARCH_SRCS)
+C_SRCS := $(CORE_PRODUCTION_SRCS) $(ARCH_PRODUCTION_SRCS)
+ifeq ($(ZERO_DEVICE_V1_REGRESSION),1)
+C_SRCS += $(DEVICE_V1_REGRESSION_KERNEL_SRCS)
+endif
+ifeq ($(QEMU_INTEGRATION_TEST),1)
 C_SRCS := $(filter-out src/kernel/production_init.c,$(C_SRCS))
+C_SRCS += $(INTEGRATION_TEST_SRCS)
+CFLAGS += -Isrc/integration
 endif
 AS_SRCS := $(call find_files,src,! -path "src/arch/*",".*\.S$$")
 AS_SRCS += $(call find_files,src/arch/$(ARCH),,".*\.S$$")
@@ -140,7 +210,7 @@ CFLAGS += -Isrc/third-party/uacpi/include
 C_SRCS += $(call find_files,src/third-party/,,".*-impl\.c$$")
 C_SRCS += $(call find_files,src/third-party/uacpi/source,,".*\.c$$")
 
-C_OBJS := $(patsubst src/%.c,$(OBJ_DIR)/src/%.c.o,$(C_SRCS))
+C_OBJS := $(patsubst %.c,$(OBJ_DIR)/%.c.o,$(C_SRCS))
 AS_OBJS := $(patsubst src/%.S,$(OBJ_DIR)/src/%.S.o,$(AS_SRCS))
 OBJS := $(C_OBJS) $(AS_OBJS)
 
@@ -148,9 +218,16 @@ BIN_SRCS := $(call find_files,src/arch/$(ARCH)/bin/,,".*\.nasm$$")
 ifneq ($(QEMU_INTEGRATION_TEST),1)
 BIN_SRCS := $(filter %/ap_boot.nasm,$(BIN_SRCS))
 else
-BIN_SRCS := $(filter-out %/production_init.nasm %/ring3_phase4_broker.nasm,$(BIN_SRCS))
+BIN_SRCS := $(filter-out %/production_init.nasm \
+	%/integration/registry/ring3_registry_broker.nasm \
+	%/ring3_phase5_synthetic.nasm %/synthetic_driver_v1.nasm,$(BIN_SRCS))
 endif
-BIN_OBJS := $(patsubst src/arch/$(ARCH)/bin/%.nasm,$(OBJ_DIR)/src/arch/$(ARCH)/bin/%.bin,$(BIN_SRCS))
+BIN_OBJS := $(patsubst %.nasm,$(OBJ_DIR)/%.bin,$(BIN_SRCS))
+ifeq ($(QEMU_INTEGRATION_TEST),1)
+ifeq ($(ZERO_DEVICE_V1_REGRESSION),1)
+BIN_OBJS += $(RING3_SYNTHETIC_WAIT_BIN)
+endif
+endif
 ifneq ($(QEMU_INTEGRATION_TEST),1)
 BIN_OBJS += $(PRODUCTION_INIT_BIN)
 endif
@@ -170,7 +247,7 @@ $(OBJ_DIR)/libzero.so: $(BIN_OBJS) $(OBJS)
 	@echo "  LINK $@"
 	@$(CC) $(LDFLAGS) -o $@ $(OBJS)
 
-$(CONFIG_STAMP): FORCE Makefile mk/tests.mk
+$(CONFIG_STAMP): FORCE Makefile mk/tests.mk mk/device_v1_regression.mk
 	@mkdir -p $(dir $@)
 	@tmp="$@.$$$$.tmp"; printf '%s\n' \
 		"CC=$(CC)" \
@@ -191,75 +268,100 @@ $(OBJ_DIR)/%.c.o: %.c $(CONFIG_STAMP)
 	$(shell mkdir -p $(dir $@))
 	@$(CC) $(CFLAGS) -o $@ $<
 
-$(OBJ_DIR)/src/arch/$(ARCH)/bin/%.bin: src/arch/$(ARCH)/bin/%.nasm
+$(OBJ_DIR)/%.bin: %.nasm
 	@echo "  NASM $@"
 	@mkdir -p $(dir $@)
 	@$(NASM) -o $@ $<
 
-$(PRODUCTION_INIT_START_OBJ): src/arch/$(ARCH)/bin/production_init.nasm $(CONFIG_STAMP)
+$(RING3_SYNTHETIC_WAIT_BIN): \
+		regression/src/arch/$(ARCH)/bin/ring3_synthetic_wait.nasm
+	@echo "  NASM $@"
+	@mkdir -p $(dir $@)
+	@$(NASM) -o $@ $<
+
+$(PRODUCTION_INIT_START_OBJ): src/arch/$(ARCH)/bin/production_init.nasm \
+		$(CONFIG_STAMP)
 	@echo "  USER-NASM $@"
 	@mkdir -p $(dir $@)
 	@$(NASM) -f elf64 -o $@ $<
 
-$(PRODUCTION_INIT_C_OBJ): user/production_init.c $(CONFIG_STAMP)
+$(PRODUCTION_INIT_C_OBJ): user/init/production_init.c \
+		include/zero/experimental/device.h \
+		include/zero/experimental/device_syscall.h \
+		include/zero/experimental/construction.h \
+		include/zero/experimental/construction_syscall.h \
+		include/zero/experimental/wait.h \
+		include/zero/experimental/wait_syscall.h $(CONFIG_STAMP)
 	@echo "  USER-CC $@"
 	@mkdir -p $(dir $@)
 	@$(CC) $(PRODUCTION_INIT_CFLAGS) -o $@ $<
 
-$(PRODUCTION_INIT_RUNTIME_OBJ): user/runtime.c $(CONFIG_STAMP)
+$(PRODUCTION_INIT_RUNTIME_OBJ): user/runtime/runtime.c $(CONFIG_STAMP)
 	@echo "  USER-CC $@"
 	@mkdir -p $(dir $@)
 	@$(CC) $(PRODUCTION_INIT_CFLAGS) -o $@ $<
 
-$(PRODUCTION_INIT_REGISTRY_BACKEND_OBJ): user/registry_backend_v1.c \
+$(DEVICE_V1_REGRESSION_RUNTIME_OBJ): regression/user/device_v1_regression_runtime.c \
 		$(CONFIG_STAMP)
 	@echo "  USER-CC $@"
 	@mkdir -p $(dir $@)
 	@$(CC) $(PRODUCTION_INIT_CFLAGS) -o $@ $<
 
-$(PRODUCTION_INIT_REGISTRY_ACTOR_OBJ): user/registry_actor_v1.c \
+$(PRODUCTION_INIT_REGISTRY_BACKEND_OBJ): user/service/registry_backend.c \
 		$(CONFIG_STAMP)
 	@echo "  USER-CC $@"
 	@mkdir -p $(dir $@)
 	@$(CC) $(PRODUCTION_INIT_CFLAGS) -o $@ $<
 
-$(PRODUCTION_INIT_REGISTRY_CORE_OBJ): src/service/registry_v1.c \
-		src/service/registry_v1_internal.h $(CONFIG_STAMP)
-	@echo "  USER-CC $@"
-	@mkdir -p $(dir $@)
-	@$(CC) $(PRODUCTION_INIT_CFLAGS) -o $@ $<
-
-$(PRODUCTION_INIT_REGISTRY_WIRE_OBJ): src/service/registry_v1_wire.c \
-		src/service/registry_v1_internal.h $(CONFIG_STAMP)
-	@echo "  USER-CC $@"
-	@mkdir -p $(dir $@)
-	@$(CC) $(PRODUCTION_INIT_CFLAGS) -o $@ $<
-
-$(PRODUCTION_INIT_SUPERVISOR_OBJ): src/service/supervisor_v1.c \
+$(PRODUCTION_INIT_REGISTRY_ACTOR_OBJ): user/service/registry_actor.c \
 		$(CONFIG_STAMP)
 	@echo "  USER-CC $@"
 	@mkdir -p $(dir $@)
 	@$(CC) $(PRODUCTION_INIT_CFLAGS) -o $@ $<
 
-$(PRODUCTION_INIT_SUPERVISOR_RUNTIME_OBJ): src/service/supervisor_runtime_v1.c \
+$(PRODUCTION_INIT_REGISTRY_CORE_OBJ): src/service/registry/registry.c \
+		src/service/registry/registry_internal.h $(CONFIG_STAMP)
+	@echo "  USER-CC $@"
+	@mkdir -p $(dir $@)
+	@$(CC) $(PRODUCTION_INIT_CFLAGS) -o $@ $<
+
+$(PRODUCTION_INIT_REGISTRY_WIRE_OBJ): src/service/registry/registry_wire.c \
+		src/service/registry/registry_internal.h $(CONFIG_STAMP)
+	@echo "  USER-CC $@"
+	@mkdir -p $(dir $@)
+	@$(CC) $(PRODUCTION_INIT_CFLAGS) -o $@ $<
+
+$(PRODUCTION_INIT_SUPERVISOR_OBJ): src/service/supervisor/supervisor.c \
 		$(CONFIG_STAMP)
 	@echo "  USER-CC $@"
 	@mkdir -p $(dir $@)
 	@$(CC) $(PRODUCTION_INIT_CFLAGS) -o $@ $<
 
-$(PRODUCTION_INIT_SUPERVISOR_BACKEND_OBJ): user/supervisor_backend_v1.c \
+$(PRODUCTION_INIT_SUPERVISOR_RUNTIME_OBJ): src/service/supervisor/supervisor_runtime.c \
 		$(CONFIG_STAMP)
 	@echo "  USER-CC $@"
 	@mkdir -p $(dir $@)
 	@$(CC) $(PRODUCTION_INIT_CFLAGS) -o $@ $<
 
-$(PRODUCTION_INIT_NATIVE_IMAGE_OBJ): src/service/native_image_v1.c \
+$(PRODUCTION_INIT_SUPERVISOR_BACKEND_OBJ): user/service/supervisor_backend.c \
 		$(CONFIG_STAMP)
 	@echo "  USER-CC $@"
 	@mkdir -p $(dir $@)
 	@$(CC) $(PRODUCTION_INIT_CFLAGS) -o $@ $<
 
-$(PRODUCTION_INIT_SPAWN_OBJ): src/service/spawn_v1.c $(CONFIG_STAMP)
+$(PRODUCTION_INIT_NATIVE_IMAGE_OBJ): src/service/native_image.c \
+		$(CONFIG_STAMP)
+	@echo "  USER-CC $@"
+	@mkdir -p $(dir $@)
+	@$(CC) $(PRODUCTION_INIT_CFLAGS) -o $@ $<
+
+$(PRODUCTION_INIT_SPAWN_OBJ): src/service/spawn.c $(CONFIG_STAMP)
+	@echo "  USER-CC $@"
+	@mkdir -p $(dir $@)
+	@$(CC) $(PRODUCTION_INIT_CFLAGS) -o $@ $<
+
+$(INTEGRATION_PHASE5_SYNTHETIC_MANAGER_OBJ): regression/user/synthetic_manager_v1.c \
+		regression/include/zero/device_v1/synthetic_manager.h $(CONFIG_STAMP)
 	@echo "  USER-CC $@"
 	@mkdir -p $(dir $@)
 	@$(CC) $(PRODUCTION_INIT_CFLAGS) -o $@ $<
@@ -278,19 +380,20 @@ $(PRODUCTION_INIT_BIN): $(PRODUCTION_INIT_ELF)
 	@$(OBJCOPY) -O binary $< $@
 	@python3 scripts/check-production-init.py $(PRODUCTION_INIT_ELF) $@
 
-$(INTEGRATION_PHASE4_START_OBJ): src/arch/$(ARCH)/bin/ring3_phase4_broker.nasm \
+$(REGISTRY_BROKER_START_OBJ): \
+		src/arch/$(ARCH)/bin/integration/registry/ring3_registry_broker.nasm \
 		$(CONFIG_STAMP)
 	@echo "  USER-NASM $@"
 	@mkdir -p $(dir $@)
 	@$(NASM) -f elf64 -o $@ $<
 
-$(INTEGRATION_PHASE4_C_OBJ): user/integration_phase4.c $(CONFIG_STAMP)
+$(REGISTRY_BROKER_C_OBJ): src/integration/user/registry_broker.c $(CONFIG_STAMP)
 	@echo "  USER-CC $@"
 	@mkdir -p $(dir $@)
 	@$(CC) $(PRODUCTION_INIT_CFLAGS) -o $@ $<
 
-$(INTEGRATION_PHASE4_ELF): $(INTEGRATION_PHASE4_START_OBJ) \
-		$(INTEGRATION_PHASE4_C_OBJ) $(PRODUCTION_INIT_RUNTIME_OBJ) \
+$(REGISTRY_BROKER_ELF): $(REGISTRY_BROKER_START_OBJ) \
+		$(REGISTRY_BROKER_C_OBJ) $(PRODUCTION_INIT_RUNTIME_OBJ) \
 		$(PRODUCTION_INIT_REGISTRY_BACKEND_OBJ) \
 		$(PRODUCTION_INIT_REGISTRY_ACTOR_OBJ) \
 		$(PRODUCTION_INIT_SUPERVISOR_BACKEND_OBJ) \
@@ -298,25 +401,103 @@ $(INTEGRATION_PHASE4_ELF): $(INTEGRATION_PHASE4_START_OBJ) \
 		src/arch/$(ARCH)/bin/production_init.ld
 	@echo "  USER-LINK $@"
 	@$(LD) $(PRODUCTION_INIT_LDFLAGS) -o $@ \
-		$(INTEGRATION_PHASE4_START_OBJ) $(INTEGRATION_PHASE4_C_OBJ) \
+		$(REGISTRY_BROKER_START_OBJ) $(REGISTRY_BROKER_C_OBJ) \
 		$(PRODUCTION_INIT_RUNTIME_OBJ) $(PRODUCTION_INIT_REGISTRY_BACKEND_OBJ) \
 		$(PRODUCTION_INIT_REGISTRY_ACTOR_OBJ) \
 		$(PRODUCTION_INIT_SUPERVISOR_BACKEND_OBJ) \
 		$(USERSPACE_SERVICE_OBJS)
 
-$(INTEGRATION_PHASE4_BIN): $(INTEGRATION_PHASE4_ELF)
+$(REGISTRY_BROKER_BIN): $(REGISTRY_BROKER_ELF)
 	@echo "  USER-BIN $@"
 	@mkdir -p $(dir $@)
 	@$(OBJCOPY) -O binary $< $@
+
+$(INTEGRATION_PHASE5_START_OBJ): \
+		regression/src/arch/$(ARCH)/bin/ring3_phase5_synthetic.nasm \
+		$(SYNTHETIC_DRIVER_V1_BIN) $(CONFIG_STAMP)
+	@echo "  USER-NASM $@"
+	@mkdir -p $(dir $@)
+	@$(NASM) -f elf64 \
+		-DSYNTHETIC_DRIVER_V1_BIN=\"$(abspath $(SYNTHETIC_DRIVER_V1_BIN))\" \
+		-o $@ $<
+
+$(INTEGRATION_PHASE5_C_OBJ): regression/user/integration_phase5_synthetic.c \
+		regression/include/zero/device_v1/synthetic_manager.h $(CONFIG_STAMP)
+	@echo "  USER-CC $@"
+	@mkdir -p $(dir $@)
+	@$(CC) $(PRODUCTION_INIT_CFLAGS) -o $@ $<
+
+$(INTEGRATION_PHASE5_ELF): $(INTEGRATION_PHASE5_START_OBJ) \
+		$(INTEGRATION_PHASE5_C_OBJ) $(PRODUCTION_INIT_RUNTIME_OBJ) \
+		$(DEVICE_V1_REGRESSION_RUNTIME_OBJ) \
+		$(PRODUCTION_INIT_NATIVE_IMAGE_OBJ) $(PRODUCTION_INIT_SPAWN_OBJ) \
+		$(INTEGRATION_PHASE5_SYNTHETIC_MANAGER_OBJ) \
+		src/arch/$(ARCH)/bin/production_init.ld
+	@echo "  USER-LINK $@"
+	@$(LD) $(PRODUCTION_INIT_LDFLAGS) -o $@ \
+		$(INTEGRATION_PHASE5_START_OBJ) $(INTEGRATION_PHASE5_C_OBJ) \
+		$(PRODUCTION_INIT_RUNTIME_OBJ) $(DEVICE_V1_REGRESSION_RUNTIME_OBJ) \
+		$(PRODUCTION_INIT_NATIVE_IMAGE_OBJ) \
+		$(PRODUCTION_INIT_SPAWN_OBJ) $(INTEGRATION_PHASE5_SYNTHETIC_MANAGER_OBJ)
+
+$(INTEGRATION_PHASE5_BIN): $(INTEGRATION_PHASE5_ELF)
+	@echo "  USER-BIN $@"
+	@mkdir -p $(dir $@)
+	@$(OBJCOPY) -O binary $< $@
+
+$(SYNTHETIC_DRIVER_V1_START_OBJ): \
+		regression/src/arch/$(ARCH)/bin/synthetic_driver_v1.nasm $(CONFIG_STAMP)
+	@echo "  USER-NASM $@"
+	@mkdir -p $(dir $@)
+	@$(NASM) -f elf64 -o $@ $<
+
+$(SYNTHETIC_DRIVER_V1_C_OBJ): regression/user/synthetic_driver_v1.c \
+		regression/include/zero/device_v1/synthetic_driver.h $(CONFIG_STAMP)
+	@echo "  USER-CC $@"
+	@mkdir -p $(dir $@)
+	@$(CC) $(PRODUCTION_INIT_CFLAGS) -o $@ $<
+
+$(SYNTHETIC_DRIVER_V1_ELF): $(SYNTHETIC_DRIVER_V1_START_OBJ) \
+		$(SYNTHETIC_DRIVER_V1_C_OBJ) $(PRODUCTION_INIT_RUNTIME_OBJ) \
+		$(DEVICE_V1_REGRESSION_RUNTIME_OBJ) \
+		src/arch/$(ARCH)/bin/production_init.ld
+	@echo "  USER-LINK $@"
+	@$(LD) $(PRODUCTION_INIT_LDFLAGS) -o $@ \
+		$(SYNTHETIC_DRIVER_V1_START_OBJ) $(SYNTHETIC_DRIVER_V1_C_OBJ) \
+		$(PRODUCTION_INIT_RUNTIME_OBJ) $(DEVICE_V1_REGRESSION_RUNTIME_OBJ)
+
+$(SYNTHETIC_DRIVER_V1_BIN): $(SYNTHETIC_DRIVER_V1_ELF)
+	@echo "  USER-BIN $@"
+	@mkdir -p $(dir $@)
+	@$(OBJCOPY) -O binary $< $@
+	@python3 scripts/check-synthetic-driver-v1.py \
+		$(SYNTHETIC_DRIVER_V1_ELF) $@
 
 ifneq ($(QEMU_INTEGRATION_TEST),1)
 $(OBJ_DIR)/src/arch/$(ARCH)/bin/container.S.o: $(PRODUCTION_INIT_BIN)
 $(HOST_TEST_OBJ_DIR)/src/arch/$(ARCH)/bin/container.S.o: $(PRODUCTION_INIT_BIN)
 else
-$(OBJ_DIR)/src/arch/$(ARCH)/bin/container.S.o: $(BIN_OBJS) $(INTEGRATION_PHASE4_BIN)
-$(HOST_TEST_OBJ_DIR)/src/arch/$(ARCH)/bin/container.S.o: $(BIN_OBJS) $(INTEGRATION_PHASE4_BIN)
-$(OBJ_DIR)/src/arch/$(ARCH)/kernel/integration_test.c.o: $(BIN_OBJS)
-$(HOST_TEST_OBJ_DIR)/src/arch/$(ARCH)/kernel/integration_test.c.o: $(BIN_OBJS)
+ifeq ($(ZERO_DEVICE_V1_REGRESSION),1)
+$(OBJ_DIR)/src/arch/$(ARCH)/bin/container.S.o: $(BIN_OBJS) \
+	$(REGISTRY_BROKER_BIN) $(INTEGRATION_PHASE5_BIN)
+$(HOST_TEST_OBJ_DIR)/src/arch/$(ARCH)/bin/container.S.o: $(BIN_OBJS) \
+	$(REGISTRY_BROKER_BIN) $(INTEGRATION_PHASE5_BIN)
+else
+$(OBJ_DIR)/src/arch/$(ARCH)/bin/container.S.o: $(BIN_OBJS) \
+	$(REGISTRY_BROKER_BIN)
+$(HOST_TEST_OBJ_DIR)/src/arch/$(ARCH)/bin/container.S.o: $(BIN_OBJS) \
+	$(REGISTRY_BROKER_BIN)
+endif
+$(OBJ_DIR)/src/integration/tests/common_arch.c.o: $(BIN_OBJS)
+$(HOST_TEST_OBJ_DIR)/src/integration/tests/common_arch.c.o: $(BIN_OBJS)
+$(OBJ_DIR)/src/integration/tests/device.c.o: $(BIN_OBJS)
+$(HOST_TEST_OBJ_DIR)/src/integration/tests/device.c.o: $(BIN_OBJS)
+$(OBJ_DIR)/src/integration/tests/device_regression.c.o: $(BIN_OBJS)
+$(HOST_TEST_OBJ_DIR)/src/integration/tests/device_regression.c.o: $(BIN_OBJS)
+$(OBJ_DIR)/src/integration/tests/thread.c.o: $(BIN_OBJS)
+$(HOST_TEST_OBJ_DIR)/src/integration/tests/thread.c.o: $(BIN_OBJS)
+$(OBJ_DIR)/src/integration/tests/waitset.c.o: $(BIN_OBJS)
+$(HOST_TEST_OBJ_DIR)/src/integration/tests/waitset.c.o: $(BIN_OBJS)
 endif
 
 $(OBJ_DIR)/%.S.o: %.S $(CONFIG_STAMP)
@@ -333,15 +514,27 @@ $(OBJ_DIR)/%.S.o: %.S $(CONFIG_STAMP)
 DEPS = $(OBJS:.o=.d)
 DEPS += $(AS_OBJS:.o=.o.d)
 DEPS += $(PRODUCTION_INIT_C_OBJ:.o=.d) $(PRODUCTION_INIT_USER_OBJS:.o=.d) \
-	$(USERSPACE_SERVICE_OBJS:.o=.d) $(INTEGRATION_PHASE4_C_OBJ:.o=.d)
+	$(USERSPACE_SERVICE_OBJS:.o=.d) $(REGISTRY_BROKER_C_OBJ:.o=.d) \
+	$(SYNTHETIC_DRIVER_V1_C_OBJ:.o=.d) $(INTEGRATION_PHASE5_C_OBJ:.o=.d)
 -include $(DEPS)
 
 all: $(OBJ_DIR)/zero.efi
 
+synthetic-driver-v1:
+	@$(MAKE) synthetic-driver-v1-regression ZERO_DEVICE_V1_REGRESSION=1
+
+synthetic-driver-v1-regression: $(SYNTHETIC_DRIVER_V1_BIN)
+
+check-synthetic-driver-v1:
+	@$(MAKE) check-synthetic-driver-v1-regression ZERO_DEVICE_V1_REGRESSION=1
+
+check-synthetic-driver-v1-regression: $(SYNTHETIC_DRIVER_V1_BIN)
+
 clean:
 	@echo "  CLEAN $(abspath $(OUTPUT_DIR)) and generated source-tree NASM binaries"
 	@find $(OUTPUT_DIR) -mindepth 1 -delete 2>/dev/null || true
-	@rm -f src/arch/$(ARCH)/bin/*.bin
+	@find src/arch/$(ARCH)/bin regression/src/arch/$(ARCH)/bin \
+		-type f -name '*.bin' -delete
 
 copy-esp: $(OBJ_DIR)/zero.efi
 	cp $(OBJ_DIR)/zero.efi $(ESP_DIR)/efi/boot/bootx64.efi
@@ -351,4 +544,6 @@ run-only: .gdbinit
 
 build-run: $(OBJ_DIR)/zero.efi copy-esp run-only
 
-.PHONY: all clean copy-esp run-only build-run .gdbinit FORCE
+.PHONY: all synthetic-driver-v1 synthetic-driver-v1-regression \
+	check-synthetic-driver-v1 check-synthetic-driver-v1-regression clean copy-esp \
+	run-only build-run .gdbinit FORCE

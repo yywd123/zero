@@ -18,7 +18,8 @@
 #include <utils/memutils.h>
 #include <utils/boot_cmdline.h>
 
-#include <kernel_meta.h>
+#include <kernel/meta.h>
+#include <utils/debug.h>
 
 static slub_cache_t *ahci_cache_256;
 static slub_cache_t *ahci_cache_512;
@@ -464,13 +465,13 @@ static int ahci_probe_port(ahci_ctrl_t *ctrl, int port) {
 static int ahci_probe(device_t *dev) {
 	pci_device_t *pci_dev = container_of(dev, pci_device_t, meta);
 	pci_bar_info_t abar;
-	if(!pci_device_get_bar_info(pci_dev, 5, &abar)
+	if(!pci_device_probe_bar_info(pci_dev, 5, &abar)
 			|| (abar.flags & PCI_BAR_INFO_IO) || abar.addr == 0) {
 		printk("ahci: controller has no usable MMIO BAR5\n");
 		return -ENODEV;
 	}
 	if(abar.size < AHCI_BOHC + sizeof(uint32_t)
-			|| !acpi_physical_range_mapped(abar.addr,
+			|| !paging_physical_range_in_direct_map_window(abar.addr,
 				AHCI_BOHC + sizeof(uint32_t))) {
 		printk("ahci: BAR5 is too small or outside the direct map\n");
 		return -EINVAL;
@@ -483,7 +484,7 @@ static int ahci_probe(device_t *dev) {
 	pci_write_config_segment(pci_dev->segment, pci_dev->bus, pci_dev->dev,
 		pci_dev->func, PCI_CONFIG_COMMAND, enabled_command, 2);
 	uintptr_t abar_vaddr;
-	int map_ret = paging_map_mmio_uc(abar.addr,
+	int map_ret = paging_direct_map_set_uc(abar.addr,
 		AHCI_BOHC + sizeof(uint32_t), &abar_vaddr);
 	if(map_ret != 0) {
 		pci_write_config_segment(pci_dev->segment, pci_dev->bus, pci_dev->dev,
@@ -522,7 +523,8 @@ static int ahci_probe(device_t *dev) {
 	size_t required_bar_size = AHCI_PORT_OFF(nr_ports - 1)
 		+ AHCI_PxCI + sizeof(uint32_t);
 	if(abar.size < required_bar_size
-			|| !acpi_physical_range_mapped(abar.addr, required_bar_size)) {
+			|| !paging_physical_range_in_direct_map_window(
+				abar.addr, required_bar_size)) {
 		printk("ahci: BAR5 size 0x%lx cannot cover %d advertised ports\n",
 			abar.size, nr_ports);
 		dev->driver_data = NULL;
@@ -531,7 +533,7 @@ static int ahci_probe(device_t *dev) {
 			pci_dev->func, PCI_CONFIG_COMMAND, original_command, 2);
 		return -EINVAL;
 	}
-	map_ret = paging_map_mmio_uc(abar.addr, required_bar_size,
+	map_ret = paging_direct_map_set_uc(abar.addr, required_bar_size,
 		&ctrl->mmio_base);
 	if(map_ret != 0) {
 		dev->driver_data = NULL;

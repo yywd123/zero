@@ -2,6 +2,27 @@
 
 本文记录 Zero 的用户态 driver、device ownership、传统 port I/O、MMIO、IRQ、DMA 和 IOMMU 约定。
 
+> 当前成熟度：Device V1 公共 workflow 已被取代，本文只冻结长期安全语义，不冻结新 experimental
+> ABI 的 syscall、record、rights 或 object allocation。近期实现先采用 mediated PIO、typed MMIO/IRQ、
+> scan/device/proposal、atomic claim commit 和 resource bundle；direct TSS IOPB 是后续优化，不是第一轮
+> experimental Device ABI 的前置目标。精确成熟度规则见 `../abi/lifecycle.md`。
+
+## 近期实施节奏
+
+状态：`CONFIRMED`
+
+- 先提交并归档当前Phase 6软件/QEMU基线，不在dirty tree上继续扩大设备机制。
+- 第一个新增纵切是长期运行的用户态COM2 UART service，而不是更多synthetic profile或完整DMA框架。
+- driver manager必须按`Catalog匹配 -> INERT process -> claim commit -> driver启动 -> READY -> service publish`
+  的顺序推进；discovery不等于authority，Catalog publication不等于claim，claim成功也不等于service ready。
+- UART纵切必须覆盖独立client、driver crash、owner-bound revoke、service撤销、restart和new generation，避免只做
+  boot-time probe或一次性smoke。
+- 只有UART consumer暴露出的最小缺口允许改变Device、Waitset、Registry或Supervisor surface；禁止为假设中的
+  future driver提前泛化workflow。
+- UART闭环稳定后，以一个最小DMA隔离块设备driver驱动Phase 7首批契约。IOMMU、DMA pin/IOVA/fault仍由内核
+  掌握隔离authority，用户态driver只获得绑定claim generation的最小资源。
+- 通用pre-EBS shim、动态bundle resolver、额外Device profile和完整AHCI/NVMe迁移均不属于近期入口条件。
+
 ## Ring 3 Driver 的 TSS I/O Permission Bitmap
 
 状态：`CONFIRMED`
@@ -345,8 +366,9 @@ PIO capability
     -> or process PIO policy + per-CPU TSS IOPB
 
 MMIO capability
-    -> validated user mapping
-    -> resource bounds + NX + cache type
+    -> trusted physical resource registry lookup by resource identity
+    -> descriptor/registry generation, interval, granularity, cache consistency
+    -> validated user mapping with resource bounds + NX + cache type
 
 IRQ capability
     -> IRQ object
@@ -372,10 +394,11 @@ platform.uart0
     PIO [0x3f8, 8]
     IRQ 4
 
-device manager claims platform.uart0
+device manager atomically commits platform.uart0 claim
     -> uart claim capability
+    -> resource bundle
 
-kernel derives
+kernel opens typed resources from the bundle
     -> PIO capability for 0x3f8-0x3ff
     -> IRQ capability for IRQ 4
 
@@ -391,8 +414,11 @@ pci:0000:00:02.0
     BAR0 MMIO [base, length], prefetchable
     MSI capability
 
-device manager claims function
+device manager atomically commits function claim
     -> device claim
+    -> resource bundle
+
+driver opens typed bundle members
     -> BAR0 resource capability
     -> IRQ/MSI capability
 
@@ -432,8 +458,8 @@ ring 3 service 可以提出：
 
 ```text
 claim this discovered device
-derive resource index N
-map this resource subrange
+open the MMIO/PIO/IRQ resource matching this reviewed selector
+map this typed MMIO resource subrange
 ```
 
 但不能仅声明：
@@ -486,19 +512,21 @@ deliver GSI Z to me
 - device claim 必须绑定 object identity 和 generation，不能只使用全局整数 ID。
 - 同一独占 device generation 同时最多有一个 claim owner。
 - resource capability 必须来源于有效 claim 或明确的上级 controller authority。
-- capability resource range 必须是 descriptor resource 的子集。
+- typed resource capability 的 range 必须是可信 resource record 的子集。
 - rights delegation 只能减少。
 - reset、remove、claim revoke 和 rebind 必须递增 generation，使旧 resource capability 失效。
 - shared/global resource 不得因 child claim 隐式授权。
 - driver process 只能使用安装在其 capability space 中的 local handles。
 - MMIO/PIO/IRQ/DMA 的最终内核操作必须重新验证 capability、generation 和 target process。
+- MMIO descriptor base 不是物理地址信任根；只有不与RAM/buddy/kernel/firmware重叠、无interval/cache alias且
+  descriptor逐字段匹配的kernel registry publication才能成为mapping authority。
 - driver death/process DYING 必须启动 resource revoke，而不是等待 capability 自然关闭。
 - device manager 的完整树管理 authority 不得默认转移给 driver。
 - debug capability 不自动赋予 device tree 管理或 resource access authority。
 
 ### 专题影响
 
-- `capability.md` 需要定义 device claim、resource derivation、generation 和 revocation tree。
+- `capability.md` 需要定义 device claim、resource bundle/typed authority、generation 和 revocation tree。
 - `services.md` 需要定义 device manager、driver manifest、bootstrap capability 和 restart policy。
 - `memory.md` 的 MMIO mapping 只接受 MMIO resource capability，不接受裸 physical address。
 - `ipc.md` 可以传递 attenuated resource capability，但 transfer 必须服从 claim policy。
@@ -509,8 +537,8 @@ deliver GSI Z to me
 ### 未决问题
 
 - device tree 的 authoritative object 存储在内核还是 ring 3 device manager，及二者如何同步 generation。
-- resource descriptor 的稳定序列化 ABI 和版本。
-- driver bootstrap 是传单个 aggregate device capability，还是传一组已派生 resource capabilities。
+- resource record 的稳定 framing、selector 和 typed bundle open ABI。
+- driver bootstrap 如何原子接收 claim、resource bundle和其他启动capability，不暴露安装顺序或手工rollback。
 - shared controller resource 使用代理 service、subresource capability 还是 group ownership。
 - hotplug/remove 的 event、quiesce deadline 和 forced revoke 协议。
 
@@ -569,11 +597,11 @@ claim group capability 表示当前 group generation 的所有权。单 member r
 
 ```text
 DISCOVERED/UNBOUND group
-    -> claim proposal
-    -> explicit accept
-    -> atomically CLAIMED
+    -> immutable claim proposal
+    -> atomic claim commit + authority installation
+    -> CLAIMED
     -> configure blocked/new IOMMU domain
-    -> derive member resource capabilities
+    -> open typed member resources from bundle
     -> ACTIVE
 
 driver death / revoke / remove / reset
@@ -631,7 +659,7 @@ driver death / revoke / remove / reset
 - group member set 和扩大原因必须来自内核可信 discovery/isolation data。
 - group 大于请求 node 时，必须经过 device manager 显式接受。
 - group claim 必须原子完成；失败不能留下部分 claimed members。
-- member resource capability 必须引用 parent group claim generation。
+- resource bundle和typed member capability必须引用parent group claim generation。
 - group revoke/reset/remove 必须使全部 member resource capabilities 失效。
 - group 内任一 member 的 bus-master/IOMMU safety 不能依赖另一个不受控 owner 配合。
 - group reset 影响范围不能超出已 claim/协调的 reset group。
@@ -641,7 +669,7 @@ driver death / revoke / remove / reset
 
 ### 专题影响
 
-- `capability.md` 需要支持 group claim parent 和 member resource derivation/revocation。
+- `capability.md` 需要支持 group claim parent、resource bundle、typed member authority和整体revocation。
 - `services.md` 的 driver manager 需要展示 claim proposal、成员和原因，并选择支持整个 group 的 driver domain。
 - `memory.md`/`device.md` 的 IOMMU 与 DMA object 必须绑定 group/domain，而不是仅绑定单 function。
 - `debugging.md` 调试某 driver 不能把同 group device 权限派生给 debugger。
@@ -650,7 +678,7 @@ driver death / revoke / remove / reset
 
 ### 未决问题
 
-- group proposal/accept 是两步 syscall，还是 device manager 先 query group 再 claim generation。
+- atomic claim commit 如何与 inert process/spawn capability installation 组合，同时避免 unknown-commit。
 - group member driver protocol 不同的情况下，是启动一个复合 driver process 还是同一受信任 domain 中多个 process。
 - trusted no-IOMMU group 如何在 UI、日志和 capability metadata 中明确标记。
 - hotplug 导致 group topology 改变时，是否强制 revoke 全 group。

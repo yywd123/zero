@@ -37,7 +37,6 @@
 
 typedef uint64_t thread_suspend_token_t;
 typedef void (*thread_wait_cancel_t)(void *context);
-typedef wait_cleanup_t thread_wait_cleanup_t;
 
 typedef enum {
 	THREAD_INERT,    /* 已构造但尚未首次启动 */
@@ -66,6 +65,7 @@ typedef struct thread_start_context {
 } thread_start_context_t;
 
 struct wait_token_object;
+struct wait_operation;
 
 typedef struct thread {
 	kobject_t object;                  /* thread capability 与 scheduler 引用 */
@@ -78,18 +78,14 @@ typedef struct thread {
 	ranked_spinlock_t *wait_lock;   /* BLOCKED 时保护 wait_queue_node 的条件锁 */
 	thread_wait_cancel_t wait_cancel;
 	void *wait_cancel_context;
-	wait_registration_t wait_registration; /* 每 thread 唯一通用等待登记 */
-	uint64_t wait_generation;       /* 当前 scheduler-owned generation */
-	struct wait_token_object *wait_token; /* link reference owns token lifetime */
-	thread_wait_cleanup_t wait_cleanup; /* external detach outside sched_lock */
-	void *wait_cleanup_context;
+	struct wait_operation *wait_operation; /* Phase 6 pointer wait path */
 	process_t *process;             /* 所属 process */
 	list_node_t process_node;       /* owning process 的 threads 链表节点 */
 	uintptr_t stack_bottom;         /* 内核栈起始（usable） */
 	uintptr_t stack_top;            /* 内核栈结束（RSP0） */
 	uintptr_t user_stack_base;      /* 首次启动时最终重验的用户栈范围 */
 	size_t user_stack_size;
-	uintptr_t user_fs_base;         /* V1 is zero; V2 is restored on user return. */
+	uintptr_t user_fs_base;         /* Restored for the current construction epoch. */
 	guarded_stack_mapping_t kernel_stack; /* 两侧带 guard page 的内核栈 */
 	list_node_t reap_queue_node;    /* reaper 队列链表节点 */
 	bool reaper_queued;             /* 是否已加入 reaper 队列 */
@@ -160,6 +156,12 @@ int thread_capability_lookup_inspect(process_t *caller, cap_handle_t handle,
 /* 当前 thread 主动让出 CPU */
 void sched_yield(void);
 void sched_reschedule_all(void);
+#ifdef QEMU_INTEGRATION_TEST
+int qemu_test_sched_dispatch_arm(thread_t *thread, uint32_t origin_cpu,
+	uint32_t *out_target_cpu, uint64_t *out_initial_generation);
+void qemu_test_sched_dispatch_kick(thread_t *thread, uint32_t target_cpu);
+void qemu_test_sched_dispatch_disarm(thread_t *thread, uint32_t target_cpu);
+#endif
 void sched_dump_thread(thread_t *thread);
 void sched_dump(void);
 
@@ -194,26 +196,12 @@ void sched_block_current_on_locked(list_node_t *wait_list,
 	void *cancel_context);
 void sched_wait_complete_current(void);
 
-/*
- * 通用 registration 阻塞协议，不绑定具体 source：
- *   prepare 在锁外取得当前 thread 的唯一 generation；
- *   调用者持有 source lock 完成 source 登记后调用 arm_and_block_locked；
- *   winner 通过 sched_wait_win() 取得唯一 wake authorization；
- *   授权持有者调用 sched_wait_wake()，其 runnable commit 可安全重复；
- *   thread 恢复后调用 sched_wait_finish_current() 取得结果并释放 ownership。
- */
-int sched_wait_prepare_current(uint64_t *out_generation);
-bool sched_wait_abort_current(uint64_t generation);
-int sched_wait_link_token_current(uint64_t generation,
-	struct wait_token_object *token);
-int sched_wait_set_cleanup_current(uint64_t generation, uint32_t cleanup_bits,
-	thread_wait_cleanup_t cleanup, void *cleanup_context);
-bool sched_wait_arm_and_block_locked(uint64_t generation);
-bool sched_wait_block_current(uint64_t generation);
-bool sched_wait_win(thread_t *thread, uint64_t generation,
-	wait_result_t result);
-bool sched_wait_wake(thread_t *thread, uint64_t generation);
-wait_result_t sched_wait_finish_current(uint64_t generation);
+int sched_wait_operation_install_current(struct wait_operation *operation);
+bool sched_wait_operation_block_current(struct wait_operation *operation);
+bool sched_wait_operation_wake(struct wait_operation *operation);
+wait_result_t sched_wait_operation_finish_current(
+	struct wait_operation *operation, int32_t *out_detail);
+bool sched_wait_operation_abandon(struct wait_operation *operation);
 
 /* 唤醒单个 thread 并将其加入 ready queue */
 void sched_wake(thread_t *thread);
@@ -232,4 +220,4 @@ void sched_wake_all(list_node_t *wait_list);
  * budget 限制单次调用的最大回收数量
  * 当 thread_count 降为 0 时自动触发 process finalization
  */
-void sched_reap(size_t budget);
+void sched_reap_threads(size_t budget);

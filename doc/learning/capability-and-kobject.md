@@ -14,7 +14,7 @@ capability table，用户只持有一个 64-bit handle。内核在每次操作�
 - `include/kernel/capability.h`：handle、entry 状态和公共操作契约。
 - `src/kernel/capability.c`：slot 分配、lookup、duplicate 和 move。
 - `include/kernel/kobject.h`、`src/kernel/kobject.c`：公共 strong reference 生命周期。
-- `src/mm/memory_capability.c`：memory object 如何通过 capability 使用。
+- `src/kernel/memory/memory_capability.c`：memory object 如何通过 capability 使用。
 
 ## Handle 与 Entry
 
@@ -42,18 +42,46 @@ rights 检查，但允许 lifecycle 已是 DEAD/CLOSING 的记录，并在读取
 取得 strong reference。因此普通 terminate/map 等操作仍会拒绝死亡对象，
 supervisor 则可以通过 inspect 观察最终 process/thread state。
 
+Slot状态机还包含batch receive使用的预提交状态：
+
+```text
+FREE -> RESERVED -> OCCUPIED
+FREE ------------> OCCUPIED
+RESERVED -> FREE/RETIRED       abort
+OCCUPIED -> FREE/RETIRED       close/move/revoke
+```
+
+`RESERVED`已经占用slot并可能消耗quota，但普通lookup不能把它当作已发布capability。receive transaction负责
+commit或abort该reservation；process teardown必须显式处理仍存在的reservation，不能静默丢失quota或
+transaction ownership。每个reserved entry记录active receive、attachment index和COPY charge；table destroy
+在derivation lock与table lock共同保护下关闭receive、清除transaction的`active_receive/receive_reserved`，
+并只为已charge的COPY reservation debit。MOVE reservation保留在escrow source account中的原有charge。
+
 Slot 关闭后可以复用，但每次复用必须增加 generation。旧 handle 因 generation mismatch
 返回 stale error，不会命中新安装的 object。由于 syscall 使用“非负成功值、负 errno”约定，
 有效 generation 上限是 `INT32_MAX`；达到上限的 slot 进入 `RETIRED`，不再复用，保证
 handle 的 bit 63 始终为 0。
 
 当前 handle ABI 允许 32-bit slot，但 table 实现只开放 `CAP_TABLE_MAX_SLOTS` 个 slot。
-这是当前内部容量限制，不改变 handle 格式。当前 table 只统计 OCCUPIED quota；达到 generation
+这是当前内部容量限制，不改变 handle 格式。当前table的allocated计数覆盖RESERVED和OCCUPIED；达到generation
 上限的 slot 会永久进入 `RETIRED`，但尚未单独统计 retired 数量或提供接近耗尽告警。
 
-Phase 2 thread control rights 已固定为 START、SUSPEND/RESUME、TERMINATE 和 INSPECT。process
-right bit 18 与历史 `PROCESS_START` syscall 编号是永久 reserved encoding，不属于可授予的
-`CAP_RIGHT_PROCESS_ALL`，对应 syscall 返回 `-ENOTSUP`。
+同generation的entry被detach后，FREE slot会暂时保留最近的终止原因：
+
+| 操作 | 旧handle的终止错误 |
+|---|---|
+| close/destroy | `-EBADF` |
+| move | `-ESTALE` |
+| revoke | `-EKEYREVOKED` |
+
+下一次reserve会递增generation并清除此记录。需要清理旧handle的调用者通常可把三者视为terminal，但向用户
+报告authority终止原因的路径应保留具体错误。
+
+当前 thread control rights 是 START、SUSPEND/RESUME、TERMINATE 和 INSPECT。process rights 命名空间的
+bit 18 与历史 `PROCESS_START` syscall 编号当前作为 retired encoding，不属于可授予的 process right；
+历史低位 syscall tombstone 返回 `-ENOSYS`，内部废弃 helper 才返回 `-ENOTSUP`。rights 是 object-local，
+resource-domain epoch 1 可独立复用 bit 18 为 `CREATE_WAITSET`。长期兼容义务必须经过
+`../abi/lifecycle.md` 定义的显式 promotion。
 
 ## Strong Reference
 
@@ -77,6 +105,12 @@ capability_lookup
     -> operation reference
 
 capability_close
+
+一次性token类authority使用`capability_consume()`而不是`lookup`后再`close`。consume在derivation lock
+和table lock下同时验证generation、type、rights及可选authority incarnation，原子摘除entry，并把
+operation reference与detached derivation ownership交给调用者。并发close/consume只有一个winner；
+事务完成后调用`capability_detach_release()`释放两类ownership。这样发布外部状态的操作不会在commit后
+再因close失败形成unknown-commit。
     -> detach 当前 entry；node 无 entry 且无 children 时才剪枝并释放 reference
 
 operation 完成

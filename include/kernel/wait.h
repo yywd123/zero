@@ -2,6 +2,8 @@
 
 #include <utils/atomic.h>
 
+struct wait_operation;
+
 typedef enum {
 	WAIT_REGISTRATION_IDLE,
 	WAIT_REGISTRATION_PREPARING,
@@ -71,6 +73,8 @@ typedef struct wait_token {
 	uintptr_t wake;
 	uintptr_t wake_context;
 	uintptr_t release_context;
+	uintptr_t operation;
+	uint32_t operation_readers;
 } wait_token_t;
 
 typedef void (*wait_token_wake_t)(void *context, uint64_t generation);
@@ -117,3 +121,7 @@ int wait_token_revoke(wait_token_t *token);
 bool wait_token_finish(wait_token_t *token, wait_result_t result);
 wait_token_state_t wait_token_state(const wait_token_t *token);
 bool wait_token_consume(wait_token_t *token);
+int wait_token_link_operation(wait_token_t *token,
+	struct wait_operation *operation);
+bool wait_token_unlink_operation(wait_token_t *token,
+	struct wait_operation *operation);

@@ -35,7 +35,7 @@ include/arch/x86_64/kernel/paging.h （架构补充）
 ### 调用者
 
 ```c
-// src/mm/memory_object.c
+// src/mm/memory/memory_object.c
 #include <kernel/paging.h>   // 只需这一行
 ```
 

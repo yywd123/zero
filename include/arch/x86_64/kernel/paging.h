@@ -174,9 +174,12 @@ int paging_map_unlocked(pgd_t *pgd,
 												uintptr_t phys,
 												page_entry_t flags);
 int paging_map_noreplace_unlocked(pgd_t *pgd,
-																	uintptr_t vaddr,
-																	uintptr_t phys,
-																	page_entry_t flags);
+															uintptr_t vaddr,
+															uintptr_t phys,
+															page_entry_t flags);
+/* Dedicated device path: user, NX, UC; writable is the only selectable bit. */
+int paging_map_user_physical_uc_nx_unlocked(pgd_t *pgd, uintptr_t vaddr,
+	uintptr_t phys, bool writable);
 int paging_protect_unlocked(pgd_t *pgd, uintptr_t vaddr, page_entry_t flags);
 void paging_reclaim_batch_init(paging_reclaim_batch_t *batch);
 void paging_reclaim_batch_release(paging_reclaim_batch_t *batch);
@@ -185,8 +188,14 @@ int paging_unmap_unlocked(pgd_t *pgd, uintptr_t vaddr,
 void paging_flush_tlb(pgd_t *pgd, uintptr_t vaddr);
 void paging_service_pending_tlb(void);
 int paging_translate(pgd_t *pgd, uintptr_t vaddr, uintptr_t *out_paddr);
-/* 把现有 direct-map 物理窗口改成 UC，并返回同一 higher-half virtual address。 */
-int paging_map_mmio_uc(uintptr_t paddr, size_t size, uintptr_t *out_vaddr);
+/* Overflow-safe containment check; this does not inspect current PTE presence. */
+bool paging_physical_range_in_direct_map_window(uintptr_t paddr, size_t size);
+/* Permanently set existing direct-map leaves to UC and return the same alias. */
+int paging_direct_map_set_uc(uintptr_t paddr, size_t size,
+	uintptr_t *out_vaddr);
+/* Permanently remove both bootstrap direct-map aliases for userspace-owned MMIO. */
+int paging_direct_map_quarantine_mmio(uintptr_t paddr, size_t size);
+bool paging_direct_map_range_quarantined(uintptr_t paddr, size_t size);
 bool paging_user_is_accessible(pgd_t *pgd, uintptr_t vaddr, uint32_t access);
 bool paging_user_stack_check_range(pgd_t *pgd, uintptr_t vaddr, size_t size);
 
@@ -200,6 +209,8 @@ void paging_destroy_user_root(pgd_t *pgd);
 void paging_test_fail_page_table_alloc_after(int32_t successful_allocations);
 /* 已完成 mailbox ACK 的 remote shootdown 数；仅用于定向并发证据。 */
 uint64_t paging_test_remote_shootdowns(void);
+/* 已发布 mailbox request 的 remote target 数；与 ACK 计数配对验证。 */
+uint64_t paging_test_remote_targets(void);
 uint64_t paging_test_cooperative_services(void);
 void paging_test_service_local_request(void);
 #endif

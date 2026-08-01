@@ -1,0 +1,15 @@
+# 验证 Gate 入口
+
+本目录按验证对象组织当前 Gate：
+
+- `build-and-artifact.md`：工具链矩阵、artifact isolation、可复现性和 milestone。
+- `boot-firmware.md`：UEFI、early paging、ExitBootServices 和 AP bootstrap。
+- `cpu-interrupt.md`：APIC、interrupt frame、fatal stop 和 SMP interrupt。
+- `acpi-ioapic.md`：ACPI namespace、MADT 与 IOAPIC。
+- `ahci-boot-diagnostic.md`：AHCI 启动期诊断和 DMA quiescence。
+- `logging-diagnostics.md`：console、panic 和 bounded diagnostics。
+- 当前active/focused integration acceptance matrix：`../roadmap/testing.md#current-phase-acceptance-matrix`。
+- Phase 6 focused命令：`make run-qemu-phase6-waitset`与
+  `make run-qemu-call-completion-integration`；两者均纳入clean milestone aggregate。
+
+Gate 通过不自动代表 ABI promotion 或正式硬件发布。历史阶段 Gate 进入 `../archive/gates/`。

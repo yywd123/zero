@@ -45,20 +45,20 @@ symbols = subprocess.check_output(
 required = (
     "_start",
     "init_main",
-    "registry_v1_init",
-    "registry_v1_set_owner_assert",
-    "registry_v1_enroll",
-    "registry_v1_dispatch_prepare",
-    "registry_v1_dispatch_commit",
-    "registry_v1_dispatch_abort",
-    "zero_registry_actor_v1_process_one",
-    "zero_registry_actor_v1_maintenance",
-    "zero_registry_actor_v1_loop",
-    "supervisor_runtime_v1_init",
-    "supervisor_runtime_v1_poll",
-    "zero_supervisor_v1_process_wait_poll",
-    "native_image_v1_parse",
-    "spawn_v1_transaction_run",
+    "registry_init",
+    "registry_set_owner_assert",
+    "registry_enroll",
+    "zero_experimental_registry_wire_v1_dispatch_prepare",
+    "zero_experimental_registry_wire_v1_dispatch_commit",
+    "zero_experimental_registry_wire_v1_dispatch_abort",
+    "zero_experimental_registry_actor_process_one",
+    "zero_experimental_registry_actor_maintenance",
+    "zero_experimental_registry_actor_loop",
+    "supervisor_runtime_init",
+    "supervisor_runtime_poll",
+    "zero_experimental_supervisor_process_wait_poll",
+    "zero_experimental_native_image_parse_wire_v1",
+    "spawn_transaction_run",
 )
 for symbol in required:
     if not any(
@@ -97,7 +97,15 @@ if not flat or len(flat) > 128 * 1024:
 if flat.count(b"zero: production init ready\n") != 1:
     fail("flat binary must contain exactly one ready marker")
 if flat.count(b"zero: production lifecycle verified\n") != 1:
-    fail("flat binary must contain exactly one lifecycle marker")
+	fail("flat binary must contain exactly one lifecycle marker")
+if flat.count(b"zero: production experimental device catalog opened\n") != 1:
+	fail("flat binary must contain exactly one experimental device catalog marker")
+if flat.count(b"zero: production experimental COM2 claim verified\n") != 1:
+	fail("flat binary must contain exactly one experimental COM2 claim marker")
+if flat.count(b"zero: production experimental VGA claim verified\n") != 1:
+	fail("flat binary must contain exactly one experimental VGA claim marker")
+if b"zero: production phase5 synthetic" in flat:
+	fail("flat binary still contains superseded synthetic Device marker")
 if flat.count(b"zero: unauthorized child debug marker\n") != 1:
     fail("flat binary must contain exactly one denied child marker")
 

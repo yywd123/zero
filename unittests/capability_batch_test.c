@@ -227,6 +227,463 @@ static bool dependency_observer_test(uint64_t source_rights,
 	return true;
 }
 
+static bool capability_destroy_aborts_reserved_receive_test(
+		uint64_t source_rights, uint32_t source_flags) {
+	const uint64_t quota[] = {2};
+	batch_account_t source_account = {0};
+	batch_account_t target_account = {0};
+	TEST_CHECK(resource_account_init(&source_account.account, quota, 1,
+		batch_account_release) == 0);
+	TEST_CHECK(resource_account_init(&target_account.account, quota, 1,
+		batch_account_release) == 0);
+	capability_table_t source;
+	capability_table_t target;
+	capability_table_init(&source, 2);
+	capability_table_init(&target, 2);
+	capability_table_bind_resource_account(&source, &source_account.account, 0);
+	capability_table_bind_resource_account(&target, &target_account.account, 0);
+	test_slice_t slice;
+	test_slice_init(&slice);
+	cap_handle_t handle;
+	TEST_CHECK(capability_install(&source, &slice.object, source_rights,
+		source_flags, &handle) == 0);
+	capability_batch_item_t copy = batch_item(handle, CAP_BATCH_COPY);
+	capability_batch_transaction_t transaction;
+	TEST_CHECK(capability_batch_prepare(&source, &copy, 1, &transaction) == 0);
+	bool published = false;
+	TEST_CHECK(capability_batch_commit_send(&transaction, publish_flag,
+		&published) == 0 && published);
+	capability_batch_receive_t receive;
+	cap_handle_t future[CAP_BATCH_MAX_ATTACHMENTS];
+	TEST_CHECK(capability_batch_receive_prepare(&transaction, &target, &receive,
+		future) == 0 && target.occupied == 1
+		&& batch_account_usage(&target_account.account) == 1);
+
+	/* Model target process teardown while IPC receive owns RESERVED slots. */
+	capability_table_destroy(&target);
+	TEST_CHECK(receive.state == CAP_BATCH_RECEIVE_CLOSED
+		&& !transaction.receive_reserved && transaction.active_receive == NULL
+		&& target.occupied == 0
+		&& batch_account_usage(&target_account.account) == 0);
+	capability_batch_discard(&transaction);
+	capability_table_destroy(&source);
+	kobject_put(&slice.object);
+	resource_account_release(&source_account.account);
+	resource_account_release(&target_account.account);
+	TEST_CHECK(source_account.released && target_account.released
+		&& slice.releases == 1);
+	return true;
+}
+
+static bool capability_consume_ancestor_revoke_test(uint64_t source_rights,
+		uint32_t source_flags) {
+	capability_table_t table;
+	capability_table_init(&table, 4);
+	test_slice_t slice;
+	test_slice_init(&slice);
+	cap_handle_t root;
+	cap_handle_t child;
+	TEST_CHECK(capability_install(&table, &slice.object, source_rights,
+		source_flags, &root) == 0);
+	TEST_CHECK(capability_duplicate(&table, root, source_rights,
+		source_flags, &child) == 0);
+	capability_detach_t detach;
+	TEST_CHECK(capability_consume(&table, child, KOBJECT_TYPE_MEMORY_SLICE,
+		CAP_RIGHT_MEMORY_MAP, NULL, &detach) == 0);
+	TEST_CHECK(capability_revoke(&table, root) == 0);
+	capability_detach_release(&detach);
+	capability_table_destroy(&table);
+	kobject_put(&slice.object);
+	TEST_CHECK(slice.releases == 1);
+	return true;
+}
+
+static bool capability_batch_source_stop_test(uint64_t source_rights,
+		uint32_t source_flags) {
+	capability_table_t source;
+	capability_table_init(&source, 4);
+	test_slice_t slice;
+	test_slice_init(&slice);
+	cap_handle_t handle;
+	TEST_CHECK(capability_install(&source, &slice.object, source_rights,
+		source_flags, &handle) == 0);
+	capability_batch_item_t move = batch_item(handle, CAP_BATCH_MOVE);
+	capability_batch_transaction_t transaction;
+	TEST_CHECK(capability_batch_prepare(&source, &move, 1, &transaction) == 0);
+	capability_table_stop_accepting(&source);
+	bool published = false;
+	TEST_CHECK(capability_batch_commit_send(&transaction, publish_flag,
+		&published) == -EPIPE && !published);
+	TEST_CHECK(lookup_slice(&source, handle));
+	capability_batch_abort(&transaction);
+	capability_table_destroy(&source);
+	kobject_put(&slice.object);
+	TEST_CHECK(slice.releases == 1);
+	return true;
+}
+
+typedef struct publication_record {
+	uint32_t calls;
+	bool inside_lock;
+} publication_record_t;
+
+static void publication_publish(void *context) {
+	publication_record_t *record = context;
+	record->calls++;
+	record->inside_lock = capability_lock_depth != 0;
+}
+
+static int lookup_slice_error(capability_table_t *table, cap_handle_t handle) {
+	kobject_t *object = NULL;
+	int ret = capability_lookup(table, handle, KOBJECT_TYPE_MEMORY_SLICE,
+		CAP_RIGHT_MEMORY_MAP, &object);
+	if(ret == 0) kobject_put(object);
+	return ret;
+}
+
+static bool capability_publication_first_slice_test(uint64_t rights) {
+	capability_table_t manager;
+	capability_table_t target;
+	capability_table_init(&manager, 8);
+	capability_table_init(&target, 8);
+	test_slice_t manager_visible;
+	test_slice_t target_visible;
+	test_slice_t reused;
+	test_slice_init(&manager_visible);
+	test_slice_init(&target_visible);
+	test_slice_init(&reused);
+	capability_publication_reservation_set_t future_set;
+	capability_publication_reservation_set_init(&future_set);
+	capability_publication_transaction_t publication;
+	capability_publication_init(&publication);
+	TEST_CHECK(capability_publication_add_install(&publication, &manager,
+		&manager_visible.object, rights, 0) == 0);
+	TEST_CHECK(capability_publication_add_install(&publication, &target,
+		&target_visible.object, rights, 0) == 0);
+	TEST_CHECK(capability_publication_add_future(&publication, &future_set,
+		&manager, 1) == 0);
+	TEST_CHECK(capability_publication_add_future(&publication, &future_set,
+		&target, 2) == 0);
+	cap_handle_t visible[CAP_PUBLICATION_MAX_INSTALLS];
+	cap_handle_t future[CAP_PUBLICATION_MAX_RESERVATIONS];
+	TEST_CHECK(capability_publication_prepare(&publication, visible, future) == 0);
+	TEST_CHECK(lookup_slice_error(&manager, visible[0]) == -EAGAIN);
+	TEST_CHECK(lookup_slice_error(&target, visible[1]) == -EAGAIN);
+	TEST_CHECK(lookup_slice_error(&manager, future[0]) == -EAGAIN);
+	TEST_CHECK(lookup_slice_error(&target, future[1]) == -EAGAIN);
+	publication_record_t record = {0};
+	TEST_CHECK(capability_publication_commit(&publication, publication_publish,
+		&record) == 0);
+	TEST_CHECK(record.calls == 1 && record.inside_lock);
+	TEST_CHECK(lookup_slice_error(&manager, visible[0]) == 0);
+	TEST_CHECK(lookup_slice_error(&target, visible[1]) == 0);
+	TEST_CHECK(lookup_slice_error(&manager, future[0]) == -EAGAIN);
+	TEST_CHECK(lookup_slice_error(&target, future[1]) == -EAGAIN);
+	TEST_CHECK(future_set.state == CAP_PUBLICATION_RESERVATION_PREPARED
+		&& future_set.count == 2);
+
+	uint32_t old_slot = cap_handle_slot(future[1]);
+	uint32_t old_generation = cap_handle_generation(future[1]);
+	capability_publication_reservation_set_abort(&future_set, -ECANCELED);
+	TEST_CHECK(lookup_slice_error(&manager, future[0]) == -ECANCELED);
+	TEST_CHECK(lookup_slice_error(&target, future[1]) == -ECANCELED);
+	TEST_CHECK(manager.occupied == 1 && target.occupied == 1);
+	target.allocation_hint = old_slot;
+	cap_handle_t reused_handle;
+	TEST_CHECK(capability_install(&target, &reused.object, rights, 0,
+		&reused_handle) == 0);
+	TEST_CHECK(cap_handle_slot(reused_handle) == old_slot);
+	TEST_CHECK(cap_handle_generation(reused_handle) == old_generation + 1);
+	TEST_CHECK(lookup_slice_error(&target, future[1]) == -ESTALE);
+	TEST_CHECK(lookup_slice_error(&target, reused_handle) == 0);
+	TEST_CHECK(capability_publication_commit(&publication, publication_publish,
+		&record) == -EINVAL && record.calls == 1);
+
+	capability_table_destroy(&manager);
+	capability_table_destroy(&target);
+	kobject_put(&manager_visible.object);
+	kobject_put(&target_visible.object);
+	kobject_put(&reused.object);
+	TEST_CHECK(manager_visible.releases == 1 && target_visible.releases == 1
+		&& reused.releases == 1);
+	return true;
+}
+
+static bool capability_publication_destroy_abort_test(uint64_t rights) {
+	capability_table_t manager;
+	capability_table_t target;
+	capability_table_init(&manager, 4);
+	capability_table_init(&target, 4);
+	test_slice_t visible;
+	test_slice_init(&visible);
+	capability_publication_reservation_set_t future_set;
+	capability_publication_reservation_set_init(&future_set);
+	capability_publication_transaction_t publication;
+	capability_publication_init(&publication);
+	TEST_CHECK(capability_publication_add_install(&publication, &manager,
+		&visible.object, rights, 0) == 0);
+	TEST_CHECK(capability_publication_add_future(&publication, &future_set,
+		&manager, 1) == 0);
+	TEST_CHECK(capability_publication_add_future(&publication, &future_set,
+		&target, 2) == 0);
+	cap_handle_t visible_handles[CAP_PUBLICATION_MAX_INSTALLS];
+	cap_handle_t future[CAP_PUBLICATION_MAX_RESERVATIONS];
+	TEST_CHECK(capability_publication_prepare(&publication, visible_handles,
+		future) == 0);
+	publication_record_t record = {0};
+	TEST_CHECK(capability_publication_commit(&publication, publication_publish,
+		&record) == 0 && record.calls == 1);
+	capability_table_destroy(&target);
+	TEST_CHECK(future_set.state == CAP_PUBLICATION_RESERVATION_ABORTED
+		&& future_set.terminal_error == -ECANCELED);
+	TEST_CHECK(lookup_slice_error(&manager, future[0]) == -ECANCELED);
+	TEST_CHECK(lookup_slice_error(&target, future[1]) == -EBADF);
+	TEST_CHECK(lookup_slice_error(&manager, visible_handles[0]) == 0);
+	capability_table_destroy(&manager);
+	kobject_put(&visible.object);
+	TEST_CHECK(visible.releases == 1);
+	return true;
+}
+
+static bool capability_publication_consume_adopt_test(uint64_t rights,
+		uint32_t flags) {
+	capability_table_t manager;
+	capability_table_t target;
+	capability_table_init(&manager, 8);
+	capability_table_init(&target, 8);
+	test_slice_t proposal;
+	test_slice_t manager_output;
+	test_slice_t target_output;
+	test_slice_init(&proposal);
+	test_slice_init(&manager_output);
+	test_slice_init(&target_output);
+	capability_publication_reservation_set_t future_set;
+	capability_publication_reservation_set_init(&future_set);
+	capability_publication_transaction_t propose;
+	capability_publication_init(&propose);
+	TEST_CHECK(capability_publication_add_install(&propose, &manager,
+		&proposal.object, rights, flags) == 0);
+	TEST_CHECK(capability_publication_add_future(&propose, &future_set,
+		&manager, 11) == 0);
+	TEST_CHECK(capability_publication_add_future(&propose, &future_set,
+		&target, 12) == 0);
+	cap_handle_t proposal_handles[CAP_PUBLICATION_MAX_INSTALLS];
+	cap_handle_t future[CAP_PUBLICATION_MAX_RESERVATIONS];
+	TEST_CHECK(capability_publication_prepare(&propose, proposal_handles,
+		future) == 0);
+	publication_record_t propose_record = {0};
+	TEST_CHECK(capability_publication_commit(&propose, publication_publish,
+		&propose_record) == 0 && propose_record.calls == 1);
+	capability_authority_ref_t authority;
+	TEST_CHECK(capability_authority_ref_acquire(&manager, proposal_handles[0],
+		&authority) == 0);
+
+	capability_publication_transaction_t commit;
+	capability_publication_init(&commit);
+	TEST_CHECK(capability_publication_add_consume(&commit, &manager,
+		proposal_handles[0], KOBJECT_TYPE_MEMORY_SLICE,
+		CAP_RIGHT_MEMORY_MAP, &authority) == 0);
+	TEST_CHECK(capability_publication_adopt(&commit, &future_set) == 0);
+	TEST_CHECK(capability_publication_add_adopted_install(&commit, 11,
+		&manager_output.object, rights, 0) == 0);
+	TEST_CHECK(capability_publication_add_adopted_install(&commit, 12,
+		&target_output.object, rights, 0) == 0);
+	cap_handle_t adopted[CAP_PUBLICATION_MAX_INSTALLS];
+	cap_handle_t unused[CAP_PUBLICATION_MAX_RESERVATIONS];
+	TEST_CHECK(capability_publication_prepare(&commit, adopted, unused) == 0);
+	TEST_CHECK(adopted[0] == future[0] && adopted[1] == future[1]);
+	TEST_CHECK(lookup_slice_error(&manager, proposal_handles[0]) == 0);
+	TEST_CHECK(lookup_slice_error(&manager, future[0]) == -EAGAIN);
+	TEST_CHECK(lookup_slice_error(&target, future[1]) == -EAGAIN);
+	publication_record_t commit_record = {0};
+	TEST_CHECK(capability_publication_commit(&commit, publication_publish,
+		&commit_record) == 0 && commit_record.calls == 1);
+	TEST_CHECK(future_set.state == CAP_PUBLICATION_RESERVATION_ADOPTED);
+	TEST_CHECK(lookup_slice_error(&manager, proposal_handles[0]) == -ESTALE);
+	TEST_CHECK(lookup_slice_error(&manager, future[0]) == 0);
+	TEST_CHECK(lookup_slice_error(&target, future[1]) == 0);
+	capability_authority_ref_release(&authority);
+	capability_table_destroy(&manager);
+	capability_table_destroy(&target);
+	kobject_put(&proposal.object);
+	kobject_put(&manager_output.object);
+	kobject_put(&target_output.object);
+	TEST_CHECK(proposal.releases == 1 && manager_output.releases == 1
+		&& target_output.releases == 1);
+	return true;
+}
+
+static bool capability_publication_admission_test(uint64_t rights) {
+	capability_table_t manager;
+	capability_table_t target;
+	capability_table_init(&manager, 8);
+	capability_table_init(&target, 8);
+	test_slice_t proposal;
+	test_slice_t manager_output;
+	test_slice_t target_output;
+	test_slice_init(&proposal);
+	test_slice_init(&manager_output);
+	test_slice_init(&target_output);
+	capability_publication_reservation_set_t set;
+	capability_publication_reservation_set_init(&set);
+	capability_publication_transaction_t propose;
+	capability_publication_init(&propose);
+	TEST_CHECK(capability_publication_add_install(&propose, &manager,
+		&proposal.object, rights, 0) == 0);
+	TEST_CHECK(capability_publication_add_future(&propose, &set, &manager, 1)
+		== 0);
+	TEST_CHECK(capability_publication_add_future(&propose, &set, &target, 2)
+		== 0);
+	cap_handle_t visible[CAP_PUBLICATION_MAX_INSTALLS];
+	cap_handle_t future[CAP_PUBLICATION_MAX_RESERVATIONS];
+	TEST_CHECK(capability_publication_prepare(&propose, visible, future) == 0);
+	publication_record_t publish_record = {0};
+	TEST_CHECK(capability_publication_commit(&propose, publication_publish,
+		&publish_record) == 0);
+	capability_authority_ref_t authority;
+	TEST_CHECK(capability_authority_ref_acquire(&manager, visible[0], &authority)
+		== 0);
+	capability_publication_transaction_t commit;
+	capability_publication_init(&commit);
+	TEST_CHECK(capability_publication_add_consume(&commit, &manager, visible[0],
+		KOBJECT_TYPE_MEMORY_SLICE, CAP_RIGHT_MEMORY_MAP, &authority) == 0);
+	TEST_CHECK(capability_publication_adopt(&commit, &set) == 0);
+	TEST_CHECK(capability_publication_add_adopted_install(&commit, 1,
+		&manager_output.object, rights, 0) == 0);
+	TEST_CHECK(capability_publication_add_adopted_install(&commit, 2,
+		&target_output.object, rights, 0) == 0);
+	cap_handle_t adopted[CAP_PUBLICATION_MAX_INSTALLS];
+	cap_handle_t unused[CAP_PUBLICATION_MAX_RESERVATIONS];
+	TEST_CHECK(capability_publication_prepare(&commit, adopted, unused) == 0);
+	publication_record_t admission = {0};
+	TEST_CHECK(capability_publication_admit(&commit, publication_publish,
+		&admission) == 0);
+	TEST_CHECK(admission.calls == 1 && admission.inside_lock
+		&& commit.state == CAP_PUBLICATION_ADMITTED);
+	TEST_CHECK(lookup_slice_error(&manager, visible[0]) == -EAGAIN);
+	TEST_CHECK(capability_publication_admit(&commit, publication_publish,
+		&admission) == -EINPROGRESS);
+	capability_publication_abort_admitted(&commit, -ECANCELED);
+	TEST_CHECK(lookup_slice_error(&manager, visible[0]) == -ECANCELED);
+	TEST_CHECK(lookup_slice_error(&manager, future[0]) == -ECANCELED);
+	TEST_CHECK(lookup_slice_error(&target, future[1]) == -ECANCELED);
+	capability_authority_ref_release(&authority);
+	capability_table_destroy(&manager);
+	capability_table_destroy(&target);
+	kobject_put(&proposal.object);
+	kobject_put(&manager_output.object);
+	kobject_put(&target_output.object);
+	TEST_CHECK(proposal.releases == 1 && manager_output.releases == 1
+		&& target_output.releases == 1);
+	return true;
+}
+
+static bool capability_publication_admitted_destroy_test(uint64_t rights) {
+	capability_table_t manager;
+	capability_table_t target;
+	capability_table_init(&manager, 8);
+	capability_table_init(&target, 8);
+	test_slice_t proposal;
+	test_slice_t manager_output;
+	test_slice_t target_output;
+	test_slice_init(&proposal);
+	test_slice_init(&manager_output);
+	test_slice_init(&target_output);
+	capability_publication_reservation_set_t set;
+	capability_publication_reservation_set_init(&set);
+	capability_publication_transaction_t propose;
+	capability_publication_init(&propose);
+	TEST_CHECK(capability_publication_add_install(&propose, &manager,
+		&proposal.object, rights, 0) == 0);
+	TEST_CHECK(capability_publication_add_future(&propose, &set, &manager, 1)
+		== 0);
+	TEST_CHECK(capability_publication_add_future(&propose, &set, &target, 2)
+		== 0);
+	cap_handle_t visible[CAP_PUBLICATION_MAX_INSTALLS];
+	cap_handle_t future[CAP_PUBLICATION_MAX_RESERVATIONS];
+	TEST_CHECK(capability_publication_prepare(&propose, visible, future) == 0);
+	publication_record_t record = {0};
+	TEST_CHECK(capability_publication_commit(&propose, publication_publish,
+		&record) == 0);
+	capability_authority_ref_t authority;
+	TEST_CHECK(capability_authority_ref_acquire(&manager, visible[0], &authority)
+		== 0);
+	capability_publication_transaction_t commit;
+	capability_publication_init(&commit);
+	TEST_CHECK(capability_publication_add_consume(&commit, &manager, visible[0],
+		KOBJECT_TYPE_MEMORY_SLICE, CAP_RIGHT_MEMORY_MAP, &authority) == 0);
+	TEST_CHECK(capability_publication_adopt(&commit, &set) == 0);
+	TEST_CHECK(capability_publication_add_adopted_install(&commit, 1,
+		&manager_output.object, rights, 0) == 0);
+	TEST_CHECK(capability_publication_add_adopted_install(&commit, 2,
+		&target_output.object, rights, 0) == 0);
+	cap_handle_t adopted[CAP_PUBLICATION_MAX_INSTALLS];
+	cap_handle_t unused[CAP_PUBLICATION_MAX_RESERVATIONS];
+	TEST_CHECK(capability_publication_prepare(&commit, adopted, unused) == 0);
+	TEST_CHECK(capability_publication_admit(&commit, publication_publish,
+		&record) == 0);
+	capability_table_destroy(&target);
+	TEST_CHECK(commit.state == CAP_PUBLICATION_ABORTED
+		&& set.state == CAP_PUBLICATION_RESERVATION_ABORTED);
+	TEST_CHECK(lookup_slice_error(&manager, visible[0]) == -ECANCELED);
+	TEST_CHECK(lookup_slice_error(&manager, future[0]) == -ECANCELED);
+	capability_authority_ref_release(&authority);
+	capability_table_destroy(&manager);
+	kobject_put(&proposal.object);
+	kobject_put(&manager_output.object);
+	kobject_put(&target_output.object);
+	TEST_CHECK(proposal.releases == 1 && manager_output.releases == 1
+		&& target_output.releases == 1);
+	return true;
+}
+
+static bool capability_publication_owner_exclusion_test(uint64_t rights) {
+	capability_table_t table;
+	capability_table_init(&table, 8);
+	test_slice_t proposal;
+	test_slice_t output;
+	test_slice_init(&proposal);
+	test_slice_init(&output);
+	capability_publication_reservation_set_t set;
+	capability_publication_reservation_set_init(&set);
+	capability_publication_transaction_t first;
+	capability_publication_transaction_t second;
+	capability_publication_init(&first);
+	capability_publication_init(&second);
+	TEST_CHECK(capability_publication_add_future(&first, &set, &table, 1) == 0);
+	TEST_CHECK(capability_publication_add_future(&second, &set, &table, 2)
+		== -EINVAL);
+	cap_handle_t installs[CAP_PUBLICATION_MAX_INSTALLS];
+	cap_handle_t futures[CAP_PUBLICATION_MAX_RESERVATIONS];
+	TEST_CHECK(capability_publication_prepare(&first, installs, futures) == 0);
+	capability_publication_abort(&first, -ECANCELED);
+	TEST_CHECK(lookup_slice_error(&table, futures[0]) == -ECANCELED);
+
+	capability_publication_reservation_set_init(&set);
+	capability_publication_init(&first);
+	TEST_CHECK(capability_publication_add_install(&first, &table,
+		&proposal.object, rights, 0) == 0);
+	TEST_CHECK(capability_publication_add_future(&first, &set, &table, 1) == 0);
+	TEST_CHECK(capability_publication_prepare(&first, installs, futures) == 0);
+	publication_record_t record = {0};
+	TEST_CHECK(capability_publication_commit(&first, publication_publish,
+		&record) == 0);
+	capability_publication_init(&first);
+	capability_publication_init(&second);
+	TEST_CHECK(capability_publication_adopt(&first, &set) == 0);
+	TEST_CHECK(capability_publication_add_adopted_install(&first, 1,
+		&output.object, rights, 0) == 0);
+	TEST_CHECK(capability_publication_prepare(&first, installs, futures) == 0);
+	TEST_CHECK(capability_publication_adopt(&second, &set) == -EINVAL);
+	capability_table_destroy(&table);
+	TEST_CHECK(first.state == CAP_PUBLICATION_ABORTED
+		&& set.state == CAP_PUBLICATION_RESERVATION_ABORTED);
+	kobject_put(&proposal.object);
+	kobject_put(&output.object);
+	TEST_CHECK(proposal.releases == 1 && output.releases == 1);
+	return true;
+}
+
 bool capability_batch_test(void) {
 	const capability_test_backend_t backend = {
 		.allocate = capability_host_allocate,
@@ -242,6 +699,21 @@ bool capability_batch_test(void) {
 	TEST_CHECK(dependency_observer_test(source_rights, source_flags));
 	TEST_CHECK(dependency_deferred_cleanup_race_test(source_rights,
 		source_flags));
+	TEST_CHECK(capability_destroy_aborts_reserved_receive_test(source_rights,
+		source_flags));
+	TEST_CHECK(capability_consume_ancestor_revoke_test(source_rights,
+		source_flags));
+	TEST_CHECK(capability_batch_source_stop_test(source_rights, source_flags));
+	TEST_CHECK(capability_publication_first_slice_test(
+		CAP_RIGHT_MEMORY_MAP | CAP_RIGHT_CLOSE));
+	TEST_CHECK(capability_publication_destroy_abort_test(
+		CAP_RIGHT_MEMORY_MAP | CAP_RIGHT_CLOSE));
+	TEST_CHECK(capability_publication_consume_adopt_test(source_rights,
+		source_flags));
+	TEST_CHECK(capability_publication_admission_test(source_rights));
+	TEST_CHECK(capability_publication_admitted_destroy_test(source_rights));
+	TEST_CHECK(capability_publication_owner_exclusion_test(
+		CAP_RIGHT_MEMORY_MAP | CAP_RIGHT_CLOSE));
 
 	/* MOVE escrow retains the source charge, then commits it without charging
 	 * a full common ancestor a second time. */

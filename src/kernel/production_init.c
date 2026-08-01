@@ -1,11 +1,13 @@
 #include <kernel/production_init.h>
 
 #include <zero/abi.h>
+#include <zero/experimental/construction.h>
 #include <kernel/capability.h>
 #include <kernel/clocksource.h>
 #include <kernel/process.h>
 #include <kernel/resource_domain.h>
 #include <kernel/sched.h>
+#include <kernel/device_catalog_bootstrap.h>
 
 #include <mm/memory_object.h>
 #include <mm/vmem.h>
@@ -52,6 +54,8 @@ void production_init_bootstrap(void) {
 	ret = process_create_production_bootstrap(root_domain,
 		PRODUCTION_INIT_AUDIT_COOKIE, &process);
 	if(ret != 0) production_init_fail("process-create", ret);
+	if((ret = device_catalog_bootstrap_init(process)) != 0)
+		production_init_fail("device-catalog", ret);
 
 	memory_object_t *code = NULL;
 	memory_object_t *stack = NULL;
@@ -86,24 +90,31 @@ void production_init_bootstrap(void) {
 		.stack_base = PRODUCTION_INIT_STACK_BASE,
 		.stack_size = PRODUCTION_INIT_STACK_PAGES * MEM_4K,
 		.initial_argument0 = PRODUCTION_INIT_BOOTSTRAP_VADDR,
-		.initial_argument1 = ZERO_PRODUCTION_BOOTSTRAP_V1_SIZE,
+		.initial_argument1 =
+			ZERO_EXPERIMENTAL_CONSTRUCTION_PRODUCTION_BOOTSTRAP_SIZE,
 		.fs_base = 0,
 	};
 	thread_t *thread = NULL;
 	if((ret = thread_create(process, &context, &thread)) != 0)
-		production_init_fail("thread-create-v2", ret);
+		production_init_fail("thread-create", ret);
 
 	cap_handle_t process_self = CAP_HANDLE_INVALID;
 	cap_handle_t thread_self = CAP_HANDLE_INVALID;
 	cap_handle_t root_handle = CAP_HANDLE_INVALID;
-	uint64_t process_rights = CAP_RIGHT_PROCESS_CREATE_THREAD
-		| CAP_RIGHT_PROCESS_MAP_MEMORY | CAP_RIGHT_PROCESS_INSTALL_CAPABILITY
-		| CAP_RIGHT_PROCESS_INSPECT | CAP_RIGHT_PROCESS_WAIT
-		| CAP_RIGHT_PROCESS_TERMINATE | CAP_RIGHT_PROCESS_BIND_LIFETIME
+	uint64_t process_rights =
+		ZERO_EXPERIMENTAL_CONSTRUCTION_PROCESS_RIGHT_CREATE_THREAD
+		| ZERO_EXPERIMENTAL_CONSTRUCTION_PROCESS_RIGHT_MAP_MEMORY
+		| ZERO_EXPERIMENTAL_CONSTRUCTION_PROCESS_RIGHT_INSTALL_CAPABILITY
+		| ZERO_EXPERIMENTAL_CONSTRUCTION_PROCESS_RIGHT_INSPECT
+		| ZERO_EXPERIMENTAL_CONSTRUCTION_PROCESS_RIGHT_WAIT
+		| ZERO_EXPERIMENTAL_CONSTRUCTION_PROCESS_RIGHT_TERMINATE
+		| ZERO_EXPERIMENTAL_CONSTRUCTION_PROCESS_RIGHT_BIND_LIFETIME
 		| CAP_RIGHT_DUPLICATE | CAP_RIGHT_TRANSFER | CAP_RIGHT_CLOSE
 		| CAP_RIGHT_REVOKE;
-	uint64_t thread_rights = CAP_RIGHT_THREAD_START | CAP_RIGHT_THREAD_INSPECT
-		| CAP_RIGHT_THREAD_TERMINATE | CAP_RIGHT_DUPLICATE
+	uint64_t thread_rights = ZERO_EXPERIMENTAL_CONSTRUCTION_THREAD_RIGHT_START
+		| ZERO_EXPERIMENTAL_CONSTRUCTION_THREAD_RIGHT_INSPECT
+		| ZERO_EXPERIMENTAL_CONSTRUCTION_THREAD_RIGHT_TERMINATE
+		| CAP_RIGHT_DUPLICATE
 		| CAP_RIGHT_TRANSFER | CAP_RIGHT_CLOSE | CAP_RIGHT_REVOKE;
 	if((ret = capability_install(&process->capabilities, &process->object,
 			process_rights, CAP_ENTRY_DELEGATABLE | CAP_ENTRY_REVOCABLE,
@@ -112,17 +123,20 @@ void production_init_bootstrap(void) {
 				thread_rights, CAP_ENTRY_DELEGATABLE | CAP_ENTRY_REVOCABLE,
 				&thread_self)) != 0
 			|| (ret = capability_install(&process->capabilities,
-				&root_domain->object, CAP_RIGHT_RESOURCE_DOMAIN_ALL,
-				CAP_ENTRY_DELEGATABLE | CAP_ENTRY_REVOCABLE, &root_handle)) != 0)
+				&root_domain->object,
+				ZERO_EXPERIMENTAL_CONSTRUCTION_RESOURCE_DOMAIN_RIGHT_MASK,
+				CAP_ENTRY_DELEGATABLE | CAP_ENTRY_REVOCABLE, &root_handle)) != 0
+			)
 		production_init_fail("capability-install", ret);
 
-	zero_production_bootstrap_v1_t block = {
-		.magic = ZERO_PRODUCTION_BOOTSTRAP_V1_MAGIC,
-		.version = ZERO_PRODUCTION_BOOTSTRAP_V1_VERSION,
-		.size = ZERO_PRODUCTION_BOOTSTRAP_V1_SIZE,
+	zero_experimental_construction_production_bootstrap_t block = {
+		.magic = ZERO_EXPERIMENTAL_CONSTRUCTION_PRODUCTION_BOOTSTRAP_MAGIC,
+		.version = ZERO_EXPERIMENTAL_CONSTRUCTION_ABI_EPOCH,
+		.size = ZERO_EXPERIMENTAL_CONSTRUCTION_PRODUCTION_BOOTSTRAP_SIZE,
 		.process_self = process_self,
 		.thread_self = thread_self,
 		.root_resource_domain = root_handle,
+		.reserved_authority0 = 0,
 		.boot_timestamp_ns = clocksource_ns(),
 		.boot_generation = 1,
 		.page_size = MEM_4K,

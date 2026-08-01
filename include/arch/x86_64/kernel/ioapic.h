@@ -17,6 +17,9 @@ extern struct irq_controller g_ioapic_controller;
 void ioapic_init(void);
 bool ioapic_gsi_valid(uint32_t gsi);
 
-/* 将 ACPI/ISA IRQ 翻译为 GSI，并携带 SCI 的 polarity/trigger 属性。 */
-int ioapic_acpi_irq_route(uint32_t irq, uintptr_t *ctrl_data,
+/* Translate an ordinary ISA IRQ using active-high/edge defaults. */
+int ioapic_isa_irq_route(uint8_t irq, uintptr_t *ctrl_data,
+	uint32_t *gsi);
+/* Translate ACPI SCI using its active-low/level defaults. */
+int ioapic_sci_irq_route(uint32_t irq, uintptr_t *ctrl_data,
 	uint32_t *gsi);

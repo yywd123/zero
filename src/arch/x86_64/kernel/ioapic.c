@@ -134,18 +134,9 @@ struct irq_controller g_ioapic_controller = {
 	.uninstall = ioapic_do_uninstall,
 };
 
-int ioapic_acpi_irq_route(uint32_t irq, uintptr_t *ctrl_data,
-		uint32_t *gsi) {
+static int ioapic_route_finish(uint32_t routed_gsi, uint16_t flags,
+		uintptr_t *ctrl_data, uint32_t *gsi) {
 	if(!ctrl_data || !gsi) return -EINVAL;
-	uint32_t routed_gsi = irq;
-	uint16_t flags = ACPI_MADT_POLARITY_ACTIVE_LOW
-		| ACPI_MADT_TRIGGERING_LEVEL;
-	/* uACPI uses this hook for SCI. ACPI requires SCI to be active-low and
-	 * level-triggered unless an ISO supplies explicit attributes. */
-	if(irq <= UINT8_MAX && acpi_madt_route_isa_irq(&interrupt_topology, irq,
-			flags, &routed_gsi, &flags) != 0)
-		return -EINVAL;
-
 	if(!ioapic_gsi_valid(routed_gsi)) return -EINVAL;
 	uintptr_t data = routed_gsi;
 	if((flags & ACPI_MADT_POLARITY_MASK) == ACPI_MADT_POLARITY_ACTIVE_LOW)
@@ -155,6 +146,23 @@ int ioapic_acpi_irq_route(uint32_t irq, uintptr_t *ctrl_data,
 	*ctrl_data = data;
 	*gsi = routed_gsi;
 	return 0;
+}
+
+int ioapic_isa_irq_route(uint8_t irq, uintptr_t *ctrl_data, uint32_t *gsi) {
+	uint32_t routed_gsi;
+	uint16_t flags;
+	if(acpi_madt_route_isa_irq(&interrupt_topology, irq, &routed_gsi,
+			&flags) != 0) return -EINVAL;
+	return ioapic_route_finish(routed_gsi, flags, ctrl_data, gsi);
+}
+
+int ioapic_sci_irq_route(uint32_t irq, uintptr_t *ctrl_data, uint32_t *gsi) {
+	if(irq > UINT8_MAX) return -EINVAL;
+	uint32_t routed_gsi;
+	uint16_t flags;
+	if(acpi_madt_route_sci_irq(&interrupt_topology, (uint8_t)irq, &routed_gsi,
+			&flags) != 0) return -EINVAL;
+	return ioapic_route_finish(routed_gsi, flags, ctrl_data, gsi);
 }
 
 void ioapic_init() {
@@ -175,10 +183,10 @@ void ioapic_init() {
 		const struct acpi_madt_ioapic *desc =
 			&interrupt_topology.ioapics[i];
 		struct ioapic_instance *ioapic = &ioapics[i];
-		if(!acpi_physical_range_mapped(desc->address, MEM_4K))
+		if(!paging_physical_range_in_direct_map_window(desc->address, MEM_4K))
 			panic("ioapic: physical window 0x%x is outside direct map",
 				desc->address);
-		if(paging_map_mmio_uc(desc->address, MEM_4K, &ioapic->base) != 0)
+		if(paging_direct_map_set_uc(desc->address, MEM_4K, &ioapic->base) != 0)
 			panic("ioapic: failed to map MMIO window at 0x%x", desc->address);
 		ioapic->id = desc->id;
 		ioapic->gsi_base = desc->gsi_base;

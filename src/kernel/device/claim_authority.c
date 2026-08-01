@@ -1,0 +1,692 @@
+#include <kernel/device_claim_authority.h>
+#include <kernel/device_claim_profile_backend.h>
+#include <kernel/device_irq_route.h>
+#include <kernel/user_copy.h>
+#include <kernel/external_vector.h>
+#include <kernel/intr.h>
+#include <kernel/clocksource.h>
+
+#include <utils/atomic.h>
+#include <utils/debug.h>
+#include <utils/memutils.h>
+
+static device_claim_authority_t claim_pool[DEVICE_CLAIM_MAX_TRANSACTIONS];
+static device_claim_control_object_t control_pool[DEVICE_CLAIM_MAX_TRANSACTIONS];
+static device_claim_bundle_object_t bundle_pool[DEVICE_CLAIM_MAX_TRANSACTIONS];
+static device_claim_mmio_resource_object_t mmio_pool[DEVICE_CLAIM_MAX_TRANSACTIONS];
+static device_claim_pio_resource_object_t pio_pool[DEVICE_CLAIM_MAX_TRANSACTIONS];
+static device_claim_irq_resource_object_t irq_pool[DEVICE_CLAIM_MAX_TRANSACTIONS];
+static volatile uint32_t claim_used[DEVICE_CLAIM_MAX_TRANSACTIONS];
+static volatile uint32_t control_used[DEVICE_CLAIM_MAX_TRANSACTIONS];
+static volatile uint32_t bundle_used[DEVICE_CLAIM_MAX_TRANSACTIONS];
+static volatile uint32_t mmio_used[DEVICE_CLAIM_MAX_TRANSACTIONS];
+static volatile uint32_t pio_used[DEVICE_CLAIM_MAX_TRANSACTIONS];
+static volatile uint32_t irq_used[DEVICE_CLAIM_MAX_TRANSACTIONS];
+
+static irq_flags_t authority_irq_lock(irq_spinlock_t *lock);
+static void authority_irq_unlock(irq_spinlock_t *lock, irq_flags_t flags);
+
+struct intr_regs_frame *claim_irq_dispatch(struct intr_regs_frame *frame,
+		void *data) {
+	device_claim_irq_resource_object_t *irq = data;
+	if(device_irq_mask(irq->vector, claim_irq_dispatch, irq) != 0) {
+		device_claim_authority_fault(irq->claim, 5);
+		return frame;
+	}
+	irq_flags_t irq_flags = authority_irq_lock(&irq->lock);
+	bool wake_waiter = false;
+	if((irq->state == 1 || irq->state == 4 || irq->state == 6)
+			&& (irq->state == 6 || !irq->outstanding)) {
+		irq->state = 2;
+		irq->outstanding = true;
+		irq->delivery_sequence++;
+		irq->delivery_identity = (zero_experimental_device_identity_t) {
+			.low = irq->resource.resource_epoch,
+			.high = irq->delivery_sequence,
+		};
+		(void)clocksource_ns_checked(&irq->delivery_timestamp_ns);
+		wake_waiter = true;
+	}
+	authority_irq_unlock(&irq->lock, irq_flags);
+	if(wake_waiter)
+		device_claim_irq_wake_waiter(irq, WAIT_RESULT_CONDITION);
+	return frame;
+}
+static irq_spinlock_t reap_lock;
+static list_node_t reap_queue;
+static volatile uint32_t reap_initialized;
+
+static irq_flags_t authority_irq_lock(irq_spinlock_t *lock) {
+#ifdef ZERO_HOST_TEST
+	raw_spinlock_acquire(lock);
+	return 0;
+#else
+	return irq_spinlock_acquire(lock);
+#endif
+}
+
+static void authority_irq_unlock(irq_spinlock_t *lock, irq_flags_t flags) {
+#ifdef ZERO_HOST_TEST
+	(void)flags;
+	raw_spinlock_release(lock);
+#else
+	irq_spinlock_release(lock, flags);
+#endif
+}
+
+static void reap_init(void) {
+	uint32_t expected = 0;
+	if(atomic_compare_exchange_strong(&reap_initialized, &expected, 1,
+			ATOMIC_ACQ_REL, ATOMIC_ACQUIRE)) {
+		list_init(&reap_queue);
+		atomic_store(&reap_initialized, 2, ATOMIC_RELEASE);
+		return;
+	}
+	while(atomic_load(&reap_initialized, ATOMIC_ACQUIRE) != 2)
+		asm volatile("pause");
+}
+
+static void queue_reap(device_claim_authority_t *claim) {
+	reap_init();
+	irq_flags_t flags = authority_irq_lock(&reap_lock);
+	if(!claim->reap_queued && kobject_try_get(&claim->object)) {
+		claim->reap_queued = true;
+		list_append(&reap_queue, &claim->reap_node);
+	}
+	authority_irq_unlock(&reap_lock, flags);
+}
+
+static int catalog_register(device_claim_authority_t *claim) {
+	device_discovery_catalog_object_t *catalog = claim->transaction->catalog;
+	irq_flags_t flags = device_claim_lock_acquire();
+	int ret = catalog->claims_live ? -ENOSPC : -EPIPE;
+	for(uint32_t i = 0; i < DEVICE_CLAIM_MAX_TRANSACTIONS; i++)
+		if(catalog->claims_live && !catalog->committed_claims[i]) {
+			if(!kobject_try_get(&claim->object)) { ret = -EPIPE; break; }
+			atomic_store(&claim->publication_gate, 1, ATOMIC_RELEASE);
+			catalog->committed_claims[i] = claim;
+			claim->catalog_registered = true;
+			ret = 0;
+			break;
+		}
+	device_claim_lock_release(flags);
+	return ret;
+}
+
+static void catalog_unregister(device_claim_authority_t *claim) {
+	if(!claim->catalog_registered) return;
+	device_discovery_catalog_object_t *catalog = claim->transaction->catalog;
+	bool drop = false;
+	irq_flags_t flags = device_claim_lock_acquire();
+	for(uint32_t i = 0; i < DEVICE_CLAIM_MAX_TRANSACTIONS; i++)
+		if(catalog->committed_claims[i] == claim) {
+			catalog->committed_claims[i] = NULL;
+			drop = true;
+			break;
+		}
+	claim->catalog_registered = false;
+	device_claim_lock_release(flags);
+	if(drop) kobject_put(&claim->object);
+}
+
+static void *pool_take(void *pool, size_t stride, volatile uint32_t *used,
+		uint8_t *out_slot) {
+	for(uint8_t i = 0; i < DEVICE_CLAIM_MAX_TRANSACTIONS; i++) {
+		uint32_t expected = 0;
+		if(!atomic_compare_exchange_strong(&used[i], &expected, 1,
+				ATOMIC_ACQ_REL, ATOMIC_ACQUIRE)) continue;
+		void *entry = (uint8_t *)pool + i * stride;
+		memset(entry, 0, stride);
+		*out_slot = i;
+		return entry;
+	}
+	return NULL;
+}
+
+static void pool_release(volatile uint32_t *used, uint8_t slot) {
+	uint32_t expected = 1;
+	if(slot >= DEVICE_CLAIM_MAX_TRANSACTIONS
+			|| !atomic_compare_exchange_strong(&used[slot], &expected, 0,
+				ATOMIC_RELEASE, ATOMIC_RELAXED))
+		panic("device claim authority: pool release mismatch");
+}
+
+static bool lease_retain(void *context) {
+	device_claim_authority_t *claim = context;
+	return kobject_try_get(&claim->object);
+}
+
+static void lease_release(void *context) {
+	device_claim_authority_t *claim = context;
+	kobject_put(&claim->object);
+}
+
+static int lease_revoke(void *context,
+		const physical_resource_publication_t *pending) {
+	(void)pending;
+	device_claim_authority_t *claim = context;
+	return device_claim_authority_revoke(claim, 1);
+}
+
+static lifetime_death_result_t owner_died(kobject_t *subscriber,
+		void *context) {
+	(void)context;
+	device_claim_authority_t *claim = container_of(subscriber,
+		device_claim_authority_t, object);
+	device_claim_authority_fault(claim, 6);
+	return LIFETIME_DEATH_CLEANUP_DEBT;
+}
+
+static void claim_release(kobject_t *base) {
+	device_claim_authority_t *claim = container_of(base,
+		device_claim_authority_t, object);
+	if(claim->physical_lease.active)
+		physical_resource_registry_lease_release(&claim->physical_lease);
+	lifetime_subscription_unbind(&claim->owner_subscription);
+	device_claim_transaction_put(claim->transaction);
+	pool_release(claim_used, claim->pool_slot);
+}
+
+static void control_release(kobject_t *base) {
+	device_claim_control_object_t *control = container_of(base,
+		device_claim_control_object_t, object);
+	device_claim_authority_t *claim = control->claim;
+	if(claim->published) (void)device_claim_authority_revoke(claim, 2);
+	kobject_put(&claim->object);
+	pool_release(control_used, control->pool_slot);
+}
+
+static void bundle_release(kobject_t *base) {
+	device_claim_bundle_object_t *bundle = container_of(base,
+		device_claim_bundle_object_t, object);
+	kobject_put(&bundle->claim->object);
+	pool_release(bundle_used, bundle->pool_slot);
+}
+
+static void mmio_release(kobject_t *base) {
+	device_claim_mmio_resource_object_t *resource = container_of(base,
+		device_claim_mmio_resource_object_t, object);
+	kobject_put(&resource->claim->object);
+	pool_release(mmio_used, resource->pool_slot);
+}
+
+static void pio_release(kobject_t *base) {
+	device_claim_pio_resource_object_t *resource = container_of(base,
+		device_claim_pio_resource_object_t, object);
+	kobject_put(&resource->claim->object);
+	pool_release(pio_used, resource->pool_slot);
+}
+
+static void irq_release(kobject_t *base) {
+	device_claim_irq_resource_object_t *resource = container_of(base,
+		device_claim_irq_resource_object_t, object);
+	if(resource->registered || resource->vector_allocated)
+		panic("device claim authority: releasing live IRQ resource");
+	kobject_put(&resource->claim->object);
+	pool_release(irq_used, resource->pool_slot);
+}
+
+int device_claim_authority_stage(device_claim_transaction_t *transaction,
+		process_t *target, const device_claim_profile_backend_t *backend,
+		device_claim_staged_resources_t *out_resources) {
+	if(!transaction || !target || !backend || !out_resources
+			|| transaction->manifest.resource_count == 0
+			|| transaction->manifest.resource_count
+				> DEVICE_CLAIM_PROFILE_MAX_RESOURCES)
+		return -EINVAL;
+	memset(out_resources, 0, sizeof(*out_resources));
+	uint8_t claim_slot;
+	device_claim_authority_t *claim = pool_take(claim_pool, sizeof(*claim),
+		claim_used, &claim_slot);
+	if(!claim) return -ENOSPC;
+	claim->pool_slot = claim_slot;
+	claim->state = DEVICE_CLAIM_AUTHORITY_STAGED;
+	list_init(&claim->mappings);
+	list_init(&claim->reap_node);
+	claim->transaction = transaction;
+	claim->backend = backend;
+	device_claim_transaction_get(transaction);
+	lifetime_subscription_init(&claim->owner_subscription);
+	if(!transaction->target_process) {
+		device_claim_transaction_put(transaction);
+		pool_release(claim_used, claim_slot);
+		return -EPIPE;
+	}
+	claim->owner_identity = transaction->target_process_identity;
+	kobject_init(&claim->object, KOBJECT_TYPE_DEVICE_CLAIM_CONTROL, claim_release);
+	int bind = lifetime_anchor_bind(&target->lifetime_anchor,
+		&claim->owner_subscription, &claim->object, owner_died, NULL);
+	if(bind != 0) {
+		kobject_put(&claim->object);
+		return bind;
+	}
+	uint8_t control_slot;
+	device_claim_control_object_t *control = pool_take(control_pool,
+		sizeof(*control), control_used, &control_slot);
+	uint8_t bundle_slot;
+	device_claim_bundle_object_t *bundle = control ? pool_take(bundle_pool,
+		sizeof(*bundle), bundle_used, &bundle_slot) : NULL;
+	uint8_t mmio_slot = 0, pio_slot = 0, irq_slot = 0;
+	device_claim_mmio_resource_object_t *mmio = NULL;
+	device_claim_pio_resource_object_t *pio = NULL;
+	device_claim_irq_resource_object_t *irq = NULL;
+	bool resources_valid = bundle != NULL;
+	for(uint16_t i = 0; resources_valid
+			&& i < transaction->manifest.resource_count; i++) {
+		uint16_t type = transaction->manifest.resources[i].resource.resource_type;
+		if(type == ZERO_EXPERIMENTAL_DEVICE_RESOURCE_MMIO && !mmio)
+			mmio = pool_take(mmio_pool, sizeof(*mmio), mmio_used, &mmio_slot);
+		else if(type == ZERO_EXPERIMENTAL_DEVICE_RESOURCE_PIO && !pio)
+			pio = pool_take(pio_pool, sizeof(*pio), pio_used, &pio_slot);
+		else if(type == ZERO_EXPERIMENTAL_DEVICE_RESOURCE_IRQ && !irq)
+			irq = pool_take(irq_pool, sizeof(*irq), irq_used, &irq_slot);
+		else resources_valid = false;
+		if((type == ZERO_EXPERIMENTAL_DEVICE_RESOURCE_MMIO && !mmio)
+				|| (type == ZERO_EXPERIMENTAL_DEVICE_RESOURCE_PIO && !pio)
+				|| (type == ZERO_EXPERIMENTAL_DEVICE_RESOURCE_IRQ && !irq))
+			resources_valid = false;
+	}
+	if(!control || !bundle || !resources_valid) {
+		if(control) pool_release(control_used, control_slot);
+		if(bundle) pool_release(bundle_used, bundle_slot);
+		if(mmio) pool_release(mmio_used, mmio_slot);
+		if(pio) pool_release(pio_used, pio_slot);
+		if(irq) pool_release(irq_used, irq_slot);
+		kobject_put(&claim->object);
+		return -ENOTSUP;
+	}
+	control->pool_slot = control_slot;
+	control->claim = claim;
+	kobject_init(&control->object, KOBJECT_TYPE_DEVICE_CLAIM_CONTROL,
+		control_release);
+	kobject_try_get(&claim->object);
+	bundle->pool_slot = bundle_slot;
+	bundle->claim = claim;
+	kobject_init(&bundle->object, KOBJECT_TYPE_DEVICE_RESOURCE_BUNDLE,
+		bundle_release);
+	kobject_try_get(&claim->object);
+	for(uint16_t i = 0; i < transaction->manifest.resource_count; i++) {
+		device_claim_manifest_resource_t *source
+			= &transaction->manifest.resources[i];
+		if(source->resource.resource_type
+				== ZERO_EXPERIMENTAL_DEVICE_RESOURCE_MMIO) {
+			mmio->pool_slot = mmio_slot;
+			mmio->claim = claim;
+			mmio->resource = source->resource;
+			mmio->detail = source->detail.mmio;
+			kobject_init(&mmio->object, KOBJECT_TYPE_DEVICE_CLAIM_MMIO_RESOURCE,
+				mmio_release);
+			kobject_try_get(&claim->object);
+			out_resources->objects[i] = &mmio->object;
+			out_resources->mmio = mmio;
+		} else if(source->resource.resource_type
+				== ZERO_EXPERIMENTAL_DEVICE_RESOURCE_PIO) {
+			pio->pool_slot = pio_slot;
+			pio->claim = claim;
+			pio->resource = source->resource;
+			pio->detail = source->detail.pio;
+			kobject_init(&pio->object, KOBJECT_TYPE_DEVICE_CLAIM_PIO_RESOURCE,
+				pio_release);
+			kobject_try_get(&claim->object);
+			out_resources->objects[i] = &pio->object;
+			out_resources->pio = pio;
+		} else {
+			irq->pool_slot = irq_slot;
+			irq->claim = claim;
+			irq->resource = source->resource;
+			irq->detail = source->detail.irq;
+			kobject_init(&irq->object, KOBJECT_TYPE_DEVICE_CLAIM_IRQ_RESOURCE,
+				irq_release);
+			kobject_try_get(&claim->object);
+			out_resources->objects[i] = &irq->object;
+			out_resources->irq = irq;
+			claim->irq_resource = irq;
+			if(!kobject_try_get(&irq->object))
+				panic("device claim authority: failed to retain IRQ cleanup reference");
+		}
+	}
+	out_resources->control = control;
+	out_resources->bundle = bundle;
+	kobject_put(&claim->object);
+	return 0;
+}
+
+int device_claim_authority_prepare_mmio(device_claim_authority_t *claim,
+		const device_claim_mmio_resource_object_t *mmio) {
+	if(!claim || !mmio || mmio->claim != claim
+			|| atomic_load(&claim->state, ATOMIC_ACQUIRE)
+				!= DEVICE_CLAIM_AUTHORITY_STAGED)
+		return -EINVAL;
+	uint32_t flags = PHYSICAL_RESOURCE_FLAG_DIRECT_MAP_QUARANTINED;
+#ifdef ZERO_HOST_TEST
+	flags = PHYSICAL_RESOURCE_FLAG_TEST_ONLY
+		| PHYSICAL_RESOURCE_FLAG_NON_DEREFERENCEABLE;
+#endif
+	return physical_resource_registry_claim_mmio_range_subscribe_pinned(
+		mmio->detail.physical_base, mmio->detail.length,
+		mmio->detail.page_granularity, mmio->detail.cache_policy,
+		flags,
+		&claim->physical_lease, lease_retain, lease_release, lease_revoke,
+		claim, &claim->physical_claim);
+}
+
+int device_claim_authority_prepare_isa_irq(device_claim_authority_t *claim,
+		device_claim_irq_resource_object_t *irq, uint8_t isa_irq) {
+	if(!claim || !irq || irq->claim != claim || claim->irq_resource != irq)
+		return -EINVAL;
+	int ret = device_irq_route_isa(isa_irq, &irq->ctrl_data, &irq->gsi);
+	if(ret == 0 && irq->gsi != irq->detail.source) ret = -EPERM;
+	if(ret == 0) ret = external_vector_allocate(&irq->vector);
+	if(ret == 0) irq->vector_allocated = true;
+	if(ret == 0) ret = device_irq_register_masked(irq->vector,
+		claim_irq_dispatch, irq, irq->ctrl_data);
+	if(ret == 0) irq->registered = true;
+	if(ret != 0 && irq->vector_allocated) {
+		int release = external_vector_release(irq->vector);
+		if(release == 0 || release == -ENOENT) irq->vector_allocated = false;
+		else ret = release;
+	}
+	return ret;
+}
+
+bool device_claim_authority_publish(device_claim_authority_t *claim,
+		uint64_t committed_timestamp_ns) {
+	uint32_t expected = DEVICE_CLAIM_AUTHORITY_STAGED;
+	if(!atomic_compare_exchange_strong(&claim->state, &expected,
+			DEVICE_CLAIM_AUTHORITY_ACTIVE, ATOMIC_RELEASE, ATOMIC_ACQUIRE))
+		panic("device claim authority: revoked staged claim published");
+	claim->published = true;
+	uint32_t gate = atomic_load(&claim->publication_gate, ATOMIC_ACQUIRE);
+	while((gate == 1 || gate == 2)
+			&& !atomic_compare_exchange_weak(&claim->publication_gate, &gate, 3,
+				ATOMIC_ACQ_REL, ATOMIC_ACQUIRE)) {}
+	if(gate != 1 && gate != 2)
+		panic("device claim authority: invalid publication gate");
+	bool pending = gate == 2;
+	device_claim_transaction_publish_committed(claim->transaction,
+		committed_timestamp_ns);
+	return pending;
+}
+
+int device_claim_authority_catalog_reserve(device_claim_authority_t *claim) {
+	if(!claim || claim->catalog_registered) return -EINVAL;
+	return catalog_register(claim);
+}
+
+void device_claim_authority_abort(device_claim_authority_t *claim) {
+	if(!claim) return;
+	atomic_store(&claim->publication_gate, 0, ATOMIC_RELEASE);
+	(void)device_claim_authority_revoke(claim, 4);
+}
+
+int device_claim_authority_revoke(device_claim_authority_t *claim,
+		uint32_t reason) {
+	if(!claim || reason == 0) return -EINVAL;
+	uint32_t state = atomic_load(&claim->state, ATOMIC_ACQUIRE);
+	while(state == DEVICE_CLAIM_AUTHORITY_STAGED
+			|| state == DEVICE_CLAIM_AUTHORITY_ACTIVE) {
+		if(atomic_compare_exchange_weak(&claim->state, &state,
+				DEVICE_CLAIM_AUTHORITY_REVOKING, ATOMIC_ACQ_REL,
+				ATOMIC_ACQUIRE)) {
+			device_claim_transaction_publish_revoking(claim->transaction);
+			device_claim_transaction_flush_state(claim->transaction);
+			break;
+		}
+	}
+	if(atomic_load(&claim->state, ATOMIC_ACQUIRE)
+			== DEVICE_CLAIM_AUTHORITY_REVOKING) {
+		device_claim_transaction_publish_revoking(claim->transaction);
+		device_claim_transaction_flush_state(claim->transaction);
+	}
+	if(state == DEVICE_CLAIM_AUTHORITY_RELEASED) return 0;
+	if(state != DEVICE_CLAIM_AUTHORITY_REVOKING
+			&& atomic_load(&claim->state, ATOMIC_ACQUIRE)
+				!= DEVICE_CLAIM_AUTHORITY_REVOKING)
+		return -EKEYREVOKED;
+	raw_spinlock_acquire(&claim->operation_lock);
+	if(claim->pending_revoke_reason == 0) claim->pending_revoke_reason = reason;
+	if(claim->cleanup_running) {
+		raw_spinlock_release(&claim->operation_lock);
+		return -EINPROGRESS;
+	}
+	claim->cleanup_running = true;
+	raw_spinlock_release(&claim->operation_lock);
+	int cleanup = 0;
+	raw_spinlock_acquire(&claim->operation_lock);
+	bool operations_busy = claim->active_operations != 0;
+	raw_spinlock_release(&claim->operation_lock);
+	if(operations_busy) cleanup = -EBUSY;
+	device_claim_irq_resource_object_t *irq = claim->irq_resource;
+	if(cleanup == 0 && irq && irq->registered) {
+		irq_flags_t irq_flags = authority_irq_lock(&irq->lock);
+		bool needs_mask = irq->state == 1 || irq->state == 4
+			|| irq->state == 5 || irq->state == 6;
+		irq->state = 3;
+		authority_irq_unlock(&irq->lock, irq_flags);
+		device_claim_irq_wake_waiter(irq, WAIT_RESULT_REVOKED);
+		if(needs_mask) {
+			cleanup = device_irq_mask(irq->vector, claim_irq_dispatch, irq);
+			if(cleanup != 0) {
+				irq_flags = authority_irq_lock(&irq->lock);
+				if(irq->state == 3) irq->state = 1;
+				authority_irq_unlock(&irq->lock, irq_flags);
+			}
+		}
+	}
+	if(cleanup == 0 && irq && irq->registered) {
+		cleanup = device_irq_unregister(irq->vector, claim_irq_dispatch, irq);
+		if(cleanup == -ENOENT) cleanup = 0;
+		if(cleanup == 0) irq->registered = false;
+	}
+	if(cleanup == 0 && irq && irq->vector_allocated) {
+		cleanup = external_vector_release(irq->vector);
+		if(cleanup == -ENOENT) cleanup = 0;
+		if(cleanup == 0) irq->vector_allocated = false;
+	}
+	if(cleanup == 0 && irq) {
+		claim->irq_resource = NULL;
+		kobject_put(&irq->object);
+	}
+	if(cleanup == 0 && claim->backend && claim->backend->quiesce)
+		cleanup = claim->backend->quiesce(claim);
+	if(cleanup == 0) cleanup = claim->physical_lease.pins != 0 ? -EBUSY
+		: device_claim_mmio_revoke_mappings(claim);
+	if(cleanup == 0 && claim->physical_lease.active)
+		physical_resource_registry_lease_release(&claim->physical_lease);
+	if(cleanup != 0) {
+		raw_spinlock_acquire(&claim->operation_lock);
+		claim->cleanup_running = false;
+		raw_spinlock_release(&claim->operation_lock);
+		queue_reap(claim);
+		return cleanup;
+	}
+	uint32_t terminal_reason = claim->pending_revoke_reason;
+	if(claim->published) {
+		device_claim_transaction_publish_terminal(claim->transaction,
+			DEVICE_CLAIM_TERMINAL_RELEASED, terminal_reason, 0, 0);
+		device_claim_transaction_flush_state(claim->transaction);
+	}
+	catalog_unregister(claim);
+	if(claim->owner_subscription.cleanup_debt)
+		lifetime_subscription_cleanup_complete(&claim->owner_subscription);
+	lifetime_subscription_unbind(&claim->owner_subscription);
+	atomic_store(&claim->state, DEVICE_CLAIM_AUTHORITY_RELEASED,
+		ATOMIC_RELEASE);
+	raw_spinlock_acquire(&claim->operation_lock);
+	claim->cleanup_running = false;
+	raw_spinlock_release(&claim->operation_lock);
+	return 0;
+}
+
+void device_claim_authority_reap(size_t budget) {
+	reap_init();
+	while(budget-- != 0) {
+		irq_flags_t flags = authority_irq_lock(&reap_lock);
+		list_node_t *node = list_pop(&reap_queue);
+		device_claim_authority_t *claim = node ? container_of(node,
+			device_claim_authority_t, reap_node) : NULL;
+		if(claim) {
+			list_init(&claim->reap_node);
+			claim->reap_queued = false;
+		}
+		authority_irq_unlock(&reap_lock, flags);
+		if(!claim) break;
+		int ret = device_claim_authority_revoke(claim,
+			claim->pending_revoke_reason ? claim->pending_revoke_reason : 1);
+		if(ret != 0 && atomic_load(&claim->state, ATOMIC_ACQUIRE)
+				== DEVICE_CLAIM_AUTHORITY_REVOKING)
+			queue_reap(claim);
+		kobject_put(&claim->object);
+	}
+}
+
+void device_claim_authority_fault(device_claim_authority_t *claim,
+		uint32_t reason) {
+	if(!claim || reason == 0) return;
+	uint32_t expected = DEVICE_CLAIM_AUTHORITY_ACTIVE;
+	if(atomic_compare_exchange_strong(&claim->state, &expected,
+			DEVICE_CLAIM_AUTHORITY_REVOKING, ATOMIC_ACQ_REL, ATOMIC_ACQUIRE)) {
+		claim->pending_revoke_reason = reason;
+	}
+	queue_reap(claim);
+}
+
+void device_claim_authority_catalog_kill(
+		device_discovery_catalog_object_t *catalog) {
+	device_claim_authority_t *claims[DEVICE_CLAIM_MAX_TRANSACTIONS] = {0};
+	irq_flags_t flags = device_claim_lock_acquire();
+	catalog->claims_live = false;
+	for(uint32_t i = 0; i < DEVICE_CLAIM_MAX_TRANSACTIONS; i++) {
+		device_claim_authority_t *claim = catalog->committed_claims[i];
+		if(claim && kobject_try_get(&claim->object)) claims[i] = claim;
+	}
+	device_claim_lock_release(flags);
+	for(uint32_t i = 0; i < DEVICE_CLAIM_MAX_TRANSACTIONS; i++)
+		if(claims[i]) {
+			uint32_t expected = 1;
+			if(!atomic_compare_exchange_strong(&claims[i]->publication_gate,
+					&expected, 2, ATOMIC_ACQ_REL, ATOMIC_ACQUIRE))
+				(void)device_claim_authority_revoke(claims[i], 3);
+			kobject_put(&claims[i]->object);
+		}
+}
+
+void device_claim_control_object_put(device_claim_control_object_t *control) {
+	if(control) kobject_put(&control->object);
+}
+
+void device_claim_bundle_object_put(device_claim_bundle_object_t *bundle) {
+	if(bundle) kobject_put(&bundle->object);
+}
+
+void device_claim_mmio_resource_object_put(
+		device_claim_mmio_resource_object_t *resource) {
+	if(resource) kobject_put(&resource->object);
+}
+
+void device_claim_pio_resource_object_put(
+		device_claim_pio_resource_object_t *resource) {
+	if(resource) kobject_put(&resource->object);
+}
+
+void device_claim_irq_resource_object_put(
+		device_claim_irq_resource_object_t *resource) {
+	if(resource) kobject_put(&resource->object);
+}
+
+int device_claim_control_read(device_claim_control_object_t *control,
+		zero_experimental_device_receipt_status_record_t *out_status) {
+	if(!control || !out_status) return -EINVAL;
+	device_claim_receipt_object_t receipt = {
+		.transaction = control->claim->transaction,
+	};
+	return device_claim_receipt_read(&receipt, out_status);
+}
+
+int device_claim_control_revoke(device_claim_control_object_t *control,
+		uint32_t reason) {
+	if(!control || reason == 0) return -EINVAL;
+	return device_claim_authority_revoke(control->claim, reason);
+}
+
+int device_claim_bundle_describe(device_claim_bundle_object_t *bundle,
+		uint32_t cursor, void *buffer, uint32_t capacity, uint32_t flags) {
+	if(!bundle || flags != 0 || (cursor & 7)) return -EINVAL;
+	device_claim_manifest_plan_t *manifest = &bundle->claim->transaction->manifest;
+	uint32_t current = 0;
+	for(uint16_t i = 0; i < manifest->resource_count; i++) {
+		const void *record = &manifest->resources[i].resource;
+		uint32_t span = sizeof(manifest->resources[i].resource);
+		if(current == cursor) {
+			if(capacity == 0) return span;
+			if(!buffer) return -EFAULT;
+			if(capacity < span) return -EMSGSIZE;
+			memcpy(buffer, record, span);
+			return span;
+		}
+		current += span;
+	}
+	return cursor == current ? 0 : -EINVAL;
+}
+
+int64_t device_claim_control_state_read_syscall(process_t *process,
+		cap_handle_t control_handle, uintptr_t user_buffer,
+		uint64_t capacity, uint64_t flags) {
+	if(capacity > UINT32_MAX || flags > UINT32_MAX) return -ERANGE;
+	if(flags != 0) return -EINVAL;
+	kobject_t *base = NULL;
+	int ret = capability_lookup(&process->capabilities, control_handle,
+		KOBJECT_TYPE_DEVICE_CLAIM_CONTROL,
+		ZERO_EXPERIMENTAL_DEVICE_CONTROL_RIGHT_READ_STATE, &base);
+	if(ret != 0) return ret;
+	if(capacity == 0) {
+		kobject_put(base);
+		return sizeof(zero_experimental_device_receipt_status_record_t);
+	}
+	if(capacity < sizeof(zero_experimental_device_receipt_status_record_t)) {
+		kobject_put(base);
+		return -EMSGSIZE;
+	}
+	zero_experimental_device_receipt_status_record_t status;
+	ret = device_claim_control_read(container_of(base,
+		device_claim_control_object_t, object), &status);
+	kobject_put(base);
+	if(ret == 0) ret = copy_to_user((void *)user_buffer, &status, sizeof(status));
+	return ret == 0 ? (int64_t)sizeof(status) : ret;
+}
+
+int64_t device_claim_control_revoke_syscall(process_t *process,
+		cap_handle_t control_handle, uint64_t reason, uint64_t flags) {
+	if(reason == 0 || reason > UINT32_MAX || flags > UINT32_MAX) return -EINVAL;
+	if(flags != 0) return -EINVAL;
+	kobject_t *base = NULL;
+	int ret = capability_lookup(&process->capabilities, control_handle,
+		KOBJECT_TYPE_DEVICE_CLAIM_CONTROL,
+		ZERO_EXPERIMENTAL_DEVICE_CONTROL_RIGHT_REVOKE, &base);
+	if(ret == 0) ret = device_claim_control_revoke(container_of(base,
+		device_claim_control_object_t, object), (uint32_t)reason);
+	if(base) kobject_put(base);
+	return ret;
+}
+
+int64_t device_claim_bundle_describe_syscall(process_t *process,
+		cap_handle_t bundle_handle, uint64_t cursor, uintptr_t user_buffer,
+		uint64_t capacity, uint64_t flags) {
+	if(cursor > UINT32_MAX || capacity > UINT32_MAX || flags > UINT32_MAX)
+		return -ERANGE;
+	kobject_t *base = NULL;
+	int ret = capability_lookup(&process->capabilities, bundle_handle,
+		KOBJECT_TYPE_DEVICE_RESOURCE_BUNDLE,
+		ZERO_EXPERIMENTAL_DEVICE_BUNDLE_RIGHT_DESCRIBE, &base);
+	alignas(8) uint8_t record[sizeof(
+		zero_experimental_device_proposal_resource_record_t)];
+	uint32_t kernel_capacity = capacity > sizeof(record)
+		? sizeof(record) : (uint32_t)capacity;
+	if(ret == 0) ret = device_claim_bundle_describe(container_of(base,
+		device_claim_bundle_object_t, object), (uint32_t)cursor,
+		capacity == 0 ? NULL : record, kernel_capacity, (uint32_t)flags);
+	if(base) kobject_put(base);
+	if(ret <= 0 || capacity == 0) return ret;
+	int copy_ret = copy_to_user((void *)user_buffer, record, (uint32_t)ret);
+	return copy_ret == 0 ? ret : copy_ret;
+}

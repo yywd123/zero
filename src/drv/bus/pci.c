@@ -1,13 +1,45 @@
 #include <drv/pci.h>
 
 #include <mm/kmalloc.h>
-#include <mm/resource.h>
+#include <kernel/device_resource.h>
 
 #include <utils/debug.h>
 #include <utils/memutils.h>
 #include <utils/string.h>
 
 #include <third-party/nanoprintf.h>
+
+#ifdef ZERO_HOST_TEST
+static const pci_probe_test_backend_t *pci_probe_test_backend;
+
+void pci_probe_set_test_backend(const pci_probe_test_backend_t *backend) {
+	pci_probe_test_backend = backend;
+}
+#endif
+
+static uint32_t pci_probe_read_config(pci_device_t *dev, uint16_t offset,
+		int width) {
+#ifdef ZERO_HOST_TEST
+	if(pci_probe_test_backend && pci_probe_test_backend->read)
+		return pci_probe_test_backend->read(dev->segment, dev->bus, dev->dev,
+			dev->func, offset, width);
+#endif
+	return pci_read_config_segment(dev->segment, dev->bus, dev->dev,
+		dev->func, offset, width);
+}
+
+static void pci_probe_write_config(pci_device_t *dev, uint16_t offset,
+		uint32_t value, int width) {
+#ifdef ZERO_HOST_TEST
+	if(pci_probe_test_backend && pci_probe_test_backend->write) {
+		pci_probe_test_backend->write(dev->segment, dev->bus, dev->dev,
+			dev->func, offset, value, width);
+		return;
+	}
+#endif
+	pci_write_config_segment(dev->segment, dev->bus, dev->dev, dev->func,
+		offset, value, width);
+}
 
 static pci_device_t *pci_new_device(void) {
 	static slub_cache_t *cache = NULL;
@@ -17,6 +49,14 @@ static pci_device_t *pci_new_device(void) {
 	}
 
 	return cache ? slub_allocate(cache) : NULL;
+}
+
+static void pci_dump_device_details(const device_t *dev) {
+	const pci_device_t *pci = container_of(dev, pci_device_t, meta);
+	printk(" %04x:%02x:%02x.%x %04x:%04x", pci->segment, pci->bus,
+		pci->dev, pci->func, pci->vendor_id, pci->device_id);
+	if(PCI_HEADER_TYPE(pci->header_type) == PCI_HEADER_TYPE_BRIDGE)
+		printk(" BRIDGE");
 }
 
 static int pci_id_match(pci_device_id_t *id, pci_device_t *dev) {
@@ -86,7 +126,7 @@ uintptr_t pci_device_get_bar(pci_device_t *dev, uint8_t idx) {
 	}
 }
 
-static bool pci_device_probe_bar_info(pci_device_t *dev, uint8_t idx,
+static bool pci_device_size_bar_destructive(pci_device_t *dev, uint8_t idx,
 	pci_bar_info_t *out) {
 	if(!dev || !out) return false;
 	uint8_t bar_count = pci_device_bar_count(dev);
@@ -99,70 +139,63 @@ static bool pci_device_probe_bar_info(pci_device_t *dev, uint8_t idx,
 	if(!PCI_BAR_IS_IO(bar_orig) && !PCI_BAR_MMIO_TYPE_VALID(bar_orig))
 		return false;
 
-	uint8_t bus = dev->bus;
-	uint8_t dev_nr = dev->dev;
-	uint8_t func = dev->func;
-	uint16_t segment = dev->segment;
-	uint16_t command = pci_read_config_segment(segment, bus, dev_nr, func,
-		PCI_CONFIG_COMMAND, 2);
+	uint16_t command = pci_probe_read_config(dev, PCI_CONFIG_COMMAND, 2);
 	uint16_t sizing_command = command
 		& ~(PCI_COMMAND_IO_SPACE | PCI_COMMAND_MEMORY_SPACE
 			| PCI_COMMAND_BUS_MASTER);
-	pci_write_config_segment(segment, bus, dev_nr, func,
-		PCI_CONFIG_COMMAND, sizing_command, 2);
+	pci_probe_write_config(dev, PCI_CONFIG_COMMAND, sizing_command, 2);
 
 	bool is_io = PCI_BAR_IS_IO(bar_orig);
 	if (is_io) out->flags = PCI_BAR_INFO_IO;
 
 	if (!is_io && PCI_BAR_MMIO_IS_64BIT(bar_orig)) {
 		if (idx + 1 >= bar_count) {
-			pci_write_config_segment(segment, bus, dev_nr, func,
-				PCI_CONFIG_COMMAND, command, 2);
+			pci_probe_write_config(dev, PCI_CONFIG_COMMAND, command, 2);
 			return false;
 		}
 
 		uint32_t bar_hi_orig = dev->bars[idx + 1];
 		out->addr = PCI_BAR_MMIO_ADDRESS(((uintptr_t)bar_hi_orig << 32) | bar_orig);
 
-		pci_write_config_segment(segment, bus, dev_nr, func,
-			PCI_CONFIG_BAR0 + idx * 4, 0xffffffff, 4);
-		pci_write_config_segment(segment, bus, dev_nr, func,
-			PCI_CONFIG_BAR0 + (idx + 1) * 4, 0xffffffff, 4);
+		pci_probe_write_config(dev, PCI_CONFIG_BAR0 + idx * 4, 0xffffffff, 4);
+		pci_probe_write_config(dev, PCI_CONFIG_BAR0 + (idx + 1) * 4,
+			0xffffffff, 4);
 
-		uintptr_t size_lo = pci_read_config_segment(segment, bus, dev_nr, func,
+		uint32_t size_lo_raw = pci_probe_read_config(dev,
 			PCI_CONFIG_BAR0 + idx * 4, 4);
-		uintptr_t size_hi = pci_read_config_segment(segment, bus, dev_nr, func,
+		uintptr_t size_lo = size_lo_raw;
+		uintptr_t size_hi = pci_probe_read_config(dev,
 			PCI_CONFIG_BAR0 + (idx + 1) * 4, 4);
 		size_hi <<= 32;
 
-		pci_write_config_segment(segment, bus, dev_nr, func,
-			PCI_CONFIG_BAR0 + idx * 4, bar_orig, 4);
-		pci_write_config_segment(segment, bus, dev_nr, func,
-			PCI_CONFIG_BAR0 + (idx + 1) * 4, bar_hi_orig, 4);
+		pci_probe_write_config(dev, PCI_CONFIG_BAR0 + idx * 4, bar_orig, 4);
+		pci_probe_write_config(dev, PCI_CONFIG_BAR0 + (idx + 1) * 4,
+			bar_hi_orig, 4);
 
 		out->size = ~PCI_BAR_MMIO_ADDRESS(size_hi | size_lo) + 1;
 		out->flags |= PCI_BAR_INFO_64BITS_MMIO;
+		if((size_lo_raw & 0xfU) != (bar_orig & 0xfU)) out->size = 0;
 	} else {
 		out->addr = is_io ? PCI_BAR_IO_ADDRESS(bar_orig) : PCI_BAR_MMIO_ADDRESS(bar_orig);
 
-		pci_write_config_segment(segment, bus, dev_nr, func,
-			PCI_CONFIG_BAR0 + idx * 4, 0xffffffff, 4);
-		uint32_t size = pci_read_config_segment(segment, bus, dev_nr, func,
+		pci_probe_write_config(dev, PCI_CONFIG_BAR0 + idx * 4, 0xffffffff, 4);
+		uint32_t size = pci_probe_read_config(dev,
 			PCI_CONFIG_BAR0 + idx * 4, 4);
-		pci_write_config_segment(segment, bus, dev_nr, func,
-			PCI_CONFIG_BAR0 + idx * 4, bar_orig, 4);
+		pci_probe_write_config(dev, PCI_CONFIG_BAR0 + idx * 4, bar_orig, 4);
 
 		/* 32-bit BAR mask 必须在 32-bit 宽度内取反。 */
 		out->size = pci_bar_size_from_mask32(size, is_io);
+		uint32_t attribute_mask = is_io ? 0x3U : 0xfU;
+		if((size & attribute_mask) != (bar_orig & attribute_mask)) out->size = 0;
 	}
 
-	pci_write_config_segment(segment, bus, dev_nr, func,
-		PCI_CONFIG_COMMAND, command, 2);
+	pci_probe_write_config(dev, PCI_CONFIG_COMMAND, command, 2);
 
-	return true;
+	return out->size != 0 && !(out->size & (out->size - 1))
+		&& !(out->addr & (out->size - 1));
 }
 
-bool pci_device_get_bar_info(pci_device_t *dev, uint8_t idx,
+bool pci_device_probe_bar_info(pci_device_t *dev, uint8_t idx,
 	pci_bar_info_t *out) {
 	if(!dev || !out || idx >= pci_device_bar_count(dev)
 			|| pci_device_bar_is_high_half(dev, idx))
@@ -175,7 +208,7 @@ bool pci_device_get_bar_info(pci_device_t *dev, uint8_t idx,
 	}
 
 	pci_bar_info_t info;
-	bool valid = pci_device_probe_bar_info(dev, idx, &info);
+	bool valid = pci_device_size_bar_destructive(dev, idx, &info);
 	dev->bar_probed_mask |= bit;
 	if(valid) {
 		dev->bar_info[idx] = info;
@@ -266,6 +299,7 @@ static int pci_enumerate_bus_inner(device_t *parent, uint16_t segment,
 				return -ENOMEM;
 			}
 			pci_dev->meta.parent = parent;
+			pci_dev->meta.dump_bus_details = pci_dump_device_details;
 
 			struct {
 				uintptr_t addr;
@@ -276,7 +310,7 @@ static int pci_enumerate_bus_inner(device_t *parent, uint16_t segment,
 
 			for(uint8_t i = 0; i < bar_count; i++) {
 				pci_bar_info_t info;
-				if(!pci_device_get_bar_info(pci_dev, i, &info)) continue;
+				if(!pci_device_probe_bar_info(pci_dev, i, &info)) continue;
 				if(info.size == 0 || info.addr > UINTPTR_MAX - (info.size - 1))
 					continue;
 
@@ -349,7 +383,7 @@ void pci_bus_init(void) {
 	list_init(&g_pci_bus.devices);
 	list_init(&g_pci_bus.drivers);
 
-	pci_do_arch_init();
+	pci_config_access_init_arch();
 }
 
 pci_device_t *pci_find_device(uint16_t segment, uint8_t bus, uint8_t dev,

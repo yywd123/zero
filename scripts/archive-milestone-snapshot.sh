@@ -23,6 +23,8 @@ if [ ! -f "$receipt" ]; then
 fi
 
 format= git_commit= git_tree= nonce= qemu_accel= qemu_artifact_kind=
+qemu_integration_profile= qemu_integration_tests_per_iteration=
+device_v1_regression_included=
 archived_artifact_kind= archived_artifact_qemu_tested= gate_profile=
 elf_path= elf_sha256= efi_path= efi_sha256= build_triple=
 production_smoke_sha256= production_init_path= production_init_sha256=
@@ -43,6 +45,9 @@ while IFS= read -r line || [ -n "$line" ]; do
 		nonce) nonce=$value ;;
 		qemu_accel) qemu_accel=$value ;;
 		qemu_artifact_kind) qemu_artifact_kind=$value ;;
+		qemu_integration_profile) qemu_integration_profile=$value ;;
+		qemu_integration_tests_per_iteration) qemu_integration_tests_per_iteration=$value ;;
+		device_v1_regression_included) device_v1_regression_included=$value ;;
 		archived_artifact_kind) archived_artifact_kind=$value ;;
 		archived_artifact_qemu_tested) archived_artifact_qemu_tested=$value ;;
 		production_smoke_sha256) production_smoke_sha256=$value ;;
@@ -67,6 +72,8 @@ done < "$receipt"
 
 for required in format git_commit git_tree nonce qemu_accel qemu_artifact_kind \
 	archived_artifact_kind archived_artifact_qemu_tested gate_profile \
+	qemu_integration_profile qemu_integration_tests_per_iteration \
+	device_v1_regression_included \
 	production_smoke_sha256 elf_path elf_sha256 efi_path efi_sha256 \
 	production_init_path production_init_sha256 build_triple source_date_epoch \
 	compiler objcopy qemu ovmf_path ovmf_sha256; do
@@ -89,12 +96,15 @@ if [ "${#nonce}" -ne 64 ] || [ "${#expected_nonce}" -ne 64 ] || \
    [ "$qemu_artifact_kind" != integration-and-production-smoke ] || \
    [ "$archived_artifact_kind" != production ] || \
    [ "$archived_artifact_qemu_tested" != true ] || \
+   [ "$qemu_integration_profile" != active+phase6-waitset+phase6-call ] || \
+   [ "$qemu_integration_tests_per_iteration" != 56+6+2 ] || \
+   [ "$device_v1_regression_included" != false ] || \
    [ "$production_smoke_sha256" != "$efi_sha256" ] || [ -z "$gate_profile" ]; then
 	printf 'milestone snapshot: invalid Gate receipt metadata\n' >&2
 	exit 1
 fi
 
-authoritative_gate_profile='registry-backend-host-gcc-clang,registry-actor-host-gcc-clang,supervisor-backend-host-gcc-clang,build-matrix,integration-artifacts-release-gcc-clang,release-guest-100,interleaving-10,ahci-injection,phase4-fault-gate,efi-relocation,xapic-fallback,fatal-stop,partial-ap-fatal-stop-x2apic-and-xapic,release-topology-1-2-4-8,production-static-full-commit,production-smoke-exact-hash'
+authoritative_gate_profile='registry-backend-host-gcc-clang,registry-actor-host-gcc-clang,supervisor-backend-host-gcc-clang,build-matrix,active-integration-artifacts-release-gcc-clang,active-release-guest-100,active-interleaving-10,phase6-waitset-release-10,phase6-call-release-10,ahci-injection,phase4-fault-gate,efi-relocation,xapic-fallback,fatal-stop,partial-ap-fatal-stop-x2apic-and-xapic,release-topology-1-2-4-8,production-static-full-commit,production-smoke-exact-hash'
 build_platform=${MILESTONE_BUILD_PLATFORM:-}
 build_arch=${MILESTONE_ARCH:-}
 case $build_platform in

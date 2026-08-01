@@ -6,7 +6,7 @@ Concurrency Gate 关闭前，任何后续 Phase 的功能测试通过都不构�
 
 ## 自动退出 Runner
 
-状态：`CONFIRMED`
+状态：`CONFIRMED; BACKEND-NEUTRAL TARGET CONTRACT IMPLEMENTED`
 
 QEMU integration 的正常完成和受控故障必须自行退出；全局卡死当前由 host watchdog 兜底：
 
@@ -26,9 +26,14 @@ global guest watchdog
     -> 尚未实现
 ```
 
-- runner必须配置 `isa-debug-exit`。
+- target runner通过`integration_test_backend_t`完成PASS/FAIL/panic；测试case和suite不得直接访问QEMU端口。
+- 当前QEMU backend配置`isa-debug-exit`，其他backend可提供真机mailbox、simulator stop API或hosted完成通道。
 - 构建/运行开关使用 `QEMU_INTEGRATION_TEST=1`；Makefile 自动定义 guest 测试宏，并向 `QEMU_EXTRA_ARGS` 追加 `-device isa-debug-exit,iobase=0xf4,iosize=0x04`。
-- QEMU integration mode 使用独立 `output/obj/<mode>/<arch>-qemu-integration/` 构建目录，避免与普通构建共享带不同预处理宏的对象文件。
+- QEMU integration mode使用独立variant目录，形如
+  `output/obj/<mode>/<arch>-<toolchain>-qemu-integration-s<seed>-n<iterations>-i<mask>[-<profile>]/`，
+  避免与普通构建或其他seed/profile共享带不同预处理宏的对象文件。
+- 模块case位于`src/integration/tests/<module>.c`并导出一个suite；profile只组合suite和可选显式顺序。
+- 目标架构NASM guest位于`src/arch/<arch>/bin/integration/<module>/`；production构建排除整个integration目录。
 - 当前只有部分关键等待使用 absolute deadline；覆盖整个 guest registry 的 global guest watchdog 尚未实现。
 - 超时输出 current CPU/thread、wait reason、scheduler state和最后 progress marker。
 
@@ -177,7 +182,9 @@ KVM用于本机长时间压力和更接近硬件速度的SMP交错，不写入�
 ### 7. Watchdog 与退出码
 
 - guest当前只有局部关键等待使用absolute deadline，负责发现对应单项无进展；global guest watchdog仍为pending。
-- host watchdog只限制整个VM，超时先通过QMP请求退出，再有界终止本次runner创建的QEMU。
+- host watchdog只限制整个VM，默认以历史30项profile为基线，按
+  `iterations * max(expected_tests_per_iteration, 30) / smp`缩放并保留启动/退出余量；它不修改guest单项deadline。
+  `ZERO_QEMU_TIMEOUT`仍可为命名Gate提供显式外部suite预算。超时先通过QMP请求退出，再有界终止本次runner创建的QEMU。
 - 正常PASS要求QEMU debug-exit host status为`1`且serial包含`test: complete ... PASS`。
 - 受控panic/fatal-stop使用独立预期status和marker；它不能计入普通integration PASS。
 - host timeout、局部guest deadline、未来global guest watchdog、kernel panic和普通assert failure必须分别记录，不能统一写成“QEMU失败”。
@@ -220,11 +227,20 @@ seed的矩阵。
 
 ## Integration Harness 拆分 Gate
 
-状态：`REQUIRED BEFORE PHASE 5/6 TEST GROWTH`
+状态：`IMPLEMENTED; GROWTH UNBLOCKED`
 
-当前x86_64 integration translation unit同时承载runner、guest loader、test syscall transport、fault hooks、
-registry test backend和多领域测试。现有覆盖和输出格式继续作为权威证据，但在加入Phase 5 device
-service或Phase 6 waitset/call测试前必须机械拆分职责，不能继续扩大单一translation unit。
+通用runner、deterministic shuffle/order hash、progress accounting和page baseline已抽离到
+`src/arch/x86_64/integration/runner.c`。Flat guest loader、x86-64 test syscall transport、platform adapter和QEMU completion backend均为
+独立integration-only modules；production syscall seam与dispatch顺序保持不变。56项active case按production responsibility
+分布于`src/integration/tests/<module>.c`，模块各自导出一个suite；catalog只组合suite/profile，并以显式ordered test names
+保持历史seed重放序列。Fault hook符号由stateless dispatcher路由到模块私有状态；production userspace registry/supervisor
+场景复用共享runtime/service组件，kernel service isolation Gate已实现。
+
+新增和迁移测试的authoring contract现已固定在`../engineering/integration-test-authoring.md`：每个被测模块一个
+`src/integration/tests/<module>.c`，目标架构NASM位于
+`src/arch/<arch>/bin/integration/<module>/`，suite由模块文件导出并在集中catalog组合为profile。当前active表、
+focused profile、fixture和fault hooks已按该边界迁移并通过Gate。后续新增case必须继续遵守该
+authoring contract，不得恢复集中式架构总表。
 
 目标边界：
 
@@ -236,15 +252,48 @@ subsystem-local fault hooks
 tests/process, scheduler, memory, endpoint, registry, device
 ```
 
-- 保留单一runner、seed、order hash、page baseline和debug-exit协议。
+- 保留单一runner、seed、order hash和page baseline；completion通过backend contract，debug-exit只属于QEMU backend。
+- environment/profile/case契约保持platform-neutral；QEMU `isa-debug-exit`是当前唯一具体completion backend。
+  KVM复用QEMU backend并改变accelerator；真机、simulator和hosted backend是待实现扩展点，接入后必须复用同一
+  case语义并分别记录能力缺口和证据边界。
+- 每个被测模块只有一个integration C文件；架构执行image只放在
+  `src/arch/<arch>/bin/integration/<module>/`。Suite归属不依赖`QEMU_*_ONLY`；当前focused profile选择仍由
+  catalog中的编译期条件映射，未来增加通用runtime backend/profile选择时不得把条件链扩回模块case。
+- fixture明确拥有测试创建的对象、handle、thread、mapping、wait registration和test-only硬件资源；每项case
+  检查适用的resource account、buddy page和pending wait-operation baseline，runner继续检查整轮baseline。
 - production代码只引用subsystem-local、语义化、production构建为空的test seam。
-- `QEMU_INTEGRATION_TEST`不再同时表示image personality、fault injection、syscall override和panic backend；
-  后续拆为独立config capability。
+- `QEMU_INTEGRATION_TEST`仍是当前QEMU integration构建开关，但case/suite不直接依赖QEMU completion机制；若后续接入
+  hosted、simulator或真机backend，再按实际构建需求拆分更细config capability。
 - 测试不得维护production transaction的平行近似实现；fault injection必须进入真实transaction边界。
 - production userspace service出现后，integration guest应复用同一runtime/service组件，kernel harness不再
   充当registry或supervisor actor。
 
-## 当前 Phase 4.1 Dirty 实现证据
+## Current-Phase Acceptance Matrix
+
+状态：`CURRENT DIRTY-TREE EVIDENCE; CLEAN MILESTONE PENDING`
+
+| Evidence lane | Profile / tests | Required result | Acceptance role |
+|---|---|---|---|
+| active host | `make run-unittest`, 37 groups | GCC/Clang `37/37` | current native ABI, lifetime, wait-operation/waitset/call, Device discovery/claim and service regression |
+| V1 host supplementary | `make run-device-v1-regression-unittest`, 4 groups | `4/4` | retired Device V1 mechanism regression only; never active acceptance |
+| default active QEMU | `make run-qemu-integration`, 56 tests | `56/56`, no skip/failure on default SMP4 | current phase aggregate; includes exactly three active Device epoch 1 tests |
+| active Device targeted | `make run-qemu-active-device-integration` | three named active tests pass | fast targeting only; does not replace aggregate/milestone |
+| Phase 6 waitset targeted | `make run-qemu-phase6-waitset` | Release 10 rounds `60/60`, pages `133/133` | public ABI, heterogeneous sources, timeout, token cancel, revoke/close and thread death |
+| Phase 6 call targeted | `make run-qemu-call-completion-integration` | Release 10 rounds `20/20`, pages `133/133` | public submit/receive/reply/read/cancel, deadline and exactly-one terminal |
+| active long run | default active profile, 100 rounds | `5600/5600` | current dirty-tree stress evidence |
+| V1 QEMU supplementary | `make run-qemu-device-v1-regression` | `5/5` | quarantined V1 regression only; excluded from active profile |
+| production QEMU smoke | production ready smoke | Catalog open, COM2 PIO/IRQ and VGA MMIO exact markers/hash/QMP exit | production-consumed experimental path; no stable/hardware promotion |
+
+The three active Device tests are `active_epoch1_vga_resident_revoke`, `active_epoch1_com2_irq_revoke` and
+`active_epoch1_owner_death`. The five V1 tests are `phase5_synthetic`, `synthetic_owner_exit`,
+`synthetic_proposal_race`, `synthetic_mmio_revoke` and `synthetic_wait_death`. Active acceptance must not add the V1
+counts to produce a combined total.
+
+Current evidence was collected from a dirty/uncommitted tree. `make milestone-snapshot` therefore remains pending and
+must not be described as a clean milestone. QEMU q35+OVMF is software evidence only; formal hardware promotion remains
+false.
+
+## Phase 4.1 Clean Milestone 证据
 
 - host unit表为`28/28`；QEMU integration永久表为`52 tests`。
 - Phase 4 userspace integration与production init共同链接freestanding runtime、native image、spawn、
@@ -255,5 +304,7 @@ tests/process, scheduler, memory, endpoint, registry, device
   publish/connect、provider death、nonblocking process wait、generation 2 restart和旧session不重定向。
 - watch/overflow/rescan core、wire和host backend transaction已有host覆盖，但当前production ready smoke
   没有发出真实`WATCH_CREATE`或`RESCAN`；不得把host/core覆盖升级描述为production端到端smoke。
-- 当前dirty工作树证据不是milestone snapshot，也不构成非OVMF或真机硬件证据。
-- 无waitset时固定同步调度和worker上限仍是明确限制；扩大production并发watch/lease处理是Phase 6 gate。
+- 上述结果已归档到clean commit `3fd9aca32dc7d19fbc4c8654fce2c9d959df52f2`对应milestone；它不构成
+  stable ABI promotion，也不构成非OVMF或真机硬件证据。
+- Phase 4.1 checkpoint本身没有waitset；当前production init已经使用Phase 6 waitset event loop。真实production
+  `WATCH_CREATE`/`RESCAN`端到端smoke仍未完成，不能由当前ready smoke外推。

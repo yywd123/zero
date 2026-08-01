@@ -335,12 +335,13 @@ seal 不等于禁止系统进行受控调试。debugger 对 sealed code 的修�
 - JIT 是否使用独立 code object 和一次性 seal，还是支持受控多代 code replacement。
 - debug overlay detach 后如何恢复原始 sealed page 和 instruction state。
 
-## Phase 3 Immutable Memory Slice
+## Experimental Memory Slice Epoch 1
 
 状态：`CONFIRMED`
 
-Phase 3 V1 引入独立、immutable、capability-visible memory-slice kobject。slice 持有 parent
-memory object strong reference，并在内核可信 metadata 中固定 page-aligned offset、length 和
+Historical Phase 3 V1引入该模型；active native接口现为Experimental Memory Slice epoch 1。它使用独立、
+immutable、capability-visible memory-slice kobject。slice持有parent memory object strong reference，并在
+内核可信metadata中固定page-aligned offset、length和
 maximum mapping protections。
 
 Slice 是强制 authority 边界，不是 IPC descriptor 中可由 sender 重新声明的元数据：
@@ -356,9 +357,11 @@ Slice 是强制 authority 边界，不是 IPC descriptor 中可由 sender 重新
 
 选择独立 slice kobject，而不是在 Phase 3 同时把通用 capability entry 扩展为任意 object scope，
 用于把 memory range 强制语义局部化，避免将 IPC transaction、capability scope 和 VM mapping 三项
-高风险重构绑定在一起。长期若增加通用 scoped capability，也不能静默改变 V1 slice ABI。
+高风险重构绑定在一起。长期若增加通用scoped capability，也不能静默改变epoch 1 slice ABI；不兼容变化
+必须推进experimental epoch。
 
-精确 syscall、rights bit、wire layout 和 quota 见 `doc/dev/phase3-v1-abi.md`。
+当前精确syscall、rights和descriptor见`doc/abi/experimental/ipc.md`；历史checkpoint见
+`doc/abi/checkpoints/phase3-v1.md`，只描述旧commit。
 
 ## 基础 Memory Object 的 Backing 边界
 
@@ -814,4 +817,4 @@ publish target capability / dequeue message
 ```
 
 必须在 commit 前建立有界 output reservation/stabilization，先保证结果可交付，再原子 publish
-target entries 和 dequeue message。精确 transaction 见 `doc/dev/phase3-v1-abi.md`。
+target entries 和 dequeue message。精确 checkpoint transaction 见 `doc/abi/checkpoints/phase3-v1.md`。

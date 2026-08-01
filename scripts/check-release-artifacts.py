@@ -119,6 +119,35 @@ if artifact_kind == "production":
     for marker in test_symbol_markers:
         if marker in symbols:
             fail(f"production ELF contains test symbol marker {marker!r}")
+    experimental_symbols = set()
+    for line in symbols.splitlines():
+        fields = line.split()
+        if (len(fields) >= 8
+                and fields[3] not in ("FILE", "SECTION")
+                and fields[6] != "UND"
+                and fields[7].startswith("zero_experimental_")):
+            experimental_symbols.add(fields[7])
+    if experimental_symbols:
+        fail(
+            "production ELF contains experimental ABI symbols: "
+            + ", ".join(sorted(experimental_symbols))
+        )
+    retired_device_markers = (
+        "device_authority_",
+        "synthetic_device_",
+        "device_mmio_map_syscall",
+        "device_mmio_unmap_syscall",
+        "device_pio_read_syscall",
+        "device_pio_write_syscall",
+        "device_irq_arm_syscall",
+        "device_irq_wait_syscall",
+        "device_irq_ack_and_unmask_syscall",
+        "device_irq_mask_syscall",
+        "device_v1_",
+    )
+    for marker in retired_device_markers:
+        if marker in symbols:
+            fail(f"production ELF contains retired Device V1 symbol marker {marker!r}")
 
 section_headers = subprocess.check_output(
     ["readelf", "-W", "-S", str(elf)], text=True
@@ -229,5 +258,5 @@ if "Build ID:" not in notes:
 
 print(
     "release artifact gate: PE timestamp/base reloc, ELF W^X/stack/"
-    "relocations/symbols/build-id/test-isolation/production-init PASS"
+    "relocations/symbols/build-id/test/experimental-isolation/production-init PASS"
 )

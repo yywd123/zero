@@ -1,0 +1,59 @@
+# Zero 文档导航与权威层次
+
+本文是 `doc/` 的入口。阅读或修改文档时，先按内容所属层次选择目录，不把当前实现、长期设计、
+验证证据和历史讨论写入同一文件。
+
+## 权威顺序
+
+| 目录 | 回答的问题 | 内容约束 |
+|---|---|---|
+| `status/` | 当前代码、验证和下一步是什么 | 只保留当前事实，不保存完整 review 流水 |
+| `roadmap/` | 长期责任边界和已确认语义是什么 | 不冒充当前实现；未确认内容明确标记 |
+| `abi/` | 原生 ABI 处于什么成熟度，精确 checkpoint 契约是什么 | lifecycle 是成熟度事实源；checkpoint 不等于 stable promotion |
+| `engineering/` | 代码、接口、文档和 Phase 如何开发与 review | 集中项目通用规范，不混入子系统实现细节 |
+| `implementation/` | 当前内核子系统具体依赖哪些不变量 | 描述当前实现契约，不承担长期路线规划 |
+| `gates/` | 某类验证如何执行，证据边界是什么 | 区分规则、当前结果和正式硬件发布 |
+| `learning/` | 新读者如何理解当前实现 | 解释代码，不建立新的架构或 ABI 决策 |
+| `archive/` | 历史上讨论、验证或采用过什么 | 永不作为当前事实源 |
+
+发生冲突时：
+
+1. 当前代码与验证状态以 `status/current.md` 为入口。
+2. 长期语义以 `roadmap/` 中最新 `CONFIRMED` 决策为准；`roadmap/defaults.md` 处理仍存在的旧未决项。
+3. ABI 成熟度、reset 和 promotion 以 `abi/lifecycle.md` 为准。
+4. 当前实现锁序和机制不变量以 `implementation/` 为准。
+5. `learning/` 和 `archive/` 不覆盖上述事实源。
+
+当前项目级默认是不急于建立stable ABI：production尚远，技术Gate、clean milestone、公共header或
+`V1`名称都不能自动触发promotion。没有真实外部兼容需求和项目负责人显式批准时，接口继续留在
+experimental namespace。
+
+## 当前入口
+
+- 当前实现与下一步：`status/current.md`
+- 长期架构索引：`roadmap/README.md`
+- ABI 生命周期：`abi/lifecycle.md`
+- 历史 ABI checkpoint：`abi/checkpoints/`
+- Phase 推进流程：`engineering/phase-workflow.md`
+- 代码与文档 Review 规范：`engineering/review-standard.md`
+- 当前实现契约：`implementation/README.md`
+- 构建与硬件 Gate：`gates/README.md`
+- 学习顺序：`learning/`
+- 硬件实现导读：`learning/hardware/`
+- 历史文档：`archive/README.md`
+
+## 命名规则
+
+- 文件名表达具体主题，不使用 `abi.md`、`review.md`、`status.md` 等脱离目录仍无法判断内容的名称。
+- `*-architecture.md` 仅用于确实描述完整架构的文档；当前实现专题优先直接使用职责名。
+- 历史材料使用日期、阶段或 `legacy`/`superseded` 标记。
+- `V1/V2` 只用于确需识别的 wire/schema 或历史 checkpoint，不用于尚未稳定的内部迭代。
+- 一个文件只承担一个主要层次；需要同时引用当前事实和长期设计时，用链接连接，不复制整段内容。
+
+## 维护要求
+
+- 移动或重命名文档时同步更新全仓 Markdown、源码注释和脚本引用。
+- `status/current.md` 只保留当前摘要；长篇历史 Gate 证据迁入对应 checkpoint 或 `archive/`。
+- 通用代码规范集中在 `engineering/review-standard.md`，Phase 顺序集中在
+  `engineering/phase-workflow.md`；专题文档只补充本专题特有规则。
+- 新增文档前先检查现有目录是否已有同类事实源，避免创建第二份权威说明。

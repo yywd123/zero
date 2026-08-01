@@ -1,0 +1,288 @@
+bits 64
+org 0x400000
+
+%define SYSCALL_PROCESS_EXIT 3
+%define SYSCALL_CAP_CLOSE 4
+%define SYSCALL_MEMORY_CREATE 7
+%define ZERO_EXPERIMENTAL_MEMORY_SLICE_SYSCALL_CREATE 0x7f000400
+%define ZERO_EXPERIMENTAL_ENDPOINT_SYSCALL_CREATE 0x7f000500
+%define ZERO_EXPERIMENTAL_ENDPOINT_SYSCALL_SEND 0x7f000501
+%define ZERO_EXPERIMENTAL_ENDPOINT_SYSCALL_RECEIVE 0x7f000502
+%define ZERO_EXPERIMENTAL_ENDPOINT_SYSCALL_SHUTDOWN 0x7f000503
+%define ZERO_EXPERIMENTAL_ENDPOINT_SYSCALL_INSPECT 0x7f000504
+%define ZERO_EXPERIMENTAL_WAIT_SYSCALL_TOKEN_CREATE 0x7f000300
+%define ZERO_EXPERIMENTAL_WAIT_SYSCALL_CANCEL 0x7f000301
+
+%define CAP_RIGHT_CLOSE (1 << 5)
+%define ZERO_EXPERIMENTAL_MEMORY_SLICE_MEMORY_RIGHT_CREATE_SLICE (1 << 7)
+%define CAP_RIGHT_WAIT_CANCEL (1 << 37)
+%define ZERO_EXPERIMENTAL_ENDPOINT_RIGHT_SEND (1 << 32)
+%define ZERO_EXPERIMENTAL_ENDPOINT_RIGHT_RECEIVE (1 << 33)
+%define ZERO_EXPERIMENTAL_ENDPOINT_RIGHT_SHUTDOWN (1 << 34)
+%define ZERO_EXPERIMENTAL_ENDPOINT_RIGHT_INSPECT (1 << 35)
+%define CAP_ENTRY_DELEGATABLE (1 << 1)
+%define MEMORY_PROT_READ (1 << 0)
+%define ENDPOINT_SHUTDOWN_SEND (1 << 0)
+%define ENDPOINT_STATE_SEND_CLOSED (1 << 0)
+
+start:
+	lea rbp, [rsp - 512]
+	mov dword [rbp], 56
+	mov word [rbp + 4], 1
+	mov word [rbp + 6], 0
+	mov qword [rbp + 8], 0
+	mov qword [rbp + 16], 0
+	mov qword [rbp + 24], 0
+	mov qword [rbp + 32], 0x1000
+	mov dword [rbp + 40], MEMORY_PROT_READ
+	mov dword [rbp + 44], CAP_ENTRY_DELEGATABLE
+	mov qword [rbp + 48], CAP_RIGHT_CLOSE
+	mov dword [rbp + 64], 32
+	mov word [rbp + 68], 1
+	mov word [rbp + 70], 0
+	mov qword [rbp + 72], 0
+	mov rax, CAP_RIGHT_WAIT_CANCEL | CAP_RIGHT_CLOSE
+	mov [rbp + 80], rax
+	mov dword [rbp + 88], 0
+	mov dword [rbp + 92], 0
+	; endpoint create descriptor at +416
+	mov dword [rbp + 416], 80
+	mov word [rbp + 420], 1
+	mov word [rbp + 422], 0
+	mov qword [rbp + 424], 0
+	mov dword [rbp + 432], 1
+	mov dword [rbp + 436], 8
+	mov word [rbp + 440], 0
+	mov word [rbp + 442], 0
+	mov dword [rbp + 444], 8
+	mov qword [rbp + 448], 0
+	mov qword [rbp + 456], 0
+	mov rax, ZERO_EXPERIMENTAL_ENDPOINT_RIGHT_SEND | ZERO_EXPERIMENTAL_ENDPOINT_RIGHT_SHUTDOWN
+	mov rdx, ZERO_EXPERIMENTAL_ENDPOINT_RIGHT_RECEIVE | ZERO_EXPERIMENTAL_ENDPOINT_RIGHT_INSPECT
+	or rdx, CAP_RIGHT_CLOSE
+	or rax, rdx
+	mov [rbp + 464], rax
+	mov dword [rbp + 472], 0
+	mov dword [rbp + 476], 0
+	mov rax, 0x0000000100000001
+	mov [rbp + 480], rax
+	mov qword [rbp + 488], 0
+	; endpoint send descriptor and inline bytes at +160
+	mov dword [rbp + 160], 88
+	mov word [rbp + 164], 1
+	mov word [rbp + 166], 0
+	mov qword [rbp + 168], 0
+	mov qword [rbp + 176], 0
+	mov qword [rbp + 184], 0
+	mov qword [rbp + 192], 0x1234
+	mov qword [rbp + 200], 0x5678
+	mov dword [rbp + 208], 9
+	mov dword [rbp + 212], 0
+	mov dword [rbp + 216], 4
+	mov word [rbp + 220], 0
+	mov word [rbp + 222], 0
+	mov dword [rbp + 224], 0
+	mov dword [rbp + 228], 80
+	mov qword [rbp + 232], 0
+	mov dword [rbp + 240], 0x61746164
+	; endpoint inspect descriptor at +248
+	mov dword [rbp + 248], 64
+	mov word [rbp + 252], 1
+	mov word [rbp + 254], 0
+	mov qword [rbp + 256], 0
+	; endpoint receive descriptor and inline output at +320
+	mov dword [rbp + 320], 96
+	mov word [rbp + 324], 1
+	mov word [rbp + 326], 0
+	mov qword [rbp + 328], 0
+	mov qword [rbp + 336], 0
+	mov qword [rbp + 344], 0
+	mov dword [rbp + 352], 8
+	mov word [rbp + 356], 0
+	mov word [rbp + 358], 0
+	mov dword [rbp + 360], 0
+	mov dword [rbp + 364], 88
+	mov qword [rbp + 368], 0
+	mov qword [rbp + 376], 0
+	mov qword [rbp + 384], 0
+	mov qword [rbp + 392], 0
+	mov qword [rbp + 400], 0
+
+	mov rax, SYSCALL_MEMORY_CREATE
+	mov rdi, 0x1000
+	mov rsi, ZERO_EXPERIMENTAL_MEMORY_SLICE_MEMORY_RIGHT_CREATE_SLICE | CAP_RIGHT_CLOSE
+	mov rdx, CAP_ENTRY_DELEGATABLE
+	int 0x80
+	test rax, rax
+	js failed_1
+	mov r12, rax
+	mov [rbp + 16], rax
+
+	mov rax, ZERO_EXPERIMENTAL_MEMORY_SLICE_SYSCALL_CREATE
+	mov rdi, rbp
+	int 0x80
+	test rax, rax
+	js failed_2
+	mov r13, rax
+
+	mov rax, ZERO_EXPERIMENTAL_MEMORY_SLICE_SYSCALL_CREATE
+	lea rdi, [rbp + 1]
+	int 0x80
+	cmp rax, -22
+	jne failed_3
+
+	mov rax, ZERO_EXPERIMENTAL_WAIT_SYSCALL_TOKEN_CREATE
+	lea rdi, [rbp + 64]
+	int 0x80
+	test rax, rax
+	js failed_4
+	mov r14, rax
+
+	mov rdi, rax
+	mov rax, ZERO_EXPERIMENTAL_WAIT_SYSCALL_CANCEL
+	int 0x80
+	test rax, rax
+	jnz failed_5
+
+	mov rdi, r14
+	mov rax, ZERO_EXPERIMENTAL_WAIT_SYSCALL_CANCEL
+	int 0x80
+	cmp rax, -114
+	jne failed_6
+
+	mov rdi, r14
+	call close_cap
+
+	mov rax, ZERO_EXPERIMENTAL_ENDPOINT_SYSCALL_CREATE
+	lea rdi, [rbp + 416]
+	int 0x80
+	test rax, rax
+	js failed_7
+	mov r15, rax
+
+	mov rax, ZERO_EXPERIMENTAL_ENDPOINT_SYSCALL_SEND
+	mov rdi, r15
+	lea rsi, [rbp + 160]
+	int 0x80
+	test rax, rax
+	jnz failed_8
+
+	mov rax, ZERO_EXPERIMENTAL_ENDPOINT_SYSCALL_SEND
+	mov rdi, r15
+	lea rsi, [rbp + 160]
+	int 0x80
+	cmp rax, -11
+	jne failed_9
+
+	mov rax, ZERO_EXPERIMENTAL_ENDPOINT_SYSCALL_INSPECT
+	mov rdi, r15
+	lea rsi, [rbp + 248]
+	int 0x80
+	test rax, rax
+	jnz failed_10
+	cmp word [rbp + 264], 1
+	jne failed_13
+	cmp dword [rbp + 272], 1
+	jne failed_14
+	cmp dword [rbp + 276], 1
+	jne failed_15
+	cmp qword [rbp + 280], 4
+	jne failed_16
+
+	mov rax, ZERO_EXPERIMENTAL_ENDPOINT_SYSCALL_RECEIVE
+	mov rdi, r15
+	lea rsi, [rbp + 320]
+	int 0x80
+	test rax, rax
+	jnz failed_17
+	cmp qword [rbp + 368], 0x1234
+	jne failed_18
+	cmp qword [rbp + 376], 0x5678
+	jne failed_18
+	cmp dword [rbp + 384], 9
+	jne failed_18
+	cmp dword [rbp + 392], 4
+	jne failed_18
+	cmp dword [rbp + 408], 0x61746164
+	jne failed_18
+
+	mov rax, ZERO_EXPERIMENTAL_ENDPOINT_SYSCALL_SHUTDOWN
+	mov rdi, r15
+	mov rsi, ENDPOINT_SHUTDOWN_SEND
+	int 0x80
+	test rax, rax
+	jnz failed_11
+	mov rax, ZERO_EXPERIMENTAL_ENDPOINT_SYSCALL_SHUTDOWN
+	mov rdi, r15
+	mov rsi, ENDPOINT_SHUTDOWN_SEND
+	int 0x80
+	test rax, rax
+	jnz failed_11
+
+	mov rax, ZERO_EXPERIMENTAL_ENDPOINT_SYSCALL_INSPECT
+	mov rdi, r15
+	lea rsi, [rbp + 248]
+	int 0x80
+	test rax, rax
+	jnz failed_12
+	test word [rbp + 266], ENDPOINT_STATE_SEND_CLOSED
+	jz failed_12
+
+	mov rdi, r15
+	call close_cap
+	mov rdi, r13
+	call close_cap
+	mov rdi, r12
+	call close_cap
+
+	xor rdi, rdi
+	jmp exit
+
+close_cap:
+	mov rax, SYSCALL_CAP_CLOSE
+	int 0x80
+	test rax, rax
+	jnz failed_7
+	ret
+
+failed_1: mov rdi, 1
+	jmp exit
+failed_2: mov rdi, 2
+	jmp exit
+failed_3: mov rdi, 3
+	jmp exit
+failed_4: mov rdi, 4
+	jmp exit
+failed_5: mov rdi, 5
+	jmp exit
+failed_6: mov rdi, 6
+	jmp exit
+failed_7: mov rdi, 7
+	jmp exit
+failed_8: mov rdi, 8
+	jmp exit
+failed_9: mov rdi, 9
+	jmp exit
+failed_10: mov rdi, rax
+	jmp exit
+	jmp exit
+failed_11: mov rdi, 11
+	jmp exit
+failed_12: mov rdi, 12
+	jmp exit
+failed_13: mov rdi, 13
+	jmp exit
+failed_14: mov rdi, 14
+	jmp exit
+failed_15: mov rdi, 15
+	jmp exit
+failed_16: mov rdi, 16
+	jmp exit
+failed_17: mov rdi, 17
+	jmp exit
+failed_18: mov rdi, 18
+
+exit:
+	mov rax, SYSCALL_PROCESS_EXIT
+	int 0x80
+	ud2

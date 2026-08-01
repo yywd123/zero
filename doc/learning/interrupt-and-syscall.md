@@ -102,45 +102,45 @@ syscall_handler(frame, data) {
 参数按 `RDI, RSI, RDX, R10, R8, R9` 传递，返回值放在 RAX；失败返回负 errno。
 这一布局同时适用于当前 `int 0x80` 入口和未来 `SYSCALL` 快速入口。
 
-当前公共 ABI version 为 1。syscall number 本身不编码 version；复杂输入使用
-`size/version/flags/reserved` descriptor。`THREAD_CREATE` V1 是固定 72-byte wire layout，
-只使用固定宽度整数，不直接暴露内核 `thread_start_context_t`。V1 内核接受更大的兼容尾部，
-但会拒绝过短/过大 descriptor、未知 version/flags 和非零 reserved 字段。
+当前 active ABI 分为低位 stable core 和高位 experimental epoch bands。clean milestone 只保存历史证据，
+不把当时的编号或 descriptor 自动提升为 stable；生命周期规则见
+[`../abi/lifecycle.md`](../abi/lifecycle.md)。
 
-### 当前 syscall 列表
+### Stable low core
 
-| Syscall 号 | 函数 | 说明 |
-|------------|------|------|
-| `SYSCALL_DEBUG_WRITE` | 有界诊断输出 | production 仅内核内部 bootstrap constructor 创建的 init process 可用；普通 child 返回 `-EPERM`。`QEMU_INTEGRATION_TEST` 通过编译期 syscall override 明确开放 |
-| `SYSCALL_THREAD_YIELD` | 主动让出 CPU | 调用 sched_yield() |
-| `SYSCALL_THREAD_EXIT` | 当前 thread 退出 | 如果 process 只剩一个 thread 则触发 process 退出 |
-| `SYSCALL_PROCESS_EXIT` | 当前 process 退出 | 标记 PROCESS_DYING，当前 thread 退出 |
-| `SYSCALL_CAP_CLOSE` | 关闭 capability | 移除当前 table entry |
-| `SYSCALL_CAP_DUPLICATE` | 复制 capability | 在当前 process 中创建权限衰减后的 child |
-| `SYSCALL_CAP_REVOKE` | 撤销 capability | 撤销目标及其全部 descendants |
-| `SYSCALL_MEMORY_CREATE` | 创建 memory object | 返回 memory capability handle |
-| `SYSCALL_MEMORY_MAP` | 映射 memory object | 映射到当前 process 地址空间 |
-| `SYSCALL_PROCESS_CREATE` | 创建 process | 返回 inert process capability |
-| `SYSCALL_PROCESS_START` | 保留编号 | 当前稳定返回 `-ENOTSUP`；首个 `THREAD_START` 原子激活 process |
-| `SYSCALL_THREAD_CREATE` | 创建 thread | 在目标 process 中构造 inert thread |
-| `SYSCALL_THREAD_START` | 启动 thread | 最终验证 RIP/RSP mapping；首个成功提交同时激活 inert process |
-| `SYSCALL_THREAD_SUSPEND` | 暂停 thread | 返回独立的 suspend token |
-| `SYSCALL_THREAD_RESUME` | 恢复 thread | 释放指定 suspend token |
-| `SYSCALL_MEMORY_UNMAP` | 取消 memory mapping | 只取消当前 process 中该 object 的 mapping |
-| `SYSCALL_MEMORY_PROTECT` | 修改 mapping 权限 | 只修改当前 process 中的 mapping |
-| `SYSCALL_MEMORY_SEAL` | 永久收紧 memory object | 对指定页范围增加 seal |
-| `SYSCALL_CAP_DERIVE` | 跨 process 派生 capability | 要求 source 可 duplicate/delegate，rights 只能衰减 |
-| `SYSCALL_CAP_MOVE` | 跨 process 移动 capability | 要求 source transferable，成功后 source handle 失效 |
-| `SYSCALL_MEMORY_MAP_PROCESS` | 向目标 process 映射 memory object | 目标 process capability 需具备 MAP_MEMORY right |
-| `SYSCALL_PROCESS_TERMINATE` | 请求目标 process 退出 | 保存退出状态并停止其 thread |
-| `SYSCALL_PROCESS_INSPECT` | 查询 process 状态 | 允许 DEAD record；返回稳定 ABI state，exit_status 尚未入 ABI |
-| `SYSCALL_THREAD_TERMINATE` | 请求目标 thread 退出 | RUNNING thread 在调度安全点确认 |
-| `SYSCALL_THREAD_INSPECT` | 查询 thread 状态 | 允许 DEAD record，返回稳定 ABI state |
+`include/zero/abi.h` 当前只保留以下低位 core：
 
-inspect 状态不是内部 enum ordinal。process 返回 `INERT=1`、`ACTIVE=2`、
-`TERMINATING=3`、`EXITED=4`；thread 返回 `INERT=1`、`RUNNABLE=2`、`RUNNING=3`、
-`BLOCKED=4`、`SUSPENDED=5`、`EXITED=6`。因此重排内部状态机或增加清理中间态不会
-静默改变用户 ABI。
+- execution：`DEBUG_WRITE`、`THREAD_YIELD`、`THREAD_EXIT`、`PROCESS_EXIT`；
+- capability：`CAP_CLOSE`、`CAP_DUPLICATE`、`CAP_REVOKE`、`CAP_DERIVE`、`CAP_MOVE`；
+- memory object：`MEMORY_CREATE`、`MEMORY_MAP`、`MEMORY_UNMAP`、`MEMORY_PROTECT`、`MEMORY_SEAL`；
+- time：`CLOCK_MONOTONIC`。
+
+其中 `DEBUG_WRITE` 在 production 只对内核 bootstrap 创建的 init 开放；普通 child 返回 `-EPERM`。
+旧 construction、IPC/wait 和 Device V1 的低位编号现在是 tombstone，不是 active compatibility entry。
+
+### Experimental epoch 1
+
+Active construction、wait、memory-slice、endpoint 和 device 接口都位于 `include/zero/experimental/`，
+各自使用独立 epoch 与 syscall band：
+
+| 责任域 | Syscall band | 当前职责 |
+|---|---|---|
+| Construction epoch 1 | `0x7f000200..0x7f00020a` | process create/terminate/inspect、thread create/start/suspend/resume/terminate/inspect、resource-domain create、跨 process mapping |
+| Wait epoch 1 | `0x7f000300..0x7f000308` | wait token、cancel、private futex wait/wake、process wait、Waitset create/add/delete/wait |
+| Memory Slice epoch 1 | `0x7f000400` | immutable bounded slice create |
+| Endpoint epoch 1 | `0x7f000500..0x7f000504` | bounded endpoint create/send/receive/shutdown/inspect |
+| Call epoch 1 | `0x7f000600..0x7f000604` | call submit/receive/reply、completion read/cancel |
+| Device epoch 1 | `0x7f000100..0x7f000117` | Catalog/Scan/View、Proposal/Receipt、claim commit、bundle、typed PIO/MMIO/IRQ |
+
+Construction `THREAD_CREATE` 只接受当前 96-byte epoch-1 request；不存在 active 72-byte layout 或
+compatibility tail。`PROCESS_INSPECT` 也是 Construction epoch 1 的 descriptor 接口，不是 stable low syscall。
+Public inspect state 使用显式 ABI 编码而不是内部 enum ordinal，因此内部状态机可增加清理中间态而不静默
+改变 record 含义。
+
+历史 Phase 3、Phase 4 和 superseded Device V1 的精确编号、layout 与当时证据分别保存在
+[`../abi/checkpoints/phase3-v1.md`](../abi/checkpoints/phase3-v1.md)、
+[`../abi/checkpoints/phase4-v1.md`](../abi/checkpoints/phase4-v1.md) 和
+[`../abi/checkpoints/phase5-device-v1-superseded.md`](../abi/checkpoints/phase5-device-v1-superseded.md)。
 
 ### 返回用户态前的验证
 

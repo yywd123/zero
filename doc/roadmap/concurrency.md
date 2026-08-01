@@ -8,8 +8,8 @@
 长压测复现两项 scheduler terminal wake/exit P1 并重新打开；两项现已修复，相同 Release
 100 轮（2700 次）、10 轮 interleaving（270 次）、fatal-stop 和 xAPIC fallback 均通过，代码
 Gate 因而重新关闭。后文 4/4、11-test 等数字仍只是历史快照，当前证据以
-`doc/migration_status.md` 末尾、`phase2-core-architecture-gate.md` 和
-`build-release-gate.md` 为准。QEMU Gate 关闭不等于真机/固件发布矩阵完成。
+`doc/status/current.md`、`doc/archive/gates/phase2-core-2026-07-24.md` 和
+`doc/gates/build-and-artifact.md` 为准。QEMU Gate 关闭不等于真机/固件发布矩阵完成。
 
 这不是要求“测试中暂时没有复现竞态”。Gate 的含义是：共享状态具有明确 owner，
 状态转换具有线性化点，生命周期结束具有可证明的 grace period，等待关系不会依赖
@@ -484,9 +484,10 @@ block”：buddy 自行从 PFN/order 推导 zone，验证 block 对齐、zone �
 已解除及非重复释放，然后直接进入同一个锁内 free 核心。普通 allocated block 继续使用
 `buddy_free()`，两个入口不再互相伪装。
 
-QEMU host watchdog 也不再使用固定 30 秒：默认预算按 iterations 与 CPU 数缩放，显式
-`ZERO_QEMU_TIMEOUT` 仍优先；watchdog 通过 QMP quit 时写入独立 timeout marker，并在 QEMU
-正常结束后被取消。因此 QMP `quit` 的 host status 0 不再被误报成含糊的 guest 失败。
+QEMU host watchdog 也不再使用固定 30 秒：默认预算以历史30项profile为基线，按iterations、
+expected tests per iteration与CPU数缩放，小型focused profile保留30项预算下限。显式
+`ZERO_QEMU_TIMEOUT`仍优先，guest单项deadline不变；watchdog通过QMP quit时写入独立timeout
+marker，并在QEMU正常结束后被取消。因此QMP `quit`的host status 0不再被误报成含糊的guest失败。
 
 每完成一批，删除对应兼容字段和旧入口；禁止长期同时维护两套 residency、reaper 或
 shootdown 协议，否则观察者会再次选择不同的“事实源”。
@@ -593,12 +594,13 @@ last-put typed retire 和 scheduler transaction assertions。
   scheduler继续承担source/deadline/capability-specific cleanup ownership。
 - 扩大capability attachment、增加第二种transport或异步receive reservation前，实现capability-owned
   opaque escrow，消除lineage node到transport-owned storage的反向裸指针。
-- 第二种owner-bound kobject出现前，实现通用lifetime anchor/death subscription，process不得增加新的
-  object-type-specific owner list。
+- 通用lifetime anchor/death subscription已经实现，并由Endpoint和Experimental Device claim使用；后续
+  owner-bound object必须复用该机制，process不得增加新的object-type-specific owner list。
 - richer supervisor、低延迟death observation或兼容wait语义实现前，review并机械区分process EXITED
   publication与resource REAPED completion。
-- Phase 5/6 integration用例继续增长前，拆分integration harness，并让service场景复用production
-  userspace runtime而不是kernel test adapter。
+- Service场景复用production userspace runtime的要求已实现；integration harness机械拆分也已完成。
+  `src/arch/x86_64/integration/entry.c`只保留架构入口，模块case位于`src/integration/tests/`并由catalog
+  组合。后续扩展仍必须遵守`testing.md`的一模块一suite、backend-neutral和资源基线规则。
 
 这些项目不重新打开已经通过的Phase 3/4.0 Gate，也不要求现在重写稳定协议；它们阻止现有阶段性
 耦合被新的功能横向复制和固化。

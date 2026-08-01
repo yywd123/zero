@@ -7,7 +7,7 @@
 int wait_token_capability_create(process_t *process, uint64_t rights,
 	uint32_t flags, cap_handle_t *out_handle);
 int wait_token_capability_create_descriptor(process_t *process,
-	const syscall_wait_token_create_descriptor_t *descriptor,
+	const zero_experimental_wait_token_create_descriptor_t *descriptor,
 	cap_handle_t *out_handle);
 
 /* Dispatcher-facing helpers. Bind is used by blocking syscall adapters. */

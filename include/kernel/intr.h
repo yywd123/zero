@@ -16,8 +16,13 @@ typedef struct intr_regs_frame *(*intr_handler_t)(struct intr_regs_frame *frame,
 int intr_register_handler(uint8_t vector, intr_handler_t handler, void *data);
 int irq_register(uint8_t vector, intr_handler_t handler, void *data,
 	struct irq_controller *controller, uintptr_t ctrl_data);
+/* Install an IRQ route without opening the interrupt gate. */
+int irq_register_masked(uint8_t vector, intr_handler_t handler, void *data,
+	struct irq_controller *controller, uintptr_t ctrl_data);
 /* mask/uninstall IRQ，并等待已经进入 handler 的 CPU 退出；self handler 返回 -EDEADLK。 */
 int irq_unregister(uint8_t vector, intr_handler_t handler, void *data);
+int irq_mask(uint8_t vector, intr_handler_t handler, void *data);
+int irq_unmask(uint8_t vector, intr_handler_t handler, void *data);
 
 void intr_init(void);
 

@@ -6,8 +6,11 @@
 
 状态：`CONFIRMED`
 
-当前实现状态：Phase 4.1 dirty实现已在production init内运行共享native image/spawn、registry actor和
-supervisor runtime，完成provider/client publish/connect、provider death、generation 2 restart闭环。
+历史实现状态：Phase 4.1 clean commit `3fd9aca32dc7d19fbc4c8654fce2c9d959df52f2`及对应milestone曾在
+production init内运行共享native image/spawn、registry actor和supervisor runtime，完成provider/client
+publish/connect、provider death、generation 2 restart闭环。Active Native Image、Registry actor/runtime和
+Spawn接口现均为experimental epoch 1；`Wire V1`只标识Registry/Native Image serialized byte format，不是
+native API promotion。
 device/debug/observability/VFS等后续服务仍未因此变成已运行服务；`CONFIRMED`表示责任边界已确认。
 
 - init、loader/spawn manager、service registry、device manager、driver manager、debug manager、observability service、VFS 和外部ABI compatibility provider 都是普通 ring 3 process。
@@ -76,9 +79,10 @@ process_create
 - start 前任一步失败必须回滚未运行 process。
 - `thread_start` 成功后不承诺透明回滚；失败处理是 terminate 新 process。
 - argv、environment、service handles 和 runtime metadata 使用 versioned bootstrap descriptor，不固化到内核 spawn syscall。
-- Phase 4 V1新增resource-domain/process-wait、clock syscall 38和process inspect V2 syscall 39等通用
-  机制；spawn仍由ring 3组合，精确提交和回滚边界见`doc/dev/phase4-v1-abi.md`。Phase 4.1 production
-  init和integration均复用freestanding runtime、受限native image loader及`spawn_v1_transaction`。
+- Historical Phase 4 V1新增resource-domain/process-wait、clock syscall 38和当时的process inspect接口；
+  精确历史边界见`doc/abi/checkpoints/phase4-v1.md`。Active construction/wait已迁入experimental epoch 1，
+  Native Image/Spawn也未promotion。Phase 4.1 production init和integration复用freestanding runtime、受限
+  native image loader及`spawn_transaction`这一实现事实仍成立。
 - caller 默认得到 process wait/inspect capability；是否得到 terminate/debug authority由 spawn policy决定。
 - 未来非native ABI process只能在首次启动前由loader/supervisor通过受限spawn authority绑定ABI
   identity、ABI-server authorization lease和内核可验证的native hostcall class；该authority仅作用于
@@ -94,12 +98,12 @@ process_create
 - provider 使用 publication lease 发布 listener/session-factory capability、interface identity、version 和 bounded properties。
 - client 按名称/interface发现，registry执行 caller policy 后返回 attenuated connect/session capability。
 - 知道名称不等于有权 connect。
-- provider death自动撤销publication；Phase 4 V1 provider通过显式`UNPUBLISH`释放publication lease，
+- provider death自动撤销publication；Registry Wire V1 provider通过显式`UNPUBLISH`释放publication lease，
   普通capability close不改变endpoint语义。未来close-detectable lease若有需要使用独立object设计。
 - 同名服务重启产生新 generation；旧 session 不得静默指向新实例。
 - watch 使用 bounded event queue；overflow 必须发送 OVERFLOW，要求 client rescan。
-- Phase 4 V1 名称先使用受限 ASCII hierarchical names；UTF-8 normalization 和复杂查询以后扩展。
-- Phase 4 V1 registry消息只使用bounded inline control record，不增加endpoint attachment类型；capability
+- Registry Wire V1名称使用受限ASCII hierarchical names；UTF-8 normalization和复杂查询以后扩展。
+- Registry Wire V1消息只使用bounded inline control record，不增加endpoint attachment类型；capability
   交付使用已有construction期跨表derive/move，publication lease由owner-bound endpoint表达。
 - Phase 4.1 production registry为每个enrollment建立request/reply两个单向endpoint；request只传
   descriptor token，actor把预安装只读slice映射成私有descriptor snapshot后dispatch。production闭环已

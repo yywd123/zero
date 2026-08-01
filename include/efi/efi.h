@@ -8,6 +8,9 @@ typedef void *efi_handle_t;
 typedef void *efi_event_t;
 typedef uint64_t efi_status_t;
 
+/* Normalize an identity or kernel higher-half EFI pointer to a physical address. */
+uintptr_t efi_pointer_to_physical(const void *pointer);
+
 #define EFI_SYSTEM_TABLE_SIGNATURE 0x5453595320494249ULL
 #define EFI_BOOT_SERVICES_SIGNATURE 0x56524553544f4f42ULL
 #define EFI_RUNTIME_SERVICES_SIGNATURE 0x56524553544e5552ULL

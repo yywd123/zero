@@ -9,6 +9,7 @@
 
 #include <kernel/kobject.h>
 #include <kernel/capability.h>
+#include <kernel/call_completion.h>
 #include <kernel/resource_account.h>
 #include <kernel/wait.h>
 #include <utils/list.h>
@@ -39,11 +40,20 @@ typedef enum {
 typedef struct endpoint endpoint_t;
 typedef struct endpoint_message endpoint_message_t;
 struct process;
+struct wait_operation;
+struct wait_operation_participant;
+typedef void (*wait_operation_detach_t)(struct wait_operation_participant *);
 
 typedef enum {
 	ENDPOINT_WAIT_SEND,
 	ENDPOINT_WAIT_RECEIVE,
 } endpoint_wait_kind_t;
+
+typedef struct endpoint_send_shape {
+	uint32_t inline_length;
+	uint32_t attachment_count;
+	uint64_t slice_bytes;
+} endpoint_send_shape_t;
 
 typedef void (*endpoint_wait_wake_t)(void *context, wait_result_t result);
 
@@ -53,10 +63,14 @@ typedef struct endpoint_waiter {
 	endpoint_wait_wake_t wake;
 	void *wake_context;
 	uint32_t inline_length;
+	uint32_t attachment_count;
 	uint64_t slice_bytes;
 	volatile uint32_t readers;
+	volatile uint32_t operation_callback_owned;
 	endpoint_wait_kind_t kind;
 	bool attached;
+	struct wait_operation *operation;
+	struct wait_operation_participant *operation_participant;
 } endpoint_waiter_t;
 
 typedef struct endpoint_limits {
@@ -111,6 +125,21 @@ typedef struct endpoint_receive_transaction {
 	bool active;
 } endpoint_receive_transaction_t;
 
+typedef struct endpoint_call_receive_result {
+	endpoint_message_header_t header;
+	const void *payload;
+	uint32_t payload_length;
+	cap_handle_t reply_handle;
+} endpoint_call_receive_result_t;
+
+/* Caller-owned storage must remain stable until commit or abort. */
+typedef struct endpoint_call_receive_transaction {
+	endpoint_t *endpoint;
+	endpoint_message_t *message;
+	capability_publication_transaction_t reply_publication;
+	bool active;
+} endpoint_call_receive_transaction_t;
+
 /*
  * The account categories are selected by the caller's resource policy.
  * Fixed storage remains charged until physical endpoint release. Queued
@@ -130,6 +159,13 @@ int endpoint_send_prepared(endpoint_t *endpoint,
 	const endpoint_message_header_t *header, const void *payload,
 	uint32_t payload_length, capability_batch_transaction_t *transaction);
 
+/* The queue retains its own completion reference on success. */
+int endpoint_call_submit_prepared(endpoint_t *endpoint,
+	resource_account_t *sender_account, size_t sender_message_category,
+	const endpoint_message_header_t *header, const void *payload,
+	uint32_t payload_length, call_completion_t *completion,
+	capability_publication_transaction_t *completion_publication);
+
 /*
  * Prepare reserves the FIFO head and invisible target slots. The returned
  * kernel-owned result remains stable outside the queue lock until commit/abort.
@@ -141,18 +177,28 @@ int endpoint_receive_prepare(endpoint_t *endpoint,
 int endpoint_receive_commit(endpoint_receive_transaction_t *transaction);
 void endpoint_receive_abort(endpoint_receive_transaction_t *transaction);
 
+int endpoint_call_receive_prepare(endpoint_t *endpoint,
+	capability_table_t *target_table, uint32_t payload_capacity,
+	uint64_t reply_rights, uint32_t reply_flags,
+	endpoint_call_receive_transaction_t *transaction,
+	endpoint_call_receive_result_t *out_result);
+int endpoint_call_receive_commit(
+	endpoint_call_receive_transaction_t *transaction);
+int endpoint_call_receive_bind_server(
+	endpoint_call_receive_transaction_t *transaction, struct process *server);
+void endpoint_call_receive_abort(
+	endpoint_call_receive_transaction_t *transaction);
+
 /* On -EMSGSIZE, out_payload_length receives the FIFO head's required size. */
 int endpoint_receive(endpoint_t *endpoint, void *payload,
 	uint32_t payload_capacity, endpoint_message_header_t *out_header,
 	uint32_t *out_payload_length);
 
 int endpoint_shutdown(endpoint_t *endpoint, uint32_t flags);
-/* Future owner-registry teardown calls this after detaching its owner entry. */
 int endpoint_owner_dead(endpoint_t *endpoint);
-/* Registry ownership is independent of transferable endpoint capabilities. */
+/* Owner lifetime binding is independent of transferable endpoint capabilities. */
 int endpoint_bind_owner(endpoint_t *endpoint, struct process *owner);
 void endpoint_unbind_owner(endpoint_t *endpoint);
-void endpoint_shutdown_process_owned(struct process *owner);
 int endpoint_inspect(endpoint_t *endpoint, endpoint_inspect_t *out_inspect);
 void endpoint_waiter_init(endpoint_waiter_t *waiter);
 /* Returns 0 when attached, 1 when the condition should be retried, or errno. */
@@ -160,6 +206,17 @@ int endpoint_waiter_attach(endpoint_t *endpoint, endpoint_waiter_t *waiter,
 	endpoint_wait_kind_t kind, uint32_t inline_length, uint64_t slice_bytes,
 	endpoint_wait_wake_t wake, void *wake_context);
 void endpoint_waiter_detach(endpoint_waiter_t *waiter);
+int endpoint_waiter_attach_operation(endpoint_t *endpoint,
+	endpoint_waiter_t *waiter, endpoint_wait_kind_t kind,
+	const endpoint_send_shape_t *shape, struct wait_operation *operation,
+	struct wait_operation_participant *participant,
+	wait_operation_detach_t detach, bool terminal_ready);
+/* Returns true once no source callback can still settle the participant. */
+bool endpoint_waiter_try_detach_operation(endpoint_waiter_t *waiter);
+int endpoint_send_shape_validate(endpoint_t *endpoint,
+	const endpoint_send_shape_t *shape);
+bool endpoint_wait_is_ready(endpoint_t *endpoint, endpoint_wait_kind_t kind,
+	const endpoint_send_shape_t *shape, bool terminal_ready);
 
 kobject_t *endpoint_kobject(endpoint_t *endpoint);
 endpoint_t *endpoint_from_kobject(kobject_t *object);
@@ -174,14 +231,4 @@ typedef struct endpoint_test_backend {
 	void (*unlock)(void);
 } endpoint_test_backend_t;
 void endpoint_set_test_backend(const endpoint_test_backend_t *backend);
-/* Opaque storage for exercising syscall wait accounting without a scheduler. */
-typedef union endpoint_test_accounted_wait {
-	max_align_t alignment;
-	uint8_t storage[2048];
-} endpoint_test_accounted_wait_t;
-int endpoint_test_accounted_wait_attach(endpoint_t *endpoint,
-	endpoint_test_accounted_wait_t *wait, resource_account_t *account,
-	bool finite_deadline, endpoint_wait_kind_t kind,
-	endpoint_wait_wake_t wake, void *wake_context);
-void endpoint_test_accounted_wait_cleanup(endpoint_test_accounted_wait_t *wait);
 #endif

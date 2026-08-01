@@ -4,7 +4,7 @@
 #include <kernel/wait_token_capability.h>
 #include <kernel/resource_account.h>
 
-#include <mm/memory_slice_capability.h>
+#include <kernel/memory_slice_capability.h>
 
 #include "test.h"
 
@@ -197,14 +197,15 @@ static bool memory_slice_capability_adapter_test(process_t *process) {
 	memory_object_t parent;
 	adapter_parent_init(&parent, seals);
 	cap_handle_t parent_handle = CAP_HANDLE_INVALID;
-	uint64_t parent_rights = CAP_RIGHT_MEMORY_CREATE_SLICE
+	uint64_t parent_rights
+		= ZERO_EXPERIMENTAL_MEMORY_SLICE_MEMORY_RIGHT_CREATE_SLICE
 		| CAP_RIGHT_MEMORY_MAP | CAP_RIGHT_MEMORY_PROTECT | CAP_RIGHT_CLOSE;
 	TEST_CHECK(capability_install(&process->capabilities, &parent.object,
 		parent_rights, CAP_ENTRY_DELEGATABLE, &parent_handle) == 0);
 
-	syscall_memory_slice_create_descriptor_t descriptor = {
-		.size = SYSCALL_MEMORY_SLICE_CREATE_DESCRIPTOR_V1_SIZE,
-		.version = SYSCALL_ABI_VERSION,
+	zero_experimental_memory_slice_create_descriptor_t descriptor = {
+		.size = ZERO_EXPERIMENTAL_MEMORY_SLICE_CREATE_DESCRIPTOR_SIZE,
+		.version = ZERO_EXPERIMENTAL_MEMORY_SLICE_ABI_EPOCH,
 		.parent_memory = parent_handle,
 		.length = MEM_4K,
 		.maximum_protections = MEMORY_PROT_READ | MEMORY_PROT_WRITE,
@@ -241,11 +242,11 @@ static bool memory_slice_capability_adapter_test(process_t *process) {
 	descriptor.version++;
 	TEST_CHECK(memory_slice_capability_create_descriptor(process, &descriptor,
 		&slice_handle) == -EPROTONOSUPPORT);
-	descriptor.version = SYSCALL_ABI_VERSION;
+	descriptor.version = ZERO_EXPERIMENTAL_MEMORY_SLICE_ABI_EPOCH;
 	descriptor.size = SYSCALL_DESCRIPTOR_MAX_SIZE + 1;
 	TEST_CHECK(memory_slice_capability_create_descriptor(process, &descriptor,
 		&slice_handle) == -E2BIG);
-	descriptor.size = SYSCALL_MEMORY_SLICE_CREATE_DESCRIPTOR_V1_SIZE;
+	descriptor.size = ZERO_EXPERIMENTAL_MEMORY_SLICE_CREATE_DESCRIPTOR_SIZE;
 	descriptor.rights = CAP_RIGHT_MEMORY_SEAL;
 	TEST_CHECK(memory_slice_capability_create_descriptor(process, &descriptor,
 		&slice_handle) == -EINVAL);
@@ -268,7 +269,8 @@ static bool memory_slice_capability_adapter_test(process_t *process) {
 	adapter_parent_init(&create_only_parent, seals);
 	cap_handle_t create_only_handle = CAP_HANDLE_INVALID;
 	TEST_CHECK(capability_install(&process->capabilities,
-		&create_only_parent.object, CAP_RIGHT_MEMORY_CREATE_SLICE, 0,
+		&create_only_parent.object,
+		ZERO_EXPERIMENTAL_MEMORY_SLICE_MEMORY_RIGHT_CREATE_SLICE, 0,
 		&create_only_handle) == 0);
 	descriptor.parent_memory = create_only_handle;
 	TEST_CHECK(memory_slice_capability_create_descriptor(process, &descriptor,
@@ -282,8 +284,8 @@ static bool memory_slice_capability_adapter_test(process_t *process) {
 }
 
 static bool wait_token_capability_adapter_test(process_t *process) {
-	syscall_wait_token_create_descriptor_t descriptor = {
-		.size = SYSCALL_WAIT_TOKEN_CREATE_DESCRIPTOR_V1_SIZE,
+	zero_experimental_wait_token_create_descriptor_t descriptor = {
+		.size = ZERO_EXPERIMENTAL_WAIT_TOKEN_CREATE_DESCRIPTOR_SIZE,
 		.version = SYSCALL_ABI_VERSION,
 		.rights = CAP_RIGHT_WAIT_BIND | CAP_RIGHT_WAIT_CANCEL
 			| CAP_RIGHT_CLOSE,

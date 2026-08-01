@@ -48,11 +48,12 @@ uacpi_status uacpi_kernel_get_rsdp(uacpi_phys_addr *out) {
  * 把涉及的 direct-map page 改成 UC；ACPI table page 只在固件解析路径使用。
  */
 void *uacpi_kernel_map(uacpi_phys_addr addr, uacpi_size len) {
-	if(len == 0 || addr >= g_direct_map_phys_limit
-			|| len > g_direct_map_phys_limit - addr)
+	if(addr > UINTPTR_MAX
+			|| !paging_physical_range_in_direct_map_window(
+				(uintptr_t)addr, len))
 		return NULL;
 	uintptr_t mapped;
-	if(paging_map_mmio_uc((uintptr_t)addr, len, &mapped) != 0) return NULL;
+	if(paging_direct_map_set_uc((uintptr_t)addr, len, &mapped) != 0) return NULL;
 	return (void *)mapped;
 }
 
@@ -471,7 +472,7 @@ uacpi_status uacpi_kernel_install_interrupt_handler(
 		return UACPI_STATUS_INVALID_ARGUMENT;
 	uintptr_t ctrl_data;
 	uint32_t gsi;
-	if(ioapic_acpi_irq_route(irq, &ctrl_data, &gsi) != 0)
+	if(ioapic_sci_irq_route(irq, &ctrl_data, &gsi) != 0)
 		return UACPI_STATUS_INVALID_ARGUMENT;
 	int idx = -1;
 	irq_flags_t irq_flags = irq_spinlock_acquire(&uacpi_handler_lock);

@@ -3,8 +3,9 @@ set -u
 
 ovmf_path=${1:-./OVMF_CODE_4M.fd}
 esp_dir=${2:-output/esp/x86_64}
-if [ "$#" -gt 3 ]; then
-	printf 'usage: %s [OVMF_PATH] [ESP_DIR] [EXPECTED_TEST_COUNT]\n' "$0" >&2
+efi_path=${4:-}
+if [ "$#" -gt 4 ]; then
+	printf 'usage: %s [OVMF_PATH] [ESP_DIR] [EXPECTED_TEST_COUNT] [EFI_PATH]\n' "$0" >&2
 	exit 2
 fi
 if ! command -v socat >/dev/null 2>&1; then
@@ -21,7 +22,8 @@ qemu_accel=${ZERO_QEMU_ACCEL:-tcg}
 test_iterations=${ZERO_TEST_ITERATIONS:-100}
 test_seed=${ZERO_TEST_SEED:-1}
 test_inject=${ZERO_TEST_INJECT_MASK:-0}
-expected_test_count=${3:-${ZERO_QEMU_EXPECTED_TEST_COUNT:-52}}
+expected_test_count=${3:-${ZERO_QEMU_EXPECTED_TEST_COUNT:-56}}
+test_profile=${ZERO_QEMU_TEST_PROFILE:-active}
 case $qemu_smp in
 	''|*[!0-9]*|0) printf 'ZERO_QEMU_SMP must be a positive integer\n' >&2; exit 1 ;;
 esac
@@ -41,16 +43,39 @@ case $qemu_accel in
 	tcg|kvm) ;;
 	*) printf 'ZERO_QEMU_ACCEL must be tcg or kvm\n' >&2; exit 1 ;;
 esac
+esp_efi="$esp_dir/efi/boot/bootx64.efi"
+if [ -n "$efi_path" ]; then
+	if [ ! -f "$efi_path" ] || [ ! -f "$esp_efi" ]; then
+		printf 'QEMU integration EFI identity input is missing: %s or %s\n' \
+			"$efi_path" "$esp_efi" >&2
+		exit 1
+	fi
+	efi_hash=$(sha256sum "$efi_path" | cut -d ' ' -f 1)
+	esp_hash=$(sha256sum "$esp_efi" | cut -d ' ' -f 1)
+	if [ "$efi_hash" != "$esp_hash" ]; then
+		printf 'QEMU integration EFI identity mismatch: %s=%s %s=%s\n' \
+			"$efi_path" "$efi_hash" "$esp_efi" "$esp_hash" >&2
+		exit 1
+	fi
+fi
 if [ "$qemu_accel" = kvm ] && [ ! -r /dev/kvm -o ! -w /dev/kvm ]; then
 	printf 'ZERO_QEMU_ACCEL=kvm requires readable and writable /dev/kvm\n' >&2
 	exit 1
 fi
-# Scale the host watchdog with work and topology.  The in-guest watchdog still
-# catches a stuck individual case; this deadline only bounds the whole VM.
+# Scale the whole-VM watchdog from the historical 30-test budget.  Keep that
+# budget as a floor for focused profiles; in-guest per-test deadlines remain
+# unchanged.
 if [ -n "${ZERO_QEMU_TIMEOUT:-}" ]; then
 	qemu_timeout=$ZERO_QEMU_TIMEOUT
 else
-	qemu_timeout=$((30 + test_iterations * 4 / qemu_smp))
+	budget_test_count=$expected_test_count
+	if [ "$budget_test_count" -lt 30 ]; then
+		budget_test_count=30
+	fi
+	timeout_numerator=$((test_iterations * 4 * budget_test_count))
+	timeout_denominator=$((30 * qemu_smp))
+	qemu_timeout=$((30 + \
+		(timeout_numerator + timeout_denominator - 1) / timeout_denominator))
 fi
 case $qemu_timeout in
 	''|*[!0-9]*|0) printf 'ZERO_QEMU_TIMEOUT must be a positive integer\n' >&2; exit 1 ;;
@@ -82,12 +107,15 @@ trap cleanup EXIT HUP INT TERM
 
 printf 'QEMU integration: accel=%s cpu=%s smp=%s iterations=%s timeout=%ss\n' \
 	"$qemu_accel" "$qemu_cpu" "$qemu_smp" "$test_iterations" "$qemu_timeout"
+printf 'QEMU integration profile: %s expected_tests_per_iteration=%s\n' \
+	"$test_profile" "$expected_test_count"
 qemu-system-x86_64 \
 	-drive "if=pflash,format=raw,unit=0,readonly=on,file=$ovmf_path" \
 	-drive "file=fat:rw:$esp_dir,format=raw" \
-	-machine "q35,accel=$qemu_accel" -net none -smp "$qemu_smp" -display none -monitor none -no-reboot \
+	-machine "q35,accel=$qemu_accel" -vga std -net none -smp "$qemu_smp" -display none -monitor none -no-reboot \
 	-cpu "$qemu_cpu" \
 	-chardev "file,id=serial0,path=$serial_log" -serial chardev:serial0 \
+	-chardev "null,id=serial1" -serial chardev:serial1 \
 	-device isa-debug-exit,iobase=0xf4,iosize=0x04 \
 	-qmp "unix:$qmp_socket,server=on,wait=off" &
 qemu_pid=$!
@@ -214,6 +242,19 @@ if [ "$iterations" -ne "$test_iterations" ] \
 fi
 
 if [ "${11}" = PASS ]; then
+	pio_marker='test: phase5 COM2 IRQ3 mediated lifecycle verified'
+	phase5_skip="  [SKIP] iter=0 test=phase5_synthetic min_cpus=2 online_cpus=1"
+	if [ "${ZERO_QEMU_REQUIRE_PHASE5_MARKER:-0}" = 1 ] \
+			&& grep -Fq "$phase5_skip" "$serial_log"; then
+		if grep -Fq "$pio_marker" "$serial_log"; then
+			printf 'QEMU integration emitted phase5 marker for a skipped test\n' >&2
+			exit 1
+		fi
+	elif [ "${ZERO_QEMU_REQUIRE_PHASE5_MARKER:-0}" = 1 ] \
+			&& ! grep -Fq "$pio_marker" "$serial_log"; then
+		printf 'QEMU integration did not verify mediated COM2 IRQ3 lifecycle\n' >&2
+		exit 1
+	fi
 	if [ "${ZERO_QEMU_REQUIRE_NO_SKIPS:-0}" = 1 ] && [ "$skipped" -ne 0 ]; then
 		printf 'QEMU integration completed with skipped tests\n' >&2
 		exit 1
@@ -245,6 +286,8 @@ if [ "${11}" = PASS ]; then
 			"$ZERO_QEMU_REQUIRED_LOG" >&2
 		exit 1
 	fi
+	printf 'QEMU integration profile %s: PASS tests_per_iteration=%s iterations=%s executed=%s skipped=%s\n' \
+		"$test_profile" "$expected_test_count" "$iterations" "$executed" "$skipped"
 	exit 0
 fi
 printf 'QEMU integration failed: host status=%s, log=%s\n' \

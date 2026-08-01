@@ -2,7 +2,7 @@
 #include <string.h>
 
 #include <kernel/resource_domain.h>
-#include <service/registry_v1.h>
+#include <service/experimental/registry.h>
 
 #include "test.h"
 
@@ -40,8 +40,8 @@ static uint64_t usage(resource_account_t *account, size_t category) {
 	return value;
 }
 
-static registry_v1_key_t fault_key(unsigned index) {
-	registry_v1_key_t key = { .name_length = 7, .name = "svc/f00" };
+static registry_key_t fault_key(unsigned index) {
+	registry_key_t key = { .name_length = 7, .name = "svc/f00" };
 	key.name[5] = (char)('0' + index / 10);
 	key.name[6] = (char)('0' + index % 10);
 	key.interface_id[0] = 0x5a;
@@ -81,47 +81,47 @@ static bool resource_faults(void) {
 }
 
 static bool registry_external_faults(void) {
-	registry_v1_t registry;
-	registry_v1_init(&registry, 1);
-	TEST_CHECK(registry_v1_enroll(&registry, 1, 10, 11, 1, true)
-		== REGISTRY_V1_OK);
-	TEST_CHECK(registry_v1_enroll(&registry, 2, 20, 21, 1, false)
-		== REGISTRY_V1_OK);
-	registry_v1_key_t key = fault_key(0);
+	registry_t registry;
+	registry_init(&registry, 1);
+	TEST_CHECK(registry_enroll(&registry, 1, 10, 11, 1, true)
+		== REGISTRY_OK);
+	TEST_CHECK(registry_enroll(&registry, 2, 20, 21, 1, false)
+		== REGISTRY_OK);
+	registry_key_t key = fault_key(0);
 	for(uint32_t bit = HOST_REGISTRY_PUBLISH_LISTENER;
 			bit <= HOST_REGISTRY_PUBLISH_LEASE; bit <<= 1) {
-		registry_v1_publish_tx_t tx;
-		TEST_CHECK(registry_v1_publish_prepare(&registry, 1, &key, 1, 0, 1, 0,
-			&tx) == REGISTRY_V1_OK);
+		registry_publish_tx_t tx;
+		TEST_CHECK(registry_publish_prepare(&registry, 1, &key, 1, 0, 1, 0,
+			&tx) == REGISTRY_OK);
 		hook_hits |= bit;
-		registry_v1_publish_abort(&registry, &tx);
+		registry_publish_abort(&registry, &tx);
 		TEST_CHECK(registry.publications[tx.slot].state
-			== REGISTRY_V1_PUBLICATION_FREE);
+			== REGISTRY_PUBLICATION_FREE);
 	}
-	registry_v1_publish_tx_t publish;
-	TEST_CHECK(registry_v1_publish_prepare(&registry, 1, &key, 1, 0, 1, 0,
-		&publish) == REGISTRY_V1_OK);
-	TEST_CHECK(registry_v1_publish_commit(&registry, &publish, 30, 31, NULL)
-		== REGISTRY_V1_OK);
-	registry_v1_connect_tx_t connect;
-	TEST_CHECK(registry_v1_connect_prepare(&registry, 2, &key, 1, 0, 1,
-		&connect) == REGISTRY_V1_OK);
+	registry_publish_tx_t publish;
+	TEST_CHECK(registry_publish_prepare(&registry, 1, &key, 1, 0, 1, 0,
+		&publish) == REGISTRY_OK);
+	TEST_CHECK(registry_publish_commit(&registry, &publish, 30, 31, NULL)
+		== REGISTRY_OK);
+	registry_connect_tx_t connect;
+	TEST_CHECK(registry_connect_prepare(&registry, 2, &key, 1, 0, 1,
+		&connect) == REGISTRY_OK);
 	hook_hits |= HOST_REGISTRY_CONNECT_INSTALL;
-	registry_v1_connect_abort(&registry, &connect);
+	registry_connect_abort(&registry, &connect);
 	TEST_CHECK(!connect.active);
 
-	registry_v1_key_t filter = { .name_length = 4, .name = "svc/" };
+	registry_key_t filter = { .name_length = 4, .name = "svc/" };
 	uint64_t watch;
-	TEST_CHECK(registry_v1_watch_create(&registry, 2, &filter, false, 40, false,
-		&watch) == REGISTRY_V1_OK);
+	TEST_CHECK(registry_watch_create(&registry, 2, &filter, false, 40, false,
+		&watch) == REGISTRY_OK);
 	for(uint32_t bit = HOST_REGISTRY_RESCAN_SLICE;
 			bit <= HOST_REGISTRY_RESCAN_DELIVER; bit <<= 1) {
-		registry_v1_rescan_tx_t tx;
-		registry_v1_rescan_page_t page;
-		TEST_CHECK(registry_v1_rescan_prepare(&registry, 1, 2, watch, 0, 1, &tx,
-			&page) == REGISTRY_V1_OK && page.count == 1);
+		registry_rescan_tx_t tx;
+		registry_rescan_page_t page;
+		TEST_CHECK(registry_rescan_prepare(&registry, 1, 2, watch, 0, 1, &tx,
+			&page) == REGISTRY_OK && page.count == 1);
 		hook_hits |= bit;
-		registry_v1_rescan_abort(&registry, &tx);
+		registry_rescan_abort(&registry, &tx);
 		TEST_CHECK(!tx.active);
 	}
 	return true;

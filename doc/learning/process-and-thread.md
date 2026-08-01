@@ -14,6 +14,7 @@ process_t
   ├── threads         （属于该 process 的 thread 记录）
   ├── thread_count    （尚未完成 thread reaper 的线程数）
   ├── live_thread_count（已启动且尚未进入 EXITED 的线程数）
+  ├── lifetime_anchor （owner-death subscriber与cleanup debt finalization gate）
   ├── reap_node       （独立 process reaper 队列节点）
   └── exit_status    （退出码）
 
@@ -56,9 +57,11 @@ PROCESS_DYING
 	thread 逐渐退出；thread reaper 完成后减少 thread_count。
 	显式 terminate 会同时请求 INERT、READY、RUNNING、BLOCKED 和 SUSPENDED
 	thread 退出；BLOCKED thread 通过其 condition lock 取消 wait registration。
+	lifetime anchor 已seal并发布owner death；subscriber cleanup debt全部完成前，
+	process不能进入FINALIZING。
 
     最后一个 thread 完成后 process_retire → process reaper
-    thread_count == 0、active_refs == 0 且 address space QUIESCENT
+    lifetime anchor drained、thread_count == 0、active_refs == 0 且 address space QUIESCENT
     → PROCESS_FINALIZING
 
 PROCESS_FINALIZING
@@ -82,7 +85,7 @@ PROCESS_DEAD
 | `address_space.lifecycle_lock` | address-space 状态和 active reservation gate |
 | `address_space.page_table_lock` | 用户页表和 `address_space.mappings` |
 
-全局 ranked lock 顺序见 `doc/dev/concurrency-architecture.md`。本模块主要顺序为
+全局 ranked lock 顺序见 `doc/implementation/concurrency.md`。本模块主要顺序为
 `state_lock → address_space.lifecycle_lock → memory_object lock → page_table_lock`。
 
 ## Thread 与 Process 的关系
@@ -96,9 +99,10 @@ PROCESS_DEAD
   重新验证入口和用户栈 mapping、取得 scheduler reference，并把 process 从 INERT 原子改为
   ACTIVE；失败不会激活 process 或把 thread 部分加入 ready queue。后续 thread 只能在
   ACTIVE process 上启动。
-- 旧的独立 `process_start()`/`SYSCALL_PROCESS_START` 编号永久保留为兼容占位，稳定返回
-  `-ENOTSUP`；原 capability right bit 18 也只作为 reserved encoding，不再形成第二个激活
-  提交点或可授予 authority。
+- 历史 `SYSCALL_PROCESS_START` 低位编号是不可复用 tombstone，dispatcher 返回 `-ENOSYS`；内部
+  `process_start()` 废弃 helper 返回 `-ENOTSUP`，二者不是同一 ABI 入口。process rights 命名空间的
+  bit 18 不再形成第二个激活提交点或可授予 authority；resource-domain rights 是独立命名空间，
+  epoch 1 可将其 bit 18 用于 `CREATE_WAITSET`。
 - `thread_create()` 返回 creator strong reference；capability 安装成功后转交它。
   thread 首次 start 或 inert terminate 时另外取得 scheduler reference，由 reaper 释放。
 - thread 首次进入退出核算时递减 `live_thread_count`；最后一个 live thread 触发
@@ -106,12 +110,32 @@ PROCESS_DEAD
 - thread reaper 安全释放内核栈并移出 process 后递减 `thread_count`；最后一个完成时
   调用 `process_retire()`，由独立 process reaper 推进地址空间和资源销毁。
 
-## 为什么有两个 Reaper
+## 分层 Reaper
 
 thread reaper 判断的是“旧 CPU 是否已经切离 thread 内核栈和相关地址空间”；process
 reaper 判断的是“全部 thread 是否完成、地址空间 active reference 是否归零、mapping
 和页表是否可以销毁”。二者的 grace condition 不同，不能用一次同步 finalization
 代替。
+
+当前调度reap路径还会推动device typed reaper和generic kobject reaper：
+
+```text
+thread reaper
+    CPU/stack/switch generation静默
+
+process reaper
+    thread、address space和lifetime cleanup debt静默
+
+device typed reaper
+    PIO/MMIO/IRQ硬件或mapping cleanup debt重试
+
+kobject reaper
+    strong_refs归零后的最终release callback
+```
+
+process reaper还有一个当前阶段的特殊ownership：普通路径由queue持有strong reference；INERT process在
+last-put时若仍有cleanup debt，可把`strong_refs == 0`的allocation ownership直接交给process reaper。该特殊
+handoff必须由具名状态和断言保护，不能被理解为一般对象允许在零引用后重新取得operation reference。
 
 ## 当前阶段的明确限制
 
@@ -123,12 +147,14 @@ reaper 判断的是“全部 thread 是否完成、地址空间 active reference
 3. 最后一个 active reference 在 `lifecycle_lock` 下先向 process reaper 交接 strong
    ownership，再发布计数为 0；finalizer 也在 `state_lock -> lifecycle_lock` 下检查零引用并
    提交 FINALIZING，因此 release 发布零值后不会继续访问可能已回收的 owner。
+4. lifetime cleanup debt当前是process finalization的正式gate。owner-death callback若不能同步完成cleanup，
+   必须先把subscriber交给可靠的typed reaper；成功后调用cleanup-complete并重新推动process reaper。
 
 ## 继续阅读
 
 - 头文件：`include/kernel/process.h`
-- 实现：`src/kernel/process.c`
+- 实现：`src/kernel/process/process.c`
 - 调度器：`doc/learning/scheduler.md`
-- 当前并发架构：`doc/dev/concurrency-architecture.md`
+- 当前并发架构：`doc/implementation/concurrency.md`
 - 内存对象：`doc/learning/virtual-memory.md`
 - Capability：`doc/learning/capability-and-kobject.md`

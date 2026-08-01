@@ -1,15 +1,16 @@
 # IPC、Endpoint、Wait 与同步
 
-> 当前状态：Phase 3 V1 endpoint、直接wait/cancel、immutable memory slice和private futex已经进入
-> 公共头文件与实现，并在clean commit `f58ca02`完成software/QEMU Gate。内部`wqueue`/`ipcbuf`仍不是
-> public ABI；用户waitset、notification、call和completion属于Phase 6。
+> 当前状态：Phase 3 V1只描述clean commit `f58ca02`的历史checkpoint。Active native接口已迁入
+> Experimental Memory Slice、Endpoint和Wait epoch 1，分配与精确契约见`doc/abi/experimental/`；低编号
+> V1入口是retired tombstone。内部`wqueue`/`ipcbuf`仍不是public ABI；用户waitset、notification、call和
+> completion属于Phase 6。
 
 本文记录 Zero 的 endpoint queue、message transaction、blocking/nonblocking 操作、wait registration
-和 futex 约定。用户可见 waitset、notification、call 和 completion 属于 Phase 6，不是 Phase 3 V1。
+和 futex 约定。用户可见waitset、notification、call和completion属于Phase 6，不是当前epoch 1接口。
 
-## Phase 3 V1 Object 与 API 边界
+## Historical Phase 3 V1 Object 与 API 边界
 
-状态：`CONFIRMED`
+状态：`HISTORICAL CHECKPOINT`
 
 - Endpoint V1 是单一 bounded FIFO mailbox kobject，以 capability rights 区分 SEND、RECEIVE、
   SHUTDOWN 和 INSPECT。
@@ -26,8 +27,11 @@
 - Phase 3 不提供用户 waitset；简单 worker 可使用 blocking API，dispatcher 可使用 nonblocking retry
   或独立 worker，直到 Phase 6 提供多源 event-loop mechanism。
 
-精确 wire layout 和仍待 review 的数值不在本文重复，以 `doc/dev/phase3-v1-abi.md` 为唯一阶段
+精确 wire layout 和仍待 review 的数值不在本文重复，以 `doc/abi/checkpoints/phase3-v1.md` 为历史阶段
 API/ABI 事实源。
+
+当前Memory Slice/Endpoint/Wait epoch 1保持相同核心安全方向，但其syscall、descriptor和命名以
+`doc/abi/experimental/ipc.md`及`doc/abi/experimental/wait.md`为事实源，不从本节继承兼容义务。
 
 ## Queue Send/Receive 的 Blocking 语义
 
@@ -241,7 +245,7 @@ nonblocking operation
 ### 未决问题
 
 - WAIT/NONBLOCK、deadline、wait-token 和 descriptor 的精确 wire 编码，见
-  `doc/dev/phase3-v1-abi.md` 的 `PROPOSED` checklist。
+  `doc/abi/checkpoints/phase3-v1.md` 的 `PROPOSED` checklist。
 - wait registration 的最终 C 布局；语义上保持每 thread 单 active registration。
 - signal/interruption compatibility；Phase 3 V1 明确不实现 `-EINTR`。
 - endpoint/message/waiter 的精确 hard limit；WRITABLE 语义已确认是完整请求 admission。
@@ -263,7 +267,8 @@ private futex，但不能继续复制到wait-many、waitset、notification或新
 - scheduler reaper不得认识endpoint、process、deadline或capability-specific destructor。
 - thread退出不能依赖仍位于其旧kernel stack上的wait transaction context。
 
-该重构不改变Phase 3 V1用户ABI；它是Phase 6横向扩展的实现Gate。
+该重构不要求改变当前experimental wait epoch 1用户ABI；若最终需要不兼容ABI变化则推进epoch。它是
+Phase 6横向扩展的实现Gate，不是stable promotion Gate。
 
 ## Futex 风格的用户态锁慢路径
 

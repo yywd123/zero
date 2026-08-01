@@ -91,10 +91,11 @@ void hpet_early_register() {
 			hpet->address.address_space_id, hpet->address.address);
 
 	uint64_t physical_base = hpet->address.address;
-	if(!acpi_physical_range_mapped(physical_base, HPET_COUNTER + sizeof(uint64_t)))
+	if(!paging_physical_range_in_direct_map_window(physical_base,
+			HPET_COUNTER + sizeof(uint64_t)))
 		panic("hpet: physical window 0x%lx is outside direct map", physical_base);
 	hpet_paddr = (uintptr_t)physical_base;
-	if(paging_map_mmio_uc(hpet_paddr,
+	if(paging_direct_map_set_uc(hpet_paddr,
 			HPET_COUNTER + sizeof(uint64_t), &hpet_base) != 0)
 		panic("hpet: failed to map MMIO window at 0x%lx", hpet_paddr);
 	uacpi_table_unref(&tbl);

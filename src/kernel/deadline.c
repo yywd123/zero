@@ -6,6 +6,7 @@
 static ranked_spinlock_t deadline_lock = RANKED_SPINLOCK_INITIALIZER(
 	LOCK_RANK_DEADLINE, "deadline");
 static list_node_t deadline_queue;
+static size_t deadline_queue_count;
 
 #ifdef ZERO_HOST_TEST
 static deadline_test_backend_t test_backend;
@@ -38,6 +39,7 @@ static void deadline_queue_unlock(irq_flags_t flags) {
 void deadline_init(void) {
 	irq_flags_t flags = deadline_queue_lock();
 	list_init(&deadline_queue);
+	deadline_queue_count = 0;
 	deadline_queue_unlock(flags);
 }
 
@@ -62,6 +64,10 @@ int deadline_attach(deadline_node_t *node, uint64_t deadline_ns,
 		deadline_queue_unlock(flags);
 		return -EBUSY;
 	}
+	if(deadline_queue_count == DEADLINE_GLOBAL_CAPACITY) {
+		deadline_queue_unlock(flags);
+		return -ENOSPC;
+	}
 	node->deadline_ns = deadline_ns;
 	node->generation = generation;
 	node->expire = expire;
@@ -75,6 +81,7 @@ int deadline_attach(deadline_node_t *node, uint64_t deadline_ns,
 		if(deadline_ns < queued->deadline_ns) break;
 	}
 	__list_insert(&node->queue_node, position->prev, position);
+	deadline_queue_count++;
 	deadline_queue_unlock(flags);
 	return 0;
 }
@@ -89,6 +96,7 @@ bool deadline_detach(deadline_node_t *node, uint64_t generation) {
 		}
 		if(node->state == DEADLINE_NODE_ATTACHED) {
 			list_remove(&node->queue_node);
+			deadline_queue_count--;
 			node->state = DEADLINE_NODE_DETACHED;
 			deadline_queue_unlock(flags);
 			return true;
@@ -102,9 +110,30 @@ bool deadline_detach(deadline_node_t *node, uint64_t generation) {
 	}
 }
 
-size_t deadline_process_expired(uint64_t now_ns) {
+bool deadline_try_detach(deadline_node_t *node, uint64_t generation) {
+	if(!node || generation == 0) return false;
+	irq_flags_t flags = deadline_queue_lock();
+	if(node->generation != generation) {
+		deadline_queue_unlock(flags);
+		return true;
+	}
+	if(node->state == DEADLINE_NODE_ATTACHED) {
+		list_remove(&node->queue_node);
+		deadline_queue_count--;
+		node->state = DEADLINE_NODE_DETACHED;
+		deadline_queue_unlock(flags);
+		return true;
+	}
+	bool detached = node->state == DEADLINE_NODE_DETACHED;
+	deadline_queue_unlock(flags);
+	return detached;
+}
+
+size_t deadline_process_expired_budget(uint64_t now_ns, size_t budget,
+		bool *out_more_expired) {
 	size_t processed = 0;
-	for(;;) {
+	if(out_more_expired) *out_more_expired = false;
+	while(processed < budget) {
 		irq_flags_t flags = deadline_queue_lock();
 		if(list_empty(&deadline_queue)) {
 			deadline_queue_unlock(flags);
@@ -117,6 +146,7 @@ size_t deadline_process_expired(uint64_t now_ns) {
 			break;
 		}
 		list_remove(&node->queue_node);
+		deadline_queue_count--;
 		node->state = DEADLINE_NODE_EXPIRING;
 		uint64_t generation = node->generation;
 		deadline_expire_t expire = node->expire;
@@ -133,5 +163,18 @@ size_t deadline_process_expired(uint64_t now_ns) {
 		deadline_queue_unlock(flags);
 		processed++;
 	}
+	if(out_more_expired) {
+		irq_flags_t flags = deadline_queue_lock();
+		if(!list_empty(&deadline_queue)) {
+			deadline_node_t *node = container_of(deadline_queue.next,
+				deadline_node_t, queue_node);
+			*out_more_expired = node->deadline_ns <= now_ns;
+		}
+		deadline_queue_unlock(flags);
+	}
 	return processed;
+}
+
+size_t deadline_process_expired(uint64_t now_ns) {
+	return deadline_process_expired_budget(now_ns, SIZE_MAX, NULL);
 }

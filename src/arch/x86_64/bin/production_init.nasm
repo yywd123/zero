@@ -6,6 +6,10 @@ global production_debug_child_start
 global production_debug_child_end
 global production_registry_child_start
 global production_registry_child_end
+global production_experimental_com2_child_start
+global production_experimental_com2_child_end
+global production_experimental_vga_child_start
+global production_experimental_vga_child_end
 extern init_main
 
 _start:
@@ -35,8 +39,8 @@ production_debug_child_end:
 production_registry_child_start:
 	%define CHILD_SYSCALL_YIELD 1
 	%define CHILD_SYSCALL_EXIT 3
-	%define CHILD_SYSCALL_SEND 27
-	%define CHILD_SYSCALL_RECEIVE 28
+	%define CHILD_SYSCALL_SEND 0x7f000501
+	%define CHILD_SYSCALL_RECEIVE 0x7f000502
 	%define CHILD_WAIT 1
 	%define CHILD_MAGIC 0x5a524342
 	%define REGISTRY_MAGIC 0x5a524547
@@ -115,6 +119,7 @@ production_registry_child_start:
 	jnz .registry_bad
 	cmp r12d, 4
 	je .registry_exit_ok
+	call .registry_client_ready
 .registry_wait_closed:
 	call .registry_ping
 	test rax, rax
@@ -135,7 +140,6 @@ production_registry_child_start:
 	mov eax, CHILD_SYSCALL_YIELD
 	int 0x80
 	jmp .registry_wait_closed
-
 .registry_wait_terminate:
 	mov eax, CHILD_SYSCALL_YIELD
 	int 0x80
@@ -248,6 +252,17 @@ production_registry_child_start:
 	int 0x80
 	ret
 
+.registry_client_ready:
+	mov eax, CHILD_SYSCALL_SEND
+	mov rdi, r13
+	mov rsi, rbp
+	int 0x80
+	cmp rax, -11
+	je .registry_client_ready
+	test rax, rax
+	jnz .registry_bad
+	ret
+
 .registry_bad:
 	mov edi, 91
 .registry_exit:
@@ -255,5 +270,406 @@ production_registry_child_start:
 	int 0x80
 	ud2
 production_registry_child_end:
+
+production_experimental_com2_child_start:
+	%define DEVICE_PIO_READ 0x7f000111
+	%define DEVICE_PIO_WRITE 0x7f000112
+	%define DEVICE_IRQ_ARM 0x7f000113
+	%define DEVICE_IRQ_WAIT 0x7f000114
+	%define DEVICE_IRQ_DELIVERY_READ 0x7f000115
+	%define DEVICE_IRQ_ACK 0x7f000116
+	%define DEVICE_IRQ_MASK 0x7f000117
+	%define DEVICE_BOOTSTRAP_MAGIC 0x5a444556
+	%define DEVICE_BOOTSTRAP_COM2 1
+	%define DEVICE_STATUS_ADDRESS 0x0000000000920000
+
+	cmp dword [rdi], DEVICE_BOOTSTRAP_MAGIC
+	jne .com2_bad_bootstrap
+	cmp word [rdi + 4], 1
+	jne .com2_bad_bootstrap
+	cmp word [rdi + 6], DEVICE_BOOTSTRAP_COM2
+	jne .com2_bad_bootstrap
+	cmp dword [rdi + 8], 64
+	jne .com2_bad_bootstrap
+	cmp rsi, 64
+	jne .com2_bad_bootstrap
+	cmp dword [rdi + 12], 0
+	jne .com2_bad_bootstrap
+	mov r12, [rdi + 16]
+	mov r13, [rdi + 24]
+	mov r14, [rdi + 32]
+	mov r15, [rdi + 48]
+	test r12, r12
+	jz .com2_bad_bootstrap
+	test r13, r13
+	jz .com2_bad_bootstrap
+	test r14, r14
+	jz .com2_bad_bootstrap
+	test r15, r15
+	jz .com2_bad_bootstrap
+	cmp qword [rdi + 40], 0
+	jne .com2_bad_bootstrap
+	cmp qword [rdi + 56], 0
+	jne .com2_bad_bootstrap
+
+	and rsp, -16
+	sub rsp, 128
+	xor ebx, ebx
+
+	; Keep interrupts disabled while establishing a neutral 8N1 FIFO state.
+	mov esi, 3
+	mov ecx, 3
+	call .com2_write
+	test rax, rax
+	jnz .com2_fail_setup
+	mov esi, 1
+	xor ecx, ecx
+	call .com2_write
+	test rax, rax
+	jnz .com2_fail_setup
+	mov esi, 4
+	mov ecx, 8
+	call .com2_write
+	test rax, rax
+	jnz .com2_fail_setup
+	mov esi, 2
+	mov ecx, 7
+	call .com2_write
+	test rax, rax
+	jnz .com2_fail_setup
+	mov esi, 2
+	call .com2_read
+	test rax, rax
+	js .com2_fail_setup
+
+	mov eax, DEVICE_IRQ_ARM
+	mov rdi, r14
+	int 0x80
+	test rax, rax
+	jnz .com2_fail_arm
+	mov bl, 1
+
+	; THR is empty after neutralization, so enabling THRE provokes IRQ3.
+	mov esi, 1
+	mov ecx, 2
+	call .com2_write
+	test rax, rax
+	jnz .com2_fail_enable
+
+	mov dword [rsp + 0], 48
+	mov word [rsp + 4], 1
+	mov word [rsp + 6], 0
+	mov [rsp + 8], r15
+	mov qword [rsp + 16], 0
+	mov qword [rsp + 24], 0
+	mov qword [rsp + 32], 0
+	mov qword [rsp + 40], 0
+	mov eax, DEVICE_IRQ_WAIT
+	mov rdi, r14
+	mov rsi, rsp
+	int 0x80
+	test rax, rax
+	jnz .com2_fail_wait
+
+	mov eax, DEVICE_IRQ_DELIVERY_READ
+	mov rdi, r14
+	lea rsi, [rsp + 48]
+	mov edx, 64
+	xor r10d, r10d
+	int 0x80
+	cmp rax, 64
+	jne .com2_fail_delivery
+	cmp word [rsp + 48], 7
+	jne .com2_fail_delivery
+	cmp dword [rsp + 52], 64
+	jne .com2_fail_delivery
+	mov r8, [rsp + 56]
+	mov r9, [rsp + 64]
+	mov rax, r8
+	or rax, r9
+	jz .com2_fail_delivery
+
+	; Disable the UART source before acknowledging the mediated delivery.
+	mov esi, 1
+	xor ecx, ecx
+	call .com2_write
+	test rax, rax
+	jnz .com2_fail_disable
+	mov eax, DEVICE_IRQ_ACK
+	mov rdi, r14
+	mov rsi, r8
+	mov rdx, r9
+	mov r10d, 2
+	int 0x80
+	test rax, rax
+	jnz .com2_fail_ack
+	mov eax, DEVICE_IRQ_MASK
+	mov rdi, r14
+	int 0x80
+	test rax, rax
+	jnz .com2_fail_mask
+	xor ebx, ebx
+	call .com2_neutralize
+	test rax, rax
+	jnz .com2_fail_neutralize
+	mov qword [DEVICE_STATUS_ADDRESS], 1
+.com2_wait_release:
+	cmp qword [DEVICE_STATUS_ADDRESS + 8], 1
+	je .com2_released
+	mov eax, 1
+	int 0x80
+	jmp .com2_wait_release
+.com2_released:
+	xor ebx, ebx
+	jmp .com2_close
+
+.com2_bad_bootstrap:
+	mov ebx, 1
+	jmp .com2_exit
+.com2_fail_setup:
+	mov ebx, 2
+	jmp .com2_cleanup
+.com2_fail_arm:
+	mov ebx, 3
+	jmp .com2_cleanup
+.com2_fail_enable:
+	mov ebx, 4
+	jmp .com2_cleanup
+.com2_fail_wait:
+	mov ebx, 5
+	jmp .com2_cleanup
+.com2_fail_delivery:
+	mov ebx, 6
+	jmp .com2_cleanup
+.com2_fail_disable:
+	mov ebx, 7
+	jmp .com2_cleanup
+.com2_fail_ack:
+	mov ebx, 8
+	jmp .com2_cleanup
+.com2_fail_mask:
+	mov ebx, 9
+	jmp .com2_cleanup
+.com2_fail_neutralize:
+	mov ebx, 10
+	jmp .com2_close
+.com2_cleanup:
+	mov esi, 1
+	xor ecx, ecx
+	call .com2_write
+	test bl, bl
+	jz .com2_neutralize_cleanup
+	mov eax, DEVICE_IRQ_MASK
+	mov rdi, r14
+	int 0x80
+.com2_neutralize_cleanup:
+	call .com2_neutralize
+.com2_close:
+	test ebx, ebx
+	jz .com2_close_handles
+	mov eax, ebx
+	add rax, 0x100
+	mov [DEVICE_STATUS_ADDRESS], rax
+.com2_close_handles:
+	mov eax, 4
+	mov rdi, r14
+	int 0x80
+	mov eax, 4
+	mov rdi, r13
+	int 0x80
+	mov eax, 4
+	mov rdi, r12
+	int 0x80
+.com2_exit:
+	mov edi, ebx
+	mov eax, 3
+	int 0x80
+	ud2
+
+.com2_write:
+	mov eax, DEVICE_PIO_WRITE
+	mov rdi, r13
+	mov edx, 1
+	mov r10d, ecx
+	int 0x80
+	ret
+.com2_read:
+	mov eax, DEVICE_PIO_READ
+	mov rdi, r13
+	mov edx, 1
+	int 0x80
+	ret
+.com2_neutralize:
+	mov esi, 3
+	mov ecx, 3
+	call .com2_write
+	mov [rsp + 112], rax
+	mov esi, 1
+	xor ecx, ecx
+	call .com2_write
+	cmp qword [rsp + 112], 0
+	jne .com2_neutralize_mcr
+	mov [rsp + 112], rax
+.com2_neutralize_mcr:
+	mov esi, 4
+	xor ecx, ecx
+	call .com2_write
+	cmp qword [rsp + 112], 0
+	jne .com2_neutralize_fifo
+	mov [rsp + 112], rax
+.com2_neutralize_fifo:
+	mov esi, 2
+	mov ecx, 7
+	call .com2_write
+	cmp qword [rsp + 112], 0
+	jne .com2_neutralize_iir
+	mov [rsp + 112], rax
+.com2_neutralize_iir:
+	mov esi, 2
+	call .com2_read
+	cmp qword [rsp + 112], 0
+	jne .com2_neutralize_lsr
+	test rax, rax
+	jns .com2_neutralize_lsr
+	mov [rsp + 112], rax
+.com2_neutralize_lsr:
+	mov esi, 5
+	call .com2_read
+	cmp qword [rsp + 112], 0
+	jne .com2_neutralize_data
+	test rax, rax
+	jns .com2_neutralize_data
+	mov [rsp + 112], rax
+.com2_neutralize_data:
+	xor esi, esi
+	call .com2_read
+	cmp qword [rsp + 112], 0
+	jne .com2_neutralize_done
+	test rax, rax
+	jns .com2_neutralize_done
+	mov [rsp + 112], rax
+.com2_neutralize_done:
+	mov rax, [rsp + 112]
+	ret
+production_experimental_com2_child_end:
+
+production_experimental_vga_child_start:
+	%define DEVICE_MMIO_MAP 0x7f00010b
+	%define DEVICE_MMIO_UNMAP 0x7f00010c
+	%define DEVICE_BOOTSTRAP_MAGIC 0x5a444556
+	%define DEVICE_BOOTSTRAP_VGA 2
+	%define VGA_MAP_ADDRESS 0x0000000000800000
+	%define VGA_STATUS_ADDRESS 0x0000000000920000
+
+	cmp dword [rdi], DEVICE_BOOTSTRAP_MAGIC
+	jne .vga_bad_bootstrap
+	cmp word [rdi + 4], 1
+	jne .vga_bad_bootstrap
+	cmp word [rdi + 6], DEVICE_BOOTSTRAP_VGA
+	jne .vga_bad_bootstrap
+	cmp dword [rdi + 8], 64
+	jne .vga_bad_bootstrap
+	cmp rsi, 64
+	jne .vga_bad_bootstrap
+	cmp dword [rdi + 12], 0
+	jne .vga_bad_bootstrap
+	mov r12, [rdi + 16]
+	mov r13, [rdi + 40]
+	test r12, r12
+	jz .vga_bad_bootstrap
+	test r13, r13
+	jz .vga_bad_bootstrap
+	cmp qword [rdi + 24], 0
+	jne .vga_bad_bootstrap
+	cmp qword [rdi + 32], 0
+	jne .vga_bad_bootstrap
+	cmp qword [rdi + 48], 0
+	jne .vga_bad_bootstrap
+	cmp qword [rdi + 56], 0
+	jne .vga_bad_bootstrap
+
+	and rsp, -16
+	sub rsp, 64
+	mov dword [rsp + 0], 64
+	mov word [rsp + 4], 1
+	mov word [rsp + 6], 0
+	mov qword [rsp + 8], 0
+	mov qword [rsp + 16], 4096
+	mov qword [rsp + 24], VGA_MAP_ADDRESS
+	mov qword [rsp + 32], 0x56474101
+	mov rax, 0x5155454d555f3031
+	mov [rsp + 40], rax
+	mov dword [rsp + 48], 3
+	mov dword [rsp + 52], 1
+	mov qword [rsp + 56], 0
+	mov eax, DEVICE_MMIO_MAP
+	mov rdi, r13
+	mov rsi, rsp
+	int 0x80
+	test rax, rax
+	js .vga_fail_map
+	mov r14, rax
+
+	mov r15d, [VGA_MAP_ADDRESS + 4092]
+	mov eax, r15d
+	xor eax, 0x5aa5c33c
+	mov [VGA_MAP_ADDRESS + 4092], eax
+	mov edx, [VGA_MAP_ADDRESS + 4092]
+	cmp edx, eax
+	jne .vga_fail_access
+	mov [VGA_MAP_ADDRESS + 4092], r15d
+	mov eax, [VGA_MAP_ADDRESS + 4092]
+	cmp eax, r15d
+	jne .vga_fail_restore
+	mov eax, DEVICE_MMIO_UNMAP
+	mov rdi, r14
+	int 0x80
+	test rax, rax
+	jnz .vga_fail_unmap
+	mov qword [VGA_STATUS_ADDRESS], 1
+.vga_wait_release:
+	cmp qword [VGA_STATUS_ADDRESS + 8], 1
+	je .vga_released
+	mov eax, 1
+	int 0x80
+	jmp .vga_wait_release
+.vga_released:
+	xor ebx, ebx
+	jmp .vga_close
+
+.vga_bad_bootstrap:
+	mov ebx, 1
+	jmp .vga_exit
+.vga_fail_map:
+	mov ebx, 2
+	jmp .vga_close
+.vga_fail_access:
+	mov ebx, 3
+	jmp .vga_restore_unmap
+.vga_fail_restore:
+	mov ebx, 4
+	jmp .vga_unmap
+.vga_restore_unmap:
+	mov [VGA_MAP_ADDRESS + 4092], r15d
+.vga_unmap:
+	mov eax, DEVICE_MMIO_UNMAP
+	mov rdi, r14
+	int 0x80
+	jmp .vga_close
+.vga_fail_unmap:
+	mov ebx, 5
+.vga_close:
+	mov eax, 4
+	mov rdi, r13
+	int 0x80
+	mov eax, 4
+	mov rdi, r12
+	int 0x80
+.vga_exit:
+	mov edi, ebx
+	mov eax, 3
+	int 0x80
+	ud2
+production_experimental_vga_child_end:
 
 section .note.GNU-stack noalloc noexec nowrite progbits

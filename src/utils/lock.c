@@ -22,6 +22,9 @@ void ranked_spinlock_init(ranked_spinlock_t *lock, lock_rank_t rank,
 
 static void lockdep_will_acquire(ranked_spinlock_t *lock) {
 	cpu_t volatile *cpu = per_cpu;
+#ifdef ZERO_HOST_TEST
+	if(!cpu) return;
+#endif
 	if(cpu->lockdep_depth >= LOCKDEP_MAX_HELD)
 		panic("lockdep: held-lock stack overflow acquiring %s", lock->name);
 	for(uint8_t i = 0; i < cpu->lockdep_depth; i++) {
@@ -41,6 +44,9 @@ static void lockdep_will_acquire(ranked_spinlock_t *lock) {
 
 static void lockdep_did_acquire(ranked_spinlock_t *lock) {
 	cpu_t volatile *cpu = per_cpu;
+#ifdef ZERO_HOST_TEST
+	if(!cpu) return;
+#endif
 	uint8_t depth = cpu->lockdep_depth;
 	cpu->lockdep_held[depth].lock = lock;
 	cpu->lockdep_held[depth].rank = lock->rank;
@@ -50,8 +56,10 @@ static void lockdep_did_acquire(ranked_spinlock_t *lock) {
 
 irq_flags_t ranked_spinlock_acquire(ranked_spinlock_t *lock) {
 	if(!lock || lock->rank == 0) panic("lockdep: acquiring uninitialized lock");
-	irq_flags_t flags;
+	irq_flags_t flags = 0;
+#if !__STDC_HOSTED__ && !defined(ZERO_HOST_TEST)
 	asm volatile("pushfq; cli; popq %0" : "=r"(flags) : : "memory");
+#endif
 	lockdep_will_acquire(lock);
 	raw_spinlock_acquire(&lock->raw);
 	lockdep_did_acquire(lock);
@@ -61,11 +69,15 @@ irq_flags_t ranked_spinlock_acquire(ranked_spinlock_t *lock) {
 int ranked_spinlock_try_acquire(ranked_spinlock_t *lock, irq_flags_t *flags) {
 	if(!lock || !flags || lock->rank == 0)
 		panic("lockdep: try-acquiring invalid lock");
-	irq_flags_t saved_flags;
+	irq_flags_t saved_flags = 0;
+#if !__STDC_HOSTED__ && !defined(ZERO_HOST_TEST)
 	asm volatile("pushfq; cli; popq %0" : "=r"(saved_flags) : : "memory");
+#endif
 	lockdep_will_acquire(lock);
 	if(!raw_spinlock_try_acquire(&lock->raw)) {
+#if !__STDC_HOSTED__ && !defined(ZERO_HOST_TEST)
 		asm volatile("pushq %0; popfq" : : "r"(saved_flags) : "memory");
+#endif
 		return 0;
 	}
 	*flags = saved_flags;
@@ -75,6 +87,14 @@ int ranked_spinlock_try_acquire(ranked_spinlock_t *lock, irq_flags_t *flags) {
 
 void ranked_spinlock_release(ranked_spinlock_t *lock, irq_flags_t flags) {
 	cpu_t volatile *cpu = per_cpu;
+#ifdef ZERO_HOST_TEST
+	if(!cpu) {
+		if(!lock) panic("lockdep: release invalid lock");
+		raw_spinlock_release(&lock->raw);
+		(void)flags;
+		return;
+	}
+#endif
 	if(!lock || cpu->lockdep_depth == 0)
 		panic("lockdep: release without acquire");
 	uint8_t top = cpu->lockdep_depth - 1;
@@ -83,5 +103,9 @@ void ranked_spinlock_release(ranked_spinlock_t *lock, irq_flags_t flags) {
 			cpu->lockdep_held[top].name, lock->name);
 	atomic_store(&cpu->lockdep_depth, top, ATOMIC_RELEASE);
 	raw_spinlock_release(&lock->raw);
+#if !__STDC_HOSTED__ && !defined(ZERO_HOST_TEST)
 	asm volatile("pushq %0; popfq" : : "r"(flags) : "memory");
+#else
+	(void)flags;
+#endif
 }

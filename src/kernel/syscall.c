@@ -2,6 +2,10 @@
 
 #include <kernel/cpu.h>
 #include <kernel/clocksource.h>
+#include <kernel/call_capability.h>
+#include <kernel/device_discovery_capability.h>
+#include <kernel/device_claim.h>
+#include <kernel/device_catalog_bootstrap.h>
 #include <kernel/endpoint_capability.h>
 #include <kernel/intr.h>
 #include <kernel/io.h>
@@ -9,17 +13,22 @@
 #include <kernel/log.h>
 #include <kernel/process.h>
 #include <kernel/process_wait.h>
+#include <kernel/regression_hook.h>
 #include <kernel/resource_domain.h>
 #include <kernel/sched.h>
+#include <kernel/syscall_descriptor.h>
 #include <kernel/user_copy.h>
 #include <kernel/wait_token_capability.h>
+#include <kernel/waitset_capability.h>
 
 #include <mm/memory_object.h>
-#include <mm/memory_capability.h>
-#include <mm/memory_slice_capability.h>
+#include <kernel/memory_capability.h>
+#include <kernel/memory_slice_capability.h>
 
 #include <utils/memutils.h>
 #include <utils/debug.h>
+
+#include <zero/experimental/device.h>
 
 #ifdef QEMU_INTEGRATION_TEST
 #include <kernel/integration_test.h>
@@ -68,31 +77,12 @@ static int64_t syscall_memory_create(process_t *process, size_t size,
 
 static int64_t syscall_thread_create(process_t *process,
 	uintptr_t user_descriptor) {
-	if(user_descriptor & 7) return -EINVAL;
-	syscall_thread_create_descriptor_t descriptor;
-	struct {
-		uint32_t size;
-		uint16_t version;
-		uint16_t flags;
-	} header;
-	int ret = copy_from_user(&header, (const void *)user_descriptor,
-		sizeof(header));
+	zero_experimental_construction_thread_create_request_t descriptor;
+	int ret = syscall_descriptor_copy_fixed_version(user_descriptor, &descriptor,
+		ZERO_EXPERIMENTAL_CONSTRUCTION_THREAD_CREATE_REQUEST_SIZE,
+		ZERO_EXPERIMENTAL_CONSTRUCTION_ABI_EPOCH, 0);
 	if(ret != 0) return ret;
-	if(header.size < SYSCALL_THREAD_CREATE_DESCRIPTOR_V1_SIZE)
-		return -EINVAL;
-	if(header.size > SYSCALL_DESCRIPTOR_MAX_SIZE) return -E2BIG;
-	if(header.version != 1 && header.version != 2) return -EPROTONOSUPPORT;
-	if(header.flags != 0) return -EINVAL;
-	size_t descriptor_size = header.version == 1
-		? SYSCALL_THREAD_CREATE_DESCRIPTOR_V1_SIZE
-		: SYSCALL_THREAD_CREATE_DESCRIPTOR_V2_SIZE;
-	if(header.size < descriptor_size) return -EINVAL;
-	memset(&descriptor, 0, sizeof(descriptor));
-	ret = copy_from_user(&descriptor, (const void *)user_descriptor,
-		descriptor_size);
-	if(ret != 0) return ret;
-	if(descriptor.size != header.size || descriptor.version != header.version
-			|| descriptor.flags != header.flags || descriptor.reserved0 != 0
+	if(descriptor.reserved0 != 0
 			|| descriptor.reserved1 != 0)
 		return -EINVAL;
 	thread_start_context_t context = {
@@ -120,7 +110,7 @@ static int64_t syscall_thread_create(process_t *process,
 static int64_t syscall_thread_start(process_t *caller, cap_handle_t handle) {
 	thread_t *thread = NULL;
 	int ret = thread_capability_lookup(caller, handle,
-		CAP_RIGHT_THREAD_START, &thread);
+		ZERO_EXPERIMENTAL_CONSTRUCTION_THREAD_RIGHT_START, &thread);
 	if(ret == 0) ret = thread_start(thread);
 	if(thread) kobject_put(&thread->object);
 	return ret;
@@ -129,7 +119,7 @@ static int64_t syscall_thread_start(process_t *caller, cap_handle_t handle) {
 static int64_t syscall_thread_suspend(process_t *caller, cap_handle_t handle) {
 	thread_t *thread = NULL;
 	int ret = thread_capability_lookup(caller, handle,
-		CAP_RIGHT_THREAD_SUSPEND, &thread);
+		ZERO_EXPERIMENTAL_CONSTRUCTION_THREAD_RIGHT_SUSPEND, &thread);
 	thread_suspend_token_t token;
 	bool suspending_current = thread && thread == per_cpu->current_thread;
 	if(ret == 0) ret = thread_suspend(thread, &token);
@@ -142,7 +132,7 @@ static int64_t syscall_thread_resume(process_t *caller, cap_handle_t handle,
 	thread_suspend_token_t token) {
 	thread_t *thread = NULL;
 	int ret = thread_capability_lookup(caller, handle,
-		CAP_RIGHT_THREAD_SUSPEND, &thread);
+		ZERO_EXPERIMENTAL_CONSTRUCTION_THREAD_RIGHT_SUSPEND, &thread);
 	if(ret == 0) ret = thread_resume(thread, token);
 	if(thread) kobject_put(&thread->object);
 	return ret;
@@ -162,7 +152,7 @@ static int64_t syscall_cap_transfer(process_t *caller, cap_handle_t source,
 	}
 	process_t *target = NULL;
 	ret = process_capability_lookup(caller, target_process_handle,
-		CAP_RIGHT_PROCESS_INSTALL_CAPABILITY, &target);
+		ZERO_EXPERIMENTAL_CONSTRUCTION_PROCESS_RIGHT_INSTALL_CAPABILITY, &target);
 	cap_handle_t result = CAP_HANDLE_INVALID;
 	if(ret == 0) {
 		ret = move
@@ -180,7 +170,7 @@ static int64_t syscall_memory_map_process(process_t *caller,
 	uintptr_t vaddr, uint32_t protections) {
 	process_t *target = NULL;
 	int ret = process_capability_lookup(caller, process_handle,
-		CAP_RIGHT_PROCESS_MAP_MEMORY, &target);
+		ZERO_EXPERIMENTAL_CONSTRUCTION_PROCESS_RIGHT_MAP_MEMORY, &target);
 	if(ret == 0) ret = memory_capability_map_process(caller, memory_handle,
 		target, vaddr, protections);
 	if(target) kobject_put(&target->object);
@@ -192,12 +182,12 @@ static int64_t syscall_process_terminate(process_t *caller,
 	if(terminating_current) *terminating_current = false;
 	process_t *target = NULL;
 	int ret = process_capability_lookup(caller, handle,
-		CAP_RIGHT_PROCESS_TERMINATE, &target);
+		ZERO_EXPERIMENTAL_CONSTRUCTION_PROCESS_RIGHT_TERMINATE, &target);
 	if(ret == 0 && terminating_current)
 		*terminating_current = target == caller;
 	if(ret == 0 && !process_begin_exit_info(target, &(process_exit_info_t) {
-		.reason = SYSCALL_PROCESS_EXIT_REASON_TERMINATED,
-		.flags = SYSCALL_PROCESS_EXIT_FLAG_SECONDARY_TERMINATE,
+		.reason = ZERO_EXPERIMENTAL_WAIT_PROCESS_EXIT_REASON_TERMINATED,
+		.flags = ZERO_EXPERIMENTAL_WAIT_PROCESS_EXIT_FLAG_SECONDARY_TERMINATE,
 		.status = exit_status,
 		.winning_thread_identity = per_cpu->current_thread
 			? per_cpu->current_thread->object.debug_id : 0,
@@ -215,36 +205,21 @@ static int64_t syscall_process_terminate(process_t *caller,
 	return ret;
 }
 
-static int64_t syscall_process_inspect(process_t *caller,
-	cap_handle_t handle) {
-	process_t *target = NULL;
-	int ret = process_capability_lookup_inspect(caller, handle,
-		CAP_RIGHT_PROCESS_INSPECT, &target);
-	if(ret == 0) {
-		switch(process_state_load(target)) {
-			case PROCESS_INERT: ret = SYSCALL_PROCESS_STATE_INERT; break;
-			case PROCESS_ACTIVE: ret = SYSCALL_PROCESS_STATE_ACTIVE; break;
-			case PROCESS_DYING:
-			case PROCESS_FINALIZING:
-				ret = SYSCALL_PROCESS_STATE_TERMINATING;
-				break;
-			case PROCESS_DEAD: ret = SYSCALL_PROCESS_STATE_EXITED; break;
-			default: ret = -EIO; break;
-		}
-	}
-	if(target) kobject_put(&target->object);
-	return ret;
-}
-
 static int syscall_process_state_abi(process_t *process, uint32_t *out_state) {
 	switch(process_state_load(process)) {
-		case PROCESS_INERT: *out_state = SYSCALL_PROCESS_STATE_INERT; break;
-		case PROCESS_ACTIVE: *out_state = SYSCALL_PROCESS_STATE_ACTIVE; break;
+		case PROCESS_INERT:
+			*out_state = ZERO_EXPERIMENTAL_CONSTRUCTION_PROCESS_STATE_INERT;
+			break;
+		case PROCESS_ACTIVE:
+			*out_state = ZERO_EXPERIMENTAL_CONSTRUCTION_PROCESS_STATE_ACTIVE;
+			break;
 		case PROCESS_DYING:
 		case PROCESS_FINALIZING:
-			*out_state = SYSCALL_PROCESS_STATE_TERMINATING;
+			*out_state = ZERO_EXPERIMENTAL_CONSTRUCTION_PROCESS_STATE_TERMINATING;
 			break;
-		case PROCESS_DEAD: *out_state = SYSCALL_PROCESS_STATE_EXITED; break;
+		case PROCESS_DEAD:
+			*out_state = ZERO_EXPERIMENTAL_CONSTRUCTION_PROCESS_STATE_EXITED;
+			break;
 		default: return -EIO;
 	}
 	return 0;
@@ -256,17 +231,18 @@ static int64_t syscall_clock_monotonic(void) {
 	return (int64_t)now;
 }
 
-static int64_t syscall_process_inspect_v2(process_t *caller,
+static int64_t syscall_process_inspect(process_t *caller,
 		cap_handle_t handle, uintptr_t user_descriptor) {
 	if(user_descriptor & 7) return -EINVAL;
-	syscall_process_inspect_v2_descriptor_t descriptor;
+	zero_experimental_construction_process_inspect_descriptor_t descriptor;
 	int ret = copy_from_user(&descriptor, (const void *)user_descriptor,
 		sizeof(descriptor));
 	if(ret != 0) return ret;
-	if(descriptor.size < SYSCALL_PROCESS_INSPECT_V2_DESCRIPTOR_V1_SIZE)
+	if(descriptor.size
+			< ZERO_EXPERIMENTAL_CONSTRUCTION_PROCESS_INSPECT_DESCRIPTOR_SIZE)
 		return -EINVAL;
 	if(descriptor.size > SYSCALL_DESCRIPTOR_MAX_SIZE) return -E2BIG;
-	if(descriptor.version != SYSCALL_PROCESS_INSPECT_V2_DESCRIPTOR_VERSION)
+	if(descriptor.version != ZERO_EXPERIMENTAL_CONSTRUCTION_ABI_EPOCH)
 		return -EPROTONOSUPPORT;
 	if(descriptor.flags != 0 || descriptor.reserved0 != 0
 			|| descriptor.reserved1 != 0 || descriptor.reserved2[0] != 0
@@ -275,7 +251,7 @@ static int64_t syscall_process_inspect_v2(process_t *caller,
 
 	process_t *target = NULL;
 	ret = process_capability_lookup_inspect(caller, handle,
-		CAP_RIGHT_PROCESS_INSPECT, &target);
+		ZERO_EXPERIMENTAL_CONSTRUCTION_PROCESS_RIGHT_INSPECT, &target);
 	if(ret == 0) ret = syscall_process_state_abi(target, &descriptor.state);
 	if(ret == 0) {
 		descriptor.process_identity = target->address_space.identity;
@@ -292,7 +268,7 @@ static int64_t syscall_thread_terminate(process_t *caller,
 	if(terminating_current) *terminating_current = false;
 	thread_t *thread = NULL;
 	int ret = thread_capability_lookup(caller, handle,
-		CAP_RIGHT_THREAD_TERMINATE, &thread);
+		ZERO_EXPERIMENTAL_CONSTRUCTION_THREAD_RIGHT_TERMINATE, &thread);
 	if(ret == 0 && terminating_current)
 		*terminating_current = thread == per_cpu->current_thread;
 	if(ret == 0) ret = thread_terminate(thread);
@@ -304,17 +280,27 @@ static int64_t syscall_thread_inspect(process_t *caller,
 	cap_handle_t handle) {
 	thread_t *thread = NULL;
 	int ret = thread_capability_lookup_inspect(caller, handle,
-		CAP_RIGHT_THREAD_INSPECT, &thread);
+		ZERO_EXPERIMENTAL_CONSTRUCTION_THREAD_RIGHT_INSPECT, &thread);
 	if(ret == 0) {
 		switch(thread_state_load(thread)) {
-			case THREAD_INERT: ret = SYSCALL_THREAD_STATE_INERT; break;
-			case THREAD_READY: ret = SYSCALL_THREAD_STATE_RUNNABLE; break;
-			case THREAD_RUNNING: ret = SYSCALL_THREAD_STATE_RUNNING; break;
-			case THREAD_BLOCKED: ret = SYSCALL_THREAD_STATE_BLOCKED; break;
-			case THREAD_SUSPENDED: ret = SYSCALL_THREAD_STATE_SUSPENDED; break;
+			case THREAD_INERT:
+				ret = ZERO_EXPERIMENTAL_CONSTRUCTION_THREAD_STATE_INERT;
+				break;
+			case THREAD_READY:
+				ret = ZERO_EXPERIMENTAL_CONSTRUCTION_THREAD_STATE_RUNNABLE;
+				break;
+			case THREAD_RUNNING:
+				ret = ZERO_EXPERIMENTAL_CONSTRUCTION_THREAD_STATE_RUNNING;
+				break;
+			case THREAD_BLOCKED:
+				ret = ZERO_EXPERIMENTAL_CONSTRUCTION_THREAD_STATE_BLOCKED;
+				break;
+			case THREAD_SUSPENDED:
+				ret = ZERO_EXPERIMENTAL_CONSTRUCTION_THREAD_STATE_SUSPENDED;
+				break;
 			case THREAD_EXITED:
 			case THREAD_DEAD:
-				ret = SYSCALL_THREAD_STATE_EXITED;
+				ret = ZERO_EXPERIMENTAL_CONSTRUCTION_THREAD_STATE_EXITED;
 				break;
 			default: ret = -EIO; break;
 		}
@@ -356,7 +342,7 @@ static struct intr_regs_frame *syscall_handler(
 			if(!thread || !thread->process)
 				return thread_exit_current_from_interrupt(frame);
 			process_begin_exit_info(thread->process, &(process_exit_info_t) {
-				.reason = SYSCALL_PROCESS_EXIT_REASON_NORMAL,
+				.reason = ZERO_EXPERIMENTAL_WAIT_PROCESS_EXIT_REASON_NORMAL,
 				.status = (int64_t)frame->regs.rdi,
 				.winning_thread_identity = thread->object.debug_id,
 			});
@@ -383,23 +369,22 @@ static struct intr_regs_frame *syscall_handler(
 			frame->regs.rax = memory_capability_map(process, frame->regs.rdi,
 				frame->regs.rsi, frame->regs.rdx);
 			break;
-		case SYSCALL_PROCESS_CREATE:
-			frame->regs.rax = (uint64_t)-EPERM;
+		case 9 ... 14: /* Retired construction ABI tombstones. */
+		case 20 ... 24:
+		case 31 ... 37:
+		case 39:
+			frame->regs.rax = (uint64_t)-ENOSYS;
 			break;
-		case SYSCALL_PROCESS_START:
-			/* Permanently reserved legacy slot; it does not consult authority. */
-			frame->regs.rax = (uint64_t)-ENOTSUP;
-			break;
-		case SYSCALL_THREAD_CREATE:
+		case ZERO_EXPERIMENTAL_CONSTRUCTION_SYSCALL_THREAD_CREATE:
 			frame->regs.rax = syscall_thread_create(process, frame->regs.rdi);
 			break;
-		case SYSCALL_THREAD_START:
+		case ZERO_EXPERIMENTAL_CONSTRUCTION_SYSCALL_THREAD_START:
 			frame->regs.rax = syscall_thread_start(process, frame->regs.rdi);
 			break;
-		case SYSCALL_THREAD_SUSPEND:
+		case ZERO_EXPERIMENTAL_CONSTRUCTION_SYSCALL_THREAD_SUSPEND:
 			frame->regs.rax = syscall_thread_suspend(process, frame->regs.rdi);
 			break;
-		case SYSCALL_THREAD_RESUME:
+		case ZERO_EXPERIMENTAL_CONSTRUCTION_SYSCALL_THREAD_RESUME:
 			frame->regs.rax = syscall_thread_resume(process, frame->regs.rdi,
 				frame->regs.rsi);
 			break;
@@ -424,11 +409,11 @@ static struct intr_regs_frame *syscall_handler(
 				frame->regs.rsi, frame->regs.rdx, frame->regs.r10,
 				frame->regs.r8, true);
 			break;
-		case SYSCALL_MEMORY_MAP_PROCESS:
+		case ZERO_EXPERIMENTAL_CONSTRUCTION_SYSCALL_MEMORY_MAP_INTO_PROCESS:
 			frame->regs.rax = syscall_memory_map_process(process, frame->regs.rdi,
 				frame->regs.rsi, frame->regs.rdx, frame->regs.r10);
 			break;
-		case SYSCALL_PROCESS_TERMINATE: {
+		case ZERO_EXPERIMENTAL_CONSTRUCTION_SYSCALL_PROCESS_TERMINATE: {
 			bool terminating_current;
 			frame->regs.rax = syscall_process_terminate(process, frame->regs.rdi,
 				frame->regs.rsi, &terminating_current);
@@ -436,10 +421,7 @@ static struct intr_regs_frame *syscall_handler(
 				return thread_exit_current_from_interrupt(frame);
 			break;
 		}
-		case SYSCALL_PROCESS_INSPECT:
-			frame->regs.rax = syscall_process_inspect(process, frame->regs.rdi);
-			break;
-		case SYSCALL_THREAD_TERMINATE: {
+		case ZERO_EXPERIMENTAL_CONSTRUCTION_SYSCALL_THREAD_TERMINATE: {
 			bool terminating_current;
 			frame->regs.rax = syscall_thread_terminate(process, frame->regs.rdi,
 				&terminating_current);
@@ -447,68 +429,213 @@ static struct intr_regs_frame *syscall_handler(
 				return thread_exit_current_from_interrupt(frame);
 			break;
 		}
-		case SYSCALL_THREAD_INSPECT:
+		case ZERO_EXPERIMENTAL_CONSTRUCTION_SYSCALL_THREAD_INSPECT:
 			frame->regs.rax = syscall_thread_inspect(process, frame->regs.rdi);
 			break;
-		case SYSCALL_MEMORY_SLICE_CREATE:
+		case ZERO_EXPERIMENTAL_MEMORY_SLICE_SYSCALL_CREATE:
 			frame->regs.rax = memory_slice_capability_create_syscall(process,
 				frame->regs.rdi);
 			break;
-		case SYSCALL_ENDPOINT_CREATE:
+		case ZERO_EXPERIMENTAL_ENDPOINT_SYSCALL_CREATE:
 			frame->regs.rax = endpoint_capability_create_syscall(process,
 				frame->regs.rdi);
 			break;
-		case SYSCALL_ENDPOINT_SEND:
+		case ZERO_EXPERIMENTAL_ENDPOINT_SYSCALL_SEND:
 			frame->regs.rax = endpoint_capability_send_syscall(process,
 				frame->regs.rdi, frame->regs.rsi);
 			break;
-		case SYSCALL_ENDPOINT_RECEIVE:
+		case ZERO_EXPERIMENTAL_ENDPOINT_SYSCALL_RECEIVE:
 			frame->regs.rax = endpoint_capability_receive_syscall(process,
 				frame->regs.rdi, frame->regs.rsi);
 			break;
-		case SYSCALL_ENDPOINT_SHUTDOWN:
+		case ZERO_EXPERIMENTAL_ENDPOINT_SYSCALL_SHUTDOWN:
 			frame->regs.rax = endpoint_capability_shutdown(process,
 				frame->regs.rdi, frame->regs.rsi);
 			break;
-		case SYSCALL_ENDPOINT_INSPECT:
+		case ZERO_EXPERIMENTAL_ENDPOINT_SYSCALL_INSPECT:
 			frame->regs.rax = endpoint_capability_inspect_syscall(process,
 				frame->regs.rdi, frame->regs.rsi);
 			break;
-		case SYSCALL_WAIT_TOKEN_CREATE:
+		case ZERO_EXPERIMENTAL_CALL_SYSCALL_SUBMIT:
+			frame->regs.rax = call_capability_submit_syscall(process,
+				frame->regs.rdi, frame->regs.rsi);
+			break;
+		case ZERO_EXPERIMENTAL_CALL_SYSCALL_RECEIVE:
+			frame->regs.rax = call_capability_receive_syscall(process,
+				frame->regs.rdi, frame->regs.rsi);
+			break;
+		case ZERO_EXPERIMENTAL_CALL_SYSCALL_REPLY:
+			frame->regs.rax = call_capability_reply_syscall(process,
+				frame->regs.rdi, frame->regs.rsi);
+			break;
+		case ZERO_EXPERIMENTAL_CALL_SYSCALL_COMPLETION_READ:
+			frame->regs.rax = call_capability_completion_read_syscall(process,
+				frame->regs.rdi, frame->regs.rsi);
+			break;
+		case ZERO_EXPERIMENTAL_CALL_SYSCALL_CANCEL:
+			frame->regs.rax = call_capability_cancel_syscall(process,
+				frame->regs.rdi);
+			break;
+		case ZERO_EXPERIMENTAL_WAIT_SYSCALL_TOKEN_CREATE:
 			frame->regs.rax = wait_token_capability_create_syscall(process,
 				frame->regs.rdi);
 			break;
-		case SYSCALL_WAIT_CANCEL:
+		case ZERO_EXPERIMENTAL_WAIT_SYSCALL_CANCEL:
 			frame->regs.rax = wait_token_capability_cancel(process,
 				frame->regs.rdi);
 			break;
-		case SYSCALL_FUTEX_WAIT:
+		case ZERO_EXPERIMENTAL_WAIT_SYSCALL_FUTEX_WAIT:
 			frame->regs.rax = futex_wait_syscall(process, frame->regs.rdi,
 				frame->regs.rsi, frame->regs.rdx, frame->regs.r10,
 				frame->regs.r8, frame->regs.r9);
 			break;
-		case SYSCALL_FUTEX_WAKE:
+		case ZERO_EXPERIMENTAL_WAIT_SYSCALL_FUTEX_WAKE:
 			frame->regs.rax = futex_wake_syscall(process, frame->regs.rdi,
 				frame->regs.rsi, frame->regs.rdx);
 			break;
-		case SYSCALL_RESOURCE_DOMAIN_CREATE:
+		case ZERO_EXPERIMENTAL_CONSTRUCTION_SYSCALL_RESOURCE_DOMAIN_CREATE:
 			frame->regs.rax = resource_domain_capability_create_syscall(process,
 				frame->regs.rdi);
 			break;
-		case SYSCALL_PROCESS_CREATE_V2:
-			frame->regs.rax = process_capability_create_v2_syscall(process,
+		case ZERO_EXPERIMENTAL_CONSTRUCTION_SYSCALL_PROCESS_CREATE:
+			frame->regs.rax = process_capability_create_syscall(process,
 				frame->regs.rdi);
 			break;
-		case SYSCALL_PROCESS_WAIT:
+		case ZERO_EXPERIMENTAL_WAIT_SYSCALL_PROCESS_WAIT:
 			frame->regs.rax = process_wait_syscall(process, frame->regs.rdi,
 				frame->regs.rsi);
+			break;
+		case ZERO_EXPERIMENTAL_WAIT_SYSCALL_WAITSET_CREATE:
+			frame->regs.rax = waitset_capability_create_syscall(process,
+				frame->regs.rdi);
+			break;
+		case ZERO_EXPERIMENTAL_WAIT_SYSCALL_WAITSET_ADD:
+			frame->regs.rax = waitset_capability_add_syscall(process,
+				frame->regs.rdi, frame->regs.rsi);
+			break;
+		case ZERO_EXPERIMENTAL_WAIT_SYSCALL_WAITSET_DELETE:
+			frame->regs.rax = waitset_capability_delete_syscall(process,
+				frame->regs.rdi, frame->regs.rsi);
+			break;
+		case ZERO_EXPERIMENTAL_WAIT_SYSCALL_WAITSET_WAIT:
+			frame->regs.rax = waitset_capability_wait_syscall(process,
+				frame->regs.rdi, frame->regs.rsi);
 			break;
 		case SYSCALL_CLOCK_MONOTONIC:
 			frame->regs.rax = syscall_clock_monotonic();
 			break;
-		case SYSCALL_PROCESS_INSPECT_V2:
-			frame->regs.rax = syscall_process_inspect_v2(process, frame->regs.rdi,
+		case ZERO_EXPERIMENTAL_CONSTRUCTION_SYSCALL_PROCESS_INSPECT:
+			frame->regs.rax = syscall_process_inspect(process, frame->regs.rdi,
 				frame->regs.rsi);
+			break;
+		case 40 ... 56: /* Retired Device V1 ABI tombstones. */
+			if(!regression_syscall_dispatch(frame))
+				frame->regs.rax = (uint64_t)-ENOSYS;
+			break;
+		case ZERO_EXPERIMENTAL_DEVICE_SYSCALL_CATALOG_SCAN:
+			frame->regs.rax = device_discovery_catalog_scan_syscall(process,
+				frame->regs.rdi);
+			break;
+		case ZERO_EXPERIMENTAL_DEVICE_SYSCALL_SCAN_NEXT:
+			frame->regs.rax = device_discovery_scan_next_syscall(process,
+				frame->regs.rdi, frame->regs.rsi);
+			break;
+		case ZERO_EXPERIMENTAL_DEVICE_SYSCALL_VIEW_DESCRIBE:
+			frame->regs.rax = device_discovery_view_describe_syscall(process,
+				frame->regs.rdi, frame->regs.rsi, frame->regs.rdx,
+				frame->regs.r10, frame->regs.r8);
+			break;
+		case ZERO_EXPERIMENTAL_DEVICE_SYSCALL_VIEW_REVALIDATE:
+			frame->regs.rax = device_discovery_view_revalidate_syscall(process,
+				frame->regs.rdi);
+			break;
+		case ZERO_EXPERIMENTAL_DEVICE_SYSCALL_CLAIM_PROPOSE:
+			frame->regs.rax = device_claim_propose_syscall(process,
+				frame->regs.rdi, frame->regs.rsi, frame->regs.rdx,
+				frame->regs.r10, frame->regs.r8, frame->regs.r9);
+			break;
+		case ZERO_EXPERIMENTAL_DEVICE_SYSCALL_PROPOSAL_DESCRIBE:
+			frame->regs.rax = device_claim_proposal_describe_syscall(process,
+				frame->regs.rdi, frame->regs.rsi, frame->regs.rdx,
+				frame->regs.r10, frame->regs.r8);
+			break;
+		case ZERO_EXPERIMENTAL_DEVICE_SYSCALL_RECEIPT_OPEN:
+			frame->regs.rax = device_claim_receipt_open_syscall(process,
+				frame->regs.rdi, frame->regs.rsi, frame->regs.rdx);
+			break;
+		case ZERO_EXPERIMENTAL_DEVICE_SYSCALL_RECEIPT_STATE_READ:
+			frame->regs.rax = device_claim_receipt_state_read_syscall(process,
+				frame->regs.rdi, frame->regs.rsi, frame->regs.rdx,
+				frame->regs.r10);
+			break;
+		case ZERO_EXPERIMENTAL_DEVICE_SYSCALL_RECEIPT_STATE_WAIT:
+			frame->regs.rax = device_claim_state_wait_syscall(process,
+				frame->regs.rdi, frame->regs.rsi, frame->regs.rdx,
+				frame->regs.r10, frame->regs.r8);
+			break;
+		case ZERO_EXPERIMENTAL_DEVICE_SYSCALL_RECEIPT_FORGET:
+			frame->regs.rax = device_claim_receipt_forget_syscall(process,
+				frame->regs.rdi);
+			break;
+		case ZERO_EXPERIMENTAL_DEVICE_SYSCALL_CLAIM_COMMIT:
+			frame->regs.rax = device_claim_commit_syscall(process,
+				frame->regs.rdi);
+			break;
+		case ZERO_EXPERIMENTAL_DEVICE_SYSCALL_MMIO_MAP:
+			frame->regs.rax = device_claim_mmio_map_syscall(process,
+				frame->regs.rdi, frame->regs.rsi);
+			break;
+		case ZERO_EXPERIMENTAL_DEVICE_SYSCALL_MMIO_UNMAP:
+			frame->regs.rax = device_claim_mmio_unmap_syscall(process,
+				frame->regs.rdi);
+			break;
+		case ZERO_EXPERIMENTAL_DEVICE_SYSCALL_CATALOG_OPEN:
+			frame->regs.rax = device_catalog_bootstrap_open(process);
+			break;
+		case ZERO_EXPERIMENTAL_DEVICE_SYSCALL_CONTROL_STATE_READ:
+			frame->regs.rax = device_claim_control_state_read_syscall(process,
+				frame->regs.rdi, frame->regs.rsi, frame->regs.rdx,
+				frame->regs.r10);
+			break;
+		case ZERO_EXPERIMENTAL_DEVICE_SYSCALL_CONTROL_REVOKE:
+			frame->regs.rax = device_claim_control_revoke_syscall(process,
+				frame->regs.rdi, frame->regs.rsi, frame->regs.rdx);
+			break;
+		case ZERO_EXPERIMENTAL_DEVICE_SYSCALL_BUNDLE_DESCRIBE:
+			frame->regs.rax = device_claim_bundle_describe_syscall(process,
+				frame->regs.rdi, frame->regs.rsi, frame->regs.rdx,
+				frame->regs.r10, frame->regs.r8);
+			break;
+		case ZERO_EXPERIMENTAL_DEVICE_SYSCALL_PIO_READ:
+			frame->regs.rax = device_claim_pio_read_syscall(process,
+				frame->regs.rdi, frame->regs.rsi, frame->regs.rdx);
+			break;
+		case ZERO_EXPERIMENTAL_DEVICE_SYSCALL_PIO_WRITE:
+			frame->regs.rax = device_claim_pio_write_syscall(process,
+				frame->regs.rdi, frame->regs.rsi, frame->regs.rdx,
+				frame->regs.r10);
+			break;
+		case ZERO_EXPERIMENTAL_DEVICE_SYSCALL_IRQ_ARM:
+			frame->regs.rax = device_claim_irq_arm_syscall(process,
+				frame->regs.rdi);
+			break;
+		case ZERO_EXPERIMENTAL_DEVICE_SYSCALL_IRQ_WAIT:
+			frame->regs.rax = device_claim_irq_wait_syscall(process,
+				frame->regs.rdi, frame->regs.rsi);
+			break;
+		case ZERO_EXPERIMENTAL_DEVICE_SYSCALL_IRQ_DELIVERY_READ:
+			frame->regs.rax = device_claim_irq_delivery_read_syscall(process,
+				frame->regs.rdi, frame->regs.rsi, frame->regs.rdx,
+				frame->regs.r10);
+			break;
+		case ZERO_EXPERIMENTAL_DEVICE_SYSCALL_IRQ_ACK:
+			frame->regs.rax = device_claim_irq_ack_syscall(process,
+				frame->regs.rdi, frame->regs.rsi, frame->regs.rdx,
+				frame->regs.r10);
+			break;
+		case ZERO_EXPERIMENTAL_DEVICE_SYSCALL_IRQ_MASK:
+			frame->regs.rax = device_claim_irq_mask_syscall(process,
+				frame->regs.rdi);
 			break;
 		default:
 			frame->regs.rax = (uint64_t)-ENOSYS;
@@ -520,6 +647,7 @@ static struct intr_regs_frame *syscall_handler(
 
 void syscall_init(void) {
 	futex_init();
+	regression_init();
 	if(intr_register_handler(SYSCALL_VECTOR, syscall_handler, NULL) != 0)
 		panic("syscall: failed to register syscall vector");
 }

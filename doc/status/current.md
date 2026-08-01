@@ -1,0 +1,480 @@
+# Zero 当前实现与迁移状态
+
+本文只记录当前事实，不保留逐轮 review 流水。历史改动由 Git 追溯；可复用的失效模式和
+发布前检查规则统一维护在 `doc/engineering/review-standard.md`。
+
+## 当前结论
+
+- Phase 6.0 stage 1已建立非kobject、quota-backed、独立分配和引用计数的internal
+  `wait_operation` core。terminal result与signed detail共享单个CAS；participant attach/settle、terminal detach队列、
+  scheduler association release和最终storage retire均由`kernel_reap_deferred()`服务，IRQ/持锁路径的last put不直接释放。
+- `PROCESS_WAIT`是首个迁移adapter：derived heap operation持有target process、frozen authority、wait token、deadline、
+  capability dependency和process source waiter；callback、timeout、token、revoke和thread death竞争同一operation terminal。
+  dependency errno存入terminal detail，source callback不再指向syscall stack，新路径不执行reader drain或self-wait。
+- Scheduler已提供pointer-based install/block/wake/finish/abandon API，并用`thread->wait_operation`执行每thread单active
+  operation约束。operation持有thread strong reference；thread death清除association并以`THREAD_DEATH`竞争terminal，
+  scheduler不调用Process-specific cleanup，也不在`sched_lock`内put operation/thread。
+- Experimental Endpoint blocking send/receive现已迁移到独立`endpoint_wait_operation`；Endpoint ABI、nonblocking路径、
+  send retry/COPY/MOVE和receive EMSGSIZE/copyout retry语义不变。operation拥有endpoint、immutable descriptor snapshot、
+  token、deadline及全部send attachment frozen authority/dependency；blocked send不保留prepared capability transaction。
+- Endpoint source waiter的operation路径使用callback-held operation ref和participant settlement，不执行reader drain；source
+  detach在callback拥有settlement时幂等且非阻塞。thread death由scheduler generic abandon处理，没有Endpoint cleanup hook。
+- Phase 6.0 stage 3已把active Experimental Device receipt/control state wait和IRQ blocking wait迁移到独立
+  `wait_operation`。derived operation拥有transaction、waited kobject/resource、frozen authority/dependency、token、
+  deadline、observed sequence和source participant；object/resource继续限制一个waiter。IRQ callback只retain、settle和
+  竞争terminal，不分配、释放或同步drain。thread death只走scheduler generic abandon。
+- Phase 6.0 stage 4已完成Futex最终active迁移。derived `futex_wait_operation`拥有address-space operation
+  reservation、identity/address/expected、bucket/range节点、token link/reference、deadline和全部quota charge；bucket与
+  range共同使用一个source participant，wake/unmap batch持operation reference并且只settle一次。Futex不再reader drain，
+  不向syscall stack注册callback，thread death只走scheduler generic abandon。
+- Device V1 regression wait也已迁移到独立operation。Scheduler已删除thread legacy registration/generation/token/cleanup
+  字段及全部`sched_wait_*` generation API；active source gate拒绝这些surface重新进入`include/`、`src/`或`user/`。
+- Phase 6.0 adapter迁移与验收已完成。`PROCESS_WAIT`原始frame的target/authority/token references在阻塞前移交给
+  operation，普通返回时移交回来，callback/thread-death终止则由operation release；borrowed construction与正式ownership
+  由显式状态区分。association-put reaper清除queued flag后重检deferred puts并CAS requeue，确定性handoff host回归覆盖
+  producer/consumer交错。
+- `wait_operation_pending()`统计queued及已经pop但仍在处理的实际work item；callback-termination目标测试、iteration边界和
+  最终PASS均要求strict wait-domain quiescence后再比较page baseline。focused Process Wait termination profile 30轮为
+  `60/60`、pages `133/133`；完整active profile 100轮为`5600/5600`、pages `133/133`。这是Phase 6.0进入
+  waitset前的历史阶段证据；后续waitset与call/completion纵切现已完成。
+- Phase 6已完成当前计划范围和software/QEMU acceptance。当前候选必须先提交并生成clean milestone snapshot；
+  随后先完成长期运行的用户态COM2 UART service纵切，不直接展开完整通用Phase 7。Experimental Waitset epoch 1覆盖Endpoint
+  READABLE/完整shape WRITABLE与Process EXITED；Experimental Call epoch 1覆盖submit/receive/reply/completion read/cancel、
+  finite deadline和server authority/lifetime terminal。Production init已使用waitset驱动provider Endpoint/Process lifecycle，
+  generation 3重启后的live handles在ready marker前完成注册。
+- Integration harness已完成按production module拆分：`src/integration/tests/<module>.c`各自导出suite，catalog只组合
+  suite/profile并用显式ordered names保持历史56项seed重放顺序；x86-64 NASM guest位于
+  `src/arch/x86_64/bin/integration/<module>/`。runner依赖platform-neutral environment/backend contract，QEMU
+  `isa-debug-exit`只存在于当前唯一具体completion backend；`common_arch.c`保留guest/platform/bootstrap/reclaim适配
+  和当前QEMU backend选择。真机、simulator与hosted backend仍是扩展点，不是已实现证据lane。
+- 本轮Phase 6证据：GCC/Clang active host均`37/37`；默认SMP4 active QEMU单轮`56/56`、pages`133/133`；
+  Release waitset 10轮`60/60`、pages`133/133`；Release call/completion 10轮`20/20`、pages`133/133`；
+  active Device `3/3`和Device V1 supplementary regression `5/5`；production Release ready smoke、repository static
+  gate和`git diff --check`均PASS。waitset token cancel、source revoke/close和blocked thread death，以及call receive
+  publication rollback、reply/completion copy fault和server authority/lifetime death均有定向证据。
+- waitset blocked thread death测试发现并关闭了真实lookup-reference泄漏：blocking syscall将lookup owner交给
+  wait operation context，正常返回与thread death共用释放路径。当前唯一未完成的Phase 6归档项是clean milestone
+  snapshot；工作树仍dirty/uncommitted，必须提交并在clean tree执行`make milestone-snapshot`，不能把本轮结果冒充归档证据。
+
+- 项目仍处于 pre-production 打地基阶段，尚未承诺正式原生 ABI 兼容。已确认允许跨 Phase 3、Phase 4
+  和 Phase 5 激进重置 syscall、rights、object type、descriptor、handle workflow 和 runtime API，以安全、
+  ownership 和事务完整性优先。规则见 `doc/abi/lifecycle.md`。
+- 既有 clean milestone 和 snapshot 继续证明对应 commit 的实现与验证结果，但不自动构成 ABI promotion。
+  后续接口先进入 `include/zero/experimental/`；只有显式 promotion 才进入 stable namespace。
+- 项目距离正式生产投入仍有较长周期，当前默认不主动开启stable promotion。即使实现和Gate完整，也保持
+  experimental，直到出现真实跨版本/第三方兼容需求、长期维护承诺和项目负责人显式批准。
+- Active native process/thread/endpoint ABI已停止累积`V1/V2`责任名：process create/inspect使用当前职责名，
+  thread create只接受96-byte epoch layout，endpoint create只接受80-byte显式resource-domain/lifetime-owner
+  layout。旧编号和双layout语义只在历史checkpoint中保留事实记录。
+- Active native ABI现已按职责迁入Construction、Wait、Memory Slice、Endpoint、Device和Native Image
+  experimental epoch area；原Phase 3/4低编号仅保留为不可复用tombstone。Registry Wire V1与Native Image
+  Wire V1仍在production使用，但没有promotion提案、兼容承诺或负责人批准。Native Image的parsed API与
+  spawn service已破坏性迁入experimental namespace，`V1`只保留在serialized wire名称中。
+- Construction、Wait、Memory Slice、Endpoint、Device、Native Image和Registry native API均为epoch 1
+  experimental。Registry Wire V1与Native Image Wire V1只定义byte format；当前没有任何native area promotion。
+- Phase 5 Device V1 已标为 `SUPERSEDED` 的实验检查点。Experimental Device epoch 1现已实现
+  Catalog/Scan/View、Proposal/Receipt、atomic claim commit、typed PIO/MMIO/IRQ authority和production Catalog
+  bootstrap；旧实现只作为机制回归基线保留。
+- Device V1的`V1`名称标识被取代合同本身，不代表当前ABI版本。其public exposure、production source、
+  syscall dispatch、init/reaper和artifact symbols均已隔离；剩余实现与fixture将继续物理迁入`regression/`。
+
+- Phase 0 并发基础、Phase 1 最小 Ring 3 和 Phase 2 capability/多线程代码候选已经完成。
+- Phase 3 clean commit `f58ca021186dadab535547077a1c2e1b4e395d56` 的软件与 QEMU Gate 为 **PASS**。
+- 对应 milestone snapshot 已归档到
+  `milestone-snapshots/f58ca021186dadab535547077a1c2e1b4e395d56/`。
+- 非 OVMF 和真机硬件发布矩阵为 **PENDING**。
+- Phase 3 V1 的 syscall `25..34`、descriptor、rights 和 object type 在该历史里程碑内固定并完整
+  开放，但尚未完成 stable promotion：memory slice `25`、bounded endpoint create/send/receive/shutdown/inspect `26..30`、wait-token
+  create/cancel `31/32`、process-private futex wait/wake `33/34`。
+- Historical Phase 3 V1的Endpoint WAIT支持absolute monotonic deadline、一次性cancel token和attachment source incarnation
+  dependency；deadline、endpoint/futex source、unmap/process death和thread teardown竞争同一formal wait
+  terminal CAS。用户waitset、notification、call和completion仍保留到Phase 6。
+- 最新外部复审未发现核心数据结构背离当前设计；主要差距均已标记为 Phase 3 或长期性能目标。
+- roadmap 已明确映射长期 `DYING` 到实现 `THREAD_EXITED`，并把内部 `PROCESS_FINALIZING` 归入
+  不可逆 teardown；kobject 概念 identity 与完整 deferred-reaper 布局也已区分。
+- kobject reaper 已有调用方预算，live lookup 的 lifecycle 线性化成立；suspend 同步域、当前
+  process/thread rights 和 retired-slot 观测边界已写入公共/roadmap 契约。
+- Phase 4.0 clean commit `88d9a93d346bc8ddbdd04d3658ddbad586214a96` 已完成kernel mechanism和
+  userspace core candidate：resource domain、当前`PROCESS_CREATE`、thread initial
+  arguments/FS base、当时的`PROCESS_WAIT`、显式domain/owner-bound endpoint create、production init bootstrap、
+  registry状态机/codec/worker core和restart-backoff policy。通用spawn service、native loader、registry
+  endpoint loop和真实supervisor lifecycle属于Phase 4.1，不计入该snapshot。milestone snapshot已归档到
+  `milestone-snapshots/88d9a93d346bc8ddbdd04d3658ddbad586214a96/`。
+- Phase 4.1 active实现包含共享freestanding runtime、受限native image、production spawn transaction、
+  registry actor和supervisor lifecycle闭环。`CLOCK_MONOTONIC=38`保留在stable low core；
+  `PROCESS_INSPECT`当前属于Construction epoch 1的`0x7f000202` experimental allocation。
+- production registry enrollment使用request/reply两个单向endpoint；descriptor以token引用预安装只读
+  slice，actor一次映射并复制snapshot后dispatch。publish/connect、provider death撤销、generation 2
+  restart和old session no redirect已接入production init。
+- Phase 4.1 checkpoint中的supervisor以nonblocking process-wait poll推进；当前production init在maintenance/poll
+  无进展时进入blocking waitset。失败补偿和handle关闭仍形成有界可重试cleanup debt。
+  watch/rescan core、wire和host事务已完成，但当前production ready smoke没有执行真实watch/rescan。
+- integration userspace复用production runtime/service组件，并有kernel service isolation静态检查；当前production
+  waitset event loop已接入。公平多enrollment和真实watch/lease并发扩展仍需后续service work。
+
+## 已完成能力
+
+- IRQ-safe lock token、ranked lock order 和 debug lockdep。
+- per-CPU scheduler、remote reschedule、thread ownership 和 prepare/commit/finish transaction。
+- process/thread/address-space 生命周期、operation reference、typed deferred reaper。
+- Ring 3、用户异常隔离、user-copy fixup、固定 syscall ABI 和 return-to-user validation。
+- memory object whole-object commit、map/protect/unmap、W^X、seal 和页表回收。
+- capability table、derive/duplicate/move/close/revoke、quota 和 stale-handle 防护。
+- immutable memory slice及现有map/protect/unmap适配；独立resource account、creator-owned endpoint
+  registry、bounded endpoint queue、blocking/nonblocking send/receive、COPY/MOVE attachment escrow、
+  source close/move/revoke dependency和owner-death shutdown。
+- Absolute monotonic deadline queue、一次性wait-token cancel、single-owner formal-wait cleanup以及
+  process-private aligned 32-bit futex；futex key使用不可复用address-space identity+VA，unmap range
+  index在mapping mutation中清除旧waiter。
+- 每 address-space 用户页表锁、共享 kernel paging lock 和 generation-based TLB shootdown。
+- address-space数值范围、mapping registry和lifecycle API由`address_space.[ch]`/
+  `address_space_mapping.[ch]`拥有；memory object不再导出通用address-space forwarding入口。
+- `kernel_reap_deferred()`协调thread/wait-operation/process/device authority/kobject cleanup domain，scheduler只回收thread。
+- 通用device authority类型/实现位于`device_authority.[ch]`；generic device tree通过provider detail hook扩展，
+  不包含PCI/uACPI downcast逻辑。
+- buddy、SLUB、kmalloc、EFI memory map、ACPI、APIC/IOAPIC、PCI 和 boot-time AHCI 诊断 Gate。
+- fatal IST lane、remote CPU stop ACK、有界 emergency serial 和机器化 release artifact Gate。
+
+## 当前关键协议
+
+### Address Space
+
+```text
+ACTIVE -> DRAINING -> QUIESCENT -> DEAD
+```
+
+- `active_refs` 同时覆盖 CPU residency 和有界页表操作。
+- 最后一个 reference 在发布零值前向 process reaper 交接 ownership。
+- return-to-user reader 持续到 CR3/residency 提交完成；exit、protect 和 unmap 使用 writer。
+- finalizer 只在 thread、active reference 和 CPU residency 全部静默后释放 PGD。
+
+### Paging/TLB
+
+- 用户低半由每个 `address_space_t::page_table_lock` 保护。
+- 共享 kernel 高半和 standalone PGD wrapper 使用全局 `paging_lock`。
+- managed user PGD 不得通过自动取得全局锁的 wrapper 修改。
+- shootdown 在释放页表 mutation lock 后逐 target 使用 per-CPU mailbox 和 generation ACK。
+- odd、switching 或前后变化的 residency snapshot 一律保守选择/刷新，TLB 路径不等待 stable
+  snapshot，避免等待被本 IPI 中断的 CR3 commit。
+- mailbox/ACK 使用 1 秒 monotonic deadline，并保留 early clocksource 不可用时的固定自旋兜底。
+- 空中间页表只在所需 shootdown ACK 后归还 buddy。
+
+### Ownership
+
+- creator、capability、mapping 和 operation 分别持有明确 strong reference。
+- `LIVE -> CLOSING -> DEAD` 禁止 closing 后开始新普通操作或发布新 authority。
+- last-put 只进入 typed retire queue；物理析构在无 ranked lock 的安全点执行。
+- inert process 的 last-put 若 lifetime callback 留下异步 cleanup debt，会把零引用 allocation ownership 交给
+  process reaper；`cleanup_complete` 可重新触发 finalize，禁止在 `strong_refs == 0` 后形成不可重试 debt。
+- synthetic active claim 同时绑定 driver owner lifetime 与 issuing manager capability lineage；manager close、
+  revoke 或 process death 会进入与 owner death 相同的两阶段 cleanup，live driver 不再造成 orphan claim。
+- synthetic syscall proposal 使用一次性 proposal kobject handle；无 boot RNG handoff 时不再把 clock/address
+  fallback 描述为安全 entropy，也不向用户暴露可伪造的 token lookup key。
+- remote mapping 是 target address-space-owned 的已提交效果，source capability close/revoke
+  不追溯撤销已提交 mapping。
+
+## 当前限制
+
+- memory object metadata 当前最多 128 页，即 512 KiB；超限返回 `-E2BIG`。
+- TLB shootdown 仍逐页、逐 target 同步，性能约为 `O(pages * CPUs)`。
+- `paging_lock` 是 raw IRQ-safe lock，尚未进入 ranked lockdep。
+- `address_space_t` 仍暴露 PGD；resident CPU mask、per-AS generation、range batching、PCID、CPU
+  hotplug 和动态 kernel 顶层传播尚未实现。
+- 当前只支持四级分页并在boot早期拒绝`CR4.LA57`；已删除会误导为部分支持的五级页表分支。未来
+  LA57必须重新设计PML5 user/kernel root边界，不能复用四级PML4 `[256,511]`复制逻辑。
+- capability derivation 使用全局锁；当前 quota/depth 上限保证有界，但不承诺大规模 SMP 或
+  hard real-time。
+- AHCI 只做 boot-time IDENTIFY 与 teardown，不绑定设备、不提供块服务。
+- `wqueue`/`ipcbuf` 使用全局 ID 且没有 process owner、rights 或 quota；`ipcbuf` 映射固定 RW+NX，
+  不存在 executable bypass，但仍绕过 memory-object authority/seal，禁止直接开放给 ring 3。
+- weak reference、SLUB adaptive order、通用 object revoke callback 均为后续架构工作。
+- Process Wait、Experimental Endpoint、active Experimental Device和private Futex blocking waits均已迁移到独立、
+  引用计数的wait operation；active legacy formal-wait scheduler path已删除。Waitset已基于该机制实现，scheduler
+  不得重新增加对source/deadline/dependency析构的认识。
+- 扩大endpoint capability attachment或增加第二种transport前，必须把当前transport-owned batch
+  transaction迁移为capability-owned opaque escrow object，禁止新增capability node到transport storage
+  的反向裸指针。
+- 通用lifetime anchor/death subscription已实现并由Endpoint和Device claim使用；后续owner-bound object必须
+  复用该机制，不得恢复object-type-specific process owner list。
+- Phase 3只实现private futex；shared/PI/robust/requeue/wake-op仍未开放。Waitset和Call/Completion是独立
+  Experimental epoch 1机制，不改变Endpoint epoch 1的普通message/attachment契约。
+- Deadline由当前100 Hz APIC timer驱动，首次实现保证不提前到期但可能在下一个timer tick完成；若以后
+  需要更细粒度，再评估one-shot/TSC deadline优化，不改变absolute deadline语义。
+
+## Historical Phase 3 V1 验证
+
+- Host tests：`21/21`，含resource account、formal wait cleanup ownership、deadline、wait-token、memory
+  slice、endpoint waiter、capability dependency/table teardown、adapter和private futex key。
+- 永久QEMU表为`42 tests`。Release 100轮：`executed=4200 skipped=0 failures=0 pages=131/131`；Release
+  injection mask `7` 10轮Gate连续通过，并另有30轮`executed=1260`压力通过。
+- 1/2/8 CPU Release注入各5轮：单核`executed=170 skipped=40 failures=0 pages=67/67`，remote-only项目
+  按设计skip；2核和8核均`executed=210 skipped=0 failures=0`，pages分别`88/88`、`216/216`。
+- xAPIC Release 2轮与EFI relocation 2轮均`executed=84 skipped=0 failures=0`；四组合GCC/Clang x
+  Debug/Release build、LTO、artifact test-isolation和EFI reproducibility通过。
+- Ring3 Phase 3覆盖nonblocking基础、blocking endpoint实际send/receive wake、expired/future timeout、
+  cancel、shutdown/owner death、EMSGSIZE/copyout retry，以及futex mismatch/token ordering、FIFO/count、
+  unmap/remap ABA、同VA跨address-space隔离和thread/process death cleanup。
+- Gate中关闭了formal-wait双cleanup ownership、process exit/user-return barrier、futex invalidation reader
+  cycle，以及关中断syscall等待user-return writer时无法响应TLB mailbox的进展环；后者现在协作服务
+  本CPU pending TLB request，仍保留完整target/PGD校验和ACK。
+
+## Historical Phase 4 V1 验证
+
+- Host tests：`24/24`，新增resource domain、registry/spawn/supervisor V1、capability MOVE层级
+  accounting和Phase 4 fault transaction model。
+- `88d9a93` snapshot的永久QEMU表为`50 tests`；当前新增thread/address-space独立回收回归后为
+  `51 tests`。该snapshot的Release 4 CPU、mask `7` 20轮：
+  `executed=1000 skipped=0 failures=0 pages=131/131`。
+- Release topology：1 CPU `executed=40 skipped=10 failures=0 pages=67/67`，skip集合严格限定为
+  10个`min_cpus=2`项目；2/4/8 CPU均`executed=50 skipped=0 failures=0`，pages分别为
+  `88/88`、`131/131`、`216/216`。
+- Phase 4 fault Gate：host `hook_hits=fff`、QEMU `hook_hits=3ff`，production artifact isolation通过。
+- GCC/Clang x Debug/Release build matrix、LTO、production init静态契约、ELF/PE artifact检查与EFI
+  双转换可复现性通过。
+- Production init由tracked NASM+C源码构建，实际链接registry core和restart-backoff policy；exact-hash production
+  EFI在TCG下启动，普通child不能使用bootstrap-only `DEBUG_WRITE`，init输出唯一ready marker后通过
+  futex阻塞。该Gate只证明bootstrap和core smoke，不证明registry/spawn/supervisor service loop。
+
+Phase 4.1 clean milestone：
+
+- Host tests：`28/28`；QEMU integration表：`52 tests`。
+- production ready路径链接共享runtime/native-image/spawn/registry actor/supervisor runtime，创建provider和
+  client，通过双单向control endpoint和descriptor token/snapshot完成publish/connect；provider death后
+  nonblocking wait/cleanup/restart产生generation 2，旧listener/session不指向新provider。
+- integration Phase 4 userspace复用上述production组件；kernel service isolation检查用于防止kernel harness
+  成为另一套registry/supervisor实现。
+- registry watch/overflow/rescan core、wire codec、immutable snapshot/result-slice和host worker事务已覆盖；
+  production ready smoke当前没有发送真实`WATCH_CREATE`/`RESCAN`，因此没有production watch/rescan端到端
+  smoke声明。
+- clean commit `3fd9aca32dc7d19fbc4c8654fce2c9d959df52f2`已通过authoritative software/QEMU Gate；
+  snapshot归档于`milestone-snapshots/3fd9aca32dc7d19fbc4c8654fce2c9d959df52f2/`。该证据不宣称真机
+  硬件验证。
+
+## Phase 2 历史验证
+
+- `make build-matrix`：GCC/Clang × Debug/Release PASS；每组 host tests `12/12`，LTO、artifact、
+  production test-isolation 和 EFI reproducibility PASS。
+- `make release-guest-gate`：30 tests × 100，
+  `executed=3000 skipped=0 failures=0 pages=131/131`。
+- `make release-interleaving-gate`：30 tests × 10，
+  `executed=300 skipped=0 failures=0 pages=131/131`。
+- `make release-xapic-gate`：`executed=60 skipped=0 failures=0 pages=132/132`。
+- `make run-qemu-relocation-gate`：`executed=60 skipped=0 failures=0 pages=131/131`。
+- `make release-error-injection-gate`：AHCI masks `8/16/32` 各执行 30 tests；mask `256` 命中预期
+  DMA quiesce fatal-stop。
+- 普通 fatal-stop 和 x2APIC/xAPIC partial-AP fatal-stop PASS。
+- 所有 `scripts/*.sh` 通过 `sh -n`；`git diff --check` PASS。
+
+## 发布边界
+
+阶段性 milestone snapshot 只能在已提交且 clean 的工作树运行：
+
+```sh
+make milestone-snapshot
+```
+
+Phase 3 milestone snapshot已绑定clean commit `f58ca021186dadab535547077a1c2e1b4e395d56`；后续代码
+修改只有重新提交并完整运行该命令，才能生成新的里程碑快照。
+
+QEMU/q35/OVMF Gate 不替代以下外部证据：
+
+- 非 OVMF UEFI 平台。
+- 真机 xAPIC/x2APIC、非零 BSP APIC ID、复杂 MADT/IOAPIC/ISO/SCI 拓扑。
+- 真实 AHCI HBA timeout、reset、CR/FR stuck 和掉电/重启。
+- DMA/IOMMU containment。
+
+## Current Acceptance
+
+- Active host aggregate：GCC/Clang均`37/37`，包含wait-operation、waitset core/private/public ABI layout与
+  call-completion terminal core suites。
+- Device V1 supplementary host regression：独立`4/4`，不计入active acceptance。
+- 默认SMP4 active QEMU：`56/56`；100轮`5600/5600`，0 skip/failure。
+- Active Device targeted：3项，分别覆盖VGA resident revoke、COM2 IRQ revoke和owner death cleanup。
+- Device V1 supplementary QEMU regression：独立`5/5`，不计入active acceptance。
+- Production ready smoke直接覆盖Experimental Catalog、COM2 PIO/IRQ和VGA MMIO claim lifecycle。
+- 当前树dirty/uncommitted，因此Phase 6 clean milestone为`PENDING`。现有结果是当前工作树
+  evidence，不是可归档clean snapshot，也没有hardware promotion。
+
+## 下一阶段
+
+- 提交当前Phase 6候选并在clean tree执行`make milestone-snapshot`，先建立可bisect、可回退的归档基线。
+- Clean snapshot完成后实现长期运行的用户态COM2 UART service：Device Catalog匹配 -> INERT process ->
+  PIO/IRQ claim commit -> driver启动并报告`READY` -> Registry发布serial service -> 独立client使用 ->
+  driver crash/revoke/restart/new generation。
+- UART纵切用于检验Device、Waitset、Registry和Supervisor的真实组合；期间冻结Device epoch 1、Call、Waitset和
+  通用pre-EBS机制的非必要扩张，只接受真实consumer要求的最小修正。
+- UART闭环稳定后，再以一个最小DMA隔离块设备driver为consumer进入Phase 7。先实现该纵切必需的DMA object、
+  pin、IOVA、IOMMU domain和fault处理，不预先建设面向未来AHCI/NVMe的完整通用框架。
+- 当前Phase 6结果不外推为DMA containment或真机硬件证据；COM2 UART完成前，Phase 7只允许证据收集、
+  风险复审和最小契约草拟，不视为implementation entry。
+- Production watch/rescan端到端smoke、公平多enrollment和更广CPU/mapping性能优化仍是独立后续工作，
+  不重新打开已经通过的Phase 6 software/QEMU acceptance。
+
+旧 Device V1 的完整机制、问题关闭记录和 Gate 数字已移入
+`doc/abi/checkpoints/phase5-device-v1-superseded.md`。当前仍需保留的事实只有：
+
+- COM2 mediated PIO/IRQ3、VGA MMIO、owner/manager death cleanup、physical registry、mapping revoke 和
+  kernel-owned cleanup debt 已有机制与 QEMU 回归基线。
+- Active Device 内部已明确机制/profile/bootstrap 边界：claim core不再按资源shape猜测COM2/VGA，manifest保存
+  经完整publication验证选出的内部backend；COM2寄存器/IRQ/quiesce与Bochs VGA policy集中在具体profile模块，
+  catalog bootstrap仅接收通用publication并在root交付后封闭。原先误置于`src/service/device/`的内核实现已归回
+  `src/kernel/device/`。边界由`check-device-boundaries`静态Gate约束。
+- 当前GCC/Clang active host均为`37/37`；Device V1 supplementary host regression为独立`4/4`。默认active integration profile编译
+  `ZERO_DEVICE_V1_REGRESSION=0`，保留全部56项非V1测试，其中包含3项Experimental Device epoch 1测试。
+  `run-qemu-active-device-integration`只运行这3项active Device测试。
+- 被取代的Device V1通过显式`run-qemu-device-v1-regression`隔离，编译
+  `ZERO_DEVICE_V1_REGRESSION=1`且只运行5项保留机制测试；其artifact namespace、expected count和runner
+  receipt wording与active profile分离。旧`58/58`、`580/580`和`5800/5800`aggregate数字只保留为历史
+  机制基线，不得作为当前active phase证据。
+- 默认profile移除V1 workload以保持active与obsolete机制证据隔离。host watchdog只限制whole VM，默认以历史30项
+  profile为基线，按iterations、expected tests per iteration与SMP缩放；guest单项deadline不变。本工作树SMP4 active profile
+  100轮为
+  `executed=5600 skipped=0 failures=0 pages=133/133`；active-only为`3/3`，显式Device V1 regression为
+  `5/5`，均0 skip/failure且资源回到基线。
+- Active interleaving mask `7` 10轮为`executed=560 skipped=0 failures=0 pages=133/133`；EFI relocation
+  active profile 2轮为`executed=112 skipped=0 failures=0 pages=133/133`。
+- Active topology单轮结果：SMP1 `executed=44 skipped=12 pages=69/69`，严格skip集合只包含当前12项
+  `min_cpus=2`测试；SMP2/4/8均`executed=56 skipped=0 failures=0`，pages分别为`91/91`、`133/133`、
+  `218/218`。Production EFI ready smoke继续作为独立production路径证据。
+- 这些证据不提升旧 Device V1 ABI，也不外推到DMA/IOMMU、任意PCI BAR或真机IRQ delivery。
+- 当前production ready smoke已直接验证Experimental Catalog open、COM2 PIO/IRQ claim lifecycle和VGA MMIO
+  claim lifecycle，并要求exact COM2/VGA/lifecycle/ready marker、EFI hash与QMP退出。该QEMU q35+OVMF smoke
+  不构成stable promotion，也不替代真机IRQ/MMIO证据。
+- mapping registry retain race已有host和aggregate QEMU覆盖；新 ABI 实现时仍需保留确定性 targeted 并发覆盖，
+  不能只依赖aggregate长跑。
+- watch/rescan production smoke和更广CPU/mapping性能优化仍按各自roadmap推进；Phase 6 waitset/call/completion
+  software/QEMU acceptance已经关闭。
+- Integration userspace复用production runtime/service组件及integration translation unit按模块拆分均已完成。
+  当前56项active表由module suites和catalog组合，后续可按authoring contract增长，不得恢复单体registry。
+- x86-64 integration入口、runner、guest loader、test syscall transport和QEMU backend统一位于
+  `src/arch/x86_64/integration/`；`src/arch/x86_64/kernel/`只保留生产架构机制。该边界由
+  `check-integration-layout`静态Gate约束。
+
+## Phase 6实现记录（已完成）
+
+以下内容记录Phase 6早期internal-core工作包，现已被完整public纵切取代：
+
+1. Integration harness继续拆分。
+   - 抽离x86-64 test syscall transport，保留`integration_test_syscall_override()`现有production seam和dispatch顺序。
+   - 抽离flat guest code image create/commit/copy/seal/RX-map helper；resource-domain、artifact policy、stack和thread fixture
+     继续留在主测试文件。
+   - 新source必须加入`INTEGRATION_TEST_SRCS`，production build和release artifact中不得出现integration symbols。
+2. 建立独立waitset QEMU profile基础设施。
+   - profile拥有独立build variant、expected count和runner receipt，不增加现有56项active表。
+   - 在真实waitset QEMU case落地前允许profile只承载明确的harness readiness probe，但不得把空profile计为Phase 6 acceptance。
+3. 实现ABI-neutral synthetic `waitset_core`。
+   - caller提供registration/slot storage；core不创建kobject、capability、syscall、rights或public descriptor。
+   - 每次wait只创建一个`wait_operation`，多source participant竞争同一terminal；ready set必须重新level scan，不能暴露winner index。
+   - ADD/DELETE与active wait互斥；duplicate/full/rollback、ready-before-arm、lost-wake、two-source winner、external terminal、
+     quota/allocation failure、`MORE`与cursor commit/abort必须有确定性host覆盖。
+4. 验收与停止条件。
+   - GCC/Clang active host、repository static、production build/artifact isolation、active/focused QEMU profile必须保持通过。
+   - 所有created operations最终`wait_operation_pending()==0`，waiter quota和allocation/free计数回到基线。
+   - 若需要新增public ABI编号、改变Endpoint/Process用户语义、转换Device one-waiter或扩大guest deadline，则停止在internal core，
+     不以兼容shim、timeout增长或弱化Gate继续推进。
+
+本工作包明确不包含waitset kobject、source capability dependency、deadline/token/scheduler syscall wrapper、用户copyout、
+Endpoint/Process production adapter、notification或call/completion；这些是下一工作包。
+
+### 本工作包结果
+
+状态：`COMPLETED`
+
+- Integration harness已进一步拆分：generic runner、flat guest image loader和x86-64 test syscall transport均为独立
+  integration-only module；production build不编译这些source，原syscall override seam与dispatch顺序未改变。
+- 新增`waitset-infrastructure-only`独立build/profile/receipt，单项`1/1`、pages`133/133`。该项只证明profile与runner
+  基础设施，不计作waitset功能acceptance，也未增加active 56项表。
+- 新增internal caller-storage-backed`waitset_core`，未分配kobject type、syscall、rights或public descriptor。Core支持固定slot
+  ADD/DELETE、single active wait、temporary multi-source participants、fresh level scan、`MORE`和copyout-style cursor commit/abort。
+- 并发复审发现并修复attach-before-arm终止竞态：source adapter现在必须在同一source lock内attach participant、检查ready并
+  publish waiter，避免reaper先settle后setup重新发布已失效storage。`active_wait` identity、one-shot end和internal scan generation
+  阻止stale/double end清除后续active ownership或伪造cursor commit。
+- Deterministic host覆盖包含duplicate/full/remove、ready-before-arm、active exclusion、source signal、external terminal、arm failure、
+  waiter quota/allocation failure、`MORE` cursor abort/commit、双source并发signal和stale-end。每项要求deferred work、waiter usage与
+  allocation/free回到基线。
+- 该早期工作包当时的验证：GCC/Clang host均`35/35`；active QEMU 10轮`560/560`、pages`133/133`；production exact-marker/hash smoke PASS；
+  repository static、diff check及GCC/Clang release integration artifact Gates PASS。
+
+### 后续完成项
+
+1. 设计并实现waitset kobject/private registration owner，明确core、registration、source strong ref和capability dependency的
+   生命周期；关闭last capability close、source callback和active wait之间的循环/UAF风险。
+2. 增加Endpoint READABLE与shape-WRITABLE source adapter，复用Endpoint source lock下check-and-arm，不复制blocking syscall
+   adapter；先做host race/fault矩阵。
+3. 增加Process EXITED adapter，只在`PROCESS_DEAD`发布，exit record仍由现有NONBLOCK Process Wait读取。
+4. 接入scheduler association、deadline、one-shot token和waitset-handle dependency后，再冻结experimental descriptor/syscall/right
+   allocation；在此前继续禁止public ABI exposure。
+5. 将`waitset-infrastructure-only`替换为真实waitset targeted QEMU profile；只有Endpoint/Process heterogeneous wake、timeout、
+   cancel、revoke、thread death和page/quota baseline全部通过后，才计作Phase 6.1 acceptance。
+
+### Phase 6冲刺结果
+
+状态：`COMPLETED; CLEAN MILESTONE AND UART VERTICAL NEXT`
+
+本包按依赖顺序推进，避免在one-shot waiter仍不可复用时提前接scheduler或public ABI：
+
+1. `waitset_core`增加owned active epoch。Operation持有owner reference；正常`wait_end()`或thread-death/abandon导致的最终release
+   都能幂等清除`active_wait`，不推进未commit cursor。提供锁内retain active operation的callback入口，禁止外层直接读取raw
+   `active_wait`。
+2. Endpoint operation-aware waiter改为source lock内participant attach + readiness check + publication；waiter在callback quiescent且
+   participant settlement前清除operation binding，允许同一private registration跨多次wait复用。WRITABLE shape包含inline、
+   attachment count和slice bytes，只承诺queue admission，不承诺后续allocation/quota成功。
+3. Process waiter增加显式operation participant和callback-owned状态；只有`PROCESS_DEAD`为EXITED-ready。Collection callback必须在
+   participant settlement前清除waiter binding，DELETE/owner destruction不得抢先释放registration storage。
+4. Private waitset owner持有registration allocation、source strong reference和existing `RESOURCE_WAITERS` registration charge；
+   active operation临时持有owner reference。此包不复用伪kobject type，不分配public object/syscall/right。
+5. Host验收覆盖active epoch release fallback、reusable Endpoint/Process waiter、source callback vs detach/delete、heterogeneous
+   Endpoint+Process wait、last owner/source ref和allocation/quota/deferred baseline。
+
+Phase 6.1 waitset当前已完成：
+
+- `waitset_private`已转为单一kobject-backed owner；registration持有真实Endpoint/Process strong ref、
+  `RESOURCE_WAITERS` charge、frozen source authority和REVOKE_ONLY dependency。
+- 修复Endpoint/Process callback-owned waiter在`operation == NULL`窗口误报quiescent的UAF/reuse风险。
+- `waitset_core` allocation已移出core spinlock，并拆为prepare/arm两阶段，使scheduler、deadline、token和
+  waitset-handle dependency可在source arm前安装。
+- Endpoint WRITABLE capacity增加时唤醒全部当前admissible waiter；ADD在publication前验证完整send shape。
+- Public Experimental Waitset epoch 1已分配`0x7f000305..308`、`KOBJECT_TYPE_WAITSET=27`、CONTROL/WAIT
+  rights、CREATE_WAITSET authority和fixed descriptors；public waitset禁止transfer/delegate。
+- Blocking execution wrapper接入scheduler association、absolute deadline、one-shot wait token和active waitset
+  authority dependency；copyout只在records与descriptor全部成功后提交round-robin cursor。
+- GCC/Clang host均`37/37`。独立`phase6-waitset` QEMU profile现为`6/6`；Release 10轮`60/60`、
+  pages`133/133`。覆盖internal Endpoint+Process heterogeneous source、ring3 CREATE/ADD/NONBLOCK
+  WAIT/DELETE、blocking timeout、token cancel、source revoke/close和blocked thread death。
+
+Phase 6 call/completion已完成：
+
+- 新增internal `call_completion` terminal core，以`wait_operation`作为唯一terminal和storage ref domain。
+- Reply、cancel、timeout、server-dead和server-dropped为immutable exactly-once terminal；completion read可重复。
+- GCC/Clang call host suite执行64轮reply-vs-cancel竞态并要求恰有一个winner，operation/quota/allocation回基线。
+- 独立`phase6-call-completion` QEMU profile为`2/2`；Release 10轮`20/20`、pages`133/133`。覆盖terminal
+  matrix与public submit/receive/reply/read/cancel、finite deadline和copy fault；该profile不计入active 56项或waitset profile。
+- `KOBJECT_TYPE_CALL_COMPLETION=28`已成为单一capability-safe call identity；caller completion与server reply
+  以不相交rights引用同一object和terminal storage。
+- Endpoint已加入tagged call entry。Accepted线性化点将completion capability publication与enqueue合并；server
+  receive将one-shot reply capability publication与dequeue合并。Reserved handles在commit前不可lookup，abort不dequeue。
+- Experimental Call epoch 1已分配`0x7f000600..604`，实现submit、receive、reply、completion read、cancel
+  descriptors、runtime wrappers和production dispatch；reply使用consume-only publication，确保REPLIED先于detach callback。
+- Finite absolute deadline participant和public ring3 profile均已完成。Receive publication rollback、reply authority
+  revoke、server lifetime death、reply copyin fault和completion copyout fault均有定向证据。首版边界见
+  `doc/abi/experimental/call-design.md`。
+
+Notification不作为独立首版object ABI加入本轮；counted/edge notification、persistent subscriptions、overflow/ACK
+继续按waitset deferred scope保留。Call/completion public vertical、独立QEMU profile、integration growth Gate和
+全量Phase 6 software/QEMU Gates均已关闭；下一步是clean milestone和用户态COM2 UART纵切。完整Phase 7
+implementation不因机制准备完成而自动开放。
+
+## 相关文档
+
+- 文档导航：`doc/README.md`
+- 工程 Review 规范：`doc/engineering/review-standard.md`
+- 历史 Phase 2 core Gate：`doc/archive/gates/phase2-core-2026-07-24.md`
+- 构建与产物 Gate：`doc/gates/build-and-artifact.md`
+- 当前并发实现：`doc/implementation/concurrency.md`
+- 当前能力与阅读入口：`README.md`
+- 长期设计：`doc/roadmap/`
+- Phase 3 checkpoint ABI：`doc/abi/checkpoints/phase3-v1.md`
+- Phase 4 checkpoint ABI：`doc/abi/checkpoints/phase4-v1.md`
+- 被取代的 Device V1 checkpoint：`doc/abi/checkpoints/phase5-device-v1-superseded.md`
+- ABI 生命周期与重置规则：`doc/abi/lifecycle.md`
+- Phase 推进流程：`doc/engineering/phase-workflow.md`

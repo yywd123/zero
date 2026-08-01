@@ -1,6 +1,11 @@
 #pragma once
 
 #include <zero/abi.h>
+#include <zero/experimental/construction.h>
+#include <zero/experimental/call.h>
+#include <zero/experimental/endpoint.h>
+#include <zero/experimental/memory_slice.h>
+#include <zero/experimental/wait.h>
 #include <kernel/intr.h>
 #include <kernel/kobject.h>
 
@@ -12,6 +17,7 @@ static_assert(EPERM == SYSCALL_EPERM && ENOENT == SYSCALL_ENOENT
 	&& EAGAIN == SYSCALL_EAGAIN
 	&& ENOMEM == SYSCALL_ENOMEM && EFAULT == SYSCALL_EFAULT
 	&& EBUSY == SYSCALL_EBUSY && EEXIST == SYSCALL_EEXIST
+	&& ENODEV == SYSCALL_ENODEV
 	&& EINVAL == SYSCALL_EINVAL && ENOSPC == SYSCALL_ENOSPC
 	&& EPIPE == SYSCALL_EPIPE && ERANGE == SYSCALL_ERANGE
 	&& EDEADLK == SYSCALL_EDEADLK && ENOSYS == SYSCALL_ENOSYS
@@ -19,6 +25,7 @@ static_assert(EPERM == SYSCALL_EPERM && ENOENT == SYSCALL_ENOENT
 	&& EMSGSIZE == SYSCALL_EMSGSIZE
 	&& EPROTONOSUPPORT == SYSCALL_EPROTONOSUPPORT
 	&& EOVERFLOW == SYSCALL_EOVERFLOW && EALREADY == SYSCALL_EALREADY
+	&& EINPROGRESS == SYSCALL_EINPROGRESS
 	&& ESTALE == SYSCALL_ESTALE && EDQUOT == SYSCALL_EDQUOT
 	&& ECANCELED == SYSCALL_ECANCELED
 	&& EKEYREVOKED == SYSCALL_EKEYREVOKED

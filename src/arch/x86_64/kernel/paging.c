@@ -31,6 +31,7 @@
 
 uintptr_t g_kernel_pgd_paddr = 0;
 static irq_spinlock_t paging_lock = {0};
+static raw_spinlock_t tlb_shootdown_lock = {0};
 static irq_spinlock_t kernel_stack_lock = {0};
 static uint64_t guarded_stack_bitmap[GUARDED_STACK_ARENA_SLOTS / 64];
 
@@ -46,6 +47,7 @@ static uint64_t tlb_generation;
 
 #ifdef QEMU_INTEGRATION_TEST
 static volatile int32_t paging_test_allocations_before_failure = -1;
+static volatile uint64_t paging_test_selected_remote_targets;
 static volatile uint64_t paging_test_completed_remote_shootdowns;
 static volatile uint64_t paging_test_cooperative_service_count;
 
@@ -71,6 +73,10 @@ static bool paging_test_fail_page_table_alloc(void) {
 uint64_t paging_test_remote_shootdowns(void) {
 	return atomic_load(&paging_test_completed_remote_shootdowns,
 		ATOMIC_ACQUIRE);
+}
+
+uint64_t paging_test_remote_targets(void) {
+	return atomic_load(&paging_test_selected_remote_targets, ATOMIC_ACQUIRE);
 }
 
 uint64_t paging_test_cooperative_services(void) {
@@ -241,6 +247,15 @@ void paging_init_smp(void) {
 }
 
 static void paging_tlb_shootdown_paddr(uintptr_t pgd_paddr, uintptr_t vaddr) {
+#ifndef ZERO_HOST_TEST
+	irq_flags_t irq_flags;
+	asm volatile("pushfq; popq %0; cli" : "=r"(irq_flags) :: "memory");
+#endif
+	while(!raw_spinlock_try_acquire(&tlb_shootdown_lock)) {
+		/* A current sender may be waiting for this CPU's mailbox ACK. */
+		paging_tlb_service_local_request();
+		asm volatile("pause");
+	}
 	cpu_t *cpu = NULL;
 	list_for_each_entry(cpu, &cpu_list, node) {
 		uint64_t cpu_flags = atomic_load(&cpu->flags, ATOMIC_ACQUIRE);
@@ -266,6 +281,10 @@ static void paging_tlb_shootdown_paddr(uintptr_t pgd_paddr, uintptr_t vaddr) {
 		cpu->tlb_request_vaddr = vaddr;
 		atomic_store(&cpu->tlb_request_generation,
 			generation, ATOMIC_RELEASE);
+#ifdef QEMU_INTEGRATION_TEST
+		atomic_fetch_add(&paging_test_selected_remote_targets, 1,
+			ATOMIC_RELEASE);
+#endif
 		apic_ipi_send(cpu->apic_id, IPI_FIXED,
 			INTERRUPT_VECTOR_TLB_SHOOTDOWN);
 		spins = TLB_WAIT_FALLBACK_SPINS;
@@ -283,6 +302,10 @@ static void paging_tlb_shootdown_paddr(uintptr_t pgd_paddr, uintptr_t vaddr) {
 #endif
 		atomic_store(&cpu->tlb_request_busy, 0, ATOMIC_RELEASE);
 	}
+	raw_spinlock_release(&tlb_shootdown_lock);
+#ifndef ZERO_HOST_TEST
+	asm volatile("pushq %0; popfq" : : "r"(irq_flags) : "memory");
+#endif
 }
 
 static void paging_tlb_shootdown(pgd_t *pgd, uintptr_t vaddr) {
@@ -578,6 +601,13 @@ int paging_map_noreplace_unlocked(pgd_t *pgd, uintptr_t vaddr, uintptr_t phys,
 	return 0;
 }
 
+int paging_map_user_physical_uc_nx_unlocked(pgd_t *pgd, uintptr_t vaddr,
+		uintptr_t phys, bool writable) {
+	page_entry_t flags = PAGE_US | PAGE_NX | PAGE_CD | PAGE_WT;
+	if(writable) flags |= PAGE_RW;
+	return paging_map_noreplace_unlocked(pgd, vaddr, phys, flags);
+}
+
 int paging_protect_unlocked(pgd_t *pgd, uintptr_t vaddr, page_entry_t flags) {
 	if(!pgd || !paging_vaddr_canonical(vaddr) || (vaddr & MEM_4KMASK)
 			|| (flags & ~PAGE_4K_CALLER_FLAGS)) return -EINVAL;
@@ -772,7 +802,41 @@ done:
 	return changed;
 }
 
-int paging_map_mmio_uc(uintptr_t paddr, size_t size, uintptr_t *out_vaddr) {
+static int paging_reflag_direct_4k_uc(uintptr_t paddr) {
+	uintptr_t vaddr = vmem_higher_half(paddr);
+	pgd_t *pgd = (pgd_t *)vmem_higher_half(g_kernel_pgd_paddr);
+	irq_flags_t irq_flags = irq_spinlock_acquire(&paging_lock);
+	uintptr_t translated;
+	int ret = paging_translate(pgd, vaddr, &translated);
+	if(ret != 0 || translated != paddr) {
+		irq_spinlock_release(&paging_lock, irq_flags);
+		return -ENOENT;
+	}
+
+	pte_t *pte = paging_ensure_pte(pgd, vaddr);
+	if(!pte) {
+		irq_spinlock_release(&paging_lock, irq_flags);
+		return -ENOMEM;
+	}
+	if(!(*pte & PAGE_P) || paging_leaf_base(*pte, PTE_SHIFT) != paddr) {
+		irq_spinlock_release(&paging_lock, irq_flags);
+		return -EPERM;
+	}
+
+	*pte = paddr | PAGE_P | PAGE_RW | PAGE_NX | PAGE_CD | PAGE_WT;
+	paging_invlpg(vaddr);
+	irq_spinlock_release(&paging_lock, irq_flags);
+	paging_tlb_shootdown_kernel(vaddr);
+	return 0;
+}
+
+bool paging_physical_range_in_direct_map_window(uintptr_t paddr, size_t size) {
+	return size != 0 && paddr < g_direct_map_phys_limit
+		&& size <= g_direct_map_phys_limit - paddr;
+}
+
+int paging_direct_map_set_uc(uintptr_t paddr, size_t size,
+		uintptr_t *out_vaddr) {
 	if(!out_vaddr) return -EINVAL;
 	*out_vaddr = 0;
 	if(size == 0 || !paging_phys_addr_valid(paddr)
@@ -784,7 +848,6 @@ int paging_map_mmio_uc(uintptr_t paddr, size_t size, uintptr_t *out_vaddr) {
 		return -EINVAL;
 	uintptr_t page_begin = paddr & ~MEM_4KMASK;
 	uintptr_t page_end = last & ~MEM_4KMASK;
-	pgd_t *kernel_pgd = (pgd_t *)vmem_higher_half(g_kernel_pgd_paddr);
 
 	for(uintptr_t page = page_begin; page <= page_end;) {
 		if((page & (MEM_2M - 1)) == 0
@@ -793,8 +856,7 @@ int paging_map_mmio_uc(uintptr_t paddr, size_t size, uintptr_t *out_vaddr) {
 			page += MEM_2M;
 			continue;
 		}
-		int ret = paging_map(kernel_pgd, vmem_higher_half(page), page,
-			PAGE_RW | PAGE_NX | PAGE_CD | PAGE_WT);
+		int ret = paging_reflag_direct_4k_uc(page);
 		if(ret != 0) return ret;
 		if(page == page_end) break;
 		page += MEM_4K;
@@ -802,6 +864,78 @@ int paging_map_mmio_uc(uintptr_t paddr, size_t size, uintptr_t *out_vaddr) {
 
 	*out_vaddr = vmem_higher_half(paddr);
 	return 0;
+}
+
+bool paging_direct_map_range_quarantined(uintptr_t paddr, size_t size) {
+	if(size == 0 || (paddr & MEM_4KMASK) || (size & MEM_4KMASK)
+			|| paddr >= g_direct_map_phys_limit
+			|| size > g_direct_map_phys_limit - paddr)
+		return false;
+	pgd_t *kernel_pgd = (pgd_t *)vmem_higher_half(g_kernel_pgd_paddr);
+	for(size_t offset = 0; offset < size; offset += MEM_4K) {
+		pte_t *pte = paging_lookup_pte(kernel_pgd,
+			vmem_higher_half(paddr + offset));
+		if(pte && (*pte & PAGE_P)) return false;
+		uintptr_t translated;
+		if(paging_translate(kernel_pgd, paddr + offset, &translated) == 0)
+			return false;
+	}
+	return true;
+}
+
+int paging_direct_map_quarantine_mmio(uintptr_t paddr, size_t size) {
+	if(size != MEM_4K || (paddr & MEM_4KMASK)
+			|| !paging_phys_addr_valid(paddr)
+			|| paddr >= g_direct_map_phys_limit
+			|| size > g_direct_map_phys_limit - paddr)
+		return -EINVAL;
+	cpu_t *cpu = NULL;
+	list_for_each_entry(cpu, &cpu_list, node)
+		if(cpu != (cpu_t *)per_cpu
+				&& (atomic_load(&cpu->flags, ATOMIC_ACQUIRE) & CPU_STARTED))
+			return -EBUSY;
+	pgd_t *kernel_pgd = (pgd_t *)vmem_higher_half(g_kernel_pgd_paddr);
+	irq_flags_t flags = irq_spinlock_acquire(&paging_lock);
+	for(size_t offset = 0; offset < size; offset += MEM_4K) {
+		uintptr_t page = paddr + offset;
+		uintptr_t vaddr = vmem_higher_half(page);
+		pgd_t *pgd_e = paging_pgd_offset(kernel_pgd, vaddr);
+		p4d_t *p4d = paging_pgde_to_p4d(pgd_e);
+		p4d_t *p4d_e = paging_p4d_offset(p4d, vaddr);
+		if(!(*p4d_e & PAGE_P) || (*p4d_e & PAGE_PS)) goto invalid;
+		pud_t *pud = paging_p4de_to_pud(p4d_e);
+		pud_t *pud_e = paging_pud_offset(pud, vaddr);
+		if(!(*pud_e & PAGE_P) || (*pud_e & PAGE_PS)) goto invalid;
+		pmd_t *pmd = paging_pude_to_pmd(pud_e);
+		pmd_t *pmd_e = paging_pmd_offset(pmd, vaddr);
+		if(!(*pmd_e & PAGE_P)) continue;
+		if(*pmd_e & PAGE_PS) {
+			if(paging_leaf_base(*pmd_e, PMD_SHIFT)
+					!= (page & ~(MEM_2M - 1))) goto invalid;
+			if(split_2mb_page(pmd_e, vaddr, NULL) != 0) {
+				irq_spinlock_release(&paging_lock, flags);
+				return -ENOMEM;
+			}
+		}
+		pte_t *pte = paging_pmde_to_pte(pmd_e);
+		pte_t *pte_e = paging_pte_offset(pte, vaddr);
+		if(!(*pte_e & PAGE_P)) continue;
+		if(paging_leaf_base(*pte_e, PTE_SHIFT) != page) goto invalid;
+		*pte_e = 0;
+		paging_invlpg(page);
+		paging_invlpg(vaddr);
+	}
+	irq_spinlock_release(&paging_lock, flags);
+	asm volatile("wbinvd" ::: "memory");
+	for(size_t offset = 0; offset < size; offset += MEM_4K) {
+		paging_tlb_shootdown_kernel(paddr + offset);
+		paging_tlb_shootdown_kernel(vmem_higher_half(paddr + offset));
+	}
+	return paging_direct_map_range_quarantined(paddr, size) ? 0 : -EIO;
+
+invalid:
+	irq_spinlock_release(&paging_lock, flags);
+	return -EPERM;
 }
 
 bool paging_user_is_accessible(pgd_t *pgd, uintptr_t vaddr, uint32_t access) {

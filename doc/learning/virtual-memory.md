@@ -42,11 +42,17 @@
 ### MMIO cache type
 
 early direct map 使用 2 MiB leaf 建立启动窗口。设备寄存器不能继续沿用可能为 WB 的普通
-direct-map 属性：`paging_map_mmio_uc()` 会在原 higher-half 地址上把完整 2 MiB leaf 或所需
+direct-map 属性：`paging_direct_map_set_uc()` 会在原 higher-half 地址上把完整 2 MiB leaf 或所需
 4 KiB page 改成 UC、RW、NX，并完成 kernel TLB shootdown，因此不会再创建第二个缓存属性
-冲突的 alias。内核在进入 allocator/driver 初始化前把 IA32_PAT 固定为标准布局，因而
+冲突的 alias。这个接口只重标当前存在且保持 identity translation 的 direct-map leaf，不会创建
+缺失页表路径，也不会恢复已由 `paging_direct_map_quarantine_mmio()` 移除的 alias。内核在进入
+allocator/driver 初始化前把 IA32_PAT 固定为标准布局，因而
 `PCD|PWT` 对应的 entry 3 明确是 UC，不依赖固件遗留 PAT。HPET、xAPIC、IOAPIC、PCI ECAM、AHCI 和 uACPI physical mapping 使用这条
 路径；未完成的 framebuffer/Gen9 驱动只报告物理资源，不访问未建立 cache policy 的 BAR。
+
+`paging_physical_range_in_direct_map_window()` 只做 overflow-safe 启动窗口 containment，不查询当前
+PTE。调用者如果要依赖当前可访问性，必须使用会验证现存 translation 的操作接口，不能把窗口内误写成
+当前仍 mapped。
 
 ## 核心页表操作
 
@@ -123,7 +129,7 @@ usable range 的两个 guard PTE 保持 non-present；若 guard 被其他 kernel
 
 ## Memory Object
 
-**文件**: `src/mm/memory_object.c`, `include/mm/memory_object.h`
+**文件**: `src/mm/memory/memory_object.c`, `include/mm/memory_object.h`
 
 memory object 是用户态可操作的连续内存抽象。它把物理页的分配/释放、映射到地址空间、权限管理和 seal 封装在一起。
 
@@ -200,7 +206,8 @@ process `MAP_MEMORY` right 后，向目标 address space 提交一个持久 mapp
 由目标 address space 拥有，不是 source capability derivation tree 的 child；因此 close/revoke
 source capability 不会追溯撤销已提交 mapping。构造失败时 loader 通过 terminate inert
 process 全量回滚。未来若需独立撤销单个远程 mapping，必须引入 mapping kobject/handle
-及其 revoke/drain 协议，不能静默改变已冻结的 V1 效果语义。
+及其 revoke/drain 协议。当前 checkpoint 内不能静默改变该效果语义；长期 ABI 兼容义务仍以
+`../abi/lifecycle.md` 的显式 promotion 为准。
 
 ## 当前阶段的明确限制
 
@@ -217,6 +224,6 @@ process 全量回滚。未来若需独立撤销单个远程 mapping，必须引�
 ## 继续阅读
 
 - 头文件：`include/mm/memory_object.h`
-- 实现：`src/mm/memory_object.c`
+- 实现：`src/mm/memory/memory_object.c`
 - 页表操作：`src/arch/x86_64/kernel/paging.c`
 - 物理内存：`doc/learning/memory-layers.md`

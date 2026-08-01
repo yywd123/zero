@@ -50,10 +50,10 @@ static void pci_init_ecam(void) {
 			panic("pci: invalid MCFG allocation %lu", i);
 		size_t window_size =
 			((size_t)entry->end_bus - entry->start_bus + 1) << 20;
-		if(!acpi_physical_range_mapped(entry->address, window_size))
+		if(!paging_physical_range_in_direct_map_window(entry->address, window_size))
 			panic("pci: invalid MCFG allocation %lu", i);
 		uintptr_t ecam_vaddr;
-		if(paging_map_mmio_uc((uintptr_t)entry->address,
+		if(paging_direct_map_set_uc((uintptr_t)entry->address,
 				window_size, &ecam_vaddr) != 0)
 			panic("pci: failed to map ECAM allocation %lu", i);
 		for(size_t j = 0; j < i; j++) {
@@ -68,7 +68,7 @@ static void pci_init_ecam(void) {
 	}
 }
 
-void pci_do_arch_init(void) {
+void pci_config_access_init_arch(void) {
 	pci_init_ecam();
 }
 

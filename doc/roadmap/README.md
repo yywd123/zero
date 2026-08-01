@@ -11,6 +11,8 @@
 - 未经确认的建议不能写成既定架构。
 - 已确认决策与未决问题必须明确区分。
 - 文档描述长期责任边界和实现约定，不为当前原型 API 保留兼容性。
+- clean milestone 保存验证证据，不自动冻结原生 ABI；成熟度、experimental namespace 和 promotion 规则
+  以 `doc/abi/lifecycle.md` 为准。
 - 实现发现原决策不可行时，先重新讨论，再修改文档和代码。
 - 专题文档记录稳定约定，阶段文档记录依赖关系、迁移顺序和验收条件。
 - 实际代码进度和验证结果不与长期设计混写。
@@ -95,17 +97,17 @@ phases.md
     实施顺序、阶段依赖、迁移边界和验收标准
 ```
 
-阶段的精确用户 API/ABI 和工程流程位于 `doc/dev/`：
+阶段的历史精确 API/ABI 位于 `doc/abi/checkpoints/`，工程流程位于 `doc/engineering/`：
 
 ```text
-doc/dev/phase-workflow.md
+doc/engineering/phase-workflow.md
     架构参考、API 文档、头文件、实现和 Gate 的固定推进流程
 
-doc/dev/phase3-v1-abi.md
+doc/abi/checkpoints/phase3-v1.md
     Phase 3 已确认语义、待 review 数值、事务和验收 checklist
 ```
 
-Roadmap 专题负责长期语义；`phase*-abi.md` 负责阶段精确契约及 `PROPOSED/CONFIRMED` 数值；
+Roadmap 专题负责长期语义；`doc/abi/checkpoints/` 保存阶段精确契约及当时的 `PROPOSED/CONFIRMED` 数值；
 公共头文件只包含完成 ABI review 的编码；Gate 文档记录当前实现和验证事实。
 
 实际文件可以根据讨论结果继续拆分；如果一个专题过大，应优先拆成更小的独立决策文档。
@@ -122,20 +124,19 @@ Roadmap 专题负责长期语义；`phase*-abi.md` 负责阶段精确契约及 `
 6. 检查该决策是否影响其他已确认文档。
 7. 需要实现时，再拆成可验证的小步骤进入阶段计划。
 
-涉及完整 Phase 推进时执行 `doc/dev/phase-workflow.md`。进入参考实现对照阶段时，执行者必须
+涉及完整 Phase 推进时执行 `doc/engineering/phase-workflow.md`。进入参考实现对照阶段时，执行者必须
 主动询问用户本机 Linux 内核源码绝对路径；路径在使用流程时询问，不在文档中假设固定位置。
 
 ## 与旧文档的关系
 
-当前历史文档包括：
+归档历史文档包括：
 
-- `doc/microkernel_roadmap.md`
-- `doc/vfs_service_architecture.md`
-- `doc/migration_status.md`
+- `doc/archive/legacy/microkernel-plan.md`
+- `doc/archive/legacy/vfs-service-plan.md`
 
 处理原则：
 
-- 暂不移动、删除或覆盖这些文件。
+- 归档文件保留历史上下文，不从中推导当前阶段、默认值或 ABI 兼容义务。
 - 旧文档中的内容不自动视为本目录的最终决策。
 - 已确认内容可以逐步提炼到新的专题文档。
 - 发生冲突时，以本目录中最新的 `CONFIRMED` 决策为准。
@@ -202,9 +203,9 @@ Roadmap 专题负责长期语义；`phase*-abi.md` 负责阶段精确契约及 `
 - thread start 只验证并提交手动配置完成的 context；用户 TLS 使用 FS base；IRQ 期间 thread 仍保持 RUNNING ownership；kernel SIMD 通过受控 section 使用 eager per-thread xstate，详见 `execution.md`。
 - ring0 可直接寻址 current process 用户 mapping，但所有访问必须经过 fault-safe user-copy；memory object 用于长期共享而不替代短 syscall copy，详见 `memory.md`。
 - IPC queue 默认 nonblocking，可用 WAIT+deadline 阻塞当前 thread；wait/wake 原子登记且不持有半完成 capability/message transaction 睡眠，详见 `ipc.md`。
-- Phase 3 endpoint 使用单 mailbox kobject和 rights分权；memory attachment使用强制范围的
-  immutable slice，显式 cancel使用一次性 wait token；精确设计见
-  `doc/dev/phase3-v1-abi.md`。
+- Active Experimental Endpoint/Memory Slice/Wait epoch 1使用单mailbox、强制范围slice和一次性wait token；
+  精确当前契约见`doc/abi/experimental/ipc.md`与`doc/abi/experimental/wait.md`。Phase 3 V1 checkpoint只描述
+  历史commit。
 - 普通用户锁采用 futex 快慢路径：无竞争 CAS 不进内核，竞争时 compare-and-sleep 阻塞当前 thread，wake 只使 waiter READY 并由用户态重新争锁，详见 `ipc.md`。
 - 剩余未决项已按用户易用、单人维护、正确性和合理性能的优先级统一拍板；高级机制均记录默认方向和重评条件，详见 `defaults.md`。
 - 首版系统服务允许 init/supervisor/loader/registry/device-manager 以单一可信 binary 内模块部署，协议稳定后再拆 process，详见 `services.md`。
@@ -218,7 +219,22 @@ Phase 0/1 已完成，Phase 2 的软件/QEMU Gate 已通过。Phase 3 V1 已在c
 `88d9a93d346bc8ddbdd04d3658ddbad586214a96`已实现resource domain、production init bootstrap、
 registry状态机/codec/worker core、restart-backoff policy、watch/overflow和immutable result slice，并归档
 对应milestone snapshot。Phase 4.1 clean commit
-`3fd9aca32dc7d19fbc4c8654fce2c9d959df52f2`已完成shared freestanding runtime、native image/spawn、
-production registry actor和supervisor lifecycle，并归档对应milestone snapshot；host表为`28/28`，QEMU
-integration表为`52 tests`。Production ready smoke没有执行真实watch/rescan，无waitset并发扩展仍是
-Phase 6 gate；该milestone不宣称真机硬件验证。外部ABI兼容等待Phase 6、VFS等前置机制成熟后实施。
+  `3fd9aca32dc7d19fbc4c8654fce2c9d959df52f2`已完成shared freestanding runtime、native image/spawn、
+  production registry actor和supervisor lifecycle，并归档对应milestone snapshot；host表为`28/28`，QEMU
+  integration表为`52 tests`。该历史milestone没有waitset；当前production init已使用Phase 6 waitset event loop，
+  但ready smoke仍未执行真实watch/rescan。该milestone不宣称真机硬件验证。外部ABI兼容仍等待VFS等后续机制。
+
+旧Phase 5 Device V1 checkpoint已标为`SUPERSEDED`，其COM2、IRQ3、MMIO revoke与cleanup证据只作为
+显式隔离的机制回归基线。Active状态是Experimental Device epoch 1，已实现Catalog/Scan/View、
+Proposal/Receipt、atomic claim commit、bundle和typed PIO/MMIO/IRQ。当前GCC/Clang active host均为`37/37`，
+Device V1 supplementary host为独立`4/4`；默认active QEMU integration表为`56/56`并包含3项Experimental
+Device epoch 1测试，100轮为`5600/5600`；Device V1使用独立`5/5` regression profile，不再混入active Gate。
+production ready smoke验证Experimental Catalog、
+COM2 PIO/IRQ claim与VGA MMIO claim lifecycle。以上均不构成stable promotion或真机硬件证明。详见
+`doc/abi/lifecycle.md`、`doc/status/current.md`、`doc/abi/experimental/device.md`与
+`doc/abi/checkpoints/phase5-device-v1-superseded.md`。
+
+Phase 6的Experimental Waitset和Call/Completion software/QEMU acceptance已关闭。Phase 7设计/复审准备可以开始，
+但implementation entry仍等待clean milestone snapshot。Integration harness按模块suite/profile拆分，并定义
+backend-neutral contract；当前唯一具体completion backend是x86-64 QEMU `isa-debug-exit`。Release focused证据为
+waitset `60/60`和call/completion `20/20`，pages均`133/133`。clean milestone snapshot仍待dirty tree提交后生成。

@@ -86,7 +86,7 @@ address-space residency，并递增 switch generation；该 CPU 下一次进入 
 
 因此 ready queue 的可见性永远晚于硬件 switch commit，另一个 CPU 不可能在原 CPU
 仍使用旧内核栈时选中同一 thread。完整时序和跨模块关系见
-`doc/dev/concurrency-architecture.md`。
+`doc/implementation/concurrency.md`。
 
 远端 CPU 上的 RUNNING thread 被 suspend 时，请求方会分配 stop generation、发送
 reschedule IPI，并等待 owning CPU 在调度入口清除 `running_cpu` 且发布对应 ack。
@@ -138,7 +138,8 @@ THREAD_EXITED thread
     → 如果尚未入队：加入 intrusive reaper 队列（无固定项数上限）
     → 标记 reaper_queued = true
 
-sched_reap(budget)
+kernel_reap_deferred(per_domain_budget)
+    → sched_reap_threads(budget)
     → 从 reaper 队列取出
     → 检查 quiescent：running_cpu == THREAD_CPU_NONE，且所有 CPU 已切离 stack/address space
     → 未满足：重新放回队列尾部
@@ -157,9 +158,10 @@ protect 和 live unmap 持有 writer。若 next thread 在 PICK 到 COMMIT 窗�
 
 ### 为什么有 budget 参数
 
-reaper 不在 `sched_irq_handler` 内执行资源释放，而是由 BSP idle 维护循环调用
-`sched_reap`。budget 限制每轮最多处理的 thread 数量，避免一次回收工作占用 CPU
-过久。
+reaper 不在 `sched_irq_handler` 内执行资源释放。BSP/AP idle 维护循环调用通用
+`kernel_reap_deferred()`，由它串行调度 thread、process、device authority 和 kobject 四个 cleanup
+domain；scheduler只实现`sched_reap_threads()`所表达的thread队列职责。per-domain budget限制每轮每个
+domain的处理量，避免一次回收工作占用CPU过久。
 
 `THREAD_EXITED` 的发布和 CPU ownership 的释放可以分属两个线性化点。例如并发
 wake/terminate 可以先把线程放入 reaper queue，而旧 CPU 的 deferred switch finish
@@ -179,4 +181,4 @@ waker 访问的节点变成 `THREAD_DEAD` 存储。
 
 - 头文件：`include/kernel/sched.h`
 - 实现：`src/arch/x86_64/kernel/sched.c`
-- 并发架构：`doc/dev/concurrency-architecture.md`
+- 并发架构：`doc/implementation/concurrency.md`

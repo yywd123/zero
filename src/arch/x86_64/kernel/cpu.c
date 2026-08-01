@@ -1,4 +1,5 @@
 #include <kernel/cpu.h>
+#include <kernel/deferred_cleanup.h>
 #include <kernel/paging.h>
 #include <kernel/apic.h>
 #include <kernel/io.h>
@@ -208,7 +209,7 @@ void cpu_ap_startup_routine() {
 	apic_start_timer();
 
 	while(1) {
-		sched_reap(16);
+		kernel_reap_deferred(16);
 		asm volatile("hlt");
 	}
 }

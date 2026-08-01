@@ -6,6 +6,9 @@ efi_path=${2:?production EFI path is required}
 expected_hash=${3:?exact production EFI SHA-256 is required}
 marker='zero: production init ready'
 lifecycle_marker='zero: production lifecycle verified'
+device_catalog_marker='zero: production experimental device catalog opened'
+com2_marker='zero: production experimental COM2 claim verified'
+vga_marker='zero: production experimental VGA claim verified'
 denied_marker='zero: unauthorized child debug marker'
 
 if ! command -v socat >/dev/null 2>&1; then
@@ -54,9 +57,10 @@ printf 'production EFI ready smoke: hash=%s accel=%s cpu=%s smp=%s timeout=%ss\n
 qemu-system-x86_64 \
 	-drive "if=pflash,format=raw,unit=0,readonly=on,file=$ovmf_path" \
 	-drive "file=fat:rw:$esp_dir,format=raw" \
-	-machine "q35,accel=$qemu_accel" -net none -smp "$qemu_smp" \
+	-machine "q35,accel=$qemu_accel" -vga std -net none -smp "$qemu_smp" \
 	-display none -monitor none -no-reboot -cpu "$qemu_cpu" \
 	-chardev "file,id=serial0,path=$serial_log" -serial chardev:serial0 \
+	-chardev "null,id=serial1" -serial chardev:serial1 \
 	-qmp "unix:$qmp_socket,server=on,wait=off" &
 qemu_pid=$!
 
@@ -79,12 +83,25 @@ done
 marker_count=$(tr -d '\r' < "$serial_log" | grep -Fxc "$marker" || true)
 lifecycle_marker_count=$(tr -d '\r' < "$serial_log" \
 	| grep -Fxc "$lifecycle_marker" || true)
+device_catalog_marker_count=$(tr -d '\r' < "$serial_log" \
+	| grep -Fxc "$device_catalog_marker" || true)
+com2_marker_count=$(tr -d '\r' < "$serial_log" \
+	| grep -Fxc "$com2_marker" || true)
+vga_marker_count=$(tr -d '\r' < "$serial_log" \
+	| grep -Fxc "$vga_marker" || true)
 denied_marker_count=$(tr -d '\r' < "$serial_log" \
 	| grep -Fxc "$denied_marker" || true)
 if [ "$marker_count" -ne 1 ] || [ "$lifecycle_marker_count" -ne 1 ] \
+		|| [ "$device_catalog_marker_count" -ne 1 ] \
+		|| [ "$com2_marker_count" -ne 1 ] \
+		|| [ "$vga_marker_count" -ne 1 ] \
 		|| [ "$denied_marker_count" -ne 0 ]; then
-	printf 'production EFI marker mismatch: ready=%s lifecycle=%s denied-child=%s\n' \
-		"$marker_count" "$lifecycle_marker_count" "$denied_marker_count" >&2
+	printf 'production EFI marker mismatch: ready=%s lifecycle=%s device-catalog=%s experimental-com2=%s experimental-vga=%s denied-child=%s\n' \
+		"$marker_count" "$lifecycle_marker_count" \
+		"$device_catalog_marker_count" \
+		"$com2_marker_count" \
+		"$vga_marker_count" \
+		"$denied_marker_count" >&2
 	tee < "$serial_log"
 	exit 1
 fi
@@ -105,12 +122,25 @@ fi
 marker_count=$(tr -d '\r' < "$serial_log" | grep -Fxc "$marker" || true)
 lifecycle_marker_count=$(tr -d '\r' < "$serial_log" \
 	| grep -Fxc "$lifecycle_marker" || true)
+device_catalog_marker_count=$(tr -d '\r' < "$serial_log" \
+	| grep -Fxc "$device_catalog_marker" || true)
+com2_marker_count=$(tr -d '\r' < "$serial_log" \
+	| grep -Fxc "$com2_marker" || true)
+vga_marker_count=$(tr -d '\r' < "$serial_log" \
+	| grep -Fxc "$vga_marker" || true)
 denied_marker_count=$(tr -d '\r' < "$serial_log" \
 	| grep -Fxc "$denied_marker" || true)
 if [ "$marker_count" -ne 1 ] || [ "$lifecycle_marker_count" -ne 1 ] \
+		|| [ "$device_catalog_marker_count" -ne 1 ] \
+		|| [ "$com2_marker_count" -ne 1 ] \
+		|| [ "$vga_marker_count" -ne 1 ] \
 		|| [ "$denied_marker_count" -ne 0 ]; then
-	printf 'production EFI marker count changed: ready=%s lifecycle=%s denied-child=%s\n' \
-		"$marker_count" "$lifecycle_marker_count" "$denied_marker_count" >&2
+	printf 'production EFI marker count changed: ready=%s lifecycle=%s device-catalog=%s experimental-com2=%s experimental-vga=%s denied-child=%s\n' \
+		"$marker_count" "$lifecycle_marker_count" \
+		"$device_catalog_marker_count" \
+		"$com2_marker_count" \
+		"$vga_marker_count" \
+		"$denied_marker_count" >&2
 	exit 1
 fi
-printf 'production EFI ready smoke: exact lifecycle/ready markers, hash and QMP quit PASS\n'
+printf 'production EFI ready smoke: exact experimental COM2/VGA/lifecycle/ready markers, hash and QMP quit PASS\n'

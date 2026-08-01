@@ -16,6 +16,7 @@
 #include <kernel/machine_conf.h>
 #include <kernel/log.h>
 #include <kernel/paging.h>
+#include <kernel/physical_resource_registry.h>
 
 #include <utils/sort.h>
 #include <utils/memutils.h>
@@ -232,6 +233,12 @@ void pmem_init() {
 	if(validation != 0)
 		panic("Invalid EFI memory descriptor[%zu]: error=%d", bad_index,
 			validation);
+	int direct_map_protect = physical_resource_registry_protect(0,
+		g_direct_map_phys_limit, PHYSICAL_RESOURCE_PROTECTED_DIRECT_MAP_ALIAS);
+	if(direct_map_protect != 0)
+		panic("physical registry: direct-map alias protection failed "
+			"length=0x%lx error=%d", g_direct_map_phys_limit,
+			direct_map_protect);
 
 	for(size_t i = 0; i < nentries; i++) {
 		efi_memory_descriptor_t *desc =
@@ -248,6 +255,23 @@ void pmem_init() {
 
 		uintptr_t end = (uintptr_t)desc->physical_start + length;
 		if(pmem_is_efi_memory_usable((desc->type)) && end > maxaddr) maxaddr = end;
+		bool runtime_mmio = desc->type == EfiMemoryMappedIO
+			&& (desc->attribute & EFI_MEMORY_RUNTIME) != 0;
+		if(length != 0 && desc->type != EfiMemoryMappedIOPortSpace
+				&& (desc->type != EfiMemoryMappedIO || runtime_mmio)) {
+			uint32_t kinds = PHYSICAL_RESOURCE_PROTECTED_FIRMWARE;
+			if(pmem_is_efi_memory_usable(desc->type))
+				kinds = PHYSICAL_RESOURCE_PROTECTED_RAM
+					| PHYSICAL_RESOURCE_PROTECTED_BUDDY;
+			if(desc->type == EfiLoaderCode || desc->type == EfiLoaderData)
+				kinds |= PHYSICAL_RESOURCE_PROTECTED_KERNEL;
+			int protect = physical_resource_registry_protect(
+				desc->physical_start, length, kinds);
+			if(protect != 0)
+				panic("physical registry: EFI protection publication failed "
+					"base=0x%lx length=0x%lx type=%u error=%d",
+					desc->physical_start, length, desc->type, protect);
+		}
 	}
 
 	g_pages_nr_entries = maxaddr >> MEM_4KSHIFT;

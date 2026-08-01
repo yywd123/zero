@@ -137,10 +137,11 @@ void apic_init() {
 				panic("apic: xAPIC cannot address CPU APIC ID %u",
 					cpu->apic_id);
 		}
-		if(!acpi_physical_range_mapped(context.physical_base, MEM_4K))
+		if(!paging_physical_range_in_direct_map_window(
+				context.physical_base, MEM_4K))
 			panic("apic: LAPIC physical window 0x%lx is outside direct map",
 				context.physical_base);
-		if(paging_map_mmio_uc((uintptr_t)context.physical_base,
+		if(paging_direct_map_set_uc((uintptr_t)context.physical_base,
 				MEM_4K, &mmio_base) != 0)
 			panic("apic: failed to map LAPIC MMIO window");
 	}

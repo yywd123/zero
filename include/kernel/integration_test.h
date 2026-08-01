@@ -26,9 +26,9 @@
 #define PHASE4_FAULT_WAIT_REVOKE BIT(9)
 #define PHASE4_FAULT_EXPECTED ((1U << 10) - 1)
 
-#define TEST_ENDPOINT_V2_FAULT_DOMAIN 1U
-#define TEST_ENDPOINT_V2_FAULT_OWNER_BIND 2U
-#define TEST_ENDPOINT_V2_FAULT_CAP_INSTALL 3U
+#define TEST_ENDPOINT_FAULT_DOMAIN 1U
+#define TEST_ENDPOINT_FAULT_OWNER_BIND 2U
+#define TEST_ENDPOINT_FAULT_CAP_INSTALL 3U
 
 struct intr_regs_frame;
 struct process;
@@ -37,7 +37,10 @@ struct process;
 void integration_test_inject(uint32_t point);
 void qemu_test_sched_commit_hook(void);
 void qemu_test_address_space_last_release_hook(void);
+void qemu_test_interrupt_eoi_hook(uint8_t vector);
 void qemu_test_formal_wait_callback_hook(bool dependency);
+void qemu_test_synthetic_accept_hook(struct process *process,
+	uint64_t proposal_handle, bool consumed);
 void qemu_test_thread_create_fault_arm(uint32_t point);
 bool qemu_test_thread_create_fault(uint32_t point, struct process *process);
 void qemu_test_phase4_fault_hit(uint32_t point);

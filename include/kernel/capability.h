@@ -11,6 +11,7 @@
  * slot 状态：
  *   FREE      当前无 capability，可以使用下一 generation 再次分配。
  *   OCCUPIED  entry 指向 derivation node，并保存当前位置的 rights 和 flags。
+ *   RESERVED  batch receive预留，记录receive owner和是否已charge quota。
  *   RETIRED   generation 已耗尽，process 生命周期内永久停止复用。
  *
  * 并发与引用规则：
@@ -23,6 +24,7 @@
 #pragma once
 
 #include <zero/abi.h>
+#include <zero/experimental/construction.h>
 #include <kernel/kobject.h>
 #include <utils/lock.h>
 #include <utils/list.h>
@@ -41,17 +43,30 @@
 #define CAP_DERIVATION_MAX_DEPTH 64
 #define CAP_AUTHORITY_MAX_NODES 256
 #define CAP_BATCH_MAX_ATTACHMENTS 8
+#define CAP_PUBLICATION_MAX_TABLES 2
+#define CAP_PUBLICATION_MAX_INSTALLS 16
+#define CAP_PUBLICATION_MAX_RESERVATIONS 16
 
-static_assert(CAP_RIGHT_PROCESS_WAIT == BIT(38));
+static_assert(ZERO_EXPERIMENTAL_CONSTRUCTION_PROCESS_RIGHT_WAIT == BIT(38));
 
 typedef uint64_t cap_handle_t;
 
 struct capability_node;
+struct capability_batch_receive;
+struct capability_publication_reservation_set;
+
+typedef enum {
+	CAP_RESERVATION_NONE,
+	CAP_RESERVATION_IPC_RECEIVE,
+	CAP_RESERVATION_PUBLICATION_TRANSACTION,
+	CAP_RESERVATION_PUBLICATION_SET,
+} capability_reservation_kind_t;
 
 typedef enum {
 	CAP_SLOT_FREE,
 	CAP_SLOT_OCCUPIED,
 	CAP_SLOT_RESERVED,
+	CAP_SLOT_TOMBSTONE,
 	CAP_SLOT_RETIRED,
 } cap_slot_state_t;
 
@@ -62,6 +77,10 @@ typedef struct capability_entry {
 	uint32_t flags;
 	cap_slot_state_t state;
 	struct capability_node *derivation;
+	void *reserved_owner;
+	capability_reservation_kind_t reservation_kind;
+	uint8_t reserved_index;
+	bool reservation_charged;
 	int32_t last_detach_error;
 } capability_entry_t;
 
@@ -101,6 +120,15 @@ typedef struct capability_authority_ref {
 	uint64_t incarnation;
 } capability_authority_ref_t;
 
+/*
+ * A consumed table entry. The operation reference and detached derivation
+ * ownership remain valid until capability_detach_release().
+ */
+typedef struct capability_detach {
+	kobject_t *object;
+	uintptr_t derivation;
+} capability_detach_t;
+
 typedef void (*capability_dependency_wake_t)(void *context, int error);
 
 typedef enum {
@@ -125,6 +153,7 @@ typedef struct capability_dependency {
 typedef enum {
 	CAP_BATCH_TRANSACTION_EMPTY,
 	CAP_BATCH_TRANSACTION_PREPARED,
+	CAP_BATCH_TRANSACTION_COMMITTING,
 	CAP_BATCH_TRANSACTION_ESCROW,
 	CAP_BATCH_TRANSACTION_CLOSED,
 } capability_batch_transaction_state_t;
@@ -136,8 +165,6 @@ typedef struct capability_batch_record {
 	struct capability_node *allocated_node;
 	struct capability_node *escrow_node;
 } capability_batch_record_t;
-
-struct capability_batch_receive;
 
 /* The address of a transaction must remain stable while its state is ESCROW. */
 typedef struct capability_batch_transaction {
@@ -169,6 +196,84 @@ typedef struct capability_batch_receive {
 /* Called exactly at commit while capability locks are held; it must not fail. */
 typedef void (*capability_batch_publish_t)(void *context);
 
+typedef uint64_t capability_publication_tag_t;
+typedef void (*capability_publication_terminal_t)(void *context, int error);
+
+typedef enum {
+	CAP_PUBLICATION_RESERVATION_EMPTY,
+	CAP_PUBLICATION_RESERVATION_BUILDING,
+	CAP_PUBLICATION_RESERVATION_PREPARED,
+	CAP_PUBLICATION_RESERVATION_ADOPTING,
+	CAP_PUBLICATION_RESERVATION_ADOPTED,
+	CAP_PUBLICATION_RESERVATION_ABORTED,
+} capability_publication_reservation_state_t;
+
+typedef struct capability_publication_reservation {
+	capability_table_t *table;
+	cap_handle_t handle;
+	capability_publication_tag_t tag;
+} capability_publication_reservation_t;
+
+/* Its address remains stable until state is ADOPTED or ABORTED. */
+typedef struct capability_publication_reservation_set {
+	capability_publication_reservation_state_t state;
+	uint32_t count;
+	int terminal_error;
+	struct capability_publication_transaction *owner;
+	capability_publication_terminal_t terminal;
+	void *terminal_context;
+	capability_publication_reservation_t
+		reservations[CAP_PUBLICATION_MAX_RESERVATIONS];
+} capability_publication_reservation_set_t;
+
+typedef enum {
+	CAP_PUBLICATION_EMPTY,
+	CAP_PUBLICATION_BUILDING,
+	CAP_PUBLICATION_PREPARED,
+	CAP_PUBLICATION_ADMITTED,
+	CAP_PUBLICATION_COMMITTING,
+	CAP_PUBLICATION_COMMITTED,
+	CAP_PUBLICATION_ABORTED,
+} capability_publication_state_t;
+
+typedef struct capability_publication_install {
+	capability_table_t *table;
+	kobject_t *object;
+	uint64_t rights;
+	uint32_t flags;
+	cap_handle_t handle;
+	capability_publication_tag_t adopted_tag;
+	bool adopted;
+	struct capability_node *prepared_root;
+	capability_dependency_t *dependency;
+	capability_dependency_wake_t dependency_wake;
+	void *dependency_wake_context;
+} capability_publication_install_t;
+
+typedef struct capability_publication_consume {
+	capability_table_t *table;
+	cap_handle_t handle;
+	kobject_type_t expected_type;
+	uint64_t required_rights;
+	capability_authority_ref_t authority;
+	uintptr_t expected_derivation;
+	struct capability_node *admitted_node;
+	bool present;
+	bool authority_retained;
+} capability_publication_consume_t;
+
+typedef struct capability_publication_transaction {
+	capability_publication_state_t state;
+	uint32_t install_count;
+	uint32_t future_count;
+	capability_publication_install_t installs[CAP_PUBLICATION_MAX_INSTALLS];
+	capability_publication_consume_t consume;
+	capability_publication_reservation_set_t *adopted_set;
+	capability_publication_reservation_set_t *future_set;
+	capability_table_t *future_tables[CAP_PUBLICATION_MAX_RESERVATIONS];
+	capability_publication_tag_t future_tags[CAP_PUBLICATION_MAX_RESERVATIONS];
+} capability_publication_transaction_t;
+
 static inline uint32_t cap_handle_slot(cap_handle_t handle) {
 	return (uint32_t)handle;
 }
@@ -198,7 +303,8 @@ void capability_table_stop_accepting(capability_table_t *table);
  * lookup/close/derive/move/revoke 由 derivation lock + table lock 排序；
  * 已返回的 operation reference 不再访问 table，可继续完成。调用者仍必须
  * 保证 table 所在内存在所有可能调用者离开 API 前存活。
- * destroy 后安装稳定返回 -EPIPE，旧 handle 不再命中 entry。
+ * destroy 会在derivation + table锁下abort active RESERVED receive并退还其
+ * quota charge；之后安装稳定返回 -EPIPE，旧 handle 不再命中 entry。
  */
 void capability_table_destroy(capability_table_t *table);
 
@@ -213,6 +319,10 @@ int capability_install(capability_table_t *table, kobject_t *object,
 int capability_lookup(capability_table_t *table, cap_handle_t handle,
 	kobject_type_t expected_type, uint64_t required_rights,
 	kobject_t **out_object);
+/* Also snapshots the complete entry rights at the same lookup linearization. */
+int capability_lookup_with_rights(capability_table_t *table,
+	cap_handle_t handle, kobject_type_t expected_type,
+	uint64_t required_rights, kobject_t **out_object, uint64_t *out_rights);
 /* Lookup plus atomic validation that requested child flags only attenuate. */
 int capability_lookup_attenuated(capability_table_t *table,
 	cap_handle_t handle, kobject_type_t expected_type,
@@ -222,6 +332,15 @@ int capability_lookup_attenuated(capability_table_t *table,
 int capability_lookup_inspect(capability_table_t *table, cap_handle_t handle,
 	kobject_type_t expected_type, uint64_t required_rights,
 	kobject_t **out_object);
+/*
+ * Atomically validate and remove one entry. Only the winner receives an
+ * operation reference and ownership of the detached derivation node.
+ */
+int capability_consume(capability_table_t *table, cap_handle_t handle,
+	kobject_type_t expected_type, uint64_t required_rights,
+	const capability_authority_ref_t *authority,
+	capability_detach_t *out_detach);
+void capability_detach_release(capability_detach_t *detach);
 /* 关闭当前 entry；已经取得 operation reference 的操作仍可安全完成。 */
 int capability_close(capability_table_t *table, cap_handle_t handle);
 /* 在同一 table 中创建 rights/flags 只能衰减的新 entry。 */
@@ -255,12 +374,15 @@ int capability_dependency_attach_mode(capability_table_t *table,
 	capability_dependency_mode_t mode, capability_dependency_wake_t wake,
 	void *wake_context, capability_dependency_t *dependency);
 void capability_dependency_detach(capability_dependency_t *dependency);
+/* Returns false rather than waiting for an in-flight callback reader. */
+bool capability_dependency_try_detach(capability_dependency_t *dependency);
 int capability_dependency_error(const capability_dependency_t *dependency);
 int capability_authority_validate_frozen(capability_table_t *table,
 	cap_handle_t handle, const capability_authority_ref_t *authority);
 
 /*
- * V1 accepts only MEMORY_SLICE sources. Prepare validates and retains stable
+ * Endpoint attachment policy accepts only MEMORY_SLICE sources. Prepare
+ * validates and retains stable
  * authority references but does not alter source entries or derivation links.
  */
 int capability_batch_prepare(capability_table_t *source_table,
@@ -288,6 +410,57 @@ int capability_batch_receive_commit(capability_batch_receive_t *receive,
 	capability_batch_publish_t publish, void *context);
 /* Close every remaining escrow authority, with close-like descendant semantics. */
 void capability_batch_discard(capability_batch_transaction_t *transaction);
+
+void capability_publication_reservation_set_init(
+	capability_publication_reservation_set_t *set);
+void capability_publication_reservation_set_set_terminal(
+	capability_publication_reservation_set_t *set,
+	capability_publication_terminal_t terminal, void *context);
+void capability_publication_init(
+	capability_publication_transaction_t *transaction);
+int capability_publication_add_install(
+	capability_publication_transaction_t *transaction,
+	capability_table_t *table, kobject_t *object, uint64_t rights,
+	uint32_t flags);
+/* Dependency is attached atomically before the publication callback runs. */
+int capability_publication_add_dependent_install(
+	capability_publication_transaction_t *transaction,
+	capability_table_t *table, kobject_t *object, uint64_t rights,
+	uint32_t flags, capability_dependency_t *dependency,
+	capability_dependency_wake_t wake, void *wake_context);
+int capability_publication_add_consume(
+	capability_publication_transaction_t *transaction,
+	capability_table_t *table, cap_handle_t handle,
+	kobject_type_t expected_type, uint64_t required_rights,
+	const capability_authority_ref_t *authority);
+int capability_publication_adopt(
+	capability_publication_transaction_t *transaction,
+	capability_publication_reservation_set_t *set);
+int capability_publication_add_adopted_install(
+	capability_publication_transaction_t *transaction,
+	capability_publication_tag_t tag, kobject_t *object, uint64_t rights,
+	uint32_t flags);
+int capability_publication_add_future(
+	capability_publication_transaction_t *transaction,
+	capability_publication_reservation_set_t *set,
+	capability_table_t *table, capability_publication_tag_t tag);
+int capability_publication_prepare(
+	capability_publication_transaction_t *transaction,
+	cap_handle_t install_handles[CAP_PUBLICATION_MAX_INSTALLS],
+	cap_handle_t future_handles[CAP_PUBLICATION_MAX_RESERVATIONS]);
+int capability_publication_commit(
+	capability_publication_transaction_t *transaction,
+	capability_batch_publish_t publish, void *context);
+/* Atomically removes the consumed capability before long-running preparation. */
+int capability_publication_admit(
+	capability_publication_transaction_t *transaction,
+	capability_batch_publish_t publish, void *context);
+void capability_publication_abort_admitted(
+	capability_publication_transaction_t *transaction, int terminal_error);
+void capability_publication_abort(
+	capability_publication_transaction_t *transaction, int terminal_error);
+void capability_publication_reservation_set_abort(
+	capability_publication_reservation_set_t *set, int terminal_error);
 
 #ifdef ZERO_HOST_TEST
 typedef struct capability_test_backend {

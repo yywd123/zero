@@ -4,6 +4,7 @@
 #include <kernel/cpu.h>
 #include <kernel/deadline.h>
 #include <kernel/sched.h>
+#include <kernel/wait_operation.h>
 #include <kernel/wait_token_capability.h>
 
 #include <mm/vmem.h>
@@ -20,26 +21,28 @@ typedef struct futex_bucket {
 	uint32_t waiter_count;
 } futex_bucket_t;
 
-typedef struct futex_waiter {
+typedef struct futex_wait_operation {
+	wait_operation_t operation;
 	list_node_t bucket_node;
 	list_node_t range_node;
-	list_node_t invalidation_node;
+	list_node_t batch_node;
+	wait_operation_participant_t source_participant;
+	wait_operation_participant_t deadline_participant;
+	wait_operation_participant_t token_participant;
 	futex_bucket_t *bucket;
 	address_space_t *address_space;
-	resource_account_t *account;
-	thread_t *thread;
 	wait_token_object_t *token;
 	deadline_node_t deadline;
 	uint64_t identity;
 	uintptr_t address;
-	uint64_t generation;
-	volatile uint32_t readers;
-	bool bucket_attached;
-	bool range_attached;
-	bool waiter_charged;
+	uint32_t expected;
+	uint64_t deadline_generation;
+	volatile uint32_t bucket_attached;
+	volatile uint32_t range_attached;
+	bool address_space_reserved;
 	bool deadline_charged;
 	bool futex_charged;
-} futex_waiter_t;
+} futex_wait_operation_t;
 
 static futex_bucket_t futex_buckets[FUTEX_BUCKET_COUNT];
 static volatile uint32_t futex_initialized;
@@ -86,7 +89,8 @@ void futex_init(void) {
 
 static int futex_validate_address(uintptr_t address) {
 	if(address & (sizeof(uint32_t) - 1)) return -EINVAL;
-	return user_vaddr_range_allowed(address, sizeof(uint32_t)) ? 0 : -EFAULT;
+	return address_space_user_range_allowed(address, sizeof(uint32_t))
+		? 0 : -EFAULT;
 }
 
 static int futex_load_locked(address_space_t *address_space, uintptr_t address,
@@ -106,93 +110,133 @@ static int futex_load_locked(address_space_t *address_space, uintptr_t address,
 	return 0;
 }
 
-static bool futex_key_matches(const futex_waiter_t *waiter, uint64_t identity,
-		uintptr_t address) {
-	return waiter->identity == identity && waiter->address == address;
+static bool futex_key_matches(const futex_wait_operation_t *wait,
+		uint64_t identity, uintptr_t address) {
+	return wait->identity == identity && wait->address == address;
 }
 
-static void futex_waiter_detach_bucket(futex_waiter_t *waiter) {
-	futex_bucket_t *bucket = waiter->bucket;
-	if(!bucket) return;
-	irq_flags_t flags = ranked_spinlock_acquire(&bucket->lock);
-	if(waiter->bucket_attached) {
-		list_remove(&waiter->bucket_node);
-		waiter->bucket_attached = false;
-		bucket->waiter_count--;
+static void futex_detach_bucket(futex_wait_operation_t *wait) {
+	irq_flags_t flags = ranked_spinlock_acquire(&wait->bucket->lock);
+	if(atomic_load(&wait->bucket_attached, ATOMIC_RELAXED)) {
+		list_remove(&wait->bucket_node);
+		atomic_store(&wait->bucket_attached, 0, ATOMIC_RELEASE);
+		wait->bucket->waiter_count--;
 	}
-	ranked_spinlock_release(&bucket->lock, flags);
+	ranked_spinlock_release(&wait->bucket->lock, flags);
 }
 
-static void futex_waiter_detach_range(futex_waiter_t *waiter) {
-	address_space_t *address_space = waiter->address_space;
-	if(!address_space) return;
+static void futex_detach_range(futex_wait_operation_t *wait) {
 	irq_flags_t flags = ranked_spinlock_acquire(
-		&address_space->futex_range_lock);
-	if(waiter->range_attached) {
-		list_remove(&waiter->range_node);
-		waiter->range_attached = false;
-		address_space->futex_waiter_count--;
+		&wait->address_space->futex_range_lock);
+	if(atomic_load(&wait->range_attached, ATOMIC_RELAXED)) {
+		list_remove(&wait->range_node);
+		atomic_store(&wait->range_attached, 0, ATOMIC_RELEASE);
+		wait->address_space->futex_waiter_count--;
 	}
-	ranked_spinlock_release(&address_space->futex_range_lock, flags);
+	ranked_spinlock_release(&wait->address_space->futex_range_lock, flags);
 }
 
-static void futex_waiter_cleanup(void *context, uint64_t generation) {
-	futex_waiter_t *waiter = context;
-	if(waiter->generation != generation) return;
-	futex_waiter_detach_bucket(waiter);
-	futex_waiter_detach_range(waiter);
-	(void)deadline_detach(&waiter->deadline, generation);
-	while(atomic_load(&waiter->readers, ATOMIC_ACQUIRE) != 0)
-		asm volatile("pause");
-	if(waiter->deadline_charged) {
-		if(resource_account_debit(waiter->account, PROCESS_RESOURCE_DEADLINE,
-				1) != 0)
+static void futex_source_detach(wait_operation_participant_t *participant) {
+	futex_wait_operation_t *wait = container_of(participant,
+		futex_wait_operation_t, source_participant);
+	futex_detach_bucket(wait);
+	futex_detach_range(wait);
+	if(!atomic_load(&wait->bucket_attached, ATOMIC_ACQUIRE)
+			&& !atomic_load(&wait->range_attached, ATOMIC_ACQUIRE))
+		(void)wait_operation_participant_settle(participant);
+}
+
+static void futex_deadline_detach(wait_operation_participant_t *participant) {
+	futex_wait_operation_t *wait = container_of(participant,
+		futex_wait_operation_t, deadline_participant);
+	if(deadline_try_detach(&wait->deadline, wait->deadline_generation))
+		(void)wait_operation_participant_settle(participant);
+}
+
+static void futex_token_detach(wait_operation_participant_t *participant) {
+	futex_wait_operation_t *wait = container_of(participant,
+		futex_wait_operation_t, token_participant);
+	if(wait_token_unlink_operation(&wait->token->token, &wait->operation))
+		(void)wait_operation_participant_settle(participant);
+}
+
+static void futex_operation_release(wait_operation_t *operation) {
+	futex_wait_operation_t *wait = container_of(operation,
+		futex_wait_operation_t, operation);
+	if(wait->deadline_charged) {
+		if(resource_account_debit(operation->account, RESOURCE_DEADLINES, 1) != 0)
 			panic("futex: deadline charge mismatch");
-		waiter->deadline_charged = false;
+		wait->deadline_charged = false;
 	}
-	if(waiter->futex_charged) {
-		if(resource_account_debit(waiter->account,
-				PROCESS_RESOURCE_FUTEX_REGISTRATION, 1) != 0)
+	if(wait->futex_charged) {
+		if(resource_account_debit(operation->account,
+				RESOURCE_FUTEX_REGISTRATIONS, 1) != 0)
 			panic("futex: registration charge mismatch");
-		waiter->futex_charged = false;
+		wait->futex_charged = false;
 	}
-	if(waiter->waiter_charged) {
-		if(resource_account_debit(waiter->account, PROCESS_RESOURCE_WAITER,
-				1) != 0)
-			panic("futex: waiter charge mismatch");
-		waiter->waiter_charged = false;
-	}
+	if(wait->token) wait_token_object_put(wait->token);
+	if(wait->address_space_reserved)
+		address_space_release_active(wait->address_space);
 }
 
 static void futex_deadline_expire(void *context, uint64_t generation) {
-	futex_waiter_t *waiter = context;
-	if(waiter->generation != generation) return;
-	if(sched_wait_win(waiter->thread, generation, WAIT_RESULT_TIMEOUT))
-		(void)sched_wait_wake(waiter->thread, generation);
+	futex_wait_operation_t *wait = context;
+	if(wait->deadline_generation == generation
+			&& wait_operation_complete(&wait->operation, WAIT_RESULT_TIMEOUT, 0))
+		(void)sched_wait_operation_wake(&wait->operation);
 }
 
-static int futex_charge_waiter(futex_waiter_t *waiter, uint64_t deadline_ns) {
-	int ret = resource_account_charge(waiter->account, PROCESS_RESOURCE_WAITER,
-		1);
+static int futex_operation_create(process_t *process, uintptr_t address,
+		uint32_t expected, uint64_t deadline_ns, wait_token_object_t *token,
+		futex_wait_operation_t **out_wait) {
+	*out_wait = NULL;
+	wait_operation_t *base = NULL;
+	int ret = wait_operation_create(process->resource_account,
+		sizeof(futex_wait_operation_t), futex_operation_release, &base);
 	if(ret != 0) return ret;
-	waiter->waiter_charged = true;
-	ret = resource_account_charge(waiter->account,
-		PROCESS_RESOURCE_FUTEX_REGISTRATION, 1);
-	if(ret != 0) return ret;
-	waiter->futex_charged = true;
-	if(deadline_ns != UINT64_MAX) {
-		ret = resource_account_charge(waiter->account,
-			PROCESS_RESOURCE_DEADLINE, 1);
-		if(ret != 0) return ret;
-		waiter->deadline_charged = true;
+	futex_wait_operation_t *wait = container_of(base,
+		futex_wait_operation_t, operation);
+	list_init(&wait->bucket_node);
+	list_init(&wait->range_node);
+	list_init(&wait->batch_node);
+	deadline_node_init(&wait->deadline);
+	wait->address_space = &process->address_space;
+	wait->identity = process->address_space.identity;
+	wait->address = address;
+	wait->expected = expected;
+	wait->token = token;
+	wait->bucket = &futex_buckets[futex_hash(wait->identity, address)];
+	if(!address_space_try_reserve_operation(wait->address_space)) {
+		ret = -EPIPE;
+		goto fail;
 	}
+	wait->address_space_reserved = true;
+	ret = resource_account_charge(base->account, RESOURCE_FUTEX_REGISTRATIONS, 1);
+	if(ret != 0) goto fail;
+	wait->futex_charged = true;
+	if(deadline_ns != UINT64_MAX) {
+		ret = resource_account_charge(base->account, RESOURCE_DEADLINES, 1);
+		if(ret != 0) goto fail;
+		wait->deadline_charged = true;
+	}
+	ret = sched_wait_operation_install_current(base);
+	if(ret != 0) goto fail;
+	ret = wait_operation_participant_attach(base, &wait->source_participant,
+		futex_source_detach);
+	if(ret != 0) goto abandon;
+	*out_wait = wait;
 	return 0;
+
+abandon:
+	(void)sched_wait_operation_abandon(base);
+fail:
+	wait_operation_put(base);
+	return ret;
 }
 
-static int futex_publish_waiter(futex_waiter_t *waiter, uint32_t expected,
-		uint64_t deadline_ns) {
-	address_space_t *address_space = waiter->address_space;
-	futex_bucket_t *bucket = waiter->bucket;
+static int futex_publish(futex_wait_operation_t *wait, uint64_t deadline_ns) {
+	address_space_t *address_space = wait->address_space;
+	futex_bucket_t *bucket = wait->bucket;
 	irq_flags_t bucket_flags = ranked_spinlock_acquire(&bucket->lock);
 	irq_flags_t page_flags = ranked_spinlock_acquire(
 		&address_space->page_table_lock);
@@ -206,38 +250,46 @@ static int futex_publish_waiter(futex_waiter_t *waiter, uint32_t expected,
 			|| address_space->futex_waiter_count
 				>= FUTEX_ADDRESS_SPACE_MAX_WAITERS)
 		ret = -ENOSPC;
-	else if((ret = futex_load_locked(address_space, waiter->address,
-			&value)) == 0 && value != expected)
+	else if((ret = futex_load_locked(address_space, wait->address,
+			&value)) == 0 && value != wait->expected)
 		ret = -EAGAIN;
 	if(ret == 0) {
-		list_append(&bucket->waiters, &waiter->bucket_node);
+		list_append(&bucket->waiters, &wait->bucket_node);
 		bucket->waiter_count++;
-		waiter->bucket_attached = true;
-		list_append(&address_space->futex_waiters, &waiter->range_node);
+		atomic_store(&wait->bucket_attached, 1, ATOMIC_RELEASE);
+		list_append(&address_space->futex_waiters, &wait->range_node);
 		address_space->futex_waiter_count++;
-		waiter->range_attached = true;
-		if(!wait_registration_arm(&waiter->thread->wait_registration,
-				waiter->generation, NULL))
-			panic("futex: failed atomic waiter publication");
+		atomic_store(&wait->range_attached, 1, ATOMIC_RELEASE);
 	}
 	ranked_spinlock_release(&address_space->futex_range_lock, range_flags);
 	ranked_spinlock_release(&address_space->page_table_lock, page_flags);
-	if(ret == 0 && waiter->token) {
-		ret = sched_wait_link_token_current(waiter->generation, waiter->token);
+	if(ret == 0 && wait->token) {
+		ret = wait_operation_participant_attach(&wait->operation,
+			&wait->token_participant, futex_token_detach);
+		if(ret == 0) {
+			ret = wait_token_link_operation(&wait->token->token, &wait->operation);
+			if(ret != 0)
+				(void)wait_operation_participant_settle(&wait->token_participant);
+		}
 		if(ret != 0)
-			(void)sched_wait_win(waiter->thread, waiter->generation,
-				WAIT_RESULT_CANCELED);
+			(void)wait_operation_complete(&wait->operation,
+				WAIT_RESULT_CANCELED, 0);
 	}
 	if(ret == 0 && deadline_ns != UINT64_MAX) {
 		if(clocksource_ns() >= deadline_ns) {
-			(void)sched_wait_win(waiter->thread, waiter->generation,
-				WAIT_RESULT_TIMEOUT);
+			(void)wait_operation_complete(&wait->operation, WAIT_RESULT_TIMEOUT, 0);
 		} else {
-			ret = deadline_attach(&waiter->deadline, deadline_ns,
-				waiter->generation, futex_deadline_expire, waiter);
-			if(ret != 0)
-				(void)sched_wait_win(waiter->thread, waiter->generation,
-					WAIT_RESULT_CANCELED);
+			wait->deadline_generation = 1;
+			ret = wait_operation_participant_attach(&wait->operation,
+				&wait->deadline_participant, futex_deadline_detach);
+			if(ret == 0) ret = deadline_attach(&wait->deadline, deadline_ns,
+				wait->deadline_generation, futex_deadline_expire, wait);
+			if(ret != 0) {
+				(void)wait_operation_participant_settle(
+					&wait->deadline_participant);
+				(void)wait_operation_complete(&wait->operation,
+					WAIT_RESULT_CANCELED, 0);
+			}
 		}
 	}
 	ranked_spinlock_release(&bucket->lock, bucket_flags);
@@ -248,9 +300,9 @@ static int futex_wait_result_error(wait_result_t result) {
 	switch(result) {
 		case WAIT_RESULT_CONDITION: return 0;
 		case WAIT_RESULT_TIMEOUT: return -ETIMEDOUT;
-		case WAIT_RESULT_CANCELED: return -ECANCELED;
-		case WAIT_RESULT_UNMAPPED: return -EFAULT;
+		case WAIT_RESULT_CANCELED:
 		case WAIT_RESULT_THREAD_DEATH: return -ECANCELED;
+		case WAIT_RESULT_UNMAPPED: return -EFAULT;
 		case WAIT_RESULT_CLOSED: return -EPIPE;
 		case WAIT_RESULT_REVOKED: return -EKEYREVOKED;
 		default: return -ECANCELED;
@@ -279,43 +331,27 @@ int64_t futex_wait_syscall(process_t *process, uintptr_t user_address,
 		ret = wait_token_capability_bind(process, token_handle, &token);
 		if(ret != 0) return ret;
 	}
-
-	futex_waiter_t waiter = {
-		.address_space = &process->address_space,
-		.account = process->resource_account,
-		.thread = per_cpu->current_thread,
-		.token = token,
-		.identity = process->address_space.identity,
-		.address = user_address,
-	};
-	list_init(&waiter.bucket_node);
-	list_init(&waiter.range_node);
-	list_init(&waiter.invalidation_node);
-	deadline_node_init(&waiter.deadline);
-	waiter.bucket = &futex_buckets[futex_hash(waiter.identity, user_address)];
-
-	ret = sched_wait_prepare_current(&waiter.generation);
-	if(ret != 0) goto out_token;
-	ret = futex_charge_waiter(&waiter, deadline_ns);
-	if(ret != 0) goto abort;
-	ret = sched_wait_set_cleanup_current(waiter.generation,
-		WAIT_CLEANUP_SOURCE | (deadline_ns == UINT64_MAX
-			? 0 : WAIT_CLEANUP_DEADLINE), futex_waiter_cleanup, &waiter);
-	if(ret != 0) goto abort;
-	ret = futex_publish_waiter(&waiter, (uint32_t)expected, deadline_ns);
-	if(!waiter.range_attached) goto abort;
-	if(sched_wait_block_current(waiter.generation)) sched_yield();
-	ret = futex_wait_result_error(sched_wait_finish_current(waiter.generation));
-	futex_finish_token(token, ret);
-	goto out_token;
-
-abort:
-	futex_waiter_cleanup(&waiter, waiter.generation);
-	if(!sched_wait_abort_current(waiter.generation))
-		ret = futex_wait_result_error(
-			sched_wait_finish_current(waiter.generation));
-out_token:
-	if(token) wait_token_object_put(token);
+	futex_wait_operation_t *wait = NULL;
+	ret = futex_operation_create(process, user_address, (uint32_t)expected,
+		deadline_ns, token, &wait);
+	if(ret != 0) {
+		if(token) wait_token_object_put(token);
+		return ret;
+	}
+	/* Ownership of the capability reference moved into the operation. */
+	token = NULL;
+	ret = futex_publish(wait, deadline_ns);
+	if(!atomic_load(&wait->range_attached, ATOMIC_ACQUIRE)) {
+		(void)sched_wait_operation_abandon(&wait->operation);
+		wait_operation_put(&wait->operation);
+		return ret;
+	}
+	if(sched_wait_operation_block_current(&wait->operation)) sched_yield();
+	wait_result_t result = sched_wait_operation_finish_current(&wait->operation,
+		NULL);
+	ret = futex_wait_result_error(result);
+	futex_finish_token(wait->token, ret);
+	wait_operation_put(&wait->operation);
 	return ret;
 }
 
@@ -327,7 +363,7 @@ int64_t futex_wake_syscall(process_t *process, uintptr_t user_address,
 	futex_init();
 	uint64_t identity = process->address_space.identity;
 	futex_bucket_t *bucket = &futex_buckets[futex_hash(identity, user_address)];
-	futex_waiter_t *winners[FUTEX_BUCKET_MAX_WAITERS];
+	futex_wait_operation_t *winners[FUTEX_BUCKET_MAX_WAITERS];
 	uint32_t winner_count = 0;
 	irq_flags_t bucket_flags = ranked_spinlock_acquire(&bucket->lock);
 	irq_flags_t page_flags = ranked_spinlock_acquire(
@@ -338,18 +374,19 @@ int64_t futex_wake_syscall(process_t *process, uintptr_t user_address,
 	if(ret == 0 && maximum_count != 0) {
 		list_node_t *node = bucket->waiters.next;
 		while(node != &bucket->waiters && winner_count < maximum_count) {
-			futex_waiter_t *waiter = container_of(node, futex_waiter_t,
-				bucket_node);
+			futex_wait_operation_t *wait = container_of(node,
+				futex_wait_operation_t, bucket_node);
 			node = node->next;
-			if(!futex_key_matches(waiter, identity, user_address)) continue;
-			if(!sched_wait_win(waiter->thread, waiter->generation,
-					WAIT_RESULT_CONDITION))
+			if(!futex_key_matches(wait, identity, user_address)) continue;
+			if(!wait_operation_complete(&wait->operation,
+					WAIT_RESULT_CONDITION, 0))
 				continue;
-			list_remove(&waiter->bucket_node);
-			waiter->bucket_attached = false;
+			list_remove(&wait->bucket_node);
+			atomic_store(&wait->bucket_attached, 0, ATOMIC_RELEASE);
 			bucket->waiter_count--;
-			atomic_fetch_add(&waiter->readers, 1, ATOMIC_RELAXED);
-			winners[winner_count++] = waiter;
+			if(!wait_operation_get(&wait->operation))
+				panic("futex: winner lost operation reference");
+			winners[winner_count++] = wait;
 		}
 	}
 	ranked_spinlock_release(&bucket->lock, bucket_flags);
@@ -359,8 +396,8 @@ int64_t futex_wake_syscall(process_t *process, uintptr_t user_address,
 			test_backend.wake(winners[i], WAIT_RESULT_CONDITION);
 		else
 #endif
-			(void)sched_wait_wake(winners[i]->thread, winners[i]->generation);
-		atomic_sub_fetch(&winners[i]->readers, 1, ATOMIC_RELEASE);
+			(void)sched_wait_operation_wake(&winners[i]->operation);
+		wait_operation_put(&winners[i]->operation);
 	}
 	return ret == 0 ? (int64_t)winner_count : ret;
 }
@@ -379,15 +416,17 @@ void futex_address_space_invalidate_locked(address_space_t *address_space,
 		&address_space->futex_range_lock);
 	list_node_t *node = address_space->futex_waiters.next;
 	while(node != &address_space->futex_waiters) {
-		futex_waiter_t *waiter = container_of(node, futex_waiter_t, range_node);
+		futex_wait_operation_t *wait = container_of(node,
+			futex_wait_operation_t, range_node);
 		node = node->next;
-		if(waiter->address < start || waiter->address >= end) continue;
-		if(!sched_wait_win(waiter->thread, waiter->generation, result)) continue;
-		list_remove(&waiter->range_node);
-		waiter->range_attached = false;
+		if(wait->address < start || wait->address >= end) continue;
+		if(!wait_operation_complete(&wait->operation, result, 0)) continue;
+		list_remove(&wait->range_node);
+		atomic_store(&wait->range_attached, 0, ATOMIC_RELEASE);
 		address_space->futex_waiter_count--;
-		atomic_fetch_add(&waiter->readers, 1, ATOMIC_RELAXED);
-		list_append(&batch->waiters, &waiter->invalidation_node);
+		if(!wait_operation_get(&wait->operation))
+			panic("futex: invalidation lost operation reference");
+		list_append(&batch->waiters, &wait->batch_node);
 	}
 	ranked_spinlock_release(&address_space->futex_range_lock, flags);
 }
@@ -396,12 +435,13 @@ void futex_invalidation_complete(futex_invalidation_batch_t *batch) {
 	if(!batch) return;
 	list_node_t *node;
 	while((node = list_pop(&batch->waiters)) != NULL) {
-		futex_waiter_t *waiter = container_of(node, futex_waiter_t,
-			invalidation_node);
-		futex_waiter_detach_bucket(waiter);
-		thread_t *thread = waiter->thread;
-		uint64_t generation = waiter->generation;
-		atomic_sub_fetch(&waiter->readers, 1, ATOMIC_RELEASE);
-		(void)sched_wait_wake(thread, generation);
+		futex_wait_operation_t *wait = container_of(node,
+			futex_wait_operation_t, batch_node);
+		futex_detach_bucket(wait);
+		if(!atomic_load(&wait->bucket_attached, ATOMIC_ACQUIRE)
+				&& !atomic_load(&wait->range_attached, ATOMIC_ACQUIRE))
+			(void)wait_operation_participant_settle(&wait->source_participant);
+		(void)sched_wait_operation_wake(&wait->operation);
+		wait_operation_put(&wait->operation);
 	}
 }

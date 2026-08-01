@@ -106,7 +106,23 @@ static inline uintptr_t pci_bar_size_from_mask32(uint32_t mask, bool is_io) {
 
 uintptr_t pci_device_get_bar(pci_device_t *dev, uint8_t idx);
 bool pci_device_bar_is_high_half(const pci_device_t *dev, uint8_t idx);
-bool pci_device_get_bar_info(pci_device_t *dev, uint8_t idx, pci_bar_info_t *out);
+/*
+ * The first call for a BAR temporarily disables decode and bus mastering,
+ * writes all ones to size the BAR, restores hardware state, and caches the
+ * result. Later calls only read the cached result.
+ */
+bool pci_device_probe_bar_info(pci_device_t *dev, uint8_t idx,
+	pci_bar_info_t *out);
+
+#ifdef ZERO_HOST_TEST
+typedef struct pci_probe_test_backend {
+	uint32_t (*read)(uint16_t segment, uint8_t bus, uint8_t dev,
+		uint8_t func, uint16_t offset, int width);
+	void (*write)(uint16_t segment, uint8_t bus, uint8_t dev,
+		uint8_t func, uint16_t offset, uint32_t value, int width);
+} pci_probe_test_backend_t;
+void pci_probe_set_test_backend(const pci_probe_test_backend_t *backend);
+#endif
 
 uint32_t pci_read_config(
 		uint8_t bus, uint8_t dev, uint8_t func, uint16_t offset, int width);
@@ -130,6 +146,7 @@ int pci_enumerate_bus(device_t *parent, uint16_t segment, uint8_t bus);
 pci_device_t *pci_find_device(uint16_t segment, uint8_t bus, uint8_t dev,
 	uint8_t func);
 
-void pci_do_arch_init(void);
+/* Initialize architecture PCI config-space access before enumeration. */
+void pci_config_access_init_arch(void);
 
 #include_next <drv/pci.h>

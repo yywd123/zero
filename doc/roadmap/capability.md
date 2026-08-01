@@ -258,8 +258,9 @@ handle = ((uint64_t)generation << 32) | slot;
 
 - 当前内部 table 只开放 `CAP_TABLE_MAX_SLOTS=1024`，默认 occupied quota 为 256；32-bit slot
   只是稳定 handle ABI，未来替换 radix 层级不改变编码。
-- process right bit 18 和历史 `PROCESS_START` syscall 编号永久保留。bit 18 不属于
-  `CAP_RIGHT_PROCESS_ALL`，不能授予；syscall 稳定返回 `-ENOTSUP`。
+- process rights 命名空间中的 bit 18 和历史 `PROCESS_START` syscall 编号永久保留；前者不能作为
+  process authority 授予，后者作为低位 tombstone 返回 `-ENOSYS`。rights 是 object-local，其他对象
+  类型可在自身 epoch 中独立使用数值 bit 18。
 - thread V1 control rights 是 START、SUSPEND/RESUME、TERMINATE 和 INSPECT。该划分已进入 syscall
   ABI 测试，不再是未决设计。
 - 当前 table 不单独维护 retired-slot 计数器；slot 达到 generation 上限时会立即进入
@@ -407,7 +408,7 @@ ESCROW(message, attachment index)
 - blocking operation 需要稳定 authority guard；revoke 必须能结束依赖该 lineage 的无限 wait。
 
 精确内部 API 名称和数据结构不属于用户 ABI，但必须证明 prepared entry不可 lookup、abort资源
-闭合和 multi-attachment all-or-nothing。阶段 API 设计见 `doc/dev/phase3-v1-abi.md`。
+闭合和 multi-attachment all-or-nothing。历史阶段 API 设计见 `doc/abi/checkpoints/phase3-v1.md`。
 
 ### Escrow Ownership 收敛 Gate
 
@@ -426,19 +427,20 @@ ESCROW(message, attachment index)
 - transport publication callback不得在全局derivation lock下执行可能失败或获取未知锁的操作。
 - accounting provenance和MOVE transfer reservation由escrow/accounting ticket拥有，不扩散到transport。
 
-该重构不改变Phase 3 V1 attachment wire ABI；它是扩大capability IPC能力的实现Gate。
+该重构不要求改变当前Experimental Endpoint epoch 1 descriptor；若最终需要不兼容ABI变化则推进epoch。它是
+扩大capability IPC能力的实现Gate。
 
 ### Owner-Death Lifetime Anchor
 
-状态：`REQUIRED BEFORE SECOND OBJECT TYPE`
+状态：`IMPLEMENTED`
 
-当前只有endpoint需要process-owner death binding，因此process中的object-type-specific owner registry可
-作为V1实现。出现第二种owner-bound kobject前，必须引入通用lifetime anchor/death subscription：
+通用`lifetime_anchor`/`lifetime_subscription`已经实现并由Endpoint和Experimental Device claim共同使用：
 
 - process只发布anchor death，不认识每一种被绑定对象类型。
 - concrete object通过subscription定义shutdown/detach policy。
 - capability transfer与lifetime binding保持正交，转移handle不自动改变owner。
-- process teardown不得继续增长`owned_endpoints/owned_notifications/owned_*`式类型列表。
+- process teardown不得重新增长`owned_endpoints/owned_notifications/owned_*`式类型列表。
+- death callback可返回cleanup debt；process finalization等待subscription显式完成并drain。
 
 ### 采用原因
 

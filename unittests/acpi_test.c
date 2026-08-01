@@ -77,6 +77,10 @@ bool acpi_test(void) {
 	TEST_CHECK(!acpi_pci_adr_decode(0x00000008, &pci_device, &pci_function));
 	TEST_CHECK(!acpi_pci_adr_decode(1ULL << 32, &pci_device, &pci_function));
 	TEST_CHECK(!acpi_pci_adr_decode(0, NULL, &pci_function));
+	TEST_CHECK(acpi_pci_adr_context_valid(true, true, true));
+	TEST_CHECK(!acpi_pci_adr_context_valid(false, true, true));
+	TEST_CHECK(!acpi_pci_adr_context_valid(true, false, true));
+	TEST_CHECK(!acpi_pci_adr_context_valid(true, true, false));
 
 	uint8_t topology_storage[sizeof(struct acpi_madt)
 		+ 2 * sizeof(struct acpi_madt_ioapic)
@@ -131,17 +135,23 @@ bool acpi_test(void) {
 	uint32_t routed_gsi;
 	uint16_t routed_flags;
 	TEST_CHECK(acpi_madt_route_isa_irq(&topology, 9,
-		ACPI_MADT_POLARITY_ACTIVE_HIGH | ACPI_MADT_TRIGGERING_EDGE,
 		&routed_gsi, &routed_flags) == 0);
 	TEST_CHECK(routed_gsi == 25);
 	TEST_CHECK(routed_flags == (ACPI_MADT_POLARITY_ACTIVE_LOW
 		| ACPI_MADT_TRIGGERING_LEVEL));
 	TEST_CHECK(acpi_madt_route_isa_irq(&topology, 0,
-		ACPI_MADT_POLARITY_ACTIVE_HIGH | ACPI_MADT_TRIGGERING_EDGE,
 		&routed_gsi, &routed_flags) == 0);
 	TEST_CHECK(routed_gsi == 2);
 	TEST_CHECK(routed_flags == (ACPI_MADT_POLARITY_ACTIVE_HIGH
 		| ACPI_MADT_TRIGGERING_EDGE));
+	TEST_CHECK(acpi_madt_route_isa_irq(&topology, 3,
+		&routed_gsi, &routed_flags) == 0);
+	TEST_CHECK(routed_gsi == 3 && routed_flags
+		== (ACPI_MADT_POLARITY_ACTIVE_HIGH | ACPI_MADT_TRIGGERING_EDGE));
+	TEST_CHECK(acpi_madt_route_sci_irq(&topology, 3,
+		&routed_gsi, &routed_flags) == 0);
+	TEST_CHECK(routed_gsi == 3 && routed_flags
+		== (ACPI_MADT_POLARITY_ACTIVE_LOW | ACPI_MADT_TRIGGERING_LEVEL));
 
 	iso1->flags = 2; /* Reserved polarity encoding. */
 	TEST_CHECK(acpi_madt_parse_interrupt_topology(madt, &topology) == -EINVAL);

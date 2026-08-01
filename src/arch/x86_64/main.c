@@ -8,6 +8,9 @@
 #endif
 #include <kernel/sched.h>
 #include <kernel/syscall.h>
+#include <kernel/deferred_cleanup.h>
+#include <kernel/device_catalog_bootstrap.h>
+#include <kernel/device_claim_profile_backend.h>
 #ifndef QEMU_INTEGRATION_TEST
 #include <kernel/production_init.h>
 #endif
@@ -21,7 +24,7 @@
 #include <utils/memutils.h>
 #include <utils/debug.h>
 
-#include <kernel_meta.h>
+#include <kernel/meta.h>
 
 #include <acpi/acpi.h>
 #include <uacpi/sleep.h>
@@ -34,25 +37,6 @@ static guarded_stack_mapping_t bsp_bootstrap_stack;
 	void (*entry)(char *), char *argument, uintptr_t stack_top);
 
 [[noreturn]] static void kernel_main_guarded(char *load_options);
-
-void *efi_get_vendor_table(guid_t *vendor) {
-	efi_system_table_t *st = g_efi_system_table;
-	if(!st || !vendor || !st->conf_tables) return NULL;
-	if(st->conf_table_nentries
-			> SIZE_MAX / sizeof(efi_configuration_table_t))
-		return NULL;
-
-	void *table = NULL;
-	uint64_t n = st->conf_table_nentries;
-	for(uint64_t i = 0; i < n; ++i) {
-		if(memcmp(&st->conf_tables[i].guid, vendor, sizeof(guid_t))) continue;
-
-		table = st->conf_tables[i].table;
-		break;
-	}
-
-	return table ? vmem_higher_half_ptr(table) : NULL;
-}
 
 void show_mem_usage(const char *msg) {
 	uint64_t total = buddy_total_pages();
@@ -128,6 +112,10 @@ restore_interrupts:
 	show_mem_usage("post acpi_load_namespace");
 
 	acpi_discover_devices();
+	device_discovery_publication_t com2_publication;
+	device_claim_profile_com2_publication(&com2_publication);
+	if(device_catalog_bootstrap_publish(&com2_publication) != 0)
+		panic("kernel: failed to publish x86 COM2 device profile");
 
 	driver_init_all();
 
@@ -148,7 +136,7 @@ restore_interrupts:
 #endif
 
 	while(1) {
-		sched_reap(IDLE_REAPER_BUDGET);
+		kernel_reap_deferred(IDLE_REAPER_BUDGET);
 		asm volatile("hlt");
 	}
 }

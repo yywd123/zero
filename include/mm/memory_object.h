@@ -28,11 +28,6 @@
 #include <utils/list.h>
 #include <utils/lock.h>
 
-/* 用户态虚拟地址范围 */
-#define USER_VADDR_MIN 0x0000000000010000ULL   /* 64 KiB null guard */
-#define USER_VADDR_TOP USER_CANONICAL_TOP
-#define USER_VADDR_MAX (USER_VADDR_TOP - MEM_2M)  /* 2 MiB top guard */
-
 typedef struct memory_object {
 	kobject_t object;                /* capability 强引用和公共类型 */
 	size_t size;                    /* 逻辑大小 */
@@ -48,11 +43,6 @@ typedef struct memory_object {
 
 struct memory_slice;
 
-/*
- * 检查数值范围是否在用户态虚拟地址空间内
- * 不检查页映射或权限
- */
-bool user_vaddr_range_allowed(uintptr_t vaddr, size_t size);
 /*
  * 创建 memory object,分配 metadata 但不分配物理页
  * 当前 metadata 受 KMALLOC_MAX_OBJECT_SIZE 限制，64-bit 构建最多 128 页（512 KiB）。
@@ -119,11 +109,6 @@ int memory_object_unmap_range_in(memory_object_t *object,
 int memory_object_unmap_in_quiescent(memory_object_t *object,
 	address_space_t *address_space);
 int memory_object_unmap(memory_object_t *object);
-/* 取消 process 地址空间中的一个 mapping；没有 mapping 时返回 -ENOENT。 */
-int memory_object_unmap_address_space_first(address_space_t *address_space);
-/* 仅供已 QUIESCENT address space 的唯一 finalizer 批量摘除 mapping。 */
-int memory_object_unmap_address_space_first_quiescent(
-	address_space_t *address_space);
 /*
  * 为页范围设置 seal 标志seal 只能增加不能撤销
  * 返回: 0 成功,-EINVAL 参数或 seal 无效,-ERANGE 范围越界,-EBUSY 当前为 writable mapping,

@@ -1,8 +1,5 @@
 #pragma once
 
-#include <utils/debug.h>
-#include <mm/pmem.h>
-
 /*  全局寄存器  */
 #define AHCI_CAP 0x00
 #define AHCI_GHC 0x04

@@ -1,10 +1,11 @@
 #pragma once
 
 #include <utils/list.h>
-#include <mm/resource.h>
+#include <kernel/device_resource.h>
 
 struct uacpi_namespace_node;
 struct device;
+typedef void (*device_dump_details_t)(const struct device *dev);
 
 typedef struct driver {
   const char *name;
@@ -45,6 +46,8 @@ typedef struct device {
   void *driver_data;
 
   struct uacpi_namespace_node *acpi_node;
+	device_dump_details_t dump_bus_details;
+	device_dump_details_t dump_firmware_details;
 
   struct resource *resources;
   int nr_resources;
@@ -56,3 +59,6 @@ typedef struct device {
 int device_init(device_t *dev, const char *name, bus_t *bus);
 void device_deinit(device_t *dev);
 void device_dump_tree(device_t *root);
+#ifdef ZERO_HOST_TEST
+void device_test_invoke_dump_details(const device_t *dev);
+#endif

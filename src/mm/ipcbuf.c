@@ -51,7 +51,7 @@ static int ipcbuf_mapping_validate(address_space_t *address_space,
 			|| (vaddr & MEM_4KMASK) || nr_pages > SIZE_MAX / MEM_4K)
 		return -EINVAL;
 	size_t length = nr_pages * MEM_4K;
-	if(!user_vaddr_range_allowed(vaddr, length)) return -EFAULT;
+	if(!address_space_user_range_allowed(vaddr, length)) return -EFAULT;
 	return 0;
 }
 

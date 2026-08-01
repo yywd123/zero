@@ -51,13 +51,52 @@ typedef struct capability_node {
 	capability_batch_transaction_t *escrow_owner;
 	uint8_t escrow_index;
 	bool revoked;
+	bool detach_owned;
 	list_node_t dependencies;
 } capability_node_t;
+
+typedef struct capability_publication_cleanup {
+	list_node_t nodes;
+	list_node_t completed_dependencies;
+	kobject_t *consume_object;
+	capability_publication_terminal_t terminal;
+	void *terminal_context;
+	int terminal_error;
+} capability_publication_cleanup_t;
 
 static ranked_spinlock_t capability_derivation_lock =
 	RANKED_SPINLOCK_INITIALIZER(
 		LOCK_RANK_CAP_DERIVATION, "capability.derivation");
 static uint64_t capability_next_authority_incarnation = 1;
+static void capability_cleanup_nodes(list_node_t *cleanup);
+static void capability_dependency_wake_completed(list_node_t *completed);
+static void capability_publication_abort_transaction_locked(
+	capability_publication_transaction_t *transaction, int terminal_error,
+	capability_publication_cleanup_t *cleanup);
+static void capability_publication_abort_set_locked(
+	capability_publication_reservation_set_t *set, int terminal_error,
+	capability_publication_cleanup_t *cleanup);
+static void capability_publication_release_roots(
+	capability_publication_transaction_t *transaction);
+
+static void capability_publication_cleanup_init(
+		capability_publication_cleanup_t *cleanup) {
+	list_init(&cleanup->nodes);
+	list_init(&cleanup->completed_dependencies);
+	cleanup->consume_object = NULL;
+	cleanup->terminal = NULL;
+	cleanup->terminal_context = NULL;
+	cleanup->terminal_error = 0;
+}
+
+static void capability_publication_cleanup_finish(
+		capability_publication_cleanup_t *cleanup) {
+	capability_dependency_wake_completed(&cleanup->completed_dependencies);
+	capability_cleanup_nodes(&cleanup->nodes);
+	if(cleanup->consume_object) kobject_put(cleanup->consume_object);
+	if(cleanup->terminal)
+		cleanup->terminal(cleanup->terminal_context, cleanup->terminal_error);
+}
 #ifdef ZERO_HOST_TEST
 static capability_test_backend_t test_backend;
 
@@ -150,7 +189,8 @@ static int capability_prepare_slots(capability_table_t *table, uint32_t count) {
 			for(uint32_t index = 0; index < CAP_TABLE_LEAF_ENTRIES; index++) {
 				if(root == 0 && index == 0) continue;
 				capability_entry_t *entry = &leaf->entries[index];
-				if(entry->state != CAP_SLOT_FREE) continue;
+				if(entry->state != CAP_SLOT_FREE
+						&& entry->state != CAP_SLOT_TOMBSTONE) continue;
 				if(entry->generation >= CAP_GENERATION_MAX) {
 					entry->state = CAP_SLOT_RETIRED;
 					continue;
@@ -190,7 +230,17 @@ static int capability_prepare_slot(capability_table_t *table) {
 
 static int capability_entry_validate(capability_entry_t *entry,
 	uint32_t generation) {
-	if(!entry || entry->state == CAP_SLOT_FREE) return -EBADF;
+	if(!entry) return -EBADF;
+	if(entry->state == CAP_SLOT_TOMBSTONE) {
+		if(entry->generation == generation && entry->last_detach_error != 0)
+			return entry->last_detach_error;
+		return -ESTALE;
+	}
+	if(entry->state == CAP_SLOT_FREE) {
+		if(entry->generation == generation && entry->last_detach_error != 0)
+			return entry->last_detach_error;
+		return -EBADF;
+	}
 	if(entry->generation != generation || entry->state == CAP_SLOT_RETIRED)
 		return -ESTALE;
 	if(entry->state == CAP_SLOT_RESERVED) return -EAGAIN;
@@ -214,7 +264,8 @@ static int capability_reserve_slot_locked(capability_table_t *table,
 			% (CAP_TABLE_MAX_SLOTS - 1));
 		capability_entry_t *entry = capability_entry_at(table, slot);
 		if(!entry) continue;
-		if(entry->state != CAP_SLOT_FREE) continue;
+		if(entry->state != CAP_SLOT_FREE
+				&& entry->state != CAP_SLOT_TOMBSTONE) continue;
 
 		if(entry->generation >= CAP_GENERATION_MAX) {
 			entry->state = CAP_SLOT_RETIRED;
@@ -250,6 +301,10 @@ static void capability_release_slot_locked(capability_table_t *table,
 	entry->rights = 0;
 	entry->flags = 0;
 	entry->derivation = NULL;
+	entry->reserved_owner = NULL;
+	entry->reservation_kind = CAP_RESERVATION_NONE;
+	entry->reserved_index = 0;
+	entry->reservation_charged = false;
 	entry->state = entry->generation >= CAP_GENERATION_MAX
 		? CAP_SLOT_RETIRED : CAP_SLOT_FREE;
 	table->occupied--;
@@ -257,6 +312,14 @@ static void capability_release_slot_locked(capability_table_t *table,
 			&& resource_account_debit(table->resource_account,
 				table->resource_category, 1) != 0)
 		panic("capability: resource entry underflow");
+}
+
+static void capability_tombstone_slot_locked(capability_table_t *table,
+		capability_entry_t *entry, int terminal_error, bool debit_account) {
+	capability_release_slot_locked(table, entry, debit_account);
+	entry->state = entry->generation >= CAP_GENERATION_MAX
+		? CAP_SLOT_RETIRED : CAP_SLOT_TOMBSTONE;
+	entry->last_detach_error = terminal_error;
 }
 
 static int capability_attenuation_validate(uint64_t source_rights,
@@ -405,7 +468,8 @@ static void capability_node_attach(capability_node_t *node,
 static void capability_node_schedule_prune(capability_node_t *node,
 		list_node_t *cleanup) {
 	while(node && node->location == CAP_NODE_NOWHERE
-			&& list_empty(&node->children) && list_empty(&node->dependencies)) {
+			&& !node->detach_owned && list_empty(&node->children)
+			&& list_empty(&node->dependencies)) {
 		capability_node_t *parent = node->parent;
 		if(parent) list_remove(&node->sibling_node);
 		node->parent = NULL;
@@ -432,6 +496,34 @@ static void capability_dependency_complete_locked(capability_node_t *node,
 		atomic_add_fetch(&dependency->readers, 1, ATOMIC_RELAXED);
 		list_append(completed, &dependency->node);
 	}
+}
+
+static bool capability_dependency_available(
+		const capability_dependency_t *dependency) {
+	return dependency && !dependency->attached
+		&& dependency->authority_node == 0
+		&& atomic_load(&dependency->readers, ATOMIC_ACQUIRE) == 0
+		&& dependency->node.next == &dependency->node
+		&& dependency->node.prev == &dependency->node;
+}
+
+static void capability_publication_attach_dependency_locked(
+		capability_publication_install_t *install, capability_node_t *node) {
+	capability_dependency_t *dependency = install->dependency;
+	if(!dependency) return;
+	dependency->authority_node = (uintptr_t)node;
+	dependency->table = install->table;
+	dependency->handle = install->handle;
+	dependency->authority = (capability_authority_ref_t) {
+		.object = node->object,
+		.incarnation = node->authority_incarnation,
+	};
+	dependency->wake = install->dependency_wake;
+	dependency->wake_context = install->dependency_wake_context;
+	dependency->mode = CAPABILITY_DEPENDENCY_ALL_DETACHES;
+	atomic_store(&dependency->terminal_error, 0, ATOMIC_RELEASE);
+	dependency->attached = true;
+	list_append(&node->dependencies, &dependency->node);
 }
 
 static void capability_dependency_wake_completed(list_node_t *completed) {
@@ -507,12 +599,87 @@ void capability_table_destroy(capability_table_t *table) {
 	irq_flags_t derivation_irq_flags = ranked_spinlock_acquire(&capability_derivation_lock);
 	irq_flags_t table_irq_flags = ranked_spinlock_acquire(&table->lock);
 	table->accepting = false;
+	while(1) {
+		void *publication_owner = NULL;
+		capability_reservation_kind_t publication_kind = CAP_RESERVATION_NONE;
+		for(uint32_t root = 0; root < CAP_TABLE_ROOT_ENTRIES
+				&& !publication_owner; root++) {
+			capability_leaf_t *leaf = table->leaves[root];
+			if(!leaf) continue;
+			for(uint32_t index = 0; index < CAP_TABLE_LEAF_ENTRIES; index++) {
+				capability_entry_t *entry = &leaf->entries[index];
+				if(entry->state != CAP_SLOT_RESERVED
+						|| (entry->reservation_kind
+							!= CAP_RESERVATION_PUBLICATION_TRANSACTION
+							&& entry->reservation_kind
+								!= CAP_RESERVATION_PUBLICATION_SET))
+					continue;
+				publication_owner = entry->reserved_owner;
+				publication_kind = entry->reservation_kind;
+				break;
+			}
+		}
+		if(!publication_owner) break;
+		ranked_spinlock_release(&table->lock, table_irq_flags);
+		capability_publication_cleanup_t publication_cleanup;
+		capability_publication_cleanup_init(&publication_cleanup);
+		if(publication_kind == CAP_RESERVATION_PUBLICATION_TRANSACTION) {
+			capability_publication_transaction_t *transaction
+				= publication_owner;
+			if(transaction->state != CAP_PUBLICATION_PREPARED
+					&& transaction->state != CAP_PUBLICATION_ADMITTED)
+				panic("capability: inactive publication owns reservation");
+			capability_publication_abort_transaction_locked(transaction,
+				-ECANCELED, &publication_cleanup);
+		} else {
+			capability_publication_reservation_set_t *set = publication_owner;
+			if(set->state != CAP_PUBLICATION_RESERVATION_PREPARED
+					&& set->state != CAP_PUBLICATION_RESERVATION_ADOPTING)
+				panic("capability: inactive publication set owns reservation");
+			capability_publication_abort_set_locked(set, -ECANCELED,
+				&publication_cleanup);
+		}
+		ranked_spinlock_release(&capability_derivation_lock,
+			derivation_irq_flags);
+		capability_publication_cleanup_finish(&publication_cleanup);
+		derivation_irq_flags = ranked_spinlock_acquire(
+			&capability_derivation_lock);
+		table_irq_flags = ranked_spinlock_acquire(&table->lock);
+	}
 
 	for(uint32_t root = 0; root < CAP_TABLE_ROOT_ENTRIES; root++) {
 		capability_leaf_t *leaf = table->leaves[root];
 		if(!leaf) continue;
 		for(uint32_t index = 0; index < CAP_TABLE_LEAF_ENTRIES; index++) {
 			capability_entry_t *entry = &leaf->entries[index];
+			if(entry->state == CAP_SLOT_RESERVED) {
+				if(entry->reservation_kind != CAP_RESERVATION_IPC_RECEIVE)
+					panic("capability: unsupported reserved owner during destroy");
+				capability_batch_receive_t *receive = entry->reserved_owner;
+				uint32_t slot = (root << CAP_TABLE_LEAF_BITS) | index;
+				if(!receive || !receive->transaction
+						|| receive->target_table != table
+						|| entry->reserved_index >= receive->count
+						|| receive->handles[entry->reserved_index]
+							!= cap_handle_make(slot, entry->generation))
+					panic("capability: reserved slot lost receive owner");
+				if(receive->state == CAP_BATCH_RECEIVE_RESERVED) {
+					capability_batch_transaction_t *transaction
+						= receive->transaction;
+					if(!transaction->receive_reserved
+							|| transaction->active_receive != receive)
+						panic("capability: reserved receive transaction mismatch");
+					transaction->receive_reserved = false;
+					transaction->active_receive = NULL;
+					receive->state = CAP_BATCH_RECEIVE_CLOSED;
+				} else if(receive->state != CAP_BATCH_RECEIVE_CLOSED) {
+					panic("capability: reserved slot has inactive receive");
+				}
+				bool charged = entry->reservation_charged;
+				capability_release_slot_locked(table, entry, charged);
+				entry->last_detach_error = -EBADF;
+				continue;
+			}
 			if(entry->state != CAP_SLOT_OCCUPIED || !entry->derivation) continue;
 			capability_node_t *node = entry->derivation;
 			capability_dependency_complete_locked(node, -EBADF,
@@ -577,13 +744,14 @@ int capability_install(capability_table_t *table, kobject_t *object,
 static int capability_lookup_mode(capability_table_t *table, cap_handle_t handle,
 	kobject_type_t expected_type, uint64_t required_rights,
 	uint32_t requested_flags, bool validate_flags, bool require_live,
-	kobject_t **out_object) {
+	kobject_t **out_object, uint64_t *out_rights) {
 	if(!table || !out_object || handle == CAP_HANDLE_INVALID
 			|| required_rights == 0
 			|| (validate_flags && (requested_flags & ~CAP_ENTRY_FLAGS_MASK)))
 		return -EINVAL;
 
 	*out_object = NULL;
+	if(out_rights) *out_rights = 0;
 
 	irq_flags_t derivation_irq_flags = ranked_spinlock_acquire(&capability_derivation_lock);
 	irq_flags_t table_irq_flags = ranked_spinlock_acquire(&table->lock);
@@ -601,7 +769,10 @@ static int capability_lookup_mode(capability_table_t *table, cap_handle_t handle
 	} else if(ret == 0 && !kobject_try_get(entry->object)) {
 		ret = -EPIPE;
 	}
-	if(ret == 0) *out_object = entry->object;
+	if(ret == 0) {
+		*out_object = entry->object;
+		if(out_rights) *out_rights = entry->rights;
+	}
 
 	ranked_spinlock_release(&table->lock, table_irq_flags);
 	ranked_spinlock_release(&capability_derivation_lock, derivation_irq_flags);
@@ -612,7 +783,15 @@ int capability_lookup(capability_table_t *table, cap_handle_t handle,
 	kobject_type_t expected_type, uint64_t required_rights,
 	kobject_t **out_object) {
 	return capability_lookup_mode(table, handle, expected_type, required_rights,
-		0, false, true, out_object);
+		0, false, true, out_object, NULL);
+}
+
+int capability_lookup_with_rights(capability_table_t *table,
+		cap_handle_t handle, kobject_type_t expected_type,
+		uint64_t required_rights, kobject_t **out_object, uint64_t *out_rights) {
+	if(!out_rights) return -EINVAL;
+	return capability_lookup_mode(table, handle, expected_type, required_rights,
+		0, false, true, out_object, out_rights);
 }
 
 int capability_lookup_attenuated(capability_table_t *table,
@@ -620,14 +799,72 @@ int capability_lookup_attenuated(capability_table_t *table,
 		uint64_t required_rights, uint32_t requested_flags,
 		kobject_t **out_object) {
 	return capability_lookup_mode(table, handle, expected_type, required_rights,
-		requested_flags, true, true, out_object);
+		requested_flags, true, true, out_object, NULL);
 }
 
 int capability_lookup_inspect(capability_table_t *table, cap_handle_t handle,
-	kobject_type_t expected_type, uint64_t required_rights,
-	kobject_t **out_object) {
+		kobject_type_t expected_type, uint64_t required_rights,
+		kobject_t **out_object) {
 	return capability_lookup_mode(table, handle, expected_type, required_rights,
-		0, false, false, out_object);
+		0, false, false, out_object, NULL);
+}
+
+int capability_consume(capability_table_t *table, cap_handle_t handle,
+		kobject_type_t expected_type, uint64_t required_rights,
+		const capability_authority_ref_t *authority,
+		capability_detach_t *out_detach) {
+	if(!table || !out_detach || handle == CAP_HANDLE_INVALID
+			|| required_rights == 0) return -EINVAL;
+	memset(out_detach, 0, sizeof(*out_detach));
+	list_node_t completed_dependencies;
+	list_init(&completed_dependencies);
+
+	irq_flags_t derivation_irq_flags = ranked_spinlock_acquire(
+		&capability_derivation_lock);
+	irq_flags_t table_irq_flags = ranked_spinlock_acquire(&table->lock);
+	capability_entry_t *entry = capability_entry_at(table,
+		cap_handle_slot(handle));
+	int ret = capability_entry_validate(entry, cap_handle_generation(handle));
+	if(ret == 0 && entry->object->type != expected_type) ret = -EINVAL;
+	if(ret == 0 && (required_rights & ~entry->rights)) ret = -EPERM;
+	if(ret == 0 && authority && (!authority->object
+			|| entry->object != authority->object
+			|| entry->derivation->authority_incarnation
+				!= authority->incarnation)) ret = -EKEYREVOKED;
+	if(ret == 0 && !kobject_try_get_live(entry->object)) ret = -EPIPE;
+	if(ret == 0) {
+		capability_node_t *node = entry->derivation;
+		capability_dependency_complete_locked(node, -EBADF,
+			&completed_dependencies);
+		node->location = CAP_NODE_NOWHERE;
+		node->table = NULL;
+		node->detach_owned = true;
+		capability_release_slot_locked(table, entry, true);
+		entry->last_detach_error = -EBADF;
+		out_detach->object = node->object;
+		out_detach->derivation = (uintptr_t)node;
+	}
+	ranked_spinlock_release(&table->lock, table_irq_flags);
+	ranked_spinlock_release(&capability_derivation_lock, derivation_irq_flags);
+	capability_dependency_wake_completed(&completed_dependencies);
+	return ret;
+}
+
+void capability_detach_release(capability_detach_t *detach) {
+	if(!detach || !detach->object || !detach->derivation) return;
+	capability_node_t *node = (capability_node_t *)detach->derivation;
+	list_node_t cleanup;
+	list_init(&cleanup);
+	irq_flags_t derivation_irq_flags = ranked_spinlock_acquire(
+		&capability_derivation_lock);
+	if(!node->detach_owned)
+		panic("capability: detached ownership released twice");
+	node->detach_owned = false;
+	capability_node_schedule_prune(node, &cleanup);
+	ranked_spinlock_release(&capability_derivation_lock, derivation_irq_flags);
+	kobject_put(detach->object);
+	capability_cleanup_nodes(&cleanup);
+	memset(detach, 0, sizeof(*detach));
 }
 
 int capability_close(capability_table_t *table, cap_handle_t handle) {
@@ -848,8 +1085,17 @@ static void capability_revoke_subtree_locked(capability_node_t *node,
 		node->escrow_owner = NULL;
 	}
 
-	capability_node_unaccount(node);
-	list_append(cleanup, &node->cleanup_node);
+	if(node->detach_owned) {
+		/* A consume winner owns this node until capability_detach_release(). */
+		capability_node_unaccount(node);
+		node->authority_root = node;
+		node->authority_nodes = 1;
+		node->parent = NULL;
+		node->revoked = true;
+	} else {
+		capability_node_unaccount(node);
+		list_append(cleanup, &node->cleanup_node);
+	}
 }
 
 int capability_revoke(capability_table_t *table, cap_handle_t handle) {
@@ -1015,6 +1261,33 @@ void capability_dependency_detach(capability_dependency_t *dependency) {
 		asm volatile("pause");
 }
 
+bool capability_dependency_try_detach(capability_dependency_t *dependency) {
+	if(!dependency) return true;
+	irq_flags_t derivation_irq_flags = ranked_spinlock_acquire(
+		&capability_derivation_lock);
+	if(atomic_load(&dependency->readers, ATOMIC_ACQUIRE) != 0) {
+		ranked_spinlock_release(&capability_derivation_lock,
+			derivation_irq_flags);
+		return false;
+	}
+	if(!dependency->attached) {
+		ranked_spinlock_release(&capability_derivation_lock,
+			derivation_irq_flags);
+		return true;
+	}
+	capability_node_t *node = (capability_node_t *)dependency->authority_node;
+	list_remove(&dependency->node);
+	list_init(&dependency->node);
+	dependency->attached = false;
+	dependency->authority_node = 0;
+	list_node_t cleanup;
+	list_init(&cleanup);
+	capability_node_schedule_prune(node, &cleanup);
+	ranked_spinlock_release(&capability_derivation_lock, derivation_irq_flags);
+	capability_cleanup_nodes(&cleanup);
+	return true;
+}
+
 int capability_dependency_error(const capability_dependency_t *dependency) {
 	return dependency
 		? atomic_load(&dependency->terminal_error, ATOMIC_ACQUIRE) : -EINVAL;
@@ -1069,7 +1342,7 @@ int capability_batch_prepare(capability_table_t *source_table,
 	irq_flags_t derivation_irq_flags = ranked_spinlock_acquire(
 		&capability_derivation_lock);
 	irq_flags_t table_irq_flags = ranked_spinlock_acquire(&source_table->lock);
-	int ret = 0;
+	int ret = source_table->accepting ? 0 : -EPIPE;
 	for(uint32_t i = 0; i < count && ret == 0; i++) {
 		capability_batch_record_t *record = &transaction->records[i];
 		ret = record->item.mode == CAP_BATCH_COPY
@@ -1118,43 +1391,64 @@ invalid:
 }
 
 void capability_batch_abort(capability_batch_transaction_t *transaction) {
-	if(!transaction || transaction->state == CAP_BATCH_TRANSACTION_ESCROW
-			|| transaction->state == CAP_BATCH_TRANSACTION_CLOSED)
+	if(!transaction) return;
+	irq_flags_t derivation_irq_flags = ranked_spinlock_acquire(
+		&capability_derivation_lock);
+	if(transaction->state == CAP_BATCH_TRANSACTION_COMMITTING
+			|| transaction->state == CAP_BATCH_TRANSACTION_ESCROW
+			|| transaction->state == CAP_BATCH_TRANSACTION_CLOSED) {
+		ranked_spinlock_release(&capability_derivation_lock,
+			derivation_irq_flags);
 		return;
+	}
+	transaction->state = CAP_BATCH_TRANSACTION_CLOSED;
+	ranked_spinlock_release(&capability_derivation_lock,
+		derivation_irq_flags);
 	capability_batch_release_authorities(transaction);
 	for(uint32_t i = 0; i < transaction->count; i++) {
 		capability_node_t *node = transaction->records[i].allocated_node;
 		if(node) kfree(node);
 	}
-	transaction->state = CAP_BATCH_TRANSACTION_CLOSED;
 }
 
 int capability_batch_take_prepared(capability_batch_transaction_t *destination,
 		capability_batch_transaction_t *source) {
-	if(!destination || !source || destination == source
-			|| source->state != CAP_BATCH_TRANSACTION_PREPARED
+	if(!destination || !source || destination == source) return -EINVAL;
+	irq_flags_t derivation_irq_flags = ranked_spinlock_acquire(
+		&capability_derivation_lock);
+	if(source->state != CAP_BATCH_TRANSACTION_PREPARED
 			|| (destination->state != CAP_BATCH_TRANSACTION_EMPTY
 				&& (destination->state != CAP_BATCH_TRANSACTION_CLOSED
-					|| destination->source_table || destination->count != 0)))
+					|| destination->source_table || destination->count != 0))) {
+		ranked_spinlock_release(&capability_derivation_lock,
+			derivation_irq_flags);
 		return -EINVAL;
+	}
 	*destination = *source;
 	memset(source, 0, sizeof(*source));
 	source->state = CAP_BATCH_TRANSACTION_CLOSED;
+	ranked_spinlock_release(&capability_derivation_lock,
+		derivation_irq_flags);
 	return 0;
 }
 
 int capability_batch_commit_send(capability_batch_transaction_t *transaction,
 		capability_batch_publish_t publish, void *context) {
-	if(!transaction || transaction->state != CAP_BATCH_TRANSACTION_PREPARED
-			|| !publish)
+	if(!transaction || !publish)
 		return -EINVAL;
 	capability_table_t *source_table = transaction->source_table;
 	irq_flags_t derivation_irq_flags = ranked_spinlock_acquire(
 		&capability_derivation_lock);
+	if(transaction->state != CAP_BATCH_TRANSACTION_PREPARED) {
+		ranked_spinlock_release(&capability_derivation_lock,
+			derivation_irq_flags);
+		return -EINVAL;
+	}
+	transaction->state = CAP_BATCH_TRANSACTION_COMMITTING;
 	irq_flags_t table_irq_flags = ranked_spinlock_acquire(&source_table->lock);
 	list_node_t completed_dependencies;
 	list_init(&completed_dependencies);
-	int ret = 0;
+	int ret = source_table->accepting ? 0 : -EPIPE;
 	uint32_t initialized = 0;
 
 	for(uint32_t i = 0; i < transaction->count && ret == 0; i++) {
@@ -1181,18 +1475,22 @@ int capability_batch_commit_send(capability_batch_transaction_t *transaction,
 		if(ret == 0) initialized = i + 1;
 	}
 	if(ret != 0) {
+		kobject_t *rollback_objects[CAP_BATCH_MAX_ATTACHMENTS] = {0};
 		for(uint32_t i = 0; i < initialized; i++) {
 			capability_node_t *node = transaction->records[i].allocated_node;
 			if(!node || !node->parent) continue;
 			list_remove(&node->sibling_node);
 			node->parent = NULL;
 			capability_node_unaccount(node);
-			kobject_put(node->object);
+			rollback_objects[i] = node->object;
 			node->object = NULL;
 		}
+		transaction->state = CAP_BATCH_TRANSACTION_PREPARED;
 		ranked_spinlock_release(&source_table->lock, table_irq_flags);
 		ranked_spinlock_release(&capability_derivation_lock,
 			derivation_irq_flags);
+		for(uint32_t i = 0; i < initialized; i++)
+			if(rollback_objects[i]) kobject_put(rollback_objects[i]);
 		return ret;
 	}
 
@@ -1238,6 +1536,9 @@ int capability_batch_receive_prepare(capability_batch_transaction_t *transaction
 	if(!transaction || !target_table || !receive || !out_handles)
 		return -EINVAL;
 	memset(receive, 0, sizeof(*receive));
+	receive->transaction = transaction;
+	receive->target_table = target_table;
+	receive->count = transaction->count;
 	for(uint32_t i = 0; i < CAP_BATCH_MAX_ATTACHMENTS; i++)
 		out_handles[i] = CAP_HANDLE_INVALID;
 	irq_flags_t derivation_irq_flags = ranked_spinlock_acquire(
@@ -1266,6 +1567,10 @@ int capability_batch_receive_prepare(capability_batch_transaction_t *transaction
 			charge, &entry, &slot);
 		if(ret != 0) break;
 		receive->handles[reserved] = cap_handle_make(slot, entry->generation);
+		entry->reserved_owner = receive;
+		entry->reservation_kind = CAP_RESERVATION_IPC_RECEIVE;
+		entry->reserved_index = reserved;
+		entry->reservation_charged = charge;
 	}
 	if(ret != 0) {
 		for(uint32_t i = 0; i < reserved; i++) {
@@ -1277,15 +1582,12 @@ int capability_batch_receive_prepare(capability_batch_transaction_t *transaction
 	} else {
 		transaction->receive_reserved = true;
 		transaction->active_receive = receive;
+		receive->state = CAP_BATCH_RECEIVE_RESERVED;
 	}
 	ranked_spinlock_release(&target_table->lock, table_irq_flags);
 	ranked_spinlock_release(&capability_derivation_lock, derivation_irq_flags);
 	if(ret != 0) return ret;
 
-	receive->transaction = transaction;
-	receive->target_table = target_table;
-	receive->count = transaction->count;
-	receive->state = CAP_BATCH_RECEIVE_RESERVED;
 	for(uint32_t i = 0; i < receive->count; i++) out_handles[i] = receive->handles[i];
 	return 0;
 }
@@ -1424,4 +1726,852 @@ void capability_batch_discard(capability_batch_transaction_t *transaction) {
 	}
 	capability_cleanup_nodes(&cleanup);
 	capability_batch_release_authorities(transaction);
+}
+
+static uint32_t capability_publication_collect_tables(
+		capability_publication_transaction_t *transaction,
+		capability_table_t *tables[CAP_PUBLICATION_MAX_TABLES]) {
+	uint32_t count = 0;
+	for(uint32_t i = 0; i < transaction->install_count
+			+ transaction->future_count; i++) {
+		capability_table_t *table = i < transaction->install_count
+			? transaction->installs[i].table
+			: transaction->future_tables[i - transaction->install_count];
+		bool found = false;
+		for(uint32_t j = 0; j < count; j++)
+			if(tables[j] == table) found = true;
+		if(found) continue;
+		if(count >= CAP_PUBLICATION_MAX_TABLES) return UINT32_MAX;
+		tables[count++] = table;
+	}
+	if(transaction->consume.present) {
+		capability_table_t *table = transaction->consume.table;
+		bool found = false;
+		for(uint32_t j = 0; j < count; j++)
+			if(tables[j] == table) found = true;
+		if(!found) {
+			if(count >= CAP_PUBLICATION_MAX_TABLES) return UINT32_MAX;
+			tables[count++] = table;
+		}
+	}
+	if(count == 2 && (uintptr_t)tables[0] > (uintptr_t)tables[1]) {
+		capability_table_t *swap = tables[0];
+		tables[0] = tables[1];
+		tables[1] = swap;
+	}
+	return count;
+}
+
+static void capability_publication_lock_tables(capability_table_t **tables,
+		uint32_t count, irq_flags_t *irq_flags) {
+	for(uint32_t i = 0; i < count; i++)
+		irq_flags[i] = ranked_spinlock_acquire(&tables[i]->lock);
+}
+
+static void capability_publication_unlock_tables(capability_table_t **tables,
+		uint32_t count, irq_flags_t *irq_flags) {
+	while(count != 0) {
+		count--;
+		ranked_spinlock_release(&tables[count]->lock, irq_flags[count]);
+	}
+}
+
+static void capability_publication_abort_transaction_locked(
+		capability_publication_transaction_t *transaction,
+		int terminal_error, capability_publication_cleanup_t *cleanup) {
+	capability_table_t *tables[CAP_PUBLICATION_MAX_TABLES] = {0};
+	uint32_t table_count = capability_publication_collect_tables(transaction,
+		tables);
+	if(table_count == UINT32_MAX)
+		panic("capability: invalid publication table set");
+	transaction->state = CAP_PUBLICATION_ABORTED;
+	irq_flags_t table_irq_flags[CAP_PUBLICATION_MAX_TABLES] = {0};
+	capability_publication_lock_tables(tables, table_count, table_irq_flags);
+	for(uint32_t i = 0; i < transaction->install_count; i++) {
+		capability_publication_install_t *install = &transaction->installs[i];
+		capability_entry_t *entry = capability_entry_at(install->table,
+			cap_handle_slot(install->handle));
+		void *expected_owner = install->adopted
+			? (void *)transaction->adopted_set : (void *)transaction;
+		if(entry && entry->state == CAP_SLOT_RESERVED
+				&& entry->generation == cap_handle_generation(install->handle)
+				&& entry->reserved_owner == expected_owner)
+			capability_tombstone_slot_locked(install->table, entry,
+				terminal_error, true);
+	}
+	for(uint32_t i = 0; i < transaction->future_count; i++) {
+		capability_publication_reservation_t *reservation
+			= &transaction->future_set->reservations[i];
+		capability_entry_t *entry = capability_entry_at(reservation->table,
+			cap_handle_slot(reservation->handle));
+		if(entry && entry->state == CAP_SLOT_RESERVED
+				&& entry->generation == cap_handle_generation(reservation->handle)
+				&& entry->reserved_owner == transaction)
+			capability_tombstone_slot_locked(reservation->table, entry,
+				terminal_error, true);
+	}
+	if(transaction->consume.admitted_node) {
+		capability_publication_consume_t *consume = &transaction->consume;
+		capability_entry_t *entry = capability_entry_at(consume->table,
+			cap_handle_slot(consume->handle));
+		if(entry && entry->state == CAP_SLOT_RESERVED
+				&& entry->generation == cap_handle_generation(consume->handle)
+				&& entry->reserved_owner == transaction
+				&& entry->reservation_kind
+					== CAP_RESERVATION_PUBLICATION_TRANSACTION) {
+			capability_dependency_complete_locked(consume->admitted_node,
+				terminal_error, &cleanup->completed_dependencies);
+			capability_tombstone_slot_locked(consume->table, entry,
+				terminal_error, true);
+			consume->admitted_node->location = CAP_NODE_NOWHERE;
+			consume->admitted_node->table = NULL;
+			capability_node_schedule_prune(consume->admitted_node,
+				&cleanup->nodes);
+			consume->admitted_node = NULL;
+		}
+	}
+	if(transaction->future_set) {
+		transaction->future_set->count = transaction->future_count;
+		transaction->future_set->state = CAP_PUBLICATION_RESERVATION_ABORTED;
+		transaction->future_set->terminal_error = terminal_error;
+		transaction->future_set->owner = NULL;
+	}
+	if(transaction->adopted_set
+			&& transaction->adopted_set->owner == transaction) {
+		transaction->adopted_set->state
+			= CAP_PUBLICATION_RESERVATION_ABORTED;
+		transaction->adopted_set->terminal_error = terminal_error;
+		transaction->adopted_set->owner = NULL;
+	}
+	for(uint32_t i = 0; i < transaction->install_count; i++) {
+		capability_node_t *node = transaction->installs[i].prepared_root;
+		if(!node) continue;
+		transaction->installs[i].prepared_root = NULL;
+		if(cleanup) list_append(&cleanup->nodes, &node->cleanup_node);
+	}
+	if(transaction->consume.authority_retained) {
+		if(cleanup) cleanup->consume_object = transaction->consume.authority.object;
+		transaction->consume.authority = (capability_authority_ref_t){0};
+		transaction->consume.authority_retained = false;
+		transaction->consume.expected_derivation = 0;
+	}
+	capability_publication_unlock_tables(tables, table_count, table_irq_flags);
+}
+
+static uint32_t capability_publication_reservation_tables(
+		capability_publication_reservation_set_t *set,
+		capability_table_t *tables[CAP_PUBLICATION_MAX_TABLES]) {
+	uint32_t count = 0;
+	for(uint32_t i = 0; i < set->count; i++) {
+		capability_table_t *table = set->reservations[i].table;
+		bool found = false;
+		for(uint32_t j = 0; j < count; j++)
+			if(tables[j] == table) found = true;
+		if(found) continue;
+		if(count >= CAP_PUBLICATION_MAX_TABLES) return UINT32_MAX;
+		tables[count++] = table;
+	}
+	if(count == 2 && (uintptr_t)tables[0] > (uintptr_t)tables[1]) {
+		capability_table_t *swap = tables[0];
+		tables[0] = tables[1];
+		tables[1] = swap;
+	}
+	return count;
+}
+
+static void capability_publication_abort_set_locked(
+		capability_publication_reservation_set_t *set, int terminal_error,
+		capability_publication_cleanup_t *cleanup) {
+	capability_table_t *tables[CAP_PUBLICATION_MAX_TABLES] = {0};
+	uint32_t table_count = capability_publication_reservation_tables(set,
+		tables);
+	if(table_count == UINT32_MAX)
+		panic("capability: invalid publication reservation table set");
+	set->state = CAP_PUBLICATION_RESERVATION_ABORTED;
+	set->terminal_error = terminal_error;
+	if(cleanup && set->terminal) {
+		cleanup->terminal = set->terminal;
+		cleanup->terminal_context = set->terminal_context;
+		cleanup->terminal_error = terminal_error;
+	}
+	capability_publication_transaction_t *adopter = set->owner;
+	set->owner = NULL;
+	irq_flags_t table_irq_flags[CAP_PUBLICATION_MAX_TABLES] = {0};
+	capability_publication_lock_tables(tables, table_count, table_irq_flags);
+	for(uint32_t i = 0; i < set->count; i++) {
+		capability_publication_reservation_t *reservation = &set->reservations[i];
+		capability_entry_t *entry = capability_entry_at(reservation->table,
+			cap_handle_slot(reservation->handle));
+		if(entry && entry->state == CAP_SLOT_RESERVED
+				&& entry->generation == cap_handle_generation(reservation->handle)
+				&& entry->reserved_owner == set
+				&& entry->reservation_kind == CAP_RESERVATION_PUBLICATION_SET)
+			capability_tombstone_slot_locked(reservation->table, entry,
+				terminal_error, true);
+	}
+	capability_publication_unlock_tables(tables, table_count, table_irq_flags);
+	if(adopter && (adopter->state == CAP_PUBLICATION_PREPARED
+			|| adopter->state == CAP_PUBLICATION_ADMITTED))
+		capability_publication_abort_transaction_locked(adopter,
+			terminal_error, cleanup);
+}
+
+void capability_publication_reservation_set_init(
+		capability_publication_reservation_set_t *set) {
+	if(!set) return;
+	memset(set, 0, sizeof(*set));
+}
+
+void capability_publication_reservation_set_set_terminal(
+		capability_publication_reservation_set_t *set,
+		capability_publication_terminal_t terminal, void *context) {
+	if(!set || set->state != CAP_PUBLICATION_RESERVATION_EMPTY) return;
+	set->terminal = terminal;
+	set->terminal_context = context;
+}
+
+void capability_publication_init(
+		capability_publication_transaction_t *transaction) {
+	if(!transaction) return;
+	memset(transaction, 0, sizeof(*transaction));
+	transaction->state = CAP_PUBLICATION_BUILDING;
+}
+
+int capability_publication_add_install(
+		capability_publication_transaction_t *transaction,
+		capability_table_t *table, kobject_t *object, uint64_t rights,
+		uint32_t flags) {
+	if(!transaction || transaction->state != CAP_PUBLICATION_BUILDING
+			|| !table || !object || rights == 0
+			|| (flags & ~CAP_ENTRY_FLAGS_MASK)
+			|| transaction->install_count >= CAP_PUBLICATION_MAX_INSTALLS)
+		return -EINVAL;
+	capability_publication_install_t *install
+		= &transaction->installs[transaction->install_count++];
+	install->table = table;
+	install->object = object;
+	install->rights = rights;
+	install->flags = flags;
+	return 0;
+}
+
+int capability_publication_add_dependent_install(
+		capability_publication_transaction_t *transaction,
+		capability_table_t *table, kobject_t *object, uint64_t rights,
+		uint32_t flags, capability_dependency_t *dependency,
+		capability_dependency_wake_t wake, void *wake_context) {
+	if(!capability_dependency_available(dependency) || !wake) return -EINVAL;
+	for(uint32_t i = 0; transaction && i < transaction->install_count; i++)
+		if(transaction->installs[i].dependency == dependency) return -EEXIST;
+	int ret = capability_publication_add_install(transaction, table, object,
+		rights, flags);
+	if(ret != 0) return ret;
+	capability_publication_install_t *install
+		= &transaction->installs[transaction->install_count - 1];
+	install->dependency = dependency;
+	install->dependency_wake = wake;
+	install->dependency_wake_context = wake_context;
+	return 0;
+}
+
+int capability_publication_add_consume(
+		capability_publication_transaction_t *transaction,
+		capability_table_t *table, cap_handle_t handle,
+		kobject_type_t expected_type, uint64_t required_rights,
+		const capability_authority_ref_t *authority) {
+	if(!transaction || transaction->state != CAP_PUBLICATION_BUILDING
+			|| transaction->consume.present || !table
+			|| handle == CAP_HANDLE_INVALID || required_rights == 0)
+		return -EINVAL;
+	transaction->consume = (capability_publication_consume_t) {
+		.table = table,
+		.handle = handle,
+		.expected_type = expected_type,
+		.required_rights = required_rights,
+		.present = true,
+	};
+	if(authority) transaction->consume.authority = *authority;
+	return 0;
+}
+
+int capability_publication_adopt(
+		capability_publication_transaction_t *transaction,
+		capability_publication_reservation_set_t *set) {
+	if(!transaction || transaction->state != CAP_PUBLICATION_BUILDING
+			|| !set || set->state != CAP_PUBLICATION_RESERVATION_PREPARED
+			|| set->owner || transaction->adopted_set)
+		return -EINVAL;
+	transaction->adopted_set = set;
+	return 0;
+}
+
+int capability_publication_add_adopted_install(
+		capability_publication_transaction_t *transaction,
+		capability_publication_tag_t tag, kobject_t *object, uint64_t rights,
+		uint32_t flags) {
+	if(!transaction || transaction->state != CAP_PUBLICATION_BUILDING
+			|| !transaction->adopted_set || tag == 0 || !object || rights == 0
+			|| (flags & ~CAP_ENTRY_FLAGS_MASK)
+			|| transaction->install_count >= CAP_PUBLICATION_MAX_INSTALLS)
+		return -EINVAL;
+	for(uint32_t i = 0; i < transaction->install_count; i++)
+		if(transaction->installs[i].adopted
+				&& transaction->installs[i].adopted_tag == tag)
+			return -EEXIST;
+	capability_publication_reservation_t *reservation = NULL;
+	for(uint32_t i = 0; i < transaction->adopted_set->count; i++)
+		if(transaction->adopted_set->reservations[i].tag == tag)
+			reservation = &transaction->adopted_set->reservations[i];
+	if(!reservation) return -ENOENT;
+	capability_publication_install_t *install
+		= &transaction->installs[transaction->install_count++];
+	install->table = reservation->table;
+	install->handle = reservation->handle;
+	install->object = object;
+	install->rights = rights;
+	install->flags = flags;
+	install->adopted_tag = tag;
+	install->adopted = true;
+	return 0;
+}
+
+int capability_publication_add_future(
+		capability_publication_transaction_t *transaction,
+		capability_publication_reservation_set_t *set,
+		capability_table_t *table, capability_publication_tag_t tag) {
+	if(!transaction || transaction->state != CAP_PUBLICATION_BUILDING
+			|| !set || !table || tag == 0
+			|| transaction->future_count >= CAP_PUBLICATION_MAX_RESERVATIONS
+			|| (transaction->future_set && transaction->future_set != set))
+		return -EINVAL;
+	for(uint32_t i = 0; i < transaction->future_count; i++)
+		if(transaction->future_tags[i] == tag) return -EEXIST;
+	irq_flags_t derivation_irq_flags = ranked_spinlock_acquire(
+		&capability_derivation_lock);
+	if(set->state != CAP_PUBLICATION_RESERVATION_EMPTY
+			&& (set->state != CAP_PUBLICATION_RESERVATION_BUILDING
+				|| set->owner != transaction)) {
+		ranked_spinlock_release(&capability_derivation_lock,
+			derivation_irq_flags);
+		return -EINVAL;
+	}
+	if(set->state == CAP_PUBLICATION_RESERVATION_EMPTY) {
+		set->state = CAP_PUBLICATION_RESERVATION_BUILDING;
+		set->owner = transaction;
+	}
+	ranked_spinlock_release(&capability_derivation_lock,
+		derivation_irq_flags);
+	transaction->future_set = set;
+	transaction->future_tables[transaction->future_count] = table;
+	transaction->future_tags[transaction->future_count++] = tag;
+	return 0;
+}
+
+static void capability_publication_reset_building_set(
+		capability_publication_transaction_t *transaction) {
+	if(!transaction->future_set) return;
+	irq_flags_t derivation_irq_flags = ranked_spinlock_acquire(
+		&capability_derivation_lock);
+	if(transaction->future_set->state == CAP_PUBLICATION_RESERVATION_BUILDING
+			&& transaction->future_set->owner == transaction) {
+		transaction->future_set->state = CAP_PUBLICATION_RESERVATION_EMPTY;
+		transaction->future_set->owner = NULL;
+		transaction->future_set->count = 0;
+		memset(transaction->future_set->reservations, 0,
+			sizeof(transaction->future_set->reservations));
+	}
+	ranked_spinlock_release(&capability_derivation_lock,
+		derivation_irq_flags);
+}
+
+static void capability_publication_release_roots(
+		capability_publication_transaction_t *transaction) {
+	for(uint32_t i = 0; i < transaction->install_count; i++) {
+		capability_node_t *node = transaction->installs[i].prepared_root;
+		if(!node) continue;
+		if(node->object) kobject_put(node->object);
+		kfree(node);
+		transaction->installs[i].prepared_root = NULL;
+	}
+	if(transaction->consume.authority_retained)
+		capability_authority_ref_release(&transaction->consume.authority);
+	transaction->consume.authority_retained = false;
+	transaction->consume.expected_derivation = 0;
+}
+
+int capability_publication_prepare(
+		capability_publication_transaction_t *transaction,
+		cap_handle_t install_handles[CAP_PUBLICATION_MAX_INSTALLS],
+		cap_handle_t future_handles[CAP_PUBLICATION_MAX_RESERVATIONS]) {
+	if(!transaction || transaction->state != CAP_PUBLICATION_BUILDING
+			|| !install_handles || !future_handles
+			|| (transaction->install_count == 0
+				&& transaction->future_count == 0
+				&& !transaction->consume.present))
+		return -EINVAL;
+	for(uint32_t i = 0; i < CAP_PUBLICATION_MAX_INSTALLS; i++)
+		install_handles[i] = CAP_HANDLE_INVALID;
+	for(uint32_t i = 0; i < CAP_PUBLICATION_MAX_RESERVATIONS; i++)
+		future_handles[i] = CAP_HANDLE_INVALID;
+
+	capability_table_t *tables[CAP_PUBLICATION_MAX_TABLES] = {0};
+	uint32_t table_count = capability_publication_collect_tables(transaction,
+		tables);
+	if(table_count == UINT32_MAX) {
+		capability_publication_reset_building_set(transaction);
+		return -E2BIG;
+	}
+	for(uint32_t table_index = 0; table_index < table_count; table_index++) {
+		uint32_t slots = 0;
+		for(uint32_t i = 0; i < transaction->install_count; i++)
+			if(!transaction->installs[i].adopted
+					&& transaction->installs[i].table == tables[table_index])
+				slots++;
+		for(uint32_t i = 0; i < transaction->future_count; i++)
+			if(transaction->future_tables[i] == tables[table_index]) slots++;
+		int ret = capability_prepare_slots(tables[table_index], slots);
+		if(ret != 0) {
+			capability_publication_reset_building_set(transaction);
+			return ret;
+		}
+	}
+
+	for(uint32_t i = 0; i < transaction->install_count; i++) {
+		capability_node_t *node = capability_node_allocate();
+		if(!node || !kobject_try_get_live(transaction->installs[i].object)) {
+			if(node) kfree(node);
+			capability_publication_release_roots(transaction);
+			capability_publication_reset_building_set(transaction);
+			return node ? -EPIPE : -ENOMEM;
+		}
+		node->object = transaction->installs[i].object;
+		node->authority_root = node;
+		node->authority_nodes = 1;
+		transaction->installs[i].prepared_root = node;
+	}
+
+	irq_flags_t derivation_irq_flags = ranked_spinlock_acquire(
+		&capability_derivation_lock);
+	irq_flags_t table_irq_flags[CAP_PUBLICATION_MAX_TABLES] = {0};
+	capability_publication_lock_tables(tables, table_count, table_irq_flags);
+	int ret = 0;
+	if(transaction->consume.present) {
+		capability_publication_consume_t *consume = &transaction->consume;
+		capability_entry_t *entry = capability_entry_at(consume->table,
+			cap_handle_slot(consume->handle));
+		ret = capability_entry_validate(entry,
+			cap_handle_generation(consume->handle));
+		if(ret == 0 && entry->object->type != consume->expected_type)
+			ret = -EINVAL;
+		if(ret == 0 && (consume->required_rights & ~entry->rights))
+			ret = -EPERM;
+		if(ret == 0 && consume->authority.object
+				&& (entry->object != consume->authority.object
+					|| entry->derivation->authority_incarnation
+						!= consume->authority.incarnation))
+			ret = -EKEYREVOKED;
+		if(ret == 0 && !kobject_try_get(entry->object)) ret = -EPIPE;
+		if(ret == 0) {
+			consume->authority.object = entry->object;
+			consume->authority.incarnation
+				= entry->derivation->authority_incarnation;
+			consume->authority_retained = true;
+			consume->expected_derivation = (uintptr_t)entry->derivation;
+		}
+	}
+	if(ret == 0 && transaction->adopted_set
+			&& (transaction->adopted_set->state
+				!= CAP_PUBLICATION_RESERVATION_PREPARED
+				|| transaction->adopted_set->owner))
+		ret = -ESTALE;
+	if(ret == 0 && transaction->future_set
+			&& (transaction->future_set->state
+				!= CAP_PUBLICATION_RESERVATION_BUILDING
+				|| transaction->future_set->owner != transaction))
+		ret = -ESTALE;
+	if(ret == 0 && transaction->adopted_set) {
+		if(transaction->install_count != transaction->adopted_set->count)
+			ret = -EINVAL;
+		for(uint32_t i = 0; i < transaction->install_count && ret == 0; i++)
+			if(!transaction->installs[i].adopted) ret = -EINVAL;
+	}
+	uint32_t reserved_installs = 0;
+	uint32_t reserved_futures = 0;
+	for(; ret == 0 && reserved_installs < transaction->install_count;
+			reserved_installs++) {
+		capability_publication_install_t *install
+			= &transaction->installs[reserved_installs];
+		if(install->adopted) continue;
+		capability_entry_t *entry = NULL;
+		uint32_t slot = 0;
+		ret = capability_reserve_slot_locked(install->table, CAP_SLOT_RESERVED,
+			true, &entry, &slot);
+		if(ret != 0) break;
+		install->handle = cap_handle_make(slot, entry->generation);
+		entry->reserved_owner = transaction;
+		entry->reservation_kind = CAP_RESERVATION_PUBLICATION_TRANSACTION;
+		entry->reserved_index = reserved_installs;
+		entry->reservation_charged = true;
+	}
+	for(; ret == 0 && reserved_futures < transaction->future_count;
+			reserved_futures++) {
+		capability_table_t *table = transaction->future_tables[reserved_futures];
+		capability_entry_t *entry = NULL;
+		uint32_t slot = 0;
+		ret = capability_reserve_slot_locked(table, CAP_SLOT_RESERVED, true,
+			&entry, &slot);
+		if(ret != 0) break;
+		transaction->future_set->reservations[reserved_futures]
+			= (capability_publication_reservation_t) {
+				.table = table,
+				.handle = cap_handle_make(slot, entry->generation),
+				.tag = transaction->future_tags[reserved_futures],
+			};
+		entry->reserved_owner = transaction;
+		entry->reservation_kind = CAP_RESERVATION_PUBLICATION_TRANSACTION;
+		entry->reserved_index = transaction->install_count + reserved_futures;
+		entry->reservation_charged = true;
+	}
+	if(ret != 0) {
+		for(uint32_t i = 0; i < reserved_installs; i++) {
+			if(transaction->installs[i].adopted) continue;
+			capability_entry_t *entry = capability_entry_at(
+				transaction->installs[i].table,
+				cap_handle_slot(transaction->installs[i].handle));
+			capability_release_slot_locked(transaction->installs[i].table,
+				entry, true);
+			transaction->installs[i].handle = CAP_HANDLE_INVALID;
+		}
+		for(uint32_t i = 0; i < reserved_futures; i++) {
+			capability_publication_reservation_t *reservation
+				= &transaction->future_set->reservations[i];
+			capability_entry_t *entry = capability_entry_at(reservation->table,
+				cap_handle_slot(reservation->handle));
+			capability_release_slot_locked(reservation->table, entry, true);
+			memset(reservation, 0, sizeof(*reservation));
+		}
+	}
+	if(ret == 0) {
+		transaction->state = CAP_PUBLICATION_PREPARED;
+		if(transaction->adopted_set) {
+			transaction->adopted_set->state
+				= CAP_PUBLICATION_RESERVATION_ADOPTING;
+			transaction->adopted_set->owner = transaction;
+		}
+	}
+	capability_publication_unlock_tables(tables, table_count, table_irq_flags);
+	ranked_spinlock_release(&capability_derivation_lock, derivation_irq_flags);
+	if(ret != 0) {
+		if(transaction->future_set
+				&& transaction->future_set->owner == transaction) {
+			transaction->future_set->state
+				= CAP_PUBLICATION_RESERVATION_EMPTY;
+			transaction->future_set->owner = NULL;
+			transaction->future_set->count = 0;
+		}
+		capability_publication_release_roots(transaction);
+		return ret;
+	}
+	for(uint32_t i = 0; i < transaction->install_count; i++)
+		install_handles[i] = transaction->installs[i].handle;
+	for(uint32_t i = 0; i < transaction->future_count; i++)
+		future_handles[i] = transaction->future_set->reservations[i].handle;
+	return 0;
+}
+
+int capability_publication_commit(
+		capability_publication_transaction_t *transaction,
+		capability_batch_publish_t publish, void *context) {
+	if(!transaction || !publish) return -EINVAL;
+	capability_table_t *tables[CAP_PUBLICATION_MAX_TABLES] = {0};
+	uint32_t table_count = capability_publication_collect_tables(transaction,
+		tables);
+	if(table_count == UINT32_MAX) return -E2BIG;
+	list_node_t cleanup;
+	list_init(&cleanup);
+	list_node_t completed_dependencies;
+	list_init(&completed_dependencies);
+	irq_flags_t derivation_irq_flags = ranked_spinlock_acquire(
+		&capability_derivation_lock);
+	if(transaction->state != CAP_PUBLICATION_PREPARED
+			&& transaction->state != CAP_PUBLICATION_ADMITTED) {
+		ranked_spinlock_release(&capability_derivation_lock,
+			derivation_irq_flags);
+		return -EINVAL;
+	}
+	transaction->state = CAP_PUBLICATION_COMMITTING;
+	irq_flags_t table_irq_flags[CAP_PUBLICATION_MAX_TABLES] = {0};
+	capability_publication_lock_tables(tables, table_count, table_irq_flags);
+	int ret = 0;
+	for(uint32_t i = 0; i < table_count; i++)
+		if(!tables[i]->accepting) ret = -EPIPE;
+	if(ret == 0 && transaction->consume.present
+			&& !transaction->consume.admitted_node) {
+		capability_publication_consume_t *consume = &transaction->consume;
+		capability_entry_t *entry = capability_entry_at(consume->table,
+			cap_handle_slot(consume->handle));
+		ret = capability_entry_validate(entry,
+			cap_handle_generation(consume->handle));
+		if(ret == 0 && entry->object->type != consume->expected_type)
+			ret = -EINVAL;
+		if(ret == 0 && (consume->required_rights & ~entry->rights))
+			ret = -EPERM;
+		if(ret == 0 && ((uintptr_t)entry->derivation
+				!= consume->expected_derivation
+				|| entry->object != consume->authority.object
+				|| entry->derivation->authority_incarnation
+					!= consume->authority.incarnation))
+			ret = -EKEYREVOKED;
+	}
+	if(ret == 0 && transaction->adopted_set
+			&& (transaction->adopted_set->state
+				!= CAP_PUBLICATION_RESERVATION_ADOPTING
+				|| transaction->adopted_set->owner != transaction))
+		ret = -ESTALE;
+	for(uint32_t i = 0; i < transaction->install_count && ret == 0; i++) {
+		capability_publication_install_t *install = &transaction->installs[i];
+		if(install->dependency
+				&& !capability_dependency_available(install->dependency)) {
+			ret = -ESTALE;
+			break;
+		}
+		for(uint32_t prior = 0; prior < i; prior++)
+			if(install->dependency
+					&& transaction->installs[prior].dependency
+						== install->dependency) {
+				ret = -ESTALE;
+				break;
+			}
+		if(ret != 0) break;
+		capability_entry_t *entry = capability_entry_at(install->table,
+			cap_handle_slot(install->handle));
+		void *expected_owner = install->adopted
+			? (void *)transaction->adopted_set : (void *)transaction;
+		capability_reservation_kind_t expected_kind = install->adopted
+			? CAP_RESERVATION_PUBLICATION_SET
+			: CAP_RESERVATION_PUBLICATION_TRANSACTION;
+		if(!entry || entry->state != CAP_SLOT_RESERVED
+				|| entry->generation != cap_handle_generation(install->handle)
+				|| entry->reserved_owner != expected_owner
+				|| entry->reservation_kind != expected_kind)
+			ret = -ESTALE;
+	}
+	for(uint32_t i = 0; i < transaction->future_count && ret == 0; i++) {
+		capability_publication_reservation_t *reservation
+			= &transaction->future_set->reservations[i];
+		capability_entry_t *entry = capability_entry_at(reservation->table,
+			cap_handle_slot(reservation->handle));
+		if(!entry || entry->state != CAP_SLOT_RESERVED
+				|| entry->generation != cap_handle_generation(reservation->handle)
+				|| entry->reserved_owner != transaction
+				|| entry->reservation_kind
+					!= CAP_RESERVATION_PUBLICATION_TRANSACTION
+				|| entry->reserved_index != transaction->install_count + i)
+			ret = -ESTALE;
+	}
+	if(ret == 0) {
+		for(uint32_t i = 0; i < transaction->install_count; i++) {
+			capability_publication_install_t *install = &transaction->installs[i];
+			capability_entry_t *entry = capability_entry_at(install->table,
+				cap_handle_slot(install->handle));
+			capability_node_t *node = install->prepared_root;
+			node->authority_incarnation = capability_next_authority_incarnation++;
+			if(node->authority_incarnation == 0)
+				panic("capability: authority incarnation exhausted");
+			entry->state = CAP_SLOT_OCCUPIED;
+			capability_node_attach(node, install->table,
+				cap_handle_slot(install->handle), entry, install->rights,
+				install->flags);
+			capability_publication_attach_dependency_locked(install, node);
+			entry->reserved_owner = NULL;
+			entry->reservation_kind = CAP_RESERVATION_NONE;
+			install->prepared_root = NULL;
+		}
+		if(transaction->adopted_set)
+			transaction->adopted_set->state
+				= CAP_PUBLICATION_RESERVATION_ADOPTED;
+		if(transaction->adopted_set)
+			transaction->adopted_set->owner = NULL;
+		if(transaction->consume.present) {
+			capability_publication_consume_t *consume = &transaction->consume;
+			capability_entry_t *entry = capability_entry_at(consume->table,
+				cap_handle_slot(consume->handle));
+			capability_node_t *node = consume->admitted_node
+				? consume->admitted_node : entry->derivation;
+			capability_dependency_complete_locked(node, -ESTALE,
+				&completed_dependencies);
+			node->location = CAP_NODE_NOWHERE;
+			node->table = NULL;
+			capability_tombstone_slot_locked(consume->table, entry, -ESTALE,
+				true);
+			capability_node_schedule_prune(node, &cleanup);
+			consume->admitted_node = NULL;
+		}
+		if(transaction->future_count != 0) {
+			transaction->future_set->count = transaction->future_count;
+			transaction->future_set->state = CAP_PUBLICATION_RESERVATION_PREPARED;
+			transaction->future_set->owner = NULL;
+			for(uint32_t i = 0; i < transaction->future_count; i++) {
+				capability_publication_reservation_t *reservation
+					= &transaction->future_set->reservations[i];
+				capability_entry_t *entry = capability_entry_at(reservation->table,
+					cap_handle_slot(reservation->handle));
+				entry->reserved_owner = transaction->future_set;
+				entry->reservation_kind = CAP_RESERVATION_PUBLICATION_SET;
+				entry->reserved_index = i;
+			}
+		}
+		transaction->state = CAP_PUBLICATION_COMMITTED;
+		publish(context);
+		capability_publication_unlock_tables(tables, table_count,
+			table_irq_flags);
+		ranked_spinlock_release(&capability_derivation_lock,
+			derivation_irq_flags);
+		capability_dependency_wake_completed(&completed_dependencies);
+		capability_cleanup_nodes(&cleanup);
+		if(transaction->consume.authority_retained)
+			capability_authority_ref_release(&transaction->consume.authority);
+		transaction->consume.authority_retained = false;
+		return 0;
+	} else {
+		transaction->state = transaction->consume.admitted_node
+			? CAP_PUBLICATION_ADMITTED : CAP_PUBLICATION_PREPARED;
+	}
+	capability_publication_unlock_tables(tables, table_count, table_irq_flags);
+	ranked_spinlock_release(&capability_derivation_lock, derivation_irq_flags);
+	return ret;
+}
+
+int capability_publication_admit(
+		capability_publication_transaction_t *transaction,
+		capability_batch_publish_t publish, void *context) {
+	if(!transaction || !publish || !transaction->consume.present
+			|| !transaction->adopted_set || transaction->future_set)
+		return -EINVAL;
+	capability_table_t *tables[CAP_PUBLICATION_MAX_TABLES] = {0};
+	uint32_t table_count = capability_publication_collect_tables(transaction,
+		tables);
+	if(table_count == UINT32_MAX) return -E2BIG;
+	irq_flags_t derivation_irq_flags = ranked_spinlock_acquire(
+		&capability_derivation_lock);
+	if(transaction->state != CAP_PUBLICATION_PREPARED) {
+		ranked_spinlock_release(&capability_derivation_lock,
+			derivation_irq_flags);
+		return transaction->state == CAP_PUBLICATION_ADMITTED
+			? -EINPROGRESS : -EINVAL;
+	}
+	irq_flags_t table_irq_flags[CAP_PUBLICATION_MAX_TABLES] = {0};
+	capability_publication_lock_tables(tables, table_count, table_irq_flags);
+	int ret = 0;
+	for(uint32_t i = 0; i < table_count; i++)
+		if(!tables[i]->accepting) ret = -EPIPE;
+	capability_publication_consume_t *consume = &transaction->consume;
+	capability_entry_t *entry = capability_entry_at(consume->table,
+		cap_handle_slot(consume->handle));
+	if(ret == 0) ret = capability_entry_validate(entry,
+		cap_handle_generation(consume->handle));
+	if(ret == 0 && (entry->object->type != consume->expected_type
+			|| (consume->required_rights & ~entry->rights)))
+		ret = entry->object->type != consume->expected_type ? -EINVAL : -EPERM;
+	if(ret == 0 && ((uintptr_t)entry->derivation
+			!= consume->expected_derivation
+			|| entry->object != consume->authority.object
+			|| entry->derivation->authority_incarnation
+				!= consume->authority.incarnation))
+		ret = -EKEYREVOKED;
+	if(ret == 0 && (transaction->adopted_set->state
+			!= CAP_PUBLICATION_RESERVATION_ADOPTING
+			|| transaction->adopted_set->owner != transaction))
+		ret = -ESTALE;
+	for(uint32_t i = 0; i < transaction->install_count && ret == 0; i++) {
+		capability_publication_install_t *install = &transaction->installs[i];
+		capability_entry_t *install_entry = capability_entry_at(install->table,
+			cap_handle_slot(install->handle));
+		if(!install->adopted || !install_entry
+				|| install_entry->state != CAP_SLOT_RESERVED
+				|| install_entry->generation
+					!= cap_handle_generation(install->handle)
+				|| install_entry->reserved_owner != transaction->adopted_set
+				|| install_entry->reservation_kind
+					!= CAP_RESERVATION_PUBLICATION_SET)
+			ret = -ESTALE;
+	}
+	if(ret == 0) {
+		capability_node_t *node = entry->derivation;
+		entry->object = NULL;
+		entry->rights = 0;
+		entry->flags = 0;
+		entry->derivation = NULL;
+		entry->state = CAP_SLOT_RESERVED;
+		entry->reserved_owner = transaction;
+		entry->reservation_kind = CAP_RESERVATION_PUBLICATION_TRANSACTION;
+		entry->reserved_index = UINT8_MAX;
+		node->location = CAP_NODE_NOWHERE;
+		node->table = NULL;
+		consume->admitted_node = node;
+		transaction->state = CAP_PUBLICATION_ADMITTED;
+		publish(context);
+	}
+	capability_publication_unlock_tables(tables, table_count, table_irq_flags);
+	ranked_spinlock_release(&capability_derivation_lock, derivation_irq_flags);
+	return ret;
+}
+
+void capability_publication_abort_admitted(
+		capability_publication_transaction_t *transaction, int terminal_error) {
+	if(!transaction || terminal_error >= 0) return;
+	irq_flags_t derivation_irq_flags = ranked_spinlock_acquire(
+		&capability_derivation_lock);
+	if(transaction->state != CAP_PUBLICATION_ADMITTED) {
+		ranked_spinlock_release(&capability_derivation_lock,
+			derivation_irq_flags);
+		return;
+	}
+	capability_publication_cleanup_t cleanup;
+	capability_publication_cleanup_init(&cleanup);
+	capability_publication_abort_transaction_locked(transaction,
+		terminal_error, &cleanup);
+	ranked_spinlock_release(&capability_derivation_lock, derivation_irq_flags);
+	capability_publication_cleanup_finish(&cleanup);
+}
+
+void capability_publication_abort(
+		capability_publication_transaction_t *transaction, int terminal_error) {
+	if(!transaction || terminal_error >= 0) return;
+	if(transaction->state == CAP_PUBLICATION_BUILDING) {
+		capability_publication_reset_building_set(transaction);
+		capability_publication_release_roots(transaction);
+		transaction->state = CAP_PUBLICATION_ABORTED;
+		return;
+	}
+	irq_flags_t derivation_irq_flags = ranked_spinlock_acquire(
+		&capability_derivation_lock);
+	if(transaction->state != CAP_PUBLICATION_PREPARED) {
+		ranked_spinlock_release(&capability_derivation_lock,
+			derivation_irq_flags);
+		return;
+	}
+	capability_publication_cleanup_t cleanup;
+	capability_publication_cleanup_init(&cleanup);
+	capability_publication_abort_transaction_locked(transaction,
+		terminal_error, &cleanup);
+	ranked_spinlock_release(&capability_derivation_lock, derivation_irq_flags);
+	capability_publication_cleanup_finish(&cleanup);
+}
+
+void capability_publication_reservation_set_abort(
+		capability_publication_reservation_set_t *set, int terminal_error) {
+	if(!set || terminal_error >= 0) return;
+	irq_flags_t derivation_irq_flags = ranked_spinlock_acquire(
+		&capability_derivation_lock);
+	if(set->state != CAP_PUBLICATION_RESERVATION_PREPARED) {
+		ranked_spinlock_release(&capability_derivation_lock,
+			derivation_irq_flags);
+		return;
+	}
+	capability_publication_cleanup_t cleanup;
+	capability_publication_cleanup_init(&cleanup);
+	capability_publication_abort_set_locked(set, terminal_error, &cleanup);
+	ranked_spinlock_release(&capability_derivation_lock, derivation_irq_flags);
+	capability_publication_cleanup_finish(&cleanup);
 }

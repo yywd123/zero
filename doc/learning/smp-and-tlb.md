@@ -149,4 +149,4 @@ address space 和 kernel shootdown 共享该计数不会要求 full flush。road
 - CPU 初始化：`src/arch/x86_64/kernel/cpu.c`
 - APIC 操作：`src/arch/x86_64/kernel/apic.c`
 - 中断向量定义：`include/arch/x86_64/kernel/intr.h`
-- 调度与地址空间提交协议：`doc/dev/concurrency-architecture.md`
+- 调度与地址空间提交协议：`doc/implementation/concurrency.md`

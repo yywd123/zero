@@ -4,6 +4,7 @@
 
 #include <kernel/endpoint.h>
 #include <kernel/process.h>
+#include <kernel/wait_operation.h>
 #include <mm/memory_slice.h>
 
 #include "test.h"
@@ -139,6 +140,33 @@ static capability_batch_item_t endpoint_test_attachment(cap_handle_t source,
 	};
 }
 
+static int endpoint_test_call_lookup(capability_table_t *table,
+		cap_handle_t handle, uint64_t rights, call_completion_t **out_completion) {
+	if(out_completion) *out_completion = NULL;
+	kobject_t *object = NULL;
+	int ret = capability_lookup(table, handle, KOBJECT_TYPE_CALL_COMPLETION,
+		rights, &object);
+	if(ret == 0 && out_completion)
+		*out_completion = call_completion_from_kobject(object);
+	else if(ret == 0) kobject_put(object);
+	return ret;
+}
+
+typedef struct endpoint_test_reply_publish {
+	call_completion_t *completion;
+	bool won;
+} endpoint_test_reply_publish_t;
+
+static void endpoint_test_reply_publish(void *context) {
+	endpoint_test_reply_publish_t *publish = context;
+	publish->won = call_completion_reply(publish->completion, 77, "ok", 2);
+}
+
+static void endpoint_test_drain_call_operations(void) {
+	for(uint32_t pass = 0; pass < 64 && wait_operation_pending(); pass++)
+		wait_operation_reap(32);
+}
+
 typedef struct endpoint_wait_record {
 	uint32_t wakes;
 	wait_result_t result;
@@ -211,70 +239,138 @@ static bool endpoint_waiter_test(void) {
 	return true;
 }
 
-static bool endpoint_wait_accounting_test(void) {
+typedef struct endpoint_test_wait_operation {
+	wait_operation_t operation;
+	endpoint_waiter_t source;
+	wait_operation_participant_t participant;
+	size_t *releases;
+} endpoint_test_wait_operation_t;
+
+static void endpoint_test_wait_release(wait_operation_t *base) {
+	endpoint_test_wait_operation_t *wait = container_of(base,
+		endpoint_test_wait_operation_t, operation);
+	(*wait->releases)++;
+}
+
+static void endpoint_test_wait_detach(
+		wait_operation_participant_t *participant) {
+	endpoint_test_wait_operation_t *wait = container_of(participant,
+		endpoint_test_wait_operation_t, participant);
+	if(endpoint_waiter_try_detach_operation(&wait->source))
+		(void)wait_operation_participant_settle(participant);
+}
+
+static int endpoint_test_wait_create(endpoint_t *endpoint,
+		resource_account_t *account, endpoint_wait_kind_t kind,
+		endpoint_test_wait_operation_t **out_wait, size_t *releases) {
+	wait_operation_t *base = NULL;
+	int ret = wait_operation_create(account,
+		sizeof(endpoint_test_wait_operation_t), endpoint_test_wait_release, &base);
+	if(ret != 0) return ret;
+	endpoint_test_wait_operation_t *wait = container_of(base,
+		endpoint_test_wait_operation_t, operation);
+	wait->releases = releases;
+	endpoint_waiter_init(&wait->source);
+	endpoint_send_shape_t shape = {0};
+	ret = endpoint_waiter_attach_operation(endpoint, &wait->source, kind,
+		kind == ENDPOINT_WAIT_SEND ? &shape : NULL, base, &wait->participant,
+		endpoint_test_wait_detach, false);
+	if(ret != 0) {
+		(void)wait_operation_complete(base, WAIT_RESULT_THREAD_DEATH, 0);
+		wait_operation_put(base);
+		wait_operation_reap(8);
+		return ret;
+	}
+	*out_wait = wait;
+	return 0;
+}
+
+static bool endpoint_test_wait_complete(endpoint_test_wait_operation_t *wait,
+		wait_result_t result, size_t expected_releases) {
+	size_t *releases = wait->releases;
+	TEST_CHECK(wait_operation_complete(&wait->operation, result, 0));
+	wait_operation_reap(8);
+	TEST_CHECK(!wait->source.attached);
+	TEST_CHECK(endpoint_waiter_try_detach_operation(&wait->source));
+	wait_operation_put(&wait->operation);
+	wait_operation_reap(8);
+	TEST_CHECK(*releases == expected_releases);
+	return true;
+}
+
+static bool endpoint_wait_operation_test(void) {
 	size_t releases = 0;
 	test_account_t account;
-	TEST_CHECK(process_account_init(&account, &releases, 2, 1));
+	TEST_CHECK(process_account_init(&account, &releases, 3, 0));
 	endpoint_limits_t limits = {
 		.queue_depth = 1,
 		.maximum_inline_bytes = 1,
 		.maximum_queued_inline_bytes = 1,
 	};
-	endpoint_t *endpoints[3] = {0};
-	for(size_t i = 0; i < TEST_ARRAY_SIZE(endpoints); i++)
-		TEST_CHECK(endpoint_create(&account.account,
-			PROCESS_RESOURCE_ENDPOINT_FIXED,
-			PROCESS_RESOURCE_QUEUED_MESSAGE, &limits, &endpoints[i]) == 0);
-
-	endpoint_test_accounted_wait_t waits[3];
-	endpoint_wait_record_t records[3] = {0};
-	TEST_CHECK(endpoint_test_accounted_wait_attach(endpoints[0], &waits[0],
-		&account.account, false, ENDPOINT_WAIT_RECEIVE,
-		endpoint_wait_record_wake, &records[0]) == 0);
-	TEST_CHECK(endpoint_test_accounted_wait_attach(endpoints[1], &waits[1],
-		&account.account, true, ENDPOINT_WAIT_RECEIVE,
-		endpoint_wait_record_wake, &records[1]) == 0);
-	TEST_CHECK(account_usage(&account.account, PROCESS_RESOURCE_WAITER) == 2);
-	TEST_CHECK(account_usage(&account.account, PROCESS_RESOURCE_DEADLINE) == 1);
-
-	TEST_CHECK(endpoint_test_accounted_wait_attach(endpoints[2], &waits[2],
-		&account.account, false, ENDPOINT_WAIT_RECEIVE,
-		endpoint_wait_record_wake, &records[2]) == -EDQUOT);
-	TEST_CHECK(account_usage(&account.account, PROCESS_RESOURCE_WAITER) == 2);
-	TEST_CHECK(endpoint_test_accounted_wait_attach(endpoints[2], &waits[2],
-		&account.account, true, ENDPOINT_WAIT_RECEIVE,
-		endpoint_wait_record_wake, &records[2]) == -EDQUOT);
-	TEST_CHECK(account_usage(&account.account, PROCESS_RESOURCE_WAITER) == 2);
-	TEST_CHECK(account_usage(&account.account, PROCESS_RESOURCE_DEADLINE) == 1);
-
-	endpoint_test_accounted_wait_cleanup(&waits[0]);
+	endpoint_t *endpoint = NULL;
+	TEST_CHECK(endpoint_create(&account.account,
+		PROCESS_RESOURCE_ENDPOINT_FIXED, PROCESS_RESOURCE_QUEUED_MESSAGE,
+		&limits, &endpoint) == 0);
+	size_t operation_releases = 0;
+	endpoint_test_wait_operation_t *condition = NULL;
+	TEST_CHECK(endpoint_test_wait_create(endpoint, &account.account,
+		ENDPOINT_WAIT_RECEIVE, &condition, &operation_releases) == 0);
 	TEST_CHECK(account_usage(&account.account, PROCESS_RESOURCE_WAITER) == 1);
-	TEST_CHECK(endpoint_test_accounted_wait_attach(endpoints[2], &waits[2],
-		&account.account, true, ENDPOINT_WAIT_RECEIVE,
-		endpoint_wait_record_wake, &records[2]) == -EDQUOT);
-	TEST_CHECK(account_usage(&account.account, PROCESS_RESOURCE_WAITER) == 1);
-	TEST_CHECK(account_usage(&account.account, PROCESS_RESOURCE_DEADLINE) == 1);
-
 	endpoint_message_header_t header = {0};
-	TEST_CHECK(endpoint_send(endpoints[0], &account.account,
+	TEST_CHECK(endpoint_send(endpoint, &account.account,
 		PROCESS_RESOURCE_QUEUED_MESSAGE, &header, "x", 1) == 0);
-	TEST_CHECK(endpoint_test_accounted_wait_attach(endpoints[0], &waits[0],
-		&account.account, false, ENDPOINT_WAIT_RECEIVE,
-		endpoint_wait_record_wake, &records[0]) == 1);
-	TEST_CHECK(account_usage(&account.account, PROCESS_RESOURCE_WAITER) == 1);
+	TEST_CHECK(wait_operation_result(&condition->operation, NULL)
+		== WAIT_RESULT_CONDITION);
+	TEST_CHECK(!condition->source.attached
+		&& !condition->source.operation_callback_owned);
+	TEST_CHECK(endpoint_waiter_try_detach_operation(&condition->source));
+	TEST_CHECK(!wait_operation_participant_settle(&condition->participant));
+	wait_operation_put(&condition->operation);
+	wait_operation_reap(8);
+	TEST_CHECK(operation_releases == 1);
 
-	TEST_CHECK(endpoint_shutdown(endpoints[1], ENDPOINT_SHUTDOWN_RECEIVE) == 0);
-	TEST_CHECK(records[1].wakes == 1
-		&& records[1].result == WAIT_RESULT_CLOSED);
-	TEST_CHECK(account_usage(&account.account, PROCESS_RESOURCE_WAITER) == 1);
-	TEST_CHECK(account_usage(&account.account, PROCESS_RESOURCE_DEADLINE) == 1);
-	endpoint_test_accounted_wait_cleanup(&waits[1]);
-	endpoint_test_accounted_wait_cleanup(&waits[1]);
-	TEST_CHECK(account_usage(&account.account, PROCESS_RESOURCE_WAITER) == 0);
-	TEST_CHECK(account_usage(&account.account, PROCESS_RESOURCE_DEADLINE) == 0);
+	char payload;
+	uint32_t length;
+	TEST_CHECK(endpoint_receive(endpoint, &payload, 1, &header, &length) == 0);
+	endpoint_test_wait_operation_t *closed = NULL;
+	TEST_CHECK(endpoint_test_wait_create(endpoint, &account.account,
+		ENDPOINT_WAIT_RECEIVE, &closed, &operation_releases) == 0);
+	TEST_CHECK(endpoint_shutdown(endpoint, ENDPOINT_SHUTDOWN_SEND) == 0);
+	TEST_CHECK(wait_operation_result(&closed->operation, NULL)
+		== WAIT_RESULT_CLOSED);
+	TEST_CHECK(endpoint_waiter_try_detach_operation(&closed->source));
+	wait_operation_put(&closed->operation);
+	wait_operation_reap(8);
+	TEST_CHECK(operation_releases == 2);
 
-	for(size_t i = 0; i < TEST_ARRAY_SIZE(endpoints); i++)
-		endpoint_put(endpoints[i]);
+	endpoint_t *terminal_endpoint = NULL;
+	TEST_CHECK(endpoint_create(&account.account,
+		PROCESS_RESOURCE_ENDPOINT_FIXED, PROCESS_RESOURCE_QUEUED_MESSAGE,
+		&limits, &terminal_endpoint) == 0);
+	const wait_result_t terminals[] = {
+		WAIT_RESULT_TIMEOUT,
+		WAIT_RESULT_CANCELED,
+		WAIT_RESULT_THREAD_DEATH,
+	};
+	for(size_t i = 0; i < TEST_ARRAY_SIZE(terminals); i++) {
+		endpoint_test_wait_operation_t *terminal = NULL;
+		TEST_CHECK(endpoint_test_wait_create(terminal_endpoint, &account.account,
+			ENDPOINT_WAIT_RECEIVE, &terminal, &operation_releases) == 0);
+		TEST_CHECK(endpoint_test_wait_complete(terminal, terminals[i],
+			3 + i));
+	}
+	endpoint_test_wait_operation_t *owner_dead = NULL;
+	TEST_CHECK(endpoint_test_wait_create(terminal_endpoint, &account.account,
+		ENDPOINT_WAIT_RECEIVE, &owner_dead, &operation_releases) == 0);
+	TEST_CHECK(endpoint_owner_dead(terminal_endpoint) == 0);
+	TEST_CHECK(wait_operation_result(&owner_dead->operation, NULL)
+		== WAIT_RESULT_CLOSED);
+	wait_operation_put(&owner_dead->operation);
+	wait_operation_reap(8);
+	TEST_CHECK(operation_releases == 6);
+	endpoint_put(terminal_endpoint);
+
+	endpoint_put(endpoint);
 	resource_account_release(&account.account);
 	TEST_CHECK(releases == 1);
 	return true;
@@ -772,6 +868,108 @@ static bool endpoint_move_accounting_test(void) {
 	return true;
 }
 
+static bool endpoint_call_transaction_test(void) {
+	size_t releases = 0;
+	test_account_t account;
+	TEST_CHECK(process_account_init(&account, &releases, UINT64_MAX,
+		UINT64_MAX));
+	endpoint_limits_t limits = {
+		.queue_depth = 1,
+		.maximum_inline_bytes = 8,
+		.maximum_attachments = 0,
+		.maximum_queued_inline_bytes = 8,
+	};
+	endpoint_t *endpoint = NULL;
+	TEST_CHECK(endpoint_create(&account.account, PROCESS_RESOURCE_ENDPOINT_FIXED,
+		PROCESS_RESOURCE_QUEUED_MESSAGE, &limits, &endpoint) == 0);
+	capability_table_t caller;
+	capability_table_t server;
+	capability_table_init(&caller, 4);
+	capability_table_init(&server, 4);
+
+	call_completion_t *completion = NULL;
+	TEST_CHECK(call_completion_create(&account.account, &completion) == 0);
+	capability_publication_transaction_t submit;
+	capability_publication_init(&submit);
+	const uint64_t completion_rights = BIT(0) | BIT(1) | CAP_RIGHT_CLOSE;
+	TEST_CHECK(capability_publication_add_install(&submit, &caller,
+		call_completion_kobject(completion), completion_rights, 0) == 0);
+	cap_handle_t installs[CAP_PUBLICATION_MAX_INSTALLS];
+	cap_handle_t futures[CAP_PUBLICATION_MAX_RESERVATIONS];
+	TEST_CHECK(capability_publication_prepare(&submit, installs, futures) == 0);
+	cap_handle_t completion_handle = installs[0];
+	TEST_CHECK(endpoint_test_call_lookup(&caller, completion_handle, BIT(0),
+		NULL) == -EAGAIN);
+	endpoint_message_header_t header = {.user_cookie = 41, .opcode = 42};
+	TEST_CHECK(endpoint_call_submit_prepared(endpoint, &account.account,
+		PROCESS_RESOURCE_QUEUED_MESSAGE, &header, "call", 4, completion,
+		&submit) == 0);
+	TEST_CHECK(endpoint_test_call_lookup(&caller, completion_handle, BIT(0),
+		NULL) == 0);
+	endpoint_inspect_t inspect;
+	TEST_CHECK(endpoint_inspect(endpoint, &inspect) == 0
+		&& inspect.queue_count == 1 && inspect.queued_inline_bytes == 4);
+
+	endpoint_call_receive_transaction_t receive;
+	endpoint_call_receive_result_t result;
+	const uint64_t reply_rights = BIT(2) | CAP_RIGHT_CLOSE;
+	TEST_CHECK(endpoint_call_receive_prepare(endpoint, &server, 4,
+		reply_rights, 0, &receive, &result) == 0);
+	TEST_CHECK(result.header.user_cookie == 41 && result.header.opcode == 42
+		&& result.payload_length == 4
+		&& memcmp(result.payload, "call", 4) == 0);
+	cap_handle_t aborted_reply = result.reply_handle;
+	TEST_CHECK(endpoint_test_call_lookup(&server, aborted_reply, BIT(2),
+		NULL) == -EAGAIN);
+	endpoint_call_receive_abort(&receive);
+	TEST_CHECK(endpoint_test_call_lookup(&server, aborted_reply, BIT(2),
+		NULL) != 0);
+	TEST_CHECK(endpoint_inspect(endpoint, &inspect) == 0
+		&& inspect.queue_count == 1);
+
+	TEST_CHECK(endpoint_call_receive_prepare(endpoint, &server, 4,
+		reply_rights, 0, &receive, &result) == 0);
+	cap_handle_t reply_handle = result.reply_handle;
+	TEST_CHECK(endpoint_call_receive_commit(&receive) == 0);
+	call_completion_t *reply_completion = NULL;
+	TEST_CHECK(endpoint_test_call_lookup(&server, reply_handle, BIT(2),
+		&reply_completion) == 0 && reply_completion == completion);
+	TEST_CHECK(endpoint_inspect(endpoint, &inspect) == 0
+		&& inspect.queue_count == 0 && inspect.queued_inline_bytes == 0);
+
+	capability_authority_ref_t authority = {0};
+	TEST_CHECK(capability_authority_ref_acquire(&server, reply_handle,
+		&authority) == 0);
+	capability_publication_transaction_t reply;
+	capability_publication_init(&reply);
+	TEST_CHECK(capability_publication_add_consume(&reply, &server, reply_handle,
+		KOBJECT_TYPE_CALL_COMPLETION, BIT(2), &authority) == 0);
+	TEST_CHECK(capability_publication_prepare(&reply, installs, futures) == 0);
+	capability_authority_ref_release(&authority);
+	endpoint_test_reply_publish_t publish = {
+		.completion = reply_completion,
+	};
+	TEST_CHECK(capability_publication_commit(&reply,
+		endpoint_test_reply_publish, &publish) == 0 && publish.won);
+	call_completion_put(reply_completion);
+	TEST_CHECK(endpoint_test_call_lookup(&server, reply_handle, BIT(2),
+		NULL) != 0);
+	call_completion_record_t record;
+	TEST_CHECK(call_completion_read(completion, &record) == 0
+		&& record.terminal == CALL_COMPLETION_REPLIED && record.status == 77
+		&& record.inline_length == 2
+		&& memcmp(record.inline_bytes, "ok", 2) == 0);
+
+	capability_table_destroy(&caller);
+	capability_table_destroy(&server);
+	call_completion_put(completion);
+	endpoint_put(endpoint);
+	resource_account_release(&account.account);
+	endpoint_test_drain_call_operations();
+	TEST_CHECK(releases == 1);
+	return true;
+}
+
 bool endpoint_test(void) {
 	const endpoint_test_backend_t backend = {
 		.allocate = endpoint_host_allocate,
@@ -785,8 +983,13 @@ bool endpoint_test(void) {
 		.lock = capability_host_lock,
 		.unlock = capability_host_unlock,
 	};
+	const wait_operation_test_backend_t wait_operation_backend = {
+		.allocate = endpoint_host_allocate,
+		.free = endpoint_host_free,
+	};
 	endpoint_set_test_backend(&backend);
 	capability_set_test_backend(&capability_backend);
+	wait_operation_set_test_backend(&wait_operation_backend);
 	size_t allocation_baseline = endpoint_allocations - endpoint_frees;
 	TEST_CHECK(endpoint_fifo_and_limits_test());
 	TEST_CHECK(endpoint_shutdown_and_inspect_test());
@@ -794,10 +997,12 @@ bool endpoint_test(void) {
 	TEST_CHECK(endpoint_attachment_transaction_test());
 	TEST_CHECK(endpoint_discard_move_test());
 	TEST_CHECK(endpoint_move_accounting_test());
+	TEST_CHECK(endpoint_call_transaction_test());
 	TEST_CHECK(endpoint_waiter_test());
-	TEST_CHECK(endpoint_wait_accounting_test());
+	TEST_CHECK(endpoint_wait_operation_test());
 	TEST_CHECK(endpoint_allocations - endpoint_frees == allocation_baseline);
 	capability_set_test_backend(NULL);
+	wait_operation_set_test_backend(NULL);
 	endpoint_set_test_backend(NULL);
 	return true;
 }

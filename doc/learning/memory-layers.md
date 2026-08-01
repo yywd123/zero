@@ -128,7 +128,7 @@ padding，所以能够兑现任意正整数对齐。
 cache 把 backing slab 分为 `partial_slabs` 和 `full_slabs`。分配只访问 partial 首项；
 slab 被取空时移入 full，从 full 释放第一个对象时迁回 partial，完全空闲后归还 buddy。
 每个 slab 自己保存 order、对象容量和首部 offset，因此这些值不会被错误地假定为
-cache 全局常量。完整状态机和演进约定见 `doc/dev/slub-architecture.md`。
+cache 全局常量。完整状态机和演进约定见 `doc/implementation/slub.md`。
 
 ### 两种分配模式
 

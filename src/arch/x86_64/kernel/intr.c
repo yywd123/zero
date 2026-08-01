@@ -14,6 +14,9 @@
 #include <kernel/io.h>
 #include <kernel/log.h>
 #include <kernel/intr.h>
+#ifdef QEMU_INTEGRATION_TEST
+#include <kernel/integration_test.h>
+#endif
 #include <kernel/sched.h>
 #include <kernel/apic.h>
 #include <kernel/paging.h>
@@ -209,8 +212,8 @@ static user_return_validation_t user_return_frame_reserve(
 	if(process_state_load(thread->process) >= PROCESS_DYING) goto invalid;
 	if(frame->cs != GDT_USER_CS_SELECTOR || frame->ss != GDT_USER_DS_SELECTOR)
 		goto invalid;
-	if(!user_vaddr_range_allowed(frame->rip, 1) || frame->rsp == 0
-			|| !user_vaddr_range_allowed(frame->rsp - 1, 1))
+	if(!address_space_user_range_allowed(frame->rip, 1) || frame->rsp == 0
+			|| !address_space_user_range_allowed(frame->rsp - 1, 1))
 		goto invalid;
 	if(!address_space_user_access_ok_under_active_ref(
 			address_space,
@@ -253,8 +256,8 @@ retry:
 			&& thread->running_cpu == per_cpu->apic_id) {
 		if(validation == USER_RETURN_INVALID) {
 			process_begin_exit_info(thread->process, &(process_exit_info_t) {
-				.reason = SYSCALL_PROCESS_EXIT_REASON_USER_FAULT,
-				.flags = SYSCALL_PROCESS_EXIT_FLAG_SECONDARY_FAULT,
+				.reason = ZERO_EXPERIMENTAL_WAIT_PROCESS_EXIT_REASON_USER_FAULT,
+				.flags = ZERO_EXPERIMENTAL_WAIT_PROCESS_EXIT_FLAG_SECONDARY_FAULT,
 				.status = -EFAULT,
 				.fault_instruction_pointer = frame->rip,
 				.winning_thread_identity = thread->object.debug_id,
@@ -272,8 +275,8 @@ retry:
 		thread = per_cpu->sched_next_thread;
 		if(validation == USER_RETURN_INVALID && thread && thread->process) {
 			process_begin_exit_info(thread->process, &(process_exit_info_t) {
-				.reason = SYSCALL_PROCESS_EXIT_REASON_USER_FAULT,
-				.flags = SYSCALL_PROCESS_EXIT_FLAG_SECONDARY_FAULT,
+				.reason = ZERO_EXPERIMENTAL_WAIT_PROCESS_EXIT_REASON_USER_FAULT,
+				.flags = ZERO_EXPERIMENTAL_WAIT_PROCESS_EXIT_FLAG_SECONDARY_FAULT,
 				.status = -EFAULT,
 				.fault_instruction_pointer = frame->rip,
 				.winning_thread_identity = thread->object.debug_id,
@@ -319,11 +322,9 @@ int intr_register_handler(uint8_t vector, intr_handler_t handler, void *data) {
 	return 0;
 }
 
-int irq_register(uint8_t vector,
-								 intr_handler_t handler,
-								 void *data,
-								 struct irq_controller *controller,
-								 uintptr_t ctrl_data) {
+static int irq_register_mode(uint8_t vector, intr_handler_t handler,
+		void *data, struct irq_controller *controller, uintptr_t ctrl_data,
+		bool unmask) {
 	if(!handler) return -EINVAL;
 	irq_flags_t irq_flags = irq_spinlock_acquire(&intr_registration_lock);
 	intr_entry_t *entry = &intr_entries[vector];
@@ -338,36 +339,54 @@ int irq_register(uint8_t vector,
 		controller->install(controller, ctrl_data, vector);
 	}
 	atomic_store(&entry->handler, handler, ATOMIC_RELEASE);
-	if(controller && controller->unmask)
+	if(unmask && controller && controller->unmask)
 		controller->unmask(controller, ctrl_data, vector);
 	irq_spinlock_release(&intr_registration_lock, irq_flags);
 	return 0;
 }
 
+int irq_register(uint8_t vector, intr_handler_t handler, void *data,
+		struct irq_controller *controller, uintptr_t ctrl_data) {
+	return irq_register_mode(vector, handler, data, controller, ctrl_data, true);
+}
+
+int irq_register_masked(uint8_t vector, intr_handler_t handler, void *data,
+		struct irq_controller *controller, uintptr_t ctrl_data) {
+	return irq_register_mode(vector, handler, data, controller, ctrl_data, false);
+}
+
 int irq_unregister(uint8_t vector, intr_handler_t handler, void *data) {
 	if(!handler) return -EINVAL;
-	/* Any nested handler may keep an outer vector active on this CPU. */
-	if(per_cpu->interrupt_dispatch_depth != 0)
-		return -EDEADLK;
 
 	irq_flags_t irq_flags = irq_spinlock_acquire(&intr_registration_lock);
 	intr_entry_t *entry = &intr_entries[vector];
-	if(atomic_load(&entry->handler, ATOMIC_ACQUIRE) != handler
-			|| entry->data != data || entry->unregistering) {
+	intr_handler_t installed = atomic_load(&entry->handler, ATOMIC_ACQUIRE);
+	if(entry->data != data || (installed != handler
+			&& !(entry->unregistering && installed == NULL))) {
 		irq_spinlock_release(&intr_registration_lock, irq_flags);
 		return -ENOENT;
 	}
 
-	entry->unregistering = true;
-	if(entry->controller && entry->controller->mask)
-		entry->controller->mask(entry->controller, entry->ctrl_data, vector);
-	atomic_store(&entry->handler, NULL, ATOMIC_RELEASE);
+	if(!entry->unregistering) {
+		entry->unregistering = true;
+		if(entry->controller && entry->controller->mask)
+			entry->controller->mask(entry->controller, entry->ctrl_data, vector);
+		atomic_store(&entry->handler, NULL, ATOMIC_RELEASE);
+	}
 	irq_spinlock_release(&intr_registration_lock, irq_flags);
 
-	while(atomic_load(&entry->active, ATOMIC_ACQUIRE) != 0)
-		asm volatile("pause");
+	/* Stale delivered vectors drain with no handler while the route stays masked. */
+	if(atomic_load(&entry->active, ATOMIC_ACQUIRE) != 0) {
+		sched_reschedule_all();
+		return -EBUSY;
+	}
 
 	irq_flags = irq_spinlock_acquire(&intr_registration_lock);
+	if(!entry->unregistering || entry->data != data
+			|| atomic_load(&entry->handler, ATOMIC_ACQUIRE) != NULL) {
+		irq_spinlock_release(&intr_registration_lock, irq_flags);
+		return -ENOENT;
+	}
 	if(entry->controller && entry->controller->uninstall)
 		entry->controller->uninstall(entry->controller, entry->ctrl_data, vector);
 	entry->data = NULL;
@@ -376,6 +395,34 @@ int irq_unregister(uint8_t vector, intr_handler_t handler, void *data) {
 	entry->unregistering = false;
 	irq_spinlock_release(&intr_registration_lock, irq_flags);
 	return 0;
+}
+
+static int irq_set_masked(uint8_t vector, intr_handler_t handler, void *data,
+		bool masked) {
+	if(!handler) return -EINVAL;
+	irq_flags_t flags = irq_spinlock_acquire(&intr_registration_lock);
+	intr_entry_t *entry = &intr_entries[vector];
+	if(atomic_load(&entry->handler, ATOMIC_ACQUIRE) != handler
+			|| entry->data != data || entry->unregistering) {
+		irq_spinlock_release(&intr_registration_lock, flags);
+		return -ENOENT;
+	}
+	if(entry->controller) {
+		if(masked && entry->controller->mask)
+			entry->controller->mask(entry->controller, entry->ctrl_data, vector);
+		if(!masked && entry->controller->unmask)
+			entry->controller->unmask(entry->controller, entry->ctrl_data, vector);
+	}
+	irq_spinlock_release(&intr_registration_lock, flags);
+	return 0;
+}
+
+int irq_mask(uint8_t vector, intr_handler_t handler, void *data) {
+	return irq_set_masked(vector, handler, data, true);
+}
+
+int irq_unmask(uint8_t vector, intr_handler_t handler, void *data) {
+	return irq_set_masked(vector, handler, data, false);
 }
 
 struct intr_regs_frame *intr_handler(struct intr_regs_frame *frame) {
@@ -412,25 +459,30 @@ struct intr_regs_frame *intr_handler(struct intr_regs_frame *frame) {
 
 		if(controller && controller->ack)
 			controller->ack(controller, ctrl_data, vector);
-		atomic_sub_fetch(&entry->active, 1, ATOMIC_RELEASE);
-
 		if(vector >= INTERRUPT_VECTOR_EXTERNAL_BASE
 				&& vector != APIC_SPURIOUS_VECTOR)
 			apic_write32(APIC_REG_EOI, 0);
+#ifdef QEMU_INTEGRATION_TEST
+		qemu_test_interrupt_eoi_hook(vector);
+#endif
+		uint32_t active = atomic_sub_fetch(&entry->active, 1, ATOMIC_RELEASE);
+		if(active == 0 && entry->unregistering) sched_reschedule_all();
 		if(interrupt_frame_from_user(frame)) frame = validate_user_return(frame);
 		if(guarded_kernel_exception)
 			atomic_store(&per_cpu->exception_active, 0, ATOMIC_RELEASE);
 
 		return frame;
 	}
-	atomic_sub_fetch(&entry->active, 1, ATOMIC_RELEASE);
-
 	/* IRQ 卸载与硬件 mask 之间仍可能有已投递向量，只需 EOI。 */
 	if(vector >= INTERRUPT_VECTOR_EXTERNAL_BASE) {
 		if(vector != APIC_SPURIOUS_VECTOR)
 			apic_write32(APIC_REG_EOI, 0);
+		uint32_t active = atomic_sub_fetch(&entry->active, 1, ATOMIC_RELEASE);
+		if(active == 0 && entry->unregistering) sched_reschedule_all();
 		return frame;
 	}
+	uint32_t active = atomic_sub_fetch(&entry->active, 1, ATOMIC_RELEASE);
+	if(active == 0 && entry->unregistering) sched_reschedule_all();
 
 	thread_t *thread = per_cpu->current_thread;
 	if(interrupt_frame_from_user(frame) && thread && thread->process) {
@@ -438,8 +490,8 @@ struct intr_regs_frame *intr_handler(struct intr_regs_frame *frame) {
 		if(vector == INTERRUPT_VECTOR_PAGE_FAULT)
 			asm volatile("mov %%cr2, %0" : "=r"(fault_address));
 		process_begin_exit_info(thread->process, &(process_exit_info_t) {
-			.reason = SYSCALL_PROCESS_EXIT_REASON_USER_FAULT,
-			.flags = SYSCALL_PROCESS_EXIT_FLAG_SECONDARY_FAULT,
+			.reason = ZERO_EXPERIMENTAL_WAIT_PROCESS_EXIT_REASON_USER_FAULT,
+			.flags = ZERO_EXPERIMENTAL_WAIT_PROCESS_EXIT_FLAG_SECONDARY_FAULT,
 			.fault_vector = vector,
 			.status = -(int64_t)vector,
 			.winning_thread_identity = thread->object.debug_id,

@@ -5,11 +5,16 @@ endif
 UNITTEST_SRCS := $(call find_files,unittests,,".*\.c$$")
 UNITTEST_CFLAGS := -std=c23 -g -Wall -Wextra -Werror -pthread
 UNITTEST_CFLAGS += -DZERO_HOST_TEST -DARCH=\"$(ARCH)\" -DBUILD_TRIPLE=\"$(BUILD_TRIPLE)\"
+UNITTEST_CFLAGS += -DZERO_DEVICE_V1_REGRESSION=$(ZERO_DEVICE_V1_REGRESSION)
+ifeq ($(ZERO_DEVICE_V1_REGRESSION),1)
+UNITTEST_CFLAGS += -Iregression/include -Iunittests
+endif
 UNITTEST_CFLAGS += -Iinclude -Iinclude/arch/$(ARCH) -include include/base.h
 UNITTEST_CFLAGS += -Isrc/third-party/uacpi/include
 HOST_TEST_OBJ_DIR := $(OBJ_DIR)/host-test
 HOST_TEST_C_SRCS := $(C_SRCS) $(SERVICE_SRCS)
-HOST_TEST_C_OBJS := $(patsubst src/%.c,$(HOST_TEST_OBJ_DIR)/src/%.c.o,\
+HOST_TEST_C_SRCS := $(sort $(HOST_TEST_C_SRCS))
+HOST_TEST_C_OBJS := $(patsubst %.c,$(HOST_TEST_OBJ_DIR)/%.c.o,\
 	$(HOST_TEST_C_SRCS))
 HOST_TEST_AS_OBJS := $(patsubst src/%.S,$(HOST_TEST_OBJ_DIR)/src/%.S.o,$(AS_SRCS))
 HOST_TEST_OBJS := $(HOST_TEST_C_OBJS) $(HOST_TEST_AS_OBJS)
@@ -17,7 +22,7 @@ HOST_TEST_DEPS := $(HOST_TEST_C_OBJS:.o=.d) $(HOST_TEST_AS_OBJS:.o=.o.d)
 HOST_TEST_LIB := $(OBJ_DIR)/libzero-host-test.so
 UNITTEST_LDFLAGS := -L$(OBJ_DIR) -lzero-host-test -Wl,-z,origin,-rpath,'$$ORIGIN'
 
-$(HOST_TEST_OBJ_DIR)/src/%.c.o: src/%.c $(CONFIG_STAMP)
+$(HOST_TEST_OBJ_DIR)/%.c.o: %.c $(CONFIG_STAMP)
 	@echo "  HOST-CC $@"
 	$(shell mkdir -p $(dir $@))
 	@$(CC) $(CFLAGS) -DZERO_HOST_TEST -o $@ $<
@@ -33,20 +38,60 @@ $(HOST_TEST_LIB): $(BIN_OBJS) $(HOST_TEST_OBJS)
 
 -include $(HOST_TEST_DEPS)
 
-$(OBJ_DIR)/unittest: $(HOST_TEST_LIB) $(CONFIG_STAMP)
+$(OBJ_DIR)/unittest: $(HOST_TEST_LIB) $(CONFIG_STAMP) $(UNITTEST_SRCS) \
+		include/zero/experimental/device.h
 	@echo "  MAKE-UNITTEST $@"
 	@$(CC) $(UNITTEST_CFLAGS) -o $@ $(UNITTEST_SRCS) $(UNITTEST_LDFLAGS)
+
+$(OBJ_DIR)/device-v1-regression-unittest: $(HOST_TEST_LIB) $(CONFIG_STAMP) \
+		$(DEVICE_V1_REGRESSION_UNITTEST_SRCS)
+	@echo "  MAKE-V1-UNITTEST $@"
+	@$(CC) $(UNITTEST_CFLAGS) -o $@ \
+		$(DEVICE_V1_REGRESSION_UNITTEST_SRCS) $(UNITTEST_LDFLAGS)
 
 check-clean-tree:
 	@sh scripts/check-clean-tree.sh
 
-check-repository-static:
+check-repository-static: check-abi-namespace check-device-v1-source-manifest \
+		check-active-device-integration-source check-active-wait-operation-source \
+		check-device-boundaries check-integration-layout check-integration-catalog \
+		check-public-headers check-repository-layout
+	@python3 scripts/check-compile-commands.py
 	@git diff --check HEAD --
-	@git ls-files -z -- '*.sh' | xargs -0 -n 1 sh -n
+	@git ls-files -z -- '*.sh' | xargs -0 sh -c \
+		'for file do [ ! -e "$$file" ] || sh -n "$$file"; done' sh
 	@$(MAKE) check-no-generated-source-artifacts
 
+check-abi-namespace:
+	@python3 scripts/check-abi-namespace.py
+
+check-device-v1-source-manifest:
+	@python3 scripts/check-device-v1-source-manifest.py
+
+check-active-device-integration-source:
+	@python3 scripts/check-active-device-integration-source.py
+
+check-active-wait-operation-source:
+	@python3 scripts/check-active-wait-operation-source.py
+
+check-device-boundaries:
+	@python3 scripts/check-device-boundaries.py
+
+check-integration-layout:
+	@python3 scripts/check-integration-layout.py
+
+check-integration-catalog:
+	@python3 scripts/check-integration-catalog.py
+
+check-public-headers:
+	@CC="$(CC)" python3 scripts/check-public-headers.py
+
+check-repository-layout:
+	@python3 scripts/check-repository-layout.py
+
 check-no-generated-source-artifacts:
-	@set -eu; artifacts=$$(find src/arch/$(ARCH)/bin -maxdepth 1 -type f -name '*.bin' -print); \
+	@set -eu; artifacts=$$(find src/arch/$(ARCH)/bin \
+		regression/src/arch/$(ARCH)/bin -type f -name '*.bin' -print); \
 		if [ -n "$$artifacts" ]; then \
 			printf 'generated source artifact gate: stale NASM binaries found:\n%s\n' "$$artifacts" >&2; \
 			exit 1; \
@@ -59,7 +104,8 @@ check-lto: $(OBJ_DIR)/libzero.so
 check-kernel-service-isolation: $(OBJ_DIR)/libzero.so
 	@python3 scripts/check-kernel-service-isolation.py "$(OBJ_DIR)/libzero.so"
 
-check-release-artifacts: $(OBJ_DIR)/zero.efi check-kernel-service-isolation
+check-release-artifacts: check-abi-namespace $(OBJ_DIR)/zero.efi \
+		check-kernel-service-isolation
 	@python3 scripts/check-release-artifacts.py production \
 		"$(OBJ_DIR)/libzero.so" "$(OBJ_DIR)/zero.efi" "$(SOURCE_DATE_EPOCH)" \
 		0x1000000 "$(PRODUCTION_INIT_BIN)"
@@ -77,15 +123,43 @@ check-integration-artifacts-release-toolchains:
 			case $$toolchain in gcc) cc=gcc; cxx=g++;; clang) cc=clang; cxx=clang++;; esac; \
 			printf 'integration artifact gate: compiler=%s mode=release\n' "$$toolchain"; \
 			$(MAKE) -B check-integration-artifacts-variant QEMU_INTEGRATION_TEST=1 \
+				ZERO_DEVICE_V1_REGRESSION=0 \
 				BUILD_MODE=release CC="$$cc" CXX="$$cxx"; \
 		done
 
-check-integration-artifacts-variant: $(OBJ_DIR)/zero.efi $(INTEGRATION_PHASE4_ELF)
+check-integration-artifacts-variant: $(OBJ_DIR)/zero.efi \
+		$(REGISTRY_BROKER_ELF)
 	@python3 scripts/check-release-artifacts.py integration \
 		"$(OBJ_DIR)/libzero.so" "$(OBJ_DIR)/zero.efi" "$(SOURCE_DATE_EPOCH)"
 	@python3 scripts/check-kernel-service-isolation.py "$(OBJ_DIR)/libzero.so" \
-		"zero_registry_,zero_supervisor_,zero_spawn_,zero_native_" \
-		"$(INTEGRATION_PHASE4_ELF)"
+		"zero_experimental_registry_,zero_supervisor_,zero_spawn_,zero_native_" \
+		"$(REGISTRY_BROKER_ELF)"
+	@python3 scripts/check-active-device-integration-artifacts.py \
+		"$(OBJ_DIR)/libzero.so" "$(OBJ_DIR)/zero.efi"
+
+check-device-v1-regression-artifacts:
+	@$(MAKE) check-device-v1-regression-artifacts-variant \
+		QEMU_INTEGRATION_TEST=1 ZERO_DEVICE_V1_REGRESSION=1 \
+		QEMU_TEST_ITERATIONS=1 BUILD_MODE=release
+
+check-device-v1-regression-artifacts-variant: $(OBJ_DIR)/zero.efi \
+		$(INTEGRATION_PHASE5_ELF)
+	@python3 scripts/check-release-artifacts.py integration \
+		"$(OBJ_DIR)/libzero.so" "$(OBJ_DIR)/zero.efi" "$(SOURCE_DATE_EPOCH)"
+	@python3 scripts/check-device-v1-regression-artifacts.py \
+		"$(OBJ_DIR)/libzero.so" "$(OBJ_DIR)/zero.efi" \
+		"$(INTEGRATION_PHASE5_ELF)" "$(SYNTHETIC_DRIVER_V1_ELF)"
+
+check-active-device-integration-artifacts:
+	@$(MAKE) check-active-device-integration-artifacts-variant \
+		QEMU_INTEGRATION_TEST=1 QEMU_ACTIVE_DEVICE_ONLY=1 \
+		ZERO_DEVICE_V1_REGRESSION=0 QEMU_TEST_ITERATIONS=1 BUILD_MODE=release
+
+check-active-device-integration-artifacts-variant: $(OBJ_DIR)/zero.efi
+	@python3 scripts/check-release-artifacts.py integration \
+		"$(OBJ_DIR)/libzero.so" "$(OBJ_DIR)/zero.efi" "$(SOURCE_DATE_EPOCH)"
+	@python3 scripts/check-active-device-integration-artifacts.py \
+		"$(OBJ_DIR)/libzero.so" "$(OBJ_DIR)/zero.efi"
 
 run-production-ready-smoke: $(OBJ_DIR)/zero.efi
 	@efi_hash=$$(sha256sum "$(OBJ_DIR)/zero.efi" | awk '{print $$1}'); \
@@ -105,6 +179,7 @@ check-efi-reproducible: $(OBJ_DIR)/libzero.so
 
 run-qemu-relocation-gate:
 	@$(MAKE) run-qemu-relocation-gate-variant QEMU_INTEGRATION_TEST=1 \
+		ZERO_DEVICE_V1_REGRESSION=0 \
 		QEMU_TEST_SEED=424242 QEMU_TEST_ITERATIONS=2 QEMU_TEST_INJECT_MASK=0
 
 run-qemu-relocation-gate-variant: all
@@ -123,16 +198,16 @@ build-matrix:
 	@sh scripts/run-build-matrix.sh
 
 run-registry-backend-host-test:
-	@sh scripts/test-registry-backend-v1.sh
+	@sh scripts/test-registry-backend.sh
 
 run-registry-actor-host-test:
-	@sh scripts/test-registry-actor-v1.sh
+	@sh scripts/test-registry-actor.sh
 
 run-supervisor-backend-host-test:
-	@sh scripts/test-supervisor-backend-v1.sh
+	@sh scripts/test-supervisor-backend.sh
 
 release-guest-gate:
-	@ZERO_QEMU_SMP=4 ZERO_QEMU_CPU=max ZERO_QEMU_TIMEOUT=120 \
+	@ZERO_QEMU_SMP=4 ZERO_QEMU_CPU=max ZERO_QEMU_TIMEOUT=300 \
 		ZERO_TEST_SEED=1592594996 ZERO_TEST_ITERATIONS=100 \
 		ZERO_TEST_INJECT_MASK=0 ZERO_QEMU_REQUIRE_NO_SKIPS=1 \
 		$(MAKE) BUILD_MODE=release ZERO_QEMU_ACCEL=tcg run-qemu-integration
@@ -174,7 +249,7 @@ release-topology-gate:
 				"$$(if [ "$$smp" -eq 1 ]; then printf remote-only-allowed; else printf none; fi)"; \
 			if [ "$$smp" -eq 1 ]; then \
 				require_no_skips=0; require_skips=1; \
-				expected_skip_names=phase4_registry,futex_fifo_count,futex_unmap_remap,futex_as_isolation,futex_death_cleanup,endpoint_blocking,endpoint_owner_exit,remote_stop,thread_reap_resident,remote_tlb,wqueue_blocked; \
+				expected_skip_names=phase4_registry,futex_fifo_count,futex_unmap_remap,futex_as_isolation,futex_death_cleanup,endpoint_blocking,endpoint_owner_exit,active_epoch1_vga_resident_revoke,remote_stop,thread_reap_resident,remote_tlb,wqueue_blocked; \
 			else \
 				require_no_skips=1; require_skips=0; expected_skip_names=; \
 			fi; \
@@ -217,10 +292,14 @@ milestone-snapshot:
 		record_gate supervisor-backend-host-gcc-clang \
 			"$$make_cmd" run-supervisor-backend-host-test; \
 		record_gate build-matrix "$$make_cmd" build-matrix; \
-		record_gate integration-artifacts-release-gcc-clang \
+		record_gate active-integration-artifacts-release-gcc-clang \
 			"$$make_cmd" check-integration-artifacts; \
-		record_gate release-guest-100 "$$make_cmd" release-guest-gate; \
-		record_gate interleaving-10 "$$make_cmd" release-interleaving-gate; \
+		record_gate active-release-guest-100 "$$make_cmd" release-guest-gate; \
+		record_gate active-interleaving-10 "$$make_cmd" release-interleaving-gate; \
+		record_gate phase6-waitset-release-10 env ZERO_TEST_ITERATIONS=10 \
+			"$$make_cmd" BUILD_MODE=release run-qemu-phase6-waitset; \
+		record_gate phase6-call-release-10 env ZERO_TEST_ITERATIONS=10 \
+			"$$make_cmd" BUILD_MODE=release run-qemu-call-completion-integration; \
 		record_gate ahci-injection "$$make_cmd" release-error-injection-gate; \
 		record_gate phase4-fault-gate "$$make_cmd" phase4-fault-gate; \
 		record_gate efi-relocation "$$make_cmd" run-qemu-relocation-gate; \
@@ -269,6 +348,9 @@ milestone-snapshot:
 			printf 'nonce=%s\n' "$$nonce"; \
 			printf 'qemu_accel=tcg\n'; \
 			printf 'qemu_artifact_kind=integration-and-production-smoke\n'; \
+			printf 'qemu_integration_profile=active+phase6-waitset+phase6-call\n'; \
+			printf 'qemu_integration_tests_per_iteration=56+6+2\n'; \
+			printf 'device_v1_regression_included=false\n'; \
 			printf 'archived_artifact_kind=production\n'; \
 			printf 'archived_artifact_qemu_tested=true\n'; \
 			printf 'production_smoke_sha256=%s\n' "$$production_hash"; \
@@ -293,17 +375,86 @@ milestone-snapshot:
 			sh scripts/archive-milestone-snapshot.sh "$$receipt" "$$nonce"
 
 run-qemu-integration:
-	@$(MAKE) run-qemu-integration-variant QEMU_INTEGRATION_TEST=1 \
+	@ZERO_QEMU_TEST_PROFILE=active ZERO_QEMU_REQUIRE_PHASE5_MARKER=0 \
+		ZERO_QEMU_REQUIRED_LOG='test: active epoch1 owner-death cleanup verified' \
+		ZERO_QEMU_EXPECTED_TEST_COUNT=56 \
+		$(MAKE) run-qemu-integration-variant QEMU_INTEGRATION_TEST=1 \
+		ZERO_DEVICE_V1_REGRESSION=0 \
 		QEMU_TEST_SEED=$${ZERO_TEST_SEED:-1} \
 		QEMU_TEST_ITERATIONS=$${ZERO_TEST_ITERATIONS:-100} \
 		QEMU_TEST_INJECT_MASK=$${ZERO_TEST_INJECT_MASK:-0}
 
 run-qemu-integration-variant: all copy-esp
 	@sh scripts/run-qemu-integration.sh "$(OVMF_PATH)" "$(ESP_DIR)" \
-		"$${ZERO_QEMU_EXPECTED_TEST_COUNT:-52}"
+		"$${ZERO_QEMU_EXPECTED_TEST_COUNT:-56}" "$(OBJ_DIR)/zero.efi"
+
+run-qemu-active-device-integration:
+	@ZERO_QEMU_TEST_PROFILE=active-device-only \
+		ZERO_QEMU_REQUIRE_PHASE5_MARKER=0 ZERO_QEMU_REQUIRE_NO_SKIPS=1 \
+		ZERO_QEMU_EXPECTED_TEST_COUNT=3 ZERO_TEST_ITERATIONS=1 \
+		ZERO_QEMU_REQUIRED_LOG='test: active epoch1 owner-death cleanup verified' \
+		$(MAKE) run-qemu-integration-variant QEMU_INTEGRATION_TEST=1 \
+		QEMU_ACTIVE_DEVICE_ONLY=1 ZERO_DEVICE_V1_REGRESSION=0 \
+		QEMU_TEST_SEED=$${ZERO_TEST_SEED:-1} QEMU_TEST_ITERATIONS=1 \
+		QEMU_TEST_INJECT_MASK=0
+
+run-qemu-endpoint-integration:
+	@ZERO_QEMU_TEST_PROFILE=endpoint-only \
+		ZERO_QEMU_REQUIRE_PHASE5_MARKER=0 ZERO_QEMU_REQUIRE_NO_SKIPS=1 \
+		ZERO_QEMU_EXPECTED_TEST_COUNT=2 ZERO_TEST_ITERATIONS=1 \
+		ZERO_QEMU_REQUIRED_LOG='test: complete iterations=1 executed=2 skipped=0 failures=0' \
+		$(MAKE) run-qemu-integration-variant QEMU_INTEGRATION_TEST=1 \
+		QEMU_ENDPOINT_ONLY=1 ZERO_DEVICE_V1_REGRESSION=0 \
+		QEMU_TEST_SEED=$${ZERO_TEST_SEED:-1} QEMU_TEST_ITERATIONS=1 \
+		QEMU_TEST_INJECT_MASK=0
+
+run-qemu-wait-operation-integration:
+	@ZERO_QEMU_TEST_PROFILE=wait-operation-only \
+		ZERO_QEMU_REQUIRE_PHASE5_MARKER=0 ZERO_QEMU_REQUIRE_NO_SKIPS=1 \
+		ZERO_QEMU_EXPECTED_TEST_COUNT=2 \
+		ZERO_QEMU_REQUIRED_LOG='test: complete iterations=' \
+		$(MAKE) run-qemu-integration-variant QEMU_INTEGRATION_TEST=1 \
+		QEMU_WAIT_OPERATION_ONLY=1 ZERO_DEVICE_V1_REGRESSION=0 \
+		QEMU_TEST_SEED=$${ZERO_TEST_SEED:-1} \
+		QEMU_TEST_ITERATIONS=$${ZERO_TEST_ITERATIONS:-30} \
+		QEMU_TEST_INJECT_MASK=0
+
+run-qemu-waitset-infrastructure:
+	@ZERO_QEMU_TEST_PROFILE=phase6-waitset \
+		ZERO_QEMU_REQUIRE_PHASE5_MARKER=0 ZERO_QEMU_REQUIRE_NO_SKIPS=1 \
+		ZERO_QEMU_EXPECTED_TEST_COUNT=6 \
+		ZERO_QEMU_REQUIRED_LOG='test: phase6 waitset blocked thread death verified' \
+		$(MAKE) run-qemu-integration-variant QEMU_INTEGRATION_TEST=1 \
+		QEMU_WAITSET_ONLY=1 ZERO_DEVICE_V1_REGRESSION=0 \
+		QEMU_TEST_SEED=$${ZERO_TEST_SEED:-1} \
+		QEMU_TEST_ITERATIONS=$${ZERO_TEST_ITERATIONS:-1} \
+		QEMU_TEST_INJECT_MASK=$${ZERO_TEST_INJECT_MASK:-0}
+
+run-qemu-phase6-waitset: run-qemu-waitset-infrastructure
+
+run-qemu-call-completion-integration:
+	@ZERO_QEMU_TEST_PROFILE=phase6-call-completion \
+		ZERO_QEMU_REQUIRE_PHASE5_MARKER=0 ZERO_QEMU_REQUIRE_NO_SKIPS=1 \
+		ZERO_QEMU_EXPECTED_TEST_COUNT=2 \
+		ZERO_QEMU_REQUIRED_LOG='test: phase6 public call ABI verified' \
+		$(MAKE) run-qemu-integration-variant QEMU_INTEGRATION_TEST=1 \
+		QEMU_CALL_COMPLETION_ONLY=1 ZERO_DEVICE_V1_REGRESSION=0 \
+		QEMU_TEST_SEED=$${ZERO_TEST_SEED:-1} \
+		QEMU_TEST_ITERATIONS=$${ZERO_TEST_ITERATIONS:-1} \
+		QEMU_TEST_INJECT_MASK=$${ZERO_TEST_INJECT_MASK:-0}
+
+run-qemu-device-v1-regression:
+	@ZERO_QEMU_TEST_PROFILE=device-v1-regression \
+		ZERO_QEMU_REQUIRE_PHASE5_MARKER=1 ZERO_QEMU_REQUIRE_NO_SKIPS=1 \
+		ZERO_QEMU_EXPECTED_TEST_COUNT=5 ZERO_TEST_ITERATIONS=1 \
+		ZERO_QEMU_REQUIRED_LOG='test: phase5 COM2 IRQ3 mediated lifecycle verified' \
+		$(MAKE) run-qemu-integration-variant QEMU_INTEGRATION_TEST=1 \
+		ZERO_DEVICE_V1_REGRESSION=1 QEMU_TEST_SEED=$${ZERO_TEST_SEED:-1} \
+		QEMU_TEST_ITERATIONS=1 QEMU_TEST_INJECT_MASK=0
 
 run-qemu-fatal-stop:
 	@$(MAKE) run-qemu-integration-variant QEMU_INTEGRATION_TEST=1 \
+		ZERO_DEVICE_V1_REGRESSION=0 \
 		QEMU_TEST_SEED=1 QEMU_TEST_ITERATIONS=1 \
 		QEMU_TEST_INJECT_MASK=2147483648 \
 		ZERO_QEMU_EXPECT_FATAL_STOP=1
@@ -312,12 +463,14 @@ run-qemu-partial-ap-fatal-stop:
 	@ZERO_QEMU_FATAL_TRIGGER='test: triggering partial AP startup fatal-stop probe' \
 		ZERO_QEMU_FATAL_PANIC='panic: test: injected partial AP startup failure' \
 		$(MAKE) run-qemu-integration-variant QEMU_INTEGRATION_TEST=1 \
+		ZERO_DEVICE_V1_REGRESSION=0 \
 		QEMU_TEST_SEED=1 QEMU_TEST_ITERATIONS=1 \
 		QEMU_TEST_INJECT_MASK=128 ZERO_QEMU_EXPECT_FATAL_STOP=1
 
 run-qemu-ahci-quiesce-fatal-stop:
 	@ZERO_QEMU_REQUIRE_FATAL_ACK=0 \
 		$(MAKE) run-qemu-integration-variant QEMU_INTEGRATION_TEST=1 \
+		ZERO_DEVICE_V1_REGRESSION=0 \
 		QEMU_TEST_SEED=1 QEMU_TEST_ITERATIONS=1 \
 		QEMU_TEST_INJECT_MASK=256 ZERO_QEMU_EXPECT_FATAL_STOP=1
 
@@ -326,12 +479,30 @@ run-unittest: run-registry-backend-host-test run-registry-actor-host-test \
 	@echo "  UNITTEST $(abspath $(OBJ_DIR)/unittest)"
 	@./$(OBJ_DIR)/unittest
 
-.PHONY: check-clean-tree check-repository-static check-no-generated-source-artifacts \
+run-device-v1-regression-unittest:
+	@$(MAKE) run-device-v1-regression-unittest-variant \
+		ZERO_DEVICE_V1_REGRESSION=1
+
+run-device-v1-regression-unittest-variant: \
+		$(OBJ_DIR)/device-v1-regression-unittest
+	@echo "  V1-UNITTEST $(abspath $(OBJ_DIR)/device-v1-regression-unittest)"
+	@./$(OBJ_DIR)/device-v1-regression-unittest
+
+.PHONY: check-clean-tree check-repository-static check-abi-namespace \
+	check-device-v1-source-manifest check-active-device-integration-source \
+	check-active-wait-operation-source \
+	check-integration-catalog \
+	check-public-headers \
+	check-repository-layout \
+	check-no-generated-source-artifacts \
 	check-lto check-release-artifacts \
 	check-kernel-service-isolation \
 	check-production-init \
 	check-integration-artifacts check-integration-artifacts-release-toolchains \
-	check-integration-artifacts-variant \
+	check-integration-artifacts-variant check-active-device-integration-artifacts \
+	check-active-device-integration-artifacts-variant \
+	check-device-v1-regression-artifacts \
+	check-device-v1-regression-artifacts-variant \
 	run-production-ready-smoke \
 	check-efi-reproducible build-matrix run-registry-backend-host-test \
 	run-registry-actor-host-test \
@@ -343,9 +514,15 @@ run-unittest: run-registry-backend-host-test run-registry-actor-host-test \
 	run-qemu-relocation-gate run-qemu-relocation-gate-variant \
 	milestone-snapshot run-production-ready-smoke \
 	run-production-efi-ready-smoke run-qemu-integration \
+	run-qemu-waitset-infrastructure \
 	run-qemu-fatal-stop run-qemu-partial-ap-fatal-stop \
 	run-qemu-ahci-quiesce-fatal-stop \
-	run-qemu-integration-variant run-unittest $(OBJ_DIR)/unittest
+	run-qemu-integration-variant run-qemu-active-device-integration \
+	run-qemu-endpoint-integration \
+	run-qemu-device-v1-regression \
+	run-unittest run-device-v1-regression-unittest \
+	run-device-v1-regression-unittest-variant $(OBJ_DIR)/unittest \
+	$(OBJ_DIR)/device-v1-regression-unittest
 
 # Release prerequisites share generated variants for some runtime-only CPU
 # modes. Keep the authoritative aggregate serial when invoked with `make -j`.

@@ -2,7 +2,12 @@
 
 #include <utils/list.h>
 
+/* Expiration currently runs from the timer interrupt path. Callbacks must be
+ * IRQ-safe, bounded, nonblocking, and must not allocate. */
 typedef void (*deadline_expire_t)(void *context, uint64_t generation);
+
+#define DEADLINE_GLOBAL_CAPACITY 4096U
+#define DEADLINE_IRQ_EXPIRE_BUDGET 32U
 
 typedef enum {
 	DEADLINE_NODE_DETACHED,
@@ -24,7 +29,11 @@ void deadline_node_init(deadline_node_t *node);
 int deadline_attach(deadline_node_t *node, uint64_t deadline_ns,
 	uint64_t generation, deadline_expire_t expire, void *context);
 bool deadline_detach(deadline_node_t *node, uint64_t generation);
+/* Nonblocking detach for deferred operation cleanup. */
+bool deadline_try_detach(deadline_node_t *node, uint64_t generation);
 size_t deadline_process_expired(uint64_t now_ns);
+size_t deadline_process_expired_budget(uint64_t now_ns, size_t budget,
+	bool *out_more_expired);
 
 #ifdef ZERO_HOST_TEST
 typedef struct deadline_test_backend {

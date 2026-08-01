@@ -16,6 +16,7 @@
  *
  * 详见 doc/learning/boot-flow.md
  */
+#include "kernel/log.h"
 #include <efi/efi.h>
 
 #include <kernel/paging.h>
@@ -35,11 +36,18 @@
 #include <utils/lock.h>
 #include <utils/debug.h>
 
-#include <elf.h>
-#include <cpuid.h>
+#include <third-party/musl/elf.h>
 
 efi_system_table_t *g_efi_system_table = NULL;
 efi_handle_t g_efi_image_handle = NULL;
+
+uintptr_t efi_pointer_to_physical(const void *pointer) {
+	uintptr_t address = (uintptr_t)pointer;
+	if((address & g_machine_conf.vmem_higher_half_mask)
+			== g_machine_conf.vmem_higher_half_mask)
+		return vmem_strip_mask(address);
+	return address;
+}
 
 extern list_node_t __global_list_heads_begin[];
 extern list_node_t __global_list_heads_end[];
@@ -224,6 +232,7 @@ void higher_half_trampoline(Elf64_Dyn *dynamic, uintptr_t image_base) {
 
 	init_global_list_heads();
 	early_serial_register();
+	log_flush();
 
 	char *load_options = load_cmdline();
 

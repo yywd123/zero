@@ -516,10 +516,10 @@ RAX    return value
 
 Phase 1 的 DPL3 interrupt-gate syscall 入口也使用该寄存器布局。未来切换或增加 `SYSCALL` fast path 时，不改变用户可见 ABI。
 
-Phase 2 冻结 `SYSCALL_ABI_VERSION = 1`。版本不编码进 syscall number；编号是单一
-32-bit namespace，现有 `0..24` 永久保留原语义，废弃的 `PROCESS_START=10` 也只作为
-稳定返回 `-ENOTSUP` 的 reserved slot，不得复用。后续子系统可以分配新连续区间，但不能
-通过重解释旧编号完成版本迁移。
+Syscall number位于单一32-bit namespace，版本不编码进编号。当前stable low core是稀疏集合；已退役的
+`9..14`、`20..37`、`39`和`40..56`由`include/zero/abi.h`保留为不可复用tombstone。Dispatcher不为这些
+tombstone提供旧语义，调用时按unknown syscall返回`-ENOSYS`。当前native扩展使用按职责划分的
+`0x7f...` experimental bands；不能通过重解释旧编号完成版本迁移。
 
 选择 `R10` 而不是 `RCX` 传递第四个参数，是为了兼容 x86_64 `SYSCALL` 会把用户 RIP 写入 `RCX` 的硬件语义。
 
@@ -565,7 +565,7 @@ static assertion 会检查 toolchain `<errno.h>` 与公共数值一致；新增�
 
 Phase 3 V1 已确认需要表达 queue/futex retry、message size 和显式 wait cancel；建议加入
 Linux-compatible `EAGAIN=11`、`EMSGSIZE=90`、`ECANCELED=125`。这些数值和 Phase 3 syscall
-连续区间当前仍为 `PROPOSED`，以 `doc/dev/phase3-v1-abi.md` 为 review 事实源；完成 review 和
+连续区间在该 checkpoint 中标为 `PROPOSED`，见 `doc/abi/checkpoints/phase3-v1.md`；完成 review 和
 static assertion 前不得写入公共 ABI。Phase 3 的 in/out receive descriptor 还必须在 authority
 commit 前保证结果可交付，不能先改变 capability/message 状态再执行可能失败的普通 user copy。
 
@@ -625,4 +625,4 @@ commit 前保证结果可交付，不能先改变 capability/message 状态再�
 ### 未决问题
 
 - 返回多个 scalar 或 capability 时使用 output descriptor 还是专门结果对象。
-- 新 syscall 子系统区间的精确边界；已冻结的 `0..24` 不受该分配影响。
+- 新stable syscall子系统区间的精确边界；现有stable low core与retired tombstone不受experimental band分配影响。

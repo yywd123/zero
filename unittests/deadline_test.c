@@ -11,6 +11,11 @@ typedef struct {
 	uint64_t generation;
 } deadline_record_t;
 
+static void count_expire(void *context, uint64_t generation) {
+	(void)generation;
+	(*(uint32_t *)context)++;
+}
+
 static pthread_mutex_t deadline_mutex = PTHREAD_MUTEX_INITIALIZER;
 
 static void deadline_test_lock(void) {
@@ -133,6 +138,22 @@ static bool test_detach_and_stale_generation(void) {
 	return true;
 }
 
+static bool test_expiration_budget(void) {
+	deadline_node_t nodes[3];
+	uint32_t callbacks = 0;
+	for(uint32_t i = 0; i < TEST_ARRAY_SIZE(nodes); i++) {
+		deadline_node_init(&nodes[i]);
+		TEST_CHECK(deadline_attach(&nodes[i], 40, i + 1, count_expire,
+			&callbacks) == 0);
+	}
+	bool more = false;
+	TEST_CHECK(deadline_process_expired_budget(40, 2, &more) == 2);
+	TEST_CHECK(callbacks == 2 && more);
+	TEST_CHECK(deadline_process_expired_budget(40, 2, &more) == 1);
+	TEST_CHECK(callbacks == 3 && !more);
+	return true;
+}
+
 bool deadline_test(void) {
 	deadline_test_backend_t backend = {
 		.lock = deadline_test_lock,
@@ -149,6 +170,7 @@ bool deadline_test(void) {
 	TEST_CHECK(test_timeout_wins());
 	TEST_CHECK(test_condition_and_cancel_beat_timeout());
 	TEST_CHECK(test_detach_and_stale_generation());
+	TEST_CHECK(test_expiration_budget());
 	deadline_set_test_backend(NULL);
 	return true;
 }

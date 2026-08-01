@@ -12,7 +12,7 @@
  * 详见 doc/learning/scheduler.md
  */
 #include <kernel/sched.h>
-#include <kernel/wait_token.h>
+#include <kernel/wait_operation.h>
 #include <kernel/cpu.h>
 #include <kernel/log.h>
 #include <kernel/apic.h>
@@ -42,14 +42,18 @@ static ranked_spinlock_t sched_lock = RANKED_SPINLOCK_INITIALIZER(
 static list_node_t reaper_queue;
 static irq_spinlock_t reaper_lock = {0};
 static size_t reaper_queue_length;
-static volatile uintptr_t reaper_owner;
+#ifdef QEMU_INTEGRATION_TEST
+static thread_t *volatile g_test_dispatch_thread;
+static volatile uint32_t g_test_dispatch_cpu = THREAD_CPU_NONE;
+#endif
 #define SCHED_REMOTE_STOP_TIMEOUT TIME_1S
 
 static struct intr_regs_frame *sched_irq_handler(struct intr_regs_frame *frame,
 																								 void *data);
 static void sched_enqueue_unlocked(thread_t *thread);
 static void sched_remove_ready_unlocked(thread_t *thread);
-static thread_t *sched_pick_next_unlocked(list_node_t *exit_completions);
+static thread_t *sched_pick_next_unlocked(cpu_t *cpu,
+	list_node_t *exit_completions);
 static void sched_activate_prio(uint32_t prio);
 static void sched_reaper_enqueue_unlocked(thread_t *thread);
 static void thread_mark_exited_unlocked(thread_t *thread,
@@ -89,10 +93,6 @@ static void sched_finish_pending_unlocked(cpu_t volatile *cpu,
 				panic("sched: failed to retain blocked pending termination");
 			*out_blocked_termination = previous;
 		} else if(must_terminate) {
-			if(previous->wait_generation != 0) {
-				wait_registration_win(&previous->wait_registration,
-					previous->wait_generation, WAIT_RESULT_THREAD_DEATH);
-			}
 			*out_wait_cancel = previous->wait_cancel;
 			*out_wait_cancel_context = previous->wait_cancel_context;
 			previous->wait_cancel = NULL;
@@ -119,104 +119,6 @@ static void sched_finish_pending_unlocked(cpu_t volatile *cpu,
 	if(previous_as && previous_as != active_as)
 		address_space_release_active(previous_as);
 	cpu->sched_prev_address_space = NULL;
-}
-
-static void sched_wait_cleanup_external(thread_t *thread, uint64_t generation) {
-	uint32_t external = WAIT_CLEANUP_SOURCE | WAIT_CLEANUP_DEADLINE
-		| WAIT_CLEANUP_DEPENDENCY;
-	thread_wait_cleanup_t cleanup = thread->wait_cleanup;
-	void *context = thread->wait_cleanup_context;
-	uint32_t required = thread->wait_registration.cleanup_required & external;
-	if(!required) return;
-	if(!cleanup || wait_registration_run_cleanup(&thread->wait_registration,
-			generation, external, cleanup, context) != required)
-		panic("sched: failed external wait cleanup");
-}
-
-static void sched_wait_clear_registration(thread_t *thread,
-		uint64_t generation) {
-	irq_flags_t flags = ranked_spinlock_acquire(&sched_lock);
-	if(thread->wait_generation != generation)
-		panic("sched: wait generation changed during cleanup");
-	thread->wait_generation = 0;
-	thread->wait_token = NULL;
-	thread->wait_cleanup = NULL;
-	thread->wait_cleanup_context = NULL;
-	ranked_spinlock_release(&sched_lock, flags);
-}
-
-static void sched_wait_await_cleanup(thread_t *thread, uint64_t generation) {
-	for(;;) {
-		irq_flags_t flags = ranked_spinlock_acquire(&sched_lock);
-		uint64_t current = thread->wait_generation;
-		ranked_spinlock_release(&sched_lock, flags);
-		if(current == 0) return;
-		if(current != generation)
-			panic("sched: wait generation changed during cleanup hand-off");
-		asm volatile("pause");
-	}
-}
-
-static void sched_wait_cleanup_registration(thread_t *thread,
-		uint64_t generation) {
-	for(;;) {
-		wait_registration_state_t state = wait_registration_state(
-			&thread->wait_registration);
-		if(state == WAIT_REGISTRATION_PREPARING) {
-			if(!wait_registration_abort_prepare(&thread->wait_registration,
-					generation))
-				continue;
-			if(thread->wait_cleanup)
-				thread->wait_cleanup(thread->wait_cleanup_context, generation);
-			wait_token_object_t *token = thread->wait_token;
-			if(token) {
-				while(!wait_token_object_unlink_registration(token,
-						&thread->wait_registration, generation))
-					asm volatile("pause");
-			}
-			sched_wait_clear_registration(thread, generation);
-			return;
-		}
-		if(state == WAIT_REGISTRATION_ARMED) {
-			(void)wait_registration_win(&thread->wait_registration, generation,
-				WAIT_RESULT_THREAD_DEATH);
-			continue;
-		}
-		if(wait_registration_begin_cleanup(&thread->wait_registration,
-				generation)) {
-			sched_wait_cleanup_external(thread, generation);
-			wait_token_object_t *token = thread->wait_token;
-			if(token) {
-				while(!wait_token_object_unlink_registration(token,
-						&thread->wait_registration, generation))
-					asm volatile("pause");
-				if(wait_registration_claim_cleanup(&thread->wait_registration,
-						generation, WAIT_CLEANUP_TOKEN) != WAIT_CLEANUP_TOKEN
-						|| !wait_registration_complete_cleanup(
-							&thread->wait_registration, generation,
-							WAIT_CLEANUP_TOKEN))
-					panic("sched: failed token wait cleanup");
-			}
-			if(wait_registration_claim_cleanup(&thread->wait_registration,
-					generation, WAIT_CLEANUP_SCHEDULER)
-						!= WAIT_CLEANUP_SCHEDULER
-					|| !wait_registration_complete_cleanup(
-						&thread->wait_registration, generation,
-						WAIT_CLEANUP_SCHEDULER)
-					|| !wait_registration_consume(&thread->wait_registration,
-						generation))
-				panic("sched: failed scheduler wait cleanup");
-			sched_wait_clear_registration(thread, generation);
-			return;
-		}
-		state = wait_registration_state(&thread->wait_registration);
-		if(state == WAIT_REGISTRATION_CLEANING
-				|| state == WAIT_REGISTRATION_CONSUMED) {
-			sched_wait_await_cleanup(thread, generation);
-			return;
-		}
-		panic("sched: invalid wait cleanup state=%u", state);
-	}
 }
 
 static void sched_finish_blocked_termination(thread_t *thread) {
@@ -294,8 +196,8 @@ static void thread_account_exit_unlocked(thread_t *thread,
 	if(remaining == 0
 			&& process_begin_exit_info_deferred(thread->process,
 				&(process_exit_info_t) {
-					.reason = SYSCALL_PROCESS_EXIT_REASON_LAST_THREAD,
-					.flags = SYSCALL_PROCESS_EXIT_FLAG_LAST_THREAD,
+					.reason = ZERO_EXPERIMENTAL_WAIT_PROCESS_EXIT_REASON_LAST_THREAD,
+					.flags = ZERO_EXPERIMENTAL_WAIT_PROCESS_EXIT_FLAG_LAST_THREAD,
 					.status = thread->process->exit_status,
 					.winning_thread_identity = thread->object.debug_id,
 				}, exit_completions)) {
@@ -332,6 +234,14 @@ static void thread_account_exit_unlocked(thread_t *thread,
 static void thread_mark_exited_unlocked(thread_t *thread,
 		list_node_t *exit_completions) {
 	if(thread->state == THREAD_EXITED || thread->state == THREAD_DEAD) return;
+	if(thread->wait_operation) {
+		wait_operation_t *operation = thread->wait_operation;
+		thread->wait_operation = NULL;
+		(void)wait_operation_complete(operation, WAIT_RESULT_THREAD_DEATH, 0);
+		wait_operation_defer_association_put(operation);
+		/* The dead syscall frame cannot release its caller-owned operation ref. */
+		wait_operation_defer_association_put(operation);
+	}
 	if(thread->state == THREAD_INERT) {
 		if(thread->scheduler_ref_held || !kobject_try_get(&thread->object))
 			panic("sched: failed to retain inert thread for reaper");
@@ -395,14 +305,14 @@ thread_start_context_validate(process_t *process,
 	if(fs_base != 0 && (!paging_vaddr_canonical(fs_base)
 			|| fs_base >= USER_CANONICAL_TOP))
 		return -EFAULT;
-	if(!user_vaddr_range_allowed(entry, 1)
-		 || !user_vaddr_range_allowed(stack_base, stack_size))
+	if(!address_space_user_range_allowed(entry, 1)
+		 || !address_space_user_range_allowed(stack_base, stack_size))
 		return -EFAULT;
 	if(stack_pointer <= stack_base || stack_pointer > stack_base + stack_size
 			 || (stack_pointer & 0xf))
 		return -EINVAL;
 	if(context->fs_base != 0
-			&& !user_vaddr_range_allowed(context->fs_base, 1))
+			&& !address_space_user_range_allowed(context->fs_base, 1))
 		return -EFAULT;
 	if(!address_space_user_access_ok_under_active_ref(
 				 &process->address_space, entry, USER_ACCESS_EXECUTE)
@@ -495,7 +405,6 @@ static int thread_create_internal(process_t *process,
 	list_init(&thread->wait_queue_node);
 	list_init(&thread->reap_queue_node);
 	list_init(&thread->process_node);
-	wait_registration_init(&thread->wait_registration);
 
 	if(!kobject_try_get(&process->object)) {
 		ret = -EPIPE;
@@ -810,7 +719,7 @@ int thread_terminate(thread_t *thread) {
 	list_node_t exit_completions;
 	list_init(&exit_completions);
 	bool reschedule = false;
-	uint64_t formal_wait_generation = 0;
+	wait_operation_t *blocked_operation = NULL;
 	ranked_spinlock_t *wait_lock = NULL;
 	thread_wait_cancel_t wait_cancel = NULL;
 	void *wait_cancel_context = NULL;
@@ -838,11 +747,6 @@ int thread_terminate(thread_t *thread) {
 	thread->terminate_requested = true;
 	if(thread->state == THREAD_READY) {
 		sched_remove_ready_unlocked(thread);
-		if(thread->wait_generation != 0) {
-			formal_wait_generation = thread->wait_generation;
-			wait_registration_win(&thread->wait_registration,
-				formal_wait_generation, WAIT_RESULT_THREAD_DEATH);
-		}
 		wait_cancel = thread->wait_cancel;
 		wait_cancel_context = thread->wait_cancel_context;
 		thread->wait_cancel = NULL;
@@ -850,11 +754,6 @@ int thread_terminate(thread_t *thread) {
 		thread_mark_exited_unlocked(thread, &exit_completions);
 		sched_reaper_enqueue_unlocked(thread);
 	} else if(thread->state == THREAD_SUSPENDED) {
-		if(thread->wait_generation != 0) {
-			formal_wait_generation = thread->wait_generation;
-			wait_registration_win(&thread->wait_registration,
-				formal_wait_generation, WAIT_RESULT_THREAD_DEATH);
-		}
 		wait_cancel = thread->wait_cancel;
 		wait_cancel_context = thread->wait_cancel_context;
 		thread->wait_cancel = NULL;
@@ -865,18 +764,18 @@ int thread_terminate(thread_t *thread) {
 		reschedule = true;
 	} else if(thread->state == THREAD_BLOCKED) {
 		wait_lock = thread->wait_lock;
-		if(!wait_lock) {
-			formal_wait_generation = thread->wait_generation;
-			wait_registration_win(&thread->wait_registration,
-				formal_wait_generation, WAIT_RESULT_THREAD_DEATH);
-		}
+		if(!wait_lock) blocked_operation = thread->wait_operation;
 		reschedule = thread->running_cpu != THREAD_CPU_NONE;
 	}
 	ranked_spinlock_release(&sched_lock, irq_flags);
 	process_complete_exit_deferred(&exit_completions);
 	if(reschedule) sched_reschedule_all();
-	if(formal_wait_generation != 0)
-		(void)sched_wait_wake(thread, formal_wait_generation);
+	if(blocked_operation) {
+		(void)wait_operation_complete(blocked_operation,
+			WAIT_RESULT_THREAD_DEATH, 0);
+		/* A source may already own terminal while its runnable commit is pending. */
+		(void)sched_wait_operation_wake(blocked_operation);
+	}
 
 #if defined(QEMU_INTEGRATION_TEST) \
 		&& (QEMU_TEST_INJECT_MASK & TEST_INJECT_SCHED_BLOCKED_CANCEL)
@@ -963,6 +862,70 @@ void sched_reschedule_all(void) {
 	}
 }
 
+#ifdef QEMU_INTEGRATION_TEST
+int qemu_test_sched_dispatch_arm(thread_t *thread, uint32_t origin_cpu,
+		uint32_t *out_target_cpu, uint64_t *out_initial_generation) {
+	if(!thread || !out_target_cpu || !out_initial_generation) return -EINVAL;
+	if(!kobject_try_get(&thread->object)) return -EPIPE;
+	cpu_t *target = NULL;
+	cpu_t *cpu = NULL;
+	list_for_each_entry(cpu, &cpu_list, node) {
+		if(cpu->apic_id != origin_cpu
+				&& (atomic_load(&cpu->flags, ATOMIC_ACQUIRE) & CPU_STARTED)) {
+			target = cpu;
+			break;
+		}
+	}
+	if(!target) {
+		kobject_put(&thread->object);
+		return -ENODEV;
+	}
+
+	irq_flags_t irq_flags = ranked_spinlock_acquire(&sched_lock);
+	if(atomic_load(&g_test_dispatch_thread, ATOMIC_RELAXED)) {
+		ranked_spinlock_release(&sched_lock, irq_flags);
+		kobject_put(&thread->object);
+		return -EBUSY;
+	}
+	if(thread->state != THREAD_READY && thread->state != THREAD_RUNNING) {
+		ranked_spinlock_release(&sched_lock, irq_flags);
+		kobject_put(&thread->object);
+		return -EINVAL;
+	}
+	atomic_store(&g_test_dispatch_cpu, target->apic_id, ATOMIC_RELAXED);
+	atomic_store(&g_test_dispatch_thread, thread, ATOMIC_RELEASE);
+	*out_target_cpu = target->apic_id;
+	*out_initial_generation = atomic_load(&target->switch_generation,
+		ATOMIC_ACQUIRE);
+	ranked_spinlock_release(&sched_lock, irq_flags);
+	return 0;
+}
+
+void qemu_test_sched_dispatch_kick(thread_t *thread, uint32_t target_cpu) {
+	if(atomic_load(&g_test_dispatch_thread, ATOMIC_ACQUIRE) != thread
+			|| atomic_load(&g_test_dispatch_cpu, ATOMIC_ACQUIRE) != target_cpu)
+		panic("test: stale scheduler dispatch kick thread=%p cpu=%u",
+			(void *)thread, target_cpu);
+	uint32_t owner_cpu = atomic_load(&thread->running_cpu, ATOMIC_ACQUIRE);
+	if(owner_cpu != THREAD_CPU_NONE && owner_cpu != target_cpu)
+		apic_ipi_send(owner_cpu, IPI_FIXED, INTERRUPT_VECTOR_SCHED_RESCHEDULE);
+	apic_ipi_send(target_cpu, IPI_FIXED, INTERRUPT_VECTOR_SCHED_RESCHEDULE);
+}
+
+void qemu_test_sched_dispatch_disarm(thread_t *thread, uint32_t target_cpu) {
+	irq_flags_t irq_flags = ranked_spinlock_acquire(&sched_lock);
+	if(atomic_load(&g_test_dispatch_thread, ATOMIC_RELAXED) != thread
+			|| atomic_load(&g_test_dispatch_cpu, ATOMIC_RELAXED) != target_cpu)
+		panic("test: stale scheduler dispatch disarm thread=%p cpu=%u",
+			(void *)thread, target_cpu);
+	atomic_store(&g_test_dispatch_thread, NULL, ATOMIC_RELEASE);
+	atomic_store(&g_test_dispatch_cpu, THREAD_CPU_NONE, ATOMIC_RELAXED);
+	ranked_spinlock_release(&sched_lock, irq_flags);
+	sched_reschedule_all();
+	kobject_put(&thread->object);
+}
+#endif
+
 int thread_capability_lookup(process_t *caller,
 														 cap_handle_t handle,
 														 uint64_t rights,
@@ -1000,12 +963,14 @@ int thread_capability_create(process_t *caller,
 														 uint64_t rights,
 														 uint32_t flags,
 														 cap_handle_t *out_handle) {
-	if(!caller || !out_handle || rights == 0 || (rights & ~CAP_RIGHT_THREAD_ALL))
+	if(!caller || !out_handle || rights == 0
+			|| (rights & ~ZERO_EXPERIMENTAL_CONSTRUCTION_THREAD_RIGHT_MASK))
 		return -EINVAL;
 
 	process_t *process;
 	int ret = process_capability_lookup(
-			caller, process_handle, CAP_RIGHT_PROCESS_CREATE_THREAD, &process);
+			caller, process_handle,
+			ZERO_EXPERIMENTAL_CONSTRUCTION_PROCESS_RIGHT_CREATE_THREAD, &process);
 	if(ret != 0) return ret;
 
 	thread_t *thread;
@@ -1095,198 +1060,55 @@ void sched_wait_complete_current(void) {
 	ranked_spinlock_release(&sched_lock, irq_flags);
 }
 
-int sched_wait_prepare_current(uint64_t *out_generation) {
-	if(!out_generation) return -EINVAL;
+int sched_wait_operation_install_current(wait_operation_t *operation) {
+	if(!operation) return -EINVAL;
 	thread_t *current = per_cpu->current_thread;
 	if(!current) return -EPERM;
-
-	irq_flags_t irq_flags = ranked_spinlock_acquire(&sched_lock);
-	if(current->state != THREAD_RUNNING
-			|| current->running_cpu != per_cpu->apic_id
-			|| current->wait_generation != 0) {
-		ranked_spinlock_release(&sched_lock, irq_flags);
-		return -EBUSY;
-	}
-	ranked_spinlock_release(&sched_lock, irq_flags);
-
-	uint64_t generation;
-	int ret = wait_registration_prepare(&current->wait_registration,
-		&generation);
-	if(ret != 0) return ret;
-
-	irq_flags = ranked_spinlock_acquire(&sched_lock);
-	if(current != per_cpu->current_thread
-			|| current->state != THREAD_RUNNING
-			|| current->running_cpu != per_cpu->apic_id
-			|| current->wait_generation != 0)
-		panic("sched: wait prepare lost current ownership");
-	current->wait_generation = generation;
-	ranked_spinlock_release(&sched_lock, irq_flags);
-	*out_generation = generation;
-	return 0;
-}
-
-bool sched_wait_abort_current(uint64_t generation) {
-	thread_t *current = per_cpu->current_thread;
-	if(!current || generation == 0) return false;
-
-	irq_flags_t irq_flags = ranked_spinlock_acquire(&sched_lock);
-	bool valid = current->state == THREAD_RUNNING
-		&& current->running_cpu == per_cpu->apic_id
-		&& current->wait_generation == generation;
-	wait_token_object_t *token = valid ? current->wait_token : NULL;
-	ranked_spinlock_release(&sched_lock, irq_flags);
-	if(!valid) return false;
-	bool aborted = wait_registration_abort_prepare(&current->wait_registration,
-		generation);
-	if(!aborted) return false;
-	thread_wait_cleanup_t cleanup = current->wait_cleanup;
-	if(cleanup) cleanup(current->wait_cleanup_context, generation);
-	if(token) {
-		while(!wait_token_object_unlink_registration(token,
-				&current->wait_registration, generation))
-			asm volatile("pause");
-	}
-	irq_flags = ranked_spinlock_acquire(&sched_lock);
-	if(current != per_cpu->current_thread || current->wait_generation != generation)
-		panic("sched: wait abort lost current ownership");
-	current->wait_generation = 0;
-	current->wait_token = NULL;
-	current->wait_cleanup = NULL;
-	current->wait_cleanup_context = NULL;
-	ranked_spinlock_release(&sched_lock, irq_flags);
-	return aborted;
-}
-
-static bool sched_wait_retain_thread(void *context) {
-	thread_t *thread = context;
-	return thread && kobject_try_get(&thread->object);
-}
-
-static void sched_wait_release_thread(void *context) {
-	thread_t *thread = context;
-	if(thread) kobject_put(&thread->object);
-}
-
-static void sched_wait_token_wake(void *context, uint64_t generation) {
-	(void)sched_wait_wake(context, generation);
-}
-
-int sched_wait_link_token_current(uint64_t generation,
-		wait_token_object_t *token) {
-	thread_t *current = per_cpu->current_thread;
-	if(!current || !token || generation == 0) return -EINVAL;
-	irq_flags_t irq_flags = ranked_spinlock_acquire(&sched_lock);
-	bool valid = current->state == THREAD_RUNNING
-		&& current->running_cpu == per_cpu->apic_id
-		&& current->wait_generation == generation && !current->wait_token;
-	ranked_spinlock_release(&sched_lock, irq_flags);
-	if(!valid) return -EBUSY;
-	int ret = wait_token_object_link_registration(token,
-		&current->wait_registration, generation, sched_wait_token_wake, current,
-		sched_wait_retain_thread, sched_wait_release_thread);
-	if(ret != 0) return ret;
-	irq_flags = ranked_spinlock_acquire(&sched_lock);
-	if(current != per_cpu->current_thread || current->wait_generation != generation
-			|| current->wait_token)
-		panic("sched: token link lost current ownership");
-	current->wait_token = token;
-	ranked_spinlock_release(&sched_lock, irq_flags);
-	return 0;
-}
-
-int sched_wait_set_cleanup_current(uint64_t generation, uint32_t cleanup_bits,
-		thread_wait_cleanup_t cleanup, void *cleanup_context) {
-	uint32_t external = WAIT_CLEANUP_SOURCE | WAIT_CLEANUP_DEADLINE
-		| WAIT_CLEANUP_DEPENDENCY;
-	thread_t *current = per_cpu->current_thread;
-	if(!current || generation == 0 || !cleanup || cleanup_bits == 0
-			|| (cleanup_bits & ~external))
-		return -EINVAL;
-
 	irq_flags_t flags = ranked_spinlock_acquire(&sched_lock);
-	bool valid = current->state == THREAD_RUNNING
+	bool available = current->state == THREAD_RUNNING
 		&& current->running_cpu == per_cpu->apic_id
-		&& current->wait_generation == generation
-		&& !current->wait_cleanup;
-	if(valid) {
-		current->wait_cleanup = cleanup;
-		current->wait_cleanup_context = cleanup_context;
-	}
+		&& !current->wait_operation;
 	ranked_spinlock_release(&sched_lock, flags);
-	if(!valid) return -EBUSY;
-	if(wait_registration_require_cleanup(&current->wait_registration,
-			generation, cleanup_bits))
-		return 0;
-
+	if(!available) return -EBUSY;
+	int ret = wait_operation_bind_thread(operation, current);
+	if(ret != 0) return ret;
+	if(!wait_operation_get(operation)) return -EPIPE;
 	flags = ranked_spinlock_acquire(&sched_lock);
-	if(current->wait_generation == generation
-			&& current->wait_cleanup == cleanup
-			&& current->wait_cleanup_context == cleanup_context) {
-		current->wait_cleanup = NULL;
-		current->wait_cleanup_context = NULL;
-	}
-	ranked_spinlock_release(&sched_lock, flags);
-	return -EBUSY;
-}
-
-bool sched_wait_arm_and_block_locked(uint64_t generation) {
-	thread_t *current = per_cpu->current_thread;
-	if(!current || generation == 0) return false;
-
-	irq_flags_t irq_flags = ranked_spinlock_acquire(&sched_lock);
-	if(current->state != THREAD_RUNNING
+	if(current != per_cpu->current_thread || current->state != THREAD_RUNNING
 			|| current->running_cpu != per_cpu->apic_id
-			|| current->wait_generation != generation
-			|| current->wait_lock != NULL
-			|| !list_empty(&current->wait_queue_node))
-		panic("sched: invalid registration block thread=%p generation=%lu",
-			(void *)current, generation);
-
-	bool armed = wait_registration_arm(&current->wait_registration,
-		generation, current->wait_token ? &current->wait_token->token : NULL);
-	if(armed && wait_registration_result(&current->wait_registration, generation)
-			== WAIT_RESULT_NONE)
-		current->state = THREAD_BLOCKED;
-	ranked_spinlock_release(&sched_lock, irq_flags);
-	return armed;
+			|| current->wait_operation)
+		panic("sched: operation install lost current ownership");
+	current->wait_operation = operation;
+	ranked_spinlock_release(&sched_lock, flags);
+	return 0;
 }
 
-bool sched_wait_block_current(uint64_t generation) {
+bool sched_wait_operation_block_current(wait_operation_t *operation) {
 	thread_t *current = per_cpu->current_thread;
-	if(!current || generation == 0) return false;
+	if(!current || !operation) return false;
 	irq_flags_t flags = ranked_spinlock_acquire(&sched_lock);
 	if(current->state != THREAD_RUNNING
 			|| current->running_cpu != per_cpu->apic_id
-			|| current->wait_generation != generation)
-		panic("sched: invalid registration deferred block thread=%p generation=%lu",
-			(void *)current, generation);
-	bool pending = wait_registration_result(&current->wait_registration,
-		generation) == WAIT_RESULT_NONE;
+			|| current->wait_operation != operation)
+		panic("sched: invalid operation block thread=%p operation=%p",
+			(void *)current, (void *)operation);
+	bool pending = wait_operation_result(operation, NULL) == WAIT_RESULT_NONE;
 	if(pending) current->state = THREAD_BLOCKED;
 	ranked_spinlock_release(&sched_lock, flags);
 	return pending;
 }
 
-bool sched_wait_win(thread_t *thread, uint64_t generation,
-		wait_result_t result) {
-	if(!thread || generation == 0) return false;
-	return wait_registration_win(&thread->wait_registration, generation,
-		result);
-}
-
-bool sched_wait_wake(thread_t *thread, uint64_t generation) {
-	if(!thread || generation == 0
-			|| wait_registration_result(&thread->wait_registration, generation)
-				== WAIT_RESULT_NONE)
+bool sched_wait_operation_wake(wait_operation_t *operation) {
+	if(!operation || wait_operation_result(operation, NULL) == WAIT_RESULT_NONE)
 		return false;
-
+	thread_t *thread = operation->thread;
+	if(!thread) return false;
 	bool enqueued = false;
 	bool authorized = false;
 	list_node_t exit_completions;
 	list_init(&exit_completions);
-	irq_flags_t irq_flags = ranked_spinlock_acquire(&sched_lock);
-	if(thread->wait_generation == generation) {
+	irq_flags_t flags = ranked_spinlock_acquire(&sched_lock);
+	if(thread->wait_operation == operation) {
 		authorized = true;
 		if(thread->state == THREAD_BLOCKED && thread->wait_lock == NULL) {
 			if(thread->terminate_requested
@@ -1304,30 +1126,43 @@ bool sched_wait_wake(thread_t *thread, uint64_t generation) {
 			}
 		}
 	}
-	ranked_spinlock_release(&sched_lock, irq_flags);
+	ranked_spinlock_release(&sched_lock, flags);
 	process_complete_exit_deferred(&exit_completions);
 	if(enqueued) sched_reschedule_all();
 	return authorized;
 }
 
-wait_result_t sched_wait_finish_current(uint64_t generation) {
+wait_result_t sched_wait_operation_finish_current(wait_operation_t *operation,
+		int32_t *out_detail) {
 	thread_t *current = per_cpu->current_thread;
-	if(!current || generation == 0) return WAIT_RESULT_NONE;
-
-	irq_flags_t irq_flags = ranked_spinlock_acquire(&sched_lock);
+	if(!current || !operation) return WAIT_RESULT_NONE;
+	irq_flags_t flags = ranked_spinlock_acquire(&sched_lock);
 	if(current->state != THREAD_RUNNING
 			|| current->running_cpu != per_cpu->apic_id
-			|| current->wait_generation != generation)
-		panic("sched: invalid registration finish thread=%p generation=%lu",
-			(void *)current, generation);
-	wait_result_t result = wait_registration_result(
-		&current->wait_registration, generation);
-	ranked_spinlock_release(&sched_lock, irq_flags);
+			|| current->wait_operation != operation)
+		panic("sched: invalid operation finish thread=%p operation=%p",
+			(void *)current, (void *)operation);
+	wait_result_t result = wait_operation_result(operation, out_detail);
 	if(result == WAIT_RESULT_NONE)
-		panic("sched: invalid registration cleanup thread=%p generation=%lu",
-			(void *)current, generation);
-	sched_wait_cleanup_registration(current, generation);
+		panic("sched: operation finish without terminal result");
+	current->wait_operation = NULL;
+	ranked_spinlock_release(&sched_lock, flags);
+	wait_operation_defer_association_put(operation);
 	return result;
+}
+
+bool sched_wait_operation_abandon(wait_operation_t *operation) {
+	if(!operation) return false;
+	thread_t *thread = operation->thread;
+	if(!thread) return false;
+	irq_flags_t flags = ranked_spinlock_acquire(&sched_lock);
+	bool associated = thread->wait_operation == operation;
+	if(associated) thread->wait_operation = NULL;
+	bool won = associated && wait_operation_complete(operation,
+		WAIT_RESULT_THREAD_DEATH, 0);
+	if(associated) wait_operation_defer_association_put(operation);
+	ranked_spinlock_release(&sched_lock, flags);
+	return won;
 }
 
 void sched_wake(thread_t *thread) {
@@ -1385,21 +1220,37 @@ void sched_wake_all(list_node_t *wait_list) {
 	while(sched_wake_one(wait_list)) {}
 }
 
-static thread_t *sched_pick_next_unlocked(list_node_t *exit_completions) {
-	while(ready_bitmap != 0) {
+static thread_t *sched_pick_next_unlocked(cpu_t *cpu,
+		list_node_t *exit_completions) {
+#ifndef QEMU_INTEGRATION_TEST
+	(void)cpu;
+#endif
+#ifdef QEMU_INTEGRATION_TEST
+	thread_t *dispatch = atomic_load(&g_test_dispatch_thread, ATOMIC_ACQUIRE);
+	uint32_t dispatch_cpu = atomic_load(&g_test_dispatch_cpu, ATOMIC_RELAXED);
+	if(dispatch && cpu->apic_id == dispatch_cpu
+			&& dispatch->state == THREAD_READY) {
+		sched_remove_ready_unlocked(dispatch);
+		return dispatch;
+	}
+#endif
+	uint32_t skipped_bitmap = 0;
+	while((ready_bitmap & ~skipped_bitmap) != 0) {
+		uint32_t available_bitmap = ready_bitmap & ~skipped_bitmap;
 		uint32_t prio;
-		if(sched_prio_remain > 0 && (ready_bitmap & BIT(sched_prio_active))) {
+		if(sched_prio_remain > 0
+				&& (available_bitmap & BIT(sched_prio_active))) {
 			prio = sched_prio_active;
 			--sched_prio_remain;
 		} else {
 			// 默认选择最高优先级 配额耗尽时尝试给较低级一次机会
-			prio = __builtin_ctz(ready_bitmap);
+			prio = __builtin_ctz(available_bitmap);
 
 			if(sched_prio_remain == 0) {
 				for(uint32_t candidate = sched_prio_active + 1;
 						candidate < PRIORITY_LEVELS;
 						candidate++) {
-					if(ready_bitmap & BIT(candidate)) {
+					if(available_bitmap & BIT(candidate)) {
 						prio = candidate;
 						break;
 					}
@@ -1412,9 +1263,21 @@ static thread_t *sched_pick_next_unlocked(list_node_t *exit_completions) {
 
 		thread_t *new_thread = NULL;
 		list_node_t *node;
-		while((node = list_pop(&ready_queues[prio])) != NULL) {
+		int scan_remaining = list_length(&ready_queues[prio]);
+		while(scan_remaining-- > 0
+				&& (node = list_pop(&ready_queues[prio])) != NULL) {
 			thread_t *thread = container_of(node, thread_t, run_queue_node);
 			if(thread->state != THREAD_READY) continue;
+
+#ifdef QEMU_INTEGRATION_TEST
+			dispatch = atomic_load(&g_test_dispatch_thread, ATOMIC_ACQUIRE);
+			dispatch_cpu = atomic_load(&g_test_dispatch_cpu, ATOMIC_RELAXED);
+			if(thread == dispatch && cpu->apic_id != dispatch_cpu) {
+				list_append(&ready_queues[prio], &thread->run_queue_node);
+				ready_bitmap |= BIT(prio);
+				continue;
+			}
+#endif
 
 			if(thread->running_cpu != THREAD_CPU_NONE) {
 				panic("sched: ready thread=%p still owned by cpu=%u",
@@ -1435,6 +1298,7 @@ static thread_t *sched_pick_next_unlocked(list_node_t *exit_completions) {
 		if(list_empty(&ready_queues[prio])) ready_bitmap &= ~BIT(prio);
 
 		if(new_thread) return new_thread;
+		if(!list_empty(&ready_queues[prio])) skipped_bitmap |= BIT(prio);
 	}
 
 	return NULL;
@@ -1464,8 +1328,12 @@ static struct intr_regs_frame *sched_irq_handler(struct intr_regs_frame *frame,
 	integration_test_inject(TEST_INJECT_SCHED_PREPARE);
 #endif
 	sched_transition(cpu, CPU_SCHED_OUTSIDE, CPU_SCHED_PREPARE);
-	if(reason == SCHED_ENTRY_TIMER)
-		(void)deadline_process_expired(clocksource_ns());
+	if(reason == SCHED_ENTRY_TIMER) {
+		bool more_expired = false;
+		(void)deadline_process_expired_budget(clocksource_ns(),
+			DEADLINE_IRQ_EXPIRE_BUDGET, &more_expired);
+		if(more_expired) sched_reschedule_all();
+	}
 
 	irq_flags_t irq_flags = ranked_spinlock_acquire(&sched_lock);
 	sched_finish_pending_unlocked(cpu, &wait_cancel, &wait_cancel_context,
@@ -1508,7 +1376,7 @@ static struct intr_regs_frame *sched_irq_handler(struct intr_regs_frame *frame,
 
 	sched_transition(cpu, CPU_SCHED_PREPARE, CPU_SCHED_PICK);
 	thread_t *next;
-	while((next = sched_pick_next_unlocked(&exit_completions)) != NULL) {
+	while((next = sched_pick_next_unlocked(cpu, &exit_completions)) != NULL) {
 		address_space_t *next_as = &next->process->address_space;
 		if(next_as == cpu->active_address_space
 				|| address_space_try_reserve_active(next_as))
@@ -1647,11 +1515,7 @@ static bool sched_thread_quiescent(thread_t *thread) {
 		panic("sched: exited thread remains linked thread=%p wait_lock=%p "
 			"wait_linked=%u", (void *)thread, (void *)thread->wait_lock,
 			!list_empty(&thread->wait_queue_node));
-	if(thread->wait_generation != 0
-			|| (wait_registration_state(&thread->wait_registration)
-				!= WAIT_REGISTRATION_IDLE
-				&& wait_registration_state(&thread->wait_registration)
-					!= WAIT_REGISTRATION_CONSUMED)) {
+	if(thread->wait_operation) {
 		ranked_spinlock_release(&sched_lock, irq_flags);
 		return false;
 	}
@@ -1696,19 +1560,7 @@ static bool sched_thread_quiescent(thread_t *thread) {
 	return true;
 }
 
-void sched_reap(size_t budget) {
-	uintptr_t owner = (uintptr_t)per_cpu;
-	uintptr_t expected = 0;
-	bool outer = false;
-	while(!atomic_compare_exchange_weak(&reaper_owner, &expected, owner,
-			ATOMIC_ACQUIRE, ATOMIC_RELAXED)) {
-		if(expected == owner) break;
-		expected = 0;
-		asm volatile("pause");
-	}
-	if(expected == 0) outer = true;
-
-	size_t object_budget = budget;
+void sched_reap_threads(size_t budget) {
 	while(budget-- > 0) {
 		irq_flags_t irq_flags = irq_spinlock_acquire(&reaper_lock);
 		list_node_t *node = list_pop(&reaper_queue);
@@ -1717,16 +1569,6 @@ void sched_reap(size_t budget) {
 		if(!node) break;
 
 		thread_t *thread = container_of(node, thread_t, reap_queue_node);
-		/*
-		 * Wake callbacks may hold source/dependency reader references.  Never run
-		 * their detach-and-drain cleanup on the callback stack: terminated formal
-		 * waits are owned by this independent reaper phase instead.
-		 */
-		irq_flags_t sched_irq_flags = ranked_spinlock_acquire(&sched_lock);
-		uint64_t wait_generation = thread->wait_generation;
-		ranked_spinlock_release(&sched_lock, sched_irq_flags);
-		if(wait_generation != 0)
-			sched_wait_cleanup_registration(thread, wait_generation);
 		if(!sched_thread_quiescent(thread)) {
 			irq_flags = irq_spinlock_acquire(&reaper_lock);
 			list_append(&reaper_queue, &thread->reap_queue_node);
@@ -1761,9 +1603,6 @@ void sched_reap(size_t budget) {
 		kobject_put(&thread->object);
 		kobject_put(&process->object);
 	}
-	process_reap(object_budget);
-	kobject_reap(object_budget);
-	if(outer) atomic_store(&reaper_owner, 0, ATOMIC_RELEASE);
 }
 
 [[noreturn]] void thread_exit_current(void) {
