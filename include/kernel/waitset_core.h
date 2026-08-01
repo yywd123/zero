@@ -2,6 +2,7 @@
 
 #include <kernel/resource_account.h>
 #include <kernel/wait_operation.h>
+#include <utils/lock.h>
 
 typedef struct waitset_core waitset_core_t;
 typedef struct waitset_core_registration waitset_core_registration_t;
@@ -32,7 +33,7 @@ struct waitset_core_source_wait {
 };
 
 struct waitset_core {
-	volatile uint32_t lock;
+	ranked_spinlock_t lock;
 	volatile uint32_t active;
 	waitset_core_wait_t *active_wait;
 	waitset_core_registration_t **slots;

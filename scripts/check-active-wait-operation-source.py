@@ -14,7 +14,30 @@ FORBIDDEN = (
     "sched_wait_win(",
     "sched_wait_wake(",
     "wait_cleanup_context",
+	"volatile uint32_t participant_lock",
+	"uint32_t cleanup_lock",
+	"volatile uint32_t lock;\n\tvolatile uint32_t active;",
 )
+
+FORBIDDEN_BY_PATH = {
+    ROOT / "src/kernel/wait/waitset_core.c": (
+        "atomic_compare_exchange_weak(&core->lock",
+    ),
+    ROOT / "src/kernel/wait/wait_operation.c": (
+        "atomic_compare_exchange_weak(&operation->participant_lock",
+    ),
+    ROOT / "src/kernel/wait/wait.c": (
+        "atomic_compare_exchange_weak(&registration->cleanup_lock",
+    ),
+    ROOT / "src/kernel/call/call_completion.c": (
+        "atomic_compare_exchange_weak(&completion->lock",
+        "volatile uint32_t lock",
+    ),
+    ROOT / "src/kernel/device/claim_authority.c": (
+        "reap_initialized",
+        "reap_init(",
+    ),
+}
 
 violations = []
 for root in ACTIVE_ROOTS:
@@ -25,6 +48,12 @@ for root in ACTIVE_ROOTS:
         for marker in FORBIDDEN:
             if marker in text:
                 violations.append(f"{path.relative_to(ROOT)}: {marker}")
+
+for path, markers in FORBIDDEN_BY_PATH.items():
+    text = path.read_text(errors="replace")
+    for marker in markers:
+        if marker in text:
+            violations.append(f"{path.relative_to(ROOT)}: {marker}")
 
 if violations:
     raise SystemExit(

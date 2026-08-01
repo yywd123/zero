@@ -155,19 +155,38 @@ process reaper
 ranked lock 当前全局顺序如下，数字越大越晚获取：
 
 ```text
-wait queue(5)
+waitset core(4)
+  -> wait queue / endpoint/process source(5)
+  -> deadline(7)
   -> scheduler(10)
+  -> resource domain(15)
   -> process.state(20)
   -> address_space.lifecycle(25)
   -> lifetime(27)
+  -> device discovery(28)
   -> memory_object(30)
   -> address_space.page_table(40)
+  -> futex range(45)
   -> capability.derivation(60)
   -> capability.table(70)
 ```
 
 新增跨模块路径前先按此顺序画出获取链。IRQ-safe spinlock 持有期间不得等待需要本地
 中断、timer 或 IPI handler 推进的事件。
+
+Phase 6内部同步边界：
+
+- `waitset_core.lock`保护registration slots、active wait和cursor；scan持有rank 4时允许调用
+  Endpoint `is_ready`并取得rank 5 source lock，反向顺序禁止。
+- `wait_registration.cleanup_lock`、`wait_operation.participant_lock`和Call completion private lock
+  是IRQ-safe leaf locks。后两者可由timer/device hard IRQ进入，不能退化为不关中断的整数CAS锁。
+- Endpoint、Process和Futex source lock可以在attach/check/arm窗口内取得participant leaf lock；
+  participant lock内不取得source、scheduler、deadline或capability lock，也不等待外部进度。
+- capability publication callback当前可进入Call completion leaf lock，再进入participant leaf lock；
+  这两把leaf lock不参与rank链。若未来需要在其临界区新增其他锁，必须先单独复审callback执行位置，
+  不能靠分配高于capability table的临时rank固化现状。
+- Device authority reaper queue只允许在其IRQ-safe queue lock内初始化。hard IRQ fault path不得进入
+  可能等待同CPU初始化者的无锁lazy-init自旋协议。
 
 ## 修改代码时的审查清单
 

@@ -54,7 +54,7 @@ struct intr_regs_frame *claim_irq_dispatch(struct intr_regs_frame *frame,
 }
 static irq_spinlock_t reap_lock;
 static list_node_t reap_queue;
-static volatile uint32_t reap_initialized;
+static bool reap_queue_initialized;
 
 static irq_flags_t authority_irq_lock(irq_spinlock_t *lock) {
 #ifdef ZERO_HOST_TEST
@@ -74,21 +74,12 @@ static void authority_irq_unlock(irq_spinlock_t *lock, irq_flags_t flags) {
 #endif
 }
 
-static void reap_init(void) {
-	uint32_t expected = 0;
-	if(atomic_compare_exchange_strong(&reap_initialized, &expected, 1,
-			ATOMIC_ACQ_REL, ATOMIC_ACQUIRE)) {
-		list_init(&reap_queue);
-		atomic_store(&reap_initialized, 2, ATOMIC_RELEASE);
-		return;
-	}
-	while(atomic_load(&reap_initialized, ATOMIC_ACQUIRE) != 2)
-		asm volatile("pause");
-}
-
 static void queue_reap(device_claim_authority_t *claim) {
-	reap_init();
 	irq_flags_t flags = authority_irq_lock(&reap_lock);
+	if(!reap_queue_initialized) {
+		list_init(&reap_queue);
+		reap_queue_initialized = true;
+	}
 	if(!claim->reap_queued && kobject_try_get(&claim->object)) {
 		claim->reap_queued = true;
 		list_append(&reap_queue, &claim->reap_node);
@@ -519,9 +510,12 @@ int device_claim_authority_revoke(device_claim_authority_t *claim,
 }
 
 void device_claim_authority_reap(size_t budget) {
-	reap_init();
 	while(budget-- != 0) {
 		irq_flags_t flags = authority_irq_lock(&reap_lock);
+		if(!reap_queue_initialized) {
+			list_init(&reap_queue);
+			reap_queue_initialized = true;
+		}
 		list_node_t *node = list_pop(&reap_queue);
 		device_claim_authority_t *claim = node ? container_of(node,
 			device_claim_authority_t, reap_node) : NULL;

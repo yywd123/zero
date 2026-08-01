@@ -200,6 +200,9 @@ ACTIVE -> DRAINING -> QUIESCENT -> DEAD
   Experimental epoch 1机制，不改变Endpoint epoch 1的普通message/attachment契约。
 - Deadline由当前100 Hz APIC timer驱动，首次实现保证不提前到期但可能在下一个timer tick完成；若以后
   需要更细粒度，再评估one-shot/TSC deadline优化，不改变absolute deadline语义。
+- Phase 6同步层已纳入显式锁分类：Waitset core使用rank 4并只向rank 5 source lock嵌套；Wait cleanup、
+  operation participant和Call completion使用IRQ-safe leaf lock。静态Gate禁止这些字段恢复为整数CAS锁，
+  Device authority reaper初始化也必须发生在IRQ-safe queue lock内，禁止恢复hard IRQ可重入的无锁自旋。
 
 ## Historical Phase 3 V1 验证
 

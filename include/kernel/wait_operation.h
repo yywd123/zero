@@ -35,7 +35,7 @@ struct wait_operation {
 	volatile uint32_t retire_queued;
 	volatile uint32_t association_put_queued;
 	volatile uint32_t deferred_puts;
-	volatile uint32_t participant_lock;
+	irq_spinlock_t participant_lock;
 	volatile uint64_t terminal;
 	wait_operation_participant_t *participants;
 	struct thread *thread;

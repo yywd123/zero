@@ -53,17 +53,24 @@ static uint64_t wait_operation_terminal(wait_result_t result, int32_t detail) {
 	return (uint64_t)(uint32_t)result | ((uint64_t)(uint32_t)detail << 32);
 }
 
-static void wait_operation_participant_lock(wait_operation_t *operation) {
-	uint32_t expected = 0;
-	while(!atomic_compare_exchange_weak(&operation->participant_lock, &expected, 1,
-			ATOMIC_ACQUIRE, ATOMIC_RELAXED)) {
-		expected = 0;
-		asm volatile("pause");
-	}
+static irq_flags_t wait_operation_participant_lock(
+		wait_operation_t *operation) {
+#ifdef ZERO_HOST_TEST
+	raw_spinlock_acquire(&operation->participant_lock);
+	return 0;
+#else
+	return irq_spinlock_acquire(&operation->participant_lock);
+#endif
 }
 
-static void wait_operation_participant_unlock(wait_operation_t *operation) {
-	atomic_store(&operation->participant_lock, 0, ATOMIC_RELEASE);
+static void wait_operation_participant_unlock(wait_operation_t *operation,
+		irq_flags_t flags) {
+#ifdef ZERO_HOST_TEST
+	(void)flags;
+	raw_spinlock_release(&operation->participant_lock);
+#else
+	irq_spinlock_release(&operation->participant_lock, flags);
+#endif
 }
 
 static void wait_operation_queue(list_node_t *queue, list_node_t *node) {
@@ -171,9 +178,9 @@ int wait_operation_participant_attach(wait_operation_t *operation,
 			|| atomic_load(&participant->attached, ATOMIC_ACQUIRE) != 0)
 		return -EINVAL;
 	if(!wait_operation_get(operation)) return -EPIPE;
-	wait_operation_participant_lock(operation);
+	irq_flags_t flags = wait_operation_participant_lock(operation);
 	if(wait_operation_result(operation, NULL) != WAIT_RESULT_NONE) {
-		wait_operation_participant_unlock(operation);
+		wait_operation_participant_unlock(operation, flags);
 		wait_operation_put(operation);
 		return -EALREADY;
 	}
@@ -182,7 +189,7 @@ int wait_operation_participant_attach(wait_operation_t *operation,
 	participant->next = operation->participants;
 	atomic_store(&participant->attached, 1, ATOMIC_RELEASE);
 	operation->participants = participant;
-	wait_operation_participant_unlock(operation);
+	wait_operation_participant_unlock(operation, flags);
 	return 0;
 }
 
@@ -203,15 +210,15 @@ bool wait_operation_complete(wait_operation_t *operation,
 	if(!operation || result < WAIT_RESULT_CONDITION
 			|| result > WAIT_RESULT_THREAD_DEATH)
 		return false;
-	wait_operation_participant_lock(operation);
+	irq_flags_t flags = wait_operation_participant_lock(operation);
 	uint64_t expected = 0;
 	if(!atomic_compare_exchange_strong(&operation->terminal, &expected,
 			wait_operation_terminal(result, detail), ATOMIC_ACQ_REL,
 			ATOMIC_ACQUIRE)) {
-		wait_operation_participant_unlock(operation);
+		wait_operation_participant_unlock(operation, flags);
 		return false;
 	}
-	wait_operation_participant_unlock(operation);
+	wait_operation_participant_unlock(operation, flags);
 	if(!wait_operation_get(operation))
 		panic("wait operation: terminal winner lost operation");
 	uint32_t unqueued = 0;

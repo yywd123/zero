@@ -1,6 +1,7 @@
 #pragma once
 
 #include <utils/atomic.h>
+#include <utils/lock.h>
 
 struct wait_operation;
 
@@ -41,7 +42,7 @@ enum {
 typedef struct wait_registration {
 	/* generation/state/result share one CAS domain to reject stale winners. */
 	uint64_t generation_state;
-	uint32_t cleanup_lock;
+	irq_spinlock_t cleanup_lock;
 	uint32_t cleanup_required;
 	uint32_t cleanup_claimed;
 	uint32_t cleanup_completed;

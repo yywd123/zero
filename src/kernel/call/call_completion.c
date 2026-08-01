@@ -20,23 +20,28 @@ struct call_completion {
 	bool deadline_charged;
 	bool deadline_reserved;
 	bool server_reserved;
-	volatile uint32_t lock;
+	irq_spinlock_t lock;
 	int64_t status;
 	uint32_t inline_length;
 	uint8_t inline_bytes[CALL_COMPLETION_MAX_INLINE_BYTES];
 };
 
-static void call_lock(call_completion_t *completion) {
-	uint32_t expected = 0;
-	while(!atomic_compare_exchange_weak(&completion->lock, &expected, 1,
-			ATOMIC_ACQUIRE, ATOMIC_RELAXED)) {
-		expected = 0;
-		asm volatile("pause");
-	}
+static irq_flags_t call_lock(call_completion_t *completion) {
+#ifdef ZERO_HOST_TEST
+	raw_spinlock_acquire(&completion->lock);
+	return 0;
+#else
+	return irq_spinlock_acquire(&completion->lock);
+#endif
 }
 
-static void call_unlock(call_completion_t *completion) {
-	atomic_store(&completion->lock, 0, ATOMIC_RELEASE);
+static void call_unlock(call_completion_t *completion, irq_flags_t flags) {
+#ifdef ZERO_HOST_TEST
+	(void)flags;
+	raw_spinlock_release(&completion->lock);
+#else
+	irq_spinlock_release(&completion->lock, flags);
+#endif
 }
 
 static void call_release(wait_operation_t *operation) {
@@ -117,9 +122,9 @@ static bool call_complete(call_completion_t *completion,
 			|| inline_length > CALL_COMPLETION_MAX_INLINE_BYTES
 			|| (inline_length != 0 && !inline_bytes))
 		return false;
-	call_lock(completion);
+	irq_flags_t flags = call_lock(completion);
 	if(wait_operation_result(&completion->operation, NULL) != WAIT_RESULT_NONE) {
-		call_unlock(completion);
+		call_unlock(completion, flags);
 		return false;
 	}
 	completion->status = status;
@@ -135,7 +140,7 @@ static bool call_complete(call_completion_t *completion,
 		(int32_t)terminal);
 	if(won && error)
 		completion->status = error;
-	call_unlock(completion);
+	call_unlock(completion, flags);
 	return won;
 }
 
@@ -171,7 +176,7 @@ int call_completion_read(call_completion_t *completion,
 	int32_t detail = 0;
 	wait_result_t result = wait_operation_result(&completion->operation, &detail);
 	if(result == WAIT_RESULT_NONE) return -EAGAIN;
-	call_lock(completion);
+	irq_flags_t flags = call_lock(completion);
 	call_completion_terminal_t terminal
 		= (call_completion_terminal_t)((uint32_t)detail & 0x7fffffffU);
 	*out_record = (call_completion_record_t) {
@@ -184,20 +189,20 @@ int call_completion_read(call_completion_t *completion,
 	if(completion->inline_length)
 		memcpy(out_record->inline_bytes, completion->inline_bytes,
 			completion->inline_length);
-	call_unlock(completion);
+	call_unlock(completion, flags);
 	return 0;
 }
 
 int call_completion_deadline_arm(call_completion_t *completion,
 		uint64_t deadline_ns) {
 	if(!completion || deadline_ns == UINT64_MAX) return -EINVAL;
-	call_lock(completion);
+	irq_flags_t flags = call_lock(completion);
 	if(completion->deadline_reserved) {
-		call_unlock(completion);
+		call_unlock(completion, flags);
 		return -EALREADY;
 	}
 	completion->deadline_reserved = true;
-	call_unlock(completion);
+	call_unlock(completion, flags);
 	int ret = resource_account_charge(completion->operation.account,
 		RESOURCE_DEADLINES, 1);
 	if(ret != 0) goto rollback_reservation;
@@ -223,22 +228,22 @@ int call_completion_deadline_arm(call_completion_t *completion,
 	return ret;
 
 rollback_reservation:
-	call_lock(completion);
+	flags = call_lock(completion);
 	completion->deadline_reserved = false;
-	call_unlock(completion);
+	call_unlock(completion, flags);
 	return ret;
 }
 
 int call_completion_bind_server(call_completion_t *completion,
 		process_t *server) {
 	if(!completion || !server) return -EINVAL;
-	call_lock(completion);
+	irq_flags_t flags = call_lock(completion);
 	if(completion->server_reserved) {
-		call_unlock(completion);
+		call_unlock(completion, flags);
 		return -EALREADY;
 	}
 	completion->server_reserved = true;
-	call_unlock(completion);
+	call_unlock(completion, flags);
 	bool participant_attached = false;
 	int ret = wait_operation_participant_attach(&completion->operation,
 		&completion->server_participant, call_server_detach);
@@ -250,9 +255,9 @@ int call_completion_bind_server(call_completion_t *completion,
 		if(participant_attached)
 			(void)wait_operation_participant_settle(
 				&completion->server_participant);
-		call_lock(completion);
+		flags = call_lock(completion);
 		completion->server_reserved = false;
-		call_unlock(completion);
+		call_unlock(completion, flags);
 	} else if(!call_completion_pending(completion)) {
 		lifetime_subscription_unbind(&completion->server_subscription);
 		(void)wait_operation_participant_settle(&completion->server_participant);

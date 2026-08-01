@@ -9,6 +9,7 @@ typedef volatile struct {
 typedef raw_spinlock_t irq_spinlock_t;
 
 typedef enum {
+	LOCK_RANK_WAITSET_CORE = 4,
 	LOCK_RANK_WAIT_QUEUE = 5,
 	LOCK_RANK_DEADLINE = 7,
 	LOCK_RANK_SCHEDULER = 10,

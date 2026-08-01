@@ -108,7 +108,7 @@ static void wait_token_propagate(wait_token_t *token,
 }
 
 void wait_registration_init(wait_registration_t *registration) {
-	atomic_store(&registration->cleanup_lock, 0, ATOMIC_RELAXED);
+	registration->cleanup_lock = (irq_spinlock_t){0};
 	registration->cleanup_required = 0;
 	registration->cleanup_claimed = 0;
 	registration->cleanup_completed = 0;
@@ -117,42 +117,48 @@ void wait_registration_init(wait_registration_t *registration) {
 		ATOMIC_RELEASE);
 }
 
-static void wait_cleanup_lock(wait_registration_t *registration) {
-	uint32_t expected = 0;
-	while(!atomic_compare_exchange_weak(&registration->cleanup_lock, &expected, 1,
-			ATOMIC_ACQUIRE, ATOMIC_RELAXED)) {
-		expected = 0;
-		asm volatile("pause");
-	}
+static irq_flags_t wait_cleanup_lock(wait_registration_t *registration) {
+#ifdef ZERO_HOST_TEST
+	raw_spinlock_acquire(&registration->cleanup_lock);
+	return 0;
+#else
+	return irq_spinlock_acquire(&registration->cleanup_lock);
+#endif
 }
 
-static void wait_cleanup_unlock(wait_registration_t *registration) {
-	atomic_store(&registration->cleanup_lock, 0, ATOMIC_RELEASE);
+static void wait_cleanup_unlock(wait_registration_t *registration,
+		irq_flags_t flags) {
+#ifdef ZERO_HOST_TEST
+	(void)flags;
+	raw_spinlock_release(&registration->cleanup_lock);
+#else
+	irq_spinlock_release(&registration->cleanup_lock, flags);
+#endif
 }
 
 int wait_registration_prepare(wait_registration_t *registration,
 		uint64_t *out_generation) {
 	if(!registration || !out_generation) return -EINVAL;
-	wait_cleanup_lock(registration);
+	irq_flags_t flags = wait_cleanup_lock(registration);
 	uint64_t current = atomic_load(&registration->generation_state,
 		ATOMIC_ACQUIRE);
 	wait_registration_state_t state = wait_unpack_state(
 		wait_unpack_state_result(current));
 	if(state != WAIT_REGISTRATION_IDLE
 			&& state != WAIT_REGISTRATION_CONSUMED) {
-		wait_cleanup_unlock(registration);
+		wait_cleanup_unlock(registration, flags);
 		return -EBUSY;
 	}
 	uint64_t generation = wait_unpack_generation(current);
 	if(generation == WAIT_REGISTRATION_GENERATION_MAX) {
-		wait_cleanup_unlock(registration);
+		wait_cleanup_unlock(registration, flags);
 		return -EOVERFLOW;
 	}
 	uint64_t preparing = wait_generation_state(generation + 1,
 		WAIT_REGISTRATION_PREPARING, WAIT_RESULT_NONE);
 	if(!atomic_compare_exchange_strong(&registration->generation_state, &current,
 			preparing, ATOMIC_ACQ_REL, ATOMIC_ACQUIRE)) {
-		wait_cleanup_unlock(registration);
+		wait_cleanup_unlock(registration, flags);
 		return -EBUSY;
 	}
 	generation++;
@@ -160,7 +166,7 @@ int wait_registration_prepare(wait_registration_t *registration,
 	registration->cleanup_claimed = 0;
 	registration->cleanup_completed = 0;
 	*out_generation = generation;
-	wait_cleanup_unlock(registration);
+	wait_cleanup_unlock(registration, flags);
 	return 0;
 }
 
@@ -244,26 +250,26 @@ uint32_t wait_registration_claim_cleanup(wait_registration_t *registration,
 		uint64_t generation, uint32_t bits) {
 	if(!registration || generation == 0 || bits == 0)
 		return 0;
-	wait_cleanup_lock(registration);
+	irq_flags_t flags = wait_cleanup_lock(registration);
 	uint64_t current = atomic_load(&registration->generation_state,
 		ATOMIC_ACQUIRE);
 	if(wait_unpack_generation(current) != generation
 			|| wait_unpack_state(wait_unpack_state_result(current))
 				!= WAIT_REGISTRATION_CLEANING) {
-		wait_cleanup_unlock(registration);
+		wait_cleanup_unlock(registration, flags);
 		return 0;
 	}
 	uint32_t claimed = bits & registration->cleanup_required
 		& ~registration->cleanup_claimed;
 	registration->cleanup_claimed |= claimed;
-	wait_cleanup_unlock(registration);
+	wait_cleanup_unlock(registration, flags);
 	return claimed;
 }
 
 bool wait_registration_require_cleanup(wait_registration_t *registration,
 		uint64_t generation, uint32_t bits) {
 	if(!registration || generation == 0 || bits == 0) return false;
-	wait_cleanup_lock(registration);
+	irq_flags_t flags = wait_cleanup_lock(registration);
 	uint64_t current = atomic_load(&registration->generation_state,
 		ATOMIC_ACQUIRE);
 	bool valid = wait_unpack_generation(current) == generation
@@ -272,14 +278,14 @@ bool wait_registration_require_cleanup(wait_registration_t *registration,
 			|| wait_unpack_state(wait_unpack_state_result(current))
 					== WAIT_REGISTRATION_ARMED);
 	if(valid) registration->cleanup_required |= bits;
-	wait_cleanup_unlock(registration);
+	wait_cleanup_unlock(registration, flags);
 	return valid;
 }
 
 bool wait_registration_complete_cleanup(wait_registration_t *registration,
 		uint64_t generation, uint32_t bits) {
 	if(!registration || generation == 0 || bits == 0) return false;
-	wait_cleanup_lock(registration);
+	irq_flags_t flags = wait_cleanup_lock(registration);
 	uint64_t current = atomic_load(&registration->generation_state,
 		ATOMIC_ACQUIRE);
 	bool valid = wait_unpack_generation(current) == generation
@@ -287,7 +293,7 @@ bool wait_registration_complete_cleanup(wait_registration_t *registration,
 			== WAIT_REGISTRATION_CLEANING
 		&& (bits & ~registration->cleanup_claimed) == 0;
 	if(valid) registration->cleanup_completed |= bits;
-	wait_cleanup_unlock(registration);
+	wait_cleanup_unlock(registration, flags);
 	return valid;
 }
 
@@ -306,7 +312,7 @@ uint32_t wait_registration_run_cleanup(wait_registration_t *registration,
 bool wait_registration_consume(wait_registration_t *registration,
 		uint64_t generation) {
 	if(!registration || generation == 0) return false;
-	wait_cleanup_lock(registration);
+	irq_flags_t flags = wait_cleanup_lock(registration);
 	uint64_t current = atomic_load(&registration->generation_state,
 		ATOMIC_ACQUIRE);
 	for(;;) {
@@ -320,11 +326,11 @@ bool wait_registration_consume(wait_registration_t *registration,
 			WAIT_REGISTRATION_CONSUMED, wait_unpack_result(state_result));
 		if(atomic_compare_exchange_weak(&registration->generation_state, &current,
 				consumed, ATOMIC_RELEASE, ATOMIC_ACQUIRE)) {
-			wait_cleanup_unlock(registration);
+			wait_cleanup_unlock(registration, flags);
 			return true;
 		}
 	}
-	wait_cleanup_unlock(registration);
+	wait_cleanup_unlock(registration, flags);
 	return false;
 }
 
