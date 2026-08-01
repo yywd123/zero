@@ -468,7 +468,9 @@ run-qemu-partial-ap-fatal-stop:
 		QEMU_TEST_INJECT_MASK=128 ZERO_QEMU_EXPECT_FATAL_STOP=1
 
 run-qemu-ahci-quiesce-fatal-stop:
-	@ZERO_QEMU_REQUIRE_FATAL_ACK=0 \
+	@ZERO_QEMU_FATAL_TRIGGER='ahci-test: injecting persistent skipped-device quiesce failure' \
+		ZERO_QEMU_FATAL_PANIC='panic: ahci: rollback could not quiesce DMA' \
+		ZERO_QEMU_REQUIRE_FATAL_ACK=0 \
 		$(MAKE) run-qemu-integration-variant QEMU_INTEGRATION_TEST=1 \
 		ZERO_DEVICE_V1_REGRESSION=0 \
 		QEMU_TEST_SEED=1 QEMU_TEST_ITERATIONS=1 \

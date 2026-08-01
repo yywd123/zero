@@ -60,7 +60,8 @@ static memory_object_t *test_map_control_page(process_t *process,
 	volatile uint64_t **out_words);
 
 [[noreturn]] void integration_test_panic_exit(void) {
-	integration_test_environment_panic_exit();
+	integration_test_qemu_backend.panic_exit();
+	__builtin_unreachable();
 }
 
 static volatile uint64_t g_inject_sequence;
