@@ -380,7 +380,13 @@ QEMU/q35/OVMF Gate 不替代以下外部证据：
   claim propose、future parse、claim commit及COMMITTED wait失败；prepared abort等待失败不会提前forget，committed cleanup
   terminal等待失败不会重复revoke。GCC host `38/38`、repository static、GCC/Clang q35 production artifact以及Release
   generic/q35 smoke均PASS，U2.1构造与rollback证据已收口。
-- 下一步继续U2/U3：Registry发布serial service、独立client使用，以及driver crash/revoke/restart/new generation。
+- UART U2 serial service纵切已完成：manager在验证READY及receipt/control仍为COMMITTED后才允许driver发布
+  `serial/com2` generation 1；Registry只向独立client安装listener SEND authority，不暴露bundle、PIO、IRQ、receipt或
+  control。client发送固定version、无attachment的TX request，driver验证framing后以自身PIO capability有界等待THRE、
+  写入13-byte `uart-u2-pass\n`并等待TEMT。q35 production Gate使用独立COM2 `file` chardev验证该payload恰好一次，
+  COM1 manager marker不能替代硬件输出证据；generic personality要求两者均不存在。
+- 下一步进入U3：driver crash/owner cleanup、Registry publication撤销、claim revoke/release、restart和new generation，
+  并要求旧client authority失效、新client只连接新generation。
 - UART纵切用于检验Device、Waitset、Registry和Supervisor的真实组合；期间冻结Device epoch 1、Call、Waitset和
   通用pre-EBS机制的非必要扩张，只接受真实consumer要求的最小修正。
 - UART闭环稳定后，再以一个最小DMA隔离块设备driver为consumer进入Phase 7。先实现该纵切必需的DMA object、

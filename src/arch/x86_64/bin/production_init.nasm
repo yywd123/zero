@@ -79,6 +79,8 @@ production_registry_child_start:
 	je .registry_client
 	cmp r12d, 4
 	je .registry_client
+	cmp r12d, 5
+	je .registry_client
 	cmp r12d, 1
 	je .registry_provider
 	cmp r12d, 3
@@ -116,6 +118,8 @@ production_registry_child_start:
 	cmp [rbp + 136], rbx
 	jne .registry_bad
 	mov r11, [rbp + 128]
+	cmp r12d, 5
+	je .registry_serial_client
 	call .registry_ping
 	test rax, rax
 	jnz .registry_bad
@@ -142,6 +146,11 @@ production_registry_child_start:
 	mov eax, CHILD_SYSCALL_YIELD
 	int 0x80
 	jmp .registry_wait_closed
+.registry_serial_client:
+	call .registry_serial_tx
+	test rax, rax
+	jnz .registry_bad
+	jmp .registry_exit_ok
 .registry_wait_terminate:
 	mov eax, CHILD_SYSCALL_YIELD
 	int 0x80
@@ -254,6 +263,39 @@ production_registry_child_start:
 	int 0x80
 	ret
 
+.registry_serial_tx:
+	mov dword [rbp + 0], 109
+	mov word [rbp + 4], 1
+	mov word [rbp + 6], 0
+	mov qword [rbp + 8], 0
+	mov qword [rbp + 16], 0
+	mov qword [rbp + 24], 0
+	mov rax, 0x53455249414c0001
+	mov [rbp + 32], rax
+	mov qword [rbp + 40], 0
+	mov dword [rbp + 48], 1
+	mov dword [rbp + 52], 0
+	mov dword [rbp + 56], 29
+	mov word [rbp + 60], 0
+	mov word [rbp + 62], 0
+	mov dword [rbp + 64], 0
+	mov dword [rbp + 68], 80
+	mov qword [rbp + 72], 0
+	mov dword [rbp + 80], 0x5854535a
+	mov word [rbp + 84], 1
+	mov word [rbp + 86], 0
+	mov dword [rbp + 88], 13
+	mov dword [rbp + 92], 0
+	mov rax, 0x2d32752d74726175
+	mov [rbp + 96], rax
+	mov dword [rbp + 104], 0x73736170
+	mov byte [rbp + 108], 10
+	mov eax, CHILD_SYSCALL_SEND
+	mov rdi, r11
+	mov rsi, rbp
+	int 0x80
+	ret
+
 .registry_client_ready:
 	mov eax, CHILD_SYSCALL_SEND
 	mov rdi, r13
@@ -287,6 +329,10 @@ production_experimental_com2_child_start:
 	%define DEVICE_BOOTSTRAP_COM2 1
 	%define DEVICE_DRIVER_READY 1
 	%define DEVICE_STATUS_ADDRESS 0x0000000000920000
+	%define DEVICE_ENDPOINT_RECEIVE 0x7f000502
+	%define DEVICE_ENDPOINT_SEND 0x7f000501
+	%define DEVICE_REGISTRY_MAGIC 0x5a524547
+	%define DEVICE_SERIAL_TX_MAGIC 0x5854535a ; ZERO_EXPERIMENTAL_SERIAL_TX_V1_MAGIC
 
 	cmp dword [rdi], DEVICE_BOOTSTRAP_MAGIC
 	jne .com2_bad_bootstrap
@@ -294,9 +340,9 @@ production_experimental_com2_child_start:
 	jne .com2_bad_bootstrap
 	cmp word [rdi + 6], DEVICE_BOOTSTRAP_COM2
 	jne .com2_bad_bootstrap
-	cmp dword [rdi + 8], 96
+	cmp dword [rdi + 8], 128
 	jne .com2_bad_bootstrap
-	cmp rsi, 96
+	cmp rsi, 128
 	jne .com2_bad_bootstrap
 	cmp dword [rdi + 12], 0
 	jne .com2_bad_bootstrap
@@ -314,11 +360,26 @@ production_experimental_com2_child_start:
 	jz .com2_bad_bootstrap
 	cmp qword [rdi + 40], 0
 	jne .com2_bad_bootstrap
-	cmp qword [rdi + 88], 0
+	cmp qword [rdi + 96], 0
+	je .com2_bad_bootstrap
+	cmp qword [rdi + 104], 0
+	je .com2_bad_bootstrap
+	cmp qword [rdi + 112], 0
+	je .com2_bad_bootstrap
+	cmp qword [rdi + 120], 1
 	jne .com2_bad_bootstrap
 
 	and rsp, -16
-	sub rsp, 192
+	sub rsp, 512
+	mov rbp, rsp
+	mov rax, [rdi + 96]
+	mov [rbp + 456], rax
+	mov rax, [rdi + 104]
+	mov [rbp + 464], rax
+	mov rax, [rdi + 112]
+	mov [rbp + 480], rax
+	mov rax, [rdi + 120]
+	mov [rbp + 496], rax
 	mov rax, [rdi + 56]
 	mov [rsp + 128], rax
 	mov rax, [rdi + 64]
@@ -440,6 +501,77 @@ production_experimental_com2_child_start:
 	mov qword [DEVICE_STATUS_ADDRESS + 48], 0
 	mov qword [DEVICE_STATUS_ADDRESS + 56], 0
 	mov dword [DEVICE_STATUS_ADDRESS + 12], DEVICE_DRIVER_READY
+.com2_wait_ready_accepted:
+	cmp qword [DEVICE_STATUS_ADDRESS + 56], 2
+	je .com2_ready_accepted
+	mov eax, 1
+	int 0x80
+	jmp .com2_wait_ready_accepted
+.com2_ready_accepted:
+	call .com2_registry_publish
+	test rax, rax
+	jnz .com2_fail_registry
+	call .com2_receive_init
+	mov eax, DEVICE_ENDPOINT_RECEIVE
+	mov rdi, [rbp + 168]
+	mov rsi, rbp
+	int 0x80
+	test rax, rax
+	jnz .com2_fail_receive
+	cmp dword [rsp + 64], 1
+	jne .com2_fail_request
+	cmp dword [rsp + 88], DEVICE_SERIAL_TX_MAGIC
+	jne .com2_fail_request
+	cmp word [rsp + 92], 1
+	jne .com2_fail_request
+	cmp word [rsp + 94], 0
+	jne .com2_fail_request
+	cmp dword [rsp + 96], 13
+	jne .com2_fail_request
+	cmp dword [rsp + 100], 0
+	jne .com2_fail_request
+	cmp dword [rsp + 72], 29
+	jne .com2_fail_request
+	lea r8, [rsp + 104]
+	mov r9d, 13
+.com2_tx_next:
+	mov r10d, 100000
+.com2_tx_wait_thre:
+	mov esi, 5
+	call .com2_read
+	test rax, rax
+	js .com2_fail_transmit
+	test al, 0x20
+	jnz .com2_tx_write
+	mov eax, 1
+	int 0x80
+	dec r10d
+	jnz .com2_tx_wait_thre
+	jmp .com2_fail_transmit
+.com2_tx_write:
+	xor esi, esi
+	movzx ecx, byte [r8]
+	call .com2_write
+	test rax, rax
+	jnz .com2_fail_transmit
+	inc r8
+	dec r9d
+	jnz .com2_tx_next
+	mov r10d, 100000
+.com2_tx_wait_temt:
+	mov esi, 5
+	call .com2_read
+	test rax, rax
+	js .com2_fail_transmit
+	test al, 0x40
+	jnz .com2_tx_complete
+	mov eax, 1
+	int 0x80
+	dec r10d
+	jnz .com2_tx_wait_temt
+	jmp .com2_fail_transmit
+.com2_tx_complete:
+	mov qword [DEVICE_STATUS_ADDRESS + 56], 8
 .com2_wait_release:
 	cmp qword [DEVICE_STATUS_ADDRESS + 56], 1
 	je .com2_released
@@ -480,6 +612,19 @@ production_experimental_com2_child_start:
 .com2_fail_neutralize:
 	mov ebx, 10
 	jmp .com2_close
+.com2_fail_registry:
+	neg eax
+	mov ebx, eax
+	jmp .com2_cleanup
+.com2_fail_receive:
+	mov ebx, 12
+	jmp .com2_cleanup
+.com2_fail_request:
+	mov ebx, 13
+	jmp .com2_cleanup
+.com2_fail_transmit:
+	mov ebx, 14
+	jmp .com2_cleanup
 .com2_cleanup:
 	mov esi, 1
 	xor ecx, ecx
@@ -526,6 +671,90 @@ production_experimental_com2_child_start:
 	mov rdi, r13
 	mov edx, 1
 	int 0x80
+	ret
+.com2_registry_publish:
+	mov dword [rbp + 0], 112
+	mov word [rbp + 4], 1
+	mov word [rbp + 6], 0
+	mov qword [rbp + 8], 0
+	mov qword [rbp + 16], 0
+	mov qword [rbp + 24], 0
+	mov qword [rbp + 32], 0
+	mov qword [rbp + 40], 0
+	mov dword [rbp + 48], 0
+	mov dword [rbp + 52], 0
+	mov dword [rbp + 56], 32
+	mov word [rbp + 60], 0
+	mov word [rbp + 62], 0
+	mov dword [rbp + 64], 0
+	mov dword [rbp + 68], 80
+	mov qword [rbp + 72], 0
+	mov dword [rbp + 80], DEVICE_REGISTRY_MAGIC
+	mov word [rbp + 84], 1
+	mov word [rbp + 86], 1
+	mov dword [rbp + 88], 32
+	mov dword [rbp + 92], 0
+	mov rax, 0x53455249414c0001
+	mov [rbp + 96], rax
+	mov rax, [rbp + 480]
+	mov [rbp + 104], rax
+.com2_registry_send_retry:
+	mov eax, DEVICE_ENDPOINT_SEND
+	mov rdi, [rbp + 456]
+	mov rsi, rbp
+	int 0x80
+	cmp rax, -11
+	jne .com2_registry_sent
+	mov eax, 1
+	int 0x80
+	jmp .com2_registry_send_retry
+.com2_registry_sent:
+	test rax, rax
+	jnz .com2_registry_send_failed
+	call .com2_receive_init
+	mov eax, DEVICE_ENDPOINT_RECEIVE
+	mov rdi, [rbp + 464]
+	mov rsi, rbp
+	int 0x80
+	test rax, rax
+	jnz .com2_registry_receive_failed
+	cmp dword [rbp + 88], DEVICE_REGISTRY_MAGIC
+	jne .com2_registry_bad
+	cmp dword [rbp + 120], 0
+	jne .com2_registry_bad
+	cmp qword [rbp + 128], 1
+	jne .com2_registry_bad
+	mov rax, [rbp + 144]
+	mov [rbp + 168], rax
+	xor eax, eax
+.com2_registry_done:
+	ret
+.com2_registry_send_failed:
+	mov rax, -1
+	ret
+.com2_registry_receive_failed:
+	mov rax, -2
+	ret
+.com2_registry_bad:
+	mov rax, -3
+	ret
+.com2_receive_init:
+	mov dword [rbp + 0], 344
+	mov word [rbp + 4], 1
+	mov word [rbp + 6], 1
+	mov qword [rbp + 8], 0
+	mov qword [rbp + 16], -1
+	mov qword [rbp + 24], 0
+	mov dword [rbp + 32], 256
+	mov word [rbp + 36], 0
+	mov word [rbp + 38], 0
+	mov dword [rbp + 40], 0
+	mov dword [rbp + 44], 88
+	mov qword [rbp + 48], 0
+	mov qword [rbp + 56], 0
+	mov qword [rbp + 64], 0
+	mov qword [rbp + 72], 0
+	mov qword [rbp + 80], 0
 	ret
 .com2_neutralize:
 	mov esi, 3

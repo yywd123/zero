@@ -9,6 +9,7 @@
 #include <service/experimental/spawn.h>
 #include <service/experimental/spawn_runtime.h>
 #include <service/experimental/device_claim_spawn.h>
+#include <service/experimental/serial.h>
 #include <zero/experimental/native_image.h>
 #include <service/experimental/supervisor_runtime.h>
 #include <service/experimental/registry_wire_codec.h>
@@ -43,6 +44,8 @@
 #define DEVICE_BOOTSTRAP_COM2 1U
 #define DEVICE_BOOTSTRAP_VGA 2U
 #define DEVICE_DRIVER_READY 1U
+#define DEVICE_DRIVER_READY_ACCEPTED 2U
+#define DEVICE_SERIAL_TX_COMPLETE 8U
 #define DEVICE_COM2_AUDIT_COOKIE 0x455850434f4d3201ULL
 #define DEVICE_VGA_AUDIT_COOKIE 0x4558505647410001ULL
 #endif
@@ -103,6 +106,10 @@ typedef struct device_child_bootstrap {
 	uint64_t ready_nonce;
 	uint64_t generation;
 	uint64_t reserved1;
+	uint64_t registry_request_send;
+	uint64_t registry_reply_receive;
+	uint64_t registry_descriptor_token;
+	uint64_t registry_expected_generation;
 } device_child_bootstrap_t;
 
 typedef struct device_driver_status {
@@ -144,6 +151,13 @@ typedef struct production_device_child {
 	uint64_t audit_cookie;
 	uint64_t ready_nonce;
 	uint64_t generation;
+	uint64_t request_receive;
+	uint64_t reply_send;
+	uint64_t descriptor_slice;
+	uint64_t descriptor_memory;
+	uint64_t descriptor_token;
+	uint64_t enrollment_identity;
+	uintptr_t descriptor_scratch_address;
 } production_device_child_t;
 
 extern const uint8_t production_experimental_com2_child_start[];
@@ -151,7 +165,7 @@ extern const uint8_t production_experimental_com2_child_end[];
 extern const uint8_t production_experimental_vga_child_start[];
 extern const uint8_t production_experimental_vga_child_end[];
 
-static_assert(sizeof(device_child_bootstrap_t) == 96);
+static_assert(sizeof(device_child_bootstrap_t) == 128);
 static_assert(sizeof(device_driver_status_t) == 64);
 #endif
 
@@ -219,9 +233,11 @@ static uint64_t endpoint_create(production_state_t *state, uint64_t owner) {
 	return (uint64_t)handle;
 }
 
-static void child_descriptor_create(production_state_t *state,
-		production_child_t *child, uint16_t role, uint64_t expected_generation,
-		uint64_t nonce) {
+static void registry_descriptor_create(production_state_t *state,
+		uint64_t *descriptor_memory, uint64_t *descriptor_slice,
+		uint64_t *descriptor_token, uintptr_t *descriptor_scratch_address,
+		bool provider, const registry_key_t *key, uint32_t maximum_inline_bytes,
+		uint64_t expected_generation, uint64_t nonce) {
 	for(size_t slot = 0; slot < ZERO_EXPERIMENTAL_REGISTRY_ACTOR_MAX_ENROLLMENTS; slot++) {
 		uintptr_t candidate = ACTOR_DESCRIPTOR_SCRATCH_BASE
 			+ slot * ZERO_PAGE_SIZE;
@@ -231,11 +247,11 @@ static void child_descriptor_create(production_state_t *state,
 					&& state->actor.enrollments[i].descriptor_scratch_address
 						== candidate) occupied = true;
 		if(!occupied) {
-			child->descriptor_scratch_address = candidate;
+			*descriptor_scratch_address = candidate;
 			break;
 		}
 	}
-	if(child->descriptor_scratch_address == 0) fail(20);
+	if(*descriptor_scratch_address == 0) fail(20);
 	uint64_t rights = CAP_RIGHT_MEMORY_MAP | CAP_RIGHT_MEMORY_PROTECT
 		| CAP_RIGHT_MEMORY_SEAL
 		| ZERO_EXPERIMENTAL_MEMORY_SLICE_MEMORY_RIGHT_CREATE_SLICE
@@ -243,22 +259,16 @@ static void child_descriptor_create(production_state_t *state,
 	int64_t memory = zero_memory_create(ZERO_PAGE_SIZE, rights,
 		CAP_ENTRY_DELEGATABLE | CAP_ENTRY_REVOCABLE);
 	if(memory < 0) fail(20);
-	child->descriptor_memory = (uint64_t)memory;
+	*descriptor_memory = (uint64_t)memory;
 	if(zero_memory_map((uint64_t)memory, ACTOR_DESCRIPTOR_BUILD,
 			MEMORY_PROT_READ | MEMORY_PROT_WRITE) != 0) fail(21);
-	registry_key_t key = {
-		.name_length = 4,
-		.interface_id = {1, 2, 3, 4},
-		.name = {'p', 'i', 'n', 'g'},
-	};
 	size_t descriptor_size = 0;
 	zero_experimental_registry_wire_v1_status_t status;
-	if(role == ZERO_EXPERIMENTAL_REGISTRY_CHILD_ROLE_PROVIDER
-			|| role == ZERO_EXPERIMENTAL_REGISTRY_CHILD_ROLE_PROVIDER_RESTART)
-		status = zero_experimental_registry_wire_v1_serialize_publish_descriptor(&key, 1, 0, NULL, 0,
-			1, 4, 4, nonce, expected_generation,
+	if(provider)
+		status = zero_experimental_registry_wire_v1_serialize_publish_descriptor(key, 1, 0, NULL, 0,
+			1, maximum_inline_bytes, maximum_inline_bytes, nonce, expected_generation,
 			(void *)ACTOR_DESCRIPTOR_BUILD, ZERO_PAGE_SIZE, &descriptor_size);
-	else status = zero_experimental_registry_wire_v1_serialize_connect_descriptor(&key, 1, 0, NULL, 0,
+	else status = zero_experimental_registry_wire_v1_serialize_connect_descriptor(key, 1, 0, NULL, 0,
 		ZERO_EXPERIMENTAL_ENDPOINT_RIGHT_SEND | CAP_RIGHT_CLOSE, 0,
 		expected_generation,
 		(void *)ACTOR_DESCRIPTOR_BUILD, ZERO_PAGE_SIZE, &descriptor_size);
@@ -280,8 +290,36 @@ static void child_descriptor_create(production_state_t *state,
 	};
 	int64_t slice_handle = zero_experimental_memory_slice_create(&slice);
 	if(slice_handle < 0) fail(0x80 + (uint64_t)-slice_handle);
-	child->descriptor_slice = (uint64_t)slice_handle;
-	child->descriptor_token = ++state->next_descriptor_token;
+	*descriptor_slice = (uint64_t)slice_handle;
+	*descriptor_token = ++state->next_descriptor_token;
+}
+
+static void child_descriptor_create(production_state_t *state,
+		production_child_t *child, uint16_t role, uint64_t expected_generation,
+		uint64_t nonce) {
+	registry_key_t key;
+	uint32_t maximum_inline_bytes;
+	if(role == ZERO_EXPERIMENTAL_REGISTRY_CHILD_ROLE_SERIAL_CLIENT) {
+		key = (registry_key_t) {
+			.name_length = 11,
+			.interface_id = {0x73, 0x65, 0x72, 0x69, 0x61, 0x6c, 0x01},
+			.name = {'s', 'e', 'r', 'i', 'a', 'l', '/', 'c', 'o', 'm', '2'},
+		};
+		maximum_inline_bytes = 32;
+	} else {
+		key = (registry_key_t) {
+			.name_length = 4,
+			.interface_id = {1, 2, 3, 4},
+			.name = {'p', 'i', 'n', 'g'},
+		};
+		maximum_inline_bytes = 4;
+	}
+	bool provider = role == ZERO_EXPERIMENTAL_REGISTRY_CHILD_ROLE_PROVIDER
+		|| role == ZERO_EXPERIMENTAL_REGISTRY_CHILD_ROLE_PROVIDER_RESTART;
+	registry_descriptor_create(state, &child->descriptor_memory,
+		&child->descriptor_slice, &child->descriptor_token,
+		&child->descriptor_scratch_address, provider, &key,
+		maximum_inline_bytes, expected_generation, nonce);
 }
 
 static int child_spawn(production_state_t *state, production_child_t *child,
@@ -673,19 +711,35 @@ static void supervisor_provider_dead_only(production_state_t *state) {
 }
 
 static void wait_for_request(const production_child_t *child) {
+	uint64_t request_receive = child->request_receive;
 	for(uint32_t i = 0; i < 10000; i++) {
 		zero_experimental_endpoint_inspect_descriptor_t inspect = {
 			.size = sizeof(inspect),
 			.version = ZERO_EXPERIMENTAL_ENDPOINT_ABI_EPOCH,
 		};
-		if(zero_experimental_endpoint_inspect(child->request_receive, &inspect)
-				!= 0)
+		if(zero_experimental_endpoint_inspect(request_receive, &inspect) != 0)
 			fail(42);
 		if(inspect.queue_count != 0) return;
 		(void)zero_syscall6(SYSCALL_THREAD_YIELD, 0, 0, 0, 0, 0, 0);
 	}
 	fail(44);
 }
+
+#if ZERO_PRODUCTION_Q35_ACCEPTANCE
+static void wait_for_request_handle(uint64_t request_receive) {
+	for(uint32_t i = 0; i < 10000; i++) {
+		zero_experimental_endpoint_inspect_descriptor_t inspect = {
+			.size = sizeof(inspect),
+			.version = ZERO_EXPERIMENTAL_ENDPOINT_ABI_EPOCH,
+		};
+		if(zero_experimental_endpoint_inspect(request_receive, &inspect) != 0)
+			fail(42);
+		if(inspect.queue_count != 0) return;
+		(void)zero_syscall6(SYSCALL_THREAD_YIELD, 0, 0, 0, 0, 0, 0);
+	}
+	fail(44);
+}
+#endif
 
 static void build_child_image(production_state_t *state) {
 	size_t child_size = production_registry_child_end
@@ -1412,6 +1466,22 @@ static void device_com2_sync_claim(device_com2_spawn_context_t *context) {
 	context->child->control = context->claim.control;
 }
 
+static void device_com2_registry_prepare(production_state_t *state,
+		production_device_child_t *child) {
+	registry_key_t key = {
+		.name_length = 11,
+		.interface_id = {0x73, 0x65, 0x72, 0x69, 0x61, 0x6c, 0x01},
+		.name = {'s', 'e', 'r', 'i', 'a', 'l', '/', 'c', 'o', 'm', '2'},
+	};
+	child->enrollment_identity = ++state->next_client_identity;
+	registry_descriptor_create(state, &child->descriptor_memory,
+		&child->descriptor_slice, &child->descriptor_token,
+		&child->descriptor_scratch_address, true, &key, 32, 0,
+		DEVICE_COM2_AUDIT_COOKIE);
+	child->request_receive = endpoint_create(state, 0);
+	child->reply_send = endpoint_create(state, 0);
+}
+
 static int device_com2_spawn_prepare(void *opaque, uint64_t process,
 		uint64_t process_identity) {
 	device_com2_spawn_context_t *context = opaque;
@@ -1455,6 +1525,7 @@ static void production_experimental_com2_smoke(production_state_t *state) {
 	production_device_view_t view = device_find_com2(state->device_catalog);
 	uint64_t irq_deadline = device_now(0x127) + DEVICE_WAIT_NS;
 	production_device_child_t child = { .audit_cookie = DEVICE_COM2_AUDIT_COOKIE };
+	device_com2_registry_prepare(state, &child);
 	size_t code_size = (size_t)(production_experimental_com2_child_end
 		- production_experimental_com2_child_start);
 	if(code_size == 0 || code_size > ZERO_PAGE_SIZE) fail(0xe6);
@@ -1474,6 +1545,26 @@ static void production_experimental_com2_smoke(production_state_t *state) {
 		.kind = DEVICE_BOOTSTRAP_COM2,
 		.size = sizeof(bootstrap),
 		.deadline_ns = irq_deadline,
+		.registry_descriptor_token = child.descriptor_token,
+		.registry_expected_generation = 1,
+	};
+	spawn_cap_install_t installs[2] = {
+		{
+			.source_handle = child.request_receive,
+			.rights = ZERO_EXPERIMENTAL_ENDPOINT_RIGHT_SEND | CAP_RIGHT_CLOSE,
+			.bootstrap_tag = offsetof(device_child_bootstrap_t,
+				registry_request_send),
+			.operation = SPAWN_CAP_DERIVE,
+			.expected_object_type = SPAWN_OBJECT_ENDPOINT,
+		},
+		{
+			.source_handle = child.reply_send,
+			.rights = ZERO_EXPERIMENTAL_ENDPOINT_RIGHT_RECEIVE | CAP_RIGHT_CLOSE,
+			.bootstrap_tag = offsetof(device_child_bootstrap_t,
+				registry_reply_receive),
+			.operation = SPAWN_CAP_DERIVE,
+			.expected_object_type = SPAWN_OBJECT_ENDPOINT,
+		},
 	};
 	device_com2_spawn_context_t context = {
 		.spawn = {
@@ -1512,6 +1603,8 @@ static void production_experimental_com2_smoke(production_state_t *state) {
 		.bootstrap_address = DEVICE_CHILD_BOOTSTRAP_VADDR,
 		.bootstrap_bytes = &bootstrap,
 		.bootstrap_size = sizeof(bootstrap),
+		.cap_installs = installs,
+		.cap_install_count = 2,
 		.prepare_start = device_com2_spawn_prepare,
 		.prepare_start_abort = device_com2_spawn_abort,
 		.prepare_start_commit = device_com2_spawn_commit,
@@ -1521,9 +1614,24 @@ static void production_experimental_com2_smoke(production_state_t *state) {
 	spawn_transaction_init(&transaction);
 	spawn_result_t spawn = {0};
 	if(spawn_transaction_run(&transaction, &request, &zero_spawn_syscall_ops,
-			&context.spawn, &spawn) != SPAWN_OK) fail(0x133);
+			&context.spawn, &spawn) != SPAWN_OK
+			|| spawn.installed_capability_count != 2) fail(0x133);
 	child.process = spawn.process_handle;
 	child.process_identity = spawn.process_identity;
+	zero_experimental_registry_actor_enrollment_t enrollment = {
+		.identity = child.enrollment_identity,
+		.process_install_capability = child.process,
+		.request_receive_endpoint = child.request_receive,
+		.reply_send_endpoint = child.reply_send,
+		.descriptor_slice = child.descriptor_slice,
+		.descriptor_memory = child.descriptor_memory,
+		.descriptor_token = child.descriptor_token,
+		.descriptor_scratch_address = child.descriptor_scratch_address,
+		.descriptor_size = ZERO_PAGE_SIZE,
+		.provider = true,
+	};
+	if(zero_experimental_registry_actor_enroll(&state->actor, &enrollment)
+			!= REGISTRY_OK) fail(0x132);
 	zero_experimental_device_receipt_status_record_t committed
 		= device_receipt_read(child.receipt, 0x137);
 	volatile device_driver_status_t *status
@@ -1533,7 +1641,8 @@ static void production_experimental_com2_smoke(production_state_t *state) {
 		if(device_now(0x135) >= completion_deadline) fail(0x136);
 		(void)zero_syscall6(SYSCALL_THREAD_YIELD, 0, 0, 0, 0, 0, 0);
 	}
-	if(status->state != DEVICE_DRIVER_READY) fail(0x150 + (status->state & 15));
+	if(status->state != DEVICE_DRIVER_READY)
+		fail(0x160 + (status->error & 15));
 	if(status->magic != DEVICE_STATUS_MAGIC
 			|| status->version != ZERO_EXPERIMENTAL_DEVICE_ABI_EPOCH
 			|| status->kind != DEVICE_BOOTSTRAP_COM2
@@ -1551,6 +1660,28 @@ static void production_experimental_com2_smoke(production_state_t *state) {
 			&control_status, sizeof(control_status), 0) != sizeof(control_status)
 			|| control_status.state != ZERO_EXPERIMENTAL_DEVICE_RECEIPT_COMMITTED)
 		fail(0x139);
+	status->shutdown = DEVICE_DRIVER_READY_ACCEPTED;
+	wait_for_request_handle(child.request_receive);
+	if(zero_experimental_registry_actor_process_one(&state->actor,
+			child.enrollment_identity) != 0) fail(0x14f);
+	production_child_t serial_client;
+	(void)child_spawn(state, &serial_client,
+		ZERO_EXPERIMENTAL_REGISTRY_CHILD_ROLE_SERIAL_CLIENT,
+		++state->next_client_identity, 1, 0, false);
+	wait_for_request(&serial_client);
+	if(zero_experimental_registry_actor_process_one(&state->actor,
+			serial_client.enrollment_identity) != 0) fail(0x151);
+	production_child_finish(state, &serial_client, CLIENT_AUDIT_COOKIE, 0x152);
+	uint64_t serial_deadline = device_now(0x153) + DEVICE_WAIT_NS;
+	while(status->shutdown != DEVICE_SERIAL_TX_COMPLETE) {
+		if(device_now(0x154) >= serial_deadline) fail(0x155);
+		(void)zero_syscall6(SYSCALL_THREAD_YIELD, 0, 0, 0, 0, 0, 0);
+	}
+	static const char serial_marker[] =
+		"zero: production experimental COM2 serial service verified\n";
+	if(zero_syscall6(SYSCALL_DEBUG_WRITE, (uintptr_t)serial_marker,
+			sizeof(serial_marker) - 1, 0, 0, 0, 0)
+			!= (int64_t)(sizeof(serial_marker) - 1)) fail(0x156);
 	int64_t revoke = zero_experimental_device_control_revoke(child.control, 8, 0);
 	if(revoke != 0 && revoke != -SYSCALL_EINPROGRESS) fail(0x13a);
 	zero_experimental_device_receipt_status_record_t released
@@ -1572,6 +1703,15 @@ static void production_experimental_com2_smoke(production_state_t *state) {
 			|| wait.exit_record.audit_cookie != child.audit_cookie) fail(0x140);
 	if(zero_experimental_device_receipt_forget(child.receipt) != 0)
 		fail(0x141);
+	if(zero_experimental_registry_actor_provider_dead(&state->actor,
+			child.enrollment_identity, 8) != REGISTRY_OK
+			|| zero_experimental_registry_actor_unenroll(&state->actor,
+				child.enrollment_identity) != REGISTRY_OK) fail(0x157);
+	actor_cleanup_drain(state, 0x158);
+	child.request_receive = 0;
+	child.reply_send = 0;
+	child.descriptor_slice = 0;
+	child.descriptor_memory = 0;
 	device_close(&child.receipt, 0x142);
 	device_close(&child.control, 0x143);
 	device_close(&view.handle, 0x144);
@@ -1724,6 +1864,9 @@ __attribute__((noreturn)) void init_main(
 	state->next_client_identity = 0x2000;
 	state->next_descriptor_token = 0x9000;
 	state->actor_loop = zero_experimental_registry_actor_loop;
+	zero_experimental_registry_actor_init(&state->actor, block->boot_generation,
+		block->root_resource_domain);
+	build_child_image(state);
 #if ZERO_PRODUCTION_Q35_ACCEPTANCE
 	int64_t device_catalog = zero_experimental_device_catalog_open();
 	if(device_catalog < 0) fail(0xd1);
@@ -1736,9 +1879,6 @@ __attribute__((noreturn)) void init_main(
 	production_experimental_com2_smoke(state);
 	production_experimental_vga_smoke(state);
 #endif
-	build_child_image(state);
-	zero_experimental_registry_actor_init(&state->actor, block->boot_generation,
-		block->root_resource_domain);
 	zero_experimental_supervisor_backend_init(&state->supervisor_backend, NULL,
 		NULL);
 	supervisor_runtime_ops_t ops = {

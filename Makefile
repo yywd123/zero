@@ -313,6 +313,7 @@ $(PRODUCTION_INIT_START_OBJ): src/arch/$(ARCH)/bin/production_init.nasm \
 	@$(NASM) $(PRODUCTION_INIT_NASM_FLAGS) -f elf64 -o $@ $<
 
 $(PRODUCTION_INIT_C_OBJ): user/init/production_init.c \
+		include/service/experimental/serial.h \
 		include/zero/experimental/device.h \
 		include/zero/experimental/device_syscall.h \
 		include/zero/experimental/construction.h \

@@ -104,6 +104,8 @@ if flat.count(b"zero: production lifecycle verified\n") != 1:
 device_markers = (
     b"zero: production experimental device catalog opened\n",
     b"zero: production experimental COM2 claim verified\n",
+    b"zero: production experimental COM2 driver READY verified\n",
+    b"zero: production experimental COM2 serial service verified\n",
     b"zero: production experimental VGA claim verified\n",
 )
 expected_device_markers = 1 if profile == "q35-acceptance" else 0

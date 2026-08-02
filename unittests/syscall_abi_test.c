@@ -2,6 +2,7 @@
 #include <zero/experimental/call.h>
 #include <zero/experimental/device.h>
 #include <zero/experimental/endpoint.h>
+#include <service/experimental/serial.h>
 #include <zero/experimental/memory_slice.h>
 #include <zero/experimental/wait.h>
 
@@ -263,6 +264,12 @@ bool syscall_abi_test(void) {
 		lifecycle) == 16);
 	TEST_CHECK(offsetof(zero_experimental_endpoint_inspect_descriptor_t,
 		state_sequence) == 56);
+	TEST_CHECK(ZERO_EXPERIMENTAL_SERIAL_TX_V1_MAGIC == 0x5854535a);
+	TEST_CHECK(ZERO_EXPERIMENTAL_SERIAL_TX_V1_OPCODE == 1);
+	TEST_CHECK(ZERO_EXPERIMENTAL_SERIAL_TX_V1_MAX_PAYLOAD == 16);
+	TEST_CHECK(sizeof(zero_experimental_serial_tx_v1_header_t) == 16);
+	TEST_CHECK(offsetof(zero_experimental_serial_tx_v1_header_t,
+		payload_length) == 8);
 	TEST_CHECK(sizeof(zero_experimental_wait_token_create_descriptor_t) == 32);
 	TEST_CHECK(offsetof(zero_experimental_wait_token_create_descriptor_t,
 		rights) == 16);
