@@ -265,8 +265,9 @@ static int spawn_thread_create(void *opaque, uint64_t process, uint64_t entry,
 		uint64_t stack_pointer, uint64_t stack_address, uint64_t stack_size,
 		uint64_t bootstrap_address, size_t bootstrap_size, uint64_t fs_base,
 		uint64_t *out_thread) {
-	(void)opaque;
-	if(!out_thread) return -SYSCALL_EINVAL;
+	zero_spawn_context_t *context = opaque;
+	if(!context || !out_thread || context->thread_rights == 0
+			|| context->reserved != 0) return -SYSCALL_EINVAL;
 	zero_experimental_construction_thread_create_request_t descriptor = {
 		.size = sizeof(descriptor),
 		.version = ZERO_EXPERIMENTAL_CONSTRUCTION_ABI_EPOCH,
@@ -275,12 +276,8 @@ static int spawn_thread_create(void *opaque, uint64_t process, uint64_t entry,
 		.stack_pointer = stack_pointer,
 		.stack_base = stack_address,
 		.stack_size = stack_size,
-		.rights = ZERO_EXPERIMENTAL_CONSTRUCTION_THREAD_RIGHT_START
-			| ZERO_EXPERIMENTAL_CONSTRUCTION_THREAD_RIGHT_INSPECT
-			| ZERO_EXPERIMENTAL_CONSTRUCTION_THREAD_RIGHT_TERMINATE
-			| CAP_RIGHT_DUPLICATE
-			| CAP_RIGHT_TRANSFER | CAP_RIGHT_CLOSE | CAP_RIGHT_REVOKE,
-		.capability_flags = CAP_ENTRY_DELEGATABLE | CAP_ENTRY_REVOCABLE,
+		.rights = context->thread_rights,
+		.capability_flags = context->thread_capability_flags,
 		.initial_argument0 = bootstrap_address,
 		.initial_argument1 = bootstrap_size,
 		.fs_base = fs_base,
