@@ -88,6 +88,14 @@ static bool serial_write_byte_budget(uint8_t byte, uint32_t *spins) {
 	return true;
 }
 
+static bool serial_write_byte(uint8_t byte) {
+	if(serial_port == 0) return false;
+	while((io_read8(serial_port + REG_LINE_STATUS) & LINE_STATUS_ABLE_TO_Tx) == 0)
+		asm volatile("pause");
+	io_write8(serial_port, byte);
+	return true;
+}
+
 void early_serial_emergency_write(const char *data, size_t length) {
 	if(!data) return;
 	uint32_t spins = SERIAL_TX_SPIN_LIMIT;
@@ -98,17 +106,14 @@ void early_serial_emergency_write(const char *data, size_t length) {
 }
 
 static void early_console_putc(char c) {
-	uint32_t spins = SERIAL_TX_SPIN_LIMIT;
-	if(c == '\n' && !serial_write_byte_budget('\r', &spins)) return;
-	(void)serial_write_byte_budget((uint8_t)c, &spins);
+	if(c == '\n' && !serial_write_byte('\r')) return;
+	(void)serial_write_byte((uint8_t)c);
 }
 
 static void early_console_write(const char *data, size_t length) {
 	for(size_t i = 0; i < length; ++i) {
-		uint32_t spins = SERIAL_TX_SPIN_LIMIT;
-		if(data[i] == '\n' && !serial_write_byte_budget('\r', &spins)) return;
-		spins = SERIAL_TX_SPIN_LIMIT;
-		if(!serial_write_byte_budget((uint8_t)data[i], &spins)) return;
+		if(data[i] == '\n' && !serial_write_byte('\r')) return;
+		if(!serial_write_byte((uint8_t)data[i])) return;
 	}
 }
 

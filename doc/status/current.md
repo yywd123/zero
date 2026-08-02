@@ -91,8 +91,10 @@
 - 正常`printk`输出现在按逻辑行添加固定宽度的启动后单调时间戳`[    0.000000] `；同一未换行逻辑行的
   多次调用不会重复插入前缀，多行调用则逐行标记。`debug_msg`不再隐式追加换行，与`printk`语义一致，调用方
   必须显式提供`\n`。QEMU runner只在completion和skip行解析前剥离严格时间戳前缀，marker唯一性和字段检查不变。
-- 正常early serial console按每个发送字节独立执行有界THRE等待，避免较长记录共享单个spin预算而在行中间被截断；
-  panic/fatal emergency serial仍按整条记录共享固定预算，保持异常路径的总执行时间有界。
+- 正常early serial console在端口完成loopback验证并注册后可靠等待每个字节的THRE，不再因host调度延迟在行中间
+  静默截断；panic/fatal emergency serial仍按整条记录共享固定预算，保持异常路径的总执行时间有界。
+- QEMU integration以直接`file` chardev作为唯一权威COM1 sink，退出并确认文件稳定后再回放到host终端；不再依赖
+  `stdio` chardev的`logfile`镜像，避免退出边界的尾字节重复或丢失污染completion解析。
 
 - 项目仍处于 pre-production 打地基阶段，尚未承诺正式原生 ABI 兼容。已确认允许跨 Phase 3、Phase 4
   和 Phase 5 激进重置 syscall、rights、object type、descriptor、handle workflow 和 runtime API，以安全、

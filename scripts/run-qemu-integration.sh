@@ -114,7 +114,7 @@ qemu-system-x86_64 \
 	-drive "file=fat:rw:$esp_dir,format=raw" \
 	-machine "q35,accel=$qemu_accel" -vga std -net none -smp "$qemu_smp" -display none -monitor none -no-reboot \
 	-cpu "$qemu_cpu" \
-	-chardev "stdio,id=serial0,signal=off,logfile=$serial_log" -serial chardev:serial0 \
+	-chardev "file,id=serial0,path=$serial_log" -serial chardev:serial0 \
 	-chardev "null,id=serial1" -serial chardev:serial1 \
 	-device isa-debug-exit,iobase=0xf4,iosize=0x04 \
 	-qmp "unix:$qmp_socket,server=on,wait=off" &
@@ -152,8 +152,8 @@ kill "$watchdog_pid" 2>/dev/null || true
 wait "$watchdog_pid" 2>/dev/null || true
 watchdog_pid=
 
-# QEMU may exit before the stdio chardev logfile mirror has published its final
-# buffered chunk. Wait for two consecutive stable observations before parsing.
+# Wait for two consecutive stable observations before parsing and publishing
+# the authoritative serial file to the host console.
 serial_size=-1
 serial_stable=0
 for serial_settle in 1 2 3 4 5; do
@@ -167,6 +167,7 @@ for serial_settle in 1 2 3 4 5; do
 	fi
 	sleep 1
 done
+tee < "$serial_log"
 
 if [ -f "$timeout_marker" ]; then
 	printf 'QEMU integration timed out after %ss: log=%s\n' \
