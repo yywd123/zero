@@ -81,6 +81,8 @@ production_registry_child_start:
 	je .registry_client
 	cmp r12d, 5
 	je .registry_client
+	cmp r12d, 6
+	je .registry_client
 	cmp r12d, 1
 	je .registry_provider
 	cmp r12d, 3
@@ -120,6 +122,8 @@ production_registry_child_start:
 	mov r11, [rbp + 128]
 	cmp r12d, 5
 	je .registry_serial_client
+	cmp r12d, 6
+	je .registry_serial_client
 	call .registry_ping
 	test rax, rax
 	jnz .registry_bad
@@ -150,7 +154,26 @@ production_registry_child_start:
 	call .registry_serial_tx
 	test rax, rax
 	jnz .registry_bad
-	jmp .registry_exit_ok
+	cmp r12d, 6
+	jne .registry_exit_ok
+.registry_serial_wait_closed:
+	call .registry_serial_tx
+	test rax, rax
+	jz .registry_serial_yield_closed
+	cmp rax, -11
+	je .registry_serial_yield_closed
+	cmp rax, -32
+	je .registry_exit_ok
+	cmp rax, -128
+	je .registry_exit_ok
+	cmp rax, -9
+	je .registry_exit_ok
+	jmp .registry_bad
+.registry_serial_yield_closed:
+	mov eax, CHILD_SYSCALL_YIELD
+	int 0x80
+	jmp .registry_serial_wait_closed
+
 .registry_wait_terminate:
 	mov eax, CHILD_SYSCALL_YIELD
 	int 0x80
@@ -289,6 +312,10 @@ production_registry_child_start:
 	mov rax, 0x2d32752d74726175
 	mov [rbp + 96], rax
 	mov dword [rbp + 104], 0x73736170
+	cmp r12d, 5
+	jne .registry_serial_payload_ready
+	mov byte [rbp + 102], '3'
+.registry_serial_payload_ready:
 	mov byte [rbp + 108], 10
 	mov eax, CHILD_SYSCALL_SEND
 	mov rdi, r11
@@ -366,8 +393,8 @@ production_experimental_com2_child_start:
 	je .com2_bad_bootstrap
 	cmp qword [rdi + 112], 0
 	je .com2_bad_bootstrap
-	cmp qword [rdi + 120], 1
-	jne .com2_bad_bootstrap
+	cmp qword [rdi + 120], 0
+	je .com2_bad_bootstrap
 
 	and rsp, -16
 	sub rsp, 512
@@ -519,19 +546,19 @@ production_experimental_com2_child_start:
 	test rax, rax
 	jnz .com2_fail_receive
 	cmp dword [rsp + 64], 1
-	jne .com2_fail_request
+	jne .com2_fail_request_opcode
 	cmp dword [rsp + 88], DEVICE_SERIAL_TX_MAGIC
-	jne .com2_fail_request
+	jne .com2_fail_request_magic
 	cmp word [rsp + 92], 1
-	jne .com2_fail_request
+	jne .com2_fail_request_version
 	cmp word [rsp + 94], 0
-	jne .com2_fail_request
+	jne .com2_fail_request_flags
 	cmp dword [rsp + 96], 13
-	jne .com2_fail_request
+	jne .com2_fail_request_payload_length
 	cmp dword [rsp + 100], 0
-	jne .com2_fail_request
+	jne .com2_fail_request_reserved
 	cmp dword [rsp + 72], 29
-	jne .com2_fail_request
+	jne .com2_fail_request_inline_length
 	lea r8, [rsp + 104]
 	mov r9d, 13
 .com2_tx_next:
@@ -619,8 +646,26 @@ production_experimental_com2_child_start:
 .com2_fail_receive:
 	mov ebx, 12
 	jmp .com2_cleanup
-.com2_fail_request:
+.com2_fail_request_opcode:
 	mov ebx, 13
+	jmp .com2_cleanup
+.com2_fail_request_magic:
+	mov ebx, 15
+	jmp .com2_cleanup
+.com2_fail_request_version:
+	mov ebx, 16
+	jmp .com2_cleanup
+.com2_fail_request_flags:
+	mov ebx, 17
+	jmp .com2_cleanup
+.com2_fail_request_payload_length:
+	mov ebx, 18
+	jmp .com2_cleanup
+.com2_fail_request_reserved:
+	mov ebx, 19
+	jmp .com2_cleanup
+.com2_fail_request_inline_length:
+	mov ebx, 20
 	jmp .com2_cleanup
 .com2_fail_transmit:
 	mov ebx, 14
@@ -722,7 +767,8 @@ production_experimental_com2_child_start:
 	jne .com2_registry_bad
 	cmp dword [rbp + 120], 0
 	jne .com2_registry_bad
-	cmp qword [rbp + 128], 1
+	mov rax, [rbp + 496]
+	cmp [rbp + 128], rax
 	jne .com2_registry_bad
 	mov rax, [rbp + 144]
 	mov [rbp + 168], rax

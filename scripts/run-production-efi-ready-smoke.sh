@@ -16,7 +16,8 @@ device_catalog_marker='zero: production experimental device catalog opened'
 com2_marker='zero: production experimental COM2 claim verified'
 com2_ready_marker='zero: production experimental COM2 driver READY verified'
 com2_service_marker='zero: production experimental COM2 serial service verified'
-com2_payload='uart-u2-pass'
+com2_payload_u2='uart-u2-pass'
+com2_payload_u3='uart-u3-pass'
 vga_marker='zero: production experimental VGA claim verified'
 denied_marker='zero: unauthorized child debug marker'
 
@@ -30,7 +31,7 @@ count_marker() {
 
 count_com2_payload() {
 	[ -f "$com2_log" ] || { printf '0\n'; return; }
-	tr -d '\r' < "$com2_log" | awk -v payload="$com2_payload" '
+	tr -d '\r' < "$com2_log" | awk -v payload="$1" '
 		$0 == payload { count++ }
 		END { print count + 0 }
 	'
@@ -110,7 +111,8 @@ device_catalog_marker_count=$(count_marker "$device_catalog_marker")
 com2_marker_count=$(count_marker "$com2_marker")
 com2_ready_marker_count=$(count_marker "$com2_ready_marker")
 com2_service_marker_count=$(count_marker "$com2_service_marker")
-com2_payload_count=$(count_com2_payload)
+com2_payload_u2_count=$(count_com2_payload "$com2_payload_u2")
+com2_payload_u3_count=$(count_com2_payload "$com2_payload_u3")
 vga_marker_count=$(count_marker "$vga_marker")
 denied_marker_count=$(count_marker "$denied_marker")
 if [ "$marker_count" -ne 1 ] || [ "$lifecycle_marker_count" -ne 1 ] \
@@ -118,16 +120,18 @@ if [ "$marker_count" -ne 1 ] || [ "$lifecycle_marker_count" -ne 1 ] \
 		|| [ "$com2_marker_count" -ne "$expected_device_markers" ] \
 		|| [ "$com2_ready_marker_count" -ne "$expected_device_markers" ] \
 		|| [ "$com2_service_marker_count" -ne "$expected_device_markers" ] \
-		|| [ "$com2_payload_count" -ne "$expected_device_markers" ] \
+		|| [ "$com2_payload_u2_count" -ne "$expected_device_markers" ] \
+		|| [ "$com2_payload_u3_count" -ne "$expected_device_markers" ] \
 		|| [ "$vga_marker_count" -ne "$expected_device_markers" ] \
 		|| [ "$denied_marker_count" -ne 0 ]; then
-	printf 'production EFI marker mismatch: ready=%s lifecycle=%s device-catalog=%s experimental-com2=%s experimental-com2-ready=%s experimental-com2-service=%s com2-payload=%s experimental-vga=%s denied-child=%s\n' \
+	printf 'production EFI marker mismatch: ready=%s lifecycle=%s device-catalog=%s experimental-com2=%s experimental-com2-ready=%s experimental-com2-service=%s com2-u2=%s com2-u3=%s experimental-vga=%s denied-child=%s\n' \
 		"$marker_count" "$lifecycle_marker_count" \
 		"$device_catalog_marker_count" \
 		"$com2_marker_count" \
 		"$com2_ready_marker_count" \
 		"$com2_service_marker_count" \
-		"$com2_payload_count" \
+		"$com2_payload_u2_count" \
+		"$com2_payload_u3_count" \
 		"$vga_marker_count" \
 		"$denied_marker_count" >&2
 	exit 1
@@ -151,7 +155,8 @@ device_catalog_marker_count=$(count_marker "$device_catalog_marker")
 com2_marker_count=$(count_marker "$com2_marker")
 com2_ready_marker_count=$(count_marker "$com2_ready_marker")
 com2_service_marker_count=$(count_marker "$com2_service_marker")
-com2_payload_count=$(count_com2_payload)
+com2_payload_u2_count=$(count_com2_payload "$com2_payload_u2")
+com2_payload_u3_count=$(count_com2_payload "$com2_payload_u3")
 vga_marker_count=$(count_marker "$vga_marker")
 denied_marker_count=$(count_marker "$denied_marker")
 if [ "$marker_count" -ne 1 ] || [ "$lifecycle_marker_count" -ne 1 ] \
@@ -159,16 +164,18 @@ if [ "$marker_count" -ne 1 ] || [ "$lifecycle_marker_count" -ne 1 ] \
 		|| [ "$com2_marker_count" -ne "$expected_device_markers" ] \
 		|| [ "$com2_ready_marker_count" -ne "$expected_device_markers" ] \
 		|| [ "$com2_service_marker_count" -ne "$expected_device_markers" ] \
-		|| [ "$com2_payload_count" -ne "$expected_device_markers" ] \
+		|| [ "$com2_payload_u2_count" -ne "$expected_device_markers" ] \
+		|| [ "$com2_payload_u3_count" -ne "$expected_device_markers" ] \
 		|| [ "$vga_marker_count" -ne "$expected_device_markers" ] \
 		|| [ "$denied_marker_count" -ne 0 ]; then
-	printf 'production EFI marker count changed: ready=%s lifecycle=%s device-catalog=%s experimental-com2=%s experimental-com2-ready=%s experimental-com2-service=%s com2-payload=%s experimental-vga=%s denied-child=%s\n' \
+	printf 'production EFI marker count changed: ready=%s lifecycle=%s device-catalog=%s experimental-com2=%s experimental-com2-ready=%s experimental-com2-service=%s com2-u2=%s com2-u3=%s experimental-vga=%s denied-child=%s\n' \
 		"$marker_count" "$lifecycle_marker_count" \
 		"$device_catalog_marker_count" \
 		"$com2_marker_count" \
 		"$com2_ready_marker_count" \
 		"$com2_service_marker_count" \
-		"$com2_payload_count" \
+		"$com2_payload_u2_count" \
+		"$com2_payload_u3_count" \
 		"$vga_marker_count" \
 		"$denied_marker_count" >&2
 	exit 1
