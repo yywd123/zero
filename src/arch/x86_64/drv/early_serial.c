@@ -104,9 +104,10 @@ static void early_console_putc(char c) {
 }
 
 static void early_console_write(const char *data, size_t length) {
-	uint32_t spins = SERIAL_TX_SPIN_LIMIT;
 	for(size_t i = 0; i < length; ++i) {
+		uint32_t spins = SERIAL_TX_SPIN_LIMIT;
 		if(data[i] == '\n' && !serial_write_byte_budget('\r', &spins)) return;
+		spins = SERIAL_TX_SPIN_LIMIT;
 		if(!serial_write_byte_budget((uint8_t)data[i], &spins)) return;
 	}
 }
