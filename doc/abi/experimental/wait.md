@@ -2,8 +2,8 @@
 
 状态：`IMPLEMENTED EXPERIMENTAL EPOCH 1`
 
-事实源是`include/zero/experimental/wait.h`、`wait_syscall.h`和formal-wait implementations。Historical Phase 3
-V1 syscall `31..34` and Phase 4 process-wait slots are retired low-number tombstones, not aliases.
+事实源是`include/zero/experimental/wait.h`、`wait_syscall.h`和formal-wait implementations。Historical Phase 3/4
+低编号只由checkpoint描述；当前没有active alias，调用未分配编号返回`-ENOSYS`。
 
 ## Allocation And Objects
 

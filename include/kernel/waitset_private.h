@@ -37,6 +37,8 @@ int waitset_private_wait_scan(waitset_core_wait_t *wait,
 	waitset_core_scan_t *out_scan);
 int waitset_private_wait_end(waitset_core_wait_t *wait,
 	const waitset_core_scan_t *committed_scan);
+int waitset_private_wait_end_retained(waitset_core_wait_t *wait,
+	const waitset_core_scan_t *committed_scan);
 
 #ifdef ZERO_HOST_TEST
 typedef struct waitset_private_test_backend {

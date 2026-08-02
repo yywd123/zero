@@ -244,7 +244,7 @@ static int process_wait_once(process_t *caller, cap_handle_t handle,
 	wait->owns_context_refs = wait->target || wait->authority.object
 		|| wait->token;
 	ret = process_wait_result(result, detail);
-	wait_operation_put(&wait->operation);
+	sched_wait_operation_frame_complete(&wait->operation);
 	return ret;
 }
 

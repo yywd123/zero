@@ -41,6 +41,11 @@ int call_completion_read(call_completion_t *completion,
 	call_completion_record_t *out_record);
 int call_completion_deadline_arm(call_completion_t *completion,
 	uint64_t deadline_ns);
+int call_completion_deadline_reserve(call_completion_t *completion,
+	uint64_t deadline_ns);
+bool call_completion_accept_prepare(call_completion_t *completion,
+	uint64_t now_ns);
+void call_completion_accept(call_completion_t *completion);
 int call_completion_bind_server(call_completion_t *completion,
 	struct process *server);
 void call_completion_unbind_server(call_completion_t *completion);

@@ -118,7 +118,7 @@ static bool integration_test_wait_yield_override(int64_t *result) {
 		ranked_spinlock_release(&g_registration_wait_lock, irq_flags);
 		if(sched_wait_operation_block_current(&wait->operation)) sched_yield();
 		*result = sched_wait_operation_finish_current(&wait->operation, NULL);
-		wait_operation_put(&wait->operation);
+		sched_wait_operation_frame_complete(&wait->operation);
 		return true;
 	}
 	if(action == WAIT_HOOK_TOKEN_CANCEL || action == WAIT_HOOK_TOKEN_TERMINATE) {
@@ -143,7 +143,7 @@ static bool integration_test_wait_yield_override(int64_t *result) {
 		if(pending && sched_wait_operation_block_current(&wait->operation))
 			sched_yield();
 		*result = sched_wait_operation_finish_current(&wait->operation, NULL);
-		wait_operation_put(&wait->operation);
+		sched_wait_operation_frame_complete(&wait->operation);
 		wait_token_object_put(token);
 		return true;
 	}

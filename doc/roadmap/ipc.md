@@ -1,8 +1,8 @@
 # IPC、Endpoint、Wait 与同步
 
 > 当前状态：Phase 3 V1只描述clean commit `f58ca02`的历史checkpoint。Active native接口已迁入
-> Experimental Memory Slice、Endpoint和Wait epoch 1，分配与精确契约见`doc/abi/experimental/`；低编号
-> V1入口是retired tombstone。内部`wqueue`/`ipcbuf`仍不是public ABI；用户waitset、notification、call和
+> Experimental Memory Slice、Endpoint和Wait epoch 1，分配与精确契约见`doc/abi/experimental/`；历史低编号
+> 当前没有active定义。内部`wqueue`/`ipcbuf`仍不是public ABI；用户waitset、notification、call和
 > completion属于Phase 6。
 
 本文记录 Zero 的 endpoint queue、message transaction、blocking/nonblocking 操作、wait registration

@@ -261,7 +261,7 @@ static int endpoint_syscall_wait_once(endpoint_t **endpoint_owner,
 		default: ret = -ECANCELED; break;
 	}
 	if(ret != 0) endpoint_syscall_finish_token(wait->token, ret);
-	wait_operation_put(&wait->operation);
+	sched_wait_operation_frame_complete(&wait->operation);
 	return ret;
 
 abandon:

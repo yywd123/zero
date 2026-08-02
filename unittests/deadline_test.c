@@ -154,6 +154,29 @@ static bool test_expiration_budget(void) {
 	return true;
 }
 
+static bool test_reserve_activate(void) {
+	deadline_node_t node;
+	deadline_node_init(&node);
+	uint32_t callbacks = 0;
+	TEST_CHECK(deadline_reserve(&node, 12, 1, count_expire, &callbacks) == 0);
+	TEST_CHECK(deadline_process_expired(12) == 0 && callbacks == 0);
+	TEST_CHECK(deadline_accept(&node, 1, 11));
+	TEST_CHECK(deadline_try_activate(&node, 1));
+	TEST_CHECK(deadline_process_expired(12) == 1 && callbacks == 1);
+
+	deadline_node_init(&node);
+	TEST_CHECK(deadline_reserve(&node, 13, 2, count_expire, &callbacks) == 0);
+	TEST_CHECK(deadline_try_detach(&node, 2));
+	TEST_CHECK(!deadline_try_activate(&node, 2));
+	TEST_CHECK(deadline_process_expired(13) == 0 && callbacks == 1);
+
+	deadline_node_init(&node);
+	TEST_CHECK(deadline_reserve(&node, 14, 3, count_expire, &callbacks) == 0);
+	TEST_CHECK(!deadline_accept(&node, 3, 14));
+	TEST_CHECK(deadline_try_detach(&node, 3));
+	return true;
+}
+
 bool deadline_test(void) {
 	deadline_test_backend_t backend = {
 		.lock = deadline_test_lock,
@@ -171,6 +194,7 @@ bool deadline_test(void) {
 	TEST_CHECK(test_condition_and_cancel_beat_timeout());
 	TEST_CHECK(test_detach_and_stale_generation());
 	TEST_CHECK(test_expiration_budget());
+	TEST_CHECK(test_reserve_activate());
 	deadline_set_test_backend(NULL);
 	return true;
 }

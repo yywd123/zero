@@ -122,7 +122,7 @@ int64_t call_capability_submit_syscall(process_t *process,
 	if(ret == 0) ret = capability_publication_prepare(&publication, installs,
 		futures);
 	if(ret == 0 && request->deadline_ns != UINT64_MAX)
-		ret = call_completion_deadline_arm(completion, request->deadline_ns);
+		ret = call_completion_deadline_reserve(completion, request->deadline_ns);
 	if(ret == 0) {
 		endpoint_message_header_t header = {
 			.user_cookie = request->user_cookie,

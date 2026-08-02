@@ -4,7 +4,7 @@
 
 Memory Slice与Endpoint原生ABI已从stable `zero/abi.h`和`zero/runtime.h`迁入experimental namespace。
 迁移不保留旧typedef、macro、runtime wrapper或低位syscall入口。Historical Phase 3 V1只由checkpoint描述；
-stable low slots `25..30`是retired IPC tombstone并返回`-ENOSYS`。
+当前低编号空洞没有active定义，按unknown syscall返回`-ENOSYS`。
 
 ## Memory Slice Epoch 1
 

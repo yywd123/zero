@@ -325,6 +325,7 @@ static struct intr_regs_frame *syscall_handler(
 #ifdef QEMU_INTEGRATION_TEST
 	if(integration_test_syscall_override(frame)) return frame;
 #endif
+	if(regression_syscall_dispatch(frame)) return frame;
 
 	switch(frame->regs.rax) {
 		case SYSCALL_DEBUG_WRITE:
@@ -368,12 +369,6 @@ static struct intr_regs_frame *syscall_handler(
 		case SYSCALL_MEMORY_MAP:
 			frame->regs.rax = memory_capability_map(process, frame->regs.rdi,
 				frame->regs.rsi, frame->regs.rdx);
-			break;
-		case 9 ... 14: /* Retired construction ABI tombstones. */
-		case 20 ... 24:
-		case 31 ... 37:
-		case 39:
-			frame->regs.rax = (uint64_t)-ENOSYS;
 			break;
 		case ZERO_EXPERIMENTAL_CONSTRUCTION_SYSCALL_THREAD_CREATE:
 			frame->regs.rax = syscall_thread_create(process, frame->regs.rdi);
@@ -527,10 +522,6 @@ static struct intr_regs_frame *syscall_handler(
 		case ZERO_EXPERIMENTAL_CONSTRUCTION_SYSCALL_PROCESS_INSPECT:
 			frame->regs.rax = syscall_process_inspect(process, frame->regs.rdi,
 				frame->regs.rsi);
-			break;
-		case 40 ... 56: /* Retired Device V1 ABI tombstones. */
-			if(!regression_syscall_dispatch(frame))
-				frame->regs.rax = (uint64_t)-ENOSYS;
 			break;
 		case ZERO_EXPERIMENTAL_DEVICE_SYSCALL_CATALOG_SCAN:
 			frame->regs.rax = device_discovery_catalog_scan_syscall(process,

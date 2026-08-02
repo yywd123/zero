@@ -516,10 +516,45 @@ RAX    return value
 
 Phase 1 的 DPL3 interrupt-gate syscall 入口也使用该寄存器布局。未来切换或增加 `SYSCALL` fast path 时，不改变用户可见 ABI。
 
-Syscall number位于单一32-bit namespace，版本不编码进编号。当前stable low core是稀疏集合；已退役的
-`9..14`、`20..37`、`39`和`40..56`由`include/zero/abi.h`保留为不可复用tombstone。Dispatcher不为这些
-tombstone提供旧语义，调用时按unknown syscall返回`-ENOSYS`。当前native扩展使用按职责划分的
-`0x7f...` experimental bands；不能通过重解释旧编号完成版本迁移。
+Syscall number位于单一32-bit namespace，版本不编码进编号。当前stable low core是稀疏集合；未分配编号统一
+由dispatcher的unknown-syscall路径返回`-ENOSYS`，不在公共enum或switch中逐段声明历史用途。当前native扩展
+使用按职责划分的`0x7f...` experimental bands。
+
+Experimental编号使用固定编码：
+
+```text
+number = 0x7f000000 | (area_id << 8) | operation_id
+
+31              24 23              16 15               8 7                0
++-----------------+------------------+------------------+------------------+
+|       0x7f      |       0x00       |     area_id      |   operation_id   |
++-----------------+------------------+------------------+------------------+
+```
+
+- `area_id`和`operation_id`都是8-bit；每个area独占256个编号，不得借用相邻area的空槽。
+- `operation_id`只标识area内操作，不编码ABI epoch、descriptor version、object type或rights。
+- ABI epoch放在area header和descriptor中。同一编号若改变不兼容语义，必须经过显式ABI重置审查；不得仅提高
+  descriptor epoch后让旧调用被静默解释成另一项操作。
+- 新area必须先在本表登记唯一`area_id`，再同步增加公共header、dispatcher、runtime wrapper、ABI test和namespace Gate。
+- 当前内核和全部用户程序作为同一artifact同步构建，尚无外置动态用户程序，因此experimental area内编号可在显式
+  ABI reset中复用。复用必须同步迁移仓库内header、runtime、guest和测试，不能作为无记录的局部改动。
+- 只有接口完成stable promotion，或开始支持可独立升级、持久化或仓库外分发的用户程序后，相应编号才进入不可复用状态。
+
+当前area分配：
+
+| `area_id` | Band | Area | 当前已分配operation |
+|---:|---|---|---|
+| `0x01` | `0x7f000100..0x7f0001ff` | Device | `0x00..0x17` |
+| `0x02` | `0x7f000200..0x7f0002ff` | Construction | `0x00..0x0a` |
+| `0x03` | `0x7f000300..0x7f0003ff` | Wait/Waitset | `0x00..0x08` |
+| `0x04` | `0x7f000400..0x7f0004ff` | Memory Slice | `0x00` |
+| `0x05` | `0x7f000500..0x7f0005ff` | Endpoint | `0x00..0x04` |
+| `0x06` | `0x7f000600..0x7f0006ff` | Call/Completion | `0x00..0x04` |
+
+当前artifact模型不会把旧用户程序与新内核组合：测试guest、production init和service image都随kernel一起构建。因此
+历史experimental编号不需要生产dispatcher维护显式tombstone。未来一旦支持外置程序或独立升级，编号误复用会使旧调用
+被新kernel解释成不同操作，可能形成silent semantic aliasing；届时必须冻结已分发编号，并为版本不匹配保留fail-closed
+行为。
 
 选择 `R10` 而不是 `RCX` 传递第四个参数，是为了兼容 x86_64 `SYSCALL` 会把用户 RIP 写入 `RCX` 的硬件语义。
 
@@ -625,4 +660,4 @@ commit 前保证结果可交付，不能先改变 capability/message 状态再�
 ### 未决问题
 
 - 返回多个 scalar 或 capability 时使用 output descriptor 还是专门结果对象。
-- 新stable syscall子系统区间的精确边界；现有stable low core与retired tombstone不受experimental band分配影响。
+- 新stable syscall子系统区间的精确边界；现有stable low core与experimental band分配相互独立。

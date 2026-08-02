@@ -126,8 +126,8 @@ int process_create_production_bootstrap(resource_domain_t *domain,
 	uint64_t audit_cookie, process_t **out_process);
 
 /*
- * 已废弃的内部 helper：process 激活由首个 thread_start() 原子完成。它不是
- * historical syscall compatibility entry；dispatcher tombstone 返回 -ENOSYS。
+ * 已废弃的内部 helper：process 激活由首个 thread_start() 原子完成，不再有
+ * 对应的active syscall。
  */
 int process_start(process_t *process);
 

@@ -311,8 +311,8 @@ int waitset_core_wait_scan(waitset_core_wait_t *wait,
 	return 0;
 }
 
-int waitset_core_wait_end(waitset_core_wait_t *wait,
-		const waitset_core_scan_t *committed_scan) {
+static int wait_end(waitset_core_wait_t *wait,
+		const waitset_core_scan_t *committed_scan, bool release_creator) {
 	if(!wait) return -EINVAL;
 	if(committed_scan && (!committed_scan->valid
 			|| committed_scan->wait != wait
@@ -337,6 +337,16 @@ int waitset_core_wait_end(waitset_core_wait_t *wait,
 	core_unlock(core, flags);
 	/* Participant references keep the wait and immutable registrations alive.
 	 * wait_release clears active_wait after the final callback settles. */
-	wait_operation_put(&wait->operation);
+	if(release_creator) wait_operation_put(&wait->operation);
 	return 0;
+}
+
+int waitset_core_wait_end(waitset_core_wait_t *wait,
+		const waitset_core_scan_t *committed_scan) {
+	return wait_end(wait, committed_scan, true);
+}
+
+int waitset_core_wait_end_retained(waitset_core_wait_t *wait,
+		const waitset_core_scan_t *committed_scan) {
+	return wait_end(wait, committed_scan, false);
 }

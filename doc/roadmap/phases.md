@@ -81,7 +81,7 @@ APIC ID、xAPIC/x2APIC 真机和真实 AHCI 异常等硬件证据也仍未完成
 
 Phase 3 V1 endpoint、blocking wait/cancel、immutable memory slice和private futex在clean commit `f58ca02`完成
 software/QEMU Gate和milestone snapshot；该段只描述历史checkpoint。Active native接口现为Experimental
-Memory Slice、Endpoint和Wait epoch 1，低编号`25..37`为retired tombstone，精确契约见
+Memory Slice、Endpoint和Wait epoch 1；历史低编号当前未分配，精确契约见
 `doc/abi/experimental/ipc.md`与`doc/abi/experimental/wait.md`。`wqueue`和`ipcbuf`仍只是禁止直接开放给ring 3
 的内部原型；用户waitset、notification、call和completion保留到Phase 6。
 
@@ -265,6 +265,9 @@ Phase 6.0 stage 2状态：**implemented, Endpoint migration complete**。
 - Call/completion capability-safe纵切已完成：accepted call publication+enqueue和server receive reply-publication+dequeue
   各自单一commit；reply capability consume-only；reply/cancel/timeout/server death/drop竞争exactly-one terminal；completion
   read immutable/repeatable。
+- 收口审查已补上finish后syscall frame ownership、cross-domain Waitset deadline accounting、Call deadline-before-acceptance
+  ordering及Waitset disjoint output mapping。Call deadline只在acceptance reservation确认未过期后进入accepted commit，
+  commit前超时返回`-ETIMEDOUT`且不发布completion或request。
 - Production event-loop service已使用nonblocking maintenance/poll加blocking waitset，并在provider重启后只注册live generation。
 - Integration tests按模块suite/profile拆分，NASM guest按`bin/integration/<module>/`归类，runner使用
   backend-neutral contract；当前唯一具体completion backend是QEMU。authoring contract见

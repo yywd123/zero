@@ -57,17 +57,12 @@ enum syscall_number {
 	SYSCALL_CAP_REVOKE = 6,
 	SYSCALL_MEMORY_CREATE = 7,
 	SYSCALL_MEMORY_MAP = 8,
-	/* 9-14 retired construction ABI tombstones. */
 	SYSCALL_MEMORY_UNMAP = 15,
 	SYSCALL_MEMORY_PROTECT = 16,
 	SYSCALL_MEMORY_SEAL = 17,
 	SYSCALL_CAP_DERIVE = 18,
 	SYSCALL_CAP_MOVE = 19,
-	/* 20-24 retired construction ABI tombstones. */
-	/* 25-37 retired IPC/wait/construction ABI tombstones. */
 	SYSCALL_CLOCK_MONOTONIC = 38,
-	/* 39 retired construction ABI tombstone. */
-	/* 40-56 retired Device V1 ABI tombstones. */
 };
 
 enum syscall_error_number {

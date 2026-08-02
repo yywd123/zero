@@ -95,6 +95,7 @@ coalesce。
 4. Process EXITED adapter。
 5. 独立QEMU waitset profile与production-like nonblocking event loop。
 
-验收覆盖lost wake、source-ready-before-arm、wake/timeout/token/revoke/thread-death竞争、handle slot reuse、ADD/DELETE rollback、
-copyout `-EFAULT`不推进cursor、`MORE`公平扫描、single-active-wait、strict deferred quiescence和page/quota baseline。
+验收覆盖lost wake、source-ready-before-arm、timeout/token/revoke/thread-death终止路径、基础ADD allocation/quota rollback、
+`MORE`公平扫描、single-active-wait、strict deferred quiescence和page/quota baseline。Handle slot reuse、public copyout
+fault后的cursor重试及完整pairwise terminal race仍需单独确定性Gate，不能由现有focused profile外推。
 当前focused profile每轮6项；Release 10轮`60/60`、pages`133/133`。

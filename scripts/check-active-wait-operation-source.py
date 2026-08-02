@@ -1,5 +1,6 @@
 #!/usr/bin/env python3
 import pathlib
+import re
 
 ROOT = pathlib.Path(__file__).resolve().parents[1]
 ACTIVE_ROOTS = (ROOT / "include", ROOT / "src", ROOT / "user")
@@ -54,6 +55,16 @@ for path, markers in FORBIDDEN_BY_PATH.items():
     for marker in markers:
         if marker in text:
             violations.append(f"{path.relative_to(ROOT)}: {marker}")
+
+for path in (ROOT / "src").rglob("*.c"):
+    text = path.read_text(errors="replace")
+    for match in re.finditer(r"sched_wait_operation_finish_current\(([^,]+),", text):
+        operation = match.group(1).strip()
+        following = text[match.end():match.end() + 6000]
+        if "sched_wait_operation_frame_complete(" not in following:
+            violations.append(
+                f"{path.relative_to(ROOT)}: finish without frame completion for {operation}"
+            )
 
 if violations:
     raise SystemExit(

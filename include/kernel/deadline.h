@@ -11,6 +11,8 @@ typedef void (*deadline_expire_t)(void *context, uint64_t generation);
 
 typedef enum {
 	DEADLINE_NODE_DETACHED,
+	DEADLINE_NODE_RESERVED,
+	DEADLINE_NODE_ACCEPTED,
 	DEADLINE_NODE_ATTACHED,
 	DEADLINE_NODE_EXPIRING,
 } deadline_node_state_t;
@@ -28,6 +30,11 @@ void deadline_init(void);
 void deadline_node_init(deadline_node_t *node);
 int deadline_attach(deadline_node_t *node, uint64_t deadline_ns,
 	uint64_t generation, deadline_expire_t expire, void *context);
+int deadline_reserve(deadline_node_t *node, uint64_t deadline_ns,
+	uint64_t generation, deadline_expire_t expire, void *context);
+bool deadline_accept(deadline_node_t *node, uint64_t generation,
+	uint64_t now_ns);
+bool deadline_try_activate(deadline_node_t *node, uint64_t generation);
 bool deadline_detach(deadline_node_t *node, uint64_t generation);
 /* Nonblocking detach for deferred operation cleanup. */
 bool deadline_try_detach(deadline_node_t *node, uint64_t generation);

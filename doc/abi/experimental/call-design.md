@@ -46,6 +46,9 @@ Public record不得暴露`wait_result_t`、participant、kernel pointer或intern
 - Accepted线性化点是completion capability publication与Endpoint request enqueue的单一原子commit。
 - Commit前任何allocation、quota、copyin、capability reservation或Endpoint admission失败都不发布handle或request。
 - Queue full返回`-EAGAIN`，不创建无observer的accepted call。
+- Finite deadline在acceptance commit前只保留quota/global capacity，不进入可过期队列；Endpoint在commit前重验
+  absolute deadline，成功commit并释放Endpoint/capability锁后才激活timer。因此deadline不可能先于accepted
+  线性化点发布terminal或让过期request进入server queue。
 - Completion handle普通close表示abandon observation，不隐式cancel；caller-death policy保留后续review。
 - Reply capability首版不可transfer，使用all-detaches dependency；其close、revoke或table destroy产生
   `SERVER_DROPPED`。

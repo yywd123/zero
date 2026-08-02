@@ -228,6 +228,25 @@ static bool test_deadline_terminals(resource_account_t *account) {
 	return true;
 }
 
+static bool test_deadline_waits_for_acceptance(resource_account_t *account) {
+	uint64_t baseline = usage(account, RESOURCE_DEADLINES);
+	call_completion_t *completion = NULL;
+	TEST_CHECK(call_completion_create(account, &completion) == 0);
+	TEST_CHECK(call_completion_deadline_reserve(completion, 60) == 0);
+	TEST_CHECK(deadline_process_expired(60) == 0);
+	TEST_CHECK(call_completion_pending(completion));
+	TEST_CHECK(call_completion_accept_prepare(completion, 59));
+	call_completion_accept(completion);
+	TEST_CHECK(deadline_process_expired(60) == 1);
+	call_completion_record_t record;
+	TEST_CHECK(call_completion_read(completion, &record) == 0
+		&& record.terminal == CALL_COMPLETION_TIMED_OUT);
+	call_completion_put(completion);
+	drain();
+	TEST_CHECK(usage(account, RESOURCE_DEADLINES) == baseline);
+	return true;
+}
+
 static bool test_duplicate_registrations(resource_account_t *account) {
 	uint64_t baseline = usage(account, RESOURCE_DEADLINES);
 	call_completion_t *deadline = NULL;
@@ -448,6 +467,7 @@ bool call_completion_test(void) {
 	TEST_CHECK(test_terminal_matrix(&account));
 	TEST_CHECK(test_reply_cancel_race(&account));
 	TEST_CHECK(test_deadline_terminals(&account));
+	TEST_CHECK(test_deadline_waits_for_acceptance(&account));
 	TEST_CHECK(test_duplicate_registrations(&account));
 	TEST_CHECK(test_server_lifetime(&account));
 	TEST_CHECK(test_reply_authority_death(&account));

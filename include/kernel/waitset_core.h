@@ -90,3 +90,7 @@ int waitset_core_wait_scan(waitset_core_wait_t *wait,
 	waitset_core_scan_t *out_scan);
 int waitset_core_wait_end(waitset_core_wait_t *wait,
 	const waitset_core_scan_t *committed_scan);
+/* Scheduler-owned syscall frames clear their association before releasing the
+ * creator reference. */
+int waitset_core_wait_end_retained(waitset_core_wait_t *wait,
+	const waitset_core_scan_t *committed_scan);

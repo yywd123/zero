@@ -79,6 +79,7 @@ typedef struct thread {
 	thread_wait_cancel_t wait_cancel;
 	void *wait_cancel_context;
 	struct wait_operation *wait_operation; /* Phase 6 pointer wait path */
+	bool wait_operation_finished; /* syscall frame still owns its creator ref */
 	process_t *process;             /* 所属 process */
 	list_node_t process_node;       /* owning process 的 threads 链表节点 */
 	uintptr_t stack_bottom;         /* 内核栈起始（usable） */
@@ -201,6 +202,7 @@ bool sched_wait_operation_block_current(struct wait_operation *operation);
 bool sched_wait_operation_wake(struct wait_operation *operation);
 wait_result_t sched_wait_operation_finish_current(
 	struct wait_operation *operation, int32_t *out_detail);
+void sched_wait_operation_frame_complete(struct wait_operation *operation);
 bool sched_wait_operation_abandon(struct wait_operation *operation);
 
 /* 唤醒单个 thread 并将其加入 ready queue */

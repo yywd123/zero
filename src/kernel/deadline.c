@@ -55,6 +55,22 @@ void deadline_node_init(deadline_node_t *node) {
 
 int deadline_attach(deadline_node_t *node, uint64_t deadline_ns,
 		uint64_t generation, deadline_expire_t expire, void *context) {
+	int ret = deadline_reserve(node, deadline_ns, generation, expire, context);
+	if(ret == 0) {
+		irq_flags_t flags = deadline_queue_lock();
+		if(node->state != DEADLINE_NODE_RESERVED
+				|| node->generation != generation)
+			panic("deadline: reserved node lost before activation");
+		node->state = DEADLINE_NODE_ACCEPTED;
+		deadline_queue_unlock(flags);
+		if(!deadline_try_activate(node, generation))
+			panic("deadline: accepted node lost before activation");
+	}
+	return ret;
+}
+
+int deadline_reserve(deadline_node_t *node, uint64_t deadline_ns,
+		uint64_t generation, deadline_expire_t expire, void *context) {
 	if(!node || deadline_ns == UINT64_MAX || generation == 0 || !expire)
 		return -EINVAL;
 
@@ -72,18 +88,42 @@ int deadline_attach(deadline_node_t *node, uint64_t deadline_ns,
 	node->generation = generation;
 	node->expire = expire;
 	node->context = context;
+	node->state = DEADLINE_NODE_RESERVED;
+	deadline_queue_count++;
+	deadline_queue_unlock(flags);
+	return 0;
+}
+
+bool deadline_try_activate(deadline_node_t *node, uint64_t generation) {
+	if(!node || generation == 0) return false;
+	irq_flags_t flags = deadline_queue_lock();
+	if(node->state != DEADLINE_NODE_ACCEPTED || node->generation != generation) {
+		deadline_queue_unlock(flags);
+		return false;
+	}
+	if(!list_empty(&node->queue_node)) panic("deadline: linked reservation");
 	node->state = DEADLINE_NODE_ATTACHED;
 
 	list_node_t *position;
 	list_for_each(position, &deadline_queue) {
 		deadline_node_t *queued = container_of(position, deadline_node_t,
 			queue_node);
-		if(deadline_ns < queued->deadline_ns) break;
+		if(node->deadline_ns < queued->deadline_ns) break;
 	}
 	__list_insert(&node->queue_node, position->prev, position);
-	deadline_queue_count++;
 	deadline_queue_unlock(flags);
-	return 0;
+	return true;
+}
+
+bool deadline_accept(deadline_node_t *node, uint64_t generation,
+		uint64_t now_ns) {
+	if(!node || generation == 0) return false;
+	irq_flags_t flags = deadline_queue_lock();
+	bool accepted = node->state == DEADLINE_NODE_RESERVED
+		&& node->generation == generation && now_ns < node->deadline_ns;
+	if(accepted) node->state = DEADLINE_NODE_ACCEPTED;
+	deadline_queue_unlock(flags);
+	return accepted;
 }
 
 bool deadline_detach(deadline_node_t *node, uint64_t generation) {
@@ -94,8 +134,11 @@ bool deadline_detach(deadline_node_t *node, uint64_t generation) {
 			deadline_queue_unlock(flags);
 			return false;
 		}
-		if(node->state == DEADLINE_NODE_ATTACHED) {
-			list_remove(&node->queue_node);
+		if(node->state == DEADLINE_NODE_ATTACHED
+				|| node->state == DEADLINE_NODE_RESERVED
+				|| node->state == DEADLINE_NODE_ACCEPTED) {
+			if(node->state == DEADLINE_NODE_ATTACHED)
+				list_remove(&node->queue_node);
 			deadline_queue_count--;
 			node->state = DEADLINE_NODE_DETACHED;
 			deadline_queue_unlock(flags);
@@ -117,8 +160,11 @@ bool deadline_try_detach(deadline_node_t *node, uint64_t generation) {
 		deadline_queue_unlock(flags);
 		return true;
 	}
-	if(node->state == DEADLINE_NODE_ATTACHED) {
-		list_remove(&node->queue_node);
+	if(node->state == DEADLINE_NODE_ATTACHED
+			|| node->state == DEADLINE_NODE_RESERVED
+			|| node->state == DEADLINE_NODE_ACCEPTED) {
+		if(node->state == DEADLINE_NODE_ATTACHED)
+			list_remove(&node->queue_node);
 		deadline_queue_count--;
 		node->state = DEADLINE_NODE_DETACHED;
 		deadline_queue_unlock(flags);

@@ -195,6 +195,22 @@ int call_completion_read(call_completion_t *completion,
 
 int call_completion_deadline_arm(call_completion_t *completion,
 		uint64_t deadline_ns) {
+	int ret = call_completion_deadline_reserve(completion, deadline_ns);
+	if(ret == 0 && !call_completion_accept_prepare(completion, 0))
+		panic("call completion: new deadline already expired");
+	if(ret == 0) call_completion_accept(completion);
+	return ret;
+}
+
+bool call_completion_accept_prepare(call_completion_t *completion,
+		uint64_t now_ns) {
+	return completion && (!completion->deadline_reserved
+		|| deadline_accept(&completion->deadline,
+			completion->deadline_generation, now_ns));
+}
+
+int call_completion_deadline_reserve(call_completion_t *completion,
+		uint64_t deadline_ns) {
 	if(!completion || deadline_ns == UINT64_MAX) return -EINVAL;
 	irq_flags_t flags = call_lock(completion);
 	if(completion->deadline_reserved) {
@@ -212,7 +228,7 @@ int call_completion_deadline_arm(call_completion_t *completion,
 	ret = wait_operation_participant_attach(&completion->operation,
 		&completion->deadline_participant, call_deadline_detach);
 	participant_attached = ret == 0;
-	if(ret == 0) ret = deadline_attach(&completion->deadline, deadline_ns,
+	if(ret == 0) ret = deadline_reserve(&completion->deadline, deadline_ns,
 		completion->deadline_generation, call_deadline_expire, completion);
 	if(ret != 0) {
 		if(participant_attached)
@@ -232,6 +248,13 @@ rollback_reservation:
 	completion->deadline_reserved = false;
 	call_unlock(completion, flags);
 	return ret;
+}
+
+void call_completion_accept(call_completion_t *completion) {
+	if(!completion) panic("call completion: invalid acceptance");
+	if(completion->deadline_reserved)
+		(void)deadline_try_activate(&completion->deadline,
+			completion->deadline_generation);
 }
 
 int call_completion_bind_server(call_completion_t *completion,

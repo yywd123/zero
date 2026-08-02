@@ -1,4 +1,5 @@
 #include <kernel/endpoint.h>
+#include <kernel/clocksource.h>
 #include <kernel/lifetime_anchor.h>
 #include <kernel/process.h>
 #include <kernel/sched.h>
@@ -641,6 +642,8 @@ int endpoint_call_submit_prepared(endpoint_t *endpoint,
 		ret = -EPIPE;
 	else if(!endpoint_send_admissible_locked(endpoint, payload_length, 0))
 		ret = -EAGAIN;
+	else if(!call_completion_accept_prepare(completion, clocksource_ns()))
+		ret = -ETIMEDOUT;
 	else {
 		endpoint_send_publish_t publish = {
 			.endpoint = endpoint,
@@ -654,6 +657,7 @@ int endpoint_call_submit_prepared(endpoint_t *endpoint,
 		}
 	}
 	endpoint_unlock(endpoint, flags);
+	if(ret == 0) call_completion_accept(completion);
 	endpoint_wake_batch_run(&wakes);
 	if(message) endpoint_message_put(message);
 	endpoint_object_put(endpoint);

@@ -1947,7 +1947,7 @@ static int synthetic_wait_once(process_t *process,
 	wait->authority = (capability_authority_ref_t){0};
 	*token_owner = wait->token;
 	wait->token = NULL;
-	wait_operation_put(base);
+	sched_wait_operation_frame_complete(base);
 	if(result == WAIT_RESULT_CONDITION) return 0;
 	if(result == WAIT_RESULT_TIMEOUT) return -ETIMEDOUT;
 	if(result == WAIT_RESULT_REVOKED) return detail ? detail : -EKEYREVOKED;

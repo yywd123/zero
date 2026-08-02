@@ -351,7 +351,7 @@ int64_t futex_wait_syscall(process_t *process, uintptr_t user_address,
 		NULL);
 	ret = futex_wait_result_error(result);
 	futex_finish_token(wait->token, ret);
-	wait_operation_put(&wait->operation);
+	sched_wait_operation_frame_complete(&wait->operation);
 	return ret;
 }
 

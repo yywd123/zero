@@ -960,7 +960,7 @@ static int claim_state_wait_once(process_t *process, cap_handle_t handle,
 	wait_result_t result = sched_wait_operation_finish_current(&wait->operation,
 		&detail);
 	ret = claim_state_wait_result(result, detail);
-	wait_operation_put(&wait->operation);
+	sched_wait_operation_frame_complete(&wait->operation);
 	return ret;
 
 abandon:

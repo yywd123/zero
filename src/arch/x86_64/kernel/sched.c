@@ -237,9 +237,13 @@ static void thread_mark_exited_unlocked(thread_t *thread,
 	if(thread->wait_operation) {
 		wait_operation_t *operation = thread->wait_operation;
 		thread->wait_operation = NULL;
-		(void)wait_operation_complete(operation, WAIT_RESULT_THREAD_DEATH, 0);
-		wait_operation_defer_association_put(operation);
-		/* The dead syscall frame cannot release its caller-owned operation ref. */
+		bool finished = thread->wait_operation_finished;
+		thread->wait_operation_finished = false;
+		if(!finished) {
+			(void)wait_operation_complete(operation, WAIT_RESULT_THREAD_DEATH, 0);
+			wait_operation_defer_association_put(operation);
+		}
+		/* A discarded syscall frame cannot release its creator reference. */
 		wait_operation_defer_association_put(operation);
 	}
 	if(thread->state == THREAD_INERT) {
@@ -1079,6 +1083,7 @@ int sched_wait_operation_install_current(wait_operation_t *operation) {
 			|| current->wait_operation)
 		panic("sched: operation install lost current ownership");
 	current->wait_operation = operation;
+	current->wait_operation_finished = false;
 	ranked_spinlock_release(&sched_lock, flags);
 	return 0;
 }
@@ -1145,10 +1150,26 @@ wait_result_t sched_wait_operation_finish_current(wait_operation_t *operation,
 	wait_result_t result = wait_operation_result(operation, out_detail);
 	if(result == WAIT_RESULT_NONE)
 		panic("sched: operation finish without terminal result");
-	current->wait_operation = NULL;
+	current->wait_operation_finished = true;
 	ranked_spinlock_release(&sched_lock, flags);
 	wait_operation_defer_association_put(operation);
 	return result;
+}
+
+void sched_wait_operation_frame_complete(wait_operation_t *operation) {
+	if(!operation) panic("sched: invalid operation frame completion");
+	thread_t *current = per_cpu->current_thread;
+	irq_flags_t flags = ranked_spinlock_acquire(&sched_lock);
+	if(!current || current->state != THREAD_RUNNING
+			|| current->running_cpu != per_cpu->apic_id
+			|| current->wait_operation != operation
+			|| !current->wait_operation_finished)
+		panic("sched: invalid operation frame completion thread=%p operation=%p",
+			(void *)current, (void *)operation);
+	current->wait_operation = NULL;
+	current->wait_operation_finished = false;
+	ranked_spinlock_release(&sched_lock, flags);
+	wait_operation_put(operation);
 }
 
 bool sched_wait_operation_abandon(wait_operation_t *operation) {
@@ -1157,7 +1178,10 @@ bool sched_wait_operation_abandon(wait_operation_t *operation) {
 	if(!thread) return false;
 	irq_flags_t flags = ranked_spinlock_acquire(&sched_lock);
 	bool associated = thread->wait_operation == operation;
-	if(associated) thread->wait_operation = NULL;
+	if(associated) {
+		thread->wait_operation = NULL;
+		thread->wait_operation_finished = false;
+	}
 	bool won = associated && wait_operation_complete(operation,
 		WAIT_RESULT_THREAD_DEATH, 0);
 	if(associated) wait_operation_defer_association_put(operation);

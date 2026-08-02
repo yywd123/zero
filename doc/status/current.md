@@ -13,7 +13,9 @@
   dependency errno存入terminal detail，source callback不再指向syscall stack，新路径不执行reader drain或self-wait。
 - Scheduler已提供pointer-based install/block/wake/finish/abandon API，并用`thread->wait_operation`执行每thread单active
   operation约束。operation持有thread strong reference；thread death清除association并以`THREAD_DEATH`竞争terminal，
-  scheduler不调用Process-specific cleanup，也不在`sched_lock`内put operation/thread。
+  scheduler不调用Process-specific cleanup，也不在`sched_lock`内put operation/thread。Finish后association不再提前从thread
+  丢失：scheduler显式记录仍存活的syscall frame creator reference，adapter完成最后一次operation访问后调用
+  `sched_wait_operation_frame_complete()`；若远端terminate先丢弃frame，thread teardown接管并defer该引用。
 - Experimental Endpoint blocking send/receive现已迁移到独立`endpoint_wait_operation`；Endpoint ABI、nonblocking路径、
   send retry/COPY/MOVE和receive EMSGSIZE/copyout retry语义不变。operation拥有endpoint、immutable descriptor snapshot、
   token、deadline及全部send attachment frozen authority/dependency；blocked send不保留prepared capability transaction。
@@ -42,6 +44,10 @@
   READABLE/完整shape WRITABLE与Process EXITED；Experimental Call epoch 1覆盖submit/receive/reply/completion read/cancel、
   finite deadline和server authority/lifetime terminal。Production init已使用waitset驱动provider Endpoint/Process lifecycle，
   generation 3重启后的live handles在ready marker前完成注册。
+- Phase 6收口审查进一步关闭三项生命周期/事务缺陷和一项ABI映射缺陷：Waitset finite deadline现在始终在其
+  operation/resource-domain account记账；Call finite deadline先reserve quota/global capacity，在Endpoint acceptance前以
+  deadline lock原子确认未过期，commit成功并释放Endpoint/capability锁后才激活timer；Waitset descriptor与records按
+  覆盖页合并或分别stabilize，不再要求两个合法输出区域之间的页洞可写。
 - Integration harness已完成按production module拆分：`src/integration/tests/<module>.c`各自导出suite，catalog只组合
   suite/profile并用显式ordered names保持历史56项seed重放顺序；x86-64 NASM guest位于
   `src/arch/x86_64/bin/integration/<module>/`。runner依赖platform-neutral environment/backend contract，QEMU
@@ -52,6 +58,9 @@
   active Device `3/3`和Device V1 supplementary regression `5/5`；production Release ready smoke、repository static
   gate和`git diff --check`均PASS。waitset token cancel、source revoke/close和blocked thread death，以及call receive
   publication rollback、reply/completion copy fault和server authority/lifetime death均有定向证据。
+- 最新收口候选额外通过GCC/Clang production build、GCC host `37/37`、repository static Gate，以及Release focused
+  Waitset `6/6`和Call/Completion `2/2`，两条lane均pages `133/133`。Deadline host回归覆盖reserve在accept前不可过期、
+  accept后按原absolute time触发和pre-accept detach；静态Gate禁止production adapter在finish后绕过frame cleanup。
 - waitset blocked thread death测试发现并关闭了真实lookup-reference泄漏：blocking syscall将lookup owner交给
   wait operation context，正常返回与thread death共用释放路径。当前唯一未完成的Phase 6归档项是clean milestone
   snapshot；工作树仍dirty/uncommitted，必须提交并在clean tree执行`make milestone-snapshot`，不能把本轮结果冒充归档证据。
@@ -67,7 +76,7 @@
   thread create只接受96-byte epoch layout，endpoint create只接受80-byte显式resource-domain/lifetime-owner
   layout。旧编号和双layout语义只在历史checkpoint中保留事实记录。
 - Active native ABI现已按职责迁入Construction、Wait、Memory Slice、Endpoint、Device和Native Image
-  experimental epoch area；原Phase 3/4低编号仅保留为不可复用tombstone。Registry Wire V1与Native Image
+  experimental epoch area；原Phase 3/4低编号当前未分配，由unknown-syscall路径返回`-ENOSYS`。Registry Wire V1与Native Image
   Wire V1仍在production使用，但没有promotion提案、兼容承诺或负责人批准。Native Image的parsed API与
   spawn service已破坏性迁入experimental namespace，`V1`只保留在serialized wire名称中。
 - Construction、Wait、Memory Slice、Endpoint、Device、Native Image和Registry native API均为epoch 1
@@ -92,8 +101,8 @@
 - 最新外部复审未发现核心数据结构背离当前设计；主要差距均已标记为 Phase 3 或长期性能目标。
 - roadmap 已明确映射长期 `DYING` 到实现 `THREAD_EXITED`，并把内部 `PROCESS_FINALIZING` 归入
   不可逆 teardown；kobject 概念 identity 与完整 deferred-reaper 布局也已区分。
-- kobject reaper 已有调用方预算，live lookup 的 lifecycle 线性化成立；suspend 同步域、当前
-  process/thread rights 和 retired-slot 观测边界已写入公共/roadmap 契约。
+- kobject reaper 已有调用方预算，live lookup 的 lifecycle 线性化成立；suspend 同步域和当前
+  process/thread rights已写入公共/roadmap契约。
 - Phase 4.0 clean commit `88d9a93d346bc8ddbdd04d3658ddbad586214a96` 已完成kernel mechanism和
   userspace core candidate：resource domain、当前`PROCESS_CREATE`、thread initial
   arguments/FS base、当时的`PROCESS_WAIT`、显式domain/owner-bound endpoint create、production init bootstrap、
