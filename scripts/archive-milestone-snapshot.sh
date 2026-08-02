@@ -108,7 +108,7 @@ if [ "${#nonce}" -ne 64 ] || [ "${#expected_nonce}" -ne 64 ] || \
 	exit 1
 fi
 
-authoritative_gate_profile='registry-backend-host-gcc-clang,registry-actor-host-gcc-clang,supervisor-backend-host-gcc-clang,build-matrix,active-integration-artifacts-release-gcc-clang,active-release-guest-63,clang-active-release-2,active-interleaving-10,phase6-waitset-release-10,phase6-call-release-10,ahci-injection,phase4-fault-gate,efi-relocation-gcc,efi-relocation-clang,xapic-fallback,fatal-stop,partial-ap-fatal-stop-x2apic-and-xapic,release-topology-1-2-4-8,production-generic-static-full-commit,production-generic-smoke-exact-hash,production-q35-acceptance-smoke'
+authoritative_gate_profile='registry-backend-host-gcc-clang,registry-actor-host-gcc-clang,supervisor-backend-host-gcc-clang,build-matrix,active-integration-artifacts-release-gcc-clang,active-release-guest-16,clang-active-release-2,active-interleaving-10,phase6-waitset-release-10,phase6-call-release-10,ahci-injection,phase4-fault-gate,efi-relocation-gcc,efi-relocation-clang,xapic-fallback,fatal-stop,partial-ap-fatal-stop-x2apic-and-xapic,release-topology-1-2-4-8,production-generic-static-full-commit,production-generic-smoke-exact-hash,production-q35-acceptance-smoke'
 build_platform=${MILESTONE_BUILD_PLATFORM:-}
 build_arch=${MILESTONE_ARCH:-}
 case $build_platform in

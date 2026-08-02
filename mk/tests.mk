@@ -56,6 +56,7 @@ check-repository-static: check-abi-namespace check-device-v1-source-manifest \
 		check-active-device-integration-source check-active-wait-operation-source \
 		check-early-direct-map-source check-ap-fatal-entry-source \
 		check-interrupt-lifecycle-source \
+		check-integration-vector-budget \
 		check-efi-relocator-source \
 		check-production-profile-source \
 		check-device-boundaries check-integration-layout check-integration-catalog \
@@ -86,6 +87,9 @@ check-ap-fatal-entry-source:
 
 check-interrupt-lifecycle-source:
 	@python3 scripts/check-interrupt-lifecycle-source.py
+
+check-integration-vector-budget:
+	@python3 scripts/check-integration-vector-budget.py
 
 check-efi-relocator-source:
 	@python3 scripts/check-efi-relocator-source.py
@@ -238,7 +242,7 @@ run-supervisor-backend-host-test:
 
 release-guest-gate:
 	@ZERO_QEMU_SMP=4 ZERO_QEMU_CPU=max ZERO_QEMU_TIMEOUT=300 \
-		ZERO_TEST_SEED=1592594996 ZERO_TEST_ITERATIONS=63 \
+		ZERO_TEST_SEED=1592594996 ZERO_TEST_ITERATIONS=16 \
 		ZERO_TEST_INJECT_MASK=0 ZERO_QEMU_REQUIRE_NO_SKIPS=1 \
 		$(MAKE) BUILD_MODE=release ZERO_QEMU_ACCEL=tcg run-qemu-integration
 
@@ -331,7 +335,7 @@ milestone-snapshot:
 		record_gate build-matrix "$$make_cmd" build-matrix; \
 		record_gate active-integration-artifacts-release-gcc-clang \
 			"$$make_cmd" check-integration-artifacts; \
-		record_gate active-release-guest-63 "$$make_cmd" release-guest-gate; \
+		record_gate active-release-guest-16 "$$make_cmd" release-guest-gate; \
 		record_gate clang-active-release-2 "$$make_cmd" run-qemu-clang-integration; \
 		record_gate active-interleaving-10 "$$make_cmd" release-interleaving-gate; \
 		record_gate phase6-waitset-release-10 env ZERO_TEST_ITERATIONS=10 \
@@ -537,6 +541,7 @@ run-device-v1-regression-unittest-variant: \
 	check-early-direct-map-source \
 	check-ap-fatal-entry-source \
 	check-interrupt-lifecycle-source \
+	check-integration-vector-budget \
 	check-efi-relocator-source \
 	check-production-profile-source \
 	check-device-v1-source-manifest check-active-device-integration-source \

@@ -122,8 +122,8 @@
 - Memory accounting：`RESOURCE_COMMITTED_PAGES`当前按mapping计费而非backing-page commit计费；应把account ownership
   固定在memory object backing上，共享mapping不能重复计算同一物理页。
 - IRQ/CPU：当前通过永久vector quarantine阻断旧delivery ABA，尚未实现可证明安全的LAPIC IRR/ISR与IOAPIC remote-IRR
-  certified reclaim。因此同一启动最多完成63个动态硬件IRQ route生命周期；权威active长压测调整为63轮，不能通过时间
-  延迟或测试后门恢复不安全复用。
+  certified reclaim。动态范围提供64个vector，active profile每轮完成4个COM2 IRQ route生命周期，因此权威active长压测
+  上限为16轮；源码Gate从vector范围和claim调用点验证该预算，不能通过时间延迟或测试后门恢复不安全复用。
 - Reaper/account：process finalizer内部work尚未按mapping/capability quantum真正受budget限制；resource account最后release
   也应断言全部usage归零。上述项目需要结构化迁移和确定性Gate，不应通过增大timeout、忽略cleanup错误或保留legacy
   fallback来规避。
