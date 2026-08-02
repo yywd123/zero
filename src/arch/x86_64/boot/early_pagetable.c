@@ -196,8 +196,37 @@ static bool direct_map_page_flags(map_region_t *regions, int nr_regions,
 	return true;
 }
 
+static bool direct_map_range_present(map_region_t *regions, int nr_regions,
+		uintptr_t base, uintptr_t size) {
+	if(size == 0 || base > UINTPTR_MAX - size) return false;
+	uintptr_t end = base + size;
+	for(int i = 0; i < nr_regions; i++) {
+		uintptr_t region_end = regions[i].base
+			+ regions[i].n4kpages * MEM_4K;
+		if(base < region_end && end > regions[i].base) return true;
+	}
+	return false;
+}
+
 static bool direct_map_2m_leaf(map_region_t *regions, int nr_regions,
 		uintptr_t base, uint64_t *out_entry) {
+	uintptr_t end = base + MEM_2M;
+	uintptr_t text_begin = (uintptr_t)_text;
+	uintptr_t text_end = (uintptr_t)_etext;
+	for(int i = 0; i < nr_regions; i++) {
+		uintptr_t region_end = regions[i].base
+			+ regions[i].n4kpages * MEM_4K;
+		if(base < regions[i].base || base >= region_end) continue;
+		if(end <= region_end && !(text_begin < end && text_end > base)) {
+			uint64_t flags = EARLYPT_INIT_FLAG | PAGE_NX
+				| (regions[i].flags & (PAGE_CD | PAGE_WT));
+			if(!(regions[i].flags & PAGE_NX)) flags &= ~PAGE_NX;
+			*out_entry = base | flags | PAGE_PS;
+			return true;
+		}
+		break;
+	}
+
 	uint64_t common_flags = 0;
 	for(size_t i = 0; i < PAGE_TABLE_ENTRIES; i++) {
 		uint64_t flags;
@@ -283,37 +312,27 @@ uintptr_t pagetable_prepare() {
 	pgd_t *pgd = (pgd_t *)pgd_phys;
 	pud_t *pud = (pud_t *)pud_phys;
 
-	int npmd = ngb;
-
-	uintptr_t pmd_pages[npmd];
-	for(int i = 0; i < npmd; i++) {
-		if(alloc_one_page(&pmd_pages[i]) != 0)
-			panic("early_pagetable: alloc PMD[%d] failed\n", i);
-		memset((void *)pmd_pages[i], 0, MEM_4K);
-	}
-
 	for(int i = 0; i < ngb; i++) {
 		uintptr_t paddr = (uintptr_t)i << MEM_1GSHIFT;
+		if(!direct_map_range_present(map_regions, nr_regions, paddr, MEM_1G))
+			continue;
 
-		pmd_t *pmd = (pmd_t *)pmd_pages[i];
-		pud[i] = pmd_pages[i] | EARLYPT_INIT_FLAG;
+		uintptr_t pmd_phys;
+		if(alloc_one_page(&pmd_phys) != 0)
+			panic("early_pagetable: alloc PMD[%d] failed\n", i);
+		memset((void *)pmd_phys, 0, MEM_4K);
+		pmd_t *pmd = (pmd_t *)pmd_phys;
+		pud[i] = pmd_phys | EARLYPT_INIT_FLAG;
 
 		for(int j = 0; j < 512; j++) {
 			uintptr_t leaf = paddr + ((uintptr_t)j << MEM_2MSHIFT);
+			if(!direct_map_range_present(map_regions, nr_regions, leaf, MEM_2M))
+				continue;
 			uint64_t leaf_entry;
 			if(direct_map_2m_leaf(map_regions, nr_regions, leaf, &leaf_entry)) {
 				pmd[j] = leaf_entry;
 				continue;
 			}
-			uint64_t first_flags;
-			bool any_present = false;
-			for(size_t page = 0; page < PAGE_TABLE_ENTRIES; page++)
-				if(direct_map_page_flags(map_regions, nr_regions,
-						leaf + page * MEM_4K, &first_flags)) {
-					any_present = true;
-					break;
-				}
-			if(!any_present) continue;
 			pte_t *pte = direct_map_pte_page(map_regions, nr_regions, leaf);
 			pmd[j] = (uintptr_t)pte | EARLYPT_INIT_FLAG;
 		}

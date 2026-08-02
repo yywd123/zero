@@ -114,7 +114,7 @@ qemu-system-x86_64 \
 	-drive "file=fat:rw:$esp_dir,format=raw" \
 	-machine "q35,accel=$qemu_accel" -vga std -net none -smp "$qemu_smp" -display none -monitor none -no-reboot \
 	-cpu "$qemu_cpu" \
-	-chardev "file,id=serial0,path=$serial_log" -serial chardev:serial0 \
+	-chardev "stdio,id=serial0,signal=off,logfile=$serial_log" -serial chardev:serial0 \
 	-chardev "null,id=serial1" -serial chardev:serial1 \
 	-device isa-debug-exit,iobase=0xf4,iosize=0x04 \
 	-qmp "unix:$qmp_socket,server=on,wait=off" &
@@ -152,13 +152,9 @@ kill "$watchdog_pid" 2>/dev/null || true
 wait "$watchdog_pid" 2>/dev/null || true
 watchdog_pid=
 
-if [ -f "$serial_log" ]; then
-	tee < "$serial_log"
-fi
-
 if [ -f "$timeout_marker" ]; then
 	printf 'QEMU integration timed out after %ss: log=%s\n' \
-		"$qemu_timeout" "$serial_log (printed above; temporary directory cleaned)" >&2
+		"$qemu_timeout" "$serial_log (streamed above; temporary directory cleaned)" >&2
 	exit 1
 fi
 if [ "${ZERO_QEMU_EXPECT_FATAL_STOP:-0}" = 1 ]; then

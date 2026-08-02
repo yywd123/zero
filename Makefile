@@ -565,7 +565,7 @@ copy-esp: $(OBJ_DIR)/zero.efi
 	cp $(OBJ_DIR)/zero.efi $(ESP_DIR)/efi/boot/bootx64.efi
 
 run-only: .gdbinit
-	qemu-system-x86_64 -drive if=pflash,format=raw,unit=0,readonly=on,file=$(OVMF_PATH) -hda fat:rw:$(ESP_DIR) -machine q35 -net none -smp 4 -serial stdio -s $(QEMU_EXTRA_ARGS)
+	qemu-system-x86_64 -drive if=pflash,format=raw,unit=0,readonly=on,file=$(OVMF_PATH) -drive file=fat:rw:$(ESP_DIR),format=raw -machine q35 -net none -smp 4 -serial stdio -s $(QEMU_EXTRA_ARGS)
 
 build-run: $(OBJ_DIR)/zero.efi copy-esp run-only
 

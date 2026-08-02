@@ -65,7 +65,7 @@ qemu-system-x86_64 \
 	-drive "file=fat:rw:$esp_dir,format=raw" \
 	-machine "q35,accel=$qemu_accel" -vga std -net none -smp "$qemu_smp" \
 	-display none -monitor none -no-reboot -cpu "$qemu_cpu" \
-	-chardev "file,id=serial0,path=$serial_log" -serial chardev:serial0 \
+	-chardev "stdio,id=serial0,signal=off,logfile=$serial_log" -serial chardev:serial0 \
 	-chardev "null,id=serial1" -serial chardev:serial1 \
 	-qmp "unix:$qmp_socket,server=on,wait=off" &
 qemu_pid=$!
@@ -79,7 +79,6 @@ while [ "$elapsed" -lt "$qemu_timeout" ]; do
 	if ! kill -0 "$qemu_pid" 2>/dev/null; then
 		wait "$qemu_pid" || true
 		printf 'production EFI exited before exact ready marker\n' >&2
-		[ -f "$serial_log" ] && tee < "$serial_log"
 		exit 1
 	fi
 	sleep 1
@@ -108,7 +107,6 @@ if [ "$marker_count" -ne 1 ] || [ "$lifecycle_marker_count" -ne 1 ] \
 		"$com2_marker_count" \
 		"$vga_marker_count" \
 		"$denied_marker_count" >&2
-	tee < "$serial_log"
 	exit 1
 fi
 
@@ -120,7 +118,6 @@ fi
 wait "$qemu_pid"
 qemu_status=$?
 qemu_pid=
-tee < "$serial_log"
 if [ "$qemu_status" -ne 0 ]; then
 	printf 'production EFI QMP quit returned status=%s\n' "$qemu_status" >&2
 	exit 1
