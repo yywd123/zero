@@ -18,6 +18,14 @@ com2_ready_marker='zero: production experimental COM2 driver READY verified'
 vga_marker='zero: production experimental VGA claim verified'
 denied_marker='zero: unauthorized child debug marker'
 
+count_marker() {
+	tr -d '\r' < "$serial_log" | awk -v marker="$1" '
+		{ sub(/^\[ *[0-9][0-9]*\.[0-9][0-9]*\] /, "") }
+		$0 == marker { count++ }
+		END { print count + 0 }
+	'
+}
+
 if ! command -v socat >/dev/null 2>&1; then
 	printf 'production EFI ready smoke requires socat for QMP shutdown\n' >&2
 	exit 1
@@ -66,15 +74,14 @@ qemu-system-x86_64 \
 	-drive "file=fat:rw:$esp_dir,format=raw" \
 	-machine "q35,accel=$qemu_accel" -vga std -net none -smp "$qemu_smp" \
 	-display none -monitor none -no-reboot -cpu "$qemu_cpu" \
-	-chardev "stdio,id=serial0,signal=off,logfile=$serial_log" -serial chardev:serial0 \
+	-chardev "file,id=serial0,path=$serial_log" -serial chardev:serial0 \
 	-chardev "null,id=serial1" -serial chardev:serial1 \
 	-qmp "unix:$qmp_socket,server=on,wait=off" &
 qemu_pid=$!
 
 elapsed=0
 while [ "$elapsed" -lt "$qemu_timeout" ]; do
-	if [ -f "$serial_log" ] && [ "$(tr -d '\r' < "$serial_log" \
-			| grep -Fxc "$marker" || true)" -eq 1 ]; then
+	if [ -f "$serial_log" ] && [ "$(count_marker "$marker")" -eq 1 ]; then
 		break
 	fi
 	if ! kill -0 "$qemu_pid" 2>/dev/null; then
@@ -86,19 +93,13 @@ while [ "$elapsed" -lt "$qemu_timeout" ]; do
 	elapsed=$((elapsed + 1))
 done
 
-marker_count=$(tr -d '\r' < "$serial_log" | grep -Fxc "$marker" || true)
-lifecycle_marker_count=$(tr -d '\r' < "$serial_log" \
-	| grep -Fxc "$lifecycle_marker" || true)
-device_catalog_marker_count=$(tr -d '\r' < "$serial_log" \
-	| grep -Fxc "$device_catalog_marker" || true)
-com2_marker_count=$(tr -d '\r' < "$serial_log" \
-	| grep -Fxc "$com2_marker" || true)
-com2_ready_marker_count=$(tr -d '\r' < "$serial_log" \
-	| grep -Fxc "$com2_ready_marker" || true)
-vga_marker_count=$(tr -d '\r' < "$serial_log" \
-	| grep -Fxc "$vga_marker" || true)
-denied_marker_count=$(tr -d '\r' < "$serial_log" \
-	| grep -Fxc "$denied_marker" || true)
+marker_count=$(count_marker "$marker")
+lifecycle_marker_count=$(count_marker "$lifecycle_marker")
+device_catalog_marker_count=$(count_marker "$device_catalog_marker")
+com2_marker_count=$(count_marker "$com2_marker")
+com2_ready_marker_count=$(count_marker "$com2_ready_marker")
+vga_marker_count=$(count_marker "$vga_marker")
+denied_marker_count=$(count_marker "$denied_marker")
 if [ "$marker_count" -ne 1 ] || [ "$lifecycle_marker_count" -ne 1 ] \
 		|| [ "$device_catalog_marker_count" -ne "$expected_device_markers" ] \
 		|| [ "$com2_marker_count" -ne "$expected_device_markers" ] \
@@ -127,19 +128,13 @@ if [ "$qemu_status" -ne 0 ]; then
 	printf 'production EFI QMP quit returned status=%s\n' "$qemu_status" >&2
 	exit 1
 fi
-marker_count=$(tr -d '\r' < "$serial_log" | grep -Fxc "$marker" || true)
-lifecycle_marker_count=$(tr -d '\r' < "$serial_log" \
-	| grep -Fxc "$lifecycle_marker" || true)
-device_catalog_marker_count=$(tr -d '\r' < "$serial_log" \
-	| grep -Fxc "$device_catalog_marker" || true)
-com2_marker_count=$(tr -d '\r' < "$serial_log" \
-	| grep -Fxc "$com2_marker" || true)
-com2_ready_marker_count=$(tr -d '\r' < "$serial_log" \
-	| grep -Fxc "$com2_ready_marker" || true)
-vga_marker_count=$(tr -d '\r' < "$serial_log" \
-	| grep -Fxc "$vga_marker" || true)
-denied_marker_count=$(tr -d '\r' < "$serial_log" \
-	| grep -Fxc "$denied_marker" || true)
+marker_count=$(count_marker "$marker")
+lifecycle_marker_count=$(count_marker "$lifecycle_marker")
+device_catalog_marker_count=$(count_marker "$device_catalog_marker")
+com2_marker_count=$(count_marker "$com2_marker")
+com2_ready_marker_count=$(count_marker "$com2_ready_marker")
+vga_marker_count=$(count_marker "$vga_marker")
+denied_marker_count=$(count_marker "$denied_marker")
 if [ "$marker_count" -ne 1 ] || [ "$lifecycle_marker_count" -ne 1 ] \
 		|| [ "$device_catalog_marker_count" -ne "$expected_device_markers" ] \
 		|| [ "$com2_marker_count" -ne "$expected_device_markers" ] \

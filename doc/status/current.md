@@ -95,6 +95,8 @@
   静默截断；panic/fatal emergency serial仍按整条记录共享固定预算，保持异常路径的总执行时间有界。
 - QEMU integration以直接`file` chardev作为唯一权威COM1 sink，退出并确认文件稳定后再回放到host终端；不再依赖
   `stdio` chardev的`logfile`镜像，避免退出边界的尾字节重复或丢失污染completion解析。
+- production ready smoke同样使用唯一`file` chardev，并在剥离严格格式时间戳后执行原有exact marker计数；generic与
+  q35-acceptance personality的marker隔离要求不变。
 
 - 项目仍处于 pre-production 打地基阶段，尚未承诺正式原生 ABI 兼容。已确认允许跨 Phase 3、Phase 4
   和 Phase 5 激进重置 syscall、rights、object type、descriptor、handle workflow 和 runtime API，以安全、
