@@ -12,6 +12,7 @@ typedef struct runtime_fake {
 	uint32_t wait_calls;
 	uint32_t terminate_calls;
 	uint32_t provider_dead_calls;
+	uint32_t reconcile_calls;
 	uint32_t unenroll_calls;
 	uint32_t close_calls;
 	uint32_t fail_spawns;
@@ -23,6 +24,8 @@ typedef struct runtime_fake {
 	uint64_t next_process_identity;
 	uint64_t active_process_identity;
 	uint64_t provider_dead_identity;
+	supervisor_runtime_reconcile_request_t reconcile_request;
+	uint32_t reconcile_pending_count;
 	uint64_t unenroll_identity;
 	uint64_t enrollment_identities[8];
 	uint64_t process_identities[8];
@@ -107,6 +110,18 @@ static int fake_unenroll(void *opaque, uint64_t identity) {
 	return 0;
 }
 
+static int fake_reconcile(void *opaque,
+		const supervisor_runtime_reconcile_request_t *request) {
+	runtime_fake_t *fake = opaque;
+	fake->reconcile_calls++;
+	fake->reconcile_request = *request;
+	if(fake->reconcile_pending_count != 0) {
+		fake->reconcile_pending_count--;
+		return SUPERVISOR_RUNTIME_OP_PENDING;
+	}
+	return SUPERVISOR_RUNTIME_OP_COMPLETE;
+}
+
 static int fake_close(void *opaque, uint64_t handle) {
 	runtime_fake_t *fake = opaque;
 	if(handle == 0) return -60;
@@ -130,6 +145,7 @@ static const supervisor_runtime_ops_t fake_ops = {
 	.process_wait_poll = fake_wait,
 	.process_terminate = fake_terminate,
 	.registry_provider_dead = fake_provider_dead,
+	.service_reconcile = fake_reconcile,
 	.registry_unenroll = fake_unenroll,
 	.close_handle = fake_close,
 	.orphan_reconcile = fake_orphan,
@@ -435,6 +451,37 @@ static bool stop_reconciliation_does_not_record_failure_test(void) {
 	return true;
 }
 
+static bool service_reconcile_order_and_retry_test(void) {
+	runtime_fake_t fake = { .next_process_identity = 9000,
+		.reconcile_pending_count = 1 };
+	supervisor_runtime_t runtime;
+	TEST_CHECK(make_runtime(&runtime, &fake, 2));
+	supervisor_runtime_token_t token;
+	TEST_CHECK(supervisor_runtime_start(&runtime, 1, 0x66, &token)
+		== SUPERVISOR_RUNTIME_OK && step(&runtime, 1));
+	TEST_CHECK(supervisor_runtime_fault(&runtime, token, 9)
+		== SUPERVISOR_RUNTIME_OK && step(&runtime, 1));
+	TEST_CHECK(runtime.slots[1].state == SUPERVISOR_RUNTIME_RECONCILING);
+	TEST_CHECK(step(&runtime, 1) && fake.provider_dead_calls == 1
+		&& fake.reconcile_calls == 0 && fake.unenroll_calls == 0);
+	TEST_CHECK(step(&runtime, 1) && fake.reconcile_calls == 1
+		&& fake.unenroll_calls == 0
+		&& !runtime.slots[1].service_reconcile_done);
+	TEST_CHECK(step(&runtime, 1) && fake.reconcile_calls == 2
+		&& fake.unenroll_calls == 0
+		&& runtime.slots[1].service_reconcile_done);
+	TEST_CHECK(fake.reconcile_request.token.slot == 1
+		&& fake.reconcile_request.token.incarnation == token.incarnation
+		&& fake.reconcile_request.service_cookie == 0x66
+		&& fake.reconcile_request.enrollment_identity
+			== runtime.slots[1].enrollment_identity
+		&& fake.reconcile_request.process_identity
+			== runtime.slots[1].process_identity
+		&& fake.reconcile_request.death_reason == 7);
+	TEST_CHECK(step(&runtime, 1) && fake.unenroll_calls == 1);
+	return true;
+}
+
 bool supervisor_runtime_test(void) {
 	return lifecycle_and_generation_test()
 		&& live_process_poll_is_single_probe_test()
@@ -443,7 +490,8 @@ bool supervisor_runtime_test(void) {
 		&& stale_completion_and_bounded_poll_test()
 		&& post_start_cleanup_debt_test()
 		&& terminate_error_does_not_block_wait_test()
-		&& stop_reconciliation_does_not_record_failure_test();
+		&& stop_reconciliation_does_not_record_failure_test()
+		&& service_reconcile_order_and_retry_test();
 }
 
 #ifdef SUPERVISOR_RUNTIME_TEST_MAIN

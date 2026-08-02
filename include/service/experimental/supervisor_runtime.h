@@ -77,6 +77,16 @@ typedef struct supervisor_exit_record {
 	uint64_t reserved;
 } supervisor_exit_record_t;
 
+typedef struct supervisor_runtime_reconcile_request {
+	supervisor_runtime_token_t token;
+	uint64_t service_cookie;
+	uint64_t enrollment_identity;
+	uint64_t process_handle;
+	uint64_t process_identity;
+	uint32_t death_reason;
+	uint32_t reserved;
+} supervisor_runtime_reconcile_request_t;
+
 #define SUPERVISOR_EXIT_RECORD_SIZE 80U
 #define SUPERVISOR_EXIT_RECORD_VERSION 1U
 
@@ -101,6 +111,8 @@ typedef struct supervisor_runtime_ops {
 	int (*process_terminate)(void *context, uint64_t process_handle);
 	int (*registry_provider_dead)(void *context, uint64_t enrollment_identity,
 		uint32_t reason);
+	int (*service_reconcile)(void *context,
+		const supervisor_runtime_reconcile_request_t *request);
 	int (*registry_unenroll)(void *context, uint64_t enrollment_identity);
 	int (*close_handle)(void *context, uint64_t handle);
 	/* Takes ownership of every valid process carried by a stale completion. */
@@ -144,6 +156,7 @@ typedef struct supervisor_runtime_slot {
 	bool exit_recorded;
 	bool terminate_requested;
 	bool provider_dead_done;
+	bool service_reconcile_done;
 	bool unenroll_done;
 	bool stop_requested;
 } supervisor_runtime_slot_t;

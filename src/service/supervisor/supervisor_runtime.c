@@ -56,6 +56,7 @@ static void prepare_spawn(supervisor_runtime_t *runtime,
 	slot->exit_recorded = false;
 	slot->terminate_requested = false;
 	slot->provider_dead_done = false;
+	slot->service_reconcile_done = false;
 	slot->unenroll_done = false;
 	slot->state = SUPERVISOR_RUNTIME_SPAWNING;
 }
@@ -316,6 +317,29 @@ static bool step_reconcile(supervisor_runtime_t *runtime,
 		if(error == 0) slot->provider_dead_done = true;
 		else slot->last_error = error;
 		return true;
+	}
+	if(!slot->service_reconcile_done) {
+		if(!runtime->ops.service_reconcile) {
+			slot->service_reconcile_done = true;
+			return true;
+		}
+		supervisor_runtime_reconcile_request_t request = {
+			.token = slot_token(runtime, slot),
+			.service_cookie = slot->service_cookie,
+			.enrollment_identity = slot->enrollment_identity,
+			.process_handle = slot->process_handle,
+			.process_identity = slot->process_identity,
+			.death_reason = slot->death_reason,
+		};
+		int operation = runtime->ops.service_reconcile(runtime->ops_context,
+			&request);
+		if(operation == SUPERVISOR_RUNTIME_OP_COMPLETE)
+			slot->service_reconcile_done = true;
+		else if(operation < 0) slot->last_error = operation;
+		else if(operation != SUPERVISOR_RUNTIME_OP_IDLE
+				&& operation != SUPERVISOR_RUNTIME_OP_PENDING)
+			slot->last_error = -1;
+		return operation != SUPERVISOR_RUNTIME_OP_IDLE;
 	}
 	if(!slot->unenroll_done) {
 		int error = runtime->ops.registry_unenroll(runtime->ops_context,

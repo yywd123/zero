@@ -82,14 +82,19 @@ int device_claim_spawn_abort(device_claim_spawn_state_t *state,
 	if(state->proposal == 0 && !state->claim_committed
 			&& !state->abort_wait_pending
 			&& state->receipt != 0) {
-		int error = ops->receipt_forget(ops_context, state->receipt);
-		if(error != 0) {
-			if(first_error == 0) first_error = error;
-		} else {
-			error = ops->handle_close(ops_context, state->receipt);
-			if(error == 0) state->receipt = 0;
-			else if(first_error == 0) first_error = error;
+		int error = 0;
+		if(!state->receipt_forgotten) {
+			error = ops->receipt_forget(ops_context, state->receipt);
+			if(error == 0) state->receipt_forgotten = true;
 		}
+		if(error == 0) {
+			error = ops->handle_close(ops_context, state->receipt);
+			if(error == 0) {
+				state->receipt = 0;
+				state->receipt_forgotten = false;
+			}
+		}
+		if(error != 0 && first_error == 0) first_error = error;
 	}
 	if(state->proposal == 0 && !state->claim_committed
 			&& !state->abort_wait_pending
@@ -118,4 +123,52 @@ int device_claim_spawn_commit(device_claim_spawn_state_t *state) {
 			|| state->abort_wait_pending) return -1;
 	state->ownership_transferred = true;
 	return 0;
+}
+
+int device_claim_spawn_owner_dead_cleanup(device_claim_spawn_state_t *state,
+		const device_claim_spawn_ops_t *ops, void *ops_context) {
+	if(!state || !valid_ops(ops) || !state->ownership_transferred) return -1;
+	int first_error = 0;
+	if(state->claim_committed) {
+		int error = ops->receipt_wait(ops_context, state->receipt,
+			ZERO_EXPERIMENTAL_DEVICE_RECEIPT_TERMINAL_RELEASED);
+		if(error == 0) state->claim_committed = false;
+		else return error;
+	}
+	if(!state->claim_committed && state->receipt != 0) {
+		int error = 0;
+		if(!state->receipt_forgotten) {
+			error = ops->receipt_forget(ops_context, state->receipt);
+			if(error == 0) state->receipt_forgotten = true;
+		}
+		if(error == 0) {
+			error = ops->handle_close(ops_context, state->receipt);
+			if(error == 0) {
+				state->receipt = 0;
+				state->receipt_forgotten = false;
+			}
+		}
+		if(error != 0 && first_error == 0) first_error = error;
+	}
+	if(!state->claim_committed && state->control != 0) {
+		int error = ops->handle_close(ops_context, state->control);
+		if(error == 0) state->control = 0;
+		else if(first_error == 0) first_error = error;
+	}
+	if(state->status_mapped) {
+		int error = ops->status_unmap(ops_context, state->status_memory);
+		if(error == 0) state->status_mapped = false;
+		else if(first_error == 0) first_error = error;
+	}
+	if(!state->status_mapped && state->status_memory != 0) {
+		int error = ops->handle_close(ops_context, state->status_memory);
+		if(error == 0) state->status_memory = 0;
+		else if(first_error == 0) first_error = error;
+	}
+	if(!state->claim_committed && state->receipt == 0 && state->control == 0
+			&& state->status_memory == 0 && !state->status_mapped) {
+		state->ownership_transferred = false;
+		state->revoke_requested = false;
+	}
+	return first_error;
 }

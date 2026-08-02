@@ -18,6 +18,7 @@ typedef struct device_claim_spawn_state {
 	bool abort_wait_pending;
 	bool claim_committed;
 	bool revoke_requested;
+	bool receipt_forgotten;
 	bool ownership_transferred;
 } device_claim_spawn_state_t;
 
@@ -46,3 +47,5 @@ int device_claim_spawn_prepare(device_claim_spawn_state_t *state,
 int device_claim_spawn_abort(device_claim_spawn_state_t *state,
 	const device_claim_spawn_ops_t *ops, void *ops_context);
 int device_claim_spawn_commit(device_claim_spawn_state_t *state);
+int device_claim_spawn_owner_dead_cleanup(device_claim_spawn_state_t *state,
+	const device_claim_spawn_ops_t *ops, void *ops_context);

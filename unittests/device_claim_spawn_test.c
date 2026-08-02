@@ -29,6 +29,7 @@ typedef struct claim_fake {
 	uint32_t fail_abort_wait_count;
 	uint32_t fail_terminal_wait_count;
 	uint32_t fail_proposal_close_count;
+	uint32_t fail_receipt_close_count;
 } claim_fake_t;
 
 static int fake_status_create(void *opaque, uint64_t *out_memory) {
@@ -150,6 +151,10 @@ static int fake_handle_close(void *opaque, uint64_t handle) {
 	}
 	if(handle == 13 && fake->receipt_live && !fake->proposal_live
 			&& !fake->claim_active) {
+		if(fake->fail_receipt_close_count != 0) {
+			fake->fail_receipt_close_count--;
+			return -34;
+		}
 		fake->receipt_live = false;
 		return 0;
 	}
@@ -189,7 +194,7 @@ static bool no_live_resources(const claim_fake_t *fake,
 		&& state->status_memory == 0 && state->proposal == 0
 		&& state->receipt == 0 && state->control == 0
 		&& !state->status_mapped && !state->abort_wait_pending
-		&& !state->claim_committed;
+		&& !state->claim_committed && !state->receipt_forgotten;
 }
 
 static bool prepare_failure_matrix_test(void) {
@@ -281,7 +286,30 @@ static bool ownership_transfer_test(void) {
 	return true;
 }
 
+static bool owner_death_cleanup_test(void) {
+	claim_fake_t fake = {0};
+	device_claim_spawn_state_t state;
+	device_claim_spawn_init(&state);
+	device_claim_spawn_outputs_t outputs;
+	TEST_CHECK(device_claim_spawn_prepare(&state, &fake_ops, &fake, 21, 22,
+		&outputs) == 0 && device_claim_spawn_commit(&state) == 0);
+	fake.claim_active = false;
+	fake.fail_terminal_wait_count = 1;
+	TEST_CHECK(device_claim_spawn_owner_dead_cleanup(&state, &fake_ops, &fake)
+		== -25 && state.ownership_transferred && state.claim_committed
+		&& fake.revoke_calls == 0 && fake.forget_calls == 0
+		&& fake.status_mapped && fake.status_live);
+	fake.fail_receipt_close_count = 1;
+	TEST_CHECK(device_claim_spawn_owner_dead_cleanup(&state, &fake_ops, &fake)
+		== -34 && state.receipt_forgotten && fake.forget_calls == 1
+		&& fake.revoke_calls == 0);
+	TEST_CHECK(device_claim_spawn_owner_dead_cleanup(&state, &fake_ops, &fake)
+		== 0 && !state.ownership_transferred && fake.revoke_calls == 0
+		&& fake.forget_calls == 1 && no_live_resources(&fake, &state));
+	return true;
+}
+
 bool device_claim_spawn_test(void) {
 	return prepare_failure_matrix_test() && abort_retry_test()
-		&& ownership_transfer_test();
+		&& ownership_transfer_test() && owner_death_cleanup_test();
 }
