@@ -247,7 +247,7 @@ static int pci_enumerate_bus_inner(device_t *parent, uint16_t segment,
 		uint8_t bus, struct pci_enumeration_context *context) {
 	if(!parent || !pci_config_available(segment, bus)) return -ENODEV;
 	if(context->visited[bus]) {
-		debug_msg("pci: segment %u bus %u is reachable more than once",
+		debug_msg("pci: segment %u bus %u is reachable more than once\n",
 			segment, bus);
 		return -ELOOP;
 	}
@@ -356,7 +356,7 @@ static int pci_enumerate_bus_inner(device_t *parent, uint16_t segment,
 					func, PCI_CONFIG_SUBORDINATE_BUS, 1);
 				if(primary_bus != bus || secondary_bus == bus
 						|| secondary_bus > subordinate_bus) {
-					debug_msg("pci: invalid bridge buses %u/%u/%u on %04x:%02x:%02x.%x",
+					debug_msg("pci: invalid bridge buses %u/%u/%u on %04x:%02x:%02x.%x\n",
 						primary_bus, secondary_bus, subordinate_bus,
 						segment, bus, dev, func);
 					return -EINVAL;

@@ -48,7 +48,7 @@ static void gmbus_dump_regs(uintptr_t mmio, const char *tag) {
 	gmbus3 = mmio_read32(mmio, REG_GMBUSn(3));
 
 	debug_msg(
-			"[GMBUS] %s: GMBUS0=0x%08x GMBUS1=0x%08x GMBUS2=0x%08x GMBUS3=0x%08x",
+			"[GMBUS] %s: GMBUS0=0x%08x GMBUS1=0x%08x GMBUS2=0x%08x GMBUS3=0x%08x\n",
 			tag,
 			gmbus0,
 			gmbus1,
@@ -57,7 +57,7 @@ static void gmbus_dump_regs(uintptr_t mmio, const char *tag) {
 
 	if(gmbus2) {
 		debug_msg(
-				"  GMBUS2 flags: INUSE=%d HW_WAIT=%d STALL=%d HW_RDY=%d NAK=%d ACTIVE=%d",
+				"  GMBUS2 flags: INUSE=%d HW_WAIT=%d STALL=%d HW_RDY=%d NAK=%d ACTIVE=%d\n",
 				!!(gmbus2 & GMBUS2_INUSE),
 				!!(gmbus2 & GMBUS2_HW_WAIT),
 				!!(gmbus2 & GMBUS2_STALL),

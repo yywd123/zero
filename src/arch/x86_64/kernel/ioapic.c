@@ -214,7 +214,7 @@ void ioapic_init() {
 			ioapic_write_unlocked(ioapic,
 				IOAPIC_REDIR_TBL + index * 2 + 1, 0);
 		}
-		debug_msg("ioapic: id %u, version %x, %u entries, GSI [%u,%u), destination %u",
+		debug_msg("ioapic: id %u, version %x, %u entries, GSI [%u,%u), destination %u\n",
 			ioapic->id, ver, ioapic->redir_count, ioapic->gsi_base,
 			ioapic->gsi_base + ioapic->redir_count, ioapic_destination);
 	}

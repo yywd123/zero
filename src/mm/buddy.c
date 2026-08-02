@@ -59,7 +59,7 @@ int buddy_get_suitable_order(uint64_t n4kpages) {
 }
 
 void buddy_add_region(uintptr_t vaddr, uint64_t n4kpages) {
-	debug_msg("buddy_add_region: vaddr: 0x%016lx, n4kpages: %ld", vaddr,
+	debug_msg("buddy_add_region: vaddr: 0x%016lx, n4kpages: %ld\n", vaddr,
 						n4kpages);
 	assert((vaddr & MEM_4KMASK) == 0);
 
@@ -200,7 +200,7 @@ page_t *buddy_alloc(uint8_t zone, uint8_t order) {
 		if(page) {
 #if 0
 			if(i != zone)
-				debug_msg("buddy_alloc: order %d fallback from zone %d to zone %d",
+				debug_msg("buddy_alloc: order %d fallback from zone %d to zone %d\n",
 									order, zone, i);
 #endif
 			return page;

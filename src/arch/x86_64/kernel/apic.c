@@ -85,7 +85,7 @@ static int apic_madt_entry(const struct acpi_entry_hdr *entry, void *context) {
 		if(entry->length < sizeof(struct acpi_madt_lapic)) return -EINVAL;
 		const struct acpi_madt_lapic *lapic =
 			(const struct acpi_madt_lapic *)entry;
-		debug_msg("apic: madt_lapic: new processor 0x%x", lapic->uid);
+		debug_msg("apic: madt_lapic: new processor 0x%x\n", lapic->uid);
 		cpu_register(lapic->id, lapic->uid, lapic->flags);
 		break;
 	}
@@ -93,7 +93,7 @@ static int apic_madt_entry(const struct acpi_entry_hdr *entry, void *context) {
 		if(entry->length < sizeof(struct acpi_madt_x2apic)) return -EINVAL;
 		const struct acpi_madt_x2apic *lx2apic =
 			(const struct acpi_madt_x2apic *)entry;
-		debug_msg("apic: madt_x2apic: new processor 0x%x", lx2apic->uid);
+		debug_msg("apic: madt_x2apic: new processor 0x%x\n", lx2apic->uid);
 		cpu_register(lx2apic->id, lx2apic->uid, lx2apic->flags);
 		break;
 	}
@@ -154,10 +154,10 @@ void apic_init() {
 	uint64_t apic_msr = io_rdmsr(MSR_APIC_BASE);
 
 	if((apic_msr & MSR_APIC_BASE_ENABLE_X2APIC) != 0) {
-		debug_msg("apic: using x2APIC");
+		debug_msg("apic: using x2APIC\n");
 		mmio_base = 0;
 	} else {
-		debug_msg("apic: using xAPIC");
+		debug_msg("apic: using xAPIC\n");
 	}
 
 	for(uint64_t i = 0; i < 6; ++i) apic_write_lvt(i, APIC_LVT_MASKED);

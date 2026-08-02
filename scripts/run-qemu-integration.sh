@@ -204,6 +204,7 @@ if [ "$qemu_status" -ne 1 ]; then
 	exit 1
 fi
 complete_line=$(tr -d '\r' < "$serial_log" | awk '
+	{ sub(/^\[ *[0-9][0-9]*\.[0-9][0-9]*\] /, "") }
 	/^test: complete / { count++; line = $0 }
 	END {
 		if(count != 1) exit 1
@@ -282,7 +283,10 @@ if [ "${11}" = PASS ]; then
 			| awk '{ printf "  [SKIP] iter=0 test=%s min_cpus=2 online_cpus=1\n", $0 }' \
 			| sort > "$expected_skips"
 		tr -d '\r' < "$serial_log" \
-			| awk '/^  \[SKIP\] / { print }' | sort > "$actual_skips"
+			| awk '
+				{ sub(/^\[ *[0-9][0-9]*\.[0-9][0-9]*\] /, "") }
+				/^  \[SKIP\] / { print }
+			' | sort > "$actual_skips"
 		if ! cmp -s "$expected_skips" "$actual_skips"; then
 			printf 'QEMU integration topology skip names/count do not match expectation\n' >&2
 			printf 'expected skips:\n' >&2

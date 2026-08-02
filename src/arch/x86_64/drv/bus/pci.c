@@ -63,7 +63,7 @@ static void pci_init_ecam(void) {
 					&& other->start_bus <= entry->end_bus)
 				panic("pci: overlapping MCFG allocations %lu and %lu", j, i);
 		}
-		debug_msg("pci: ECAM segment %u at %lx, bus %u-%u",
+		debug_msg("pci: ECAM segment %u at %lx, bus %u-%u\n",
 			entry->segment, entry->address, entry->start_bus, entry->end_bus);
 	}
 }

@@ -22,7 +22,7 @@ void driver_register(driver_t *drv) {
 		panic("driver: malformed builtin driver descriptor");
 	bus_t *bus = find_bus(drv->bus_name);
 	if (!bus) {
-		debug_msg("driver: unknown bus '%s' for driver '%s'",
+		debug_msg("driver: unknown bus '%s' for driver '%s'\n",
 		          drv->bus_name, drv->name);
 		return;
 	}
@@ -32,7 +32,7 @@ void driver_register(driver_t *drv) {
 	list_init(&drv->node);
 	list_append(&bus->drivers, &drv->node);
 
-	debug_msg("driver: registered '%s' on '%s'", drv->name, bus->name);
+	debug_msg("driver: registered '%s' on '%s'\n", drv->name, bus->name);
 }
 
 void driver_init_all() {
@@ -60,7 +60,7 @@ void driver_init_all() {
 
 				int match = bus->match ? bus->match(dev, drv) : 0;
 				if(match < 0) {
-					debug_msg("driver: probe '%s' for '%s' failed: %d",
+					debug_msg("driver: probe '%s' for '%s' failed: %d\n",
 						drv->name, dev->name, match);
 					continue;
 				}
@@ -72,7 +72,7 @@ void driver_init_all() {
 			}
 		}
 
-		debug_msg("driver: %d/%d devices matched on '%s'",
+		debug_msg("driver: %d/%d devices matched on '%s'\n",
 		          nr_matched, list_length(&bus->devices), bus->name);
 		(void)nr_matched;
 	}

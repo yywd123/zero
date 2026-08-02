@@ -9,7 +9,7 @@ extern struct stage_hook __stage_hooks_end[];
 void stage_hook_run(uint64_t stage, void *data) {
   size_t nr = __stage_hooks_end - __stage_hooks_begin;
 
-  debug_msg("stage_hook_run: running stage %ld, total_hooks=%ld", stage, nr);
+  debug_msg("stage_hook_run: running stage %ld, total_hooks=%ld\n", stage, nr);
 
   for (size_t i = 0; i < nr; ++i) {
     struct stage_hook *hook = &__stage_hooks_begin[i];

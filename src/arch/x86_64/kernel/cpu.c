@@ -197,7 +197,7 @@ void cpu_init_self() {
 	atomic_store(&cpu->address_space_state, CPU_AS_KERNEL, ATOMIC_RELEASE);
 	cpu->active_address_space = NULL;
 
-	debug_msg("cpu: core 0x%x up", apic_get_self_id());
+	debug_msg("cpu: core 0x%x up\n", apic_get_self_id());
 }
 
 void cpu_ap_startup_routine() {
@@ -226,7 +226,7 @@ static void cpu_wakeup_ap(cpu_t *cpu) {
 	if(paging_thread_kernel_stack_alloc(&cpu->bootstrap_stack) != 0)
 		panic("cpu: failed to allocate guarded AP bootstrap stack");
 
-	debug_msg("cpu_wakeup_ap: waking up core %d", cpu->apic_id);
+	debug_msg("cpu_wakeup_ap: waking up core %d\n", cpu->apic_id);
 
 	AP_PARAM->stack_top = cpu->bootstrap_stack.usable_top;
 
@@ -295,7 +295,7 @@ void cpu_wakeup_all_ap() {
 	list_for_each_entry(cpu, &cpu_list, node) {
 		if((cpu->flags & CPU_BSP) == 0) {
 			if((cpu->flags & CPU_USABLE_FLAGS) == 0) {
-				debug_msg("cpu: skipping unusable core@%016lx=> apic_id=%u, flags=%lx",
+				debug_msg("cpu: skipping unusable core@%016lx=> apic_id=%u, flags=%lx\n",
 									(uintptr_t)cpu, cpu->apic_id, cpu->flags);
 				continue;
 			}

@@ -88,6 +88,9 @@
 - waitset blocked thread death测试发现并关闭了真实lookup-reference泄漏：blocking syscall将lookup owner交给
   wait operation context，正常返回与thread death共用释放路径。启动基础与Phase 6归档已绑定clean commit
   `114542a4a5f88c48cff78e95c8fa2720078744ad`，manifest位于同名`milestone-snapshots/`目录。
+- 正常`printk`输出现在按逻辑行添加固定宽度的启动后单调时间戳`[    0.000000] `；同一未换行逻辑行的
+  多次调用不会重复插入前缀，多行调用则逐行标记。`debug_msg`不再隐式追加换行，与`printk`语义一致，调用方
+  必须显式提供`\n`。QEMU runner只在completion和skip行解析前剥离严格时间戳前缀，marker唯一性和字段检查不变。
 
 - 项目仍处于 pre-production 打地基阶段，尚未承诺正式原生 ABI 兼容。已确认允许跨 Phase 3、Phase 4
   和 Phase 5 激进重置 syscall、rights、object type、descriptor、handle workflow 和 runtime API，以安全、
@@ -349,6 +352,8 @@ QEMU/q35/OVMF Gate 不替代以下外部证据：
 - Device V1 supplementary host regression：独立`4/4`，不计入active acceptance。
 - 默认SMP4 active QEMU：单轮`56/56`；历史100轮`5600/5600`。永久IRQ vector quarantine后，当前权威Gate按
   64个动态vector/每轮4个route固定为16轮`896/896`，0 skip/failure，pages `133/133`。
+- 日志时间戳与显式`debug_msg`换行语义候选已通过GCC host `37/37`、默认SMP4 active单轮`56/56`及
+  Release权威16轮`896/896`；completion runner可解析带左侧padding的时间戳，`git diff --check`和脚本语法检查PASS。
 - Active Device targeted：3项，分别覆盖VGA resident revoke、COM2 IRQ revoke和owner death cleanup。
 - Device V1 supplementary QEMU regression：独立`5/5`，不计入active acceptance。
 - Generic production ready smoke验证无q35 device marker的通用init；独立q35-acceptance smoke覆盖Experimental Catalog、

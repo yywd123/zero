@@ -24,7 +24,7 @@
 #ifdef DEBUG
 #define IS_DEBUG_BUILD (true)
 #define assert(expr) always_assert(expr)
-#define debug_msg(msg, ...) printk(msg "\n", ##__VA_ARGS__)
+#define debug_msg(msg, ...) printk(msg, ##__VA_ARGS__)
 #else
 #define IS_DEBUG_BUILD (false)
 #define assert(expr) ((void)0)

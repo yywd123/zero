@@ -286,7 +286,7 @@ void pmem_init_mmap(uintptr_t addr) {
 	g_pages = (page_t *)addr;
 	memset(g_pages, 0, g_pages_nr_entries * sizeof(page_t));
 
-	debug_msg("pmem: mmap ready: %p@%ld pages(size %ld pages)",
+	debug_msg("pmem: mmap ready: %p@%ld pages(size %ld pages)\n",
 						g_pages,
 						g_pages_nr_entries,
 						math_roundup(g_pages_nr_entries * sizeof(page_t), 0x1000)

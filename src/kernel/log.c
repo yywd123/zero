@@ -1,5 +1,6 @@
 #include <kernel/log.h>
 #include <kernel/console.h>
+#include <kernel/clocksource.h>
 
 #include <utils/lock.h>
 #include <utils/atomic.h>
@@ -8,6 +9,10 @@
 #include <third-party/nanoprintf.h>
 
 #define LOG_BUF_SIZE (32 * 1024)
+#define PRINTK_BUF_SIZE 512
+#define PRINTK_TIMESTAMP_SIZE 32
+#define PRINTK_OUTPUT_SIZE \
+	(PRINTK_BUF_SIZE * (PRINTK_TIMESTAMP_SIZE + 1))
 
 static char log_buf[LOG_BUF_SIZE] __attribute__((aligned(64)));
 static uint32_t log_head = 0;
@@ -16,6 +21,8 @@ static irq_spinlock_t log_lock = {0};
 static irq_spinlock_t log_output_lock = {0};
 static char log_flush_buf[LOG_BUF_SIZE] __attribute__((aligned(64)));
 static uint32_t log_flush_active;
+static char printk_output_buf[PRINTK_OUTPUT_SIZE] __attribute__((aligned(64)));
+static bool printk_line_start = true;
 
 static void ringbuf_write(const char *data, int len) {
 	for (int i = 0; i < len; i++) {
@@ -77,7 +84,7 @@ void log_flush(void) {
 }
 
 int printk(const char *fmt, ...) {
-	char buf[512];
+	char buf[PRINTK_BUF_SIZE];
 
 	va_list args;
 	va_start(args, fmt);
@@ -87,15 +94,29 @@ int printk(const char *fmt, ...) {
 	if (n <= 0) return n;
 	if ((size_t)n >= sizeof(buf)) n = sizeof(buf) - 1;
 
+	irq_flags_t output_flags = irq_spinlock_acquire(&log_output_lock);
+	uint64_t now_ns = clocksource_ns();
+	size_t output_length = 0;
+	for(int i = 0; i < n; ++i) {
+		if(printk_line_start) {
+			int prefix_length = npf_snprintf(printk_output_buf + output_length,
+				sizeof(printk_output_buf) - output_length, "[%5lu.%06lu] ",
+				now_ns / 1000000000, (now_ns / 1000) % 1000000);
+			if(prefix_length > 0) output_length += (size_t)prefix_length;
+			printk_line_start = false;
+		}
+		printk_output_buf[output_length++] = buf[i];
+		if(buf[i] == '\n') printk_line_start = true;
+	}
+
 	irq_flags_t irq_flags = irq_spinlock_acquire(&log_lock);
-	ringbuf_write(buf, n);
+	ringbuf_write(printk_output_buf, (int)output_length);
 	irq_spinlock_release(&log_lock, irq_flags);
 
-	irq_flags_t output_flags = irq_spinlock_acquire(&log_output_lock);
 	console_t *consoles[CONSOLE_SNAPSHOT_CAPACITY];
 	size_t count = console_snapshot(consoles, CONSOLE_SNAPSHOT_CAPACITY);
 	for(size_t i = 0; i < count; ++i) {
-		console_write(consoles[i], buf, (size_t)n);
+		console_write(consoles[i], printk_output_buf, output_length);
 		console_release(consoles[i]);
 	}
 	irq_spinlock_release(&log_output_lock, output_flags);
