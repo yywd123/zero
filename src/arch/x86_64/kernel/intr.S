@@ -50,11 +50,27 @@ INTENTRY_WITHERR 11 	//	#AC 内存数据引用未对齐 仅在Ring3触发
 INTENTRY_NOERR 13 	//	#XM	SIMD浮点数异常
 
 /*
- * IST fatal entries deliberately avoid GS, FPU state, locks and scheduling.
- * The C target is noreturn, so the interrupted register set need not be saved.
+ * IST fatal entries normalize GS before entering the restricted C closure.
+ * User GS is fixed at zero, so a ring-0 frame with GS_BASE zero identifies the
+ * return-side swapgs window. The C target is noreturn.
  */
+.macro FATAL_NORMALIZE_GS cs_offset
+	testq $SELECTOR_PRIVILEGE_MASK, \cs_offset(%rsp)
+	jnz 1f
+	mov $MSR_GS_BASE, %ecx
+	rdmsr
+	test %eax, %eax
+	jnz 2f
+	test %edx, %edx
+	jnz 2f
+1:
+	swapgs
+2:
+.endm
+
 .global intr_entry_02
 intr_entry_02:
+	FATAL_NORMALIZE_GS 8
 	mov %rsp, %rdx
 	xor %esi, %esi
 	mov $INTERRUPT_VECTOR_NMI, %edi
@@ -65,6 +81,7 @@ intr_entry_02:
 
 .global intr_entry_08
 intr_entry_08:
+	FATAL_NORMALIZE_GS 16
 	mov (%rsp), %rsi
 	lea 8(%rsp), %rdx
 	mov $INTERRUPT_VECTOR_DOUBLE_FAULT, %edi
@@ -75,6 +92,7 @@ intr_entry_08:
 
 .global intr_entry_12
 intr_entry_12:
+	FATAL_NORMALIZE_GS 8
 	mov %rsp, %rdx
 	xor %esi, %esi
 	mov $INTERRUPT_VECTOR_MACHINE_CHECK, %edi

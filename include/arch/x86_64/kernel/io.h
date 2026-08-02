@@ -5,6 +5,7 @@
 #define MSR_KERN_GS_BASE 0xc0000102
 
 #define MSR_EFER 0xc0000080
+#define EFER_LME BIT(8)
 #define EFER_NXE BIT(11)
 
 #ifndef __ASSEMBLER__

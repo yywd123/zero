@@ -122,8 +122,8 @@ void cpu_init_self() {
 	uint64_t cr0, cr4;
 
 	__asm__ volatile("mov %%cr0, %0" : "=r"(cr0));
-	cr0 &= ~CR0_EMULATE_COPROCESSOR;
-	cr0 |= CR0_MONITOR_COPROCESSOR | CR0_WRITE_PROTECT;
+	cr0 &= ~(CR0_EMULATE_COPROCESSOR | CR0_TASK_SWITCHED);
+	cr0 |= CR0_MONITOR_COPROCESSOR | CR0_NUMERIC_ERROR | CR0_WRITE_PROTECT;
 	__asm__ volatile("mov %0, %%cr0" : : "r"(cr0));
 
 	__asm__ volatile("mov %%cr4, %0" : "=r"(cr4));
@@ -182,6 +182,9 @@ void cpu_init_self() {
 									 "mov $4 << 3, %%eax;"
 									 "ltr %%ax" ::"m"(gdtr) : "rax", "memory");
 
+	/* User GS is intentionally unsupported; fatal IST uses zero to detect the
+	 * return-side swapgs window before entering any GS-dependent C code. */
+	io_wrmsr(MSR_GS_BASE, 0);
 	io_wrmsr(MSR_KERN_GS_BASE, (uintptr_t)cpu);
 	asm volatile("swapgs");
 	for(size_t i = 0; i < 3; i++) {
