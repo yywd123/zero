@@ -55,6 +55,7 @@ check-clean-tree:
 check-repository-static: check-abi-namespace check-device-v1-source-manifest \
 		check-active-device-integration-source check-active-wait-operation-source \
 		check-early-direct-map-source check-ap-fatal-entry-source \
+		check-interrupt-lifecycle-source \
 		check-device-boundaries check-integration-layout check-integration-catalog \
 		check-public-headers check-repository-layout
 	@python3 scripts/check-compile-commands.py
@@ -80,6 +81,9 @@ check-early-direct-map-source:
 
 check-ap-fatal-entry-source:
 	@python3 scripts/check-ap-fatal-entry-source.py
+
+check-interrupt-lifecycle-source:
+	@python3 scripts/check-interrupt-lifecycle-source.py
 
 check-device-boundaries:
 	@python3 scripts/check-device-boundaries.py
@@ -500,6 +504,7 @@ run-device-v1-regression-unittest-variant: \
 .PHONY: check-clean-tree check-repository-static check-abi-namespace \
 	check-early-direct-map-source \
 	check-ap-fatal-entry-source \
+	check-interrupt-lifecycle-source \
 	check-device-v1-source-manifest check-active-device-integration-source \
 	check-active-wait-operation-source \
 	check-integration-catalog \

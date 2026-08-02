@@ -80,7 +80,7 @@ int synthetic_revoke_irq(synthetic_device_claim_t *claim) {
 		debt = DEVICE_IRQ_DEBT_VECTOR;
 	}
 	if(debt == DEVICE_IRQ_DEBT_VECTOR) {
-		ret = external_vector_release(resource->irq_vector);
+		ret = external_vector_retire(resource->irq_vector);
 		if(ret != 0 && ret != -ENOENT) return ret;
 		flags = synthetic_lock();
 		resource->irq_vector_allocated = false;

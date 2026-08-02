@@ -16,14 +16,16 @@ bool external_vector_test(void) {
 	uint8_t exhausted;
 	TEST_CHECK(external_vector_allocate(&exhausted) == -ENOSPC);
 	external_vector_test_fail_release_once(-EIO);
-	TEST_CHECK(external_vector_release(vectors[7]) == -EIO);
-	TEST_CHECK(external_vector_release(vectors[7]) == 0);
-	TEST_CHECK(external_vector_release(vectors[7]) == -ENOENT);
+	TEST_CHECK(external_vector_cancel(vectors[7]) == -EIO);
+	TEST_CHECK(external_vector_cancel(vectors[7]) == 0);
+	TEST_CHECK(external_vector_cancel(vectors[7]) == -ENOENT);
 	TEST_CHECK(external_vector_allocate(&exhausted) == 0
 		&& exhausted == vectors[7]);
-	TEST_CHECK(external_vector_release(0x20) == -EINVAL);
+	TEST_CHECK(external_vector_retire(exhausted) == 0);
+	TEST_CHECK(external_vector_allocate(&exhausted) == -ENOSPC);
+	TEST_CHECK(external_vector_cancel(0x20) == -EINVAL);
 	for(size_t i = 0; i < TEST_ARRAY_SIZE(vectors); i++)
-		if(vectors[i] != exhausted) TEST_CHECK(external_vector_release(vectors[i]) == 0);
-	TEST_CHECK(external_vector_release(exhausted) == 0);
+		if(vectors[i] != vectors[7])
+			TEST_CHECK(external_vector_cancel(vectors[i]) == 0);
 	return true;
 }

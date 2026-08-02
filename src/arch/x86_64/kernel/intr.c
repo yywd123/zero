@@ -58,6 +58,7 @@ typedef struct {
 	uintptr_t ctrl_data;
 	uint32_t active;
 	bool unregistering;
+	bool quarantined;
 } intr_entry_t;
 
 static intr_gate_entry_t *idt = NULL;
@@ -328,7 +329,8 @@ static int irq_register_mode(uint8_t vector, intr_handler_t handler,
 	if(!handler) return -EINVAL;
 	irq_flags_t irq_flags = irq_spinlock_acquire(&intr_registration_lock);
 	intr_entry_t *entry = &intr_entries[vector];
-	if(atomic_load(&entry->handler, ATOMIC_RELAXED) || entry->unregistering) {
+	if(atomic_load(&entry->handler, ATOMIC_RELAXED) || entry->unregistering
+			|| entry->quarantined) {
 		irq_spinlock_release(&intr_registration_lock, irq_flags);
 		return -EBUSY;
 	}
@@ -393,6 +395,7 @@ int irq_unregister(uint8_t vector, intr_handler_t handler, void *data) {
 	entry->controller = NULL;
 	entry->ctrl_data = 0;
 	entry->unregistering = false;
+	entry->quarantined = true;
 	irq_spinlock_release(&intr_registration_lock, irq_flags);
 	return 0;
 }

@@ -223,34 +223,42 @@ void apic_mask_lvt(uint32_t index, bool enable) {
 		enable ? lvt & ~APIC_LVT_MASKED : lvt | APIC_LVT_MASKED);
 }
 
-void apic_ipi_send(uint32_t apic_id, uint32_t ipi_type, uint8_t vector) {
-	if(mmio_base) apic_id <<= 24;
-
-	apic_write64(APIC_REG_ICR,
-							 ((uint64_t)apic_id << 32) | (ipi_type << 8) | vector);
-
-	if(mmio_base) {
-		uint64_t start = clocksource_ns();
-		while(apic_read32(APIC_REG_ICR) & APIC_ICR_SEND_PENDING) {
-			if(clocksource_ns() - start >= APIC_IPI_SEND_TIMEOUT)
-				panic("apic: IPI send timed out target=%u type=%x vector=%u",
-					apic_id >> 24, ipi_type, vector);
-			__asm__ volatile("pause");
-		}
+static void xapic_wait_icr_idle(uint32_t target, uint32_t ipi_type,
+		uint8_t vector) {
+	uint64_t start = clocksource_ns();
+	while(apic_read32(APIC_REG_ICR) & APIC_ICR_SEND_PENDING) {
+		if(clocksource_ns() - start >= APIC_IPI_SEND_TIMEOUT)
+			panic("apic: IPI send timed out target=%u type=%x vector=%u",
+				target, ipi_type, vector);
+		asm volatile("pause");
 	}
 }
 
-void apic_ipi_broadcast_excluding_self(uint8_t vector) {
-	apic_write64(APIC_REG_ICR,
-			(IPI_FIXED << 8) | IPI_SHORTHAND_ALL_EXCLUDE_SELF | vector);
-	if(mmio_base) {
-		uint64_t start = clocksource_ns();
-		while(apic_read32(APIC_REG_ICR) & APIC_ICR_SEND_PENDING) {
-			if(clocksource_ns() - start >= APIC_IPI_SEND_TIMEOUT)
-				panic("apic: broadcast IPI send timed out vector=%u", vector);
-			__asm__ volatile("pause");
-		}
+static void apic_icr_send(uint32_t target, uint64_t value,
+		uint32_t ipi_type, uint8_t vector) {
+	if(!mmio_base) {
+		apic_write64(APIC_REG_ICR, value);
+		return;
 	}
+	uintptr_t irq_flags;
+	asm volatile("pushfq; popq %0; cli" : "=r"(irq_flags) : : "memory");
+	xapic_wait_icr_idle(target, ipi_type, vector);
+	apic_write64(APIC_REG_ICR, value);
+	xapic_wait_icr_idle(target, ipi_type, vector);
+	asm volatile("pushq %0; popfq" : : "r"(irq_flags) : "memory");
+}
+
+void apic_ipi_send(uint32_t apic_id, uint32_t ipi_type, uint8_t vector) {
+	uint32_t destination = mmio_base ? apic_id << 24 : apic_id;
+	apic_icr_send(apic_id,
+		((uint64_t)destination << 32) | (ipi_type << 8) | vector,
+		ipi_type, vector);
+}
+
+void apic_ipi_broadcast_excluding_self(uint8_t vector) {
+	apic_icr_send(UINT32_MAX,
+		(IPI_FIXED << 8) | IPI_SHORTHAND_ALL_EXCLUDE_SELF | vector,
+		IPI_FIXED, vector);
 }
 
 void apic_mark_nmi_stop_available(void) {

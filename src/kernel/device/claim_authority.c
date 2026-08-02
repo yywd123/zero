@@ -373,7 +373,7 @@ int device_claim_authority_prepare_isa_irq(device_claim_authority_t *claim,
 		claim_irq_dispatch, irq, irq->ctrl_data);
 	if(ret == 0) irq->registered = true;
 	if(ret != 0 && irq->vector_allocated) {
-		int release = external_vector_release(irq->vector);
+		int release = external_vector_cancel(irq->vector);
 		if(release == 0 || release == -ENOENT) irq->vector_allocated = false;
 		else ret = release;
 	}
@@ -470,7 +470,7 @@ int device_claim_authority_revoke(device_claim_authority_t *claim,
 		if(cleanup == 0) irq->registered = false;
 	}
 	if(cleanup == 0 && irq && irq->vector_allocated) {
-		cleanup = external_vector_release(irq->vector);
+		cleanup = external_vector_retire(irq->vector);
 		if(cleanup == -ENOENT) cleanup = 0;
 		if(cleanup == 0) irq->vector_allocated = false;
 	}

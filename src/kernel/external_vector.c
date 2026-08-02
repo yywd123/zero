@@ -9,6 +9,7 @@
 
 static irq_spinlock_t external_vector_lock = {0};
 static uint64_t external_vector_allocated;
+static uint64_t external_vector_quarantined;
 #ifdef ZERO_HOST_TEST
 static int external_vector_release_fault;
 #endif
@@ -47,7 +48,8 @@ int external_vector_allocate(uint8_t *out_vector) {
 			vector <= EXTERNAL_VECTOR_DYNAMIC_LAST; vector++) {
 		uint64_t bit = UINT64_C(1) << (vector - EXTERNAL_VECTOR_DYNAMIC_FIRST);
 		if(external_vector_reserved((uint8_t)vector)
-				|| (external_vector_allocated & bit)) continue;
+				|| ((external_vector_allocated | external_vector_quarantined) & bit))
+			continue;
 		external_vector_allocated |= bit;
 		*out_vector = (uint8_t)vector;
 		external_vector_lock_release(flags);
@@ -57,7 +59,7 @@ int external_vector_allocate(uint8_t *out_vector) {
 	return -ENOSPC;
 }
 
-int external_vector_release(uint8_t vector) {
+static int external_vector_release(uint8_t vector, bool quarantine) {
 	if(vector < EXTERNAL_VECTOR_DYNAMIC_FIRST
 			|| vector > EXTERNAL_VECTOR_DYNAMIC_LAST
 			|| external_vector_reserved(vector)) return -EINVAL;
@@ -76,14 +78,24 @@ int external_vector_release(uint8_t vector) {
 		return -ENOENT;
 	}
 	external_vector_allocated &= ~bit;
+	if(quarantine) external_vector_quarantined |= bit;
 	external_vector_lock_release(flags);
 	return 0;
+}
+
+int external_vector_cancel(uint8_t vector) {
+	return external_vector_release(vector, false);
+}
+
+int external_vector_retire(uint8_t vector) {
+	return external_vector_release(vector, true);
 }
 
 #ifdef ZERO_HOST_TEST
 void external_vector_test_reset(void) {
 	irq_flags_t flags = external_vector_lock_acquire();
 	external_vector_allocated = 0;
+	external_vector_quarantined = 0;
 	external_vector_release_fault = 0;
 	external_vector_lock_release(flags);
 }

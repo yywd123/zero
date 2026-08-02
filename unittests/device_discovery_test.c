@@ -1722,7 +1722,7 @@ static bool active_device_irq_cleanup_retry_test(void) {
 	uint8_t vector;
 	TEST_CHECK(external_vector_allocate(&vector) == 0
 		&& vector == discovery_irq_vector);
-	TEST_CHECK(external_vector_release(vector) == 0);
+	TEST_CHECK(external_vector_cancel(vector) == 0);
 	TEST_CHECK(active_claim_status(&fixture, &status)
 		&& status.state == ZERO_EXPERIMENTAL_DEVICE_RECEIPT_ABORTED);
 	active_irq_backend_end(&fixture);
@@ -1769,8 +1769,8 @@ static bool active_device_irq_cleanup_retry_test(void) {
 	device_claim_authority_reap(1);
 	TEST_CHECK(discovery_irq_unregisters == 1);
 	TEST_CHECK(external_vector_allocate(&vector) == 0
-		&& vector == discovery_irq_vector);
-	TEST_CHECK(external_vector_release(vector) == 0);
+		&& vector != discovery_irq_vector);
+	TEST_CHECK(external_vector_cancel(vector) == 0);
 	TEST_CHECK(active_claim_status(&fixture, &status)
 		&& status.state == ZERO_EXPERIMENTAL_DEVICE_RECEIPT_TERMINAL_RELEASED);
 	active_irq_backend_end(&fixture);

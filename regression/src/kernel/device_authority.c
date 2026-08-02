@@ -1130,7 +1130,9 @@ int device_resource_derive(process_t *installer,
 				synthetic_unlock(flags);
 			}
 			if(rollback == 0 && allocated) {
-				rollback = external_vector_release(resource->irq_vector);
+				rollback = registered
+					? external_vector_retire(resource->irq_vector)
+					: external_vector_cancel(resource->irq_vector);
 				if(rollback == -ENOENT) rollback = 0;
 			}
 			flags = synthetic_lock();
