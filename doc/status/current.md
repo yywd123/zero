@@ -373,8 +373,11 @@ QEMU/q35/OVMF Gate 不替代以下外部证据：
 - 用户态COM2 UART U1 bootstrap已完成：q35 acceptance personality执行Device Catalog精确匹配、INERT process、
   PIO/IRQ claim commit、commit-before-start和身份绑定`READY`。READY record绑定process identity、audit cookie、nonce和
   generation，并只在真实IRQ delivery及UART neutralize成功后以state-last发布；manager验证receipt仍为COMMITTED后才接受。
-- 下一步完成U2/U3：将UART构造接入通用spawn hook，Registry发布serial service、独立client使用，以及driver
-  crash/revoke/restart/new generation。
+- COM2构造现已接入通用`spawn_transaction`的`prepare_start/abort/commit` hook：通用层拥有process、RX image、stack、
+  bootstrap、thread start和construction rollback，COM2 hook拥有共享status页、Device proposal、future handle patch及
+  claim commit-before-start。q35 acceptance smoke保持exact READY与claim lifecycle PASS；prepare阶段故障注入矩阵仍是U2.1
+  收口项，不把本次正常路径迁移单独视为U2完成。
+- 下一步继续U2/U3：Registry发布serial service、独立client使用，以及driver crash/revoke/restart/new generation。
 - UART纵切用于检验Device、Waitset、Registry和Supervisor的真实组合；期间冻结Device epoch 1、Call、Waitset和
   通用pre-EBS机制的非必要扩张，只接受真实consumer要求的最小修正。
 - UART闭环稳定后，再以一个最小DMA隔离块设备driver为consumer进入Phase 7。先实现该纵切必需的DMA object、

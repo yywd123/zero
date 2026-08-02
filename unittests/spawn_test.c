@@ -22,6 +22,7 @@ typedef struct spawn_fake {
 	bool child_bootstrap;
 	uint8_t bootstrap[64];
 	bool bootstrap_finalized;
+	bool fail_bootstrap_finalize;
 	bool child_thread;
 	uint32_t child_capabilities;
 	uint64_t process_identity;
@@ -122,6 +123,7 @@ static int fake_bootstrap_finalize(void *opaque, uint64_t process,
 	spawn_fake_t *fake = opaque;
 	if(!process || !local_handle || !address || !size || fake->process_active)
 		return -30;
+	if(fake->fail_bootstrap_finalize) return -37;
 	fake->bootstrap_finalized = true;
 	return 0;
 }
@@ -598,6 +600,34 @@ static bool prepare_start_test(void) {
 	TEST_CHECK(spawn_transaction_cleanup_local(&transaction, &fake_ops, &fake)
 		== SPAWN_OK && fake.prepare_abort_calls == 2
 		&& !fake.prepare_resource_live && no_live_handles(&fake));
+
+	request = fake_request(&image, bytes, bootstrap);
+	fake_prepare_contract(&request);
+	fake = (spawn_fake_t) { .fail_bootstrap_finalize = true };
+	request.prepare_start_context = &fake;
+	spawn_transaction_init(&transaction);
+	TEST_CHECK(spawn_transaction_run(&transaction, &request, &fake_ops,
+		&fake, &result) == SPAWN_BACKEND_ERROR
+		&& result.failure_stage == SPAWN_STAGE_BOOTSTRAP
+		&& result.operation_error == -37 && fake.prepare_start_called
+		&& fake.prepare_abort_calls == 1 && fake.prepare_commit_calls == 0
+		&& !fake.prepare_resource_live && !fake.child_ran
+		&& fake.process_terminated && fake.process_waited
+		&& no_live_handles(&fake));
+
+	request = fake_request(&image, bytes, bootstrap);
+	fake_prepare_contract(&request);
+	fake = (spawn_fake_t) { .fail_stage = SPAWN_STAGE_START };
+	request.prepare_start_context = &fake;
+	spawn_transaction_init(&transaction);
+	TEST_CHECK(spawn_transaction_run(&transaction, &request, &fake_ops,
+		&fake, &result) == SPAWN_BACKEND_ERROR
+		&& result.failure_stage == SPAWN_STAGE_START
+		&& result.operation_error == -16 && fake.prepare_start_called
+		&& fake.bootstrap_finalized && fake.prepare_abort_calls == 1
+		&& fake.prepare_commit_calls == 0 && !fake.prepare_resource_live
+		&& !fake.child_ran && fake.process_terminated && fake.process_waited
+		&& no_live_handles(&fake));
 
 	request = fake_request(&image, bytes, bootstrap);
 	fake_prepare_contract(&request);

@@ -1091,6 +1091,18 @@ typedef struct device_com2_profile {
 	zero_experimental_device_profile_resource_request_record_t resources[2];
 } device_com2_profile_t;
 
+typedef struct device_com2_spawn_context {
+	zero_spawn_context_t spawn;
+	production_state_t *state;
+	const production_device_view_t *view;
+	production_device_child_t *child;
+	uint64_t proposal;
+	bool status_mapped;
+	bool claim_committed;
+	bool revoke_requested;
+	bool ownership_transferred;
+} device_com2_spawn_context_t;
+
 static void device_proposal_parse(uint64_t proposal,
 		zero_experimental_device_identity_t request_identity,
 		uint16_t expected_resource_count, uint64_t *receipt, uint64_t *control,
@@ -1197,44 +1209,92 @@ static zero_experimental_device_receipt_status_record_t device_receipt_wait(
 	fail(failure + 4);
 }
 
-static void production_experimental_com2_smoke(production_state_t *state) {
-	production_device_view_t view = device_find_com2(state->device_catalog);
-	uint64_t irq_deadline = device_now(0x127) + DEVICE_WAIT_NS;
-	production_device_child_t child = device_child_create(
-		production_experimental_com2_child_start,
-		production_experimental_com2_child_end, DEVICE_BOOTSTRAP_COM2,
-		DEVICE_COM2_AUDIT_COOKIE, irq_deadline);
+static int device_receipt_wait_result(uint64_t receipt, uint32_t expected,
+		zero_experimental_device_receipt_status_record_t *out) {
+	int64_t now = zero_syscall6(SYSCALL_CLOCK_MONOTONIC, 0, 0, 0, 0, 0, 0);
+	if(now < 0) return (int)now;
+	uint64_t deadline = (uint64_t)now + DEVICE_WAIT_NS;
+	for(uint32_t i = 0; i < 8; i++) {
+		zero_experimental_device_receipt_status_record_t status;
+		int64_t result = zero_experimental_device_receipt_state_read(receipt,
+			&status, sizeof(status), 0);
+		if(result != sizeof(status)
+				|| status.header.type
+					!= ZERO_EXPERIMENTAL_DEVICE_RECORD_RECEIPT_STATUS
+				|| status.header.size != sizeof(status)) return -SYSCALL_EIO;
+		if(status.state == expected) {
+			if(out) *out = status;
+			return 0;
+		}
+		if(status.state == ZERO_EXPERIMENTAL_DEVICE_RECEIPT_ABORTED
+				|| status.state
+					== ZERO_EXPERIMENTAL_DEVICE_RECEIPT_TERMINAL_QUARANTINED
+				|| status.state
+					== ZERO_EXPERIMENTAL_DEVICE_RECEIPT_TERMINAL_REMOVED)
+			return -SYSCALL_EIO;
+		result = zero_experimental_device_state_wait(receipt,
+			status.state_sequence, deadline, 0, 0);
+		if(result != 0) return (int)result;
+	}
+	return -SYSCALL_ETIMEDOUT;
+}
+
+static int device_com2_spawn_prepare(void *opaque, uint64_t process,
+		uint64_t process_identity) {
+	device_com2_spawn_context_t *context = opaque;
+	production_device_child_t *child = context->child;
+	child->process = process;
+	child->process_identity = process_identity;
+	child->ready_nonce = process_identity ^ child->audit_cookie
+		^ UINT64_C(0x52454144594e4f4e);
+	child->generation = 1;
+	device_child_bootstrap_t *bootstrap
+		= (void *)context->spawn.loader_staging_address;
+	bootstrap->process_identity = process_identity;
+	bootstrap->audit_cookie = child->audit_cookie;
+	bootstrap->ready_nonce = child->ready_nonce;
+	bootstrap->generation = child->generation;
+
+	int64_t memory = zero_memory_create(ZERO_PAGE_SIZE,
+		CAP_RIGHT_MEMORY_MAP | CAP_RIGHT_CLOSE, 0);
+	if(memory < 0) return (int)memory;
+	child->status_memory = (uint64_t)memory;
+	int error = (int)zero_memory_map(child->status_memory,
+		DEVICE_MANAGER_STATUS_VADDR, MEMORY_PROT_READ | MEMORY_PROT_WRITE);
+	if(error != 0) return error;
+	context->status_mapped = true;
+	error = (int)zero_experimental_construction_memory_map_into_process(
+		child->status_memory, process, DEVICE_CHILD_STATUS_VADDR,
+		MEMORY_PROT_READ | MEMORY_PROT_WRITE);
+	if(error != 0) return error;
+	memset((void *)DEVICE_MANAGER_STATUS_VADDR, 0, ZERO_PAGE_SIZE);
+
 	const zero_experimental_device_view_resource_record_t *pio = NULL;
 	const zero_experimental_device_view_resource_record_t *irq = NULL;
 	for(uint16_t i = 0; i < 2; i++) {
-		if(view.resources[i].resource_type
-				== ZERO_EXPERIMENTAL_DEVICE_RESOURCE_PIO) pio = &view.resources[i];
-		else if(view.resources[i].resource_type
-				== ZERO_EXPERIMENTAL_DEVICE_RESOURCE_IRQ) irq = &view.resources[i];
+		if(context->view->resources[i].resource_type
+				== ZERO_EXPERIMENTAL_DEVICE_RESOURCE_PIO)
+			pio = &context->view->resources[i];
+		else if(context->view->resources[i].resource_type
+				== ZERO_EXPERIMENTAL_DEVICE_RESOURCE_IRQ)
+			irq = &context->view->resources[i];
 	}
-	if(!pio || !irq) fail(0x128);
-	device_com2_profile_t profile = {
-		.header = {
-			.header = {
-				.type = ZERO_EXPERIMENTAL_DEVICE_RECORD_PROFILE_HEADER,
-				.flags = ZERO_EXPERIMENTAL_DEVICE_RECORD_CRITICAL,
-				.size = sizeof(profile.header),
-			},
-			.request_identity = {
-				.low = UINT64_C(0x50524f44434f4d32),
-				.high = child.process_identity ^ UINT64_C(0xc33ca55a5aa5c33c),
-			},
-			.resource_request_count = 2,
-			.manager_control_install_tag = UINT64_C(0x434f4d32434f4e54),
-			.target_bundle_install_tag = UINT64_C(0x434f4d3242554e44),
-		},
-	};
-	zero_experimental_device_profile_resource_request_record_t pio_request = {
-		.header = {
-			.type = ZERO_EXPERIMENTAL_DEVICE_RECORD_PROFILE_RESOURCE_REQUEST,
+	if(!pio || !irq) return -SYSCALL_EINVAL;
+	device_com2_profile_t profile = { .header = {
+		.header = { .type = ZERO_EXPERIMENTAL_DEVICE_RECORD_PROFILE_HEADER,
 			.flags = ZERO_EXPERIMENTAL_DEVICE_RECORD_CRITICAL,
-			.size = sizeof(pio_request),
-		},
+			.size = sizeof(profile.header) },
+		.request_identity = { .low = UINT64_C(0x50524f44434f4d32),
+			.high = process_identity ^ UINT64_C(0xc33ca55a5aa5c33c) },
+		.resource_request_count = 2,
+		.manager_control_install_tag = UINT64_C(0x434f4d32434f4e54),
+		.target_bundle_install_tag = UINT64_C(0x434f4d3242554e44),
+	} };
+	zero_experimental_device_profile_resource_request_record_t pio_request = {
+		.header = { .type
+			= ZERO_EXPERIMENTAL_DEVICE_RECORD_PROFILE_RESOURCE_REQUEST,
+			.flags = ZERO_EXPERIMENTAL_DEVICE_RECORD_CRITICAL,
+			.size = sizeof(pio_request) },
 		.view_resource_key = pio->resource_key,
 		.expected_resource_type = ZERO_EXPERIMENTAL_DEVICE_RESOURCE_PIO,
 		.requirement = ZERO_EXPERIMENTAL_DEVICE_REQUIREMENT_REQUIRED,
@@ -1244,18 +1304,16 @@ static void production_experimental_com2_smoke(production_state_t *state) {
 		.output_install_tag = UINT64_C(0x434f4d3250494f31),
 	};
 	zero_experimental_device_profile_resource_request_record_t irq_request = {
-		.header = {
-			.type = ZERO_EXPERIMENTAL_DEVICE_RECORD_PROFILE_RESOURCE_REQUEST,
+		.header = { .type
+			= ZERO_EXPERIMENTAL_DEVICE_RECORD_PROFILE_RESOURCE_REQUEST,
 			.flags = ZERO_EXPERIMENTAL_DEVICE_RECORD_CRITICAL,
-			.size = sizeof(irq_request),
-		},
+			.size = sizeof(irq_request) },
 		.view_resource_key = irq->resource_key,
 		.expected_resource_type = ZERO_EXPERIMENTAL_DEVICE_RESOURCE_IRQ,
 		.requirement = ZERO_EXPERIMENTAL_DEVICE_REQUIREMENT_REQUIRED,
 		.requested_operation_rights = ZERO_EXPERIMENTAL_DEVICE_IRQ_RIGHT_MASK,
 		.requested_length = 1,
-		.type_request_word0
-			= ZERO_EXPERIMENTAL_DEVICE_IRQ_POLICY_LEVEL_SERVICE,
+		.type_request_word0 = ZERO_EXPERIMENTAL_DEVICE_IRQ_POLICY_LEVEL_SERVICE,
 		.output_install_tag = UINT64_C(0x434f4d3249525133),
 	};
 	if(pio_request.view_resource_key < irq_request.view_resource_key) {
@@ -1265,35 +1323,170 @@ static void production_experimental_com2_smoke(production_state_t *state) {
 		profile.resources[0] = irq_request;
 		profile.resources[1] = pio_request;
 	}
-	uint64_t expiry = device_now(0x129) + DEVICE_PROPOSAL_TTL_NS;
-	int64_t proposal_result = zero_experimental_device_claim_propose(
-		state->device_catalog, view.handle, child.process, &profile,
-		sizeof(profile), expiry);
-	if(proposal_result < 0) fail(0x12a);
-	uint64_t proposal = (uint64_t)proposal_result;
-	uint64_t bundle = 0;
-	uint64_t pio_handle = 0;
-	uint64_t irq_handle = 0;
-	device_proposal_parse(proposal, profile.header.request_identity, 2,
-		&child.receipt, &child.control, &bundle, &pio_handle, &irq_handle, NULL);
-	device_child_bootstrap_t *bootstrap
-		= (void *)CHILD_LOADER_STAGING_VADDR;
+	int64_t now = zero_syscall6(SYSCALL_CLOCK_MONOTONIC, 0, 0, 0, 0, 0, 0);
+	if(now < 0) return (int)now;
+	int64_t proposal = zero_experimental_device_claim_propose(
+		context->state->device_catalog, context->view->handle, process, &profile,
+		sizeof(profile), (uint64_t)now + DEVICE_PROPOSAL_TTL_NS);
+	if(proposal < 0) return (int)proposal;
+	context->proposal = (uint64_t)proposal;
+	uint64_t bundle = 0, pio_handle = 0, irq_handle = 0;
+	device_proposal_parse(context->proposal, profile.header.request_identity, 2,
+		&child->receipt, &child->control, &bundle, &pio_handle, &irq_handle, NULL);
 	bootstrap->bundle = bundle;
 	bootstrap->pio = pio_handle;
 	bootstrap->irq = irq_handle;
-	if(zero_memory_protect(child.bootstrap_memory, MEMORY_PROT_READ) != 0
-			|| zero_memory_seal(child.bootstrap_memory, 0, ZERO_PAGE_SIZE,
-				MEMORY_SEAL_NO_WRITE) != 0
-			|| zero_memory_unmap(child.bootstrap_memory) != 0) fail(0x12b);
-	if(zero_experimental_device_claim_commit(proposal) != 0) fail(0x12c);
-	proposal = 0;
+	error = (int)zero_experimental_device_claim_commit(context->proposal);
+	if(error != 0) return error;
+	context->proposal = 0;
+	context->claim_committed = true;
+	zero_experimental_device_receipt_status_record_t committed;
+	error = device_receipt_wait_result(child->receipt,
+		ZERO_EXPERIMENTAL_DEVICE_RECEIPT_COMMITTED, &committed);
+	if(error != 0) return error;
+	return committed.commit_errno == 0 && (committed.claim_identity.low != 0
+		|| committed.claim_identity.high != 0) ? 0 : -SYSCALL_EIO;
+}
+
+static int device_com2_spawn_abort(void *opaque) {
+	device_com2_spawn_context_t *context = opaque;
+	production_device_child_t *child = context->child;
+	if(context->ownership_transferred) return 0;
+	int first_error = 0;
+	if(context->proposal != 0) {
+		int error = (int)zero_cap_close(context->proposal);
+		if(error == 0) {
+			context->proposal = 0;
+			child->control = 0;
+			error = device_receipt_wait_result(child->receipt,
+				ZERO_EXPERIMENTAL_DEVICE_RECEIPT_ABORTED, NULL);
+		}
+		else first_error = error;
+		if(error != 0 && first_error == 0) first_error = error;
+	}
+	if(context->claim_committed && child->control != 0) {
+		if(!context->revoke_requested) {
+			int64_t revoke = zero_experimental_device_control_revoke(child->control,
+				8, 0);
+			if(revoke != 0 && revoke != -SYSCALL_EINPROGRESS)
+				first_error = first_error != 0 ? first_error : (int)revoke;
+			else context->revoke_requested = true;
+		}
+		if(context->revoke_requested) {
+			int error = device_receipt_wait_result(child->receipt,
+				ZERO_EXPERIMENTAL_DEVICE_RECEIPT_TERMINAL_RELEASED, NULL);
+			if(error == 0) context->claim_committed = false;
+			else if(first_error == 0) first_error = error;
+		}
+	}
+	if(!context->claim_committed && child->receipt != 0) {
+		int error = (int)zero_experimental_device_receipt_forget(child->receipt);
+		if(error != 0 && first_error == 0) first_error = error;
+		if(error == 0) {
+			error = (int)zero_cap_close(child->receipt);
+			if(error == 0) child->receipt = 0;
+			else if(first_error == 0) first_error = error;
+		}
+	}
+	if(!context->claim_committed && child->control != 0) {
+		int error = (int)zero_cap_close(child->control);
+		if(error == 0) child->control = 0;
+		else if(first_error == 0) first_error = error;
+	}
+	if(context->status_mapped) {
+		int error = (int)zero_memory_unmap(child->status_memory);
+		if(error == 0) context->status_mapped = false;
+		else if(first_error == 0) first_error = error;
+	}
+	if(!context->status_mapped && child->status_memory != 0) {
+		int error = (int)zero_cap_close(child->status_memory);
+		if(error == 0) child->status_memory = 0;
+		else if(first_error == 0) first_error = error;
+	}
+	return first_error;
+}
+
+static int device_com2_spawn_commit(void *opaque) {
+	device_com2_spawn_context_t *context = opaque;
+	context->ownership_transferred = true;
+	return 0;
+}
+
+static void production_experimental_com2_smoke(production_state_t *state) {
+	production_device_view_t view = device_find_com2(state->device_catalog);
+	uint64_t irq_deadline = device_now(0x127) + DEVICE_WAIT_NS;
+	production_device_child_t child = { .audit_cookie = DEVICE_COM2_AUDIT_COOKIE };
+	size_t code_size = (size_t)(production_experimental_com2_child_end
+		- production_experimental_com2_child_start);
+	if(code_size == 0 || code_size > ZERO_PAGE_SIZE) fail(0xe6);
+	zero_experimental_native_image_t image = {
+		.entry_point = DEVICE_CHILD_CODE_VADDR,
+		.segment_count = 1,
+		.segments = { {
+			.virtual_address = DEVICE_CHILD_CODE_VADDR,
+			.memory_size = ZERO_PAGE_SIZE,
+			.data_size = code_size,
+			.protection = ZERO_EXPERIMENTAL_NATIVE_IMAGE_PROT_RX,
+		} },
+	};
+	device_child_bootstrap_t bootstrap = {
+		.magic = DEVICE_BOOTSTRAP_MAGIC,
+		.version = ZERO_EXPERIMENTAL_DEVICE_ABI_EPOCH,
+		.kind = DEVICE_BOOTSTRAP_COM2,
+		.size = sizeof(bootstrap),
+		.deadline_ns = irq_deadline,
+	};
+	device_com2_spawn_context_t context = {
+		.spawn = {
+			.resource_domain = state->root_resource_domain,
+			.process_rights
+				= ZERO_EXPERIMENTAL_CONSTRUCTION_PROCESS_RIGHT_CREATE_THREAD
+				| ZERO_EXPERIMENTAL_CONSTRUCTION_PROCESS_RIGHT_MAP_MEMORY
+				| ZERO_EXPERIMENTAL_CONSTRUCTION_PROCESS_RIGHT_INSTALL_CAPABILITY
+				| ZERO_EXPERIMENTAL_CONSTRUCTION_PROCESS_RIGHT_TERMINATE
+				| ZERO_EXPERIMENTAL_CONSTRUCTION_PROCESS_RIGHT_INSPECT
+				| ZERO_EXPERIMENTAL_CONSTRUCTION_PROCESS_RIGHT_WAIT
+				| ZERO_EXPERIMENTAL_CONSTRUCTION_PROCESS_RIGHT_BIND_LIFETIME
+				| CAP_RIGHT_CLOSE,
+			.process_capability_flags = CAP_ENTRY_REVOCABLE,
+			.thread_rights = ZERO_EXPERIMENTAL_CONSTRUCTION_THREAD_RIGHT_START
+				| ZERO_EXPERIMENTAL_CONSTRUCTION_THREAD_RIGHT_INSPECT
+				| ZERO_EXPERIMENTAL_CONSTRUCTION_THREAD_RIGHT_TERMINATE
+				| CAP_RIGHT_CLOSE,
+			.thread_capability_flags = CAP_ENTRY_REVOCABLE,
+			.abi_identity
+				= ZERO_EXPERIMENTAL_CONSTRUCTION_ABI_IDENTITY_ZERO_NATIVE,
+			.loader_staging_address = CHILD_LOADER_STAGING_VADDR,
+		},
+		.state = state,
+		.view = &view,
+		.child = &child,
+	};
+	spawn_request_t request = {
+		.image_bytes = production_experimental_com2_child_start,
+		.image_size = code_size,
+		.image = &image,
+		.audit_cookie = child.audit_cookie,
+		.stack_address = DEVICE_CHILD_STACK_BASE,
+		.stack_size = ZERO_PAGE_SIZE,
+		.stack_pointer = DEVICE_CHILD_STACK_BASE + ZERO_PAGE_SIZE - 16,
+		.bootstrap_address = DEVICE_CHILD_BOOTSTRAP_VADDR,
+		.bootstrap_bytes = &bootstrap,
+		.bootstrap_size = sizeof(bootstrap),
+		.prepare_start = device_com2_spawn_prepare,
+		.prepare_start_abort = device_com2_spawn_abort,
+		.prepare_start_commit = device_com2_spawn_commit,
+		.prepare_start_context = &context,
+	};
+	spawn_transaction_t transaction;
+	spawn_transaction_init(&transaction);
+	spawn_result_t spawn = {0};
+	if(spawn_transaction_run(&transaction, &request, &zero_spawn_syscall_ops,
+			&context.spawn, &spawn) != SPAWN_OK) fail(0x133);
+	child.process = spawn.process_handle;
+	child.process_identity = spawn.process_identity;
 	zero_experimental_device_receipt_status_record_t committed
-		= device_receipt_wait(child.receipt,
-			ZERO_EXPERIMENTAL_DEVICE_RECEIPT_COMMITTED, 0x12d);
-	if(committed.commit_errno != 0 || (committed.claim_identity.low == 0
-			&& committed.claim_identity.high == 0)) fail(0x132);
-	if(zero_experimental_construction_thread_start(child.thread) != 0)
-		fail(0x133);
+		= device_receipt_read(child.receipt, 0x137);
 	volatile device_driver_status_t *status
 		= (void *)DEVICE_MANAGER_STATUS_VADDR;
 	uint64_t completion_deadline = device_now(0x134) + DEVICE_WAIT_NS;
@@ -1343,12 +1536,8 @@ static void production_experimental_com2_smoke(production_state_t *state) {
 	device_close(&child.receipt, 0x142);
 	device_close(&child.control, 0x143);
 	device_close(&view.handle, 0x144);
-	device_close(&child.thread, 0x145);
-	device_close(&child.code_memory, 0x146);
-	device_close(&child.stack_memory, 0x147);
 	if(zero_memory_unmap(child.status_memory) != 0) fail(0x148);
 	device_close(&child.status_memory, 0x149);
-	device_close(&child.bootstrap_memory, 0x14a);
 	device_close(&child.process, 0x14b);
 	static const char marker[] =
 		"zero: production experimental COM2 claim verified\n";
