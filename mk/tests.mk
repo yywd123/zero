@@ -208,7 +208,7 @@ check-efi-reproducible: $(OBJ_DIR)/libzero.so
 		"$(SOURCE_DATE_EPOCH)"
 
 run-qemu-relocation-gate:
-	@$(MAKE) run-qemu-relocation-gate-variant QEMU_INTEGRATION_TEST=1 \
+	@ZERO_QEMU_TIMEOUT=120 $(MAKE) run-qemu-relocation-gate-variant QEMU_INTEGRATION_TEST=1 \
 		ZERO_DEVICE_V1_REGRESSION=0 \
 		QEMU_TEST_SEED=424242 QEMU_TEST_ITERATIONS=2 QEMU_TEST_INJECT_MASK=0
 
