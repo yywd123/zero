@@ -29,6 +29,7 @@
 #define PROVIDER_ENROLLMENT_SEED 0x1000ULL
 #define PROVIDER_NONCE_SEED 0x7000ULL
 #define PRODUCTION_POLL_LIMIT 100000U
+#if ZERO_PRODUCTION_Q35_ACCEPTANCE
 #define DEVICE_CHILD_CODE_VADDR 0x0000000000900000ULL
 #define DEVICE_CHILD_BOOTSTRAP_VADDR 0x0000000000910000ULL
 #define DEVICE_CHILD_STATUS_VADDR 0x0000000000920000ULL
@@ -41,6 +42,7 @@
 #define DEVICE_BOOTSTRAP_VGA 2U
 #define DEVICE_COM2_AUDIT_COOKIE 0x455850434f4d3201ULL
 #define DEVICE_VGA_AUDIT_COOKIE 0x4558505647410001ULL
+#endif
 
 typedef struct production_child {
 	spawn_result_t spawn;
@@ -71,11 +73,17 @@ typedef struct production_state {
 	uint64_t boot_timestamp_ns;
 	uint64_t next_client_identity;
 	uint64_t next_descriptor_token;
+#if ZERO_PRODUCTION_Q35_ACCEPTANCE
 	uint64_t device_catalog;
+#endif
 	uint64_t service_waitset;
 	bool provider_spawned;
 } production_state_t;
 
+extern const uint8_t production_registry_child_start[];
+extern const uint8_t production_registry_child_end[];
+
+#if ZERO_PRODUCTION_Q35_ACCEPTANCE
 typedef struct device_child_bootstrap {
 	uint32_t magic;
 	uint16_t version;
@@ -114,14 +122,13 @@ typedef struct production_device_child {
 	uint64_t audit_cookie;
 } production_device_child_t;
 
-extern const uint8_t production_registry_child_start[];
-extern const uint8_t production_registry_child_end[];
 extern const uint8_t production_experimental_com2_child_start[];
 extern const uint8_t production_experimental_com2_child_end[];
 extern const uint8_t production_experimental_vga_child_start[];
 extern const uint8_t production_experimental_vga_child_end[];
 
 static_assert(sizeof(device_child_bootstrap_t) == 64);
+#endif
 
 static_assert(sizeof(production_state_t)
 	<= REGISTRY_ARENA_PAGES * ZERO_PAGE_SIZE);
@@ -683,6 +690,7 @@ static void build_child_image(production_state_t *state) {
 			!= ZERO_EXPERIMENTAL_NATIVE_IMAGE_OK) fail(11);
 }
 
+#if ZERO_PRODUCTION_Q35_ACCEPTANCE
 static uint64_t device_now(uint64_t failure) {
 	int64_t now = zero_syscall6(SYSCALL_CLOCK_MONOTONIC, 0, 0, 0, 0, 0, 0);
 	if(now < 0) fail(failure);
@@ -1415,6 +1423,7 @@ static void production_experimental_vga_smoke(production_state_t *state) {
 			sizeof(marker) - 1, 0, 0, 0, 0) != (int64_t)(sizeof(marker) - 1))
 		fail(0x11f);
 }
+#endif
 
 __attribute__((noreturn)) void init_main(
 		const zero_experimental_construction_production_bootstrap_t *block,
@@ -1433,6 +1442,7 @@ __attribute__((noreturn)) void init_main(
 	state->next_client_identity = 0x2000;
 	state->next_descriptor_token = 0x9000;
 	state->actor_loop = zero_experimental_registry_actor_loop;
+#if ZERO_PRODUCTION_Q35_ACCEPTANCE
 	int64_t device_catalog = zero_experimental_device_catalog_open();
 	if(device_catalog < 0) fail(0xd1);
 	state->device_catalog = (uint64_t)device_catalog;
@@ -1443,6 +1453,7 @@ __attribute__((noreturn)) void init_main(
 			!= (int64_t)(sizeof(device_catalog_ready) - 1)) fail(0xd2);
 	production_experimental_com2_smoke(state);
 	production_experimental_vga_smoke(state);
+#endif
 	build_child_image(state);
 	zero_experimental_registry_actor_init(&state->actor, block->boot_generation,
 		block->root_resource_domain);

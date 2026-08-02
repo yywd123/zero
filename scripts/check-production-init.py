@@ -8,11 +8,14 @@ def fail(message: str) -> None:
     raise SystemExit(f"production init artifact gate: {message}")
 
 
-if len(sys.argv) != 3:
-    fail("usage: check-production-init.py ELF BIN")
+if len(sys.argv) != 4:
+    fail("usage: check-production-init.py ELF BIN PROFILE")
 
 elf = pathlib.Path(sys.argv[1])
 binary = pathlib.Path(sys.argv[2])
+profile = sys.argv[3]
+if profile not in ("generic", "q35-acceptance"):
+    fail(f"unknown profile {profile}")
 program_headers = subprocess.check_output(
     ["readelf", "-W", "-l", str(elf)], text=True
 )
@@ -98,12 +101,27 @@ if flat.count(b"zero: production init ready\n") != 1:
     fail("flat binary must contain exactly one ready marker")
 if flat.count(b"zero: production lifecycle verified\n") != 1:
 	fail("flat binary must contain exactly one lifecycle marker")
-if flat.count(b"zero: production experimental device catalog opened\n") != 1:
-	fail("flat binary must contain exactly one experimental device catalog marker")
-if flat.count(b"zero: production experimental COM2 claim verified\n") != 1:
-	fail("flat binary must contain exactly one experimental COM2 claim marker")
-if flat.count(b"zero: production experimental VGA claim verified\n") != 1:
-	fail("flat binary must contain exactly one experimental VGA claim marker")
+device_markers = (
+    b"zero: production experimental device catalog opened\n",
+    b"zero: production experimental COM2 claim verified\n",
+    b"zero: production experimental VGA claim verified\n",
+)
+expected_device_markers = 1 if profile == "q35-acceptance" else 0
+for marker in device_markers:
+    if flat.count(marker) != expected_device_markers:
+        fail(f"profile {profile} has invalid device acceptance marker count")
+q35_symbols = (
+    "production_experimental_com2_child_start",
+    "production_experimental_vga_child_start",
+)
+for symbol in q35_symbols:
+    present = any(
+        len(fields := line.split()) >= 8
+        and fields[6] != "UND" and fields[7] == symbol
+        for line in symbols.splitlines()
+    )
+    if present != (profile == "q35-acceptance"):
+        fail(f"profile {profile} has invalid q35 symbol {symbol}")
 if b"zero: production phase5 synthetic" in flat:
 	fail("flat binary still contains superseded synthetic Device marker")
 if flat.count(b"zero: unauthorized child debug marker\n") != 1:
@@ -111,5 +129,5 @@ if flat.count(b"zero: unauthorized child debug marker\n") != 1:
 
 print(
     "production init artifact gate: fixed RX flat image, NASM entry, "
-    "registry/supervisor core, no bss/relocations/undefined PASS"
+    f"registry/supervisor core, profile={profile}, no bss/relocations/undefined PASS"
 )

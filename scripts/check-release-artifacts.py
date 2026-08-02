@@ -10,10 +10,10 @@ def fail(message: str) -> None:
     raise SystemExit(f"release artifact gate: {message}")
 
 
-if len(sys.argv) not in (5, 6, 7):
+if len(sys.argv) not in (5, 6, 8):
     fail(
         "usage: check-release-artifacts.py ARTIFACT_KIND ELF EFI "
-        "SOURCE_DATE_EPOCH [IMAGE_BASE] [PRODUCTION_INIT_BIN]"
+        "SOURCE_DATE_EPOCH [IMAGE_BASE] [PRODUCTION_INIT_BIN PROFILE]"
     )
 
 artifact_kind = sys.argv[1]
@@ -23,9 +23,10 @@ elf = pathlib.Path(sys.argv[2])
 efi = pathlib.Path(sys.argv[3])
 epoch = int(sys.argv[4])
 expected_image_base = int(sys.argv[5], 0) if len(sys.argv) == 6 else 0x1000000
-if len(sys.argv) == 7:
+if len(sys.argv) == 8:
     expected_image_base = int(sys.argv[5], 0)
-production_init_bin = pathlib.Path(sys.argv[6]) if len(sys.argv) == 7 else None
+production_init_bin = pathlib.Path(sys.argv[6]) if len(sys.argv) == 8 else None
+production_init_profile = sys.argv[7] if len(sys.argv) == 8 else None
 if artifact_kind == "production" and production_init_bin is None:
     fail("production checks require the generated PRODUCTION_INIT_BIN")
 if artifact_kind == "integration" and production_init_bin is not None:
@@ -194,8 +195,9 @@ if artifact_kind == "production":
         "check-production-init.py"
     )
     subprocess.check_call(
-        [sys.executable, str(production_init_checker),
-         str(production_init_elf), str(production_init_bin)]
+         [sys.executable, str(production_init_checker),
+         str(production_init_elf), str(production_init_bin),
+         production_init_profile]
     )
     if len(generated_blob) != section_size:
         fail("production init section size does not match the generated NASM artifact")

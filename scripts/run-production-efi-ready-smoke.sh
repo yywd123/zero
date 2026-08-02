@@ -4,6 +4,12 @@ set -eu
 ovmf_path=${1:?OVMF path is required}
 efi_path=${2:?production EFI path is required}
 expected_hash=${3:?exact production EFI SHA-256 is required}
+profile=${4:?production init profile is required}
+case "$profile" in
+	generic) expected_device_markers=0 ;;
+	q35-acceptance) expected_device_markers=1 ;;
+	*) printf 'invalid production init profile: %s\n' "$profile" >&2; exit 1 ;;
+esac
 marker='zero: production init ready'
 lifecycle_marker='zero: production lifecycle verified'
 device_catalog_marker='zero: production experimental device catalog opened'
@@ -92,9 +98,9 @@ vga_marker_count=$(tr -d '\r' < "$serial_log" \
 denied_marker_count=$(tr -d '\r' < "$serial_log" \
 	| grep -Fxc "$denied_marker" || true)
 if [ "$marker_count" -ne 1 ] || [ "$lifecycle_marker_count" -ne 1 ] \
-		|| [ "$device_catalog_marker_count" -ne 1 ] \
-		|| [ "$com2_marker_count" -ne 1 ] \
-		|| [ "$vga_marker_count" -ne 1 ] \
+		|| [ "$device_catalog_marker_count" -ne "$expected_device_markers" ] \
+		|| [ "$com2_marker_count" -ne "$expected_device_markers" ] \
+		|| [ "$vga_marker_count" -ne "$expected_device_markers" ] \
 		|| [ "$denied_marker_count" -ne 0 ]; then
 	printf 'production EFI marker mismatch: ready=%s lifecycle=%s device-catalog=%s experimental-com2=%s experimental-vga=%s denied-child=%s\n' \
 		"$marker_count" "$lifecycle_marker_count" \
@@ -131,9 +137,9 @@ vga_marker_count=$(tr -d '\r' < "$serial_log" \
 denied_marker_count=$(tr -d '\r' < "$serial_log" \
 	| grep -Fxc "$denied_marker" || true)
 if [ "$marker_count" -ne 1 ] || [ "$lifecycle_marker_count" -ne 1 ] \
-		|| [ "$device_catalog_marker_count" -ne 1 ] \
-		|| [ "$com2_marker_count" -ne 1 ] \
-		|| [ "$vga_marker_count" -ne 1 ] \
+		|| [ "$device_catalog_marker_count" -ne "$expected_device_markers" ] \
+		|| [ "$com2_marker_count" -ne "$expected_device_markers" ] \
+		|| [ "$vga_marker_count" -ne "$expected_device_markers" ] \
 		|| [ "$denied_marker_count" -ne 0 ]; then
 	printf 'production EFI marker count changed: ready=%s lifecycle=%s device-catalog=%s experimental-com2=%s experimental-vga=%s denied-child=%s\n' \
 		"$marker_count" "$lifecycle_marker_count" \
@@ -143,4 +149,4 @@ if [ "$marker_count" -ne 1 ] || [ "$lifecycle_marker_count" -ne 1 ] \
 		"$denied_marker_count" >&2
 	exit 1
 fi
-printf 'production EFI ready smoke: exact experimental COM2/VGA/lifecycle/ready markers, hash and QMP quit PASS\n'
+printf 'production EFI ready smoke: profile=%s exact markers, hash and QMP quit PASS\n' "$profile"

@@ -17,6 +17,11 @@ QEMU_ENDPOINT_ONLY ?= 0
 QEMU_WAIT_OPERATION_ONLY ?= 0
 QEMU_WAITSET_ONLY ?= 0
 QEMU_CALL_COMPLETION_ONLY ?= 0
+PRODUCTION_INIT_PROFILE ?= generic
+
+ifeq ($(filter $(PRODUCTION_INIT_PROFILE),generic q35-acceptance),)
+$(error Invalid PRODUCTION_INIT_PROFILE: $(PRODUCTION_INIT_PROFILE))
+endif
 
 ifeq ($(ZERO_DEVICE_V1_REGRESSION),1)
 ifneq ($(QEMU_INTEGRATION_TEST),1)
@@ -50,7 +55,7 @@ endif
 OVMF_PATH ?= ./OVMF_CODE_4M.fd
 
 OUTPUT_DIR := output
-OBJ_VARIANT := -$(TOOLCHAIN_ID)$(if $(filter 1,$(QEMU_INTEGRATION_TEST)),-qemu-integration-s$(QEMU_TEST_SEED)-n$(QEMU_TEST_ITERATIONS)-i$(QEMU_TEST_INJECT_MASK),)$(if $(filter 1,$(QEMU_ACTIVE_DEVICE_ONLY)),-active-device-only,)$(if $(filter 1,$(QEMU_ENDPOINT_ONLY)),-endpoint-only,)$(if $(filter 1,$(QEMU_WAIT_OPERATION_ONLY)),-wait-operation-only,)$(if $(filter 1,$(QEMU_WAITSET_ONLY)),-waitset-only,)$(if $(filter 1,$(QEMU_CALL_COMPLETION_ONLY)),-call-completion-only,)$(if $(filter 1,$(ZERO_DEVICE_V1_REGRESSION)),-device-v1-regression,)
+OBJ_VARIANT := -$(TOOLCHAIN_ID)$(if $(filter 1,$(QEMU_INTEGRATION_TEST)),-qemu-integration-s$(QEMU_TEST_SEED)-n$(QEMU_TEST_ITERATIONS)-i$(QEMU_TEST_INJECT_MASK),-production-$(PRODUCTION_INIT_PROFILE))$(if $(filter 1,$(QEMU_ACTIVE_DEVICE_ONLY)),-active-device-only,)$(if $(filter 1,$(QEMU_ENDPOINT_ONLY)),-endpoint-only,)$(if $(filter 1,$(QEMU_WAIT_OPERATION_ONLY)),-wait-operation-only,)$(if $(filter 1,$(QEMU_WAITSET_ONLY)),-waitset-only,)$(if $(filter 1,$(QEMU_CALL_COMPLETION_ONLY)),-call-completion-only,)$(if $(filter 1,$(ZERO_DEVICE_V1_REGRESSION)),-device-v1-regression,)
 OBJ_DIR := $(OUTPUT_DIR)/obj/$(BUILD_MODE)/$(ARCH)$(OBJ_VARIANT)
 ESP_DIR := $(OUTPUT_DIR)/esp/$(BUILD_MODE)/$(ARCH)$(OBJ_VARIANT)
 CONFIG_STAMP := $(OBJ_DIR)/.build-config
@@ -170,6 +175,13 @@ endif
 CFLAGS += -DZERO_DEVICE_V1_REGRESSION=$(ZERO_DEVICE_V1_REGRESSION)
 PRODUCTION_INIT_CFLAGS += \
 	-DZERO_DEVICE_V1_REGRESSION=$(ZERO_DEVICE_V1_REGRESSION)
+ifeq ($(PRODUCTION_INIT_PROFILE),q35-acceptance)
+PRODUCTION_INIT_CFLAGS += -DZERO_PRODUCTION_Q35_ACCEPTANCE=1
+PRODUCTION_INIT_NASM_FLAGS := -DZERO_PRODUCTION_Q35_ACCEPTANCE=1
+else
+PRODUCTION_INIT_CFLAGS += -DZERO_PRODUCTION_Q35_ACCEPTANCE=0
+PRODUCTION_INIT_NASM_FLAGS := -DZERO_PRODUCTION_Q35_ACCEPTANCE=0
+endif
 ifeq ($(ZERO_DEVICE_V1_REGRESSION),1)
 CFLAGS += -Iregression/include
 PRODUCTION_INIT_CFLAGS += -Iregression/include
@@ -266,6 +278,7 @@ $(CONFIG_STAMP): FORCE Makefile mk/tests.mk mk/device_v1_regression.mk
 		"AS_DRIVER_FLAGS=$(AS_DRIVER_FLAGS)" \
 		"LDFLAGS=$(LDFLAGS)" \
 		"PRODUCTION_INIT_CFLAGS=$(PRODUCTION_INIT_CFLAGS)" \
+		"PRODUCTION_INIT_PROFILE=$(PRODUCTION_INIT_PROFILE)" \
 		"PRODUCTION_INIT_LDFLAGS=$(PRODUCTION_INIT_LDFLAGS)" \
 		"BUILD_TRIPLE=$(BUILD_TRIPLE)" \
 		"KERNEL_C_SRCS=$(C_SRCS)" \
@@ -294,7 +307,7 @@ $(PRODUCTION_INIT_START_OBJ): src/arch/$(ARCH)/bin/production_init.nasm \
 		$(CONFIG_STAMP)
 	@echo "  USER-NASM $@"
 	@mkdir -p $(dir $@)
-	@$(NASM) -f elf64 -o $@ $<
+	@$(NASM) $(PRODUCTION_INIT_NASM_FLAGS) -f elf64 -o $@ $<
 
 $(PRODUCTION_INIT_C_OBJ): user/init/production_init.c \
 		include/zero/experimental/device.h \
@@ -389,7 +402,8 @@ $(PRODUCTION_INIT_BIN): $(PRODUCTION_INIT_ELF)
 	@echo "  USER-BIN $@"
 	@mkdir -p $(dir $@)
 	@$(OBJCOPY) -O binary $< $@
-	@python3 scripts/check-production-init.py $(PRODUCTION_INIT_ELF) $@
+	@python3 scripts/check-production-init.py $(PRODUCTION_INIT_ELF) $@ \
+		$(PRODUCTION_INIT_PROFILE)
 
 $(REGISTRY_BROKER_START_OBJ): \
 		src/arch/$(ARCH)/bin/integration/registry/ring3_registry_broker.nasm \

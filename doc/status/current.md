@@ -73,6 +73,18 @@
   唯一winner，不再`lookup -> unmap -> close`；非零grant offset只在manifest detail base中应用一次，MMIO/PIO operation
   不再越过physical registry claim。MMIO map成功或partial rollback后均先完成所有曾发布VA的remote TLB shootdown，
   rollback收集的page-table pages在ACK后才归还allocator。
+- 启动基础审计已完成当前计划范围：early direct map只映射firmware实际present页，完整同属性2 MiB范围使用PMD、部分
+  范围使用4 KiB PTE、物理洞保持not-present；AP trampoline在第一次普通C调用前建立CR0/CR4、x87/MXCSR和terminal
+  early IDT；fatal NMI/#DF/#MC入口在进入受限C闭包前规范化kernel GS。
+- 普通xAPIC ICR transaction现在以本CPU IRQ-disable边界覆盖旧pending等待、ICR high/low写入和本次完成等待。硬件IRQ
+  unregister后的vector与IRQ entry在本次启动中永久quarantine；从未成功安装route的reservation才允许cancel回收，避免
+  LAPIC IRR/ISR中的旧delivery跨epoch命中新handler。动态vector容量耗尽明确返回`-ENOSPC`。
+- EFI self-relocator使用linker导出的image/dynamic bounds有界扫描`DT_NULL`，验证RELA source和每个destination均位于
+  loaded image内，首轮重定位后再与Loaded Image protocol的base/size交叉检查。GCC与Clang的正常启动及ImageBase=0
+  relocation runtime均有SMP4 QEMU证据。
+- 默认production init profile现为`generic`，artifact不包含Experimental Device Catalog、COM2/VGA marker或child payload；
+  `q35-acceptance`是独立构建/运行personality，继续验证Catalog、COM2 PIO/IRQ和Bochs VGA MMIO claim lifecycle。profile已
+  编入`OBJ_VARIANT`、config stamp、artifact checker和production smoke合同。
 - waitset blocked thread death测试发现并关闭了真实lookup-reference泄漏：blocking syscall将lookup owner交给
   wait operation context，正常返回与thread death共用释放路径。当前唯一未完成的Phase 6归档项是clean milestone
   snapshot；工作树仍dirty/uncommitted，必须提交并在clean tree执行`make milestone-snapshot`，不能把本轮结果冒充归档证据。
@@ -109,10 +121,9 @@
   的退出不能长期依赖`strong_refs == 0`推导，应引入显式construction owner/abort ownership。
 - Memory accounting：`RESOURCE_COMMITTED_PAGES`当前按mapping计费而非backing-page commit计费；应把account ownership
   固定在memory object backing上，共享mapping不能重复计算同一物理页。
-- IRQ/CPU：external vector unregister只等待已进入handler的CPU，不证明LAPIC IRR中的旧delivery已drain；vector不得在
-  hardware quiescence前复用。xAPIC ICR发送也需要本CPU串行化，fatal IST需要建立可靠kernel GS。
-- Boot/paging：early direct map仍按`max_phys`连续填充firmware mapping之间的洞；应迁移到presence-aware sparse map。
-  通用production init还绑定QEMU COM2/Bochs VGA acceptance personality，应拆成generic init与platform profile。
+- IRQ/CPU：当前通过永久vector quarantine阻断旧delivery ABA，尚未实现可证明安全的LAPIC IRR/ISR与IOAPIC remote-IRR
+  certified reclaim。因此同一启动最多完成63个动态硬件IRQ route生命周期；权威active长压测调整为63轮，不能通过时间
+  延迟或测试后门恢复不安全复用。
 - Reaper/account：process finalizer内部work尚未按mapping/capability quantum真正受budget限制；resource account最后release
   也应断言全部usage归零。上述项目需要结构化迁移和确定性Gate，不应通过增大timeout、忽略cleanup错误或保留legacy
   fallback来规避。

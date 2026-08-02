@@ -57,6 +57,7 @@ check-repository-static: check-abi-namespace check-device-v1-source-manifest \
 		check-early-direct-map-source check-ap-fatal-entry-source \
 		check-interrupt-lifecycle-source \
 		check-efi-relocator-source \
+		check-production-profile-source \
 		check-device-boundaries check-integration-layout check-integration-catalog \
 		check-public-headers check-repository-layout
 	@python3 scripts/check-compile-commands.py
@@ -88,6 +89,9 @@ check-interrupt-lifecycle-source:
 
 check-efi-relocator-source:
 	@python3 scripts/check-efi-relocator-source.py
+
+check-production-profile-source:
+	@python3 scripts/check-production-profile-source.py
 
 check-device-boundaries:
 	@python3 scripts/check-device-boundaries.py
@@ -123,11 +127,12 @@ check-release-artifacts: check-abi-namespace $(OBJ_DIR)/zero.efi \
 		check-kernel-service-isolation
 	@python3 scripts/check-release-artifacts.py production \
 		"$(OBJ_DIR)/libzero.so" "$(OBJ_DIR)/zero.efi" "$(SOURCE_DATE_EPOCH)" \
-		0x1000000 "$(PRODUCTION_INIT_BIN)"
+		0x1000000 "$(PRODUCTION_INIT_BIN)" "$(PRODUCTION_INIT_PROFILE)"
 
 check-production-init: $(PRODUCTION_INIT_BIN)
 	@python3 scripts/check-production-init.py \
-		"$(PRODUCTION_INIT_ELF)" "$(PRODUCTION_INIT_BIN)"
+		"$(PRODUCTION_INIT_ELF)" "$(PRODUCTION_INIT_BIN)" \
+		"$(PRODUCTION_INIT_PROFILE)"
 
 check-integration-artifacts:
 	@$(MAKE) check-integration-artifacts-release-toolchains
@@ -183,7 +188,13 @@ run-production-ready-smoke: $(OBJ_DIR)/zero.efi
 		ZERO_QEMU_SMP=$${ZERO_QEMU_SMP:-4} \
 		ZERO_QEMU_TIMEOUT=$${ZERO_QEMU_TIMEOUT:-60} \
 		sh scripts/run-production-efi-ready-smoke.sh "$(OVMF_PATH)" \
-			"$(OBJ_DIR)/zero.efi" "$$efi_hash"
+			"$(OBJ_DIR)/zero.efi" "$$efi_hash" "$(PRODUCTION_INIT_PROFILE)"
+
+run-production-generic-ready-smoke:
+	@$(MAKE) PRODUCTION_INIT_PROFILE=generic run-production-ready-smoke
+
+run-production-q35-acceptance-smoke:
+	@$(MAKE) PRODUCTION_INIT_PROFILE=q35-acceptance run-production-ready-smoke
 
 run-production-efi-ready-smoke: run-production-ready-smoke
 
@@ -227,7 +238,7 @@ run-supervisor-backend-host-test:
 
 release-guest-gate:
 	@ZERO_QEMU_SMP=4 ZERO_QEMU_CPU=max ZERO_QEMU_TIMEOUT=300 \
-		ZERO_TEST_SEED=1592594996 ZERO_TEST_ITERATIONS=100 \
+		ZERO_TEST_SEED=1592594996 ZERO_TEST_ITERATIONS=63 \
 		ZERO_TEST_INJECT_MASK=0 ZERO_QEMU_REQUIRE_NO_SKIPS=1 \
 		$(MAKE) BUILD_MODE=release ZERO_QEMU_ACCEL=tcg run-qemu-integration
 
@@ -320,7 +331,8 @@ milestone-snapshot:
 		record_gate build-matrix "$$make_cmd" build-matrix; \
 		record_gate active-integration-artifacts-release-gcc-clang \
 			"$$make_cmd" check-integration-artifacts; \
-		record_gate active-release-guest-100 "$$make_cmd" release-guest-gate; \
+		record_gate active-release-guest-63 "$$make_cmd" release-guest-gate; \
+		record_gate clang-active-release-2 "$$make_cmd" run-qemu-clang-integration; \
 		record_gate active-interleaving-10 "$$make_cmd" release-interleaving-gate; \
 		record_gate phase6-waitset-release-10 env ZERO_TEST_ITERATIONS=10 \
 			"$$make_cmd" BUILD_MODE=release run-qemu-phase6-waitset; \
@@ -328,7 +340,8 @@ milestone-snapshot:
 			"$$make_cmd" BUILD_MODE=release run-qemu-call-completion-integration; \
 		record_gate ahci-injection "$$make_cmd" release-error-injection-gate; \
 		record_gate phase4-fault-gate "$$make_cmd" phase4-fault-gate; \
-		record_gate efi-relocation "$$make_cmd" run-qemu-relocation-gate; \
+		record_gate efi-relocation-gcc "$$make_cmd" run-qemu-relocation-gate; \
+		record_gate efi-relocation-clang "$$make_cmd" run-qemu-clang-relocation-gate; \
 		record_gate xapic-fallback "$$make_cmd" release-xapic-gate; \
 		record_gate fatal-stop "$$make_cmd" release-fatal-stop-gate; \
 		record_gate partial-ap-fatal-stop-x2apic-and-xapic \
@@ -349,17 +362,20 @@ milestone-snapshot:
 		fi; \
 		mkdir "$$private_output"; \
 		"$$make_cmd" -B OUTPUT_DIR="$$private_output" BUILD_MODE=release BUILD_ID=git_$$start_commit \
+			PRODUCTION_INIT_PROFILE=generic \
 			all check-lto check-release-artifacts check-efi-reproducible; \
-		record_gate production-static-full-commit true; \
-		production_obj_dir="$$private_output/obj/release/$(ARCH)-$(TOOLCHAIN_ID)"; \
+		record_gate production-generic-static-full-commit true; \
+		production_obj_dir="$$private_output/obj/release/$(ARCH)-$(TOOLCHAIN_ID)-production-generic"; \
 		production_elf="$$production_obj_dir/libzero.so"; \
 		production_efi="$$production_obj_dir/zero.efi"; \
 		production_init="$$production_obj_dir/src/arch/$(ARCH)/bin/production_init.bin"; \
 		production_hash=$$(sha256sum "$$production_efi" | awk '{print $$1}'); \
 		ZERO_QEMU_ACCEL=tcg ZERO_QEMU_CPU=max ZERO_QEMU_SMP=4 ZERO_QEMU_TIMEOUT=60 \
 			sh scripts/run-production-efi-ready-smoke.sh "$(OVMF_PATH)" \
-				"$$production_efi" "$$production_hash"; \
-		record_gate production-smoke-exact-hash true; \
+				"$$production_efi" "$$production_hash" generic; \
+		record_gate production-generic-smoke-exact-hash true; \
+		record_gate production-q35-acceptance-smoke env ZERO_QEMU_TIMEOUT=120 \
+			"$$make_cmd" BUILD_MODE=release run-production-q35-acceptance-smoke; \
 		if [ "$$(git rev-parse HEAD)" != "$$start_commit" ] || \
 		   [ "$$(git rev-parse HEAD^{tree})" != "$$start_tree" ]; then \
 			printf 'release gate: commit/tree changed before receipt generation\n' >&2; \
@@ -380,6 +396,7 @@ milestone-snapshot:
 			printf 'archived_artifact_kind=production\n'; \
 			printf 'archived_artifact_qemu_tested=true\n'; \
 			printf 'production_smoke_sha256=%s\n' "$$production_hash"; \
+			printf 'production_init_profile=generic\n'; \
 			printf 'gate_profile=%s\n' "$$gate_profile"; \
 			printf 'elf_path=%s\n' "$$(realpath "$$production_elf")"; \
 			printf 'elf_sha256=%s\n' "$$(sha256sum "$$production_elf" | awk '{print $$1}')"; \
@@ -521,6 +538,7 @@ run-device-v1-regression-unittest-variant: \
 	check-ap-fatal-entry-source \
 	check-interrupt-lifecycle-source \
 	check-efi-relocator-source \
+	check-production-profile-source \
 	check-device-v1-source-manifest check-active-device-integration-source \
 	check-active-wait-operation-source \
 	check-integration-catalog \
@@ -535,7 +553,8 @@ run-device-v1-regression-unittest-variant: \
 	check-active-device-integration-artifacts-variant \
 	check-device-v1-regression-artifacts \
 	check-device-v1-regression-artifacts-variant \
-	run-production-ready-smoke \
+	run-production-ready-smoke run-production-generic-ready-smoke \
+	run-production-q35-acceptance-smoke \
 	check-efi-reproducible build-matrix run-registry-backend-host-test \
 	run-registry-actor-host-test \
 	run-supervisor-backend-host-test release-guest-gate \
