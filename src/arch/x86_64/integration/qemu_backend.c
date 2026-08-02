@@ -6,7 +6,7 @@
 #define QEMU_TEST_PASS 0
 #define QEMU_TEST_FAIL 1
 #define QEMU_TEST_PANIC 3
-#define QEMU_SERIAL_DRAIN_SPINS 100000000U
+#define QEMU_SERIAL_DRAIN_SPINS 1000000U
 
 static void qemu_serial_log_drain(void) {
 	/* Let QEMU's chardev logfile consume the final completion marker. */

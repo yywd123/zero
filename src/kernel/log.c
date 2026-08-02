@@ -13,6 +13,7 @@ static char log_buf[LOG_BUF_SIZE] __attribute__((aligned(64)));
 static uint32_t log_head = 0;
 static uint32_t nr_rotated = 0;
 static irq_spinlock_t log_lock = {0};
+static irq_spinlock_t log_output_lock = {0};
 static char log_flush_buf[LOG_BUF_SIZE] __attribute__((aligned(64)));
 static uint32_t log_flush_active;
 
@@ -63,6 +64,7 @@ static void log_flush_end(void) {
 
 void log_flush(void) {
 	if(!log_flush_begin()) return;
+	irq_flags_t output_flags = irq_spinlock_acquire(&log_output_lock);
 	console_t *consoles[CONSOLE_SNAPSHOT_CAPACITY];
 	size_t count = console_snapshot(consoles, CONSOLE_SNAPSHOT_CAPACITY);
 	size_t length = ringbuf_snapshot();
@@ -70,6 +72,7 @@ void log_flush(void) {
 		console_write(consoles[i], log_flush_buf, length);
 		console_release(consoles[i]);
 	}
+	irq_spinlock_release(&log_output_lock, output_flags);
 	log_flush_end();
 }
 
@@ -88,12 +91,14 @@ int printk(const char *fmt, ...) {
 	ringbuf_write(buf, n);
 	irq_spinlock_release(&log_lock, irq_flags);
 
+	irq_flags_t output_flags = irq_spinlock_acquire(&log_output_lock);
 	console_t *consoles[CONSOLE_SNAPSHOT_CAPACITY];
 	size_t count = console_snapshot(consoles, CONSOLE_SNAPSHOT_CAPACITY);
 	for(size_t i = 0; i < count; ++i) {
 		console_write(consoles[i], buf, (size_t)n);
 		console_release(consoles[i]);
 	}
+	irq_spinlock_release(&log_output_lock, output_flags);
 
 	return n;
 }
