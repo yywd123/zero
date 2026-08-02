@@ -390,6 +390,10 @@ QEMU/q35/OVMF Gate 不替代以下外部证据：
   旧client只在原listener返回closed/revoked错误后退出。随后同一COM2构造路径重新claim并以expected previous generation 1
   发布generation 2，新client要求minimum generation 2并输出`uart-u3-pass\n`。q35权威COM2 sink要求两条payload各恰好一次，
   generic personality要求均不存在。
+- resident supervisor迁移的通用基础已建立：`supervisor_runtime`在Registry provider-dead之后、unenroll之前提供可选的
+  slot-aware `service_reconcile` hook；Device claim spawn helper可在ownership transfer后等待owner-death terminal并按
+  receipt forget/close、control close、status unmap/close顺序可重试回收，且绝不发送control revoke。当前U3真实路径已改用
+  该helper，GCC/Clang host `38/38`及generic/q35 production smoke保持PASS。
 - 下一步将两代演示收敛为长期resident supervisor管理：把COM2 process/claim/Registry cleanup纳入统一runtime slot，补连续请求、
   backoff/restart budget和production resident waitset，而不是继续扩展boot-time顺序smoke。
 - UART纵切用于检验Device、Waitset、Registry和Supervisor的真实组合；期间冻结Device epoch 1、Call、Waitset和

@@ -1712,17 +1712,14 @@ static void production_experimental_com2_generation(production_state_t *state,
 				|| owner_released.revoke_reason != 6) fail(0x15f);
 		production_child_finish(state, &serial_client, CLIENT_AUDIT_COOKIE,
 			0x170);
-		if(zero_experimental_device_receipt_forget(child.receipt) != 0)
-			fail(0x171);
+		if(device_claim_spawn_owner_dead_cleanup(&context.claim,
+				&device_com2_claim_ops, &context) != 0) fail(0x171);
+		device_com2_sync_claim(&context);
 		child.request_receive = 0;
 		child.reply_send = 0;
 		child.descriptor_slice = 0;
 		child.descriptor_memory = 0;
-		device_close(&child.receipt, 0x172);
-		device_close(&child.control, 0x173);
 		device_close(&view.handle, 0x174);
-		if(zero_memory_unmap(child.status_memory) != 0) fail(0x175);
-		device_close(&child.status_memory, 0x176);
 		device_close(&child.process, 0x177);
 		return;
 	}
