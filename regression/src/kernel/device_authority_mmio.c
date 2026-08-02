@@ -99,28 +99,32 @@ static void synthetic_page_table_unlock(address_space_t *address_space,
 }
 
 static int synthetic_mmio_map_physical(address_space_t *address_space,
-		uintptr_t vaddr, uintptr_t paddr, size_t length, bool writable) {
+		uintptr_t vaddr, uintptr_t paddr, size_t length, bool writable,
+		paging_reclaim_batch_t *reclaim, size_t *out_mutated_length) {
+	*out_mutated_length = 0;
 #ifdef ZERO_HOST_TEST
+	(void)reclaim;
 	const device_test_backend_t *backend = device_test_backend_get();
-	if(backend->map_physical)
-		return backend->map_physical(address_space, vaddr, paddr, length, writable);
-	return -ENOTSUP;
+	int ret = backend->map_physical
+		? backend->map_physical(address_space, vaddr, paddr, length, writable)
+		: -ENOTSUP;
+	if(ret == 0) *out_mutated_length = length;
+	return ret;
 #else
 	size_t mapped = 0;
 	for(; mapped < length; mapped += MEM_4K) {
 		int ret = paging_map_user_physical_uc_nx_unlocked(address_space->pgd,
 			vaddr + mapped, paddr + mapped, writable);
 		if(ret == 0) continue;
-		paging_reclaim_batch_t reclaim;
-		paging_reclaim_batch_init(&reclaim);
+		*out_mutated_length = mapped;
 		while(mapped > 0) {
 			mapped -= MEM_4K;
 			(void)paging_unmap_unlocked(address_space->pgd, vaddr + mapped,
-				&reclaim);
+				reclaim);
 		}
-		paging_reclaim_batch_release(&reclaim);
 		return ret;
 	}
+	*out_mutated_length = length;
 	return 0;
 #endif
 }
@@ -270,17 +274,22 @@ int device_mmio_map(process_t *process,
 	bool operation_started = active;
 	int ret = active ? 0 : -EKEYREVOKED;
 	irq_flags_t page_flags = synthetic_page_table_lock(&process->address_space);
+	paging_reclaim_batch_t map_reclaim;
+	paging_reclaim_batch_init(&map_reclaim);
+	size_t map_mutated_length = 0;
 	if(ret == 0) ret = synthetic_mmio_map_physical(&process->address_space,
 		vaddr, mapping->paddr, length,
-		(protections & DEVICE_MMIO_PROT_WRITE) != 0);
+		(protections & DEVICE_MMIO_PROT_WRITE) != 0, &map_reclaim,
+		&map_mutated_length);
 	if(ret == 0) {
 		mapping->mapped = true;
 		address_space_mapping_publish_locked(&mapping->common);
 	}
 	synthetic_page_table_unlock(&process->address_space, page_flags);
+	for(size_t offset = 0; offset < map_mutated_length; offset += MEM_4K)
+		paging_flush_tlb(process->address_space.pgd, vaddr + offset);
+	paging_reclaim_batch_release(&map_reclaim);
 	if(ret == 0) {
-		for(size_t offset = 0; offset < length; offset += MEM_4K)
-			paging_flush_tlb(process->address_space.pgd, vaddr + offset);
 		ret = capability_install(&process->capabilities, &mapping->object,
 			rights, capability_flags, out_handle);
 	}
@@ -416,17 +425,6 @@ static int synthetic_mmio_resource_lookup(process_t *process,
 	return ret;
 }
 
-static int synthetic_mmio_mapping_lookup(process_t *process,
-		cap_handle_t handle, synthetic_device_mapping_t **out_mapping) {
-	*out_mapping = NULL;
-	kobject_t *base = NULL;
-	int ret = capability_lookup(&process->capabilities, handle,
-		KOBJECT_TYPE_DEVICE_MMIO_MAPPING, CAP_RIGHT_DEVICE_MMIO_UNMAP, &base);
-	if(ret == 0) *out_mapping = container_of(base,
-		synthetic_device_mapping_t, object);
-	return ret;
-}
-
 int64_t device_mmio_map_syscall(process_t *process,
 		cap_handle_t handle, uintptr_t user_descriptor) {
 	syscall_device_mmio_map_descriptor_t descriptor;
@@ -447,9 +445,14 @@ int64_t device_mmio_map_syscall(process_t *process,
 }
 
 int device_mmio_unmap_syscall(process_t *process, cap_handle_t handle) {
-	synthetic_device_mapping_t *mapping = NULL;
-	int ret = synthetic_mmio_mapping_lookup(process, handle, &mapping);
-	if(ret == 0) ret = device_mmio_unmap(mapping);
-	if(mapping) kobject_put(&mapping->object);
+	capability_detach_t detach;
+	int ret = capability_consume(&process->capabilities, handle,
+		KOBJECT_TYPE_DEVICE_MMIO_MAPPING, CAP_RIGHT_DEVICE_MMIO_UNMAP,
+		NULL, &detach);
+	if(ret == 0) {
+		ret = device_mmio_unmap(container_of(detach.object,
+			synthetic_device_mapping_t, object));
+		capability_detach_release(&detach);
+	}
 	return ret;
 }

@@ -65,6 +65,24 @@ for path in (ROOT / "src").rglob("*.c"):
             violations.append(
                 f"{path.relative_to(ROOT)}: finish without frame completion for {operation}"
             )
+    for match in re.finditer(
+        r"static void\s+\w*deadline_expire\([^)]*\)\s*\{(.*?)\n\}",
+        text,
+        re.DOTALL,
+    ):
+        if "deadline_participant" in match.group(1) and "participant_settle" in match.group(1):
+            violations.append(
+                f"{path.relative_to(ROOT)}: deadline expiration settles participant before core detach"
+            )
+
+sched_text = (ROOT / "src/arch/x86_64/kernel/sched.c").read_text(errors="replace")
+blocked_assignment = sched_text.find("blocked_operation = thread->wait_operation;")
+if blocked_assignment != -1:
+    following = sched_text[blocked_assignment:blocked_assignment + 500]
+    if "wait_operation_get(blocked_operation)" not in following:
+        violations.append(
+            "src/arch/x86_64/kernel/sched.c: blocked operation escapes sched_lock without a reference"
+        )
 
 if violations:
     raise SystemExit(

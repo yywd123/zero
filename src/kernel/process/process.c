@@ -646,6 +646,22 @@ void process_retire(process_t *process) {
 	irq_spinlock_release(&process_reaper_lock, irq_flags);
 }
 
+void process_retire_after_active_release(process_t *process) {
+	if(!process) return;
+	/* A zero-ref process is already owned by the kobject or process reaper. */
+	if(!kobject_try_get(&process->object)) return;
+	irq_flags_t irq_flags = irq_spinlock_acquire(&process_reaper_lock);
+	if(process->reap_queued) {
+		irq_spinlock_release(&process_reaper_lock, irq_flags);
+		kobject_put(&process->object);
+		return;
+	}
+	process->reap_queued = true;
+	process->reap_reference_held = true;
+	list_append(&process_reaper_queue, &process->reap_node);
+	irq_spinlock_release(&process_reaper_lock, irq_flags);
+}
+
 static void process_retire_unreferenced(process_t *process) {
 	irq_flags_t irq_flags = irq_spinlock_acquire(&process_reaper_lock);
 	if(!process->reap_queued) {

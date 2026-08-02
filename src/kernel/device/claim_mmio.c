@@ -29,6 +29,7 @@ typedef struct device_claim_mmio_mapping {
 	cap_handle_t handle;
 	list_node_t claim_node;
 	capability_dependency_t close_dependency;
+	int last_unmap_error;
 	bool mapped;
 	uint8_t pool_slot;
 } device_claim_mmio_mapping_t;
@@ -107,29 +108,33 @@ static void mapping_release(kobject_t *base) {
 }
 
 static int map_pages(address_space_t *space, uintptr_t vaddr, uintptr_t paddr,
-		size_t length, bool writable) {
+		size_t length, bool writable, paging_reclaim_batch_t *reclaim,
+		size_t *out_mutated_length) {
+	*out_mutated_length = 0;
 #ifdef ZERO_HOST_TEST
+	(void)reclaim;
 	const device_test_backend_t *backend = device_test_backend_get();
-	return backend->map_physical
+	int ret = backend->map_physical
 		? backend->map_physical(space, vaddr, paddr, length, writable) : -ENOTSUP;
+	if(ret == 0) *out_mutated_length = length;
+	return ret;
 #else
 	size_t mapped = 0;
 	for(; mapped < length; mapped += MEM_4K) {
 		int ret = paging_map_user_physical_uc_nx_unlocked(space->pgd,
 			vaddr + mapped, paddr + mapped, writable);
 		if(ret == 0) continue;
-		paging_reclaim_batch_t reclaim;
-		paging_reclaim_batch_init(&reclaim);
+		*out_mutated_length = mapped;
 		while(mapped != 0) {
 			mapped -= MEM_4K;
 			int rollback = paging_unmap_unlocked(space->pgd, vaddr + mapped,
-				&reclaim);
+				reclaim);
 			if(rollback != 0 && rollback != -ENOENT)
 				panic("device claim MMIO: partial map rollback failed");
 		}
-		paging_reclaim_batch_release(&reclaim);
 		return ret;
 	}
+	*out_mutated_length = length;
 	return 0;
 #endif
 }
@@ -248,7 +253,8 @@ int device_claim_mmio_revoke_mappings(device_claim_authority_t *claim) {
 static void mapping_closed(void *context, int error) {
 	(void)error;
 	device_claim_mmio_mapping_t *mapping = context;
-	(void)unmap_mode(mapping, ADDRESS_SPACE_MAPPING_UNMAP_ACTIVE, false, false);
+	mapping->last_unmap_error = unmap_mode(mapping,
+		ADDRESS_SPACE_MAPPING_UNMAP_ACTIVE, false, false);
 }
 
 int64_t device_claim_mmio_map(process_t *process,
@@ -346,7 +352,7 @@ int64_t device_claim_mmio_map(process_t *process,
 					- (resource->detail.physical_base
 						+ resource->resource.granted_offset)) ret = -ERANGE;
 		else mapping->paddr = resource->detail.physical_base
-			+ resource->resource.granted_offset + request->resource_offset;
+			+ request->resource_offset;
 	}
 	if(ret == 0) {
 		list_init(&mapping->claim_node);
@@ -397,9 +403,13 @@ int64_t device_claim_mmio_map(process_t *process,
 	irq_flags_t page_flags = 0;
 	(void)reserved;
 #endif
+	paging_reclaim_batch_t map_reclaim;
+	paging_reclaim_batch_init(&map_reclaim);
+	size_t map_mutated_length = 0;
 	if(ret == 0) ret = map_pages(&process->address_space, mapping->vaddr,
 		mapping->paddr, mapping->length,
-		(request->protections & ZERO_EXPERIMENTAL_DEVICE_MMIO_PROT_WRITE) != 0);
+		(request->protections & ZERO_EXPERIMENTAL_DEVICE_MMIO_PROT_WRITE) != 0,
+		&map_reclaim, &map_mutated_length);
 	if(ret == 0) {
 		mapping->mapped = true;
 		address_space_mapping_publish_locked(&mapping->common);
@@ -407,9 +417,12 @@ int64_t device_claim_mmio_map(process_t *process,
 #ifndef ZERO_HOST_TEST
 	if(reserved) ranked_spinlock_release(&process->address_space.page_table_lock,
 		page_flags);
+	for(size_t offset = 0; offset < map_mutated_length; offset += MEM_4K)
+		paging_flush_tlb(process->address_space.pgd, mapping->vaddr + offset);
 #else
 	(void)page_flags;
 #endif
+	paging_reclaim_batch_release(&map_reclaim);
 	cap_handle_t handle = CAP_HANDLE_INVALID;
 	capability_publication_transaction_t publication;
 	cap_handle_t installs[CAP_PUBLICATION_MAX_INSTALLS];
@@ -473,14 +486,15 @@ int64_t device_claim_mmio_map_syscall(process_t *process,
 
 int64_t device_claim_mmio_unmap_syscall(process_t *process,
 		cap_handle_t mapping_handle) {
-	kobject_t *base = NULL;
-	int ret = capability_lookup(&process->capabilities, mapping_handle,
+	capability_detach_t detach;
+	int ret = capability_consume(&process->capabilities, mapping_handle,
 		KOBJECT_TYPE_DEVICE_CLAIM_MMIO_MAPPING,
-		ZERO_EXPERIMENTAL_DEVICE_MMIO_MAPPING_RIGHT_UNMAP, &base);
-	if(ret == 0) ret = unmap_mode(container_of(base,
-		device_claim_mmio_mapping_t, object), ADDRESS_SPACE_MAPPING_UNMAP_ACTIVE,
-		false, false);
-	if(base) kobject_put(base);
-	if(ret == 0) ret = capability_close(&process->capabilities, mapping_handle);
+		ZERO_EXPERIMENTAL_DEVICE_MMIO_MAPPING_RIGHT_UNMAP, NULL, &detach);
+	if(ret == 0) {
+		device_claim_mmio_mapping_t *mapping = container_of(detach.object,
+			device_claim_mmio_mapping_t, object);
+		ret = mapping->last_unmap_error;
+		capability_detach_release(&detach);
+	}
 	return ret;
 }

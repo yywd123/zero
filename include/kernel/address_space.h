@@ -76,9 +76,18 @@ typedef struct address_space_user_range_reservation {
 	bool active;
 } address_space_user_range_reservation_t;
 
+typedef struct address_space_user_range {
+	uintptr_t vaddr;
+	size_t size;
+} address_space_user_range_t;
+
 int address_space_user_range_stabilize(address_space_t *address_space,
 	uintptr_t vaddr, size_t size, uint32_t access,
 	address_space_user_range_reservation_t *reservation);
+/* Validate multiple ranges while holding one user-return writer reservation. */
+int address_space_user_ranges_stabilize(address_space_t *address_space,
+	const address_space_user_range_t *ranges, size_t range_count,
+	uint32_t access, address_space_user_range_reservation_t *reservation);
 void address_space_user_range_release(
 	address_space_user_range_reservation_t *reservation);
 

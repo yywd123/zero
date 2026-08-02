@@ -13,10 +13,7 @@ static int operation_begin(device_claim_pio_resource_object_t *resource,
 			|| offset > resource->resource.granted_length
 			|| width > resource->resource.granted_length - offset
 			|| resource->detail.base > UINT16_MAX
-			|| resource->resource.granted_offset > UINT16_MAX
-				- resource->detail.base
-			|| offset > UINT16_MAX - resource->detail.base
-				- resource->resource.granted_offset)
+			|| offset > UINT16_MAX - resource->detail.base)
 		return -ERANGE;
 	uint32_t width_bit = width == 1 ? ZERO_EXPERIMENTAL_DEVICE_PIO_WIDTH_8
 		: width == 2 ? ZERO_EXPERIMENTAL_DEVICE_PIO_WIDTH_16
@@ -32,8 +29,7 @@ static int operation_begin(device_claim_pio_resource_object_t *resource,
 	else if(claim->active_operations == UINT32_MAX) ret = -EOVERFLOW;
 	else claim->active_operations++;
 	raw_spinlock_release(&claim->operation_lock);
-	if(ret == 0) *out_port = (uint16_t)(resource->detail.base
-		+ resource->resource.granted_offset + offset);
+	if(ret == 0) *out_port = (uint16_t)(resource->detail.base + offset);
 	return ret;
 }
 

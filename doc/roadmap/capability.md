@@ -129,7 +129,8 @@ object/peer dead
 - 每次 lookup 都必须验证 generation。
 - 每次 operation 都必须验证真实 object type 和 requested right。
 - user-supplied rights 只能表示请求子集，不能覆盖 entry rights。
-- cap table entry 持有有效 object reference；entry 清除前必须按生命周期释放 reference。
+- live derivation node持有有效object strong reference；entry只记录node当前位置和本地
+  rights/flags。清除entry后，node在仍有children、dependency或detach owner时继续存活。
 - slot 在并发 lookup 未稳定完成前不得复用。
 - close/revoke 与 operation start 的竞争必须由原子 entry state 决定唯一结果。
 - stale handle 永远不能命中复用 slot 中的新 capability incarnation。
@@ -296,7 +297,7 @@ revoke
 #### Close
 
 - close 使当前 process 的指定 cap entry 不再可用于新 operation。
-- close 释放该 entry 持有的 object reference 和附属 lease/derivation reference。
+- close摘除当前entry location；只有node满足prune条件时才释放node持有的object reference。
 - close 不等于销毁 object；object 由所有 references 的总生命周期决定。
 - close 与正在开始的 operation 竞争时，由 entry synchronization 决定 operation 获得稳定 reference 或返回 closed/stale。
 
@@ -319,7 +320,8 @@ revoke
 #### Move to Target
 
 - move 把 source capability 的 authority 原子转移到目标 process 新 entry。
-- move 成功后 source entry 关闭并改变 generation/incarnation state，旧 source handle 失效。
+- move成功后source slot保留本generation的stale终止语义，target获得自己的slot generation；
+  derivation node identity和`authority_incarnation`保持不变，旧source handle失效。
 - move 失败时 source capability 必须保持原样有效。
 - move 不能通过失败/重试产生两个成功 target entries。
 - move 可以同时 attenuation；目标 rights/flags 不得比 source 更宽。
@@ -392,7 +394,7 @@ Phase 3 endpoint attachment 需要内核内部 batch prepare/reserve/commit/abor
 lineage node 位于 message escrow。一个 node 任意时刻只有一个有效 location：
 
 ```text
-NONE
+NOWHERE
 TABLE(table, slot)
 ESCROW(message, attachment index)
 ```
@@ -495,11 +497,12 @@ ESCROW(message, attachment index)
 
 ### 未决问题
 
-- duplicate 是否默认继承 transferable flag，还是必须显式请求并验证。
 - target install authority 由 target process capability right 还是专用 cap-space capability 表达。
 - syscall 直接跨 process transfer 与仅通过 IPC attachment transfer 是否都开放。
 - target slot 由内核选择，还是允许 receiver 预留指定 slot。
-- operation-safe reference 是 entry pin、object ref 还是二者组合。
+
+当前实现中duplicate/derive/move均由caller显式请求flags并验证为source flags子集；lookup在
+entry/derivation锁内取得临时object strong reference后才释放同步，不使用长期entry pin。
 
 ## Capability Derivation Tree 与 Recursive Revoke
 
@@ -580,7 +583,7 @@ validate revoke authority
 
 - 持有普通使用 rights 不自动允许 revoke siblings/children。
 - 创建派生 capability 时，source lineage 保留对 descendants 的 revoke relationship。
-- 用户可调用 revoke 仍需 entry 中明确 `REVOKE`/`MANAGE_DESCENDANTS` 类 authority；具体 rights 名称后续确认。
+- 用户可调用revoke需要`CAP_RIGHT_REVOKE`和`CAP_ENTRY_REVOCABLE`同时成立。
 - lease owner、device claim owner、debug manager 等可以通过其 root/parent authority revoke 派生 subtree。
 - child 不能 revoke ancestor 或 sibling，除非另有独立 capability 授权。
 
@@ -650,11 +653,12 @@ derivation tree 必须有界：
 
 ### 未决问题
 
-- derivation tree 使用 parent pointer + child list、revocation epoch/token，还是混合结构。
-- revoke syscall 默认等待到所有 cap entries detached，还是只等待 logical revoke 和 hardware safety barriers。
 - process-owned root authority 在 process death 时哪些 descendants自动 revoke，哪些作为独立 transferred authority 保留。
 - descendant quota 记在 source process、target process、tree owner 还是组合账户。
-- object destruction与最后 derivation node/reference 的精确顺序。
+
+当前实现使用parent pointer、child list和全局derivation lock；revoke同步摘除subtree全部entry/
+escrow location，锁外释放node reference。最后一个node/reference经`kobject_put()`进入deferred
+reaper。未来未决项是大subtree的bounded batching和object-specific hardware barrier接口。
 
 ## Kobject 公共生命周期与强引用
 
@@ -800,7 +804,7 @@ observer reference
 
 ### Capability Entry 与 Object Reference
 
-- 每个 occupied cap entry 持有一个 strong object reference。
+- 每个live derivation node持有一个strong object reference；occupied entry只是node的当前位置。
 - capability 存在保证 object memory 仍存在，不保证 object 仍为 LIVE。
 - close entry 释放该 entry 的 object reference，但不自动 shutdown 或 destroy object。
 - DEAD process/thread 可以由 supervisor 持有 inspect/wait capability，继续读取稳定 exit/fault record。

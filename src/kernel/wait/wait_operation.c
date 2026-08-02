@@ -161,8 +161,14 @@ bool wait_operation_get(wait_operation_t *operation) {
 
 void wait_operation_put(wait_operation_t *operation) {
 	if(!operation) return;
-	uint32_t remaining = atomic_sub_fetch(&operation->references, 1,
-		ATOMIC_ACQ_REL);
+	uint32_t references = atomic_load(&operation->references, ATOMIC_ACQUIRE);
+	while(1) {
+		if(references == 0) panic("wait operation: reference underflow");
+		if(atomic_compare_exchange_weak(&operation->references, &references,
+				references - 1, ATOMIC_ACQ_REL, ATOMIC_ACQUIRE))
+			break;
+	}
+	uint32_t remaining = references - 1;
 	if(remaining != 0) return;
 	uint32_t expected = 0;
 	if(!atomic_compare_exchange_strong(&operation->retire_queued, &expected, 1,

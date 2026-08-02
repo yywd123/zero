@@ -298,6 +298,7 @@ void ipcbuf_detach_address_space(address_space_t *address_space) {
 	if(state != ADDRESS_SPACE_DRAINING && state != ADDRESS_SPACE_QUIESCENT)
 		panic("ipcbuf: detach requires draining address space state=%u", state);
 
+	address_space_exclude_user_return(address_space);
 	while(1) {
 		ipcbuf_entry_t *entry = NULL;
 		uintptr_t vaddr = 0;
@@ -320,7 +321,7 @@ void ipcbuf_detach_address_space(address_space_t *address_space) {
 		}
 		if(!entry) {
 			ranked_spinlock_release(&ipcbuf_lock, irq_flags);
-			return;
+			break;
 		}
 
 		irq_flags_t page_table_irq_flags = ranked_spinlock_acquire(
@@ -341,4 +342,5 @@ void ipcbuf_detach_address_space(address_space_t *address_space) {
 		entry->unmapping = false;
 		ranked_spinlock_release(&ipcbuf_lock, irq_flags);
 	}
+	address_space_allow_user_return(address_space);
 }

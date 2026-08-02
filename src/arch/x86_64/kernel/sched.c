@@ -768,7 +768,11 @@ int thread_terminate(thread_t *thread) {
 		reschedule = true;
 	} else if(thread->state == THREAD_BLOCKED) {
 		wait_lock = thread->wait_lock;
-		if(!wait_lock) blocked_operation = thread->wait_operation;
+		if(!wait_lock && thread->wait_operation) {
+			blocked_operation = thread->wait_operation;
+			if(!wait_operation_get(blocked_operation))
+				panic("sched: blocked operation lost under scheduler lock");
+		}
 		reschedule = thread->running_cpu != THREAD_CPU_NONE;
 	}
 	ranked_spinlock_release(&sched_lock, irq_flags);
@@ -779,6 +783,7 @@ int thread_terminate(thread_t *thread) {
 			WAIT_RESULT_THREAD_DEATH, 0);
 		/* A source may already own terminal while its runnable commit is pending. */
 		(void)sched_wait_operation_wake(blocked_operation);
+		wait_operation_put(blocked_operation);
 	}
 
 #if defined(QEMU_INTEGRATION_TEST) \

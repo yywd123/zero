@@ -159,6 +159,8 @@ void process_complete_exit_deferred(list_node_t *completions);
  */
 int process_finalize_if_quiescent(process_t *process);
 void process_retire(process_t *process);
+/* Last address-space active-ref handoff may race zero strong-ref ownership. */
+void process_retire_after_active_release(process_t *process);
 void process_reap(size_t budget);
 
 /* 在 creator capability table 中创建一个 inert process capability。 */

@@ -327,10 +327,23 @@ typedef struct publication_record {
 	bool inside_lock;
 } publication_record_t;
 
+typedef struct publication_terminal_record {
+	uint32_t calls;
+	int error;
+	bool outside_lock;
+} publication_terminal_record_t;
+
 static void publication_publish(void *context) {
 	publication_record_t *record = context;
 	record->calls++;
 	record->inside_lock = capability_lock_depth != 0;
+}
+
+static void publication_terminal(void *context, int error) {
+	publication_terminal_record_t *record = context;
+	record->calls++;
+	record->error = error;
+	record->outside_lock = capability_lock_depth == 0;
 }
 
 static int lookup_slice_error(capability_table_t *table, cap_handle_t handle) {
@@ -526,6 +539,9 @@ static bool capability_publication_admission_test(uint64_t rights) {
 	test_slice_init(&target_output);
 	capability_publication_reservation_set_t set;
 	capability_publication_reservation_set_init(&set);
+	publication_terminal_record_t terminal = {0};
+	capability_publication_reservation_set_set_terminal(&set,
+		publication_terminal, &terminal);
 	capability_publication_transaction_t propose;
 	capability_publication_init(&propose);
 	TEST_CHECK(capability_publication_add_install(&propose, &manager,
@@ -564,6 +580,8 @@ static bool capability_publication_admission_test(uint64_t rights) {
 	TEST_CHECK(capability_publication_admit(&commit, publication_publish,
 		&admission) == -EINPROGRESS);
 	capability_publication_abort_admitted(&commit, -ECANCELED);
+	TEST_CHECK(terminal.calls == 1 && terminal.error == -ECANCELED
+		&& terminal.outside_lock);
 	TEST_CHECK(lookup_slice_error(&manager, visible[0]) == -ECANCELED);
 	TEST_CHECK(lookup_slice_error(&manager, future[0]) == -ECANCELED);
 	TEST_CHECK(lookup_slice_error(&target, future[1]) == -ECANCELED);

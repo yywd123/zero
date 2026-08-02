@@ -48,6 +48,10 @@
   operation/resource-domain account记账；Call finite deadline先reserve quota/global capacity，在Endpoint acceptance前以
   deadline lock原子确认未过期，commit成功并释放Endpoint/capability锁后才激活timer；Waitset descriptor与records按
   覆盖页合并或分别stabilize，不再要求两个合法输出区域之间的页洞可写。
+- 后续基础复查修正了该output实现本身的writer递归问题：descriptor与records现在通过一次multi-range
+  stabilization取得单一user-return writer，不再对同一address space连续取得两个writer。`ipcbuf` process-teardown
+  detach也纳入同一writer协议，不能在已stabilize的copy期间绕过gate清除PTE。当前stabilize仍只是mapping-mutation
+  gate，不是page pin或跨段用户可见原子事务。
 - Integration harness已完成按production module拆分：`src/integration/tests/<module>.c`各自导出suite，catalog只组合
   suite/profile并用显式ordered names保持历史56项seed重放顺序；x86-64 NASM guest位于
   `src/arch/x86_64/bin/integration/<module>/`。runner依赖platform-neutral environment/backend contract，QEMU
@@ -61,6 +65,14 @@
 - 最新收口候选额外通过GCC/Clang production build、GCC host `37/37`、repository static Gate，以及Release focused
   Waitset `6/6`和Call/Completion `2/2`，两条lane均pages `133/133`。Deadline host回归覆盖reserve在accept前不可过期、
   accept后按原absolute time触发和pre-accept detach；静态Gate禁止production adapter在finish后绕过frame cleanup。
+- 基础生命周期复查又关闭了四类确定性缺陷：远端thread terminate在`sched_lock`外使用pointer wait operation前取得
+  临时reference；deadline expire callback不再在deadline core完成`EXPIRING -> DETACHED`前释放嵌入node的participant；
+  最后address-space active ref可把零strong-ref、allocation-owned process安全交回既有reaper；publication transaction
+  导致reservation set进入`ABORTED`时也会在capability锁外恰好一次投递terminal callback。
+- Device基础路径已迁移两项过时语义：production与Device V1 regression MMIO unmap都以`capability_consume()`原子选出
+  唯一winner，不再`lookup -> unmap -> close`；非零grant offset只在manifest detail base中应用一次，MMIO/PIO operation
+  不再越过physical registry claim。MMIO map成功或partial rollback后均先完成所有曾发布VA的remote TLB shootdown，
+  rollback收集的page-table pages在ACK后才归还allocator。
 - waitset blocked thread death测试发现并关闭了真实lookup-reference泄漏：blocking syscall将lookup owner交给
   wait operation context，正常返回与thread death共用释放路径。当前唯一未完成的Phase 6归档项是clean milestone
   snapshot；工作树仍dirty/uncommitted，必须提交并在clean tree执行`make milestone-snapshot`，不能把本轮结果冒充归档证据。
@@ -85,7 +97,25 @@
   Catalog/Scan/View、Proposal/Receipt、atomic claim commit、typed PIO/MMIO/IRQ authority和production Catalog
   bootstrap；旧实现只作为机制回归基线保留。
 - Device V1的`V1`名称标识被取代合同本身，不代表当前ABI版本。其public exposure、production source、
-  syscall dispatch、init/reaper和artifact symbols均已隔离；剩余实现与fixture将继续物理迁入`regression/`。
+  syscall dispatch、init/reaper和artifact symbols均已隔离；实现与fixture现已物理位于`regression/`，active tree只保留
+  generic weak hook和条件构建接缝。构建系统禁止Device V1 regression与非integration artifact组合。
+
+## 基础迁移阻塞项
+
+- Capability/output：Endpoint receive、Call receive和Device discovery仍在kernel commit前把future handle写入用户buffer；
+  失败会留下不可使用的ghost output。下一步必须引入RAM-only、backing-pinned的`user_output_transaction`或immutable
+  kernel result object，不能改成commit后再执行可失败copy。
+- Process ownership：内嵌capability table中的process/thread/waitset对象仍可能形成strong-reference cycle；inert process
+  的退出不能长期依赖`strong_refs == 0`推导，应引入显式construction owner/abort ownership。
+- Memory accounting：`RESOURCE_COMMITTED_PAGES`当前按mapping计费而非backing-page commit计费；应把account ownership
+  固定在memory object backing上，共享mapping不能重复计算同一物理页。
+- IRQ/CPU：external vector unregister只等待已进入handler的CPU，不证明LAPIC IRR中的旧delivery已drain；vector不得在
+  hardware quiescence前复用。xAPIC ICR发送也需要本CPU串行化，fatal IST需要建立可靠kernel GS。
+- Boot/paging：early direct map仍按`max_phys`连续填充firmware mapping之间的洞；应迁移到presence-aware sparse map。
+  通用production init还绑定QEMU COM2/Bochs VGA acceptance personality，应拆成generic init与platform profile。
+- Reaper/account：process finalizer内部work尚未按mapping/capability quantum真正受budget限制；resource account最后release
+  也应断言全部usage归零。上述项目需要结构化迁移和确定性Gate，不应通过增大timeout、忽略cleanup错误或保留legacy
+  fallback来规避。
 
 - Phase 0 并发基础、Phase 1 最小 Ring 3 和 Phase 2 capability/多线程代码候选已经完成。
 - Phase 3 clean commit `f58ca021186dadab535547077a1c2e1b4e395d56` 的软件与 QEMU Gate 为 **PASS**。

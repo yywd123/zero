@@ -168,7 +168,7 @@ void address_space_release_active(address_space_t *address_space) {
 					|| state == ADDRESS_SPACE_QUIESCENT)
 				&& process_state_load(owner) == PROCESS_DYING
 				&& atomic_load(&owner->thread_count, ATOMIC_ACQUIRE) == 0)
-			process_retire(owner);
+			process_retire_after_active_release(owner);
 	}
 	atomic_store(&address_space->active_refs, references - 1, ATOMIC_RELEASE);
 	ranked_spinlock_release(&address_space->lifecycle_lock, irq_flags);
@@ -218,29 +218,56 @@ bool address_space_user_stack_range_ok(address_space_t *address_space,
 int address_space_user_range_stabilize(address_space_t *address_space,
 		uintptr_t vaddr, size_t size, uint32_t access,
 		address_space_user_range_reservation_t *reservation) {
-	if(!address_space || !reservation || access == 0
+	address_space_user_range_t range = {
+		.vaddr = vaddr,
+		.size = size,
+	};
+	return address_space_user_ranges_stabilize(address_space, &range, 1,
+		access, reservation);
+}
+
+int address_space_user_ranges_stabilize(address_space_t *address_space,
+		const address_space_user_range_t *ranges, size_t range_count,
+		uint32_t access, address_space_user_range_reservation_t *reservation) {
+	if(!address_space || !ranges || range_count == 0 || !reservation || access == 0
 			|| (access & ~USER_ACCESS_MASK))
 		return -EINVAL;
 #ifdef ZERO_HOST_TEST
-	if(test_user_range_backend.stabilize)
-		return test_user_range_backend.stabilize(address_space, vaddr, size,
-			access, reservation);
+	if(test_user_range_backend.stabilize) {
+		if(range_count == 1)
+			return test_user_range_backend.stabilize(address_space,
+				ranges[0].vaddr, ranges[0].size, access, reservation);
+		for(size_t i = 0; i < range_count; i++) {
+			address_space_user_range_reservation_t temporary = {0};
+			int ret = test_user_range_backend.stabilize(address_space,
+				ranges[i].vaddr, ranges[i].size, access, &temporary);
+			if(ret != 0) return ret;
+			if(test_user_range_backend.release)
+				test_user_range_backend.release(&temporary);
+		}
+		memset(reservation, 0, sizeof(*reservation));
+		return 0;
+	}
 #endif
-	if(!address_space_user_range_allowed(vaddr, size)) return -EINVAL;
+	for(size_t i = 0; i < range_count; i++)
+		if(!address_space_user_range_allowed(ranges[i].vaddr, ranges[i].size))
+			return -EINVAL;
 	memset(reservation, 0, sizeof(*reservation));
 	if(!address_space_try_reserve_operation(address_space)) return -EPIPE;
 	address_space_exclude_user_return(address_space);
 	irq_flags_t flags = ranked_spinlock_acquire(&address_space->page_table_lock);
-	uintptr_t page = vaddr & ~MEM_4KMASK;
-	uintptr_t last = (vaddr + size - 1) & ~MEM_4KMASK;
 	bool valid = true;
-	while(1) {
-		if(!paging_user_is_accessible(address_space->pgd, page, access)) {
-			valid = false;
-			break;
+	for(size_t i = 0; i < range_count && valid; i++) {
+		uintptr_t page = ranges[i].vaddr & ~MEM_4KMASK;
+		uintptr_t last = (ranges[i].vaddr + ranges[i].size - 1) & ~MEM_4KMASK;
+		while(1) {
+			if(!paging_user_is_accessible(address_space->pgd, page, access)) {
+				valid = false;
+				break;
+			}
+			if(page == last) break;
+			page += MEM_4K;
 		}
-		if(page == last) break;
-		page += MEM_4K;
 	}
 	ranked_spinlock_release(&address_space->page_table_lock, flags);
 	if(!valid) {
@@ -249,8 +276,8 @@ int address_space_user_range_stabilize(address_space_t *address_space,
 		return -EFAULT;
 	}
 	reservation->address_space = address_space;
-	reservation->vaddr = vaddr;
-	reservation->size = size;
+	reservation->vaddr = ranges[0].vaddr;
+	reservation->size = ranges[0].size;
 	reservation->active = true;
 	return 0;
 }

@@ -16,7 +16,7 @@ ORG 0x400000
 
 start:
 	and rsp, -16
-	sub rsp, 320
+	sub rsp, 4608
 	mov r12, rdi
 	mov r13, rsi
 
@@ -85,7 +85,8 @@ start:
 	test rax, rax
 	jnz failed
 
-	; wait descriptor at +192, records at +256
+	; Keep descriptor and records separated by a full unmapped-by-contract gap.
+	; The kernel must validate both ranges under one writer reservation.
 	lea r15, [rsp + 192]
 	mov dword [r15 + 0], 64
 	mov word [r15 + 4], 1
@@ -93,7 +94,7 @@ start:
 	mov qword [r15 + 8], 0
 	mov qword [r15 + 16], 0
 	mov qword [r15 + 24], 0
-	lea rax, [rsp + 256]
+	lea rax, [rsp + 4352]
 	mov [r15 + 32], rax
 	mov dword [r15 + 40], 2
 	mov dword [r15 + 44], 0
@@ -110,8 +111,8 @@ start:
 	jne failed
 	cmp dword [r15 + 48], 0
 	jne failed
-	mov rax, [rsp + 256]
-	mov rdx, [rsp + 272]
+	mov rax, [rsp + 4352]
+	mov rdx, [rsp + 4368]
 	cmp rax, 11
 	je .first_endpoint
 	cmp rax, 22

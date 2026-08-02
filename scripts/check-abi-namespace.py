@@ -16,6 +16,15 @@ EXPERIMENTAL_SYSCALL_RE = re.compile(
     re.MULTILINE,
 )
 EXPERIMENTAL_SYSCALL_MIN = 0x7F000000
+EXPERIMENTAL_SYSCALL_MAX = 0x7F00FFFF
+EXPERIMENTAL_AREAS = {
+    0x01: "device",
+    0x02: "construction",
+    0x03: "wait",
+    0x04: "memory_slice",
+    0x05: "endpoint",
+    0x06: "call",
+}
 
 
 def fail(message: str) -> None:
@@ -139,6 +148,12 @@ if len(experimental_syscalls) != len(set(experimental_syscalls)):
     fail("experimental syscall numbers are not unique")
 if any(number < EXPERIMENTAL_SYSCALL_MIN for number in experimental_syscalls):
     fail("experimental syscall overlaps the stable low-number namespace")
+if any(number > EXPERIMENTAL_SYSCALL_MAX for number in experimental_syscalls):
+    fail("experimental syscall does not use the 0x7f00aaoo encoding")
+for number in experimental_syscalls:
+    area = (number >> 8) & 0xFF
+    if area not in EXPERIMENTAL_AREAS:
+        fail(f"experimental syscall uses unregistered area 0x{area:02x}")
 
 abi_text = (ZERO_ROOT / "abi.h").read_text(encoding="utf-8")
 retired_wait_names = (

@@ -18,6 +18,12 @@ QEMU_WAIT_OPERATION_ONLY ?= 0
 QEMU_WAITSET_ONLY ?= 0
 QEMU_CALL_COMPLETION_ONLY ?= 0
 
+ifeq ($(ZERO_DEVICE_V1_REGRESSION),1)
+ifneq ($(QEMU_INTEGRATION_TEST),1)
+$(error ZERO_DEVICE_V1_REGRESSION=1 requires QEMU_INTEGRATION_TEST=1)
+endif
+endif
+
 GIT_DESCRIBE := $(shell git describe --tags --always --dirty 2>/dev/null || echo unknown)
 BUILD_ID ?= $(if $(GIT_DESCRIBE),$(subst -,_,git_$(GIT_DESCRIBE)),unknown)
 

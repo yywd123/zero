@@ -306,7 +306,6 @@ static void claim_irq_deadline_expire(void *context, uint64_t generation) {
 	if(wait->deadline_generation == generation
 			&& wait_operation_complete(&wait->operation, WAIT_RESULT_TIMEOUT, 0))
 		(void)sched_wait_operation_wake(&wait->operation);
-	(void)wait_operation_participant_settle(&wait->deadline_participant);
 }
 
 static void claim_irq_source_detach(

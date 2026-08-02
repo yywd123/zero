@@ -757,6 +757,19 @@ static bool device_claim_manifest_test(void) {
 		= (const void *)((const uint8_t *)first_resource + sizeof(*first_resource));
 	TEST_CHECK(first_detail->type
 		== ZERO_EXPERIMENTAL_DEVICE_RECORD_PROPOSAL_PIO_DETAIL);
+	claim_profile_fixture_t offset_fixture = claim_profile_valid();
+	offset_fixture.resources[0].requested_offset = 2;
+	offset_fixture.resources[0].requested_length = 4;
+	TEST_CHECK(device_claim_profile_parse(&offset_fixture, sizeof(offset_fixture),
+		&com2_profile) == 0);
+	TEST_CHECK(device_claim_manifest_build(&com2_view, &com2_profile, &proposal,
+		&manifest, 77, 1000, &plan) == 0);
+	first_resource = (const void *)(plan.records + 128 + 56);
+	const zero_experimental_device_pio_detail_record_t *offset_detail
+		= (const void *)((const uint8_t *)first_resource + sizeof(*first_resource));
+	TEST_CHECK(first_resource->granted_offset == 2
+		&& first_resource->granted_length == 4
+		&& offset_detail->base == 0x2fa && offset_detail->length == 4);
 	for(uint16_t i = 1; i < plan.install_count; i++)
 		TEST_CHECK(plan.installs[i - 1].tag < plan.installs[i].tag);
 

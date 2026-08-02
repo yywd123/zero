@@ -178,8 +178,11 @@ static int64_t test_address_space_last_release_handoff(void) {
 			|| !address_space_try_reserve_operation(&process->address_space)
 			|| !process_begin_exit(process, 0))
 		panic("test: last-release handoff prepare failed");
-	process_retire(process);
 	kobject_put(&process->object);
+	/* Move the zero-ref allocation through kobject release into the process
+	 * reaper, then force one busy pass while the active ref remains held. */
+	kobject_reap(CAP_TABLE_DEFAULT_QUOTA);
+	process_reap(1);
 	atomic_store(&last_release_reap_seen, 0, ATOMIC_RELAXED);
 	atomic_store(&last_release_reap_armed, 1, ATOMIC_RELEASE);
 	address_space_release_active(&process->address_space);

@@ -59,9 +59,10 @@ typedef struct capability_publication_cleanup {
 	list_node_t nodes;
 	list_node_t completed_dependencies;
 	kobject_t *consume_object;
-	capability_publication_terminal_t terminal;
-	void *terminal_context;
-	int terminal_error;
+	uint32_t terminal_count;
+	capability_publication_terminal_t terminals[2];
+	void *terminal_contexts[2];
+	int terminal_errors[2];
 } capability_publication_cleanup_t;
 
 static ranked_spinlock_t capability_derivation_lock =
@@ -84,9 +85,19 @@ static void capability_publication_cleanup_init(
 	list_init(&cleanup->nodes);
 	list_init(&cleanup->completed_dependencies);
 	cleanup->consume_object = NULL;
-	cleanup->terminal = NULL;
-	cleanup->terminal_context = NULL;
-	cleanup->terminal_error = 0;
+	cleanup->terminal_count = 0;
+}
+
+static void capability_publication_cleanup_add_terminal(
+		capability_publication_cleanup_t *cleanup,
+		capability_publication_reservation_set_t *set, int error) {
+	if(!cleanup || !set || !set->terminal) return;
+	if(cleanup->terminal_count >= 2)
+		panic("capability: publication terminal cleanup overflow");
+	uint32_t index = cleanup->terminal_count++;
+	cleanup->terminals[index] = set->terminal;
+	cleanup->terminal_contexts[index] = set->terminal_context;
+	cleanup->terminal_errors[index] = error;
 }
 
 static void capability_publication_cleanup_finish(
@@ -94,8 +105,9 @@ static void capability_publication_cleanup_finish(
 	capability_dependency_wake_completed(&cleanup->completed_dependencies);
 	capability_cleanup_nodes(&cleanup->nodes);
 	if(cleanup->consume_object) kobject_put(cleanup->consume_object);
-	if(cleanup->terminal)
-		cleanup->terminal(cleanup->terminal_context, cleanup->terminal_error);
+	for(uint32_t i = 0; i < cleanup->terminal_count; i++)
+		cleanup->terminals[i](cleanup->terminal_contexts[i],
+			cleanup->terminal_errors[i]);
 }
 #ifdef ZERO_HOST_TEST
 static capability_test_backend_t test_backend;
@@ -1831,6 +1843,8 @@ static void capability_publication_abort_transaction_locked(
 		}
 	}
 	if(transaction->future_set) {
+		capability_publication_cleanup_add_terminal(cleanup,
+			transaction->future_set, terminal_error);
 		transaction->future_set->count = transaction->future_count;
 		transaction->future_set->state = CAP_PUBLICATION_RESERVATION_ABORTED;
 		transaction->future_set->terminal_error = terminal_error;
@@ -1838,6 +1852,8 @@ static void capability_publication_abort_transaction_locked(
 	}
 	if(transaction->adopted_set
 			&& transaction->adopted_set->owner == transaction) {
+		capability_publication_cleanup_add_terminal(cleanup,
+			transaction->adopted_set, terminal_error);
 		transaction->adopted_set->state
 			= CAP_PUBLICATION_RESERVATION_ABORTED;
 		transaction->adopted_set->terminal_error = terminal_error;
@@ -1889,11 +1905,7 @@ static void capability_publication_abort_set_locked(
 		panic("capability: invalid publication reservation table set");
 	set->state = CAP_PUBLICATION_RESERVATION_ABORTED;
 	set->terminal_error = terminal_error;
-	if(cleanup && set->terminal) {
-		cleanup->terminal = set->terminal;
-		cleanup->terminal_context = set->terminal_context;
-		cleanup->terminal_error = terminal_error;
-	}
+	capability_publication_cleanup_add_terminal(cleanup, set, terminal_error);
 	capability_publication_transaction_t *adopter = set->owner;
 	set->owner = NULL;
 	irq_flags_t table_irq_flags[CAP_PUBLICATION_MAX_TABLES] = {0};

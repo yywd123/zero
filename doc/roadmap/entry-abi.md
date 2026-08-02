@@ -585,7 +585,9 @@ pointer、`size_t`、内部 enum 或 compiler-dependent bitfield。已知 versio
 内核已知最小尺寸，旧内核只复制并解释已知前缀，从而允许兼容尾部扩展；小于最小尺寸返回
 `-EINVAL`，超过 4096 bytes 返回 `-E2BIG`，未知 version 返回
 `-EPROTONOSUPPORT`，未知 flags 或非零 reserved 返回 `-EINVAL`。当前
-`THREAD_CREATE` V1 wire layout 是 72 bytes，字段全部为 `uint16_t/uint32_t/uint64_t`。
+当前Experimental Construction epoch 1的`THREAD_CREATE` request是96 bytes，精确layout以
+`include/zero/experimental/construction.h`为事实源。历史72-byte V1只存在于Phase 4 checkpoint，
+active dispatcher不接受双layout。
 
 `PROCESS_INSPECT` 和 `THREAD_INSPECT` 返回独立稳定编码，不返回 C 内部 enum ordinal。
 process 编码为 `INERT=1, ACTIVE=2, TERMINATING=3, EXITED=4`，其中内部

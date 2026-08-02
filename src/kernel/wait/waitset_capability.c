@@ -87,7 +87,6 @@ static void waitset_deadline_expire(void *opaque, uint64_t generation) {
 	wait_operation_t *operation = waitset_core_wait_operation(context->wait);
 	if(wait_operation_complete(operation, WAIT_RESULT_TIMEOUT, 0))
 		(void)sched_wait_operation_wake(operation);
-	(void)wait_operation_participant_settle(&context->deadline_participant);
 }
 
 static void waitset_context_drain(waitset_execution_context_t *context) {
@@ -400,8 +399,7 @@ int waitset_capability_wait_syscall(process_t *process, cap_handle_t handle,
 			? ZERO_EXPERIMENTAL_WAIT_WAITSET_RESULT_MORE : 0;
 		if(nonblock && scan.record_count == 0) ret = -EAGAIN;
 	}
-	address_space_user_range_reservation_t descriptor_reservation = {0};
-	address_space_user_range_reservation_t records_reservation = {0};
+	address_space_user_range_reservation_t output_reservation = {0};
 	uintptr_t records_end = 0;
 	uintptr_t descriptor_end = 0;
 	if(__builtin_add_overflow((uintptr_t)descriptor.records_address,
@@ -410,41 +408,25 @@ int waitset_capability_wait_syscall(process_t *process, cap_handle_t handle,
 				ZERO_EXPERIMENTAL_WAIT_WAITSET_WAIT_DESCRIPTOR_SIZE,
 				&descriptor_end))
 		ret = -EOVERFLOW;
-	uintptr_t descriptor_page_start = user_descriptor & ~MEM_4KMASK;
-	uintptr_t descriptor_page_end = (descriptor_end - 1) & ~MEM_4KMASK;
-	uintptr_t records_page_start = descriptor.records_address & ~MEM_4KMASK;
-	uintptr_t records_page_end = descriptor.record_count
-		? (records_end - 1) & ~MEM_4KMASK : records_page_start;
-	bool page_gap = records_page_start > descriptor_page_end
-		? records_page_start - descriptor_page_end > MEM_4K
-		: descriptor_page_start > records_page_end
-			&& descriptor_page_start - records_page_end > MEM_4K;
-	bool merge_outputs = descriptor.record_count && !page_gap;
-	if(ret == 0 && merge_outputs) {
-		uintptr_t output_start = user_descriptor < descriptor.records_address
-			? user_descriptor : descriptor.records_address;
-		uintptr_t output_end = descriptor_end > records_end
-			? descriptor_end : records_end;
-		ret = address_space_user_range_stabilize(&process->address_space,
-			output_start, output_end - output_start,
-			USER_ACCESS_WRITE, &descriptor_reservation);
-	} else if(ret == 0) {
-		ret = address_space_user_range_stabilize(&process->address_space,
-			user_descriptor,
-			ZERO_EXPERIMENTAL_WAIT_WAITSET_WAIT_DESCRIPTOR_SIZE,
-			USER_ACCESS_WRITE, &descriptor_reservation);
-	}
-	if(ret == 0 && descriptor.record_count && !merge_outputs)
-		ret = address_space_user_range_stabilize(&process->address_space,
-			descriptor.records_address, records_end - descriptor.records_address,
-			USER_ACCESS_WRITE, &records_reservation);
+	address_space_user_range_t output_ranges[2] = {{
+		.vaddr = user_descriptor,
+		.size = ZERO_EXPERIMENTAL_WAIT_WAITSET_WAIT_DESCRIPTOR_SIZE,
+	}};
+	size_t output_range_count = 1;
+	if(descriptor.record_count) output_ranges[output_range_count++]
+		= (address_space_user_range_t) {
+			.vaddr = descriptor.records_address,
+			.size = records_end - descriptor.records_address,
+		};
+	if(ret == 0) ret = address_space_user_ranges_stabilize(
+		&process->address_space, output_ranges, output_range_count,
+		USER_ACCESS_WRITE, &output_reservation);
 	if(ret == 0 && descriptor.record_count)
 		ret = copy_to_user((void *)(uintptr_t)descriptor.records_address, records,
 			descriptor.record_count * sizeof(*records));
 	if(ret == 0) ret = copy_to_user((void *)user_descriptor, &descriptor,
 		ZERO_EXPERIMENTAL_WAIT_WAITSET_WAIT_DESCRIPTOR_SIZE);
-	address_space_user_range_release(&records_reservation);
-	address_space_user_range_release(&descriptor_reservation);
+	address_space_user_range_release(&output_reservation);
 	if(nonblock) {
 		if(ret == 0) ret = waitset_private_wait_end(wait, &scan);
 		else (void)waitset_private_wait_end(wait, NULL);
