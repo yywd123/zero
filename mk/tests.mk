@@ -197,6 +197,10 @@ run-qemu-relocation-gate:
 		ZERO_DEVICE_V1_REGRESSION=0 \
 		QEMU_TEST_SEED=424242 QEMU_TEST_ITERATIONS=2 QEMU_TEST_INJECT_MASK=0
 
+run-qemu-clang-relocation-gate:
+	@ZERO_QEMU_TIMEOUT=120 $(MAKE) CC=clang CXX=clang++ \
+		run-qemu-relocation-gate
+
 run-qemu-relocation-gate-variant: all
 	@ZERO_QEMU_ACCEL=tcg ZERO_TEST_SEED=$(QEMU_TEST_SEED) \
 		ZERO_TEST_ITERATIONS=$(QEMU_TEST_ITERATIONS) \
@@ -244,6 +248,13 @@ release-xapic-gate:
 		ZERO_TEST_SEED=424242 ZERO_TEST_ITERATIONS=2 \
 		ZERO_TEST_INJECT_MASK=0 ZERO_QEMU_REQUIRE_NO_SKIPS=1 \
 		$(MAKE) BUILD_MODE=release ZERO_QEMU_ACCEL=tcg run-qemu-integration
+
+run-qemu-clang-integration:
+	@ZERO_QEMU_SMP=4 ZERO_QEMU_CPU=max ZERO_QEMU_TIMEOUT=120 \
+		ZERO_TEST_SEED=424242 ZERO_TEST_ITERATIONS=2 \
+		ZERO_TEST_INJECT_MASK=0 ZERO_QEMU_REQUIRE_NO_SKIPS=1 \
+		$(MAKE) BUILD_MODE=release CC=clang CXX=clang++ \
+			ZERO_QEMU_ACCEL=tcg run-qemu-integration
 
 release-fatal-stop-gate:
 	@ZERO_QEMU_SMP=4 ZERO_QEMU_CPU=max ZERO_QEMU_TIMEOUT=30 \
@@ -533,6 +544,7 @@ run-device-v1-regression-unittest-variant: \
 	release-xapic-gate release-fatal-stop-gate \
 	release-partial-ap-fatal-stop-gate release-topology-gate \
 	run-qemu-relocation-gate run-qemu-relocation-gate-variant \
+	run-qemu-clang-relocation-gate run-qemu-clang-integration \
 	milestone-snapshot run-production-ready-smoke \
 	run-production-efi-ready-smoke run-qemu-integration \
 	run-qemu-waitset-infrastructure \
