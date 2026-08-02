@@ -343,7 +343,9 @@ void wait_token_init(wait_token_t *token) {
 	atomic_store(&token->wake_context, 0, ATOMIC_RELAXED);
 	atomic_store(&token->release_context, 0, ATOMIC_RELAXED);
 	atomic_store(&token->operation, 0, ATOMIC_RELAXED);
+	atomic_store(&token->operation_claim, 0, ATOMIC_RELAXED);
 	atomic_store(&token->operation_readers, 0, ATOMIC_RELAXED);
+	atomic_store(&token->operation_release_pending, 0, ATOMIC_RELAXED);
 	atomic_store(&token->state, WAIT_TOKEN_IDLE, ATOMIC_RELEASE);
 }
 
@@ -490,7 +492,10 @@ bool wait_token_consume(wait_token_t *token) {
 			|| atomic_load(&token->registration, ATOMIC_ACQUIRE) != 0
 			|| atomic_load(&token->link_readers, ATOMIC_ACQUIRE) != 0
 			|| atomic_load(&token->operation, ATOMIC_ACQUIRE) != 0
-			|| atomic_load(&token->operation_readers, ATOMIC_ACQUIRE) != 0)
+			|| atomic_load(&token->operation_claim, ATOMIC_ACQUIRE) != 0
+			|| atomic_load(&token->operation_readers, ATOMIC_ACQUIRE) != 0
+			|| atomic_load(&token->operation_release_pending,
+				ATOMIC_ACQUIRE) != 0)
 		return false;
 	uint32_t state = atomic_load(&token->state, ATOMIC_ACQUIRE);
 	for(;;) {
@@ -507,14 +512,26 @@ int wait_token_link_operation(wait_token_t *token,
 	if(!token || !operation) return -EINVAL;
 	wait_token_state_t state = wait_token_state(token);
 	if(state != WAIT_TOKEN_BOUND) return wait_token_terminal_error(state);
-	if(!wait_operation_get(operation)) return -EPIPE;
+	uint32_t unclaimed = 0;
+	if(!atomic_compare_exchange_strong(&token->operation_claim, &unclaimed, 1,
+			ATOMIC_ACQ_REL, ATOMIC_ACQUIRE)) return -EBUSY;
+	if(atomic_load(&token->operation_release_pending, ATOMIC_ACQUIRE) != 0) {
+		atomic_store(&token->operation_claim, 0, ATOMIC_RELEASE);
+		return -EBUSY;
+	}
+	if(!wait_operation_get(operation)) {
+		atomic_store(&token->operation_claim, 0, ATOMIC_RELEASE);
+		return -EPIPE;
+	}
 	uintptr_t expected = 0;
 	if(!atomic_compare_exchange_strong(&token->operation, &expected,
 			(uintptr_t)operation, ATOMIC_ACQ_REL, ATOMIC_ACQUIRE)) {
 		wait_operation_put(operation);
+		atomic_store(&token->operation_claim, 0, ATOMIC_RELEASE);
 		return -EBUSY;
 	}
 	state = wait_token_state(token);
+	atomic_store(&token->operation_claim, 0, ATOMIC_RELEASE);
 	if(state != WAIT_TOKEN_BOUND) wait_token_propagate(token, state);
 	return 0;
 }
@@ -522,12 +539,24 @@ int wait_token_link_operation(wait_token_t *token,
 bool wait_token_unlink_operation(wait_token_t *token,
 		wait_operation_t *operation) {
 	if(!token || !operation) return false;
+	uint32_t unclaimed = 0;
+	if(!atomic_compare_exchange_strong(&token->operation_claim, &unclaimed, 1,
+			ATOMIC_ACQ_REL, ATOMIC_ACQUIRE)) return false;
 	uintptr_t expected = (uintptr_t)operation;
-	(void)atomic_compare_exchange_strong(&token->operation, &expected, 0,
-		ATOMIC_ACQ_REL, ATOMIC_ACQUIRE);
+	if(atomic_compare_exchange_strong(&token->operation, &expected, 0,
+			ATOMIC_ACQ_REL, ATOMIC_ACQUIRE))
+		atomic_store(&token->operation_release_pending, (uintptr_t)operation,
+			ATOMIC_RELEASE);
+	uintptr_t pending = atomic_load(&token->operation_release_pending,
+		ATOMIC_ACQUIRE);
 	if(atomic_load(&token->operation, ATOMIC_ACQUIRE) != 0
-			|| atomic_load(&token->operation_readers, ATOMIC_ACQUIRE) != 0)
+			|| atomic_load(&token->operation_readers, ATOMIC_ACQUIRE) != 0
+			|| pending != (uintptr_t)operation) {
+		atomic_store(&token->operation_claim, 0, ATOMIC_RELEASE);
 		return false;
+	}
+	atomic_store(&token->operation_release_pending, 0, ATOMIC_RELEASE);
 	wait_operation_put(operation);
+	atomic_store(&token->operation_claim, 0, ATOMIC_RELEASE);
 	return true;
 }

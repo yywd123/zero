@@ -2,6 +2,7 @@
 #include <stdlib.h>
 
 #include <kernel/resource_domain.h>
+#include <kernel/wait.h>
 #include <kernel/wait_operation.h>
 
 #include "test.h"
@@ -236,6 +237,32 @@ static bool test_association_handoff_race(void) {
 	return true;
 }
 
+static bool test_token_operation_unlink_handoff(void) {
+	resource_account_t account;
+	TEST_CHECK(account_init(&account, 1));
+	uint32_t releases = 0;
+	test_operation_t *test;
+	TEST_CHECK(operation_create(&account, &releases, &test));
+	wait_token_t token;
+	wait_token_init(&token);
+	TEST_CHECK(wait_token_bind(&token) == 0);
+	TEST_CHECK(wait_token_link_operation(&token, &test->operation) == 0);
+	atomic_store(&token.operation_readers, 1, ATOMIC_RELEASE);
+	TEST_CHECK(!wait_token_unlink_operation(&token, &test->operation));
+	TEST_CHECK(atomic_load(&token.operation, ATOMIC_ACQUIRE) == 0);
+	TEST_CHECK(atomic_load(&token.operation_release_pending, ATOMIC_ACQUIRE)
+		== (uintptr_t)&test->operation);
+	TEST_CHECK(wait_token_link_operation(&token, &test->operation) == -EBUSY);
+	atomic_store(&token.operation_readers, 0, ATOMIC_RELEASE);
+	TEST_CHECK(wait_token_unlink_operation(&token, &test->operation));
+	TEST_CHECK(!wait_token_unlink_operation(&token, &test->operation));
+	wait_operation_put(&test->operation);
+	wait_operation_reap(8);
+	TEST_CHECK(releases == 1);
+	resource_account_release(&account);
+	return true;
+}
+
 bool wait_operation_test(void) {
 	wait_operation_set_test_backend(&(wait_operation_test_backend_t) {
 		.allocate = test_allocate,
@@ -246,6 +273,7 @@ bool wait_operation_test(void) {
 	TEST_CHECK(test_participant_callback_vs_detach());
 	TEST_CHECK(test_deferred_put_and_attach_failure_unwind());
 	TEST_CHECK(test_association_handoff_race());
+	TEST_CHECK(test_token_operation_unlink_handoff());
 	wait_operation_set_test_backend(NULL);
 	return true;
 }

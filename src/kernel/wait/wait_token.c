@@ -39,7 +39,10 @@ static void wait_token_object_release(kobject_t *base) {
 			|| atomic_load(&object->token.registration, ATOMIC_ACQUIRE) != 0
 			|| atomic_load(&object->token.link_readers, ATOMIC_ACQUIRE) != 0
 			|| atomic_load(&object->token.operation, ATOMIC_ACQUIRE) != 0
+			|| atomic_load(&object->token.operation_claim, ATOMIC_ACQUIRE) != 0
 			|| atomic_load(&object->token.operation_readers, ATOMIC_ACQUIRE) != 0
+			|| atomic_load(&object->token.operation_release_pending,
+				ATOMIC_ACQUIRE) != 0
 			|| object->bound_authority.attached
 			|| atomic_load(&object->bound_authority.readers, ATOMIC_ACQUIRE) != 0)
 		panic("wait token: release with active registration id=%lu",

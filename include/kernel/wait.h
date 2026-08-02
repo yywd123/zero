@@ -75,7 +75,9 @@ typedef struct wait_token {
 	uintptr_t wake_context;
 	uintptr_t release_context;
 	uintptr_t operation;
+	uint32_t operation_claim;
 	uint32_t operation_readers;
+	uintptr_t operation_release_pending;
 } wait_token_t;
 
 typedef void (*wait_token_wake_t)(void *context, uint64_t generation);
