@@ -1,7 +1,8 @@
 /*
  * 早期页表构建
  *
- * 职责: 在内核刚启动且buddy尚未初始化之前 构建覆盖所有物理内存的页表
+ * 职责: 在内核刚启动且buddy尚未初始化之前,按固件实际 present mapping
+ *   构建稀疏 direct map；未被固件映射的物理洞保持 not-present。
  *
  * 为什么先读 UEFI 页表:
  *   UEFI 固件已将当前可访问的物理内存映射为恒等映射（1:1 mapping）
@@ -12,8 +13,8 @@
  *   当前明确只支持 4 级分页（48-bit 虚拟地址）。若固件以 LA57
  *   启动，会在进入本文件前明确 panic；这里不保留未验证的五级骨架。
  *
- * 大页处理: 当前始终构造 PMD 级 2 MiB direct-map leaf，使每个 leaf 能独立继承
- *   firmware cache/NX 属性。PDPE1GB 只记录为机器能力，不用于 early direct map。
+ * 大页处理: 完整 present 且属性一致的 2 MiB 范围使用 PMD leaf；部分覆盖或属性
+ *   不一致的范围下钻为 4 KiB PTE。PDPE1GB 只记录为机器能力，不用于 early map。
  *
  * 详见 doc/learning/boot-flow.md
  */
@@ -171,27 +172,63 @@ static void validate_bootstrap_root_window(const pgd_t *uefi_pgd) {
 		panic("early_pagetable: firmware root[0] identity window is missing");
 }
 
-static uint64_t direct_map_leaf_flags(map_region_t *regions, int nr_regions,
-	uintptr_t base) {
-	uintptr_t end = base + MEM_2M;
-	uint64_t cache_flags = 0;
-	bool firmware_executable = false;
+static bool direct_map_page_flags(map_region_t *regions, int nr_regions,
+		uintptr_t base, uint64_t *out_flags) {
+	uint64_t source_flags = 0;
+	bool present = false;
 	for(int i = 0; i < nr_regions; i++) {
 		uintptr_t region_end = regions[i].base
 			+ regions[i].n4kpages * MEM_4K;
-		if(region_end <= base || regions[i].base >= end) continue;
-		if(regions[i].flags & PAGE_CD) cache_flags = PAGE_CD;
-		else if((regions[i].flags & PAGE_WT) && !(cache_flags & PAGE_CD))
-			cache_flags = PAGE_WT;
-		if(!(regions[i].flags & PAGE_NX)) firmware_executable = true;
+		if(base < regions[i].base || base >= region_end) continue;
+		source_flags = regions[i].flags;
+		present = true;
+		break;
 	}
+	if(!present) return false;
 
-	uint64_t flags = EARLYPT_INIT_FLAG | PAGE_PS | PAGE_NX | cache_flags;
-	if(firmware_executable) flags &= ~PAGE_NX;
+	uint64_t flags = EARLYPT_INIT_FLAG | PAGE_NX
+		| (source_flags & (PAGE_CD | PAGE_WT));
+	if(!(source_flags & PAGE_NX)) flags &= ~PAGE_NX;
 	uintptr_t text_begin = (uintptr_t)_text;
 	uintptr_t text_end = (uintptr_t)_etext;
-	if(text_begin < end && text_end > base) flags &= ~PAGE_NX;
-	return flags;
+	if(text_begin < base + MEM_4K && text_end > base) flags &= ~PAGE_NX;
+	*out_flags = flags;
+	return true;
+}
+
+static bool direct_map_2m_leaf(map_region_t *regions, int nr_regions,
+		uintptr_t base, uint64_t *out_entry) {
+	uint64_t common_flags = 0;
+	for(size_t i = 0; i < PAGE_TABLE_ENTRIES; i++) {
+		uint64_t flags;
+		if(!direct_map_page_flags(regions, nr_regions,
+				base + i * MEM_4K, &flags))
+			return false;
+		if(i == 0) common_flags = flags;
+		else if(flags != common_flags) return false;
+	}
+	*out_entry = base | common_flags | PAGE_PS;
+	return true;
+}
+
+static pte_t *direct_map_pte_page(map_region_t *regions, int nr_regions,
+		uintptr_t base) {
+	uintptr_t pte_phys;
+	if(alloc_one_page(&pte_phys) != 0)
+		panic("early_pagetable: alloc direct-map PTE failed");
+	pte_t *pte = (pte_t *)pte_phys;
+	memset(pte, 0, MEM_4K);
+	bool populated = false;
+	for(size_t i = 0; i < PAGE_TABLE_ENTRIES; i++) {
+		uintptr_t page = base + i * MEM_4K;
+		uint64_t flags;
+		if(!direct_map_page_flags(regions, nr_regions, page, &flags)) continue;
+		pte[i] = page | flags;
+		populated = true;
+	}
+	if(!populated)
+		panic("early_pagetable: allocated empty direct-map PTE");
+	return pte;
 }
 
 uintptr_t pagetable_prepare() {
@@ -263,7 +300,22 @@ uintptr_t pagetable_prepare() {
 
 		for(int j = 0; j < 512; j++) {
 			uintptr_t leaf = paddr + ((uintptr_t)j << MEM_2MSHIFT);
-			pmd[j] = leaf | direct_map_leaf_flags(map_regions, nr_regions, leaf);
+			uint64_t leaf_entry;
+			if(direct_map_2m_leaf(map_regions, nr_regions, leaf, &leaf_entry)) {
+				pmd[j] = leaf_entry;
+				continue;
+			}
+			uint64_t first_flags;
+			bool any_present = false;
+			for(size_t page = 0; page < PAGE_TABLE_ENTRIES; page++)
+				if(direct_map_page_flags(map_regions, nr_regions,
+						leaf + page * MEM_4K, &first_flags)) {
+					any_present = true;
+					break;
+				}
+			if(!any_present) continue;
+			pte_t *pte = direct_map_pte_page(map_regions, nr_regions, leaf);
+			pmd[j] = (uintptr_t)pte | EARLYPT_INIT_FLAG;
 		}
 	}
 

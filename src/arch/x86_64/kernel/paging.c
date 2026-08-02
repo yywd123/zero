@@ -328,10 +328,10 @@ void paging_direct_map_finalize_nx(void) {
 		p4d_t *p4d_e = paging_p4d_offset(p4d, vaddr);
 		pud_t *pud = paging_p4de_to_pud(p4d_e);
 		pud_t *pud_e = paging_pud_offset(pud, vaddr);
+		if(!(*pud_e & PAGE_P)) continue;
 		pmd_t *pmd = paging_pude_to_pmd(pud_e);
 		pmd_t *pmd_e = paging_pmd_offset(pmd, vaddr);
-		if(!(*pmd_e & PAGE_P))
-			panic("paging: missing bootstrap direct-map leaf at 0x%lx", paddr);
+		if(!(*pmd_e & PAGE_P)) continue;
 		if(*pmd_e & PAGE_PS) {
 			if(paddr == 0) {
 				if(split_2mb_page(pmd_e, vaddr, NULL) != 0)
@@ -831,8 +831,20 @@ static int paging_reflag_direct_4k_uc(uintptr_t paddr) {
 }
 
 bool paging_physical_range_in_direct_map_window(uintptr_t paddr, size_t size) {
-	return size != 0 && paddr < g_direct_map_phys_limit
-		&& size <= g_direct_map_phys_limit - paddr;
+	if(size == 0 || paddr >= g_direct_map_phys_limit
+			|| size > g_direct_map_phys_limit - paddr)
+		return false;
+	pgd_t *kernel_pgd = (pgd_t *)vmem_higher_half(g_kernel_pgd_paddr);
+	uintptr_t first = paddr & ~MEM_4KMASK;
+	uintptr_t last = (paddr + size - 1) & ~MEM_4KMASK;
+	for(uintptr_t page = first;; page += MEM_4K) {
+		uintptr_t translated;
+		if(paging_translate(kernel_pgd, vmem_higher_half(page), &translated) != 0
+				|| translated != page)
+			return false;
+		if(page == last) break;
+	}
+	return true;
 }
 
 int paging_direct_map_set_uc(uintptr_t paddr, size_t size,
