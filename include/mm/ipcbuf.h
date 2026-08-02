@@ -1,6 +1,8 @@
 #pragma once
 
 #define IPCBUF_HANDLE_INVALID 0
+#define IPCBUF_METADATA_MAX_BYTES 1024U
+#define IPCBUF_MAX_PAGES (IPCBUF_METADATA_MAX_BYTES / sizeof(void *))
 
 /*
  * Phase 3 之前的内核内部原型，不是 capability 或用户 ABI：

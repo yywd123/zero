@@ -143,7 +143,7 @@ void kobject_reap(size_t budget) {
 		if(!object) break;
 		if(atomic_load(&object->strong_refs, ATOMIC_ACQUIRE) != 0
 				|| object->type < KOBJECT_TYPE_FIRST
-				|| object->type > KOBJECT_TYPE_LAST)
+				|| object->type > KOBJECT_TYPE_REAPER_LAST)
 			panic("kobject: invalid retired object id=%lu type=%u refs=%u",
 				object->debug_id, object->type,
 				atomic_load(&object->strong_refs, ATOMIC_RELAXED));

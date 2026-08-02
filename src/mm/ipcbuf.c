@@ -69,7 +69,7 @@ int ipcbuf_alloc(size_t size, ipcbuf_handle_t *out_handle) {
 	*out_handle = IPCBUF_HANDLE_INVALID;
 
 	size_t nr_pages = (size + MEM_4K - 1) >> MEM_4KSHIFT;
-	if(nr_pages > KMALLOC_MAX_OBJECT_SIZE / sizeof(page_t *)) return -E2BIG;
+	if(nr_pages > IPCBUF_MAX_PAGES) return -E2BIG;
 
 	ipcbuf_entry_t *entry = kmalloc(sizeof(*entry), 0);
 	if(!entry) return -ENOMEM;

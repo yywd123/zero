@@ -11,7 +11,7 @@
 
 #include <mm/slub.h>
 
-#define KMALLOC_MAX_OBJECT_SIZE 1024
+#define KMALLOC_MAX_OBJECT_SIZE 2048
 
 void kmalloc_init(void);
 

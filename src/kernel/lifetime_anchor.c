@@ -212,6 +212,18 @@ void lifetime_subscription_cleanup_complete(
 	lifetime_release(release);
 }
 
+bool lifetime_subscription_try_commit(lifetime_subscription_t *subscription) {
+	if(!subscription) return false;
+	lifetime_release_pair_t release = {0};
+	irq_flags_t flags = lifetime_lock_acquire();
+	bool committed = subscription->attached && subscription->anchor
+		&& atomic_load(&subscription->callback_active, ATOMIC_RELAXED) == 0;
+	if(committed) release = lifetime_subscription_clear_locked(subscription);
+	lifetime_lock_release(flags);
+	lifetime_release(release);
+	return committed;
+}
+
 void lifetime_subscription_unbind(lifetime_subscription_t *subscription) {
 	if(!subscription) return;
 	lifetime_release_pair_t release = {0};

@@ -22,6 +22,7 @@
 
 #define MAX_ANCESTOR_DEPTH 128
 #define MAX_BUS_DEPTH 32
+#define ACPI_DEVICE_RESOURCE_METADATA_MAX_BYTES 1024U
 
 struct acpi_visit_ctx {
 	device_t *ancestor_stack[MAX_ANCESTOR_DEPTH];
@@ -452,7 +453,8 @@ static void acpi_platform_dev_populate_resources(device_t *dev) {
 	struct acpi_crs_count_ctx count_ctx = {0};
 	uacpi_for_each_resource(resources, acpi_crs_count_cb, &count_ctx);
 
-	if(count_ctx.nr_mem_io > KMALLOC_MAX_OBJECT_SIZE / sizeof(resource_t)
+	if(count_ctx.nr_mem_io
+			> ACPI_DEVICE_RESOURCE_METADATA_MAX_BYTES / sizeof(resource_t)
 			|| count_ctx.nr_mem_io > INT32_MAX) {
 		uacpi_free_resources(resources);
 		panic("acpi: too many resources for device %s: %lu",

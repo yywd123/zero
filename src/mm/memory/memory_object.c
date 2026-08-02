@@ -241,8 +241,8 @@ int memory_object_create(size_t size, memory_object_t **out_object) {
 	list_init(&object->mappings);
 	object->size = size;
 	object->nr_pages = (size + MEM_4KMASK) >> MEM_4KSHIFT;
-	if(object->nr_pages > KMALLOC_MAX_OBJECT_SIZE / sizeof(*object->pages)
-			|| object->nr_pages > KMALLOC_MAX_OBJECT_SIZE) {
+	if(object->nr_pages > MEMORY_OBJECT_MAX_PAGES
+			|| object->nr_pages > MEMORY_OBJECT_METADATA_MAX_BYTES) {
 		kfree(object);
 		return -E2BIG;
 	}

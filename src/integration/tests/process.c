@@ -18,6 +18,63 @@ static int64_t test_process_wait(void) {
 
 static int64_t test_inert_process_terminate(void) {
 	uint64_t baseline = buddy_allocated_pages();
+	process_t *construction_owner = NULL;
+	process_t *construction_child = NULL;
+	cap_handle_t construction_child_handle = CAP_HANDLE_INVALID;
+	if(process_create(&construction_owner) != 0
+			|| process_capability_create(construction_owner,
+				ZERO_EXPERIMENTAL_CONSTRUCTION_PROCESS_RIGHT_INSPECT
+					| CAP_RIGHT_CLOSE, 0, &construction_child_handle) != 0
+			|| process_capability_lookup(construction_owner,
+				construction_child_handle,
+				ZERO_EXPERIMENTAL_CONSTRUCTION_PROCESS_RIGHT_INSPECT,
+				&construction_child) != 0)
+		panic("test: construction owner setup failed");
+	if(!process_begin_exit(construction_owner, 0))
+		panic("test: construction owner exit failed");
+	if(process_state_load(construction_child) == PROCESS_INERT
+			|| construction_child->exit_record.reason
+				!= ZERO_EXPERIMENTAL_WAIT_PROCESS_EXIT_REASON_CONSTRUCTION
+			|| construction_child->exit_status != -ECANCELED)
+		panic("test: construction owner death did not abort child");
+	if(integration_test_platform_wait_process_death(construction_child)
+			!= -ECANCELED)
+		panic("test: construction child did not reach DEAD");
+	kobject_put(&construction_child->object);
+	kobject_put(&construction_owner->object);
+
+	construction_owner = NULL;
+	construction_child = NULL;
+	construction_child_handle = CAP_HANDLE_INVALID;
+	if(process_create(&construction_owner) != 0
+			|| process_capability_create(construction_owner,
+				ZERO_EXPERIMENTAL_CONSTRUCTION_PROCESS_RIGHT_INSPECT
+					| CAP_RIGHT_CLOSE, 0, &construction_child_handle) != 0
+			|| process_capability_lookup(construction_owner,
+				construction_child_handle,
+				ZERO_EXPERIMENTAL_CONSTRUCTION_PROCESS_RIGHT_INSPECT,
+				&construction_child) != 0)
+		panic("test: construction commit setup failed");
+	kobject_t *construction_token = NULL;
+	irq_flags_t construction_flags = ranked_spinlock_acquire(
+		&construction_child->state_lock);
+	bool construction_committed = process_construction_commit_locked(
+		construction_child, &construction_token);
+	ranked_spinlock_release(&construction_child->state_lock,
+		construction_flags);
+	if(!construction_committed || !construction_token)
+		panic("test: construction commit failed");
+	kobject_put(construction_token);
+	if(!process_begin_exit(construction_owner, 0)
+			|| process_state_load(construction_child) != PROCESS_INERT)
+		panic("test: committed child followed owner death");
+	if(!process_begin_exit(construction_child, 0))
+		panic("test: committed child cleanup failed");
+	process_reap(CAP_TABLE_DEFAULT_QUOTA * 2);
+	kobject_put(&construction_child->object);
+	kobject_put(&construction_owner->object);
+	kobject_reap(CAP_TABLE_DEFAULT_QUOTA * 2);
+
 	process_t *process;
 	thread_t *thread = integration_test_platform_create_guest_process(
 		&__ring3_spin, incbin_sizeof(ring3_spin), &process);

@@ -40,6 +40,7 @@ typedef enum {
 
 struct memory_object;
 struct endpoint;
+struct process_construction_token;
 struct wait_operation;
 struct wait_operation_participant;
 typedef void (*wait_operation_detach_t)(struct wait_operation_participant *);
@@ -92,6 +93,7 @@ struct process {
 	volatile uint32_t live_thread_count; /* 已启动且尚未进入 EXITED 的 thread */
 	list_node_t threads;         /* 所属 thread_t 的 process_node 链表 */
 	lifetime_anchor_t lifetime_anchor;
+	struct process_construction_token *construction_token;
 	capability_table_t capabilities; /* 本 process 独立的 capability namespace */
 	resource_account_t *resource_account;
 	uint64_t audit_cookie;
@@ -104,6 +106,10 @@ struct process {
 	bool reap_queued;
 	bool reap_reference_held;
 };
+
+#define PROCESS_ALLOCATION_SIZE 2048U
+static_assert(sizeof(process_t) <= PROCESS_ALLOCATION_SIZE,
+	"process_t exceeds the 2048-byte allocation class");
 
 static inline process_state_t process_state_load(const process_t *process) {
 	return (process_state_t)atomic_load(&process->state, ATOMIC_ACQUIRE);
@@ -172,6 +178,9 @@ int process_capability_lookup(process_t *caller, cap_handle_t handle,
 	uint64_t rights, process_t **out_process);
 int process_capability_lookup_inspect(process_t *caller, cap_handle_t handle,
 	uint64_t rights, process_t **out_process);
+/* Caller holds process->state_lock and releases *out_token after dropping it. */
+bool process_construction_commit_locked(process_t *process,
+	kobject_t **out_token);
 
 void process_waiter_init(process_waiter_t *waiter);
 /* Returns 0 when attached, 1 when DEAD is already observable, or errno. */

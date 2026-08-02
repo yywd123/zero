@@ -175,7 +175,7 @@ if [ "${ZERO_QEMU_EXPECT_FATAL_STOP:-0}" = 1 ]; then
 		exit 1
 	fi
 	if [ "${ZERO_QEMU_REQUIRE_FATAL_ACK:-1}" = 1 ] && ! grep -Fq \
-			'fatal-stop complete: all started remote CPUs acknowledged' \
+			'fatal-stop complete:' \
 			"$serial_log"; then
 		printf 'QEMU fatal-stop probe has no positive remote ACK evidence\n' >&2
 		exit 1

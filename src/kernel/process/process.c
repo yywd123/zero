@@ -32,6 +32,15 @@
 
 #include <utils/memutils.h>
 
+static_assert(PROCESS_ALLOCATION_SIZE <= KMALLOC_MAX_OBJECT_SIZE,
+	"process allocation class is unavailable");
+
+typedef struct process_construction_token {
+	kobject_t object;
+	lifetime_subscription_t owner_subscription;
+	process_t *process;
+} process_construction_token_t;
+
 #ifdef ZERO_HOST_TEST
 static process_waiter_test_backend_t process_waiter_test_backend;
 
@@ -155,6 +164,64 @@ static void process_waiters_wake(process_wait_wake_batch_t *batch) {
 			atomic_sub_fetch(&waiter->readers, 1, ATOMIC_RELEASE);
 		}
 	}
+}
+
+static void process_construction_token_release(kobject_t *base) {
+	process_construction_token_t *token = container_of(base,
+		process_construction_token_t, object);
+	if(token->process) kobject_put(&token->process->object);
+	kfree(token);
+}
+
+static lifetime_death_result_t process_construction_owner_died(
+		kobject_t *subscriber, void *context) {
+	(void)context;
+	process_construction_token_t *token = container_of(subscriber,
+		process_construction_token_t, object);
+	process_t *process = token->process;
+	bool aborted = process_begin_exit_info(process, &(process_exit_info_t) {
+		.reason = ZERO_EXPERIMENTAL_WAIT_PROCESS_EXIT_REASON_CONSTRUCTION,
+		.status = -ECANCELED,
+	});
+	if(aborted) process_retire(process);
+	irq_flags_t flags = ranked_spinlock_acquire(&process->state_lock);
+	bool release_owned = process->construction_token == token;
+	if(release_owned) process->construction_token = NULL;
+	ranked_spinlock_release(&process->state_lock, flags);
+	if(release_owned) kobject_put(&token->object);
+	return LIFETIME_DEATH_COMPLETE;
+}
+
+static int process_construction_bind(process_t *process, process_t *owner) {
+	if(!process || !owner) return -EINVAL;
+	process_construction_token_t *token = kmalloc(sizeof(*token), 0);
+	if(!token) return -ENOMEM;
+	memset(token, 0, sizeof(*token));
+	kobject_init(&token->object, KOBJECT_TYPE_INTERNAL_PROCESS_CONSTRUCTION,
+		process_construction_token_release);
+	lifetime_subscription_init(&token->owner_subscription);
+	if(!kobject_try_get(&process->object))
+		panic("process: failed to retain construction target");
+	token->process = process;
+	int ret = lifetime_anchor_bind(&owner->lifetime_anchor,
+		&token->owner_subscription, &token->object,
+		process_construction_owner_died, token);
+	if(ret == 0) process->construction_token = token;
+	else kobject_put(&token->object);
+	return ret;
+}
+
+bool process_construction_commit_locked(process_t *process,
+		kobject_t **out_token) {
+	if(!process || !out_token) return false;
+	*out_token = NULL;
+	process_construction_token_t *token = process->construction_token;
+	if(!token) return true;
+	if(!lifetime_subscription_try_commit(&token->owner_subscription))
+		return false;
+	process->construction_token = NULL;
+	*out_token = &token->object;
+	return true;
 }
 
 static void process_release(kobject_t *base) {
@@ -291,7 +358,8 @@ int process_capability_create(process_t *creator, uint64_t rights,
 	process_t *process;
 	int ret = process_create(&process);
 	if(ret != 0) return ret;
-	ret = capability_install(&creator->capabilities, &process->object,
+	ret = process_construction_bind(process, creator);
+	if(ret == 0) ret = capability_install(&creator->capabilities, &process->object,
 		rights, flags, out_handle);
 	if(ret != 0) {
 		if(!process_begin_exit_info(process, &(process_exit_info_t) {
@@ -330,6 +398,7 @@ int64_t process_capability_create_syscall(process_t *creator,
 	if(ret != 0) return ret;
 	process_t *process = NULL;
 	ret = process_create_in_domain(domain, descriptor.audit_cookie, &process);
+	if(ret == 0) ret = process_construction_bind(process, creator);
 	cap_handle_t handle = CAP_HANDLE_INVALID;
 	if(ret == 0) ret = capability_install(&creator->capabilities,
 		&process->object, descriptor.rights, descriptor.capability_flags,
@@ -386,6 +455,12 @@ bool process_begin_exit_info_deferred(process_t *process,
 		ranked_spinlock_release(&process->state_lock, irq_flags);
 		return false;
 	}
+	kobject_t *construction_token = NULL;
+	if(!process_construction_commit_locked(process, &construction_token)
+			&& state == PROCESS_INERT) {
+		/* Owner-death publication already owns abort; this exit joins it. */
+		construction_token = NULL;
+	}
 	/*
 	 * 退出线性化前先关闭 capability 安装。返回后，已在 table lock 下提交的安装
 	 * 属于退出前事务；尚未 reserve 的 derive/move/install 会看到 -EPIPE。
@@ -403,6 +478,7 @@ bool process_begin_exit_info_deferred(process_t *process,
 	address_space_begin_drain(&process->address_space,
 		state == PROCESS_ACTIVE);
 	ranked_spinlock_release(&process->state_lock, irq_flags);
+	if(construction_token) kobject_put(construction_token);
 	list_append(completions, &process->exit_completion_node);
 	return true;
 }

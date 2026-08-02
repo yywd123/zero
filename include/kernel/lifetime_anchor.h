@@ -52,6 +52,8 @@ bool lifetime_anchor_seal(lifetime_anchor_t *anchor);
 uint32_t lifetime_anchor_publish_death(lifetime_anchor_t *anchor);
 void lifetime_subscription_cleanup_complete(
 	lifetime_subscription_t *subscription);
+/* Returns false once death publication has acquired the callback. */
+bool lifetime_subscription_try_commit(lifetime_subscription_t *subscription);
 /*
  * External unbind waits for an active publisher without touching the
  * subscription after the handoff completes. Callback self-unbind only posts

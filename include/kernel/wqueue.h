@@ -3,6 +3,8 @@
 #include <mm/ipcbuf.h>
 
 #define WQ_ID_INVALID 0
+#define WQ_RING_MAX_BYTES 1024U
+#define WQ_MAX_CAPACITY (WQ_RING_MAX_BYTES / sizeof(ipcbuf_handle_t))
 
 typedef uint32_t wq_id_t;
 

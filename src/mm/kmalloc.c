@@ -4,7 +4,7 @@
  * 职责: 根据请求大小和 flags 选择 SLUB cache 和 memory zone,
  *       隐藏底层 buddy + SLUB 的实现细节
  *
- * 预定义大小: 16, 32, 64, 96, 128, 192, 256, 512, 1024 字节
+ * 预定义大小: 16, 32, 64, 96, 128, 192, 256, 512, 1024, 2048 字节
  * 超出最大预定义大小的请求返回 NULL
  *
  * 详见 doc/learning/memory-layers.md
@@ -15,7 +15,7 @@
 #include <utils/debug.h>
 
 static const uint16_t kmalloc_sizes[] = {
-	16, 32, 64, 96, 128, 192, 256, 512, 1024
+	16, 32, 64, 96, 128, 192, 256, 512, 1024, 2048
 };
 
 enum { CACHE_NORMAL, CACHE_DMA32, CACHE_DMA, NR_CACHE_TYPES };

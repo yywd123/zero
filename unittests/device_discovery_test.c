@@ -10,6 +10,7 @@
 #include <kernel/device_claim_authority.h>
 #include <kernel/external_vector.h>
 #include <kernel/user_copy.h>
+#include <kernel/user_output_transaction.h>
 #include <kernel/wait_operation.h>
 #include <kernel/device_claim_profile.h>
 #include <kernel/device_claim_manifest.h>
@@ -43,6 +44,8 @@ static void discovery_dummy_release(kobject_t *object) {
 }
 
 static bool discovery_fail_next_copy_to;
+static bool discovery_fail_next_output_prepare;
+static bool discovery_stop_capability_installs_on_output_prepare;
 static bool discovery_user_range_active;
 static uint32_t discovery_mmio_maps;
 static uint32_t discovery_mmio_unmaps;
@@ -100,6 +103,39 @@ static void discovery_user_range_release(
 	discovery_user_range_active = false;
 	reservation->active = false;
 	reservation->address_space = NULL;
+}
+
+static int discovery_output_prepare(user_output_transaction_t *transaction,
+		address_space_t *address_space, uintptr_t user_address, size_t size) {
+	if(discovery_fail_next_output_prepare) {
+		discovery_fail_next_output_prepare = false;
+		return -EFAULT;
+	}
+	if(!transaction || !address_space || user_address < 4096 || size == 0)
+		return -EFAULT;
+	transaction->pages[0] = (user_output_transaction_page_t) {
+		.kernel_address = user_address,
+		.offset = 0,
+		.length = size,
+	};
+	transaction->page_count = 1;
+	transaction->prepared = true;
+	discovery_user_range_active = true;
+	if(discovery_stop_capability_installs_on_output_prepare) {
+		discovery_stop_capability_installs_on_output_prepare = false;
+		capability_table_stop_accepting(&address_space->owner->capabilities);
+	}
+	return 0;
+}
+
+static void discovery_output_publish(user_output_transaction_t *transaction,
+		const void *source, size_t size) {
+	memcpy((void *)transaction->pages[0].kernel_address, source, size);
+}
+
+static void discovery_output_release(user_output_transaction_t *transaction) {
+	(void)transaction;
+	discovery_user_range_active = false;
 }
 
 static int discovery_map_physical(address_space_t *space, uintptr_t vaddr,
@@ -456,10 +492,17 @@ static bool discovery_capability_adapter_test(void) {
 		.stabilize = discovery_user_range_stabilize,
 		.release = discovery_user_range_release,
 	};
+	const user_output_transaction_test_backend_t output_backend = {
+		.prepare = discovery_output_prepare,
+		.publish = discovery_output_publish,
+		.release = discovery_output_release,
+	};
 	capability_set_test_backend(&backend);
 	user_copy_set_test_backend(&user_copy_backend);
 	address_space_set_test_user_range_backend(&user_range_backend);
+	user_output_transaction_set_test_backend(&output_backend);
 	process_t process = {0};
+	process.address_space.owner = &process;
 	capability_table_init(&process.capabilities, 16);
 	device_discovery_catalog_object_t *catalog = NULL;
 	TEST_CHECK(device_discovery_catalog_object_create(&catalog) == 0);
@@ -590,7 +633,7 @@ static bool discovery_capability_adapter_test(void) {
 	TEST_CHECK(device_discovery_scan_next_syscall(&process, privileged_scan,
 		(uintptr_t)&descriptor + 1) == -EINVAL);
 	uint32_t occupied_before = process.capabilities.occupied;
-	discovery_fail_next_copy_to = true;
+	discovery_fail_next_output_prepare = true;
 	TEST_CHECK(device_discovery_scan_next_syscall(&process, privileged_scan,
 		(uintptr_t)&descriptor) == -EFAULT);
 	TEST_CHECK(process.capabilities.occupied == occupied_before
@@ -619,7 +662,37 @@ static bool discovery_capability_adapter_test(void) {
 	TEST_CHECK(capability_close(&process.capabilities, privileged_view) == 0);
 	TEST_CHECK(capability_close(&process.capabilities, privileged_scan) == 0);
 	capability_table_destroy(&process.capabilities);
+
+	memset(&process, 0, sizeof(process));
+	process.address_space.owner = &process;
+	capability_table_init(&process.capabilities, 8);
+	TEST_CHECK(device_discovery_catalog_object_create(&catalog) == 0);
+	com2 = com2_publication(1);
+	TEST_CHECK(device_discovery_catalog_object_publish(catalog, &com2) == 0);
+	TEST_CHECK(device_discovery_catalog_capability_install(&process, catalog,
+		ZERO_EXPERIMENTAL_DEVICE_CATALOG_RIGHT_MASK,
+		&privileged_catalog) == 0);
+	device_discovery_catalog_object_put(catalog);
+	scan_result = device_discovery_catalog_scan_syscall(&process,
+		privileged_catalog);
+	TEST_CHECK(scan_result > 0);
+	privileged_scan = (cap_handle_t)scan_result;
+	descriptor = (zero_experimental_device_scan_next_descriptor_t) {
+		.size = ZERO_EXPERIMENTAL_DEVICE_SCAN_NEXT_DESCRIPTOR_SIZE,
+		.epoch = ZERO_EXPERIMENTAL_DEVICE_ABI_EPOCH,
+	};
+	zero_experimental_device_scan_next_descriptor_t descriptor_before
+		= descriptor;
+	occupied_before = process.capabilities.occupied;
+	discovery_stop_capability_installs_on_output_prepare = true;
+	TEST_CHECK(device_discovery_scan_next_syscall(&process, privileged_scan,
+		(uintptr_t)&descriptor) == -EPIPE);
+	TEST_CHECK(memcmp(&descriptor, &descriptor_before, sizeof(descriptor)) == 0
+		&& process.capabilities.occupied == occupied_before
+		&& !discovery_user_range_active);
+	capability_table_destroy(&process.capabilities);
 	address_space_set_test_user_range_backend(NULL);
+	user_output_transaction_set_test_backend(NULL);
 	user_copy_set_test_backend(NULL);
 	capability_set_test_backend(NULL);
 	return true;

@@ -65,7 +65,7 @@ static int64_t test_self_protect_stack_return(void) {
 
 static int64_t test_mapped_cap_exit(void) {
 	memory_object_t *too_large = NULL;
-	if(memory_object_create((KMALLOC_MAX_OBJECT_SIZE / sizeof(page_t *) + 1)
+	if(memory_object_create((MEMORY_OBJECT_MAX_PAGES + 1)
 			* MEM_4K, &too_large) != -E2BIG || too_large)
 		panic("test: oversized memory metadata accepted");
 	process_t *process;

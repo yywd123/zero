@@ -37,9 +37,11 @@ static int64_t test_console_lifecycle(void) {
 }
 
 static int64_t test_allocator_contract_and_reclaim(void) {
-	static const size_t sizes[] = { 1, 16, 17, 63, 96, 191, 511, 1024 };
+	static const size_t sizes[] = {
+		1, 16, 17, 63, 96, 191, 511, 1024, 1025, 2048
+	};
 	static const uint8_t flags[] = { 0, SLUB_DMA32, SLUB_DMA };
-	enum { COPIES = 4, OBJECT_COUNT = 3 * 8 * COPIES };
+	enum { COPIES = 4, OBJECT_COUNT = 3 * 10 * COPIES };
 	void *objects[OBJECT_COUNT];
 	slub_cache_t *caches[OBJECT_COUNT];
 	uint8_t requested_zones[OBJECT_COUNT];
@@ -50,7 +52,8 @@ static int64_t test_allocator_contract_and_reclaim(void) {
 			|| kmalloc_get_cache(16, SLUB_DMA | SLUB_DMA32) != NULL
 			|| kmalloc_get_cache(16, BIT(7)) != NULL
 			|| kmalloc(16, SLUB_DMA | SLUB_DMA32) != NULL
-			|| kmalloc(16, BIT(7)) != NULL)
+			|| kmalloc(16, BIT(7)) != NULL
+			|| kmalloc(KMALLOC_MAX_OBJECT_SIZE + 1, 0) != NULL)
 		return -EINVAL;
 
 	for(size_t f = 0; f < sizeof(flags) / sizeof(flags[0]); f++) {
@@ -95,7 +98,7 @@ static int64_t test_allocator_contract_and_reclaim(void) {
 		if(page->flags & PG_BUDDY_ALLOCATED) return -EFAULT;
 	}
 
-	slub_cache_t *oom_cache = kmalloc_get_cache(1024, SLUB_DMA);
+	slub_cache_t *oom_cache = kmalloc_get_cache(2048, SLUB_DMA);
 	if(!oom_cache) return -ENOMEM;
 	irq_flags_t cache_irq_flags = irq_spinlock_acquire(&oom_cache->lock);
 	bool cache_empty = list_empty(&oom_cache->partial_slabs)

@@ -2,6 +2,7 @@
 
 #include <kernel/device_claim.h>
 #include <kernel/syscall_descriptor.h>
+#include <kernel/user_output_transaction.h>
 #include <kernel/user_copy.h>
 #include <utils/debug.h>
 
@@ -200,10 +201,8 @@ int device_discovery_view_capability_revalidate(process_t *process,
 }
 
 typedef struct scan_syscall_output {
-	process_t *process;
-	uintptr_t user_descriptor;
 	zero_experimental_device_scan_next_descriptor_t descriptor;
-	address_space_user_range_reservation_t reservation;
+	user_output_transaction_t transaction;
 } scan_syscall_output_t;
 
 static int publish_scan_syscall_output(void *context, int status,
@@ -212,13 +211,12 @@ static int publish_scan_syscall_output(void *context, int status,
 	output->descriptor.view_handle
 		= status == ZERO_EXPERIMENTAL_DEVICE_SCAN_ITEM
 		? view_handle : CAP_HANDLE_INVALID;
-	if(!output->reservation.active) {
-		int ret = address_space_user_range_stabilize(
-			&output->process->address_space, output->user_descriptor,
-			sizeof(output->descriptor), USER_ACCESS_WRITE, &output->reservation);
-		if(ret != 0) return ret;
-	}
-	return copy_to_user((void *)output->user_descriptor, &output->descriptor,
+	return 0;
+}
+
+static void commit_scan_syscall_output(void *context) {
+	scan_syscall_output_t *output = context;
+	user_output_transaction_publish(&output->transaction, &output->descriptor,
 		sizeof(output->descriptor));
 }
 
@@ -233,17 +231,22 @@ int64_t device_discovery_catalog_scan_syscall(process_t *process,
 int64_t device_discovery_scan_next_syscall(process_t *process,
 		cap_handle_t scan_handle, uintptr_t user_descriptor) {
 	scan_syscall_output_t output = {
-		.process = process,
-		.user_descriptor = user_descriptor,
 	};
 	int ret = syscall_descriptor_copy_fixed_version(user_descriptor,
 		&output.descriptor, sizeof(output.descriptor),
 		ZERO_EXPERIMENTAL_DEVICE_ABI_EPOCH, 0);
 	if(ret != 0) return ret;
 	if(output.descriptor.view_handle != CAP_HANDLE_INVALID) return -EINVAL;
+	ret = user_output_transaction_prepare(&output.transaction,
+		&process->address_space, user_descriptor, sizeof(output.descriptor));
+	if(ret != 0) return ret;
 	ret = device_discovery_scan_capability_next_publish(process, scan_handle,
 		publish_scan_syscall_output, &output);
-	address_space_user_range_release(&output.reservation);
+	if(ret == ZERO_EXPERIMENTAL_DEVICE_SCAN_ITEM) {
+		/* The generic path committed the handle; publish bytes before returning. */
+		commit_scan_syscall_output(&output);
+	}
+	user_output_transaction_release(&output.transaction);
 	return ret;
 }
 

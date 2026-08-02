@@ -544,11 +544,21 @@ int thread_start(thread_t *thread) {
 		address_space_release_active(address_space);
 		return -EFAULT;
 	}
-	if(thread->scheduler_ref_held || !kobject_try_get(&thread->object)) {
-		ranked_spinlock_release(&address_space->page_table_lock, page_irq_flags);
+	ranked_spinlock_release(&address_space->page_table_lock, page_irq_flags);
+	kobject_t *construction_token = NULL;
+	if(process_state == PROCESS_INERT
+			&& !process_construction_commit_locked(thread->process,
+				&construction_token)) {
 		ranked_spinlock_release(&thread->process->state_lock, process_irq_flags);
 		ranked_spinlock_release(&sched_lock, sched_irq_flags);
 		address_space_release_active(address_space);
+		return -EPIPE;
+	}
+	if(thread->scheduler_ref_held || !kobject_try_get(&thread->object)) {
+		ranked_spinlock_release(&thread->process->state_lock, process_irq_flags);
+		ranked_spinlock_release(&sched_lock, sched_irq_flags);
+		address_space_release_active(address_space);
+		if(construction_token) kobject_put(construction_token);
 		panic("sched: failed to acquire scheduler thread reference");
 	}
 	thread->scheduler_ref_held = true;
@@ -562,10 +572,10 @@ int thread_start(thread_t *thread) {
 		thread->state = THREAD_READY;
 		sched_enqueue_unlocked(thread);
 	}
-	ranked_spinlock_release(&address_space->page_table_lock, page_irq_flags);
 	ranked_spinlock_release(&thread->process->state_lock, process_irq_flags);
 	ranked_spinlock_release(&sched_lock, sched_irq_flags);
 	address_space_release_active(address_space);
+	if(construction_token) kobject_put(construction_token);
 	apic_ipi_broadcast_excluding_self(INTERRUPT_VECTOR_SCHED_RESCHEDULE);
 
 	return 0;

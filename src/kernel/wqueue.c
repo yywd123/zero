@@ -90,7 +90,7 @@ static bool wq_wait_mode_valid(wq_wait_mode_t mode) {
 int wq_create(uint32_t capacity, wq_id_t *out_id) {
 	if(!out_id || capacity == 0) return -EINVAL;
 	*out_id = WQ_ID_INVALID;
-	if(capacity > KMALLOC_MAX_OBJECT_SIZE / sizeof(ipcbuf_handle_t))
+	if(capacity > WQ_MAX_CAPACITY)
 		return -E2BIG;
 	ipcbuf_handle_t *ring = kmalloc(capacity * sizeof(ipcbuf_handle_t), 0);
 	if(!ring) return -ENOMEM;

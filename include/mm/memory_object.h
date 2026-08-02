@@ -28,6 +28,10 @@
 #include <utils/list.h>
 #include <utils/lock.h>
 
+#define MEMORY_OBJECT_METADATA_MAX_BYTES 1024U
+#define MEMORY_OBJECT_MAX_PAGES \
+	(MEMORY_OBJECT_METADATA_MAX_BYTES / sizeof(page_t *))
+
 typedef struct memory_object {
 	kobject_t object;                /* capability 强引用和公共类型 */
 	size_t size;                    /* 逻辑大小 */
@@ -45,7 +49,7 @@ struct memory_slice;
 
 /*
  * 创建 memory object,分配 metadata 但不分配物理页
- * 当前 metadata 受 KMALLOC_MAX_OBJECT_SIZE 限制，64-bit 构建最多 128 页（512 KiB）。
+ * 当前 metadata 固定为最多 1024 bytes，64-bit 构建最多 128 页（512 KiB）。
  * 返回: 0 成功,-EINVAL 参数无效,-E2BIG 超过当前 metadata 上限,-ENOMEM 内存不足
  */
 int memory_object_create(size_t size, memory_object_t **out_object);

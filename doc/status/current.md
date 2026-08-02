@@ -114,11 +114,15 @@
 
 ## 基础迁移阻塞项
 
-- Capability/output：Endpoint receive、Call receive和Device discovery仍在kernel commit前把future handle写入用户buffer；
-  失败会留下不可使用的ghost output。下一步必须引入RAM-only、backing-pinned的`user_output_transaction`或immutable
-  kernel result object，不能改成commit后再执行可失败copy。
-- Process ownership：内嵌capability table中的process/thread/waitset对象仍可能形成strong-reference cycle；inert process
-  的退出不能长期依赖`strong_refs == 0`推导，应引入显式construction owner/abort ownership。
+- Capability/output：Device discovery `SCAN_NEXT`已接入RAM-only、backing-stabilized的`user_output_transaction`，
+  capability commit失败时不修改用户descriptor，成功后通过direct-map执行不可失败发布。Endpoint receive和Call receive
+  仍存在同型future-handle输出问题，后续必须复用该事务或引入immutable kernel result object，不能改成commit后再执行
+  可失败copy。
+- Process ownership：Construction API创建的INERT process现绑定外置owner token；owner death自动以construction reason
+  abort并显式进入process reaper，首个`thread_start`与owner death在token subscription上原子竞争commit/abort。token在
+  commit或abort后释放，不依赖`strong_refs == 0`推导，也不把临时subscription永久内嵌到`process_t`。kmalloc现已增加
+  2048-byte档并为`process_t`设置独立2048-byte硬Gate；memory object、ipcbuf、wqueue和ACPI resource metadata仍保持
+  原1024-byte容量边界。
 - Memory accounting：`RESOURCE_COMMITTED_PAGES`当前按mapping计费而非backing-page commit计费；应把account ownership
   固定在memory object backing上，共享mapping不能重复计算同一物理页。
 - IRQ/CPU：当前通过永久vector quarantine阻断旧delivery ABA，尚未实现可证明安全的LAPIC IRR/ISR与IOAPIC remote-IRR
