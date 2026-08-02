@@ -39,8 +39,8 @@
   最终PASS均要求strict wait-domain quiescence后再比较page baseline。focused Process Wait termination profile 30轮为
   `60/60`、pages `133/133`；完整active profile 100轮为`5600/5600`、pages `133/133`。这是Phase 6.0进入
   waitset前的历史阶段证据；后续waitset与call/completion纵切现已完成。
-- Phase 6已完成当前计划范围和software/QEMU acceptance。当前候选必须先提交并生成clean milestone snapshot；
-  随后先完成长期运行的用户态COM2 UART service纵切，不直接展开完整通用Phase 7。Experimental Waitset epoch 1覆盖Endpoint
+- Phase 6已完成当前计划范围和software/QEMU acceptance，并已生成clean milestone snapshot。下一工作包是长期运行的
+  用户态COM2 UART service纵切，不直接展开完整通用Phase 7。Experimental Waitset epoch 1覆盖Endpoint
   READABLE/完整shape WRITABLE与Process EXITED；Experimental Call epoch 1覆盖submit/receive/reply/completion read/cancel、
   finite deadline和server authority/lifetime terminal。Production init已使用waitset驱动provider Endpoint/Process lifecycle，
   generation 3重启后的live handles在ready marker前完成注册。
@@ -86,8 +86,8 @@
   `q35-acceptance`是独立构建/运行personality，继续验证Catalog、COM2 PIO/IRQ和Bochs VGA MMIO claim lifecycle。profile已
   编入`OBJ_VARIANT`、config stamp、artifact checker和production smoke合同。
 - waitset blocked thread death测试发现并关闭了真实lookup-reference泄漏：blocking syscall将lookup owner交给
-  wait operation context，正常返回与thread death共用释放路径。当前唯一未完成的Phase 6归档项是clean milestone
-  snapshot；工作树仍dirty/uncommitted，必须提交并在clean tree执行`make milestone-snapshot`，不能把本轮结果冒充归档证据。
+  wait operation context，正常返回与thread death共用释放路径。启动基础与Phase 6归档已绑定clean commit
+  `114542a4a5f88c48cff78e95c8fa2720078744ad`，manifest位于同名`milestone-snapshots/`目录。
 
 - 项目仍处于 pre-production 打地基阶段，尚未承诺正式原生 ABI 兼容。已确认允许跨 Phase 3、Phase 4
   和 Phase 5 激进重置 syscall、rights、object type、descriptor、handle workflow 和 runtime API，以安全、
@@ -328,6 +328,8 @@ make milestone-snapshot
 
 Phase 3 milestone snapshot已绑定clean commit `f58ca021186dadab535547077a1c2e1b4e395d56`；后续代码
 修改只有重新提交并完整运行该命令，才能生成新的里程碑快照。
+当前启动基础与Phase 6 snapshot已绑定clean commit `114542a4a5f88c48cff78e95c8fa2720078744ad`；归档
+artifact为默认`generic` production personality，q35 acceptance作为独立运行Gate记录，`formal_hardware_release=false`。
 
 QEMU/q35/OVMF Gate 不替代以下外部证据：
 
@@ -341,17 +343,18 @@ QEMU/q35/OVMF Gate 不替代以下外部证据：
 - Active host aggregate：GCC/Clang均`37/37`，包含wait-operation、waitset core/private/public ABI layout与
   call-completion terminal core suites。
 - Device V1 supplementary host regression：独立`4/4`，不计入active acceptance。
-- 默认SMP4 active QEMU：`56/56`；100轮`5600/5600`，0 skip/failure。
+- 默认SMP4 active QEMU：单轮`56/56`；历史100轮`5600/5600`。永久IRQ vector quarantine后，当前权威Gate按
+  64个动态vector/每轮4个route固定为16轮`896/896`，0 skip/failure，pages `133/133`。
 - Active Device targeted：3项，分别覆盖VGA resident revoke、COM2 IRQ revoke和owner death cleanup。
 - Device V1 supplementary QEMU regression：独立`5/5`，不计入active acceptance。
-- Production ready smoke直接覆盖Experimental Catalog、COM2 PIO/IRQ和VGA MMIO claim lifecycle。
-- 当前树dirty/uncommitted，因此Phase 6 clean milestone为`PENDING`。现有结果是当前工作树
-  evidence，不是可归档clean snapshot，也没有hardware promotion。
+- Generic production ready smoke验证无q35 device marker的通用init；独立q35-acceptance smoke覆盖Experimental Catalog、
+  COM2 PIO/IRQ和VGA MMIO claim lifecycle。
+- Phase 6与启动基础clean milestone已归档到
+  `milestone-snapshots/114542a4a5f88c48cff78e95c8fa2720078744ad/`；该证据仍不构成hardware promotion。
 
 ## 下一阶段
 
-- 提交当前Phase 6候选并在clean tree执行`make milestone-snapshot`，先建立可bisect、可回退的归档基线。
-- Clean snapshot完成后实现长期运行的用户态COM2 UART service：Device Catalog匹配 -> INERT process ->
+- 实现长期运行的用户态COM2 UART service：Device Catalog匹配 -> INERT process ->
   PIO/IRQ claim commit -> driver启动并报告`READY` -> Registry发布serial service -> 独立client使用 ->
   driver crash/revoke/restart/new generation。
 - UART纵切用于检验Device、Waitset、Registry和Supervisor的真实组合；期间冻结Device epoch 1、Call、Waitset和
