@@ -254,7 +254,7 @@ $(OBJ_DIR)/zero.efi: $(OBJ_DIR)/libzero.so
 		--change-addresses=0x1000000 --image-base=0x1000000 $< $@
 	@SOURCE_DATE_EPOCH=$(SOURCE_DATE_EPOCH) $(OBJCOPY) --strip-all $@
 
-$(OBJ_DIR)/libzero.so: $(BIN_OBJS) $(OBJS)
+$(OBJ_DIR)/libzero.so: $(BIN_OBJS) $(OBJS) src/arch/$(ARCH)/linker.ld
 	@echo "  LINK $@"
 	@$(CC) $(LDFLAGS) -o $@ $(OBJS)
 

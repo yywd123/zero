@@ -309,6 +309,8 @@ static_assert(offsetof(efi_loaded_image_protocol_t, load_options) == 56,
 	"EFI_LOADED_IMAGE_PROTOCOL LoadOptions ABI offset changed");
 static_assert(offsetof(efi_loaded_image_protocol_t, image_base) == 64,
 	"EFI_LOADED_IMAGE_PROTOCOL ImageBase ABI offset changed");
+static_assert(offsetof(efi_loaded_image_protocol_t, image_size) == 72,
+	"EFI_LOADED_IMAGE_PROTOCOL ImageSize ABI offset changed");
 
 #define EFI_ACPI_1_TABLE_GUID                                                  \
 	{0xeb9d2d30, 0x2d88, 0x11d3, {0x9a, 0x16, 0x00, 0x90, 0x27, 0x3f, 0xc1, 0x4d}}

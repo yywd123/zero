@@ -78,7 +78,12 @@ SECTIONS
   _edata = .;
   _data_size = _edata - _etext;
   . = ALIGN(4096);
-  .dynamic  : { *(.dynamic) }
+  .dynamic  :
+  {
+    __dynamic_begin = .;
+    *(.dynamic)
+    __dynamic_end = .;
+  }
   . = ALIGN(4096);
   .rela.dyn :
   {
@@ -103,6 +108,7 @@ SECTIONS
     KEEP(*(.production_init))
     PROVIDE(__production_init_section_end = .);
   }
+  __image_link_end = .;
   . = ALIGN(4096);
   .dynsym   : { *(.dynsym) }
   . = ALIGN(4096);
@@ -115,5 +121,4 @@ SECTIONS
   }
   .comment 0 : { *(.comment) }
 
-  /*  __image_end是不准确的 不用了  */
 }

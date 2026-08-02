@@ -85,14 +85,11 @@ static void validate_efi_entry(efi_handle_t image_handle,
 		panic("efi: invalid runtime services table signature/size");
 }
 
-static char *load_cmdline() {
+static efi_loaded_image_protocol_t *loaded_image_protocol(void) {
 	efi_boot_services_t *bs = g_efi_system_table->boot_services;
 	efi_loaded_image_protocol_t *lip = NULL;
 	guid_t lip_guid = EFI_LOADED_IMAGE_PROTOCOL_GUID;
-
 	USING(bs->open_protocol, open_protocol);
-	USING(bs->allocate_pages, allocate_pages);
-
 	efi_status_t status = open_protocol(g_efi_image_handle,
 																	&lip_guid,
 																	(void **)&lip,
@@ -100,8 +97,16 @@ static char *load_cmdline() {
 																	NULL,
 																	EFI_OPEN_PROTOCOL_GET_PROTOCOL);
 
-	if(status || !lip || lip->load_options_size == 0)
+	if(status || !lip) return NULL;
+	return lip;
+}
+
+static char *load_cmdline() {
+	efi_loaded_image_protocol_t *lip = loaded_image_protocol();
+	if(!lip || lip->load_options_size == 0)
 		return empty_load_options;
+	efi_boot_services_t *bs = g_efi_system_table->boot_services;
+	USING(bs->allocate_pages, allocate_pages);
 	if(!lip->load_options
 			|| (lip->load_options_size % sizeof(uint16_t)) != 0)
 		panic("boot_cmdline: malformed load_options buffer\n");
@@ -120,7 +125,7 @@ static char *load_cmdline() {
 	uint64_t output_len = (uint64_t)encoded_len + 1;
 	uint64_t nr_pages = math_roundup(output_len, MEM_4K) >> MEM_4KSHIFT;
 	char *buf = NULL;
-	status = allocate_pages(
+	efi_status_t status = allocate_pages(
 			EfiAllocateAnyPages, EfiLoaderData, nr_pages, (void **)&buf);
 	if(status) panic("boot_cmdline: AllocatePages failed\n");
 
@@ -131,46 +136,74 @@ static char *load_cmdline() {
 	return buf;
 }
 
-static void relocate_kernel(Elf64_Dyn *dynamic, uintptr_t image_base) {
+static void relocate_kernel(Elf64_Dyn *dynamic_begin, Elf64_Dyn *dynamic_end,
+		uintptr_t source_base, uintptr_t source_end,
+		uintptr_t destination_base) {
 	uint64_t total_size = 0;
 	uint64_t entry_size = 0;
-	Elf64_Rela *rela = NULL;
-	if(!dynamic) panic("relocate: missing dynamic table");
-	for(Elf64_Dyn *p = dynamic; p->d_tag != DT_NULL; ++p) {
+	uint64_t rela_offset = 0;
+	bool found_null = false;
+	bool found_rela = false;
+	if(!dynamic_begin || !dynamic_end || dynamic_begin >= dynamic_end
+			|| source_base >= source_end
+			|| (uintptr_t)dynamic_begin < source_base
+			|| (uintptr_t)dynamic_end > source_end
+			|| ((uintptr_t)dynamic_end - (uintptr_t)dynamic_begin)
+				% sizeof(Elf64_Dyn) != 0)
+		panic("relocate: invalid image or dynamic bounds");
+	for(Elf64_Dyn *p = dynamic_begin; p < dynamic_end; ++p) {
+		if(p->d_tag == DT_NULL) {
+			found_null = true;
+			break;
+		}
 		if(p->d_tag == DT_RELA) {
-			rela = (Elf64_Rela *)(image_base + p->d_un.d_ptr);
+			if(found_rela && rela_offset != p->d_un.d_ptr)
+				panic("relocate: conflicting DT_RELA entries");
+			rela_offset = p->d_un.d_ptr;
+			found_rela = true;
 		}
 
 		if(p->d_tag == DT_RELASZ) total_size = p->d_un.d_val;
 		if(p->d_tag == DT_RELAENT) entry_size = p->d_un.d_val;
 	}
+	if(!found_null) panic("relocate: dynamic table has no DT_NULL");
 
-	if(total_size == 0) return;
-	if(!rela || entry_size != sizeof(Elf64_Rela)
+	if(total_size == 0) {
+		if(found_rela || entry_size != 0)
+			panic("relocate: inconsistent empty RELA metadata");
+		return;
+	}
+	if(!found_rela || entry_size != sizeof(Elf64_Rela)
 			|| total_size % entry_size != 0)
 		panic("relocate: malformed RELA metadata size=%lu entry=%lu",
 			total_size, entry_size);
 
+	if(rela_offset > source_end - source_base
+			|| total_size > source_end - source_base - rela_offset)
+		panic("relocate: RELA table is outside loaded image");
+	Elf64_Rela *rela = (Elf64_Rela *)(source_base + rela_offset);
 	uint64_t count = total_size / entry_size;
 	for(uint64_t i = 0; i < count; i++, rela++) {
 		uint32_t type = ELF64_R_TYPE(rela->r_info);
 		if(type == R_X86_64_NONE) continue;
 		if(type != R_X86_64_RELATIVE)
 			panic("relocate: unsupported relocation type %u", type);
-		if(rela->r_offset > UINTPTR_MAX - image_base)
-			panic("relocate: destination address overflow");
+		if(rela->r_offset > source_end - source_base
+				|| sizeof(uintptr_t) > source_end - source_base - rela->r_offset
+				|| rela->r_offset > UINTPTR_MAX - destination_base)
+			panic("relocate: destination is outside loaded image");
 		uintptr_t value;
 		if(rela->r_addend >= 0) {
-			if((uint64_t)rela->r_addend > UINTPTR_MAX - image_base)
+			if((uint64_t)rela->r_addend > UINTPTR_MAX - destination_base)
 				panic("relocate: positive addend overflow");
-			value = image_base + (uintptr_t)rela->r_addend;
+			value = destination_base + (uintptr_t)rela->r_addend;
 		} else {
 			uint64_t magnitude = (uint64_t)(-(rela->r_addend + 1)) + 1;
-			if(magnitude > image_base)
+			if(magnitude > destination_base)
 				panic("relocate: negative addend underflow");
-			value = image_base - magnitude;
+			value = destination_base - magnitude;
 		}
-		*(uintptr_t *)(image_base + rela->r_offset) = value;
+		*(uintptr_t *)(destination_base + rela->r_offset) = value;
 	}
 }
 
@@ -226,9 +259,11 @@ uintptr_t pagetable_prepare();
 
 [[noreturn]] void kernel_main(char *load_options);
 
-void higher_half_trampoline(Elf64_Dyn *dynamic, uintptr_t image_base) {
+void higher_half_trampoline(Elf64_Dyn *dynamic_begin, Elf64_Dyn *dynamic_end,
+		uintptr_t image_base, uintptr_t image_end) {
 	//	内核基址重定向至内核高半端地址空间
-	relocate_kernel(dynamic, vmem_higher_half(image_base));
+	relocate_kernel(dynamic_begin, dynamic_end, image_base, image_end,
+		vmem_higher_half(image_base));
 
 	init_global_list_heads();
 	early_serial_register();
@@ -242,11 +277,13 @@ void higher_half_trampoline(Elf64_Dyn *dynamic, uintptr_t image_base) {
 EFIAPI
 efi_status_t kernel_entry(efi_handle_t image_handle,
 													efi_system_table_t *system_table,
-													Elf64_Dyn *dynamic,
-											uintptr_t image_base) {
+											Elf64_Dyn *dynamic,
+										uintptr_t image_base,
+										Elf64_Dyn *dynamic_end,
+										uintptr_t image_end) {
 	serial_init(0x3f8, 115200);
 	//	内核基址由0重定向至实际物理地址
-	relocate_kernel(dynamic, image_base);
+	relocate_kernel(dynamic, dynamic_end, image_base, image_end, image_base);
 	validate_efi_entry(image_handle, system_table);
 	/*
 	 * UEFI 的 RCX/RDX home slots 只属于入口调用边界。立即转存，后续
@@ -254,6 +291,10 @@ efi_status_t kernel_entry(efi_handle_t image_handle,
 	 */
 	g_efi_image_handle = image_handle;
 	g_efi_system_table = system_table;
+	efi_loaded_image_protocol_t *loaded = loaded_image_protocol();
+	if(!loaded || loaded->image_base != (void *)image_base
+			|| loaded->image_size < image_end - image_base)
+		panic("efi: loaded-image base/size disagrees with linker extent");
 
 	if(image_base != kmeta_get_image_base()) {
 		panic("image_base mismatch(correct: 0x%lx, actual: 0x%lx)\n",

@@ -56,6 +56,7 @@ check-repository-static: check-abi-namespace check-device-v1-source-manifest \
 		check-active-device-integration-source check-active-wait-operation-source \
 		check-early-direct-map-source check-ap-fatal-entry-source \
 		check-interrupt-lifecycle-source \
+		check-efi-relocator-source \
 		check-device-boundaries check-integration-layout check-integration-catalog \
 		check-public-headers check-repository-layout
 	@python3 scripts/check-compile-commands.py
@@ -84,6 +85,9 @@ check-ap-fatal-entry-source:
 
 check-interrupt-lifecycle-source:
 	@python3 scripts/check-interrupt-lifecycle-source.py
+
+check-efi-relocator-source:
+	@python3 scripts/check-efi-relocator-source.py
 
 check-device-boundaries:
 	@python3 scripts/check-device-boundaries.py
@@ -505,6 +509,7 @@ run-device-v1-regression-unittest-variant: \
 	check-early-direct-map-source \
 	check-ap-fatal-entry-source \
 	check-interrupt-lifecycle-source \
+	check-efi-relocator-source \
 	check-device-v1-source-manifest check-active-device-integration-source \
 	check-active-wait-operation-source \
 	check-integration-catalog \

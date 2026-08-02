@@ -27,6 +27,10 @@ sizeof_Elf64_Rela = . - Elf64_Rela.r_offset
 _start:
   lea _DYNAMIC(%rip), %r8
   lea __image_base(%rip), %r9
+  lea __dynamic_end(%rip), %rax
+  movq %rax, 0x28(%rsp)
+  lea __image_link_end(%rip), %rax
+  movq %rax, 0x30(%rsp)
 
   jmp kernel_entry
 
@@ -43,7 +47,9 @@ bootstrap_higher_half:
   xorq %rbp, %rbp
 
   lea _DYNAMIC(%rip), %rdi
-  lea __image_base(%rip), %rsi
+  lea __dynamic_end(%rip), %rsi
+  lea __image_base(%rip), %rdx
+  lea __image_link_end(%rip), %rcx
   call *%rax
 
   hlt
