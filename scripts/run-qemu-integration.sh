@@ -152,6 +152,22 @@ kill "$watchdog_pid" 2>/dev/null || true
 wait "$watchdog_pid" 2>/dev/null || true
 watchdog_pid=
 
+# QEMU may exit before the stdio chardev logfile mirror has published its final
+# buffered chunk. Wait for two consecutive stable observations before parsing.
+serial_size=-1
+serial_stable=0
+for serial_settle in 1 2 3 4 5; do
+	current_size=$(wc -c < "$serial_log")
+	if [ "$current_size" -eq "$serial_size" ]; then
+		serial_stable=$((serial_stable + 1))
+		if [ "$serial_stable" -eq 2 ]; then break; fi
+	else
+		serial_size=$current_size
+		serial_stable=0
+	fi
+	sleep 1
+done
+
 if [ -f "$timeout_marker" ]; then
 	printf 'QEMU integration timed out after %ss: log=%s\n' \
 		"$qemu_timeout" "$serial_log (streamed above; temporary directory cleaned)" >&2
