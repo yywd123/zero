@@ -283,7 +283,9 @@ production_experimental_com2_child_start:
 	%define DEVICE_IRQ_ACK 0x7f000116
 	%define DEVICE_IRQ_MASK 0x7f000117
 	%define DEVICE_BOOTSTRAP_MAGIC 0x5a444556
+	%define DEVICE_STATUS_MAGIC 0x5a445253
 	%define DEVICE_BOOTSTRAP_COM2 1
+	%define DEVICE_DRIVER_READY 1
 	%define DEVICE_STATUS_ADDRESS 0x0000000000920000
 
 	cmp dword [rdi], DEVICE_BOOTSTRAP_MAGIC
@@ -292,9 +294,9 @@ production_experimental_com2_child_start:
 	jne .com2_bad_bootstrap
 	cmp word [rdi + 6], DEVICE_BOOTSTRAP_COM2
 	jne .com2_bad_bootstrap
-	cmp dword [rdi + 8], 64
+	cmp dword [rdi + 8], 96
 	jne .com2_bad_bootstrap
-	cmp rsi, 64
+	cmp rsi, 96
 	jne .com2_bad_bootstrap
 	cmp dword [rdi + 12], 0
 	jne .com2_bad_bootstrap
@@ -312,11 +314,19 @@ production_experimental_com2_child_start:
 	jz .com2_bad_bootstrap
 	cmp qword [rdi + 40], 0
 	jne .com2_bad_bootstrap
-	cmp qword [rdi + 56], 0
+	cmp qword [rdi + 88], 0
 	jne .com2_bad_bootstrap
 
 	and rsp, -16
-	sub rsp, 128
+	sub rsp, 192
+	mov rax, [rdi + 56]
+	mov [rsp + 128], rax
+	mov rax, [rdi + 64]
+	mov [rsp + 136], rax
+	mov rax, [rdi + 72]
+	mov [rsp + 144], rax
+	mov rax, [rdi + 80]
+	mov [rsp + 152], rax
 	xor ebx, ebx
 
 	; Keep interrupts disabled while establishing a neutral 8N1 FIFO state.
@@ -415,9 +425,23 @@ production_experimental_com2_child_start:
 	call .com2_neutralize
 	test rax, rax
 	jnz .com2_fail_neutralize
-	mov qword [DEVICE_STATUS_ADDRESS], 1
+	mov dword [DEVICE_STATUS_ADDRESS + 0], DEVICE_STATUS_MAGIC
+	mov word [DEVICE_STATUS_ADDRESS + 4], 1
+	mov word [DEVICE_STATUS_ADDRESS + 6], DEVICE_BOOTSTRAP_COM2
+	mov dword [DEVICE_STATUS_ADDRESS + 8], 64
+	mov rax, [rsp + 128]
+	mov [DEVICE_STATUS_ADDRESS + 16], rax
+	mov rax, [rsp + 136]
+	mov [DEVICE_STATUS_ADDRESS + 24], rax
+	mov rax, [rsp + 144]
+	mov [DEVICE_STATUS_ADDRESS + 32], rax
+	mov rax, [rsp + 152]
+	mov [DEVICE_STATUS_ADDRESS + 40], rax
+	mov qword [DEVICE_STATUS_ADDRESS + 48], 0
+	mov qword [DEVICE_STATUS_ADDRESS + 56], 0
+	mov dword [DEVICE_STATUS_ADDRESS + 12], DEVICE_DRIVER_READY
 .com2_wait_release:
-	cmp qword [DEVICE_STATUS_ADDRESS + 8], 1
+	cmp qword [DEVICE_STATUS_ADDRESS + 56], 1
 	je .com2_released
 	mov eax, 1
 	int 0x80
@@ -472,7 +496,8 @@ production_experimental_com2_child_start:
 	jz .com2_close_handles
 	mov eax, ebx
 	add rax, 0x100
-	mov [DEVICE_STATUS_ADDRESS], rax
+	mov [DEVICE_STATUS_ADDRESS + 48], rax
+	mov dword [DEVICE_STATUS_ADDRESS + 12], 0x100
 .com2_close_handles:
 	mov eax, 4
 	mov rdi, r14

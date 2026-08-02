@@ -38,8 +38,10 @@
 #define DEVICE_PROPOSAL_TTL_NS 2000000000ULL
 #define DEVICE_WAIT_NS 3000000000ULL
 #define DEVICE_BOOTSTRAP_MAGIC 0x5a444556U
+#define DEVICE_STATUS_MAGIC 0x5a445253U
 #define DEVICE_BOOTSTRAP_COM2 1U
 #define DEVICE_BOOTSTRAP_VGA 2U
+#define DEVICE_DRIVER_READY 1U
 #define DEVICE_COM2_AUDIT_COOKIE 0x455850434f4d3201ULL
 #define DEVICE_VGA_AUDIT_COOKIE 0x4558505647410001ULL
 #endif
@@ -94,8 +96,27 @@ typedef struct device_child_bootstrap {
 	uint64_t pio;
 	uint64_t irq;
 	uint64_t mmio;
-	uint64_t reserved1[2];
+	uint64_t deadline_ns;
+	uint64_t process_identity;
+	uint64_t audit_cookie;
+	uint64_t ready_nonce;
+	uint64_t generation;
+	uint64_t reserved1;
 } device_child_bootstrap_t;
+
+typedef struct device_driver_status {
+	uint32_t magic;
+	uint16_t version;
+	uint16_t kind;
+	uint32_t size;
+	uint32_t state;
+	uint64_t process_identity;
+	uint64_t audit_cookie;
+	uint64_t ready_nonce;
+	uint64_t generation;
+	uint64_t error;
+	uint64_t shutdown;
+} device_driver_status_t;
 
 typedef struct production_device_view {
 	uint64_t handle;
@@ -120,6 +141,8 @@ typedef struct production_device_child {
 	uint64_t receipt;
 	uint64_t control;
 	uint64_t audit_cookie;
+	uint64_t ready_nonce;
+	uint64_t generation;
 } production_device_child_t;
 
 extern const uint8_t production_experimental_com2_child_start[];
@@ -127,7 +150,8 @@ extern const uint8_t production_experimental_com2_child_end[];
 extern const uint8_t production_experimental_vga_child_start[];
 extern const uint8_t production_experimental_vga_child_end[];
 
-static_assert(sizeof(device_child_bootstrap_t) == 64);
+static_assert(sizeof(device_child_bootstrap_t) == 96);
+static_assert(sizeof(device_driver_status_t) == 64);
 #endif
 
 static_assert(sizeof(production_state_t)
@@ -1010,9 +1034,18 @@ static production_device_child_t device_child_create(
 		.magic = DEVICE_BOOTSTRAP_MAGIC,
 		.version = ZERO_EXPERIMENTAL_DEVICE_ABI_EPOCH,
 		.kind = kind,
-		.size = sizeof(bootstrap),
-		.reserved1 = {deadline_ns, 0},
+		.size = kind == DEVICE_BOOTSTRAP_COM2 ? sizeof(bootstrap) : 64,
+		.deadline_ns = deadline_ns,
+		.process_identity = kind == DEVICE_BOOTSTRAP_COM2
+			? child.process_identity : 0,
+		.audit_cookie = kind == DEVICE_BOOTSTRAP_COM2 ? child.audit_cookie : 0,
+		.ready_nonce = kind == DEVICE_BOOTSTRAP_COM2
+			? child.process_identity ^ child.audit_cookie
+				^ UINT64_C(0x52454144594e4f4e) : 0,
+		.generation = kind == DEVICE_BOOTSTRAP_COM2 ? 1 : 0,
 	};
+	child.ready_nonce = bootstrap.ready_nonce;
+	child.generation = bootstrap.generation;
 	memcpy((void *)CHILD_LOADER_STAGING_VADDR, &bootstrap, sizeof(bootstrap));
 	memset((void *)(CHILD_LOADER_STAGING_VADDR + sizeof(bootstrap)), 0,
 		ZERO_PAGE_SIZE - sizeof(bootstrap));
@@ -1034,7 +1067,7 @@ static production_device_child_t device_child_create(
 			| CAP_RIGHT_CLOSE,
 		.capability_flags = CAP_ENTRY_REVOCABLE,
 		.initial_argument0 = DEVICE_CHILD_BOOTSTRAP_VADDR,
-		.initial_argument1 = sizeof(bootstrap),
+		.initial_argument1 = bootstrap.size,
 	};
 	handle = zero_experimental_construction_thread_create(&thread);
 	if(handle < 0) fail(0xf1);
@@ -1255,13 +1288,23 @@ static void production_experimental_com2_smoke(production_state_t *state) {
 			&& committed.claim_identity.high == 0)) fail(0x132);
 	if(zero_experimental_construction_thread_start(child.thread) != 0)
 		fail(0x133);
-	volatile uint64_t *status = (void *)DEVICE_MANAGER_STATUS_VADDR;
+	volatile device_driver_status_t *status
+		= (void *)DEVICE_MANAGER_STATUS_VADDR;
 	uint64_t completion_deadline = device_now(0x134) + DEVICE_WAIT_NS;
-	while(status[0] == 0) {
+	while(status->state == 0) {
 		if(device_now(0x135) >= completion_deadline) fail(0x136);
 		(void)zero_syscall6(SYSCALL_THREAD_YIELD, 0, 0, 0, 0, 0, 0);
 	}
-	if(status[0] != 1) fail(0x150 + (status[0] & 15));
+	if(status->state != DEVICE_DRIVER_READY) fail(0x150 + (status->state & 15));
+	if(status->magic != DEVICE_STATUS_MAGIC
+			|| status->version != ZERO_EXPERIMENTAL_DEVICE_ABI_EPOCH
+			|| status->kind != DEVICE_BOOTSTRAP_COM2
+			|| status->size != sizeof(*status)
+			|| status->process_identity != child.process_identity
+			|| status->audit_cookie != child.audit_cookie
+			|| status->ready_nonce != child.ready_nonce
+			|| status->generation != child.generation || status->error != 0)
+		fail(0x14d);
 	committed = device_receipt_read(child.receipt, 0x137);
 	if(committed.state != ZERO_EXPERIMENTAL_DEVICE_RECEIPT_COMMITTED)
 		fail(0x138);
@@ -1277,7 +1320,7 @@ static void production_experimental_com2_smoke(production_state_t *state) {
 			ZERO_EXPERIMENTAL_DEVICE_RECEIPT_TERMINAL_RELEASED, 0x13b);
 	if(released.cleanup_errno != 0 || released.revoke_reason != 8)
 		fail(0x13e);
-	status[1] = 1;
+	status->shutdown = 1;
 	zero_experimental_wait_process_wait_descriptor_t wait = {
 		.size = sizeof(wait),
 		.version = ZERO_EXPERIMENTAL_WAIT_ABI_EPOCH,
@@ -1306,6 +1349,11 @@ static void production_experimental_com2_smoke(production_state_t *state) {
 	if(zero_syscall6(SYSCALL_DEBUG_WRITE, (uintptr_t)marker,
 			sizeof(marker) - 1, 0, 0, 0, 0) != (int64_t)(sizeof(marker) - 1))
 		fail(0x14c);
+	static const char ready_marker[] =
+		"zero: production experimental COM2 driver READY verified\n";
+	if(zero_syscall6(SYSCALL_DEBUG_WRITE, (uintptr_t)ready_marker,
+			sizeof(ready_marker) - 1, 0, 0, 0, 0)
+			!= (int64_t)(sizeof(ready_marker) - 1)) fail(0x14e);
 }
 
 static void production_experimental_vga_smoke(production_state_t *state) {

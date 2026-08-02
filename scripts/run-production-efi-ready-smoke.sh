@@ -14,6 +14,7 @@ marker='zero: production init ready'
 lifecycle_marker='zero: production lifecycle verified'
 device_catalog_marker='zero: production experimental device catalog opened'
 com2_marker='zero: production experimental COM2 claim verified'
+com2_ready_marker='zero: production experimental COM2 driver READY verified'
 vga_marker='zero: production experimental VGA claim verified'
 denied_marker='zero: unauthorized child debug marker'
 
@@ -92,6 +93,8 @@ device_catalog_marker_count=$(tr -d '\r' < "$serial_log" \
 	| grep -Fxc "$device_catalog_marker" || true)
 com2_marker_count=$(tr -d '\r' < "$serial_log" \
 	| grep -Fxc "$com2_marker" || true)
+com2_ready_marker_count=$(tr -d '\r' < "$serial_log" \
+	| grep -Fxc "$com2_ready_marker" || true)
 vga_marker_count=$(tr -d '\r' < "$serial_log" \
 	| grep -Fxc "$vga_marker" || true)
 denied_marker_count=$(tr -d '\r' < "$serial_log" \
@@ -99,12 +102,14 @@ denied_marker_count=$(tr -d '\r' < "$serial_log" \
 if [ "$marker_count" -ne 1 ] || [ "$lifecycle_marker_count" -ne 1 ] \
 		|| [ "$device_catalog_marker_count" -ne "$expected_device_markers" ] \
 		|| [ "$com2_marker_count" -ne "$expected_device_markers" ] \
+		|| [ "$com2_ready_marker_count" -ne "$expected_device_markers" ] \
 		|| [ "$vga_marker_count" -ne "$expected_device_markers" ] \
 		|| [ "$denied_marker_count" -ne 0 ]; then
-	printf 'production EFI marker mismatch: ready=%s lifecycle=%s device-catalog=%s experimental-com2=%s experimental-vga=%s denied-child=%s\n' \
+	printf 'production EFI marker mismatch: ready=%s lifecycle=%s device-catalog=%s experimental-com2=%s experimental-com2-ready=%s experimental-vga=%s denied-child=%s\n' \
 		"$marker_count" "$lifecycle_marker_count" \
 		"$device_catalog_marker_count" \
 		"$com2_marker_count" \
+		"$com2_ready_marker_count" \
 		"$vga_marker_count" \
 		"$denied_marker_count" >&2
 	exit 1
@@ -129,6 +134,8 @@ device_catalog_marker_count=$(tr -d '\r' < "$serial_log" \
 	| grep -Fxc "$device_catalog_marker" || true)
 com2_marker_count=$(tr -d '\r' < "$serial_log" \
 	| grep -Fxc "$com2_marker" || true)
+com2_ready_marker_count=$(tr -d '\r' < "$serial_log" \
+	| grep -Fxc "$com2_ready_marker" || true)
 vga_marker_count=$(tr -d '\r' < "$serial_log" \
 	| grep -Fxc "$vga_marker" || true)
 denied_marker_count=$(tr -d '\r' < "$serial_log" \
@@ -136,12 +143,14 @@ denied_marker_count=$(tr -d '\r' < "$serial_log" \
 if [ "$marker_count" -ne 1 ] || [ "$lifecycle_marker_count" -ne 1 ] \
 		|| [ "$device_catalog_marker_count" -ne "$expected_device_markers" ] \
 		|| [ "$com2_marker_count" -ne "$expected_device_markers" ] \
+		|| [ "$com2_ready_marker_count" -ne "$expected_device_markers" ] \
 		|| [ "$vga_marker_count" -ne "$expected_device_markers" ] \
 		|| [ "$denied_marker_count" -ne 0 ]; then
-	printf 'production EFI marker count changed: ready=%s lifecycle=%s device-catalog=%s experimental-com2=%s experimental-vga=%s denied-child=%s\n' \
+	printf 'production EFI marker count changed: ready=%s lifecycle=%s device-catalog=%s experimental-com2=%s experimental-com2-ready=%s experimental-vga=%s denied-child=%s\n' \
 		"$marker_count" "$lifecycle_marker_count" \
 		"$device_catalog_marker_count" \
 		"$com2_marker_count" \
+		"$com2_ready_marker_count" \
 		"$vga_marker_count" \
 		"$denied_marker_count" >&2
 	exit 1

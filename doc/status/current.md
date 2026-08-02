@@ -358,9 +358,11 @@ QEMU/q35/OVMF Gate 不替代以下外部证据：
 
 ## 下一阶段
 
-- 实现长期运行的用户态COM2 UART service：Device Catalog匹配 -> INERT process ->
-  PIO/IRQ claim commit -> driver启动并报告`READY` -> Registry发布serial service -> 独立client使用 ->
-  driver crash/revoke/restart/new generation。
+- 用户态COM2 UART U1 bootstrap已完成：q35 acceptance personality执行Device Catalog精确匹配、INERT process、
+  PIO/IRQ claim commit、commit-before-start和身份绑定`READY`。READY record绑定process identity、audit cookie、nonce和
+  generation，并只在真实IRQ delivery及UART neutralize成功后以state-last发布；manager验证receipt仍为COMMITTED后才接受。
+- 下一步完成U2/U3：将UART构造接入通用spawn hook，Registry发布serial service、独立client使用，以及driver
+  crash/revoke/restart/new generation。
 - UART纵切用于检验Device、Waitset、Registry和Supervisor的真实组合；期间冻结Device epoch 1、Call、Waitset和
   通用pre-EBS机制的非必要扩张，只接受真实consumer要求的最小修正。
 - UART闭环稳定后，再以一个最小DMA隔离块设备driver为consumer进入Phase 7。先实现该纵切必需的DMA object、
