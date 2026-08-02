@@ -86,8 +86,9 @@
   `q35-acceptance`是独立构建/运行personality，继续验证Catalog、COM2 PIO/IRQ和Bochs VGA MMIO claim lifecycle。profile已
   编入`OBJ_VARIANT`、config stamp、artifact checker和production smoke合同。
 - waitset blocked thread death测试发现并关闭了真实lookup-reference泄漏：blocking syscall将lookup owner交给
-  wait operation context，正常返回与thread death共用释放路径。启动基础与Phase 6归档已绑定clean commit
-  `114542a4a5f88c48cff78e95c8fa2720078744ad`，manifest位于同名`milestone-snapshots/`目录。
+  wait operation context，正常返回与thread death共用释放路径。后续UART U1、wait token release竞态修复及日志可靠性
+  收口已绑定clean commit `e5c06cd83b516e951dc810668a97d4ffa6d87f87`，manifest位于同名
+  `milestone-snapshots/`目录。
 - 正常`printk`输出现在按逻辑行添加固定宽度的启动后单调时间戳`[    0.000000] `；同一未换行逻辑行的
   多次调用不会重复插入前缀，多行调用则逐行标记。`debug_msg`不再隐式追加换行，与`printk`语义一致，调用方
   必须显式提供`\n`。QEMU runner只在completion和skip行解析前剥离严格时间戳前缀，marker唯一性和字段检查不变。
@@ -341,8 +342,8 @@ make milestone-snapshot
 
 Phase 3 milestone snapshot已绑定clean commit `f58ca021186dadab535547077a1c2e1b4e395d56`；后续代码
 修改只有重新提交并完整运行该命令，才能生成新的里程碑快照。
-当前启动基础与Phase 6 snapshot已绑定clean commit `114542a4a5f88c48cff78e95c8fa2720078744ad`；归档
-artifact为默认`generic` production personality，q35 acceptance作为独立运行Gate记录，`formal_hardware_release=false`。
+当前最新snapshot已绑定clean commit `e5c06cd83b516e951dc810668a97d4ffa6d87f87`；归档artifact为默认
+`generic` production personality，q35 acceptance作为独立运行Gate记录，`formal_hardware_release=false`。
 
 QEMU/q35/OVMF Gate 不替代以下外部证据：
 
@@ -364,8 +365,8 @@ QEMU/q35/OVMF Gate 不替代以下外部证据：
 - Device V1 supplementary QEMU regression：独立`5/5`，不计入active acceptance。
 - Generic production ready smoke验证无q35 device marker的通用init；独立q35-acceptance smoke覆盖Experimental Catalog、
   COM2 PIO/IRQ和VGA MMIO claim lifecycle。
-- Phase 6与启动基础clean milestone已归档到
-  `milestone-snapshots/114542a4a5f88c48cff78e95c8fa2720078744ad/`；该证据仍不构成hardware promotion。
+- UART U1、Phase 6与启动基础最新clean milestone已归档到
+  `milestone-snapshots/e5c06cd83b516e951dc810668a97d4ffa6d87f87/`；该证据仍不构成hardware promotion。
 
 ## 下一阶段
 
