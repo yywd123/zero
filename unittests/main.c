@@ -35,6 +35,7 @@ bool registry_wire_v1_and_core_test(void);
 bool phase4_fault_gate_test(void);
 bool native_image_wire_v1_test(void);
 bool spawn_test(void);
+bool device_claim_spawn_test(void);
 bool supervisor_runtime_test(void);
 bool device_discovery_test(void);
 bool lifetime_anchor_test(void);
@@ -87,6 +88,7 @@ int main(int argc, char **argv) {
 		{"private futex key", futex_test},
 		{"native image wire V1", native_image_wire_v1_test},
 		{"spawn transaction", spawn_test},
+		{"device claim spawn", device_claim_spawn_test},
 		{"supervisor runtime", supervisor_runtime_test},
 		{"registry wire V1/core/supervisor", registry_wire_v1_and_core_test},
 		{"phase4 fault gate", phase4_fault_gate_test},

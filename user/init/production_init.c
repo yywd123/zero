@@ -8,6 +8,7 @@
 #include <zero/experimental/wait_syscall.h>
 #include <service/experimental/spawn.h>
 #include <service/experimental/spawn_runtime.h>
+#include <service/experimental/device_claim_spawn.h>
 #include <zero/experimental/native_image.h>
 #include <service/experimental/supervisor_runtime.h>
 #include <service/experimental/registry_wire_codec.h>
@@ -1096,11 +1097,7 @@ typedef struct device_com2_spawn_context {
 	production_state_t *state;
 	const production_device_view_t *view;
 	production_device_child_t *child;
-	uint64_t proposal;
-	bool status_mapped;
-	bool claim_committed;
-	bool revoke_requested;
-	bool ownership_transferred;
+	device_claim_spawn_state_t claim;
 } device_com2_spawn_context_t;
 
 static void device_proposal_parse(uint64_t proposal,
@@ -1239,36 +1236,35 @@ static int device_receipt_wait_result(uint64_t receipt, uint32_t expected,
 	return -SYSCALL_ETIMEDOUT;
 }
 
-static int device_com2_spawn_prepare(void *opaque, uint64_t process,
-		uint64_t process_identity) {
-	device_com2_spawn_context_t *context = opaque;
-	production_device_child_t *child = context->child;
-	child->process = process;
-	child->process_identity = process_identity;
-	child->ready_nonce = process_identity ^ child->audit_cookie
-		^ UINT64_C(0x52454144594e4f4e);
-	child->generation = 1;
-	device_child_bootstrap_t *bootstrap
-		= (void *)context->spawn.loader_staging_address;
-	bootstrap->process_identity = process_identity;
-	bootstrap->audit_cookie = child->audit_cookie;
-	bootstrap->ready_nonce = child->ready_nonce;
-	bootstrap->generation = child->generation;
-
+static int device_com2_status_create(void *opaque, uint64_t *out_memory) {
+	(void)opaque;
 	int64_t memory = zero_memory_create(ZERO_PAGE_SIZE,
 		CAP_RIGHT_MEMORY_MAP | CAP_RIGHT_CLOSE, 0);
 	if(memory < 0) return (int)memory;
-	child->status_memory = (uint64_t)memory;
-	int error = (int)zero_memory_map(child->status_memory,
+	*out_memory = (uint64_t)memory;
+	return 0;
+}
+
+static int device_com2_status_map(void *opaque, uint64_t memory) {
+	(void)opaque;
+	return (int)zero_memory_map(memory,
 		DEVICE_MANAGER_STATUS_VADDR, MEMORY_PROT_READ | MEMORY_PROT_WRITE);
-	if(error != 0) return error;
-	context->status_mapped = true;
-	error = (int)zero_experimental_construction_memory_map_into_process(
-		child->status_memory, process, DEVICE_CHILD_STATUS_VADDR,
+}
+
+static int device_com2_status_map_child(void *opaque, uint64_t memory,
+		uint64_t process) {
+	(void)opaque;
+	int error = (int)zero_experimental_construction_memory_map_into_process(
+		memory, process, DEVICE_CHILD_STATUS_VADDR,
 		MEMORY_PROT_READ | MEMORY_PROT_WRITE);
 	if(error != 0) return error;
 	memset((void *)DEVICE_MANAGER_STATUS_VADDR, 0, ZERO_PAGE_SIZE);
+	return 0;
+}
 
+static int device_com2_claim_propose(void *opaque, uint64_t process,
+		uint64_t process_identity, uint64_t *out_proposal) {
+	device_com2_spawn_context_t *context = opaque;
 	const zero_experimental_device_view_resource_record_t *pio = NULL;
 	const zero_experimental_device_view_resource_record_t *irq = NULL;
 	for(uint16_t i = 0; i < 2; i++) {
@@ -1329,87 +1325,130 @@ static int device_com2_spawn_prepare(void *opaque, uint64_t process,
 		context->state->device_catalog, context->view->handle, process, &profile,
 		sizeof(profile), (uint64_t)now + DEVICE_PROPOSAL_TTL_NS);
 	if(proposal < 0) return (int)proposal;
-	context->proposal = (uint64_t)proposal;
+	*out_proposal = (uint64_t)proposal;
+	return 0;
+}
+
+static int device_com2_proposal_parse(void *opaque, uint64_t proposal,
+		uint64_t *out_receipt, uint64_t *out_control,
+		device_claim_spawn_outputs_t *out_outputs) {
+	device_com2_spawn_context_t *context = opaque;
 	uint64_t bundle = 0, pio_handle = 0, irq_handle = 0;
-	device_proposal_parse(context->proposal, profile.header.request_identity, 2,
-		&child->receipt, &child->control, &bundle, &pio_handle, &irq_handle, NULL);
-	bootstrap->bundle = bundle;
-	bootstrap->pio = pio_handle;
-	bootstrap->irq = irq_handle;
-	error = (int)zero_experimental_device_claim_commit(context->proposal);
+	zero_experimental_device_identity_t request_identity = {
+		.low = UINT64_C(0x50524f44434f4d32),
+		.high = context->child->process_identity ^ UINT64_C(0xc33ca55a5aa5c33c),
+	};
+	device_proposal_parse(proposal, request_identity, 2, out_receipt,
+		out_control, &bundle, &pio_handle, &irq_handle, NULL);
+	*out_outputs = (device_claim_spawn_outputs_t) {
+		.bundle = bundle,
+		.pio = pio_handle,
+		.irq = irq_handle,
+	};
+	return 0;
+}
+
+static int device_com2_claim_commit(void *opaque, uint64_t proposal) {
+	(void)opaque;
+	return (int)zero_experimental_device_claim_commit(proposal);
+}
+
+static int device_com2_receipt_wait(void *opaque, uint64_t receipt,
+		uint32_t expected) {
+	(void)opaque;
+	zero_experimental_device_receipt_status_record_t status = {0};
+	int error = device_receipt_wait_result(receipt, expected, &status);
 	if(error != 0) return error;
-	context->proposal = 0;
-	context->claim_committed = true;
-	zero_experimental_device_receipt_status_record_t committed;
-	error = device_receipt_wait_result(child->receipt,
-		ZERO_EXPERIMENTAL_DEVICE_RECEIPT_COMMITTED, &committed);
+	if(expected == ZERO_EXPERIMENTAL_DEVICE_RECEIPT_COMMITTED
+			&& (status.commit_errno != 0 || (status.claim_identity.low == 0
+				&& status.claim_identity.high == 0))) return -SYSCALL_EIO;
+	return 0;
+}
+
+static int device_com2_proposal_close(void *opaque, uint64_t proposal) {
+	(void)opaque;
+	return (int)zero_cap_close(proposal);
+}
+
+static int device_com2_control_revoke(void *opaque, uint64_t control) {
+	(void)opaque;
+	int64_t result = zero_experimental_device_control_revoke(control, 8, 0);
+	return result == 0 || result == -SYSCALL_EINPROGRESS ? 0 : (int)result;
+}
+
+static int device_com2_receipt_forget(void *opaque, uint64_t receipt) {
+	(void)opaque;
+	return (int)zero_experimental_device_receipt_forget(receipt);
+}
+
+static int device_com2_handle_close(void *opaque, uint64_t handle) {
+	(void)opaque;
+	return (int)zero_cap_close(handle);
+}
+
+static int device_com2_status_unmap(void *opaque, uint64_t memory) {
+	(void)opaque;
+	return (int)zero_memory_unmap(memory);
+}
+
+static const device_claim_spawn_ops_t device_com2_claim_ops = {
+	.status_create = device_com2_status_create,
+	.status_map = device_com2_status_map,
+	.status_map_child = device_com2_status_map_child,
+	.claim_propose = device_com2_claim_propose,
+	.proposal_parse = device_com2_proposal_parse,
+	.claim_commit = device_com2_claim_commit,
+	.receipt_wait = device_com2_receipt_wait,
+	.proposal_close = device_com2_proposal_close,
+	.control_revoke = device_com2_control_revoke,
+	.receipt_forget = device_com2_receipt_forget,
+	.handle_close = device_com2_handle_close,
+	.status_unmap = device_com2_status_unmap,
+};
+
+static void device_com2_sync_claim(device_com2_spawn_context_t *context) {
+	context->child->status_memory = context->claim.status_memory;
+	context->child->receipt = context->claim.receipt;
+	context->child->control = context->claim.control;
+}
+
+static int device_com2_spawn_prepare(void *opaque, uint64_t process,
+		uint64_t process_identity) {
+	device_com2_spawn_context_t *context = opaque;
+	production_device_child_t *child = context->child;
+	child->process = process;
+	child->process_identity = process_identity;
+	child->ready_nonce = process_identity ^ child->audit_cookie
+		^ UINT64_C(0x52454144594e4f4e);
+	child->generation = 1;
+	device_child_bootstrap_t *bootstrap
+		= (void *)context->spawn.loader_staging_address;
+	bootstrap->process_identity = process_identity;
+	bootstrap->audit_cookie = child->audit_cookie;
+	bootstrap->ready_nonce = child->ready_nonce;
+	bootstrap->generation = child->generation;
+	device_claim_spawn_outputs_t outputs;
+	int error = device_claim_spawn_prepare(&context->claim,
+		&device_com2_claim_ops, context, process, process_identity, &outputs);
+	device_com2_sync_claim(context);
 	if(error != 0) return error;
-	return committed.commit_errno == 0 && (committed.claim_identity.low != 0
-		|| committed.claim_identity.high != 0) ? 0 : -SYSCALL_EIO;
+	bootstrap->bundle = outputs.bundle;
+	bootstrap->pio = outputs.pio;
+	bootstrap->irq = outputs.irq;
+	return 0;
 }
 
 static int device_com2_spawn_abort(void *opaque) {
 	device_com2_spawn_context_t *context = opaque;
-	production_device_child_t *child = context->child;
-	if(context->ownership_transferred) return 0;
-	int first_error = 0;
-	if(context->proposal != 0) {
-		int error = (int)zero_cap_close(context->proposal);
-		if(error == 0) {
-			context->proposal = 0;
-			child->control = 0;
-			error = device_receipt_wait_result(child->receipt,
-				ZERO_EXPERIMENTAL_DEVICE_RECEIPT_ABORTED, NULL);
-		}
-		else first_error = error;
-		if(error != 0 && first_error == 0) first_error = error;
-	}
-	if(context->claim_committed && child->control != 0) {
-		if(!context->revoke_requested) {
-			int64_t revoke = zero_experimental_device_control_revoke(child->control,
-				8, 0);
-			if(revoke != 0 && revoke != -SYSCALL_EINPROGRESS)
-				first_error = first_error != 0 ? first_error : (int)revoke;
-			else context->revoke_requested = true;
-		}
-		if(context->revoke_requested) {
-			int error = device_receipt_wait_result(child->receipt,
-				ZERO_EXPERIMENTAL_DEVICE_RECEIPT_TERMINAL_RELEASED, NULL);
-			if(error == 0) context->claim_committed = false;
-			else if(first_error == 0) first_error = error;
-		}
-	}
-	if(!context->claim_committed && child->receipt != 0) {
-		int error = (int)zero_experimental_device_receipt_forget(child->receipt);
-		if(error != 0 && first_error == 0) first_error = error;
-		if(error == 0) {
-			error = (int)zero_cap_close(child->receipt);
-			if(error == 0) child->receipt = 0;
-			else if(first_error == 0) first_error = error;
-		}
-	}
-	if(!context->claim_committed && child->control != 0) {
-		int error = (int)zero_cap_close(child->control);
-		if(error == 0) child->control = 0;
-		else if(first_error == 0) first_error = error;
-	}
-	if(context->status_mapped) {
-		int error = (int)zero_memory_unmap(child->status_memory);
-		if(error == 0) context->status_mapped = false;
-		else if(first_error == 0) first_error = error;
-	}
-	if(!context->status_mapped && child->status_memory != 0) {
-		int error = (int)zero_cap_close(child->status_memory);
-		if(error == 0) child->status_memory = 0;
-		else if(first_error == 0) first_error = error;
-	}
-	return first_error;
+	int error = device_claim_spawn_abort(&context->claim,
+		&device_com2_claim_ops, context);
+	device_com2_sync_claim(context);
+	return error;
 }
 
 static int device_com2_spawn_commit(void *opaque) {
 	device_com2_spawn_context_t *context = opaque;
-	context->ownership_transferred = true;
-	return 0;
+	return device_claim_spawn_commit(&context->claim);
 }
 
 static void production_experimental_com2_smoke(production_state_t *state) {

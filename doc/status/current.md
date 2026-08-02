@@ -354,8 +354,9 @@ QEMU/q35/OVMF Gate 不替代以下外部证据：
 
 ## Current Acceptance
 
-- Active host aggregate：GCC/Clang均`37/37`，包含wait-operation、waitset core/private/public ABI layout与
-  call-completion terminal core suites。
+- Active host aggregate当前GCC/Clang均为`38/38`；新增Device claim spawn状态机suite，覆盖COM2 pre-start
+  prepare/abort故障矩阵，并继续覆盖wait-operation、waitset core/private/public ABI layout与call-completion
+  terminal core suites。
 - Device V1 supplementary host regression：独立`4/4`，不计入active acceptance。
 - 默认SMP4 active QEMU：单轮`56/56`；历史100轮`5600/5600`。永久IRQ vector quarantine后，当前权威Gate按
   64个动态vector/每轮4个route固定为16轮`896/896`，0 skip/failure，pages `133/133`。
@@ -375,8 +376,10 @@ QEMU/q35/OVMF Gate 不替代以下外部证据：
   generation，并只在真实IRQ delivery及UART neutralize成功后以state-last发布；manager验证receipt仍为COMMITTED后才接受。
 - COM2构造现已接入通用`spawn_transaction`的`prepare_start/abort/commit` hook：通用层拥有process、RX image、stack、
   bootstrap、thread start和construction rollback，COM2 hook拥有共享status页、Device proposal、future handle patch及
-  claim commit-before-start。q35 acceptance smoke保持exact READY与claim lifecycle PASS；prepare阶段故障注入矩阵仍是U2.1
-  收口项，不把本次正常路径迁移单独视为U2完成。
+  claim commit-before-start。Device claim hook的syscall无关状态机现以fake backend确定性覆盖status create/map/child map、
+  claim propose、future parse、claim commit及COMMITTED wait失败；prepared abort等待失败不会提前forget，committed cleanup
+  terminal等待失败不会重复revoke。GCC host `38/38`、repository static、GCC/Clang q35 production artifact以及Release
+  generic/q35 smoke均PASS，U2.1构造与rollback证据已收口。
 - 下一步继续U2/U3：Registry发布serial service、独立client使用，以及driver crash/revoke/restart/new generation。
 - UART纵切用于检验Device、Waitset、Registry和Supervisor的真实组合；期间冻结Device epoch 1、Call、Waitset和
   通用pre-EBS机制的非必要扩张，只接受真实consumer要求的最小修正。
