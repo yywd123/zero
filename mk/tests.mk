@@ -207,6 +207,11 @@ run-production-generic-ready-smoke:
 run-production-q35-acceptance-smoke:
 	@$(MAKE) PRODUCTION_INIT_PROFILE=q35-acceptance run-production-ready-smoke
 
+run-production-q35-adapter-regression:
+	@ZERO_PRODUCTION_ADAPTER_REGRESSION=1 $(MAKE) \
+		PRODUCTION_INIT_PROFILE=q35-acceptance PRODUCTION_ADAPTER_INJECT_MASK=3 \
+		run-production-ready-smoke
+
 run-production-efi-ready-smoke: run-production-ready-smoke
 
 check-efi-reproducible: $(OBJ_DIR)/libzero.so
@@ -588,7 +593,7 @@ run-device-v1-regression-unittest-variant: \
 	check-device-v1-regression-artifacts \
 	check-device-v1-regression-artifacts-variant \
 	run-production-ready-smoke run-production-generic-ready-smoke \
-	run-production-q35-acceptance-smoke \
+	run-production-q35-acceptance-smoke run-production-q35-adapter-regression \
 	check-efi-reproducible build-matrix run-registry-backend-host-test \
 	run-registry-actor-host-test \
 	run-supervisor-backend-host-test release-guest-gate \

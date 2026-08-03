@@ -380,8 +380,13 @@ QEMU/q35/OVMF Gate 不替代以下外部证据：
 - D1异步事务基础已完成：`spawn_transaction_begin()`/`spawn_transaction_step()`每次最多推进一个外部操作，旧
   `spawn_transaction_run()`保留同步兼容；Device claim prepare/abort/owner-death cleanup同样提供step接口；Supervisor
   区分可重入`OP_IDLE`事务和外部`OP_PENDING` completion，并在stop期间保留部分构造状态直到terminal结果。
-- D1尚未完成的边界是把COM2/VGA production adapter中剩余可恢复`fail()`路径统一降级到slot policy，并冻结首个DMA
-  block consumer的BAR、IRQ、DMA direction/segment、requester identity及reset/quiesce需求；在此之前不进入D2实现。
+- COM2 production adapter已完成可恢复pre-start/post-start收口：pre-start在返回slot error前完成spawn/claim rollback和
+  adapter-owned Registry资源清理；post-start交付live process给Supervisor，按terminate/wait、provider-dead、claim
+  reconcile、Registry unenroll、handle close顺序清理。Registry publication generation与Supervisor incarnation已解耦。
+  独立`run-production-q35-adapter-regression`在隔离artifact中各注入一次pre-start和post-start故障，验证清理后继续完成
+  三代COM2、VGA及production ready；默认generic/q35 artifact不含注入marker。
+- D1尚未完成的边界是VGA one-shot adapter可恢复错误清理，以及冻结首个DMA block consumer的BAR、IRQ、DMA
+  direction/segment、requester identity及reset/quiesce需求；在此之前不进入D2实现。
 - 当前简单单资源或`1 PIO + 1 GSI IRQ`的非DMA设备可以沿同一workflow扩展；一般PCI/DMA设备仍受每类最多一个
   resource object、profile必须覆盖全部view resource、单成员safe group、ISA/GSI-only IRQ、UC-only MMIO、无受控PCI config、
   无MSI/MSI-X及无DMA/IOMMU object限制。Bochs VGA只证明已审计单页MMIO profile，不外推为任意PCI BAR支持。

@@ -71,6 +71,8 @@
 #define COM2_BASE_BACKOFF_NS UINT64_C(1000000)
 #define COM2_MAXIMUM_BACKOFF_NS UINT64_C(100000000)
 #define COM2_STABLE_AFTER_NS UINT64_C(1000000000)
+#define PRODUCTION_ADAPTER_INJECT_COM2_PRE_START BIT(0)
+#define PRODUCTION_ADAPTER_INJECT_COM2_POST_START BIT(1)
 #endif
 
 typedef struct production_child {
@@ -85,11 +87,17 @@ typedef struct production_child {
 	uint16_t role;
 } production_child_t;
 
+typedef struct production_state production_state_t;
+
 #if ZERO_PRODUCTION_Q35_ACCEPTANCE
 typedef struct production_com2_service production_com2_service_t;
+static bool production_com2_provider_dead_complete(production_state_t *state,
+	uint64_t identity);
+static int production_com2_unenroll(production_state_t *state,
+	uint64_t identity, bool actor_done);
 #endif
 
-typedef struct production_state {
+struct production_state {
 	zero_experimental_registry_actor_t actor;
 	supervisor_runtime_t supervisor;
 	zero_experimental_supervisor_backend_t supervisor_backend;
@@ -110,12 +118,14 @@ typedef struct production_state {
 	uint64_t unenroll_cleanup_identity;
 #if ZERO_PRODUCTION_Q35_ACCEPTANCE
 	uint64_t device_catalog;
+	uint64_t com2_registry_generation;
 	production_com2_service_t *com2_service;
 	production_child_t com2_stale_client;
+	uint32_t adapter_inject_hits;
 #endif
 	uint64_t service_waitset;
 	bool provider_spawned;
-} production_state_t;
+};
 
 extern const uint8_t production_registry_child_start[];
 extern const uint8_t production_registry_child_end[];
@@ -563,6 +573,10 @@ static int supervisor_wait_poll(void *opaque, uint64_t process_handle,
 static int supervisor_provider_dead(void *opaque, uint64_t identity,
 		uint32_t reason) {
 	production_state_t *state = opaque;
+#if ZERO_PRODUCTION_Q35_ACCEPTANCE
+	if(production_com2_provider_dead_complete(state, identity))
+		return 0;
+#endif
 	if(zero_experimental_registry_actor_maintenance(&state->actor) != 0)
 		return -SYSCALL_EIO;
 	if(state->provider_dead_cleanup_identity != 0) {
@@ -584,12 +598,21 @@ static int supervisor_provider_dead(void *opaque, uint64_t identity,
 
 static int supervisor_unenroll(void *opaque, uint64_t identity) {
 	production_state_t *state = opaque;
+#if ZERO_PRODUCTION_Q35_ACCEPTANCE
+	int com2_result = production_com2_unenroll(state, identity, false);
+	if(com2_result != -SYSCALL_ENOENT) return com2_result;
+#endif
 	if(zero_experimental_registry_actor_maintenance(&state->actor) != 0)
 		return -SYSCALL_EIO;
 	if(state->unenroll_cleanup_identity != 0) {
 		if(state->unenroll_cleanup_identity != identity) return -SYSCALL_EBUSY;
 		if(actor_cleanup_pending(&state->actor)) return -SYSCALL_EAGAIN;
 		state->unenroll_cleanup_identity = 0;
+#if ZERO_PRODUCTION_Q35_ACCEPTANCE
+		com2_result = production_com2_unenroll(state, identity, true);
+		if(com2_result != -SYSCALL_ENOENT && com2_result != 0)
+			return com2_result;
+#endif
 		return 0;
 	}
 	registry_status_t status = zero_experimental_registry_actor_unenroll(&state->actor,
@@ -600,6 +623,11 @@ static int supervisor_unenroll(void *opaque, uint64_t identity) {
 		return -SYSCALL_EIO;
 	if(actor_cleanup_pending(&state->actor)) return -SYSCALL_EAGAIN;
 	state->unenroll_cleanup_identity = 0;
+#if ZERO_PRODUCTION_Q35_ACCEPTANCE
+	com2_result = production_com2_unenroll(state, identity, true);
+	if(com2_result != -SYSCALL_ENOENT && com2_result != 0)
+		return com2_result;
+#endif
 	return 0;
 }
 
@@ -701,24 +729,46 @@ static uint64_t service_waitset_registration(uint32_t slot, uint32_t kind) {
 	return ((uint64_t)slot << 32) | kind;
 }
 
+static int service_waitset_bind_result(production_state_t *state, uint32_t slot,
+		uint64_t request_receive, uint64_t process, bool *endpoint_bound,
+		bool *process_bound) {
+	if(!*endpoint_bound) {
+		zero_experimental_wait_waitset_add_descriptor_t add = {
+			.size = ZERO_EXPERIMENTAL_WAIT_WAITSET_ADD_DESCRIPTOR_SIZE,
+			.version = ZERO_EXPERIMENTAL_WAIT_ABI_EPOCH,
+			.registration_id = service_waitset_registration(slot,
+				PRODUCTION_WAITSET_ENDPOINT_KIND),
+			.source = request_receive,
+			.source_kind = ZERO_EXPERIMENTAL_WAIT_WAITSET_ENDPOINT_READABLE,
+		};
+		int error = (int)zero_experimental_wait_waitset_add(state->service_waitset,
+			&add);
+		if(error != 0) return error;
+		*endpoint_bound = true;
+	}
+	if(!*process_bound) {
+		zero_experimental_wait_waitset_add_descriptor_t add = {
+			.size = ZERO_EXPERIMENTAL_WAIT_WAITSET_ADD_DESCRIPTOR_SIZE,
+			.version = ZERO_EXPERIMENTAL_WAIT_ABI_EPOCH,
+			.registration_id = service_waitset_registration(slot,
+				PRODUCTION_WAITSET_PROCESS_KIND),
+			.source = process,
+			.source_kind = ZERO_EXPERIMENTAL_WAIT_WAITSET_PROCESS_EXITED,
+		};
+		int error = (int)zero_experimental_wait_waitset_add(state->service_waitset,
+			&add);
+		if(error != 0) return error;
+		*process_bound = true;
+	}
+	return 0;
+}
+
 static void service_waitset_bind(production_state_t *state, uint32_t slot,
 		uint64_t request_receive, uint64_t process) {
-	zero_experimental_wait_waitset_add_descriptor_t add = {
-		.size = ZERO_EXPERIMENTAL_WAIT_WAITSET_ADD_DESCRIPTOR_SIZE,
-		.version = ZERO_EXPERIMENTAL_WAIT_ABI_EPOCH,
-		.registration_id = service_waitset_registration(slot,
-			PRODUCTION_WAITSET_ENDPOINT_KIND),
-		.source = request_receive,
-		.source_kind = ZERO_EXPERIMENTAL_WAIT_WAITSET_ENDPOINT_READABLE,
-	};
-	if(zero_experimental_wait_waitset_add(state->service_waitset, &add) != 0)
-		fail(52);
-	add.registration_id = service_waitset_registration(slot,
-		PRODUCTION_WAITSET_PROCESS_KIND);
-	add.source = process;
-	add.source_kind = ZERO_EXPERIMENTAL_WAIT_WAITSET_PROCESS_EXITED;
-	if(zero_experimental_wait_waitset_add(state->service_waitset, &add) != 0)
-		fail(53);
+	bool endpoint_bound = false;
+	bool process_bound = false;
+	if(service_waitset_bind_result(state, slot, request_receive, process,
+			&endpoint_bound, &process_bound) != 0) fail(52);
 }
 
 #if ZERO_PRODUCTION_Q35_ACCEPTANCE
@@ -1309,15 +1359,67 @@ struct production_com2_service {
 	spawn_transaction_t spawn_transaction;
 	spawn_result_t spawn_result;
 	supervisor_runtime_token_t token;
+	int pending_error;
+	uint8_t registry_cleanup_stage;
 	bool enrolled;
 	bool endpoint_bound;
 	bool process_bound;
 	bool ready_accepted;
 	bool spawn_initialized;
 	bool spawn_finalized;
+	bool service_reconciled;
 };
 
 static_assert(sizeof(production_com2_service_t) <= ZERO_PAGE_SIZE);
+
+static bool production_com2_provider_dead_complete(production_state_t *state,
+		uint64_t identity) {
+	production_com2_service_t *service = state->com2_service;
+	return service && service->spawn_initialized && !service->enrolled
+		&& service->child.enrollment_identity == identity;
+}
+
+static int production_com2_unenroll(production_state_t *state,
+		uint64_t identity, bool actor_done) {
+	production_com2_service_t *service = state->com2_service;
+	if(!service || !service->spawn_initialized
+			|| service->child.enrollment_identity != identity)
+		return -SYSCALL_ENOENT;
+	if(service->enrolled) {
+		if(!actor_done) return -SYSCALL_ENOENT;
+		if(!service->service_reconciled) return -SYSCALL_EAGAIN;
+		service->child.request_receive = 0;
+		service->child.reply_send = 0;
+		service->child.descriptor_slice = 0;
+		service->child.descriptor_memory = 0;
+		memset(service, 0, sizeof(*service));
+		return 0;
+	}
+	uint64_t *handle = NULL;
+	switch(service->registry_cleanup_stage) {
+	case 0: handle = &service->child.request_receive; break;
+	case 1: handle = &service->child.reply_send; break;
+	case 2: handle = &service->child.descriptor_slice; break;
+	case 3: handle = &service->child.descriptor_memory; break;
+	default:
+		if(!service->service_reconciled) return -SYSCALL_EAGAIN;
+		if(ZERO_PRODUCTION_ADAPTER_INJECT_MASK != 0) {
+			static const char marker[] =
+				"zero: production adapter COM2 direct cleanup complete\n";
+			(void)zero_syscall6(SYSCALL_DEBUG_WRITE, (uintptr_t)marker,
+				sizeof(marker) - 1, 0, 0, 0, 0);
+		}
+		memset(service, 0, sizeof(*service));
+		return 0;
+	}
+	if(*handle != 0) {
+		int error = (int)zero_cap_close(*handle);
+		if(error != 0) return error;
+		*handle = 0;
+	}
+	service->registry_cleanup_stage++;
+	return -SYSCALL_EAGAIN;
+}
 
 static void device_proposal_parse(uint64_t proposal,
 		zero_experimental_device_identity_t request_identity,
@@ -1621,18 +1723,28 @@ static int production_com2_reconcile(production_state_t *state,
 	int error = service_waitset_unbind(state, PRODUCTION_SUPERVISOR_SLOT_COM2,
 		&service->endpoint_bound, &service->process_bound);
 	if(error != 0) return error;
-	zero_experimental_device_receipt_status_record_t released
-		= device_receipt_read(service->child.receipt, 0x15b);
-	if(released.state != ZERO_EXPERIMENTAL_DEVICE_RECEIPT_TERMINAL_RELEASED)
-		return SUPERVISOR_RUNTIME_OP_IDLE;
-	if(released.cleanup_errno != 0 || released.revoke_reason != 6)
-		return -SYSCALL_EIO;
-	error = device_claim_spawn_owner_dead_cleanup(&service->context.claim,
-		&device_com2_claim_ops, &service->context, request->process_identity);
+	if(service->context.claim.ownership_transferred)
+		error = device_claim_spawn_owner_dead_cleanup_step(
+			&service->context.claim, &device_com2_claim_ops, &service->context,
+			request->process_identity);
+	else error = device_claim_spawn_abort_step(&service->context.claim,
+		&device_com2_claim_ops, &service->context);
 	device_com2_sync_claim(&service->context);
+	if(error == DEVICE_CLAIM_SPAWN_PENDING)
+		return SUPERVISOR_RUNTIME_OP_IDLE;
 	if(error != 0) return error;
-	device_close(&service->view.handle, 0x174);
-	memset(service, 0, sizeof(*service));
+	if(service->view.handle != 0) {
+		error = (int)zero_cap_close(service->view.handle);
+		if(error != 0) return error;
+		service->view.handle = 0;
+	}
+	service->service_reconciled = true;
+	if(ZERO_PRODUCTION_ADAPTER_INJECT_MASK != 0) {
+		static const char marker[] =
+			"zero: production adapter COM2 reconcile complete\n";
+		(void)zero_syscall6(SYSCALL_DEBUG_WRITE, (uintptr_t)marker,
+			sizeof(marker) - 1, 0, 0, 0, 0);
+	}
 	return SUPERVISOR_RUNTIME_OP_COMPLETE;
 }
 
@@ -1672,6 +1784,18 @@ static void device_com2_registry_prepare(production_state_t *state,
 static int device_com2_spawn_prepare(void *opaque, uint64_t process,
 		uint64_t process_identity) {
 	device_com2_spawn_context_t *context = opaque;
+	if((ZERO_PRODUCTION_ADAPTER_INJECT_MASK
+			& PRODUCTION_ADAPTER_INJECT_COM2_PRE_START)
+			&& !(context->state->adapter_inject_hits
+				& PRODUCTION_ADAPTER_INJECT_COM2_PRE_START)) {
+		context->state->adapter_inject_hits
+			|= PRODUCTION_ADAPTER_INJECT_COM2_PRE_START;
+		static const char marker[] =
+			"zero: production adapter injected COM2 pre-start failure\n";
+		(void)zero_syscall6(SYSCALL_DEBUG_WRITE, (uintptr_t)marker,
+			sizeof(marker) - 1, 0, 0, 0, 0);
+		return -SYSCALL_EIO;
+	}
 	production_device_child_t *child = context->child;
 	child->process = process;
 	child->process_identity = process_identity;
@@ -1690,6 +1814,14 @@ static int device_com2_spawn_prepare(void *opaque, uint64_t process,
 	device_com2_sync_claim(context);
 	if(error == DEVICE_CLAIM_SPAWN_PENDING) return SPAWN_OPERATION_PENDING;
 	if(error != 0) return error;
+	if(ZERO_PRODUCTION_ADAPTER_INJECT_MASK != 0
+			&& context->state->adapter_inject_hits
+				== ZERO_PRODUCTION_ADAPTER_INJECT_MASK) {
+		static const char marker[] =
+			"zero: production adapter COM2 recovery claim prepared\n";
+		(void)zero_syscall6(SYSCALL_DEBUG_WRITE, (uintptr_t)marker,
+			sizeof(marker) - 1, 0, 0, 0, 0);
+	}
 	bootstrap->bundle = outputs.bundle;
 	bootstrap->pio = outputs.pio;
 	bootstrap->irq = outputs.irq;
@@ -1710,6 +1842,50 @@ static int device_com2_spawn_commit(void *opaque) {
 	return device_claim_spawn_commit(&context->claim);
 }
 
+static void production_com2_spawn_result(
+		const production_com2_service_t *service,
+		supervisor_runtime_spawn_result_t *out_result) {
+	*out_result = (supervisor_runtime_spawn_result_t) {
+		.process_handle = service->spawn_result.process_handle,
+		.process_identity = service->spawn_result.process_identity,
+		.handle_count = service->spawn_result.cleanup_handle_count,
+		.started = service->spawn_result.started,
+	};
+	memcpy(out_result->handles, service->spawn_result.cleanup_handles,
+		service->spawn_result.cleanup_handle_count * sizeof(out_result->handles[0]));
+}
+
+static int production_com2_pre_start_cleanup(production_state_t *state,
+		production_com2_service_t *service) {
+	spawn_status_t cleanup = spawn_transaction_cleanup_local(
+		&service->spawn_transaction, &zero_spawn_syscall_nonblocking_ops,
+		&service->context.spawn);
+	device_com2_sync_claim(&service->context);
+	if(cleanup != SPAWN_OK) return SUPERVISOR_RUNTIME_OP_IDLE;
+	uint64_t *handle = NULL;
+	switch(service->registry_cleanup_stage) {
+	case 0: handle = &service->child.request_receive; break;
+	case 1: handle = &service->child.reply_send; break;
+	case 2: handle = &service->child.descriptor_slice; break;
+	case 3: handle = &service->child.descriptor_memory; break;
+	case 4: handle = &service->view.handle; break;
+	default: {
+		int error = service->pending_error != 0
+			? service->pending_error : -SYSCALL_EIO;
+		memset(service, 0, sizeof(*service));
+		return error;
+	}
+	}
+	if(*handle != 0) {
+		int error = (int)zero_cap_close(*handle);
+		if(error != 0) return SUPERVISOR_RUNTIME_OP_IDLE;
+		*handle = 0;
+	}
+	service->registry_cleanup_stage++;
+	(void)state;
+	return SUPERVISOR_RUNTIME_OP_IDLE;
+}
+
 static int production_com2_spawn(production_state_t *state,
 		const supervisor_runtime_spawn_request_t *runtime_request,
 		supervisor_runtime_spawn_result_t *out_result) {
@@ -1719,15 +1895,23 @@ static int production_com2_spawn(production_state_t *state,
 				|| service->context.claim.status_memory != 0
 				|| service->context.claim.ownership_transferred) fail(0x17a);
 		memset(service, 0, sizeof(*service));
+		if(ZERO_PRODUCTION_ADAPTER_INJECT_MASK != 0
+				&& state->adapter_inject_hits
+					== ZERO_PRODUCTION_ADAPTER_INJECT_MASK) {
+			static const char marker[] =
+				"zero: production adapter COM2 recovery incarnation started\n";
+			(void)zero_syscall6(SYSCALL_DEBUG_WRITE, (uintptr_t)marker,
+				sizeof(marker) - 1, 0, 0, 0, 0);
+		}
 		service->token = runtime_request->token;
 		service->view = device_find_com2(state->device_catalog);
 		production_device_view_t *view = &service->view;
-		uint64_t generation = runtime_request->listener_plan.generation;
+		uint64_t generation = state->com2_registry_generation + 1;
 		production_device_child_t *child = &service->child;
 		child->audit_cookie = DEVICE_COM2_AUDIT_COOKIE;
 		device_com2_registry_prepare(state, child,
 			runtime_request->enrollment_identity,
-			runtime_request->listener_plan.previous_generation);
+			state->com2_registry_generation);
 		size_t code_size = (size_t)(production_experimental_com2_child_end
 			- production_experimental_com2_child_start);
 		if(code_size == 0 || code_size > ZERO_PAGE_SIZE) fail(0xe6);
@@ -1821,15 +2005,47 @@ static int production_com2_spawn(production_state_t *state,
 			|| service->token.incarnation != runtime_request->token.incarnation)
 		return -SYSCALL_EINVAL;
 
+	if(service->pending_error != 0 && !service->spawn_result.started)
+		return production_com2_pre_start_cleanup(state, service);
 	spawn_status_t status = spawn_transaction_step(&service->spawn_transaction,
 		&service->spawn_result);
 	if(status == SPAWN_IN_PROGRESS) return SUPERVISOR_RUNTIME_OP_IDLE;
-	if(status != SPAWN_OK || service->spawn_result.installed_capability_count != 2)
-		fail(0x133);
+	if(status != SPAWN_OK || service->spawn_result.installed_capability_count != 2) {
+		int error = service->spawn_result.operation_error != 0
+			? service->spawn_result.operation_error : -SYSCALL_EIO;
+		if(service->spawn_result.started) {
+			production_com2_spawn_result(service, out_result);
+			service->spawn_finalized = true;
+			return error;
+		}
+		service->pending_error = error;
+		service->registry_cleanup_stage = 0;
+		return production_com2_pre_start_cleanup(state, service);
+	}
+	if(ZERO_PRODUCTION_ADAPTER_INJECT_MASK != 0
+			&& state->adapter_inject_hits == ZERO_PRODUCTION_ADAPTER_INJECT_MASK) {
+		static const char marker[] =
+			"zero: production adapter COM2 recovery spawn complete\n";
+		(void)zero_syscall6(SYSCALL_DEBUG_WRITE, (uintptr_t)marker,
+			sizeof(marker) - 1, 0, 0, 0, 0);
+	}
 	if(service->spawn_finalized) return -SYSCALL_EALREADY;
 	production_device_child_t *child = &service->child;
 	child->process = service->spawn_result.process_handle;
 	child->process_identity = service->spawn_result.process_identity;
+	if((ZERO_PRODUCTION_ADAPTER_INJECT_MASK
+			& PRODUCTION_ADAPTER_INJECT_COM2_POST_START)
+			&& !(state->adapter_inject_hits
+				& PRODUCTION_ADAPTER_INJECT_COM2_POST_START)) {
+		state->adapter_inject_hits |= PRODUCTION_ADAPTER_INJECT_COM2_POST_START;
+		static const char marker[] =
+			"zero: production adapter injected COM2 post-start failure\n";
+		(void)zero_syscall6(SYSCALL_DEBUG_WRITE, (uintptr_t)marker,
+			sizeof(marker) - 1, 0, 0, 0, 0);
+		production_com2_spawn_result(service, out_result);
+		service->spawn_finalized = true;
+		return -SYSCALL_EIO;
+	}
 	zero_experimental_registry_actor_enrollment_t enrollment = {
 		.identity = child->enrollment_identity,
 		.process_install_capability = child->process,
@@ -1842,23 +2058,31 @@ static int production_com2_spawn(production_state_t *state,
 		.descriptor_size = ZERO_PAGE_SIZE,
 		.provider = true,
 	};
-	if(zero_experimental_registry_actor_enroll(&state->actor, &enrollment)
-			!= REGISTRY_OK) fail(0x132);
-	service->enrolled = true;
-	if(state->service_waitset != 0) {
-		service_waitset_bind(state, PRODUCTION_SUPERVISOR_SLOT_COM2,
-			child->request_receive, child->process);
-		service->endpoint_bound = true;
-		service->process_bound = true;
+	registry_status_t enroll_status = zero_experimental_registry_actor_enroll(
+		&state->actor, &enrollment);
+	if(enroll_status != REGISTRY_OK) {
+		production_com2_spawn_result(service, out_result);
+		service->spawn_finalized = true;
+		return -SYSCALL_EIO;
 	}
-	*out_result = (supervisor_runtime_spawn_result_t) {
-		.process_handle = service->spawn_result.process_handle,
-		.process_identity = service->spawn_result.process_identity,
-		.handle_count = service->spawn_result.cleanup_handle_count,
-		.started = service->spawn_result.started,
-	};
-	memcpy(out_result->handles, service->spawn_result.cleanup_handles,
-		service->spawn_result.cleanup_handle_count * sizeof(out_result->handles[0]));
+	service->enrolled = true;
+	if(ZERO_PRODUCTION_ADAPTER_INJECT_MASK != 0) {
+		static const char marker[] =
+			"zero: production adapter COM2 recovery enrollment complete\n";
+		(void)zero_syscall6(SYSCALL_DEBUG_WRITE, (uintptr_t)marker,
+			sizeof(marker) - 1, 0, 0, 0, 0);
+	}
+	if(state->service_waitset != 0) {
+		int error = service_waitset_bind_result(state,
+			PRODUCTION_SUPERVISOR_SLOT_COM2, child->request_receive,
+			child->process, &service->endpoint_bound, &service->process_bound);
+		if(error != 0) {
+			production_com2_spawn_result(service, out_result);
+			service->spawn_finalized = true;
+			return error;
+		}
+	}
+	production_com2_spawn_result(service, out_result);
 	service->spawn_finalized = true;
 	return SUPERVISOR_RUNTIME_OP_COMPLETE;
 }
@@ -1951,6 +2175,7 @@ static bool production_com2_activate(production_state_t *state) {
 			child->enrollment_identity) != 0) fail(0x14f);
 	if(supervisor_runtime_mark_published(&state->supervisor, service->token)
 			!= SUPERVISOR_RUNTIME_OK) fail(0x17b);
+	state->com2_registry_generation = child->generation;
 	return true;
 }
 
@@ -2005,6 +2230,7 @@ static void production_experimental_com2_supervised(production_state_t *state) {
 	supervisor_poll_until(state, PRODUCTION_SUPERVISOR_SLOT_COM2,
 		SUPERVISOR_RUNTIME_RUNNING_UNPUBLISHED);
 	production_com2_acceptance_transmit(state, true);
+	token = state->com2_service->token;
 	if(supervisor_runtime_fault(&state->supervisor, token,
 			SUPERVISOR_EXIT_REASON_TERMINATED) != SUPERVISOR_RUNTIME_OK)
 		fail(0x157);
