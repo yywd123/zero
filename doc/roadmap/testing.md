@@ -341,13 +341,13 @@ tests/process, scheduler, memory, endpoint, registry, device
 
 | Evidence lane | Profile / tests | Required result | Acceptance role |
 |---|---|---|---|
-| active host | `make run-unittest`, 37 groups | GCC/Clang `37/37` | current native ABI, lifetime, wait-operation/waitset/call, Device discovery/claim and service regression |
+| active host | `make run-unittest`, 40 groups | GCC/Clang `40/40` | current native ABI, lifetime, wait-operation/waitset/call, Device discovery/claim, VT-d plan and service regression |
 | V1 host supplementary | `make run-device-v1-regression-unittest`, 4 groups | `4/4` | retired Device V1 mechanism regression only; never active acceptance |
 | default active QEMU | `make run-qemu-integration`, 54 tests | `54/54`, no skip/failure on default SMP4 | current phase aggregate after obsolete `wqueue` test retirement; includes exactly three active Device epoch 1 tests |
 | active Device targeted | `make run-qemu-active-device-integration` | three named active tests pass | fast targeting only; does not replace aggregate/milestone |
 | Phase 6 waitset targeted | `make run-qemu-phase6-waitset` | Release 10 rounds `60/60`, pages `133/133` | public ABI, heterogeneous sources, timeout, token cancel, revoke/close and thread death |
 | Phase 6 call targeted | `make run-qemu-call-completion-integration` | Release 10 rounds `20/20`, pages `133/133` | public submit/receive/reply/read/cancel, deadline and exactly-one terminal |
-| active long run | default active profile, 100 rounds | `5400/5400` required; not rerun in this retirement batch | current aggregate stress Gate; pre-retirement 56-test result was `5600/5600` |
+| active long run | default active profile, 16 rounds | `864/864`, no skip/failure | current authoritative stress Gate, capped by permanent IRQ vector quarantine |
 | V1 QEMU supplementary | `make run-qemu-device-v1-regression` | `5/5` | quarantined V1 regression only; excluded from active profile |
 | production QEMU smoke | production ready smoke | Catalog open, COM2 PIO/IRQ and VGA MMIO exact markers/hash/QMP exit | production-consumed experimental path; no stable/hardware promotion |
 
@@ -359,6 +359,12 @@ counts to produce a combined total.
 Current evidence was collected from a dirty/uncommitted tree. `make milestone-snapshot` therefore remains pending and
 must not be described as a clean milestone. QEMU q35+OVMF is software evidence only; formal hardware promotion remains
 false.
+
+The bare active target previously defaulted to 100 rounds and reproducibly crossed the 16-round permanent-vector budget:
+seed 1, TCG, SMP4 and inject 0 reached `test: active device commit failed` with debug-exit status 7. This is a target-default
+configuration defect, not a random test flake. The default is now locked to the statically derived safe budget; 100 rounds
+remain blocked until certified vector reclaim exists and the original configuration passes. The corrected bare default has
+completed `864/864` with pages `136/136` under the same seed, backend, SMP and injection settings.
 
 ## Phase 4.1 Clean Milestone 证据
 

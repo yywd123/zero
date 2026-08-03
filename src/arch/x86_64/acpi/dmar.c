@@ -5,6 +5,7 @@
 
 #include <kernel/io.h>
 #include <kernel/paging.h>
+#include <kernel/vtd.h>
 
 #include <utils/memutils.h>
 
@@ -408,6 +409,7 @@ void dmar_runtime_pci_ready(void) {
 		return;
 	}
 	runtime_state = DMAR_RUNTIME_CAPABILITY_ONLY;
+	vtd_runtime_plan(&runtime_topology, &runtime_capabilities, &runtime_pci);
 #endif
 }
 

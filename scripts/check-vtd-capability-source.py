@@ -3,7 +3,12 @@ import pathlib
 
 ROOT = pathlib.Path(__file__).resolve().parents[1]
 
-dmar = (ROOT / "src/arch/x86_64/acpi/dmar.c").read_text()
+vtd_sources = (
+    ROOT / "src/arch/x86_64/acpi/dmar.c",
+    ROOT / "src/arch/x86_64/kernel/vtd.c",
+)
+dmar = vtd_sources[0].read_text()
+vtd_text = "\n".join(path.read_text() for path in vtd_sources)
 for forbidden in (
     "mmio_write8(",
     "mmio_write16(",
@@ -13,7 +18,7 @@ for forbidden in (
     "VTD_REG_ROOT_TABLE_ADDRESS",
     "VTD_REG_CONTEXT_COMMAND",
 ):
-    if forbidden in dmar:
+    if forbidden in vtd_text:
         raise SystemExit(f"VT-d capability gate: forbidden write path {forbidden!r}")
 
 for required in (
@@ -27,6 +32,17 @@ for required in (
 ):
     if required not in dmar:
         raise SystemExit(f"VT-d capability gate: missing {required!r}")
+
+for required in (
+    "vtd_interpret_unit_capability(",
+    "vtd_build_activation_plan(",
+    "all_units_translation_disabled = true",
+    "fault_handling_required = true",
+    "invalidation_required = true",
+    "bus_master_quiesce_required = true",
+):
+    if required not in vtd_text:
+        raise SystemExit(f"VT-d capability gate: plan misses {required!r}")
 
 backend = (ROOT / "src/kernel/device/claim_profile_backend.c").read_text()
 if "static int prepare_ahci_unsupported" not in backend or "return -ENOTSUP;" not in backend:

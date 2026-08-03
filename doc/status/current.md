@@ -124,6 +124,10 @@
   context/IOTLB invalidation、fault handling和bus-master authority仍未实现。独立`run-production-vtd-capability-smoke`在KVM/QEMU
   `intel-iommu`、39-bit HAW、interrupt remapping关闭的配置下验证逐unit capability和`translation=disabled`，并继续完成generic
   production ready；旧`run-production-dmar-topology-smoke`只作为该Gate别名保留。
+- VT-d capability interpretation现已独立于DMAR parser：纯逻辑plan选择legacy 39/48-bit AGAW，要求coherent table walk、
+  全局无RMRR、全部枚举PCI requester唯一归属，并冻结每unit 1张root、256张context和1张全零second-level root的全RID
+  blocked布局。该plan不分配页面也不写寄存器。当前QEMU 9.2.1 `ECAP.C=0`，因此机器证据明确记录
+  `vtd_plan state=rejected reason=noncoherent-table-walk`；在实现VT-d table cache writeback前不得绕过该拒绝。
 - 已物理退役无production consumer的`ipcbuf`和`wqueue`原型、专属integration suite及旧scheduler condition-list
   wait/cancel字段和API。Blocking thread现在只允许通过引用计数的`wait_operation`关联；memory sharing只使用
   capability-backed memory object/slice路径。历史archive仍保留原型整改记录，不作为active机制。
@@ -152,7 +156,11 @@
   固定在memory object backing上，共享mapping不能重复计算同一物理页。
 - IRQ/CPU：当前通过永久vector quarantine阻断旧delivery ABA，尚未实现可证明安全的LAPIC IRR/ISR与IOAPIC remote-IRR
   certified reclaim。动态范围提供64个vector，active profile每轮完成4个COM2 IRQ route生命周期，因此权威active长压测
-  上限为16轮；源码Gate从vector范围和claim调用点验证该预算，不能通过时间延迟或测试后门恢复不安全复用。
+  上限为16轮；源码Gate从vector范围和claim调用点验证该预算，并锁定Make与target默认值不能越界。此前默认100轮在seed `1`、
+  TCG、SMP4、inject `0`越过预算后panic `test: active device commit failed`并以debug-exit status `7`退出；单轮aggregate
+  `54/54`和active Device focused `3/3`均通过，说明这是跨轮vector预算缺陷而非随机flake。默认值现已降为16；在实现
+  certified reclaim前不得恢复100轮或通过时间延迟、测试后门复用vector。修正后的无参数默认Gate已以seed `1`、TCG、
+  SMP4、inject `0`完成`864/864`，pages `136/136`。
 - Reaper/account：process finalizer内部work尚未按mapping/capability quantum真正受budget限制；resource account最后release
   也应断言全部usage归零。上述项目需要结构化迁移和确定性Gate，不应通过增大timeout、忽略cleanup错误或保留legacy
   fallback来规避。

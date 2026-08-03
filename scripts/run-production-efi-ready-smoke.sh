@@ -179,6 +179,9 @@ dmar_capability_count=$(LC_ALL=C grep -a -c \
 vtd_unit_count=$(LC_ALL=C grep -a -E -c \
 	'machine_evidence\.v1 guest\.vtd_unit index=0 segment=0000 register_base=[0-9a-f]{16} ver=[0-9a-f]{8} cap=[0-9a-f]{16} ecap=[0-9a-f]{16} translation_enabled=0' \
 	"$serial_log" || true)
+vtd_plan_count=$(LC_ALL=C grep -a -c \
+	'machine_evidence.v1 guest.vtd_plan state=rejected reason=noncoherent-table-walk translation=disabled' \
+	"$serial_log" || true)
 if [ "$marker_count" -ne 1 ] || [ "$lifecycle_marker_count" -ne 1 ] \
 		|| [ "$device_catalog_marker_count" -ne "$expected_device_markers" ] \
 		|| [ "$com2_marker_count" -ne "$expected_device_markers" ] \
@@ -214,11 +217,13 @@ if [ "$marker_count" -ne 1 ] || [ "$lifecycle_marker_count" -ne 1 ] \
 		|| { [ "$dmar_topology" = 1 ] \
 			&& { [ "$dmar_parsed_count" -ne 1 ] \
 				|| [ "$dmar_capability_count" -ne 1 ] \
-				|| [ "$vtd_unit_count" -ne 1 ]; }; } \
+				|| [ "$vtd_unit_count" -ne 1 ] \
+				|| [ "$vtd_plan_count" -ne 1 ]; }; } \
 		|| { [ "$dmar_topology" != 1 ] \
 			&& { [ "$dmar_parsed_count" -ne 0 ] \
 				|| [ "$dmar_capability_count" -ne 0 ] \
-				|| [ "$vtd_unit_count" -ne 0 ]; }; }; then
+				|| [ "$vtd_unit_count" -ne 0 ] \
+				|| [ "$vtd_plan_count" -ne 0 ]; }; }; then
 	printf 'production EFI marker mismatch: ready=%s lifecycle=%s device-catalog=%s experimental-com2=%s experimental-com2-ready=%s experimental-com2-service=%s com2-exact=%s experimental-vga=%s denied-child=%s adapter-pre=%s adapter-post=%s\n' \
 		"$marker_count" "$lifecycle_marker_count" \
 		"$device_catalog_marker_count" \
@@ -231,6 +236,11 @@ if [ "$marker_count" -ne 1 ] || [ "$lifecycle_marker_count" -ne 1 ] \
 		"$adapter_post_marker_count" >&2
 	printf 'production EFI machine evidence mismatch: begin=%s end=%s\n' \
 		"$guest_evidence_begin" "$guest_evidence_end" >&2
+	if [ "$dmar_topology" = 1 ]; then
+		printf 'production EFI VT-d evidence:\n' >&2
+		LC_ALL=C grep -a 'machine_evidence.v1 guest.\(dmar\|vtd_\|iommu\)' \
+			"$serial_log" >&2 || true
+	fi
 	if [ "$adapter_regression" = 1 ]; then
 		printf 'production adapter recovery markers:\n' >&2
 		LC_ALL=C grep -a 'zero: production adapter' "$serial_log" >&2 || true
@@ -300,6 +310,9 @@ dmar_capability_count=$(LC_ALL=C grep -a -c \
 vtd_unit_count=$(LC_ALL=C grep -a -E -c \
 	'machine_evidence\.v1 guest\.vtd_unit index=0 segment=0000 register_base=[0-9a-f]{16} ver=[0-9a-f]{8} cap=[0-9a-f]{16} ecap=[0-9a-f]{16} translation_enabled=0' \
 	"$serial_log" || true)
+vtd_plan_count=$(LC_ALL=C grep -a -c \
+	'machine_evidence.v1 guest.vtd_plan state=rejected reason=noncoherent-table-walk translation=disabled' \
+	"$serial_log" || true)
 if [ "$marker_count" -ne 1 ] || [ "$lifecycle_marker_count" -ne 1 ] \
 		|| [ "$device_catalog_marker_count" -ne "$expected_device_markers" ] \
 		|| [ "$com2_marker_count" -ne "$expected_device_markers" ] \
@@ -335,11 +348,13 @@ if [ "$marker_count" -ne 1 ] || [ "$lifecycle_marker_count" -ne 1 ] \
 		|| { [ "$dmar_topology" = 1 ] \
 			&& { [ "$dmar_parsed_count" -ne 1 ] \
 				|| [ "$dmar_capability_count" -ne 1 ] \
-				|| [ "$vtd_unit_count" -ne 1 ]; }; } \
+				|| [ "$vtd_unit_count" -ne 1 ] \
+				|| [ "$vtd_plan_count" -ne 1 ]; }; } \
 		|| { [ "$dmar_topology" != 1 ] \
 			&& { [ "$dmar_parsed_count" -ne 0 ] \
 				|| [ "$dmar_capability_count" -ne 0 ] \
-				|| [ "$vtd_unit_count" -ne 0 ]; }; }; then
+				|| [ "$vtd_unit_count" -ne 0 ] \
+				|| [ "$vtd_plan_count" -ne 0 ]; }; }; then
 	printf 'production EFI marker count changed: ready=%s lifecycle=%s device-catalog=%s experimental-com2=%s experimental-com2-ready=%s experimental-com2-service=%s com2-exact=%s experimental-vga=%s denied-child=%s\n' \
 		"$marker_count" "$lifecycle_marker_count" \
 		"$device_catalog_marker_count" \
@@ -351,6 +366,11 @@ if [ "$marker_count" -ne 1 ] || [ "$lifecycle_marker_count" -ne 1 ] \
 		"$denied_marker_count" >&2
 	printf 'production EFI machine evidence count changed: begin=%s end=%s\n' \
 		"$guest_evidence_begin" "$guest_evidence_end" >&2
+	if [ "$dmar_topology" = 1 ]; then
+		printf 'production EFI VT-d evidence:\n' >&2
+		LC_ALL=C grep -a 'machine_evidence.v1 guest.\(dmar\|vtd_\|iommu\)' \
+			"$serial_log" >&2 || true
+	fi
 	exit 1
 fi
 printf 'production EFI ready smoke: profile=%s exact markers, hash and QMP quit PASS\n' "$profile"

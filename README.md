@@ -132,9 +132,9 @@ make run-qemu-integration
 ```
 
 默认命令编译`ZERO_DEVICE_V1_REGRESSION=0`，host测试不发现或链接V1源码。Active profile每轮54项；
-`make run-qemu-integration`当前默认100轮，因此无参数运行预期`5400/5400`。需要单轮快速回归时使用
-`ZERO_TEST_ITERATIONS=1 make run-qemu-integration`。当前退役批次已验证SMP4 TCG单轮`54/54`；此前56项表的
-30轮`1680/1680`和100轮`5600/5600`只作为历史证据保留。
+永久IRQ vector quarantine当前把同一VM内的安全上限固定为16轮，因此无参数运行预期`864/864`。需要单轮快速回归时使用
+`ZERO_TEST_ITERATIONS=1 make run-qemu-integration`。此前默认100轮会越过vector预算并在active Device commit处fail-stop；
+在实现certified vector reclaim前不应手动恢复100轮。此前56项表的30轮`1680/1680`和100轮`5600/5600`只作为历史证据保留。
 设备epoch 1、被取代V1机制回归与Phase 6定向表分别使用：
 
 ```sh

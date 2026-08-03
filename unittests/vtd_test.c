@@ -1,0 +1,132 @@
+#include <kernel/vtd.h>
+
+#include <utils/memutils.h>
+
+#include "test.h"
+
+#define TEST_CAP_ND(value) ((uint64_t)(value))
+#define TEST_CAP_SAGAW(value) ((uint64_t)(value) << 8)
+#define TEST_CAP_MGAW(bits) ((uint64_t)((bits) - 1) << 16)
+#define TEST_CAP_FRO(units) ((uint64_t)(units) << 24)
+#define TEST_CAP_NFR(count) ((uint64_t)((count) - 1) << 40)
+#define TEST_ECAP_IRO(units) ((uint64_t)(units) << 8)
+
+static uint64_t test_capability(uint8_t sagaw, uint8_t mgaw) {
+	return TEST_CAP_ND(2) | BIT(4) | BIT(7) | TEST_CAP_SAGAW(sagaw)
+		| TEST_CAP_MGAW(mgaw) | TEST_CAP_FRO(0x20) | BIT(39)
+		| TEST_CAP_NFR(4);
+}
+
+static dmar_drhd_capability_t test_raw_capability(uint16_t segment,
+		uint64_t register_base, uint8_t sagaw, uint8_t mgaw) {
+	return (dmar_drhd_capability_t) {
+		.segment = segment,
+		.register_base = register_base,
+		.version = 0x10,
+		.capability = test_capability(sagaw, mgaw),
+		.extended_capability = BIT(0) | BIT(1) | TEST_ECAP_IRO(0x10),
+	};
+}
+
+bool vtd_test(void) {
+	dmar_drhd_capability_t raw = test_raw_capability(0, 0xfed90000,
+		BIT(1), 48);
+	vtd_unit_profile_t profile;
+	TEST_CHECK(vtd_interpret_unit_capability(&raw, 48, &profile) == 0);
+	TEST_CHECK(profile.version_major == 1 && profile.version_minor == 0
+		&& profile.selected_agaw_bits == 39
+		&& profile.second_level_levels == 3 && profile.context_aw == 1
+		&& profile.domain_count == 256 && profile.blocked_domain_id == 1
+		&& profile.coherent && profile.caching_mode
+		&& profile.write_buffer_flush_required
+		&& profile.queued_invalidation_supported
+		&& profile.page_selective_invalidation_supported
+		&& profile.iotlb_register_offset == 0x100
+		&& profile.fault_record_offset == 0x200
+		&& profile.fault_record_count == 4
+		&& profile.required_register_bytes == MEM_4K);
+
+	raw = test_raw_capability(0, 0xfed90000, BIT(2), 48);
+	TEST_CHECK(vtd_interpret_unit_capability(&raw, 48, &profile) == 0
+		&& profile.selected_agaw_bits == 48
+		&& profile.second_level_levels == 4 && profile.context_aw == 2);
+	TEST_CHECK(vtd_interpret_unit_capability(&raw, 39, &profile) == -ENOTSUP);
+	raw.capability = test_capability(BIT(0), 48);
+	TEST_CHECK(vtd_interpret_unit_capability(&raw, 48, &profile) == -ENOTSUP);
+	raw = test_raw_capability(0, 0xfed90000, BIT(1), 48);
+	raw.extended_capability &= ~BIT(0);
+	TEST_CHECK(vtd_interpret_unit_capability(&raw, 48, &profile) == -ENOTSUP);
+	raw.extended_capability = UINT64_MAX;
+	TEST_CHECK(vtd_interpret_unit_capability(&raw, 48, &profile) == -EINVAL);
+
+	pci_device_t first = {
+		.segment = 0, .bus = 0, .dev = 1, .func = 0,
+		.header_type = PCI_HEADER_TYPE_NORMAL,
+	};
+	pci_device_t second = {
+		.segment = 1, .bus = 0, .dev = 2, .func = 0,
+		.header_type = PCI_HEADER_TYPE_NORMAL,
+	};
+	pci_topology_view_t pci = {
+		.devices = {&first, &second},
+		.count = 2,
+	};
+	dmar_topology_t topology = {
+		.proof_generation = 7,
+		.host_address_width = 48,
+		.drhd_count = 2,
+		.entry_count = 2,
+		.proof_supported = true,
+		.drhds = {{
+			.segment = 0, .register_base = 0xfed90000, .include_all = true,
+		}, {
+			.segment = 1, .register_base = 0xfeda0000, .include_all = true,
+		}},
+	};
+	dmar_capability_snapshot_t capabilities = {
+		.topology_generation = 7,
+		.drhd_count = 2,
+		.drhds = {
+			test_raw_capability(1, 0xfeda0000, BIT(1), 48),
+			test_raw_capability(0, 0xfed90000, BIT(1), 48),
+		},
+	};
+	vtd_activation_plan_t plan;
+	TEST_CHECK(vtd_build_activation_plan(&topology, &capabilities, &pci,
+		&plan) == 0);
+	TEST_CHECK(plan.topology_generation == 7 && plan.unit_count == 2
+		&& plan.requester_count == 2 && plan.legacy_mode
+		&& plan.all_units_translation_disabled
+		&& plan.all_requesters_uniquely_owned && plan.rmrr_absent
+		&& plan.fault_handling_required && plan.invalidation_required
+		&& plan.bus_master_quiesce_required
+		&& plan.units[0].segment == 0 && plan.units[1].segment == 1
+		&& plan.tables[0].root_page_count == 1
+		&& plan.tables[0].context_page_count == VTD_CONTEXT_TABLE_COUNT
+		&& plan.tables[0].blocked_second_level_page_count == 1
+		&& plan.tables[0].cover_all_requester_ids
+		&& plan.tables[0].require_dma32_table_pages
+		&& plan.requesters[0].requester_id == 0x08
+		&& plan.requesters[0].unit_index == 0
+		&& plan.requesters[1].requester_id == 0x10
+		&& plan.requesters[1].unit_index == 1);
+
+	vtd_activation_plan_t unchanged;
+	memset(&unchanged, 0x5a, sizeof(unchanged));
+	vtd_activation_plan_t expected = unchanged;
+	topology.rmrr_count = 1;
+	TEST_CHECK(vtd_build_activation_plan(&topology, &capabilities, &pci,
+		&unchanged) == -EINVAL
+		&& memcmp(&unchanged, &expected, sizeof(unchanged)) == 0);
+	topology.rmrr_count = 0;
+	capabilities.topology_generation = 8;
+	TEST_CHECK(vtd_build_activation_plan(&topology, &capabilities, &pci,
+		&unchanged) == -EINVAL
+		&& memcmp(&unchanged, &expected, sizeof(unchanged)) == 0);
+	capabilities.topology_generation = 7;
+	topology.drhds[1].include_all = false;
+	TEST_CHECK(vtd_build_activation_plan(&topology, &capabilities, &pci,
+		&unchanged) == -ENODEV
+		&& memcmp(&unchanged, &expected, sizeof(unchanged)) == 0);
+	return true;
+}

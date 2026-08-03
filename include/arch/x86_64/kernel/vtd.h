@@ -1,0 +1,84 @@
+#pragma once
+
+#include <acpi/dmar.h>
+
+#define VTD_MAX_REGISTER_BYTES UINT32_C(0x10000)
+#define VTD_CONTEXT_TABLE_COUNT 256U
+#define VTD_BLOCKED_TABLE_PAGES (1U + VTD_CONTEXT_TABLE_COUNT + 1U)
+
+typedef struct vtd_unit_profile {
+	uint16_t segment;
+	uint64_t register_base;
+	uint8_t version_major;
+	uint8_t version_minor;
+	uint8_t selected_agaw_bits;
+	uint8_t second_level_levels;
+	uint8_t context_aw;
+	uint32_t domain_count;
+	uint16_t blocked_domain_id;
+	bool coherent;
+	bool caching_mode;
+	bool write_buffer_flush_required;
+	bool queued_invalidation_supported;
+	bool page_selective_invalidation_supported;
+	uint32_t iotlb_register_offset;
+	uint32_t fault_record_offset;
+	uint16_t fault_record_count;
+	uint32_t required_register_bytes;
+} vtd_unit_profile_t;
+
+typedef struct vtd_requester_plan {
+	uint16_t segment;
+	uint16_t requester_id;
+	uint8_t bus;
+	uint8_t device;
+	uint8_t function;
+	uint8_t unit_index;
+	bool explicit_scope;
+} vtd_requester_plan_t;
+
+typedef struct vtd_unit_table_plan {
+	uint16_t blocked_domain_id;
+	uint8_t selected_agaw_bits;
+	uint8_t second_level_levels;
+	uint16_t root_page_count;
+	uint16_t context_page_count;
+	uint16_t blocked_second_level_page_count;
+	bool cover_all_requester_ids;
+	bool require_dma32_table_pages;
+} vtd_unit_table_plan_t;
+
+typedef struct vtd_activation_plan {
+	uint64_t topology_generation;
+	uint8_t unit_count;
+	uint16_t requester_count;
+	bool legacy_mode;
+	bool all_units_translation_disabled;
+	bool all_requesters_uniquely_owned;
+	bool rmrr_absent;
+	bool fault_handling_required;
+	bool invalidation_required;
+	bool bus_master_quiesce_required;
+	vtd_unit_profile_t units[DMAR_MAX_DRHDS];
+	vtd_unit_table_plan_t tables[DMAR_MAX_DRHDS];
+	vtd_requester_plan_t requesters[PCI_TOPOLOGY_MAX_DEVICES];
+} vtd_activation_plan_t;
+
+typedef enum vtd_plan_state {
+	VTD_PLAN_UNAVAILABLE,
+	VTD_PLAN_READY,
+	VTD_PLAN_REJECTED_NONCOHERENT,
+	VTD_PLAN_REJECTED_UNSUPPORTED,
+} vtd_plan_state_t;
+
+int vtd_interpret_unit_capability(const dmar_drhd_capability_t *raw,
+	uint8_t host_address_width, vtd_unit_profile_t *profile);
+int vtd_build_activation_plan(const dmar_topology_t *topology,
+	const dmar_capability_snapshot_t *capabilities,
+	const pci_topology_view_t *pci, vtd_activation_plan_t *plan);
+
+void vtd_runtime_plan(const dmar_topology_t *topology,
+	const dmar_capability_snapshot_t *capabilities,
+	const pci_topology_view_t *pci);
+const vtd_activation_plan_t *vtd_runtime_activation_plan(void);
+vtd_plan_state_t vtd_runtime_plan_state(void);

@@ -5,6 +5,7 @@
 #include <kernel/io.h>
 #include <kernel/log.h>
 #include <kernel/machine_conf.h>
+#include <kernel/vtd.h>
 
 #include <acpi/dmar.h>
 
@@ -145,6 +146,18 @@ void machine_evidence_print(void) {
 		printk("machine_evidence.v1 guest.iommu implementation=capability-only "
 			"units=%u translation=disabled interrupt_remapping=unsupported\n",
 			capabilities->drhd_count);
+		const vtd_activation_plan_t *plan = vtd_runtime_activation_plan();
+		if(plan)
+			printk("machine_evidence.v1 guest.vtd_plan state=ready mode=legacy "
+				"units=%u requesters=%u blocked_pages_per_unit=%u "
+				"translation=disabled\n", plan->unit_count,
+				plan->requester_count, VTD_BLOCKED_TABLE_PAGES);
+		else if(vtd_runtime_plan_state() == VTD_PLAN_REJECTED_NONCOHERENT)
+			printk("machine_evidence.v1 guest.vtd_plan state=rejected "
+				"reason=noncoherent-table-walk translation=disabled\n");
+		else
+			printk("machine_evidence.v1 guest.vtd_plan state=rejected "
+				"reason=unsupported translation=disabled\n");
 		break;
 	}
 	case DMAR_RUNTIME_TOPOLOGY_ONLY: {

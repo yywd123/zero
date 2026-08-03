@@ -14,14 +14,21 @@ hardware capability snapshot，不建立DMA containment。
 - Discovery路径不得调用`mmio_write*`，不得写`GCMD`、`RTADDR`、`CCMD`、IOTLB、fault或queued-invalidation寄存器。
 - Machine evidence逐unit记录segment、register base和raw `VER/CAP/ECAP`，summary必须保持
   `implementation=capability-only translation=disabled`。
+- Capability interpretation和activation plan属于只读纯逻辑：首版选择legacy 39/48-bit AGAW，要求`ECAP.C=1`、无RMRR并
+  证明全部枚举PCI requester唯一归属。每unit计划1张root、256张context和1张全零second-level root，覆盖全部RID；plan中
+  不保存物理页地址，也不代表table已分配。
+- `ECAP.C=0`时必须发布`state=rejected reason=noncoherent-table-walk`。普通CPU fence不构成VT-d table cache writeback；
+  在专用cache maintenance实现前不得进入table allocation或activation。
 
 ## 自动化证据
 
-- Host unit test使用注入式只读reader验证32/64-bit offset与宽度、多DRHD、部分失败不发布和`TES=1`拒绝。
+- Host unit test使用注入式只读reader验证32/64-bit offset与宽度、多DRHD、部分失败不发布和`TES=1`拒绝；固定capability
+  向量另行验证39/48-bit选择、coherency、register span、多unit配对、requester ownership、RMRR/generation拒绝和事务输出。
 - `check-vtd-capability-source.py`禁止VT-d写路径，并锁定AHCI production prepare仍为`-ENOTSUP`、test publication仍在
   `ZERO_HOST_TEST`下、production main不发布AHCI。
 - `run-production-vtd-capability-smoke`在QEMU q35 `intel-iommu`、39-bit HAW、interrupt remapping关闭配置下要求恰好一个
-  capability-only summary和一个格式完整、`translation_enabled=0`的unit record，同时继续完成generic production ready。
+  capability-only summary、一个格式完整且`translation_enabled=0`的unit record，以及当前QEMU `ECAP.C=0`对应的
+  `noncoherent-table-walk` plan rejection，同时继续完成generic production ready。
 
 ## 明确非目标
 

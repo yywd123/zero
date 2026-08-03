@@ -1,0 +1,218 @@
+#include <kernel/vtd.h>
+
+#include <utils/memutils.h>
+
+#define VTD_CAP_ND_MASK UINT64_C(0x7)
+#define VTD_CAP_RWBF BIT(4)
+#define VTD_CAP_CM BIT(7)
+#define VTD_CAP_SAGAW_SHIFT 8U
+#define VTD_CAP_SAGAW_MASK UINT64_C(0x1f)
+#define VTD_CAP_MGAW_SHIFT 16U
+#define VTD_CAP_MGAW_MASK UINT64_C(0x3f)
+#define VTD_CAP_FRO_SHIFT 24U
+#define VTD_CAP_FRO_MASK UINT64_C(0x3ff)
+#define VTD_CAP_PSI BIT(39)
+#define VTD_CAP_NFR_SHIFT 40U
+#define VTD_CAP_NFR_MASK UINT64_C(0xff)
+
+#define VTD_ECAP_C BIT(0)
+#define VTD_ECAP_QI BIT(1)
+#define VTD_ECAP_IRO_SHIFT 8U
+#define VTD_ECAP_IRO_MASK UINT64_C(0x3ff)
+
+#define VTD_FIXED_REGISTER_BYTES 0x20U
+#define VTD_IOTLB_REGISTER_BYTES 0x10U
+#define VTD_FAULT_RECORD_BYTES 0x10U
+
+static vtd_activation_plan_t runtime_plan;
+static vtd_plan_state_t runtime_state;
+
+static int range_end(uint32_t offset, uint32_t count, uint32_t element_size,
+		uint32_t *end) {
+	if(count != 0 && element_size > (UINT32_MAX - offset) / count)
+		return -EOVERFLOW;
+	*end = offset + count * element_size;
+	return 0;
+}
+
+static int select_agaw(uint64_t capability, uint8_t host_address_width,
+		uint8_t *agaw_bits, uint8_t *levels, uint8_t *context_aw) {
+	uint8_t sagaw = (capability >> VTD_CAP_SAGAW_SHIFT)
+		& VTD_CAP_SAGAW_MASK;
+	uint8_t mgaw = ((capability >> VTD_CAP_MGAW_SHIFT)
+		& VTD_CAP_MGAW_MASK) + 1;
+	if((sagaw & BIT(1)) && mgaw >= 39 && host_address_width >= 39) {
+		*agaw_bits = 39;
+		*levels = 3;
+		*context_aw = 1;
+		return 0;
+	}
+	if((sagaw & BIT(2)) && mgaw >= 48 && host_address_width >= 48) {
+		*agaw_bits = 48;
+		*levels = 4;
+		*context_aw = 2;
+		return 0;
+	}
+	return -ENOTSUP;
+}
+
+int vtd_interpret_unit_capability(const dmar_drhd_capability_t *raw,
+		uint8_t host_address_width, vtd_unit_profile_t *profile) {
+	if(!raw || !profile || raw->version == UINT32_MAX
+			|| raw->capability == UINT64_MAX
+			|| raw->extended_capability == UINT64_MAX
+			|| (raw->global_status & BIT(31)))
+		return -EINVAL;
+	vtd_unit_profile_t interpreted = {
+		.segment = raw->segment,
+		.register_base = raw->register_base,
+		.version_major = (raw->version >> 4) & 0xf,
+		.version_minor = raw->version & 0xf,
+		.domain_count = UINT32_C(1)
+			<< (4 + 2 * (raw->capability & VTD_CAP_ND_MASK)),
+		.blocked_domain_id = 1,
+		.coherent = (raw->extended_capability & VTD_ECAP_C) != 0,
+		.caching_mode = (raw->capability & VTD_CAP_CM) != 0,
+		.write_buffer_flush_required = (raw->capability & VTD_CAP_RWBF) != 0,
+		.queued_invalidation_supported =
+			(raw->extended_capability & VTD_ECAP_QI) != 0,
+		.page_selective_invalidation_supported =
+			(raw->capability & VTD_CAP_PSI) != 0,
+		.iotlb_register_offset = ((raw->extended_capability
+			>> VTD_ECAP_IRO_SHIFT) & VTD_ECAP_IRO_MASK) * 16,
+		.fault_record_offset = ((raw->capability >> VTD_CAP_FRO_SHIFT)
+			& VTD_CAP_FRO_MASK) * 16,
+		.fault_record_count = ((raw->capability >> VTD_CAP_NFR_SHIFT)
+			& VTD_CAP_NFR_MASK) + 1,
+	};
+	if(interpreted.version_major == 0 || !interpreted.coherent)
+		return -ENOTSUP;
+	int ret = select_agaw(raw->capability, host_address_width,
+		&interpreted.selected_agaw_bits, &interpreted.second_level_levels,
+		&interpreted.context_aw);
+	if(ret != 0) return ret;
+	uint32_t iotlb_end;
+	uint32_t fault_end;
+	ret = range_end(interpreted.iotlb_register_offset, 1,
+		VTD_IOTLB_REGISTER_BYTES, &iotlb_end);
+	if(ret != 0) return ret;
+	ret = range_end(interpreted.fault_record_offset,
+		interpreted.fault_record_count, VTD_FAULT_RECORD_BYTES, &fault_end);
+	if(ret != 0) return ret;
+	uint32_t required = VTD_FIXED_REGISTER_BYTES;
+	if(iotlb_end > required) required = iotlb_end;
+	if(fault_end > required) required = fault_end;
+	if(required > UINT32_MAX - MEM_4KMASK) return -EOVERFLOW;
+	required = (required + MEM_4KMASK) & ~MEM_4KMASK;
+	if(required == 0 || required > VTD_MAX_REGISTER_BYTES) return -ENOTSUP;
+	interpreted.required_register_bytes = required;
+	*profile = interpreted;
+	return 0;
+}
+
+static int capability_index(const dmar_capability_snapshot_t *capabilities,
+		const dmar_drhd_t *drhd, size_t *index) {
+	for(size_t i = 0; i < capabilities->drhd_count; i++) {
+		const dmar_drhd_capability_t *unit = &capabilities->drhds[i];
+		if(unit->segment == drhd->segment
+				&& unit->register_base == drhd->register_base) {
+			*index = i;
+			return 0;
+		}
+	}
+	return -ENODEV;
+}
+
+int vtd_build_activation_plan(const dmar_topology_t *topology,
+		const dmar_capability_snapshot_t *capabilities,
+		const pci_topology_view_t *pci, vtd_activation_plan_t *plan) {
+	if(!topology || !capabilities || !pci || !plan
+			|| !topology->proof_supported || topology->proof_generation == 0
+			|| capabilities->topology_generation != topology->proof_generation
+			|| capabilities->drhd_count != topology->drhd_count
+			|| topology->rmrr_count != 0)
+		return -EINVAL;
+	int ret = pci_topology_validate(pci);
+	if(ret != 0) return ret;
+	vtd_activation_plan_t built = {
+		.topology_generation = topology->proof_generation,
+		.unit_count = topology->drhd_count,
+		.legacy_mode = true,
+		.all_units_translation_disabled = true,
+		.all_requesters_uniquely_owned = true,
+		.rmrr_absent = true,
+		.fault_handling_required = true,
+		.invalidation_required = true,
+		.bus_master_quiesce_required = true,
+	};
+	for(size_t i = 0; i < topology->drhd_count; i++) {
+		size_t raw_index;
+		ret = capability_index(capabilities, &topology->drhds[i], &raw_index);
+		if(ret != 0) return ret;
+		ret = vtd_interpret_unit_capability(&capabilities->drhds[raw_index],
+			topology->host_address_width, &built.units[i]);
+		if(ret != 0) return ret;
+		built.tables[i] = (vtd_unit_table_plan_t) {
+			.blocked_domain_id = built.units[i].blocked_domain_id,
+			.selected_agaw_bits = built.units[i].selected_agaw_bits,
+			.second_level_levels = built.units[i].second_level_levels,
+			.root_page_count = 1,
+			.context_page_count = VTD_CONTEXT_TABLE_COUNT,
+			.blocked_second_level_page_count = 1,
+			.cover_all_requester_ids = true,
+			.require_dma32_table_pages = true,
+		};
+	}
+	for(size_t i = 0; i < pci->count; i++) {
+		const pci_device_t *device = pci->devices[i];
+		dmar_requester_proof_t proof;
+		ret = dmar_resolve_requester(topology, pci, device, &proof);
+		if(ret != 0) return ret;
+		size_t unit_index;
+		for(unit_index = 0; unit_index < topology->drhd_count; unit_index++)
+			if(topology->drhds[unit_index].register_base
+					== proof.drhd_register_base
+					&& topology->drhds[unit_index].segment == proof.segment)
+				break;
+		if(unit_index == topology->drhd_count) return -ENODEV;
+		built.requesters[built.requester_count++] = (vtd_requester_plan_t) {
+			.segment = proof.segment,
+			.requester_id = proof.requester_id,
+			.bus = proof.bus,
+			.device = proof.device,
+			.function = proof.function,
+			.unit_index = unit_index,
+			.explicit_scope = proof.explicit_scope,
+		};
+	}
+	*plan = built;
+	return 0;
+}
+
+void vtd_runtime_plan(const dmar_topology_t *topology,
+		const dmar_capability_snapshot_t *capabilities,
+		const pci_topology_view_t *pci) {
+	int ret = vtd_build_activation_plan(topology, capabilities, pci,
+		&runtime_plan);
+	if(ret == 0) {
+		runtime_state = VTD_PLAN_READY;
+		return;
+	}
+	memset(&runtime_plan, 0, sizeof(runtime_plan));
+	runtime_state = VTD_PLAN_REJECTED_UNSUPPORTED;
+	if(topology && capabilities
+			&& capabilities->topology_generation == topology->proof_generation)
+		for(size_t i = 0; i < capabilities->drhd_count; i++)
+			if((capabilities->drhds[i].extended_capability & VTD_ECAP_C) == 0) {
+				runtime_state = VTD_PLAN_REJECTED_NONCOHERENT;
+				break;
+			}
+}
+
+const vtd_activation_plan_t *vtd_runtime_activation_plan(void) {
+	return runtime_state == VTD_PLAN_READY ? &runtime_plan : NULL;
+}
+
+vtd_plan_state_t vtd_runtime_plan_state(void) {
+	return runtime_state;
+}

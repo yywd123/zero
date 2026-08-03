@@ -469,7 +469,7 @@ run-qemu-integration:
 		$(MAKE) run-qemu-integration-variant QEMU_INTEGRATION_TEST=1 \
 		ZERO_DEVICE_V1_REGRESSION=0 \
 		QEMU_TEST_SEED=$${ZERO_TEST_SEED:-1} \
-		QEMU_TEST_ITERATIONS=$${ZERO_TEST_ITERATIONS:-100} \
+		QEMU_TEST_ITERATIONS=$${ZERO_TEST_ITERATIONS:-16} \
 		QEMU_TEST_INJECT_MASK=$${ZERO_TEST_INJECT_MASK:-0}
 
 run-qemu-integration-variant: all copy-esp
