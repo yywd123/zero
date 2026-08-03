@@ -73,7 +73,7 @@ void uacpi_kernel_log(uacpi_log_level lvl, const uacpi_char *msg) {
 /*
  * Memory allocation
  *
- * Small (≤1K): slub kmalloc caches
+ * Small (<=KMALLOC_MAX_OBJECT_SIZE): slub kmalloc caches
  * Large:       buddy allocator (page-level)
  *
  * Free uses the page_t flags to distinguish pools:
@@ -81,7 +81,7 @@ void uacpi_kernel_log(uacpi_log_level lvl, const uacpi_char *msg) {
  */
 
 void *uacpi_kernel_alloc(uacpi_size size) {
-	if(size <= 1024) {
+	if(size <= KMALLOC_MAX_OBJECT_SIZE) {
 		slub_cache_t *cache = kmalloc_get_cache((uint16_t)size, 0);
 		if(cache) {
 			void *ptr = slub_allocate(cache);
