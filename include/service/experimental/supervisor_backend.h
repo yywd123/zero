@@ -17,4 +17,5 @@ void zero_experimental_supervisor_backend_init(
 	zero_experimental_supervisor_syscall_fn syscall, void *syscall_opaque);
 int zero_experimental_supervisor_process_wait_poll(void *context,
 	uint64_t process_handle, supervisor_runtime_token_t token,
+	uint64_t wait_generation,
 	supervisor_exit_record_t *out_record);

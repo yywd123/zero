@@ -23,6 +23,7 @@ int device_claim_spawn_prepare(device_claim_spawn_state_t *state,
 			|| state->control || state->status_mapped || state->claim_committed
 			|| state->ownership_transferred) return -1;
 	memset(out_outputs, 0, sizeof(*out_outputs));
+	state->owner_process_identity = process_identity;
 	int error = ops->status_create(ops_context, &state->status_memory);
 	if(error != 0 || state->status_memory == 0) return error != 0 ? error : -1;
 	error = ops->status_map(ops_context, state->status_memory);
@@ -113,6 +114,8 @@ int device_claim_spawn_abort(device_claim_spawn_state_t *state,
 		if(error == 0) state->status_memory = 0;
 		else if(first_error == 0) first_error = error;
 	}
+	if(state->status_memory == 0 && state->proposal == 0 && state->receipt == 0
+			&& state->control == 0) state->owner_process_identity = 0;
 	return first_error;
 }
 
@@ -126,8 +129,11 @@ int device_claim_spawn_commit(device_claim_spawn_state_t *state) {
 }
 
 int device_claim_spawn_owner_dead_cleanup(device_claim_spawn_state_t *state,
-		const device_claim_spawn_ops_t *ops, void *ops_context) {
-	if(!state || !valid_ops(ops) || !state->ownership_transferred) return -1;
+		const device_claim_spawn_ops_t *ops, void *ops_context,
+		uint64_t owner_process_identity) {
+	if(!state || !valid_ops(ops) || !state->ownership_transferred
+			|| owner_process_identity == 0
+			|| state->owner_process_identity != owner_process_identity) return -1;
 	int first_error = 0;
 	if(state->claim_committed) {
 		int error = ops->receipt_wait(ops_context, state->receipt,
@@ -169,6 +175,7 @@ int device_claim_spawn_owner_dead_cleanup(device_claim_spawn_state_t *state,
 			&& state->status_memory == 0 && !state->status_mapped) {
 		state->ownership_transferred = false;
 		state->revoke_requested = false;
+		state->owner_process_identity = 0;
 	}
 	return first_error;
 }

@@ -106,7 +106,7 @@ typedef struct supervisor_runtime_ops {
 		supervisor_runtime_spawn_result_t *out_result);
 	/* Must be a nonblocking probe or an asynchronous registration. */
 	int (*process_wait_poll)(void *context, uint64_t process_handle,
-		supervisor_runtime_token_t token,
+		supervisor_runtime_token_t token, uint64_t wait_generation,
 		supervisor_exit_record_t *out_record);
 	int (*process_terminate)(void *context, uint64_t process_handle);
 	int (*registry_provider_dead)(void *context, uint64_t enrollment_identity,
@@ -131,6 +131,13 @@ typedef struct supervisor_runtime_config {
 	uint64_t nonce_seed;
 } supervisor_runtime_config_t;
 
+typedef struct supervisor_runtime_policy {
+	uint32_t restart_budget;
+	uint64_t base_backoff_ns;
+	uint64_t maximum_backoff_ns;
+	uint64_t stable_after_ns;
+} supervisor_runtime_policy_t;
+
 typedef struct supervisor_runtime_slot {
 	supervisor_runtime_state_t state;
 	uint32_t incarnation;
@@ -147,6 +154,8 @@ typedef struct supervisor_runtime_slot {
 	uint64_t restart_at_ns;
 	uint64_t listener_generation;
 	uint64_t previous_listener_generation;
+	uint64_t stable_after_ns;
+	uint64_t wait_generation;
 	supervisor_exit_record_t exit_record;
 	supervisor_t backoff;
 	int last_error;
@@ -182,6 +191,10 @@ supervisor_runtime_status_t supervisor_runtime_init(
 supervisor_runtime_status_t supervisor_runtime_start(
 	supervisor_runtime_t *runtime, uint32_t slot, uint64_t service_cookie,
 	supervisor_runtime_token_t *out_token);
+supervisor_runtime_status_t supervisor_runtime_start_with_policy(
+	supervisor_runtime_t *runtime, uint32_t slot, uint64_t service_cookie,
+	const supervisor_runtime_policy_t *policy,
+	supervisor_runtime_token_t *out_token);
 supervisor_runtime_status_t supervisor_runtime_stop(
 	supervisor_runtime_t *runtime, supervisor_runtime_token_t token);
 supervisor_runtime_status_t supervisor_runtime_fault(
@@ -194,7 +207,8 @@ supervisor_runtime_status_t supervisor_runtime_spawn_complete(
 	int operation_error, const supervisor_runtime_spawn_result_t *result);
 supervisor_runtime_status_t supervisor_runtime_wait_complete(
 	supervisor_runtime_t *runtime, supervisor_runtime_token_t token,
-	int operation_error, const supervisor_exit_record_t *record);
+	uint64_t wait_generation, int operation_error,
+	const supervisor_exit_record_t *record);
 supervisor_runtime_status_t supervisor_runtime_step(
 	supervisor_runtime_t *runtime, uint32_t slot, bool *out_progressed);
 supervisor_runtime_status_t supervisor_runtime_poll(

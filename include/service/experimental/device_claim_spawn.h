@@ -10,6 +10,7 @@ typedef struct device_claim_spawn_outputs {
 } device_claim_spawn_outputs_t;
 
 typedef struct device_claim_spawn_state {
+	uint64_t owner_process_identity;
 	uint64_t status_memory;
 	uint64_t proposal;
 	uint64_t receipt;
@@ -48,4 +49,5 @@ int device_claim_spawn_abort(device_claim_spawn_state_t *state,
 	const device_claim_spawn_ops_t *ops, void *ops_context);
 int device_claim_spawn_commit(device_claim_spawn_state_t *state);
 int device_claim_spawn_owner_dead_cleanup(device_claim_spawn_state_t *state,
-	const device_claim_spawn_ops_t *ops, void *ops_context);
+	const device_claim_spawn_ops_t *ops, void *ops_context,
+	uint64_t owner_process_identity);

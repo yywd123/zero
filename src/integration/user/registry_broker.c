@@ -435,11 +435,12 @@ static void supervisor_orphan(void *opaque,
 
 static int supervisor_wait_poll(void *opaque, uint64_t process,
 		supervisor_runtime_token_t token,
+		uint64_t wait_generation,
 		supervisor_exit_record_t *out_record) {
 	phase4_context_t *context = opaque;
 	return zero_experimental_supervisor_process_wait_poll(
 		&context->supervisor_backend,
-		process, token, out_record);
+		process, token, wait_generation, out_record);
 }
 
 static int supervisor_provider_dead(void *opaque, uint64_t identity,

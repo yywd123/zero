@@ -56,7 +56,7 @@ static int idle_result_test(int64_t syscall_result) {
 	supervisor_exit_record_t record = {0};
 	int result = zero_experimental_supervisor_process_wait_poll(&backend, 42,
 		(supervisor_runtime_token_t) { .slot = 1, .incarnation = 2 },
-		&record);
+		3, &record);
 	return check(result == SUPERVISOR_RUNTIME_OP_IDLE && fake.calls == 1,
 		"live process poll is one syscall and returns idle")
 		|| check(fake.process_handle == 42
@@ -81,7 +81,7 @@ static int complete_result_test(void) {
 	zero_experimental_supervisor_backend_init(&backend, fake_syscall_call, &fake);
 	supervisor_exit_record_t record = {0};
 	int result = zero_experimental_supervisor_process_wait_poll(&backend, 42,
-		(supervisor_runtime_token_t) {0}, &record);
+		(supervisor_runtime_token_t) {0}, 1, &record);
 	return check(result == SUPERVISOR_RUNTIME_OP_COMPLETE
 		&& record.process_identity == 9001,
 		"dead process returns its exit record");

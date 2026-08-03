@@ -74,9 +74,11 @@ static supervisor_exit_record_t exit_record(uint64_t identity,
 
 static int fake_wait(void *opaque, uint64_t process,
 		supervisor_runtime_token_t token,
+		uint64_t wait_generation,
 		supervisor_exit_record_t *out) {
 	runtime_fake_t *fake = opaque;
 	(void)token;
+	(void)wait_generation;
 	if(process == 0) return -20;
 	fake->wait_calls++;
 	if(fake->async_wait) return SUPERVISOR_RUNTIME_OP_PENDING;
@@ -117,7 +119,7 @@ static int fake_reconcile(void *opaque,
 	fake->reconcile_request = *request;
 	if(fake->reconcile_pending_count != 0) {
 		fake->reconcile_pending_count--;
-		return SUPERVISOR_RUNTIME_OP_PENDING;
+		return SUPERVISOR_RUNTIME_OP_IDLE;
 	}
 	return SUPERVISOR_RUNTIME_OP_COMPLETE;
 }
@@ -252,13 +254,19 @@ static bool wait_record_barrier_and_fault_test(void) {
 		&& runtime.slots[0].wait_pending && fake.provider_dead_calls == 0);
 	supervisor_exit_record_t record = exit_record(
 		runtime.slots[0].enrollment_identity, 4);
-	TEST_CHECK(supervisor_runtime_wait_complete(&runtime, token, 0, &record)
+	uint64_t first_wait_generation = runtime.slots[0].wait_generation;
+	TEST_CHECK(supervisor_runtime_wait_complete(&runtime, token,
+		first_wait_generation, 0, &record)
 		== SUPERVISOR_RUNTIME_OK);
 	TEST_CHECK(!runtime.slots[0].exit_recorded
 		&& runtime.slots[0].state == SUPERVISOR_RUNTIME_WAITING_DEAD);
 	TEST_CHECK(step(&runtime, 0) && runtime.slots[0].wait_pending);
 	record = exit_record(runtime.slots[0].process_identity, 4);
-	TEST_CHECK(supervisor_runtime_wait_complete(&runtime, token, 0, &record)
+	TEST_CHECK(supervisor_runtime_wait_complete(&runtime, token,
+		first_wait_generation, 0, &record)
+		== SUPERVISOR_RUNTIME_STALE_COMPLETION);
+	TEST_CHECK(supervisor_runtime_wait_complete(&runtime, token,
+		runtime.slots[0].wait_generation, 0, &record)
 		== SUPERVISOR_RUNTIME_OK);
 	TEST_CHECK(runtime.slots[0].exit_recorded
 		&& runtime.slots[0].state == SUPERVISOR_RUNTIME_RECONCILING);
@@ -333,6 +341,8 @@ static bool stale_completion_and_bounded_poll_test(void) {
 	supervisor_runtime_token_t current;
 	TEST_CHECK(supervisor_runtime_start(&runtime, 0, 2, &current)
 		== SUPERVISOR_RUNTIME_OK);
+	TEST_CHECK(runtime.slots[0].previous_listener_generation == 0
+		&& runtime.slots[0].listener_generation == 1);
 	uint32_t progressed;
 	TEST_CHECK(supervisor_runtime_poll(&runtime, 1, &progressed)
 		== SUPERVISOR_RUNTIME_OK && progressed == 1
@@ -464,8 +474,10 @@ static bool service_reconcile_order_and_retry_test(void) {
 	TEST_CHECK(runtime.slots[1].state == SUPERVISOR_RUNTIME_RECONCILING);
 	TEST_CHECK(step(&runtime, 1) && fake.provider_dead_calls == 1
 		&& fake.reconcile_calls == 0 && fake.unenroll_calls == 0);
-	TEST_CHECK(step(&runtime, 1) && fake.reconcile_calls == 1
-		&& fake.unenroll_calls == 0
+	bool progressed = true;
+	TEST_CHECK(supervisor_runtime_step(&runtime, 1, &progressed)
+		== SUPERVISOR_RUNTIME_OK && !progressed
+		&& fake.reconcile_calls == 1 && fake.unenroll_calls == 0
 		&& !runtime.slots[1].service_reconcile_done);
 	TEST_CHECK(step(&runtime, 1) && fake.reconcile_calls == 2
 		&& fake.unenroll_calls == 0
@@ -482,6 +494,35 @@ static bool service_reconcile_order_and_retry_test(void) {
 	return true;
 }
 
+static bool per_slot_policy_test(void) {
+	runtime_fake_t fake = { .now = 10, .next_process_identity = 9000 };
+	supervisor_runtime_t runtime;
+	TEST_CHECK(make_runtime(&runtime, &fake, 2));
+	supervisor_runtime_policy_t policy = {
+		.restart_budget = 7,
+		.base_backoff_ns = 20,
+		.maximum_backoff_ns = 80,
+		.stable_after_ns = 250,
+	};
+	supervisor_runtime_token_t token;
+	TEST_CHECK(supervisor_runtime_start_with_policy(&runtime, 1, 0x77,
+		&policy, &token) == SUPERVISOR_RUNTIME_OK);
+	TEST_CHECK(runtime.slots[1].backoff.restart_budget == 7
+		&& runtime.slots[1].backoff.base_backoff_ns == 20
+		&& runtime.slots[1].backoff.maximum_backoff_ns == 80
+		&& runtime.slots[1].stable_after_ns == 250);
+	TEST_CHECK(step(&runtime, 1));
+	TEST_CHECK(supervisor_runtime_mark_published(&runtime, token)
+		== SUPERVISOR_RUNTIME_OK);
+	fake.now = 259;
+	TEST_CHECK(step(&runtime, 1)
+		&& runtime.slots[1].state == SUPERVISOR_RUNTIME_RUNNING_PUBLISHED);
+	fake.now = 260;
+	TEST_CHECK(step(&runtime, 1)
+		&& runtime.slots[1].state == SUPERVISOR_RUNTIME_STABLE);
+	return true;
+}
+
 bool supervisor_runtime_test(void) {
 	return lifecycle_and_generation_test()
 		&& live_process_poll_is_single_probe_test()
@@ -491,7 +532,8 @@ bool supervisor_runtime_test(void) {
 		&& post_start_cleanup_debt_test()
 		&& terminate_error_does_not_block_wait_test()
 		&& stop_reconciliation_does_not_record_failure_test()
-		&& service_reconcile_order_and_retry_test();
+		&& service_reconcile_order_and_retry_test()
+		&& per_slot_policy_test();
 }
 
 #ifdef SUPERVISOR_RUNTIME_TEST_MAIN

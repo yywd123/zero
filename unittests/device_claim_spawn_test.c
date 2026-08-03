@@ -295,15 +295,17 @@ static bool owner_death_cleanup_test(void) {
 		&outputs) == 0 && device_claim_spawn_commit(&state) == 0);
 	fake.claim_active = false;
 	fake.fail_terminal_wait_count = 1;
-	TEST_CHECK(device_claim_spawn_owner_dead_cleanup(&state, &fake_ops, &fake)
+	TEST_CHECK(device_claim_spawn_owner_dead_cleanup(&state, &fake_ops, &fake, 23)
+		== -1 && state.ownership_transferred && state.claim_committed);
+	TEST_CHECK(device_claim_spawn_owner_dead_cleanup(&state, &fake_ops, &fake, 22)
 		== -25 && state.ownership_transferred && state.claim_committed
 		&& fake.revoke_calls == 0 && fake.forget_calls == 0
 		&& fake.status_mapped && fake.status_live);
 	fake.fail_receipt_close_count = 1;
-	TEST_CHECK(device_claim_spawn_owner_dead_cleanup(&state, &fake_ops, &fake)
+	TEST_CHECK(device_claim_spawn_owner_dead_cleanup(&state, &fake_ops, &fake, 22)
 		== -34 && state.receipt_forgotten && fake.forget_calls == 1
 		&& fake.revoke_calls == 0);
-	TEST_CHECK(device_claim_spawn_owner_dead_cleanup(&state, &fake_ops, &fake)
+	TEST_CHECK(device_claim_spawn_owner_dead_cleanup(&state, &fake_ops, &fake, 22)
 		== 0 && !state.ownership_transferred && fake.revoke_calls == 0
 		&& fake.forget_calls == 1 && no_live_resources(&fake, &state));
 	return true;

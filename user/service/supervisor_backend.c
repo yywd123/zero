@@ -22,9 +22,11 @@ void zero_experimental_supervisor_backend_init(
 
 int zero_experimental_supervisor_process_wait_poll(void *context,
 		uint64_t process_handle, supervisor_runtime_token_t token,
+		uint64_t wait_generation,
 		supervisor_exit_record_t *out_record) {
 	zero_experimental_supervisor_backend_t *backend = context;
 	(void)token;
+	(void)wait_generation;
 	if(!backend || !backend->syscall || !process_handle || !out_record)
 		return -SYSCALL_EINVAL;
 	zero_experimental_wait_process_wait_descriptor_t descriptor = {

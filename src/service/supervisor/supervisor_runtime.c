@@ -68,6 +68,14 @@ static bool valid_spawn_result(const supervisor_runtime_spawn_result_t *result) 
 		&& result->handle_count <= SUPERVISOR_RUNTIME_MAX_HANDLES;
 }
 
+static void reconcile_orphan(supervisor_runtime_t *runtime,
+		const supervisor_runtime_spawn_result_t *result) {
+	if(!runtime || !result || result->process_handle == 0) return;
+	supervisor_runtime_spawn_result_t safe = *result;
+	if(safe.handle_count > SUPERVISOR_RUNTIME_MAX_HANDLES) safe.handle_count = 0;
+	runtime->ops.orphan_reconcile(runtime->ops_context, &safe);
+}
+
 static bool terminal_process_error(int error) {
 	return error == -SYSCALL_EALREADY || error == -SYSCALL_ESRCH
 		|| error == -SYSCALL_EPIPE || error == -SYSCALL_EKEYREVOKED;
@@ -147,19 +155,38 @@ supervisor_runtime_status_t supervisor_runtime_init(
 supervisor_runtime_status_t supervisor_runtime_start(
 		supervisor_runtime_t *runtime, uint32_t slot_index,
 		uint64_t service_cookie, supervisor_runtime_token_t *out_token) {
-	if(!runtime || slot_index >= runtime->slot_count || service_cookie == 0)
+	if(!runtime) return SUPERVISOR_RUNTIME_INVALID_ARGUMENT;
+	supervisor_runtime_policy_t policy = {
+		.restart_budget = runtime->restart_budget,
+		.base_backoff_ns = runtime->base_backoff_ns,
+		.maximum_backoff_ns = runtime->maximum_backoff_ns,
+		.stable_after_ns = runtime->stable_after_ns,
+	};
+	return supervisor_runtime_start_with_policy(runtime, slot_index,
+		service_cookie, &policy, out_token);
+}
+
+supervisor_runtime_status_t supervisor_runtime_start_with_policy(
+		supervisor_runtime_t *runtime, uint32_t slot_index,
+		uint64_t service_cookie, const supervisor_runtime_policy_t *policy,
+		supervisor_runtime_token_t *out_token) {
+	if(!runtime || !policy || slot_index >= runtime->slot_count
+			|| service_cookie == 0
+			|| policy->maximum_backoff_ns < policy->base_backoff_ns)
 		return SUPERVISOR_RUNTIME_INVALID_ARGUMENT;
 	supervisor_runtime_slot_t *slot = &runtime->slots[slot_index];
 	if(slot->occupied) return SUPERVISOR_RUNTIME_BAD_STATE;
 	uint32_t incarnation = slot->incarnation;
-	uint64_t listener_generation = slot->listener_generation;
+	uint64_t listener_generation = slot->service_cookie == service_cookie
+		? slot->listener_generation : 0;
 	memset(slot, 0, sizeof(*slot));
 	slot->incarnation = incarnation;
 	slot->listener_generation = listener_generation;
+	slot->stable_after_ns = policy->stable_after_ns;
 	slot->occupied = true;
 	slot->service_cookie = service_cookie;
-	supervisor_init(&slot->backoff, runtime->restart_budget,
-		runtime->base_backoff_ns, runtime->maximum_backoff_ns);
+	supervisor_init(&slot->backoff, policy->restart_budget,
+		policy->base_backoff_ns, policy->maximum_backoff_ns);
 	prepare_spawn(runtime, slot);
 	if(out_token) *out_token = slot_token(runtime, slot);
 	return SUPERVISOR_RUNTIME_OK;
@@ -215,8 +242,7 @@ supervisor_runtime_status_t supervisor_runtime_spawn_complete(
 	supervisor_runtime_slot_t *slot = token_slot(runtime, token);
 	if(!slot || slot->state != SUPERVISOR_RUNTIME_SPAWNING
 			|| !slot->spawn_pending) {
-		if(runtime && valid_spawn_result(result))
-			runtime->ops.orphan_reconcile(runtime->ops_context, result);
+		reconcile_orphan(runtime, result);
 		return SUPERVISOR_RUNTIME_STALE_COMPLETION;
 	}
 	if(valid_spawn_result(result)) {
@@ -228,6 +254,7 @@ supervisor_runtime_status_t supervisor_runtime_spawn_complete(
 		}
 	} else {
 		slot->spawn_pending = false;
+		reconcile_orphan(runtime, result);
 		schedule_failure(runtime, slot, operation_error != 0 ? operation_error : -1);
 	}
 	return SUPERVISOR_RUNTIME_OK;
@@ -235,9 +262,11 @@ supervisor_runtime_status_t supervisor_runtime_spawn_complete(
 
 supervisor_runtime_status_t supervisor_runtime_wait_complete(
 		supervisor_runtime_t *runtime, supervisor_runtime_token_t token,
-		int operation_error, const supervisor_exit_record_t *record) {
+		uint64_t wait_generation, int operation_error,
+		const supervisor_exit_record_t *record) {
 	supervisor_runtime_slot_t *slot = token_slot(runtime, token);
-	if(!slot || !slot->wait_pending)
+	if(!slot || !slot->wait_pending || wait_generation == 0
+			|| slot->wait_generation != wait_generation)
 		return SUPERVISOR_RUNTIME_STALE_COMPLETION;
 	if(operation_error != 0 || !valid_exit_record(slot, record)) {
 		slot->wait_pending = false;
@@ -269,10 +298,16 @@ static bool step_spawn(supervisor_runtime_t *runtime,
 		slot->last_error = operation;
 		slot->terminate_requested = true;
 		slot->state = SUPERVISOR_RUNTIME_WAITING_DEAD;
-	} else if(operation < 0) schedule_failure(runtime, slot, operation);
+	} else if(operation < 0) {
+		reconcile_orphan(runtime, &result);
+		schedule_failure(runtime, slot, operation);
+	}
 	else if(operation == SUPERVISOR_RUNTIME_OP_COMPLETE) {
 		if(valid_spawn_result(&result)) accept_spawn(slot, &result);
-		else schedule_failure(runtime, slot, -1);
+		else {
+			reconcile_orphan(runtime, &result);
+			schedule_failure(runtime, slot, -1);
+		}
 	} else if(operation == SUPERVISOR_RUNTIME_OP_PENDING) {
 		slot->spawn_pending = true;
 	} else if(operation != SUPERVISOR_RUNTIME_OP_IDLE) {
@@ -287,15 +322,18 @@ static bool step_wait(supervisor_runtime_t *runtime,
 	if(slot->terminate_requested) {
 		int error = runtime->ops.process_terminate(runtime->ops_context,
 			slot->process_handle);
-		progressed = true;
-		if(error == 0 || terminal_process_error(error))
+		if(error == 0 || terminal_process_error(error)) {
 			slot->terminate_requested = false;
-		else slot->last_error = error;
+			progressed = true;
+		} else slot->last_error = error;
 	}
 	if(slot->wait_pending) return progressed;
+	slot->wait_generation++;
+	if(slot->wait_generation == 0) slot->wait_generation++;
 	supervisor_exit_record_t record = {0};
 	int operation = runtime->ops.process_wait_poll(runtime->ops_context,
-		slot->process_handle, slot_token(runtime, slot), &record);
+		slot->process_handle, slot_token(runtime, slot), slot->wait_generation,
+		&record);
 	if(operation < 0) slot->last_error = operation;
 	else if(operation == SUPERVISOR_RUNTIME_OP_COMPLETE) {
 		if(valid_exit_record(slot, &record)) accept_wait(slot, &record);
@@ -305,7 +343,8 @@ static bool step_wait(supervisor_runtime_t *runtime,
 	} else if(operation != SUPERVISOR_RUNTIME_OP_IDLE) {
 		slot->last_error = -1;
 	}
-	return progressed || operation != SUPERVISOR_RUNTIME_OP_IDLE;
+	return progressed || operation == SUPERVISOR_RUNTIME_OP_COMPLETE
+		|| operation == SUPERVISOR_RUNTIME_OP_PENDING;
 }
 
 static bool step_reconcile(supervisor_runtime_t *runtime,
@@ -314,9 +353,12 @@ static bool step_reconcile(supervisor_runtime_t *runtime,
 	if(!slot->provider_dead_done) {
 		int error = runtime->ops.registry_provider_dead(runtime->ops_context,
 			slot->enrollment_identity, slot->death_reason);
-		if(error == 0) slot->provider_dead_done = true;
-		else slot->last_error = error;
-		return true;
+		if(error == 0) {
+			slot->provider_dead_done = true;
+			return true;
+		}
+		slot->last_error = error;
+		return false;
 	}
 	if(!slot->service_reconcile_done) {
 		if(!runtime->ops.service_reconcile) {
@@ -336,32 +378,40 @@ static bool step_reconcile(supervisor_runtime_t *runtime,
 		if(operation == SUPERVISOR_RUNTIME_OP_COMPLETE)
 			slot->service_reconcile_done = true;
 		else if(operation < 0) slot->last_error = operation;
-		else if(operation != SUPERVISOR_RUNTIME_OP_IDLE
-				&& operation != SUPERVISOR_RUNTIME_OP_PENDING)
+		else if(operation != SUPERVISOR_RUNTIME_OP_IDLE)
 			slot->last_error = -1;
-		return operation != SUPERVISOR_RUNTIME_OP_IDLE;
+		return operation == SUPERVISOR_RUNTIME_OP_COMPLETE;
 	}
 	if(!slot->unenroll_done) {
 		int error = runtime->ops.registry_unenroll(runtime->ops_context,
 			slot->enrollment_identity);
-		if(error == 0) slot->unenroll_done = true;
-		else slot->last_error = error;
-		return true;
+		if(error == 0) {
+			slot->unenroll_done = true;
+			return true;
+		}
+		slot->last_error = error;
+		return false;
 	}
 	if(slot->close_cursor < slot->handle_count) {
 		uint64_t handle = slot->handles[slot->close_cursor];
 		int error = handle == 0 ? 0 : runtime->ops.close_handle(
 			runtime->ops_context, handle);
-		if(error == 0) slot->close_cursor++;
-		else slot->last_error = error;
-		return true;
+		if(error == 0) {
+			slot->close_cursor++;
+			return true;
+		}
+		slot->last_error = error;
+		return false;
 	}
 	if(slot->process_handle != 0) {
 		int error = runtime->ops.close_handle(runtime->ops_context,
 			slot->process_handle);
-		if(error == 0) slot->process_handle = 0;
-		else slot->last_error = error;
-		return true;
+		if(error == 0) {
+			slot->process_handle = 0;
+			return true;
+		}
+		slot->last_error = error;
+		return false;
 	}
 	if(slot->stop_requested) {
 		slot->state = SUPERVISOR_RUNTIME_STOPPED;
@@ -391,7 +441,7 @@ supervisor_runtime_status_t supervisor_runtime_step(
 		case SUPERVISOR_RUNTIME_RUNNING_PUBLISHED: {
 			uint64_t now = runtime->ops.monotonic_now_ns(runtime->ops_context);
 			if(now >= slot->published_at_ns
-					&& now - slot->published_at_ns >= runtime->stable_after_ns) {
+				&& now - slot->published_at_ns >= slot->stable_after_ns) {
 				supervisor_record_stable(&slot->backoff);
 				slot->state = SUPERVISOR_RUNTIME_STABLE;
 				progressed = true;
