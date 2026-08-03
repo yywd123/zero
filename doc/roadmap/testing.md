@@ -204,6 +204,9 @@ start/end pages
 首个panic、局部deadline或watchdog marker
 ```
 
+每次integration、production smoke和真机运行还必须在测试开始处输出统一的machine evidence摘要，具体字段见下节。
+失败日志不得只留下测试名和panic；必须能够区分运行在哪个虚拟机配置或实体机拓扑上。
+
 失败后先用原参数重放，再缩小到单seed、单topology和最少iteration；不得通过删除测试、放宽断言、
 增加timeout或无证明跳过target来制造PASS。修复后必须重跑原失败参数，并至少再运行一个更长或不同
 seed的矩阵。
@@ -221,9 +224,67 @@ seed的矩阵。
 - snapshot manifest绑定commit、工具链、OVMF hash、production ELF build-id、artifact hash、生成的
   production init hash和production smoke hash，并记录`archived_artifact_qemu_tested=true`。receipt只在
   aggregate shell内联生成，不提供可直接传入profile的公共make target。
+- snapshot manifest保存machine evidence摘要或其归档文件hash，并区分runner声明的配置与guest实际枚举结果；二者不一致
+  时Gate失败或明确标记为证据缺口，不能只保留QEMU命令行。
 - QEMU/q35/OVMF snapshot仍不是非OVMF、真机APIC/IOAPIC、真实设备异常或IOMMU隔离证明。
 - Milestone Gate的命令、receipt、私有构建目录与精确skip校验用于防止诚实维护者误用或复用旧产物；
   它们不是对恶意本机进程、被替换工具链或归档内容的密码学证明。
+
+## Machine Evidence 与实体机辨识
+
+状态：`CONFIRMED; V1 RUNNER/GUEST BASELINE IMPLEMENTED`
+
+测试启动时由backend和guest各输出一次有版本的machine evidence record。目标是让失败、压力结果和硬件promotion证据可以
+追溯到具体执行环境，而不是建立安全身份或远程认证。字段缺失必须打印`unknown`/`unsupported`和原因，不能静默省略。
+
+Backend/runner记录：
+
+```text
+evidence schema version
+backend kind: qemu-tcg/qemu-kvm/hardware/simulator/hosted
+runner host OS/kernel/architecture when applicable
+QEMU or simulator version, machine type and accelerator
+firmware kind/version and firmware artifact hash when available
+requested CPU model/features, SMP sockets/cores/threads and RAM size
+test commit/dirty state, build ID, artifact hash, compiler and build mode
+seed, iterations, injection mask and profile
+```
+
+Guest实际枚举记录：
+
+```text
+architecture and boot protocol
+CPUID vendor/family/model/stepping and enabled architectural feature summary
+online/logical CPU count, BSP APIC ID and observed APIC mode
+usable RAM total and physical address width
+firmware vendor/version, SMBIOS version and system/product/board names when available
+ACPI revision plus RSDP/XSDT, MADT, FADT, MCFG, DMAR/IVRS table presence and OEM IDs
+IOAPIC count/IDs/address/GSI ranges and interrupt source overrides
+PCI segment/root-bus ranges and a bounded device inventory sufficient to identify tested devices
+IOMMU kind, enabled mode, requester/group summary and interrupt-remapping state when available
+tested device stable identity, resources, selected profile and driver/service generation
+```
+
+输出和归档规则：
+
+- record使用稳定ASCII key/value或其他明确versioned格式，字段顺序固定，便于脚本提取和不同运行diff；不要只输出自由文本banner。
+- QEMU Gate同时保留requested configuration和guest-observed configuration，以发现参数未生效、固件差异或枚举回归。
+- 真机每次运行生成独立run ID，并将machine evidence、测试结果、首个失败、启动介质artifact hash和时间戳绑定到同一receipt。
+- SMBIOS UUID、主板/机箱序列号、MAC地址等稳定唯一标识默认不写公开日志。需要区分同型号实体机时，在本地证据中保存
+  带项目salt的hash或人工分配的machine label；不得把这些标识当作capability、授权或可信attestation。
+- firmware/ACPI字符串是不可信输入，打印时必须限长、过滤控制字符并保证日志record不越界；解析失败本身要成为可见证据。
+- PCI inventory必须有界。默认记录segment:BDF、vendor/device、class/revision、BAR/IRQ摘要和与当前测试相关的IOMMU group，
+  不无界dump配置空间。
+- 机器信息只说明“在哪个环境运行”，不证明结果真实、平台可信或隔离正确；正式attestation若需要必须另行设计。
+
+真机promotion至少按machine label分别保存历史结果，不能把两台同型号机器或同一机器不同firmware版本的结果合并成一个
+笼统的“hardware PASS”。BIOS/UEFI、CPU microcode、内存拓扑、PCI设备或IOMMU配置变化后，应视为新的evidence configuration，
+至少重跑受影响的启动、SMP、IRQ、DMA/IOMMU和driver lifecycle Gate。
+
+当前V1实现已经覆盖QEMU integration/production runner的backend、host、QEMU、OVMF hash、build/artifact和测试参数，
+以及guest的CPUID、CPU/APIC、allocator可用内存、物理地址宽度、关键ACPI表存在性和有界PCI清单。SMBIOS文本、IOAPIC
+完整拓扑、PCI BAR摘要、实体机run receipt和IOMMU运行状态仍待相应可信枚举/实现进入后补充；当前只明确区分`DMAR/IVRS`
+表存在与`implementation=absent`，不得把固件表存在外推为IOMMU已启用。
 
 ## Integration Harness 拆分 Gate
 

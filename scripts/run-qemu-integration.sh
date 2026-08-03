@@ -1,6 +1,8 @@
 #!/bin/sh
 set -u
 
+. ./scripts/machine-evidence.sh
+
 ovmf_path=${1:-./OVMF_CODE_4M.fd}
 esp_dir=${2:-output/esp/x86_64}
 efi_path=${4:-}
@@ -109,6 +111,8 @@ printf 'QEMU integration: accel=%s cpu=%s smp=%s iterations=%s timeout=%ss\n' \
 	"$qemu_accel" "$qemu_cpu" "$qemu_smp" "$test_iterations" "$qemu_timeout"
 printf 'QEMU integration profile: %s expected_tests_per_iteration=%s\n' \
 	"$test_profile" "$expected_test_count"
+machine_evidence_emit integration "$ovmf_path" "${efi_path:-$esp_efi}" \
+	"$test_profile"
 qemu-system-x86_64 \
 	-drive "if=pflash,format=raw,unit=0,readonly=on,file=$ovmf_path" \
 	-drive "file=fat:rw:$esp_dir,format=raw" \
@@ -198,6 +202,15 @@ if [ "${ZERO_QEMU_EXPECT_FATAL_STOP:-0}" = 1 ]; then
 		exit 1
 	fi
 	exit 0
+fi
+guest_evidence_begin=$(grep -c 'machine_evidence.v1 guest.begin ' \
+	"$serial_log" || true)
+guest_evidence_end=$(grep -c 'machine_evidence.v1 guest.end' \
+	"$serial_log" || true)
+if [ "$guest_evidence_begin" -ne 1 ] || [ "$guest_evidence_end" -ne 1 ]; then
+	printf 'QEMU integration requires one complete guest machine evidence record: begin=%s end=%s\n' \
+		"$guest_evidence_begin" "$guest_evidence_end" >&2
+	exit 1
 fi
 if [ "$qemu_status" -ne 1 ]; then
 	printf 'QEMU integration returned unexpected debug-exit status=%s (expected 1)\n' \

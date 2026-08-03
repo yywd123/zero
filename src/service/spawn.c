@@ -1,4 +1,4 @@
-#include <string.h>
+#include <utils/memutils.h>
 
 #include <service/experimental/spawn.h>
 

@@ -60,7 +60,7 @@ check-repository-static: check-abi-namespace check-device-v1-source-manifest \
 		check-efi-relocator-source \
 		check-production-profile-source \
 		check-device-boundaries check-integration-layout check-integration-catalog \
-		check-public-headers check-repository-layout
+		check-public-headers check-production-includes check-repository-layout
 	@python3 scripts/check-compile-commands.py
 	@git diff --check HEAD --
 	@git ls-files -z -- '*.sh' | xargs -0 sh -c \
@@ -108,6 +108,9 @@ check-integration-catalog:
 
 check-public-headers:
 	@CC="$(CC)" python3 scripts/check-public-headers.py
+
+check-production-includes:
+	@python3 scripts/check-production-includes.py
 
 check-repository-layout:
 	@python3 scripts/check-repository-layout.py
@@ -191,6 +194,10 @@ run-production-ready-smoke: $(OBJ_DIR)/zero.efi
 		ZERO_QEMU_CPU=$${ZERO_QEMU_CPU:-max} \
 		ZERO_QEMU_SMP=$${ZERO_QEMU_SMP:-4} \
 		ZERO_QEMU_TIMEOUT=$${ZERO_QEMU_TIMEOUT:-60} \
+		ZERO_BUILD_DESCRIBE='$(GIT_DESCRIBE)' \
+		ZERO_BUILD_TRIPLE='$(BUILD_TRIPLE)' \
+		ZERO_BUILD_TOOLCHAIN='$(TOOLCHAIN_ID)' \
+		ZERO_BUILD_MODE='$(BUILD_MODE)' \
 		sh scripts/run-production-efi-ready-smoke.sh "$(OVMF_PATH)" \
 			"$(OBJ_DIR)/zero.efi" "$$efi_hash" "$(PRODUCTION_INIT_PROFILE)"
 
@@ -432,7 +439,14 @@ run-qemu-integration:
 		QEMU_TEST_INJECT_MASK=$${ZERO_TEST_INJECT_MASK:-0}
 
 run-qemu-integration-variant: all copy-esp
-	@sh scripts/run-qemu-integration.sh "$(OVMF_PATH)" "$(ESP_DIR)" \
+	@ZERO_BUILD_DESCRIBE='$(GIT_DESCRIBE)' \
+		ZERO_BUILD_TRIPLE='$(BUILD_TRIPLE)' \
+		ZERO_BUILD_TOOLCHAIN='$(TOOLCHAIN_ID)' \
+		ZERO_BUILD_MODE='$(BUILD_MODE)' \
+		ZERO_TEST_SEED='$(QEMU_TEST_SEED)' \
+		ZERO_TEST_ITERATIONS='$(QEMU_TEST_ITERATIONS)' \
+		ZERO_TEST_INJECT_MASK='$(QEMU_TEST_INJECT_MASK)' \
+		sh scripts/run-qemu-integration.sh "$(OVMF_PATH)" "$(ESP_DIR)" \
 		"$${ZERO_QEMU_EXPECTED_TEST_COUNT:-56}" "$(OBJ_DIR)/zero.efi"
 
 run-qemu-active-device-integration:

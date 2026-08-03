@@ -23,6 +23,119 @@
   掌握隔离authority，用户态driver只获得绑定claim generation的最小资源。
 - 通用pre-EBS shim、动态bundle resolver、额外Device profile和完整AHCI/NVMe迁移均不属于近期入口条件。
 
+## 驱动框架补全里程碑
+
+状态：`CONFIRMED`
+
+以下里程碑按能力依赖推进，不绑定日历日期。新抽象必须由当前或下一真实consumer提出，不得为了填满框架清单提前扩大
+Experimental Device ABI。
+
+### D0：PIO/MMIO/IRQ纵切基线
+
+状态：`COMPLETED`
+
+范围：
+
+- COM2 UART证明`Catalog -> INERT process -> atomic claim -> READY -> Registry publish -> resident Supervisor`，并覆盖
+  PIO、GSI IRQ、malformed request隔离、owner death、generation 1/2/3和长期restart。
+- QEMU Bochs VGA证明已审计单页UC MMIO、physical lease、mapping revoke和claim terminal release。
+- 通用core不得识别COM2/VGA identity；具体publication validator和`prepare/quiesce`留在profile backend。
+
+退出Gate：
+
+- GCC/Clang host、repository static、generic/q35 production smoke和Clang q35 artifact通过。
+- q35 COM2 service-owned字节流精确，generic不产生`uart-`输出。
+- 当前结果只冻结epoch 1窄机制，不宣称一般PCI、DMA或真机支持。
+
+### D1：Phase 7入口准备
+
+状态：`NEXT`
+
+目标是在引入DMA authority前消除会阻塞慢设备构造和多设备并发的基础限制：
+
+- 将`spawn_transaction`与Device claim prepare/commit/rollback持久化为可重入异步事务；driver manager等待claim、IOMMU或
+  hardware prepare时不能阻塞Registry、其他Supervisor slot或waitset。
+- 让COM2/VGA production adapter中的可恢复错误返回slot policy，而不是由`fail()`终止整个init；保留不可恢复bootstrap
+  不变量的fail-stop。
+- 明确production driver manager的通用service record：stable device identity、selected profile、spawn transaction、claim、
+  Registry enrollment、Supervisor token和waitset registrations；COM2继续是首个实现，不能复制第三套生命周期状态机。
+- 选定一个最小DMA隔离块设备consumer，并冻结其最小需求表：PCI identity、BAR、IRQ方式、DMA direction、最大segment、
+  reset/quiesce、IOMMU requester和fault模型。不得先按AHCI/NVMe全集设计。
+
+进入条件：D0 clean baseline存在，COM2 generation 3保持resident。
+
+退出Gate：
+
+- claim/spawn任一异步阶段失败、timeout、manager death或target death都只有一个terminal结果，并可重试清理。
+- 至少两个Supervisor slot在其中一个device prepare长期pending时仍能推进请求和process death。
+- 首个DMA consumer需求文档获得review，所有新增ABI surface都能追溯到具体安全需求。
+
+### D2：首个DMA隔离consumer
+
+状态：`PLANNED`
+
+只实现首个consumer闭环所需机制：
+
+- DMA object、page pin accounting、direction、bounded scatter/gather和owner/claim generation绑定。
+- blocked IOMMU domain、IOVA allocation/map/unmap、IOTLB flush、requester attach和IOMMU fault record。
+- minimum safe group至少覆盖该consumer的IOMMU/reset/shared-resource依赖；proposal必须展示扩大原因和risk。
+- 受控PCI config最小surface，只允许该profile需要的bus-master、BAR验证、interrupt mode和reset操作；不暴露raw config。
+- revoke顺序必须覆盖停止新I/O、mask interrupt、disable bus master、quiesce/reset、detach/block domain、unpin和terminal receipt。
+- 无IOMMU时默认拒绝不可信DMA driver；`TRUSTED_UNISOLATED`必须显式标记、审计并使用独立Gate。
+
+退出Gate：
+
+- 合法DMA只访问已pin并映射的页；越界DMA产生IOMMU fault，不能破坏任意内存。
+- driver crash、manager death、timeout、IOMMU fault和reset失败均验证containment；无法证明停止DMA时必须fail-stop，不能假装
+  `TERMINAL_RELEASED`。
+- pin、IOVA、domain、capability、physical lease和cleanup debt回到基线。
+- 首个块服务完成多次I/O、重启和新generation，但该结果不自动推广为通用AHCI/NVMe支持。
+
+### D3：第二个异构consumer与资源模型泛化
+
+状态：`PLANNED AFTER D2`
+
+只有第二个真实consumer提出需求后才扩展：
+
+- authority从“每类最多一个resource object”迁到per-resource集合，支持多BAR、多PIO window和多个IRQ capability。
+- profile可以选择view resource安全子集；实现真正的`OPTIONAL` resource和bundle后续open，不破坏required atomic commit。
+- safe group从单成员扩展到PCI multifunction、reset group、IOMMU group和shared-resource expansion。
+- 在consumer确实需要时增加MSI/MSI-X、多个queue/vector、WC/prefetchable MMIO和更完整受控PCI config。
+- profile backend由集中静态枚举演进为规范化声明/注册表，但仍由内核信任域编译和审核，不接受不可信动态硬件policy。
+
+退出Gate：
+
+- 两个异构DMA/PCI consumer共用同一manager、claim和revoke机制，没有按设备复制transaction状态机。
+- resource顺序变化、额外未请求BAR、optional资源分配失败和部分MSI vector失败不能形成部分authority。
+- unsupported identity即使resource shape相同也必须拒绝，generic core仍不得按shape猜profile。
+
+### D4：Driver manager与bundle生态
+
+状态：`DEFERRED`
+
+- 引入版本化driver manifest、bundle resolver、profile/ABI兼容选择和独立driver package生命周期。
+- 支持设备事件、hotplug/remove、driver update、rolling restart和service handoff；manager不代理正常数据面I/O。
+- 建立devfs/Registry可见性、policy/audit和资源配额接口。
+
+D4不得早于D3；在只有两个hardcoded profile时建设动态resolver会固化错误抽象。
+
+### D5：真机与stable promotion
+
+状态：`DEFERRED`
+
+- 非OVMF UEFI和至少两类真实机器拓扑。
+- 真实IOAPIC/ISO、MSI/MSI-X、IOMMU group、fault、reset和hot-remove证据。
+- certified IRQ vector reclaim，覆盖LAPIC IRR/ISR、IOAPIC remote-IRR和旧delivery ABA；此前继续永久quarantine。
+- 长期压力、故障注入和硬件异常矩阵通过后，才讨论Device ABI或driver framework的stable promotion。
+
+### 持续不变量
+
+- discovery不授予authority；claim不等于service ready。
+- manager review的immutable proposal必须等于kernel最终提交的最大authority。
+- 具体硬件identity、register、quiesce/reset和publication policy不得进入generic claim/discovery core。
+- DMA containment、interrupt disable和bus-master revoke必须由内核可验证，不能依赖driver自报完成。
+- 新设备优先新增显式profile和consumer Gate；只有第二个consumer重复暴露同一需求时才提取新通用机制。
+
 ## Ring 3 Driver 的 TSS I/O Permission Bitmap
 
 状态：`CONFIRMED`

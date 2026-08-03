@@ -7,7 +7,7 @@
 #include <utils/debug.h>
 #include <utils/memutils.h>
 
-#include <string.h>
+#include <utils/string.h>
 
 static uint32_t g_rng;
 

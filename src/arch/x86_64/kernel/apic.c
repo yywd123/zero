@@ -17,8 +17,6 @@
 #include <uacpi/tables.h>
 #include <uacpi/acpi.h>
 
-#include <cpuid.h>
-
 #define LEGACY_PIC_MASTER_DATA_PORT 0x21
 #define LEGACY_PIC_SLAVE_DATA_PORT 0xa1
 #define LEGACY_PIC_MASK_ALL 0xff
@@ -33,7 +31,7 @@ static volatile uint32_t fatal_stop_acks;
 
 static bool apic_cpu_has_x2apic(void) {
 	uint32_t eax, ebx, ecx, edx;
-	__cpuid(1, eax, ebx, ecx, edx);
+	io_cpuid(1, &eax, &ebx, &ecx, &edx);
 	return (ecx & CPUID_FEATURE_X2APIC) != 0;
 }
 
@@ -331,6 +329,10 @@ uint32_t apic_get_self_id() {
 	uint32_t id = apic_read32(APIC_REG_ID);
 
 	return mmio_base ? id >> 24 : id;
+}
+
+bool apic_uses_x2apic(void) {
+	return mmio_base == 0;
 }
 
 void apic_start_timer() {

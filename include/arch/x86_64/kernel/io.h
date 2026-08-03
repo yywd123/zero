@@ -14,12 +14,35 @@
 #define wmb() asm volatile("sfence" ::: "memory")
 #define rmb() asm volatile("lfence" ::: "memory")
 
-#define __cpuid(leaf, eax, ebx, ecx, edx)                                      \
-	asm volatile("  xchgq  %%rbx,%q1;"                                           \
-							 "  cpuid;"                                                      \
-							 "  xchgq  %%rbx,%q1;"                                           \
-							 : "=a"(eax), "=r"(ebx), "=c"(ecx), "=d"(edx)                    \
-							 : "0"(leaf))
+static inline void io_cpuid_count(uint32_t leaf, uint32_t subleaf,
+		uint32_t *eax, uint32_t *ebx, uint32_t *ecx, uint32_t *edx) {
+	uint32_t out_eax;
+	uint32_t out_ebx;
+	uint32_t out_ecx;
+	uint32_t out_edx;
+	asm volatile("xchgq %%rbx, %q1; cpuid; xchgq %%rbx, %q1"
+		: "=a"(out_eax), "=&r"(out_ebx), "=c"(out_ecx), "=d"(out_edx)
+		: "0"(leaf), "2"(subleaf)
+		: "memory");
+	*eax = out_eax;
+	*ebx = out_ebx;
+	*ecx = out_ecx;
+	*edx = out_edx;
+}
+
+static inline void io_cpuid(uint32_t leaf, uint32_t *eax, uint32_t *ebx,
+		uint32_t *ecx, uint32_t *edx) {
+	io_cpuid_count(leaf, 0, eax, ebx, ecx, edx);
+}
+
+static inline uint32_t io_cpuid_max(uint32_t base) {
+	uint32_t eax;
+	uint32_t ebx;
+	uint32_t ecx;
+	uint32_t edx;
+	io_cpuid(base, &eax, &ebx, &ecx, &edx);
+	return eax;
+}
 
 static inline void
 mmio_write8(uintptr_t base, ptrdiff_t byte_off, uint8_t val) {

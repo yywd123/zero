@@ -8,6 +8,10 @@
 - PID/TID只用于用户发现和展示。
 - capability generation、device claim generation、service generation必须在记录中明确区分。
 - 普通日志默认不输出 raw kernel pointer；panic诊断如需输出必须明确标记。
+- 测试machine evidence使用独立versioned record，区分backend声明配置和guest实际枚举配置；它是诊断/证据identity，
+  不是capability identity或可信attestation。
+- SMBIOS UUID、主板/机箱序列号、MAC地址等稳定唯一标识默认不进入公开日志。需要区分同型号实体机时使用本地machine label
+  或带项目salt的hash，并保持原值不离开受控测试记录。
 
 ## Kernel Log
 
@@ -15,6 +19,7 @@
 - record包含 monotonic timestamp、CPU、severity、subsystem/event ID、相关 debug IDs和有界 payload。
 - buffer满时丢弃低优先级记录并累计 dropped count，不能阻塞 IRQ/NMI。
 - capability值、完整用户指针、内存内容和密钥默认不输出。
+- firmware、SMBIOS、ACPI和PCI文本/标识都按不可信输入处理：限长、过滤控制字符、使用有界record，并显式报告截断或解析失败。
 - ring 3 observability service负责收集、格式化和持久化；其死亡不阻塞 kernel。
 
 ## Trace 与 Audit

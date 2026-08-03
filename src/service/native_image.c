@@ -1,5 +1,3 @@
-#include <string.h>
-
 #include <zero/experimental/native_image.h>
 
 static uint16_t read_u16(const uint8_t *bytes) {

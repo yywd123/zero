@@ -11,7 +11,7 @@
 #include <stdint.h>
 #include <stddef.h>
 #include <stdbool.h>
-#include <errno.h>
+#include <zero/errno.h>
 
 #define _KERNEL_VERSION_ID "dev"
 

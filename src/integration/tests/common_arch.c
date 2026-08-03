@@ -26,8 +26,6 @@
 #include <utils/debug.h>
 #include <utils/memutils.h>
 
-#include <string.h>
-
 #define TEST_CODE_VADDR 0x0000000000400000ULL
 #define TEST_REMAP_PROBE_VADDR 0x0000000000600000ULL
 #define TEST_STACK_PAGES 4
@@ -453,6 +451,10 @@ static void integration_test_inject_boundary(void) {
 		.online_cpus = online_cpus,
 	};
 	integration_test_environment_install(&g_test_environment);
+	printk("machine_evidence.v1 guest.test backend=%s profile=%s iterations=%u "
+		"seed=%u inject=%x\n", g_test_environment.backend->name,
+		g_test_environment.profile->name, g_test_environment.iterations,
+		g_test_environment.seed, g_test_environment.inject_mask);
 
 	integration_test_runner_config_t config = {
 		.environment = &g_test_environment,

@@ -217,18 +217,18 @@ void probe_machine_features() {
 	}
 	cpu_validate_required_features();
 	g_machine_conf.vmem_higher_half_mask = vmem_higher_half_mask;
-	__cpuid(1, eax, ebx, ecx, edx);
+	io_cpuid(1, &eax, &ebx, &ecx, &edx);
 
 	//	检测扩展能力和物理地址宽度
-	__cpuid(0x80000000, eax, ebx, ecx, edx);
+	io_cpuid(0x80000000, &eax, &ebx, &ecx, &edx);
 	uint32_t max_extended_leaf = eax;
 	if(max_extended_leaf < 0x80000001)
 		panic("x86_64 extended CPUID leaves are required");
-	__cpuid(0x80000001, eax, ebx, ecx, edx);
+	io_cpuid(0x80000001, &eax, &ebx, &ecx, &edx);
 	if(edx & (1 << 26)) g_machine_conf.config0 |= MC_0_PDPE1GB;
 	uint32_t physical_address_bits = 40;
 	if(max_extended_leaf >= 0x80000008) {
-		__cpuid(0x80000008, eax, ebx, ecx, edx);
+		io_cpuid(0x80000008, &eax, &ebx, &ecx, &edx);
 		physical_address_bits = eax & 0xff;
 	}
 	if(physical_address_bits < 32 || physical_address_bits > 52)

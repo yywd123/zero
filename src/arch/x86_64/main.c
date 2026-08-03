@@ -11,6 +11,7 @@
 #include <kernel/deferred_cleanup.h>
 #include <kernel/device_catalog_bootstrap.h>
 #include <kernel/device_claim_profile_backend.h>
+#include <kernel/machine_evidence.h>
 #ifndef QEMU_INTEGRATION_TEST
 #include <kernel/production_init.h>
 #endif
@@ -128,6 +129,7 @@ restore_interrupts:
 	apic_mark_nmi_stop_available();
 	apic_start_timer();
 	cpu_wakeup_all_ap();
+	machine_evidence_print();
 
 #ifdef QEMU_INTEGRATION_TEST
 	integration_test_run();

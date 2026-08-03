@@ -371,6 +371,17 @@ QEMU/q35/OVMF Gate 不替代以下外部证据：
 
 ## 下一阶段
 
+- 当前Device实现应定义为“由COM2 UART与QEMU Bochs VGA两个窄consumer验证的通用claim/authority基础设施”，
+  不定义为成熟的通用driver framework。Catalog/View、immutable proposal、atomic claim commit、owner-bound
+  PIO/MMIO/IRQ capability、revoke和cleanup debt属于通用机制；COM2/VGA publication validator、prepare/quiesce、
+  用户态精确matcher、bootstrap和acceptance adapter属于具体profile。
+- 当前简单单资源或`1 PIO + 1 GSI IRQ`的非DMA设备可以沿同一workflow扩展；一般PCI/DMA设备仍受每类最多一个
+  resource object、profile必须覆盖全部view resource、单成员safe group、ISA/GSI-only IRQ、UC-only MMIO、无受控PCI config、
+  无MSI/MSI-X及无DMA/IOMMU object限制。Bochs VGA只证明已审计单页MMIO profile，不外推为任意PCI BAR支持。
+- 驱动框架补全按`doc/roadmap/device.md`的D0-D5里程碑推进，不按日历日期承诺。Phase 7实现入口是D1完成并选定首个
+  最小DMA隔离块设备；首个DMA consumer只允许增加其安全闭环必需的surface。多BAR/MSI/optional resource等泛化必须等待
+  第二个异构consumer证明需求，真机promotion必须等待D5外部硬件证据。
+
 - 用户态COM2 UART U1 bootstrap已完成：q35 acceptance personality执行Device Catalog精确匹配、INERT process、
   PIO/IRQ claim commit、commit-before-start和身份绑定`READY`。READY record绑定process identity、audit cookie、nonce和
   generation，并只在真实IRQ delivery及UART neutralize成功后以state-last发布；manager验证receipt仍为COMMITTED后才接受。

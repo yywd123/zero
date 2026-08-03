@@ -72,5 +72,6 @@ void apic_emergency_stop_acknowledge(void);
 void apic_emergency_stop_others(void);
 
 uint32_t apic_get_self_id(void);
+bool apic_uses_x2apic(void);
 
 void apic_start_timer(void);

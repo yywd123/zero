@@ -1,4 +1,4 @@
-#include <string.h>
+#include <utils/memutils.h>
 
 #include <service/experimental/device_claim_spawn.h>
 #include <zero/experimental/device.h>

@@ -17,8 +17,6 @@
 #include <utils/debug.h>
 #include <utils/atomic.h>
 
-#include <cpuid.h>
-
 // 与src/arch/x86_64/bin/ap_boot.nasm同步
 #define AP_STARTUP_TIMEOUT TIME_1S
 /* Every field already has the NASM-required natural offset.  Do not mark this
@@ -65,7 +63,7 @@ GLOBAL_LIST_HEAD list_node_t cpu_list = {0};
 
 void cpu_validate_required_features(void) {
 	uint32_t eax, ebx, ecx, edx;
-	__cpuid(1, eax, ebx, ecx, edx);
+	io_cpuid(1, &eax, &ebx, &ecx, &edx);
 	(void)eax;
 	(void)ebx;
 	(void)ecx;
@@ -75,10 +73,10 @@ void cpu_validate_required_features(void) {
 	if(!(edx & BIT(24))) panic("cpu: FXSAVE/FXRSTOR support is required");
 	if(!(edx & BIT(25))) panic("cpu: SSE support is required");
 
-	__cpuid(0x80000000, eax, ebx, ecx, edx);
+	io_cpuid(0x80000000, &eax, &ebx, &ecx, &edx);
 	if(eax < 0x80000001)
 		panic("cpu: extended CPUID leaves are required");
-	__cpuid(0x80000001, eax, ebx, ecx, edx);
+	io_cpuid(0x80000001, &eax, &ebx, &ecx, &edx);
 	if(!(edx & BIT(20))) panic("cpu: NX support is required");
 }
 

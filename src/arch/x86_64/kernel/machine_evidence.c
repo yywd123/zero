@@ -1,0 +1,130 @@
+#include <kernel/machine_evidence.h>
+
+#include <kernel/apic.h>
+#include <kernel/cpu.h>
+#include <kernel/io.h>
+#include <kernel/log.h>
+#include <kernel/machine_conf.h>
+
+#include <drv/pci.h>
+
+#include <mm/buddy.h>
+
+#include <uacpi/tables.h>
+
+#include <utils/memutils.h>
+
+#define MACHINE_EVIDENCE_PCI_LIMIT 32U
+
+static bool machine_evidence_acpi_table_present(const char *signature) {
+	uacpi_table table;
+	if(uacpi_unlikely_error(uacpi_table_find_by_signature(signature, &table)))
+		return false;
+	uacpi_table_unref(&table);
+	return true;
+}
+
+static void machine_evidence_print_cpu(void) {
+	uint32_t max_basic = io_cpuid_max(0);
+	uint32_t max_extended = io_cpuid_max(0x80000000U);
+	uint32_t eax = 0;
+	uint32_t ebx = 0;
+	uint32_t ecx = 0;
+	uint32_t edx = 0;
+	char vendor[13] = "unknown";
+	if(max_basic != 0) {
+		io_cpuid(0, &eax, &ebx, &ecx, &edx);
+		memcpy(vendor, &ebx, sizeof(ebx));
+		memcpy(vendor + 4, &edx, sizeof(edx));
+		memcpy(vendor + 8, &ecx, sizeof(ecx));
+		vendor[12] = 0;
+	}
+
+	uint32_t signature = 0;
+	uint32_t features_ecx = 0;
+	uint32_t features_edx = 0;
+	if(max_basic >= 1)
+		io_cpuid(1, &signature, &ebx, &features_ecx, &features_edx);
+	uint32_t stepping = signature & 0xf;
+	uint32_t model = (signature >> 4) & 0xf;
+	uint32_t family = (signature >> 8) & 0xf;
+	uint32_t extended_model = (signature >> 16) & 0xf;
+	uint32_t extended_family = (signature >> 20) & 0xff;
+	if(family == 6 || family == 15) model |= extended_model << 4;
+	if(family == 15) family += extended_family;
+
+	uint32_t features7_ebx = 0;
+	uint32_t features7_ecx = 0;
+	uint32_t features7_edx = 0;
+	if(max_basic >= 7)
+		io_cpuid_count(7, 0, &eax, &features7_ebx, &features7_ecx,
+			&features7_edx);
+
+	uint32_t extended_ecx = 0;
+	uint32_t extended_edx = 0;
+	if(max_extended >= 0x80000001U)
+		io_cpuid(0x80000001U, &eax, &ebx, &extended_ecx, &extended_edx);
+
+	printk("machine_evidence.v1 guest.cpu vendor=%s family=%u model=%u "
+		"stepping=%u signature=%08x\n", vendor, family, model, stepping,
+		signature);
+	printk("machine_evidence.v1 guest.cpuid leaf1_ecx=%08x leaf1_edx=%08x "
+		"leaf7_ebx=%08x leaf7_ecx=%08x leaf7_edx=%08x "
+		"ext1_ecx=%08x ext1_edx=%08x\n", features_ecx, features_edx,
+		features7_ebx, features7_ecx, features7_edx, extended_ecx,
+		extended_edx);
+}
+
+static void machine_evidence_print_pci(void) {
+	uint32_t total = 0;
+	uint32_t emitted = 0;
+	list_node_t *node = NULL;
+	list_for_each(node, &g_pci_bus.devices) {
+		total++;
+		if(emitted >= MACHINE_EVIDENCE_PCI_LIMIT) continue;
+		pci_device_t *device = container_of(node, pci_device_t, meta.bus_node);
+		printk("machine_evidence.v1 guest.pci index=%u bdf=%04x:%02x:%02x.%x "
+			"vendor=%04x device=%04x class=%02x%02x prog_if=%02x "
+			"revision=%02x irq_line=%u irq_pin=%u\n", emitted,
+			device->segment, device->bus, device->dev, device->func,
+			device->vendor_id, device->device_id, device->class_code,
+			device->subclass, device->prog_if, device->revision,
+			device->irq_line, device->irq_pin);
+		emitted++;
+	}
+	printk("machine_evidence.v1 guest.pci_summary total=%u emitted=%u "
+		"limit=%u truncated=%u\n", total, emitted, MACHINE_EVIDENCE_PCI_LIMIT,
+		total > emitted);
+}
+
+void machine_evidence_print(void) {
+	uint32_t described_cpus = 0;
+	uint32_t started_cpus = 0;
+	cpu_t *cpu = NULL;
+	list_for_each_entry(cpu, &cpu_list, node) {
+		described_cpus++;
+		if(atomic_load(&cpu->flags, ATOMIC_ACQUIRE) & CPU_STARTED)
+			started_cpus++;
+	}
+
+	printk("machine_evidence.v1 guest.begin arch=x86_64 boot=uefi\n");
+	machine_evidence_print_cpu();
+	printk("machine_evidence.v1 guest.topology described_cpus=%u "
+		"started_cpus=%u bsp_apic_id=%u apic_mode=%s\n", described_cpus,
+		started_cpus, apic_get_self_id(),
+		apic_uses_x2apic() ? "x2apic" : "xapic");
+	printk("machine_evidence.v1 guest.memory usable_pages=%lu page_size=%lu "
+		"physical_address_bits=%u\n", buddy_total_pages(), (uint64_t)MEM_4K,
+		g_machine_conf.physical_address_bits);
+	printk("machine_evidence.v1 guest.acpi tables=%zu apic=%u fadt=%u mcfg=%u "
+		"dmar=%u ivrs=%u\n", (size_t)uacpi_table_count(),
+		machine_evidence_acpi_table_present("APIC"),
+		machine_evidence_acpi_table_present("FACP"),
+		machine_evidence_acpi_table_present("MCFG"),
+		machine_evidence_acpi_table_present("DMAR"),
+		machine_evidence_acpi_table_present("IVRS"));
+	printk("machine_evidence.v1 guest.iommu implementation=absent "
+		"translation=unsupported interrupt_remapping=unsupported\n");
+	machine_evidence_print_pci();
+	printk("machine_evidence.v1 guest.end\n");
+}

@@ -317,6 +317,17 @@ Phase 6.0 stage 2状态：**implemented, Endpoint migration complete**。
 - UART闭环稳定后，选择一个最小DMA隔离块设备纵切，以该driver的具体需求决定首批DMA object、pin、IOVA、
   IOMMU domain和fault surface；不得先为未来AHCI/NVMe场景泛化完整框架。
 
+Phase 7按`device.md`的D1-D3子阶段推进：
+
+1. **D1入口准备**：异步并可重入的spawn/claim事务、可恢复driver manager错误路径、通用service record，以及首个
+   DMA consumer最小需求冻结。D1完成前不进入DMA ABI实现。
+2. **D2首个DMA consumer**：只实现该consumer需要的DMA object、pin、IOVA、blocked domain、fault、safe group和
+   受控PCI config最小surface，闭合bus-master disable到unpin的revoke顺序。
+3. **D3第二个异构consumer**：只有第二个真实设备证明需求后，才泛化多BAR/多IRQ、resource subset、optional resource、
+   MSI/MSI-X、WC MMIO和多成员safe group。
+
+Phase 7不包含动态bundle resolver、hotplug生态或stable promotion；这些分别属于D4和D5。
+
 - 实现 DMA object、pin accounting、scatter/gather和direction。
 - 实现 IOMMU blocked domain、IOVA、fault和group绑定。
 - 明确 no-IOMMU `TRUSTED_UNISOLATED` 模式。
@@ -326,13 +337,46 @@ Phase 6.0 stage 2状态：**implemented, Endpoint migration complete**。
 
 ## Phase 8：VFS 与存储服务
 
-- 实现 registry-backed devfs、filesystem session、VFS namespace和runtime fd table。
-- open后直接连接 backend service，VFS不代理每次I/O。
-- file-backed pager/mmap在独立子阶段实现。
+- Phase 7 D2完成首个可靠DMA块设备和block service后进入本阶段；不等待D3收集更多driver，也不以完整
+  AHCI/NVMe框架作为VFS前置条件。
+- 先实现一个最小filesystem service、registry-backed devfs、filesystem session、VFS namespace、mount、
+  bounded path resolution和runtime fd table。
+- `open`后直接连接backend service，VFS不代理每次I/O；runtime先提供同步`read/write/close`包装，底层协议保持
+  可扩展到async request/completion。
+- 第一退出Gate是从真实块服务挂载文件系统、读取配置或native executable并启动普通应用，同时覆盖block/filesystem/VFS
+  任一服务death和restart generation；不是POSIX完整度。
+- file-backed pager/mmap、独立page-cache service、POSIX credential和跨filesystem事务在独立子阶段实现。
+
+## Phase 8.1：Native 用户环境与运维工具
+
+- 在VFS最小纵切后扩充freestanding userspace runtime，建立allocator、thread/futex包装、fd table、console/file I/O、
+  argv/environment、time/random和一致的错误转换。
+- 提供最小command runner或shell，以及process、service、device、claim、log和mount诊断工具；这些工具只通过正式
+  capability/session读取状态，不能依赖integration-only probe。
+- 本阶段目标是让Zero原生应用可开发、安装、启动和诊断，不追求完整POSIX libc，也不等待Linux ABI兼容层。
+- active `exec`、通用pager和复杂shell job control继续由真实需求触发，不作为最小用户环境退出条件。
+
+## Phase 8.2：第二个DMA Consumer、网络与 Socket
+
+- D2之后选择第二个异构DMA/PCI consumer，优先能同时验证queue DMA、多BAR或多IRQ/MSI-X需求的网卡；只有该consumer
+  证明需求后才按Device D3泛化resource集合和interrupt surface。
+- 先建立network device service，再依次闭合Ethernet、ARP/NDP、IP、UDP、TCP、DNS和socket service；每层使用有界
+  queue、deadline、peer-death和restart语义。
+- runtime可以把socket session包装为fd，但复杂控制继续使用typed protocol，不以无限扩张的`ioctl`替代接口设计。
+- 网络完成不是VFS MVP的前置条件，但Linux实用profile和Windows x64 console网络支持必须等待socket service Gate。
+
+## Phase 8.3：Observability 与 Debug 工具链
+
+- observability service的实时收集、格式化和COM2输出可以从Device D1开始作为并行小纵切推进；日志持久化等待VFS。
+- VFS和native诊断环境可用后，实现debug boot、`DEBUG_ROOT`交付、target-bound capability、authorization lease、safe stop、
+  register/memory inspect和manager death safe detach。
+- software breakpoint、single-step、sealed code overlay和GDB frontend按真实调试需求后续加入，不阻塞基础inspect Gate。
+- observability/debug机制不得成为正确性依赖，也不得因测试便利放宽W^X、seal、capability或device authority。
 
 ## Phase 8 后：外部用户态 ABI 兼容
 
-- 先完成通用personality、interception、native hostcall、marshalling和ABI server supervision。
+- 先完成通用personality、syscall interception、native hostcall、marshalling和ABI server supervision；interception实现依赖
+  Phase 6 terminal semantics、基础safe-stop/debug lease以及稳定loader/supervisor。
 - 首个实用profile为Linux x86-64，闭合ELF loader、动态链接、thread/signal/futex、文件和网络。
 - 随后实现Windows x64 console profile，包括PE loader、runtime DLL、SEH、文件、线程、同步和WinSock。
 - Windows desktop、COM、USER/GDI、图形和音频作为后续子阶段，不阻塞console profile。
@@ -347,6 +391,28 @@ Phase 6.0 stage 2状态：**implemented, Endpoint migration complete**。
 - 发行版可追溯每个第三方文件、许可证、上游commit、本地patch和对应源码。
 
 架构见`compatibility.md`，第三方与发行版政策见`distribution.md`。
+
+## 主线切换规则
+
+以下顺序表达单人开发的默认主线，不是日历承诺；安全修复、回归和小型observability工作可并行，但不能同时展开多个
+未闭合的大型机制阶段：
+
+```text
+Device D1
+    -> Device D2 first DMA block consumer
+    -> Phase 8 storage/VFS MVP
+    -> Phase 8.1 native runtime and tools
+    -> Device D3 second consumer + Phase 8.2 network/socket
+    -> Phase 8.3 debug foundation
+    -> syscall interception and Linux x86-64 profile
+    -> Windows x64 console
+    -> Device D4 ecosystem and later desktop/media work
+    -> Device D5 hardware/stable promotion
+```
+
+- 一个可靠块设备足以触发主线从Device D2切到VFS，不继续为了“填满框架”增加无消费方driver。
+- 第二个异构consumer足以触发D3按证据泛化；D4 bundle/hotplug生态仍等待D3退出Gate。
+- 真机证据从各阶段开始持续积累，但stable promotion只在D5硬件矩阵、长期压力和故障注入闭合后讨论。
 
 ## 性能阶段
 

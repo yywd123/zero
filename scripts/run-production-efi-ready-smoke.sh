@@ -1,6 +1,8 @@
 #!/bin/sh
 set -eu
 
+. ./scripts/machine-evidence.sh
+
 ovmf_path=${1:?OVMF path is required}
 efi_path=${2:?production EFI path is required}
 expected_hash=${3:?exact production EFI SHA-256 is required}
@@ -99,6 +101,7 @@ qemu_timeout=${ZERO_QEMU_TIMEOUT:-60}
 
 printf 'production EFI ready smoke: hash=%s accel=%s cpu=%s smp=%s timeout=%ss\n' \
 	"$expected_hash" "$qemu_accel" "$qemu_cpu" "$qemu_smp" "$qemu_timeout"
+machine_evidence_emit production "$ovmf_path" "$efi_path" "$profile"
 qemu-system-x86_64 \
 	-drive "if=pflash,format=raw,unit=0,readonly=on,file=$ovmf_path" \
 	-drive "file=fat:rw:$esp_dir,format=raw" \
@@ -136,6 +139,10 @@ com2_ready_marker_count=$(count_marker "$com2_ready_marker")
 com2_service_marker_count=$(count_marker "$com2_service_marker")
 vga_marker_count=$(count_marker "$vga_marker")
 denied_marker_count=$(count_marker "$denied_marker")
+guest_evidence_begin=$(LC_ALL=C grep -a -c \
+	'machine_evidence.v1 guest.begin ' "$serial_log" || true)
+guest_evidence_end=$(LC_ALL=C grep -a -c \
+	'machine_evidence.v1 guest.end' "$serial_log" || true)
 if [ "$marker_count" -ne 1 ] || [ "$lifecycle_marker_count" -ne 1 ] \
 		|| [ "$device_catalog_marker_count" -ne "$expected_device_markers" ] \
 		|| [ "$com2_marker_count" -ne "$expected_device_markers" ] \
@@ -143,7 +150,9 @@ if [ "$marker_count" -ne 1 ] || [ "$lifecycle_marker_count" -ne 1 ] \
 		|| [ "$com2_service_marker_count" -ne "$expected_device_markers" ] \
 		|| ! com2_exact \
 		|| [ "$vga_marker_count" -ne "$expected_device_markers" ] \
-		|| [ "$denied_marker_count" -ne 0 ]; then
+		|| [ "$denied_marker_count" -ne 0 ] \
+		|| [ "$guest_evidence_begin" -ne 1 ] \
+		|| [ "$guest_evidence_end" -ne 1 ]; then
 	printf 'production EFI marker mismatch: ready=%s lifecycle=%s device-catalog=%s experimental-com2=%s experimental-com2-ready=%s experimental-com2-service=%s com2-exact=%s experimental-vga=%s denied-child=%s\n' \
 		"$marker_count" "$lifecycle_marker_count" \
 		"$device_catalog_marker_count" \
@@ -153,6 +162,8 @@ if [ "$marker_count" -ne 1 ] || [ "$lifecycle_marker_count" -ne 1 ] \
 		"$(com2_exact && printf yes || printf no)" \
 		"$vga_marker_count" \
 		"$denied_marker_count" >&2
+	printf 'production EFI machine evidence mismatch: begin=%s end=%s\n' \
+		"$guest_evidence_begin" "$guest_evidence_end" >&2
 	if ! com2_exact; then
 		printf 'production EFI COM2 expected bytes:\n' >&2
 		od -An -tx1 -v "$expected_com2_log" >&2
@@ -196,6 +207,10 @@ com2_ready_marker_count=$(count_marker "$com2_ready_marker")
 com2_service_marker_count=$(count_marker "$com2_service_marker")
 vga_marker_count=$(count_marker "$vga_marker")
 denied_marker_count=$(count_marker "$denied_marker")
+guest_evidence_begin=$(LC_ALL=C grep -a -c \
+	'machine_evidence.v1 guest.begin ' "$serial_log" || true)
+guest_evidence_end=$(LC_ALL=C grep -a -c \
+	'machine_evidence.v1 guest.end' "$serial_log" || true)
 if [ "$marker_count" -ne 1 ] || [ "$lifecycle_marker_count" -ne 1 ] \
 		|| [ "$device_catalog_marker_count" -ne "$expected_device_markers" ] \
 		|| [ "$com2_marker_count" -ne "$expected_device_markers" ] \
@@ -203,7 +218,9 @@ if [ "$marker_count" -ne 1 ] || [ "$lifecycle_marker_count" -ne 1 ] \
 		|| [ "$com2_service_marker_count" -ne "$expected_device_markers" ] \
 		|| ! com2_exact \
 		|| [ "$vga_marker_count" -ne "$expected_device_markers" ] \
-		|| [ "$denied_marker_count" -ne 0 ]; then
+		|| [ "$denied_marker_count" -ne 0 ] \
+		|| [ "$guest_evidence_begin" -ne 1 ] \
+		|| [ "$guest_evidence_end" -ne 1 ]; then
 	printf 'production EFI marker count changed: ready=%s lifecycle=%s device-catalog=%s experimental-com2=%s experimental-com2-ready=%s experimental-com2-service=%s com2-exact=%s experimental-vga=%s denied-child=%s\n' \
 		"$marker_count" "$lifecycle_marker_count" \
 		"$device_catalog_marker_count" \
@@ -213,6 +230,8 @@ if [ "$marker_count" -ne 1 ] || [ "$lifecycle_marker_count" -ne 1 ] \
 		"$(com2_exact && printf yes || printf no)" \
 		"$vga_marker_count" \
 		"$denied_marker_count" >&2
+	printf 'production EFI machine evidence count changed: begin=%s end=%s\n' \
+		"$guest_evidence_begin" "$guest_evidence_end" >&2
 	exit 1
 fi
 printf 'production EFI ready smoke: profile=%s exact markers, hash and QMP quit PASS\n' "$profile"
