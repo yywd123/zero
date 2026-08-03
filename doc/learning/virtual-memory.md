@@ -213,11 +213,8 @@ process 全量回滚。未来若需独立撤销单个远程 mapping，必须引�
 
 1. `address_space_t` 已封装 PGD 和用户低半页表锁，但 PGD 尚未完全 opaque。
 2. unmap 会在页表锁内摘除空的中继表，完成 TLB shootdown 后再归还页表物理页。
-3. `ipcbuf` 仍是 Phase 3 内核原型；其映射现会持有 address-space active
-   reference，process reaper 在进入 QUIESCENT 前统一撤销，但尚未替换为
-   capability-backed 用户 ABI。它使用全局裸 handle，固定建立 RW+NX mapping，因而不存在
-   executable mapping 绕过，但也没有 memory-object authority、seal、owner 或 quota；不得直接
-   开放给 ring 3。
+3. 旧`ipcbuf`全局handle原型已删除。共享内存必须使用process-local capability-backed memory object，
+   Endpoint attachment只接受受约束的immutable memory slice。
 4. memory object metadata 当前使用最大 1024-byte 的 `kmalloc` object；64-bit 构建最多
    128 个 page pointer，即 logical size 最多 512 KiB，超限返回 `-E2BIG`。
 

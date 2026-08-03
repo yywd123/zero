@@ -297,7 +297,7 @@ tested device stable identity, resources, selected profile and driver/service ge
 
 通用runner、deterministic shuffle/order hash、progress accounting和page baseline已抽离到
 `src/arch/x86_64/integration/runner.c`。Flat guest loader、x86-64 test syscall transport、platform adapter和QEMU completion backend均为
-独立integration-only modules；production syscall seam与dispatch顺序保持不变。56项active case按production responsibility
+独立integration-only modules；production syscall seam与dispatch顺序保持不变。退役`wqueue`专属suite后的54项active case按production responsibility
 分布于`src/integration/tests/<module>.c`，模块各自导出一个suite；catalog只组合suite/profile，并以显式ordered test names
 保持历史seed重放序列。Fault hook符号由stateless dispatcher路由到模块私有状态；production userspace registry/supervisor
 场景复用共享runtime/service组件，kernel service isolation Gate已实现。
@@ -342,11 +342,11 @@ tests/process, scheduler, memory, endpoint, registry, device
 |---|---|---|---|
 | active host | `make run-unittest`, 37 groups | GCC/Clang `37/37` | current native ABI, lifetime, wait-operation/waitset/call, Device discovery/claim and service regression |
 | V1 host supplementary | `make run-device-v1-regression-unittest`, 4 groups | `4/4` | retired Device V1 mechanism regression only; never active acceptance |
-| default active QEMU | `make run-qemu-integration`, 56 tests | `56/56`, no skip/failure on default SMP4 | current phase aggregate; includes exactly three active Device epoch 1 tests |
+| default active QEMU | `make run-qemu-integration`, 54 tests | `54/54`, no skip/failure on default SMP4 | current phase aggregate after obsolete `wqueue` test retirement; includes exactly three active Device epoch 1 tests |
 | active Device targeted | `make run-qemu-active-device-integration` | three named active tests pass | fast targeting only; does not replace aggregate/milestone |
 | Phase 6 waitset targeted | `make run-qemu-phase6-waitset` | Release 10 rounds `60/60`, pages `133/133` | public ABI, heterogeneous sources, timeout, token cancel, revoke/close and thread death |
 | Phase 6 call targeted | `make run-qemu-call-completion-integration` | Release 10 rounds `20/20`, pages `133/133` | public submit/receive/reply/read/cancel, deadline and exactly-one terminal |
-| active long run | default active profile, 100 rounds | `5600/5600` | current dirty-tree stress evidence |
+| active long run | default active profile, 100 rounds | `5400/5400` required; not rerun in this retirement batch | current aggregate stress Gate; pre-retirement 56-test result was `5600/5600` |
 | V1 QEMU supplementary | `make run-qemu-device-v1-regression` | `5/5` | quarantined V1 regression only; excluded from active profile |
 | production QEMU smoke | production ready smoke | Catalog open, COM2 PIO/IRQ and VGA MMIO exact markers/hash/QMP exit | production-consumed experimental path; no stable/hardware promotion |
 

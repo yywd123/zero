@@ -99,8 +99,7 @@ fail:
 static bool integration_test_wait_yield_override(int64_t *result) {
 	wait_hook_action_t action = atomic_load(&g_wait_hook_action,
 		ATOMIC_ACQUIRE);
-	if(action == WAIT_HOOK_NONE)
-		return integration_test_wqueue_yield_override(result);
+	if(action == WAIT_HOOK_NONE) return false;
 
 	if(action == WAIT_HOOK_REGISTRATION_EARLY_WAKE) {
 		integration_wait_operation_t *wait = NULL;

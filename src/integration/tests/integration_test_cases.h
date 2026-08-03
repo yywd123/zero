@@ -42,8 +42,6 @@ int64_t integration_test_case_sched_commit_exit(void);
 int64_t integration_test_case_wait_early_wake(void);
 int64_t integration_test_case_wait_token_cancel(void);
 int64_t integration_test_case_wait_token_terminate(void);
-int64_t integration_test_case_wqueue_blocked(void);
-int64_t integration_test_case_wqueue_lifecycle(void);
 int64_t integration_test_case_sparse_pt_reclaim(void);
 int64_t integration_test_case_large_pt_translate(void);
 int64_t integration_test_case_allocator_reclaim(void);

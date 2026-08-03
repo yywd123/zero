@@ -420,9 +420,8 @@ snapshot 均不能单独证明 stable ABI。
 - roadmap 中的 endpoint、futex、weak reference、resident mask、adaptive allocator 等未来功能要
   明确标记阶段；未实现的长期目标不能被 review 当作当前发布缺陷，也不能被 learning 文档写成
   已存在功能。
-- 对内部原型要分别核对“当前是否安全”和“是否可作为用户 ABI”。固定 RW+NX 可以保证原型不产生
-  executable mapping，但全局裸 handle、无 owner/rights/quota、绕过 memory-object authority 仍足以
-  禁止它直接开放给 ring 3。
+- 对内部原型要分别核对“当前是否安全”和“是否可作为用户ABI”。正式替代物完成且原型已无consumer时，
+  应物理退役旧实现和专属测试，不继续维护双重事实源；不能因旧实现经过安全加固就把它升级为用户ABI。
 
 同一文档的开头、正文和“当前限制”也必须互相一致，不能一处说尚未实现，另一处又
 详细描述当前实现。

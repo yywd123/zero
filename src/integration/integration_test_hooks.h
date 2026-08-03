@@ -10,7 +10,6 @@ struct thread;
 
 bool integration_test_wait_syscall_override(struct intr_regs_frame *frame);
 void integration_test_wait_formal_callback(bool dependency);
-bool integration_test_wqueue_yield_override(int64_t *result);
 void integration_test_scheduler_commit(void);
 void integration_test_address_space_last_release(void);
 void integration_test_thread_fault_arm(uint32_t point);

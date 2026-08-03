@@ -25,6 +25,21 @@ Zero 的最终形态是一个以**消息传递和 capability 为核心的微内�
 长期架构从 [`doc/roadmap/README.md`](doc/roadmap/README.md) 开始阅读；旧总体计划仅保留在
 [`doc/archive/legacy/microkernel-plan.md`](doc/archive/legacy/microkernel-plan.md) 供历史追溯。
 
+## 参考项目
+
+Zero会阅读成熟系统和同类独立内核以理解机制、失败模式与工程取舍，但不会因此继承其内部ABI、对象模型或
+兼容承诺。参考项目不是Zero的代码来源或派生关系；所有进入Zero的接口、实现、注释和测试都必须依据本项目
+约束独立设计和表达。
+
+| 项目 | 主要参考范围 | Zero保留的差异 |
+|---|---|---|
+| [Linux](https://kernel.org/) | 调度、并发、内存管理、VFS、设备与成熟硬件机制；同时是长期Linux x86-64用户态兼容profile的语义参考 | 不引入Linux kernel ABI、内核模块或内部对象模型；GPL源码只用于理解机制，禁止复制或近似改写 |
+| [Managarm](https://github.com/managarm/managarm) | 微内核系统集成、异步IPC、用户态driver、service discovery、memory view、IRQ和DMA/IOMMU | 保留Zero的slot加generation handle、capability derivation/revocation、transactional spawn/device claim和bounded cleanup |
+
+Managarm专题对照见
+[`doc/learning/managarm-comparison.md`](doc/learning/managarm-comparison.md)。参考源码的许可证和独立表达规则见
+[`doc/engineering/phase-workflow.md`](doc/engineering/phase-workflow.md)。
+
 ## 当前迁移进度
 
 Phase 2和Phase 3的软件Gate已通过，但这不等于完成正式硬件发布：非OVMF固件、多类真机
@@ -45,8 +60,9 @@ Production ready smoke尚未发送真实`WATCH_CREATE`/`RESCAN`，因此不宣�
 当前active设备接口是Experimental Device epoch 1：Catalog/Scan/View discovery、Proposal/Receipt、atomic claim
 commit、bundle以及typed PIO/MMIO/IRQ均已实现。Production ready smoke已验证Experimental Catalog open、COM2
 PIO/IRQ claim lifecycle和VGA MMIO claim lifecycle，并校验exact marker、EFI hash与QMP退出。当前GCC/Clang
-active host均为`37/37`，Device V1 supplementary host为独立`4/4`。默认SMP4 QEMU active profile为
-`56/56`，100轮为`5600/5600`，并包含3项Experimental Device epoch 1测试；Device V1只在显式`5/5`
+active host均为`39/39`，Device V1 supplementary host为独立`4/4`。退役`wqueue`专属测试后的默认SMP4
+QEMU active profile为`54/54`，并包含3项Experimental Device epoch 1测试；此前56项表的100轮
+`5600/5600`只保留为历史证据。Device V1只在显式`5/5`
 regression profile中构建。这些结果是
 pre-production实现和回归证据，不是stable promotion，也不替代非OVMF或真机验证。
 
@@ -115,9 +131,10 @@ ACPI namespace 或中断拓扑验证失败会明确停止启动。多 IOAPIC、�
 make run-qemu-integration
 ```
 
-默认命令编译`ZERO_DEVICE_V1_REGRESSION=0`，host测试不发现或链接V1源码。Active profile每轮56项；
-`make run-qemu-integration`当前默认100轮，因此无参数运行预期`5600/5600`。需要单轮快速回归时使用
-`ZERO_TEST_ITERATIONS=1 make run-qemu-integration`。当前SMP4 TCG 30轮`1680/1680`和100轮`5600/5600`均通过。
+默认命令编译`ZERO_DEVICE_V1_REGRESSION=0`，host测试不发现或链接V1源码。Active profile每轮54项；
+`make run-qemu-integration`当前默认100轮，因此无参数运行预期`5400/5400`。需要单轮快速回归时使用
+`ZERO_TEST_ITERATIONS=1 make run-qemu-integration`。当前退役批次已验证SMP4 TCG单轮`54/54`；此前56项表的
+30轮`1680/1680`和100轮`5600/5600`只作为历史证据保留。
 设备epoch 1、被取代V1机制回归与Phase 6定向表分别使用：
 
 ```sh
@@ -146,7 +163,7 @@ KVM不是默认release Gate，测试流程、seed/injection、skip和证据边�
 make run-unittest
 ```
 
-当前GCC/Clang active aggregate结果均为`37/37`；Device V1 supplementary host regression为独立`4/4`。
+当前GCC/Clang active aggregate结果均为`39/39`；Device V1 supplementary host regression为独立`4/4`。
 Active覆盖范围包括capability batch/dependency、层级resource domain、
 formal wait cleanup ownership、deadline、wait token、memory slice、blocking endpoint、private futex、clocksource、
 native image、production spawn、registry/supervisor runtime、lifetime anchor、device claim与Phase 4故障事务。
@@ -160,7 +177,7 @@ native image、production spawn、registry/supervisor runtime、lifetime anchor�
 | Boot OVMF | 正常启动与 x2APIC/xAPIC partial-start fatal-stop Gate 通过 |
 | IPC/wait/call | Phase 3 ABI在历史 milestone 内固定但尚未stable promotion；clean commit `f58ca02`与snapshot `7d9ab19`保留当时的`25..34`布局。当前Wait、Waitset和Call/Completion均为experimental epoch 1；Phase 6 software/QEMU acceptance已关闭，Release waitset `60/60`、call `20/20`，pages均`133/133`。Clean milestone仍pending |
 | Init / spawn / registry | Phase 4.1 clean commit `3fd9aca`及snapshot已完成shared runtime/native image/spawn、双单向registry actor endpoint、descriptor snapshot、death/restart generation 2和supervisor lifecycle；历史host `28/28`、QEMU表`52`项。当前production init已使用waitset event loop；ready smoke仍未发送真实watch/rescan |
-| Device / ring3 driver | Active状态为Experimental Device epoch 1；Catalog/Scan/View、Proposal/Receipt、atomic claim、bundle和typed PIO/MMIO/IRQ已实现。Production COM2/VGA claim smoke通过；active host `37/37`，V1 supplementary host `4/4`，默认active QEMU `56/56`及100轮`5600/5600`，active-only表3项，显式Device V1 regression `5/5`。Clean milestone因dirty/uncommitted tree仍pending；旧V1数字不作为active phase证据 |
+| Device / ring3 driver | Active状态为Experimental Device epoch 1；Catalog/Scan/View、Proposal/Receipt、atomic claim、bundle和typed PIO/MMIO/IRQ已实现。Production COM2/VGA claim smoke通过；active host `39/39`，V1 supplementary host `4/4`，默认active QEMU `54/54`，active-only表3项，显式Device V1 regression `5/5`。此前56项表的100轮`5600/5600`为历史证据；旧V1数字不作为active phase证据 |
 | AHCI | 仅 boot-time IDENTIFY 诊断；masks `8/16/32` 可恢复错误与 mask `256` quiesce fatal-stop 通过，不绑定、不发布块服务 |
 | Logging / CPU interrupt | 普通、注入、xAPIC fallback 和四核 fatal-stop 软件 Gate 通过 |
 | Build/release | 本轮四组合 matrix、Release 100 轮、interleaving、relocation、xAPIC 与 fatal-stop 已复跑通过；clean commit 才能生成 manifest |

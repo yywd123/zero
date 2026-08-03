@@ -24,7 +24,7 @@ if "integration_test_device_suite" not in catalog:
 
 required_make = (
     "ZERO_DEVICE_V1_REGRESSION=0",
-    "ZERO_QEMU_EXPECTED_TEST_COUNT=56",
+    "ZERO_QEMU_EXPECTED_TEST_COUNT=54",
     "run-qemu-active-device-integration",
     "QEMU_ACTIVE_DEVICE_ONLY=1 ZERO_DEVICE_V1_REGRESSION=0",
     "ZERO_QEMU_EXPECTED_TEST_COUNT=3",

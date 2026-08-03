@@ -13,7 +13,6 @@
  *
  * 每个 list_node_t 分别属于不同队列:
  *   run_queue_node    ready queue（等待调度）
- *   wait_queue_node   等待队列（阻塞在某个条件上）
  *   reap_queue_node   reaper 队列（等待回收）
  *
  * 当前调度器实现位于 src/arch/x86_64/kernel/sched.c（依赖 x86 interrupt frame 布局）
@@ -36,7 +35,6 @@
 #define THREAD_SUSPEND_GENERATION_MAX INT32_MAX
 
 typedef uint64_t thread_suspend_token_t;
-typedef void (*thread_wait_cancel_t)(void *context);
 
 typedef enum {
 	THREAD_INERT,    /* 已构造但尚未首次启动 */
@@ -74,11 +72,7 @@ typedef struct thread {
 	uint32_t running_cpu;           /* 占有该 thread 的 CPU APIC ID */
 	uint8_t priority;               /* 调度优先级 (0=最高, 31=最低) */
 	struct intr_regs_frame *saved_context;  /* 中断栈帧快照,用于 context switch */
-	list_node_t wait_queue_node;    /* 等待队列链表节点 */
-	ranked_spinlock_t *wait_lock;   /* BLOCKED 时保护 wait_queue_node 的条件锁 */
-	thread_wait_cancel_t wait_cancel;
-	void *wait_cancel_context;
-	struct wait_operation *wait_operation; /* Phase 6 pointer wait path */
+	struct wait_operation *wait_operation; /* 唯一 blocking wait association */
 	bool wait_operation_finished; /* syscall frame still owns its creator ref */
 	process_t *process;             /* 所属 process */
 	list_node_t process_node;       /* owning process 的 threads 链表节点 */
@@ -187,16 +181,6 @@ struct intr_regs_frame *sched_abort_user_commit(
 struct intr_regs_frame *sched_defer_user_return(
 	struct intr_regs_frame *current_frame);
 
-/*
- * 将当前 thread 阻塞在 wait_list 上
- * 调用者必须持有等待条件的锁：先检查条件,再调用本函数,
- * 然后释放锁并 sched_yield()。被唤醒后必须重新检查条件。
- */
-void sched_block_current_on_locked(list_node_t *wait_list,
-	ranked_spinlock_t *wait_lock, thread_wait_cancel_t cancel,
-	void *cancel_context);
-void sched_wait_complete_current(void);
-
 int sched_wait_operation_install_current(struct wait_operation *operation);
 bool sched_wait_operation_block_current(struct wait_operation *operation);
 bool sched_wait_operation_wake(struct wait_operation *operation);
@@ -204,18 +188,6 @@ wait_result_t sched_wait_operation_finish_current(
 	struct wait_operation *operation, int32_t *out_detail);
 void sched_wait_operation_frame_complete(struct wait_operation *operation);
 bool sched_wait_operation_abandon(struct wait_operation *operation);
-
-/* 唤醒单个 thread 并将其加入 ready queue */
-void sched_wake(thread_t *thread);
-
-/*
- * 在调用者持有 wait_list 的条件锁时唤醒队首一个 thread。
- * 返回 true 表示确实移除了一个等待登记。
- */
-bool sched_wake_one(list_node_t *wait_list);
-
-/* 唤醒 wait_list 上所有 thread 并加入 ready queue */
-void sched_wake_all(list_node_t *wait_list);
 
 /*
  * 从 reaper 队列中回收已退出的 thread

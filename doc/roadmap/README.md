@@ -226,9 +226,10 @@ registry状态机/codec/worker core、restart-backoff policy、watch/overflow和
 
 旧Phase 5 Device V1 checkpoint已标为`SUPERSEDED`，其COM2、IRQ3、MMIO revoke与cleanup证据只作为
 显式隔离的机制回归基线。Active状态是Experimental Device epoch 1，已实现Catalog/Scan/View、
-Proposal/Receipt、atomic claim commit、bundle和typed PIO/MMIO/IRQ。当前GCC/Clang active host均为`37/37`，
-Device V1 supplementary host为独立`4/4`；默认active QEMU integration表为`56/56`并包含3项Experimental
-Device epoch 1测试，100轮为`5600/5600`；Device V1使用独立`5/5` regression profile，不再混入active Gate。
+Proposal/Receipt、atomic claim commit、bundle和typed PIO/MMIO/IRQ。当前GCC/Clang active host均为`39/39`，
+Device V1 supplementary host为独立`4/4`；退役`wqueue`专属suite后的默认active QEMU integration表为`54/54`
+并包含3项Experimental Device epoch 1测试。此前56项表的100轮`5600/5600`只保留为历史证据；Device V1使用
+独立`5/5` regression profile，不再混入active Gate。
 production ready smoke验证Experimental Catalog、
 COM2 PIO/IRQ claim与VGA MMIO claim lifecycle。以上均不构成stable promotion或真机硬件证明。详见
 `doc/abi/lifecycle.md`、`doc/status/current.md`、`doc/abi/experimental/device.md`与

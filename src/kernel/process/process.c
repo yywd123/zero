@@ -14,7 +14,6 @@
 #include <kernel/process.h>
 
 #include <mm/kmalloc.h>
-#include <mm/ipcbuf.h>
 #include <mm/memory_object.h>
 
 #include <kernel/sched.h>
@@ -770,7 +769,6 @@ void process_reap(size_t budget) {
 		if(process_state_load(process) == PROCESS_DEAD) goto complete;
 		if(address_space_state_load(&process->address_space)
 				== ADDRESS_SPACE_DRAINING) {
-			ipcbuf_detach_address_space(&process->address_space);
 			address_space_mark_quiescent(&process->address_space);
 		}
 		if(process_finalize_if_quiescent(process) == -EBUSY) {

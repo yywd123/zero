@@ -1,8 +1,7 @@
 /*
  * RAM memory object 的 capability 操作。
  *
- * 这是旧 ipcbuf 全局 handle 的替代入口：handle 只在所属 process 中有效，
- * 每次操作都重新检查 object type 和 rights。
+ * handle 只在所属 process 中有效，每次操作都重新检查 object type 和 rights。
  */
 #pragma once
 

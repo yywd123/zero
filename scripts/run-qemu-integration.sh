@@ -24,7 +24,7 @@ qemu_accel=${ZERO_QEMU_ACCEL:-tcg}
 test_iterations=${ZERO_TEST_ITERATIONS:-100}
 test_seed=${ZERO_TEST_SEED:-1}
 test_inject=${ZERO_TEST_INJECT_MASK:-0}
-expected_test_count=${3:-${ZERO_QEMU_EXPECTED_TEST_COUNT:-56}}
+expected_test_count=${3:-${ZERO_QEMU_EXPECTED_TEST_COUNT:-54}}
 test_profile=${ZERO_QEMU_TEST_PROFILE:-active}
 case $qemu_smp in
 	''|*[!0-9]*|0) printf 'ZERO_QEMU_SMP must be a positive integer\n' >&2; exit 1 ;;

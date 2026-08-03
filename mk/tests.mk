@@ -321,7 +321,7 @@ release-topology-gate:
 				"$$(if [ "$$smp" -eq 1 ]; then printf remote-only-allowed; else printf none; fi)"; \
 			if [ "$$smp" -eq 1 ]; then \
 				require_no_skips=0; require_skips=1; \
-				expected_skip_names=phase4_registry,futex_fifo_count,futex_unmap_remap,futex_as_isolation,futex_death_cleanup,endpoint_blocking,endpoint_owner_exit,active_epoch1_vga_resident_revoke,remote_stop,thread_reap_resident,remote_tlb,wqueue_blocked; \
+				expected_skip_names=phase4_registry,futex_fifo_count,futex_unmap_remap,futex_as_isolation,futex_death_cleanup,endpoint_blocking,endpoint_owner_exit,active_epoch1_vga_resident_revoke,remote_stop,thread_reap_resident,remote_tlb; \
 			else \
 				require_no_skips=1; require_skips=0; expected_skip_names=; \
 			fi; \
@@ -426,7 +426,7 @@ milestone-snapshot:
 			printf 'qemu_accel=tcg\n'; \
 			printf 'qemu_artifact_kind=integration-and-production-smoke\n'; \
 			printf 'qemu_integration_profile=active+phase6-waitset+phase6-call\n'; \
-			printf 'qemu_integration_tests_per_iteration=56+6+2\n'; \
+			printf 'qemu_integration_tests_per_iteration=54+6+2\n'; \
 			printf 'device_v1_regression_included=false\n'; \
 			printf 'archived_artifact_kind=production\n'; \
 			printf 'archived_artifact_qemu_tested=true\n'; \
@@ -455,7 +455,7 @@ milestone-snapshot:
 run-qemu-integration:
 	@ZERO_QEMU_TEST_PROFILE=active ZERO_QEMU_REQUIRE_PHASE5_MARKER=0 \
 		ZERO_QEMU_REQUIRED_LOG='test: active epoch1 owner-death cleanup verified' \
-		ZERO_QEMU_EXPECTED_TEST_COUNT=56 \
+		ZERO_QEMU_EXPECTED_TEST_COUNT=54 \
 		$(MAKE) run-qemu-integration-variant QEMU_INTEGRATION_TEST=1 \
 		ZERO_DEVICE_V1_REGRESSION=0 \
 		QEMU_TEST_SEED=$${ZERO_TEST_SEED:-1} \
@@ -471,7 +471,7 @@ run-qemu-integration-variant: all copy-esp
 		ZERO_TEST_ITERATIONS='$(QEMU_TEST_ITERATIONS)' \
 		ZERO_TEST_INJECT_MASK='$(QEMU_TEST_INJECT_MASK)' \
 		sh scripts/run-qemu-integration.sh "$(OVMF_PATH)" "$(ESP_DIR)" \
-		"$${ZERO_QEMU_EXPECTED_TEST_COUNT:-56}" "$(OBJ_DIR)/zero.efi"
+		"$${ZERO_QEMU_EXPECTED_TEST_COUNT:-54}" "$(OBJ_DIR)/zero.efi"
 
 run-qemu-active-device-integration:
 	@ZERO_QEMU_TEST_PROFILE=active-device-only \

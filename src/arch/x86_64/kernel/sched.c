@@ -60,9 +60,6 @@ static void thread_mark_exited_unlocked(thread_t *thread,
 	list_node_t *exit_completions);
 
 static void sched_finish_pending_unlocked(cpu_t volatile *cpu,
-		thread_wait_cancel_t *out_wait_cancel,
-		void **out_wait_cancel_context,
-		thread_t **out_blocked_termination,
 		list_node_t *exit_completions) {
 	thread_t *previous = cpu->sched_prev_thread;
 	if(previous) {
@@ -75,28 +72,7 @@ static void sched_finish_pending_unlocked(cpu_t volatile *cpu,
 			previous->suspend_request_generation;
 		bool must_terminate = previous->terminate_requested
 				|| process_state_load(previous->process) >= PROCESS_DYING;
-		if(must_terminate && previous->state == THREAD_BLOCKED
-				&& previous->wait_lock != NULL) {
-			/*
-			 * wait_queue_node is protected by the condition lock, whose rank is
-			 * below sched_lock.  A deferred switch-out therefore cannot retire a
-			 * BLOCKED thread here: doing so leaves a DEAD thread linked in the
-			 * condition queue and the next wake dereferences stale storage.
-			 *
-			 * Retain a temporary reference and finish cancellation after dropping
-			 * sched_lock, in the mandatory condition-lock -> sched-lock order.
-			 * A concurrent wake/terminate may win; the helper revalidates state and
-			 * wait_lock before committing.
-			 */
-			previous->terminate_requested = true;
-			if(!kobject_try_get(&previous->object))
-				panic("sched: failed to retain blocked pending termination");
-			*out_blocked_termination = previous;
-		} else if(must_terminate) {
-			*out_wait_cancel = previous->wait_cancel;
-			*out_wait_cancel_context = previous->wait_cancel_context;
-			previous->wait_cancel = NULL;
-			previous->wait_cancel_context = NULL;
+		if(must_terminate) {
 			thread_mark_exited_unlocked(previous, exit_completions);
 		}
 		if(previous->state == THREAD_EXITED) {
@@ -119,42 +95,6 @@ static void sched_finish_pending_unlocked(cpu_t volatile *cpu,
 	if(previous_as && previous_as != active_as)
 		address_space_release_active(previous_as);
 	cpu->sched_prev_address_space = NULL;
-}
-
-static void sched_finish_blocked_termination(thread_t *thread) {
-	if(!thread) return;
-
-	list_node_t exit_completions;
-	list_init(&exit_completions);
-	thread_wait_cancel_t wait_cancel = NULL;
-	void *wait_cancel_context = NULL;
-	ranked_spinlock_t *wait_lock = NULL;
-	irq_flags_t irq_flags = ranked_spinlock_acquire(&sched_lock);
-	if(thread->state == THREAD_BLOCKED && thread->terminate_requested)
-		wait_lock = thread->wait_lock;
-	ranked_spinlock_release(&sched_lock, irq_flags);
-
-	if(wait_lock) {
-		irq_flags_t wait_irq_flags = ranked_spinlock_acquire(wait_lock);
-		irq_flags = ranked_spinlock_acquire(&sched_lock);
-		if(thread->state == THREAD_BLOCKED && thread->wait_lock == wait_lock
-				&& thread->terminate_requested) {
-			list_remove(&thread->wait_queue_node);
-			thread->wait_lock = NULL;
-			wait_cancel = thread->wait_cancel;
-			wait_cancel_context = thread->wait_cancel_context;
-			thread->wait_cancel = NULL;
-			thread->wait_cancel_context = NULL;
-			thread_mark_exited_unlocked(thread, &exit_completions);
-			sched_reaper_enqueue_unlocked(thread);
-		}
-		ranked_spinlock_release(&sched_lock, irq_flags);
-		ranked_spinlock_release(wait_lock, wait_irq_flags);
-	}
-
-	process_complete_exit_deferred(&exit_completions);
-	if(wait_cancel) wait_cancel(wait_cancel_context);
-	kobject_put(&thread->object);
 }
 
 static void sched_transition(cpu_t volatile *cpu, uint32_t from, uint32_t to) {
@@ -406,7 +346,6 @@ static int thread_create_internal(process_t *process,
 	thread->state = THREAD_DEAD;
 	thread->resource_charge_held = true;
 	list_init(&thread->run_queue_node);
-	list_init(&thread->wait_queue_node);
 	list_init(&thread->reap_queue_node);
 	list_init(&thread->process_node);
 
@@ -706,27 +645,6 @@ int thread_resume(thread_t *thread, thread_suspend_token_t token) {
 	return 0;
 }
 
-#if defined(QEMU_INTEGRATION_TEST) \
-		&& (QEMU_TEST_INJECT_MASK & TEST_INJECT_SCHED_BLOCKED_CANCEL)
-static void sched_test_wait_for_blocked_owner_release(thread_t *thread,
-		ranked_spinlock_t *wait_lock) {
-	/* Make the historical deferred switch-out ordering deterministic in QEMU. */
-	if(!wait_lock) return;
-	integration_test_inject(TEST_INJECT_SCHED_BLOCKED_CANCEL);
-	uint64_t deadline = clocksource_ns() + SCHED_REMOTE_STOP_TIMEOUT;
-	while(1) {
-		irq_flags_t irq_flags = ranked_spinlock_acquire(&sched_lock);
-		bool owner_released = thread->running_cpu == THREAD_CPU_NONE;
-		ranked_spinlock_release(&sched_lock, irq_flags);
-		if(owner_released) return;
-		if(clocksource_ns() >= deadline)
-			panic("test: blocked cancel owner did not release thread=%p cpu=%u",
-				(void *)thread, thread->running_cpu);
-		asm volatile("pause");
-	}
-}
-#endif
-
 int thread_terminate(thread_t *thread) {
 	if(!thread) return -EINVAL;
 
@@ -734,9 +652,6 @@ int thread_terminate(thread_t *thread) {
 	list_init(&exit_completions);
 	bool reschedule = false;
 	wait_operation_t *blocked_operation = NULL;
-	ranked_spinlock_t *wait_lock = NULL;
-	thread_wait_cancel_t wait_cancel = NULL;
-	void *wait_cancel_context = NULL;
 	irq_flags_t irq_flags = ranked_spinlock_acquire(&sched_lock);
 	if(thread->state == THREAD_EXITED || thread->state == THREAD_DEAD) {
 		ranked_spinlock_release(&sched_lock, irq_flags);
@@ -761,28 +676,19 @@ int thread_terminate(thread_t *thread) {
 	thread->terminate_requested = true;
 	if(thread->state == THREAD_READY) {
 		sched_remove_ready_unlocked(thread);
-		wait_cancel = thread->wait_cancel;
-		wait_cancel_context = thread->wait_cancel_context;
-		thread->wait_cancel = NULL;
-		thread->wait_cancel_context = NULL;
 		thread_mark_exited_unlocked(thread, &exit_completions);
 		sched_reaper_enqueue_unlocked(thread);
 	} else if(thread->state == THREAD_SUSPENDED) {
-		wait_cancel = thread->wait_cancel;
-		wait_cancel_context = thread->wait_cancel_context;
-		thread->wait_cancel = NULL;
-		thread->wait_cancel_context = NULL;
 		thread_mark_exited_unlocked(thread, &exit_completions);
 		sched_reaper_enqueue_unlocked(thread);
 	} else if(thread->state == THREAD_RUNNING) {
 		reschedule = true;
 	} else if(thread->state == THREAD_BLOCKED) {
-		wait_lock = thread->wait_lock;
-		if(!wait_lock && thread->wait_operation) {
+		if(thread->wait_operation) {
 			blocked_operation = thread->wait_operation;
 			if(!wait_operation_get(blocked_operation))
 				panic("sched: blocked operation lost under scheduler lock");
-		}
+		} else panic("sched: blocked thread has no wait operation");
 		reschedule = thread->running_cpu != THREAD_CPU_NONE;
 	}
 	ranked_spinlock_release(&sched_lock, irq_flags);
@@ -794,33 +700,6 @@ int thread_terminate(thread_t *thread) {
 		/* A source may already own terminal while its runnable commit is pending. */
 		(void)sched_wait_operation_wake(blocked_operation);
 		wait_operation_put(blocked_operation);
-	}
-
-#if defined(QEMU_INTEGRATION_TEST) \
-		&& (QEMU_TEST_INJECT_MASK & TEST_INJECT_SCHED_BLOCKED_CANCEL)
-	sched_test_wait_for_blocked_owner_release(thread, wait_lock);
-#endif
-
-	/* 按 condition lock -> sched_lock 的固定顺序取消阻塞登记。 */
-	if(wait_lock) {
-		irq_flags_t wait_irq_flags = ranked_spinlock_acquire(wait_lock);
-		irq_flags = ranked_spinlock_acquire(&sched_lock);
-		if(thread->state == THREAD_BLOCKED && thread->wait_lock == wait_lock) {
-			list_remove(&thread->wait_queue_node);
-			thread->wait_lock = NULL;
-			wait_cancel = thread->wait_cancel;
-			wait_cancel_context = thread->wait_cancel_context;
-			thread->wait_cancel = NULL;
-			thread->wait_cancel_context = NULL;
-			thread_mark_exited_unlocked(thread, &exit_completions);
-			sched_reaper_enqueue_unlocked(thread);
-		}
-		ranked_spinlock_release(&sched_lock, irq_flags);
-		ranked_spinlock_release(wait_lock, wait_irq_flags);
-		process_complete_exit_deferred(&exit_completions);
-		if(wait_cancel) wait_cancel(wait_cancel_context);
-	} else if(wait_cancel) {
-		wait_cancel(wait_cancel_context);
 	}
 
 	return 0;
@@ -1040,45 +919,6 @@ static void sched_activate_prio(uint32_t prio) {
 	sched_prio_remain = PRIORITY_LEVELS - prio;
 }
 
-void sched_block_current_on_locked(list_node_t *wait_list,
-		ranked_spinlock_t *wait_lock, thread_wait_cancel_t cancel,
-		void *cancel_context) {
-	if(!wait_list || !wait_lock) panic("sched: invalid wait registration");
-	irq_flags_t irq_flags = ranked_spinlock_acquire(&sched_lock);
-	thread_t *current = per_cpu->current_thread;
-	if(!current || current->state != THREAD_RUNNING
-		 || current->running_cpu != per_cpu->apic_id
-		 || !list_empty(&current->wait_queue_node)) {
-		panic(
-				"sched: invalid block thread=%p state=%u owner=%u cpu=%u wait_linked=%u",
-				(void *)current,
-				current ? current->state : 0,
-				current ? current->running_cpu : THREAD_CPU_NONE,
-				per_cpu->apic_id,
-				current ? !list_empty(&current->wait_queue_node) : 0);
-	}
-
-	current->state = THREAD_BLOCKED;
-	current->wait_lock = wait_lock;
-	current->wait_cancel = cancel;
-	current->wait_cancel_context = cancel_context;
-	list_append(wait_list, &current->wait_queue_node);
-	ranked_spinlock_release(&sched_lock, irq_flags);
-}
-
-void sched_wait_complete_current(void) {
-	irq_flags_t irq_flags = ranked_spinlock_acquire(&sched_lock);
-	thread_t *current = per_cpu->current_thread;
-	if(!current || current->state != THREAD_RUNNING
-			|| current->running_cpu != per_cpu->apic_id)
-		panic("sched: invalid wait completion thread=%p state=%u owner=%u cpu=%u",
-			(void *)current, current ? current->state : 0,
-			current ? current->running_cpu : THREAD_CPU_NONE, per_cpu->apic_id);
-	current->wait_cancel = NULL;
-	current->wait_cancel_context = NULL;
-	ranked_spinlock_release(&sched_lock, irq_flags);
-}
-
 int sched_wait_operation_install_current(wait_operation_t *operation) {
 	if(!operation) return -EINVAL;
 	thread_t *current = per_cpu->current_thread;
@@ -1130,7 +970,7 @@ bool sched_wait_operation_wake(wait_operation_t *operation) {
 	irq_flags_t flags = ranked_spinlock_acquire(&sched_lock);
 	if(thread->wait_operation == operation) {
 		authorized = true;
-		if(thread->state == THREAD_BLOCKED && thread->wait_lock == NULL) {
+		if(thread->state == THREAD_BLOCKED) {
 			if(thread->terminate_requested
 					|| process_state_load(thread->process) >= PROCESS_DYING) {
 				thread_mark_exited_unlocked(thread, &exit_completions);
@@ -1202,61 +1042,6 @@ bool sched_wait_operation_abandon(wait_operation_t *operation) {
 	if(associated) wait_operation_defer_association_put(operation);
 	ranked_spinlock_release(&sched_lock, flags);
 	return won;
-}
-
-void sched_wake(thread_t *thread) {
-	bool enqueued = false;
-	list_node_t exit_completions;
-	list_init(&exit_completions);
-	thread_wait_cancel_t wait_cancel = NULL;
-	void *wait_cancel_context = NULL;
-	irq_flags_t irq_flags = ranked_spinlock_acquire(&sched_lock);
-	if(thread->state != THREAD_BLOCKED) {
-		panic("sched: wake non-blocked thread=%p state=%u owner=%u",
-					(void *)thread,
-					thread->state,
-					thread->running_cpu);
-	}
-
-	list_remove(&thread->wait_queue_node);
-	thread->wait_lock = NULL;
-	if(thread->terminate_requested) {
-		wait_cancel = thread->wait_cancel;
-		wait_cancel_context = thread->wait_cancel_context;
-		thread->wait_cancel = NULL;
-		thread->wait_cancel_context = NULL;
-		thread_mark_exited_unlocked(thread, &exit_completions);
-		sched_reaper_enqueue_unlocked(thread);
-		ranked_spinlock_release(&sched_lock, irq_flags);
-		process_complete_exit_deferred(&exit_completions);
-		if(wait_cancel) wait_cancel(wait_cancel_context);
-		return;
-	}
-	thread->state = thread->suspend_token_mask
-		? THREAD_SUSPENDED : THREAD_READY;
-	if(thread->state == THREAD_READY && thread->running_cpu == THREAD_CPU_NONE) {
-		sched_enqueue_unlocked(thread);
-		enqueued = true;
-	}
-	ranked_spinlock_release(&sched_lock, irq_flags);
-	process_complete_exit_deferred(&exit_completions);
-
-	if(enqueued)
-		apic_ipi_broadcast_excluding_self(INTERRUPT_VECTOR_SCHED_RESCHEDULE);
-}
-
-bool sched_wake_one(list_node_t *wait_list) {
-	if(!wait_list) panic("sched: invalid wake list");
-	if(list_empty(wait_list)) return false;
-
-	thread_t *thread = container_of(wait_list->next,
-		thread_t, wait_queue_node);
-	sched_wake(thread);
-	return true;
-}
-
-void sched_wake_all(list_node_t *wait_list) {
-	while(sched_wake_one(wait_list)) {}
 }
 
 static thread_t *sched_pick_next_unlocked(cpu_t *cpu,
@@ -1358,9 +1143,6 @@ static struct intr_regs_frame *sched_irq_handler(struct intr_regs_frame *frame,
 	sched_entry_reason_t reason = (sched_entry_reason_t)(uintptr_t)data;
 	cpu_t *cpu = (cpu_t *)per_cpu;
 	thread_t *current = cpu->current_thread;
-	thread_wait_cancel_t wait_cancel = NULL;
-	void *wait_cancel_context = NULL;
-	thread_t *blocked_termination = NULL;
 	list_node_t exit_completions;
 	list_init(&exit_completions);
 #ifdef QEMU_INTEGRATION_TEST
@@ -1375,8 +1157,7 @@ static struct intr_regs_frame *sched_irq_handler(struct intr_regs_frame *frame,
 	}
 
 	irq_flags_t irq_flags = ranked_spinlock_acquire(&sched_lock);
-	sched_finish_pending_unlocked(cpu, &wait_cancel, &wait_cancel_context,
-		&blocked_termination, &exit_completions);
+	sched_finish_pending_unlocked(cpu, &exit_completions);
 
 	if(current) {
 		if(current->running_cpu != cpu->apic_id) {
@@ -1433,8 +1214,6 @@ static struct intr_regs_frame *sched_irq_handler(struct intr_regs_frame *frame,
 			panic("sched: no idle frame while leaving user address space");
 		ranked_spinlock_release(&sched_lock, irq_flags);
 		process_complete_exit_deferred(&exit_completions);
-		sched_finish_blocked_termination(blocked_termination);
-		if(wait_cancel) wait_cancel(wait_cancel_context);
 		struct intr_regs_frame *commit_frame = idle_frame ? idle_frame : frame;
 		sched_validate_commit(cpu, commit_frame);
 #ifdef QEMU_INTEGRATION_TEST
@@ -1476,8 +1255,6 @@ static struct intr_regs_frame *sched_irq_handler(struct intr_regs_frame *frame,
 	struct intr_regs_frame *next_frame = next->saved_context;
 	ranked_spinlock_release(&sched_lock, irq_flags);
 	process_complete_exit_deferred(&exit_completions);
-	sched_finish_blocked_termination(blocked_termination);
-	if(wait_cancel) wait_cancel(wait_cancel_context);
 	sched_validate_commit(cpu, next_frame);
 #ifdef QEMU_INTEGRATION_TEST
 	integration_test_inject(TEST_INJECT_SCHED_COMMIT);
@@ -1550,10 +1327,6 @@ static bool sched_thread_quiescent(thread_t *thread) {
 	if(thread->state != THREAD_EXITED)
 		panic("sched: quiescence check for non-exited thread=%p state=%u",
 			(void *)thread, thread->state);
-	if(thread->wait_lock != NULL || !list_empty(&thread->wait_queue_node))
-		panic("sched: exited thread remains linked thread=%p wait_lock=%p "
-			"wait_linked=%u", (void *)thread, (void *)thread->wait_lock,
-			!list_empty(&thread->wait_queue_node));
 	if(thread->wait_operation) {
 		ranked_spinlock_release(&sched_lock, irq_flags);
 		return false;
@@ -1697,11 +1470,9 @@ void sched_dump_thread(thread_t *thread) {
 					 thread->state,
 					 thread->priority,
 					 thread->running_cpu);
-		printk("  run_queue={prev=%p next=%p} wait_queue={prev=%p next=%p}\n",
+		printk("  run_queue={prev=%p next=%p}\n",
 					 thread->run_queue_node.prev,
-					 thread->run_queue_node.next,
-					 thread->wait_queue_node.prev,
-					 thread->wait_queue_node.next);
+					 thread->run_queue_node.next);
 		printk("  stack=[%p-%p] saved_context=%p\n",
 					 (void *)thread->stack_bottom,
 					 (void *)thread->stack_top,

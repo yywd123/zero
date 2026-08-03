@@ -39,6 +39,7 @@ experimental namespace。
 - 当前实现契约：`implementation/README.md`
 - 构建与硬件 Gate：`gates/README.md`
 - 学习顺序：`learning/`
+- 外部架构对照：`learning/managarm-comparison.md`
 - 硬件实现导读：`learning/hardware/`
 - 历史文档：`archive/README.md`
 

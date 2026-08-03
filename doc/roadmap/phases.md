@@ -82,8 +82,8 @@ APIC ID、xAPIC/x2APIC 真机和真实 AHCI 异常等硬件证据也仍未完成
 Phase 3 V1 endpoint、blocking wait/cancel、immutable memory slice和private futex在clean commit `f58ca02`完成
 software/QEMU Gate和milestone snapshot；该段只描述历史checkpoint。Active native接口现为Experimental
 Memory Slice、Endpoint和Wait epoch 1；历史低编号当前未分配，精确契约见
-`doc/abi/experimental/ipc.md`与`doc/abi/experimental/wait.md`。`wqueue`和`ipcbuf`仍只是禁止直接开放给ring 3
-的内部原型；用户waitset、notification、call和completion保留到Phase 6。
+`doc/abi/experimental/ipc.md`与`doc/abi/experimental/wait.md`。旧`wqueue`和`ipcbuf`原型已在其正式替代物
+完成后物理退役；用户waitset、notification、call和completion保留到Phase 6。
 
 前置 Gate：
 
@@ -213,8 +213,9 @@ alias；下列V1实现说明与数字均为历史回归背景，不描述active 
   kernel/EFI build已验证。
 - Production ready smoke验证Experimental Catalog open、COM2 PIO/IRQ claim lifecycle、VGA MMIO claim lifecycle、
   exact marker、EFI hash与QMP退出。
-- 默认active integration编译`ZERO_DEVICE_V1_REGRESSION=0`并运行`56/56`非V1测试，其中3项直接覆盖
-  Experimental Device epoch 1；100轮为`5600/5600`。Device V1显式regression profile编译
+- 默认active integration编译`ZERO_DEVICE_V1_REGRESSION=0`并运行`54/54`非V1测试，其中3项直接覆盖
+  Experimental Device epoch 1；此前56项表的100轮`5600/5600`为历史证据，当前54项表的100轮Gate要求
+  `5400/5400`。Device V1显式regression profile编译
   `ZERO_DEVICE_V1_REGRESSION=1`且只运行`5/5`保留机制测试。更早的`58/58`、`57/57`、`114/114`、
   interleaving、release和topology数字都是superseded V1机制历史证据，不作为active phase证据。
 - 当前证据不外推到DMA、IOMMU、任意PCI BAR或真机IRQ delivery，也不构成stable promotion。Clean milestone
@@ -278,7 +279,7 @@ Phase 6.0 stage 2状态：**implemented, Endpoint migration complete**。
 - accepted call恰有一个 terminal completion。
 - reply/cancel/timeout/server death不双重完成。
 - waitset token cancel、source revoke/close和blocked thread death不遗留operation、registration、quota或page。
-- GCC/Clang host `37/37`；active QEMU `56/56`；Release waitset 10轮`60/60`；Release call 10轮`20/20`；
+- GCC/Clang host `39/39`；active QEMU `54/54`；Release waitset 10轮`60/60`；Release call 10轮`20/20`；
   各lane pages `133/133`。Production Release ready smoke和repository static gate通过。
 - clean milestone receipt仍要求提交后的clean tree执行`make milestone-snapshot`。
 

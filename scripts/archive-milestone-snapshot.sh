@@ -100,7 +100,7 @@ if [ "${#nonce}" -ne 64 ] || [ "${#expected_nonce}" -ne 64 ] || \
    [ "$archived_artifact_kind" != production ] || \
    [ "$archived_artifact_qemu_tested" != true ] || \
    [ "$qemu_integration_profile" != active+phase6-waitset+phase6-call ] || \
-   [ "$qemu_integration_tests_per_iteration" != 56+6+2 ] || \
+   [ "$qemu_integration_tests_per_iteration" != 54+6+2 ] || \
    [ "$device_v1_regression_included" != false ] || \
    [ "$production_init_profile" != generic ] || \
    [ "$production_smoke_sha256" != "$efi_sha256" ] || [ -z "$gate_profile" ]; then

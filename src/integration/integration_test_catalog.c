@@ -9,7 +9,6 @@ extern const integration_test_suite_t integration_test_thread_suite;
 extern const integration_test_suite_t integration_test_futex_suite;
 extern const integration_test_suite_t integration_test_endpoint_suite;
 extern const integration_test_suite_t integration_test_wait_operation_suite;
-extern const integration_test_suite_t integration_test_wqueue_suite;
 extern const integration_test_suite_t integration_test_memory_suite;
 extern const integration_test_suite_t integration_test_address_space_suite;
 extern const integration_test_suite_t integration_test_capability_suite;
@@ -30,7 +29,6 @@ __maybe_unused static const integration_test_suite_t *const active_suites[] = {
 	&integration_test_futex_suite,
 	&integration_test_endpoint_suite,
 	&integration_test_wait_operation_suite,
-	&integration_test_wqueue_suite,
 	&integration_test_memory_suite,
 	&integration_test_address_space_suite,
 	&integration_test_capability_suite,
@@ -57,8 +55,8 @@ __maybe_unused static const char *const active_order[] = {
 	"inert_terminate", "inert_cap_close", "start_revalidate",
 	"cap_install_fail", "thread_create_unwind", "dead_inspect",
 	"as_last_release", "sched_commit_exit", "wait_early_wake",
-	"wait_token_cancel", "wait_token_terminate", "wqueue_blocked",
-	"wqueue_lifecycle", "sparse_pt_reclaim", "pt_alloc_rollback",
+	"wait_token_cancel", "wait_token_terminate",
+	"sparse_pt_reclaim", "pt_alloc_rollback",
 	"large_pt_translate", "allocator_reclaim", "console_lifecycle",
 };
 

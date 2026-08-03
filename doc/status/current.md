@@ -49,9 +49,8 @@
   deadline lock原子确认未过期，commit成功并释放Endpoint/capability锁后才激活timer；Waitset descriptor与records按
   覆盖页合并或分别stabilize，不再要求两个合法输出区域之间的页洞可写。
 - 后续基础复查修正了该output实现本身的writer递归问题：descriptor与records现在通过一次multi-range
-  stabilization取得单一user-return writer，不再对同一address space连续取得两个writer。`ipcbuf` process-teardown
-  detach也纳入同一writer协议，不能在已stabilize的copy期间绕过gate清除PTE。当前stabilize仍只是mapping-mutation
-  gate，不是page pin或跨段用户可见原子事务。
+  stabilization取得单一user-return writer，不再对同一address space连续取得两个writer。当前stabilize仍只是
+  mapping-mutation gate，不是page pin或跨段用户可见原子事务。
 - Integration harness已完成按production module拆分：`src/integration/tests/<module>.c`各自导出suite，catalog只组合
   suite/profile并用显式ordered names保持历史56项seed重放顺序；x86-64 NASM guest位于
   `src/arch/x86_64/bin/integration/<module>/`。runner依赖platform-neutral environment/backend contract，QEMU
@@ -124,6 +123,9 @@
   context/IOTLB invalidation、fault handling和bus-master authority仍未实现。独立`run-production-dmar-topology-smoke`在KVM/QEMU
   `intel-iommu`、39-bit HAW、interrupt remapping关闭的配置下验证DMAR parse和`translation=disabled`，并继续完成generic
   production ready。
+- 已物理退役无production consumer的`ipcbuf`和`wqueue`原型、专属integration suite及旧scheduler condition-list
+  wait/cancel字段和API。Blocking thread现在只允许通过引用计数的`wait_operation`关联；memory sharing只使用
+  capability-backed memory object/slice路径。历史archive仍保留原型整改记录，不作为active机制。
 - Device V1的`V1`名称标识被取代合同本身，不代表当前ABI版本。其public exposure、production source、
   syscall dispatch、init/reaper和artifact symbols均已隔离；实现与fixture现已物理位于`regression/`，active tree只保留
   generic weak hook和条件构建接缝。构建系统禁止Device V1 regression与非integration artifact组合。
@@ -137,8 +139,7 @@
 - Process ownership：Construction API创建的INERT process现绑定外置owner token；owner death自动以construction reason
   abort并显式进入process reaper，首个`thread_start`与owner death在token subscription上原子竞争commit/abort。token在
   commit或abort后释放，不依赖`strong_refs == 0`推导，也不把临时subscription永久内嵌到`process_t`。kmalloc现已增加
-  2048-byte档并为`process_t`设置独立2048-byte硬Gate；memory object、ipcbuf、wqueue和ACPI resource metadata仍保持
-  原1024-byte容量边界。
+  2048-byte档并为`process_t`设置独立2048-byte硬Gate；memory object和ACPI resource metadata仍保持原1024-byte容量边界。
 - Memory accounting：`RESOURCE_COMMITTED_PAGES`当前按mapping计费而非backing-page commit计费；应把account ownership
   固定在memory object backing上，共享mapping不能重复计算同一物理页。
 - IRQ/CPU：当前通过永久vector quarantine阻断旧delivery ABA，尚未实现可证明安全的LAPIC IRR/ISR与IOAPIC remote-IRR
@@ -255,8 +256,6 @@ ACTIVE -> DRAINING -> QUIESCENT -> DEAD
 - capability derivation 使用全局锁；当前 quota/depth 上限保证有界，但不承诺大规模 SMP 或
   hard real-time。
 - AHCI 只做 boot-time IDENTIFY 与 teardown，不绑定设备、不提供块服务。
-- `wqueue`/`ipcbuf` 使用全局 ID 且没有 process owner、rights 或 quota；`ipcbuf` 映射固定 RW+NX，
-  不存在 executable bypass，但仍绕过 memory-object authority/seal，禁止直接开放给 ring 3。
 - weak reference、SLUB adaptive order、通用 object revoke callback 均为后续架构工作。
 - Process Wait、Experimental Endpoint、active Experimental Device和private Futex blocking waits均已迁移到独立、
   引用计数的wait operation；active legacy formal-wait scheduler path已删除。Waitset已基于该机制实现，scheduler
@@ -360,12 +359,14 @@ QEMU/q35/OVMF Gate 不替代以下外部证据：
 
 ## Current Acceptance
 
-- Active host aggregate当前GCC/Clang均为`38/38`；新增Device claim spawn状态机suite，覆盖COM2 pre-start
+- Active host aggregate当前GCC/Clang均为`39/39`；Device claim spawn状态机suite覆盖COM2 pre-start
   prepare/abort故障矩阵、持久化`spawn_transaction`逐步推进、pending receipt/process wait、双slot公平性和
-  stop-during-spawn，并继续覆盖wait-operation、waitset core/private/public ABI layout与call-completion terminal core suites。
+  stop-during-spawn，并继续覆盖DMAR topology proof、wait-operation、waitset core/private/public ABI layout与
+  call-completion terminal core suites。
 - Device V1 supplementary host regression：独立`4/4`，不计入active acceptance。
-- 默认SMP4 active QEMU：单轮`56/56`；历史100轮`5600/5600`。永久IRQ vector quarantine后，当前权威Gate按
-  64个动态vector/每轮4个route固定为16轮`896/896`，0 skip/failure，pages `133/133`。
+- 退役`wqueue`专属suite后的默认SMP4 active QEMU：单轮`54/54`、0 skip/failure、pages `136/136`。
+  此前56项表的100轮`5600/5600`和16轮`896/896`只保留为历史证据；当前54项表对应100轮Gate为
+  `5400/5400`，永久IRQ vector quarantine下16轮为`864/864`，本批尚未重跑两项长压测。
 - 日志时间戳与显式`debug_msg`换行语义候选已通过GCC host `37/37`、默认SMP4 active单轮`56/56`及
   Release权威16轮`896/896`；completion runner可解析带左侧padding的时间戳，`git diff --check`和脚本语法检查PASS。
 - Active Device targeted：3项，分别覆盖VGA resident revoke、COM2 IRQ revoke和owner death cleanup。
@@ -464,8 +465,8 @@ QEMU/q35/OVMF Gate 不替代以下外部证据：
   经完整publication验证选出的内部backend；COM2寄存器/IRQ/quiesce与Bochs VGA policy集中在具体profile模块，
   catalog bootstrap仅接收通用publication并在root交付后封闭。原先误置于`src/service/device/`的内核实现已归回
   `src/kernel/device/`。边界由`check-device-boundaries`静态Gate约束。
-- 当前GCC/Clang active host均为`37/37`；Device V1 supplementary host regression为独立`4/4`。默认active integration profile编译
-  `ZERO_DEVICE_V1_REGRESSION=0`，保留全部56项非V1测试，其中包含3项Experimental Device epoch 1测试。
+- 当前GCC/Clang active host均为`39/39`；Device V1 supplementary host regression为独立`4/4`。默认active integration profile编译
+  `ZERO_DEVICE_V1_REGRESSION=0`，保留全部54项非V1测试，其中包含3项Experimental Device epoch 1测试。
   `run-qemu-active-device-integration`只运行这3项active Device测试。
 - 被取代的Device V1通过显式`run-qemu-device-v1-regression`隔离，编译
   `ZERO_DEVICE_V1_REGRESSION=1`且只运行5项保留机制测试；其artifact namespace、expected count和runner
@@ -473,8 +474,9 @@ QEMU/q35/OVMF Gate 不替代以下外部证据：
   机制基线，不得作为当前active phase证据。
 - 默认profile移除V1 workload以保持active与obsolete机制证据隔离。host watchdog只限制whole VM，默认以历史30项
   profile为基线，按iterations、expected tests per iteration与SMP缩放；guest单项deadline不变。本工作树SMP4 active profile
-  100轮为
-  `executed=5600 skipped=0 failures=0 pages=133/133`；active-only为`3/3`，显式Device V1 regression为
+  退役前56项表的100轮为
+  `executed=5600 skipped=0 failures=0 pages=133/133`；退役后的54项表单轮为
+  `executed=54 skipped=0 failures=0 pages=136/136`。active-only为`3/3`，显式Device V1 regression为
   `5/5`，均0 skip/failure且资源回到基线。
 - Active interleaving mask `7` 10轮为`executed=560 skipped=0 failures=0 pages=133/133`；EFI relocation
   active profile 2轮为`executed=112 skipped=0 failures=0 pages=133/133`。
@@ -490,7 +492,8 @@ QEMU/q35/OVMF Gate 不替代以下外部证据：
 - watch/rescan production smoke和更广CPU/mapping性能优化仍按各自roadmap推进；Phase 6 waitset/call/completion
   software/QEMU acceptance已经关闭。
 - Integration userspace复用production runtime/service组件及integration translation unit按模块拆分均已完成。
-  当前56项active表由module suites和catalog组合，后续可按authoring contract增长，不得恢复单体registry。
+  当前54项active表由module suites和catalog组合，后续可按authoring contract增长，不得恢复单体registry或
+  为已退役原型重建专属suite。
 - x86-64 integration入口、runner、guest loader、test syscall transport和QEMU backend统一位于
   `src/arch/x86_64/integration/`；`src/arch/x86_64/kernel/`只保留生产架构机制。该边界由
   `check-integration-layout`静态Gate约束。
@@ -505,7 +508,7 @@ QEMU/q35/OVMF Gate 不替代以下外部证据：
      继续留在主测试文件。
    - 新source必须加入`INTEGRATION_TEST_SRCS`，production build和release artifact中不得出现integration symbols。
 2. 建立独立waitset QEMU profile基础设施。
-   - profile拥有独立build variant、expected count和runner receipt，不增加现有56项active表。
+   - profile拥有独立build variant、expected count和runner receipt，不增加当时的56项active表。
    - 在真实waitset QEMU case落地前允许profile只承载明确的harness readiness probe，但不得把空profile计为Phase 6 acceptance。
 3. 实现ABI-neutral synthetic `waitset_core`。
    - caller提供registration/slot storage；core不创建kobject、capability、syscall、rights或public descriptor。
@@ -528,7 +531,7 @@ Endpoint/Process production adapter、notification或call/completion；这些是
 - Integration harness已进一步拆分：generic runner、flat guest image loader和x86-64 test syscall transport均为独立
   integration-only module；production build不编译这些source，原syscall override seam与dispatch顺序未改变。
 - 新增`waitset-infrastructure-only`独立build/profile/receipt，单项`1/1`、pages`133/133`。该项只证明profile与runner
-  基础设施，不计作waitset功能acceptance，也未增加active 56项表。
+  基础设施，不计作waitset功能acceptance，也未增加当时的active 56项表。
 - 新增internal caller-storage-backed`waitset_core`，未分配kobject type、syscall、rights或public descriptor。Core支持固定slot
   ADD/DELETE、single active wait、temporary multi-source participants、fresh level scan、`MORE`和copyout-style cursor commit/abort。
 - 并发复审发现并修复attach-before-arm终止竞态：source adapter现在必须在同一source lock内attach participant、检查ready并
@@ -593,7 +596,7 @@ Phase 6 call/completion已完成：
 - Reply、cancel、timeout、server-dead和server-dropped为immutable exactly-once terminal；completion read可重复。
 - GCC/Clang call host suite执行64轮reply-vs-cancel竞态并要求恰有一个winner，operation/quota/allocation回基线。
 - 独立`phase6-call-completion` QEMU profile为`2/2`；Release 10轮`20/20`、pages`133/133`。覆盖terminal
-  matrix与public submit/receive/reply/read/cancel、finite deadline和copy fault；该profile不计入active 56项或waitset profile。
+  matrix与public submit/receive/reply/read/cancel、finite deadline和copy fault；该profile不计入当时的active 56项或waitset profile。
 - `KOBJECT_TYPE_CALL_COMPLETION=28`已成为单一capability-safe call identity；caller completion与server reply
   以不相交rights引用同一object和terminal storage。
 - Endpoint已加入tagged call entry。Accepted线性化点将completion capability publication与enqueue合并；server

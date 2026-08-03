@@ -432,12 +432,12 @@ seed=4660 inject=7, 10 iterations, 4 CPU x2APIC: pages=146/146 PASS
 host unit tests: 4/4 groups PASS
 ```
 
-- IPC buffer 和 wait queue 暂不扩展；先用新的 operation reference、lock class 和
-  cancellation/retire 协议重审现有实现。
+- 当时的IPC buffer和wait queue原型暂不扩展；先用新的operation reference、lock class和
+  cancellation/retire协议重审现有实现。两套原型现已在正式Memory Slice/Endpoint/Wait Operation替代后物理退役。
 - 并行 ring-3 单元测试只能在 P0/P1 自动断言通过后启用。届时测试并行化是 Gate 的
   验证工具，不是用来代替协议设计的随机压力源。
 
-#### 2026-07-22 wait queue 生命周期迁移（进行中）
+#### 2026-07-22 wait queue 生命周期迁移（历史记录，原型已退役）
 
 - `wq_id_t` 已从永久占用的裸 slot 改为 `generation:slot`。destroy 后 slot 可以复用，
   旧 ID 不能访问新对象；generation 只在受 pool lock 保护的 create 线性化点推进。
@@ -464,10 +464,11 @@ host unit tests: 4/4 groups PASS
 git diff --check: PASS
 ```
 
-wait queue 仍处于冻结状态。当前 kernel ABI 没有 ring3 wait-queue syscall，动态测试尚未
+该阶段wait queue仍处于冻结状态。当前kernel ABI没有ring3 wait-queue syscall，动态测试当时尚未
 覆盖“线程已阻塞时并发 destroy -> 唤醒返回 `-EPIPE` -> last-reference reclaim”。恢复
 ABI 前必须用正式 capability/object 接口暴露队列，并为该路径加入多 CPU cancellation
-测试；禁止仅为测试增加绕过 capability 的临时 syscall。
+测试；禁止仅为测试增加绕过capability的临时syscall。后续正式Endpoint/Wait Operation覆盖相关
+blocking和thread-death语义后，旧实现及其专属测试已删除。
 
 同批压力还暴露并修复了一个与 wait queue 无关但属于 Gate 的 allocator 竞态：
 `buddy_free()` 原先在获取 zone lock 之前检查并设置 `PG_BUDDY`，而 allocation 的 freelist
