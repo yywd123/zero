@@ -335,8 +335,8 @@ VT-d寄存器，也不完成translation activation、blocked domain、context/IO
 这些仍是D2 consumer闭环的后续前置机制。
 
 随后完成的只读plan增量解释legacy AGAW、domain/register范围和coherency，建立全部枚举requester ownership与全RID blocked
-table布局，但不分配硬件可见页面。当前QEMU因`ECAP.C=0`被明确拒绝；非一致性table cache maintenance、离线table image、
-invalidation completion和fault readiness仍必须在首次VT-d写寄存器前分别闭合。
+table布局，但不分配硬件可见页面。x86 range cache writeback现使当前`ECAP.C=0` QEMU能形成plan ready；离线table image、
+VT-d write-buffer flush、invalidation completion和fault readiness仍必须在首次VT-d写寄存器前分别闭合。
 
 - 实现 DMA object、pin accounting、scatter/gather和direction。
 - 实现 IOMMU blocked domain、IOVA、fault和group绑定。

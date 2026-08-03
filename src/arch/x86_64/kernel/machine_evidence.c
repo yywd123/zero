@@ -1,6 +1,7 @@
 #include <kernel/machine_evidence.h>
 
 #include <kernel/apic.h>
+#include <kernel/cache.h>
 #include <kernel/cpu.h>
 #include <kernel/io.h>
 #include <kernel/log.h>
@@ -119,6 +120,8 @@ void machine_evidence_print(void) {
 	printk("machine_evidence.v1 guest.memory usable_pages=%lu page_size=%lu "
 		"physical_address_bits=%u\n", buddy_total_pages(), (uint64_t)MEM_4K,
 		g_machine_conf.physical_address_bits);
+	printk("machine_evidence.v1 guest.cache line_bytes=%u writeback=%s\n",
+		g_machine_conf.cache_line_bytes, x86_cache_writeback_method_name());
 	printk("machine_evidence.v1 guest.acpi tables=%zu apic=%u fadt=%u mcfg=%u "
 		"dmar=%u ivrs=%u\n", (size_t)uacpi_table_count(),
 		machine_evidence_acpi_table_present("APIC"),
@@ -152,9 +155,10 @@ void machine_evidence_print(void) {
 				"units=%u requesters=%u blocked_pages_per_unit=%u "
 				"translation=disabled\n", plan->unit_count,
 				plan->requester_count, VTD_BLOCKED_TABLE_PAGES);
-		else if(vtd_runtime_plan_state() == VTD_PLAN_REJECTED_NONCOHERENT)
+		else if(vtd_runtime_plan_state()
+				== VTD_PLAN_REJECTED_CACHE_MAINTENANCE)
 			printk("machine_evidence.v1 guest.vtd_plan state=rejected "
-				"reason=noncoherent-table-walk translation=disabled\n");
+				"reason=cache-maintenance-unavailable translation=disabled\n");
 		else
 			printk("machine_evidence.v1 guest.vtd_plan state=rejected "
 				"reason=unsupported translation=disabled\n");

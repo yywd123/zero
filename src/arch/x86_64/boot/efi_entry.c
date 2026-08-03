@@ -23,6 +23,7 @@
 #include <kernel/stage_hook.h>
 #include <kernel/io.h>
 #include <kernel/cpu.h>
+#include <kernel/cache.h>
 
 #include <mm/vmem.h>
 
@@ -217,7 +218,19 @@ void probe_machine_features() {
 	}
 	cpu_validate_required_features();
 	g_machine_conf.vmem_higher_half_mask = vmem_higher_half_mask;
+	x86_cache_cpuid_snapshot_t cache_snapshot = {
+		.max_basic_leaf = io_cpuid_max(0),
+	};
 	io_cpuid(1, &eax, &ebx, &ecx, &edx);
+	cache_snapshot.leaf1_ebx = ebx;
+	cache_snapshot.leaf1_edx = edx;
+	if(cache_snapshot.max_basic_leaf >= 7)
+		io_cpuid_count(7, 0, &eax, &cache_snapshot.leaf7_ebx, &ecx, &edx);
+	x86_cache_config_t cache_config;
+	if(x86_cache_config_from_cpuid(&cache_snapshot, &cache_config) == 0) {
+		g_machine_conf.cache_line_bytes = cache_config.line_size;
+		g_machine_conf.cache_writeback_method = cache_config.writeback_method;
+	}
 
 	//	检测扩展能力和物理地址宽度
 	io_cpuid(0x80000000, &eax, &ebx, &ecx, &edx);
@@ -243,6 +256,9 @@ void probe_machine_features() {
 								g_machine_conf.config0 & MC_0_PDPE1GB ? "yes" : "no");
 	printk("  physical address bits: %u\n",
 		g_machine_conf.physical_address_bits);
+	printk("  cache writeback method=%u line=%u\n",
+		g_machine_conf.cache_writeback_method,
+		g_machine_conf.cache_line_bytes);
 	printk("\n");
 }
 

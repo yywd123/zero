@@ -126,8 +126,9 @@
   production ready；旧`run-production-dmar-topology-smoke`只作为该Gate别名保留。
 - VT-d capability interpretation现已独立于DMAR parser：纯逻辑plan选择legacy 39/48-bit AGAW，要求coherent table walk、
   全局无RMRR、全部枚举PCI requester唯一归属，并冻结每unit 1张root、256张context和1张全零second-level root的全RID
-  blocked布局。该plan不分配页面也不写寄存器。当前QEMU 9.2.1 `ECAP.C=0`，因此机器证据明确记录
-  `vtd_plan state=rejected reason=noncoherent-table-walk`；在实现VT-d table cache writeback前不得绕过该拒绝。
+  blocked布局。x86现通过synthetic CPUID选择`CLWB > CLFLUSHOPT > CLFLUSH`，以overflow-safe range和前后`SFENCE`
+  提供table cache writeback，BSP发布方法且AP验证兼容。当前QEMU 9.2.1虽为`ECAP.C=0`，但`cpu=max`提供writeback，故
+  `vtd_plan state=ready`；该plan仍不分配页面、不写VT-d寄存器，也不代表blocked domain已经建立。
 - 已物理退役无production consumer的`ipcbuf`和`wqueue`原型、专属integration suite及旧scheduler condition-list
   wait/cancel字段和API。Blocking thread现在只允许通过引用计数的`wait_operation`关联；memory sharing只使用
   capability-backed memory object/slice路径。历史archive仍保留原型整改记录，不作为active机制。

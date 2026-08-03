@@ -17,6 +17,7 @@ typedef struct vtd_unit_profile {
 	uint32_t domain_count;
 	uint16_t blocked_domain_id;
 	bool coherent;
+	bool table_writeback_required;
 	bool caching_mode;
 	bool write_buffer_flush_required;
 	bool queued_invalidation_supported;
@@ -67,7 +68,7 @@ typedef struct vtd_activation_plan {
 typedef enum vtd_plan_state {
 	VTD_PLAN_UNAVAILABLE,
 	VTD_PLAN_READY,
-	VTD_PLAN_REJECTED_NONCOHERENT,
+	VTD_PLAN_REJECTED_CACHE_MAINTENANCE,
 	VTD_PLAN_REJECTED_UNSUPPORTED,
 } vtd_plan_state_t;
 

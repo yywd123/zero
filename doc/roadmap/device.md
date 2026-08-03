@@ -119,8 +119,9 @@ production不发布AHCI。该状态不代表DMA、blocked domain、translation a
 Capability snapshot之上现已建立immutable activation plan builder：首版只选择legacy 39/48-bit AGAW、4 KiB leaf策略，
 要求全部unit coherent、无RMRR且所有枚举PCI requester可唯一解析到DRHD；未来每unit预留1张root、256张context和1张
 全零blocked second-level root，从activation前覆盖全部RID。该plan不包含物理地址，不分配页面、不写`RTADDR/GCMD`。
-当前QEMU `ECAP.C=0`，因此按设计拒绝为`noncoherent-table-walk`；下一步必须先实现可审计的VT-d table cache maintenance，
-不能把CPU fence冒充为非一致性page-walk writeback。
+当前QEMU `ECAP.C=0`；x86 cache maintenance现按CPUID选择`CLWB`、`CLFLUSHOPT`或保守`CLFLUSH`，对overflow-safe range执行
+逐line writeback和前后`SFENCE`，并验证全部CPU兼容。因此当前QEMU可形成plan ready。该primitive只解决CPU dirty line写回，
+不能替代VT-d context/IOTLB invalidation、write-buffer flush或fault readiness。
 
 只实现上述ICH9 AHCI单扇区只读consumer闭环所需机制：
 

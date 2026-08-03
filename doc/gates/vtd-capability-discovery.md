@@ -14,11 +14,12 @@ hardware capability snapshot，不建立DMA containment。
 - Discovery路径不得调用`mmio_write*`，不得写`GCMD`、`RTADDR`、`CCMD`、IOTLB、fault或queued-invalidation寄存器。
 - Machine evidence逐unit记录segment、register base和raw `VER/CAP/ECAP`，summary必须保持
   `implementation=capability-only translation=disabled`。
-- Capability interpretation和activation plan属于只读纯逻辑：首版选择legacy 39/48-bit AGAW，要求`ECAP.C=1`、无RMRR并
-  证明全部枚举PCI requester唯一归属。每unit计划1张root、256张context和1张全零second-level root，覆盖全部RID；plan中
-  不保存物理页地址，也不代表table已分配。
-- `ECAP.C=0`时必须发布`state=rejected reason=noncoherent-table-walk`。普通CPU fence不构成VT-d table cache writeback；
-  在专用cache maintenance实现前不得进入table allocation或activation。
+- Capability interpretation和activation plan属于只读纯逻辑：首版选择legacy 39/48-bit AGAW，要求coherent table walk或
+  可用的显式cache maintenance、无RMRR，并证明全部枚举PCI requester唯一归属。每unit计划1张root、256张context和1张
+  全零second-level root，覆盖全部RID；plan中不保存物理页地址，也不代表table已分配。
+- `ECAP.C=0`要求架构提供显式table cache maintenance。x86按synthetic CPUID policy选择`CLWB > CLFLUSHOPT > CLFLUSH`，
+  range helper执行overflow-safe cache-line遍历和前后`SFENCE`；BSP发布选择，所有AP必须证明兼容。若method不可用则发布
+  `state=rejected reason=cache-maintenance-unavailable`。
 
 ## 自动化证据
 
@@ -27,11 +28,14 @@ hardware capability snapshot，不建立DMA containment。
 - `check-vtd-capability-source.py`禁止VT-d写路径，并锁定AHCI production prepare仍为`-ENOTSUP`、test publication仍在
   `ZERO_HOST_TEST`下、production main不发布AHCI。
 - `run-production-vtd-capability-smoke`在QEMU q35 `intel-iommu`、39-bit HAW、interrupt remapping关闭配置下要求恰好一个
-  capability-only summary、一个格式完整且`translation_enabled=0`的unit record，以及当前QEMU `ECAP.C=0`对应的
-  `noncoherent-table-walk` plan rejection，同时继续完成generic production ready。
+  capability-only summary、一个格式完整且`translation_enabled=0`的unit record、可用cache writeback evidence，以及
+  immutable legacy plan ready，同时继续完成generic production ready。
 
 ## 明确非目标
 
 本Gate不分配root/context/second-level table，不创建blocked domain，不attach requester，不执行context-cache/IOTLB
 invalidation，不处理fault，不开放DMA/pin/IOVA ABI，不开启PCI bus master，也不发布AHCI。Capability bit存在不代表对应机制
 已实现、已启用或可安全使用；本Gate不能作为D2 DMA isolation或containment证据。
+
+Cache writeback只让noncoherent IOMMU从内存观察CPU table stores，不能替代IOMMU内部context-cache/IOTLB invalidation，也不
+证明硬件表已分配或发布。

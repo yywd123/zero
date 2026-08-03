@@ -1,5 +1,7 @@
 #include <kernel/vtd.h>
 
+#include <kernel/cache.h>
+
 #include <utils/memutils.h>
 
 #define VTD_CAP_ND_MASK UINT64_C(0x7)
@@ -72,6 +74,8 @@ int vtd_interpret_unit_capability(const dmar_drhd_capability_t *raw,
 			<< (4 + 2 * (raw->capability & VTD_CAP_ND_MASK)),
 		.blocked_domain_id = 1,
 		.coherent = (raw->extended_capability & VTD_ECAP_C) != 0,
+		.table_writeback_required =
+			(raw->extended_capability & VTD_ECAP_C) == 0,
 		.caching_mode = (raw->capability & VTD_CAP_CM) != 0,
 		.write_buffer_flush_required = (raw->capability & VTD_CAP_RWBF) != 0,
 		.queued_invalidation_supported =
@@ -85,8 +89,7 @@ int vtd_interpret_unit_capability(const dmar_drhd_capability_t *raw,
 		.fault_record_count = ((raw->capability >> VTD_CAP_NFR_SHIFT)
 			& VTD_CAP_NFR_MASK) + 1,
 	};
-	if(interpreted.version_major == 0 || !interpreted.coherent)
-		return -ENOTSUP;
+	if(interpreted.version_major == 0) return -ENOTSUP;
 	int ret = select_agaw(raw->capability, host_address_width,
 		&interpreted.selected_agaw_bits, &interpreted.second_level_levels,
 		&interpreted.context_aw);
@@ -152,6 +155,9 @@ int vtd_build_activation_plan(const dmar_topology_t *topology,
 		ret = vtd_interpret_unit_capability(&capabilities->drhds[raw_index],
 			topology->host_address_width, &built.units[i]);
 		if(ret != 0) return ret;
+		if(built.units[i].table_writeback_required
+				&& !x86_cache_writeback_available())
+			return -ENOTSUP;
 		built.tables[i] = (vtd_unit_table_plan_t) {
 			.blocked_domain_id = built.units[i].blocked_domain_id,
 			.selected_agaw_bits = built.units[i].selected_agaw_bits,
@@ -201,10 +207,11 @@ void vtd_runtime_plan(const dmar_topology_t *topology,
 	memset(&runtime_plan, 0, sizeof(runtime_plan));
 	runtime_state = VTD_PLAN_REJECTED_UNSUPPORTED;
 	if(topology && capabilities
-			&& capabilities->topology_generation == topology->proof_generation)
+			&& capabilities->topology_generation == topology->proof_generation
+			&& !x86_cache_writeback_available())
 		for(size_t i = 0; i < capabilities->drhd_count; i++)
 			if((capabilities->drhds[i].extended_capability & VTD_ECAP_C) == 0) {
-				runtime_state = VTD_PLAN_REJECTED_NONCOHERENT;
+				runtime_state = VTD_PLAN_REJECTED_CACHE_MAINTENANCE;
 				break;
 			}
 }

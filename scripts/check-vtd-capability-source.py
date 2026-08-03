@@ -5,6 +5,7 @@ ROOT = pathlib.Path(__file__).resolve().parents[1]
 
 vtd_sources = (
     ROOT / "src/arch/x86_64/acpi/dmar.c",
+    ROOT / "src/arch/x86_64/kernel/cache.c",
     ROOT / "src/arch/x86_64/kernel/vtd.c",
 )
 dmar = vtd_sources[0].read_text()
@@ -40,6 +41,7 @@ for required in (
     "fault_handling_required = true",
     "invalidation_required = true",
     "bus_master_quiesce_required = true",
+    "x86_cache_writeback_available()",
 ):
     if required not in vtd_text:
         raise SystemExit(f"VT-d capability gate: plan misses {required!r}")

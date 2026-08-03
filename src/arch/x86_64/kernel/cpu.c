@@ -5,6 +5,7 @@
 #include <kernel/io.h>
 #include <kernel/intr.h>
 #include <kernel/clocksource.h>
+#include <kernel/cache.h>
 #ifdef QEMU_INTEGRATION_TEST
 #include <kernel/integration_test.h>
 #endif
@@ -113,6 +114,7 @@ cpu_t *cpu_get_by_apic_id(uint32_t apic_id) {
 
 void cpu_init_self() {
 	cpu_validate_required_features();
+	x86_cache_validate_cpu();
 	cpu_t *cpu = cpu_get_by_apic_id(apic_get_self_id());
 	if(!cpu) panic("cpu: failed to get cpu for self");
 

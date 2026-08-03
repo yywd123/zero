@@ -1,5 +1,6 @@
 #include <kernel/vtd.h>
 
+#include <kernel/cache.h>
 #include <utils/memutils.h>
 
 #include "test.h"
@@ -55,7 +56,8 @@ bool vtd_test(void) {
 	TEST_CHECK(vtd_interpret_unit_capability(&raw, 48, &profile) == -ENOTSUP);
 	raw = test_raw_capability(0, 0xfed90000, BIT(1), 48);
 	raw.extended_capability &= ~BIT(0);
-	TEST_CHECK(vtd_interpret_unit_capability(&raw, 48, &profile) == -ENOTSUP);
+	TEST_CHECK(vtd_interpret_unit_capability(&raw, 48, &profile) == 0
+		&& profile.table_writeback_required);
 	raw.extended_capability = UINT64_MAX;
 	TEST_CHECK(vtd_interpret_unit_capability(&raw, 48, &profile) == -EINVAL);
 
@@ -92,6 +94,10 @@ bool vtd_test(void) {
 		},
 	};
 	vtd_activation_plan_t plan;
+	x86_cache_set_test_config(&(x86_cache_config_t) {
+		.line_size = 64,
+		.writeback_method = X86_CACHE_WRITEBACK_CLFLUSH,
+	});
 	TEST_CHECK(vtd_build_activation_plan(&topology, &capabilities, &pci,
 		&plan) == 0);
 	TEST_CHECK(plan.topology_generation == 7 && plan.unit_count == 2
@@ -127,6 +133,12 @@ bool vtd_test(void) {
 	topology.drhds[1].include_all = false;
 	TEST_CHECK(vtd_build_activation_plan(&topology, &capabilities, &pci,
 		&unchanged) == -ENODEV
+		&& memcmp(&unchanged, &expected, sizeof(unchanged)) == 0);
+	topology.drhds[1].include_all = true;
+	capabilities.drhds[0].extended_capability &= ~BIT(0);
+	x86_cache_set_test_config(NULL);
+	TEST_CHECK(vtd_build_activation_plan(&topology, &capabilities, &pci,
+		&unchanged) == -ENOTSUP
 		&& memcmp(&unchanged, &expected, sizeof(unchanged)) == 0);
 	return true;
 }

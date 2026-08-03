@@ -13,6 +13,7 @@ bool sort_test(void);
 bool acpi_test(void);
 bool dmar_test(void);
 bool vtd_test(void);
+bool cache_test(void);
 bool boot_cmdline_test(void);
 bool igfx_test(void);
 bool pci_test(void);
@@ -66,6 +67,7 @@ int main(int argc, char **argv) {
 		{"ACPI bounds", acpi_test},
 		{"DMAR topology and capability", dmar_test},
 		{"VT-d activation plan", vtd_test},
+		{"x86 cache writeback", cache_test},
 		{"external IRQ vector allocator", external_vector_test},
 		{"address-space mapping lifetime", address_space_mapping_test},
 		{"physical resource registry", physical_resource_registry_test},

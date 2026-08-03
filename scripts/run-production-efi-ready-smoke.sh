@@ -180,7 +180,10 @@ vtd_unit_count=$(LC_ALL=C grep -a -E -c \
 	'machine_evidence\.v1 guest\.vtd_unit index=0 segment=0000 register_base=[0-9a-f]{16} ver=[0-9a-f]{8} cap=[0-9a-f]{16} ecap=[0-9a-f]{16} translation_enabled=0' \
 	"$serial_log" || true)
 vtd_plan_count=$(LC_ALL=C grep -a -c \
-	'machine_evidence.v1 guest.vtd_plan state=rejected reason=noncoherent-table-walk translation=disabled' \
+	'machine_evidence.v1 guest.vtd_plan state=ready mode=legacy units=1 ' \
+	"$serial_log" || true)
+cache_writeback_count=$(LC_ALL=C grep -a -E -c \
+	'machine_evidence\.v1 guest\.cache line_bytes=[1-9][0-9]* writeback=(clwb|clflushopt|clflush)' \
 	"$serial_log" || true)
 if [ "$marker_count" -ne 1 ] || [ "$lifecycle_marker_count" -ne 1 ] \
 		|| [ "$device_catalog_marker_count" -ne "$expected_device_markers" ] \
@@ -218,7 +221,8 @@ if [ "$marker_count" -ne 1 ] || [ "$lifecycle_marker_count" -ne 1 ] \
 			&& { [ "$dmar_parsed_count" -ne 1 ] \
 				|| [ "$dmar_capability_count" -ne 1 ] \
 				|| [ "$vtd_unit_count" -ne 1 ] \
-				|| [ "$vtd_plan_count" -ne 1 ]; }; } \
+				|| [ "$vtd_plan_count" -ne 1 ] \
+				|| [ "$cache_writeback_count" -ne 1 ]; }; } \
 		|| { [ "$dmar_topology" != 1 ] \
 			&& { [ "$dmar_parsed_count" -ne 0 ] \
 				|| [ "$dmar_capability_count" -ne 0 ] \
@@ -238,7 +242,7 @@ if [ "$marker_count" -ne 1 ] || [ "$lifecycle_marker_count" -ne 1 ] \
 		"$guest_evidence_begin" "$guest_evidence_end" >&2
 	if [ "$dmar_topology" = 1 ]; then
 		printf 'production EFI VT-d evidence:\n' >&2
-		LC_ALL=C grep -a 'machine_evidence.v1 guest.\(dmar\|vtd_\|iommu\)' \
+		LC_ALL=C grep -a 'machine_evidence.v1 guest.\(cache\|dmar\|vtd_\|iommu\)' \
 			"$serial_log" >&2 || true
 	fi
 	if [ "$adapter_regression" = 1 ]; then
@@ -311,7 +315,10 @@ vtd_unit_count=$(LC_ALL=C grep -a -E -c \
 	'machine_evidence\.v1 guest\.vtd_unit index=0 segment=0000 register_base=[0-9a-f]{16} ver=[0-9a-f]{8} cap=[0-9a-f]{16} ecap=[0-9a-f]{16} translation_enabled=0' \
 	"$serial_log" || true)
 vtd_plan_count=$(LC_ALL=C grep -a -c \
-	'machine_evidence.v1 guest.vtd_plan state=rejected reason=noncoherent-table-walk translation=disabled' \
+	'machine_evidence.v1 guest.vtd_plan state=ready mode=legacy units=1 ' \
+	"$serial_log" || true)
+cache_writeback_count=$(LC_ALL=C grep -a -E -c \
+	'machine_evidence\.v1 guest\.cache line_bytes=[1-9][0-9]* writeback=(clwb|clflushopt|clflush)' \
 	"$serial_log" || true)
 if [ "$marker_count" -ne 1 ] || [ "$lifecycle_marker_count" -ne 1 ] \
 		|| [ "$device_catalog_marker_count" -ne "$expected_device_markers" ] \
@@ -349,7 +356,8 @@ if [ "$marker_count" -ne 1 ] || [ "$lifecycle_marker_count" -ne 1 ] \
 			&& { [ "$dmar_parsed_count" -ne 1 ] \
 				|| [ "$dmar_capability_count" -ne 1 ] \
 				|| [ "$vtd_unit_count" -ne 1 ] \
-				|| [ "$vtd_plan_count" -ne 1 ]; }; } \
+				|| [ "$vtd_plan_count" -ne 1 ] \
+				|| [ "$cache_writeback_count" -ne 1 ]; }; } \
 		|| { [ "$dmar_topology" != 1 ] \
 			&& { [ "$dmar_parsed_count" -ne 0 ] \
 				|| [ "$dmar_capability_count" -ne 0 ] \
@@ -368,7 +376,7 @@ if [ "$marker_count" -ne 1 ] || [ "$lifecycle_marker_count" -ne 1 ] \
 		"$guest_evidence_begin" "$guest_evidence_end" >&2
 	if [ "$dmar_topology" = 1 ]; then
 		printf 'production EFI VT-d evidence:\n' >&2
-		LC_ALL=C grep -a 'machine_evidence.v1 guest.\(dmar\|vtd_\|iommu\)' \
+		LC_ALL=C grep -a 'machine_evidence.v1 guest.\(cache\|dmar\|vtd_\|iommu\)' \
 			"$serial_log" >&2 || true
 	fi
 	exit 1

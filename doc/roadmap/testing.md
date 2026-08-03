@@ -341,7 +341,7 @@ tests/process, scheduler, memory, endpoint, registry, device
 
 | Evidence lane | Profile / tests | Required result | Acceptance role |
 |---|---|---|---|
-| active host | `make run-unittest`, 40 groups | GCC/Clang `40/40` | current native ABI, lifetime, wait-operation/waitset/call, Device discovery/claim, VT-d plan and service regression |
+| active host | `make run-unittest`, 41 groups | GCC/Clang `41/41` | current native ABI, lifetime, wait-operation/waitset/call, Device discovery/claim, x86 cache writeback, VT-d plan and service regression |
 | V1 host supplementary | `make run-device-v1-regression-unittest`, 4 groups | `4/4` | retired Device V1 mechanism regression only; never active acceptance |
 | default active QEMU | `make run-qemu-integration`, 54 tests | `54/54`, no skip/failure on default SMP4 | current phase aggregate after obsolete `wqueue` test retirement; includes exactly three active Device epoch 1 tests |
 | active Device targeted | `make run-qemu-active-device-integration` | three named active tests pass | fast targeting only; does not replace aggregate/milestone |
