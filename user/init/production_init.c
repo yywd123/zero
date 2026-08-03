@@ -28,6 +28,10 @@
 #define PROVIDER_AUDIT_COOKIE 0x50524f5649444552ULL
 #define CLIENT_AUDIT_COOKIE 0x434c49454e543031ULL
 #define PROVIDER_SERVICE_COOKIE 0x50524f565f5631ULL
+#define PRODUCTION_SUPERVISOR_SLOT_PING 0U
+#define PRODUCTION_SUPERVISOR_SLOT_COM2 1U
+#define PRODUCTION_WAITSET_ENDPOINT_KIND 1U
+#define PRODUCTION_WAITSET_PROCESS_KIND 2U
 #define PROVIDER_ENROLLMENT_SEED 0x1000ULL
 #define PROVIDER_NONCE_SEED 0x7000ULL
 #define PRODUCTION_POLL_LIMIT 100000U
@@ -593,28 +597,38 @@ static uint64_t service_waitset_create(production_state_t *state) {
 	zero_experimental_wait_waitset_create_descriptor_t create = {
 		.size = ZERO_EXPERIMENTAL_WAIT_WAITSET_CREATE_DESCRIPTOR_SIZE,
 		.version = ZERO_EXPERIMENTAL_WAIT_ABI_EPOCH,
-		.capacity = 2,
+		.capacity = ZERO_PRODUCTION_Q35_ACCEPTANCE ? 4 : 2,
 		.rights = ZERO_EXPERIMENTAL_WAIT_WAITSET_RIGHT_CONTROL
 			| ZERO_EXPERIMENTAL_WAIT_WAITSET_RIGHT_WAIT | CAP_RIGHT_CLOSE,
 		.resource_domain = state->root_resource_domain,
 	};
 	int64_t waitset = zero_experimental_wait_waitset_create(&create);
 	if(waitset < 0) fail(51);
+	return (uint64_t)waitset;
+}
+
+static uint64_t service_waitset_registration(uint32_t slot, uint32_t kind) {
+	return ((uint64_t)slot << 32) | kind;
+}
+
+static void service_waitset_bind(production_state_t *state, uint32_t slot,
+		uint64_t request_receive, uint64_t process) {
 	zero_experimental_wait_waitset_add_descriptor_t add = {
 		.size = ZERO_EXPERIMENTAL_WAIT_WAITSET_ADD_DESCRIPTOR_SIZE,
 		.version = ZERO_EXPERIMENTAL_WAIT_ABI_EPOCH,
-		.registration_id = 1,
-		.source = state->provider.request_receive,
+		.registration_id = service_waitset_registration(slot,
+			PRODUCTION_WAITSET_ENDPOINT_KIND),
+		.source = request_receive,
 		.source_kind = ZERO_EXPERIMENTAL_WAIT_WAITSET_ENDPOINT_READABLE,
 	};
-	if(zero_experimental_wait_waitset_add((uint64_t)waitset, &add) != 0)
+	if(zero_experimental_wait_waitset_add(state->service_waitset, &add) != 0)
 		fail(52);
-	add.registration_id = 2;
-	add.source = state->provider.spawn.process_handle;
+	add.registration_id = service_waitset_registration(slot,
+		PRODUCTION_WAITSET_PROCESS_KIND);
+	add.source = process;
 	add.source_kind = ZERO_EXPERIMENTAL_WAIT_WAITSET_PROCESS_EXITED;
-	if(zero_experimental_wait_waitset_add((uint64_t)waitset, &add) != 0)
+	if(zero_experimental_wait_waitset_add(state->service_waitset, &add) != 0)
 		fail(53);
-	return (uint64_t)waitset;
 }
 
 static void service_waitset_block(production_state_t *state) {
@@ -629,11 +643,15 @@ static void service_waitset_block(production_state_t *state) {
 	if(zero_experimental_wait_waitset_wait(state->service_waitset, &wait) != 0)
 		fail(54);
 	for(uint32_t i = 0; i < wait.record_count; i++) {
-		if(records[i].registration_id == 1) {
+		uint32_t slot = (uint32_t)(records[i].registration_id >> 32);
+		uint32_t kind = (uint32_t)records[i].registration_id;
+		if(slot >= state->supervisor.slot_count) fail(56);
+		if(kind == PRODUCTION_WAITSET_ENDPOINT_KIND
+				&& slot == PRODUCTION_SUPERVISOR_SLOT_PING) {
 			int ret = zero_experimental_registry_actor_process_one(&state->actor,
 				state->provider.enrollment_identity);
 			if(ret != 0 && ret != -EAGAIN) fail(55);
-		} else if(records[i].registration_id != 2) fail(56);
+		} else if(kind != PRODUCTION_WAITSET_PROCESS_KIND) fail(56);
 	}
 }
 
@@ -2000,6 +2018,8 @@ __attribute__((noreturn)) void init_main(
 			|| supervisor_runtime_mark_published(&state->supervisor,
 				state->provider_token) != SUPERVISOR_RUNTIME_OK) fail(0x7a);
 	state->service_waitset = service_waitset_create(state);
+	service_waitset_bind(state, PRODUCTION_SUPERVISOR_SLOT_PING,
+		state->provider.request_receive, state->provider.spawn.process_handle);
 	static const char lifecycle[] = "zero: production lifecycle verified\n";
 	if(zero_syscall6(SYSCALL_DEBUG_WRITE, (uintptr_t)lifecycle,
 			sizeof(lifecycle) - 1, 0, 0, 0, 0)
