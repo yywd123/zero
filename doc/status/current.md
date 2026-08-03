@@ -399,9 +399,11 @@ QEMU/q35/OVMF Gate 不替代以下外部证据：
   编码registration，q35 personality同时绑定两slot的Registry endpoint和process；COM2未来死亡时先可重试delete旧registration，
   再进入claim cleanup和runtime restart。VGA manager status已迁到独立地址，Registry publication验证也改为按provider identity定位，
   不依赖publication数组顺序。GCC/Clang host `38/38`、repository static、Release generic/q35 smoke及Clang q35 artifact均PASS。
-- 当前resident证据只证明generation 2 process、claim、publication和supervisor监视持续存在；NASM driver处理一次U3请求后仍停在
-  release等待环，尚不能接收第二条serial请求。下一步是把Endpoint receive改为连续循环，并让endpoint shutdown或process terminate
-  成为可证明的阻塞唤醒/退出路径；完成前不得把当前状态描述为长期多请求serial service。
+- generation 2已支持连续serial请求：driver每次TX完成后发布`DEVICE_SERIAL_TX_COMPLETE`，manager确认后写回
+  `DEVICE_DRIVER_READY_ACCEPTED`，driver再发布`DEVICE_SERIAL_RECEIVE_WAITING`并回到阻塞Endpoint receive。同一generation 2 publication
+  在q35权威COM2 sink连续输出两次`uart-u3-pass\n`；runner要求U2一次、U3两次。generation 1仍在首次TX完成后直接由runtime
+  terminate，不ack回receive，避免stale client为验证旧authority失效而重发的request被再次消费。generation 2第二次TX后已明确回到
+  `RECEIVE_WAITING`，后续fault/stop使用process terminate打断阻塞receive并进入同一owner-death cleanup，不依赖共享status单独唤醒。
 - UART纵切用于检验Device、Waitset、Registry和Supervisor的真实组合；期间冻结Device epoch 1、Call、Waitset和
   通用pre-EBS机制的非必要扩张，只接受真实consumer要求的最小修正。
 - UART闭环稳定后，再以一个最小DMA隔离块设备driver为consumer进入Phase 7。先实现该纵切必需的DMA object、

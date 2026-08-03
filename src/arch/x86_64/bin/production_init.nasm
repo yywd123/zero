@@ -538,7 +538,9 @@ production_experimental_com2_child_start:
 	call .com2_registry_publish
 	test rax, rax
 	jnz .com2_fail_registry
+.com2_receive_next:
 	call .com2_receive_init
+	mov qword [DEVICE_STATUS_ADDRESS + 56], 9
 	mov eax, DEVICE_ENDPOINT_RECEIVE
 	mov rdi, [rbp + 168]
 	mov rsi, rbp
@@ -599,15 +601,12 @@ production_experimental_com2_child_start:
 	jmp .com2_fail_transmit
 .com2_tx_complete:
 	mov qword [DEVICE_STATUS_ADDRESS + 56], 8
-.com2_wait_release:
-	cmp qword [DEVICE_STATUS_ADDRESS + 56], 1
-	je .com2_released
+.com2_wait_tx_accepted:
+	cmp qword [DEVICE_STATUS_ADDRESS + 56], 2
+	je .com2_receive_next
 	mov eax, 1
 	int 0x80
-	jmp .com2_wait_release
-.com2_released:
-	xor ebx, ebx
-	jmp .com2_close
+	jmp .com2_wait_tx_accepted
 
 .com2_bad_bootstrap:
 	mov ebx, 1

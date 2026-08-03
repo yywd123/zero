@@ -54,6 +54,7 @@
 #define DEVICE_DRIVER_READY 1U
 #define DEVICE_DRIVER_READY_ACCEPTED 2U
 #define DEVICE_SERIAL_TX_COMPLETE 8U
+#define DEVICE_SERIAL_RECEIVE_WAITING 9U
 #define DEVICE_COM2_AUDIT_COOKIE 0x455850434f4d3201ULL
 #define DEVICE_VGA_AUDIT_COOKIE 0x4558505647410001ULL
 #endif
@@ -1827,11 +1828,42 @@ static int production_com2_spawn(production_state_t *state,
 	return SUPERVISOR_RUNTIME_OP_COMPLETE;
 }
 
+static void production_com2_transmit_once(production_state_t *state, bool crash) {
+	production_com2_service_t *service = state->com2_service;
+	production_device_child_t *child = &service->child;
+	volatile device_driver_status_t *status
+		= (void *)DEVICE_MANAGER_STATUS_VADDR;
+	production_child_t *serial_client = crash ? &state->com2_stale_client
+		: &(production_child_t){0};
+	(void)child_spawn(state, serial_client,
+		crash ? ZERO_EXPERIMENTAL_REGISTRY_CHILD_ROLE_SERIAL_STALE_CLIENT
+			: ZERO_EXPERIMENTAL_REGISTRY_CHILD_ROLE_SERIAL_CLIENT,
+		++state->next_client_identity, child->generation, 0, false);
+	wait_for_request(serial_client);
+	if(zero_experimental_registry_actor_process_one(&state->actor,
+			serial_client->enrollment_identity) != 0) fail(0x151);
+	if(!crash) production_child_finish(state, serial_client, CLIENT_AUDIT_COOKIE,
+		0x152);
+	uint64_t serial_deadline = device_now(0x153) + DEVICE_WAIT_NS;
+	while(status->shutdown != DEVICE_SERIAL_TX_COMPLETE) {
+		if(status->state != DEVICE_DRIVER_READY)
+			fail(0x180 + (status->error & 31));
+		if(device_now(0x154) >= serial_deadline) fail(0x155);
+		(void)zero_syscall6(SYSCALL_THREAD_YIELD, 0, 0, 0, 0, 0, 0);
+	}
+	if(crash) return;
+	status->shutdown = DEVICE_DRIVER_READY_ACCEPTED;
+	uint64_t receive_deadline = device_now(0x179) + DEVICE_WAIT_NS;
+	while(status->shutdown != DEVICE_SERIAL_RECEIVE_WAITING) {
+		if(device_now(0x17a) >= receive_deadline) fail(0x17c);
+		(void)zero_syscall6(SYSCALL_THREAD_YIELD, 0, 0, 0, 0, 0, 0);
+	}
+}
+
 static void production_com2_publish_and_transmit(production_state_t *state,
 		bool crash) {
 	production_com2_service_t *service = state->com2_service;
 	production_device_child_t *child = &service->child;
-	uint64_t generation = child->generation;
 	zero_experimental_device_receipt_status_record_t committed
 		= device_receipt_read(child->receipt, 0x137);
 	volatile device_driver_status_t *status
@@ -1866,27 +1898,9 @@ static void production_com2_publish_and_transmit(production_state_t *state,
 			child->enrollment_identity) != 0) fail(0x14f);
 	if(supervisor_runtime_mark_published(&state->supervisor, service->token)
 			!= SUPERVISOR_RUNTIME_OK) fail(0x17b);
-	production_child_t *serial_client = crash ? &state->com2_stale_client
-		: &(production_child_t){0};
-	(void)child_spawn(state, serial_client,
-		crash ? ZERO_EXPERIMENTAL_REGISTRY_CHILD_ROLE_SERIAL_STALE_CLIENT
-			: ZERO_EXPERIMENTAL_REGISTRY_CHILD_ROLE_SERIAL_CLIENT,
-		++state->next_client_identity, generation, 0, false);
-	wait_for_request(serial_client);
-	if(zero_experimental_registry_actor_process_one(&state->actor,
-			serial_client->enrollment_identity) != 0) fail(0x151);
-	if(!crash) production_child_finish(state, serial_client, CLIENT_AUDIT_COOKIE,
-		0x152);
-	uint64_t serial_deadline = device_now(0x153) + DEVICE_WAIT_NS;
-	while(status->shutdown != DEVICE_SERIAL_TX_COMPLETE) {
-		if(status->state != DEVICE_DRIVER_READY)
-			fail(0x180 + (status->error & 31));
-		if(device_now(0x154) >= serial_deadline) fail(0x155);
-		(void)zero_syscall6(SYSCALL_THREAD_YIELD, 0, 0, 0, 0, 0, 0);
-	}
-	if(crash) {
-		return;
-	}
+	production_com2_transmit_once(state, crash);
+	if(crash) return;
+	production_com2_transmit_once(state, false);
 	static const char serial_marker[] =
 		"zero: production experimental COM2 serial service verified\n";
 	if(zero_syscall6(SYSCALL_DEBUG_WRITE, (uintptr_t)serial_marker,
