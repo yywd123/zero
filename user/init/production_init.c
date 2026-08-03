@@ -30,6 +30,7 @@
 #define PROVIDER_AUDIT_COOKIE 0x50524f5649444552ULL
 #define CLIENT_AUDIT_COOKIE 0x434c49454e543031ULL
 #define PROVIDER_SERVICE_COOKIE 0x50524f565f5631ULL
+#define COM2_SERVICE_COOKIE 0x434f4d325f5631ULL
 #define PRODUCTION_SUPERVISOR_SLOT_PING 0U
 #define PRODUCTION_SUPERVISOR_SLOT_COM2 1U
 #define PRODUCTION_WAITSET_ENDPOINT_KIND 1U
@@ -453,6 +454,9 @@ static int supervisor_spawn(void *opaque,
 		const supervisor_runtime_spawn_request_t *request,
 		supervisor_runtime_spawn_result_t *out_result) {
 	production_state_t *state = opaque;
+	if(request->token.slot != PRODUCTION_SUPERVISOR_SLOT_PING
+			|| request->service_cookie != PROVIDER_SERVICE_COOKIE)
+		return -SYSCALL_EINVAL;
 	uint16_t role = request->listener_plan.previous_generation == 0
 		? ZERO_EXPERIMENTAL_REGISTRY_CHILD_ROLE_PROVIDER
 		: ZERO_EXPERIMENTAL_REGISTRY_CHILD_ROLE_PROVIDER_RESTART;
@@ -534,18 +538,32 @@ static int supervisor_unenroll(void *opaque, uint64_t identity) {
 	return status == REGISTRY_OK ? 0 : -SYSCALL_EIO;
 }
 
+static int supervisor_service_reconcile(void *opaque,
+		const supervisor_runtime_reconcile_request_t *request) {
+	production_state_t *state = opaque;
+	(void)state;
+	if(request->token.slot == PRODUCTION_SUPERVISOR_SLOT_PING
+			&& request->service_cookie == PROVIDER_SERVICE_COOKIE)
+		return SUPERVISOR_RUNTIME_OP_COMPLETE;
+#if ZERO_PRODUCTION_Q35_ACCEPTANCE
+	if(request->token.slot == PRODUCTION_SUPERVISOR_SLOT_COM2
+			&& request->service_cookie == COM2_SERVICE_COOKIE)
+		return -SYSCALL_ENOTSUP;
+#endif
+	return -SYSCALL_EINVAL;
+}
+
 static int supervisor_close(void *opaque, uint64_t handle) {
 	(void)opaque;
 	return (int)zero_cap_close(handle);
 }
 
-static void supervisor_poll_until(production_state_t *state,
+static void supervisor_poll_until(production_state_t *state, uint32_t slot_index,
 		supervisor_runtime_state_t expected) {
 	for(uint32_t i = 0; i < PRODUCTION_POLL_LIMIT; i++) {
-		uint32_t progressed;
-		if(supervisor_runtime_poll(&state->supervisor, 1, &progressed)
+		if(supervisor_runtime_step(&state->supervisor, slot_index, NULL)
 				!= SUPERVISOR_RUNTIME_OK) fail(40);
-		if(state->supervisor.slots[0].state == expected) return;
+		if(state->supervisor.slots[slot_index].state == expected) return;
 		(void)zero_syscall6(SYSCALL_THREAD_YIELD, 0, 0, 0, 0, 0, 0);
 	}
 	fail(41);
@@ -688,9 +706,10 @@ static void child_terminate(production_child_t *child, uint64_t failure) {
 
 static supervisor_runtime_token_t supervisor_wait_restart_provider(
 		production_state_t *state) {
-	supervisor_runtime_slot_t *slot = &state->supervisor.slots[0];
+	supervisor_runtime_slot_t *slot
+		= &state->supervisor.slots[PRODUCTION_SUPERVISOR_SLOT_PING];
 	supervisor_runtime_token_t token = {
-		.slot = 0,
+		.slot = PRODUCTION_SUPERVISOR_SLOT_PING,
 		.incarnation = slot->incarnation,
 	};
 	if(supervisor_runtime_fault(&state->supervisor, token,
@@ -717,15 +736,15 @@ static supervisor_runtime_token_t supervisor_wait_restart_provider(
 
 static void supervisor_finish_restart_provider(production_state_t *state,
 		supervisor_runtime_token_t token) {
-	supervisor_runtime_slot_t *slot = &state->supervisor.slots[0];
-	(void)token;
-	supervisor_poll_until(state, SUPERVISOR_RUNTIME_STOPPED);
+	supervisor_runtime_slot_t *slot = &state->supervisor.slots[token.slot];
+	supervisor_poll_until(state, token.slot, SUPERVISOR_RUNTIME_STOPPED);
 	actor_cleanup_drain(state, 0x74);
 	if(slot->occupied || slot->process_handle != 0) fail(0x76);
 }
 
 static void supervisor_provider_dead_only(production_state_t *state) {
-	supervisor_runtime_slot_t *slot = &state->supervisor.slots[0];
+	supervisor_runtime_slot_t *slot
+		= &state->supervisor.slots[PRODUCTION_SUPERVISOR_SLOT_PING];
 	for(uint32_t i = 0; i < PRODUCTION_POLL_LIMIT; i++) {
 		uint32_t progressed;
 		if(supervisor_runtime_poll(&state->supervisor, 1, &progressed)
@@ -1982,6 +2001,7 @@ __attribute__((noreturn)) void init_main(
 		.process_wait_poll = supervisor_wait_poll,
 		.process_terminate = supervisor_terminate,
 		.registry_provider_dead = supervisor_provider_dead,
+		.service_reconcile = supervisor_service_reconcile,
 		.registry_unenroll = supervisor_unenroll,
 		.close_handle = supervisor_close,
 		.orphan_reconcile = supervisor_orphan,
@@ -1998,10 +2018,12 @@ __attribute__((noreturn)) void init_main(
 	};
 	if(supervisor_runtime_init(&state->supervisor, &config, &ops, state)
 			!= SUPERVISOR_RUNTIME_OK
-			|| supervisor_runtime_start(&state->supervisor, 0,
+			|| supervisor_runtime_start(&state->supervisor,
+				PRODUCTION_SUPERVISOR_SLOT_PING,
 				PROVIDER_SERVICE_COOKIE, &state->provider_token)
 				!= SUPERVISOR_RUNTIME_OK) fail(4);
-	supervisor_poll_until(state, SUPERVISOR_RUNTIME_RUNNING_UNPUBLISHED);
+	supervisor_poll_until(state, PRODUCTION_SUPERVISOR_SLOT_PING,
+		SUPERVISOR_RUNTIME_RUNNING_UNPUBLISHED);
 	wait_for_request(&state->provider);
 	if(zero_experimental_registry_actor_process_one(&state->actor,
 			state->provider.enrollment_identity) != 0
@@ -2016,7 +2038,8 @@ __attribute__((noreturn)) void init_main(
 	if(supervisor_runtime_fault(&state->supervisor, state->provider_token,
 			SUPERVISOR_EXIT_REASON_TERMINATED) != SUPERVISOR_RUNTIME_OK)
 		fail(7);
-	supervisor_poll_until(state, SUPERVISOR_RUNTIME_RUNNING_UNPUBLISHED);
+	supervisor_poll_until(state, PRODUCTION_SUPERVISOR_SLOT_PING,
+		SUPERVISOR_RUNTIME_RUNNING_UNPUBLISHED);
 	wait_for_request(&state->provider);
 	if(zero_experimental_registry_actor_process_one(&state->actor,
 			state->provider.enrollment_identity) != 0
@@ -2034,10 +2057,12 @@ __attribute__((noreturn)) void init_main(
 	child_terminate(&state->client, 0x67);
 	production_child_finish(state, &state->client, CLIENT_AUDIT_COOKIE, 0x68);
 	supervisor_finish_restart_provider(state, restart_token);
-	if(supervisor_runtime_start(&state->supervisor, 0,
+	if(supervisor_runtime_start(&state->supervisor,
+			PRODUCTION_SUPERVISOR_SLOT_PING,
 			PROVIDER_SERVICE_COOKIE, &state->provider_token)
 			!= SUPERVISOR_RUNTIME_OK) fail(0x79);
-	supervisor_poll_until(state, SUPERVISOR_RUNTIME_RUNNING_UNPUBLISHED);
+	supervisor_poll_until(state, PRODUCTION_SUPERVISOR_SLOT_PING,
+		SUPERVISOR_RUNTIME_RUNNING_UNPUBLISHED);
 	wait_for_request(&state->provider);
 	if(zero_experimental_registry_actor_process_one(&state->actor,
 			state->provider.enrollment_identity) != 0
