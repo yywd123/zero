@@ -390,12 +390,18 @@ QEMU/q35/OVMF Gate 不替代以下外部证据：
   旧client只在原listener返回closed/revoked错误后退出。随后同一COM2构造路径重新claim并以expected previous generation 1
   发布generation 2，新client要求minimum generation 2并输出`uart-u3-pass\n`。q35权威COM2 sink要求两条payload各恰好一次，
   generic personality要求均不存在。
-- resident supervisor迁移的通用基础已建立：`supervisor_runtime`在Registry provider-dead之后、unenroll之前提供可选的
-  slot-aware `service_reconcile` hook；Device claim spawn helper可在ownership transfer后等待owner-death terminal并按
-  receipt forget/close、control close、status unmap/close顺序可重试回收，且绝不发送control revoke。当前U3真实路径已改用
-  该helper，GCC/Clang host `38/38`及generic/q35 production smoke保持PASS。
-- 下一步将两代演示收敛为长期resident supervisor管理：把COM2 process/claim/Registry cleanup纳入统一runtime slot，补连续请求、
-  backoff/restart budget和production resident waitset，而不是继续扩展boot-time顺序smoke。
+- COM2两代现已纳入统一`supervisor_runtime` slot 1：runtime listener plan权威生成generation 1/2及enrollment identity；
+  generation 1经`supervisor_runtime_fault()`触发process terminate、Registry provider-dead、slot-aware `service_reconcile`、
+  Registry unenroll及自动重启。`service_reconcile`等待既有owner-death terminal reason 6，再按receipt forget/close、control close、
+  status unmap/close顺序可重试回收，绝不发送control revoke；runtime单独拥有process及spawn cleanup debts，避免双重关闭。
+- generation 2完成`uart-u3-pass\n`后不再执行control revoke、status release或process close，COM2 process、Device claim及
+  `serial/com2` generation 2 publication保持resident，并与ping provider共同受双slot runtime监视。production waitset按slot/kind
+  编码registration，q35 personality同时绑定两slot的Registry endpoint和process；COM2未来死亡时先可重试delete旧registration，
+  再进入claim cleanup和runtime restart。VGA manager status已迁到独立地址，Registry publication验证也改为按provider identity定位，
+  不依赖publication数组顺序。GCC/Clang host `38/38`、repository static、Release generic/q35 smoke及Clang q35 artifact均PASS。
+- 当前resident证据只证明generation 2 process、claim、publication和supervisor监视持续存在；NASM driver处理一次U3请求后仍停在
+  release等待环，尚不能接收第二条serial请求。下一步是把Endpoint receive改为连续循环，并让endpoint shutdown或process terminate
+  成为可证明的阻塞唤醒/退出路径；完成前不得把当前状态描述为长期多请求serial service。
 - UART纵切用于检验Device、Waitset、Registry和Supervisor的真实组合；期间冻结Device epoch 1、Call、Waitset和
   通用pre-EBS机制的非必要扩张，只接受真实consumer要求的最小修正。
 - UART闭环稳定后，再以一个最小DMA隔离块设备driver为consumer进入Phase 7。先实现该纵切必需的DMA object、
