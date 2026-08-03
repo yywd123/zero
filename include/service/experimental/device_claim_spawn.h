@@ -7,6 +7,7 @@ typedef struct device_claim_spawn_outputs {
 	uint64_t bundle;
 	uint64_t pio;
 	uint64_t irq;
+	uint64_t mmio;
 } device_claim_spawn_outputs_t;
 
 enum {

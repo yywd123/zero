@@ -50,7 +50,8 @@ Experimental Device ABI。
 ### D1：Phase 7入口准备
 
 当前进度：持久化`spawn_transaction`、Device claim step接口、Supervisor双slot非阻塞推进、COM2持久化service
-record及其pre-start/post-start补偿已完成；VGA one-shot adapter错误收口与首个DMA block consumer需求冻结仍待完成。
+record及其pre-start/post-start补偿已完成；VGA one-shot adapter已复用同一spawn/claim事务完成可恢复错误补偿。D1仅剩首个
+DMA block consumer需求冻结。
 
 状态：`NEXT`
 

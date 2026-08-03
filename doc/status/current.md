@@ -385,8 +385,12 @@ QEMU/q35/OVMF Gate 不替代以下外部证据：
   reconcile、Registry unenroll、handle close顺序清理。Registry publication generation与Supervisor incarnation已解耦。
   独立`run-production-q35-adapter-regression`在隔离artifact中各注入一次pre-start和post-start故障，验证清理后继续完成
   三代COM2、VGA及production ready；默认generic/q35 artifact不含注入marker。
-- D1尚未完成的边界是VGA one-shot adapter可恢复错误清理，以及冻结首个DMA block consumer的BAR、IRQ、DMA
-  direction/segment、requester identity及reset/quiesce需求；在此之前不进入D2实现。
+- VGA保持one-shot而未增加Supervisor slot；其process/thread/memory构造改由`spawn_transaction`记账，MMIO claim复用
+  `device_claim_spawn`。任一操作错误先按claim是否已transfer选择abort或owner-death cleanup，再终止/等待process并清理
+  spawn ledger、status mapping和device view；补偿成功后production继续，补偿债务无法清零则fail-stop。隔离adapter
+  regression在VGA thread已启动且claim已transfer后注入失败，要求VGA cleanup marker、COM2精确字节和最终production ready。
+- D1仅剩冻结首个DMA block consumer的BAR、IRQ、DMA direction/segment、requester identity及reset/quiesce需求；完成前不进入
+  D2实现。
 - 当前简单单资源或`1 PIO + 1 GSI IRQ`的非DMA设备可以沿同一workflow扩展；一般PCI/DMA设备仍受每类最多一个
   resource object、profile必须覆盖全部view resource、单成员safe group、ISA/GSI-only IRQ、UC-only MMIO、无受控PCI config、
   无MSI/MSI-X及无DMA/IOMMU object限制。Bochs VGA只证明已审计单页MMIO profile，不外推为任意PCI BAR支持。

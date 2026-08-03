@@ -65,8 +65,12 @@ int device_claim_spawn_prepare_step(device_claim_spawn_state_t *state,
 		error = ops->proposal_parse(ops_context, state->proposal, &state->receipt,
 			&state->control, &state->outputs);
 		if(error != 0 || state->receipt == 0 || state->control == 0
-				|| state->outputs.bundle == 0 || state->outputs.pio == 0
-				|| state->outputs.irq == 0) return error != 0 ? error : -1;
+				|| state->outputs.bundle == 0
+				|| !((state->outputs.mmio != 0 && state->outputs.pio == 0
+					&& state->outputs.irq == 0)
+					|| (state->outputs.mmio == 0 && state->outputs.pio != 0
+						&& state->outputs.irq != 0)))
+			return error != 0 ? error : -1;
 		state->stage = DEVICE_CLAIM_SPAWN_COMMIT;
 		return DEVICE_CLAIM_SPAWN_PENDING;
 	case DEVICE_CLAIM_SPAWN_COMMIT:

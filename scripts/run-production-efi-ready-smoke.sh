@@ -31,7 +31,11 @@ adapter_restart_marker='zero: production adapter COM2 recovery incarnation start
 adapter_claim_marker='zero: production adapter COM2 recovery claim prepared'
 adapter_spawn_marker='zero: production adapter COM2 recovery spawn complete'
 adapter_enroll_marker='zero: production adapter COM2 recovery enrollment complete'
+adapter_vga_failure_marker='zero: production adapter injected VGA post-start failure'
+adapter_vga_cleanup_marker='zero: production adapter VGA cleanup complete'
 adapter_regression=${ZERO_PRODUCTION_ADAPTER_REGRESSION:-0}
+expected_vga_markers=$expected_device_markers
+if [ "$adapter_regression" = 1 ]; then expected_vga_markers=0; fi
 
 count_marker() {
 	tr -d '\r' < "$serial_log" | awk -v marker="$1" '
@@ -156,6 +160,8 @@ adapter_restart_marker_count=$(count_marker "$adapter_restart_marker")
 adapter_claim_marker_count=$(count_marker "$adapter_claim_marker")
 adapter_spawn_marker_count=$(count_marker "$adapter_spawn_marker")
 adapter_enroll_marker_count=$(count_marker "$adapter_enroll_marker")
+adapter_vga_failure_marker_count=$(count_marker "$adapter_vga_failure_marker")
+adapter_vga_cleanup_marker_count=$(count_marker "$adapter_vga_cleanup_marker")
 guest_evidence_begin=$(LC_ALL=C grep -a -c \
 	'machine_evidence.v1 guest.begin ' "$serial_log" || true)
 guest_evidence_end=$(LC_ALL=C grep -a -c \
@@ -166,7 +172,7 @@ if [ "$marker_count" -ne 1 ] || [ "$lifecycle_marker_count" -ne 1 ] \
 		|| [ "$com2_ready_marker_count" -ne "$expected_device_markers" ] \
 		|| [ "$com2_service_marker_count" -ne "$expected_device_markers" ] \
 		|| ! com2_exact \
-		|| [ "$vga_marker_count" -ne "$expected_device_markers" ] \
+		|| [ "$vga_marker_count" -ne "$expected_vga_markers" ] \
 		|| [ "$denied_marker_count" -ne 0 ] \
 		|| { [ "$adapter_regression" = 1 ] \
 			&& { [ "$adapter_pre_marker_count" -ne 1 ] \
@@ -176,7 +182,9 @@ if [ "$marker_count" -ne 1 ] || [ "$lifecycle_marker_count" -ne 1 ] \
 				|| [ "$adapter_restart_marker_count" -ne 3 ] \
 				|| [ "$adapter_claim_marker_count" -ne 3 ] \
 				|| [ "$adapter_spawn_marker_count" -ne 3 ] \
-				|| [ "$adapter_enroll_marker_count" -ne 3 ]; }; } \
+				|| [ "$adapter_enroll_marker_count" -ne 3 ] \
+				|| [ "$adapter_vga_failure_marker_count" -ne 1 ] \
+				|| [ "$adapter_vga_cleanup_marker_count" -ne 1 ]; }; } \
 		|| { [ "$adapter_regression" != 1 ] \
 			&& { [ "$adapter_pre_marker_count" -ne 0 ] \
 				|| [ "$adapter_post_marker_count" -ne 0 ] \
@@ -185,7 +193,9 @@ if [ "$marker_count" -ne 1 ] || [ "$lifecycle_marker_count" -ne 1 ] \
 				|| [ "$adapter_restart_marker_count" -ne 0 ] \
 				|| [ "$adapter_claim_marker_count" -ne 0 ] \
 				|| [ "$adapter_spawn_marker_count" -ne 0 ] \
-				|| [ "$adapter_enroll_marker_count" -ne 0 ]; }; } \
+				|| [ "$adapter_enroll_marker_count" -ne 0 ] \
+				|| [ "$adapter_vga_failure_marker_count" -ne 0 ] \
+				|| [ "$adapter_vga_cleanup_marker_count" -ne 0 ]; }; } \
 		|| [ "$guest_evidence_begin" -ne 1 ] \
 		|| [ "$guest_evidence_end" -ne 1 ]; then
 	printf 'production EFI marker mismatch: ready=%s lifecycle=%s device-catalog=%s experimental-com2=%s experimental-com2-ready=%s experimental-com2-service=%s com2-exact=%s experimental-vga=%s denied-child=%s adapter-pre=%s adapter-post=%s\n' \
@@ -255,6 +265,8 @@ adapter_restart_marker_count=$(count_marker "$adapter_restart_marker")
 adapter_claim_marker_count=$(count_marker "$adapter_claim_marker")
 adapter_spawn_marker_count=$(count_marker "$adapter_spawn_marker")
 adapter_enroll_marker_count=$(count_marker "$adapter_enroll_marker")
+adapter_vga_failure_marker_count=$(count_marker "$adapter_vga_failure_marker")
+adapter_vga_cleanup_marker_count=$(count_marker "$adapter_vga_cleanup_marker")
 guest_evidence_begin=$(LC_ALL=C grep -a -c \
 	'machine_evidence.v1 guest.begin ' "$serial_log" || true)
 guest_evidence_end=$(LC_ALL=C grep -a -c \
@@ -265,7 +277,7 @@ if [ "$marker_count" -ne 1 ] || [ "$lifecycle_marker_count" -ne 1 ] \
 		|| [ "$com2_ready_marker_count" -ne "$expected_device_markers" ] \
 		|| [ "$com2_service_marker_count" -ne "$expected_device_markers" ] \
 		|| ! com2_exact \
-		|| [ "$vga_marker_count" -ne "$expected_device_markers" ] \
+		|| [ "$vga_marker_count" -ne "$expected_vga_markers" ] \
 		|| [ "$denied_marker_count" -ne 0 ] \
 		|| { [ "$adapter_regression" = 1 ] \
 			&& { [ "$adapter_pre_marker_count" -ne 1 ] \
@@ -275,7 +287,9 @@ if [ "$marker_count" -ne 1 ] || [ "$lifecycle_marker_count" -ne 1 ] \
 				|| [ "$adapter_restart_marker_count" -ne 3 ] \
 				|| [ "$adapter_claim_marker_count" -ne 3 ] \
 				|| [ "$adapter_spawn_marker_count" -ne 3 ] \
-				|| [ "$adapter_enroll_marker_count" -ne 3 ]; }; } \
+				|| [ "$adapter_enroll_marker_count" -ne 3 ] \
+				|| [ "$adapter_vga_failure_marker_count" -ne 1 ] \
+				|| [ "$adapter_vga_cleanup_marker_count" -ne 1 ]; }; } \
 		|| { [ "$adapter_regression" != 1 ] \
 			&& { [ "$adapter_pre_marker_count" -ne 0 ] \
 				|| [ "$adapter_post_marker_count" -ne 0 ] \
@@ -284,7 +298,9 @@ if [ "$marker_count" -ne 1 ] || [ "$lifecycle_marker_count" -ne 1 ] \
 				|| [ "$adapter_restart_marker_count" -ne 0 ] \
 				|| [ "$adapter_claim_marker_count" -ne 0 ] \
 				|| [ "$adapter_spawn_marker_count" -ne 0 ] \
-				|| [ "$adapter_enroll_marker_count" -ne 0 ]; }; } \
+				|| [ "$adapter_enroll_marker_count" -ne 0 ] \
+				|| [ "$adapter_vga_failure_marker_count" -ne 0 ] \
+				|| [ "$adapter_vga_cleanup_marker_count" -ne 0 ]; }; } \
 		|| [ "$guest_evidence_begin" -ne 1 ] \
 		|| [ "$guest_evidence_end" -ne 1 ]; then
 	printf 'production EFI marker count changed: ready=%s lifecycle=%s device-catalog=%s experimental-com2=%s experimental-com2-ready=%s experimental-com2-service=%s com2-exact=%s experimental-vga=%s denied-child=%s\n' \

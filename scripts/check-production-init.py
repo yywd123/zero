@@ -8,12 +8,13 @@ def fail(message: str) -> None:
     raise SystemExit(f"production init artifact gate: {message}")
 
 
-if len(sys.argv) != 4:
-    fail("usage: check-production-init.py ELF BIN PROFILE")
+if len(sys.argv) not in (4, 5):
+    fail("usage: check-production-init.py ELF BIN PROFILE [ADAPTER_INJECT_MASK]")
 
 elf = pathlib.Path(sys.argv[1])
 binary = pathlib.Path(sys.argv[2])
 profile = sys.argv[3]
+adapter_inject_mask = int(sys.argv[4], 0) if len(sys.argv) == 5 else 0
 if profile not in ("generic", "q35-acceptance"):
     fail(f"unknown profile {profile}")
 program_headers = subprocess.check_output(
@@ -106,12 +107,24 @@ device_markers = (
     b"zero: production experimental COM2 claim verified\n",
     b"zero: production experimental COM2 driver READY verified\n",
     b"zero: production experimental COM2 serial service verified\n",
-    b"zero: production experimental VGA claim verified\n",
 )
 expected_device_markers = 1 if profile == "q35-acceptance" else 0
 for marker in device_markers:
     if flat.count(marker) != expected_device_markers:
         fail(f"profile {profile} has invalid device acceptance marker count")
+vga_marker_count = 0 if adapter_inject_mask & 4 else expected_device_markers
+if flat.count(b"zero: production experimental VGA claim verified\n") != vga_marker_count:
+    fail(f"profile {profile} has invalid VGA acceptance marker count")
+adapter_markers = (
+    (b"zero: production adapter injected COM2 pre-start failure\n", 1),
+    (b"zero: production adapter injected COM2 post-start failure\n", 2),
+    (b"zero: production adapter injected VGA post-start failure\n", 4),
+    (b"zero: production adapter VGA cleanup complete\n", 4),
+)
+for marker, bit in adapter_markers:
+    expected = 1 if adapter_inject_mask & bit else 0
+    if flat.count(marker) != expected:
+        fail(f"profile {profile} has invalid adapter injection marker count")
 q35_symbols = (
     "production_experimental_com2_child_start",
     "production_experimental_vga_child_start",

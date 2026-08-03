@@ -32,6 +32,7 @@ typedef struct claim_fake {
 	uint32_t fail_terminal_wait_count;
 	uint32_t fail_proposal_close_count;
 	uint32_t fail_receipt_close_count;
+	bool mmio_outputs;
 } claim_fake_t;
 
 static int fake_status_create(void *opaque, uint64_t *out_memory) {
@@ -75,11 +76,13 @@ static int fake_proposal_parse(void *opaque, uint64_t proposal,
 	if(proposal != 12 || !fake->proposal_live) return -17;
 	*out_receipt = 13;
 	*out_control = 14;
-	*out_outputs = (device_claim_spawn_outputs_t) {
-		.bundle = 15,
-		.pio = 16,
-		.irq = 17,
-	};
+	*out_outputs = fake->mmio_outputs
+		? (device_claim_spawn_outputs_t) { .bundle = 15, .mmio = 18 }
+		: (device_claim_spawn_outputs_t) {
+			.bundle = 15,
+			.pio = 16,
+			.irq = 17,
+		};
 	return fake->fail_stage == CLAIM_FAIL_PARSE ? -18 : 0;
 }
 
@@ -343,8 +346,21 @@ static bool reentrant_prepare_test(void) {
 	return true;
 }
 
+static bool mmio_prepare_test(void) {
+	claim_fake_t fake = { .mmio_outputs = true };
+	device_claim_spawn_state_t state;
+	device_claim_spawn_init(&state);
+	device_claim_spawn_outputs_t outputs;
+	TEST_CHECK(device_claim_spawn_prepare(&state, &fake_ops, &fake, 21, 22,
+		&outputs) == 0 && outputs.bundle == 15 && outputs.mmio == 18
+		&& outputs.pio == 0 && outputs.irq == 0);
+	TEST_CHECK(device_claim_spawn_abort(&state, &fake_ops, &fake) == 0
+		&& fake.revoke_calls == 1 && no_live_resources(&fake, &state));
+	return true;
+}
+
 bool device_claim_spawn_test(void) {
 	return prepare_failure_matrix_test() && abort_retry_test()
 		&& ownership_transfer_test() && owner_death_cleanup_test()
-		&& reentrant_prepare_test();
+		&& reentrant_prepare_test() && mmio_prepare_test();
 }

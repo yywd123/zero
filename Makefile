@@ -424,7 +424,7 @@ $(PRODUCTION_INIT_BIN): $(PRODUCTION_INIT_ELF)
 	@mkdir -p $(dir $@)
 	@$(OBJCOPY) -O binary $< $@
 	@python3 scripts/check-production-init.py $(PRODUCTION_INIT_ELF) $@ \
-		$(PRODUCTION_INIT_PROFILE)
+		$(PRODUCTION_INIT_PROFILE) $(PRODUCTION_ADAPTER_INJECT_MASK)
 
 $(REGISTRY_BROKER_START_OBJ): \
 		src/arch/$(ARCH)/bin/integration/registry/ring3_registry_broker.nasm \

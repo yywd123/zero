@@ -209,7 +209,7 @@ run-production-q35-acceptance-smoke:
 
 run-production-q35-adapter-regression:
 	@ZERO_PRODUCTION_ADAPTER_REGRESSION=1 $(MAKE) \
-		PRODUCTION_INIT_PROFILE=q35-acceptance PRODUCTION_ADAPTER_INJECT_MASK=3 \
+		PRODUCTION_INIT_PROFILE=q35-acceptance PRODUCTION_ADAPTER_INJECT_MASK=7 \
 		run-production-ready-smoke
 
 run-production-efi-ready-smoke: run-production-ready-smoke
