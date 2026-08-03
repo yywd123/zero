@@ -53,3 +53,6 @@ QEMU AHCI 能响应 ST/FRE clear，无法稳定模拟“控制器永久保持 CR
 `port_release_dma_buffers()` 的第二次有界 quiesce 仍失败时只验证代码上的 fail-stop 分支，
 尚无真实硬件/故障设备执行证据。正式块服务或真实硬件支持不得以本 Gate 替代 IOMMU、HBA
 reset、IRQ drain、remove/shutdown 与掉电测试。
+
+D2首个DMA consumer已冻结为独立次级ICH9 AHCI的单扇区只读service；其IOMMU/requester、fault、restart和revoke Gate见
+[`d2-ahci-dma-isolation.md`](d2-ahci-dma-isolation.md)。两条Gate不能互相替代。

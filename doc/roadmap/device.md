@@ -50,10 +50,10 @@ Experimental Device ABI。
 ### D1：Phase 7入口准备
 
 当前进度：持久化`spawn_transaction`、Device claim step接口、Supervisor双slot非阻塞推进、COM2持久化service
-record及其pre-start/post-start补偿已完成；VGA one-shot adapter已复用同一spawn/claim事务完成可恢复错误补偿。D1仅剩首个
-DMA block consumer需求冻结。
+record及其pre-start/post-start补偿已完成；VGA one-shot adapter已复用同一spawn/claim事务完成可恢复错误补偿。首个DMA
+block consumer需求已冻结为独立次级QEMU ICH9 AHCI单扇区只读service。
 
-状态：`NEXT`
+状态：`COMPLETED`
 
 目标是在引入DMA authority前消除会阻塞慢设备构造和多设备并发的基础限制：
 
@@ -74,11 +74,40 @@ DMA block consumer需求冻结。
 - 至少两个Supervisor slot在其中一个device prepare长期pending时仍能推进请求和process death。
 - 首个DMA consumer需求文档获得review，所有新增ABI surface都能追溯到具体安全需求。
 
+#### D1冻结consumer：ICH9 AHCI单扇区只读service
+
+首个D2 consumer固定为QEMU q35上显式添加的独立次级`ich9-ahci` function，不使用默认southbridge
+`0000:00:1f.2`。acceptance lane预期将其固定在`0000:00:04.0`、segment 0、requester ID `0x0020`，并要求trusted
+topology计算出的minimum safe group恰好只有该function；任一结果不符都拒绝claim，不能由driver提交BDF/requester作为authority。
+
+冻结的最小功能面：
+
+- identity为`8086:2922`和PCI class/subclass/prog-if `01/06/01`；只授予BAR5一页`0x1000` UC、RW、NX MMIO，BAR4和
+  raw PCI config不授予driver。
+- 只使用port 0、slot 0、非NCQ polling；`GHC.IE=0`、`PxIE=0`，不申请INTx、MSI或MSI-X资源。
+- startup执行一次`IDENTIFY DEVICE`；service只接受LBA48 `READ DMA EXT`，每次恰好一个512-byte sector、一个PRDT和一个
+  active request，不支持write、flush、discard、hotplug或多port。
+- IOVA仅使用低4 GiB、4 KiB页粒度。持久DMA角色只有command list `1024/1024`、received FIS `256/256`、command table
+  `256/256`和一个4 KiB data page；data command只允许修改该页`[0, 511]`，其余字节由canary Gate验证。
+- direction固定为command table `memory-to-device`、received FIS和read data `device-to-memory`、command list
+  `bidirectional`。direction是IOMMU permission，不是日志metadata。
+- 无IOMMU时D2 claim必须拒绝，PCI bus master不得开启，BAR不得安装到不可信driver；D2不提供
+  `TRUSTED_UNISOLATED` fallback。
+- bus master只能在blocked domain、requester attach、全部IOVA map和IOTLB completion之后最后开启。revoke时先阻止driver
+  继续执行或撤销其BAR访问，再mask interrupt、关闭并readback bus master、停止/reset HBA、block/detach requester、等待
+  IOTLB completion，最后才unmap、unpin并发布terminal receipt。
+- 不能证明requester deny-all、IOTLB completion或bus-master disable时必须quarantine/fail-stop并保留pins，不能伪装
+  `TERMINAL_RELEASED`。
+
+详细数值约束、fault record、reset/quiesce顺序、正负测试矩阵和明确非目标见
+[`../gates/d2-ahci-dma-isolation.md`](../gates/d2-ahci-dma-isolation.md)。该冻结只确定consumer安全需求，不冻结DMA/IOMMU
+syscall编号、rights位或wire record布局。
+
 ### D2：首个DMA隔离consumer
 
-状态：`PLANNED`
+状态：`NEXT`
 
-只实现首个consumer闭环所需机制：
+只实现上述ICH9 AHCI单扇区只读consumer闭环所需机制：
 
 - DMA object、page pin accounting、direction、bounded scatter/gather和owner/claim generation绑定。
 - blocked IOMMU domain、IOVA allocation/map/unmap、IOTLB flush、requester attach和IOMMU fault record。

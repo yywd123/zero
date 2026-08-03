@@ -389,8 +389,10 @@ QEMU/q35/OVMF Gate 不替代以下外部证据：
   `device_claim_spawn`。任一操作错误先按claim是否已transfer选择abort或owner-death cleanup，再终止/等待process并清理
   spawn ledger、status mapping和device view；补偿成功后production继续，补偿债务无法清零则fail-stop。隔离adapter
   regression在VGA thread已启动且claim已transfer后注入失败，要求VGA cleanup marker、COM2精确字节和最终production ready。
-- D1仅剩冻结首个DMA block consumer的BAR、IRQ、DMA direction/segment、requester identity及reset/quiesce需求；完成前不进入
-  D2实现。
+- D1已完成。首个DMA block consumer冻结为独立次级QEMU ICH9 AHCI `0000:00:04.0`、port 0、polling、slot 0、单PRDT、
+  固定512-byte只读service；只授予BAR5和受控PCI config，使用低4 GiB direction-bounded IOVA，要求singleton safe group和
+  active IOMMU。无IOMMU拒绝claim；revoke在unpin前必须证明driver BAR access停止、bus master关闭、requester deny-all及
+  IOTLB completion。完整约束和Gate见`doc/gates/d2-ahci-dma-isolation.md`，D2可以开始但不得扩大到通用AHCI/NVMe。
 - 当前简单单资源或`1 PIO + 1 GSI IRQ`的非DMA设备可以沿同一workflow扩展；一般PCI/DMA设备仍受每类最多一个
   resource object、profile必须覆盖全部view resource、单成员safe group、ISA/GSI-only IRQ、UC-only MMIO、无受控PCI config、
   无MSI/MSI-X及无DMA/IOMMU object限制。Bochs VGA只证明已审计单页MMIO profile，不外推为任意PCI BAR支持。
