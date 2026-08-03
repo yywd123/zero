@@ -18,6 +18,7 @@ com2_ready_marker='zero: production experimental COM2 driver READY verified'
 com2_service_marker='zero: production experimental COM2 serial service verified'
 com2_payload_u2='uart-u2-pass'
 com2_payload_u3='uart-u3-pass'
+com2_payload_u4='uart-u4'
 vga_marker='zero: production experimental VGA claim verified'
 denied_marker='zero: unauthorized child debug marker'
 
@@ -29,12 +30,22 @@ count_marker() {
 	'
 }
 
-count_com2_payload() {
-	[ -f "$com2_log" ] || { printf '0\n'; return; }
-	tr -d '\r' < "$com2_log" | awk -v payload="$1" '
-		$0 == payload { count++ }
-		END { print count + 0 }
-	'
+com2_exact() {
+	[ -f "$com2_log" ] || { [ "$profile" = generic ]; return; }
+	if [ "$profile" = generic ]; then
+		! LC_ALL=C grep -a -q 'uart-' "$com2_log"
+		return
+	fi
+	actual_size=$(wc -c < "$com2_log")
+	expected_size=$(wc -c < "$expected_com2_log")
+	[ "$actual_size" -ge "$expected_size" ] || return 1
+	prefix_size=$((actual_size - expected_size))
+	dd if="$com2_log" of="$run_dir/com2-prefix.log" bs=1 count="$prefix_size" \
+		status=none
+	dd if="$com2_log" of="$run_dir/com2-service.log" bs=1 skip="$prefix_size" \
+		status=none
+	! LC_ALL=C grep -a -q 'uart-' "$run_dir/com2-prefix.log" \
+		&& cmp -s "$run_dir/com2-service.log" "$expected_com2_log"
 }
 
 if ! command -v socat >/dev/null 2>&1; then
@@ -63,6 +74,13 @@ if [ "$esp_hash" != "$expected_hash" ]; then
 fi
 serial_log="$run_dir/serial.log"
 com2_log="$run_dir/com2.log"
+expected_com2_log="$run_dir/expected-com2.log"
+if [ "$profile" = q35-acceptance ]; then
+	printf '%s\n%s\n%s\n' "$com2_payload_u2" "$com2_payload_u3" \
+		"$com2_payload_u4" > "$expected_com2_log"
+else
+	: > "$expected_com2_log"
+fi
 qmp_socket="$run_dir/qmp.sock"
 qemu_pid=
 cleanup() {
@@ -92,9 +110,14 @@ qemu-system-x86_64 \
 qemu_pid=$!
 
 elapsed=0
+stable_samples=0
 while [ "$elapsed" -lt "$qemu_timeout" ]; do
-	if [ -f "$serial_log" ] && [ "$(count_marker "$marker")" -eq 1 ]; then
-		break
+	if [ -f "$serial_log" ] && [ "$(count_marker "$marker")" -eq 1 ] \
+			&& com2_exact; then
+		stable_samples=$((stable_samples + 1))
+		if [ "$stable_samples" -eq 2 ]; then break; fi
+	else
+		stable_samples=0
 	fi
 	if ! kill -0 "$qemu_pid" 2>/dev/null; then
 		wait "$qemu_pid" || true
@@ -111,8 +134,6 @@ device_catalog_marker_count=$(count_marker "$device_catalog_marker")
 com2_marker_count=$(count_marker "$com2_marker")
 com2_ready_marker_count=$(count_marker "$com2_ready_marker")
 com2_service_marker_count=$(count_marker "$com2_service_marker")
-com2_payload_u2_count=$(count_com2_payload "$com2_payload_u2")
-com2_payload_u3_count=$(count_com2_payload "$com2_payload_u3")
 vga_marker_count=$(count_marker "$vga_marker")
 denied_marker_count=$(count_marker "$denied_marker")
 if [ "$marker_count" -ne 1 ] || [ "$lifecycle_marker_count" -ne 1 ] \
@@ -120,28 +141,46 @@ if [ "$marker_count" -ne 1 ] || [ "$lifecycle_marker_count" -ne 1 ] \
 		|| [ "$com2_marker_count" -ne "$expected_device_markers" ] \
 		|| [ "$com2_ready_marker_count" -ne "$expected_device_markers" ] \
 		|| [ "$com2_service_marker_count" -ne "$expected_device_markers" ] \
-		|| [ "$com2_payload_u2_count" -ne "$expected_device_markers" ] \
-		|| [ "$com2_payload_u3_count" -ne "$((expected_device_markers * 2))" ] \
+		|| ! com2_exact \
 		|| [ "$vga_marker_count" -ne "$expected_device_markers" ] \
 		|| [ "$denied_marker_count" -ne 0 ]; then
-	printf 'production EFI marker mismatch: ready=%s lifecycle=%s device-catalog=%s experimental-com2=%s experimental-com2-ready=%s experimental-com2-service=%s com2-u2=%s com2-u3=%s experimental-vga=%s denied-child=%s\n' \
+	printf 'production EFI marker mismatch: ready=%s lifecycle=%s device-catalog=%s experimental-com2=%s experimental-com2-ready=%s experimental-com2-service=%s com2-exact=%s experimental-vga=%s denied-child=%s\n' \
 		"$marker_count" "$lifecycle_marker_count" \
 		"$device_catalog_marker_count" \
 		"$com2_marker_count" \
 		"$com2_ready_marker_count" \
 		"$com2_service_marker_count" \
-		"$com2_payload_u2_count" \
-		"$com2_payload_u3_count" \
+		"$(com2_exact && printf yes || printf no)" \
 		"$vga_marker_count" \
 		"$denied_marker_count" >&2
+	if ! com2_exact; then
+		printf 'production EFI COM2 expected bytes:\n' >&2
+		od -An -tx1 -v "$expected_com2_log" >&2
+		printf 'production EFI COM2 actual bytes:\n' >&2
+		if [ -f "$com2_log" ]; then od -An -tx1 -v "$com2_log" >&2; fi
+	fi
 	exit 1
 fi
 
+qmp_response="$run_dir/qmp-response.log"
 {
 	printf '%s\n' '{"execute":"qmp_capabilities"}'
 	printf '%s\n' '{"execute":"quit"}'
-} | socat -T 3 - "UNIX-CONNECT:$qmp_socket" >/dev/null 2>&1 || true
+} | socat -T 3 - "UNIX-CONNECT:$qmp_socket" > "$qmp_response" 2>&1 || true
+if ! LC_ALL=C grep -a -q '"return"' "$qmp_response"; then
+	printf 'production EFI QMP quit failed\n' >&2
+	exit 1
+fi
 
+exit_elapsed=0
+while kill -0 "$qemu_pid" 2>/dev/null && [ "$exit_elapsed" -lt 10 ]; do
+	sleep 1
+	exit_elapsed=$((exit_elapsed + 1))
+done
+if kill -0 "$qemu_pid" 2>/dev/null; then
+	printf 'production EFI QMP quit timed out\n' >&2
+	exit 1
+fi
 wait "$qemu_pid"
 qemu_status=$?
 qemu_pid=
@@ -155,8 +194,6 @@ device_catalog_marker_count=$(count_marker "$device_catalog_marker")
 com2_marker_count=$(count_marker "$com2_marker")
 com2_ready_marker_count=$(count_marker "$com2_ready_marker")
 com2_service_marker_count=$(count_marker "$com2_service_marker")
-com2_payload_u2_count=$(count_com2_payload "$com2_payload_u2")
-com2_payload_u3_count=$(count_com2_payload "$com2_payload_u3")
 vga_marker_count=$(count_marker "$vga_marker")
 denied_marker_count=$(count_marker "$denied_marker")
 if [ "$marker_count" -ne 1 ] || [ "$lifecycle_marker_count" -ne 1 ] \
@@ -164,18 +201,16 @@ if [ "$marker_count" -ne 1 ] || [ "$lifecycle_marker_count" -ne 1 ] \
 		|| [ "$com2_marker_count" -ne "$expected_device_markers" ] \
 		|| [ "$com2_ready_marker_count" -ne "$expected_device_markers" ] \
 		|| [ "$com2_service_marker_count" -ne "$expected_device_markers" ] \
-		|| [ "$com2_payload_u2_count" -ne "$expected_device_markers" ] \
-		|| [ "$com2_payload_u3_count" -ne "$((expected_device_markers * 2))" ] \
+		|| ! com2_exact \
 		|| [ "$vga_marker_count" -ne "$expected_device_markers" ] \
 		|| [ "$denied_marker_count" -ne 0 ]; then
-	printf 'production EFI marker count changed: ready=%s lifecycle=%s device-catalog=%s experimental-com2=%s experimental-com2-ready=%s experimental-com2-service=%s com2-u2=%s com2-u3=%s experimental-vga=%s denied-child=%s\n' \
+	printf 'production EFI marker count changed: ready=%s lifecycle=%s device-catalog=%s experimental-com2=%s experimental-com2-ready=%s experimental-com2-service=%s com2-exact=%s experimental-vga=%s denied-child=%s\n' \
 		"$marker_count" "$lifecycle_marker_count" \
 		"$device_catalog_marker_count" \
 		"$com2_marker_count" \
 		"$com2_ready_marker_count" \
 		"$com2_service_marker_count" \
-		"$com2_payload_u2_count" \
-		"$com2_payload_u3_count" \
+		"$(com2_exact && printf yes || printf no)" \
 		"$vga_marker_count" \
 		"$denied_marker_count" >&2
 	exit 1

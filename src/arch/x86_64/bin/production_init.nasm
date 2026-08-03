@@ -46,6 +46,17 @@ production_registry_child_start:
 	%define CHILD_WAIT 1
 	%define CHILD_MAGIC 0x5a524342
 	%define REGISTRY_MAGIC 0x5a524547
+	%define SERIAL_TRANSACTION_TAG_BASE 0x53455249414c0000
+	%define SERIAL_PROBE_TRANSACTION_TAG 0x53455249414c00ff
+	%define SERIAL_TX_MAGIC 0x5854535a
+	%define SERIAL_TX_HEADER_SIZE 16
+	%define SERIAL_ACCEPTANCE_PAYLOAD_SIZE 13
+	%define SERIAL_ACCEPTANCE_FRAME_SIZE 29
+	%define SERIAL_SECOND_PAYLOAD_SIZE 8
+	%define SERIAL_SECOND_FRAME_SIZE 24
+	%define SERIAL_PAYLOAD_PREFIX 0x2d32752d74726175
+	%define SERIAL_PAYLOAD_SUFFIX 0x73736170
+	%define SERIAL_SECOND_PAYLOAD 0x0a34752d74726175
 
 	cmp dword [rdi], CHILD_MAGIC
 	jne .registry_bad
@@ -82,6 +93,10 @@ production_registry_child_start:
 	cmp r12d, 5
 	je .registry_client
 	cmp r12d, 6
+	je .registry_client
+	cmp r12d, 7
+	je .registry_client
+	cmp r12d, 8
 	je .registry_client
 	cmp r12d, 1
 	je .registry_provider
@@ -124,6 +139,10 @@ production_registry_child_start:
 	je .registry_serial_client
 	cmp r12d, 6
 	je .registry_serial_client
+	cmp r12d, 7
+	je .registry_serial_client
+	cmp r12d, 8
+	je .registry_serial_client
 	call .registry_ping
 	test rax, rax
 	jnz .registry_bad
@@ -157,7 +176,7 @@ production_registry_child_start:
 	cmp r12d, 6
 	jne .registry_exit_ok
 .registry_serial_wait_closed:
-	call .registry_serial_tx
+	call .registry_serial_probe
 	test rax, rax
 	jz .registry_serial_yield_closed
 	cmp rax, -11
@@ -173,6 +192,35 @@ production_registry_child_start:
 	mov eax, CHILD_SYSCALL_YIELD
 	int 0x80
 	jmp .registry_serial_wait_closed
+
+.registry_serial_probe:
+	mov dword [rbp + 0], 96
+	mov word [rbp + 4], 1
+	mov word [rbp + 6], 0
+	mov qword [rbp + 8], 0
+	mov qword [rbp + 16], 0
+	mov qword [rbp + 24], 0
+	mov rax, SERIAL_PROBE_TRANSACTION_TAG
+	mov [rbp + 32], rax
+	mov qword [rbp + 40], 0
+	mov dword [rbp + 48], 1
+	mov dword [rbp + 52], 0
+	mov dword [rbp + 56], SERIAL_TX_HEADER_SIZE
+	mov word [rbp + 60], 0
+	mov word [rbp + 62], 0
+	mov dword [rbp + 64], 0
+	mov dword [rbp + 68], 80
+	mov qword [rbp + 72], 0
+	mov dword [rbp + 80], SERIAL_TX_MAGIC
+	mov word [rbp + 84], 1
+	mov word [rbp + 86], 0
+	mov dword [rbp + 88], 0
+	mov dword [rbp + 92], 0
+	mov eax, CHILD_SYSCALL_SEND
+	mov rdi, r11
+	mov rsi, rbp
+	int 0x80
+	ret
 
 .registry_wait_terminate:
 	mov eax, CHILD_SYSCALL_YIELD
@@ -293,30 +341,45 @@ production_registry_child_start:
 	mov qword [rbp + 8], 0
 	mov qword [rbp + 16], 0
 	mov qword [rbp + 24], 0
-	mov rax, 0x53455249414c0001
+	mov rax, SERIAL_TRANSACTION_TAG_BASE
+	or rax, r12
 	mov [rbp + 32], rax
 	mov qword [rbp + 40], 0
 	mov dword [rbp + 48], 1
 	mov dword [rbp + 52], 0
-	mov dword [rbp + 56], 29
+	mov dword [rbp + 56], SERIAL_ACCEPTANCE_FRAME_SIZE
 	mov word [rbp + 60], 0
 	mov word [rbp + 62], 0
 	mov dword [rbp + 64], 0
 	mov dword [rbp + 68], 80
 	mov qword [rbp + 72], 0
-	mov dword [rbp + 80], 0x5854535a
+	mov dword [rbp + 80], SERIAL_TX_MAGIC
+	cmp r12d, 8
+	jne .registry_serial_magic_ready
+	inc dword [rbp + 80]
+.registry_serial_magic_ready:
 	mov word [rbp + 84], 1
 	mov word [rbp + 86], 0
-	mov dword [rbp + 88], 13
+	mov dword [rbp + 88], SERIAL_ACCEPTANCE_PAYLOAD_SIZE
 	mov dword [rbp + 92], 0
-	mov rax, 0x2d32752d74726175
+	mov rax, SERIAL_PAYLOAD_PREFIX
 	mov [rbp + 96], rax
-	mov dword [rbp + 104], 0x73736170
+	mov dword [rbp + 104], SERIAL_PAYLOAD_SUFFIX
 	cmp r12d, 5
 	jne .registry_serial_payload_ready
 	mov byte [rbp + 102], '3'
 .registry_serial_payload_ready:
+	cmp r12d, 7
+	jne .registry_serial_payload_final
+	mov dword [rbp + 56], SERIAL_SECOND_FRAME_SIZE
+	mov dword [rbp + 88], SERIAL_SECOND_PAYLOAD_SIZE
+	mov rax, SERIAL_SECOND_PAYLOAD
+	mov [rbp + 96], rax
+.registry_serial_payload_final:
+	cmp r12d, 7
+	je .registry_serial_send
 	mov byte [rbp + 108], 10
+.registry_serial_send:
 	mov eax, CHILD_SYSCALL_SEND
 	mov rdi, r11
 	mov rsi, rbp
@@ -360,6 +423,12 @@ production_experimental_com2_child_start:
 	%define DEVICE_ENDPOINT_SEND 0x7f000501
 	%define DEVICE_REGISTRY_MAGIC 0x5a524547
 	%define DEVICE_SERIAL_TX_MAGIC 0x5854535a ; ZERO_EXPERIMENTAL_SERIAL_TX_V1_MAGIC
+	%define DEVICE_SERIAL_TX_HEADER_SIZE 16
+	%define DEVICE_SERIAL_TX_MAX_PAYLOAD 16
+	%define DEVICE_DRIVER_READY_ACCEPTED 1
+	%define DEVICE_REGISTRY_TRANSACTION_TAG 0x53455249414c0001
+	%define DEVICE_CLOCK_MONOTONIC 38
+	%define DEVICE_UART_TX_WAIT_NS 1000000000
 
 	cmp dword [rdi], DEVICE_BOOTSTRAP_MAGIC
 	jne .com2_bad_bootstrap
@@ -529,7 +598,7 @@ production_experimental_com2_child_start:
 	mov qword [DEVICE_STATUS_ADDRESS + 56], 0
 	mov dword [DEVICE_STATUS_ADDRESS + 12], DEVICE_DRIVER_READY
 .com2_wait_ready_accepted:
-	cmp qword [DEVICE_STATUS_ADDRESS + 56], 2
+	cmp qword [DEVICE_STATUS_ADDRESS + 56], DEVICE_DRIVER_READY_ACCEPTED
 	je .com2_ready_accepted
 	mov eax, 1
 	int 0x80
@@ -540,7 +609,6 @@ production_experimental_com2_child_start:
 	jnz .com2_fail_registry
 .com2_receive_next:
 	call .com2_receive_init
-	mov qword [DEVICE_STATUS_ADDRESS + 56], 9
 	mov eax, DEVICE_ENDPOINT_RECEIVE
 	mov rdi, [rbp + 168]
 	mov rsi, rbp
@@ -548,23 +616,33 @@ production_experimental_com2_child_start:
 	test rax, rax
 	jnz .com2_fail_receive
 	cmp dword [rsp + 64], 1
-	jne .com2_fail_request_opcode
+	jne .com2_drop_request
 	cmp dword [rsp + 88], DEVICE_SERIAL_TX_MAGIC
-	jne .com2_fail_request_magic
+	jne .com2_drop_request
 	cmp word [rsp + 92], 1
-	jne .com2_fail_request_version
+	jne .com2_drop_request
 	cmp word [rsp + 94], 0
-	jne .com2_fail_request_flags
-	cmp dword [rsp + 96], 13
-	jne .com2_fail_request_payload_length
+	jne .com2_drop_request
+	mov r9d, [rsp + 96]
+	cmp r9d, DEVICE_SERIAL_TX_MAX_PAYLOAD
+	ja .com2_drop_request
 	cmp dword [rsp + 100], 0
-	jne .com2_fail_request_reserved
-	cmp dword [rsp + 72], 29
-	jne .com2_fail_request_inline_length
+	jne .com2_drop_request
+	mov eax, r9d
+	add eax, DEVICE_SERIAL_TX_HEADER_SIZE
+	cmp dword [rsp + 72], eax
+	jne .com2_drop_request
 	lea r8, [rsp + 104]
-	mov r9d, 13
+	test r9d, r9d
+	jz .com2_tx_complete
 .com2_tx_next:
-	mov r10d, 100000
+	mov eax, DEVICE_CLOCK_MONOTONIC
+	int 0x80
+	test rax, rax
+	js .com2_fail_transmit
+	add rax, DEVICE_UART_TX_WAIT_NS
+	jc .com2_fail_transmit
+	mov [rsp + 120], rax
 .com2_tx_wait_thre:
 	mov esi, 5
 	call .com2_read
@@ -574,8 +652,12 @@ production_experimental_com2_child_start:
 	jnz .com2_tx_write
 	mov eax, 1
 	int 0x80
-	dec r10d
-	jnz .com2_tx_wait_thre
+	mov eax, DEVICE_CLOCK_MONOTONIC
+	int 0x80
+	test rax, rax
+	js .com2_fail_transmit
+	cmp rax, [rsp + 120]
+	jb .com2_tx_wait_thre
 	jmp .com2_fail_transmit
 .com2_tx_write:
 	xor esi, esi
@@ -586,7 +668,13 @@ production_experimental_com2_child_start:
 	inc r8
 	dec r9d
 	jnz .com2_tx_next
-	mov r10d, 100000
+	mov eax, DEVICE_CLOCK_MONOTONIC
+	int 0x80
+	test rax, rax
+	js .com2_fail_transmit
+	add rax, DEVICE_UART_TX_WAIT_NS
+	jc .com2_fail_transmit
+	mov [rsp + 120], rax
 .com2_tx_wait_temt:
 	mov esi, 5
 	call .com2_read
@@ -596,17 +684,18 @@ production_experimental_com2_child_start:
 	jnz .com2_tx_complete
 	mov eax, 1
 	int 0x80
-	dec r10d
-	jnz .com2_tx_wait_temt
+	mov eax, DEVICE_CLOCK_MONOTONIC
+	int 0x80
+	test rax, rax
+	js .com2_fail_transmit
+	cmp rax, [rsp + 120]
+	jb .com2_tx_wait_temt
 	jmp .com2_fail_transmit
 .com2_tx_complete:
-	mov qword [DEVICE_STATUS_ADDRESS + 56], 8
-.com2_wait_tx_accepted:
-	cmp qword [DEVICE_STATUS_ADDRESS + 56], 2
-	je .com2_receive_next
-	mov eax, 1
-	int 0x80
-	jmp .com2_wait_tx_accepted
+	inc qword [DEVICE_STATUS_ADDRESS + 56]
+	jmp .com2_receive_next
+.com2_drop_request:
+	jmp .com2_receive_next
 
 .com2_bad_bootstrap:
 	mov ebx, 1
@@ -738,7 +827,7 @@ production_experimental_com2_child_start:
 	mov word [rbp + 86], 1
 	mov dword [rbp + 88], 32
 	mov dword [rbp + 92], 0
-	mov rax, 0x53455249414c0001
+	mov rax, DEVICE_REGISTRY_TRANSACTION_TAG
 	mov [rbp + 96], rax
 	mov rax, [rbp + 480]
 	mov [rbp + 104], rax

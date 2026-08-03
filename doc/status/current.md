@@ -388,22 +388,29 @@ QEMU/q35/OVMF Gate 不替代以下外部证据：
 - UART U3 crash/restart纵切已完成：generation 1 client完成`uart-u2-pass\n`后保留旧listener SEND authority；manager
   terminate driver模拟crash，Device owner-death以reason 6完成claim terminal release，Registry provider-dead撤销publication，
   旧client只在原listener返回closed/revoked错误后退出。随后同一COM2构造路径重新claim并以expected previous generation 1
-  发布generation 2，新client要求minimum generation 2并输出`uart-u3-pass\n`。q35权威COM2 sink要求两条payload各恰好一次，
-  generic personality要求均不存在。
+  发布generation 2，新client要求minimum generation 2并输出`uart-u3-pass\n`；同代第二个独立client以不同transaction tag和
+  8-byte frame输出`uart-u4\n`。q35 Gate验证service-owned尾流逐字节精确等于U2/U3/U4，且此前固件前缀不得包含`uart-`；generic
+  personality要求整个COM2固件输出中不存在`uart-`。
 - COM2两代现已纳入统一`supervisor_runtime` slot 1：runtime listener plan权威生成generation 1/2及enrollment identity；
   generation 1经`supervisor_runtime_fault()`触发process terminate、Registry provider-dead、slot-aware `service_reconcile`、
   Registry unenroll及自动重启。`service_reconcile`等待既有owner-death terminal reason 6，再按receipt forget/close、control close、
   status unmap/close顺序可重试回收，绝不发送control revoke；runtime单独拥有process及spawn cleanup debts，避免双重关闭。
-- generation 2完成`uart-u3-pass\n`后不再执行control revoke、status release或process close，COM2 process、Device claim及
-  `serial/com2` generation 2 publication保持resident，并与ping provider共同受双slot runtime监视。production waitset按slot/kind
+- generation 2完成U3/U4后再次经过真实runtime fault和owner-death cleanup，generation 3由resident activation状态机非阻塞完成
+  READY验证、Registry publish和`mark_published`，最终COM2 process、Device claim及`serial/com2` generation 3 publication保持resident，
+  并与ping provider共同受双slot runtime监视。production waitset按slot/kind
   编码registration，q35 personality同时绑定两slot的Registry endpoint和process；COM2未来死亡时先可重试delete旧registration，
   再进入claim cleanup和runtime restart。VGA manager status已迁到独立地址，Registry publication验证也改为按provider identity定位，
   不依赖publication数组顺序。GCC/Clang host `38/38`、repository static、Release generic/q35 smoke及Clang q35 artifact均PASS。
-- generation 2已支持连续serial请求：driver每次TX完成后发布`DEVICE_SERIAL_TX_COMPLETE`，manager确认后写回
-  `DEVICE_DRIVER_READY_ACCEPTED`，driver再发布`DEVICE_SERIAL_RECEIVE_WAITING`并回到阻塞Endpoint receive。同一generation 2 publication
-  在q35权威COM2 sink连续输出两次`uart-u3-pass\n`；runner要求U2一次、U3两次。generation 1仍在首次TX完成后直接由runtime
-  terminate，不ack回receive，避免stale client为验证旧authority失效而重发的request被再次消费。generation 2第二次TX后已明确回到
-  `RECEIVE_WAITING`，后续fault/stop使用process terminate打断阻塞receive并进入同一owner-death cleanup，不依赖共享status单独唤醒。
+- serial TX数据面不再依赖manager逐请求ack：driver按声明的`payload_length <= 16`验证`inline_length`并发送0..16-byte payload，
+  completion sequence只作telemetry，TX后直接回到阻塞Endpoint receive。malformed magic等请求级错误只丢弃当前frame，不再杀死driver；
+  acceptance还以zero-byte合法frame探测旧listener关闭，并验证bad-magic frame不增加completion sequence或产生UART字节。后续fault/stop
+  使用process terminate打断阻塞receive并进入同一owner-death cleanup。
+- `supervisor_runtime`现支持per-slot restart policy；不同service cookie复用slot时listener generation归零，reconcile明确采用nonblocking
+  `IDLE/COMPLETE/error` probe，重复cleanup错误不再伪报progress。COM2使用独立有限backoff、stable窗口和restart budget；Registry
+  provider-dead/unenroll等待capability cleanup debts实际清空后才允许restart，Device claim helper也校验owner process identity。
+- 尚未收口的主要性能债务是COM2 spawn/claim callback仍同步等待；将其异步化需要让`spawn_transaction`持久保存prepare/commit/
+  rollback状态，不能在当前同步事务中局部切开。UART THRE/TEMT现使用monotonic绝对deadline，Device Catalog扫描也以ABI明确的
+  scan/record end终止，不再依赖当前QEMU设备和record数量。
 - UART纵切用于检验Device、Waitset、Registry和Supervisor的真实组合；期间冻结Device epoch 1、Call、Waitset和
   通用pre-EBS机制的非必要扩张，只接受真实consumer要求的最小修正。
 - UART闭环稳定后，再以一个最小DMA隔离块设备driver为consumer进入Phase 7。先实现该纵切必需的DMA object、
