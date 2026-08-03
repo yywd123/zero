@@ -212,6 +212,30 @@ if [ "$guest_evidence_begin" -ne 1 ] || [ "$guest_evidence_end" -ne 1 ]; then
 		"$guest_evidence_begin" "$guest_evidence_end" >&2
 	exit 1
 fi
+if [ "${ZERO_QEMU_REQUIRE_COMPLETE_TOPOLOGY:-0}" = 1 ]; then
+	topology=$(tr -d '\r' < "$serial_log" | awk '
+		/^\[ *[0-9][0-9]*\.[0-9][0-9]*\] machine_evidence\.v1 guest\.topology / {
+			count++
+			for(i = 1; i <= NF; i++) {
+				if($i ~ /^described_cpus=/) described = substr($i, 16)
+				if($i ~ /^started_cpus=/) started = substr($i, 14)
+			}
+		}
+		END {
+			if(count != 1 || described !~ /^[0-9]+$/ || started !~ /^[0-9]+$/)
+				exit 1
+			print described, started
+		}') || {
+		printf 'QEMU integration requires exactly one valid guest topology record\n' >&2
+		exit 1
+	}
+	set -- $topology
+	if [ "$1" -ne "$qemu_smp" ] || [ "$2" -ne "$qemu_smp" ]; then
+		printf 'QEMU integration topology mismatch: requested=%s described=%s started=%s\n' \
+			"$qemu_smp" "$1" "$2" >&2
+		exit 1
+	fi
+fi
 if [ "$qemu_status" -ne 1 ]; then
 	printf 'QEMU integration returned unexpected debug-exit status=%s (expected 1)\n' \
 		"$qemu_status" >&2

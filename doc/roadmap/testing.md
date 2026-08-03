@@ -179,6 +179,11 @@ KVM用于本机长时间压力和更接近硬件速度的SMP交错，不写入�
 `/dev/kvm`可读写，并打印实际accelerator。KVM通过不能替代TCG：host CPU、KVM版本和真实调度会影响
 交错，可重复性弱于固定TCG环境；反过来，TCG通过也不能替代KVM/真机并发证据。
 
+`make run-qemu-ap-startup-gate`是显式本机KVM Gate，覆盖TCG 2 CPU、KVM x2APIC 2/4 CPU和KVM
+xAPIC 2 CPU。它要求`machine_evidence.v1 guest.topology`中的`described_cpus`和`started_cpus`都精确等于
+runner请求的SMP数量，并保留`-no-reboot`，防止AP triple fault重启被误判为普通测试失败。该target在
+`/dev/kvm`不可用时明确失败，但不进入默认release或milestone Gate。
+
 ### 7. Watchdog 与退出码
 
 - guest当前只有局部关键等待使用absolute deadline，负责发现对应单项无进展；global guest watchdog仍为pending。

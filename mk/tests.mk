@@ -271,6 +271,21 @@ release-xapic-gate:
 		ZERO_TEST_INJECT_MASK=0 ZERO_QEMU_REQUIRE_NO_SKIPS=1 \
 		$(MAKE) BUILD_MODE=release ZERO_QEMU_ACCEL=tcg run-qemu-integration
 
+run-qemu-ap-startup-gate:
+	@set -eu; \
+		if [ ! -r /dev/kvm ] || [ ! -w /dev/kvm ]; then \
+			printf 'AP startup Gate requires readable and writable /dev/kvm\n' >&2; \
+			exit 1; \
+		fi; \
+		make_cmd=$$(MAKE_COMMAND='$(MAKE)' sh scripts/resolve-make-command.sh); \
+		for config in 'tcg|max|2' 'kvm|max|2' 'kvm|max|4' 'kvm|max,-x2apic|2'; do \
+			accel=$${config%%|*}; rest=$${config#*|}; cpu=$${rest%%|*}; smp=$${rest#*|}; \
+			printf 'AP startup Gate: accel=%s cpu=%s smp=%s\n' "$$accel" "$$cpu" "$$smp"; \
+			ZERO_QEMU_ACCEL=$$accel ZERO_QEMU_CPU=$$cpu ZERO_QEMU_SMP=$$smp \
+				ZERO_QEMU_TIMEOUT=60 ZERO_QEMU_REQUIRE_COMPLETE_TOPOLOGY=1 \
+				"$$make_cmd" run-qemu-active-device-integration; \
+		done
+
 run-qemu-clang-integration:
 	@ZERO_QEMU_SMP=4 ZERO_QEMU_CPU=max ZERO_QEMU_TIMEOUT=120 \
 		ZERO_TEST_SEED=424242 ZERO_TEST_ITERATIONS=2 \
@@ -579,7 +594,7 @@ run-device-v1-regression-unittest-variant: \
 	run-supervisor-backend-host-test release-guest-gate \
 	check-gdbinit release-interleaving-gate release-error-injection-gate \
 	phase4-fault-gate \
-	release-xapic-gate release-fatal-stop-gate \
+	release-xapic-gate run-qemu-ap-startup-gate release-fatal-stop-gate \
 	release-partial-ap-fatal-stop-gate release-topology-gate \
 	run-qemu-relocation-gate run-qemu-relocation-gate-variant \
 	run-qemu-clang-relocation-gate run-qemu-clang-integration \
