@@ -8,6 +8,8 @@ CR0_EM equ (1 << 2)
 CR0_TS equ (1 << 3)
 CR0_NE equ (1 << 5)
 CR0_WP equ (1 << 16)
+CR0_NW equ (1 << 29)
+CR0_CD equ (1 << 30)
 CR0_PE equ (1 << 0)
 CR0_PG equ (1 << 31)
 CR4_PAE equ (1 << 5)
@@ -26,13 +28,40 @@ jmp start
 
 gdt:
   dq 0x0000000000000000
-  dq 0x00209a0000000000
+  ; The trampoline page becomes RX before SIPI, so descriptors must already
+  ; have the accessed bit set to prevent hardware from writing the GDT.
+  dq 0x00cf9b000000ffff
+  dq 0x00af9b000000ffff
+  dq 0x00cf93000000ffff
 
 gdtr:
   dw $ - gdt - 1
   dd gdt
 
 start:
+  xor ax, ax
+  mov ds, ax
+  mov es, ax
+  mov ss, ax
+  mov fs, ax
+  mov gs, ax
+
+  lgdt [gdtr]
+
+  mov ebx, cr0
+  and ebx, ~(CR0_EM | CR0_TS | CR0_NW | CR0_CD | CR0_PG)
+  or ebx, CR0_MP | CR0_NE | CR0_PE
+  mov cr0, ebx
+
+  jmp 8:protected_mode
+
+bits 32
+protected_mode:
+  mov ax, 24
+  mov ds, ax
+  mov es, ax
+  mov ss, ax
+
   mov eax, CR4_PAE | CR4_PGE | CR4_OSFXSR | CR4_OSXMMEXCPT
   mov cr4, eax
 
@@ -45,13 +74,10 @@ start:
   wrmsr
 
   mov ebx, cr0
-  and ebx, ~(CR0_EM | CR0_TS)
-  or ebx, CR0_MP | CR0_NE | CR0_WP | CR0_PE | CR0_PG
+  or ebx, CR0_WP | CR0_PG
   mov cr0, ebx
 
-  lgdt [gdtr]
-
-  jmp 8:long_mode
+  jmp 16:long_mode
 
 bits 64
 long_mode:
@@ -86,7 +112,7 @@ mxcsr_initial:
 
 %macro EARLY_IDT_GATE 0
   dw early_exception
-  dw 8
+  dw 16
   db 0
   db 0x8e
   dw 0

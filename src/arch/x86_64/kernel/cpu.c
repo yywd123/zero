@@ -229,6 +229,7 @@ static void cpu_wakeup_ap(cpu_t *cpu) {
 	AP_PARAM->stack_top = cpu->bootstrap_stack.usable_top;
 
 	atomic_store(&AP_PARAM->is_ready, 0, ATOMIC_RELAXED);
+	mb();
 
 	apic_check_esr();
 	apic_ipi_send(cpu->apic_id, IPI_INIT | IPI_ASSERT | IPI_LEVEL_TRIGGER, 0);
