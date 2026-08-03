@@ -72,6 +72,10 @@ typedef struct pci_device {
 	uint8_t bar_valid_mask;
 	uint8_t irq_line;
 	uint8_t irq_pin;
+	uint8_t bridge_primary_bus;
+	uint8_t bridge_secondary_bus;
+	uint8_t bridge_subordinate_bus;
+	bool bridge_bus_valid;
 } pci_device_t;
 
 bool pci_requester_id_checked(uint8_t bus, uint8_t dev, uint8_t func,

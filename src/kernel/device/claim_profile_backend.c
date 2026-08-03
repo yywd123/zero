@@ -1,4 +1,8 @@
 #include <kernel/device_claim_profile_backend.h>
+
+#ifdef ZERO_HOST_TEST
+#include <acpi/dmar.h>
+#endif
 #include <kernel/device_claim_authority.h>
 
 #include <kernel/io.h>
@@ -367,6 +371,34 @@ void device_claim_profile_bochs_vga_publication(uintptr_t physical_base,
 #ifdef ZERO_HOST_TEST
 void device_claim_profile_ahci_test_publication(uintptr_t physical_base,
 		device_discovery_publication_t *publication) {
+	pci_device_t target = {
+		.segment = 0,
+		.bus = 0,
+		.dev = 4,
+		.func = 0,
+		.vendor_id = AHCI_VENDOR_ID,
+		.device_id = AHCI_DEVICE_ID,
+		.class_code = 1,
+		.subclass = 6,
+		.prog_if = 1,
+		.header_type = PCI_HEADER_TYPE_NORMAL,
+	};
+	pci_topology_view_t pci = {.devices = {&target}, .count = 1};
+	dmar_topology_t dmar = {
+		.proof_generation = 1,
+		.host_address_width = 47,
+		.drhd_count = 1,
+		.entry_count = 1,
+		.proof_supported = true,
+		.drhds = {{
+			.segment = 0,
+			.register_base = 0xfed90000,
+			.include_all = true,
+		}},
+	};
+	device_discovery_private_binding_t binding = {0};
+	int proof_ret = dmar_ahci_d2_binding(&dmar, &pci, &target, &binding);
+	if(proof_ret != 0) return;
 	*publication = (device_discovery_publication_t) {
 		.identity = identity(3),
 		.class_identity = identity(0x10601),
@@ -375,14 +407,7 @@ void device_claim_profile_ahci_test_publication(uintptr_t physical_base,
 			| ZERO_EXPERIMENTAL_DEVICE_FLAG_CLAIMABLE,
 		.resource_count = 1,
 		.property_count = 5,
-		.private_binding = {
-			.group_generation = 1,
-			.flags = DEVICE_DISCOVERY_PRIVATE_PCI_BINDING
-				| DEVICE_DISCOVERY_PRIVATE_VERIFIED_SINGLETON,
-			.requester_id = 0x20,
-			.group_member_count = 1,
-			.device = 4,
-		},
+		.private_binding = binding,
 	};
 	publication->properties[0] = (device_discovery_property_t) {
 		.namespace_id = ZERO_EXPERIMENTAL_DEVICE_PROPERTY_NAMESPACE_PCI,

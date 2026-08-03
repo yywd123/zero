@@ -105,12 +105,14 @@ syscall编号、rights位或wire record布局。
 
 ### D2：首个DMA隔离consumer
 
-状态：`IN PROGRESS - REQUESTER/SINGLETON FOUNDATION`
+状态：`IN PROGRESS - DMAR TOPOLOGY PROOF`
 
-当前仅完成kernel-private trusted PCI segment/requester binding、verified singleton metadata、proposal group generation、
-commit-time discovery revalidation和singleton claim exclusion。AHCI selector要求精确`0000:00:04.0`/`0x0020`、
-`8086:2922`、`01/06/01`和单页UC MMIO，但prepare明确拒绝，production不发布AHCI。此状态不代表IOMMU、DMA或
-bus-master控制已实现。
+当前完成kernel-private DMAR结构解析、DRHD/RMRR和PCI endpoint/bridge scope规范化、冻结PCI bridge bus routing、
+唯一DRHD/requester/RMRR topology proof，以及精确`0000:00:04.0`/`0x0020`、`8086:2922`、`01/06/01`的direct-root
+singleton binding生成。未知或当前不支持的remapping structure会阻止requester proof，不会被静默忽略。AHCI prepare仍明确
+返回`-ENOTSUP`，production不发布AHCI，也不启用VT-d。该状态不代表DMA、blocked domain、translation、invalidation、
+fault handling或bus-master控制已实现，也不声称通用ACS/reset group语义。`run-production-dmar-topology-smoke`只验证真实QEMU
+DMAR topology evidence和`translation=disabled`，不能作为DMA containment证据。
 
 只实现上述ICH9 AHCI单扇区只读consumer闭环所需机制：
 

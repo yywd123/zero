@@ -118,9 +118,12 @@
 - Phase 5 Device V1 已标为 `SUPERSEDED` 的实验检查点。Experimental Device epoch 1现已实现
   Catalog/Scan/View、Proposal/Receipt、atomic claim commit、typed PIO/MMIO/IRQ authority和production Catalog
   bootstrap；旧实现只作为机制回归基线保留。
-- D2 requester/singleton foundation已加入kernel-private trusted PCI binding、checked requester-ID derivation、verified
-  singleton proposal/commit exclusion和commit-time discovery revalidation。固定Q35 AHCI identity仅可进入拒绝prepare的
-  selector路径，production仍不发布AHCI；DMA、IOMMU domain/requester attach和bus-master authority尚未实现。
+- D2 topology-only批次已加入kernel-private DMAR解析、DRHD/RMRR和PCI endpoint/bridge scope规范化、枚举期冻结的
+  bridge bus routing、唯一DRHD/requester/RMRR证明及精确Q35 AHCI singleton binding生成。production在ACPI/PCI初始化后只记录
+  `absent`、`topology-only`或`topology-rejected`机器证据，不启用VT-d且不发布AHCI；DMA、blocked domain、requester attach、
+  context/IOTLB invalidation、fault handling和bus-master authority仍未实现。独立`run-production-dmar-topology-smoke`在KVM/QEMU
+  `intel-iommu`、39-bit HAW、interrupt remapping关闭的配置下验证DMAR parse和`translation=disabled`，并继续完成generic
+  production ready。
 - Device V1的`V1`名称标识被取代合同本身，不代表当前ABI版本。其public exposure、production source、
   syscall dispatch、init/reaper和artifact symbols均已隔离；实现与fixture现已物理位于`regression/`，active tree只保留
   generic weak hook和条件构建接缝。构建系统禁止Device V1 regression与非integration artifact组合。

@@ -1,0 +1,83 @@
+#pragma once
+
+#include <drv/pci.h>
+#include <kernel/device_discovery.h>
+
+#define DMAR_MAX_ENTRIES 64U
+#define DMAR_MAX_DRHDS 16U
+#define DMAR_MAX_RMRRS 16U
+#define DMAR_MAX_SCOPES 32U
+#define DMAR_MAX_SCOPE_PATH PCI_TOPOLOGY_MAX_PATH
+
+#define DMAR_SCOPE_PCI_ENDPOINT 1U
+#define DMAR_SCOPE_PCI_BRIDGE 2U
+#define DMAR_SCOPE_IOAPIC 3U
+#define DMAR_SCOPE_MSI_HPET 4U
+
+typedef struct dmar_scope {
+	uint8_t type;
+	uint8_t enumeration_id;
+	uint8_t start_bus;
+	uint8_t path_count;
+	pci_topology_path_element_t path[DMAR_MAX_SCOPE_PATH];
+} dmar_scope_t;
+
+typedef struct dmar_drhd {
+	uint16_t segment;
+	uint64_t register_base;
+	bool include_all;
+	uint8_t scope_count;
+	dmar_scope_t scopes[DMAR_MAX_SCOPES];
+} dmar_drhd_t;
+
+typedef struct dmar_rmrr {
+	uint16_t segment;
+	uint64_t base;
+	uint64_t limit;
+	uint8_t scope_count;
+	dmar_scope_t scopes[DMAR_MAX_SCOPES];
+} dmar_rmrr_t;
+
+typedef struct dmar_topology {
+	uint64_t proof_generation;
+	uint8_t host_address_width;
+	uint8_t flags;
+	uint8_t drhd_count;
+	uint8_t rmrr_count;
+	uint8_t entry_count;
+	bool proof_supported;
+	dmar_drhd_t drhds[DMAR_MAX_DRHDS];
+	dmar_rmrr_t rmrrs[DMAR_MAX_RMRRS];
+} dmar_topology_t;
+
+typedef struct dmar_requester_proof {
+	uint64_t generation;
+	uint64_t drhd_register_base;
+	uint16_t segment;
+	uint16_t requester_id;
+	uint8_t bus;
+	uint8_t device;
+	uint8_t function;
+	bool explicit_scope;
+	bool direct_root_endpoint;
+} dmar_requester_proof_t;
+
+typedef enum dmar_runtime_state {
+	DMAR_RUNTIME_ABSENT = 0,
+	DMAR_RUNTIME_TOPOLOGY_ONLY,
+	DMAR_RUNTIME_REJECTED,
+} dmar_runtime_state_t;
+
+int dmar_parse(const void *table, size_t mapped_size,
+	dmar_topology_t *topology);
+int dmar_resolve_requester(const dmar_topology_t *topology,
+	const pci_topology_view_t *pci, const pci_device_t *target,
+	dmar_requester_proof_t *proof);
+int dmar_ahci_d2_binding(const dmar_topology_t *topology,
+	const pci_topology_view_t *pci, const pci_device_t *target,
+	device_discovery_private_binding_t *binding);
+
+void dmar_runtime_capture(void);
+void dmar_runtime_pci_ready(void);
+dmar_runtime_state_t dmar_runtime_state(void);
+const dmar_topology_t *dmar_runtime_topology(void);

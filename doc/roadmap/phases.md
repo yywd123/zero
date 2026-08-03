@@ -328,6 +328,10 @@ Phase 7按`device.md`的D1-D3子阶段推进：
 
 Phase 7不包含动态bundle resolver、hotplug生态或stable promotion；这些分别属于D4和D5。
 
+当前D2 topology-only增量已完成DMAR结构解析、PCI scope path解析、唯一DRHD ownership和RMRR拒绝，以及固定ICH9 AHCI
+direct-root singleton requester proof。它不完成translation、blocked domain、context/IOTLB invalidation、fault handling或
+通用ACS/reset group；这些仍是D2 consumer闭环的后续前置机制。
+
 - 实现 DMA object、pin accounting、scatter/gather和direction。
 - 实现 IOMMU blocked domain、IOVA、fault和group绑定。
 - 明确 no-IOMMU `TRUSTED_UNISOLATED` 模式。

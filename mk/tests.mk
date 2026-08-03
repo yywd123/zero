@@ -204,6 +204,10 @@ run-production-ready-smoke: $(OBJ_DIR)/zero.efi
 run-production-generic-ready-smoke:
 	@$(MAKE) PRODUCTION_INIT_PROFILE=generic run-production-ready-smoke
 
+run-production-dmar-topology-smoke:
+	@ZERO_PRODUCTION_REQUIRE_DMAR_TOPOLOGY=1 $(MAKE) \
+		PRODUCTION_INIT_PROFILE=generic run-production-ready-smoke
+
 run-production-q35-acceptance-smoke:
 	@$(MAKE) PRODUCTION_INIT_PROFILE=q35-acceptance run-production-ready-smoke
 
@@ -593,6 +597,7 @@ run-device-v1-regression-unittest-variant: \
 	check-device-v1-regression-artifacts \
 	check-device-v1-regression-artifacts-variant \
 	run-production-ready-smoke run-production-generic-ready-smoke \
+	run-production-dmar-topology-smoke \
 	run-production-q35-acceptance-smoke run-production-q35-adapter-regression \
 	check-efi-reproducible build-matrix run-registry-backend-host-test \
 	run-registry-actor-host-test \

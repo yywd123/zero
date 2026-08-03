@@ -1,4 +1,5 @@
 #include <acpi/acpi.h>
+#include <acpi/dmar.h>
 #include <uacpi/namespace.h>
 #include <uacpi/utilities.h>
 #include <uacpi/uacpi.h>
@@ -558,10 +559,9 @@ static uacpi_iteration_decision discoder_cb_descending(void *user, uacpi_namespa
 			acpi_attach_node(&pci_dev->meta, node);
 
 			if(PCI_HEADER_TYPE(pci_dev->header_type) == PCI_HEADER_TYPE_BRIDGE) {
-				uint8_t sec_bus =
-						pci_read_config_segment(segment, bus_nr, dev_nr, func_nr,
-							PCI_CONFIG_SEC_BUS, 1);
-				push_pci_bus(ctx, segment, sec_bus);
+				if(!pci_dev->bridge_bus_valid)
+					panic("acpi: PCI bridge routing was not frozen");
+				push_pci_bus(ctx, segment, pci_dev->bridge_secondary_bus);
 				bus_changed = true;
 				// debug_msg("acpi: PCI bridge %s (%02x:%02x.%x -> sec=%d)",
 				// 					path,
@@ -672,6 +672,7 @@ void acpi_init() {
 		| UACPI_FLAG_PROACTIVE_TBL_CSUM;
 	if(uacpi_unlikely_error(uacpi_initialize(uacpi_flags)))
 		panic("uacpi: initialization failed");
+	dmar_runtime_capture();
 }
 
 uacpi_status acpi_load_namespace() {
@@ -713,6 +714,7 @@ void acpi_discover_devices() {
 															 &ctx);
 	if(uacpi_unlikely_error(ret))
 		panic("acpi: namespace discovery failed: %s", uacpi_status_to_string(ret));
+	dmar_runtime_pci_ready();
 
 	printk("acpi: discovery complete\n");
 }

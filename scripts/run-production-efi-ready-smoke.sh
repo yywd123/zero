@@ -34,6 +34,7 @@ adapter_enroll_marker='zero: production adapter COM2 recovery enrollment complet
 adapter_vga_failure_marker='zero: production adapter injected VGA post-start failure'
 adapter_vga_cleanup_marker='zero: production adapter VGA cleanup complete'
 adapter_regression=${ZERO_PRODUCTION_ADAPTER_REGRESSION:-0}
+dmar_topology=${ZERO_PRODUCTION_REQUIRE_DMAR_TOPOLOGY:-0}
 expected_vga_markers=$expected_device_markers
 if [ "$adapter_regression" = 1 ]; then expected_vga_markers=0; fi
 
@@ -111,6 +112,10 @@ qemu_smp=${ZERO_QEMU_SMP:-4}
 qemu_cpu=${ZERO_QEMU_CPU:-max}
 qemu_accel=${ZERO_QEMU_ACCEL:-tcg}
 qemu_timeout=${ZERO_QEMU_TIMEOUT:-60}
+qemu_iommu_args=
+if [ "$dmar_topology" = 1 ]; then
+	qemu_iommu_args='-device intel-iommu,aw-bits=39,intremap=off,caching-mode=off,device-iotlb=off'
+fi
 
 printf 'production EFI ready smoke: hash=%s accel=%s cpu=%s smp=%s timeout=%ss\n' \
 	"$expected_hash" "$qemu_accel" "$qemu_cpu" "$qemu_smp" "$qemu_timeout"
@@ -122,7 +127,7 @@ qemu-system-x86_64 \
 	-display none -monitor none -no-reboot -cpu "$qemu_cpu" \
 	-chardev "file,id=serial0,path=$serial_log" -serial chardev:serial0 \
 	-chardev "file,id=serial1,path=$com2_log" -serial chardev:serial1 \
-	-qmp "unix:$qmp_socket,server=on,wait=off" &
+	-qmp "unix:$qmp_socket,server=on,wait=off" $qemu_iommu_args &
 qemu_pid=$!
 
 elapsed=0
@@ -166,6 +171,11 @@ guest_evidence_begin=$(LC_ALL=C grep -a -c \
 	'machine_evidence.v1 guest.begin ' "$serial_log" || true)
 guest_evidence_end=$(LC_ALL=C grep -a -c \
 	'machine_evidence.v1 guest.end' "$serial_log" || true)
+dmar_parsed_count=$(LC_ALL=C grep -a -c \
+	'machine_evidence.v1 guest.dmar parsed=1 haw=39 ' "$serial_log" || true)
+dmar_topology_count=$(LC_ALL=C grep -a -c \
+	'machine_evidence.v1 guest.iommu implementation=topology-only translation=disabled ' \
+	"$serial_log" || true)
 if [ "$marker_count" -ne 1 ] || [ "$lifecycle_marker_count" -ne 1 ] \
 		|| [ "$device_catalog_marker_count" -ne "$expected_device_markers" ] \
 		|| [ "$com2_marker_count" -ne "$expected_device_markers" ] \
@@ -197,7 +207,13 @@ if [ "$marker_count" -ne 1 ] || [ "$lifecycle_marker_count" -ne 1 ] \
 				|| [ "$adapter_vga_failure_marker_count" -ne 0 ] \
 				|| [ "$adapter_vga_cleanup_marker_count" -ne 0 ]; }; } \
 		|| [ "$guest_evidence_begin" -ne 1 ] \
-		|| [ "$guest_evidence_end" -ne 1 ]; then
+		|| [ "$guest_evidence_end" -ne 1 ] \
+		|| { [ "$dmar_topology" = 1 ] \
+			&& { [ "$dmar_parsed_count" -ne 1 ] \
+				|| [ "$dmar_topology_count" -ne 1 ]; }; } \
+		|| { [ "$dmar_topology" != 1 ] \
+			&& { [ "$dmar_parsed_count" -ne 0 ] \
+				|| [ "$dmar_topology_count" -ne 0 ]; }; }; then
 	printf 'production EFI marker mismatch: ready=%s lifecycle=%s device-catalog=%s experimental-com2=%s experimental-com2-ready=%s experimental-com2-service=%s com2-exact=%s experimental-vga=%s denied-child=%s adapter-pre=%s adapter-post=%s\n' \
 		"$marker_count" "$lifecycle_marker_count" \
 		"$device_catalog_marker_count" \
@@ -271,6 +287,11 @@ guest_evidence_begin=$(LC_ALL=C grep -a -c \
 	'machine_evidence.v1 guest.begin ' "$serial_log" || true)
 guest_evidence_end=$(LC_ALL=C grep -a -c \
 	'machine_evidence.v1 guest.end' "$serial_log" || true)
+dmar_parsed_count=$(LC_ALL=C grep -a -c \
+	'machine_evidence.v1 guest.dmar parsed=1 haw=39 ' "$serial_log" || true)
+dmar_topology_count=$(LC_ALL=C grep -a -c \
+	'machine_evidence.v1 guest.iommu implementation=topology-only translation=disabled ' \
+	"$serial_log" || true)
 if [ "$marker_count" -ne 1 ] || [ "$lifecycle_marker_count" -ne 1 ] \
 		|| [ "$device_catalog_marker_count" -ne "$expected_device_markers" ] \
 		|| [ "$com2_marker_count" -ne "$expected_device_markers" ] \
@@ -302,7 +323,13 @@ if [ "$marker_count" -ne 1 ] || [ "$lifecycle_marker_count" -ne 1 ] \
 				|| [ "$adapter_vga_failure_marker_count" -ne 0 ] \
 				|| [ "$adapter_vga_cleanup_marker_count" -ne 0 ]; }; } \
 		|| [ "$guest_evidence_begin" -ne 1 ] \
-		|| [ "$guest_evidence_end" -ne 1 ]; then
+		|| [ "$guest_evidence_end" -ne 1 ] \
+		|| { [ "$dmar_topology" = 1 ] \
+			&& { [ "$dmar_parsed_count" -ne 1 ] \
+				|| [ "$dmar_topology_count" -ne 1 ]; }; } \
+		|| { [ "$dmar_topology" != 1 ] \
+			&& { [ "$dmar_parsed_count" -ne 0 ] \
+				|| [ "$dmar_topology_count" -ne 0 ]; }; }; then
 	printf 'production EFI marker count changed: ready=%s lifecycle=%s device-catalog=%s experimental-com2=%s experimental-com2-ready=%s experimental-com2-service=%s com2-exact=%s experimental-vga=%s denied-child=%s\n' \
 		"$marker_count" "$lifecycle_marker_count" \
 		"$device_catalog_marker_count" \

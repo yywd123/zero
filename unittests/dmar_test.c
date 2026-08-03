@@ -1,0 +1,377 @@
+#include <acpi/dmar.h>
+
+#include <utils/memutils.h>
+
+#include "test.h"
+
+#define TEST_DMAR_HEADER_SIZE 48U
+
+typedef struct dmar_blob {
+	uint8_t bytes[2048];
+	size_t length;
+} dmar_blob_t;
+
+static void put16(uint8_t *p, uint16_t value) {
+	p[0] = value;
+	p[1] = value >> 8;
+}
+
+static void put32(uint8_t *p, uint32_t value) {
+	put16(p, value);
+	put16(p + 2, value >> 16);
+}
+
+static void put64(uint8_t *p, uint64_t value) {
+	put32(p, value);
+	put32(p + 4, value >> 32);
+}
+
+static void dmar_blob_init(dmar_blob_t *blob) {
+	memset(blob, 0, sizeof(*blob));
+	memcpy(blob->bytes, "DMAR", 4);
+	blob->bytes[8] = 1;
+	blob->bytes[36] = 47;
+	blob->length = TEST_DMAR_HEADER_SIZE;
+}
+
+static size_t dmar_add_scope(dmar_blob_t *blob, uint8_t type,
+		uint8_t start_bus, const pci_topology_path_element_t *path,
+		size_t path_count) {
+	size_t offset = blob->length;
+	blob->bytes[offset] = type;
+	blob->bytes[offset + 1] = 6 + path_count * 2;
+	blob->bytes[offset + 5] = start_bus;
+	for(size_t i = 0; i < path_count; i++) {
+		blob->bytes[offset + 6 + i * 2] = path[i].device;
+		blob->bytes[offset + 7 + i * 2] = path[i].function;
+	}
+	blob->length += 6 + path_count * 2;
+	return offset;
+}
+
+static size_t dmar_begin_entry(dmar_blob_t *blob, uint16_t type) {
+	size_t offset = blob->length;
+	put16(blob->bytes + offset, type);
+	blob->length += type == 1 ? 24 : 16;
+	return offset;
+}
+
+static void dmar_end_entry(dmar_blob_t *blob, size_t offset) {
+	put16(blob->bytes + offset + 2, blob->length - offset);
+}
+
+static size_t dmar_add_drhd(dmar_blob_t *blob, uint8_t flags,
+		uint16_t segment, uint64_t base,
+		const pci_topology_path_element_t *path, size_t path_count,
+		uint8_t scope_type, uint8_t start_bus) {
+	size_t offset = dmar_begin_entry(blob, 0);
+	blob->bytes[offset + 4] = flags;
+	put16(blob->bytes + offset + 6, segment);
+	put64(blob->bytes + offset + 8, base);
+	if(path_count) dmar_add_scope(blob, scope_type, start_bus, path, path_count);
+	dmar_end_entry(blob, offset);
+	return offset;
+}
+
+static size_t dmar_add_rmrr(dmar_blob_t *blob, uint16_t segment,
+		uint64_t base, uint64_t limit,
+		const pci_topology_path_element_t *path, size_t path_count,
+		uint8_t scope_type, uint8_t start_bus) {
+	size_t offset = dmar_begin_entry(blob, 1);
+	put16(blob->bytes + offset + 6, segment);
+	put64(blob->bytes + offset + 8, base);
+	put64(blob->bytes + offset + 16, limit);
+	dmar_add_scope(blob, scope_type, start_bus, path, path_count);
+	dmar_end_entry(blob, offset);
+	return offset;
+}
+
+static void dmar_finish(dmar_blob_t *blob) {
+	put32(blob->bytes + 4, blob->length);
+	blob->bytes[9] = 0;
+	uint8_t sum = 0;
+	for(size_t i = 0; i < blob->length; i++) sum += blob->bytes[i];
+	blob->bytes[9] = (uint8_t)-sum;
+}
+
+static dmar_scope_t endpoint_scope(uint8_t bus, uint8_t dev, uint8_t func) {
+	return (dmar_scope_t) {
+		.type = DMAR_SCOPE_PCI_ENDPOINT,
+		.start_bus = bus,
+		.path_count = 1,
+		.path = {{dev, func}},
+	};
+}
+
+static dmar_topology_t include_all_topology(uint16_t segment) {
+	dmar_topology_t topology = {
+		.proof_generation = 1,
+		.host_address_width = 47,
+		.drhd_count = 1,
+		.entry_count = 1,
+		.proof_supported = true,
+	};
+	topology.drhds[0] = (dmar_drhd_t) {
+		.segment = segment,
+		.register_base = 0xfed90000,
+		.include_all = true,
+	};
+	return topology;
+}
+
+static pci_device_t ahci_target(void) {
+	return (pci_device_t) {
+		.segment = 0,
+		.bus = 0,
+		.dev = 4,
+		.func = 0,
+		.vendor_id = 0x8086,
+		.device_id = 0x2922,
+		.class_code = 1,
+		.subclass = 6,
+		.prog_if = 1,
+		.header_type = PCI_HEADER_TYPE_NORMAL,
+	};
+}
+
+bool dmar_test(void) {
+	pci_topology_path_element_t endpoint[] = {{4, 0}};
+	dmar_blob_t blob;
+	dmar_topology_t parsed;
+	dmar_blob_init(&blob);
+	size_t drhd_offset = dmar_add_drhd(&blob, 0, 0, 0xfed90000,
+		endpoint, 1, DMAR_SCOPE_PCI_ENDPOINT, 0);
+	dmar_finish(&blob);
+	TEST_CHECK(dmar_parse(blob.bytes, blob.length, &parsed) == 0);
+	TEST_CHECK(parsed.host_address_width == 48 && parsed.drhd_count == 1
+		&& parsed.drhds[0].scope_count == 1
+		&& parsed.drhds[0].scopes[0].path[0].device == 4);
+	TEST_CHECK(dmar_parse(blob.bytes, blob.length - 1, &parsed) == -EINVAL);
+
+	dmar_blob_t bad = blob;
+	bad.bytes[4] = 47;
+	TEST_CHECK(dmar_parse(bad.bytes, bad.length, &parsed) == -EINVAL);
+	bad = blob;
+	bad.bytes[9]++;
+	TEST_CHECK(dmar_parse(bad.bytes, bad.length, &parsed) == -EINVAL);
+	bad = blob;
+	bad.bytes[36] = 30;
+	dmar_finish(&bad);
+	TEST_CHECK(dmar_parse(bad.bytes, bad.length, &parsed) == -EINVAL);
+	bad = blob;
+	bad.bytes[37] = 0x80;
+	dmar_finish(&bad);
+	TEST_CHECK(dmar_parse(bad.bytes, bad.length, &parsed) == -EINVAL);
+	bad = blob;
+	bad.bytes[38] = 1;
+	dmar_finish(&bad);
+	TEST_CHECK(dmar_parse(bad.bytes, bad.length, &parsed) == -EINVAL);
+	bad = blob;
+	put16(bad.bytes + drhd_offset + 2, 3);
+	dmar_finish(&bad);
+	TEST_CHECK(dmar_parse(bad.bytes, bad.length, &parsed) == -EINVAL);
+	bad = blob;
+	bad.bytes[drhd_offset + 4] = 2;
+	dmar_finish(&bad);
+	TEST_CHECK(dmar_parse(bad.bytes, bad.length, &parsed) == -EINVAL);
+	bad = blob;
+	bad.bytes[drhd_offset + 5] = 1;
+	dmar_finish(&bad);
+	TEST_CHECK(dmar_parse(bad.bytes, bad.length, &parsed) == -EINVAL);
+	bad = blob;
+	put64(bad.bytes + drhd_offset + 8, 0xfed90001);
+	dmar_finish(&bad);
+	TEST_CHECK(dmar_parse(bad.bytes, bad.length, &parsed) == -EINVAL);
+	bad = blob;
+	size_t scope_offset = drhd_offset + 16;
+	bad.bytes[scope_offset + 1] = 5;
+	dmar_finish(&bad);
+	TEST_CHECK(dmar_parse(bad.bytes, bad.length, &parsed) == -EINVAL);
+	bad = blob;
+	bad.bytes[scope_offset + 2] = 1;
+	dmar_finish(&bad);
+	TEST_CHECK(dmar_parse(bad.bytes, bad.length, &parsed) == 0
+		&& !parsed.proof_supported);
+	bad = blob;
+	bad.bytes[scope_offset + 6] = 32;
+	dmar_finish(&bad);
+	TEST_CHECK(dmar_parse(bad.bytes, bad.length, &parsed) == -EINVAL);
+	bad = blob;
+	bad.bytes[scope_offset + 7] = 8;
+	dmar_finish(&bad);
+	TEST_CHECK(dmar_parse(bad.bytes, bad.length, &parsed) == -EINVAL);
+
+	dmar_blob_init(&bad);
+	dmar_add_drhd(&bad, 1, 0, 0xfed90000, NULL, 0, 0, 0);
+	dmar_add_drhd(&bad, 1, 0, 0xfeda0000, NULL, 0, 0, 0);
+	dmar_finish(&bad);
+	TEST_CHECK(dmar_parse(bad.bytes, bad.length, &parsed) == -EEXIST);
+	dmar_blob_init(&bad);
+	dmar_add_drhd(&bad, 0, 0, 0xfed90000, endpoint, 1,
+		DMAR_SCOPE_PCI_ENDPOINT, 0);
+	dmar_add_drhd(&bad, 0, 1, 0xfed90000, endpoint, 1,
+		DMAR_SCOPE_PCI_ENDPOINT, 0);
+	dmar_finish(&bad);
+	TEST_CHECK(dmar_parse(bad.bytes, bad.length, &parsed) == -EEXIST);
+	dmar_blob_init(&bad);
+	size_t many_scopes = dmar_begin_entry(&bad, 0);
+	put64(bad.bytes + many_scopes + 8, 0xfed90000);
+	for(size_t i = 0; i <= DMAR_MAX_SCOPES; i++)
+		dmar_add_scope(&bad, DMAR_SCOPE_PCI_ENDPOINT, 0, endpoint, 1);
+	dmar_end_entry(&bad, many_scopes);
+	dmar_finish(&bad);
+	TEST_CHECK(dmar_parse(bad.bytes, bad.length, &parsed) == -EOVERFLOW);
+	dmar_blob_init(&bad);
+	dmar_add_drhd(&bad, 1, 0, 0xfed90000, NULL, 0, 0, 0);
+	for(size_t i = 1; i < DMAR_MAX_ENTRIES; i++) {
+		size_t entry = dmar_begin_entry(&bad, 99);
+		dmar_end_entry(&bad, entry);
+	}
+	size_t overflow_entry = dmar_begin_entry(&bad, 99);
+	dmar_end_entry(&bad, overflow_entry);
+	dmar_finish(&bad);
+	TEST_CHECK(dmar_parse(bad.bytes, bad.length, &parsed) == -EOVERFLOW);
+	dmar_blob_init(&bad);
+	dmar_add_drhd(&bad, 0, 0, 0xfed90000, endpoint, 1,
+		DMAR_SCOPE_PCI_ENDPOINT, 0);
+	size_t rmrr_offset = dmar_add_rmrr(&bad, 0, 0x1000, 0x1fff, endpoint, 1,
+		DMAR_SCOPE_PCI_ENDPOINT, 0);
+	dmar_finish(&bad);
+	TEST_CHECK(dmar_parse(bad.bytes, bad.length, &parsed) == 0);
+	bad.bytes[rmrr_offset + 4] = 1;
+	dmar_finish(&bad);
+	TEST_CHECK(dmar_parse(bad.bytes, bad.length, &parsed) == -EINVAL);
+	bad.bytes[rmrr_offset + 4] = 0;
+	put64(bad.bytes + rmrr_offset + 8, 0x1001);
+	dmar_finish(&bad);
+	TEST_CHECK(dmar_parse(bad.bytes, bad.length, &parsed) == -EINVAL);
+	put64(bad.bytes + rmrr_offset + 8, 0x2000);
+	put64(bad.bytes + rmrr_offset + 16, 0x1fff);
+	dmar_finish(&bad);
+	TEST_CHECK(dmar_parse(bad.bytes, bad.length, &parsed) == -EINVAL);
+
+	dmar_blob_init(&bad);
+	dmar_add_drhd(&bad, 0, 0, 0xfed90000, endpoint, 1, 5, 0);
+	dmar_finish(&bad);
+	TEST_CHECK(dmar_parse(bad.bytes, bad.length, &parsed) == 0
+		&& !parsed.proof_supported);
+	dmar_blob_init(&bad);
+	dmar_add_drhd(&bad, 0, 0, 0xfed90000, endpoint, 1,
+		DMAR_SCOPE_IOAPIC, 0);
+	dmar_finish(&bad);
+	TEST_CHECK(dmar_parse(bad.bytes, bad.length, &parsed) == 0
+		&& parsed.proof_supported);
+	dmar_blob_init(&bad);
+	dmar_add_drhd(&bad, 1, 0, 0xfed90000, NULL, 0, 0, 0);
+	size_t unknown = dmar_begin_entry(&bad, 99);
+	dmar_end_entry(&bad, unknown);
+	dmar_finish(&bad);
+	TEST_CHECK(dmar_parse(bad.bytes, bad.length, &parsed) == 0
+		&& !parsed.proof_supported);
+
+	pci_device_t target = ahci_target();
+	pci_topology_view_t pci = {.devices = {&target}, .count = 1};
+	dmar_topology_t topology = include_all_topology(0);
+	dmar_requester_proof_t proof;
+	topology.proof_generation = 9;
+	TEST_CHECK(dmar_resolve_requester(&topology, &pci, &target, &proof) == 0);
+	TEST_CHECK(proof.requester_id == 0x20 && proof.generation == 9
+		&& !proof.explicit_scope);
+
+	topology.drhd_count = 2;
+	topology.drhds[1] = (dmar_drhd_t) {
+		.segment = 0,
+		.register_base = 0xfeda0000,
+		.scope_count = 1,
+		.scopes = {endpoint_scope(0, 4, 0)},
+	};
+	topology.proof_generation = 10;
+	TEST_CHECK(dmar_resolve_requester(&topology, &pci, &target, &proof) == 0
+		&& proof.explicit_scope && proof.drhd_register_base == 0xfeda0000);
+	topology.drhds[0].include_all = false;
+	topology.drhds[0].scope_count = 1;
+	topology.drhds[0].scopes[0] = endpoint_scope(0, 4, 0);
+	TEST_CHECK(dmar_resolve_requester(&topology, &pci, &target, &proof)
+		== -EEXIST);
+	topology = include_all_topology(1);
+	TEST_CHECK(dmar_resolve_requester(&topology, &pci, &target, &proof)
+		== -ENODEV);
+	topology = include_all_topology(0);
+	topology.rmrr_count = 1;
+	topology.rmrrs[0] = (dmar_rmrr_t) {
+		.segment = 0,
+		.base = 0x1000,
+		.limit = 0x1fff,
+		.scope_count = 1,
+		.scopes = {endpoint_scope(0, 4, 0)},
+	};
+	TEST_CHECK(dmar_resolve_requester(&topology, &pci, &target, &proof)
+		== -EPERM);
+
+	pci_device_t bridge = {
+		.segment = 0, .bus = 0, .dev = 2, .func = 0,
+		.header_type = PCI_HEADER_TYPE_BRIDGE,
+		.bridge_primary_bus = 0, .bridge_secondary_bus = 1,
+		.bridge_subordinate_bus = 1, .bridge_bus_valid = true,
+	};
+	pci_device_t child = {
+		.segment = 0, .bus = 1, .dev = 3, .func = 0,
+		.header_type = PCI_HEADER_TYPE_NORMAL,
+	};
+	child.meta.parent = &bridge.meta;
+	pci_topology_path_element_t child_path[] = {{2, 0}, {3, 0}};
+	pci_topology_view_t bridged = {
+		.devices = {&bridge, &child},
+		.count = 2,
+	};
+	const pci_device_t *resolved = NULL;
+	TEST_CHECK(pci_topology_resolve_path(&bridged, 0, 0, child_path, 2, false,
+		&resolved) == 0 && resolved == &child);
+	topology = (dmar_topology_t) {
+		.proof_generation = 11, .host_address_width = 47,
+		.drhd_count = 1, .entry_count = 1,
+		.proof_supported = true,
+	};
+	topology.drhds[0] = (dmar_drhd_t) {
+		.segment = 0, .register_base = 0xfed90000, .scope_count = 1,
+		.scopes = {{
+			.type = DMAR_SCOPE_PCI_ENDPOINT, .start_bus = 0, .path_count = 2,
+			.path = {{2, 0}, {3, 0}},
+		}},
+	};
+	TEST_CHECK(dmar_resolve_requester(&topology, &bridged, &child, &proof)
+		== 0 && proof.requester_id == 0x118 && !proof.direct_root_endpoint);
+
+	topology = include_all_topology(0);
+	topology.proof_generation = 12;
+	device_discovery_private_binding_t binding;
+	TEST_CHECK(dmar_ahci_d2_binding(&topology, &pci, &target, &binding) == 0);
+	TEST_CHECK(binding.flags == (DEVICE_DISCOVERY_PRIVATE_PCI_BINDING
+		| DEVICE_DISCOVERY_PRIVATE_VERIFIED_SINGLETON)
+		&& binding.group_member_count == 1 && binding.group_generation == 12
+		&& binding.requester_id == 0x20 && binding.reserved8 == 0
+		&& binding.reserved32 == 0);
+	pci_device_t sibling = target;
+	sibling.func = 1;
+	pci.devices[1] = &sibling;
+	pci.count = 2;
+	TEST_CHECK(dmar_ahci_d2_binding(&topology, &pci, &target, &binding)
+		== -ENODEV);
+	pci.count = 1;
+	target.header_type |= PCI_HEADER_TYPE_MULTIFN;
+	TEST_CHECK(dmar_ahci_d2_binding(&topology, &pci, &target, &binding)
+		== -ENODEV);
+	target.header_type = PCI_HEADER_TYPE_NORMAL;
+	target.device_id = 0x2923;
+	TEST_CHECK(dmar_ahci_d2_binding(&topology, &pci, &target, &binding)
+		== -ENODEV);
+	target.device_id = 0x2922;
+	target.segment = 1;
+	TEST_CHECK(dmar_ahci_d2_binding(&topology, &pci, &target, &binding)
+		== -ENODEV);
+
+	pci_device_t duplicate = target;
+	pci = (pci_topology_view_t) {.devices = {&target, &duplicate}, .count = 2};
+	TEST_CHECK(pci_topology_validate(&pci) == -EEXIST);
+	return true;
+}

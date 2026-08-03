@@ -6,6 +6,8 @@
 #include <kernel/log.h>
 #include <kernel/machine_conf.h>
 
+#include <acpi/dmar.h>
+
 #include <drv/pci.h>
 
 #include <mm/buddy.h>
@@ -123,8 +125,26 @@ void machine_evidence_print(void) {
 		machine_evidence_acpi_table_present("MCFG"),
 		machine_evidence_acpi_table_present("DMAR"),
 		machine_evidence_acpi_table_present("IVRS"));
-	printk("machine_evidence.v1 guest.iommu implementation=absent "
-		"translation=unsupported interrupt_remapping=unsupported\n");
+	switch(dmar_runtime_state()) {
+	case DMAR_RUNTIME_TOPOLOGY_ONLY: {
+		const dmar_topology_t *dmar = dmar_runtime_topology();
+		printk("machine_evidence.v1 guest.dmar parsed=1 haw=%u flags=%02x "
+			"drhds=%u rmrrs=%u proof_supported=%u\n",
+			dmar->host_address_width, dmar->flags, dmar->drhd_count,
+			dmar->rmrr_count, dmar->proof_supported);
+		printk("machine_evidence.v1 guest.iommu implementation=topology-only "
+			"translation=disabled interrupt_remapping=unsupported\n");
+		break;
+	}
+	case DMAR_RUNTIME_REJECTED:
+		printk("machine_evidence.v1 guest.iommu implementation=topology-rejected "
+			"translation=disabled interrupt_remapping=unsupported\n");
+		break;
+	default:
+		printk("machine_evidence.v1 guest.iommu implementation=absent "
+			"translation=unsupported interrupt_remapping=unsupported\n");
+		break;
+	}
 	machine_evidence_print_pci();
 	printk("machine_evidence.v1 guest.end\n");
 }
