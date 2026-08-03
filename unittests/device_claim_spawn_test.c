@@ -25,6 +25,8 @@ typedef struct claim_fake {
 	uint32_t proposal_close_calls;
 	uint32_t revoke_calls;
 	uint32_t receipt_wait_calls;
+	uint32_t commit_calls;
+	uint32_t committed_wait_pending_count;
 	uint32_t forget_calls;
 	uint32_t fail_abort_wait_count;
 	uint32_t fail_terminal_wait_count;
@@ -83,6 +85,7 @@ static int fake_proposal_parse(void *opaque, uint64_t proposal,
 
 static int fake_claim_commit(void *opaque, uint64_t proposal) {
 	claim_fake_t *fake = opaque;
+	fake->commit_calls++;
 	if(proposal != 12 || !fake->proposal_live) return -19;
 	if(fake->fail_stage == CLAIM_FAIL_COMMIT) return -20;
 	fake->proposal_live = false;
@@ -95,8 +98,13 @@ static int fake_receipt_wait(void *opaque, uint64_t receipt, uint32_t state) {
 	claim_fake_t *fake = opaque;
 	if(receipt != 13 || !fake->receipt_live) return -21;
 	fake->receipt_wait_calls++;
-	if(state == ZERO_EXPERIMENTAL_DEVICE_RECEIPT_COMMITTED)
+	if(state == ZERO_EXPERIMENTAL_DEVICE_RECEIPT_COMMITTED) {
+		if(fake->committed_wait_pending_count != 0) {
+			fake->committed_wait_pending_count--;
+			return DEVICE_CLAIM_SPAWN_PENDING;
+		}
 		return fake->fail_stage == CLAIM_FAIL_COMMITTED_WAIT ? -22 : 0;
+	}
 	if(state == ZERO_EXPERIMENTAL_DEVICE_RECEIPT_ABORTED) {
 		if(fake->fail_abort_wait_count != 0) {
 			fake->fail_abort_wait_count--;
@@ -311,7 +319,32 @@ static bool owner_death_cleanup_test(void) {
 	return true;
 }
 
+static bool reentrant_prepare_test(void) {
+	claim_fake_t fake = { .committed_wait_pending_count = 2 };
+	device_claim_spawn_state_t state;
+	device_claim_spawn_init(&state);
+	device_claim_spawn_outputs_t outputs = {0};
+	int result;
+	uint32_t steps = 0;
+	do {
+		result = device_claim_spawn_prepare_step(&state, &fake_ops, &fake,
+			21, 22, &outputs);
+		steps++;
+		TEST_CHECK(steps < 16);
+	} while(result == DEVICE_CLAIM_SPAWN_PENDING);
+	TEST_CHECK(result == DEVICE_CLAIM_SPAWN_COMPLETE && steps == 9
+		&& fake.commit_calls == 1 && fake.receipt_wait_calls == 3
+		&& outputs.bundle == 15 && outputs.pio == 16 && outputs.irq == 17
+		&& state.stage == DEVICE_CLAIM_SPAWN_PREPARED);
+	TEST_CHECK(device_claim_spawn_prepare_step(&state, &fake_ops, &fake,
+		21, 23, &outputs) == -1);
+	TEST_CHECK(device_claim_spawn_abort(&state, &fake_ops, &fake) == 0
+		&& fake.revoke_calls == 1 && no_live_resources(&fake, &state));
+	return true;
+}
+
 bool device_claim_spawn_test(void) {
 	return prepare_failure_matrix_test() && abort_retry_test()
-		&& ownership_transfer_test() && owner_death_cleanup_test();
+		&& ownership_transfer_test() && owner_death_cleanup_test()
+		&& reentrant_prepare_test();
 }

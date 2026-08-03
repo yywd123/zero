@@ -160,6 +160,7 @@ typedef struct supervisor_runtime_slot {
 	supervisor_t backoff;
 	int last_error;
 	bool occupied;
+	bool spawn_active;
 	bool spawn_pending;
 	bool wait_pending;
 	bool exit_recorded;

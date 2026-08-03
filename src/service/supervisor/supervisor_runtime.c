@@ -51,6 +51,7 @@ static void prepare_spawn(supervisor_runtime_t *runtime,
 	slot->restart_at_ns = 0;
 	memset(&slot->exit_record, 0, sizeof(slot->exit_record));
 	slot->last_error = 0;
+	slot->spawn_active = false;
 	slot->spawn_pending = false;
 	slot->wait_pending = false;
 	slot->exit_recorded = false;
@@ -89,6 +90,7 @@ static void accept_spawn(supervisor_runtime_slot_t *slot,
 	memcpy(slot->handles, result->handles,
 		result->handle_count * sizeof(result->handles[0]));
 	slot->spawn_pending = false;
+	slot->spawn_active = false;
 	if(slot->stop_requested) {
 		slot->terminate_requested = true;
 		slot->state = SUPERVISOR_RUNTIME_WAITING_DEAD;
@@ -100,6 +102,8 @@ static void accept_spawn(supervisor_runtime_slot_t *slot,
 static void schedule_failure(supervisor_runtime_t *runtime,
 		supervisor_runtime_slot_t *slot, int error) {
 	slot->last_error = error;
+	slot->spawn_active = false;
+	slot->spawn_pending = false;
 	uint64_t restart_at;
 	if(slot->stop_requested) {
 		slot->state = SUPERVISOR_RUNTIME_STOPPED;
@@ -197,11 +201,14 @@ supervisor_runtime_status_t supervisor_runtime_stop(
 	supervisor_runtime_slot_t *slot = token_slot(runtime, token);
 	if(!slot) return SUPERVISOR_RUNTIME_STALE_COMPLETION;
 	slot->stop_requested = true;
-	if((slot->state == SUPERVISOR_RUNTIME_SPAWNING && !slot->spawn_pending)
+	if((slot->state == SUPERVISOR_RUNTIME_SPAWNING && !slot->spawn_active
+			&& !slot->spawn_pending)
 			|| slot->state == SUPERVISOR_RUNTIME_BACKOFF
 			|| slot->state == SUPERVISOR_RUNTIME_FAILED) {
 		slot->state = SUPERVISOR_RUNTIME_STOPPED;
 		slot->occupied = false;
+	} else if(slot->state == SUPERVISOR_RUNTIME_SPAWNING) {
+		return SUPERVISOR_RUNTIME_OK;
 	} else if(slot->state != SUPERVISOR_RUNTIME_RECONCILING
 			&& slot->state != SUPERVISOR_RUNTIME_WAITING_DEAD) {
 		slot->terminate_requested = true;
@@ -309,8 +316,11 @@ static bool step_spawn(supervisor_runtime_t *runtime,
 			schedule_failure(runtime, slot, -1);
 		}
 	} else if(operation == SUPERVISOR_RUNTIME_OP_PENDING) {
+		slot->spawn_active = true;
 		slot->spawn_pending = true;
-	} else if(operation != SUPERVISOR_RUNTIME_OP_IDLE) {
+	} else if(operation == SUPERVISOR_RUNTIME_OP_IDLE) {
+		slot->spawn_active = true;
+	} else {
 		schedule_failure(runtime, slot, -1);
 	}
 	return operation != SUPERVISOR_RUNTIME_OP_IDLE;

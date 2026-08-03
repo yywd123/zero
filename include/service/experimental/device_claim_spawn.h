@@ -9,7 +9,27 @@ typedef struct device_claim_spawn_outputs {
 	uint64_t irq;
 } device_claim_spawn_outputs_t;
 
+enum {
+	DEVICE_CLAIM_SPAWN_COMPLETE = 0,
+	DEVICE_CLAIM_SPAWN_PENDING = 1,
+};
+
+typedef enum device_claim_spawn_stage {
+	DEVICE_CLAIM_SPAWN_IDLE = 0,
+	DEVICE_CLAIM_SPAWN_STATUS_CREATE,
+	DEVICE_CLAIM_SPAWN_STATUS_MAP,
+	DEVICE_CLAIM_SPAWN_STATUS_MAP_CHILD,
+	DEVICE_CLAIM_SPAWN_PROPOSE,
+	DEVICE_CLAIM_SPAWN_PARSE,
+	DEVICE_CLAIM_SPAWN_COMMIT,
+	DEVICE_CLAIM_SPAWN_WAIT_COMMITTED,
+	DEVICE_CLAIM_SPAWN_PREPARED,
+	DEVICE_CLAIM_SPAWN_TRANSFERRED,
+} device_claim_spawn_stage_t;
+
 typedef struct device_claim_spawn_state {
+	device_claim_spawn_stage_t stage;
+	uint64_t process;
 	uint64_t owner_process_identity;
 	uint64_t status_memory;
 	uint64_t proposal;
@@ -21,6 +41,7 @@ typedef struct device_claim_spawn_state {
 	bool revoke_requested;
 	bool receipt_forgotten;
 	bool ownership_transferred;
+	device_claim_spawn_outputs_t outputs;
 } device_claim_spawn_state_t;
 
 typedef struct device_claim_spawn_ops {
@@ -42,12 +63,20 @@ typedef struct device_claim_spawn_ops {
 } device_claim_spawn_ops_t;
 
 void device_claim_spawn_init(device_claim_spawn_state_t *state);
+int device_claim_spawn_prepare_step(device_claim_spawn_state_t *state,
+	const device_claim_spawn_ops_t *ops, void *ops_context, uint64_t process,
+	uint64_t process_identity, device_claim_spawn_outputs_t *out_outputs);
 int device_claim_spawn_prepare(device_claim_spawn_state_t *state,
 	const device_claim_spawn_ops_t *ops, void *ops_context, uint64_t process,
 	uint64_t process_identity, device_claim_spawn_outputs_t *out_outputs);
+int device_claim_spawn_abort_step(device_claim_spawn_state_t *state,
+	const device_claim_spawn_ops_t *ops, void *ops_context);
 int device_claim_spawn_abort(device_claim_spawn_state_t *state,
 	const device_claim_spawn_ops_t *ops, void *ops_context);
 int device_claim_spawn_commit(device_claim_spawn_state_t *state);
+int device_claim_spawn_owner_dead_cleanup_step(
+	device_claim_spawn_state_t *state, const device_claim_spawn_ops_t *ops,
+	void *ops_context, uint64_t owner_process_identity);
 int device_claim_spawn_owner_dead_cleanup(device_claim_spawn_state_t *state,
 	const device_claim_spawn_ops_t *ops, void *ops_context,
 	uint64_t owner_process_identity);

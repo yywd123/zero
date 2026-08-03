@@ -19,6 +19,9 @@ typedef struct runtime_fake {
 	int spawn_error_after_start;
 	int terminate_error;
 	bool async_spawn;
+	uint32_t idle_spawn_slot;
+	uint32_t idle_spawn_count;
+	uint32_t spawn_calls_by_slot[SUPERVISOR_RUNTIME_MAX_SLOTS];
 	bool async_wait;
 	bool dead;
 	uint64_t next_process_identity;
@@ -39,6 +42,7 @@ static int fake_spawn(void *opaque,
 		const supervisor_runtime_spawn_request_t *request,
 		supervisor_runtime_spawn_result_t *out) {
 	runtime_fake_t *fake = opaque;
+	fake->spawn_calls_by_slot[request->token.slot]++;
 	uint32_t call = fake->spawn_calls++;
 	fake->enrollment_identities[call] = request->enrollment_identity;
 	fake->nonces[call] = request->instance_nonce;
@@ -48,6 +52,11 @@ static int fake_spawn(void *opaque,
 		return -10;
 	}
 	if(fake->async_spawn) return SUPERVISOR_RUNTIME_OP_PENDING;
+	if(request->token.slot == fake->idle_spawn_slot
+			&& fake->idle_spawn_count != 0) {
+		fake->idle_spawn_count--;
+		return SUPERVISOR_RUNTIME_OP_IDLE;
+	}
 	uint64_t process_identity = ++fake->next_process_identity;
 	fake->active_process_identity = process_identity;
 	fake->process_identities[call] = process_identity;
@@ -523,6 +532,42 @@ static bool per_slot_policy_test(void) {
 	return true;
 }
 
+static bool idle_spawn_fairness_and_stop_test(void) {
+	runtime_fake_t fake = {
+		.next_process_identity = 9000,
+		.idle_spawn_slot = 0,
+		.idle_spawn_count = 3,
+	};
+	supervisor_runtime_t runtime;
+	TEST_CHECK(make_runtime(&runtime, &fake, 2));
+	supervisor_runtime_token_t first, second;
+	TEST_CHECK(supervisor_runtime_start(&runtime, 0, 1, &first)
+		== SUPERVISOR_RUNTIME_OK);
+	TEST_CHECK(supervisor_runtime_start(&runtime, 1, 2, &second)
+		== SUPERVISOR_RUNTIME_OK);
+	uint32_t progressed = 0;
+	TEST_CHECK(supervisor_runtime_poll(&runtime, 1, &progressed)
+		== SUPERVISOR_RUNTIME_OK && progressed == 0
+		&& runtime.slots[0].spawn_active
+		&& runtime.slots[0].state == SUPERVISOR_RUNTIME_SPAWNING);
+	TEST_CHECK(supervisor_runtime_poll(&runtime, 1, &progressed)
+		== SUPERVISOR_RUNTIME_OK && progressed == 1
+		&& runtime.slots[1].state
+			== SUPERVISOR_RUNTIME_RUNNING_UNPUBLISHED
+		&& fake.spawn_calls_by_slot[0] == 1
+		&& fake.spawn_calls_by_slot[1] == 1);
+	TEST_CHECK(supervisor_runtime_stop(&runtime, first)
+		== SUPERVISOR_RUNTIME_OK && runtime.slots[0].occupied
+		&& runtime.slots[0].state == SUPERVISOR_RUNTIME_SPAWNING);
+	while(runtime.slots[0].state == SUPERVISOR_RUNTIME_SPAWNING)
+		TEST_CHECK(step(&runtime, 0));
+	TEST_CHECK(runtime.slots[0].state == SUPERVISOR_RUNTIME_WAITING_DEAD
+		&& runtime.slots[0].terminate_requested
+		&& fake.spawn_calls_by_slot[0] == 4);
+	(void)second;
+	return true;
+}
+
 bool supervisor_runtime_test(void) {
 	return lifecycle_and_generation_test()
 		&& live_process_poll_is_single_probe_test()
@@ -533,7 +578,7 @@ bool supervisor_runtime_test(void) {
 		&& terminate_error_does_not_block_wait_test()
 		&& stop_reconciliation_does_not_record_failure_test()
 		&& service_reconcile_order_and_retry_test()
-		&& per_slot_policy_test();
+		&& per_slot_policy_test() && idle_spawn_fairness_and_stop_test();
 }
 
 #ifdef SUPERVISOR_RUNTIME_TEST_MAIN
