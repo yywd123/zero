@@ -62,10 +62,30 @@ typedef struct dmar_requester_proof {
 	bool direct_root_endpoint;
 } dmar_requester_proof_t;
 
+typedef struct dmar_drhd_capability {
+	uint16_t segment;
+	uint64_t register_base;
+	uint32_t version;
+	uint64_t capability;
+	uint64_t extended_capability;
+	uint32_t global_status;
+} dmar_drhd_capability_t;
+
+typedef struct dmar_capability_snapshot {
+	uint64_t topology_generation;
+	uint8_t drhd_count;
+	dmar_drhd_capability_t drhds[DMAR_MAX_DRHDS];
+} dmar_capability_snapshot_t;
+
+typedef int (*dmar_register_read_t)(void *context, uint64_t register_base,
+	uint32_t offset, uint8_t width, uint64_t *value);
+
 typedef enum dmar_runtime_state {
 	DMAR_RUNTIME_ABSENT = 0,
 	DMAR_RUNTIME_TOPOLOGY_ONLY,
-	DMAR_RUNTIME_REJECTED,
+	DMAR_RUNTIME_CAPABILITY_ONLY,
+	DMAR_RUNTIME_TOPOLOGY_REJECTED,
+	DMAR_RUNTIME_CAPABILITY_REJECTED,
 } dmar_runtime_state_t;
 
 int dmar_parse(const void *table, size_t mapped_size,
@@ -76,8 +96,12 @@ int dmar_resolve_requester(const dmar_topology_t *topology,
 int dmar_ahci_d2_binding(const dmar_topology_t *topology,
 	const pci_topology_view_t *pci, const pci_device_t *target,
 	device_discovery_private_binding_t *binding);
+int dmar_discover_capabilities(const dmar_topology_t *topology,
+	dmar_register_read_t read_register, void *context,
+	dmar_capability_snapshot_t *snapshot);
 
 void dmar_runtime_capture(void);
 void dmar_runtime_pci_ready(void);
 dmar_runtime_state_t dmar_runtime_state(void);
 const dmar_topology_t *dmar_runtime_topology(void);
+const dmar_capability_snapshot_t *dmar_runtime_capabilities(void);

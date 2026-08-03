@@ -173,8 +173,11 @@ guest_evidence_end=$(LC_ALL=C grep -a -c \
 	'machine_evidence.v1 guest.end' "$serial_log" || true)
 dmar_parsed_count=$(LC_ALL=C grep -a -c \
 	'machine_evidence.v1 guest.dmar parsed=1 haw=39 ' "$serial_log" || true)
-dmar_topology_count=$(LC_ALL=C grep -a -c \
-	'machine_evidence.v1 guest.iommu implementation=topology-only translation=disabled ' \
+dmar_capability_count=$(LC_ALL=C grep -a -c \
+	'machine_evidence.v1 guest.iommu implementation=capability-only units=1 translation=disabled ' \
+	"$serial_log" || true)
+vtd_unit_count=$(LC_ALL=C grep -a -E -c \
+	'machine_evidence\.v1 guest\.vtd_unit index=0 segment=0000 register_base=[0-9a-f]{16} ver=[0-9a-f]{8} cap=[0-9a-f]{16} ecap=[0-9a-f]{16} translation_enabled=0' \
 	"$serial_log" || true)
 if [ "$marker_count" -ne 1 ] || [ "$lifecycle_marker_count" -ne 1 ] \
 		|| [ "$device_catalog_marker_count" -ne "$expected_device_markers" ] \
@@ -210,10 +213,12 @@ if [ "$marker_count" -ne 1 ] || [ "$lifecycle_marker_count" -ne 1 ] \
 		|| [ "$guest_evidence_end" -ne 1 ] \
 		|| { [ "$dmar_topology" = 1 ] \
 			&& { [ "$dmar_parsed_count" -ne 1 ] \
-				|| [ "$dmar_topology_count" -ne 1 ]; }; } \
+				|| [ "$dmar_capability_count" -ne 1 ] \
+				|| [ "$vtd_unit_count" -ne 1 ]; }; } \
 		|| { [ "$dmar_topology" != 1 ] \
 			&& { [ "$dmar_parsed_count" -ne 0 ] \
-				|| [ "$dmar_topology_count" -ne 0 ]; }; }; then
+				|| [ "$dmar_capability_count" -ne 0 ] \
+				|| [ "$vtd_unit_count" -ne 0 ]; }; }; then
 	printf 'production EFI marker mismatch: ready=%s lifecycle=%s device-catalog=%s experimental-com2=%s experimental-com2-ready=%s experimental-com2-service=%s com2-exact=%s experimental-vga=%s denied-child=%s adapter-pre=%s adapter-post=%s\n' \
 		"$marker_count" "$lifecycle_marker_count" \
 		"$device_catalog_marker_count" \
@@ -289,8 +294,11 @@ guest_evidence_end=$(LC_ALL=C grep -a -c \
 	'machine_evidence.v1 guest.end' "$serial_log" || true)
 dmar_parsed_count=$(LC_ALL=C grep -a -c \
 	'machine_evidence.v1 guest.dmar parsed=1 haw=39 ' "$serial_log" || true)
-dmar_topology_count=$(LC_ALL=C grep -a -c \
-	'machine_evidence.v1 guest.iommu implementation=topology-only translation=disabled ' \
+dmar_capability_count=$(LC_ALL=C grep -a -c \
+	'machine_evidence.v1 guest.iommu implementation=capability-only units=1 translation=disabled ' \
+	"$serial_log" || true)
+vtd_unit_count=$(LC_ALL=C grep -a -E -c \
+	'machine_evidence\.v1 guest\.vtd_unit index=0 segment=0000 register_base=[0-9a-f]{16} ver=[0-9a-f]{8} cap=[0-9a-f]{16} ecap=[0-9a-f]{16} translation_enabled=0' \
 	"$serial_log" || true)
 if [ "$marker_count" -ne 1 ] || [ "$lifecycle_marker_count" -ne 1 ] \
 		|| [ "$device_catalog_marker_count" -ne "$expected_device_markers" ] \
@@ -326,10 +334,12 @@ if [ "$marker_count" -ne 1 ] || [ "$lifecycle_marker_count" -ne 1 ] \
 		|| [ "$guest_evidence_end" -ne 1 ] \
 		|| { [ "$dmar_topology" = 1 ] \
 			&& { [ "$dmar_parsed_count" -ne 1 ] \
-				|| [ "$dmar_topology_count" -ne 1 ]; }; } \
+				|| [ "$dmar_capability_count" -ne 1 ] \
+				|| [ "$vtd_unit_count" -ne 1 ]; }; } \
 		|| { [ "$dmar_topology" != 1 ] \
 			&& { [ "$dmar_parsed_count" -ne 0 ] \
-				|| [ "$dmar_topology_count" -ne 0 ]; }; }; then
+				|| [ "$dmar_capability_count" -ne 0 ] \
+				|| [ "$vtd_unit_count" -ne 0 ]; }; }; then
 	printf 'production EFI marker count changed: ready=%s lifecycle=%s device-catalog=%s experimental-com2=%s experimental-com2-ready=%s experimental-com2-service=%s com2-exact=%s experimental-vga=%s denied-child=%s\n' \
 		"$marker_count" "$lifecycle_marker_count" \
 		"$device_catalog_marker_count" \

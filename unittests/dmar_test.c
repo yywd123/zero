@@ -11,6 +11,48 @@ typedef struct dmar_blob {
 	size_t length;
 } dmar_blob_t;
 
+typedef struct dmar_register_fixture {
+	uint64_t bases[2];
+	uint32_t versions[2];
+	uint64_t capabilities[2];
+	uint64_t extended_capabilities[2];
+	uint32_t global_statuses[2];
+	uint32_t calls;
+	int fail_call;
+} dmar_register_fixture_t;
+
+static int dmar_fixture_read(void *context, uint64_t register_base,
+		uint32_t offset, uint8_t width, uint64_t *value) {
+	dmar_register_fixture_t *fixture = context;
+	fixture->calls++;
+	if(fixture->fail_call > 0 && fixture->calls == (uint32_t)fixture->fail_call)
+		return -EIO;
+	size_t unit;
+	for(unit = 0; unit < TEST_ARRAY_SIZE(fixture->bases); unit++)
+		if(fixture->bases[unit] == register_base) break;
+	if(unit == TEST_ARRAY_SIZE(fixture->bases) || !value) return -ENODEV;
+	switch(offset) {
+	case 0x00:
+		if(width != 4) return -EINVAL;
+		*value = fixture->versions[unit];
+		return 0;
+	case 0x08:
+		if(width != 8) return -EINVAL;
+		*value = fixture->capabilities[unit];
+		return 0;
+	case 0x10:
+		if(width != 8) return -EINVAL;
+		*value = fixture->extended_capabilities[unit];
+		return 0;
+	case 0x1c:
+		if(width != 4) return -EINVAL;
+		*value = fixture->global_statuses[unit];
+		return 0;
+	default:
+		return -EINVAL;
+	}
+}
+
 static void put16(uint8_t *p, uint16_t value) {
 	p[0] = value;
 	p[1] = value >> 8;
@@ -369,6 +411,61 @@ bool dmar_test(void) {
 	target.segment = 1;
 	TEST_CHECK(dmar_ahci_d2_binding(&topology, &pci, &target, &binding)
 		== -ENODEV);
+
+	topology = include_all_topology(0);
+	topology.proof_generation = 13;
+	topology.drhd_count = 2;
+	topology.drhds[1] = (dmar_drhd_t) {
+		.segment = 1,
+		.register_base = 0xfeda0000,
+		.include_all = true,
+	};
+	dmar_register_fixture_t registers = {
+		.bases = {0xfed90000, 0xfeda0000},
+		.versions = {0x10, 0x21},
+		.capabilities = {UINT64_C(0x1122334455667788),
+			UINT64_C(0x8877665544332211)},
+		.extended_capabilities = {UINT64_C(0xaabbccddeeff0011),
+			UINT64_C(0x1100ffeeddccbbaa)},
+	};
+	dmar_capability_snapshot_t capabilities;
+	memset(&capabilities, 0xa5, sizeof(capabilities));
+	TEST_CHECK(dmar_discover_capabilities(&topology, dmar_fixture_read,
+		&registers, &capabilities) == 0);
+	TEST_CHECK(registers.calls == 8 && capabilities.topology_generation == 13
+		&& capabilities.drhd_count == 2
+		&& capabilities.drhds[0].segment == 0
+		&& capabilities.drhds[0].version == 0x10
+		&& capabilities.drhds[0].capability
+			== UINT64_C(0x1122334455667788)
+		&& capabilities.drhds[0].extended_capability
+			== UINT64_C(0xaabbccddeeff0011)
+		&& capabilities.drhds[1].segment == 1
+		&& capabilities.drhds[1].register_base == 0xfeda0000
+		&& capabilities.drhds[1].version == 0x21);
+
+	dmar_capability_snapshot_t unchanged;
+	memset(&unchanged, 0x5a, sizeof(unchanged));
+	dmar_capability_snapshot_t expected = unchanged;
+	registers.calls = 0;
+	registers.fail_call = 6;
+	TEST_CHECK(dmar_discover_capabilities(&topology, dmar_fixture_read,
+		&registers, &unchanged) == -EIO
+		&& memcmp(&unchanged, &expected, sizeof(unchanged)) == 0);
+	registers.calls = 0;
+	registers.fail_call = 0;
+	registers.global_statuses[1] = BIT(31);
+	TEST_CHECK(dmar_discover_capabilities(&topology, dmar_fixture_read,
+		&registers, &unchanged) == -EBUSY
+		&& registers.calls == 8
+		&& memcmp(&unchanged, &expected, sizeof(unchanged)) == 0);
+	topology.drhd_count = 0;
+	TEST_CHECK(dmar_discover_capabilities(&topology, dmar_fixture_read,
+		&registers, &unchanged) == -EINVAL);
+	topology.drhd_count = 1;
+	topology.proof_supported = false;
+	TEST_CHECK(dmar_discover_capabilities(&topology, dmar_fixture_read,
+		&registers, &unchanged) == -EINVAL);
 
 	pci_device_t duplicate = target;
 	pci = (pci_topology_view_t) {.devices = {&target, &duplicate}, .count = 2};

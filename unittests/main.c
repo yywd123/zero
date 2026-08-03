@@ -63,7 +63,7 @@ int main(int argc, char **argv) {
 		{"capability batch escrow", capability_batch_test},
 		{"sort", sort_test},
 		{"ACPI bounds", acpi_test},
-		{"DMAR topology proof", dmar_test},
+		{"DMAR topology and capability", dmar_test},
 		{"external IRQ vector allocator", external_vector_test},
 		{"address-space mapping lifetime", address_space_mapping_test},
 		{"physical resource registry", physical_resource_registry_test},

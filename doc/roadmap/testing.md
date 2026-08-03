@@ -287,9 +287,10 @@ tested device stable identity, resources, selected profile and driver/service ge
 至少重跑受影响的启动、SMP、IRQ、DMA/IOMMU和driver lifecycle Gate。
 
 当前V1实现已经覆盖QEMU integration/production runner的backend、host、QEMU、OVMF hash、build/artifact和测试参数，
-以及guest的CPUID、CPU/APIC、allocator可用内存、物理地址宽度、关键ACPI表存在性和有界PCI清单。SMBIOS文本、IOAPIC
-完整拓扑、PCI BAR摘要、实体机run receipt和IOMMU运行状态仍待相应可信枚举/实现进入后补充；当前只明确区分`DMAR/IVRS`
-表存在与`implementation=absent`，不得把固件表存在外推为IOMMU已启用。
+以及guest的CPUID、CPU/APIC、allocator可用内存、物理地址宽度、关键ACPI表存在性、有界PCI清单和VT-d capability-only状态。
+DMAR有效且PCI topology冻结后，证据逐unit记录raw `VER`/`CAP`/`ECAP`并观测`GSTS.TES=0`；这只证明寄存器可读且
+translation disabled，不证明domain、requester attach、invalidation、fault或DMA containment。SMBIOS文本、IOAPIC完整拓扑、
+PCI BAR摘要、实体机run receipt和完整IOMMU运行状态仍待相应可信枚举/实现进入后补充。
 
 ## Integration Harness 拆分 Gate
 

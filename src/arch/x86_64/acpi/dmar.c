@@ -3,6 +3,9 @@
 #include <uacpi/acpi.h>
 #include <uacpi/tables.h>
 
+#include <kernel/io.h>
+#include <kernel/paging.h>
+
 #include <utils/memutils.h>
 
 #define ACPI_HEADER_SIZE 36U
@@ -17,7 +20,14 @@
 #define DMAR_DRHD_INCLUDE_ALL BIT(0)
 #define DMAR_HEADER_FLAG_MASK (BIT(0) | BIT(1) | BIT(2))
 
+#define VTD_REG_VERSION 0x00U
+#define VTD_REG_CAPABILITY 0x08U
+#define VTD_REG_EXTENDED_CAPABILITY 0x10U
+#define VTD_REG_GLOBAL_STATUS 0x1cU
+#define VTD_GLOBAL_STATUS_TRANSLATION_ENABLED BIT(31)
+
 static dmar_topology_t runtime_topology;
+static dmar_capability_snapshot_t runtime_capabilities;
 static dmar_runtime_state_t runtime_state = DMAR_RUNTIME_ABSENT;
 static pci_topology_view_t runtime_pci;
 static bool runtime_pci_valid;
@@ -297,8 +307,75 @@ int dmar_ahci_d2_binding(const dmar_topology_t *topology,
 	return 0;
 }
 
+int dmar_discover_capabilities(const dmar_topology_t *topology,
+		dmar_register_read_t read_register, void *context,
+		dmar_capability_snapshot_t *snapshot) {
+	if(!topology || !read_register || !snapshot
+			|| topology->proof_generation == 0 || topology->drhd_count == 0
+			|| topology->drhd_count > DMAR_MAX_DRHDS
+			|| !topology->proof_supported)
+		return -EINVAL;
+	dmar_capability_snapshot_t discovered = {
+		.topology_generation = topology->proof_generation,
+		.drhd_count = topology->drhd_count,
+	};
+	for(size_t i = 0; i < topology->drhd_count; i++) {
+		const dmar_drhd_t *drhd = &topology->drhds[i];
+		dmar_drhd_capability_t *capability = &discovered.drhds[i];
+		uint64_t value;
+		capability->segment = drhd->segment;
+		capability->register_base = drhd->register_base;
+		int ret = read_register(context, drhd->register_base,
+			VTD_REG_VERSION, 4, &value);
+		if(ret != 0) return ret;
+		capability->version = (uint32_t)value;
+		ret = read_register(context, drhd->register_base,
+			VTD_REG_CAPABILITY, 8, &value);
+		if(ret != 0) return ret;
+		capability->capability = value;
+		ret = read_register(context, drhd->register_base,
+			VTD_REG_EXTENDED_CAPABILITY, 8, &value);
+		if(ret != 0) return ret;
+		capability->extended_capability = value;
+		ret = read_register(context, drhd->register_base,
+			VTD_REG_GLOBAL_STATUS, 4, &value);
+		if(ret != 0) return ret;
+		capability->global_status = (uint32_t)value;
+		if(capability->global_status & VTD_GLOBAL_STATUS_TRANSLATION_ENABLED)
+			return -EBUSY;
+	}
+	*snapshot = discovered;
+	return 0;
+}
+
+#ifndef ZERO_HOST_TEST
+typedef struct runtime_register_reader {
+	uint64_t register_base;
+	uintptr_t mmio_base;
+	bool mapped;
+} runtime_register_reader_t;
+
+static int runtime_read_register(void *context, uint64_t register_base,
+		uint32_t offset, uint8_t width, uint64_t *value) {
+	runtime_register_reader_t *reader = context;
+	if(!reader || !value || register_base > UINTPTR_MAX) return -ERANGE;
+	if(!reader->mapped || reader->register_base != register_base) {
+		int ret = paging_direct_map_set_uc((uintptr_t)register_base, MEM_4K,
+			&reader->mmio_base);
+		if(ret != 0) return ret;
+		reader->register_base = register_base;
+		reader->mapped = true;
+	}
+	if(width == 4) *value = mmio_read32(reader->mmio_base, offset);
+	else if(width == 8) *value = mmio_read64(reader->mmio_base, offset);
+	else return -EINVAL;
+	return 0;
+}
+#endif
+
 void dmar_runtime_capture(void) {
 	memset(&runtime_topology, 0, sizeof(runtime_topology));
+	memset(&runtime_capabilities, 0, sizeof(runtime_capabilities));
 	runtime_state = DMAR_RUNTIME_ABSENT;
 	runtime_pci_valid = false;
 	uacpi_table table;
@@ -309,7 +386,7 @@ void dmar_runtime_capture(void) {
 	if(!bytes || mapped_size < DMAR_HEADER_SIZE
 			|| dmar_parse(bytes, mapped_size, &runtime_topology) != 0
 			|| !runtime_topology.proof_supported)
-		runtime_state = DMAR_RUNTIME_REJECTED;
+		runtime_state = DMAR_RUNTIME_TOPOLOGY_REJECTED;
 	else
 		runtime_state = DMAR_RUNTIME_TOPOLOGY_ONLY;
 	uacpi_table_unref(&table);
@@ -317,8 +394,21 @@ void dmar_runtime_capture(void) {
 
 void dmar_runtime_pci_ready(void) {
 	runtime_pci_valid = pci_topology_snapshot(&runtime_pci) == 0;
-	if(runtime_state == DMAR_RUNTIME_TOPOLOGY_ONLY && !runtime_pci_valid)
-		runtime_state = DMAR_RUNTIME_REJECTED;
+	if(runtime_state != DMAR_RUNTIME_TOPOLOGY_ONLY) return;
+	if(!runtime_pci_valid) {
+		runtime_state = DMAR_RUNTIME_TOPOLOGY_REJECTED;
+		return;
+	}
+#ifndef ZERO_HOST_TEST
+	runtime_register_reader_t reader = {0};
+	if(dmar_discover_capabilities(&runtime_topology, runtime_read_register,
+			&reader, &runtime_capabilities) != 0) {
+		memset(&runtime_capabilities, 0, sizeof(runtime_capabilities));
+		runtime_state = DMAR_RUNTIME_CAPABILITY_REJECTED;
+		return;
+	}
+	runtime_state = DMAR_RUNTIME_CAPABILITY_ONLY;
+#endif
 }
 
 dmar_runtime_state_t dmar_runtime_state(void) {
@@ -326,6 +416,12 @@ dmar_runtime_state_t dmar_runtime_state(void) {
 }
 
 const dmar_topology_t *dmar_runtime_topology(void) {
-	return runtime_state == DMAR_RUNTIME_TOPOLOGY_ONLY
+	return (runtime_state == DMAR_RUNTIME_TOPOLOGY_ONLY
+			|| runtime_state == DMAR_RUNTIME_CAPABILITY_ONLY)
 		? &runtime_topology : NULL;
+}
+
+const dmar_capability_snapshot_t *dmar_runtime_capabilities(void) {
+	return runtime_state == DMAR_RUNTIME_CAPABILITY_ONLY
+		? &runtime_capabilities : NULL;
 }

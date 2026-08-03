@@ -117,12 +117,13 @@
 - Phase 5 Device V1 已标为 `SUPERSEDED` 的实验检查点。Experimental Device epoch 1现已实现
   Catalog/Scan/View、Proposal/Receipt、atomic claim commit、typed PIO/MMIO/IRQ authority和production Catalog
   bootstrap；旧实现只作为机制回归基线保留。
-- D2 topology-only批次已加入kernel-private DMAR解析、DRHD/RMRR和PCI endpoint/bridge scope规范化、枚举期冻结的
-  bridge bus routing、唯一DRHD/requester/RMRR证明及精确Q35 AHCI singleton binding生成。production在ACPI/PCI初始化后只记录
-  `absent`、`topology-only`或`topology-rejected`机器证据，不启用VT-d且不发布AHCI；DMA、blocked domain、requester attach、
-  context/IOTLB invalidation、fault handling和bus-master authority仍未实现。独立`run-production-dmar-topology-smoke`在KVM/QEMU
-  `intel-iommu`、39-bit HAW、interrupt remapping关闭的配置下验证DMAR parse和`translation=disabled`，并继续完成generic
-  production ready。
+- D2 capability-only批次在既有DMAR topology proof上，对全部DRHD建立kernel-private UC direct-map并只读`VER`、`CAP`、
+  `ECAP`和`GSTS`；只有全部unit观测`GSTS.TES=0`才事务化发布snapshot和`capability-only`机器证据，失败则明确记录
+  `capability-rejected/translation=unknown`。源码Gate禁止该路径
+  出现VT-d寄存器写，并继续锁定AHCI prepare为`-ENOTSUP`、production不发布AHCI。DMA、blocked domain、requester attach、
+  context/IOTLB invalidation、fault handling和bus-master authority仍未实现。独立`run-production-vtd-capability-smoke`在KVM/QEMU
+  `intel-iommu`、39-bit HAW、interrupt remapping关闭的配置下验证逐unit capability和`translation=disabled`，并继续完成generic
+  production ready；旧`run-production-dmar-topology-smoke`只作为该Gate别名保留。
 - 已物理退役无production consumer的`ipcbuf`和`wqueue`原型、专属integration suite及旧scheduler condition-list
   wait/cancel字段和API。Blocking thread现在只允许通过引用计数的`wait_operation`关联；memory sharing只使用
   capability-backed memory object/slice路径。历史archive仍保留原型整改记录，不作为active机制。

@@ -57,6 +57,7 @@ check-repository-static: check-abi-namespace check-device-v1-source-manifest \
 		check-early-direct-map-source check-ap-fatal-entry-source \
 		check-interrupt-lifecycle-source \
 		check-integration-hook-boundary \
+		check-vtd-capability-source \
 		check-integration-vector-budget \
 		check-efi-relocator-source \
 		check-production-profile-source \
@@ -91,6 +92,9 @@ check-interrupt-lifecycle-source:
 
 check-integration-hook-boundary:
 	@python3 scripts/check-integration-hook-boundary.py
+
+check-vtd-capability-source:
+	@python3 scripts/check-vtd-capability-source.py
 
 check-integration-vector-budget:
 	@python3 scripts/check-integration-vector-budget.py
@@ -208,9 +212,11 @@ run-production-ready-smoke: $(OBJ_DIR)/zero.efi
 run-production-generic-ready-smoke:
 	@$(MAKE) PRODUCTION_INIT_PROFILE=generic run-production-ready-smoke
 
-run-production-dmar-topology-smoke:
+run-production-vtd-capability-smoke:
 	@ZERO_PRODUCTION_REQUIRE_DMAR_TOPOLOGY=1 $(MAKE) \
 		PRODUCTION_INIT_PROFILE=generic run-production-ready-smoke
+
+run-production-dmar-topology-smoke: run-production-vtd-capability-smoke
 
 run-production-q35-acceptance-smoke:
 	@$(MAKE) PRODUCTION_INIT_PROFILE=q35-acceptance run-production-ready-smoke

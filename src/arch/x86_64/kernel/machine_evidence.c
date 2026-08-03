@@ -126,6 +126,27 @@ void machine_evidence_print(void) {
 		machine_evidence_acpi_table_present("DMAR"),
 		machine_evidence_acpi_table_present("IVRS"));
 	switch(dmar_runtime_state()) {
+	case DMAR_RUNTIME_CAPABILITY_ONLY: {
+		const dmar_topology_t *dmar = dmar_runtime_topology();
+		const dmar_capability_snapshot_t *capabilities =
+			dmar_runtime_capabilities();
+		printk("machine_evidence.v1 guest.dmar parsed=1 haw=%u flags=%02x "
+			"drhds=%u rmrrs=%u proof_supported=%u\n",
+			dmar->host_address_width, dmar->flags, dmar->drhd_count,
+			dmar->rmrr_count, dmar->proof_supported);
+		for(size_t i = 0; i < capabilities->drhd_count; i++) {
+			const dmar_drhd_capability_t *unit = &capabilities->drhds[i];
+			printk("machine_evidence.v1 guest.vtd_unit index=%lu segment=%04x "
+				"register_base=%016lx ver=%08x cap=%016lx ecap=%016lx "
+				"translation_enabled=0\n", i, unit->segment,
+				unit->register_base, unit->version, unit->capability,
+				unit->extended_capability);
+		}
+		printk("machine_evidence.v1 guest.iommu implementation=capability-only "
+			"units=%u translation=disabled interrupt_remapping=unsupported\n",
+			capabilities->drhd_count);
+		break;
+	}
 	case DMAR_RUNTIME_TOPOLOGY_ONLY: {
 		const dmar_topology_t *dmar = dmar_runtime_topology();
 		printk("machine_evidence.v1 guest.dmar parsed=1 haw=%u flags=%02x "
@@ -136,9 +157,13 @@ void machine_evidence_print(void) {
 			"translation=disabled interrupt_remapping=unsupported\n");
 		break;
 	}
-	case DMAR_RUNTIME_REJECTED:
+	case DMAR_RUNTIME_TOPOLOGY_REJECTED:
 		printk("machine_evidence.v1 guest.iommu implementation=topology-rejected "
 			"translation=disabled interrupt_remapping=unsupported\n");
+		break;
+	case DMAR_RUNTIME_CAPABILITY_REJECTED:
+		printk("machine_evidence.v1 guest.iommu implementation=capability-rejected "
+			"translation=unknown interrupt_remapping=unsupported\n");
 		break;
 	default:
 		printk("machine_evidence.v1 guest.iommu implementation=absent "
