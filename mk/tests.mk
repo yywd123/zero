@@ -559,7 +559,7 @@ run-unittest: run-registry-backend-host-test run-registry-actor-host-test \
 
 run-device-v1-regression-unittest:
 	@$(MAKE) run-device-v1-regression-unittest-variant \
-		ZERO_DEVICE_V1_REGRESSION=1
+		QEMU_INTEGRATION_TEST=1 ZERO_DEVICE_V1_REGRESSION=1
 
 run-device-v1-regression-unittest-variant: \
 		$(OBJ_DIR)/device-v1-regression-unittest

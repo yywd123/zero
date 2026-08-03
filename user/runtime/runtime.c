@@ -371,6 +371,19 @@ static int spawn_process_wait(void *opaque, uint64_t process) {
 	return (int)zero_experimental_wait_process_wait(process, &descriptor);
 }
 
+static int spawn_process_wait_poll(void *opaque, uint64_t process) {
+	(void)opaque;
+	zero_experimental_wait_process_wait_descriptor_t descriptor = {
+		.size = sizeof(descriptor),
+		.version = ZERO_EXPERIMENTAL_WAIT_ABI_EPOCH,
+		.flags = ZERO_EXPERIMENTAL_WAIT_PROCESS_WAIT_NONBLOCK,
+	};
+	int64_t result = zero_experimental_wait_process_wait(process, &descriptor);
+	if(result == -SYSCALL_EAGAIN || result == -SYSCALL_ETIMEDOUT)
+		return SPAWN_OPERATION_PENDING;
+	return (int)result;
+}
+
 static int spawn_local_close(void *opaque, spawn_resource_type_t type,
 		uint64_t handle) {
 	(void)type;
@@ -398,5 +411,23 @@ const spawn_ops_t zero_spawn_syscall_ops = {
 	.thread_start = spawn_thread_start,
 	.process_terminate = spawn_process_terminate,
 	.process_wait = spawn_process_wait,
+	.local_close = spawn_local_close,
+};
+
+const spawn_ops_t zero_spawn_syscall_nonblocking_ops = {
+	.process_create = spawn_process_create,
+	.segment_create = spawn_segment_create,
+	.stack_create = spawn_stack_create,
+	.bootstrap_create = spawn_bootstrap_create,
+	.bootstrap_patch = spawn_bootstrap_patch,
+	.bootstrap_finalize = spawn_bootstrap_finalize,
+	.thread_create = spawn_thread_create,
+	.cap_install_prepare = spawn_cap_install_prepare,
+	.cap_branch_commit = spawn_cap_branch_commit,
+	.cap_branch_rollback = spawn_cap_branch_rollback,
+	.process_inspect = spawn_process_inspect,
+	.thread_start = spawn_thread_start,
+	.process_terminate = spawn_process_terminate,
+	.process_wait = spawn_process_wait_poll,
 	.local_close = spawn_local_close,
 };

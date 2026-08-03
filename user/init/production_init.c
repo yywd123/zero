@@ -775,6 +775,15 @@ static void service_waitset_block(production_state_t *state) {
 	}
 }
 
+static bool supervisor_has_active_spawn(const production_state_t *state) {
+	for(uint32_t i = 0; i < state->supervisor.slot_count; i++)
+		if(state->supervisor.slots[i].occupied
+				&& state->supervisor.slots[i].state
+					== SUPERVISOR_RUNTIME_SPAWNING
+				&& state->supervisor.slots[i].spawn_active) return true;
+	return false;
+}
+
 static void production_child_finish(production_state_t *state,
 		production_child_t *child, uint64_t audit_cookie, uint64_t failure) {
 	(void)child_wait(state, child, audit_cookie, failure);
@@ -1293,11 +1302,19 @@ struct production_com2_service {
 	production_device_view_t view;
 	production_device_child_t child;
 	device_com2_spawn_context_t context;
+	zero_experimental_native_image_t spawn_image;
+	device_child_bootstrap_t spawn_bootstrap;
+	spawn_cap_install_t spawn_installs[2];
+	spawn_request_t spawn_request;
+	spawn_transaction_t spawn_transaction;
+	spawn_result_t spawn_result;
 	supervisor_runtime_token_t token;
 	bool enrolled;
 	bool endpoint_bound;
 	bool process_bound;
 	bool ready_accepted;
+	bool spawn_initialized;
+	bool spawn_finalized;
 };
 
 static_assert(sizeof(production_com2_service_t) <= ZERO_PAGE_SIZE);
@@ -1406,36 +1423,6 @@ static zero_experimental_device_receipt_status_record_t device_receipt_wait(
 		if(result != 0) fail(failure + 3);
 	}
 	fail(failure + 4);
-}
-
-static int device_receipt_wait_result(uint64_t receipt, uint32_t expected,
-		zero_experimental_device_receipt_status_record_t *out) {
-	int64_t now = zero_syscall6(SYSCALL_CLOCK_MONOTONIC, 0, 0, 0, 0, 0, 0);
-	if(now < 0) return (int)now;
-	uint64_t deadline = (uint64_t)now + DEVICE_WAIT_NS;
-	for(uint32_t i = 0; i < 8; i++) {
-		zero_experimental_device_receipt_status_record_t status;
-		int64_t result = zero_experimental_device_receipt_state_read(receipt,
-			&status, sizeof(status), 0);
-		if(result != sizeof(status)
-				|| status.header.type
-					!= ZERO_EXPERIMENTAL_DEVICE_RECORD_RECEIPT_STATUS
-				|| status.header.size != sizeof(status)) return -SYSCALL_EIO;
-		if(status.state == expected) {
-			if(out) *out = status;
-			return 0;
-		}
-		if(status.state == ZERO_EXPERIMENTAL_DEVICE_RECEIPT_ABORTED
-				|| status.state
-					== ZERO_EXPERIMENTAL_DEVICE_RECEIPT_TERMINAL_QUARANTINED
-				|| status.state
-					== ZERO_EXPERIMENTAL_DEVICE_RECEIPT_TERMINAL_REMOVED)
-			return -SYSCALL_EIO;
-		result = zero_experimental_device_state_wait(receipt,
-			status.state_sequence, deadline, 0, 0);
-		if(result != 0) return (int)result;
-	}
-	return -SYSCALL_ETIMEDOUT;
 }
 
 static int device_com2_status_create(void *opaque, uint64_t *out_memory) {
@@ -1559,9 +1546,22 @@ static int device_com2_claim_commit(void *opaque, uint64_t proposal) {
 static int device_com2_receipt_wait(void *opaque, uint64_t receipt,
 		uint32_t expected) {
 	(void)opaque;
-	zero_experimental_device_receipt_status_record_t status = {0};
-	int error = device_receipt_wait_result(receipt, expected, &status);
-	if(error != 0) return error;
+	zero_experimental_device_receipt_status_record_t status;
+	int64_t result = zero_experimental_device_receipt_state_read(receipt,
+		&status, sizeof(status), 0);
+	if(result != sizeof(status)
+			|| status.header.type
+				!= ZERO_EXPERIMENTAL_DEVICE_RECORD_RECEIPT_STATUS
+			|| status.header.size != sizeof(status)) return -SYSCALL_EIO;
+	if(status.state != expected) {
+		if(status.state == ZERO_EXPERIMENTAL_DEVICE_RECEIPT_ABORTED
+				|| status.state
+					== ZERO_EXPERIMENTAL_DEVICE_RECEIPT_TERMINAL_QUARANTINED
+				|| status.state
+					== ZERO_EXPERIMENTAL_DEVICE_RECEIPT_TERMINAL_REMOVED)
+			return -SYSCALL_EIO;
+		return DEVICE_CLAIM_SPAWN_PENDING;
+	}
 	if(expected == ZERO_EXPERIMENTAL_DEVICE_RECEIPT_COMMITTED
 			&& (status.commit_errno != 0 || (status.claim_identity.low == 0
 				&& status.claim_identity.high == 0))) return -SYSCALL_EIO;
@@ -1632,12 +1632,7 @@ static int production_com2_reconcile(production_state_t *state,
 	device_com2_sync_claim(&service->context);
 	if(error != 0) return error;
 	device_close(&service->view.handle, 0x174);
-	service->child.process = 0;
-	service->child.request_receive = 0;
-	service->child.reply_send = 0;
-	service->child.descriptor_slice = 0;
-	service->child.descriptor_memory = 0;
-	service->enrolled = false;
+	memset(service, 0, sizeof(*service));
 	return SUPERVISOR_RUNTIME_OP_COMPLETE;
 }
 
@@ -1690,9 +1685,10 @@ static int device_com2_spawn_prepare(void *opaque, uint64_t process,
 	bootstrap->ready_nonce = child->ready_nonce;
 	bootstrap->generation = child->generation;
 	device_claim_spawn_outputs_t outputs;
-	int error = device_claim_spawn_prepare(&context->claim,
+	int error = device_claim_spawn_prepare_step(&context->claim,
 		&device_com2_claim_ops, context, process, process_identity, &outputs);
 	device_com2_sync_claim(context);
+	if(error == DEVICE_CLAIM_SPAWN_PENDING) return SPAWN_OPERATION_PENDING;
 	if(error != 0) return error;
 	bootstrap->bundle = outputs.bundle;
 	bootstrap->pio = outputs.pio;
@@ -1702,9 +1698,10 @@ static int device_com2_spawn_prepare(void *opaque, uint64_t process,
 
 static int device_com2_spawn_abort(void *opaque) {
 	device_com2_spawn_context_t *context = opaque;
-	int error = device_claim_spawn_abort(&context->claim,
+	int error = device_claim_spawn_abort_step(&context->claim,
 		&device_com2_claim_ops, context);
 	device_com2_sync_claim(context);
+	if(error == DEVICE_CLAIM_SPAWN_PENDING) return SPAWN_OPERATION_PENDING;
 	return error;
 }
 
@@ -1717,114 +1714,122 @@ static int production_com2_spawn(production_state_t *state,
 		const supervisor_runtime_spawn_request_t *runtime_request,
 		supervisor_runtime_spawn_result_t *out_result) {
 	production_com2_service_t *service = state->com2_service;
-	if(service->view.handle != 0 || service->child.process != 0
-			|| service->context.claim.status_memory != 0
-			|| service->context.claim.ownership_transferred) fail(0x17a);
-	memset(service, 0, sizeof(*service));
-	service->view = device_find_com2(state->device_catalog);
-	production_device_view_t *view = &service->view;
-	uint64_t expected_previous_generation
-		= runtime_request->listener_plan.previous_generation;
-	uint64_t generation = runtime_request->listener_plan.generation;
-	uint64_t irq_deadline = device_now(0x127) + DEVICE_WAIT_NS;
-	production_device_child_t *child = &service->child;
-	child->audit_cookie = DEVICE_COM2_AUDIT_COOKIE;
-	device_com2_registry_prepare(state, child, runtime_request->enrollment_identity,
-		expected_previous_generation);
-	size_t code_size = (size_t)(production_experimental_com2_child_end
-		- production_experimental_com2_child_start);
-	if(code_size == 0 || code_size > ZERO_PAGE_SIZE) fail(0xe6);
-	zero_experimental_native_image_t image = {
-		.entry_point = DEVICE_CHILD_CODE_VADDR,
-		.segment_count = 1,
-		.segments = { {
-			.virtual_address = DEVICE_CHILD_CODE_VADDR,
-			.memory_size = ZERO_PAGE_SIZE,
-			.data_size = code_size,
-			.protection = ZERO_EXPERIMENTAL_NATIVE_IMAGE_PROT_RX,
-		} },
-	};
-	device_child_bootstrap_t bootstrap = {
-		.magic = DEVICE_BOOTSTRAP_MAGIC,
-		.version = ZERO_EXPERIMENTAL_DEVICE_ABI_EPOCH,
-		.kind = DEVICE_BOOTSTRAP_COM2,
-		.size = sizeof(bootstrap),
-		.deadline_ns = irq_deadline,
-		.registry_descriptor_token = child->descriptor_token,
-		.registry_expected_generation = generation,
-	};
-	spawn_cap_install_t installs[2] = {
-		{
+	if(!service->spawn_initialized) {
+		if(service->view.handle != 0 || service->child.process != 0
+				|| service->context.claim.status_memory != 0
+				|| service->context.claim.ownership_transferred) fail(0x17a);
+		memset(service, 0, sizeof(*service));
+		service->token = runtime_request->token;
+		service->view = device_find_com2(state->device_catalog);
+		production_device_view_t *view = &service->view;
+		uint64_t generation = runtime_request->listener_plan.generation;
+		production_device_child_t *child = &service->child;
+		child->audit_cookie = DEVICE_COM2_AUDIT_COOKIE;
+		device_com2_registry_prepare(state, child,
+			runtime_request->enrollment_identity,
+			runtime_request->listener_plan.previous_generation);
+		size_t code_size = (size_t)(production_experimental_com2_child_end
+			- production_experimental_com2_child_start);
+		if(code_size == 0 || code_size > ZERO_PAGE_SIZE) fail(0xe6);
+		service->spawn_image = (zero_experimental_native_image_t) {
+			.entry_point = DEVICE_CHILD_CODE_VADDR,
+			.segment_count = 1,
+			.segments = { {
+				.virtual_address = DEVICE_CHILD_CODE_VADDR,
+				.memory_size = ZERO_PAGE_SIZE,
+				.data_size = code_size,
+				.protection = ZERO_EXPERIMENTAL_NATIVE_IMAGE_PROT_RX,
+			} },
+		};
+		service->spawn_bootstrap = (device_child_bootstrap_t) {
+			.magic = DEVICE_BOOTSTRAP_MAGIC,
+			.version = ZERO_EXPERIMENTAL_DEVICE_ABI_EPOCH,
+			.kind = DEVICE_BOOTSTRAP_COM2,
+			.size = sizeof(service->spawn_bootstrap),
+			.deadline_ns = device_now(0x127) + DEVICE_WAIT_NS,
+			.registry_descriptor_token = child->descriptor_token,
+			.registry_expected_generation = generation,
+		};
+		service->spawn_installs[0] = (spawn_cap_install_t) {
 			.source_handle = child->request_receive,
 			.rights = ZERO_EXPERIMENTAL_ENDPOINT_RIGHT_SEND | CAP_RIGHT_CLOSE,
 			.bootstrap_tag = offsetof(device_child_bootstrap_t,
 				registry_request_send),
 			.operation = SPAWN_CAP_DERIVE,
 			.expected_object_type = SPAWN_OBJECT_ENDPOINT,
-		},
-		{
+		};
+		service->spawn_installs[1] = (spawn_cap_install_t) {
 			.source_handle = child->reply_send,
 			.rights = ZERO_EXPERIMENTAL_ENDPOINT_RIGHT_RECEIVE | CAP_RIGHT_CLOSE,
 			.bootstrap_tag = offsetof(device_child_bootstrap_t,
 				registry_reply_receive),
 			.operation = SPAWN_CAP_DERIVE,
 			.expected_object_type = SPAWN_OBJECT_ENDPOINT,
-		},
-	};
-	service->context = (device_com2_spawn_context_t) {
-		.spawn = {
-			.resource_domain = state->root_resource_domain,
-			.process_rights
-				= ZERO_EXPERIMENTAL_CONSTRUCTION_PROCESS_RIGHT_CREATE_THREAD
-				| ZERO_EXPERIMENTAL_CONSTRUCTION_PROCESS_RIGHT_MAP_MEMORY
-				| ZERO_EXPERIMENTAL_CONSTRUCTION_PROCESS_RIGHT_INSTALL_CAPABILITY
-				| ZERO_EXPERIMENTAL_CONSTRUCTION_PROCESS_RIGHT_TERMINATE
-				| ZERO_EXPERIMENTAL_CONSTRUCTION_PROCESS_RIGHT_INSPECT
-				| ZERO_EXPERIMENTAL_CONSTRUCTION_PROCESS_RIGHT_WAIT
-				| ZERO_EXPERIMENTAL_CONSTRUCTION_PROCESS_RIGHT_BIND_LIFETIME
-				| CAP_RIGHT_CLOSE,
-			.process_capability_flags = CAP_ENTRY_REVOCABLE,
-			.thread_rights = ZERO_EXPERIMENTAL_CONSTRUCTION_THREAD_RIGHT_START
-				| ZERO_EXPERIMENTAL_CONSTRUCTION_THREAD_RIGHT_INSPECT
-				| ZERO_EXPERIMENTAL_CONSTRUCTION_THREAD_RIGHT_TERMINATE
-				| CAP_RIGHT_CLOSE,
-			.thread_capability_flags = CAP_ENTRY_REVOCABLE,
-			.abi_identity
-				= ZERO_EXPERIMENTAL_CONSTRUCTION_ABI_IDENTITY_ZERO_NATIVE,
-			.loader_staging_address = CHILD_LOADER_STAGING_VADDR,
-		},
-		.state = state,
-		.view = view,
-		.child = child,
-		.generation = generation,
-	};
-	device_com2_spawn_context_t *context = &service->context;
-	spawn_request_t request = {
-		.image_bytes = production_experimental_com2_child_start,
-		.image_size = code_size,
-		.image = &image,
-		.audit_cookie = child->audit_cookie,
-		.stack_address = DEVICE_CHILD_STACK_BASE,
-		.stack_size = ZERO_PAGE_SIZE,
-		.stack_pointer = DEVICE_CHILD_STACK_BASE + ZERO_PAGE_SIZE - 16,
-		.bootstrap_address = DEVICE_CHILD_BOOTSTRAP_VADDR,
-		.bootstrap_bytes = &bootstrap,
-		.bootstrap_size = sizeof(bootstrap),
-		.cap_installs = installs,
-		.cap_install_count = 2,
-		.prepare_start = device_com2_spawn_prepare,
-		.prepare_start_abort = device_com2_spawn_abort,
-		.prepare_start_commit = device_com2_spawn_commit,
-		.prepare_start_context = context,
-	};
-	spawn_transaction_t transaction;
-	spawn_transaction_init(&transaction);
-	spawn_result_t spawn = {0};
-	if(spawn_transaction_run(&transaction, &request, &zero_spawn_syscall_ops,
-			&context->spawn, &spawn) != SPAWN_OK
-			|| spawn.installed_capability_count != 2) fail(0x133);
-	child->process = spawn.process_handle;
-	child->process_identity = spawn.process_identity;
+		};
+		service->context = (device_com2_spawn_context_t) {
+			.spawn = {
+				.resource_domain = state->root_resource_domain,
+				.process_rights
+					= ZERO_EXPERIMENTAL_CONSTRUCTION_PROCESS_RIGHT_CREATE_THREAD
+					| ZERO_EXPERIMENTAL_CONSTRUCTION_PROCESS_RIGHT_MAP_MEMORY
+					| ZERO_EXPERIMENTAL_CONSTRUCTION_PROCESS_RIGHT_INSTALL_CAPABILITY
+					| ZERO_EXPERIMENTAL_CONSTRUCTION_PROCESS_RIGHT_TERMINATE
+					| ZERO_EXPERIMENTAL_CONSTRUCTION_PROCESS_RIGHT_INSPECT
+					| ZERO_EXPERIMENTAL_CONSTRUCTION_PROCESS_RIGHT_WAIT
+					| ZERO_EXPERIMENTAL_CONSTRUCTION_PROCESS_RIGHT_BIND_LIFETIME
+					| CAP_RIGHT_CLOSE,
+				.process_capability_flags = CAP_ENTRY_REVOCABLE,
+				.thread_rights
+					= ZERO_EXPERIMENTAL_CONSTRUCTION_THREAD_RIGHT_START
+					| ZERO_EXPERIMENTAL_CONSTRUCTION_THREAD_RIGHT_INSPECT
+					| ZERO_EXPERIMENTAL_CONSTRUCTION_THREAD_RIGHT_TERMINATE
+					| CAP_RIGHT_CLOSE,
+				.thread_capability_flags = CAP_ENTRY_REVOCABLE,
+				.abi_identity
+					= ZERO_EXPERIMENTAL_CONSTRUCTION_ABI_IDENTITY_ZERO_NATIVE,
+				.loader_staging_address = CHILD_LOADER_STAGING_VADDR,
+			},
+			.state = state,
+			.view = view,
+			.child = child,
+			.generation = generation,
+		};
+		service->spawn_request = (spawn_request_t) {
+			.image_bytes = production_experimental_com2_child_start,
+			.image_size = code_size,
+			.image = &service->spawn_image,
+			.audit_cookie = child->audit_cookie,
+			.stack_address = DEVICE_CHILD_STACK_BASE,
+			.stack_size = ZERO_PAGE_SIZE,
+			.stack_pointer = DEVICE_CHILD_STACK_BASE + ZERO_PAGE_SIZE - 16,
+			.bootstrap_address = DEVICE_CHILD_BOOTSTRAP_VADDR,
+			.bootstrap_bytes = &service->spawn_bootstrap,
+			.bootstrap_size = sizeof(service->spawn_bootstrap),
+			.cap_installs = service->spawn_installs,
+			.cap_install_count = 2,
+			.prepare_start = device_com2_spawn_prepare,
+			.prepare_start_abort = device_com2_spawn_abort,
+			.prepare_start_commit = device_com2_spawn_commit,
+			.prepare_start_context = &service->context,
+		};
+		spawn_transaction_init(&service->spawn_transaction);
+		if(spawn_transaction_begin(&service->spawn_transaction,
+				&service->spawn_request, &zero_spawn_syscall_nonblocking_ops,
+				&service->context.spawn) != SPAWN_IN_PROGRESS) fail(0x133);
+		service->spawn_initialized = true;
+	} else if(service->token.slot != runtime_request->token.slot
+			|| service->token.incarnation != runtime_request->token.incarnation)
+		return -SYSCALL_EINVAL;
+
+	spawn_status_t status = spawn_transaction_step(&service->spawn_transaction,
+		&service->spawn_result);
+	if(status == SPAWN_IN_PROGRESS) return SUPERVISOR_RUNTIME_OP_IDLE;
+	if(status != SPAWN_OK || service->spawn_result.installed_capability_count != 2)
+		fail(0x133);
+	if(service->spawn_finalized) return -SYSCALL_EALREADY;
+	production_device_child_t *child = &service->child;
+	child->process = service->spawn_result.process_handle;
+	child->process_identity = service->spawn_result.process_identity;
 	zero_experimental_registry_actor_enrollment_t enrollment = {
 		.identity = child->enrollment_identity,
 		.process_install_capability = child->process,
@@ -1839,7 +1844,6 @@ static int production_com2_spawn(production_state_t *state,
 	};
 	if(zero_experimental_registry_actor_enroll(&state->actor, &enrollment)
 			!= REGISTRY_OK) fail(0x132);
-	service->token = runtime_request->token;
 	service->enrolled = true;
 	if(state->service_waitset != 0) {
 		service_waitset_bind(state, PRODUCTION_SUPERVISOR_SLOT_COM2,
@@ -1848,13 +1852,14 @@ static int production_com2_spawn(production_state_t *state,
 		service->process_bound = true;
 	}
 	*out_result = (supervisor_runtime_spawn_result_t) {
-		.process_handle = spawn.process_handle,
-		.process_identity = spawn.process_identity,
-		.handle_count = spawn.cleanup_handle_count,
-		.started = spawn.started,
+		.process_handle = service->spawn_result.process_handle,
+		.process_identity = service->spawn_result.process_identity,
+		.handle_count = service->spawn_result.cleanup_handle_count,
+		.started = service->spawn_result.started,
 	};
-	memcpy(out_result->handles, spawn.cleanup_handles,
-		spawn.cleanup_handle_count * sizeof(out_result->handles[0]));
+	memcpy(out_result->handles, service->spawn_result.cleanup_handles,
+		service->spawn_result.cleanup_handle_count * sizeof(out_result->handles[0]));
+	service->spawn_finalized = true;
 	return SUPERVISOR_RUNTIME_OP_COMPLETE;
 }
 
@@ -2274,6 +2279,10 @@ __attribute__((noreturn)) void init_main(
 			if(production_com2_activate(state)) progressed++;
 		}
 #endif
-		if(progressed == 0) service_waitset_block(state);
+		if(progressed == 0) {
+			if(supervisor_has_active_spawn(state))
+				(void)zero_syscall6(SYSCALL_THREAD_YIELD, 0, 0, 0, 0, 0, 0);
+			else service_waitset_block(state);
+		}
 	}
 }

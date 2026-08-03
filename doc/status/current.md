@@ -355,8 +355,8 @@ QEMU/q35/OVMF Gate 不替代以下外部证据：
 ## Current Acceptance
 
 - Active host aggregate当前GCC/Clang均为`38/38`；新增Device claim spawn状态机suite，覆盖COM2 pre-start
-  prepare/abort故障矩阵，并继续覆盖wait-operation、waitset core/private/public ABI layout与call-completion
-  terminal core suites。
+  prepare/abort故障矩阵、持久化`spawn_transaction`逐步推进、pending receipt/process wait、双slot公平性和
+  stop-during-spawn，并继续覆盖wait-operation、waitset core/private/public ABI layout与call-completion terminal core suites。
 - Device V1 supplementary host regression：独立`4/4`，不计入active acceptance。
 - 默认SMP4 active QEMU：单轮`56/56`；历史100轮`5600/5600`。永久IRQ vector quarantine后，当前权威Gate按
   64个动态vector/每轮4个route固定为16轮`896/896`，0 skip/failure，pages `133/133`。
@@ -365,7 +365,9 @@ QEMU/q35/OVMF Gate 不替代以下外部证据：
 - Active Device targeted：3项，分别覆盖VGA resident revoke、COM2 IRQ revoke和owner death cleanup。
 - Device V1 supplementary QEMU regression：独立`5/5`，不计入active acceptance。
 - Generic production ready smoke验证无q35 device marker的通用init；独立q35-acceptance smoke覆盖Experimental Catalog、
-  COM2 PIO/IRQ和VGA MMIO claim lifecycle。
+  COM2 PIO/IRQ和VGA MMIO claim lifecycle。COM2已改为首个持久化production driver service record：image/bootstrap、
+  spawn request/transaction/result、claim、Registry enrollment、Supervisor token和waitset registrations跨poll保留；
+  claim receipt与rollback process wait均为nonblocking probe，不再占住另一个Supervisor slot。
 - UART U1、Phase 6与启动基础最新clean milestone已归档到
   `milestone-snapshots/e5c06cd83b516e951dc810668a97d4ffa6d87f87/`；该证据仍不构成hardware promotion。
 
@@ -375,6 +377,11 @@ QEMU/q35/OVMF Gate 不替代以下外部证据：
   不定义为成熟的通用driver framework。Catalog/View、immutable proposal、atomic claim commit、owner-bound
   PIO/MMIO/IRQ capability、revoke和cleanup debt属于通用机制；COM2/VGA publication validator、prepare/quiesce、
   用户态精确matcher、bootstrap和acceptance adapter属于具体profile。
+- D1异步事务基础已完成：`spawn_transaction_begin()`/`spawn_transaction_step()`每次最多推进一个外部操作，旧
+  `spawn_transaction_run()`保留同步兼容；Device claim prepare/abort/owner-death cleanup同样提供step接口；Supervisor
+  区分可重入`OP_IDLE`事务和外部`OP_PENDING` completion，并在stop期间保留部分构造状态直到terminal结果。
+- D1尚未完成的边界是把COM2/VGA production adapter中剩余可恢复`fail()`路径统一降级到slot policy，并冻结首个DMA
+  block consumer的BAR、IRQ、DMA direction/segment、requester identity及reset/quiesce需求；在此之前不进入D2实现。
 - 当前简单单资源或`1 PIO + 1 GSI IRQ`的非DMA设备可以沿同一workflow扩展；一般PCI/DMA设备仍受每类最多一个
   resource object、profile必须覆盖全部view resource、单成员safe group、ISA/GSI-only IRQ、UC-only MMIO、无受控PCI config、
   无MSI/MSI-X及无DMA/IOMMU object限制。Bochs VGA只证明已审计单页MMIO profile，不外推为任意PCI BAR支持。

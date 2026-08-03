@@ -18,3 +18,4 @@ typedef struct zero_spawn_context {
 } zero_spawn_context_t;
 
 extern const spawn_ops_t zero_spawn_syscall_ops;
+extern const spawn_ops_t zero_spawn_syscall_nonblocking_ops;

@@ -49,6 +49,9 @@ Experimental Device ABI。
 
 ### D1：Phase 7入口准备
 
+当前进度：持久化`spawn_transaction`、Device claim step接口、Supervisor双slot非阻塞推进和COM2首个持久化service
+record已完成；production adapter可恢复错误收口与首个DMA block consumer需求冻结仍待完成。
+
 状态：`NEXT`
 
 目标是在引入DMA authority前消除会阻塞慢设备构造和多设备并发的基础限制：
