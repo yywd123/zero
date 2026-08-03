@@ -17,8 +17,7 @@ static bool valid_ops(const spawn_ops_t *ops) {
 		&& ops->process_terminate && ops->process_wait && ops->local_close;
 }
 
-static spawn_status_t request_support_status(
-		const spawn_request_t *request) {
+static spawn_status_t request_support_status(const spawn_request_t *request) {
 	for(uint32_t i = 0; i < request->cap_install_count; i++) {
 		const spawn_cap_install_t *install = &request->cap_installs[i];
 		if(install->expected_object_type > SPAWN_OBJECT_RESOURCE_DOMAIN
@@ -114,8 +113,7 @@ static int cleanup_process(spawn_transaction_t *transaction,
 		const spawn_ops_t *ops, void *context) {
 	for(uint32_t i = 0; i < transaction->ledger_count; i++) {
 		spawn_ledger_entry_t *entry = &transaction->ledger[i];
-		if(!entry->occupied || entry->type != SPAWN_RESOURCE_PROCESS)
-			continue;
+		if(!entry->occupied || entry->type != SPAWN_RESOURCE_PROCESS) continue;
 		int error = ops->local_close(context, entry->type, entry->handle);
 		if(error == 0) entry->occupied = false;
 		return error;
@@ -125,6 +123,7 @@ static int cleanup_process(spawn_transaction_t *transaction,
 
 static void record_cleanup_debt(const spawn_transaction_t *transaction,
 		spawn_result_t *result) {
+	result->cleanup_handle_count = 0;
 	for(uint32_t i = 0; i < transaction->ledger_count; i++) {
 		const spawn_ledger_entry_t *entry = &transaction->ledger[i];
 		if(entry->occupied && entry->type != SPAWN_RESOURCE_PROCESS)
@@ -158,20 +157,321 @@ static int rollback_before_start(spawn_transaction_t *transaction,
 	return first_error != 0 ? first_error : error;
 }
 
-static spawn_status_t fail_before_start(spawn_transaction_t *transaction,
-		const spawn_ops_t *ops, void *context, spawn_result_t *result,
-		spawn_stage_t stage, int operation_error) {
-	result->failure_stage = stage;
-	result->operation_error = operation_error;
-	int rollback_error = rollback_before_start(transaction, ops, context);
-	result->rollback_error = rollback_error;
+static spawn_status_t publish(spawn_transaction_t *transaction,
+		spawn_result_t *out_result, spawn_status_t status) {
+	*out_result = transaction->result;
+	return status;
+}
+
+static spawn_status_t finish(spawn_transaction_t *transaction,
+		spawn_result_t *out_result, spawn_status_t status) {
+	transaction->terminal_status = status;
 	transaction->finished = true;
-	return rollback_error == 0 ? SPAWN_BACKEND_ERROR
-		: SPAWN_ROLLBACK_ERROR;
+	transaction->state = status == SPAWN_OK
+		? SPAWN_TRANSACTION_COMPLETE : SPAWN_TRANSACTION_FAILED;
+	return publish(transaction, out_result, status);
+}
+
+static spawn_status_t start_rollback(spawn_transaction_t *transaction,
+		spawn_result_t *out_result, spawn_stage_t stage, int error) {
+	transaction->result.failure_stage = stage;
+	transaction->result.operation_error = error;
+	transaction->cleanup_cursor = transaction->ledger_count;
+	transaction->state = SPAWN_TRANSACTION_ROLLBACK_PREPARE_ABORT;
+	return publish(transaction, out_result, SPAWN_IN_PROGRESS);
+}
+
+static void copy_installs(spawn_transaction_t *transaction) {
+	if(transaction->request.cap_install_count != 0)
+		memcpy(transaction->cap_installs, transaction->request.cap_installs,
+			transaction->request.cap_install_count
+				* sizeof(transaction->cap_installs[0]));
+	transaction->request.cap_installs = transaction->cap_installs;
+	transaction->installs_copied = true;
+}
+
+static spawn_ledger_entry_t *next_cleanup_entry(
+		spawn_transaction_t *transaction) {
+	while(transaction->cleanup_cursor != 0) {
+		spawn_ledger_entry_t *entry =
+			&transaction->ledger[--transaction->cleanup_cursor];
+		if(entry->occupied && entry->type != SPAWN_RESOURCE_PROCESS) return entry;
+	}
+	return NULL;
 }
 
 void spawn_transaction_init(spawn_transaction_t *transaction) {
 	if(transaction) memset(transaction, 0, sizeof(*transaction));
+}
+
+spawn_status_t spawn_transaction_begin(spawn_transaction_t *transaction,
+		const spawn_request_t *request, const spawn_ops_t *ops,
+		void *ops_context) {
+	if(!transaction || !valid_ops(ops) || !valid_request(request))
+		return SPAWN_INVALID_ARGUMENT;
+	spawn_status_t support_status = request_support_status(request);
+	if(support_status != SPAWN_OK) return support_status;
+	if(transaction->begun || transaction->ledger_count != 0
+			|| transaction->process_created || transaction->finished)
+		return SPAWN_BAD_STATE;
+	for(uint32_t i = 0; i < request->cap_install_count; i++)
+		if(request->cap_installs[i].operation == SPAWN_CAP_MOVE)
+			return SPAWN_MOVE_REJECTED;
+	transaction->request = *request;
+	transaction->image = *request->image;
+	transaction->request.image = &transaction->image;
+	transaction->ops = *ops;
+	transaction->ops_context = ops_context;
+	transaction->state = SPAWN_TRANSACTION_PROCESS_CREATE;
+	transaction->begun = true;
+	if(!request->prepare_start) copy_installs(transaction);
+	return SPAWN_IN_PROGRESS;
+}
+
+spawn_status_t spawn_transaction_step(spawn_transaction_t *transaction,
+		spawn_result_t *out_result) {
+	if(!transaction || !out_result || !transaction->begun
+			|| transaction->finished) return SPAWN_BAD_STATE;
+	spawn_request_t *request = &transaction->request;
+	spawn_ops_t *ops = &transaction->ops;
+	void *context = transaction->ops_context;
+	uint64_t handle = 0;
+	int error = 0;
+
+	switch(transaction->state) {
+	case SPAWN_TRANSACTION_PROCESS_CREATE:
+		error = ops->process_create(context, request->audit_cookie, &handle);
+		if(error != 0) {
+			transaction->result.failure_stage = SPAWN_STAGE_PROCESS;
+			transaction->result.operation_error = error;
+			return finish(transaction, out_result, SPAWN_BACKEND_ERROR);
+		}
+		transaction->process_handle = handle;
+		transaction->process_created = true;
+		if(!ledger_add(transaction, SPAWN_RESOURCE_PROCESS, handle))
+			return start_rollback(transaction, out_result, SPAWN_STAGE_PROCESS, -1);
+		transaction->state = SPAWN_TRANSACTION_SEGMENT_CREATE;
+		break;
+	case SPAWN_TRANSACTION_SEGMENT_CREATE:
+		if(transaction->segment_index >= request->image->segment_count) {
+			transaction->state = SPAWN_TRANSACTION_STACK_CREATE;
+			return spawn_transaction_step(transaction, out_result);
+		}
+		error = ops->segment_create(context, transaction->process_handle,
+			request->image_bytes, request->image_size,
+			&request->image->segments[transaction->segment_index], &handle);
+		if((handle != 0 && !ledger_add(transaction, SPAWN_RESOURCE_SEGMENT,
+				handle)) || error != 0)
+			return start_rollback(transaction, out_result, SPAWN_STAGE_SEGMENT,
+				error != 0 ? error : -1);
+		transaction->segment_index++;
+		break;
+	case SPAWN_TRANSACTION_STACK_CREATE:
+		error = ops->stack_create(context, transaction->process_handle,
+			request->stack_address, request->stack_size, &handle);
+		if(error != 0 || !ledger_add(transaction, SPAWN_RESOURCE_STACK, handle))
+			return start_rollback(transaction, out_result, SPAWN_STAGE_STACK,
+				error != 0 ? error : -1);
+		transaction->state = SPAWN_TRANSACTION_BOOTSTRAP_CREATE;
+		break;
+	case SPAWN_TRANSACTION_BOOTSTRAP_CREATE:
+		error = ops->bootstrap_create(context, transaction->process_handle,
+			request->bootstrap_address, request->bootstrap_bytes,
+			request->bootstrap_size, &handle);
+		if((handle != 0 && !ledger_add(transaction, SPAWN_RESOURCE_BOOTSTRAP,
+				handle)) || error != 0)
+			return start_rollback(transaction, out_result, SPAWN_STAGE_BOOTSTRAP,
+				error != 0 ? error : -1);
+		transaction->bootstrap_handle = handle;
+		transaction->state = SPAWN_TRANSACTION_THREAD_CREATE;
+		break;
+	case SPAWN_TRANSACTION_THREAD_CREATE:
+		error = ops->thread_create(context, transaction->process_handle,
+			request->image->entry_point, request->stack_pointer,
+			request->stack_address, request->stack_size, request->bootstrap_address,
+			request->bootstrap_size, request->fs_base, &handle);
+		if(error != 0 || !ledger_add(transaction, SPAWN_RESOURCE_THREAD, handle))
+			return start_rollback(transaction, out_result, SPAWN_STAGE_THREAD,
+				error != 0 ? error : -1);
+		transaction->thread_handle = handle;
+		transaction->state = SPAWN_TRANSACTION_PROCESS_INSPECT;
+		break;
+	case SPAWN_TRANSACTION_PROCESS_INSPECT:
+		error = ops->process_inspect(context, transaction->process_handle,
+			&transaction->result.process_identity);
+		if(error != 0 || transaction->result.process_identity == 0)
+			return start_rollback(transaction, out_result, SPAWN_STAGE_PROCESS,
+				error != 0 ? error : -1);
+		transaction->state = request->prepare_start
+			? SPAWN_TRANSACTION_PREPARE_START : SPAWN_TRANSACTION_CAP_PREPARE;
+		break;
+	case SPAWN_TRANSACTION_PREPARE_START:
+		transaction->prepare_start_pending = true;
+		transaction->prepare_start_abort = request->prepare_start_abort;
+		transaction->prepare_start_context = request->prepare_start_context;
+		error = request->prepare_start(request->prepare_start_context,
+			transaction->process_handle, transaction->result.process_identity);
+		if(error == SPAWN_OPERATION_PENDING) break;
+		if(error != 0 || !valid_cap_installs(request, true))
+			return start_rollback(transaction, out_result, SPAWN_STAGE_BOOTSTRAP,
+				error != 0 ? error : -1);
+		copy_installs(transaction);
+		transaction->state = SPAWN_TRANSACTION_CAP_PREPARE;
+		break;
+	case SPAWN_TRANSACTION_CAP_PREPARE: {
+		if(transaction->cap_index >= request->cap_install_count) {
+			transaction->state = SPAWN_TRANSACTION_BOOTSTRAP_FINALIZE;
+			return spawn_transaction_step(transaction, out_result);
+		}
+		uint64_t branch = 0;
+		uint64_t child_handle = 0;
+		const spawn_cap_install_t *install =
+			&request->cap_installs[transaction->cap_index];
+		error = ops->cap_install_prepare(context, transaction->process_handle,
+			transaction->thread_handle, install, &branch, &child_handle);
+		if(branch != 0 && !ledger_add(transaction, SPAWN_RESOURCE_CAP_BRANCH,
+				branch)) error = error != 0 ? error : -1;
+		if(error != 0 || branch == 0 || child_handle == 0)
+			return start_rollback(transaction, out_result, SPAWN_STAGE_BOOTSTRAP,
+				error != 0 ? error : -1);
+		transaction->result.installed_capabilities[transaction->cap_index] =
+			child_handle;
+		transaction->result.installed_capability_count++;
+		transaction->state = install->bootstrap_tag != 0
+			? SPAWN_TRANSACTION_CAP_PATCH : SPAWN_TRANSACTION_CAP_PREPARE;
+		if(install->bootstrap_tag == 0) transaction->cap_index++;
+		break;
+	}
+	case SPAWN_TRANSACTION_CAP_PATCH: {
+		const spawn_cap_install_t *install =
+			&request->cap_installs[transaction->cap_index];
+		error = ops->bootstrap_patch(context, transaction->bootstrap_handle,
+			install->bootstrap_tag,
+			transaction->result.installed_capabilities[transaction->cap_index]);
+		if(error != 0)
+			return start_rollback(transaction, out_result, SPAWN_STAGE_BOOTSTRAP,
+				error);
+		transaction->cap_index++;
+		transaction->state = SPAWN_TRANSACTION_CAP_PREPARE;
+		break;
+	}
+	case SPAWN_TRANSACTION_BOOTSTRAP_FINALIZE:
+		error = ops->bootstrap_finalize(context, transaction->process_handle,
+			transaction->bootstrap_handle, request->bootstrap_address,
+			request->bootstrap_size);
+		if(error != 0)
+			return start_rollback(transaction, out_result, SPAWN_STAGE_BOOTSTRAP,
+				error);
+		transaction->state = SPAWN_TRANSACTION_THREAD_START;
+		break;
+	case SPAWN_TRANSACTION_THREAD_START:
+		error = ops->thread_start(context, transaction->thread_handle);
+		if(error != 0)
+			return start_rollback(transaction, out_result, SPAWN_STAGE_START, error);
+		transaction->started = true;
+		transaction->result.started = true;
+		transaction->result.process_handle = transaction->process_handle;
+		transaction->cleanup_cursor = transaction->ledger_count;
+		if(transaction->prepare_start_pending) {
+			transaction->prepare_start_abort = request->prepare_start_commit;
+			transaction->state = SPAWN_TRANSACTION_PREPARE_COMMIT;
+		} else transaction->state = SPAWN_TRANSACTION_LOCAL_CLEANUP;
+		break;
+	case SPAWN_TRANSACTION_PREPARE_COMMIT:
+		error = transaction->prepare_start_abort(
+			transaction->prepare_start_context);
+		if(error == SPAWN_OPERATION_PENDING) break;
+		if(error == 0) transaction->prepare_start_pending = false;
+		else {
+			transaction->result.failure_stage = SPAWN_STAGE_POST_START;
+			transaction->result.operation_error = error;
+			transaction->result.post_start_failure = true;
+		}
+		transaction->state = SPAWN_TRANSACTION_LOCAL_CLEANUP;
+		break;
+	case SPAWN_TRANSACTION_LOCAL_CLEANUP: {
+		spawn_ledger_entry_t *entry = next_cleanup_entry(transaction);
+		if(!entry) {
+			if(transaction->result.operation_error != 0) {
+				record_cleanup_debt(transaction, &transaction->result);
+				return finish(transaction, out_result, SPAWN_POST_START_ERROR);
+			}
+			return finish(transaction, out_result, SPAWN_OK);
+		}
+		error = entry->type == SPAWN_RESOURCE_CAP_BRANCH
+			? ops->cap_branch_commit(context, entry->handle)
+			: ops->local_close(context, entry->type, entry->handle);
+		if(error == 0) entry->occupied = false;
+		else if(transaction->result.operation_error == 0) {
+			transaction->result.failure_stage = SPAWN_STAGE_POST_START;
+			transaction->result.operation_error = error;
+			transaction->result.post_start_failure = true;
+		}
+		break;
+	}
+	case SPAWN_TRANSACTION_ROLLBACK_PREPARE_ABORT:
+		if(transaction->prepare_start_pending) {
+			error = transaction->prepare_start_abort(
+				transaction->prepare_start_context);
+			if(error == SPAWN_OPERATION_PENDING) break;
+			if(error == 0) transaction->prepare_start_pending = false;
+			else if(transaction->result.rollback_error == 0)
+				transaction->result.rollback_error = error;
+		}
+		transaction->state = SPAWN_TRANSACTION_ROLLBACK_LOCAL_CLEANUP;
+		break;
+	case SPAWN_TRANSACTION_ROLLBACK_LOCAL_CLEANUP: {
+		spawn_ledger_entry_t *entry = next_cleanup_entry(transaction);
+		if(!entry) {
+			transaction->state = SPAWN_TRANSACTION_ROLLBACK_TERMINATE;
+			return publish(transaction, out_result, SPAWN_IN_PROGRESS);
+		}
+		error = entry->type == SPAWN_RESOURCE_CAP_BRANCH
+			? ops->cap_branch_rollback(context, entry->handle,
+				&entry->rollback_revoke_complete)
+			: ops->local_close(context, entry->type, entry->handle);
+		if(error == 0) entry->occupied = false;
+		else if(transaction->result.rollback_error == 0)
+			transaction->result.rollback_error = error;
+		break;
+	}
+	case SPAWN_TRANSACTION_ROLLBACK_TERMINATE:
+		if(!transaction->process_created) {
+			return finish(transaction, out_result,
+				transaction->result.rollback_error == 0
+					? SPAWN_BACKEND_ERROR : SPAWN_ROLLBACK_ERROR);
+		}
+		error = ops->process_terminate(context, transaction->process_handle);
+		if(error != 0) {
+			if(transaction->result.rollback_error == 0)
+				transaction->result.rollback_error = error;
+			return finish(transaction, out_result, SPAWN_ROLLBACK_ERROR);
+		}
+		transaction->terminate_accepted = true;
+		transaction->state = SPAWN_TRANSACTION_ROLLBACK_WAIT;
+		break;
+	case SPAWN_TRANSACTION_ROLLBACK_WAIT:
+		error = ops->process_wait(context, transaction->process_handle);
+		if(error == SPAWN_OPERATION_PENDING) break;
+		if(error != 0) {
+			if(transaction->result.rollback_error == 0)
+				transaction->result.rollback_error = error;
+			return finish(transaction, out_result, SPAWN_ROLLBACK_ERROR);
+		}
+		transaction->process_waited = true;
+		transaction->state = SPAWN_TRANSACTION_ROLLBACK_PROCESS_CLOSE;
+		break;
+	case SPAWN_TRANSACTION_ROLLBACK_PROCESS_CLOSE:
+		error = cleanup_process(transaction, ops, context);
+		if(error != 0 && transaction->result.rollback_error == 0)
+			transaction->result.rollback_error = error;
+		return finish(transaction, out_result,
+			transaction->result.rollback_error == 0
+				? SPAWN_BACKEND_ERROR : SPAWN_ROLLBACK_ERROR);
+	default:
+		return SPAWN_BAD_STATE;
+	}
+	return publish(transaction, out_result, SPAWN_IN_PROGRESS);
 }
 
 spawn_status_t spawn_transaction_cleanup_local(
@@ -198,137 +498,16 @@ spawn_status_t spawn_transaction_cleanup_local(
 spawn_status_t spawn_transaction_run(spawn_transaction_t *transaction,
 		const spawn_request_t *request, const spawn_ops_t *ops,
 		void *ops_context, spawn_result_t *out_result) {
-	if(!transaction || !out_result || !valid_ops(ops) || !valid_request(request))
-		return SPAWN_INVALID_ARGUMENT;
-	spawn_status_t support_status = request_support_status(request);
-	if(support_status != SPAWN_OK) return support_status;
-	if(transaction->ledger_count != 0 || transaction->process_created
-			|| transaction->finished) return SPAWN_BAD_STATE;
-	memset(out_result, 0, sizeof(*out_result));
-	for(uint32_t i = 0; i < request->cap_install_count; i++)
-		if(request->cap_installs[i].operation == SPAWN_CAP_MOVE)
-			return SPAWN_MOVE_REJECTED;
-	uint64_t handle = 0;
-	int error = ops->process_create(ops_context, request->audit_cookie, &handle);
-	if(error != 0) {
-		out_result->failure_stage = SPAWN_STAGE_PROCESS;
-		out_result->operation_error = error;
-		transaction->finished = true;
-		return SPAWN_BACKEND_ERROR;
-	}
-	transaction->process_handle = handle;
-	transaction->process_created = true;
-	if(!ledger_add(transaction, SPAWN_RESOURCE_PROCESS, handle))
-		return fail_before_start(transaction, ops, ops_context, out_result,
-			SPAWN_STAGE_PROCESS, -1);
-
-	for(uint32_t i = 0; i < request->image->segment_count; i++) {
-		handle = 0;
-		error = ops->segment_create(ops_context, transaction->process_handle,
-			request->image_bytes, request->image_size,
-			&request->image->segments[i], &handle);
-		bool recorded = handle == 0 || ledger_add(transaction,
-			SPAWN_RESOURCE_SEGMENT, handle);
-		if(error != 0 || !recorded)
-			return fail_before_start(transaction, ops, ops_context, out_result,
-				SPAWN_STAGE_SEGMENT, error != 0 ? error : -1);
-	}
-	handle = 0;
-	error = ops->stack_create(ops_context, transaction->process_handle,
-		request->stack_address, request->stack_size, &handle);
-	if(error != 0 || !ledger_add(transaction, SPAWN_RESOURCE_STACK, handle))
-		return fail_before_start(transaction, ops, ops_context, out_result,
-			SPAWN_STAGE_STACK, error != 0 ? error : -1);
-	handle = 0;
-	error = ops->bootstrap_create(ops_context, transaction->process_handle,
-		request->bootstrap_address, request->bootstrap_bytes,
-		request->bootstrap_size, &handle);
-	bool recorded = handle == 0 || ledger_add(transaction,
-		SPAWN_RESOURCE_BOOTSTRAP, handle);
-	if(error != 0 || !recorded)
-		return fail_before_start(transaction, ops, ops_context, out_result,
-			SPAWN_STAGE_BOOTSTRAP, error != 0 ? error : -1);
-	uint64_t bootstrap_handle = handle;
-	handle = 0;
-	error = ops->thread_create(ops_context, transaction->process_handle,
-		request->image->entry_point, request->stack_pointer,
-		request->stack_address, request->stack_size, request->bootstrap_address,
-		request->bootstrap_size, request->fs_base, &handle);
-	if(error != 0 || !ledger_add(transaction, SPAWN_RESOURCE_THREAD, handle))
-		return fail_before_start(transaction, ops, ops_context, out_result,
-			SPAWN_STAGE_THREAD, error != 0 ? error : -1);
-	uint64_t thread_handle = handle;
-	error = ops->process_inspect(ops_context, transaction->process_handle,
-		&out_result->process_identity);
-	if(error != 0 || out_result->process_identity == 0)
-		return fail_before_start(transaction, ops, ops_context, out_result,
-			SPAWN_STAGE_PROCESS, error != 0 ? error : -1);
-	if(request->prepare_start) {
-		transaction->prepare_start_pending = true;
-		transaction->prepare_start_abort = request->prepare_start_abort;
-		transaction->prepare_start_context = request->prepare_start_context;
-		error = request->prepare_start(request->prepare_start_context,
-			transaction->process_handle, out_result->process_identity);
-		if(error != 0 || !valid_cap_installs(request, true))
-			return fail_before_start(transaction, ops, ops_context, out_result,
-				SPAWN_STAGE_BOOTSTRAP, error != 0 ? error : -1);
-	}
-	for(uint32_t i = 0; i < request->cap_install_count; i++) {
-		uint64_t branch = 0;
-		uint64_t child_handle = 0;
-		error = ops->cap_install_prepare(ops_context,
-			transaction->process_handle, thread_handle,
-			&request->cap_installs[i], &branch, &child_handle);
-		if(branch != 0 && !ledger_add(transaction,
-				SPAWN_RESOURCE_CAP_BRANCH, branch))
-			error = error != 0 ? error : -1;
-		if(error != 0 || branch == 0 || child_handle == 0)
-			return fail_before_start(transaction, ops, ops_context, out_result,
-				SPAWN_STAGE_BOOTSTRAP, error != 0 ? error : -1);
-		out_result->installed_capabilities[i] = child_handle;
-		out_result->installed_capability_count++;
-		if(request->cap_installs[i].bootstrap_tag != 0) {
-			error = ops->bootstrap_patch(ops_context, bootstrap_handle,
-				request->cap_installs[i].bootstrap_tag, child_handle);
-			if(error != 0)
-				return fail_before_start(transaction, ops, ops_context, out_result,
-					SPAWN_STAGE_BOOTSTRAP, error);
-		}
-	}
-	error = ops->bootstrap_finalize(ops_context, transaction->process_handle,
-		bootstrap_handle, request->bootstrap_address, request->bootstrap_size);
-	if(error != 0)
-		return fail_before_start(transaction, ops, ops_context, out_result,
-			SPAWN_STAGE_BOOTSTRAP, error);
-	error = ops->thread_start(ops_context, thread_handle);
-	if(error != 0)
-		return fail_before_start(transaction, ops, ops_context, out_result,
-			SPAWN_STAGE_START, error);
-
-	transaction->started = true;
-	transaction->finished = true;
-	out_result->started = true;
-	out_result->process_handle = transaction->process_handle;
-	if(transaction->prepare_start_pending) {
-		transaction->prepare_start_abort = request->prepare_start_commit;
-		error = transaction->prepare_start_abort(
-			transaction->prepare_start_context);
-		if(error == 0) transaction->prepare_start_pending = false;
-	} else error = 0;
-	int cleanup_error = cleanup_local(transaction, ops, ops_context, true);
-	if(error == 0) error = cleanup_error;
-	if(error != 0) {
-		out_result->failure_stage = SPAWN_STAGE_POST_START;
-		out_result->operation_error = error;
-		out_result->post_start_failure = true;
-		record_cleanup_debt(transaction, out_result);
-		return SPAWN_POST_START_ERROR;
-	}
-	return SPAWN_OK;
+	if(!out_result) return SPAWN_INVALID_ARGUMENT;
+	spawn_status_t status = spawn_transaction_begin(transaction, request, ops,
+		ops_context);
+	if(status != SPAWN_IN_PROGRESS) return status;
+	do status = spawn_transaction_step(transaction, out_result);
+	while(status == SPAWN_IN_PROGRESS);
+	return status;
 }
 
-void spawn_result_mark_post_start_failure(spawn_result_t *result,
-		int error) {
+void spawn_result_mark_post_start_failure(spawn_result_t *result, int error) {
 	if(!result || !result->started) return;
 	result->failure_stage = SPAWN_STAGE_POST_START;
 	result->operation_error = error;

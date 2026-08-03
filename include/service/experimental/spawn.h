@@ -19,7 +19,13 @@ typedef enum spawn_status {
 	SPAWN_ROLLBACK_ERROR = 5,
 	SPAWN_POST_START_ERROR = 6,
 	SPAWN_BAD_STATE = 7,
+	SPAWN_IN_PROGRESS = 8,
 } spawn_status_t;
+
+enum {
+	SPAWN_OPERATION_COMPLETE = 0,
+	SPAWN_OPERATION_PENDING = 1,
+};
 
 typedef enum spawn_stage {
 	SPAWN_STAGE_NONE = 0,
@@ -138,19 +144,29 @@ typedef struct spawn_ledger_entry {
 	bool rollback_revoke_complete;
 } spawn_ledger_entry_t;
 
-typedef struct spawn_transaction {
-	spawn_ledger_entry_t ledger[SPAWN_LEDGER_CAPACITY];
-	uint32_t ledger_count;
-	uint64_t process_handle;
-	bool process_created;
-	bool terminate_accepted;
-	bool process_waited;
-	bool started;
-	bool prepare_start_pending;
-	spawn_prepare_start_finish_t prepare_start_abort;
-	void *prepare_start_context;
-	bool finished;
-} spawn_transaction_t;
+typedef enum spawn_transaction_state {
+	SPAWN_TRANSACTION_UNINITIALIZED = 0,
+	SPAWN_TRANSACTION_PROCESS_CREATE,
+	SPAWN_TRANSACTION_SEGMENT_CREATE,
+	SPAWN_TRANSACTION_STACK_CREATE,
+	SPAWN_TRANSACTION_BOOTSTRAP_CREATE,
+	SPAWN_TRANSACTION_THREAD_CREATE,
+	SPAWN_TRANSACTION_PROCESS_INSPECT,
+	SPAWN_TRANSACTION_PREPARE_START,
+	SPAWN_TRANSACTION_CAP_PREPARE,
+	SPAWN_TRANSACTION_CAP_PATCH,
+	SPAWN_TRANSACTION_BOOTSTRAP_FINALIZE,
+	SPAWN_TRANSACTION_THREAD_START,
+	SPAWN_TRANSACTION_PREPARE_COMMIT,
+	SPAWN_TRANSACTION_LOCAL_CLEANUP,
+	SPAWN_TRANSACTION_ROLLBACK_PREPARE_ABORT,
+	SPAWN_TRANSACTION_ROLLBACK_LOCAL_CLEANUP,
+	SPAWN_TRANSACTION_ROLLBACK_TERMINATE,
+	SPAWN_TRANSACTION_ROLLBACK_WAIT,
+	SPAWN_TRANSACTION_ROLLBACK_PROCESS_CLOSE,
+	SPAWN_TRANSACTION_COMPLETE,
+	SPAWN_TRANSACTION_FAILED,
+} spawn_transaction_state_t;
 
 typedef struct spawn_result {
 	uint64_t process_handle;
@@ -166,7 +182,41 @@ typedef struct spawn_result {
 	bool post_start_failure;
 } spawn_result_t;
 
+typedef struct spawn_transaction {
+	spawn_ledger_entry_t ledger[SPAWN_LEDGER_CAPACITY];
+	uint32_t ledger_count;
+	spawn_request_t request;
+	zero_experimental_native_image_t image;
+	spawn_cap_install_t cap_installs[SPAWN_MAX_CAP_INSTALLS];
+	spawn_ops_t ops;
+	void *ops_context;
+	spawn_transaction_state_t state;
+	spawn_status_t terminal_status;
+	spawn_result_t result;
+	uint32_t segment_index;
+	uint32_t cap_index;
+	uint32_t cleanup_cursor;
+	uint64_t process_handle;
+	uint64_t bootstrap_handle;
+	uint64_t thread_handle;
+	bool process_created;
+	bool terminate_accepted;
+	bool process_waited;
+	bool started;
+	bool prepare_start_pending;
+	spawn_prepare_start_finish_t prepare_start_abort;
+	void *prepare_start_context;
+	bool installs_copied;
+	bool begun;
+	bool finished;
+} spawn_transaction_t;
+
 void spawn_transaction_init(spawn_transaction_t *transaction);
+spawn_status_t spawn_transaction_begin(spawn_transaction_t *transaction,
+	const spawn_request_t *request, const spawn_ops_t *ops,
+	void *ops_context);
+spawn_status_t spawn_transaction_step(spawn_transaction_t *transaction,
+	spawn_result_t *out_result);
 spawn_status_t spawn_transaction_run(spawn_transaction_t *transaction,
 	const spawn_request_t *request, const spawn_ops_t *ops,
 	void *ops_context, spawn_result_t *out_result);

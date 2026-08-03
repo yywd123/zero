@@ -47,6 +47,9 @@ typedef struct spawn_fake {
 	bool target_capability_live;
 	bool prepare_start_called;
 	bool fail_prepare_start;
+	uint32_t prepare_start_pending_count;
+	uint32_t process_wait_pending_count;
+	uint32_t operation_calls;
 	bool prepare_resource_live;
 	bool fail_prepare_abort_once;
 	bool fail_prepare_commit_once;
@@ -64,6 +67,7 @@ static uint64_t fake_handle(spawn_fake_t *fake, spawn_resource_type_t type) {
 static int fake_process_create(void *opaque, uint64_t audit_cookie,
 		uint64_t *out) {
 	spawn_fake_t *fake = opaque;
+	fake->operation_calls++;
 	if(audit_cookie != 0x55 || fake->fail_stage == SPAWN_STAGE_PROCESS)
 		return -10;
 	fake->process_exists = true;
@@ -75,6 +79,7 @@ static int fake_segment_create(void *opaque, uint64_t process,
 		const void *bytes, size_t size,
 		const zero_experimental_native_image_segment_t *segment, uint64_t *out) {
 	spawn_fake_t *fake = opaque;
+	fake->operation_calls++;
 	uint32_t index = fake->segment_calls++;
 	if(!process || !bytes || size == 0 || !segment) return -11;
 	if(fake->fail_stage == SPAWN_STAGE_SEGMENT
@@ -91,6 +96,7 @@ static int fake_segment_create(void *opaque, uint64_t process,
 static int fake_stack_create(void *opaque, uint64_t process, uint64_t address,
 		uint64_t size, uint64_t *out) {
 	spawn_fake_t *fake = opaque;
+	fake->operation_calls++;
 	if(!process || !address || !size || fake->fail_stage == SPAWN_STAGE_STACK)
 		return -13;
 	fake->child_stack = true;
@@ -101,6 +107,7 @@ static int fake_stack_create(void *opaque, uint64_t process, uint64_t address,
 static int fake_bootstrap_create(void *opaque, uint64_t process,
 		uint64_t address, const void *bytes, size_t size, uint64_t *out) {
 	spawn_fake_t *fake = opaque;
+	fake->operation_calls++;
 	if(!process || !address || !bytes || !size
 			|| fake->fail_stage == SPAWN_STAGE_BOOTSTRAP) return -14;
 	fake->child_bootstrap = true;
@@ -112,6 +119,7 @@ static int fake_bootstrap_create(void *opaque, uint64_t process,
 static int fake_bootstrap_patch(void *opaque, uint64_t local_handle,
 		size_t offset, uint64_t value) {
 	spawn_fake_t *fake = opaque;
+	fake->operation_calls++;
 	if(!local_handle || fake->process_active || offset > sizeof(fake->bootstrap)
 			|| sizeof(fake->bootstrap) - offset < sizeof(value)) return -29;
 	memcpy(fake->bootstrap + offset, &value, sizeof(value));
@@ -121,6 +129,7 @@ static int fake_bootstrap_patch(void *opaque, uint64_t local_handle,
 static int fake_bootstrap_finalize(void *opaque, uint64_t process,
 		uint64_t local_handle, uint64_t address, size_t size) {
 	spawn_fake_t *fake = opaque;
+	fake->operation_calls++;
 	if(!process || !local_handle || !address || !size || fake->process_active)
 		return -30;
 	if(fake->fail_bootstrap_finalize) return -37;
@@ -133,6 +142,7 @@ static int fake_thread_create(void *opaque, uint64_t process, uint64_t entry,
 		uint64_t bootstrap_address, size_t bootstrap_size, uint64_t fs_base,
 		uint64_t *out) {
 	spawn_fake_t *fake = opaque;
+	fake->operation_calls++;
 	(void)fs_base;
 	if(!process || !entry || !stack_pointer || !stack_address || !stack_size
 			|| !bootstrap_address || !bootstrap_size
@@ -146,6 +156,7 @@ static int fake_cap_install_prepare(void *opaque, uint64_t process,
 		uint64_t thread, const spawn_cap_install_t *install,
 		uint64_t *out_branch, uint64_t *out) {
 	spawn_fake_t *fake = opaque;
+	fake->operation_calls++;
 	if(!process || !thread || !install || !out_branch || !out
 			|| fake->process_active)
 		return -21;
@@ -164,6 +175,7 @@ static int fake_cap_install_prepare(void *opaque, uint64_t process,
 
 static int fake_cap_branch_commit(void *opaque, uint64_t branch) {
 	spawn_fake_t *fake = opaque;
+	fake->operation_calls++;
 	if(branch >= TEST_ARRAY_SIZE(fake->handles)
 			|| fake->handles[branch].type != SPAWN_RESOURCE_CAP_BRANCH
 			|| !fake->handles[branch].live) return -25;
@@ -175,6 +187,7 @@ static int fake_cap_branch_commit(void *opaque, uint64_t branch) {
 static int fake_cap_branch_rollback(void *opaque, uint64_t branch,
 		bool *revoke_complete) {
 	spawn_fake_t *fake = opaque;
+	fake->operation_calls++;
 	if(branch >= TEST_ARRAY_SIZE(fake->handles)
 			|| fake->handles[branch].type != SPAWN_RESOURCE_CAP_BRANCH
 			|| !fake->handles[branch].live || !revoke_complete) return -26;
@@ -201,6 +214,7 @@ static int fake_cap_branch_rollback(void *opaque, uint64_t branch,
 static int fake_process_inspect(void *opaque, uint64_t process,
 		uint64_t *out_identity) {
 	spawn_fake_t *fake = opaque;
+	fake->operation_calls++;
 	if(!process || !out_identity || fake->process_active) return -23;
 	fake->process_identity = 0x12340000 + process;
 	fake->inspected_before_start = true;
@@ -210,6 +224,7 @@ static int fake_process_inspect(void *opaque, uint64_t process,
 
 static int fake_thread_start(void *opaque, uint64_t thread) {
 	spawn_fake_t *fake = opaque;
+	fake->operation_calls++;
 	if(!thread || fake->fail_stage == SPAWN_STAGE_START) return -16;
 	fake->process_active = true;
 	fake->child_ran = true;
@@ -218,6 +233,7 @@ static int fake_thread_start(void *opaque, uint64_t thread) {
 
 static int fake_process_terminate(void *opaque, uint64_t process) {
 	spawn_fake_t *fake = opaque;
+	fake->operation_calls++;
 	if(!process) return -17;
 	if(fake->fail_terminate_once) {
 		fake->fail_terminate_once = false;
@@ -235,8 +251,13 @@ static int fake_process_terminate(void *opaque, uint64_t process) {
 
 static int fake_process_wait(void *opaque, uint64_t process) {
 	spawn_fake_t *fake = opaque;
+	fake->operation_calls++;
 	fake->wait_calls++;
 	if(!process || !fake->process_terminated) return -18;
+	if(fake->process_wait_pending_count != 0) {
+		fake->process_wait_pending_count--;
+		return SPAWN_OPERATION_PENDING;
+	}
 	fake->process_waited = true;
 	fake->process_exists = false;
 	return 0;
@@ -245,6 +266,7 @@ static int fake_process_wait(void *opaque, uint64_t process) {
 static int fake_local_close(void *opaque, spawn_resource_type_t type,
 		uint64_t handle) {
 	spawn_fake_t *fake = opaque;
+	fake->operation_calls++;
 	if(handle >= TEST_ARRAY_SIZE(fake->handles) || !fake->handles[handle].live
 			|| fake->handles[handle].type != type) return -19;
 	if(type == SPAWN_RESOURCE_SEGMENT && fake->segment_unmap_pending) {
@@ -283,16 +305,22 @@ static const spawn_ops_t fake_ops = {
 static int fake_prepare_start(void *opaque, uint64_t process,
 		uint64_t process_identity) {
 	spawn_fake_t *fake = opaque;
+	fake->operation_calls++;
 	if(!process || process_identity != fake->process_identity
 			|| fake->process_active || !fake->inspected_before_start
 			|| fake->branch_prepares != 0) return -33;
 	fake->prepare_start_called = true;
 	fake->prepare_resource_live = true;
+	if(fake->prepare_start_pending_count != 0) {
+		fake->prepare_start_pending_count--;
+		return SPAWN_OPERATION_PENDING;
+	}
 	return fake->fail_prepare_start ? -34 : 0;
 }
 
 static int fake_prepare_start_abort(void *opaque) {
 	spawn_fake_t *fake = opaque;
+	fake->operation_calls++;
 	fake->prepare_abort_calls++;
 	if(fake->fail_prepare_abort_once) {
 		fake->fail_prepare_abort_once = false;
@@ -304,6 +332,7 @@ static int fake_prepare_start_abort(void *opaque) {
 
 static int fake_prepare_start_commit(void *opaque) {
 	spawn_fake_t *fake = opaque;
+	fake->operation_calls++;
 	fake->prepare_commit_calls++;
 	if(fake->fail_prepare_commit_once) {
 		fake->fail_prepare_commit_once = false;
@@ -723,7 +752,76 @@ static bool retryable_rollback_test(void) {
 	return true;
 }
 
+static bool reentrant_transaction_test(void) {
+	zero_experimental_native_image_t image;
+	uint8_t bytes[32], bootstrap[64];
+	spawn_request_t request = fake_request(&image, bytes, bootstrap);
+	spawn_fake_t fake = {0};
+	spawn_transaction_t transaction;
+	spawn_transaction_init(&transaction);
+	spawn_result_t result;
+	TEST_CHECK(spawn_transaction_begin(&transaction, &request, &fake_ops,
+		&fake) == SPAWN_IN_PROGRESS);
+	spawn_status_t status = SPAWN_IN_PROGRESS;
+	while(status == SPAWN_IN_PROGRESS) {
+		uint32_t before = fake.operation_calls;
+		status = spawn_transaction_step(&transaction, &result);
+		TEST_CHECK(fake.operation_calls - before <= 1);
+	}
+	TEST_CHECK(status == SPAWN_OK && result.started && fake.child_ran
+		&& fake.segment_calls == 2);
+	TEST_CHECK(spawn_transaction_step(&transaction, &result) == SPAWN_BAD_STATE);
+	TEST_CHECK(spawn_result_close_process(&result, &fake_ops, &fake) == 0);
+
+	request = fake_request(&image, bytes, bootstrap);
+	spawn_cap_install_t install = {
+		.rights = CAP_RIGHT_CLOSE,
+		.capability_flags = CAP_ENTRY_REVOCABLE,
+		.operation = SPAWN_CAP_DERIVE,
+		.expected_object_type = SPAWN_OBJECT_MEMORY,
+	};
+	request.cap_installs = &install;
+	request.cap_install_count = 1;
+	fake_prepare_contract(&request);
+	fake = (spawn_fake_t) { .prepare_start_pending_count = 2 };
+	request.prepare_start_context = &fake;
+	spawn_transaction_init(&transaction);
+	TEST_CHECK(spawn_transaction_begin(&transaction, &request, &fake_ops,
+		&fake) == SPAWN_IN_PROGRESS);
+	while(transaction.state != SPAWN_TRANSACTION_PREPARE_START)
+		TEST_CHECK(spawn_transaction_step(&transaction, &result)
+			== SPAWN_IN_PROGRESS);
+	for(uint32_t i = 0; i < 2; i++) {
+		uint32_t before = fake.operation_calls;
+		TEST_CHECK(spawn_transaction_step(&transaction, &result)
+			== SPAWN_IN_PROGRESS && transaction.state
+				== SPAWN_TRANSACTION_PREPARE_START
+			&& fake.operation_calls == before + 1 && fake.branch_prepares == 0);
+	}
+	install.source_handle = 7;
+	do status = spawn_transaction_step(&transaction, &result);
+	while(status == SPAWN_IN_PROGRESS);
+	TEST_CHECK(status == SPAWN_OK && fake.prepare_commit_calls == 1
+		&& fake.branch_prepares == 1);
+	TEST_CHECK(spawn_result_close_process(&result, &fake_ops, &fake) == 0);
+
+	request = fake_request(&image, bytes, bootstrap);
+	fake = (spawn_fake_t) {
+		.fail_stage = SPAWN_STAGE_START,
+		.process_wait_pending_count = 2,
+	};
+	spawn_transaction_init(&transaction);
+	TEST_CHECK(spawn_transaction_begin(&transaction, &request, &fake_ops,
+		&fake) == SPAWN_IN_PROGRESS);
+	do status = spawn_transaction_step(&transaction, &result);
+	while(status == SPAWN_IN_PROGRESS);
+	TEST_CHECK(status == SPAWN_BACKEND_ERROR && fake.wait_calls == 3
+		&& fake.process_waited && no_live_handles(&fake));
+	return true;
+}
+
 bool spawn_test(void) {
 	return fault_rollback_test() && success_and_post_start_test()
-		&& cap_policy_test() && prepare_start_test() && retryable_rollback_test();
+		&& cap_policy_test() && prepare_start_test() && retryable_rollback_test()
+		&& reentrant_transaction_test();
 }
