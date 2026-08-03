@@ -23,3 +23,7 @@ void device_claim_profile_com2_publication(
 	device_discovery_publication_t *publication);
 void device_claim_profile_bochs_vga_publication(uintptr_t physical_base,
 	uint64_t length, device_discovery_publication_t *publication);
+#ifdef ZERO_HOST_TEST
+void device_claim_profile_ahci_test_publication(uintptr_t physical_base,
+	device_discovery_publication_t *publication);
+#endif

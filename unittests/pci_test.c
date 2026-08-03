@@ -75,6 +75,16 @@ static void pci_probe_test_write(uint16_t segment, uint8_t bus, uint8_t dev,
 }
 
 bool pci_test(void) {
+	uint16_t requester_id = 0;
+	TEST_CHECK(pci_requester_id_checked(0, 4, 0, &requester_id)
+		&& requester_id == 0x0020);
+	TEST_CHECK(pci_requester_id_checked(0, 31, 2, &requester_id)
+		&& requester_id == 0x00fa);
+	TEST_CHECK(pci_requester_id_checked(255, 31, 7, &requester_id)
+		&& requester_id == 0xffff);
+	TEST_CHECK(!pci_requester_id_checked(0, 32, 0, &requester_id));
+	TEST_CHECK(!pci_requester_id_checked(0, 0, 8, &requester_id));
+	TEST_CHECK(!pci_requester_id_checked(0, 0, 0, NULL));
 	pci_device_t dev;
 	memset(&dev, 0, sizeof(dev));
 

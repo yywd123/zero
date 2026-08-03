@@ -471,6 +471,7 @@ int device_claim_transaction_create(device_discovery_catalog_object_t *catalog,
 		claim_reservations_terminal, transaction);
 	int ret = allocate_identity(&transaction->proposal_identity);
 	if(ret == 0) ret = allocate_identity(&transaction->manifest_identity);
+	if(ret == 0) ret = allocate_identity(&transaction->reserved_claim_identity);
 	if(ret != 0) {
 		device_claim_transaction_put(transaction);
 		return ret;
@@ -1295,8 +1296,15 @@ int device_claim_commit_at(process_t *manager, cap_handle_t proposal_handle,
 	const device_claim_profile_backend_t *backend
 		= device_claim_profile_backend_get(transaction->manifest.backend_kind);
 	if(!backend) { ret = -ENOTSUP; goto out; }
+	ret = device_discovery_snapshot_revalidate(&transaction->catalog->domain,
+		&transaction->manifest.device_identity,
+		transaction->manifest.device_generation,
+		transaction->manifest.topology_generation,
+		&transaction->manifest.private_binding);
+	if(ret != 0) goto out;
 	device_claim_staged_resources_t staged;
-	ret = device_claim_authority_stage(transaction, target, backend, &staged);
+	ret = device_claim_authority_stage(transaction, target, backend,
+		&transaction->reserved_claim_identity, &staged);
 	if(ret != 0) goto out;
 	device_claim_control_object_t *control = staged.control;
 	device_claim_bundle_object_t *bundle = staged.bundle;
@@ -1349,13 +1357,13 @@ int device_claim_commit_at(process_t *manager, cap_handle_t proposal_handle,
 	claim_commit_context_t context = {
 		.transaction = transaction,
 		.claim = control->claim,
+		.claim_identity = transaction->reserved_claim_identity,
 		.committed_timestamp_ns = now,
 	};
-	if(ret == 0) ret = allocate_identity(&context.claim_identity);
 	if(ret == 0) ret = capability_publication_admit(&publication,
 		claim_commit_admitted, &context);
-	if(ret == 0) ret = backend->prepare(control->claim, &staged);
 	if(ret == 0) ret = device_claim_authority_catalog_reserve(control->claim);
+	if(ret == 0) ret = backend->prepare(control->claim, &staged);
 	bool lease_pinned = ret == 0 && control->claim->physical_lease.active
 		&& control->claim->physical_lease.pins != 0;
 	if(ret == 0) ret = capability_publication_commit(&publication,

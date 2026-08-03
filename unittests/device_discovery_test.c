@@ -14,6 +14,7 @@
 #include <kernel/wait_operation.h>
 #include <kernel/device_claim_profile.h>
 #include <kernel/device_claim_manifest.h>
+#include <kernel/device_claim_profile_backend.h>
 #include <kernel/device_discovery.h>
 
 #include "test.h"
@@ -51,6 +52,7 @@ static uint32_t discovery_mmio_maps;
 static uint32_t discovery_mmio_unmaps;
 static uint32_t discovery_pio_reads;
 static uint32_t discovery_pio_writes;
+static uint32_t discovery_claim_prepare_calls;
 static uint32_t discovery_irq_registers;
 static uint32_t discovery_irq_unregisters;
 static uint32_t discovery_irq_masks;
@@ -253,6 +255,11 @@ static void discovery_pio_operation(bool write) {
 	if(discovery_pio_interleave) discovery_pio_interleave(write);
 }
 
+static void discovery_claim_prepare(uint32_t backend_kind) {
+	(void)backend_kind;
+	discovery_claim_prepare_calls++;
+}
+
 static int discovery_positive_publish(void *context, int status,
 		cap_handle_t view_handle) {
 	(void)context;
@@ -436,8 +443,24 @@ static bool discovery_publication_validation_test(void) {
 	publication = com2_publication(1);
 	publication.resources[1].key = publication.resources[0].key;
 	TEST_CHECK(device_discovery_publish(&domain, &publication) == -EEXIST);
-	TEST_CHECK(domain.next_publication_ticket == 0
-		&& domain.topology_generation == 0);
+	publication = com2_publication(1);
+	publication.private_binding.flags = DEVICE_DISCOVERY_PRIVATE_PCI_BINDING;
+	publication.private_binding.device = 4;
+	publication.private_binding.requester_id = 0x21;
+	TEST_CHECK(device_discovery_publish(&domain, &publication) == -EINVAL);
+	publication.private_binding.requester_id = 0x20;
+	publication.private_binding.reserved32 = 1;
+	TEST_CHECK(device_discovery_publish(&domain, &publication) == -EINVAL);
+	publication.private_binding.reserved32 = 0;
+	TEST_CHECK(device_discovery_publish(&domain, &publication) == 0);
+	publication.generation = 2;
+	publication.private_binding.flags |=
+		DEVICE_DISCOVERY_PRIVATE_VERIFIED_SINGLETON;
+	publication.private_binding.group_member_count = 1;
+	publication.private_binding.group_generation = 7;
+	TEST_CHECK(device_discovery_publish(&domain, &publication) == 0);
+	TEST_CHECK(domain.next_publication_ticket == 2
+		&& domain.topology_generation == 2);
 	device_discovery_domain_kill(&domain);
 	TEST_CHECK(device_discovery_domain_release(&domain));
 	return true;
@@ -854,6 +877,49 @@ static bool device_claim_manifest_test(void) {
 		&manifest, 88, 2000, &plan) == 0);
 	TEST_CHECK(plan.record_bytes == 504 && manifest_record_count(&plan) == 7);
 
+	device_discovery_domain_t ahci_domain;
+	device_discovery_domain_init(&ahci_domain);
+	device_discovery_publication_t ahci;
+	device_claim_profile_ahci_test_publication(UINT64_C(0x20000000), &ahci);
+	device_claim_backend_kind_t kind;
+	TEST_CHECK(device_claim_profile_select(&ahci, &kind) == 0
+		&& kind == DEVICE_CLAIM_BACKEND_Q35_ICH9_AHCI_D2);
+	device_discovery_publication_t invalid_ahci = ahci;
+	invalid_ahci.private_binding.requester_id++;
+	TEST_CHECK(device_claim_profile_select(&invalid_ahci, &kind) == -ENOTSUP);
+	invalid_ahci = ahci;
+	invalid_ahci.private_binding.flags
+		= DEVICE_DISCOVERY_PRIVATE_PCI_BINDING;
+	invalid_ahci.private_binding.group_member_count = 0;
+	invalid_ahci.private_binding.group_generation = 0;
+	TEST_CHECK(device_claim_profile_select(&invalid_ahci, &kind) == -ENOTSUP);
+	invalid_ahci = ahci;
+	invalid_ahci.properties[4].value = 0;
+	TEST_CHECK(device_claim_profile_select(&invalid_ahci, &kind) == -ENOTSUP);
+	invalid_ahci = ahci;
+	invalid_ahci.resources[0].length = 8192;
+	invalid_ahci.resources[0].detail.mmio.length = 8192;
+	TEST_CHECK(device_claim_profile_select(&invalid_ahci, &kind) == -ENOTSUP);
+	TEST_CHECK(device_discovery_publish(&ahci_domain, &ahci) == 0);
+	device_discovery_scan_t ahci_scan;
+	device_discovery_view_t ahci_view;
+	TEST_CHECK(device_discovery_scan_open(&ahci_domain, true, &ahci_scan) == 0);
+	TEST_CHECK(device_discovery_scan_next(&ahci_scan, &ahci_view) == 1);
+	typeof(claim_profile_vga()) ahci_fixture = claim_profile_vga();
+	ahci_fixture.resource.view_resource_key = 31;
+	device_claim_profile_snapshot_t ahci_profile;
+	TEST_CHECK(device_claim_profile_parse(&ahci_fixture, sizeof(ahci_fixture),
+		&ahci_profile) == 0);
+	TEST_CHECK(device_claim_manifest_build(&ahci_view, &ahci_profile, &proposal,
+		&manifest, 99, 3000, &plan) == 0);
+	TEST_CHECK(plan.member.group_generation == ahci.private_binding.group_generation
+		&& plan.member.device_generation == ahci.generation
+		&& plan.private_binding.requester_id == 0x20);
+	device_discovery_view_close(&ahci_view);
+	device_discovery_scan_close(&ahci_scan);
+	device_discovery_domain_kill(&ahci_domain);
+	TEST_CHECK(device_discovery_domain_release(&ahci_domain));
+
 	device_discovery_scan_t ordinary;
 	TEST_CHECK(device_discovery_scan_open(&domain, false, &ordinary) == 0);
 	device_discovery_view_t ordinary_com2;
@@ -969,7 +1035,9 @@ static bool device_claim_transaction_test(void) {
 	zero_experimental_device_receipt_status_record_t status;
 	TEST_CHECK(device_claim_receipt_read(receipt, &status) == 0);
 	TEST_CHECK(status.state == ZERO_EXPERIMENTAL_DEVICE_RECEIPT_PREPARED
-		&& status.state_sequence == 1 && status.prepared_proposal_handle == 11);
+		&& status.state_sequence == 1 && status.prepared_proposal_handle == 11
+		&& status.claim_identity.low == 0 && status.claim_identity.high == 0
+		&& transaction->reserved_claim_identity.low != 0);
 	TEST_CHECK(device_claim_receipt_forget(receipt) == -EAGAIN);
 	device_claim_receipt_object_t *opened = NULL;
 	TEST_CHECK(device_claim_receipt_open(catalog, &profile.request_identity,
@@ -1459,6 +1527,15 @@ static bool active_claim_prepare(active_claim_fixture_t *fixture, bool vga,
 	TEST_CHECK(device_discovery_catalog_object_create(&fixture->catalog) == 0);
 	device_discovery_publication_t publication = vga
 		? vga_publication(1) : com2_publication(1);
+	if(!vga) publication.private_binding
+		= (device_discovery_private_binding_t) {
+			.group_generation = identity + 500,
+			.flags = DEVICE_DISCOVERY_PRIVATE_PCI_BINDING
+				| DEVICE_DISCOVERY_PRIVATE_VERIFIED_SINGLETON,
+			.requester_id = 0x20,
+			.group_member_count = 1,
+			.device = 4,
+		};
 	TEST_CHECK(device_discovery_catalog_object_publish(fixture->catalog,
 		&publication) == 0);
 	TEST_CHECK(device_discovery_scan_object_create(fixture->catalog, true,
@@ -1532,6 +1609,223 @@ static void active_claim_destroy(active_claim_fixture_t *fixture) {
 	kobject_put(&fixture->manager.object);
 	wait_operation_reap(64);
 	resource_account_release(&fixture->account);
+}
+
+static bool device_claim_commit_revalidate_test(void) {
+	const capability_test_backend_t capability_backend = {
+		.allocate = discovery_capability_allocate,
+		.free = discovery_capability_free,
+		.lock = discovery_capability_lock,
+		.unlock = discovery_capability_unlock,
+	};
+	const device_test_backend_t device_backend = {
+		.pio_read = discovery_pio_read,
+		.pio_write = discovery_pio_write,
+		.irq_route = discovery_irq_route,
+		.irq_register_masked = discovery_irq_register,
+		.irq_unregister = discovery_irq_unregister,
+		.irq_mask = discovery_irq_mask,
+		.irq_unmask = discovery_irq_unmask,
+		.claim_prepare = discovery_claim_prepare,
+	};
+	capability_set_test_backend(&capability_backend);
+	device_test_backend_set(&device_backend);
+	active_claim_fixture_t fixture;
+	TEST_CHECK(active_claim_prepare(&fixture, false, 190));
+	device_discovery_publication_t replacement = com2_publication(2);
+	replacement.private_binding = fixture.transaction->manifest.private_binding;
+	TEST_CHECK(device_discovery_catalog_object_publish(fixture.catalog,
+		&replacement) == 0);
+	discovery_claim_prepare_calls = 0;
+	TEST_CHECK(device_claim_commit_at(&fixture.manager, fixture.proposal, 10)
+		== -ESTALE);
+	TEST_CHECK(discovery_claim_prepare_calls == 0);
+	TEST_CHECK(capability_close(&fixture.manager.capabilities, fixture.proposal)
+		== 0);
+	TEST_CHECK(device_claim_receipt_forget_syscall(&fixture.manager,
+		fixture.receipt) == 0);
+	active_claim_destroy(&fixture);
+	device_test_backend_set(NULL);
+	capability_set_test_backend(NULL);
+	return true;
+}
+
+static bool device_claim_singleton_exclusion_test(void) {
+	const capability_test_backend_t capability_backend = {
+		.allocate = discovery_capability_allocate,
+		.free = discovery_capability_free,
+		.lock = discovery_capability_lock,
+		.unlock = discovery_capability_unlock,
+	};
+	const device_test_backend_t device_backend = {
+		.pio_read = discovery_pio_read,
+		.pio_write = discovery_pio_write,
+		.irq_route = discovery_irq_route,
+		.irq_register_masked = discovery_irq_register,
+		.irq_unregister = discovery_irq_unregister,
+		.irq_mask = discovery_irq_mask,
+		.irq_unmask = discovery_irq_unmask,
+		.claim_prepare = discovery_claim_prepare,
+	};
+	capability_set_test_backend(&capability_backend);
+	device_test_backend_set(&device_backend);
+	active_claim_fixture_t first;
+	TEST_CHECK(active_claim_prepare(&first, false, 191));
+	process_t second_target;
+	active_claim_process_init(&second_target, 192,
+		"test.singleton.second.state");
+	second_target.resource_account = &first.account;
+	claim_profile_fixture_t request = claim_profile_valid();
+	request.header.request_identity.low += 192;
+	device_claim_profile_snapshot_t profile;
+	TEST_CHECK(device_claim_profile_parse(&request, sizeof(request), &profile)
+		== 0);
+	device_claim_transaction_t *second = NULL;
+	TEST_CHECK(device_claim_transaction_create(first.catalog, &profile,
+		second_target.address_space.identity, 1000, &second) == 0);
+	TEST_CHECK(kobject_try_get(&second_target.object));
+	second->target_process = &second_target;
+	TEST_CHECK(device_claim_manifest_build(&first.view->view, &profile,
+		&second->proposal_identity, &second->manifest_identity,
+		second_target.address_space.identity, 1000, &second->manifest) == 0);
+	device_claim_proposal_object_t *proposal = NULL;
+	device_claim_receipt_object_t *receipt = NULL;
+	TEST_CHECK(device_claim_transaction_create_objects(second, &proposal,
+		&receipt) == 0);
+	cap_handle_t second_proposal, second_receipt;
+	cap_handle_t second_futures[CAP_PUBLICATION_MAX_RESERVATIONS];
+	TEST_CHECK(device_claim_capability_publish(&first.manager.capabilities,
+		&second_target.capabilities, second, proposal, receipt,
+		second->manifest.records, second->manifest.record_bytes,
+		&second_proposal, &second_receipt, second_futures) == 0);
+	device_claim_proposal_object_put(proposal);
+	device_claim_receipt_object_put(receipt);
+	discovery_claim_prepare_calls = 0;
+	TEST_CHECK(device_claim_commit_at(&first.manager, first.proposal, 10) == 0);
+	TEST_CHECK(discovery_claim_prepare_calls == 1);
+	TEST_CHECK(device_claim_commit_at(&first.manager, second_proposal, 10)
+		== -EBUSY);
+	TEST_CHECK(discovery_claim_prepare_calls == 1);
+	TEST_CHECK(device_claim_control_revoke_syscall(&first.manager,
+		first.futures[0], 41, 0) == 0);
+	TEST_CHECK(device_claim_receipt_forget_syscall(&first.manager,
+		second_receipt) == 0);
+	TEST_CHECK(device_claim_receipt_forget_syscall(&first.manager,
+		first.receipt) == 0);
+	capability_table_destroy(&second_target.capabilities);
+	device_claim_transaction_put(second);
+	kobject_put(&second_target.object);
+	active_claim_destroy(&first);
+	device_test_backend_set(NULL);
+	capability_set_test_backend(NULL);
+	return true;
+}
+
+static bool device_claim_ahci_prepare_rollback_test(void) {
+	const capability_test_backend_t capability_backend = {
+		.allocate = discovery_capability_allocate,
+		.free = discovery_capability_free,
+		.lock = discovery_capability_lock,
+		.unlock = discovery_capability_unlock,
+	};
+	const device_test_backend_t device_backend = {
+		.claim_prepare = discovery_claim_prepare,
+	};
+	capability_set_test_backend(&capability_backend);
+	device_test_backend_set(&device_backend);
+	resource_account_t account;
+	uint64_t quotas[RESOURCE_CATEGORY_COUNT];
+	for(size_t i = 0; i < RESOURCE_CATEGORY_COUNT; i++) quotas[i] = UINT64_MAX;
+	TEST_CHECK(resource_account_init(&account, quotas, RESOURCE_CATEGORY_COUNT,
+		active_claim_account_release) == 0);
+	process_t manager;
+	process_t targets[2];
+	active_claim_process_init(&manager, 2190, "test.ahci.manager.state");
+	manager.resource_account = &account;
+	for(uint32_t i = 0; i < 2; i++) {
+		active_claim_process_init(&targets[i], 2191 + i,
+			"test.ahci.target.state");
+		targets[i].resource_account = &account;
+	}
+	device_discovery_catalog_object_t *catalog = NULL;
+	TEST_CHECK(device_discovery_catalog_object_create(&catalog) == 0);
+	device_discovery_publication_t ahci;
+	device_claim_profile_ahci_test_publication(UINT64_C(0x21000000), &ahci);
+	TEST_CHECK(device_discovery_catalog_object_publish(catalog, &ahci) == 0);
+	device_discovery_scan_object_t *scan = NULL;
+	device_discovery_view_object_t *view = NULL;
+	TEST_CHECK(device_discovery_scan_object_create(catalog, true, &scan) == 0);
+	TEST_CHECK(device_discovery_view_object_create_empty(scan, &view) == 0);
+	TEST_CHECK(device_discovery_scan_object_fill_view(scan, view) == 1);
+	TEST_CHECK(device_discovery_scan_object_finish_view(scan, true) == 0);
+	device_claim_transaction_t *transactions[2] = {0};
+	cap_handle_t proposals[2];
+	cap_handle_t receipts[2];
+	cap_handle_t futures[2][CAP_PUBLICATION_MAX_RESERVATIONS];
+	for(uint32_t i = 0; i < 2; i++) {
+		typeof(claim_profile_vga()) request = claim_profile_vga();
+		request.header.request_identity.low += 2200 + i;
+		request.resource.view_resource_key = 31;
+		device_claim_profile_snapshot_t profile;
+		TEST_CHECK(device_claim_profile_parse(&request, sizeof(request), &profile)
+			== 0);
+		TEST_CHECK(device_claim_transaction_create(catalog, &profile,
+			targets[i].address_space.identity, 1000, &transactions[i]) == 0);
+		TEST_CHECK(kobject_try_get(&targets[i].object));
+		transactions[i]->target_process = &targets[i];
+		TEST_CHECK(device_claim_manifest_build(&view->view, &profile,
+			&transactions[i]->proposal_identity,
+			&transactions[i]->manifest_identity,
+			targets[i].address_space.identity, 1000,
+			&transactions[i]->manifest) == 0);
+		device_claim_proposal_object_t *proposal = NULL;
+		device_claim_receipt_object_t *receipt = NULL;
+		TEST_CHECK(device_claim_transaction_create_objects(transactions[i],
+			&proposal, &receipt) == 0);
+		TEST_CHECK(device_claim_capability_publish(&manager.capabilities,
+			&targets[i].capabilities, transactions[i], proposal, receipt,
+			transactions[i]->manifest.records,
+			transactions[i]->manifest.record_bytes, &proposals[i], &receipts[i],
+			futures[i]) == 0);
+		device_claim_proposal_object_put(proposal);
+		device_claim_receipt_object_put(receipt);
+	}
+	discovery_claim_prepare_calls = 0;
+	for(uint32_t i = 0; i < 2; i++) {
+		TEST_CHECK(device_claim_commit_at(&manager, proposals[i], 10) == -ENOTSUP);
+		TEST_CHECK(discovery_claim_prepare_calls == i + 1);
+		kobject_t *base = NULL;
+		TEST_CHECK(capability_lookup(&manager.capabilities, proposals[i],
+			KOBJECT_TYPE_DEVICE_CLAIM_PROPOSAL,
+			ZERO_EXPERIMENTAL_DEVICE_PROPOSAL_RIGHT_COMMIT, &base) == -ENOTSUP);
+		TEST_CHECK(capability_lookup(&manager.capabilities, receipts[i],
+			KOBJECT_TYPE_DEVICE_CLAIM_RECEIPT,
+			ZERO_EXPERIMENTAL_DEVICE_RECEIPT_RIGHT_READ_STATE, &base) == 0);
+		zero_experimental_device_receipt_status_record_t status;
+		TEST_CHECK(device_claim_receipt_read(container_of(base,
+			device_claim_receipt_object_t, object), &status) == 0
+			&& status.state == ZERO_EXPERIMENTAL_DEVICE_RECEIPT_ABORTED
+			&& status.commit_errno == ENOTSUP
+			&& status.claim_identity.low != 0);
+		kobject_put(base);
+		TEST_CHECK(device_claim_receipt_forget_syscall(&manager, receipts[i]) == 0);
+		TEST_CHECK(capability_close(&manager.capabilities, receipts[i]) == 0);
+	}
+	for(uint32_t i = 0; i < 2; i++)
+		capability_table_destroy(&targets[i].capabilities);
+	capability_table_destroy(&manager.capabilities);
+	for(uint32_t i = 0; i < 2; i++)
+		device_claim_transaction_put(transactions[i]);
+	device_discovery_view_object_put(view);
+	device_discovery_scan_object_put(scan);
+	device_discovery_catalog_object_put(catalog);
+	for(uint32_t i = 0; i < 2; i++) kobject_put(&targets[i].object);
+	kobject_put(&manager.object);
+	wait_operation_reap(64);
+	resource_account_release(&account);
+	device_test_backend_set(NULL);
+	capability_set_test_backend(NULL);
+	return true;
 }
 
 static bool active_claim_status(active_claim_fixture_t *fixture,
@@ -2125,6 +2419,9 @@ bool device_discovery_test(void) {
 		&& device_claim_publication_test()
 		&& device_claim_vga_commit_test()
 		&& device_claim_com2_commit_test()
+		&& device_claim_commit_revalidate_test()
+		&& device_claim_singleton_exclusion_test()
+		&& device_claim_ahci_prepare_rollback_test()
 		&& active_device_pio_revoke_gate_test()
 		&& active_device_mmio_publish_revoke_test()
 		&& active_device_irq_revoke_races_test()

@@ -17,6 +17,13 @@ void pci_probe_set_test_backend(const pci_probe_test_backend_t *backend) {
 }
 #endif
 
+bool pci_requester_id_checked(uint8_t bus, uint8_t dev, uint8_t func,
+		uint16_t *out_requester_id) {
+	if(!out_requester_id || dev > 31 || func > 7) return false;
+	*out_requester_id = ((uint16_t)bus << 8) | ((uint16_t)dev << 3) | func;
+	return true;
+}
+
 static uint32_t pci_probe_read_config(pci_device_t *dev, uint16_t offset,
 		int width) {
 #ifdef ZERO_HOST_TEST

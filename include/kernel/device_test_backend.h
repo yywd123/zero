@@ -30,6 +30,7 @@ typedef struct device_test_backend {
 	void (*irq_registered)(void *authority);
 	void (*accept_interleave)(struct process *process, cap_handle_t proposal,
 		bool consumed);
+	void (*claim_prepare)(uint32_t backend_kind);
 } device_test_backend_t;
 
 void device_test_backend_set(const device_test_backend_t *backend);

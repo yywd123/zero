@@ -118,6 +118,9 @@
 - Phase 5 Device V1 已标为 `SUPERSEDED` 的实验检查点。Experimental Device epoch 1现已实现
   Catalog/Scan/View、Proposal/Receipt、atomic claim commit、typed PIO/MMIO/IRQ authority和production Catalog
   bootstrap；旧实现只作为机制回归基线保留。
+- D2 requester/singleton foundation已加入kernel-private trusted PCI binding、checked requester-ID derivation、verified
+  singleton proposal/commit exclusion和commit-time discovery revalidation。固定Q35 AHCI identity仅可进入拒绝prepare的
+  selector路径，production仍不发布AHCI；DMA、IOMMU domain/requester attach和bus-master authority尚未实现。
 - Device V1的`V1`名称标识被取代合同本身，不代表当前ABI版本。其public exposure、production source、
   syscall dispatch、init/reaper和artifact symbols均已隔离；实现与fixture现已物理位于`regression/`，active tree只保留
   generic weak hook和条件构建接缝。构建系统禁止Device V1 regression与非integration artifact组合。

@@ -190,6 +190,12 @@ int device_claim_manifest_build(device_discovery_view_t *view,
 	parsed_view_t parsed;
 	ret = parse_view(view, &parsed);
 	if(ret != 0) return ret;
+	if(parsed.summary.topology_generation != view->topology_generation)
+		return -EINVAL;
+	ret = device_discovery_snapshot_revalidate(view->domain, &parsed.summary.identity,
+		parsed.summary.generation, parsed.summary.topology_generation,
+		&view->private_binding);
+	if(ret != 0) return ret;
 	device_discovery_publication_t publication = {
 		.identity = parsed.summary.identity,
 		.class_identity = parsed.summary.class_identity,
@@ -198,6 +204,7 @@ int device_claim_manifest_build(device_discovery_view_t *view,
 		.flags = parsed.summary.flags,
 		.resource_count = parsed.resource_count,
 		.property_count = parsed.property_count,
+		.private_binding = view->private_binding,
 	};
 	for(uint16_t i = 0; i < parsed.property_count; i++)
 		publication.properties[i] = parsed.properties[i];
@@ -241,6 +248,11 @@ int device_claim_manifest_build(device_discovery_view_t *view,
 	if(profile->resource_count != parsed.resource_count) return -ENOTSUP;
 	memset(out_plan, 0, sizeof(*out_plan));
 	out_plan->backend_kind = backend_kind;
+	out_plan->device_identity = parsed.summary.identity;
+	out_plan->class_identity = parsed.summary.class_identity;
+	out_plan->device_generation = parsed.summary.generation;
+	out_plan->topology_generation = parsed.summary.topology_generation;
+	out_plan->private_binding = view->private_binding;
 	out_plan->resource_count = parsed.resource_count;
 	out_plan->install_count = 2 + parsed.resource_count;
 	out_plan->risk_count = (parsed.summary.flags
@@ -270,7 +282,10 @@ int device_claim_manifest_build(device_discovery_view_t *view,
 		.device_identity = parsed.summary.identity,
 		.device_generation = parsed.summary.generation,
 		.expansion_reason_mask = ZERO_EXPERIMENTAL_DEVICE_EXPANSION_REQUESTED,
-		.group_generation = parsed.summary.topology_generation,
+		.group_generation = (view->private_binding.flags
+			& DEVICE_DISCOVERY_PRIVATE_VERIFIED_SINGLETON)
+			? view->private_binding.group_generation
+			: parsed.summary.topology_generation,
 	};
 	if(ret == 0) ret = append(out_plan, &member, sizeof(member));
 	out_plan->member = member;

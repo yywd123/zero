@@ -11,6 +11,25 @@
 #define DEVICE_DISCOVERY_MAX_VIEWS 16U
 #define DEVICE_DISCOVERY_MAX_RECORD_BYTES 16384U
 
+#define DEVICE_DISCOVERY_PRIVATE_PCI_BINDING BIT(0)
+#define DEVICE_DISCOVERY_PRIVATE_VERIFIED_SINGLETON BIT(1)
+#define DEVICE_DISCOVERY_PRIVATE_FLAG_MASK \
+	(DEVICE_DISCOVERY_PRIVATE_PCI_BINDING \
+		| DEVICE_DISCOVERY_PRIVATE_VERIFIED_SINGLETON)
+
+typedef struct device_discovery_private_binding {
+	uint64_t group_generation;
+	uint32_t flags;
+	uint16_t segment;
+	uint16_t requester_id;
+	uint16_t group_member_count;
+	uint8_t bus;
+	uint8_t device;
+	uint8_t function;
+	uint8_t reserved8;
+	uint32_t reserved32;
+} device_discovery_private_binding_t;
+
 /*
  * Canonical topology core. The domain storage must remain allocated while
  * implementation_refs is nonzero; domain kill ends authority, not storage.
@@ -74,6 +93,7 @@ typedef struct device_discovery_publication {
 	uint32_t flags;
 	uint16_t resource_count;
 	uint16_t property_count;
+	device_discovery_private_binding_t private_binding;
 	device_discovery_property_t properties[DEVICE_DISCOVERY_MAX_PROPERTIES];
 	device_discovery_resource_t resources[DEVICE_DISCOVERY_MAX_RESOURCES];
 } device_discovery_publication_t;
@@ -112,6 +132,8 @@ typedef struct device_discovery_view {
 	device_discovery_domain_t *domain;
 	zero_experimental_device_identity_t identity;
 	uint64_t generation;
+	uint64_t topology_generation;
+	device_discovery_private_binding_t private_binding;
 	uint32_t record_bytes;
 	bool open;
 	uint32_t operation_state;
@@ -147,3 +169,7 @@ bool device_discovery_view_close(device_discovery_view_t *view);
 int device_discovery_view_describe(device_discovery_view_t *view,
 	uint32_t cursor, void *buffer, uint32_t capacity, uint32_t flags);
 int device_discovery_view_revalidate(device_discovery_view_t *view);
+int device_discovery_snapshot_revalidate(device_discovery_domain_t *domain,
+	const zero_experimental_device_identity_t *identity, uint64_t generation,
+	uint64_t topology_generation,
+	const device_discovery_private_binding_t *private_binding);

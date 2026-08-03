@@ -74,6 +74,9 @@ typedef struct pci_device {
 	uint8_t irq_pin;
 } pci_device_t;
 
+bool pci_requester_id_checked(uint8_t bus, uint8_t dev, uint8_t func,
+	uint16_t *out_requester_id);
+
 typedef struct {
 	uint32_t vendor;
 	uint32_t device;

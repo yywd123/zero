@@ -11,6 +11,7 @@ typedef enum {
 	DEVICE_CLAIM_BACKEND_NONE,
 	DEVICE_CLAIM_BACKEND_COM2_UART,
 	DEVICE_CLAIM_BACKEND_QEMU_BOCHS_VGA,
+	DEVICE_CLAIM_BACKEND_Q35_ICH9_AHCI_D2,
 } device_claim_backend_kind_t;
 
 typedef struct device_claim_manifest_install {
@@ -34,6 +35,11 @@ typedef struct device_claim_manifest_resource {
 
 typedef struct device_claim_manifest_plan {
 	device_claim_backend_kind_t backend_kind;
+	zero_experimental_device_identity_t device_identity;
+	zero_experimental_device_identity_t class_identity;
+	uint64_t device_generation;
+	uint64_t topology_generation;
+	device_discovery_private_binding_t private_binding;
 	uint16_t resource_count;
 	uint16_t install_count;
 	uint16_t risk_count;

@@ -44,6 +44,7 @@ typedef struct device_claim_transaction {
 	uint32_t commit_errno;
 	uint32_t cleanup_errno;
 	uint32_t revoke_reason;
+	zero_experimental_device_identity_t reserved_claim_identity;
 	zero_experimental_device_identity_t claim_identity;
 	uint64_t committed_timestamp_ns;
 	uint64_t terminal_timestamp_ns;

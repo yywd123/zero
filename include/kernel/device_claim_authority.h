@@ -15,6 +15,12 @@ typedef struct device_claim_authority {
 	kobject_t object;
 	volatile uint32_t state;
 	device_claim_transaction_t *transaction;
+	zero_experimental_device_identity_t claim_identity;
+	zero_experimental_device_identity_t device_identity;
+	zero_experimental_device_identity_t class_identity;
+	uint64_t device_generation;
+	uint64_t topology_generation;
+	device_discovery_private_binding_t private_binding;
 	uint64_t owner_identity;
 	physical_resource_claim_t physical_claim;
 	physical_resource_lease_t physical_lease;
@@ -95,6 +101,7 @@ typedef struct device_claim_staged_resources {
 
 int device_claim_authority_stage(device_claim_transaction_t *transaction,
 	process_t *target, const struct device_claim_profile_backend *backend,
+	const zero_experimental_device_identity_t *claim_identity,
 	device_claim_staged_resources_t *out_resources);
 int device_claim_authority_prepare_mmio(device_claim_authority_t *claim,
 	const device_claim_mmio_resource_object_t *mmio);

@@ -1,4 +1,5 @@
 #include <kernel/device_discovery.h>
+#include <drv/pci.h>
 
 #include <utils/memutils.h>
 
@@ -190,6 +191,29 @@ static int validate_resource(const device_discovery_resource_t *resource) {
 	return 0;
 }
 
+static int validate_private_binding(
+		const device_discovery_private_binding_t *binding) {
+	if(binding->flags & ~DEVICE_DISCOVERY_PRIVATE_FLAG_MASK
+			|| binding->reserved8 != 0 || binding->reserved32 != 0)
+		return -EINVAL;
+	if(binding->flags == 0)
+		return binding->group_generation == 0 && binding->segment == 0
+			&& binding->requester_id == 0 && binding->group_member_count == 0
+			&& binding->bus == 0 && binding->device == 0
+			&& binding->function == 0 ? 0 : -EINVAL;
+	if(!(binding->flags & DEVICE_DISCOVERY_PRIVATE_PCI_BINDING)) return -EINVAL;
+	uint16_t requester_id;
+	if(!pci_requester_id_checked(binding->bus, binding->device,
+			binding->function, &requester_id)
+			|| requester_id != binding->requester_id)
+		return -EINVAL;
+	if(binding->flags & DEVICE_DISCOVERY_PRIVATE_VERIFIED_SINGLETON)
+		return binding->group_member_count == 1
+			&& binding->group_generation != 0 ? 0 : -EINVAL;
+	return binding->group_member_count == 0 && binding->group_generation == 0
+		? 0 : -EINVAL;
+}
+
 int device_discovery_publish(device_discovery_domain_t *domain,
 		const device_discovery_publication_t *publication) {
 	if(!domain || !publication || !identity_valid(&publication->identity)
@@ -199,6 +223,8 @@ int device_discovery_publish(device_discovery_domain_t *domain,
 			|| publication->property_count > DEVICE_DISCOVERY_MAX_PROPERTIES
 			|| (publication->flags & ~ZERO_EXPERIMENTAL_DEVICE_FLAG_MASK))
 		return -EINVAL;
+	int private_ret = validate_private_binding(&publication->private_binding);
+	if(private_ret != 0) return private_ret;
 	irq_flags_t flags = ranked_spinlock_acquire(&domain->lock);
 	if(!domain->live) {
 		ranked_spinlock_release(&domain->lock, flags);
@@ -481,6 +507,8 @@ static int build_view(device_discovery_domain_t *domain,
 	view->domain = domain;
 	view->identity = slot->publication.identity;
 	view->generation = slot->publication.generation;
+	view->topology_generation = slot->publication.topology_generation;
+	view->private_binding = slot->publication.private_binding;
 	view->open = true;
 	domain->live_views++;
 	domain->implementation_refs++;
@@ -740,17 +768,29 @@ int device_discovery_view_revalidate(device_discovery_view_t *view) {
 		return -EPERM;
 	}
 	device_discovery_slot_t *slot = find_slot(domain, &view->identity);
-	if(!slot || !slot->present) {
-		ranked_spinlock_release(&domain->lock, flags);
-		operation_leave(&view->operation_state);
-		return -ENODEV;
-	}
-	if(slot->publication.generation != view->generation) {
-		ranked_spinlock_release(&domain->lock, flags);
-		operation_leave(&view->operation_state);
-		return -ESTALE;
-	}
+	int ret = !slot || !slot->present ? -ENODEV
+		: slot->publication.generation != view->generation ? -ESTALE : 0;
 	ranked_spinlock_release(&domain->lock, flags);
 	operation_leave(&view->operation_state);
-	return 0;
+	return ret;
+}
+
+int device_discovery_snapshot_revalidate(device_discovery_domain_t *domain,
+		const zero_experimental_device_identity_t *identity, uint64_t generation,
+		uint64_t topology_generation,
+		const device_discovery_private_binding_t *private_binding) {
+	if(!domain || !identity || !private_binding) return -EINVAL;
+	irq_flags_t flags = ranked_spinlock_acquire(&domain->lock);
+	device_discovery_slot_t *slot = find_slot(domain, identity);
+	int ret;
+	if(!domain->live) ret = -EPERM;
+	else if(!slot || !slot->present) ret = -ENODEV;
+	else if(slot->publication.generation != generation
+			|| slot->publication.topology_generation != topology_generation
+			|| memcmp(&slot->publication.private_binding, private_binding,
+				sizeof(*private_binding)) != 0)
+		ret = -ESTALE;
+	else ret = 0;
+	ranked_spinlock_release(&domain->lock, flags);
+	return ret;
 }

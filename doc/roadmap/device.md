@@ -105,7 +105,12 @@ syscall编号、rights位或wire record布局。
 
 ### D2：首个DMA隔离consumer
 
-状态：`NEXT`
+状态：`IN PROGRESS - REQUESTER/SINGLETON FOUNDATION`
+
+当前仅完成kernel-private trusted PCI segment/requester binding、verified singleton metadata、proposal group generation、
+commit-time discovery revalidation和singleton claim exclusion。AHCI selector要求精确`0000:00:04.0`/`0x0020`、
+`8086:2922`、`01/06/01`和单页UC MMIO，但prepare明确拒绝，production不发布AHCI。此状态不代表IOMMU、DMA或
+bus-master控制已实现。
 
 只实现上述ICH9 AHCI单扇区只读consumer闭环所需机制：
 

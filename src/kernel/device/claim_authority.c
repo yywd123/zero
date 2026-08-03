@@ -91,6 +91,26 @@ static int catalog_register(device_claim_authority_t *claim) {
 	device_discovery_catalog_object_t *catalog = claim->transaction->catalog;
 	irq_flags_t flags = device_claim_lock_acquire();
 	int ret = catalog->claims_live ? -ENOSPC : -EPIPE;
+	bool singleton = claim->private_binding.flags
+		& DEVICE_DISCOVERY_PRIVATE_VERIFIED_SINGLETON;
+	for(uint32_t i = 0; singleton && catalog->claims_live
+			&& i < DEVICE_CLAIM_MAX_TRANSACTIONS; i++) {
+		device_claim_authority_t *existing = catalog->committed_claims[i];
+		if(existing && existing->private_binding.flags
+				& DEVICE_DISCOVERY_PRIVATE_VERIFIED_SINGLETON
+				&& existing->device_identity.low == claim->device_identity.low
+				&& existing->device_identity.high == claim->device_identity.high
+				&& existing->device_generation == claim->device_generation
+				&& existing->private_binding.group_generation
+					== claim->private_binding.group_generation) {
+			ret = -EBUSY;
+			singleton = false;
+		}
+	}
+	if(ret == -EBUSY) {
+		device_claim_lock_release(flags);
+		return ret;
+	}
 	for(uint32_t i = 0; i < DEVICE_CLAIM_MAX_TRANSACTIONS; i++)
 		if(catalog->claims_live && !catalog->committed_claims[i]) {
 			if(!kobject_try_get(&claim->object)) { ret = -EPIPE; break; }
@@ -219,8 +239,9 @@ static void irq_release(kobject_t *base) {
 
 int device_claim_authority_stage(device_claim_transaction_t *transaction,
 		process_t *target, const device_claim_profile_backend_t *backend,
+		const zero_experimental_device_identity_t *claim_identity,
 		device_claim_staged_resources_t *out_resources) {
-	if(!transaction || !target || !backend || !out_resources
+	if(!transaction || !target || !backend || !claim_identity || !out_resources
 			|| transaction->manifest.resource_count == 0
 			|| transaction->manifest.resource_count
 				> DEVICE_CLAIM_PROFILE_MAX_RESOURCES)
@@ -236,6 +257,12 @@ int device_claim_authority_stage(device_claim_transaction_t *transaction,
 	list_init(&claim->reap_node);
 	claim->transaction = transaction;
 	claim->backend = backend;
+	claim->claim_identity = *claim_identity;
+	claim->device_identity = transaction->manifest.device_identity;
+	claim->class_identity = transaction->manifest.class_identity;
+	claim->device_generation = transaction->manifest.device_generation;
+	claim->topology_generation = transaction->manifest.topology_generation;
+	claim->private_binding = transaction->manifest.private_binding;
 	device_claim_transaction_get(transaction);
 	lifetime_subscription_init(&claim->owner_subscription);
 	if(!transaction->target_process) {
