@@ -126,6 +126,13 @@
 - 已物理退役无production consumer的`ipcbuf`和`wqueue`原型、专属integration suite及旧scheduler condition-list
   wait/cancel字段和API。Blocking thread现在只允许通过引用计数的`wait_operation`关联；memory sharing只使用
   capability-backed memory object/slice路径。历史archive仍保留原型整改记录，不作为active机制。
+- Production integration观测点已收敛到`integration_test.h`语义宏和integration-only event/query dispatcher；非integration
+  event/query分别编译为空/零且不求值参数。syscall、panic、scheduler、address-space、formal wait、IRQ、thread-create和
+  AHCI production调用点不再直接认识`qemu_test_*`/`integration_test_*`hook。Mode switch、test-control API和本地fault cleanup
+  继续保持显式边界。
+- Early stage hook已从link-order `void`数组收敛为named、explicit-order、status-returning的early-BSP单次registry，拒绝
+  duplicate name/order、递归和重复执行。当前VBT capture保持optional best-effort；该机制没有通用rollback，也不替代未来
+  boot fact/dependency graph。
 - Device V1的`V1`名称标识被取代合同本身，不代表当前ABI版本。其public exposure、production source、
   syscall dispatch、init/reaper和artifact symbols均已隔离；实现与fixture现已物理位于`regression/`，active tree只保留
   generic weak hook和条件构建接缝。构建系统禁止Device V1 regression与非integration artifact组合。

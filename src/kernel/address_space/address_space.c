@@ -1,10 +1,8 @@
 #include <kernel/address_space.h>
 
 #include <kernel/futex.h>
-#include <kernel/process.h>
-#ifdef QEMU_INTEGRATION_TEST
 #include <kernel/integration_test.h>
-#endif
+#include <kernel/process.h>
 #include <utils/debug.h>
 #include <utils/memutils.h>
 
@@ -172,9 +170,7 @@ void address_space_release_active(address_space_t *address_space) {
 	}
 	atomic_store(&address_space->active_refs, references - 1, ATOMIC_RELEASE);
 	ranked_spinlock_release(&address_space->lifecycle_lock, irq_flags);
-#ifdef QEMU_INTEGRATION_TEST
-	if(last) qemu_test_address_space_last_release_hook();
-#endif
+	if(last) INTEGRATION_HOOK_ADDRESS_SPACE_LAST_RELEASE();
 }
 
 bool address_space_user_access_ok_under_active_ref(address_space_t *address_space,

@@ -308,7 +308,9 @@ efi_status_t kernel_entry(efi_handle_t image_handle,
 
 	g_kernel_pgd_paddr = pagetable_prepare();
 
-	stage_hook_run(STAGE_HOOK_BEFORE_HIGHER_HALF, NULL);
+	int stage_ret = stage_hook_run(STAGE_HOOK_BEFORE_HIGHER_HALF, NULL);
+	if(stage_ret != 0)
+		panic("efi: pre-higher-half stage failed ret=%d", stage_ret);
 
 	printk("jumping to higher half...\n");
 

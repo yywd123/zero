@@ -47,7 +47,7 @@ static gen9_vbt_capture_t protocol_vbt;
 #define LEGACY_VBIOS_BASE 0xc0000U
 #define LEGACY_VBIOS_SIZE 0x20000U
 
-void hook_read_vbt(void *unused) {
+static int hook_read_vbt(void *unused) {
 	(void)unused;
 	USING(g_efi_system_table->boot_services->locate_protocol, locate_protocol);
 	USING(g_efi_system_table->boot_services->allocate_pages, allocate_pages);
@@ -61,12 +61,12 @@ void hook_read_vbt(void *unused) {
 	status = locate_protocol(&pgpp_guid, NULL, (void **)&pgpp);
 	if(EFI_ERROR(status)) {
 		printk("igfx-gen9@hook_read_vbt: locate_protocol failed\n");
-		return;
+		return 0;
 	}
 
 	if(!pgpp || !pgpp->read_vbt) {
 		printk("igfx-gen9@hook_read_vbt: protocol has no read_vbt method\n");
-		return;
+		return 0;
 	}
 
 	void *data = NULL;
@@ -75,13 +75,13 @@ void hook_read_vbt(void *unused) {
 	if(EFI_ERROR(status) || !data || !data_size) {
 		printk("igfx-gen9@hook_read_vbt: read_vbt failed\n");
 		if(data) free_pool(data);
-		return;
+		return 0;
 	}
 	if(data_size > IGFX_VBT_SIZE_MAX) {
 		printk("igfx-gen9@hook_read_vbt: invalid VBT container size %lu\n",
 			data_size);
 		free_pool(data);
-		return;
+		return 0;
 	}
 	igfx_vbt_view_t view;
 	size_t vbt_offset = 0;
@@ -90,7 +90,7 @@ void hook_read_vbt(void *unused) {
 		printk("igfx-gen9@hook_read_vbt: protocol buffer contains no valid VBT "
 			"size=%lu\n", data_size);
 		free_pool(data);
-		return;
+		return 0;
 	}
 
 	size_t nr_pages = math_roundup(view.size, MEM_4K) / MEM_4K;
@@ -100,7 +100,7 @@ void hook_read_vbt(void *unused) {
 	if(EFI_ERROR(status) || !vbt_paddr) {
 		printk("igfx-gen9@hook_read_vbt: allocate_pages failed\n");
 		free_pool(data);
-		return;
+		return 0;
 	}
 
 	memcpy((void *)vbt_paddr, (const uint8_t *)data + vbt_offset, view.size);
@@ -117,9 +117,11 @@ void hook_read_vbt(void *unused) {
 		"version=0x%04x bdb=%u checksum=%s\n", vbt_offset, protocol_vbt.size,
 		protocol_vbt.version, protocol_vbt.bdb_version,
 		protocol_vbt.checksum_ok ? "ok" : "bad");
+	return 0;
 }
 
-DEFINE_STAGE_HOOK(read_vbt, {STAGE_HOOK_BEFORE_HIGHER_HALF, hook_read_vbt});
+DEFINE_STAGE_HOOK(read_vbt, STAGE_HOOK_BEFORE_HIGHER_HALF, 100,
+	hook_read_vbt);
 
 static const char *opregion_source_name(igfx_opregion_vbt_kind_t kind) {
 	switch(kind) {

@@ -2,11 +2,9 @@
 #include <drv/ahci.h>
 #include <kernel/log.h>
 #include <kernel/io.h>
+#include <kernel/integration_test.h>
 #include <kernel/clocksource.h>
 #include <kernel/paging.h>
-#ifdef QEMU_INTEGRATION_TEST
-#include <kernel/integration_test.h>
-#endif
 
 #include <acpi/acpi.h>
 
@@ -24,12 +22,6 @@
 static slub_cache_t *ahci_cache_256;
 static slub_cache_t *ahci_cache_512;
 static slub_cache_t *ahci_cache_1024;
-
-#ifdef QEMU_INTEGRATION_TEST
-static bool ahci_test_injected(uint32_t point) {
-	return (QEMU_TEST_INJECT_MASK & point) != 0;
-}
-#endif
 
 static bool ensure_slub_caches(void) {
 	/* DMA32 caches are valid for both 32-bit-only and 64-bit-capable HBAs. */
@@ -97,14 +89,14 @@ static bool port_release_dma_buffers(ahci_ctrl_t *ctrl, int port) {
 
 	port_stop(ctrl->mmio_base, port);
 	port_write(ctrl->mmio_base, port, AHCI_PxIE, 0);
-#ifdef QEMU_INTEGRATION_TEST
-	uint32_t signature = port_read(ctrl->mmio_base, port, AHCI_PxSIG);
-	if(ahci_test_injected(TEST_INJECT_AHCI_SKIP_QUIESCE_FAILURE)
-			&& (signature == 0xeb140101 || signature == 0x96690101)) {
-		printk("ahci-test: injecting persistent skipped-device quiesce failure\n");
-		return false;
+	if(INTEGRATION_HOOK_FAULT_ENABLED(
+			TEST_INJECT_AHCI_SKIP_QUIESCE_FAILURE)) {
+		uint32_t signature = port_read(ctrl->mmio_base, port, AHCI_PxSIG);
+		if(signature == 0xeb140101 || signature == 0x96690101) {
+			printk("ahci-test: injecting persistent skipped-device quiesce failure\n");
+			return false;
+		}
 	}
-#endif
 	if(port_poll_clear(ctrl->mmio_base, port, AHCI_PxCMD,
 			AHCI_PxCMD_CR | AHCI_PxCMD_FR, TIME_1MS * 100)) {
 		printk("ahci: port %d: DMA engine did not quiesce; retaining buffers\n",
@@ -137,30 +129,30 @@ static bool port_release_dma_buffers(ahci_ctrl_t *ctrl, int port) {
 	return true;
 }
 
-#ifdef QEMU_INTEGRATION_TEST
 static int ahci_test_inject_cmd_table_alloc_failure(ahci_ctrl_t *ctrl,
 		int port) {
-	if(!ahci_test_injected(TEST_INJECT_AHCI_CMD_TABLE_ALLOC)) return 0;
+	if(!INTEGRATION_HOOK_FAULT_ENABLED(TEST_INJECT_AHCI_CMD_TABLE_ALLOC))
+		return 0;
 	printk("ahci-test: injecting command-table allocation failure\n");
 	return port_release_dma_buffers(ctrl, port) ? -ENOMEM : -ETIMEDOUT;
 }
 
 static int ahci_test_inject_identify_alloc_failure(ahci_ctrl_t *ctrl,
 		int port, ahci_cmd_table_t *cmd_table) {
-	if(!ahci_test_injected(TEST_INJECT_AHCI_IDENTIFY_ALLOC)) return 0;
+	if(!INTEGRATION_HOOK_FAULT_ENABLED(TEST_INJECT_AHCI_IDENTIFY_ALLOC))
+		return 0;
 	printk("ahci-test: injecting IDENTIFY allocation failure\n");
 	slub_free(cmd_table);
 	return port_release_dma_buffers(ctrl, port) ? -ENOMEM : -ETIMEDOUT;
 }
 
 static int ahci_test_inject_post_submit_timeout(ahci_ctrl_t *ctrl, int port) {
-	if(!ahci_test_injected(TEST_INJECT_AHCI_POST_SUBMIT_TIMEOUT)) return 0;
+	if(!INTEGRATION_HOOK_FAULT_ENABLED(TEST_INJECT_AHCI_POST_SUBMIT_TIMEOUT))
+		return 0;
 	printk("ahci-test: injecting timeout after PxCI publish\n");
 	port_release_dma_buffers(ctrl, port);
 	return -ETIMEDOUT;
 }
-
-#endif
 
 static int port_poll_set(uintptr_t abar, int port, uint32_t reg,
 	uint32_t mask, uint64_t timeout_ns) {
@@ -360,10 +352,8 @@ static int ahci_probe_port(ahci_ctrl_t *ctrl, int port) {
 		return 0;
 	}
 
-#ifdef QEMU_INTEGRATION_TEST
 	int test_ret = ahci_test_inject_cmd_table_alloc_failure(ctrl, port);
 	if(test_ret != 0) return test_ret;
-#endif
 	ahci_cmd_table_t *ct = slub_allocate(ahci_cache_256);
 	if(!ct) {
 		port_release_dma_buffers(ctrl, port);
@@ -377,10 +367,8 @@ static int ahci_probe_port(ahci_ctrl_t *ctrl, int port) {
 	}
 	memset(ct, 0, AHCI_CMDTABLE_MEM_SIZE);
 
-#ifdef QEMU_INTEGRATION_TEST
 	test_ret = ahci_test_inject_identify_alloc_failure(ctrl, port, ct);
 	if(test_ret != 0) return test_ret;
-#endif
 	ahci_identify_packet_t *buf = slub_allocate(ahci_cache_512);
 	if(!buf) {
 		slub_free(ct);
@@ -427,10 +415,8 @@ static int ahci_probe_port(ahci_ctrl_t *ctrl, int port) {
 	port_data->identify_paddr = buf_paddr;
 	wmb();
 	port_write(abar, port, AHCI_PxCI, 1);
-#ifdef QEMU_INTEGRATION_TEST
 	test_ret = ahci_test_inject_post_submit_timeout(ctrl, port);
 	if(test_ret != 0) return test_ret;
-#endif
 
 	if(port_poll_clear(abar, port, AHCI_PxCI, 1, TIME_1MS * 100)) {
 		printk("ahci: port %d: IDENTIFY timeout\n", port);

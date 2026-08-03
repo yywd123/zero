@@ -24,15 +24,12 @@
 #include <mm/memory_object.h>
 #include <kernel/memory_capability.h>
 #include <kernel/memory_slice_capability.h>
+#include <kernel/integration_test.h>
 
 #include <utils/memutils.h>
 #include <utils/debug.h>
 
 #include <zero/experimental/device.h>
-
-#ifdef QEMU_INTEGRATION_TEST
-#include <kernel/integration_test.h>
-#endif
 
 static process_t *syscall_current_process(void) {
 	thread_t *thread = per_cpu->current_thread;
@@ -322,9 +319,7 @@ static struct intr_regs_frame *syscall_handler(
 		frame->regs.rax = (uint64_t)-ESRCH;
 		return frame;
 	}
-#ifdef QEMU_INTEGRATION_TEST
-	if(integration_test_syscall_override(frame)) return frame;
-#endif
+	if(INTEGRATION_HOOK_SYSCALL_OVERRIDE(frame)) return frame;
 	if(regression_syscall_dispatch(frame)) return frame;
 
 	switch(frame->regs.rax) {

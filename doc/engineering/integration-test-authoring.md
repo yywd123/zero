@@ -100,6 +100,21 @@ architecture依赖，新增代码不得无理由扩大。边界分为：
 对象；backend provenance由host launcher日志和milestone manifest记录。若未来增加统一receipt，不得改变case
 语义或把host文本近似当作target oracle。
 
+## Production Hook边界
+
+Production源码中的观测点和fault decision统一通过`include/kernel/integration_test.h`中的语义化宏表达。启用
+`QEMU_INTEGRATION_TEST`时，宏转发到`src/integration/integration_test_hooks.c`的公共event/query dispatcher；普通
+production构建中event编译为空、query编译为零，而且不求值参数、不保留dispatcher符号引用。
+
+- Production调用点不得直接调用`qemu_test_*`或`integration_test_*`hook。
+- Dispatcher只决定观测和fault是否启用；AHCI cleanup、scheduler unwind等私有后果继续由owner模块执行。
+- IRQ、panic和scheduler commit hook必须保持nonblocking、allocation-free，不得扩大锁序或执行普通日志路径。
+- `integration_test_run`、scheduler定向dispatch、AP partial-start静态分支、Phase 4计数和subsystem test backend属于
+  mode/test-control API，不伪装成通用hook。
+- Disabled宏不得使用会求值参数的inline function替代；否则production行为可能因测试参数表达式产生副作用。
+
+`make check-repository-static`中的integration hook boundary Gate防止production调用点重新绕过该入口。
+
 ## 后端（Backend）使用指南
 
 ### QEMU TCG

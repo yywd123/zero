@@ -14,14 +14,12 @@
 #include <kernel/sched.h>
 #include <kernel/wait_operation.h>
 #include <kernel/cpu.h>
+#include <kernel/integration_test.h>
 #include <kernel/log.h>
 #include <kernel/apic.h>
 #include <kernel/paging.h>
 #include <kernel/clocksource.h>
 #include <kernel/deadline.h>
-#ifdef QEMU_INTEGRATION_TEST
-#include <kernel/integration_test.h>
-#endif
 
 #include <mm/kmalloc.h>
 #include <mm/buddy.h>
@@ -359,13 +357,12 @@ static int thread_create_internal(process_t *process,
 	thread->priority = PRIORITY_DEFAULT;
 	thread->process = process;
 
-#ifdef QEMU_INTEGRATION_TEST
-	if(qemu_test_thread_create_fault(TEST_THREAD_CREATE_FAULT_KERNEL_STACK,
+	if(INTEGRATION_HOOK_THREAD_CREATE_FAULT(
+			TEST_THREAD_CREATE_FAULT_KERNEL_STACK,
 			process)) {
 		ret = -ENOMEM;
 		goto unwind;
 	}
-#endif
 	ret = paging_thread_kernel_stack_alloc(&thread->kernel_stack);
 	if(ret < 0) {
 		ret = -ENOMEM;
@@ -396,10 +393,9 @@ static int thread_create_internal(process_t *process,
 	frame->rflags = INITIAL_THREAD_RFLAGS;
 	thread->saved_context = frame;
 
-#ifdef QEMU_INTEGRATION_TEST
-	(void)qemu_test_thread_create_fault(TEST_THREAD_CREATE_FAULT_PROCESS_DYING,
+	(void)INTEGRATION_HOOK_THREAD_CREATE_FAULT(
+		TEST_THREAD_CREATE_FAULT_PROCESS_DYING,
 		process);
-#endif
 	irq_flags_t irq_flags = ranked_spinlock_acquire(&process->state_lock);
 	process_state_t state = process_state_load(process);
 	if(state != PROCESS_INERT && state != PROCESS_ACTIVE) {
@@ -1145,9 +1141,7 @@ static struct intr_regs_frame *sched_irq_handler(struct intr_regs_frame *frame,
 	thread_t *current = cpu->current_thread;
 	list_node_t exit_completions;
 	list_init(&exit_completions);
-#ifdef QEMU_INTEGRATION_TEST
-	integration_test_inject(TEST_INJECT_SCHED_PREPARE);
-#endif
+	INTEGRATION_HOOK_INJECT(TEST_INJECT_SCHED_PREPARE);
 	sched_transition(cpu, CPU_SCHED_OUTSIDE, CPU_SCHED_PREPARE);
 	if(reason == SCHED_ENTRY_TIMER) {
 		bool more_expired = false;
@@ -1216,9 +1210,7 @@ static struct intr_regs_frame *sched_irq_handler(struct intr_regs_frame *frame,
 		process_complete_exit_deferred(&exit_completions);
 		struct intr_regs_frame *commit_frame = idle_frame ? idle_frame : frame;
 		sched_validate_commit(cpu, commit_frame);
-#ifdef QEMU_INTEGRATION_TEST
-		integration_test_inject(TEST_INJECT_SCHED_COMMIT);
-#endif
+		INTEGRATION_HOOK_INJECT(TEST_INJECT_SCHED_COMMIT);
 		sched_transition(cpu, CPU_SCHED_PICK, CPU_SCHED_COMMIT);
 		return commit_frame;
 	}
@@ -1256,13 +1248,9 @@ static struct intr_regs_frame *sched_irq_handler(struct intr_regs_frame *frame,
 	ranked_spinlock_release(&sched_lock, irq_flags);
 	process_complete_exit_deferred(&exit_completions);
 	sched_validate_commit(cpu, next_frame);
-#ifdef QEMU_INTEGRATION_TEST
-	integration_test_inject(TEST_INJECT_SCHED_COMMIT);
-#endif
+	INTEGRATION_HOOK_INJECT(TEST_INJECT_SCHED_COMMIT);
 	sched_transition(cpu, CPU_SCHED_PICK, CPU_SCHED_COMMIT);
-#ifdef QEMU_INTEGRATION_TEST
-	qemu_test_sched_commit_hook();
-#endif
+	INTEGRATION_HOOK_SCHED_COMMITTED();
 	return next_frame;
 }
 

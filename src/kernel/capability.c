@@ -19,10 +19,8 @@
  * 详见 doc/learning/capability-and-kobject.md
  */
 #include <kernel/capability.h>
-#include <kernel/resource_account.h>
-#ifdef QEMU_INTEGRATION_TEST
 #include <kernel/integration_test.h>
-#endif
+#include <kernel/resource_account.h>
 
 #include <mm/kmalloc.h>
 
@@ -544,9 +542,8 @@ static void capability_dependency_wake_completed(list_node_t *completed) {
 		capability_dependency_t *dependency = container_of(item,
 			capability_dependency_t, node);
 		list_init(&dependency->node);
-#ifdef QEMU_INTEGRATION_TEST
-		qemu_test_formal_wait_callback_hook(true);
-#endif
+		INTEGRATION_HOOK_WAIT_CALLBACK(
+			INTEGRATION_HOOK_WAIT_CAPABILITY_DEPENDENCY);
 		dependency->wake(dependency->wake_context,
 			atomic_load(&dependency->terminal_error, ATOMIC_ACQUIRE));
 		atomic_sub_fetch(&dependency->readers, 1, ATOMIC_RELEASE);

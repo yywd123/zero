@@ -1,5 +1,28 @@
 #pragma once
 
+#include <stdbool.h>
+#include <stdint.h>
+
+typedef enum {
+	INTEGRATION_HOOK_EVENT_INJECT,
+	INTEGRATION_HOOK_EVENT_SCHED_COMMITTED,
+	INTEGRATION_HOOK_EVENT_ADDRESS_SPACE_LAST_RELEASE,
+	INTEGRATION_HOOK_EVENT_WAIT_CALLBACK,
+	INTEGRATION_HOOK_EVENT_INTERRUPT_POST_EOI,
+	INTEGRATION_HOOK_EVENT_PANIC_EXIT,
+} integration_hook_event_t;
+
+typedef enum {
+	INTEGRATION_HOOK_QUERY_SYSCALL_OVERRIDE,
+	INTEGRATION_HOOK_QUERY_THREAD_CREATE_FAULT,
+	INTEGRATION_HOOK_QUERY_FAULT_ENABLED,
+} integration_hook_query_t;
+
+typedef enum {
+	INTEGRATION_HOOK_WAIT_PROCESS,
+	INTEGRATION_HOOK_WAIT_CAPABILITY_DEPENDENCY,
+} integration_hook_wait_kind_t;
+
 #ifdef QEMU_INTEGRATION_TEST
 #define TEST_INJECT_BOUNDARY BIT(0)
 #define TEST_INJECT_SCHED_PREPARE BIT(1)
@@ -32,18 +55,52 @@
 struct intr_regs_frame;
 struct process;
 
+void integration_hook_emit(integration_hook_event_t event,
+	uintptr_t argument0, uintptr_t argument1);
+uintptr_t integration_hook_query(integration_hook_query_t query,
+	uintptr_t argument0, uintptr_t argument1);
+
 [[noreturn]] void integration_test_run(void);
 void integration_test_inject(uint32_t point);
-void qemu_test_sched_commit_hook(void);
-void qemu_test_address_space_last_release_hook(void);
-void qemu_test_interrupt_eoi_hook(uint8_t vector);
-void qemu_test_formal_wait_callback_hook(bool dependency);
 void qemu_test_synthetic_accept_hook(struct process *process,
 	uint64_t proposal_handle, bool consumed);
 void qemu_test_thread_create_fault_arm(uint32_t point);
-bool qemu_test_thread_create_fault(uint32_t point, struct process *process);
 void qemu_test_phase4_fault_hit(uint32_t point);
 uint32_t qemu_test_phase4_fault_hits(void);
-bool integration_test_syscall_override(struct intr_regs_frame *frame);
-[[noreturn]] void integration_test_panic_exit(void);
 #endif
+
+#ifdef QEMU_INTEGRATION_TEST
+#define INTEGRATION_HOOK_EMIT(event, argument0, argument1) \
+	integration_hook_emit((event), (uintptr_t)(argument0), \
+		(uintptr_t)(argument1))
+#define INTEGRATION_HOOK_QUERY(query, argument0, argument1) \
+	integration_hook_query((query), (uintptr_t)(argument0), \
+		(uintptr_t)(argument1))
+#else
+/* Disabled hooks do not evaluate arguments or retain dispatcher references. */
+#define INTEGRATION_HOOK_EMIT(event, argument0, argument1) ((void)0)
+#define INTEGRATION_HOOK_QUERY(query, argument0, argument1) ((uintptr_t)0)
+#endif
+
+#define INTEGRATION_HOOK_INJECT(point) \
+	INTEGRATION_HOOK_EMIT(INTEGRATION_HOOK_EVENT_INJECT, (point), 0)
+#define INTEGRATION_HOOK_SCHED_COMMITTED() \
+	INTEGRATION_HOOK_EMIT(INTEGRATION_HOOK_EVENT_SCHED_COMMITTED, 0, 0)
+#define INTEGRATION_HOOK_ADDRESS_SPACE_LAST_RELEASE() \
+	INTEGRATION_HOOK_EMIT(INTEGRATION_HOOK_EVENT_ADDRESS_SPACE_LAST_RELEASE, 0, 0)
+#define INTEGRATION_HOOK_WAIT_CALLBACK(kind) \
+	INTEGRATION_HOOK_EMIT(INTEGRATION_HOOK_EVENT_WAIT_CALLBACK, (kind), 0)
+#define INTEGRATION_HOOK_INTERRUPT_POST_EOI(vector) \
+	INTEGRATION_HOOK_EMIT(INTEGRATION_HOOK_EVENT_INTERRUPT_POST_EOI, (vector), 0)
+#define INTEGRATION_HOOK_PANIC_EXIT() \
+	INTEGRATION_HOOK_EMIT(INTEGRATION_HOOK_EVENT_PANIC_EXIT, 0, 0)
+
+#define INTEGRATION_HOOK_SYSCALL_OVERRIDE(frame) \
+	((bool)INTEGRATION_HOOK_QUERY(INTEGRATION_HOOK_QUERY_SYSCALL_OVERRIDE, \
+		(frame), 0))
+#define INTEGRATION_HOOK_THREAD_CREATE_FAULT(point, process) \
+	((bool)INTEGRATION_HOOK_QUERY(INTEGRATION_HOOK_QUERY_THREAD_CREATE_FAULT, \
+		(point), (process)))
+#define INTEGRATION_HOOK_FAULT_ENABLED(point) \
+	((bool)INTEGRATION_HOOK_QUERY(INTEGRATION_HOOK_QUERY_FAULT_ENABLED, \
+		(point), 0))

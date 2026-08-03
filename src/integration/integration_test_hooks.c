@@ -2,32 +2,51 @@
 
 #include <kernel/integration_test.h>
 
-bool integration_test_syscall_override(struct intr_regs_frame *frame) {
-	return integration_test_wait_syscall_override(frame);
+void integration_hook_emit(integration_hook_event_t event,
+		uintptr_t argument0, uintptr_t argument1) {
+	(void)argument1;
+	switch(event) {
+		case INTEGRATION_HOOK_EVENT_INJECT:
+			integration_test_inject((uint32_t)argument0);
+			break;
+		case INTEGRATION_HOOK_EVENT_SCHED_COMMITTED:
+			integration_test_scheduler_commit();
+			break;
+		case INTEGRATION_HOOK_EVENT_ADDRESS_SPACE_LAST_RELEASE:
+			integration_test_address_space_last_release();
+			break;
+		case INTEGRATION_HOOK_EVENT_WAIT_CALLBACK:
+			integration_test_wait_formal_callback(argument0
+				== INTEGRATION_HOOK_WAIT_CAPABILITY_DEPENDENCY);
+			break;
+		case INTEGRATION_HOOK_EVENT_INTERRUPT_POST_EOI:
+			integration_test_device_interrupt_eoi((uint8_t)argument0);
+			break;
+		case INTEGRATION_HOOK_EVENT_PANIC_EXIT:
+			integration_test_panic_exit();
+		default:
+			break;
+	}
 }
 
-void qemu_test_sched_commit_hook(void) {
-	integration_test_scheduler_commit();
-}
-
-void qemu_test_address_space_last_release_hook(void) {
-	integration_test_address_space_last_release();
-}
-
-void qemu_test_formal_wait_callback_hook(bool dependency) {
-	integration_test_wait_formal_callback(dependency);
-}
-
-void qemu_test_interrupt_eoi_hook(uint8_t vector) {
-	integration_test_device_interrupt_eoi(vector);
+uintptr_t integration_hook_query(integration_hook_query_t query,
+		uintptr_t argument0, uintptr_t argument1) {
+	switch(query) {
+		case INTEGRATION_HOOK_QUERY_SYSCALL_OVERRIDE:
+			return integration_test_wait_syscall_override(
+				(struct intr_regs_frame *)argument0);
+		case INTEGRATION_HOOK_QUERY_THREAD_CREATE_FAULT:
+			return integration_test_thread_fault((uint32_t)argument0,
+				(struct process *)argument1);
+		case INTEGRATION_HOOK_QUERY_FAULT_ENABLED:
+			return (QEMU_TEST_INJECT_MASK & (uint32_t)argument0) != 0;
+		default:
+			return 0;
+	}
 }
 
 void qemu_test_thread_create_fault_arm(uint32_t point) {
 	integration_test_thread_fault_arm(point);
-}
-
-bool qemu_test_thread_create_fault(uint32_t point, struct process *process) {
-	return integration_test_thread_fault(point, process);
 }
 
 #if ZERO_DEVICE_V1_REGRESSION

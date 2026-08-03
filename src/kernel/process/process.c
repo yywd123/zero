@@ -18,13 +18,11 @@
 
 #include <kernel/sched.h>
 #include <kernel/clocksource.h>
+#include <kernel/integration_test.h>
 #include <kernel/syscall.h>
 #include <kernel/syscall_descriptor.h>
 #include <kernel/wait_operation.h>
 #include <kernel/address_space_mapping.h>
-#ifdef QEMU_INTEGRATION_TEST
-#include <kernel/integration_test.h>
-#endif
 #if !__STDC_HOSTED__
 #include <kernel/cpu.h>
 #endif
@@ -143,9 +141,7 @@ static void process_waiters_collect(process_t *process,
 static void process_waiters_wake(process_wait_wake_batch_t *batch) {
 	for(uint32_t i = 0; i < batch->count; i++) {
 		process_waiter_t *waiter = batch->waiters[i];
-#ifdef QEMU_INTEGRATION_TEST
-		qemu_test_formal_wait_callback_hook(false);
-#endif
+		INTEGRATION_HOOK_WAIT_CALLBACK(INTEGRATION_HOOK_WAIT_PROCESS);
 		if(waiter->operation) {
 			wait_operation_t *operation = waiter->operation;
 			wait_operation_participant_t *participant

@@ -56,6 +56,7 @@ check-repository-static: check-abi-namespace check-device-v1-source-manifest \
 		check-active-device-integration-source check-active-wait-operation-source \
 		check-early-direct-map-source check-ap-fatal-entry-source \
 		check-interrupt-lifecycle-source \
+		check-integration-hook-boundary \
 		check-integration-vector-budget \
 		check-efi-relocator-source \
 		check-production-profile-source \
@@ -87,6 +88,9 @@ check-ap-fatal-entry-source:
 
 check-interrupt-lifecycle-source:
 	@python3 scripts/check-interrupt-lifecycle-source.py
+
+check-integration-hook-boundary:
+	@python3 scripts/check-integration-hook-boundary.py
 
 check-integration-vector-budget:
 	@python3 scripts/check-integration-vector-budget.py

@@ -2,9 +2,7 @@
 
 #include <drv/early_serial.h>
 #include <kernel/apic.h>
-#ifdef QEMU_INTEGRATION_TEST
 #include <kernel/integration_test.h>
-#endif
 
 #include <third-party/nanoprintf.h>
 
@@ -35,8 +33,6 @@
 	apic_emergency_stop_others();
 
 	asm volatile("cli");
-#ifdef QEMU_INTEGRATION_TEST
-	integration_test_panic_exit();
-#endif
+	INTEGRATION_HOOK_PANIC_EXIT();
 	while(1) asm volatile("hlt");
 }

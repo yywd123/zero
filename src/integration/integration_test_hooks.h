@@ -9,6 +9,8 @@ struct process;
 struct thread;
 
 bool integration_test_wait_syscall_override(struct intr_regs_frame *frame);
+void integration_test_inject(uint32_t point);
+[[noreturn]] void integration_test_panic_exit(void);
 void integration_test_wait_formal_callback(bool dependency);
 void integration_test_scheduler_commit(void);
 void integration_test_address_space_last_release(void);

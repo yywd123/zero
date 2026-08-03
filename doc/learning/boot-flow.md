@@ -20,6 +20,9 @@ kernel_entry()                    [src/arch/x86_64/boot/efi_entry.c]
     │     3. 分配新 PGD/PUD/PMD，构造 higher-half 映射
     │     4. PGD[0] → 恒等映射  PGD[256] → higher-half 映射
     │
+	├── stage_hook_run(BEFORE_HIGHER_HALF)
+	│     运行需要UEFI Boot Services的静态early-BSP capture hook
+	│
     └── bootstrap_higher_half()   [src/arch/x86_64/boot/entry.S]
            mov cr3, new_pgd       加载新页表
            长跳转到 higher half   进入 high address space
@@ -98,6 +101,17 @@ UEFI 固件只提供 1:1 恒等映射。内核希望在 0xffff800000000000 以�
    前验证；SDT checksum 与预期 signature 错误也会终止初始化，不在损坏表上继续 discovery。
 9. **ACPI runtime event 尚未发布**：当前不 finalize GPE，deferred work 也明确拒绝；已支持的
    是 table/namespace/static discovery 与关机所需同步路径，不包括 GPE/Notify runtime API。
+
+## Early Stage Hook
+
+`STAGE_HOOK_BEFORE_HIGHER_HALF`是静态链接、early-BSP-only的单次registry，用于必须在
+`ExitBootServices()`之前完成的窄firmware capture。每个descriptor具有显式name、order和返回status；runner按order
+执行，拒绝同stage重复name/order、递归执行和再次执行。callback失败后stage进入terminal failed状态，不自动rollback
+或重试；callback必须在返回错误前自行清理未发布资源，调用者决定fail-stop或降级策略。
+
+当前只有可选的Intel VBT capture，失败记录诊断并返回成功，由后续OpRegion/ROM路径降级。该registry不是runtime
+plugin系统，也不表达跨阶段事实依赖；当boot步骤开始消费其他步骤输出时，应另行设计显式fact/dependency graph，
+不能继续用更多数字order模拟依赖。
 
 ## 继续阅读
 
