@@ -64,21 +64,23 @@ GLOBAL_LIST_HEAD list_node_t cpu_list = {0};
 
 void cpu_validate_required_features(void) {
 	uint32_t eax, ebx, ecx, edx;
-	io_cpuid(1, &eax, &ebx, &ecx, &edx);
+	io_cpuid(CPUID_LEAF_FEATURES, &eax, &ebx, &ecx, &edx);
 	(void)eax;
 	(void)ebx;
 	(void)ecx;
-	if(!(edx & BIT(4))) panic("cpu: TSC support is required");
-	if(!(edx & BIT(9))) panic("cpu: local APIC support is required");
-	if(!(edx & BIT(16))) panic("cpu: PAT support is required");
-	if(!(edx & BIT(24))) panic("cpu: FXSAVE/FXRSTOR support is required");
-	if(!(edx & BIT(25))) panic("cpu: SSE support is required");
+	if(!(edx & CPUID_FEATURE_TSC)) panic("cpu: TSC support is required");
+	if(!(edx & CPUID_FEATURE_APIC)) panic("cpu: local APIC support is required");
+	if(!(edx & CPUID_FEATURE_PAT)) panic("cpu: PAT support is required");
+	if(!(edx & CPUID_FEATURE_FXSR))
+		panic("cpu: FXSAVE/FXRSTOR support is required");
+	if(!(edx & CPUID_FEATURE_SSE)) panic("cpu: SSE support is required");
 
-	io_cpuid(0x80000000, &eax, &ebx, &ecx, &edx);
-	if(eax < 0x80000001)
+	io_cpuid(CPUID_LEAF_EXTENDED_MAX, &eax, &ebx, &ecx, &edx);
+	if(eax < CPUID_LEAF_EXTENDED_PROCESSOR_FEATURES)
 		panic("cpu: extended CPUID leaves are required");
-	io_cpuid(0x80000001, &eax, &ebx, &ecx, &edx);
-	if(!(edx & BIT(20))) panic("cpu: NX support is required");
+	io_cpuid(CPUID_LEAF_EXTENDED_PROCESSOR_FEATURES, &eax, &ebx, &ecx, &edx);
+	if(!(edx & CPUID_EXTENDED_PROCESSOR_FEATURE_NX))
+		panic("cpu: NX support is required");
 }
 
 void cpu_register(uint32_t apic_id, uint32_t acpi_id, uint64_t flags) {

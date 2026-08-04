@@ -31,7 +31,7 @@ static volatile uint32_t fatal_stop_acks;
 
 static bool apic_cpu_has_x2apic(void) {
 	uint32_t eax, ebx, ecx, edx;
-	io_cpuid(1, &eax, &ebx, &ecx, &edx);
+	io_cpuid(CPUID_LEAF_FEATURES, &eax, &ebx, &ecx, &edx);
 	return (ecx & CPUID_FEATURE_X2APIC) != 0;
 }
 

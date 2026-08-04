@@ -8,8 +8,10 @@
 #include <kernel/endpoint_capability.h>
 #include <kernel/process.h>
 #include <kernel/sched.h>
+
 #include <mm/buddy.h>
 #include <mm/memory_object.h>
+
 #include <utils/debug.h>
 
 incbin_extern(ring3_registry_broker);

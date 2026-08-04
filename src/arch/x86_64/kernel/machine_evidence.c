@@ -29,15 +29,15 @@ static bool machine_evidence_acpi_table_present(const char *signature) {
 }
 
 static void machine_evidence_print_cpu(void) {
-	uint32_t max_basic = io_cpuid_max(0);
-	uint32_t max_extended = io_cpuid_max(0x80000000U);
+	uint32_t max_basic = io_cpuid_max(CPUID_LEAF_BASIC_MAX);
+	uint32_t max_extended = io_cpuid_max(CPUID_LEAF_EXTENDED_MAX);
 	uint32_t eax = 0;
 	uint32_t ebx = 0;
 	uint32_t ecx = 0;
 	uint32_t edx = 0;
 	char vendor[13] = "unknown";
 	if(max_basic != 0) {
-		io_cpuid(0, &eax, &ebx, &ecx, &edx);
+		io_cpuid(CPUID_LEAF_BASIC_MAX, &eax, &ebx, &ecx, &edx);
 		memcpy(vendor, &ebx, sizeof(ebx));
 		memcpy(vendor + 4, &edx, sizeof(edx));
 		memcpy(vendor + 8, &ecx, sizeof(ecx));
@@ -47,8 +47,9 @@ static void machine_evidence_print_cpu(void) {
 	uint32_t signature = 0;
 	uint32_t features_ecx = 0;
 	uint32_t features_edx = 0;
-	if(max_basic >= 1)
-		io_cpuid(1, &signature, &ebx, &features_ecx, &features_edx);
+	if(max_basic >= CPUID_LEAF_FEATURES)
+		io_cpuid(CPUID_LEAF_FEATURES, &signature, &ebx, &features_ecx,
+			&features_edx);
 	uint32_t stepping = signature & 0xf;
 	uint32_t model = (signature >> 4) & 0xf;
 	uint32_t family = (signature >> 8) & 0xf;
@@ -60,14 +61,15 @@ static void machine_evidence_print_cpu(void) {
 	uint32_t features7_ebx = 0;
 	uint32_t features7_ecx = 0;
 	uint32_t features7_edx = 0;
-	if(max_basic >= 7)
-		io_cpuid_count(7, 0, &eax, &features7_ebx, &features7_ecx,
-			&features7_edx);
+	if(max_basic >= CPUID_LEAF_EXTENDED_FEATURES)
+		io_cpuid_count(CPUID_LEAF_EXTENDED_FEATURES, 0, &eax, &features7_ebx,
+			&features7_ecx, &features7_edx);
 
 	uint32_t extended_ecx = 0;
 	uint32_t extended_edx = 0;
-	if(max_extended >= 0x80000001U)
-		io_cpuid(0x80000001U, &eax, &ebx, &extended_ecx, &extended_edx);
+	if(max_extended >= CPUID_LEAF_EXTENDED_PROCESSOR_FEATURES)
+		io_cpuid(CPUID_LEAF_EXTENDED_PROCESSOR_FEATURES, &eax, &ebx,
+			&extended_ecx, &extended_edx);
 
 	printk("machine_evidence.v1 guest.cpu vendor=%s family=%u model=%u "
 		"stepping=%u signature=%08x\n", vendor, family, model, stepping,

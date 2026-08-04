@@ -40,10 +40,7 @@ static uint64_t tlb_generation;
 
 #define PAGE_4K_CALLER_FLAGS \
 	(PAGE_RW | PAGE_US | PAGE_WT | PAGE_CD | PAGE_AC | PAGE_NX)
-#define MSR_IA32_PAT 0x277
 #define IA32_PAT_STANDARD 0x0007040600070406ULL
-#define CR0_NOT_WRITE_THROUGH BIT(29)
-#define CR0_CACHE_DISABLE BIT(30)
 
 #ifdef QEMU_INTEGRATION_TEST
 static volatile int32_t paging_test_allocations_before_failure = -1;

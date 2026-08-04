@@ -35,7 +35,7 @@ typedef enum x86_cache_test_event {
 #ifdef ZERO_HOST_TEST
 typedef struct x86_cache_test_backend {
 	void (*event)(x86_cache_test_event_t event,
-		x86_cache_writeback_method_t method, uintptr_t address);
+		x86_cache_writeback_method_t method, uintptr_t data);
 } x86_cache_test_backend_t;
 
 void x86_cache_set_test_backend(const x86_cache_test_backend_t *backend);

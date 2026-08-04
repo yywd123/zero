@@ -3,6 +3,7 @@
 #include <kernel/console.h>
 #include <kernel/io.h>
 
+#include <stdint.h>
 #include <utils/lock.h>
 #include <utils/debug.h>
 
@@ -34,74 +35,62 @@
 #define LINE_STATUS_ABLE_TO_Tx BIT(5)
 #define SERIAL_TX_SPIN_LIMIT 100000U
 
-static uint16_t serial_port = 0;
-static uint32_t serial_baudrate = 0;
+#define SERIAL_PORT 0x3f8
+#define SERIAL_BAUDRATE 115200
 
-void serial_init(uint16_t port, uint32_t baudrate) {
-	if(baudrate == 0 || 115200 % baudrate) {
-		return;
-	}
+static_assert((115200 / SERIAL_BAUDRATE) != 0);
+static_assert((115200 / SERIAL_BAUDRATE) <= UINT16_MAX);
 
-	uint32_t divisor = 115200 / baudrate;
-	if(divisor == 0 || divisor > UINT16_MAX) return;
+void early_serial_init(void) {
+	uint32_t divisor = 115200 / SERIAL_BAUDRATE;
 
 	//  关中断
-	io_write8(port + REG_LINE_CONTROL, 0);
-	io_write8(port + REG_INTR_ENABLE, 0);
+	io_write8(SERIAL_PORT + REG_LINE_CONTROL, 0);
+	io_write8(SERIAL_PORT + REG_INTR_ENABLE, 0);
 
 	//  设置波特率除数
-	io_write8(port + REG_LINE_CONTROL, LINECTL_DLAB);
-	io_write8(port + REG_BAUD_RATE_LO, divisor & 0xff);
-	io_write8(port + REG_BAUD_RATE_HI, (divisor >> 8) & 0xff);
+	io_write8(SERIAL_PORT + REG_LINE_CONTROL, LINECTL_DLAB);
+	io_write8(SERIAL_PORT + REG_BAUD_RATE_LO, divisor & 0xff);
+	io_write8(SERIAL_PORT + REG_BAUD_RATE_HI, (divisor >> 8) & 0xff);
 
-	io_write8(port + REG_LINE_CONTROL, LINECTL_DATABITS(8));	//  8N1
-	io_write8(port + REG_FIFO_INTR_STATE,
+	io_write8(SERIAL_PORT + REG_LINE_CONTROL, LINECTL_DATABITS(8));	//  8N1
+	io_write8(SERIAL_PORT + REG_FIFO_INTR_STATE,
 		FIFO_CONTROL_ENABLE | FIFO_CONTROL_CLEAR_RX | FIFO_CONTROL_CLEAR_TX);
 
 	//  测试端口能否收发数据
-	io_write8(port + REG_MODEM_CONTROL, MODEMCTL_REQUEST_TO_SEND | MODEMCTL_LOOP);
+	io_write8(SERIAL_PORT + REG_MODEM_CONTROL, MODEMCTL_REQUEST_TO_SEND | MODEMCTL_LOOP);
 
 	uint8_t test_val = 0x12;
-	io_write8(port + REG_TxRxDATA, test_val);
-	if(io_read8(port + REG_TxRxDATA) != test_val) {
+	io_write8(SERIAL_PORT + REG_TxRxDATA, test_val);
+	if(io_read8(SERIAL_PORT + REG_TxRxDATA) != test_val) {
 		return;
 	}
 
-	io_write8(port + REG_MODEM_CONTROL,
+	io_write8(SERIAL_PORT + REG_MODEM_CONTROL,
 		MODEMCTL_DATA_TERMINAL_READY | MODEMCTL_REQUEST_TO_SEND);
-
-	serial_port = port;
-	serial_baudrate = baudrate;
 }
 
-static bool serial_write_byte_budget(uint8_t byte, uint32_t *spins) {
-	if(serial_port == 0) {
-		return false;
-	}
-
-	while((io_read8(serial_port + REG_LINE_STATUS) & LINE_STATUS_ABLE_TO_Tx) == 0) {
-		if(*spins == 0) return false;
-		--*spins;
+static bool serial_write_byte_with_budget(uint8_t byte, uint32_t *budget_spins) {
+	while((io_read8(SERIAL_PORT + REG_LINE_STATUS) & LINE_STATUS_ABLE_TO_Tx) == 0) {
+		if(*budget_spins == 0) return false;
+		--*budget_spins;
 		asm volatile("pause");
 	}
-	io_write8(serial_port, byte);
+	io_write8(SERIAL_PORT, byte);
 	return true;
 }
 
 static bool serial_write_byte(uint8_t byte) {
-	if(serial_port == 0) return false;
-	while((io_read8(serial_port + REG_LINE_STATUS) & LINE_STATUS_ABLE_TO_Tx) == 0)
-		asm volatile("pause");
-	io_write8(serial_port, byte);
-	return true;
+	uint32_t budget = SERIAL_TX_SPIN_LIMIT;
+	return serial_write_byte_with_budget(byte, &budget);
 }
 
 void early_serial_emergency_write(const char *data, size_t length) {
 	if(!data) return;
 	uint32_t spins = SERIAL_TX_SPIN_LIMIT;
 	for(size_t i = 0; i < length; i++) {
-		if(data[i] == '\n' && !serial_write_byte_budget('\r', &spins)) return;
-		if(!serial_write_byte_budget((uint8_t)data[i], &spins)) return;
+		if(data[i] == '\n' && !serial_write_byte_with_budget('\r', &spins)) return;
+		if(!serial_write_byte_with_budget((uint8_t)data[i], &spins)) return;
 	}
 }
 
@@ -118,10 +107,9 @@ static void early_console_write(const char *data, size_t length) {
 }
 
 static int early_console_getc(void) {
-	if (serial_port == 0) return -1;
-	if ((io_read8(serial_port + REG_LINE_STATUS) & LINE_STATUS_Rx_DATA_READY) == 0) return -1;
+	if ((io_read8(SERIAL_PORT + REG_LINE_STATUS) & LINE_STATUS_Rx_DATA_READY) == 0) return -1;
 
-	return io_read8(serial_port);
+	return io_read8(SERIAL_PORT);
 }
 
 static console_t early_serial_console = {
@@ -133,21 +121,16 @@ static console_t early_serial_console = {
 };
 
 void early_serial_register(void) {
-	serial_init(0x3f8, 115200);
-
 	if(console_register(&early_serial_console) != 0)
 		panic("serial: console registration failed");
 }
 
 void early_serial_unregister(void) {
-	(void)console_unregister(&early_serial_console);
+	console_unregister(&early_serial_console);
 }
 
 void early_serial_reset(void) {
-	if (serial_port == 0)
-		return;
-
-	io_write8(serial_port + 1, 0x00);
-	io_write8(serial_port + 3, 0x00);
-	io_write8(serial_port + 4, 0x00);
+	io_write8(SERIAL_PORT + 1, 0x00);
+	io_write8(SERIAL_PORT + 3, 0x00);
+	io_write8(SERIAL_PORT + 4, 0x00);
 }

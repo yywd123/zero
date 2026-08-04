@@ -5,10 +5,6 @@
 
 #include <utils/debug.h>
 
-#define CPUID_LEAF1_CLFLUSH BIT(19)
-#define CPUID_LEAF7_CLFLUSHOPT BIT(23)
-#define CPUID_LEAF7_CLWB BIT(24)
-
 #ifdef ZERO_HOST_TEST
 static const x86_cache_test_backend_t *test_backend;
 
@@ -30,15 +26,15 @@ static bool power_of_two(uint16_t value) {
 int x86_cache_config_from_cpuid(const x86_cache_cpuid_snapshot_t *snapshot,
 		x86_cache_config_t *config) {
 	if(!snapshot || !config || snapshot->max_basic_leaf < 1
-			|| !(snapshot->leaf1_edx & CPUID_LEAF1_CLFLUSH))
+			|| !(snapshot->leaf1_edx & CPUID_FEATURE_CLFLUSH))
 		return -ENOTSUP;
 	uint16_t line_size = ((snapshot->leaf1_ebx >> 8) & 0xff) * 8;
 	if(!power_of_two(line_size) || line_size > MEM_4K) return -EINVAL;
 	x86_cache_writeback_method_t method = X86_CACHE_WRITEBACK_CLFLUSH;
 	if(snapshot->max_basic_leaf >= 7) {
-		if(snapshot->leaf7_ebx & CPUID_LEAF7_CLWB)
+		if(snapshot->leaf7_ebx & CPUID_EXTENDED_FEATURE_CLWB)
 			method = X86_CACHE_WRITEBACK_CLWB;
-		else if(snapshot->leaf7_ebx & CPUID_LEAF7_CLFLUSHOPT)
+		else if(snapshot->leaf7_ebx & CPUID_EXTENDED_FEATURE_CLFLUSHOPT)
 			method = X86_CACHE_WRITEBACK_CLFLUSHOPT;
 	}
 	*config = (x86_cache_config_t) {
@@ -50,14 +46,16 @@ int x86_cache_config_from_cpuid(const x86_cache_cpuid_snapshot_t *snapshot,
 
 static void current_config(x86_cache_config_t *config) {
 	x86_cache_cpuid_snapshot_t snapshot = {
-		.max_basic_leaf = io_cpuid_max(0),
+		.max_basic_leaf = io_cpuid_max(CPUID_LEAF_BASIC_MAX),
 	};
 	uint32_t eax;
 	uint32_t ecx;
-	io_cpuid(1, &eax, &snapshot.leaf1_ebx, &ecx, &snapshot.leaf1_edx);
-	if(snapshot.max_basic_leaf >= 7) {
+	io_cpuid(CPUID_LEAF_FEATURES, &eax, &snapshot.leaf1_ebx, &ecx,
+		&snapshot.leaf1_edx);
+	if(snapshot.max_basic_leaf >= CPUID_LEAF_EXTENDED_FEATURES) {
 		uint32_t edx;
-		io_cpuid_count(7, 0, &eax, &snapshot.leaf7_ebx, &ecx, &edx);
+		io_cpuid_count(CPUID_LEAF_EXTENDED_FEATURES, 0, &eax,
+			&snapshot.leaf7_ebx, &ecx, &edx);
 	}
 	if(x86_cache_config_from_cpuid(&snapshot, config) != 0)
 		*config = (x86_cache_config_t){0};
@@ -87,13 +85,13 @@ const char *x86_cache_writeback_method_name(void) {
 	}
 }
 
-static void emit_event(x86_cache_test_event_t event, uintptr_t address) {
+static void emit_event(x86_cache_test_event_t event, uintptr_t data) {
 #ifdef ZERO_HOST_TEST
 	if(test_backend && test_backend->event)
-		test_backend->event(event, g_machine_conf.cache_writeback_method, address);
+		test_backend->event(event, g_machine_conf.cache_writeback_method, data);
 #else
 	(void)event;
-	(void)address;
+	(void)data;
 #endif
 }
 
