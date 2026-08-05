@@ -265,7 +265,9 @@ README.md
     → src/arch/x86_64/kernel/sched.c             调度器实现
     → src/mm/pmem.c → buddy.c → slub.c → kmalloc.c  内存管理四层链路
     → src/arch/x86_64/kernel/paging.c            页表操作与 TLB shootdown
-    → src/arch/x86_64/boot/efi_entry.c           UEFI 启动流程
+    → src/arch/x86_64/boot/efi/entry.c           UEFI 启动编排
+    → src/boot/environment.c                     通用 boot_env 状态机与 ledger
+    → src/arch/x86_64/boot/efi/environment.c     x86/UEFI provider
     → src/arch/x86_64/boot/early_pagetable.c     早期页表构建
 ```
 

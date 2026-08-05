@@ -180,7 +180,7 @@ KVM用于本机长时间压力和更接近硬件速度的SMP交错，不写入�
 交错，可重复性弱于固定TCG环境；反过来，TCG通过也不能替代KVM/真机并发证据。
 
 `make run-qemu-ap-startup-gate`是显式本机KVM Gate，覆盖TCG 2 CPU、KVM x2APIC 2/4 CPU和KVM
-xAPIC 2 CPU。它要求`machine_evidence.v1 guest.topology`中的`described_cpus`和`started_cpus`都精确等于
+xAPIC 2 CPU。它要求`boot_dump.v1 guest.topology`中的`described_cpus`和`started_cpus`都精确等于
 runner请求的SMP数量，并保留`-no-reboot`，防止AP triple fault重启被误判为普通测试失败。该target在
 `/dev/kvm`不可用时明确失败，但不进入默认release或milestone Gate。
 
@@ -209,7 +209,7 @@ start/end pages
 首个panic、局部deadline或watchdog marker
 ```
 
-每次integration、production smoke和真机运行还必须在测试开始处输出统一的machine evidence摘要，具体字段见下节。
+每次integration、production smoke和真机运行还必须在测试开始处输出统一的boot dump摘要，具体字段见下节。
 失败日志不得只留下测试名和panic；必须能够区分运行在哪个虚拟机配置或实体机拓扑上。
 
 失败后先用原参数重放，再缩小到单seed、单topology和最少iteration；不得通过删除测试、放宽断言、
@@ -229,7 +229,7 @@ seed的矩阵。
 - snapshot manifest绑定commit、工具链、OVMF hash、production ELF build-id、artifact hash、生成的
   production init hash和production smoke hash，并记录`archived_artifact_qemu_tested=true`。receipt只在
   aggregate shell内联生成，不提供可直接传入profile的公共make target。
-- snapshot manifest保存machine evidence摘要或其归档文件hash，并区分runner声明的配置与guest实际枚举结果；二者不一致
+- snapshot manifest保存boot dump摘要或其归档文件hash，并区分runner声明的配置与guest实际枚举结果；二者不一致
   时Gate失败或明确标记为证据缺口，不能只保留QEMU命令行。
 - QEMU/q35/OVMF snapshot仍不是非OVMF、真机APIC/IOAPIC、真实设备异常或IOMMU隔离证明。
 - Milestone Gate的命令、receipt、私有构建目录与精确skip校验用于防止诚实维护者误用或复用旧产物；
@@ -239,13 +239,13 @@ seed的矩阵。
 
 状态：`CONFIRMED; V1 RUNNER/GUEST BASELINE IMPLEMENTED`
 
-测试启动时由backend和guest各输出一次有版本的machine evidence record。目标是让失败、压力结果和硬件promotion证据可以
+测试启动时由backend和guest各输出一次有版本的boot dump record。目标是让失败、压力结果和硬件promotion证据可以
 追溯到具体执行环境，而不是建立安全身份或远程认证。字段缺失必须打印`unknown`/`unsupported`和原因，不能静默省略。
 
 Backend/runner记录：
 
 ```text
-evidence schema version
+boot dump schema version
 backend kind: qemu-tcg/qemu-kvm/hardware/simulator/hosted
 runner host OS/kernel/architecture when applicable
 QEMU or simulator version, machine type and accelerator
@@ -274,7 +274,7 @@ tested device stable identity, resources, selected profile and driver/service ge
 
 - record使用稳定ASCII key/value或其他明确versioned格式，字段顺序固定，便于脚本提取和不同运行diff；不要只输出自由文本banner。
 - QEMU Gate同时保留requested configuration和guest-observed configuration，以发现参数未生效、固件差异或枚举回归。
-- 真机每次运行生成独立run ID，并将machine evidence、测试结果、首个失败、启动介质artifact hash和时间戳绑定到同一receipt。
+- 真机每次运行生成独立run ID，并将boot dump、测试结果、首个失败、启动介质artifact hash和时间戳绑定到同一receipt。
 - SMBIOS UUID、主板/机箱序列号、MAC地址等稳定唯一标识默认不写公开日志。需要区分同型号实体机时，在本地证据中保存
   带项目salt的hash或人工分配的machine label；不得把这些标识当作capability、授权或可信attestation。
 - firmware/ACPI字符串是不可信输入，打印时必须限长、过滤控制字符并保证日志record不越界；解析失败本身要成为可见证据。

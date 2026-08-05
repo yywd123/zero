@@ -28,7 +28,7 @@ hardware capability snapshot，不建立DMA containment。
 - `check-vtd-capability-source.py`禁止VT-d写路径，并锁定AHCI production prepare仍为`-ENOTSUP`、test publication仍在
   `ZERO_HOST_TEST`下、production main不发布AHCI。
 - `run-production-vtd-capability-smoke`在QEMU q35 `intel-iommu`、39-bit HAW、interrupt remapping关闭配置下要求恰好一个
-  capability-only summary、一个格式完整且`translation_enabled=0`的unit record、可用cache writeback evidence，以及
+  capability-only summary、一个格式完整且`translation_enabled=0`的unit record、可用cache writeback boot dump，以及
   immutable legacy plan ready，同时继续完成generic production ready。
 
 ## 明确非目标

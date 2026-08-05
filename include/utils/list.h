@@ -15,7 +15,7 @@
 /*
  * 我们会在进入内核后尽早遍历并初始化被此宏修饰的全局链表头
  * GLOBAL_LIST_HEAD 将变量放入特殊的 .__glob_list section,
- * efi_entry.c 的 init_global_list_heads() 负责初始化它们
+ * kernel_global_state_init() 负责初始化它们
  */
 #define GLOBAL_LIST_HEAD __attribute__((section(".__glob_list")))
 

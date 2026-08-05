@@ -166,7 +166,7 @@ construction、VFS和service contract，再扩大兼容面。
 ### Image-level CI
 
 `.github/workflows/ci.yml`包含x86_64、AArch64和RISC-V构建与系统镜像测试，并在x86_64运行更完整的测试和
-KASAN。Zero已有production smoke和machine evidence，可继续扩展到完整consumer链路，而不只检查kernel ready：
+KASAN。Zero已有production smoke和boot dump，可继续扩展到完整consumer链路，而不只检查kernel ready：
 
 ```text
 boot -> initial process -> Registry -> service discovery -> device claim
@@ -240,7 +240,7 @@ state，以及deferred cleanup的预算。
 
 Managarm最值得学习的是如何把native ABI、IPC、service discovery、用户态driver、DMA/IOMMU、filesystem、
 network和POSIX连接成真实系统。Zero最值得保留的是generation、authority、transaction、rollback、revocation、
-cleanup ownership和machine evidence。
+cleanup ownership和boot dump。
 
 理想方向不是让Zero复制Managarm，而是追求Managarm级别的系统集成能力，同时保持Zero现有的authority和
 lifecycle可审计性。

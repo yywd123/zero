@@ -215,7 +215,8 @@ SERVICE_SRCS := $(call find_files,src/service, ,".*\.c$$")
 
 include mk/device_v1_regression.mk
 
-CORE_PRODUCTION_SRCS := $(call find_files,src/kernel, ,".*\.c$$") \
+CORE_PRODUCTION_SRCS := $(call find_files,src/boot, ,".*\.c$$") \
+	$(call find_files,src/kernel, ,".*\.c$$") \
 	$(call find_files,src/mm, ,".*\.c$$") \
 	$(call find_files,src/drv, ,".*\.c$$") \
 	$(call find_files,src/utils, ,".*\.c$$")

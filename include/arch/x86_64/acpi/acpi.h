@@ -8,7 +8,7 @@ typedef int (*acpi_madt_entry_callback_t)(
 
 void acpi_init(void);
 uacpi_status acpi_load_namespace(void);
-void acpi_save_rsdp(uint64_t phys);
+uint64_t acpi_rsdp_physical(void);
 
 /* Validate signature, revision, declared length and both ACPI checksums. */
 int acpi_validate_rsdp(const struct acpi_rsdp *rsdp, size_t mapped_size);

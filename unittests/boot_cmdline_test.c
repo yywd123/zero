@@ -43,14 +43,23 @@ bool boot_cmdline_test(void) {
 	TEST_CHECK(value == 0);
 	TEST_CHECK(boot_cmdline_parse_int(&p, NULL) == -EINVAL);
 
-	uint16_t utf16[] = { 'A', 0xd83d, 0xde00 };
-	char utf8[5];
-	TEST_CHECK(encoding_ucs2_to_utf8(utf16, 3, NULL, INT32_MAX) == 5);
-	TEST_CHECK(encoding_ucs2_to_utf8(utf16, 3, utf8, 4) == -1);
-	TEST_CHECK(encoding_ucs2_to_utf8(utf16, 3, utf8, 5) == 5);
-	TEST_CHECK((uint8_t)utf8[0] == 'A' && (uint8_t)utf8[1] == 0xf0
-		&& (uint8_t)utf8[2] == 0x9f && (uint8_t)utf8[3] == 0x98
-		&& (uint8_t)utf8[4] == 0x80);
+	uint16_t ucs2[] = { 'A', 0x20ac };
+	char utf8[4];
+	TEST_CHECK(encoding_ucs2_to_utf8(ucs2, 2, NULL, INT32_MAX) == 4);
+	TEST_CHECK(encoding_ucs2_to_utf8(ucs2, 2, utf8, 3) == -1);
+	TEST_CHECK(encoding_ucs2_to_utf8(ucs2, 2, utf8, 4) == 4);
+	TEST_CHECK((uint8_t)utf8[0] == 'A' && (uint8_t)utf8[1] == 0xe2
+		&& (uint8_t)utf8[2] == 0x82 && (uint8_t)utf8[3] == 0xac);
+
+	uint16_t lead_surrogate[] = { 0xd83d };
+	uint16_t trail_surrogate[] = { 0xde00 };
+	uint16_t surrogate_pair[] = { 0xd83d, 0xde00 };
+	TEST_CHECK(encoding_ucs2_to_utf8(lead_surrogate, 1, NULL,
+		INT32_MAX) == -1);
+	TEST_CHECK(encoding_ucs2_to_utf8(trail_surrogate, 1, NULL,
+		INT32_MAX) == -1);
+	TEST_CHECK(encoding_ucs2_to_utf8(surrogate_pair, 2, NULL,
+		INT32_MAX) == -1);
 
 	return true;
 }

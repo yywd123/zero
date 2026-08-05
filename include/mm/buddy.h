@@ -39,12 +39,13 @@ typedef struct {
 } buddy_zone_t;
 
 /* 计算一个连续区域中最容易合并的最高 order */
-int buddy_get_easiest_order(uintptr_t base, uint64_t n4kpages_left);
+int buddy_get_easiest_order(uintptr_t physical_start,
+	uint64_t n4kpages_left);
 /* 找到能容纳 n4kpages 的最小 order；超出最大 block 时返回 -E2BIG。 */
 int buddy_get_suitable_order(uint64_t n4kpages);
 
-/* 将连续物理区域加入 freelist（初始化时 pmem 调用） */
-void buddy_add_region(uintptr_t base, uint64_t n4kpages);
+/* 将连续物理区域加入freelist；参数是物理地址，不是direct-map alias。 */
+void buddy_add_region(uintptr_t physical_start, uint64_t n4kpages);
 void buddy_init(void);
 /* 将 ZONE_NORMAL 中跨 zone 的 block 重新分配到正确 zone */
 void buddy_zone_init(void);

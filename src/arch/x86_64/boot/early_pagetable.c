@@ -19,13 +19,13 @@
  * 详见 doc/learning/boot-flow.md
  */
 #include <kernel/paging.h>
+#include <boot/environment.h>
 
 #include <utils/math_helper.h>
 #include <utils/memutils.h>
 #include <utils/debug.h>
 
 #define MAX_MAP_REGIONS 256
-#define AP_BOOTSTRAP_PAGES 2
 #define BOOTSTRAP_PHYS_LIMIT (512ULL * MEM_1G)
 
 uintptr_t g_direct_map_phys_limit;
@@ -50,26 +50,34 @@ typedef struct {
 	int page_shift;
 } map_region_t;
 
-static inline efi_status_t alloc_one_page(uintptr_t *out) {
-	USING(g_efi_system_table->boot_services->allocate_pages, allocate_pages);
-	*out = BOOTSTRAP_PHYS_LIMIT - 1;
-	return allocate_pages(EfiAllocateMaxAddress, EfiLoaderData, 1,
-		(void **)out);
+typedef struct early_page_table_context {
+	const boot_page_allocator_ops_t *allocator;
+	void *allocator_private;
+} early_page_table_context_t;
+
+static int alloc_one_page(early_page_table_context_t *context,
+		uintptr_t *out) {
+	return context->allocator->allocate_below(context->allocator_private,
+		BOOTSTRAP_PHYS_LIMIT - 1, 1, BOOT_RESOURCE_PAGE_TABLE,
+		BOOT_RESOURCE_NEVER_RECLAIM, out);
 }
 
-static inline efi_status_t alloc_one_page_below_4g(uintptr_t *out) {
-	USING(g_efi_system_table->boot_services->allocate_pages, allocate_pages);
-	*out = UINT32_MAX;
-	return allocate_pages(EfiAllocateMaxAddress, EfiLoaderData, 1,
-		(void **)out);
+static int alloc_one_page_below_4g(early_page_table_context_t *context,
+		uintptr_t *out) {
+	return context->allocator->allocate_below(context->allocator_private,
+		UINT32_MAX, 1, BOOT_RESOURCE_PAGE_TABLE,
+		BOOT_RESOURCE_NEVER_RECLAIM, out);
 }
 
-static void reserve_ap_bootstrap_pages(void) {
-	USING(g_efi_system_table->boot_services->allocate_pages, allocate_pages);
-	uintptr_t base = AP_BOOTSTRAP_PADDR;
-	efi_status_t ret = allocate_pages(EfiAllocateAddress, EfiLoaderData,
-		AP_BOOTSTRAP_PAGES, (void **)&base);
-	if(ret != 0 || base != AP_BOOTSTRAP_PADDR)
+static void reserve_ap_bootstrap_pages(early_page_table_context_t *context) {
+	int ret = context->allocator->allocate_at(context->allocator_private,
+		AP_BOOTSTRAP_PADDR, 1, BOOT_RESOURCE_AP_TRAMPOLINE,
+		BOOT_RESOURCE_AFTER_AP_STARTUP);
+	if(ret == 0)
+		ret = context->allocator->allocate_at(context->allocator_private,
+			AP_BOOTSTRAP_PADDR + MEM_4K, 1, BOOT_RESOURCE_AP_PARAMETER,
+			BOOT_RESOURCE_AFTER_AP_STARTUP);
+	if(ret != 0)
 		panic("early_pagetable: cannot reserve AP bootstrap pages at 0x%x",
 			AP_BOOTSTRAP_PADDR);
 }
@@ -240,10 +248,10 @@ static bool direct_map_2m_leaf(map_region_t *regions, int nr_regions,
 	return true;
 }
 
-static pte_t *direct_map_pte_page(map_region_t *regions, int nr_regions,
-		uintptr_t base) {
+static pte_t *direct_map_pte_page(early_page_table_context_t *context,
+		map_region_t *regions, int nr_regions, uintptr_t base) {
 	uintptr_t pte_phys;
-	if(alloc_one_page(&pte_phys) != 0)
+	if(alloc_one_page(context, &pte_phys) != 0)
 		panic("early_pagetable: alloc direct-map PTE failed");
 	pte_t *pte = (pte_t *)pte_phys;
 	memset(pte, 0, MEM_4K);
@@ -260,8 +268,15 @@ static pte_t *direct_map_pte_page(map_region_t *regions, int nr_regions,
 	return pte;
 }
 
-uintptr_t pagetable_prepare() {
-	reserve_ap_bootstrap_pages();
+uintptr_t pagetable_prepare(const boot_page_allocator_ops_t *allocator,
+		void *allocator_private) {
+	if(!allocator || !allocator->allocate_below || !allocator->allocate_at)
+		panic("early_pagetable: bootstrap page allocator is unavailable");
+	early_page_table_context_t context = {
+		.allocator = allocator,
+		.allocator_private = allocator_private,
+	};
+	reserve_ap_bootstrap_pages(&context);
 	uintptr_t uefi_cr3;
 	asm volatile("mov %%cr3, %0" : "=r"(uefi_cr3));
 	pgd_t *uefi_pgd = (pgd_t *)uefi_cr3;
@@ -301,9 +316,9 @@ uintptr_t pagetable_prepare() {
 								ngb);
 
 	uintptr_t pgd_phys, pud_phys;
-	if(alloc_one_page_below_4g(&pgd_phys) != 0)
+	if(alloc_one_page_below_4g(&context, &pgd_phys) != 0)
 		panic("early_pagetable: alloc PGD failed\n");
-	if(alloc_one_page(&pud_phys) != 0)
+	if(alloc_one_page(&context, &pud_phys) != 0)
 		panic("early_pagetable: alloc PUD failed\n");
 
 	memset((void *)pgd_phys, 0, MEM_4K);
@@ -318,7 +333,7 @@ uintptr_t pagetable_prepare() {
 			continue;
 
 		uintptr_t pmd_phys;
-		if(alloc_one_page(&pmd_phys) != 0)
+		if(alloc_one_page(&context, &pmd_phys) != 0)
 			panic("early_pagetable: alloc PMD[%d] failed\n", i);
 		memset((void *)pmd_phys, 0, MEM_4K);
 		pmd_t *pmd = (pmd_t *)pmd_phys;
@@ -333,7 +348,8 @@ uintptr_t pagetable_prepare() {
 				pmd[j] = leaf_entry;
 				continue;
 			}
-			pte_t *pte = direct_map_pte_page(map_regions, nr_regions, leaf);
+			pte_t *pte = direct_map_pte_page(&context, map_regions,
+				nr_regions, leaf);
 			pmd[j] = (uintptr_t)pte | EARLYPT_INIT_FLAG;
 		}
 	}

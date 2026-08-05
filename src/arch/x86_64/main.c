@@ -1,4 +1,4 @@
-#include <efi/efi.h>
+#include <boot/environment.h>
 
 #include <kernel/apic.h>
 #include <kernel/ioapic.h>
@@ -11,7 +11,7 @@
 #include <kernel/deferred_cleanup.h>
 #include <kernel/device_catalog_bootstrap.h>
 #include <kernel/device_claim_profile_backend.h>
-#include <kernel/machine_evidence.h>
+#include <kernel/boot_dump.h>
 #ifndef QEMU_INTEGRATION_TEST
 #include <kernel/production_init.h>
 #endif
@@ -34,10 +34,34 @@
 
 static guarded_stack_mapping_t bsp_bootstrap_stack;
 
-[[noreturn]] extern void arch_switch_stack_and_call(
-	void (*entry)(char *), char *argument, uintptr_t stack_top);
+static int complete_bootstrap_address_space(void *consumer_private) {
+	(void)consumer_private;
+	uintptr_t cr3;
+	asm volatile("mov %%cr3, %0" : "=r"(cr3));
+	return cr3 == g_kernel_pgd_paddr ? 0 : -EIO;
+}
 
-[[noreturn]] static void kernel_main_guarded(char *load_options);
+static int complete_canonical_mapping(void *consumer_private) {
+	(void)consumer_private;
+	if(pmem_withheld_range_count() != 0) return -ENOTSUP;
+	paging_direct_map_finalize_nx();
+	return pmem_close_withheld_iteration();
+}
+
+static int complete_all_manageable_memory(void *consumer_private) {
+	(void)consumer_private;
+	return pmem_publish_withheld_memory();
+}
+
+static int complete_deferred_reclaim(void *consumer_private) {
+	(void)consumer_private;
+	return 0;
+}
+
+[[noreturn]] extern void arch_switch_stack_and_call(
+	void (*entry)(const char *), const char *argument, uintptr_t stack_top);
+
+[[noreturn]] static void kernel_main_guarded(const char *load_options);
 
 void show_mem_usage(const char *msg) {
 	uint64_t total = buddy_total_pages();
@@ -69,16 +93,29 @@ restore_interrupts:
 	return -EIO;
 }
 
-[[noreturn]] void kernel_main(char *load_options) {
+[[noreturn]] void kernel_main(void) {
 	paging_cache_type_init();
-	g_load_option = load_options ? load_options : "";
+	if(boot_env_complete_bootstrap_address_space(
+			complete_bootstrap_address_space, NULL) != 0)
+		panic("kernel: bootstrap address-space handoff failed");
+	size_t load_options_length;
+	const char *load_options = boot_env_command_line(&load_options_length);
+	if(!load_options || load_options[load_options_length] != 0)
+		panic("kernel: boot command line is unavailable");
+	g_load_option = load_options;
 
 	printk("zero version '%s' (%s)\n", kmeta_get_version_id(), BUILD_TRIPLE);
 	printk("kernel load option: [%s]\n", g_load_option);
 
 	buddy_init();
 	pmem_init();
-	paging_direct_map_finalize_nx();
+	if(boot_env_complete_canonical_physical_mapping(
+			complete_canonical_mapping, NULL) != 0
+			|| boot_env_complete_all_manageable_memory(
+				complete_all_manageable_memory, NULL) != 0
+			|| boot_env_complete_deferred_reclaim(
+				complete_deferred_reclaim, NULL) != 0)
+		panic("kernel: boot memory handoff completion failed");
 	slub_init();
 	kmalloc_init();
 	if(paging_thread_kernel_stack_alloc(&bsp_bootstrap_stack) != 0)
@@ -87,10 +124,12 @@ restore_interrupts:
 		bsp_bootstrap_stack.usable_top);
 }
 
-[[noreturn]] static void kernel_main_guarded(char *load_options) {
+[[noreturn]] static void kernel_main_guarded(const char *load_options) {
 	(void)load_options;
 
 	acpi_init();
+	if(boot_env_finalize() != 0)
+		panic("kernel: boot environment finalization failed");
 	hpet_early_register();
 
 	apic_init();
@@ -120,8 +159,6 @@ restore_interrupts:
 
 	driver_init_all();
 
-	printk("kernel base 0x%016lx\n", kmeta_get_image_base());
-
 	sched_init();
 	syscall_init();
 	sched_init_cpu();
@@ -129,7 +166,7 @@ restore_interrupts:
 	apic_mark_nmi_stop_available();
 	apic_start_timer();
 	cpu_wakeup_all_ap();
-	machine_evidence_print();
+	boot_dump_print();
 
 #ifdef QEMU_INTEGRATION_TEST
 	integration_test_run();

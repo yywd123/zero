@@ -22,21 +22,10 @@
 #include <utils/debug.h>
 #include <utils/lock.h>
 
-#include <efi/efi.h>
-
-/*
- * RSDP physical address — found from UEFI config tables
- * before uACPI takes over.
- */
-static uacpi_phys_addr g_rsdp_phys;
-
-void acpi_save_rsdp(uacpi_phys_addr phys) {
-	g_rsdp_phys = phys;
-}
-
 uacpi_status uacpi_kernel_get_rsdp(uacpi_phys_addr *out) {
-	if(g_rsdp_phys) {
-		*out = g_rsdp_phys;
+	uacpi_phys_addr rsdp = acpi_rsdp_physical();
+	if(rsdp) {
+		*out = rsdp;
 		return UACPI_STATUS_OK;
 	}
 	return UACPI_STATUS_NOT_FOUND;

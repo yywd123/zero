@@ -1,4 +1,5 @@
 #include <kernel/cpu.h>
+#include <boot/environment.h>
 #include <kernel/deferred_cleanup.h>
 #include <kernel/paging.h>
 #include <kernel/apic.h>
@@ -314,4 +315,14 @@ void cpu_wakeup_all_ap() {
 #endif
 		}
 	}
+	const boot_resource_record_t *trampoline =
+		boot_env_resource_find_kind(BOOT_RESOURCE_AP_TRAMPOLINE);
+	const boot_resource_record_t *parameter =
+		boot_env_resource_find_kind(BOOT_RESOURCE_AP_PARAMETER);
+	if(!trampoline || !parameter
+			|| boot_resource_promote_never_reclaim(trampoline->resource_id,
+				BOOT_RESOURCE_RELEASE_AP_STARTUP) != 0
+			|| boot_resource_promote_never_reclaim(parameter->resource_id,
+				BOOT_RESOURCE_RELEASE_AP_STARTUP) != 0)
+		panic("cpu: failed to retain AP bootstrap resources");
 }

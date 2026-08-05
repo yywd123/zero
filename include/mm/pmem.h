@@ -1,6 +1,6 @@
 #pragma once
 
-#include <efi/efi.h>
+#include <boot/environment.h>
 
 #include <utils/list.h>
 
@@ -52,42 +52,33 @@ static_assert(sizeof(page_t) <= 64, "page_t too large");
 extern uint64_t g_pages_nr_entries;
 extern page_t *g_pages;
 
+typedef struct pmem_withheld_range {
+	uintptr_t physical_start;
+	uint64_t page_count;
+} pmem_withheld_range_t;
+
+typedef int (*pmem_withheld_range_callback_t)(void *callback_private,
+	const pmem_withheld_range_t *range);
+
 #define pmem_page_to_pfn(page) (pmem_validate_pfn((size_t)((page) - g_pages)))
 #define pmem_pfn_to_page(pfn) (&g_pages[pmem_validate_pfn(pfn)])
 #define pmem_paddr_from_pfn(pfn) ((pfn) << MEM_4KSHIFT)
 #define pmem_paddr_from_page(page) (pmem_paddr_from_pfn(pmem_page_to_pfn(page)))
 
 void pmem_init(void);
-void pmem_init_mmap(uintptr_t addr);
+void pmem_init_mmap(uintptr_t metadata_alias);
 
-/*
- * 校验已经按 physical_start 升序排列的 EFI memory map。
- * descriptor 必须页对齐、互不重叠，且完整范围落在 physical_address_bits 内。
- * 失败时 bad_index（若非 NULL）指出首个无效 descriptor。
- */
-int pmem_validate_efi_mmap(const void *mmap, size_t desc_size, size_t nentries,
-	uint8_t physical_address_bits, size_t *bad_index);
+int pmem_do_arch_init(const boot_memory_query_ops_t *queries,
+	boot_query_scope_t *scope);
+int pmem_for_each_withheld_range(pmem_withheld_range_callback_t callback,
+	void *callback_private);
+int pmem_close_withheld_iteration(void);
+int pmem_publish_withheld_memory(void);
+size_t pmem_withheld_range_count(void);
 
-/*
- * Preserve firmware descriptor order for SetVirtualAddressMap, zero every
- * non-runtime VirtualStart and translate only EFI_MEMORY_RUNTIME ranges.
- * Usable RAM and runtime ranges must fit the bootstrap direct-map window.
- */
-int pmem_prepare_efi_runtime_map(void *mmap, size_t desc_size, size_t nentries,
-	uint8_t physical_address_bits, uintptr_t direct_map_limit,
-	size_t *bad_index);
-
-void pmem_do_arch_init(efi_memory_descriptor_t *mmap, size_t desc_size,
-											 size_t nentries);
-
-static inline bool pmem_is_efi_memory_usable(uint32_t type) {
-	switch(type) {
-		case EfiConventionalMemory:
-		case EfiBootServicesCode:
-		case EfiBootServicesData:
-			return true;
-		default: return false;
-	}
-}
+#ifdef ZERO_HOST_TEST
+void pmem_test_reset_withheld(void);
+int pmem_test_add_withheld(uintptr_t physical_start, uint64_t page_count);
+#endif
 
 #include_next <mm/pmem.h>

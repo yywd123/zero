@@ -1,4 +1,4 @@
-#include <kernel/machine_evidence.h>
+#include <kernel/boot_dump.h>
 
 #include <kernel/apic.h>
 #include <kernel/cache.h>
@@ -18,9 +18,9 @@
 
 #include <utils/memutils.h>
 
-#define MACHINE_EVIDENCE_PCI_LIMIT 32U
+#define BOOT_DUMP_PCI_LIMIT 32U
 
-static bool machine_evidence_acpi_table_present(const char *signature) {
+static bool boot_dump_acpi_table_present(const char *signature) {
 	uacpi_table table;
 	if(uacpi_unlikely_error(uacpi_table_find_by_signature(signature, &table)))
 		return false;
@@ -28,7 +28,7 @@ static bool machine_evidence_acpi_table_present(const char *signature) {
 	return true;
 }
 
-static void machine_evidence_print_cpu(void) {
+static void boot_dump_print_cpu(void) {
 	uint32_t max_basic = io_cpuid_max(CPUID_LEAF_BASIC_MAX);
 	uint32_t max_extended = io_cpuid_max(CPUID_LEAF_EXTENDED_MAX);
 	uint32_t eax = 0;
@@ -71,25 +71,25 @@ static void machine_evidence_print_cpu(void) {
 		io_cpuid(CPUID_LEAF_EXTENDED_PROCESSOR_FEATURES, &eax, &ebx,
 			&extended_ecx, &extended_edx);
 
-	printk("machine_evidence.v1 guest.cpu vendor=%s family=%u model=%u "
+	printk("boot_dump.v1 guest.cpu vendor=%s family=%u model=%u "
 		"stepping=%u signature=%08x\n", vendor, family, model, stepping,
 		signature);
-	printk("machine_evidence.v1 guest.cpuid leaf1_ecx=%08x leaf1_edx=%08x "
+	printk("boot_dump.v1 guest.cpuid leaf1_ecx=%08x leaf1_edx=%08x "
 		"leaf7_ebx=%08x leaf7_ecx=%08x leaf7_edx=%08x "
 		"ext1_ecx=%08x ext1_edx=%08x\n", features_ecx, features_edx,
 		features7_ebx, features7_ecx, features7_edx, extended_ecx,
 		extended_edx);
 }
 
-static void machine_evidence_print_pci(void) {
+static void boot_dump_print_pci(void) {
 	uint32_t total = 0;
 	uint32_t emitted = 0;
 	list_node_t *node = NULL;
 	list_for_each(node, &g_pci_bus.devices) {
 		total++;
-		if(emitted >= MACHINE_EVIDENCE_PCI_LIMIT) continue;
+		if(emitted >= BOOT_DUMP_PCI_LIMIT) continue;
 		pci_device_t *device = container_of(node, pci_device_t, meta.bus_node);
-		printk("machine_evidence.v1 guest.pci index=%u bdf=%04x:%02x:%02x.%x "
+		printk("boot_dump.v1 guest.pci index=%u bdf=%04x:%02x:%02x.%x "
 			"vendor=%04x device=%04x class=%02x%02x prog_if=%02x "
 			"revision=%02x irq_line=%u irq_pin=%u\n", emitted,
 			device->segment, device->bus, device->dev, device->func,
@@ -98,12 +98,12 @@ static void machine_evidence_print_pci(void) {
 			device->irq_line, device->irq_pin);
 		emitted++;
 	}
-	printk("machine_evidence.v1 guest.pci_summary total=%u emitted=%u "
-		"limit=%u truncated=%u\n", total, emitted, MACHINE_EVIDENCE_PCI_LIMIT,
+	printk("boot_dump.v1 guest.pci_summary total=%u emitted=%u "
+		"limit=%u truncated=%u\n", total, emitted, BOOT_DUMP_PCI_LIMIT,
 		total > emitted);
 }
 
-void machine_evidence_print(void) {
+void boot_dump_print(void) {
 	uint32_t described_cpus = 0;
 	uint32_t started_cpus = 0;
 	cpu_t *cpu = NULL;
@@ -113,82 +113,89 @@ void machine_evidence_print(void) {
 			started_cpus++;
 	}
 
-	printk("machine_evidence.v1 guest.begin arch=x86_64 boot=uefi\n");
-	machine_evidence_print_cpu();
-	printk("machine_evidence.v1 guest.topology described_cpus=%u "
+	printk("boot dump:\n");
+	printk("  CPU and architecture\n");
+	printk("boot_dump.v1 guest.begin arch=x86_64 boot=uefi paging=four-level "
+		"pdpe1gb=%u\n", !!(g_machine_conf.config0 & MC_0_PDPE1GB));
+	boot_dump_print_cpu();
+	printk("boot_dump.v1 guest.topology described_cpus=%u "
 		"started_cpus=%u bsp_apic_id=%u apic_mode=%s\n", described_cpus,
 		started_cpus, apic_get_self_id(),
 		apic_uses_x2apic() ? "x2apic" : "xapic");
-	printk("machine_evidence.v1 guest.memory usable_pages=%lu page_size=%lu "
+	printk("  Memory and cache\n");
+	printk("boot_dump.v1 guest.memory usable_pages=%lu page_size=%lu "
 		"physical_address_bits=%u\n", buddy_total_pages(), (uint64_t)MEM_4K,
 		g_machine_conf.physical_address_bits);
-	printk("machine_evidence.v1 guest.cache line_bytes=%u writeback=%s\n",
+	printk("boot_dump.v1 guest.cache line_bytes=%u writeback=%s\n",
 		g_machine_conf.cache_line_bytes, x86_cache_writeback_method_name());
-	printk("machine_evidence.v1 guest.acpi tables=%zu apic=%u fadt=%u mcfg=%u "
+	printk("  Firmware tables\n");
+	printk("boot_dump.v1 guest.acpi tables=%zu apic=%u fadt=%u mcfg=%u "
 		"dmar=%u ivrs=%u\n", (size_t)uacpi_table_count(),
-		machine_evidence_acpi_table_present("APIC"),
-		machine_evidence_acpi_table_present("FACP"),
-		machine_evidence_acpi_table_present("MCFG"),
-		machine_evidence_acpi_table_present("DMAR"),
-		machine_evidence_acpi_table_present("IVRS"));
+		boot_dump_acpi_table_present("APIC"),
+		boot_dump_acpi_table_present("FACP"),
+		boot_dump_acpi_table_present("MCFG"),
+		boot_dump_acpi_table_present("DMAR"),
+		boot_dump_acpi_table_present("IVRS"));
+	printk("  IOMMU\n");
 	switch(dmar_runtime_state()) {
 	case DMAR_RUNTIME_CAPABILITY_ONLY: {
 		const dmar_topology_t *dmar = dmar_runtime_topology();
 		const dmar_capability_snapshot_t *capabilities =
 			dmar_runtime_capabilities();
-		printk("machine_evidence.v1 guest.dmar parsed=1 haw=%u flags=%02x "
+		printk("boot_dump.v1 guest.dmar parsed=1 haw=%u flags=%02x "
 			"drhds=%u rmrrs=%u proof_supported=%u\n",
 			dmar->host_address_width, dmar->flags, dmar->drhd_count,
 			dmar->rmrr_count, dmar->proof_supported);
 		for(size_t i = 0; i < capabilities->drhd_count; i++) {
 			const dmar_drhd_capability_t *unit = &capabilities->drhds[i];
-			printk("machine_evidence.v1 guest.vtd_unit index=%lu segment=%04x "
+			printk("boot_dump.v1 guest.vtd_unit index=%lu segment=%04x "
 				"register_base=%016lx ver=%08x cap=%016lx ecap=%016lx "
 				"translation_enabled=0\n", i, unit->segment,
 				unit->register_base, unit->version, unit->capability,
 				unit->extended_capability);
 		}
-		printk("machine_evidence.v1 guest.iommu implementation=capability-only "
+		printk("boot_dump.v1 guest.iommu implementation=capability-only "
 			"units=%u translation=disabled interrupt_remapping=unsupported\n",
 			capabilities->drhd_count);
 		const vtd_activation_plan_t *plan = vtd_runtime_activation_plan();
 		if(plan)
-			printk("machine_evidence.v1 guest.vtd_plan state=ready mode=legacy "
+			printk("boot_dump.v1 guest.vtd_plan state=ready mode=legacy "
 				"units=%u requesters=%u blocked_pages_per_unit=%u "
 				"translation=disabled\n", plan->unit_count,
 				plan->requester_count, VTD_BLOCKED_TABLE_PAGES);
 		else if(vtd_runtime_plan_state()
 				== VTD_PLAN_REJECTED_CACHE_MAINTENANCE)
-			printk("machine_evidence.v1 guest.vtd_plan state=rejected "
+			printk("boot_dump.v1 guest.vtd_plan state=rejected "
 				"reason=cache-maintenance-unavailable translation=disabled\n");
 		else
-			printk("machine_evidence.v1 guest.vtd_plan state=rejected "
+			printk("boot_dump.v1 guest.vtd_plan state=rejected "
 				"reason=unsupported translation=disabled\n");
 		break;
 	}
 	case DMAR_RUNTIME_TOPOLOGY_ONLY: {
 		const dmar_topology_t *dmar = dmar_runtime_topology();
-		printk("machine_evidence.v1 guest.dmar parsed=1 haw=%u flags=%02x "
+		printk("boot_dump.v1 guest.dmar parsed=1 haw=%u flags=%02x "
 			"drhds=%u rmrrs=%u proof_supported=%u\n",
 			dmar->host_address_width, dmar->flags, dmar->drhd_count,
 			dmar->rmrr_count, dmar->proof_supported);
-		printk("machine_evidence.v1 guest.iommu implementation=topology-only "
+		printk("boot_dump.v1 guest.iommu implementation=topology-only "
 			"translation=disabled interrupt_remapping=unsupported\n");
 		break;
 	}
 	case DMAR_RUNTIME_TOPOLOGY_REJECTED:
-		printk("machine_evidence.v1 guest.iommu implementation=topology-rejected "
+		printk("boot_dump.v1 guest.iommu implementation=topology-rejected "
 			"translation=disabled interrupt_remapping=unsupported\n");
 		break;
 	case DMAR_RUNTIME_CAPABILITY_REJECTED:
-		printk("machine_evidence.v1 guest.iommu implementation=capability-rejected "
+		printk("boot_dump.v1 guest.iommu implementation=capability-rejected "
 			"translation=unknown interrupt_remapping=unsupported\n");
 		break;
 	default:
-		printk("machine_evidence.v1 guest.iommu implementation=absent "
+		printk("boot_dump.v1 guest.iommu implementation=absent "
 			"translation=unsupported interrupt_remapping=unsupported\n");
 		break;
 	}
-	machine_evidence_print_pci();
-	printk("machine_evidence.v1 guest.end\n");
+	printk("  PCI devices\n");
+	boot_dump_print_pci();
+	printk("boot_dump.v1 guest.end\n");
 }

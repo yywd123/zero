@@ -15,6 +15,7 @@ bool dmar_test(void);
 bool vtd_test(void);
 bool cache_test(void);
 bool boot_cmdline_test(void);
+bool boot_env_test(void);
 bool igfx_test(void);
 bool pci_test(void);
 bool pmem_test(void);
@@ -72,6 +73,7 @@ int main(int argc, char **argv) {
 		{"address-space mapping lifetime", address_space_mapping_test},
 		{"physical resource registry", physical_resource_registry_test},
 		{"boot command line", boot_cmdline_test},
+		{"boot environment", boot_env_test},
 		{"driver: IGFX", igfx_test},
 		{"driver: PCI", pci_test},
 		{"physical memory map", pmem_test},

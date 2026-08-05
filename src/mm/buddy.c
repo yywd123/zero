@@ -13,7 +13,6 @@
  * 详见 doc/learning/memory-layers.md
  */
 #include <mm/buddy.h>
-#include <mm/vmem.h>
 
 #include <utils/list.h>
 #include <utils/debug.h>
@@ -25,10 +24,9 @@ static buddy_zone_t zones[3] = {0};
 static uint64_t total_pages = 0;
 static uint64_t allocated_pages = 0;
 
-int buddy_get_easiest_order(uintptr_t vaddr, uint64_t n4kpages_left) {
-	//	因为传进来的vaddr都是paddr的恒等映射 所以这里直接去掉mask得到paddr
-	uintptr_t paddr = vmem_strip_mask(vaddr);
-	uint64_t pfn = paddr >> MEM_4KSHIFT;
+int buddy_get_easiest_order(uintptr_t physical_start,
+		uint64_t n4kpages_left) {
+	uint64_t pfn = physical_start >> MEM_4KSHIFT;
 	uint64_t pfn_back = pfn;
 
 	uintptr_t next_limit_pfn = ~0;
@@ -58,23 +56,27 @@ int buddy_get_suitable_order(uint64_t n4kpages) {
 	return -E2BIG;
 }
 
-void buddy_add_region(uintptr_t vaddr, uint64_t n4kpages) {
-	debug_msg("buddy_add_region: vaddr: 0x%016lx, n4kpages: %ld\n", vaddr,
-						n4kpages);
-	assert((vaddr & MEM_4KMASK) == 0);
-
+void buddy_add_region(uintptr_t physical_start, uint64_t n4kpages) {
+	debug_msg("buddy_add_region: physical_start=0x%016lx n4kpages=%ld\n",
+		physical_start, n4kpages);
 	if(n4kpages == 0) return;
+	if((physical_start & MEM_4KMASK) != 0
+			|| n4kpages > UINT64_MAX - (physical_start >> MEM_4KSHIFT)
+			|| (physical_start >> MEM_4KSHIFT) + n4kpages
+				> g_pages_nr_entries)
+		panic("buddy_add_region: invalid physical range start=0x%lx pages=%lu",
+			physical_start, n4kpages);
 
 	total_pages += n4kpages;
 
-	uintptr_t current = vaddr;
+	uintptr_t current = physical_start;
 
 	while(n4kpages) {
 		int order = buddy_get_easiest_order(current, n4kpages);
 
 		if(order < 0) panic("buddy_add_region: order < 0");
 
-		page_t *page = vmem_higher_half_to_page(current);
+		page_t *page = pmem_pfn_to_page(current >> MEM_4KSHIFT);
 		page->flags = PG_USED | PG_BUDDY;
 		page->buddy_priv.order = order;
 		page->buddy_priv.zone = ZONE_NORMAL;

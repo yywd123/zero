@@ -451,7 +451,7 @@ static void integration_test_inject_boundary(void) {
 		.online_cpus = online_cpus,
 	};
 	integration_test_environment_install(&g_test_environment);
-	printk("machine_evidence.v1 guest.test backend=%s profile=%s iterations=%u "
+	printk("boot_dump.v1 guest.test backend=%s profile=%s iterations=%u "
 		"seed=%u inject=%x\n", g_test_environment.backend->name,
 		g_test_environment.profile->name, g_test_environment.iterations,
 		g_test_environment.seed, g_test_environment.inject_mask);

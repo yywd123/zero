@@ -74,6 +74,10 @@ kmalloc（内核堆分配入口）
 
 ### 分配 API
 
+初始化入口`buddy_add_region(physical_start, n4kpages)`使用物理地址；buddy按PFN完成
+zone划分、分裂和合并，不接受higher-half direct-map alias。只有访问对应的`page_t`
+metadata时，PMEM层才使用内核可访问的虚拟alias。
+
 ```c
 page_t *buddy_alloc(uint8_t zone, uint8_t order);
 ```

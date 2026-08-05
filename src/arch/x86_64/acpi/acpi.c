@@ -1,5 +1,6 @@
 #include <acpi/acpi.h>
 #include <acpi/dmar.h>
+#include <boot/environment.h>
 #include <uacpi/namespace.h>
 #include <uacpi/utilities.h>
 #include <uacpi/uacpi.h>
@@ -7,7 +8,6 @@
 
 #include <kernel/log.h>
 #include <kernel/device.h>
-#include <kernel/paging.h>
 #include <drv/platform.h>
 #include <drv/pci.h>
 
@@ -18,8 +18,6 @@
 #include <utils/memutils.h>
 #include <utils/string.h>
 #include <utils/debug.h>
-
-#include <efi/efi.h>
 
 #define MAX_ANCESTOR_DEPTH 128
 #define MAX_BUS_DEPTH 32
@@ -37,6 +35,7 @@ struct acpi_visit_ctx {
 };
 
 device_t *g_acpi_root_device;
+static uintptr_t g_acpi_rsdp_physical;
 
 #define ACPI_RSDP_V1_SIZE 20
 
@@ -620,53 +619,39 @@ discover_cb_ascending(void *user, uacpi_namespace_node *node, uacpi_u32 depth) {
 	return UACPI_ITERATION_DECISION_CONTINUE;
 }
 
+typedef struct acpi_boot_context {
+	const struct acpi_rsdp *rsdp;
+	uintptr_t rsdp_physical;
+	size_t rsdp_length;
+} acpi_boot_context_t;
+
+static int acpi_import_firmware_tables(void *consumer_private,
+		const boot_firmware_table_query_ops_t *queries,
+		boot_query_scope_t *scope) {
+	acpi_boot_context_t *context = consumer_private;
+	boot_firmware_table_view_t view;
+	int ret = queries->find(scope, BOOT_FIRMWARE_TABLE_ACPI_RSDP, &view);
+	if(ret != 0) return ret;
+	if(view.lifetime != BOOT_VIEW_PERSISTENT
+			|| acpi_validate_rsdp(view.bytes, view.byte_length) != 0)
+		return -EINVAL;
+	context->rsdp = view.bytes;
+	context->rsdp_physical = view.physical_start;
+	context->rsdp_length = view.byte_length;
+	return 0;
+}
+
+uint64_t acpi_rsdp_physical(void) {
+	return g_acpi_rsdp_physical;
+}
+
 void acpi_init() {
-	guid_t acpiv1_guid = EFI_ACPI_1_TABLE_GUID;
-	guid_t acpiv2_guid = EFI_ACPI_2_TABLE_GUID;
-
-	efi_system_table_t *st = g_efi_system_table;
-	if(!st || !st->conf_tables)
-		panic("acpi: EFI configuration table is unavailable");
-	uintptr_t tables_phys = efi_pointer_to_physical(st->conf_tables);
-	efi_configuration_table_t *tables =
-		(efi_configuration_table_t *)vmem_higher_half(tables_phys);
-
-	uintptr_t acpiv1_rsdp = 0;
-	uintptr_t acpiv2_rsdp = 0;
-
-	uint64_t n = st->conf_table_nentries;
-	if(n > SIZE_MAX / sizeof(*tables))
-		panic("acpi: EFI configuration table count is invalid: %lu", n);
-	if(n == 0 || !paging_physical_range_in_direct_map_window(tables_phys,
-			n * sizeof(*tables)))
-		panic("acpi: EFI configuration table is outside direct map");
-	for(uint64_t i = 0; i < n; ++i) {
-		if(memcmp(&tables[i].guid, &acpiv1_guid, sizeof(guid_t)) == 0) {
-			acpiv1_rsdp = (uintptr_t)tables[i].table;
-		}
-
-		if(memcmp(&tables[i].guid, &acpiv2_guid, sizeof(guid_t)) == 0) {
-			acpiv2_rsdp = (uintptr_t)tables[i].table;
-		}
-	}
-
-	uintptr_t rsdp_phys = efi_pointer_to_physical(
-		(void *)(acpiv2_rsdp ? acpiv2_rsdp : acpiv1_rsdp));
-	if(!paging_physical_range_in_direct_map_window(rsdp_phys, ACPI_RSDP_V1_SIZE))
-		panic("acpi: valid RSDP configuration table is missing");
-	const struct acpi_rsdp *rsdp =
-		(const struct acpi_rsdp *)vmem_higher_half(rsdp_phys);
-	size_t rsdp_length = ACPI_RSDP_V1_SIZE;
-	if(rsdp->revision >= 2) {
-		if(!paging_physical_range_in_direct_map_window(rsdp_phys, sizeof(*rsdp)))
-			panic("acpi: RSDP v2 header lies outside direct map");
-		rsdp_length = rsdp->length;
-	}
-	if(!paging_physical_range_in_direct_map_window(rsdp_phys, rsdp_length)
-			|| acpi_validate_rsdp(rsdp, rsdp_length) != 0)
-		panic("acpi: invalid RSDP signature, revision, length or checksum");
-	acpi_save_rsdp(rsdp_phys);
-
+	acpi_boot_context_t context = {0};
+	int ret = boot_env_with_firmware_tables(acpi_import_firmware_tables,
+		&context);
+	if(ret != 0 || !context.rsdp || context.rsdp_length < ACPI_RSDP_V1_SIZE)
+		panic("acpi: boot environment table handoff failed: %d", ret);
+	g_acpi_rsdp_physical = context.rsdp_physical;
 	uint64_t uacpi_flags = UACPI_FLAG_BAD_CSUM_FATAL
 		| UACPI_FLAG_BAD_TBL_SIGNATURE_FATAL
 		| UACPI_FLAG_PROACTIVE_TBL_CSUM;

@@ -1,7 +1,7 @@
 #!/bin/sh
 set -eu
 
-. ./scripts/machine-evidence.sh
+. ./scripts/boot-dump.sh
 
 ovmf_path=${1:?OVMF path is required}
 efi_path=${2:?production EFI path is required}
@@ -119,7 +119,7 @@ fi
 
 printf 'production EFI ready smoke: hash=%s accel=%s cpu=%s smp=%s timeout=%ss\n' \
 	"$expected_hash" "$qemu_accel" "$qemu_cpu" "$qemu_smp" "$qemu_timeout"
-machine_evidence_emit production "$ovmf_path" "$efi_path" "$profile"
+boot_dump_emit production "$ovmf_path" "$efi_path" "$profile"
 qemu-system-x86_64 \
 	-drive "if=pflash,format=raw,unit=0,readonly=on,file=$ovmf_path" \
 	-drive "file=fat:rw:$esp_dir,format=raw" \
@@ -167,23 +167,23 @@ adapter_spawn_marker_count=$(count_marker "$adapter_spawn_marker")
 adapter_enroll_marker_count=$(count_marker "$adapter_enroll_marker")
 adapter_vga_failure_marker_count=$(count_marker "$adapter_vga_failure_marker")
 adapter_vga_cleanup_marker_count=$(count_marker "$adapter_vga_cleanup_marker")
-guest_evidence_begin=$(LC_ALL=C grep -a -c \
-	'machine_evidence.v1 guest.begin ' "$serial_log" || true)
-guest_evidence_end=$(LC_ALL=C grep -a -c \
-	'machine_evidence.v1 guest.end' "$serial_log" || true)
+guest_dump_begin=$(LC_ALL=C grep -a -c \
+	'boot_dump.v1 guest.begin ' "$serial_log" || true)
+guest_dump_end=$(LC_ALL=C grep -a -c \
+	'boot_dump.v1 guest.end' "$serial_log" || true)
 dmar_parsed_count=$(LC_ALL=C grep -a -c \
-	'machine_evidence.v1 guest.dmar parsed=1 haw=39 ' "$serial_log" || true)
+	'boot_dump.v1 guest.dmar parsed=1 haw=39 ' "$serial_log" || true)
 dmar_capability_count=$(LC_ALL=C grep -a -c \
-	'machine_evidence.v1 guest.iommu implementation=capability-only units=1 translation=disabled ' \
+	'boot_dump.v1 guest.iommu implementation=capability-only units=1 translation=disabled ' \
 	"$serial_log" || true)
 vtd_unit_count=$(LC_ALL=C grep -a -E -c \
-	'machine_evidence\.v1 guest\.vtd_unit index=0 segment=0000 register_base=[0-9a-f]{16} ver=[0-9a-f]{8} cap=[0-9a-f]{16} ecap=[0-9a-f]{16} translation_enabled=0' \
+	'boot_dump\.v1 guest\.vtd_unit index=0 segment=0000 register_base=[0-9a-f]{16} ver=[0-9a-f]{8} cap=[0-9a-f]{16} ecap=[0-9a-f]{16} translation_enabled=0' \
 	"$serial_log" || true)
 vtd_plan_count=$(LC_ALL=C grep -a -c \
-	'machine_evidence.v1 guest.vtd_plan state=ready mode=legacy units=1 ' \
+	'boot_dump.v1 guest.vtd_plan state=ready mode=legacy units=1 ' \
 	"$serial_log" || true)
 cache_writeback_count=$(LC_ALL=C grep -a -E -c \
-	'machine_evidence\.v1 guest\.cache line_bytes=[1-9][0-9]* writeback=(clwb|clflushopt|clflush)' \
+	'boot_dump\.v1 guest\.cache line_bytes=[1-9][0-9]* writeback=(clwb|clflushopt|clflush)' \
 	"$serial_log" || true)
 if [ "$marker_count" -ne 1 ] || [ "$lifecycle_marker_count" -ne 1 ] \
 		|| [ "$device_catalog_marker_count" -ne "$expected_device_markers" ] \
@@ -215,8 +215,8 @@ if [ "$marker_count" -ne 1 ] || [ "$lifecycle_marker_count" -ne 1 ] \
 				|| [ "$adapter_enroll_marker_count" -ne 0 ] \
 				|| [ "$adapter_vga_failure_marker_count" -ne 0 ] \
 				|| [ "$adapter_vga_cleanup_marker_count" -ne 0 ]; }; } \
-		|| [ "$guest_evidence_begin" -ne 1 ] \
-		|| [ "$guest_evidence_end" -ne 1 ] \
+		|| [ "$guest_dump_begin" -ne 1 ] \
+		|| [ "$guest_dump_end" -ne 1 ] \
 		|| { [ "$dmar_topology" = 1 ] \
 			&& { [ "$dmar_parsed_count" -ne 1 ] \
 				|| [ "$dmar_capability_count" -ne 1 ] \
@@ -238,11 +238,11 @@ if [ "$marker_count" -ne 1 ] || [ "$lifecycle_marker_count" -ne 1 ] \
 		"$vga_marker_count" \
 		"$denied_marker_count" "$adapter_pre_marker_count" \
 		"$adapter_post_marker_count" >&2
-	printf 'production EFI machine evidence mismatch: begin=%s end=%s\n' \
-		"$guest_evidence_begin" "$guest_evidence_end" >&2
+	printf 'production EFI boot dump mismatch: begin=%s end=%s\n' \
+		"$guest_dump_begin" "$guest_dump_end" >&2
 	if [ "$dmar_topology" = 1 ]; then
-		printf 'production EFI VT-d evidence:\n' >&2
-		LC_ALL=C grep -a 'machine_evidence.v1 guest.\(cache\|dmar\|vtd_\|iommu\)' \
+		printf 'production EFI VT-d boot dump:\n' >&2
+		LC_ALL=C grep -a 'boot_dump.v1 guest.\(cache\|dmar\|vtd_\|iommu\)' \
 			"$serial_log" >&2 || true
 	fi
 	if [ "$adapter_regression" = 1 ]; then
@@ -302,23 +302,23 @@ adapter_spawn_marker_count=$(count_marker "$adapter_spawn_marker")
 adapter_enroll_marker_count=$(count_marker "$adapter_enroll_marker")
 adapter_vga_failure_marker_count=$(count_marker "$adapter_vga_failure_marker")
 adapter_vga_cleanup_marker_count=$(count_marker "$adapter_vga_cleanup_marker")
-guest_evidence_begin=$(LC_ALL=C grep -a -c \
-	'machine_evidence.v1 guest.begin ' "$serial_log" || true)
-guest_evidence_end=$(LC_ALL=C grep -a -c \
-	'machine_evidence.v1 guest.end' "$serial_log" || true)
+guest_dump_begin=$(LC_ALL=C grep -a -c \
+	'boot_dump.v1 guest.begin ' "$serial_log" || true)
+guest_dump_end=$(LC_ALL=C grep -a -c \
+	'boot_dump.v1 guest.end' "$serial_log" || true)
 dmar_parsed_count=$(LC_ALL=C grep -a -c \
-	'machine_evidence.v1 guest.dmar parsed=1 haw=39 ' "$serial_log" || true)
+	'boot_dump.v1 guest.dmar parsed=1 haw=39 ' "$serial_log" || true)
 dmar_capability_count=$(LC_ALL=C grep -a -c \
-	'machine_evidence.v1 guest.iommu implementation=capability-only units=1 translation=disabled ' \
+	'boot_dump.v1 guest.iommu implementation=capability-only units=1 translation=disabled ' \
 	"$serial_log" || true)
 vtd_unit_count=$(LC_ALL=C grep -a -E -c \
-	'machine_evidence\.v1 guest\.vtd_unit index=0 segment=0000 register_base=[0-9a-f]{16} ver=[0-9a-f]{8} cap=[0-9a-f]{16} ecap=[0-9a-f]{16} translation_enabled=0' \
+	'boot_dump\.v1 guest\.vtd_unit index=0 segment=0000 register_base=[0-9a-f]{16} ver=[0-9a-f]{8} cap=[0-9a-f]{16} ecap=[0-9a-f]{16} translation_enabled=0' \
 	"$serial_log" || true)
 vtd_plan_count=$(LC_ALL=C grep -a -c \
-	'machine_evidence.v1 guest.vtd_plan state=ready mode=legacy units=1 ' \
+	'boot_dump.v1 guest.vtd_plan state=ready mode=legacy units=1 ' \
 	"$serial_log" || true)
 cache_writeback_count=$(LC_ALL=C grep -a -E -c \
-	'machine_evidence\.v1 guest\.cache line_bytes=[1-9][0-9]* writeback=(clwb|clflushopt|clflush)' \
+	'boot_dump\.v1 guest\.cache line_bytes=[1-9][0-9]* writeback=(clwb|clflushopt|clflush)' \
 	"$serial_log" || true)
 if [ "$marker_count" -ne 1 ] || [ "$lifecycle_marker_count" -ne 1 ] \
 		|| [ "$device_catalog_marker_count" -ne "$expected_device_markers" ] \
@@ -350,8 +350,8 @@ if [ "$marker_count" -ne 1 ] || [ "$lifecycle_marker_count" -ne 1 ] \
 				|| [ "$adapter_enroll_marker_count" -ne 0 ] \
 				|| [ "$adapter_vga_failure_marker_count" -ne 0 ] \
 				|| [ "$adapter_vga_cleanup_marker_count" -ne 0 ]; }; } \
-		|| [ "$guest_evidence_begin" -ne 1 ] \
-		|| [ "$guest_evidence_end" -ne 1 ] \
+		|| [ "$guest_dump_begin" -ne 1 ] \
+		|| [ "$guest_dump_end" -ne 1 ] \
 		|| { [ "$dmar_topology" = 1 ] \
 			&& { [ "$dmar_parsed_count" -ne 1 ] \
 				|| [ "$dmar_capability_count" -ne 1 ] \
@@ -372,11 +372,11 @@ if [ "$marker_count" -ne 1 ] || [ "$lifecycle_marker_count" -ne 1 ] \
 		"$(com2_exact && printf yes || printf no)" \
 		"$vga_marker_count" \
 		"$denied_marker_count" >&2
-	printf 'production EFI machine evidence count changed: begin=%s end=%s\n' \
-		"$guest_evidence_begin" "$guest_evidence_end" >&2
+	printf 'production EFI boot dump count changed: begin=%s end=%s\n' \
+		"$guest_dump_begin" "$guest_dump_end" >&2
 	if [ "$dmar_topology" = 1 ]; then
-		printf 'production EFI VT-d evidence:\n' >&2
-		LC_ALL=C grep -a 'machine_evidence.v1 guest.\(cache\|dmar\|vtd_\|iommu\)' \
+		printf 'production EFI VT-d boot dump:\n' >&2
+		LC_ALL=C grep -a 'boot_dump.v1 guest.\(cache\|dmar\|vtd_\|iommu\)' \
 			"$serial_log" >&2 || true
 	fi
 	exit 1

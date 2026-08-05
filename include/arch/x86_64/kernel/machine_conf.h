@@ -15,4 +15,6 @@ typedef struct {
 
 extern machine_conf_t g_machine_conf;
 
+void x86_boot_probe_machine(void);
+
 #endif

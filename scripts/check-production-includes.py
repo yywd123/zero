@@ -30,6 +30,7 @@ COMPILER_HEADERS = {
 PROJECT_PREFIXES = (
 	"arch/",
 	"acpi/",
+	"boot/",
     "drv/",
     "efi/",
     "kernel/",

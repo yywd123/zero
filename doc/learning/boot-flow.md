@@ -9,11 +9,12 @@ UEFI Firmware
     │
     │  加载镜像并调用入口函数
     v
-kernel_entry()                    [src/arch/x86_64/boot/efi_entry.c]
+kernel_entry()                    [src/arch/x86_64/boot/efi/entry.c]
     │  当前仍运行在 UEFI 的物理地址空间（恒等映射）
     │
-    ├── relocate_kernel()         对物理地址重定位
-    ├── probe_machine_features()  CPUID: 检测 LA57 / PDPE1GB
+    ├── x86_boot_relocate()       对物理地址重定位
+    ├── x86_boot_probe_machine()  CPUID: 检测 LA57 / PDPE1GB
+    ├── efi_boot_env_begin()      栈上捕获EFI上下文并复制进boot_env
     ├── pagetable_prepare()       [src/arch/x86_64/boot/early_pagetable.c]
     │     1. 读取 UEFI 当前 CR3 中的页表
     │     2. 遍历各级页表，收集已映射的物理区域
@@ -28,29 +29,33 @@ kernel_entry()                    [src/arch/x86_64/boot/efi_entry.c]
            长跳转到 higher half   进入 high address space
     │
     v
-higher_half_trampoline()          [src/arch/x86_64/boot/efi_entry.c]
+higher_half_trampoline()          [src/arch/x86_64/boot/efi/entry.c]
     │  现在运行在 higher-half 虚拟地址
     │
-    ├── relocate_kernel()         对 higher-half 地址重定位
-    ├── init_global_list_heads()  初始化全局链表头
+    ├── x86_boot_relocate()       对higher-half地址重定位
+    ├── kernel_global_state_init()  初始化全局链表头
     ├── early_serial_register()   注册早期串口
-    ├── load_cmdline()            提取 UEFI 加载选项
     │
-    └── kernel_main(load_options) [src/arch/x86_64/main.c]
+    └── kernel_main()             [src/arch/x86_64/main.c]
            │
            ├── paging_cache_type_init() 固定 PAT/cache type policy
+           ├── complete bootstrap address space 验证当前CR3
+           ├── 读取persistent boot command line
            ├── buddy_init()       伙伴分配器的 zone 结构
-           ├── pmem_init()         获取 UEFI 内存映射 → ExitBootServices
-           ├── paging_direct_map_finalize_nx() 收紧 direct map 执行权限
+           ├── pmem_init()         provider退出固件并消费normalized memory handoff
+           ├── canonical/full/deferred completion transactions
+           │     收紧direct map、关闭withheld iterator并发布manageable RAM
            ├── slub_init() + kmalloc_init()
            ├── 分配 guarded BSP stack
            ├── arch_switch_stack_and_call() 切到 guarded stack
-           ├── acpi_init()         ACPI 表解析
+           ├── acpi_init()         scoped RSDP handoff和ACPI table manager初始化
+           ├── boot_env_finalize() 关闭启动查询并审计required profile
            ├── hpet_early_register() 从 ACPI HPET 表取得 MMIO 地址并注册 clocksource
            ├── apic_init()         LAPIC 初始化
            ├── ioapic_init()       I/O APIC 初始化
            ├── cpu_init_self()     设置 BSP per-CPU 区域
            ├── intr_init()         初始化 IDT
+           ├── intr_load_idt()
            ├── paging_init_smp()   注册 TLB shootdown 中断向量
            ├── pci_bus_init()      PCI 总线枚举
            ├── platform_bus_init()
@@ -62,10 +67,12 @@ higher_half_trampoline()          [src/arch/x86_64/boot/efi_entry.c]
            ├── sched_init_cpu()    BSP 调度器初始化
            ├── apic_start_timer()  启动调度定时器
            ├── cpu_wakeup_all_ap() 启动所有 AP
+           ├── boot_dump_print()
+           ├── integration_test_run()或production_init_bootstrap()
            └── while(1) hlt        BSP 进入 idle
 ```
 
-## 为什么需要两次 relocate_kernel？
+## 为什么需要两次 x86_boot_relocate？
 
 1. **第一次**：内核被 UEFI 加载在某个物理地址，ELF 动态重定位修正这个物理地址上的符号引用。
 2. **第二次**：进入 higher half 后，同一份代码现在映射在两个虚拟地址范围（从固件映射推导的 `ngb` 物理窗口的恒等映射 + higher-half 映射，当前上限 512 GiB）。第二次重定位修正 higher-half 地址上的符号引用。
@@ -75,14 +82,15 @@ higher_half_trampoline()          [src/arch/x86_64/boot/efi_entry.c]
 UEFI 固件只提供 1:1 恒等映射。内核希望在 0xffff800000000000 以上的 higher-half 地址运行。需要构造一个新页表，同时保留：
 
 - 对低物理地址的恒等映射（PGD[0]），用于跳转过渡。
-- 对所有物理地址的 higher-half 映射（PGD[256]），用于正常运行。
+- 对firmware `root[0]`中实际present范围的稀疏higher-half映射（PGD[256]），用于正常运行；物理洞保持
+  not-present。
 
 当 `bootstrap_higher_half` 加载新 CR3 并长跳到 higher-half 时，CPU 就能在 higher half 继续执行。
 
 ## 关键约束
 
-1. **ExitBootServices 之前**：仍在使用 UEFI 的页表和内存分配服务。只能通过 UEFI `AllocatePages` 获取内存。
-2. **ExitBootServices 之后**：UEFI 启动服务不可用，物理内存管理完全由 kernel 接管。`pmem_init()` 从这里开始。
+1. **ExitBootServices之前**：仍在使用UEFI启动服务。所有Boot Services allocation只能通过EFI provider执行，并且必须在`boot_env_seal_allocations()`前完成。
+2. **Firmware departure**：`pmem_init()`发起scoped memory handoff；EFI provider在准备normalized memory view时执行final `GetMemoryMap()`、allocation seal、`ExitBootServices()`和`SetVirtualAddressMap()`。成功后UEFI启动服务永久不可用。
 3. **LA57 不支持**：当前仅验证 4 级分页。若固件以 LA57 启动，会在 probe 阶段 panic。
 4. **bootstrap direct-map 上限为 512 GiB**：当前使用一个 PUD 同时建立低地址和
    higher-half 映射。固件可以在其他 root 中保留高 reserved/MMIO descriptor，但内核不会
@@ -115,7 +123,10 @@ plugin系统，也不表达跨阶段事实依赖；当boot步骤开始消费其�
 
 ## 继续阅读
 
-- EFI 入口：`src/arch/x86_64/boot/efi_entry.c`
+- EFI入口：`src/arch/x86_64/boot/efi/entry.c`
+- 通用boot environment：`include/boot/environment.h`、`src/boot/environment.c`
+- x86 boot environment overlay：`include/arch/x86_64/boot/environment.h`
+- EFI provider：`src/arch/x86_64/boot/efi/environment.c`
 - 早期页表：`src/arch/x86_64/boot/early_pagetable.c`
 - 汇编跳转：`src/arch/x86_64/boot/entry.S`
 - 内核主函数：`src/arch/x86_64/main.c`

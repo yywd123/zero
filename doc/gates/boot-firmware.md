@@ -6,33 +6,64 @@ bootstrap 的当前正式发布边界。这里的“通过”要求固件 ABI �
 
 ## 已闭合的代码不变量
 
-- EFI system table、boot services、runtime services 和 loaded-image protocol 的关键字段均有
-  编译期 ABI offset 断言。入口在使用固件服务前校验 image handle、table signature、table
-  size 和必要服务指针。
+- `boot_env`状态机、scoped transaction、normalized memory contract和resource ledger位于
+  `include/boot/environment.h`与`src/boot/environment.c`。通用头通过`#include_next`
+  加载`include/arch/x86_64/boot/environment.h`中的x86/UEFI requirements profile、provider-private
+  milestone aliases和AP resource aliases；通用core不包含x86、UEFI、AP或512 GiB policy。
+- EFI system table、boot services、runtime services和loaded-image protocol的关键字段均有
+  编译期ABI offset断言。Provider在使用固件服务前校验image handle、table pointer、signature和
+  table size，并通过`OpenProtocol`取得Loaded Image；当前没有逐项NULL检查每个必要service entry。
 - `_start` 只负责把 UEFI Microsoft x64 ABI 的 `RCX/RDX` 与注入的 `_DYNAMIC/image_base`
   交给 `EFIAPI kernel_entry`；内核 authority 在入口校验后立即固化。当前构建使用 PIC small
   model，避免 large-model GOT 序列绕过项目仅支持的 `R_X86_64_RELATIVE` 重定位模型。
 - early page table 明确只导入 firmware `root[0]` 的低 512 GiB identity window。固件可保留
   其他 lower-half root 中的 reserved/MMIO 映射，但它们不会被静默导入。所有新建 page-table
   page 都限制在该窗口，PGD 还额外限制在 4 GiB 以下以满足 AP trampoline 的 32-bit CR3。
-- ExitBootServices 使用有界 buffer growth 和 `EFI_INVALID_PARAMETER` map-key retry。最后一次
-  `GetMemoryMap` 到 `ExitBootServices` 之间不再分配；失败达到上限后 fail-stop。
+- `boot_env_begin()`固定x86/UEFI requirements profile，拒绝空required mask、分类重叠、未知bit、
+  capability缺失和architecture prerequisite缺失。当前provider在begin前浅层验证CR3、root[0] present及
+  其直接子表地址，并假设整个root[0]页表树可按物理地址identity-read；preliminary memory map只证明
+  manageable/runtime range位于512 GiB bootstrap window内，不证明每页实际present-mapped。
+- EFI `LoadOptions`按bounded UCS-2处理；所有surrogate code unit（包括合法UTF-16 surrogate pair）均拒绝。
+  UTF-8命令行与RSDP在begin前复制到页独占persistent backing，ACPI和正常内核不保存EFI source pointer。
+- boot-owned resource ledger使用固定4096条`.bss` backing和稳定`resource_id`，覆盖kernel image、命令行、
+  RSDP、final-map buffer、early page-table和两个独立AP固定页。重叠、溢出和容量耗尽均fail-stop。
+  当前ledger与normalized memory view相互独立；provider尚未按ledger边界split/overlay EFI descriptor，
+  而是把`EfiLoaderCode/EfiLoaderData`整体粗粒度标记为kernel-owned。
+- Final memory-map buffer在early paging snapshot前以16 MiB固定页独占backing分配并登记。Allocation seal后
+  所有Boot Services allocation路径关闭；`EFI_BUFFER_TOO_SMALL`直接失败，不在final map capture期间扩容。
+  ExitBootServices仍执行有界`EFI_INVALID_PARAMETER` map-key retry。
 - `SetVirtualAddressMap` 使用固件返回的原始 descriptor 顺序。只有带
   `EFI_MEMORY_RUNTIME` 的 descriptor 获得 higher-half `VirtualStart`，其他 descriptor 必须为
   0。usable RAM 与 runtime range 若超出 bootstrap direct map 会明确拒绝；reserved/MMIO 高
   descriptor 可以保留但不能被 allocator 导入。
-- arch pmem 从 `physical_start` 构造 Zero 自己的 direct-map 地址，不再把 UEFI
+- EFI provider把descriptor翻译为provider-neutral memory entry；generic和arch PMEM不包含EFI ABI。
+  arch pmem 从 `physical_start` 构造 Zero 自己的 direct-map 地址，不再把 UEFI
   `VirtualStart` 错当作普通 RAM 地址。SetVirtualAddressMap 后的 EFI pointer 同时接受 identity
-  physical 和已转换的 higher-half runtime 形式，并在访问 ACPI configuration table 前归一化。
+  physical 和已转换的 higher-half runtime 形式；EFI configuration-table discovery只存在于provider
+  的pre-higher-half begin-time capture路径。此时Zero尚未安装自己的higher-half页表，configuration
+  table的`VendorTable`直接按EFI提供的物理地址消费，不执行内核higher-half pointer normalization。
 - RSDP 在交给 uACPI 前验证 `"RSD PTR "` signature、revision、declared length、v1 checksum
   和 extended checksum。uACPI 启用 bad checksum fatal、bad expected-signature fatal 和
   proactive checksum，坏固件表不能降级进入 namespace/device discovery。
+- ACPI只通过scoped boot-env firmware-table callback取得persistent RSDP view；该handoff completion表示
+  RSDP已导入ACPI模块，不表示`uacpi_initialize()`已在callback内完成。ACPI目录不再包含EFI头、访问
+  `g_efi_system_table`、扫描configuration table或维护第二份`g_rsdp_phys`状态。
+- Firmware-table、memory、canonical mapping、full publication和deferred reclaim均为single-shot callback
+  transaction。Page allocator是同步brokerage transaction，core拒绝嵌套并在seal后关闭，但allocator ops
+  本身当前没有scope token强制撤销，调用方不得保存callback参数。
+- PMEM withheld index执行`ITERABLE -> INTERNAL_ONLY -> RELEASED`。当前provider把所有低于512 GiB的
+  manageable descriptor标记为`BOOT_MEMORY_BOOTSTRAP_MAPPED`，这是对firmware root[0]覆盖的支持假设，
+  不是逐range mapping-membership证明；真正mapping-aware staged publication仍未闭合。
 - ACPI runtime event 仍冻结：项目没有调用 `uacpi_finalize_gpe_initialization()`，deferred work
   接口稳定返回 `UNIMPLEMENTED`，因此 GPE/Notify 不属于 Phase 2 能力。namespace 初始化所需
   mutex/event 只提供当前同步语义；实现可 drain worker 前不得发布 runtime event API。
 - AP bootstrap image 必须不超过一个 4 KiB executable page；参数 offset 与两页保留窗口有
   编译期断言。AP readiness 使用 release/acquire 发布，code copy 完成后 trampoline 页收紧为
   RX，再发送 INIT/SIPI。
+- Early machine probe只负责校验和填充`g_machine_conf`，不输出独立`machine_features`段。正常启动在
+  AP readiness完成后调用`boot_dump_print()`，以人类可读分组标题配合版本化`boot_dump.v1 key=value`
+  records统一输出CPU、paging、memory/cache、ACPI、IOMMU和PCI事实；runner/build/test metadata使用同一
+  schema family，但不再伪装成纯机器证据。
 
 ## 异常输入证据
 
@@ -42,11 +73,14 @@ host 合成测试覆盖：
 - EFI runtime map 保持 descriptor 顺序、非 runtime VirtualStart 清零、runtime 地址转换；
 - usable/runtime range 超 direct-map window 明确返回 `-ERANGE`；
 - descriptor stride、地址、页数和物理地址宽度溢出继续由 pmem validator 覆盖。
+- strict UCS-2 surrogate拒绝、boot-env requirements、scoped capability过期、single-shot completion、
+  ledger overlap/容量耗尽、allocation seal和resource release stage。
+- withheld memory iterator关闭、未建立direct map时拒绝发布和空索引exactly-once完成。
 
-Debug host 当前通过 12/12 测试组。
+Debug host当前通过仓库全部host测试组；GCC和Clang都必须通过。
 
-隔离的 q35 OVMF、4 vCPU、seed=3、2 iterations QEMU matrix 已通过：27 项 guest
-integration test 为 0 failure，AP 0-3 均完成启动，buddy 页计数 `131/131` 闭合。日志同时证明
+隔离的 q35 OVMF、4 vCPU、seed=3、2 iterations active QEMU matrix 已通过：每轮54项、
+共执行108项，0 skip/failure，AP 0-3均完成启动，buddy页计数`137/137`闭合。日志同时证明
 strict ACPI policy 成功加载 RSDP/XSDT/DSDT/FADT/MADT/HPET/MCFG，namespace 初始化和静态
 device discovery 完成。
 
@@ -57,6 +91,9 @@ device discovery 完成。
   替代固件缺陷记录。
 - Phase 2 明确不支持 usable RAM 或 EFI runtime range 位于 512 GiB 以上。高 reserved/MMIO
   descriptor 本身允许存在，但只有经过各设备资源窗口校验的范围才能访问。
+- 仍需实现firmware root[0]实际mapping-membership snapshot，才能证明所有标记为
+  `BOOT_MEMORY_BOOTSTRAP_MAPPED`的manageable range确实已被early sparse direct map导入。
+- 仍需实现ledger overlay/splitting，才能用精确boot-owned extent覆盖EFI raw descriptor的粗粒度owner。
 
 ## 验证命令
 

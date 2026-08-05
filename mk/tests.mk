@@ -60,6 +60,7 @@ check-repository-static: check-abi-namespace check-device-v1-source-manifest \
 		check-vtd-capability-source \
 		check-integration-vector-budget \
 		check-efi-relocator-source \
+		check-boot-env-boundary \
 		check-production-profile-source \
 		check-device-boundaries check-integration-layout check-integration-catalog \
 		check-public-headers check-production-includes check-repository-layout
@@ -101,6 +102,9 @@ check-integration-vector-budget:
 
 check-efi-relocator-source:
 	@python3 scripts/check-efi-relocator-source.py
+
+check-boot-env-boundary:
+	@python3 scripts/check-boot-env-boundary.py
 
 check-production-profile-source:
 	@python3 scripts/check-production-profile-source.py

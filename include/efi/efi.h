@@ -8,9 +8,6 @@ typedef void *efi_handle_t;
 typedef void *efi_event_t;
 typedef uint64_t efi_status_t;
 
-/* Normalize an identity or kernel higher-half EFI pointer to a physical address. */
-uintptr_t efi_pointer_to_physical(const void *pointer);
-
 #define EFI_SYSTEM_TABLE_SIGNATURE 0x5453595320494249ULL
 #define EFI_BOOT_SERVICES_SIGNATURE 0x56524553544f4f42ULL
 #define EFI_RUNTIME_SERVICES_SIGNATURE 0x56524553544e5552ULL
@@ -125,7 +122,7 @@ typedef struct {
 
 	efi_status_t(EFIAPI *allocate_pages)(enum efi_allocation_type_t type, enum efi_memory_type_t memory_type, uint64_t count, void **buffer);
 
-	void *unused1;
+	efi_status_t(EFIAPI *free_pages)(void *buffer, uint64_t count);
 
 	efi_status_t(EFIAPI *get_memory_map)(uint64_t *size, efi_memory_descriptor_t *map, uint64_t *map_key, uint64_t *descriptor_size, uint32_t *descriptor_version);
 	efi_status_t(EFIAPI *allocate_pool)(enum efi_memory_type_t type, uint64_t size, void **buffer);
@@ -264,6 +261,8 @@ typedef struct {
  */
 static_assert(offsetof(efi_boot_services_t, allocate_pages) == 40,
 	"EFI_BOOT_SERVICES AllocatePages ABI offset changed");
+static_assert(offsetof(efi_boot_services_t, free_pages) == 48,
+	"EFI_BOOT_SERVICES FreePages ABI offset changed");
 static_assert(offsetof(efi_boot_services_t, get_memory_map) == 56,
 	"EFI_BOOT_SERVICES GetMemoryMap ABI offset changed");
 static_assert(offsetof(efi_boot_services_t, exit_boot_services) == 232,
@@ -316,6 +315,3 @@ static_assert(offsetof(efi_loaded_image_protocol_t, image_size) == 72,
 	{0xeb9d2d30, 0x2d88, 0x11d3, {0x9a, 0x16, 0x00, 0x90, 0x27, 0x3f, 0xc1, 0x4d}}
 #define EFI_ACPI_2_TABLE_GUID                                                  \
 	{0x8868e871, 0xe4f1, 0x11d3, {0xbc, 0x22, 0x00, 0x80, 0xc7, 0x3c, 0x88, 0x81}}
-
-extern efi_system_table_t *g_efi_system_table;
-extern efi_handle_t g_efi_image_handle;

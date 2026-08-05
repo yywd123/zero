@@ -60,9 +60,9 @@ main = (ROOT / "src/arch/x86_64/main.c").read_text()
 if "device_claim_profile_ahci" in main:
     raise SystemExit("VT-d capability gate: production main publishes AHCI")
 
-evidence = (ROOT / "src/arch/x86_64/kernel/machine_evidence.c").read_text()
+dump_source = (ROOT / "src/arch/x86_64/kernel/boot_dump.c").read_text()
 for required in ("implementation=capability-only", "translation=disabled"):
-    if required not in evidence:
-        raise SystemExit(f"VT-d capability gate: evidence misses {required!r}")
+    if required not in dump_source:
+        raise SystemExit(f"VT-d capability gate: boot dump misses {required!r}")
 
 print("VT-d capability gate: read-only discovery and AHCI quarantine PASS")
