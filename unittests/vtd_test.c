@@ -12,6 +12,52 @@ static int table_page_freed;
 static int table_page_fail_after = -1;
 static int table_writeback_count;
 static int table_writeback_fail_after = -1;
+static uint8_t activation_events[DMAR_MAX_DRHDS * 6];
+static size_t activation_event_count;
+static int activation_fail_event = -1;
+
+static int activation_event(uint8_t phase, size_t unit) {
+	if(activation_fail_event >= 0
+			&& activation_event_count == (size_t)activation_fail_event)
+		return -EIO;
+	activation_events[activation_event_count++] = phase * 8 + unit;
+	return 0;
+}
+
+static int activation_fault_ready(void *private, size_t unit) {
+	(void)private;
+	return activation_event(0, unit);
+}
+
+static int activation_install_root(void *private, size_t unit,
+	uintptr_t root_physical) {
+	const vtd_table_storage_t *storage = private;
+	if(root_physical != storage->physical[unit][0]) return -EINVAL;
+	return activation_event(1, unit);
+}
+
+static int activation_invalidate_context(void *private, size_t unit) {
+	(void)private;
+	return activation_event(2, unit);
+}
+
+static int activation_invalidate_iotlb(void *private, size_t unit) {
+	(void)private;
+	return activation_event(3, unit);
+}
+
+static int activation_enable_translation(void *private, size_t unit) {
+	(void)private;
+	return activation_event(4, unit);
+}
+
+static int activation_translation_enabled(void *private, size_t unit,
+	bool *enabled) {
+	(void)private;
+	int ret = activation_event(5, unit);
+	if(ret == 0) *enabled = true;
+	return ret;
+}
 
 static int table_writeback(void *private, const void *virtual_address,
 	size_t size) {
@@ -227,6 +273,42 @@ bool vtd_test(void) {
 		&& memcmp(&unchanged_publication, &expected_publication,
 			sizeof(unchanged_publication)) == 0);
 	table_writeback_fail_after = -1;
+	vtd_activation_backend_t activation_backend = {
+		.fault_ready = activation_fault_ready,
+		.install_root = activation_install_root,
+		.invalidate_context = activation_invalidate_context,
+		.invalidate_iotlb = activation_invalidate_iotlb,
+		.enable_translation = activation_enable_translation,
+		.translation_enabled = activation_translation_enabled,
+		.private = &storage,
+	};
+	vtd_activation_receipt_t activation_receipt;
+	activation_event_count = 0;
+	activation_fail_event = -1;
+	TEST_CHECK(vtd_activate_published_tables(&plan, &storage, &publication,
+		&activation_backend, &activation_receipt) == 0);
+	TEST_CHECK(activation_event_count == 12
+		&& activation_receipt.fault_ready_mask == 0x3
+		&& activation_receipt.root_installed_mask == 0x3
+		&& activation_receipt.context_invalidated_mask == 0x3
+		&& activation_receipt.iotlb_invalidated_mask == 0x3
+		&& activation_receipt.translation_enabled_mask == 0x3
+		&& !activation_receipt.quarantine_required);
+	for(size_t phase = 0; phase < 6; ++phase)
+		for(size_t unit = 0; unit < 2; ++unit)
+			TEST_CHECK(activation_events[phase * 2 + unit]
+				== phase * 8 + unit);
+	activation_event_count = 0;
+	activation_fail_event = 3;
+	TEST_CHECK(vtd_activate_published_tables(&plan, &storage, &publication,
+		&activation_backend, &activation_receipt) == -EIO);
+	TEST_CHECK(activation_receipt.fault_ready_mask == 0x3
+		&& activation_receipt.root_installed_mask == 0x1
+		&& activation_receipt.context_invalidated_mask == 0
+		&& activation_receipt.iotlb_invalidated_mask == 0
+		&& activation_receipt.translation_enabled_mask == 0
+		&& activation_receipt.quarantine_required);
+	activation_fail_event = -1;
 	vtd_table_storage_release(&table_allocator, &storage);
 	TEST_CHECK(table_page_freed == VTD_BLOCKED_TABLE_PAGES * 2);
 	table_page_allocated = 0;

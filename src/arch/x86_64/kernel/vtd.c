@@ -352,6 +352,66 @@ int vtd_table_image_publish(const vtd_activation_plan_t *plan,
 	return 0;
 }
 
+static int vtd_activation_fail(vtd_activation_receipt_t *receipt,
+		vtd_activation_receipt_t *result, int error) {
+	result->quarantine_required = result->root_installed_mask != 0;
+	*receipt = *result;
+	return error;
+}
+
+int vtd_activate_published_tables(const vtd_activation_plan_t *plan,
+		const vtd_table_storage_t *storage,
+		const vtd_table_publication_t *publication,
+		const vtd_activation_backend_t *backend,
+		vtd_activation_receipt_t *receipt) {
+	if(!publication || !backend || !backend->fault_ready
+			|| !backend->install_root || !backend->invalidate_context
+			|| !backend->invalidate_iotlb || !backend->enable_translation
+			|| !backend->translation_enabled || !receipt)
+		return -EINVAL;
+	int ret = vtd_table_storage_validate(plan, storage);
+	if(ret != 0) return ret;
+	if(publication->unit_count != plan->unit_count) return -EINVAL;
+	for(size_t unit = 0; unit < plan->unit_count; ++unit)
+		if(!publication->unit_published[unit]) return -EINVAL;
+
+	vtd_activation_receipt_t result = {.unit_count = plan->unit_count};
+	for(size_t unit = 0; unit < plan->unit_count; ++unit) {
+		ret = backend->fault_ready(backend->private, unit);
+		if(ret != 0) return vtd_activation_fail(receipt, &result, ret);
+		result.fault_ready_mask |= UINT32_C(1) << unit;
+	}
+	for(size_t unit = 0; unit < plan->unit_count; ++unit) {
+		ret = backend->install_root(backend->private, unit,
+			storage->physical[unit][0]);
+		if(ret != 0) return vtd_activation_fail(receipt, &result, ret);
+		result.root_installed_mask |= UINT32_C(1) << unit;
+	}
+	for(size_t unit = 0; unit < plan->unit_count; ++unit) {
+		ret = backend->invalidate_context(backend->private, unit);
+		if(ret != 0) return vtd_activation_fail(receipt, &result, ret);
+		result.context_invalidated_mask |= UINT32_C(1) << unit;
+	}
+	for(size_t unit = 0; unit < plan->unit_count; ++unit) {
+		ret = backend->invalidate_iotlb(backend->private, unit);
+		if(ret != 0) return vtd_activation_fail(receipt, &result, ret);
+		result.iotlb_invalidated_mask |= UINT32_C(1) << unit;
+	}
+	for(size_t unit = 0; unit < plan->unit_count; ++unit) {
+		ret = backend->enable_translation(backend->private, unit);
+		if(ret != 0) return vtd_activation_fail(receipt, &result, ret);
+	}
+	for(size_t unit = 0; unit < plan->unit_count; ++unit) {
+		bool enabled = false;
+		ret = backend->translation_enabled(backend->private, unit, &enabled);
+		if(ret != 0) return vtd_activation_fail(receipt, &result, ret);
+		if(!enabled) return vtd_activation_fail(receipt, &result, -EIO);
+		result.translation_enabled_mask |= UINT32_C(1) << unit;
+	}
+	*receipt = result;
+	return 0;
+}
+
 void vtd_runtime_plan(const dmar_topology_t *topology,
 		const dmar_capability_snapshot_t *capabilities,
 		const pci_topology_view_t *pci) {

@@ -97,6 +97,26 @@ typedef struct vtd_table_publication {
 	bool unit_published[DMAR_MAX_DRHDS];
 } vtd_table_publication_t;
 
+typedef struct vtd_activation_backend {
+	int (*fault_ready)(void *private, size_t unit);
+	int (*install_root)(void *private, size_t unit, uintptr_t root_physical);
+	int (*invalidate_context)(void *private, size_t unit);
+	int (*invalidate_iotlb)(void *private, size_t unit);
+	int (*enable_translation)(void *private, size_t unit);
+	int (*translation_enabled)(void *private, size_t unit, bool *enabled);
+	void *private;
+} vtd_activation_backend_t;
+
+typedef struct vtd_activation_receipt {
+	uint8_t unit_count;
+	uint32_t fault_ready_mask;
+	uint32_t root_installed_mask;
+	uint32_t context_invalidated_mask;
+	uint32_t iotlb_invalidated_mask;
+	uint32_t translation_enabled_mask;
+	bool quarantine_required;
+} vtd_activation_receipt_t;
+
 typedef enum vtd_plan_state {
 	VTD_PLAN_UNAVAILABLE,
 	VTD_PLAN_READY,
@@ -120,6 +140,11 @@ int vtd_table_image_publish(const vtd_activation_plan_t *plan,
 	const vtd_table_storage_t *storage,
 	const vtd_table_publisher_t *publisher,
 	vtd_table_publication_t *publication);
+int vtd_activate_published_tables(const vtd_activation_plan_t *plan,
+	const vtd_table_storage_t *storage,
+	const vtd_table_publication_t *publication,
+	const vtd_activation_backend_t *backend,
+	vtd_activation_receipt_t *receipt);
 
 void vtd_runtime_plan(const dmar_topology_t *topology,
 	const dmar_capability_snapshot_t *capabilities,
