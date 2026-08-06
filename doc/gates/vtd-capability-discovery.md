@@ -24,7 +24,8 @@ hardware capability snapshot，不建立DMA containment。
   全零blocked second-level root。该image未writeback、未安装到`RTADDR`且未执行invalidation，不能作为硬件已阻断DMA的证据。
 - Host-only publication transaction对noncoherent unit按blocked root、context tables、root table顺序执行可注入writeback，
   并只在全部unit成功后发布结果；它不包含IOMMU write-buffer flush、invalidation或任何MMIO write。
-- Host-only activation transaction已冻结fault readiness、root install、context invalidation、IOTLB invalidation、enable/readback的
+- Host-only activation transaction已冻结fault readiness、root install、`CAP.RWBF` write-buffer flush、context invalidation、
+  IOTLB invalidation、enable/readback的
   跨unit顺序和失败receipt；root install后的失败必须标记quarantine。当前没有production backend，因此仍无VT-d寄存器写入。
 - `ECAP.C=0`要求架构提供显式table cache maintenance。x86按synthetic CPUID policy选择`CLWB > CLFLUSHOPT > CLFLUSH`，
   range helper执行overflow-safe cache-line遍历和前后`SFENCE`；BSP发布选择，所有AP必须证明兼容。若method不可用则发布

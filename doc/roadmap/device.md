@@ -138,7 +138,8 @@ blocked second-level root、全部context table、最后root table的依赖顺�
 result。该transaction尚未执行IOMMU write-buffer flush、context/IOTLB invalidation或寄存器安装，production也仍不调用。
 
 Published image之上现有host-only activation sequencing transaction，冻结跨unit全局phase：全部fault handling ready、全部
-root install、全部context invalidation、全部IOTLB invalidation，最后逐unit enable translation并readback。root install前失败
+root install、按`CAP.RWBF`完成全部必要write-buffer flush、全部context invalidation、全部IOTLB invalidation，最后向全部unit
+发enable translation并统一readback。root install前失败
 可作为未激活失败返回；任一root安装后失败的receipt必须设置`quarantine_required`并保留各phase完成mask，禁止伪装成已回滚。
 当前backend仍为测试注入，不包含真实MMIO、timeout、write-buffer flush或fault record持久化。
 

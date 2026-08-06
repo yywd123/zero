@@ -12,7 +12,7 @@ static int table_page_freed;
 static int table_page_fail_after = -1;
 static int table_writeback_count;
 static int table_writeback_fail_after = -1;
-static uint8_t activation_events[DMAR_MAX_DRHDS * 6];
+static uint8_t activation_events[DMAR_MAX_DRHDS * 7];
 static size_t activation_event_count;
 static int activation_fail_event = -1;
 
@@ -38,25 +38,30 @@ static int activation_install_root(void *private, size_t unit,
 
 static int activation_invalidate_context(void *private, size_t unit) {
 	(void)private;
-	return activation_event(2, unit);
+	return activation_event(3, unit);
 }
 
 static int activation_invalidate_iotlb(void *private, size_t unit) {
 	(void)private;
-	return activation_event(3, unit);
+	return activation_event(4, unit);
 }
 
 static int activation_enable_translation(void *private, size_t unit) {
 	(void)private;
-	return activation_event(4, unit);
+	return activation_event(5, unit);
 }
 
 static int activation_translation_enabled(void *private, size_t unit,
 	bool *enabled) {
 	(void)private;
-	int ret = activation_event(5, unit);
+	int ret = activation_event(6, unit);
 	if(ret == 0) *enabled = true;
 	return ret;
+}
+
+static int activation_flush_write_buffer(void *private, size_t unit) {
+	(void)private;
+	return activation_event(2, unit);
 }
 
 static int table_writeback(void *private, const void *virtual_address,
@@ -276,6 +281,7 @@ bool vtd_test(void) {
 	vtd_activation_backend_t activation_backend = {
 		.fault_ready = activation_fault_ready,
 		.install_root = activation_install_root,
+		.flush_write_buffer = activation_flush_write_buffer,
 		.invalidate_context = activation_invalidate_context,
 		.invalidate_iotlb = activation_invalidate_iotlb,
 		.enable_translation = activation_enable_translation,
@@ -287,23 +293,25 @@ bool vtd_test(void) {
 	activation_fail_event = -1;
 	TEST_CHECK(vtd_activate_published_tables(&plan, &storage, &publication,
 		&activation_backend, &activation_receipt) == 0);
-	TEST_CHECK(activation_event_count == 12
+	TEST_CHECK(activation_event_count == 14
 		&& activation_receipt.fault_ready_mask == 0x3
 		&& activation_receipt.root_installed_mask == 0x3
+		&& activation_receipt.write_buffer_flushed_mask == 0x3
 		&& activation_receipt.context_invalidated_mask == 0x3
 		&& activation_receipt.iotlb_invalidated_mask == 0x3
 		&& activation_receipt.translation_enabled_mask == 0x3
 		&& !activation_receipt.quarantine_required);
-	for(size_t phase = 0; phase < 6; ++phase)
+	for(size_t phase = 0; phase < 7; ++phase)
 		for(size_t unit = 0; unit < 2; ++unit)
 			TEST_CHECK(activation_events[phase * 2 + unit]
 				== phase * 8 + unit);
 	activation_event_count = 0;
-	activation_fail_event = 3;
+	activation_fail_event = 5;
 	TEST_CHECK(vtd_activate_published_tables(&plan, &storage, &publication,
 		&activation_backend, &activation_receipt) == -EIO);
 	TEST_CHECK(activation_receipt.fault_ready_mask == 0x3
-		&& activation_receipt.root_installed_mask == 0x1
+		&& activation_receipt.root_installed_mask == 0x3
+		&& activation_receipt.write_buffer_flushed_mask == 0x1
 		&& activation_receipt.context_invalidated_mask == 0
 		&& activation_receipt.iotlb_invalidated_mask == 0
 		&& activation_receipt.translation_enabled_mask == 0

@@ -100,6 +100,7 @@ typedef struct vtd_table_publication {
 typedef struct vtd_activation_backend {
 	int (*fault_ready)(void *private, size_t unit);
 	int (*install_root)(void *private, size_t unit, uintptr_t root_physical);
+	int (*flush_write_buffer)(void *private, size_t unit);
 	int (*invalidate_context)(void *private, size_t unit);
 	int (*invalidate_iotlb)(void *private, size_t unit);
 	int (*enable_translation)(void *private, size_t unit);
@@ -111,6 +112,7 @@ typedef struct vtd_activation_receipt {
 	uint8_t unit_count;
 	uint32_t fault_ready_mask;
 	uint32_t root_installed_mask;
+	uint32_t write_buffer_flushed_mask;
 	uint32_t context_invalidated_mask;
 	uint32_t iotlb_invalidated_mask;
 	uint32_t translation_enabled_mask;
