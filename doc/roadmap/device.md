@@ -147,6 +147,10 @@ Fault readiness现先建立固定容量、append-only的raw fault log底座：�
 register base、timestamp和硬件原始128-bit record。日志满或sequence耗尽后进入sticky overflow/fail-stop状态，不覆盖旧证据。
 当前尚未连接VT-d fault interrupt、`FSTS`/record drain、requester/IOVA解码或claim generation，因此仍不能声明fault handling ready。
 
+Raw log之上现有可注入fault drain transaction：按unit的capability记录数逐槽读取，只有raw record成功持久化后才允许ack对应
+硬件槽；读取、日志容量或ack任一步失败都返回`fail_stop_required`和已inspect/persist/ack计数。当前valid-bit判定和ack仍由
+host backend注入，尚未连接真实fault register或中断。
+
 只实现上述ICH9 AHCI单扇区只读consumer闭环所需机制：
 
 - DMA object、page pin accounting、direction、bounded scatter/gather和owner/claim generation绑定。

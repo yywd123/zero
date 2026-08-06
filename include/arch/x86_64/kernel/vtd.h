@@ -138,6 +138,21 @@ typedef struct vtd_fault_log {
 	vtd_fault_record_t records[VTD_FAULT_LOG_CAPACITY];
 } vtd_fault_log_t;
 
+typedef struct vtd_fault_drain_backend {
+	int (*read_record)(void *private, size_t unit, size_t record,
+		bool *present, uint64_t *raw_low, uint64_t *raw_high);
+	int (*ack_record)(void *private, size_t unit, size_t record,
+		uint64_t raw_low, uint64_t raw_high);
+	void *private;
+} vtd_fault_drain_backend_t;
+
+typedef struct vtd_fault_drain_receipt {
+	uint16_t inspected;
+	uint16_t persisted;
+	uint16_t acknowledged;
+	bool fail_stop_required;
+} vtd_fault_drain_receipt_t;
+
 typedef enum vtd_plan_state {
 	VTD_PLAN_UNAVAILABLE,
 	VTD_PLAN_READY,
@@ -172,6 +187,10 @@ int vtd_fault_log_append(vtd_fault_log_t *log,
 	uint64_t raw_low, uint64_t raw_high);
 const vtd_fault_record_t *vtd_fault_log_at(const vtd_fault_log_t *log,
 	size_t index);
+int vtd_fault_drain_unit(vtd_fault_log_t *log,
+	const vtd_activation_plan_t *plan, size_t unit, uint64_t timestamp_ns,
+	const vtd_fault_drain_backend_t *backend,
+	vtd_fault_drain_receipt_t *receipt);
 
 void vtd_runtime_plan(const dmar_topology_t *topology,
 	const dmar_capability_snapshot_t *capabilities,

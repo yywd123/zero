@@ -455,6 +455,49 @@ const vtd_fault_record_t *vtd_fault_log_at(const vtd_fault_log_t *log,
 	return log && index < log->count ? &log->records[index] : NULL;
 }
 
+int vtd_fault_drain_unit(vtd_fault_log_t *log,
+		const vtd_activation_plan_t *plan, size_t unit, uint64_t timestamp_ns,
+		const vtd_fault_drain_backend_t *backend,
+		vtd_fault_drain_receipt_t *receipt) {
+	if(!log || !plan || unit >= plan->unit_count || !backend
+			|| !backend->read_record || !backend->ack_record || !receipt)
+		return -EINVAL;
+	vtd_fault_drain_receipt_t result = {0};
+	for(size_t record = 0; record < plan->units[unit].fault_record_count;
+			record++) {
+		bool present = false;
+		uint64_t raw_low = 0;
+		uint64_t raw_high = 0;
+		int ret = backend->read_record(backend->private, unit, record,
+			&present, &raw_low, &raw_high);
+		if(ret != 0) {
+			result.fail_stop_required = true;
+			*receipt = result;
+			return ret;
+		}
+		result.inspected++;
+		if(!present) continue;
+		ret = vtd_fault_log_append(log, plan, unit, timestamp_ns,
+			raw_low, raw_high);
+		if(ret != 0) {
+			result.fail_stop_required = true;
+			*receipt = result;
+			return ret;
+		}
+		result.persisted++;
+		ret = backend->ack_record(backend->private, unit, record,
+			raw_low, raw_high);
+		if(ret != 0) {
+			result.fail_stop_required = true;
+			*receipt = result;
+			return ret;
+		}
+		result.acknowledged++;
+	}
+	*receipt = result;
+	return 0;
+}
+
 void vtd_runtime_plan(const dmar_topology_t *topology,
 		const dmar_capability_snapshot_t *capabilities,
 		const pci_topology_view_t *pci) {

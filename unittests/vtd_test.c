@@ -15,6 +15,30 @@ static int table_writeback_fail_after = -1;
 static uint8_t activation_events[DMAR_MAX_DRHDS * 7];
 static size_t activation_event_count;
 static int activation_fail_event = -1;
+static uint16_t fault_present_mask;
+static int fault_ack_count;
+static int fault_ack_fail_after = -1;
+
+static int fault_read_record(void *private, size_t unit, size_t record,
+	bool *present, uint64_t *raw_low, uint64_t *raw_high) {
+	(void)private;
+	*present = (fault_present_mask & BIT(record)) != 0;
+	*raw_low = ((uint64_t)unit << 32) | record;
+	*raw_high = UINT64_C(0x8000000000000000) | record;
+	return 0;
+}
+
+static int fault_ack_record(void *private, size_t unit, size_t record,
+	uint64_t raw_low, uint64_t raw_high) {
+	(void)private;
+	if(raw_low != (((uint64_t)unit << 32) | record)
+			|| raw_high != (UINT64_C(0x8000000000000000) | record))
+		return -EINVAL;
+	if(fault_ack_fail_after >= 0 && fault_ack_count >= fault_ack_fail_after)
+		return -EIO;
+	fault_ack_count++;
+	return 0;
+}
 
 static int activation_event(uint8_t phase, size_t unit) {
 	if(activation_fail_event >= 0
@@ -335,6 +359,30 @@ bool vtd_test(void) {
 		== -ENOSPC && fault_log.overflowed
 		&& fault_log.count == VTD_FAULT_LOG_CAPACITY
 		&& vtd_fault_log_at(&fault_log, VTD_FAULT_LOG_CAPACITY) == NULL);
+	vtd_fault_log_init(&fault_log);
+	vtd_fault_drain_backend_t fault_backend = {
+		.read_record = fault_read_record,
+		.ack_record = fault_ack_record,
+	};
+	vtd_fault_drain_receipt_t fault_receipt;
+	fault_present_mask = BIT(0) | BIT(2);
+	fault_ack_count = 0;
+	fault_ack_fail_after = -1;
+	TEST_CHECK(vtd_fault_drain_unit(&fault_log, &plan, 0, 5678,
+		&fault_backend, &fault_receipt) == 0);
+	TEST_CHECK(fault_receipt.inspected == plan.units[0].fault_record_count
+		&& fault_receipt.persisted == 2 && fault_receipt.acknowledged == 2
+		&& !fault_receipt.fail_stop_required && fault_log.count == 2
+		&& fault_ack_count == 2);
+	vtd_fault_log_init(&fault_log);
+	fault_ack_count = 0;
+	fault_ack_fail_after = 1;
+	TEST_CHECK(vtd_fault_drain_unit(&fault_log, &plan, 0, 5678,
+		&fault_backend, &fault_receipt) == -EIO);
+	TEST_CHECK(fault_receipt.persisted == 2
+		&& fault_receipt.acknowledged == 1
+		&& fault_receipt.fail_stop_required && fault_log.count == 2);
+	fault_ack_fail_after = -1;
 	vtd_table_storage_release(&table_allocator, &storage);
 	TEST_CHECK(table_page_freed == VTD_BLOCKED_TABLE_PAGES * 2);
 	table_page_allocated = 0;

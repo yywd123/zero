@@ -29,6 +29,8 @@ hardware capability snapshot，不建立DMA containment。
   跨unit顺序和失败receipt；root install后的失败必须标记quarantine。当前没有production backend，因此仍无VT-d寄存器写入。
 - VT-d已有host-tested固定容量raw fault log，按sequence保存topology/unit/segment/register/timestamp和原始128-bit record，溢出
   sticky fail-stop且不覆盖旧证据；尚无fault interrupt或硬件record drain，因此activation的fault-ready backend仍未实现。
+- Host-only fault drain transaction强制先persist raw record再ack硬件槽，并在read/log/ack失败时发布fail-stop receipt；真实valid-bit、
+  `FSTS`和record ack backend仍未实现。
 - `ECAP.C=0`要求架构提供显式table cache maintenance。x86按synthetic CPUID policy选择`CLWB > CLFLUSHOPT > CLFLUSH`，
   range helper执行overflow-safe cache-line遍历和前后`SFENCE`；BSP发布选择，所有AP必须证明兼容。若method不可用则发布
   `state=rejected reason=cache-maintenance-unavailable`。
