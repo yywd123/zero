@@ -8,6 +8,7 @@
 - `review-standard.md`：代码结构、接口归属、命名、返回值、字符串、ownership、生命周期、锁、
   原子发布、内存、硬件、文档和验证的统一审查标准。
 - `phase-workflow.md`：从前置 Gate、架构讨论、ABI 文档、公共 header、实现到 milestone 的推进顺序。
+- `document-centered-development.md`：文档作为可审查契约、实现与文档双向同步，以及从文档追踪到代码和验证证据的方法。
 - `integration-test-authoring.md`：integration 测试的模块文件、suite/profile、backend、fixture、故障注入和
   资源闭合模板。
 - `device-subsystem-boundaries.md`：Active Experimental Device 的通用机制、具体profile、publication、

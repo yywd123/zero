@@ -1,7 +1,7 @@
 # SLUB 架构与演进约定
 
 本文记录 Zero 内核对象分配器的当前结构、对齐策略和后续扩容方向。它描述已经存在的
-实现边界，也约束 `TODO` 中“压力下使用更大连续 slab”的演进顺序。
+实现边界，也约束“压力下使用更大连续 slab”的后续演进顺序。
 
 ## 一、职责分层
 
@@ -55,7 +55,7 @@ slab 时保留该标志，完全空闲时先清除 `PG_SLUB` 和 union 私有元
 
 分配只访问 `partial_slabs` 的首项，不扫描已经满的 slab。新 slab 和由 full 返回的 slab
 都插入 partial 首部，使一段时间内的分配尽量集中在同一 backing slab。这样已经能取得
-TODO 所期待的一部分局部性收益，同时避免为了局部性立即申请高 order block。
+一部分局部性收益，同时避免为了局部性立即申请高 order block。
 
 `full_slabs` 仍保留显式成员关系，用于从 full 状态释放第一个对象时可靠迁回 partial，
 也便于后续统计压力和调试。
@@ -94,9 +94,9 @@ size 256  -> align 256, stride 256
 Linux 6.14 的 kmalloc 也采用“尺寸的最大 2 次幂因子”策略；但 Linux slab 的通用 align
 实现依赖位掩码型 `ALIGN()`，不能据此推导它支持 Zero 专用 cache 的任意整数对齐。
 
-## 四、压力下扩大 slab order
+## 四、后续演进：压力下扩大 slab order
 
-`TODO` 中的想法有价值，但高 order slab 同时有收益和成本：
+高 order slab 同时有收益和成本：
 
 可能收益：
 

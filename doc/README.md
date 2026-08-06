@@ -35,6 +35,7 @@ experimental namespace。
 - ABI 生命周期：`abi/lifecycle.md`
 - 历史 ABI checkpoint：`abi/checkpoints/`
 - Phase 推进流程：`engineering/phase-workflow.md`
+- 文档与实现双向约束：`engineering/document-centered-development.md`
 - 代码与文档 Review 规范：`engineering/review-standard.md`
 - 当前实现契约：`implementation/README.md`
 - 构建与硬件 Gate：`gates/README.md`

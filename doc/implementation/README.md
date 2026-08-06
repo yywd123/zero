@@ -6,7 +6,7 @@
 - `slub.md`：当前 SLUB ownership、状态和演进边界。
 - `x86-64-cpu-baseline.md`：当前 CPU 最低能力、可选特性和验证要求。
 
-Phase 6当前机制入口：
+当前机制与验证入口：
 
 - Wait operation、Waitset和Call/Completion当前事实：`../status/current.md`。
 - Waitset public/lifetime契约：`../abi/experimental/waitset-design.md`。

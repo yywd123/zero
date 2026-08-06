@@ -7,6 +7,8 @@
 - `cpu-interrupt.md`：APIC、interrupt frame、fatal stop 和 SMP interrupt。
 - `acpi-ioapic.md`：ACPI namespace、MADT 与 IOAPIC。
 - `ahci-boot-diagnostic.md`：AHCI 启动期诊断和 DMA quiescence。
+- `d2-ahci-dma-isolation.md`：VT-d/DMA isolation 的D2阶段边界和验收条件。
+- `vtd-capability-discovery.md`：VT-d capability-only discovery、表像和fault readiness边界。
 - `logging-diagnostics.md`：console、panic 和 bounded diagnostics。
 - 当前active/focused integration acceptance matrix：`../roadmap/testing.md#current-phase-acceptance-matrix`。
 - Phase 6 focused命令：`make run-qemu-phase6-waitset`与
