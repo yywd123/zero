@@ -71,6 +71,11 @@ typedef struct boot_memory_entry {
 	uint32_t attributes;
 } boot_memory_entry_t;
 
+typedef struct boot_mapping_range {
+	uintptr_t physical_start;
+	uint64_t page_count;
+} boot_mapping_range_t;
+
 typedef enum boot_resource_kind {
 	BOOT_RESOURCE_KERNEL_IMAGE,
 	BOOT_RESOURCE_COMMAND_LINE,
@@ -170,6 +175,8 @@ typedef struct boot_env_begin_input {
 } boot_env_begin_input_t;
 
 int boot_env_begin(const boot_env_begin_input_t *input);
+int boot_env_publish_bootstrap_mapping(const boot_mapping_range_t *ranges,
+	size_t range_count);
 const char *boot_env_command_line(size_t *out_length);
 int boot_env_with_firmware_tables(boot_firmware_table_consumer_t consume,
 	void *consumer_private);

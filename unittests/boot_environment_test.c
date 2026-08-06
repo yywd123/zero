@@ -10,6 +10,9 @@ typedef struct boot_env_test_context {
 	boot_query_scope_t *saved_memory_scope;
 	int memory_entries;
 	int nested_allocator_result;
+	int mapped_entries;
+	int unmapped_entries;
+	int owned_entries;
 } boot_env_test_context_t;
 
 static int prepare_calls;
@@ -27,7 +30,7 @@ static int for_each_memory(void *provider_private,
 	if(*(const uint64_t *)provider_private != PROVIDER_PRIVATE_MAGIC)
 		return -EINVAL;
 	boot_memory_entry_t entry = {
-		.physical_start = 0x100000,
+		.physical_start = 0x200000,
 		.page_count = 16,
 		.kind = BOOT_MEMORY_RAM,
 		.attributes = BOOT_MEMORY_MANAGEABLE,
@@ -92,10 +95,16 @@ static int page_allocator_consumer(void *consumer_private,
 static int count_memory_entry(void *callback_private,
 		const boot_memory_entry_t *entry) {
 	boot_env_test_context_t *context = callback_private;
-	if(entry->kind != BOOT_MEMORY_RAM
-			|| !(entry->attributes & BOOT_MEMORY_MANAGEABLE))
+	if(entry->kind != BOOT_MEMORY_RAM)
 		return -EINVAL;
 	context->memory_entries++;
+	if(entry->attributes & BOOT_MEMORY_BOOTSTRAP_MAPPED)
+		context->mapped_entries++;
+	else
+		context->unmapped_entries++;
+	if(entry->owner == BOOT_MEMORY_OWNER_KERNEL
+			&& !(entry->attributes & BOOT_MEMORY_MANAGEABLE))
+		context->owned_entries++;
 	return 0;
 }
 
@@ -193,12 +202,22 @@ bool boot_env_test(void) {
 	TEST_CHECK(boot_env_begin(&invalid_profile) == -ENOTSUP);
 	boot_env_test_reset();
 	TEST_CHECK(boot_env_begin(&input) == 0);
+	static const boot_mapping_range_t mappings[] = {
+		{ .physical_start = 0x200000, .page_count = 4 },
+		{ .physical_start = 0x208000, .page_count = 8 },
+	};
+	TEST_CHECK(boot_env_publish_bootstrap_mapping(mappings, 2) == 0);
+	TEST_CHECK(boot_env_publish_bootstrap_mapping(mappings, 2) == -EINVAL);
+	uint64_t owned_id;
+	TEST_CHECK(boot_env_resource_register(0x204000, 2,
+		BOOT_RESOURCE_PAGE_TABLE, BOOT_RESOURCE_NEVER_RECLAIM,
+		&owned_id) == 0);
 	provider_private = 0;
 	TEST_CHECK(boot_env_begin(&input) == -EINVAL);
 	size_t command_line_length;
 	TEST_CHECK(boot_env_command_line(&command_line_length) == command_line);
 	TEST_CHECK(command_line_length == 5);
-	TEST_CHECK(boot_env_test_resource_count() == 4);
+	TEST_CHECK(boot_env_test_resource_count() == 5);
 	const boot_resource_record_t *kernel = boot_env_test_resource(0);
 	const boot_resource_record_t *cmdline = boot_env_test_resource(1);
 	const boot_resource_record_t *firmware = boot_env_test_resource(2);
@@ -211,6 +230,7 @@ bool boot_env_test(void) {
 		&& firmware->kind == BOOT_RESOURCE_FIRMWARE_TABLE);
 	TEST_CHECK(final_map && final_map->resource_id == 4
 		&& final_map->kind == BOOT_RESOURCE_FINAL_MEMORY_MAP);
+	TEST_CHECK(owned_id == 5);
 
 	boot_env_test_context_t context = {
 		.expected_command_line = command_line,
@@ -219,6 +239,20 @@ bool boot_env_test(void) {
 	TEST_CHECK(boot_env_with_page_allocator(page_allocator_consumer,
 		&context) == 0);
 	TEST_CHECK(context.nested_allocator_result == -EBUSY);
+	uint64_t resource_id;
+	TEST_CHECK(boot_env_resource_register(0x300000, 1,
+		BOOT_RESOURCE_PAGE_TABLE, BOOT_RESOURCE_NEVER_RECLAIM,
+		&resource_id) == 0);
+	TEST_CHECK(resource_id == 6 && boot_env_test_resource_count() == 6);
+	uint64_t trampoline_id;
+	uint64_t parameter_id;
+	TEST_CHECK(boot_env_resource_register(0x302000, 1,
+		BOOT_RESOURCE_AP_TRAMPOLINE, BOOT_RESOURCE_AFTER_AP_STARTUP,
+		&trampoline_id) == 0);
+	TEST_CHECK(boot_env_resource_register(0x303000, 1,
+		BOOT_RESOURCE_AP_PARAMETER, BOOT_RESOURCE_AFTER_AP_STARTUP,
+		&parameter_id) == 0);
+	TEST_CHECK(boot_env_seal_allocations() == 0);
 	TEST_CHECK(boot_env_with_firmware_tables(firmware_table_consumer,
 		&context) == 0);
 	TEST_CHECK(context.nested_result == -EBUSY);
@@ -229,10 +263,14 @@ bool boot_env_test(void) {
 		BOOT_FIRMWARE_TABLE_ACPI_RSDP, &stale_view) == -EPERM);
 	prepare_calls = 0;
 	TEST_CHECK(boot_env_with_memory_entries(memory_consumer, &context) == 0);
-	TEST_CHECK(prepare_calls == 1 && context.memory_entries == 1);
+	TEST_CHECK(prepare_calls == 1);
+	TEST_CHECK(context.memory_entries == 4);
+	TEST_CHECK(context.mapped_entries == 2);
+	TEST_CHECK(context.unmapped_entries == 2);
+	TEST_CHECK(context.owned_entries == 1);
 	TEST_CHECK(boot_env_with_memory_entries(memory_consumer, &context)
 		== -EBUSY);
-	TEST_CHECK(prepare_calls == 1 && context.memory_entries == 1);
+	TEST_CHECK(prepare_calls == 1 && context.memory_entries == 4);
 	TEST_CHECK(boot_env_test_for_each_memory(context.saved_memory_scope,
 		count_memory_entry, &context) == -EPERM);
 	TEST_CHECK(boot_env_finalize() == -EINVAL);
@@ -254,20 +292,6 @@ bool boot_env_test(void) {
 	TEST_CHECK(boot_env_complete_deferred_reclaim(complete_success,
 		&completion_calls) == 0);
 	TEST_CHECK(completion_calls == 4);
-	uint64_t resource_id;
-	TEST_CHECK(boot_env_resource_register(0x300000, 1,
-		BOOT_RESOURCE_PAGE_TABLE, BOOT_RESOURCE_NEVER_RECLAIM,
-		&resource_id) == 0);
-	TEST_CHECK(resource_id == 5 && boot_env_test_resource_count() == 5);
-	uint64_t trampoline_id;
-	uint64_t parameter_id;
-	TEST_CHECK(boot_env_resource_register(0x302000, 1,
-		BOOT_RESOURCE_AP_TRAMPOLINE, BOOT_RESOURCE_AFTER_AP_STARTUP,
-		&trampoline_id) == 0);
-	TEST_CHECK(boot_env_resource_register(0x303000, 1,
-		BOOT_RESOURCE_AP_PARAMETER, BOOT_RESOURCE_AFTER_AP_STARTUP,
-		&parameter_id) == 0);
-	TEST_CHECK(boot_env_seal_allocations() == 0);
 	TEST_CHECK(boot_env_provider_milestone_complete(
 		BOOT_ENV_MILESTONE_FINAL_MAP_CAPTURED
 			| BOOT_ENV_MILESTONE_FIRMWARE_EXITED
@@ -278,7 +302,7 @@ bool boot_env_test(void) {
 	TEST_CHECK(boot_env_resource_register(0x301000, 1,
 		BOOT_RESOURCE_PAGE_TABLE, BOOT_RESOURCE_NEVER_RECLAIM,
 		NULL) == -EPERM);
-	TEST_CHECK(boot_env_test_resource_count() == 7);
+	TEST_CHECK(boot_env_test_resource_count() == 8);
 	TEST_CHECK(boot_resource_release(parameter_id,
 		BOOT_RESOURCE_RELEASE_AP_STARTUP) == -EPERM);
 	TEST_CHECK(boot_env_finalize() == 0);
@@ -298,6 +322,8 @@ bool boot_env_test(void) {
 
 	boot_env_test_reset();
 	TEST_CHECK(boot_env_begin(&input) == 0);
+	TEST_CHECK(boot_env_complete_bootstrap_address_space(
+		complete_success, NULL) == -EINVAL);
 	for(size_t i = boot_env_test_resource_count(); i < 4096; ++i) {
 		uintptr_t base = 0x100000000ULL + i * MEM_4K;
 		TEST_CHECK(boot_env_resource_register(base, 1,

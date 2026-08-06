@@ -27,8 +27,8 @@ bootstrap 的当前正式发布边界。这里的“通过”要求固件 ABI �
   UTF-8命令行与RSDP在begin前复制到页独占persistent backing，ACPI和正常内核不保存EFI source pointer。
 - boot-owned resource ledger使用固定4096条`.bss` backing和稳定`resource_id`，覆盖kernel image、命令行、
   RSDP、final-map buffer、early page-table和两个独立AP固定页。重叠、溢出和容量耗尽均fail-stop。
-  当前ledger与normalized memory view相互独立；provider尚未按ledger边界split/overlay EFI descriptor，
-  而是把`EfiLoaderCode/EfiLoaderData`整体粗粒度标记为kernel-owned。
+  allocation seal后memory view按mapping和ledger边界split/overlay；命中boot-owned extent的子段清除
+  manageable并标记为kernel-owned，未命中的Loader memory不再整体粗粒度保留。
 - Final memory-map buffer在early paging snapshot前以16 MiB固定页独占backing分配并登记。Allocation seal后
   所有Boot Services allocation路径关闭；`EFI_BUFFER_TOO_SMALL`直接失败，不在final map capture期间扩容。
   ExitBootServices仍执行有界`EFI_INVALID_PARAMETER` map-key retry。
@@ -51,9 +51,9 @@ bootstrap 的当前正式发布边界。这里的“通过”要求固件 ABI �
 - Firmware-table、memory、canonical mapping、full publication和deferred reclaim均为single-shot callback
   transaction。Page allocator是同步brokerage transaction，core拒绝嵌套并在seal后关闭，但allocator ops
   本身当前没有scope token强制撤销，调用方不得保存callback参数。
-- PMEM withheld index执行`ITERABLE -> INTERNAL_ONLY -> RELEASED`。当前provider把所有低于512 GiB的
-  manageable descriptor标记为`BOOT_MEMORY_BOOTSTRAP_MAPPED`，这是对firmware root[0]覆盖的支持假设，
-  不是逐range mapping-membership证明；真正mapping-aware staged publication仍未闭合。
+- PMEM withheld index执行`ITERABLE -> INTERNAL_ONLY -> RELEASED`。early paging发布实际identity mapping
+  membership，boot-env按范围切分后才设置`BOOT_MEMORY_BOOTSTRAP_MAPPED`；当前production仍要求manageable
+  memory位于512 GiB bootstrap window，窗口外staged publication尚未闭合。
 - ACPI runtime event 仍冻结：项目没有调用 `uacpi_finalize_gpe_initialization()`，deferred work
   接口稳定返回 `UNIMPLEMENTED`，因此 GPE/Notify 不属于 Phase 2 能力。namespace 初始化所需
   mutex/event 只提供当前同步语义；实现可 drain worker 前不得发布 runtime event API。
@@ -91,9 +91,12 @@ device discovery 完成。
   替代固件缺陷记录。
 - Phase 2 明确不支持 usable RAM 或 EFI runtime range 位于 512 GiB 以上。高 reserved/MMIO
   descriptor 本身允许存在，但只有经过各设备资源窗口校验的范围才能访问。
-- 仍需实现firmware root[0]实际mapping-membership snapshot，才能证明所有标记为
-  `BOOT_MEMORY_BOOTSTRAP_MAPPED`的manageable range确实已被early sparse direct map导入。
-- 仍需实现ledger overlay/splitting，才能用精确boot-owned extent覆盖EFI raw descriptor的粗粒度owner。
+- mapping-membership snapshot和ledger overlay/splitting已实现；尚未关闭的相关限制是512 GiB窗口外manageable
+  RAM的二阶段direct-map与publication，以及更深层firmware页表树读取仍依赖provider prerequisite。
+- 当前handoff bookkeeping适合现有少量hard-required领域，但optional/absent/policy-skipped尚无完整结果API，
+  page allocator callback参数也没有scope token强制撤销。这两项是增加optional artifact或第二个allocator
+  consumer前的扩展约束，不阻断当前已验证的x86/UEFI production路径；详细边界见
+  `doc/roadmap/boot-environment.md`的“当前交接机制的扩展约束”。
 
 ## 验证命令
 

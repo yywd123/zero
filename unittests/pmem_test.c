@@ -10,7 +10,7 @@
 static int count_withheld(void *callback_private,
 		const pmem_withheld_range_t *range) {
 	size_t *count = callback_private;
-	if(range->physical_start != 0x200000 || range->page_count != 2)
+	if(range->physical_start != 0x200000 || range->page_count != 5)
 		return -EINVAL;
 	(*count)++;
 	return 0;
@@ -98,6 +98,7 @@ bool pmem_test(void) {
 
 	pmem_test_reset_withheld();
 	TEST_CHECK(pmem_test_add_withheld(0x200000, 2) == 0);
+	TEST_CHECK(pmem_test_add_withheld(0x202000, 3) == 0);
 	TEST_CHECK(pmem_withheld_range_count() == 1);
 	size_t withheld_count = 0;
 	TEST_CHECK(pmem_for_each_withheld_range(count_withheld,

@@ -23,7 +23,9 @@ static pmem_withheld_state_t g_withheld_state;
 
 static bool usable_range(const boot_memory_entry_t *entry, uintptr_t *start,
 	uint64_t *pages) {
-	if(!(entry->attributes & BOOT_MEMORY_MANAGEABLE) || entry->page_count == 0)
+	if(!(entry->attributes & BOOT_MEMORY_MANAGEABLE)
+			|| entry->owner != BOOT_MEMORY_OWNER_NONE
+			|| entry->page_count == 0)
 		return false;
 
 	*start = entry->physical_start;
@@ -68,6 +70,19 @@ typedef struct memory_publish_context {
 static int remember_withheld_range(const boot_memory_entry_t *entry,
 		uintptr_t start, uint64_t pages) {
 	if(entry->attributes & BOOT_MEMORY_BOOTSTRAP_MAPPED) return 0;
+	if(g_withheld_count != 0) {
+		pmem_withheld_range_t *previous =
+			&g_withheld_ranges[g_withheld_count - 1];
+		if(previous->page_count <= (UINTPTR_MAX >> MEM_4KSHIFT)) {
+			uintptr_t previous_bytes =
+				(uintptr_t)previous->page_count << MEM_4KSHIFT;
+			if(previous->physical_start <= UINTPTR_MAX - previous_bytes
+					&& previous->physical_start + previous_bytes == start) {
+				previous->page_count += pages;
+				return 0;
+			}
+		}
+	}
 	if(g_withheld_count >= PMEM_WITHHELD_CAPACITY) return -ENOSPC;
 	g_withheld_ranges[g_withheld_count++] = (pmem_withheld_range_t) {
 		.physical_start = start,
@@ -172,6 +187,19 @@ int pmem_test_add_withheld(uintptr_t physical_start, uint64_t page_count) {
 	if((physical_start & MEM_4KMASK) != 0 || page_count == 0
 			|| g_withheld_state != PMEM_WITHHELD_ITERABLE)
 		return -EINVAL;
+	if(g_withheld_count != 0) {
+		pmem_withheld_range_t *previous =
+			&g_withheld_ranges[g_withheld_count - 1];
+		if(previous->page_count <= (UINTPTR_MAX >> MEM_4KSHIFT)) {
+			uintptr_t previous_bytes =
+				(uintptr_t)previous->page_count << MEM_4KSHIFT;
+			if(previous->physical_start <= UINTPTR_MAX - previous_bytes
+					&& previous->physical_start + previous_bytes == physical_start) {
+				previous->page_count += page_count;
+				return 0;
+			}
+		}
+	}
 	if(g_withheld_count >= PMEM_WITHHELD_CAPACITY) return -ENOSPC;
 	g_withheld_ranges[g_withheld_count++] = (pmem_withheld_range_t) {
 		.physical_start = physical_start,

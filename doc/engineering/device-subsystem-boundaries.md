@@ -48,6 +48,20 @@ reference，使catalog生命周期由capability及其子对象拥有。
 driver probe若保留quarantine、registry或catalog状态，必须返回绑定成功。返回未绑定成功的diagnostic probe
 不得留下任何持久状态。
 
+## Boot Framebuffer 与显示驱动
+
+未来boot framebuffer不应由Device discovery根据地址形状直接伪装成已绑定显卡资源。`boot_env`交接的
+provider-neutral framebuffer descriptor可以由后续consumer包装成`raw_fb`或其他fallback对象；具体显示对象
+模型不在这里固定。运行期继续使用时必须由正常physical resource与mapping机制保护其物理extent、cache
+alias和active users。该artifact本身不授予PCI config、BAR重编程、mode setting或其他device authority。
+
+显示驱动绑定后，可以用自己的已验证memory resource是否完整包含`raw_fb` exact extent来建立候选关系，
+但containment不是ownership证明。接管必须拒绝多设备/多BAR歧义、stale resource generation、cache class
+冲突、未受控alias和其他active lease。设备与显示子系统必须提供一条受控关联/接管途径，协调既有writer并
+转移或重建resource/mapping ownership；Driver不能直接重复注册或映射同一framebuffer范围。具体transaction
+形状和最终display provider模型留待首个真实consumer决定。详细future边界见
+`doc/roadmap/boot-environment.md`的“Future Raw Framebuffer 交接”。
+
 ## 测试边界
 
 对于Active Experimental Device，`device_test_backend`只替换host环境最底层的PIO、MMIO和IRQ platform

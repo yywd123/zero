@@ -108,12 +108,15 @@ static int region_append(map_region_t *out, int n, uintptr_t base, uint64_t n4kp
 	return 1;
 }
 
-static int collect_pte(pte_t *pte, map_region_t *out, int n) {
+static int collect_pte(pte_t *pte, map_region_t *out, int n,
+		uintptr_t virtual_base) {
 	for(int i = 0; i < 512; i++) {
 		uint64_t e = pte[i];
 		if(!(e & PAGE_P)) continue;
 
 		uintptr_t base = e & ~PAGE_FLAGMASK;
+		if(base != virtual_base + ((uintptr_t)i << PTE_SHIFT))
+			panic("early_pagetable: non-identity 4 KiB mapping at 0x%lx", base);
 		uint64_t flags = e & PT_USEFUL_FLAGS;
 
 		n += region_append(out, n, base, 1, flags, MEM_4KSHIFT);
@@ -121,7 +124,8 @@ static int collect_pte(pte_t *pte, map_region_t *out, int n) {
 	return n;
 }
 
-static int collect_pmd(pmd_t *pmd, map_region_t *out, int n) {
+static int collect_pmd(pmd_t *pmd, map_region_t *out, int n,
+		uintptr_t virtual_base) {
 	for(int i = 0; i < 512; i++) {
 		uint64_t e = pmd[i];
 		if(!(e & PAGE_P)) continue;
@@ -131,6 +135,8 @@ static int collect_pmd(pmd_t *pmd, map_region_t *out, int n) {
 		if(e & PAGE_PS) {
 			uintptr_t base = paging_leaf_base(e, MEM_2MSHIFT);
 			if(!is_phys_addr_sane(base)) continue;
+			if(base != virtual_base + ((uintptr_t)i << PMD_SHIFT))
+				panic("early_pagetable: non-identity 2 MiB mapping at 0x%lx", base);
 			uint64_t flags = e & PT_USEFUL_FLAGS;
 			uint64_t n4kpages = 1ull << 9;
 
@@ -138,13 +144,15 @@ static int collect_pmd(pmd_t *pmd, map_region_t *out, int n) {
 		} else {
 			if(!is_phys_addr_sane(table_phys)) continue;
 			pte_t *pte = (pte_t *)table_phys;
-			n = collect_pte(pte, out, n);
+			n = collect_pte(pte, out, n,
+				virtual_base + ((uintptr_t)i << PMD_SHIFT));
 		}
 	}
 	return n;
 }
 
-static int collect_pud(pud_t *pud, map_region_t *out, int n) {
+static int collect_pud(pud_t *pud, map_region_t *out, int n,
+		uintptr_t virtual_base) {
 	for(int i = 0; i < 512; i++) {
 		uint64_t e = pud[i];
 		if(!(e & PAGE_P)) continue;
@@ -154,6 +162,8 @@ static int collect_pud(pud_t *pud, map_region_t *out, int n) {
 		if(e & PAGE_PS) {
 			uintptr_t base = paging_leaf_base(e, MEM_1GSHIFT);
 			if(!is_phys_addr_sane(base)) continue;
+			if(base != virtual_base + ((uintptr_t)i << PUD_SHIFT))
+				panic("early_pagetable: non-identity 1 GiB mapping at 0x%lx", base);
 			uint64_t flags = e & PT_USEFUL_FLAGS;
 			uint64_t n4kpages = 1ull << 18;
 
@@ -161,7 +171,8 @@ static int collect_pud(pud_t *pud, map_region_t *out, int n) {
 		} else {
 			if(!is_phys_addr_sane(table_phys)) continue;
 			pmd_t *pmd = (pmd_t *)table_phys;
-			n = collect_pmd(pmd, out, n);
+			n = collect_pmd(pmd, out, n,
+				virtual_base + ((uintptr_t)i << PUD_SHIFT));
 		}
 	}
 	return n;
@@ -172,7 +183,7 @@ static int collect_map_regions(pgd_t *uefi_pgd, map_region_t *out) {
 	uintptr_t pud_phys = uefi_pgd[0] & ~PAGE_FLAGMASK;
 	if(!is_phys_addr_sane(pud_phys)) return 0;
 	pud_t *pud = (pud_t *)pud_phys;
-	return collect_pud(pud, out, 0);
+	return collect_pud(pud, out, 0, 0);
 }
 
 static void validate_bootstrap_root_window(const pgd_t *uefi_pgd) {
@@ -353,6 +364,15 @@ uintptr_t pagetable_prepare(const boot_page_allocator_ops_t *allocator,
 			pmd[j] = (uintptr_t)pte | EARLYPT_INIT_FLAG;
 		}
 	}
+	boot_mapping_range_t mapping_ranges[MAX_MAP_REGIONS];
+	for(int i = 0; i < nr_regions; ++i) {
+		mapping_ranges[i] = (boot_mapping_range_t) {
+			.physical_start = map_regions[i].base,
+			.page_count = map_regions[i].n4kpages,
+		};
+	}
+	if(boot_env_publish_bootstrap_mapping(mapping_ranges, nr_regions) != 0)
+		panic("early_pagetable: cannot publish mapping membership");
 
 	pgd[0] = pud_phys | EARLYPT_INIT_FLAG;
 	pgd[256] = pud_phys | EARLYPT_INIT_FLAG;

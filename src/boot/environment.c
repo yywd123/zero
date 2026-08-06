@@ -3,6 +3,7 @@
 #include <utils/memutils.h>
 
 #define BOOT_RESOURCE_CAPACITY 4096
+#define BOOT_MAPPING_RANGE_CAPACITY 256
 
 typedef enum boot_env_state {
 	BOOT_ENV_EMPTY,
@@ -23,6 +24,7 @@ typedef struct boot_environment {
 	bool page_allocator_transaction_active;
 	bool memory_prepared;
 	bool memory_consumed;
+	bool bootstrap_mapping_published;
 	bool canonical_mapping_complete;
 	bool manageable_memory_complete;
 	bool firmware_tables_consumed;
@@ -39,6 +41,8 @@ typedef struct boot_environment {
 	boot_resource_record_t resources[BOOT_RESOURCE_CAPACITY];
 	boot_query_scope_t firmware_table_scope;
 	boot_query_scope_t memory_scope;
+	size_t bootstrap_mapping_count;
+	boot_mapping_range_t bootstrap_mapping[BOOT_MAPPING_RANGE_CAPACITY];
 	uintptr_t kernel_image_start;
 	uint64_t kernel_image_page_count;
 	const char *command_line;
@@ -76,16 +80,119 @@ static const boot_firmware_table_query_ops_t g_firmware_table_queries = {
 	.find = boot_env_find_firmware_table,
 };
 
+typedef struct boot_memory_split_context {
+	boot_memory_entry_callback_t callback;
+	void *callback_private;
+	boot_memory_entry_t pending;
+	bool pending_valid;
+} boot_memory_split_context_t;
+
+static int boot_env_flush_split_memory(boot_memory_split_context_t *context) {
+	if(!context->pending_valid) return 0;
+	int ret = context->callback(context->callback_private, &context->pending);
+	if(ret == 0) context->pending_valid = false;
+	return ret;
+}
+
+static int boot_env_emit_split_memory(void *private,
+		const boot_memory_entry_t *entry) {
+	boot_memory_split_context_t *context = private;
+	if(entry->page_count == 0
+			|| entry->page_count > (UINTPTR_MAX >> MEM_4KSHIFT))
+		return -EINVAL;
+	uintptr_t entry_bytes = (uintptr_t)entry->page_count << MEM_4KSHIFT;
+	if(entry->physical_start > UINTPTR_MAX - entry_bytes) return -EOVERFLOW;
+	uintptr_t entry_end = entry->physical_start + entry_bytes;
+	uintptr_t current = entry->physical_start;
+	while(current < entry_end) {
+		uintptr_t next = entry_end;
+		bool mapped = false;
+		bool owned = false;
+		for(size_t i = 0; i < g_boot_environment.bootstrap_mapping_count; ++i) {
+			const boot_mapping_range_t *range =
+				&g_boot_environment.bootstrap_mapping[i];
+			uintptr_t range_bytes = (uintptr_t)range->page_count << MEM_4KSHIFT;
+			uintptr_t range_end = range->physical_start + range_bytes;
+			if(current >= range->physical_start && current < range_end) {
+				mapped = true;
+				if(range_end < next) next = range_end;
+				break;
+			}
+			if(range->physical_start > current && range->physical_start < next)
+				next = range->physical_start;
+		}
+		for(size_t i = 0; i < g_boot_environment.resource_count; ++i) {
+			const boot_resource_record_t *record =
+				&g_boot_environment.resources[i];
+			uintptr_t resource_bytes =
+				(uintptr_t)record->page_count << MEM_4KSHIFT;
+			uintptr_t resource_end = record->physical_start + resource_bytes;
+			if(current >= record->physical_start && current < resource_end) {
+				owned = true;
+				if(resource_end < next) next = resource_end;
+				break;
+			}
+			if(record->physical_start > current
+					&& record->physical_start < next)
+				next = record->physical_start;
+		}
+		if(next <= current) return -EOVERFLOW;
+		boot_memory_entry_t part = *entry;
+		part.physical_start = current;
+		part.page_count = (next - current) >> MEM_4KSHIFT;
+		if(mapped) part.attributes |= BOOT_MEMORY_BOOTSTRAP_MAPPED;
+		else part.attributes &= ~BOOT_MEMORY_BOOTSTRAP_MAPPED;
+		if(owned) {
+			part.owner = BOOT_MEMORY_OWNER_KERNEL;
+			part.attributes &= ~BOOT_MEMORY_MANAGEABLE;
+		}
+		int ret = 0;
+		if(context->pending_valid) {
+			uintptr_t pending_bytes =
+				(uintptr_t)context->pending.page_count << MEM_4KSHIFT;
+			uintptr_t pending_end = context->pending.physical_start + pending_bytes;
+			if(pending_end == part.physical_start
+					&& context->pending.kind == part.kind
+					&& context->pending.owner == part.owner
+					&& context->pending.attributes == part.attributes)
+				context->pending.page_count += part.page_count;
+			else {
+				ret = boot_env_flush_split_memory(context);
+				if(ret == 0) {
+					context->pending = part;
+					context->pending_valid = true;
+				}
+			}
+		} else {
+			context->pending = part;
+			context->pending_valid = true;
+		}
+		if(ret != 0) return ret;
+		current = next;
+	}
+	return 0;
+}
+
 static int boot_env_memory_for_each(boot_query_scope_t *scope,
 		boot_memory_entry_callback_t callback, void *callback_private) {
 	if(!scope || !scope->active || !callback
 			|| scope->generation != g_boot_environment.generation
 			|| g_boot_environment.state != BOOT_ENV_BUILDING
 			|| !g_boot_environment.memory_transaction_active
-			|| !g_boot_environment.memory_prepared)
+		|| !g_boot_environment.memory_prepared)
 		return -EPERM;
-	return g_boot_environment.provider_ops->for_each_memory(
-		g_boot_environment.provider_storage.bytes, callback, callback_private);
+	if(!g_boot_environment.allocations_sealed) return -EPERM;
+	if(!g_boot_environment.bootstrap_mapping_published) return -EPERM;
+	/* Split provider entries at mapping boundaries so each output has one
+	 * unambiguous bootstrap addressability fact. */
+	boot_memory_split_context_t split = {
+		.callback = callback,
+		.callback_private = callback_private,
+	};
+	int ret = g_boot_environment.provider_ops->for_each_memory(
+		g_boot_environment.provider_storage.bytes, boot_env_emit_split_memory,
+		&split);
+	return ret != 0 ? ret : boot_env_flush_split_memory(&split);
 }
 
 static const boot_memory_query_ops_t g_memory_queries = {
@@ -236,6 +343,34 @@ int boot_env_begin(const boot_env_begin_input_t *input) {
 	return 0;
 }
 
+int boot_env_publish_bootstrap_mapping(const boot_mapping_range_t *ranges,
+		size_t range_count) {
+	if(g_boot_environment.state != BOOT_ENV_BUILDING
+			|| g_boot_environment.bootstrap_mapping_published
+			|| g_boot_environment.allocations_sealed
+			|| !ranges || range_count == 0
+			|| range_count > BOOT_MAPPING_RANGE_CAPACITY)
+		return -EINVAL;
+	for(size_t i = 0; i < range_count; ++i) {
+		const boot_mapping_range_t *range = &ranges[i];
+		if(range->physical_start & MEM_4KMASK || range->page_count == 0
+				|| range->page_count > (UINTPTR_MAX >> MEM_4KSHIFT))
+			return -EINVAL;
+		uintptr_t bytes = (uintptr_t)range->page_count << MEM_4KSHIFT;
+		if(range->physical_start > UINTPTR_MAX - bytes) return -EOVERFLOW;
+		if(i != 0) {
+			const boot_mapping_range_t *previous = &ranges[i - 1];
+			uintptr_t previous_end = previous->physical_start
+				+ ((uintptr_t)previous->page_count << MEM_4KSHIFT);
+			if(previous_end > range->physical_start) return -EEXIST;
+		}
+		g_boot_environment.bootstrap_mapping[i] = *range;
+	}
+	g_boot_environment.bootstrap_mapping_count = range_count;
+	g_boot_environment.bootstrap_mapping_published = true;
+	return 0;
+}
+
 const char *boot_env_command_line(size_t *out_length) {
 	if(g_boot_environment.state != BOOT_ENV_BUILDING) return NULL;
 	if(out_length) *out_length = g_boot_environment.command_line_length;
@@ -324,6 +459,9 @@ static int boot_env_complete_transaction(uint64_t prerequisite,
 			|| (g_boot_environment.completed_handoffs & handoff)
 			|| (g_boot_environment.completed_handoffs & prerequisite)
 				!= prerequisite)
+		return -EINVAL;
+	if(handoff == BOOT_ENV_HANDOFF_BOOTSTRAP_ADDRESS_SPACE
+			&& !g_boot_environment.bootstrap_mapping_published)
 		return -EINVAL;
 	g_boot_environment.completion_transaction_active = true;
 	int ret = complete(consumer_private);

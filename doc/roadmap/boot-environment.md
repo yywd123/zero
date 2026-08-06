@@ -24,10 +24,9 @@ mapping generation、完整protected-firmware-range iterator和optional handoff 
   `g_efi_system_table`、`g_efi_image_handle`或跨旧栈保存的protocol pointer。
 - 当前early paging仍通过scoped EFI page allocator逐页取得page-table storage；本草案描述的snapshot前
   worst-case预留arena和analyze/build request batch尚未实现。
-- 当前x86/UEFI provider在begin audit中拒绝512 GiB bootstrap window之外的manageable/runtime range，并
-  把窗口内manageable descriptor标记为bootstrap-mapped；这依赖firmware root[0]覆盖假设，尚未逐range
-  证明实际mapping membership。Production withheld index因此为空；真正mapping-aware staged publication和
-  窗口外RAM支持仍是后续工作。
+- 当前x86/UEFI provider在begin audit中拒绝512 GiB bootstrap window之外的manageable/runtime range。
+  early paging成功构造后发布实际identity mapping membership，boot-env按mapping边界切分memory entry；
+  `BOOT_MEMORY_BOOTSTRAP_MAPPED`不再由EFI descriptor范围直接推导。窗口外RAM的staged publication仍是后续工作。
 
 ## 本轮已明确的约束
 
@@ -174,6 +173,49 @@ provider capability 或 successful handoff；没有 producer 时只能是 unsupp
   query。
 - SMBIOS：bounded entry-point view，解析和敏感标识日志策略由 consumer负责。
 - Loaded Image file path：bounded validated EFI device-path copy，不能保存 protocol pointer。
+
+### Future Raw Framebuffer 交接
+
+Boot framebuffer后续可以作为optional、provider-neutral artifact交接，为无显卡驱动时的fallback输出和
+后续设备驱动识别已有scanout保留一条通用途径。这里不预先固定显示管理器、driver binding或正式display
+provider的具体对象模型；只要求consumer在`boot_env_finalize()`前把后续需要的信息导入自身或正常运行期
+设施，不继续依赖provider临时对象。
+
+`boot_env`只描述启动环境已经建立的linear scanout surface：exact physical byte extent、width/height、
+pitch、pixel format/channel mask和cache preference。它不声明PCI identity、BAR index、connector、EDID、
+mode-setting authority、运行期owner或driver initialized state，也不保存GOP protocol、mode-info或
+device-path裸指针。Provider必须在firmware departure前复制并验证这些值；`PixelBltOnly`或无法证明linear
+layout的mode按artifact absent处理，不能伪装成可直接写入的framebuffer。
+
+第一版即使只有一个GOP surface，handoff语义也不应假设系统永久只有一个framebuffer或一个显示设备。
+具体consumer可以把它包装成`raw_fb`、bootstrap console surface或其他模块私有对象；这些名称和生命周期
+不进入boot-env公共ABI。
+
+`raw_fb`的exact byte extent与page-aligned mapping/protection extent必须分开记录。导入至少验证所有乘加
+不溢出、pitch足以容纳一行、`pitch * height`不超过backing extent、pixel masks合法且物理范围可表示。
+cache字段只表达provider preference；最终有效cache class、direct-map alias处理和映射建立由paging与
+physical resource registry共同决定。任何UC/WC等不兼容alias无法排除时，不得启用该surface。
+
+consumer若要在正常运行期继续使用该surface，必须通过正常physical resource与mapping机制保护对应extent、
+cache class和active users。这不是普通RAM ownership，不能进入buddy，也不使用boot ledger的reclaim stage
+表达。Firmware memory translation仍必须把相关范围保守保留为MMIO/firmware/platform-owned或其他不可管理
+类型，不能因为某个模块已接收artifact就发布为RAM。
+
+PCI或其他display driver上线后，可以用已验证device resource containment寻找候选`raw_fb`：某个memory BAR
+完整包含framebuffer exact extent只能说明“可能属于该设备”，不能单独证明ownership。接管还必须验证唯一
+匹配、当前BAR generation、decode状态、physical registry lease、cache compatibility以及没有其他active
+mapping/writer。EFI device path等来源信息未来可以作为匹配hint，但不能替代总线枚举和resource authority。
+
+后续显卡驱动应存在受控途径查询、关联并在需要时接管这个已有surface，而不是直接取走boot-env pointer或
+重复注册同一物理范围。具体采用display manager、resource adoption、driver-private import还是其他事务模型
+留给显示与设备子系统设计；跨边界最低要求是接管前停止或协调既有writer，证明resource/mapping/cache
+ownership无冲突，并在破坏旧scanout之前建立明确的失败与不可回滚边界。驱动可以复用firmware mode，也可以
+在取得完整device authority后重新初始化硬件；没有匹配驱动时artifact仍可用于fallback，没有boot
+framebuffer时驱动也不受影响。
+
+这条设计是future work，不为当前公共enum预留无producer的kind，也不把framebuffer加入x86/UEFI hard-required
+profile。实际引入应由首个fallback consumer和首个可接管display driver共同证明最小ABI，避免只加入无法验证
+生命周期的producer-only handoff。
 
 第一版倾向使用构建期唯一 EFI provider，不因尚不存在的第二个 provider 提前引入动态注册。
 
@@ -2077,21 +2119,47 @@ PMEM firmware departure 迁移阶段还需要重点验证：
 - AP trampoline和parameter page是独立record；当前CPU/SIPI policy在AP启动完成后把两者提升为
   `NEVER_RECLAIM`，不伪装为已归还buddy。
 
+### 当前交接机制的扩展约束
+
+当前机制适合少量、启动关键且需要明确生命周期的事实领域，但不能把每一种未来artifact都机械复制成新的
+全局流程状态。后续扩展应保留以下判断：
+
+- Handoff bit当前同时表达事实已消费、模块内部里程碑和全局启动完成条件。只有真正影响requirements或
+  `boot_env_finalize()`的事项才应新增bit；普通optional artifact不应仅为“曾被查询”扩大全局位图。
+- 新增一个scoped fact-domain目前需要独立scope、active/consumed bookkeeping、query ops、consumer入口和测试。
+  对memory、firmware table等关键领域，这种显式性有价值；若多个optional artifact重复出现同一机械结构，
+  再提取内部transaction helper，不提前引入动态registry或通用service locator。
+- Requirements已经预留optional、absent和policy-skipped分类，但当前x86/UEFI profile全部hard-required，core
+  尚未发布统一的`SUCCESS/ABSENT/SKIPPED_BY_POLICY/FAILED`结果API。首个真实optional consumer落地前必须先
+  明确这些终态，失败后不得降级成absent或policy skip。
+- `boot_env_command_line()`是受`BUILDING`阶段限制的直接getter例外。未来initrd、framebuffer、SMBIOS等
+  artifact不应照此增加一组长期全局getter；需要临时authority或provider backing的数据继续优先使用scoped
+  handoff。
+- Query scope当前只有generation和active flag，domain identity仍由对应全局transaction flag间接约束。当前
+  同步、禁止嵌套模型下足够；扩展到更多query domain或允许更复杂组合前，应加入domain/transaction identity，
+  防止一种scope被错误传给另一种query ops。
+- Page allocator brokerage没有scope token强制撤销，allocator ops/private参数不可保存主要依靠调用契约和
+  seal后的provider拒绝。当前early paging调用链可接受；若出现第二个allocator consumer或跨callback保存需求，
+  必须先补齐可验证的capability失效机制，而不是扩大现有例外。
+- Firmware-table和memory handoff当前都是single-shot。是否允许同一fact domain被多个独立consumer消费，应由
+  真实需求决定；不能通过保存第一次consumer的临时query context实现旁路共享。
+- Query view失效、物理backing保护和页面最终回收是三个不同生命周期。新增artifact必须分别说明，不得仅以
+  callback返回、`boot_env_finalize()`或某个driver上线推导另外两个生命周期已经结束。
+
+上述多数是扩展前约束，不是当前production路径的独立blocker。mapping-membership证明和ledger overlay/splitting
+已完成；当前仍未闭合的是窗口外RAM发布、完整ACPI protected-range graph和optional handoff结果模型。
+
 仍需后续设计或实现：
 
-1. 下一批优先实现firmware `root[0]`实际mapping-membership snapshot，并只对证明present的manageable
-   range设置`BOOT_MEMORY_BOOTSTRAP_MAPPED`。这是当前最直接的正确性缺口。
-2. 同一批或紧随其后实现ledger overlay/splitting，用精确boot-owned extent覆盖EFI descriptor的粗粒度
-   owner，消除依赖全部`LoaderData`为kernel-owned的保守解释。
-3. 在前两项闭合后扩展x86 page-table builder以支持512 GiB bootstrap window之外的manageable RAM，并使
+1. 扩展x86 page-table builder以支持512 GiB bootstrap window之外的manageable RAM，并使
    withheld index在production path中真正承担高端RAM二阶段发布。
-4. 如果改用analyze/build request batch和pre-reserved paging arena，需给出固定最大assignment数及
+2. 如果改用analyze/build request batch和pre-reserved paging arena，需给出固定最大assignment数及
    writable alias证明；当前实现仍通过scoped provider allocator逐页分配。
-5. 为完整ACPI lazy table graph建立provider-neutral protected-firmware-range iterator和越界host fake；
+3. 为完整ACPI lazy table graph建立provider-neutral protected-firmware-range iterator和越界host fake；
    当前基线永久排除ACPI Reclaim/NVS进入buddy，但未实现正文设想的完整graph registry。
-6. 是否实现optional/absent/policy-skipped handoff的显式结果API；当前x86/UEFI profile全部使用hard-required
+4. 是否实现optional/absent/policy-skipped handoff的显式结果API；当前x86/UEFI profile全部使用hard-required
    handoff，core只冻结并检查现有mask。
-7. 是否允许同一fact-domain capability被多个具名consumer独立消费；当前firmware-table和memory handoff
+5. 是否允许同一fact-domain capability被多个具名consumer独立消费；当前firmware-table和memory handoff
    都是single-shot。
 
 ## 文档使用规则

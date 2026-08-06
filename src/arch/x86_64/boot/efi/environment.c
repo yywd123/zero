@@ -161,7 +161,8 @@ static const boot_page_allocator_ops_t efi_page_allocator = {
 
 static bool efi_memory_is_manageable(uint32_t type) {
 	return type == EfiConventionalMemory || type == EfiBootServicesCode
-				 || type == EfiBootServicesData;
+				 || type == EfiBootServicesData || type == EfiLoaderCode
+				 || type == EfiLoaderData;
 }
 
 static int efi_validate_bootstrap_prerequisites(void) {
@@ -652,11 +653,7 @@ efi_translate_memory_entry(const efi_memory_descriptor_t *descriptor) {
 	if(efi_memory_is_manageable(descriptor->type)) {
 		entry.kind = BOOT_MEMORY_RAM;
 		entry.owner = BOOT_MEMORY_OWNER_NONE;
-		entry.attributes |= BOOT_MEMORY_MANAGEABLE | BOOT_MEMORY_BOOTSTRAP_MAPPED;
-	} else if(descriptor->type == EfiLoaderCode
-						|| descriptor->type == EfiLoaderData) {
-		entry.kind = BOOT_MEMORY_RAM;
-		entry.owner = BOOT_MEMORY_OWNER_KERNEL;
+		entry.attributes |= BOOT_MEMORY_MANAGEABLE;
 	} else if(descriptor->type == EfiACPIReclaimMemory
 						|| descriptor->type == EfiACPIMemoryNVS) {
 		entry.kind = BOOT_MEMORY_RAM;
