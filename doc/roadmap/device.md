@@ -133,6 +133,10 @@ storage可以全有或全无地建立，但不表示table entry、fault handling
 唯一性和全部alias存在，验证失败不修改table image。该image尚未执行noncoherent writeback、fault readiness、context/
 IOTLB invalidation或`RTADDR/GCMD`发布，因此仍不构成硬件deny-all证据。
 
+Table image现可经过host-only publication transaction：coherent unit直接完成软件publication，noncoherent unit必须按
+blocked second-level root、全部context table、最后root table的依赖顺序完成每页writeback；任一步失败都不发布部分
+result。该transaction尚未执行IOMMU write-buffer flush、context/IOTLB invalidation或寄存器安装，production也仍不调用。
+
 只实现上述ICH9 AHCI单扇区只读consumer闭环所需机制：
 
 - DMA object、page pin accounting、direction、bounded scatter/gather和owner/claim generation绑定。

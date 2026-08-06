@@ -321,6 +321,37 @@ int vtd_table_image_build(const vtd_activation_plan_t *plan,
 	return 0;
 }
 
+int vtd_table_image_publish(const vtd_activation_plan_t *plan,
+		const vtd_table_storage_t *storage,
+		const vtd_table_publisher_t *publisher,
+		vtd_table_publication_t *publication) {
+	if(!publication) return -EINVAL;
+	vtd_table_publication_t result = {0};
+	int ret = vtd_table_storage_validate(plan, storage);
+	if(ret != 0) return ret;
+	result.unit_count = plan->unit_count;
+	for(size_t unit = 0; unit < plan->unit_count; ++unit) {
+		if(plan->units[unit].table_writeback_required) {
+			if(!publisher || !publisher->writeback) return -ENOTSUP;
+			ret = publisher->writeback(publisher->private,
+				storage->virtual_address[unit][VTD_BLOCKED_TABLE_PAGES - 1],
+				MEM_4K);
+			if(ret != 0) return ret;
+			for(size_t bus = 0; bus < VTD_CONTEXT_TABLE_COUNT; ++bus) {
+				ret = publisher->writeback(publisher->private,
+					storage->virtual_address[unit][1 + bus], MEM_4K);
+				if(ret != 0) return ret;
+			}
+			ret = publisher->writeback(publisher->private,
+				storage->virtual_address[unit][0], MEM_4K);
+			if(ret != 0) return ret;
+		}
+		result.unit_published[unit] = true;
+	}
+	*publication = result;
+	return 0;
+}
+
 void vtd_runtime_plan(const dmar_topology_t *topology,
 		const dmar_capability_snapshot_t *capabilities,
 		const pci_topology_view_t *pci) {

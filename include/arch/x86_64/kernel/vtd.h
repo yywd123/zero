@@ -84,6 +84,19 @@ typedef struct vtd_table_storage {
 	void *virtual_address[DMAR_MAX_DRHDS][VTD_BLOCKED_TABLE_PAGES];
 } vtd_table_storage_t;
 
+typedef int (*vtd_table_writeback_t)(void *private,
+	const void *virtual_address, size_t size);
+
+typedef struct vtd_table_publisher {
+	vtd_table_writeback_t writeback;
+	void *private;
+} vtd_table_publisher_t;
+
+typedef struct vtd_table_publication {
+	uint8_t unit_count;
+	bool unit_published[DMAR_MAX_DRHDS];
+} vtd_table_publication_t;
+
 typedef enum vtd_plan_state {
 	VTD_PLAN_UNAVAILABLE,
 	VTD_PLAN_READY,
@@ -103,6 +116,10 @@ void vtd_table_storage_release(const vtd_table_page_allocator_t *allocator,
 	vtd_table_storage_t *storage);
 int vtd_table_image_build(const vtd_activation_plan_t *plan,
 	vtd_table_storage_t *storage);
+int vtd_table_image_publish(const vtd_activation_plan_t *plan,
+	const vtd_table_storage_t *storage,
+	const vtd_table_publisher_t *publisher,
+	vtd_table_publication_t *publication);
 
 void vtd_runtime_plan(const dmar_topology_t *topology,
 	const dmar_capability_snapshot_t *capabilities,

@@ -10,6 +10,19 @@ static int table_page_allocated;
 static int table_page_freed;
 
 static int table_page_fail_after = -1;
+static int table_writeback_count;
+static int table_writeback_fail_after = -1;
+
+static int table_writeback(void *private, const void *virtual_address,
+	size_t size) {
+	(void)private;
+	if(!virtual_address || size != MEM_4K) return -EINVAL;
+	if(table_writeback_fail_after >= 0
+			&& table_writeback_count >= table_writeback_fail_after)
+		return -EIO;
+	table_writeback_count++;
+	return 0;
+}
 
 static int table_page_allocate(void *private, uintptr_t *physical,
 	void **virtual_address) {
@@ -183,6 +196,37 @@ bool vtd_test(void) {
 		for(size_t byte = 0; byte < MEM_4K; ++byte)
 			TEST_CHECK(blocked_page[byte] == 0);
 	}
+	vtd_table_publication_t publication;
+	memset(&publication, 0x5a, sizeof(publication));
+	table_writeback_count = 0;
+	table_writeback_fail_after = -1;
+	vtd_table_publisher_t publisher = {
+		.writeback = table_writeback,
+	};
+	TEST_CHECK(vtd_table_image_publish(&plan, &storage, &publisher,
+		&publication) == 0);
+	TEST_CHECK(publication.unit_count == 2
+		&& publication.unit_published[0]
+		&& publication.unit_published[1]
+		&& table_writeback_count == 0);
+	plan.units[0].table_writeback_required = true;
+	memset(&publication, 0x5a, sizeof(publication));
+	table_writeback_count = 0;
+	TEST_CHECK(vtd_table_image_publish(&plan, &storage, &publisher,
+		&publication) == 0);
+	TEST_CHECK(table_writeback_count == VTD_BLOCKED_TABLE_PAGES
+		&& publication.unit_published[0]
+		&& publication.unit_published[1]);
+	vtd_table_publication_t unchanged_publication;
+	memset(&unchanged_publication, 0x5a, sizeof(unchanged_publication));
+	vtd_table_publication_t expected_publication = unchanged_publication;
+	table_writeback_count = 0;
+	table_writeback_fail_after = 2;
+	TEST_CHECK(vtd_table_image_publish(&plan, &storage, &publisher,
+		&unchanged_publication) == -EIO
+		&& memcmp(&unchanged_publication, &expected_publication,
+			sizeof(unchanged_publication)) == 0);
+	table_writeback_fail_after = -1;
 	vtd_table_storage_release(&table_allocator, &storage);
 	TEST_CHECK(table_page_freed == VTD_BLOCKED_TABLE_PAGES * 2);
 	table_page_allocated = 0;
