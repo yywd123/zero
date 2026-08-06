@@ -101,6 +101,8 @@ int vtd_table_storage_allocate(const vtd_activation_plan_t *plan,
 	vtd_table_storage_t *storage);
 void vtd_table_storage_release(const vtd_table_page_allocator_t *allocator,
 	vtd_table_storage_t *storage);
+int vtd_table_image_build(const vtd_activation_plan_t *plan,
+	vtd_table_storage_t *storage);
 
 void vtd_runtime_plan(const dmar_topology_t *topology,
 	const dmar_capability_snapshot_t *capabilities,

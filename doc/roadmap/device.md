@@ -128,6 +128,11 @@ Activation plan之上现增加可注入allocator的table-backing transaction：�
 当前只由host测试驱动，不接production buddy、不保存runtime物理页，也不写VT-d寄存器；它证明后续activation所需
 storage可以全有或全无地建立，但不表示table entry、fault handling、invalidation或translation已经完成。
 
+同一host-only路径现在可以在完整storage上构造legacy deny-all table image：256个root entry覆盖全部bus，全部
+65536个context entry绑定独立blocked domain并指向全零second-level root。构造前先验证完整预算、DMA32地址、物理页
+唯一性和全部alias存在，验证失败不修改table image。该image尚未执行noncoherent writeback、fault readiness、context/
+IOTLB invalidation或`RTADDR/GCMD`发布，因此仍不构成硬件deny-all证据。
+
 只实现上述ICH9 AHCI单扇区只读consumer闭环所需机制：
 
 - DMA object、page pin accounting、direction、bounded scatter/gather和owner/claim generation绑定。

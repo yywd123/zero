@@ -160,6 +160,29 @@ bool vtd_test(void) {
 		&& storage.allocated_page_count[0] == VTD_BLOCKED_TABLE_PAGES
 		&& storage.allocated_page_count[1] == VTD_BLOCKED_TABLE_PAGES
 		&& table_page_allocated == VTD_BLOCKED_TABLE_PAGES * 2);
+	TEST_CHECK(vtd_table_image_build(&plan, &storage) == 0);
+	for(size_t unit = 0; unit < 2; ++unit) {
+		uint64_t *root = storage.virtual_address[unit][0];
+		uintptr_t blocked = storage.physical[unit][VTD_BLOCKED_TABLE_PAGES - 1];
+		for(size_t bus = 0; bus < VTD_CONTEXT_TABLE_COUNT; ++bus) {
+			TEST_CHECK(root[bus * 2]
+				== (storage.physical[unit][1 + bus] | BIT(0)));
+			TEST_CHECK(root[bus * 2 + 1] == 0);
+		}
+		uint64_t *first_context = storage.virtual_address[unit][1];
+		uint64_t *last_context =
+			storage.virtual_address[unit][VTD_CONTEXT_TABLE_COUNT];
+		TEST_CHECK(first_context[0] == (blocked | BIT(0))
+			&& first_context[1]
+				== (((uint64_t)plan.tables[unit].blocked_domain_id << 8)
+					| plan.units[unit].context_aw)
+			&& last_context[510] == (blocked | BIT(0))
+			&& last_context[511] == first_context[1]);
+		const uint8_t *blocked_page =
+			storage.virtual_address[unit][VTD_BLOCKED_TABLE_PAGES - 1];
+		for(size_t byte = 0; byte < MEM_4K; ++byte)
+			TEST_CHECK(blocked_page[byte] == 0);
+	}
 	vtd_table_storage_release(&table_allocator, &storage);
 	TEST_CHECK(table_page_freed == VTD_BLOCKED_TABLE_PAGES * 2);
 	table_page_allocated = 0;

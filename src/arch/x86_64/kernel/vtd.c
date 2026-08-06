@@ -25,6 +25,9 @@
 #define VTD_FIXED_REGISTER_BYTES 0x20U
 #define VTD_IOTLB_REGISTER_BYTES 0x10U
 #define VTD_FAULT_RECORD_BYTES 0x10U
+#define VTD_ROOT_PRESENT BIT(0)
+#define VTD_CONTEXT_PRESENT BIT(0)
+#define VTD_CONTEXT_DOMAIN_SHIFT 8U
 
 static vtd_activation_plan_t runtime_plan;
 static vtd_plan_state_t runtime_state;
@@ -256,6 +259,63 @@ int vtd_table_storage_allocate(const vtd_activation_plan_t *plan,
 			storage->virtual_address[i][j] = virtual_address;
 			storage->allocated_page_count[i]++;
 			memset(virtual_address, 0, MEM_4K);
+		}
+	}
+	return 0;
+}
+
+static int vtd_table_storage_validate(const vtd_activation_plan_t *plan,
+		const vtd_table_storage_t *storage) {
+	if(!plan || !storage || plan->unit_count == 0
+			|| storage->unit_count != plan->unit_count)
+		return -EINVAL;
+	for(size_t i = 0; i < plan->unit_count; ++i) {
+		const vtd_unit_table_plan_t *table = &plan->tables[i];
+		if(table->root_page_count != 1
+				|| table->context_page_count != VTD_CONTEXT_TABLE_COUNT
+				|| table->blocked_second_level_page_count != 1
+				|| !table->cover_all_requester_ids
+				|| !table->require_dma32_table_pages
+				|| storage->page_count[i] != VTD_BLOCKED_TABLE_PAGES
+				|| storage->allocated_page_count[i] != VTD_BLOCKED_TABLE_PAGES)
+			return -EINVAL;
+		for(size_t j = 0; j < VTD_BLOCKED_TABLE_PAGES; ++j) {
+			uintptr_t physical = storage->physical[i][j];
+			if(!storage->virtual_address[i][j]
+					|| (physical & MEM_4KMASK) || physical > UINT32_MAX)
+				return -EINVAL;
+			for(size_t previous_unit = 0; previous_unit <= i; ++previous_unit) {
+				size_t limit = previous_unit == i ? j : VTD_BLOCKED_TABLE_PAGES;
+				for(size_t previous_page = 0; previous_page < limit; ++previous_page)
+					if(storage->physical[previous_unit][previous_page] == physical)
+						return -EEXIST;
+			}
+		}
+	}
+	return 0;
+}
+
+int vtd_table_image_build(const vtd_activation_plan_t *plan,
+		vtd_table_storage_t *storage) {
+	int ret = vtd_table_storage_validate(plan, storage);
+	if(ret != 0) return ret;
+	for(size_t unit = 0; unit < plan->unit_count; ++unit) {
+		for(size_t page = 0; page < VTD_BLOCKED_TABLE_PAGES; ++page)
+			memset(storage->virtual_address[unit][page], 0, MEM_4K);
+		uint64_t *root = storage->virtual_address[unit][0];
+		uintptr_t blocked = storage->physical[unit][VTD_BLOCKED_TABLE_PAGES - 1];
+		uint64_t context_high =
+			((uint64_t)plan->tables[unit].blocked_domain_id
+				<< VTD_CONTEXT_DOMAIN_SHIFT)
+			| plan->units[unit].context_aw;
+		for(size_t bus = 0; bus < VTD_CONTEXT_TABLE_COUNT; ++bus) {
+			uintptr_t context_physical = storage->physical[unit][1 + bus];
+			root[bus * 2] = context_physical | VTD_ROOT_PRESENT;
+			uint64_t *context = storage->virtual_address[unit][1 + bus];
+			for(size_t requester = 0; requester < 256; ++requester) {
+				context[requester * 2] = blocked | VTD_CONTEXT_PRESENT;
+				context[requester * 2 + 1] = context_high;
+			}
 		}
 	}
 	return 0;

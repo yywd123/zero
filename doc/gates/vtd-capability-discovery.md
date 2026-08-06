@@ -20,6 +20,8 @@ hardware capability snapshot，不建立DMA containment。
 - Activation plan之后已有host-only、可注入allocator的table-backing transaction，验证DMA32/alignment/physical uniqueness、
   全零初始化和中途失败逆序回滚。Production仍不调用该transaction，runtime plan仍不保存物理页地址；因此本Gate继续
   保持只读capability-only，不提升为activation或containment证据。
+- Host-only storage还可构造覆盖全部RID的legacy deny-all image：root指向256张context table，所有context entry指向
+  全零blocked second-level root。该image未writeback、未安装到`RTADDR`且未执行invalidation，不能作为硬件已阻断DMA的证据。
 - `ECAP.C=0`要求架构提供显式table cache maintenance。x86按synthetic CPUID policy选择`CLWB > CLFLUSHOPT > CLFLUSH`，
   range helper执行overflow-safe cache-line遍历和前后`SFENCE`；BSP发布选择，所有AP必须证明兼容。若method不可用则发布
   `state=rejected reason=cache-maintenance-unavailable`。
