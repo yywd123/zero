@@ -39,6 +39,8 @@ hardware capability snapshot，不建立DMA containment。
   production没有register I/O backend，read-only capability Gate不变。
 - FRCD raw value已有host-tested纯解码视图，提供valid、方向、reason、requester、PASID和page-aligned fault information；该视图
   不替代generation绑定、requester block、IOTLB invalidation或fault interrupt readiness。
+- Runtime capability reader现先事务性建立per-DRHD 4 KiB UC window，plan ready后按`required_register_bytes`扩展为长期window
+  snapshot；多unit映射失败不发布部分snapshot，production路径仍只读。
 - `ECAP.C=0`要求架构提供显式table cache maintenance。x86按synthetic CPUID policy选择`CLWB > CLFLUSHOPT > CLFLUSH`，
   range helper执行overflow-safe cache-line遍历和前后`SFENCE`；BSP发布选择，所有AP必须证明兼容。若method不可用则发布
   `state=rejected reason=cache-maintenance-unavailable`。

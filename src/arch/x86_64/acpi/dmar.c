@@ -349,28 +349,57 @@ int dmar_discover_capabilities(const dmar_topology_t *topology,
 	return 0;
 }
 
-#ifndef ZERO_HOST_TEST
-typedef struct runtime_register_reader {
-	uint64_t register_base;
-	uintptr_t mmio_base;
-	bool mapped;
-} runtime_register_reader_t;
-
-static int runtime_read_register(void *context, uint64_t register_base,
-		uint32_t offset, uint8_t width, uint64_t *value) {
-	runtime_register_reader_t *reader = context;
-	if(!reader || !value || register_base > UINTPTR_MAX) return -ERANGE;
-	if(!reader->mapped || reader->register_base != register_base) {
-		int ret = paging_direct_map_set_uc((uintptr_t)register_base, MEM_4K,
-			&reader->mmio_base);
+int dmar_map_register_windows(const dmar_topology_t *topology,
+		const uint32_t *byte_lengths, dmar_register_map_t map_register,
+		void *context, dmar_register_windows_t *windows) {
+	if(!topology || !map_register || !windows || topology->drhd_count == 0
+			|| topology->drhd_count > DMAR_MAX_DRHDS)
+		return -EINVAL;
+	dmar_register_windows_t mapped = {.count = topology->drhd_count};
+	for(size_t i = 0; i < topology->drhd_count; ++i) {
+		uint32_t byte_length = byte_lengths ? byte_lengths[i] : MEM_4K;
+		if(byte_length == 0 || (byte_length & MEM_4KMASK)
+				|| topology->drhds[i].register_base > UINTPTR_MAX)
+			return -EINVAL;
+		uintptr_t virtual_start;
+		int ret = map_register(context,
+			(uintptr_t)topology->drhds[i].register_base,
+			byte_length, &virtual_start);
 		if(ret != 0) return ret;
-		reader->register_base = register_base;
-		reader->mapped = true;
+		if(!virtual_start) return -EFAULT;
+		mapped.units[i] = (dmar_register_window_t) {
+			.physical_start = topology->drhds[i].register_base,
+			.virtual_start = virtual_start,
+			.byte_length = byte_length,
+		};
 	}
-	if(width == 4) *value = mmio_read32(reader->mmio_base, offset);
-	else if(width == 8) *value = mmio_read64(reader->mmio_base, offset);
-	else return -EINVAL;
+	*windows = mapped;
 	return 0;
+}
+
+int dmar_read_register_windows(void *context, uint64_t register_base,
+		uint32_t offset, uint8_t width, uint64_t *value) {
+	dmar_register_windows_t *windows = context;
+	if(!windows || !value || (width != 4 && width != 8)) return -EINVAL;
+	for(size_t i = 0; i < windows->count; ++i) {
+		const dmar_register_window_t *window = &windows->units[i];
+		if(window->physical_start != register_base) continue;
+		if(offset > window->byte_length || width > window->byte_length - offset)
+			return -ERANGE;
+		if(width == 4) *value = mmio_read32(window->virtual_start, offset);
+		else *value = mmio_read64(window->virtual_start, offset);
+		return 0;
+	}
+	return -ENODEV;
+}
+
+#ifndef ZERO_HOST_TEST
+static dmar_register_windows_t runtime_register_windows;
+
+static int runtime_map_register(void *context, uintptr_t physical_start,
+		size_t byte_length, uintptr_t *virtual_start) {
+	(void)context;
+	return paging_direct_map_set_uc(physical_start, byte_length, virtual_start);
 }
 #endif
 
@@ -401,15 +430,29 @@ void dmar_runtime_pci_ready(void) {
 		return;
 	}
 #ifndef ZERO_HOST_TEST
-	runtime_register_reader_t reader = {0};
-	if(dmar_discover_capabilities(&runtime_topology, runtime_read_register,
-			&reader, &runtime_capabilities) != 0) {
+	memset(&runtime_register_windows, 0, sizeof(runtime_register_windows));
+	if(dmar_map_register_windows(&runtime_topology, NULL, runtime_map_register,
+			NULL, &runtime_register_windows) != 0
+			|| dmar_discover_capabilities(&runtime_topology,
+				dmar_read_register_windows, &runtime_register_windows,
+				&runtime_capabilities) != 0) {
 		memset(&runtime_capabilities, 0, sizeof(runtime_capabilities));
 		runtime_state = DMAR_RUNTIME_CAPABILITY_REJECTED;
 		return;
 	}
 	runtime_state = DMAR_RUNTIME_CAPABILITY_ONLY;
 	vtd_runtime_plan(&runtime_topology, &runtime_capabilities, &runtime_pci);
+	const vtd_activation_plan_t *plan = vtd_runtime_activation_plan();
+	if(plan) {
+		uint32_t lengths[DMAR_MAX_DRHDS] = {0};
+		for(size_t i = 0; i < plan->unit_count; ++i)
+			lengths[i] = plan->units[i].required_register_bytes;
+		if(dmar_map_register_windows(&runtime_topology, lengths,
+				runtime_map_register, NULL, &runtime_register_windows) != 0) {
+			memset(&runtime_capabilities, 0, sizeof(runtime_capabilities));
+			runtime_state = DMAR_RUNTIME_CAPABILITY_REJECTED;
+		}
+	}
 #endif
 }
 

@@ -167,6 +167,10 @@ Raw FRCD现可独立解码为present、读写方向、PASID valid、fault reason
 解码不改变raw log，也不把driver提供的BDF用于authority判断。后续fault handler仍需绑定claim generation、校验segment/unit
 拓扑、持久化immutable decoded view并完成requester block/invalidation。
 
+DMAR runtime register访问现由长期per-DRHD window snapshot承载，不再依赖栈上单unit reader。Capability discovery先为全部unit
+建立4 KiB UC window；activation plan ready后按各unit `required_register_bytes`事务性重建完整window snapshot。后续fault
+handler将只按unit索引使用这些固定alias；当前仍未安装handler或执行寄存器写入。
+
 只实现上述ICH9 AHCI单扇区只读consumer闭环所需机制：
 
 - DMA object、page pin accounting、direction、bounded scatter/gather和owner/claim generation绑定。

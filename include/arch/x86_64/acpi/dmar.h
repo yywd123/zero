@@ -79,6 +79,19 @@ typedef struct dmar_capability_snapshot {
 
 typedef int (*dmar_register_read_t)(void *context, uint64_t register_base,
 	uint32_t offset, uint8_t width, uint64_t *value);
+typedef int (*dmar_register_map_t)(void *context, uintptr_t physical_start,
+	size_t byte_length, uintptr_t *virtual_start);
+
+typedef struct dmar_register_window {
+	uint64_t physical_start;
+	uintptr_t virtual_start;
+	uint32_t byte_length;
+} dmar_register_window_t;
+
+typedef struct dmar_register_windows {
+	uint8_t count;
+	dmar_register_window_t units[DMAR_MAX_DRHDS];
+} dmar_register_windows_t;
 
 typedef enum dmar_runtime_state {
 	DMAR_RUNTIME_ABSENT = 0,
@@ -99,6 +112,11 @@ int dmar_ahci_d2_binding(const dmar_topology_t *topology,
 int dmar_discover_capabilities(const dmar_topology_t *topology,
 	dmar_register_read_t read_register, void *context,
 	dmar_capability_snapshot_t *snapshot);
+int dmar_map_register_windows(const dmar_topology_t *topology,
+	const uint32_t *byte_lengths, dmar_register_map_t map_register,
+	void *context, dmar_register_windows_t *windows);
+int dmar_read_register_windows(void *context, uint64_t register_base,
+	uint32_t offset, uint8_t width, uint64_t *value);
 
 void dmar_runtime_capture(void);
 void dmar_runtime_pci_ready(void);

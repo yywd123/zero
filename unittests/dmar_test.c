@@ -21,6 +21,31 @@ typedef struct dmar_register_fixture {
 	int fail_call;
 } dmar_register_fixture_t;
 
+typedef struct dmar_map_fixture {
+	uintptr_t physical[2];
+	uint32_t lengths[2];
+	uint8_t storage[2][MEM_4K * 2];
+	size_t calls;
+	int fail_call;
+} dmar_map_fixture_t;
+
+static int dmar_fixture_map(void *context, uintptr_t physical_start,
+		size_t byte_length, uintptr_t *virtual_start) {
+	dmar_map_fixture_t *fixture = context;
+	fixture->calls++;
+	if(fixture->fail_call > 0
+			&& fixture->calls == (size_t)fixture->fail_call)
+		return -EIO;
+	for(size_t i = 0; i < TEST_ARRAY_SIZE(fixture->physical); ++i) {
+		if(fixture->physical[i] != physical_start) continue;
+		if(byte_length > sizeof(fixture->storage[i])) return -E2BIG;
+		fixture->lengths[i] = byte_length;
+		*virtual_start = (uintptr_t)fixture->storage[i];
+		return 0;
+	}
+	return -ENODEV;
+}
+
 static int dmar_fixture_read(void *context, uint64_t register_base,
 		uint32_t offset, uint8_t width, uint64_t *value) {
 	dmar_register_fixture_t *fixture = context;
@@ -443,6 +468,35 @@ bool dmar_test(void) {
 		&& capabilities.drhds[1].segment == 1
 		&& capabilities.drhds[1].register_base == 0xfeda0000
 		&& capabilities.drhds[1].version == 0x21);
+	dmar_map_fixture_t map_fixture = {
+		.physical = {0xfed90000, 0xfeda0000},
+	};
+	uint32_t window_lengths[] = {MEM_4K, MEM_4K * 2};
+	dmar_register_windows_t windows;
+	memset(&windows, 0xa5, sizeof(windows));
+	TEST_CHECK(dmar_map_register_windows(&topology, window_lengths,
+		dmar_fixture_map, &map_fixture, &windows) == 0);
+	TEST_CHECK(map_fixture.calls == 2 && windows.count == 2
+		&& windows.units[0].physical_start == 0xfed90000
+		&& windows.units[0].byte_length == MEM_4K
+		&& windows.units[1].physical_start == 0xfeda0000
+		&& windows.units[1].byte_length == MEM_4K * 2);
+	uint32_t test_value = UINT32_C(0x12345678);
+	memcpy(map_fixture.storage[1] + MEM_4K, &test_value, sizeof(test_value));
+	uint64_t read_value;
+	TEST_CHECK(dmar_read_register_windows(&windows, 0xfeda0000, MEM_4K, 4,
+		&read_value) == 0 && read_value == test_value);
+	TEST_CHECK(dmar_read_register_windows(&windows, 0xfed90000, MEM_4K, 4,
+		&read_value) == -ERANGE);
+	dmar_register_windows_t unchanged_windows;
+	memset(&unchanged_windows, 0x5a, sizeof(unchanged_windows));
+	dmar_register_windows_t expected_windows = unchanged_windows;
+	map_fixture.calls = 0;
+	map_fixture.fail_call = 2;
+	TEST_CHECK(dmar_map_register_windows(&topology, window_lengths,
+		dmar_fixture_map, &map_fixture, &unchanged_windows) == -EIO
+		&& memcmp(&unchanged_windows, &expected_windows,
+			sizeof(unchanged_windows)) == 0);
 
 	dmar_capability_snapshot_t unchanged;
 	memset(&unchanged, 0x5a, sizeof(unchanged));
