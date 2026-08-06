@@ -3,7 +3,7 @@
 #include <stddef.h>
 #include <stdint.h>
 
-#include "integration_test_framework.h"
+#include <integration/framework.h>
 
 typedef struct integration_test_runner_config {
 	integration_test_environment_t *environment;

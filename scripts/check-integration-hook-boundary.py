@@ -44,7 +44,7 @@ for marker in (
     if marker not in header:
         raise SystemExit(f"integration hook gate: missing {marker!r}")
 
-dispatcher = (ROOT / "src/integration/integration_test_hooks.c").read_text()
+dispatcher = (ROOT / "src/integration/hooks.c").read_text()
 for marker in ("integration_hook_emit", "integration_hook_query"):
     if marker not in dispatcher:
         raise SystemExit(f"integration hook gate: dispatcher misses {marker}")

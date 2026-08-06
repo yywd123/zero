@@ -5,9 +5,9 @@
 #include "../../arch/x86_64/integration/runner.h"
 #include "../../arch/x86_64/integration/qemu_backend.h"
 #include "../../arch/x86_64/integration/guest_loader.h"
-#include "integration_test_hooks.h"
-#include "integration_test_platform.h"
-#include "integration_test_catalog.h"
+#include <integration/hooks.h>
+#include <integration/platform.h>
+#include <integration/catalog.h>
 
 #include <kernel/clocksource.h>
 #include <kernel/address_space_mapping.h>

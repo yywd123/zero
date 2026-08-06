@@ -1,7 +1,9 @@
 #pragma once
 
+#include <stdbool.h>
 #include <stddef.h>
 #include <stdint.h>
+#include <zero/abi.h>
 
 struct process;
 struct thread;
@@ -27,7 +29,7 @@ bool integration_test_platform_drain_reclaim_quiescent(uint64_t baseline);
 #define INTEGRATION_TEST_REMAP_RESULT_VADDR UINT64_C(0x0000000000610000)
 #define INTEGRATION_TEST_STACK_PAGES 4
 #define INTEGRATION_TEST_STACK_BASE \
-	(USER_VADDR_MAX - INTEGRATION_TEST_STACK_PAGES * MEM_4K)
+	(ZERO_USER_VADDR_MAX - INTEGRATION_TEST_STACK_PAGES * UINT64_C(0x1000))
 #define INTEGRATION_TEST_STACK_ALIGNMENT 16
-#define INTEGRATION_TEST_WATCHDOG_TIMEOUT (5 * TIME_1S)
+#define INTEGRATION_TEST_WATCHDOG_TIMEOUT UINT64_C(5000000000)
 #define INTEGRATION_TEST_REAPER_BUDGET 8

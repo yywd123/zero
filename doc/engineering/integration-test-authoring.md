@@ -38,9 +38,8 @@ src/arch/<arch>/bin/integration/<module>/<image>.nasm
 
 ```text
 src/integration/
-    integration_test_environment.c
-    integration_test_framework.h
-    integration_test_catalog.c          # 组合suite/profile、稳定顺序和aggregate oracle
+    environment.c
+    catalog.c                           # 组合suite/profile、稳定顺序和aggregate oracle
     tests/
         endpoint.c                       # endpoint 的唯一 integration C 文件
     user/
@@ -58,6 +57,12 @@ src/arch/x86_64/integration/
     guest_loader.c                       # flat guest image loader
     syscall_transport.c                  # x86-64 test syscall adapter
     qemu_backend.c                       # QEMU completion backend
+include/integration/
+    framework.h                          # case、suite、profile、backend和environment模型
+    catalog.h                            # profile选择接口
+    platform.h                           # architecture-neutral target platform contract
+    hooks.h                              # integration内部hook实现接口
+    tests/cases.h                        # 测试case共享声明
 ```
 
 现有active suites已达到该目录布局。修改已有suite时必须继续在其owner文件中维护case和私有fixture，不能
@@ -103,7 +108,7 @@ architecture依赖，新增代码不得无理由扩大。边界分为：
 ## Production Hook边界
 
 Production源码中的观测点和fault decision统一通过`include/kernel/integration_test.h`中的语义化宏表达。启用
-`QEMU_INTEGRATION_TEST`时，宏转发到`src/integration/integration_test_hooks.c`的公共event/query dispatcher；普通
+`QEMU_INTEGRATION_TEST`时，宏转发到`src/integration/hooks.c`的公共event/query dispatcher；普通
 production构建中event编译为空、query编译为零，而且不求值参数、不保留dispatcher符号引用。
 
 - Production调用点不得直接调用`qemu_test_*`或`integration_test_*`hook。
@@ -154,8 +159,8 @@ ring transition、MMU、IPI 或真实 interrupt delivery 时，profile 名和证
 API，不得虚构platform aggregate helper。
 
 ```c
-#include "integration_test_framework.h"
-#include "integration_test_platform.h"
+#include <integration/framework.h>
+#include <integration/platform.h>
 
 #include <errno.h>
 #include <kernel/wait_operation.h>
@@ -298,10 +303,10 @@ exit:
 `QEMU_<MODULE>_ONLY`构建宏选择；在runtime selector实现前，如确需新增focused profile，必须同步variant输出
 身份、expected count、source/profile Gate和artifact Gate。该宏链是当前事实，不是长期注册模型。
 
-`src/integration/integration_test_catalog.c` 当前使用以下形状：
+`src/integration/catalog.c` 当前使用以下形状：
 
 ```c
-#include "integration_test_framework.h"
+#include <integration/framework.h>
 
 extern const integration_test_suite_t integration_test_module_suite;
 

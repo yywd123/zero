@@ -1,4 +1,4 @@
-#include "integration_test_hooks.h"
+#include <integration/hooks.h>
 
 #include <kernel/integration_test.h>
 

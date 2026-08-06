@@ -1,4 +1,4 @@
-#include "integration_test_catalog.h"
+#include <integration/catalog.h>
 
 #include <kernel/integration_test.h>
 #include <kernel/log.h>

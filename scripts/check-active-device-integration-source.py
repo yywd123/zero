@@ -4,7 +4,7 @@ import pathlib
 ROOT = pathlib.Path(__file__).resolve().parents[1]
 device = (ROOT / "src/integration/tests/device.c").read_text()
 regression = (ROOT / "src/integration/tests/device_regression.c").read_text()
-catalog = (ROOT / "src/integration/integration_test_catalog.c").read_text()
+catalog = (ROOT / "src/integration/catalog.c").read_text()
 makefile = (ROOT / "mk/tests.mk").read_text()
 container = (ROOT / "src/arch/x86_64/bin/container.S").read_text()
 

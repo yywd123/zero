@@ -1,6 +1,6 @@
-#include "integration_test_cases.h"
-#include "integration_test_platform.h"
-#include "../integration_test_hooks.h"
+#include <integration/tests/cases.h>
+#include <integration/platform.h>
+#include <integration/hooks.h>
 
 #include "../../arch/x86_64/integration/runner.h"
 

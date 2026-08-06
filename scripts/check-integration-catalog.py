@@ -5,7 +5,7 @@ import sys
 
 ROOT = pathlib.Path(__file__).resolve().parent.parent
 TEST_DIR = ROOT / "src/integration/tests"
-CATALOG = ROOT / "src/integration/integration_test_catalog.c"
+CATALOG = ROOT / "src/integration/catalog.c"
 
 
 def fail(message: str) -> None:

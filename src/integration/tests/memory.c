@@ -1,5 +1,5 @@
-#include "integration_test_framework.h"
-#include "integration_test_platform.h"
+#include <integration/framework.h>
+#include <integration/platform.h>
 
 #include <kernel/process.h>
 #include <kernel/sched.h>

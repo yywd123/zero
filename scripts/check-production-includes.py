@@ -67,6 +67,17 @@ def excluded(path: pathlib.Path) -> bool:
     return any(path.is_relative_to(root) for root in EXCLUDED_ROOTS)
 
 
+def integration_owned(path: pathlib.Path) -> bool:
+    relative = path.relative_to(ROOT)
+    parts = relative.parts
+    return (
+        relative.is_relative_to(pathlib.Path("include/integration"))
+        or relative.is_relative_to(pathlib.Path("src/integration"))
+        or (len(parts) >= 5 and parts[0] == "src" and parts[1] == "arch"
+            and parts[3] == "integration")
+    )
+
+
 violations = []
 checked = 0
 for license_path in REQUIRED_THIRD_PARTY_LICENSES:
@@ -89,6 +100,11 @@ for source_root in SOURCE_ROOTS:
         for include in INCLUDE_RE.findall(text):
             if include in DENIED_HEADERS or include.startswith(DENIED_PREFIXES):
                 violations.append((path, include, "denied host/compiler header"))
+                continue
+            if include.startswith("integration/"):
+                if integration_owned(path):
+                    continue
+                violations.append((path, include, "integration header outside integration owner"))
                 continue
             if include in COMPILER_HEADERS or include.startswith(PROJECT_PREFIXES):
                 continue

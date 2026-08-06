@@ -233,7 +233,6 @@ endif
 ifeq ($(QEMU_INTEGRATION_TEST),1)
 C_SRCS := $(filter-out src/kernel/production_init.c,$(C_SRCS))
 C_SRCS += $(INTEGRATION_TEST_SRCS)
-CFLAGS += -Isrc/integration
 endif
 AS_SRCS := $(call find_files,src,! -path "src/arch/*",".*\.S$$")
 AS_SRCS += $(call find_files,src/arch/$(ARCH),,".*\.S$$")

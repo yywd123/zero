@@ -1,4 +1,4 @@
-#include "integration_test_framework.h"
+#include <integration/framework.h>
 
 #include <kernel/capability.h>
 #include <mm/memory_object.h>

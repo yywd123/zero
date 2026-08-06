@@ -1,6 +1,6 @@
 #pragma once
 
-#include "integration_test_framework.h"
+#include <integration/framework.h>
 
 int64_t integration_test_case_smoke(void);
 int64_t integration_test_case_process_wait(void);

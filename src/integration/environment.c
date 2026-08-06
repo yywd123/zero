@@ -1,4 +1,4 @@
-#include "integration_test_framework.h"
+#include <integration/framework.h>
 
 #include <utils/debug.h>
 

@@ -1,4 +1,4 @@
-#include "integration_test_framework.h"
+#include <integration/framework.h>
 
 #include <kernel/console.h>
 #include <kernel/log.h>

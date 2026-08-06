@@ -406,8 +406,9 @@ integration test、fault injection、mock allocator/lock、测试 syscall、测�
 
 允许的组织方式：
 
-- 优先把host测试放在`unittests/`；module suites放在`src/integration/tests/`，framework/catalog/environment放在
-  `src/integration/`，architecture adapter放在`src/arch/<arch>/integration/`，guest images放在
+- 优先把host测试放在`unittests/`；module suites放在`src/integration/tests/`，integration实现放在
+  `src/integration/`，共享framework/catalog/environment/platform/hooks声明放在`include/integration/`，
+  architecture adapter放在`src/arch/<arch>/integration/`，guest images放在
   `src/arch/<arch>/bin/integration/<module>/`。具体规则见`integration-test-authoring.md`。
 - 业务代码需要暴露可测试机制时，抽象稳定、通用、非测试专用的内部函数，由测试从外部调用。
 - 只有无法通过正常机制测试的架构路径，才允许使用预处理开关编译 test-only 代码。
