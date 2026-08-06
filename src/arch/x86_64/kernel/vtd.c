@@ -731,6 +731,33 @@ int vtd_fault_event_unmask(const vtd_register32_io_t *register_io,
 		VTD_FAULT_EVENT_CONTROL_OFFSET, control & ~VTD_FAULT_EVENT_MASKED);
 }
 
+int vtd_fault_runtime_init(vtd_fault_runtime_t *runtime,
+		const vtd_activation_plan_t *plan, const vtd_register_io_t *register_io,
+		size_t unit) {
+	if(!runtime || !plan || !register_io || !register_io->read64
+			|| !register_io->write64 || unit >= plan->unit_count)
+		return -EINVAL;
+	memset(runtime, 0, sizeof(*runtime));
+	runtime->plan = plan;
+	runtime->register_io = register_io;
+	runtime->unit = (uint8_t)unit;
+	vtd_fault_log_init(&runtime->log);
+	return 0;
+}
+
+int vtd_fault_runtime_handle(vtd_fault_runtime_t *runtime,
+		uint64_t timestamp_ns) {
+	if(!runtime || !runtime->plan || !runtime->register_io
+			|| runtime->fail_stop)
+		return -EPERM;
+	runtime->interrupt_count++;
+	vtd_fault_drain_receipt_t receipt;
+	int ret = vtd_fault_drain_legacy(&runtime->log, runtime->plan,
+		runtime->unit, timestamp_ns, runtime->register_io, &receipt);
+	if(ret != 0 || receipt.fail_stop_required) runtime->fail_stop = true;
+	return ret;
+}
+
 void vtd_runtime_plan(const dmar_topology_t *topology,
 		const dmar_capability_snapshot_t *capabilities,
 		const pci_topology_view_t *pci) {

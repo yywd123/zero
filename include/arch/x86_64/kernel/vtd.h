@@ -217,6 +217,15 @@ typedef struct vtd_fault_readiness_receipt {
 	bool quarantine_required;
 } vtd_fault_readiness_receipt_t;
 
+typedef struct vtd_fault_runtime {
+	const vtd_activation_plan_t *plan;
+	const vtd_register_io_t *register_io;
+	vtd_fault_log_t log;
+	uint8_t unit;
+	uint64_t interrupt_count;
+	bool fail_stop;
+} vtd_fault_runtime_t;
+
 typedef enum vtd_plan_state {
 	VTD_PLAN_UNAVAILABLE,
 	VTD_PLAN_READY,
@@ -270,6 +279,11 @@ int vtd_fault_event_program_masked(const vtd_register32_io_t *register_io,
 	size_t unit, const vtd_fault_msi_t *msi);
 int vtd_fault_event_unmask(const vtd_register32_io_t *register_io,
 	size_t unit);
+int vtd_fault_runtime_init(vtd_fault_runtime_t *runtime,
+	const vtd_activation_plan_t *plan, const vtd_register_io_t *register_io,
+	size_t unit);
+int vtd_fault_runtime_handle(vtd_fault_runtime_t *runtime,
+	uint64_t timestamp_ns);
 
 void vtd_runtime_plan(const dmar_topology_t *topology,
 	const dmar_capability_snapshot_t *capabilities,

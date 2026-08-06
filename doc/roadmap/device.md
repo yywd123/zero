@@ -171,6 +171,10 @@ DMAR runtime register访问现由长期per-DRHD window snapshot承载，不再�
 建立4 KiB UC window；activation plan ready后按各unit `required_register_bytes`事务性重建完整window snapshot。后续fault
 handler将只按unit索引使用这些固定alias；当前仍未安装handler或执行寄存器写入。
 
+每个unit现有长期fault runtime object，绑定immutable activation plan、register I/O、append-only raw log和fail-stop状态；handler
+调用只执行该unit legacy drain并增加interrupt计数，失败后sticky拒绝后续处理。它不执行EOI、FECTL清除、vector管理或requester
+quarantine，尚未注册到IDT，故production仍没有fault MSI投递路径。
+
 只实现上述ICH9 AHCI单扇区只读consumer闭环所需机制：
 
 - DMA object、page pin accounting、direction、bounded scatter/gather和owner/claim generation绑定。

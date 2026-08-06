@@ -41,6 +41,8 @@ hardware capability snapshot，不建立DMA containment。
   不替代generation绑定、requester block、IOTLB invalidation或fault interrupt readiness。
 - Runtime capability reader现先事务性建立per-DRHD 4 KiB UC window，plan ready后按`required_register_bytes`扩展为长期window
   snapshot；多unit映射失败不发布部分snapshot，production路径仍只读。
+- Host-tested fault runtime object按unit绑定plan/window/log，handler只做persist-first drain并sticky fail-stop；不执行EOI、FECTL
+  clear、vector管理或requester quarantine，且production尚未注册IDT handler。
 - `ECAP.C=0`要求架构提供显式table cache maintenance。x86按synthetic CPUID policy选择`CLWB > CLFLUSHOPT > CLFLUSH`，
   range helper执行overflow-safe cache-line遍历和前后`SFENCE`；BSP发布选择，所有AP必须证明兼容。若method不可用则发布
   `state=rejected reason=cache-maintenance-unavailable`。

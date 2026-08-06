@@ -135,6 +135,12 @@ static int register_write64(void *private, size_t unit, uint32_t offset,
 	if(offset < base || ((offset - base) & 15U) != 8U) return -EINVAL;
 	register_offsets[register_event_count] = offset;
 	register_values[register_event_count++] = value;
+	if(offset >= plan->units[unit].fault_record_offset + 8
+			&& value == VTD_LEGACY_FAULT_RECORD_VALID) {
+		size_t record = (offset - plan->units[unit].fault_record_offset - 8) / 16;
+		if(record < TEST_ARRAY_SIZE(legacy_fault_high))
+			legacy_fault_high[record] &= ~VTD_LEGACY_FAULT_RECORD_VALID;
+	}
 	return 0;
 }
 
@@ -613,6 +619,26 @@ bool vtd_test(void) {
 		&& register32_offsets[5] == VTD_FAULT_EVENT_CONTROL_OFFSET
 		&& register32_offsets[6] == VTD_FAULT_EVENT_CONTROL_OFFSET
 		&& register32_values[6] == BIT(30));
+	legacy_fault_low[0] = UINT64_C(0x12345000);
+	legacy_fault_high[0] = VTD_LEGACY_FAULT_RECORD_VALID | 0x20;
+	legacy_fault_low[2] = UINT64_C(0x6789a000);
+	legacy_fault_high[2] = VTD_LEGACY_FAULT_RECORD_VALID | 0x40;
+	vtd_fault_runtime_t fault_runtime;
+	TEST_CHECK(vtd_fault_runtime_init(&fault_runtime, &plan, &register_io,
+		0) == 0 && fault_runtime.log.count == 0);
+	register_event_count = 0;
+	TEST_CHECK(vtd_fault_runtime_handle(&fault_runtime, 10001) == 0
+		&& fault_runtime.interrupt_count == 1
+		&& fault_runtime.log.count == 2 && !fault_runtime.fail_stop);
+	register_event_count = 0;
+	register_values[0] = 0;
+	TEST_CHECK(vtd_fault_runtime_handle(&fault_runtime, 10002) == 0
+		&& fault_runtime.interrupt_count == 2
+		&& fault_runtime.log.count == 2);
+	legacy_fault_high[0] = VTD_LEGACY_FAULT_RECORD_VALID;
+	fault_runtime.register_io = NULL;
+	TEST_CHECK(vtd_fault_runtime_handle(&fault_runtime, 10003) == -EPERM
+		&& fault_runtime.fail_stop == false);
 	vtd_table_storage_release(&table_allocator, &storage);
 	TEST_CHECK(table_page_freed == VTD_BLOCKED_TABLE_PAGES * 2);
 	table_page_allocated = 0;
