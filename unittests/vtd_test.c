@@ -18,6 +18,35 @@ static int activation_fail_event = -1;
 static uint16_t fault_present_mask;
 static int fault_ack_count;
 static int fault_ack_fail_after = -1;
+static uint32_t register_offsets[16];
+static uint64_t register_values[16];
+static size_t register_event_count;
+static uint64_t legacy_fault_low[8];
+static uint64_t legacy_fault_high[8];
+
+static int register_read64(void *private, size_t unit, uint32_t offset,
+	uint64_t *value) {
+	const vtd_activation_plan_t *plan = private;
+	uint32_t base = plan->units[unit].fault_record_offset;
+	if(offset < base || ((offset - base) & 7U)) return -EINVAL;
+	size_t record = (offset - base) / 16U;
+	if(record >= plan->units[unit].fault_record_count) return -ERANGE;
+	register_offsets[register_event_count] = offset;
+	register_values[register_event_count++] = UINT64_MAX;
+	*value = ((offset - base) & 8U)
+		? legacy_fault_high[record] : legacy_fault_low[record];
+	return 0;
+}
+
+static int register_write64(void *private, size_t unit, uint32_t offset,
+	uint64_t value) {
+	const vtd_activation_plan_t *plan = private;
+	uint32_t base = plan->units[unit].fault_record_offset;
+	if(offset < base || ((offset - base) & 15U) != 8U) return -EINVAL;
+	register_offsets[register_event_count] = offset;
+	register_values[register_event_count++] = value;
+	return 0;
+}
 
 static int fault_read_record(void *private, size_t unit, size_t record,
 	bool *present, uint64_t *raw_low, uint64_t *raw_high) {
@@ -383,6 +412,34 @@ bool vtd_test(void) {
 		&& fault_receipt.acknowledged == 1
 		&& fault_receipt.fail_stop_required && fault_log.count == 2);
 	fault_ack_fail_after = -1;
+	vtd_fault_log_init(&fault_log);
+	memset(legacy_fault_low, 0, sizeof(legacy_fault_low));
+	memset(legacy_fault_high, 0, sizeof(legacy_fault_high));
+	legacy_fault_low[0] = UINT64_C(0x12345000);
+	legacy_fault_high[0] = VTD_LEGACY_FAULT_RECORD_VALID | 0x20;
+	legacy_fault_low[2] = UINT64_C(0x6789a000);
+	legacy_fault_high[2] = VTD_LEGACY_FAULT_RECORD_VALID | 0x40;
+	register_event_count = 0;
+	vtd_register_io_t register_io = {
+		.read64 = register_read64,
+		.write64 = register_write64,
+		.private = &plan,
+	};
+	TEST_CHECK(vtd_fault_drain_legacy(&fault_log, &plan, 0, 9012,
+		&register_io, &fault_receipt) == 0);
+	uint32_t fault_base = plan.units[0].fault_record_offset;
+	TEST_CHECK(register_event_count == 8
+		&& register_offsets[0] == fault_base + 8
+		&& register_offsets[1] == fault_base
+		&& register_offsets[2] == fault_base + 8
+		&& register_values[2] == VTD_LEGACY_FAULT_RECORD_VALID
+		&& register_offsets[3] == fault_base + 24
+		&& register_offsets[4] == fault_base + 40
+		&& register_offsets[5] == fault_base + 32
+		&& register_offsets[6] == fault_base + 40
+		&& register_values[6] == VTD_LEGACY_FAULT_RECORD_VALID
+		&& register_offsets[7] == fault_base + 56
+		&& fault_log.count == 2);
 	vtd_table_storage_release(&table_allocator, &storage);
 	TEST_CHECK(table_page_freed == VTD_BLOCKED_TABLE_PAGES * 2);
 	table_page_allocated = 0;

@@ -498,6 +498,79 @@ int vtd_fault_drain_unit(vtd_fault_log_t *log,
 	return 0;
 }
 
+typedef struct vtd_legacy_fault_context {
+	const vtd_activation_plan_t *plan;
+	const vtd_register_io_t *register_io;
+} vtd_legacy_fault_context_t;
+
+static int vtd_legacy_fault_offset(const vtd_activation_plan_t *plan,
+		size_t unit, size_t record, uint32_t *low, uint32_t *high) {
+	if(!plan || !low || !high || unit >= plan->unit_count
+			|| record >= plan->units[unit].fault_record_count)
+		return -EINVAL;
+	uint32_t base = plan->units[unit].fault_record_offset;
+	if(record > (UINT32_MAX - base - 8U) / VTD_FAULT_RECORD_BYTES)
+		return -EOVERFLOW;
+	*low = base + (uint32_t)record * VTD_FAULT_RECORD_BYTES;
+	*high = *low + 8U;
+	if(*high > plan->units[unit].required_register_bytes - 8U)
+		return -ERANGE;
+	return 0;
+}
+
+static int vtd_legacy_fault_read(void *private, size_t unit, size_t record,
+		bool *present, uint64_t *raw_low, uint64_t *raw_high) {
+	vtd_legacy_fault_context_t *context = private;
+	uint32_t low_offset;
+	uint32_t high_offset;
+	int ret = vtd_legacy_fault_offset(context->plan, unit, record,
+		&low_offset, &high_offset);
+	if(ret != 0) return ret;
+	ret = context->register_io->read64(context->register_io->private,
+		unit, high_offset, raw_high);
+	if(ret != 0) return ret;
+	*present = (*raw_high & VTD_LEGACY_FAULT_RECORD_VALID) != 0;
+	if(!*present) {
+		*raw_low = 0;
+		return 0;
+	}
+	return context->register_io->read64(context->register_io->private,
+		unit, low_offset, raw_low);
+}
+
+static int vtd_legacy_fault_ack(void *private, size_t unit, size_t record,
+		uint64_t raw_low, uint64_t raw_high) {
+	(void)raw_low;
+	if(!(raw_high & VTD_LEGACY_FAULT_RECORD_VALID)) return -EINVAL;
+	vtd_legacy_fault_context_t *context = private;
+	uint32_t low_offset;
+	uint32_t high_offset;
+	int ret = vtd_legacy_fault_offset(context->plan, unit, record,
+		&low_offset, &high_offset);
+	if(ret != 0) return ret;
+	return context->register_io->write64(context->register_io->private,
+		unit, high_offset, VTD_LEGACY_FAULT_RECORD_VALID);
+}
+
+int vtd_fault_drain_legacy(vtd_fault_log_t *log,
+		const vtd_activation_plan_t *plan, size_t unit, uint64_t timestamp_ns,
+		const vtd_register_io_t *register_io,
+		vtd_fault_drain_receipt_t *receipt) {
+	if(!register_io || !register_io->read64 || !register_io->write64)
+		return -EINVAL;
+	vtd_legacy_fault_context_t context = {
+		.plan = plan,
+		.register_io = register_io,
+	};
+	vtd_fault_drain_backend_t backend = {
+		.read_record = vtd_legacy_fault_read,
+		.ack_record = vtd_legacy_fault_ack,
+		.private = &context,
+	};
+	return vtd_fault_drain_unit(log, plan, unit, timestamp_ns,
+		&backend, receipt);
+}
+
 void vtd_runtime_plan(const dmar_topology_t *topology,
 		const dmar_capability_snapshot_t *capabilities,
 		const pci_topology_view_t *pci) {

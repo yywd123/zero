@@ -151,6 +151,10 @@ Raw log之上现有可注入fault drain transaction：按unit的capability记录
 硬件槽；读取、日志容量或ack任一步失败都返回`fail_stop_required`和已inspect/persist/ack计数。当前valid-bit判定和ack仍由
 host backend注入，尚未连接真实fault register或中断。
 
+Legacy FRCD现有register-I/O适配器：按`FRO + record*16`计算offset，先读high并检查bit 63 `F`，未置位时不读low；置位时
+读取low、进入persist-first drain，最后只向high写`F`位完成W1C ack。该访问顺序已按QEMU 9.2实现验证，但register I/O仍为
+测试注入，production没有`mmio_write64()`路径。
+
 只实现上述ICH9 AHCI单扇区只读consumer闭环所需机制：
 
 - DMA object、page pin accounting、direction、bounded scatter/gather和owner/claim generation绑定。

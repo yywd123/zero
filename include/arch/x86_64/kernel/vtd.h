@@ -6,6 +6,7 @@
 #define VTD_CONTEXT_TABLE_COUNT 256U
 #define VTD_BLOCKED_TABLE_PAGES (1U + VTD_CONTEXT_TABLE_COUNT + 1U)
 #define VTD_FAULT_LOG_CAPACITY 64U
+#define VTD_LEGACY_FAULT_RECORD_VALID BIT(63)
 
 typedef struct vtd_unit_profile {
 	uint16_t segment;
@@ -153,6 +154,14 @@ typedef struct vtd_fault_drain_receipt {
 	bool fail_stop_required;
 } vtd_fault_drain_receipt_t;
 
+typedef struct vtd_register_io {
+	int (*read64)(void *private, size_t unit, uint32_t offset,
+		uint64_t *value);
+	int (*write64)(void *private, size_t unit, uint32_t offset,
+		uint64_t value);
+	void *private;
+} vtd_register_io_t;
+
 typedef enum vtd_plan_state {
 	VTD_PLAN_UNAVAILABLE,
 	VTD_PLAN_READY,
@@ -190,6 +199,10 @@ const vtd_fault_record_t *vtd_fault_log_at(const vtd_fault_log_t *log,
 int vtd_fault_drain_unit(vtd_fault_log_t *log,
 	const vtd_activation_plan_t *plan, size_t unit, uint64_t timestamp_ns,
 	const vtd_fault_drain_backend_t *backend,
+	vtd_fault_drain_receipt_t *receipt);
+int vtd_fault_drain_legacy(vtd_fault_log_t *log,
+	const vtd_activation_plan_t *plan, size_t unit, uint64_t timestamp_ns,
+	const vtd_register_io_t *register_io,
 	vtd_fault_drain_receipt_t *receipt);
 
 void vtd_runtime_plan(const dmar_topology_t *topology,
