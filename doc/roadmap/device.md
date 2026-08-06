@@ -163,6 +163,10 @@ Fault-event寄存器写面现由纯构造器和注入式32-bit I/O限定：xAPIC
 apic_id<<12`、`FEUADDR=0`、`FEDATA=vector`；program transaction先读取并设置`FECTL.IM`，再依次写upper/address/data，unmask
 只清`IM`且保留其他status位。Production仍未提供真实register I/O，因此capability-only路径继续无MMIO write。
 
+Raw FRCD现可独立解码为present、读写方向、PASID valid、fault reason、requester ID、PASID和page-aligned fault information；
+解码不改变raw log，也不把driver提供的BDF用于authority判断。后续fault handler仍需绑定claim generation、校验segment/unit
+拓扑、持久化immutable decoded view并完成requester block/invalidation。
+
 只实现上述ICH9 AHCI单扇区只读consumer闭环所需机制：
 
 - DMA object、page pin accounting、direction、bounded scatter/gather和owner/claim generation绑定。

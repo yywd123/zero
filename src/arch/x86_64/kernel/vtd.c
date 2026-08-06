@@ -424,6 +424,22 @@ void vtd_fault_log_init(vtd_fault_log_t *log) {
 	if(log) memset(log, 0, sizeof(*log));
 }
 
+int vtd_fault_decode(uint64_t raw_low, uint64_t raw_high,
+		vtd_fault_decoded_t *decoded) {
+	if(!decoded || !(raw_high & VTD_LEGACY_FAULT_RECORD_VALID))
+		return -EINVAL;
+	*decoded = (vtd_fault_decoded_t) {
+		.present = true,
+		.is_write = (raw_high & BIT(62)) == 0,
+		.pasid_valid = (raw_high & BIT(31)) != 0,
+		.reason = (uint8_t)((raw_high >> 32) & 0xff),
+		.requester_id = (uint16_t)(raw_high & 0xffff),
+		.pasid = (uint16_t)((raw_high >> 40) & 0xffff),
+		.fault_information = (uintptr_t)(raw_low & ~UINT64_C(0xfff)),
+	};
+	return 0;
+}
+
 int vtd_fault_log_append(vtd_fault_log_t *log,
 		const vtd_activation_plan_t *plan, size_t unit, uint64_t timestamp_ns,
 		uint64_t raw_low, uint64_t raw_high) {

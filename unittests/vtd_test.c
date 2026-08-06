@@ -576,6 +576,18 @@ bool vtd_test(void) {
 	TEST_CHECK(vtd_fault_msi_build(3, 0x40, &fault_msi) == 0);
 	TEST_CHECK(fault_msi.address == 0xfee03000
 		&& fault_msi.upper_address == 0 && fault_msi.data == 0x40);
+	vtd_fault_decoded_t decoded_fault;
+	TEST_CHECK(vtd_fault_decode(
+		UINT64_C(0x123456789abcdeff),
+		VTD_LEGACY_FAULT_RECORD_VALID | BIT(31)
+			| (UINT64_C(0x4321) << 40) | (UINT64_C(0x24) << 32)
+			| UINT64_C(0x0020), &decoded_fault) == 0);
+	TEST_CHECK(decoded_fault.present && decoded_fault.is_write
+		&& decoded_fault.pasid_valid && decoded_fault.reason == 0x24
+		&& decoded_fault.requester_id == 0x20
+		&& decoded_fault.pasid == 0x4321
+		&& decoded_fault.fault_information == UINT64_C(0x123456789abcd000));
+	TEST_CHECK(vtd_fault_decode(0, 0, &decoded_fault) == -EINVAL);
 	TEST_CHECK(vtd_fault_msi_build(256, 0x40, &fault_msi) == -EINVAL);
 	vtd_register32_io_t register32_io = {
 		.read32 = register_read32,

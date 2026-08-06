@@ -37,6 +37,8 @@ hardware capability snapshot，不建立DMA containment。
   最终unmask顺序，并区分cancel/retire/quarantine失败语义；production尚未接真实vector和fault-event寄存器。
 - Fault-event host adapter将写面限制为`FECTL/FEUADDR/FEADDR/FEDATA`，在masked状态编程xAPIC MSI并最后只清`FECTL.IM`；
   production没有register I/O backend，read-only capability Gate不变。
+- FRCD raw value已有host-tested纯解码视图，提供valid、方向、reason、requester、PASID和page-aligned fault information；该视图
+  不替代generation绑定、requester block、IOTLB invalidation或fault interrupt readiness。
 - `ECAP.C=0`要求架构提供显式table cache maintenance。x86按synthetic CPUID policy选择`CLWB > CLFLUSHOPT > CLFLUSH`，
   range helper执行overflow-safe cache-line遍历和前后`SFENCE`；BSP发布选择，所有AP必须证明兼容。若method不可用则发布
   `state=rejected reason=cache-maintenance-unavailable`。

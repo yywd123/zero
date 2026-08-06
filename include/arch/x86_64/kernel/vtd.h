@@ -137,6 +137,16 @@ typedef struct vtd_fault_record {
 	uint8_t unit;
 } vtd_fault_record_t;
 
+typedef struct vtd_fault_decoded {
+	bool present;
+	bool is_write;
+	bool pasid_valid;
+	uint8_t reason;
+	uint16_t requester_id;
+	uint16_t pasid;
+	uintptr_t fault_information;
+} vtd_fault_decoded_t;
+
 typedef struct vtd_fault_log {
 	uint64_t next_sequence;
 	size_t count;
@@ -236,6 +246,8 @@ int vtd_activate_published_tables(const vtd_activation_plan_t *plan,
 	const vtd_activation_backend_t *backend,
 	vtd_activation_receipt_t *receipt);
 void vtd_fault_log_init(vtd_fault_log_t *log);
+int vtd_fault_decode(uint64_t raw_low, uint64_t raw_high,
+	vtd_fault_decoded_t *decoded);
 int vtd_fault_log_append(vtd_fault_log_t *log,
 	const vtd_activation_plan_t *plan, size_t unit, uint64_t timestamp_ns,
 	uint64_t raw_low, uint64_t raw_high);
