@@ -7,6 +7,11 @@
 #define VTD_BLOCKED_TABLE_PAGES (1U + VTD_CONTEXT_TABLE_COUNT + 1U)
 #define VTD_FAULT_LOG_CAPACITY 64U
 #define VTD_LEGACY_FAULT_RECORD_VALID BIT(63)
+#define VTD_FAULT_EVENT_CONTROL_OFFSET 0x38U
+#define VTD_FAULT_EVENT_DATA_OFFSET 0x3cU
+#define VTD_FAULT_EVENT_ADDRESS_OFFSET 0x40U
+#define VTD_FAULT_EVENT_UPPER_ADDRESS_OFFSET 0x44U
+#define VTD_FAULT_EVENT_MASKED BIT(31)
 
 typedef struct vtd_unit_profile {
 	uint16_t segment;
@@ -162,6 +167,20 @@ typedef struct vtd_register_io {
 	void *private;
 } vtd_register_io_t;
 
+typedef struct vtd_register32_io {
+	int (*read32)(void *private, size_t unit, uint32_t offset,
+		uint32_t *value);
+	int (*write32)(void *private, size_t unit, uint32_t offset,
+		uint32_t value);
+	void *private;
+} vtd_register32_io_t;
+
+typedef struct vtd_fault_msi {
+	uint32_t address;
+	uint32_t upper_address;
+	uint32_t data;
+} vtd_fault_msi_t;
+
 typedef struct vtd_fault_readiness_backend {
 	int (*mask)(void *private, size_t unit);
 	int (*allocate_vector)(void *private, size_t unit, uint8_t *vector);
@@ -233,6 +252,12 @@ int vtd_fault_drain_legacy(vtd_fault_log_t *log,
 int vtd_fault_readiness_prepare(const vtd_activation_plan_t *plan,
 	const vtd_fault_readiness_backend_t *backend,
 	vtd_fault_readiness_receipt_t *receipt);
+int vtd_fault_msi_build(uint32_t apic_id, uint8_t vector,
+	vtd_fault_msi_t *msi);
+int vtd_fault_event_program_masked(const vtd_register32_io_t *register_io,
+	size_t unit, const vtd_fault_msi_t *msi);
+int vtd_fault_event_unmask(const vtd_register32_io_t *register_io,
+	size_t unit);
 
 void vtd_runtime_plan(const dmar_topology_t *topology,
 	const dmar_capability_snapshot_t *capabilities,

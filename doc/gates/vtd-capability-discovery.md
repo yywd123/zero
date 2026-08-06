@@ -35,6 +35,8 @@ hardware capability snapshot，不建立DMA containment。
   register-write backend，`FSTS/FECTL`和fault MSI lifecycle尚未实现。
 - Host-only fault MSI readiness transaction冻结masked、vector allocation、handler registration、MSI programming、initial drain和
   最终unmask顺序，并区分cancel/retire/quarantine失败语义；production尚未接真实vector和fault-event寄存器。
+- Fault-event host adapter将写面限制为`FECTL/FEUADDR/FEADDR/FEDATA`，在masked状态编程xAPIC MSI并最后只清`FECTL.IM`；
+  production没有register I/O backend，read-only capability Gate不变。
 - `ECAP.C=0`要求架构提供显式table cache maintenance。x86按synthetic CPUID policy选择`CLWB > CLFLUSHOPT > CLFLUSH`，
   range helper执行overflow-safe cache-line遍历和前后`SFENCE`；BSP发布选择，所有AP必须证明兼容。若method不可用则发布
   `state=rejected reason=cache-maintenance-unavailable`。

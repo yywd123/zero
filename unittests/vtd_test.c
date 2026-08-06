@@ -23,6 +23,31 @@ static uint64_t register_values[16];
 static size_t register_event_count;
 static uint64_t legacy_fault_low[8];
 static uint64_t legacy_fault_high[8];
+static uint32_t register32_offsets[8];
+static uint32_t register32_values[8];
+static size_t register32_event_count;
+static uint32_t fault_event_control;
+
+static int register_read32(void *private, size_t unit, uint32_t offset,
+	uint32_t *value) {
+	(void)private;
+	(void)unit;
+	if(offset != VTD_FAULT_EVENT_CONTROL_OFFSET) return -EINVAL;
+	register32_offsets[register32_event_count] = offset;
+	register32_values[register32_event_count++] = UINT32_MAX;
+	*value = fault_event_control;
+	return 0;
+}
+
+static int register_write32(void *private, size_t unit, uint32_t offset,
+	uint32_t value) {
+	(void)private;
+	(void)unit;
+	register32_offsets[register32_event_count] = offset;
+	register32_values[register32_event_count++] = value;
+	if(offset == VTD_FAULT_EVENT_CONTROL_OFFSET) fault_event_control = value;
+	return 0;
+}
 static uint8_t readiness_events[64];
 static size_t readiness_event_count;
 static int readiness_fail_event = -1;
@@ -547,6 +572,35 @@ bool vtd_test(void) {
 		&& readiness_receipt.handler_registered_mask == 0x3
 		&& readiness_receipt.quarantine_required);
 	readiness_fail_event = -1;
+	vtd_fault_msi_t fault_msi;
+	TEST_CHECK(vtd_fault_msi_build(3, 0x40, &fault_msi) == 0);
+	TEST_CHECK(fault_msi.address == 0xfee03000
+		&& fault_msi.upper_address == 0 && fault_msi.data == 0x40);
+	TEST_CHECK(vtd_fault_msi_build(256, 0x40, &fault_msi) == -EINVAL);
+	vtd_register32_io_t register32_io = {
+		.read32 = register_read32,
+		.write32 = register_write32,
+	};
+	fault_event_control = BIT(30);
+	register32_event_count = 0;
+	TEST_CHECK(vtd_fault_msi_build(3, 0x40, &fault_msi) == 0);
+	TEST_CHECK(vtd_fault_event_program_masked(&register32_io, 0,
+		&fault_msi) == 0);
+	TEST_CHECK(register32_event_count == 5
+		&& register32_offsets[0] == VTD_FAULT_EVENT_CONTROL_OFFSET
+		&& register32_offsets[1] == VTD_FAULT_EVENT_CONTROL_OFFSET
+		&& register32_values[1] == (BIT(30) | VTD_FAULT_EVENT_MASKED)
+		&& register32_offsets[2] == VTD_FAULT_EVENT_UPPER_ADDRESS_OFFSET
+		&& register32_values[2] == 0
+		&& register32_offsets[3] == VTD_FAULT_EVENT_ADDRESS_OFFSET
+		&& register32_values[3] == 0xfee03000
+		&& register32_offsets[4] == VTD_FAULT_EVENT_DATA_OFFSET
+		&& register32_values[4] == 0x40);
+	TEST_CHECK(vtd_fault_event_unmask(&register32_io, 0) == 0);
+	TEST_CHECK(register32_event_count == 7
+		&& register32_offsets[5] == VTD_FAULT_EVENT_CONTROL_OFFSET
+		&& register32_offsets[6] == VTD_FAULT_EVENT_CONTROL_OFFSET
+		&& register32_values[6] == BIT(30));
 	vtd_table_storage_release(&table_allocator, &storage);
 	TEST_CHECK(table_page_freed == VTD_BLOCKED_TABLE_PAGES * 2);
 	table_page_allocated = 0;

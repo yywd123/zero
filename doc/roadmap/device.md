@@ -159,6 +159,10 @@ Fault MSI readiness现有可注入资源事务：每unit先保持设备侧masked
 initial drain；全部unit完成后才进入统一unmask phase。首次unmask前失败会逆序撤销handler，未编程vector可cancel，已编程
 vector必须retire；unmask开始后的失败直接标记quarantine。当前尚未连接真实external vector、IDT handler或`FECTL/FE*`。
 
+Fault-event寄存器写面现由纯构造器和注入式32-bit I/O限定：xAPIC MSI只接受8-bit destination，生成`FEADDR=0xfee00000 |
+apic_id<<12`、`FEUADDR=0`、`FEDATA=vector`；program transaction先读取并设置`FECTL.IM`，再依次写upper/address/data，unmask
+只清`IM`且保留其他status位。Production仍未提供真实register I/O，因此capability-only路径继续无MMIO write。
+
 只实现上述ICH9 AHCI单扇区只读consumer闭环所需机制：
 
 - DMA object、page pin accounting、direction、bounded scatter/gather和owner/claim generation绑定。

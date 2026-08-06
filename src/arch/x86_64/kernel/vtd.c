@@ -671,6 +671,50 @@ int vtd_fault_readiness_prepare(const vtd_activation_plan_t *plan,
 	return 0;
 }
 
+int vtd_fault_msi_build(uint32_t apic_id, uint8_t vector,
+		vtd_fault_msi_t *msi) {
+	if(!msi || apic_id > UINT8_MAX || vector < 0x20) return -EINVAL;
+	*msi = (vtd_fault_msi_t) {
+		.address = UINT32_C(0xfee00000) | (apic_id << 12),
+		.upper_address = 0,
+		.data = vector,
+	};
+	return 0;
+}
+
+int vtd_fault_event_program_masked(const vtd_register32_io_t *register_io,
+		size_t unit, const vtd_fault_msi_t *msi) {
+	if(!register_io || !register_io->read32 || !register_io->write32 || !msi)
+		return -EINVAL;
+	uint32_t control;
+	int ret = register_io->read32(register_io->private, unit,
+		VTD_FAULT_EVENT_CONTROL_OFFSET, &control);
+	if(ret != 0) return ret;
+	ret = register_io->write32(register_io->private, unit,
+		VTD_FAULT_EVENT_CONTROL_OFFSET, control | VTD_FAULT_EVENT_MASKED);
+	if(ret != 0) return ret;
+	ret = register_io->write32(register_io->private, unit,
+		VTD_FAULT_EVENT_UPPER_ADDRESS_OFFSET, msi->upper_address);
+	if(ret != 0) return ret;
+	ret = register_io->write32(register_io->private, unit,
+		VTD_FAULT_EVENT_ADDRESS_OFFSET, msi->address);
+	if(ret != 0) return ret;
+	return register_io->write32(register_io->private, unit,
+		VTD_FAULT_EVENT_DATA_OFFSET, msi->data);
+}
+
+int vtd_fault_event_unmask(const vtd_register32_io_t *register_io,
+		size_t unit) {
+	if(!register_io || !register_io->read32 || !register_io->write32)
+		return -EINVAL;
+	uint32_t control;
+	int ret = register_io->read32(register_io->private, unit,
+		VTD_FAULT_EVENT_CONTROL_OFFSET, &control);
+	if(ret != 0) return ret;
+	return register_io->write32(register_io->private, unit,
+		VTD_FAULT_EVENT_CONTROL_OFFSET, control & ~VTD_FAULT_EVENT_MASKED);
+}
+
 void vtd_runtime_plan(const dmar_topology_t *topology,
 		const dmar_capability_snapshot_t *capabilities,
 		const pci_topology_view_t *pci) {
