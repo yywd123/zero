@@ -123,6 +123,11 @@ Capability snapshot之上现已建立immutable activation plan builder：首版�
 逐line writeback和前后`SFENCE`，并验证全部CPU兼容。因此当前QEMU可形成plan ready。该primitive只解决CPU dirty line写回，
 不能替代VT-d context/IOTLB invalidation、write-buffer flush或fault readiness。
 
+Activation plan之上现增加可注入allocator的table-backing transaction：按每unit冻结预算取得DMA32、4 KiB对齐且
+物理地址唯一的root/context/blocked-root页面，清零全部backing，并在任一步失败时只逆序释放实际已取得页面。该事务
+当前只由host测试驱动，不接production buddy、不保存runtime物理页，也不写VT-d寄存器；它证明后续activation所需
+storage可以全有或全无地建立，但不表示table entry、fault handling、invalidation或translation已经完成。
+
 只实现上述ICH9 AHCI单扇区只读consumer闭环所需机制：
 
 - DMA object、page pin accounting、direction、bounded scatter/gather和owner/claim generation绑定。

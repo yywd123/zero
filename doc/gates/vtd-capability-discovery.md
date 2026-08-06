@@ -17,6 +17,9 @@ hardware capability snapshot，不建立DMA containment。
 - Capability interpretation和activation plan属于只读纯逻辑：首版选择legacy 39/48-bit AGAW，要求coherent table walk或
   可用的显式cache maintenance、无RMRR，并证明全部枚举PCI requester唯一归属。每unit计划1张root、256张context和1张
   全零second-level root，覆盖全部RID；plan中不保存物理页地址，也不代表table已分配。
+- Activation plan之后已有host-only、可注入allocator的table-backing transaction，验证DMA32/alignment/physical uniqueness、
+  全零初始化和中途失败逆序回滚。Production仍不调用该transaction，runtime plan仍不保存物理页地址；因此本Gate继续
+  保持只读capability-only，不提升为activation或containment证据。
 - `ECAP.C=0`要求架构提供显式table cache maintenance。x86按synthetic CPUID policy选择`CLWB > CLFLUSHOPT > CLFLUSH`，
   range helper执行overflow-safe cache-line遍历和前后`SFENCE`；BSP发布选择，所有AP必须证明兼容。若method不可用则发布
   `state=rejected reason=cache-maintenance-unavailable`。
@@ -33,7 +36,7 @@ hardware capability snapshot，不建立DMA containment。
 
 ## 明确非目标
 
-本Gate不分配root/context/second-level table，不创建blocked domain，不attach requester，不执行context-cache/IOTLB
+本Gate的production路径不分配root/context/second-level table，不创建blocked domain，不attach requester，不执行context-cache/IOTLB
 invalidation，不处理fault，不开放DMA/pin/IOVA ABI，不开启PCI bus master，也不发布AHCI。Capability bit存在不代表对应机制
 已实现、已启用或可安全使用；本Gate不能作为D2 DMA isolation或containment证据。
 

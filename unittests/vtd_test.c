@@ -5,6 +5,34 @@
 
 #include "test.h"
 
+static uintptr_t table_page_next;
+static int table_page_allocated;
+static int table_page_freed;
+
+static int table_page_fail_after = -1;
+
+static int table_page_allocate(void *private, uintptr_t *physical,
+	void **virtual_address) {
+	(void)private;
+	static uint8_t pages[VTD_BLOCKED_TABLE_PAGES * 2][MEM_4K]
+		__attribute__((aligned(MEM_4K)));
+	if(table_page_fail_after >= 0
+			&& table_page_allocated >= table_page_fail_after)
+		return -ENOMEM;
+	if(table_page_allocated >= (int)TEST_ARRAY_SIZE(pages)) return -ENOMEM;
+	*physical = table_page_next + (uintptr_t)table_page_allocated * MEM_4K;
+	*virtual_address = pages[table_page_allocated++];
+	return 0;
+}
+
+static void table_page_free(void *private, uintptr_t physical,
+	void *virtual_address) {
+	(void)private;
+	(void)physical;
+	(void)virtual_address;
+	table_page_freed++;
+}
+
 #define TEST_CAP_ND(value) ((uint64_t)(value))
 #define TEST_CAP_SAGAW(value) ((uint64_t)(value) << 8)
 #define TEST_CAP_MGAW(bits) ((uint64_t)((bits) - 1) << 16)
@@ -116,6 +144,31 @@ bool vtd_test(void) {
 		&& plan.requesters[0].unit_index == 0
 		&& plan.requesters[1].requester_id == 0x10
 		&& plan.requesters[1].unit_index == 1);
+	table_page_next = 0x100000;
+	table_page_allocated = 0;
+	table_page_freed = 0;
+	vtd_table_storage_t storage;
+	vtd_table_page_allocator_t table_allocator = {
+		.allocate = table_page_allocate,
+		.free = table_page_free,
+	};
+	TEST_CHECK(vtd_table_storage_allocate(&plan, &table_allocator,
+		&storage) == 0);
+	TEST_CHECK(storage.unit_count == 2
+		&& storage.page_count[0] == VTD_BLOCKED_TABLE_PAGES
+		&& storage.page_count[1] == VTD_BLOCKED_TABLE_PAGES
+		&& storage.allocated_page_count[0] == VTD_BLOCKED_TABLE_PAGES
+		&& storage.allocated_page_count[1] == VTD_BLOCKED_TABLE_PAGES
+		&& table_page_allocated == VTD_BLOCKED_TABLE_PAGES * 2);
+	vtd_table_storage_release(&table_allocator, &storage);
+	TEST_CHECK(table_page_freed == VTD_BLOCKED_TABLE_PAGES * 2);
+	table_page_allocated = 0;
+	table_page_freed = 0;
+	table_page_fail_after = VTD_BLOCKED_TABLE_PAGES + 1;
+	TEST_CHECK(vtd_table_storage_allocate(&plan, &table_allocator,
+		&storage) == -ENOMEM);
+	TEST_CHECK(table_page_freed == VTD_BLOCKED_TABLE_PAGES + 1);
+	table_page_fail_after = -1;
 
 	vtd_activation_plan_t unchanged;
 	memset(&unchanged, 0x5a, sizeof(unchanged));

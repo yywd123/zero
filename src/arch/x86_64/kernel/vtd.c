@@ -195,6 +195,72 @@ int vtd_build_activation_plan(const dmar_topology_t *topology,
 	return 0;
 }
 
+static bool vtd_storage_contains(const vtd_table_storage_t *storage,
+	uintptr_t physical) {
+	for(size_t i = 0; i < storage->unit_count; ++i)
+		for(size_t j = 0; j < storage->allocated_page_count[i]; ++j)
+			if(storage->physical[i][j] == physical) return true;
+	return false;
+}
+
+void vtd_table_storage_release(const vtd_table_page_allocator_t *allocator,
+		vtd_table_storage_t *storage) {
+	if(!allocator || !allocator->free || !storage) return;
+	for(size_t i = storage->unit_count; i > 0; --i) {
+		size_t unit = i - 1;
+		for(size_t j = storage->allocated_page_count[unit]; j > 0; --j) {
+			size_t page = j - 1;
+			allocator->free(allocator->private, storage->physical[unit][page],
+				storage->virtual_address[unit][page]);
+		}
+	}
+	memset(storage, 0, sizeof(*storage));
+}
+
+int vtd_table_storage_allocate(const vtd_activation_plan_t *plan,
+		const vtd_table_page_allocator_t *allocator,
+		vtd_table_storage_t *storage) {
+	if(!plan || !allocator || !allocator->allocate || !allocator->free
+			|| !storage || plan->unit_count == 0
+			|| plan->unit_count > DMAR_MAX_DRHDS)
+		return -EINVAL;
+	memset(storage, 0, sizeof(*storage));
+	storage->unit_count = plan->unit_count;
+	for(size_t i = 0; i < plan->unit_count; ++i) {
+		const vtd_unit_table_plan_t *table = &plan->tables[i];
+		uint32_t count = (uint32_t)table->root_page_count
+			+ table->context_page_count
+			+ table->blocked_second_level_page_count;
+		if(count == 0 || count > VTD_BLOCKED_TABLE_PAGES) {
+			vtd_table_storage_release(allocator, storage);
+			return -EINVAL;
+		}
+		storage->page_count[i] = (uint16_t)count;
+		for(size_t j = 0; j < count; ++j) {
+			uintptr_t physical;
+			void *virtual_address;
+			int ret = allocator->allocate(allocator->private,
+				&physical, &virtual_address);
+			if(ret != 0 || !virtual_address
+					|| (physical & MEM_4KMASK)
+					|| physical > UINT32_MAX) {
+				vtd_table_storage_release(allocator, storage);
+				return ret != 0 ? ret : -EINVAL;
+			}
+			if(vtd_storage_contains(storage, physical)) {
+				allocator->free(allocator->private, physical, virtual_address);
+				vtd_table_storage_release(allocator, storage);
+				return -EEXIST;
+			}
+			storage->physical[i][j] = physical;
+			storage->virtual_address[i][j] = virtual_address;
+			storage->allocated_page_count[i]++;
+			memset(virtual_address, 0, MEM_4K);
+		}
+	}
+	return 0;
+}
+
 void vtd_runtime_plan(const dmar_topology_t *topology,
 		const dmar_capability_snapshot_t *capabilities,
 		const pci_topology_view_t *pci) {

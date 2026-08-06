@@ -65,6 +65,25 @@ typedef struct vtd_activation_plan {
 	vtd_requester_plan_t requesters[PCI_TOPOLOGY_MAX_DEVICES];
 } vtd_activation_plan_t;
 
+typedef int (*vtd_table_page_allocate_t)(void *private,
+	uintptr_t *out_physical, void **out_virtual);
+typedef void (*vtd_table_page_free_t)(void *private,
+	uintptr_t physical, void *virtual_address);
+
+typedef struct vtd_table_page_allocator {
+	vtd_table_page_allocate_t allocate;
+	vtd_table_page_free_t free;
+	void *private;
+} vtd_table_page_allocator_t;
+
+typedef struct vtd_table_storage {
+	uint8_t unit_count;
+	uint16_t allocated_page_count[DMAR_MAX_DRHDS];
+	uint16_t page_count[DMAR_MAX_DRHDS];
+	uintptr_t physical[DMAR_MAX_DRHDS][VTD_BLOCKED_TABLE_PAGES];
+	void *virtual_address[DMAR_MAX_DRHDS][VTD_BLOCKED_TABLE_PAGES];
+} vtd_table_storage_t;
+
 typedef enum vtd_plan_state {
 	VTD_PLAN_UNAVAILABLE,
 	VTD_PLAN_READY,
@@ -77,6 +96,11 @@ int vtd_interpret_unit_capability(const dmar_drhd_capability_t *raw,
 int vtd_build_activation_plan(const dmar_topology_t *topology,
 	const dmar_capability_snapshot_t *capabilities,
 	const pci_topology_view_t *pci, vtd_activation_plan_t *plan);
+int vtd_table_storage_allocate(const vtd_activation_plan_t *plan,
+	const vtd_table_page_allocator_t *allocator,
+	vtd_table_storage_t *storage);
+void vtd_table_storage_release(const vtd_table_page_allocator_t *allocator,
+	vtd_table_storage_t *storage);
 
 void vtd_runtime_plan(const dmar_topology_t *topology,
 	const dmar_capability_snapshot_t *capabilities,
