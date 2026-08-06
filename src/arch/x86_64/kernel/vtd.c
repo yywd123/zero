@@ -420,6 +420,41 @@ int vtd_activate_published_tables(const vtd_activation_plan_t *plan,
 	return 0;
 }
 
+void vtd_fault_log_init(vtd_fault_log_t *log) {
+	if(log) memset(log, 0, sizeof(*log));
+}
+
+int vtd_fault_log_append(vtd_fault_log_t *log,
+		const vtd_activation_plan_t *plan, size_t unit, uint64_t timestamp_ns,
+		uint64_t raw_low, uint64_t raw_high) {
+	if(!log || !plan || plan->topology_generation == 0
+			|| unit >= plan->unit_count || unit >= DMAR_MAX_DRHDS)
+		return -EINVAL;
+	if(log->overflowed) return -ENOSPC;
+	if(log->count == VTD_FAULT_LOG_CAPACITY
+			|| log->next_sequence == UINT64_MAX) {
+		log->overflowed = true;
+		return -ENOSPC;
+	}
+	const vtd_unit_profile_t *profile = &plan->units[unit];
+	log->records[log->count++] = (vtd_fault_record_t) {
+		.sequence = ++log->next_sequence,
+		.topology_generation = plan->topology_generation,
+		.timestamp_ns = timestamp_ns,
+		.register_base = profile->register_base,
+		.raw_low = raw_low,
+		.raw_high = raw_high,
+		.segment = profile->segment,
+		.unit = (uint8_t)unit,
+	};
+	return 0;
+}
+
+const vtd_fault_record_t *vtd_fault_log_at(const vtd_fault_log_t *log,
+		size_t index) {
+	return log && index < log->count ? &log->records[index] : NULL;
+}
+
 void vtd_runtime_plan(const dmar_topology_t *topology,
 		const dmar_capability_snapshot_t *capabilities,
 		const pci_topology_view_t *pci) {

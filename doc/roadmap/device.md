@@ -141,7 +141,11 @@ Published image之上现有host-only activation sequencing transaction，冻结�
 root install、按`CAP.RWBF`完成全部必要write-buffer flush、全部context invalidation、全部IOTLB invalidation，最后向全部unit
 发enable translation并统一readback。root install前失败
 可作为未激活失败返回；任一root安装后失败的receipt必须设置`quarantine_required`并保留各phase完成mask，禁止伪装成已回滚。
-当前backend仍为测试注入，不包含真实MMIO、timeout、write-buffer flush或fault record持久化。
+当前backend仍为测试注入，不包含真实MMIO、timeout或硬件fault record drain。
+
+Fault readiness现先建立固定容量、append-only的raw fault log底座：每条记录绑定sequence、topology generation、unit、segment、
+register base、timestamp和硬件原始128-bit record。日志满或sequence耗尽后进入sticky overflow/fail-stop状态，不覆盖旧证据。
+当前尚未连接VT-d fault interrupt、`FSTS`/record drain、requester/IOVA解码或claim generation，因此仍不能声明fault handling ready。
 
 只实现上述ICH9 AHCI单扇区只读consumer闭环所需机制：
 

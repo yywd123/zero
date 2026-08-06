@@ -317,6 +317,24 @@ bool vtd_test(void) {
 		&& activation_receipt.translation_enabled_mask == 0
 		&& activation_receipt.quarantine_required);
 	activation_fail_event = -1;
+	vtd_fault_log_t fault_log;
+	vtd_fault_log_init(&fault_log);
+	TEST_CHECK(vtd_fault_log_append(&fault_log, &plan, 1, 1234,
+		UINT64_C(0x1122334455667788), UINT64_C(0x99aabbccddeeff00)) == 0);
+	const vtd_fault_record_t *fault = vtd_fault_log_at(&fault_log, 0);
+	TEST_CHECK(fault && fault->sequence == 1
+		&& fault->topology_generation == plan.topology_generation
+		&& fault->timestamp_ns == 1234
+		&& fault->register_base == plan.units[1].register_base
+		&& fault->segment == plan.units[1].segment && fault->unit == 1
+		&& fault->raw_low == UINT64_C(0x1122334455667788)
+		&& fault->raw_high == UINT64_C(0x99aabbccddeeff00));
+	for(size_t i = 1; i < VTD_FAULT_LOG_CAPACITY; ++i)
+		TEST_CHECK(vtd_fault_log_append(&fault_log, &plan, 0, i, i, i) == 0);
+	TEST_CHECK(vtd_fault_log_append(&fault_log, &plan, 0, 0, 0, 0)
+		== -ENOSPC && fault_log.overflowed
+		&& fault_log.count == VTD_FAULT_LOG_CAPACITY
+		&& vtd_fault_log_at(&fault_log, VTD_FAULT_LOG_CAPACITY) == NULL);
 	vtd_table_storage_release(&table_allocator, &storage);
 	TEST_CHECK(table_page_freed == VTD_BLOCKED_TABLE_PAGES * 2);
 	table_page_allocated = 0;
