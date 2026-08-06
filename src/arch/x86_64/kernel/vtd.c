@@ -571,6 +571,106 @@ int vtd_fault_drain_legacy(vtd_fault_log_t *log,
 		&backend, receipt);
 }
 
+static int vtd_fault_readiness_rollback(
+		const vtd_fault_readiness_backend_t *backend,
+		vtd_fault_readiness_receipt_t *result, int error) {
+	for(size_t i = result->unit_count; i > 0; --i) {
+		size_t unit = i - 1;
+		uint32_t bit = UINT32_C(1) << unit;
+		if(result->handler_registered_mask & bit) {
+			int ret = backend->unregister_handler(backend->private, unit,
+				result->vectors[unit]);
+			if(ret != 0) {
+				result->quarantine_required = true;
+				if(backend->retire_vector(backend->private, unit,
+						result->vectors[unit]) == 0)
+					result->vector_retired_mask |= bit;
+				continue;
+			}
+			result->handler_registered_mask &= ~bit;
+		}
+		if(result->vector_allocated_mask & bit) {
+			int ret = (result->msi_programmed_mask & bit)
+				? backend->retire_vector(backend->private, unit,
+					result->vectors[unit])
+				: backend->cancel_vector(backend->private, unit,
+					result->vectors[unit]);
+			if(ret != 0) result->quarantine_required = true;
+			else {
+				result->vector_allocated_mask &= ~bit;
+				if(result->msi_programmed_mask & bit)
+					result->vector_retired_mask |= bit;
+			}
+		}
+	}
+	return error;
+}
+
+int vtd_fault_readiness_prepare(const vtd_activation_plan_t *plan,
+		const vtd_fault_readiness_backend_t *backend,
+		vtd_fault_readiness_receipt_t *receipt) {
+	if(!plan || plan->unit_count == 0 || plan->unit_count > DMAR_MAX_DRHDS
+			|| !backend || !backend->mask || !backend->allocate_vector
+			|| !backend->register_handler || !backend->program_msi
+			|| !backend->initial_drain || !backend->unmask
+			|| !backend->unregister_handler || !backend->cancel_vector
+			|| !backend->retire_vector || !receipt)
+		return -EINVAL;
+	vtd_fault_readiness_receipt_t result = {.unit_count = plan->unit_count};
+	for(size_t unit = 0; unit < plan->unit_count; ++unit) {
+		uint32_t bit = UINT32_C(1) << unit;
+		int ret = backend->mask(backend->private, unit);
+		if(ret != 0) {
+			vtd_fault_readiness_rollback(backend, &result, ret);
+			*receipt = result;
+			return ret;
+		}
+		result.masked_mask |= bit;
+		ret = backend->allocate_vector(backend->private, unit,
+			&result.vectors[unit]);
+		if(ret != 0) {
+			vtd_fault_readiness_rollback(backend, &result, ret);
+			*receipt = result;
+			return ret;
+		}
+		result.vector_allocated_mask |= bit;
+		ret = backend->register_handler(backend->private, unit,
+			result.vectors[unit]);
+		if(ret != 0) {
+			vtd_fault_readiness_rollback(backend, &result, ret);
+			*receipt = result;
+			return ret;
+		}
+		result.handler_registered_mask |= bit;
+		ret = backend->program_msi(backend->private, unit,
+			result.vectors[unit]);
+		if(ret != 0) {
+			vtd_fault_readiness_rollback(backend, &result, ret);
+			*receipt = result;
+			return ret;
+		}
+		result.msi_programmed_mask |= bit;
+		ret = backend->initial_drain(backend->private, unit);
+		if(ret != 0) {
+			vtd_fault_readiness_rollback(backend, &result, ret);
+			*receipt = result;
+			return ret;
+		}
+		result.initial_drain_mask |= bit;
+	}
+	for(size_t unit = 0; unit < plan->unit_count; ++unit) {
+		int ret = backend->unmask(backend->private, unit);
+		if(ret != 0) {
+			result.quarantine_required = true;
+			*receipt = result;
+			return ret;
+		}
+		result.unmasked_mask |= UINT32_C(1) << unit;
+	}
+	*receipt = result;
+	return 0;
+}
+
 void vtd_runtime_plan(const dmar_topology_t *topology,
 		const dmar_capability_snapshot_t *capabilities,
 		const pci_topology_view_t *pci) {

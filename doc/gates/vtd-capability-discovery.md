@@ -33,6 +33,8 @@ hardware capability snapshot，不建立DMA containment。
   `FSTS`和record ack backend仍未实现。
 - Legacy FRCD host adapter按`FRO + n*16`先读high/F、再按需读low，并在持久化后仅写high bit63执行W1C；production仍无
   register-write backend，`FSTS/FECTL`和fault MSI lifecycle尚未实现。
+- Host-only fault MSI readiness transaction冻结masked、vector allocation、handler registration、MSI programming、initial drain和
+  最终unmask顺序，并区分cancel/retire/quarantine失败语义；production尚未接真实vector和fault-event寄存器。
 - `ECAP.C=0`要求架构提供显式table cache maintenance。x86按synthetic CPUID policy选择`CLWB > CLFLUSHOPT > CLFLUSH`，
   range helper执行overflow-safe cache-line遍历和前后`SFENCE`；BSP发布选择，所有AP必须证明兼容。若method不可用则发布
   `state=rejected reason=cache-maintenance-unavailable`。

@@ -162,6 +162,32 @@ typedef struct vtd_register_io {
 	void *private;
 } vtd_register_io_t;
 
+typedef struct vtd_fault_readiness_backend {
+	int (*mask)(void *private, size_t unit);
+	int (*allocate_vector)(void *private, size_t unit, uint8_t *vector);
+	int (*register_handler)(void *private, size_t unit, uint8_t vector);
+	int (*program_msi)(void *private, size_t unit, uint8_t vector);
+	int (*initial_drain)(void *private, size_t unit);
+	int (*unmask)(void *private, size_t unit);
+	int (*unregister_handler)(void *private, size_t unit, uint8_t vector);
+	int (*cancel_vector)(void *private, size_t unit, uint8_t vector);
+	int (*retire_vector)(void *private, size_t unit, uint8_t vector);
+	void *private;
+} vtd_fault_readiness_backend_t;
+
+typedef struct vtd_fault_readiness_receipt {
+	uint8_t unit_count;
+	uint32_t masked_mask;
+	uint32_t vector_allocated_mask;
+	uint32_t handler_registered_mask;
+	uint32_t msi_programmed_mask;
+	uint32_t initial_drain_mask;
+	uint32_t unmasked_mask;
+	uint32_t vector_retired_mask;
+	uint8_t vectors[DMAR_MAX_DRHDS];
+	bool quarantine_required;
+} vtd_fault_readiness_receipt_t;
+
 typedef enum vtd_plan_state {
 	VTD_PLAN_UNAVAILABLE,
 	VTD_PLAN_READY,
@@ -204,6 +230,9 @@ int vtd_fault_drain_legacy(vtd_fault_log_t *log,
 	const vtd_activation_plan_t *plan, size_t unit, uint64_t timestamp_ns,
 	const vtd_register_io_t *register_io,
 	vtd_fault_drain_receipt_t *receipt);
+int vtd_fault_readiness_prepare(const vtd_activation_plan_t *plan,
+	const vtd_fault_readiness_backend_t *backend,
+	vtd_fault_readiness_receipt_t *receipt);
 
 void vtd_runtime_plan(const dmar_topology_t *topology,
 	const dmar_capability_snapshot_t *capabilities,

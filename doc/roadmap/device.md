@@ -155,6 +155,10 @@ Legacy FRCD现有register-I/O适配器：按`FRO + record*16`计算offset，先�
 读取low、进入persist-first drain，最后只向high写`F`位完成W1C ack。该访问顺序已按QEMU 9.2实现验证，但register I/O仍为
 测试注入，production没有`mmio_write64()`路径。
 
+Fault MSI readiness现有可注入资源事务：每unit先保持设备侧masked，再分配dynamic vector、注册长期handler、编程MSI、执行
+initial drain；全部unit完成后才进入统一unmask phase。首次unmask前失败会逆序撤销handler，未编程vector可cancel，已编程
+vector必须retire；unmask开始后的失败直接标记quarantine。当前尚未连接真实external vector、IDT handler或`FECTL/FE*`。
+
 只实现上述ICH9 AHCI单扇区只读consumer闭环所需机制：
 
 - DMA object、page pin accounting、direction、bounded scatter/gather和owner/claim generation绑定。

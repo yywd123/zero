@@ -23,6 +23,71 @@ static uint64_t register_values[16];
 static size_t register_event_count;
 static uint64_t legacy_fault_low[8];
 static uint64_t legacy_fault_high[8];
+static uint8_t readiness_events[64];
+static size_t readiness_event_count;
+static int readiness_fail_event = -1;
+
+static int readiness_event(uint8_t phase, size_t unit) {
+	if(readiness_fail_event >= 0
+			&& readiness_event_count == (size_t)readiness_fail_event) {
+		readiness_fail_event = -1;
+		return -EIO;
+	}
+	readiness_events[readiness_event_count++] = phase * 8 + unit;
+	return 0;
+}
+
+static int readiness_mask(void *private, size_t unit) {
+	(void)private;
+	return readiness_event(0, unit);
+}
+
+static int readiness_allocate(void *private, size_t unit, uint8_t *vector) {
+	(void)private;
+	int ret = readiness_event(1, unit);
+	if(ret == 0) *vector = 0x40 + (uint8_t)unit;
+	return ret;
+}
+
+static int readiness_register(void *private, size_t unit, uint8_t vector) {
+	(void)private;
+	if(vector != 0x40 + unit) return -EINVAL;
+	return readiness_event(2, unit);
+}
+
+static int readiness_program(void *private, size_t unit, uint8_t vector) {
+	(void)private;
+	if(vector != 0x40 + unit) return -EINVAL;
+	return readiness_event(3, unit);
+}
+
+static int readiness_drain(void *private, size_t unit) {
+	(void)private;
+	return readiness_event(4, unit);
+}
+
+static int readiness_unmask(void *private, size_t unit) {
+	(void)private;
+	return readiness_event(5, unit);
+}
+
+static int readiness_unregister(void *private, size_t unit, uint8_t vector) {
+	(void)private;
+	if(vector != 0x40 + unit) return -EINVAL;
+	return readiness_event(6, unit);
+}
+
+static int readiness_cancel(void *private, size_t unit, uint8_t vector) {
+	(void)private;
+	if(vector != 0x40 + unit) return -EINVAL;
+	return readiness_event(7, unit);
+}
+
+static int readiness_retire(void *private, size_t unit, uint8_t vector) {
+	(void)private;
+	if(vector != 0x40 + unit) return -EINVAL;
+	return readiness_event(8, unit);
+}
 
 static int register_read64(void *private, size_t unit, uint32_t offset,
 	uint64_t *value) {
@@ -440,6 +505,48 @@ bool vtd_test(void) {
 		&& register_values[6] == VTD_LEGACY_FAULT_RECORD_VALID
 		&& register_offsets[7] == fault_base + 56
 		&& fault_log.count == 2);
+	vtd_fault_readiness_backend_t readiness_backend = {
+		.mask = readiness_mask,
+		.allocate_vector = readiness_allocate,
+		.register_handler = readiness_register,
+		.program_msi = readiness_program,
+		.initial_drain = readiness_drain,
+		.unmask = readiness_unmask,
+		.unregister_handler = readiness_unregister,
+		.cancel_vector = readiness_cancel,
+		.retire_vector = readiness_retire,
+	};
+	vtd_fault_readiness_receipt_t readiness_receipt;
+	readiness_event_count = 0;
+	readiness_fail_event = -1;
+	TEST_CHECK(vtd_fault_readiness_prepare(&plan, &readiness_backend,
+		&readiness_receipt) == 0);
+	TEST_CHECK(readiness_receipt.masked_mask == 0x3
+		&& readiness_receipt.vector_allocated_mask == 0x3
+		&& readiness_receipt.handler_registered_mask == 0x3
+		&& readiness_receipt.msi_programmed_mask == 0x3
+		&& readiness_receipt.initial_drain_mask == 0x3
+		&& readiness_receipt.unmasked_mask == 0x3
+		&& !readiness_receipt.quarantine_required
+		&& readiness_event_count == 12);
+	readiness_event_count = 0;
+	readiness_fail_event = 8;
+	TEST_CHECK(vtd_fault_readiness_prepare(&plan, &readiness_backend,
+		&readiness_receipt) == -EIO);
+	TEST_CHECK(readiness_receipt.unmasked_mask == 0
+		&& readiness_receipt.vector_allocated_mask == 0
+		&& readiness_receipt.handler_registered_mask == 0
+		&& readiness_receipt.vector_retired_mask == 0x1
+		&& !readiness_receipt.quarantine_required);
+	readiness_event_count = 0;
+	readiness_fail_event = 10;
+	TEST_CHECK(vtd_fault_readiness_prepare(&plan, &readiness_backend,
+		&readiness_receipt) == -EIO);
+	TEST_CHECK(readiness_receipt.unmasked_mask == 0
+		&& readiness_receipt.vector_allocated_mask == 0x3
+		&& readiness_receipt.handler_registered_mask == 0x3
+		&& readiness_receipt.quarantine_required);
+	readiness_fail_event = -1;
 	vtd_table_storage_release(&table_allocator, &storage);
 	TEST_CHECK(table_page_freed == VTD_BLOCKED_TABLE_PAGES * 2);
 	table_page_allocated = 0;
