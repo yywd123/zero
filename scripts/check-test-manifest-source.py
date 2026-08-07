@@ -75,4 +75,4 @@ for source, required in ((common, "integration_test_runtime_config"),
     if required not in source:
         fail("integration runtime configuration is not consumed by all owners")
 
-print("test manifest source gate: fixed EFI path, bounded V2 payload and runtime inputs PASS")
+print("test manifest source gate: fixed EFI path, bounded experimental payload and runtime inputs PASS")

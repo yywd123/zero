@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Writes the bounded Integration Test Manifest V2 binary."""
+"""Writes the bounded experimental Integration Test Manifest binary."""
 
 from __future__ import annotations
 
@@ -10,7 +10,7 @@ from pathlib import Path
 
 
 MAGIC = 0x464D545A
-VERSION = 2
+VERSION = 0
 HEADER = struct.Struct("<IHHIIIIII")
 ALLOWED_MASK = 0x800001BF
 PROFILES = {

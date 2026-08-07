@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Validates and prints Integration Test Manifest V2 runtime inputs."""
+"""Validates and prints experimental Integration Test Manifest runtime inputs."""
 
 from __future__ import annotations
 
@@ -9,7 +9,7 @@ from pathlib import Path
 
 
 MAGIC = 0x464D545A
-VERSION = 2
+VERSION = 0
 HEADER = struct.Struct("<IHHIIIIII")
 ALLOWED_MASK = 0x800001BF
 MAX_ITERATIONS = 100000

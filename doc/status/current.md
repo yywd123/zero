@@ -41,7 +41,7 @@
   waitset前的历史阶段证据；后续waitset与call/completion纵切现已完成。
 - Phase 6已完成当前计划范围和software/QEMU acceptance，并已生成clean milestone snapshot。Storage/Manifest Bootstrap
   第二阶段已实现：integration Make artifact统一为canonical `x86_64-gcc-qemu-integration` variant，EFI从ESP固定路径读取
-  有界V2 manifest，boot environment登记opaque payload resource，guest runtime导入seed、iterations、injection mask和
+  有界experimental manifest，boot environment登记opaque payload resource，guest runtime导入seed、iterations、injection mask和
   focused profile选择；active与五个focused profile复用同一个kernel hash。该阶段不是完整硬盘VFS、block service或userspace
   文件加载。下一工作包是userspace test payload迁移，再推进真实block/VFS；长期运行的用户态COM2 UART service仍是后续
   真实Device consumer，但不再阻塞测试artifact收敛。Experimental Waitset epoch 1覆盖Endpoint

@@ -3,7 +3,8 @@
 #include <stdint.h>
 
 #define INTEGRATION_TEST_MANIFEST_MAGIC 0x464d545aU
-#define INTEGRATION_TEST_MANIFEST_VERSION 2U
+/* This internal format is experimental; zero is not a published schema version. */
+#define INTEGRATION_TEST_MANIFEST_VERSION 0U
 #define INTEGRATION_TEST_MANIFEST_MAX_ITERATIONS 100000U
 
 typedef enum integration_test_profile_id {
@@ -38,4 +39,4 @@ struct integration_test_runtime_config {
 typedef struct integration_test_runtime_config integration_test_runtime_config_t;
 
 static_assert(sizeof(integration_test_manifest_header_t) == 32,
-	"integration test manifest v2 layout changed");
+	"integration test manifest experimental layout changed");
