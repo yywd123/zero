@@ -48,7 +48,7 @@ global guest watchdog
 
 ```text
 canonical integration kernel
-    + versioned runtime test manifest
+    + bounded experimental runtime test manifest
     + userspace test payloads
     + per-run evidence
 ```
@@ -59,7 +59,7 @@ canonical integration kernel
 - production artifact不得因为测试运行时配置而开启integration capability或fault injection。
 - 唯一保留的integration build variant是`ZERO_DEVICE_V1_REGRESSION`，因为它条件编译额外suite和回归后端；该能力不能由manifest开启。
 
-VFS迁移的最小验收顺序是只读文件读取、版本化manifest解析、userspace test payload加载、supervisor按manifest启动、
+VFS迁移的最小验收顺序是只读文件读取、有界manifest解析、userspace test payload加载、supervisor按manifest启动、
 Scaffold校验canonical kernel hash。完整mount、namespace、fd和file-backed pager不阻塞这个测试纵切。
 
 ## 测试层级

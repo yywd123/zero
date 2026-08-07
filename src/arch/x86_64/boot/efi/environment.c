@@ -425,7 +425,8 @@ static int efi_capture_boot_payload(efi_boot_context_t *context,
 		(void)root->close(root);
 		return -ENOENT;
 	}
-	uint64_t page_count = BOOT_PAYLOAD_MAX_BYTES >> MEM_4KSHIFT;
+	uint64_t page_count = (BOOT_PAYLOAD_MAX_BYTES + 1 + MEM_4K - 1)
+		>> MEM_4KSHIFT;
 	void *buffer = NULL;
 	status = context->boot_services->allocate_pages(EfiAllocateAnyPages,
 		EfiLoaderData, page_count, &buffer);
@@ -434,7 +435,7 @@ static int efi_capture_boot_payload(efi_boot_context_t *context,
 		(void)root->close(root);
 		return -ENOMEM;
 	}
-	size_t length = BOOT_PAYLOAD_MAX_BYTES;
+	size_t length = BOOT_PAYLOAD_MAX_BYTES + 1;
 	status = file->read(file, &length, buffer);
 	(void)file->close(file);
 	(void)root->close(root);

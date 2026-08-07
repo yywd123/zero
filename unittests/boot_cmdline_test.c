@@ -1,5 +1,6 @@
 #include <utils/boot_cmdline.h>
 #include <utils/encoding.h>
+#include <utils/memutils.h>
 
 #include "test.h"
 
@@ -42,6 +43,34 @@ bool boot_cmdline_test(void) {
 	TEST_CHECK(boot_cmdline_parse_int(NULL, &value) == -EINVAL);
 	TEST_CHECK(value == 0);
 	TEST_CHECK(boot_cmdline_parse_int(&p, NULL) == -EINVAL);
+
+	const char kv[] = "profile=active\niterations=09\ncfg.note=a=b\n";
+	size_t offset = 0;
+	boot_cmdline_kv_t record;
+	TEST_CHECK(boot_cmdline_next_kv(kv, sizeof(kv) - 1, &offset,
+		&record) == 1);
+	TEST_CHECK(record.key_length == 7
+		&& memcmp(record.key, "profile", 7) == 0
+		&& record.value_length == 6
+		&& memcmp(record.value, "active", 6) == 0);
+	TEST_CHECK(boot_cmdline_next_kv(kv, sizeof(kv) - 1, &offset,
+		&record) == 1);
+	uint64_t unsigned_value = 0;
+	TEST_CHECK(boot_cmdline_parse_uint(record.value, record.value_length,
+		&unsigned_value) == 0 && unsigned_value == 9);
+	TEST_CHECK(boot_cmdline_next_kv(kv, sizeof(kv) - 1, &offset,
+		&record) == 1);
+	TEST_CHECK(record.value_length == 3
+		&& memcmp(record.value, "a=b", 3) == 0);
+	TEST_CHECK(boot_cmdline_next_kv(kv, sizeof(kv) - 1, &offset,
+		&record) == 0);
+	TEST_CHECK(boot_cmdline_parse_uint("0x20", 4, &unsigned_value) == 0
+		&& unsigned_value == 32);
+	TEST_CHECK(boot_cmdline_parse_uint("0b1", 3, &unsigned_value) == -EINVAL);
+	const char invalid_kv[] = "bad key=1\n";
+	offset = 0;
+	TEST_CHECK(boot_cmdline_next_kv(invalid_kv, sizeof(invalid_kv) - 1,
+		&offset, &record) == -EINVAL);
 
 	uint16_t ucs2[] = { 'A', 0x20ac };
 	char utf8[4];

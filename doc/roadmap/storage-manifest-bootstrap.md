@@ -7,7 +7,7 @@ native image filesystem loader或生产环境的测试控制能力。
 
 ## 目标
 
-首个纵切从当前EFI system partition固定路径读取一个有界、版本化的integration manifest：
+首个纵切从当前EFI system partition固定路径读取一个有界、experimental的integration manifest：
 
 ```text
 UEFI Simple File System
@@ -37,14 +37,14 @@ seed、iterations、injection mask、suite selection和测试数据迁移为runt
 
 ## Experimental Manifest
 
-当前experimental格式使用固定小端binary header，最大64 KiB。它包含magic、固定为零的version占位字段、header size、
-total size、iterations、seed、injection mask、profile id和reserved fields。它不是已发布的独立schema版本；任何offset、
-length、count和整数运算必须有界且无溢出。
+当前experimental格式是最大64 KiB的ASCII `key=value`记录流。base metadata包含profile、iterations、seed和inject mask；
+`cfg.*`保留为可跳过的扩展配置命名空间。key、value、总payload和整数解析都必须有界；base key不得重复，未知顶层key必须拒绝，
+避免拼写错误静默改变运行行为。该格式不是已发布的独立schema版本。
 
 该experimental格式不承诺自校验或认证。host runner记录manifest SHA-256用于证据绑定；未实现freestanding verifier前，不在manifest内部
 放置会造成虚假安全保证的digest字段。
 
-当前已实现固定header、EFI固定路径读取、boot resource handoff以及seed/iterations/injection mask/profile导入。payload
+当前已实现有界KV parser、EFI固定路径读取、boot resource handoff以及seed/iterations/injection mask/profile导入。payload
 在本阶段作为有界、boot-lifetime的opaque resource保留；还没有通用provider release协议。userspace payload字段尚未加入，
 继续保持下一阶段边界。
 
@@ -61,7 +61,7 @@ length、count和整数运算必须有界且无溢出。
 
 1. 同一个active integration kernel可接受不同seed、iterations和injection mask，而不改变kernel hash。
 2. QEMU runner在ESP放置manifest，并在receipt、boot dump和Scaffold manifest中记录其hash。
-3. guest验证manifest版本、大小、reserved fields和字段范围，并输出实际配置。
+3. guest验证manifest总大小、record边界、重复/未知key和字段范围，并输出实际配置。
 4. 现有completion、panic、timeout和artifact Gate保持成立。
 5. static Gate确认EFI filesystem依赖没有离开provider，manifest没有成为通用任意文件加载接口。
 

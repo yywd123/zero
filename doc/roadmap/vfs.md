@@ -54,7 +54,7 @@ VFS和loader也负责终止测试参数进入kernel build matrix的趋势。测�
 
 ```text
 read-only block/filesystem path
-    -> versioned boot/test manifest
+    -> bounded experimental boot/test manifest
     -> userspace test payload
     -> loader/supervisor spawn
 ```

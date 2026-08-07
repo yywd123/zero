@@ -85,7 +85,7 @@ Build事务不启动QEMU、不解释测试结果。需要artifact的`check-lto`�
 构建侧目标负责，不混入repository check。
 
 VFS和用户空间loader是上述迁移的前置基础设施。第一阶段不要求完整POSIX filesystem；需要先提供有界的只读文件读取、
-版本化boot/test manifest加载和userspace test payload加载，使同一个integration kernel可以接受不同seed、suite和
+有界experimental boot/test manifest加载和userspace test payload加载，使同一个integration kernel可以接受不同seed、suite和
 injection配置。完整namespace、mount、fd和file-backed pager仍按`doc/roadmap/vfs.md`推进。
 
 当前实现中，Debug profile通过Make目标构建或复用Make已经选定的artifact，但尚未实现跨run的BuildResult查找、

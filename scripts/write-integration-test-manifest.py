@@ -1,18 +1,14 @@
 #!/usr/bin/env python3
-"""Writes the bounded experimental Integration Test Manifest binary."""
+"""Writes the bounded experimental Integration Test KV manifest."""
 
 from __future__ import annotations
 
 import argparse
 import os
-import struct
+import re
 from pathlib import Path
 
 
-MAGIC = 0x464D545A
-VERSION = 0
-HEADER = struct.Struct("<IHHIIIIII")
-ALLOWED_MASK = 0x800001BF
 PROFILES = {
     "active": 0,
     "active-device-only": 1,
@@ -22,13 +18,18 @@ PROFILES = {
     "phase6-call-completion": 5,
     "device-v1-regression": 6,
 }
+ALLOWED_MASK = 0x800001BF
+DECIMAL_PATTERN = re.compile(r"^[0-9]+$")
+HEX_PATTERN = re.compile(r"^0[xX][0-9a-fA-F]+$")
 
 
 def value(name: str, raw: str, maximum: int) -> int:
-    try:
-        parsed = int(raw, 0)
-    except ValueError as error:
-        raise SystemExit(f"{name} must be an integer: {raw}") from error
+    if HEX_PATTERN.fullmatch(raw):
+        parsed = int(raw[2:], 16)
+    elif DECIMAL_PATTERN.fullmatch(raw):
+        parsed = int(raw, 10)
+    else:
+        raise SystemExit(f"{name} must be an integer: {raw}")
     if parsed < 0 or parsed > maximum:
         raise SystemExit(f"{name} is outside [0, {maximum}]: {raw}")
     return parsed
@@ -42,21 +43,21 @@ def main() -> int:
     parser.add_argument("inject_mask")
     parser.add_argument("profile")
     arguments = parser.parse_args()
-    iterations = value("iterations", arguments.iterations, 0xFFFFFFFF)
+    iterations = value("iterations", arguments.iterations, 100000)
     seed = value("seed", arguments.seed, 0xFFFFFFFF)
     inject_mask = value("inject mask", arguments.inject_mask, 0xFFFFFFFF)
-    try:
-        profile_id = PROFILES[arguments.profile]
-    except KeyError as error:
-        raise SystemExit(f"unsupported integration profile: {arguments.profile}") from error
-    if iterations == 0 or iterations > 100000:
-        raise SystemExit("iterations must be in [1, 100000]")
+    if iterations == 0:
+        raise SystemExit("iterations must be positive")
     if inject_mask & ~ALLOWED_MASK:
         raise SystemExit("inject mask contains unsupported bits")
-    payload = HEADER.pack(
-        MAGIC, VERSION, HEADER.size, HEADER.size, iterations, seed, inject_mask,
-        profile_id, 0,
-    )
+    if arguments.profile not in PROFILES:
+        raise SystemExit(f"unsupported integration profile: {arguments.profile}")
+    payload = (
+        f"profile={arguments.profile}\n"
+        f"iterations={iterations}\n"
+        f"seed={seed}\n"
+        f"inject_mask={inject_mask}\n"
+    ).encode("ascii")
     output = Path(arguments.output)
     output.parent.mkdir(parents=True, exist_ok=True)
     temporary = output.with_name(f".{output.name}.{os.getpid()}.tmp")
