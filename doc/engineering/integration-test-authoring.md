@@ -301,7 +301,12 @@ exit:
 
 模块文件只导出一个suite。集中catalog声明suite，并通过suite列表组合profile。当前focused profiles由
 `QEMU_<MODULE>_ONLY`构建宏选择；在runtime selector实现前，如确需新增focused profile，必须同步variant输出
-身份、expected count、source/profile Gate和artifact Gate。该宏链是当前事实，不是长期注册模型。
+身份、expected count、source/profile Gate和artifact Gate。该宏链是当前事实和隔离措施，不是长期注册模型。
+
+运行参数与构建身份必须分开：seed、iterations、injection mask、suite选择和测试数据不应继续新增到`OBJ_VARIANT`。
+长期实现应由版本化runtime manifest选择suite和userspace payload，让多个运行复用同一个canonical integration kernel hash。
+只有architecture、production/integration personality、debug/release和compiler验证矩阵保留为构建边界；在runtime selector
+和userspace loader完成前，不得直接合并现有不同宏variant。
 
 `src/integration/catalog.c` 当前使用以下形状：
 
@@ -354,7 +359,8 @@ make run-qemu-device-v1-regression
 
 `run-qemu-waitset-infrastructure`是`run-qemu-phase6-waitset`的底层入口，不作为首选author命令。新增focused
 profile时接入现有`run-qemu-integration-variant`并定义精确expected count。通用`run-integration`、runtime profile
-selection及非QEMU backend尚未实现；不得把backend-neutral C contract描述成已有多backend执行矩阵。
+selection、从VFS加载userspace test payload及非QEMU backend尚未实现；不得把backend-neutral C contract描述成已有
+多backend执行矩阵。
 
 ## 测试夹具（Fixture）所有权
 

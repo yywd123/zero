@@ -99,14 +99,66 @@ else
 fi
 qmp_socket="$run_dir/qmp.sock"
 qemu_pid=
+force_preserve=0
+interrupted() {
+	force_preserve=1
+	exit 130
+}
 cleanup() {
+	cleanup_status=$?
 	if [ -n "$qemu_pid" ] && kill -0 "$qemu_pid" 2>/dev/null; then
 		kill "$qemu_pid" 2>/dev/null || true
+		cleanup_grace=0
+		while kill -0 "$qemu_pid" 2>/dev/null && [ "$cleanup_grace" -lt 3 ]; do
+			sleep 1
+			cleanup_grace=$((cleanup_grace + 1))
+		done
+		if kill -0 "$qemu_pid" 2>/dev/null; then
+			kill -KILL "$qemu_pid" 2>/dev/null || true
+		fi
 		wait "$qemu_pid" 2>/dev/null || true
 	fi
-	rm -rf -- "$run_dir"
+	printf 'runner_exit_status=%s\n' "$cleanup_status" >> "$run_dir/runner-terminal.txt"
+	if [ -n "${ZERO_QEMU_RECEIPT_DIR:-}" ]; then
+		mkdir -p -- "$ZERO_QEMU_RECEIPT_DIR"
+		rm -f -- "$ZERO_QEMU_RECEIPT_DIR/receipt-complete"
+		if cp -- "$run_dir/runner-receipt.txt" "$ZERO_QEMU_RECEIPT_DIR/.runner-receipt.txt.$$" \
+				&& cp -- "$run_dir/runner-terminal.txt" "$ZERO_QEMU_RECEIPT_DIR/.runner-terminal.txt.$$" \
+				&& mv -- "$ZERO_QEMU_RECEIPT_DIR/.runner-receipt.txt.$$" \
+					"$ZERO_QEMU_RECEIPT_DIR/runner-receipt.txt" \
+				&& mv -- "$ZERO_QEMU_RECEIPT_DIR/.runner-terminal.txt.$$" \
+					"$ZERO_QEMU_RECEIPT_DIR/runner-terminal.txt"; then
+			: > "$ZERO_QEMU_RECEIPT_DIR/receipt-complete"
+		else
+			printf 'production EFI could not publish runner receipt: %s\n' \
+				"$ZERO_QEMU_RECEIPT_DIR" >&2
+		fi
+	fi
+	if { [ "$cleanup_status" -ne 0 ] || [ "$force_preserve" -eq 1 ]; } \
+			&& [ -n "${ZERO_QEMU_PRESERVE_DIR:-}" ]; then
+		preserve_parent=$(dirname "$ZERO_QEMU_PRESERVE_DIR")
+		preserve_tmp="$preserve_parent/.$(basename "$ZERO_QEMU_PRESERVE_DIR").tmp.$$"
+		mkdir -p -- "$preserve_parent"
+		if [ -e "$ZERO_QEMU_PRESERVE_DIR" ]; then
+			printf 'production EFI evidence destination already exists: %s\n' "$ZERO_QEMU_PRESERVE_DIR" >&2
+			return
+		fi
+		rm -rf -- "$preserve_tmp"
+		if cp -a -- "$run_dir" "$preserve_tmp" \
+				&& : > "$preserve_tmp/preservation-complete" \
+				&& mv -- "$preserve_tmp" "$ZERO_QEMU_PRESERVE_DIR"; then
+			printf 'production EFI failure evidence: %s\n' "$ZERO_QEMU_PRESERVE_DIR" >&2
+			rm -rf -- "$run_dir"
+		else
+			printf 'production EFI could not publish failure evidence; source remains at %s\n' \
+				"$run_dir" >&2
+		fi
+	else
+		rm -rf -- "$run_dir"
+	fi
 }
-trap cleanup EXIT HUP INT TERM
+trap cleanup EXIT
+trap interrupted HUP INT TERM
 
 qemu_smp=${ZERO_QEMU_SMP:-4}
 qemu_cpu=${ZERO_QEMU_CPU:-max}
@@ -116,6 +168,22 @@ qemu_iommu_args=
 if [ "$dmar_topology" = 1 ]; then
 	qemu_iommu_args='-device intel-iommu,aw-bits=39,intremap=off,caching-mode=off,device-iotlb=off'
 fi
+
+{
+	printf 'schema=scaffold.runner.v1\n'
+	printf 'kind=production\nprofile=%s\n' "$profile"
+	printf 'ovmf_path=%s\n' "$ovmf_path"
+	printf 'ovmf_sha256=%s\n' "$(sha256sum "$ovmf_path" | awk '{print $1}')"
+	printf 'efi_path=%s\nefi_sha256=%s\n' "$efi_path" "$actual_hash"
+	printf 'private_esp_efi=%s\nprivate_esp_sha256=%s\n' "$esp_efi" "$esp_hash"
+	if [ -n "${ZERO_SYMBOL_PATH:-}" ] && [ -f "$ZERO_SYMBOL_PATH" ]; then
+		printf 'symbol_path=%s\n' "$ZERO_SYMBOL_PATH"
+		printf 'symbol_sha256=%s\n' "$(sha256sum "$ZERO_SYMBOL_PATH" | awk '{print $1}')"
+	fi
+	printf 'qemu_version=%s\n' "$(qemu-system-x86_64 --version | awk 'NR == 1 { print; exit }')"
+	printf 'qemu_accel=%s\nqemu_cpu=%s\nqemu_smp=%s\n' "$qemu_accel" "$qemu_cpu" "$qemu_smp"
+	printf 'timeout_seconds=%s\n' "$qemu_timeout"
+} > "$run_dir/runner-receipt.txt"
 
 printf 'production EFI ready smoke: hash=%s accel=%s cpu=%s smp=%s timeout=%ss\n' \
 	"$expected_hash" "$qemu_accel" "$qemu_cpu" "$qemu_smp" "$qemu_timeout"
@@ -141,13 +209,23 @@ while [ "$elapsed" -lt "$qemu_timeout" ]; do
 		stable_samples=0
 	fi
 	if ! kill -0 "$qemu_pid" 2>/dev/null; then
-		wait "$qemu_pid" || true
+		if wait "$qemu_pid"; then qemu_status=0; else qemu_status=$?; fi
+		printf 'qemu_status=%s\nexit_reason=early-exit\n' "$qemu_status" \
+			>> "$run_dir/runner-terminal.txt"
+		qemu_pid=
 		printf 'production EFI exited before exact ready marker\n' >&2
 		exit 1
 	fi
 	sleep 1
 	elapsed=$((elapsed + 1))
 done
+
+if [ "$elapsed" -ge "$qemu_timeout" ] && [ "$stable_samples" -lt 2 ]; then
+	: > "$run_dir/host-timeout"
+	printf 'exit_reason=timeout\n' >> "$run_dir/runner-terminal.txt"
+	printf 'production EFI ready smoke timed out after %ss\n' "$qemu_timeout" >&2
+	exit 1
+fi
 
 marker_count=$(count_marker "$marker")
 lifecycle_marker_count=$(count_marker "$lifecycle_marker")
@@ -255,6 +333,7 @@ if [ "$marker_count" -ne 1 ] || [ "$lifecycle_marker_count" -ne 1 ] \
 		printf 'production EFI COM2 actual bytes:\n' >&2
 		if [ -f "$com2_log" ]; then od -An -tx1 -v "$com2_log" >&2; fi
 	fi
+	printf 'exit_reason=oracle-failure\n' >> "$run_dir/runner-terminal.txt"
 	exit 1
 fi
 
@@ -264,6 +343,7 @@ qmp_response="$run_dir/qmp-response.log"
 	printf '%s\n' '{"execute":"quit"}'
 } | socat -T 3 - "UNIX-CONNECT:$qmp_socket" > "$qmp_response" 2>&1 || true
 if ! LC_ALL=C grep -a -q '"return"' "$qmp_response"; then
+	printf 'exit_reason=qmp-shutdown-failure\n' >> "$run_dir/runner-terminal.txt"
 	printf 'production EFI QMP quit failed\n' >&2
 	exit 1
 fi
@@ -274,13 +354,15 @@ while kill -0 "$qemu_pid" 2>/dev/null && [ "$exit_elapsed" -lt 10 ]; do
 	exit_elapsed=$((exit_elapsed + 1))
 done
 if kill -0 "$qemu_pid" 2>/dev/null; then
+	printf 'exit_reason=qmp-shutdown-timeout\n' >> "$run_dir/runner-terminal.txt"
 	printf 'production EFI QMP quit timed out\n' >&2
 	exit 1
 fi
-wait "$qemu_pid"
-qemu_status=$?
+if wait "$qemu_pid"; then qemu_status=0; else qemu_status=$?; fi
+printf 'qemu_status=%s\n' "$qemu_status" >> "$run_dir/runner-terminal.txt"
 qemu_pid=
 if [ "$qemu_status" -ne 0 ]; then
+	printf 'exit_reason=qmp-shutdown-status\n' >> "$run_dir/runner-terminal.txt"
 	printf 'production EFI QMP quit returned status=%s\n' "$qemu_status" >&2
 	exit 1
 fi
@@ -379,6 +461,8 @@ if [ "$marker_count" -ne 1 ] || [ "$lifecycle_marker_count" -ne 1 ] \
 		LC_ALL=C grep -a 'boot_dump.v1 guest.\(cache\|dmar\|vtd_\|iommu\)' \
 			"$serial_log" >&2 || true
 	fi
+	printf 'exit_reason=post-quit-oracle-failure\n' >> "$run_dir/runner-terminal.txt"
 	exit 1
 fi
+printf 'exit_reason=pass\n' >> "$run_dir/runner-terminal.txt"
 printf 'production EFI ready smoke: profile=%s exact markers, hash and QMP quit PASS\n' "$profile"

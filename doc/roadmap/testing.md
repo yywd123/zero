@@ -37,6 +37,31 @@ global guest watchdog
 - 当前只有部分关键等待使用 absolute deadline；覆盖整个 guest registry 的 global guest watchdog 尚未实现。
 - 超时输出 current CPU/thread、wait reason、scheduler state和最后 progress marker。
 
+## Artifact与运行矩阵
+
+状态：`CONFIRMED; MIGRATION REQUIRED`
+
+测试参数不应无限扩展kernel build matrix。当前integration variant把seed、iterations、injection mask和focused
+profile编码进object目录，是避免不同预处理宏共享object的过渡隔离措施；它不应继续扩展为新的长期profile。
+
+长期测试运行使用：
+
+```text
+canonical integration kernel
+    + versioned runtime test manifest
+    + userspace test payloads
+    + per-run evidence
+```
+
+- architecture、production/integration personality、debug/release和compiler validation仍可形成独立artifact。
+- seed、iterations、injection mask、suite/focused selection和测试数据迁移到runtime manifest。
+- 同一runtime矩阵必须记录并校验相同kernel hash；userspace payload hash和manifest hash单独记录。
+- production artifact不得因为测试运行时配置而开启integration capability或fault injection。
+- 在VFS/loader完成前，现有宏variant继续隔离；禁止直接复用不同宏配置的object来节省空间。
+
+VFS迁移的最小验收顺序是只读文件读取、版本化manifest解析、userspace test payload加载、supervisor按manifest启动、
+Scaffold校验canonical kernel hash。完整mount、namespace、fd和file-backed pager不阻塞这个测试纵切。
+
 ## 测试层级
 
 - host unit：handle编码、range overflow、rights attenuation、descriptor parser、state helper。

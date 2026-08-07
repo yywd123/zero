@@ -487,7 +487,11 @@ grep -R -n "需要清理的旧名称或旧约定" src include doc
 
 ### 测试与产物隔离
 
-- compiler、mode、seed、iterations、injection mask、ELF/EFI/ESP 和日志路径必须纳入 variant。
+- 当前过渡阶段，compiler、mode、personality、focused宏、ELF/EFI/ESP和日志路径必须纳入variant；seed、iterations和
+  injection mask若仍参与预处理，也必须隔离，但不得继续新增这类长期variant。
+- 目标架构是canonical kernel artifact加runtime manifest和userspace payload：seed、iterations、injection mask、suite
+  selection和测试数据属于runtime identity，不应改变kernel artifact。相同runtime矩阵必须校验kernel hash一致，并
+  单独记录manifest/payload hash。
 - 并行 runner 不能共享并覆盖 `bootx64.efi`、临时 object、manifest token 或输出日志。
 - guest 启动时打印的 seed/mask/test count 必须与 runner 请求一致，必要时校验 artifact hash。
 - 普通 production ELF 必须拒绝 integration helper、test marker、ring3 payload 和注入字符串；只有

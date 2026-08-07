@@ -14,10 +14,6 @@ if ! command -v socat >/dev/null 2>&1; then
 	printf 'QEMU integration requires socat for bounded QMP shutdown\n' >&2
 	exit 1
 fi
-run_dir=$(mktemp -d /tmp/zero-qemu.XXXXXX) || exit 1
-serial_log="$run_dir/serial.log"
-qmp_socket="$run_dir/qmp.sock"
-timeout_marker="$run_dir/host-timeout"
 qemu_smp=${ZERO_QEMU_SMP:-4}
 qemu_cpu=${ZERO_QEMU_CPU:-max}
 qemu_accel=${ZERO_QEMU_ACCEL:-tcg}
@@ -83,9 +79,19 @@ case $qemu_timeout in
 	''|*[!0-9]*|0) printf 'ZERO_QEMU_TIMEOUT must be a positive integer\n' >&2; exit 1 ;;
 esac
 
+run_dir=$(mktemp -d /tmp/zero-qemu.XXXXXX) || exit 1
+serial_log="$run_dir/serial.log"
+qmp_socket="$run_dir/qmp.sock"
+timeout_marker="$run_dir/host-timeout"
 qemu_pid=
 watchdog_pid=
+force_preserve=0
+interrupted() {
+	force_preserve=1
+	exit 130
+}
 cleanup() {
+	cleanup_status=$?
 	if [ -n "$watchdog_pid" ]; then
 		kill "$watchdog_pid" 2>/dev/null || true
 		wait "$watchdog_pid" 2>/dev/null || true
@@ -103,9 +109,66 @@ cleanup() {
 		fi
 		wait "$qemu_pid" 2>/dev/null || true
 	fi
-	rm -rf -- "$run_dir"
+	printf 'runner_exit_status=%s\n' "$cleanup_status" >> "$run_dir/runner-terminal.txt"
+	if [ -n "${ZERO_QEMU_RECEIPT_DIR:-}" ]; then
+		mkdir -p -- "$ZERO_QEMU_RECEIPT_DIR"
+		rm -f -- "$ZERO_QEMU_RECEIPT_DIR/receipt-complete"
+		if cp -- "$run_dir/runner-receipt.txt" "$ZERO_QEMU_RECEIPT_DIR/.runner-receipt.txt.$$" \
+				&& cp -- "$run_dir/runner-terminal.txt" "$ZERO_QEMU_RECEIPT_DIR/.runner-terminal.txt.$$" \
+				&& mv -- "$ZERO_QEMU_RECEIPT_DIR/.runner-receipt.txt.$$" \
+					"$ZERO_QEMU_RECEIPT_DIR/runner-receipt.txt" \
+				&& mv -- "$ZERO_QEMU_RECEIPT_DIR/.runner-terminal.txt.$$" \
+					"$ZERO_QEMU_RECEIPT_DIR/runner-terminal.txt"; then
+			: > "$ZERO_QEMU_RECEIPT_DIR/receipt-complete"
+		else
+			printf 'QEMU integration could not publish runner receipt: %s\n' \
+				"$ZERO_QEMU_RECEIPT_DIR" >&2
+		fi
+	fi
+	if { [ "$cleanup_status" -ne 0 ] || [ "$force_preserve" -eq 1 ]; } \
+			&& [ -n "${ZERO_QEMU_PRESERVE_DIR:-}" ]; then
+		preserve_parent=$(dirname "$ZERO_QEMU_PRESERVE_DIR")
+		preserve_tmp="$preserve_parent/.$(basename "$ZERO_QEMU_PRESERVE_DIR").tmp.$$"
+		mkdir -p -- "$preserve_parent"
+		if [ -e "$ZERO_QEMU_PRESERVE_DIR" ]; then
+			printf 'QEMU integration evidence destination already exists: %s\n' "$ZERO_QEMU_PRESERVE_DIR" >&2
+			return
+		fi
+		rm -rf -- "$preserve_tmp"
+		if cp -a -- "$run_dir" "$preserve_tmp" \
+				&& : > "$preserve_tmp/preservation-complete" \
+				&& mv -- "$preserve_tmp" "$ZERO_QEMU_PRESERVE_DIR"; then
+			printf 'QEMU integration failure evidence: %s\n' "$ZERO_QEMU_PRESERVE_DIR" >&2
+			rm -rf -- "$run_dir"
+		else
+			printf 'QEMU integration could not publish failure evidence; source remains at %s\n' \
+				"$run_dir" >&2
+		fi
+	else
+		rm -rf -- "$run_dir"
+	fi
 }
-trap cleanup EXIT HUP INT TERM
+trap cleanup EXIT
+trap interrupted HUP INT TERM
+
+{
+	printf 'schema=scaffold.runner.v1\n'
+	printf 'kind=integration\n'
+	printf 'ovmf_path=%s\n' "$ovmf_path"
+	printf 'ovmf_sha256=%s\n' "$(sha256sum "$ovmf_path" | cut -d ' ' -f 1)"
+	printf 'efi_path=%s\n' "${efi_path:-$esp_efi}"
+	printf 'efi_sha256=%s\n' "$(sha256sum "${efi_path:-$esp_efi}" | cut -d ' ' -f 1)"
+	printf 'esp_efi_path=%s\n' "$esp_efi"
+	printf 'esp_efi_sha256=%s\n' "$(sha256sum "$esp_efi" | cut -d ' ' -f 1)"
+	if [ -n "${ZERO_SYMBOL_PATH:-}" ] && [ -f "$ZERO_SYMBOL_PATH" ]; then
+		printf 'symbol_path=%s\n' "$ZERO_SYMBOL_PATH"
+		printf 'symbol_sha256=%s\n' "$(sha256sum "$ZERO_SYMBOL_PATH" | cut -d ' ' -f 1)"
+	fi
+	printf 'qemu_version=%s\n' "$(qemu-system-x86_64 --version | awk 'NR == 1 { print; exit }')"
+	printf 'qemu_accel=%s\nqemu_cpu=%s\nqemu_smp=%s\n' "$qemu_accel" "$qemu_cpu" "$qemu_smp"
+	printf 'timeout_seconds=%s\nprofile=%s\n' "$qemu_timeout" "$test_profile"
+	printf 'seed=%s\niterations=%s\ninject=%s\n' "$test_seed" "$test_iterations" "$test_inject"
+} > "$run_dir/runner-receipt.txt"
 
 printf 'QEMU integration: accel=%s cpu=%s smp=%s iterations=%s timeout=%ss\n' \
 	"$qemu_accel" "$qemu_cpu" "$qemu_smp" "$test_iterations" "$qemu_timeout"
@@ -126,6 +189,7 @@ qemu_pid=$!
 
 (
 	sleep "$qemu_timeout"
+	if ! kill -0 "$qemu_pid" 2>/dev/null; then exit 0; fi
 	: > "$timeout_marker"
 	if [ -S "$qmp_socket" ]; then
 		{
@@ -152,6 +216,7 @@ watchdog_pid=$!
 
 wait "$qemu_pid"
 qemu_status=$?
+printf 'qemu_status=%s\n' "$qemu_status" >> "$run_dir/runner-terminal.txt"
 kill "$watchdog_pid" 2>/dev/null || true
 wait "$watchdog_pid" 2>/dev/null || true
 watchdog_pid=
@@ -174,8 +239,9 @@ done
 tee < "$serial_log"
 
 if [ -f "$timeout_marker" ]; then
+	printf 'exit_reason=timeout\n' >> "$run_dir/runner-terminal.txt"
 	printf 'QEMU integration timed out after %ss: log=%s\n' \
-		"$qemu_timeout" "$serial_log (streamed above; temporary directory cleaned)" >&2
+		"$qemu_timeout" "$serial_log (streamed above)" >&2
 	exit 1
 fi
 if [ "${ZERO_QEMU_EXPECT_FATAL_STOP:-0}" = 1 ]; then
@@ -201,6 +267,7 @@ if [ "${ZERO_QEMU_EXPECT_FATAL_STOP:-0}" = 1 ]; then
 		printf 'QEMU fatal-stop probe has no positive remote ACK evidence\n' >&2
 		exit 1
 	fi
+	printf 'exit_reason=controlled-fatal-pass\n' >> "$run_dir/runner-terminal.txt"
 	exit 0
 fi
 guest_dump_begin=$(grep -c 'boot_dump.v1 guest.begin ' \
@@ -342,8 +409,9 @@ if [ "${11}" = PASS ]; then
 	fi
 	printf 'QEMU integration profile %s: PASS tests_per_iteration=%s iterations=%s executed=%s skipped=%s\n' \
 		"$test_profile" "$expected_test_count" "$iterations" "$executed" "$skipped"
+	printf 'exit_reason=pass\n' >> "$run_dir/runner-terminal.txt"
 	exit 0
 fi
 printf 'QEMU integration failed: host status=%s, log=%s\n' \
-	"$qemu_status" "$serial_log (printed above; temporary directory cleaned)" >&2
+	"$qemu_status" "$serial_log (printed above)" >&2
 exit 1

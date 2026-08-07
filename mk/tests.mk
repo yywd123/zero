@@ -63,12 +63,24 @@ check-repository-static: check-abi-namespace check-device-v1-source-manifest \
 		check-boot-env-boundary \
 		check-production-profile-source \
 		check-device-boundaries check-integration-layout check-integration-catalog \
-		check-public-headers check-production-includes check-repository-layout
+		check-public-headers check-production-includes check-repository-layout \
+		check-compile-commands check-diff check-shell-syntax \
+		check-no-generated-source-artifacts check-scaffold
+
+check-compile-commands:
 	@python3 scripts/check-compile-commands.py
+
+check-diff:
 	@git diff --check HEAD --
-	@git ls-files -z -- '*.sh' | xargs -0 sh -c \
+
+check-shell-syntax:
+	@git ls-files -z --cached --others --exclude-standard -- '*.sh' scaffold \
+		| xargs -0 sh -c \
 		'for file do [ ! -e "$$file" ] || sh -n "$$file"; done' sh
-	@$(MAKE) check-no-generated-source-artifacts
+
+check-scaffold:
+	@python3 -m py_compile tools/scaffold/*.py tools/scaffold/tests/*.py
+	@python3 -m unittest discover -s tools/scaffold/tests
 
 check-abi-namespace:
 	@python3 scripts/check-abi-namespace.py
@@ -210,6 +222,7 @@ run-production-ready-smoke: $(OBJ_DIR)/zero.efi
 		ZERO_BUILD_TRIPLE='$(BUILD_TRIPLE)' \
 		ZERO_BUILD_TOOLCHAIN='$(TOOLCHAIN_ID)' \
 		ZERO_BUILD_MODE='$(BUILD_MODE)' \
+		ZERO_SYMBOL_PATH='$(OBJ_DIR)/libzero.so' \
 		sh scripts/run-production-efi-ready-smoke.sh "$(OVMF_PATH)" \
 			"$(OBJ_DIR)/zero.efi" "$$efi_hash" "$(PRODUCTION_INIT_PROFILE)"
 
@@ -481,6 +494,7 @@ run-qemu-integration-variant: all copy-esp
 		ZERO_BUILD_TRIPLE='$(BUILD_TRIPLE)' \
 		ZERO_BUILD_TOOLCHAIN='$(TOOLCHAIN_ID)' \
 		ZERO_BUILD_MODE='$(BUILD_MODE)' \
+		ZERO_SYMBOL_PATH='$(OBJ_DIR)/libzero.so' \
 		ZERO_TEST_SEED='$(QEMU_TEST_SEED)' \
 		ZERO_TEST_ITERATIONS='$(QEMU_TEST_ITERATIONS)' \
 		ZERO_TEST_INJECT_MASK='$(QEMU_TEST_INJECT_MASK)' \
@@ -598,6 +612,8 @@ run-device-v1-regression-unittest-variant: \
 	check-production-profile-source \
 	check-device-v1-source-manifest check-active-device-integration-source \
 	check-active-wait-operation-source \
+	check-compile-commands check-diff check-shell-syntax \
+	check-scaffold \
 	check-integration-catalog \
 	check-public-headers \
 	check-repository-layout \
