@@ -12,7 +12,9 @@
 状态：`CONFIRMED`
 
 - 先提交并归档当前Phase 6软件/QEMU基线，不在dirty tree上继续扩大设备机制。
-- 第一个新增纵切是长期运行的用户态COM2 UART service，而不是更多synthetic profile或完整DMA框架。
+- 在设备机制继续扩展前，先完成Storage/Manifest Bootstrap的integration测试纵切；它只读取EFI启动介质上的有界
+  manifest，不是block/VFS或DMA实现。
+- 第一个新增真实Device consumer仍是长期运行的用户态COM2 UART service，而不是更多synthetic profile或完整DMA框架。
 - driver manager必须按`Catalog匹配 -> INERT process -> claim commit -> driver启动 -> READY -> service publish`
   的顺序推进；discovery不等于authority，Catalog publication不等于claim，claim成功也不等于service ready。
 - UART纵切必须覆盖独立client、driver crash、owner-bound revoke、service撤销、restart和new generation，避免只做

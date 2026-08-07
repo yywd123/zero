@@ -34,6 +34,7 @@ TARGETS = (
     "check-integration-vector-budget",
     "check-efi-relocator-source",
     "check-boot-env-boundary",
+    "check-test-manifest-source",
     "check-production-profile-source",
     "check-device-boundaries",
     "check-integration-layout",

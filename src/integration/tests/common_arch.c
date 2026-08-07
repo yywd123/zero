@@ -6,6 +6,7 @@
 #include "../../arch/x86_64/integration/qemu_backend.h"
 #include "../../arch/x86_64/integration/guest_loader.h"
 #include <integration/hooks.h>
+#include <integration/manifest.h>
 #include <integration/platform.h>
 #include <integration/catalog.h>
 
@@ -32,7 +33,6 @@
 #define TEST_STACK_BASE (USER_VADDR_MAX - TEST_STACK_PAGES * MEM_4K)
 #define TEST_STACK_ALIGNMENT 16
 
-#define TEST_ITERATIONS QEMU_TEST_ITERATIONS
 #define TEST_WATCHDOG_TIMEOUT (5 * TIME_1S)
 #define TEST_REAPER_BUDGET 8
 
@@ -274,7 +274,7 @@ static int64_t wait_for_process_dead(process_t *process) {
 			? g_test_environment.progress.current_test_name : "none",
 		atomic_load(&g_test_environment.progress.current_order_hash,
 			ATOMIC_ACQUIRE),
-		(uint32_t)QEMU_TEST_SEED, (uint32_t)QEMU_TEST_INJECT_MASK,
+		g_test_environment.seed, g_test_environment.inject_mask,
 		atomic_load(&g_inject_sequence, ATOMIC_ACQUIRE));
 	cpu_t *cpu = NULL;
 	list_for_each_entry(cpu, &cpu_list, node) {
@@ -390,10 +390,12 @@ memory_object_t *integration_test_platform_map_control_page(process_t *process,
 }
 
 void integration_test_inject(uint32_t point) {
-	if(!(QEMU_TEST_INJECT_MASK & point)) return;
+	const integration_test_runtime_config_t *config =
+		integration_test_runtime_config();
+	if(!config || !(config->inject_mask & point)) return;
 	uint64_t sequence = atomic_fetch_add(
 		&g_inject_sequence, 1, ATOMIC_RELAXED);
-	uint64_t value = sequence ^ ((uint64_t)QEMU_TEST_SEED << 32)
+	uint64_t value = sequence ^ ((uint64_t)config->seed << 32)
 		^ ((uint64_t)point << 16) ^ per_cpu->apic_id;
 	value ^= value >> 30;
 	value *= 0xbf58476d1ce4e5b9ULL;
@@ -438,16 +440,20 @@ static void integration_test_inject_boundary(void) {
 			online_cpus++;
 	}
 
-#if (QEMU_TEST_INJECT_MASK & 0x80000000U)
-	printk("test: triggering fatal-stop probe cpus=%u\n", online_cpus);
-	panic("test: fatal-stop probe");
-#endif
+	const integration_test_runtime_config_t *runtime_config =
+		integration_test_runtime_config();
+	if(!runtime_config)
+		panic("test: runtime manifest is unavailable");
+	if(runtime_config->inject_mask & 0x80000000U) {
+		printk("test: triggering fatal-stop probe cpus=%u\n", online_cpus);
+		panic("test: fatal-stop probe");
+	}
 	g_test_environment = (integration_test_environment_t) {
 		.backend = &integration_test_qemu_backend,
 		.profile = integration_test_catalog_selected_profile(),
-		.iterations = TEST_ITERATIONS,
-		.seed = (uint32_t)QEMU_TEST_SEED,
-		.inject_mask = (uint32_t)QEMU_TEST_INJECT_MASK,
+		.iterations = runtime_config->iterations,
+		.seed = runtime_config->seed,
+		.inject_mask = runtime_config->inject_mask,
 		.online_cpus = online_cpus,
 	};
 	integration_test_environment_install(&g_test_environment);

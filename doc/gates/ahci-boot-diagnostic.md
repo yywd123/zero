@@ -19,7 +19,7 @@ resource claim/revoke、quiesce/remove 和 DMA transaction 生命周期前保持
 
 ## QEMU 定向故障注入
 
-`QEMU_TEST_INJECT_MASK` 额外定义：
+runtime manifest的`inject_mask`字段控制额外故障注入：
 
 - `0x08`：command-table allocation failure；
 - `0x10`：IDENTIFY-buffer allocation failure；

@@ -56,7 +56,7 @@ endif
 OVMF_PATH ?= ./OVMF_CODE_4M.fd
 
 OUTPUT_DIR := output
-OBJ_VARIANT := -$(TOOLCHAIN_ID)$(if $(filter 1,$(QEMU_INTEGRATION_TEST)),-qemu-integration-s$(QEMU_TEST_SEED)-n$(QEMU_TEST_ITERATIONS)-i$(QEMU_TEST_INJECT_MASK),-production-$(PRODUCTION_INIT_PROFILE)$(if $(filter-out 0,$(PRODUCTION_ADAPTER_INJECT_MASK)),-adapter-i$(PRODUCTION_ADAPTER_INJECT_MASK),))$(if $(filter 1,$(QEMU_ACTIVE_DEVICE_ONLY)),-active-device-only,)$(if $(filter 1,$(QEMU_ENDPOINT_ONLY)),-endpoint-only,)$(if $(filter 1,$(QEMU_WAIT_OPERATION_ONLY)),-wait-operation-only,)$(if $(filter 1,$(QEMU_WAITSET_ONLY)),-waitset-only,)$(if $(filter 1,$(QEMU_CALL_COMPLETION_ONLY)),-call-completion-only,)$(if $(filter 1,$(ZERO_DEVICE_V1_REGRESSION)),-device-v1-regression,)
+OBJ_VARIANT := -$(TOOLCHAIN_ID)$(if $(filter 1,$(QEMU_INTEGRATION_TEST)),-qemu-integration,-production-$(PRODUCTION_INIT_PROFILE)$(if $(filter-out 0,$(PRODUCTION_ADAPTER_INJECT_MASK)),-adapter-i$(PRODUCTION_ADAPTER_INJECT_MASK),))$(if $(filter 1,$(QEMU_ACTIVE_DEVICE_ONLY)),-active-device-only,)$(if $(filter 1,$(QEMU_ENDPOINT_ONLY)),-endpoint-only,)$(if $(filter 1,$(QEMU_WAIT_OPERATION_ONLY)),-wait-operation-only,)$(if $(filter 1,$(QEMU_WAITSET_ONLY)),-waitset-only,)$(if $(filter 1,$(QEMU_CALL_COMPLETION_ONLY)),-call-completion-only,)$(if $(filter 1,$(ZERO_DEVICE_V1_REGRESSION)),-device-v1-regression,)
 OBJ_DIR := $(OUTPUT_DIR)/obj/$(BUILD_MODE)/$(ARCH)$(OBJ_VARIANT)
 ESP_DIR := $(OUTPUT_DIR)/esp/$(BUILD_MODE)/$(ARCH)$(OBJ_VARIANT)
 CONFIG_STAMP := $(OBJ_DIR)/.build-config
@@ -149,9 +149,6 @@ CFLAGS += -DZERO_BIN_OUTPUT_DIR=$(abspath $(OBJ_DIR)/src/arch/$(ARCH)/bin)
 
 ifeq ($(QEMU_INTEGRATION_TEST),1)
 CFLAGS += -DQEMU_INTEGRATION_TEST \
-	-DQEMU_TEST_SEED=$(QEMU_TEST_SEED) \
-	-DQEMU_TEST_ITERATIONS=$(QEMU_TEST_ITERATIONS) \
-	-DQEMU_TEST_INJECT_MASK=$(QEMU_TEST_INJECT_MASK) \
 	-DREGISTRY_BROKER_BIN=\"$(abspath $(REGISTRY_BROKER_BIN))\" \
 	-DINTEGRATION_PHASE5_BIN=\"$(abspath $(INTEGRATION_PHASE5_BIN))\"
 endif
@@ -581,6 +578,15 @@ clean:
 	@find $(OUTPUT_DIR) -mindepth 1 -delete 2>/dev/null || true
 	@find src/arch/$(ARCH)/bin regression/src/arch/$(ARCH)/bin \
 		-type f -name '*.bin' -delete
+
+INTEGRATION_TEST_MANIFEST := $(ESP_DIR)/efi/zero/test.mf
+ifeq ($(QEMU_INTEGRATION_TEST),1)
+$(INTEGRATION_TEST_MANIFEST): FORCE scripts/write-integration-test-manifest.py
+	@echo "  TEST-MANIFEST $@"
+	@python3 scripts/write-integration-test-manifest.py "$@" \
+		"$(QEMU_TEST_ITERATIONS)" "$(QEMU_TEST_SEED)" "$(QEMU_TEST_INJECT_MASK)"
+copy-esp: $(INTEGRATION_TEST_MANIFEST)
+endif
 
 copy-esp: $(OBJ_DIR)/zero.efi
 	cp $(OBJ_DIR)/zero.efi $(ESP_DIR)/efi/boot/bootx64.efi

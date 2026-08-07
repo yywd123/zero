@@ -25,6 +25,10 @@ test_profile=${ZERO_QEMU_TEST_PROFILE:-active}
 case $qemu_smp in
 	''|*[!0-9]*|0) printf 'ZERO_QEMU_SMP must be a positive integer\n' >&2; exit 1 ;;
 esac
+if [ "${#qemu_smp}" -gt 3 ] || [ "$qemu_smp" -gt 256 ]; then
+	printf 'ZERO_QEMU_SMP must be in [1, 256]\n' >&2
+	exit 1
+fi
 case $test_iterations in
 	''|*[!0-9]*|0) printf 'ZERO_TEST_ITERATIONS must be a positive integer\n' >&2; exit 1 ;;
 esac
@@ -37,11 +41,39 @@ esac
 case $expected_test_count in
 	''|*[!0-9]*|0) printf 'ZERO_QEMU_EXPECTED_TEST_COUNT must be a positive integer\n' >&2; exit 1 ;;
 esac
+if [ "${#expected_test_count}" -gt 6 ] || [ "$expected_test_count" -gt 100000 ]; then
+	printf 'ZERO_QEMU_EXPECTED_TEST_COUNT must be in [1, 100000]\n' >&2
+	exit 1
+fi
 case $qemu_accel in
 	tcg|kvm) ;;
 	*) printf 'ZERO_QEMU_ACCEL must be tcg or kvm\n' >&2; exit 1 ;;
 esac
+source_esp_dir=$esp_dir
+source_manifest_path="$source_esp_dir/efi/zero/test.mf"
+if [ ! -f "$source_manifest_path" ]; then
+	printf 'QEMU integration manifest is missing: %s\n' "$source_manifest_path" >&2
+	exit 1
+fi
+run_dir=$(mktemp -d /tmp/zero-qemu.XXXXXX) || exit 1
+trap 'rm -rf -- "$run_dir"' EXIT
+esp_dir="$run_dir/esp"
+if ! mkdir -p -- "$esp_dir" || ! cp -a -- "$source_esp_dir/." "$esp_dir/"; then
+	printf 'QEMU integration could not create an immutable ESP snapshot\n' >&2
+	exit 1
+fi
 esp_efi="$esp_dir/efi/boot/bootx64.efi"
+manifest_path="$esp_dir/efi/zero/test.mf"
+manifest_hash=$(sha256sum "$manifest_path" | cut -d ' ' -f 1)
+export ZERO_TEST_MANIFEST_SHA256=$manifest_hash
+manifest_values=$(python3 scripts/read-integration-test-manifest.py "$manifest_path") || exit 1
+set -- $manifest_values
+test_iterations=$1
+test_seed=$2
+test_inject=$3
+export ZERO_TEST_ITERATIONS=$test_iterations
+export ZERO_TEST_SEED=$test_seed
+export ZERO_TEST_INJECT_MASK=$test_inject
 if [ -n "$efi_path" ]; then
 	if [ ! -f "$efi_path" ] || [ ! -f "$esp_efi" ]; then
 		printf 'QEMU integration EFI identity input is missing: %s or %s\n' \
@@ -78,8 +110,11 @@ fi
 case $qemu_timeout in
 	''|*[!0-9]*|0) printf 'ZERO_QEMU_TIMEOUT must be a positive integer\n' >&2; exit 1 ;;
 esac
+if [ "${#qemu_timeout}" -gt 10 ] || [ "$qemu_timeout" -gt 2147483647 ]; then
+	printf 'ZERO_QEMU_TIMEOUT must be in [1, 2147483647]\n' >&2
+	exit 1
+fi
 
-run_dir=$(mktemp -d /tmp/zero-qemu.XXXXXX) || exit 1
 serial_log="$run_dir/serial.log"
 qmp_socket="$run_dir/qmp.sock"
 timeout_marker="$run_dir/host-timeout"
@@ -160,6 +195,8 @@ trap interrupted HUP INT TERM
 	printf 'efi_sha256=%s\n' "$(sha256sum "${efi_path:-$esp_efi}" | cut -d ' ' -f 1)"
 	printf 'esp_efi_path=%s\n' "$esp_efi"
 	printf 'esp_efi_sha256=%s\n' "$(sha256sum "$esp_efi" | cut -d ' ' -f 1)"
+	printf 'manifest_source_path=%s\n' "$source_manifest_path"
+	printf 'manifest_path=%s\nmanifest_sha256=%s\n' "$manifest_path" "$manifest_hash"
 	if [ -n "${ZERO_SYMBOL_PATH:-}" ] && [ -f "$ZERO_SYMBOL_PATH" ]; then
 		printf 'symbol_path=%s\n' "$ZERO_SYMBOL_PATH"
 		printf 'symbol_sha256=%s\n' "$(sha256sum "$ZERO_SYMBOL_PATH" | cut -d ' ' -f 1)"
@@ -236,6 +273,11 @@ for serial_settle in 1 2 3 4 5; do
 	fi
 	sleep 1
 done
+final_manifest_hash=$(sha256sum "$manifest_path" | cut -d ' ' -f 1)
+if [ "$final_manifest_hash" != "$manifest_hash" ]; then
+	printf 'QEMU integration manifest changed while the guest was running\n' >&2
+	exit 1
+fi
 tee < "$serial_log"
 
 if [ -f "$timeout_marker" ]; then

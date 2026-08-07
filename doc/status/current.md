@@ -39,8 +39,12 @@
   最终PASS均要求strict wait-domain quiescence后再比较page baseline。focused Process Wait termination profile 30轮为
   `60/60`、pages `133/133`；完整active profile 100轮为`5600/5600`、pages `133/133`。这是Phase 6.0进入
   waitset前的历史阶段证据；后续waitset与call/completion纵切现已完成。
-- Phase 6已完成当前计划范围和software/QEMU acceptance，并已生成clean milestone snapshot。下一工作包是长期运行的
-  用户态COM2 UART service纵切，不直接展开完整通用Phase 7。Experimental Waitset epoch 1覆盖Endpoint
+- Phase 6已完成当前计划范围和software/QEMU acceptance，并已生成clean milestone snapshot。Storage/Manifest Bootstrap
+  第一阶段已实现：integration Make artifact统一为canonical `x86_64-gcc-qemu-integration` variant，EFI从ESP固定路径读取
+  有界V1 manifest，boot environment登记opaque payload resource，guest runtime导入seed、iterations和injection mask。
+  该阶段不是完整硬盘VFS、block service、suite runtime selection或userspace文件加载。下一工作包是将suite selection和
+  userspace test payload迁移到runtime，再推进真实block/VFS；长期运行的用户态COM2 UART service仍是后续真实Device
+  consumer，但不再阻塞测试artifact收敛。Experimental Waitset epoch 1覆盖Endpoint
   READABLE/完整shape WRITABLE与Process EXITED；Experimental Call epoch 1覆盖submit/receive/reply/completion read/cancel、
   finite deadline和server authority/lifetime terminal。Production init已使用waitset驱动provider Endpoint/Process lifecycle，
   generation 3重启后的live handles在ready marker前完成注册。

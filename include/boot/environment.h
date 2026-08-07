@@ -82,6 +82,7 @@ typedef enum boot_resource_kind {
 	BOOT_RESOURCE_FIRMWARE_TABLE,
 	BOOT_RESOURCE_FINAL_MEMORY_MAP,
 	BOOT_RESOURCE_PAGE_TABLE,
+	BOOT_RESOURCE_BOOT_PAYLOAD,
 	BOOT_RESOURCE_ARCH_PRIVATE0,
 	BOOT_RESOURCE_ARCH_PRIVATE1,
 	BOOT_RESOURCE_KIND_MAX = BOOT_RESOURCE_ARCH_PRIVATE1,
@@ -157,6 +158,10 @@ typedef struct boot_env_begin_input {
 	size_t command_line_length;
 	uintptr_t command_line_physical;
 	uint64_t command_line_page_count;
+	const void *boot_payload;
+	size_t boot_payload_length;
+	uintptr_t boot_payload_physical;
+	uint64_t boot_payload_page_count;
 	boot_firmware_table_kind_t firmware_table_kind;
 	const void *firmware_table;
 	uintptr_t firmware_table_physical;
@@ -178,6 +183,7 @@ int boot_env_begin(const boot_env_begin_input_t *input);
 int boot_env_publish_bootstrap_mapping(const boot_mapping_range_t *ranges,
 	size_t range_count);
 const char *boot_env_command_line(size_t *out_length);
+const void *boot_env_boot_payload(size_t *out_length);
 int boot_env_with_firmware_tables(boot_firmware_table_consumer_t consume,
 	void *consumer_private);
 int boot_env_with_memory_entries(boot_memory_consumer_t consume,

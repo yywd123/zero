@@ -405,7 +405,8 @@ QEMU integration build 接受：
 - `ZERO_QEMU_SMP`、`ZERO_QEMU_CPU`、`ZERO_QEMU_TIMEOUT`：topology、APIC model 和
   host watchdog。
 
-seed/iterations/mask 编入 object variant 路径，避免 Make 因复用旧对象而运行错误配置。
+seed/iterations/mask由ESP中的runtime manifest提供；Scaffold为每次integration run创建私有ESP，并由runner解码、校验和记录
+实际manifest值，避免复用canonical kernel时运行错误配置。
 guest 的起始、失败和最终行均打印 seed/mask；timeout 还打印 iteration、test index/name、
 test-order hash、inject sequence，以及每 CPU 的 AS、scheduler stage、switch generation、
 TLB mailbox/generation 和 lock depth。

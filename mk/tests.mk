@@ -61,6 +61,7 @@ check-repository-static: check-abi-namespace check-device-v1-source-manifest \
 		check-integration-vector-budget \
 		check-efi-relocator-source \
 		check-boot-env-boundary \
+		check-test-manifest-source \
 		check-production-profile-source \
 		check-device-boundaries check-integration-layout check-integration-catalog \
 		check-public-headers check-production-includes check-repository-layout \
@@ -78,8 +79,13 @@ check-shell-syntax:
 		| xargs -0 sh -c \
 		'for file do [ ! -e "$$file" ] || sh -n "$$file"; done' sh
 
+check-test-manifest-source:
+	@python3 scripts/check-test-manifest-source.py
+
 check-scaffold:
-	@python3 -m py_compile tools/scaffold/*.py tools/scaffold/tests/*.py
+	@python3 -m py_compile tools/scaffold/*.py tools/scaffold/tests/*.py \
+		scripts/write-integration-test-manifest.py \
+		scripts/read-integration-test-manifest.py
 	@python3 -m unittest discover -s tools/scaffold/tests
 
 check-abi-namespace:
@@ -613,7 +619,7 @@ run-device-v1-regression-unittest-variant: \
 	check-device-v1-source-manifest check-active-device-integration-source \
 	check-active-wait-operation-source \
 	check-compile-commands check-diff check-shell-syntax \
-	check-scaffold \
+	check-scaffold check-test-manifest-source \
 	check-integration-catalog \
 	check-public-headers \
 	check-repository-layout \

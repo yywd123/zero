@@ -311,6 +311,39 @@ static_assert(offsetof(efi_loaded_image_protocol_t, image_base) == 64,
 static_assert(offsetof(efi_loaded_image_protocol_t, image_size) == 72,
 	"EFI_LOADED_IMAGE_PROTOCOL ImageSize ABI offset changed");
 
+#define EFI_SIMPLE_FILE_SYSTEM_PROTOCOL_GUID                                   \
+	{0x964e5b22, 0x6459, 0x11d2, {0x8e, 0x39, 0x00, 0xa0, 0xc9, 0x69, 0x72, 0x3b}}
+#define EFI_FILE_MODE_READ 0x0000000000000001ULL
+
+typedef struct efi_file_protocol efi_file_protocol_t;
+
+typedef struct efi_simple_file_system_protocol {
+	uint64_t revision;
+	efi_status_t(EFIAPI *open_volume)(
+		struct efi_simple_file_system_protocol *this,
+		efi_file_protocol_t **root);
+} efi_simple_file_system_protocol_t;
+
+struct efi_file_protocol {
+	uint64_t revision;
+	efi_status_t(EFIAPI *open)(efi_file_protocol_t *this,
+		efi_file_protocol_t **new_handle, const char16_t *file_name,
+		uint64_t open_mode, uint64_t attributes);
+	efi_status_t(EFIAPI *close)(efi_file_protocol_t *this);
+	void *delete_file;
+	efi_status_t(EFIAPI *read)(efi_file_protocol_t *this, size_t *buffer_size,
+		void *buffer);
+};
+
+static_assert(offsetof(efi_simple_file_system_protocol_t, open_volume) == 8,
+	"EFI_SIMPLE_FILE_SYSTEM_PROTOCOL OpenVolume ABI offset changed");
+static_assert(offsetof(efi_file_protocol_t, open) == 8,
+	"EFI_FILE_PROTOCOL Open ABI offset changed");
+static_assert(offsetof(efi_file_protocol_t, close) == 16,
+	"EFI_FILE_PROTOCOL Close ABI offset changed");
+static_assert(offsetof(efi_file_protocol_t, read) == 32,
+	"EFI_FILE_PROTOCOL Read ABI offset changed");
+
 #define EFI_ACPI_1_TABLE_GUID                                                  \
 	{0xeb9d2d30, 0x2d88, 0x11d3, {0x9a, 0x16, 0x00, 0x90, 0x27, 0x3f, 0xc1, 0x4d}}
 #define EFI_ACPI_2_TABLE_GUID                                                  \

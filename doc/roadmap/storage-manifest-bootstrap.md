@@ -1,0 +1,80 @@
+# Storage 与 Manifest Bootstrap
+
+状态：`CONFIRMED; EFI MANIFEST SLICE IMPLEMENTED`
+
+本专题先解决测试运行参数不应继续生成kernel artifact的问题。它不提前实现完整硬盘VFS、block service、任意文件路径、
+native image filesystem loader或生产环境的测试控制能力。
+
+## 目标
+
+首个纵切从当前EFI system partition固定路径读取一个有界、版本化的integration manifest：
+
+```text
+UEFI Simple File System
+    -> \EFI\ZERO\TEST.MF
+    -> EFI-provider-owned pages
+    -> explicit boot-environment resource
+    -> integration runtime configuration
+```
+
+manifest只控制integration artifact中的seed、iterations、injection mask和后续runtime suite selection。它不包含地址、
+function pointer、capability handle、native image bytes、任意路径或绕过production/integration隔离的请求。
+
+## 构建边界
+
+以下维度继续形成独立artifact：
+
+- architecture。
+- production/integration personality。
+- debug/release。
+- compiler validation matrix。
+
+seed、iterations、injection mask、suite selection和测试数据迁移为runtime manifest identity。迁移完成的每个运行矩阵必须
+绑定相同kernel hash，并分别记录manifest和userspace payload hash。
+
+在manifest尚未覆盖的宏仍参与预处理期间，现有variant继续隔离；不得混用不同宏object。每迁移一个字段，才允许从
+`OBJ_VARIANT`和C预处理定义中删除对应维度。
+
+## Manifest V1
+
+V1使用固定小端binary header，最大64 KiB。它至少包含magic、version、header size、total size、iterations、seed、
+injection mask和reserved fields。所有reserved fields必须为零；任何offset、length、count和整数运算必须有界且无溢出。
+
+V1不承诺自校验或认证。host runner记录manifest SHA-256用于证据绑定；未实现freestanding verifier前，不在manifest内部
+放置会造成虚假安全保证的digest字段。
+
+当前已实现V1的固定header、EFI固定路径读取、boot resource handoff以及seed/iterations/injection mask导入。payload在本阶段
+作为有界、boot-lifetime的opaque resource保留；还没有通用provider release协议。suite selection和userspace payload字段
+尚未加入，继续保持下一阶段边界。
+
+## 所有权与安全边界
+
+- 仅EFI provider可使用EFI filesystem protocol；generic boot environment、PMEM、VFS和integration code不得保留EFI handle。
+- provider把有界读取的页独占copy登记为明确的boot resource；语义验证由integration parser完成。当前resource保留到boot
+  lifetime结束，后续payload生命周期工作再定义通用release协议。
+- boot environment只交接opaque bytes和resource ownership，不解析test policy。
+- integration parser是唯一解释manifest的消费者，失败必须使integration artifact明确FAIL，不得静默回退到不同配置。
+- production boot不读取`TEST.MF`，不获得integration test capability，也不加载fault-injection payload。
+
+## 退出条件
+
+1. 同一个active integration kernel可接受不同seed、iterations和injection mask，而不改变kernel hash。
+2. QEMU runner在ESP放置manifest，并在receipt、boot dump和Scaffold manifest中记录其hash。
+3. guest验证manifest版本、大小、reserved fields和字段范围，并输出实际配置。
+4. 现有completion、panic、timeout和artifact Gate保持成立。
+5. static Gate确认EFI filesystem依赖没有离开provider，manifest没有成为通用任意文件加载接口。
+
+## Deferred
+
+- AHCI/NVMe block read、DMA、IOMMU、block service和真实硬盘VFS。
+- VFS namespace、mount、fd、runtime read/write和filesystem-backed native image loader。
+- manifest-controlled任意userspace code执行。
+- manifest认证、Secure Boot policy和用户可写测试控制面。
+
+真实运行期存储路线仍是：
+
+```text
+block device -> VFS/file object -> read-only memory object -> memory slice -> userspace/init
+```
+
+它在首个DMA block consumer闭环后推进，不能由EFI启动期文件读取替代。

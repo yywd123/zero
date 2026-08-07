@@ -64,9 +64,9 @@ BuildTransaction
 
 ### 2.1 Artifact与运行参数边界
 
-当前Make的`OBJ_VARIANT`仍把seed、iteration、injection mask和focused profile编码进目录名；这是现状和隔离措施，
-不是长期测试模型。它会让不同测试运行使用内容可能不同的kernel，并造成大量重复object和ESP。Scaffold不应继续
-为这些运行输入增加新的build profile。
+当前Make已从`OBJ_VARIANT`移除seed、iterations和injection mask，并由runtime manifest提供这些值。focused profile仍编码进
+目录名，是未迁移预处理宏的现状和隔离措施。Scaffold为每次integration debug创建私有ESP staging目录，不应继续为运行输入
+增加新的build profile。
 
 长期目标是把测试矩阵拆成：
 
@@ -78,8 +78,8 @@ canonical kernel artifact
 ```
 
 architecture、production/integration personality、debug/release以及compiler validation matrix原则上保持构建边界。
-seed、iterations、injection mask、suite/focused selection、test dataset和userspace test program应迁移到运行时manifest。
-在runtime manifest落地前，现有variant目录必须继续保持隔离，不能为了节省空间直接复用不同宏配置的object。
+seed、iterations和injection mask已经迁移；suite/focused selection、test dataset和userspace test program仍应迁移到运行时
+manifest。尚未迁移的focused variant必须继续隔离，不能复用不同宏配置的object。
 
 Build事务不启动QEMU、不解释测试结果。需要artifact的`check-lto`、release artifact和reproducibility验证仍由Make的
 构建侧目标负责，不混入repository check。
@@ -367,7 +367,7 @@ Host寄存器/memory还要记录`post-event-quiescent`、`partial`或`unavailabl
 |---|---|---|---|
 |S0|完成|Make profile、check target、runner输入和artifact路径inventory|新profile仍需显式更新注册表|
 |S1|完成|`./scaffold build production-generic`、Build manifest、artifact hash和失败/stale分类|完整compiler matrix尚未包装|
-|S2|完成|24项有序repository check、单项日志、非短路汇总和重跑命令|全部未跟踪文件的内容语义检查仍受现有Gate限制|
+|S2|完成|25项有序repository check、单项日志、非短路汇总和重跑命令|全部未跟踪文件的内容语义检查仍受现有Gate限制|
 |S3|完成|两个QEMU runner的失败保留、原子发布、runner receipt和统一debug manifest|QEMU/QMP/serial仍由shell runner拥有|
 |S4|部分完成|serial parser、panic caller符号解析、fatal RIP识别、runner timeout和debug-exit分类|host QMP stop、all-vCPU寄存器、硬baseline deadline和唯一serial reader|
 |S5|未开始|无|handler、run compare和interactive|

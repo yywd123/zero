@@ -14,6 +14,7 @@
 #include <utils/sort.h>
 
 #define BOOT_LOAD_OPTIONS_MAX_BYTES (64 * MEM_1K)
+#define BOOT_PAYLOAD_MAX_BYTES (64 * MEM_1K)
 #define EFI_MEMORY_MAP_MAX_SIZE (16 * MEM_1M)
 #define EFI_MEMORY_MAP_SLACK_DESCRIPTORS 8
 #define EFI_MEMORY_MAP_MAX_RETRIES 16
@@ -22,6 +23,12 @@
 #define EFI_BOOTSTRAP_PHYS_LIMIT (512ULL * MEM_1G)
 
 static const char empty_command_line[] = "";
+#ifdef QEMU_INTEGRATION_TEST
+static const char16_t integration_manifest_path[] = {
+	'\\', 'E', 'F', 'I', '\\', 'Z', 'E', 'R', 'O', '\\',
+	'T', 'E', 'S', 'T', '.', 'M', 'F', 0,
+};
+#endif
 typedef struct efi_boot_memory_snapshot {
 	efi_memory_descriptor_t *map;
 	size_t map_size;
@@ -392,6 +399,57 @@ static int efi_capture_command_line(efi_boot_context_t *context,
 	return 0;
 }
 
+#ifdef QEMU_INTEGRATION_TEST
+static int efi_capture_boot_payload(efi_boot_context_t *context,
+		const void **out_bytes, size_t *out_length, uintptr_t *out_physical,
+		uint64_t *out_page_count) {
+	if(!context || !context->loaded_image || !out_bytes || !out_length
+			|| !out_physical || !out_page_count)
+		return -EINVAL;
+	guid_t filesystem_guid = EFI_SIMPLE_FILE_SYSTEM_PROTOCOL_GUID;
+	efi_simple_file_system_protocol_t *filesystem = NULL;
+	efi_status_t status = context->boot_services->open_protocol(
+		context->loaded_image->device_handle, &filesystem_guid,
+		(void **)&filesystem, context->image_handle, NULL,
+		EFI_OPEN_PROTOCOL_GET_PROTOCOL);
+	if(EFI_ERROR(status) || !filesystem || !filesystem->open_volume)
+		return -ENODEV;
+	efi_file_protocol_t *root = NULL;
+	status = filesystem->open_volume(filesystem, &root);
+	if(EFI_ERROR(status) || !root || !root->open || !root->close)
+		return -EIO;
+	efi_file_protocol_t *file = NULL;
+	status = root->open(root, &file, integration_manifest_path,
+		EFI_FILE_MODE_READ, 0);
+	if(EFI_ERROR(status) || !file || !file->read || !file->close) {
+		(void)root->close(root);
+		return -ENOENT;
+	}
+	uint64_t page_count = BOOT_PAYLOAD_MAX_BYTES >> MEM_4KSHIFT;
+	void *buffer = NULL;
+	status = context->boot_services->allocate_pages(EfiAllocateAnyPages,
+		EfiLoaderData, page_count, &buffer);
+	if(EFI_ERROR(status) || !buffer) {
+		(void)file->close(file);
+		(void)root->close(root);
+		return -ENOMEM;
+	}
+	size_t length = BOOT_PAYLOAD_MAX_BYTES;
+	status = file->read(file, &length, buffer);
+	(void)file->close(file);
+	(void)root->close(root);
+	if(EFI_ERROR(status) || length == 0 || length > BOOT_PAYLOAD_MAX_BYTES) {
+		(void)context->boot_services->free_pages(buffer, page_count);
+		return -EINVAL;
+	}
+	*out_bytes = buffer;
+	*out_length = length;
+	*out_physical = (uintptr_t)buffer;
+	*out_page_count = page_count;
+	return 0;
+}
+#endif
+
 static int efi_find_rsdp(efi_boot_context_t *context,
 		uintptr_t *out_physical) {
 	if(!out_physical || !context->system_table->conf_tables)
@@ -484,6 +542,17 @@ int efi_boot_env_begin(efi_handle_t image_handle,
 	if(ret != 0)
 		return ret;
 
+	const void *boot_payload = NULL;
+	size_t boot_payload_length = 0;
+	uintptr_t boot_payload_physical = 0;
+	uint64_t boot_payload_page_count = 0;
+#ifdef QEMU_INTEGRATION_TEST
+	ret = efi_capture_boot_payload(&context, &boot_payload,
+		&boot_payload_length, &boot_payload_physical, &boot_payload_page_count);
+	if(ret != 0)
+		return ret;
+#endif
+
 	const void *rsdp;
 	uintptr_t rsdp_physical;
 	size_t rsdp_length;
@@ -507,6 +576,10 @@ int efi_boot_env_begin(efi_handle_t image_handle,
 			.command_line_length = command_line_length,
 			.command_line_physical = command_line_physical,
 			.command_line_page_count = command_line_page_count,
+			.boot_payload = boot_payload,
+			.boot_payload_length = boot_payload_length,
+			.boot_payload_physical = boot_payload_physical,
+			.boot_payload_page_count = boot_payload_page_count,
 			.firmware_table_kind = BOOT_FIRMWARE_TABLE_ACPI_RSDP,
 			.firmware_table = rsdp,
 			.firmware_table_physical = rsdp_physical,

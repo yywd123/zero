@@ -25,8 +25,8 @@ interleaving Gate 均已通过。该状态只覆盖仓库代码和 QEMU 自动 G
 - artifact Gate 拒绝 RWX LOAD、可执行栈、未解析符号、非 `R_X86_64_RELATIVE` 动态重定位、
   缺失 GNU build-id、错误 PE timestamp/ImageBase，以及越界、截断、无 DIR64 或包含未知
   relocation type 的 PE Base Relocation Directory。
-- integration object/ESP variant 包含 compiler、mode、seed、iteration、inject mask；并行的
-  GCC/Clang 或不同测试参数不再共享 bootx64.efi。
+- integration object variant包含compiler、mode和未迁移的focused profile；seed、iterations和inject mask由runtime manifest提供。
+  Scaffold integration run使用私有ESP staging，GCC/Clang或不同测试运行不共享可变的`TEST.MF`。
 - production init只由Git跟踪的`production_init.nasm`确定生成到当前`OBJ_DIR`；`container.S`显式
   依赖并`incbin`该variant路径。artifact Gate接收本次生成的bin，拒绝把ignored源码树bin作为输入或
   oracle，并验证start/end符号精确覆盖整个`.production_init` section。

@@ -118,6 +118,10 @@ restore_interrupts:
 		panic("kernel: boot memory handoff completion failed");
 	slub_init();
 	kmalloc_init();
+#ifdef QEMU_INTEGRATION_TEST
+	if(integration_test_manifest_import_boot_payload() != 0)
+		panic("kernel: integration manifest is unavailable or invalid");
+#endif
 	if(paging_thread_kernel_stack_alloc(&bsp_bootstrap_stack) != 0)
 		panic("kernel: failed to allocate guarded BSP stack");
 	arch_switch_stack_and_call(kernel_main_guarded, load_options,

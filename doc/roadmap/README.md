@@ -93,6 +93,9 @@ observability.md
 testing.md
     单元测试、SMP 集成测试、故障注入、安全退出和阶段验收
 
+storage-manifest-bootstrap.md
+    EFI启动介质的有界integration manifest、runtime测试参数迁移和真实VFS前置边界
+
 phases.md
     实施顺序、阶段依赖、迁移边界和验收标准
 ```

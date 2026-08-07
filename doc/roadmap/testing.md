@@ -29,9 +29,9 @@ global guest watchdog
 - target runner通过`integration_test_backend_t`完成PASS/FAIL/panic；测试case和suite不得直接访问QEMU端口。
 - 当前QEMU backend配置`isa-debug-exit`，其他backend可提供真机mailbox、simulator stop API或hosted完成通道。
 - 构建/运行开关使用 `QEMU_INTEGRATION_TEST=1`；Makefile 自动定义 guest 测试宏，并向 `QEMU_EXTRA_ARGS` 追加 `-device isa-debug-exit,iobase=0xf4,iosize=0x04`。
-- QEMU integration mode使用独立variant目录，形如
-  `output/obj/<mode>/<arch>-<toolchain>-qemu-integration-s<seed>-n<iterations>-i<mask>[-<profile>]/`，
-  避免与普通构建或其他seed/profile共享带不同预处理宏的对象文件。
+- QEMU integration mode使用canonical variant目录，形如
+  `output/obj/<mode>/<arch>-<toolchain>-qemu-integration/`。每次运行的seed、iterations和inject mask写入私有ESP staging
+  目录中的runtime manifest，避免共享运行输入或重复编译同一kernel。
 - 模块case位于`src/integration/tests/<module>.c`并导出一个suite；profile只组合suite和可选显式顺序。
 - 目标架构NASM guest位于`src/arch/<arch>/bin/integration/<module>/`；production构建排除整个integration目录。
 - 当前只有部分关键等待使用 absolute deadline；覆盖整个 guest registry 的 global guest watchdog 尚未实现。
@@ -39,10 +39,10 @@ global guest watchdog
 
 ## Artifact与运行矩阵
 
-状态：`CONFIRMED; MIGRATION REQUIRED`
+状态：`CONFIRMED; FIRST RUNTIME MANIFEST SLICE IMPLEMENTED`
 
-测试参数不应无限扩展kernel build matrix。当前integration variant把seed、iterations、injection mask和focused
-profile编码进object目录，是避免不同预处理宏共享object的过渡隔离措施；它不应继续扩展为新的长期profile。
+测试参数不应无限扩展kernel build matrix。seed、iterations和injection mask已迁移到runtime manifest；focused profile仍编码
+进object目录，迁移完成前继续作为预处理宏隔离措施，不应扩展为新的长期profile。
 
 长期测试运行使用：
 
@@ -57,7 +57,7 @@ canonical integration kernel
 - seed、iterations、injection mask、suite/focused selection和测试数据迁移到runtime manifest。
 - 同一runtime矩阵必须记录并校验相同kernel hash；userspace payload hash和manifest hash单独记录。
 - production artifact不得因为测试运行时配置而开启integration capability或fault injection。
-- 在VFS/loader完成前，现有宏variant继续隔离；禁止直接复用不同宏配置的object来节省空间。
+- 未迁移的focused宏variant继续隔离；禁止直接复用不同宏配置的object来节省空间。
 
 VFS迁移的最小验收顺序是只读文件读取、版本化manifest解析、userspace test payload加载、supervisor按manifest启动、
 Scaffold校验canonical kernel hash。完整mount、namespace、fd和file-backed pager不阻塞这个测试纵切。

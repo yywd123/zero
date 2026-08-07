@@ -263,9 +263,12 @@ static void cpu_wakeup_ap(cpu_t *cpu) {
 
 }
 
-#if defined(QEMU_INTEGRATION_TEST) \
-		&& (QEMU_TEST_INJECT_MASK & TEST_INJECT_AP_PARTIAL_START_FATAL)
+#ifdef QEMU_INTEGRATION_TEST
 static uint32_t cpu_test_started_aps;
+
+static bool cpu_test_ap_partial_start_enabled(void) {
+	return integration_test_injection_enabled(TEST_INJECT_AP_PARTIAL_START_FATAL);
+}
 
 static void cpu_test_before_ap_start(const cpu_t *cpu) {
 	if(cpu_test_started_aps != 1) return;
@@ -304,14 +307,14 @@ void cpu_wakeup_all_ap() {
 				continue;
 			}
 
-#if defined(QEMU_INTEGRATION_TEST) \
-			&& (QEMU_TEST_INJECT_MASK & TEST_INJECT_AP_PARTIAL_START_FATAL)
-			cpu_test_before_ap_start(cpu);
+#ifdef QEMU_INTEGRATION_TEST
+			if(cpu_test_ap_partial_start_enabled())
+				cpu_test_before_ap_start(cpu);
 #endif
 			cpu_wakeup_ap(cpu);
-#if defined(QEMU_INTEGRATION_TEST) \
-			&& (QEMU_TEST_INJECT_MASK & TEST_INJECT_AP_PARTIAL_START_FATAL)
-			cpu_test_after_ap_start();
+#ifdef QEMU_INTEGRATION_TEST
+			if(cpu_test_ap_partial_start_enabled())
+				cpu_test_after_ap_start();
 #endif
 		}
 	}

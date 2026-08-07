@@ -24,6 +24,8 @@ typedef enum {
 } integration_hook_wait_kind_t;
 
 #ifdef QEMU_INTEGRATION_TEST
+typedef struct integration_test_runtime_config integration_test_runtime_config_t;
+
 #define TEST_INJECT_BOUNDARY BIT(0)
 #define TEST_INJECT_SCHED_PREPARE BIT(1)
 #define TEST_INJECT_SCHED_COMMIT BIT(2)
@@ -61,6 +63,9 @@ uintptr_t integration_hook_query(integration_hook_query_t query,
 	uintptr_t argument0, uintptr_t argument1);
 
 [[noreturn]] void integration_test_run(void);
+int integration_test_manifest_import_boot_payload(void);
+const integration_test_runtime_config_t *integration_test_runtime_config(void);
+bool integration_test_injection_enabled(uint32_t mask);
 void integration_test_inject(uint32_t point);
 void qemu_test_synthetic_accept_hook(struct process *process,
 	uint64_t proposal_handle, bool consumed);

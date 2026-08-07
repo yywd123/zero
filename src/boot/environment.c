@@ -47,6 +47,8 @@ typedef struct boot_environment {
 	uint64_t kernel_image_page_count;
 	const char *command_line;
 	size_t command_line_length;
+	const void *boot_payload;
+	size_t boot_payload_length;
 	boot_firmware_table_kind_t firmware_table_kind;
 	boot_firmware_table_view_t firmware_table;
 	const boot_env_provider_ops_t *provider_ops;
@@ -280,6 +282,12 @@ int boot_env_begin(const boot_env_begin_input_t *input) {
 			|| input->kernel_image_page_count == 0
 			|| !input->command_line
 			|| input->command_line[ input->command_line_length ] != 0
+			|| (input->boot_payload_length != 0
+				&& (!input->boot_payload || input->boot_payload_page_count == 0
+					|| (input->boot_payload_physical & MEM_4KMASK)
+						!= ((uintptr_t)input->boot_payload & MEM_4KMASK)
+					|| input->boot_payload_length >
+						(input->boot_payload_page_count << MEM_4KSHIFT)))
 			|| !input->firmware_table || input->firmware_table_length == 0
 			|| !input->provider_ops
 			|| !input->provider_ops->prepare_memory
@@ -308,6 +316,8 @@ int boot_env_begin(const boot_env_begin_input_t *input) {
 		.kernel_image_page_count = input->kernel_image_page_count,
 		.command_line = input->command_line,
 		.command_line_length = input->command_line_length,
+		.boot_payload = input->boot_payload,
+		.boot_payload_length = input->boot_payload_length,
 		.firmware_table_kind = input->firmware_table_kind,
 		.firmware_table = {
 			.bytes = input->firmware_table,
@@ -327,6 +337,10 @@ int boot_env_begin(const boot_env_begin_input_t *input) {
 		ret = boot_env_resource_append(&candidate,
 			input->command_line_physical, input->command_line_page_count,
 			BOOT_RESOURCE_COMMAND_LINE, BOOT_RESOURCE_NEVER_RECLAIM, NULL);
+	if(ret == 0 && input->boot_payload_page_count != 0)
+		ret = boot_env_resource_append(&candidate, input->boot_payload_physical,
+			input->boot_payload_page_count, BOOT_RESOURCE_BOOT_PAYLOAD,
+			BOOT_RESOURCE_NEVER_RECLAIM, NULL);
 	if(ret == 0)
 		ret = boot_env_resource_append(&candidate,
 			input->firmware_table_physical,
@@ -375,6 +389,12 @@ const char *boot_env_command_line(size_t *out_length) {
 	if(g_boot_environment.state != BOOT_ENV_BUILDING) return NULL;
 	if(out_length) *out_length = g_boot_environment.command_line_length;
 	return g_boot_environment.command_line;
+}
+
+const void *boot_env_boot_payload(size_t *out_length) {
+	if(g_boot_environment.state != BOOT_ENV_BUILDING) return NULL;
+	if(out_length) *out_length = g_boot_environment.boot_payload_length;
+	return g_boot_environment.boot_payload;
 }
 
 int boot_env_with_firmware_tables(boot_firmware_table_consumer_t consume,

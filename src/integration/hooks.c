@@ -1,4 +1,5 @@
 #include <integration/hooks.h>
+#include <integration/manifest.h>
 
 #include <kernel/integration_test.h>
 
@@ -39,7 +40,8 @@ uintptr_t integration_hook_query(integration_hook_query_t query,
 			return integration_test_thread_fault((uint32_t)argument0,
 				(struct process *)argument1);
 		case INTEGRATION_HOOK_QUERY_FAULT_ENABLED:
-			return (QEMU_TEST_INJECT_MASK & (uint32_t)argument0) != 0;
+			return integration_test_runtime_config()->inject_mask
+				& (uint32_t)argument0;
 		default:
 			return 0;
 	}

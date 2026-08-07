@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import os
+import shutil
 from pathlib import Path
 
 from capture import capture_evidence
@@ -29,6 +30,9 @@ def run(profile: str, handler: str | None = None) -> int:
     evidence_dir = REPO_ROOT / "output" / "scaffold-runs" / run_id
     log_path = result_dir / "debug.log"
     command = list(PROFILES[profile])
+    private_esp = result_dir / "esp"
+    if profile == "qemu-integration":
+        command.insert(1, f"ESP_DIR={private_esp.relative_to(REPO_ROOT)}")
     environment = os.environ.copy()
     environment["ZERO_QEMU_PRESERVE_DIR"] = str(evidence_dir)
     receipt_dir = result_dir / "runner-receipt"
@@ -49,6 +53,8 @@ def run(profile: str, handler: str | None = None) -> int:
         "log": str(log_path.relative_to(REPO_ROOT)),
         "evidence_directory": str(evidence_dir.relative_to(REPO_ROOT)),
         "handler": None,
+        "private_esp": str(private_esp.relative_to(REPO_ROOT))
+        if profile == "qemu-integration" else None,
         "inputs": debug_inputs,
         "rerun": shell_command(rerun_argv),
     }
@@ -124,6 +130,8 @@ def run(profile: str, handler: str | None = None) -> int:
         ),
     )
     write_json(result_dir / "manifest.json", manifest)
+    if not preserved and private_esp.is_dir():
+        shutil.rmtree(private_esp)
     print(f"debug {profile}: {status}")
     if preserved:
         print(f"evidence: {evidence_dir.relative_to(REPO_ROOT)}")
