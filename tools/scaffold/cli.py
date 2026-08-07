@@ -1,5 +1,8 @@
 #!/usr/bin/env python3
 from __future__ import annotations
+import debug
+import check
+import build
 
 import argparse
 import signal
@@ -7,10 +10,6 @@ import sys
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
-
-import build
-import check
-import debug
 
 
 def parser() -> argparse.ArgumentParser:
@@ -20,16 +19,10 @@ def parser() -> argparse.ArgumentParser:
     )
     subcommands = root.add_subparsers(dest="transaction", required=True)
 
-    build_parser = subcommands.add_parser("build", help="build and verify artifacts")
-    build_parser.add_argument("profile", choices=("production-generic",))
-    build_parser.add_argument("--mode", choices=("debug", "release"), default="debug")
-    build_parser.add_argument("--cc", default="gcc", help="C compiler passed to Make")
+    build.register_cli_argparser(subcommands)
+    check.register_cli_argparser(subcommands)
+    debug.register_cli_argparser(subcommands)
 
-    check_parser = subcommands.add_parser("check", help="check repository content")
-    check_parser.add_argument("profile", choices=("repository",))
-
-    debug_parser = subcommands.add_parser("debug", help="run and preserve a debug profile")
-    debug_parser.add_argument("profile", choices=tuple(debug.PROFILES))
     return root
 
 
@@ -41,11 +34,11 @@ def main() -> int:
     signal.signal(signal.SIGTERM, interrupted)
     arguments = parser().parse_args()
     if arguments.transaction == "build":
-        return build.run_production_generic(arguments.mode, arguments.cc)
+        return build.run(arguments)
     if arguments.transaction == "check":
-        return check.run_repository()
+        return check.run(arguments)
     if arguments.transaction == "debug":
-        return debug.run(arguments.profile)
+        return debug.run(arguments)
     raise AssertionError(f"unhandled transaction: {arguments.transaction}")
 
 

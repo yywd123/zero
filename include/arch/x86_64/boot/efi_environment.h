@@ -1,6 +1,7 @@
 #pragma once
 
-#include <efi/efi.h>
+#include <efi/base.h>
+
 #include <boot/environment.h>
 
 int efi_boot_env_begin(efi_handle_t image_handle,

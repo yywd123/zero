@@ -4,7 +4,7 @@ import re
 
 
 ROOT = pathlib.Path(__file__).resolve().parents[1]
-EFI_DENIED = re.compile(r"efi/efi\.h|g_efi_|efi_pointer|\bEFI_[A-Z0-9_]+")
+EFI_DENIED = re.compile(r"efi/.*\.h|g_efi_|efi_pointer|\bEFI_[A-Z0-9_]+")
 ALLOCATIONS = re.compile(r"\b(?:allocate_pages|allocate_pool|free_pages|free_pool)\b")
 
 

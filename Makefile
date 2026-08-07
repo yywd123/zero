@@ -15,6 +15,21 @@ QEMU_TEST_INJECT_MASK ?= 0
 QEMU_TEST_PROFILE ?= active
 PRODUCTION_INIT_PROFILE ?= generic
 PRODUCTION_ADAPTER_INJECT_MASK ?= 0
+SCAFFOLD_TERM_COLOR ?= auto
+
+COLOR_ENABLED := 0
+ifeq ($(SCAFFOLD_TERM_COLOR),always)
+COLOR_ENABLED := 1
+else ifeq ($(SCAFFOLD_TERM_COLOR),auto)
+COLOR_ENABLED := $(shell test -t 1 && printf 1 || printf 0)
+endif
+ifeq ($(COLOR_ENABLED),1)
+ifneq ($(findstring clang,$(CC)),)
+DIAGNOSTIC_COLOR_CFLAGS := -fcolor-diagnostics
+else
+DIAGNOSTIC_COLOR_CFLAGS := -fdiagnostics-color=always
+endif
+endif
 
 ifeq ($(filter $(PRODUCTION_INIT_PROFILE),generic q35-acceptance),)
 $(error Invalid PRODUCTION_INIT_PROFILE: $(PRODUCTION_INIT_PROFILE))
@@ -112,13 +127,14 @@ INTEGRATION_PHASE5_C_OBJ := \
 RING3_SYNTHETIC_WAIT_BIN := \
 	$(OBJ_DIR)/src/arch/$(ARCH)/bin/ring3_synthetic_wait.bin
 
-CFLAGS = -c -std=c23 -g -flto -fPIC -ffreestanding -nostdlib -fdata-sections -ffunction-sections -mno-red-zone -fno-stack-protector -fno-omit-frame-pointer -Wall -Wextra -Wformat-security -Werror -trigraphs -Iinclude -include include/base.h -MMD -MP
+CFLAGS = -c -std=c23 -g -flto -fPIC -ffreestanding -nostdlib -fdata-sections -ffunction-sections -mno-red-zone -fno-stack-protector -fno-omit-frame-pointer -Wall -Wextra -Wformat-security -Werror -trigraphs -Iinclude -include include/base.h -MMD -MP $(DIAGNOSTIC_COLOR_CFLAGS)
 LDFLAGS = -flto -nostdlib -nostartfiles -shared -Wl,-Tsrc/arch/$(ARCH)/linker.ld,-Bsymbolic,-Bstatic,-gc-sections,--build-id=sha1
 PRODUCTION_INIT_CFLAGS = -c -std=c23 -O2 -ffreestanding -nostdlib \
 	-fno-pic -fno-pie -fno-stack-protector -fno-asynchronous-unwind-tables \
 	-fno-unwind-tables -fno-ident -fno-builtin -ffunction-sections \
 	-fdata-sections -mno-red-zone -mcmodel=small -m64 -march=x86-64 \
 	-Wall -Wextra -Werror -Iinclude -include include/base.h -MMD -MP
+PRODUCTION_INIT_CFLAGS += $(DIAGNOSTIC_COLOR_CFLAGS)
 PRODUCTION_INIT_LDFLAGS = -nostdlib --gc-sections -z noexecstack \
 	-T src/arch/$(ARCH)/bin/production_init.ld
 

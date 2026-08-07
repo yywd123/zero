@@ -24,8 +24,8 @@ DebugTransaction   建立运行环境并观察、保存和分析现场
 最终用户入口为：
 
 ```sh
-./scaffold build <profile>
-./scaffold check repository
+./scaffold build [profile] [--mode debug|release] [--cc COMPILER]
+./scaffold check
 ./scaffold debug <profile>
 ```
 
@@ -37,9 +37,12 @@ DebugTransaction   建立运行环境并观察、保存和分析现场
 - `make`继续作为唯一底层构建系统。
 - Scaffold使用Python实现，入口为`./scaffold`，代码位于`tools/scaffold/`。
 - 默认build/check/debug路径不要求用户编写Python。
-- Scaffold统一run目录、原始日志、artifact identity、退出原因和复现命令。
+- Check/Debug统一run目录、原始日志、artifact identity、退出原因和复现命令；Build默认只输出摘要和artifact存在性结果。
 - 失败run必须保留，cleanup不能删除唯一的serial或诊断证据。
+- 成功Build默认不产生Scaffold result；Check/Debug的成功result清理策略已确认但尚未实现，当前仍保留其结果目录。
 - QEMU失败处理采用capture-first；分析和用户handler不能发生在最低现场保存之前。
+- Scaffold自身控制参数使用`SCAFFOLD_*`命名空间；QEMU runner和项目测试输入继续使用各自的`ZERO_QEMU_*`、`ZERO_TEST_*`或`ZERO_PRODUCTION_*`命名空间。
+- `SCAFFOLD_TERM_COLOR=auto|always|never`控制编译器诊断颜色；默认只在TTY中启用，日志不注入ANSI控制符。
 - S5计划允许Python handler追加特定调查，但当前CLI尚未开放handler；未来handler不属于DebugProfile，也不替换内建失败检测和fallback。
 
 ## 二、BuildTransaction
@@ -48,19 +51,19 @@ DebugTransaction   建立运行环境并观察、保存和分析现场
 BuildTransaction
     input  = BuildProfile
     action = controlled Make invocation
-    output = BuildResult
+    output = terminal summary + artifact existence result
 ```
 
 `BuildProfile`描述compiler、mode、architecture、personality、Make target和受控Make变量。Make继续负责源码依赖、
 增量编译、链接、userspace/guest image和EFI生成。
 
-`BuildResult`至少记录：
+BuildProfile当前控制：
 
-- 完整Make argv、必要环境和退出码。
-- git commit、dirty状态和构建时间。
-- compiler/linker identity。
-- build log。
-- `zero.efi`、`libzero.so`及相关guest image的路径和hash。
+- profile、mode和compiler。
+- Make变量和artifact目录。
+- 构建退出码及关键artifact存在性。
+
+Build默认不写manifest、build log或Scaffold result；后续如需审计某次Build，可增加显式record能力。
 
 ### 2.1 Artifact与运行参数边界
 
@@ -101,7 +104,7 @@ CheckTransaction
     output = CheckResult
 ```
 
-第一阶段提供`repository` profile，但不把`make check-repository-static`当作长期执行器。Scaffold维护一个显式、
+第一阶段提供默认repository check profile，但不把`make check-repository-static`当作长期执行器。Scaffold维护一个显式、
 有顺序的check注册表，每项只描述：
 
 ```text
@@ -126,9 +129,9 @@ reproducibility验证属于Build侧Make目标。Milestone snapshot仍是Make中�
 
 ```text
 DebugTransaction
-    input  = DebugProfile + BuildResult + optional InvestigationHandler
-    owner  = DebugSession
-    output = DebugResult + evidence directory
+    input  = DebugProfile + current build/runtime environment
+    owner  = existing shell runner + Scaffold wrapper
+    output = DebugResult + optional failure evidence directory
 ```
 
 ### 4.1 DebugProfile
@@ -150,7 +153,7 @@ panic/fatal=`7`；profile记录期望类别，未知状态单独报告为backend
 
 ### 4.2 DebugSession
 
-`DebugSession`是QEMU生命周期的唯一owner，负责：
+当前实现中QEMU shell runner是QEMU生命周期owner，Scaffold负责外层事务、receipt接收和离线分析。未来DebugSession接管后才负责：
 
 - QEMU进程组、实际argv和退出原因。
 - 从byte 0开始的serial唯一reader和持续落盘。
@@ -281,8 +284,9 @@ Fallback是失败路径的内建安全网，在handler之后运行且保持便�
 Memory dump、PCI/qtree/mtree和模块专用采集默认关闭，由DebugProfile或handler显式请求。每项扩展capture独立有超时，
 失败不覆盖原始failure。
 
-成功run可以按保留策略清理；SIGINT/SIGTERM视为未完成失败，失败run不得在trap中删除。默认持久目录建议为
-`output/scaffold-runs/<run-id>/`；数量和容量上限实现前确认。Memory dump使用`0600`权限，不自动进入CI上传集合。
+成功run可以按保留策略清理；当前实现仍保留`output/scaffold-results/debug/<run-id>/`，并只在runner失败时额外保留
+`output/scaffold-runs/<run-id>/`证据。目标策略是失败、超时、中断或显式`--keep-result`时保留，普通成功run自动清理。
+数量和容量上限仍待确认。Memory dump使用`0600`权限，不自动进入CI上传集合。
 
 ## 八、调查工作流
 
@@ -299,14 +303,10 @@ Memory dump、PCI/qtree/mtree和模块专用采集默认关闭，由DebugProfile
 8. 反复有价值的观测才提升为正式event、可复用handler或Gate
 ```
 
-调查run可记录`parent_run_id`和handler hash，但不建设run数据库或chain-root协议。S5提供便宜的run比较：
+调查run可记录`parent_run_id`和handler hash，但不建设run数据库或chain-root协议。run比较仍为Deferred：
 
-```sh
-./scaffold debug --compare <run-a> <run-b>
-```
-
-它比较manifest、artifact hash、serial、findings和寄存器。复用旧artifact时可使用最近匹配BuildResult；源码变化只告警并
-记录，不强迫用户维护派生账本。增加内核探针必然产生新artifact，其hash自然说明它不是原始现场。
+当前暂不提供`./scaffold debug --compare`入口。未来实现时可比较manifest、artifact hash、serial、findings和寄存器；
+复用旧artifact时再引入BuildResult匹配和source identity判定。增加内核探针必然产生新artifact，其hash自然说明它不是原始现场。
 
 ## 九、Interactive（DEFERRED）
 
@@ -366,9 +366,9 @@ Host寄存器/memory还要记录`post-event-quiescent`、`partial`或`unavailabl
 |阶段|状态|已提供能力|未提供能力|
 |---|---|---|---|
 |S0|完成|Make profile、check target、runner输入和artifact路径inventory|新profile仍需显式更新注册表|
-|S1|完成|`./scaffold build production-generic`、Build manifest、artifact hash和失败/stale分类|完整compiler matrix尚未包装|
+|S1|完成|`./scaffold build [profile]`、Make构建、关键artifact存在性验证和编译器颜色控制|Build manifest、持久build log、完整compiler matrix尚未包装|
 |S2|完成|25项有序repository check、单项日志、非短路汇总和重跑命令|全部未跟踪文件的内容语义检查仍受现有Gate限制|
-|S3|完成|两个QEMU runner的失败保留、原子发布、runner receipt和统一debug manifest|QEMU/QMP/serial仍由shell runner拥有|
+|S3|完成|两个QEMU runner的失败保留、原子发布、runner receipt、统一debug manifest和private ESP staging|QEMU/QMP/serial仍由shell runner拥有；成功result清理和显式keep参数尚未实现|
 |S4|部分完成|serial parser、panic caller符号解析、fatal RIP识别、runner timeout和debug-exit分类|host QMP stop、all-vCPU寄存器、硬baseline deadline和唯一serial reader|
 |S5|未开始|无|handler、run compare和interactive|
 
@@ -395,15 +395,15 @@ tools/scaffold/
 ```text
 S0  inventory现有Make profile、runner、marker和输出
 S1  scaffold build production-generic
-S2  scaffold check repository：显式注册、顺序执行所有现有单项check
+S2  scaffold check：显式注册、顺序执行所有现有单项check
 S3  scaffold debug：先为两个现有QEMU runner增加失败保留开关，Scaffold包装并持久化run目录
 S4  panic/timeout baseline：硬deadline；VM存活时all-vCPU registers；panic caller帧解析
 S5  可选同进程handler和两次run比较
 ```
 
-S3迁移期在`run-qemu-integration.sh`和`run-production-efi-ready-smoke.sh`增加例如
-`ZERO_QEMU_KEEP_ON_FAILURE=1`的保留机制：失败、SIGINT和SIGTERM不删除临时目录，并把路径交给Scaffold复制/移动到
-持久run目录。后续DebugSession接管QEMU唯一reader后再删除wrapper，不要求S3立即重写成熟runner的全部oracle。
+S3当前通过`ZERO_QEMU_PRESERVE_DIR`和`ZERO_QEMU_RECEIPT_DIR`让shell runner原子发布失败证据和runner receipt；这两个
+变量属于QEMU runner契约，不属于Scaffold自身命名空间。后续DebugSession接管QEMU唯一reader后再删除wrapper，不要求S3
+立即重写成熟runner的全部oracle。
 
 S0-S3构成当前可用纵切，S4的离线解析能力可用于分析但不等同于host forensic baseline。Interactive、双向内核协议、framed LOG和高级snapshot均不阻塞当前Scaffold投入使用；进入S4剩余实现前必须先把QEMU/QMP owner从shell runner迁移到`DebugSession`。
 
@@ -411,9 +411,9 @@ S0-S3构成当前可用纵切，S4的离线解析能力可用于分析但不等�
 
 - Make和Scaffold不重复决定同一build结果。
 - Check事务按显式注册顺序执行全部repository checks；单项失败不短路，不构建、不运行artifact，也不读取debug run。
-- DebugSession是QEMU生命周期和serial capture的唯一owner。
+- 当前shell runner是QEMU生命周期owner；未来迁移到DebugSession后才由DebugSession成为唯一owner。
 - 默认路径不要求用户提供Python handler。
-- raw serial从启动起持续落盘，失败cleanup不删除run目录。
+- raw serial由runner从启动起持续落盘；失败cleanup不删除runner failure evidence。Scaffold成功result清理策略尚未实现。
 - kernel panic/fatal现有有限输出是故障点主证据；host freeze只标记post-event状态，panic退出后不假设QMP仍可用。
 - Baseline有硬deadline，失败后降级为partial而不是阻塞。
 - Handler执行前已经保存最低现场；handler异常后fallback继续，handler进程级损坏由外部watchdog有界终止。

@@ -1,18 +1,9 @@
 from __future__ import annotations
 
+import argparse
 from dataclasses import dataclass
 
-from common import (
-    git_identity,
-    make_result_dir,
-    new_run_id,
-    print_result_path,
-    run_logged,
-    shell_command,
-    utc_now,
-    write_json,
-)
-
+import common
 
 @dataclass(frozen=True)
 class Check:
@@ -51,21 +42,23 @@ TARGETS = (
 
 REPOSITORY_CHECKS = tuple(Check(target[6:], ("make", target)) for target in TARGETS)
 
+def register_cli_argparser(subcommands : argparse._SubParsersAction[argparse.ArgumentParser]) -> None:
+    check_parser = subcommands.add_parser("check", help="check repository content")
 
-def run_repository() -> int:
-    run_id = new_run_id("check")
-    result_dir = make_result_dir("check", run_id)
+def run(argument : argparse.Namespace) -> int:
+    run_id = common.new_run_id("check")
+    result_dir = common.make_result_dir("check", run_id)
     manifest: dict[str, object] = {
         "schema": "scaffold.check.v1",
         "run_id": run_id,
         "transaction": "check",
         "profile": "repository",
         "status": "RUNNING",
-        "started_at": utc_now(),
-        "repository": git_identity(),
+        "started_at": common.utc_now(),
+        "repository": common.git_identity(),
         "checks": [],
     }
-    write_json(result_dir / "manifest.json", manifest)
+    common.write_json(result_dir / "manifest.json", manifest)
     results: list[dict[str, object]] = []
     interrupted = False
     total = len(REPOSITORY_CHECKS)
@@ -73,7 +66,7 @@ def run_repository() -> int:
         print(f"[{index:02d}/{total:02d}] {check.id} ...", flush=True)
         log_name = f"{index:02d}-{check.id}.log"
         try:
-            command = run_logged(check.argv, result_dir / log_name, timeout=check.timeout)
+            command = common.run_command(check.argv, log_path=result_dir / log_name, execution_timeout=check.timeout)
         except KeyboardInterrupt:
             interrupted = True
             results.append(
@@ -83,7 +76,7 @@ def run_repository() -> int:
                     "argv": list(check.argv),
                     "timeout_seconds": check.timeout,
                     "log": log_name,
-                    "rerun": shell_command(check.argv),
+                    "rerun": common.shell_command(check.argv),
                 }
             )
             break
@@ -96,7 +89,7 @@ def run_repository() -> int:
                     "launch_error": str(error),
                     "timeout_seconds": check.timeout,
                     "log": log_name,
-                    "rerun": shell_command(check.argv),
+                    "rerun": common.shell_command(check.argv),
                 }
             )
             print(f"[{index:02d}/{total:02d}] {check.id}: ERROR ({error})")
@@ -110,18 +103,18 @@ def run_repository() -> int:
             "duration_seconds": command.duration_seconds,
             "timeout_seconds": check.timeout,
             "log": log_name,
-            "rerun": shell_command(check.argv),
+            "rerun": common.shell_command(check.argv),
         }
         results.append(result)
         print(f"[{index:02d}/{total:02d}] {check.id}: {status} ({command.duration_seconds:.3f}s)")
         manifest["checks"] = results
-        write_json(result_dir / "manifest.json", manifest)
+        common.write_json(result_dir / "manifest.json", manifest)
 
     failures = [result for result in results if result["status"] != "PASS"]
     status = "INTERRUPTED" if interrupted else ("FAIL" if failures else "PASS")
     manifest.update(
         status=status,
-        finished_at=utc_now(),
+        finished_at=common.utc_now(),
         checks=results,
         summary={
             "total": total,
@@ -130,9 +123,9 @@ def run_repository() -> int:
             "failed": len(failures),
         },
     )
-    write_json(result_dir / "manifest.json", manifest)
+    common.write_json(result_dir / "manifest.json", manifest)
     print(f"check repository: {status} passed={len(results) - len(failures)}/{total}")
     for result in failures:
         print(f"  {result['status']} {result['id']}: {result['rerun']}")
-    print_result_path(result_dir)
+    common.print_result_path(result_dir)
     return 130 if interrupted else (1 if failures else 0)

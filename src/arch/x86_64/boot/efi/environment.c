@@ -1,5 +1,7 @@
 #include <boot/efi_environment.h>
 
+#include <efi/protocols.h>
+
 #include <acpi/acpi.h>
 #include <boot/environment.h>
 #include <kernel/machine_conf.h>

@@ -103,21 +103,24 @@ class CommandResult:
     timed_out: bool
 
 
-def run_logged(
+def run_command(
     argv: Iterable[str],
-    log_path: Path,
     *,
-    timeout: float | None = None,
     env: Mapping[str, str] | None = None,
-    display: bool = True,
-    termination_grace: float = 2.0,
+    echo: bool = True,
+    log_path: Path = None,
+    execution_timeout: float | None = None,
+    termination_timeout: float = 2.0,
 ) -> CommandResult:
     command = list(argv)
+    child_env = dict(env) if env is not None else dict(os.environ)
+    if "SCAFFOLD_TERM_COLOR" not in child_env and sys.stdout.isatty():
+        child_env["SCAFFOLD_TERM_COLOR"] = "always"
     started = time.monotonic()
     process = subprocess.Popen(
         command,
         cwd=REPO_ROOT,
-        env=dict(env) if env is not None else None,
+        env=child_env,
         stdout=subprocess.PIPE,
         stderr=subprocess.STDOUT,
         start_new_session=True,
@@ -126,47 +129,50 @@ def run_logged(
     assert process.stdout is not None
     selector = selectors.DefaultSelector()
     selector.register(process.stdout, selectors.EVENT_READ)
-    with log_path.open("wb") as log:
-        try:
-            while True:
-                if timeout is not None and time.monotonic() - started > timeout:
-                    timed_out = True
-                    _signal_process_group(process, signal.SIGTERM)
-                    try:
-                        process.wait(timeout=termination_grace)
-                    except subprocess.TimeoutExpired:
-                        _signal_process_group(process, signal.SIGKILL)
-                        process.wait()
-                    _finish_process_group(process.pid, 0.2)
-                    _drain_bounded(process.stdout, log, display, 1.0)
-                    break
-                for key, _ in selector.select(timeout=0.1):
-                    chunk = os.read(key.fileobj.fileno(), 65536)
-                    if chunk:
+    try:
+        log = None if log_path is None else log_path.open("wb")
+        while True:
+            if execution_timeout is not None and time.monotonic() - started > execution_timeout:
+                timed_out = True
+                _signal_process_group(process, signal.SIGTERM)
+                try:
+                    process.wait(timeout=termination_timeout)
+                except subprocess.TimeoutExpired:
+                    _signal_process_group(process, signal.SIGKILL)
+                    process.wait()
+                _finish_process_group(process.pid, 0.2)
+                _drain_bounded(process.stdout, log, echo, 1.0)
+                break
+            for key, _ in selector.select(timeout=0.1):
+                chunk = os.read(key.fileobj.fileno(), 65536)
+                if chunk:
+                    if log:
                         log.write(chunk)
                         log.flush()
-                        if display:
-                            sys.stdout.buffer.write(chunk)
-                            sys.stdout.buffer.flush()
-                if process.poll() is not None:
-                    # Do not leave descendants holding the capture pipe after the
-                    # transaction's owner has exited.
-                    _finish_process_group(process.pid, 0.2)
-                    _drain_bounded(process.stdout, log, display, 1.0)
-                    break
-        except KeyboardInterrupt:
-            _signal_process_group(process, signal.SIGTERM)
-            try:
-                process.wait(timeout=termination_grace)
-            except subprocess.TimeoutExpired:
-                _signal_process_group(process, signal.SIGKILL)
-                process.wait()
-            _finish_process_group(process.pid, 0.2)
-            _drain_bounded(process.stdout, log, display, 1.0)
-            raise
-        finally:
-            selector.close()
-            process.stdout.close()
+                    if echo:
+                        sys.stdout.buffer.write(chunk)
+                        sys.stdout.buffer.flush()
+            if process.poll() is not None:
+                # Do not leave descendants holding the capture pipe after the
+                # transaction's owner has exited.
+                _finish_process_group(process.pid, 0.2)
+                _drain_bounded(process.stdout, log, echo, 1.0)
+                break
+    except KeyboardInterrupt:
+        _signal_process_group(process, signal.SIGTERM)
+        try:
+            process.wait(timeout=termination_timeout)
+        except subprocess.TimeoutExpired:
+            _signal_process_group(process, signal.SIGKILL)
+            process.wait()
+        _finish_process_group(process.pid, 0.2)
+        _drain_bounded(process.stdout, log, echo, 1.0)
+        raise
+    finally:
+        if log is not None:
+            log.close()
+        selector.close()
+        process.stdout.close()
     exit_code = process.wait()
     return CommandResult(
         argv=command,
@@ -201,7 +207,7 @@ def _finish_process_group(pgid: int, grace: float) -> None:
         pass
 
 
-def _drain_bounded(stream: BinaryIO, log: BinaryIO, display: bool, timeout: float) -> None:
+def _drain_bounded(stream: BinaryIO, log: BinaryIO, echo: bool, timeout: float) -> None:
     selector = selectors.DefaultSelector()
     selector.register(stream, selectors.EVENT_READ)
     deadline = time.monotonic() + timeout
@@ -213,8 +219,9 @@ def _drain_bounded(stream: BinaryIO, log: BinaryIO, display: bool, timeout: floa
             chunk = os.read(stream.fileno(), 65536)
             if not chunk:
                 return
-            log.write(chunk)
-            if display:
+            if log:
+                log.write(chunk)
+            if echo:
                 sys.stdout.buffer.write(chunk)
                 sys.stdout.buffer.flush()
     finally:

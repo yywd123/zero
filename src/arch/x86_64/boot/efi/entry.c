@@ -15,11 +15,12 @@
  *
  * 详见 doc/learning/boot-flow.md
  */
-#include "kernel/panic.h"
-#include <efi/efi.h>
+#include <efi/base.h>
+
 #include <boot/efi_environment.h>
 #include <boot/environment.h>
 #include <boot/relocation.h>
+
 #include <kernel/machine_conf.h>
 #include <kernel/paging.h>
 #include <kernel/stage_hook.h>
