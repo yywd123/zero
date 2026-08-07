@@ -71,9 +71,11 @@ set -- $manifest_values
 test_iterations=$1
 test_seed=$2
 test_inject=$3
+test_profile=$4
 export ZERO_TEST_ITERATIONS=$test_iterations
 export ZERO_TEST_SEED=$test_seed
 export ZERO_TEST_INJECT_MASK=$test_inject
+export ZERO_QEMU_TEST_PROFILE=$test_profile
 if [ -n "$efi_path" ]; then
 	if [ ! -f "$efi_path" ] || [ ! -f "$esp_efi" ]; then
 		printf 'QEMU integration EFI identity input is missing: %s or %s\n' \

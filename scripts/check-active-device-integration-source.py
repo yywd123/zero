@@ -26,7 +26,7 @@ required_make = (
     "ZERO_DEVICE_V1_REGRESSION=0",
     "ZERO_QEMU_EXPECTED_TEST_COUNT=54",
     "run-qemu-active-device-integration",
-    "QEMU_ACTIVE_DEVICE_ONLY=1 ZERO_DEVICE_V1_REGRESSION=0",
+    "QEMU_TEST_PROFILE=active-device-only ZERO_DEVICE_V1_REGRESSION=0",
     "ZERO_QEMU_EXPECTED_TEST_COUNT=3",
 )
 for marker in required_make:

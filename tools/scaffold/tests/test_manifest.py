@@ -21,26 +21,31 @@ class ManifestParserTests(unittest.TestCase):
             "iterations": 1,
             "seed": 7,
             "inject_mask": 0,
+            "profile_id": 0,
             "reserved": 0,
         }
         values.update(overrides)
         return MODULE.HEADER.pack(*(values[key] for key in (
             "magic", "version", "header_size", "total_size",
-            "iterations", "seed", "inject_mask", "reserved")))
+            "iterations", "seed", "inject_mask", "profile_id", "reserved")))
 
     def test_valid_manifest(self):
-        self.assertEqual(MODULE.parse(self.make_payload(iterations=9, seed=11)), (9, 11, 0))
+        self.assertEqual(
+            MODULE.parse(self.make_payload(iterations=9, seed=11)),
+            (9, 11, 0, "active"),
+        )
 
     def test_rejects_malformed_header_and_runtime_values(self):
         for overrides in (
             {"magic": 0},
-            {"version": 2},
+            {"version": 1},
             {"header_size": 0},
             {"total_size": 0},
             {"reserved": 1},
             {"iterations": 0},
             {"iterations": MODULE.MAX_ITERATIONS + 1},
             {"inject_mask": 0x40000000},
+            {"profile_id": len(MODULE.PROFILES)},
         ):
             with self.subTest(overrides=overrides):
                 with self.assertRaises(ValueError):

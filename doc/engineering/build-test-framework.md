@@ -64,9 +64,9 @@ BuildTransaction
 
 ### 2.1 Artifact与运行参数边界
 
-当前Make已从`OBJ_VARIANT`移除seed、iterations和injection mask，并由runtime manifest提供这些值。focused profile仍编码进
-目录名，是未迁移预处理宏的现状和隔离措施。Scaffold为每次integration debug创建私有ESP staging目录，不应继续为运行输入
-增加新的build profile。
+当前Make已从`OBJ_VARIANT`移除seed、iterations、injection mask和focused profile，并由runtime manifest提供这些值。
+唯一保留的integration build variant是`ZERO_DEVICE_V1_REGRESSION`。Scaffold为每次integration debug创建私有ESP
+staging目录，不应继续为运行输入增加新的build profile。
 
 长期目标是把测试矩阵拆成：
 
@@ -77,9 +77,9 @@ canonical kernel artifact
     + per-run evidence
 ```
 
-architecture、production/integration personality、debug/release以及compiler validation matrix原则上保持构建边界。
-seed、iterations和injection mask已经迁移；suite/focused selection、test dataset和userspace test program仍应迁移到运行时
-manifest。尚未迁移的focused variant必须继续隔离，不能复用不同宏配置的object。
+architecture、production/integration personality、debug/release、compiler validation matrix和Device V1 supplementary
+regression保持构建边界。seed、iterations、injection mask和focused profile选择已经迁移；test dataset和userspace test
+program仍应迁移到运行时manifest。未迁移的Device V1 regression variant必须继续隔离，不能复用不同宏配置的object。
 
 Build事务不启动QEMU、不解释测试结果。需要artifact的`check-lto`、release artifact和reproducibility验证仍由Make的
 构建侧目标负责，不混入repository check。

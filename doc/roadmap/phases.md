@@ -223,10 +223,10 @@ alias；下列V1实现说明与数字均为历史回归背景，不描述active 
 
 ## Phase 6：Async Call、Completion 与 Waitset
 
-当前状态：**implementation and software/QEMU acceptance closed; Storage/Manifest Bootstrap EFI slice implemented; clean
-milestone pending**。当前候选必须先提交并生成clean milestone snapshot。Storage/Manifest Bootstrap已经让seed、iterations
-和injection mask脱离kernel build variant；suite selection和userspace test payload仍未迁移。该纵切不是完整硬盘VFS、
-block service或任意userspace文件加载。下一阶段先完成runtime suite/payload迁移，再完成长期运行的用户态COM2 UART service
+当前状态：**implementation and software/QEMU acceptance closed; Storage/Manifest Bootstrap runtime profile slice implemented;
+clean milestone pending**。当前候选必须先提交并生成clean milestone snapshot。Storage/Manifest Bootstrap已经让seed、
+iterations、injection mask和focused profile脱离kernel build variant；userspace test payload仍未迁移。该纵切不是完整硬盘
+VFS、block service或任意userspace文件加载。下一阶段先完成runtime payload迁移，再完成长期运行的用户态COM2 UART service
 纵切，用真实consumer检验Device、Waitset、
 Registry和Supervisor的组合边界。接口仍为experimental，不构成stable promotion或真机硬件声明。
 

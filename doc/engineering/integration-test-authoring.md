@@ -1,11 +1,11 @@
 # 集成测试编写规范
 
-状态：`编写合同已确认；核心布局已实现；backend-neutral seam与runtime profile selection待完成`
+状态：`编写合同已确认；核心布局已实现；runtime profile selection已由manifest完成，backend-neutral seam待完成`
 
 本文规定新增 integration 测试的文件边界、注册方式、执行环境、fixture、故障注入和资源闭合要求。
 当前module translation unit、suite/profile catalog、x86-64 architecture integration目录和QEMU completion
-backend已经落地。普通suite仍有少量x86-64 observation/transport直接依赖，focused profile仍由构建宏选择，
-通用capability skip reason、runtime profile selection和非QEMU backend尚未实现。测试语义和证据边界仍以
+backend已经落地。普通suite仍有少量x86-64 observation/transport直接依赖，focused profile由runtime manifest选择，
+通用capability skip reason、userspace test payload加载和非QEMU backend尚未实现。测试语义和证据边界仍以
 `../roadmap/testing.md`为准。
 
 ## 适用范围
@@ -299,14 +299,14 @@ exit:
 
 ## 测试套件（Suite）与配置（Profile）注册
 
-模块文件只导出一个suite。集中catalog声明suite，并通过suite列表组合profile。当前focused profiles由
-`QEMU_<MODULE>_ONLY`构建宏选择；在runtime selector实现前，如确需新增focused profile，必须同步variant输出
-身份、expected count、source/profile Gate和artifact Gate。该宏链是当前事实和隔离措施，不是长期注册模型。
+模块文件只导出一个suite。集中catalog声明suite，并通过suite列表组合profile。focused profiles由catalog中的
+runtime profile表选择，manifest的profile id只选出执行profile。新增focused profile必须同步catalog profile表、
+runner expected count和对应Gate。
 
-运行参数与构建身份必须分开：seed、iterations、injection mask、suite选择和测试数据不应继续新增到`OBJ_VARIANT`。
-长期实现应由版本化runtime manifest选择suite和userspace payload，让多个运行复用同一个canonical integration kernel hash。
-只有architecture、production/integration personality、debug/release和compiler验证矩阵保留为构建边界；在runtime selector
-和userspace loader完成前，不得直接合并现有不同宏variant。
+运行参数与构建身份必须分开：seed、iterations、injection mask、profile选择和测试数据不应继续新增到`OBJ_VARIANT`。
+当前runtime manifest已经选择focused profile，让多个运行复用同一个canonical integration kernel hash。只有architecture、
+production/integration personality、debug/release、compiler验证矩阵和Device V1 supplementary regression保留为构建边界；
+在userspace loader完成前，不得把未迁移的Device V1 regression宏与canonical object合并。
 
 `src/integration/catalog.c` 当前使用以下形状：
 
@@ -324,27 +324,38 @@ static const char *const active_order[] = {
 	/* 为所有active test name保持稳定重放顺序。 */
 };
 
-static const integration_test_suite_t *const selected_suites[] = {
+static const integration_test_suite_t *const module_suites[] = {
 	&integration_test_module_suite,
 };
 
-static const integration_test_profile_t selected_profile = {
+static const integration_test_profile_t module_profile = {
 	.name = "module",
-	.suites = selected_suites,
-	.suite_count = sizeof(selected_suites) / sizeof(selected_suites[0]),
+	.suites = module_suites,
+	.suite_count = sizeof(module_suites) / sizeof(module_suites[0]),
 	.ordered_test_names = NULL,
 	.ordered_test_count = 0,
 	.final_pass = NULL,
 };
 
 const integration_test_profile_t *integration_test_catalog_selected_profile(void) {
-	return &selected_profile;
+	const integration_test_runtime_config_t *config =
+		integration_test_runtime_config();
+	if(!config) return NULL;
+	switch(config->profile_id) {
+		case INTEGRATION_TEST_PROFILE_ACTIVE:
+			return &active_profile;
+		case INTEGRATION_TEST_PROFILE_MODULE:
+			return &module_profile;
+		default:
+			return NULL;
+	}
 }
 ```
 
 active profile还必须维护完整`active_order`和可选aggregate-only `final_pass` oracle，以保持历史seed replay；
 module fixture和case实现不得进入catalog。focused profile用于快速定位，不能替代active aggregate。当前target
-catalog使用构建期profile宏选择同一个`integration_test_profile_t`；profile语义不是QEMU capability。现有可执行
+catalog使用runtime profile表按manifest的`profile_id`选择同一个`integration_test_profile_t`；profile语义不是QEMU
+capability。现有可执行
 命令包括：
 
 ```sh
@@ -358,8 +369,8 @@ make run-qemu-device-v1-regression
 ```
 
 `run-qemu-waitset-infrastructure`是`run-qemu-phase6-waitset`的底层入口，不作为首选author命令。新增focused
-profile时接入现有`run-qemu-integration-variant`并定义精确expected count。通用`run-integration`、runtime profile
-selection、从VFS加载userspace test payload及非QEMU backend尚未实现；不得把backend-neutral C contract描述成已有
+profile时接入catalog的runtime profile表并定义精确expected count。通用`run-integration`、从VFS加载userspace test
+payload及非QEMU backend尚未实现；不得把backend-neutral C contract描述成已有
 多backend执行矩阵。
 
 ## 测试夹具（Fixture）所有权
@@ -431,7 +442,7 @@ if(result != 0) {
 - [ ] 每个catalog suite只有一个`src/integration/tests/<module>.c` owner；supplementary regression独立隔离。
 - [ ] 所有 target NASM 位于 `src/arch/<arch>/bin/integration/<module>/`，没有源码树 `.bin`。
 - [ ] case 名稳定、唯一、描述 invariant；`min_cpus` 是真实最小拓扑。
-- [ ] suite从模块文件导出；需要focused profile时同步构建宏、variant identity、expected count和Gate，需要active
+- [ ] suite从模块文件导出；需要focused profile时同步catalog runtime profile表、expected count和Gate，需要active
   acceptance时同步`active_suites`与`active_order`。
 - [ ] focused profile 的 expected count、required marker 和 skip policy 已更新。
 - [ ] 普通suite不直接调用QEMU、KVM、QMP或host API；新增architecture直接依赖已有明确理由和收敛计划。

@@ -41,8 +41,8 @@ global guest watchdog
 
 状态：`CONFIRMED; FIRST RUNTIME MANIFEST SLICE IMPLEMENTED`
 
-测试参数不应无限扩展kernel build matrix。seed、iterations和injection mask已迁移到runtime manifest；focused profile仍编码
-进object目录，迁移完成前继续作为预处理宏隔离措施，不应扩展为新的长期profile。
+测试参数不应无限扩展kernel build matrix。seed、iterations、injection mask和focused profile已迁移到runtime manifest，
+运行只复用canonical kernel并写入不同ESP staging manifest，不应扩展为新的长期profile。
 
 长期测试运行使用：
 
@@ -54,10 +54,10 @@ canonical integration kernel
 ```
 
 - architecture、production/integration personality、debug/release和compiler validation仍可形成独立artifact。
-- seed、iterations、injection mask、suite/focused selection和测试数据迁移到runtime manifest。
+- seed、iterations、injection mask和focused profile选择已迁移到runtime manifest；test dataset和userspace test program仍待迁移。
 - 同一runtime矩阵必须记录并校验相同kernel hash；userspace payload hash和manifest hash单独记录。
 - production artifact不得因为测试运行时配置而开启integration capability或fault injection。
-- 未迁移的focused宏variant继续隔离；禁止直接复用不同宏配置的object来节省空间。
+- 唯一保留的integration build variant是`ZERO_DEVICE_V1_REGRESSION`，因为它条件编译额外suite和回归后端；该能力不能由manifest开启。
 
 VFS迁移的最小验收顺序是只读文件读取、版本化manifest解析、userspace test payload加载、supervisor按manifest启动、
 Scaffold校验canonical kernel hash。完整mount、namespace、fd和file-backed pager不阻塞这个测试纵切。
@@ -349,8 +349,8 @@ tests/process, scheduler, memory, endpoint, registry, device
   KVM复用QEMU backend并改变accelerator；真机、simulator和hosted backend是待实现扩展点，接入后必须复用同一
   case语义并分别记录能力缺口和证据边界。
 - 每个被测模块只有一个integration C文件；架构执行image只放在
-  `src/arch/<arch>/bin/integration/<module>/`。Suite归属不依赖`QEMU_*_ONLY`；当前focused profile选择仍由
-  catalog中的编译期条件映射，未来增加通用runtime backend/profile选择时不得把条件链扩回模块case。
+  `src/arch/<arch>/bin/integration/<module>/`。Suite归属和focused profile选择由catalog中的runtime
+  profile表完成；manifest的profile id从列表选出执行profile。新增focused profile不得把条件链扩回模块case。
 - fixture明确拥有测试创建的对象、handle、thread、mapping、wait registration和test-only硬件资源；每项case
   检查适用的resource account、buddy page和pending wait-operation baseline，runner继续检查整轮baseline。
 - production代码只引用subsystem-local、语义化、production构建为空的test seam。

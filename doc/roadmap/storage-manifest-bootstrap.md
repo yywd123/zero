@@ -35,17 +35,17 @@ seed、iterations、injection mask、suite selection和测试数据迁移为runt
 在manifest尚未覆盖的宏仍参与预处理期间，现有variant继续隔离；不得混用不同宏object。每迁移一个字段，才允许从
 `OBJ_VARIANT`和C预处理定义中删除对应维度。
 
-## Manifest V1
+## Manifest V2
 
-V1使用固定小端binary header，最大64 KiB。它至少包含magic、version、header size、total size、iterations、seed、
-injection mask和reserved fields。所有reserved fields必须为零；任何offset、length、count和整数运算必须有界且无溢出。
+V2使用固定小端binary header，最大64 KiB。它包含magic、version、header size、total size、iterations、seed、injection
+mask、profile id和reserved fields。所有reserved fields必须为零；任何offset、length、count和整数运算必须有界且无溢出。
 
-V1不承诺自校验或认证。host runner记录manifest SHA-256用于证据绑定；未实现freestanding verifier前，不在manifest内部
+V2不承诺自校验或认证。host runner记录manifest SHA-256用于证据绑定；未实现freestanding verifier前，不在manifest内部
 放置会造成虚假安全保证的digest字段。
 
-当前已实现V1的固定header、EFI固定路径读取、boot resource handoff以及seed/iterations/injection mask导入。payload在本阶段
-作为有界、boot-lifetime的opaque resource保留；还没有通用provider release协议。suite selection和userspace payload字段
-尚未加入，继续保持下一阶段边界。
+当前已实现V2的固定header、EFI固定路径读取、boot resource handoff以及seed/iterations/injection mask/profile导入。payload
+在本阶段作为有界、boot-lifetime的opaque resource保留；还没有通用provider release协议。userspace payload字段尚未加入，
+继续保持下一阶段边界。
 
 ## 所有权与安全边界
 

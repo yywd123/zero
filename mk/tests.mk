@@ -209,7 +209,7 @@ check-device-v1-regression-artifacts-variant: $(OBJ_DIR)/zero.efi \
 
 check-active-device-integration-artifacts:
 	@$(MAKE) check-active-device-integration-artifacts-variant \
-		QEMU_INTEGRATION_TEST=1 QEMU_ACTIVE_DEVICE_ONLY=1 \
+		QEMU_INTEGRATION_TEST=1 QEMU_TEST_PROFILE=active-device-only \
 		ZERO_DEVICE_V1_REGRESSION=0 QEMU_TEST_ITERATIONS=1 BUILD_MODE=release
 
 check-active-device-integration-artifacts-variant: $(OBJ_DIR)/zero.efi
@@ -490,6 +490,7 @@ run-qemu-integration:
 		ZERO_QEMU_REQUIRED_LOG='test: active epoch1 owner-death cleanup verified' \
 		ZERO_QEMU_EXPECTED_TEST_COUNT=54 \
 		$(MAKE) run-qemu-integration-variant QEMU_INTEGRATION_TEST=1 \
+		QEMU_TEST_PROFILE=active \
 		ZERO_DEVICE_V1_REGRESSION=0 \
 		QEMU_TEST_SEED=$${ZERO_TEST_SEED:-1} \
 		QEMU_TEST_ITERATIONS=$${ZERO_TEST_ITERATIONS:-16} \
@@ -504,6 +505,7 @@ run-qemu-integration-variant: all copy-esp
 		ZERO_TEST_SEED='$(QEMU_TEST_SEED)' \
 		ZERO_TEST_ITERATIONS='$(QEMU_TEST_ITERATIONS)' \
 		ZERO_TEST_INJECT_MASK='$(QEMU_TEST_INJECT_MASK)' \
+		ZERO_QEMU_TEST_PROFILE='$(QEMU_TEST_PROFILE)' \
 		sh scripts/run-qemu-integration.sh "$(OVMF_PATH)" "$(ESP_DIR)" \
 		"$${ZERO_QEMU_EXPECTED_TEST_COUNT:-54}" "$(OBJ_DIR)/zero.efi"
 
@@ -513,7 +515,7 @@ run-qemu-active-device-integration:
 		ZERO_QEMU_EXPECTED_TEST_COUNT=3 ZERO_TEST_ITERATIONS=1 \
 		ZERO_QEMU_REQUIRED_LOG='test: active epoch1 owner-death cleanup verified' \
 		$(MAKE) run-qemu-integration-variant QEMU_INTEGRATION_TEST=1 \
-		QEMU_ACTIVE_DEVICE_ONLY=1 ZERO_DEVICE_V1_REGRESSION=0 \
+		QEMU_TEST_PROFILE=active-device-only ZERO_DEVICE_V1_REGRESSION=0 \
 		QEMU_TEST_SEED=$${ZERO_TEST_SEED:-1} QEMU_TEST_ITERATIONS=1 \
 		QEMU_TEST_INJECT_MASK=0
 
@@ -523,7 +525,7 @@ run-qemu-endpoint-integration:
 		ZERO_QEMU_EXPECTED_TEST_COUNT=2 ZERO_TEST_ITERATIONS=1 \
 		ZERO_QEMU_REQUIRED_LOG='test: complete iterations=1 executed=2 skipped=0 failures=0' \
 		$(MAKE) run-qemu-integration-variant QEMU_INTEGRATION_TEST=1 \
-		QEMU_ENDPOINT_ONLY=1 ZERO_DEVICE_V1_REGRESSION=0 \
+		QEMU_TEST_PROFILE=endpoint-only ZERO_DEVICE_V1_REGRESSION=0 \
 		QEMU_TEST_SEED=$${ZERO_TEST_SEED:-1} QEMU_TEST_ITERATIONS=1 \
 		QEMU_TEST_INJECT_MASK=0
 
@@ -533,7 +535,7 @@ run-qemu-wait-operation-integration:
 		ZERO_QEMU_EXPECTED_TEST_COUNT=2 \
 		ZERO_QEMU_REQUIRED_LOG='test: complete iterations=' \
 		$(MAKE) run-qemu-integration-variant QEMU_INTEGRATION_TEST=1 \
-		QEMU_WAIT_OPERATION_ONLY=1 ZERO_DEVICE_V1_REGRESSION=0 \
+		QEMU_TEST_PROFILE=wait-operation-only ZERO_DEVICE_V1_REGRESSION=0 \
 		QEMU_TEST_SEED=$${ZERO_TEST_SEED:-1} \
 		QEMU_TEST_ITERATIONS=$${ZERO_TEST_ITERATIONS:-30} \
 		QEMU_TEST_INJECT_MASK=0
@@ -544,7 +546,7 @@ run-qemu-waitset-infrastructure:
 		ZERO_QEMU_EXPECTED_TEST_COUNT=6 \
 		ZERO_QEMU_REQUIRED_LOG='test: phase6 waitset blocked thread death verified' \
 		$(MAKE) run-qemu-integration-variant QEMU_INTEGRATION_TEST=1 \
-		QEMU_WAITSET_ONLY=1 ZERO_DEVICE_V1_REGRESSION=0 \
+		QEMU_TEST_PROFILE=phase6-waitset ZERO_DEVICE_V1_REGRESSION=0 \
 		QEMU_TEST_SEED=$${ZERO_TEST_SEED:-1} \
 		QEMU_TEST_ITERATIONS=$${ZERO_TEST_ITERATIONS:-1} \
 		QEMU_TEST_INJECT_MASK=$${ZERO_TEST_INJECT_MASK:-0}
@@ -557,7 +559,7 @@ run-qemu-call-completion-integration:
 		ZERO_QEMU_EXPECTED_TEST_COUNT=2 \
 		ZERO_QEMU_REQUIRED_LOG='test: phase6 public call ABI verified' \
 		$(MAKE) run-qemu-integration-variant QEMU_INTEGRATION_TEST=1 \
-		QEMU_CALL_COMPLETION_ONLY=1 ZERO_DEVICE_V1_REGRESSION=0 \
+		QEMU_TEST_PROFILE=phase6-call-completion ZERO_DEVICE_V1_REGRESSION=0 \
 		QEMU_TEST_SEED=$${ZERO_TEST_SEED:-1} \
 		QEMU_TEST_ITERATIONS=$${ZERO_TEST_ITERATIONS:-1} \
 		QEMU_TEST_INJECT_MASK=$${ZERO_TEST_INJECT_MASK:-0}
@@ -568,7 +570,8 @@ run-qemu-device-v1-regression:
 		ZERO_QEMU_EXPECTED_TEST_COUNT=5 ZERO_TEST_ITERATIONS=1 \
 		ZERO_QEMU_REQUIRED_LOG='test: phase5 COM2 IRQ3 mediated lifecycle verified' \
 		$(MAKE) run-qemu-integration-variant QEMU_INTEGRATION_TEST=1 \
-		ZERO_DEVICE_V1_REGRESSION=1 QEMU_TEST_SEED=$${ZERO_TEST_SEED:-1} \
+		ZERO_DEVICE_V1_REGRESSION=1 QEMU_TEST_PROFILE=device-v1-regression \
+		QEMU_TEST_SEED=$${ZERO_TEST_SEED:-1} \
 		QEMU_TEST_ITERATIONS=1 QEMU_TEST_INJECT_MASK=0
 
 run-qemu-fatal-stop:

@@ -21,7 +21,7 @@ for required in (
     "INTEGRATION_TEST_MANIFEST_MAGIC",
     "INTEGRATION_TEST_MANIFEST_VERSION",
     "integration_test_manifest_header_t",
-    "static_assert(sizeof(integration_test_manifest_header_t) == 28",
+    "static_assert(sizeof(integration_test_manifest_header_t) == 32",
 ):
     if required not in header:
         fail(f"manifest header lost required contract: {required}")
@@ -47,8 +47,15 @@ variant_or_flags = "\n".join(
 )
 if any(value in variant_or_flags for value in (
     "QEMU_TEST_SEED", "QEMU_TEST_ITERATIONS", "QEMU_TEST_INJECT_MASK",
+    "QEMU_TEST_PROFILE",
 )):
     fail("runtime test values returned to CFLAGS or OBJ_VARIANT")
+if any(value in makefile for value in (
+    "QEMU_ACTIVE_DEVICE_ONLY", "QEMU_ENDPOINT_ONLY",
+    "QEMU_WAIT_OPERATION_ONLY", "QEMU_WAITSET_ONLY",
+    "QEMU_CALL_COMPLETION_ONLY",
+)):
+    fail("focused profile returned to compile-time configuration")
 if "read-integration-test-manifest.py" not in runner:
     fail("runner does not validate and consume the staged manifest")
 if "QEMU_TEST_INJECT_MASK" in cpu:
@@ -57,7 +64,10 @@ for path in (ROOT / "src").rglob("*"):
     if path.is_file() and path.suffix in {".c", ".h", ".S", ".nasm"}:
         source = path.read_text(encoding="utf-8")
         if any(name in source for name in (
-                "QEMU_TEST_SEED", "QEMU_TEST_ITERATIONS", "QEMU_TEST_INJECT_MASK")):
+                "QEMU_TEST_SEED", "QEMU_TEST_ITERATIONS", "QEMU_TEST_INJECT_MASK",
+                "QEMU_ACTIVE_DEVICE_ONLY", "QEMU_ENDPOINT_ONLY",
+                "QEMU_WAIT_OPERATION_ONLY", "QEMU_WAITSET_ONLY",
+                "QEMU_CALL_COMPLETION_ONLY")):
             fail(f"runtime test value remains compile-time in {path.relative_to(ROOT)}")
 for source, required in ((common, "integration_test_runtime_config"),
                          (hooks, "integration_test_runtime_config"),
@@ -65,4 +75,4 @@ for source, required in ((common, "integration_test_runtime_config"),
     if required not in source:
         fail("integration runtime configuration is not consumed by all owners")
 
-print("test manifest source gate: fixed EFI path, bounded V1 payload and runtime inputs PASS")
+print("test manifest source gate: fixed EFI path, bounded V2 payload and runtime inputs PASS")
