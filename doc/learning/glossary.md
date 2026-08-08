@@ -82,6 +82,18 @@
 
 <dt>container_of</dt>
 <dd>根据结构体成员的地址，计算出包含它的完整结构体地址。使用了 GCC 的 <code>typeof</code> 和语句表达式扩展。示例：已知 <code>node</code> 是某个 <code>thread_t</code> 的 <code>run_queue_node</code> 成员，反推出该 <code>thread_t</code> 的指针。</dd>
+
+<dt>操作准入票据（operation admission ticket）</dt>
+<dd>长操作在对象仍接受新操作时取得的内部执行权。对象进入关闭或撤销状态后禁止发放新票据，但已经取得票据的操作可以按专题契约完成或回滚。票据通常同时阻止资源cleanup越过仍在执行的操作。</dd>
+
+<dt>准入截止点（admission cutoff point）</dt>
+<dd>对象从接受新操作切换到拒绝新操作的原子状态转换。它只确定哪些操作还能取得准入票据，不一定是该对象全部并发效果的单一全局线性化点。</dd>
+
+<dt>不可逆提交点（irreversible commit point）</dt>
+<dd>事务从可完整回滚切换为只能按正常生命周期继续处理的时刻。到达该点后，系统调用不得再把已提交效果改成普通错误返回；之后发生的close或revoke属于新的并发事件。</dd>
+
+<dt>幂等结果发布点（idempotency result publication point）</dt>
+<dd>构造型操作把稳定结果发布给相同请求重试者的时刻。发布前重试可以得到<code>-EINPROGRESS</code>，发布后应得到同一已提交结果或该结果随后被撤销的终态。</dd>
 </dl>
 
 ## 中断与异常
@@ -124,4 +136,7 @@
 
 <dt>per_cpu</dt>
 <dd>指向当前 CPU 专属数据区域的指针，通过 GS 段基址访问。在 x86_64 上实现为 <code>swapgs</code> 后的 GS 段偏移访问。</dd>
+
+<dt>MMIO（内存映射输入输出）</dt>
+<dd>把设备寄存器或设备显存映射到处理器地址空间后，通过普通load/store指令访问的I/O方式。MMIO页面不是普通RAM，需要独立的authority、cache type、执行权限和撤销规则。</dd>
 </dl>

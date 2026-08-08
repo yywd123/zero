@@ -37,8 +37,15 @@ typedef struct device_claim_mmio_mapping {
 static device_claim_mmio_mapping_t mapping_pool[DEVICE_CLAIM_MMIO_MAPPING_MAX];
 static volatile uint32_t mapping_used[DEVICE_CLAIM_MMIO_MAPPING_MAX];
 
-static void publication_noop(void *context) {
-	(void)context;
+typedef struct mapping_publication {
+	device_claim_mmio_mapping_t *mapping;
+	cap_handle_t handle;
+} mapping_publication_t;
+
+static void mapping_publish_handle(void *context) {
+	mapping_publication_t *publication = context;
+	atomic_store(&publication->mapping->handle, publication->handle,
+		ATOMIC_RELEASE);
 }
 
 static device_claim_mmio_mapping_t *mapping_take(void) {
@@ -318,7 +325,8 @@ int64_t device_claim_mmio_map(process_t *process,
 				&& existing->vaddr == request->target_virtual_address
 				&& existing->protections == request->protections
 				&& existing->mapping_flags == request->mapping_flags;
-			cap_handle_t existing_handle = existing->handle;
+			cap_handle_t existing_handle = atomic_load(&existing->handle,
+				ATOMIC_ACQUIRE);
 			kobject_put(&existing->object);
 			kobject_put(base);
 			if(!exact) return -EEXIST;
@@ -391,17 +399,32 @@ int64_t device_claim_mmio_map(process_t *process,
 		}
 		raw_spinlock_release(&claim->operation_lock);
 	}
+	cap_handle_t handle = CAP_HANDLE_INVALID;
+	capability_publication_transaction_t publication;
+	cap_handle_t installs[CAP_PUBLICATION_MAX_INSTALLS];
+	cap_handle_t futures[CAP_PUBLICATION_MAX_RESERVATIONS];
+	capability_publication_init(&publication);
 #ifndef ZERO_HOST_TEST
 	bool reserved = ret == 0
 		&& address_space_try_reserve_operation(&process->address_space);
 	if(ret == 0 && !reserved) ret = -EPIPE;
 	if(ret == 0) address_space_exclude_user_return(&process->address_space);
+#else
+	bool reserved = ret == 0;
+	(void)reserved;
+#endif
+	if(ret == 0) ret = capability_publication_add_dependent_install(&publication,
+		&process->capabilities, &mapping->object,
+		ZERO_EXPERIMENTAL_DEVICE_MMIO_MAPPING_RIGHT_MASK, 0,
+		&mapping->close_dependency, mapping_closed, mapping);
+	if(ret == 0) ret = capability_publication_prepare(&publication,
+		installs, futures);
+	if(ret == 0) handle = installs[0];
+#ifndef ZERO_HOST_TEST
 	irq_flags_t page_flags = ret == 0
 		? ranked_spinlock_acquire(&process->address_space.page_table_lock) : 0;
 #else
-	bool reserved = ret == 0;
 	irq_flags_t page_flags = 0;
-	(void)reserved;
 #endif
 	paging_reclaim_batch_t map_reclaim;
 	paging_reclaim_batch_init(&map_reclaim);
@@ -423,34 +446,22 @@ int64_t device_claim_mmio_map(process_t *process,
 	(void)page_flags;
 #endif
 	paging_reclaim_batch_release(&map_reclaim);
-	cap_handle_t handle = CAP_HANDLE_INVALID;
-	capability_publication_transaction_t publication;
-	cap_handle_t installs[CAP_PUBLICATION_MAX_INSTALLS];
-	cap_handle_t futures[CAP_PUBLICATION_MAX_RESERVATIONS];
-	capability_publication_init(&publication);
-	if(ret == 0) ret = capability_publication_add_dependent_install(&publication,
-		&process->capabilities, &mapping->object,
-		ZERO_EXPERIMENTAL_DEVICE_MMIO_MAPPING_RIGHT_MASK, 0,
-		&mapping->close_dependency, mapping_closed, mapping);
-	if(ret == 0) ret = capability_publication_prepare(&publication,
-		installs, futures);
+	mapping_publication_t handle_publication = {
+		.mapping = mapping,
+		.handle = handle,
+	};
 	if(ret == 0) ret = capability_publication_commit(&publication,
-		publication_noop, NULL);
-	if(ret == 0) {
-		handle = installs[0];
-		raw_spinlock_acquire(&claim->operation_lock);
-		mapping->handle = handle;
-		raw_spinlock_release(&claim->operation_lock);
-	}
-	else capability_publication_abort(&publication, ret < 0 ? ret : -EIO);
-	if(ret == 0 && atomic_load(&claim->state, ATOMIC_ACQUIRE)
-			!= DEVICE_CLAIM_AUTHORITY_ACTIVE)
-		ret = -EKEYREVOKED;
-	if(ret != 0 && mapping && mapping->mapped)
-		(void)unmap_mode(mapping, ADDRESS_SPACE_MAPPING_UNMAP_ACTIVE,
+		mapping_publish_handle, &handle_publication);
+	if(ret != 0 && mapping && mapping->mapped) {
+		int rollback = unmap_mode(mapping, ADDRESS_SPACE_MAPPING_UNMAP_ACTIVE,
 			reserved, reserved);
+		if(rollback != 0)
+			panic("device claim MMIO: publication rollback failed");
+	}
 	else if(ret != 0 && mapping && mapping->resource)
 		mapping_remove_claim_registry(mapping);
+	if(ret != 0)
+		capability_publication_abort(&publication, ret < 0 ? ret : -EIO);
 #ifndef ZERO_HOST_TEST
 	if(reserved) {
 		address_space_allow_user_return(&process->address_space);
@@ -467,8 +478,6 @@ int64_t device_claim_mmio_map(process_t *process,
 				== DEVICE_CLAIM_AUTHORITY_REVOKING)
 			(void)device_claim_authority_revoke(claim, 1);
 	}
-	if(ret != 0 && handle != CAP_HANDLE_INVALID)
-		(void)capability_close(&process->capabilities, handle);
 	if(mapping_initialized) kobject_put(&mapping->object);
 	else if(mapping) mapping_pool_release(mapping->pool_slot);
 	if(base) kobject_put(base);

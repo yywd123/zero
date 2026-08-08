@@ -26,7 +26,13 @@ static zero_experimental_device_identity_t discovery_identity(uint64_t value) {
 	};
 }
 
+static bool discovery_fail_next_capability_allocate;
+
 static void *discovery_capability_allocate(size_t size) {
+	if(discovery_fail_next_capability_allocate) {
+		discovery_fail_next_capability_allocate = false;
+		return NULL;
+	}
 	return calloc(1, size);
 }
 
@@ -52,6 +58,7 @@ static capability_table_t *discovery_publish_table;
 static bool discovery_publish_saw_reserved;
 static uint32_t discovery_mmio_maps;
 static uint32_t discovery_mmio_unmaps;
+static int discovery_mmio_map_error;
 static uint32_t discovery_pio_reads;
 static uint32_t discovery_pio_writes;
 static uint32_t discovery_claim_prepare_calls;
@@ -164,6 +171,11 @@ static int discovery_map_physical(address_space_t *space, uintptr_t vaddr,
 	(void)length;
 	(void)writable;
 	discovery_mmio_maps++;
+	if(discovery_mmio_map_error) {
+		int ret = discovery_mmio_map_error;
+		discovery_mmio_map_error = 0;
+		return ret;
+	}
 	if(discovery_mmio_interleave) discovery_mmio_interleave();
 	return 0;
 }
@@ -1866,6 +1878,9 @@ static active_claim_fixture_t *active_interleave_fixture;
 static int active_interleave_revoke;
 static int active_interleave_new_operation;
 static int active_interleave_second_operation;
+static const zero_experimental_device_mmio_map_request_t *active_mmio_request;
+static int64_t active_mmio_same_request;
+static int64_t active_mmio_conflicting_request;
 static uint32_t active_pio_depth;
 
 static void active_pio_revoke_interleave(bool write) {
@@ -1943,6 +1958,26 @@ static void active_mmio_revoke_interleave(void) {
 		active_interleave_fixture->futures[0], 32, 0);
 }
 
+static void active_mmio_stop_installs_interleave(void) {
+	discovery_mmio_interleave = NULL;
+	capability_table_stop_accepting(
+		&active_interleave_fixture->target.capabilities);
+}
+
+static void active_mmio_preparing_interleave(void) {
+	discovery_mmio_interleave = NULL;
+	active_mmio_same_request = device_claim_mmio_map_syscall(
+		&active_interleave_fixture->target,
+		active_interleave_fixture->futures[2],
+		(uintptr_t)active_mmio_request);
+	zero_experimental_device_mmio_map_request_t conflicting
+		= *active_mmio_request;
+	conflicting.target_virtual_address += MEM_4K;
+	active_mmio_conflicting_request = device_claim_mmio_map_syscall(
+		&active_interleave_fixture->target,
+		active_interleave_fixture->futures[2], (uintptr_t)&conflicting);
+}
+
 /* Active epoch mapping of old invariant: mmio_publication_rollback. */
 static bool active_device_mmio_publish_revoke_test(void) {
 	const capability_test_backend_t capability_backend = {
@@ -1965,6 +2000,7 @@ static bool active_device_mmio_publish_revoke_test(void) {
 	active_claim_fixture_t fixture;
 	physical_resource_registry_test_reset();
 	discovery_mmio_maps = discovery_mmio_unmaps = 0;
+	discovery_mmio_map_error = 0;
 	TEST_CHECK(active_claim_prepare(&fixture, true, 202));
 	TEST_CHECK(device_claim_commit_at(&fixture.manager, fixture.proposal, 10) == 0);
 	active_interleave_fixture = &fixture;
@@ -1980,11 +2016,17 @@ static bool active_device_mmio_publish_revoke_test(void) {
 			| ZERO_EXPERIMENTAL_DEVICE_MMIO_PROT_WRITE,
 		.mapping_flags = ZERO_EXPERIMENTAL_DEVICE_MMIO_MAP_FIXED_NOREPLACE,
 	};
-	TEST_CHECK(device_claim_mmio_map_syscall(&fixture.target, fixture.futures[2],
-		(uintptr_t)&request) == -EKEYREVOKED);
+	int64_t mapping_handle = device_claim_mmio_map_syscall(&fixture.target,
+		fixture.futures[2], (uintptr_t)&request);
+	TEST_CHECK(mapping_handle > 0);
 	TEST_CHECK(active_interleave_revoke == -EBUSY && discovery_mmio_maps == 1
 		&& discovery_mmio_unmaps == 1
 		&& list_empty(&fixture.target.address_space.mappings));
+	kobject_t *mapping = NULL;
+	TEST_CHECK(capability_lookup(&fixture.target.capabilities, mapping_handle,
+		KOBJECT_TYPE_DEVICE_CLAIM_MMIO_MAPPING,
+		ZERO_EXPERIMENTAL_DEVICE_MMIO_MAPPING_RIGHT_UNMAP, &mapping) == -EPIPE
+		&& mapping == NULL);
 	zero_experimental_device_receipt_status_record_t status;
 	TEST_CHECK(active_claim_status(&fixture, &status)
 		&& status.state == ZERO_EXPERIMENTAL_DEVICE_RECEIPT_TERMINAL_RELEASED);
@@ -1992,6 +2034,93 @@ static bool active_device_mmio_publish_revoke_test(void) {
 	TEST_CHECK(device_claim_receipt_forget_syscall(&fixture.manager,
 		fixture.receipt) == 0);
 	active_claim_destroy(&fixture);
+	physical_resource_registry_test_reset();
+	device_test_backend_set(NULL);
+	user_copy_set_test_backend(NULL);
+	capability_set_test_backend(NULL);
+	return true;
+}
+
+static bool active_device_mmio_publication_failure_test(void) {
+	const capability_test_backend_t capability_backend = {
+		.allocate = discovery_capability_allocate,
+		.free = discovery_capability_free,
+		.lock = discovery_capability_lock,
+		.unlock = discovery_capability_unlock,
+	};
+	const user_copy_test_backend_t user_copy_backend = {
+		.copy_from = discovery_copy_from,
+		.copy_to = discovery_copy_to,
+	};
+	const device_test_backend_t device_backend = {
+		.map_physical = discovery_map_physical,
+		.unmap_physical = discovery_unmap_physical,
+	};
+	capability_set_test_backend(&capability_backend);
+	user_copy_set_test_backend(&user_copy_backend);
+	device_test_backend_set(&device_backend);
+	active_claim_fixture_t fixture;
+	physical_resource_registry_test_reset();
+	discovery_mmio_maps = discovery_mmio_unmaps = 0;
+	discovery_mmio_map_error = 0;
+	TEST_CHECK(active_claim_prepare(&fixture, true, 203));
+	TEST_CHECK(device_claim_commit_at(&fixture.manager, fixture.proposal, 10) == 0);
+	zero_experimental_device_mmio_map_request_t request = {
+		.size = ZERO_EXPERIMENTAL_DEVICE_MMIO_MAP_REQUEST_SIZE,
+		.epoch = ZERO_EXPERIMENTAL_DEVICE_ABI_EPOCH,
+		.length = 4096,
+		.target_virtual_address = ZERO_USER_VADDR_MIN + 0x310000,
+		.request_identity = { .low = 43, .high = 44 },
+		.protections = ZERO_EXPERIMENTAL_DEVICE_MMIO_PROT_READ
+			| ZERO_EXPERIMENTAL_DEVICE_MMIO_PROT_WRITE,
+		.mapping_flags = ZERO_EXPERIMENTAL_DEVICE_MMIO_MAP_FIXED_NOREPLACE,
+	};
+	discovery_fail_next_capability_allocate = true;
+	TEST_CHECK(device_claim_mmio_map_syscall(&fixture.target, fixture.futures[2],
+		(uintptr_t)&request) == -ENOMEM);
+	TEST_CHECK(discovery_mmio_maps == 0 && discovery_mmio_unmaps == 0
+		&& list_empty(&fixture.target.address_space.mappings));
+	discovery_mmio_map_error = -ENOMEM;
+	TEST_CHECK(device_claim_mmio_map_syscall(&fixture.target, fixture.futures[2],
+		(uintptr_t)&request) == -ENOMEM);
+	TEST_CHECK(discovery_mmio_maps == 1 && discovery_mmio_unmaps == 0
+		&& list_empty(&fixture.target.address_space.mappings));
+	active_interleave_fixture = &fixture;
+	active_mmio_request = &request;
+	active_mmio_same_request = active_mmio_conflicting_request = INT64_MIN;
+	discovery_mmio_interleave = active_mmio_preparing_interleave;
+	int64_t mapping_handle = device_claim_mmio_map_syscall(&fixture.target,
+		fixture.futures[2], (uintptr_t)&request);
+	TEST_CHECK(mapping_handle > 0
+		&& active_mmio_same_request == -EINPROGRESS
+		&& active_mmio_conflicting_request == -EEXIST);
+	TEST_CHECK(device_claim_mmio_map_syscall(&fixture.target, fixture.futures[2],
+		(uintptr_t)&request) == mapping_handle);
+	TEST_CHECK(device_claim_mmio_unmap_syscall(&fixture.target,
+		mapping_handle) == 0);
+	request.target_virtual_address += 2 * MEM_4K;
+	request.request_identity.low++;
+	request.request_identity.high++;
+	kobject_t *resource_base = NULL;
+	TEST_CHECK(capability_lookup(&fixture.target.capabilities, fixture.futures[2],
+		KOBJECT_TYPE_DEVICE_CLAIM_MMIO_RESOURCE,
+		ZERO_EXPERIMENTAL_DEVICE_MMIO_RIGHT_MAP, &resource_base) == 0);
+	device_claim_authority_t *claim = container_of(resource_base,
+		device_claim_mmio_resource_object_t, object)->claim;
+	discovery_mmio_interleave = active_mmio_stop_installs_interleave;
+	TEST_CHECK(device_claim_mmio_map_syscall(&fixture.target, fixture.futures[2],
+		(uintptr_t)&request) == -EPIPE);
+	TEST_CHECK(discovery_mmio_maps == 3 && discovery_mmio_unmaps == 2
+		&& list_empty(&fixture.target.address_space.mappings)
+		&& claim->mapping_count == 0 && list_empty(&claim->mappings));
+	kobject_put(resource_base);
+	TEST_CHECK(device_claim_control_revoke_syscall(&fixture.manager,
+		fixture.futures[0], 34, 0) == 0);
+	device_claim_authority_reap(DEVICE_CLAIM_MAX_TRANSACTIONS);
+	TEST_CHECK(device_claim_receipt_forget_syscall(&fixture.manager,
+		fixture.receipt) == 0);
+	active_claim_destroy(&fixture);
+	discovery_fail_next_capability_allocate = false;
 	physical_resource_registry_test_reset();
 	device_test_backend_set(NULL);
 	user_copy_set_test_backend(NULL);
@@ -2446,6 +2575,7 @@ bool device_discovery_test(void) {
 		&& device_claim_ahci_prepare_rollback_test()
 		&& active_device_pio_revoke_gate_test()
 		&& active_device_mmio_publish_revoke_test()
+		&& active_device_mmio_publication_failure_test()
 		&& active_device_irq_revoke_races_test()
 		&& active_device_irq_cleanup_retry_test()
 		&& active_device_authority_and_wait_winners_test()

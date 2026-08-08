@@ -76,6 +76,10 @@
   唯一winner，不再`lookup -> unmap -> close`；非零grant offset只在manifest detail base中应用一次，MMIO/PIO operation
   不再越过physical registry claim。MMIO map成功或partial rollback后均先完成所有曾发布VA的remote TLB shootdown，
   rollback收集的page-table pages在ACK后才归还allocator。
+- Device MMIO map现先准备不可lookup的mapping capability slot，再修改PTE和address-space mapping registry；capability
+  postcommit以release原子发布幂等handle。已准入map可以在并发revoke进入`REVOKING`后完成，commit后不再反转为错误返回；
+  commit前失败先精确unmap并完成TLB/reclaim，再abort capability reservation。Host fault injection、Active Device `3/3`、
+  Device V1 regression `5/5`、q35 acceptance及active aggregate `864/864`均通过，pages保持`137/137`。
 - 启动基础审计已完成当前计划范围：early direct map只映射firmware实际present页，完整同属性2 MiB范围使用PMD、部分
   范围使用4 KiB PTE、物理洞保持not-present；AP trampoline在第一次普通C调用前建立CR0/CR4、x87/MXCSR和terminal
   early IDT；fatal NMI/#DF/#MC入口在进入受限C闭包前规范化kernel GS。
