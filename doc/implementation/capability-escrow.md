@@ -439,6 +439,21 @@ Capability host测试必须覆盖：
 - account、authority和kobject最后引用也不在Endpoint rank 5 lock内释放；
 - explicit terminal后最后put，allocation与node计数回到基线。
 
+并发证据采用真实pthread调用公开API，但只在host test backend的最外层capability lock入口排序每个actor的第一次
+linearization attempt。排序器必须满足：
+
+- 全部actor到达lock边界后才放行首个actor；
+- 每个actor只排序第一次最外层lock，后续cleanup重入不再受控；
+- 不使用sleep、yield、固定自旋轮数或重复执行等待偶然winner；
+- 每个顺序使用全新table、escrow和object fixture；accounting顺序使用独立account fixture；
+- cleanup token始终由取得它的线程finish，caller reference保留到全部worker join；
+- test-only调度状态不得进入production API、escrow布局或Endpoint实现。
+
+Terminal矩阵至少固定覆盖install、abort receive、discard和target table destroy各自首先linearize；revoke/install
+另用双actor矩阵证明revoke-first保留可abort reservation并返回`-EKEYREVOKED`，install-first则由后续ancestor revoke
+清除已安装descendant。Target destroy取得cleanup token后与discard的pending payload合并使用独立condition-variable
+interleave，证明真实第二线程返回空token且唯一原token承担合并后的cleanup obligation。
+
 Endpoint测试必须保留：
 
 - mixed COPY/MOVE send/receive；
@@ -476,8 +491,11 @@ acceptance和page baseline全部通过。
 ## 当前验证证据
 
 - 旧`capability_batch_transaction_t`、record、receive和全部旧batch API全仓引用为0，隐藏旧实现已删除。
-- Host：`43/43`测试组通过，覆盖allocation失败、partial COPY publish rollback、revoke、cookie、duplicate
-  reserve、table destroy/discard cleanup合并、reservation metadata和MOVE accounting。
+- Host：GCC与Clang均`43/43`测试组通过；真实pthread矩阵确定性覆盖install/abort/discard/table destroy四种
+  terminal-first顺序和revoke/install双向顺序，condition-variable interleave覆盖table destroy/discard pending
+  cleanup合并；GCC Host二进制连续30轮通过。
+- Shared-ancestor MOVE discard证明root/source/target usage与reservation均在owner callback前回零，account callback、
+  object最后release和cleanup interleave均发生在capability ranked lock外；allocation计数回到基线。
 - Repository static Gate通过，并固定校验Endpoint epoch 1 header SHA-256。
 - GCC和Clang Debug production build通过。
 - Endpoint focused：`2/2`，pages `137/137`。

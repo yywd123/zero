@@ -8,18 +8,30 @@
 
 #include "test.h"
 
+static _Thread_local uint32_t capability_lock_depth;
+
 typedef struct test_slice {
 	kobject_t object;
 	uint32_t releases;
+	bool release_outside_lock;
 } test_slice_t;
 
 typedef struct batch_account {
 	resource_account_t account;
 	bool released;
+	bool release_outside_lock;
+	uint64_t usage_at_release;
+	uint64_t reservations_at_release;
 } batch_account_t;
 
 static void batch_account_release(resource_account_t *account) {
-	container_of(account, batch_account_t, account)->released = true;
+	batch_account_t *record = container_of(account, batch_account_t, account);
+	record->released = true;
+	record->release_outside_lock = capability_lock_depth == 0;
+	record->usage_at_release = __atomic_load_n(&account->usage[0],
+		__ATOMIC_RELAXED);
+	record->reservations_at_release = __atomic_load_n(
+		&account->reservations[0], __ATOMIC_RELAXED);
 }
 
 static uint64_t batch_account_usage(resource_account_t *account) {
@@ -29,20 +41,71 @@ static uint64_t batch_account_usage(resource_account_t *account) {
 }
 
 static atomic_flag capability_mutex = ATOMIC_FLAG_INIT;
-static _Thread_local uint32_t capability_lock_depth;
-static size_t capability_allocations;
-static size_t capability_frees;
+static _Atomic size_t capability_allocations;
+static _Atomic size_t capability_frees;
 static size_t capability_allocation_fail_after = SIZE_MAX;
+
+typedef enum cap_race_actor {
+	CAP_RACE_NONE,
+	CAP_RACE_INSTALL,
+	CAP_RACE_ABORT,
+	CAP_RACE_DISCARD,
+	CAP_RACE_DESTROY,
+	CAP_RACE_REVOKE,
+} cap_race_actor_t;
+
+typedef struct cap_race_gate {
+	pthread_mutex_t mutex;
+	pthread_cond_t condition;
+	const cap_race_actor_t *order;
+	size_t count;
+	size_t arrived;
+	size_t turn;
+	bool launched;
+	bool cancelled;
+} cap_race_gate_t;
+
+static cap_race_gate_t *active_cap_race;
+static _Thread_local cap_race_actor_t cap_race_actor;
+static _Thread_local bool cap_race_admitted;
+
+static void cap_race_wait_for_turn(cap_race_gate_t *race) {
+	if(pthread_mutex_lock(&race->mutex) != 0) abort();
+	race->arrived++;
+	if(pthread_cond_broadcast(&race->condition) != 0) abort();
+	while(race->arrived != race->count
+			|| race->order[race->turn] != cap_race_actor)
+		if(pthread_cond_wait(&race->condition, &race->mutex) != 0) abort();
+	cap_race_admitted = true;
+	if(pthread_mutex_unlock(&race->mutex) != 0) abort();
+}
+
+static void cap_race_complete_turn(cap_race_gate_t *race) {
+	if(pthread_mutex_lock(&race->mutex) != 0) abort();
+	if(!cap_race_admitted || race->turn >= race->count
+			|| race->order[race->turn] != cap_race_actor) abort();
+	race->turn++;
+	cap_race_actor = CAP_RACE_NONE;
+	cap_race_admitted = false;
+	if(pthread_cond_broadcast(&race->condition) != 0) abort();
+	if(pthread_mutex_unlock(&race->mutex) != 0) abort();
+}
 
 void capability_host_lock(void) {
 	if(capability_lock_depth++ != 0) return;
+	cap_race_gate_t *race = active_cap_race;
+	if(race && cap_race_actor != CAP_RACE_NONE && !cap_race_admitted)
+		cap_race_wait_for_turn(race);
 	while(atomic_flag_test_and_set_explicit(&capability_mutex,
 		memory_order_acquire)) {}
 }
 
 void capability_host_unlock(void) {
 	if(--capability_lock_depth != 0) return;
+	cap_race_gate_t *race = active_cap_race;
+	cap_race_actor_t actor = cap_race_actor;
 	atomic_flag_clear_explicit(&capability_mutex, memory_order_release);
+	if(race && actor != CAP_RACE_NONE) cap_race_complete_turn(race);
 }
 
 void *capability_host_allocate(size_t size) {
@@ -61,6 +124,7 @@ void capability_host_free(void *allocation) {
 static void test_slice_release(kobject_t *base) {
 	test_slice_t *slice = container_of(base, test_slice_t, object);
 	slice->releases++;
+	slice->release_outside_lock = capability_lock_depth == 0;
 }
 
 static void test_slice_init(test_slice_t *slice) {
@@ -982,24 +1046,290 @@ static bool cap_escrow_revoke_and_metadata_test(uint64_t rights,
 	return true;
 }
 
-static bool destroy_interleave_called;
-static bool destroy_interleave_outside_lock;
-static bool destroy_interleave_cleanup_empty;
+typedef struct cap_race_worker {
+	cap_race_actor_t actor;
+	cap_race_gate_t *gate;
+	cap_escrow_t *escrow;
+	cap_escrow_receive_cookie_t cookie;
+	capability_table_t *table;
+	cap_handle_t handle;
+	_Atomic uint32_t *postcommits;
+	int result;
+	bool cleanup_owned;
+} cap_race_worker_t;
+
+static void cap_race_postcommit(void *context) {
+	atomic_fetch_add_explicit((_Atomic uint32_t *)context, 1,
+		memory_order_relaxed);
+}
+
+static void *cap_race_worker_run(void *context) {
+	cap_race_worker_t *worker = context;
+	if(pthread_mutex_lock(&worker->gate->mutex) != 0) abort();
+	while(!worker->gate->launched && !worker->gate->cancelled)
+		if(pthread_cond_wait(&worker->gate->condition,
+				&worker->gate->mutex) != 0) abort();
+	bool cancelled = worker->gate->cancelled;
+	if(pthread_mutex_unlock(&worker->gate->mutex) != 0) abort();
+	if(cancelled) return NULL;
+	cap_race_actor = worker->actor;
+	cap_race_admitted = false;
+	cap_escrow_cleanup_t cleanup = {0};
+	switch(worker->actor) {
+	case CAP_RACE_INSTALL:
+		worker->result = cap_escrow_install_receive(worker->escrow,
+			worker->cookie, NULL, NULL, cap_race_postcommit,
+			worker->postcommits, &cleanup);
+		break;
+	case CAP_RACE_ABORT:
+		worker->result = cap_escrow_abort_receive(worker->escrow,
+			worker->cookie, &cleanup);
+		break;
+	case CAP_RACE_DISCARD:
+		cap_escrow_discard(worker->escrow, &cleanup);
+		worker->result = 0;
+		break;
+	case CAP_RACE_DESTROY:
+		capability_table_destroy(worker->table);
+		worker->result = 0;
+		break;
+	case CAP_RACE_REVOKE:
+		worker->result = capability_revoke(worker->table, worker->handle);
+		break;
+	case CAP_RACE_NONE:
+	default:
+		abort();
+	}
+	worker->cleanup_owned = cleanup.owner != NULL;
+	cap_escrow_cleanup_finish(&cleanup);
+	return NULL;
+}
+
+static bool cap_race_run(const cap_race_actor_t *order, size_t count,
+		cap_race_worker_t *workers) {
+	cap_race_gate_t race = {
+		.order = order,
+		.count = count,
+	};
+	TEST_CHECK(pthread_mutex_init(&race.mutex, NULL) == 0);
+	TEST_CHECK(pthread_cond_init(&race.condition, NULL) == 0);
+	TEST_CHECK(active_cap_race == NULL);
+	active_cap_race = &race;
+	pthread_t threads[4];
+	TEST_CHECK(count <= TEST_ARRAY_SIZE(threads));
+	size_t created = 0;
+	for(; created < count; created++) {
+		workers[created].gate = &race;
+		if(pthread_create(&threads[created], NULL, cap_race_worker_run,
+				&workers[created]) != 0) break;
+	}
+	if(created != count) {
+		if(pthread_mutex_lock(&race.mutex) != 0) abort();
+		race.cancelled = true;
+		if(pthread_cond_broadcast(&race.condition) != 0) abort();
+		if(pthread_mutex_unlock(&race.mutex) != 0) abort();
+		for(size_t i = 0; i < created; i++)
+			if(pthread_join(threads[i], NULL) != 0) abort();
+		active_cap_race = NULL;
+		if(pthread_cond_destroy(&race.condition) != 0) abort();
+		if(pthread_mutex_destroy(&race.mutex) != 0) abort();
+		return false;
+	}
+	if(pthread_mutex_lock(&race.mutex) != 0) abort();
+	race.launched = true;
+	if(pthread_cond_broadcast(&race.condition) != 0) abort();
+	if(pthread_mutex_unlock(&race.mutex) != 0) abort();
+	for(size_t i = 0; i < count; i++)
+		TEST_CHECK(pthread_join(threads[i], NULL) == 0);
+	active_cap_race = NULL;
+	TEST_CHECK(race.arrived == count && race.turn == count);
+	TEST_CHECK(pthread_cond_destroy(&race.condition) == 0);
+	TEST_CHECK(pthread_mutex_destroy(&race.mutex) == 0);
+	return true;
+}
+
+static bool cap_escrow_terminal_race_test(uint64_t rights, uint32_t flags) {
+	static const cap_race_actor_t orders[][4] = {
+		{CAP_RACE_INSTALL, CAP_RACE_ABORT, CAP_RACE_DISCARD, CAP_RACE_DESTROY},
+		{CAP_RACE_ABORT, CAP_RACE_INSTALL, CAP_RACE_DISCARD, CAP_RACE_DESTROY},
+		{CAP_RACE_DISCARD, CAP_RACE_INSTALL, CAP_RACE_ABORT, CAP_RACE_DESTROY},
+		{CAP_RACE_DESTROY, CAP_RACE_INSTALL, CAP_RACE_ABORT, CAP_RACE_DISCARD},
+	};
+	for(size_t iteration = 0; iteration < TEST_ARRAY_SIZE(orders); iteration++) {
+		size_t allocation_baseline = capability_allocations - capability_frees;
+		capability_table_t source;
+		capability_table_t target;
+		capability_table_init(&source, 4);
+		capability_table_init(&target, 4);
+		test_slice_t slice;
+		test_slice_init(&slice);
+		cap_handle_t handle;
+		TEST_CHECK(capability_install(&source, &slice.object, rights, flags,
+			&handle) == 0);
+		capability_batch_item_t item = batch_item(handle, CAP_BATCH_MOVE);
+		cap_escrow_t *escrow = NULL;
+		TEST_CHECK(cap_escrow_prepare(&source, &item, 1, &escrow) == 0);
+		bool published = false;
+		TEST_CHECK(escrow_publish(escrow, publish_flag, &published) == 0
+			&& published);
+		kobject_put(&slice.object);
+		cap_escrow_receive_cookie_t cookie;
+		cap_handle_t future[CAP_BATCH_MAX_ATTACHMENTS];
+		TEST_CHECK(cap_escrow_reserve_receive(escrow, &target, &cookie,
+			future) == 0);
+		_Atomic uint32_t postcommits = 0;
+		cap_race_worker_t workers[] = {
+			{.actor = CAP_RACE_INSTALL, .escrow = escrow, .cookie = cookie,
+				.postcommits = &postcommits, .result = -1},
+			{.actor = CAP_RACE_ABORT, .escrow = escrow, .cookie = cookie,
+				.result = -1},
+			{.actor = CAP_RACE_DISCARD, .escrow = escrow, .result = -1},
+			{.actor = CAP_RACE_DESTROY, .table = &target, .result = -1},
+		};
+		TEST_CHECK(cap_race_run(orders[iteration], TEST_ARRAY_SIZE(workers),
+			workers));
+		bool install_won = orders[iteration][0] == CAP_RACE_INSTALL;
+		bool abort_won = orders[iteration][0] == CAP_RACE_ABORT;
+		TEST_CHECK(workers[0].result == (install_won ? 0 : -ESTALE));
+		TEST_CHECK(workers[1].result == (abort_won ? 0 : -ESTALE));
+		TEST_CHECK(atomic_load_explicit(&postcommits, memory_order_relaxed)
+			== (install_won ? 1u : 0u));
+		TEST_CHECK(workers[0].cleanup_owned == install_won);
+		TEST_CHECK(workers[1].cleanup_owned == abort_won);
+		TEST_CHECK(!install_won || !workers[2].cleanup_owned);
+		TEST_CHECK(target.occupied == 0
+			&& cap_escrow_validate_receive(escrow, cookie) == -ESTALE);
+		cap_escrow_put(escrow);
+		capability_table_destroy(&source);
+		TEST_CHECK(slice.releases == 1 && slice.release_outside_lock);
+		TEST_CHECK(capability_allocations - capability_frees
+			== allocation_baseline);
+	}
+	return true;
+}
+
+static bool cap_escrow_revoke_install_race_test(uint64_t rights,
+		uint32_t flags) {
+	static const cap_race_actor_t orders[][2] = {
+		{CAP_RACE_REVOKE, CAP_RACE_INSTALL},
+		{CAP_RACE_INSTALL, CAP_RACE_REVOKE},
+	};
+	for(size_t iteration = 0; iteration < TEST_ARRAY_SIZE(orders); iteration++) {
+		size_t allocation_baseline = capability_allocations - capability_frees;
+		capability_table_t source;
+		capability_table_t target;
+		capability_table_init(&source, 4);
+		capability_table_init(&target, 4);
+		test_slice_t slice;
+		test_slice_init(&slice);
+		cap_handle_t root;
+		cap_handle_t child;
+		TEST_CHECK(capability_install(&source, &slice.object, rights, flags,
+			&root) == 0);
+		TEST_CHECK(capability_duplicate(&source, root, rights, flags, &child) == 0);
+		capability_batch_item_t item = batch_item(child, CAP_BATCH_MOVE);
+		cap_escrow_t *escrow = NULL;
+		TEST_CHECK(cap_escrow_prepare(&source, &item, 1, &escrow) == 0);
+		bool published = false;
+		TEST_CHECK(escrow_publish(escrow, publish_flag, &published) == 0
+			&& published);
+		kobject_put(&slice.object);
+		cap_escrow_receive_cookie_t cookie;
+		cap_handle_t future[CAP_BATCH_MAX_ATTACHMENTS];
+		TEST_CHECK(cap_escrow_reserve_receive(escrow, &target, &cookie,
+			future) == 0);
+		_Atomic uint32_t postcommits = 0;
+		cap_race_worker_t workers[] = {
+			{.actor = CAP_RACE_INSTALL, .escrow = escrow, .cookie = cookie,
+				.postcommits = &postcommits, .result = -1},
+			{.actor = CAP_RACE_REVOKE, .table = &source, .handle = root,
+				.result = -1},
+		};
+		TEST_CHECK(cap_race_run(orders[iteration], TEST_ARRAY_SIZE(workers),
+			workers));
+		bool revoke_won = orders[iteration][0] == CAP_RACE_REVOKE;
+		TEST_CHECK(workers[1].result == 0);
+		TEST_CHECK(workers[0].result == (revoke_won ? -EKEYREVOKED : 0));
+		TEST_CHECK(atomic_load_explicit(&postcommits, memory_order_relaxed)
+			== (revoke_won ? 0u : 1u));
+		if(revoke_won) {
+			TEST_CHECK(cap_escrow_validate_receive(escrow, cookie) == 0);
+			TEST_CHECK(escrow_abort_receive(escrow, cookie) == 0);
+			escrow_discard_put(&escrow);
+		} else {
+			TEST_CHECK(lookup_slice_error(&target, future[0]) == -EKEYREVOKED);
+			cap_escrow_put(escrow);
+			escrow = NULL;
+		}
+		capability_table_destroy(&source);
+		capability_table_destroy(&target);
+		TEST_CHECK(slice.releases == 1 && slice.release_outside_lock);
+		TEST_CHECK(capability_allocations - capability_frees
+			== allocation_baseline);
+	}
+	return true;
+}
+
+typedef struct destroy_discard_race {
+	pthread_mutex_t mutex;
+	pthread_cond_t condition;
+	cap_escrow_t *escrow;
+	bool interleave_called;
+	bool interleave_outside_lock;
+	bool discard_done;
+	bool discard_cleanup_empty;
+} destroy_discard_race_t;
+
+static destroy_discard_race_t *active_destroy_discard_race;
 
 static void destroy_discard_interleave(cap_escrow_t *escrow) {
-	destroy_interleave_called = true;
-	destroy_interleave_outside_lock = capability_lock_depth == 0;
+	destroy_discard_race_t *race = active_destroy_discard_race;
+	if(!race || race->escrow != escrow) abort();
+	if(pthread_mutex_lock(&race->mutex) != 0) abort();
+	race->interleave_called = true;
+	race->interleave_outside_lock = capability_lock_depth == 0;
+	if(pthread_cond_broadcast(&race->condition) != 0) abort();
+	while(!race->discard_done)
+		if(pthread_cond_wait(&race->condition, &race->mutex) != 0) abort();
+	if(pthread_mutex_unlock(&race->mutex) != 0) abort();
+}
+
+static void *destroy_discard_worker(void *context) {
+	destroy_discard_race_t *race = context;
+	if(pthread_mutex_lock(&race->mutex) != 0) abort();
+	while(!race->interleave_called)
+		if(pthread_cond_wait(&race->condition, &race->mutex) != 0) abort();
+	if(pthread_mutex_unlock(&race->mutex) != 0) abort();
 	cap_escrow_cleanup_t cleanup = {0};
-	cap_escrow_discard(escrow, &cleanup);
-	destroy_interleave_cleanup_empty = cleanup.owner == NULL;
+	cap_escrow_discard(race->escrow, &cleanup);
+	race->discard_cleanup_empty = cleanup.owner == NULL;
+	cap_escrow_cleanup_finish(&cleanup);
+	if(pthread_mutex_lock(&race->mutex) != 0) abort();
+	race->discard_done = true;
+	if(pthread_cond_broadcast(&race->condition) != 0) abort();
+	if(pthread_mutex_unlock(&race->mutex) != 0) abort();
+	return NULL;
 }
 
 static bool cap_escrow_destroy_discard_merge_test(uint64_t rights,
 		uint32_t flags, capability_test_backend_t *backend) {
+	size_t allocation_baseline = capability_allocations - capability_frees;
+	const uint64_t quota[] = {1};
+	batch_account_t root = {0};
+	batch_account_t source_account = {0};
+	batch_account_t target_account = {0};
+	TEST_CHECK(resource_account_init(&root.account, quota, 1,
+		batch_account_release) == 0);
+	TEST_CHECK(resource_account_init_child(&source_account.account,
+		&root.account, quota, 1, batch_account_release) == 0);
+	TEST_CHECK(resource_account_init_child(&target_account.account,
+		&root.account, quota, 1, batch_account_release) == 0);
 	capability_table_t source;
 	capability_table_t target;
 	capability_table_init(&source, 4);
 	capability_table_init(&target, 4);
+	capability_table_bind_resource_account(&source, &source_account.account, 0);
+	capability_table_bind_resource_account(&target, &target_account.account, 0);
 	test_slice_t slice;
 	test_slice_init(&slice);
 	cap_handle_t handle;
@@ -1009,25 +1339,56 @@ static bool cap_escrow_destroy_discard_merge_test(uint64_t rights,
 	cap_escrow_t *escrow = NULL;
 	TEST_CHECK(cap_escrow_prepare(&source, &item, 1, &escrow) == 0);
 	bool published = false;
-	TEST_CHECK(escrow_publish(escrow, publish_flag, &published) == 0);
+	TEST_CHECK(escrow_publish(escrow, publish_flag, &published) == 0
+		&& published);
+	kobject_put(&slice.object);
+	TEST_CHECK(batch_account_usage(&root.account) == 1
+		&& batch_account_usage(&source_account.account) == 1
+		&& batch_account_usage(&target_account.account) == 0);
 	cap_escrow_receive_cookie_t cookie;
 	cap_handle_t future[CAP_BATCH_MAX_ATTACHMENTS];
 	TEST_CHECK(cap_escrow_reserve_receive(escrow, &target, &cookie, future) == 0);
-	destroy_interleave_called = false;
-	destroy_interleave_outside_lock = false;
-	destroy_interleave_cleanup_empty = false;
+	TEST_CHECK(batch_account_usage(&root.account) == 1
+		&& batch_account_usage(&source_account.account) == 1
+		&& batch_account_usage(&target_account.account) == 1);
+	/* The prepared ticket and MOVE provenance now own every account reference
+	 * needed by terminal cleanup; the test tables no longer borrow them. */
+	source.resource_account = NULL;
+	target.resource_account = NULL;
+	resource_account_release(&source_account.account);
+	resource_account_release(&target_account.account);
+	resource_account_release(&root.account);
+	destroy_discard_race_t race = {.escrow = escrow};
+	TEST_CHECK(pthread_mutex_init(&race.mutex, NULL) == 0);
+	TEST_CHECK(pthread_cond_init(&race.condition, NULL) == 0);
+	active_destroy_discard_race = &race;
 	backend->escrow_cleanup_interleave = destroy_discard_interleave;
 	capability_set_test_backend(backend);
+	pthread_t discard_thread;
+	TEST_CHECK(pthread_create(&discard_thread, NULL, destroy_discard_worker,
+		&race) == 0);
 	capability_table_destroy(&target);
+	TEST_CHECK(pthread_join(discard_thread, NULL) == 0);
 	backend->escrow_cleanup_interleave = NULL;
 	capability_set_test_backend(backend);
-	TEST_CHECK(destroy_interleave_called && destroy_interleave_outside_lock
-		&& destroy_interleave_cleanup_empty
+	active_destroy_discard_race = NULL;
+	TEST_CHECK(pthread_cond_destroy(&race.condition) == 0);
+	TEST_CHECK(pthread_mutex_destroy(&race.mutex) == 0);
+	TEST_CHECK(race.interleave_called && race.interleave_outside_lock
+		&& race.discard_cleanup_empty
 		&& cap_escrow_validate_receive(escrow, cookie) == -ESTALE);
 	cap_escrow_put(escrow);
 	capability_table_destroy(&source);
-	kobject_put(&slice.object);
-	TEST_CHECK(slice.releases == 1);
+	TEST_CHECK(slice.releases == 1 && slice.release_outside_lock);
+	TEST_CHECK(root.released && root.release_outside_lock
+		&& source_account.released && source_account.release_outside_lock
+		&& target_account.released && target_account.release_outside_lock);
+	TEST_CHECK(root.usage_at_release == 0 && root.reservations_at_release == 0
+		&& source_account.usage_at_release == 0
+		&& source_account.reservations_at_release == 0
+		&& target_account.usage_at_release == 0
+		&& target_account.reservations_at_release == 0);
+	TEST_CHECK(capability_allocations - capability_frees == allocation_baseline);
 	return true;
 }
 
@@ -1066,6 +1427,8 @@ bool capability_batch_test(void) {
 		CAP_RIGHT_MEMORY_MAP | CAP_RIGHT_CLOSE));
 	TEST_CHECK(cap_escrow_prepare_allocation_test(source_rights, source_flags));
 	TEST_CHECK(cap_escrow_revoke_and_metadata_test(source_rights, source_flags));
+	TEST_CHECK(cap_escrow_terminal_race_test(source_rights, source_flags));
+	TEST_CHECK(cap_escrow_revoke_install_race_test(source_rights, source_flags));
 	TEST_CHECK(cap_escrow_destroy_discard_merge_test(source_rights, source_flags,
 		&backend));
 

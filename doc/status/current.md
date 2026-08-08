@@ -294,6 +294,9 @@ ACTIVE -> DRAINING -> QUIESCENT -> DEAD
 - Endpoint attachment已迁移到capability-owned opaque `cap_escrow`：message只持强引用，derivation node和
   target reservation不再指向transport或caller storage；receive cookie、reservation pin、MOVE provenance及
   锁外cleanup token已闭合。旧batch transaction/record/receive类型和兼容API已删除，Endpoint epoch 1 ABI不变。
+- Escrow Host并发证据使用test-only首轮lock排序器驱动真实pthread API调用，确定性覆盖install、abort、discard、
+  target table destroy与ancestor revoke winner顺序；destroy/discard pending cleanup合并由独立condition-variable
+  线程交错验证，不依赖sleep、概率重跑或production test hook。
 - 通用lifetime anchor/death subscription已实现并由Endpoint和Device claim使用；后续owner-bound object必须
   复用该机制，不得恢复object-type-specific process owner list。
 - Phase 3只实现private futex；shared/PI/robust/requeue/wake-op仍未开放。Waitset和Call/Completion是独立
