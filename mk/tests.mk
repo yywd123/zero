@@ -53,6 +53,7 @@ check-clean-tree:
 	@sh scripts/check-clean-tree.sh
 
 check-repository-static: check-abi-namespace check-device-v1-source-manifest \
+		check-capability-escrow-source \
 		check-active-device-integration-source check-active-wait-operation-source \
 		check-early-direct-map-source check-ap-fatal-entry-source \
 		check-interrupt-lifecycle-source \
@@ -70,6 +71,9 @@ check-repository-static: check-abi-namespace check-device-v1-source-manifest \
 
 check-compile-commands:
 	@python3 scripts/check-compile-commands.py
+
+check-capability-escrow-source:
+	@python3 scripts/check-capability-escrow-source.py
 
 check-diff:
 	@git diff --check HEAD --

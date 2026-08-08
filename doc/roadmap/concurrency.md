@@ -594,8 +594,8 @@ last-put typed retire 和 scheduler transaction assertions。
 
 - Phase 6 waitset/wait-many或新增formal wait source前，实现独立、引用计数的`wait_operation`，禁止
   scheduler继续承担source/deadline/capability-specific cleanup ownership。
-- 扩大capability attachment、增加第二种transport或异步receive reservation前，实现capability-owned
-  opaque escrow，消除lineage node到transport-owned storage的反向裸指针。
+- capability-owned opaque escrow已经实现，lineage node和target reservation到transport/caller storage的反向
+  裸指针已删除；后续attachment或transport扩展必须复用该单向ownership模型。
 - 通用lifetime anchor/death subscription已经实现，并由Endpoint和Experimental Device claim使用；后续
   owner-bound object必须复用该机制，process不得增加新的object-type-specific owner list。
 - richer supervisor、低延迟death observation或兼容wait语义实现前，review并机械区分process EXITED

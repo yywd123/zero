@@ -53,11 +53,11 @@ RESERVED -> TOMBSTONE/RETIRED   已暴露future handle的publication abort
 OCCUPIED -> FREE/RETIRED        close/move/revoke
 ```
 
-`RESERVED`已经占用slot并可能消耗quota，但普通lookup不能把它当作已发布capability。receive transaction负责
-commit或abort该reservation；process teardown必须显式处理仍存在的reservation，不能静默丢失quota或
-transaction ownership。每个reserved entry记录active receive、attachment index和COPY charge；table destroy
-在derivation lock与table lock共同保护下关闭receive、清除transaction的`active_receive/receive_reserved`，
-并只为已charge的COPY reservation debit。MOVE reservation保留在escrow source account中的原有charge。
+`RESERVED`已经占用slot并可能消耗quota，但普通lookup不能把它当作已发布capability。opaque
+`cap_escrow_t`通过非零receive cookie拥有当前reservation；process teardown必须显式竞争reservation winner，
+不能静默丢失quota或ownership。每个IPC reserved entry只记录escrow owner、attachment index和COPY charge；
+table destroy在derivation lock与table lock共同保护下使cookie失效、释放reservation并把cleanup obligation交给
+锁外finish。它不回写Endpoint receive transaction。MOVE reservation继续由escrow保存source provenance。
 
 Slot 关闭后可以复用，但每次复用必须增加 generation。旧 handle 因 generation mismatch
 返回 stale error，不会命中新安装的 object。由于 syscall 使用“非负成功值、负 errno”约定，
@@ -483,9 +483,10 @@ MOVE不改变树关系：
 Node M [sender TABLE] -> Node M [ESCROW] -> Node M [receiver TABLE]
 ```
 
-如果message被丢弃，`capability_batch_discard()`释放target reservation，把剩余escrow nodes
-变为NOWHERE并按close-like descendant语义prune。MOVE的resource-account charge在escrow期间
-仍由source account承接，receive commit时才转入target；COPY reservation则在target单独charge。
+如果message被丢弃，`cap_escrow_discard()`竞争并释放active target reservation，把剩余escrow nodes变为
+NOWHERE并按close-like descendant语义prune；`cap_escrow_cleanup_finish()`在全部ranked lock外释放ticket、
+account、authority、node和pin。MOVE的resource-account charge在escrow期间仍由source account承接，
+receive install时才转入target；COPY reservation则在target单独charge。
 
 ## Publication：原子发布新 Root
 

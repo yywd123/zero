@@ -169,8 +169,8 @@ Production和ring3 Gate必须继续覆盖：
 
 ## 扩展边界
 
-本工作不关闭capability escrow扩展Gate。增加第二种capability transport、扩大Endpoint attachment类型、增加
-异步receive reservation或forwarding前，仍必须把Endpoint attachment迁移到capability-owned opaque escrow。
+Capability escrow扩展Gate现已由`capability-escrow.md`关闭。第二种capability transport、Endpoint attachment
+类型扩展、异步receive reservation或forwarding仍需独立设计，不属于本MMIO事务。
 
 ## 当前验证证据
 

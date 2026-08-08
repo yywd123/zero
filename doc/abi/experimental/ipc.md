@@ -115,8 +115,9 @@ are receiver-local and cannot be interpreted in the sender table。内部精确�
 Fitting path只发布fixed prefix、attachment result和inline spans，不回写未知尾部或gap。普通RAM backing限制
 失败对public receive规范化为`-EFAULT`，不增加新的ABI errno。
 
-Endpoint fitting path现使用`capability_batch_receive_commit_phased()`和有界output spans；MOVE accounting
-通过precommit前准备的transfer ticket闭合。`-EMSGSIZE`继续使用独立fixed-prefix普通copy路径。
+Endpoint fitting path现由`cap_escrow_install_receive()`在receive cookie最终验证后执行有界output spans
+precommit、capability install和FIFO dequeue；MOVE accounting通过escrow持有并在锁外finish的transfer ticket
+闭合。`-EMSGSIZE`继续使用独立fixed-prefix普通copy路径。
 
 ## Close, Shutdown, Revoke And Death
 

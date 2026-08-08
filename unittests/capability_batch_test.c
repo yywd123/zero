@@ -30,6 +30,9 @@ static uint64_t batch_account_usage(resource_account_t *account) {
 
 static atomic_flag capability_mutex = ATOMIC_FLAG_INIT;
 static _Thread_local uint32_t capability_lock_depth;
+static size_t capability_allocations;
+static size_t capability_frees;
+static size_t capability_allocation_fail_after = SIZE_MAX;
 
 void capability_host_lock(void) {
 	if(capability_lock_depth++ != 0) return;
@@ -43,10 +46,15 @@ void capability_host_unlock(void) {
 }
 
 void *capability_host_allocate(size_t size) {
-	return malloc(size);
+	if(capability_allocations >= capability_allocation_fail_after) return NULL;
+	void *allocation = malloc(size);
+	if(allocation) capability_allocations++;
+	return allocation;
 }
 
 void capability_host_free(void *allocation) {
+	if(!allocation) return;
+	capability_frees++;
 	free(allocation);
 }
 
@@ -62,6 +70,49 @@ static void test_slice_init(test_slice_t *slice) {
 
 static void publish_flag(void *context) {
 	*(bool *)context = true;
+}
+
+static void escrow_abort_put(cap_escrow_t **escrow) {
+	cap_escrow_cleanup_t cleanup = {0};
+	cap_escrow_abort(*escrow, &cleanup);
+	cap_escrow_cleanup_finish(&cleanup);
+	cap_escrow_put(*escrow);
+	*escrow = NULL;
+}
+
+static void escrow_discard_put(cap_escrow_t **escrow) {
+	cap_escrow_cleanup_t cleanup = {0};
+	cap_escrow_discard(*escrow, &cleanup);
+	cap_escrow_cleanup_finish(&cleanup);
+	cap_escrow_put(*escrow);
+	*escrow = NULL;
+}
+
+static int escrow_publish(cap_escrow_t *escrow,
+		capability_batch_publish_t publish, void *context) {
+	cap_escrow_cleanup_t cleanup = {0};
+	int ret = cap_escrow_publish(escrow, publish, context, &cleanup);
+	cap_escrow_cleanup_finish(&cleanup);
+	return ret;
+}
+
+static int escrow_abort_receive(cap_escrow_t *escrow,
+		cap_escrow_receive_cookie_t cookie) {
+	cap_escrow_cleanup_t cleanup = {0};
+	int ret = cap_escrow_abort_receive(escrow, cookie, &cleanup);
+	cap_escrow_cleanup_finish(&cleanup);
+	return ret;
+}
+
+static int escrow_install(cap_escrow_t *escrow,
+		cap_escrow_receive_cookie_t cookie, capability_precommit_t precommit,
+		void *precommit_context, capability_batch_publish_t postcommit,
+		void *postcommit_context) {
+	cap_escrow_cleanup_t cleanup = {0};
+	int ret = cap_escrow_install_receive(escrow, cookie, precommit,
+		precommit_context, postcommit, postcommit_context, &cleanup);
+	cap_escrow_cleanup_finish(&cleanup);
+	return ret;
 }
 
 static int reject_precommit(void *context) {
@@ -253,24 +304,23 @@ static bool capability_destroy_aborts_reserved_receive_test(
 	TEST_CHECK(capability_install(&source, &slice.object, source_rights,
 		source_flags, &handle) == 0);
 	capability_batch_item_t copy = batch_item(handle, CAP_BATCH_COPY);
-	capability_batch_transaction_t transaction;
-	TEST_CHECK(capability_batch_prepare(&source, &copy, 1, &transaction) == 0);
+	cap_escrow_t *escrow = NULL;
+	TEST_CHECK(cap_escrow_prepare(&source, &copy, 1, &escrow) == 0);
 	bool published = false;
-	TEST_CHECK(capability_batch_commit_send(&transaction, publish_flag,
+	TEST_CHECK(escrow_publish(escrow, publish_flag,
 		&published) == 0 && published);
-	capability_batch_receive_t receive;
+	cap_escrow_receive_cookie_t cookie;
 	cap_handle_t future[CAP_BATCH_MAX_ATTACHMENTS];
-	TEST_CHECK(capability_batch_receive_prepare(&transaction, &target, &receive,
+	TEST_CHECK(cap_escrow_reserve_receive(escrow, &target, &cookie,
 		future) == 0 && target.occupied == 1
 		&& batch_account_usage(&target_account.account) == 1);
 
 	/* Model target process teardown while IPC receive owns RESERVED slots. */
 	capability_table_destroy(&target);
-	TEST_CHECK(receive.state == CAP_BATCH_RECEIVE_CLOSED
-		&& !transaction.receive_reserved && transaction.active_receive == NULL
+	TEST_CHECK(cap_escrow_validate_receive(escrow, cookie) == -ESTALE
 		&& target.occupied == 0
 		&& batch_account_usage(&target_account.account) == 0);
-	capability_batch_discard(&transaction);
+	escrow_discard_put(&escrow);
 	capability_table_destroy(&source);
 	kobject_put(&slice.object);
 	resource_account_release(&source_account.account);
@@ -313,14 +363,14 @@ static bool capability_batch_source_stop_test(uint64_t source_rights,
 	TEST_CHECK(capability_install(&source, &slice.object, source_rights,
 		source_flags, &handle) == 0);
 	capability_batch_item_t move = batch_item(handle, CAP_BATCH_MOVE);
-	capability_batch_transaction_t transaction;
-	TEST_CHECK(capability_batch_prepare(&source, &move, 1, &transaction) == 0);
+	cap_escrow_t *escrow = NULL;
+	TEST_CHECK(cap_escrow_prepare(&source, &move, 1, &escrow) == 0);
 	capability_table_stop_accepting(&source);
 	bool published = false;
-	TEST_CHECK(capability_batch_commit_send(&transaction, publish_flag,
+	TEST_CHECK(escrow_publish(escrow, publish_flag,
 		&published) == -EPIPE && !published);
 	TEST_CHECK(lookup_slice(&source, handle));
-	capability_batch_abort(&transaction);
+	escrow_abort_put(&escrow);
 	capability_table_destroy(&source);
 	kobject_put(&slice.object);
 	TEST_CHECK(slice.releases == 1);
@@ -814,14 +864,182 @@ static bool capability_publication_owner_exclusion_test(uint64_t rights) {
 	return true;
 }
 
+static capability_entry_t *batch_entry(capability_table_t *table,
+		cap_handle_t handle) {
+	uint32_t slot = cap_handle_slot(handle);
+	capability_leaf_t *leaf = table->leaves[slot >> CAP_TABLE_LEAF_BITS];
+	return leaf ? &leaf->entries[slot & (CAP_TABLE_LEAF_ENTRIES - 1)] : NULL;
+}
+
+static bool cap_escrow_prepare_allocation_test(uint64_t rights,
+		uint32_t flags) {
+	capability_table_t source;
+	capability_table_init(&source, 8);
+	test_slice_t slice;
+	test_slice_init(&slice);
+	cap_handle_t root;
+	cap_handle_t first;
+	cap_handle_t second;
+	TEST_CHECK(capability_install(&source, &slice.object, rights, flags,
+		&root) == 0);
+	TEST_CHECK(capability_duplicate(&source, root, rights, flags, &first) == 0);
+	TEST_CHECK(capability_duplicate(&source, root, rights, flags, &second) == 0);
+	capability_batch_item_t items[] = {
+		batch_item(first, CAP_BATCH_COPY),
+		batch_item(second, CAP_BATCH_COPY),
+	};
+	for(size_t point = 0; point < 3; point++) {
+		size_t baseline = capability_allocations - capability_frees;
+		capability_allocation_fail_after = capability_allocations + point;
+		cap_escrow_t *escrow = (cap_escrow_t *)(uintptr_t)1;
+		TEST_CHECK(cap_escrow_prepare(&source, items, 2, &escrow) == -ENOMEM
+			&& escrow == NULL);
+		capability_allocation_fail_after = SIZE_MAX;
+		TEST_CHECK(capability_allocations - capability_frees == baseline
+			&& lookup_slice(&source, first) && lookup_slice(&source, second));
+	}
+	size_t baseline = capability_allocations - capability_frees;
+	cap_escrow_t *escrow = NULL;
+	TEST_CHECK(cap_escrow_prepare(&source, items, 2, &escrow) == 0);
+	escrow_abort_put(&escrow);
+	TEST_CHECK(capability_allocations - capability_frees == baseline);
+	capability_table_destroy(&source);
+	kobject_put(&slice.object);
+	TEST_CHECK(slice.releases == 1);
+	return true;
+}
+
+static bool cap_escrow_revoke_and_metadata_test(uint64_t rights,
+		uint32_t flags) {
+	capability_table_t source;
+	capability_table_t target;
+	capability_table_init(&source, 8);
+	capability_table_init(&target, 8);
+	test_slice_t first_slice;
+	test_slice_t second_slice;
+	test_slice_init(&first_slice);
+	test_slice_init(&second_slice);
+	cap_handle_t first;
+	cap_handle_t second;
+	TEST_CHECK(capability_install(&source, &first_slice.object, rights, flags,
+		&first) == 0);
+	TEST_CHECK(capability_install(&source, &second_slice.object, rights, flags,
+		&second) == 0);
+
+	capability_batch_item_t item = batch_item(first, CAP_BATCH_COPY);
+	cap_escrow_t *escrow = NULL;
+	TEST_CHECK(cap_escrow_prepare(&source, &item, 1, &escrow) == 0);
+	TEST_CHECK(capability_revoke(&source, first) == 0);
+	bool published = false;
+	TEST_CHECK(escrow_publish(escrow, publish_flag, &published) != 0
+		&& !published);
+	escrow_abort_put(&escrow);
+
+	item = batch_item(second, CAP_BATCH_COPY);
+	TEST_CHECK(cap_escrow_prepare(&source, &item, 1, &escrow) == 0);
+	published = false;
+	TEST_CHECK(escrow_publish(escrow, publish_flag, &published) == 0
+		&& published);
+	cap_escrow_receive_cookie_t cookie;
+	cap_handle_t future[CAP_BATCH_MAX_ATTACHMENTS] = {0};
+	TEST_CHECK(cap_escrow_reserve_receive(escrow, &target, &cookie, future) == 0);
+	cap_escrow_receive_cookie_t duplicate_cookie = {0};
+	cap_handle_t duplicate_handles[CAP_BATCH_MAX_ATTACHMENTS] = {0};
+	TEST_CHECK(cap_escrow_reserve_receive(escrow, &target, &duplicate_cookie,
+		duplicate_handles) == -ESTALE);
+	TEST_CHECK(duplicate_cookie.value == 0
+		&& duplicate_handles[0] == CAP_HANDLE_INVALID && target.occupied == 1);
+	TEST_CHECK(capability_revoke(&source, second) == 0);
+	published = false;
+	TEST_CHECK(escrow_install(escrow, cookie, NULL, NULL, publish_flag,
+		&published) == -EKEYREVOKED && !published);
+	TEST_CHECK(cap_escrow_validate_receive(escrow, cookie) == 0
+		&& lookup_slice_error(&target, future[0]) == -EAGAIN);
+	TEST_CHECK(escrow_abort_receive(escrow, cookie) == 0);
+	escrow_discard_put(&escrow);
+
+	cap_handle_t install_source;
+	TEST_CHECK(capability_install(&source, &second_slice.object, rights, flags,
+		&install_source) == 0);
+	item = batch_item(install_source, CAP_BATCH_COPY);
+	TEST_CHECK(cap_escrow_prepare(&source, &item, 1, &escrow) == 0);
+	published = false;
+	TEST_CHECK(escrow_publish(escrow, publish_flag, &published) == 0);
+	TEST_CHECK(cap_escrow_reserve_receive(escrow, &target, &cookie, future) == 0);
+	TEST_CHECK(escrow_install(escrow, cookie, NULL, NULL, publish_flag,
+		&published) == 0);
+	capability_entry_t *entry = batch_entry(&target, future[0]);
+	TEST_CHECK(entry && entry->state == CAP_SLOT_OCCUPIED
+		&& entry->reserved_owner == NULL
+		&& entry->reservation_kind == CAP_RESERVATION_NONE
+		&& entry->reserved_index == 0 && !entry->reservation_charged);
+	cap_escrow_put(escrow);
+	capability_table_destroy(&source);
+	capability_table_destroy(&target);
+	kobject_put(&first_slice.object);
+	kobject_put(&second_slice.object);
+	TEST_CHECK(first_slice.releases == 1 && second_slice.releases == 1);
+	return true;
+}
+
+static bool destroy_interleave_called;
+static bool destroy_interleave_outside_lock;
+static bool destroy_interleave_cleanup_empty;
+
+static void destroy_discard_interleave(cap_escrow_t *escrow) {
+	destroy_interleave_called = true;
+	destroy_interleave_outside_lock = capability_lock_depth == 0;
+	cap_escrow_cleanup_t cleanup = {0};
+	cap_escrow_discard(escrow, &cleanup);
+	destroy_interleave_cleanup_empty = cleanup.owner == NULL;
+}
+
+static bool cap_escrow_destroy_discard_merge_test(uint64_t rights,
+		uint32_t flags, capability_test_backend_t *backend) {
+	capability_table_t source;
+	capability_table_t target;
+	capability_table_init(&source, 4);
+	capability_table_init(&target, 4);
+	test_slice_t slice;
+	test_slice_init(&slice);
+	cap_handle_t handle;
+	TEST_CHECK(capability_install(&source, &slice.object, rights, flags,
+		&handle) == 0);
+	capability_batch_item_t item = batch_item(handle, CAP_BATCH_MOVE);
+	cap_escrow_t *escrow = NULL;
+	TEST_CHECK(cap_escrow_prepare(&source, &item, 1, &escrow) == 0);
+	bool published = false;
+	TEST_CHECK(escrow_publish(escrow, publish_flag, &published) == 0);
+	cap_escrow_receive_cookie_t cookie;
+	cap_handle_t future[CAP_BATCH_MAX_ATTACHMENTS];
+	TEST_CHECK(cap_escrow_reserve_receive(escrow, &target, &cookie, future) == 0);
+	destroy_interleave_called = false;
+	destroy_interleave_outside_lock = false;
+	destroy_interleave_cleanup_empty = false;
+	backend->escrow_cleanup_interleave = destroy_discard_interleave;
+	capability_set_test_backend(backend);
+	capability_table_destroy(&target);
+	backend->escrow_cleanup_interleave = NULL;
+	capability_set_test_backend(backend);
+	TEST_CHECK(destroy_interleave_called && destroy_interleave_outside_lock
+		&& destroy_interleave_cleanup_empty
+		&& cap_escrow_validate_receive(escrow, cookie) == -ESTALE);
+	cap_escrow_put(escrow);
+	capability_table_destroy(&source);
+	kobject_put(&slice.object);
+	TEST_CHECK(slice.releases == 1);
+	return true;
+}
+
 bool capability_batch_test(void) {
-	const capability_test_backend_t backend = {
+	capability_test_backend_t backend = {
 		.allocate = capability_host_allocate,
 		.free = capability_host_free,
 		.lock = capability_host_lock,
 		.unlock = capability_host_unlock,
 	};
 	capability_set_test_backend(&backend);
+	size_t allocation_baseline = capability_allocations - capability_frees;
 	const uint64_t source_rights = CAP_RIGHT_MEMORY_MAP | CAP_RIGHT_DUPLICATE
 		| CAP_RIGHT_TRANSFER | CAP_RIGHT_CLOSE | CAP_RIGHT_REVOKE;
 	const uint32_t source_flags = CAP_ENTRY_TRANSFERABLE
@@ -846,6 +1064,10 @@ bool capability_batch_test(void) {
 	TEST_CHECK(capability_publication_admitted_destroy_test(source_rights));
 	TEST_CHECK(capability_publication_owner_exclusion_test(
 		CAP_RIGHT_MEMORY_MAP | CAP_RIGHT_CLOSE));
+	TEST_CHECK(cap_escrow_prepare_allocation_test(source_rights, source_flags));
+	TEST_CHECK(cap_escrow_revoke_and_metadata_test(source_rights, source_flags));
+	TEST_CHECK(cap_escrow_destroy_discard_merge_test(source_rights, source_flags,
+		&backend));
 
 	/* MOVE escrow retains the source charge, then commits it without charging
 	 * a full common ancestor a second time. */
@@ -874,40 +1096,45 @@ bool capability_batch_test(void) {
 		source_rights, source_flags, &accounted_handle) == 0);
 	capability_batch_item_t accounted_move = batch_item(accounted_handle,
 		CAP_BATCH_MOVE);
-	capability_batch_transaction_t accounted_transaction;
-	TEST_CHECK(capability_batch_prepare(&accounted_source, &accounted_move, 1,
-		&accounted_transaction) == 0);
+	cap_escrow_t *accounted_escrow = NULL;
+	TEST_CHECK(cap_escrow_prepare(&accounted_source, &accounted_move, 1,
+		&accounted_escrow) == 0);
 	bool accounted_published = false;
-	TEST_CHECK(capability_batch_commit_send(&accounted_transaction, publish_flag,
+	TEST_CHECK(escrow_publish(accounted_escrow, publish_flag,
 		&accounted_published) == 0 && accounted_published);
 	TEST_CHECK(batch_account_usage(&cap_root.account) == 1
 		&& batch_account_usage(&cap_source.account) == 1);
-	capability_batch_receive_t accounted_receive;
+	cap_escrow_receive_cookie_t accounted_cookie;
 	cap_handle_t accounted_future[CAP_BATCH_MAX_ATTACHMENTS];
-	TEST_CHECK(capability_batch_receive_prepare(&accounted_transaction,
-		&accounted_target, &accounted_receive, accounted_future) == 0);
+	TEST_CHECK(cap_escrow_reserve_receive(accounted_escrow,
+		&accounted_target, &accounted_cookie, accounted_future) == 0);
 	TEST_CHECK(batch_account_usage(&cap_root.account) == 1
 		&& batch_account_usage(&cap_source.account) == 1
 		&& batch_account_usage(&cap_target.account) == 1);
 	uint32_t rejected_precommits = 0;
 	accounted_published = false;
-	TEST_CHECK(capability_batch_receive_commit_phased(&accounted_receive,
+	TEST_CHECK(escrow_install(accounted_escrow, accounted_cookie,
 		reject_precommit, &rejected_precommits, publish_flag,
 		&accounted_published) == -EAGAIN);
 	TEST_CHECK(rejected_precommits == 1 && !accounted_published
-		&& accounted_receive.state == CAP_BATCH_RECEIVE_RESERVED);
+		&& cap_escrow_validate_receive(accounted_escrow, accounted_cookie) == 0);
 	TEST_CHECK(batch_account_usage(&cap_root.account) == 1
 		&& batch_account_usage(&cap_source.account) == 1
 		&& batch_account_usage(&cap_target.account) == 1);
-	capability_batch_receive_abort(&accounted_receive);
+	TEST_CHECK(escrow_abort_receive(accounted_escrow, accounted_cookie) == 0);
 	TEST_CHECK(batch_account_usage(&cap_root.account) == 1
 		&& batch_account_usage(&cap_source.account) == 1
 		&& batch_account_usage(&cap_target.account) == 0);
-	TEST_CHECK(capability_batch_receive_prepare(&accounted_transaction,
-		&accounted_target, &accounted_receive, accounted_future) == 0);
+	cap_escrow_receive_cookie_t old_cookie = accounted_cookie;
+	TEST_CHECK(cap_escrow_reserve_receive(accounted_escrow,
+		&accounted_target, &accounted_cookie, accounted_future) == 0);
+	TEST_CHECK(accounted_cookie.value != old_cookie.value
+		&& escrow_abort_receive(accounted_escrow, old_cookie) == -ESTALE);
 	accounted_published = false;
-	TEST_CHECK(capability_batch_receive_commit(&accounted_receive, publish_flag,
-		&accounted_published) == 0 && accounted_published);
+	TEST_CHECK(escrow_install(accounted_escrow, accounted_cookie, NULL, NULL,
+		publish_flag, &accounted_published) == 0 && accounted_published);
+	cap_escrow_put(accounted_escrow);
+	accounted_escrow = NULL;
 	TEST_CHECK(batch_account_usage(&cap_root.account) == 1
 		&& batch_account_usage(&cap_source.account) == 0
 		&& batch_account_usage(&cap_target.account) == 1);
@@ -938,25 +1165,25 @@ bool capability_batch_test(void) {
 		batch_item(first_handle, CAP_BATCH_MOVE),
 		batch_item(second_handle, CAP_BATCH_MOVE),
 	};
-	capability_batch_transaction_t transaction;
-	TEST_CHECK(capability_batch_prepare(&source, two_moves, 2, &transaction) == 0);
+	cap_escrow_t *escrow = NULL;
+	TEST_CHECK(cap_escrow_prepare(&source, two_moves, 2, &escrow) == 0);
 	TEST_CHECK(capability_close(&source, second_handle) == 0);
 	bool published = false;
-	TEST_CHECK(capability_batch_commit_send(&transaction, publish_flag,
+	TEST_CHECK(escrow_publish(escrow, publish_flag,
 		&published) != 0);
 	TEST_CHECK(!published);
 	TEST_CHECK(lookup_slice(&source, first_handle));
-	capability_batch_abort(&transaction);
+	escrow_abort_put(&escrow);
 
 	/* Prepare/abort is a MOVE rollback and leaves the source visible. */
 	capability_batch_item_t move = batch_item(first_handle, CAP_BATCH_MOVE);
-	TEST_CHECK(capability_batch_prepare(&source, &move, 1, &transaction) == 0);
-	capability_batch_abort(&transaction);
+	TEST_CHECK(cap_escrow_prepare(&source, &move, 1, &escrow) == 0);
+	escrow_abort_put(&escrow);
 	TEST_CHECK(lookup_slice(&source, first_handle));
 
 	/* Duplicate handles, nodes, and ancestor/descendant pairs are rejected. */
 	capability_batch_item_t duplicate[] = {move, move};
-	TEST_CHECK(capability_batch_prepare(&source, duplicate, 2, &transaction)
+	TEST_CHECK(cap_escrow_prepare(&source, duplicate, 2, &escrow)
 		== -EINVAL);
 	cap_handle_t child_handle;
 	TEST_CHECK(capability_duplicate(&source, first_handle, source_rights,
@@ -965,7 +1192,7 @@ bool capability_batch_test(void) {
 		batch_item(first_handle, CAP_BATCH_COPY),
 		batch_item(child_handle, CAP_BATCH_COPY),
 	};
-	TEST_CHECK(capability_batch_prepare(&source, overlap, 2, &transaction)
+	TEST_CHECK(cap_escrow_prepare(&source, overlap, 2, &escrow)
 		== -EINVAL);
 
 	/* Target quota failure reserves nothing and leaves escrow discardable. */
@@ -979,26 +1206,25 @@ bool capability_batch_test(void) {
 		source_flags, &sibling_handle) == 0);
 	copies[0] = batch_item(child_handle, CAP_BATCH_COPY);
 	copies[1] = batch_item(sibling_handle, CAP_BATCH_COPY);
-	TEST_CHECK(capability_batch_prepare(&source, copies, 2, &transaction) == 0);
+	TEST_CHECK(cap_escrow_prepare(&source, copies, 2, &escrow) == 0);
 	published = false;
-	TEST_CHECK(capability_batch_commit_send(&transaction, publish_flag,
+	TEST_CHECK(escrow_publish(escrow, publish_flag,
 		&published) == 0);
 	TEST_CHECK(published);
 	capability_table_t tiny_target;
 	capability_table_init(&tiny_target, 1);
-	capability_batch_receive_t receive;
+	cap_escrow_receive_cookie_t cookie;
 	cap_handle_t future[CAP_BATCH_MAX_ATTACHMENTS] = {0};
-	TEST_CHECK(capability_batch_receive_prepare(&transaction, &tiny_target,
-		&receive, future) == -EDQUOT);
+	TEST_CHECK(cap_escrow_reserve_receive(escrow, &tiny_target,
+		&cookie, future) == -EDQUOT);
 	TEST_CHECK(tiny_target.occupied == 0);
-	capability_batch_discard(&transaction);
+	escrow_discard_put(&escrow);
 	capability_table_destroy(&tiny_target);
 
 	/* Exhausted physical slots fail independently of quota accounting. */
-	TEST_CHECK(capability_batch_prepare(&source, &copies[0], 1,
-		&transaction) == 0);
+	TEST_CHECK(cap_escrow_prepare(&source, &copies[0], 1, &escrow) == 0);
 	published = false;
-	TEST_CHECK(capability_batch_commit_send(&transaction, publish_flag,
+	TEST_CHECK(escrow_publish(escrow, publish_flag,
 		&published) == 0 && published);
 	capability_table_t full_target;
 	capability_table_init(&full_target, CAP_TABLE_MAX_SLOTS - 1);
@@ -1010,48 +1236,50 @@ bool capability_batch_test(void) {
 		for(uint32_t index = 0; index < CAP_TABLE_LEAF_ENTRIES; index++)
 			full_target.leaves[root]->entries[index].state = CAP_SLOT_RETIRED;
 	}
-	TEST_CHECK(capability_batch_receive_prepare(&transaction, &full_target,
-		&receive, future) == -ENOSPC);
+	TEST_CHECK(cap_escrow_reserve_receive(escrow, &full_target,
+		&cookie, future) == -ENOSPC);
 	TEST_CHECK(full_target.occupied == 0);
-	capability_batch_discard(&transaction);
+	escrow_discard_put(&escrow);
 	capability_table_destroy(&full_target);
 
 	/* Future handles are unlookupable until all escrow nodes commit together. */
 	move = batch_item(first_handle, CAP_BATCH_MOVE);
-	TEST_CHECK(capability_batch_prepare(&source, &move, 1, &transaction) == 0);
+	TEST_CHECK(cap_escrow_prepare(&source, &move, 1, &escrow) == 0);
 	published = false;
-	TEST_CHECK(capability_batch_commit_send(&transaction, publish_flag,
+	TEST_CHECK(escrow_publish(escrow, publish_flag,
 		&published) == 0 && published);
 	TEST_CHECK(!lookup_slice(&source, first_handle));
 	capability_table_t target;
 	capability_table_init(&target, 8);
-	TEST_CHECK(capability_batch_receive_prepare(&transaction, &target,
-		&receive, future) == 0);
+	TEST_CHECK(cap_escrow_reserve_receive(escrow, &target,
+		&cookie, future) == 0);
 	kobject_t *object = NULL;
 	TEST_CHECK(capability_lookup(&target, future[0], KOBJECT_TYPE_MEMORY_SLICE,
 		CAP_RIGHT_MEMORY_MAP, &object) == -EAGAIN);
 	capability_table_stop_accepting(&target);
 	published = false;
-	TEST_CHECK(capability_batch_receive_commit(&receive, publish_flag,
+	TEST_CHECK(escrow_install(escrow, cookie, NULL, NULL, publish_flag,
 		&published) == -EPIPE && !published);
 	TEST_CHECK(capability_lookup(&target, future[0], KOBJECT_TYPE_MEMORY_SLICE,
 		CAP_RIGHT_MEMORY_MAP, &object) == -EAGAIN);
-	capability_batch_receive_abort(&receive);
-	capability_batch_discard(&transaction);
+	TEST_CHECK(escrow_abort_receive(escrow, cookie) == 0);
+	escrow_discard_put(&escrow);
 	capability_table_destroy(&target);
 
 	/* A fresh accepting target can still atomically install escrow. */
 	move = batch_item(child_handle, CAP_BATCH_MOVE);
-	TEST_CHECK(capability_batch_prepare(&source, &move, 1, &transaction) == 0);
+	TEST_CHECK(cap_escrow_prepare(&source, &move, 1, &escrow) == 0);
 	published = false;
-	TEST_CHECK(capability_batch_commit_send(&transaction, publish_flag,
+	TEST_CHECK(escrow_publish(escrow, publish_flag,
 		&published) == 0 && published);
 	capability_table_init(&target, 8);
-	TEST_CHECK(capability_batch_receive_prepare(&transaction, &target,
-		&receive, future) == 0);
+	TEST_CHECK(cap_escrow_reserve_receive(escrow, &target,
+		&cookie, future) == 0);
 	published = false;
-	TEST_CHECK(capability_batch_receive_commit(&receive, publish_flag,
+	TEST_CHECK(escrow_install(escrow, cookie, NULL, NULL, publish_flag,
 		&published) == 0 && published);
+	cap_escrow_put(escrow);
+	escrow = NULL;
 	TEST_CHECK(lookup_slice(&target, future[0]));
 
 	capability_table_destroy(&source);
@@ -1060,6 +1288,7 @@ bool capability_batch_test(void) {
 	kobject_put(&second.object);
 	TEST_CHECK(first.releases == 1);
 	TEST_CHECK(second.releases == 1);
+	TEST_CHECK(capability_allocations - capability_frees == allocation_baseline);
 	capability_set_test_backend(NULL);
 	return true;
 }

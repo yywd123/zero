@@ -147,8 +147,9 @@ commit kernel state
 
 后一顺序虽然copy本身不可失败，仍允许其他线程在descriptor完整发布前lookup或使用已提交authority。
 
-也禁止在precommit publish后执行仍可能返回错误的capability、queue、binding或policy操作。当前
-`capability_publication_commit_phased()`与`capability_batch_receive_commit_phased()`表达该边界。
+也禁止在precommit publish后执行仍可能返回错误的capability、queue、binding或policy操作。当前fresh-root
+路径由`capability_publication_commit_phased()`表达该边界；Endpoint attachment路径由
+`cap_escrow_install_receive()`以receive cookie、precommit和postcommit表达同一边界。
 
 ## Endpoint Receive
 

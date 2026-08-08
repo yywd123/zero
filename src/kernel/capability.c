@@ -23,6 +23,7 @@
 #include <kernel/resource_account.h>
 
 #include <mm/kmalloc.h>
+#include <mm/memory_slice.h>
 
 #include <utils/atomic.h>
 #include <utils/debug.h>
@@ -46,12 +47,63 @@ typedef struct capability_node {
 		CAP_NODE_TABLE,
 		CAP_NODE_ESCROW,
 	} location;
-	capability_batch_transaction_t *escrow_owner;
+	cap_escrow_t *escrow_owner;
 	uint8_t escrow_index;
 	bool revoked;
 	bool detach_owned;
 	list_node_t dependencies;
 } capability_node_t;
+
+typedef enum cap_escrow_state {
+	CAP_ESCROW_PREPARED,
+	CAP_ESCROW_PUBLISHED,
+	CAP_ESCROW_RECEIVE_RESERVED,
+	CAP_ESCROW_RETIRED,
+} cap_escrow_state_t;
+
+typedef struct cap_escrow_record {
+	capability_batch_item_t item;
+	capability_authority_ref_t authority;
+	capability_node_t *source_node;
+	capability_node_t *allocated_node;
+	capability_node_t *node;
+} cap_escrow_record_t;
+
+typedef struct cap_escrow_pending_cleanup {
+	resource_account_transfer_ticket_t ticket;
+	list_node_t nodes;
+	kobject_t *objects[CAP_BATCH_MAX_ATTACHMENTS];
+	capability_node_t *allocated_nodes[CAP_BATCH_MAX_ATTACHMENTS];
+	resource_account_t *source_account;
+	size_t source_category;
+	uint32_t source_count;
+	uint64_t generation;
+	bool active;
+	bool release_authorities;
+	bool debit_source;
+	bool release_source;
+	bool drop_reservation_pin;
+	bool drop_cleanup_pin;
+} cap_escrow_pending_cleanup_t;
+
+struct cap_escrow {
+	volatile uint32_t references;
+	capability_table_t *source_table;
+	capability_table_t *target_table;
+	resource_account_t *move_source_account;
+	size_t move_resource_category;
+	uint32_t move_count;
+	uint32_t count;
+	uint32_t reservation_count;
+	uint64_t next_cookie;
+	cap_escrow_receive_cookie_t active_cookie;
+	cap_escrow_state_t state;
+	bool revoked;
+	cap_handle_t handles[CAP_BATCH_MAX_ATTACHMENTS];
+	resource_account_transfer_ticket_t move_transfer;
+	cap_escrow_record_t records[CAP_BATCH_MAX_ATTACHMENTS];
+	cap_escrow_pending_cleanup_t pending;
+};
 
 typedef struct capability_publication_cleanup {
 	list_node_t nodes;
@@ -77,6 +129,8 @@ static void capability_publication_abort_set_locked(
 	capability_publication_cleanup_t *cleanup);
 static void capability_publication_release_roots(
 	capability_publication_transaction_t *transaction);
+static void cap_escrow_abort_reservation_locked(cap_escrow_t *escrow,
+	cap_escrow_cleanup_t *cleanup);
 
 static void capability_publication_cleanup_init(
 		capability_publication_cleanup_t *cleanup) {
@@ -660,44 +714,47 @@ void capability_table_destroy(capability_table_t *table) {
 			&capability_derivation_lock);
 		table_irq_flags = ranked_spinlock_acquire(&table->lock);
 	}
+	while(1) {
+		cap_escrow_t *owner = NULL;
+		for(uint32_t root = 0; root < CAP_TABLE_ROOT_ENTRIES && !owner; root++) {
+			capability_leaf_t *leaf = table->leaves[root];
+			if(!leaf) continue;
+			for(uint32_t index = 0; index < CAP_TABLE_LEAF_ENTRIES; index++) {
+				capability_entry_t *entry = &leaf->entries[index];
+				if(entry->state == CAP_SLOT_RESERVED
+						&& entry->reservation_kind
+							== CAP_RESERVATION_IPC_RECEIVE) {
+					owner = entry->reserved_owner;
+					break;
+				}
+			}
+		}
+		if(!owner) break;
+		cap_escrow_cleanup_t escrow_cleanup = {0};
+		if(owner->state != CAP_ESCROW_RECEIVE_RESERVED
+				|| owner->target_table != table)
+			panic("capability: inactive escrow owns receive reservation");
+		cap_escrow_abort_reservation_locked(owner, &escrow_cleanup);
+		ranked_spinlock_release(&table->lock, table_irq_flags);
+		ranked_spinlock_release(&capability_derivation_lock,
+			derivation_irq_flags);
+#ifdef ZERO_HOST_TEST
+		if(test_backend.escrow_cleanup_interleave)
+			test_backend.escrow_cleanup_interleave(owner);
+#endif
+		cap_escrow_cleanup_finish(&escrow_cleanup);
+		derivation_irq_flags = ranked_spinlock_acquire(
+			&capability_derivation_lock);
+		table_irq_flags = ranked_spinlock_acquire(&table->lock);
+	}
 
 	for(uint32_t root = 0; root < CAP_TABLE_ROOT_ENTRIES; root++) {
 		capability_leaf_t *leaf = table->leaves[root];
 		if(!leaf) continue;
 		for(uint32_t index = 0; index < CAP_TABLE_LEAF_ENTRIES; index++) {
 			capability_entry_t *entry = &leaf->entries[index];
-			if(entry->state == CAP_SLOT_RESERVED) {
-				if(entry->reservation_kind != CAP_RESERVATION_IPC_RECEIVE)
-					panic("capability: unsupported reserved owner during destroy");
-				capability_batch_receive_t *receive = entry->reserved_owner;
-				uint32_t slot = (root << CAP_TABLE_LEAF_BITS) | index;
-				if(!receive || !receive->transaction
-						|| receive->target_table != table
-						|| entry->reserved_index >= receive->count
-						|| receive->handles[entry->reserved_index]
-							!= cap_handle_make(slot, entry->generation))
-					panic("capability: reserved slot lost receive owner");
-				if(receive->state == CAP_BATCH_RECEIVE_RESERVED) {
-					capability_batch_transaction_t *transaction
-						= receive->transaction;
-					if(!transaction->receive_reserved
-							|| transaction->active_receive != receive)
-						panic("capability: reserved receive transaction mismatch");
-					transaction->receive_reserved = false;
-					transaction->active_receive = NULL;
-					receive->state = CAP_BATCH_RECEIVE_CLOSED;
-					if(receive->move_transfer.state
-							== RESOURCE_ACCOUNT_TRANSFER_PREPARED)
-						resource_account_transfer_abort(
-							&receive->move_transfer);
-				} else if(receive->state != CAP_BATCH_RECEIVE_CLOSED) {
-					panic("capability: reserved slot has inactive receive");
-				}
-				bool charged = entry->reservation_charged;
-				capability_release_slot_locked(table, entry, charged);
-				entry->last_detach_error = -EBADF;
-				continue;
-			}
+			if(entry->state == CAP_SLOT_RESERVED)
+				panic("capability: reservation survived table destroy arbitration");
 			if(entry->state != CAP_SLOT_OCCUPIED || !entry->derivation) continue;
 			capability_node_t *node = entry->derivation;
 			capability_dependency_complete_locked(node, -EBADF,
@@ -1095,10 +1152,12 @@ static void capability_revoke_subtree_locked(capability_node_t *node,
 		node->location = CAP_NODE_NOWHERE;
 		node->table = NULL;
 	} else if(node->location == CAP_NODE_ESCROW) {
-		capability_batch_transaction_t *owner = node->escrow_owner;
+		cap_escrow_t *owner = node->escrow_owner;
 		if(owner && node->escrow_index < owner->count
-				&& owner->records[node->escrow_index].escrow_node == node)
-			owner->records[node->escrow_index].escrow_node = NULL;
+				&& owner->records[node->escrow_index].node == node) {
+			owner->records[node->escrow_index].node = NULL;
+			owner->revoked = true;
+		}
 		node->location = CAP_NODE_NOWHERE;
 		node->escrow_owner = NULL;
 	}
@@ -1163,12 +1222,6 @@ static bool capability_node_is_ancestor(capability_node_t *ancestor,
 		if(current == ancestor) return true;
 	}
 	return false;
-}
-
-static void capability_batch_release_authorities(
-		capability_batch_transaction_t *transaction) {
-	for(uint32_t i = 0; i < transaction->count; i++)
-		capability_authority_ref_release(&transaction->records[i].authority);
 }
 
 int capability_authority_ref_acquire(capability_table_t *table,
@@ -1334,281 +1387,367 @@ int capability_authority_validate_frozen(capability_table_t *table,
 	return ret;
 }
 
-int capability_batch_prepare(capability_table_t *source_table,
-		const capability_batch_item_t *items, uint32_t count,
-		capability_batch_transaction_t *transaction) {
-	if(!source_table || !items || !transaction || count == 0
-			|| count > CAP_BATCH_MAX_ATTACHMENTS)
-		return -EINVAL;
-	memset(transaction, 0, sizeof(*transaction));
-	transaction->source_table = source_table;
-	transaction->count = count;
+static void cap_escrow_get_locked(cap_escrow_t *escrow) {
+	if(atomic_fetch_add(&escrow->references, 1, ATOMIC_RELAXED) == UINT32_MAX)
+		panic("capability: escrow reference overflow");
+}
 
+static void cap_escrow_pending_begin_locked(cap_escrow_t *escrow,
+		cap_escrow_cleanup_t *cleanup) {
+	if(!cleanup) panic("capability: missing escrow cleanup token");
+	if(escrow->pending.active) {
+		if(!cleanup->owner) return;
+		if(cleanup->owner == escrow
+				&& cleanup->generation == escrow->pending.generation) return;
+		panic("capability: conflicting escrow cleanup token");
+	}
+	if(cleanup->owner || cleanup->generation)
+		panic("capability: non-empty escrow cleanup token");
+	uint64_t generation = escrow->pending.generation + 1;
+	if(generation == 0) panic("capability: escrow cleanup generation exhausted");
+	memset(&escrow->pending, 0, sizeof(escrow->pending));
+	list_init(&escrow->pending.nodes);
+	escrow->pending.active = true;
+	escrow->pending.generation = generation;
+	escrow->pending.drop_cleanup_pin = true;
+	cap_escrow_get_locked(escrow);
+	cleanup->owner = escrow;
+	cleanup->generation = generation;
+}
+
+static void cap_escrow_release_authorities(cap_escrow_t *escrow) {
+	for(uint32_t i = 0; i < escrow->count; i++)
+		capability_authority_ref_release(&escrow->records[i].authority);
+}
+
+void cap_escrow_put(cap_escrow_t *escrow) {
+	if(!escrow) return;
+	if(atomic_sub_fetch(&escrow->references, 1, ATOMIC_ACQ_REL) != 0) return;
+	irq_flags_t flags = ranked_spinlock_acquire(&capability_derivation_lock);
+	if(escrow->state != CAP_ESCROW_RETIRED || escrow->pending.active)
+		panic("capability: last put on live escrow");
+	ranked_spinlock_release(&capability_derivation_lock, flags);
+	kfree(escrow);
+}
+
+void cap_escrow_cleanup_finish(cap_escrow_cleanup_t *cleanup) {
+	if(!cleanup || !cleanup->owner) return;
+	cap_escrow_t *escrow = cleanup->owner;
+	cap_escrow_pending_cleanup_t local = {0};
+	list_init(&local.nodes);
+	irq_flags_t flags = ranked_spinlock_acquire(&capability_derivation_lock);
+	if(!escrow->pending.active
+			|| escrow->pending.generation != cleanup->generation)
+		panic("capability: stale escrow cleanup token");
+	local = escrow->pending;
+	list_init(&local.nodes);
+	list_node_t *item;
+	while((item = list_pop(&escrow->pending.nodes)) != NULL)
+		list_append(&local.nodes, item);
+	escrow->pending.active = false;
+	escrow->pending.release_authorities = false;
+	escrow->pending.debit_source = false;
+	escrow->pending.release_source = false;
+	escrow->pending.drop_reservation_pin = false;
+	escrow->pending.drop_cleanup_pin = false;
+	cleanup->owner = NULL;
+	cleanup->generation = 0;
+	ranked_spinlock_release(&capability_derivation_lock, flags);
+#ifdef ZERO_HOST_TEST
+	if(test_backend.escrow_cleanup_finish)
+		test_backend.escrow_cleanup_finish();
+#endif
+	if(local.ticket.state == RESOURCE_ACCOUNT_TRANSFER_COMMIT_PENDING_FINISH
+			|| local.ticket.state == RESOURCE_ACCOUNT_TRANSFER_ABORT_PENDING_FINISH)
+		resource_account_transfer_finish(&local.ticket);
+	if(local.debit_source && local.source_account
+			&& resource_account_debit(local.source_account,
+				local.source_category, local.source_count) != 0)
+		panic("capability: escrow source accounting underflow");
+	if(local.release_source && local.source_account)
+		resource_account_release(local.source_account);
+	if(local.release_authorities) cap_escrow_release_authorities(escrow);
+	for(uint32_t i = 0; i < CAP_BATCH_MAX_ATTACHMENTS; i++) {
+		if(local.objects[i]) kobject_put(local.objects[i]);
+		if(local.allocated_nodes[i]) kfree(local.allocated_nodes[i]);
+	}
+	capability_cleanup_nodes(&local.nodes);
+	if(local.drop_reservation_pin) cap_escrow_put(escrow);
+	if(local.drop_cleanup_pin) cap_escrow_put(escrow);
+}
+
+uint32_t cap_escrow_count(const cap_escrow_t *escrow) {
+	return escrow ? escrow->count : 0;
+}
+
+int cap_escrow_item_result(const cap_escrow_t *escrow, uint32_t index,
+		cap_escrow_item_result_t *out_result) {
+	if(!escrow || !out_result || index >= escrow->count) return -EINVAL;
+	out_result->rights = escrow->records[index].item.rights;
+	out_result->flags = escrow->records[index].item.flags;
+	return 0;
+}
+
+int cap_escrow_memory_slice_length(const cap_escrow_t *escrow,
+		uint32_t index, uint64_t *out_length) {
+	if(!escrow || !out_length || index >= escrow->count) return -EINVAL;
+	kobject_t *object = escrow->records[index].authority.object;
+	if(!object || object->type != KOBJECT_TYPE_MEMORY_SLICE) return -EINVAL;
+	*out_length = container_of(object, memory_slice_t, object)->length;
+	return 0;
+}
+
+int cap_escrow_item_authority_acquire(const cap_escrow_t *escrow,
+		uint32_t index, capability_authority_ref_t *out_ref) {
+	if(!escrow || !out_ref || index >= escrow->count) return -EINVAL;
+	memset(out_ref, 0, sizeof(*out_ref));
+	kobject_t *object = escrow->records[index].authority.object;
+	if(!object || !kobject_try_get(object)) return -EPIPE;
+	*out_ref = escrow->records[index].authority;
+	return 0;
+}
+
+int cap_escrow_prepare(capability_table_t *source_table,
+		const capability_batch_item_t *items, uint32_t count,
+		cap_escrow_t **out_escrow) {
+	if(out_escrow) *out_escrow = NULL;
+	if(!source_table || !items || !out_escrow || count == 0
+			|| count > CAP_BATCH_MAX_ATTACHMENTS) return -EINVAL;
+	cap_escrow_t *escrow = kmalloc(sizeof(*escrow), 0);
+	if(!escrow) return -ENOMEM;
+	memset(escrow, 0, sizeof(*escrow));
+	escrow->references = 1;
+	escrow->source_table = source_table;
+	escrow->count = count;
+	escrow->state = CAP_ESCROW_PREPARED;
+	list_init(&escrow->pending.nodes);
 	for(uint32_t i = 0; i < count; i++) {
-		if(items[i].mode != CAP_BATCH_COPY && items[i].mode != CAP_BATCH_MOVE)
-			goto invalid;
-		transaction->records[i].item = items[i];
+		if(items[i].mode != CAP_BATCH_COPY && items[i].mode != CAP_BATCH_MOVE) {
+			cap_escrow_cleanup_t cleanup = {0};
+			cap_escrow_abort(escrow, &cleanup);
+			cap_escrow_cleanup_finish(&cleanup);
+			cap_escrow_put(escrow);
+			return -EINVAL;
+		}
+		escrow->records[i].item = items[i];
 		if(items[i].mode == CAP_BATCH_COPY) {
-			transaction->records[i].allocated_node = capability_node_allocate();
-			if(!transaction->records[i].allocated_node) {
-				capability_batch_abort(transaction);
+			escrow->records[i].allocated_node = capability_node_allocate();
+			if(!escrow->records[i].allocated_node) {
+				cap_escrow_cleanup_t cleanup = {0};
+				cap_escrow_abort(escrow, &cleanup);
+				cap_escrow_cleanup_finish(&cleanup);
+				cap_escrow_put(escrow);
 				return -ENOMEM;
 			}
 		}
 	}
-
-	irq_flags_t derivation_irq_flags = ranked_spinlock_acquire(
+	irq_flags_t derivation_flags = ranked_spinlock_acquire(
 		&capability_derivation_lock);
-	irq_flags_t table_irq_flags = ranked_spinlock_acquire(&source_table->lock);
+	irq_flags_t table_flags = ranked_spinlock_acquire(&source_table->lock);
 	int ret = source_table->accepting ? 0 : -EPIPE;
 	for(uint32_t i = 0; i < count && ret == 0; i++) {
-		capability_batch_record_t *record = &transaction->records[i];
+		cap_escrow_record_t *record = &escrow->records[i];
 		ret = record->item.mode == CAP_BATCH_COPY
 			? capability_copy_validate_locked(source_table, record->item.source,
 				record->item.rights, record->item.flags, true)
 			: capability_move_validate_locked(source_table, record->item.source,
 				record->item.rights, record->item.flags);
-		if(ret != 0) break;
 		capability_entry_t *entry = capability_entry_at(source_table,
 			cap_handle_slot(record->item.source));
-		if(entry->object->type != KOBJECT_TYPE_MEMORY_SLICE) {
+		if(ret == 0 && entry->object->type != KOBJECT_TYPE_MEMORY_SLICE)
 			ret = -EINVAL;
-			break;
-		}
-		record->source_node = entry->derivation;
-		for(uint32_t prior = 0; prior < i; prior++) {
-			capability_batch_record_t *other = &transaction->records[prior];
-			if(record->item.source == other->item.source
-					|| record->source_node == other->source_node
-					|| capability_node_is_ancestor(record->source_node,
-						other->source_node)
-					|| capability_node_is_ancestor(other->source_node,
-						record->source_node)) {
+		if(ret == 0) record->source_node = entry->derivation;
+		for(uint32_t prior = 0; prior < i && ret == 0; prior++) {
+			capability_node_t *other = escrow->records[prior].source_node;
+			if(record->item.source == escrow->records[prior].item.source
+					|| record->source_node == other
+					|| capability_node_is_ancestor(record->source_node, other)
+					|| capability_node_is_ancestor(other, record->source_node))
 				ret = -EINVAL;
-				break;
-			}
 		}
 		if(ret == 0 && !kobject_try_get(entry->object)) ret = -EPIPE;
-		if(ret == 0) {
-			record->authority.object = entry->object;
-			record->authority.incarnation = entry->derivation->authority_incarnation;
-		}
+		if(ret == 0) record->authority = (capability_authority_ref_t) {
+			.object = entry->object,
+			.incarnation = entry->derivation->authority_incarnation,
+		};
 	}
-	ranked_spinlock_release(&source_table->lock, table_irq_flags);
-	ranked_spinlock_release(&capability_derivation_lock, derivation_irq_flags);
+	ranked_spinlock_release(&source_table->lock, table_flags);
+	ranked_spinlock_release(&capability_derivation_lock, derivation_flags);
 	if(ret != 0) {
-		capability_batch_abort(transaction);
+		cap_escrow_cleanup_t cleanup = {0};
+		cap_escrow_abort(escrow, &cleanup);
+		cap_escrow_cleanup_finish(&cleanup);
+		cap_escrow_put(escrow);
 		return ret;
 	}
-	transaction->state = CAP_BATCH_TRANSACTION_PREPARED;
-	return 0;
-
-invalid:
-	capability_batch_abort(transaction);
-	return -EINVAL;
-}
-
-void capability_batch_abort(capability_batch_transaction_t *transaction) {
-	if(!transaction) return;
-	irq_flags_t derivation_irq_flags = ranked_spinlock_acquire(
-		&capability_derivation_lock);
-	if(transaction->state == CAP_BATCH_TRANSACTION_COMMITTING
-			|| transaction->state == CAP_BATCH_TRANSACTION_ESCROW
-			|| transaction->state == CAP_BATCH_TRANSACTION_CLOSED) {
-		ranked_spinlock_release(&capability_derivation_lock,
-			derivation_irq_flags);
-		return;
-	}
-	transaction->state = CAP_BATCH_TRANSACTION_CLOSED;
-	ranked_spinlock_release(&capability_derivation_lock,
-		derivation_irq_flags);
-	capability_batch_release_authorities(transaction);
-	for(uint32_t i = 0; i < transaction->count; i++) {
-		capability_node_t *node = transaction->records[i].allocated_node;
-		if(node) kfree(node);
-	}
-}
-
-int capability_batch_take_prepared(capability_batch_transaction_t *destination,
-		capability_batch_transaction_t *source) {
-	if(!destination || !source || destination == source) return -EINVAL;
-	irq_flags_t derivation_irq_flags = ranked_spinlock_acquire(
-		&capability_derivation_lock);
-	if(source->state != CAP_BATCH_TRANSACTION_PREPARED
-			|| (destination->state != CAP_BATCH_TRANSACTION_EMPTY
-				&& (destination->state != CAP_BATCH_TRANSACTION_CLOSED
-					|| destination->source_table || destination->count != 0))) {
-		ranked_spinlock_release(&capability_derivation_lock,
-			derivation_irq_flags);
-		return -EINVAL;
-	}
-	*destination = *source;
-	memset(source, 0, sizeof(*source));
-	source->state = CAP_BATCH_TRANSACTION_CLOSED;
-	ranked_spinlock_release(&capability_derivation_lock,
-		derivation_irq_flags);
+	*out_escrow = escrow;
 	return 0;
 }
 
-int capability_batch_commit_send(capability_batch_transaction_t *transaction,
-		capability_batch_publish_t publish, void *context) {
-	if(!transaction || !publish)
-		return -EINVAL;
-	capability_table_t *source_table = transaction->source_table;
-	irq_flags_t derivation_irq_flags = ranked_spinlock_acquire(
+void cap_escrow_abort(cap_escrow_t *escrow, cap_escrow_cleanup_t *cleanup) {
+	if(!escrow || !cleanup) return;
+	irq_flags_t flags = ranked_spinlock_acquire(&capability_derivation_lock);
+	if(escrow->state == CAP_ESCROW_PREPARED) {
+		escrow->state = CAP_ESCROW_RETIRED;
+		cap_escrow_pending_begin_locked(escrow, cleanup);
+		escrow->pending.release_authorities = true;
+		for(uint32_t i = 0; i < escrow->count; i++) {
+			escrow->pending.allocated_nodes[i]
+				= escrow->records[i].allocated_node;
+			escrow->records[i].allocated_node = NULL;
+		}
+	}
+	ranked_spinlock_release(&capability_derivation_lock, flags);
+}
+
+int cap_escrow_publish(cap_escrow_t *escrow,
+		capability_batch_publish_t publish, void *context,
+		cap_escrow_cleanup_t *cleanup) {
+	if(!escrow || !publish || !cleanup || cleanup->owner) return -EINVAL;
+	capability_table_t *source = escrow->source_table;
+	irq_flags_t derivation_flags = ranked_spinlock_acquire(
 		&capability_derivation_lock);
-	if(transaction->state != CAP_BATCH_TRANSACTION_PREPARED) {
-		ranked_spinlock_release(&capability_derivation_lock,
-			derivation_irq_flags);
+	if(escrow->state != CAP_ESCROW_PREPARED || escrow->pending.active) {
+		ranked_spinlock_release(&capability_derivation_lock, derivation_flags);
 		return -EINVAL;
 	}
-	transaction->state = CAP_BATCH_TRANSACTION_COMMITTING;
-	irq_flags_t table_irq_flags = ranked_spinlock_acquire(&source_table->lock);
-	list_node_t completed_dependencies;
-	list_init(&completed_dependencies);
-	int ret = source_table->accepting ? 0 : -EPIPE;
+	irq_flags_t table_flags = ranked_spinlock_acquire(&source->lock);
+	list_node_t completed;
+	list_init(&completed);
+	int ret = source->accepting ? 0 : -EPIPE;
 	uint32_t initialized = 0;
-
-	for(uint32_t i = 0; i < transaction->count && ret == 0; i++) {
-		capability_batch_record_t *record = &transaction->records[i];
+	for(uint32_t i = 0; i < escrow->count && ret == 0; i++) {
+		cap_escrow_record_t *record = &escrow->records[i];
 		ret = record->item.mode == CAP_BATCH_COPY
-			? capability_copy_validate_locked(source_table, record->item.source,
+			? capability_copy_validate_locked(source, record->item.source,
 				record->item.rights, record->item.flags, true)
-			: capability_move_validate_locked(source_table, record->item.source,
+			: capability_move_validate_locked(source, record->item.source,
 				record->item.rights, record->item.flags);
-		capability_entry_t *entry = capability_entry_at(source_table,
+		capability_entry_t *entry = capability_entry_at(source,
 			cap_handle_slot(record->item.source));
-		if(ret == 0 && entry->derivation != record->source_node) ret = -ESTALE;
-		if(ret == 0 && (entry->object != record->authority.object
-				|| entry->derivation->authority_incarnation
-					!= record->authority.incarnation))
-			ret = -EKEYREVOKED;
+		if(ret == 0 && (entry->derivation != record->source_node
+				|| entry->object != record->authority.object)) ret = -ESTALE;
+		if(ret == 0 && entry->derivation->authority_incarnation
+				!= record->authority.incarnation) ret = -EKEYREVOKED;
 	}
-
-	for(uint32_t i = 0; i < transaction->count && ret == 0; i++) {
-		capability_batch_record_t *record = &transaction->records[i];
+	for(uint32_t i = 0; i < escrow->count && ret == 0; i++) {
+		cap_escrow_record_t *record = &escrow->records[i];
 		if(record->item.mode != CAP_BATCH_COPY) continue;
 		ret = capability_node_initialize(record->allocated_node,
 			record->authority.object, record->source_node);
 		if(ret == 0) initialized = i + 1;
 	}
 	if(ret != 0) {
-		kobject_t *rollback_objects[CAP_BATCH_MAX_ATTACHMENTS] = {0};
 		for(uint32_t i = 0; i < initialized; i++) {
-			capability_node_t *node = transaction->records[i].allocated_node;
+			capability_node_t *node = escrow->records[i].allocated_node;
 			if(!node || !node->parent) continue;
 			list_remove(&node->sibling_node);
 			node->parent = NULL;
 			capability_node_unaccount(node);
-			rollback_objects[i] = node->object;
+			cap_escrow_pending_begin_locked(escrow, cleanup);
+			escrow->pending.objects[i] = node->object;
 			node->object = NULL;
 		}
-		transaction->state = CAP_BATCH_TRANSACTION_PREPARED;
-		ranked_spinlock_release(&source_table->lock, table_irq_flags);
-		ranked_spinlock_release(&capability_derivation_lock,
-			derivation_irq_flags);
-		for(uint32_t i = 0; i < initialized; i++)
-			if(rollback_objects[i]) kobject_put(rollback_objects[i]);
+		ranked_spinlock_release(&source->lock, table_flags);
+		ranked_spinlock_release(&capability_derivation_lock, derivation_flags);
 		return ret;
 	}
-
-	for(uint32_t i = 0; i < transaction->count; i++) {
-		capability_batch_record_t *record = &transaction->records[i];
-		capability_node_t *node;
+	for(uint32_t i = 0; i < escrow->count; i++) {
+		cap_escrow_record_t *record = &escrow->records[i];
+		capability_node_t *node = record->allocated_node;
 		if(record->item.mode == CAP_BATCH_MOVE) {
-			capability_entry_t *entry = capability_entry_at(source_table,
+			capability_entry_t *entry = capability_entry_at(source,
 				cap_handle_slot(record->item.source));
 			node = entry->derivation;
-			capability_dependency_complete_locked(node, -ESTALE,
-				&completed_dependencies);
-			capability_release_slot_locked(source_table, entry, false);
+			capability_dependency_complete_locked(node, -ESTALE, &completed);
+			capability_release_slot_locked(source, entry, false);
 			entry->last_detach_error = -ESTALE;
-			transaction->move_count++;
-		} else {
-			node = record->allocated_node;
-			record->allocated_node = NULL;
-		}
+			escrow->move_count++;
+		} else record->allocated_node = NULL;
 		node->location = CAP_NODE_ESCROW;
 		node->table = NULL;
-		node->escrow_owner = transaction;
+		node->escrow_owner = escrow;
 		node->escrow_index = i;
-		record->escrow_node = node;
+		record->node = node;
 	}
-	if(transaction->move_count && source_table->resource_account) {
-		if(!resource_account_try_get(source_table->resource_account))
+	if(escrow->move_count && source->resource_account) {
+		if(!resource_account_try_get(source->resource_account))
 			panic("capability: live source account lost during escrow");
-		transaction->move_source_account = source_table->resource_account;
-		transaction->move_resource_category = source_table->resource_category;
+		escrow->move_source_account = source->resource_account;
+		escrow->move_resource_category = source->resource_category;
 	}
-	transaction->state = CAP_BATCH_TRANSACTION_ESCROW;
+	escrow->state = CAP_ESCROW_PUBLISHED;
 	publish(context);
-	ranked_spinlock_release(&source_table->lock, table_irq_flags);
-	ranked_spinlock_release(&capability_derivation_lock, derivation_irq_flags);
-	capability_dependency_wake_completed(&completed_dependencies);
+	ranked_spinlock_release(&source->lock, table_flags);
+	ranked_spinlock_release(&capability_derivation_lock, derivation_flags);
+	capability_dependency_wake_completed(&completed);
 	return 0;
 }
 
-int capability_batch_receive_prepare(capability_batch_transaction_t *transaction,
-		capability_table_t *target_table, capability_batch_receive_t *receive,
+static bool cap_escrow_reservation_matches_locked(cap_escrow_t *escrow) {
+	capability_table_t *table = escrow->target_table;
+	for(uint32_t i = 0; i < escrow->reservation_count; i++) {
+		capability_entry_t *entry = capability_entry_at(table,
+			cap_handle_slot(escrow->handles[i]));
+		if(!entry || entry->state != CAP_SLOT_RESERVED
+				|| entry->generation != cap_handle_generation(escrow->handles[i])
+				|| entry->reserved_owner != escrow
+				|| entry->reservation_kind != CAP_RESERVATION_IPC_RECEIVE
+				|| entry->reserved_index != i) return false;
+	}
+	return true;
+}
+
+int cap_escrow_reserve_receive(cap_escrow_t *escrow,
+		capability_table_t *target_table,
+		cap_escrow_receive_cookie_t *out_cookie,
 		cap_handle_t out_handles[CAP_BATCH_MAX_ATTACHMENTS]) {
-	if(!transaction || !target_table || !receive || !out_handles)
-		return -EINVAL;
-	memset(receive, 0, sizeof(*receive));
-	receive->transaction = transaction;
-	receive->target_table = target_table;
-	receive->count = transaction->count;
+	if(!escrow || !target_table || !out_cookie || !out_handles) return -EINVAL;
+	*out_cookie = (cap_escrow_receive_cookie_t){0};
 	for(uint32_t i = 0; i < CAP_BATCH_MAX_ATTACHMENTS; i++)
 		out_handles[i] = CAP_HANDLE_INVALID;
-	irq_flags_t derivation_irq_flags = ranked_spinlock_acquire(
-		&capability_derivation_lock);
-	int ret = transaction->state == CAP_BATCH_TRANSACTION_ESCROW
-		&& !transaction->receive_reserved ? 0
-		: transaction->state == CAP_BATCH_TRANSACTION_ESCROW ? -EBUSY : -ESTALE;
-	uint32_t move_count = ret == 0 ? transaction->move_count : 0;
-	size_t move_category = ret == 0 ? transaction->move_resource_category : 0;
-	resource_account_t *move_source = ret == 0
-		? transaction->move_source_account : NULL;
-	if(move_source && !resource_account_try_get(move_source))
-		panic("capability: escrow source account lost during receive prepare");
-	ranked_spinlock_release(&capability_derivation_lock, derivation_irq_flags);
+	irq_flags_t flags = ranked_spinlock_acquire(&capability_derivation_lock);
+	int ret = escrow->state == CAP_ESCROW_PUBLISHED && !escrow->pending.active
+		? 0 : escrow->state == CAP_ESCROW_PUBLISHED ? -EBUSY : -ESTALE;
+	uint32_t count = escrow->count;
+	uint32_t move_count = escrow->move_count;
+	resource_account_t *source_account = escrow->move_source_account;
+	size_t source_category = escrow->move_resource_category;
+	if(ret == 0 && source_account && !resource_account_try_get(source_account))
+		panic("capability: escrow source account lost");
+	ranked_spinlock_release(&capability_derivation_lock, flags);
 	if(ret != 0) return ret;
-	ret = capability_prepare_slots(target_table, transaction->count);
-	if(ret != 0) {
-		if(move_source) resource_account_release(move_source);
-		return ret;
+	ret = capability_prepare_slots(target_table, count);
+	resource_account_transfer_ticket_t ticket = {0};
+	if(ret == 0 && move_count && (source_account
+			|| target_table->resource_account)) {
+		if(source_account && target_table->resource_account
+				&& source_category != target_table->resource_category) ret = -EINVAL;
+		else ret = resource_account_transfer_prepare(&ticket,
+			source_account ? source_category : target_table->resource_category,
+			move_count, source_account, target_table->resource_account);
 	}
-	resource_account_t *target_account = target_table->resource_account;
-	if(move_count && (move_source || target_account)) {
-		if(move_source && target_account
-				&& move_category
-					!= target_table->resource_category)
-			ret = -EINVAL;
-		size_t category = move_source
-			? move_category : target_table->resource_category;
-		if(ret == 0)
-			ret = resource_account_transfer_prepare(&receive->move_transfer,
-				category, move_count, move_source, target_account);
-	}
-	if(move_source) resource_account_release(move_source);
+	if(source_account) resource_account_release(source_account);
 	if(ret != 0) return ret;
-
-	derivation_irq_flags = ranked_spinlock_acquire(
-		&capability_derivation_lock);
-	irq_flags_t table_irq_flags = ranked_spinlock_acquire(&target_table->lock);
-	uint32_t reserved = 0;
-	if(transaction->state != CAP_BATCH_TRANSACTION_ESCROW)
+	flags = ranked_spinlock_acquire(&capability_derivation_lock);
+	irq_flags_t table_flags = ranked_spinlock_acquire(&target_table->lock);
+	bool pin_acquired = false;
+	if(escrow->state != CAP_ESCROW_PUBLISHED || escrow->pending.active)
 		ret = -ESTALE;
-	else if(transaction->receive_reserved)
-		ret = -EBUSY;
-	for(; ret == 0 && reserved < transaction->count; reserved++) {
-		capability_entry_t *entry = NULL;
-		uint32_t slot = 0;
-		bool charge = transaction->records[reserved].item.mode == CAP_BATCH_COPY;
+	uint32_t reserved = 0;
+	if(ret == 0) {
+		cap_escrow_get_locked(escrow);
+		pin_acquired = true;
+	}
+	for(; ret == 0 && reserved < count; reserved++) {
+		capability_entry_t *entry;
+		uint32_t slot;
+		bool charge = escrow->records[reserved].item.mode == CAP_BATCH_COPY;
 		ret = capability_reserve_slot_locked(target_table, CAP_SLOT_RESERVED,
 			charge, &entry, &slot);
 		if(ret != 0) break;
-		receive->handles[reserved] = cap_handle_make(slot, entry->generation);
-		entry->reserved_owner = receive;
+		escrow->handles[reserved] = cap_handle_make(slot, entry->generation);
+		entry->reserved_owner = escrow;
 		entry->reservation_kind = CAP_RESERVATION_IPC_RECEIVE;
 		entry->reserved_index = reserved;
 		entry->reservation_charged = charge;
@@ -1616,167 +1755,197 @@ int capability_batch_receive_prepare(capability_batch_transaction_t *transaction
 	if(ret != 0) {
 		for(uint32_t i = 0; i < reserved; i++) {
 			capability_entry_t *entry = capability_entry_at(target_table,
-				cap_handle_slot(receive->handles[i]));
-			bool charged = transaction->records[i].item.mode == CAP_BATCH_COPY;
-			capability_release_slot_locked(target_table, entry, charged);
+				cap_handle_slot(escrow->handles[i]));
+			capability_release_slot_locked(target_table, entry,
+				escrow->records[i].item.mode == CAP_BATCH_COPY);
 		}
 	} else {
-		transaction->receive_reserved = true;
-		transaction->active_receive = receive;
-		receive->state = CAP_BATCH_RECEIVE_RESERVED;
+		escrow->next_cookie++;
+		if(escrow->next_cookie == 0) panic("capability: receive cookie exhausted");
+		escrow->active_cookie.value = escrow->next_cookie;
+		escrow->target_table = target_table;
+		escrow->reservation_count = count;
+		escrow->move_transfer = ticket;
+		memset(&ticket, 0, sizeof(ticket));
+		escrow->state = CAP_ESCROW_RECEIVE_RESERVED;
+		*out_cookie = escrow->active_cookie;
+		for(uint32_t i = 0; i < count; i++) out_handles[i] = escrow->handles[i];
 	}
-	ranked_spinlock_release(&target_table->lock, table_irq_flags);
-	ranked_spinlock_release(&capability_derivation_lock, derivation_irq_flags);
+	ranked_spinlock_release(&target_table->lock, table_flags);
+	ranked_spinlock_release(&capability_derivation_lock, flags);
 	if(ret != 0) {
-		if(receive->move_transfer.state == RESOURCE_ACCOUNT_TRANSFER_PREPARED)
-			resource_account_transfer_abort(&receive->move_transfer);
-		return ret;
+		if(pin_acquired) cap_escrow_put(escrow);
+		if(ticket.state == RESOURCE_ACCOUNT_TRANSFER_PREPARED)
+			resource_account_transfer_abort(&ticket);
 	}
+	return ret;
+}
 
-	for(uint32_t i = 0; i < receive->count; i++) out_handles[i] = receive->handles[i];
+int cap_escrow_validate_receive(cap_escrow_t *escrow,
+		cap_escrow_receive_cookie_t cookie) {
+	if(!escrow || cookie.value == 0) return -EINVAL;
+	irq_flags_t flags = ranked_spinlock_acquire(&capability_derivation_lock);
+	if(escrow->state != CAP_ESCROW_RECEIVE_RESERVED
+			|| escrow->active_cookie.value != cookie.value) {
+		ranked_spinlock_release(&capability_derivation_lock, flags);
+		return -ESTALE;
+	}
+	capability_table_t *table = escrow->target_table;
+	irq_flags_t table_flags = ranked_spinlock_acquire(&table->lock);
+	int ret = cap_escrow_reservation_matches_locked(escrow) ? 0 : -ESTALE;
+	ranked_spinlock_release(&table->lock, table_flags);
+	ranked_spinlock_release(&capability_derivation_lock, flags);
+	return ret;
+}
+
+static void cap_escrow_abort_reservation_locked(cap_escrow_t *escrow,
+		cap_escrow_cleanup_t *cleanup) {
+	capability_table_t *table = escrow->target_table;
+	if(escrow->state != CAP_ESCROW_RECEIVE_RESERVED || !table)
+		panic("capability: invalid receive reservation winner");
+	cap_escrow_pending_begin_locked(escrow, cleanup);
+	if(escrow->move_transfer.state == RESOURCE_ACCOUNT_TRANSFER_PREPARED) {
+		resource_account_transfer_abort_deferred(&escrow->move_transfer);
+		escrow->pending.ticket = escrow->move_transfer;
+		memset(&escrow->move_transfer, 0, sizeof(escrow->move_transfer));
+	}
+	for(uint32_t i = 0; i < escrow->reservation_count; i++) {
+		capability_entry_t *entry = capability_entry_at(table,
+			cap_handle_slot(escrow->handles[i]));
+		if(entry && entry->state == CAP_SLOT_RESERVED
+				&& entry->reserved_owner == escrow)
+			capability_release_slot_locked(table, entry,
+				entry->reservation_charged);
+		escrow->handles[i] = CAP_HANDLE_INVALID;
+	}
+	escrow->target_table = NULL;
+	escrow->reservation_count = 0;
+	escrow->active_cookie.value = 0;
+	escrow->state = CAP_ESCROW_PUBLISHED;
+	escrow->pending.drop_reservation_pin = true;
+}
+
+int cap_escrow_abort_receive(cap_escrow_t *escrow,
+		cap_escrow_receive_cookie_t cookie, cap_escrow_cleanup_t *cleanup) {
+	if(!escrow || !cleanup || cookie.value == 0) return -EINVAL;
+	irq_flags_t flags = ranked_spinlock_acquire(&capability_derivation_lock);
+	if(escrow->state != CAP_ESCROW_RECEIVE_RESERVED
+			|| escrow->active_cookie.value != cookie.value) {
+		ranked_spinlock_release(&capability_derivation_lock, flags);
+		return -ESTALE;
+	}
+	capability_table_t *table = escrow->target_table;
+	irq_flags_t table_flags = ranked_spinlock_acquire(&table->lock);
+	cap_escrow_abort_reservation_locked(escrow, cleanup);
+	ranked_spinlock_release(&table->lock, table_flags);
+	ranked_spinlock_release(&capability_derivation_lock, flags);
 	return 0;
 }
 
-void capability_batch_receive_abort(capability_batch_receive_t *receive) {
-	if(!receive || receive->state != CAP_BATCH_RECEIVE_RESERVED) return;
-	capability_table_t *table = receive->target_table;
-	irq_flags_t derivation_irq_flags = ranked_spinlock_acquire(
-		&capability_derivation_lock);
-	irq_flags_t table_irq_flags = ranked_spinlock_acquire(&table->lock);
-	for(uint32_t i = 0; i < receive->count; i++) {
-		capability_entry_t *entry = capability_entry_at(table,
-			cap_handle_slot(receive->handles[i]));
-		if(entry && entry->state == CAP_SLOT_RESERVED
-				&& entry->generation == cap_handle_generation(receive->handles[i])) {
-			bool charged = receive->transaction->records[i].item.mode
-				== CAP_BATCH_COPY;
-			capability_release_slot_locked(table, entry, charged);
-		}
-	}
-	if(receive->transaction) {
-		receive->transaction->receive_reserved = false;
-		receive->transaction->active_receive = NULL;
-	}
-	ranked_spinlock_release(&table->lock, table_irq_flags);
-	ranked_spinlock_release(&capability_derivation_lock, derivation_irq_flags);
-	if(receive->move_transfer.state == RESOURCE_ACCOUNT_TRANSFER_PREPARED)
-		resource_account_transfer_abort(&receive->move_transfer);
-	receive->state = CAP_BATCH_RECEIVE_CLOSED;
-}
-
-int capability_batch_receive_commit(capability_batch_receive_t *receive,
-		capability_batch_publish_t publish, void *context) {
-	return capability_batch_receive_commit_phased(receive, NULL, NULL, publish,
-		context);
-}
-
-int capability_batch_receive_commit_phased(
-		capability_batch_receive_t *receive, capability_precommit_t precommit,
+int cap_escrow_install_receive(cap_escrow_t *escrow,
+		cap_escrow_receive_cookie_t cookie, capability_precommit_t precommit,
 		void *precommit_context, capability_batch_publish_t postcommit,
-		void *postcommit_context) {
-	if(!receive || receive->state != CAP_BATCH_RECEIVE_RESERVED || !postcommit)
-		return -EINVAL;
-	capability_batch_transaction_t *transaction = receive->transaction;
-	capability_table_t *table = receive->target_table;
-	irq_flags_t derivation_irq_flags = ranked_spinlock_acquire(
-		&capability_derivation_lock);
-	irq_flags_t table_irq_flags = ranked_spinlock_acquire(&table->lock);
+		void *postcommit_context, cap_escrow_cleanup_t *cleanup) {
+	if(!escrow || !postcommit || !cleanup || cookie.value == 0) return -EINVAL;
+	irq_flags_t flags = ranked_spinlock_acquire(&capability_derivation_lock);
+	if(escrow->state != CAP_ESCROW_RECEIVE_RESERVED
+			|| escrow->active_cookie.value != cookie.value) {
+		ranked_spinlock_release(&capability_derivation_lock, flags);
+		return -ESTALE;
+	}
+	capability_table_t *table = escrow->target_table;
+	irq_flags_t table_flags = ranked_spinlock_acquire(&table->lock);
 	int ret = !table->accepting ? -EPIPE
-		: transaction->state == CAP_BATCH_TRANSACTION_ESCROW ? 0 : -ESTALE;
-	for(uint32_t i = 0; i < receive->count && ret == 0; i++) {
-		capability_entry_t *entry = capability_entry_at(table,
-			cap_handle_slot(receive->handles[i]));
-		capability_node_t *node = transaction->records[i].escrow_node;
-		if(!entry || entry->state != CAP_SLOT_RESERVED
-				|| entry->generation != cap_handle_generation(receive->handles[i]))
-			ret = -ESTALE;
-		else if(!node || node->location != CAP_NODE_ESCROW
-				|| node->escrow_owner != transaction || node->escrow_index != i)
+		: cap_escrow_reservation_matches_locked(escrow) ? 0 : -ESTALE;
+	for(uint32_t i = 0; i < escrow->count && ret == 0; i++) {
+		capability_node_t *node = escrow->records[i].node;
+		if(!node || node->location != CAP_NODE_ESCROW
+				|| node->escrow_owner != escrow || node->escrow_index != i)
 			ret = -EKEYREVOKED;
 	}
+	if(ret == 0 && escrow->revoked) ret = -EKEYREVOKED;
 	if(ret == 0 && precommit) {
 		ret = precommit(precommit_context);
 		if(ret > 0) ret = -EIO;
 	}
 	if(ret == 0) {
-		if(receive->move_transfer.state == RESOURCE_ACCOUNT_TRANSFER_PREPARED)
-			resource_account_transfer_commit(&receive->move_transfer);
-		for(uint32_t i = 0; i < receive->count; i++) {
-			capability_entry_t *entry = capability_entry_at(table,
-				cap_handle_slot(receive->handles[i]));
-			capability_batch_record_t *record = &transaction->records[i];
-			entry->state = CAP_SLOT_OCCUPIED;
-			capability_node_attach(record->escrow_node, table,
-				cap_handle_slot(receive->handles[i]), entry,
-				record->item.rights, record->item.flags);
-			record->escrow_node = NULL;
+		cap_escrow_pending_begin_locked(escrow, cleanup);
+		if(escrow->move_transfer.state == RESOURCE_ACCOUNT_TRANSFER_PREPARED) {
+			resource_account_transfer_commit_deferred(&escrow->move_transfer);
+			escrow->pending.ticket = escrow->move_transfer;
+			memset(&escrow->move_transfer, 0, sizeof(escrow->move_transfer));
 		}
-		transaction->state = CAP_BATCH_TRANSACTION_CLOSED;
-		transaction->receive_reserved = false;
-		transaction->active_receive = NULL;
-		receive->state = CAP_BATCH_RECEIVE_CLOSED;
+		for(uint32_t i = 0; i < escrow->count; i++) {
+			capability_entry_t *entry = capability_entry_at(table,
+				cap_handle_slot(escrow->handles[i]));
+			cap_escrow_record_t *record = &escrow->records[i];
+			entry->state = CAP_SLOT_OCCUPIED;
+			entry->reserved_owner = NULL;
+			entry->reservation_kind = CAP_RESERVATION_NONE;
+			entry->reserved_index = 0;
+			entry->reservation_charged = false;
+			capability_node_attach(record->node, table,
+				cap_handle_slot(escrow->handles[i]), entry,
+				record->item.rights, record->item.flags);
+			record->node = NULL;
+		}
+		escrow->target_table = NULL;
+		escrow->reservation_count = 0;
+		escrow->active_cookie.value = 0;
+		escrow->state = CAP_ESCROW_RETIRED;
+		escrow->pending.release_authorities = true;
+		escrow->pending.drop_reservation_pin = true;
+		if(escrow->move_source_account) {
+			escrow->pending.source_account = escrow->move_source_account;
+			escrow->pending.source_category = escrow->move_resource_category;
+			escrow->pending.source_count = escrow->move_count;
+			escrow->pending.release_source = true;
+			escrow->move_source_account = NULL;
+		}
 		postcommit(postcommit_context);
 	}
-	ranked_spinlock_release(&table->lock, table_irq_flags);
-	ranked_spinlock_release(&capability_derivation_lock, derivation_irq_flags);
-	if(ret == 0) capability_batch_release_authorities(transaction);
-	if(ret == 0 && transaction->move_source_account) {
-		resource_account_release(transaction->move_source_account);
-		transaction->move_source_account = NULL;
-	}
+	ranked_spinlock_release(&table->lock, table_flags);
+	ranked_spinlock_release(&capability_derivation_lock, flags);
 	return ret;
 }
 
-void capability_batch_discard(capability_batch_transaction_t *transaction) {
-	if(!transaction || transaction->state != CAP_BATCH_TRANSACTION_ESCROW) return;
-	list_node_t cleanup;
-	list_init(&cleanup);
-	irq_flags_t derivation_irq_flags = ranked_spinlock_acquire(
-		&capability_derivation_lock);
-	capability_batch_receive_t *receive = transaction->active_receive;
-	if(receive && receive->state == CAP_BATCH_RECEIVE_RESERVED) {
-		capability_table_t *table = receive->target_table;
-		irq_flags_t table_irq_flags = ranked_spinlock_acquire(&table->lock);
-		for(uint32_t i = 0; i < receive->count; i++) {
-			capability_entry_t *entry = capability_entry_at(table,
-				cap_handle_slot(receive->handles[i]));
-			if(entry && entry->state == CAP_SLOT_RESERVED
-					&& entry->generation
-						== cap_handle_generation(receive->handles[i])) {
-				bool charged = transaction->records[i].item.mode == CAP_BATCH_COPY;
-				capability_release_slot_locked(table, entry, charged);
-			}
+void cap_escrow_discard(cap_escrow_t *escrow,
+		cap_escrow_cleanup_t *cleanup) {
+	if(!escrow || !cleanup) return;
+	irq_flags_t flags = ranked_spinlock_acquire(&capability_derivation_lock);
+	if(escrow->state == CAP_ESCROW_RETIRED) {
+		ranked_spinlock_release(&capability_derivation_lock, flags);
+		return;
+	}
+	if(escrow->state == CAP_ESCROW_RECEIVE_RESERVED) {
+		capability_table_t *table = escrow->target_table;
+		irq_flags_t table_flags = ranked_spinlock_acquire(&table->lock);
+		cap_escrow_abort_reservation_locked(escrow, cleanup);
+		ranked_spinlock_release(&table->lock, table_flags);
+	}
+	if(escrow->state == CAP_ESCROW_PUBLISHED) {
+		cap_escrow_pending_begin_locked(escrow, cleanup);
+		for(uint32_t i = 0; i < escrow->count; i++) {
+			capability_node_t *node = escrow->records[i].node;
+			if(!node || node->location != CAP_NODE_ESCROW
+					|| node->escrow_owner != escrow) continue;
+			node->location = CAP_NODE_NOWHERE;
+			node->escrow_owner = NULL;
+			escrow->records[i].node = NULL;
+			capability_node_schedule_prune(node, &escrow->pending.nodes);
 		}
-		receive->state = CAP_BATCH_RECEIVE_CLOSED;
-		ranked_spinlock_release(&table->lock, table_irq_flags);
+		escrow->state = CAP_ESCROW_RETIRED;
+		escrow->pending.release_authorities = true;
+		if(escrow->move_source_account) {
+			escrow->pending.source_account = escrow->move_source_account;
+			escrow->pending.source_category = escrow->move_resource_category;
+			escrow->pending.source_count = escrow->move_count;
+			escrow->pending.debit_source = true;
+			escrow->pending.release_source = true;
+			escrow->move_source_account = NULL;
+		}
 	}
-	transaction->receive_reserved = false;
-	transaction->active_receive = NULL;
-	for(uint32_t i = 0; i < transaction->count; i++) {
-		capability_node_t *node = transaction->records[i].escrow_node;
-		if(!node || node->location != CAP_NODE_ESCROW
-				|| node->escrow_owner != transaction)
-			continue;
-		node->location = CAP_NODE_NOWHERE;
-		node->escrow_owner = NULL;
-		transaction->records[i].escrow_node = NULL;
-		capability_node_schedule_prune(node, &cleanup);
-	}
-	transaction->state = CAP_BATCH_TRANSACTION_CLOSED;
-	ranked_spinlock_release(&capability_derivation_lock, derivation_irq_flags);
-	if(receive && receive->move_transfer.state
-			== RESOURCE_ACCOUNT_TRANSFER_PREPARED)
-		resource_account_transfer_abort(&receive->move_transfer);
-	if(transaction->move_count && transaction->move_source_account) {
-		if(resource_account_debit(transaction->move_source_account,
-				transaction->move_resource_category,
-				transaction->move_count) != 0)
-			panic("capability: escrow source accounting underflow");
-		resource_account_release(transaction->move_source_account);
-		transaction->move_source_account = NULL;
-	}
-	capability_cleanup_nodes(&cleanup);
-	capability_batch_release_authorities(transaction);
+	ranked_spinlock_release(&capability_derivation_lock, flags);
 }
 
 static uint32_t capability_publication_collect_tables(

@@ -291,9 +291,9 @@ ACTIVE -> DRAINING -> QUIESCENT -> DEAD
 - Process Wait、Experimental Endpoint、active Experimental Device和private Futex blocking waits均已迁移到独立、
   引用计数的wait operation；active legacy formal-wait scheduler path已删除。Waitset已基于该机制实现，scheduler
   不得重新增加对source/deadline/dependency析构的认识。
-- 扩大endpoint capability attachment或增加第二种transport前，必须把当前transport-owned batch
-  transaction迁移为capability-owned opaque escrow object，禁止新增capability node到transport storage
-  的反向裸指针。
+- Endpoint attachment已迁移到capability-owned opaque `cap_escrow`：message只持强引用，derivation node和
+  target reservation不再指向transport或caller storage；receive cookie、reservation pin、MOVE provenance及
+  锁外cleanup token已闭合。旧batch transaction/record/receive类型和兼容API已删除，Endpoint epoch 1 ABI不变。
 - 通用lifetime anchor/death subscription已实现并由Endpoint和Device claim使用；后续owner-bound object必须
   复用该机制，不得恢复object-type-specific process owner list。
 - Phase 3只实现private futex；shared/PI/robust/requeue/wake-op仍未开放。Waitset和Call/Completion是独立

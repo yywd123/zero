@@ -1,6 +1,6 @@
 # Capability 托管对象
 
-状态：`已冻结，等待实现`
+状态：`已实现；ESCROW OWNERSHIP GATE 已关闭`
 
 本文冻结现有Endpoint attachment从transport-owned batch transaction迁移为capability-owned opaque
 escrow object的内部契约。本文中的托管对象、预留固定引用和接收cookie见`../learning/glossary.md`。
@@ -10,9 +10,9 @@ Call增加attachment。
 
 ## 目标与非目标
 
-当前capability lineage node会反向保存Endpoint message内嵌transaction地址，target reservation还会反向保存
-caller-owned receive transaction地址。该布局只能用于当前有界Endpoint，不能成为第二种transport或更宽
-attachment能力的基础。
+迁移前capability lineage node会反向保存Endpoint message内嵌transaction地址，target reservation还会反向保存
+caller-owned receive transaction地址。该阶段性布局只能用于有界Endpoint，不能成为第二种transport或更宽
+attachment能力的基础，现已删除。
 
 本阶段必须完成：
 
@@ -472,3 +472,16 @@ acceptance和page baseline全部通过。
 - revoke路径必须回调Endpoint或取得rank 5 lock；
 - account reference无法移出ranked lock释放；
 - 为保留旧内部API需要形成长期双实现或兼容wrapper。
+
+## 当前验证证据
+
+- 旧`capability_batch_transaction_t`、record、receive和全部旧batch API全仓引用为0，隐藏旧实现已删除。
+- Host：`43/43`测试组通过，覆盖allocation失败、partial COPY publish rollback、revoke、cookie、duplicate
+  reserve、table destroy/discard cleanup合并、reservation metadata和MOVE accounting。
+- Repository static Gate通过，并固定校验Endpoint epoch 1 header SHA-256。
+- GCC和Clang Debug production build通过。
+- Endpoint focused：`2/2`，pages `137/137`。
+- Call focused：`2/2`，pages `137/137`，证明Call路径未引入escrow。
+- Production q35 acceptance smoke通过。
+- Active aggregate使用90秒TCG预算完成`864/864`，pages `137/137`。
+- 三轮设计审查和两轮实现审查最终无correctness blocker。

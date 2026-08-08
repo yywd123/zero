@@ -121,7 +121,7 @@ typedef struct endpoint_receive_result {
 typedef struct endpoint_receive_transaction {
 	endpoint_t *endpoint;
 	endpoint_message_t *message;
-	capability_batch_receive_t capability_receive;
+	cap_escrow_receive_cookie_t capability_cookie;
 	bool active;
 } endpoint_receive_transaction_t;
 
@@ -157,7 +157,7 @@ int endpoint_send(endpoint_t *endpoint, resource_account_t *sender_account,
 int endpoint_send_prepared(endpoint_t *endpoint,
 	resource_account_t *sender_account, size_t sender_message_category,
 	const endpoint_message_header_t *header, const void *payload,
-	uint32_t payload_length, capability_batch_transaction_t *transaction);
+	uint32_t payload_length, cap_escrow_t **escrow);
 
 /* The queue retains its own completion reference on success. */
 int endpoint_call_submit_prepared(endpoint_t *endpoint,

@@ -141,25 +141,29 @@ static int64_t test_capability_probe(void) {
 		.rights = CAP_RIGHT_MEMORY_MAP | CAP_RIGHT_CLOSE,
 		.mode = CAP_BATCH_COPY,
 	};
-	capability_batch_transaction_t reserved_transaction;
-	if(capability_batch_prepare(&reserved_source, &reserved_item, 1,
-			&reserved_transaction) != 0
-			|| capability_batch_commit_send(&reserved_transaction,
-				test_publish_noop, NULL) != 0)
+	cap_escrow_t *reserved_escrow = NULL;
+	cap_escrow_cleanup_t reserved_cleanup = {0};
+	if(cap_escrow_prepare(&reserved_source, &reserved_item, 1,
+			&reserved_escrow) != 0
+			|| cap_escrow_publish(reserved_escrow, test_publish_noop, NULL,
+				&reserved_cleanup) != 0)
 		panic("test: reserved receive escrow failed");
-	capability_batch_receive_t reserved_receive;
+	cap_escrow_cleanup_finish(&reserved_cleanup);
+	cap_escrow_receive_cookie_t reserved_cookie;
 	cap_handle_t reserved_future[CAP_BATCH_MAX_ATTACHMENTS];
-	if(capability_batch_receive_prepare(&reserved_transaction, &reserved_target,
-			&reserved_receive, reserved_future) != 0
+	if(cap_escrow_reserve_receive(reserved_escrow, &reserved_target,
+			&reserved_cookie, reserved_future) != 0
 			|| reserved_target.occupied != 1)
 		panic("test: reserved receive prepare failed");
 	capability_table_destroy(&reserved_target);
-	if(reserved_receive.state != CAP_BATCH_RECEIVE_CLOSED
-			|| reserved_transaction.receive_reserved
-			|| reserved_transaction.active_receive || reserved_target.occupied != 0)
+	if(cap_escrow_validate_receive(reserved_escrow, reserved_cookie) != -ESTALE
+			|| reserved_target.occupied != 0)
 		panic("test: capability destroy did not abort reserved receive");
 	printk("test: capability RESERVED teardown verified\n");
-	capability_batch_discard(&reserved_transaction);
+	reserved_cleanup = (cap_escrow_cleanup_t){0};
+	cap_escrow_discard(reserved_escrow, &reserved_cleanup);
+	cap_escrow_cleanup_finish(&reserved_cleanup);
+	cap_escrow_put(reserved_escrow);
 	capability_table_destroy(&reserved_source);
 	memory_slice_destroy(reserved_slice);
 	kobject_put(&reserved_parent->object);

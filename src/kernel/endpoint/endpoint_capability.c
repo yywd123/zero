@@ -330,25 +330,25 @@ static void endpoint_syscall_finish_token(wait_token_object_t *token, int ret) {
 	(void)wait_token_object_finish(token, result);
 }
 
-static int endpoint_syscall_transaction_slice_bytes(
-		const capability_batch_transaction_t *transaction, uint64_t *out_bytes) {
+static int endpoint_syscall_escrow_slice_bytes(const cap_escrow_t *escrow,
+		uint64_t *out_bytes) {
 	uint64_t bytes = 0;
-	for(uint32_t i = 0; i < transaction->count; i++) {
-		memory_slice_t *slice = container_of(
-			transaction->records[i].authority.object, memory_slice_t, object);
-		if(slice->length > UINT64_MAX - bytes) return -EOVERFLOW;
-		bytes += slice->length;
+	for(uint32_t i = 0; i < cap_escrow_count(escrow); i++) {
+		uint64_t length;
+		int ret = cap_escrow_memory_slice_length(escrow, i, &length);
+		if(ret != 0) return ret;
+		if(length > UINT64_MAX - bytes) return -EOVERFLOW;
+		bytes += length;
 	}
 	*out_bytes = bytes;
 	return 0;
 }
 
 static int endpoint_syscall_freeze_authorities(
-		const capability_batch_transaction_t *transaction,
+		const cap_escrow_t *escrow,
 		capability_authority_ref_t frozen[ENDPOINT_MAX_ATTACHMENTS]) {
-	for(uint32_t i = 0; i < transaction->count; i++) {
-		frozen[i] = transaction->records[i].authority;
-		if(!kobject_try_get(frozen[i].object)) {
+	for(uint32_t i = 0; i < cap_escrow_count(escrow); i++) {
+		if(cap_escrow_item_authority_acquire(escrow, i, &frozen[i]) != 0) {
 			for(uint32_t prior = 0; prior < i; prior++)
 				capability_authority_ref_release(&frozen[prior]);
 			return -EPIPE;
@@ -576,11 +576,11 @@ int64_t endpoint_capability_send_syscall(process_t *process,
 	capability_authority_ref_t frozen[ENDPOINT_MAX_ATTACHMENTS] = {0};
 	bool authorities_frozen = false;
 	while(ret == 0) {
-		capability_batch_transaction_t transaction = {0};
+		cap_escrow_t *escrow = NULL;
 		uint64_t slice_bytes = 0;
 		if(descriptor->attachment_count != 0) {
-			ret = capability_batch_prepare(&process->capabilities, items,
-				descriptor->attachment_count, &transaction);
+			ret = cap_escrow_prepare(&process->capabilities, items,
+				descriptor->attachment_count, &escrow);
 			if(ret != 0 && authorities_frozen) {
 				for(uint32_t i = 0; i < descriptor->attachment_count; i++) {
 					int frozen_ret = capability_authority_validate_frozen(
@@ -593,32 +593,39 @@ int64_t endpoint_capability_send_syscall(process_t *process,
 			}
 			if(ret == 0 && authorities_frozen) {
 				for(uint32_t i = 0; i < descriptor->attachment_count; i++) {
-					if(transaction.records[i].authority.object
-							!= frozen[i].object
-							|| transaction.records[i].authority.incarnation
-								!= frozen[i].incarnation) {
+					capability_authority_ref_t current = {0};
+					int acquire_ret = cap_escrow_item_authority_acquire(escrow,
+						i, &current);
+					if(acquire_ret != 0 || current.object != frozen[i].object
+							|| current.incarnation != frozen[i].incarnation) {
+						capability_authority_ref_release(&current);
 						ret = -EKEYREVOKED;
 						break;
 					}
+					capability_authority_ref_release(&current);
 				}
 			}
-			if(ret == 0) ret = endpoint_syscall_transaction_slice_bytes(
-				&transaction, &slice_bytes);
+			if(ret == 0) ret = endpoint_syscall_escrow_slice_bytes(escrow,
+				&slice_bytes);
 			if(ret == 0 && !authorities_frozen) {
-				ret = endpoint_syscall_freeze_authorities(&transaction, frozen);
+				ret = endpoint_syscall_freeze_authorities(escrow, frozen);
 				authorities_frozen = ret == 0;
 			}
 		}
 		if(ret == 0 && descriptor->attachment_count != 0)
 			ret = endpoint_send_prepared(endpoint, process->resource_account,
 				PROCESS_RESOURCE_QUEUED_MESSAGE, &message_header, payload,
-				descriptor->inline_length, &transaction);
+				descriptor->inline_length, &escrow);
 		else if(ret == 0)
 			ret = endpoint_send(endpoint, process->resource_account,
 				PROCESS_RESOURCE_QUEUED_MESSAGE, &message_header, payload,
 				descriptor->inline_length);
-		if(transaction.state == CAP_BATCH_TRANSACTION_PREPARED)
-			capability_batch_abort(&transaction);
+		if(escrow) {
+			cap_escrow_cleanup_t cleanup = {0};
+			cap_escrow_abort(escrow, &cleanup);
+			cap_escrow_cleanup_finish(&cleanup);
+			cap_escrow_put(escrow);
+		}
 		if(ret != -EAGAIN || !blocking) break;
 		if(descriptor->deadline_ns != UINT64_MAX
 				&& clocksource_ns() >= descriptor->deadline_ns) {

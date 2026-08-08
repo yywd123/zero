@@ -78,9 +78,9 @@ abort reply publication、保留request并保持descriptor不变；abort后同�
 
 ## Attachment Gate
 
-Call首版禁止attachments。扩大request/reply attachment前，必须先完成capability-owned opaque escrow，
-不能在Endpoint transport storage中新增capability lineage裸指针，也不能复制现有transport-owned batch
-transaction形成第二套异步ownership模型。
+Call首版禁止attachments。Capability-owned opaque escrow前置ownership Gate已经关闭，但这不自动开放Call
+request/reply attachments；未来仍需独立冻结request/reply terminal race、cycle、accounting和wire layout，并复用
+现有`cap_escrow`，不得形成第二套异步ownership模型。
 
 ## Current Core Evidence
 

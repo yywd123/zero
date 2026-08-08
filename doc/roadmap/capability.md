@@ -443,14 +443,12 @@ ESCROW(message, attachment index)
 
 ### Escrow Ownership 收敛 Gate
 
-状态：`REQUIRED BEFORE EXPANSION`
+状态：`IMPLEMENTED`
 
-当前Phase 3 endpoint实现允许capability lineage node记录transport-owned batch transaction地址，
-以完成revoke、discard和receive commit的原子协议。该布局只允许作为现有bounded endpoint attachment
-的阶段性实现，不能扩展为通用transport contract。
+当前Endpoint attachment已经迁移到capability层拥有的opaque、引用计数`cap_escrow`。Transport不再内嵌
+capability record，lineage node和target reservation也不再反向指向Endpoint message或caller receive storage。
 
-在增加第二种capability transport、扩大attachment类型、实现异步receive reservation或多跳转发前，
-必须改为capability层拥有的opaque、引用计数escrow object：
+当前实现满足：
 
 - transport只保存`cap_escrow`引用，不暴露或内嵌capability record布局。
 - derivation node不得反向保存指向endpoint/message storage的裸指针。
@@ -458,8 +456,8 @@ ESCROW(message, attachment index)
 - transport publication callback不得在全局derivation lock下执行可能失败或获取未知锁的操作。
 - accounting provenance和MOVE transfer reservation由escrow/accounting ticket拥有，不扩散到transport。
 
-该重构不要求改变当前Experimental Endpoint epoch 1 descriptor；若最终需要不兼容ABI变化则推进epoch。它是
-扩大capability IPC能力的实现Gate。
+该重构没有改变Experimental Endpoint epoch 1 descriptor。它只关闭ownership前置Gate；第二种transport、
+attachment类型扩展、异步receive reservation或多跳转发仍需各自的语义、cycle和ABI评审。
 
 ### Owner-Death Lifetime Anchor
 

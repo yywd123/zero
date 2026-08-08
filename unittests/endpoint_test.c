@@ -24,6 +24,9 @@ static size_t endpoint_allocations;
 static size_t endpoint_frees;
 static size_t allocation_fail_after = SIZE_MAX;
 static pthread_mutex_t endpoint_test_lock = PTHREAD_MUTEX_INITIALIZER;
+static _Thread_local uint32_t endpoint_lock_depth;
+static bool escrow_cleanup_finish_called;
+static bool escrow_cleanup_finish_outside_endpoint_lock;
 
 extern void *capability_host_allocate(size_t size);
 extern void capability_host_free(void *allocation);
@@ -45,10 +48,17 @@ void endpoint_host_free(void *allocation) {
 
 void endpoint_host_lock(void) {
 	if(pthread_mutex_lock(&endpoint_test_lock) != 0) abort();
+	endpoint_lock_depth++;
 }
 
 void endpoint_host_unlock(void) {
+	endpoint_lock_depth--;
 	if(pthread_mutex_unlock(&endpoint_test_lock) != 0) abort();
+}
+
+static void endpoint_test_escrow_cleanup_finish(void) {
+	escrow_cleanup_finish_called = true;
+	escrow_cleanup_finish_outside_endpoint_lock = endpoint_lock_depth == 0;
 }
 
 static void test_account_release(resource_account_t *base) {
@@ -138,6 +148,14 @@ static capability_batch_item_t endpoint_test_attachment(cap_handle_t source,
 		.flags = 0,
 		.mode = mode,
 	};
+}
+
+static void endpoint_test_escrow_abort_put(cap_escrow_t **escrow) {
+	cap_escrow_cleanup_t cleanup = {0};
+	cap_escrow_abort(*escrow, &cleanup);
+	cap_escrow_cleanup_finish(&cleanup);
+	cap_escrow_put(*escrow);
+	*escrow = NULL;
 }
 
 static int endpoint_test_call_lookup(capability_table_t *table,
@@ -638,8 +656,8 @@ static bool endpoint_attachment_transaction_test(void) {
 		endpoint_test_attachment(copy_handle, CAP_BATCH_COPY),
 		endpoint_test_attachment(move_handle, CAP_BATCH_MOVE),
 	};
-	capability_batch_transaction_t send;
-	TEST_CHECK(capability_batch_prepare(&source, items, 2, &send) == 0);
+	cap_escrow_t *send = NULL;
+	TEST_CHECK(cap_escrow_prepare(&source, items, 2, &send) == 0);
 	endpoint_message_header_t header = {
 		.transaction_tag = 41,
 		.user_cookie = 42,
@@ -647,7 +665,7 @@ static bool endpoint_attachment_transaction_test(void) {
 	};
 	TEST_CHECK(endpoint_send_prepared(endpoint, &sender.account, TEST_QUEUED,
 		&header, "data", 4, &send) == 0);
-	TEST_CHECK(send.state == CAP_BATCH_TRANSACTION_CLOSED);
+	TEST_CHECK(send == NULL);
 	TEST_CHECK(endpoint_test_slice_lookup(&source, copy_handle) == 0);
 	TEST_CHECK(endpoint_test_slice_lookup(&source, move_handle) != 0);
 	endpoint_inspect_t inspect;
@@ -660,14 +678,14 @@ static bool endpoint_attachment_transaction_test(void) {
 		source_flags, &extra_handle) == 0);
 	capability_batch_item_t extra = endpoint_test_attachment(extra_handle,
 		CAP_BATCH_COPY);
-	capability_batch_transaction_t capacity_send;
-	TEST_CHECK(capability_batch_prepare(&source, &extra, 1,
+	cap_escrow_t *capacity_send = NULL;
+	TEST_CHECK(cap_escrow_prepare(&source, &extra, 1,
 		&capacity_send) == 0);
 	TEST_CHECK(endpoint_send_prepared(endpoint, &sender.account, TEST_QUEUED,
 		&header, NULL, 0, &capacity_send) == -EAGAIN);
-	TEST_CHECK(capacity_send.state == CAP_BATCH_TRANSACTION_PREPARED);
+	TEST_CHECK(capacity_send != NULL);
 	TEST_CHECK(endpoint_test_slice_lookup(&source, extra_handle) == 0);
-	capability_batch_abort(&capacity_send);
+	endpoint_test_escrow_abort_put(&capacity_send);
 
 	endpoint_test_slice_t oversized_slice;
 	endpoint_test_slice_init(&oversized_slice, 4 * MEM_4K);
@@ -676,13 +694,13 @@ static bool endpoint_attachment_transaction_test(void) {
 		source_rights, source_flags, &oversized_handle) == 0);
 	capability_batch_item_t oversized = endpoint_test_attachment(
 		oversized_handle, CAP_BATCH_COPY);
-	capability_batch_transaction_t oversized_send;
-	TEST_CHECK(capability_batch_prepare(&source, &oversized, 1,
+	cap_escrow_t *oversized_send = NULL;
+	TEST_CHECK(cap_escrow_prepare(&source, &oversized, 1,
 		&oversized_send) == 0);
 	TEST_CHECK(endpoint_send_prepared(endpoint, &sender.account, TEST_QUEUED,
 		&header, NULL, 0, &oversized_send) == -EMSGSIZE);
-	TEST_CHECK(oversized_send.state == CAP_BATCH_TRANSACTION_PREPARED);
-	capability_batch_abort(&oversized_send);
+	TEST_CHECK(oversized_send != NULL);
+	endpoint_test_escrow_abort_put(&oversized_send);
 
 	capability_table_t tiny_target;
 	capability_table_init(&tiny_target, 1);
@@ -738,6 +756,65 @@ static bool endpoint_attachment_transaction_test(void) {
 	return true;
 }
 
+static bool endpoint_partial_copy_publish_failure_test(void) {
+	size_t releases = 0;
+	test_account_t account;
+	TEST_CHECK(account_init(&account, &releases, UINT64_MAX, UINT64_MAX));
+	endpoint_limits_t limits = {
+		.queue_depth = 1,
+		.maximum_attachments = 2,
+		.maximum_queued_slice_bytes = 2 * MEM_4K,
+		.maximum_slice_bytes_per_message = 2 * MEM_4K,
+	};
+	endpoint_t *endpoint = NULL;
+	TEST_CHECK(endpoint_create(&account.account, TEST_FIXED, TEST_QUEUED,
+		&limits, &endpoint) == 0);
+	capability_table_t source;
+	capability_table_init(&source, 300);
+	endpoint_test_slice_t first;
+	endpoint_test_slice_t second;
+	endpoint_test_slice_init(&first, MEM_4K);
+	endpoint_test_slice_init(&second, MEM_4K);
+	const uint64_t rights = CAP_RIGHT_MEMORY_MAP | CAP_RIGHT_DUPLICATE
+		| CAP_RIGHT_CLOSE;
+	const uint32_t flags = CAP_ENTRY_DELEGATABLE;
+	cap_handle_t first_handle;
+	cap_handle_t second_handle;
+	TEST_CHECK(capability_install(&source, &first.slice.object, rights, flags,
+		&first_handle) == 0);
+	TEST_CHECK(capability_install(&source, &second.slice.object, rights, flags,
+		&second_handle) == 0);
+	cap_handle_t duplicate;
+	for(uint32_t i = 1; i < CAP_AUTHORITY_MAX_NODES - 1; i++)
+		TEST_CHECK(capability_duplicate(&source, second_handle, rights, flags,
+			&duplicate) == 0);
+	capability_batch_item_t items[] = {
+		endpoint_test_attachment(first_handle, CAP_BATCH_COPY),
+		endpoint_test_attachment(second_handle, CAP_BATCH_COPY),
+	};
+	cap_escrow_t *escrow = NULL;
+	TEST_CHECK(cap_escrow_prepare(&source, items, 2, &escrow) == 0);
+	TEST_CHECK(capability_duplicate(&source, second_handle, rights, flags,
+		&duplicate) == 0);
+	escrow_cleanup_finish_called = false;
+	escrow_cleanup_finish_outside_endpoint_lock = false;
+	TEST_CHECK(endpoint_send_prepared(endpoint, &account.account, TEST_QUEUED,
+		&(endpoint_message_header_t){0}, NULL, 0, &escrow) == -EDQUOT);
+	TEST_CHECK(escrow != NULL && escrow_cleanup_finish_called
+		&& escrow_cleanup_finish_outside_endpoint_lock);
+	endpoint_inspect_t inspect;
+	TEST_CHECK(endpoint_inspect(endpoint, &inspect) == 0
+		&& inspect.queue_count == 0);
+	endpoint_test_escrow_abort_put(&escrow);
+	capability_table_destroy(&source);
+	endpoint_put(endpoint);
+	resource_account_release(&account.account);
+	kobject_put(&first.slice.object);
+	kobject_put(&second.slice.object);
+	TEST_CHECK(first.releases == 1 && second.releases == 1 && releases == 1);
+	return true;
+}
+
 static bool endpoint_discard_move_test(void) {
 	size_t releases = 0;
 	test_account_t account;
@@ -764,8 +841,8 @@ static bool endpoint_discard_move_test(void) {
 		CAP_ENTRY_TRANSFERABLE, &handle) == 0);
 	capability_batch_item_t item = endpoint_test_attachment(handle,
 		CAP_BATCH_MOVE);
-	capability_batch_transaction_t send;
-	TEST_CHECK(capability_batch_prepare(&source, &item, 1, &send) == 0);
+	cap_escrow_t *send = NULL;
+	TEST_CHECK(cap_escrow_prepare(&source, &item, 1, &send) == 0);
 	TEST_CHECK(endpoint_send_prepared(endpoint, &account.account, TEST_QUEUED,
 		&(endpoint_message_header_t){0}, NULL, 0, &send) == 0);
 	TEST_CHECK(endpoint_test_slice_lookup(&source, handle) != 0);
@@ -837,8 +914,8 @@ static bool endpoint_move_accounting_test(void) {
 		CAP_ENTRY_TRANSFERABLE, &handle) == 0);
 	capability_batch_item_t item = endpoint_test_attachment(handle,
 		CAP_BATCH_MOVE);
-	capability_batch_transaction_t send;
-	TEST_CHECK(capability_batch_prepare(&source, &item, 1, &send) == 0);
+	cap_escrow_t *send = NULL;
+	TEST_CHECK(cap_escrow_prepare(&source, &item, 1, &send) == 0);
 	TEST_CHECK(endpoint_send_prepared(endpoint, &endpoint_account.account,
 		TEST_QUEUED, &(endpoint_message_header_t){0}, NULL, 0, &send) == 0);
 	TEST_CHECK(account_usage(&root.account, TEST_FIXED) == 1
@@ -984,6 +1061,7 @@ bool endpoint_test(void) {
 		.free = capability_host_free,
 		.lock = capability_host_lock,
 		.unlock = capability_host_unlock,
+		.escrow_cleanup_finish = endpoint_test_escrow_cleanup_finish,
 	};
 	const wait_operation_test_backend_t wait_operation_backend = {
 		.allocate = endpoint_host_allocate,
@@ -997,6 +1075,7 @@ bool endpoint_test(void) {
 	TEST_CHECK(endpoint_shutdown_and_inspect_test());
 	TEST_CHECK(endpoint_accounting_and_lifecycle_test());
 	TEST_CHECK(endpoint_attachment_transaction_test());
+	TEST_CHECK(endpoint_partial_copy_publish_failure_test());
 	TEST_CHECK(endpoint_discard_move_test());
 	TEST_CHECK(endpoint_move_accounting_test());
 	TEST_CHECK(endpoint_call_transaction_test());

@@ -53,8 +53,8 @@ static_assert(ZERO_EXPERIMENTAL_CONSTRUCTION_PROCESS_RIGHT_WAIT == BIT(38));
 typedef uint64_t cap_handle_t;
 
 struct capability_node;
-struct capability_batch_receive;
 struct capability_publication_reservation_set;
+typedef struct cap_escrow cap_escrow_t;
 
 typedef enum {
 	CAP_RESERVATION_NONE,
@@ -112,6 +112,20 @@ typedef struct capability_batch_item {
 	capability_batch_mode_t mode;
 } capability_batch_item_t;
 
+typedef struct cap_escrow_receive_cookie {
+	uint64_t value;
+} cap_escrow_receive_cookie_t;
+
+typedef struct cap_escrow_item_result {
+	uint64_t rights;
+	uint32_t flags;
+} cap_escrow_item_result_t;
+
+typedef struct cap_escrow_cleanup {
+	cap_escrow_t *owner;
+	uint64_t generation;
+} cap_escrow_cleanup_t;
+
 /*
  * Stable object authority reference plus a non-reused derivation-tree
  * incarnation. It keeps the object alive, not a table slot or node location.
@@ -150,50 +164,6 @@ typedef struct capability_dependency {
 	capability_dependency_mode_t mode;
 	bool attached;
 } capability_dependency_t;
-
-typedef enum {
-	CAP_BATCH_TRANSACTION_EMPTY,
-	CAP_BATCH_TRANSACTION_PREPARED,
-	CAP_BATCH_TRANSACTION_COMMITTING,
-	CAP_BATCH_TRANSACTION_ESCROW,
-	CAP_BATCH_TRANSACTION_CLOSED,
-} capability_batch_transaction_state_t;
-
-typedef struct capability_batch_record {
-	capability_batch_item_t item;
-	capability_authority_ref_t authority;
-	struct capability_node *source_node;
-	struct capability_node *allocated_node;
-	struct capability_node *escrow_node;
-} capability_batch_record_t;
-
-/* The address of a transaction must remain stable while its state is ESCROW. */
-typedef struct capability_batch_transaction {
-	capability_table_t *source_table;
-	struct resource_account *move_source_account;
-	size_t move_resource_category;
-	uint32_t move_count;
-	uint32_t count;
-	capability_batch_transaction_state_t state;
-	bool receive_reserved;
-	struct capability_batch_receive *active_receive;
-	capability_batch_record_t records[CAP_BATCH_MAX_ATTACHMENTS];
-} capability_batch_transaction_t;
-
-typedef enum {
-	CAP_BATCH_RECEIVE_EMPTY,
-	CAP_BATCH_RECEIVE_RESERVED,
-	CAP_BATCH_RECEIVE_CLOSED,
-} capability_batch_receive_state_t;
-
-typedef struct capability_batch_receive {
-	capability_batch_transaction_t *transaction;
-	capability_table_t *target_table;
-	resource_account_transfer_ticket_t move_transfer;
-	uint32_t count;
-	capability_batch_receive_state_t state;
-	cap_handle_t handles[CAP_BATCH_MAX_ATTACHMENTS];
-} capability_batch_receive_t;
 
 /* Called exactly at commit while capability locks are held; it must not fail. */
 typedef void (*capability_batch_publish_t)(void *context);
@@ -389,40 +359,49 @@ int capability_authority_validate_frozen(capability_table_t *table,
  * validates and retains stable
  * authority references but does not alter source entries or derivation links.
  */
-int capability_batch_prepare(capability_table_t *source_table,
+int cap_escrow_prepare(capability_table_t *source_table,
 	const capability_batch_item_t *items, uint32_t count,
-	capability_batch_transaction_t *transaction);
-void capability_batch_abort(capability_batch_transaction_t *transaction);
-/* Relocate a PREPARED transaction before escrow nodes retain its address. */
-int capability_batch_take_prepared(capability_batch_transaction_t *destination,
-	capability_batch_transaction_t *source);
+	cap_escrow_t **out_escrow);
+void cap_escrow_abort(cap_escrow_t *escrow, cap_escrow_cleanup_t *cleanup);
+void cap_escrow_put(cap_escrow_t *escrow);
+void cap_escrow_cleanup_finish(cap_escrow_cleanup_t *cleanup);
+uint32_t cap_escrow_count(const cap_escrow_t *escrow);
+int cap_escrow_item_result(const cap_escrow_t *escrow, uint32_t index,
+	cap_escrow_item_result_t *out_result);
+int cap_escrow_memory_slice_length(const cap_escrow_t *escrow,
+	uint32_t index, uint64_t *out_length);
+int cap_escrow_item_authority_acquire(const cap_escrow_t *escrow,
+	uint32_t index, capability_authority_ref_t *out_ref);
 /*
  * COPY children and MOVE nodes become ESCROW atomically with publish().
  * A caller integrating an endpoint should hold its lower-ranked queue lock
  * before entering this function; publish must only publish pre-reserved state.
  */
-int capability_batch_commit_send(capability_batch_transaction_t *transaction,
-	capability_batch_publish_t publish, void *context);
+int cap_escrow_publish(cap_escrow_t *escrow,
+	capability_batch_publish_t publish, void *context,
+	cap_escrow_cleanup_t *cleanup);
 
 /* Reserve target slots and expose their future handles; lookup cannot observe them. */
-int capability_batch_receive_prepare(capability_batch_transaction_t *transaction,
-	capability_table_t *target_table, capability_batch_receive_t *receive,
+int cap_escrow_reserve_receive(cap_escrow_t *escrow,
+	capability_table_t *target_table,
+	cap_escrow_receive_cookie_t *out_cookie,
 	cap_handle_t out_handles[CAP_BATCH_MAX_ATTACHMENTS]);
-void capability_batch_receive_abort(capability_batch_receive_t *receive);
-/* Compatibility path with no fallible precommit callback. */
-int capability_batch_receive_commit(capability_batch_receive_t *receive,
-	capability_batch_publish_t publish, void *context);
+int cap_escrow_validate_receive(cap_escrow_t *escrow,
+	cap_escrow_receive_cookie_t cookie);
+int cap_escrow_abort_receive(cap_escrow_t *escrow,
+	cap_escrow_receive_cookie_t cookie, cap_escrow_cleanup_t *cleanup);
 /*
  * Precommit runs after all fallible validation while future handles remain
  * reserved. Once it publishes external output it must return success; only
  * non-failing accounting, capability mutation and postcommit follow.
  */
-int capability_batch_receive_commit_phased(
-	capability_batch_receive_t *receive, capability_precommit_t precommit,
+int cap_escrow_install_receive(cap_escrow_t *escrow,
+	cap_escrow_receive_cookie_t cookie, capability_precommit_t precommit,
 	void *precommit_context, capability_batch_publish_t postcommit,
-	void *postcommit_context);
+	void *postcommit_context, cap_escrow_cleanup_t *cleanup);
 /* Close every remaining escrow authority, with close-like descendant semantics. */
-void capability_batch_discard(capability_batch_transaction_t *transaction);
+void cap_escrow_discard(cap_escrow_t *escrow,
+	cap_escrow_cleanup_t *cleanup);
 
 void capability_publication_reservation_set_init(
 	capability_publication_reservation_set_t *set);
@@ -485,6 +464,8 @@ typedef struct capability_test_backend {
 	void (*free)(void *allocation);
 	void (*lock)(void);
 	void (*unlock)(void);
+	void (*escrow_cleanup_interleave)(cap_escrow_t *escrow);
+	void (*escrow_cleanup_finish)(void);
 } capability_test_backend_t;
 void capability_set_test_backend(const capability_test_backend_t *backend);
 #endif

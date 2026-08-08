@@ -34,7 +34,7 @@ struct endpoint_message {
 	endpoint_message_kind_t kind;
 	call_completion_t *completion;
 	endpoint_call_receive_transaction_t *active_call_receive;
-	capability_batch_transaction_t capabilities;
+	cap_escrow_t *escrow;
 	uint8_t payload[];
 };
 
@@ -218,10 +218,12 @@ static void endpoint_account_debit(resource_account_t *account,
 }
 
 static void endpoint_message_destroy(endpoint_message_t *message) {
-	if(message->capabilities.state == CAP_BATCH_TRANSACTION_ESCROW)
-		capability_batch_discard(&message->capabilities);
-	else if(message->capabilities.state == CAP_BATCH_TRANSACTION_PREPARED)
-		capability_batch_abort(&message->capabilities);
+	if(message->escrow) {
+		cap_escrow_cleanup_t cleanup = {0};
+		cap_escrow_discard(message->escrow, &cleanup);
+		cap_escrow_cleanup_finish(&cleanup);
+		cap_escrow_put(message->escrow);
+	}
 	if(message->completion) call_completion_put(message->completion);
 	endpoint_account_debit(message->owner_account, message->owner_category,
 		message->charge);
@@ -246,7 +248,11 @@ static void endpoint_message_list_release(endpoint_message_t *messages) {
 		endpoint_message_t *next = messages->discard_next;
 		if(messages->kind == ENDPOINT_MESSAGE_CALL)
 			(void)call_completion_server_dead(messages->completion);
-		else capability_batch_discard(&messages->capabilities);
+		else if(messages->escrow) {
+			cap_escrow_cleanup_t cleanup = {0};
+			cap_escrow_discard(messages->escrow, &cleanup);
+			cap_escrow_cleanup_finish(&cleanup);
+		}
 		endpoint_message_put(messages);
 		messages = next;
 	}
@@ -262,9 +268,6 @@ static endpoint_message_t *endpoint_detach_messages_locked(
 				&& message->active_call_receive)
 			capability_publication_abort(
 				&message->active_call_receive->reply_publication, -EPIPE);
-		else if(message->capabilities.active_receive)
-			capability_batch_receive_abort(
-				message->capabilities.active_receive);
 		endpoint->ring[endpoint->head] = NULL;
 		endpoint->head = (endpoint->head + 1) % endpoint->queue_depth;
 		endpoint->count--;
@@ -381,6 +384,7 @@ int endpoint_create(resource_account_t *owner_account,
 typedef struct endpoint_send_publish {
 	endpoint_t *endpoint;
 	endpoint_message_t *message;
+	cap_escrow_t **escrow_owner;
 } endpoint_send_publish_t;
 
 static void endpoint_send_publish(void *context) {
@@ -393,22 +397,24 @@ static void endpoint_send_publish(void *context) {
 	endpoint->queued_inline_bytes += message->payload_length;
 	endpoint->queued_slice_bytes += message->slice_bytes;
 	endpoint->state_sequence++;
+	if(publish->escrow_owner) {
+		message->escrow = *publish->escrow_owner;
+		*publish->escrow_owner = NULL;
+	}
 }
 
-static int endpoint_transaction_slice_bytes(
-		capability_batch_transaction_t *transaction, uint64_t *out_bytes) {
-	if(!transaction || transaction->state != CAP_BATCH_TRANSACTION_PREPARED
-			|| transaction->count == 0
-			|| transaction->count > ENDPOINT_MAX_ATTACHMENTS)
+static int endpoint_escrow_slice_bytes(cap_escrow_t *escrow,
+		uint64_t *out_bytes) {
+	uint32_t count = cap_escrow_count(escrow);
+	if(!escrow || count == 0 || count > ENDPOINT_MAX_ATTACHMENTS)
 		return -EINVAL;
 	uint64_t bytes = 0;
-	for(uint32_t i = 0; i < transaction->count; i++) {
-		kobject_t *object = transaction->records[i].authority.object;
-		if(!object || object->type != KOBJECT_TYPE_MEMORY_SLICE)
-			return -EINVAL;
-		memory_slice_t *slice = container_of(object, memory_slice_t, object);
-		if(slice->length > UINT64_MAX - bytes) return -EOVERFLOW;
-		bytes += slice->length;
+	for(uint32_t i = 0; i < count; i++) {
+		uint64_t length;
+		int ret = cap_escrow_memory_slice_length(escrow, i, &length);
+		if(ret != 0) return ret;
+		if(length > UINT64_MAX - bytes) return -EOVERFLOW;
+		bytes += length;
 	}
 	*out_bytes = bytes;
 	return 0;
@@ -418,7 +424,7 @@ static int endpoint_send_internal(endpoint_t *endpoint,
 		resource_account_t *sender_account,
 		size_t sender_message_category, const endpoint_message_header_t *header,
 		const void *payload, uint32_t payload_length,
-		capability_batch_transaction_t *transaction) {
+		cap_escrow_t **escrow_owner) {
 	if(!endpoint || !sender_account || !header
 			|| (payload_length != 0 && !payload))
 		return -EINVAL;
@@ -430,13 +436,13 @@ static int endpoint_send_internal(endpoint_t *endpoint,
 	}
 	uint32_t attachment_count = 0;
 	uint64_t slice_bytes = 0;
-	if(transaction) {
-		int ret = endpoint_transaction_slice_bytes(transaction, &slice_bytes);
+	if(escrow_owner && *escrow_owner) {
+		int ret = endpoint_escrow_slice_bytes(*escrow_owner, &slice_bytes);
 		if(ret != 0) {
 			endpoint_object_put(endpoint);
 			return ret;
 		}
-		attachment_count = transaction->count;
+		attachment_count = cap_escrow_count(*escrow_owner);
 		if(attachment_count > endpoint->maximum_attachments
 				|| slice_bytes > endpoint->maximum_slice_bytes_per_message) {
 			endpoint_object_put(endpoint);
@@ -494,20 +500,11 @@ static int endpoint_send_internal(endpoint_t *endpoint,
 	message->kind = ENDPOINT_MESSAGE_DATAGRAM;
 	message->completion = NULL;
 	message->active_call_receive = NULL;
-	memset(&message->capabilities, 0, sizeof(message->capabilities));
+	message->escrow = NULL;
 	if(payload_length != 0)
 		memcpy(message->payload, payload, payload_length);
-	if(transaction) {
-		ret = capability_batch_take_prepared(&message->capabilities,
-			transaction);
-		if(ret != 0) {
-			endpoint_message_put(message);
-			endpoint_object_put(endpoint);
-			return ret;
-		}
-	}
-
 	endpoint_wake_batch_t wakes = {.result = WAIT_RESULT_CONDITION};
+	cap_escrow_cleanup_t send_cleanup = {0};
 	irq_flags_t flags = endpoint_lock(endpoint);
 	if(endpoint->state_flags
 			& (ENDPOINT_STATE_SEND_CLOSED | ENDPOINT_STATE_RECEIVE_CLOSED))
@@ -519,13 +516,14 @@ static int endpoint_send_internal(endpoint_t *endpoint,
 				- endpoint->queued_slice_bytes)
 		ret = -EAGAIN;
 	else {
-		if(transaction) {
+		if(escrow_owner && *escrow_owner) {
 			endpoint_send_publish_t publish = {
 				.endpoint = endpoint,
 				.message = message,
+				.escrow_owner = escrow_owner,
 			};
-			ret = capability_batch_commit_send(&message->capabilities,
-				endpoint_send_publish, &publish);
+			ret = cap_escrow_publish(*escrow_owner, endpoint_send_publish,
+				&publish, &send_cleanup);
 		} else {
 			endpoint_send_publish(&(endpoint_send_publish_t) {
 				.endpoint = endpoint,
@@ -537,14 +535,9 @@ static int endpoint_send_internal(endpoint_t *endpoint,
 		if(ret == 0) endpoint_collect_receive_locked(endpoint, &wakes);
 	}
 	endpoint_unlock(endpoint, flags);
+	cap_escrow_cleanup_finish(&send_cleanup);
 	endpoint_wake_batch_run(&wakes);
 
-	if(message && transaction
-			&& message->capabilities.state == CAP_BATCH_TRANSACTION_PREPARED) {
-		int take_ret = capability_batch_take_prepared(transaction,
-			&message->capabilities);
-		if(take_ret != 0) panic("endpoint: prepared transaction return failed");
-	}
 	if(message) endpoint_message_put(message);
 	endpoint_object_put(endpoint);
 	return ret;
@@ -560,10 +553,10 @@ int endpoint_send(endpoint_t *endpoint, resource_account_t *sender_account,
 int endpoint_send_prepared(endpoint_t *endpoint,
 		resource_account_t *sender_account, size_t sender_message_category,
 		const endpoint_message_header_t *header, const void *payload,
-		uint32_t payload_length, capability_batch_transaction_t *transaction) {
-	if(!transaction) return -EINVAL;
+		uint32_t payload_length, cap_escrow_t **escrow) {
+	if(!escrow || !*escrow) return -EINVAL;
 	return endpoint_send_internal(endpoint, sender_account,
-		sender_message_category, header, payload, payload_length, transaction);
+		sender_message_category, header, payload, payload_length, escrow);
 }
 
 int endpoint_call_submit_prepared(endpoint_t *endpoint,
@@ -708,25 +701,26 @@ int endpoint_receive_prepare(endpoint_t *endpoint,
 
 	cap_handle_t handles[ENDPOINT_MAX_ATTACHMENTS] = {0};
 	if(ret == 0 && message->attachment_count != 0)
-		ret = capability_batch_receive_prepare(&message->capabilities,
-			target_table, &transaction->capability_receive, handles);
+		ret = cap_escrow_reserve_receive(message->escrow, target_table,
+			&transaction->capability_cookie, handles);
 	if(ret == 0) {
 		flags = endpoint_lock(endpoint);
 		if(endpoint->state_flags & ENDPOINT_STATE_RECEIVE_CLOSED
 				|| endpoint->count == 0 || endpoint->ring[endpoint->head] != message
 				|| !message->receive_reserved
 				|| (message->attachment_count != 0
-					&& transaction->capability_receive.state
-						!= CAP_BATCH_RECEIVE_RESERVED)) {
+					&& cap_escrow_validate_receive(message->escrow,
+						transaction->capability_cookie) != 0)) {
 			ret = -ESTALE;
 		} else {
 			out_result->payload = message->payload;
 			for(uint32_t i = 0; i < message->attachment_count; i++) {
-				capability_batch_record_t *record
-					= &message->capabilities.records[i];
+				cap_escrow_item_result_t item;
+				if(cap_escrow_item_result(message->escrow, i, &item) != 0)
+					panic("endpoint: escrow metadata unavailable");
 				out_result->attachments[i].handle = handles[i];
-				out_result->attachments[i].rights = record->item.rights;
-				out_result->attachments[i].flags = record->item.flags;
+				out_result->attachments[i].rights = item.rights;
+				out_result->attachments[i].flags = item.flags;
 				out_result->attachments[i].object_type
 					= KOBJECT_TYPE_MEMORY_SLICE;
 			}
@@ -738,8 +732,10 @@ int endpoint_receive_prepare(endpoint_t *endpoint,
 	}
 
 	if(ret != 0) {
-		if(transaction->capability_receive.state == CAP_BATCH_RECEIVE_RESERVED)
-			capability_batch_receive_abort(&transaction->capability_receive);
+		cap_escrow_cleanup_t cleanup = {0};
+		if(transaction->capability_cookie.value != 0)
+			(void)cap_escrow_abort_receive(message->escrow,
+				transaction->capability_cookie, &cleanup);
 		if(retained_message) {
 			flags = endpoint_lock(endpoint);
 			if(endpoint->count != 0 && endpoint->ring[endpoint->head] == message)
@@ -747,6 +743,7 @@ int endpoint_receive_prepare(endpoint_t *endpoint,
 			endpoint_unlock(endpoint, flags);
 			endpoint_message_put(message);
 		}
+		cap_escrow_cleanup_finish(&cleanup);
 		endpoint_object_put(endpoint);
 	}
 	return ret;
@@ -1021,8 +1018,14 @@ int endpoint_receive_commit(endpoint_receive_transaction_t *transaction) {
 			.transaction = transaction,
 			.message = message,
 		};
-		ret = capability_batch_receive_commit(&transaction->capability_receive,
-			endpoint_receive_publish, &publish);
+		cap_escrow_cleanup_t cleanup = {0};
+		ret = cap_escrow_install_receive(message->escrow,
+			transaction->capability_cookie, NULL, NULL,
+			endpoint_receive_publish, &publish, &cleanup);
+		if(ret == 0) transaction->capability_cookie.value = 0;
+		endpoint_unlock(endpoint, flags);
+		cap_escrow_cleanup_finish(&cleanup);
+		flags = endpoint_lock(endpoint);
 	} else {
 		endpoint_receive_publish(&(endpoint_receive_publish_t) {
 			.transaction = transaction,
@@ -1072,10 +1075,16 @@ int endpoint_receive_commit_phased(endpoint_receive_transaction_t *transaction,
 			.output_publish = output_publish,
 			.output_context = output_context,
 		};
-		if(message->attachment_count != 0)
-			ret = capability_batch_receive_commit_phased(
-				&transaction->capability_receive, endpoint_receive_precommit,
-				&publish, endpoint_receive_publish, &publish);
+		if(message->attachment_count != 0) {
+			cap_escrow_cleanup_t cleanup = {0};
+			ret = cap_escrow_install_receive(message->escrow,
+				transaction->capability_cookie, endpoint_receive_precommit,
+				&publish, endpoint_receive_publish, &publish, &cleanup);
+			if(ret == 0) transaction->capability_cookie.value = 0;
+			endpoint_unlock(endpoint, flags);
+			cap_escrow_cleanup_finish(&cleanup);
+			flags = endpoint_lock(endpoint);
+		}
 		else {
 			ret = endpoint_receive_precommit(&publish);
 			if(ret == 0) endpoint_receive_publish(&publish);
@@ -1107,12 +1116,15 @@ void endpoint_receive_abort(endpoint_receive_transaction_t *transaction) {
 		return;
 	endpoint_t *endpoint = transaction->endpoint;
 	endpoint_message_t *message = transaction->message;
+	cap_escrow_cleanup_t cleanup = {0};
 	irq_flags_t flags = endpoint_lock(endpoint);
 	if(message->attachment_count != 0)
-		capability_batch_receive_abort(&transaction->capability_receive);
+		(void)cap_escrow_abort_receive(message->escrow,
+			transaction->capability_cookie, &cleanup);
 	if(endpoint->count != 0 && endpoint->ring[endpoint->head] == message)
 		message->receive_reserved = false;
 	endpoint_unlock(endpoint, flags);
+	cap_escrow_cleanup_finish(&cleanup);
 	transaction->active = false;
 	transaction->endpoint = NULL;
 	transaction->message = NULL;
