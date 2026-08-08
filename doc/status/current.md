@@ -149,15 +149,15 @@
 
 ## 基础迁移阻塞项
 
-- Capability/output：Device discovery `SCAN_NEXT`已接入RAM-only、backing-stabilized的`user_output_transaction`，
-  capability commit失败时不修改用户descriptor，但当前仍在commit返回后发布bytes；Endpoint receive和Call receive
-  则仍先执行普通copy再尝试commit。当前已冻结统一迁移契约：全部fallible validation后、state mutation前，在同一
-  commit排他窗口发布不可失败output；publish后commit不可失败，future handle在此前不可lookup。Call还必须把server
-  binding拆为可回滚`PREPARED/COMMITTING/COMMITTED`握手：capability callback只使用既有Call leaf -> wait
-  participant leaf链，不反向取得lifetime锁；Device scan则先持有discovery rank 28 exclusion再进入capability
-  rank 60/70。Device/Endpoint/Call
-  迁移还必须把Endpoint MOVE的fallible `resource_account_transfer()`前移为可abort的accounting ticket，publish后
-  只执行不可失败usage relocation。实现、host fault matrix和focused ring3 Gate均为PENDING。精确契约见
+- Capability/output：统一迁移已完成。Device `SCAN_NEXT`、Endpoint fitting receive和Call fitting receive均在
+  capability final validation后、state mutation前通过有界RAM output transaction发布；future handle此时仍为
+  RESERVED，publish后只执行不可失败commit/postcommit。Device按discovery rank 28 -> capability 60/70持锁并使用
+  already-locked cursor helper；Endpoint MOVE使用target-exclusive accounting transfer ticket；Call使用
+  `UNBOUND/PREPARED/COMMITTING/COMMITTED` server binding，lifetime subscription可在precommit前回滚，一次性wait
+  participant只在COMMITTING入口附加。错误返回保持fitting descriptor不变，RAM eligibility统一为`-EFAULT`。
+  Host `43/43`、GCC/Clang build、Endpoint/Call focused `2/2`、q35 production smoke、active `864/864`且pages
+  `137/137`和repository static Gate均PASS。Call ring3覆盖只读retry和跨页descriptor；Endpoint ring3覆盖
+  MOVE attachment只读retry、future handle成功发布与立即close。精确契约见
   `doc/implementation/user-output-transaction.md`。
 - Process ownership：Construction API创建的INERT process现绑定外置owner token；owner death自动以construction reason
   abort并显式进入process reaper，首个`thread_start`与owner death在token subscription上原子竞争commit/abort。token在

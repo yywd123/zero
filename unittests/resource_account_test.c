@@ -29,6 +29,12 @@ typedef struct {
 
 static void test_account_release(resource_account_t *account);
 
+static bool account_usage_is(resource_account_t *account, uint64_t expected) {
+	uint64_t usage;
+	return resource_account_read(account, 0, &usage, NULL) == 0
+		&& usage == expected;
+}
+
 static bool hierarchical_account_test(void) {
 	uint64_t root_quotas[RESOURCE_ACCOUNT_MAX_CATEGORIES];
 	uint64_t child_quotas[RESOURCE_ACCOUNT_MAX_CATEGORIES];
@@ -203,6 +209,143 @@ static bool transfer_test(void) {
 	return true;
 }
 
+static bool transfer_ticket_test(void) {
+	const uint64_t root_quota[] = {10};
+	const uint64_t child_quota[] = {8};
+	test_account_t root = {0};
+	test_account_t source = {0};
+	test_account_t target = {0};
+	TEST_CHECK(resource_account_init(&root.account, root_quota, 1,
+		test_account_release) == 0);
+	TEST_CHECK(resource_account_init_child(&source.account, &root.account,
+		child_quota, 1, test_account_release) == 0);
+	TEST_CHECK(resource_account_init_child(&target.account, &root.account,
+		child_quota, 1, test_account_release) == 0);
+	TEST_CHECK(resource_account_charge(&source.account, 0, 7) == 0);
+
+	resource_account_transfer_ticket_t ticket = {0};
+	TEST_CHECK(resource_account_transfer_prepare(&ticket, 0, 8,
+		&root.account, &target.account) == -ERANGE);
+	TEST_CHECK(account_usage_is(&root.account, 7));
+	TEST_CHECK(account_usage_is(&target.account, 0));
+	TEST_CHECK(resource_account_transfer_prepare(&ticket, 0, 4,
+		&source.account, &target.account) == 0);
+	TEST_CHECK(account_usage_is(&root.account, 7));
+	TEST_CHECK(account_usage_is(&source.account, 7));
+	TEST_CHECK(account_usage_is(&target.account, 4));
+	TEST_CHECK(resource_account_debit(&source.account, 0, 4) == -ERANGE);
+	TEST_CHECK(resource_account_transfer_prepare(&ticket, 0, 1,
+		&source.account, &target.account) == -EINVAL);
+	resource_account_transfer_abort(&ticket);
+	TEST_CHECK(account_usage_is(&root.account, 7));
+	TEST_CHECK(account_usage_is(&source.account, 7));
+	TEST_CHECK(account_usage_is(&target.account, 0));
+
+	TEST_CHECK(resource_account_transfer_prepare(&ticket, 0, 7,
+		&source.account, &target.account) == 0);
+	resource_account_transfer_commit(&ticket);
+	TEST_CHECK(account_usage_is(&root.account, 7));
+	TEST_CHECK(account_usage_is(&source.account, 0));
+	TEST_CHECK(account_usage_is(&target.account, 7));
+
+	/* A NULL source creates accounted usage; abort removes only its reservation. */
+	TEST_CHECK(resource_account_transfer_prepare(&ticket, 0, 1, NULL,
+		&target.account) == 0);
+	TEST_CHECK(account_usage_is(&root.account, 8));
+	TEST_CHECK(account_usage_is(&target.account, 8));
+	resource_account_transfer_abort(&ticket);
+	TEST_CHECK(account_usage_is(&root.account, 7));
+	TEST_CHECK(account_usage_is(&target.account, 7));
+	TEST_CHECK(resource_account_transfer_prepare(&ticket, 0, 1, NULL,
+		&target.account) == 0);
+	resource_account_transfer_commit(&ticket);
+	TEST_CHECK(account_usage_is(&root.account, 8));
+	TEST_CHECK(account_usage_is(&target.account, 8));
+
+	/* A NULL target removes accounted usage only at commit. */
+	TEST_CHECK(resource_account_transfer_prepare(&ticket, 0, 3,
+		&target.account, NULL) == 0);
+	TEST_CHECK(account_usage_is(&root.account, 8));
+	TEST_CHECK(account_usage_is(&target.account, 8));
+	resource_account_transfer_commit(&ticket);
+	TEST_CHECK(account_usage_is(&root.account, 5));
+	TEST_CHECK(account_usage_is(&target.account, 5));
+
+	test_account_t full = {0};
+	const uint64_t full_quota[] = {1};
+	TEST_CHECK(resource_account_init(&full.account, full_quota, 1,
+		test_account_release) == 0);
+	TEST_CHECK(resource_account_charge(&full.account, 0, 1) == 0);
+	TEST_CHECK(resource_account_transfer_prepare(&ticket, 0, 1,
+		&target.account, &full.account) == -EDQUOT);
+	TEST_CHECK(account_usage_is(&target.account, 5));
+	TEST_CHECK(account_usage_is(&full.account, 1));
+	TEST_CHECK(resource_account_transfer_prepare(&ticket, 0, 6,
+		&target.account, NULL) == -ERANGE);
+	TEST_CHECK(resource_account_transfer_prepare(&ticket, 1, 1,
+		&target.account, NULL) == -EINVAL);
+	TEST_CHECK(resource_account_transfer_prepare(&ticket, 0, 1, NULL, NULL)
+		== -EINVAL);
+	TEST_CHECK(resource_account_transfer_prepare(NULL, 0, 1,
+		&target.account, NULL) == -EINVAL);
+
+	TEST_CHECK(resource_account_debit(&target.account, 0, 5) == 0);
+	TEST_CHECK(resource_account_debit(&full.account, 0, 1) == 0);
+	resource_account_release(&source.account);
+	resource_account_release(&target.account);
+	resource_account_release(&root.account);
+	resource_account_release(&full.account);
+	TEST_CHECK(root.releases == 1 && source.releases == 1
+		&& target.releases == 1 && full.releases == 1);
+
+	/* A prepared ticket owns both endpoint references until abort or commit. */
+	test_account_t held_source = {0};
+	test_account_t held_target = {0};
+	const uint64_t held_quota[] = {1};
+	TEST_CHECK(resource_account_init(&held_source.account, held_quota, 1,
+		test_account_release) == 0);
+	TEST_CHECK(resource_account_init(&held_target.account, held_quota, 1,
+		test_account_release) == 0);
+	TEST_CHECK(resource_account_charge(&held_source.account, 0, 1) == 0);
+	TEST_CHECK(resource_account_transfer_prepare(&ticket, 0, 1,
+		&held_source.account, &held_target.account) == 0);
+	resource_account_release(&held_source.account);
+	resource_account_release(&held_target.account);
+	TEST_CHECK(held_source.releases == 0 && held_target.releases == 0);
+	resource_account_transfer_abort(&ticket);
+	TEST_CHECK(held_source.releases == 1 && held_target.releases == 1);
+	return true;
+}
+
+static bool transfer_ticket_depth_test(void) {
+	const uint64_t quota[] = {1};
+	test_account_t accounts[RESOURCE_ACCOUNT_MAX_DEPTH] = {0};
+	TEST_CHECK(resource_account_init(&accounts[0].account, quota, 1,
+		test_account_release) == 0);
+	for(size_t i = 1; i < TEST_ARRAY_SIZE(accounts); i++)
+		TEST_CHECK(resource_account_init_child(&accounts[i].account,
+			&accounts[i - 1].account, quota, 1, test_account_release) == 0);
+	test_account_t too_deep = {0};
+	TEST_CHECK(resource_account_init_child(&too_deep.account,
+		&accounts[RESOURCE_ACCOUNT_MAX_DEPTH - 1].account, quota, 1,
+		test_account_release) == -ELOOP);
+	TEST_CHECK(resource_account_charge(
+		&accounts[RESOURCE_ACCOUNT_MAX_DEPTH - 1].account, 0, 1) == 0);
+	resource_account_transfer_ticket_t ticket = {0};
+	TEST_CHECK(resource_account_transfer_prepare(&ticket, 0, 1,
+		&accounts[RESOURCE_ACCOUNT_MAX_DEPTH - 1].account, NULL) == 0);
+	resource_account_transfer_abort(&ticket);
+	TEST_CHECK(account_usage_is(
+		&accounts[RESOURCE_ACCOUNT_MAX_DEPTH - 1].account, 1));
+	TEST_CHECK(resource_account_debit(
+		&accounts[RESOURCE_ACCOUNT_MAX_DEPTH - 1].account, 0, 1) == 0);
+	for(size_t i = TEST_ARRAY_SIZE(accounts); i != 0; i--)
+		resource_account_release(&accounts[i - 1].account);
+	for(size_t i = 0; i < TEST_ARRAY_SIZE(accounts); i++)
+		TEST_CHECK(accounts[i].releases == 1);
+	return true;
+}
+
 static bool run_workers(resource_account_t *account,
 	void *(*worker)(void *), volatile uint32_t *successes,
 	volatile uint32_t *failures) {
@@ -226,6 +369,8 @@ static bool run_workers(resource_account_t *account,
 bool resource_account_test(void) {
 	TEST_CHECK(hierarchical_account_test());
 	TEST_CHECK(transfer_test());
+	TEST_CHECK(transfer_ticket_test());
+	TEST_CHECK(transfer_ticket_depth_test());
 	const uint64_t quotas[] = {10, UINT64_MAX, 0};
 	test_account_t test_account = {0};
 	resource_account_t *account = &test_account.account;

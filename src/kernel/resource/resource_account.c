@@ -51,6 +51,7 @@ static int resource_account_init_common(resource_account_t *account,
 	for(size_t category = 0; category < category_count; ++category) {
 		account->quotas[category] = quotas[category];
 		account->usage[category] = 0;
+		account->reservations[category] = 0;
 	}
 	return 0;
 }
@@ -155,7 +156,10 @@ int resource_account_debit(resource_account_t *account, size_t category,
 
 	for(resource_account_t *current = account; current;
 			current = current->parent) {
-		if(amount > atomic_load(&current->usage[category], ATOMIC_RELAXED)) {
+		uint64_t usage = atomic_load(&current->usage[category], ATOMIC_RELAXED);
+		uint64_t reservations = atomic_load(&current->reservations[category],
+			ATOMIC_RELAXED);
+		if(reservations > usage || amount > usage - reservations) {
 			resource_account_unlock(flags);
 			return -ERANGE;
 		}
@@ -198,7 +202,9 @@ int resource_account_transfer(size_t category, uint64_t amount,
 	for(resource_account_t *current = source; current != common;
 			current = current->parent) {
 		uint64_t usage = atomic_load(&current->usage[category], ATOMIC_RELAXED);
-		if(amount > usage) {
+		uint64_t reservations = atomic_load(&current->reservations[category],
+			ATOMIC_RELAXED);
+		if(reservations > usage || amount > usage - reservations) {
 			resource_account_unlock(flags);
 			return -ERANGE;
 		}
@@ -224,6 +230,155 @@ int resource_account_transfer(size_t category, uint64_t amount,
 		atomic_fetch_add(&current->usage[category], amount, ATOMIC_RELAXED);
 	resource_account_unlock(flags);
 	return 0;
+}
+
+static resource_account_t *resource_account_common_ancestor(
+		resource_account_t *source, resource_account_t *target) {
+	resource_account_t *source_current = source;
+	resource_account_t *target_current = target;
+	uint8_t source_depth = source ? source->depth : 0;
+	uint8_t target_depth = target ? target->depth : 0;
+	while(source_current && target_current && source_depth > target_depth) {
+		source_current = source_current->parent;
+		source_depth--;
+	}
+	while(source_current && target_current && target_depth > source_depth) {
+		target_current = target_current->parent;
+		target_depth--;
+	}
+	while(source_current && target_current && source_current != target_current) {
+		source_current = source_current->parent;
+		target_current = target_current->parent;
+	}
+	return source_current == target_current ? source_current : NULL;
+}
+
+static void resource_account_transfer_ticket_release(
+		resource_account_transfer_ticket_t *ticket) {
+	resource_account_t *source = ticket->source;
+	resource_account_t *target = ticket->target;
+	*ticket = (resource_account_transfer_ticket_t){0};
+	if(target && target != source) resource_account_release(target);
+	if(source) resource_account_release(source);
+}
+
+int resource_account_transfer_prepare(
+		resource_account_transfer_ticket_t *ticket, size_t category,
+		uint64_t amount, resource_account_t *source, resource_account_t *target) {
+	if(!ticket || ticket->prepared || (!source && !target)
+			|| (source && category >= source->category_count)
+			|| (target && category >= target->category_count))
+		return -EINVAL;
+	if(source && !resource_account_try_get(source)) return -EPIPE;
+	if(target && target != source && !resource_account_try_get(target)) {
+		if(source) resource_account_release(source);
+		return -EPIPE;
+	}
+
+	resource_account_transfer_ticket_t prepared = {
+		.source = source,
+		.target = target,
+		.category = category,
+		.amount = amount,
+	};
+	uint64_t flags = resource_account_lock();
+	resource_account_t *common = resource_account_common_ancestor(source, target);
+	for(resource_account_t *current = source; current != common;
+			current = current->parent) {
+		if(prepared.source_exclusive_count == RESOURCE_ACCOUNT_MAX_DEPTH)
+			panic("resource_account: transfer source depth exceeded");
+		prepared.source_exclusive[prepared.source_exclusive_count++] = current;
+	}
+	for(resource_account_t *current = target; current != common;
+			current = current->parent) {
+		if(prepared.target_exclusive_count == RESOURCE_ACCOUNT_MAX_DEPTH)
+			panic("resource_account: transfer target depth exceeded");
+		prepared.target_exclusive[prepared.target_exclusive_count++] = current;
+	}
+
+	int ret = 0;
+	if(source && prepared.source_exclusive_count == 0) {
+		uint64_t usage = atomic_load(&source->usage[category], ATOMIC_RELAXED);
+		uint64_t reservations = atomic_load(&source->reservations[category],
+			ATOMIC_RELAXED);
+		if(reservations > usage || amount > usage - reservations)
+			ret = -ERANGE;
+	}
+	for(uint8_t i = 0; ret == 0 && i < prepared.source_exclusive_count; i++) {
+		resource_account_t *current = prepared.source_exclusive[i];
+		uint64_t usage = atomic_load(&current->usage[category], ATOMIC_RELAXED);
+		uint64_t reservations = atomic_load(&current->reservations[category],
+			ATOMIC_RELAXED);
+		if(reservations > usage || amount > usage - reservations) {
+			ret = -ERANGE;
+			break;
+		}
+	}
+	for(uint8_t i = 0; ret == 0 && i < prepared.target_exclusive_count; i++) {
+		resource_account_t *current = prepared.target_exclusive[i];
+		uint64_t usage = atomic_load(&current->usage[category], ATOMIC_RELAXED);
+		if(amount > UINT64_MAX - usage)
+			ret = -EOVERFLOW;
+		else if(usage + amount > current->quotas[category])
+			ret = -EDQUOT;
+	}
+	if(ret == 0) {
+		for(uint8_t i = 0; i < prepared.source_exclusive_count; i++)
+			atomic_fetch_add(&prepared.source_exclusive[i]->reservations[category],
+				amount, ATOMIC_RELAXED);
+		for(uint8_t i = 0; i < prepared.target_exclusive_count; i++) {
+			resource_account_t *current = prepared.target_exclusive[i];
+			atomic_fetch_add(&current->usage[category], amount, ATOMIC_RELAXED);
+			atomic_fetch_add(&current->reservations[category], amount,
+				ATOMIC_RELAXED);
+		}
+		prepared.prepared = true;
+		*ticket = prepared;
+	}
+	resource_account_unlock(flags);
+	if(ret != 0) {
+		if(target && target != source) resource_account_release(target);
+		if(source) resource_account_release(source);
+	}
+	return ret;
+}
+
+void resource_account_transfer_abort(
+		resource_account_transfer_ticket_t *ticket) {
+	if(!ticket || !ticket->prepared)
+		panic("resource_account: invalid transfer abort");
+	uint64_t flags = resource_account_lock();
+	for(uint8_t i = 0; i < ticket->source_exclusive_count; i++)
+		atomic_sub_fetch(&ticket->source_exclusive[i]->reservations[ticket->category],
+			ticket->amount, ATOMIC_RELAXED);
+	for(uint8_t i = 0; i < ticket->target_exclusive_count; i++) {
+		resource_account_t *current = ticket->target_exclusive[i];
+		atomic_sub_fetch(&current->reservations[ticket->category], ticket->amount,
+			ATOMIC_RELAXED);
+		atomic_sub_fetch(&current->usage[ticket->category], ticket->amount,
+			ATOMIC_RELAXED);
+	}
+	resource_account_unlock(flags);
+	resource_account_transfer_ticket_release(ticket);
+}
+
+void resource_account_transfer_commit(
+		resource_account_transfer_ticket_t *ticket) {
+	if(!ticket || !ticket->prepared)
+		panic("resource_account: invalid transfer commit");
+	uint64_t flags = resource_account_lock();
+	for(uint8_t i = 0; i < ticket->source_exclusive_count; i++) {
+		resource_account_t *current = ticket->source_exclusive[i];
+		atomic_sub_fetch(&current->reservations[ticket->category], ticket->amount,
+			ATOMIC_RELAXED);
+		atomic_sub_fetch(&current->usage[ticket->category], ticket->amount,
+			ATOMIC_RELAXED);
+	}
+	for(uint8_t i = 0; i < ticket->target_exclusive_count; i++)
+		atomic_sub_fetch(&ticket->target_exclusive[i]
+			->reservations[ticket->category], ticket->amount, ATOMIC_RELAXED);
+	resource_account_unlock(flags);
+	resource_account_transfer_ticket_release(ticket);
 }
 
 int resource_account_read(const resource_account_t *account, size_t category,

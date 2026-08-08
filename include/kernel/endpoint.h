@@ -175,6 +175,8 @@ int endpoint_receive_prepare(endpoint_t *endpoint,
 	uint32_t attachment_capacity, endpoint_receive_transaction_t *transaction,
 	endpoint_receive_result_t *out_result);
 int endpoint_receive_commit(endpoint_receive_transaction_t *transaction);
+int endpoint_receive_commit_phased(endpoint_receive_transaction_t *transaction,
+	capability_batch_publish_t output_publish, void *output_context);
 void endpoint_receive_abort(endpoint_receive_transaction_t *transaction);
 
 int endpoint_call_receive_prepare(endpoint_t *endpoint,
@@ -184,6 +186,9 @@ int endpoint_call_receive_prepare(endpoint_t *endpoint,
 	endpoint_call_receive_result_t *out_result);
 int endpoint_call_receive_commit(
 	endpoint_call_receive_transaction_t *transaction);
+int endpoint_call_receive_commit_phased(
+	endpoint_call_receive_transaction_t *transaction,
+	capability_batch_publish_t output_publish, void *output_context);
 int endpoint_call_receive_bind_server(
 	endpoint_call_receive_transaction_t *transaction, struct process *server);
 void endpoint_call_receive_abort(

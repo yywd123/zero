@@ -1,6 +1,6 @@
 # Experimental Call/Completion epoch 1 contract
 
-状态：`EXPERIMENTAL EPOCH 1 IMPLEMENTED; RECEIVE OUTPUT MIGRATION CONFIRMED, PENDING`
+状态：`EXPERIMENTAL EPOCH 1 IMPLEMENTED; RECEIVE OUTPUT CORE GATE CLOSED`
 
 本文冻结Phase 6首个call/completion纵切。当前已实现internal exactly-once terminal core、Endpoint
 acceptance/reply transaction、nonblocking public ABI、absolute deadline participant和ring3 Gate。
@@ -56,11 +56,11 @@ Public record不得暴露`wait_result_t`、participant、kernel pointer或intern
 
 ## Receive Output Transaction
 
-状态：`CONFIRMED; IMPLEMENTATION AND GATE PENDING`
+状态：`IMPLEMENTED`
 
 Server receive先组装完整kernel snapshot并prepare有界RAM output transaction，再prepare可回滚server binding。
 Binding状态为`UNBOUND/PREPARED/COMMITTING/COMMITTED`。Prepare在capability锁外通过正常lifetime API安装
-subscription/participant；precommit只使用Call private leaf，postcommit可按既有Call leaf -> wait participant
+可重试subscription；precommit最终检查成功后附加一次性participant并只使用Call private leaf，postcommit可按既有Call leaf -> wait participant
 leaf顺序结算terminal，不在capability锁内取得lifetime lock或其他ranked lock。
 
 Capability层完成全部fallible table validation后执行precommit callback。它先在Call leaf lock下检查death pending：
@@ -96,5 +96,6 @@ deadline participant产生`TIMED_OUT/-ETIMEDOUT`，reply-before-deadline保持`R
 该历史Public ring3 profile覆盖submit、pending read、receive、reply、repeatable completion read、late cancel、finite
 deadline、explicit cancel、reply descriptor copy fault和completion copyout fault。Release 10轮为`20/20`、
 pages`133/133`；当时的receive publication rollback和server authority/lifetime death另有确定性host覆盖。
-该证据不关闭新冻结的receive output transaction Gate；当前host rollback测试仍需反转错误返回后保留future
-handle的旧断言，并增加真实ring3 output fault后重试。
+当前增量新增GCC host `43/43`中的output-prepare/final-validation rollback、`PREPARED/COMMITTING` death和
+descriptor unchanged定向覆盖。Call focused Release为`2/2`、pages `137/137`，ring3在只读fitting receive失败后
+成功重试同一request，并使用跨两个普通RAM页面的descriptor完成reply handle与payload发布。

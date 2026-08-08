@@ -54,8 +54,18 @@ start:
 	cmp rax, -11
 	jne failed
 
-	; receive descriptor and inline request
-	lea r15, [rsp + 160]
+	; a fitting receive into read-only image memory must not dequeue the request
+	mov rax, CALL_RECEIVE
+	mov rdi, r12
+	mov rsi, receive_read_only
+	int 0x80
+	cmp rax, -14
+	jne failed
+
+	; receive through a descriptor spanning two writable stack pages
+	mov r15, rsp
+	and r15, -4096
+	sub r15, 32
 	mov dword [r15 + 0], 72
 	mov word [r15 + 4], 1
 	mov word [r15 + 6], 0
@@ -230,6 +240,23 @@ exit:
 	mov rax, SYSCALL_PROCESS_EXIT
 	int 0x80
 	hlt
+
+align 8
+receive_read_only:
+	dd 72
+	dw 1
+	dw 0
+	dq 0
+	dd 4
+	dd 64
+	dq 0
+	dq 0
+	dd 0
+	dd 0
+	dd 0
+	dd 0
+	dq 0
+	dd 0
 
 align 8
 completion_readonly:

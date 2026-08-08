@@ -26,6 +26,7 @@
 #include <zero/abi.h>
 #include <zero/experimental/construction.h>
 #include <kernel/kobject.h>
+#include <kernel/resource_account.h>
 #include <utils/lock.h>
 #include <utils/list.h>
 
@@ -188,6 +189,7 @@ typedef enum {
 typedef struct capability_batch_receive {
 	capability_batch_transaction_t *transaction;
 	capability_table_t *target_table;
+	resource_account_transfer_ticket_t move_transfer;
 	uint32_t count;
 	capability_batch_receive_state_t state;
 	cap_handle_t handles[CAP_BATCH_MAX_ATTACHMENTS];
@@ -195,6 +197,8 @@ typedef struct capability_batch_receive {
 
 /* Called exactly at commit while capability locks are held; it must not fail. */
 typedef void (*capability_batch_publish_t)(void *context);
+/* Runs under capability locks after final validation and before mutation. */
+typedef int (*capability_precommit_t)(void *context);
 
 typedef uint64_t capability_publication_tag_t;
 typedef void (*capability_publication_terminal_t)(void *context, int error);
@@ -405,9 +409,18 @@ int capability_batch_receive_prepare(capability_batch_transaction_t *transaction
 	capability_table_t *target_table, capability_batch_receive_t *receive,
 	cap_handle_t out_handles[CAP_BATCH_MAX_ATTACHMENTS]);
 void capability_batch_receive_abort(capability_batch_receive_t *receive);
-/* Atomically install every escrow node, then invoke the non-failing callback. */
+/* Compatibility path with no fallible precommit callback. */
 int capability_batch_receive_commit(capability_batch_receive_t *receive,
 	capability_batch_publish_t publish, void *context);
+/*
+ * Precommit runs after all fallible validation while future handles remain
+ * reserved. Once it publishes external output it must return success; only
+ * non-failing accounting, capability mutation and postcommit follow.
+ */
+int capability_batch_receive_commit_phased(
+	capability_batch_receive_t *receive, capability_precommit_t precommit,
+	void *precommit_context, capability_batch_publish_t postcommit,
+	void *postcommit_context);
 /* Close every remaining escrow authority, with close-like descendant semantics. */
 void capability_batch_discard(capability_batch_transaction_t *transaction);
 
@@ -451,6 +464,10 @@ int capability_publication_prepare(
 int capability_publication_commit(
 	capability_publication_transaction_t *transaction,
 	capability_batch_publish_t publish, void *context);
+int capability_publication_commit_phased(
+	capability_publication_transaction_t *transaction,
+	capability_precommit_t precommit, void *precommit_context,
+	capability_batch_publish_t postcommit, void *postcommit_context);
 /* Atomically removes the consumed capability before long-running preparation. */
 int capability_publication_admit(
 	capability_publication_transaction_t *transaction,

@@ -20,8 +20,21 @@ struct resource_account {
 	struct resource_account *parent;
 	uint64_t quotas[RESOURCE_ACCOUNT_MAX_CATEGORIES];
 	volatile uint64_t usage[RESOURCE_ACCOUNT_MAX_CATEGORIES];
+	volatile uint64_t reservations[RESOURCE_ACCOUNT_MAX_CATEGORIES];
 	resource_account_release_t release;
 };
+
+typedef struct resource_account_transfer_ticket {
+	resource_account_t *source;
+	resource_account_t *target;
+	resource_account_t *source_exclusive[RESOURCE_ACCOUNT_MAX_DEPTH];
+	resource_account_t *target_exclusive[RESOURCE_ACCOUNT_MAX_DEPTH];
+	size_t category;
+	uint64_t amount;
+	uint8_t source_exclusive_count;
+	uint8_t target_exclusive_count;
+	bool prepared;
+} resource_account_transfer_ticket_t;
 
 /* Initializes caller-owned storage with one initial reference. */
 int resource_account_init(resource_account_t *account, const uint64_t *quotas,
@@ -57,6 +70,21 @@ int resource_account_debit(resource_account_t *account, size_t category,
  */
 int resource_account_transfer(size_t category, uint64_t amount,
 	resource_account_t *source, resource_account_t *target);
+
+/*
+ * Prepares a fallible transfer and holds non-NULL endpoint references. Target
+ * exclusive usage is reserved immediately; shared ancestors and source usage
+ * remain unchanged. The caller must commit or abort each successful prepare.
+ * A ticket must be zero-initialized before its first prepare.
+ */
+int resource_account_transfer_prepare(
+	resource_account_transfer_ticket_t *ticket, size_t category,
+	uint64_t amount, resource_account_t *source, resource_account_t *target);
+void resource_account_transfer_abort(
+	resource_account_transfer_ticket_t *ticket);
+/* Consumes a prepared ticket and cannot fail. */
+void resource_account_transfer_commit(
+	resource_account_transfer_ticket_t *ticket);
 
 /* Atomically snapshots a category's current usage and immutable quota. */
 int resource_account_read(const resource_account_t *account, size_t category,

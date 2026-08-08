@@ -1,6 +1,7 @@
 #include <kernel/device_discovery.h>
 #include <drv/pci.h>
 
+#include <utils/debug.h>
 #include <utils/memutils.h>
 
 static irq_flags_t discovery_lock_acquire(device_discovery_domain_t *domain) {
@@ -630,6 +631,18 @@ int device_discovery_scan_prepare_next(device_discovery_scan_t *scan,
 	return 1;
 }
 
+static void device_discovery_scan_finish_locked(device_discovery_scan_t *scan,
+		bool commit) {
+	if(!scan || !scan->open || !scan->next_pending)
+		panic("device discovery: invalid locked scan finish");
+	if(commit) {
+		if(scan->pending_ticket == UINT64_MAX) scan->end = true;
+		else scan->next_ticket = scan->pending_ticket + 1;
+	}
+	scan->next_pending = false;
+	scan->pending_ticket = 0;
+}
+
 int device_discovery_scan_finish_next(device_discovery_scan_t *scan,
 		bool commit) {
 	if(!scan) return -EINVAL;
@@ -645,15 +658,56 @@ int device_discovery_scan_finish_next(device_discovery_scan_t *scan,
 		operation_leave(&scan->operation_state);
 		return -EINVAL;
 	}
-	if(commit) {
-		if(scan->pending_ticket == UINT64_MAX) scan->end = true;
-		else scan->next_ticket = scan->pending_ticket + 1;
-	}
-	scan->next_pending = false;
-	scan->pending_ticket = 0;
+	device_discovery_scan_finish_locked(scan, commit);
 	ranked_spinlock_release(&domain->lock, flags);
 	operation_leave(&scan->operation_state);
 	return 0;
+}
+
+int device_discovery_scan_commit_acquire(device_discovery_scan_t *scan,
+		device_discovery_scan_commit_guard_t *guard) {
+	if(!scan || !guard) return -EINVAL;
+	*guard = (device_discovery_scan_commit_guard_t){0};
+	if(!operation_enter(&scan->operation_state)) return -EBADF;
+	device_discovery_domain_t *domain = scan->domain;
+	if(!domain) {
+		operation_leave(&scan->operation_state);
+		return -EBADF;
+	}
+	irq_flags_t flags = ranked_spinlock_acquire(&domain->lock);
+	int ret = !domain->live ? -EPIPE
+		: !scan->open || !scan->next_pending ? -ESTALE : 0;
+	if(ret != 0) {
+		ranked_spinlock_release(&domain->lock, flags);
+		operation_leave(&scan->operation_state);
+		return ret;
+	}
+	*guard = (device_discovery_scan_commit_guard_t) {
+		.scan = scan,
+		.domain = domain,
+		.irq_flags = flags,
+		.active = true,
+	};
+	return 0;
+}
+
+void device_discovery_scan_commit_finish(
+		device_discovery_scan_commit_guard_t *guard, bool commit) {
+	if(!guard || !guard->active || guard->finished || !guard->scan)
+		panic("device discovery: invalid scan commit finish");
+	device_discovery_scan_finish_locked(guard->scan, commit);
+	guard->finished = true;
+}
+
+void device_discovery_scan_commit_release(
+		device_discovery_scan_commit_guard_t *guard) {
+	if(!guard || !guard->active || !guard->finished || !guard->scan
+			|| !guard->domain)
+		panic("device discovery: invalid scan commit release");
+	device_discovery_scan_t *scan = guard->scan;
+	ranked_spinlock_release(&guard->domain->lock, guard->irq_flags);
+	operation_leave(&scan->operation_state);
+	*guard = (device_discovery_scan_commit_guard_t){0};
 }
 
 bool device_discovery_view_close(device_discovery_view_t *view) {

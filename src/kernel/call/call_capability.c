@@ -5,6 +5,7 @@
 #include <kernel/clocksource.h>
 #include <kernel/endpoint.h>
 #include <kernel/syscall_descriptor.h>
+#include <kernel/user_output_transaction.h>
 #include <kernel/user_copy.h>
 
 #include <mm/kmalloc.h>
@@ -36,6 +37,24 @@ static void call_free(void *allocation) {
 	}
 #endif
 	kfree(allocation);
+}
+
+typedef struct call_receive_output {
+	user_output_transaction_t transaction;
+	const uint8_t *snapshot;
+	uint32_t inline_offset;
+	uint32_t inline_length;
+} call_receive_output_t;
+
+static void call_receive_output_publish(void *context) {
+	call_receive_output_t *output = context;
+	user_output_transaction_publish_span(&output->transaction, 0,
+		output->snapshot, ZERO_EXPERIMENTAL_CALL_RECEIVE_DESCRIPTOR_SIZE);
+	if(output->inline_length)
+		user_output_transaction_publish_span(&output->transaction,
+			output->inline_offset, output->snapshot + output->inline_offset,
+			output->inline_length);
+	user_output_transaction_finalize(&output->transaction);
 }
 
 static int call_descriptor_snapshot(uintptr_t user_descriptor,
@@ -167,9 +186,6 @@ int call_capability_receive_syscall(process_t *process,
 		&process->capabilities, request->inline_capacity,
 		ZERO_EXPERIMENTAL_CALL_REPLY_RIGHT_MASK, CAP_ENTRY_REVOCABLE,
 		&transaction, &result);
-	if(ret == 0) ret = endpoint_call_receive_bind_server(&transaction, process);
-	if(ret != 0 && transaction.active)
-		endpoint_call_receive_abort(&transaction);
 	if(ret == -EMSGSIZE) {
 		request->inline_length = result.payload_length;
 		request->required_size = ZERO_EXPERIMENTAL_CALL_RECEIVE_DESCRIPTOR_SIZE
@@ -188,18 +204,24 @@ int call_capability_receive_syscall(process_t *process,
 		if(result.payload_length)
 			memcpy(snapshot + request->inline_offset, result.payload,
 				result.payload_length);
-		address_space_user_range_reservation_t reservation = {0};
-		ret = address_space_user_range_stabilize(&process->address_space,
-			user_descriptor, request->size, USER_ACCESS_WRITE, &reservation);
-		if(ret == 0)
-			ret = copy_to_user((void *)user_descriptor, snapshot, request->size);
+		call_receive_output_t output = {
+			.snapshot = snapshot,
+			.inline_offset = request->inline_offset,
+			.inline_length = result.payload_length,
+		};
+		ret = user_output_transaction_prepare(&output.transaction,
+			&process->address_space, user_descriptor, request->size);
+		if(ret != 0) ret = -EFAULT;
+		if(ret == 0) ret = endpoint_call_receive_bind_server(&transaction, process);
 #ifdef ZERO_HOST_TEST
 		if(ret == 0 && test_backend.receive_before_commit)
 			test_backend.receive_before_commit(process);
 #endif
-		if(ret == 0) ret = endpoint_call_receive_commit(&transaction);
+		if(ret == 0)
+			ret = endpoint_call_receive_commit_phased(&transaction,
+				call_receive_output_publish, &output);
 		if(ret != 0) endpoint_call_receive_abort(&transaction);
-		address_space_user_range_release(&reservation);
+		user_output_transaction_release(&output.transaction);
 	}
 	if(endpoint) endpoint_put(endpoint);
 	call_free(snapshot);

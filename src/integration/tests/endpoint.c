@@ -19,8 +19,22 @@ incbin_extern(ring3_endpoint_wait);
 incbin_extern(ring3_thread_exit);
 
 static int64_t test_phase3_nonblocking(void) {
-	return integration_test_platform_run_guest(&__ring3_phase3_nonblocking,
-		incbin_sizeof(ring3_phase3_nonblocking), 0);
+	static uint32_t attachment_claimed;
+	process_t *process;
+	thread_t *thread = integration_test_platform_create_guest_process(
+		&__ring3_phase3_nonblocking, incbin_sizeof(ring3_phase3_nonblocking),
+		&process);
+	thread->saved_context->regs.rdi = __atomic_exchange_n(&attachment_claimed, 1,
+		__ATOMIC_ACQ_REL) == 0;
+	if(thread_start(thread) != 0)
+		panic("test: phase3 nonblocking thread start failed");
+	kobject_put(&thread->object);
+	int64_t status = integration_test_platform_wait_process_death(process);
+	if(status != 0)
+		printk("test: phase3 nonblocking exit status=%ld reason=%u flags=%x\n",
+			status, process->exit_record.reason, process->exit_record.flags);
+	kobject_put(&process->object);
+	return status == 0 ? 0 : -EINVAL;
 }
 
 typedef enum {

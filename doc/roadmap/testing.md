@@ -130,7 +130,7 @@ lifecycle
 
 ### 有界用户输出事务Gate
 
-状态：`CONFIRMED; DEVICE/ENDPOINT/CALL EVIDENCE PENDING`
+状态：`IMPLEMENTED; DEVICE/ENDPOINT/CALL EVIDENCE CLOSED`
 
 状态改变型receive新增或迁移future-handle输出时必须确定性覆盖：
 
@@ -152,6 +152,11 @@ lifecycle
 Stabilized descriptor span最大4096 bytes，但锁内实际copy预算按operation限制：Endpoint最多536 bytes、Call最多
 320 bytes、Device scan 16 bytes，并在Gate中记录实际最大值。扩大copy bytes、span、页面数或支持非RAM backing前
 必须重新审查IRQ-off预算、capability全局锁竞争和immutable result object替代方案。
+
+当前证据包括host `43/43`、GCC/Clang production build、Endpoint/Call focused QEMU各`2/2`、Call只读
+receive retry与跨页descriptor、Endpoint MOVE attachment只读retry和返回handle立即close、production q35
+Device scan以及active `864/864`、pages `137/137`。Endpoint attachment precommit/abort和MOVE accounting另由
+host确定性覆盖。
 
 ## 测试流程、作用与证据边界
 

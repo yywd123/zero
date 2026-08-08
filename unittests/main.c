@@ -46,6 +46,7 @@ bool lifetime_anchor_test(void);
 bool external_vector_test(void);
 bool address_space_mapping_test(void);
 bool physical_resource_registry_test(void);
+bool user_output_transaction_test(void);
 
 typedef bool (*test_function_t)(void);
 
@@ -72,6 +73,7 @@ int main(int argc, char **argv) {
 		{"external IRQ vector allocator", external_vector_test},
 		{"address-space mapping lifetime", address_space_mapping_test},
 		{"physical resource registry", physical_resource_registry_test},
+		{"bounded user output transaction", user_output_transaction_test},
 		{"boot command line", boot_cmdline_test},
 		{"boot environment", boot_env_test},
 		{"driver: IGFX", igfx_test},

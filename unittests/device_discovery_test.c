@@ -45,9 +45,11 @@ static void discovery_dummy_release(kobject_t *object) {
 }
 
 static bool discovery_fail_next_copy_to;
-static bool discovery_fail_next_output_prepare;
+static int discovery_output_prepare_error;
 static bool discovery_stop_capability_installs_on_output_prepare;
 static bool discovery_user_range_active;
+static capability_table_t *discovery_publish_table;
+static bool discovery_publish_saw_reserved;
 static uint32_t discovery_mmio_maps;
 static uint32_t discovery_mmio_unmaps;
 static uint32_t discovery_pio_reads;
@@ -109,9 +111,10 @@ static void discovery_user_range_release(
 
 static int discovery_output_prepare(user_output_transaction_t *transaction,
 		address_space_t *address_space, uintptr_t user_address, size_t size) {
-	if(discovery_fail_next_output_prepare) {
-		discovery_fail_next_output_prepare = false;
-		return -EFAULT;
+	if(discovery_output_prepare_error) {
+		int ret = discovery_output_prepare_error;
+		discovery_output_prepare_error = 0;
+		return ret;
 	}
 	if(!transaction || !address_space || user_address < 4096 || size == 0)
 		return -EFAULT;
@@ -121,7 +124,6 @@ static int discovery_output_prepare(user_output_transaction_t *transaction,
 		.length = size,
 	};
 	transaction->page_count = 1;
-	transaction->prepared = true;
 	discovery_user_range_active = true;
 	if(discovery_stop_capability_installs_on_output_prepare) {
 		discovery_stop_capability_installs_on_output_prepare = false;
@@ -130,9 +132,23 @@ static int discovery_output_prepare(user_output_transaction_t *transaction,
 	return 0;
 }
 
-static void discovery_output_publish(user_output_transaction_t *transaction,
-		const void *source, size_t size) {
-	memcpy((void *)transaction->pages[0].kernel_address, source, size);
+static void discovery_output_publish_span(user_output_transaction_t *transaction,
+		size_t offset, const void *source, size_t size) {
+	if(discovery_publish_table && offset == 0
+			&& size == ZERO_EXPERIMENTAL_DEVICE_SCAN_NEXT_DESCRIPTOR_SIZE) {
+		zero_experimental_device_scan_next_descriptor_t descriptor;
+		memcpy(&descriptor, source, sizeof(descriptor));
+		uint32_t slot = cap_handle_slot(descriptor.view_handle);
+		capability_leaf_t *leaf = discovery_publish_table->leaves[
+			slot >> CAP_TABLE_LEAF_BITS];
+		capability_entry_t *entry = leaf
+			? &leaf->entries[slot & (CAP_TABLE_LEAF_ENTRIES - 1)] : NULL;
+		discovery_publish_saw_reserved = entry
+			&& entry->state == CAP_SLOT_RESERVED
+			&& entry->generation
+				== cap_handle_generation(descriptor.view_handle);
+	}
+	memcpy((void *)(transaction->pages[0].kernel_address + offset), source, size);
 }
 
 static void discovery_output_release(user_output_transaction_t *transaction) {
@@ -517,7 +533,7 @@ static bool discovery_capability_adapter_test(void) {
 	};
 	const user_output_transaction_test_backend_t output_backend = {
 		.prepare = discovery_output_prepare,
-		.publish = discovery_output_publish,
+		.publish_span = discovery_output_publish_span,
 		.release = discovery_output_release,
 	};
 	capability_set_test_backend(&backend);
@@ -656,15 +672,21 @@ static bool discovery_capability_adapter_test(void) {
 	TEST_CHECK(device_discovery_scan_next_syscall(&process, privileged_scan,
 		(uintptr_t)&descriptor + 1) == -EINVAL);
 	uint32_t occupied_before = process.capabilities.occupied;
-	discovery_fail_next_output_prepare = true;
-	TEST_CHECK(device_discovery_scan_next_syscall(&process, privileged_scan,
-		(uintptr_t)&descriptor) == -EFAULT);
-	TEST_CHECK(process.capabilities.occupied == occupied_before
-		&& descriptor.view_handle == CAP_HANDLE_INVALID
-		&& !discovery_user_range_active);
+	for(uint32_t failure = 0; failure < 2; failure++) {
+		discovery_output_prepare_error = failure == 0 ? -EPERM : -E2BIG;
+		TEST_CHECK(device_discovery_scan_next_syscall(&process, privileged_scan,
+			(uintptr_t)&descriptor) == -EFAULT);
+		TEST_CHECK(process.capabilities.occupied == occupied_before
+			&& descriptor.view_handle == CAP_HANDLE_INVALID
+			&& !discovery_user_range_active);
+	}
+	discovery_publish_table = &process.capabilities;
+	discovery_publish_saw_reserved = false;
 	TEST_CHECK(device_discovery_scan_next_syscall(&process, privileged_scan,
 		(uintptr_t)&descriptor) == ZERO_EXPERIMENTAL_DEVICE_SCAN_ITEM);
-	TEST_CHECK(descriptor.view_handle != CAP_HANDLE_INVALID);
+	TEST_CHECK(descriptor.view_handle != CAP_HANDLE_INVALID
+		&& discovery_publish_saw_reserved);
+	discovery_publish_table = NULL;
 	privileged_view = descriptor.view_handle;
 	TEST_CHECK(device_discovery_view_describe_syscall(&process, privileged_view,
 		0, 1, 0, 0) == 72);

@@ -847,7 +847,9 @@ static bool endpoint_move_accounting_test(void) {
 	endpoint_receive_result_t result;
 	TEST_CHECK(endpoint_receive_prepare(endpoint, &target, 0, 1, &receive,
 		&result) == 0);
-	TEST_CHECK(account_usage(&target_account.account, TEST_FIXED) == 0);
+	TEST_CHECK(account_usage(&root.account, TEST_FIXED) == 1
+		&& account_usage(&source_account.account, TEST_FIXED) == 1
+		&& account_usage(&target_account.account, TEST_FIXED) == 1);
 	TEST_CHECK(endpoint_receive_commit(&receive) == 0);
 	TEST_CHECK(account_usage(&root.account, TEST_FIXED) == 1
 		&& account_usage(&source_account.account, TEST_FIXED) == 0

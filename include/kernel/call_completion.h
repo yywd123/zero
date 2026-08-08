@@ -46,9 +46,11 @@ int call_completion_deadline_reserve(call_completion_t *completion,
 bool call_completion_accept_prepare(call_completion_t *completion,
 	uint64_t now_ns);
 void call_completion_accept(call_completion_t *completion);
-int call_completion_bind_server(call_completion_t *completion,
+int call_completion_server_binding_prepare(call_completion_t *completion,
 	struct process *server);
-void call_completion_unbind_server(call_completion_t *completion);
+int call_completion_server_binding_precommit(call_completion_t *completion);
+void call_completion_server_binding_postcommit(call_completion_t *completion);
+void call_completion_server_binding_abort(call_completion_t *completion);
 bool call_completion_pending(call_completion_t *completion);
 kobject_t *call_completion_kobject(call_completion_t *completion);
 call_completion_t *call_completion_from_kobject(kobject_t *object);

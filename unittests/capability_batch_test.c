@@ -64,6 +64,11 @@ static void publish_flag(void *context) {
 	*(bool *)context = true;
 }
 
+static int reject_precommit(void *context) {
+	(*(uint32_t *)context)++;
+	return -EAGAIN;
+}
+
 static bool lookup_slice(capability_table_t *table, cap_handle_t handle) {
 	kobject_t *object = NULL;
 	int ret = capability_lookup(table, handle, KOBJECT_TYPE_MEMORY_SLICE,
@@ -352,6 +357,113 @@ static int lookup_slice_error(capability_table_t *table, cap_handle_t handle) {
 		CAP_RIGHT_MEMORY_MAP, &object);
 	if(ret == 0) kobject_put(object);
 	return ret;
+}
+
+typedef struct phased_publication_record {
+	capability_table_t *table;
+	cap_handle_t handle;
+	int precommit_result;
+	uint32_t precommit_calls;
+	uint32_t postcommit_calls;
+	bool precommit_reserved;
+	bool postcommit_occupied;
+} phased_publication_record_t;
+
+static capability_entry_t *phased_publication_entry(
+		phased_publication_record_t *record) {
+	uint32_t slot = cap_handle_slot(record->handle);
+	capability_leaf_t *leaf = record->table->leaves[
+		slot >> CAP_TABLE_LEAF_BITS];
+	return leaf ? &leaf->entries[slot & (CAP_TABLE_LEAF_ENTRIES - 1)] : NULL;
+}
+
+static int phased_publication_precommit(void *context) {
+	phased_publication_record_t *record = context;
+	record->precommit_calls++;
+	capability_entry_t *entry = phased_publication_entry(record);
+	record->precommit_reserved = capability_lock_depth != 0 && entry
+		&& entry->state == CAP_SLOT_RESERVED
+		&& entry->generation == cap_handle_generation(record->handle);
+	return record->precommit_result;
+}
+
+static void phased_publication_postcommit(void *context) {
+	phased_publication_record_t *record = context;
+	record->postcommit_calls++;
+	capability_entry_t *entry = phased_publication_entry(record);
+	record->postcommit_occupied = capability_lock_depth != 0 && entry
+		&& entry->state == CAP_SLOT_OCCUPIED
+		&& entry->generation == cap_handle_generation(record->handle);
+}
+
+static bool capability_publication_phased_test(uint64_t rights) {
+	for(uint32_t case_index = 0; case_index < 3; case_index++) {
+		capability_table_t table;
+		capability_table_init(&table, 4);
+		test_slice_t slice;
+		test_slice_init(&slice);
+		capability_publication_transaction_t publication;
+		capability_publication_init(&publication);
+		TEST_CHECK(capability_publication_add_install(&publication, &table,
+			&slice.object, rights, 0) == 0);
+		cap_handle_t handles[CAP_PUBLICATION_MAX_INSTALLS];
+		cap_handle_t futures[CAP_PUBLICATION_MAX_RESERVATIONS];
+		TEST_CHECK(capability_publication_prepare(&publication, handles, futures)
+			== 0);
+		phased_publication_record_t record = {
+			.table = &table,
+			.handle = handles[0],
+			.precommit_result = case_index == 1 ? -EAGAIN
+				: case_index == 2 ? 1 : 0,
+		};
+		int ret = capability_publication_commit_phased(&publication,
+			phased_publication_precommit, &record,
+			phased_publication_postcommit, &record);
+		if(case_index == 0) {
+			TEST_CHECK(ret == 0 && record.precommit_calls == 1
+				&& record.postcommit_calls == 1 && record.precommit_reserved
+				&& record.postcommit_occupied);
+			TEST_CHECK(lookup_slice_error(&table, handles[0]) == 0);
+		} else {
+			TEST_CHECK(ret == (case_index == 1 ? -EAGAIN : -EIO)
+				&& record.precommit_calls == 1 && record.postcommit_calls == 0
+				&& record.precommit_reserved
+				&& publication.state == CAP_PUBLICATION_PREPARED);
+			TEST_CHECK(lookup_slice_error(&table, handles[0]) == -EAGAIN);
+			capability_publication_abort(&publication, ret);
+		}
+		capability_table_destroy(&table);
+		kobject_put(&slice.object);
+		TEST_CHECK(slice.releases == 1);
+	}
+
+	capability_table_t stopped;
+	capability_table_init(&stopped, 4);
+	test_slice_t stopped_slice;
+	test_slice_init(&stopped_slice);
+	capability_publication_transaction_t stopped_publication;
+	capability_publication_init(&stopped_publication);
+	TEST_CHECK(capability_publication_add_install(&stopped_publication, &stopped,
+		&stopped_slice.object, rights, 0) == 0);
+	cap_handle_t stopped_handles[CAP_PUBLICATION_MAX_INSTALLS];
+	cap_handle_t stopped_futures[CAP_PUBLICATION_MAX_RESERVATIONS];
+	TEST_CHECK(capability_publication_prepare(&stopped_publication,
+		stopped_handles, stopped_futures) == 0);
+	phased_publication_record_t stopped_record = {
+		.table = &stopped,
+		.handle = stopped_handles[0],
+	};
+	capability_table_stop_accepting(&stopped);
+	TEST_CHECK(capability_publication_commit_phased(&stopped_publication,
+		phased_publication_precommit, &stopped_record,
+		phased_publication_postcommit, &stopped_record) == -EPIPE);
+	TEST_CHECK(stopped_record.precommit_calls == 0
+		&& stopped_record.postcommit_calls == 0);
+	capability_publication_abort(&stopped_publication, -EPIPE);
+	capability_table_destroy(&stopped);
+	kobject_put(&stopped_slice.object);
+	TEST_CHECK(stopped_slice.releases == 1);
+	return true;
 }
 
 static bool capability_publication_first_slice_test(uint64_t rights) {
@@ -724,6 +836,8 @@ bool capability_batch_test(void) {
 	TEST_CHECK(capability_batch_source_stop_test(source_rights, source_flags));
 	TEST_CHECK(capability_publication_first_slice_test(
 		CAP_RIGHT_MEMORY_MAP | CAP_RIGHT_CLOSE));
+	TEST_CHECK(capability_publication_phased_test(
+		CAP_RIGHT_MEMORY_MAP | CAP_RIGHT_CLOSE));
 	TEST_CHECK(capability_publication_destroy_abort_test(
 		CAP_RIGHT_MEMORY_MAP | CAP_RIGHT_CLOSE));
 	TEST_CHECK(capability_publication_consume_adopt_test(source_rights,
@@ -773,7 +887,24 @@ bool capability_batch_test(void) {
 	TEST_CHECK(capability_batch_receive_prepare(&accounted_transaction,
 		&accounted_target, &accounted_receive, accounted_future) == 0);
 	TEST_CHECK(batch_account_usage(&cap_root.account) == 1
+		&& batch_account_usage(&cap_source.account) == 1
+		&& batch_account_usage(&cap_target.account) == 1);
+	uint32_t rejected_precommits = 0;
+	accounted_published = false;
+	TEST_CHECK(capability_batch_receive_commit_phased(&accounted_receive,
+		reject_precommit, &rejected_precommits, publish_flag,
+		&accounted_published) == -EAGAIN);
+	TEST_CHECK(rejected_precommits == 1 && !accounted_published
+		&& accounted_receive.state == CAP_BATCH_RECEIVE_RESERVED);
+	TEST_CHECK(batch_account_usage(&cap_root.account) == 1
+		&& batch_account_usage(&cap_source.account) == 1
+		&& batch_account_usage(&cap_target.account) == 1);
+	capability_batch_receive_abort(&accounted_receive);
+	TEST_CHECK(batch_account_usage(&cap_root.account) == 1
+		&& batch_account_usage(&cap_source.account) == 1
 		&& batch_account_usage(&cap_target.account) == 0);
+	TEST_CHECK(capability_batch_receive_prepare(&accounted_transaction,
+		&accounted_target, &accounted_receive, accounted_future) == 0);
 	accounted_published = false;
 	TEST_CHECK(capability_batch_receive_commit(&accounted_receive, publish_flag,
 		&accounted_published) == 0 && accounted_published);

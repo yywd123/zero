@@ -838,7 +838,19 @@ int endpoint_call_receive_prepare(endpoint_t *endpoint,
 typedef struct endpoint_call_receive_publish {
 	endpoint_call_receive_transaction_t *transaction;
 	endpoint_message_t *message;
+	capability_batch_publish_t output_publish;
+	void *output_context;
+	bool binding;
 } endpoint_call_receive_publish_t;
+
+static int endpoint_call_receive_precommit(void *context) {
+	endpoint_call_receive_publish_t *publish = context;
+	int ret = call_completion_server_binding_precommit(
+		publish->message->completion);
+	if(ret != 0) return ret;
+	publish->output_publish(publish->output_context);
+	return 0;
+}
 
 static void endpoint_call_receive_publish(void *context) {
 	endpoint_call_receive_publish_t *publish = context;
@@ -853,6 +865,8 @@ static void endpoint_call_receive_publish(void *context) {
 	if(endpoint->count == 0)
 		endpoint->state_flags &= ~ENDPOINT_STATE_DRAIN_PENDING;
 	endpoint->state_sequence++;
+	if(publish->binding)
+		call_completion_server_binding_postcommit(message->completion);
 }
 
 int endpoint_call_receive_commit(
@@ -890,11 +904,52 @@ int endpoint_call_receive_commit(
 	return 0;
 }
 
+int endpoint_call_receive_commit_phased(
+		endpoint_call_receive_transaction_t *transaction,
+		capability_batch_publish_t output_publish, void *output_context) {
+	if(!transaction || !transaction->active || !transaction->endpoint
+			|| !transaction->message || !output_publish) return -EINVAL;
+	endpoint_t *endpoint = transaction->endpoint;
+	endpoint_message_t *message = transaction->message;
+	endpoint_wake_batch_t wakes = {.result = WAIT_RESULT_CONDITION};
+	irq_flags_t flags = endpoint_lock(endpoint);
+	int ret;
+	if(endpoint->state_flags & ENDPOINT_STATE_RECEIVE_CLOSED
+			|| endpoint->count == 0
+			|| endpoint->ring[endpoint->head] != message
+			|| !message->receive_reserved
+			|| message->active_call_receive != transaction) ret = -ESTALE;
+	else {
+		endpoint_call_receive_publish_t publish = {
+			.transaction = transaction,
+			.message = message,
+			.output_publish = output_publish,
+			.output_context = output_context,
+			.binding = true,
+		};
+		ret = capability_publication_commit_phased(
+			&transaction->reply_publication, endpoint_call_receive_precommit,
+			&publish, endpoint_call_receive_publish, &publish);
+		if(ret == 0) endpoint_collect_send_locked(endpoint, &wakes);
+	}
+	endpoint_unlock(endpoint, flags);
+	endpoint_wake_batch_run(&wakes);
+	if(ret != 0) return ret;
+	transaction->active = false;
+	transaction->endpoint = NULL;
+	transaction->message = NULL;
+	endpoint_message_put(message);
+	endpoint_message_put(message);
+	endpoint_object_put(endpoint);
+	return 0;
+}
+
 int endpoint_call_receive_bind_server(
 		endpoint_call_receive_transaction_t *transaction, process_t *server) {
 	if(!transaction || !transaction->active || !transaction->message || !server)
 		return -EINVAL;
-	return call_completion_bind_server(transaction->message->completion, server);
+	return call_completion_server_binding_prepare(
+		transaction->message->completion, server);
 }
 
 void endpoint_call_receive_abort(
@@ -903,7 +958,7 @@ void endpoint_call_receive_abort(
 			|| !transaction->message) return;
 	endpoint_t *endpoint = transaction->endpoint;
 	endpoint_message_t *message = transaction->message;
-	call_completion_unbind_server(message->completion);
+	call_completion_server_binding_abort(message->completion);
 	capability_publication_abort(&transaction->reply_publication, -ECANCELED);
 	irq_flags_t flags = endpoint_lock(endpoint);
 	if(endpoint->count && endpoint->ring[endpoint->head] == message) {
@@ -921,7 +976,15 @@ void endpoint_call_receive_abort(
 typedef struct endpoint_receive_publish {
 	endpoint_receive_transaction_t *transaction;
 	endpoint_message_t *message;
+	capability_batch_publish_t output_publish;
+	void *output_context;
 } endpoint_receive_publish_t;
+
+static int endpoint_receive_precommit(void *context) {
+	endpoint_receive_publish_t *publish = context;
+	publish->output_publish(publish->output_context);
+	return 0;
+}
 
 static void endpoint_receive_publish(void *context) {
 	endpoint_receive_publish_t *publish = context;
@@ -966,6 +1029,57 @@ int endpoint_receive_commit(endpoint_receive_transaction_t *transaction) {
 			.message = message,
 		});
 		ret = 0;
+	}
+	if(ret == 0) endpoint_collect_send_locked(endpoint, &wakes);
+	if(ret == 0 && endpoint->count == 0
+			&& endpoint->state_flags & ENDPOINT_STATE_SEND_CLOSED) {
+		wakes.result = WAIT_RESULT_CLOSED;
+		endpoint_collect_all_locked(endpoint, &endpoint->receive_waiters,
+			&wakes);
+	}
+	endpoint_unlock(endpoint, flags);
+	endpoint_wake_batch_run(&wakes);
+	if(ret != 0) return ret;
+
+	transaction->active = false;
+	transaction->endpoint = NULL;
+	transaction->message = NULL;
+	endpoint_message_put(message);
+	endpoint_message_put(message);
+	endpoint_object_put(endpoint);
+	return 0;
+}
+
+int endpoint_receive_commit_phased(endpoint_receive_transaction_t *transaction,
+		capability_batch_publish_t output_publish, void *output_context) {
+	if(!transaction || !transaction->active || !transaction->endpoint
+			|| !transaction->message || !output_publish)
+		return -EINVAL;
+	endpoint_t *endpoint = transaction->endpoint;
+	endpoint_message_t *message = transaction->message;
+	int ret;
+	endpoint_wake_batch_t wakes = {.result = WAIT_RESULT_CONDITION};
+	irq_flags_t flags = endpoint_lock(endpoint);
+	if(endpoint->state_flags & ENDPOINT_STATE_RECEIVE_CLOSED
+			|| endpoint->count == 0
+			|| endpoint->ring[endpoint->head] != message
+			|| !message->receive_reserved) {
+		ret = -ESTALE;
+	} else {
+		endpoint_receive_publish_t publish = {
+			.transaction = transaction,
+			.message = message,
+			.output_publish = output_publish,
+			.output_context = output_context,
+		};
+		if(message->attachment_count != 0)
+			ret = capability_batch_receive_commit_phased(
+				&transaction->capability_receive, endpoint_receive_precommit,
+				&publish, endpoint_receive_publish, &publish);
+		else {
+			ret = endpoint_receive_precommit(&publish);
+			if(ret == 0) endpoint_receive_publish(&publish);
+		}
 	}
 	if(ret == 0) endpoint_collect_send_locked(endpoint, &wakes);
 	if(ret == 0 && endpoint->count == 0

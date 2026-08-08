@@ -8,6 +8,13 @@
 #include <utils/atomic.h>
 #include <utils/memutils.h>
 
+typedef enum call_server_binding_state {
+	CALL_SERVER_BINDING_UNBOUND = 0,
+	CALL_SERVER_BINDING_PREPARED,
+	CALL_SERVER_BINDING_COMMITTING,
+	CALL_SERVER_BINDING_COMMITTED,
+} call_server_binding_state_t;
+
 struct call_completion {
 	wait_operation_t operation;
 	kobject_t object;
@@ -19,7 +26,8 @@ struct call_completion {
 	uint64_t deadline_generation;
 	bool deadline_charged;
 	bool deadline_reserved;
-	bool server_reserved;
+	call_server_binding_state_t server_binding_state;
+	bool server_death_pending;
 	irq_spinlock_t lock;
 	int64_t status;
 	uint32_t inline_length;
@@ -67,10 +75,29 @@ static void call_deadline_expire(void *context, uint64_t generation) {
 		(void)call_completion_timeout(completion);
 }
 
+static bool call_complete_locked(call_completion_t *completion,
+	call_completion_terminal_t terminal, int32_t error, int64_t status,
+	const void *inline_bytes, uint32_t inline_length);
+
 static lifetime_death_result_t call_server_death(kobject_t *subscriber,
 		void *context) {
 	(void)context;
-	(void)call_completion_server_dead(call_completion_from_kobject(subscriber));
+	call_completion_t *completion = call_completion_from_kobject(subscriber);
+	if(!completion) return LIFETIME_DEATH_COMPLETE;
+	irq_flags_t flags = call_lock(completion);
+	switch(completion->server_binding_state) {
+	case CALL_SERVER_BINDING_PREPARED:
+	case CALL_SERVER_BINDING_COMMITTING:
+		completion->server_death_pending = true;
+		break;
+	case CALL_SERVER_BINDING_COMMITTED:
+		(void)call_complete_locked(completion, CALL_COMPLETION_SERVER_DEAD,
+			-EPIPE, 0, NULL, 0);
+		break;
+	case CALL_SERVER_BINDING_UNBOUND:
+		break;
+	}
+	call_unlock(completion, flags);
 	return LIFETIME_DEATH_COMPLETE;
 }
 
@@ -114,17 +141,15 @@ void call_completion_put(call_completion_t *completion) {
 	if(completion) kobject_put(&completion->object);
 }
 
-static bool call_complete(call_completion_t *completion,
+static bool call_complete_locked(call_completion_t *completion,
 		call_completion_terminal_t terminal, int32_t error, int64_t status,
 		const void *inline_bytes, uint32_t inline_length) {
-	if(!completion || terminal == CALL_COMPLETION_PENDING
+	if(terminal == CALL_COMPLETION_PENDING
 			|| terminal > CALL_COMPLETION_SERVER_DROPPED
 			|| inline_length > CALL_COMPLETION_MAX_INLINE_BYTES
 			|| (inline_length != 0 && !inline_bytes))
 		return false;
-	irq_flags_t flags = call_lock(completion);
 	if(wait_operation_result(&completion->operation, NULL) != WAIT_RESULT_NONE) {
-		call_unlock(completion, flags);
 		return false;
 	}
 	completion->status = status;
@@ -140,6 +165,16 @@ static bool call_complete(call_completion_t *completion,
 		(int32_t)terminal);
 	if(won && error)
 		completion->status = error;
+	return won;
+}
+
+static bool call_complete(call_completion_t *completion,
+		call_completion_terminal_t terminal, int32_t error, int64_t status,
+		const void *inline_bytes, uint32_t inline_length) {
+	if(!completion) return false;
+	irq_flags_t flags = call_lock(completion);
+	bool won = call_complete_locked(completion, terminal, error, status,
+		inline_bytes, inline_length);
 	call_unlock(completion, flags);
 	return won;
 }
@@ -257,43 +292,97 @@ void call_completion_accept(call_completion_t *completion) {
 			completion->deadline_generation);
 }
 
-int call_completion_bind_server(call_completion_t *completion,
+int call_completion_server_binding_prepare(call_completion_t *completion,
 		process_t *server) {
 	if(!completion || !server) return -EINVAL;
 	irq_flags_t flags = call_lock(completion);
-	if(completion->server_reserved) {
+	if(completion->server_binding_state != CALL_SERVER_BINDING_UNBOUND) {
 		call_unlock(completion, flags);
 		return -EALREADY;
 	}
-	completion->server_reserved = true;
+	if(wait_operation_result(&completion->operation, NULL) != WAIT_RESULT_NONE) {
+		call_unlock(completion, flags);
+		return -EALREADY;
+	}
+	completion->server_binding_state = CALL_SERVER_BINDING_PREPARED;
+	completion->server_death_pending = false;
 	call_unlock(completion, flags);
-	bool participant_attached = false;
-	int ret = wait_operation_participant_attach(&completion->operation,
-		&completion->server_participant, call_server_detach);
-	participant_attached = ret == 0;
-	if(ret == 0) ret = lifetime_anchor_bind(&server->lifetime_anchor,
+	int ret = lifetime_anchor_bind(&server->lifetime_anchor,
 		&completion->server_subscription, &completion->object,
 		call_server_death, NULL);
 	if(ret != 0) {
-		if(participant_attached)
-			(void)wait_operation_participant_settle(
-				&completion->server_participant);
 		flags = call_lock(completion);
-		completion->server_reserved = false;
+		if(completion->server_binding_state != CALL_SERVER_BINDING_PREPARED)
+			panic("call completion: invalid failed server binding");
+		completion->server_binding_state = CALL_SERVER_BINDING_UNBOUND;
+		completion->server_death_pending = false;
 		call_unlock(completion, flags);
-	} else if(!call_completion_pending(completion)) {
-		lifetime_subscription_unbind(&completion->server_subscription);
-		(void)wait_operation_participant_settle(&completion->server_participant);
-		ret = -EALREADY;
+		return ret;
 	}
+	flags = call_lock(completion);
+	bool terminal = wait_operation_result(&completion->operation, NULL)
+		!= WAIT_RESULT_NONE;
+	call_unlock(completion, flags);
+	if(terminal) {
+		lifetime_subscription_unbind(&completion->server_subscription);
+		flags = call_lock(completion);
+		if(completion->server_binding_state != CALL_SERVER_BINDING_PREPARED)
+			panic("call completion: invalid terminal server binding");
+		completion->server_binding_state = CALL_SERVER_BINDING_UNBOUND;
+		completion->server_death_pending = false;
+		call_unlock(completion, flags);
+		return -EALREADY;
+	}
+	return 0;
+}
+
+int call_completion_server_binding_precommit(call_completion_t *completion) {
+	if(!completion) return -EINVAL;
+	irq_flags_t flags = call_lock(completion);
+	int ret = completion->server_binding_state != CALL_SERVER_BINDING_PREPARED
+		? -ESTALE : wait_operation_result(&completion->operation, NULL)
+			!= WAIT_RESULT_NONE ? -EALREADY
+		: completion->server_death_pending ? -EPIPE : 0;
+	if(ret == 0)
+		ret = wait_operation_participant_attach(&completion->operation,
+			&completion->server_participant, call_server_detach);
+	if(ret == 0)
+		completion->server_binding_state = CALL_SERVER_BINDING_COMMITTING;
+	call_unlock(completion, flags);
 	return ret;
 }
 
-void call_completion_unbind_server(call_completion_t *completion) {
-	if(completion) {
-		lifetime_subscription_unbind(&completion->server_subscription);
-		(void)wait_operation_participant_settle(&completion->server_participant);
+void call_completion_server_binding_postcommit(call_completion_t *completion) {
+	if(!completion) panic("call completion: invalid server postcommit");
+	irq_flags_t flags = call_lock(completion);
+	if(completion->server_binding_state != CALL_SERVER_BINDING_COMMITTING)
+		panic("call completion: invalid server binding postcommit");
+	completion->server_binding_state = CALL_SERVER_BINDING_COMMITTED;
+	bool death_pending = completion->server_death_pending;
+	completion->server_death_pending = false;
+	if(death_pending)
+		(void)call_complete_locked(completion, CALL_COMPLETION_SERVER_DEAD,
+			-EPIPE, 0, NULL, 0);
+	call_unlock(completion, flags);
+}
+
+void call_completion_server_binding_abort(call_completion_t *completion) {
+	if(!completion) return;
+	irq_flags_t flags = call_lock(completion);
+	if(completion->server_binding_state == CALL_SERVER_BINDING_UNBOUND) {
+		call_unlock(completion, flags);
+		return;
 	}
+	if(completion->server_binding_state != CALL_SERVER_BINDING_PREPARED)
+		panic("call completion: abort after server binding commit");
+	call_unlock(completion, flags);
+	lifetime_subscription_unbind(&completion->server_subscription);
+	flags = call_lock(completion);
+	if(completion->server_binding_state != CALL_SERVER_BINDING_PREPARED)
+		panic("call completion: server binding changed during abort");
+	completion->server_binding_state = CALL_SERVER_BINDING_UNBOUND;
+	completion->server_death_pending = false;
+	call_unlock(completion, flags);
 }
 
 bool call_completion_pending(call_completion_t *completion) {

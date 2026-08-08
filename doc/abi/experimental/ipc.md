@@ -85,7 +85,7 @@ death race through one formal-wait terminal result. A wake is only permission to
 
 ## Receive Linearization And Delivery
 
-状态：`CURRENT CORE IMPLEMENTED; NON-FAILING OUTPUT MIGRATION CONFIRMED, PENDING`
+状态：`IMPLEMENTED; NON-FAILING OUTPUT CORE GATE CLOSED`
 
 Receive examines FIFO head and reports`-EMSGSIZE` without consuming it when inline or attachment capacity is insufficient.
 It fills `inline_length`, `attachment_count` and `required_size`; output failure leaves the message queued.
@@ -98,7 +98,7 @@ all escrow attachments -> receiver table
 + FIFO head dequeue
 ```
 
-迁移后的活动契约要求capability层完成全部fallible validation后、修改entry/dequeue状态前，在同一
+当前实现要求capability层完成全部fallible validation后、修改entry/dequeue状态前，在同一
 endpoint/capability排他窗口内执行不可失败direct-map precommit callback。Future handles可能被共享alias提前
 读到，但仍不可lookup；callback返回后target entry install和FIFO dequeue必须不可失败。Kernel不承诺用户bytes
 与kernel state具有单一全局原子瞬间，只保证任何错误返回不修改fitting descriptor，且authority可见前完整
@@ -115,7 +115,8 @@ are receiver-local and cannot be interpreted in the sender table。内部精确�
 Fitting path只发布fixed prefix、attachment result和inline spans，不回写未知尾部或gap。普通RAM backing限制
 失败对public receive规范化为`-EFAULT`，不增加新的ABI errno。
 
-当前代码仍在final commit前执行普通copy；因此本节迁移Gate关闭前，`doc/status/current.md`继续记录该偏差。
+Endpoint fitting path现使用`capability_batch_receive_commit_phased()`和有界output spans；MOVE accounting
+通过precommit前准备的transfer ticket闭合。`-EMSGSIZE`继续使用独立fixed-prefix普通copy路径。
 
 ## Close, Shutdown, Revoke And Death
 

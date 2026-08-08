@@ -30,8 +30,22 @@ static void catalog_root_published(void *context) {
 		ATOMIC_RELEASE);
 }
 
-static void publication_noop(void *context) {
-	(void)context;
+typedef struct scan_view_commit {
+	device_discovery_scan_publish_t publish;
+	void *publish_context;
+	device_discovery_scan_commit_guard_t *guard;
+	cap_handle_t view_handle;
+} scan_view_commit_t;
+
+static int scan_view_precommit(void *context) {
+	scan_view_commit_t *commit = context;
+	return commit->publish(commit->publish_context,
+		ZERO_EXPERIMENTAL_DEVICE_SCAN_ITEM, commit->view_handle);
+}
+
+static void scan_view_postcommit(void *context) {
+	scan_view_commit_t *commit = context;
+	device_discovery_scan_commit_finish(commit->guard, true);
 }
 
 typedef struct scan_output_context {
@@ -143,18 +157,27 @@ int device_discovery_scan_capability_next_publish(process_t *process,
 		install_handles, future_handles);
 	if(ret == 0) ret = device_discovery_scan_object_fill_view(scan, view);
 	if(ret == 1) {
-		int publish_ret = publish(context, ZERO_EXPERIMENTAL_DEVICE_SCAN_ITEM,
-			install_handles[0]);
-		if(publish_ret > 0) publish_ret = -EIO;
-		int commit_ret = publish_ret == 0
-			? capability_publication_commit(&publication, publication_noop, NULL)
-			: publish_ret;
+		device_discovery_scan_commit_guard_t guard = {0};
+		int commit_ret = device_discovery_scan_commit_acquire(&scan->scan,
+			&guard);
 		if(commit_ret == 0) {
-			int finish_ret = device_discovery_scan_object_finish_view(scan, true);
-			if(finish_ret != 0)
-				panic("device discovery: published view cursor commit failed");
+			scan_view_commit_t commit = {
+				.publish = publish,
+				.publish_context = context,
+				.guard = &guard,
+				.view_handle = install_handles[0],
+			};
+			commit_ret = capability_publication_commit_phased(&publication,
+				scan_view_precommit, &commit, scan_view_postcommit, &commit);
+			if(commit_ret != 0)
+				device_discovery_scan_commit_finish(&guard, false);
+			device_discovery_scan_commit_release(&guard);
 		} else {
-			(void)device_discovery_scan_object_finish_view(scan, false);
+			int finish_ret = device_discovery_scan_object_finish_view(scan, false);
+			if(finish_ret != 0)
+				panic("device discovery: scan cursor abort failed");
+		}
+		if(commit_ret != 0) {
 			capability_publication_abort(&publication, commit_ret);
 			ret = commit_ret;
 		}
@@ -211,13 +234,10 @@ static int publish_scan_syscall_output(void *context, int status,
 	output->descriptor.view_handle
 		= status == ZERO_EXPERIMENTAL_DEVICE_SCAN_ITEM
 		? view_handle : CAP_HANDLE_INVALID;
+	if(status == ZERO_EXPERIMENTAL_DEVICE_SCAN_ITEM)
+		user_output_transaction_publish(&output->transaction,
+			&output->descriptor, sizeof(output->descriptor));
 	return 0;
-}
-
-static void commit_scan_syscall_output(void *context) {
-	scan_syscall_output_t *output = context;
-	user_output_transaction_publish(&output->transaction, &output->descriptor,
-		sizeof(output->descriptor));
 }
 
 int64_t device_discovery_catalog_scan_syscall(process_t *process,
@@ -239,13 +259,9 @@ int64_t device_discovery_scan_next_syscall(process_t *process,
 	if(output.descriptor.view_handle != CAP_HANDLE_INVALID) return -EINVAL;
 	ret = user_output_transaction_prepare(&output.transaction,
 		&process->address_space, user_descriptor, sizeof(output.descriptor));
-	if(ret != 0) return ret;
+	if(ret != 0) return -EFAULT;
 	ret = device_discovery_scan_capability_next_publish(process, scan_handle,
 		publish_scan_syscall_output, &output);
-	if(ret == ZERO_EXPERIMENTAL_DEVICE_SCAN_ITEM) {
-		/* The generic path committed the handle; publish bytes before returning. */
-		commit_scan_syscall_output(&output);
-	}
 	user_output_transaction_release(&output.transaction);
 	return ret;
 }

@@ -128,6 +128,14 @@ typedef struct device_discovery_scan {
 	uint32_t operation_state;
 } device_discovery_scan_t;
 
+typedef struct device_discovery_scan_commit_guard {
+	device_discovery_scan_t *scan;
+	device_discovery_domain_t *domain;
+	irq_flags_t irq_flags;
+	bool active;
+	bool finished;
+} device_discovery_scan_commit_guard_t;
+
 typedef struct device_discovery_view {
 	device_discovery_domain_t *domain;
 	zero_experimental_device_identity_t identity;
@@ -164,6 +172,12 @@ int device_discovery_scan_prepare_next(device_discovery_scan_t *scan,
 	device_discovery_view_t *view);
 int device_discovery_scan_finish_next(device_discovery_scan_t *scan,
 	bool commit);
+int device_discovery_scan_commit_acquire(device_discovery_scan_t *scan,
+	device_discovery_scan_commit_guard_t *guard);
+void device_discovery_scan_commit_finish(
+	device_discovery_scan_commit_guard_t *guard, bool commit);
+void device_discovery_scan_commit_release(
+	device_discovery_scan_commit_guard_t *guard);
 /* False means an entered operation is draining; retry without freeing storage. */
 bool device_discovery_view_close(device_discovery_view_t *view);
 int device_discovery_view_describe(device_discovery_view_t *view,

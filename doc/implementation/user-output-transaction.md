@@ -1,6 +1,6 @@
 # 有界用户输出事务
 
-状态：`CONFIRMED MIGRATION CONTRACT; DEVICE/ENDPOINT/CALL ALIGNMENT PENDING`
+状态：`IMPLEMENTED; DEVICE/ENDPOINT/CALL GATES CLOSED`
 
 本文冻结状态改变型syscall交付有界用户输出时的当前内部契约。它约束
 `user_output_transaction`、capability publication callback以及Endpoint/Call适配器，
@@ -12,7 +12,7 @@
 capability、queue或object commit。否则错误返回后用户内存包含未提交结果，caller无法从
 返回值判断哪些状态已经生效。
 
-目标机制只处理满足以下条件的输出：
+当前机制只处理满足以下条件的输出：
 
 - 完整输出不超过`USER_OUTPUT_TRANSACTION_MAX_SIZE == 4096`。
 - 输出覆盖不超过`USER_OUTPUT_TRANSACTION_MAX_PAGES == 2`个4 KiB页面。
@@ -20,9 +20,8 @@ capability、queue或object commit。否则错误返回后用户内存包含未�
 - 输出已经完整组装在kernel-owned稳定snapshot中。
 - commit路径可以在有界临界区内执行不可失败的direct-map copy。
 
-当前Device `SCAN_NEXT`已经证明prepare backing后不会因普通copy fault产生unknown commit，但它在
-capability commit返回后才发布bytes，不满足本文冻结的排他顺序。Device、Endpoint和Call必须在同一
-迁移中收敛，不能把Device当前窄模式当作完整先例。
+Device `SCAN_NEXT`、Endpoint fitting receive和Call fitting receive现已共用phased capability commit：
+precommit在future handle仍为RESERVED时发布output，随后只执行不可失败state mutation和postcommit。
 
 以下不属于当前机制：
 
@@ -34,7 +33,7 @@ capability commit返回后才发布bytes，不满足本文冻结的排他顺序�
 
 ## 生命周期与所有权
 
-目标生命周期为：
+当前生命周期为：
 
 ```text
 EMPTY
@@ -54,8 +53,8 @@ EMPTY
   object状态。
 - blocking syscall不得跨sleep保留prepared transaction；每次wake/retry重新prepare。
 
-当前C结构只有`prepared`布尔状态。Endpoint/Call复用前应让实现能够断言重复publish、错误
-长度、publish后再次publish和遗漏release，而不是依赖caller约定。
+`user_output_transaction_t`保存显式state、prepared span、published byte map和page fragments；重复或重叠
+publish、越界span、错误长度、未finalize release和重复release均视为kernel invariant violation。
 
 ## Stabilization语义
 
@@ -108,8 +107,8 @@ syscall成功前解释output。Kernel不承诺用户bytes与kernel state对所�
 - precommit publish后不再存在可恢复错误路径。
 - authority和dequeue可见时，完整output已经写入prepared backing。
 
-Endpoint MOVE attachment当前在receive commit中执行`resource_account_transfer()`，该操作仍可能因source usage、
-overflow或target quota返回错误，因此不能位于precommit publish之后。迁移必须增加有界accounting transfer ticket：
+Endpoint MOVE attachment现使用有界`resource_account_transfer_ticket_t`，不在receive state commit中调用仍可失败的
+`resource_account_transfer()`：
 
 ```text
 prepare ticket before commit exclusion
@@ -148,8 +147,8 @@ commit kernel state
 
 后一顺序虽然copy本身不可失败，仍允许其他线程在descriptor完整发布前lookup或使用已提交authority。
 
-也禁止在precommit publish后执行仍可能返回错误的capability、queue、binding或policy操作。若现有commit API
-不能表达“全部验证 -> precommit callback -> 不可失败state mutation”，必须先扩展内部commit API。
+也禁止在precommit publish后执行仍可能返回错误的capability、queue、binding或policy操作。当前
+`capability_publication_commit_phased()`与`capability_batch_receive_commit_phased()`表达该边界。
 
 ## Endpoint Receive
 
@@ -183,7 +182,8 @@ formal wait期间保留user range stabilization或future slot reservation。
 - 任意非零返回都保持caller提供的完整descriptor逐字节不变。
 - output transaction应在server lifetime binding prepare前准备，避免无效output range创建participant。
 - server binding状态为`UNBOUND -> PREPARED -> COMMITTING -> COMMITTED`。Prepare在capability锁外通过正常
-  lifetime API安装subscription/participant；之后precommit取得Call private leaf lock，postcommit按既有
+  lifetime API安装可重试subscription；precommit在最终death/terminal检查后附加一次性participant并取得Call
+  private leaf lock，postcommit按既有
   Call leaf -> wait-operation participant leaf顺序结算terminal，不在capability锁内取得rank 27 lifetime lock。
 - death callback与precommit activation竞争同一Call leaf lock。`PREPARED`期间death只记录pending；precommit
   若先观察到pending，在任何output发布前返回`-EPIPE`，binding可abort且同一request可由后续server重试。
@@ -287,8 +287,11 @@ Focused ring 3必须覆盖：
 - syscall成功返回后立即使用attachment/reply handle。
 - 重复失败和成功后的page、quota及queue baseline。
 
-Aggregate证据至少包括host aggregate、Endpoint focused QEMU、Call focused QEMU、production q35
-Device scan smoke和active aggregate。Gate完成前`doc/status/current.md`继续把Device/Endpoint/Call迁移列为pending。
+当前证据：GCC host `43/43`、GCC/Clang production Debug build、Endpoint focused QEMU `2/2`、Call focused
+QEMU `2/2`、production q35 acceptance smoke、active Release `864/864`且pages `137/137`、repository static
+Gate和`git diff --check`均PASS。Call ring3覆盖只读fitting receive失败后重试与跨两页descriptor；Endpoint
+ring3覆盖MOVE attachment只读receive失败后重试、future handle成功发布与立即close，host继续确定性覆盖
+precommit/abort/MOVE accounting矩阵。
 
 ## 未证明边界
 

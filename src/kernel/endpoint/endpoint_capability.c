@@ -2,6 +2,7 @@
 #include <kernel/resource_domain.h>
 
 #include <kernel/syscall_descriptor.h>
+#include <kernel/user_output_transaction.h>
 #include <kernel/user_copy.h>
 #include <kernel/clocksource.h>
 #include <kernel/cpu.h>
@@ -33,6 +34,31 @@ typedef struct endpoint_wait_operation {
 	uint32_t dependency_count;
 	bool deadline_charged;
 } endpoint_wait_operation_t;
+
+typedef struct endpoint_receive_output {
+	user_output_transaction_t transaction;
+	const uint8_t *snapshot;
+	uint32_t attachments_offset;
+	uint32_t attachment_bytes;
+	uint32_t inline_offset;
+	uint32_t inline_length;
+} endpoint_receive_output_t;
+
+static void endpoint_receive_output_publish(void *context) {
+	endpoint_receive_output_t *output = context;
+	user_output_transaction_publish_span(&output->transaction, 0,
+		output->snapshot, ZERO_EXPERIMENTAL_ENDPOINT_RECEIVE_DESCRIPTOR_SIZE);
+	if(output->attachment_bytes)
+		user_output_transaction_publish_span(&output->transaction,
+			output->attachments_offset,
+			output->snapshot + output->attachments_offset,
+			output->attachment_bytes);
+	if(output->inline_length)
+		user_output_transaction_publish_span(&output->transaction,
+			output->inline_offset, output->snapshot + output->inline_offset,
+			output->inline_length);
+	user_output_transaction_finalize(&output->transaction);
+}
 
 struct endpoint_wait_attachment {
 	capability_dependency_t dependency;
@@ -771,14 +797,21 @@ int endpoint_capability_receive_syscall(process_t *process,
 		memcpy(snapshot + request->inline_offset, result.payload,
 			result.payload_length);
 
-	address_space_user_range_reservation_t reservation = {0};
-	ret = address_space_user_range_stabilize(&process->address_space,
-		user_descriptor, request->size, USER_ACCESS_WRITE, &reservation);
-	if(ret == 0)
-		ret = copy_to_user((void *)user_descriptor, snapshot, request->size);
-	if(ret == 0) ret = endpoint_receive_commit(&transaction);
+	endpoint_receive_output_t output_transaction = {
+		.snapshot = snapshot,
+		.attachments_offset = request->attachments_offset,
+		.attachment_bytes = result.attachment_count
+			* ZERO_EXPERIMENTAL_ENDPOINT_ATTACHMENT_RESULT_SIZE,
+		.inline_offset = request->inline_offset,
+		.inline_length = result.payload_length,
+	};
+	ret = user_output_transaction_prepare(&output_transaction.transaction,
+		&process->address_space, user_descriptor, request->size);
+	if(ret != 0) ret = -EFAULT;
+	if(ret == 0) ret = endpoint_receive_commit_phased(&transaction,
+		endpoint_receive_output_publish, &output_transaction);
 	if(ret != 0) endpoint_receive_abort(&transaction);
-	address_space_user_range_release(&reservation);
+	user_output_transaction_release(&output_transaction.transaction);
 out_receive_token:
 	if(blocking) endpoint_syscall_finish_token(token, ret);
 	if(token) wait_token_object_put(token);

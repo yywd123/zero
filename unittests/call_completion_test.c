@@ -9,6 +9,7 @@
 #include <kernel/process.h>
 #include <kernel/resource_domain.h>
 #include <kernel/user_copy.h>
+#include <kernel/user_output_transaction.h>
 
 #include "test.h"
 
@@ -23,6 +24,7 @@ static size_t allocations;
 static size_t frees;
 static pthread_mutex_t deadline_mutex = PTHREAD_MUTEX_INITIALIZER;
 static pthread_mutex_t endpoint_mutex = PTHREAD_MUTEX_INITIALIZER;
+static int output_prepare_error;
 
 extern void *capability_host_allocate(size_t size);
 extern void capability_host_free(void *allocation);
@@ -103,6 +105,32 @@ static void publication_fault_release(
 		address_space_user_range_reservation_t *reservation) {
 	reservation->active = false;
 	reservation->address_space = NULL;
+}
+
+static int output_prepare(user_output_transaction_t *transaction,
+		address_space_t *address_space, uintptr_t vaddr, size_t size) {
+	(void)address_space;
+	if(output_prepare_error) {
+		int ret = output_prepare_error;
+		output_prepare_error = 0;
+		return ret;
+	}
+	transaction->page_count = 1;
+	transaction->pages[0] = (user_output_transaction_page_t) {
+		.kernel_address = vaddr,
+		.offset = 0,
+		.length = size,
+	};
+	return 0;
+}
+
+static void output_publish_span(user_output_transaction_t *transaction,
+		size_t offset, const void *source, size_t size) {
+	memcpy((void *)(transaction->pages[0].kernel_address + offset), source, size);
+}
+
+static void output_release(user_output_transaction_t *transaction) {
+	(void)transaction;
 }
 
 static void publication_fault_before_commit(process_t *process) {
@@ -270,14 +298,25 @@ static bool test_duplicate_registrations(resource_account_t *account) {
 	lifetime_anchor_init(&second.lifetime_anchor, &second.object);
 	call_completion_t *server = NULL;
 	TEST_CHECK(call_completion_create(account, &server) == 0);
-	TEST_CHECK(call_completion_bind_server(server, &first) == 0);
-	TEST_CHECK(call_completion_bind_server(server, &second) == -EALREADY);
+	TEST_CHECK(call_completion_server_binding_prepare(server, &first) == 0);
+	TEST_CHECK(call_completion_server_binding_prepare(server, &second)
+		== -EALREADY);
 	TEST_CHECK(lifetime_anchor_seal(&first.lifetime_anchor));
 	TEST_CHECK(lifetime_anchor_publish_death(&first.lifetime_anchor) == 0);
+	TEST_CHECK(call_completion_pending(server));
+	TEST_CHECK(call_completion_server_binding_precommit(server) == -EPIPE);
+	call_completion_server_binding_abort(server);
+	TEST_CHECK(call_completion_server_binding_prepare(server, &second) == 0);
+	TEST_CHECK(call_completion_server_binding_precommit(server) == 0);
+	call_completion_server_binding_postcommit(server);
+	TEST_CHECK(lifetime_anchor_seal(&second.lifetime_anchor));
+	TEST_CHECK(lifetime_anchor_publish_death(&second.lifetime_anchor) == 0);
 	TEST_CHECK(call_completion_read(server, &record) == 0
 		&& record.terminal == CALL_COMPLETION_SERVER_DEAD);
 	call_completion_put(server);
 	drain();
+	kobject_put(&first.object);
+	kobject_put(&second.object);
 	return true;
 }
 
@@ -287,7 +326,9 @@ static bool test_server_lifetime(resource_account_t *account) {
 	lifetime_anchor_init(&server.lifetime_anchor, &server.object);
 	call_completion_t *completion = NULL;
 	TEST_CHECK(call_completion_create(account, &completion) == 0);
-	TEST_CHECK(call_completion_bind_server(completion, &server) == 0);
+	TEST_CHECK(call_completion_server_binding_prepare(completion, &server) == 0);
+	TEST_CHECK(call_completion_server_binding_precommit(completion) == 0);
+	call_completion_server_binding_postcommit(completion);
 	TEST_CHECK(lifetime_anchor_seal(&server.lifetime_anchor));
 	TEST_CHECK(lifetime_anchor_publish_death(&server.lifetime_anchor) == 0);
 	call_completion_record_t record;
@@ -347,6 +388,81 @@ static bool test_reply_authority_death(resource_account_t *account) {
 	return true;
 }
 
+typedef struct committing_death_publish {
+	process_t *server;
+	call_completion_t *completion;
+	bool sealed;
+	uint32_t death_count;
+	bool pending_during_publish;
+} committing_death_publish_t;
+
+static void publish_committing_server_death(void *context) {
+	committing_death_publish_t *publish = context;
+	publish->sealed = lifetime_anchor_seal(&publish->server->lifetime_anchor);
+	publish->death_count = lifetime_anchor_publish_death(
+		&publish->server->lifetime_anchor);
+	publish->pending_during_publish = call_completion_pending(
+		publish->completion);
+}
+
+static bool test_committing_server_death(resource_account_t *account) {
+	process_t server_process = {0};
+	kobject_init(&server_process.object, KOBJECT_TYPE_PROCESS, process_release);
+	lifetime_anchor_init(&server_process.lifetime_anchor, &server_process.object);
+	endpoint_t *endpoint = NULL;
+	TEST_CHECK(endpoint_create(account, RESOURCE_ENDPOINT_FIXED_BYTES,
+		RESOURCE_QUEUED_MESSAGE_BYTES, &(endpoint_limits_t) {
+			.queue_depth = 1,
+			.maximum_inline_bytes = 1,
+			.maximum_queued_inline_bytes = 1,
+		}, &endpoint) == 0);
+	capability_table_t caller;
+	capability_table_t server;
+	capability_table_init(&caller, 2);
+	capability_table_init(&server, 2);
+	call_completion_t *completion = NULL;
+	TEST_CHECK(call_completion_create(account, &completion) == 0);
+	capability_publication_transaction_t submit;
+	capability_publication_init(&submit);
+	TEST_CHECK(capability_publication_add_install(&submit, &caller,
+		call_completion_kobject(completion),
+		ZERO_EXPERIMENTAL_CALL_COMPLETION_RIGHT_MASK, 0) == 0);
+	cap_handle_t installs[CAP_PUBLICATION_MAX_INSTALLS];
+	cap_handle_t futures[CAP_PUBLICATION_MAX_RESERVATIONS];
+	TEST_CHECK(capability_publication_prepare(&submit, installs, futures) == 0);
+	TEST_CHECK(endpoint_call_submit_prepared(endpoint, account,
+		RESOURCE_QUEUED_MESSAGE_BYTES, &(endpoint_message_header_t){0}, NULL, 0,
+		completion, &submit) == 0);
+	endpoint_call_receive_transaction_t receive;
+	endpoint_call_receive_result_t result;
+	TEST_CHECK(endpoint_call_receive_prepare(endpoint, &server, 0,
+		ZERO_EXPERIMENTAL_CALL_REPLY_RIGHT_MASK, CAP_ENTRY_REVOCABLE,
+		&receive, &result) == 0);
+	TEST_CHECK(endpoint_call_receive_bind_server(&receive, &server_process) == 0);
+	committing_death_publish_t publish = {
+		.server = &server_process,
+		.completion = completion,
+	};
+	TEST_CHECK(endpoint_call_receive_commit_phased(&receive,
+		publish_committing_server_death, &publish) == 0);
+	TEST_CHECK(publish.sealed && publish.death_count == 0
+		&& publish.pending_during_publish);
+	call_completion_record_t record;
+	TEST_CHECK(call_completion_read(completion, &record) == 0
+		&& record.terminal == CALL_COMPLETION_SERVER_DEAD
+		&& record.error == -EPIPE);
+	endpoint_inspect_t inspect;
+	TEST_CHECK(endpoint_inspect(endpoint, &inspect) == 0
+		&& inspect.queue_count == 0);
+	capability_table_destroy(&server);
+	capability_table_destroy(&caller);
+	call_completion_put(completion);
+	endpoint_put(endpoint);
+	kobject_put(&server_process.object);
+	drain();
+	return true;
+}
+
 static bool test_public_receive_publication_rollback(
 		resource_account_t *account) {
 	process_t server = {0};
@@ -397,15 +513,22 @@ static bool test_public_receive_publication_rollback(
 		.inline_capacity = 4,
 		.inline_offset = ZERO_EXPERIMENTAL_CALL_RECEIVE_DESCRIPTOR_SIZE,
 	};
+	uint8_t original_storage[sizeof(receive_storage)];
+	memcpy(original_storage, receive_storage, sizeof(original_storage));
+	output_prepare_error = -EPERM;
+	TEST_CHECK(call_capability_receive_syscall(&server, endpoint_handle,
+		(uintptr_t)receive) == -EFAULT);
+	TEST_CHECK(memcmp(receive_storage, original_storage,
+		sizeof(receive_storage)) == 0);
+	endpoint_inspect_t inspect;
+	TEST_CHECK(endpoint_inspect(endpoint, &inspect) == 0
+		&& inspect.queue_count == 1 && inspect.queued_inline_bytes == 4);
 	int receive_ret = call_capability_receive_syscall(&server, endpoint_handle,
 		(uintptr_t)receive);
 	TEST_CHECK(receive_ret == -EPIPE);
-	TEST_CHECK(receive->reply_handle != CAP_HANDLE_INVALID
-		&& receive->user_cookie == 31 && receive->opcode == 32
-		&& receive->inline_length == 4
-		&& memcmp(receive_storage + receive->inline_offset, "call", 4) == 0);
+	TEST_CHECK(memcmp(receive_storage, original_storage,
+		sizeof(receive_storage)) == 0);
 	TEST_CHECK(usage(account, RESOURCE_CAP_ENTRIES) == capability_baseline);
-	endpoint_inspect_t inspect;
 	TEST_CHECK(endpoint_inspect(endpoint, &inspect) == 0
 		&& inspect.queue_count == 1 && inspect.queued_inline_bytes == 4);
 	TEST_CHECK(call_completion_pending(completion));
@@ -450,6 +573,12 @@ bool call_completion_test(void) {
 		.copy_from = user_copy_from,
 		.copy_to = user_copy_to,
 	});
+	user_output_transaction_set_test_backend(
+		&(user_output_transaction_test_backend_t) {
+			.prepare = output_prepare,
+			.publish_span = output_publish_span,
+			.release = output_release,
+		});
 	call_capability_set_test_backend(&(call_capability_test_backend_t) {
 		.allocate = test_allocate,
 		.free = test_free,
@@ -471,12 +600,14 @@ bool call_completion_test(void) {
 	TEST_CHECK(test_duplicate_registrations(&account));
 	TEST_CHECK(test_server_lifetime(&account));
 	TEST_CHECK(test_reply_authority_death(&account));
+	TEST_CHECK(test_committing_server_death(&account));
 	TEST_CHECK(test_public_receive_publication_rollback(&account));
 	drain();
 	TEST_CHECK(wait_operation_pending() == 0 && allocations == frees);
 	resource_account_release(&account);
 	address_space_set_test_user_range_backend(NULL);
 	call_capability_set_test_backend(NULL);
+	user_output_transaction_set_test_backend(NULL);
 	user_copy_set_test_backend(NULL);
 	capability_set_test_backend(NULL);
 	endpoint_set_test_backend(NULL);

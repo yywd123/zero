@@ -226,6 +226,11 @@ static int capability_prepare_slots(capability_table_t *table, uint32_t count) {
 		}
 
 		irq_flags = ranked_spinlock_acquire(&table->lock);
+		if(!table->accepting) {
+			ranked_spinlock_release(&table->lock, irq_flags);
+			kfree(candidate);
+			return -EPIPE;
+		}
 		if(!table->leaves[missing_root]) {
 			table->leaves[missing_root] = candidate;
 			candidate = NULL;
@@ -681,6 +686,9 @@ void capability_table_destroy(capability_table_t *table) {
 					transaction->receive_reserved = false;
 					transaction->active_receive = NULL;
 					receive->state = CAP_BATCH_RECEIVE_CLOSED;
+					if(receive->move_transfer.prepared)
+						resource_account_transfer_abort(
+							&receive->move_transfer);
 				} else if(receive->state != CAP_BATCH_RECEIVE_CLOSED) {
 					panic("capability: reserved slot has inactive receive");
 				}
@@ -1555,9 +1563,32 @@ int capability_batch_receive_prepare(capability_batch_transaction_t *transaction
 	int ret = transaction->state == CAP_BATCH_TRANSACTION_ESCROW
 		&& !transaction->receive_reserved ? 0
 		: transaction->state == CAP_BATCH_TRANSACTION_ESCROW ? -EBUSY : -ESTALE;
+	uint32_t move_count = ret == 0 ? transaction->move_count : 0;
+	size_t move_category = ret == 0 ? transaction->move_resource_category : 0;
+	resource_account_t *move_source = ret == 0
+		? transaction->move_source_account : NULL;
+	if(move_source && !resource_account_try_get(move_source))
+		panic("capability: escrow source account lost during receive prepare");
 	ranked_spinlock_release(&capability_derivation_lock, derivation_irq_flags);
 	if(ret != 0) return ret;
 	ret = capability_prepare_slots(target_table, transaction->count);
+	if(ret != 0) {
+		if(move_source) resource_account_release(move_source);
+		return ret;
+	}
+	resource_account_t *target_account = target_table->resource_account;
+	if(move_count && (move_source || target_account)) {
+		if(move_source && target_account
+				&& move_category
+					!= target_table->resource_category)
+			ret = -EINVAL;
+		size_t category = move_source
+			? move_category : target_table->resource_category;
+		if(ret == 0)
+			ret = resource_account_transfer_prepare(&receive->move_transfer,
+				category, move_count, move_source, target_account);
+	}
+	if(move_source) resource_account_release(move_source);
 	if(ret != 0) return ret;
 
 	derivation_irq_flags = ranked_spinlock_acquire(
@@ -1595,7 +1626,11 @@ int capability_batch_receive_prepare(capability_batch_transaction_t *transaction
 	}
 	ranked_spinlock_release(&target_table->lock, table_irq_flags);
 	ranked_spinlock_release(&capability_derivation_lock, derivation_irq_flags);
-	if(ret != 0) return ret;
+	if(ret != 0) {
+		if(receive->move_transfer.prepared)
+			resource_account_transfer_abort(&receive->move_transfer);
+		return ret;
+	}
 
 	for(uint32_t i = 0; i < receive->count; i++) out_handles[i] = receive->handles[i];
 	return 0;
@@ -1623,12 +1658,22 @@ void capability_batch_receive_abort(capability_batch_receive_t *receive) {
 	}
 	ranked_spinlock_release(&table->lock, table_irq_flags);
 	ranked_spinlock_release(&capability_derivation_lock, derivation_irq_flags);
+	if(receive->move_transfer.prepared)
+		resource_account_transfer_abort(&receive->move_transfer);
 	receive->state = CAP_BATCH_RECEIVE_CLOSED;
 }
 
 int capability_batch_receive_commit(capability_batch_receive_t *receive,
 		capability_batch_publish_t publish, void *context) {
-	if(!receive || receive->state != CAP_BATCH_RECEIVE_RESERVED || !publish)
+	return capability_batch_receive_commit_phased(receive, NULL, NULL, publish,
+		context);
+}
+
+int capability_batch_receive_commit_phased(
+		capability_batch_receive_t *receive, capability_precommit_t precommit,
+		void *precommit_context, capability_batch_publish_t postcommit,
+		void *postcommit_context) {
+	if(!receive || receive->state != CAP_BATCH_RECEIVE_RESERVED || !postcommit)
 		return -EINVAL;
 	capability_batch_transaction_t *transaction = receive->transaction;
 	capability_table_t *table = receive->target_table;
@@ -1648,20 +1693,13 @@ int capability_batch_receive_commit(capability_batch_receive_t *receive,
 				|| node->escrow_owner != transaction || node->escrow_index != i)
 			ret = -EKEYREVOKED;
 	}
-	if(ret == 0 && transaction->move_count) {
-		if(!transaction->move_source_account && !table->resource_account) {
-			ret = 0;
-		} else if(transaction->move_source_account && table->resource_account
-				&& transaction->move_resource_category != table->resource_category)
-			ret = -EINVAL;
-		else {
-			size_t category = transaction->move_source_account
-				? transaction->move_resource_category : table->resource_category;
-			ret = resource_account_transfer(category, transaction->move_count,
-				transaction->move_source_account, table->resource_account);
-		}
+	if(ret == 0 && precommit) {
+		ret = precommit(precommit_context);
+		if(ret > 0) ret = -EIO;
 	}
 	if(ret == 0) {
+		if(receive->move_transfer.prepared)
+			resource_account_transfer_commit(&receive->move_transfer);
 		for(uint32_t i = 0; i < receive->count; i++) {
 			capability_entry_t *entry = capability_entry_at(table,
 				cap_handle_slot(receive->handles[i]));
@@ -1676,7 +1714,7 @@ int capability_batch_receive_commit(capability_batch_receive_t *receive,
 		transaction->receive_reserved = false;
 		transaction->active_receive = NULL;
 		receive->state = CAP_BATCH_RECEIVE_CLOSED;
-		publish(context);
+		postcommit(postcommit_context);
 	}
 	ranked_spinlock_release(&table->lock, table_irq_flags);
 	ranked_spinlock_release(&capability_derivation_lock, derivation_irq_flags);
@@ -1725,6 +1763,8 @@ void capability_batch_discard(capability_batch_transaction_t *transaction) {
 	}
 	transaction->state = CAP_BATCH_TRANSACTION_CLOSED;
 	ranked_spinlock_release(&capability_derivation_lock, derivation_irq_flags);
+	if(receive && receive->move_transfer.prepared)
+		resource_account_transfer_abort(&receive->move_transfer);
 	if(transaction->move_count && transaction->move_source_account) {
 		if(resource_account_debit(transaction->move_source_account,
 				transaction->move_resource_category,
@@ -2291,7 +2331,15 @@ int capability_publication_prepare(
 int capability_publication_commit(
 		capability_publication_transaction_t *transaction,
 		capability_batch_publish_t publish, void *context) {
-	if(!transaction || !publish) return -EINVAL;
+	return capability_publication_commit_phased(transaction, NULL, NULL, publish,
+		context);
+}
+
+int capability_publication_commit_phased(
+		capability_publication_transaction_t *transaction,
+		capability_precommit_t precommit, void *precommit_context,
+		capability_batch_publish_t postcommit, void *postcommit_context) {
+	if(!transaction || !postcommit) return -EINVAL;
 	capability_table_t *tables[CAP_PUBLICATION_MAX_TABLES] = {0};
 	uint32_t table_count = capability_publication_collect_tables(transaction,
 		tables);
@@ -2378,6 +2426,10 @@ int capability_publication_commit(
 				|| entry->reserved_index != transaction->install_count + i)
 			ret = -ESTALE;
 	}
+	if(ret == 0 && precommit) {
+		ret = precommit(precommit_context);
+		if(ret > 0) ret = -EIO;
+	}
 	if(ret == 0) {
 		for(uint32_t i = 0; i < transaction->install_count; i++) {
 			capability_publication_install_t *install = &transaction->installs[i];
@@ -2431,7 +2483,7 @@ int capability_publication_commit(
 			}
 		}
 		transaction->state = CAP_PUBLICATION_COMMITTED;
-		publish(context);
+		postcommit(postcommit_context);
 		capability_publication_unlock_tables(tables, table_count,
 			table_irq_flags);
 		ranked_spinlock_release(&capability_derivation_lock,
