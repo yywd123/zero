@@ -3,6 +3,7 @@
 本目录记录当前代码必须保持的子系统不变量，供实现、review 和 learning 文档引用：
 
 - `concurrency.md`：当前 ownership、锁序、prepare/commit 和 teardown 协议。
+- `capability-escrow.md`：Endpoint attachment的capability-owned opaque escrow迁移契约。
 - `device-mmio-publication.md`：Device MMIO映射的操作准入、页表项、capability和回滚事务。
 - `slub.md`：当前 SLUB ownership、状态和演进边界。
 - `user-output-transaction.md`：状态改变型syscall的有界非失败输出发布协议。

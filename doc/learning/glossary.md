@@ -94,6 +94,15 @@
 
 <dt>幂等结果发布点（idempotency result publication point）</dt>
 <dd>构造型操作把稳定结果发布给相同请求重试者的时刻。发布前重试可以得到<code>-EINPROGRESS</code>，发布后应得到同一已提交结果或该结果随后被撤销的终态。</dd>
+
+<dt>Capability托管对象（capability escrow object）</dt>
+<dd>由capability层拥有、对transport隐藏内部布局的有界authority暂存对象。它在send与receive之间持有lineage node、authority reference和MOVE accounting provenance，transport只持有不透明强引用。</dd>
+
+<dt>预留固定引用（reservation pin）</dt>
+<dd>只要capability table中仍有属于某次事务的不可见预留slot，就额外保持事务对象存活的强引用。它防止table destroy或并发abort通过<code>reserved_owner</code>访问已经释放的对象。</dd>
+
+<dt>接收cookie（receive cookie）</dt>
+<dd>标识某次具体接收预留的非零generation token。旧预留被abort或table destroy终结后，即使同一托管对象建立了新预留，旧cookie也不能操作新slot。</dd>
 </dl>
 
 ## 中断与异常
