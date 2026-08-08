@@ -1,11 +1,11 @@
 # 集成测试编写规范
 
-状态：`编写合同已确认；核心布局已实现；runtime profile selection已由manifest完成，backend-neutral seam待完成`
+状态：`编写合同已确认；核心布局已实现；runtime profile/payload supervisor链路已完成，backend-neutral seam待完成`
 
 本文规定新增 integration 测试的文件边界、注册方式、执行环境、fixture、故障注入和资源闭合要求。
 当前module translation unit、suite/profile catalog、x86-64 architecture integration目录和QEMU completion
 backend已经落地。普通suite仍有少量x86-64 observation/transport直接依赖，focused profile由runtime manifest选择，
-通用capability skip reason、userspace test payload加载和非QEMU backend尚未实现。测试语义和证据边界仍以
+通用capability skip reason和非QEMU backend尚未实现。测试语义和证据边界仍以
 `../roadmap/testing.md`为准。
 
 ## 适用范围
@@ -44,6 +44,8 @@ src/integration/
         endpoint.c                       # endpoint 的唯一 integration C 文件
     user/
         registry_broker.c                # 复用production service组件的userspace guest
+        smoke_supervisor.c               # 启动外置runtime payload的userspace manager
+        smoke_supervisor_plan.c          # fixed flat-image/exit-status helper
 src/arch/x86_64/bin/integration/
     endpoint/
         ring3_endpoint_wait.nasm

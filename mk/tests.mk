@@ -4,6 +4,7 @@ endif
 
 UNITTEST_SRCS := $(call find_files,unittests,,".*\.c$$")
 UNITTEST_SRCS += src/integration/manifest.c
+UNITTEST_SRCS += src/integration/user/smoke_supervisor_plan.c
 UNITTEST_CFLAGS := -std=c23 -g -Wall -Wextra -Werror -pthread
 UNITTEST_CFLAGS += -DZERO_HOST_TEST -DARCH=\"$(ARCH)\" -DBUILD_TRIPLE=\"$(BUILD_TRIPLE)\"
 UNITTEST_CFLAGS += -DZERO_DEVICE_V1_REGRESSION=$(ZERO_DEVICE_V1_REGRESSION)
@@ -40,7 +41,7 @@ $(HOST_TEST_LIB): $(BIN_OBJS) $(HOST_TEST_OBJS)
 -include $(HOST_TEST_DEPS)
 
 $(OBJ_DIR)/unittest: $(HOST_TEST_LIB) $(CONFIG_STAMP) $(UNITTEST_SRCS) \
-		include/zero/experimental/device.h
+		include/zero/experimental/device.h include/integration/smoke_supervisor.h
 	@echo "  MAKE-UNITTEST $@"
 	@$(CC) $(UNITTEST_CFLAGS) -o $@ $(UNITTEST_SRCS) $(UNITTEST_LDFLAGS)
 
@@ -190,12 +191,16 @@ check-integration-artifacts-release-toolchains:
 		done
 
 check-integration-artifacts-variant: $(OBJ_DIR)/zero.efi \
-		$(REGISTRY_BROKER_ELF) $(INTEGRATION_RUNTIME_PAYLOAD_BIN)
+		$(REGISTRY_BROKER_ELF) $(RING3_SMOKE_SUPERVISOR_ELF) \
+		$(RING3_SMOKE_SUPERVISOR_BIN) $(INTEGRATION_RUNTIME_PAYLOAD_BIN)
 	@python3 scripts/check-release-artifacts.py integration \
 		"$(OBJ_DIR)/libzero.so" "$(OBJ_DIR)/zero.efi" "$(SOURCE_DATE_EPOCH)"
 	@python3 scripts/check-kernel-service-isolation.py "$(OBJ_DIR)/libzero.so" \
 		"zero_experimental_registry_,zero_supervisor_,zero_spawn_,zero_native_" \
 		"$(REGISTRY_BROKER_ELF)"
+	@python3 scripts/check-ring3-smoke-supervisor.py \
+		"$(RING3_SMOKE_SUPERVISOR_ELF)" "$(RING3_SMOKE_SUPERVISOR_BIN)" \
+		"$(OBJ_DIR)/libzero.so" "$(OBJ_DIR)/zero.efi"
 	@python3 scripts/check-active-device-integration-artifacts.py \
 		"$(OBJ_DIR)/libzero.so" "$(OBJ_DIR)/zero.efi"
 	@python3 scripts/check-runtime-payload-artifact-isolation.py \

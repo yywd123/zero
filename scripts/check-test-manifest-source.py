@@ -1,5 +1,6 @@
 #!/usr/bin/env python3
 from pathlib import Path
+import re
 
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -139,16 +140,25 @@ for source, required in ((common, "integration_test_runtime_config"),
                          (cpu, "integration_test_injection_enabled")):
     if required not in source:
         fail("integration runtime configuration is not consumed by all owners")
-if "IMPORT_BIN(ring3_smoke" in container or "__ring3_smoke" in container:
+if re.search(r"\bring3_smoke(?!_supervisor)\b", container):
     fail("runtime smoke payload returned to kernel container")
 for source, required in (
         (common_suite, "integration_test_runtime_payload"),
-        (common_suite, "integration_test_platform_run_smoke_guest"),
-        (common, "bool is_smoke"),
+        (common_suite, "integration_test_platform_run_supervised_smoke"),
+        (common, "integration_test_platform_run_supervised_smoke"),
+        (common, "&__ring3_smoke_supervisor"),
 ):
     if required not in source:
-        fail(f"runtime smoke guest-kind contract missing: {required}")
-if "image == &__ring3_smoke" in common or "image == integration_test_runtime_payload" in common:
-    fail("smoke authority semantics depend on image pointer identity")
+        fail(f"runtime smoke supervisor contract missing: {required}")
+if "integration_test_platform_run_smoke_guest" in common:
+    fail("kernel direct runtime smoke helper remains")
+if "integration_test_runtime_payload" in common:
+    fail("kernel architecture code consumes the runtime payload accessor")
+if re.search(r"integration_test_load_flat_guest_image\s*\([^;]*\bpayload\b",
+        common, re.DOTALL):
+    fail("runtime payload is still loaded as a kernel-selected executable")
+if not re.search(r"integration_test_map_readonly_guest_data\s*\([^;]*\bpayload\b",
+        common, re.DOTALL):
+    fail("runtime payload is not transported as readonly supervisor data")
 
 print("test manifest source gate: fixed manifest/runtime payload, bounded inputs, and artifact isolation PASS")

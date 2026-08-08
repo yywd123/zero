@@ -99,6 +99,8 @@ struct process {
 	uint64_t audit_cookie;
 	/* Set only while an unpublished kernel bootstrap process is constructed. */
 	bool bootstrap_debug_write_authorized;
+	/* Integration-only authority; process creation never inherits it. */
+	bool integration_smoke_child_factory_authorized;
 	bool process_charge_held;
 	list_node_t exit_completion_node;
 	list_node_t reap_node;
@@ -128,6 +130,10 @@ static inline void process_state_store(process_t *process,
 int process_create(process_t **out_process);
 int process_create_in_domain(resource_domain_t *domain, uint64_t audit_cookie,
 	process_t **out_process);
+#if defined(QEMU_INTEGRATION_TEST) || defined(ZERO_HOST_TEST)
+bool process_integration_smoke_child_debug_authorized(
+	const process_t *creator, uint64_t audit_cookie);
+#endif
 int process_create_production_bootstrap(resource_domain_t *domain,
 	uint64_t audit_cookie, process_t **out_process);
 

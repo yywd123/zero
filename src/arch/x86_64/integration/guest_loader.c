@@ -17,6 +17,18 @@ static void copy_image(memory_object_t *object, const void *source,
 	}
 }
 
+static void clear_image_tail(memory_object_t *object, size_t size) {
+	size_t rounded_size = object->nr_pages * MEM_4K;
+	for(size_t offset = size; offset < rounded_size;) {
+		size_t page_offset = offset & MEM_4KMASK;
+		size_t chunk = MEM_4K - page_offset;
+		if(chunk > rounded_size - offset) chunk = rounded_size - offset;
+		memset((uint8_t *)vmem_higher_half_from_page(
+			object->pages[offset >> MEM_4KSHIFT]) + page_offset, 0, chunk);
+		offset += chunk;
+	}
+}
+
 memory_object_t *integration_test_load_flat_guest_image(process_t *process,
 		const void *image, size_t image_size, uintptr_t virtual_address) {
 	memory_object_t *code;
@@ -30,4 +42,26 @@ memory_object_t *integration_test_load_flat_guest_image(process_t *process,
 				virtual_address, MEMORY_PROT_READ | MEMORY_PROT_EXEC) != 0)
 		panic("test: failed to map sealed code");
 	return code;
+}
+
+memory_object_t *integration_test_map_readonly_guest_data(process_t *process,
+		const void *data, size_t data_size, uintptr_t virtual_address) {
+	size_t rounded_size;
+	memory_object_t *object;
+	if(!process || !data || data_size == 0
+			|| __builtin_add_overflow(data_size, MEM_4K - 1, &rounded_size))
+		panic("test: invalid readonly guest data");
+	rounded_size &= ~MEM_4KMASK;
+	if(rounded_size == 0
+			|| memory_object_create(rounded_size, &object) != 0
+			|| memory_object_commit(object) != 0)
+		panic("test: failed to commit readonly guest data");
+	copy_image(object, data, data_size);
+	clear_image_tail(object, data_size);
+	if(memory_object_seal_range(object, 0, rounded_size,
+			MEMORY_SEAL_NO_WRITE) != 0
+			|| memory_object_map_fixed(&process->address_space, object,
+				virtual_address, MEMORY_PROT_READ) != 0)
+		panic("test: failed to map sealed readonly guest data");
+	return object;
 }

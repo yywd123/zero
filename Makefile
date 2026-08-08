@@ -126,6 +126,16 @@ INTEGRATION_PHASE5_C_OBJ := \
 	$(OBJ_DIR)/regression/user/integration_phase5_synthetic.c.o
 RING3_SYNTHETIC_WAIT_BIN := \
 	$(OBJ_DIR)/src/arch/$(ARCH)/bin/ring3_synthetic_wait.bin
+RING3_SMOKE_SUPERVISOR_BIN := \
+	$(OBJ_DIR)/src/arch/$(ARCH)/bin/integration/common/ring3_smoke_supervisor.bin
+RING3_SMOKE_SUPERVISOR_ELF := \
+	$(OBJ_DIR)/src/arch/$(ARCH)/bin/integration/common/ring3_smoke_supervisor.elf
+RING3_SMOKE_SUPERVISOR_START_OBJ := \
+	$(OBJ_DIR)/src/arch/$(ARCH)/bin/integration/common/ring3_smoke_supervisor.nasm.o
+RING3_SMOKE_SUPERVISOR_C_OBJ := \
+	$(OBJ_DIR)/src/integration/user/smoke_supervisor.c.o
+RING3_SMOKE_SUPERVISOR_PLAN_OBJ := \
+	$(OBJ_DIR)/src/integration/user/smoke_supervisor_plan.c.o
 
 CFLAGS = -c -std=c23 -g -flto -fPIC -ffreestanding -nostdlib -fdata-sections -ffunction-sections -mno-red-zone -fno-stack-protector -fno-omit-frame-pointer -Wall -Wextra -Wformat-security -Werror -trigraphs -Iinclude -include include/base.h -MMD -MP $(DIAGNOSTIC_COLOR_CFLAGS)
 LDFLAGS = -flto -nostdlib -nostartfiles -shared -Wl,-Tsrc/arch/$(ARCH)/linker.ld,-Bsymbolic,-Bstatic,-gc-sections,--build-id=sha1
@@ -244,8 +254,9 @@ ifneq ($(QEMU_INTEGRATION_TEST),1)
 BIN_SRCS := $(filter %/ap_boot.nasm,$(BIN_SRCS))
 else
 BIN_SRCS := $(filter-out %/production_init.nasm \
-	%/integration/registry/ring3_registry_broker.nasm \
-	%/ring3_phase5_synthetic.nasm %/synthetic_driver_v1.nasm,$(BIN_SRCS))
+		%/integration/registry/ring3_registry_broker.nasm \
+		%/integration/common/ring3_smoke_supervisor.nasm \
+		%/ring3_phase5_synthetic.nasm %/synthetic_driver_v1.nasm,$(BIN_SRCS))
 endif
 BIN_OBJS := $(patsubst %.nasm,$(OBJ_DIR)/%.bin,$(BIN_SRCS))
 INTEGRATION_RUNTIME_PAYLOAD_BIN :=
@@ -453,6 +464,44 @@ $(REGISTRY_BROKER_BIN): $(REGISTRY_BROKER_ELF)
 	@mkdir -p $(dir $@)
 	@$(OBJCOPY) -O binary $< $@
 
+$(RING3_SMOKE_SUPERVISOR_START_OBJ): \
+		src/arch/$(ARCH)/bin/integration/common/ring3_smoke_supervisor.nasm \
+		$(CONFIG_STAMP)
+	@echo "  USER-NASM $@"
+	@mkdir -p $(dir $@)
+	@$(NASM) -f elf64 -o $@ $<
+
+$(RING3_SMOKE_SUPERVISOR_C_OBJ): \
+		src/integration/user/smoke_supervisor.c $(CONFIG_STAMP)
+	@echo "  USER-CC $@"
+	@mkdir -p $(dir $@)
+	@$(CC) $(PRODUCTION_INIT_CFLAGS) -o $@ $<
+
+$(RING3_SMOKE_SUPERVISOR_PLAN_OBJ): \
+		src/integration/user/smoke_supervisor_plan.c $(CONFIG_STAMP)
+	@echo "  USER-CC $@"
+	@mkdir -p $(dir $@)
+	@$(CC) $(PRODUCTION_INIT_CFLAGS) -o $@ $<
+
+$(RING3_SMOKE_SUPERVISOR_ELF): $(RING3_SMOKE_SUPERVISOR_START_OBJ) \
+		$(RING3_SMOKE_SUPERVISOR_C_OBJ) $(RING3_SMOKE_SUPERVISOR_PLAN_OBJ) \
+		$(PRODUCTION_INIT_RUNTIME_OBJ) $(PRODUCTION_INIT_SUPERVISOR_BACKEND_OBJ) \
+		$(PRODUCTION_INIT_SUPERVISOR_OBJ) \
+		$(PRODUCTION_INIT_SUPERVISOR_RUNTIME_OBJ) $(PRODUCTION_INIT_SPAWN_OBJ) \
+		src/arch/$(ARCH)/bin/production_init.ld
+	@echo "  USER-LINK $@"
+	@$(LD) $(PRODUCTION_INIT_LDFLAGS) -o $@ \
+		$(RING3_SMOKE_SUPERVISOR_START_OBJ) \
+		$(RING3_SMOKE_SUPERVISOR_C_OBJ) $(RING3_SMOKE_SUPERVISOR_PLAN_OBJ) \
+		$(PRODUCTION_INIT_RUNTIME_OBJ) $(PRODUCTION_INIT_SUPERVISOR_BACKEND_OBJ) \
+		$(PRODUCTION_INIT_SUPERVISOR_OBJ) \
+		$(PRODUCTION_INIT_SUPERVISOR_RUNTIME_OBJ) $(PRODUCTION_INIT_SPAWN_OBJ)
+
+$(RING3_SMOKE_SUPERVISOR_BIN): $(RING3_SMOKE_SUPERVISOR_ELF)
+	@echo "  USER-BIN $@"
+	@mkdir -p $(dir $@)
+	@$(OBJCOPY) -O binary $< $@
+
 $(INTEGRATION_PHASE5_START_OBJ): \
 		regression/src/arch/$(ARCH)/bin/ring3_phase5_synthetic.nasm \
 		$(SYNTHETIC_DRIVER_V1_BIN) $(CONFIG_STAMP)
@@ -520,14 +569,16 @@ $(HOST_TEST_OBJ_DIR)/src/arch/$(ARCH)/bin/container.S.o: $(PRODUCTION_INIT_BIN)
 else
 ifeq ($(ZERO_DEVICE_V1_REGRESSION),1)
 $(OBJ_DIR)/src/arch/$(ARCH)/bin/container.S.o: $(BIN_OBJS) \
-	$(REGISTRY_BROKER_BIN) $(INTEGRATION_PHASE5_BIN)
+	$(REGISTRY_BROKER_BIN) $(RING3_SMOKE_SUPERVISOR_BIN) \
+	$(INTEGRATION_PHASE5_BIN)
 $(HOST_TEST_OBJ_DIR)/src/arch/$(ARCH)/bin/container.S.o: $(BIN_OBJS) \
-	$(REGISTRY_BROKER_BIN) $(INTEGRATION_PHASE5_BIN)
+	$(REGISTRY_BROKER_BIN) $(RING3_SMOKE_SUPERVISOR_BIN) \
+	$(INTEGRATION_PHASE5_BIN)
 else
 $(OBJ_DIR)/src/arch/$(ARCH)/bin/container.S.o: $(BIN_OBJS) \
-	$(REGISTRY_BROKER_BIN)
+	$(REGISTRY_BROKER_BIN) $(RING3_SMOKE_SUPERVISOR_BIN)
 $(HOST_TEST_OBJ_DIR)/src/arch/$(ARCH)/bin/container.S.o: $(BIN_OBJS) \
-	$(REGISTRY_BROKER_BIN)
+	$(REGISTRY_BROKER_BIN) $(RING3_SMOKE_SUPERVISOR_BIN)
 endif
 $(OBJ_DIR)/src/integration/tests/common_arch.c.o: $(BIN_OBJS)
 $(HOST_TEST_OBJ_DIR)/src/integration/tests/common_arch.c.o: $(BIN_OBJS)
@@ -556,6 +607,8 @@ DEPS = $(OBJS:.o=.d)
 DEPS += $(AS_OBJS:.o=.o.d)
 DEPS += $(PRODUCTION_INIT_C_OBJ:.o=.d) $(PRODUCTION_INIT_USER_OBJS:.o=.d) \
 	$(USERSPACE_SERVICE_OBJS:.o=.d) $(REGISTRY_BROKER_C_OBJ:.o=.d) \
+	$(RING3_SMOKE_SUPERVISOR_C_OBJ:.o=.d) \
+	$(RING3_SMOKE_SUPERVISOR_PLAN_OBJ:.o=.d) \
 	$(SYNTHETIC_DRIVER_V1_C_OBJ:.o=.d) $(INTEGRATION_PHASE5_C_OBJ:.o=.d)
 -include $(DEPS)
 

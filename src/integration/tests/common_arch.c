@@ -9,6 +9,7 @@
 #include <integration/manifest.h>
 #include <integration/platform.h>
 #include <integration/catalog.h>
+#include <integration/smoke_supervisor.h>
 
 #include <kernel/clocksource.h>
 #include <kernel/address_space_mapping.h>
@@ -52,6 +53,7 @@ incbin_extern(ring3_phase3_nonblocking);
 incbin_extern(ring3_registry_broker);
 incbin_extern(ring3_process_wait);
 incbin_extern(ring3_common_abi);
+incbin_extern(ring3_smoke_supervisor);
 
 static memory_object_t *test_map_control_page(process_t *process,
 	volatile uint64_t **out_words);
@@ -83,7 +85,7 @@ static int bootstrap_descriptor_validate(
 
 static thread_t *create_test_process_internal(const void *image,
 		size_t image_size, process_t **process_out, bool install_self_caps,
-		memory_object_t **code_out, bool needs_domain, bool is_smoke) {
+		memory_object_t **code_out, bool needs_domain) {
 	resource_domain_t *root_domain = NULL;
 	resource_domain_t *test_domain = NULL;
 	uint64_t quotas[RESOURCE_CATEGORY_COUNT];
@@ -92,9 +94,7 @@ static thread_t *create_test_process_internal(const void *image,
 	quotas[RESOURCE_CHILD_DOMAINS] = 64;
 	quotas[RESOURCE_PROCESSES] = 64;
 	quotas[RESOURCE_THREADS] = 64;
-	/* Keep the smoke quota below the independent authority-node limit so its
-	 * fill/MOVE probe reaches the resource-domain boundary unambiguously. */
-	quotas[RESOURCE_CAP_ENTRIES] = is_smoke ? 32 : CAP_TABLE_DEFAULT_QUOTA;
+	quotas[RESOURCE_CAP_ENTRIES] = CAP_TABLE_DEFAULT_QUOTA;
 	if(resource_domain_create_root(&root_domain) != 0
 			|| resource_domain_create_child(root_domain, quotas,
 				0x54455354, &test_domain) != 0)
@@ -104,8 +104,7 @@ static thread_t *create_test_process_internal(const void *image,
 		? 0x434f4d4d4f4e4142ULL : 0;
 	if(process_create_in_domain(test_domain, audit_cookie, &process) != 0)
 		panic("test: failed to create process");
-	needs_domain = needs_domain || is_smoke
-		|| image == &__ring3_process_wait
+	needs_domain = needs_domain || image == &__ring3_process_wait
 		|| image == &__ring3_phase3_nonblocking
 		|| image == &__ring3_registry_broker;
 	if(needs_domain) {
@@ -143,7 +142,7 @@ static thread_t *create_test_process_internal(const void *image,
 	if(install_self_caps) {
 		cap_handle_t code_handle;
 		cap_handle_t stack_handle;
-		uint32_t first_slot = is_smoke ? 2 : 1;
+		uint32_t first_slot = 1;
 		if(capability_install(&process->capabilities, &code->object,
 				CAP_RIGHT_MEMORY_MAP, 0, &code_handle) != 0
 				|| code_handle != cap_handle_make(first_slot, 1)
@@ -202,20 +201,20 @@ static thread_t *create_test_process_internal(const void *image,
 static thread_t *create_test_process(const void *image, size_t image_size,
 		process_t **process_out) {
 	return create_test_process_internal(image, image_size, process_out, false,
-		NULL, false, false);
+		NULL, false);
 }
 
 thread_t *integration_test_platform_create_guest_process_full(const void *image,
 		size_t image_size, process_t **process_out, bool install_self_caps,
 		memory_object_t **code_out, bool needs_domain) {
 	return create_test_process_internal(image, image_size, process_out,
-		install_self_caps, code_out, needs_domain, false);
+		install_self_caps, code_out, needs_domain);
 }
 
 thread_t *integration_test_platform_create_guest_process(const void *image,
 		size_t image_size, process_t **process_out) {
 	return create_test_process_internal(image, image_size, process_out, false,
-		NULL, true, false);
+		NULL, true);
 }
 
 static thread_t *create_additional_test_thread(process_t *process,
@@ -348,12 +347,9 @@ bool integration_test_platform_drain_reclaim_quiescent(uint64_t baseline) {
 }
 
 static int64_t do_test_ring3(const void *image, size_t image_size,
-		int64_t expected_exit, bool is_smoke) {
+		int64_t expected_exit) {
 	process_t *process;
-	thread_t *thread = is_smoke
-		? create_test_process_internal(image, image_size, &process, false,
-			NULL, false, true)
-		: create_test_process(image, image_size, &process);
+	thread_t *thread = create_test_process(image, image_size, &process);
 	if(thread_start(thread) != 0) panic("test: thread_start failed");
 	kobject_put(&thread->object);
 	int64_t status = wait_for_process_dead(process);
@@ -368,12 +364,100 @@ static int64_t do_test_ring3(const void *image, size_t image_size,
 
 int64_t integration_test_platform_run_guest(const void *image,
 		size_t image_size, int64_t expected_exit) {
-	return do_test_ring3(image, image_size, expected_exit, false);
+	return do_test_ring3(image, image_size, expected_exit);
 }
 
-int64_t integration_test_platform_run_smoke_guest(const void *image,
-		size_t image_size) {
-	return do_test_ring3(image, image_size, 0, true);
+int64_t integration_test_platform_run_supervised_smoke(const void *payload,
+		size_t payload_length) {
+	if(!payload || payload_length == 0
+			|| payload_length > INTEGRATION_SMOKE_PAYLOAD_MAX_SIZE)
+		panic("test: invalid supervised smoke payload");
+	resource_domain_t *root_domain = NULL;
+	resource_domain_t *supervisor_domain = NULL;
+	resource_domain_t *child_domain = NULL;
+	uint64_t child_quotas[RESOURCE_CATEGORY_COUNT];
+	uint64_t supervisor_quotas[RESOURCE_CATEGORY_COUNT];
+	for(size_t category = 0; category < RESOURCE_CATEGORY_COUNT; category++) {
+		child_quotas[category] = 1024 * 1024;
+		supervisor_quotas[category] = 2 * 1024 * 1024;
+	}
+	child_quotas[RESOURCE_CHILD_DOMAINS] = 64;
+	child_quotas[RESOURCE_PROCESSES] = 64;
+	child_quotas[RESOURCE_THREADS] = 64;
+	child_quotas[RESOURCE_CAP_ENTRIES] = 32;
+	supervisor_quotas[RESOURCE_CHILD_DOMAINS] = 65;
+	supervisor_quotas[RESOURCE_PROCESSES] = 65;
+	supervisor_quotas[RESOURCE_THREADS] = 65;
+	supervisor_quotas[RESOURCE_CAP_ENTRIES]
+		= child_quotas[RESOURCE_CAP_ENTRIES] + CAP_TABLE_DEFAULT_QUOTA;
+	if(resource_domain_create_root(&root_domain) != 0
+			|| resource_domain_create_child(root_domain, supervisor_quotas,
+				0x5355504552564953ULL, &supervisor_domain) != 0
+			|| resource_domain_create_child(supervisor_domain, child_quotas,
+				0x534d4f4b45444f4dULL, &child_domain) != 0)
+		panic("test: failed to create supervised smoke domains");
+
+	process_t *process;
+	if(process_create_in_domain(supervisor_domain, 0, &process) != 0)
+		panic("test: failed to create smoke supervisor process");
+	process->integration_smoke_child_factory_authorized = true;
+	cap_handle_t domain_handle;
+	uint64_t domain_rights
+		= ZERO_EXPERIMENTAL_CONSTRUCTION_RESOURCE_DOMAIN_RIGHT_CREATE_PROCESS
+			| CAP_RIGHT_DUPLICATE | CAP_RIGHT_REVOKE | CAP_RIGHT_CLOSE;
+	if(capability_install(&process->capabilities, &child_domain->object,
+			domain_rights, CAP_ENTRY_DELEGATABLE | CAP_ENTRY_REVOCABLE,
+			&domain_handle) != 0
+			|| domain_handle != INTEGRATION_SMOKE_DOMAIN_HANDLE)
+		panic("test: failed to install smoke child domain source");
+	kobject_put(&child_domain->object);
+	kobject_put(&supervisor_domain->object);
+	kobject_put(&root_domain->object);
+
+	memory_object_t *code = integration_test_load_flat_guest_image(process,
+		&__ring3_smoke_supervisor, incbin_sizeof(ring3_smoke_supervisor),
+		INTEGRATION_TEST_CODE_VADDR);
+	memory_object_t *stack;
+	if(memory_object_create(INTEGRATION_TEST_STACK_PAGES * MEM_4K, &stack) != 0
+			|| memory_object_commit(stack) != 0
+			|| memory_object_map_fixed(&process->address_space, stack,
+				INTEGRATION_TEST_STACK_BASE,
+				MEMORY_PROT_READ | MEMORY_PROT_WRITE) != 0)
+		panic("test: failed to map smoke supervisor stack");
+	memory_object_t *payload_object = integration_test_map_readonly_guest_data(
+		process, payload, payload_length,
+		INTEGRATION_SMOKE_SUPERVISOR_PAYLOAD_VADDR);
+	if(memory_object_protect(payload_object,
+			MEMORY_PROT_READ | MEMORY_PROT_WRITE) != -EPERM)
+		panic("test: supervised smoke payload regained WRITE");
+	kobject_put(&code->object);
+	kobject_put(&stack->object);
+	kobject_put(&payload_object->object);
+
+	thread_start_context_t context = {
+		.instruction_pointer = INTEGRATION_TEST_CODE_VADDR,
+		.stack_pointer = USER_VADDR_MAX - INTEGRATION_TEST_STACK_ALIGNMENT,
+		.stack_base = INTEGRATION_TEST_STACK_BASE,
+		.stack_size = INTEGRATION_TEST_STACK_PAGES * MEM_4K,
+	};
+	thread_t *thread;
+	if(thread_create(process, &context, &thread) != 0)
+		panic("test: failed to create smoke supervisor thread");
+	thread->saved_context->regs.rdi
+		= INTEGRATION_SMOKE_SUPERVISOR_PAYLOAD_VADDR;
+	thread->saved_context->regs.rsi = payload_length;
+	if(thread_start(thread) != 0)
+		panic("test: smoke supervisor thread_start failed");
+	kobject_put(&thread->object);
+	int64_t status = wait_for_process_dead(process);
+	if(status == 0)
+		printk("test: supervisor spawned runtime smoke verified\n");
+	else
+		printk("test: smoke supervisor exit status=%ld reason=%u flags=%x\n",
+			status, process->exit_record.reason, process->exit_record.flags);
+	kobject_put(&process->object);
+	if(status == -EAGAIN) return -EAGAIN;
+	return status == 0 ? 0 : -EINVAL;
 }
 
 static memory_object_t *test_map_control_page(process_t *process,

@@ -44,10 +44,14 @@
   有界experimental manifest，boot environment登记opaque payload resource，guest runtime导入seed、iterations、injection mask和
   focused profile选择；active与五个focused profile复用同一个kernel hash。首个userspace test payload迁移也已完成：
   `ring3_smoke`不再由kernel `.incbin`，EFI用`EFI_FILE_INFO`从独立只读FAT32 image固定路径读取，manifest绑定固定ID、
-  byte length和SHA-256，boot environment登记独立runtime payload physical view，kernel通过验证后的canonical direct-map
-  view复制到现有sealed RX memory object。Payload mutation Gate证明外置payload变化不改变kernel ELF/EFI identity。
-  该阶段仍不是完整硬盘VFS、block service或production文件加载；下一工作包是由现有userspace supervisor消费受限manifest
-  并启动该payload，再推进真实block/VFS。长期运行的用户态COM2 UART service仍是后续真实Device consumer，但不再阻塞
+  byte length和SHA-256，boot environment登记独立runtime payload physical view。Kernel通过验证后的canonical direct-map view
+  把payload作为R-only、整页`NO_WRITE` sealed data mapping交给固定integration-only Ring 3 smoke supervisor；supervisor复用
+  production-shared `spawn_transaction`、`supervisor_runtime`和process-wait backend，构造固定单段RX image、派生child domain
+  capability并启动/观察/清理smoke child。Kernel不再为runtime payload child创建executable mapping、thread或调用
+  `thread_start()`。Payload mutation Gate证明外置payload变化不改变kernel ELF/EFI identity；supervisor ELF导出的完整flat bytes
+  在integration kernel/EFI中各精确嵌入一次，production artifact不含该manager或payload。
+  该阶段仍不是完整硬盘VFS、block service或production文件加载；下一工作包转为冻结并实现真实只读block provider到有界
+  file view/VFS的首个纵切。长期运行的用户态COM2 UART service仍是后续真实Device consumer，但不再阻塞
   测试artifact收敛。Experimental Waitset epoch 1覆盖Endpoint
   READABLE/完整shape WRITABLE与Process EXITED；Experimental Call epoch 1覆盖submit/receive/reply/completion read/cancel、
   finite deadline和server authority/lifetime terminal。Production init已使用waitset驱动provider Endpoint/Process lifecycle，
@@ -659,6 +663,7 @@ implementation不因机制准备完成而自动开放。
 - 历史 Phase 2 core Gate：`doc/archive/gates/phase2-core-2026-07-24.md`
 - 构建与产物 Gate：`doc/gates/build-and-artifact.md`
 - 当前并发实现：`doc/implementation/concurrency.md`
+- Runtime payload supervisor纵切：`doc/implementation/integration-supervisor-manifest-spawn.md`
 - 当前能力与阅读入口：`README.md`
 - 长期设计：`doc/roadmap/`
 - Phase 3 checkpoint ABI：`doc/abi/checkpoints/phase3-v1.md`

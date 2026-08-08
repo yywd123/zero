@@ -263,8 +263,8 @@ start:
 .cap_quota_full:
 	cmp rax, -122
 	jne failed
-	test ebx, ebx
-	jz failed
+	cmp ebx, 27
+	jne failed
 	mov rax, SYSCALL_CAP_MOVE
 	mov rdi, r14
 	mov rsi, r13

@@ -119,14 +119,24 @@ const void *integration_test_runtime_payload(size_t *out_length);
 取得只读view。Accessor在成功import前返回NULL。它不暴露boot resource、physical address、manifest digest或可变
 ownership。
 
-## Guest Loader迁移
+## Guest Loader与Supervisor迁移
 
-`common::smoke`改用runtime payload accessor，现有`integration_test_load_flat_guest_image()`保持不变。内部process
-创建路径新增明确的`guest kind`或`is_smoke`参数；Smoke-specific quota、domain capability和first-slot判断只能由该
-显式属性决定，不得比较image pointer或runtime payload view。
+首个artifact增量中，`common::smoke`先改用runtime payload accessor且从`container.S`删除`ring3_smoke` `.incbin`。
+后续已完成的supervisor增量进一步删除kernel direct smoke guest kind和child executable loader路径。当前调用链为：
 
-`container.S`只删除`ring3_smoke`一个`.incbin`；其他Ring 3 test images、registry broker和Device V1 regression images
-保持原状。该增量不把runtime payload直接映射给用户态，不允许W+X，也不改变memory object executable seal。
+```text
+integration_test_runtime_payload()
+    -> integration_test_platform_run_supervised_smoke()
+    -> payload R-only data mapping
+    -> Ring 3 smoke supervisor
+    -> shared spawn_transaction/supervisor_runtime
+    -> sealed RX smoke child
+```
+
+Kernel只加载固定`ring3_smoke_supervisor` bootstrap artifact；payload memory object按页清零、完整范围seal `NO_WRITE`，只以R
+映射且不向supervisor安装memory capability。Supervisor和smoke child使用独立resource domain，child继续保持32-entry
+quota及slot 1 domain capability。其他Ring 3 test images、registry broker和Device V1 regression images保持原状。完整契约见
+`integration-supervisor-manifest-spawn.md`。
 
 ## Build与Runner
 
@@ -155,7 +165,7 @@ Host与script测试至少覆盖：
 - import缺少view、长度失配和重复调用不发布半状态。
 - canonical handoff后manifest与runtime payload都使用验证过的higher-half alias而不是EFI identity pointer；
 - manifest或runtime resource完整page range不在final direct-map window时fail closed；
-- 显式smoke guest kind保持quota、domain capability和first-slot语义。
+- supervisor/child独立domain保持32-entry quota、slot 1 domain capability和精确27个quota filler语义。
 
 Static/artifact Gate必须证明：
 
@@ -189,13 +199,16 @@ ELF/EFI SHA-256不变；只证明不同manifest值复用kernel不足以关闭bui
 
 ## 当前验证证据
 
-- GCC与Clang Host：`44/44`，新增runtime manifest组覆盖成功发布、重复import、长度失配后重试、缺失view和
+- GCC与Clang Host：`45/45`，runtime manifest组覆盖成功发布、重复import、长度失配后重试、缺失view和
   manifest/runtime direct-map范围失败；boot environment组覆盖独立resource、完整零tuple、容量和overlap。
+- Smoke supervisor plan组覆盖flat payload长度边界、page roundup、固定单段RX image以及normal child status透传。
 - Python manifest/Scaffold：`15/15`，覆盖固定ID、decimal size、lowercase SHA-256、缺失/重复/未知字段和实际文件失配。
 - EFI fixed-file loader使用`EFI_FILE_INFO`取得精确大小，按实际页数分配，循环读满后验证EOF并复核metadata；多阶段失败
   释放command line、manifest、runtime payload、RSDP和final-map pages。
 - Repository static、production artifact和integration artifact Gate通过；真实payload byte mutation后ESP staging重建，
   kernel ELF/EFI SHA-256保持不变，integration artifact不含`__ring3_smoke`或payload bytes。
+- Ring 3 supervisor artifact Gate证明ELF链接共享spawn/supervisor/runtime backend、flat binary与ELF导出一致，并在integration
+  kernel/EFI中各精确嵌入一次；active 16轮为`864/864`、pages `138/138`，每轮出现supervisor spawn marker。
 - Runner对source ESP、private directory snapshot、FAT32 image回读和运行后完整image分别绑定SHA-256，QEMU以virtio raw
   `readonly=on`挂载；receipt和boot dump分别记录manifest、payload和ESP image identity。
 - Endpoint focused与Call focused均`2/2`，pages `138/138`；active aggregate实际执行外置smoke，`864/864`，pages

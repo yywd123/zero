@@ -29,6 +29,17 @@
 
 #include <utils/memutils.h>
 
+#if defined(QEMU_INTEGRATION_TEST) || defined(ZERO_HOST_TEST)
+#define PROCESS_INTEGRATION_SMOKE_CHILD_AUDIT_COOKIE \
+	UINT64_C(0x534d4f4b45434844)
+
+bool process_integration_smoke_child_debug_authorized(
+		const process_t *creator, uint64_t audit_cookie) {
+	return creator && creator->integration_smoke_child_factory_authorized
+		&& audit_cookie == PROCESS_INTEGRATION_SMOKE_CHILD_AUDIT_COOKIE;
+}
+#endif
+
 static_assert(PROCESS_ALLOCATION_SIZE <= KMALLOC_MAX_OBJECT_SIZE,
 	"process allocation class is unavailable");
 
@@ -392,7 +403,13 @@ int64_t process_capability_create_syscall(process_t *creator,
 		&domain);
 	if(ret != 0) return ret;
 	process_t *process = NULL;
-	ret = process_create_in_domain(domain, descriptor.audit_cookie, &process);
+	bool debug_write_authorized = false;
+#ifdef QEMU_INTEGRATION_TEST
+	debug_write_authorized = process_integration_smoke_child_debug_authorized(
+		creator, descriptor.audit_cookie);
+#endif
+	ret = process_create_in_domain_internal(domain, descriptor.audit_cookie,
+		debug_write_authorized, &process);
 	if(ret == 0) ret = process_construction_bind(process, creator);
 	cap_handle_t handle = CAP_HANDLE_INVALID;
 	if(ret == 0) ret = capability_install(&creator->capabilities,

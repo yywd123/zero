@@ -161,7 +161,14 @@ if artifact_kind == "production":
         if marker in symbols:
             fail(f"production ELF contains retired Device V1 symbol marker {marker!r}")
 else:
-    if "__ring3_smoke" in symbols:
+    defined_names = {
+        fields[7]
+        for line in symbols.splitlines()
+        if len((fields := line.split())) >= 8
+        and fields[3] not in ("FILE", "SECTION")
+        and fields[6] != "UND"
+    }
+    if "__ring3_smoke" in defined_names or "__end_ring3_smoke" in defined_names:
         fail("integration ELF still embeds the runtime smoke payload")
 
 section_headers = subprocess.check_output(

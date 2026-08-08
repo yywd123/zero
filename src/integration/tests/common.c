@@ -17,7 +17,8 @@ static int64_t test_smoke(void) {
 	size_t payload_length;
 	const void *payload = integration_test_runtime_payload(&payload_length);
 	if(!payload) panic("test: runtime smoke payload is unavailable");
-	return integration_test_platform_run_smoke_guest(payload, payload_length);
+	return integration_test_platform_run_supervised_smoke(payload,
+		payload_length);
 }
 
 static int64_t test_common_abi(void) {

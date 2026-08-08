@@ -244,9 +244,11 @@ Kernel到supervisor的`rdi/rsi`约定和固定domain slot是integration-private 
 Payload SHA-256仍由host runner绑定；supervisor只消费kernel已经验证并只读映射的固定payload bytes/length，不新增guest-side
 密码实现。
 
-Spawn child使用固定integration audit cookie。仅`QEMU_INTEGRATION_TEST` process factory识别该cookie并授予
-`bootstrap_debug_write_authorized`，使现有smoke debug output和未映射pointer `-EFAULT`探针保持不变；production和其他
-audit cookie不得获得该权限。该cookie是integration-private policy，不进入public ABI。
+Spawn child使用固定integration audit cookie，但cookie只是请求标签，不是authority。Kernel bootstrap在supervisor process上
+设置一个不可由syscall创建或继承的integration-only child-factory authority bit；仅`QEMU_INTEGRATION_TEST` process factory在
+creator持有该bit且cookie匹配时授予child `bootstrap_debug_write_authorized`。Smoke child不继承factory bit，因此即使持有
+`CREATE_PROCESS`也不能为后代伪造debug权限。该组合使现有smoke debug output和未映射pointer `-EFAULT`探针保持不变；
+production、其他creator和其他audit cookie均不得获得该权限。该policy不进入public ABI。
 
 ## Gate
 
