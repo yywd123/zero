@@ -382,7 +382,36 @@ return target handle through trusted result path
 - 不改变 source entry。
 - 不留下半可见 target entry。
 
-commit 后即使用户 output buffer 无法写回，也不能简单撤销已完成 transfer。具体 syscall 应在 commit 前验证结果输出位置，或使用返回寄存器/预留接收 slot，使用户可观察结果与 commit 对齐。
+commit 后即使用户 output buffer 无法写回，也不能简单撤销已完成 transfer。具体 syscall 应使用返回寄存器、
+completion/immutable result、预留接收slot，或在commit前prepare有界非失败output transaction，使用户可观察
+结果与commit对齐。普通`copy_to_user`不能位于不可逆commit之后。
+
+对于Endpoint/Call这类同时返回future handle和payload的有界receive，当前确认模式为：
+
+```text
+build complete kernel result
+    -> reserve lookup-invisible target entries
+    -> prepare fallible accounting relocation tickets
+    -> prepare stabilized RAM output transaction
+    -> enter capability/message commit exclusion
+         finish all fallible validation
+         publish complete output through non-failing precommit callback
+         install entries and dequeue without failure
+    -> release exclusion
+    -> release output stabilization
+    -> return success
+```
+
+Future handle bytes可以被shared alias提前观察，但在state commit前仍不可lookup。Kernel不承诺user memory和
+kernel state具有单一全局原子瞬间；它保证所有可恢复错误发生在output publish前，publish后state commit不可失败。
+Fitting receive任意错误返回保持descriptor不变。更大、可重复读取、跨caller恢复或不能接受锁内有界copy的
+结果使用immutable result/completion object，不扩大普通用户buffer事务承诺。精确内部契约见
+`doc/implementation/user-output-transaction.md`。
+
+MOVE authority跨resource account时，现有`resource_account_transfer()`不能直接留在publish后的commit路径。
+Capability receive必须在precommit前准备有界transfer ticket：只reserve target-exclusive hierarchy delta，
+不临时双计共享ancestor；abort释放reservation，commit消费ticket并执行不可失败source-exclusive debit。COPY
+继续使用target slot charge。Ticket ownership、account references和depth必须由capability transaction持有。
 
 IPC capability attachment 使用同一事务原则，但与 message enqueue 作为一个更大的原子提交：不能出现 capability 已移动而 message 未入队，或 message 入队但 attachment 未安装。
 

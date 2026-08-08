@@ -60,12 +60,12 @@
   `src/arch/x86_64/bin/integration/<module>/`。runner依赖platform-neutral environment/backend contract，QEMU
   `isa-debug-exit`只存在于当前唯一具体completion backend；`common_arch.c`保留guest/platform/bootstrap/reclaim适配
   和当前QEMU backend选择。真机、simulator与hosted backend仍是扩展点，不是已实现证据lane。
-- 本轮Phase 6证据：GCC/Clang active host均`37/37`；默认SMP4 active QEMU单轮`56/56`、pages`133/133`；
+- 历史Phase 6收口证据：GCC/Clang active host当时均`37/37`；默认SMP4 active QEMU单轮`56/56`、pages`133/133`；
   Release waitset 10轮`60/60`、pages`133/133`；Release call/completion 10轮`20/20`、pages`133/133`；
   active Device `3/3`和Device V1 supplementary regression `5/5`；production Release ready smoke、repository static
   gate和`git diff --check`均PASS。waitset token cancel、source revoke/close和blocked thread death，以及call receive
   publication rollback、reply/completion copy fault和server authority/lifetime death均有定向证据。
-- 最新收口候选额外通过GCC/Clang production build、GCC host `37/37`、repository static Gate，以及Release focused
+- 该历史收口候选额外通过GCC/Clang production build、GCC host `37/37`、repository static Gate，以及Release focused
   Waitset `6/6`和Call/Completion `2/2`，两条lane均pages `133/133`。Deadline host回归覆盖reserve在accept前不可过期、
   accept后按原absolute time触发和pre-accept detach；静态Gate禁止production adapter在finish后绕过frame cleanup。
 - 基础生命周期复查又关闭了四类确定性缺陷：远端thread terminate在`sched_lock`外使用pointer wait operation前取得
@@ -150,9 +150,15 @@
 ## 基础迁移阻塞项
 
 - Capability/output：Device discovery `SCAN_NEXT`已接入RAM-only、backing-stabilized的`user_output_transaction`，
-  capability commit失败时不修改用户descriptor，成功后通过direct-map执行不可失败发布。Endpoint receive和Call receive
-  仍存在同型future-handle输出问题，后续必须复用该事务或引入immutable kernel result object，不能改成commit后再执行
-  可失败copy。
+  capability commit失败时不修改用户descriptor，但当前仍在commit返回后发布bytes；Endpoint receive和Call receive
+  则仍先执行普通copy再尝试commit。当前已冻结统一迁移契约：全部fallible validation后、state mutation前，在同一
+  commit排他窗口发布不可失败output；publish后commit不可失败，future handle在此前不可lookup。Call还必须把server
+  binding拆为可回滚`PREPARED/COMMITTING/COMMITTED`握手：capability callback只使用既有Call leaf -> wait
+  participant leaf链，不反向取得lifetime锁；Device scan则先持有discovery rank 28 exclusion再进入capability
+  rank 60/70。Device/Endpoint/Call
+  迁移还必须把Endpoint MOVE的fallible `resource_account_transfer()`前移为可abort的accounting ticket，publish后
+  只执行不可失败usage relocation。实现、host fault matrix和focused ring3 Gate均为PENDING。精确契约见
+  `doc/implementation/user-output-transaction.md`。
 - Process ownership：Construction API创建的INERT process现绑定外置owner token；owner death自动以construction reason
   abort并显式进入process reaper，首个`thread_start`与owner death在token subscription上原子竞争commit/abort。token在
   commit或abort后释放，不依赖`strong_refs == 0`推导，也不把临时subscription永久内嵌到`process_t`。kmalloc现已增加
@@ -624,13 +630,15 @@ Phase 6 call/completion已完成：
   receive将one-shot reply capability publication与dequeue合并。Reserved handles在commit前不可lookup，abort不dequeue。
 - Experimental Call epoch 1已分配`0x7f000600..604`，实现submit、receive、reply、completion read、cancel
   descriptors、runtime wrappers和production dispatch；reply使用consume-only publication，确保REPLIED先于detach callback。
-- Finite absolute deadline participant和public ring3 profile均已完成。Receive publication rollback、reply authority
-  revoke、server lifetime death、reply copyin fault和completion copyout fault均有定向证据。首版边界见
+- Finite absolute deadline participant和public ring3 profile均已完成。历史receive capability rollback、reply authority
+  revoke、server lifetime death、reply copyin fault和completion copyout fault均有定向证据；这些证据不覆盖当前
+  pending的output precommit publication与可回滚server-binding迁移。首版边界见
   `doc/abi/experimental/call-design.md`。
 
 Notification不作为独立首版object ABI加入本轮；counted/edge notification、persistent subscriptions、overflow/ACK
 继续按waitset deferred scope保留。Call/completion public vertical、独立QEMU profile、integration growth Gate和
-全量Phase 6 software/QEMU Gates均已关闭；下一步是clean milestone和用户态COM2 UART纵切。完整Phase 7
+历史Phase 6功能software/QEMU Gates均已关闭；新的output transaction迁移作为基础正确性Gate单独pending，不回写
+历史checkpoint。其后继续用户态COM2 UART纵切。完整Phase 7
 implementation不因机制准备完成而自动开放。
 
 ## 相关文档

@@ -751,6 +751,12 @@ validate canonical lower-half range
 - mapping 在 copy 中途失效时，helper 返回明确 failure/partial result policy；Phase 1 建议基础 fixed-size descriptor copy 全部失败，不向 caller 暴露半初始化 kernel struct。
 - 需要跨 syscall 长期稳定的内存必须转为 memory object mapping/pin，而不是依赖一次 range validation。
 
+当前实现已经选择address-space user-return writer作为需要预解析backing的有界output transaction的
+mapping-mutation gate。它取得active reference、验证完整可写PTE并阻止unmap/protect/teardown替换backing，
+直到transaction release。它不是一般page pin，也不阻止已经在用户态运行的sibling或shared alias观察/修改
+bytes。普通短user copy仍使用fault fixup；只有状态改变型syscall需要在不可逆commit窗口执行非失败发布时才
+使用该transaction。
+
 ### SMAP 准备
 
 Phase 1 helper API 必须为以后启用 SMAP 保持单一入口：
@@ -796,9 +802,9 @@ clac
 
 ### 未决问题
 
-- address-space read-side stabilization 使用 rwlock、sequence counter、fault retry 还是组合。
+- 普通fault-safe user copy是否进一步使用sequence retry；当前有界output transaction已使用user-return writer。
 - large copy 是否允许返回 partial byte count，基础 syscall descriptor copy 默认全失败。
-- copy_to_user commit 后 fault 的 syscall result delivery 规则。
+- 大于4 KiB、非RAM、分散range、shared alias原子观察和持久结果是否统一改用immutable result/completion object。
 - user-copy 是否使用手写汇编 exception table，还是统一 fault context metadata。
 - 是否引入 annotated `user_ptr<T>` 类型帮助静态审计。
 
@@ -816,5 +822,9 @@ publish target capability / dequeue message
     -> caller 无法判断 commit 是否发生
 ```
 
-必须在 commit 前建立有界 output reservation/stabilization，先保证结果可交付，再原子 publish
-target entries 和 dequeue message。精确 checkpoint transaction 见 `doc/abi/checkpoints/phase3-v1.md`。
+必须在commit前建立有界output transaction，并在capability/message commit排他窗口完成全部fallible validation后、
+state mutation前执行不可失败direct-map publication。Future handle bytes可被shared alias提前观察但仍不可lookup；
+kernel不承诺user bytes与kernel state形成单一全局原子瞬间，只保证错误返回不修改fitting descriptor且authority
+可见前output完整。当前精确契约见
+`doc/implementation/user-output-transaction.md`，历史checkpoint transaction见
+`doc/abi/checkpoints/phase3-v1.md`。

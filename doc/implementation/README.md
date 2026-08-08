@@ -4,6 +4,7 @@
 
 - `concurrency.md`：当前 ownership、锁序、prepare/commit 和 teardown 协议。
 - `slub.md`：当前 SLUB ownership、状态和演进边界。
+- `user-output-transaction.md`：状态改变型syscall的有界非失败输出发布协议。
 - `x86-64-cpu-baseline.md`：当前 CPU 最低能力、可选特性和验证要求。
 
 当前机制与验证入口：

@@ -85,20 +85,37 @@ death race through one formal-wait terminal result. A wake is only permission to
 
 ## Receive Linearization And Delivery
 
+状态：`CURRENT CORE IMPLEMENTED; NON-FAILING OUTPUT MIGRATION CONFIRMED, PENDING`
+
 Receive examines FIFO head and reports`-EMSGSIZE` without consuming it when inline or attachment capacity is insufficient.
 It fills `inline_length`, `attachment_count` and `required_size`; output failure leaves the message queued.
 
-For a fitting request, receive reserves invisible target capability slots and stabilizes the complete writable descriptor
-range before commit. Its single linearization point is:
+For a fitting request, receive reserves invisible target capability slots, builds the complete kernel-owned output and
+prepares the bounded writable output transaction before commit. Its state commit is:
 
 ```text
 all escrow attachments -> receiver table
 + FIFO head dequeue
 ```
 
-The implementation copies the prepared output while the writable range is stabilized, then commits target entries and
-dequeue before releasing stabilization. Any precommit copy/reservation/slot/quota failure aborts reservations and leaves
-the FIFO head unchanged. Returned handles are receiver-local and cannot be interpreted in the sender table.
+迁移后的活动契约要求capability层完成全部fallible validation后、修改entry/dequeue状态前，在同一
+endpoint/capability排他窗口内执行不可失败direct-map precommit callback。Future handles可能被共享alias提前
+读到，但仍不可lookup；callback返回后target entry install和FIFO dequeue必须不可失败。Kernel不承诺用户bytes
+与kernel state具有单一全局原子瞬间，只保证任何错误返回不修改fitting descriptor，且authority可见前完整
+output已经发布。
+
+除`-EMSGSIZE`fixed-prefix回写外，fitting receive任意非零返回都必须保持完整descriptor逐字节不变。
+Output prepare、reservation、slot、quota或final commit失败
+均abort reservations并保持FIFO head。Blocking retry不得跨sleep保留output transaction。Returned handles
+are receiver-local and cannot be interpreted in the sender table。内部精确契约见
+`../../implementation/user-output-transaction.md`。
+
+`-EMSGSIZE`当前回写完整fixed prefix；其中`inline_length`、`attachment_count`、`result_flags`和
+`required_size`具有输出语义，其他字段保持kernel input snapshot值。并发修改同一descriptor没有同步语义。
+Fitting path只发布fixed prefix、attachment result和inline spans，不回写未知尾部或gap。普通RAM backing限制
+失败对public receive规范化为`-EFAULT`，不增加新的ABI errno。
+
+当前代码仍在final commit前执行普通copy；因此本节迁移Gate关闭前，`doc/status/current.md`继续记录该偏差。
 
 ## Close, Shutdown, Revoke And Death
 

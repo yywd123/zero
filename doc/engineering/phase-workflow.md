@@ -259,6 +259,16 @@ DUPLICATE  指向已存在且仍有效的finding
 - 用户可见状态编码与内部 enum ordinal 分离。
 - 复杂 descriptor 使用固定宽度、单层布局，避免嵌套用户指针图。
 - 已发布 syscall、字段和编码不得复用或重解释。
+- public syscall、capability-visible object type、rights bit以及独立wire/persistence schema中的opcode、
+  record kind等注册型数值，必须在唯一owner header中使用命名macro或显式赋值定义；使用方不得散布
+  对应raw literal。该规则不泛化到普通算法常量或硬件register bit。
+- 外部可见数值不得依赖enum隐式递增、数组位置、声明顺序或“最后一项加一”推导。连续band也必须
+  为每个allocation保留显式symbol和值。
+- Implementation source中的精确ABI allocation literal只允许出现在owner定义和验证编码的focused exact-value
+  test中；普通实现、wrapper和integration payload引用symbol。Canonical allocation文档以及明确注明来源的
+  status/evidence可以同时展示symbol与值；新建或修改的allocation表必须列出symbol，避免只有裸数值。
+- 清理或重置experimental allocation时，必须同时检索旧symbol和raw literal，更新dispatcher、wrapper、
+  exact-value test和active文档；historical checkpoint/regression只在明确隔离目录中保留。
 - experimental API 使用职责名和 epoch，不用 `_v1/_v2` 为每次内部迭代制造兼容包袱。
 - 只有确需长期共存的 wire/persistence schema 才使用格式版本。
 - 状态改变 syscall 必须在 commit 前保证结果可交付，不能产生 unknown-commit。
@@ -306,6 +316,8 @@ pre-production时，默认继续使用experimental；stable迁移必须有真实
 - 公共头文件逐字段匹配已确认 ABI 文档。
 - ABI static assertions 和 host ABI tests 通过。
 - stable syscall、rights、object type 和 descriptor 数值不变；experimental 数值变化已同步更新消费者和测试。
+- 新增或清理注册型数值后，静态Gate确认唯一性、owner header定义、dispatcher覆盖和active实现source无
+  未批准raw literal。历史活动文档的数值表按触及范围渐进迁移，不要求无关阶段一次性重写。
 - 内部接口足以表达生命周期和事务，不要求 syscall 层绕过机制。
 
 ### 4.1 头文件冻结后的多 Subagent 并行实现

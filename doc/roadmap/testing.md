@@ -90,12 +90,15 @@ memory
     RWX and W/X alias rejection
     seal irreversibility
     user-copy fault fixup
+    fitting output failure leaves descriptor unchanged
+    authority is not visible before bounded output publication
 
 capability
     stale generation
     move rollback
     recursive revoke
     close-vs-operation
+    future handle remains invisible until complete result publication
 
 IPC/futex
     no lost wake
@@ -124,6 +127,31 @@ lifecycle
 - 每个 Phase有独立自动验收集合，不能只以“能启动”作为完成。
 - 每次架构优化必须运行基础路径和fast path等价测试。
 - `git diff --check`、强制全量构建和现有 unit tests继续作为每步最低门槛。
+
+### 有界用户输出事务Gate
+
+状态：`CONFIRMED; DEVICE/ENDPOINT/CALL EVIDENCE PENDING`
+
+状态改变型receive新增或迁移future-handle输出时必须确定性覆盖：
+
+- prepare前、backing解析中、capability reservation后和final commit中的失败。
+- fitting receive所有非零返回保持完整descriptor逐字节不变。Endpoint `-EMSGSIZE`回写fixed prefix并验证
+  `inline_length/attachment_count/result_flags/required_size`，Call验证`inline_length/required_size`；其他
+  fixed-prefix bytes必须等于input snapshot。
+- 失败后FIFO/request、escrow、server binding、slot/quota和stabilization回到基线，合法buffer重试同一消息成功。
+- Endpoint MOVE accounting覆盖target-exclusive quota reservation、shared ancestor不双计、source不足、abort释放和
+  publish后不可失败ticket commit。
+- success返回后attachment/reply handle立即可用，queue只dequeue一次；shared alias提前看到的future handle在
+  state commit前lookup仍失败。
+- Call binding prepare失败可回滚重试；`PREPARED` death在publish前失败并允许其他server重试，`COMMITTING`
+  death只pending且在dequeue后terminal。
+- Device scan按discovery rank 28 -> capability ranks 60/70持锁，cursor mutation不在capability callback中重取锁。
+- 至少一个真实ring3 descriptor跨两个普通RAM页面；只读输出失败后可重试。
+- host backend证明事务顺序，QEMU路径证明真实PTE验证、RAM backing和direct-map publish；二者不能互相替代。
+
+Stabilized descriptor span最大4096 bytes，但锁内实际copy预算按operation限制：Endpoint最多536 bytes、Call最多
+320 bytes、Device scan 16 bytes，并在Gate中记录实际最大值。扩大copy bytes、span、页面数或支持非RAM backing前
+必须重新审查IRQ-off预算、capability全局锁竞争和immutable result object替代方案。
 
 ## 测试流程、作用与证据边界
 
