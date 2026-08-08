@@ -16,6 +16,7 @@ bool vtd_test(void);
 bool cache_test(void);
 bool boot_cmdline_test(void);
 bool boot_env_test(void);
+bool integration_manifest_test(void);
 bool igfx_test(void);
 bool pci_test(void);
 bool pmem_test(void);
@@ -76,6 +77,7 @@ int main(int argc, char **argv) {
 		{"bounded user output transaction", user_output_transaction_test},
 		{"boot command line", boot_cmdline_test},
 		{"boot environment", boot_env_test},
+		{"integration runtime manifest", integration_manifest_test},
 		{"driver: IGFX", igfx_test},
 		{"driver: PCI", pci_test},
 		{"physical memory map", pmem_test},

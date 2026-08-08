@@ -120,6 +120,17 @@ if artifact_kind == "production":
     for marker in test_symbol_markers:
         if marker in symbols:
             fail(f"production ELF contains test symbol marker {marker!r}")
+    forbidden_payload_bytes = (
+        b"ring3-smoke-flat-v1",
+        b"RING3.BIN",
+        b"/efi/zero/ring3.bin",
+        b"ring3.bin",
+        "\\EFI\\ZERO\\RING3.BIN".encode("utf-16-le"),
+    )
+    elf_data = elf.read_bytes()
+    for marker in forbidden_payload_bytes:
+        if marker in elf_data or marker in data:
+            fail("production artifact contains integration runtime payload identity")
     experimental_symbols = set()
     for line in symbols.splitlines():
         fields = line.split()
@@ -149,6 +160,9 @@ if artifact_kind == "production":
     for marker in retired_device_markers:
         if marker in symbols:
             fail(f"production ELF contains retired Device V1 symbol marker {marker!r}")
+else:
+    if "__ring3_smoke" in symbols:
+        fail("integration ELF still embeds the runtime smoke payload")
 
 section_headers = subprocess.check_output(
     ["readelf", "-W", "-S", str(elf)], text=True

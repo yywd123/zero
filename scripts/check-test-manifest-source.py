@@ -18,8 +18,35 @@ writer = (ROOT / "scripts/write-integration-test-manifest.py").read_text(encodin
 parser_header = (ROOT / "include/utils/boot_cmdline.h").read_text(encoding="utf-8")
 parser_source = (ROOT / "src/utils/boot_cmdline.c").read_text(encoding="utf-8")
 common = (ROOT / "src/integration/tests/common_arch.c").read_text(encoding="utf-8")
+common_suite = (ROOT / "src/integration/tests/common.c").read_text(encoding="utf-8")
+container = (ROOT / "src/arch/x86_64/bin/container.S").read_text(encoding="utf-8")
 hooks = (ROOT / "src/integration/hooks.c").read_text(encoding="utf-8")
 cpu = (ROOT / "src/arch/x86_64/kernel/cpu.c").read_text(encoding="utf-8")
+
+
+def require_qemu_integration_only(source: str, symbols: tuple[str, ...]) -> None:
+    qemu_integration_depth = 0
+    conditional_depth = 0
+    seen = {symbol: False for symbol in symbols}
+    for line in source.splitlines():
+        stripped = line.strip()
+        if stripped.startswith("#ifdef QEMU_INTEGRATION_TEST"):
+            conditional_depth += 1
+            qemu_integration_depth = conditional_depth
+        elif stripped.startswith(("#if", "#ifdef", "#ifndef")):
+            conditional_depth += 1
+        elif stripped.startswith("#endif"):
+            if conditional_depth == qemu_integration_depth:
+                qemu_integration_depth = 0
+            conditional_depth -= 1
+        for symbol in symbols:
+            if symbol in line:
+                seen[symbol] = True
+                if qemu_integration_depth == 0:
+                    fail(f"EFI integration-only symbol escaped its guard: {symbol}")
+    for symbol, present in seen.items():
+        if not present:
+            fail(f"EFI integration-only contract missing: {symbol}")
 
 for required in (
     "INTEGRATION_TEST_MANIFEST_MAX_ITERATIONS",
@@ -37,14 +64,26 @@ for required in (
     "'T', 'E', 'S', 'T', '.', 'M', 'F'",
     "BOOT_PAYLOAD_MAX_BYTES",
     "boot_payload_page_count",
-    "BOOT_PAYLOAD_MAX_BYTES + 1",
+    "efi_capture_fixed_file",
+    "integration_runtime_payload_path",
+    "'R', 'I', 'N', 'G', '3', '.', 'B', 'I', 'N'",
+    "RUNTIME_PAYLOAD_MAX_BYTES",
+    "efi_capture_integration_runtime_payload",
+    "runtime_payload_page_count",
 ):
     if required not in efi:
         fail(f"EFI fixed manifest loader lost required contract: {required}")
+require_qemu_integration_only(efi, (
+    "integration_runtime_payload_path",
+    "efi_capture_integration_runtime_payload",
+))
 for required in (
     "INTEGRATION_TEST_MANIFEST :=",
+    "INTEGRATION_TEST_RUNTIME_PAYLOAD :=",
+    "INTEGRATION_RUNTIME_PAYLOAD_BIN :=",
+    "$(filter-out $(INTEGRATION_RUNTIME_PAYLOAD_BIN),$(BIN_OBJS))",
     "write-integration-test-manifest.py",
-    "copy-esp: $(INTEGRATION_TEST_MANIFEST)",
+    "copy-esp: $(INTEGRATION_TEST_RUNTIME_PAYLOAD) $(INTEGRATION_TEST_MANIFEST)",
 ):
     if required not in makefile:
         fail(f"Make manifest staging lost required contract: {required}")
@@ -76,6 +115,14 @@ if any(value in makefile for value in (
     fail("focused profile returned to compile-time configuration")
 if "read-integration-test-manifest.py" not in runner:
     fail("runner does not validate and consume the staged manifest")
+for required in (
+        "payload_source_sha256", "payload_sha256", "ZERO_TEST_PAYLOAD_SHA256",
+        "ZERO_TEST_ESP_IMAGE_SHA256", "mkfs.vfat", "mcopy -s",
+        "esp_image_sha256", "readonly=on"):
+    if required not in runner:
+        fail(f"runner runtime payload identity contract missing: {required}")
+if "file=fat:rw:$esp_dir" in runner or "file=fat:ro:$esp_dir" in runner:
+    fail("integration runner exposes the private ESP as writable")
 if "QEMU_TEST_INJECT_MASK" in cpu:
     fail("AP startup injection returned to compile-time configuration")
 for path in (ROOT / "src").rglob("*"):
@@ -92,5 +139,16 @@ for source, required in ((common, "integration_test_runtime_config"),
                          (cpu, "integration_test_injection_enabled")):
     if required not in source:
         fail("integration runtime configuration is not consumed by all owners")
+if "IMPORT_BIN(ring3_smoke" in container or "__ring3_smoke" in container:
+    fail("runtime smoke payload returned to kernel container")
+for source, required in (
+        (common_suite, "integration_test_runtime_payload"),
+        (common_suite, "integration_test_platform_run_smoke_guest"),
+        (common, "bool is_smoke"),
+):
+    if required not in source:
+        fail(f"runtime smoke guest-kind contract missing: {required}")
+if "image == &__ring3_smoke" in common or "image == integration_test_runtime_payload" in common:
+    fail("smoke authority semantics depend on image pointer identity")
 
-print("test manifest source gate: fixed EFI path, bounded experimental payload and runtime inputs PASS")
+print("test manifest source gate: fixed manifest/runtime payload, bounded inputs, and artifact isolation PASS")

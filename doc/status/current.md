@@ -42,9 +42,13 @@
 - Phase 6已完成当前计划范围和software/QEMU acceptance，并已生成clean milestone snapshot。Storage/Manifest Bootstrap
   第二阶段已实现：integration Make artifact统一为canonical `x86_64-gcc-qemu-integration` variant，EFI从ESP固定路径读取
   有界experimental manifest，boot environment登记opaque payload resource，guest runtime导入seed、iterations、injection mask和
-  focused profile选择；active与五个focused profile复用同一个kernel hash。该阶段不是完整硬盘VFS、block service或userspace
-  文件加载。下一工作包是userspace test payload迁移，再推进真实block/VFS；长期运行的用户态COM2 UART service仍是后续
-  真实Device consumer，但不再阻塞测试artifact收敛。Experimental Waitset epoch 1覆盖Endpoint
+  focused profile选择；active与五个focused profile复用同一个kernel hash。首个userspace test payload迁移也已完成：
+  `ring3_smoke`不再由kernel `.incbin`，EFI用`EFI_FILE_INFO`从独立只读FAT32 image固定路径读取，manifest绑定固定ID、
+  byte length和SHA-256，boot environment登记独立runtime payload physical view，kernel通过验证后的canonical direct-map
+  view复制到现有sealed RX memory object。Payload mutation Gate证明外置payload变化不改变kernel ELF/EFI identity。
+  该阶段仍不是完整硬盘VFS、block service或production文件加载；下一工作包是由现有userspace supervisor消费受限manifest
+  并启动该payload，再推进真实block/VFS。长期运行的用户态COM2 UART service仍是后续真实Device consumer，但不再阻塞
+  测试artifact收敛。Experimental Waitset epoch 1覆盖Endpoint
   READABLE/完整shape WRITABLE与Process EXITED；Experimental Call epoch 1覆盖submit/receive/reply/completion read/cancel、
   finite deadline和server authority/lifetime terminal。Production init已使用waitset驱动provider Endpoint/Process lifecycle，
   generation 3重启后的live handles在ready marker前完成注册。

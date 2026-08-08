@@ -26,9 +26,14 @@
 
 static const char empty_command_line[] = "";
 #ifdef QEMU_INTEGRATION_TEST
+#define RUNTIME_PAYLOAD_MAX_BYTES (64 * MEM_1K)
 static const char16_t integration_manifest_path[] = {
 	'\\', 'E', 'F', 'I', '\\', 'Z', 'E', 'R', 'O', '\\',
 	'T', 'E', 'S', 'T', '.', 'M', 'F', 0,
+};
+static const char16_t integration_runtime_payload_path[] = {
+	'\\', 'E', 'F', 'I', '\\', 'Z', 'E', 'R', 'O', '\\',
+	'R', 'I', 'N', 'G', '3', '.', 'B', 'I', 'N', 0,
 };
 #endif
 typedef struct efi_boot_memory_snapshot {
@@ -391,8 +396,10 @@ static int efi_capture_command_line(efi_boot_context_t *context,
 
 	int actual_length =
 			encoding_ucs2_to_utf8(ucs2, (int)code_units, buffer, decoded_length);
-	if(actual_length != decoded_length)
+	if(actual_length != decoded_length) {
+		(void)context->boot_services->free_pages(buffer, page_count);
 		return -EINVAL;
+	}
 	buffer[decoded_length] = 0;
 	*out_command_line = buffer;
 	*out_length = (size_t)decoded_length;
@@ -402,10 +409,43 @@ static int efi_capture_command_line(efi_boot_context_t *context,
 }
 
 #ifdef QEMU_INTEGRATION_TEST
-static int efi_capture_boot_payload(efi_boot_context_t *context,
+static int efi_file_size(efi_boot_context_t *context,
+		efi_file_protocol_t *file, size_t maximum_bytes, size_t *out_size) {
+	if(!context || !file || !file->get_info || maximum_bytes == 0 || !out_size)
+		return -EINVAL;
+	guid_t info_guid = EFI_FILE_INFO_GUID;
+	size_t info_size = 0;
+	efi_status_t status = file->get_info(file, &info_guid, &info_size, NULL);
+	if(status != EFI_BUFFER_TOO_SMALL
+			|| info_size < sizeof(efi_file_info_header_t)
+			|| info_size > 64 * MEM_1K)
+		return -EINVAL;
+	void *buffer = NULL;
+	status = context->boot_services->allocate_pool(EfiLoaderData,
+		info_size, &buffer);
+	if(EFI_ERROR(status) || !buffer) return -ENOMEM;
+	size_t actual_size = info_size;
+	status = file->get_info(file, &info_guid, &actual_size, buffer);
+	int ret = 0;
+	if(EFI_ERROR(status) || actual_size > info_size
+			|| actual_size < sizeof(efi_file_info_header_t)) ret = -EIO;
+	else {
+		const efi_file_info_header_t *info = buffer;
+		if(info->size < sizeof(*info) || info->size > actual_size
+				|| info->file_size == 0 || info->file_size > maximum_bytes
+				|| info->file_size > SIZE_MAX) ret = -EINVAL;
+		else *out_size = (size_t)info->file_size;
+	}
+	(void)context->boot_services->free_pool(buffer);
+	return ret;
+}
+
+static int efi_capture_fixed_file(efi_boot_context_t *context,
+		const char16_t *path, size_t maximum_bytes,
 		const void **out_bytes, size_t *out_length, uintptr_t *out_physical,
 		uint64_t *out_page_count) {
-	if(!context || !context->loaded_image || !out_bytes || !out_length
+	if(!context || !context->loaded_image || !path || maximum_bytes == 0
+			|| maximum_bytes > SIZE_MAX - MEM_4K || !out_bytes || !out_length
 			|| !out_physical || !out_page_count)
 		return -EINVAL;
 	guid_t filesystem_guid = EFI_SIMPLE_FILE_SYSTEM_PROTOCOL_GUID;
@@ -421,13 +461,21 @@ static int efi_capture_boot_payload(efi_boot_context_t *context,
 	if(EFI_ERROR(status) || !root || !root->open || !root->close)
 		return -EIO;
 	efi_file_protocol_t *file = NULL;
-	status = root->open(root, &file, integration_manifest_path,
+	status = root->open(root, &file, path,
 		EFI_FILE_MODE_READ, 0);
-	if(EFI_ERROR(status) || !file || !file->read || !file->close) {
+	if(EFI_ERROR(status) || !file || !file->read || !file->get_info
+			|| !file->close) {
 		(void)root->close(root);
 		return -ENOENT;
 	}
-	uint64_t page_count = (BOOT_PAYLOAD_MAX_BYTES + 1 + MEM_4K - 1)
+	size_t expected_length = 0;
+	int ret = efi_file_size(context, file, maximum_bytes, &expected_length);
+	if(ret != 0) {
+		(void)file->close(file);
+		(void)root->close(root);
+		return ret;
+	}
+	uint64_t page_count = math_roundup(expected_length, MEM_4K)
 		>> MEM_4KSHIFT;
 	void *buffer = NULL;
 	status = context->boot_services->allocate_pages(EfiAllocateAnyPages,
@@ -437,11 +485,24 @@ static int efi_capture_boot_payload(efi_boot_context_t *context,
 		(void)root->close(root);
 		return -ENOMEM;
 	}
-	size_t length = BOOT_PAYLOAD_MAX_BYTES + 1;
-	status = file->read(file, &length, buffer);
+	size_t length = 0;
+	while(length < expected_length) {
+		size_t chunk = expected_length - length;
+		status = file->read(file, &chunk, (uint8_t *)buffer + length);
+		if(EFI_ERROR(status) || chunk == 0 || chunk > expected_length - length)
+			break;
+		length += chunk;
+	}
+	uint8_t extra_byte;
+	size_t extra_length = 1;
+	efi_status_t extra_status = file->read(file, &extra_length, &extra_byte);
+	size_t final_length = 0;
+	ret = efi_file_size(context, file, maximum_bytes, &final_length);
 	(void)file->close(file);
 	(void)root->close(root);
-	if(EFI_ERROR(status) || length == 0 || length > BOOT_PAYLOAD_MAX_BYTES) {
+	if(EFI_ERROR(status) || length != expected_length
+			|| (extra_status != EFI_SUCCESS && extra_status != EFI_END_OF_FILE)
+			|| extra_length != 0 || ret != 0 || final_length != expected_length) {
 		(void)context->boot_services->free_pages(buffer, page_count);
 		return -EINVAL;
 	}
@@ -450,6 +511,23 @@ static int efi_capture_boot_payload(efi_boot_context_t *context,
 	*out_physical = (uintptr_t)buffer;
 	*out_page_count = page_count;
 	return 0;
+}
+
+static int efi_capture_boot_payload(efi_boot_context_t *context,
+		const void **out_bytes, size_t *out_length, uintptr_t *out_physical,
+		uint64_t *out_page_count) {
+	return efi_capture_fixed_file(context, integration_manifest_path,
+		BOOT_PAYLOAD_MAX_BYTES, out_bytes, out_length, out_physical,
+		out_page_count);
+}
+
+static int efi_capture_integration_runtime_payload(
+		efi_boot_context_t *context, const void **out_bytes,
+		size_t *out_length, uintptr_t *out_physical,
+		uint64_t *out_page_count) {
+	return efi_capture_fixed_file(context, integration_runtime_payload_path,
+		RUNTIME_PAYLOAD_MAX_BYTES, out_bytes, out_length, out_physical,
+		out_page_count);
 }
 #endif
 
@@ -533,43 +611,46 @@ int efi_boot_env_begin(efi_handle_t image_handle,
 	if(ret != 0)
 		return ret;
 
-	const char *command_line;
-	size_t command_line_length;
-	uintptr_t command_line_physical;
-	uint64_t command_line_page_count;
+	const char *command_line = NULL;
+	size_t command_line_length = 0;
+	uintptr_t command_line_physical = 0;
+	uint64_t command_line_page_count = 0;
+	const void *boot_payload = NULL;
+	size_t boot_payload_length = 0;
+	uintptr_t boot_payload_physical = 0;
+	uint64_t boot_payload_page_count = 0;
+	const void *runtime_payload = NULL;
+	size_t runtime_payload_length = 0;
+	uintptr_t runtime_payload_physical = 0;
+	uint64_t runtime_payload_page_count = 0;
+	const void *rsdp = NULL;
+	uintptr_t rsdp_physical = 0;
+	size_t rsdp_length = 0;
+	uint64_t rsdp_page_count = 0;
 	ret = efi_capture_command_line(&context,
 																 &command_line,
 																 &command_line_length,
 																 &command_line_physical,
 																 &command_line_page_count);
-	if(ret != 0)
-		return ret;
+	if(ret != 0) goto fail;
 
-	const void *boot_payload = NULL;
-	size_t boot_payload_length = 0;
-	uintptr_t boot_payload_physical = 0;
-	uint64_t boot_payload_page_count = 0;
 #ifdef QEMU_INTEGRATION_TEST
 	ret = efi_capture_boot_payload(&context, &boot_payload,
 		&boot_payload_length, &boot_payload_physical, &boot_payload_page_count);
-	if(ret != 0)
-		return ret;
+	if(ret != 0) goto fail;
+	ret = efi_capture_integration_runtime_payload(&context, &runtime_payload,
+		&runtime_payload_length, &runtime_payload_physical,
+		&runtime_payload_page_count);
+	if(ret != 0) goto fail;
 #endif
 
-	const void *rsdp;
-	uintptr_t rsdp_physical;
-	size_t rsdp_length;
-	uint64_t rsdp_page_count;
 	ret = efi_capture_rsdp(&context, &rsdp, &rsdp_physical, &rsdp_length,
 		&rsdp_page_count);
-	if(ret != 0)
-		return ret;
+	if(ret != 0) goto fail;
 	ret = efi_allocate_final_map_buffer(&context);
-	if(ret != 0)
-		return ret;
+	if(ret != 0) goto fail;
 	ret = efi_audit_preliminary_memory_map(&context);
-	if(ret != 0)
-		return ret;
+	if(ret != 0) goto fail;
 
 	boot_env_begin_input_t input = {
 			.kernel_image_start = image_page_start,
@@ -583,6 +664,10 @@ int efi_boot_env_begin(efi_handle_t image_handle,
 			.boot_payload_length = boot_payload_length,
 			.boot_payload_physical = boot_payload_physical,
 			.boot_payload_page_count = boot_payload_page_count,
+			.runtime_payload = runtime_payload,
+			.runtime_payload_length = runtime_payload_length,
+			.runtime_payload_physical = runtime_payload_physical,
+			.runtime_payload_page_count = runtime_payload_page_count,
 			.firmware_table_kind = BOOT_FIRMWARE_TABLE_ACPI_RSDP,
 			.firmware_table = rsdp,
 			.firmware_table_physical = rsdp_physical,
@@ -607,7 +692,25 @@ int efi_boot_env_begin(efi_handle_t image_handle,
 			.provider_private_size = sizeof(context),
 			.page_allocator_ops = &efi_page_allocator,
 	};
-	return boot_env_begin(&input);
+	ret = boot_env_begin(&input);
+	if(ret == 0) return 0;
+
+fail:
+	if(context.final_map_buffer && context.final_map_page_count)
+		(void)context.boot_services->free_pages(context.final_map_buffer,
+			context.final_map_page_count);
+	if(rsdp && rsdp_page_count)
+		(void)context.boot_services->free_pages((void *)rsdp, rsdp_page_count);
+	if(runtime_payload && runtime_payload_page_count)
+		(void)context.boot_services->free_pages((void *)runtime_payload,
+			runtime_payload_page_count);
+	if(boot_payload && boot_payload_page_count)
+		(void)context.boot_services->free_pages((void *)boot_payload,
+			boot_payload_page_count);
+	if(command_line && command_line_page_count)
+		(void)context.boot_services->free_pages((void *)command_line,
+			command_line_page_count);
+	return ret;
 }
 
 static int efi_boot_env_exit(efi_boot_context_t *context,

@@ -11,7 +11,6 @@ __end_##name:;
 
 IMPORT_BIN(ap_boot, GENERATED_BIN(ap_boot))
 #ifdef QEMU_INTEGRATION_TEST
-IMPORT_BIN(ring3_smoke, GENERATED_BIN(integration/common/ring3_smoke))
 IMPORT_BIN(ring3_fault, GENERATED_BIN(integration/common/ring3_fault))
 IMPORT_BIN(ring3_write_code, GENERATED_BIN(integration/memory/ring3_write_code))
 IMPORT_BIN(ring3_exec_stack, GENERATED_BIN(integration/memory/ring3_exec_stack))

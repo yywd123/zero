@@ -48,7 +48,6 @@ typedef struct bootstrap_descriptor {
 	size_t stack_size;
 } bootstrap_descriptor_t;
 
-incbin_extern(ring3_smoke);
 incbin_extern(ring3_phase3_nonblocking);
 incbin_extern(ring3_registry_broker);
 incbin_extern(ring3_process_wait);
@@ -84,7 +83,7 @@ static int bootstrap_descriptor_validate(
 
 static thread_t *create_test_process_internal(const void *image,
 		size_t image_size, process_t **process_out, bool install_self_caps,
-		memory_object_t **code_out, bool needs_domain) {
+		memory_object_t **code_out, bool needs_domain, bool is_smoke) {
 	resource_domain_t *root_domain = NULL;
 	resource_domain_t *test_domain = NULL;
 	uint64_t quotas[RESOURCE_CATEGORY_COUNT];
@@ -95,8 +94,7 @@ static thread_t *create_test_process_internal(const void *image,
 	quotas[RESOURCE_THREADS] = 64;
 	/* Keep the smoke quota below the independent authority-node limit so its
 	 * fill/MOVE probe reaches the resource-domain boundary unambiguously. */
-	quotas[RESOURCE_CAP_ENTRIES] = image == &__ring3_smoke
-		? 32 : CAP_TABLE_DEFAULT_QUOTA;
+	quotas[RESOURCE_CAP_ENTRIES] = is_smoke ? 32 : CAP_TABLE_DEFAULT_QUOTA;
 	if(resource_domain_create_root(&root_domain) != 0
 			|| resource_domain_create_child(root_domain, quotas,
 				0x54455354, &test_domain) != 0)
@@ -106,7 +104,7 @@ static thread_t *create_test_process_internal(const void *image,
 		? 0x434f4d4d4f4e4142ULL : 0;
 	if(process_create_in_domain(test_domain, audit_cookie, &process) != 0)
 		panic("test: failed to create process");
-	needs_domain = needs_domain || image == &__ring3_smoke
+	needs_domain = needs_domain || is_smoke
 		|| image == &__ring3_process_wait
 		|| image == &__ring3_phase3_nonblocking
 		|| image == &__ring3_registry_broker;
@@ -145,7 +143,7 @@ static thread_t *create_test_process_internal(const void *image,
 	if(install_self_caps) {
 		cap_handle_t code_handle;
 		cap_handle_t stack_handle;
-		uint32_t first_slot = image == &__ring3_smoke ? 2 : 1;
+		uint32_t first_slot = is_smoke ? 2 : 1;
 		if(capability_install(&process->capabilities, &code->object,
 				CAP_RIGHT_MEMORY_MAP, 0, &code_handle) != 0
 				|| code_handle != cap_handle_make(first_slot, 1)
@@ -204,20 +202,20 @@ static thread_t *create_test_process_internal(const void *image,
 static thread_t *create_test_process(const void *image, size_t image_size,
 		process_t **process_out) {
 	return create_test_process_internal(image, image_size, process_out, false,
-		NULL, false);
+		NULL, false, false);
 }
 
 thread_t *integration_test_platform_create_guest_process_full(const void *image,
 		size_t image_size, process_t **process_out, bool install_self_caps,
 		memory_object_t **code_out, bool needs_domain) {
 	return create_test_process_internal(image, image_size, process_out,
-		install_self_caps, code_out, needs_domain);
+		install_self_caps, code_out, needs_domain, false);
 }
 
 thread_t *integration_test_platform_create_guest_process(const void *image,
 		size_t image_size, process_t **process_out) {
 	return create_test_process_internal(image, image_size, process_out, false,
-		NULL, true);
+		NULL, true, false);
 }
 
 static thread_t *create_additional_test_thread(process_t *process,
@@ -350,9 +348,12 @@ bool integration_test_platform_drain_reclaim_quiescent(uint64_t baseline) {
 }
 
 static int64_t do_test_ring3(const void *image, size_t image_size,
-		int64_t expected_exit) {
+		int64_t expected_exit, bool is_smoke) {
 	process_t *process;
-	thread_t *thread = create_test_process(image, image_size, &process);
+	thread_t *thread = is_smoke
+		? create_test_process_internal(image, image_size, &process, false,
+			NULL, false, true)
+		: create_test_process(image, image_size, &process);
 	if(thread_start(thread) != 0) panic("test: thread_start failed");
 	kobject_put(&thread->object);
 	int64_t status = wait_for_process_dead(process);
@@ -367,7 +368,12 @@ static int64_t do_test_ring3(const void *image, size_t image_size,
 
 int64_t integration_test_platform_run_guest(const void *image,
 		size_t image_size, int64_t expected_exit) {
-	return do_test_ring3(image, image_size, expected_exit);
+	return do_test_ring3(image, image_size, expected_exit, false);
+}
+
+int64_t integration_test_platform_run_smoke_guest(const void *image,
+		size_t image_size) {
+	return do_test_ring3(image, image_size, 0, true);
 }
 
 static memory_object_t *test_map_control_page(process_t *process,

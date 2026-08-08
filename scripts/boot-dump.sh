@@ -41,11 +41,13 @@ boot_dump_emit() {
 		"$(boot_dump_value "${ZERO_BUILD_TOOLCHAIN:-unknown}")" \
 		"$(boot_dump_value "${ZERO_BUILD_MODE:-unknown}")" \
 		"$artifact_hash"
-	printf 'boot_dump.v1 runner.test profile=%s seed=%s iterations=%s inject=%s manifest_sha256=%s\n' \
+	printf 'boot_dump.v1 runner.test profile=%s seed=%s iterations=%s inject=%s manifest_sha256=%s payload_sha256=%s esp_image_sha256=%s\n' \
 		"$(boot_dump_value "$profile")" \
 		"$(boot_dump_value "${ZERO_TEST_SEED:-not-applicable}")" \
 		"$(boot_dump_value "${ZERO_TEST_ITERATIONS:-not-applicable}")" \
 		"$(boot_dump_value "${ZERO_TEST_INJECT_MASK:-not-applicable}")" \
-		"$(boot_dump_value "${ZERO_TEST_MANIFEST_SHA256:-not-applicable}")"
+		"$(boot_dump_value "${ZERO_TEST_MANIFEST_SHA256:-not-applicable}")" \
+		"$(boot_dump_value "${ZERO_TEST_PAYLOAD_SHA256:-not-applicable}")" \
+		"$(boot_dump_value "${ZERO_TEST_ESP_IMAGE_SHA256:-not-applicable}")"
 	printf 'boot_dump.v1 runner.end\n'
 }

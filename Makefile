@@ -248,6 +248,12 @@ BIN_SRCS := $(filter-out %/production_init.nasm \
 	%/ring3_phase5_synthetic.nasm %/synthetic_driver_v1.nasm,$(BIN_SRCS))
 endif
 BIN_OBJS := $(patsubst %.nasm,$(OBJ_DIR)/%.bin,$(BIN_SRCS))
+INTEGRATION_RUNTIME_PAYLOAD_BIN :=
+ifeq ($(QEMU_INTEGRATION_TEST),1)
+INTEGRATION_RUNTIME_PAYLOAD_BIN := \
+	$(OBJ_DIR)/src/arch/$(ARCH)/bin/integration/common/ring3_smoke.bin
+BIN_OBJS := $(filter-out $(INTEGRATION_RUNTIME_PAYLOAD_BIN),$(BIN_OBJS))
+endif
 ifeq ($(QEMU_INTEGRATION_TEST),1)
 ifeq ($(ZERO_DEVICE_V1_REGRESSION),1)
 BIN_OBJS += $(RING3_SYNTHETIC_WAIT_BIN)
@@ -572,13 +578,21 @@ clean:
 		-type f -name '*.bin' -delete
 
 INTEGRATION_TEST_MANIFEST := $(ESP_DIR)/efi/zero/test.mf
+INTEGRATION_TEST_RUNTIME_PAYLOAD := $(ESP_DIR)/efi/zero/ring3.bin
 ifeq ($(QEMU_INTEGRATION_TEST),1)
-$(INTEGRATION_TEST_MANIFEST): FORCE scripts/write-integration-test-manifest.py
+$(INTEGRATION_TEST_RUNTIME_PAYLOAD): $(INTEGRATION_RUNTIME_PAYLOAD_BIN)
+	@echo "  TEST-PAYLOAD $@"
+	@mkdir -p $(dir $@)
+	@cp "$<" "$@"
+
+$(INTEGRATION_TEST_MANIFEST): FORCE $(INTEGRATION_TEST_RUNTIME_PAYLOAD) \
+		scripts/write-integration-test-manifest.py
 	@echo "  TEST-MANIFEST $@"
 	@python3 scripts/write-integration-test-manifest.py "$@" \
+		"$(INTEGRATION_TEST_RUNTIME_PAYLOAD)" \
 		"$(QEMU_TEST_ITERATIONS)" "$(QEMU_TEST_SEED)" "$(QEMU_TEST_INJECT_MASK)" \
 		"$(QEMU_TEST_PROFILE)"
-copy-esp: $(INTEGRATION_TEST_MANIFEST)
+copy-esp: $(INTEGRATION_TEST_RUNTIME_PAYLOAD) $(INTEGRATION_TEST_MANIFEST)
 endif
 
 copy-esp: $(OBJ_DIR)/zero.efi

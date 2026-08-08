@@ -3,6 +3,7 @@ override QEMU_EXTRA_ARGS += -device isa-debug-exit,iobase=0xf4,iosize=0x04
 endif
 
 UNITTEST_SRCS := $(call find_files,unittests,,".*\.c$$")
+UNITTEST_SRCS += src/integration/manifest.c
 UNITTEST_CFLAGS := -std=c23 -g -Wall -Wextra -Werror -pthread
 UNITTEST_CFLAGS += -DZERO_HOST_TEST -DARCH=\"$(ARCH)\" -DBUILD_TRIPLE=\"$(BUILD_TRIPLE)\"
 UNITTEST_CFLAGS += -DZERO_DEVICE_V1_REGRESSION=$(ZERO_DEVICE_V1_REGRESSION)
@@ -189,7 +190,7 @@ check-integration-artifacts-release-toolchains:
 		done
 
 check-integration-artifacts-variant: $(OBJ_DIR)/zero.efi \
-		$(REGISTRY_BROKER_ELF)
+		$(REGISTRY_BROKER_ELF) $(INTEGRATION_RUNTIME_PAYLOAD_BIN)
 	@python3 scripts/check-release-artifacts.py integration \
 		"$(OBJ_DIR)/libzero.so" "$(OBJ_DIR)/zero.efi" "$(SOURCE_DATE_EPOCH)"
 	@python3 scripts/check-kernel-service-isolation.py "$(OBJ_DIR)/libzero.so" \
@@ -197,6 +198,10 @@ check-integration-artifacts-variant: $(OBJ_DIR)/zero.efi \
 		"$(REGISTRY_BROKER_ELF)"
 	@python3 scripts/check-active-device-integration-artifacts.py \
 		"$(OBJ_DIR)/libzero.so" "$(OBJ_DIR)/zero.efi"
+	@python3 scripts/check-runtime-payload-artifact-isolation.py \
+		"$(CURDIR)" "$(MAKE)" "$(OBJ_DIR)/libzero.so" \
+		"$(OBJ_DIR)/zero.efi" "$(INTEGRATION_RUNTIME_PAYLOAD_BIN)" \
+		"$(BUILD_MODE)" "$(CC)" "$(CXX)" "$(ZERO_DEVICE_V1_REGRESSION)"
 
 check-device-v1-regression-artifacts:
 	@$(MAKE) check-device-v1-regression-artifacts-variant \

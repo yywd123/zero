@@ -27,8 +27,16 @@ typedef struct {
 #define EFI_SIMPLE_FILE_SYSTEM_PROTOCOL_GUID                                   \
 	{0x964e5b22, 0x6459, 0x11d2, {0x8e, 0x39, 0x00, 0xa0, 0xc9, 0x69, 0x72, 0x3b}}
 #define EFI_FILE_MODE_READ 0x0000000000000001ULL
+#define EFI_FILE_INFO_GUID                                                     \
+	{0x09576e92, 0x6d3f, 0x11d2, {0x8e, 0x39, 0x00, 0xa0, 0xc9, 0x69, 0x72, 0x3b}}
 
 typedef struct efi_file_protocol efi_file_protocol_t;
+
+typedef struct efi_file_info_header {
+	uint64_t size;
+	uint64_t file_size;
+	uint64_t physical_size;
+} efi_file_info_header_t;
 
 typedef struct efi_simple_file_system_protocol {
 	uint64_t revision;
@@ -46,6 +54,11 @@ struct efi_file_protocol {
 	void *delete_file;
 	efi_status_t(EFIAPI *read)(efi_file_protocol_t *this, size_t *buffer_size,
 		void *buffer);
+	void *write;
+	void *get_position;
+	void *set_position;
+	efi_status_t(EFIAPI *get_info)(efi_file_protocol_t *this,
+		guid_t *information_type, size_t *buffer_size, void *buffer);
 };
 
 #define EFI_ACPI_1_TABLE_GUID                                                  \

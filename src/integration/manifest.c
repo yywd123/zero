@@ -1,13 +1,27 @@
 #include <integration/manifest.h>
 
 #include <boot/environment.h>
-#include <kernel/integration_test.h>
+#include <kernel/paging.h>
+#include <mm/vmem.h>
 #include <utils/boot_cmdline.h>
 #include <utils/memutils.h>
 #include <utils/string.h>
 
-static integration_test_runtime_config_t g_runtime_config;
-static bool g_runtime_config_ready;
+typedef struct integration_test_runtime_state {
+	integration_test_runtime_config_t config;
+	const void *payload;
+	size_t payload_length;
+} integration_test_runtime_state_t;
+
+static integration_test_runtime_state_t g_runtime_state;
+static bool g_runtime_state_ready;
+
+#ifdef ZERO_HOST_TEST
+#define TEST_MANIFEST_PHYSICAL MEM_4K
+#define TEST_PAYLOAD_PHYSICAL (2 * MEM_4K)
+static integration_test_manifest_test_backend_t g_test_backend;
+static bool g_test_backend_active;
+#endif
 
 static bool manifest_key_is(const boot_cmdline_kv_t *record, const char *key) {
 	size_t length = strlen(key);
@@ -34,6 +48,63 @@ static int manifest_parse_uint(const boot_cmdline_kv_t *record,
 	return boot_cmdline_parse_uint(record->value, record->value_length, value);
 }
 
+static int manifest_parse_decimal(const boot_cmdline_kv_t *record,
+	uint64_t *value) {
+	if(record->value_length == 0) return -EINVAL;
+	uint64_t parsed = 0;
+	for(size_t index = 0; index < record->value_length; ++index) {
+		char digit = record->value[index];
+		if(digit < '0' || digit > '9') return -EINVAL;
+		if(parsed > (UINT64_MAX - (uint64_t)(digit - '0')) / 10)
+			return -EINVAL;
+		parsed = parsed * 10 + (uint64_t)(digit - '0');
+	}
+	*value = parsed;
+	return 0;
+}
+
+static bool manifest_digest_is_valid(const boot_cmdline_kv_t *record) {
+	if(record->value_length != 64) return false;
+	for(size_t index = 0; index < record->value_length; ++index) {
+		char value = record->value[index];
+		if(!((value >= '0' && value <= '9')
+				|| (value >= 'a' && value <= 'f')))
+			return false;
+	}
+	return true;
+}
+
+static int physical_view_alias(const boot_payload_view_t *view,
+		const void **out_alias) {
+	if(!view || !out_alias || view->physical_start == 0
+			|| (view->physical_start & MEM_4KMASK) != 0
+			|| view->byte_length == 0 || view->page_count == 0
+			|| view->page_count > (SIZE_MAX >> MEM_4KSHIFT))
+		return -EINVAL;
+	size_t page_bytes = (size_t)view->page_count << MEM_4KSHIFT;
+	if(view->byte_length > page_bytes) return -EINVAL;
+#ifdef ZERO_HOST_TEST
+	if(g_test_backend_active) {
+		if(view->physical_start == TEST_MANIFEST_PHYSICAL) {
+			if(!g_test_backend.manifest_range_valid) return -EINVAL;
+			*out_alias = g_test_backend.manifest;
+			return *out_alias ? 0 : -ENOENT;
+		}
+		if(view->physical_start == TEST_PAYLOAD_PHYSICAL) {
+			if(!g_test_backend.payload_range_valid) return -EINVAL;
+			*out_alias = g_test_backend.payload;
+			return *out_alias ? 0 : -ENOENT;
+		}
+		return -EINVAL;
+	}
+#endif
+	if(!paging_physical_range_in_direct_map_window(
+			view->physical_start, page_bytes))
+		return -EINVAL;
+	*out_alias = (const void *)vmem_higher_half(view->physical_start);
+	return 0;
+}
+
 static int manifest_parse_profile(const boot_cmdline_kv_t *record,
 	integration_test_profile_id_t *profile) {
 	static const char *const names[] = {
@@ -50,66 +121,126 @@ static int manifest_parse_profile(const boot_cmdline_kv_t *record,
 }
 
 int integration_test_manifest_import_boot_payload(void) {
-	if(g_runtime_config_ready) return -EALREADY;
-	size_t payload_length = 0;
-	const char *payload = boot_env_boot_payload(&payload_length);
-	if(!payload || !payload_length || payload_length > 64 * MEM_1K) return -EINVAL;
-	integration_test_runtime_config_t config = {0};
+	if(g_runtime_state_ready) return -EALREADY;
+	boot_payload_view_t manifest_view;
+#ifdef ZERO_HOST_TEST
+	if(g_test_backend_active) {
+		manifest_view = (boot_payload_view_t) {
+			.physical_start = TEST_MANIFEST_PHYSICAL,
+			.byte_length = g_test_backend.manifest_length,
+			.page_count = 1,
+		};
+	} else
+#endif
+	if(boot_env_boot_payload_view(&manifest_view) != 0)
+		return -EINVAL;
+	if(manifest_view.byte_length == 0
+			|| manifest_view.byte_length > 64 * MEM_1K)
+		return -EINVAL;
+	const void *manifest_alias;
+	if(physical_view_alias(&manifest_view, &manifest_alias) != 0) return -EINVAL;
+	const char *manifest = manifest_alias;
+	integration_test_runtime_state_t candidate = {0};
 	bool have_iterations = false;
 	bool have_seed = false;
 	bool have_inject_mask = false;
 	bool have_profile = false;
+	bool have_payload_id = false;
+	bool have_payload_size = false;
+	bool have_payload_sha256 = false;
+	size_t declared_payload_size = 0;
 	size_t offset = 0;
 	boot_cmdline_kv_t record;
 	int parsed;
-	while((parsed = boot_cmdline_next_kv(payload, payload_length, &offset,
+	while((parsed = boot_cmdline_next_kv(manifest, manifest_view.byte_length, &offset,
 			&record)) > 0) {
 		if(manifest_key_is(&record, "iterations")) {
 			uint64_t value;
 			if(have_iterations || manifest_parse_uint(&record, &value) != 0
 					|| value == 0 || value > INTEGRATION_TEST_MANIFEST_MAX_ITERATIONS)
 				return -EINVAL;
-			config.iterations = (uint32_t)value;
+			candidate.config.iterations = (uint32_t)value;
 			have_iterations = true;
 		} else if(manifest_key_is(&record, "seed")) {
 			uint64_t value;
 			if(have_seed || manifest_parse_uint(&record, &value) != 0
 					|| value > UINT32_MAX) return -EINVAL;
-			config.seed = (uint32_t)value;
+			candidate.config.seed = (uint32_t)value;
 			have_seed = true;
 		} else if(manifest_key_is(&record, "inject_mask")) {
 			uint64_t value;
 			if(have_inject_mask || manifest_parse_uint(&record, &value) != 0
 					|| value > UINT32_MAX) return -EINVAL;
-			config.inject_mask = (uint32_t)value;
+			candidate.config.inject_mask = (uint32_t)value;
 			have_inject_mask = true;
 		} else if(manifest_key_is(&record, "profile")) {
-			if(have_profile || manifest_parse_profile(&record, &config.profile_id) != 0)
+			if(have_profile
+					|| manifest_parse_profile(&record,
+						&candidate.config.profile_id) != 0)
 				return -EINVAL;
 			have_profile = true;
+		} else if(manifest_key_is(&record, "payload_id")) {
+			if(have_payload_id || !manifest_value_is(&record,
+					INTEGRATION_TEST_RUNTIME_PAYLOAD_ID))
+				return -EINVAL;
+			have_payload_id = true;
+		} else if(manifest_key_is(&record, "payload_size")) {
+			uint64_t value;
+			if(have_payload_size || manifest_parse_decimal(&record, &value) != 0
+					|| value == 0
+					|| value > INTEGRATION_TEST_RUNTIME_PAYLOAD_MAX_SIZE)
+				return -EINVAL;
+			declared_payload_size = (size_t)value;
+			have_payload_size = true;
+		} else if(manifest_key_is(&record, "payload_sha256")) {
+			if(have_payload_sha256 || !manifest_digest_is_valid(&record))
+				return -EINVAL;
+			have_payload_sha256 = true;
 		} else if(!manifest_key_has_prefix(&record, "cfg.")) {
 			return -EINVAL;
 		}
 	}
-	if(parsed < 0 || !have_iterations || !have_seed || !have_inject_mask || !have_profile)
+	if(parsed < 0 || !have_iterations || !have_seed || !have_inject_mask
+			|| !have_profile || !have_payload_id || !have_payload_size
+			|| !have_payload_sha256)
 		return -EINVAL;
 #if !ZERO_DEVICE_V1_REGRESSION
-	if(config.profile_id == INTEGRATION_TEST_PROFILE_DEVICE_V1_REGRESSION)
+	if(candidate.config.profile_id == INTEGRATION_TEST_PROFILE_DEVICE_V1_REGRESSION)
 		return -EINVAL;
 #endif
-	uint32_t allowed_mask = TEST_INJECT_BOUNDARY | TEST_INJECT_SCHED_PREPARE
-		| TEST_INJECT_SCHED_COMMIT | TEST_INJECT_AHCI_CMD_TABLE_ALLOC
-		| TEST_INJECT_AHCI_IDENTIFY_ALLOC | TEST_INJECT_AHCI_POST_SUBMIT_TIMEOUT
-		| TEST_INJECT_AP_PARTIAL_START_FATAL
-		| TEST_INJECT_AHCI_SKIP_QUIESCE_FAILURE | 0x80000000U;
-	if(config.inject_mask & ~allowed_mask) return -EINVAL;
-	g_runtime_config = config;
-	g_runtime_config_ready = true;
+	if(candidate.config.inject_mask & ~INTEGRATION_TEST_ALLOWED_INJECT_MASK)
+		return -EINVAL;
+	boot_payload_view_t runtime_view;
+#ifdef ZERO_HOST_TEST
+	if(g_test_backend_active) {
+		runtime_view = (boot_payload_view_t) {
+			.physical_start = TEST_PAYLOAD_PHYSICAL,
+			.byte_length = g_test_backend.payload_length,
+			.page_count = 1,
+		};
+	} else
+#endif
+	if(boot_env_runtime_payload_view(&runtime_view) != 0)
+		return -EINVAL;
+	if(runtime_view.byte_length == 0
+			|| runtime_view.byte_length != declared_payload_size)
+		return -EINVAL;
+	if(physical_view_alias(&runtime_view, &candidate.payload) != 0) return -EINVAL;
+	candidate.payload_length = runtime_view.byte_length;
+	g_runtime_state = candidate;
+	g_runtime_state_ready = true;
 	return 0;
 }
 
 const integration_test_runtime_config_t *integration_test_runtime_config(void) {
-	return g_runtime_config_ready ? &g_runtime_config : NULL;
+	return g_runtime_state_ready ? &g_runtime_state.config : NULL;
+}
+
+const void *integration_test_runtime_payload(size_t *out_length) {
+	if(out_length) *out_length = 0;
+	if(!g_runtime_state_ready) return NULL;
+	if(out_length) *out_length = g_runtime_state.payload_length;
+	return g_runtime_state.payload;
 }
 
 bool integration_test_injection_enabled(uint32_t mask) {
@@ -117,3 +248,23 @@ bool integration_test_injection_enabled(uint32_t mask) {
 		integration_test_runtime_config();
 	return config && (config->inject_mask & mask) != 0;
 }
+
+#ifdef ZERO_HOST_TEST
+void integration_test_manifest_test_reset(void) {
+	memset(&g_runtime_state, 0, sizeof(g_runtime_state));
+	g_runtime_state_ready = false;
+	memset(&g_test_backend, 0, sizeof(g_test_backend));
+	g_test_backend_active = false;
+}
+
+void integration_test_manifest_set_test_backend(
+		const integration_test_manifest_test_backend_t *backend) {
+	if(backend) {
+		g_test_backend = *backend;
+		g_test_backend_active = true;
+	} else {
+		memset(&g_test_backend, 0, sizeof(g_test_backend));
+		g_test_backend_active = false;
+	}
+}
+#endif

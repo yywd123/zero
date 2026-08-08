@@ -21,6 +21,8 @@ struct memory_object *integration_test_platform_map_control_page(
 	struct process *process, volatile uint64_t **out_words);
 int64_t integration_test_platform_run_guest(const void *image,
 	size_t image_size, int64_t expected_exit);
+int64_t integration_test_platform_run_smoke_guest(const void *image,
+	size_t image_size);
 bool integration_test_platform_drain_reclaim(uint64_t baseline);
 bool integration_test_platform_drain_reclaim_quiescent(uint64_t baseline);
 

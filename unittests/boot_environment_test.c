@@ -152,6 +152,9 @@ bool boot_env_test(void) {
 	static const char command_line[MEM_4K] __attribute__((aligned(MEM_4K))) =
 		"debug";
 	static const uint8_t rsdp[MEM_4K] __attribute__((aligned(MEM_4K))) = {0};
+	static const uint8_t manifest[MEM_4K] __attribute__((aligned(MEM_4K))) = {0};
+	static const uint8_t runtime_payload[MEM_4K]
+		__attribute__((aligned(MEM_4K))) = {0};
 	uint64_t provider_private = PROVIDER_PRIVATE_MAGIC;
 	boot_env_begin_input_t input = {
 		.kernel_image_start = 0x100000,
@@ -160,6 +163,14 @@ bool boot_env_test(void) {
 		.command_line_length = 5,
 		.command_line_physical = (uintptr_t)command_line,
 		.command_line_page_count = 1,
+		.boot_payload = manifest,
+		.boot_payload_length = 17,
+		.boot_payload_physical = 0x500000,
+		.boot_payload_page_count = 1,
+		.runtime_payload = runtime_payload,
+		.runtime_payload_length = 33,
+		.runtime_payload_physical = 0x501000,
+		.runtime_payload_page_count = 1,
 		.firmware_table_kind = BOOT_FIRMWARE_TABLE_ACPI_RSDP,
 		.firmware_table = rsdp,
 		.firmware_table_physical = (uintptr_t)rsdp,
@@ -183,6 +194,62 @@ bool boot_env_test(void) {
 		.provider_private_size = sizeof(provider_private),
 		.page_allocator_ops = &page_allocator_ops,
 	};
+	boot_env_begin_input_t empty_payloads = input;
+	empty_payloads.boot_payload = NULL;
+	empty_payloads.boot_payload_length = 0;
+	empty_payloads.boot_payload_physical = 0;
+	empty_payloads.boot_payload_page_count = 0;
+	empty_payloads.runtime_payload = NULL;
+	empty_payloads.runtime_payload_length = 0;
+	empty_payloads.runtime_payload_physical = 0;
+	empty_payloads.runtime_payload_page_count = 0;
+	TEST_CHECK(boot_env_begin(&empty_payloads) == 0);
+	boot_payload_view_t empty_view = { .physical_start = 1 };
+	TEST_CHECK(boot_env_boot_payload_view(&empty_view) == 0);
+	TEST_CHECK(empty_view.physical_start == 0 && empty_view.byte_length == 0
+		&& empty_view.page_count == 0);
+	TEST_CHECK(boot_env_runtime_payload_view(&empty_view) == 0);
+	TEST_CHECK(empty_view.physical_start == 0 && empty_view.byte_length == 0
+		&& empty_view.page_count == 0);
+	TEST_CHECK(boot_env_resource_find_kind(BOOT_RESOURCE_BOOT_PAYLOAD) == NULL);
+	TEST_CHECK(boot_env_resource_find_kind(BOOT_RESOURCE_RUNTIME_PAYLOAD) == NULL);
+	boot_env_test_reset();
+	boot_env_begin_input_t partial_payload = input;
+	partial_payload.runtime_payload_length = 0;
+	TEST_CHECK(boot_env_begin(&partial_payload) == -EINVAL);
+	boot_env_test_reset();
+	partial_payload = input;
+	partial_payload.runtime_payload = NULL;
+	TEST_CHECK(boot_env_begin(&partial_payload) == -EINVAL);
+	boot_env_test_reset();
+	partial_payload = input;
+	partial_payload.runtime_payload_physical = 0;
+	TEST_CHECK(boot_env_begin(&partial_payload) == -EINVAL);
+	boot_env_test_reset();
+	partial_payload = input;
+	partial_payload.runtime_payload_page_count = 0;
+	TEST_CHECK(boot_env_begin(&partial_payload) == -EINVAL);
+	boot_env_test_reset();
+	partial_payload = input;
+	partial_payload.boot_payload_length = 0;
+	TEST_CHECK(boot_env_begin(&partial_payload) == -EINVAL);
+	boot_env_test_reset();
+	partial_payload = input;
+	partial_payload.runtime_payload = runtime_payload + 1;
+	TEST_CHECK(boot_env_begin(&partial_payload) == -EINVAL);
+	boot_env_test_reset();
+	partial_payload = input;
+	partial_payload.runtime_payload_physical++;
+	TEST_CHECK(boot_env_begin(&partial_payload) == -EINVAL);
+	boot_env_test_reset();
+	partial_payload = input;
+	partial_payload.runtime_payload_length = MEM_4K + 1;
+	TEST_CHECK(boot_env_begin(&partial_payload) == -EINVAL);
+	boot_env_test_reset();
+	boot_env_begin_input_t payload_overlap = input;
+	payload_overlap.runtime_payload_physical = input.boot_payload_physical;
+	TEST_CHECK(boot_env_begin(&payload_overlap) == -EEXIST);
+	boot_env_test_reset();
 	boot_env_begin_input_t overlapping = input;
 	overlapping.command_line_physical = input.kernel_image_start;
 	TEST_CHECK(boot_env_begin(&overlapping) == -EEXIST);
@@ -217,20 +284,36 @@ bool boot_env_test(void) {
 	size_t command_line_length;
 	TEST_CHECK(boot_env_command_line(&command_line_length) == command_line);
 	TEST_CHECK(command_line_length == 5);
-	TEST_CHECK(boot_env_test_resource_count() == 5);
+	boot_payload_view_t payload_view;
+	TEST_CHECK(boot_env_boot_payload_view(&payload_view) == 0);
+	TEST_CHECK(payload_view.physical_start == input.boot_payload_physical
+		&& payload_view.byte_length == input.boot_payload_length
+		&& payload_view.page_count == input.boot_payload_page_count);
+	TEST_CHECK(boot_env_runtime_payload_view(&payload_view) == 0);
+	TEST_CHECK(payload_view.physical_start == input.runtime_payload_physical
+		&& payload_view.byte_length == input.runtime_payload_length
+		&& payload_view.page_count == input.runtime_payload_page_count);
+	TEST_CHECK(boot_env_boot_payload_view(NULL) == -EINVAL);
+	TEST_CHECK(boot_env_test_resource_count() == 7);
 	const boot_resource_record_t *kernel = boot_env_test_resource(0);
 	const boot_resource_record_t *cmdline = boot_env_test_resource(1);
-	const boot_resource_record_t *firmware = boot_env_test_resource(2);
-	const boot_resource_record_t *final_map = boot_env_test_resource(3);
+	const boot_resource_record_t *boot_payload = boot_env_test_resource(2);
+	const boot_resource_record_t *runtime = boot_env_test_resource(3);
+	const boot_resource_record_t *firmware = boot_env_test_resource(4);
+	const boot_resource_record_t *final_map = boot_env_test_resource(5);
 	TEST_CHECK(kernel && kernel->resource_id == 1
 		&& kernel->kind == BOOT_RESOURCE_KERNEL_IMAGE);
 	TEST_CHECK(cmdline && cmdline->resource_id == 2
 		&& cmdline->kind == BOOT_RESOURCE_COMMAND_LINE);
-	TEST_CHECK(firmware && firmware->resource_id == 3
+	TEST_CHECK(boot_payload && boot_payload->resource_id == 3
+		&& boot_payload->kind == BOOT_RESOURCE_BOOT_PAYLOAD);
+	TEST_CHECK(runtime && runtime->resource_id == 4
+		&& runtime->kind == BOOT_RESOURCE_RUNTIME_PAYLOAD);
+	TEST_CHECK(firmware && firmware->resource_id == 5
 		&& firmware->kind == BOOT_RESOURCE_FIRMWARE_TABLE);
-	TEST_CHECK(final_map && final_map->resource_id == 4
+	TEST_CHECK(final_map && final_map->resource_id == 6
 		&& final_map->kind == BOOT_RESOURCE_FINAL_MEMORY_MAP);
-	TEST_CHECK(owned_id == 5);
+	TEST_CHECK(owned_id == 7);
 
 	boot_env_test_context_t context = {
 		.expected_command_line = command_line,
@@ -243,7 +326,7 @@ bool boot_env_test(void) {
 	TEST_CHECK(boot_env_resource_register(0x300000, 1,
 		BOOT_RESOURCE_PAGE_TABLE, BOOT_RESOURCE_NEVER_RECLAIM,
 		&resource_id) == 0);
-	TEST_CHECK(resource_id == 6 && boot_env_test_resource_count() == 6);
+	TEST_CHECK(resource_id == 8 && boot_env_test_resource_count() == 8);
 	uint64_t trampoline_id;
 	uint64_t parameter_id;
 	TEST_CHECK(boot_env_resource_register(0x302000, 1,
@@ -302,7 +385,7 @@ bool boot_env_test(void) {
 	TEST_CHECK(boot_env_resource_register(0x301000, 1,
 		BOOT_RESOURCE_PAGE_TABLE, BOOT_RESOURCE_NEVER_RECLAIM,
 		NULL) == -EPERM);
-	TEST_CHECK(boot_env_test_resource_count() == 8);
+	TEST_CHECK(boot_env_test_resource_count() == 10);
 	TEST_CHECK(boot_resource_release(parameter_id,
 		BOOT_RESOURCE_RELEASE_AP_STARTUP) == -EPERM);
 	TEST_CHECK(boot_env_finalize() == 0);
@@ -319,6 +402,8 @@ bool boot_env_test(void) {
 	TEST_CHECK(trampoline
 		&& trampoline->reclaim_policy == BOOT_RESOURCE_NEVER_RECLAIM);
 	TEST_CHECK(boot_env_command_line(NULL) == NULL);
+	TEST_CHECK(boot_env_boot_payload_view(&payload_view) == -EPERM);
+	TEST_CHECK(boot_env_runtime_payload_view(&payload_view) == -EPERM);
 
 	boot_env_test_reset();
 	TEST_CHECK(boot_env_begin(&input) == 0);

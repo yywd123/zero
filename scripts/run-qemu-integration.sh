@@ -10,10 +10,12 @@ if [ "$#" -gt 4 ]; then
 	printf 'usage: %s [OVMF_PATH] [ESP_DIR] [EXPECTED_TEST_COUNT] [EFI_PATH]\n' "$0" >&2
 	exit 2
 fi
-if ! command -v socat >/dev/null 2>&1; then
-	printf 'QEMU integration requires socat for bounded QMP shutdown\n' >&2
-	exit 1
-fi
+for required_tool in socat truncate mkfs.vfat mcopy; do
+	if ! command -v "$required_tool" >/dev/null 2>&1; then
+		printf 'QEMU integration requires host tool: %s\n' "$required_tool" >&2
+		exit 1
+	fi
+done
 qemu_smp=${ZERO_QEMU_SMP:-4}
 qemu_cpu=${ZERO_QEMU_CPU:-max}
 qemu_accel=${ZERO_QEMU_ACCEL:-tcg}
@@ -51,10 +53,14 @@ case $qemu_accel in
 esac
 source_esp_dir=$esp_dir
 source_manifest_path="$source_esp_dir/efi/zero/test.mf"
-if [ ! -f "$source_manifest_path" ]; then
-	printf 'QEMU integration manifest is missing: %s\n' "$source_manifest_path" >&2
+source_payload_path="$source_esp_dir/efi/zero/ring3.bin"
+if [ ! -f "$source_manifest_path" ] || [ ! -f "$source_payload_path" ]; then
+	printf 'QEMU integration manifest or payload is missing: %s %s\n' \
+		"$source_manifest_path" "$source_payload_path" >&2
 	exit 1
 fi
+source_manifest_hash=$(sha256sum "$source_manifest_path" | cut -d ' ' -f 1)
+source_payload_hash=$(sha256sum "$source_payload_path" | cut -d ' ' -f 1)
 run_dir=$(mktemp -d /tmp/zero-qemu.XXXXXX) || exit 1
 trap 'rm -rf -- "$run_dir"' EXIT
 esp_dir="$run_dir/esp"
@@ -64,14 +70,70 @@ if ! mkdir -p -- "$esp_dir" || ! cp -a -- "$source_esp_dir/." "$esp_dir/"; then
 fi
 esp_efi="$esp_dir/efi/boot/bootx64.efi"
 manifest_path="$esp_dir/efi/zero/test.mf"
+payload_path="$esp_dir/efi/zero/ring3.bin"
 manifest_hash=$(sha256sum "$manifest_path" | cut -d ' ' -f 1)
+payload_hash=$(sha256sum "$payload_path" | cut -d ' ' -f 1)
+if [ "$manifest_hash" != "$source_manifest_hash" ] \
+		|| [ "$payload_hash" != "$source_payload_hash" ]; then
+	printf 'QEMU integration private ESP snapshot identity mismatch\n' >&2
+	exit 1
+fi
+if [ "$(sha256sum "$source_manifest_path" | cut -d ' ' -f 1)" \
+		!= "$source_manifest_hash" ] \
+		|| [ "$(sha256sum "$source_payload_path" | cut -d ' ' -f 1)" \
+		!= "$source_payload_hash" ]; then
+	printf 'QEMU integration source ESP changed while snapshotting\n' >&2
+	exit 1
+fi
 export ZERO_TEST_MANIFEST_SHA256=$manifest_hash
-manifest_values=$(python3 scripts/read-integration-test-manifest.py "$manifest_path") || exit 1
+export ZERO_TEST_PAYLOAD_SHA256=$payload_hash
+manifest_values=$(python3 scripts/read-integration-test-manifest.py \
+	"$manifest_path" "$payload_path") || exit 1
 set -- $manifest_values
 test_iterations=$1
 test_seed=$2
 test_inject=$3
 test_profile=$4
+payload_id=$5
+payload_size=$6
+declared_payload_hash=$7
+if [ "$payload_id" != ring3-smoke-flat-v1 ] \
+		|| [ "$declared_payload_hash" != "$payload_hash" ] \
+		|| [ "$(wc -c < "$payload_path")" -ne "$payload_size" ]; then
+	printf 'QEMU integration runtime payload identity mismatch\n' >&2
+	exit 1
+fi
+esp_image="$run_dir/esp.img"
+if ! truncate -s 64M "$esp_image" \
+		|| ! mkfs.vfat -F 32 -n ZEROESP "$esp_image" >/dev/null \
+		|| ! mcopy -s -i "$esp_image" "$esp_dir/efi" ::/; then
+	printf 'QEMU integration could not create the read-only ESP image\n' >&2
+	exit 1
+fi
+image_verify_dir="$run_dir/image-verify"
+if ! mkdir "$image_verify_dir" \
+		|| ! mcopy -i "$esp_image" ::/efi/zero/test.mf \
+			"$image_verify_dir/test.mf" \
+		|| ! mcopy -i "$esp_image" ::/efi/zero/ring3.bin \
+			"$image_verify_dir/ring3.bin" \
+		|| [ "$(sha256sum "$image_verify_dir/test.mf" | cut -d ' ' -f 1)" \
+			!= "$manifest_hash" ] \
+		|| [ "$(sha256sum "$image_verify_dir/ring3.bin" | cut -d ' ' -f 1)" \
+			!= "$payload_hash" ] \
+		|| [ "$(sha256sum "$manifest_path" | cut -d ' ' -f 1)" \
+			!= "$manifest_hash" ] \
+		|| [ "$(sha256sum "$payload_path" | cut -d ' ' -f 1)" \
+			!= "$payload_hash" ] \
+		|| [ "$(sha256sum "$source_manifest_path" | cut -d ' ' -f 1)" \
+			!= "$source_manifest_hash" ] \
+		|| [ "$(sha256sum "$source_payload_path" | cut -d ' ' -f 1)" \
+			!= "$source_payload_hash" ] \
+		|| ! chmod 0444 "$esp_image"; then
+	printf 'QEMU integration ESP image identity verification failed\n' >&2
+	exit 1
+fi
+esp_image_hash=$(sha256sum "$esp_image" | cut -d ' ' -f 1)
+export ZERO_TEST_ESP_IMAGE_SHA256=$esp_image_hash
 export ZERO_TEST_ITERATIONS=$test_iterations
 export ZERO_TEST_SEED=$test_seed
 export ZERO_TEST_INJECT_MASK=$test_inject
@@ -198,7 +260,14 @@ trap interrupted HUP INT TERM
 	printf 'esp_efi_path=%s\n' "$esp_efi"
 	printf 'esp_efi_sha256=%s\n' "$(sha256sum "$esp_efi" | cut -d ' ' -f 1)"
 	printf 'manifest_source_path=%s\n' "$source_manifest_path"
+	printf 'manifest_source_sha256=%s\n' "$source_manifest_hash"
 	printf 'manifest_path=%s\nmanifest_sha256=%s\n' "$manifest_path" "$manifest_hash"
+	printf 'payload_id=%s\npayload_size=%s\n' "$payload_id" "$payload_size"
+	printf 'payload_source_path=%s\npayload_source_sha256=%s\n' \
+		"$source_payload_path" "$source_payload_hash"
+	printf 'payload_path=%s\npayload_sha256=%s\n' "$payload_path" "$payload_hash"
+	printf 'esp_image_path=%s\nesp_image_sha256=%s\n' \
+		"$esp_image" "$esp_image_hash"
 	if [ -n "${ZERO_SYMBOL_PATH:-}" ] && [ -f "$ZERO_SYMBOL_PATH" ]; then
 		printf 'symbol_path=%s\n' "$ZERO_SYMBOL_PATH"
 		printf 'symbol_sha256=%s\n' "$(sha256sum "$ZERO_SYMBOL_PATH" | cut -d ' ' -f 1)"
@@ -217,7 +286,7 @@ boot_dump_emit integration "$ovmf_path" "${efi_path:-$esp_efi}" \
 	"$test_profile"
 qemu-system-x86_64 \
 	-drive "if=pflash,format=raw,unit=0,readonly=on,file=$ovmf_path" \
-	-drive "file=fat:rw:$esp_dir,format=raw" \
+	-drive "if=virtio,file=$esp_image,format=raw,readonly=on" \
 	-machine "q35,accel=$qemu_accel" -vga std -net none -smp "$qemu_smp" -display none -monitor none -no-reboot \
 	-cpu "$qemu_cpu" \
 	-chardev "file,id=serial0,path=$serial_log" -serial chardev:serial0 \
@@ -276,8 +345,16 @@ for serial_settle in 1 2 3 4 5; do
 	sleep 1
 done
 final_manifest_hash=$(sha256sum "$manifest_path" | cut -d ' ' -f 1)
-if [ "$final_manifest_hash" != "$manifest_hash" ]; then
-	printf 'QEMU integration manifest changed while the guest was running\n' >&2
+final_payload_hash=$(sha256sum "$payload_path" | cut -d ' ' -f 1)
+final_esp_image_hash=$(sha256sum "$esp_image" | cut -d ' ' -f 1)
+final_source_manifest_hash=$(sha256sum "$source_manifest_path" | cut -d ' ' -f 1)
+final_source_payload_hash=$(sha256sum "$source_payload_path" | cut -d ' ' -f 1)
+if [ "$final_manifest_hash" != "$manifest_hash" ] \
+		|| [ "$final_payload_hash" != "$payload_hash" ] \
+		|| [ "$final_esp_image_hash" != "$esp_image_hash" ] \
+		|| [ "$final_source_manifest_hash" != "$source_manifest_hash" ] \
+		|| [ "$final_source_payload_hash" != "$source_payload_hash" ]; then
+	printf 'QEMU integration manifest or payload changed while the guest was running\n' >&2
 	exit 1
 fi
 tee < "$serial_log"

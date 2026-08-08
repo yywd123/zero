@@ -4,6 +4,7 @@
 from __future__ import annotations
 
 import argparse
+import hashlib
 import os
 import re
 from pathlib import Path
@@ -21,6 +22,8 @@ PROFILES = {
 ALLOWED_MASK = 0x800001BF
 DECIMAL_PATTERN = re.compile(r"^[0-9]+$")
 HEX_PATTERN = re.compile(r"^0[xX][0-9a-fA-F]+$")
+PAYLOAD_ID = "ring3-smoke-flat-v1"
+PAYLOAD_MAX_SIZE = 64 * 1024
 
 
 def value(name: str, raw: str, maximum: int) -> int:
@@ -38,6 +41,7 @@ def value(name: str, raw: str, maximum: int) -> int:
 def main() -> int:
     parser = argparse.ArgumentParser()
     parser.add_argument("output")
+    parser.add_argument("payload")
     parser.add_argument("iterations")
     parser.add_argument("seed")
     parser.add_argument("inject_mask")
@@ -52,17 +56,30 @@ def main() -> int:
         raise SystemExit("inject mask contains unsupported bits")
     if arguments.profile not in PROFILES:
         raise SystemExit(f"unsupported integration profile: {arguments.profile}")
-    payload = (
+    payload_path = Path(arguments.payload)
+    try:
+        payload_size = payload_path.stat().st_size
+    except OSError as error:
+        raise SystemExit(str(error)) from error
+    if payload_size == 0 or payload_size > PAYLOAD_MAX_SIZE:
+        raise SystemExit("runtime payload size is outside its supported range")
+    runtime_payload = payload_path.read_bytes()
+    if len(runtime_payload) != payload_size:
+        raise SystemExit("runtime payload changed while it was being read")
+    manifest = (
         f"profile={arguments.profile}\n"
         f"iterations={iterations}\n"
         f"seed={seed}\n"
         f"inject_mask={inject_mask}\n"
+        f"payload_id={PAYLOAD_ID}\n"
+        f"payload_size={len(runtime_payload)}\n"
+        f"payload_sha256={hashlib.sha256(runtime_payload).hexdigest()}\n"
     ).encode("ascii")
     output = Path(arguments.output)
     output.parent.mkdir(parents=True, exist_ok=True)
     temporary = output.with_name(f".{output.name}.{os.getpid()}.tmp")
-    temporary.write_bytes(payload)
-    if output.exists() and output.read_bytes() == payload:
+    temporary.write_bytes(manifest)
+    if output.exists() and output.read_bytes() == manifest:
         temporary.unlink()
     else:
         temporary.replace(output)

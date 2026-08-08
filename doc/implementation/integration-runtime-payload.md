@@ -47,7 +47,8 @@ Host writer从实际staged payload计算size和SHA-256。Host parser验证字段
 执行相同的语法、ID和size验证，并要求EFI提供的实际payload长度与`payload_size`相等。
 
 SHA-256在本增量中是artifact/evidence identity，不是guest security boundary：runner在启动前验证private ESP snapshot
-中的payload digest等于manifest值，以只读FAT backend启动QEMU，写入receipt和boot dump，并在QEMU退出后重新计算确认
+中的payload digest等于manifest值，生成独立FAT32 image并以raw `readonly=on`启动QEMU，写入receipt和boot dump，
+并在QEMU退出后重新计算确认
 文件未变化。Kernel不新增密码实现，也不声称抵抗能够替换runner/QEMU进程内存的恶意host；guest信任runner建立的
 只读private snapshot。若以后payload
 来源离开受控integration runner，必须先增加guest-side authenticated verification并重新review。
@@ -140,7 +141,8 @@ Integration Make graph必须：
 
 Runner必须在复制source ESP前确认manifest和payload都存在；在private snapshot中验证manifest声明与payload实际
 size/digest；source与snapshot的manifest/payload digest必须分别一致；receipt记录source/snapshot path及SHA-256；
-QEMU使用`fat:ro`而不是`fat:rw`；运行结束后同时复核snapshot和source manifest/payload未变化。
+QEMU不得直接挂载目录`vvfat`；runner从private snapshot生成独立FAT32 image、记录完整image SHA-256并以
+`format=raw,readonly=on`挂载。运行结束后同时复核snapshot和source manifest/payload未变化。
 
 ## Gate
 
@@ -184,3 +186,17 @@ ELF/EFI SHA-256不变；只证明不同manifest值复用kernel不足以关闭bui
 - 需要完整VFS、block service、mount、namespace或fd；
 - 需要guest-side密码信任、签名或远程来源；
 - 需要payload pages在integration结束前回收或跨process共享零拷贝。
+
+## 当前验证证据
+
+- GCC与Clang Host：`44/44`，新增runtime manifest组覆盖成功发布、重复import、长度失配后重试、缺失view和
+  manifest/runtime direct-map范围失败；boot environment组覆盖独立resource、完整零tuple、容量和overlap。
+- Python manifest/Scaffold：`15/15`，覆盖固定ID、decimal size、lowercase SHA-256、缺失/重复/未知字段和实际文件失配。
+- EFI fixed-file loader使用`EFI_FILE_INFO`取得精确大小，按实际页数分配，循环读满后验证EOF并复核metadata；多阶段失败
+  释放command line、manifest、runtime payload、RSDP和final-map pages。
+- Repository static、production artifact和integration artifact Gate通过；真实payload byte mutation后ESP staging重建，
+  kernel ELF/EFI SHA-256保持不变，integration artifact不含`__ring3_smoke`或payload bytes。
+- Runner对source ESP、private directory snapshot、FAT32 image回读和运行后完整image分别绑定SHA-256，QEMU以virtio raw
+  `readonly=on`挂载；receipt和boot dump分别记录manifest、payload和ESP image identity。
+- Endpoint focused与Call focused均`2/2`，pages `138/138`；active aggregate实际执行外置smoke，`864/864`，pages
+  `138/138`；production q35 acceptance smoke通过且不读取runtime payload。
