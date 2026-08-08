@@ -1,6 +1,6 @@
 # Storage 与 Manifest Bootstrap
 
-状态：`CONFIRMED; EFI MANIFEST SLICE IMPLEMENTED`
+状态：`CONFIRMED; EFI MANIFEST SLICE AND SUPERVISOR SPAWN IMPLEMENTED; STORAGE MAINLINE ACTIVE`
 
 本专题先解决测试运行参数不应继续生成kernel artifact的问题。它不提前实现完整硬盘VFS、block service、任意文件路径、
 native image filesystem loader或生产环境的测试控制能力。
@@ -44,9 +44,9 @@ seed、iterations、injection mask、suite selection和测试数据迁移为runt
 该experimental格式不承诺自校验或认证。host runner记录manifest SHA-256用于证据绑定；未实现freestanding verifier前，不在manifest内部
 放置会造成虚假安全保证的digest字段。
 
-当前已实现有界KV parser、EFI固定路径读取、boot resource handoff以及seed/iterations/injection mask/profile导入。payload
-在本阶段作为有界、boot-lifetime的opaque resource保留；还没有通用provider release协议。userspace payload字段尚未加入，
-继续保持下一阶段边界。
+当前已实现有界KV parser、EFI固定路径读取、boot resource handoff、seed/iterations/injection mask/profile导入、固定
+userspace payload identity/size/SHA-256、外置payload handoff及Ring 3 supervisor spawn。Payload仍是boot-lifetime opaque
+resource，没有通用provider release协议；真实runtime storage provider按后续主线实现。
 
 ## 所有权与安全边界
 
@@ -67,10 +67,11 @@ seed、iterations、injection mask、suite selection和测试数据迁移为runt
 
 ## Deferred
 
-- AHCI/NVMe block read、DMA、IOMMU、block service和真实硬盘VFS。
-- VFS namespace、mount、fd、runtime read/write和filesystem-backed native image loader。
+- 当前主线已确认先完成隔离次级ICH9 AHCI、GPT+FAT32、signed production manifest和storage-backed Native Image spawn，
+  具体阶段和Gate见`../implementation/storage-runtime-mainline.md`。
+- VFS namespace、mount、fd和runtime read/close在上述file-view纵切之后推进；write在首个只读MVP后由真实需求触发。
 - manifest-controlled任意userspace code执行。
-- manifest认证、Secure Boot policy和用户可写测试控制面。
+- 用户可写测试控制面；完整跨bootstrap anti-rollback仍等待Secure Boot/TPM或等价外部不可回滚状态。
 
 真实运行期存储路线仍是：
 

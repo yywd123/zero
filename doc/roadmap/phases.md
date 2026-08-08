@@ -223,12 +223,11 @@ alias；下列V1实现说明与数字均为历史回归背景，不描述active 
 
 ## Phase 6：Async Call、Completion 与 Waitset
 
-当前状态：**implementation and software/QEMU acceptance closed; Storage/Manifest Bootstrap runtime profile slice implemented;
-clean milestone pending**。当前候选必须先提交并生成clean milestone snapshot。Storage/Manifest Bootstrap已经让seed、
-iterations、injection mask和focused profile脱离kernel build variant；userspace test payload仍未迁移。该纵切不是完整硬盘
-VFS、block service或任意userspace文件加载。下一阶段先完成runtime payload迁移，再完成长期运行的用户态COM2 UART service
-纵切，用真实consumer检验Device、Waitset、
-Registry和Supervisor的组合边界。接口仍为experimental，不构成stable promotion或真机硬件声明。
+当前状态：**implementation and software/QEMU acceptance closed; Storage/Manifest Bootstrap runtime profile、外置payload和
+Ring 3 supervisor spawn slices implemented**。Seed、iterations、injection mask、focused profile和首个smoke payload已脱离kernel
+artifact；长期运行的用户态COM2 UART service也已完成Device、Waitset、Registry和Supervisor组合闭环。当前仍不是完整硬盘
+VFS、block service或任意userspace文件加载；主线已进入Phase 7 D2 production VT-d activation。接口仍为experimental，
+不构成stable promotion或真机硬件声明。
 
 Phase 6.0 stage 2状态：**implemented, Endpoint migration complete**。
 
@@ -311,11 +310,9 @@ Phase 6.0 stage 2状态：**implemented, Endpoint migration complete**。
 
 进入策略：**consumer-first，暂不按机制清单直接全面展开**。
 
-- Phase 6 clean milestone完成后，先实现长期运行的用户态COM2 UART service：Catalog匹配、INERT process、
-  PIO/IRQ claim commit、driver `READY`、Registry发布serial service、独立client使用，以及driver
-  crash/revoke/restart/new generation。
-- UART纵切期间冻结Device epoch 1、Call和Waitset的非必要surface扩张；只修复真实consumer暴露的正确性、
-  生命周期或可用性缺口。
+- 长期运行的用户态COM2 UART service已完成：Catalog匹配、INERT process、PIO/IRQ claim commit、driver `READY`、
+  Registry serial service、独立client及driver crash/revoke/restart/new generation。
+- Device epoch 1、Call和Waitset继续冻结非必要surface扩张；只修复真实consumer暴露的正确性、生命周期或可用性缺口。
 - 不优先实现通用pre-EBS shim、动态driver bundle resolver或更多无真实consumer的Device profile。
 - UART闭环稳定后，选择一个最小DMA隔离块设备纵切，以该driver的具体需求决定首批DMA object、pin、IOVA、
   IOMMU domain和fault surface；不得先为未来AHCI/NVMe场景泛化完整框架。
@@ -340,23 +337,24 @@ VT-d寄存器，也不完成translation activation、blocked domain、context/IO
 table布局，但不分配硬件可见页面。x86 range cache writeback现使当前`ECAP.C=0` QEMU能形成plan ready；离线table image、
 VT-d write-buffer flush、invalidation completion和fault readiness仍必须在首次VT-d写寄存器前分别闭合。
 
-- 实现 DMA object、pin accounting、scatter/gather和direction。
+- 只实现固定D2角色的DMA object、4 KiB page pin accounting和direction；不实现通用scatter/gather。
 - 实现 IOMMU blocked domain、IOVA、fault和group绑定。
-- 明确 no-IOMMU `TRUSTED_UNISOLATED` 模式。
-- 迁移第一个 DMA driver，之后再迁移 AHCI/NVMe。
+- D2无IOMMU时拒绝claim，不提供`TRUSTED_UNISOLATED` fallback。
+- 首个DMA driver固定为隔离次级ICH9 AHCI单扇区只读service。
 
-在COM2 UART纵切完成前，Phase 7允许进行证据收集、风险复审和最小契约草拟，但不视为implementation entry。
+COM2 UART纵切已完成，Phase 7 D2当前进入production VT-d deny-all activation与fault readiness实现。
 
 ## Phase 8：VFS 与存储服务
 
 - Phase 7 D2完成首个可靠DMA块设备和block service后进入本阶段；不等待D3收集更多driver，也不以完整
   AHCI/NVMe框架作为VFS前置条件。
-- 先实现一个最小filesystem service、registry-backed devfs、filesystem session、VFS namespace、mount、
-  bounded path resolution和runtime fd table。
-- `open`后直接连接backend service，VFS不代理每次I/O；runtime先提供同步`read/write/close`包装，底层协议保持
-  可扩展到async request/completion。
-- 第一退出Gate是从真实块服务挂载文件系统、读取配置或native executable并启动普通应用，同时覆盖block/filesystem/VFS
-  任一服务death和restart generation；不是POSIX完整度。
+- 先按`../implementation/storage-runtime-mainline.md`拆分实现GPT partition view、FAT32 fixed-file view、signed manifest verifier和
+  storage-backed Native Image spawn；这些只读纵切完成后再实现registry-backed devfs、VFS namespace、mount、bounded
+  path resolution和runtime fd table。
+- `open`后直接连接backend service，VFS不代理每次I/O；runtime首个只读MVP提供同步`open/read/close`包装，底层协议保持
+  可扩展到async request/completion。Write在出现可写backend需求后单独冻结。
+- 第一退出Gate是从真实块服务读取signed manifest和native executable并启动普通应用；随后VFS Gate覆盖
+  block/filesystem/VFS任一服务death和restart generation。两者都不以POSIX完整度为目标。
 - file-backed pager/mmap、独立page-cache service、POSIX credential和跨filesystem事务在独立子阶段实现。
 
 ## Phase 8.1：Native 用户环境与运维工具
@@ -370,8 +368,9 @@ VT-d write-buffer flush、invalidation completion和fault readiness仍必须在�
 
 ## Phase 8.2：第二个DMA Consumer、网络与 Socket
 
-- D2之后选择第二个异构DMA/PCI consumer，优先能同时验证queue DMA、多BAR或多IRQ/MSI-X需求的网卡；只有该consumer
-  证明需求后才按Device D3泛化resource集合和interrupt surface。
+- Storage/VFS与Phase 8.1 native runtime完成后，第二个异构DMA/PCI consumer固定先实现modern virtio-blk只读backend，
+  验证queue DMA、PCI capability subrange和block抽象泛化；只有该consumer证明需求后才按Device D3扩展resource集合和
+  interrupt surface。网络设备作为其后的异构consumer，不是storage/VFS前置条件。
 - 先建立network device service，再依次闭合Ethernet、ARP/NDP、IP、UDP、TCP、DNS和socket service；每层使用有界
   queue、deadline、peer-death和restart语义。
 - runtime可以把socket session包装为fd，但复杂控制继续使用typed protocol，不以无限扩张的`ioctl`替代接口设计。
@@ -414,7 +413,8 @@ Device D1
     -> Device D2 first DMA block consumer
     -> Phase 8 storage/VFS MVP
     -> Phase 8.1 native runtime and tools
-    -> Device D3 second consumer + Phase 8.2 network/socket
+    -> Device D3 virtio-blk second consumer
+    -> Phase 8.2 network/socket
     -> Phase 8.3 debug foundation
     -> syscall interception and Linux x86-64 profile
     -> Windows x64 console

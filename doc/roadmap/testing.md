@@ -54,7 +54,8 @@ canonical integration kernel
 ```
 
 - architecture、production/integration personality、debug/release和compiler validation仍可形成独立artifact。
-- seed、iterations、injection mask和focused profile选择已迁移到runtime manifest；test dataset和userspace test program仍待迁移。
+- seed、iterations、injection mask、focused profile和首个`ring3_smoke` program已迁移到runtime manifest/payload链路；
+  其余test dataset和userspace program按storage主线逐项迁移。
 - 同一runtime矩阵必须记录并校验相同kernel hash；userspace payload hash和manifest hash单独记录。
 - production artifact不得因为测试运行时配置而开启integration capability或fault injection。
 - 唯一保留的integration build variant是`ZERO_DEVICE_V1_REGRESSION`，因为它条件编译额外suite和回归后端；该能力不能由manifest开启。

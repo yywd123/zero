@@ -104,7 +104,8 @@ negative/fault lane必须覆盖：
 - command timeout、`CR|FR`不清、HBA reset timeout、bus-master clear/readback失败、requester block失败和IOTLB timeout。
 - 第二个并发request得到有界backpressure；malformed opcode、长度、attachment、rights、LBA和stale session只造成request-local错误。
 
-Gate必须对实际ack/readback后的事件记录校验以下相对顺序，不能只检查提前打印的marker：
+Gate必须对实际ack/readback后的事件记录校验以下相对顺序，不能只检查提前打印的marker。Normal revoke、driver crash、
+manager death和command timeout使用：
 
 ```text
 stop-new-I/O
@@ -118,6 +119,31 @@ IOVA unmap
 unpin
 terminal publication
 ```
+
+IOMMU fault使用独立紧急顺序：
+
+```text
+fault persist
+stop-new-I/O
+requester block/detach
+IOTLB completion
+driver-BAR-access barrier
+bus-master disable/readback
+interrupt mask
+port stop/reset
+fault-handler/ISR quiescent barrier
+final FRCD drain
+fault epoch handoff
+IOVA unmap
+unpin
+terminal publication
+```
+
+Faulted generation在requester block/IOTLB completion后仍须disable Bus Master并完成controller quiesce/reset，随后与
+fault handler、in-flight ISR和RID-generation切换建立原子quiescent barrier，再执行最终FRCD drain并发布fault epoch handoff
+receipt。只有确认设备不再产生DMA、旧handler已退出且全部pending hardware record已persist/ack，才允许IOVA unmap、terminal
+publication或下一generation rebind。同RID的late record不得归属新claim generation；无法建立producer-quiescent cut或完成
+final drain时sticky fail-stop并禁止rebind。
 
 ## 明确非目标
 

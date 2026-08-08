@@ -11,19 +11,14 @@
 
 状态：`CONFIRMED`
 
-- 先提交并归档当前Phase 6软件/QEMU基线，不在dirty tree上继续扩大设备机制。
-- 在设备机制继续扩展前，先完成Storage/Manifest Bootstrap的integration测试纵切；它只读取EFI启动介质上的有界
-  manifest，不是block/VFS或DMA实现。
-- 第一个新增真实Device consumer仍是长期运行的用户态COM2 UART service，而不是更多synthetic profile或完整DMA框架。
+- Phase 6软件/QEMU clean baseline、Storage/Manifest Bootstrap runtime profile/payload/supervisor纵切和长期运行的用户态
+  COM2 UART consumer均已完成。
 - driver manager必须按`Catalog匹配 -> INERT process -> claim commit -> driver启动 -> READY -> service publish`
   的顺序推进；discovery不等于authority，Catalog publication不等于claim，claim成功也不等于service ready。
-- UART纵切必须覆盖独立client、driver crash、owner-bound revoke、service撤销、restart和new generation，避免只做
-  boot-time probe或一次性smoke。
-- 只有UART consumer暴露出的最小缺口允许改变Device、Waitset、Registry或Supervisor surface；禁止为假设中的
-  future driver提前泛化workflow。
-- UART闭环稳定后，以一个最小DMA隔离块设备driver驱动Phase 7首批契约。IOMMU、DMA pin/IOVA/fault仍由内核
+- UART纵切已覆盖独立client、driver crash、owner-bound revoke、service撤销、restart和new generation。
+- 当前以固定ICH9 AHCI最小DMA隔离块设备driver驱动Phase 7 D2契约。IOMMU、DMA pin/IOVA/fault仍由内核
   掌握隔离authority，用户态driver只获得绑定claim generation的最小资源。
-- 通用pre-EBS shim、动态bundle resolver、额外Device profile和完整AHCI/NVMe迁移均不属于近期入口条件。
+- 通用pre-EBS shim、动态bundle resolver、额外Device profile和完整AHCI/NVMe框架均不属于当前入口条件。
 
 ## 驱动框架补全里程碑
 
@@ -107,7 +102,7 @@ syscall编号、rights位或wire record布局。
 
 ### D2：首个DMA隔离consumer
 
-状态：`IN PROGRESS - VT-d READ-ONLY CAPABILITY DISCOVERY`
+状态：`IN PROGRESS - PRODUCTION VT-d DENY-ALL ACTIVATION NEXT`
 
 当前完成kernel-private DMAR结构解析、DRHD/RMRR和PCI endpoint/bridge scope规范化、冻结PCI bridge bus routing、
 唯一DRHD/requester/RMRR topology proof，以及精确`0000:00:04.0`/`0x0020`、`8086:2922`、`01/06/01`的direct-root
@@ -179,12 +174,12 @@ quarantine，尚未注册到IDT，故production仍没有fault MSI投递路径。
 
 只实现上述ICH9 AHCI单扇区只读consumer闭环所需机制：
 
-- DMA object、page pin accounting、direction、bounded scatter/gather和owner/claim generation绑定。
+- 固定D2角色的DMA object、4 KiB page pin accounting、direction和owner/claim generation绑定；不实现通用scatter/gather。
 - blocked IOMMU domain、IOVA allocation/map/unmap、IOTLB flush、requester attach和IOMMU fault record。
 - minimum safe group至少覆盖该consumer的IOMMU/reset/shared-resource依赖；proposal必须展示扩大原因和risk。
 - 受控PCI config最小surface，只允许该profile需要的bus-master、BAR验证、interrupt mode和reset操作；不暴露raw config。
 - revoke顺序必须覆盖停止新I/O、mask interrupt、disable bus master、quiesce/reset、detach/block domain、unpin和terminal receipt。
-- 无IOMMU时默认拒绝不可信DMA driver；`TRUSTED_UNISOLATED`必须显式标记、审计并使用独立Gate。
+- 无IOMMU时D2拒绝claim，不提供`TRUSTED_UNISOLATED` fallback。
 
 退出Gate：
 
@@ -198,12 +193,14 @@ quarantine，尚未注册到IDT，故production仍没有fault MSI投递路径。
 
 状态：`PLANNED AFTER D2`
 
-只有第二个真实consumer提出需求后才扩展：
+Storage/VFS和native runtime MVP之后，第二个真实consumer固定为modern virtio-blk只读backend；只有它提出并证明的需求才扩展：
 
 - authority从“每类最多一个resource object”迁到per-resource集合，支持多BAR、多PIO window和多个IRQ capability。
 - profile可以选择view resource安全子集；实现真正的`OPTIONAL` resource和bundle后续open，不破坏required atomic commit。
 - safe group从单成员扩展到PCI multifunction、reset group、IOMMU group和shared-resource expansion。
 - 在consumer确实需要时增加MSI/MSI-X、多个queue/vector、WC/prefetchable MMIO和更完整受控PCI config。
+- virtio首版要求`VIRTIO_F_VERSION_1`、`VIRTIO_F_ACCESS_PLATFORM`和`VIRTIO_BLK_F_RO`，每个claim generation使用独立
+  IOMMU domain/IOVA ledger；该选择不把OVMF ESP virtio disk当作Zero block证据。
 - profile backend由集中静态枚举演进为规范化声明/注册表，但仍由内核信任域编译和审核，不接受不可信动态硬件policy。
 
 退出Gate：

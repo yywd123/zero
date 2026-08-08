@@ -50,9 +50,11 @@
   capability并启动/观察/清理smoke child。Kernel不再为runtime payload child创建executable mapping、thread或调用
   `thread_start()`。Payload mutation Gate证明外置payload变化不改变kernel ELF/EFI identity；supervisor ELF导出的完整flat bytes
   在integration kernel/EFI中各精确嵌入一次，production artifact不含该manager或payload。
-  该阶段仍不是完整硬盘VFS、block service或production文件加载；下一工作包转为冻结并实现真实只读block provider到有界
-  file view/VFS的首个纵切。长期运行的用户态COM2 UART service仍是后续真实Device consumer，但不再阻塞
-  测试artifact收敛。Experimental Waitset epoch 1覆盖Endpoint
+  该阶段仍不是完整硬盘VFS、block service或production文件加载。Storage主线已确认使用隔离次级ICH9 AHCI作为首个backend，
+  保留内嵌storage bootstrap传递闭包，随后实现GPT+FAT32、strict Ed25519 signed manifest、storage-backed production app、
+  VFS/native runtime，并在其后用virtio-blk作为第二backend验证抽象；执行契约见
+  `doc/implementation/storage-runtime-mainline.md`。下一工作包是production VT-d deny-all activation与fault readiness。
+  长期运行的用户态COM2 UART service已完成真实Device consumer闭环。Experimental Waitset epoch 1覆盖Endpoint
   READABLE/完整shape WRITABLE与Process EXITED；Experimental Call epoch 1覆盖submit/receive/reply/completion read/cancel、
   finite deadline和server authority/lifetime terminal。Production init已使用waitset驱动provider Endpoint/Process lifecycle，
   generation 3重启后的live handles在ready marker前完成注册。
@@ -493,8 +495,8 @@ QEMU/q35/OVMF Gate 不替代以下外部证据：
   通用pre-EBS机制的非必要扩张，只接受真实consumer要求的最小修正。
 - UART闭环稳定后，再以一个最小DMA隔离块设备driver为consumer进入Phase 7。先实现该纵切必需的DMA object、
   pin、IOVA、IOMMU domain和fault处理，不预先建设面向未来AHCI/NVMe的完整通用框架。
-- 当前Phase 6结果不外推为DMA containment或真机硬件证据；COM2 UART完成前，Phase 7只允许证据收集、
-  风险复审和最小契约草拟，不视为implementation entry。
+- 当前Phase 6/COM2结果不外推为DMA containment或真机硬件证据；Phase 7现已进入D2 production VT-d activation，
+  仍必须按consumer-first Gate推进。
 - Production watch/rescan端到端smoke、公平多enrollment和更广CPU/mapping性能优化仍是独立后续工作，
   不重新打开已经通过的Phase 6 software/QEMU acceptance。
 
