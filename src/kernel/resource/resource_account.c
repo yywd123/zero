@@ -265,7 +265,8 @@ static void resource_account_transfer_ticket_release(
 int resource_account_transfer_prepare(
 		resource_account_transfer_ticket_t *ticket, size_t category,
 		uint64_t amount, resource_account_t *source, resource_account_t *target) {
-	if(!ticket || ticket->prepared || (!source && !target)
+	if(!ticket || ticket->state != RESOURCE_ACCOUNT_TRANSFER_EMPTY
+			|| (!source && !target)
 			|| (source && category >= source->category_count)
 			|| (target && category >= target->category_count))
 		return -EINVAL;
@@ -283,6 +284,11 @@ int resource_account_transfer_prepare(
 	};
 	uint64_t flags = resource_account_lock();
 	resource_account_t *common = resource_account_common_ancestor(source, target);
+	for(resource_account_t *current = source; current; current = current->parent) {
+		if(prepared.source_reserved_count == RESOURCE_ACCOUNT_MAX_DEPTH)
+			panic("resource_account: transfer source reservation depth exceeded");
+		prepared.source_reserved[prepared.source_reserved_count++] = current;
+	}
 	for(resource_account_t *current = source; current != common;
 			current = current->parent) {
 		if(prepared.source_exclusive_count == RESOURCE_ACCOUNT_MAX_DEPTH)
@@ -297,15 +303,8 @@ int resource_account_transfer_prepare(
 	}
 
 	int ret = 0;
-	if(source && prepared.source_exclusive_count == 0) {
-		uint64_t usage = atomic_load(&source->usage[category], ATOMIC_RELAXED);
-		uint64_t reservations = atomic_load(&source->reservations[category],
-			ATOMIC_RELAXED);
-		if(reservations > usage || amount > usage - reservations)
-			ret = -ERANGE;
-	}
-	for(uint8_t i = 0; ret == 0 && i < prepared.source_exclusive_count; i++) {
-		resource_account_t *current = prepared.source_exclusive[i];
+	for(uint8_t i = 0; ret == 0 && i < prepared.source_reserved_count; i++) {
+		resource_account_t *current = prepared.source_reserved[i];
 		uint64_t usage = atomic_load(&current->usage[category], ATOMIC_RELAXED);
 		uint64_t reservations = atomic_load(&current->reservations[category],
 			ATOMIC_RELAXED);
@@ -323,8 +322,8 @@ int resource_account_transfer_prepare(
 			ret = -EDQUOT;
 	}
 	if(ret == 0) {
-		for(uint8_t i = 0; i < prepared.source_exclusive_count; i++)
-			atomic_fetch_add(&prepared.source_exclusive[i]->reservations[category],
+		for(uint8_t i = 0; i < prepared.source_reserved_count; i++)
+			atomic_fetch_add(&prepared.source_reserved[i]->reservations[category],
 				amount, ATOMIC_RELAXED);
 		for(uint8_t i = 0; i < prepared.target_exclusive_count; i++) {
 			resource_account_t *current = prepared.target_exclusive[i];
@@ -332,7 +331,7 @@ int resource_account_transfer_prepare(
 			atomic_fetch_add(&current->reservations[category], amount,
 				ATOMIC_RELAXED);
 		}
-		prepared.prepared = true;
+		prepared.state = RESOURCE_ACCOUNT_TRANSFER_PREPARED;
 		*ticket = prepared;
 	}
 	resource_account_unlock(flags);
@@ -343,13 +342,13 @@ int resource_account_transfer_prepare(
 	return ret;
 }
 
-void resource_account_transfer_abort(
+void resource_account_transfer_abort_deferred(
 		resource_account_transfer_ticket_t *ticket) {
-	if(!ticket || !ticket->prepared)
+	if(!ticket || ticket->state != RESOURCE_ACCOUNT_TRANSFER_PREPARED)
 		panic("resource_account: invalid transfer abort");
 	uint64_t flags = resource_account_lock();
-	for(uint8_t i = 0; i < ticket->source_exclusive_count; i++)
-		atomic_sub_fetch(&ticket->source_exclusive[i]->reservations[ticket->category],
+	for(uint8_t i = 0; i < ticket->source_reserved_count; i++)
+		atomic_sub_fetch(&ticket->source_reserved[i]->reservations[ticket->category],
 			ticket->amount, ATOMIC_RELAXED);
 	for(uint8_t i = 0; i < ticket->target_exclusive_count; i++) {
 		resource_account_t *current = ticket->target_exclusive[i];
@@ -358,27 +357,50 @@ void resource_account_transfer_abort(
 		atomic_sub_fetch(&current->usage[ticket->category], ticket->amount,
 			ATOMIC_RELAXED);
 	}
+	ticket->state = RESOURCE_ACCOUNT_TRANSFER_ABORT_PENDING_FINISH;
 	resource_account_unlock(flags);
-	resource_account_transfer_ticket_release(ticket);
 }
 
-void resource_account_transfer_commit(
+void resource_account_transfer_commit_deferred(
 		resource_account_transfer_ticket_t *ticket) {
-	if(!ticket || !ticket->prepared)
+	if(!ticket || ticket->state != RESOURCE_ACCOUNT_TRANSFER_PREPARED)
 		panic("resource_account: invalid transfer commit");
 	uint64_t flags = resource_account_lock();
+	for(uint8_t i = 0; i < ticket->source_reserved_count; i++)
+		atomic_sub_fetch(&ticket->source_reserved[i]
+			->reservations[ticket->category], ticket->amount, ATOMIC_RELAXED);
 	for(uint8_t i = 0; i < ticket->source_exclusive_count; i++) {
 		resource_account_t *current = ticket->source_exclusive[i];
-		atomic_sub_fetch(&current->reservations[ticket->category], ticket->amount,
-			ATOMIC_RELAXED);
 		atomic_sub_fetch(&current->usage[ticket->category], ticket->amount,
 			ATOMIC_RELAXED);
 	}
 	for(uint8_t i = 0; i < ticket->target_exclusive_count; i++)
 		atomic_sub_fetch(&ticket->target_exclusive[i]
 			->reservations[ticket->category], ticket->amount, ATOMIC_RELAXED);
+	ticket->state = RESOURCE_ACCOUNT_TRANSFER_COMMIT_PENDING_FINISH;
 	resource_account_unlock(flags);
+}
+
+void resource_account_transfer_finish(
+		resource_account_transfer_ticket_t *ticket) {
+	if(!ticket || (ticket->state
+			!= RESOURCE_ACCOUNT_TRANSFER_COMMIT_PENDING_FINISH
+			&& ticket->state
+				!= RESOURCE_ACCOUNT_TRANSFER_ABORT_PENDING_FINISH))
+		panic("resource_account: invalid transfer finish");
 	resource_account_transfer_ticket_release(ticket);
+}
+
+void resource_account_transfer_abort(
+		resource_account_transfer_ticket_t *ticket) {
+	resource_account_transfer_abort_deferred(ticket);
+	resource_account_transfer_finish(ticket);
+}
+
+void resource_account_transfer_commit(
+		resource_account_transfer_ticket_t *ticket) {
+	resource_account_transfer_commit_deferred(ticket);
+	resource_account_transfer_finish(ticket);
 }
 
 int resource_account_read(const resource_account_t *account, size_t category,

@@ -13,6 +13,13 @@
 typedef struct resource_account resource_account_t;
 typedef void (*resource_account_release_t)(resource_account_t *account);
 
+typedef enum resource_account_transfer_ticket_state {
+	RESOURCE_ACCOUNT_TRANSFER_EMPTY,
+	RESOURCE_ACCOUNT_TRANSFER_PREPARED,
+	RESOURCE_ACCOUNT_TRANSFER_COMMIT_PENDING_FINISH,
+	RESOURCE_ACCOUNT_TRANSFER_ABORT_PENDING_FINISH,
+} resource_account_transfer_ticket_state_t;
+
 struct resource_account {
 	volatile uint32_t references;
 	size_t category_count;
@@ -27,13 +34,15 @@ struct resource_account {
 typedef struct resource_account_transfer_ticket {
 	resource_account_t *source;
 	resource_account_t *target;
+	resource_account_t *source_reserved[RESOURCE_ACCOUNT_MAX_DEPTH];
 	resource_account_t *source_exclusive[RESOURCE_ACCOUNT_MAX_DEPTH];
 	resource_account_t *target_exclusive[RESOURCE_ACCOUNT_MAX_DEPTH];
 	size_t category;
 	uint64_t amount;
+	uint8_t source_reserved_count;
 	uint8_t source_exclusive_count;
 	uint8_t target_exclusive_count;
-	bool prepared;
+	resource_account_transfer_ticket_state_t state;
 } resource_account_transfer_ticket_t;
 
 /* Initializes caller-owned storage with one initial reference. */
@@ -72,14 +81,22 @@ int resource_account_transfer(size_t category, uint64_t amount,
 	resource_account_t *source, resource_account_t *target);
 
 /*
- * Prepares a fallible transfer and holds non-NULL endpoint references. Target
- * exclusive usage is reserved immediately; shared ancestors and source usage
- * remain unchanged. The caller must commit or abort each successful prepare.
- * A ticket must be zero-initialized before its first prepare.
+ * Prepares a fallible transfer and holds non-NULL endpoint references. The
+ * complete source path is reserved against concurrent debit. Target-exclusive
+ * usage is reserved immediately; shared ancestor usage and source usage remain
+ * unchanged. The caller must commit or abort each successful prepare. A ticket
+ * must be zero-initialized before its first prepare.
  */
 int resource_account_transfer_prepare(
 	resource_account_transfer_ticket_t *ticket, size_t category,
 	uint64_t amount, resource_account_t *source, resource_account_t *target);
+void resource_account_transfer_abort_deferred(
+	resource_account_transfer_ticket_t *ticket);
+void resource_account_transfer_commit_deferred(
+	resource_account_transfer_ticket_t *ticket);
+/* Deferred settlement retains endpoint references until exactly one finish. */
+void resource_account_transfer_finish(
+	resource_account_transfer_ticket_t *ticket);
 void resource_account_transfer_abort(
 	resource_account_transfer_ticket_t *ticket);
 /* Consumes a prepared ticket and cannot fail. */

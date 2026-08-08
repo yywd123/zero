@@ -234,6 +234,7 @@ static bool transfer_ticket_test(void) {
 	TEST_CHECK(account_usage_is(&source.account, 7));
 	TEST_CHECK(account_usage_is(&target.account, 4));
 	TEST_CHECK(resource_account_debit(&source.account, 0, 4) == -ERANGE);
+	TEST_CHECK(resource_account_debit(&root.account, 0, 4) == -ERANGE);
 	TEST_CHECK(resource_account_transfer_prepare(&ticket, 0, 1,
 		&source.account, &target.account) == -EINVAL);
 	resource_account_transfer_abort(&ticket);
@@ -298,7 +299,7 @@ static bool transfer_ticket_test(void) {
 	TEST_CHECK(root.releases == 1 && source.releases == 1
 		&& target.releases == 1 && full.releases == 1);
 
-	/* A prepared ticket owns both endpoint references until abort or commit. */
+	/* Deferred settlement keeps endpoint references until explicit finish. */
 	test_account_t held_source = {0};
 	test_account_t held_target = {0};
 	const uint64_t held_quota[] = {1};
@@ -312,8 +313,73 @@ static bool transfer_ticket_test(void) {
 	resource_account_release(&held_source.account);
 	resource_account_release(&held_target.account);
 	TEST_CHECK(held_source.releases == 0 && held_target.releases == 0);
-	resource_account_transfer_abort(&ticket);
+	resource_account_transfer_abort_deferred(&ticket);
+	TEST_CHECK(ticket.state
+		== RESOURCE_ACCOUNT_TRANSFER_ABORT_PENDING_FINISH
+		&& account_usage_is(&held_source.account, 1)
+		&& account_usage_is(&held_target.account, 0)
+		&& held_source.releases == 0 && held_target.releases == 0);
+	TEST_CHECK(resource_account_transfer_prepare(&ticket, 0, 1,
+		&held_source.account, &held_target.account) == -EINVAL);
+	resource_account_transfer_finish(&ticket);
 	TEST_CHECK(held_source.releases == 1 && held_target.releases == 1);
+
+	test_account_t committed_source = {0};
+	test_account_t committed_target = {0};
+	TEST_CHECK(resource_account_init(&committed_source.account, held_quota, 1,
+		test_account_release) == 0);
+	TEST_CHECK(resource_account_init(&committed_target.account, held_quota, 1,
+		test_account_release) == 0);
+	TEST_CHECK(resource_account_charge(&committed_source.account, 0, 1) == 0);
+	TEST_CHECK(resource_account_transfer_prepare(&ticket, 0, 1,
+		&committed_source.account, &committed_target.account) == 0);
+	resource_account_release(&committed_source.account);
+	resource_account_release(&committed_target.account);
+	resource_account_transfer_commit_deferred(&ticket);
+	TEST_CHECK(ticket.state
+		== RESOURCE_ACCOUNT_TRANSFER_COMMIT_PENDING_FINISH
+		&& account_usage_is(&committed_source.account, 0)
+		&& account_usage_is(&committed_target.account, 1)
+		&& committed_source.releases == 0 && committed_target.releases == 0);
+	resource_account_transfer_finish(&ticket);
+	TEST_CHECK(committed_source.releases == 1 && committed_target.releases == 1);
+
+	test_account_t same = {0};
+	TEST_CHECK(resource_account_init(&same.account, held_quota, 1,
+		test_account_release) == 0);
+	TEST_CHECK(resource_account_charge(&same.account, 0, 1) == 0);
+	TEST_CHECK(resource_account_transfer_prepare(&ticket, 0, 1,
+		&same.account, &same.account) == 0);
+	TEST_CHECK(resource_account_debit(&same.account, 0, 1) == -ERANGE);
+	resource_account_transfer_abort_deferred(&ticket);
+	TEST_CHECK(account_usage_is(&same.account, 1));
+	resource_account_transfer_finish(&ticket);
+	TEST_CHECK(resource_account_debit(&same.account, 0, 1) == 0);
+	resource_account_release(&same.account);
+	TEST_CHECK(same.releases == 1);
+
+	test_account_t created = {0};
+	TEST_CHECK(resource_account_init(&created.account, held_quota, 1,
+		test_account_release) == 0);
+	TEST_CHECK(resource_account_transfer_prepare(&ticket, 0, 1, NULL,
+		&created.account) == 0);
+	resource_account_release(&created.account);
+	resource_account_transfer_abort_deferred(&ticket);
+	TEST_CHECK(account_usage_is(&created.account, 0) && created.releases == 0);
+	resource_account_transfer_finish(&ticket);
+	TEST_CHECK(created.releases == 1);
+
+	test_account_t removed = {0};
+	TEST_CHECK(resource_account_init(&removed.account, held_quota, 1,
+		test_account_release) == 0);
+	TEST_CHECK(resource_account_charge(&removed.account, 0, 1) == 0);
+	TEST_CHECK(resource_account_transfer_prepare(&ticket, 0, 1,
+		&removed.account, NULL) == 0);
+	resource_account_release(&removed.account);
+	resource_account_transfer_commit_deferred(&ticket);
+	TEST_CHECK(account_usage_is(&removed.account, 0) && removed.releases == 0);
+	resource_account_transfer_finish(&ticket);
+	TEST_CHECK(removed.releases == 1);
 	return true;
 }
 

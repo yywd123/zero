@@ -686,7 +686,8 @@ void capability_table_destroy(capability_table_t *table) {
 					transaction->receive_reserved = false;
 					transaction->active_receive = NULL;
 					receive->state = CAP_BATCH_RECEIVE_CLOSED;
-					if(receive->move_transfer.prepared)
+					if(receive->move_transfer.state
+							== RESOURCE_ACCOUNT_TRANSFER_PREPARED)
 						resource_account_transfer_abort(
 							&receive->move_transfer);
 				} else if(receive->state != CAP_BATCH_RECEIVE_CLOSED) {
@@ -1627,7 +1628,7 @@ int capability_batch_receive_prepare(capability_batch_transaction_t *transaction
 	ranked_spinlock_release(&target_table->lock, table_irq_flags);
 	ranked_spinlock_release(&capability_derivation_lock, derivation_irq_flags);
 	if(ret != 0) {
-		if(receive->move_transfer.prepared)
+		if(receive->move_transfer.state == RESOURCE_ACCOUNT_TRANSFER_PREPARED)
 			resource_account_transfer_abort(&receive->move_transfer);
 		return ret;
 	}
@@ -1658,7 +1659,7 @@ void capability_batch_receive_abort(capability_batch_receive_t *receive) {
 	}
 	ranked_spinlock_release(&table->lock, table_irq_flags);
 	ranked_spinlock_release(&capability_derivation_lock, derivation_irq_flags);
-	if(receive->move_transfer.prepared)
+	if(receive->move_transfer.state == RESOURCE_ACCOUNT_TRANSFER_PREPARED)
 		resource_account_transfer_abort(&receive->move_transfer);
 	receive->state = CAP_BATCH_RECEIVE_CLOSED;
 }
@@ -1698,7 +1699,7 @@ int capability_batch_receive_commit_phased(
 		if(ret > 0) ret = -EIO;
 	}
 	if(ret == 0) {
-		if(receive->move_transfer.prepared)
+		if(receive->move_transfer.state == RESOURCE_ACCOUNT_TRANSFER_PREPARED)
 			resource_account_transfer_commit(&receive->move_transfer);
 		for(uint32_t i = 0; i < receive->count; i++) {
 			capability_entry_t *entry = capability_entry_at(table,
@@ -1763,7 +1764,8 @@ void capability_batch_discard(capability_batch_transaction_t *transaction) {
 	}
 	transaction->state = CAP_BATCH_TRANSACTION_CLOSED;
 	ranked_spinlock_release(&capability_derivation_lock, derivation_irq_flags);
-	if(receive && receive->move_transfer.prepared)
+	if(receive && receive->move_transfer.state
+			== RESOURCE_ACCOUNT_TRANSFER_PREPARED)
 		resource_account_transfer_abort(&receive->move_transfer);
 	if(transaction->move_count && transaction->move_source_account) {
 		if(resource_account_debit(transaction->move_source_account,
