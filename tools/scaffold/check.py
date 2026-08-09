@@ -4,6 +4,7 @@ import argparse
 from dataclasses import dataclass
 
 import common
+import config
 
 @dataclass(frozen=True)
 class Check:
@@ -12,47 +13,32 @@ class Check:
     timeout: float = 120.0
 
 
-TARGETS = (
-    "check-abi-namespace",
-    "check-device-v1-source-manifest",
-    "check-active-device-integration-source",
-    "check-active-wait-operation-source",
-    "check-early-direct-map-source",
-    "check-ap-fatal-entry-source",
-    "check-interrupt-lifecycle-source",
-    "check-integration-hook-boundary",
-    "check-vtd-capability-source",
-    "check-integration-vector-budget",
-    "check-efi-relocator-source",
-    "check-boot-env-boundary",
-    "check-test-manifest-source",
-    "check-production-profile-source",
-    "check-device-boundaries",
-    "check-integration-layout",
-    "check-integration-catalog",
-    "check-public-headers",
-    "check-production-includes",
-    "check-repository-layout",
-    "check-compile-commands",
-    "check-diff",
-    "check-shell-syntax",
-    "check-no-generated-source-artifacts",
-    "check-scaffold",
-)
-
-REPOSITORY_CHECKS = tuple(Check(target[6:], ("make", target)) for target in TARGETS)
-
 def register_cli_argparser(subcommands : argparse._SubParsersAction[argparse.ArgumentParser]) -> None:
     check_parser = subcommands.add_parser("check", help="check repository content")
+    check_parser.add_argument("profile", nargs="?", default="repository")
+    check_parser.add_argument("--output", choices=("live", "on-failure", "quiet"), default="live")
 
 def run(argument : argparse.Namespace) -> int:
+    profile_name = getattr(argument, "profile", "repository")
+    try:
+        profile = config.check_profile(profile_name)
+    except config.ConfigError as error:
+        print(f"check: {error}")
+        return 1
+    targets = profile["targets"]
+    assert isinstance(targets, list)
+    checks = tuple(
+        Check(target[6:], ("make", target), float(profile["timeout_seconds"]))
+        for target in targets
+    )
     run_id = common.new_run_id("check")
     result_dir = common.make_result_dir("check", run_id)
     manifest: dict[str, object] = {
         "schema": "scaffold.check.v1",
         "run_id": run_id,
         "transaction": "check",
-        "profile": "repository",
+        "profile": profile_name,
+        "profile_identity": config.profile_identity("check", profile_name),
         "status": "RUNNING",
         "started_at": common.utc_now(),
         "repository": common.git_identity(),
@@ -61,12 +47,15 @@ def run(argument : argparse.Namespace) -> int:
     common.write_json(result_dir / "manifest.json", manifest)
     results: list[dict[str, object]] = []
     interrupted = False
-    total = len(REPOSITORY_CHECKS)
-    for index, check in enumerate(REPOSITORY_CHECKS, 1):
+    total = len(checks)
+    for index, check in enumerate(checks, 1):
         print(f"[{index:02d}/{total:02d}] {check.id} ...", flush=True)
         log_name = f"{index:02d}-{check.id}.log"
         try:
-            command = common.run_command(check.argv, log_path=result_dir / log_name, execution_timeout=check.timeout)
+            command = common.run_command(
+                check.argv, log_path=result_dir / log_name, execution_timeout=check.timeout,
+                output_mode=getattr(argument, "output", "live"),
+            )
         except KeyboardInterrupt:
             interrupted = True
             results.append(

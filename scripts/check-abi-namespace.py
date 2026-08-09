@@ -306,18 +306,7 @@ for retired_header in (
     if (ZERO_ROOT / retired_header).exists():
         fail(f"public include retains Device V1 header: {retired_header}")
 
-private_abi = REGRESSION_ROOT / "zero" / "device_v1" / "abi.h"
-private_runtime = REGRESSION_ROOT / "zero" / "device_v1" / "runtime.h"
-if not private_abi.is_file() or not private_runtime.is_file():
-    fail("private Device V1 regression ABI/runtime headers are missing")
-for header in REGRESSION_ROOT.rglob("*.h"):
-    text = header.read_text(encoding="utf-8")
-    if "ZERO_DEVICE_V1_REGRESSION" not in text and any(
-        marker in text for marker in ("device_v1", "synthetic_device")
-    ):
-        fail(f"private Device V1 header lacks regression guard: {header}")
-
 print(
     "ABI namespace gate: experimental ABI/service, Registry epoch/Wire V1, "
-    "retired Native Image V1, and private Device V1 isolation PASS"
+    "and retired Native Image V1 isolation PASS"
 )

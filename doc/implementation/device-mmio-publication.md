@@ -179,7 +179,7 @@ Capability escrow扩展Gate现已由`capability-escrow.md`关闭。第二种capa
 - Repository static Gate通过。
 - GCC和Clang Debug production build通过。
 - Active Device focused：`3/3`，pages `137/137`。
-- Device V1 supplementary regression：`5/5`，pages `137/137`。
+- 已退役Device V1的历史证据仅保留在ABI checkpoint，不属于当前可执行验证矩阵。
 - Production q35 acceptance smoke通过。
 - Active aggregate使用90秒TCG预算完成`864/864`，pages `137/137`。
 - 两轮独立设计审查和一轮独立实现审查最终均无correctness blocker。

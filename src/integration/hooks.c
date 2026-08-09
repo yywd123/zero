@@ -50,11 +50,3 @@ uintptr_t integration_hook_query(integration_hook_query_t query,
 void qemu_test_thread_create_fault_arm(uint32_t point) {
 	integration_test_thread_fault_arm(point);
 }
-
-#if ZERO_DEVICE_V1_REGRESSION
-void qemu_test_synthetic_accept_hook(struct process *process,
-		uint64_t proposal_handle, bool consumed) {
-	integration_test_device_regression_synthetic_accept(process, proposal_handle,
-		consumed);
-}
-#endif

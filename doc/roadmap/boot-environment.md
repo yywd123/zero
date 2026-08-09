@@ -1980,7 +1980,7 @@ make -j4
 make -j4 CC=clang CXX=clang++
 make run-unittest
 make CC=clang CXX=clang++ run-unittest
-make check-repository-static
+./scaffold check repository
 make run-production-vtd-capability-smoke
 ZERO_TEST_ITERATIONS=1 make run-qemu-integration
 ```

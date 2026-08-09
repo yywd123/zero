@@ -431,8 +431,8 @@ snapshot 均不能单独证明 stable ABI。
 根据改动风险依次执行：
 
 ```sh
-make check-repository-static
-make -j4
+./scaffold check repository
+./scaffold build production-generic
 make run-unittest
 make run-qemu-integration
 ```
@@ -442,12 +442,13 @@ make run-qemu-integration
 ```sh
 make check-device-boundaries
 make check-integration-layout
-make check-integration-artifacts
+./scaffold build integration-validated --mode release --cc gcc
+./scaffold build integration-validated --mode release --cc clang
 make check-release-artifacts
 make run-qemu-active-device-integration
 ```
 
-`check-repository-static`当前组合ABI namespace、Device V1 source manifest、Active Device/Wait source profile、
+Repository CheckSpec当前组合ABI namespace、Active Device/Wait source profile、
 Device mechanism/profile边界、architecture integration layout、compile database、shell syntax和generated-source
 artifact检查。不要用手工搜索替代已有Gate。
 
@@ -496,9 +497,9 @@ grep -R -n "需要清理的旧名称或旧约定" src include doc
 - guest 启动时打印的 seed/mask/test count 必须与 runner 请求一致，必要时校验 artifact hash。
 - 普通 production ELF 必须拒绝 integration helper、test marker、ring3 payload 和注入字符串；只有
   明确的 test artifact Gate 可以有范围受限的例外。
-- production、active integration和Device V1 supplementary regression是不同artifact personalities。分别使用
-  `check-release-artifacts`、`check-integration-artifacts`、`check-active-device-integration-artifacts`和
-  `check-device-v1-regression-artifacts`验证；`run-qemu-integration`通过本身不能证明production artifact隔离。
+- production和active integration是不同artifact personalities。分别使用`check-release-artifacts`、
+  `build.integration-validated`和`check-active-device-integration-artifacts`验证；`run-qemu-integration`通过本身不能
+  证明production artifact隔离。
 - kernel/userspace service边界由`check-kernel-service-isolation`验证，不能只靠source目录名推断。
 - clean-commit milestone snapshot、QEMU软件证据和正式硬件发布证据必须分开声明。
 
@@ -552,13 +553,13 @@ grep -R -n "需要清理的旧名称或旧约定" src include doc
 - [ ] 普通构建通过。
 - [ ] 单元测试通过。
 - [ ] QEMU 集成测试通过，或明确记录未执行原因。
-- [ ] `make check-repository-static`通过；新增或移动source/layout时已同步适用的manifest/layout Gate。
+- [ ] `./scaffold check repository`通过；新增或移动source/layout时已同步适用的manifest/layout Gate。
 - [ ] 静态搜索没有遗留旧名称和旧约定。
 - [ ] 本次改动没有覆盖或清理无关工作区修改。
 - [ ] 已为具体竞态、失败回滚或硬件 stuck 路径运行定向测试/注入，而非只依赖普通压力。
 - [ ] test variant 和 ESP/artifact/log 路径隔离，实际启动配置与请求一致。
 - [ ] production artifact 不包含测试符号、payload、marker 或注入逻辑。
-- [ ] integration、production和supplementary regression artifact使用各自权威artifact target验证。
+- [ ] integration和production artifact使用各自权威artifact target验证。
 - [ ] 高风险改动已完成互补身份的独立审查，不以并行实现代替review。
 - [ ] 所有阻断finding已有`ACCEPTED/DEFERRED/REJECTED/DUPLICATE`处置和证据。
 - [ ] 影响ABI、线性化点、ownership或锁序的修复已完成fresh-context定向复审。

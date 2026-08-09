@@ -11,10 +11,10 @@ def fail(message: str) -> None:
     raise RuntimeError(message)
 
 
-if len(sys.argv) != 10:
+if len(sys.argv) != 9:
     raise SystemExit(
         "usage: check-runtime-payload-artifact-isolation.py REPO MAKE ELF EFI "
-        "PAYLOAD BUILD_MODE CC CXX DEVICE_V1"
+        "PAYLOAD BUILD_MODE CC CXX"
     )
 
 repo = pathlib.Path(sys.argv[1])
@@ -22,7 +22,7 @@ make = sys.argv[2]
 elf = pathlib.Path(sys.argv[3])
 efi = pathlib.Path(sys.argv[4])
 payload = pathlib.Path(sys.argv[5])
-mode, cc, cxx, device_v1 = sys.argv[6:10]
+mode, cc, cxx = sys.argv[6:9]
 
 
 def digest(path: pathlib.Path) -> str:
@@ -47,7 +47,6 @@ command = [
     f"BUILD_MODE={mode}",
     f"CC={cc}",
     f"CXX={cxx}",
-    f"ZERO_DEVICE_V1_REGRESSION={device_v1}",
 ]
 try:
     payload.write_bytes(mutated)

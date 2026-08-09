@@ -3,6 +3,9 @@ from __future__ import annotations
 import debug
 import check
 import build
+import plan
+import image_transaction
+import release
 
 import argparse
 import signal
@@ -17,11 +20,14 @@ def parser() -> argparse.ArgumentParser:
         prog="scaffold",
         description="Zero build, repository check, and debug transactions",
     )
-    subcommands = root.add_subparsers(dest="transaction", required=True)
+    subcommands = root.add_subparsers(dest="command", required=True)
 
     build.register_cli_argparser(subcommands)
     check.register_cli_argparser(subcommands)
     debug.register_cli_argparser(subcommands)
+    image_transaction.register_cli_argparser(subcommands)
+    release.register_cli_argparser(subcommands)
+    plan.register_cli_argparser(subcommands)
 
     return root
 
@@ -33,13 +39,19 @@ def main() -> int:
     signal.signal(signal.SIGHUP, interrupted)
     signal.signal(signal.SIGTERM, interrupted)
     arguments = parser().parse_args()
-    if arguments.transaction == "build":
+    if arguments.command == "build":
         return build.run(arguments)
-    if arguments.transaction == "check":
+    if arguments.command == "check":
         return check.run(arguments)
-    if arguments.transaction == "debug":
+    if arguments.command == "debug":
         return debug.run(arguments)
-    raise AssertionError(f"unhandled transaction: {arguments.transaction}")
+    if arguments.command == "image":
+        return image_transaction.run(arguments)
+    if arguments.command == "release":
+        return release.run(arguments)
+    if arguments.command == "plan":
+        return plan.run(arguments)
+    raise AssertionError(f"unhandled command: {arguments.command}")
 
 
 if __name__ == "__main__":

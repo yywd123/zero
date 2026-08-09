@@ -109,7 +109,7 @@ static int manifest_parse_profile(const boot_cmdline_kv_t *record,
 	integration_test_profile_id_t *profile) {
 	static const char *const names[] = {
 		"active", "active-device-only", "endpoint-only", "wait-operation-only",
-		"phase6-waitset", "phase6-call-completion", "device-v1-regression",
+		"phase6-waitset", "phase6-call-completion",
 	};
 	for(uint32_t index = 0; index < INTEGRATION_TEST_PROFILE_COUNT; ++index) {
 		if(manifest_value_is(record, names[index])) {
@@ -204,10 +204,6 @@ int integration_test_manifest_import_boot_payload(void) {
 			|| !have_profile || !have_payload_id || !have_payload_size
 			|| !have_payload_sha256)
 		return -EINVAL;
-#if !ZERO_DEVICE_V1_REGRESSION
-	if(candidate.config.profile_id == INTEGRATION_TEST_PROFILE_DEVICE_V1_REGRESSION)
-		return -EINVAL;
-#endif
 	if(candidate.config.inject_mask & ~INTEGRATION_TEST_ALLOWED_INJECT_MASK)
 		return -EINVAL;
 	boot_payload_view_t runtime_view;

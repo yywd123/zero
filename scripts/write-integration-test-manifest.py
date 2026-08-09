@@ -17,7 +17,6 @@ PROFILES = {
     "wait-operation-only": 3,
     "phase6-waitset": 4,
     "phase6-call-completion": 5,
-    "device-v1-regression": 6,
 }
 ALLOWED_MASK = 0x800001BF
 DECIMAL_PATTERN = re.compile(r"^[0-9]+$")

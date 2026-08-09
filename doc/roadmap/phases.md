@@ -179,11 +179,11 @@ milestone snapshot。该状态不宣称非OVMF或真机硬件验证。
 ## Phase 5：Device 基础与第一个 Driver（Experimental epoch 1 active）
 
 Phase 5 Device V1曾完成重要机制与Gate，但其公共workflow暴露了nested descriptor、逐资源derive、手工
-rollback和kernel实现泄漏，因此已经`SUPERSEDED`。旧实现只在显式regression配置中保留，不提供compatibility
-alias；下列V1实现说明与数字均为历史回归背景，不描述active ABI。
+rollback和kernel实现泄漏，因此已经`SUPERSEDED`并物理退役，不提供compatibility alias或可执行regression lane；
+下列V1实现说明与数字均为历史背景，不描述active ABI。
 
-- 第一纵切现隔离在`regression/include/service/device_v1.h`与`regression/src/service/device_v1.c`，建立environment-independent、固定容量、
-  无malloc的可信device/resource snapshot和claim core；历史精确ABI与host Gate见
+- 第一纵切当时建立了environment-independent、固定容量、无malloc的可信device/resource snapshot和claim core；源码现已删除，
+  历史精确ABI与host Gate见
   `doc/abi/checkpoints/phase5-device-v1-superseded.md`。
 - 第一纵切已实现stable identity+generation、typed resource descriptor、isolation/reset/shared dependency
   安全闭包、绑定epoch/member/reason/owner/expiry的proposal capability、一次性accept、exclusive owner、stale/tampered/
@@ -209,14 +209,12 @@ alias；下列V1实现说明与数字均为历史回归背景，不描述active 
 当前Experimental Device epoch 1状态与证据边界：
 
 - Active epoch已实现Catalog/Scan/View、Proposal/Receipt、atomic claim commit、bundle和typed PIO/MMIO/IRQ。
-- Active host aggregate为`37/37`，Device V1 supplementary host regression为独立`4/4`；普通Debug/Release
-  kernel/EFI build已验证。
+- Active host aggregate及普通Debug/Release kernel/EFI build已验证；旧Device V1 host数字只作为checkpoint历史证据。
 - Production ready smoke验证Experimental Catalog open、COM2 PIO/IRQ claim lifecycle、VGA MMIO claim lifecycle、
   exact marker、EFI hash与QMP退出。
-- 默认active integration编译`ZERO_DEVICE_V1_REGRESSION=0`并运行`54/54`非V1测试，其中3项直接覆盖
-  Experimental Device epoch 1；此前56项表的100轮`5600/5600`为历史证据，当前54项表的100轮Gate要求
-  `5400/5400`。Device V1显式regression profile编译
-  `ZERO_DEVICE_V1_REGRESSION=1`且只运行`5/5`保留机制测试。更早的`58/58`、`57/57`、`114/114`、
+- 默认active integration运行`54/54`测试，其中3项直接覆盖Experimental Device epoch 1；此前56项表的100轮
+  `5600/5600`为历史证据，当前54项表的100轮Gate要求`5400/5400`。Device V1 regression profile、构建宏和
+  synthetic payload均已删除。更早的`58/58`、`57/57`、`114/114`、
   interleaving、release和topology数字都是superseded V1机制历史证据，不作为active phase证据。
 - 当前证据不外推到DMA、IOMMU、任意PCI BAR或真机IRQ delivery，也不构成stable promotion。Clean milestone
   仍为PENDING，因为当前树dirty/uncommitted；没有hardware promotion。
@@ -248,8 +246,9 @@ Phase 6.0 stage 2状态：**implemented, Endpoint migration complete**。
 - Private Futex已迁移到独立`futex_wait_operation`；operation拥有address-space lifetime reservation、process-private key、
   bucket/range registration、token、deadline和quota。wake/unmap collection持operation ref，source participant统一结算
   bucket与range，保留word recheck/publication原子性、FIFO/count和unmap/remap ABA语义。
-- Device V1 regression wait也已迁移。Thread legacy registration/generation/token/cleanup字段及scheduler generation API已删除；
-  source gate禁止active source重新使用这些surface。该句记录Phase 6.0完成时的顺序；后续wait-many/waitset现已实现。
+- 当时Device V1 regression wait也完成了迁移；该lane现已退役。Thread legacy registration/generation/token/cleanup字段及
+  scheduler generation API已删除；source gate禁止active source重新使用这些surface。该句记录Phase 6.0完成时的顺序；
+  后续wait-many/waitset现已实现。
 - stage 1不实现waitset、notification、call/reply或completion object；它只关闭后续多源等待所需的内部lifetime和
   scheduler解耦前置条件。
 - Phase 6.0 acceptance已重新关闭：focused Process Wait callback-termination profile 30轮`60/60`、pages

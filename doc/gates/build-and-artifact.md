@@ -9,8 +9,8 @@ interleaving Gate 均已通过。该状态只覆盖仓库代码和 QEMU 自动 G
 
 ## 仓库内已闭合的门禁
 
-- `make build-matrix` 固定执行 GCC/Clang × Debug/Release 四组合的强制全量构建、host
-  tests、LTO 实效检查、ELF/PE 契约检查和 EFI 双转换可复现检查。
+- `scaffold release milestone`登记GCC/Clang × Debug/Release四个强制Build步骤和对应host Debug步骤；
+  BuildResult记录LTO、Release ELF/PE契约和EFI双转换可复现检查。
 - `-flto` 同时进入 compile 和 link；Gate 对 GCC object 的 `.gnu.lto_*` 和 Clang LLVM IR
   object 做独立检查，避免只有链接参数的假 LTO。
 - kernel 改用 `-fPIC -mcmodel=small`。镜像小于 2 GiB且整体重定位，内部 RIP-relative
@@ -20,12 +20,12 @@ interleaving Gate 均已通过。该状态只覆盖仓库代码和 QEMU 自动 G
   相同，而且重建结果必须与将被归档的 `zero.efi` 逐字节一致；转换显式包含
   `.production_init`。
 - PE 保留一个合法的 DIR64 Base Relocation block，删除了 `entry.S` 的旧伪造 block；默认
-  preferred ImageBase 为 16 MiB。`make run-qemu-relocation-gate` 另生成 ImageBase=0 的镜像，
-  迫使 OVMF 非首选装载，用真实启动证明 relocation directory 被消费。
+  preferred ImageBase 为 16 MiB。旧relocation入口缺少当前ImageSpec要求的manifest和runtime payload，
+  已删除且不计入当前Release证据；重建该Gate必须使用完整BuildResult/ImageSpec。
 - artifact Gate 拒绝 RWX LOAD、可执行栈、未解析符号、非 `R_X86_64_RELATIVE` 动态重定位、
   缺失 GNU build-id、错误 PE timestamp/ImageBase，以及越界、截断、无 DIR64 或包含未知
   relocation type 的 PE Base Relocation Directory。
-- integration object variant包含compiler、mode和Device V1 supplementary regression；seed、iterations、inject mask和focused
+- integration object variant包含compiler和mode；seed、iterations、inject mask和focused
   profile由runtime manifest提供。Scaffold integration run使用私有ESP staging，GCC/Clang或不同测试运行不共享可变的`TEST.MF`。
 - production init只由Git跟踪的`production_init.nasm`确定生成到当前`OBJ_DIR`；`container.S`显式
   依赖并`incbin`该variant路径。artifact Gate接收本次生成的bin，拒绝把ignored源码树bin作为输入或
@@ -33,16 +33,12 @@ interleaving Gate 均已通过。该状态只覆盖仓库代码和 QEMU 自动 G
 - `clean` 清理整个 generated `output/` 与 NASM `.bin`；`.gdbinit` 是 ignored generated file，
   不再提交开发机绝对路径，需要时由当前 variant 强制重写，`check-gdbinit` 校验其精确 ELF
   路径。
-- 不再公开独立archive或receipt make target；`milestone-snapshot`在同一shell完成全部Gate、full-commit
-  production重建、静态校验、同hash production smoke和归档调用。smoke通过后才内联生成一次性临时
-  receipt，绑定commit/tree、随机nonce、实际`OBJ_DIR`
-  artifact路径与hash、TCG和本次实际完成的Gate profile；归档脚本严格消费并删除receipt，缺失、格式
-  错误、HEAD/tree或artifact不匹配均失败。clean tree 才能按完整 Git commit/tree、工具
-  版本、OVMF hash、SOURCE_DATE_EPOCH、ELF build-id 和 ELF/EFI SHA-256 生成 manifest。
-  manifest 明确标为 QEMU/q35/OVMF code candidate，不得冒充正式硬件发布。
-- 归档先复制到同一文件系统的临时目录，重新执行 artifact validation、计算归档副本 hash，
-  再原子 rename；目标 commit 目录已存在时拒绝覆盖，失败不会留下“manifest 已写但 artifact
-  尚未复制”的半归档。
+- Release由`./scaffold release milestone`串行执行。完整事务要求clean worktree，并记录起止
+  repository content identity；`--only`仅生成`PARTIAL_PASS`，不得生成milestone receipt。
+- production release构建通过后生成内容寻址`ProductionArtifactSet`，归档ELF、EFI和production init，
+  同时绑定BuildResult、Git content identity、OVMF与全部SHA-256。generic production smoke直接启动归档
+  EFI并将artifact-set identity和精确EFI hash写入step result。只有完整事务全部通过且repository稳定时，
+  Scaffold才生成`scaffold.milestone-receipt.v1`；该receipt明确`formal_hardware_release=false`。
 - integration 完成行报告 executed/skipped；Release topology固定1/2/4/8 CPU，单核明确允许并要求
   remote-only skip，2/4/8核要求`skipped=0`。其他正式release targets要求`skipped=0`。
   调度 pause（mask 7）与 AHCI allocation/timeout error injection（mask 8/16/32）已拆为不同
@@ -85,18 +81,13 @@ interleaving Gate 均已通过。该状态只覆盖仓库代码和 QEMU 自动 G
   `doc/roadmap/testing.md`。正式release targets显式固定`ZERO_QEMU_ACCEL=tcg`；KVM只用于非正式本机压力，
   ambient环境不能改变归档Gate的执行环境。
 
-阶段性验证归档入口是 `make milestone-snapshot`。该入口不编码 Phase 名称；它在单一有序 recipe 开始时快照 HEAD
-并检查 clean tree，依次执行全部 Gate，结束时再次检查 HEAD 未变化且工作树仍 clean，才以
-起始 commit 归档 `milestone-snapshots/<commit>/` 下的二进制与 `manifest.txt`。aggregate 显式包含
-`release-xapic-gate`、`release-fatal-stop-gate` 与双模式
-`release-partial-ap-fatal-stop-gate`和`release-topology-gate`；外层传入 `make -j` 也不能打乱顺序。
-integration Gate之后以full commit `BUILD_ID`构建最终production variant，先静态校验，再对精确EFI
-hash运行production ready smoke；receipt与manifest记录该smoke hash及
-`archived_artifact_qemu_tested=true`。该快照仍不是正式硬件发布
-manifest；目录独立于 `output/`，不会被 `make clean` 删除。
+阶段性验证入口是`./scaffold release milestone`；执行图可由`./scaffold plan release milestone`审计。
+ReleaseTransaction固定有序执行xAPIC、fatal-stop、双模式partial-AP fatal-stop、topology和production Gate，
+并在`output/scaffold-results/release/<run-id>/`保存逐步日志、argv、状态与最终receipt。production归档位于
+`output/scaffold-releases/<artifact-set-identity>/`，generic smoke消费该归档而不是可变的默认构建路径。
 
-这里的receipt用于防止误绕过aggregate、误拿旧产物或把其他一次运行的公开HEAD字符串当作本次Gate
-证据，并准确连接同一命令中的Gate与归档。它是同一工作区内的工程防误用机制，不是签名或远端证明，
+这里的receipt用于防止误绕过aggregate、误拿旧产物或把partial run当作完整Gate
+证据，并准确连接同一ReleaseTransaction中的Gate、归档与exact-hash smoke。它是同一工作区内的工程防误用机制，不是签名或远端证明，
 不声称能抵抗拥有仓库、脚本或构建产物写权限的恶意维护者。
 
 ## Phase 3 42项里程碑证据

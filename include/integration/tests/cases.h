@@ -46,11 +46,3 @@ int64_t integration_test_case_sparse_pt_reclaim(void);
 int64_t integration_test_case_large_pt_translate(void);
 int64_t integration_test_case_allocator_reclaim(void);
 int64_t integration_test_case_console_lifecycle(void);
-
-#if ZERO_DEVICE_V1_REGRESSION
-int64_t integration_test_case_phase5_synthetic(void);
-int64_t integration_test_case_synthetic_owner_exit(void);
-int64_t integration_test_case_synthetic_proposal_race(void);
-int64_t integration_test_case_synthetic_mmio_revoke(void);
-int64_t integration_test_case_synthetic_wait_death(void);
-#endif

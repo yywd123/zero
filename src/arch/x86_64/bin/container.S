@@ -34,15 +34,9 @@ IMPORT_BIN(ring3_waitset, GENERATED_BIN(integration/waitset/ring3_waitset))
 IMPORT_BIN(ring3_waitset_timeout, GENERATED_BIN(integration/waitset/ring3_waitset_timeout))
 IMPORT_BIN(ring3_waitset_block, GENERATED_BIN(integration/waitset/ring3_waitset_block))
 IMPORT_BIN(ring3_call_completion, GENERATED_BIN(integration/call/ring3_call_completion))
-#if ZERO_DEVICE_V1_REGRESSION
-IMPORT_BIN(ring3_synthetic_wait, GENERATED_BIN(ring3_synthetic_wait))
-#endif
 IMPORT_BIN(ring3_common_abi, GENERATED_BIN(integration/common/ring3_common_abi))
 IMPORT_BIN(ring3_smoke_supervisor, GENERATED_BIN(integration/common/ring3_smoke_supervisor))
 IMPORT_BIN(ring3_registry_broker, REGISTRY_BROKER_BIN)
-#if ZERO_DEVICE_V1_REGRESSION
-IMPORT_BIN(ring3_phase5_synthetic, INTEGRATION_PHASE5_BIN)
-#endif
 #else
 .section .production_init,"a",@progbits
 .balign 16

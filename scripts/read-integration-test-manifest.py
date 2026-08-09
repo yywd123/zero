@@ -16,7 +16,6 @@ PROFILES = (
     "wait-operation-only",
     "phase6-waitset",
     "phase6-call-completion",
-    "device-v1-regression",
 )
 ALLOWED_MASK = 0x800001BF
 KEY_PATTERN = re.compile(r"^[A-Za-z0-9_.-]+$")

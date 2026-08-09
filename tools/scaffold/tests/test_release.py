@@ -1,0 +1,76 @@
+from __future__ import annotations
+
+import argparse
+import json
+import tempfile
+import unittest
+from pathlib import Path
+
+import config
+import release
+
+
+class ReleaseTests(unittest.TestCase):
+    def test_profile_records_invalid_legacy_gates_as_excluded(self) -> None:
+        profile = config.release_profile("milestone")
+        excluded = {item["id"] for item in profile["excluded"]}
+        self.assertIn("ahci-error-injection-8-16-32", excluded)
+        self.assertIn("efi-relocation-gcc-clang", excluded)
+
+    def test_unknown_only_step_is_rejected(self) -> None:
+        arguments = argparse.Namespace(profile="milestone", only=["missing"], output="quiet")
+        self.assertEqual(release.run(arguments), 1)
+
+    def test_debug_step_uses_scaffold(self) -> None:
+        argv = release._step_argv({"kind": "debug", "profile": "qemu-release-xapic"}, "quiet")
+        self.assertEqual(argv[:3], ["./scaffold", "debug", "qemu-release-xapic"])
+
+    def test_production_artifact_step_uses_release_build(self) -> None:
+        argv = release._step_argv({"kind": "production-artifacts", "profile": "production-generic"}, "quiet")
+        self.assertEqual(
+            argv,
+            ["./scaffold", "build", "production-generic", "--mode", "release", "--output", "quiet"],
+        )
+
+    def test_production_smoke_binds_archived_efi_hash(self) -> None:
+        artifact_set = {
+            "build_profile": "production-generic",
+            "ovmf": {"path": "OVMF_CODE_4M.fd"},
+            "artifacts": [{"role": "efi", "path": "output/archive/zero.efi", "sha256": "abc"}],
+        }
+        argv = release._production_smoke_argv("generic", artifact_set)
+        self.assertEqual(argv[-2:], ["abc", "generic"])
+        self.assertTrue(argv[3].endswith("output/archive/zero.efi"))
+
+    def test_production_smoke_rejects_wrong_artifact_profile(self) -> None:
+        artifact_set = {
+            "build_profile": "production-generic",
+            "ovmf": {"path": "OVMF_CODE_4M.fd"},
+            "artifacts": [{"role": "efi", "path": "output/archive/zero.efi", "sha256": "abc"}],
+        }
+        with self.assertRaisesRegex(ValueError, "does not match"):
+            release._production_smoke_argv("q35-acceptance", artifact_set)
+
+    def test_milestone_receipt_requires_both_production_profiles(self) -> None:
+        generic = {"build_profile": "production-generic", "identity": "generic"}
+        q35 = {"build_profile": "production-q35-acceptance", "identity": "q35"}
+        manifest = {
+            "profile": "milestone",
+            "run_id": "run",
+            "repository": {"content_identity": "repo"},
+            "repository_stable": True,
+            "excluded": [],
+            "steps": [
+                {"production_artifact_set": generic},
+                {"production_artifact_set": q35},
+            ],
+        }
+        with tempfile.TemporaryDirectory() as directory:
+            path = release._write_milestone_receipt(Path(directory), manifest)
+            receipt = json.loads(path.read_text())
+        self.assertEqual(receipt["production_artifact_set"]["identity"], "generic")
+        self.assertEqual(receipt["acceptance_artifact_sets"][0]["identity"], "q35")
+
+
+if __name__ == "__main__":
+    unittest.main()

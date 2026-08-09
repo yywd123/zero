@@ -22,7 +22,7 @@ src/integration/tests/<module>.c
 
 这里的“模块”通常是production responsibility或明确的cross-cutting mechanism，例如`endpoint`、`waitset`、
 `memory`或`wait_operation`，不是Phase、QEMU设备或临时bug名。一个production subsystem可以由少量明确命名
-的mechanism suites覆盖；supplementary/superseded regression必须使用独立文件、构建条件和profile。禁止的是
+的mechanism suites覆盖；已被取代且没有当前acceptance价值的lane应物理退役，历史证据留在checkpoint。禁止的是
 复制同一suite/case registry，或按单个case建立大量C文件。
 
 需要执行目标架构 ring 3 代码时，每个 NASM image 放在：
@@ -120,7 +120,7 @@ production构建中event编译为空、query编译为零，而且不求值参数
   mode/test-control API，不伪装成通用hook。
 - Disabled宏不得使用会求值参数的inline function替代；否则production行为可能因测试参数表达式产生副作用。
 
-`make check-repository-static`中的integration hook boundary Gate防止production调用点重新绕过该入口。
+Repository CheckSpec中的integration hook boundary Gate防止production调用点重新绕过该入口。
 
 ## 后端（Backend）使用指南
 
@@ -307,8 +307,7 @@ runner expected count和对应Gate。
 
 运行参数与构建身份必须分开：seed、iterations、injection mask、profile选择和测试数据不应继续新增到`OBJ_VARIANT`。
 当前runtime manifest已经选择focused profile，让多个运行复用同一个canonical integration kernel hash。只有architecture、
-production/integration personality、debug/release、compiler验证矩阵和Device V1 supplementary regression保留为构建边界；
-在userspace loader完成前，不得把未迁移的Device V1 regression宏与canonical object合并。
+production/integration personality、debug/release和compiler验证矩阵保留为构建边界。
 
 `src/integration/catalog.c` 当前使用以下形状：
 
@@ -367,7 +366,6 @@ make run-qemu-endpoint-integration
 make run-qemu-wait-operation-integration
 make run-qemu-phase6-waitset
 make run-qemu-call-completion-integration
-make run-qemu-device-v1-regression
 ```
 
 `run-qemu-waitset-infrastructure`是`run-qemu-phase6-waitset`的底层入口，不作为首选author命令。新增focused
@@ -441,7 +439,7 @@ if(result != 0) {
 
 ## 编写者检查清单
 
-- [ ] 每个catalog suite只有一个`src/integration/tests/<module>.c` owner；supplementary regression独立隔离。
+- [ ] 每个catalog suite只有一个`src/integration/tests/<module>.c` owner；退役lane不残留条件构建或私有hook。
 - [ ] 所有 target NASM 位于 `src/arch/<arch>/bin/integration/<module>/`，没有源码树 `.bin`。
 - [ ] case 名稳定、唯一、描述 invariant；`min_cpus` 是真实最小拓扑。
 - [ ] suite从模块文件导出；需要focused profile时同步catalog runtime profile表、expected count和Gate，需要active

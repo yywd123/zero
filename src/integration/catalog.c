@@ -19,9 +19,6 @@ extern const integration_test_suite_t integration_test_device_suite;
 extern const integration_test_suite_t integration_test_console_allocator_suite;
 extern const integration_test_suite_t integration_test_waitset_suite;
 extern const integration_test_suite_t integration_test_call_completion_suite;
-#if ZERO_DEVICE_V1_REGRESSION
-extern const integration_test_suite_t integration_test_device_regression_suite;
-#endif
 
 __maybe_unused static const integration_test_suite_t *const active_suites[] = {
 	&integration_test_common_suite,
@@ -124,18 +121,6 @@ static const integration_test_profile_t call_completion_profile = {
 	.suite_count = sizeof(call_completion_suites) / sizeof(call_completion_suites[0]),
 };
 
-#if ZERO_DEVICE_V1_REGRESSION
-static const integration_test_suite_t *const device_regression_suites[] = {
-	&integration_test_device_regression_suite,
-};
-static const integration_test_profile_t device_regression_profile = {
-	.name = "device-v1-regression",
-	.suites = device_regression_suites,
-	.suite_count = sizeof(device_regression_suites)
-		/ sizeof(device_regression_suites[0]),
-};
-#endif
-
 const integration_test_profile_t *integration_test_catalog_selected_profile(void) {
 	const integration_test_runtime_config_t *config =
 		integration_test_runtime_config();
@@ -153,10 +138,6 @@ const integration_test_profile_t *integration_test_catalog_selected_profile(void
 			return &waitset_profile;
 		case INTEGRATION_TEST_PROFILE_CALL_COMPLETION:
 			return &call_completion_profile;
-#if ZERO_DEVICE_V1_REGRESSION
-		case INTEGRATION_TEST_PROFILE_DEVICE_V1_REGRESSION:
-			return &device_regression_profile;
-#endif
 		default:
 			return NULL;
 	}

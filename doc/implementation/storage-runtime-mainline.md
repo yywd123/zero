@@ -11,7 +11,8 @@ implementation contract冻结。
 ```text
 first block backend     = isolated secondary ICH9 AHCI
 second block backend    = virtio-blk after storage/VFS and native runtime MVP
-bootstrap closure       = embedded transitive storage bootstrap remains
+driver placement        = no builtin driver image/segment; signed EFI-loaded bundles carry all drivers
+bootstrap transport     = EFI-loaded signed bundle plus embedded minimal verification/handoff root
 first disk layout       = GPT + one read-only FAT32 partition
 production trust        = authenticated bootstrap delegates to signed manifest
 first payload format    = Native Image Wire V1
@@ -22,7 +23,12 @@ first payload format    = Native Image Wire V1
 本主线完成时，必须存在以下真实production路径：
 
 ```text
-embedded production bootstrap closure
+EFI-accessible bootstrap bundle candidate (optional target transport)
+    -> boot-environment opaque physical resource
+    -> kernel manifest/hash/policy verification
+    -> sealed memory_object / R-only payload view
+    -> first userspace device_manager
+    -> verified driver/provider launch and claim orchestration
     -> production VT-d deny-all activation + fault readiness
     -> claim-bound Ring 3 AHCI driver
     -> read-only block service
@@ -89,7 +95,11 @@ Bootstrap closure receipt是独立identity：按component ID的unsigned ASCII by
 
 ### 固定边界
 
-Embedded bootstrap closure暂时包含：
+当前实现仍保留Embedded bootstrap closure作为过渡基线；它不定义长期production形态。长期规则是kernel/EFI artifact不包含
+`builtin_driver`或任何device driver image/segment，所有driver、block/filesystem provider和device manager都来自签名外部bundle。
+这不会改变运行期Storage必须通过真实block device读取的边界。
+
+过渡期embedded bootstrap closure包含：
 
 ```text
 production_init
@@ -119,8 +129,40 @@ bootstrap-config-bin
 代码。其余成员必须由各工作包生成独立flat binary并作为明确Make输入嵌入`production_init.bin`；具体唯一path在对应artifact
 contract冻结。`bootstrap-config-bin`使用单独binary contract记录影响closure行为的规范化构建配置。Member产物或规范化配置
 bytes变化必须改变closure identity；仅未进入规范化配置且不改变任何产物bytes的host构建环境变化不承诺改变identity。
-普通应用、非bootstrap service、后续driver和工具从storage启动。Production init本体或首个storage closure外置需要新的boot
-module/initrd handoff，不在本主线内偷渡。
+普通应用、非bootstrap service、后续driver和工具从storage启动。过渡期的`production_init`或首个storage closure外置需要明确的
+boot module/initrd handoff；EFI bundle方案就是该handoff的长期形态，不得通过普通runtime文件路径隐式实现。
+
+### EFI Bootstrap Bundle Candidate
+
+目标bundle只允许来自EFI已经可访问的ESP或等价firmware filesystem，不依赖Zero尚未启动的AHCI/virtio driver。EFI provider按
+embedded locator、最大长度、页对齐和固定bundle version读取bundle，把独占物理页登记为opaque boot resource；EFI不创建
+kernel `memory_object`，不赋予capability，也不决定candidate是否可执行。
+
+Kernel接管后只验证handoff的物理范围、重叠、长度、页所有权和immutable resource shape，并确认被选择的
+`device_manager` exact identity符合embedded bootstrap policy。candidate先作为不可执行的opaque boot resource包装为
+kernel-owned immutable `memory_object`，建立R-only、`NO_WRITE` sealed view，再交给manager的公共验证路径。manager负责验证
+bundle/member envelope、exact hash、strict Ed25519 signature、签名域、system identity、key epoch、generation floor、dependency
+和profile policy。bundle不得携带raw handle、BDF、IOVA或额外rights；driver仍必须通过Device claim、DMA/IOVA和VT-d ownership事务获得硬件权限。
+
+长期只保留embedded manager identity/policy、bootstrap config和opaque-resource handoff等最小信任根；它们不包含driver image、
+driver profile或driver-specific初始化。首个bundle包含受root policy认证的userspace `device_manager`，以及AHCI driver、
+block provider、GPT/FAT32 provider等bootstrap成员。若bundle缺失、重复、超限、未认证或generation不满足，必须fail closed，
+不得回退为任意ESP文件执行。该bundle transport contract完成前，production继续使用过渡期embedded closure。
+
+### Driver Manager Authority
+
+`device_manager`是唯一可编排driver启动与硬件claim的userspace manager：它通过公共路径验证bundle member identity、signature、dependency、
+profile和restart policy，按`Catalog match -> INERT process -> claim commit -> start -> READY -> service publish`启动driver。
+其他来源只能提供opaque candidate bytes，不能因文件来源、manifest条目或自称driver而取得设备权限。
+
+但manager不是capability root：kernel仍是唯一的PIO/MMIO/IRQ/DMA/VT-d authority issuer。Kernel只向由embedded bootstrap policy
+精确认证的manager identity授予不可转授的manager authority；每项claim还必须匹配kernel冻结的Catalog topology、device profile、
+resource bounds和claim generation。manager death/revoke使其所编排的未转移claim进入既有owner-bound cleanup，driver不能保留
+orphan authority。bundle验证决定“谁可请求启动”，kernel claim transaction决定“实际能取得什么资源”。
+
+VFS同样属于userspace：VFS service只拥有namespace、mount、path resolution和`open`控制平面；成功`open`后返回filesystem/backend
+session，后续read不经中央VFS转发。VFS不因管理mount获得block、DMA或driver authority，filesystem provider也不因被mount而获得
+额外硬件权限。
 
 未认证bootstrap locator由embedded closure唯一冻结：固定GPT partition type GUID、必须恰好一个匹配partition、固定ASCII 8.3
 manifest path、最大envelope长度和envelope version。零个或多个候选、路径歧义或超限均fail closed。
@@ -271,16 +313,17 @@ southbridge AHCI。Runner记录source image、private snapshot和运行后hash�
 
 ```text
 sector size       = 512
-request length    = exactly one sector
+request length    = bounded byte range; first profile exactly one 512-byte sector
 queue depth       = 1
 operation         = READ only
 transport         = paired one-way Endpoints + transaction tag
 reply authority   = generation-bound reply/session capability
 client buffer     = writable 512-byte memory-slice attachment
 session           = provider generation bound
+provider role      = backend-neutral block wire; first implementation may transparently forward to AHCI
 ```
 
-AHCI只DMA到driver-owned独占4 KiB bounce page；IOMMU从不把client slice所在页映射给设备。Completion后driver用CPU把前512 bytes
+AHCI driver只DMA到driver-owned独占4 KiB bounce page；IOMMU从不把client slice所在页映射给设备。Completion后driver用CPU把前512 bytes
 复制到client slice，`[512,4095]` canary验证bounce page越界但不是client隔离边界。Call attachments、write、flush、discard、
 partition和filesystem不进入本阶段。
 

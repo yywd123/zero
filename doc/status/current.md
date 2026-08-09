@@ -29,8 +29,9 @@
   reservation、identity/address/expected、bucket/range节点、token link/reference、deadline和全部quota charge；bucket与
   range共同使用一个source participant，wake/unmap batch持operation reference并且只settle一次。Futex不再reader drain，
   不向syscall stack注册callback，thread death只走scheduler generic abandon。
-- Device V1 regression wait也已迁移到独立operation。Scheduler已删除thread legacy registration/generation/token/cleanup
-  字段及全部`sched_wait_*` generation API；active source gate拒绝这些surface重新进入`include/`、`src/`或`user/`。
+- 历史Device V1 regression wait曾迁移到独立operation，该lane现已物理退役。Scheduler已删除thread legacy
+  registration/generation/token/cleanup字段及全部`sched_wait_*` generation API；active source gate拒绝这些surface重新进入
+  `include/`、`src/`或`user/`。
 - Phase 6.0 adapter迁移与验收已完成。`PROCESS_WAIT`原始frame的target/authority/token references在阻塞前移交给
   operation，普通返回时移交回来，callback/thread-death终止则由operation release；borrowed construction与正式ownership
   由显式状态区分。association-put reaper清除queued flag后重检deferred puts并CAS requeue，确定性handoff host回归覆盖
@@ -50,10 +51,15 @@
   capability并启动/观察/清理smoke child。Kernel不再为runtime payload child创建executable mapping、thread或调用
   `thread_start()`。Payload mutation Gate证明外置payload变化不改变kernel ELF/EFI identity；supervisor ELF导出的完整flat bytes
   在integration kernel/EFI中各精确嵌入一次，production artifact不含该manager或payload。
-  该阶段仍不是完整硬盘VFS、block service或production文件加载。Storage主线已确认使用隔离次级ICH9 AHCI作为首个backend，
-  保留内嵌storage bootstrap传递闭包，随后实现GPT+FAT32、strict Ed25519 signed manifest、storage-backed production app、
+   该阶段仍不是完整硬盘VFS、block service或production文件加载。Storage主线已确认使用隔离次级ICH9 AHCI作为首个backend，
+   当前保留内嵌storage bootstrap传递闭包；长期production不包含`builtin_driver`或任何driver image/segment，首个userspace
+   `device_manager`和全部driver/provider来自EFI可访问ESP上的bootstrap bundle。EFI由boot environment交接opaque resource，kernel
+   只验证handoff边界和受bootstrap policy绑定的manager identity，再包装为sealed memory_object；manager公共路径负责driver/provider
+   的签名、密钥域、generation、依赖和profile验证，kernel仍是硬件authority唯一issuer。VFS同样留在userspace，只管理namespace/mount/open，open后数据面直连backend。
+   该bundle transport不替代运行期block/VFS路径，且在独立contract冻结前不改变当前embedded baseline。随后实现GPT+FAT32、strict Ed25519 signed manifest、storage-backed production app、
   VFS/native runtime，并在其后用virtio-blk作为第二backend验证抽象；执行契约见
-  `doc/implementation/storage-runtime-mainline.md`。下一工作包是production VT-d deny-all activation与fault readiness。
+   `doc/implementation/storage-runtime-mainline.md`。production VT-d deny-all activation与fault readiness契约已冻结，
+   实现和验证任务登记在`doc/status/current_todo.md`。
   长期运行的用户态COM2 UART service已完成真实Device consumer闭环。Experimental Waitset epoch 1覆盖Endpoint
   READABLE/完整shape WRITABLE与Process EXITED；Experimental Call epoch 1覆盖submit/receive/reply/completion read/cancel、
   finite deadline和server authority/lifetime terminal。Production init已使用waitset驱动provider Endpoint/Process lifecycle，
@@ -82,14 +88,14 @@
   临时reference；deadline expire callback不再在deadline core完成`EXPIRING -> DETACHED`前释放嵌入node的participant；
   最后address-space active ref可把零strong-ref、allocation-owned process安全交回既有reaper；publication transaction
   导致reservation set进入`ABORTED`时也会在capability锁外恰好一次投递terminal callback。
-- Device基础路径已迁移两项过时语义：production与Device V1 regression MMIO unmap都以`capability_consume()`原子选出
+- Device基础路径迁移过时语义时，production与当时的Device V1 regression MMIO unmap都以`capability_consume()`原子选出
   唯一winner，不再`lookup -> unmap -> close`；非零grant offset只在manifest detail base中应用一次，MMIO/PIO operation
   不再越过physical registry claim。MMIO map成功或partial rollback后均先完成所有曾发布VA的remote TLB shootdown，
   rollback收集的page-table pages在ACK后才归还allocator。
 - Device MMIO map现先准备不可lookup的mapping capability slot，再修改PTE和address-space mapping registry；capability
   postcommit以release原子发布幂等handle。已准入map可以在并发revoke进入`REVOKING`后完成，commit后不再反转为错误返回；
   commit前失败先精确unmap并完成TLB/reclaim，再abort capability reservation。Host fault injection、Active Device `3/3`、
-  Device V1 regression `5/5`、q35 acceptance及active aggregate `864/864`均通过，pages保持`137/137`。
+  q35 acceptance及active aggregate `864/864`均通过，pages保持`137/137`；旧V1数字仅为checkpoint历史证据。
 - 启动基础审计已完成当前计划范围：early direct map只映射firmware实际present页，完整同属性2 MiB范围使用PMD、部分
   范围使用4 KiB PTE、物理洞保持not-present；AP trampoline在第一次普通C调用前建立CR0/CR4、x87/MXCSR和terminal
   early IDT；fatal NMI/#DF/#MC入口在进入受限C闭包前规范化kernel GS。
@@ -134,7 +140,7 @@
   experimental。Registry Wire V1与Native Image Wire V1只定义byte format；当前没有任何native area promotion。
 - Phase 5 Device V1 已标为 `SUPERSEDED` 的实验检查点。Experimental Device epoch 1现已实现
   Catalog/Scan/View、Proposal/Receipt、atomic claim commit、typed PIO/MMIO/IRQ authority和production Catalog
-  bootstrap；旧实现只作为机制回归基线保留。
+  bootstrap；旧实现、synthetic payload和独立回归lane均已物理退役，历史基线只保留在ABI checkpoint。
 - D2 capability-only批次在既有DMAR topology proof上，对全部DRHD建立kernel-private UC direct-map并只读`VER`、`CAP`、
   `ECAP`和`GSTS`；只有全部unit观测`GSTS.TES=0`才事务化发布snapshot和`capability-only`机器证据，失败则明确记录
   `capability-rejected/translation=unknown`。源码Gate禁止该路径
@@ -149,7 +155,7 @@
   `vtd_plan state=ready`；该plan仍不分配页面、不写VT-d寄存器，也不代表blocked domain已经建立。
 - 已物理退役无production consumer的`ipcbuf`和`wqueue`原型、专属integration suite及旧scheduler condition-list
   wait/cancel字段和API。Blocking thread现在只允许通过引用计数的`wait_operation`关联；memory sharing只使用
-  capability-backed memory object/slice路径。历史archive仍保留原型整改记录，不作为active机制。
+   capability-backed memory object/slice路径。现有原型整改archive不作为active机制，待foundation cleanup确认无证据保留需求后删除。
 - Production integration观测点已收敛到`integration_test.h`语义宏和integration-only event/query dispatcher；非integration
   event/query分别编译为空/零且不求值参数。syscall、panic、scheduler、address-space、formal wait、IRQ、thread-create和
   AHCI production调用点不再直接认识`qemu_test_*`/`integration_test_*`hook。Mode switch、test-control API和本地fault cleanup
@@ -157,9 +163,8 @@
 - Early stage hook已从link-order `void`数组收敛为named、explicit-order、status-returning的early-BSP单次registry，拒绝
   duplicate name/order、递归和重复执行。当前VBT capture保持optional best-effort；该机制没有通用rollback，也不替代未来
   boot fact/dependency graph。
-- Device V1的`V1`名称标识被取代合同本身，不代表当前ABI版本。其public exposure、production source、
-  syscall dispatch、init/reaper和artifact symbols均已隔离；实现与fixture现已物理位于`regression/`，active tree只保留
-  generic weak hook和条件构建接缝。构建系统禁止Device V1 regression与非integration artifact组合。
+- Device V1的`V1`名称标识被取代合同本身，不代表当前ABI版本。其public exposure、private regression source、
+  syscall dispatch、init/reaper、weak hook、条件构建接缝和artifact symbols均已删除；active Device epoch 1编号与rights未重排。
 
 ## 基础迁移阻塞项
 
@@ -383,14 +388,14 @@ Phase 4.1 clean milestone：
 
 ## 发布边界
 
-阶段性 milestone snapshot 只能在已提交且 clean 的工作树运行：
+阶段性 milestone release 只能在已提交且 clean 的工作树运行：
 
 ```sh
-make milestone-snapshot
+./scaffold release milestone
 ```
 
 Phase 3 milestone snapshot已绑定clean commit `f58ca021186dadab535547077a1c2e1b4e395d56`；后续代码
-修改只有重新提交并完整运行该命令，才能生成新的里程碑快照。
+修改只有重新提交并完整运行该Release事务，才能生成新的里程碑receipt。
 当前最新snapshot已绑定clean commit `e5c06cd83b516e951dc810668a97d4ffa6d87f87`；归档artifact为默认
 `generic` production personality，q35 acceptance作为独立运行Gate记录，`formal_hardware_release=false`。
 
@@ -407,14 +412,12 @@ QEMU/q35/OVMF Gate 不替代以下外部证据：
   prepare/abort故障矩阵、持久化`spawn_transaction`逐步推进、pending receipt/process wait、双slot公平性和
   stop-during-spawn，并继续覆盖DMAR topology proof、wait-operation、waitset core/private/public ABI layout与
   call-completion terminal core suites。
-- Device V1 supplementary host regression：独立`4/4`，不计入active acceptance。
 - 退役`wqueue`专属suite后的默认SMP4 active QEMU：单轮`54/54`、0 skip/failure、pages `136/136`。
   此前56项表的100轮`5600/5600`和16轮`896/896`只保留为历史证据；当前54项表对应100轮Gate为
   `5400/5400`，永久IRQ vector quarantine下16轮为`864/864`，本批尚未重跑两项长压测。
 - 日志时间戳与显式`debug_msg`换行语义候选已通过GCC host `37/37`、默认SMP4 active单轮`56/56`及
   Release权威16轮`896/896`；completion runner可解析带左侧padding的时间戳，`git diff --check`和脚本语法检查PASS。
 - Active Device targeted：3项，分别覆盖VGA resident revoke、COM2 IRQ revoke和owner death cleanup。
-- Device V1 supplementary QEMU regression：独立`5/5`，不计入active acceptance。
 - Generic production ready smoke验证无q35 device marker的通用init；独立q35-acceptance smoke覆盖Experimental Catalog、
   COM2 PIO/IRQ和VGA MMIO claim lifecycle。COM2已改为首个持久化production driver service record：image/bootstrap、
   spawn request/transaction/result、claim、Registry enrollment、Supervisor token和waitset registrations跨poll保留；
@@ -509,19 +512,15 @@ QEMU/q35/OVMF Gate 不替代以下外部证据：
   经完整publication验证选出的内部backend；COM2寄存器/IRQ/quiesce与Bochs VGA policy集中在具体profile模块，
   catalog bootstrap仅接收通用publication并在root交付后封闭。原先误置于`src/service/device/`的内核实现已归回
   `src/kernel/device/`。边界由`check-device-boundaries`静态Gate约束。
-- 当前GCC/Clang active host均为`39/39`；Device V1 supplementary host regression为独立`4/4`。默认active integration profile编译
-  `ZERO_DEVICE_V1_REGRESSION=0`，保留全部54项非V1测试，其中包含3项Experimental Device epoch 1测试。
-  `run-qemu-active-device-integration`只运行这3项active Device测试。
-- 被取代的Device V1通过显式`run-qemu-device-v1-regression`隔离，编译
-  `ZERO_DEVICE_V1_REGRESSION=1`且只运行5项保留机制测试；其artifact namespace、expected count和runner
-  receipt wording与active profile分离。旧`58/58`、`580/580`和`5800/5800`aggregate数字只保留为历史
-  机制基线，不得作为当前active phase证据。
+- 当前GCC/Clang active host均为`39/39`。默认active integration profile保留全部54项当前测试，其中包含3项
+  Experimental Device epoch 1测试；`run-qemu-active-device-integration`只运行这3项active Device测试。
+- 被取代的Device V1 regression build/profile、5项suite、synthetic payload和host tests均已删除。旧`58/58`、
+  `580/580`和`5800/5800`aggregate数字只保留为历史机制基线，不得作为当前active phase证据。
 - 默认profile移除V1 workload以保持active与obsolete机制证据隔离。host watchdog只限制whole VM，默认以历史30项
   profile为基线，按iterations、expected tests per iteration与SMP缩放；guest单项deadline不变。本工作树SMP4 active profile
   退役前56项表的100轮为
   `executed=5600 skipped=0 failures=0 pages=133/133`；退役后的54项表单轮为
-  `executed=54 skipped=0 failures=0 pages=136/136`。active-only为`3/3`，显式Device V1 regression为
-  `5/5`，均0 skip/failure且资源回到基线。
+  `executed=54 skipped=0 failures=0 pages=136/136`。active-only为`3/3`且资源回到基线。
 - Active interleaving mask `7` 10轮为`executed=560 skipped=0 failures=0 pages=133/133`；EFI relocation
   active profile 2轮为`executed=112 skipped=0 failures=0 pages=133/133`。
 - Active topology单轮结果：SMP1 `executed=44 skipped=12 pages=69/69`，严格skip集合只包含当前12项

@@ -68,8 +68,8 @@ alias和active users。该artifact本身不授予PCI config、BAR重编程、mod
 operations。它不选择profile，也不得绕过claim state、capability publication、physical lease、owner lifetime或
 cleanup debt。
 
-共享backend类型目前仍包含allocator、lock、cleanup-stage和interleave hooks，用于隔离的、已被取代的Device V1
-regression lane。新的Active Device代码不得依赖这些历史transaction-replacement hooks。
+共享backend类型只保留Active Device host coverage使用的PIO、MMIO、IRQ platform operations与claim prepare观察点；
+已退役Device V1 lane的allocator、lock、cleanup-stage和interleave transaction-replacement hooks均已删除。
 
 具体fixture值属于profile模块和profile-focused tests。即使unsupported identity拥有与受支持设备相同的
 resource shape，generic core tests也必须验证它会被拒绝。

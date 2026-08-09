@@ -79,4 +79,10 @@ resource，没有通用provider release协议；真实runtime storage provider�
 block device -> VFS/file object -> read-only memory object -> memory slice -> userspace/init
 ```
 
-它在首个DMA block consumer闭环后推进，不能由EFI启动期文件读取替代。
+它在首个DMA block consumer闭环后推进，不能由EFI启动期文件读取替代。EFI读取只可作为启动循环的bootstrap bundle transport：
+EFI把ESP上的有界bundle作为opaque boot resource交给kernel。Kernel只验证handoff范围、所有权和受bootstrap policy绑定的
+`device_manager` identity，再包装为sealed `memory_object`；bundle/member的签名、密钥域、generation、依赖和profile由
+`device_manager`公共验证路径处理。它不构成通用filesystem、block service或运行期文件读取接口，也不替代AHCI/virtio driver。
+
+该bundle transport的后续contract必须冻结locator、envelope/member wire、最大长度、物理页所有权、signature/keyring/generation
+policy、candidate到memory_object的转换和失败处理。在此contract冻结并实现前，继续使用embedded bootstrap closure。

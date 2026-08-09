@@ -135,7 +135,7 @@ integration_test_runtime_payload()
 
 Kernel只加载固定`ring3_smoke_supervisor` bootstrap artifact；payload memory object按页清零、完整范围seal `NO_WRITE`，只以R
 映射且不向supervisor安装memory capability。Supervisor和smoke child使用独立resource domain，child继续保持32-entry
-quota及slot 1 domain capability。其他Ring 3 test images、registry broker和Device V1 regression images保持原状。完整契约见
+quota及slot 1 domain capability。其他active Ring 3 test images和registry broker保持内嵌。完整契约见
 `integration-supervisor-manifest-spawn.md`。
 
 ## Build与Runner

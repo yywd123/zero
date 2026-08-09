@@ -15,7 +15,7 @@
 - `device-subsystem-boundaries.md`：Active Experimental Device 的通用机制、具体profile、publication、
   bootstrap、test backend和目录归属边界。
 
-修改Device或integration source layout时应运行`make check-repository-static`。其中
+修改Device或integration source layout时应运行`./scaffold check repository`。其中
 `check-device-boundaries`和`check-integration-layout`分别约束具体设备策略不得泄漏到generic core，以及
 architecture integration代码不得重新进入生产kernel目录。
 

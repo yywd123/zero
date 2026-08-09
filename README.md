@@ -53,23 +53,55 @@ Zero 采用一种以代码、文档和验证相互约束的开发方式。AI 会
 - GCC 或 Clang，以及 GNU binutils
 - NASM
 - GNU Make
+- Python 3.11或更高版本
+- Git
 - QEMU，提供 `qemu-system-x86_64`
 - OVMF，用于 UEFI 启动
+- dosfstools和mtools，提供`mkfs.vfat`和`mcopy`
 - socat，用于部分有界 QMP 测试流程
+
+### Scaffold
+
+`./scaffold`是项目的统一host侧工程入口，配置源为[`scaffold.toml`](scaffold.toml)。Scaffold负责profile解析、依赖计划、
+BuildResult和ImageResult identity、QEMU生命周期、日志及验证结果；Make仍负责底层编译、链接、打包和源码Gate，不应作为新的
+host事务编排入口。完整职责边界见[`Scaffold构建、检查与调试框架`](doc/engineering/build-test-framework.md)。
+
+查看事务计划不会执行构建或QEMU：
+
+```sh
+./scaffold plan build production-generic
+./scaffold plan check repository
+./scaffold plan image qemu-integration
+./scaffold plan debug qemu-integration
+```
 
 ### 构建
 
-```sh
-make all
-```
-
-使用 Clang：
+默认production构建：
 
 ```sh
-make all CC=clang CXX=clang++
+./scaffold build production-generic
 ```
+
+Integration构建或使用Clang：
+
+```sh
+./scaffold build integration
+./scaffold build production-generic --cc clang
+```
+
+可通过`--mode debug|release`选择构建模式，通过`--output live|on-failure|quiet`控制终端输出；raw log和带完整identity的
+BuildResult始终写入`output/scaffold-results/build/`。
 
 ### Host tests
+
+运行repository静态Gate和Scaffold自身测试：
+
+```sh
+./scaffold check
+```
+
+尚未迁移进Scaffold profile的内核host单元测试仍使用：
 
 ```sh
 make run-unittest
@@ -78,8 +110,46 @@ make run-unittest
 ### QEMU integration
 
 ```sh
-make run-qemu-integration
+./scaffold debug qemu-integration -P ensure
 ```
+
+`-P/--build-policy`支持`ensure`、`reuse`和`never`。`reuse`只接受与当前源码内容、配置、compiler和artifact hash完全匹配的
+BuildResult；失败运行的serial、receipt和其他证据保存在`output/scaffold-runs/`，DebugResult保存在
+`output/scaffold-results/debug/`。
+
+构造可持久化复用的测试boot media：
+
+```sh
+./scaffold image qemu-integration -P ensure
+./scaffold debug qemu-integration -P reuse --image-result <ImageResult路径>
+```
+
+第一条命令会打印`esp.img`和ImageResult路径。相同输入默认复用已经验证的image，显式`-f`才重新构造。该介质明确是
+`test-boot-media`且`publication=not-release`，不是发行版镜像；安装目标、最终分区布局、升级策略和发布签名由未来的上层发行工具决定。
+
+当前QEMU profile默认从仓库根目录读取`OVMF_CODE_4M.fd`。
+
+### Release acceptance
+
+查看完整release acceptance步骤：
+
+```sh
+./scaffold plan release milestone
+```
+
+完整执行要求Git worktree为clean，并生成统一ReleaseResult：
+
+```sh
+./scaffold release milestone
+```
+
+开发期间可以验证单一步骤，例如：
+
+```sh
+./scaffold release milestone --only xapic-release --output quiet
+```
+
+单步结果明确标记为`PARTIAL_PASS`，不能作为完整milestone或发布证据。
 
 其他设备、waitset、call/completion和production smoke入口见
 [`doc/roadmap/testing.md`](doc/roadmap/testing.md)及[`doc/gates/README.md`](doc/gates/README.md)。
@@ -102,10 +172,11 @@ zero/
 ├── include/          头文件、内核接口和实验性用户 ABI
 ├── src/              内核、架构代码、驱动和集成框架
 ├── user/             production userspace runtime 和服务组合
-├── regression/       被取代接口和实现的隔离回归树
 ├── unittests/        host 单元测试
 ├── mk/               构建与测试规则
 ├── scripts/          静态 Gate、runner 和辅助脚本
+├── tools/scaffold/   Scaffold事务、image、QEMU/QMP和evidence实现
+├── scaffold.toml     Build、Image和Debug profile配置
 └── doc/              状态、roadmap、ABI、实现契约和验证边界
 ```
 

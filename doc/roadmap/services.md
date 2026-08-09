@@ -13,27 +13,102 @@ Spawn接口现均为experimental epoch 1；`Wire V1`只标识Registry/Native Ima
 native API promotion。
 device/debug/observability/VFS等后续服务仍未因此变成已运行服务；`CONFIRMED`表示责任边界已确认。
 
-- init、loader/spawn manager、service registry、device manager、driver manager、debug manager、observability service、VFS 和外部ABI compatibility provider 都是普通 ring 3 process。
+- `system_manager`（init/supervisor）、loader/spawn manager、service registry、`device_manager`、debug manager、observability service、VFS、
+  block/filesystem provider和外部ABI compatibility provider都是普通 ring 3 process。
 - 内核只提供 process/thread、memory、capability、IPC、wait、device resource 和安全 revoke mechanism。
 - 服务名称、PID、路径和 descriptor 只用于发现；实际访问必须取得 capability/session。
 - service process death 不能依赖服务主动清理；owner-bound publication、lease、device claim 和 debug authorization 由内核机制撤销。
-- 内核不实现 service restart、dependency selection、driver matching 和 crash-loop policy。
+- 内核不实现 service restart、dependency selection、driver matching、package verification和crash-loop policy；但内核仍是
+  manager authority以及具体device/DMA/VT-d claim authority的唯一issuer和enforcer。
+
+`system_manager`与Linux systemd只在职责上相似：二者都编排服务启动、依赖、重启和降级；Zero的`system_manager`是普通
+Ring 3 process，依赖spawn transaction、capability、Endpoint、Registry和Waitset工作，不是kernel特殊PID 1，不实现cgroup、
+Linux namespace、socket activation、journald、udev或POSIX service-unit兼容层，也不代理所有服务数据面。
+
+长期服务分类固定为：
+
+```text
+system_manager       系统服务生命周期、依赖、restart和degraded mode
+module_manager       system component验证、依赖、版本和启用策略
+device_manager       driver验证、匹配、claim和driver lifecycle
+registry              service discovery、publication和generation
+provider              block/filesystem等具体数据服务
+vfs                   namespace、mount、path和open控制平面
+observability         事件、日志、receipt和诊断数据收集
+ordinary application  普通用户程序
+```
+
+`module_manager`负责受系统信任的system component，而不是通用应用包管理。它统一处理component manifest、签名/key domain、
+generation、依赖解析、启用策略和module set选择；其内部可以包含`ver_controller`，负责staging、current/previous generation、
+原子激活、回滚和anti-rollback状态。`module_manager`不直接持有硬件authority，driver的设备匹配和claim仍由`device_manager`完成。
+
+`observability service`负责日志、事件、receipt、metrics和crash evidence收集，不决定restart、不持有driver authority，也不能
+阻塞kernel fault path。`module_manager`和observability在出现独立权限、生命周期或故障隔离需求前，可以先作为受限模块或普通
+service实现，不预先扩大manager数量。普通应用包不自动进入system module namespace，除非被明确纳入system component policy。
+
+## 命名约定
+
+正式概念使用完整名称；代码、目录和内部symbol可以只缩写领域词，职责词保持完整。约定如下：
+
+```text
+module_manager       -> mod_manager
+system_manager       -> sys_manager
+device_manager       -> dev_manager
+version_controller   -> ver_controller
+service_registry     -> svc_registry
+block_provider       -> blk_provider
+filesystem_provider  -> fs_provider
+```
+
+不把`manager`、`provider`、`controller`或`registry`进一步压缩为`mgr`、`prov`、`ctl`或`reg`。`trusted_components`原则上
+保持完整；需要代码短名时最多使用`trusted_comps`。缩写不得改变正式概念的职责边界，也不得因为缩写引入同名硬件或协议歧义。
+
+## Service Record与生命周期
+
+所有长期service、driver和provider复用同一类Service Record，至少绑定service identity、payload identity、manager identity、
+selected profile、process/domain identity、generation、dependency sessions、claim/session handles、restart policy、current state
+和cleanup debt。不得为COM2、AHCI、VFS和普通service分别复制生命周期状态机。
+
+通用状态为：
+
+```text
+DISCOVERED -> PREPARING -> STARTING -> READY -> PUBLISHED
+                              \-> FAILED
+PUBLISHED -> STOPPING -> REVOKED/DEAD
+```
+
+`READY`只表示服务内部完成初始化；`PUBLISHED`后才允许Registry发现。死亡、撤销或manager authority失效后，旧session不能
+静默接管，新实例必须使用新的generation并重新完成依赖和authority验证。
+
+权限层次固定为：
+
+```text
+system_manager -> device_manager/service lifecycle authority
+device_manager -> driver claim requests
+kernel         -> actual capability/resource issuer and revoke enforcer
+```
+
+manager不能凭自身policy铸造硬件权限；driver、provider和普通service都必须通过kernel的profile、topology、resource bound和
+generation检查。manager负责控制面，provider和filesystem负责数据面；成功取得session后client直连数据面，不经
+`system_manager`、`device_manager`或VFS逐请求代理。
 
 ## 初始部署形态
 
 状态：`CONFIRMED`
 
-为了降低单人开发和 bootstrapping 难度，首版允许以下职责作为一个可信 init binary 内的模块运行：
+为了降低单人开发和bootstrapping难度，过渡期允许以下职责作为一个可信init binary内的模块运行；长期目标是按下列边界拆为
+独立userspace process，协议和capability边界不因过渡期合并而消失：
 
 ```text
 init
     supervisor
     loader/spawn manager
     service registry
-    early device/driver manager
+    device_manager
 ```
 
-协议和 capability 边界仍按独立服务设计，稳定后可以拆成多个 process，而不修改内核 ABI。
+协议和capability边界仍按独立服务设计，稳定后可以拆成多个process，而不修改内核ABI。`system_manager`负责系统服务依赖、
+restart和degraded mode；`device_manager`负责driver验证、匹配、claim编排和READY，不负责普通service策略。
 
 debug manager 只在 debug boot mode 启动并单独接收 `DEBUG_ROOT`。observability service 可以独立启动；其死亡不得阻塞 kernel logging。
 
@@ -49,7 +124,8 @@ init
     -> starts registry module/service
     -> starts loader/spawn path
     -> starts observability service
-    -> starts device manager
+    -> starts device_manager
+    -> starts block/filesystem providers after device sessions are READY
     -> starts debug manager when DEBUG_ROOT exists
     -> starts console/filesystem/VFS services
     -> starts ordinary services/applications
@@ -58,6 +134,7 @@ init
 - dependency 使用显式 session capability 和 ready event，不使用固定 sleep 猜测服务启动完成。
 - init 获得启动系统所需 root authorities，但不会因为普通 boot 自动获得 `DEBUG_ROOT`。
 - root authorities 应尽早派生最小权限并关闭不再需要的临时全权 entry。
+- 启动期bundle加载与运行期手动加载必须进入同一manager验证和claim路径；不得用ESP路径或boot来源绕过package、driver或profile policy。
 
 ## Spawn/Loader Transaction
 

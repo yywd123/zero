@@ -14,6 +14,7 @@ header = (ROOT / "include/integration/manifest.h").read_text(encoding="utf-8")
 efi = (ROOT / "src/arch/x86_64/boot/efi/environment.c").read_text(encoding="utf-8")
 makefile = (ROOT / "Makefile").read_text(encoding="utf-8")
 runner = (ROOT / "scripts/run-qemu-integration.sh").read_text(encoding="utf-8")
+image_builder = (ROOT / "tools/scaffold/image.py").read_text(encoding="utf-8")
 manifest = (ROOT / "src/integration/manifest.c").read_text(encoding="utf-8")
 writer = (ROOT / "scripts/write-integration-test-manifest.py").read_text(encoding="utf-8")
 parser_header = (ROOT / "include/utils/boot_cmdline.h").read_text(encoding="utf-8")
@@ -116,12 +117,25 @@ if any(value in makefile for value in (
     fail("focused profile returned to compile-time configuration")
 if "read-integration-test-manifest.py" not in runner:
     fail("runner does not validate and consume the staged manifest")
+if runner.count("python3 tools/scaffold/integration_oracle.py") != 1:
+    fail("runner must invoke the Python integration oracle exactly once")
+if any(legacy in runner for legacy in (
+        "ZERO_LEGACY_SHELL_ORACLE", "serial_settle", "complete_line=",
+        "guest_dump_begin=", "expected_skips=")):
+    fail("legacy shell integration oracle returned")
+if not runner.rstrip().endswith('--timeout-seconds "$qemu_timeout"\nexit $?'):
+    fail("Python integration oracle is not the runner's unconditional terminus")
 for required in (
         "payload_source_sha256", "payload_sha256", "ZERO_TEST_PAYLOAD_SHA256",
-        "ZERO_TEST_ESP_IMAGE_SHA256", "mkfs.vfat", "mcopy -s",
+        "ZERO_TEST_ESP_IMAGE_SHA256", "image_spec_identity", "image_result_identity",
         "esp_image_sha256", "readonly=on"):
     if required not in runner:
         fail(f"runner runtime payload identity contract missing: {required}")
+for required in (
+        "scaffold.image-spec.v1", "scaffold.image-result.v1", "test-boot-media",
+        "not-release", "mkfs.vfat", '"mcopy", "-s"', "source member changed"):
+    if required not in image_builder:
+        fail(f"Python image identity contract missing: {required}")
 if "file=fat:rw:$esp_dir" in runner or "file=fat:ro:$esp_dir" in runner:
     fail("integration runner exposes the private ESP as writable")
 if "QEMU_TEST_INJECT_MASK" in cpu:

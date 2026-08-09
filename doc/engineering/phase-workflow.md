@@ -258,7 +258,8 @@ DUPLICATE  指向已存在且仍有效的finding
 - wire layout 不直接暴露 compiler-dependent C struct、pointer、`size_t`、bitfield 或内部 enum。
 - 用户可见状态编码与内部 enum ordinal 分离。
 - 复杂 descriptor 使用固定宽度、单层布局，避免嵌套用户指针图。
-- 已发布 syscall、字段和编码不得复用或重解释。
+- 已交付外部消费者、持久化数据或已承诺跨版本兼容的 syscall、字段和编码不得复用或重解释；没有外部消费者的
+  experimental allocation不建立无收益的tombstone，清理全部引用后允许删除并重新分配。
 - public syscall、capability-visible object type、rights bit以及独立wire/persistence schema中的opcode、
   record kind等注册型数值，必须在唯一owner header中使用命名macro或显式赋值定义；使用方不得散布
   对应raw literal。该规则不泛化到普通算法常量或硬件register bit。
@@ -268,7 +269,12 @@ DUPLICATE  指向已存在且仍有效的finding
   test中；普通实现、wrapper和integration payload引用symbol。Canonical allocation文档以及明确注明来源的
   status/evidence可以同时展示symbol与值；新建或修改的allocation表必须列出symbol，避免只有裸数值。
 - 清理或重置experimental allocation时，必须同时检索旧symbol和raw literal，更新dispatcher、wrapper、
-  exact-value test和active文档；historical checkpoint/regression只在明确隔离目录中保留。
+  exact-value test和active文档；没有实际消费者的旧ABI、旧hook和专属测试数据应直接删除，历史追溯依赖Git history，
+  不为无人使用的机制保留archive目录。
+- 供C、NASM、Make、runner和Scaffold共同使用的ABI allocation、wire常量、profile值和artifact metadata必须由
+  Scaffold的单一登记/生成路径导出；手写assembly数字、平行包装脚本和只服务单个测试的解析器不得进入active tree。
+- 测试、数据处理和故障注入需求必须以干净的production-neutral抽象接入Scaffold；不得在production路径保留弱hook、
+  legacy wrapper或仅为测试数据服务的旁路。
 - experimental API 使用职责名和 epoch，不用 `_v1/_v2` 为每次内部迭代制造兼容包袱。
 - 只有确需长期共存的 wire/persistence schema 才使用格式版本。
 - 状态改变 syscall 必须在 commit 前保证结果可交付，不能产生 unknown-commit。
@@ -479,12 +485,12 @@ Test adapter必须整组启用，不能分别探测allocator、free、lock和rel
 - Release 重复测试和 deterministic interleaving。
 - x2APIC/xAPIC 与当前支持的固件/硬件矩阵。
 
-优先复用`mk/tests.mk`中的权威target，不手工拼装“等价”QEMU命令：
+优先复用`scaffold.toml`中的权威Debug/Release profile，不手工拼装“等价”QEMU命令：
 
-- `release-topology-gate`覆盖Release topology矩阵和精确skip policy。
-- `release-interleaving-gate`、`release-error-injection-gate`覆盖确定性交错和错误注入。
-- `release-xapic-gate`、`run-qemu-relocation-gate`覆盖APIC personality和relocation。
-- `milestone-snapshot`组合clean-tree aggregate release orchestration和归档manifest。
+- `qemu-topology-smp1/2/4/8`覆盖Release topology矩阵和精确skip policy。
+- `qemu-release-interleaving`覆盖确定性交错；失效AHCI injection入口已删除并明确排除。
+- `qemu-release-xapic`覆盖APIC personality；relocation需按完整ImageSpec重建后才能恢复。
+- `release.milestone`组合clean-tree aggregate、双production artifact-set、exact-hash smoke和receipt。
 
 新增或移动source、header、profile、guest image或artifact时，必须检查现有source-manifest/layout Gate是否需要
 同步。Makefile递归发现文件只解决编译收集，不代表architecture boundary、expected count或artifact isolation已更新。
@@ -541,7 +547,8 @@ Test adapter必须整组启用，不能分别探测allocator、free、lock和rel
 - `include/`：已经完成 review 并进入代码的公共 ABI 事实源。
 - `doc/gates/`：当前验证规则、证据和发布边界；历史 Gate 进入 `doc/archive/gates/`。
 - `doc/status/current.md`：当前事实、最近阶段验收和仍影响下一步的迁移账本；长期设计进入roadmap，已经关闭且
-  不再影响当前决策的历史流水应迁入`doc/archive/`或ABI checkpoint。不得让`current.md`无限累积已失效过程记录。
+  不再影响当前决策的历史流水通常直接由Git history保留；只有仍需作为外部ABI、法律/发布证据或明确复现输入的材料才进入
+  `doc/archive/`或ABI checkpoint。不得为了保存无人使用的旧机制而增加archive，也不得让`current.md`无限累积已失效过程记录。
 
 发生冲突时，先区分设计、已冻结 ABI、当前实现和验证事实属于哪一层，再按 roadmap 的决策状态
 和最新 Gate 修正文档；不能简单以篇幅更长或文件更旧者优先。

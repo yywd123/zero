@@ -1,0 +1,286 @@
+from __future__ import annotations
+
+from pathlib import Path
+import tomllib
+
+import common
+
+
+class ConfigError(ValueError):
+    pass
+
+
+def load() -> dict[str, object]:
+    path = Path(__file__).resolve().parents[2] / "scaffold.toml"
+    try:
+        with path.open("rb") as stream:
+            value = tomllib.load(stream)
+    except OSError as error:
+        raise ConfigError(f"could not read {path}: {error}") from error
+    if value.get("schema") != "scaffold.config.v1":
+        raise ConfigError("unsupported Scaffold config schema")
+    for section in ("defaults", "check", "release", "build", "image", "debug"):
+        if not isinstance(value.get(section), dict):
+            raise ConfigError(f"missing config section: {section}")
+    defaults = value["defaults"]
+    assert isinstance(defaults, dict)
+    for key in ("architecture", "build_mode", "compiler"):
+        if not isinstance(defaults.get(key), str) or not defaults[key]:
+            raise ConfigError(f"defaults.{key} must be a non-empty string")
+    return value
+
+
+def build_profile(name: str) -> dict[str, object]:
+    value = load()
+    profiles = value["build"]
+    assert isinstance(profiles, dict)
+    profile = profiles.get(name)
+    if not isinstance(profile, dict):
+        raise ConfigError(f"unknown build profile: {name}")
+    defaults = value["defaults"]
+    assert isinstance(defaults, dict)
+    merged = dict(defaults)
+    merged.update(profile)
+    if not isinstance(merged.get("personality"), str):
+        raise ConfigError(f"build.{name}.personality must be a string")
+    if not isinstance(merged.get("make_target"), str):
+        raise ConfigError(f"build.{name}.make_target must be a string")
+    if not isinstance(merged.get("artifacts"), list) or not merged["artifacts"]:
+        raise ConfigError(f"build.{name}.artifacts must be a non-empty array")
+    roles: set[str] = set()
+    for item in merged["artifacts"]:
+        if not isinstance(item, dict) or not isinstance(item.get("role"), str) or not isinstance(item.get("path"), str):
+            raise ConfigError(f"build.{name}.artifacts must contain role/path tables")
+        if not item["role"] or not item["path"] or item["role"] in roles:
+            raise ConfigError(f"build.{name}.artifacts contains an empty or duplicate role")
+        roles.add(item["role"])
+    if not isinstance(merged.get("make_vars", {}), dict):
+        raise ConfigError(f"build.{name}.make_vars must be a table")
+    for key in ("validation_targets", "debug_validation_targets", "release_validation_targets"):
+        validation_targets = merged.get(key, [])
+        if not isinstance(validation_targets, list) or not all(
+            isinstance(target, str) and target.startswith("check-") for target in validation_targets
+        ):
+            raise ConfigError(f"build.{name}.{key} must be a Make check target array")
+        if len(validation_targets) != len(set(validation_targets)):
+            raise ConfigError(f"build.{name}.{key} contains duplicates")
+    merged["name"] = name
+    return merged
+
+
+def check_profile(name: str) -> dict[str, object]:
+    value = load()
+    profiles = value["check"]
+    assert isinstance(profiles, dict)
+    profile = profiles.get(name)
+    if not isinstance(profile, dict):
+        raise ConfigError(f"unknown check profile: {name}")
+    result = dict(profile)
+    timeout = result.get("timeout_seconds")
+    targets = result.get("targets")
+    if not isinstance(timeout, int) or timeout <= 0:
+        raise ConfigError(f"check.{name}.timeout_seconds must be a positive integer")
+    if not isinstance(targets, list) or not targets \
+            or not all(isinstance(target, str) and target.startswith("check-") for target in targets):
+        raise ConfigError(f"check.{name}.targets must be a non-empty Make check target array")
+    if len(targets) != len(set(targets)):
+        raise ConfigError(f"check.{name}.targets contains duplicates")
+    result["name"] = name
+    return result
+
+
+def release_profile(name: str) -> dict[str, object]:
+    value = load()
+    profiles = value["release"]
+    assert isinstance(profiles, dict)
+    profile = profiles.get(name)
+    if not isinstance(profile, dict):
+        raise ConfigError(f"unknown release profile: {name}")
+    result = dict(profile)
+    if not isinstance(result.get("require_clean"), bool):
+        raise ConfigError(f"release.{name}.require_clean must be boolean")
+    steps = result.get("steps")
+    if not isinstance(steps, list) or not steps:
+        raise ConfigError(f"release.{name}.steps must be a non-empty array")
+    ids: set[str] = set()
+    for step in steps:
+        if not isinstance(step, dict):
+            raise ConfigError(f"release.{name}.steps must contain tables")
+        step_id = step.get("id")
+        kind = step.get("kind")
+        timeout = step.get("timeout_seconds")
+        if not isinstance(step_id, str) or not step_id or step_id in ids:
+            raise ConfigError(f"release.{name}.steps contains an empty or duplicate id")
+        if kind not in ("check", "build", "debug", "production-artifacts", "production-smoke"):
+            raise ConfigError(f"release.{name}.step {step_id} has invalid kind")
+        if not isinstance(timeout, int) or timeout <= 0:
+            raise ConfigError(f"release.{name}.step {step_id} timeout must be positive")
+        if not isinstance(step.get("profile"), str) or not step["profile"]:
+            raise ConfigError(f"release.{name}.step {step_id} requires profile")
+        if kind == "build":
+            if step.get("mode", "release") not in ("debug", "release"):
+                raise ConfigError(f"release.{name}.step {step_id} has invalid build mode")
+            if not isinstance(step.get("compiler", "gcc"), str) or not step.get("compiler", "gcc"):
+                raise ConfigError(f"release.{name}.step {step_id} has invalid compiler")
+            if not isinstance(step.get("force", False), bool):
+                raise ConfigError(f"release.{name}.step {step_id} force must be boolean")
+        if kind == "debug" and step.get("build_policy", "ensure") not in ("ensure", "reuse", "never"):
+            raise ConfigError(f"release.{name}.step {step_id} has invalid build policy")
+        ids.add(step_id)
+    excluded = result.get("excluded", [])
+    if not isinstance(excluded, list) or not all(
+        isinstance(item, dict) and isinstance(item.get("id"), str) and isinstance(item.get("reason"), str)
+        for item in excluded
+    ):
+        raise ConfigError(f"release.{name}.excluded must contain id/reason tables")
+    result["name"] = name
+    if "ovmf_path" in result and (not isinstance(result["ovmf_path"], str) or not result["ovmf_path"]):
+        raise ConfigError(f"release.{name}.ovmf_path must be a non-empty string")
+    return result
+
+
+def profile_identity(kind: str, name: str) -> str:
+    value = load()
+    profiles = value[kind]
+    assert isinstance(profiles, dict)
+    profile = profiles.get(name)
+    if not isinstance(profile, dict):
+        raise ConfigError(f"unknown {kind} profile: {name}")
+    if kind == "debug":
+        profile = debug_profile(name)
+        profile.pop("name", None)
+    return common.value_identity({"schema": value["schema"], "kind": kind, "name": name, "profile": profile, "defaults": value["defaults"]})
+
+
+def image_profile(name: str) -> dict[str, object]:
+    value = load()
+    profiles = value["image"]
+    assert isinstance(profiles, dict)
+    profile = profiles.get(name)
+    if not isinstance(profile, dict):
+        raise ConfigError(f"unknown image profile: {name}")
+    result = dict(profile)
+    for key in ("build", "debug", "format", "label"):
+        if not isinstance(result.get(key), str) or not result[key]:
+            raise ConfigError(f"image.{name}.{key} must be a non-empty string")
+    if result["format"] != "fat32-esp":
+        raise ConfigError(f"image.{name}.format is unsupported")
+    if not isinstance(result.get("size_bytes"), int) or result["size_bytes"] <= 0:
+        raise ConfigError(f"image.{name}.size_bytes must be a positive integer")
+    members = result.get("members")
+    if not isinstance(members, list) or not members:
+        raise ConfigError(f"image.{name}.members must be a non-empty array")
+    roles: set[str] = set()
+    for member in members:
+        if not isinstance(member, dict):
+            raise ConfigError(f"image.{name}.members must contain tables")
+        role = member.get("role")
+        image_path = member.get("image_path")
+        sources = int(isinstance(member.get("source_role"), str)) + int(isinstance(member.get("generated"), str))
+        if not isinstance(role, str) or not role or role in roles:
+            raise ConfigError(f"image.{name}.members contains an empty or duplicate role")
+        if not isinstance(image_path, str) or not image_path or sources != 1:
+            raise ConfigError(f"image.{name}.members require image_path and exactly one source")
+        roles.add(role)
+    result["name"] = name
+    return result
+
+
+def debug_profile(name: str, _stack: tuple[str, ...] = ()) -> dict[str, object]:
+    value = load()
+    profiles = value["debug"]
+    assert isinstance(profiles, dict)
+    profile = profiles.get(name)
+    if not isinstance(profile, dict):
+        raise ConfigError(f"unknown debug profile: {name}")
+    if name in _stack:
+        raise ConfigError(f"debug profile inheritance cycle: {' -> '.join((*_stack, name))}")
+    parent_name = profile.get("extends")
+    if parent_name is not None:
+        if not isinstance(parent_name, str) or not parent_name:
+            raise ConfigError(f"debug.{name}.extends must be a non-empty string")
+        result = debug_profile(parent_name, (*_stack, name))
+        result.pop("name", None)
+        parent_run = result.get("run")
+        child_run = profile.get("run")
+        result.update({key: item for key, item in profile.items() if key not in ("extends", "run")})
+        if child_run is not None:
+            if not isinstance(child_run, dict) or not isinstance(parent_run, dict):
+                raise ConfigError(f"debug.{name}.run inheritance requires tables")
+            merged_run = dict(parent_run)
+            merged_run.update(child_run)
+            result["run"] = merged_run
+    else:
+        result = dict(profile)
+    defaults = value["defaults"]
+    assert isinstance(defaults, dict)
+    result.setdefault("compiler", defaults["compiler"])
+    result.setdefault("build_mode", defaults["build_mode"])
+    debug_kind = result.get("kind", "runner")
+    if debug_kind not in ("runner", "integration", "host"):
+        raise ConfigError(f"debug.{name}.kind is invalid")
+    if debug_kind != "host" and (not isinstance(result.get("build"), str) or not result["build"]):
+        raise ConfigError(f"debug.{name}.build must be a non-empty string")
+    if not isinstance(result.get("compiler"), str) or not result["compiler"]:
+        raise ConfigError(f"debug.{name}.compiler must be a non-empty string")
+    if result.get("build_mode") not in ("debug", "release"):
+        raise ConfigError(f"debug.{name}.build_mode must be debug or release")
+    if not isinstance(result.get("runner"), list) or not result["runner"]:
+        raise ConfigError(f"debug.{name}.runner must be a non-empty argv array")
+    if not all(isinstance(item, str) and item for item in result["runner"]):
+        raise ConfigError(f"debug.{name}.runner must contain strings")
+    policy = result.get("build_policy", "ensure")
+    if policy not in ("ensure", "reuse", "never"):
+        raise ConfigError(f"debug.{name}.build_policy is invalid")
+    result["build_policy"] = policy
+    timeout = result.get("timeout_seconds", 1800)
+    if not isinstance(timeout, int) or timeout <= 0:
+        raise ConfigError(f"debug.{name}.timeout_seconds must be a positive integer")
+    result["timeout_seconds"] = timeout
+    if "ovmf_path" in result and (not isinstance(result["ovmf_path"], str) or not result["ovmf_path"]):
+        raise ConfigError(f"debug.{name}.ovmf_path must be a non-empty string")
+    run = result.get("run")
+    if run is not None:
+        if not isinstance(run, dict):
+            raise ConfigError(f"debug.{name}.run must be a table")
+        for key in (
+            "profile", "iterations", "seed", "inject_mask", "expected_test_count",
+            "qemu_accel", "qemu_cpu", "qemu_smp", "require_no_skips", "required_log",
+            "qemu_timeout_seconds",
+            "oracle_kind", "require_skips", "expected_skip_names",
+            "require_complete_topology", "fatal_trigger",
+            "fatal_panic", "require_fatal_ack",
+        ):
+            if key not in run:
+                raise ConfigError(f"debug.{name}.run.{key} is required")
+        if not isinstance(run["profile"], str) or not run["profile"]:
+            raise ConfigError(f"debug.{name}.run.profile must be a non-empty string")
+        for key in ("iterations", "seed", "inject_mask", "expected_test_count", "qemu_smp", "qemu_timeout_seconds"):
+            if not isinstance(run[key], int) or run[key] < 0:
+                raise ConfigError(f"debug.{name}.run.{key} must be a non-negative integer")
+        if run["iterations"] == 0 or run["expected_test_count"] == 0 \
+                or run["qemu_smp"] == 0 or run["qemu_timeout_seconds"] == 0:
+            raise ConfigError(f"debug.{name}.run iterations, expected_test_count, qemu_smp and qemu_timeout_seconds must be positive")
+        if run["qemu_accel"] not in ("tcg", "kvm"):
+            raise ConfigError(f"debug.{name}.run.qemu_accel must be tcg or kvm")
+        if not isinstance(run["qemu_cpu"], str) or not run["qemu_cpu"]:
+            raise ConfigError(f"debug.{name}.run.qemu_cpu must be a non-empty string")
+        if not isinstance(run["require_no_skips"], bool):
+            raise ConfigError(f"debug.{name}.run.require_no_skips must be boolean")
+        if not isinstance(run["required_log"], str) or not run["required_log"]:
+            raise ConfigError(f"debug.{name}.run.required_log must be a non-empty string")
+        if run["oracle_kind"] not in ("pass", "fatal-stop"):
+            raise ConfigError(f"debug.{name}.run.oracle_kind is invalid")
+        for key in ("require_skips", "require_complete_topology", "require_fatal_ack"):
+            if not isinstance(run[key], bool):
+                raise ConfigError(f"debug.{name}.run.{key} must be boolean")
+        if not isinstance(run["expected_skip_names"], list) \
+                or not all(isinstance(item, str) and item for item in run["expected_skip_names"]):
+            raise ConfigError(f"debug.{name}.run.expected_skip_names must be a string array")
+        for key in ("fatal_trigger", "fatal_panic"):
+            if not isinstance(run[key], str):
+                raise ConfigError(f"debug.{name}.run.{key} must be a string")
+        if run["oracle_kind"] == "fatal-stop" and (not run["fatal_trigger"] or not run["fatal_panic"]):
+            raise ConfigError(f"debug.{name}.run fatal-stop requires trigger and panic markers")
+    result["name"] = name
+    return result

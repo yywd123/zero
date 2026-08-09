@@ -14,7 +14,6 @@
 #define CAP_RIGHT_REVOKE         ZERO_ABI_BIT(6)
 #define CAP_RIGHT_WAIT_BIND         ZERO_ABI_BIT(36)
 #define CAP_RIGHT_WAIT_CANCEL       ZERO_ABI_BIT(37)
-/* Rights bits 43-59 are retired Device V1 tombstones. */
 
 #define CAP_RIGHT_MEMORY_OBJECT_ALL \
 	(CAP_RIGHT_MEMORY_MAP | CAP_RIGHT_MEMORY_PROTECT | CAP_RIGHT_MEMORY_SEAL \

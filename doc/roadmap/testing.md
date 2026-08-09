@@ -58,7 +58,7 @@ canonical integration kernel
   其余test dataset和userspace program按storage主线逐项迁移。
 - 同一runtime矩阵必须记录并校验相同kernel hash；userspace payload hash和manifest hash单独记录。
 - production artifact不得因为测试运行时配置而开启integration capability或fault injection。
-- 唯一保留的integration build variant是`ZERO_DEVICE_V1_REGRESSION`，因为它条件编译额外suite和回归后端；该能力不能由manifest开启。
+- Device V1 regression build variant、额外suite和synthetic后端均已退役；manifest只选择当前active/focused profiles。
 
 VFS迁移的最小验收顺序是只读文件读取、有界manifest解析、userspace test payload加载、supervisor按manifest启动、
 Scaffold校验canonical kernel hash。完整mount、namespace、fd和file-backed pager不阻塞这个测试纵切。
@@ -401,18 +401,15 @@ tests/process, scheduler, memory, endpoint, registry, device
 | Evidence lane | Profile / tests | Required result | Acceptance role |
 |---|---|---|---|
 | active host | `make run-unittest`, 41 groups | GCC/Clang `41/41` | current native ABI, lifetime, wait-operation/waitset/call, Device discovery/claim, x86 cache writeback, VT-d plan and service regression |
-| V1 host supplementary | `make run-device-v1-regression-unittest`, 4 groups | `4/4` | retired Device V1 mechanism regression only; never active acceptance |
 | default active QEMU | `make run-qemu-integration`, 54 tests | `54/54`, no skip/failure on default SMP4 | current phase aggregate after obsolete `wqueue` test retirement; includes exactly three active Device epoch 1 tests |
 | active Device targeted | `make run-qemu-active-device-integration` | three named active tests pass | fast targeting only; does not replace aggregate/milestone |
 | Phase 6 waitset targeted | `make run-qemu-phase6-waitset` | Release 10 rounds `60/60`, pages `133/133` | public ABI, heterogeneous sources, timeout, token cancel, revoke/close and thread death |
 | Phase 6 call targeted | `make run-qemu-call-completion-integration` | Release 10 rounds `20/20`, pages `133/133` | public submit/receive/reply/read/cancel, deadline and exactly-one terminal |
 | active long run | default active profile, 16 rounds | `864/864`, no skip/failure | current authoritative stress Gate, capped by permanent IRQ vector quarantine |
-| V1 QEMU supplementary | `make run-qemu-device-v1-regression` | `5/5` | quarantined V1 regression only; excluded from active profile |
 | production QEMU smoke | production ready smoke | Catalog open, COM2 PIO/IRQ and VGA MMIO exact markers/hash/QMP exit | production-consumed experimental path; no stable/hardware promotion |
 
 The three active Device tests are `active_epoch1_vga_resident_revoke`, `active_epoch1_com2_irq_revoke` and
-`active_epoch1_owner_death`. The five V1 tests are `phase5_synthetic`, `synthetic_owner_exit`,
-`synthetic_proposal_race`, `synthetic_mmio_revoke` and `synthetic_wait_death`. Active acceptance must not add the V1
+`active_epoch1_owner_death`. The retired V1 tests remain historical checkpoint evidence only. Active acceptance must not add the V1
 counts to produce a combined total.
 
 Current evidence was collected from a dirty/uncommitted tree. `make milestone-snapshot` therefore remains pending and

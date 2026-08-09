@@ -13,7 +13,6 @@
 #include <kernel/log.h>
 #include <kernel/process.h>
 #include <kernel/process_wait.h>
-#include <kernel/regression_hook.h>
 #include <kernel/resource_domain.h>
 #include <kernel/sched.h>
 #include <kernel/syscall_descriptor.h>
@@ -320,7 +319,6 @@ static struct intr_regs_frame *syscall_handler(
 		return frame;
 	}
 	if(INTEGRATION_HOOK_SYSCALL_OVERRIDE(frame)) return frame;
-	if(regression_syscall_dispatch(frame)) return frame;
 
 	switch(frame->regs.rax) {
 		case SYSCALL_DEBUG_WRITE:
@@ -633,7 +631,6 @@ static struct intr_regs_frame *syscall_handler(
 
 void syscall_init(void) {
 	futex_init();
-	regression_init();
 	if(intr_register_handler(SYSCALL_VECTOR, syscall_handler, NULL) != 0)
 		panic("syscall: failed to register syscall vector");
 }

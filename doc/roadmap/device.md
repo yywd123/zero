@@ -18,7 +18,18 @@
 - UART纵切已覆盖独立client、driver crash、owner-bound revoke、service撤销、restart和new generation。
 - 当前以固定ICH9 AHCI最小DMA隔离块设备driver驱动Phase 7 D2契约。IOMMU、DMA pin/IOVA/fault仍由内核
   掌握隔离authority，用户态driver只获得绑定claim generation的最小资源。
+- 长期production不包含`builtin_driver`段或任何driver image。EFI只能搬运外部bundle的opaque bytes；kernel只验证handoff边界和
+  embedded root policy绑定的`device_manager` identity，然后启动首个userspace `device_manager`。manager验证/选择driver并编排其生命周期，但只有kernel可按冻结profile和
+  claim transaction签发PIO/MMIO/IRQ/DMA/VT-d authority。
 - 通用pre-EBS shim、动态bundle resolver、额外Device profile和完整AHCI/NVMe框架均不属于当前入口条件。
+
+### 长期Driver Authority边界
+
+- 任何driver image、provider或profile均是外部数据；文件来源、ESP路径或manifest存在本身不授予执行权或设备权。
+- `device_manager`是唯一的userspace driver orchestrator：验证signed member、匹配Catalog、创建INERT child、申请claim、验证READY并发布service。
+- manager只有不可转授的manager authority；kernel将manager identity、Catalog topology、固定profile、resource bounds和claim generation
+  一并验证后才创建具体device authority。driver不能直接以普通用户态请求获得raw BAR、BDF、IOVA或Bus Master。
+- manager/driver death、manager authority revoke或bundle policy失效必须阻止新claim，并以现有owner-bound claim cleanup回收或quarantine旧claim。
 
 ## 驱动框架补全里程碑
 

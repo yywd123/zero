@@ -56,7 +56,7 @@ for index, entry in enumerate(entries):
         relative = source_path.resolve().relative_to(ROOT).as_posix()
     except ValueError:
         relative = ""
-    if relative and not relative.startswith("regression/") and any(
+    if relative and any(
         marker in relative for marker in (
             "device_v1", "device_authority", "synthetic_driver_v1",
             "synthetic_manager_v1", "integration_phase5_synthetic",
@@ -68,6 +68,6 @@ for index, entry in enumerate(entries):
 if missing:
     fail("source paths do not exist:\n" + "\n".join(missing))
 if obsolete_active:
-    fail("Device V1 source paths outside regression:\n" + "\n".join(obsolete_active))
+    fail("retired Device V1 source paths returned:\n" + "\n".join(obsolete_active))
 
 print(f"compile commands gate: {len(entries)} source paths exist PASS")

@@ -12,10 +12,11 @@ import time
 from dataclasses import dataclass
 from datetime import datetime, timezone
 from pathlib import Path
-from typing import BinaryIO, Iterable, Mapping
+from typing import BinaryIO, Callable, Iterable, Mapping
 
 
 REPO_ROOT = Path(__file__).resolve().parents[2]
+RUNNER_ENV_ALLOWLIST = ("HOME", "LANG", "LC_ALL", "PATH", "TMPDIR")
 
 
 def utc_now() -> str:
@@ -59,6 +60,18 @@ def file_identity(path: Path) -> dict[str, object]:
     }
 
 
+def canonical_json(value: object) -> bytes:
+    return (json.dumps(value, sort_keys=True, separators=(",", ":")) + "\n").encode("utf-8")
+
+
+def value_identity(value: object) -> str:
+    return hashlib.sha256(canonical_json(value)).hexdigest()
+
+
+def controlled_environment() -> dict[str, str]:
+    return {key: os.environ[key] for key in RUNNER_ENV_ALLOWLIST if key in os.environ}
+
+
 def git_identity() -> dict[str, object]:
     commit = subprocess.run(
         ["git", "rev-parse", "HEAD"],
@@ -76,11 +89,49 @@ def git_identity() -> dict[str, object]:
         stderr=subprocess.DEVNULL,
         check=False,
     )
+    content_identity = _git_content_identity()
     return {
         "commit": commit.stdout.strip() if commit.returncode == 0 else "unknown",
         "dirty": bool(status.stdout),
         "status": status.stdout.splitlines(),
+        "content_identity": content_identity,
     }
+
+
+def _git_content_identity() -> str:
+    digest = hashlib.sha256()
+    diff = subprocess.run(
+        ["git", "diff", "--binary", "HEAD", "--"],
+        cwd=REPO_ROOT,
+        stdout=subprocess.PIPE,
+        stderr=subprocess.DEVNULL,
+        check=False,
+    )
+    if diff.returncode != 0:
+        return "unavailable"
+    digest.update(b"tracked\0")
+    digest.update(diff.stdout)
+    untracked = subprocess.run(
+        ["git", "ls-files", "--others", "--exclude-standard", "-z"],
+        cwd=REPO_ROOT,
+        stdout=subprocess.PIPE,
+        stderr=subprocess.DEVNULL,
+        check=False,
+    )
+    if untracked.returncode != 0:
+        return "unavailable"
+    for raw_path in sorted(path for path in untracked.stdout.split(b"\0") if path):
+        digest.update(b"untracked\0")
+        digest.update(raw_path)
+        digest.update(b"\0")
+        path = REPO_ROOT / os.fsdecode(raw_path)
+        if not path.is_file():
+            digest.update(b"non-file\0")
+            continue
+        with path.open("rb") as stream:
+            for chunk in iter(lambda: stream.read(1024 * 1024), b""):
+                digest.update(chunk)
+    return digest.hexdigest()
 
 
 def command_identity(argv: list[str]) -> str:
@@ -108,10 +159,19 @@ def run_command(
     *,
     env: Mapping[str, str] | None = None,
     echo: bool = True,
+    output_mode: str | None = None,
     log_path: Path = None,
     execution_timeout: float | None = None,
     termination_timeout: float = 2.0,
+    timeout_handler: Callable[[], None] | None = None,
 ) -> CommandResult:
+    if output_mode is None:
+        output_mode = "live" if echo else "quiet"
+    if output_mode not in ("live", "on-failure", "quiet"):
+        raise ValueError(f"invalid output mode: {output_mode}")
+    if output_mode == "on-failure" and log_path is None:
+        raise ValueError("on-failure output requires a log path")
+    echo_live = output_mode == "live"
     command = list(argv)
     child_env = dict(env) if env is not None else dict(os.environ)
     if "SCAFFOLD_TERM_COLOR" not in child_env and sys.stdout.isatty():
@@ -134,6 +194,23 @@ def run_command(
         while True:
             if execution_timeout is not None and time.monotonic() - started > execution_timeout:
                 timed_out = True
+                if timeout_handler is not None:
+                    graceful_shutdown_requested = False
+                    try:
+                        timeout_handler()
+                    except Exception:
+                        pass
+                    else:
+                        graceful_shutdown_requested = True
+                    if graceful_shutdown_requested:
+                        try:
+                            process.wait(timeout=termination_timeout)
+                        except subprocess.TimeoutExpired:
+                            pass
+                        else:
+                            _finish_process_group(process.pid, 0.2)
+                            _drain_bounded(process.stdout, log, echo_live, 1.0)
+                            break
                 _signal_process_group(process, signal.SIGTERM)
                 try:
                     process.wait(timeout=termination_timeout)
@@ -141,7 +218,7 @@ def run_command(
                     _signal_process_group(process, signal.SIGKILL)
                     process.wait()
                 _finish_process_group(process.pid, 0.2)
-                _drain_bounded(process.stdout, log, echo, 1.0)
+                _drain_bounded(process.stdout, log, echo_live, 1.0)
                 break
             for key, _ in selector.select(timeout=0.1):
                 chunk = os.read(key.fileobj.fileno(), 65536)
@@ -149,14 +226,14 @@ def run_command(
                     if log:
                         log.write(chunk)
                         log.flush()
-                    if echo:
+                    if echo_live:
                         sys.stdout.buffer.write(chunk)
                         sys.stdout.buffer.flush()
             if process.poll() is not None:
                 # Do not leave descendants holding the capture pipe after the
                 # transaction's owner has exited.
                 _finish_process_group(process.pid, 0.2)
-                _drain_bounded(process.stdout, log, echo, 1.0)
+                _drain_bounded(process.stdout, log, echo_live, 1.0)
                 break
     except KeyboardInterrupt:
         _signal_process_group(process, signal.SIGTERM)
@@ -166,7 +243,7 @@ def run_command(
             _signal_process_group(process, signal.SIGKILL)
             process.wait()
         _finish_process_group(process.pid, 0.2)
-        _drain_bounded(process.stdout, log, echo, 1.0)
+        _drain_bounded(process.stdout, log, echo_live, 1.0)
         raise
     finally:
         if log is not None:
@@ -174,6 +251,13 @@ def run_command(
         selector.close()
         process.stdout.close()
     exit_code = process.wait()
+    if output_mode == "on-failure" and (timed_out or exit_code != 0):
+        assert log_path is not None
+        try:
+            sys.stdout.buffer.write(log_path.read_bytes())
+            sys.stdout.buffer.flush()
+        except OSError:
+            pass
     return CommandResult(
         argv=command,
         exit_code=exit_code,

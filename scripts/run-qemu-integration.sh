@@ -10,12 +10,6 @@ if [ "$#" -gt 4 ]; then
 	printf 'usage: %s [OVMF_PATH] [ESP_DIR] [EXPECTED_TEST_COUNT] [EFI_PATH]\n' "$0" >&2
 	exit 2
 fi
-for required_tool in socat truncate mkfs.vfat mcopy; do
-	if ! command -v "$required_tool" >/dev/null 2>&1; then
-		printf 'QEMU integration requires host tool: %s\n' "$required_tool" >&2
-		exit 1
-	fi
-done
 qemu_smp=${ZERO_QEMU_SMP:-4}
 qemu_cpu=${ZERO_QEMU_CPU:-max}
 qemu_accel=${ZERO_QEMU_ACCEL:-tcg}
@@ -104,35 +98,29 @@ if [ "$payload_id" != ring3-smoke-flat-v1 ] \
 	exit 1
 fi
 esp_image="$run_dir/esp.img"
-if ! truncate -s 64M "$esp_image" \
-		|| ! mkfs.vfat -F 32 -n ZEROESP "$esp_image" >/dev/null \
-		|| ! mcopy -s -i "$esp_image" "$esp_dir/efi" ::/; then
-	printf 'QEMU integration could not create the read-only ESP image\n' >&2
+if [ -n "${SCAFFOLD_IMAGE_RESULT:-}" ]; then
+	image_result_path=$SCAFFOLD_IMAGE_RESULT
+	image_values=$(python3 tools/scaffold/image.py verify \
+		--result "$image_result_path" --source-efi "$esp_dir/efi") || exit 1
+else
+	image_result_path="$run_dir/image-result.json"
+	image_values=$(python3 tools/scaffold/image.py build \
+		--source-efi "$esp_dir/efi" \
+		--output "$esp_image" \
+		--result "$image_result_path" \
+		--member efi=EFI/boot/bootx64.efi \
+		--member runtime-manifest=EFI/zero/test.mf \
+		--member runtime-payload=EFI/zero/ring3.bin) || exit 1
+fi
+set -- $image_values
+if [ "$#" -ne 3 ] && [ "$#" -ne 4 ]; then
+	printf 'QEMU integration image builder returned malformed identity data\n' >&2
 	exit 1
 fi
-image_verify_dir="$run_dir/image-verify"
-if ! mkdir "$image_verify_dir" \
-		|| ! mcopy -i "$esp_image" ::/efi/zero/test.mf \
-			"$image_verify_dir/test.mf" \
-		|| ! mcopy -i "$esp_image" ::/efi/zero/ring3.bin \
-			"$image_verify_dir/ring3.bin" \
-		|| [ "$(sha256sum "$image_verify_dir/test.mf" | cut -d ' ' -f 1)" \
-			!= "$manifest_hash" ] \
-		|| [ "$(sha256sum "$image_verify_dir/ring3.bin" | cut -d ' ' -f 1)" \
-			!= "$payload_hash" ] \
-		|| [ "$(sha256sum "$manifest_path" | cut -d ' ' -f 1)" \
-			!= "$manifest_hash" ] \
-		|| [ "$(sha256sum "$payload_path" | cut -d ' ' -f 1)" \
-			!= "$payload_hash" ] \
-		|| [ "$(sha256sum "$source_manifest_path" | cut -d ' ' -f 1)" \
-			!= "$source_manifest_hash" ] \
-		|| [ "$(sha256sum "$source_payload_path" | cut -d ' ' -f 1)" \
-			!= "$source_payload_hash" ] \
-		|| ! chmod 0444 "$esp_image"; then
-	printf 'QEMU integration ESP image identity verification failed\n' >&2
-	exit 1
-fi
-esp_image_hash=$(sha256sum "$esp_image" | cut -d ' ' -f 1)
+esp_image_hash=$1
+image_spec_identity=$2
+image_result_identity=$3
+if [ "$#" -eq 4 ]; then esp_image=$4; fi
 export ZERO_TEST_ESP_IMAGE_SHA256=$esp_image_hash
 export ZERO_TEST_ITERATIONS=$test_iterations
 export ZERO_TEST_SEED=$test_seed
@@ -182,8 +170,6 @@ fi
 serial_log="$run_dir/serial.log"
 qmp_socket="$run_dir/qmp.sock"
 timeout_marker="$run_dir/host-timeout"
-qemu_pid=
-watchdog_pid=
 force_preserve=0
 interrupted() {
 	force_preserve=1
@@ -191,23 +177,6 @@ interrupted() {
 }
 cleanup() {
 	cleanup_status=$?
-	if [ -n "$watchdog_pid" ]; then
-		kill "$watchdog_pid" 2>/dev/null || true
-		wait "$watchdog_pid" 2>/dev/null || true
-	fi
-	if [ -n "$qemu_pid" ] && kill -0 "$qemu_pid" 2>/dev/null; then
-		kill "$qemu_pid" 2>/dev/null || true
-		cleanup_grace=0
-		while kill -0 "$qemu_pid" 2>/dev/null \
-				&& [ "$cleanup_grace" -lt 2 ]; do
-			sleep 1
-			cleanup_grace=$((cleanup_grace + 1))
-		done
-		if kill -0 "$qemu_pid" 2>/dev/null; then
-			kill -KILL "$qemu_pid" 2>/dev/null || true
-		fi
-		wait "$qemu_pid" 2>/dev/null || true
-	fi
 	printf 'runner_exit_status=%s\n' "$cleanup_status" >> "$run_dir/runner-terminal.txt"
 	if [ -n "${ZERO_QEMU_RECEIPT_DIR:-}" ]; then
 		mkdir -p -- "$ZERO_QEMU_RECEIPT_DIR"
@@ -253,6 +222,8 @@ trap interrupted HUP INT TERM
 {
 	printf 'schema=scaffold.runner.v1\n'
 	printf 'kind=integration\n'
+	printf 'run_spec_identity=%s\n' "${SCAFFOLD_RUN_SPEC_IDENTITY:-legacy-unbound}"
+	printf 'artifact_set_identity=%s\n' "${SCAFFOLD_ARTIFACT_SET_IDENTITY:-legacy-unbound}"
 	printf 'ovmf_path=%s\n' "$ovmf_path"
 	printf 'ovmf_sha256=%s\n' "$(sha256sum "$ovmf_path" | cut -d ' ' -f 1)"
 	printf 'efi_path=%s\n' "${efi_path:-$esp_efi}"
@@ -268,6 +239,8 @@ trap interrupted HUP INT TERM
 	printf 'payload_path=%s\npayload_sha256=%s\n' "$payload_path" "$payload_hash"
 	printf 'esp_image_path=%s\nesp_image_sha256=%s\n' \
 		"$esp_image" "$esp_image_hash"
+	printf 'image_result_path=%s\nimage_spec_identity=%s\nimage_result_identity=%s\n' \
+		"$image_result_path" "$image_spec_identity" "$image_result_identity"
 	if [ -n "${ZERO_SYMBOL_PATH:-}" ] && [ -f "$ZERO_SYMBOL_PATH" ]; then
 		printf 'symbol_path=%s\n' "$ZERO_SYMBOL_PATH"
 		printf 'symbol_sha256=%s\n' "$(sha256sum "$ZERO_SYMBOL_PATH" | cut -d ' ' -f 1)"
@@ -284,7 +257,12 @@ printf 'QEMU integration profile: %s expected_tests_per_iteration=%s\n' \
 	"$test_profile" "$expected_test_count"
 boot_dump_emit integration "$ovmf_path" "${efi_path:-$esp_efi}" \
 	"$test_profile"
-qemu-system-x86_64 \
+python3 tools/scaffold/qemu_process.py \
+	--timeout "$qemu_timeout" \
+	--qmp "$qmp_socket" \
+	--timeout-marker "$timeout_marker" \
+	--log "$run_dir/qemu.log" -- \
+	qemu-system-x86_64 \
 	-drive "if=pflash,format=raw,unit=0,readonly=on,file=$ovmf_path" \
 	-drive "if=virtio,file=$esp_image,format=raw,readonly=on" \
 	-machine "q35,accel=$qemu_accel" -vga std -net none -smp "$qemu_smp" -display none -monitor none -no-reboot \
@@ -292,58 +270,10 @@ qemu-system-x86_64 \
 	-chardev "file,id=serial0,path=$serial_log" -serial chardev:serial0 \
 	-chardev "null,id=serial1" -serial chardev:serial1 \
 	-device isa-debug-exit,iobase=0xf4,iosize=0x04 \
-	-qmp "unix:$qmp_socket,server=on,wait=off" &
-qemu_pid=$!
-
-(
-	sleep "$qemu_timeout"
-	if ! kill -0 "$qemu_pid" 2>/dev/null; then exit 0; fi
-	: > "$timeout_marker"
-	if [ -S "$qmp_socket" ]; then
-		{
-			printf '%s\n' '{"execute":"qmp_capabilities"}'
-			printf '%s\n' '{"execute":"quit"}'
-		} | socat -T 2 - "UNIX-CONNECT:$qmp_socket" >/dev/null 2>&1 || true
-	fi
-
-	# QMP 是正常退出路径；若 QEMU/QMP 已损坏，最终仍必须有界终止子进程。
-	grace=0
-	while kill -0 "$qemu_pid" 2>/dev/null && [ "$grace" -lt 5 ]; do
-		sleep 1
-		grace=$((grace + 1))
-	done
-	if kill -0 "$qemu_pid" 2>/dev/null; then
-		kill "$qemu_pid" 2>/dev/null || true
-		sleep 2
-		if kill -0 "$qemu_pid" 2>/dev/null; then
-			kill -KILL "$qemu_pid" 2>/dev/null || true
-		fi
-	fi
-) &
-watchdog_pid=$!
-
-wait "$qemu_pid"
+	-qmp "unix:$qmp_socket,server=on,wait=off"
 qemu_status=$?
 printf 'qemu_status=%s\n' "$qemu_status" >> "$run_dir/runner-terminal.txt"
-kill "$watchdog_pid" 2>/dev/null || true
-wait "$watchdog_pid" 2>/dev/null || true
-watchdog_pid=
 
-# Wait for two consecutive stable observations before parsing and publishing
-# the authoritative serial file to the host console.
-serial_size=-1
-serial_stable=0
-for serial_settle in 1 2 3 4 5; do
-	current_size=$(wc -c < "$serial_log")
-	if [ "$current_size" -eq "$serial_size" ]; then
-		serial_stable=$((serial_stable + 1))
-		if [ "$serial_stable" -eq 2 ]; then break; fi
-	else
-		serial_size=$current_size
-		serial_stable=0
-	fi
-	sleep 1
-done
 final_manifest_hash=$(sha256sum "$manifest_path" | cut -d ' ' -f 1)
 final_payload_hash=$(sha256sum "$payload_path" | cut -d ' ' -f 1)
 final_esp_image_hash=$(sha256sum "$esp_image" | cut -d ' ' -f 1)
@@ -357,182 +287,12 @@ if [ "$final_manifest_hash" != "$manifest_hash" ] \
 	printf 'QEMU integration manifest or payload changed while the guest was running\n' >&2
 	exit 1
 fi
-tee < "$serial_log"
-
-if [ -f "$timeout_marker" ]; then
-	printf 'exit_reason=timeout\n' >> "$run_dir/runner-terminal.txt"
-	printf 'QEMU integration timed out after %ss: log=%s\n' \
-		"$qemu_timeout" "$serial_log (streamed above)" >&2
-	exit 1
-fi
-if [ "${ZERO_QEMU_EXPECT_FATAL_STOP:-0}" = 1 ]; then
-	fatal_trigger=${ZERO_QEMU_FATAL_TRIGGER:-test: triggering fatal-stop probe}
-	fatal_panic=${ZERO_QEMU_FATAL_PANIC:-panic: test: fatal-stop probe}
-	if [ "$qemu_status" -ne 7 ]; then
-		printf 'QEMU fatal-stop probe returned status=%s (expected 7)\n' \
-			"$qemu_status" >&2
-		exit 1
-	fi
-	if ! grep -Fq "$fatal_trigger" "$serial_log" \
-			|| ! grep -Fq "$fatal_panic" "$serial_log"; then
-		printf 'QEMU fatal-stop probe did not reach the controlled panic\n' >&2
-		exit 1
-	fi
-	if grep -q 'fatal-stop incomplete' "$serial_log"; then
-		printf 'QEMU fatal-stop probe did not stop every started remote CPU\n' >&2
-		exit 1
-	fi
-	if [ "${ZERO_QEMU_REQUIRE_FATAL_ACK:-1}" = 1 ] && ! grep -Fq \
-			'fatal-stop complete:' \
-			"$serial_log"; then
-		printf 'QEMU fatal-stop probe has no positive remote ACK evidence\n' >&2
-		exit 1
-	fi
-	printf 'exit_reason=controlled-fatal-pass\n' >> "$run_dir/runner-terminal.txt"
-	exit 0
-fi
-guest_dump_begin=$(grep -c 'boot_dump.v1 guest.begin ' \
-	"$serial_log" || true)
-guest_dump_end=$(grep -c 'boot_dump.v1 guest.end' \
-	"$serial_log" || true)
-if [ "$guest_dump_begin" -ne 1 ] || [ "$guest_dump_end" -ne 1 ]; then
-	printf 'QEMU integration requires one complete guest boot dump: begin=%s end=%s\n' \
-		"$guest_dump_begin" "$guest_dump_end" >&2
-	exit 1
-fi
-if [ "${ZERO_QEMU_REQUIRE_COMPLETE_TOPOLOGY:-0}" = 1 ]; then
-	topology=$(tr -d '\r' < "$serial_log" | awk '
-		/^\[ *[0-9][0-9]*\.[0-9][0-9]*\] boot_dump\.v1 guest\.topology / {
-			count++
-			for(i = 1; i <= NF; i++) {
-				if($i ~ /^described_cpus=/) described = substr($i, 16)
-				if($i ~ /^started_cpus=/) started = substr($i, 14)
-			}
-		}
-		END {
-			if(count != 1 || described !~ /^[0-9]+$/ || started !~ /^[0-9]+$/)
-				exit 1
-			print described, started
-		}') || {
-		printf 'QEMU integration requires exactly one valid guest topology record\n' >&2
-		exit 1
-	}
-	set -- $topology
-	if [ "$1" -ne "$qemu_smp" ] || [ "$2" -ne "$qemu_smp" ]; then
-		printf 'QEMU integration topology mismatch: requested=%s described=%s started=%s\n' \
-			"$qemu_smp" "$1" "$2" >&2
-		exit 1
-	fi
-fi
-if [ "$qemu_status" -ne 1 ]; then
-	printf 'QEMU integration returned unexpected debug-exit status=%s (expected 1)\n' \
-		"$qemu_status" >&2
-	exit 1
-fi
-complete_line=$(tr -d '\r' < "$serial_log" | awk '
-	{ sub(/^\[ *[0-9][0-9]*\.[0-9][0-9]*\] /, "") }
-	/^test: complete / { count++; line = $0 }
-	END {
-		if(count != 1) exit 1
-		print line
-	}') || {
-	printf 'QEMU integration requires exactly one test: complete line\n' >&2
-	exit 1
-}
-set -- $complete_line
-if [ "$#" -ne 11 ] || [ "$1" != test: ] || [ "$2" != complete ] \
-		|| [ "${11}" != PASS ]; then
-	printf 'QEMU integration has malformed or non-PASS complete line: %s\n' \
-		"$complete_line" >&2
-	exit 1
-fi
-iterations=${3#iterations=}
-executed=${4#executed=}
-skipped=${5#skipped=}
-failures=${6#failures=}
-pages=${7#pages=}
-cooperative_tlb=${8#cooperative_tlb=}
-seed=${9#seed=}
-inject=${10#inject=}
-case "$3 $4 $5 $6 $7 $8 $9 ${10}" in
-	iterations=*' executed='*' skipped='*' failures='*' pages='*/*' cooperative_tlb='*' seed='*' inject='*) ;;
-	*) printf 'QEMU integration complete fields are malformed: %s\n' "$complete_line" >&2; exit 1 ;;
-esac
-for value in "$iterations" "$executed" "$skipped" "$failures" \
-		"$cooperative_tlb" "$seed"; do
-	case $value in ''|*[!0-9]*) printf 'QEMU integration complete has non-numeric fields\n' >&2; exit 1 ;; esac
-done
-case $inject in ''|*[!0123456789abcdefABCDEF]*) printf 'QEMU integration complete has invalid inject mask\n' >&2; exit 1 ;; esac
-final_pages=${pages%/*}
-start_pages=${pages#*/}
-case "$final_pages $start_pages" in
-	*[!0-9\ ]*|' '*) printf 'QEMU integration complete has invalid pages\n' >&2; exit 1 ;;
-esac
-expected_total=$((expected_test_count * test_iterations))
-expected_inject=$(printf '%x' "$test_inject")
-if [ "$iterations" -ne "$test_iterations" ] \
-		|| [ $((executed + skipped)) -ne "$expected_total" ] \
-		|| [ "$failures" -ne 0 ] || [ "$final_pages" -ne "$start_pages" ] \
-		|| [ "$seed" -ne "$test_seed" ] || [ "$inject" != "$expected_inject" ]; then
-	printf 'QEMU integration complete metadata mismatch: expected iterations=%s total=%s failures=0 pages=N/N seed=%s inject=%s; got %s\n' \
-		"$test_iterations" "$expected_total" "$test_seed" "$expected_inject" \
-		"$complete_line" >&2
-	exit 1
-fi
-
-if [ "${11}" = PASS ]; then
-	pio_marker='test: phase5 COM2 IRQ3 mediated lifecycle verified'
-	phase5_skip="  [SKIP] iter=0 test=phase5_synthetic min_cpus=2 online_cpus=1"
-	if [ "${ZERO_QEMU_REQUIRE_PHASE5_MARKER:-0}" = 1 ] \
-			&& grep -Fq "$phase5_skip" "$serial_log"; then
-		if grep -Fq "$pio_marker" "$serial_log"; then
-			printf 'QEMU integration emitted phase5 marker for a skipped test\n' >&2
-			exit 1
-		fi
-	elif [ "${ZERO_QEMU_REQUIRE_PHASE5_MARKER:-0}" = 1 ] \
-			&& ! grep -Fq "$pio_marker" "$serial_log"; then
-		printf 'QEMU integration did not verify mediated COM2 IRQ3 lifecycle\n' >&2
-		exit 1
-	fi
-	if [ "${ZERO_QEMU_REQUIRE_NO_SKIPS:-0}" = 1 ] && [ "$skipped" -ne 0 ]; then
-		printf 'QEMU integration completed with skipped tests\n' >&2
-		exit 1
-	fi
-	if [ "${ZERO_QEMU_REQUIRE_SKIPS:-0}" = 1 ] && [ "$skipped" -eq 0 ]; then
-		printf 'QEMU integration expected explicit topology skips but recorded none\n' >&2
-		exit 1
-	fi
-	if [ -n "${ZERO_QEMU_EXPECTED_SKIP_NAMES:-}" ]; then
-		expected_skips="$run_dir/expected-skips"
-		actual_skips="$run_dir/actual-skips"
-		printf '%s\n' "$ZERO_QEMU_EXPECTED_SKIP_NAMES" | tr ',' '\n' \
-			| awk '{ printf "  [SKIP] iter=0 test=%s min_cpus=2 online_cpus=1\n", $0 }' \
-			| sort > "$expected_skips"
-		tr -d '\r' < "$serial_log" \
-			| awk '
-				{ sub(/^\[ *[0-9][0-9]*\.[0-9][0-9]*\] /, "") }
-				/^  \[SKIP\] / { print }
-			' | sort > "$actual_skips"
-		if ! cmp -s "$expected_skips" "$actual_skips"; then
-			printf 'QEMU integration topology skip names/count do not match expectation\n' >&2
-			printf 'expected skips:\n' >&2
-			tee < "$expected_skips" >&2
-			printf 'actual skips:\n' >&2
-			tee < "$actual_skips" >&2
-			exit 1
-		fi
-	fi
-	if [ -n "${ZERO_QEMU_REQUIRED_LOG:-}" ] \
-			&& ! grep -Fq "$ZERO_QEMU_REQUIRED_LOG" "$serial_log"; then
-		printf 'QEMU integration did not exercise required path: %s\n' \
-			"$ZERO_QEMU_REQUIRED_LOG" >&2
-		exit 1
-	fi
-	printf 'QEMU integration profile %s: PASS tests_per_iteration=%s iterations=%s executed=%s skipped=%s\n' \
-		"$test_profile" "$expected_test_count" "$iterations" "$executed" "$skipped"
-	printf 'exit_reason=pass\n' >> "$run_dir/runner-terminal.txt"
-	exit 0
-fi
-printf 'QEMU integration failed: host status=%s, log=%s\n' \
-	"$qemu_status" "$serial_log (printed above)" >&2
-exit 1
+python3 tools/scaffold/integration_oracle.py \
+	--serial "$serial_log" \
+	--terminal "$run_dir/runner-terminal.txt" \
+	--timeout-marker "$timeout_marker" \
+	--qemu-status "$qemu_status" \
+	--expected-test-count "$expected_test_count" \
+	--qemu-smp "$qemu_smp" \
+	--timeout-seconds "$qemu_timeout"
+exit $?

@@ -172,6 +172,8 @@ fi
 {
 	printf 'schema=scaffold.runner.v1\n'
 	printf 'kind=production\nprofile=%s\n' "$profile"
+	printf 'run_spec_identity=%s\n' "${SCAFFOLD_RUN_SPEC_IDENTITY:-legacy-unbound}"
+	printf 'artifact_set_identity=%s\n' "${SCAFFOLD_ARTIFACT_SET_IDENTITY:-legacy-unbound}"
 	printf 'ovmf_path=%s\n' "$ovmf_path"
 	printf 'ovmf_sha256=%s\n' "$(sha256sum "$ovmf_path" | awk '{print $1}')"
 	printf 'efi_path=%s\nefi_sha256=%s\n' "$efi_path" "$actual_hash"

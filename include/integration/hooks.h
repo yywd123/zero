@@ -23,7 +23,3 @@ void integration_test_device_residency_enter(struct thread *owner_thread,
 void integration_test_device_residency_leave(void);
 uint32_t integration_test_device_residency_cpu(void);
 uint64_t integration_test_device_residency_generation(void);
-#if ZERO_DEVICE_V1_REGRESSION
-void integration_test_device_regression_synthetic_accept(struct process *process,
-	uint64_t proposal_handle, bool consumed);
-#endif
