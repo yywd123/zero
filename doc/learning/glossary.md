@@ -137,6 +137,108 @@
 <dd>x86_64 的 5 级页表扩展。当前 Zero 暂时只支持 4 级分页（48-bit 虚拟地址）。如果固件以 LA57 启动，会立即 panic。</dd>
 </dl>
 
+## 能力与对象模型
+
+<dl>
+<dt>capability（能力）</dt>
+<dd>进程对内核对象（kobject）的引用条目，由 rights、generation 和 slot 状态组成（<code>capability_entry_t</code>，<code>include/kernel/capability.h:74</code>）。用户侧只持有 handle；对象类型、rights 和 flags 永远从内核 table entry 读取，不能相信用户提供的位。</dd>
+
+<dt>handle（句柄）</dt>
+<dd>用户侧对 capability 的引用，由 slot 和 generation 组成。<code>CAP_HANDLE_INVALID=0</code>。slot 是 32-bit ABI，当前表只开放 <code>CAP_TABLE_MAX_SLOTS</code> 个；generation 防止旧 handle 复用命中新对象。</dd>
+
+<dt>rights（权限位）</dt>
+<dd>capability 条目里的 <code>uint64_t</code> 权限掩码。按对象类型解释的 symbolic rights，例如 <code>ZERO_EXPERIMENTAL_CONSTRUCTION_PROCESS_RIGHT_WAIT</code>。</dd>
+
+<dt>kobject（内核对象）</dt>
+<dd>capability 可引用对象的公共生命周期头（<code>include/kernel/kobject.h:56</code>）。包含 type、<code>strong_refs</code>、lifecycle、release 回调和 retire 队列指针。<code>strong_refs</code> 只保证对象内存仍存在，具体操作还要检查 lifecycle。</dd>
+
+<dt>last-put（最后一个引用释放）</dt>
+<dd><code>strong_refs</code> 从 1 归零的时刻。release 不能在调用栈内直接执行，必须把对象挂入 retire 队列，在无 ranked lock 的 reaper 安全点统一析构。<code>kobject.c:96</code> 对"在 ranked lock 上下文里 last-put"直接 panic。这是全项目最重要的一条引用计数不变量。</dd>
+
+<dt>retire queue（退役队列）</dt>
+<dd>last-put 后对象挂入的延迟析构队列。kobject、process、wait 各有 typed 队列，由 reaper 按 budget 有界回收（<code>kobject_reap</code>）。进入队列前检查 <code>retire_queued</code> 防重复退役。</dd>
+
+<dt>reaper（回收器）</dt>
+<dd>在 scheduler/idle 安全点执行物理析构的机制。与"deferred reaper"词条互补：这里强调它必须运行在无 ranked lock 上下文，且按预算分批执行，不能在中断/锁路径内做完整析构。</dd>
+
+<dt>lifecycle（对象生命周期）</dt>
+<dd>kobject 的 <code>KOBJECT_LIVE</code> / <code>KOBJECT_CLOSING</code> / <code>KOBJECT_DEAD</code> 状态。<code>kobject_try_get_live()</code> 只允许在 LIVE 阶段开始的 operation 取得引用；<code>kobject_begin_close()</code> 原子发布 LIVE→CLOSING，之后新操作返回 <code>-EPIPE</code>，已有引用仍可安全完成。</dd>
+
+<dt>ownership（所有权，注意三义）</dt>
+<dd>(1) CPU ownership：<code>running_cpu</code> 占有该 thread 的内核栈，见 <code>include/kernel/sched.h:7</code> 的不变量注释；(2) capability ownership：<code>capability_detach</code> 携带的 operation reference 和已脱离的 derivation 在 <code>capability_detach_release()</code> 之前一直有效；(3) 引用交接：last-put 把对象所有权交给 process/typed reaper。看到"ownership"时先确认是哪一层。</dd>
+
+<dt>epoch（世代，注意多义）</dt>
+<dd>指"不兼容变更的世代"。主要用法：(1) ABI epoch——experimental 接口不兼容修改必须推进，消费者必须一起迁移，见 <code>doc/abi/lifecycle.md:62</code>；(2) Device scan/resource epoch——<code>include/zero/experimental/device.h</code> 里描述符的 epoch 字段；(3) Registry/stream epoch。epoch 与 generation 的区别：epoch 是跨代不兼容的标记，generation 是同代内防复用的计数。</dd>
+
+<dt>generation（代，注意四义）</dt>
+<dd>(1) capability slot generation——防 ABA 和 handle 复用，slot RETIRED 后进程生命周期内永久停用；(2) registry/endpoint publication generation；(3) wait-token generation；(4) TLB 页表 generation。必须按上下文区分，不能混用。</dd>
+
+<dt>capability escrow（能力托管）</dt>
+<dd>capability 层拥有、对 transport 隐藏内部布局的有界 authority 暂存对象（<code>cap_escrow_t</code>）。见本表"Capability托管对象"词条；transport（如 endpoint）只持有不透明强引用，发布/接收细节由 capability 层管理。</dd>
+
+<dt>Native Image（原生镜像）</dt>
+<dd>Experimental Device ABI epoch 1 的初始化镜像接口（<code>include/zero/experimental/native_image.h</code>）。production child 以 flat 镜像形式 bootstrap，Wire V1 定义字节格式，见 <code>doc/abi/experimental/native-image.md</code>。</dd>
+</dl>
+
+## 设备、发布与服务
+
+<dl>
+<dt>personality（人格 / 构建变体）</dt>
+<dd>同一内核源码的构建变体，决定 artifact 目录、静态 Gate 和 smoke 预期（<code>scaffold.toml</code> 的 <code>personality = "production"/"integration"</code>）。production 下再分 generic 与 q35-acceptance 两种 init profile，各自有独立 artifact 与归档 identity。</dd>
+
+<dt>device claim（设备声明事务）</dt>
+<dd>把设备资源（PIO/MMIO/IRQ）授权给目标进程的状态机事务（<code>include/kernel/device_claim.h</code>）：BUILDING → PREPARED → COMMITTING → COMMITTED（或 ABORTED）→ REVOKING → TERMINAL_RELEASED / TERMINAL_QUARANTINED / TERMINAL_REMOVED。提案有 TTL，提交通过 capability publication 安装进目标进程。</dd>
+
+<dt>device profile（声明画像）</dt>
+<dd>claim 事务要求的资源快照：required/optional resource、类型（PIO=1/MMIO=2/IRQ=3）、cache type、expiry 和 risk kind。第一 epoch 只支持 REQUIRED。</dd>
+
+<dt>publication（发布）</dt>
+<dd>claim 结果通过 <code>capability_publication_reservation_set_t</code> 把新 capability 安装进目标进程的表；用预留 slot + 原子切换避免中途可见半安装状态。</dd>
+
+<dt>lease（租约）</dt>
+<dd>userspace 概念（无内核头文件定义）：Registry/endpoint 在 publish 时向 endpoint 请求的临时 authority（如 <code>user/service/registry_backend.c</code> 的 <code>endpoint_plan_request</code>）。租约在计划/发布期间有效，失败即释放。</dd>
+
+<dt>Registry（注册表服务）</dt>
+<dd>experimental epoch 1 服务接口（<code>doc/abi/experimental/registry.md</code>），提供 backend/actor 的 publish、resolve、plan 和 lease 语义，Wire V1 字节格式。backend 与 actor 是分离的 host 单元。</dd>
+
+<dt>spawn（派生）</dt>
+<dd>构造进程/线程的 userspace 服务层（<code>src/service/spawn.c</code>），校验 cap_install 的 object type 与 source，禁止普通进程安装越界类型。</dd>
+</dl>
+
+## 验证与构建（Scaffold）
+
+<dl>
+<dt>BuildSpec / RunSpec / ReleaseSpec / ImageSpec</dt>
+<dd><code>scaffold.toml</code> 里的 profile 模型：BuildSpec 描述构建的 make 输入与产物；RunSpec 描述 QEMU 测试的 seed/iterations/inject/profile；ReleaseSpec 描述有序 Release 步骤（Check/Build/Debug/production-artifacts/production-smoke）；ImageSpec 描述测试 boot media。TOML 是唯一人工配置源，JSON 只是派生结果。</dd>
+
+<dt>build identity / content identity</dt>
+<dd>BuildResult 的不可变标识：包含 Git commit、tracked diff、untracked 内容、compiler、mode、配置和 artifact hash。Debug 的 <code>ensure/reuse/never</code> 策略据此拒绝 stale 或内容不匹配的复用。</dd>
+
+<dt>ProductionArtifactSet（归档集）</dt>
+<dd>内容寻址归档目录（<code>output/scaffold-releases/&lt;identity&gt;/</code>），包含 libzero.so、zero.efi、production init 和 OVMF identity。generic 与 q35-acceptance 各自独立，receipt 同时绑定两者。</dd>
+
+<dt>runner receipt（运行回执）</dt>
+<dd>guest 运行结束后 shell runner 发布的 key=value 契约（<code>runner-receipt.txt</code> + <code>runner-terminal.txt</code>），绑定 run_spec/artifact_set identity、ovmf/efi/esp hash、qemu 版本和 terminal 状态。strict parser 对 missing/duplicate/unknown 一律 fail closed。</dd>
+
+<dt>integration oracle（集成判定器）</dt>
+<dd>Python 侧对 serial 输出做协议判定：boot dump 完整性、completion 行、fatal-stop 触发与 ACK、expected test count 与 skip 集合。判断结果不靠 shell grep 猜测。</dd>
+
+<dt>boot dump（boot_dump.v1）</dt>
+<dd>guest 启动期打印的结构化环境证据（CPU/内存/ACPI/IOMMU/PCI），runner 与 oracle 用它核对"被测环境确实是请求的配置"。</dd>
+
+<dt>marker（精确标记）</dt>
+<dd>serial 里需要精确计数的字符串（如 <code>zero: production init ready</code>）。production smoke 对每个 marker 要求精确次数，COM2/VGA claim 有独立 marker 集。</dd>
+
+<dt>inject mask（注入掩码）</dt>
+<dd>故障注入位图，如 interleaving(mask 7)、phase4 fault、fatal-stop(2147483648)。不同 Gate 的 mask 语义不同，不能把调度 pause 当作真实资源错误。</dd>
+
+<dt>exact-hash smoke</dt>
+<dd>production smoke 必须对"将被归档的 EFI"的精确 SHA-256 运行，不能拿默认构建路径的产物替代；归档 identity、step result 和 runner receipt 三者 hash 一致才 PASS。</dd>
+
+<dt>TCG / KVM</dt>
+<dd>QEMU 的两种加速方式。正式 release 固定 <code>ZERO_QEMU_ACCEL=tcg</code>；KVM 只用于非正式本机压力，ambient 环境不能改变归档 Gate 的执行语义。</dd>
+</dl>
+
 ## 其他
 
 <dl>
@@ -149,3 +251,26 @@
 <dt>MMIO（内存映射输入输出）</dt>
 <dd>把设备寄存器或设备显存映射到处理器地址空间后，通过普通load/store指令访问的I/O方式。MMIO页面不是普通RAM，需要独立的authority、cache type、执行权限和撤销规则。</dd>
 </dl>
+
+## 实现命名速查（反向对照）
+
+正向词条按"概念 → 英文 → 代码"排列；本节反向按"实现命名 → 概念 + 文档"排列，
+用于从代码符号或 panic 文案反查它在讲什么。命名规范见
+`doc/engineering/README.md` 的"命名与术语"。
+
+| 实现命名 | 概念 | 文档 / 头文件 |
+|---|---|---|
+| `kobject_put` / `kobject_try_get` | 引用计数、last-put | `include/kernel/kobject.h`；`src/kernel/kobject.c:90` |
+| `kobject_try_get_live` / `kobject_begin_close` | lifecycle 线性化（LIVE/CLOSING/DEAD） | `include/kernel/kobject.h:74-79` |
+| `kobject_reap` / `retire_next` / `retire_queued` | retire 队列、reaper 安全点 | `include/kernel/kobject.h:61-63`；`src/kernel/kobject.c:103` |
+| `strong_refs` | 强引用计数（只保内存存活） | `include/kernel/kobject.h:58` |
+| `capability_entry_t` / `capability_table_t` | capability 条目 / 进程能力表 | `include/kernel/capability.h:74,92` |
+| `cap_handle_t` | handle（slot+generation） | `include/kernel/capability.h:53` |
+| `cap_escrow_t` / `cap_escrow_receive_cookie_t` | 能力托管对象、接收 cookie | `include/kernel/capability.h:57,115` |
+| `cap_slot_state_t`（FREE/OCCUPIED/RESERVED/RETIRED） | slot 状态机、防复用 | `include/kernel/capability.h:66-72` |
+| `running_cpu` / `THREAD_CPU_NONE` | CPU ownership 不变量 | `include/kernel/sched.h:7-13,33` |
+| `thread_t` | 用户线程的内核记录 | `include/kernel/sched.h`；`doc/learning/scheduler.md` |
+| `wait_operation` / `wait_operation_create` | 等待操作（wait token 关联） | `include/kernel/wait_operation.h` |
+| `device_claim_transaction_t` | 设备声明事务状态机 | `include/kernel/device_claim.h:28` |
+| `zero_experimental_native_image_t` | Native Image（epoch 1） | `include/zero/experimental/native_image.h`；`doc/abi/experimental/native-image.md` |
+| `personality`（production/integration） | 构建变体 | `scaffold.toml`；`tools/scaffold/config.py` |

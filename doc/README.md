@@ -38,6 +38,7 @@ experimental namespace。
 - 文档与实现双向约束：`engineering/document-centered-development.md`
 - Scaffold构建与调试框架：`engineering/build-test-framework.md`
 - 代码与文档 Review 规范：`engineering/review-standard.md`
+- 单人维护指南：`engineering/maintenance-guide.md`
 - 当前实现契约：`implementation/README.md`
 - 构建与硬件 Gate：`gates/README.md`
 - 学习顺序：`learning/`
