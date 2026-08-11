@@ -127,9 +127,120 @@ def _enabled(name: str, default: bool = False) -> bool:
     return os.environ.get(name, "1" if default else "0") == "1"
 
 
+def _single_record(text: str, prefix: str) -> str:
+    records = [line for line in text.splitlines() if line.startswith(prefix)]
+    if len(records) != 1:
+        raise OracleError(f"controlled fatal-stop record is not unique: {prefix}")
+    return records[0]
+
+
+def _hex_field(value: str) -> int:
+    if len(value) != 16 or any(character not in "0123456789abcdef" for character in value):
+        raise OracleError("record contains a non-canonical hex field")
+    return int(value, 16)
+
+
 def _append_terminal(path: Path, reason: str) -> None:
     with path.open("a", encoding="utf-8") as stream:
         stream.write(f"exit_reason={reason}\n")
+
+
+def evaluate_fatal(text: str, qemu_status: int, trigger: str, panic: str,
+        require_ack: bool, expected_targets: int | None = None) -> None:
+    if qemu_status != 7:
+        raise OracleError("controlled fatal-stop QEMU status is not panic")
+    if trigger not in text:
+        raise OracleError("controlled fatal-stop trigger is missing")
+    envelope_begin = "zero.fatal.envelope.v1 begin reason=panic"
+    envelope_end = "zero.fatal.envelope.v1 end"
+    begin_position = text.rfind(envelope_begin)
+    end_position = text.rfind(envelope_end)
+    if begin_position < 0 or end_position < begin_position:
+        raise OracleError("controlled fatal-stop envelope is missing")
+    envelope = text[begin_position:end_position + len(envelope_end)]
+    if envelope.count(panic) != 1:
+        raise OracleError("controlled fatal-stop panic owner is not unique")
+    ordered_markers = (
+        envelope_begin,
+        "zero.fatal.panic.v1 begin",
+        "zero.fatal.panic.v1 end",
+        "zero.fatal.stack.v1 begin",
+        "zero.fatal.stack.v1 end",
+        "zero.fatal.stop.v1",
+        "zero.fatal.ring.v1 begin",
+        "zero.fatal.ring.v1 end",
+        envelope_end,
+    )
+    positions = []
+    for marker in ordered_markers:
+        if envelope.count(marker) != 1:
+            raise OracleError(f"controlled fatal-stop module is not unique: {marker}")
+        positions.append(envelope.index(marker))
+    if positions != sorted(positions):
+        raise OracleError("controlled fatal-stop modules are out of order")
+
+    stop_record = _single_record(envelope, "zero.fatal.stop.v1 ")
+    stop_fields = _fields(stop_record.split()[1:])
+    required_stop_fields = {
+        "targets", "acknowledgements", "stop_available", "delivery_failed", "status",
+    }
+    if set(stop_fields) != required_stop_fields:
+        raise OracleError("controlled fatal-stop record fields do not match schema")
+    try:
+        targets = _hex_field(stop_fields["targets"])
+        acknowledgements = _hex_field(stop_fields["acknowledgements"])
+        stop_available = _hex_field(stop_fields["stop_available"])
+        delivery_failed = _hex_field(stop_fields["delivery_failed"])
+    except KeyError as error:
+        raise OracleError("controlled fatal-stop record is missing a field") from error
+    complete = delivery_failed == 0 and acknowledgements == targets
+    if acknowledgements > targets or stop_available not in (0, 1) \
+            or delivery_failed not in (0, 1):
+        raise OracleError("controlled fatal-stop record contains invalid values")
+    if stop_fields["status"] != ("complete" if complete else "incomplete"):
+        raise OracleError("controlled fatal-stop status contradicts its counters")
+
+    ring_record = _single_record(envelope, "zero.fatal.ring.v1 begin ")
+    ring_fields = _fields(ring_record.split()[2:])
+    required_ring_fields = {
+        "status", "encoding", "commit_sequence", "total_bytes", "rotations",
+        "available_bytes", "copied_bytes",
+    }
+    if set(ring_fields) != required_ring_fields:
+        raise OracleError("controlled fatal ring fields do not match schema")
+    if ring_fields["status"] not in ("ok", "writer-active", "changed"):
+        raise OracleError("controlled fatal ring status is invalid")
+    if ring_fields["encoding"] != "hex":
+        raise OracleError("controlled fatal ring payload is not safely encoded")
+    try:
+        commit_sequence = _hex_field(ring_fields["commit_sequence"])
+        total_bytes = _hex_field(ring_fields["total_bytes"])
+        rotations = _hex_field(ring_fields["rotations"])
+        available_bytes = _hex_field(ring_fields["available_bytes"])
+        copied_bytes = _hex_field(ring_fields["copied_bytes"])
+    except KeyError as error:
+        raise OracleError("controlled fatal ring byte count is invalid") from error
+    if copied_bytes > available_bytes or available_bytes > total_bytes:
+        raise OracleError("controlled fatal ring byte counts are inconsistent")
+    if ring_fields["status"] != "ok" and copied_bytes:
+        raise OracleError("unavailable controlled fatal ring carries payload data")
+    payload_begin = envelope.index("\n", envelope.index(ring_record)) + 1
+    payload_end = envelope.index("zero.fatal.ring.v1 end", payload_begin)
+    payload = "".join(envelope[payload_begin:payload_end].split())
+    if any(character not in "0123456789abcdef" for character in payload):
+        raise OracleError("controlled fatal ring payload contains non-hex data")
+    if len(payload) != copied_bytes * 2:
+        raise OracleError("controlled fatal ring payload length does not match metadata")
+
+    if "fatal-stop incomplete" in envelope:
+        raise OracleError("controlled fatal-stop did not stop every target CPU")
+    if require_ack:
+        if not stop_available or targets == 0 or not complete:
+            raise OracleError("controlled fatal-stop did not acknowledge every target CPU")
+        if expected_targets is not None and targets != expected_targets:
+            raise OracleError("controlled fatal-stop target count does not match profile")
+        if envelope.count("fatal-stop complete:") != 1:
+            raise OracleError("controlled fatal-stop completion record is not unique")
 
 
 def main(argv: list[str] | None = None) -> int:
@@ -153,10 +264,10 @@ def main(argv: list[str] | None = None) -> int:
             text = arguments.serial.read_text(encoding="utf-8", errors="replace")
             trigger = os.environ.get("ZERO_QEMU_FATAL_TRIGGER", "test: triggering fatal-stop probe")
             panic = os.environ.get("ZERO_QEMU_FATAL_PANIC", "panic: test: fatal-stop probe")
-            if arguments.qemu_status != 7 or trigger not in text or panic not in text \
-                    or "fatal-stop incomplete" in text \
-                    or (_enabled("ZERO_QEMU_REQUIRE_FATAL_ACK", True) and "fatal-stop complete:" not in text):
-                raise OracleError("controlled fatal-stop evidence is incomplete")
+            expected_targets_text = os.environ.get("ZERO_QEMU_EXPECTED_FATAL_TARGETS")
+            expected_targets = int(expected_targets_text) if expected_targets_text else None
+            evaluate_fatal(text, arguments.qemu_status, trigger, panic,
+                _enabled("ZERO_QEMU_REQUIRE_FATAL_ACK", True), expected_targets)
             _append_terminal(arguments.terminal, "controlled-fatal-pass")
             return 0
         result = evaluate(

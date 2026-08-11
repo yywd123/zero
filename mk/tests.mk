@@ -318,14 +318,15 @@ run-qemu-fatal-stop:
 	@$(MAKE) run-qemu-integration-variant QEMU_INTEGRATION_TEST=1 \
 		QEMU_TEST_SEED=1 QEMU_TEST_ITERATIONS=1 \
 		QEMU_TEST_INJECT_MASK=2147483648 \
-		ZERO_QEMU_EXPECT_FATAL_STOP=1
+		ZERO_QEMU_EXPECT_FATAL_STOP=1 ZERO_QEMU_EXPECTED_FATAL_TARGETS=3
 
 run-qemu-partial-ap-fatal-stop:
 	@ZERO_QEMU_FATAL_TRIGGER='test: triggering partial AP startup fatal-stop probe' \
 		ZERO_QEMU_FATAL_PANIC='panic: test: injected partial AP startup failure' \
 		$(MAKE) run-qemu-integration-variant QEMU_INTEGRATION_TEST=1 \
 		QEMU_TEST_SEED=1 QEMU_TEST_ITERATIONS=1 \
-		QEMU_TEST_INJECT_MASK=128 ZERO_QEMU_EXPECT_FATAL_STOP=1
+		QEMU_TEST_INJECT_MASK=128 ZERO_QEMU_EXPECT_FATAL_STOP=1 \
+		ZERO_QEMU_EXPECTED_FATAL_TARGETS=1
 
 run-qemu-ahci-quiesce-fatal-stop:
 	@ZERO_QEMU_FATAL_TRIGGER='ahci-test: injecting persistent skipped-device quiesce failure' \

@@ -99,6 +99,12 @@
 - 启动基础审计已完成当前计划范围：early direct map只映射firmware实际present页，完整同属性2 MiB范围使用PMD、部分
   范围使用4 KiB PTE、物理洞保持not-present；AP trampoline在第一次普通C调用前建立CR0/CR4、x87/MXCSR和terminal
   early IDT；fatal NMI/#DF/#MC入口在进入受限C闭包前规范化kernel GS。
+- AP trampoline权限生命周期现在显式为`RWX during startup -> RX after all AP ready`。临时GDT、early IDT和
+  bootstrap code共享的identity/direct-map leaf在INIT/SIPI及逐核ready期间保持可写；最后一个可用AP ready后，
+  BSP清除write、保留execute，并向所有`CPU_STARTED` CPU失效低地址及高半alias TLB entry。
+- Scaffold Integration Debug现支持`--accel`、`--cpu`、`--smp`和`--qemu-timeout` typed override；
+  显式值进入`run_overrides`、resolved RunSpec identity和rerun argv，非integration runner拒绝覆盖。常用KVM
+  预实机组合已登记为`qemu-kvm-host-smp4`、`qemu-kvm-host-smp8`和`qemu-kvm-host-no-vmx-smp8`。
 - 普通xAPIC ICR transaction现在以本CPU IRQ-disable边界覆盖旧pending等待、ICR high/low写入和本次完成等待。硬件IRQ
   unregister后的vector与IRQ entry在本次启动中永久quarantine；从未成功安装route的reservation才允许cancel回收，避免
   LAPIC IRR/ISR中的旧delivery跨epoch命中新handler。动态vector容量耗尽明确返回`-ENOSPC`。
@@ -125,6 +131,18 @@
   已确认目标见`doc/roadmap/principles.md`和`doc/roadmap/observability.md`：删除kernel console，
   `printk`/受限`DEBUG_WRITE`只写kernel ring；正常串口发布由用户态UART与observability service负责；
   COM1只在不可恢复终态由唯一fatal owner停止其他CPU后接管，用于所有build的primary/secondary dump。
+- Fatal COM1迁移第一批已经实现：APIC stop不再写串口，fatal state使用`PREPARING -> STOPPING ->
+  TERMINAL`发布；远端NMI通过per-CPU CAS至多ACK一次并直接halt。panic、普通CPL0 exception和
+  IST fatal入口都在任何串口输出前选owner并停止远端，owner随后重新初始化COM1。普通exception
+  record已修正CPL0 RSP并增加CR3、RBP和完整GPR；fatal oracle要求trigger、panic owner及complete
+  marker各恰好一次。Release四核、partial-AP x2APIC/xAPIC及普通xAPIC路径均已通过。
+- Fatal dump现按模块独立版本化：`envelope.v1`包裹`panic/exception/ist.v1`、`stack.v1`、
+  `stop.v1`和`ring.v1`，Scaffold fatal oracle要求各关键section恰好一个begin/end。panic与普通
+  kernel exception在current thread、BSP bootstrap或IST已知stack bounds内执行最多32帧、单帧
+  跨度不超过4 KiB的frame-pointer回溯；BSP guarded stack已发布到per-CPU状态。当前byte ring
+  使用odd/even commit generation及原子byte access，fatal reader不取`log_lock`，稳定时将最后
+  4 KiB按hex编码并附带commit、total bytes、rotation metadata；遇到active writer或generation
+  变化只标记section不可用。Fatal stop为每个目标发布per-CPU target bit，只有定向目标能计入ACK。
 
 - 项目仍处于 pre-production 打地基阶段，尚未承诺正式原生 ABI 兼容。已确认允许跨 Phase 3、Phase 4
   和 Phase 5 激进重置 syscall、rights、object type、descriptor、handle workflow 和 runtime API，以安全、

@@ -26,6 +26,45 @@ def register_cli_argparser(subcommands) -> None:
     debug_parser.add_argument("-P", "--build-policy", choices=("ensure", "reuse", "never"), default=None)
     debug_parser.add_argument("--output", choices=("live", "on-failure", "quiet"), default="live")
     debug_parser.add_argument("--image-result", type=Path, default=None)
+    debug_parser.add_argument("--accel", choices=("tcg", "kvm"), default=None)
+    debug_parser.add_argument("--cpu", default=None)
+    debug_parser.add_argument("--smp", type=int, default=None)
+    debug_parser.add_argument("--qemu-timeout", type=int, default=None)
+
+
+def resolve_run_spec(profile: str, debug_profile: dict[str, object],
+        argument: argparse.Namespace) -> tuple[dict[str, object] | None, dict[str, object]]:
+    overrides: dict[str, object] = {}
+    for argument_name, run_key in (
+        ("accel", "qemu_accel"),
+        ("cpu", "qemu_cpu"),
+        ("smp", "qemu_smp"),
+        ("qemu_timeout", "qemu_timeout_seconds"),
+    ):
+        value = getattr(argument, argument_name, None)
+        if value is not None:
+            overrides[run_key] = value
+    run = debug_profile.get("run")
+    if not overrides:
+        return (dict(run) if isinstance(run, dict) else None), overrides
+    if debug_profile.get("kind") != "integration" or not isinstance(run, dict):
+        raise config.ConfigError(
+            f"debug.{profile} does not accept QEMU RunSpec overrides"
+        )
+    resolved = dict(run)
+    resolved.update(overrides)
+    return config.normalize_debug_run(profile, resolved), overrides
+
+
+def append_run_overrides(argv: list[str], overrides: dict[str, object]) -> None:
+    for run_key, option in (
+        ("qemu_accel", "--accel"),
+        ("qemu_cpu", "--cpu"),
+        ("qemu_smp", "--smp"),
+        ("qemu_timeout_seconds", "--qemu-timeout"),
+    ):
+        if run_key in overrides:
+            argv.extend((option, str(overrides[run_key])))
 
 def run(argument : argparse.Namespace) -> int:
     profile = argument.profile
@@ -33,6 +72,11 @@ def run(argument : argparse.Namespace) -> int:
 
     try:
         debug_profile = config.debug_profile(profile)
+    except config.ConfigError as error:
+        print(f"debug: {error}")
+        return 1
+    try:
+        run_spec, run_overrides = resolve_run_spec(profile, debug_profile, argument)
     except config.ConfigError as error:
         print(f"debug: {error}")
         return 1
@@ -75,7 +119,6 @@ def run(argument : argparse.Namespace) -> int:
     command = list(runner)
     private_esp = result_dir / "esp"
     environment = common.controlled_environment()
-    run_spec = debug_profile.get("run")
     if isinstance(run_spec, dict):
         environment.update({
             "ZERO_QEMU_TEST_PROFILE": str(run_spec["profile"]),
@@ -96,6 +139,7 @@ def run(argument : argparse.Namespace) -> int:
             "ZERO_QEMU_FATAL_TRIGGER": str(run_spec["fatal_trigger"]),
             "ZERO_QEMU_FATAL_PANIC": str(run_spec["fatal_panic"]),
             "ZERO_QEMU_REQUIRE_FATAL_ACK": "1" if run_spec["require_fatal_ack"] else "0",
+            "ZERO_QEMU_EXPECTED_FATAL_TARGETS": str(run_spec["expected_fatal_targets"]),
         })
     run_spec_identity = common.value_identity(run_spec) if isinstance(run_spec, dict) else None
     if run_spec_identity:
@@ -178,7 +222,9 @@ def run(argument : argparse.Namespace) -> int:
     if isinstance(run_spec, dict):
         debug_inputs["run_spec_identity"] = run_spec_identity
         debug_inputs["artifact_set_identity"] = environment.get("SCAFFOLD_ARTIFACT_SET_IDENTITY")
+        debug_inputs["run_overrides"] = run_overrides
     rerun_argv = ["./scaffold", "debug", profile, "--build-policy", "ensure"]
+    append_run_overrides(rerun_argv, run_overrides)
     image_result_argument = getattr(argument, "image_result", None)
     if image_result_argument is not None:
         rerun_argv.extend(("--image-result", str(image_result_argument)))
@@ -192,6 +238,8 @@ def run(argument : argparse.Namespace) -> int:
         "build_result": str(build_result_path.relative_to(common.REPO_ROOT)) if build_result_path else None,
         "run_spec": run_spec,
         "run_spec_identity": run_spec_identity,
+        "run_overrides": run_overrides,
+        "run_overrides_identity": common.value_identity(run_overrides) if run_overrides else None,
         "artifact_set_identity": environment.get("SCAFFOLD_ARTIFACT_SET_IDENTITY"),
         "image_result": environment.get("SCAFFOLD_IMAGE_RESULT"),
         "prepared_manifest": str(prepare_manifest.relative_to(common.REPO_ROOT)) if prepare_manifest else None,
@@ -199,6 +247,8 @@ def run(argument : argparse.Namespace) -> int:
         "status": "RUNNING",
         "started_at": common.utc_now(),
         "repository": common.git_identity(),
+        "host": common.host_identity()
+        if isinstance(run_spec, dict) and run_spec.get("qemu_accel") == "kvm" else None,
         "command": command,
         "log": str(log_path.relative_to(common.REPO_ROOT)),
         "evidence_directory": str(evidence_dir.relative_to(common.REPO_ROOT)),
@@ -209,7 +259,10 @@ def run(argument : argparse.Namespace) -> int:
         "rerun": common.shell_command(rerun_argv),
     }
     common.write_json(result_dir / "manifest.json", manifest)
-    print(f"debug {profile}: starting", flush=True)
+    override_summary = "" if not run_overrides else " overrides=" + ",".join(
+        f"{key}={value}" for key, value in run_overrides.items()
+    )
+    print(f"debug {profile}: starting{override_summary}", flush=True)
     try:
         command_result = common.run_command(
             command, log_path=log_path, execution_timeout=int(debug_profile["timeout_seconds"]), output_mode=output_mode,

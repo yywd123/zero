@@ -26,11 +26,16 @@ DebugTransaction   建立运行环境并观察、保存和分析现场
 ```sh
 ./scaffold build [profile] [--mode debug|release] [--cc COMPILER]
 ./scaffold check
-./scaffold debug <profile>
+./scaffold debug <profile> [--accel tcg|kvm] [--cpu MODEL] [--smp COUNT]
 ```
 
 Debug build policy同时提供`-P ensure|reuse|never`和`--build-policy`完整形式。Build、Check和Debug统一支持
 `--output live|on-failure|quiet`；输出模式只控制终端view，raw log始终保存。
+
+Integration Debug允许对`qemu_accel`、`qemu_cpu`、`qemu_smp`和`qemu_timeout_seconds`做typed CLI
+override。Override只用于单变量调查：Scaffold在profile继承完成后应用、重新执行完整RunSpec校验，并把
+显式字段记录到`run_overrides`、resolved `run_spec_identity`和rerun argv。Host/production runner拒绝QEMU
+override；oracle expected count、skip policy和PASS合同不允许从CLI修改。
 
 测试、production smoke、fault injection和普通QEMU运行都是`DebugTransaction`的不同profile，不再定义新的事务。
 离线分析读取已有debug run，也属于调试流程，不形成第四种事务。
@@ -139,6 +144,32 @@ ProfileCatalog -> normalized BuildSpec/RunSpec -> manifest -> runner readback
 
 默认值只在TOML解析阶段应用一次。Make、shell、runner和ambient environment不得为同一字段补第二套默认值或静默覆盖；显式override
 必须进入normalized spec和identity，冲突时fail closed。
+
+常用运行组合优先登记为profile，避免每次调查重新拼接参数。当前KVM预实机基线为：
+
+```text
+qemu-kvm-host-smp4
+qemu-kvm-host-smp8
+qemu-kvm-host-no-vmx-smp8
+```
+
+只有profile catalog没有覆盖的单变量实验才使用CLI override。例如：
+
+```sh
+./scaffold debug qemu-topology-smp4 \
+  --accel kvm --cpu host --smp 4 --qemu-timeout 60
+```
+
+内置profile产生空`run_overrides`；CLI运行保留非空覆盖记录。两者都以最终resolved RunSpec计算identity，
+因此相同数值但不同来源仍能从manifest判断是否为临时实验。
+
+KVM运行的Debug manifest额外记录host kernel、machine、首个CPU的vendor/family/model/stepping/microcode
+以及当前加载的`kvm`、`kvm_intel`或`kvm_amd`模块参数。Host identity不进入RunSpec identity，因为它不是
+请求配置；它作为运行provenance与结果一起保存。
+
+当前持久化`scaffold image`只能为已登记Image profile的固定RunSpec生成ImageResult，尚不能消费Debug CLI
+override。带override的运行仍记录实际ESP hash，但rerun不保证重新生成相同FAT image hash；需要exact boot-media
+重放时，应新增对应固定Image/Debug profile，而不是把临时override冒充可复现介质。
 
 每个runner profile必须声明输入能力和oracle requirements，例如`requires_efi`、`requires_manifest`、
 `requires_runtime_payload`、`requires_qmp`、`requires_com2`和`requires_readonly_esp`。不得让不同Gate调用带有未声明隐式前置条件的

@@ -10,6 +10,7 @@
 - `phase-workflow.md`：从前置 Gate、架构讨论、ABI 文档、公共 header、实现到 milestone 的推进顺序。
 - `document-centered-development.md`：文档作为可审查契约、实现与文档双向同步，以及从文档追踪到代码和验证证据的方法。
 - `build-test-framework.md`：Scaffold构建事务、QEMU调试事务、失败现场保存和可选handler演进边界。
+- `kvm-pre-hardware-debugging.md`：TCG/KVM/真机证据边界、KVM trace、三重错误、AP启动和预实机调试方法。
 - `maintenance-guide.md`：单人维护的存活手册——严谨/仪式分离、冻结纪律、双轨学习、核心纵切与 AI 副驾协议。
 - `integration-test-authoring.md`：integration 测试的模块文件、suite/profile、backend、fixture、故障注入和
   资源闭合模板。

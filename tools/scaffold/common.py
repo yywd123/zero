@@ -3,6 +3,7 @@ from __future__ import annotations
 import hashlib
 import json
 import os
+import platform
 import selectors
 import shlex
 import signal
@@ -70,6 +71,43 @@ def value_identity(value: object) -> str:
 
 def controlled_environment() -> dict[str, str]:
     return {key: os.environ[key] for key in RUNNER_ENV_ALLOWLIST if key in os.environ}
+
+
+def host_identity() -> dict[str, object]:
+    cpu: dict[str, str] = {}
+    cpuinfo = Path("/proc/cpuinfo")
+    if cpuinfo.is_file():
+        for line in cpuinfo.read_text(encoding="utf-8", errors="replace").splitlines():
+            key, separator, value = line.partition(":")
+            key = key.strip()
+            if separator and key in (
+                    "vendor_id", "cpu family", "model", "model name", "stepping", "microcode"):
+                cpu[key.replace(" ", "_")] = value.strip()
+            if key == "processor" and cpu:
+                break
+    modules: dict[str, object] = {}
+    for name in ("kvm", "kvm_intel", "kvm_amd"):
+        module = Path("/sys/module") / name
+        if not module.is_dir():
+            continue
+        parameters: dict[str, str] = {}
+        parameter_dir = module / "parameters"
+        if parameter_dir.is_dir():
+            for parameter in sorted(parameter_dir.iterdir()):
+                try:
+                    parameters[parameter.name] = parameter.read_text(
+                        encoding="utf-8", errors="replace").strip()
+                except OSError:
+                    continue
+        modules[name] = {"parameters": parameters}
+    uname = platform.uname()
+    return {
+        "system": uname.system,
+        "release": uname.release,
+        "machine": uname.machine,
+        "cpu": cpu,
+        "kvm_modules": modules,
+    }
 
 
 def git_identity() -> dict[str, object]:

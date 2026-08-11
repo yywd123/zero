@@ -37,6 +37,7 @@ experimental namespace。
 - Phase 推进流程：`engineering/phase-workflow.md`
 - 文档与实现双向约束：`engineering/document-centered-development.md`
 - Scaffold构建与调试框架：`engineering/build-test-framework.md`
+- KVM预实机调试：`engineering/kvm-pre-hardware-debugging.md`
 - 代码与文档 Review 规范：`engineering/review-standard.md`
 - 单人维护指南：`engineering/maintenance-guide.md`
 - 当前实现契约：`implementation/README.md`

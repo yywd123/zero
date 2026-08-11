@@ -251,46 +251,78 @@ def debug_profile(name: str, _stack: tuple[str, ...] = ()) -> dict[str, object]:
         raise ConfigError(f"debug.{name}.ovmf_path must be a non-empty string")
     run = result.get("run")
     if run is not None:
-        if not isinstance(run, dict):
-            raise ConfigError(f"debug.{name}.run must be a table")
-        for key in (
-            "profile", "iterations", "seed", "inject_mask", "expected_test_count",
-            "qemu_accel", "qemu_cpu", "qemu_smp", "require_no_skips", "required_log",
-            "qemu_timeout_seconds",
-            "oracle_kind", "require_skips", "expected_skip_names",
-            "require_complete_topology", "fatal_trigger",
-            "fatal_panic", "require_fatal_ack",
-        ):
-            if key not in run:
-                raise ConfigError(f"debug.{name}.run.{key} is required")
-        if not isinstance(run["profile"], str) or not run["profile"]:
-            raise ConfigError(f"debug.{name}.run.profile must be a non-empty string")
-        for key in ("iterations", "seed", "inject_mask", "expected_test_count", "qemu_smp", "qemu_timeout_seconds"):
-            if not isinstance(run[key], int) or run[key] < 0:
-                raise ConfigError(f"debug.{name}.run.{key} must be a non-negative integer")
-        if run["iterations"] == 0 or run["expected_test_count"] == 0 \
-                or run["qemu_smp"] == 0 or run["qemu_timeout_seconds"] == 0:
-            raise ConfigError(f"debug.{name}.run iterations, expected_test_count, qemu_smp and qemu_timeout_seconds must be positive")
-        if run["qemu_accel"] not in ("tcg", "kvm"):
-            raise ConfigError(f"debug.{name}.run.qemu_accel must be tcg or kvm")
-        if not isinstance(run["qemu_cpu"], str) or not run["qemu_cpu"]:
-            raise ConfigError(f"debug.{name}.run.qemu_cpu must be a non-empty string")
-        if not isinstance(run["require_no_skips"], bool):
-            raise ConfigError(f"debug.{name}.run.require_no_skips must be boolean")
-        if not isinstance(run["required_log"], str) or not run["required_log"]:
-            raise ConfigError(f"debug.{name}.run.required_log must be a non-empty string")
-        if run["oracle_kind"] not in ("pass", "fatal-stop"):
-            raise ConfigError(f"debug.{name}.run.oracle_kind is invalid")
-        for key in ("require_skips", "require_complete_topology", "require_fatal_ack"):
-            if not isinstance(run[key], bool):
-                raise ConfigError(f"debug.{name}.run.{key} must be boolean")
-        if not isinstance(run["expected_skip_names"], list) \
-                or not all(isinstance(item, str) and item for item in run["expected_skip_names"]):
-            raise ConfigError(f"debug.{name}.run.expected_skip_names must be a string array")
-        for key in ("fatal_trigger", "fatal_panic"):
-            if not isinstance(run[key], str):
-                raise ConfigError(f"debug.{name}.run.{key} must be a string")
-        if run["oracle_kind"] == "fatal-stop" and (not run["fatal_trigger"] or not run["fatal_panic"]):
-            raise ConfigError(f"debug.{name}.run fatal-stop requires trigger and panic markers")
+        result["run"] = normalize_debug_run(name, run)
     result["name"] = name
+    return result
+
+
+def normalize_debug_run(name: str, run: object) -> dict[str, object]:
+    if not isinstance(run, dict):
+        raise ConfigError(f"debug.{name}.run must be a table")
+    result = dict(run)
+    for key in (
+        "profile", "iterations", "seed", "inject_mask", "expected_test_count",
+        "qemu_accel", "qemu_cpu", "qemu_smp", "require_no_skips", "required_log",
+        "qemu_timeout_seconds", "oracle_kind", "require_skips", "expected_skip_names",
+        "require_complete_topology", "fatal_trigger", "fatal_panic", "require_fatal_ack",
+        "fatal_target_policy", "expected_fatal_targets",
+    ):
+        if key not in result:
+            raise ConfigError(f"debug.{name}.run.{key} is required")
+    if not isinstance(result["profile"], str) or not result["profile"]:
+        raise ConfigError(f"debug.{name}.run.profile must be a non-empty string")
+    for key in ("iterations", "seed", "inject_mask", "expected_test_count", "qemu_smp",
+            "qemu_timeout_seconds", "expected_fatal_targets"):
+        if not isinstance(result[key], int) or result[key] < 0:
+            raise ConfigError(f"debug.{name}.run.{key} must be a non-negative integer")
+    if result["iterations"] == 0 or result["expected_test_count"] == 0 \
+            or result["qemu_smp"] == 0 or result["qemu_timeout_seconds"] == 0:
+        raise ConfigError(
+            f"debug.{name}.run iterations, expected_test_count, qemu_smp and "
+            "qemu_timeout_seconds must be positive"
+        )
+    if result["qemu_smp"] > 256:
+        raise ConfigError(f"debug.{name}.run.qemu_smp must be in [1, 256]")
+    if result["qemu_timeout_seconds"] > 2147483647:
+        raise ConfigError(
+            f"debug.{name}.run.qemu_timeout_seconds must be in [1, 2147483647]"
+        )
+    if result["qemu_accel"] not in ("tcg", "kvm"):
+        raise ConfigError(f"debug.{name}.run.qemu_accel must be tcg or kvm")
+    if not isinstance(result["qemu_cpu"], str) or not result["qemu_cpu"]:
+        raise ConfigError(f"debug.{name}.run.qemu_cpu must be a non-empty string")
+    if not isinstance(result["require_no_skips"], bool):
+        raise ConfigError(f"debug.{name}.run.require_no_skips must be boolean")
+    if not isinstance(result["required_log"], str) or not result["required_log"]:
+        raise ConfigError(f"debug.{name}.run.required_log must be a non-empty string")
+    if result["oracle_kind"] not in ("pass", "fatal-stop"):
+        raise ConfigError(f"debug.{name}.run.oracle_kind is invalid")
+    for key in ("require_skips", "require_complete_topology", "require_fatal_ack"):
+        if not isinstance(result[key], bool):
+            raise ConfigError(f"debug.{name}.run.{key} must be boolean")
+    if not isinstance(result["expected_skip_names"], list) \
+            or not all(isinstance(item, str) and item for item in result["expected_skip_names"]):
+        raise ConfigError(f"debug.{name}.run.expected_skip_names must be a string array")
+    for key in ("fatal_trigger", "fatal_panic"):
+        if not isinstance(result[key], str):
+            raise ConfigError(f"debug.{name}.run.{key} must be a string")
+    policy = result["fatal_target_policy"]
+    if policy not in ("none", "all-remote", "fixed"):
+        raise ConfigError(f"debug.{name}.run.fatal_target_policy is invalid")
+    if policy == "all-remote":
+        result["expected_fatal_targets"] = int(result["qemu_smp"]) - 1
+    elif policy == "none":
+        result["expected_fatal_targets"] = 0
+    if policy == "fixed" and result["expected_fatal_targets"] >= result["qemu_smp"]:
+        raise ConfigError(
+            f"debug.{name}.run fixed fatal targets must be fewer than qemu_smp"
+        )
+    if result["oracle_kind"] == "fatal-stop" and (
+            not result["fatal_trigger"] or not result["fatal_panic"]):
+        raise ConfigError(f"debug.{name}.run fatal-stop requires trigger and panic markers")
+    if result["oracle_kind"] == "fatal-stop" and result["require_fatal_ack"] \
+            and result["expected_fatal_targets"] == 0:
+        raise ConfigError(
+            f"debug.{name}.run fatal-stop ACK gate requires expected_fatal_targets"
+        )
     return result

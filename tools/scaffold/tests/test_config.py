@@ -21,10 +21,15 @@ class ConfigTests(unittest.TestCase):
         self.assertEqual(fatal["runner"], ["sh", "scripts/run-qemu-integration.sh"])
         self.assertEqual(fatal["run"]["inject_mask"], 128)
         self.assertEqual(fatal["run"]["oracle_kind"], "fatal-stop")
+        self.assertEqual(fatal["run"]["fatal_target_policy"], "fixed")
         release_clang = config.debug_profile("qemu-release-clang")
         self.assertEqual(release_clang["build_mode"], "release")
         self.assertEqual(release_clang["compiler"], "clang")
         self.assertEqual(config.debug_profile("qemu-topology-smp1")["run"]["qemu_smp"], 1)
+        kvm = config.debug_profile("qemu-kvm-host-smp8")
+        self.assertEqual(kvm["run"]["qemu_accel"], "kvm")
+        self.assertEqual(kvm["run"]["qemu_cpu"], "host")
+        self.assertEqual(kvm["run"]["qemu_smp"], 8)
 
     def test_profile_identity_changes_with_profile(self) -> None:
         self.assertNotEqual(

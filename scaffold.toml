@@ -162,6 +162,8 @@ require_complete_topology = false
 fatal_trigger = ""
 fatal_panic = ""
 require_fatal_ack = true
+fatal_target_policy = "none"
+expected_fatal_targets = 0
 
 [debug.qemu-active-device]
 extends = "qemu-integration"
@@ -216,6 +218,7 @@ inject_mask = 2147483648
 oracle_kind = "fatal-stop"
 fatal_trigger = "test: triggering fatal-stop probe"
 fatal_panic = "panic: test: fatal-stop probe"
+fatal_target_policy = "all-remote"
 
 [debug.qemu-partial-ap-fatal-stop]
 extends = "qemu-integration"
@@ -226,6 +229,8 @@ inject_mask = 128
 oracle_kind = "fatal-stop"
 fatal_trigger = "test: triggering partial AP startup fatal-stop probe"
 fatal_panic = "panic: test: injected partial AP startup failure"
+fatal_target_policy = "fixed"
+expected_fatal_targets = 1
 
 [debug.qemu-ahci-quiesce-fatal-stop]
 extends = "qemu-integration"
@@ -317,6 +322,25 @@ extends = "qemu-topology-smp2"
 
 [debug.qemu-topology-smp8.run]
 qemu_smp = 8
+
+[debug.qemu-kvm-host-smp4]
+extends = "qemu-topology-smp4"
+
+[debug.qemu-kvm-host-smp4.run]
+qemu_accel = "kvm"
+qemu_cpu = "host"
+
+[debug.qemu-kvm-host-smp8]
+extends = "qemu-kvm-host-smp4"
+
+[debug.qemu-kvm-host-smp8.run]
+qemu_smp = 8
+
+[debug.qemu-kvm-host-no-vmx-smp8]
+extends = "qemu-kvm-host-smp8"
+
+[debug.qemu-kvm-host-no-vmx-smp8.run]
+qemu_cpu = "host,-vmx"
 
 [debug.qemu-release-ahci-quiesce-fatal-stop]
 extends = "qemu-ahci-quiesce-fatal-stop"
