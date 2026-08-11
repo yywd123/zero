@@ -23,6 +23,9 @@ bootstrap 的当前正式发布边界。这里的“通过”要求固件 ABI �
   capability缺失和architecture prerequisite缺失。当前provider在begin前浅层验证CR3、root[0] present及
   其直接子表地址，并假设整个root[0]页表树可按物理地址identity-read；preliminary memory map只证明
   manageable/runtime range位于512 GiB bootstrap window内，不证明每页实际present-mapped。
+- `boot_env_begin()`直接在唯一静态environment backing中分阶段构建，resource登记失败时清零回滚，全部
+  成功后才发布`BOOT_ENV_BUILDING`。`boot-env-boundary` Gate禁止把约164 KiB的`boot_environment_t`
+  重新作为自动栈对象，避免EFI应用栈上的stack-clash probe在多vCPU OVMF启动中越过可写映射。
 - EFI `LoadOptions`按bounded UCS-2处理；所有surrogate code unit（包括合法UTF-16 surrogate pair）均拒绝。
   UTF-8命令行与RSDP在begin前复制到页独占persistent backing，ACPI和正常内核不保存EFI source pointer。
 - boot-owned resource ledger使用固定4096条`.bss` backing和稳定`resource_id`，覆盖kernel image、命令行、
@@ -58,8 +61,9 @@ bootstrap 的当前正式发布边界。这里的“通过”要求固件 ABI �
   接口稳定返回 `UNIMPLEMENTED`，因此 GPE/Notify 不属于 Phase 2 能力。namespace 初始化所需
   mutex/event 只提供当前同步语义；实现可 drain worker 前不得发布 runtime event API。
 - AP bootstrap image 必须不超过一个 4 KiB executable page；参数 offset 与两页保留窗口有
-  编译期断言。AP readiness 使用 release/acquire 发布，code copy 完成后 trampoline 页收紧为
-  RX，再发送 INIT/SIPI。
+  编译期断言。AP readiness 使用 release/acquire 发布；code copy完成后显式保持共享identity/direct-map
+  leaf为RWX，避免临时GDT/IDT或descriptor accessed-bit硬件写入在AP启动阶段触发只读页故障。所有
+  可用AP逐个发布ready后，BSP才将该leaf收紧为RX，并对所有已启动CPU的低地址和高半alias执行TLB shootdown。
 - Early machine probe只负责校验和填充`g_machine_conf`，不输出独立`machine_features`段。正常启动在
   AP readiness完成后调用`boot_dump_print()`，以人类可读分组标题配合版本化`boot_dump.v1 key=value`
   records统一输出CPU、paging、memory/cache、ACPI、IOMMU和PCI事实；runner/build/test metadata使用同一

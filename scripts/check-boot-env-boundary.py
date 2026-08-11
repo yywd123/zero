@@ -73,6 +73,8 @@ for forbidden in ("X86", "UEFI", "EFI_", "AP_STARTUP", "AP_TRAMPOLINE",
                   "AP_PARAMETER", "512ULL"):
     if forbidden in header or forbidden in core:
         fail(f"architecture policy escaped into boot-env core: {forbidden}")
+if re.search(r"(?m)^[ \t]+boot_environment_t\s+[A-Za-z_]\w*\s*(?:[=;])", core):
+    fail("boot_environment_t returned to an automatic stack object")
 for name in (
     "boot_env_complete_bootstrap_address_space",
     "boot_env_complete_canonical_physical_mapping",
@@ -83,4 +85,4 @@ for name in (
     if not re.search(pattern, header):
         fail(f"completion API lost callback transaction: {name}")
 
-print("boot-env boundary gate: provider isolation and scoped completion PASS")
+print("boot-env boundary gate: provider isolation, bounded stack, and scoped completion PASS")

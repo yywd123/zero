@@ -316,68 +316,70 @@ int boot_env_begin(const boot_env_begin_input_t *input) {
 	int ret = boot_env_requirements_validate(input);
 	if(ret != 0) return ret;
 
-	boot_environment_t candidate = {
-		.state = BOOT_ENV_BUILDING,
-		.generation = 1,
-		.next_resource_id = 1,
-		.provider_milestones = BOOT_ENV_MILESTONE_PROVIDER_READY,
-		.provider_capabilities = input->provider_capabilities,
-		.architecture_prerequisites = input->architecture_prerequisites,
-		.requirements = input->requirements,
-		.kernel_image_start = input->kernel_image_start,
-		.kernel_image_page_count = input->kernel_image_page_count,
-		.command_line = input->command_line,
-		.command_line_length = input->command_line_length,
-		.boot_payload = {
-			.physical_start = input->boot_payload_physical,
-			.byte_length = input->boot_payload_length,
-			.page_count = input->boot_payload_page_count,
-		},
-		.runtime_payload = {
-			.physical_start = input->runtime_payload_physical,
-			.byte_length = input->runtime_payload_length,
-			.page_count = input->runtime_payload_page_count,
-		},
-		.firmware_table_kind = input->firmware_table_kind,
-		.firmware_table = {
-			.bytes = input->firmware_table,
-			.physical_start = input->firmware_table_physical,
-			.byte_length = input->firmware_table_length,
-			.lifetime = BOOT_VIEW_PERSISTENT,
-		},
-		.provider_ops = input->provider_ops,
-		.page_allocator_ops = input->page_allocator_ops,
+	boot_environment_t *environment = &g_boot_environment;
+	memset(environment, 0, sizeof(*environment));
+	environment->generation = 1;
+	environment->next_resource_id = 1;
+	environment->provider_milestones = BOOT_ENV_MILESTONE_PROVIDER_READY;
+	environment->provider_capabilities = input->provider_capabilities;
+	environment->architecture_prerequisites = input->architecture_prerequisites;
+	environment->requirements = input->requirements;
+	environment->kernel_image_start = input->kernel_image_start;
+	environment->kernel_image_page_count = input->kernel_image_page_count;
+	environment->command_line = input->command_line;
+	environment->command_line_length = input->command_line_length;
+	environment->boot_payload = (boot_payload_view_t) {
+		.physical_start = input->boot_payload_physical,
+		.byte_length = input->boot_payload_length,
+		.page_count = input->boot_payload_page_count,
 	};
-	memcpy(candidate.provider_storage.bytes, input->provider_private,
+	environment->runtime_payload = (boot_payload_view_t) {
+		.physical_start = input->runtime_payload_physical,
+		.byte_length = input->runtime_payload_length,
+		.page_count = input->runtime_payload_page_count,
+	};
+	environment->firmware_table_kind = input->firmware_table_kind;
+	environment->firmware_table = (boot_firmware_table_view_t) {
+		.bytes = input->firmware_table,
+		.physical_start = input->firmware_table_physical,
+		.byte_length = input->firmware_table_length,
+		.lifetime = BOOT_VIEW_PERSISTENT,
+	};
+	environment->provider_ops = input->provider_ops;
+	environment->page_allocator_ops = input->page_allocator_ops;
+	memcpy(environment->provider_storage.bytes, input->provider_private,
 		input->provider_private_size);
-	ret = boot_env_resource_append(&candidate, input->kernel_image_start,
+	ret = boot_env_resource_append(environment, input->kernel_image_start,
 		input->kernel_image_page_count, BOOT_RESOURCE_KERNEL_IMAGE,
 		BOOT_RESOURCE_NEVER_RECLAIM, NULL);
 	if(ret == 0 && input->command_line_page_count != 0)
-		ret = boot_env_resource_append(&candidate,
+		ret = boot_env_resource_append(environment,
 			input->command_line_physical, input->command_line_page_count,
 			BOOT_RESOURCE_COMMAND_LINE, BOOT_RESOURCE_NEVER_RECLAIM, NULL);
 	if(ret == 0 && input->boot_payload_page_count != 0)
-		ret = boot_env_resource_append(&candidate, input->boot_payload_physical,
+		ret = boot_env_resource_append(environment, input->boot_payload_physical,
 			input->boot_payload_page_count, BOOT_RESOURCE_BOOT_PAYLOAD,
 			BOOT_RESOURCE_NEVER_RECLAIM, NULL);
 	if(ret == 0 && input->runtime_payload_page_count != 0)
-		ret = boot_env_resource_append(&candidate,
+		ret = boot_env_resource_append(environment,
 			input->runtime_payload_physical, input->runtime_payload_page_count,
 			BOOT_RESOURCE_RUNTIME_PAYLOAD, BOOT_RESOURCE_NEVER_RECLAIM, NULL);
 	if(ret == 0)
-		ret = boot_env_resource_append(&candidate,
+		ret = boot_env_resource_append(environment,
 			input->firmware_table_physical,
 			input->firmware_table_page_count, BOOT_RESOURCE_FIRMWARE_TABLE,
 			BOOT_RESOURCE_NEVER_RECLAIM, NULL);
 	if(ret == 0)
-		ret = boot_env_resource_append(&candidate,
+		ret = boot_env_resource_append(environment,
 			input->final_memory_map_physical,
 			input->final_memory_map_page_count,
 			BOOT_RESOURCE_FINAL_MEMORY_MAP,
 			BOOT_RESOURCE_NEVER_RECLAIM, NULL);
-	if(ret != 0) return ret;
-	g_boot_environment = candidate;
+	if(ret != 0) {
+		memset(environment, 0, sizeof(*environment));
+		return ret;
+	}
+	environment->state = BOOT_ENV_BUILDING;
 	return 0;
 }
 

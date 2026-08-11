@@ -249,6 +249,7 @@ bool boot_env_test(void) {
 	boot_env_begin_input_t payload_overlap = input;
 	payload_overlap.runtime_payload_physical = input.boot_payload_physical;
 	TEST_CHECK(boot_env_begin(&payload_overlap) == -EEXIST);
+	TEST_CHECK(boot_env_begin(&input) == 0);
 	boot_env_test_reset();
 	boot_env_begin_input_t overlapping = input;
 	overlapping.command_line_physical = input.kernel_image_start;
