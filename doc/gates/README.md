@@ -9,7 +9,7 @@
 - `ahci-boot-diagnostic.md`：AHCI 启动期诊断和 DMA quiescence。
 - `d2-ahci-dma-isolation.md`：VT-d/DMA isolation 的D2阶段边界和验收条件。
 - `vtd-capability-discovery.md`：VT-d capability-only discovery、表像和fault readiness边界。
-- `logging-diagnostics.md`：console、panic 和 bounded diagnostics。
+- `logging-diagnostics.md`：ring-only logging、用户态发布和terminal COM1 dump迁移Gate。
 - 当前active/focused integration acceptance matrix：`../roadmap/testing.md#current-phase-acceptance-matrix`。
 - Phase 6 focused命令：`make run-qemu-phase6-waitset`与
   `make run-qemu-call-completion-integration`；两者均纳入clean milestone aggregate。

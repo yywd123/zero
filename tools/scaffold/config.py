@@ -10,6 +10,16 @@ class ConfigError(ValueError):
     pass
 
 
+def _unknown_profile(kind: str, name: str, profiles: dict[str, object]) -> ConfigError:
+    available = "\n".join(
+        f"  {profile}" for profile in sorted(str(profile) for profile in profiles)
+    )
+    return ConfigError(
+        f"unknown {kind} profile: {name}\n"
+        f"available profiles:\n{available or '  (none)'}"
+    )
+
+
 def load() -> dict[str, object]:
     path = Path(__file__).resolve().parents[2] / "scaffold.toml"
     try:
@@ -36,7 +46,7 @@ def build_profile(name: str) -> dict[str, object]:
     assert isinstance(profiles, dict)
     profile = profiles.get(name)
     if not isinstance(profile, dict):
-        raise ConfigError(f"unknown build profile: {name}")
+        raise _unknown_profile("build", name, profiles)
     defaults = value["defaults"]
     assert isinstance(defaults, dict)
     merged = dict(defaults)
@@ -74,7 +84,7 @@ def check_profile(name: str) -> dict[str, object]:
     assert isinstance(profiles, dict)
     profile = profiles.get(name)
     if not isinstance(profile, dict):
-        raise ConfigError(f"unknown check profile: {name}")
+        raise _unknown_profile("check", name, profiles)
     result = dict(profile)
     timeout = result.get("timeout_seconds")
     targets = result.get("targets")
@@ -95,7 +105,7 @@ def release_profile(name: str) -> dict[str, object]:
     assert isinstance(profiles, dict)
     profile = profiles.get(name)
     if not isinstance(profile, dict):
-        raise ConfigError(f"unknown release profile: {name}")
+        raise _unknown_profile("release", name, profiles)
     result = dict(profile)
     if not isinstance(result.get("require_clean"), bool):
         raise ConfigError(f"release.{name}.require_clean must be boolean")
@@ -145,7 +155,7 @@ def profile_identity(kind: str, name: str) -> str:
     assert isinstance(profiles, dict)
     profile = profiles.get(name)
     if not isinstance(profile, dict):
-        raise ConfigError(f"unknown {kind} profile: {name}")
+        raise _unknown_profile(kind, name, profiles)
     if kind == "debug":
         profile = debug_profile(name)
         profile.pop("name", None)
@@ -158,7 +168,7 @@ def image_profile(name: str) -> dict[str, object]:
     assert isinstance(profiles, dict)
     profile = profiles.get(name)
     if not isinstance(profile, dict):
-        raise ConfigError(f"unknown image profile: {name}")
+        raise _unknown_profile("image", name, profiles)
     result = dict(profile)
     for key in ("build", "debug", "format", "label"):
         if not isinstance(result.get(key), str) or not result[key]:
@@ -192,7 +202,7 @@ def debug_profile(name: str, _stack: tuple[str, ...] = ()) -> dict[str, object]:
     assert isinstance(profiles, dict)
     profile = profiles.get(name)
     if not isinstance(profile, dict):
-        raise ConfigError(f"unknown debug profile: {name}")
+        raise _unknown_profile("debug", name, profiles)
     if name in _stack:
         raise ConfigError(f"debug profile inheritance cycle: {' -> '.join((*_stack, name))}")
     parent_name = profile.get("extends")

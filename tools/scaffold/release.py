@@ -32,7 +32,12 @@ def run(arguments: argparse.Namespace) -> int:
     known = {str(step["id"]) for step in steps if isinstance(step, dict)}
     unknown = selected - known
     if unknown:
-        print(f"release: unknown steps: {', '.join(sorted(unknown))}")
+        print("release: unknown steps:")
+        for step_id in sorted(unknown):
+            print(f"  {step_id}")
+        print("release: available steps:")
+        for step_id in sorted(known):
+            print(f"  {step_id}")
         return 1
     partial = bool(selected)
     if selected:

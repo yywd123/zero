@@ -188,8 +188,8 @@ device-path裸指针。Provider必须在firmware departure前复制并验证这�
 layout的mode按artifact absent处理，不能伪装成可直接写入的framebuffer。
 
 第一版即使只有一个GOP surface，handoff语义也不应假设系统永久只有一个framebuffer或一个显示设备。
-具体consumer可以把它包装成`raw_fb`、bootstrap console surface或其他模块私有对象；这些名称和生命周期
-不进入boot-env公共ABI。
+具体userspace consumer可以把它包装成`raw_fb`、bootstrap display surface或其他模块私有对象；
+这些名称和生命周期不进入boot-env公共ABI，也不在kernel中建立console抽象。
 
 `raw_fb`的exact byte extent与page-aligned mapping/protection extent必须分开记录。导入至少验证所有乘加
 不溢出、pitch足以容纳一行、`pitch * height`不超过backing extent、pixel masks合法且物理范围可表示。
@@ -308,7 +308,8 @@ Provider 负责 firmware-specific 过程和原始对象，包括：
 - `machine_conf_t`、CPUID/MSR 探测结果、physical-address width 和 cache writeback method。
 - Active/new CR3、`g_kernel_pgd_paddr`、`g_direct_map_phys_limit` 和 raw page-table entries。
 - PAT/MTRR 寄存器状态；boot-env 只消费已经归一化的 effective cache facts/milestones。
-- Early serial/console driver initialized/registered state。
+- x86 fatal COM1 primitive的architecture-private状态；它不作为普通serial/console driver
+  初始化或注册，也不进入boot-env查询。
 - `ap_bootstrap_data_t`、AP CR3/stack/entry/readiness 参数内容。
 - PMEM `g_pages` 地址、metadata placement、buddy summary和各模块私有 ready 状态。
 

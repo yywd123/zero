@@ -15,12 +15,30 @@ from pathlib import Path
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 
 
+class HelpfulArgumentParser(argparse.ArgumentParser):
+    command_parsers: dict[str, argparse.ArgumentParser]
+
+    def error(self, message: str) -> None:
+        self.print_help(sys.stderr)
+        self.exit(2, f"\n{self.prog}: error: {message}\n")
+
+    def parse_args(self, args=None, namespace=None):
+        arguments, remaining = self.parse_known_args(args, namespace)
+        if remaining:
+            selected = getattr(arguments, "command", None)
+            target = getattr(self, "command_parsers", {}).get(selected, self)
+            target.error(f"unrecognized arguments: {' '.join(remaining)}")
+        return arguments
+
+
 def parser() -> argparse.ArgumentParser:
-    root = argparse.ArgumentParser(
+    root = HelpfulArgumentParser(
         prog="scaffold",
         description="Zero build, repository check, and debug transactions",
     )
-    subcommands = root.add_subparsers(dest="command", required=True)
+    subcommands = root.add_subparsers(
+        dest="command", required=True, parser_class=HelpfulArgumentParser,
+    )
 
     build.register_cli_argparser(subcommands)
     check.register_cli_argparser(subcommands)
@@ -28,6 +46,7 @@ def parser() -> argparse.ArgumentParser:
     image_transaction.register_cli_argparser(subcommands)
     release.register_cli_argparser(subcommands)
     plan.register_cli_argparser(subcommands)
+    root.command_parsers = subcommands.choices
 
     return root
 

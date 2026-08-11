@@ -19,6 +19,17 @@
 - 冻结Storage的userspace session模型：block/partition/filesystem/VFS session默认不新增kernel kobject，使用service session、capability和generation语义。
 - 修正memory accounting的backing ownership，避免共享mapping重复计费；为memory object超过512 KiB的payload决定chunked backing或分层metadata方案。
 - 收口reaper/account budget、IRQ certified reclaim和manager/driver revoke的基础Gate，避免Storage restart依赖未证明的资源回收。
+- 删除kernel console抽象及其register/unregister、snapshot/pinning和lifecycle test；`printk()`
+  与受限`SYSCALL_DEBUG_WRITE`只写bounded kernel diagnostic ring，不再同步调用COM1。
+- 实现attenuated kernel-log-read capability和sequence/gap语义；由用户态observability service
+  读取kernel ring，普通用户日志通过IPC进入该服务，再按配置连接用户态UART/file/network后端。
+- 将COM1收缩为所有build共有的x86 terminal dump transport：正常运行期间kernel不访问；
+  fatal owner先保存primary context并停止其他CPU，再重新初始化COM1，优先输出build ID、
+  image base、exception/register和有界stack trace；随后以fatal-safe方式有界打印kernel ring
+  尾部及sequence/drop信息，再best-effort输出其他secondary sections。
+- 迁移integration与production oracle，普通PASS、boot dump和ready marker不得继续依赖kernel
+  COM1输出；fatal COM1 dump、用户态UART输出、kernel-log reader和target completion必须成为
+  可区分的证据通道。
 
 ### Scaffold plan与事务编排
 
@@ -73,7 +84,9 @@
 - 为driver、block/filesystem provider、VFS和普通service统一Service Record、状态、generation、dependency session和cleanup debt。
 - 统一启动期bundle加载与运行期手动加载的manager验证、claim、READY、publish和restart路径。
 - 以`module_manager`统一system component验证、依赖、版本和启用策略；其内部先实现`ver_controller`，负责staging、generation、激活和回滚。普通应用包不自动进入该namespace。
-- 以低权限observability service收集日志、事件、receipt和crash evidence；它不决定restart、不持有driver authority，也不阻塞kernel fault path。
+- 以低权限observability service收集日志、事件、receipt和crash evidence；只授予attenuated
+  kernel-log-read capability，普通用户日志走IPC，串口发布依赖用户态UART service；它不决定
+  restart、不持有driver authority，也不阻塞kernel fault path。
 - 只有出现独立权限、生命周期或故障隔离需求后，才将`module_manager`内部模块拆分为独立process。
 
 ### Bootstrap transport与userspace driver manager

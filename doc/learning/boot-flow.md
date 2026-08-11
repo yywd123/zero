@@ -72,6 +72,9 @@ higher_half_trampoline()          [src/arch/x86_64/boot/efi/entry.c]
            └── while(1) hlt        BSP 进入 idle
 ```
 
+`early_serial_register()`描述的是当前代码，不是长期架构。已确认cleanup会删除kernel console
+注册与正常COM1输出；COM1只保留为fatal owner停止其他CPU后终态接管的dump transport。
+
 ## 为什么需要两次 x86_boot_relocate？
 
 1. **第一次**：内核被 UEFI 加载在某个物理地址，ELF 动态重定位修正这个物理地址上的符号引用。

@@ -66,8 +66,8 @@ Zero 不复制某个宏内核的对象模型，但采用已经被生产系统验
   缺代时必须 full flush，不能直接把 ACK 跳到最新代。
 - task 的最后释放使用 `call_rcu()` 延迟；退出、从 runqueue 消失和物理释放是不同
   事件。`exit_mm()` 也先在内存屏障与关中断保护下解除 task/mm 关系，再降低引用。
-- `kernel/printk` 把 record 写入与 console ownership 分开，并有 per-CPU recursion
-  tracking/安全上下文。Zero 当前同步 printk-to-UART 不能继续承担 fatal path。
+- `kernel/printk` 把record提交限制在bounded diagnostic ring；普通发布和UART ownership
+  不属于内核日志生产路径。Zero当前同步printk-to-UART和console registry必须删除。
 
 Zero 应采用这些结构性约束，但保持更小的实现：不需要 Linux 的 lazy-TLB 优化、
 复杂调度类或通用 workqueue，先实现正确且有界的单一基础路径。
@@ -134,7 +134,7 @@ ACTIVE -> DYING -> DRAINING -> QUIESCENT -> DEAD
 
 - `raw_spinlock_t` 不修改 IF；调用者负责上下文安全。
 - `irq_spinlock_t` 保存并关闭本地中断；持有期间禁止等待 IPI、timer、scheduler、
-  console drain 或任何需要本 CPU 中断推进的条件。
+  userspace log drain或任何需要本 CPU 中断推进的条件。
 - 可阻塞操作最终使用 scheduler-aware mutex/wait primitive，不能用 spin loop 模拟。
 - 每把锁必须记录保护字段和全局 lock order；禁止在回调或析构中获取顺序未知的锁。
 - 原子变量只用于有文档的状态机或发布协议。`volatile` 不提供跨 CPU 同步语义。
@@ -149,8 +149,9 @@ ACTIVE -> DYING -> DRAINING -> QUIESCENT -> DEAD
 - CPU offline、terminal fault 和未启动 CPU 必须从 target set 中有显式状态转换，
   不能靠超时假装已确认。
 - 外部 IRQ 的 mask/ack/EOI 与业务 handler 成败解耦，所有出口都满足 controller 协议。
-- 未处理 kernel exception 是不可恢复终态：保留首个最小现场后停止该 CPU；诊断代码
-  不获取普通 console 锁、不遍历未验证栈、不允许再次 fault。
+- 未处理kernel exception是不可恢复终态：先保存primary context并选出唯一fatal owner，
+  再停止其他CPU。诊断代码不获取普通日志锁；stack unwind只能在已知stack范围内有界验证，
+  失败立即停止trace，不允许递归fault扩散。
 
 ### Zero 最小 address-space/CPU 协议
 
@@ -238,13 +239,16 @@ detach-vs-shootdown、two-sender reverse delivery 和 CPU terminal fault。
 - 每个等待点记录 reason、owner、generation、deadline 和最后 progress marker。
 - watchdog 报告停滞，而不是释放锁、伪造 ACK 或继续执行已损坏状态。
 
-目标日志路径分为两条：
+目标日志路径和fatal dump分为两条：
 
-- normal path：格式化到 per-CPU bounded record ring，console drain 与生产者解耦；
-- fatal path：使用 per-CPU recursion guard 和预分配固定记录，只输出 vector/RIP/CR2/
-  CPU/state/generation 等最小字段；emergency UART 写入有界且失败可丢弃，随后停机。
+- normal path：`printk()`和受限`SYSCALL_DEBUG_WRITE`只提交到per-CPU bounded record
+  ring；capability-protected reader和用户态observability service负责drain与发布；
+- fatal path：使用per-CPU预分配context和唯一owner。owner停止其他CPU后终态接管并
+  重新初始化COM1，先输出build/image identity、exception、register和有界stack trace，
+  再best-effort尝试ring尾部及其他secondary section。
 
-fatal path 禁止调用普通 `sched_dump()`、allocator、对象遍历或基于 frame RBP 的栈回溯。
+fatal path禁止调用普通`sched_dump()`、allocator、设备栈或对象遍历。frame-pointer unwind
+只有在canonical、对齐、单调、已知stack bounds和固定深度全部成立时才允许执行。
 
 ## Concurrency Gate 验收条件
 
@@ -262,8 +266,9 @@ fatal path 禁止调用普通 `sched_dump()`、allocator、对象遍历或基于
 5. TLB shootdown 在 xAPIC、x2APIC、1/2/4/8 CPU 下通过并发 map/unmap/exit 测试，
    无丢 ACK、旧 ACK、mailbox 覆盖和无界等待。
    page-table page 必须在 gather transaction 的 flush generation 完成后才进入 allocator。
-6. 用户 fault、kernel fault、嵌套 fault、console 故障均有界终止，不产生异常风暴。
-   fatal record 不依赖 console lock，且注入 UART 永久 busy 时仍能进入 terminal halt。
+6. 用户fault、kernel fault、嵌套fault和UART故障均有界终止，不产生异常风暴。fatal
+   primary dump不依赖普通日志锁，只有唯一owner写COM1；注入UART永久busy时仍能进入
+   terminal halt。
 7. 集成测试支持 deterministic seed、CPU feature matrix、随机 preemption/yield 注入，
    失败能输出首个 fault 与等待图。
 8. 至少连续完成规定轮次的 SMP stress，并在每轮验证 allocator、对象、mapping、run
@@ -580,9 +585,9 @@ last-put typed retire 和 scheduler transaction assertions。
 - deferred reaper queue 与 scheduler lifecycle 的锁域仍需进一步收敛。一次将 reaper pop
   直接并入全局 `sched_lock` 的实验扩大了临界区并更早触发停滞，已撤回；在有 PICK 子阶段
   观测和明确 lock order 证据前，禁止用合锁或拆锁猜测性修补。
-- panic 路径不得调用 HPET busy-wait、speaker 等普通驱动服务；首故障记录完成后直接进入
-  debug-exit 或停机。QEMU debug-exit 前必须刷新已缓冲日志，否则多 CPU console try-lock
-  竞争会只留下截断的 `pa`，掩盖真正的首故障。
+- panic路径不得调用HPET busy-wait、speaker等普通驱动服务。owner在停止其他CPU并终态
+  接管COM1后先输出primary dump；普通ring flush不是debug-exit前置条件，secondary ring
+  dump失败也不能掩盖首故障或阻止停机。
 - 可归责的 ring3 fault 是进程生命周期事件，不是内核 fatal diagnostic。正常路径直接将
   process 标为 DYING 并切走；禁止为每次测试故障打印完整寄存器转储，否则串口 I/O 会主导
   时序、拖垮 watchdog，并制造“中断风暴”假象。未处理的 CPL0 exception 仍保留完整首故障

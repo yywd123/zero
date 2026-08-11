@@ -34,12 +34,20 @@ emergency record 和全核终止路径。
 
 ### Stable-SMP fatal stop
 
+以下段落记录当前已验证实现。它仍让远端CPU写emergency serial，并且owner在stop完成前
+可能输出记录；该顺序已被`doc/roadmap/observability.md`中的terminal dump契约取代，必须
+在console cleanup中迁移，不能作为长期接口继续扩展。
+
 在开始逐个启动 AP 前，BSP 发布 NMI stop availability；这只表示 fatal NMI handler/IDT/APIC
 路径可用，不表示所有 AP 已启动。第一个 panic、CPL0 fatal 或 nested fatal 通过原子 CAS
 成为 owner，向其他 CPU 广播 NMI；等待目标只统计已经发布 `CPU_STARTED` 的 AP，
 远端在 NMI/IST 入口最先发布 ACK，随后只执行 emergency serial record 和 `cli; hlt`。
 owner 仅作固定上界等待，不取普通锁、不依赖 clocksource，也不会因缺失 ACK 永久
 挂起；缺失 ACK 会输出 `fatal-stop incomplete`。
+
+目标协议中远端只保存静态context、ACK并停止；唯一owner保存primary context、停止其他CPU，
+然后终态接管并重新初始化COM1。owner先输出build ID、image base、exception/register和
+bounded stack trace，再尝试其他CPU、ring尾部等secondary sections。COM1失败不得阻止halt。
 
 独立 `make run-qemu-fatal-stop` 以四核受控 panic 验证：
 

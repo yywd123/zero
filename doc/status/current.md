@@ -121,6 +121,10 @@
   `stdio` chardev的`logfile`镜像，避免退出边界的尾字节重复或丢失污染completion解析。
 - production ready smoke同样使用唯一`file` chardev，并在剥离严格格式时间戳后执行原有exact marker计数；generic与
   q35-acceptance personality的marker隔离要求不变。
+- 上述console注册、同步COM1输出和serial marker oracle是**当前实现事实及待迁移债务**，不再是长期架构。
+  已确认目标见`doc/roadmap/principles.md`和`doc/roadmap/observability.md`：删除kernel console，
+  `printk`/受限`DEBUG_WRITE`只写kernel ring；正常串口发布由用户态UART与observability service负责；
+  COM1只在不可恢复终态由唯一fatal owner停止其他CPU后接管，用于所有build的primary/secondary dump。
 
 - 项目仍处于 pre-production 打地基阶段，尚未承诺正式原生 ABI 兼容。已确认允许跨 Phase 3、Phase 4
   和 Phase 5 激进重置 syscall、rights、object type、descriptor、handle workflow 和 runtime API，以安全、

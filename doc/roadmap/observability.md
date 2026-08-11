@@ -20,7 +20,17 @@
 - buffer满时丢弃低优先级记录并累计 dropped count，不能阻塞 IRQ/NMI。
 - capability值、完整用户指针、内存内容和密钥默认不输出。
 - firmware、SMBIOS、ACPI和PCI文本/标识都按不可信输入处理：限长、过滤控制字符、使用有界record，并显式报告截断或解析失败。
-- ring 3 observability service负责收集、格式化和持久化；其死亡不阻塞 kernel。
+- `printk()`只向kernel diagnostic ring提交记录，不同步调用UART、framebuffer或其他普通
+  输出后端。内核不维护console registry、动态publisher或日志后端生命周期。
+- 受限`SYSCALL_DEBUG_WRITE`只把有界用户诊断记录写入同一ring，必须标记用户来源和
+  process/audit identity；它不直接或间接访问COM1，也不是普通应用日志API。
+- 内核通过attenuated kernel-log-read capability提供按单调sequence读取的有界接口；
+  reader落后时必须报告gap/overwrite count。内核不为每个reader保存订阅状态，也不因
+  reader或服务死亡阻塞、回压或改变写入路径。
+- ring 3 observability service负责收集、格式化、持久化和按配置发布kernel records。
+  普通用户态日志通过IPC进入用户态日志服务，不绕入kernel ring。
+- 串口发布必须先由用户态device manager拉起UART driver并发布serial service；日志服务
+  再按配置选择serial、file、network或无发布后端。COM1不是普通kernel log backend。
 
 ## Trace 与 Audit
 
@@ -33,11 +43,25 @@
 
 ## Panic
 
-- panic owner使用原子 election，其他 CPU通过 NMI stop protocol停止并ack。
-- panic路径不依赖普通 allocator、用户服务或可阻塞日志锁。
-- 输出至少包括 CPU registers、CR2/CR3、IDT/GDT/TSS、current thread/process、kernel stack range、entry reason和scheduler ownership。
-- panic完成后在 integration mode写 debug-exit panic code；普通 boot进入明确 halt/reboot policy。
-- NMI/IST路径使用最小 lock-free/bounded output，不能重入普通 formatter的复杂路径。
+- 所有build都保留x86 COM1 terminal dump能力，但正常运行期间内核不访问或拥有COM1。
+- 首个panic、未处理CPL0 exception或nested fatal通过原子election成为唯一fatal owner；其他
+  CPU通过NMI stop protocol保存最小静态现场、发布ACK并停止，不写串口。
+- owner先保存本CPU primary context，再停止其他已启动CPU；只有进入不可恢复且绝不返回
+  用户态的terminal state后，才能mask UART IRQ、直接重新初始化并终态接管COM1。
+- primary dump必须最先输出format version、exact build ID、loaded image base、CPU/APIC ID、
+  entry reason、exception vector/error、CR2、通用寄存器、RIP/RSP/RBP/RFLAGS和有界stack trace。
+  stack unwind只接受canonical、对齐、单调且位于已知kernel/IST stack范围内的frame，并有
+  固定深度和跨度上限；任何检查失败立即结束trace。
+- 符号解析不进入fatal path。dump输出原始地址和image-relative offset，使用exact build ID
+  对应的未剥离ELF离线符号化。
+- primary dump完成后，owner默认尝试有界打印kernel ring尾部，包括record sequence和
+  overwrite/drop摘要；ring读取必须lock-free或使用fatal-safe snapshot，遇到未commit、越界或
+  损坏record立即截断该section。随后才可best-effort尝试其他CPU现场、scheduler、页表、
+  allocator或模块摘要。每个secondary section独立、有界、可跳过，不能阻止最终halt。
+- panic路径不依赖普通allocator、scheduler、用户服务、设备栈、日志锁或对象遍历。COM1
+  永久busy或不存在时有界放弃输出并继续terminal halt。
+- integration mode只有在primary dump尝试完成后才写debug-exit panic code；普通boot进入
+  明确halt/reboot policy。terminal seizure不可撤销，不恢复调度或用户态。
 
 ## Exit/Fault Records
 

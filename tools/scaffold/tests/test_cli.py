@@ -1,5 +1,7 @@
 from __future__ import annotations
 
+import contextlib
+import io
 import unittest
 import sys
 from pathlib import Path
@@ -22,6 +24,21 @@ class CliTests(unittest.TestCase):
         arguments = cli.parser().parse_args(["plan", "release", "milestone"])
         self.assertEqual(arguments.command, "plan")
         self.assertEqual(arguments.transaction, "release")
+
+    def test_invalid_subcommand_argument_prints_available_options(self) -> None:
+        error = io.StringIO()
+        with contextlib.redirect_stderr(error), self.assertRaises(SystemExit):
+            cli.parser().parse_args(["debug", "qemu-integration", "--invalid"])
+        message = error.getvalue()
+        self.assertIn("--build-policy", message)
+        self.assertIn("--image-result", message)
+
+    def test_invalid_root_command_prints_available_commands(self) -> None:
+        error = io.StringIO()
+        with contextlib.redirect_stderr(error), self.assertRaises(SystemExit):
+            cli.parser().parse_args(["missing"])
+        message = error.getvalue()
+        self.assertIn("{build,check,debug,image,release,plan}", message)
 
 
 if __name__ == "__main__":

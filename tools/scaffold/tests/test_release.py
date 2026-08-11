@@ -1,6 +1,8 @@
 from __future__ import annotations
 
 import argparse
+import contextlib
+import io
 import json
 import tempfile
 import unittest
@@ -19,7 +21,11 @@ class ReleaseTests(unittest.TestCase):
 
     def test_unknown_only_step_is_rejected(self) -> None:
         arguments = argparse.Namespace(profile="milestone", only=["missing"], output="quiet")
-        self.assertEqual(release.run(arguments), 1)
+        output = io.StringIO()
+        with contextlib.redirect_stdout(output):
+            self.assertEqual(release.run(arguments), 1)
+        self.assertIn("available steps:", output.getvalue())
+        self.assertIn("repository", output.getvalue())
 
     def test_debug_step_uses_scaffold(self) -> None:
         argv = release._step_argv({"kind": "debug", "profile": "qemu-release-xapic"}, "quiet")

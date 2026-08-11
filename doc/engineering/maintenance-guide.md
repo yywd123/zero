@@ -87,6 +87,20 @@
 判断"能不能动"的边界：只改**实现**不改**契约**。任何会触碰 `abi/`、公共 header、
 `scaffold.toml` profile 语义、或 Gate 判定逻辑的改动，都默认不做，除非你写下理由。
 
+### 微内核cleanup判定
+
+Zero的长期边界是微内核，不以ring 0代码量小作为保留抽象的理由。发现内核registry、
+callback backend、多态device interface或动态lifecycle时，先问它是否由内核安全职责和
+真实消费者共同要求：
+
+- 只服务假想后端或测试自身的抽象，删除。
+- 属于设备策略、日志发布、console/terminal或service lifecycle的职责，迁到ring 3。
+- 属于架构入口、硬件隔离、fatal terminal path等不可下放机制，保留最小固定接口，不扩展
+  成通用子系统。
+
+当前代表性cleanup是删除kernel console：正常`printk`只写diagnostic ring，用户态服务负责
+发布；COM1只在不可恢复终态由唯一fatal owner停止其他CPU后接管并执行最小dump。
+
 ---
 
 ## 3. 让 Gate 管语义，别管仪式

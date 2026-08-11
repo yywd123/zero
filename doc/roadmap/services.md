@@ -43,8 +43,11 @@ generation、依赖解析、启用策略和module set选择；其内部可以包
 原子激活、回滚和anti-rollback状态。`module_manager`不直接持有硬件authority，driver的设备匹配和claim仍由`device_manager`完成。
 
 `observability service`负责日志、事件、receipt、metrics和crash evidence收集，不决定restart、不持有driver authority，也不能
-阻塞kernel fault path。`module_manager`和observability在出现独立权限、生命周期或故障隔离需求前，可以先作为受限模块或普通
-service实现，不预先扩大manager数量。普通应用包不自动进入system module namespace，除非被明确纳入system component policy。
+阻塞kernel fault path。它只取得attenuated kernel-log-read capability，按sequence读取kernel diagnostic ring；普通用户态日志
+通过IPC直接进入该服务。串口发布依赖用户态UART driver发布的serial service，并由配置选择COM1、其他UART、file、network或无
+发布后端。内核不为observability保留普通console或UART ownership。`module_manager`和observability在出现独立权限、生命周期或
+故障隔离需求前，可以先作为受限模块或普通service实现，不预先扩大manager数量。普通应用包不自动进入system module namespace，
+除非被明确纳入system component policy。
 
 ## 命名约定
 
@@ -123,11 +126,12 @@ kernel initializes CPU/memory/interrupt/scheduler
 init
     -> starts registry module/service
     -> starts loader/spawn path
-    -> starts observability service
     -> starts device_manager
+    -> starts configured UART driver and publishes serial service
+    -> starts observability service with attenuated kernel-log-read capability
     -> starts block/filesystem providers after device sessions are READY
     -> starts debug manager when DEBUG_ROOT exists
-    -> starts console/filesystem/VFS services
+    -> starts terminal/filesystem/VFS services
     -> starts ordinary services/applications
 ```
 
@@ -135,6 +139,8 @@ init
 - init 获得启动系统所需 root authorities，但不会因为普通 boot 自动获得 `DEBUG_ROOT`。
 - root authorities 应尽早派生最小权限并关闭不再需要的临时全权 entry。
 - 启动期bundle加载与运行期手动加载必须进入同一manager验证和claim路径；不得用ESP路径或boot来源绕过package、driver或profile policy。
+- observability service或UART driver死亡时，kernel继续写bounded ring；服务重启后通过sequence
+  gap/overwrite信息恢复，不能要求kernel等待publisher。
 
 ## Spawn/Loader Transaction
 

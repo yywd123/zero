@@ -61,6 +61,13 @@ class ConfigTests(unittest.TestCase):
         self.assertNotEqual(identity_for("integration", "gcc", "debug"), identity_for("integration", "gcc", "release"))
         self.assertNotEqual(identity_for("integration", "gcc", "debug"), identity_for("integration", "clang", "debug"))
 
+    def test_unknown_profile_lists_available_profiles(self) -> None:
+        with self.assertRaisesRegex(
+            config.ConfigError,
+            r"unknown check profile: missing\navailable profiles:\n  repository",
+        ):
+            config.check_profile("missing")
+
 
 if __name__ == "__main__":
     unittest.main()

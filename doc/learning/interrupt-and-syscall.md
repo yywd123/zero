@@ -115,7 +115,9 @@ syscall_handler(frame, data) {
 - memory object：`MEMORY_CREATE`、`MEMORY_MAP`、`MEMORY_UNMAP`、`MEMORY_PROTECT`、`MEMORY_SEAL`；
 - time：`CLOCK_MONOTONIC`。
 
-其中 `DEBUG_WRITE` 在 production 只对内核 bootstrap 创建的 init 开放；普通 child 返回 `-EPERM`。
+其中`DEBUG_WRITE`在production只对内核bootstrap创建的init开放；普通child返回`-EPERM`。
+已确认目标语义是只写kernel diagnostic ring并标记用户来源，不直接或间接写COM1；当前实现
+仍经`printk()`到达console，属于待删除的实现债务。
 旧 construction、IPC/wait 和 Device V1 的低位编号现在是 tombstone，不是 active compatibility entry。
 
 ### Experimental epoch 1
@@ -174,9 +176,14 @@ syscall interrupt frame 并返回 scheduler 选出的 replacement frame；它们
 
 ### ring 0 异常（内核 fault）
 
-内核态发生的 page fault、GP fault 等不会尝试继续执行。fatal path 先用 emergency serial
-写入有界 first-fault record（vector、RIP、CR2、CPU、thread 和 scheduler stage），不调用
-普通 `printk()`、allocator 或 `sched_dump()`，随后关闭中断并停机。
+内核态发生的page fault、GP fault等不会尝试继续执行。目标fatal path先保存本CPU primary
+context并原子选出唯一owner，其他CPU通过NMI保存最小静态现场、ACK并停止。owner随后终态
+接管并重新初始化COM1，优先输出format/build identity、exception、register和有界验证的
+stack trace；完成基础信息后才best-effort尝试ring尾部或其他模块摘要，最后停机。
+
+该路径不调用普通`printk()`、allocator、scheduler、设备栈或对象遍历。frame-pointer unwind
+必须限制canonical/alignment、已知kernel/IST stack bounds、单调frame、跨度和最大深度；失败
+只结束trace。当前实现仍只输出较小first-fault record，完整terminal dump尚待实现。
 
 ### 特殊异常栈
 
