@@ -5,8 +5,6 @@
 #include <kernel/log.h>
 #include <kernel/paging.h>
 
-#include <drv/early_serial.h>
-
 #include <acpi/acpi.h>
 
 #include <mm/vmem.h>
@@ -26,8 +24,15 @@
 static uintptr_t mmio_base = 0;
 static uint64_t apic_physical_base;
 static volatile uint32_t nmi_stop_available;
-static volatile uint32_t fatal_stop_started;
+static volatile uint32_t fatal_stop_state;
 static volatile uint32_t fatal_stop_acks;
+
+enum {
+	APIC_FATAL_STOP_IDLE,
+	APIC_FATAL_STOP_PREPARING,
+	APIC_FATAL_STOP_STOPPING,
+	APIC_FATAL_STOP_TERMINAL,
+};
 
 static bool apic_cpu_has_x2apic(void) {
 	uint32_t eax, ebx, ecx, edx;
@@ -263,23 +268,39 @@ void apic_mark_nmi_stop_available(void) {
 	atomic_store(&nmi_stop_available, 1, ATOMIC_RELEASE);
 }
 
-void apic_emergency_stop_acknowledge(void) {
-	if(atomic_load(&fatal_stop_started, ATOMIC_ACQUIRE))
+bool apic_fatal_stop_acknowledge(void) {
+	if(atomic_load(&fatal_stop_state, ATOMIC_ACQUIRE)
+			!= APIC_FATAL_STOP_STOPPING)
+		return false;
+	if(atomic_load(&per_cpu->fatal_stop_targeted, ATOMIC_ACQUIRE) == 0)
+		return false;
+	uint32_t expected = 0;
+	if(atomic_compare_exchange_strong(&per_cpu->fatal_stop_acknowledged,
+			&expected, 1, ATOMIC_ACQ_REL, ATOMIC_RELAXED))
 		atomic_fetch_add(&fatal_stop_acks, 1, ATOMIC_RELEASE);
+	return true;
 }
 
-void apic_emergency_stop_others(void) {
-	if(!atomic_load(&nmi_stop_available, ATOMIC_ACQUIRE)) return;
+apic_fatal_stop_result_t apic_fatal_stop_others(void) {
+	apic_fatal_stop_result_t result = {0};
 	uint32_t expected = 0;
-	while(!atomic_compare_exchange_weak(&fatal_stop_started, &expected, 1,
+	while(!atomic_compare_exchange_weak(&fatal_stop_state, &expected,
+			APIC_FATAL_STOP_PREPARING,
 			ATOMIC_ACQ_REL, ATOMIC_RELAXED)) {
-		if(expected != 0) return;
+		if(expected != APIC_FATAL_STOP_IDLE) return result;
+	}
+	result.owner = true;
+	result.stop_available = atomic_load(&nmi_stop_available, ATOMIC_ACQUIRE) != 0;
+	if(!result.stop_available) {
+		atomic_store(&fatal_stop_state, APIC_FATAL_STOP_TERMINAL, ATOMIC_RELEASE);
+		return result;
 	}
 
 	uint32_t self = per_cpu->apic_id;
 	uint32_t targets = 0;
 	cpu_t *cpu = NULL;
 	atomic_store(&fatal_stop_acks, 0, ATOMIC_RELAXED);
+	atomic_store(&fatal_stop_state, APIC_FATAL_STOP_STOPPING, ATOMIC_RELEASE);
 
 	/*
 	 * Partial AP startup leaves MADT CPUs which do not yet have a valid IDT/IST.
@@ -288,7 +309,6 @@ void apic_emergency_stop_others(void) {
 	 * x2APIC MSR writes are architecturally serialized and have no pending bit.
 	 * The emergency path never takes a normal lock or depends on clocksource.
 	 */
-	bool delivery_failed = false;
 	list_for_each_entry(cpu, &cpu_list, node) {
 		if(cpu->apic_id == self
 				|| !(atomic_load(&cpu->flags, ATOMIC_ACQUIRE) & CPU_STARTED))
@@ -299,10 +319,12 @@ void apic_emergency_stop_others(void) {
 					&& --spins != 0)
 				asm volatile("pause");
 			if(apic_read32(APIC_REG_ICR) & APIC_ICR_SEND_PENDING) {
-				delivery_failed = true;
+				result.delivery_failed = true;
 				break;
 			}
 		}
+		atomic_store(&cpu->fatal_stop_acknowledged, 0, ATOMIC_RELAXED);
+		atomic_store(&cpu->fatal_stop_targeted, 1, ATOMIC_RELEASE);
 		uint32_t destination = mmio_base ? cpu->apic_id << 24 : cpu->apic_id;
 		apic_write64(APIC_REG_ICR,
 			((uint64_t)destination << 32) | (IPI_NMI << 8));
@@ -313,16 +335,10 @@ void apic_emergency_stop_others(void) {
 	while(atomic_load(&fatal_stop_acks, ATOMIC_ACQUIRE) < targets
 			&& --spins != 0)
 		asm volatile("pause");
-	if(delivery_failed
-			|| atomic_load(&fatal_stop_acks, ATOMIC_ACQUIRE) < targets) {
-		static const char warning[] =
-			"fatal-stop incomplete: one or more CPUs did not enter NMI stop\n";
-		early_serial_emergency_write(warning, sizeof(warning) - 1);
-	} else if(targets != 0) {
-		static const char complete[] =
-			"fatal-stop complete: all started remote CPUs acknowledged\n";
-		early_serial_emergency_write(complete, sizeof(complete) - 1);
-	}
+	result.targets = targets;
+	result.acknowledgements = atomic_load(&fatal_stop_acks, ATOMIC_ACQUIRE);
+	atomic_store(&fatal_stop_state, APIC_FATAL_STOP_TERMINAL, ATOMIC_RELEASE);
+	return result;
 }
 
 uint32_t apic_get_self_id() {

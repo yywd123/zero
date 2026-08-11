@@ -293,7 +293,7 @@ void cpu_wakeup_all_ap() {
 	memset((void *)AP_PARAM, 0, sizeof(ap_bootstrap_data_t));
 	memcpy((void *)vmem_higher_half(AP_BOOTSTRAP_PADDR), &__ap_boot,
 				 incbin_sizeof(ap_boot));
-	paging_ap_bootstrap_finalize_rx();
+	paging_ap_bootstrap_prepare_rwx();
 
 	AP_PARAM->cr3 = g_kernel_pgd_paddr;
 	AP_PARAM->ap_main = (void *)cpu_ap_startup_routine;
@@ -318,6 +318,7 @@ void cpu_wakeup_all_ap() {
 #endif
 		}
 	}
+	paging_ap_bootstrap_finalize_rx();
 	const boot_resource_record_t *trampoline =
 		boot_env_resource_find_kind(BOOT_RESOURCE_AP_TRAMPOLINE);
 	const boot_resource_record_t *parameter =

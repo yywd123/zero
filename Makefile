@@ -206,7 +206,10 @@ OBJS := $(C_OBJS) $(AS_OBJS)
 FATAL_CFLAGS := $(filter-out -flto,$(CFLAGS)) -mgeneral-regs-only
 $(OBJ_DIR)/src/arch/$(ARCH)/kernel/intr.c.o: private CFLAGS := $(FATAL_CFLAGS)
 $(OBJ_DIR)/src/arch/$(ARCH)/kernel/apic.c.o: private CFLAGS := $(FATAL_CFLAGS)
+$(OBJ_DIR)/src/arch/$(ARCH)/kernel/fatal_dump.c.o: private CFLAGS := $(FATAL_CFLAGS)
 $(OBJ_DIR)/src/arch/$(ARCH)/drv/early_serial.c.o: private CFLAGS := $(FATAL_CFLAGS)
+$(OBJ_DIR)/src/kernel/panic.c.o: private CFLAGS := $(FATAL_CFLAGS)
+$(OBJ_DIR)/src/kernel/log.c.o: private CFLAGS := $(FATAL_CFLAGS)
 
 BIN_SRCS := $(call find_files,src/arch/$(ARCH)/bin/,,".*\.nasm$$")
 ifneq ($(QEMU_INTEGRATION_TEST),1)

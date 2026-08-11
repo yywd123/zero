@@ -11,6 +11,7 @@
  * 详见 doc/learning/interrupt-and-syscall.md
  */
 #include <kernel/cpu.h>
+#include <kernel/fatal_dump.h>
 #include <kernel/io.h>
 #include <kernel/integration_test.h>
 #include <kernel/log.h>
@@ -76,8 +77,24 @@ static size_t fatal_append_hex(char *buffer, size_t offset, size_t capacity,
 	return offset;
 }
 
+[[noreturn]] static void fatal_halt(void) {
+	while(1) asm volatile("hlt");
+}
+
+static apic_fatal_stop_result_t fatal_begin(void) {
+	asm volatile("cli");
+	apic_fatal_stop_result_t stop = apic_fatal_stop_others();
+	if(!stop.owner) fatal_halt();
+	early_serial_terminal_seize();
+	return stop;
+}
+
 [[noreturn]] void arch_fatal_ist_entry(uint64_t vector, uint64_t error_code,
 		const uint64_t *hardware_frame) {
+	asm volatile("cli");
+	if(vector == INTERRUPT_VECTOR_NMI && apic_fatal_stop_acknowledge())
+		fatal_halt();
+	apic_fatal_stop_result_t stop = fatal_begin();
 	char record[160];
 	size_t length = 0;
 	uint64_t rip = hardware_frame ? hardware_frame[0] : 0;
@@ -99,21 +116,25 @@ static size_t fatal_append_hex(char *buffer, size_t offset, size_t capacity,
 	length = fatal_append_text(record, length, sizeof(record), " rsp=");
 	length = fatal_append_hex(record, length, sizeof(record), rsp);
 	length = fatal_append_text(record, length, sizeof(record), "\n");
-	early_serial_emergency_write(record, length);
-	if(vector == INTERRUPT_VECTOR_NMI)
-		apic_emergency_stop_acknowledge();
-	apic_emergency_stop_others();
-	asm volatile("cli");
-	while(1) asm volatile("hlt");
+	x86_fatal_dump_begin("ist");
+	x86_fatal_dump_section("zero.fatal.ist.v1", record, length);
+	x86_fatal_dump_stack(0, rsp, false);
+	x86_fatal_dump_stop(&stop);
+	x86_fatal_dump_ring();
+	x86_fatal_dump_end();
+	INTEGRATION_HOOK_PANIC_EXIT();
+	fatal_halt();
 }
 
 [[noreturn]] static void fatal_kernel_exception(
 		const struct intr_regs_frame *frame) {
-	char record[320];
-	size_t length = 0;
 	uintptr_t fault_address = 0;
 	if(frame->vector == INTERRUPT_VECTOR_PAGE_FAULT)
 		asm volatile("mov %%cr2, %0" : "=r"(fault_address));
+	uintptr_t stack_pointer = interrupt_frame_stack_pointer(frame);
+	apic_fatal_stop_result_t stop = fatal_begin();
+	char record[1024];
+	size_t length = 0;
 
 	length = fatal_append_text(record, length, sizeof(record),
 		"\nfatal-kernel vector=");
@@ -127,7 +148,11 @@ static size_t fatal_append_hex(char *buffer, size_t offset, size_t capacity,
 	length = fatal_append_text(record, length, sizeof(record), " flags=");
 	length = fatal_append_hex(record, length, sizeof(record), frame->rflags);
 	length = fatal_append_text(record, length, sizeof(record), " rsp=");
-	length = fatal_append_hex(record, length, sizeof(record), frame->rsp);
+	length = fatal_append_hex(record, length, sizeof(record), stack_pointer);
+	length = fatal_append_text(record, length, sizeof(record), " rbp=");
+	length = fatal_append_hex(record, length, sizeof(record), frame->regs.rbp);
+	length = fatal_append_text(record, length, sizeof(record), " cr3=");
+	length = fatal_append_hex(record, length, sizeof(record), frame->cr3);
 	length = fatal_append_text(record, length, sizeof(record), " cr2=");
 	length = fatal_append_hex(record, length, sizeof(record), fault_address);
 	length = fatal_append_text(record, length, sizeof(record), " cpu=");
@@ -138,21 +163,44 @@ static size_t fatal_append_hex(char *buffer, size_t offset, size_t capacity,
 	length = fatal_append_text(record, length, sizeof(record), " stage=");
 	length = fatal_append_hex(record, length, sizeof(record), atomic_load(
 		&per_cpu->sched_transition_stage, ATOMIC_ACQUIRE));
+	length = fatal_append_text(record, length, sizeof(record), "\nregs rax=");
+	length = fatal_append_hex(record, length, sizeof(record), frame->regs.rax);
+	length = fatal_append_text(record, length, sizeof(record), " rbx=");
+	length = fatal_append_hex(record, length, sizeof(record), frame->regs.rbx);
+	length = fatal_append_text(record, length, sizeof(record), " rcx=");
+	length = fatal_append_hex(record, length, sizeof(record), frame->regs.rcx);
+	length = fatal_append_text(record, length, sizeof(record), " rdx=");
+	length = fatal_append_hex(record, length, sizeof(record), frame->regs.rdx);
+	length = fatal_append_text(record, length, sizeof(record), " rsi=");
+	length = fatal_append_hex(record, length, sizeof(record), frame->regs.rsi);
+	length = fatal_append_text(record, length, sizeof(record), " rdi=");
+	length = fatal_append_hex(record, length, sizeof(record), frame->regs.rdi);
+	length = fatal_append_text(record, length, sizeof(record), " r8=");
+	length = fatal_append_hex(record, length, sizeof(record), frame->regs.r8);
+	length = fatal_append_text(record, length, sizeof(record), " r9=");
+	length = fatal_append_hex(record, length, sizeof(record), frame->regs.r9);
+	length = fatal_append_text(record, length, sizeof(record), " r10=");
+	length = fatal_append_hex(record, length, sizeof(record), frame->regs.r10);
+	length = fatal_append_text(record, length, sizeof(record), " r11=");
+	length = fatal_append_hex(record, length, sizeof(record), frame->regs.r11);
+	length = fatal_append_text(record, length, sizeof(record), " r12=");
+	length = fatal_append_hex(record, length, sizeof(record), frame->regs.r12);
+	length = fatal_append_text(record, length, sizeof(record), " r13=");
+	length = fatal_append_hex(record, length, sizeof(record), frame->regs.r13);
+	length = fatal_append_text(record, length, sizeof(record), " r14=");
+	length = fatal_append_hex(record, length, sizeof(record), frame->regs.r14);
+	length = fatal_append_text(record, length, sizeof(record), " r15=");
+	length = fatal_append_hex(record, length, sizeof(record), frame->regs.r15);
 	length = fatal_append_text(record, length, sizeof(record), "\n");
 
-	early_serial_emergency_write(record, length);
-	apic_emergency_stop_others();
-	asm volatile("cli");
-	while(1) asm volatile("hlt");
-}
-
-[[noreturn]] static void fatal_nested_kernel_exception(void) {
-	static const char record[] =
-		"\nfatal-nested-kernel-exception: diagnostic frame unavailable\n";
-	early_serial_emergency_write(record, sizeof(record) - 1);
-	apic_emergency_stop_others();
-	asm volatile("cli");
-	while(1) asm volatile("hlt");
+	x86_fatal_dump_begin("kernel-exception");
+	x86_fatal_dump_section("zero.fatal.exception.v1", record, length);
+	x86_fatal_dump_stack(frame->regs.rbp, stack_pointer, stop.stop_available);
+	x86_fatal_dump_stop(&stop);
+	x86_fatal_dump_ring();
+	x86_fatal_dump_end();
+	INTEGRATION_HOOK_PANIC_EXIT();
+	fatal_halt();
 }
 
 /* Only recover faults against the user-side range published by user-copy. */
@@ -438,7 +486,7 @@ struct intr_regs_frame *intr_handler(struct intr_regs_frame *frame) {
 	if(exception_path && !interrupt_frame_from_user(frame)
 			&& atomic_fetch_add(&per_cpu->exception_active, 1,
 			ATOMIC_ACQ_REL) != 0) {
-		fatal_nested_kernel_exception();
+		fatal_kernel_exception(frame);
 	}
 	guarded_kernel_exception = exception_path
 		&& !interrupt_frame_from_user(frame);

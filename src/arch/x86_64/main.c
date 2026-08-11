@@ -140,6 +140,7 @@ restore_interrupts:
 	ioapic_init();
 
 	cpu_init_self();
+	per_cpu->bootstrap_stack = bsp_bootstrap_stack;
 	per_cpu->flags |= CPU_BSP;
 	intr_init();
 	intr_load_idt();

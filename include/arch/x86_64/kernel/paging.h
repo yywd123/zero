@@ -149,7 +149,8 @@ pgd_t *paging_create_pgd(void);
 void paging_cache_type_init(void);
 void paging_init_smp(void);
 void paging_direct_map_finalize_nx(void);
-/* AP trampoline 已复制后，将其共享 identity/direct-map leaf 收紧为 RX。 */
+/* AP启动期间保持共享identity/direct-map leaf为RWX，全部ready后再收紧为RX。 */
+void paging_ap_bootstrap_prepare_rwx(void);
 void paging_ap_bootstrap_finalize_rx(void);
 pte_t *paging_lookup_pte(pgd_t *pgd, uintptr_t vaddr);
 /*

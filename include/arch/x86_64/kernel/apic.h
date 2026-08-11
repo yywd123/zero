@@ -62,8 +62,16 @@ void apic_ipi_broadcast_excluding_self(uint8_t vector);
  * 已发布 CPU_STARTED 的其他 CPU 定向发送 NMI。
  */
 void apic_mark_nmi_stop_available(void);
-void apic_emergency_stop_acknowledge(void);
-void apic_emergency_stop_others(void);
+typedef struct {
+	bool owner;
+	bool stop_available;
+	bool delivery_failed;
+	uint32_t targets;
+	uint32_t acknowledgements;
+} apic_fatal_stop_result_t;
+
+bool apic_fatal_stop_acknowledge(void);
+apic_fatal_stop_result_t apic_fatal_stop_others(void);
 
 uint32_t apic_get_self_id(void);
 bool apic_uses_x2apic(void);

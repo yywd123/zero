@@ -368,6 +368,17 @@ void paging_direct_map_finalize_nx(void) {
 	asm volatile("mov %%cr3, %0; mov %0, %%cr3" : "=r"(cr3) : : "memory");
 }
 
+void paging_ap_bootstrap_prepare_rwx(void) {
+	pte_t *pte = paging_direct_map_pte(AP_BOOTSTRAP_PADDR);
+	if(!pte || !(*pte & PAGE_P))
+		panic("paging: missing AP bootstrap mapping");
+	*pte = (*pte | PAGE_RW) & ~PAGE_NX;
+	paging_invlpg(AP_BOOTSTRAP_PADDR);
+	paging_invlpg(vmem_higher_half(AP_BOOTSTRAP_PADDR));
+	if(!(*pte & PAGE_RW) || (*pte & PAGE_NX))
+		panic("paging: AP bootstrap mapping is not RWX");
+}
+
 void paging_ap_bootstrap_finalize_rx(void) {
 	pte_t *pte = paging_direct_map_pte(AP_BOOTSTRAP_PADDR);
 	if(!pte || !(*pte & PAGE_P))
@@ -375,6 +386,8 @@ void paging_ap_bootstrap_finalize_rx(void) {
 	*pte &= ~(PAGE_RW | PAGE_NX);
 	paging_invlpg(AP_BOOTSTRAP_PADDR);
 	paging_invlpg(vmem_higher_half(AP_BOOTSTRAP_PADDR));
+	paging_tlb_shootdown_kernel(AP_BOOTSTRAP_PADDR);
+	paging_tlb_shootdown_kernel(vmem_higher_half(AP_BOOTSTRAP_PADDR));
 	if((*pte & PAGE_RW) || (*pte & PAGE_NX))
 		panic("paging: AP bootstrap mapping is not RX");
 }

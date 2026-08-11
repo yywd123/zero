@@ -1,6 +1,7 @@
 #pragma once
 
 void early_serial_init(void);
+void early_serial_terminal_seize(void);
 
 void early_serial_register(void);
 void early_serial_unregister(void);

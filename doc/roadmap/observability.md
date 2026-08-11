@@ -62,6 +62,10 @@
   永久busy或不存在时有界放弃输出并继续terminal halt。
 - integration mode只有在primary dump尝试完成后才写debug-exit panic code；普通boot进入
   明确halt/reboot policy。terminal seizure不可撤销，不恢复调度或用户态。
+- Fatal dump使用versioned envelope，但envelope版本不替代模块版本。panic/exception/IST、
+  stack、CPU stop、kernel ring和后续module summary都必须在自身record中携带独立schema
+  identity与version；新增或升级一个section不能迫使其他section同步升级。Host parser按模块
+  分别检查唯一begin/end、版本和有界字段，未知可选section可以保留原始证据但不能冒充已解析。
 
 ## Exit/Fault Records
 

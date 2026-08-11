@@ -139,6 +139,8 @@ typedef struct cpu_t {
 	volatile uintptr_t user_copy_source_begin;
 	volatile uintptr_t user_copy_source_end;
 	volatile uint32_t user_copy_state;
+	volatile uint32_t fatal_stop_targeted;
+	volatile uint32_t fatal_stop_acknowledged;
 } cpu_t;
 
 typedef struct {

@@ -27,6 +27,13 @@
   fatal owner先保存primary context并停止其他CPU，再重新初始化COM1，优先输出build ID、
   image base、exception/register和有界stack trace；随后以fatal-safe方式有界打印kernel ring
   尾部及sequence/drop信息，再best-effort输出其他secondary sections。
+  第一批stop-first迁移已完成：唯一owner election、`PREPARING/STOPPING/TERMINAL`状态、per-CPU
+  一次性ACK、远端无串口写入、owner COM1重新初始化和stop结果唯一性均有Release QEMU证据。
+  第二批已增加独立versioned envelope/panic/exception/IST/stack/stop/ring section、panic与普通
+  exception的bounded frame-pointer trace，以及基于odd/even commit generation的4 KiB fatal-safe
+  byte-ring尾部；payload以hex编码避免delimiter注入，并使用原子byte access覆盖stop不完整时的
+  并发writer。剩余项为exact build ID、IST完整GPR、per-CPU committed record ring及drop/gap、
+  其他CPU静态context、UART busy注入和最终用户态kernel-log-read ABI。
 - 迁移integration与production oracle，普通PASS、boot dump和ready marker不得继续依赖kernel
   COM1输出；fatal COM1 dump、用户态UART输出、kernel-log reader和target completion必须成为
   可区分的证据通道。

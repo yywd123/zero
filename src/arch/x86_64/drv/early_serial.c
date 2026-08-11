@@ -41,21 +41,27 @@
 static_assert((115200 / SERIAL_BAUDRATE) != 0);
 static_assert((115200 / SERIAL_BAUDRATE) <= UINT16_MAX);
 
-void early_serial_init(void) {
+static void serial_configure(void) {
 	uint32_t divisor = 115200 / SERIAL_BAUDRATE;
 
-	//  关中断
 	io_write8(SERIAL_PORT + REG_LINE_CONTROL, 0);
 	io_write8(SERIAL_PORT + REG_INTR_ENABLE, 0);
-
-	//  设置波特率除数
 	io_write8(SERIAL_PORT + REG_LINE_CONTROL, LINECTL_DLAB);
 	io_write8(SERIAL_PORT + REG_BAUD_RATE_LO, divisor & 0xff);
 	io_write8(SERIAL_PORT + REG_BAUD_RATE_HI, (divisor >> 8) & 0xff);
-
-	io_write8(SERIAL_PORT + REG_LINE_CONTROL, LINECTL_DATABITS(8));	//  8N1
+	io_write8(SERIAL_PORT + REG_LINE_CONTROL, LINECTL_DATABITS(8));
 	io_write8(SERIAL_PORT + REG_FIFO_INTR_STATE,
 		FIFO_CONTROL_ENABLE | FIFO_CONTROL_CLEAR_RX | FIFO_CONTROL_CLEAR_TX);
+	io_write8(SERIAL_PORT + REG_MODEM_CONTROL,
+		MODEMCTL_DATA_TERMINAL_READY | MODEMCTL_REQUEST_TO_SEND);
+}
+
+void early_serial_terminal_seize(void) {
+	serial_configure();
+}
+
+void early_serial_init(void) {
+	serial_configure();
 
 	//  测试端口能否收发数据
 	io_write8(SERIAL_PORT + REG_MODEM_CONTROL, MODEMCTL_REQUEST_TO_SEND | MODEMCTL_LOOP);
@@ -66,8 +72,7 @@ void early_serial_init(void) {
 		return;
 	}
 
-	io_write8(SERIAL_PORT + REG_MODEM_CONTROL,
-		MODEMCTL_DATA_TERMINAL_READY | MODEMCTL_REQUEST_TO_SEND);
+	serial_configure();
 }
 
 static bool serial_write_byte_with_budget(uint8_t byte, uint32_t *budget_spins) {

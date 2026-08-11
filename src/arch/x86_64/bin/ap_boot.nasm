@@ -28,8 +28,8 @@ jmp start
 
 gdt:
   dq 0x0000000000000000
-  ; The trampoline page becomes RX before SIPI, so descriptors must already
-  ; have the accessed bit set to prevent hardware from writing the GDT.
+  ; Keep accessed bits preset as defense in depth. The trampoline remains RWX
+  ; through AP startup and becomes RX only after every AP publishes ready.
   dq 0x00cf9b000000ffff
   dq 0x00af9b000000ffff
   dq 0x00cf93000000ffff
