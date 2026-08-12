@@ -34,7 +34,7 @@ higher_half_trampoline()          [src/arch/x86_64/boot/efi/entry.c]
     │
     ├── x86_boot_relocate()       对higher-half地址重定位
     ├── kernel_global_state_init()  初始化全局链表头
-    ├── early_serial_register()   注册早期串口
+    ├── panic/fatal dump          终态初始化并使用串口
     │
     └── kernel_main()             [src/arch/x86_64/main.c]
            │
@@ -72,7 +72,8 @@ higher_half_trampoline()          [src/arch/x86_64/boot/efi/entry.c]
            └── while(1) hlt        BSP 进入 idle
 ```
 
-`early_serial_register()`描述的是当前代码，不是长期架构。已确认cleanup会删除kernel console
+历史`early_serial_register()`描述的是已删除的当前代码，不是长期架构。正常启动不初始化串口；已确认cleanup
+保留底层early serial transport，仅由panic/fatal dump路径在停止其他CPU后初始化并使用。
 注册与正常COM1输出；COM1只保留为fatal owner停止其他CPU后终态接管的dump transport。
 
 ## 为什么需要两次 x86_boot_relocate？

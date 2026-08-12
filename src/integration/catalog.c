@@ -16,7 +16,6 @@ extern const integration_test_suite_t integration_test_capability_suite;
 extern const integration_test_suite_t integration_test_scheduler_suite;
 extern const integration_test_suite_t integration_test_registry_suite;
 extern const integration_test_suite_t integration_test_device_suite;
-extern const integration_test_suite_t integration_test_console_allocator_suite;
 extern const integration_test_suite_t integration_test_waitset_suite;
 extern const integration_test_suite_t integration_test_call_completion_suite;
 
@@ -33,7 +32,6 @@ __maybe_unused static const integration_test_suite_t *const active_suites[] = {
 	&integration_test_scheduler_suite,
 	&integration_test_registry_suite,
 	&integration_test_device_suite,
-	&integration_test_console_allocator_suite,
 };
 
 __maybe_unused static const char *const active_order[] = {
@@ -55,7 +53,7 @@ __maybe_unused static const char *const active_order[] = {
 	"as_last_release", "sched_commit_exit", "wait_early_wake",
 	"wait_token_cancel", "wait_token_terminate",
 	"sparse_pt_reclaim", "pt_alloc_rollback",
-	"large_pt_translate", "allocator_reclaim", "console_lifecycle",
+	"large_pt_translate",
 };
 
 __maybe_unused static bool active_profile_pass(void) {

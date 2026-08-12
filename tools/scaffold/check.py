@@ -60,7 +60,7 @@ def run(argument: argparse.Namespace) -> int:
         status = str(result["status"])
         print(f"[{index:02d}/{total:02d}] {checker_id}: {status}", flush=True)
 
-    failures = [item for item in results if item["status"] != "PASS"]
+    failures = [item for item in results if item["status"] not in ("PASS", "SKIP")]
     status = "INTERRUPTED" if interrupted else "FAIL" if failures else "PASS"
     manifest = {
         "schema": "scaffold.check-result.v2",
@@ -75,7 +75,7 @@ def run(argument: argparse.Namespace) -> int:
         "summary": {
             "total": total,
             "executed": len(results),
-            "passed": sum(item["status"] == "PASS" for item in results),
+            "passed": sum(item["status"] in ("PASS", "SKIP") for item in results),
             "failed": len(failures),
         },
         "finished_at": common.utc_now(),

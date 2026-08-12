@@ -1,16 +1,14 @@
 # 日志与诊断Gate
 
-状态：下述Phase 2 console实现仍是当前代码已经验证的基线，但其架构已经被取代。删除
-kernel console、完成normal logging ring-only迁移、验证用户态发布路径并闭合COM1终态转储
-契约前，替代Gate保持打开。
+状态：kernel console及normal logging同步串口路径已删除。普通kernel日志已迁移为ring-only；
+用户态发布路径、最终kernel-log-read ABI及COM1终态转储的完整替代Gate仍未全部闭合。
 
-## 当前实现基线
+## 历史实现基线
 
-- Console发布受`CONSOLE_SNAPSHOT_CAPACITY`限制，拒绝重复注册；注销时先从registry摘除
-  对象，再等待所有active writer pin释放。动态console只有在注销返回后才允许释放。
+- 历史Console发布受`CONSOLE_SNAPSHOT_CAPACITY`限制，拒绝重复注册；注销时先从registry摘除
+  对象，再等待所有active writer pin释放。该抽象现已删除。
 - 旧实现中的`printk()`和`log_flush()`曾通过console registry向early serial同步发布；该console
-  抽象已经过时，迁移目标是删除整个发布路径。正常运行期间内核不初始化、不访问COM1，内存ring
-  才是普通kernel日志的唯一记录。
+  抽象现已删除。正常运行期间内核不初始化、不访问COM1，内存ring才是普通kernel日志的唯一记录。
 - early serial只保留fatal/panic终态转储所需的底层传输能力。UART初始化必须位于panic/fatal路径，
   由唯一fatal owner在停止其他CPU后重新初始化COM1；正常启动路径不得初始化串口。
 - Panic输出不依赖普通log和console锁。当前实现已改为先关闭本地中断、选出唯一fatal
@@ -58,7 +56,7 @@ kernel console、完成normal logging ring-only迁移、验证用户态发布路
 
 ## 替代Gate
 
-- [ ] 静态检查：production和integration kernel不存在kernel console注册、snapshot/pinning、
+- [x] 静态检查：production和integration kernel不存在kernel console注册、snapshot/pinning、
       正常COM1输出路径或正常启动期串口初始化。
 - [ ] Host/QEMU检查：`printk()`和授权`DEBUG_WRITE`生成带sequence/source metadata的ring
       record；未授权writer失败，overwrite gap明确可见。

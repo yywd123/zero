@@ -45,4 +45,3 @@ int64_t integration_test_case_wait_token_terminate(void);
 int64_t integration_test_case_sparse_pt_reclaim(void);
 int64_t integration_test_case_large_pt_translate(void);
 int64_t integration_test_case_allocator_reclaim(void);
-int64_t integration_test_case_console_lifecycle(void);

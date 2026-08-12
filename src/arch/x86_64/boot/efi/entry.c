@@ -28,7 +28,6 @@
 
 #include <mm/vmem.h>
 
-#include <drv/early_serial.h>
 #include <utils/debug.h>
 
 #include <third-party/musl/elf.h>
@@ -68,8 +67,6 @@ void higher_half_trampoline(Elf64_Dyn *dynamic_begin,
 									vmem_higher_half(image_base));
 
 	kernel_global_state_init();
-	early_serial_register();
-	log_flush();
 
 	kernel_main();
 }
@@ -81,8 +78,6 @@ efi_status_t kernel_entry(efi_handle_t image_handle,
 													uintptr_t image_base,
 													Elf64_Dyn *dynamic_end,
 													uintptr_t image_end) {
-	early_serial_init();
-
 	//	内核基址由0重定向至实际物理地址
 	x86_boot_relocate(dynamic, dynamic_end, image_base, image_end, image_base);
 

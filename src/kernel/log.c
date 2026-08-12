@@ -1,5 +1,4 @@
 #include <kernel/log.h>
-#include <kernel/console.h>
 #include <kernel/clocksource.h>
 
 #include <utils/lock.h>
@@ -21,8 +20,6 @@ static volatile uint64_t log_commit_generation;
 static volatile uint64_t log_total_bytes;
 static irq_spinlock_t log_lock = {0};
 static irq_spinlock_t log_output_lock = {0};
-static char log_flush_buf[LOG_BUF_SIZE] __attribute__((aligned(64)));
-static uint32_t log_flush_active;
 static char printk_output_buf[PRINTK_OUTPUT_SIZE] __attribute__((aligned(64)));
 static bool printk_line_start = true;
 
@@ -75,57 +72,6 @@ log_fatal_snapshot_t log_fatal_snapshot_tail(char *buffer, size_t capacity) {
 	return snapshot;
 }
 
-static void console_write(console_t *con, const char *data, size_t length) {
-	if(!raw_spinlock_try_acquire(&con->lock)) return;
-	if(con->write) {
-		con->write(data, length);
-	} else {
-		for(size_t i = 0; i < length; ++i) con->putc(data[i]);
-	}
-	raw_spinlock_release(&con->lock);
-}
-
-static size_t ringbuf_snapshot(void) {
-	irq_flags_t irq_flags = irq_spinlock_acquire(&log_lock);
-	size_t length = 0;
-	uint32_t head = atomic_load(&log_head, ATOMIC_RELAXED);
-	if(atomic_load(&nr_rotated, ATOMIC_RELAXED) > 0) {
-		length = LOG_BUF_SIZE - head;
-		memcpy(log_flush_buf, log_buf + head, length);
-	}
-	memcpy(log_flush_buf + length, log_buf, head);
-	length += head;
-	irq_spinlock_release(&log_lock, irq_flags);
-	return length;
-}
-
-static bool log_flush_begin(void) {
-	uint32_t expected = 0;
-	while(!atomic_compare_exchange_weak(&log_flush_active, &expected, 1,
-			ATOMIC_ACQUIRE, ATOMIC_RELAXED)) {
-		if(expected != 0) return false;
-	}
-	return true;
-}
-
-static void log_flush_end(void) {
-	atomic_store(&log_flush_active, 0, ATOMIC_RELEASE);
-}
-
-void log_flush(void) {
-	if(!log_flush_begin()) return;
-	irq_flags_t output_flags = irq_spinlock_acquire(&log_output_lock);
-	console_t *consoles[CONSOLE_SNAPSHOT_CAPACITY];
-	size_t count = console_snapshot(consoles, CONSOLE_SNAPSHOT_CAPACITY);
-	size_t length = ringbuf_snapshot();
-	for(size_t i = 0; i < count; ++i) {
-		console_write(consoles[i], log_flush_buf, length);
-		console_release(consoles[i]);
-	}
-	irq_spinlock_release(&log_output_lock, output_flags);
-	log_flush_end();
-}
-
 int printk(const char *fmt, ...) {
 	char buf[PRINTK_BUF_SIZE];
 
@@ -155,13 +101,6 @@ int printk(const char *fmt, ...) {
 	irq_flags_t irq_flags = irq_spinlock_acquire(&log_lock);
 	ringbuf_write(printk_output_buf, (int)output_length);
 	irq_spinlock_release(&log_lock, irq_flags);
-
-	console_t *consoles[CONSOLE_SNAPSHOT_CAPACITY];
-	size_t count = console_snapshot(consoles, CONSOLE_SNAPSHOT_CAPACITY);
-	for(size_t i = 0; i < count; ++i) {
-		console_write(consoles[i], printk_output_buf, output_length);
-		console_release(consoles[i]);
-	}
 	irq_spinlock_release(&log_output_lock, output_flags);
 
 	return n;

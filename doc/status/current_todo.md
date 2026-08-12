@@ -34,9 +34,10 @@
 - 冻结Storage的userspace session模型：block/partition/filesystem/VFS session默认不新增kernel kobject，使用service session、capability和generation语义。
 - 修正memory accounting的backing ownership，避免共享mapping重复计费；为memory object超过512 KiB的payload决定chunked backing或分层metadata方案。
 - 收口reaper/account budget、IRQ certified reclaim和manager/driver revoke的基础Gate，避免Storage restart依赖未证明的资源回收。
-- 删除kernel console抽象及其register/unregister、snapshot/pinning和lifecycle test；`printk()`
+- kernel console抽象及其register/unregister、snapshot/pinning和lifecycle test已删除；`printk()`
   与仅向显式debug/test authority开放的受限`SYSCALL_DEBUG_WRITE`只写bounded kernel diagnostic ring，
-  不再同步调用COM1；普通用户日志必须通过observability IPC。
+  不再同步调用COM1；普通用户日志必须通过observability IPC。正常启动期串口初始化也已删除，
+  COM1仅由panic/fatal路径的唯一owner停止其他CPU后初始化并用于终态转储。
 - 实现attenuated kernel-log-read capability和sequence/gap语义；由用户态observability service
   读取kernel ring，普通用户日志通过IPC进入该服务，再按配置连接用户态UART/file/network后端。
 - 将COM1收缩为所有build共有的x86 terminal dump transport：正常运行期间kernel不初始化、不访问；

@@ -1,7 +1,5 @@
 #pragma once
 
-#include <kernel/console.h>
-
 typedef enum {
 	LOG_FATAL_SNAPSHOT_OK,
 	LOG_FATAL_SNAPSHOT_WRITER_ACTIVE,
@@ -17,6 +15,5 @@ typedef struct {
 	size_t copied_bytes;
 } log_fatal_snapshot_t;
 
-void log_flush(void);
 log_fatal_snapshot_t log_fatal_snapshot_tail(char *buffer, size_t capacity);
 int printk(const char *fmt, ...) __attribute__((format(printf, 1, 2)));

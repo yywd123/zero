@@ -116,8 +116,8 @@ syscall_handler(frame, data) {
 - time：`CLOCK_MONOTONIC`。
 
 其中`DEBUG_WRITE`在production只对内核bootstrap创建的init开放；普通child返回`-EPERM`。
-已确认目标语义是只写kernel diagnostic ring并标记用户来源，不直接或间接写COM1；当前实现
-仍经`printk()`到达console，属于待删除的实现债务。
+已确认并实现的目标语义是只写kernel diagnostic ring并标记用户来源，不直接或间接写COM1；
+正常运行期间不存在kernel console发布路径，COM1仅由panic/fatal路径初始化并用于终态转储。
 旧 construction、IPC/wait 和 Device V1 的低位编号现在是 tombstone，不是 active compatibility entry。
 
 ### Experimental epoch 1
