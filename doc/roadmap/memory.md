@@ -2,6 +2,124 @@
 
 本文记录 Zero 的用户/内核虚拟地址边界、address space、mapping、memory object、用户内存访问和 TLB 一致性约定。
 
+## Page-granular Ownership Handoff Stream
+
+状态：`DEFERRED FUTURE EXTENSION; NOT PART OF MEMORY OBJECT EPOCH 1`
+
+基于`memory_object`的IPC未来可以支持按页流式所有权移交。该能力暂不进入基础ABI、基础实现或当前稳定性Gate。
+未来若实现，它可以成为标准通道的默认可选优化：当数据流、rights、quota和硬件前置条件允许时，普通runtime/service protocol
+应自动使用；应用不需要按设备特调。它必须仍由显式stream
+object或typed memory-object mode表达，不能改变普通完整memory object、memory slice或普通mapping的语义。长期模型不
+固定单向producer/consumer关系：任一受权端都可以在自己完成当前页后，把页所有权和访问权转给另一端，数据可以随所有权
+方向流动。首版可以只实现有限方向、有限访问权限和有限回收操作，但不能把这些限制写死为对象模型。
+
+```text
+current owner owns page i and has the permitted mapping
+    -> current owner completes/finalizes page i
+    -> kernel revokes current owner effect and completes TLB/cache/DMA ordering
+    -> page i ownership transfers to the other authorized endpoint
+    -> new owner mapping becomes present with attenuated rights
+    -> new owner reads or updates according to the transfer contract
+```
+
+消费者可以预留整个逻辑范围，但尚未移交的页必须是明确的non-present reservation，带有不可伪造的stream identity、
+logical page index、object generation和fault mode。`page_t`、physical address和PTE pointer都是kernel内部实现细节，
+不能成为consumer可保存或跨process传递的page identity。消费者访问未就绪页时，page-fault handler只有在该PTE属于有效stream
+reservation、faulting access满足权限且page index仍处于`PENDING`时，才可建立fault participant并通过统一
+`wait_operation`等待；普通未映射、权限错误、NX violation或stale generation仍然是普通fault，不能被解释成“等待数据”。
+
+### Page State与方向
+
+至少需要表达：
+
+```text
+UNAVAILABLE -> OWNED(A) -> FINALIZING(A -> B) -> OWNED(B)
+                              \-> ERROR/CANCELLED/REVOKED
+OWNED(B) -> FINALIZING(B -> A) -> OWNED(A)   # 首版可不实现，但状态和authority需预留
+```
+
+- `OWNED(endpoint)`页只能由当前owner按当前rights访问；owner完成页后不得继续写入或建立新的可写alias。
+- 转移是kernel-owned commit，必须先确认producer没有其他可写alias，撤销所有producer mapping/effect并完成必要的
+  TLB shootdown、cache ordering和device-DMA quiesce或同步，再发布消费者authority。普通shared writable alias不允许
+  与该stream transfer并存。
+- `FINALIZING`是独占转移闸门：同一stream/page的transfer、cancel、revoke、map/protect和owner-death cleanup
+  只能有一个winner。winner确定后禁止创建新的producer writable alias；loser只能观察terminal state并幂等detach。
+- alias检查覆盖所有受kernel记录的address-space mapping、derived slice、pinned/DMA view和controller lease；不能只
+  检查发起transfer的单个process。若存在无法枚举或无法撤销的writable/DMA alias，transfer必须拒绝或进入quarantine。
+- 新owner获得的rights由transfer contract决定，首版可以只授予bounded read authority；可写新owner、反向转移和page reuse
+  可以延后实现，但必须有明确的reserved rights/operation slots，不能把对象模型固定成单向。
+- stream mapping的“读未就绪页会等待”是该typed stream contract的一部分；普通完整memory object mapping不得出现同样的
+  隐式等待。Runtime可以把stream read/等待封装成普通顺序读取接口，但必须保留deadline、cancel和terminal error语义。
+- 页序号、stream generation、owner generation和终态错误必须进入typed state，不能靠普通`#PF`原因猜测。
+
+### Cancellation、Backpressure与Failure
+
+- 每一页最多一个owner；重复transfer、stale completion、跨generation fault和越权page index必须fail closed。
+- stream必须支持端点error、端点cancel、任一owner death和terminal publication；
+  任何等待中的fault participant必须得到唯一terminal result。
+- consumer读取尚未移交页会阻塞当前thread并可被deadline、cancel、owner death或stream terminal state唤醒；
+  不得在page-fault路径执行无界读取、filesystem、driver callback或普通IPC。
+- 每个端点的transfer quota、outstanding reservation和reclaim quota必须有界。另一端不消费或窗口已满时，当前owner必须获得
+  backpressure或显式`EAGAIN`，不能无限制地转移页。
+- 允许按连续页或bounded batch提交，以摊薄每页锁、TLB和event成本；batch不能改变每页ownership和failure语义。
+- 任一端点death、cancel和reservation timeout必须定义页最终归属：进入stream-owned quarantine、由存活端点显式
+  reclaim或销毁；不能留下既无owner又可重新映射的page。
+
+首个候选contract采用以下终态基线，除非真实consumer提出更严格需求：
+
+| 事件 | `UNAVAILABLE`页 | `PENDING`页 | `FINALIZING`页 | `OWNED(other)`页 |
+| --- | --- | --- | --- | --- |
+| endpoint death/cancel | 释放reservation/metadata，保持不可fault | `STREAM_ERROR`并释放reservation，正在转移则等待winner | 等待当前winner完成，失败则quarantine | 已转移页进入quarantine，不自动返回 |
+| survivor explicit reclaim | 释放reservation/metadata | `STREAM_ERROR`并释放reservation，正在转移则等待winner | 等待当前winner完成，失败则quarantine | reclaim后由survivor重新获得bounded authority |
+| successful EOF | `EOF`并释放未使用reservation/metadata | `EOF`并释放未使用reservation/metadata | 当前transfer完成后发布EOF | 保持当前owner，按stream close回收 |
+| revoke/timeout | terminal error并释放reservation/metadata | terminal error并释放reservation/metadata | 完成或quarantine，不报告成功 | 撤销后quarantine或销毁 |
+
+任何terminal stream result必须包含stream generation、logical page range、first failure和ownership cleanup status。
+`#PF`等待只能返回该typed terminal result，不能把EOF、cancel、peer death和普通fault混成同一个错误。
+
+消费者或任一端点死亡/取消后，已移交页默认进入quarantine。存活端点只能使用独立、显式、可审计的reclaim authority
+逐页或按bounded batch回收；stream不会自动把页返还给producer，也不会因为旧owner仍持有handle就恢复访问。reclaim
+完成前，quarantine页不可映射、不可DMA、不可重新转移。若没有存活且有权的reclaimer，stream owner/supervisor负责最终
+销毁；其死亡不能留下可复用的孤儿页。
+
+### DMA与适用范围
+
+被设备DMA写入的页只有在DMA ownership、cache coherency、write completion和device revoke语义闭合后才能转移。DMA
+endpoint可以使用同一双向stream机制，但每次DMA方向必须在transfer authority中明确，并且设备不得保留旧owner的写权限。
+不能把page handoff当作绕过pin、IOMMU、cache policy或driver quiesce的快捷路径。DMA、非一致性cache或无法证明alias
+关闭时，只禁用page handoff层，仍可使用批量memory-object transfer、固定ring buffer或其他已证明的zero-copy路径，
+不得直接退化为无界copy。首个候选consumer应是明确的producer/consumer流式数据服务；普通匿名共享内存、随机访问文件
+映射和一般IPC默认仍使用普通memory object/slice。
+
+该机制的主要收益是降低大对象首包延迟、避免中间copy并支持bounded pipeline；主要成本是每页状态/配额、可能的每页
+TLB shootdown、fault wakeup、cache/DMA ordering和取消复杂度。实现应优先验证bounded batch、预取窗口和每CPU/每domain
+accounting，避免逐页全局锁或逐页IPI。只有真实consumer证明这些收益超过批量memory-object transfer或固定ring buffer
+时，才进入独立implementation contract；进入contract后，标准runtime默认对符合条件的stream选择该优化，不要求consumer
+自行选择page protocol。
+
+### Handoff Ordering Contract
+
+具体架构的cache操作可以不同，但实现contract至少必须证明以下偏序；缺少任一步不得发布consumer mapping：
+
+```text
+producer stops writes / controller completes DMA
+    -> persist or perform required cache ownership transition
+    -> close producer writable and DMA mappings under stream gate
+    -> complete TLB/IOTLB invalidation and required remote acknowledgements
+    -> publish consumer page authority and present mapping
+    -> consumer acquire barrier before reading
+```
+
+CPU-coherent但device-noncoherent平台仍需明确clean/invalidate方向；IOMMU平台必须证明requester detach或权限收窄、
+IOTLB completion和late-DMA处理。Kernel不得在无法证明旧owner effect已消失时同时向consumer发布可读页。
+
+### Resource Bounds
+
+独立contract必须冻结或由创建参数绑定上限：logical pages、resident pages、page-state metadata bytes、outstanding
+reservations、fault participants、pending notifications、batch pages、prefetch window、stream lifetime和accounting
+domain。所有上限计入producer/consumer/domain quota；耗尽只能backpressure、`EAGAIN`或明确terminal failure，不能隐式
+分配无界page metadata或wait operation。
+
 ## 固定 48-bit 用户虚拟地址 ABI
 
 状态：`CONFIRMED`
@@ -355,6 +473,12 @@ Slice 是强制 authority 边界，不是 IPC descriptor 中可由 sender 重新
 - slice capability close/revoke 不追溯撤销已经提交的 address-space-owned mapping。
 - IPC receive 只安装 slice capability，不自动选择 VA 或建立 mapping。
 
+该语义明确区分三件事：slice是mapping creation authority，address-space mapping是ongoing effect，
+unmap/protect/terminate或owner-bound lease才是effect lifetime control。普通RAM mapping可以保持“source
+capability revoke不追溯撤销effect”的语义，但MMIO、DMA、IRQ、debug overlay和owner-bound shared mapping
+必须通过独立mapping/lease/claim lifetime提供可验证revoke postcondition；不能把关闭source capability描述成
+已撤销所有既有effect。
+
 选择独立 slice kobject，而不是在 Phase 3 同时把通用 capability entry 扩展为任意 object scope，
 用于把 memory range 强制语义局部化，避免将 IPC transaction、capability scope 和 VM mapping 三项
 高风险重构绑定在一起。长期若增加通用scoped capability，也不能静默改变epoch 1 slice ABI；不兼容变化
@@ -616,7 +740,8 @@ FIXED_NOREPLACE
 - 内核在目标 process 允许的用户 VA range 内选择完整空闲区间。
 - 返回实际选择的 base address。
 - hint 只是搜索偏好，不保证命中。
-- 内核选择必须满足 alignment、guard、user range、mapping policy 和 ASLR policy。
+- 内核选择必须满足 alignment、guard、user range、mapping safety constraints和mapping authority；ASLR、image、
+  stack、heap和mmap region placement policy由loader/runtime决定，不由kernel按ABI或profile选择。
 - ANYWHERE 不得覆盖或拆分已有 mapping。
 
 #### FIXED_NOREPLACE
@@ -699,7 +824,7 @@ FIXED_NOREPLACE
 
 - ANYWHERE 默认 alignment、large alignment 上限和 hint 搜索方向。
 - guard reservation 是特殊 mapping metadata 还是 allocator reservation。
-- address selection policy 位于内核固定规则，还是可由 process property/loader 提供 region hint。
+- process/loader placement hint与kernel safety constraints的最终分界。
 - atomic replace 是否只允许内核内部机制，还是向 pager/debug capability 受控开放。
 - mapping metadata generation 的位宽和更新规则。
 - 同一 object 在同一 process 多次 alias mapping 的限制。

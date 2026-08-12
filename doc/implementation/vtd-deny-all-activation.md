@@ -33,13 +33,14 @@ Fault-event preflight必须读取这些原始寄存器并exact匹配；否则在
 ```text
 acpi_discover_devices()
     -> vtd_runtime_activate_deny_all()
-    -> device Catalog publication
-    -> driver_init_all()
+    -> initial device-graph fact publication
+    -> explicit kernel-foundation initialization
     -> scheduler/timer/AP startup
+    -> userspace service and contained claim activation
 ```
 
-此时IDT和BSP APIC已ready，PCI/DMAR snapshot已冻结，`IF=0`且AP未启动。Activation失败不得继续启动driver、scheduler或
-production init。
+此时IDT和BSP APIC已ready，PCI/DMAR snapshot已冻结，`IF=0`且AP未启动。Activation失败不得继续foundation初始化、
+scheduler或production init。该顺序点不得重新引入`driver_init_all()`或其他builtin probe/bind框架。
 
 ## Runtime状态机
 
@@ -323,7 +324,7 @@ all unit fault-event preflight reset-compatible
 all unit TES = 1
 state = ACTIVE, fatal = 0
 generic production ready exactly once
-after driver_init_all, all enumerated requester Bus Master bits still 0
+before first userspace claim activation, all enumerated requester Bus Master bits still 0
 ```
 
 ### Integration Fault Delivery
@@ -347,7 +348,7 @@ production artifact。
 - capability discovery owner继续禁止VT-d写；production写backend必须位于独立translation unit和offset whitelist；
 - deny-all production artifact必须禁用/跳过legacy builtin AHCI diagnostic；D2 containment完成前任何class `01/06/01`
   production probe不得进入`PCI_COMMAND_BUS_MASTER`写路径；
-- stage 1期间所有production driver均不得在contained claim外置位Bus Master；`driver_init_all()`后、production ready前必须再次
+- stage 1期间所有production driver均不得在contained claim外置位Bus Master；首次userspace claim activation前必须再次
   scan/readback全部plan requester，任一BME置位立即fatal-stop；
 - production generic/q35 artifact不含integration injector、marker或secondary-AHCI test policy；
 - capability-only lane仍要求TES disabled，deny-all lane要求TES enabled，两者不可混用oracle；

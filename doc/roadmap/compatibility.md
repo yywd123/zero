@@ -94,12 +94,16 @@ personality 至少决定：
 
 - executable format、初始栈、entry ABI 和 address-space policy。
 - syscall/API identity、signal/exception、TLS 和 loader/runtime。
-- native hostcall class、ABI server lease、namespace/prefix和兼容服务版本。
+- ABI server lease、native control service session、namespace/prefix和兼容服务版本。
 - time/random、locale、environment 和可见系统身份。
 
 ACTIVE process 首版不能自行切换 personality。guest 代码不能把 foreign syscall伪装为 native Zero
 hostcall，也不能选择任意 server 扩大 authority。具体 interception 授权和 frame 规则见
 `syscall-interception.md`。
+
+上述personality语义由userspace loader/supervisor解释。Kernel只保存opaque token、generation、target/session
+binding及明确的execution safety attributes，不根据`linux-*`、`windows-*`或custom名称选择loader、syscall table、
+namespace、signal policy或hostcall class。
 
 ## ABI Server 与 Handle Translation
 

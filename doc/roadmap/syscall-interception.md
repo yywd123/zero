@@ -6,7 +6,11 @@ profile和prefix见`compatibility.md`，第三方实现与许可证边界见`dis
 
 ## 目标绑定的 Syscall Interception
 
-状态：`CONFIRMED`
+状态：`CONFIRMED USE CASE; KERNEL WORKFLOW RESET REQUIRED`
+
+本节中已有的modifying session、同步target wait、frame action和failure-policy枚举仅保留为需求输入；
+在`Kernel Boundary Reset`对应的opaque event/suspend/resume contract冻结前，它们不是可直接实现或promotion的
+normative kernel workflow。
 
 ### 决定范围
 
@@ -95,8 +99,21 @@ EMULATED_LINUX_I386
 CUSTOM_64_BASE + assigned identity
 ```
 
-`CUSTOM` identity 必须由受控 registry/loader policy 分配，不能让未经授权的 process 冒充已注册
-系统 ABI。
+`CUSTOM` identity由userspace root policy/loader分配为opaque token；kernel只比较token、generation和绑定的
+enforcement attributes，不维护CUSTOM语义registry，也不能让未经授权的process替换既有绑定。
+
+### Kernel Boundary Reset
+
+ABI identity、syscall table、argument schema、foreign errno/signal/SEH/fd/HANDLE semantics和compatibility
+policy属于userspace ABI server。Kernel只保存opaque identity/session token及其generation-bound enforcement
+attributes，不维护Linux、NT、i386或CUSTOM语义registry，也不按identity名称选择foreign dispatcher。
+
+Kernel transport最多负责target/session binding、trusted frame capture、bounded suspend/resume、deadline/cancel/
+revoke和canonical user-return validation。Userspace server负责解释syscall number、pointer graph、structure layout、
+filter/emulate policy和错误映射；同步API只能是userspace runtime对nonblocking transport与waitset的组合。
+
+当前同步“target syscall -> kernel wait -> userspace reply -> kernel rewrite/emulate”模型必须在正式实现前完成
+独立contract review；在该review前不得把frame rewrite、foreign ABI registry或native hostcall class提升为稳定kernel ABI。
 
 ### Architectural Syscall Frame
 
@@ -186,7 +203,7 @@ reply 和自身 teardown。
 
 该路径不能通过“保留几个碰巧不冲突的 syscall number”、秘密vector或难猜的trampoline地址隐式
 实现，因为不同 ABI 的number namespace会冲突，guest也可能尝试跳入runtime代码。实现前必须在
-entry ABI中选择内核可验证的机制，例如绑定thread/session generation的native hostcall entry class、
+独立native-hostcall contract中选择内核可验证的机制，例如绑定thread/session generation的native hostcall entry class、
 独立runtime process，或由sealed runtime gate配合不可伪造token建立的等价边界。仅有用户虚拟地址
 检查不构成授权。native control path：
 
@@ -328,13 +345,14 @@ CPU mode switch、loader、address-space layout、signal/exception、TLS、debug
 ## 实现阶段
 
 - Phase 3 只提供 formal wait、deadline、cancel、endpoint 和 private futex 基础，不实现 interception。
-- Phase 4 的 spawn/bootstrap descriptor 为 process ABI identity 和受控 native hostcall class 保留可扩展
-  字段；未实现 interception 时只接受 native Zero identity。
+- Phase 4 的spawn/bootstrap descriptor只保留opaque process ABI/personality token；未实现interception时只接受
+  native Zero identity。Native hostcall不预留kernel ABI字段，等待独立contract。
 - debug safe-stop、target memory/register authority 和 authorization lease 成熟后，interception session
   才能进入实现 review。
 - Phase 6 的 call/reply/completion、deadline、cancel 和 server-death terminal semantics 是 syscall
   interception 的直接前置条件。
-- Phase 6 后设置独立的 ABI/interception 子阶段，先实现 x86-64 observe/filter/emulate 和失败竞态。
+- Phase 6 后设置独立的ABI/interception子阶段，先冻结opaque event/suspend/resume、target memory authority和失败竞态；
+  observe/filter/emulate为userspace server policy，不自动形成对应kernel action集合。
 - VFS 与基础系统服务稳定后再按`compatibility.md`实现有实用价值的Linux x86-64 profile；Windows
   x64 runtime/server不以内核NT syscall table为主要兼容接口。
 - `EMULATED_LINUX_I386` 只有在存在 64 位 DBT/runtime 使用者时实现，不作为 Linux x86-64兼容的

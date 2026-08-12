@@ -9,34 +9,37 @@
 
 ## 近期实施节奏
 
-状态：`CONFIRMED`
+状态：`TRANSITIONAL EPOCH 1; REPLACEMENT CONTRACT REQUIRED`
 
 - Phase 6软件/QEMU clean baseline、Storage/Manifest Bootstrap runtime profile/payload/supervisor纵切和长期运行的用户态
   COM2 UART consumer均已完成。
-- driver manager必须按`Catalog匹配 -> INERT process -> claim commit -> driver启动 -> READY -> service publish`
-  的顺序推进；discovery不等于authority，Catalog publication不等于claim，claim成功也不等于service ready。
+- Epoch 1历史consumer曾按`Catalog匹配 -> INERT process -> claim commit -> driver启动 -> READY -> service publish`
+  推进；替代contract必须改为读取带source generation的graph Catalog projection并提交bounded claim request，
+  不把该workflow固化为kernel ABI。discovery不等于authority，Catalog publication不等于claim，claim成功也不等于service ready。
 - UART纵切已覆盖独立client、driver crash、owner-bound revoke、service撤销、restart和new generation。
 - 当前以固定ICH9 AHCI最小DMA隔离块设备driver驱动Phase 7 D2契约。IOMMU、DMA pin/IOVA/fault仍由内核
   掌握隔离authority，用户态driver只获得绑定claim generation的最小资源。
-- 长期production不包含`builtin_driver`段或任何driver image。EFI只能搬运外部bundle的opaque bytes；kernel只验证handoff边界和
-  embedded root policy绑定的`device_manager` identity，然后启动首个userspace `device_manager`。manager验证/选择driver并编排其生命周期，但只有kernel可按冻结profile和
-  claim transaction签发PIO/MMIO/IRQ/DMA/VT-d authority。
+- 长期production不包含`builtin_driver`段或任何driver image。EFI只能搬运外部bundle的opaque bytes；kernel只验证handoff边界、
+  bootstrap system-component identity及root policy。`device_manager`验证/选择driver并编排其生命周期，但只有kernel可按
+  device-graph facts、ownership/isolation和revoke safety constraints，通过claim transaction签发PIO/MMIO/IRQ/DMA/VT-d authority。
 - 通用pre-EBS shim、动态bundle resolver、额外Device profile和完整AHCI/NVMe框架均不属于当前入口条件。
 
 ### 长期Driver Authority边界
 
 - 任何driver image、provider或profile均是外部数据；文件来源、ESP路径或manifest存在本身不授予执行权或设备权。
-- `device_manager`是唯一的userspace driver orchestrator：验证signed member、匹配Catalog、创建INERT child、申请claim、验证READY并发布service。
-- manager只有不可转授的manager authority；kernel将manager identity、Catalog topology、固定profile、resource bounds和claim generation
-  一并验证后才创建具体device authority。driver不能直接以普通用户态请求获得raw BAR、BDF、IOVA或Bus Master。
+- `device_manager`是每个受权管理域中的userspace driver-orchestrator role：验证signed member、读取graph projection、
+  创建INERT child、申请claim、验证READY并发布service。它不要求全系统只有一个固定process，kernel graph也不依赖其存活。
+- manager只有不可转授的manager authority；kernel将manager identity、device-graph generation、resource bounds和claim generation
+  一并验证后才创建具体device authority。Userspace profile只能缩减请求，不能铸造authority；driver不能直接以普通用户态请求
+  获得raw BAR、BDF、IOVA或Bus Master。
 - manager/driver death、manager authority revoke或bundle policy失效必须阻止新claim，并以现有owner-bound claim cleanup回收或quarantine旧claim。
 
-## 驱动框架补全里程碑
+## Epoch 1实施记录与迁移里程碑
 
-状态：`CONFIRMED`
+状态：`TRANSITIONAL`
 
-以下里程碑按能力依赖推进，不绑定日历日期。新抽象必须由当前或下一真实consumer提出，不得为了填满框架清单提前扩大
-Experimental Device ABI。
+以下D0-D2保留已完成或正在进行的epoch 1事实与Gate；D3-D5中的旧Catalog、kernel profile backend和driver framework
+推广目标均由`device-graph.md`取代。迁移期间新抽象仍必须由真实consumer提出，不得扩大待重置的Experimental Device ABI。
 
 ### D0：PIO/MMIO/IRQ纵切基线
 
@@ -69,8 +72,9 @@ block consumer需求已冻结为独立次级QEMU ICH9 AHCI单扇区只读service
   hardware prepare时不能阻塞Registry、其他Supervisor slot或waitset。
 - 让COM2/VGA production adapter中的可恢复错误返回slot policy，而不是由`fail()`终止整个init；保留不可恢复bootstrap
   不变量的fail-stop。
-- 明确production driver manager的通用service record：stable device identity、selected profile、spawn transaction、claim、
-  Registry enrollment、Supervisor token和waitset registrations；COM2继续是首个实现，不能复制第三套生命周期状态机。
+- 明确production driver manager的owner-local service state：stable device identity、spawn transaction、claim、Registry
+  enrollment、Supervisor token和waitset registrations；它不扩大最小公共lifecycle envelope，COM2继续是首个实现，不能复制
+  第三套生命周期状态机。
 - 选定一个最小DMA隔离块设备consumer，并冻结其最小需求表：PCI identity、BAR、IRQ方式、DMA direction、最大segment、
   reset/quiesce、IOMMU requester和fault模型。不得先按AHCI/NVMe全集设计。
 
@@ -202,7 +206,7 @@ quarantine，尚未注册到IDT，故production仍没有fault MSI投递路径。
 
 ### D3：第二个异构consumer与资源模型泛化
 
-状态：`PLANNED AFTER D2`
+状态：`SUPERSEDED AS ABI STAGE; SECOND-CONSUMER GATE RETAINED`
 
 Storage/VFS和native runtime MVP之后，第二个真实consumer固定为modern virtio-blk只读backend；只有它提出并证明的需求才扩展：
 
@@ -212,7 +216,8 @@ Storage/VFS和native runtime MVP之后，第二个真实consumer固定为modern 
 - 在consumer确实需要时增加MSI/MSI-X、多个queue/vector、WC/prefetchable MMIO和更完整受控PCI config。
 - virtio首版要求`VIRTIO_F_VERSION_1`、`VIRTIO_F_ACCESS_PLATFORM`和`VIRTIO_BLK_F_RO`，每个claim generation使用独立
   IOMMU domain/IOVA ledger；该选择不把OVMF ESP virtio disk当作Zero block证据。
-- profile backend由集中静态枚举演进为规范化声明/注册表，但仍由内核信任域编译和审核，不接受不可信动态硬件policy。
+- driver匹配profile演进为userspace签名声明/注册表；kernel只按device graph、resource arbiter和claim policy验证最终authority，
+  不把profile声明当作硬件事实。
 
 退出Gate：
 
@@ -222,7 +227,7 @@ Storage/VFS和native runtime MVP之后，第二个真实consumer固定为modern 
 
 ### D4：Driver manager与bundle生态
 
-状态：`DEFERRED`
+状态：`SUPERSEDED AS DRIVER-FRAMEWORK STAGE`
 
 - 引入版本化driver manifest、bundle resolver、profile/ABI兼容选择和独立driver package生命周期。
 - 支持设备事件、hotplug/remove、driver update、rolling restart和service handoff；manager不代理正常数据面I/O。
@@ -232,17 +237,18 @@ D4不得早于D3；在只有两个hardcoded profile时建设动态resolver会固
 
 ### D5：真机与stable promotion
 
-状态：`DEFERRED`
+状态：`SUPERSEDED AS DEVICE-V1 PROMOTION STAGE`
 
 - 非OVMF UEFI和至少两类真实机器拓扑。
 - 真实IOAPIC/ISO、MSI/MSI-X、IOMMU group、fault、reset和hot-remove证据。
 - certified IRQ vector reclaim，覆盖LAPIC IRR/ISR、IOAPIC remote-IRR和旧delivery ABA；此前继续永久quarantine。
-- 长期压力、故障注入和硬件异常矩阵通过后，才讨论Device ABI或driver framework的stable promotion。
+- 长期压力、故障注入和硬件异常矩阵通过后，才讨论替代Device Catalog/graph与interrupt-event ABI的stable promotion。
 
 ### 持续不变量
 
 - discovery不授予authority；claim不等于service ready。
-- manager review的immutable proposal必须等于kernel最终提交的最大authority。
+- userspace claim request只能缩减于其管理域已有授权；kernel最终提交的authority必须独立匹配graph facts、generation、
+  safe group、range和revoke safety constraints，不接受userspace proposal作为硬件事实。
 - 具体硬件identity、register、quiesce/reset和publication policy不得进入generic claim/discovery core。
 - DMA containment、interrupt disable和bus-master revoke必须由内核可验证，不能依赖driver自报完成。
 - 新设备优先新增显式profile和consumer Gate；只有第二个consumer重复暴露同一需求时才提取新通用机制。
@@ -453,17 +459,19 @@ mediated PIO 和 direct IOPB PIO 使用同一 resource capability 与 ownership 
 
 ## Device Tree、Claim 与 Resource Capability 的分层
 
-状态：`CONFIRMED`
+状态：`SUPERSEDED`
 
-### 决定范围
+本节保留早期“description、claim、resource capability、hardware enforcement分层”的讨论记录；
+其中单一device tree、ACPI/PCI/platform归一化、ring 0/ring 3归属未决及专用IRQ接口已经被
+`device-graph.md`中的provider-owned attachment、kernel operational graph、Catalog ABI reset、
+userspace uACPI和通用`INTERRUPT_EVENT`确认决策取代。后续实现不得继续从本节推导builtin driver、
+raw ACPI node、扁平Catalog或每IRQ专用wait ABI。
 
-本决策确定从 ACPI/PCI/platform 信息构造的 device tree 如何参与 driver 匹配和资源授权，以及 device descriptor、device claim、resource capability 和硬件执行机制之间的关系，不决定：
+### 历史范围
 
-- device tree 最终由 ring 0 还是 ring 3 的哪一组件维护。
-- ACPI namespace 迁移到 ring 3 的具体阶段。
-- driver manifest 和匹配规则格式。
-- claim syscall 和 resource enumeration protocol。
-- isolation group、reset group 的具体算法。
+本节原本讨论从ACPI/PCI/platform信息构造device tree并参与driver匹配和资源授权。其ring 0/ring 3归属、
+ACPI namespace迁移、claim/resource enumeration和isolation/reset group边界现均由`device-graph.md`接管；
+未在该权威文档冻结的精确ABI与算法只能在后续ABI/implementation contract中决定。
 
 ### 决策
 
@@ -894,7 +902,8 @@ driver death / revoke / remove / reset
 ### 专题影响
 
 - `capability.md` 需要支持 group claim parent、resource bundle、typed member authority和整体revocation。
-- `services.md` 的 driver manager 需要展示 claim proposal、成员和原因，并选择支持整个 group 的 driver domain。
+- `services.md` 的driver manager需要展示kernel返回的group members/reasons和bounded claim request结果，并选择能处理整个
+  group的driver domain；该展示和选择是userspace policy，不形成kernel proposal object。
 - `memory.md`/`device.md` 的 IOMMU 与 DMA object 必须绑定 group/domain，而不是仅绑定单 function。
 - `debugging.md` 调试某 driver 不能把同 group device 权限派生给 debugger。
 - `testing.md` 需要覆盖 multifunction、无 ACS bridge、shared reset、proposal reject 和 atomic group rollback。

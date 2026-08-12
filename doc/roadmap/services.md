@@ -30,6 +30,7 @@ Linux namespace、socket activation、journald、udev或POSIX service-unit兼容
 ```text
 system_manager       系统服务生命周期、依赖、restart和degraded mode
 module_manager       system component验证、依赖、版本和启用策略
+firmware_service     ACPI/DT等firmware解释、事件和provider attachment publication
 device_manager       driver验证、匹配、claim和driver lifecycle
 registry              service discovery、publication和generation
 provider              block/filesystem等具体数据服务
@@ -48,6 +49,13 @@ generation、依赖解析、启用策略和module set选择；其内部可以包
 发布后端。内核不为observability保留普通console或UART ownership。`module_manager`和observability在出现独立权限、生命周期或
 故障隔离需求前，可以先作为受限模块或普通service实现，不预先扩大manager数量。普通应用包不自动进入system module namespace，
 除非被明确纳入system component policy。
+
+`firmware_service`是独立受root policy认证的system component，不并入`device_manager`。完整uACPI/AML、
+namespace、GPE/Notify worker和firmware语义事件在该服务运行；kernel只提供immutable table snapshots、
+boot-critical typed facts、scoped OpRegion broker、SCI/interrupt-event和最终power transition authority。
+Firmware service可以提出device graph attachment、relation和resource candidate，但不能自报裸physical、PIO、
+GSI、PCI config或DMA authority。其死亡使SCI/GPE source保持masked并停止新firmware publication；是否restart、
+degraded或reboot由`system_manager` policy决定。
 
 ## 命名约定
 
@@ -68,9 +76,13 @@ filesystem_provider  -> fs_provider
 
 ## Service Record与生命周期
 
-所有长期service、driver和provider复用同一类Service Record，至少绑定service identity、payload identity、manager identity、
-selected profile、process/domain identity、generation、dependency sessions、claim/session handles、restart policy、current state
-和cleanup debt。不得为COM2、AHCI、VFS和普通service分别复制生命周期状态机。
+所有长期service、driver和provider共享最小lifecycle envelope，只绑定service identity、process/domain identity、
+generation、dependency references和current state。Manager authority identity、payload identity、selected profile、
+claim/session handles、publication lease、restart policy、cleanup debt及service-specific状态属于typed extension或
+owner-local record，不能强迫普通service、driver、VFS和provider进入大而全的公共framework。
+
+共享envelope用于统一terminal state和generation，不要求所有service复制同一业务状态机。只有两个行为不同的真实
+consumer证明字段具有相同authority、lifetime和failure语义后，字段才可提升为公共部分。
 
 通用状态为：
 
@@ -91,9 +103,23 @@ device_manager -> driver claim requests
 kernel         -> actual capability/resource issuer and revoke enforcer
 ```
 
-manager不能凭自身policy铸造硬件权限；driver、provider和普通service都必须通过kernel的profile、topology、resource bound和
-generation检查。manager负责控制面，provider和filesystem负责数据面；成功取得session后client直连数据面，不经
+manager不能凭自身policy铸造硬件权限；driver、provider和普通service都必须通过kernel的device-graph generation、resource
+policy、resource bound和claim generation检查。manager负责控制面，provider和filesystem负责数据面；成功取得session后client直连数据面，不经
 `system_manager`、`device_manager`或VFS逐请求代理。
+
+这里的kernel `resource policy`仅指不可绕过的graph facts、ownership/isolation、range、generation和revoke safety
+constraints，不包括driver选择、profile匹配、restart、publication或用户可见resource preference。后续文档统一使用
+`kernel-enforced safety constraints`，避免策略回流ring 0。
+
+Manager名称描述逻辑role，不默认表示全系统唯一、不可替代的process。Root policy可以为不同隔离域授予不同manager
+authority；kernel canonical facts不依赖任一manager实例存活，manager death只撤销其scan/propose/claim authority及
+owner-bound资源。
+
+所有异步service机制在进入implementation contract前必须声明bounded resource budget：最大worker数、pending
+transaction数、queue/attachment bytes、cleanup debt、restart attempts、ownership/account domain、耗尽时的
+backpressure/reject/degraded行为。该要求覆盖firmware GPE/Notify worker、Registry watch/request transaction、
+Call completion、driver/provider restart和service-local cleanup；不得用无界thread、busy poll或隐式kernel worker
+绕过预算。
 
 ## 初始部署形态
 
@@ -118,7 +144,8 @@ debug manager 只在 debug boot mode 启动并单独接收 `DEBUG_ROOT`。observ
 ## 启动顺序
 
 ```text
-kernel initializes CPU/memory/interrupt/scheduler
+kernel initializes CPU/memory/interrupt and activates VT-d deny-all
+    -> starts scheduler only after isolation foundation is ready
     -> constructs init process
     -> installs minimal bootstrap capabilities
     -> starts init first thread
@@ -126,6 +153,8 @@ kernel initializes CPU/memory/interrupt/scheduler
 init
     -> starts registry module/service
     -> starts loader/spawn path
+    -> starts firmware_service with immutable firmware snapshots and attenuated controller authority
+    -> waits for required firmware graph generation and boot-critical reconciliation
     -> starts device_manager
     -> starts configured UART driver and publishes serial service
     -> starts observability service with attenuated kernel-log-read capability
@@ -136,11 +165,15 @@ init
 ```
 
 - dependency 使用显式 session capability 和 ready event，不使用固定 sleep 猜测服务启动完成。
-- init 获得启动系统所需 root authorities，但不会因为普通 boot 自动获得 `DEBUG_ROOT`。
-- root authorities 应尽早派生最小权限并关闭不再需要的临时全权 entry。
+- init只获得boot root policy明确派生的、逐项可审计的bootstrap capabilities；不定义可携带任意创建/硬件权力的
+  general-purpose root domain，也不会因为普通 boot 自动获得`DEBUG_ROOT`。
+- bootstrap capabilities应尽早派生最小权限并关闭不再需要的临时entry；签名、manager identity或boot来源不能单独
+  产生硬件authority。
 - 启动期bundle加载与运行期手动加载必须进入同一manager验证和claim路径；不得用ESP路径或boot来源绕过package、driver或profile policy。
 - observability service或UART driver死亡时，kernel继续写bounded ring；服务重启后通过sequence
   gap/overwrite信息恢复，不能要求kernel等待publisher。
+- ACPI runtime GPE在firmware worker、SCI exact ACK/drain、EC/controller dependencies和service death policy
+  全部ready前保持disabled；`uacpi_finalize_gpe_initialization()`不能作为namespace load的默认副作用提前调用。
 
 ## Spawn/Loader Transaction
 
@@ -167,9 +200,9 @@ process_create
   Native Image/Spawn也未promotion。Phase 4.1 production init和integration复用freestanding runtime、受限
   native image loader及`spawn_transaction`这一实现事实仍成立。
 - caller 默认得到 process wait/inspect capability；是否得到 terminate/debug authority由 spawn policy决定。
-- 未来非native ABI process只能在首次启动前由loader/supervisor通过受限spawn authority绑定ABI
-  identity、ABI-server authorization lease和内核可验证的native hostcall class；该authority仅作用于
-  本次构造的child，不能attach任意既有process。精确descriptor字段等interception实现阶段再review。
+- 未来非native ABI process只能在首次启动前由loader/supervisor通过受限spawn authority绑定opaque ABI
+  identity和ABI-server authorization lease；该authority仅作用于本次构造的child，不能attach任意既有process。
+  native control path和hostcall是否需要独立kernel mechanism另行contract review。
 - loader依据版本化personality选择Linux/Windows runtime、ABI server、prefix和service namespace；
   compatibility provider是可选package，不进入init或内核的固定trusted computing base，详见
   `compatibility.md`和`distribution.md`。
@@ -194,6 +227,20 @@ process_create
 - watch/overflow/rescan core、host worker transaction和immutable result-slice已完成；当前production ready
   smoke没有实际发送`WATCH_CREATE`/`RESCAN`，不能写成production watch/rescan端到端已跑。
 
+Registry policy边界固定为：
+
+| 决策 | Owner |
+|---|---|
+| name/interface/generation与namespace visibility | registry |
+| system component admission与启用 | module/system manager |
+| driver matching与claim request | device manager |
+| provider是否接受session及session-specific attenuation | provider/owning manager |
+| capability operation、rights和resource safety | kernel |
+
+Registry只能返回provider或授权manager已提供、且可进一步attenuate的connect authority；它不能凭名称、property或
+自身policy铸造新硬件authority、扩大capability rights或成为第二个system admission root。Registry denial只表示当前
+namespace不可发现/不可连接，不改变kernel object或provider authority事实。
+
 ## Supervisor 与 Restart
 
 状态：`CONFIRMED`
@@ -205,20 +252,20 @@ process_create
 - registry/loader/device manager 等 critical component失败时，由 init 决定 restart或 degraded mode，内核不硬编码策略。
 - 当前supervisor runtime以nonblocking `PROCESS_WAIT` poll推进lifecycle；terminate、provider-dead、unenroll
   和handle close失败进入有界可重试cleanup debt，不撤销已经确认的publish/connect状态。
-- 当前无waitset，production ready前采用固定同步调度，runtime poll和worker容量固定有界。增加并发
-  enrollment、watch或lease multiplex前必须先完成Phase 6 waitset gate，不能用无界thread或busy poll替代。
+- 当前production已接入基础waitset event loop；Device IRQ和未来`INTERRUPT_EVENT`仍未成为waitset source。
+  增加firmware/driver并发事件前必须先完成通用interrupt-event adapter、overflow和ACK/rearm Gate，不能用
+  无界thread、busy poll或每event capability替代。
 
 ## Driver Manager
 
 状态：`CONFIRMED`
 
 ```text
-read device snapshot/mirror
-    -> match driver manifest
-    -> query minimum safe claim group proposal
-    -> explicitly accept token/generation
-    -> create driver process
-    -> install aggregate claim + minimum resource capabilities
+read graph Catalog projection with source generation
+    -> userspace matches signed driver policy
+    -> build bounded claim request
+    -> kernel validates graph facts, generation and safety group
+    -> create driver process and install typed resource authority
     -> start driver
     -> wait for driver ready/publication
 ```

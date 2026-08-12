@@ -153,6 +153,12 @@ claim commit、resource bundle、typed PIO/MMIO/IRQ capability和kernel-owned re
 `experimental/device.md`；epoch 1精确 syscall、record framing、rights 和 terminal 状态已完成当前
 experimental review和实现，但仍不构成stable promotion。
 
+2026-08后续审计确认epoch 1仍把扁平Catalog、固定property allowlist、PCI-specific private binding和
+每IRQ专用wait/read/ack接口固化为公共形状。该ABI立即进入不兼容重置范围：替代设计以
+`doc/roadmap/device-graph.md`的provider-neutral graph projection和通用`INTERRUPT_EVENT`为准。
+实现迁移时推进Device experimental epoch并同步更新全部仓库内consumer，不保留旧syscall、record、typedef、
+numeric alias或translation shim。Epoch 1文档在替代实现落地前继续描述当前代码事实，不构成兼容义务。
+
 第一轮 promotion 至少使用两个不同真实消费者：COM2 PIO+IRQ 和 QEMU VGA MMIO。单一 synthetic fixture
 不足以证明通用性。
 

@@ -610,8 +610,7 @@ validate machine probe / begin input
     -> 验证 raw UCS-2 最小 shape
     -> 分配 page-exclusive command-line backing并立即登记 ledger
     -> decode/copy immutable UTF-8 view
-    -> 解析固定 early-policy schema
-    -> 验证并冻结 requirements profile
+    -> 验证并冻结最小 boot-enforcement metadata
     -> 发布 begin success
 ```
 
@@ -642,10 +641,11 @@ kernel lifetime 内保留，不进入 deferred reclaim。
 空命令行不分配页，使用位于 kernel image 中的静态单 NUL backing，`byte_length == 0`，不增加独立
 ledger record。
 
-Boot-critical policy schema 必须显式枚举 key、类型、默认值、截止 milestone、是否影响 profile 和
-duplicate policy。当前 production 没有实际 policy consumer，因此第一版 schema 固定为空：所有现有
-参数只作为普通字符串保留，不能影响 requirements、early paging 或 seal。未来增加 early-policy key
-时必须遵守：
+Boot-enforcement metadata必须显式枚举字段、类型、默认值、生命周期和duplicate policy。当前production没有
+实际kernel policy consumer，因此第一版schema固定为空：所有现有参数只作为普通字符串保留，不能影响requirements、
+early paging、provider lifecycle或seal。未来增加kernel-consumed字段时必须证明它是不可由userspace执行的
+enforcement input，并经过独立TCB review；普通profile、service composition、driver/package选择、restart和
+compatibility参数必须留给userspace。未来字段仍必须遵守：
 
 - 在 begin success publication 前完成完整 token parse，value 必须消费到 token 末尾。
 - Unknown early-policy namespace key、duplicate key、非法类型/枚举/范围、缺失 mandatory value 均
@@ -653,7 +653,7 @@ duplicate policy。当前 production 没有实际 policy consumer，因此第一
 - 非 early-policy namespace 的普通 unknown 参数留给正常阶段，不由 early parser 解释。
 - Parse failure 使 begin transaction 失败且不发布 provider/profile ready，不能事后改记为
   `SKIPPED_BY_POLICY`。
-- Begin 后任何正常参数都不能反向修改 profile、provider lifecycle、seal allocation 或 handoff result。
+- Begin 后任何正常参数都不能反向修改enforcement metadata、provider lifecycle、seal allocation或handoff result。
 
 第一版不 capture Loaded Image `file_path`。未来若需要 boot image path，必须作为 bounded、结构化、
 验证 end-node 的独立 artifact，不能保存 EFI device-path 裸指针。
@@ -1565,60 +1565,30 @@ evidence，应通过 PMEM 自己的正常查询接口取得。
 
 ## ACPI 目标边界
 
-EFI provider 负责发现 RSDP 物理地址，`boot_env` 负责通过 scoped firmware-table consumer callback
-提供该地址。ACPI 模块保留：
+EFI provider负责发现RSDP，`boot_env`只通过scoped firmware-table callback交付经过验证的persistent view。
+长期边界以`device-graph.md`为准：完整uACPI、AML namespace和runtime event迁入userspace
+`firmware_service`；kernel不保留完整ACPI interpreter作为普通平台初始化依赖。
 
-- RSDP signature、revision、declared length 和 checksum 验证。
-- uACPI strict table policy。
-- uACPI table manager 初始化。
-- DMAR 等静态 table capture。
-- uACPI 后续 lazy physical table mapping 所需的完整 backing protection 验证。
+Kernel在启动用户态前只完成：
 
-`acpi.c` 最终不再：
+- RSDP和table graph的范围、signature、checksum及overlap验证；
+- 将ACPI table复制/固定为immutable、cache-correct snapshots；
+- 解析MADT、FADT、HPET、MCFG、DMAR等CPU、interrupt、timer、PCI requester和IOMMU启动所需typed facts；
+- 保护ACPI NVS及尚未复制的firmware backing；
+- 建立SCI route但保持runtime source处于可证明的masked/owned状态；
+- 将table snapshots、provider identity/generation和受限SCI/OpRegion authority交给认证的firmware service。
 
-- 包含 `<efi/efi.h>`。
-- 访问 `g_efi_system_table`。
-- 扫描 EFI configuration table。
-- 解释或转换 EFI pointer。
+Firmware table mapping与AML SystemMemory OpRegion必须是两类authority。Table使用immutable WB snapshot；
+OpRegion只能通过physical-resource/MMIO ownership、cache policy和generation验证取得可撤销mapping。不得继续
+使用“所有uACPI mapping改成UC且unmap为空”的共享路径。
 
-ACPI consumer callback 在动态作用域内查询 firmware table view，并把 persistent RSDP copy 交给
-ACPI/uACPI table初始化路径。`uacpi_kernel_get_rsdp()` 不应在 callback 外反向调用全局 `boot_env`
-查询。
+第一迁移阶段允许kernel中现有uACPI继续完成namespace以维持启动，但它明确是待删除过渡实现：不得启用新的
+GPE/Notify、EC/GPIO/serial-bus handler或OEM policy，也不得把raw namespace pointer扩散到新device graph。
+`uacpi_kernel_map()`失败必须返回uACPI定义的failure sentinel；OSL mutex/event/deferred work在真实blocking、
+interrupt drain和teardown实现前不构成runtime能力。
 
-仅复制 RSDP 不等于完整导入 ACPI table graph。uACPI table manager 会保存 firmware physical address，
-并可能在 HPET/MADT/DMAR/namespace/device-discovery 阶段才 lazy-map RSDT/XSDT、FADT、DSDT、FACS、
-SSDT 等 backing。第一版固定采用“永久保护原 firmware table backing”，不尝试提前复制完整 graph：
-
-- Normalized memory entry 将 ACPI Reclaim 和 ACPI NVS 标记为 platform/firmware-owned、不可进入通用
-  buddy、`NEVER_RECLAIM`。
-- ACPI binding 必须区分两类 physical mapping authority，不能把整个 `uacpi_kernel_map()` 限制为 table
-  backing：
-  - Firmware-table path：完整范围必须落在永久保护的 ACPI Reclaim/NVS/table-backing registry。
-  - AML `SystemMemory` operation-region path：必须经过正常 physical-resource/MMIO ownership、cache
-    policy 和范围检查，可以合法映射设备 MMIO，但不能借用 table authorization。
-- 如果当前 uACPI kernel ABI 无法从 `uacpi_kernel_map()` 参数区分调用用途，本地 binding 必须通过
-  调用上下文/独立 mapping handle 或局部接口扩展携带 authority；不能将所有 mapping 一律视为 table
-  RAM，也不能将所有 mapping 一律改成 UC。
-- 让ACPI consumer返回`0`前完成uACPI table manager初始化并验证完整table graph，是后续收紧目标；
-  当前callback只完成RSDP import，`uacpi_initialize()`随后执行。
-- Canonical mapping transaction 不依赖 ACPI table graph discovery，而是直接从 normalized memory facts
-  取得所有 ACPI Reclaim/NVS physical ranges，为这些受保护 backing 建立永久 firmware mapping，使用其
-  normalized effective cache class。Paging 的 canonical transaction input 除 PMEM withheld manageable
-  RAM API 外，还必须包含 provider-neutral protected-firmware-range iterator；它不暴露 ACPI table结构。
-  仅 `NEVER_RECLAIM` 不足以证明 finalize 后 lazy-map 可达。
-- ACPI consumer 随后验证 lazy-discovered table graph完全落在这些预先 mapped/protected ranges中；因此
-  canonical mapping 不等待 heap或 uACPI table manager，也不形成时序循环。
-- 当前callback成功契约只表示persistent RSDP已导入；table manager和lazy-map protection不由该handoff
-  bit单独证明，namespace仍在finalize后加载。
-- `boot_env_finalize()` 后 ACPI 不再查询 boot-env，但可以通过 ACPI 正常 mapping API使用这些永久保护
-  的 physical tables。
-
-未来若要回收 ACPI Reclaim，必须先实现完整 table graph copy/pin audit，包括 FADT 引用的 DSDT/FACS
-和所有后续会 lazy-map 的表，再增加 `AFTER_ACPI_IMPORT` release policy。第一版不回收，避免把“table
-manager initialized”误当作“所有 firmware table bytes 已复制”。ACPI NVS 始终不可按该策略回收。
-
-ACPI namespace load、namespace initialize、PCI/平台设备发现暂不纳入 boot environment
-bootstrap，保留在 `boot_env_finalize()` 之后的正常平台初始化阶段。
+未来回收ACPI Reclaim前，必须证明userspace firmware service取得的完整table graph已复制并由immutable
+memory object持有，包括FADT引用的DSDT/FACS和全部SSDT。ACPI NVS不按普通Reclaim策略释放。
 
 ## x86/UEFI 精确阶段表
 

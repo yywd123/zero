@@ -1,9 +1,13 @@
 # Experimental Device ABI epoch 1 schema
 
-状态：`IMPLEMENTED EXPERIMENTAL EPOCH 1`
+状态：`IMPLEMENTED EXPERIMENTAL EPOCH 1; INCOMPATIBLE RESET APPROVED`
 
 本文记录 `device.md` 对象模型的当前字段级契约。本文中的record size、字段宽度、operation shape、numeric
 allocation和hard limit是experimental epoch 1事实；实现与header不支持的设计项明确标为epoch 2候选。
+
+本schema仅用于解释当前实现和迁移测试。下一Device epoch会重置扁平view records、private PCI binding、
+固定property registry及IRQ专用operation；新numeric allocation在provider-neutral graph和通用
+`INTERRUPT_EVENT` contract冻结后重新分配，不保留本表alias。
 
 ## 0. Numeric Registry
 

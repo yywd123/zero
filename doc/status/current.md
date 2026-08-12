@@ -52,10 +52,12 @@
   `thread_start()`。Payload mutation Gate证明外置payload变化不改变kernel ELF/EFI identity；supervisor ELF导出的完整flat bytes
   在integration kernel/EFI中各精确嵌入一次，production artifact不含该manager或payload。
    该阶段仍不是完整硬盘VFS、block service或production文件加载。Storage主线已确认使用隔离次级ICH9 AHCI作为首个backend，
-   当前保留内嵌storage bootstrap传递闭包；长期production不包含`builtin_driver`或任何driver image/segment，首个userspace
-   `device_manager`和全部driver/provider来自EFI可访问ESP上的bootstrap bundle。EFI由boot environment交接opaque resource，kernel
-   只验证handoff边界和受bootstrap policy绑定的manager identity，再包装为sealed memory_object；manager公共路径负责driver/provider
-   的签名、密钥域、generation、依赖和profile验证，kernel仍是硬件authority唯一issuer。VFS同样留在userspace，只管理namespace/mount/open，open后数据面直连backend。
+   当前保留内嵌storage bootstrap传递闭包；长期production不包含`builtin_driver`或任何driver image/segment，独立userspace
+   `firmware_service`、`device_manager`和全部driver/provider来自EFI可访问ESP上的bootstrap bundle。EFI由boot environment交接
+   opaque resource，kernel只验证handoff边界和受bootstrap policy绑定的system-component identity，再包装为sealed memory_object；
+   最小bootstrap verifier先认证并启动`firmware_service`，required graph generation后才开放manager claim orchestration。manager公共路径
+   负责后续driver/provider的签名、密钥域、generation、依赖和profile验证，kernel仍是硬件authority唯一issuer。VFS同样留在userspace，
+   只管理namespace/mount/open，open后数据面直连backend。
    该bundle transport不替代运行期block/VFS路径，且在独立contract冻结前不改变当前embedded baseline。随后实现GPT+FAT32、strict Ed25519 signed manifest、storage-backed production app、
   VFS/native runtime，并在其后用virtio-blk作为第二backend验证抽象；执行契约见
    `doc/implementation/storage-runtime-mainline.md`。production VT-d deny-all activation与fault readiness契约已冻结，
@@ -274,6 +276,12 @@
 - buddy、SLUB、kmalloc、EFI memory map、ACPI、APIC/IOAPIC、PCI 和 boot-time AHCI 诊断 Gate。
 - fatal IST lane、remote CPU stop ACK、有界 emergency serial 和机器化 release artifact Gate。
 
+已确认但尚未实现的设备/firmware重置方向：遗留`device_t`/`driver_t`/`bus_t`和builtin probe全部删除；
+当前扁平Device Catalog ABI允许立即不兼容重置；替代模型为跨架构firmware provider attachment、kernel-owned
+operational device graph和受权Catalog projection。完整uACPI/AML迁入独立userspace `firmware_service`；
+设备IRQ与SCI统一使用支持waitset、overflow和exact ACK/rearm的通用`INTERRUPT_EVENT`。当前代码与验证仍只
+证明kernel-resident静态namespace、窄COM2 IRQ及冻结的GPE/Notify，不得按新目标描述为已经完成。
+
 ## 当前关键协议
 
 ### Address Space
@@ -472,9 +480,9 @@ QEMU/q35/OVMF Gate 不替代以下外部证据：
 - 当前简单单资源或`1 PIO + 1 GSI IRQ`的非DMA设备可以沿同一workflow扩展；一般PCI/DMA设备仍受每类最多一个
   resource object、profile必须覆盖全部view resource、单成员safe group、ISA/GSI-only IRQ、UC-only MMIO、无受控PCI config、
   无MSI/MSI-X及无DMA/IOMMU object限制。Bochs VGA只证明已审计单页MMIO profile，不外推为任意PCI BAR支持。
-- 驱动框架补全按`doc/roadmap/device.md`的D0-D5里程碑推进，不按日历日期承诺。Phase 7实现入口是D1完成并选定首个
-  最小DMA隔离块设备；首个DMA consumer只允许增加其安全闭环必需的surface。多BAR/MSI/optional resource等泛化必须等待
-  第二个异构consumer证明需求，真机promotion必须等待D5外部硬件证据。
+- Epoch 1的D0-D2事实与首个DMA consumer Gate继续由`doc/roadmap/device.md`记录；D3-D5的旧Catalog、kernel profile backend
+  和driver framework推广目标已被`doc/roadmap/device-graph.md`取代。Phase 7入口仍是D1完成并选定首个最小DMA隔离块设备；
+  首个consumer只允许增加安全闭环必需的surface，后续泛化必须由第二个异构consumer和替代graph/interrupt contract证明。
 
 - 用户态COM2 UART U1 bootstrap已完成：q35 acceptance personality执行Device Catalog精确匹配、INERT process、
   PIO/IRQ claim commit、commit-before-start和身份绑定`READY`。READY record绑定process identity、audit cookie、nonce和

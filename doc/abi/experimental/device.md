@@ -1,6 +1,6 @@
 # Experimental Device ABI epoch 1
 
-状态：`IMPLEMENTED EXPERIMENTAL EPOCH 1`
+状态：`IMPLEMENTED EXPERIMENTAL EPOCH 1; INCOMPATIBLE RESET APPROVED`
 
 本文定义 Device V1 被取代后的当前对象、事务和 record 模型。字段级 layout 和全部当前 numeric allocation 由
 `device-schema.md`、`include/zero/experimental/device.h`、`include/kernel/kobject.h` 固化。Epoch 1 已分配
@@ -8,6 +8,11 @@
 object-local rights；不兼容修改必须推进 `ZERO_EXPERIMENTAL_DEVICE_ABI_EPOCH`，不得重解释现有值。
 
 成熟度和命名规则见 `../lifecycle.md`；长期安全语义见 `../../roadmap/device.md`。
+
+Epoch 1仍是当前实现事实，但不再是下一版设计基础。确认缺陷包括扁平Catalog、固定property allowlist、
+PCI-specific private binding、Catalog与旧device tree脱节，以及专用`irq_wait/read/ack`无法进入通用waitset。
+替代ABI必须按`../../roadmap/device-graph.md`重建graph projection、provider records、claim-group facts和
+通用`INTERRUPT_EVENT`；允许重用经过重新review的事务语义，不保留epoch 1编码兼容。
 
 ## 1. 目标
 

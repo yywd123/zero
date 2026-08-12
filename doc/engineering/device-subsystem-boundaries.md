@@ -1,20 +1,28 @@
 # 设备子系统职责边界
 
-Active Experimental Device 实现将通用权威机制与具体硬件策略分离。该边界属于内核内部实现，不改变
-公开的 epoch 1 ABI。
+Active Experimental Device 实现将通用权威机制与具体硬件策略分离。本文只记录epoch 1过渡实现事实，
+不定义替代Device ABI或长期微内核边界；该替代边界以`microkernel-boundary-audit.md`和`device-graph.md`为准。
+
+该文只描述待迁移的当前实现。Epoch 1 Catalog、profile backend、专用IRQ syscall和bootstrap publication
+已经批准不兼容重置；长期provider/device graph/userspace uACPI/interrupt-event边界以
+`doc/roadmap/device-graph.md`为准。不得为了维持本文目录结构新增builtin driver或兼容wrapper。
 
 ## 通用核心
 
 以下通用模块不得识别 COM2、UART、VGA、Bochs 或具体 PCI identity：
 
-- `src/kernel/device/discovery.c`、`discovery_object.c`和`discovery_capability.c`负责通用拓扑记录与权威。
-- `src/kernel/device/claim_profile.c`解析通用 userspace profile records；尽管文件名中包含`profile`，它不负责
-  具体硬件策略。
-- `src/kernel/device/claim.c`负责 proposal、commit transaction和原子 capability publication。
+- epoch 1的`discovery.c`、`discovery_object.c`和`discovery_capability.c`暂存过渡拓扑记录与权威；替代实现必须
+  迁移为kernel operational graph facts和userspace Catalog projection。
+- epoch 1的`claim_profile.c`解析过userspace profile records；替代contract必须让userspace解析rich profile，
+  kernel只验证bounded selector、generation、range、rights和hardware safety constraints。
+- epoch 1的`claim.c`包含proposal、commit transaction和原子capability publication；替代ABI不得把proposal/review
+  workflow作为kernel public object，保留的claim transaction只负责不可绕过的authority validation和effect commit。
 - `src/kernel/device/claim_authority.c`负责 claim生命周期、resource objects、revoke顺序和cleanup debt。
-- `src/kernel/device/claim_manifest.c`解析 privileged view、匹配请求的资源子集并记录已选中的内部backend。
+- epoch 1的`claim_manifest.c`解析过privileged view、资源子集并记录backend；替代实现不得由kernel解释manifest、
+  matching或backend selection。
 - `src/kernel/device/claim_pio.c`、`claim_mmio.c`和`claim_irq.c`实现typed resource authority，不识别具体设备。
-- `src/kernel/device/catalog_bootstrap.c`收集通用publication，并把唯一catalog root交付给获授权的初始manager。
+- epoch 1的`catalog_bootstrap.c`曾收集publication并交付catalog root；替代实现中Catalog只能是graph的受权projection，
+  不形成独立canonical root或manager singleton authority。
 - `src/kernel/device/irq_route.c`把调用者提供的ISA IRQ适配到架构路由。
 
 commit必须使用校验immutable view时选出的backend，不得通过resource count、顺序或类型形状推断设备。
@@ -76,9 +84,9 @@ resource shape，generic core tests也必须验证它会被拒绝。
 
 ## 目录归属
 
-Active Device discovery、profile parsing和manifest construction都是kernel components，位于
-`src/kernel/device/`，对应头文件位于`include/kernel/device_*`。不能仅因为未来userspace device manager可能消费
-该ABI，就把这些实现放进`src/service/`。
+Epoch 1 active Device discovery、profile parsing和manifest construction位于kernel components，作为迁移事实记录在
+`src/kernel/device/`及对应头文件；这不是长期目录归属决策。替代实现必须把rich profile、manifest、matching和Catalog
+construction迁到受权userspace service，kernel只保留graph facts、resource safety和claim/revoke mechanism。
 
 ## 静态约束
 

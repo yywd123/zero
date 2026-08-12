@@ -1,6 +1,9 @@
 # 实施阶段与验收 Gate
 
 本文将已确认架构转换为单人可持续推进的小阶段。每阶段必须自动验证后才能进入下一阶段。
+当前文档中的历史commit、测试数字和实现状态只属于阶段证据，不会覆盖
+`microkernel-boundary-audit.md`、专题roadmap或`doc/status/`中的长期边界；发生冲突时，先完成边界review，
+再更新阶段顺序，不得用阶段完成倒推架构已确认。
 
 ## Phase 0：Concurrency Gate（已闭合，持续回归）
 
@@ -124,8 +127,8 @@ receive memory attachment 只安装 slice capability，不自动建立 mapping�
 - 实现registry wire codec、single-actor状态机、worker backend接口、watch/overflow、generation和
   immutable rescan result core。
 - 实现有界restart-backoff policy primitive。
-- spawn/bootstrap descriptor为process ABI identity和受控native hostcall class保留可扩展字段；本阶段
-  未实现syscall interception时只接受native Zero identity。
+- spawn/bootstrap descriptor只保留opaque process ABI/personality token；本阶段未实现syscall interception时只接受
+  native Zero identity。任何native hostcall fast path不进入该descriptor，必须等待独立contract。
 
 验收：
 
@@ -206,9 +209,10 @@ rollback和kernel实现泄漏，因此已经`SUPERSEDED`并物理退役，不提
 - claim扩大明确可见且原子。
 - driver death后PIO/MMIO/IRQ全部失效，设备可重新绑定。
 
-当前Experimental Device epoch 1状态与证据边界：
+当前Experimental Device epoch 1历史状态与证据边界（不构成替代架构authority）：
 
-- Active epoch已实现Catalog/Scan/View、Proposal/Receipt、atomic claim commit、bundle和typed PIO/MMIO/IRQ。
+- Epoch 1历史实现曾包含Catalog/Scan/View、Proposal/Receipt、atomic claim commit、bundle和typed PIO/MMIO/IRQ；
+  这些workflow object不进入替代Device ABI authority。
 - Active host aggregate及普通Debug/Release kernel/EFI build已验证；旧Device V1 host数字只作为checkpoint历史证据。
 - Production ready smoke验证Experimental Catalog open、COM2 PIO/IRQ claim lifecycle、VGA MMIO claim lifecycle、
   exact marker、EFI hash与QMP退出。
@@ -216,7 +220,8 @@ rollback和kernel实现泄漏，因此已经`SUPERSEDED`并物理退役，不提
   `5600/5600`为历史证据，当前54项表的100轮Gate要求`5400/5400`。Device V1 regression profile、构建宏和
   synthetic payload均已删除。更早的`58/58`、`57/57`、`114/114`、
   interleaving、release和topology数字都是superseded V1机制历史证据，不作为active phase证据。
-- 当前证据不外推到DMA、IOMMU、任意PCI BAR或真机IRQ delivery，也不构成stable promotion。Clean milestone
+- 当前证据不外推到DMA、IOMMU、任意PCI BAR或真机IRQ delivery，也不构成stable promotion。替代graph/Catalog/interrupt
+  contract未完成。Clean milestone
   仍为PENDING，因为当前树dirty/uncommitted；没有hardware promotion。
 
 ## Phase 6：Async Call、Completion 与 Waitset
@@ -224,7 +229,8 @@ rollback和kernel实现泄漏，因此已经`SUPERSEDED`并物理退役，不提
 当前状态：**implementation and software/QEMU acceptance closed; Storage/Manifest Bootstrap runtime profile、外置payload和
 Ring 3 supervisor spawn slices implemented**。Seed、iterations、injection mask、focused profile和首个smoke payload已脱离kernel
 artifact；长期运行的用户态COM2 UART service也已完成Device、Waitset、Registry和Supervisor组合闭环。当前仍不是完整硬盘
-VFS、block service或任意userspace文件加载；主线已进入Phase 7 D2 production VT-d activation。接口仍为experimental，
+ VFS、block service或任意userspace文件加载；Phase 7 D2 production VT-d deny-all activation仍未实现，且operational
+ graph/Catalog/interrupt前置contract尚未完成。接口仍为experimental，
 不构成stable promotion或真机硬件声明。
 
 Phase 6.0 stage 2状态：**implemented, Endpoint migration complete**。
@@ -316,16 +322,19 @@ Phase 6.0 stage 2状态：**implemented, Endpoint migration complete**。
 - UART闭环稳定后，选择一个最小DMA隔离块设备纵切，以该driver的具体需求决定首批DMA object、pin、IOVA、
   IOMMU domain和fault surface；不得先为未来AHCI/NVMe场景泛化完整框架。
 
-Phase 7按`device.md`的D1-D3子阶段推进：
+Phase 7保留`device.md`的D1-D2 epoch 1实施事实；但任何userspace device claim、DMA authority或driver bootstrap
+必须先经过operational graph、trusted requester reconciliation、replacement Catalog projection和最小
+`INTERRUPT_EVENT` contract。第二异构consumer不再作为旧Device D3 ABI阶段：
 
-1. **D1入口准备**：异步并可重入的spawn/claim事务、可恢复driver manager错误路径、通用service record，以及首个
+1. **D1入口准备**：异步并可重入的spawn/claim事务、可恢复driver manager错误路径、最小lifecycle envelope，以及首个
    DMA consumer最小需求冻结。D1完成前不进入DMA ABI实现。
 2. **D2首个DMA consumer**：只实现该consumer需要的DMA object、pin、IOVA、blocked domain、fault、safe group和
    受控PCI config最小surface，闭合bus-master disable到unpin的revoke顺序。
-3. **D3第二个异构consumer**：只有第二个真实设备证明需求后，才泛化多BAR/多IRQ、resource subset、optional resource、
-   MSI/MSI-X、WC MMIO和多成员safe group。
+3. **替代contract下的第二个异构consumer**：只有第二个真实设备证明需求后，才按`device-graph.md`泛化多BAR/多IRQ、
+   resource subset、optional resource、MSI/MSI-X、WC MMIO和多成员safe group。
 
-Phase 7不包含动态bundle resolver、hotplug生态或stable promotion；这些分别属于D4和D5。
+Phase 7不包含动态bundle resolver、hotplug生态或stable promotion；这些必须在provider graph、Catalog reset和通用
+`INTERRUPT_EVENT`闭合后由独立contract推进，不再沿用D4/D5 driver-framework阶段名。
 
 当前D2 capability-only增量已完成DMAR结构解析、PCI scope path解析、唯一DRHD ownership和RMRR拒绝、固定ICH9 AHCI
 direct-root singleton requester proof，以及全部DRHD的只读`VER`/`CAP`/`ECAP` discovery和`GSTS.TES=0`观测。它不写
@@ -341,7 +350,8 @@ VT-d write-buffer flush、invalidation completion和fault readiness仍必须在�
 - D2无IOMMU时拒绝claim，不提供`TRUSTED_UNISOLATED` fallback。
 - 首个DMA driver固定为隔离次级ICH9 AHCI单扇区只读service。
 
-COM2 UART纵切已完成，Phase 7 D2当前进入production VT-d deny-all activation与fault readiness实现。
+COM2 UART纵切已完成；D2 production VT-d deny-all activation与fault readiness仍是下一实现工作包，不能把本节的
+capability-only evidence写成production activation或userspace DMA claim已开放。
 
 ## Phase 8：VFS 与存储服务
 
@@ -368,7 +378,7 @@ COM2 UART纵切已完成，Phase 7 D2当前进入production VT-d deny-all activa
 ## Phase 8.2：第二个DMA Consumer、网络与 Socket
 
 - Storage/VFS与Phase 8.1 native runtime完成后，第二个异构DMA/PCI consumer固定先实现modern virtio-blk只读backend，
-  验证queue DMA、PCI capability subrange和block抽象泛化；只有该consumer证明需求后才按Device D3扩展resource集合和
+  验证queue DMA、PCI capability subrange和block抽象泛化；只有该consumer证明需求后才按replacement device graph扩展resource集合和
   interrupt surface。网络设备作为其后的异构consumer，不是storage/VFS前置条件。
 - 先建立network device service，再依次闭合Ethernet、ARP/NDP、IP、UDP、TCP、DNS和socket service；每层使用有界
   queue、deadline、peer-death和restart语义。
@@ -385,8 +395,9 @@ COM2 UART纵切已完成，Phase 7 D2当前进入production VT-d deny-all activa
 
 ## Phase 8 后：外部用户态 ABI 兼容
 
-- 先完成通用personality、syscall interception、native hostcall、marshalling和ABI server supervision；interception实现依赖
-  Phase 6 terminal semantics、基础safe-stop/debug lease以及稳定loader/supervisor。
+- 先完成opaque personality/session transport、userspace syscall marshalling和ABI server supervision；interception实现依赖
+  formal wait/exit terminal semantics、基础safe-stop/debug lease以及稳定loader/supervisor。Foreign syscall table、ABI
+  policy和native hostcall class在`microkernel-boundary-audit.md`对应contract完成前不得进入kernel ABI。
 - 首个实用profile为Linux x86-64，闭合ELF loader、动态链接、thread/signal/futex、文件和网络。
 - 随后实现Windows x64 console profile，包括PE loader、runtime DLL、SEH、文件、线程、同步和WinSock。
 - Windows desktop、COM、USER/GDI、图形和音频作为后续子阶段，不阻塞console profile。
@@ -408,22 +419,24 @@ COM2 UART纵切已完成，Phase 7 D2当前进入production VT-d deny-all activa
 未闭合的大型机制阶段：
 
 ```text
-Device D1
+firmware provider/device graph/reconciliation
+    -> replacement Catalog projection + minimum INTERRUPT_EVENT
+    -> Device D1 claim workflow reset
     -> Device D2 first DMA block consumer
     -> Phase 8 storage/VFS MVP
     -> Phase 8.1 native runtime and tools
-    -> Device D3 virtio-blk second consumer
+    -> virtio-blk second consumer and resource-contract generalization
     -> Phase 8.2 network/socket
     -> Phase 8.3 debug foundation
     -> syscall interception and Linux x86-64 profile
     -> Windows x64 console
-    -> Device D4 ecosystem and later desktop/media work
-    -> Device D5 hardware/stable promotion
+    -> provider/hotplug ecosystem and later desktop/media work
+    -> replacement ABI hardware/stable promotion
 ```
 
 - 一个可靠块设备足以触发主线从Device D2切到VFS，不继续为了“填满框架”增加无消费方driver。
-- 第二个异构consumer足以触发D3按证据泛化；D4 bundle/hotplug生态仍等待D3退出Gate。
-- 真机证据从各阶段开始持续积累，但stable promotion只在D5硬件矩阵、长期压力和故障注入闭合后讨论。
+- 第二个异构consumer足以触发replacement resource contract按证据泛化；bundle/hotplug生态仍等待该consumer退出Gate。
+- 真机证据从各阶段开始持续积累，但stable promotion只在替代ABI硬件矩阵、长期压力和故障注入闭合后讨论。
 
 ## 性能阶段
 

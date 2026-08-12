@@ -60,6 +60,9 @@ bootstrap 的当前正式发布边界。这里的“通过”要求固件 ABI �
 - ACPI runtime event 仍冻结：项目没有调用 `uacpi_finalize_gpe_initialization()`，deferred work
   接口稳定返回 `UNIMPLEMENTED`，因此 GPE/Notify 不属于 Phase 2 能力。namespace 初始化所需
   mutex/event 只提供当前同步语义；实现可 drain worker 前不得发布 runtime event API。
+- 当前kernel-resident uACPI是过渡实现，不是长期微内核边界。`uacpi_namespace_load()`实际上已经安装并
+  unmask SCI，global-lock fixed event也可能启用；因此“runtime event冻结”不能表述为SCI不存在。
+  在userspace firmware service和通用`INTERRUPT_EVENT`接管前，不得新增GPE/fixed/Notify consumer。
 - AP bootstrap image 必须不超过一个 4 KiB executable page；参数 offset 与两页保留窗口有
   编译期断言。AP readiness 使用 release/acquire 发布；code copy完成后显式保持共享identity/direct-map
   leaf为RWX，避免临时GDT/IDT或descriptor accessed-bit硬件写入在AP启动阶段触发只读页故障。所有
@@ -101,6 +104,9 @@ device discovery 完成。
   page allocator callback参数也没有scope token强制撤销。这两项是增加optional artifact或第二个allocator
   consumer前的扩展约束，不阻断当前已验证的x86/UEFI production路径；详细边界见
   `doc/roadmap/boot-environment.md`的“当前交接机制的扩展约束”。
+- `uacpi_kernel_map()`当前失败值、table/SystemMemory mapping混用、永久UC direct-map mutation、空unmap、
+  boot期busy-wait OSL及`cli`后执行S5准备AML均需在扩展ACPI能力前修复。完整uACPI最终迁入userspace
+  `firmware_service`，kernel只保留boot-critical typed facts、SCI/PM mechanism和scoped resource broker。
 
 ## 验证命令
 

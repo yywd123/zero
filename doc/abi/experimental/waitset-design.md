@@ -27,6 +27,9 @@ frozen incarnation和REVOKE_ONLY dependency。
 不支持Device receipt/control、Device IRQ、Futex、notification、call/completion、任意kobject readiness、
 edge-triggered、one-shot registration、多个并发waiter或跨process transfer。
 
+长期方向已确认：替代Device ABI的通用`INTERRUPT_EVENT`必须成为waitset source，IRQ/SCI delivery保持
+persistent直到exact ACK。该变化属于后续experimental epoch重置，不回填或兼容扩展当前waitset epoch 1。
+
 ## Lifetime Model
 
 Waitset kobject持有有界registration metadata。Registration冻结source capability incarnation，持有source strong

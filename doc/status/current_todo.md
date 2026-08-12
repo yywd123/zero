@@ -1,8 +1,20 @@
 # Zero 当前未完成工作
 
-本文只记录尚未完成的实现、验证和发布工作。阶段顺序、固定数值、停止条件和长期边界以
-`doc/implementation/storage-runtime-mainline.md`为准；VT-d阶段1的冻结契约以
+本文只记录尚未完成的实现、验证和发布工作。阶段执行顺序、固定数值和停止条件以
+`doc/implementation/storage-runtime-mainline.md`及对应Gate为准；长期架构边界以`doc/roadmap/`专题和
+`doc/roadmap/microkernel-boundary-audit.md`为准；VT-d阶段1的冻结契约以
 `doc/implementation/vtd-deny-all-activation.md`为准。
+
+全局微内核边界审计见`doc/roadmap/microkernel-boundary-audit.md`。该审计不是实现进度，但其BLOCKER
+必须在相关ABI扩展或promotion前完成contract reset；不得以当前代码方便、减少userspace round trip或已有
+实验性consumer为理由绕过。当前跨专题前置项包括：
+
+- 重置Device workflow、syscall interception和native hostcall中的kernel policy surface。
+- 统一所有formal wait为`wait_operation + participant`，并在rich supervision前分离`PROCESS_EXITED`/`PROCESS_REAPED`。
+- 建立唯一boot trust chain、canonical state hierarchy和kernel safety constraint词汇，拆开manager/registry/service authority。
+- 明确mapping creation authority与ongoing mapping effect/lifetime，尤其是MMIO、DMA、IRQ、debug overlay和owner-bound shared mapping。
+- 收窄boot policy、manifest、loader、compatibility和rich profile parser到userspace；kernel只消费bounded enforcement metadata和typed launch/claim plan。
+- 将worker、cleanup debt、registry transaction、firmware worker和test seam的上限与production artifact隔离写入Gate。
 
 ## 当前进行中
 
@@ -14,13 +26,17 @@
 - 删除`ipcbuf`、`wqueue`及旧scheduler wait相关的无价值archive/专属数据记录；保留当前设计事实，不保留无人阅读的历史副本。
 - 将C/NASM/Make/runner使用的syscall、rights、object type、wire/profile和artifact常量统一迁入Scaffold单一登记与生成路径；清除production和integration中的手写raw ABI literal及平行脚本包装。
 - 将测试、故障注入和数据处理需求收敛到Scaffold的production-neutral抽象；删除production编译图中的legacy weak hook、兼容wrapper和测试旁路。
+- Page-granular Ownership Handoff Stream已明确延期为未来扩展，不属于当前基础实现、ABI分配或稳定性Gate；保留其
+  fault reservation、双向per-page ownership、alias gate、TLB/cache/DMA ordering、terminal ownership matrix、
+  quarantine/reclaim authority、hard resource bounds和backpressure作为未来重开时的前置contract，普通memory_object/slice不变。
 - 明确无外部消费者的experimental allocation可删除并重新分配；只有真实外部消费者、持久化数据或明确兼容承诺才保留不可复用编号。
 - 分离descriptor version、ABI epoch、serialized wire version和persistence generation的字段与生命周期规则。
 - 冻结Storage的userspace session模型：block/partition/filesystem/VFS session默认不新增kernel kobject，使用service session、capability和generation语义。
 - 修正memory accounting的backing ownership，避免共享mapping重复计费；为memory object超过512 KiB的payload决定chunked backing或分层metadata方案。
 - 收口reaper/account budget、IRQ certified reclaim和manager/driver revoke的基础Gate，避免Storage restart依赖未证明的资源回收。
 - 删除kernel console抽象及其register/unregister、snapshot/pinning和lifecycle test；`printk()`
-  与受限`SYSCALL_DEBUG_WRITE`只写bounded kernel diagnostic ring，不再同步调用COM1。
+  与仅向显式debug/test authority开放的受限`SYSCALL_DEBUG_WRITE`只写bounded kernel diagnostic ring，
+  不再同步调用COM1；普通用户日志必须通过observability IPC。
 - 实现attenuated kernel-log-read capability和sequence/gap语义；由用户态observability service
   读取kernel ring，普通用户日志通过IPC进入该服务，再按配置连接用户态UART/file/network后端。
 - 将COM1收缩为所有build共有的x86 terminal dump transport：正常运行期间kernel不访问；
@@ -38,6 +54,55 @@
   COM1输出；fatal COM1 dump、用户态UART输出、kernel-log reader和target completion必须成为
   可区分的证据通道。
 
+### Device graph、firmware provider与builtin driver清理
+
+状态：核心边界与不变量已由`doc/roadmap/device-graph.md`冻结；精确ABI编号、record layout和分阶段
+implementation contract仍待后续冻结。不得继续扩展现有`device_t`、`driver_t`、`bus_t`或增加新的kernel builtin driver。
+
+- 冻结微内核长期边界：kernel只保留设备发现所需的基础事实整合、资源仲裁、隔离、claim、revoke和
+  capability约束；所有普通设备driver均为独立userspace service。删除遗留`driver_t`/`bus_t`、
+  linker builtin-driver registry、generic probe/bind流程及只服务该模型的测试和兼容字段。
+- 盘点当前HPET、Bochs VGA、AHCI、Gen9和PCI/platform probe路径：将仍属kernel基础设施的时钟、
+  interrupt、IOMMU或early framebuffer事实转成显式typed boot步骤或resource provider；将诊断性
+  hardware操作迁入host/integration fixture或userspace driver，不以新wrapper保留builtin driver模型。
+- 设计跨架构firmware provider contract。Provider只发布provider identity、稳定provider-local key、
+  immutable/versioned evidence、原生关系和受限query/event operation；ACPI namespace pointer、DT node
+  offset/phandle、UEFI handle及未来其他固件对象只能存在于provider-owned attachment，不能进入通用
+  `device_entity`字段或演化为按架构扩张的union。
+- 定义kernel-owned operational device graph：稳定entity identity、incarnation/resource/topology
+  generation、lifecycle、零个或多个firmware attachment、bus facet、claim group及typed relation。
+  Parent/child只可作为展示投影；`BUS_PARENT`、`FIRMWARE_CONTAINS`、`DESCRIBES`、`INTERRUPT_PARENT`、
+  `IOMMU_GROUP_MEMBER`、power/clock/reset/DMA dependency等关系必须独立表达。
+- 以bus facet隔离PCI、platform MMIO及未来架构总线语义。Firmware provider发布host bridge及native
+  evidence，PCI等enumerator发布function facet；通过显式reconciliation transaction关联ACPI `_ADR`、
+  DT PCI `reg`或其他provider证据。未匹配的PCI evidence保持unresolved，不得静默降级成platform device。
+- 设计不丢失provider语义的resource descriptor：保留resource identity/generation、producer/consumer、
+  source address domain、translated address、window/range、cache、sharing/exclusivity、operation rights、
+  provenance及native extension。Interrupt以domain entity、native specifier和normalized attributes表示，
+  不把ACPI GSI、DT interrupt cells、IOAPIC或MSI提前压成单一`irq`整数。
+- 将现有Device Discovery Catalog改为device graph的受权投影，而非独立手写扁平数据库。投影按rights暴露
+  entity summary、relation、bus facet、normalized resource和可选provider detail；property/record namespace
+  必须可版本化扩展，不能每增加一种firmware provider就修改core固定key allowlist。
+- 立即重置当前Experimental Device Catalog ABI：推进epoch并同步迁移全部consumer，不保留旧syscall、
+  record、typedef、numeric alias或translation shim。替代ABI同时移除PCI-specific private binding和每IRQ
+  专用wait/read/ack形状。
+- 统一built-in kernel基础设施与userspace claim使用的MMIO、PIO、IRQ、PCI config、DMA/IOMMU及可变
+  clock/reset资源仲裁。Exclusivity绑定到entity、claim group或具体resource，不依赖PCI singleton特例；
+  provider/resource变化按generation阻止新claim并触发有界revoke。
+- 分阶段迁移：先删除空`stage_hook`和不可用AHCI D2 backend等负资产；再移除builtin driver framework；
+  随后引入provider attachment、operational device graph和trusted requester reconciliation，以现有ACPI/PCI tree
+  仅作为临时只读诊断投影；再由graph生成Catalog projection并接入最小`INTERRUPT_EVENT`。在这些authority facts
+  和generation闭合前，不开放任何userspace device claim、DMA authority或driver bootstrap；最后实现DT及其他架构
+  provider并删除临时tree。
+- 修复当前uACPI过渡实现的独立正确性问题：mapping失败返回`UACPI_MAP_FAILED`、区分immutable table与
+  SystemMemory OpRegion mapping、停止永久UC/no-op unmap、澄清SCI已unmask但GPE/Notify worker缺失、避免
+  `cli`后执行S5准备AML，并为逐SSDT/`_INI`失败建立结构化Gate。
+- 完整uACPI最终迁入独立userspace `firmware_service`。Kernel保留boot-critical ACPI typed facts、SCI/PM
+  mechanism和scoped OpRegion broker；EC/GPIO/SMBus/I2C/SPI/UART OpRegion委托对应controller service。
+- 建立通用`INTERRUPT_EVENT`作为设备IRQ、SCI及未来MSI的共同机制：non-wrapping sequence、persistent
+  delivery、coalesced/overflow、waitset source、exactly-once ACK、verified mask/rearm和owner-death revoke。
+  SCI只增加provider-specific source snapshot，不建立第二套事件生命周期。
+
 ### Scaffold plan与事务编排
 
 状态：Release编排迁移已完成；统一plan graph的进一步泛化、typed日志和长期缓存策略尚未完成。
@@ -51,8 +116,9 @@
 - 将当前硬编码debug profile迁移到TOML，支持runtime manifest和多seed/iterations/focused-profile矩阵，而不扩大Build Variant。
 - 当前integration RunSpec已由TOML提供profile、iterations、seed、inject mask、expected test count和QEMU/oracle配置；active、active-device、endpoint、wait-operation、phase6 waitset/call-completion及3个fatal-stop Debug profiles均已登记。Python helper已接管测试boot media、QEMU进程组、timeout/QMP、serial settle、completion/fatal协议和业务oracle；runner只保留source ESP snapshot和最终readback。
 - ReleaseSpec已禁止raw command并完成Host Debug、GCC/Clang Debug/Release Build、integration artifact、全部QEMU profile、generic/q35 ProductionArtifactSet、exact-hash smoke和strict runner receipt迁移。旧Make release composites、shell matrix、archive脚本与`milestone-snapshot`已删除。
-- 2026-08-09 dirty-tree全图acceptance：Host/Build/integration/generic-q35 production及全部QEMU profile除SMP8外均PASS。`active-release`首次在Phase4第7轮timeout，精确重放PASS。
-- SMP8确定性失败已定性为**存量缺陷**，非迁移引入：在HEAD commit用独立worktree构建同一integration release内核，SMP8同样以QEMU status 0 + 318字节serial退出；SMP 5/6/7用同一artifact均正常。QEMU `-d int`显示early boot在RIP 0x608dc60向OVMF栈(CR2=RSP=0x7dff478)写时#PF(error 3，present+write) → #DF → 三错误复位；`-cpu qemu64`、TCG `thread=single/multi`、移除isa-debug-exit均不影响。该8-vCPU早期启动缺陷必须在内核/firmware层修复并重跑，才能生成clean milestone receipt。
+- 2026-08-09 dirty-tree全图acceptance当时除SMP8外均PASS；后续已确认SMP8根因为
+  `boot_env_begin()`在EFI栈上的约164 KiB自动对象并完成修复，TCG SMP1/2/4/8、KVM SMP8及
+  KVM `host,-vmx` SMP8均已通过。`active-release`首次在Phase4第7轮timeout，精确重放PASS。
 - Repository CheckSpec已迁入`scaffold.toml`并覆盖25个Gate；`./scaffold check repository`和对应plan是唯一聚合入口，`make check-repository-static`已删除。单项`make check-*`继续作为底层检查器。
 - AHCI mask 8/16/32 marker在当前QEMU拓扑不可达：runner只提供virtio ESP，ICH9 AHCI仅发现port 2 ATAPI并跳过，没有ATA command path。旧Make Gate和shell编排已删除；需在AHCI/storage测试介质提供真实ATA target后以新DebugSpec重建。
 - 旧relocation Gate只生成`EFI/BOOT/BOOTX64.EFI`，缺少当前runner强制要求的integration manifest和runtime payload。旧入口已删除；重建时必须让Relocation BuildResult进入正常ImageSpec。
@@ -88,7 +154,9 @@
 - 明确`system_manager`只是Ring 3 service lifecycle/policy orchestrator，不复制systemd的PID 1、cgroup、namespace、socket activation或journald实现。
 - 冻结`system_manager`、`device_manager`、Registry、provider、VFS和ordinary application的职责表与authority lineage。
 - 固定命名约定：只缩写领域词（如`mod_manager`、`sys_manager`、`dev_manager`、`ver_controller`、`svc_registry`、`blk_provider`），保留职责后缀完整。
-- 为driver、block/filesystem provider、VFS和普通service统一Service Record、状态、generation、dependency session和cleanup debt。
+- 为driver、block/filesystem provider、VFS和普通service共享最小lifecycle envelope（identity、process/domain、generation、
+  dependency references、state）；claim/session handles、restart policy、cleanup debt和service-specific payload使用
+  typed extension或owner-local record，不建立大而全Service Record framework。
 - 统一启动期bundle加载与运行期手动加载的manager验证、claim、READY、publish和restart路径。
 - 以`module_manager`统一system component验证、依赖、版本和启用策略；其内部先实现`ver_controller`，负责staging、generation、激活和回滚。普通应用包不自动进入该namespace。
 - 以低权限observability service收集日志、事件、receipt和crash evidence；只授予attenuated
@@ -100,24 +168,30 @@
 
 状态：方向已确认，contract和实现尚未开始；当前继续使用embedded bootstrap closure。
 
-- 冻结EFI locator、ESP可访问介质、bundle/member wire、最大长度、对齐和candidate resource格式。
+- 冻结EFI locator、ESP可访问介质、bundle-set/bundle/member wire、各层最大长度、对齐和candidate resource格式；bundle是可承载
+  多个独立component member的容器，EFI可交接`base-system`和一个或多个storage-unlock driver/provider bundle。
 - 冻结不含driver image/profile的embedded verifier/keyring/bootstrap config/handoff最小信任根，以及bundle signature、system identity、epoch和generation policy。
-- 将EFI读取的opaque物理页接入boot environment，由kernel验证handoff边界和manager root identity并转换为immutable sealed `memory_object`/R-only payload view；由manager公共路径完成driver/provider包验证。
-- 从首个bundle启动受root policy认证的userspace `device_manager`；它验证/选择成员并按Catalog、INERT、claim、READY、Registry顺序拉起driver。
-- 明确bundle成员、manager和driver都不能携带或自行铸造raw handle、BDF、IOVA或额外rights；kernel只向精确认证的manager接受受profile约束的claim，再通过正式Device claim和DMA/VT-d事务取得硬件权限。
+- 将EFI读取的opaque物理页接入boot environment，由kernel验证handoff边界和bootstrap system-component root identity并转换为immutable sealed `memory_object`/R-only payload view；最小bootstrap verifier与manager共用验证core。
+- 从首个bundle set按dependency启动受boot root policy认证的`base-system` members：先启动独立`firmware_service`并等待required graph generation，再启动受权管理域
+  中的`device_manager` claim orchestration；manager读取带source generation的Catalog projection并提交bounded claim request，
+  不把Catalog当作第二份authority database。
+- 明确bundle成员、manager和driver都不能携带或自行铸造raw handle、BDF、IOVA或额外rights；kernel只验证graph facts、
+  generation、ownership/isolation、range和revoke safety constraints，再通过正式Device claim和DMA/VT-d事务取得硬件权限。
 - 增加缺失、重复、超限、hash/signature失败和generation拒绝的fail-closed证据；contract完成前不得把普通ESP文件当作driver执行。
 
 ### Phase 7 / Stage 1：VT-d deny-all activation
 
 状态：契约已冻结，代码尚未实现。
 
-- 接入`acpi_discover_devices()`之后、`driver_init_all()`之前的production activation gate。
+- 接入kernel boot-critical firmware facts与PCI requester reconciliation完成之后、任何userspace device claim开放
+  之前的production activation gate；不得继续依赖待删除的`driver_init_all()`顺序点。
 - 实现trusted PCI requester BME=0 preflight；在table allocation前、table publication后和`GCMD.TE`前分别readback。
 - 实现VT-d production register backend、DMA32 table backing、root/context/blocked-root image和writeback。
 - 实现`PREPARING`、`FAULT_COMMITTED`、`ROOT_COMMITTED`、`ACTIVE`、`FATAL_STOP`状态及不可逆ownership receipt。
 - 实现fault register/vector/handler setup、initial drain、unmask、FRCD persist-before-ack和bounded final drain。
 - 实现`RTADDR`、`SRTP`、WBF、global context invalidation、global IOTLB invalidation、`TE`及所有readback/completion gate。
-- 删除或禁用deny-all production artifact中的legacy builtin AHCI diagnostic，保持AHCI `-ENOTSUP`且不发布Catalog。
+- 删除legacy builtin AHCI diagnostic及其builtin driver注册；Stage 1保持AHCI userspace claim
+  `-ENOTSUP`且不发布可执行claim profile。
 - 为fatal path加入独立`fatal_claim` CAS，保证receipt exactly-once并永久保留硬件引用资源。
 - 增加Host transaction矩阵和QEMU production deny-all/fault-delivery Gate；记录machine evidence。
 

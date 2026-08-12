@@ -234,13 +234,15 @@ THREAD_TERMINATE
 
 - Device V1 snapshot/index/token/逐资源derive workflow已被取代；Experimental Device epoch 1字段级
   契约和实现已完成当前review，但尚未promotion到stable namespace，不保留旧接口兼容层。
-- 内核保留可信 device/resource/generation authority；ring 3 device manager维护丰富镜像、匹配和策略。
-- discovery 使用 scan handle 和 inspect-only device handle；公共 record 使用扁平、可跳过的有界 framing，
-  不暴露固定容量 nested descriptor 或 kernel index。
-- proposal 是 immutable capability-visible review object；claim commit原子验证proposal、建立ownership并安装
-  claim/resource bundle authority，不能要求调用者在accept后手工逐项derive和rollback。
-- driver bootstrap 原子获得 claim、resource bundle和启动所需其他capability；typed PIO/MMIO/IRQ authority从
-  bundle按已审查selector打开，不信任裸port、physical address、GSI或resource index。
+- 内核保留operational graph、可信device/resource/generation facts、ownership/isolation验证和revoke safety；
+  ring 3 device manager维护Catalog projection cache、driver matching和policy。
+- Catalog是graph的受权投影，不是第二份canonical database；任何scan/inspect/proposal/receipt记录都是userspace
+  policy或audit state，不能成为kernel authority workflow object。
+- 替代claim contract由userspace提交bounded selector/claim request；kernel原子验证identity、generation、safe group、
+  ranges、rights和hardware postconditions并安装typed resource authority，不把accept、review、retry或bundle layout
+  固化为kernel ABI。
+- driver bootstrap原子获得claim-bound typed PIO/MMIO/IRQ authority和启动所需capability；不信任裸port、physical address、
+  GSI、BDF、IOVA或resource index。
 - shared controller 默认由专用代理 service拥有；只有硬件可证明隔离时才派生 subresource。
 - hotplug/remove：event -> QUIESCING -> absolute deadline -> forced revoke -> generation update。
 - topology变化使inspect/proposal失效；用户不可提交裸token作为authority lookup key。

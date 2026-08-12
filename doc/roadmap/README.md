@@ -45,6 +45,9 @@ DEFERRED    当前阶段明确不决定
 principles.md
     总体目标、ring 0/ring 3 边界、机制与策略划分
 
+microkernel-boundary-audit.md
+    全局微内核边界审计、TCB扩张blocker、唯一事实源与专题迁移Gate
+
 concurrency.md
     并发执行上下文、所有权、生命周期、锁、IPI/TLB 与前置验收 Gate
 
@@ -68,6 +71,9 @@ ipc.md
 
 device.md
     device ownership、MMIO、PIO、IRQ、DMA、IOMMU 和 driver death
+
+device-graph.md
+    firmware provider、operational device graph、Catalog重置、userspace uACPI与通用interrupt event
 
 services.md
     init、service registry、driver manager、服务生命周期和启动关系

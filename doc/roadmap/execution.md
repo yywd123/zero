@@ -577,7 +577,7 @@ DYING -> DEAD
 
 ### Exit Publication 与 Resource Reap 分离
 
-状态：`DEFERRED, REQUIRED BEFORE RICH SUPERVISION`
+状态：`CONFIRMED DIRECTION; REQUIRED BEFORE RICH SUPERVISION`
 
 当前V1 `PROCESS_WAIT`只在process进入`DEAD`、owner-bound关系和地址空间资源完成teardown后返回。
 这提供了强完成语义，但也使supervisor观察退出的延迟受thread reaper、wait cleanup、capability table和
@@ -600,7 +600,8 @@ PROCESS_REAPED
 - syscall wire record由adapter从内部death info转换，内部生命周期不直接依赖wire struct布局。
 - EXITED publication不能等待持有process capability的waiter释放其自身reference。
 - 若保持V1 `PROCESS_WAIT == REAPED`语义，必须另设versioned API才能暴露EXITED，不能静默改变ABI。
-- 该分离不是当前Phase 4.0 blocker，但应在复杂service supervision和兼容层wait语义前完成review。
+- 该分离不要求立即分配新的stable ABI编号，但必须在复杂service supervision和兼容层wait语义前完成review；
+  任何新supervisor contract不得把资源回收完成隐含为普通death notification。
 
 ## Thread Exit 与 Process Exit 的关系
 

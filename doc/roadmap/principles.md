@@ -26,6 +26,52 @@ console、terminal、driver lifecycle 和服务编排属于 ring 3。
 - cleanup 可以直接删除无真实消费者的内部抽象、测试和兼容层；历史追溯依赖 Git 和明确
   checkpoint，不为未发布行为保留运行时代码。
 
+### Policy、Safety与事实源
+
+- 文档中的`policy`默认属于ring 3。Kernel职责必须表述为可验证的`safety invariant`、可信
+  `hardware fact`、`authority validation`、`ownership arbitration`、`generation check`或
+  `revoke postcondition`，不得用模糊的“kernel policy”容纳选择、匹配、重启和用户体验逻辑。
+- Kernel不解析driver/package/compatibility manifest，不选择service、driver、ABI profile或地址布局，
+  不维护foreign syscall table、filesystem namespace或package dependency。
+- 每项安全事实只有一个canonical owner。Userspace projection/cache必须携带source identity/generation；
+  Catalog、Registry、manager mirror、receipt和diagnostic view不能成为第二份authority database。
+- 只有一个boot-established root policy domain。System component、manager、firmware service、driver和
+  compatibility server都是受限委托；签名、profile或firmware evidence本身不能铸造硬件authority。
+- Public kobject必须对应独立authority、lifetime、revocation、waitability或硬件effect。不得只为userspace
+  workflow阶段、重试记录、presentation或manager内部状态增加kernel object type。
+- Rich policy schema必须在userspace解析。Kernel只接受small、typed、bounded的selector/plan并独立验证
+  identity、generation、range、rights、target binding、quota及硬件安全约束。
+
+完整审计、blocker和迁移Gate见`microkernel-boundary-audit.md`。
+
+### 六条冻结的微内核思想
+
+以下六条作为跨专题设计前提：
+
+1. **Kernel是安全机制与事实验证器，不是系统策略执行器。** Userspace选择driver、service、协议、profile、
+   restart和布局；kernel验证不可绕过的安全谓词并签发/撤销authority。
+2. **Capability与已建立effect分离。** 创建mapping、DMA、IRQ、session或其他effect的authority，不自动等于继续
+   维持或撤销该effect的authority；每种effect必须有明确owner、generation和terminal revoke语义。
+3. **零拷贝是带生命周期的memory ownership transfer。** 它不是共享裸指针；large payload优先使用带rights、quota、
+   backpressure和owner-death语义的`memory_object`/slice。按页流式handoff只能作为显式typed机制。
+4. **Rich policy和协议解释全部在userspace。** Kernel只接受small、typed、bounded的安全selector/plan，并独立验证
+   identity、range、rights、generation、quota和硬件postcondition。
+5. **所有异步生命周期统一且有界。** Formal wait使用`wait_operation + participant`和唯一terminal winner；kernel
+   deferred work只能是typed、bounded、nonblocking的内部cleanup。
+6. **Canonical state、trust root和authority issuer唯一。** Projection/cache必须带source generation；只有boot root
+   policy建立初始信任链，只有kernel签发硬件authority，userspace manager不能成为第二信任根。
+
+### 默认优化原则
+
+- 任何不改变程序可观察正确性、ownership、ordering、fault、blocking、quota或failure语义的优化，默认由标准
+  mechanism自动采用；普通userspace不需要硬件或设备特调才能受益。
+- 如果优化改变了上述任一可观察语义，必须由标准typed object/operation显式表达，但不要求应用为每种硬件编写
+  特殊代码。通用runtime和service protocol应自动选择该标准能力。
+- 缺少某种硬件安全前置条件时，只禁用受影响的优化层，保留其余zero-copy、batch transfer、ownership和capability
+  机制；不能因为DMA、cache或IOMMU约束而整体退化为无界copy或另一套隐式通信模型。
+- 优化不得成为authority来源。优化路径和保守路径必须得到相同的rights、generation、owner-death、revoke和
+  terminal-result证明；无法证明时选择保守路径并记录可审计原因。
+
 ## 统一 Ring 3 执行模型
 
 状态：`CONFIRMED`
@@ -100,6 +146,8 @@ ring 0 execution context
 - IRQ context 不作为普通 thread 暴露，不在硬中断栈上运行用户 driver 代码。
 - 系统服务和驱动的普通请求处理逻辑必须运行在 ring 3。
 - ring 0 中新增长期异步执行机制前，必须明确其用途、边界、阻塞规则和故障处理，不能把它作为通用服务承载层。
+- deferred work只能执行typed、bounded、nonblocking的kernel-internal cleanup；不得运行用户callback、普通IPC、
+  filesystem/network、driver matching、service policy或可无限递归入队的工作。
 
 ### 专题影响
 

@@ -4,9 +4,9 @@
 
 ## 已闭合的不变量
 
-- `uacpi_namespace_load()`、`uacpi_namespace_initialize()` 和
-  `uacpi_set_interrupt_model()` 的失败均传播到启动主线；任一步失败都会在设备发现和
-  驱动绑定前终止启动，不存在部分 namespace 上继续运行的降级路径。
+- `uacpi_namespace_load()`、`uacpi_namespace_initialize()` 和`uacpi_set_interrupt_model()`的顶层失败
+  均传播到启动主线；但uACPI内部允许部分SSDT、`_INI`或`_STA`失败后继续，当前实现尚未把逐项失败报告
+  提升为完整namespace publication Gate，不能把顶层成功外推为所有AML初始化成功。
 - ACPI 设备发布前求值 `_STA`。方法不存在时采用规范默认值 `0x0f`；求值失败或设备未同时
   标记为 present、enabled、functioning 时跳过该节点及整棵子树。
 - MADT 解析验证 entry 边界、IOAPIC/ISO 数量上限、重复控制器、重复 override、保留 flag
@@ -28,8 +28,11 @@
   可证明正确的电气属性模型，因此会被拒绝。
 - 静态容量为 8 个 IOAPIC、16 个 ISO；超过上限会被视作不受支持的 MADT，而不是截断。
 - ACPI deferred work 仍未实现，因而 ACPI runtime event/GPE/Notify 不属于 Phase 2
-  发布能力。namespace、静态设备发现和 SCI 路由本身已经建立正确基础，但启用 runtime
-  event 前必须补 worker、drain 和关机同步。
+  发布能力。SCI已安装并unmask，global-lock fixed event可能活跃；普通GPE因未finalize通常保持disabled。
+  启用runtime event前必须由通用`INTERRUPT_EVENT`提供mask/snapshot/overflow/waitset/exact ACK/rearm，
+  并由userspace firmware service提供drainable uACPI worker、Notify、controller dependency和关机同步。
+- 当前uACPI IRQ binding使用固定slot/vector并把所有请求按ISA SCI路由，不能表达独立GPE block IRQ；
+  `irq_unregister()`与OSL work-completion的同步假设也未闭合。该路径不得直接扩展为通用ACPI runtime。
 - 正式 Gate 需要至少一台非零 BSP APIC ID 或多 IOAPIC 真机/虚拟平台的启动日志，证明
   destination 和跨控制器 GSI 选择；host 合成测试只能证明解析与路由算法。
 

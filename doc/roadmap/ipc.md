@@ -237,6 +237,8 @@ nonblocking operation
 - `execution.md` 的 BLOCKED/READY 状态和 prepare-block 协议是 blocking IPC 的基础。
 - `capability.md` 的 attachment copy/move 与 message enqueue 必须组成单一 transaction。
 - `memory.md` 的 inline descriptor使用 user-copy，大 payload 使用 committed memory object slice。
+- 大payload默认通过已提交的`memory_object`/`memory_slice` capability共享；若未来consumer需要生产者逐页发布，才可重新评估
+  `memory.md`中延期的显式Page-granular Ownership Handoff Stream扩展；普通slice或裸`#PF`等待不得扩展成stream。
 - `services.md` 的 Phase 3 dispatcher 使用 nonblocking retry/worker；Phase 6 event-loop 默认
   nonblocking + waitset。
 - `testing.md` 需要覆盖 lost wake、queue full/empty、multiple waiters、timeout/cancel/close race 和 process death cleanup。
@@ -250,11 +252,11 @@ nonblocking operation
 - signal/interruption compatibility；Phase 3 V1 明确不实现 `-EINTR`。
 - endpoint/message/waiter 的精确 hard limit；WRITABLE 语义已确认是完整请求 admission。
 
-### Phase 6 前置重构：独立 Wait Operation
+### Formal Wait 的唯一生命周期模型
 
-状态：`REQUIRED BEFORE EXPANSION`
+状态：`CONFIRMED ARCHITECTURE; REQUIRED BEFORE EXPANSION`
 
-当前Phase 3实现以每thread内嵌registration和syscall kernel-stack context编排source、deadline、
+当前Phase 3过渡实现以每thread内嵌registration和syscall kernel-stack context编排source、deadline、
 wait-token、capability dependency及scheduler cleanup。该实现已经覆盖现有endpoint、process wait和
 private futex，但不能继续复制到wait-many、waitset、notification或新的wait source。
 
@@ -267,8 +269,9 @@ private futex，但不能继续复制到wait-many、waitset、notification或新
 - scheduler reaper不得认识endpoint、process、deadline或capability-specific destructor。
 - thread退出不能依赖仍位于其旧kernel stack上的wait transaction context。
 
-该重构不要求改变当前experimental wait epoch 1用户ABI；若最终需要不兼容ABI变化则推进epoch。它是
-Phase 6横向扩展的实现Gate，不是stable promotion Gate。
+所有formal wait source最终必须复用该生命周期模型；当前wait epoch 1可以在迁移期间保留用户可见语义，
+但不能以thread-stack registration继续增加新的wait source。若最终需要不兼容ABI变化则推进epoch；这是
+Phase 6横向扩展和任何新wait source的architecture Gate，不是stable promotion Gate。
 
 ## Futex 风格的用户态锁慢路径
 
