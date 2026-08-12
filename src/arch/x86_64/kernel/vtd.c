@@ -2,6 +2,10 @@
 
 #include <kernel/cache.h>
 
+#include <mm/buddy.h>
+#include <mm/pmem.h>
+#include <mm/vmem.h>
+
 #include <utils/memutils.h>
 
 #define VTD_CAP_ND_MASK UINT64_C(0x7)
@@ -31,6 +35,39 @@
 
 static vtd_activation_plan_t runtime_plan;
 static vtd_plan_state_t runtime_state;
+
+static int vtd_production_table_page_allocate(void *private,
+		uintptr_t *out_physical, void **out_virtual) {
+	(void)private;
+	if(!out_physical || !out_virtual) return -EINVAL;
+	page_t *page = buddy_alloc_zone(ZONE_DMA32, 0);
+	if(!page) return -ENOMEM;
+	uintptr_t physical = pmem_paddr_from_page(page);
+	if(physical > UINT32_MAX) {
+		buddy_free(page);
+		return -ERANGE;
+	}
+	*out_physical = physical;
+	*out_virtual = (void *)vmem_higher_half_from_page(page);
+	memset(*out_virtual, 0, MEM_4K);
+	return 0;
+}
+
+static void vtd_production_table_page_free(void *private,
+		uintptr_t physical, void *virtual_address) {
+	(void)private;
+	(void)virtual_address;
+	if(!physical || (physical & MEM_4KMASK)
+			|| physical > UINT32_MAX) return;
+	buddy_free(pmem_pfn_to_page(physical >> MEM_4KSHIFT));
+}
+
+vtd_table_page_allocator_t vtd_production_table_page_allocator(void) {
+	return (vtd_table_page_allocator_t) {
+		.allocate = vtd_production_table_page_allocate,
+		.free = vtd_production_table_page_free,
+	};
+}
 
 static int range_end(uint32_t offset, uint32_t count, uint32_t element_size,
 		uint32_t *end) {

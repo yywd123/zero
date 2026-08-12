@@ -83,6 +83,9 @@ typedef struct vtd_table_page_allocator {
 	void *private;
 } vtd_table_page_allocator_t;
 
+/* Production allocator: exact DMA32 pages with direct-map aliases. */
+vtd_table_page_allocator_t vtd_production_table_page_allocator(void);
+
 typedef struct vtd_table_storage {
 	uint8_t unit_count;
 	uint16_t allocated_page_count[DMAR_MAX_DRHDS];
