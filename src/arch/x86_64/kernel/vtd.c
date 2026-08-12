@@ -1,13 +1,18 @@
 #include <kernel/vtd.h>
 
 #include <kernel/cache.h>
+#include <kernel/clocksource.h>
+#include <kernel/external_vector.h>
 #include <kernel/io.h>
+#include <kernel/intr.h>
+#include <kernel/apic.h>
 
 #include <mm/buddy.h>
 #include <mm/pmem.h>
 #include <mm/vmem.h>
 
 #include <utils/memutils.h>
+#include <utils/debug.h>
 
 #define VTD_CAP_ND_MASK UINT64_C(0x7)
 #define VTD_CAP_RWBF BIT(4)
@@ -27,7 +32,7 @@
 #define VTD_ECAP_IRO_SHIFT 8U
 #define VTD_ECAP_IRO_MASK UINT64_C(0x3ff)
 
-#define VTD_FIXED_REGISTER_BYTES 0x20U
+#define VTD_FIXED_REGISTER_BYTES 0x48U
 #define VTD_IOTLB_REGISTER_BYTES 0x10U
 #define VTD_FAULT_RECORD_BYTES 0x10U
 #define VTD_ROOT_PRESENT BIT(0)
@@ -41,7 +46,6 @@
 #define VTD_REG_FAULT_EVENT_DATA 0x3cU
 #define VTD_REG_FAULT_EVENT_ADDRESS 0x40U
 #define VTD_REG_FAULT_EVENT_UPPER_ADDRESS 0x44U
-#define VTD_REG_WRITE_BUFFER_FLUSH 0xd0U
 #define VTD_GLOBAL_COMMAND_TE BIT(31)
 #define VTD_GLOBAL_STATUS_TE BIT(31)
 #define VTD_CONTEXT_COMMAND_ICC BIT(63)
@@ -65,6 +69,17 @@ static int vtd_production_register_window(const vtd_production_register_io_t *io
 	return 0;
 }
 
+static bool vtd_fault_record_offset(const vtd_unit_profile_t *profile,
+		uint32_t offset, bool high_only) {
+	uint32_t bytes = (uint32_t)profile->fault_record_count
+		* VTD_FAULT_RECORD_BYTES;
+	if(offset < profile->fault_record_offset
+			|| offset >= profile->fault_record_offset + bytes)
+		return false;
+	uint32_t relative = offset - profile->fault_record_offset;
+	return (relative & 7U) == 0 && (!high_only || (relative & 15U) == 8U);
+}
+
 static bool vtd_production_read_allowed(const vtd_unit_profile_t *profile,
 		uint32_t offset, uint8_t width) {
 	uint32_t iotlb_command = VTD_REGISTER_IOTLB_COMMAND_OFFSET(profile);
@@ -78,11 +93,12 @@ static bool vtd_production_read_allowed(const vtd_unit_profile_t *profile,
 		|| offset == VTD_REG_ROOT_TABLE_ADDRESS
 		|| offset == VTD_REG_CONTEXT_COMMAND
 		|| offset == profile->iotlb_register_offset
-		|| offset == iotlb_command));
+		|| offset == iotlb_command
+		|| vtd_fault_record_offset(profile, offset, false)));
 }
 
 static bool vtd_production_write_allowed(const vtd_unit_profile_t *profile,
-		uint32_t offset, uint8_t width) {
+		uint32_t offset, uint8_t width, uint64_t value) {
 	uint32_t iotlb_command = VTD_REGISTER_IOTLB_COMMAND_OFFSET(profile);
 	return (width == 4 && (offset == VTD_REG_GLOBAL_COMMAND
 		|| offset == VTD_REG_FAULT_STATUS
@@ -93,7 +109,9 @@ static bool vtd_production_write_allowed(const vtd_unit_profile_t *profile,
 		|| (width == 8 && (offset == VTD_REG_ROOT_TABLE_ADDRESS
 		|| offset == VTD_REG_CONTEXT_COMMAND
 		|| offset == profile->iotlb_register_offset
-		|| offset == iotlb_command));
+		|| offset == iotlb_command
+		|| (vtd_fault_record_offset(profile, offset, true)
+			&& value == VTD_LEGACY_FAULT_RECORD_VALID)));
 }
 
 static int vtd_production_register_write(const vtd_production_register_io_t *io,
@@ -122,7 +140,7 @@ int vtd_production_register_write64(void *private, size_t unit,
 	vtd_production_register_io_t *io = private;
 	int ret = vtd_production_register_window(io, unit, offset, 8);
 	if(ret != 0 || !vtd_production_write_allowed(
-			&io->plan->units[unit], offset, 8))
+			&io->plan->units[unit], offset, 8, value))
 		return ret != 0 ? ret : -EPERM;
 	return vtd_production_register_write(io, unit, offset, 8, value);
 }
@@ -146,7 +164,7 @@ int vtd_production_register_write32(void *private, size_t unit,
 	vtd_production_register_io_t *io = private;
 	int ret = vtd_production_register_window(io, unit, offset, 4);
 	if(ret != 0 || !vtd_production_write_allowed(
-			&io->plan->units[unit], offset, 4))
+			&io->plan->units[unit], offset, 4, value))
 		return ret != 0 ? ret : -EPERM;
 	return vtd_production_register_write(io, unit, offset, 4, value);
 }
@@ -872,6 +890,7 @@ int vtd_fault_readiness_prepare(const vtd_activation_plan_t *plan,
 			|| !backend || !backend->mask || !backend->allocate_vector
 			|| !backend->register_handler || !backend->program_msi
 			|| !backend->initial_drain || !backend->unmask
+			|| !backend->post_drain
 			|| !backend->unregister_handler || !backend->cancel_vector
 			|| !backend->retire_vector || !receipt)
 		return -EINVAL;
@@ -925,6 +944,15 @@ int vtd_fault_readiness_prepare(const vtd_activation_plan_t *plan,
 			return ret;
 		}
 		result.unmasked_mask |= UINT32_C(1) << unit;
+	}
+	for(size_t unit = 0; unit < plan->unit_count; ++unit) {
+		int ret = backend->post_drain(backend->private, unit);
+		if(ret != 0) {
+			result.quarantine_required = true;
+			*receipt = result;
+			return ret;
+		}
+		result.post_drain_mask |= UINT32_C(1) << unit;
 	}
 	*receipt = result;
 	return 0;
@@ -1000,6 +1028,164 @@ int vtd_fault_runtime_handle(vtd_fault_runtime_t *runtime,
 	if(ret != 0 || receipt.fail_stop_required) runtime->fail_stop = true;
 	return ret;
 }
+
+#ifndef ZERO_HOST_TEST
+static struct intr_regs_frame *vtd_production_fault_handler(
+		struct intr_regs_frame *frame, void *data) {
+	vtd_fault_runtime_t *runtime = data;
+	int ret = vtd_fault_runtime_handle(runtime, clocksource_ns());
+	if(ret != 0 || runtime->fail_stop)
+		panic("vtd: fault drain failed unit=%u error=%d",
+			runtime->unit, ret);
+	return frame;
+}
+
+static int vtd_production_fault_mask(void *private, size_t unit) {
+	vtd_production_fault_context_t *context = private;
+	uint32_t control;
+	int ret = context->register32_io.read32(context->register32_io.private,
+		unit, VTD_FAULT_EVENT_CONTROL_OFFSET, &control);
+	if(ret != 0) return ret;
+	ret = context->register32_io.write32(context->register32_io.private,
+		unit, VTD_FAULT_EVENT_CONTROL_OFFSET,
+		control | VTD_FAULT_EVENT_MASKED);
+	if(ret != 0) return ret;
+	uint32_t readback;
+	ret = context->register32_io.read32(context->register32_io.private,
+		unit, VTD_FAULT_EVENT_CONTROL_OFFSET, &readback);
+	return ret != 0 ? ret
+		: (readback & VTD_FAULT_EVENT_MASKED) ? 0 : -EIO;
+}
+
+static int vtd_production_fault_allocate(void *private, size_t unit,
+		uint8_t *vector) {
+	(void)private;
+	(void)unit;
+	return external_vector_allocate(vector);
+}
+
+static int vtd_production_fault_register(void *private, size_t unit,
+		uint8_t vector) {
+	vtd_production_fault_context_t *context = private;
+	return intr_register_handler(vector, vtd_production_fault_handler,
+		&context->runtimes[unit]);
+}
+
+static int vtd_production_fault_program(void *private, size_t unit,
+		uint8_t vector) {
+	vtd_production_fault_context_t *context = private;
+	vtd_fault_msi_t msi;
+	int ret = vtd_fault_msi_build(context->destination_apic_id, vector, &msi);
+	if(ret != 0) return ret;
+	ret = vtd_fault_event_program_masked(&context->register32_io, unit, &msi);
+	if(ret != 0) return ret;
+	uint32_t control;
+	uint32_t upper;
+	uint32_t address;
+	uint32_t data;
+	ret = context->register32_io.read32(context->register32_io.private,
+		unit, VTD_FAULT_EVENT_CONTROL_OFFSET, &control);
+	if(ret == 0) ret = context->register32_io.read32(
+		context->register32_io.private, unit,
+		VTD_FAULT_EVENT_UPPER_ADDRESS_OFFSET, &upper);
+	if(ret == 0) ret = context->register32_io.read32(
+		context->register32_io.private, unit,
+		VTD_FAULT_EVENT_ADDRESS_OFFSET, &address);
+	if(ret == 0) ret = context->register32_io.read32(
+		context->register32_io.private, unit,
+		VTD_FAULT_EVENT_DATA_OFFSET, &data);
+	if(ret != 0) return ret;
+	return (control & VTD_FAULT_EVENT_MASKED) && upper == msi.upper_address
+		&& address == msi.address && data == msi.data ? 0 : -EIO;
+}
+
+static int vtd_production_fault_drain(void *private, size_t unit) {
+	vtd_production_fault_context_t *context = private;
+	vtd_fault_drain_receipt_t receipt;
+	int ret = vtd_fault_drain_legacy(&context->runtimes[unit].log,
+		context->plan, unit, clocksource_ns(), &context->register64_io,
+		&receipt);
+	return ret != 0 ? ret : receipt.fail_stop_required ? -EIO : 0;
+}
+
+static int vtd_production_fault_unmask(void *private, size_t unit) {
+	vtd_production_fault_context_t *context = private;
+	int ret = vtd_fault_event_unmask(&context->register32_io, unit);
+	if(ret != 0) return ret;
+	uint32_t control;
+	ret = context->register32_io.read32(context->register32_io.private,
+		unit, VTD_FAULT_EVENT_CONTROL_OFFSET, &control);
+	return ret != 0 ? ret
+		: (control & VTD_FAULT_EVENT_MASKED) ? -EIO : 0;
+}
+
+static int vtd_production_fault_unregister(void *private, size_t unit,
+		uint8_t vector) {
+	vtd_production_fault_context_t *context = private;
+	return irq_unregister(vector, vtd_production_fault_handler,
+		&context->runtimes[unit]);
+}
+
+static int vtd_production_fault_cancel(void *private, size_t unit,
+		uint8_t vector) {
+	(void)private;
+	(void)unit;
+	return external_vector_cancel(vector);
+}
+
+static int vtd_production_fault_retire(void *private, size_t unit,
+		uint8_t vector) {
+	(void)private;
+	(void)unit;
+	return external_vector_retire(vector);
+}
+
+int vtd_production_fault_backend_init(vtd_production_fault_context_t *context,
+		const vtd_activation_plan_t *plan,
+		const dmar_register_windows_t *windows,
+		vtd_fault_readiness_backend_t *backend) {
+	if(!context || !plan || !windows || !backend || plan->unit_count == 0
+			|| windows->count != plan->unit_count) return -EINVAL;
+	uint32_t apic_id = apic_get_self_id();
+	if(apic_id > UINT8_MAX) return -ENOTSUP;
+	memset(context, 0, sizeof(*context));
+	context->plan = plan;
+	context->destination_apic_id = apic_id;
+	context->register_context = (vtd_production_register_io_t) {
+		.plan = plan,
+		.windows = windows,
+	};
+	context->register64_io = (vtd_register_io_t) {
+		.read64 = vtd_production_register_read64,
+		.write64 = vtd_production_register_write64,
+		.private = &context->register_context,
+	};
+	context->register32_io = (vtd_register32_io_t) {
+		.read32 = vtd_production_register_read32,
+		.write32 = vtd_production_register_write32,
+		.private = &context->register_context,
+	};
+	for(size_t unit = 0; unit < plan->unit_count; ++unit) {
+		int ret = vtd_fault_runtime_init(&context->runtimes[unit], plan,
+			&context->register64_io, unit);
+		if(ret != 0) return ret;
+	}
+	*backend = (vtd_fault_readiness_backend_t) {
+		.mask = vtd_production_fault_mask,
+		.allocate_vector = vtd_production_fault_allocate,
+		.register_handler = vtd_production_fault_register,
+		.program_msi = vtd_production_fault_program,
+		.initial_drain = vtd_production_fault_drain,
+		.unmask = vtd_production_fault_unmask,
+		.post_drain = vtd_production_fault_drain,
+		.unregister_handler = vtd_production_fault_unregister,
+		.cancel_vector = vtd_production_fault_cancel,
+		.retire_vector = vtd_production_fault_retire,
+		.private = context,
+	};
+	return 0;
+}
+#endif
 
 void vtd_runtime_plan(const dmar_topology_t *topology,
 		const dmar_capability_snapshot_t *capabilities,

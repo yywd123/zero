@@ -133,6 +133,11 @@ static int readiness_unmask(void *private, size_t unit) {
 	return readiness_event(5, unit);
 }
 
+static int readiness_post_drain(void *private, size_t unit) {
+	(void)private;
+	return readiness_event(9, unit);
+}
+
 static int readiness_unregister(void *private, size_t unit, uint8_t vector) {
 	(void)private;
 	if(vector != 0x40 + unit) return -EINVAL;
@@ -628,6 +633,7 @@ bool vtd_test(void) {
 		.program_msi = readiness_program,
 		.initial_drain = readiness_drain,
 		.unmask = readiness_unmask,
+		.post_drain = readiness_post_drain,
 		.unregister_handler = readiness_unregister,
 		.cancel_vector = readiness_cancel,
 		.retire_vector = readiness_retire,
@@ -643,8 +649,9 @@ bool vtd_test(void) {
 		&& readiness_receipt.msi_programmed_mask == 0x3
 		&& readiness_receipt.initial_drain_mask == 0x3
 		&& readiness_receipt.unmasked_mask == 0x3
+		&& readiness_receipt.post_drain_mask == 0x3
 		&& !readiness_receipt.quarantine_required
-		&& readiness_event_count == 12);
+		&& readiness_event_count == 14);
 	readiness_event_count = 0;
 	readiness_fail_event = 8;
 	TEST_CHECK(vtd_fault_readiness_prepare(&plan, &readiness_backend,

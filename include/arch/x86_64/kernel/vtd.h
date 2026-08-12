@@ -229,6 +229,7 @@ typedef struct vtd_fault_readiness_backend {
 	int (*program_msi)(void *private, size_t unit, uint8_t vector);
 	int (*initial_drain)(void *private, size_t unit);
 	int (*unmask)(void *private, size_t unit);
+	int (*post_drain)(void *private, size_t unit);
 	int (*unregister_handler)(void *private, size_t unit, uint8_t vector);
 	int (*cancel_vector)(void *private, size_t unit, uint8_t vector);
 	int (*retire_vector)(void *private, size_t unit, uint8_t vector);
@@ -243,6 +244,7 @@ typedef struct vtd_fault_readiness_receipt {
 	uint32_t msi_programmed_mask;
 	uint32_t initial_drain_mask;
 	uint32_t unmasked_mask;
+	uint32_t post_drain_mask;
 	uint32_t vector_retired_mask;
 	uint8_t vectors[DMAR_MAX_DRHDS];
 	bool quarantine_required;
@@ -256,6 +258,21 @@ typedef struct vtd_fault_runtime {
 	uint64_t interrupt_count;
 	bool fail_stop;
 } vtd_fault_runtime_t;
+
+#ifndef ZERO_HOST_TEST
+typedef struct vtd_production_fault_context {
+	const vtd_activation_plan_t *plan;
+	vtd_production_register_io_t register_context;
+	vtd_register_io_t register64_io;
+	vtd_register32_io_t register32_io;
+	vtd_fault_runtime_t runtimes[DMAR_MAX_DRHDS];
+	uint32_t destination_apic_id;
+} vtd_production_fault_context_t;
+
+int vtd_production_fault_backend_init(vtd_production_fault_context_t *context,
+	const vtd_activation_plan_t *plan, const dmar_register_windows_t *windows,
+	vtd_fault_readiness_backend_t *backend);
+#endif
 
 typedef enum vtd_plan_state {
 	VTD_PLAN_UNAVAILABLE,
