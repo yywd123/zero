@@ -6,6 +6,7 @@ import unittest
 import common
 import config
 import debug
+import catalog
 
 
 def arguments(**overrides: object) -> argparse.Namespace:
@@ -20,11 +21,29 @@ def arguments(**overrides: object) -> argparse.Namespace:
 
 
 class DebugRunSpecTests(unittest.TestCase):
+    def test_integration_run_spec_uses_discovered_catalog_count(self) -> None:
+        profile = config.debug_profile("qemu-endpoint")
+        resolved, _ = debug.resolve_run_spec("qemu-endpoint", profile, arguments(), discovered_count=2)
+        assert isinstance(resolved, dict)
+        self.assertEqual(resolved["discovered_test_count"], 2)
+
+    def test_catalog_discovers_profile_specific_counts(self) -> None:
+        active = catalog.discover(common.REPO_ROOT, "active")
+        endpoint = catalog.discover(common.REPO_ROOT, "endpoint-only")
+        self.assertEqual(active.discovered_count, 54)
+        self.assertEqual(endpoint.discovered_count, 2)
+        self.assertNotEqual(active.identity, endpoint.identity)
+
+    def test_build_result_catalog_entry_is_required_shape(self) -> None:
+        active = catalog.discover(common.REPO_ROOT, "active")
+        self.assertEqual(active.schema, "scaffold.test-catalog.v1")
+        self.assertEqual(active.discovered_count, len(active.tests))
+
     def test_resolves_and_records_typed_overrides(self) -> None:
-        profile = config.debug_profile("qemu-topology-smp4")
+        profile = config.debug_profile("qemu-topology")
         original = profile["run"]
         resolved, overrides = debug.resolve_run_spec(
-            "qemu-topology-smp4", profile,
+            "qemu-topology", profile,
             arguments(accel="kvm", cpu="host", smp=8, qemu_timeout=45),
         )
         assert isinstance(original, dict)
@@ -37,7 +56,7 @@ class DebugRunSpecTests(unittest.TestCase):
         })
         self.assertEqual(resolved["qemu_accel"], "kvm")
         self.assertEqual(resolved["qemu_smp"], 8)
-        self.assertEqual(original["qemu_smp"], 4)
+        self.assertEqual(original["qemu_smp"], 2)
         self.assertNotEqual(common.value_identity(original), common.value_identity(resolved))
 
     def test_fatal_target_count_follows_smp_override(self) -> None:
@@ -57,14 +76,14 @@ class DebugRunSpecTests(unittest.TestCase):
             )
 
     def test_rejects_invalid_override_after_resolution(self) -> None:
-        profile = config.debug_profile("qemu-topology-smp4")
+        profile = config.debug_profile("qemu-topology")
         with self.assertRaisesRegex(config.ConfigError, "must be positive"):
             debug.resolve_run_spec(
-                "qemu-topology-smp4", profile, arguments(smp=0),
+                "qemu-topology", profile, arguments(smp=0),
             )
         with self.assertRaisesRegex(config.ConfigError, r"\[1, 256\]"):
             debug.resolve_run_spec(
-                "qemu-topology-smp4", profile, arguments(smp=257),
+                "qemu-topology", profile, arguments(smp=257),
             )
 
     def test_rejects_impossible_fixed_fatal_target_count(self) -> None:
@@ -81,7 +100,7 @@ class DebugRunSpecTests(unittest.TestCase):
         )
 
     def test_rerun_argv_preserves_explicit_overrides(self) -> None:
-        argv = ["./scaffold", "debug", "qemu-topology-smp8"]
+        argv = ["./scaffold", "debug", "qemu-topology"]
         debug.append_run_overrides(argv, {
             "qemu_accel": "kvm",
             "qemu_cpu": "host,-vmx",
@@ -89,10 +108,22 @@ class DebugRunSpecTests(unittest.TestCase):
             "qemu_timeout_seconds": 60,
         })
         self.assertEqual(argv, [
-            "./scaffold", "debug", "qemu-topology-smp8",
+            "./scaffold", "debug", "qemu-topology",
             "--accel", "kvm", "--cpu", "host,-vmx",
             "--smp", "8", "--qemu-timeout", "60",
         ])
+
+    def test_resolves_runtime_test_overrides(self) -> None:
+        profile = config.debug_profile("qemu-integration")
+        resolved, overrides = debug.resolve_run_spec(
+            "qemu-integration", profile,
+            arguments(seed=9, iterations=3, inject="boundary,sched-commit"),
+        )
+        assert isinstance(resolved, dict)
+        self.assertEqual(resolved["seed"], 9)
+        self.assertEqual(resolved["iterations"], 3)
+        self.assertEqual(resolved["inject"], ["boundary", "sched-commit"])
+        self.assertEqual(overrides["inject"], ["boundary", "sched-commit"])
 
 
 if __name__ == "__main__":

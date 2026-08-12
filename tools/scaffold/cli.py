@@ -6,6 +6,7 @@ import build
 import plan
 import image_transaction
 import release
+import matrix
 
 import argparse
 import signal
@@ -46,6 +47,7 @@ def parser() -> argparse.ArgumentParser:
     image_transaction.register_cli_argparser(subcommands)
     release.register_cli_argparser(subcommands)
     plan.register_cli_argparser(subcommands)
+    matrix.register_cli_argparser(subcommands)
     root.command_parsers = subcommands.choices
 
     return root
@@ -70,6 +72,8 @@ def main() -> int:
         return release.run(arguments)
     if arguments.command == "plan":
         return plan.run(arguments)
+    if arguments.command == "debug-matrix":
+        return matrix.run(arguments)
     raise AssertionError(f"unhandled command: {arguments.command}")
 
 

@@ -1,10 +1,6 @@
 #include <kernel/device_claim_profile_backend.h>
 
-#ifdef ZERO_HOST_TEST
-#include <acpi/dmar.h>
-#endif
 #include <kernel/device_claim_authority.h>
-
 #include <kernel/io.h>
 #ifdef ZERO_HOST_TEST
 #include <kernel/device_test_backend.h>
@@ -15,10 +11,6 @@
 #define COM2_PIO_BASE UINT16_C(0x2f8)
 #define COM2_PIO_LENGTH UINT64_C(8)
 #define COM2_ISA_IRQ UINT8_C(3)
-#define BOCHS_VGA_VENDOR_ID UINT32_C(0x1234)
-#define BOCHS_VGA_DEVICE_ID UINT32_C(0x1111)
-#define AHCI_VENDOR_ID UINT32_C(0x8086)
-#define AHCI_DEVICE_ID UINT32_C(0x2922)
 
 static bool identity_equal(zero_experimental_device_identity_t a,
 		zero_experimental_device_identity_t b) {
@@ -83,89 +75,13 @@ static bool com2_publication_valid(
 	return pio && irq;
 }
 
-static bool bochs_vga_publication_valid(
-		const device_discovery_publication_t *publication) {
-	if(!identity_equal(publication->class_identity,
-			(zero_experimental_device_identity_t) {
-				.low = ZERO_EXPERIMENTAL_DEVICE_CLASS_QEMU_BOCHS_VGA_LOW,
-				.high = ZERO_EXPERIMENTAL_DEVICE_CLASS_QEMU_BOCHS_VGA_HIGH,
-			})
-			|| !property_is(publication,
-				ZERO_EXPERIMENTAL_DEVICE_PROPERTY_NAMESPACE_PCI,
-				ZERO_EXPERIMENTAL_DEVICE_PROPERTY_PCI_VENDOR_ID,
-				BOCHS_VGA_VENDOR_ID)
-			|| !property_is(publication,
-				ZERO_EXPERIMENTAL_DEVICE_PROPERTY_NAMESPACE_PCI,
-				ZERO_EXPERIMENTAL_DEVICE_PROPERTY_PCI_DEVICE_ID,
-				BOCHS_VGA_DEVICE_ID)
-			|| publication->resource_count != 1)
-		return false;
-	const device_discovery_resource_t *resource = &publication->resources[0];
-	return resource->type == DEVICE_DISCOVERY_RESOURCE_MMIO
-		&& resource->operation_rights == ZERO_EXPERIMENTAL_DEVICE_MMIO_RIGHT_MAP
-		&& resource->length == MEM_4K
-		&& resource->minimum_granularity == MEM_4K
-		&& resource->policy0 == MEM_4K
-		&& resource->policy1 == ZERO_EXPERIMENTAL_DEVICE_MMIO_CACHE_UC
-		&& (resource->detail.mmio.physical_base & MEM_4KMASK) == 0
-		&& resource->detail.mmio.length == MEM_4K;
-}
-
-static bool ahci_publication_valid(
-		const device_discovery_publication_t *publication) {
-	const device_discovery_private_binding_t *binding
-		= &publication->private_binding;
-	if(binding->flags != (DEVICE_DISCOVERY_PRIVATE_PCI_BINDING
-			| DEVICE_DISCOVERY_PRIVATE_VERIFIED_SINGLETON)
-			|| binding->segment != 0 || binding->bus != 0
-			|| binding->device != 4 || binding->function != 0
-			|| binding->requester_id != 0x20
-			|| binding->group_member_count != 1
-			|| binding->group_generation == 0
-			|| publication->property_count != 5
-			|| !property_is(publication,
-				ZERO_EXPERIMENTAL_DEVICE_PROPERTY_NAMESPACE_PCI,
-				ZERO_EXPERIMENTAL_DEVICE_PROPERTY_PCI_VENDOR_ID, AHCI_VENDOR_ID)
-			|| !property_is(publication,
-				ZERO_EXPERIMENTAL_DEVICE_PROPERTY_NAMESPACE_PCI,
-				ZERO_EXPERIMENTAL_DEVICE_PROPERTY_PCI_DEVICE_ID, AHCI_DEVICE_ID)
-			|| !property_is(publication,
-				ZERO_EXPERIMENTAL_DEVICE_PROPERTY_NAMESPACE_PCI,
-				ZERO_EXPERIMENTAL_DEVICE_PROPERTY_PCI_CLASS, 1)
-			|| !property_is(publication,
-				ZERO_EXPERIMENTAL_DEVICE_PROPERTY_NAMESPACE_PCI,
-				ZERO_EXPERIMENTAL_DEVICE_PROPERTY_PCI_SUBCLASS, 6)
-			|| !property_is(publication,
-				ZERO_EXPERIMENTAL_DEVICE_PROPERTY_NAMESPACE_PCI,
-				ZERO_EXPERIMENTAL_DEVICE_PROPERTY_PCI_PROG_IF, 1)
-			|| publication->resource_count != 1)
-		return false;
-	const device_discovery_resource_t *resource = &publication->resources[0];
-	return resource->type == DEVICE_DISCOVERY_RESOURCE_MMIO
-		&& resource->operation_rights == ZERO_EXPERIMENTAL_DEVICE_MMIO_RIGHT_MAP
-		&& resource->length == MEM_4K
-		&& resource->minimum_granularity == MEM_4K
-		&& resource->policy0 == MEM_4K
-		&& resource->policy1 == ZERO_EXPERIMENTAL_DEVICE_MMIO_CACHE_UC
-		&& (resource->detail.mmio.physical_base & MEM_4KMASK) == 0
-		&& resource->detail.mmio.length == MEM_4K
-		&& resource->detail.mmio.page_granularity == MEM_4K
-		&& resource->detail.mmio.cache_policy
-			== ZERO_EXPERIMENTAL_DEVICE_MMIO_CACHE_UC;
-}
-
 int device_claim_profile_select(
 		const device_discovery_publication_t *publication,
 		device_claim_backend_kind_t *out_kind) {
 	if(!publication || !out_kind) return -EINVAL;
 	*out_kind = DEVICE_CLAIM_BACKEND_NONE;
-	if(com2_publication_valid(publication))
-		*out_kind = DEVICE_CLAIM_BACKEND_COM2_UART;
-	else if(bochs_vga_publication_valid(publication))
-		*out_kind = DEVICE_CLAIM_BACKEND_QEMU_BOCHS_VGA;
-	else if(ahci_publication_valid(publication))
-		*out_kind = DEVICE_CLAIM_BACKEND_Q35_ICH9_AHCI_D2;
-	else return -ENOTSUP;
+	if(!com2_publication_valid(publication)) return -ENOTSUP;
+	*out_kind = DEVICE_CLAIM_BACKEND_COM2_UART;
 	return 0;
 }
 
@@ -217,49 +133,11 @@ static int quiesce_com2(device_claim_authority_t *claim) {
 #endif
 }
 
-static int prepare_bochs_vga(device_claim_authority_t *claim,
-		const device_claim_staged_resources_t *resources) {
-#ifdef ZERO_HOST_TEST
-	const device_test_backend_t *test_backend = device_test_backend_get();
-	if(test_backend->claim_prepare)
-		test_backend->claim_prepare(DEVICE_CLAIM_BACKEND_QEMU_BOCHS_VGA);
-#endif
-	if(!resources->mmio) return -EPERM;
-	return device_claim_authority_prepare_mmio(claim, resources->mmio);
-}
-
-static int prepare_ahci_unsupported(device_claim_authority_t *claim,
-		const device_claim_staged_resources_t *resources) {
-#ifdef ZERO_HOST_TEST
-	const device_test_backend_t *test_backend = device_test_backend_get();
-	if(test_backend->claim_prepare)
-		test_backend->claim_prepare(DEVICE_CLAIM_BACKEND_Q35_ICH9_AHCI_D2);
-#endif
-	(void)claim;
-	(void)resources;
-	return -ENOTSUP;
-}
-
-static int quiesce_noop(device_claim_authority_t *claim) {
-	(void)claim;
-	return 0;
-}
-
 static const device_claim_profile_backend_t backends[] = {
 	[DEVICE_CLAIM_BACKEND_COM2_UART] = {
 		.kind = DEVICE_CLAIM_BACKEND_COM2_UART,
 		.prepare = prepare_com2,
 		.quiesce = quiesce_com2,
-	},
-	[DEVICE_CLAIM_BACKEND_QEMU_BOCHS_VGA] = {
-		.kind = DEVICE_CLAIM_BACKEND_QEMU_BOCHS_VGA,
-		.prepare = prepare_bochs_vga,
-		.quiesce = quiesce_noop,
-	},
-	[DEVICE_CLAIM_BACKEND_Q35_ICH9_AHCI_D2] = {
-		.kind = DEVICE_CLAIM_BACKEND_Q35_ICH9_AHCI_D2,
-		.prepare = prepare_ahci_unsupported,
-		.quiesce = quiesce_noop,
 	},
 };
 
@@ -325,130 +203,3 @@ void device_claim_profile_com2_publication(
 		},
 	};
 }
-
-void device_claim_profile_bochs_vga_publication(uintptr_t physical_base,
-		uint64_t length, device_discovery_publication_t *publication) {
-	*publication = (device_discovery_publication_t) {
-		.identity = identity(2),
-		.class_identity = {
-			.low = ZERO_EXPERIMENTAL_DEVICE_CLASS_QEMU_BOCHS_VGA_LOW,
-			.high = ZERO_EXPERIMENTAL_DEVICE_CLASS_QEMU_BOCHS_VGA_HIGH,
-		},
-		.generation = 1,
-		.flags = ZERO_EXPERIMENTAL_DEVICE_FLAG_PRESENT
-			| ZERO_EXPERIMENTAL_DEVICE_FLAG_CLAIMABLE,
-		.resource_count = 1,
-		.property_count = 2,
-	};
-	publication->properties[0] = (device_discovery_property_t) {
-		.namespace_id = ZERO_EXPERIMENTAL_DEVICE_PROPERTY_NAMESPACE_PCI,
-		.key = ZERO_EXPERIMENTAL_DEVICE_PROPERTY_PCI_VENDOR_ID,
-		.value = BOCHS_VGA_VENDOR_ID,
-	};
-	publication->properties[1] = (device_discovery_property_t) {
-		.namespace_id = ZERO_EXPERIMENTAL_DEVICE_PROPERTY_NAMESPACE_PCI,
-		.key = ZERO_EXPERIMENTAL_DEVICE_PROPERTY_PCI_DEVICE_ID,
-		.value = BOCHS_VGA_DEVICE_ID,
-	};
-	publication->resources[0] = (device_discovery_resource_t) {
-		.key = 21,
-		.length = length,
-		.operation_rights = ZERO_EXPERIMENTAL_DEVICE_MMIO_RIGHT_MAP,
-		.minimum_granularity = MEM_4K,
-		.resource_epoch = 1,
-		.policy0 = MEM_4K,
-		.policy1 = ZERO_EXPERIMENTAL_DEVICE_MMIO_CACHE_UC,
-		.type = DEVICE_DISCOVERY_RESOURCE_MMIO,
-		.detail.mmio = {
-			.physical_base = physical_base,
-			.length = length,
-			.page_granularity = MEM_4K,
-			.cache_policy = ZERO_EXPERIMENTAL_DEVICE_MMIO_CACHE_UC,
-		},
-	};
-}
-
-#ifdef ZERO_HOST_TEST
-void device_claim_profile_ahci_test_publication(uintptr_t physical_base,
-		device_discovery_publication_t *publication) {
-	pci_device_t target = {
-		.segment = 0,
-		.bus = 0,
-		.dev = 4,
-		.func = 0,
-		.vendor_id = AHCI_VENDOR_ID,
-		.device_id = AHCI_DEVICE_ID,
-		.class_code = 1,
-		.subclass = 6,
-		.prog_if = 1,
-		.header_type = PCI_HEADER_TYPE_NORMAL,
-	};
-	pci_topology_view_t pci = {.devices = {&target}, .count = 1};
-	dmar_topology_t dmar = {
-		.proof_generation = 1,
-		.host_address_width = 47,
-		.drhd_count = 1,
-		.entry_count = 1,
-		.proof_supported = true,
-		.drhds = {{
-			.segment = 0,
-			.register_base = 0xfed90000,
-			.include_all = true,
-		}},
-	};
-	device_discovery_private_binding_t binding = {0};
-	int proof_ret = dmar_ahci_d2_binding(&dmar, &pci, &target, &binding);
-	if(proof_ret != 0) return;
-	*publication = (device_discovery_publication_t) {
-		.identity = identity(3),
-		.class_identity = identity(0x10601),
-		.generation = 1,
-		.flags = ZERO_EXPERIMENTAL_DEVICE_FLAG_PRESENT
-			| ZERO_EXPERIMENTAL_DEVICE_FLAG_CLAIMABLE,
-		.resource_count = 1,
-		.property_count = 5,
-		.private_binding = binding,
-	};
-	publication->properties[0] = (device_discovery_property_t) {
-		.namespace_id = ZERO_EXPERIMENTAL_DEVICE_PROPERTY_NAMESPACE_PCI,
-		.key = ZERO_EXPERIMENTAL_DEVICE_PROPERTY_PCI_VENDOR_ID,
-		.value = AHCI_VENDOR_ID,
-	};
-	publication->properties[1] = (device_discovery_property_t) {
-		.namespace_id = ZERO_EXPERIMENTAL_DEVICE_PROPERTY_NAMESPACE_PCI,
-		.key = ZERO_EXPERIMENTAL_DEVICE_PROPERTY_PCI_DEVICE_ID,
-		.value = AHCI_DEVICE_ID,
-	};
-	publication->properties[2] = (device_discovery_property_t) {
-		.namespace_id = ZERO_EXPERIMENTAL_DEVICE_PROPERTY_NAMESPACE_PCI,
-		.key = ZERO_EXPERIMENTAL_DEVICE_PROPERTY_PCI_CLASS,
-		.value = 1,
-	};
-	publication->properties[3] = (device_discovery_property_t) {
-		.namespace_id = ZERO_EXPERIMENTAL_DEVICE_PROPERTY_NAMESPACE_PCI,
-		.key = ZERO_EXPERIMENTAL_DEVICE_PROPERTY_PCI_SUBCLASS,
-		.value = 6,
-	};
-	publication->properties[4] = (device_discovery_property_t) {
-		.namespace_id = ZERO_EXPERIMENTAL_DEVICE_PROPERTY_NAMESPACE_PCI,
-		.key = ZERO_EXPERIMENTAL_DEVICE_PROPERTY_PCI_PROG_IF,
-		.value = 1,
-	};
-	publication->resources[0] = (device_discovery_resource_t) {
-		.key = 31,
-		.length = MEM_4K,
-		.operation_rights = ZERO_EXPERIMENTAL_DEVICE_MMIO_RIGHT_MAP,
-		.minimum_granularity = MEM_4K,
-		.resource_epoch = 1,
-		.policy0 = MEM_4K,
-		.policy1 = ZERO_EXPERIMENTAL_DEVICE_MMIO_CACHE_UC,
-		.type = DEVICE_DISCOVERY_RESOURCE_MMIO,
-		.detail.mmio = {
-			.physical_base = physical_base,
-			.length = MEM_4K,
-			.page_granularity = MEM_4K,
-			.cache_policy = ZERO_EXPERIMENTAL_DEVICE_MMIO_CACHE_UC,
-		},
-	};
-}
-#endif

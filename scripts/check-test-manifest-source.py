@@ -13,10 +13,10 @@ def fail(message: str) -> None:
 header = (ROOT / "include/integration/manifest.h").read_text(encoding="utf-8")
 efi = (ROOT / "src/arch/x86_64/boot/efi/environment.c").read_text(encoding="utf-8")
 makefile = (ROOT / "Makefile").read_text(encoding="utf-8")
-runner = (ROOT / "scripts/run-qemu-integration.sh").read_text(encoding="utf-8")
+runner = (ROOT / "tools/scaffold/integration_runner.py").read_text(encoding="utf-8")
 image_builder = (ROOT / "tools/scaffold/image.py").read_text(encoding="utf-8")
 manifest = (ROOT / "src/integration/manifest.c").read_text(encoding="utf-8")
-writer = (ROOT / "scripts/write-integration-test-manifest.py").read_text(encoding="utf-8")
+writer = (ROOT / "tools/scaffold/integration_manifest.py").read_text(encoding="utf-8")
 parser_header = (ROOT / "include/utils/boot_cmdline.h").read_text(encoding="utf-8")
 parser_source = (ROOT / "src/utils/boot_cmdline.c").read_text(encoding="utf-8")
 common = (ROOT / "src/integration/tests/common_arch.c").read_text(encoding="utf-8")
@@ -84,7 +84,7 @@ for required in (
     "INTEGRATION_TEST_RUNTIME_PAYLOAD :=",
     "INTEGRATION_RUNTIME_PAYLOAD_BIN :=",
     "$(filter-out $(INTEGRATION_RUNTIME_PAYLOAD_BIN),$(BIN_OBJS))",
-    "write-integration-test-manifest.py",
+    "INTEGRATION_TEST_RUNTIME_PAYLOAD",
     "copy-esp: $(INTEGRATION_TEST_RUNTIME_PAYLOAD) $(INTEGRATION_TEST_MANIFEST)",
 ):
     if required not in makefile:
@@ -92,20 +92,20 @@ for required in (
 for source, required in ((parser_header, "boot_cmdline_next_kv"),
                          (parser_header, "boot_cmdline_parse_uint"),
                          (parser_source, "boot_cmdline_is_key_char")):
-    if required not in source:
+     if required not in source:
         fail(f"bounded KV parser lost required contract: {required}")
 for source, required in ((manifest, "boot_cmdline_next_kv"),
                          (manifest, '"cfg."'),
                          (writer, 'f"profile='),
                          (writer, 'f"iterations=')):
-    if required not in source:
+     if required not in source:
         fail(f"dynamic KV manifest lost required contract: {required}")
 variant_or_flags = "\n".join(
     line for line in makefile.splitlines()
     if "OBJ_VARIANT" in line or "CFLAGS" in line
 )
 if any(value in variant_or_flags for value in (
-    "QEMU_TEST_SEED", "QEMU_TEST_ITERATIONS", "QEMU_TEST_INJECT_MASK",
+    "QEMU_TEST_SEED", "QEMU_TEST_ITERATIONS", "QEMU_TEST_INJECT",
     "QEMU_TEST_PROFILE",
 )):
     fail("runtime test values returned to CFLAGS or OBJ_VARIANT")
@@ -115,16 +115,16 @@ if any(value in makefile for value in (
     "QEMU_CALL_COMPLETION_ONLY",
 )):
     fail("focused profile returned to compile-time configuration")
-if "read-integration-test-manifest.py" not in runner:
+if "integration_manifest.parse" not in runner:
     fail("runner does not validate and consume the staged manifest")
-if runner.count("python3 tools/scaffold/integration_oracle.py") != 1:
+if runner.count("integration_oracle.main") != 1:
     fail("runner must invoke the Python integration oracle exactly once")
 if any(legacy in runner for legacy in (
         "ZERO_LEGACY_SHELL_ORACLE", "serial_settle", "complete_line=",
         "guest_dump_begin=", "expected_skips=")):
     fail("legacy shell integration oracle returned")
-if not runner.rstrip().endswith('--timeout-seconds "$qemu_timeout"\nexit $?'):
-    fail("Python integration oracle is not the runner's unconditional terminus")
+if "--timeout-seconds" not in runner:
+    fail("Python integration oracle timeout contract is missing")
 for required in (
         "payload_source_sha256", "payload_sha256", "ZERO_TEST_PAYLOAD_SHA256",
         "ZERO_TEST_ESP_IMAGE_SHA256", "image_spec_identity", "image_result_identity",

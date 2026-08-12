@@ -9,6 +9,7 @@ import build
 import common
 import config
 import image as image_builder
+import integration_manifest
 
 
 def register_cli_argparser(subcommands) -> None:
@@ -93,13 +94,10 @@ def create(profile_name: str, build_policy: str, output_mode: str, force: bool =
             payload = _artifact_path(build_result, "runtime-payload")
             if payload is None:
                 raise ValueError("BuildResult lacks runtime-payload")
-            prepare = common.run_command([
-                "python3", "scripts/write-integration-test-manifest.py",
-                str(destination), str(payload), str(run_spec["iterations"]),
-                str(run_spec["seed"]), str(run_spec["inject_mask"]), str(run_spec["profile"]),
-            ], output_mode=output_mode, log_path=image_dir / "prepare.log", execution_timeout=120)
-            if prepare.exit_code != 0:
-                raise ValueError("integration manifest generation failed")
+            integration_manifest.write(
+                destination, payload, int(run_spec["iterations"]), int(run_spec["seed"]),
+                tuple(run_spec["inject"]), str(run_spec["profile"]),
+            )
         else:
             raise ValueError(f"unsupported generated image member: {member.get('generated')}")
         members.append((str(member["role"]), str(member["image_path"])))

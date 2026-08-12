@@ -8,7 +8,7 @@ import config
 
 def register_cli_argparser(subcommands) -> None:
     parser = subcommands.add_parser("plan", help="show a resolved Scaffold plan")
-    parser.add_argument("transaction", choices=("build", "check", "image", "debug", "release"))
+    parser.add_argument("transaction", choices=("build", "check", "image", "debug", "debug-matrix", "release"))
     parser.add_argument("profile")
 
 
@@ -19,7 +19,7 @@ def run(argument: argparse.Namespace) -> int:
             nodes = [{"id": f"build:{argument.profile}", "kind": "build", "depends_on": []}]
         elif argument.transaction == "check":
             check_profile = config.check_profile(argument.profile)
-            targets = check_profile["targets"]
+            targets = check_profile["checks"]
             assert isinstance(targets, list)
             nodes = [
                 {"id": f"check:{target[6:]}", "kind": "check", "depends_on": []}
@@ -42,9 +42,25 @@ def run(argument: argparse.Namespace) -> int:
             for step in steps:
                 assert isinstance(step, dict)
                 node_id = f"release:{step['id']}"
-                nodes.append({"id": node_id, "kind": step["kind"], "depends_on": previous})
+                node = {"id": node_id, "kind": step["kind"], "depends_on": previous}
+                if step["kind"] == "matrix":
+                    matrix = config.matrix_profile(str(step["profile"]))
+                    node["profile"] = matrix["profile"]
+                    node["instances"] = _matrix_instances(matrix)
+                nodes.append(node)
                 previous = [node_id]
-        else:
+        elif argument.transaction == "debug-matrix":
+            matrix_profile = config.matrix_profile(argument.profile)
+            debug_name = str(matrix_profile["profile"])
+            debug_profile = config.debug_profile(debug_name)
+            build_name = str(debug_profile.get("build", ""))
+            nodes = ([{"id": f"build:{build_name}", "kind": "build", "depends_on": []}] if build_name else [])
+            nodes.append({
+                "id": f"matrix:{argument.profile}", "kind": "matrix",
+                "depends_on": [f"build:{build_name}"] if build_name else [],
+                "profile": debug_name, "instances": _matrix_instances(matrix_profile),
+            })
+        elif argument.transaction == "debug":
             debug_profile = config.debug_profile(argument.profile)
             build_name = str(debug_profile["build"])
             config.build_profile(build_name)
@@ -67,3 +83,16 @@ def run(argument: argparse.Namespace) -> int:
     common.write_json(plan_dir / f"{argument.transaction}-{argument.profile}.json", plan)
     print(common.canonical_json(plan).decode("utf-8"), end="")
     return 0
+
+
+def _matrix_instances(matrix: dict[str, object]) -> list[dict[str, object]]:
+    import itertools
+    parameters = matrix["parameters"]
+    assert isinstance(parameters, dict)
+    names = list(parameters)
+    values = []
+    for name in names:
+        spec = parameters[name]
+        assert isinstance(spec, dict)
+        values.append(spec["values"])
+    return [dict(zip(names, combination)) for combination in itertools.product(*values)]

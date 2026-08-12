@@ -6,8 +6,8 @@
 完成后全部枚举PCI requester在首次translation enable前由legacy deny-all tables覆盖，全部DRHD fault delivery ready，translation
 在所有unit统一enable并readback。
 
-本阶段不创建可用DMA domain，不attach AHCI到allowing domain，不发布AHCI、不开放DMA/pin/IOVA ABI，也不允许任何PCI Bus
-Master保持开启。它只建立后续D2 claim的安全默认底座。
+本阶段不创建可用DMA domain，不attach AHCI到allowing domain，不发布AHCI、不开放DMA/pin/IOVA ABI。未知设备可以继续保持
+PCI Bus Master，但只能命中VT-d deny-all上下文。
 
 ## 进入条件
 
@@ -17,8 +17,8 @@ Master保持开启。它只建立后续D2 claim的安全默认底座。
 - `ECAP.C=0`时BSP已验证并发布cache writeback primitive，activation期间只有BSP执行writeback；每个AP在启动并可能使用
   该primitive前必须通过既有per-CPU兼容验证，不一致立即fail-stop；
 - BSP APIC、IDT和dynamic external vector allocator可用，AP尚未启动，普通timer interrupt尚未开放；
-- 全部枚举PCI function在任何table allocation前由trusted topology view新鲜readback `PCI_COMMAND_BUS_MASTER=0`；本阶段
-  不尝试接管或清除已经active的Bus Master。
+- 全部DMAR requester在任何table allocation前由trusted topology view新鲜readback PCI Command，确认配置空间可读并且requester
+  已被deny-all table覆盖；本阶段不尝试接管、清除或猜测已经active的Bus Master。
 
 任一条件不满足时不得写VT-d寄存器。Capability-only evidence lane保持原样，不由本阶段静默接管已启用translation的机器。
 首个QEMU production lane冻结QEMU `9.2.1`及reset tuple：`FECTL=0x80000000`、`FEUADDR=0`、`FEADDR=0`、`FEDATA=0`。
@@ -140,13 +140,14 @@ IQA/IQH/IQT、IRTA、PMEN、queued invalidation和interrupt remapping不进入�
 Generic VT-d activation没有每种设备的stop/reset语义，单纯清除BME不能证明已发出的DMA或posted write已经排空。因此任何
 table allocation、构造或writeback前必须遍历`plan.requesters[]`，读取trusted BDF的PCI Command：
 
-1. 每个requester的Bus Master必须已经为零；
-2. 任一置位、config不可访问或readback不稳定时，在分配table前拒绝activation；
+1. 每个requester必须能稳定读取PCI Command，并且已在activation plan中获得deny-all上下文；
+2. config不可访问、readback不稳定或requester无法纳入DMAR覆盖时，在分配table前拒绝activation；
 3. 记录每个requester的observed PCI Command和observation generation；
-4. table image publication前、首次fault unmask前和TE command前分别重新readback全部requester，始终必须为零。
+4. table image publication前、首次fault unmask前和TE command前分别重新readback全部requester，BME可为零或置位，但不能因为未知设备置位而阻止deny-all activation。
 
-本阶段不写PCI Command，也不把BME清零称为producer quiescence。QEMU production lane从固件交接起必须满足全体BME为零；
-其他平台若存在active Bus Master，必须先由独立device-specific stop/reset contract建立producer-quiescent cut，不能由本阶段猜测。
+本阶段不写PCI Command，也不把BME清零称为producer quiescence。QEMU production lane必须保留默认设备拓扑，用来验证固件已经
+开启BME的未知 requester 仍能被deny-all containment接管。设备-specific stop/reset只在后续设备claim或确需安全移除设备时要求，
+不能成为全机启动的前置条件。
 
 ## Fault MSI Readiness
 
@@ -161,12 +162,12 @@ interrupt remapping = disabled
 不支持扩展x2APIC destination；BSP ID超限时返回`-ENOTSUP`且不写fault-event寄存器。公共interrupt dispatcher负责xAPIC/x2APIC
 local EOI，VT-d handler不直接写LAPIC EOI。
 
-进入fault readiness之前，全部requester初始BME=0 Gate和table image/publication必须已经成功。全局顺序固定为：
+进入fault readiness之前，全部requester可读、DMAR覆盖和table image/publication必须已经成功。全局顺序固定为：
 
 ```text
-all-requester initial BME=0 readback
+all-requester readable/covered readback
 table backing/image/writeback
-all-requester BME=0 recheck
+all-requester readable/covered recheck
 fault pre-unmask setup
 FAULT_COMMITTED at first unmask attempt
 fault post-unmask readiness
@@ -174,8 +175,8 @@ ROOT_COMMITTED at first RTADDR attempt
 root/invalidation/translation activation
 ```
 
-初始和fault commit前两次BME Gate失败按可逆ownership cleanup处理。TE command前的第三次复核发生在commit之后，失败必须发布
-fatal receipt并进入noreturn fatal-stop。本阶段任何时候都不能通过清PCI Command尝试补救。
+初始和fault commit前两次requester coverage/readability Gate失败按可逆ownership cleanup处理。TE command前的第三次复核发生在
+commit之后，失败必须发布fatal receipt并进入noreturn fatal-stop。本阶段任何时候都不能通过清PCI Command尝试补救。
 
 ### 全局phase顺序
 
@@ -231,11 +232,11 @@ Drain不得只信任FRI。Log容量、repeat次数和每handler最大records在�
 
 ## Activation线性化
 
-线性激活顺序固定如下；每个BME复核都必须是对应后续硬件写入的紧邻前置条件：
+线性激活顺序固定如下；每个requester coverage/readability复核都必须是对应后续硬件写入的紧邻前置条件：
 
-1. 重新完成全部requester BME=0和command-engine idle preflight；失败进入`FAILED_PRE_ROOT`；
+1. 重新完成全部requester readable/covered和command-engine idle preflight；失败进入`FAILED_PRE_ROOT`；
 2. 对全部unit/root执行不写硬件的preflight，构造并发布table image；
-3. table publication后再次readback全部requester BME=0；失败进入`FAILED_PRE_ROOT`；
+3. table publication后再次readback全部requester readable/covered；失败进入`FAILED_PRE_ROOT`；
 4. 完成所有masked fault runtime setup、initial drain和readback；
 5. 在首次fault-event unmask前进入`FAULT_COMMITTED`，然后统一完成fault readiness；
 6. 对每个unit N，在调用其root backend前先原子设置root commit bit；首个bit同时把runtime推进到`ROOT_COMMITTED`；
@@ -243,7 +244,7 @@ Drain不得只信任FRI。Log容量、repeat次数和每handler最大records在�
 8. `CAP.RWBF=1`时发WBF并等待`GSTS.WBFS=0`；
 9. 发legacy global context invalidation，等待ICC清零并验证actual granularity为global；
 10. 向`ECAP.IRO + 8`发legacy global IOTLB invalidation，等待IVT清零并验证actual granularity；
-11. 在任何`GCMD.TE`写入前第三次readback全部requester BME=0；失败属于commit后错误，发布fatal receipt并noreturn；
+11. 在任何`GCMD.TE`写入前第三次readback全部requester readable/covered；失败属于commit后错误，发布fatal receipt并noreturn；
 12. 向全部unit发`GCMD.TE`；
 13. 逐unit bounded poll `GSTS.TES=1`，最后统一再次readback全部unit；
 14. 发布`ACTIVE` terminal receipt。
@@ -263,7 +264,7 @@ topology generation
 unit/requester count
 runtime terminal state and first error
 started/terminal timestamps
-bus-master-zero observation count/generation
+requester-readable/covered observation count/generation
 fault masked/vector/handler/programmed/pre-drain/unmasked/post-drain masks
 root committed and root readback masks
 write-buffer/context/IOTLB completion masks
@@ -279,7 +280,7 @@ Machine evidence从receipt和实际readback生成，不能把command前marker当
 ### Pre-fault-commit可逆
 
 - table allocation/image/writeback失败；
-- 初始或重复BME=0 readback失败；
+- 初始或重复requester readable/covered readback失败；
 - fault mask/vector/register/program/drain失败且全部source/handler/vector成功清理。
 
 这些失败发布`FAILED_PRE_ROOT`并要求buddy和handler回到基线；vector允许按上述规则进入retired mask，但不能仍allocated。
@@ -316,7 +317,7 @@ tables/vectors/windows，不得发布AHCI、继续generic init或启动productio
 开启。QEMU即使发布`ECAP.QI`也只要求`GSTS.QIES=0`，不得写IQA/IQH/IQT或`GCMD.QIE`。要求：
 
 ```text
-all requester Bus Master bits = 0
+all requesters readable and covered by deny-all contexts
 all unit fault readiness readback complete
 all unit RTADDR/SRTP/context/IOTLB complete
 all unit initial QIES/IRES = 0
@@ -324,7 +325,7 @@ all unit fault-event preflight reset-compatible
 all unit TES = 1
 state = ACTIVE, fatal = 0
 generic production ready exactly once
-before first userspace claim activation, all enumerated requester Bus Master bits still 0
+before first userspace claim activation, all enumerated requesters remain readable and covered by the active deny-all plan
 ```
 
 ### Integration Fault Delivery
@@ -348,8 +349,8 @@ production artifact。
 - capability discovery owner继续禁止VT-d写；production写backend必须位于独立translation unit和offset whitelist；
 - deny-all production artifact必须禁用/跳过legacy builtin AHCI diagnostic；D2 containment完成前任何class `01/06/01`
   production probe不得进入`PCI_COMMAND_BUS_MASTER`写路径；
-- stage 1期间所有production driver均不得在contained claim外置位Bus Master；首次userspace claim activation前必须再次
-  scan/readback全部plan requester，任一BME置位立即fatal-stop；
+- stage 1期间所有production driver均不得在contained claim外获得allowing DMA mappings；首次userspace claim activation前必须再次
+  scan/readback全部plan requester，任一requester脱离deny-all coverage立即fatal-stop；
 - production generic/q35 artifact不含integration injector、marker或secondary-AHCI test policy；
 - capability-only lane仍要求TES disabled，deny-all lane要求TES enabled，两者不可混用oracle；
 - AHCI production profile仍保持`-ENOTSUP`且Catalog不发布AHCI；

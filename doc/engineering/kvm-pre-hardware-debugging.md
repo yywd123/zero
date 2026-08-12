@@ -325,15 +325,14 @@ remaining uncertainty: KVM未暴露完整#PF -> #DF注入链
 权威Debug运行应进入Scaffold，而不是长期依赖手写QEMU或Make命令。当前内置KVM预实机profile为：
 
 ```sh
-./scaffold debug qemu-kvm-host-smp4 --output on-failure
-./scaffold debug qemu-kvm-host-smp8 --output on-failure
-./scaffold debug qemu-kvm-host-no-vmx-smp8 --output on-failure
+./scaffold debug-matrix kvm-topology --output on-failure
+./scaffold debug-matrix kvm-topology-no-vmx --output on-failure
 ```
 
 Profile catalog未覆盖的单变量实验可以使用typed CLI override：
 
 ```sh
-./scaffold debug qemu-topology-smp4 \
+./scaffold debug qemu-topology \
   --accel kvm --cpu host --smp 4 --qemu-timeout 60 \
   --output on-failure
 ```

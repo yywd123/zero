@@ -45,6 +45,14 @@ class PlanTests(unittest.TestCase):
         value = json.loads(path.read_text(encoding="utf-8"))
         self.assertIn("check:capability-escrow-source", {node["id"] for node in value["nodes"]})
 
+    def test_matrix_plan_expands_declared_instances(self) -> None:
+        argument = argparse.Namespace(transaction="debug-matrix", profile="topology-smp")
+        self.run_plan(argument)
+        from common import REPO_ROOT
+        path = REPO_ROOT / "output" / "scaffold-plans" / "debug-matrix-topology-smp.json"
+        value = json.loads(path.read_text(encoding="utf-8"))
+        self.assertEqual(value["nodes"][1]["instances"], [{"qemu_smp": 2}, {"qemu_smp": 4}, {"qemu_smp": 8}])
+
 
 if __name__ == "__main__":
     unittest.main()

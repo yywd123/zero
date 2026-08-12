@@ -10,7 +10,7 @@ QEMU_EXTRA_ARGS ?=
 QEMU_INTEGRATION_TEST ?= 0
 QEMU_TEST_SEED ?= 1
 QEMU_TEST_ITERATIONS ?= 16
-QEMU_TEST_INJECT_MASK ?= 0
+QEMU_TEST_INJECT ?=
 QEMU_TEST_PROFILE ?= active
 PRODUCTION_INIT_PROFILE ?= generic
 PRODUCTION_ADAPTER_INJECT_MASK ?= 0
@@ -493,11 +493,11 @@ $(INTEGRATION_TEST_RUNTIME_PAYLOAD): $(INTEGRATION_RUNTIME_PAYLOAD_BIN)
 	@cp "$<" "$@"
 
 $(INTEGRATION_TEST_MANIFEST): FORCE $(INTEGRATION_TEST_RUNTIME_PAYLOAD) \
-		scripts/write-integration-test-manifest.py
+		tools/scaffold/integration_manifest.py
 	@echo "  TEST-MANIFEST $@"
-	@python3 scripts/write-integration-test-manifest.py "$@" \
+	@python3 tools/scaffold/integration_manifest.py write "$@" \
 		"$(INTEGRATION_TEST_RUNTIME_PAYLOAD)" \
-		"$(QEMU_TEST_ITERATIONS)" "$(QEMU_TEST_SEED)" "$(QEMU_TEST_INJECT_MASK)" \
+		"$(QEMU_TEST_ITERATIONS)" "$(QEMU_TEST_SEED)" "$(QEMU_TEST_INJECT)" \
 		"$(QEMU_TEST_PROFILE)"
 copy-esp: $(INTEGRATION_TEST_RUNTIME_PAYLOAD) $(INTEGRATION_TEST_MANIFEST)
 endif

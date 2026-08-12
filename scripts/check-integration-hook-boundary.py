@@ -11,7 +11,6 @@ production_callers = (
     "src/kernel/process/process.c",
     "src/arch/x86_64/kernel/intr.c",
     "src/arch/x86_64/kernel/sched.c",
-    "src/drv/ahci.c",
 )
 
 for relative in production_callers:

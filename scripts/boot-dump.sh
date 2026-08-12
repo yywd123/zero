@@ -45,7 +45,7 @@ boot_dump_emit() {
 		"$(boot_dump_value "$profile")" \
 		"$(boot_dump_value "${ZERO_TEST_SEED:-not-applicable}")" \
 		"$(boot_dump_value "${ZERO_TEST_ITERATIONS:-not-applicable}")" \
-		"$(boot_dump_value "${ZERO_TEST_INJECT_MASK:-not-applicable}")" \
+		"$(boot_dump_value "${ZERO_TEST_INJECT:-not-applicable}")" \
 		"$(boot_dump_value "${ZERO_TEST_MANIFEST_SHA256:-not-applicable}")" \
 		"$(boot_dump_value "${ZERO_TEST_PAYLOAD_SHA256:-not-applicable}")" \
 		"$(boot_dump_value "${ZERO_TEST_ESP_IMAGE_SHA256:-not-applicable}")"

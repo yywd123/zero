@@ -6,6 +6,14 @@ from pathlib import Path
 
 import common
 import config
+import catalog
+
+
+BUILD_VALIDATIONS = {
+    "lto": "check-lto",
+    "efi-reproducible": "check-efi-reproducible",
+    "release-artifacts": "check-release-artifacts",
+}
 
 def register_cli_argparser(subcommands : argparse._SubParsersAction[argparse.ArgumentParser]) -> None:
     build_parser = subcommands.add_parser("build", help="build and verify artifacts")
@@ -76,10 +84,15 @@ def run(argument : argparse.Namespace) -> int:
     if forced_rebuild is True:
         argv.append("-B")
     argv.extend(("-j", str(os.cpu_count() or 1), str(build_profile["make_target"])))
-    validation_targets = [
-        *build_profile.get("validation_targets", []),
-        *build_profile.get(f"{mode}_validation_targets", []),
+    validation_ids = [
+        *build_profile.get("validation", []),
+        *build_profile.get(f"{mode}_validation", []),
     ]
+    try:
+        validation_targets = [BUILD_VALIDATIONS[str(item)] for item in validation_ids]
+    except KeyError as error:
+        print(f"build: unknown validation ID: {error.args[0]}")
+        return 1
     argv.extend(str(target) for target in validation_targets)
     print(f"build {profile}: mode={mode} compiler={toolchain}", flush=True)
     try:
@@ -114,6 +127,13 @@ def run(argument : argparse.Namespace) -> int:
     status = "PASS" if command_result.exit_code == 0 and not missing else "FAIL"
 
     build_identity = identity_for(profile, cc, mode)
+    test_catalog = None
+    if str(build_profile.get("personality")) == "integration":
+        try:
+            test_catalog = catalog.discover_all(common.REPO_ROOT)
+        except catalog.CatalogError as error:
+            print(f"build: test catalog discovery failed: {error}")
+            return 1
     result = {
         "schema": "scaffold.build-result.v1",
         "transaction": "build",
@@ -129,9 +149,10 @@ def run(argument : argparse.Namespace) -> int:
             "make_variables": make_variables,
             "config_identity": config.profile_identity("build", profile),
             "compiler_identity": cc_identity,
-            "validation_targets": validation_targets,
+            "validation": validation_ids,
         },
         "artifacts": artifacts,
+        "test_catalog": test_catalog,
         "exit_code": command_result.exit_code,
         "duration_seconds": command_result.duration_seconds,
         "command": command_result.argv,

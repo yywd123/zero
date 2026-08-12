@@ -10,12 +10,18 @@ import common
 import config
 import build
 import image as image_builder
+import integration_manifest
+import integration_runner
+import production_runner
+import host_tests
+import catalog
+import conditions
 
 
 DEBUG_ENV_KEYS = (
     "BUILD_MODE", "CC", "OVMF_PATH", "PRODUCTION_INIT_PROFILE",
     "ZERO_QEMU_ACCEL", "ZERO_QEMU_CPU", "ZERO_QEMU_SMP", "ZERO_QEMU_TIMEOUT",
-    "ZERO_TEST_SEED", "ZERO_TEST_ITERATIONS", "ZERO_TEST_INJECT_MASK",
+    "ZERO_TEST_SEED", "ZERO_TEST_ITERATIONS", "ZERO_TEST_INJECT",
     "ZERO_QEMU_TEST_PROFILE", "ZERO_QEMU_EXPECTED_TEST_COUNT",
     "ZERO_PRODUCTION_ADAPTER_REGRESSION", "ZERO_PRODUCTION_REQUIRE_DMAR_TOPOLOGY",
 )
@@ -30,28 +36,38 @@ def register_cli_argparser(subcommands) -> None:
     debug_parser.add_argument("--cpu", default=None)
     debug_parser.add_argument("--smp", type=int, default=None)
     debug_parser.add_argument("--qemu-timeout", type=int, default=None)
+    debug_parser.add_argument("--seed", type=int, default=None)
+    debug_parser.add_argument("--iterations", type=int, default=None)
+    debug_parser.add_argument("--inject", default=None)
 
 
 def resolve_run_spec(profile: str, debug_profile: dict[str, object],
-        argument: argparse.Namespace) -> tuple[dict[str, object] | None, dict[str, object]]:
+        argument: argparse.Namespace, discovered_count: int | None = None) -> tuple[dict[str, object] | None, dict[str, object]]:
     overrides: dict[str, object] = {}
     for argument_name, run_key in (
         ("accel", "qemu_accel"),
         ("cpu", "qemu_cpu"),
         ("smp", "qemu_smp"),
         ("qemu_timeout", "qemu_timeout_seconds"),
+        ("seed", "seed"),
+        ("iterations", "iterations"),
     ):
         value = getattr(argument, argument_name, None)
         if value is not None:
             overrides[run_key] = value
+    if getattr(argument, "inject", None) is not None:
+        overrides["inject"] = [item for item in argument.inject.split(",") if item]
     run = debug_profile.get("run")
+    resolved = dict(run) if isinstance(run, dict) else None
+    if resolved is not None and discovered_count is not None:
+        resolved["discovered_test_count"] = discovered_count
     if not overrides:
-        return (dict(run) if isinstance(run, dict) else None), overrides
+        return resolved, overrides
     if debug_profile.get("kind") != "integration" or not isinstance(run, dict):
         raise config.ConfigError(
             f"debug.{profile} does not accept QEMU RunSpec overrides"
         )
-    resolved = dict(run)
+    assert resolved is not None
     resolved.update(overrides)
     return config.normalize_debug_run(profile, resolved), overrides
 
@@ -62,9 +78,60 @@ def append_run_overrides(argv: list[str], overrides: dict[str, object]) -> None:
         ("qemu_cpu", "--cpu"),
         ("qemu_smp", "--smp"),
         ("qemu_timeout_seconds", "--qemu-timeout"),
+        ("seed", "--seed"),
+        ("iterations", "--iterations"),
+        ("inject", "--inject"),
     ):
         if run_key in overrides:
-            argv.extend((option, str(overrides[run_key])))
+            value = overrides[run_key]
+            argv.extend((option, ",".join(value) if isinstance(value, list) else str(value)))
+
+
+def _run_backend(
+    backend: str,
+    profile: dict[str, object],
+    run_spec: dict[str, object] | None,
+    command: list[str],
+    log_path: Path,
+    output_mode: str,
+    environment: dict[str, str],
+    private_esp: Path,
+    efi: Path | None,
+) -> common.CommandResult:
+    if backend == "integration-qemu":
+        if run_spec is None or efi is None:
+            raise OSError("integration backend requires a RunSpec and EFI artifact")
+        return integration_runner.run_internal(
+            ovmf=common.REPO_ROOT / str(profile.get("ovmf_path", "./OVMF_CODE_4M.fd")),
+            source_esp=private_esp,
+            efi=efi,
+            expected_test_count=int(run_spec["discovered_test_count"]),
+            environment=environment,
+            log_path=log_path,
+            output_mode=output_mode,
+        )
+    if backend == "production-efi-ready":
+        if efi is None:
+            raise OSError("production backend requires an EFI artifact")
+        return production_runner.run_internal(
+            ovmf=common.REPO_ROOT / str(profile.get("ovmf_path", "./OVMF_CODE_4M.fd")),
+            efi=efi,
+            expected_hash=common.sha256_file(efi),
+            profile=str(environment.get("PRODUCTION_INIT_PROFILE", "generic")),
+            environment=environment,
+            log_path=log_path,
+            output_mode=output_mode,
+        )
+    if backend == "host-unittest":
+        return host_tests.run_unittest_internal(
+            str(profile.get("test_compiler", "gcc")), str(profile.get("test_mode", "debug")),
+            log_path=log_path, output_mode=output_mode,
+        )
+    if backend.startswith("host-"):
+        return host_tests.run_internal(
+            backend.removeprefix("host-"), log_path=log_path, output_mode=output_mode,
+        )
+    raise OSError(f"unknown Scaffold debug backend: {backend}")
 
 def run(argument : argparse.Namespace) -> int:
     profile = argument.profile
@@ -75,8 +142,16 @@ def run(argument : argparse.Namespace) -> int:
     except config.ConfigError as error:
         print(f"debug: {error}")
         return 1
+    discovered_count = None
+    build_name_for_catalog = str(debug_profile.get("build", ""))
+    if debug_profile.get("kind") == "integration":
+        try:
+            discovered_count = catalog.discover(common.REPO_ROOT, str(debug_profile.get("run", {}).get("profile", "active"))).discovered_count
+        except catalog.CatalogError as error:
+            print(f"debug: test catalog discovery failed: {error}")
+            return 1
     try:
-        run_spec, run_overrides = resolve_run_spec(profile, debug_profile, argument)
+        run_spec, run_overrides = resolve_run_spec(profile, debug_profile, argument, discovered_count)
     except config.ConfigError as error:
         print(f"debug: {error}")
         return 1
@@ -110,22 +185,26 @@ def run(argument : argparse.Namespace) -> int:
 
     run_id = common.new_run_id("debug")
     result_dir = common.make_result_dir("debug", run_id)
+    argument.result_path = result_dir
     evidence_dir = common.REPO_ROOT / "output" / "scaffold-runs" / run_id
     log_path = result_dir / "debug.log"
-    runner = debug_profile.get("runner")
-    if not isinstance(runner, list) or not all(isinstance(item, str) for item in runner):
-        print("debug: runner must be an argv array")
+    backend = debug_profile.get("backend")
+    if not isinstance(backend, str):
+        print("debug: profile backend is missing")
         return 1
-    command = list(runner)
+    command: list[str] = []
     private_esp = result_dir / "esp"
     environment = common.controlled_environment()
+    profile_environment = debug_profile.get("environment", {})
+    if isinstance(profile_environment, dict):
+        environment.update({str(key): str(value) for key, value in profile_environment.items()})
     if isinstance(run_spec, dict):
         environment.update({
             "ZERO_QEMU_TEST_PROFILE": str(run_spec["profile"]),
             "ZERO_TEST_ITERATIONS": str(run_spec["iterations"]),
             "ZERO_TEST_SEED": str(run_spec["seed"]),
-            "ZERO_TEST_INJECT_MASK": str(run_spec["inject_mask"]),
-            "ZERO_QEMU_EXPECTED_TEST_COUNT": str(run_spec["expected_test_count"]),
+            "ZERO_TEST_INJECT": ",".join(run_spec["inject"]),
+            "ZERO_QEMU_EXPECTED_TEST_COUNT": str(run_spec["discovered_test_count"]),
             "ZERO_QEMU_ACCEL": str(run_spec["qemu_accel"]),
             "ZERO_QEMU_CPU": str(run_spec["qemu_cpu"]),
             "ZERO_QEMU_SMP": str(run_spec["qemu_smp"]),
@@ -152,6 +231,19 @@ def run(argument : argparse.Namespace) -> int:
             print("debug: integration staging requires a matching BuildResult")
             return 1
         build_result = json_load(build_result_path)
+        build_catalog = build_result.get("test_catalog")
+        catalog_profile = str(run_spec["profile"])
+        if not isinstance(build_catalog, dict) or catalog_profile not in build_catalog:
+            print(f"debug: BuildResult lacks test catalog for profile {catalog_profile}")
+            return 1
+        catalog_entry = build_catalog[catalog_profile]
+        if not isinstance(catalog_entry, dict) or not isinstance(catalog_entry.get("discovered_count"), int):
+            print(f"debug: BuildResult test catalog for {catalog_profile} is invalid")
+            return 1
+        if int(catalog_entry["discovered_count"]) != int(run_spec["discovered_test_count"]):
+            print(f"debug: source/catalog test count mismatch for {catalog_profile}")
+            return 1
+        run_spec["discovered_test_catalog_identity"] = catalog_entry.get("identity")
         payload = _artifact_path(build_result, "runtime-payload")
         efi = _artifact_path(build_result, "efi")
         if payload is None or efi is None:
@@ -164,16 +256,13 @@ def run(argument : argparse.Namespace) -> int:
         shutil.copyfile(efi, esp_boot / "bootx64.efi")
         shutil.copyfile(payload, esp_zero / "ring3.bin")
         prepare_manifest = esp_zero / "test.mf"
-        prepare = common.run_command(
-            [
-                "python3", "scripts/write-integration-test-manifest.py",
-                str(prepare_manifest), str(payload), str(run_spec["iterations"]),
-                str(run_spec["seed"]), str(run_spec["inject_mask"]), str(run_spec["profile"]),
-            ],
-            log_path=result_dir / "prepare.log", execution_timeout=120,
-        )
-        if prepare.exit_code != 0:
-            print("debug: RunSpec manifest preparation failed")
+        try:
+            integration_manifest.write(
+                prepare_manifest, payload, int(run_spec["iterations"]), int(run_spec["seed"]),
+                tuple(run_spec["inject"]), str(run_spec["profile"]),
+            )
+        except (OSError, ValueError) as error:
+            print(f"debug: RunSpec manifest preparation failed: {error}")
             return 1
         ovmf_path = str(debug_profile.get("ovmf_path", "./OVMF_CODE_4M.fd"))
         ovmf = common.REPO_ROOT / ovmf_path
@@ -214,7 +303,24 @@ def run(argument : argparse.Namespace) -> int:
             environment["SCAFFOLD_IMAGE_RESULT"] = str(image_result_path)
         artifact_set_identity = common.value_identity(sorted(artifact_set, key=lambda item: str(item["role"])))
         environment["SCAFFOLD_ARTIFACT_SET_IDENTITY"] = artifact_set_identity
-        command.extend((ovmf_path, str(private_esp), str(run_spec["expected_test_count"]), str(efi)))
+        command = ["internal", backend]
+    elif profile in ("production-efi-ready-smoke", "production-q35-efi-ready-smoke"):
+        if build_result_path is None or not build_result_path.is_file():
+            print("debug: production staging requires a matching BuildResult")
+            return 1
+        build_result = json_load(build_result_path)
+        efi = _artifact_path(build_result, "efi")
+        symbols = _artifact_path(build_result, "symbols")
+        if efi is None or symbols is None:
+            print("debug: BuildResult lacks required production artifact roles")
+            return 1
+        ovmf_path = str(debug_profile.get("ovmf_path", "./OVMF_CODE_4M.fd"))
+        ovmf = common.REPO_ROOT / ovmf_path
+        if not ovmf.is_file():
+            print(f"debug: OVMF artifact is missing: {ovmf_path}")
+            return 1
+        command = ["internal", backend]
+        environment["ZERO_SYMBOL_PATH"] = str(symbols)
     environment["ZERO_QEMU_PRESERVE_DIR"] = str(evidence_dir)
     receipt_dir = result_dir / "runner-receipt"
     environment["ZERO_QEMU_RECEIPT_DIR"] = str(receipt_dir)
@@ -264,9 +370,9 @@ def run(argument : argparse.Namespace) -> int:
     )
     print(f"debug {profile}: starting{override_summary}", flush=True)
     try:
-        command_result = common.run_command(
-            command, log_path=log_path, execution_timeout=int(debug_profile["timeout_seconds"]), output_mode=output_mode,
-            env=environment, termination_timeout=15,
+        command_result = _run_backend(
+            backend, debug_profile, run_spec, command, log_path, output_mode,
+            environment, private_esp, efi if "efi" in locals() else None,
         )
     except KeyboardInterrupt:
         capture = _finalize_evidence(
@@ -312,11 +418,34 @@ def run(argument : argparse.Namespace) -> int:
         print(f"debug: evidence analysis failed: {error}")
         common.print_result_path(result_dir)
         return 1
+    try:
+        condition_results = conditions.evaluate(
+            debug_profile.get("conditions"),
+            log_path=log_path,
+            run_spec=run_spec,
+            receipt_path=receipt_dir / "runner-receipt.txt",
+        )
+    except conditions.ConditionError as error:
+        condition_results = [{
+            "condition_id": "conditions",
+            "status": "ERROR",
+            "source": "condition-registry",
+            "parser": "none",
+            "assertion": "conditions table",
+            "required": True,
+            "observed": {},
+            "expected": "valid conditions",
+            "failure_reason": str(error),
+        }]
     preserved = (evidence_dir / "preservation-complete").is_file()
     runner_timed_out = bool(capture and capture["runner_timed_out"])
     identity_error = command_result.exit_code == 0 and capture is None and not is_host
+    condition_error = any(item["status"] in ("ERROR", "SKIP") and item.get("required", True) for item in condition_results)
+    condition_failure = any(item["status"] == "FAIL" for item in condition_results)
     status = (
         "ERROR" if identity_error
+        or condition_error
+        else "FAIL" if condition_failure
         else "PASS" if command_result.exit_code == 0
         else "TIMEOUT" if command_result.timed_out or runner_timed_out
         else "FAIL"
@@ -332,6 +461,7 @@ def run(argument : argparse.Namespace) -> int:
         receipt_preserved=capture is not None,
         identity_error="runner receipt unavailable" if identity_error else None,
         capture=capture,
+        conditions=condition_results,
         initial_signal=(
             "timeout" if status == "TIMEOUT"
             else "protocol-error" if status == "ERROR"

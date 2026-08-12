@@ -10,6 +10,122 @@ class ConfigError(ValueError):
     pass
 
 
+def _merge_condition_tables(parent: object, child: object, profile: str) -> dict[str, object]:
+    if parent is None:
+        parent = {}
+    if child is None:
+        child = {}
+    if not isinstance(parent, dict) or not isinstance(child, dict):
+        raise ConfigError(f"debug.{profile}.conditions must be a table")
+    merged: dict[str, object] = dict(parent)
+    for condition_id, condition in child.items():
+        if not isinstance(condition_id, str) or not condition_id:
+            raise ConfigError(f"debug.{profile}.conditions has invalid condition ID")
+        if isinstance(condition, dict) and condition.get("remove") is True:
+            if set(condition) != {"remove"}:
+                raise ConfigError(
+                    f"debug.{profile}.conditions.{condition_id}.remove cannot have other fields"
+                )
+            merged.pop(condition_id, None)
+            continue
+        if not isinstance(condition, dict):
+            raise ConfigError(f"debug.{profile}.conditions.{condition_id} must be a table")
+        inherited = merged.get(condition_id, {})
+        if not isinstance(inherited, dict):
+            raise ConfigError(f"debug.{profile}.conditions.{condition_id} inheritance is not a table")
+        resolved = dict(inherited)
+        resolved.update(condition)
+        merged[condition_id] = resolved
+    return merged
+
+
+def _validate_conditions(profile: str, conditions: object) -> dict[str, object]:
+    if not isinstance(conditions, dict):
+        raise ConfigError(f"debug.{profile}.conditions must be a table")
+    result: dict[str, object] = {}
+    for condition_id, condition in conditions.items():
+        if not isinstance(condition_id, str) or not condition_id:
+            raise ConfigError(f"debug.{profile}.conditions has invalid condition ID")
+        if not isinstance(condition, dict):
+            raise ConfigError(f"debug.{profile}.conditions.{condition_id} must be a table")
+        for key in ("source", "parser", "assert"):
+            if not isinstance(condition.get(key), str) or not condition[key]:
+                raise ConfigError(f"debug.{profile}.conditions.{condition_id}.{key} must be a non-empty string")
+        required = condition.get("required", True)
+        if not isinstance(required, bool):
+            raise ConfigError(f"debug.{profile}.conditions.{condition_id}.required must be boolean")
+        resolved = dict(condition)
+        resolved["required"] = required
+        result[condition_id] = resolved
+    return result
+
+
+def matrix_profile(name: str) -> dict[str, object]:
+    value = load()
+    matrices = value.get("matrix", {})
+    if not isinstance(matrices, dict):
+        raise ConfigError("matrix must be a table")
+    profile = matrices.get(name)
+    if not isinstance(profile, dict):
+        raise _unknown_profile("matrix", name, matrices)
+    if profile.get("schema") != "scaffold.debug-matrix.v1":
+        raise ConfigError(f"matrix.{name}.schema is unsupported")
+    if not isinstance(profile.get("profile"), str) or not profile["profile"]:
+        raise ConfigError(f"matrix.{name}.profile must be a non-empty debug profile")
+    debug = debug_profile(str(profile["profile"]))
+    if debug.get("kind") != "integration" or not isinstance(debug.get("run"), dict):
+        raise ConfigError(f"matrix.{name}.profile must be an integration debug profile")
+    if profile.get("execution", "sequential") != "sequential":
+        raise ConfigError(f"matrix.{name}.execution must be sequential")
+    if profile.get("failure_policy", "fail-fast") not in ("continue", "fail-fast"):
+        raise ConfigError(f"matrix.{name}.failure_policy is invalid")
+    parameters = profile.get("parameters")
+    if not isinstance(parameters, dict) or not parameters:
+        raise ConfigError(f"matrix.{name}.parameters must be a non-empty table")
+    supported_parameters = {
+        "qemu_accel": ("string", {"tcg", "kvm"}),
+        "qemu_cpu": ("string", None),
+        "qemu_smp": ("u16", None),
+        "qemu_timeout_seconds": ("u32", None),
+        "seed": ("u32", None),
+        "iterations": ("u32", None),
+    }
+    for parameter, spec in parameters.items():
+        if not isinstance(parameter, str) or not parameter:
+            raise ConfigError(f"matrix.{name}.parameters has an invalid name")
+        if not isinstance(spec, dict):
+            raise ConfigError(f"matrix.{name}.parameters.{parameter} must be a table")
+        parameter_type = spec.get("type")
+        values = spec.get("values")
+        if parameter not in supported_parameters:
+            raise ConfigError(f"matrix.{name}.parameters.{parameter} is not a supported RunSpec field")
+        expected_type, allowed_values = supported_parameters[parameter]
+        if parameter_type != expected_type:
+            raise ConfigError(
+                f"matrix.{name}.parameters.{parameter}.type must be {expected_type}"
+            )
+        if parameter_type not in ("u16", "u32", "string", "bool"):
+            raise ConfigError(f"matrix.{name}.parameters.{parameter}.type is invalid")
+        if not isinstance(values, list) or not values:
+            raise ConfigError(f"matrix.{name}.parameters.{parameter}.values must be non-empty")
+        for item in values:
+            if parameter_type in ("u16", "u32"):
+                maximum = 65535 if parameter_type == "u16" else 4294967295
+                if not isinstance(item, int) or isinstance(item, bool) or item < 0 or item > maximum:
+                    raise ConfigError(f"matrix.{name}.parameters.{parameter} contains invalid {parameter_type}")
+            elif parameter_type == "string" and (not isinstance(item, str) or not item):
+                raise ConfigError(f"matrix.{name}.parameters.{parameter} contains invalid string")
+            elif parameter_type == "bool" and not isinstance(item, bool):
+                raise ConfigError(f"matrix.{name}.parameters.{parameter} contains invalid bool")
+            if allowed_values is not None and item not in allowed_values:
+                raise ConfigError(f"matrix.{name}.parameters.{parameter} contains unsupported value")
+    result = dict(profile)
+    result["name"] = name
+    result["execution"] = profile.get("execution", "sequential")
+    result["failure_policy"] = profile.get("failure_policy", "fail-fast")
+    return result
+
+
 def _unknown_profile(kind: str, name: str, profiles: dict[str, object]) -> ConfigError:
     available = "\n".join(
         f"  {profile}" for profile in sorted(str(profile) for profile in profiles)
@@ -66,12 +182,12 @@ def build_profile(name: str) -> dict[str, object]:
         roles.add(item["role"])
     if not isinstance(merged.get("make_vars", {}), dict):
         raise ConfigError(f"build.{name}.make_vars must be a table")
-    for key in ("validation_targets", "debug_validation_targets", "release_validation_targets"):
+    for key in ("validation", "debug_validation", "release_validation"):
         validation_targets = merged.get(key, [])
         if not isinstance(validation_targets, list) or not all(
-            isinstance(target, str) and target.startswith("check-") for target in validation_targets
+            isinstance(target, str) and target for target in validation_targets
         ):
-            raise ConfigError(f"build.{name}.{key} must be a Make check target array")
+            raise ConfigError(f"build.{name}.{key} must be a non-empty validation ID array")
         if len(validation_targets) != len(set(validation_targets)):
             raise ConfigError(f"build.{name}.{key} contains duplicates")
     merged["name"] = name
@@ -87,14 +203,14 @@ def check_profile(name: str) -> dict[str, object]:
         raise _unknown_profile("check", name, profiles)
     result = dict(profile)
     timeout = result.get("timeout_seconds")
-    targets = result.get("targets")
+    checks = result.get("checks")
     if not isinstance(timeout, int) or timeout <= 0:
         raise ConfigError(f"check.{name}.timeout_seconds must be a positive integer")
-    if not isinstance(targets, list) or not targets \
-            or not all(isinstance(target, str) and target.startswith("check-") for target in targets):
-        raise ConfigError(f"check.{name}.targets must be a non-empty Make check target array")
-    if len(targets) != len(set(targets)):
-        raise ConfigError(f"check.{name}.targets contains duplicates")
+    if not isinstance(checks, list) or not checks \
+            or not all(isinstance(checker, str) and checker for checker in checks):
+        raise ConfigError(f"check.{name}.checks must be a non-empty checker ID array")
+    if len(checks) != len(set(checks)):
+        raise ConfigError(f"check.{name}.checks contains duplicates")
     result["name"] = name
     return result
 
@@ -121,7 +237,7 @@ def release_profile(name: str) -> dict[str, object]:
         timeout = step.get("timeout_seconds")
         if not isinstance(step_id, str) or not step_id or step_id in ids:
             raise ConfigError(f"release.{name}.steps contains an empty or duplicate id")
-        if kind not in ("check", "build", "debug", "production-artifacts", "production-smoke"):
+        if kind not in ("check", "build", "debug", "matrix", "production-artifacts", "production-smoke"):
             raise ConfigError(f"release.{name}.step {step_id} has invalid kind")
         if not isinstance(timeout, int) or timeout <= 0:
             raise ConfigError(f"release.{name}.step {step_id} timeout must be positive")
@@ -134,7 +250,7 @@ def release_profile(name: str) -> dict[str, object]:
                 raise ConfigError(f"release.{name}.step {step_id} has invalid compiler")
             if not isinstance(step.get("force", False), bool):
                 raise ConfigError(f"release.{name}.step {step_id} force must be boolean")
-        if kind == "debug" and step.get("build_policy", "ensure") not in ("ensure", "reuse", "never"):
+        if kind in ("debug", "matrix") and step.get("build_policy", "ensure") not in ("ensure", "reuse", "never"):
             raise ConfigError(f"release.{name}.step {step_id} has invalid build policy")
         ids.add(step_id)
     excluded = result.get("excluded", [])
@@ -213,7 +329,11 @@ def debug_profile(name: str, _stack: tuple[str, ...] = ()) -> dict[str, object]:
         result.pop("name", None)
         parent_run = result.get("run")
         child_run = profile.get("run")
+        parent_conditions = result.get("conditions")
+        child_conditions = profile.get("conditions")
         result.update({key: item for key, item in profile.items() if key not in ("extends", "run")})
+        if parent_conditions is not None or child_conditions is not None:
+            result["conditions"] = _merge_condition_tables(parent_conditions, child_conditions, name)
         if child_run is not None:
             if not isinstance(child_run, dict) or not isinstance(parent_run, dict):
                 raise ConfigError(f"debug.{name}.run inheritance requires tables")
@@ -222,12 +342,14 @@ def debug_profile(name: str, _stack: tuple[str, ...] = ()) -> dict[str, object]:
             result["run"] = merged_run
     else:
         result = dict(profile)
+    if "conditions" in result:
+        result["conditions"] = _validate_conditions(name, result["conditions"])
     defaults = value["defaults"]
     assert isinstance(defaults, dict)
     result.setdefault("compiler", defaults["compiler"])
     result.setdefault("build_mode", defaults["build_mode"])
     debug_kind = result.get("kind", "runner")
-    if debug_kind not in ("runner", "integration", "host"):
+    if debug_kind not in ("runner", "integration", "host", "production-smoke"):
         raise ConfigError(f"debug.{name}.kind is invalid")
     if debug_kind != "host" and (not isinstance(result.get("build"), str) or not result["build"]):
         raise ConfigError(f"debug.{name}.build must be a non-empty string")
@@ -235,10 +357,11 @@ def debug_profile(name: str, _stack: tuple[str, ...] = ()) -> dict[str, object]:
         raise ConfigError(f"debug.{name}.compiler must be a non-empty string")
     if result.get("build_mode") not in ("debug", "release"):
         raise ConfigError(f"debug.{name}.build_mode must be debug or release")
-    if not isinstance(result.get("runner"), list) or not result["runner"]:
-        raise ConfigError(f"debug.{name}.runner must be a non-empty argv array")
-    if not all(isinstance(item, str) and item for item in result["runner"]):
-        raise ConfigError(f"debug.{name}.runner must contain strings")
+    backend = result.get("backend")
+    if not isinstance(backend, str) or not backend:
+        raise ConfigError(f"debug.{name}.backend must be a non-empty Scaffold backend ID")
+    if "runner" in result:
+        raise ConfigError(f"debug.{name}.runner is not allowed; use backend and typed inputs")
     policy = result.get("build_policy", "ensure")
     if policy not in ("ensure", "reuse", "never"):
         raise ConfigError(f"debug.{name}.build_policy is invalid")
@@ -249,6 +372,12 @@ def debug_profile(name: str, _stack: tuple[str, ...] = ()) -> dict[str, object]:
     result["timeout_seconds"] = timeout
     if "ovmf_path" in result and (not isinstance(result["ovmf_path"], str) or not result["ovmf_path"]):
         raise ConfigError(f"debug.{name}.ovmf_path must be a non-empty string")
+    environment = result.get("environment", {})
+    if not isinstance(environment, dict) or not all(
+        isinstance(key, str) and key and isinstance(value, str)
+        for key, value in environment.items()
+    ):
+        raise ConfigError(f"debug.{name}.environment must contain string key/value pairs")
     run = result.get("run")
     if run is not None:
         result["run"] = normalize_debug_run(name, run)
@@ -260,8 +389,11 @@ def normalize_debug_run(name: str, run: object) -> dict[str, object]:
     if not isinstance(run, dict):
         raise ConfigError(f"debug.{name}.run must be a table")
     result = dict(run)
+    if "discovered_test_count" in result:
+        if not isinstance(result["discovered_test_count"], int) or result["discovered_test_count"] <= 0:
+            raise ConfigError(f"debug.{name}.run.discovered_test_count must be positive")
     for key in (
-        "profile", "iterations", "seed", "inject_mask", "expected_test_count",
+        "profile", "iterations", "seed", "inject",
         "qemu_accel", "qemu_cpu", "qemu_smp", "require_no_skips", "required_log",
         "qemu_timeout_seconds", "oracle_kind", "require_skips", "expected_skip_names",
         "require_complete_topology", "fatal_trigger", "fatal_panic", "require_fatal_ack",
@@ -271,16 +403,20 @@ def normalize_debug_run(name: str, run: object) -> dict[str, object]:
             raise ConfigError(f"debug.{name}.run.{key} is required")
     if not isinstance(result["profile"], str) or not result["profile"]:
         raise ConfigError(f"debug.{name}.run.profile must be a non-empty string")
-    for key in ("iterations", "seed", "inject_mask", "expected_test_count", "qemu_smp",
+    for key in ("iterations", "seed", "qemu_smp",
             "qemu_timeout_seconds", "expected_fatal_targets"):
         if not isinstance(result[key], int) or result[key] < 0:
             raise ConfigError(f"debug.{name}.run.{key} must be a non-negative integer")
-    if result["iterations"] == 0 or result["expected_test_count"] == 0 \
-            or result["qemu_smp"] == 0 or result["qemu_timeout_seconds"] == 0:
+    if result["iterations"] == 0 or result["qemu_smp"] == 0 or result["qemu_timeout_seconds"] == 0:
         raise ConfigError(
-            f"debug.{name}.run iterations, expected_test_count, qemu_smp and "
+            f"debug.{name}.run iterations, qemu_smp and "
             "qemu_timeout_seconds must be positive"
         )
+    if not isinstance(result["inject"], list) or not all(
+            isinstance(item, str) and item for item in result["inject"]):
+        raise ConfigError(f"debug.{name}.run.inject must be a string array")
+    if len(result["inject"]) != len(set(result["inject"])):
+        raise ConfigError(f"debug.{name}.run.inject contains duplicates")
     if result["qemu_smp"] > 256:
         raise ConfigError(f"debug.{name}.run.qemu_smp must be in [1, 256]")
     if result["qemu_timeout_seconds"] > 2147483647:

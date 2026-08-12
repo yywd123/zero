@@ -243,11 +243,16 @@ static int activation_enable_translation(void *private, size_t unit) {
 }
 
 static int activation_translation_enabled(void *private, size_t unit,
-	bool *enabled) {
+		bool *enabled) {
 	(void)private;
 	int ret = activation_event(6, unit);
 	if(ret == 0) *enabled = true;
 	return ret;
+}
+
+static int activation_requesters_ready(void *private) {
+	(void)private;
+	return activation_event(7, 0);
 }
 
 static int activation_flush_write_buffer(void *private, size_t unit) {
@@ -388,7 +393,6 @@ bool vtd_test(void) {
 		&& plan.all_units_translation_disabled
 		&& plan.all_requesters_uniquely_owned && plan.rmrr_absent
 		&& plan.fault_handling_required && plan.invalidation_required
-		&& plan.bus_master_quiesce_required
 		&& plan.units[0].segment == 0 && plan.units[1].segment == 1
 		&& plan.tables[0].root_page_count == 1
 		&& plan.tables[0].context_page_count == VTD_CONTEXT_TABLE_COUNT
@@ -423,9 +427,11 @@ bool vtd_test(void) {
 		&& preflight_receipt.all_requesters_bus_master_disabled);
 	preflight_pci_commands[1] = PCI_COMMAND_BUS_MASTER;
 	TEST_CHECK(vtd_preflight_requesters(&plan, &preflight_pci,
-		&preflight_receipt) == -EBUSY);
+		&preflight_receipt) == 0);
 	TEST_CHECK(preflight_receipt.requester_checked_mask[0] == 0x3
-		&& !preflight_receipt.all_requesters_bus_master_disabled);
+		&& !preflight_receipt.all_requesters_bus_master_disabled
+		&& preflight_receipt.active_requester_count == 1
+		&& preflight_receipt.all_requesters_readable);
 	preflight_pci_commands[1] = 0;
 	TEST_CHECK(vtd_preflight_registers(&plan, &preflight32, &preflight64,
 		&preflight_receipt) == 0);
@@ -523,6 +529,7 @@ bool vtd_test(void) {
 		.flush_write_buffer = activation_flush_write_buffer,
 		.invalidate_context = activation_invalidate_context,
 		.invalidate_iotlb = activation_invalidate_iotlb,
+		.requesters_ready = activation_requesters_ready,
 		.enable_translation = activation_enable_translation,
 		.translation_enabled = activation_translation_enabled,
 		.private = &storage,
@@ -532,7 +539,7 @@ bool vtd_test(void) {
 	activation_fail_event = -1;
 	TEST_CHECK(vtd_activate_published_tables(&plan, &storage, &publication,
 		&activation_backend, &activation_receipt) == 0);
-	TEST_CHECK(activation_event_count == 14
+	TEST_CHECK(activation_event_count == 15
 		&& activation_receipt.fault_ready_mask == 0x3
 		&& activation_receipt.root_installed_mask == 0x3
 		&& activation_receipt.write_buffer_flushed_mask == 0x3
@@ -540,10 +547,15 @@ bool vtd_test(void) {
 		&& activation_receipt.iotlb_invalidated_mask == 0x3
 		&& activation_receipt.translation_enabled_mask == 0x3
 		&& !activation_receipt.quarantine_required);
-	for(size_t phase = 0; phase < 7; ++phase)
+	for(size_t phase = 0; phase < 5; ++phase)
 		for(size_t unit = 0; unit < 2; ++unit)
 			TEST_CHECK(activation_events[phase * 2 + unit]
 				== phase * 8 + unit);
+	TEST_CHECK(activation_events[10] == 56
+		&& activation_events[11] == 40
+		&& activation_events[12] == 41
+		&& activation_events[13] == 48
+		&& activation_events[14] == 49);
 	activation_event_count = 0;
 	activation_fail_event = 5;
 	TEST_CHECK(vtd_activate_published_tables(&plan, &storage, &publication,

@@ -16,7 +16,6 @@ class ReleaseTests(unittest.TestCase):
     def test_profile_records_invalid_legacy_gates_as_excluded(self) -> None:
         profile = config.release_profile("milestone")
         excluded = {item["id"] for item in profile["excluded"]}
-        self.assertIn("ahci-error-injection-8-16-32", excluded)
         self.assertIn("efi-relocation-gcc-clang", excluded)
 
     def test_unknown_only_step_is_rejected(self) -> None:
@@ -30,6 +29,10 @@ class ReleaseTests(unittest.TestCase):
     def test_debug_step_uses_scaffold(self) -> None:
         argv = release._step_argv({"kind": "debug", "profile": "qemu-release-xapic"}, "quiet")
         self.assertEqual(argv[:3], ["./scaffold", "debug", "qemu-release-xapic"])
+
+    def test_matrix_step_uses_matrix_transaction(self) -> None:
+        argv = release._step_argv({"kind": "matrix", "profile": "topology-smp"}, "quiet")
+        self.assertEqual(argv, ["./scaffold", "debug-matrix", "topology-smp", "--output", "quiet"])
 
     def test_production_artifact_step_uses_release_build(self) -> None:
         argv = release._step_argv({"kind": "production-artifacts", "profile": "production-generic"}, "quiet")
@@ -47,6 +50,7 @@ class ReleaseTests(unittest.TestCase):
         argv = release._production_smoke_argv("generic", artifact_set)
         self.assertEqual(argv[-2:], ["abc", "generic"])
         self.assertTrue(argv[3].endswith("output/archive/zero.efi"))
+        self.assertEqual(argv[:2], ["python3", "tools/scaffold/production_runner.py"])
 
     def test_production_smoke_rejects_wrong_artifact_profile(self) -> None:
         artifact_set = {

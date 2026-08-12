@@ -41,25 +41,14 @@ for required in (
     "all_units_translation_disabled = true",
     "fault_handling_required = true",
     "invalidation_required = true",
-    "bus_master_quiesce_required = true",
     "x86_cache_writeback_available()",
 ):
     if required not in vtd_text:
         raise SystemExit(f"VT-d capability gate: plan misses {required!r}")
 
-backend = (ROOT / "src/kernel/device/claim_profile_backend.c").read_text()
-if "static int prepare_ahci_unsupported" not in backend or "return -ENOTSUP;" not in backend:
-    raise SystemExit("VT-d capability gate: AHCI prepare is no longer unsupported")
-guarded_publication = (
-    "#ifdef ZERO_HOST_TEST\n"
-    "void device_claim_profile_ahci_test_publication"
-)
-if guarded_publication not in backend:
-    raise SystemExit("VT-d capability gate: AHCI fixture escaped host-test guard")
-
 main = (ROOT / "src/arch/x86_64/main.c").read_text()
 if "device_claim_profile_ahci" in main:
-    raise SystemExit("VT-d capability gate: production main publishes AHCI")
+    raise SystemExit("VT-d capability gate: production main publishes retired AHCI")
 
 dump_source = (ROOT / "src/arch/x86_64/kernel/boot_dump.c").read_text()
 for required in ("implementation=capability-only", "translation=disabled"):

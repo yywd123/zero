@@ -63,8 +63,7 @@ check-test-manifest-source:
 
 check-scaffold:
 	@python3 -m py_compile tools/scaffold/*.py tools/scaffold/tests/*.py \
-		scripts/write-integration-test-manifest.py \
-		scripts/read-integration-test-manifest.py
+		 tools/scaffold/integration_manifest.py
 	@python3 -m unittest discover -s tools/scaffold/tests
 
 check-abi-namespace:
@@ -182,12 +181,13 @@ run-production-ready-smoke: $(OBJ_DIR)/zero.efi
 		ZERO_QEMU_CPU=$${ZERO_QEMU_CPU:-max} \
 		ZERO_QEMU_SMP=$${ZERO_QEMU_SMP:-4} \
 		ZERO_QEMU_TIMEOUT=$${ZERO_QEMU_TIMEOUT:-60} \
+		ZERO_PRODUCTION_REQUIRE_DMAR_TOPOLOGY=$${ZERO_PRODUCTION_REQUIRE_DMAR_TOPOLOGY:-0} \
 		ZERO_BUILD_DESCRIBE='$(GIT_DESCRIBE)' \
 		ZERO_BUILD_TRIPLE='$(BUILD_TRIPLE)' \
 		ZERO_BUILD_TOOLCHAIN='$(TOOLCHAIN_ID)' \
 		ZERO_BUILD_MODE='$(BUILD_MODE)' \
 		ZERO_SYMBOL_PATH='$(OBJ_DIR)/libzero.so' \
-		sh scripts/run-production-efi-ready-smoke.sh "$(OVMF_PATH)" \
+		python3 tools/scaffold/production_runner.py "$(OVMF_PATH)" \
 			"$(OBJ_DIR)/zero.efi" "$$efi_hash" "$(PRODUCTION_INIT_PROFILE)"
 
 run-production-generic-ready-smoke:
@@ -216,10 +216,10 @@ check-gdbinit: .gdbinit
 	@echo "GDB variant gate: $(realpath $(OBJ_DIR)/libzero.so)"
 
 run-registry-backend-host-test:
-	@sh scripts/test-registry-backend.sh
+	@./scaffold debug host-registry-backend
 
 run-registry-actor-host-test:
-	@sh scripts/test-registry-actor.sh
+	@./scaffold debug host-registry-actor
 
 run-qemu-ap-startup-gate:
 	@set -eu; \
@@ -227,117 +227,40 @@ run-qemu-ap-startup-gate:
 			printf 'AP startup Gate requires readable and writable /dev/kvm\n' >&2; \
 			exit 1; \
 		fi; \
-		make_cmd=$$(MAKE_COMMAND='$(MAKE)' sh scripts/resolve-make-command.sh); \
 		for config in 'tcg|max|2' 'kvm|max|2' 'kvm|max|4' 'kvm|max,-x2apic|2'; do \
 			accel=$${config%%|*}; rest=$${config#*|}; cpu=$${rest%%|*}; smp=$${rest#*|}; \
 			printf 'AP startup Gate: accel=%s cpu=%s smp=%s\n' "$$accel" "$$cpu" "$$smp"; \
-			ZERO_QEMU_ACCEL=$$accel ZERO_QEMU_CPU=$$cpu ZERO_QEMU_SMP=$$smp \
-				ZERO_QEMU_TIMEOUT=60 ZERO_QEMU_REQUIRE_COMPLETE_TOPOLOGY=1 \
-				"$$make_cmd" run-qemu-active-device-integration; \
+			./scaffold debug qemu-active-device --accel "$$accel" --cpu "$$cpu" \
+				--smp "$$smp" --qemu-timeout 60; \
 		done
 
 run-qemu-integration:
-	@ZERO_QEMU_TEST_PROFILE=active \
-		ZERO_QEMU_REQUIRED_LOG='test: active epoch1 owner-death cleanup verified' \
-		ZERO_QEMU_EXPECTED_TEST_COUNT=54 \
-		$(MAKE) run-qemu-integration-variant QEMU_INTEGRATION_TEST=1 \
-		QEMU_TEST_PROFILE=active \
-		QEMU_TEST_SEED=$${ZERO_TEST_SEED:-1} \
-		QEMU_TEST_ITERATIONS=$${ZERO_TEST_ITERATIONS:-16} \
-		QEMU_TEST_INJECT_MASK=$${ZERO_TEST_INJECT_MASK:-0}
-
-run-qemu-integration-variant: all copy-esp
-	@ZERO_BUILD_DESCRIBE='$(GIT_DESCRIBE)' \
-		ZERO_BUILD_TRIPLE='$(BUILD_TRIPLE)' \
-		ZERO_BUILD_TOOLCHAIN='$(TOOLCHAIN_ID)' \
-		ZERO_BUILD_MODE='$(BUILD_MODE)' \
-		ZERO_SYMBOL_PATH='$(OBJ_DIR)/libzero.so' \
-		ZERO_TEST_SEED='$(QEMU_TEST_SEED)' \
-		ZERO_TEST_ITERATIONS='$(QEMU_TEST_ITERATIONS)' \
-		ZERO_TEST_INJECT_MASK='$(QEMU_TEST_INJECT_MASK)' \
-		ZERO_QEMU_TEST_PROFILE='$(QEMU_TEST_PROFILE)' \
-		sh scripts/run-qemu-integration.sh "$(OVMF_PATH)" "$(ESP_DIR)" \
-		"$${ZERO_QEMU_EXPECTED_TEST_COUNT:-54}" "$(OBJ_DIR)/zero.efi"
+	@./scaffold debug qemu-integration
 
 run-qemu-active-device-integration:
-	@ZERO_QEMU_TEST_PROFILE=active-device-only \
-		ZERO_QEMU_REQUIRE_NO_SKIPS=1 \
-		ZERO_QEMU_EXPECTED_TEST_COUNT=3 ZERO_TEST_ITERATIONS=1 \
-		ZERO_QEMU_REQUIRED_LOG='test: active epoch1 owner-death cleanup verified' \
-		$(MAKE) run-qemu-integration-variant QEMU_INTEGRATION_TEST=1 \
-		QEMU_TEST_PROFILE=active-device-only \
-		QEMU_TEST_SEED=$${ZERO_TEST_SEED:-1} QEMU_TEST_ITERATIONS=1 \
-		QEMU_TEST_INJECT_MASK=0
+	@./scaffold debug qemu-active-device
 
 run-qemu-endpoint-integration:
-	@ZERO_QEMU_TEST_PROFILE=endpoint-only \
-		ZERO_QEMU_REQUIRE_NO_SKIPS=1 \
-		ZERO_QEMU_EXPECTED_TEST_COUNT=2 ZERO_TEST_ITERATIONS=1 \
-		ZERO_QEMU_REQUIRED_LOG='test: complete iterations=1 executed=2 skipped=0 failures=0' \
-		$(MAKE) run-qemu-integration-variant QEMU_INTEGRATION_TEST=1 \
-		QEMU_TEST_PROFILE=endpoint-only \
-		QEMU_TEST_SEED=$${ZERO_TEST_SEED:-1} QEMU_TEST_ITERATIONS=1 \
-		QEMU_TEST_INJECT_MASK=0
+	@./scaffold debug qemu-endpoint
 
 run-qemu-wait-operation-integration:
-	@ZERO_QEMU_TEST_PROFILE=wait-operation-only \
-		ZERO_QEMU_REQUIRE_NO_SKIPS=1 \
-		ZERO_QEMU_EXPECTED_TEST_COUNT=2 \
-		ZERO_QEMU_REQUIRED_LOG='test: complete iterations=' \
-		$(MAKE) run-qemu-integration-variant QEMU_INTEGRATION_TEST=1 \
-		QEMU_TEST_PROFILE=wait-operation-only \
-		QEMU_TEST_SEED=$${ZERO_TEST_SEED:-1} \
-		QEMU_TEST_ITERATIONS=$${ZERO_TEST_ITERATIONS:-30} \
-		QEMU_TEST_INJECT_MASK=0
+	@./scaffold debug qemu-wait-operation
 
 run-qemu-waitset-infrastructure:
-	@ZERO_QEMU_TEST_PROFILE=phase6-waitset \
-		ZERO_QEMU_REQUIRE_NO_SKIPS=1 \
-		ZERO_QEMU_EXPECTED_TEST_COUNT=6 \
-		ZERO_QEMU_REQUIRED_LOG='test: phase6 waitset blocked thread death verified' \
-		$(MAKE) run-qemu-integration-variant QEMU_INTEGRATION_TEST=1 \
-		QEMU_TEST_PROFILE=phase6-waitset \
-		QEMU_TEST_SEED=$${ZERO_TEST_SEED:-1} \
-		QEMU_TEST_ITERATIONS=$${ZERO_TEST_ITERATIONS:-1} \
-		QEMU_TEST_INJECT_MASK=$${ZERO_TEST_INJECT_MASK:-0}
+	@./scaffold debug qemu-phase6-waitset
 
 run-qemu-phase6-waitset: run-qemu-waitset-infrastructure
 
 run-qemu-call-completion-integration:
-	@ZERO_QEMU_TEST_PROFILE=phase6-call-completion \
-		ZERO_QEMU_REQUIRE_NO_SKIPS=1 \
-		ZERO_QEMU_EXPECTED_TEST_COUNT=2 \
-		ZERO_QEMU_REQUIRED_LOG='test: phase6 public call ABI verified' \
-		$(MAKE) run-qemu-integration-variant QEMU_INTEGRATION_TEST=1 \
-		QEMU_TEST_PROFILE=phase6-call-completion \
-		QEMU_TEST_SEED=$${ZERO_TEST_SEED:-1} \
-		QEMU_TEST_ITERATIONS=$${ZERO_TEST_ITERATIONS:-1} \
-		QEMU_TEST_INJECT_MASK=$${ZERO_TEST_INJECT_MASK:-0}
+	@./scaffold debug qemu-phase6-call-completion
 
 run-qemu-fatal-stop:
-	@$(MAKE) run-qemu-integration-variant QEMU_INTEGRATION_TEST=1 \
-		QEMU_TEST_SEED=1 QEMU_TEST_ITERATIONS=1 \
-		QEMU_TEST_INJECT_MASK=2147483648 \
-		ZERO_QEMU_EXPECT_FATAL_STOP=1 ZERO_QEMU_EXPECTED_FATAL_TARGETS=3
+	@./scaffold debug qemu-fatal-stop
 
 run-qemu-partial-ap-fatal-stop:
-	@ZERO_QEMU_FATAL_TRIGGER='test: triggering partial AP startup fatal-stop probe' \
-		ZERO_QEMU_FATAL_PANIC='panic: test: injected partial AP startup failure' \
-		$(MAKE) run-qemu-integration-variant QEMU_INTEGRATION_TEST=1 \
-		QEMU_TEST_SEED=1 QEMU_TEST_ITERATIONS=1 \
-		QEMU_TEST_INJECT_MASK=128 ZERO_QEMU_EXPECT_FATAL_STOP=1 \
-		ZERO_QEMU_EXPECTED_FATAL_TARGETS=1
+	@./scaffold debug qemu-partial-ap-fatal-stop
 
-run-qemu-ahci-quiesce-fatal-stop:
-	@ZERO_QEMU_FATAL_TRIGGER='ahci-test: injecting persistent skipped-device quiesce failure' \
-		ZERO_QEMU_FATAL_PANIC='panic: ahci: rollback could not quiesce DMA' \
-		ZERO_QEMU_REQUIRE_FATAL_ACK=0 \
-		$(MAKE) run-qemu-integration-variant QEMU_INTEGRATION_TEST=1 \
-		QEMU_TEST_SEED=1 QEMU_TEST_ITERATIONS=1 \
-		QEMU_TEST_INJECT_MASK=256 ZERO_QEMU_EXPECT_FATAL_STOP=1
-
-run-unittest: run-registry-backend-host-test run-registry-actor-host-test \
-		$(OBJ_DIR)/unittest
+run-unittest: $(OBJ_DIR)/unittest
 	@echo "  UNITTEST $(abspath $(OBJ_DIR)/unittest)"
 	@./$(OBJ_DIR)/unittest
 
@@ -370,7 +293,6 @@ run-unittest: run-registry-backend-host-test run-registry-actor-host-test \
 	run-production-efi-ready-smoke run-qemu-integration \
 	run-qemu-waitset-infrastructure \
 	run-qemu-fatal-stop run-qemu-partial-ap-fatal-stop \
-	run-qemu-ahci-quiesce-fatal-stop \
-	run-qemu-integration-variant run-qemu-active-device-integration \
+	run-qemu-active-device-integration \
 	run-qemu-endpoint-integration \
 	run-unittest $(OBJ_DIR)/unittest

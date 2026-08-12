@@ -3,7 +3,7 @@ set -eu
 
 seeds=${ZERO_MATRIX_SEEDS:-"1 4660 3735928559"}
 iterations=${ZERO_MATRIX_ITERATIONS:-100}
-inject_mask=${ZERO_MATRIX_INJECT_MASK:-7}
+inject=${ZERO_MATRIX_INJECT:-boundary,sched-prepare,sched-commit}
 timeout=${ZERO_QEMU_TIMEOUT:-}
 
 run_case() {
@@ -11,16 +11,14 @@ run_case() {
 	cpu=$2
 	seed=$3
 	printf 'matrix: smp=%s cpu=%s seed=%s iterations=%s inject=%s\n' \
-		"$smp" "$cpu" "$seed" "$iterations" "$inject_mask"
+		"$smp" "$cpu" "$seed" "$iterations" "$inject"
 	if [ -n "$timeout" ]; then
 		ZERO_QEMU_SMP="$smp" ZERO_QEMU_CPU="$cpu" \
-		ZERO_QEMU_TIMEOUT="$timeout" ZERO_TEST_SEED="$seed" \
-		ZERO_TEST_ITERATIONS="$iterations" ZERO_TEST_INJECT_MASK="$inject_mask" \
-			make run-qemu-integration
+		ZERO_QEMU_TIMEOUT="$timeout" ./scaffold debug qemu-integration \
+			--smp "$smp" --cpu "$cpu" --seed "$seed" --iterations "$iterations" --inject "$inject"
 	else
-		ZERO_QEMU_SMP="$smp" ZERO_QEMU_CPU="$cpu" ZERO_TEST_SEED="$seed" \
-		ZERO_TEST_ITERATIONS="$iterations" ZERO_TEST_INJECT_MASK="$inject_mask" \
-			make run-qemu-integration
+		ZERO_QEMU_SMP="$smp" ZERO_QEMU_CPU="$cpu" ./scaffold debug qemu-integration \
+			--smp "$smp" --cpu "$cpu" --seed "$seed" --iterations "$iterations" --inject "$inject"
 	fi
 }
 

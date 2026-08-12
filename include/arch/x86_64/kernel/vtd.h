@@ -75,7 +75,6 @@ typedef struct vtd_activation_plan {
 	bool rmrr_absent;
 	bool fault_handling_required;
 	bool invalidation_required;
-	bool bus_master_quiesce_required;
 	vtd_unit_profile_t units[DMAR_MAX_DRHDS];
 	vtd_unit_table_plan_t tables[DMAR_MAX_DRHDS];
 	vtd_requester_plan_t requesters[PCI_TOPOLOGY_MAX_DEVICES];
@@ -122,6 +121,7 @@ typedef struct vtd_activation_backend {
 	int (*flush_write_buffer)(void *private, size_t unit);
 	int (*invalidate_context)(void *private, size_t unit);
 	int (*invalidate_iotlb)(void *private, size_t unit);
+	int (*requesters_ready)(void *private);
 	int (*enable_translation)(void *private, size_t unit);
 	int (*translation_enabled)(void *private, size_t unit, bool *enabled);
 	void *private;
@@ -213,6 +213,8 @@ typedef struct vtd_preflight_receipt {
 	uint32_t requester_checked_mask[PCI_TOPOLOGY_MAX_DEVICES / 32 + 1];
 	uint32_t unit_checked_mask;
 	bool all_requesters_bus_master_disabled;
+	uint16_t active_requester_count;
+	bool all_requesters_readable;
 	bool all_register_engines_idle;
 } vtd_preflight_receipt_t;
 
@@ -296,6 +298,10 @@ int vtd_preflight_requesters(const vtd_activation_plan_t *plan,
 int vtd_preflight_registers(const vtd_activation_plan_t *plan,
 	const vtd_register32_io_t *register32_io,
 	const vtd_register_io_t *register64_io, vtd_preflight_receipt_t *receipt);
+#ifndef ZERO_HOST_TEST
+int vtd_runtime_activate_deny_all(const vtd_activation_plan_t *plan,
+	const pci_topology_view_t *pci, const dmar_register_windows_t *windows);
+#endif
 int vtd_build_activation_plan(const dmar_topology_t *topology,
 	const dmar_capability_snapshot_t *capabilities,
 	const pci_topology_view_t *pci, vtd_activation_plan_t *plan);

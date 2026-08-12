@@ -192,7 +192,9 @@ def _step_argv(step: dict[str, object], output: str) -> list[str]:
     if kind == "production-artifacts":
         return ["./scaffold", "build", profile, "--mode", "release", "--output", output]
     if kind == "production-smoke":
-        return ["sh", "scripts/run-production-efi-ready-smoke.sh", "<ProductionArtifactSet>", profile]
+        return ["python3", "tools/scaffold/production_runner.py", "<ProductionArtifactSet>", profile]
+    if kind == "matrix":
+        return ["./scaffold", "debug-matrix", profile, "--output", output]
     return [
         "./scaffold", "debug", profile,
         "-P", str(step.get("build_policy", "ensure")),
@@ -350,8 +352,8 @@ def _production_smoke_argv(profile: str, artifact_set: dict[str, object]) -> lis
         raise ValueError("ProductionArtifactSet lacks OVMF identity")
     efi = _artifact(artifact_set, "efi")
     return [
-        "sh",
-        "scripts/run-production-efi-ready-smoke.sh",
+        "python3",
+        "tools/scaffold/production_runner.py",
         str(common.REPO_ROOT / ovmf["path"]),
         _artifact_path(artifact_set, "efi"),
         str(efi["sha256"]),

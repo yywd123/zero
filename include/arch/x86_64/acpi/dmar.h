@@ -124,3 +124,4 @@ dmar_runtime_state_t dmar_runtime_state(void);
 const dmar_topology_t *dmar_runtime_topology(void);
 const dmar_capability_snapshot_t *dmar_runtime_capabilities(void);
 const dmar_register_windows_t *dmar_runtime_register_windows(void);
+const pci_topology_view_t *dmar_runtime_pci(void);

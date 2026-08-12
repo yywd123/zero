@@ -120,6 +120,54 @@ static int manifest_parse_profile(const boot_cmdline_kv_t *record,
 	return -EINVAL;
 }
 
+static int manifest_parse_injection(const boot_cmdline_kv_t *record,
+
+		uint32_t *mask) {
+	static const struct {
+		const char *name;
+		uint32_t bit;
+	} injections[] = {
+		{ "boundary", BIT(0) },
+		{ "sched-prepare", BIT(1) },
+		{ "sched-commit", BIT(2) },
+		{ "ap-partial-start-fatal", BIT(7) },
+		{ "fatal-stop", BIT(31) },
+		{ "phase4-resource-child-quota", BIT(0) },
+		{ "phase4-resource-process-quota", BIT(1) },
+		{ "phase4-thread-stack", BIT(2) },
+		{ "phase4-thread-revalidate", BIT(3) },
+		{ "phase4-thread-cap-install", BIT(4) },
+		{ "phase4-endpoint-domain", BIT(5) },
+		{ "phase4-endpoint-owner-bind", BIT(6) },
+		{ "phase4-endpoint-cap-install", BIT(7) },
+		{ "phase4-wait-target-death", BIT(8) },
+		{ "phase4-wait-revoke", BIT(9) },
+	};
+	if(record->value_length == 0) return 0;
+	size_t start = 0;
+	uint32_t result = 0;
+	while(start < record->value_length) {
+		size_t end = start;
+		while(end < record->value_length && record->value[end] != ',') ++end;
+		if(end == start) return -EINVAL;
+		bool found = false;
+		for(size_t index = 0; index < sizeof(injections) / sizeof(injections[0]); ++index) {
+			size_t length = strlen(injections[index].name);
+			if(length == end - start
+					&& memcmp(record->value + start, injections[index].name, length) == 0) {
+				if(result & injections[index].bit) return -EINVAL;
+				result |= injections[index].bit;
+				found = true;
+				break;
+			}
+		}
+		if(!found) return -EINVAL;
+		start = end < record->value_length ? end + 1 : end;
+	}
+	*mask = result;
+	return 0;
+}
+
 int integration_test_manifest_import_boot_payload(void) {
 	if(g_runtime_state_ready) return -EALREADY;
 	boot_payload_view_t manifest_view;
@@ -143,7 +191,7 @@ int integration_test_manifest_import_boot_payload(void) {
 	integration_test_runtime_state_t candidate = {0};
 	bool have_iterations = false;
 	bool have_seed = false;
-	bool have_inject_mask = false;
+	bool have_inject = false;
 	bool have_profile = false;
 	bool have_payload_id = false;
 	bool have_payload_size = false;
@@ -167,12 +215,10 @@ int integration_test_manifest_import_boot_payload(void) {
 					|| value > UINT32_MAX) return -EINVAL;
 			candidate.config.seed = (uint32_t)value;
 			have_seed = true;
-		} else if(manifest_key_is(&record, "inject_mask")) {
-			uint64_t value;
-			if(have_inject_mask || manifest_parse_uint(&record, &value) != 0
-					|| value > UINT32_MAX) return -EINVAL;
-			candidate.config.inject_mask = (uint32_t)value;
-			have_inject_mask = true;
+		} else if(manifest_key_is(&record, "inject")) {
+			if(have_inject || manifest_parse_injection(&record,
+					&candidate.config.inject_mask) != 0) return -EINVAL;
+			have_inject = true;
 		} else if(manifest_key_is(&record, "profile")) {
 			if(have_profile
 					|| manifest_parse_profile(&record,
@@ -200,7 +246,7 @@ int integration_test_manifest_import_boot_payload(void) {
 			return -EINVAL;
 		}
 	}
-	if(parsed < 0 || !have_iterations || !have_seed || !have_inject_mask
+	if(parsed < 0 || !have_iterations || !have_seed || !have_inject
 			|| !have_profile || !have_payload_id || !have_payload_size
 			|| !have_payload_sha256)
 		return -EINVAL;

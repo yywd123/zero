@@ -1,120 +1,86 @@
 from __future__ import annotations
 
 import argparse
-from dataclasses import dataclass
+from dataclasses import asdict
 
 import common
 import config
-
-@dataclass(frozen=True)
-class Check:
-    id: str
-    argv: tuple[str, ...]
-    timeout: float = 120.0
+from checkers import CheckContext, run as run_checker
 
 
-def register_cli_argparser(subcommands : argparse._SubParsersAction[argparse.ArgumentParser]) -> None:
+def register_cli_argparser(subcommands: argparse._SubParsersAction[argparse.ArgumentParser]) -> None:
     check_parser = subcommands.add_parser("check", help="check repository content")
     check_parser.add_argument("profile", nargs="?", default="repository")
     check_parser.add_argument("--output", choices=("live", "on-failure", "quiet"), default="live")
 
-def run(argument : argparse.Namespace) -> int:
+
+def run(argument: argparse.Namespace) -> int:
     profile_name = getattr(argument, "profile", "repository")
     try:
         profile = config.check_profile(profile_name)
     except config.ConfigError as error:
         print(f"check: {error}")
         return 1
-    targets = profile["targets"]
-    assert isinstance(targets, list)
-    checks = tuple(
-        Check(target[6:], ("make", target), float(profile["timeout_seconds"]))
-        for target in targets
-    )
+
+    check_ids = profile["checks"]
+    assert isinstance(check_ids, list)
     run_id = common.new_run_id("check")
     result_dir = common.make_result_dir("check", run_id)
-    manifest: dict[str, object] = {
-        "schema": "scaffold.check.v1",
+    context = CheckContext(common.REPO_ROOT, float(profile["timeout_seconds"]))
+    results: list[dict[str, object]] = []
+    interrupted = False
+    total = len(check_ids)
+    for index, checker_id in enumerate(check_ids, 1):
+        assert isinstance(checker_id, str)
+        print(f"[{index:02d}/{total:02d}] {checker_id} ...", flush=True)
+        try:
+            result = run_checker(checker_id, context)
+        except KeyboardInterrupt:
+            interrupted = True
+            results.append({
+                "condition_id": checker_id,
+                "status": "INTERRUPTED",
+                "source": "checker-registry",
+                "observed": {},
+                "failure_reason": "host signal",
+            })
+            break
+        except Exception as error:
+            result = {
+                "checker": checker_id,
+                "status": "ERROR",
+                "observed": {},
+                "failure_reason": f"{type(error).__name__}: {error}",
+            }
+        else:
+            result = asdict(result)
+            result["condition_id"] = result.pop("checker")
+            result["source"] = "checker-registry"
+        results.append(result)
+        status = str(result["status"])
+        print(f"[{index:02d}/{total:02d}] {checker_id}: {status}", flush=True)
+
+    failures = [item for item in results if item["status"] != "PASS"]
+    status = "INTERRUPTED" if interrupted else "FAIL" if failures else "PASS"
+    manifest = {
+        "schema": "scaffold.check-result.v2",
         "run_id": run_id,
         "transaction": "check",
         "profile": profile_name,
         "profile_identity": config.profile_identity("check", profile_name),
-        "status": "RUNNING",
+        "status": status,
         "started_at": common.utc_now(),
         "repository": common.git_identity(),
-        "checks": [],
-    }
-    common.write_json(result_dir / "manifest.json", manifest)
-    results: list[dict[str, object]] = []
-    interrupted = False
-    total = len(checks)
-    for index, check in enumerate(checks, 1):
-        print(f"[{index:02d}/{total:02d}] {check.id} ...", flush=True)
-        log_name = f"{index:02d}-{check.id}.log"
-        try:
-            command = common.run_command(
-                check.argv, log_path=result_dir / log_name, execution_timeout=check.timeout,
-                output_mode=getattr(argument, "output", "live"),
-            )
-        except KeyboardInterrupt:
-            interrupted = True
-            results.append(
-                {
-                    "id": check.id,
-                    "status": "INTERRUPTED",
-                    "argv": list(check.argv),
-                    "timeout_seconds": check.timeout,
-                    "log": log_name,
-                    "rerun": common.shell_command(check.argv),
-                }
-            )
-            break
-        except OSError as error:
-            results.append(
-                {
-                    "id": check.id,
-                    "status": "ERROR",
-                    "argv": list(check.argv),
-                    "launch_error": str(error),
-                    "timeout_seconds": check.timeout,
-                    "log": log_name,
-                    "rerun": common.shell_command(check.argv),
-                }
-            )
-            print(f"[{index:02d}/{total:02d}] {check.id}: ERROR ({error})")
-            continue
-        status = "ERROR" if command.timed_out else ("PASS" if command.exit_code == 0 else "FAIL")
-        result = {
-            "id": check.id,
-            "status": status,
-            "argv": command.argv,
-            "exit_code": command.exit_code,
-            "duration_seconds": command.duration_seconds,
-            "timeout_seconds": check.timeout,
-            "log": log_name,
-            "rerun": common.shell_command(check.argv),
-        }
-        results.append(result)
-        print(f"[{index:02d}/{total:02d}] {check.id}: {status} ({command.duration_seconds:.3f}s)")
-        manifest["checks"] = results
-        common.write_json(result_dir / "manifest.json", manifest)
-
-    failures = [result for result in results if result["status"] != "PASS"]
-    status = "INTERRUPTED" if interrupted else ("FAIL" if failures else "PASS")
-    manifest.update(
-        status=status,
-        finished_at=common.utc_now(),
-        checks=results,
-        summary={
+        "conditions": results,
+        "summary": {
             "total": total,
             "executed": len(results),
-            "passed": len(results) - len(failures),
+            "passed": sum(item["status"] == "PASS" for item in results),
             "failed": len(failures),
         },
-    )
-    common.write_json(result_dir / "manifest.json", manifest)
-    print(f"check repository: {status} passed={len(results) - len(failures)}/{total}")
-    for result in failures:
-        print(f"  {result['status']} {result['id']}: {result['rerun']}")
+        "finished_at": common.utc_now(),
+    }
+    common.write_json(result_dir / "result.json", manifest)
+    print(f"check {profile_name}: {status} passed={manifest['summary']['passed']}/{total}")
     common.print_result_path(result_dir)
-    return 130 if interrupted else (1 if failures else 0)
+    return 130 if interrupted else 1 if failures else 0

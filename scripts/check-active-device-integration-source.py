@@ -19,10 +19,8 @@ if "integration_test_device_suite" not in catalog:
     raise SystemExit("active device integration gate: device suite missing from catalog")
 
 required_make = (
-    "ZERO_QEMU_EXPECTED_TEST_COUNT=54",
     "run-qemu-active-device-integration",
-    "QEMU_TEST_PROFILE=active-device-only",
-    "ZERO_QEMU_EXPECTED_TEST_COUNT=3",
+    "./scaffold debug qemu-active-device",
 )
 for marker in required_make:
     if marker not in makefile:

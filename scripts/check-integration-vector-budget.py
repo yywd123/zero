@@ -7,7 +7,6 @@ from pathlib import Path
 ROOT = Path(__file__).resolve().parents[1]
 HEADER = (ROOT / "include/kernel/external_vector.h").read_text()
 DEVICE = (ROOT / "src/integration/tests/device.c").read_text()
-TESTS = (ROOT / "mk/tests.mk").read_text()
 MAKEFILE = (ROOT / "Makefile").read_text()
 SCAFFOLD = tomllib.loads((ROOT / "scaffold.toml").read_text())
 
@@ -39,15 +38,9 @@ if iterations != safe_iterations:
     )
 make_default = re.search(r"^QEMU_TEST_ITERATIONS \?= (\d+)$", MAKEFILE,
                          re.MULTILINE)
-target_default = re.search(
-    r"run-qemu-integration:.*?QEMU_TEST_ITERATIONS=\$\$\{ZERO_TEST_ITERATIONS:-(\d+)\}",
-    TESTS, re.DOTALL)
-if not make_default or not target_default:
+if not make_default:
     raise SystemExit("integration vector budget gate: missing default iterations")
-for source, value in (
-    ("Makefile", int(make_default.group(1))),
-    ("run-qemu-integration", int(target_default.group(1))),
-):
+for source, value in (("Makefile", int(make_default.group(1))),):
     if value != safe_iterations:
         raise SystemExit(
             f"integration vector budget gate: {source} default {value} "

@@ -43,18 +43,15 @@
 #define DEVICE_CHILD_BOOTSTRAP_VADDR 0x0000000000910000ULL
 #define DEVICE_CHILD_STATUS_VADDR 0x0000000000920000ULL
 #define DEVICE_MANAGER_STATUS_VADDR 0x0000000000930000ULL
-#define DEVICE_VGA_MANAGER_STATUS_VADDR 0x0000000000940000ULL
 #define DEVICE_CHILD_STACK_BASE 0x00007fffffdfa000ULL
 #define DEVICE_PROPOSAL_TTL_NS 2000000000ULL
 #define DEVICE_WAIT_NS 3000000000ULL
 #define DEVICE_BOOTSTRAP_MAGIC 0x5a444556U
 #define DEVICE_STATUS_MAGIC 0x5a445253U
 #define DEVICE_BOOTSTRAP_COM2 1U
-#define DEVICE_BOOTSTRAP_VGA 2U
 #define DEVICE_DRIVER_READY 1U
 #define DEVICE_DRIVER_READY_ACCEPTED 1U
 #define DEVICE_COM2_AUDIT_COOKIE 0x455850434f4d3201ULL
-#define DEVICE_VGA_AUDIT_COOKIE 0x4558505647410001ULL
 #define DEVICE_READY_NONCE_SALT UINT64_C(0x52454144594e4f4e)
 #define DEVICE_COM2_REQUEST_IDENTITY_LOW UINT64_C(0x50524f44434f4d32)
 #define DEVICE_COM2_REQUEST_IDENTITY_HIGH_SALT UINT64_C(0xc33ca55a5aa5c33c)
@@ -62,18 +59,12 @@
 #define DEVICE_COM2_BUNDLE_INSTALL_TAG UINT64_C(0x434f4d3242554e44)
 #define DEVICE_COM2_PIO_INSTALL_TAG UINT64_C(0x434f4d3250494f31)
 #define DEVICE_COM2_IRQ_INSTALL_TAG UINT64_C(0x434f4d3249525133)
-#define DEVICE_VGA_REQUEST_IDENTITY_LOW UINT64_C(0x50524f4456474101)
-#define DEVICE_VGA_REQUEST_IDENTITY_HIGH_SALT UINT64_C(0xa55a5aa5c33cc33c)
-#define DEVICE_VGA_CONTROL_INSTALL_TAG UINT64_C(0x564741434f4e5452)
-#define DEVICE_VGA_BUNDLE_INSTALL_TAG UINT64_C(0x56474142554e444c)
-#define DEVICE_VGA_MMIO_INSTALL_TAG UINT64_C(0x5647414d4d494f31)
 #define COM2_RESTART_BUDGET 8U
 #define COM2_BASE_BACKOFF_NS UINT64_C(1000000)
 #define COM2_MAXIMUM_BACKOFF_NS UINT64_C(100000000)
 #define COM2_STABLE_AFTER_NS UINT64_C(1000000000)
 #define PRODUCTION_ADAPTER_INJECT_COM2_PRE_START BIT(0)
 #define PRODUCTION_ADAPTER_INJECT_COM2_POST_START BIT(1)
-#define PRODUCTION_ADAPTER_INJECT_VGA_POST_START BIT(2)
 #define PRODUCTION_ADAPTER_INJECT_COM2_MASK \
 	(PRODUCTION_ADAPTER_INJECT_COM2_PRE_START \
 		| PRODUCTION_ADAPTER_INJECT_COM2_POST_START)
@@ -179,8 +170,6 @@ typedef struct production_device_view {
 	zero_experimental_device_irq_detail_record_t irq;
 	zero_experimental_device_mmio_detail_record_t mmio;
 	bool com2_property;
-	bool vga_vendor;
-	bool vga_device;
 } production_device_view_t;
 
 typedef struct production_device_child {
@@ -207,8 +196,6 @@ typedef struct production_device_child {
 
 extern const uint8_t production_experimental_com2_child_start[];
 extern const uint8_t production_experimental_com2_child_end[];
-extern const uint8_t production_experimental_vga_child_start[];
-extern const uint8_t production_experimental_vga_child_end[];
 
 static int production_com2_spawn(production_state_t *state,
 	const supervisor_runtime_spawn_request_t *runtime_request,
@@ -1031,16 +1018,6 @@ static void device_view_read(uint64_t view, production_device_view_t *out) {
 						&& property->value
 							== ZERO_EXPERIMENTAL_DEVICE_PLATFORM_INSTANCE_COM2)
 					out->com2_property = true;
-				if(property->namespace_id
-						== ZERO_EXPERIMENTAL_DEVICE_PROPERTY_NAMESPACE_PCI
-						&& property->key
-							== ZERO_EXPERIMENTAL_DEVICE_PROPERTY_PCI_VENDOR_ID
-						&& property->value == 0x1234) out->vga_vendor = true;
-				if(property->namespace_id
-						== ZERO_EXPERIMENTAL_DEVICE_PROPERTY_NAMESPACE_PCI
-						&& property->key
-							== ZERO_EXPERIMENTAL_DEVICE_PROPERTY_PCI_DEVICE_ID
-						&& property->value == 0x1111) out->vga_device = true;
 				break;
 			}
 			case ZERO_EXPERIMENTAL_DEVICE_RECORD_VIEW_RESOURCE:
@@ -1079,34 +1056,6 @@ static void device_view_read(uint64_t view, production_device_view_t *out) {
 	}
 	if(out->summary.header.size != sizeof(out->summary)
 			|| resource_count != out->summary.resource_count) fail(0xdc);
-}
-
-static bool device_view_is_vga(const production_device_view_t *view) {
-	zero_experimental_device_identity_t expected = {
-		.low = ZERO_EXPERIMENTAL_DEVICE_CLASS_QEMU_BOCHS_VGA_LOW,
-		.high = ZERO_EXPERIMENTAL_DEVICE_CLASS_QEMU_BOCHS_VGA_HIGH,
-	};
-	return device_identity_equal(view->summary.class_identity, expected)
-		&& (view->summary.flags & (ZERO_EXPERIMENTAL_DEVICE_FLAG_PRESENT
-			| ZERO_EXPERIMENTAL_DEVICE_FLAG_CLAIMABLE))
-			== (ZERO_EXPERIMENTAL_DEVICE_FLAG_PRESENT
-				| ZERO_EXPERIMENTAL_DEVICE_FLAG_CLAIMABLE)
-		&& view->summary.resource_count == 1 && view->vga_vendor
-		&& view->vga_device
-		&& view->resources[0].resource_type
-			== ZERO_EXPERIMENTAL_DEVICE_RESOURCE_MMIO
-		&& view->resources[0].resource_key == view->mmio.resource_key
-		&& view->resources[0].operation_rights
-			== ZERO_EXPERIMENTAL_DEVICE_MMIO_RIGHT_MAP
-		&& view->resources[0].logical_length == ZERO_PAGE_SIZE
-		&& view->resources[0].minimum_granularity == ZERO_PAGE_SIZE
-		&& view->resources[0].policy0 == ZERO_PAGE_SIZE
-		&& view->resources[0].policy1
-			== ZERO_EXPERIMENTAL_DEVICE_MMIO_CACHE_UC
-		&& view->mmio.length == ZERO_PAGE_SIZE
-		&& view->mmio.page_granularity == ZERO_PAGE_SIZE
-		&& view->mmio.cache_policy == ZERO_EXPERIMENTAL_DEVICE_MMIO_CACHE_UC
-		&& (view->mmio.physical_base & (ZERO_PAGE_SIZE - 1)) == 0;
 }
 
 static bool device_view_is_com2(const production_device_view_t *view) {
@@ -1176,41 +1125,6 @@ static production_device_view_t device_find_com2(uint64_t catalog) {
 	return found;
 }
 
-static production_device_view_t device_find_vga(uint64_t catalog) {
-	int64_t scan_result = zero_experimental_device_catalog_scan(catalog);
-	if(scan_result < 0) fail(0xdd);
-	uint64_t scan = (uint64_t)scan_result;
-	production_device_view_t found = {0};
-	for(;;) {
-		zero_experimental_device_scan_next_descriptor_t next = {
-			.size = sizeof(next),
-			.epoch = ZERO_EXPERIMENTAL_DEVICE_ABI_EPOCH,
-		};
-		int64_t result = zero_experimental_device_scan_next(scan, &next);
-		if(result == ZERO_EXPERIMENTAL_DEVICE_SCAN_END) break;
-		if(result != ZERO_EXPERIMENTAL_DEVICE_SCAN_ITEM || next.view_handle == 0)
-			fail(0xde);
-		production_device_view_t candidate;
-		device_view_read(next.view_handle, &candidate);
-		if(device_view_is_vga(&candidate)) {
-			if(found.handle != 0) fail(0xdf);
-			found = candidate;
-		} else {
-			uint64_t handle = next.view_handle;
-			device_close(&handle, 0xe0);
-		}
-	}
-	device_close(&scan, 0xe2);
-	if(found.handle == 0 || zero_experimental_device_view_revalidate(found.handle)
-			!= 0) fail(0xe3);
-	return found;
-}
-
-typedef struct device_vga_profile {
-	zero_experimental_device_profile_header_record_t header;
-	zero_experimental_device_profile_resource_request_record_t resource;
-} device_vga_profile_t;
-
 typedef struct device_com2_profile {
 	zero_experimental_device_profile_header_record_t header;
 	zero_experimental_device_profile_resource_request_record_t resources[2];
@@ -1224,13 +1138,6 @@ typedef struct device_com2_spawn_context {
 	uint64_t generation;
 	device_claim_spawn_state_t claim;
 } device_com2_spawn_context_t;
-
-typedef struct device_vga_spawn_context {
-	zero_spawn_context_t spawn;
-	production_state_t *state;
-	const production_device_view_t *view;
-	device_claim_spawn_state_t claim;
-} device_vga_spawn_context_t;
 
 struct production_com2_service {
 	production_device_view_t view;
@@ -1580,129 +1487,6 @@ static const device_claim_spawn_ops_t device_com2_claim_ops = {
 	.handle_close = device_com2_handle_close,
 	.status_unmap = device_com2_status_unmap,
 };
-
-static int device_vga_status_map(void *opaque, uint64_t memory) {
-	(void)opaque;
-	return (int)zero_memory_map(memory, DEVICE_VGA_MANAGER_STATUS_VADDR,
-		MEMORY_PROT_READ | MEMORY_PROT_WRITE);
-}
-
-static int device_vga_status_map_child(void *opaque, uint64_t memory,
-		uint64_t process) {
-	(void)opaque;
-	int error = (int)zero_experimental_construction_memory_map_into_process(
-		memory, process, DEVICE_CHILD_STATUS_VADDR,
-		MEMORY_PROT_READ | MEMORY_PROT_WRITE);
-	if(error != 0) return error;
-	memset((void *)DEVICE_VGA_MANAGER_STATUS_VADDR, 0, ZERO_PAGE_SIZE);
-	return 0;
-}
-
-static int device_vga_claim_propose(void *opaque, uint64_t process,
-		uint64_t process_identity, uint64_t *out_proposal) {
-	device_vga_spawn_context_t *context = opaque;
-	device_vga_profile_t profile = {
-		.header = {
-			.header = {
-				.type = ZERO_EXPERIMENTAL_DEVICE_RECORD_PROFILE_HEADER,
-				.flags = ZERO_EXPERIMENTAL_DEVICE_RECORD_CRITICAL,
-				.size = sizeof(profile.header),
-			},
-			.request_identity = {
-				.low = DEVICE_VGA_REQUEST_IDENTITY_LOW,
-				.high = process_identity ^ DEVICE_VGA_REQUEST_IDENTITY_HIGH_SALT,
-			},
-			.resource_request_count = 1,
-			.manager_control_install_tag = DEVICE_VGA_CONTROL_INSTALL_TAG,
-			.target_bundle_install_tag = DEVICE_VGA_BUNDLE_INSTALL_TAG,
-		},
-		.resource = {
-			.header = {
-				.type = ZERO_EXPERIMENTAL_DEVICE_RECORD_PROFILE_RESOURCE_REQUEST,
-				.flags = ZERO_EXPERIMENTAL_DEVICE_RECORD_CRITICAL,
-				.size = sizeof(profile.resource),
-			},
-			.view_resource_key = context->view->resources[0].resource_key,
-			.expected_resource_type = ZERO_EXPERIMENTAL_DEVICE_RESOURCE_MMIO,
-			.requirement = ZERO_EXPERIMENTAL_DEVICE_REQUIREMENT_REQUIRED,
-			.requested_operation_rights = ZERO_EXPERIMENTAL_DEVICE_MMIO_RIGHT_MAP,
-			.requested_length = ZERO_PAGE_SIZE,
-			.type_request_word0 = ZERO_PAGE_SIZE,
-			.type_request_word1 = ZERO_EXPERIMENTAL_DEVICE_MMIO_CACHE_UC,
-			.output_install_tag = DEVICE_VGA_MMIO_INSTALL_TAG,
-		},
-	};
-	int64_t now = zero_syscall6(SYSCALL_CLOCK_MONOTONIC, 0, 0, 0, 0, 0, 0);
-	if(now < 0) return (int)now;
-	int64_t proposal = zero_experimental_device_claim_propose(
-		context->state->device_catalog, context->view->handle, process, &profile,
-		sizeof(profile), (uint64_t)now + DEVICE_PROPOSAL_TTL_NS);
-	if(proposal < 0) return (int)proposal;
-	*out_proposal = (uint64_t)proposal;
-	return 0;
-}
-
-static int device_vga_proposal_parse(void *opaque, uint64_t proposal,
-		uint64_t *out_receipt, uint64_t *out_control,
-		device_claim_spawn_outputs_t *out_outputs) {
-	device_vga_spawn_context_t *context = opaque;
-	zero_experimental_device_identity_t request_identity = {
-		.low = DEVICE_VGA_REQUEST_IDENTITY_LOW,
-		.high = context->claim.owner_process_identity
-			^ DEVICE_VGA_REQUEST_IDENTITY_HIGH_SALT,
-	};
-	uint64_t bundle = 0, mmio = 0;
-	int error = device_proposal_parse(proposal, request_identity, 1, out_receipt,
-		out_control, &bundle, NULL, NULL, &mmio);
-	if(error != 0) return error;
-	*out_outputs = (device_claim_spawn_outputs_t) {
-		.bundle = bundle,
-		.mmio = mmio,
-	};
-	return 0;
-}
-
-static const device_claim_spawn_ops_t device_vga_claim_ops = {
-	.status_create = device_com2_status_create,
-	.status_map = device_vga_status_map,
-	.status_map_child = device_vga_status_map_child,
-	.claim_propose = device_vga_claim_propose,
-	.proposal_parse = device_vga_proposal_parse,
-	.claim_commit = device_com2_claim_commit,
-	.receipt_wait = device_com2_receipt_wait,
-	.proposal_close = device_com2_proposal_close,
-	.control_revoke = device_com2_control_revoke,
-	.receipt_forget = device_com2_receipt_forget,
-	.handle_close = device_com2_handle_close,
-	.status_unmap = device_com2_status_unmap,
-};
-
-static int device_vga_spawn_prepare(void *opaque, uint64_t process,
-		uint64_t process_identity) {
-	device_vga_spawn_context_t *context = opaque;
-	device_claim_spawn_outputs_t outputs;
-	int error = device_claim_spawn_prepare_step(&context->claim,
-		&device_vga_claim_ops, context, process, process_identity, &outputs);
-	if(error == DEVICE_CLAIM_SPAWN_PENDING) return SPAWN_OPERATION_PENDING;
-	if(error != 0) return error;
-	device_child_bootstrap_t *bootstrap
-		= (void *)context->spawn.loader_staging_address;
-	bootstrap->bundle = outputs.bundle;
-	bootstrap->mmio = outputs.mmio;
-	return 0;
-}
-
-static int device_vga_spawn_abort(void *opaque) {
-	device_vga_spawn_context_t *context = opaque;
-	int error = device_claim_spawn_abort_step(&context->claim,
-		&device_vga_claim_ops, context);
-	return error == DEVICE_CLAIM_SPAWN_PENDING ? SPAWN_OPERATION_PENDING : error;
-}
-
-static int device_vga_spawn_commit(void *opaque) {
-	device_vga_spawn_context_t *context = opaque;
-	return device_claim_spawn_commit(&context->claim);
-}
 
 static void device_com2_sync_claim(device_com2_spawn_context_t *context);
 
@@ -2250,174 +2034,6 @@ static void production_experimental_com2_supervised(production_state_t *state) {
 	production_com2_activate_until_published(state);
 }
 
-static bool production_vga_cleanup(production_device_view_t *view,
-		device_vga_spawn_context_t *context, spawn_transaction_t *transaction,
-		spawn_result_t *result, bool terminate) {
-	bool clean = true;
-	if(result->started && terminate) {
-		int64_t error = zero_experimental_construction_process_terminate(
-			result->process_handle, -1);
-		if(error != 0 && error != -SYSCALL_EALREADY) clean = false;
-	}
-	if(result->started) {
-		zero_experimental_wait_process_wait_descriptor_t wait = {
-			.size = sizeof(wait),
-			.version = ZERO_EXPERIMENTAL_WAIT_ABI_EPOCH,
-			.deadline_ns = device_now(0x112) + DEVICE_WAIT_NS,
-		};
-		if(zero_experimental_wait_process_wait(result->process_handle, &wait) != 0
-				|| wait.exit_record.process_identity
-					!= result->process_identity) clean = false;
-		int claim_error = context->claim.ownership_transferred
-			? device_claim_spawn_owner_dead_cleanup(&context->claim,
-				&device_vga_claim_ops, context, result->process_identity)
-			: device_claim_spawn_abort(&context->claim, &device_vga_claim_ops,
-				context);
-		if(claim_error != 0) clean = false;
-	} else if(device_claim_spawn_abort(&context->claim, &device_vga_claim_ops,
-			context) != 0) clean = false;
-	if(spawn_transaction_cleanup_local(transaction, &zero_spawn_syscall_ops,
-			&context->spawn) != SPAWN_OK) clean = false;
-	if(result->process_handle != 0) {
-		uint64_t process = result->process_handle;
-		if(spawn_result_close_process(result, &zero_spawn_syscall_ops,
-				&context->spawn) != 0) clean = false;
-		else for(uint32_t i = 0; i < transaction->ledger_count; i++) {
-			spawn_ledger_entry_t *entry = &transaction->ledger[i];
-			if(entry->occupied && entry->type == SPAWN_RESOURCE_PROCESS
-					&& entry->handle == process) entry->occupied = false;
-		}
-	}
-	if(view->handle != 0) {
-		if(zero_cap_close(view->handle) != 0) clean = false;
-		else view->handle = 0;
-	}
-	for(uint32_t i = 0; i < transaction->ledger_count; i++)
-		if(transaction->ledger[i].occupied) clean = false;
-	return clean && context->claim.stage == DEVICE_CLAIM_SPAWN_IDLE
-		&& context->claim.status_memory == 0 && !context->claim.status_mapped
-		&& context->claim.proposal == 0 && context->claim.receipt == 0
-		&& context->claim.control == 0 && context->spawn.loader_staging_memory == 0
-		&& result->process_handle == 0 && view->handle == 0;
-}
-
-static void production_experimental_vga_smoke(production_state_t *state) {
-	production_device_view_t view = device_find_vga(state->device_catalog);
-	size_t code_size = (size_t)(production_experimental_vga_child_end
-		- production_experimental_vga_child_start);
-	if(code_size == 0 || code_size > ZERO_PAGE_SIZE) fail(0xe6);
-	zero_experimental_native_image_t image = {
-		.entry_point = DEVICE_CHILD_CODE_VADDR,
-		.segment_count = 1,
-		.segments = { {
-			.virtual_address = DEVICE_CHILD_CODE_VADDR,
-			.memory_size = ZERO_PAGE_SIZE,
-			.data_size = code_size,
-			.protection = ZERO_EXPERIMENTAL_NATIVE_IMAGE_PROT_RX,
-		} },
-	};
-	device_child_bootstrap_t bootstrap = {
-		.magic = DEVICE_BOOTSTRAP_MAGIC,
-		.version = ZERO_EXPERIMENTAL_DEVICE_ABI_EPOCH,
-		.kind = DEVICE_BOOTSTRAP_VGA,
-		.size = 64,
-	};
-	device_vga_spawn_context_t context = {
-		.spawn = {
-			.resource_domain = state->root_resource_domain,
-			.process_rights
-				= ZERO_EXPERIMENTAL_CONSTRUCTION_PROCESS_RIGHT_CREATE_THREAD
-				| ZERO_EXPERIMENTAL_CONSTRUCTION_PROCESS_RIGHT_MAP_MEMORY
-				| ZERO_EXPERIMENTAL_CONSTRUCTION_PROCESS_RIGHT_INSTALL_CAPABILITY
-				| ZERO_EXPERIMENTAL_CONSTRUCTION_PROCESS_RIGHT_TERMINATE
-				| ZERO_EXPERIMENTAL_CONSTRUCTION_PROCESS_RIGHT_INSPECT
-				| ZERO_EXPERIMENTAL_CONSTRUCTION_PROCESS_RIGHT_WAIT
-				| ZERO_EXPERIMENTAL_CONSTRUCTION_PROCESS_RIGHT_BIND_LIFETIME
-				| CAP_RIGHT_CLOSE,
-			.process_capability_flags = CAP_ENTRY_REVOCABLE,
-			.thread_rights = ZERO_EXPERIMENTAL_CONSTRUCTION_THREAD_RIGHT_START
-				| ZERO_EXPERIMENTAL_CONSTRUCTION_THREAD_RIGHT_INSPECT
-				| ZERO_EXPERIMENTAL_CONSTRUCTION_THREAD_RIGHT_TERMINATE
-				| CAP_RIGHT_CLOSE,
-			.thread_capability_flags = CAP_ENTRY_REVOCABLE,
-			.abi_identity
-				= ZERO_EXPERIMENTAL_CONSTRUCTION_ABI_IDENTITY_ZERO_NATIVE,
-			.loader_staging_address = CHILD_LOADER_STAGING_VADDR,
-		},
-		.state = state,
-		.view = &view,
-	};
-	spawn_request_t request = {
-		.image_bytes = production_experimental_vga_child_start,
-		.image_size = code_size,
-		.image = &image,
-		.audit_cookie = DEVICE_VGA_AUDIT_COOKIE,
-		.stack_address = DEVICE_CHILD_STACK_BASE,
-		.stack_size = ZERO_PAGE_SIZE,
-		.stack_pointer = DEVICE_CHILD_STACK_BASE + ZERO_PAGE_SIZE - 16,
-		.bootstrap_address = DEVICE_CHILD_BOOTSTRAP_VADDR,
-		.bootstrap_bytes = &bootstrap,
-		.bootstrap_size = 64,
-		.prepare_start = device_vga_spawn_prepare,
-		.prepare_start_abort = device_vga_spawn_abort,
-		.prepare_start_commit = device_vga_spawn_commit,
-		.prepare_start_context = &context,
-	};
-	spawn_transaction_t transaction;
-	spawn_result_t result = {0};
-	spawn_transaction_init(&transaction);
-	spawn_status_t spawn_status = spawn_transaction_run(&transaction, &request,
-		&zero_spawn_syscall_ops, &context.spawn, &result);
-	bool injected = (ZERO_PRODUCTION_ADAPTER_INJECT_MASK
-		& PRODUCTION_ADAPTER_INJECT_VGA_POST_START) != 0;
-	bool success = spawn_status == SPAWN_OK && result.started
-		&& result.cleanup_handle_count == 0;
-	volatile uint64_t *status = (void *)DEVICE_VGA_MANAGER_STATUS_VADDR;
-	if(success && injected) {
-		state->adapter_inject_hits |= PRODUCTION_ADAPTER_INJECT_VGA_POST_START;
-		static const char marker[] =
-			"zero: production adapter injected VGA post-start failure\n";
-		(void)zero_syscall6(SYSCALL_DEBUG_WRITE, (uintptr_t)marker,
-			sizeof(marker) - 1, 0, 0, 0, 0);
-		success = false;
-	}
-	for(uint32_t i = 0; success && status[0] != 1; i++) {
-		if(i == PRODUCTION_POLL_LIMIT) success = false;
-		else (void)zero_syscall6(SYSCALL_THREAD_YIELD, 0, 0, 0, 0, 0, 0);
-	}
-	if(success) {
-		zero_experimental_device_receipt_status_record_t receipt;
-		zero_experimental_device_receipt_status_record_t control;
-		if(zero_experimental_device_receipt_state_read(context.claim.receipt,
-				&receipt, sizeof(receipt), 0) != sizeof(receipt)
-				|| receipt.state != ZERO_EXPERIMENTAL_DEVICE_RECEIPT_COMMITTED
-				|| zero_experimental_device_control_state_read(context.claim.control,
-					&control, sizeof(control), 0) != sizeof(control)
-				|| control.state != ZERO_EXPERIMENTAL_DEVICE_RECEIPT_COMMITTED)
-			success = false;
-	}
-	if(success) {
-		int64_t revoke = zero_experimental_device_control_revoke(
-			context.claim.control, 7, 0);
-		if(revoke != 0 && revoke != -SYSCALL_EINPROGRESS) success = false;
-		else status[1] = 1;
-	}
-	bool clean = production_vga_cleanup(&view, &context, &transaction, &result,
-		!success);
-	if(!clean) fail(0x11f);
-	if(injected) {
-		static const char marker[] =
-			"zero: production adapter VGA cleanup complete\n";
-		(void)zero_syscall6(SYSCALL_DEBUG_WRITE, (uintptr_t)marker,
-			sizeof(marker) - 1, 0, 0, 0, 0);
-		return;
-	}
-	if(!success) return;
-	static const char marker[] =
-		"zero: production experimental VGA claim verified\n";
-	(void)zero_syscall6(SYSCALL_DEBUG_WRITE, (uintptr_t)marker,
-		sizeof(marker) - 1, 0, 0, 0, 0);
-}
 #endif
 
 __attribute__((noreturn)) void init_main(
@@ -2476,7 +2092,6 @@ __attribute__((noreturn)) void init_main(
 			sizeof(device_catalog_ready) - 1, 0, 0, 0, 0)
 			!= (int64_t)(sizeof(device_catalog_ready) - 1)) fail(0xd2);
 	production_experimental_com2_supervised(state);
-	production_experimental_vga_smoke(state);
 #endif
 	if(supervisor_runtime_start(&state->supervisor,
 				PRODUCTION_SUPERVISOR_SLOT_PING,

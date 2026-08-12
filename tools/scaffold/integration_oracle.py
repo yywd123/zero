@@ -7,6 +7,7 @@ import time
 from pathlib import Path
 
 from serial import _strip_prefix
+from integration_manifest import injection_mask
 
 
 class OracleError(RuntimeError):
@@ -276,7 +277,7 @@ def main(argv: list[str] | None = None) -> int:
             expected_test_count=arguments.expected_test_count,
             iterations=int(os.environ.get("ZERO_TEST_ITERATIONS", "100")),
             seed=int(os.environ.get("ZERO_TEST_SEED", "1")),
-            inject=int(os.environ.get("ZERO_TEST_INJECT_MASK", "0")),
+            inject=injection_mask(tuple(filter(None, os.environ.get("ZERO_TEST_INJECT", "").split(",")))),
             profile=os.environ.get("ZERO_QEMU_TEST_PROFILE", "active"),
             qemu_smp=arguments.qemu_smp,
             require_no_skips=_enabled("ZERO_QEMU_REQUIRE_NO_SKIPS"),

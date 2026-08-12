@@ -7,7 +7,7 @@ compiler = "gcc"
 
 [check.repository]
 timeout_seconds = 120
-targets = [
+checks = [
   "check-abi-namespace",
   "check-capability-escrow-source",
   "check-active-device-integration-source",
@@ -33,6 +33,7 @@ targets = [
   "check-shell-syntax",
   "check-no-generated-source-artifacts",
   "check-scaffold",
+  "check-scaffold-architecture",
 ]
 
 [release.milestone]
@@ -64,16 +65,13 @@ steps = [
   { id = "partial-ap-fatal-x2apic", kind = "debug", profile = "qemu-release-partial-ap-fatal-stop", timeout_seconds = 180 },
   { id = "partial-ap-fatal-xapic", kind = "debug", profile = "qemu-release-partial-ap-fatal-stop-xapic", timeout_seconds = 180 },
   { id = "topology-smp1", kind = "debug", profile = "qemu-topology-smp1", timeout_seconds = 300 },
-  { id = "topology-smp2", kind = "debug", profile = "qemu-topology-smp2", timeout_seconds = 300 },
-  { id = "topology-smp4", kind = "debug", profile = "qemu-topology-smp4", timeout_seconds = 300 },
-  { id = "topology-smp8", kind = "debug", profile = "qemu-topology-smp8", timeout_seconds = 300 },
+  { id = "topology-smp", kind = "matrix", profile = "topology-smp", timeout_seconds = 900 },
   { id = "production-release-artifacts", kind = "production-artifacts", profile = "production-generic", timeout_seconds = 1800 },
   { id = "production-ready-smoke", kind = "production-smoke", profile = "generic", timeout_seconds = 300 },
   { id = "production-q35-artifacts", kind = "production-artifacts", profile = "production-q35-acceptance", timeout_seconds = 1800 },
   { id = "production-q35-smoke", kind = "production-smoke", profile = "q35-acceptance", timeout_seconds = 300 },
 ]
 excluded = [
-  { id = "ahci-error-injection-8-16-32", reason = "current QEMU topology has no ATA target, so command-path markers are unreachable" },
   { id = "efi-relocation-gcc-clang", reason = "legacy gate does not provide the required integration manifest and runtime payload" },
 ]
 
@@ -81,8 +79,8 @@ excluded = [
 personality = "production"
 make_target = "all"
 make_vars = { PRODUCTION_INIT_PROFILE = "generic" }
-validation_targets = ["check-lto", "check-efi-reproducible"]
-release_validation_targets = ["check-release-artifacts"]
+validation = ["lto", "efi-reproducible"]
+release_validation = ["release-artifacts"]
 artifacts = [
   { role = "symbols", path = "output/obj/{mode}/x86_64-{compiler}-production-generic/libzero.so" },
   { role = "efi", path = "output/obj/{mode}/x86_64-{compiler}-production-generic/zero.efi" },
@@ -93,8 +91,8 @@ artifacts = [
 personality = "production"
 make_target = "all"
 make_vars = { PRODUCTION_INIT_PROFILE = "q35-acceptance" }
-validation_targets = ["check-lto", "check-efi-reproducible"]
-release_validation_targets = ["check-release-artifacts"]
+validation = ["lto", "efi-reproducible"]
+release_validation = ["release-artifacts"]
 artifacts = [
   { role = "symbols", path = "output/obj/{mode}/x86_64-{compiler}-production-q35-acceptance/libzero.so" },
   { role = "efi", path = "output/obj/{mode}/x86_64-{compiler}-production-q35-acceptance/zero.efi" },
@@ -135,20 +133,29 @@ members = [
 
 [debug.qemu-integration]
 kind = "integration"
+backend = "integration-qemu"
 build = "integration"
 compiler = "gcc"
 build_mode = "debug"
-runner = ["sh", "scripts/run-qemu-integration.sh"]
 build_policy = "ensure"
 timeout_seconds = 1800
 ovmf_path = "./OVMF_CODE_4M.fd"
+
+[debug.qemu-integration.conditions.test_inventory]
+source = "build.test-catalog"
+parser = "test-catalog.v1"
+assert = "executed == discovered"
+
+[debug.qemu-integration.conditions.payload_identity]
+source = "artifact.runtime-payload"
+parser = "file-identity.v1"
+assert = "declared_sha256 == observed_sha256"
 
 [debug.qemu-integration.run]
 profile = "active"
 iterations = 16
 seed = 1
-inject_mask = 0
-expected_test_count = 54
+inject = []
 qemu_accel = "tcg"
 qemu_cpu = "max"
 qemu_smp = 4
@@ -171,7 +178,6 @@ extends = "qemu-integration"
 [debug.qemu-active-device.run]
 profile = "active-device-only"
 iterations = 1
-expected_test_count = 3
 
 [debug.qemu-endpoint]
 extends = "qemu-integration"
@@ -179,8 +185,16 @@ extends = "qemu-integration"
 [debug.qemu-endpoint.run]
 profile = "endpoint-only"
 iterations = 1
-expected_test_count = 2
 required_log = "test: complete iterations=1 executed=2 skipped=0 failures=0"
+
+[debug.qemu-endpoint.conditions.test_inventory]
+assert = "executed == discovered"
+
+[debug.qemu-endpoint.conditions.endpoint_marker]
+source = "serial.records"
+parser = "text-records.v1"
+assert = "count == 1"
+record = "endpoint.complete"
 
 [debug.qemu-wait-operation]
 extends = "qemu-integration"
@@ -188,7 +202,6 @@ extends = "qemu-integration"
 [debug.qemu-wait-operation.run]
 profile = "wait-operation-only"
 iterations = 30
-expected_test_count = 2
 required_log = "test: complete iterations="
 
 [debug.qemu-phase6-waitset]
@@ -197,7 +210,6 @@ extends = "qemu-integration"
 [debug.qemu-phase6-waitset.run]
 profile = "phase6-waitset"
 iterations = 1
-expected_test_count = 6
 required_log = "test: phase6 waitset blocked thread death verified"
 
 [debug.qemu-phase6-call-completion]
@@ -206,7 +218,6 @@ extends = "qemu-integration"
 [debug.qemu-phase6-call-completion.run]
 profile = "phase6-call-completion"
 iterations = 1
-expected_test_count = 2
 required_log = "test: phase6 public call ABI verified"
 
 [debug.qemu-fatal-stop]
@@ -214,7 +225,7 @@ extends = "qemu-integration"
 
 [debug.qemu-fatal-stop.run]
 iterations = 1
-inject_mask = 2147483648
+inject = ["fatal-stop"]
 oracle_kind = "fatal-stop"
 fatal_trigger = "test: triggering fatal-stop probe"
 fatal_panic = "panic: test: fatal-stop probe"
@@ -225,23 +236,12 @@ extends = "qemu-integration"
 
 [debug.qemu-partial-ap-fatal-stop.run]
 iterations = 1
-inject_mask = 128
+inject = ["ap-partial-start-fatal"]
 oracle_kind = "fatal-stop"
 fatal_trigger = "test: triggering partial AP startup fatal-stop probe"
 fatal_panic = "panic: test: injected partial AP startup failure"
 fatal_target_policy = "fixed"
 expected_fatal_targets = 1
-
-[debug.qemu-ahci-quiesce-fatal-stop]
-extends = "qemu-integration"
-
-[debug.qemu-ahci-quiesce-fatal-stop.run]
-iterations = 1
-inject_mask = 256
-oracle_kind = "fatal-stop"
-fatal_trigger = "ahci-test: injecting persistent skipped-device quiesce failure"
-fatal_panic = "panic: ahci: rollback could not quiesce DMA"
-require_fatal_ack = false
 
 [debug.qemu-release-guest]
 extends = "qemu-integration"
@@ -259,7 +259,7 @@ build_mode = "release"
 [debug.qemu-release-interleaving.run]
 iterations = 10
 seed = 3237998146
-inject_mask = 7
+inject = ["boundary", "sched-prepare", "sched-commit"]
 
 [debug.qemu-release-xapic]
 extends = "qemu-integration"
@@ -296,58 +296,66 @@ expected_skip_names = [
   "futex_death_cleanup",
   "endpoint_blocking",
   "endpoint_owner_exit",
-  "active_epoch1_vga_resident_revoke",
   "remote_stop",
   "thread_reap_resident",
   "remote_tlb",
 ]
 
-[debug.qemu-topology-smp2]
+[debug.qemu-topology]
 extends = "qemu-topology-smp1"
+build_mode = "release"
 
-[debug.qemu-topology-smp2.run]
+[debug.qemu-topology.run]
 qemu_smp = 2
 require_no_skips = true
 require_skips = false
 expected_skip_names = []
 
-[debug.qemu-topology-smp4]
-extends = "qemu-topology-smp2"
+[matrix.topology-smp]
+schema = "scaffold.debug-matrix.v1"
+profile = "qemu-topology"
+execution = "sequential"
+failure_policy = "continue"
 
-[debug.qemu-topology-smp4.run]
-qemu_smp = 4
+[matrix.topology-smp.parameters.qemu_smp]
+type = "u16"
+values = [2, 4, 8]
 
-[debug.qemu-topology-smp8]
-extends = "qemu-topology-smp2"
+[matrix.kvm-topology]
+schema = "scaffold.debug-matrix.v1"
+profile = "qemu-topology"
+execution = "sequential"
+failure_policy = "continue"
 
-[debug.qemu-topology-smp8.run]
-qemu_smp = 8
+[matrix.kvm-topology.parameters.qemu_accel]
+type = "string"
+values = ["kvm"]
 
-[debug.qemu-kvm-host-smp4]
-extends = "qemu-topology-smp4"
+[matrix.kvm-topology.parameters.qemu_cpu]
+type = "string"
+values = ["host"]
 
-[debug.qemu-kvm-host-smp4.run]
-qemu_accel = "kvm"
-qemu_cpu = "host"
+[matrix.kvm-topology.parameters.qemu_smp]
+type = "u16"
+values = [2, 4, 8]
 
-[debug.qemu-kvm-host-smp8]
-extends = "qemu-kvm-host-smp4"
+[matrix.kvm-topology-no-vmx]
+schema = "scaffold.debug-matrix.v1"
+profile = "qemu-topology"
+execution = "sequential"
+failure_policy = "continue"
 
-[debug.qemu-kvm-host-smp8.run]
-qemu_smp = 8
+[matrix.kvm-topology-no-vmx.parameters.qemu_accel]
+type = "string"
+values = ["kvm"]
 
-[debug.qemu-kvm-host-no-vmx-smp8]
-extends = "qemu-kvm-host-smp8"
+[matrix.kvm-topology-no-vmx.parameters.qemu_cpu]
+type = "string"
+values = ["host,-vmx"]
 
-[debug.qemu-kvm-host-no-vmx-smp8.run]
-qemu_cpu = "host,-vmx"
-
-[debug.qemu-release-ahci-quiesce-fatal-stop]
-extends = "qemu-ahci-quiesce-fatal-stop"
-build_mode = "release"
-
-[debug.qemu-release-ahci-quiesce-fatal-stop.run]
-qemu_timeout_seconds = 30
+[matrix.kvm-topology-no-vmx.parameters.qemu_smp]
+type = "u16"
+values = [8]
 
 [debug.qemu-release-phase4-fault]
 extends = "qemu-integration"
@@ -393,49 +401,68 @@ extends = "qemu-release-partial-ap-fatal-stop"
 qemu_cpu = "max,-x2apic"
 
 [debug.production-efi-ready-smoke]
+kind = "production-smoke"
+backend = "production-efi-ready"
 build = "production-generic"
-runner = ["make", "run-production-efi-ready-smoke"]
 build_policy = "ensure"
 timeout_seconds = 1800
+environment = { ZERO_PRODUCTION_REQUIRE_DMAR_TOPOLOGY = "1" }
+
+[debug.production-q35-efi-ready-smoke]
+kind = "production-smoke"
+backend = "production-efi-ready"
+build = "production-q35-acceptance"
+build_policy = "ensure"
+timeout_seconds = 1800
+ovmf_path = "./OVMF_CODE_4M.fd"
+environment = { PRODUCTION_INIT_PROFILE = "q35-acceptance", ZERO_PRODUCTION_REQUIRE_DMAR_TOPOLOGY = "1" }
 
 [debug.host-registry-backend]
 kind = "host"
-runner = ["sh", "scripts/test-registry-backend.sh"]
+backend = "host-registry-backend"
 build_policy = "never"
 timeout_seconds = 300
 
 [debug.host-registry-actor]
 kind = "host"
-runner = ["sh", "scripts/test-registry-actor.sh"]
+backend = "host-registry-actor"
 build_policy = "never"
 timeout_seconds = 300
 
 [debug.host-supervisor-backend]
 kind = "host"
-runner = ["sh", "scripts/test-supervisor-backend.sh"]
+backend = "host-supervisor-backend"
 build_policy = "never"
 timeout_seconds = 300
 
 [debug.host-unittest-gcc-debug]
 kind = "host"
-runner = ["make", "BUILD_MODE=debug", "CC=gcc", "run-unittest"]
+backend = "host-unittest"
+test_compiler = "gcc"
+test_mode = "debug"
 build_policy = "never"
 timeout_seconds = 600
 
 [debug.host-unittest-gcc-release]
 kind = "host"
-runner = ["make", "BUILD_MODE=release", "CC=gcc", "run-unittest"]
+backend = "host-unittest"
+test_compiler = "gcc"
+test_mode = "release"
 build_policy = "never"
 timeout_seconds = 600
 
 [debug.host-unittest-clang-debug]
 kind = "host"
-runner = ["make", "BUILD_MODE=debug", "CC=clang", "run-unittest"]
+backend = "host-unittest"
+test_compiler = "clang"
+test_mode = "debug"
 build_policy = "never"
 timeout_seconds = 600
 
 [debug.host-unittest-clang-release]
 kind = "host"
-runner = ["make", "BUILD_MODE=release", "CC=clang", "run-unittest"]
+backend = "host-unittest"
+test_compiler = "clang"
+test_mode = "release"
 build_policy = "never"
 timeout_seconds = 600

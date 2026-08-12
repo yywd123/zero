@@ -111,7 +111,6 @@ test_symbol_markers = (
     "integration_test",
     "paging_test_",
     "slub_test_",
-    "ahci_test_",
     "cpu_test_",
     "sched_test_",
     "ring3_",
@@ -253,7 +252,6 @@ if undefined:
 
 elf_data = elf.read_bytes()
 test_text_markers = (
-    b"ahci-test:",
     b"test: triggering",
     b"test: injected",
     b"test: running",

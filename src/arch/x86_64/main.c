@@ -28,6 +28,8 @@
 #include <kernel/meta.h>
 
 #include <acpi/acpi.h>
+#include <acpi/dmar.h>
+#include <kernel/vtd.h>
 #include <uacpi/sleep.h>
 
 #define IDLE_REAPER_BUDGET 16
@@ -157,6 +159,14 @@ restore_interrupts:
 	show_mem_usage("post acpi_load_namespace");
 
 	acpi_discover_devices();
+#ifndef ZERO_HOST_TEST
+	const vtd_activation_plan_t *vtd_plan = vtd_runtime_activation_plan();
+	const dmar_register_windows_t *vtd_windows = dmar_runtime_register_windows();
+	int vtd_activation_ret = (!vtd_plan || !vtd_windows) ? -EINVAL
+		: vtd_runtime_activate_deny_all(vtd_plan, dmar_runtime_pci(), vtd_windows);
+	if(vtd_activation_ret != 0)
+		panic("kernel: VT-d deny-all activation failed error=%d", vtd_activation_ret);
+#endif
 	device_discovery_publication_t com2_publication;
 	device_claim_profile_com2_publication(&com2_publication);
 	if(device_catalog_bootstrap_publish(&com2_publication) != 0)
