@@ -24,6 +24,10 @@
   输出后端。内核不维护console registry、动态publisher或日志后端生命周期。
 - 受限`SYSCALL_DEBUG_WRITE`只把有界用户诊断记录写入同一ring，必须标记用户来源和
   process/audit identity；它不直接或间接访问COM1，也不是普通应用日志API。
+- `SYSCALL_DEBUG_WRITE`仅是用户态 observability/bootstrap 尚未独立前的临时受限 seam，不是长期
+  kernel logging primitive。待 observability service 可独立启动、调试并发布自身日志后删除该
+  syscall及其bootstrap授权传播；普通用户日志只走用户态IPC，kernel ring只接收kernel-owned
+  diagnostic records。
 - 内核通过attenuated kernel-log-read capability提供按单调sequence读取的有界接口；
   reader落后时必须报告gap/overwrite count。内核不为每个reader保存订阅状态，也不因
   reader或服务死亡阻塞、回压或改变写入路径。

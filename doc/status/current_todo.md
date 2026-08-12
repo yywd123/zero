@@ -40,6 +40,13 @@
   COM1仅由panic/fatal路径的唯一owner停止其他CPU后初始化并用于终态转储。
 - 实现attenuated kernel-log-read capability和sequence/gap语义；由用户态observability service
   读取kernel ring，普通用户日志通过IPC进入该服务，再按配置连接用户态UART/file/network后端。
+  当前不预留stable low-core syscall number：未分配编号由dispatcher统一返回`-ENOSYS`，而该接口
+  仍属于experimental observability area。冻结authority/capability、reader cursor、sequence与
+  overwrite gap、blocking/nonblocking、record framing、buffer contract、错误和reader/service
+  生命周期后，再登记独立的`0x7f...` area并分配编号；不为追求读写相邻而提前占用公共编号。
+  `SYSCALL_DEBUG_WRITE`当前仅作为受限bootstrap/integration marker seam保留，不是普通用户日志API；
+  observability service具备独立调试和日志发布能力后，应删除该syscall、授权字段、dispatcher分支、
+  integration override及全部调用方，不保留兼容wrapper或numeric alias。
 - 将COM1收缩为所有build共有的x86 terminal dump transport：正常运行期间kernel不初始化、不访问；
   fatal owner先保存primary context并停止其他CPU，仅在panic/fatal路径中重新初始化COM1，优先输出build ID、
   image base、exception/register和有界stack trace；随后以fatal-safe方式有界打印kernel ring

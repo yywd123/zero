@@ -38,11 +38,17 @@ class CliTests(unittest.TestCase):
         with contextlib.redirect_stderr(error), self.assertRaises(SystemExit):
             cli.parser().parse_args(["missing"])
         message = error.getvalue()
-        self.assertIn("{build,check,debug,image,release,plan,debug-matrix}", message)
+        self.assertIn("{build,check,debug,image,release,plan,debug-matrix,decode-log}", message)
 
     def test_matrix_command_uses_declared_shape(self) -> None:
         arguments = cli.parser().parse_args(["debug-matrix", "topology-smp"])
         self.assertEqual(arguments.profile, "topology-smp")
+
+    def test_decode_log_command(self) -> None:
+        arguments = cli.parser().parse_args(["decode-log", "serial.log", "--raw"])
+        self.assertEqual(arguments.command, "decode-log")
+        self.assertEqual(arguments.serial, Path("serial.log"))
+        self.assertTrue(arguments.raw)
 
 
 if __name__ == "__main__":

@@ -4,6 +4,7 @@ import subprocess
 from pathlib import Path
 
 from common import REPO_ROOT, sha256_file, utc_now, write_json
+from log_decode import LogDecodeError, decode_dump, dump_json_value, format_dump
 from serial import classify_debug_exit, parse_serial
 
 
@@ -48,6 +49,24 @@ def capture_evidence(
 ) -> dict[str, object]:
     serial_path = evidence_dir / "serial.log"
     parsed = parse_serial(serial_path)
+    dump = None
+    semantic_input = {"kind": "serial", "schema": "scaffold.serial.v1"}
+    if serial_path.is_file():
+        try:
+            parsed_dump = decode_dump(serial_path.read_bytes())
+            dump = dump_json_value(parsed_dump)
+        except (OSError, LogDecodeError):
+            pass
+        else:
+            semantic_input = {
+                "kind": "fatal_dump",
+                "schema": "zero.fatal.dump.v1",
+                "source": "serial",
+            }
+            write_json(result_dir / "dump.json", dump)
+            (result_dir / "dump.txt").write_text(
+                format_dump(parsed_dump), encoding="utf-8",
+            )
     runner_timed_out = (evidence_dir / "host-timeout").is_file()
     receipt_source = receipt_dir or evidence_dir
     runner = read_runner_receipt(
@@ -68,7 +87,7 @@ def capture_evidence(
     symbol_file, symbol_state = _symbol_from_receipt(receipt, symbol_file)
     symbols = _resolve_panic_callers(parsed, symbol_file, result_dir)
     summary = {
-        "schema": "scaffold.capture.v1",
+        "schema": "scaffold.capture.v2",
         "run_id": run_id,
         "profile": profile,
         "captured_at": utc_now(),
@@ -83,6 +102,8 @@ def capture_evidence(
             "bytes": parsed["bytes"],
             "sha256": sha256_file(serial_path) if serial_path.is_file() else None,
         },
+        "semantic_input": semantic_input,
+        "dump": dump,
         "parsed": parsed,
         "panic_symbols": symbols,
         "symbol_state": symbol_state,
