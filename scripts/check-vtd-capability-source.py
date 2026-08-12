@@ -3,13 +3,14 @@ import pathlib
 
 ROOT = pathlib.Path(__file__).resolve().parents[1]
 
-vtd_sources = (
+discovery_sources = (
     ROOT / "src/arch/x86_64/acpi/dmar.c",
     ROOT / "src/arch/x86_64/kernel/cache.c",
-    ROOT / "src/arch/x86_64/kernel/vtd.c",
 )
-dmar = vtd_sources[0].read_text()
-vtd_text = "\n".join(path.read_text() for path in vtd_sources)
+vtd_source = ROOT / "src/arch/x86_64/kernel/vtd.c"
+dmar = discovery_sources[0].read_text()
+discovery_text = "\n".join(path.read_text() for path in discovery_sources)
+vtd_text = vtd_source.read_text()
 for forbidden in (
     "mmio_write8(",
     "mmio_write16(",
@@ -19,8 +20,8 @@ for forbidden in (
     "VTD_REG_ROOT_TABLE_ADDRESS",
     "VTD_REG_CONTEXT_COMMAND",
 ):
-    if forbidden in vtd_text:
-        raise SystemExit(f"VT-d capability gate: forbidden write path {forbidden!r}")
+    if forbidden in discovery_text:
+        raise SystemExit(f"VT-d capability gate: discovery write path {forbidden!r}")
 
 for required in (
     "VTD_REG_VERSION",
@@ -65,4 +66,12 @@ for required in ("implementation=capability-only", "translation=disabled"):
     if required not in dump_source:
         raise SystemExit(f"VT-d capability gate: boot dump misses {required!r}")
 
-print("VT-d capability gate: read-only discovery and AHCI quarantine PASS")
+for required in (
+    "vtd_production_register_read64(",
+    "vtd_production_register_write64(",
+    "vtd_production_register_write(",
+):
+    if required not in vtd_text:
+        raise SystemExit(f"VT-d activation gate: missing production register boundary {required!r}")
+
+print("VT-d capability/activation source boundary: read-only discovery and owned whitelist PASS")

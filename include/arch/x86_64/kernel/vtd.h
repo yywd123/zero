@@ -12,6 +12,15 @@
 #define VTD_FAULT_EVENT_ADDRESS_OFFSET 0x40U
 #define VTD_FAULT_EVENT_UPPER_ADDRESS_OFFSET 0x44U
 #define VTD_FAULT_EVENT_MASKED BIT(31)
+#define VTD_GLOBAL_STATUS_TRANSLATION_ENABLED BIT(31)
+#define VTD_GLOBAL_STATUS_QUEUED_INVALIDATION_ENABLED BIT(26)
+#define VTD_GLOBAL_STATUS_INTERRUPT_REMAP_ENABLED BIT(25)
+#define VTD_CONTEXT_COMMAND_INVALIDATION_BUSY BIT(63)
+#define VTD_IOTLB_INVALIDATION_BUSY BIT(63)
+#define VTD_REGISTER_GLOBAL_STATUS_OFFSET 0x1cU
+#define VTD_REGISTER_GLOBAL_COMMAND_OFFSET 0x18U
+#define VTD_REGISTER_ROOT_TABLE_ADDRESS_OFFSET 0x20U
+#define VTD_REGISTER_CONTEXT_COMMAND_OFFSET 0x28U
 
 typedef struct vtd_unit_profile {
 	uint16_t segment;
@@ -188,6 +197,25 @@ typedef struct vtd_register32_io {
 	void *private;
 } vtd_register32_io_t;
 
+typedef struct vtd_production_register_io {
+	const vtd_activation_plan_t *plan;
+	const dmar_register_windows_t *windows;
+} vtd_production_register_io_t;
+
+typedef struct vtd_pci_command_reader {
+	int (*read)(void *private, uint16_t segment, uint8_t bus, uint8_t device,
+		uint8_t function, uint16_t *command);
+	void *private;
+} vtd_pci_command_reader_t;
+
+typedef struct vtd_preflight_receipt {
+	uint16_t requester_count;
+	uint32_t requester_checked_mask[PCI_TOPOLOGY_MAX_DEVICES / 32 + 1];
+	uint32_t unit_checked_mask;
+	bool all_requesters_bus_master_disabled;
+	bool all_register_engines_idle;
+} vtd_preflight_receipt_t;
+
 typedef struct vtd_fault_msi {
 	uint32_t address;
 	uint32_t upper_address;
@@ -238,6 +266,19 @@ typedef enum vtd_plan_state {
 
 int vtd_interpret_unit_capability(const dmar_drhd_capability_t *raw,
 	uint8_t host_address_width, vtd_unit_profile_t *profile);
+int vtd_production_register_read64(void *private, size_t unit,
+	uint32_t offset, uint64_t *value);
+int vtd_production_register_write64(void *private, size_t unit,
+	uint32_t offset, uint64_t value);
+int vtd_production_register_read32(void *private, size_t unit,
+	uint32_t offset, uint32_t *value);
+int vtd_production_register_write32(void *private, size_t unit,
+	uint32_t offset, uint32_t value);
+int vtd_preflight_requesters(const vtd_activation_plan_t *plan,
+	const vtd_pci_command_reader_t *reader, vtd_preflight_receipt_t *receipt);
+int vtd_preflight_registers(const vtd_activation_plan_t *plan,
+	const vtd_register32_io_t *register32_io,
+	const vtd_register_io_t *register64_io, vtd_preflight_receipt_t *receipt);
 int vtd_build_activation_plan(const dmar_topology_t *topology,
 	const dmar_capability_snapshot_t *capabilities,
 	const pci_topology_view_t *pci, vtd_activation_plan_t *plan);

@@ -470,3 +470,11 @@ const dmar_capability_snapshot_t *dmar_runtime_capabilities(void) {
 	return runtime_state == DMAR_RUNTIME_CAPABILITY_ONLY
 		? &runtime_capabilities : NULL;
 }
+
+const dmar_register_windows_t *dmar_runtime_register_windows(void) {
+#ifdef ZERO_HOST_TEST
+	return NULL;
+#else
+	return &runtime_register_windows;
+#endif
+}

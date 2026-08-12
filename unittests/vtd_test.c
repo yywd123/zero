@@ -27,6 +27,43 @@ static uint32_t register32_offsets[8];
 static uint32_t register32_values[8];
 static size_t register32_event_count;
 static uint32_t fault_event_control;
+static uint16_t preflight_pci_commands[PCI_TOPOLOGY_MAX_DEVICES];
+static uint32_t preflight_status[DMAR_MAX_DRHDS];
+static uint64_t preflight_context_command[DMAR_MAX_DRHDS];
+static uint64_t preflight_iotlb_command[DMAR_MAX_DRHDS];
+
+static int preflight_pci_read(void *private, uint16_t segment, uint8_t bus,
+		uint8_t device, uint8_t function, uint16_t *command) {
+	const vtd_activation_plan_t *plan = private;
+	for(size_t i = 0; i < plan->requester_count; ++i) {
+		const vtd_requester_plan_t *requester = &plan->requesters[i];
+		if(requester->segment == segment && requester->bus == bus
+				&& requester->device == device && requester->function == function) {
+			*command = preflight_pci_commands[i];
+			return 0;
+		}
+	}
+	return -ENODEV;
+}
+
+static int preflight_read32(void *private, size_t unit, uint32_t offset,
+		uint32_t *value) {
+	(void)private;
+	if(offset != VTD_REGISTER_GLOBAL_STATUS_OFFSET) return -EINVAL;
+	*value = preflight_status[unit];
+	return 0;
+}
+
+static int preflight_read64(void *private, size_t unit, uint32_t offset,
+		uint64_t *value) {
+	const vtd_activation_plan_t *plan = private;
+	if(offset == VTD_REGISTER_CONTEXT_COMMAND_OFFSET)
+		*value = preflight_context_command[unit];
+	else if(offset == plan->units[unit].iotlb_register_offset + 8U)
+		*value = preflight_iotlb_command[unit];
+	else return -EINVAL;
+	return 0;
+}
 
 static int register_read32(void *private, size_t unit, uint32_t offset,
 	uint32_t *value) {
@@ -357,6 +394,54 @@ bool vtd_test(void) {
 		&& plan.requesters[0].unit_index == 0
 		&& plan.requesters[1].requester_id == 0x10
 		&& plan.requesters[1].unit_index == 1);
+	memset(preflight_pci_commands, 0, sizeof(preflight_pci_commands));
+	memset(preflight_status, 0, sizeof(preflight_status));
+	memset(preflight_context_command, 0, sizeof(preflight_context_command));
+	memset(preflight_iotlb_command, 0, sizeof(preflight_iotlb_command));
+	vtd_pci_command_reader_t preflight_pci = {
+		.read = preflight_pci_read,
+		.private = &plan,
+	};
+	vtd_register32_io_t preflight32 = {
+		.read32 = preflight_read32,
+		.private = &plan,
+	};
+	vtd_register_io_t preflight64 = {
+		.read64 = preflight_read64,
+		.private = &plan,
+	};
+	vtd_preflight_receipt_t preflight_receipt;
+	TEST_CHECK(vtd_preflight_requesters(&plan, &preflight_pci,
+		&preflight_receipt) == 0);
+	TEST_CHECK(preflight_receipt.requester_count == 2
+		&& preflight_receipt.requester_checked_mask[0] == 0x3
+		&& preflight_receipt.all_requesters_bus_master_disabled);
+	preflight_pci_commands[1] = PCI_COMMAND_BUS_MASTER;
+	TEST_CHECK(vtd_preflight_requesters(&plan, &preflight_pci,
+		&preflight_receipt) == -EBUSY);
+	TEST_CHECK(preflight_receipt.requester_checked_mask[0] == 0x3
+		&& !preflight_receipt.all_requesters_bus_master_disabled);
+	preflight_pci_commands[1] = 0;
+	TEST_CHECK(vtd_preflight_registers(&plan, &preflight32, &preflight64,
+		&preflight_receipt) == 0);
+	TEST_CHECK(preflight_receipt.unit_checked_mask == 0x3
+		&& preflight_receipt.all_register_engines_idle);
+	preflight_status[1] = VTD_GLOBAL_STATUS_TRANSLATION_ENABLED;
+	TEST_CHECK(vtd_preflight_registers(&plan, &preflight32, &preflight64,
+		&preflight_receipt) == -EBUSY);
+	TEST_CHECK(preflight_receipt.unit_checked_mask == 0x1
+		&& !preflight_receipt.all_register_engines_idle);
+	preflight_status[1] = 0;
+	preflight_context_command[0] = VTD_CONTEXT_COMMAND_INVALIDATION_BUSY;
+	TEST_CHECK(vtd_preflight_registers(&plan, &preflight32, &preflight64,
+		&preflight_receipt) == -EBUSY
+		&& preflight_receipt.unit_checked_mask == 0);
+	preflight_context_command[0] = 0;
+	preflight_iotlb_command[0] = VTD_IOTLB_INVALIDATION_BUSY;
+	TEST_CHECK(vtd_preflight_registers(&plan, &preflight32, &preflight64,
+		&preflight_receipt) == -EBUSY
+		&& preflight_receipt.unit_checked_mask == 0);
+	preflight_iotlb_command[0] = 0;
 	table_page_next = 0x100000;
 	table_page_allocated = 0;
 	table_page_freed = 0;

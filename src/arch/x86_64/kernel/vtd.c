@@ -1,6 +1,7 @@
 #include <kernel/vtd.h>
 
 #include <kernel/cache.h>
+#include <kernel/io.h>
 
 #include <mm/buddy.h>
 #include <mm/pmem.h>
@@ -32,9 +33,214 @@
 #define VTD_ROOT_PRESENT BIT(0)
 #define VTD_CONTEXT_PRESENT BIT(0)
 #define VTD_CONTEXT_DOMAIN_SHIFT 8U
+#define VTD_REG_GLOBAL_COMMAND 0x18U
+#define VTD_REG_ROOT_TABLE_ADDRESS 0x20U
+#define VTD_REG_CONTEXT_COMMAND 0x28U
+#define VTD_REG_FAULT_STATUS 0x34U
+#define VTD_REG_FAULT_EVENT_CONTROL 0x38U
+#define VTD_REG_FAULT_EVENT_DATA 0x3cU
+#define VTD_REG_FAULT_EVENT_ADDRESS 0x40U
+#define VTD_REG_FAULT_EVENT_UPPER_ADDRESS 0x44U
+#define VTD_REG_WRITE_BUFFER_FLUSH 0xd0U
+#define VTD_GLOBAL_COMMAND_TE BIT(31)
+#define VTD_GLOBAL_STATUS_TE BIT(31)
+#define VTD_CONTEXT_COMMAND_ICC BIT(63)
+#define VTD_IOTLB_IVT BIT(63)
+#define VTD_FAULT_STATUS_W1C_MASK UINT32_C(0x80000003)
+#define VTD_REGISTER_IOTLB_COMMAND_OFFSET(profile) \
+	((profile)->iotlb_register_offset + 8U)
 
 static vtd_activation_plan_t runtime_plan;
 static vtd_plan_state_t runtime_state;
+
+static int vtd_production_register_window(const vtd_production_register_io_t *io,
+		size_t unit, uint32_t offset, uint8_t width) {
+	if(!io || !io->plan || !io->windows || unit >= io->plan->unit_count
+			|| unit >= io->windows->count || (width != 4 && width != 8))
+		return -EINVAL;
+	const vtd_unit_profile_t *profile = &io->plan->units[unit];
+	if(offset > profile->required_register_bytes
+			|| width > profile->required_register_bytes - offset)
+		return -ERANGE;
+	return 0;
+}
+
+static bool vtd_production_read_allowed(const vtd_unit_profile_t *profile,
+		uint32_t offset, uint8_t width) {
+	uint32_t iotlb_command = VTD_REGISTER_IOTLB_COMMAND_OFFSET(profile);
+	return (width == 4 && (offset == 0x00 || offset == VTD_REG_GLOBAL_COMMAND
+		|| offset == 0x1c || offset == VTD_REG_FAULT_STATUS
+		|| offset == VTD_REG_FAULT_EVENT_CONTROL
+		|| offset == VTD_REG_FAULT_EVENT_DATA
+		|| offset == VTD_REG_FAULT_EVENT_ADDRESS
+		|| offset == VTD_REG_FAULT_EVENT_UPPER_ADDRESS))
+		|| (width == 8 && (offset == 0x08 || offset == 0x10
+		|| offset == VTD_REG_ROOT_TABLE_ADDRESS
+		|| offset == VTD_REG_CONTEXT_COMMAND
+		|| offset == profile->iotlb_register_offset
+		|| offset == iotlb_command));
+}
+
+static bool vtd_production_write_allowed(const vtd_unit_profile_t *profile,
+		uint32_t offset, uint8_t width) {
+	uint32_t iotlb_command = VTD_REGISTER_IOTLB_COMMAND_OFFSET(profile);
+	return (width == 4 && (offset == VTD_REG_GLOBAL_COMMAND
+		|| offset == VTD_REG_FAULT_STATUS
+		|| offset == VTD_REG_FAULT_EVENT_CONTROL
+		|| offset == VTD_REG_FAULT_EVENT_DATA
+		|| offset == VTD_REG_FAULT_EVENT_ADDRESS
+		|| offset == VTD_REG_FAULT_EVENT_UPPER_ADDRESS))
+		|| (width == 8 && (offset == VTD_REG_ROOT_TABLE_ADDRESS
+		|| offset == VTD_REG_CONTEXT_COMMAND
+		|| offset == profile->iotlb_register_offset
+		|| offset == iotlb_command));
+}
+
+static int vtd_production_register_write(const vtd_production_register_io_t *io,
+		size_t unit, uint32_t offset, uint8_t width, uint64_t value) {
+	const dmar_register_window_t *window = &io->windows->units[unit];
+	if(offset > window->byte_length || width > window->byte_length - offset)
+		return -ERANGE;
+	if(width == 4) mmio_write32(window->virtual_start, offset, (uint32_t)value);
+	else mmio_write64(window->virtual_start, offset, value);
+	return 0;
+}
+
+int vtd_production_register_read64(void *private, size_t unit,
+		uint32_t offset, uint64_t *value) {
+	vtd_production_register_io_t *io = private;
+	int ret = vtd_production_register_window(io, unit, offset, 8);
+	if(ret != 0 || !value || !vtd_production_read_allowed(
+			&io->plan->units[unit], offset, 8))
+		return ret != 0 ? ret : -EPERM;
+	return dmar_read_register_windows((void *)io->windows,
+		io->plan->units[unit].register_base, offset, 8, value);
+}
+
+int vtd_production_register_write64(void *private, size_t unit,
+		uint32_t offset, uint64_t value) {
+	vtd_production_register_io_t *io = private;
+	int ret = vtd_production_register_window(io, unit, offset, 8);
+	if(ret != 0 || !vtd_production_write_allowed(
+			&io->plan->units[unit], offset, 8))
+		return ret != 0 ? ret : -EPERM;
+	return vtd_production_register_write(io, unit, offset, 8, value);
+}
+
+int vtd_production_register_read32(void *private, size_t unit,
+		uint32_t offset, uint32_t *value) {
+	vtd_production_register_io_t *io = private;
+	int ret = vtd_production_register_window(io, unit, offset, 4);
+	uint64_t raw;
+	if(ret != 0 || !value || !vtd_production_read_allowed(
+			&io->plan->units[unit], offset, 4))
+		return ret != 0 ? ret : -EPERM;
+	ret = dmar_read_register_windows((void *)io->windows,
+		io->plan->units[unit].register_base, offset, 4, &raw);
+	if(ret == 0) *value = (uint32_t)raw;
+	return ret;
+}
+
+int vtd_production_register_write32(void *private, size_t unit,
+		uint32_t offset, uint32_t value) {
+	vtd_production_register_io_t *io = private;
+	int ret = vtd_production_register_window(io, unit, offset, 4);
+	if(ret != 0 || !vtd_production_write_allowed(
+			&io->plan->units[unit], offset, 4))
+		return ret != 0 ? ret : -EPERM;
+	return vtd_production_register_write(io, unit, offset, 4, value);
+}
+
+int vtd_preflight_requesters(const vtd_activation_plan_t *plan,
+		const vtd_pci_command_reader_t *reader, vtd_preflight_receipt_t *receipt) {
+	if(!plan || !reader || !reader->read || !receipt
+			|| plan->requester_count > PCI_TOPOLOGY_MAX_DEVICES)
+		return -EINVAL;
+	vtd_preflight_receipt_t result = {
+		.requester_count = plan->requester_count,
+		.all_requesters_bus_master_disabled = true,
+	};
+	for(size_t i = 0; i < plan->requester_count; ++i) {
+		const vtd_requester_plan_t *requester = &plan->requesters[i];
+		uint16_t command;
+		int ret = reader->read(reader->private, requester->segment,
+			requester->bus, requester->device, requester->function, &command);
+		if(ret != 0) {
+			*receipt = result;
+			return ret;
+		}
+		result.requester_checked_mask[i / 32] |= UINT32_C(1) << (i % 32);
+		if(command & PCI_COMMAND_BUS_MASTER) {
+			result.all_requesters_bus_master_disabled = false;
+			*receipt = result;
+			return -EBUSY;
+		}
+	}
+	*receipt = result;
+	return 0;
+}
+
+int vtd_preflight_registers(const vtd_activation_plan_t *plan,
+		const vtd_register32_io_t *register32_io,
+		const vtd_register_io_t *register64_io, vtd_preflight_receipt_t *receipt) {
+	if(!plan || !register32_io || !register32_io->read32
+			|| !register64_io || !register64_io->read64
+			|| !receipt || plan->unit_count == 0
+			|| plan->unit_count > DMAR_MAX_DRHDS)
+		return -EINVAL;
+	vtd_preflight_receipt_t result = {
+		.requester_count = plan->requester_count,
+		.all_register_engines_idle = true,
+	};
+	for(size_t unit = 0; unit < plan->unit_count; ++unit) {
+		uint32_t status;
+		uint64_t command;
+		uint64_t iotlb;
+		int ret = register32_io->read32(register32_io->private, unit,
+			VTD_REGISTER_GLOBAL_STATUS_OFFSET, &status);
+		if(ret != 0) {
+			*receipt = result;
+			return ret;
+		}
+		if(status & (VTD_GLOBAL_STATUS_TRANSLATION_ENABLED
+				| VTD_GLOBAL_STATUS_QUEUED_INVALIDATION_ENABLED
+				| VTD_GLOBAL_STATUS_INTERRUPT_REMAP_ENABLED)) {
+			result.all_register_engines_idle = false;
+			*receipt = result;
+			return -EBUSY;
+		}
+		ret = register64_io->read64(register64_io->private, unit,
+			VTD_REGISTER_CONTEXT_COMMAND_OFFSET, &command);
+		if(ret != 0) {
+			*receipt = result;
+			return ret;
+		}
+		if(command & VTD_CONTEXT_COMMAND_INVALIDATION_BUSY) {
+			result.all_register_engines_idle = false;
+			*receipt = result;
+			return -EBUSY;
+		}
+		const vtd_unit_profile_t *profile = &plan->units[unit];
+		if(profile->iotlb_register_offset > UINT32_MAX - 8U) {
+			*receipt = result;
+			return -EOVERFLOW;
+		}
+		ret = register64_io->read64(register64_io->private, unit,
+			VTD_REGISTER_IOTLB_COMMAND_OFFSET(profile), &iotlb);
+		if(ret != 0) {
+			*receipt = result;
+			return ret;
+		}
+		if(iotlb & VTD_IOTLB_INVALIDATION_BUSY) {
+			result.all_register_engines_idle = false;
+			*receipt = result;
+			return -EBUSY;
+		}
+		result.unit_checked_mask |= UINT32_C(1) << unit;
+	}
+	*receipt = result;
+	return 0;
+}
 
 static int vtd_production_table_page_allocate(void *private,
 		uintptr_t *out_physical, void **out_virtual) {
