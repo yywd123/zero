@@ -39,8 +39,8 @@
   不再同步调用COM1；普通用户日志必须通过observability IPC。
 - 实现attenuated kernel-log-read capability和sequence/gap语义；由用户态observability service
   读取kernel ring，普通用户日志通过IPC进入该服务，再按配置连接用户态UART/file/network后端。
-- 将COM1收缩为所有build共有的x86 terminal dump transport：正常运行期间kernel不访问；
-  fatal owner先保存primary context并停止其他CPU，再重新初始化COM1，优先输出build ID、
+- 将COM1收缩为所有build共有的x86 terminal dump transport：正常运行期间kernel不初始化、不访问；
+  fatal owner先保存primary context并停止其他CPU，仅在panic/fatal路径中重新初始化COM1，优先输出build ID、
   image base、exception/register和有界stack trace；随后以fatal-safe方式有界打印kernel ring
   尾部及sequence/drop信息，再best-effort输出其他secondary sections。
   第一批stop-first迁移已完成：唯一owner election、`PREPARING/STOPPING/TERMINAL`状态、per-CPU
@@ -107,7 +107,7 @@ implementation contract仍待后续冻结。不得继续扩展现有`device_t`�
 
 状态：Release编排迁移已完成；统一plan graph的进一步泛化、typed日志和长期缓存策略尚未完成。
 
-- 强制长期边界：Make只执行BuildSpec的编译/链接/打包和源码依赖；Python Scaffold独占host侧配置、计划、运行、判断、日志、证据和receipt，guest C/NASM保留target语义oracle。
+- 强制长期边界：日常开发仅使用Make完成基本编译/链接/打包、简单构建变体、简单运行和手动调试；Make不承担自动测试矩阵、复杂故障注入、自动PASS/FAIL判定、测试证据归档或release验收。Python Scaffold明确定位为自动测试框架，独占自动测试的host侧配置、计划、运行、判断、日志、证据和receipt；只有BuildTransaction内部的BuildBackend可以受控调用Make，Check/Debug/Release/Image不得直接或间接调用Make或项目脚本。Debug需要artifact时只能声明并解析BuildTransaction依赖，不能在Debug backend内自行触发Make。guest C/NASM保留target语义oracle。
 
 - 冻结`scaffold.toml`/profile TOML schema；TOML是唯一人工配置源，禁止JSON和TOML并列维护同一配置。
 - 建立`BuildSpec`、`RunSpec`、`ArtifactSet`、`TaskNode`、`ExecutionPlan`和`BuildResult`模型，并为派生JSON固定schema identity。
@@ -119,7 +119,7 @@ implementation contract仍待后续冻结。不得继续扩展现有`device_t`�
 - 2026-08-09 dirty-tree全图acceptance当时除SMP8外均PASS；后续已确认SMP8根因为
   `boot_env_begin()`在EFI栈上的约164 KiB自动对象并完成修复，TCG SMP1/2/4/8、KVM SMP8及
   KVM `host,-vmx` SMP8均已通过。`active-release`首次在Phase4第7轮timeout，精确重放PASS。
-- Repository CheckSpec已迁入`scaffold.toml`并覆盖25个Gate；`./scaffold check repository`和对应plan是唯一聚合入口，`make check-repository-static`已删除。单项`make check-*`继续作为底层检查器。
+- Repository CheckSpec已迁入`scaffold.toml`并覆盖25个Gate；`./scaffold check repository`和对应plan是自动测试框架的聚合入口，`make check-repository-static`已删除。单项Make检查不再作为自动测试聚合入口；日常开发只保留基本构建、简单运行和手动调试所需的Make内容。
 - AHCI mask 8/16/32 marker在当前QEMU拓扑不可达：runner只提供virtio ESP，ICH9 AHCI仅发现port 2 ATAPI并跳过，没有ATA command path。旧Make Gate和shell编排已删除；需在AHCI/storage测试介质提供真实ATA target后以新DebugSpec重建。
 - 旧relocation Gate只生成`EFI/BOOT/BOOTX64.EFI`，缺少当前runner强制要求的integration manifest和runtime payload。旧入口已删除；重建时必须让Relocation BuildResult进入正常ImageSpec。
 - `scaffold image qemu-integration`已提供持久化test boot media；Debug可通过`--image-result`复用并双重校验已有介质。当前FAT32构造明确不可复现且非release，相同输入默认复用，显式`-f`才重建。
@@ -136,6 +136,7 @@ implementation contract仍待后续冻结。不得继续扩展现有`device_t`�
 - 规定同一artifact/profile的并发Build、Debug和staging锁；取消时有界终止子进程组并保留最小失败证据。
 - 设计artifact/BuildResult缓存与保留策略：缓存只按完整identity命中，成功结果可清理，失败和超时结果按证据策略保留。
 - 将production QEMU/Make子进程以及integration剩余ESP/serial/oracle迁入Scaffold统一DebugSession；integration QEMU process-group、timeout QMP quit和TERM/wait/KILL/drain已由Python supervisor接管，terminal reason仍需从shell迁入。
+- 删除自动测试事务中的Make和项目脚本包装边界：Debug的`ensure`不得从Debug backend调用Make，必须通过显式BuildTransaction依赖取得BuildResult；Release production smoke不得直接启动`tools/scaffold/production_runner.py`，必须迁入Scaffold内部backend。外部基础工具（编译器、QEMU、镜像工具、Git读取命令）只能通过受控middleware调用，不能成为项目脚本生命周期owner。
 - 实现`live/on-failure/quiet`统一输出策略和`host/qemu stdout/qemu stderr/serial/qmp/events/result`分离日志通道，禁止runner内部延迟或隐藏输出。
 - `-P`/`--build-policy`和`--output live|on-failure|quiet`已接入，Build/Check/Debug共用Python输出层；下一步拆分qemu stdout/stderr、serial和QMP typed channels。
 - 将所有运行默认值收回TOML ProfileCatalog；Make、shell和ambient environment不得为RunSpec字段补默认值或静默覆盖。
@@ -185,7 +186,7 @@ implementation contract仍待后续冻结。不得继续扩展现有`device_t`�
 
 - 接入kernel boot-critical firmware facts与PCI requester reconciliation完成之后、任何userspace device claim开放
   之前的production activation gate；不得继续依赖待删除的`driver_init_all()`顺序点。
-- 实现trusted PCI requester BME=0 preflight；在table allocation前、table publication后和`GCMD.TE`前分别readback。
+- 实现trusted PCI requester readable/covered preflight；在table allocation前、table publication后和`GCMD.TE`前分别readback。
 - 实现VT-d production register backend、DMA32 table backing、root/context/blocked-root image和writeback。
 - 实现`PREPARING`、`FAULT_COMMITTED`、`ROOT_COMMITTED`、`ACTIVE`、`FATAL_STOP`状态及不可逆ownership receipt。
 - 实现fault register/vector/handler setup、initial drain、unmask、FRCD persist-before-ack和bounded final drain。

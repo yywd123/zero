@@ -8,10 +8,11 @@ kernel console、完成normal logging ring-only迁移、验证用户态发布路
 
 - Console发布受`CONSOLE_SNAPSHOT_CAPACITY`限制，拒绝重复注册；注销时先从registry摘除
   对象，再等待所有active writer pin释放。动态console只有在注销返回后才允许释放。
-- `printk()`和`log_flush()`在持有log ring或console registry的IRQ spinlock时不调用
-  console callback。完整ring回放先在短临界区复制到专用静态buffer，再执行设备I/O。
-- early serial批量callback为整条record共用有限轮询预算。UART永久busy时丢弃剩余内容，
-  不把单字节timeout放大到整条记录；内存ring仍是权威记录。
+- 旧实现中的`printk()`和`log_flush()`曾通过console registry向early serial同步发布；该console
+  抽象已经过时，迁移目标是删除整个发布路径。正常运行期间内核不初始化、不访问COM1，内存ring
+  才是普通kernel日志的唯一记录。
+- early serial只保留fatal/panic终态转储所需的底层传输能力。UART初始化必须位于panic/fatal路径，
+  由唯一fatal owner在停止其他CPU后重新初始化COM1；正常启动路径不得初始化串口。
 - Panic输出不依赖普通log和console锁。当前实现已改为先关闭本地中断、选出唯一fatal
   owner并停止其他已启动CPU；远端NMI只执行per-CPU一次性ACK并halt。owner随后重新初始化
   COM1，输出panic/exception record和结构化stop结果，最后执行debug-exit或halt。
@@ -31,8 +32,8 @@ kernel console、完成normal logging ring-only迁移、验证用户态发布路
 4. 普通用户态日志使用用户态IPC；配置后的串口发布使用用户态UART driver和serial service。
 5. `printk()`format string必须是内核控制的literal。外部字节串只有在有界复制并终止后
    使用`%s`，或在验证长度后使用`%.*s`。
-6. 只有唯一fatal owner可以写COM1。owner先捕获primary context并停止其他CPU，再mask并
-   重新初始化COM1，输出build/image identity、异常信息、寄存器和有界验证的stack trace。
+6. 只有唯一fatal owner可以写COM1。owner先捕获primary context并停止其他CPU，再在panic/fatal
+   路径中mask并重新初始化COM1，输出build/image identity、异常信息、寄存器和有界验证的stack trace。
 7. primary dump完成后，owner在其他secondary section前尝试有界、fatal-safe的kernel ring
    尾部转储，并包含sequence及overwrite/drop信息。损坏或未commit的record只截断该section。
 8. 各secondary dump section相互独立且best-effort。Panic不得获取allocator、scheduler、
@@ -57,8 +58,8 @@ kernel console、完成normal logging ring-only迁移、验证用户态发布路
 
 ## 替代Gate
 
-- [ ] 静态检查：production和integration kernel不存在kernel console注册、snapshot/pinning
-      或正常COM1输出路径。
+- [ ] 静态检查：production和integration kernel不存在kernel console注册、snapshot/pinning、
+      正常COM1输出路径或正常启动期串口初始化。
 - [ ] Host/QEMU检查：`printk()`和授权`DEBUG_WRITE`生成带sequence/source metadata的ring
       record；未授权writer失败，overwrite gap明确可见。
 - [ ] 用户态检查：attenuated reader可以跨logger重启恢复，并通过用户态UART service发布，

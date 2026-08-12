@@ -1,9 +1,18 @@
 # Scaffold 构建、检查与调试框架
 
-本文定义Zero工程入口Scaffold。目标不是建立通用CI平台，而是统一现有Make、静态检查和QEMU调试流程，首先解决
-失败证据难以保留和问题定位依赖临时脚本的问题。
+本文定义Zero的自动测试框架Scaffold。Scaffold不是日常开发入口，也不是项目所有构建、运行和调试工作的唯一入口；它负责
+自动测试所需的复杂构建、运行编排、oracle判断、失败证据和测试结果记录。日常开发统一使用Make：Make负责基本项目构建、
+简单构建变体、简单运行以及手动调试入口（例如QEMU和GDB）。Make不负责自动测试矩阵、复杂故障注入、自动PASS/FAIL判定、
+测试证据归档或release验收。
 
-当前状态：**S1-S3已实现，S4为部分实现，配置驱动的Build/Check/Image/Debug/Release纵切已实现**。Integration Debug已按BuildResult artifact role由Scaffold准备私有EFI/payload/manifest ESP并直接调用既有runner，不再通过Make运行目标。Scaffold已经提供构建、repository check、持久化test boot media、失败目录、runner receipt和serial分析；active、focused、fatal-stop、release GCC/Clang、xAPIC和SMP topology Debug profiles已登记，compiler/build mode进入Build identity。FAT32 ESP image、QEMU进程组、timeout QMP quit、TERM/KILL fallback、serial settle和业务oracle已迁入Python。ReleaseSpec已登记有效acceptance步骤、失效Gate exclusion和clean-tree规则；production私有artifact归档receipt仍待从Make迁移。host stop、all-vCPU寄存器baseline和同进程handler尚未实现。
+Scaffold可以在自动测试内部调用Make产生测试artifact，但这不改变两者边界：Make是日常开发使用的基本构建与手动调试入口，
+Scaffold是自动测试框架。Scaffold不得反向成为日常开发必须经过的包装层。
+
+当前状态：**S1-S3已实现，S4为部分实现，配置驱动的Build/Check/Image/Debug/Release纵切已实现**。已有integration、production smoke和host test的
+Scaffold内部模块；26个repository checker已全部接入Scaffold checker registry并在进程内执行，不再通过旧脚本或Make target间接调度。当前实现已经提供
+BuildResult、repository check聚合、test boot media、失败目录、receipt、serial分析、QEMU生命周期和production artifact绑定；
+条件继承、结构化条件结果和integration test catalog驱动的动态数量已经接入Debug纵切；通用serial record解析、完整派生表达式
+和host unittest catalog仍需完成。host stop、all-vCPU寄存器baseline和同进程handler尚未实现。
 
 ```text
 CONFIRMED   已确认方向，后续实现默认遵守
@@ -13,12 +22,12 @@ DEFERRED    当前纵切不实现，出现真实需求后重新设计
 
 ## 一、三种事务
 
-Scaffold只定义三种标准事务：
+Scaffold只定义标准事务；测试、production smoke和普通QEMU运行不是外部脚本类型，而是DebugTransaction的内置profile backend：
 
 ```text
-BuildTransaction   调用Make产生并验证artifact
-CheckTransaction   检查repository内容
-DebugTransaction   建立运行环境并观察、保存和分析现场
+    BuildTransaction   为自动测试产生并验证artifact
+    CheckTransaction   执行自动测试相关的repository检查
+    DebugTransaction   建立测试运行环境并观察、保存和分析现场
 ```
 
 最终用户入口为：
@@ -28,6 +37,8 @@ DebugTransaction   建立运行环境并观察、保存和分析现场
 ./scaffold check
 ./scaffold debug <profile> [--accel tcg|kvm] [--cpu MODEL] [--smp COUNT]
 ```
+
+上述命令是自动测试和自动验收命令，不是日常开发命令。日常开发使用Make的基本构建、简单运行和手动调试目标。
 
 Debug build policy同时提供`-P ensure|reuse|never`和`--build-policy`完整形式。Build、Check和Debug统一支持
 `--output live|on-failure|quiet`；输出模式只控制终端view，raw log始终保存。
@@ -42,11 +53,18 @@ override；oracle expected count、skip policy和PASS合同不允许从CLI修改
 
 以下方向为`CONFIRMED`：
 
-- `make`继续作为唯一底层构建系统。
-- Make只负责把明确的BuildSpec转换为编译、链接和打包artifact，并维护compiler/source增量依赖。Make不得选择测试profile、
-  补运行默认值、生成运行策略、启动自动化QEMU、判定PASS/FAIL、管理timeout、保存证据或发布receipt。
-- Python Scaffold承担全部host侧事务判断：配置解析、依赖计划、BuildResult复用、RunSpec、manifest/staging、runner生命周期、
-  host oracle聚合、日志、ArtifactSet复核、terminal result和receipt。Shell只能保留尚未迁移的底层工具调用，不能继续作为策略owner。
+- Make继续作为日常开发的基本构建系统，负责把明确的构建输入转换为编译、链接和打包artifact，并维护compiler/source增量依赖。
+  Make保留简单构建变体、简单运行和手动调试入口。Make不得承担自动测试矩阵、复杂故障注入、自动PASS/FAIL判定、测试证据归档
+  或release验收。
+- Python Scaffold承担全部host侧事务判断：配置解析、依赖计划、BuildResult复用、RunSpec、manifest/staging、Session生命周期、
+  host oracle聚合、日志、ArtifactSet复核、terminal result和receipt。自动测试的Check/Debug/Release/Image事务由Scaffold拥有；
+  只有BuildTransaction内部的BuildBackend可以受控调用Make。Check、Debug、Release和Image不得直接或间接调用Make，
+  也不得调用项目shell/Python脚本作为事务实现。Debug需要artifact时只能声明并解析BuildTransaction依赖，不能在Debug backend
+  内自行触发Make。日常开发不需要经过Scaffold。
+- TOML只能声明profile、输入、artifact role、Session类型、数据源和判断条件；不得包含外部命令argv、脚本路径或Make target。
+- `tools/scaffold/`中的模块必须通过Scaffold内部API、registry或middleware调用；把独立Python脚本移动到该目录但仍以子进程执行，
+  不构成迁移，必须杜绝这种伪迁移。外部系统基础工具（如编译器、QEMU、文件系统镜像工具和Git读取命令）可以由受控
+  middleware调用，但项目脚本不得成为事务策略或生命周期owner。
 - Guest内C/NASM测试仍负责target语义oracle和machine event；Python验证其结构化输出、退出类别和证据identity，不能用host文本近似
   替代kernel/userspace内部安全语义。
 - Scaffold使用Python实现，入口为`./scaffold`，代码位于`tools/scaffold/`。
@@ -57,6 +75,8 @@ override；oracle expected count、skip policy和PASS合同不允许从CLI修改
 - QEMU失败处理采用capture-first；分析和用户handler不能发生在最低现场保存之前。
 - Scaffold自身控制参数使用`SCAFFOLD_*`命名空间；QEMU runner和项目测试输入继续使用各自的`ZERO_QEMU_*`、`ZERO_TEST_*`或`ZERO_PRODUCTION_*`命名空间。
 - `SCAFFOLD_TERM_COLOR=auto|always|never`控制编译器诊断颜色；默认只在TTY中启用，日志不注入ANSI控制符。
+- 调试和检查输出以机器解析为第一目标，不以人类可读排版作为稳定接口。每条记录应使用有界、稳定、可分帧的键值或结构化记录；
+  人类摘要只是派生view，不得成为规则唯一输入。
 - S5计划允许Python handler追加特定调查，但当前CLI尚未开放handler；未来handler不属于DebugProfile，也不替换内建失败检测和fallback。
 
 ## 配置、计划与依赖
@@ -71,8 +91,9 @@ human-authored TOML
     -> transaction execution
 ```
 
-人工配置源使用TOML，例如`scaffold.toml`或`tools/scaffold/profiles/*.toml`。TOML声明build profile、debug profile、runner、
-Make变量、artifact、runtime manifest、matrix、timeout和evidence policy；它是唯一人工配置源。
+人工配置源使用TOML，例如`scaffold.toml`或`tools/scaffold/profiles/*.toml`。TOML声明build profile、debug profile、Session类型、
+BuildBackend参数、artifact、runtime manifest、matrix、timeout、数据源和独立判断条件；它是唯一人工配置源。TOML不声明runner argv、
+shell/Python脚本、Make target或任意外部命令。
 
 Scaffold自动生成的plan、BuildResult、CheckResult、DebugResult、receipt和evidence使用规范化JSON，并带有独立schema identity，
 例如`scaffold.plan.v1`和`scaffold.build-result.v1`。JSON是机器交换和identity计算格式，不与TOML并列成为配置源。
@@ -90,12 +111,12 @@ BuildProfile
 Debug profile必须显式声明依赖的build profile。执行时默认`ensure`：按完整Build identity匹配的BuildResult可复用，不匹配或过期时先构建；
 `reuse`和`never`可作为显式调试策略。Debug不得仅因某个旧artifact文件存在就运行，也不得静默使用stale artifact。
 
-Scaffold可以生成受限的`build.mk`或其他Make include fragment，供静态Makefile消费；RunSpec也可以生成私有runtime manifest，
-由Make在ESP copy阶段显式复制，供既有runner最终readback：
+Scaffold可以生成受限的`build.mk`或其他Make include fragment，供BuildBackend消费；RunSpec由Scaffold直接生成私有runtime manifest，
+由Scaffold的Session staging并在启动前readback校验：
 
 ```text
-Scaffold plan -> generated build.mk -> static Makefile -> make
-RunSpec -> private manifest prepare -> Make ESP copy -> runner readback
+Scaffold plan -> generated build.mk -> static Makefile -> BuildBackend -> make
+RunSpec -> private manifest prepare -> Scaffold Session staging -> Session readback
 ```
 
 生成fragment只包含解析后的变量、源/模块清单、artifact路径和必要的generated constants，不生成完整Makefile、不复制
@@ -148,15 +169,14 @@ ProfileCatalog -> normalized BuildSpec/RunSpec -> manifest -> runner readback
 常用运行组合优先登记为profile，避免每次调查重新拼接参数。当前KVM预实机基线为：
 
 ```text
-qemu-kvm-host-smp4
-qemu-kvm-host-smp8
-qemu-kvm-host-no-vmx-smp8
+matrix kvm-topology
+matrix kvm-topology-no-vmx
 ```
 
 只有profile catalog没有覆盖的单变量实验才使用CLI override。例如：
 
 ```sh
-./scaffold debug qemu-topology-smp4 \
+./scaffold debug qemu-topology \
   --accel kvm --cpu host --smp 4 --qemu-timeout 60
 ```
 
@@ -206,6 +226,153 @@ latch original reason
 cleanup或证据追加失败必须进入result，但不能阻止进程回收和剩余原始证据保存。`Makefile run-only`和无watchdog的自动化QEMU入口
 必须删除、迁移或明确隔离为interactive-only。
 
+## 条件命名空间与判定结果
+
+一个profile的成功规则不得写成单个不可分解的oracle大块。每个独立成功条件必须位于自己的命名空间，并拥有稳定的条件ID：
+
+```toml
+[debug.qemu-integration.conditions.ready_marker]
+source = "serial.records"
+parser = "text-records.v1"
+assert = "count == 1"
+record = "test.ready"
+
+[debug.qemu-integration.conditions.test_inventory]
+source = "build.integration-tests"
+parser = "test-catalog.v1"
+assert = "executed == discovered"
+
+[debug.qemu-integration.conditions.payload_identity]
+source = "artifact.runtime-payload"
+parser = "file-identity.v1"
+assert = "declared_sha256 == observed_sha256"
+```
+
+`conditions`的直接子命名空间就是条件ID；条件ID不能重复、不能由脚本路径代替，也不能把多个互不相关的判断隐藏在一个
+`assert`字符串或一个自定义runner中。profile的最终状态由所有条件结果汇总得到：
+
+```text
+PASS       所有条件PASS
+FAIL       至少一个条件FAIL，且完成了可用的观测
+ERROR      条件无法执行、数据源缺失或解析协议错误
+TIMEOUT    Session或条件数据源超时
+INTERRUPTED 用户或host信号中断
+```
+
+失败时必须逐条件报告，而不是只报告一个总oracle错误。每个条件结果至少包含：
+
+```text
+condition_id
+status = PASS|FAIL|ERROR|SKIP
+source
+parser
+assertion
+observed
+expected
+failure_reason
+```
+
+`observed`必须保留规则实际解析出的值；`failure_reason`必须说明是数据缺失、解析失败、值域不满足、派生计算失败还是
+identity不匹配。若多个条件失败，全部条件都必须出现在CheckResult或DebugResult中，并按配置顺序稳定输出。
+
+`SKIP`不能静默等同于`PASS`。每个条件必须声明`required = true|false`，未声明时默认为`true`。非必需条件可以产生
+`SKIP`而不使事务失败；必需条件被跳过时，事务状态为`ERROR`并使用`required condition skipped`原因。终态聚合优先级为
+`INTERRUPTED`、`TIMEOUT`、`ERROR`、`FAIL`、`PASS`；仅当所有必需条件为`PASS`且没有更高优先级事务错误时才是`PASS`。
+条件结果仍可包含`SKIP`，但事务结果必须记录skip policy和被跳过的条件ID。
+
+条件命名空间可以被不同profile复用，但复用的是Scaffold内置condition middleware和parser，不是外部脚本。TOML只组合
+预制条件类型及其声明式参数；不提供任意Python、shell或Make表达式执行能力。
+
+当前内建condition evaluator已实现：`test-catalog.v1`从BuildResult的本次源码catalog读取`discovered_count`，
+`text-records.v1`对稳定serial记录执行有限计数断言，`file-identity.v1`对runner receipt中的payload identity执行一致性断言。
+Debug会把所有条件结果写入最终manifest；一个条件失败不会短路其他条件。必需条件的`ERROR`或`SKIP`使事务进入`ERROR`，
+条件`FAIL`使事务进入`FAIL`，并保留每条条件的实际观测值和失败原因。
+
+Conditions属于profile的可继承声明。`extends`解析完成后，父profile的条件默认全部保留；子profile可以：
+
+- 用同名条件表覆盖父条件中的单个字段，未覆盖字段继续继承。
+- 增加新的条件ID。
+- 将同名条件设为只包含`remove = true`的表，显式删除该条件。
+
+条件合并在profile解析阶段完成，并参与resolved profile identity。继承后的条件按父条件顺序、再按子profile新增顺序稳定
+输出；同名覆盖不改变条件ID顺序。条件删除必须进入profile identity和plan/result，不能被视为未配置。这样一个基础profile可以
+声明通用payload identity、test inventory和lifecycle条件，派生profile只补充自身marker或调整typed参数，而无需复制整个
+判断规则。
+
+条件删除使用标准TOML可表达的显式形式：
+
+```toml
+[debug.child.conditions.inherited]
+remove = true
+```
+
+删除表不得包含其他字段。当前已实现的Debug matrix同样保持有限边界：只接受已声明的integration Debug profile和typed
+参数值，按笛卡尔积顺序执行，不接受任意argv，也不能修改conditions、skip policy或PASS合同。`failure_policy`支持`continue`
+和`fail-fast`。例如：
+
+```toml
+[matrix.topology-smp]
+schema = "scaffold.debug-matrix.v1"
+profile = "qemu-topology"
+execution = "sequential"
+failure_policy = "continue"
+
+[matrix.topology-smp.parameters.qemu_smp]
+type = "u16"
+values = [2, 4, 8]
+```
+
+使用`./scaffold plan debug-matrix topology-smp`查看展开结果，使用`./scaffold debug-matrix topology-smp`执行。每个实例复用现有
+Debug transaction，并保留独立的run结果。
+
+## 机器输出与动态断言
+
+调试输出不以人类可读为目标。稳定接口必须是机器容易解析的、有界、可分帧的ASCII记录或JSONL事件；人类摘要只能从
+结构化结果派生。输出记录应优先表达字段和值，而不是要求消费者匹配整行字符串。例如：
+
+```text
+zero_dump.v1 module_aaa.bbb=ccc count=17
+```
+
+消费者应解析为结构化字段：
+
+```text
+record.kind = zero_dump.v1
+record.fields["module_aaa.bbb"] = "ccc"
+record.fields["count"] = 17
+```
+
+规则尽量不得只匹配字符串字面量。Scaffold parser应先完成record type识别、key/value字段解析和类型转换、重复/未知/越界
+字段拒绝，以及规范化字段集合和identity，然后在规范化数据上执行声明式断言。
+
+预制断言包括但不限于：
+
+- `count == 1`、`count >= 1`、`count == discovered`。
+- 字段之间的关系，例如`end >= begin`、`used <= capacity`。
+- 集合完整性，例如`observed_set == expected_set`或`observed_set subset_of topology_set`。
+- 聚合关系，例如每CPU记录数之和等于总记录数。
+- 范围和单调性，例如计数非负、epoch单调递增、offset不重叠。
+- artifact、payload、manifest、EFI、OVMF和ESP的跨文件identity一致性。
+
+动态数字不得默认与固定常数比较。规则应优先从本次Build、当前RunSpec、测试catalog、artifact metadata或guest输出中
+发现基准，再验证实际关系。例如新增一个unittest后，Scaffold不能继续比较旧的固定成功总数；它必须从本次Build产生的
+unittest catalog、测试注册表或可验证的测试发现阶段得到`discovered_count`，再断言：
+
+```text
+executed_count == discovered_count
+passed_count == discovered_count
+failed_count == 0
+```
+
+如果无法可靠发现基准，条件必须报告`ERROR: reference unavailable`，不能静默退回旧固定数字。任何派生计算都必须记录
+输入字段、运算名称、结果和版本化parser/condition identity，保证失败结果可以复现。
+
+所有事务共用同一组条件结果字段；Build、Check、Image、Debug和Release不得各自定义不可互操作的失败格式。每个事务至少
+写出版本化的`result.json`，包含`schema`、`transaction_id`、`profile_id`、`status`、`conditions`、`artifacts`、`evidence`
+和`identity`。`conditions`是有序数组，元素包含上文规定的条件级字段；没有可用观测时`observed`为结构化缺失值而不是
+任意人类错误文本。`events.jsonl`用于追加式生命周期和条件事件，每行必须包含`schema`、`sequence`、`transaction_id`、
+`event`，以及事件类型要求的字段。stdout/stderr只作为原始证据和诊断view，不是稳定规则接口；退出码由事务status统一映射。
+
 ## 二、BuildTransaction
 
 ```text
@@ -215,8 +382,8 @@ BuildTransaction
     output = terminal summary + artifact existence result
 ```
 
-`BuildProfile`描述compiler、mode、architecture、personality、Make target和受控Make变量。Make继续负责源码依赖、
-增量编译、链接、userspace/guest image和EFI生成。
+`BuildProfile`描述compiler、mode、architecture、personality、逻辑构建输入和artifact roles；它不暴露Make target。具体的
+Make映射和受控变量由Scaffold内部`BuildBackend`决定。Make继续负责源码依赖、增量编译、链接、userspace/guest image和EFI生成。
 
 BuildProfile当前控制：
 
@@ -263,21 +430,23 @@ CheckTransaction
     output = CheckResult
 ```
 
-当前默认repository CheckSpec登记在`scaffold.toml`，Scaffold维护一个显式、
-有顺序的check注册表，每项只描述：
+当前默认repository CheckSpec登记在`scaffold.toml`，Scaffold维护一个显式、有顺序的checker ID注册表。TOML每项只描述：
 
 ```text
 id
-argv
+checker
 timeout
+conditions
 ```
 
-首批check直接调用现有单项Make target，例如`make check-abi-namespace`、`make check-integration-layout`和
-`make check-production-includes`，避免复制底层脚本参数。Scaffold默认顺序执行全部check；一项`FAIL`或`ERROR`不短路
-后续项，最终一次性汇总结果和完整finding。每项输出稳定的进度、退出码、持续时间、原始日志和单项重跑命令。
+每个checker由Scaffold内部注册表解析并执行，不能通过Make target、shell脚本或Python子进程间接执行。checker可以使用
+受控的SourceReader、SemanticScanner、ArtifactResolver、BuildGraph和ConditionEvaluator middleware。Scaffold默认顺序
+执行全部check；一项`FAIL`或`ERROR`不短路后续项，最终一次性汇总结果和完整finding。每项输出稳定的checker ID、条件结果、
+持续时间和结构化重跑描述。
 
-`./scaffold check repository`和`./scaffold plan check repository`是唯一聚合入口，旧`make check-repository-static`target已删除。
-注册项可以从单项Make target迁移为直接调用检查器，稳定check ID保持不变。
+`./scaffold check repository`和`./scaffold plan check repository`是自动测试框架的repository检查聚合入口，旧
+`make check-repository-static`target已删除；这不是日常开发入口。
+稳定check ID必须在迁移前后保持不变，但其实现只能是Scaffold内部checker callable；迁移完成后Makefile不再提供对应check规则。
 
 Check事务不读debug run目录、不构建artifact、不启动QEMU。需要artifact的`check-lto`、release artifact和
 reproducibility验证属于Build步骤。`scaffold release milestone`按TOML ReleaseSpec顺序执行Host Debug、Build、QEMU Debug、
@@ -290,7 +459,7 @@ shell matrix、archive脚本和`milestone-snapshot`target已删除。
 ```text
 DebugTransaction
     input  = DebugProfile + current build/runtime environment
-    owner  = existing shell runner + Scaffold wrapper
+    owner  = Scaffold DebugSession + registered backend/middleware
     output = DebugResult + optional failure evidence directory
 ```
 
@@ -313,9 +482,9 @@ panic/fatal=`7`；profile记录期望类别，未知状态单独报告为backend
 
 ### 4.2 DebugSession
 
-当前Scaffold integration profiles中Python helper已拥有FAT32 ESP image构造、QEMU进程组、timeout QMP quit、TERM/KILL fallback、
-serial settle、completion/fatal-stop协议和业务oracle；shell runner仍拥有source ESP snapshot和最终artifact复核。release矩阵
-统一无条件调用Python oracle，不再保留shell oracle fallback。后续DebugSession继续接管：
+目标架构中DebugSession拥有FAT32 ESP staging、QEMU进程组、timeout/QMP、TERM/KILL fallback、serial settle、
+completion/fatal-stop协议、业务oracle和artifact复核。当前迁移状态仍有部分Python helper通过旧shell runner包装这些能力；
+这只是过渡实现，不改变最终owner，也不允许新增依赖。后续DebugSession必须直接接管：
 
 - QEMU进程组、实际argv和退出原因。
 - 从byte 0开始的serial唯一reader和持续落盘。
@@ -550,22 +719,25 @@ tools/scaffold/
     qmp.py
 ```
 
-不预建DAG、plugin、middleware、RPC、cache或生成系统。
+不预建通用plugin、RPC、cache或生成系统。只实现少量受控、内建、类型化的registry和middleware：BuildBackend、checker、
+Session、parser和condition evaluator；它们不能执行任意命令，也不能成为TOML可编程扩展点。
 
 实施顺序：
 
 ```text
 S0  inventory现有Make profile、runner、marker和输出
 S1  scaffold build production-generic
-S2  scaffold check：显式注册、顺序执行所有现有单项check
-S3  scaffold debug：先为两个现有QEMU runner增加失败保留开关，Scaffold包装并持久化run目录
+S2  scaffold check：显式注册并由内部checker registry顺序执行所有repository check，删除Make check target依赖
+S3  scaffold debug：由DebugSession直接拥有QEMU生命周期、serial/QMP、staging和条件评估，持久化run目录
 S4  panic/timeout baseline：硬deadline；VM存活时all-vCPU registers；panic caller帧解析
 S5  可选同进程handler和两次run比较
 ```
 
-S3当前通过`ZERO_QEMU_PRESERVE_DIR`和`ZERO_QEMU_RECEIPT_DIR`让shell runner原子发布失败证据和runner receipt；这两个
-变量属于QEMU runner契约，不属于Scaffold自身命名空间。后续DebugSession接管QEMU唯一reader后再删除wrapper，不要求S3
-立即重写成熟runner的全部oracle。
+当前S3过渡实现仍通过`ZERO_QEMU_PRESERVE_DIR`和`ZERO_QEMU_RECEIPT_DIR`让旧shell runner发布失败证据和runner receipt；
+这两个变量属于待删除的兼容层，不属于最终Scaffold契约。S3完成标准是删除该wrapper，并由DebugSession直接拥有唯一reader、
+生命周期和receipt发布；不得把过渡变量继续扩展到新的profile。当前Release production smoke仍有直接启动
+`tools/scaffold/production_runner.py`的路径，Debug的`ensure`仍在调用Build模块后落到Make；二者均未满足上述硬边界，必须迁移
+为Scaffold内部backend和显式BuildTransaction依赖后，才能删除本节workaround。
 
 S0-S3构成当前可用纵切，S4的离线解析能力可用于分析但不等同于host forensic baseline。Interactive、双向内核协议、framed LOG和高级snapshot均不阻塞当前Scaffold投入使用；进入S4剩余实现前必须先把QEMU/QMP owner从shell runner迁移到`DebugSession`。
 

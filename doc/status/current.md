@@ -106,7 +106,7 @@
   BSP清除write、保留execute，并向所有`CPU_STARTED` CPU失效低地址及高半alias TLB entry。
 - Scaffold Integration Debug现支持`--accel`、`--cpu`、`--smp`和`--qemu-timeout` typed override；
   显式值进入`run_overrides`、resolved RunSpec identity和rerun argv，非integration runner拒绝覆盖。常用KVM
-  预实机组合已登记为`qemu-kvm-host-smp4`、`qemu-kvm-host-smp8`和`qemu-kvm-host-no-vmx-smp8`。
+  预实机组合已登记为`kvm-topology`和`kvm-topology-no-vmx`两个matrix。
 - 普通xAPIC ICR transaction现在以本CPU IRQ-disable边界覆盖旧pending等待、ICR high/low写入和本次完成等待。硬件IRQ
   unregister后的vector与IRQ entry在本次启动中永久quarantine；从未成功安装route的reservation才允许cancel回收，避免
   LAPIC IRR/ISR中的旧delivery跨epoch命中新handler。动态vector容量耗尽明确返回`-ENOSPC`。
@@ -123,16 +123,17 @@
 - 正常`printk`输出现在按逻辑行添加固定宽度的启动后单调时间戳`[    0.000000] `；同一未换行逻辑行的
   多次调用不会重复插入前缀，多行调用则逐行标记。`debug_msg`不再隐式追加换行，与`printk`语义一致，调用方
   必须显式提供`\n`。QEMU runner只在completion和skip行解析前剥离严格时间戳前缀，marker唯一性和字段检查不变。
-- 正常early serial console在端口完成loopback验证并注册后可靠等待每个字节的THRE，不再因host调度延迟在行中间
-  静默截断；panic/fatal emergency serial仍按整条记录共享固定预算，保持异常路径的总执行时间有界。
+- 历史early serial console曾在端口完成loopback验证并注册后可靠等待每个字节的THRE，不再因host调度延迟在行中间
+  静默截断；该正常运行期路径现属于待删除债务。panic/fatal emergency serial仍按整条记录共享固定预算，保持异常路径
+  的总执行时间有界。
 - QEMU integration以直接`file` chardev作为唯一权威COM1 sink，退出并确认文件稳定后再回放到host终端；不再依赖
   `stdio` chardev的`logfile`镜像，避免退出边界的尾字节重复或丢失污染completion解析。
 - production ready smoke同样使用唯一`file` chardev，并在剥离严格格式时间戳后执行原有exact marker计数；generic与
   q35-acceptance personality的marker隔离要求不变。
-- 上述console注册、同步COM1输出和serial marker oracle是**当前实现事实及待迁移债务**，不再是长期架构。
+- 上述console注册、同步COM1输出、正常启动期串口初始化和serial marker oracle是**当前实现事实及待迁移债务**，不再是长期架构。
   已确认目标见`doc/roadmap/principles.md`和`doc/roadmap/observability.md`：删除kernel console，
   `printk`/受限`DEBUG_WRITE`只写kernel ring；正常串口发布由用户态UART与observability service负责；
-  COM1只在不可恢复终态由唯一fatal owner停止其他CPU后接管，用于所有build的primary/secondary dump。
+  COM1只在不可恢复终态由唯一fatal owner停止其他CPU后，在panic/fatal路径重新初始化并接管，用于所有build的primary/secondary dump。
 - Fatal COM1迁移第一批已经实现：APIC stop不再写串口，fatal state使用`PREPARING -> STOPPING ->
   TERMINAL`发布；远端NMI通过per-CPU CAS至多ACK一次并直接halt。panic、普通CPL0 exception和
   IST fatal入口都在任何串口输出前选owner并停止远端，owner随后重新初始化COM1。普通exception

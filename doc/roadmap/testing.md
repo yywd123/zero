@@ -253,11 +253,12 @@ runner请求的SMP数量，并保留`-no-reboot`，防止AP triple fault重启�
 - 受控panic/fatal-stop使用独立预期status和marker；它不能计入普通integration PASS。
 - host timeout、局部guest deadline、未来global guest watchdog、kernel panic和普通assert failure必须分别记录，不能统一写成“QEMU失败”。
 
-以上serial completion是当前实现事实，不是长期kernel COM1契约。console cleanup必须把证据
+以上serial completion是当前测试实现事实，不是长期kernel COM1契约。console cleanup必须把证据
 拆成独立typed channel：普通completion使用debug-exit配套的结构化target/runner receipt；
 kernel records通过capability-protected reader或配置后的用户态日志服务观察；用户态UART
-输出证明driver/service数据面；COM1 kernel字节只允许表示terminal fatal dump。迁移完成前，
-当前serial oracle继续作为基线，但不得据此保留正常kernel COM1输出。
+输出证明driver/service数据面；COM1 kernel字节只允许表示terminal fatal dump，且COM1只能在
+panic/fatal路径由唯一owner初始化并接管。迁移完成前，当前serial oracle继续作为基线，但不得据此
+保留正常kernel COM1初始化或输出。
 
 ### 8. 长压测与失败处理
 

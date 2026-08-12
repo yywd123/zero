@@ -99,7 +99,8 @@ callback backend、多态device interface或动态lifecycle时，先问它是否
   成通用子系统。
 
 当前代表性cleanup是删除kernel console：正常`printk`只写diagnostic ring，用户态服务负责
-发布；COM1只在不可恢复终态由唯一fatal owner停止其他CPU后接管并执行最小dump。
+发布；正常运行期间kernel不初始化、不访问COM1。COM1只在不可恢复终态由唯一fatal owner停止其他CPU后，
+在panic/fatal路径中重新初始化并接管，执行最小dump。
 
 ---
 
@@ -114,7 +115,8 @@ Gate——你在低谷时会跳过它。
 2. 有没有更便宜的方式（单项 `make check-*` 而不是新复合入口）？
 3. 半年后我不看文档还能解释它为什么存在吗？
 
-当前格局是：Make 只做编译/链接/单项 Gate；Scaffold 做编排、判断、证据和归档。
+当前格局是：Make 服务日常开发，只做基本编译/链接/打包、简单构建变体、简单运行和手动调试；
+Scaffold 是自动测试框架，负责自动测试编排、判断、证据和归档。
 往任何一边塞不属于它的职责，都会让"删什么"变模糊。
 
 ---
