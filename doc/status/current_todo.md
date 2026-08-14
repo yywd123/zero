@@ -205,7 +205,7 @@ implementation contract仍待后续冻结。不得继续扩展现有`device_t`�
 
 ### Phase 7 / Stage 1：VT-d deny-all activation
 
-状态：**production路径已部分接入，但未通过Stage 1 acceptance；当前代码、boot evidence和runner oracle不一致。**
+状态：**Stage 1A authority/evidence主干已接入并通过Host/artifact验证；production QEMU acceptance受既有启动超时阻塞，Stage 1仍未验收。**
 
 已接入但尚未验收：
 
@@ -214,15 +214,24 @@ implementation contract仍待后续冻结。不得继续扩展现有`device_t`�
 - `RTADDR/SRTP`、WBF、global context/IOTLB invalidation、`TE/TES`命令与轮询；
 - 现有Host测试覆盖上述若干纯逻辑事务和失败注入，但不是冻结Stage 1状态机、ownership或production Gate的完整矩阵。
 
-下一有界工作包为**Stage 1A：activation authority与evidence对齐**：
+Stage 1A已完成的部分：
 
-- 隔离capability-only与deny-all运行lane；capability-only lane保持零VT-d写入，只有显式deny-all profile进入activation。
-- 实现`PREPARING -> FAULT_COMMITTED -> ROOT_COMMITTED -> ACTIVE/FATAL_STOP`runtime authority、commit masks、
-  不可变activation/fatal receipt和exactly-once `fatal_claim`；commit后的失败不得普通返回或释放硬件引用资源。
-- 在首次fault寄存器写入前验证冻结的fault-event reset tuple；补齐三次requester readback的receipt/generation记录，并使
-  root、invalidation、`TE/TES` completion evidence来自实际readback。
-- 让boot dump发布实际runtime state，删除activation后仍报告`capability-only/translation=disabled`的矛盾；增加独立
-  `production-vtd-deny-all` Scaffold profile、strict oracle和artifact/source Gate。
+- capability-only与deny-all由`VTD_DENY_ALL_ACTIVATION=0|1`、独立object variant和独立Scaffold build/debug profile隔离；
+  capability-only artifact不调用activation。
+- 已实现独立runtime authority、seqcount receipt、fault/root/TE attempted/commit masks和exactly-once fatal claim；callback内
+  Host断言证明fault unmask与`RTADDR`前commit已发布，commit后失败进入`FATAL_STOP`并保留硬件引用资源。
+- root `RTPS`后再次readback `RTADDR`，`TES`执行双次readback；boot dump按authority/receipt输出真实runtime state，strict
+  production oracle要求active receipt并拒绝`capability-only`或`translation=disabled`跨lane证据。
+- GCC generic与deny-all BuildTransaction均PASS；Host为`45/45`，Scaffold unit tests为`133/133`。
+
+Stage 1A剩余有界工作：
+
+- 在首次fault寄存器写入前验证冻结的fault-event reset tuple；补齐三次requester readback的receipt/generation记录，并验证
+  context/IOTLB invalidation actual granularity。
+- 修复或重新基线化production EFI QEMU启动阻塞。当前候选与隔离commit `1f75000`的generic smoke均只出现OVMF启动行、
+  无内核串口并在60秒超时；在既有generic smoke恢复前，不得将deny-all smoke失败归因于VT-d或宣称其通过。
+- production QEMU恢复后运行`production-vtd-deny-all-smoke`，要求`ACTIVE`、全部commit/readback mask完整、无fatal/quarantine，
+  同时复验generic capability-only lane保持translation disabled。
 - Stage 1A只接受无fault的deny-all activation happy path及其失败矩阵；完整`FSTS/FRI/PPF/PFO`稳定drain、
   `FECTL.IP`/APIC quiet、final drain和双epoch真实fault delivery作为后续Stage 1B，Stage 1B闭合前Stage 1整体仍为未验收。
 - Stage 1期间继续不发布AHCI，不开放DMA/pin/IOVA、allowing domain、requester attach或userspace DMA claim。

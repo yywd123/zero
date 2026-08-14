@@ -142,6 +142,10 @@ void boot_dump_print(void) {
 		const dmar_topology_t *dmar = dmar_runtime_topology();
 		const dmar_capability_snapshot_t *capabilities =
 			dmar_runtime_capabilities();
+		vtd_activation_receipt_t activation;
+		vtd_runtime_state_t runtime = vtd_runtime_state();
+		bool active = runtime == VTD_RUNTIME_ACTIVE
+			&& vtd_runtime_activation_receipt_read(&activation) == 0;
 		printk("boot_dump.v1 guest.dmar parsed=1 haw=%u flags=%02x "
 			"drhds=%u rmrrs=%u proof_supported=%u\n",
 			dmar->host_address_width, dmar->flags, dmar->drhd_count,
@@ -150,15 +154,46 @@ void boot_dump_print(void) {
 			const dmar_drhd_capability_t *unit = &capabilities->drhds[i];
 			printk("boot_dump.v1 guest.vtd_unit index=%lu segment=%04x "
 				"register_base=%016lx ver=%08x cap=%016lx ecap=%016lx "
-				"translation_enabled=0\n", i, unit->segment,
+				"translation_enabled=%u\n", i, unit->segment,
 				unit->register_base, unit->version, unit->capability,
-				unit->extended_capability);
+				unit->extended_capability,
+				active && (activation.final_translation_enabled_mask & BIT(i)));
 		}
-		printk("boot_dump.v1 guest.iommu implementation=capability-only "
-			"units=%u translation=disabled interrupt_remapping=unsupported\n",
-			capabilities->drhd_count);
+		if(active)
+			printk("boot_dump.v1 guest.iommu implementation=deny-all "
+				"state=active units=%u translation=enabled "
+				"fault_ready=%08x root_committed=%08x root_readback=%08x "
+				"tes=%08x final_tes=%08x interrupt_remapping=unsupported\n",
+				capabilities->drhd_count, activation.fault_ready_mask,
+				activation.root_committed_mask,
+				activation.root_installed_mask,
+				activation.translation_enabled_mask,
+				activation.final_translation_enabled_mask);
+		else
+			printk("boot_dump.v1 guest.iommu implementation=capability-only "
+				"state=%u units=%u translation=disabled "
+				"interrupt_remapping=unsupported\n", runtime,
+				capabilities->drhd_count);
+		if(active)
+			printk("boot_dump.v1 guest.vtd_receipt state=active "
+				"fault_attempted=%08x fault_ready=%08x "
+				"root_committed=%08x root_installed=%08x "
+				"te_command=%08x te_first=%08x te_final=%08x quarantine=%u\n",
+				activation.fault_unmask_attempted_mask,
+				activation.fault_ready_mask,
+				activation.root_committed_mask,
+				activation.root_installed_mask,
+				activation.translation_command_mask,
+				activation.translation_enabled_mask,
+				activation.final_translation_enabled_mask,
+				activation.quarantine_required);
 		const vtd_activation_plan_t *plan = vtd_runtime_activation_plan();
-		if(plan)
+		if(plan && active)
+			printk("boot_dump.v1 guest.vtd_plan state=active mode=legacy "
+				"units=%u requesters=%u blocked_pages_per_unit=%u "
+				"translation=enabled\n", plan->unit_count,
+				plan->requester_count, VTD_BLOCKED_TABLE_PAGES);
+		else if(plan)
 			printk("boot_dump.v1 guest.vtd_plan state=ready mode=legacy "
 				"units=%u requesters=%u blocked_pages_per_unit=%u "
 				"translation=disabled\n", plan->unit_count,

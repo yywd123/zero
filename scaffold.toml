@@ -95,6 +95,18 @@ artifacts = [
   { role = "production-init", path = "{object_dir}/src/arch/x86_64/bin/production_init.bin" },
 ]
 
+[build.production-vtd-deny-all]
+personality = "production"
+make_target = "all"
+make_vars = { PRODUCTION_INIT_PROFILE = "generic", VTD_DENY_ALL_ACTIVATION = "1" }
+validation = ["lto", "efi-reproducible"]
+release_validation = ["release-artifacts"]
+artifacts = [
+  { role = "symbols", path = "{object_dir}/libzero.so" },
+  { role = "efi", path = "{object_dir}/zero.efi" },
+  { role = "production-init", path = "{object_dir}/src/arch/x86_64/bin/production_init.bin" },
+]
+
 [build.integration]
 personality = "integration"
 make_target = "all"
@@ -318,6 +330,15 @@ build_policy = "ensure"
 timeout_seconds = 1800
 ovmf_path = "./OVMF_CODE_4M.fd"
 environment = { PRODUCTION_INIT_PROFILE = "device-acceptance", ZERO_PRODUCTION_REQUIRE_DMAR_TOPOLOGY = "1" }
+
+[debug.production-vtd-deny-all-smoke]
+kind = "production-smoke"
+backend = "production-efi-ready"
+build = "production-vtd-deny-all"
+build_policy = "ensure"
+timeout_seconds = 1800
+ovmf_path = "./OVMF_CODE_4M.fd"
+environment = { ZERO_PRODUCTION_REQUIRE_VTD_DENY_ALL = "1" }
 
 [debug.host-registry-backend]
 kind = "host"

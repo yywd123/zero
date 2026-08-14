@@ -65,7 +65,8 @@ def run(ovmf: Path, efi: Path, expected_hash: str, profile: str) -> int:
     if actual_hash != expected_hash:
         raise ValueError(f"production EFI hash mismatch: expected={expected_hash} artifact={actual_hash}")
     expected_devices = 1 if profile == "device-acceptance" else 0
-    dmar = os.environ.get("ZERO_PRODUCTION_REQUIRE_DMAR_TOPOLOGY") == "1"
+    deny_all = os.environ.get("ZERO_PRODUCTION_REQUIRE_VTD_DENY_ALL") == "1"
+    dmar = deny_all or os.environ.get("ZERO_PRODUCTION_REQUIRE_DMAR_TOPOLOGY") == "1"
     adapter = os.environ.get("ZERO_PRODUCTION_ADAPTER_REGRESSION") == "1"
     accel = os.environ.get("ZERO_QEMU_ACCEL", "tcg")
     cpu = os.environ.get("ZERO_QEMU_CPU", "max")
@@ -137,10 +138,31 @@ def run(ovmf: Path, efi: Path, expected_hash: str, profile: str) -> int:
             raise RuntimeError("production EFI device marker mismatch")
         if _count(serial, "zero: unauthorized child debug marker") != 0:
             raise RuntimeError("production EFI unauthorized child marker appeared")
-        if dmar and not all(token in serial.read_text(errors="replace") for token in (
-                "guest.dmar parsed=1", "guest.iommu implementation=capability-only",
-                "guest.vtd_unit index=0", "guest.vtd_plan state=ready", "guest.cache line_bytes=")):
-            raise RuntimeError("production EFI VT-d boot dump mismatch")
+        if dmar:
+            serial_text = serial.read_text(errors="replace")
+            required_vtd = (
+                "guest.dmar parsed=1",
+                "guest.iommu implementation=deny-all state=active" if deny_all
+                    else "guest.iommu implementation=capability-only",
+                "translation=enabled" if deny_all else "translation=disabled",
+                "guest.vtd_unit index=0",
+                "guest.vtd_plan state=active" if deny_all else "guest.vtd_plan state=ready",
+                "guest.cache line_bytes=",
+            )
+            if not all(token in serial_text for token in required_vtd):
+                raise RuntimeError("production EFI VT-d boot dump mismatch")
+            if deny_all:
+                required_receipt = (
+                    "guest.vtd_receipt state=active",
+                    "fault_attempted=00000001 fault_ready=00000001",
+                    "root_committed=00000001 root_installed=00000001",
+                    "te_command=00000001 te_first=00000001 te_final=00000001 quarantine=0",
+                )
+                if not all(token in serial_text for token in required_receipt):
+                    raise RuntimeError("production EFI deny-all receipt mismatch")
+                if "translation=disabled" in serial_text \
+                        or "implementation=capability-only" in serial_text:
+                    raise RuntimeError("production EFI deny-all evidence crossed lane boundary")
         quit_qemu(qmp, timeout=3)
         try:
             process.wait(timeout=10)
@@ -167,6 +189,7 @@ def run(ovmf: Path, efi: Path, expected_hash: str, profile: str) -> int:
             if not (run_dir / "runner-receipt.txt").exists():
                 (run_dir / "runner-receipt.txt").write_text(
                     "schema=scaffold.runner.v1\nkind=production\nprofile=" + profile + "\n"
+                    f"oracle={'vtd-deny-all' if deny_all else 'capability-only'}\n"
                     f"run_spec_identity={os.environ.get('SCAFFOLD_RUN_SPEC_IDENTITY', 'legacy-unbound')}\n"
                     f"artifact_set_identity={os.environ.get('SCAFFOLD_ARTIFACT_SET_IDENTITY', 'legacy-unbound')}\n"
                     f"ovmf_path={ovmf}\novmf_sha256={common.sha256_file(ovmf)}\n"

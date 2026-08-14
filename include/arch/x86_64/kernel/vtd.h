@@ -128,15 +128,40 @@ typedef struct vtd_activation_backend {
 } vtd_activation_backend_t;
 
 typedef struct vtd_activation_receipt {
+	uint64_t topology_generation;
 	uint8_t unit_count;
+	int first_error;
+	uint32_t fault_unmask_attempted_mask;
 	uint32_t fault_ready_mask;
+	uint32_t root_committed_mask;
 	uint32_t root_installed_mask;
 	uint32_t write_buffer_flushed_mask;
 	uint32_t context_invalidated_mask;
 	uint32_t iotlb_invalidated_mask;
+	uint32_t translation_command_mask;
 	uint32_t translation_enabled_mask;
+	uint32_t final_translation_enabled_mask;
 	bool quarantine_required;
 } vtd_activation_receipt_t;
+
+typedef enum vtd_runtime_state {
+	VTD_RUNTIME_UNAVAILABLE,
+	VTD_RUNTIME_PLAN_READY,
+	VTD_RUNTIME_PREPARING,
+	VTD_RUNTIME_FAULT_COMMITTED,
+	VTD_RUNTIME_ROOT_COMMITTED,
+	VTD_RUNTIME_ACTIVE,
+	VTD_RUNTIME_FAILED_PRE_ROOT,
+	VTD_RUNTIME_FATAL_STOP,
+} vtd_runtime_state_t;
+
+typedef struct vtd_activation_authority {
+	volatile uint32_t state;
+	volatile uint32_t fatal_claim;
+	volatile uint32_t receipt_writer;
+	volatile uint64_t receipt_sequence;
+	vtd_activation_receipt_t receipt;
+} vtd_activation_authority_t;
 
 typedef struct vtd_fault_record {
 	uint64_t sequence;
@@ -243,9 +268,13 @@ typedef struct vtd_fault_readiness_receipt {
 	uint32_t masked_mask;
 	uint32_t vector_allocated_mask;
 	uint32_t handler_registered_mask;
+	uint32_t msi_program_attempted_mask;
 	uint32_t msi_programmed_mask;
+	uint32_t msi_remasked_mask;
 	uint32_t initial_drain_mask;
+	uint32_t unmask_attempted_mask;
 	uint32_t unmasked_mask;
+	uint32_t remasked_mask;
 	uint32_t post_drain_mask;
 	uint32_t vector_retired_mask;
 	uint8_t vectors[DMAR_MAX_DRHDS];
@@ -320,6 +349,7 @@ int vtd_activate_published_tables(const vtd_activation_plan_t *plan,
 	const vtd_table_storage_t *storage,
 	const vtd_table_publication_t *publication,
 	const vtd_activation_backend_t *backend,
+	vtd_activation_authority_t *authority,
 	vtd_activation_receipt_t *receipt);
 void vtd_fault_log_init(vtd_fault_log_t *log);
 int vtd_fault_decode(uint64_t raw_low, uint64_t raw_high,
@@ -339,6 +369,7 @@ int vtd_fault_drain_legacy(vtd_fault_log_t *log,
 	vtd_fault_drain_receipt_t *receipt);
 int vtd_fault_readiness_prepare(const vtd_activation_plan_t *plan,
 	const vtd_fault_readiness_backend_t *backend,
+	vtd_activation_authority_t *authority,
 	vtd_fault_readiness_receipt_t *receipt);
 int vtd_fault_msi_build(uint32_t apic_id, uint8_t vector,
 	vtd_fault_msi_t *msi);
@@ -357,3 +388,13 @@ void vtd_runtime_plan(const dmar_topology_t *topology,
 	const pci_topology_view_t *pci);
 const vtd_activation_plan_t *vtd_runtime_activation_plan(void);
 vtd_plan_state_t vtd_runtime_plan_state(void);
+void vtd_activation_authority_init(vtd_activation_authority_t *authority,
+	const vtd_activation_plan_t *plan);
+int vtd_activation_authority_begin(vtd_activation_authority_t *authority);
+vtd_runtime_state_t vtd_activation_authority_state(
+	const vtd_activation_authority_t *authority);
+int vtd_activation_authority_receipt_read(
+	const vtd_activation_authority_t *authority,
+	vtd_activation_receipt_t *receipt);
+vtd_runtime_state_t vtd_runtime_state(void);
+int vtd_runtime_activation_receipt_read(vtd_activation_receipt_t *receipt);

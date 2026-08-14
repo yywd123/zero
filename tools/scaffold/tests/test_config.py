@@ -83,6 +83,19 @@ class ConfigTests(unittest.TestCase):
         )
         self.assertIn("release-artifacts", generic["release_validation"])
 
+    def test_vtd_deny_all_profile_is_artifact_isolated(self) -> None:
+        generic = config.build_profile("production-generic")
+        deny_all = config.build_profile("production-vtd-deny-all")
+        self.assertNotIn("VTD_DENY_ALL_ACTIVATION", generic.get("make_vars", {}))
+        self.assertEqual(deny_all["make_vars"]["VTD_DENY_ALL_ACTIVATION"], "1")
+        self.assertNotEqual(
+            config.profile_identity("build", "production-generic"),
+            config.profile_identity("build", "production-vtd-deny-all"),
+        )
+        debug = config.debug_profile("production-vtd-deny-all-smoke")
+        self.assertEqual(debug["build"], "production-vtd-deny-all")
+        self.assertEqual(debug["environment"]["ZERO_PRODUCTION_REQUIRE_VTD_DENY_ALL"], "1")
+
     def test_release_has_no_raw_command_steps(self) -> None:
         release = config.release_profile("milestone")
         self.assertNotIn("command", {step["kind"] for step in release["steps"]})

@@ -42,6 +42,7 @@ def _write_makefile(
         "objcopy=$(OBJCOPY)",
         "production_init=$(PRODUCTION_INIT_BIN)",
         "production_init_profile=$(PRODUCTION_INIT_PROFILE)",
+        "vtd_deny_all_activation=$(VTD_DENY_ALL_ACTIVATION)",
         "registry_broker_elf=$(REGISTRY_BROKER_ELF)",
         "smoke_supervisor_elf=$(RING3_SMOKE_SUPERVISOR_ELF)",
         "smoke_supervisor_bin=$(RING3_SMOKE_SUPERVISOR_BIN)",
@@ -106,6 +107,7 @@ def identity_for(profile: str, cc: str = "gcc", mode: str = "debug") -> str:
         "CXX": "clang++" if "clang" in cc else "g++",
         "PRODUCTION_INIT_PROFILE": "generic",
         "QEMU_INTEGRATION_TEST": "0",
+        "VTD_DENY_ALL_ACTIVATION": "0",
     }
     make_variables.update({str(key): str(value) for key, value in configured_vars.items()})
     return common.value_identity({
@@ -148,6 +150,7 @@ def run(argument : argparse.Namespace) -> int:
         "CXX": "clang++" if toolchain == "clang" else "g++",
         "PRODUCTION_INIT_PROFILE": "generic",
         "QEMU_INTEGRATION_TEST": "0",
+        "VTD_DENY_ALL_ACTIVATION": "0",
     }
     make_variables.update({str(key): str(value) for key, value in configured_vars.items()})
     build_identity = identity_for(profile, cc, mode)

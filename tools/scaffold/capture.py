@@ -26,7 +26,7 @@ RECEIPT_REQUIRED = {
     },
     "production": {
         "schema", "kind", "run_spec_identity", "artifact_set_identity",
-        "profile", "ovmf_path", "ovmf_sha256", "efi_path", "efi_sha256",
+        "profile", "oracle", "ovmf_path", "ovmf_sha256", "efi_path", "efi_sha256",
         "private_esp_efi", "private_esp_sha256", "qemu_version", "qemu_accel", "qemu_cpu",
         "qemu_smp", "timeout_seconds",
     },

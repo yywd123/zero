@@ -7,10 +7,13 @@ from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 
-from capture import ReceiptError, read_receipt
+from capture import RECEIPT_REQUIRED, ReceiptError, read_receipt
 
 
 class ReceiptTests(unittest.TestCase):
+    def test_production_receipt_requires_oracle_identity(self) -> None:
+        self.assertIn("oracle", RECEIPT_REQUIRED["production"])
+
     def test_rejects_duplicate_key(self) -> None:
         with tempfile.TemporaryDirectory() as directory:
             path = Path(directory) / "receipt.txt"

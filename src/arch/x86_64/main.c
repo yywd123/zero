@@ -159,7 +159,7 @@ restore_interrupts:
 	show_mem_usage("post acpi_load_namespace");
 
 	acpi_discover_devices();
-#ifndef ZERO_HOST_TEST
+#if defined(VTD_DENY_ALL_ACTIVATION) && !defined(ZERO_HOST_TEST)
 	const vtd_activation_plan_t *vtd_plan = vtd_runtime_activation_plan();
 	const dmar_register_windows_t *vtd_windows = dmar_runtime_register_windows();
 	int vtd_activation_ret = (!vtd_plan || !vtd_windows) ? -EINVAL

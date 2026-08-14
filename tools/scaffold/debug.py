@@ -25,6 +25,7 @@ DEBUG_ENV_KEYS = (
     "ZERO_TEST_SEED", "ZERO_TEST_ITERATIONS", "ZERO_TEST_INJECT",
     "ZERO_QEMU_TEST_PROFILE", "ZERO_QEMU_TERMINAL_POLICY", "ZERO_QEMU_EXPECTED_TEST_COUNT",
     "ZERO_PRODUCTION_ADAPTER_REGRESSION", "ZERO_PRODUCTION_REQUIRE_DMAR_TOPOLOGY",
+    "ZERO_PRODUCTION_REQUIRE_VTD_DENY_ALL",
 )
 
 def register_cli_argparser(subcommands) -> None:
@@ -330,7 +331,7 @@ def run(argument : argparse.Namespace) -> int:
         environment["ZERO_SYMBOL_PATH"] = str(symbols)
         environment["ZERO_LAUNCH_GDB_ON_FAULT"] = "1" if launch_gdb else "0"
         command = ["internal", backend]
-    elif profile in ("production-efi-ready-smoke", "production-device-efi-ready-smoke"):
+    elif backend == "production-efi-ready":
         if build_result_path is None or not build_result_path.is_file():
             print("debug: production staging requires a matching BuildResult")
             return 1
@@ -347,6 +348,12 @@ def run(argument : argparse.Namespace) -> int:
             return 1
         command = ["internal", backend]
         environment["ZERO_SYMBOL_PATH"] = str(symbols)
+        artifact_set = [
+            {"role": item["role"], "sha256": item["sha256"], "bytes": item["bytes"]}
+            for item in build_result["artifacts"]
+        ]
+        environment["SCAFFOLD_ARTIFACT_SET_IDENTITY"] = common.value_identity(
+            sorted(artifact_set, key=lambda item: str(item["role"])))
     environment["ZERO_QEMU_PRESERVE_DIR"] = str(evidence_dir)
     receipt_dir = result_dir / "runner-receipt"
     environment["ZERO_QEMU_RECEIPT_DIR"] = str(receipt_dir)
@@ -428,7 +435,8 @@ def run(argument : argparse.Namespace) -> int:
     except OSError as error:
         manifest.update(status="ERROR", finished_at=common.utc_now(), launch_error=str(error))
         common.write_json(result_dir / "manifest.json", manifest)
-        print(f"debug: could not launch {command[0]}: {error}")
+        launch_target = command[0] if command else backend
+        print(f"debug: could not launch {launch_target}: {error}")
         common.print_result_path(result_dir)
         return 1
 

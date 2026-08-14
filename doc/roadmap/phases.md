@@ -336,19 +336,17 @@ Phase 7保留`device.md`的D1-D2 epoch 1实施事实；但任何userspace device
 Phase 7不包含动态bundle resolver、hotplug生态或stable promotion；这些必须在provider graph、Catalog reset和通用
 `INTERRUPT_EVENT`闭合后由独立contract推进，不再沿用D4/D5 driver-framework阶段名。
 
-当前Stage 1已超出只读capability-only增量：代码包含production DMA32 blocked tables、cache writeback、register whitelist、
-requester/engine preflight、fault MSI基础接线、root/context/IOTLB命令和`TE/TES`轮询，并已从boot路径调用activation。
-该状态只能称为**partially connected**，不能称为accepted activation。
+当前Stage 1A已建立独立activation authority、seqcount receipt、fault/root/TE commit masks和exactly-once fatal claim；
+capability-only与deny-all由构建变量、object variant和Scaffold profile隔离，boot dump与strict oracle已按实际runtime state对齐。
+Host覆盖同一authority从fault readiness续接到`ACTIVE`及commit前后失败矩阵，generic与deny-all artifact均可独立构建。
 
-当前实现与权威证据仍有明确错位：boot dump和runner继续要求`implementation=capability-only translation=disabled`，没有独立
-deny-all或真实fault-delivery Scaffold Gate；冻结合同中的runtime authority/receipt、commit后fatal ownership、fault reset tuple、
-完整`FSTS`稳定drain、`FECTL.IP`/APIC quiet、final drain和invalidation actual-granularity证明尚未完成。因此不得把当前代码
-接线外推为production DMA containment、blocked-domain acceptance或userspace DMA claim开放。
+该状态仍只能称为**Stage 1A部分闭合**，不能称为accepted activation。fault reset tuple、第三次requester复核及generation receipt、
+完整`FSTS`稳定drain、`FECTL.IP`/APIC quiet、final drain和invalidation actual-granularity证明尚未完成；production QEMU候选与
+隔离`1f75000`基线还共同存在OVMF启动后无内核串口的60秒超时，deny-all happy path尚无QEMU PASS证据。因此不得把当前代码
+外推为production DMA containment、blocked-domain acceptance或userspace DMA claim开放。
 
-下一有界包为**Stage 1A：activation authority与evidence对齐**。它只负责隔离capability-only/deny-all lane，闭合
-`PREPARING/FAULT_COMMITTED/ROOT_COMMITTED/ACTIVE/FATAL_STOP`及receipt/fatal-claim语义，使boot dump反映实际readback，
-并建立无fault deny-all happy-path及失败矩阵的Host/production QEMU Gate。完整fault-status稳定drain和双epoch真实fault delivery
-留在Stage 1B；Stage 1B通过前Stage 1整体保持未验收。
+下一有界包继续完成Stage 1A剩余readback/receipt与QEMU Gate；随后Stage 1B闭合fault-status稳定drain和双epoch真实fault
+delivery。Stage 1B通过前Stage 1整体保持未验收。
 
 Stage 1完成后才进入首个DMA consumer所需的DMA object、4 KiB pin accounting、direction、IOVA、requester attach/block和
 AHCI只读service；无IOMMU时继续拒绝claim，不提供`TRUSTED_UNISOLATED` fallback。

@@ -31,6 +31,7 @@ static uint16_t preflight_pci_commands[PCI_TOPOLOGY_MAX_DEVICES];
 static uint32_t preflight_status[DMAR_MAX_DRHDS];
 static uint64_t preflight_context_command[DMAR_MAX_DRHDS];
 static uint64_t preflight_iotlb_command[DMAR_MAX_DRHDS];
+static vtd_activation_authority_t *activation_authority;
 
 static int preflight_pci_read(void *private, uint16_t segment, uint8_t bus,
 		uint8_t device, uint8_t function, uint16_t *command) {
@@ -217,6 +218,13 @@ static int activation_event(uint8_t phase, size_t unit) {
 
 static int activation_fault_ready(void *private, size_t unit) {
 	(void)private;
+	vtd_activation_receipt_t receipt;
+	if(vtd_activation_authority_state(activation_authority)
+			!= VTD_RUNTIME_FAULT_COMMITTED
+			|| vtd_activation_authority_receipt_read(activation_authority,
+				&receipt) != 0
+			|| !(receipt.fault_unmask_attempted_mask & BIT(unit)))
+		return -EPERM;
 	return activation_event(0, unit);
 }
 
@@ -224,6 +232,13 @@ static int activation_install_root(void *private, size_t unit,
 	uintptr_t root_physical) {
 	const vtd_table_storage_t *storage = private;
 	if(root_physical != storage->physical[unit][0]) return -EINVAL;
+	vtd_activation_receipt_t receipt;
+	if(vtd_activation_authority_state(activation_authority)
+			!= VTD_RUNTIME_ROOT_COMMITTED
+			|| vtd_activation_authority_receipt_read(activation_authority,
+				&receipt) != 0
+			|| !(receipt.root_committed_mask & BIT(unit)))
+		return -EPERM;
 	return activation_event(1, unit);
 }
 
@@ -535,38 +550,46 @@ bool vtd_test(void) {
 		.private = &storage,
 	};
 	vtd_activation_receipt_t activation_receipt;
+	vtd_activation_authority_t authority;
+	vtd_activation_authority_init(&authority, &plan);
+	activation_authority = &authority;
 	activation_event_count = 0;
 	activation_fail_event = -1;
 	TEST_CHECK(vtd_activate_published_tables(&plan, &storage, &publication,
-		&activation_backend, &activation_receipt) == 0);
-	TEST_CHECK(activation_event_count == 15
-		&& activation_receipt.fault_ready_mask == 0x3
-		&& activation_receipt.root_installed_mask == 0x3
-		&& activation_receipt.write_buffer_flushed_mask == 0x3
-		&& activation_receipt.context_invalidated_mask == 0x3
-		&& activation_receipt.iotlb_invalidated_mask == 0x3
-		&& activation_receipt.translation_enabled_mask == 0x3
-		&& !activation_receipt.quarantine_required);
-	for(size_t phase = 0; phase < 5; ++phase)
-		for(size_t unit = 0; unit < 2; ++unit)
-			TEST_CHECK(activation_events[phase * 2 + unit]
-				== phase * 8 + unit);
-	TEST_CHECK(activation_events[10] == 56
-		&& activation_events[11] == 40
-		&& activation_events[12] == 41
-		&& activation_events[13] == 48
-		&& activation_events[14] == 49);
+		&activation_backend, &authority, &activation_receipt) == 0);
+	TEST_CHECK(activation_event_count == 17);
+	TEST_CHECK(vtd_activation_authority_state(&authority) == VTD_RUNTIME_ACTIVE);
+	TEST_CHECK(activation_receipt.fault_unmask_attempted_mask == 0x3);
+	TEST_CHECK(activation_receipt.fault_ready_mask == 0x3);
+	TEST_CHECK(activation_receipt.root_committed_mask == 0x3);
+	TEST_CHECK(activation_receipt.root_installed_mask == 0x3);
+	TEST_CHECK(activation_receipt.write_buffer_flushed_mask == 0x3);
+	TEST_CHECK(activation_receipt.context_invalidated_mask == 0x3);
+	TEST_CHECK(activation_receipt.iotlb_invalidated_mask == 0x3);
+	TEST_CHECK(activation_receipt.translation_command_mask == 0x3);
+	TEST_CHECK(activation_receipt.translation_enabled_mask == 0x3);
+	TEST_CHECK(activation_receipt.final_translation_enabled_mask == 0x3);
+	TEST_CHECK(!activation_receipt.quarantine_required);
+	const uint8_t expected_activation_events[] = {
+		0, 1, 8, 9, 16, 17, 24, 25, 32, 33, 56, 40, 41, 48, 49, 48, 49,
+	};
+	TEST_CHECK(memcmp(activation_events, expected_activation_events,
+		sizeof(expected_activation_events)) == 0);
+	vtd_activation_authority_init(&authority, &plan);
 	activation_event_count = 0;
 	activation_fail_event = 5;
 	TEST_CHECK(vtd_activate_published_tables(&plan, &storage, &publication,
-		&activation_backend, &activation_receipt) == -EIO);
+		&activation_backend, &authority, &activation_receipt) == -EIO);
 	TEST_CHECK(activation_receipt.fault_ready_mask == 0x3
+		&& activation_receipt.root_committed_mask == 0x3
 		&& activation_receipt.root_installed_mask == 0x3
 		&& activation_receipt.write_buffer_flushed_mask == 0x1
 		&& activation_receipt.context_invalidated_mask == 0
 		&& activation_receipt.iotlb_invalidated_mask == 0
 		&& activation_receipt.translation_enabled_mask == 0
-		&& activation_receipt.quarantine_required);
+		&& activation_receipt.quarantine_required
+		&& vtd_activation_authority_state(&authority)
+			== VTD_RUNTIME_FATAL_STOP);
 	activation_fail_event = -1;
 	vtd_fault_log_t fault_log;
 	vtd_fault_log_init(&fault_log);
@@ -651,10 +674,11 @@ bool vtd_test(void) {
 		.retire_vector = readiness_retire,
 	};
 	vtd_fault_readiness_receipt_t readiness_receipt;
+	vtd_activation_authority_init(&authority, &plan);
 	readiness_event_count = 0;
 	readiness_fail_event = -1;
 	TEST_CHECK(vtd_fault_readiness_prepare(&plan, &readiness_backend,
-		&readiness_receipt) == 0);
+		&authority, &readiness_receipt) == 0);
 	TEST_CHECK(readiness_receipt.masked_mask == 0x3
 		&& readiness_receipt.vector_allocated_mask == 0x3
 		&& readiness_receipt.handler_registered_mask == 0x3
@@ -663,24 +687,61 @@ bool vtd_test(void) {
 		&& readiness_receipt.unmasked_mask == 0x3
 		&& readiness_receipt.post_drain_mask == 0x3
 		&& !readiness_receipt.quarantine_required
-		&& readiness_event_count == 14);
+		&& readiness_event_count == 14
+		&& vtd_activation_authority_state(&authority)
+			== VTD_RUNTIME_FAULT_COMMITTED);
+	const uint8_t expected_readiness_events[] = {
+		0, 1, 8, 9, 16, 17, 24, 25, 32, 33, 40, 41, 72, 73,
+	};
+	TEST_CHECK(memcmp(readiness_events, expected_readiness_events,
+		sizeof(expected_readiness_events)) == 0);
+	activation_event_count = 0;
+	activation_fail_event = -1;
+	activation_authority = &authority;
+	TEST_CHECK(vtd_activate_published_tables(&plan, &storage, &publication,
+		&activation_backend, &authority, &activation_receipt) == 0);
+	TEST_CHECK(vtd_activation_authority_state(&authority) == VTD_RUNTIME_ACTIVE
+		&& activation_receipt.fault_unmask_attempted_mask == 0x3
+		&& activation_receipt.final_translation_enabled_mask == 0x3);
+	vtd_activation_authority_init(&authority, &plan);
 	readiness_event_count = 0;
-	readiness_fail_event = 8;
+	readiness_fail_event = 6;
 	TEST_CHECK(vtd_fault_readiness_prepare(&plan, &readiness_backend,
-		&readiness_receipt) == -EIO);
-	TEST_CHECK(readiness_receipt.unmasked_mask == 0
+		&authority, &readiness_receipt) == -EIO);
+	TEST_CHECK(readiness_receipt.msi_program_attempted_mask == 0x1
+		&& readiness_receipt.msi_programmed_mask == 0
+		&& readiness_receipt.msi_remasked_mask == 0x1
 		&& readiness_receipt.vector_allocated_mask == 0
 		&& readiness_receipt.handler_registered_mask == 0
 		&& readiness_receipt.vector_retired_mask == 0x1
-		&& !readiness_receipt.quarantine_required);
+		&& !readiness_receipt.quarantine_required
+		&& vtd_activation_authority_state(&authority)
+			== VTD_RUNTIME_FAILED_PRE_ROOT);
+	vtd_activation_authority_init(&authority, &plan);
+	readiness_event_count = 0;
+	readiness_fail_event = 8;
+	TEST_CHECK(vtd_fault_readiness_prepare(&plan, &readiness_backend,
+		&authority, &readiness_receipt) == -EIO);
+	TEST_CHECK(readiness_receipt.unmasked_mask == 0
+		&& readiness_receipt.vector_allocated_mask == 0
+		&& readiness_receipt.handler_registered_mask == 0
+		&& readiness_receipt.vector_retired_mask == 0x3
+		&& !readiness_receipt.quarantine_required
+		&& vtd_activation_authority_state(&authority)
+			== VTD_RUNTIME_FAILED_PRE_ROOT);
+	vtd_activation_authority_init(&authority, &plan);
 	readiness_event_count = 0;
 	readiness_fail_event = 10;
 	TEST_CHECK(vtd_fault_readiness_prepare(&plan, &readiness_backend,
-		&readiness_receipt) == -EIO);
+		&authority, &readiness_receipt) == -EIO);
 	TEST_CHECK(readiness_receipt.unmasked_mask == 0
 		&& readiness_receipt.vector_allocated_mask == 0x3
 		&& readiness_receipt.handler_registered_mask == 0x3
-		&& readiness_receipt.quarantine_required);
+		&& readiness_receipt.unmask_attempted_mask == 0x1
+		&& readiness_receipt.remasked_mask == 0x1
+		&& readiness_receipt.quarantine_required
+		&& vtd_activation_authority_state(&authority)
+			== VTD_RUNTIME_FATAL_STOP);
 	readiness_fail_event = -1;
 	vtd_fault_msi_t fault_msi;
 	TEST_CHECK(vtd_fault_msi_build(3, 0x40, &fault_msi) == 0);
