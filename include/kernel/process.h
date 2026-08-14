@@ -99,6 +99,8 @@ struct process {
 	uint64_t audit_cookie;
 	/* Set only while an unpublished kernel bootstrap process is constructed. */
 	bool bootstrap_debug_write_authorized;
+	/* Production bootstrap init death is a terminal kernel failure. */
+	bool production_init_root;
 	/* Integration-only authority; process creation never inherits it. */
 	bool integration_smoke_child_factory_authorized;
 	bool process_charge_held;

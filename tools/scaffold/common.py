@@ -202,6 +202,9 @@ def run_command(
     execution_timeout: float | None = None,
     termination_timeout: float = 2.0,
     timeout_handler: Callable[[], None] | None = None,
+    start_new_session: bool = True,
+    process_group: int | None = None,
+    foreground_terminal: bool = False,
 ) -> CommandResult:
     if output_mode is None:
         output_mode = "live" if echo else "quiet"
@@ -221,8 +224,13 @@ def run_command(
         env=child_env,
         stdout=subprocess.PIPE,
         stderr=subprocess.STDOUT,
-        start_new_session=True,
+        start_new_session=start_new_session,
+        process_group=process_group,
     )
+    terminal_fd = sys.stdin.fileno() if foreground_terminal and sys.stdin.isatty() else None
+    original_foreground = os.tcgetpgrp(terminal_fd) if terminal_fd is not None else None
+    if terminal_fd is not None:
+        _set_terminal_foreground(terminal_fd, process.pid)
     timed_out = False
     assert process.stdout is not None
     selector = selectors.DefaultSelector()
@@ -284,6 +292,8 @@ def run_command(
         _drain_bounded(process.stdout, log, echo_live, 1.0)
         raise
     finally:
+        if terminal_fd is not None and original_foreground is not None:
+            _set_terminal_foreground(terminal_fd, original_foreground)
         if log is not None:
             log.close()
         selector.close()
@@ -302,6 +312,14 @@ def run_command(
         duration_seconds=round(time.monotonic() - started, 3),
         timed_out=timed_out,
     )
+
+
+def _set_terminal_foreground(fd: int, process_group: int) -> None:
+    previous = signal.signal(signal.SIGTTOU, signal.SIG_IGN)
+    try:
+        os.tcsetpgrp(fd, process_group)
+    finally:
+        signal.signal(signal.SIGTTOU, previous)
 
 
 def _signal_process_group(process: subprocess.Popen[bytes], sig: signal.Signals) -> None:

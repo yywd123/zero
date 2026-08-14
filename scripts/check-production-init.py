@@ -15,7 +15,7 @@ elf = pathlib.Path(sys.argv[1])
 binary = pathlib.Path(sys.argv[2])
 profile = sys.argv[3]
 adapter_inject_mask = int(sys.argv[4], 0) if len(sys.argv) == 5 else 0
-if profile not in ("generic", "q35-acceptance"):
+if profile not in ("generic", "device-acceptance"):
     fail(f"unknown profile {profile}")
 program_headers = subprocess.check_output(
     ["readelf", "-W", "-l", str(elf)], text=True
@@ -108,7 +108,7 @@ device_markers = (
     b"zero: production experimental COM2 driver READY verified\n",
     b"zero: production experimental COM2 serial service verified\n",
 )
-expected_device_markers = 1 if profile == "q35-acceptance" else 0
+expected_device_markers = 1 if profile == "device-acceptance" else 0
 for marker in device_markers:
     if flat.count(marker) != expected_device_markers:
         fail(f"profile {profile} has invalid device acceptance marker count")
@@ -120,17 +120,17 @@ for marker, bit in adapter_markers:
     expected = 1 if adapter_inject_mask & bit else 0
     if flat.count(marker) != expected:
         fail(f"profile {profile} has invalid adapter injection marker count")
-q35_symbols = (
+device_symbols = (
 	"production_experimental_com2_child_start",
 )
-for symbol in q35_symbols:
+for symbol in device_symbols:
     present = any(
         len(fields := line.split()) >= 8
         and fields[6] != "UND" and fields[7] == symbol
         for line in symbols.splitlines()
     )
-    if present != (profile == "q35-acceptance"):
-        fail(f"profile {profile} has invalid q35 symbol {symbol}")
+    if present != (profile == "device-acceptance"):
+        fail(f"profile {profile} has invalid device acceptance symbol {symbol}")
 if b"zero: production phase5 synthetic" in flat:
 	fail("flat binary still contains superseded synthetic Device marker")
 if flat.count(b"zero: unauthorized child debug marker\n") != 1:

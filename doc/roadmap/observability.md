@@ -43,11 +43,16 @@
 - syscall interception attach、rights grant、rewrite/emulate/deny、timeout、server death和detach属于敏感
   audit event；默认record只保存identity、action和result，不记录完整register参数或用户内存内容。
 - syscall、IPC、fault、process exit和service restart通过 debug ID/generation关联。
+- process exit还必须记录 lifetime-scope cascade 的 root identity、generation、受影响 descendants
+  数量和是否存在未收敛 cleanup debt；普通 child 不得因 parent 退出而静默存活。
 - audit记录 grant、renew、expire、revoke、detach和失败结果。
 
-## Panic
+## Terminal Dump
 
 - 所有build都保留x86 COM1 terminal dump能力，但正常运行期间内核不访问或拥有COM1。
+- `panic`、未处理CPL0 exception、nested fatal、integration `pass`和integration首个`fail`
+  都是typed terminal reason；它们通过同一不可返回的terminal owner路径停止系统并导出证据，
+  只有reason和对应primary section不同。
 - 首个panic、未处理CPL0 exception或nested fatal通过原子election成为唯一fatal owner；其他
   CPU通过NMI stop protocol保存最小静态现场、发布ACK并停止，不写串口。
 - owner先保存本CPU primary context，再停止其他已启动CPU；只有进入不可恢复且绝不返回
@@ -58,16 +63,18 @@
   固定深度和跨度上限；任何检查失败立即结束trace。
 - 符号解析不进入fatal path。dump输出原始地址和image-relative offset，使用exact build ID
   对应的未剥离ELF离线符号化。
-- primary dump完成后，owner默认尝试有界打印kernel ring尾部，包括record sequence和
-  overwrite/drop摘要；ring读取必须lock-free或使用fatal-safe snapshot，遇到未commit、越界或
-  损坏record立即截断该section。随后才可best-effort尝试其他CPU现场、scheduler、页表、
+- primary dump完成后，owner尽可能导出当前bounded kernel ring中全部可用字节，包括record
+  sequence和overwrite/drop摘要；ring读取必须lock-free或使用fatal-safe snapshot，遇到未commit、
+  越界或损坏record立即截断该section。容量不足时不为保留某个marker而继续运行；后续日志不
+  具有已证明的因果价值。随后才可best-effort尝试其他CPU现场、scheduler、页表、
   allocator或模块摘要。每个secondary section独立、有界、可跳过，不能阻止最终halt。
 - panic路径不依赖普通allocator、scheduler、用户服务、设备栈、日志锁或对象遍历。COM1
   永久busy或不存在时有界放弃输出并继续terminal halt。
-- integration mode只有在primary dump尝试完成后才写debug-exit panic code；普通boot进入
-  明确halt/reboot policy。terminal seizure不可撤销，不恢复调度或用户态。
+- integration mode只有在terminal dump尝试完成后才写typed debug-exit code；普通boot进入
+  明确halt/reboot policy。terminal seizure不可撤销，不恢复调度或用户态。测试失败必须在
+  首个失败点进入`test-fail` terminal reason，不继续执行可能被前置故障污染的后续测试。
 - Fatal dump使用versioned envelope，但envelope版本不替代模块版本。panic/exception/IST、
-  stack、CPU stop、kernel ring和后续module summary都必须在自身record中携带独立schema
+  stack、CPU stop、kernel ring、test result和后续module summary都必须在自身record中携带独立schema
   identity与version；新增或升级一个section不能迫使其他section同步升级。Host parser按模块
   分别检查唯一begin/end、版本和有界字段，未知可选section可以保留原始证据但不能冒充已解析。
 

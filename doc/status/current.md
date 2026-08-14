@@ -106,7 +106,7 @@
   BSP清除write、保留execute，并向所有`CPU_STARTED` CPU失效低地址及高半alias TLB entry。
 - Scaffold Integration Debug现支持`--accel`、`--cpu`、`--smp`和`--qemu-timeout` typed override；
   显式值进入`run_overrides`、resolved RunSpec identity和rerun argv，非integration runner拒绝覆盖。常用KVM
-  预实机组合已登记为`kvm-topology`和`kvm-topology-no-vmx`两个matrix。
+  预实机组合已合并到`topology` matrix，可按accel、CPU feature和SMP因素过滤。
 - 普通xAPIC ICR transaction现在以本CPU IRQ-disable边界覆盖旧pending等待、ICR high/low写入和本次完成等待。硬件IRQ
   unregister后的vector与IRQ entry在本次启动中永久quarantine；从未成功安装route的reservation才允许cancel回收，避免
   LAPIC IRR/ISR中的旧delivery跨epoch命中新handler。动态vector容量耗尽明确返回`-ENOSPC`。
@@ -114,7 +114,7 @@
   loaded image内，首轮重定位后再与Loaded Image protocol的base/size交叉检查。GCC与Clang的正常启动及ImageBase=0
   relocation runtime均有SMP4 QEMU证据。
 - 默认production init profile现为`generic`，artifact不包含Experimental Device Catalog、COM2/VGA marker或child payload；
-  `q35-acceptance`是独立构建/运行personality，继续验证Catalog、COM2 PIO/IRQ和Bochs VGA MMIO claim lifecycle。profile已
+  `device-acceptance`是独立构建/运行personality，继续验证Catalog、COM2 PIO/IRQ和Bochs VGA MMIO claim lifecycle。profile已
   编入`OBJ_VARIANT`、config stamp、artifact checker和production smoke合同。
 - waitset blocked thread death测试发现并关闭了真实lookup-reference泄漏：blocking syscall将lookup owner交给
   wait operation context，正常返回与thread death共用释放路径。后续UART U1、wait token release竞态修复及日志可靠性
@@ -129,7 +129,7 @@
 - QEMU integration以直接`file` chardev作为唯一权威COM1 sink，退出并确认文件稳定后再回放到host终端；不再依赖
   `stdio` chardev的`logfile`镜像，避免退出边界的尾字节重复或丢失污染completion解析。
 - production ready smoke同样使用唯一`file` chardev，并在剥离严格格式时间戳后执行原有exact marker计数；generic与
-  q35-acceptance personality的marker隔离要求不变。
+  device-acceptance personality的marker隔离要求不变；QEMU machine本身统一使用q35。
 - 上述console注册、同步COM1输出和正常启动期串口初始化已删除；serial marker oracle仍是**当前测试实现事实及待迁移债务**，不再是长期架构。
   已确认目标见`doc/roadmap/principles.md`和`doc/roadmap/observability.md`：删除kernel console，
   `printk`/受限`DEBUG_WRITE`只写kernel ring；正常串口发布由用户态UART与observability service负责；
@@ -141,11 +141,19 @@
   marker各恰好一次。Release四核、partial-AP x2APIC/xAPIC及普通xAPIC路径均已通过。
 - Fatal dump现按模块独立版本化：`envelope.v1`包裹`panic/exception/ist.v1`、`stack.v1`、
   `stop.v1`和`ring.v1`，Scaffold fatal oracle要求各关键section恰好一个begin/end。panic与普通
-  kernel exception在current thread、BSP bootstrap或IST已知stack bounds内执行最多32帧、单帧
-  跨度不超过4 KiB的frame-pointer回溯；BSP guarded stack已发布到per-CPU状态。当前byte ring
-  使用odd/even commit generation及原子byte access，fatal reader不取`log_lock`，稳定时将最后
-  4 KiB按hex编码并附带commit、total bytes、rotation metadata；遇到active writer或generation
-  变化只标记section不可用。Fatal stop为每个目标发布per-CPU target bit，只有定向目标能计入ACK。
+   kernel exception在current thread、BSP bootstrap或IST已知stack bounds内执行最多32帧、单帧
+   跨度不超过4 KiB的frame-pointer回溯；BSP guarded stack已发布到per-CPU状态。当前byte ring
+   使用odd/even commit generation及原子byte access，terminal reader不取`log_lock`，稳定时将当前
+   bounded ring容量按hex编码并附带commit、total bytes、rotation metadata；遇到active writer或generation
+   变化只标记section不可用。Fatal stop为每个目标发布per-CPU target bit，只有定向目标能计入ACK。
+
+- QEMU integration的正常`pass/fail`终点现复用terminal owner机制：停止其他CPU、接管COM1、输出
+  `zero.dump.envelope.v1 reason=test-pass|test-fail`、`zero.dump.test.v1`、stop及32 KiB ring，
+  然后写debug-exit。Scaffold只把COM1作为物理dump输入，并从解码后的ring验证completion和required
+  marker；production EFI ready smoke的failure路径已简化为：受保护的bootstrap init通过现有
+  `DEBUG_WRITE`写ring后退出，kernel识别其首次死亡并触发统一panic terminal dump，runner发现
+  typed envelope后QMP收尾并保留dump。成功路径仍由常驻init和host QMP quit完成，完整
+  pass terminal迁移需等待completion contract冻结，具体步骤与完成判据见`doc/roadmap/testing.md`第8.1节。
 
 - 项目仍处于 pre-production 打地基阶段，尚未承诺正式原生 ABI 兼容。已确认允许跨 Phase 3、Phase 4
   和 Phase 5 激进重置 syscall、rights、object type、descriptor、handle workflow 和 runtime API，以安全、
@@ -166,18 +174,20 @@
 - Phase 5 Device V1 已标为 `SUPERSEDED` 的实验检查点。Experimental Device epoch 1现已实现
   Catalog/Scan/View、Proposal/Receipt、atomic claim commit、typed PIO/MMIO/IRQ authority和production Catalog
   bootstrap；旧实现、synthetic payload和独立回归lane均已物理退役，历史基线只保留在ABI checkpoint。
-- D2 capability-only批次在既有DMAR topology proof上，对全部DRHD建立kernel-private UC direct-map并只读`VER`、`CAP`、
-  `ECAP`和`GSTS`；只有全部unit观测`GSTS.TES=0`才事务化发布snapshot和`capability-only`机器证据，失败则明确记录
-  `capability-rejected/translation=unknown`。源码Gate禁止该路径
-  出现VT-d寄存器写，并继续锁定AHCI prepare为`-ENOTSUP`、production不发布AHCI。DMA、blocked domain、requester attach、
-  context/IOTLB invalidation、fault handling和bus-master authority仍未实现。独立`run-production-vtd-capability-smoke`在KVM/QEMU
-  `intel-iommu`、39-bit HAW、interrupt remapping关闭的配置下验证逐unit capability和`translation=disabled`，并继续完成generic
-  production ready；旧`run-production-dmar-topology-smoke`只作为该Gate别名保留。
-- VT-d capability interpretation现已独立于DMAR parser：纯逻辑plan选择legacy 39/48-bit AGAW，要求coherent table walk、
-  全局无RMRR、全部枚举PCI requester唯一归属，并冻结每unit 1张root、256张context和1张全零second-level root的全RID
-  blocked布局。x86现通过synthetic CPUID选择`CLWB > CLFLUSHOPT > CLFLUSH`，以overflow-safe range和前后`SFENCE`
-  提供table cache writeback，BSP发布方法且AP验证兼容。当前QEMU 9.2.1虽为`ECAP.C=0`，但`cpu=max`提供writeback，故
-  `vtd_plan state=ready`；该plan仍不分配页面、不写VT-d寄存器，也不代表blocked domain已经建立。
+- VT-d Stage 1当前为**部分接入、尚未验收**。既有DMAR topology proof、逐unit capability snapshot、legacy AGAW解释、
+  RMRR拒绝、全部枚举PCI requester唯一DRHD归属和全RID blocked table plan仍已实现。当前代码还已接入production DMA32
+  table allocator、root/context/zero-permission blocked-root image及cache writeback、受白名单约束的production register I/O、
+  requester与command-engine preflight、fault vector/handler/MSI基础路径，以及`RTADDR/SRTP`、WBF、global context/IOTLB
+  invalidation、`GCMD.TE`和`GSTS.TES`轮询；boot路径在设备发布、scheduler和userspace启动前调用
+  `vtd_runtime_activate_deny_all()`。
+- 上述接线不构成Stage 1 acceptance或DMA containment证据。冻结合同要求的独立
+  `PREPARING/FAULT_COMMITTED/ROOT_COMMITTED/ACTIVE/FATAL_STOP` authority、不可变activation/fatal receipt、
+  exactly-once `fatal_claim`、fault-event reset tuple、完整`FSTS/FRI/PPF/PFO`稳定drain、`FECTL.IP`与final-drain证明、
+  invalidation actual-granularity/readback及commit后资源保留语义尚未闭合。
+- 当前证据面与代码不一致：boot dump和production runner仍按`implementation=capability-only translation=disabled`判定，
+  Scaffold没有独立deny-all activation/fault-delivery Gate；同时production调用点会直接尝试activation，未保持capability-only
+  lane与deny-all lane隔离。因此当前不得宣称translation已被权威验证为enabled，不得开放AHCI、DMA/pin/IOVA、requester
+  attach或userspace DMA claim。
 - 已物理退役无production consumer的`ipcbuf`和`wqueue`原型、专属integration suite及旧scheduler condition-list
   wait/cancel字段和API。Blocking thread现在只允许通过引用计数的`wait_operation`关联；memory sharing只使用
    capability-backed memory object/slice路径。现有原型整改archive不作为active机制，待foundation cleanup确认无证据保留需求后删除。
@@ -213,7 +223,8 @@
   certified reclaim。动态范围提供64个vector，active profile每轮完成4个COM2 IRQ route生命周期，因此权威active长压测
   上限为16轮；源码Gate从vector范围和claim调用点验证该预算，并锁定Make与target默认值不能越界。此前默认100轮在seed `1`、
   TCG、SMP4、inject `0`越过预算后panic `test: active device commit failed`并以debug-exit status `7`退出；单轮aggregate
-  `54/54`和active Device focused `3/3`均通过，说明这是跨轮vector预算缺陷而非随机flake。默认值现已降为16；在实现
+  当时54项表的`54/54`和active Device focused `3/3`均通过，说明这是跨轮vector预算缺陷而非随机flake。Bochs VGA
+  lane退役后当前表为51项、focused profile为2项。默认值现已降为16；在实现
   certified reclaim前不得恢复100轮或通过时间延迟、测试后门复用vector。修正后的无参数默认Gate已以seed `1`、TCG、
   SMP4、inject `0`完成`864/864`，pages `136/136`。
 - Reaper/account：process finalizer内部work尚未按mapping/capability quantum真正受budget限制；resource account最后release
@@ -323,6 +334,11 @@ ACTIVE -> DRAINING -> QUIESCENT -> DEAD
 
 ## 当前限制
 
+- 通用 process lifetime scope 尚未实现：当前 kernel 没有默认 parent/child scope、异步
+  descendant termination cascade 或 detach/adopt ABI。当前 userspace supervisor 的 orphan
+  reconcile 只恢复显式 spawn transaction ownership，不能防止普通应用退出后其 child 继续运行。
+  目标契约是父死子死，只有显式转移到新的 supervisor/service scope 后 child 才能存活；
+  production init 退出则直接 panic。
 - memory object metadata 当前最多 128 页，即 512 KiB；超限返回 `-E2BIG`。
 - TLB shootdown 仍逐页、逐 target 同步，性能约为 `O(pages * CPUs)`。
 - `paging_lock` 是 raw IRQ-safe lock，尚未进入 ranked lockdep。
@@ -443,13 +459,13 @@ QEMU/q35/OVMF Gate 不替代以下外部证据：
   prepare/abort故障矩阵、持久化`spawn_transaction`逐步推进、pending receipt/process wait、双slot公平性和
   stop-during-spawn，并继续覆盖DMAR topology proof、wait-operation、waitset core/private/public ABI layout与
   call-completion terminal core suites。
-- 退役`wqueue`专属suite后的默认SMP4 active QEMU：单轮`54/54`、0 skip/failure、pages `136/136`。
-  此前56项表的100轮`5600/5600`和16轮`896/896`只保留为历史证据；当前54项表对应100轮Gate为
-  `5400/5400`，永久IRQ vector quarantine下16轮为`864/864`，本批尚未重跑两项长压测。
+- 当前默认SMP4 active QEMU表为51项；Bochs VGA publisher和profile backend退役后，对应不可满足case已从catalog移除。
+  此前56项表的`5600/5600`、54项表的`5400/5400`及16轮`864/864`只保留为历史证据；当前51项表的16轮Gate为
+  `816/816`，本批尚未重跑该长压测。
 - 日志时间戳与显式`debug_msg`换行语义候选已通过GCC host `37/37`、默认SMP4 active单轮`56/56`及
   Release权威16轮`896/896`；completion runner可解析带左侧padding的时间戳，`git diff --check`和脚本语法检查PASS。
-- Active Device targeted：3项，分别覆盖VGA resident revoke、COM2 IRQ revoke和owner death cleanup。
-- Generic production ready smoke验证无q35 device marker的通用init；独立q35-acceptance smoke覆盖Experimental Catalog、
+- Active Device targeted：2项，覆盖COM2 IRQ revoke和owner death cleanup。
+- Generic production ready smoke验证无device marker的通用init；独立device-acceptance smoke覆盖Experimental Catalog、
   COM2 PIO/IRQ和VGA MMIO claim lifecycle。COM2已改为首个持久化production driver service record：image/bootstrap、
   spawn request/transaction/result、claim、Registry enrollment、Supervisor token和waitset registrations跨poll保留；
   claim receipt与rollback process wait均为nonblocking probe，不再占住另一个Supervisor slot。
@@ -468,7 +484,7 @@ QEMU/q35/OVMF Gate 不替代以下外部证据：
 - COM2 production adapter已完成可恢复pre-start/post-start收口：pre-start在返回slot error前完成spawn/claim rollback和
   adapter-owned Registry资源清理；post-start交付live process给Supervisor，按terminate/wait、provider-dead、claim
   reconcile、Registry unenroll、handle close顺序清理。Registry publication generation与Supervisor incarnation已解耦。
-  独立`run-production-q35-adapter-regression`在隔离artifact中各注入一次pre-start和post-start故障，验证清理后继续完成
+  独立`run-production-device-adapter-regression`在隔离artifact中各注入一次pre-start和post-start故障，验证清理后继续完成
   三代COM2、VGA及production ready；默认generic/q35 artifact不含注入marker。
 - VGA保持one-shot而未增加Supervisor slot；其process/thread/memory构造改由`spawn_transaction`记账，MMIO claim复用
   `device_claim_spawn`。任一操作错误先按claim是否已transfer选择abort或owner-death cleanup，再终止/等待process并清理
@@ -543,15 +559,16 @@ QEMU/q35/OVMF Gate 不替代以下外部证据：
   经完整publication验证选出的内部backend；COM2寄存器/IRQ/quiesce与Bochs VGA policy集中在具体profile模块，
   catalog bootstrap仅接收通用publication并在root交付后封闭。原先误置于`src/service/device/`的内核实现已归回
   `src/kernel/device/`。边界由`check-device-boundaries`静态Gate约束。
-- 当前GCC/Clang active host均为`39/39`。默认active integration profile保留全部54项当前测试，其中包含3项
-  Experimental Device epoch 1测试；`run-qemu-active-device-integration`只运行这3项active Device测试。
+- 当前GCC/Clang active host均为`39/39`。默认active integration profile保留全部51项当前测试，其中包含2项
+  Experimental Device epoch 1测试；`qemu-active-device`只运行这2项active Device测试。Bochs VGA
+  publisher和profile backend退役后，对应不可满足的VGA case已从catalog移除。
 - 被取代的Device V1 regression build/profile、5项suite、synthetic payload和host tests均已删除。旧`58/58`、
   `580/580`和`5800/5800`aggregate数字只保留为历史机制基线，不得作为当前active phase证据。
 - 默认profile移除V1 workload以保持active与obsolete机制证据隔离。host watchdog只限制whole VM，默认以历史30项
   profile为基线，按iterations、expected tests per iteration与SMP缩放；guest单项deadline不变。本工作树SMP4 active profile
   退役前56项表的100轮为
   `executed=5600 skipped=0 failures=0 pages=133/133`；退役后的54项表单轮为
-  `executed=54 skipped=0 failures=0 pages=136/136`。active-only为`3/3`且资源回到基线。
+  `executed=54 skipped=0 failures=0 pages=136/136`。该数字是VGA lane退役前证据，不代表当前51项表。
 - Active interleaving mask `7` 10轮为`executed=560 skipped=0 failures=0 pages=133/133`；EFI relocation
   active profile 2轮为`executed=112 skipped=0 failures=0 pages=133/133`。
 - Active topology单轮结果：SMP1 `executed=44 skipped=12 pages=69/69`，严格skip集合只包含当前12项
@@ -566,7 +583,7 @@ QEMU/q35/OVMF Gate 不替代以下外部证据：
 - watch/rescan production smoke和更广CPU/mapping性能优化仍按各自roadmap推进；Phase 6 waitset/call/completion
   software/QEMU acceptance已经关闭。
 - Integration userspace复用production runtime/service组件及integration translation unit按模块拆分均已完成。
-  当前54项active表由module suites和catalog组合，后续可按authoring contract增长，不得恢复单体registry或
+  当前51项active表由module suites和catalog组合，后续可按authoring contract增长，不得恢复单体registry或
   为已退役原型重建专属suite。
 - x86-64 integration入口、runner、guest loader、test syscall transport和QEMU backend统一位于
   `src/arch/x86_64/integration/`；`src/arch/x86_64/kernel/`只保留生产架构机制。该边界由

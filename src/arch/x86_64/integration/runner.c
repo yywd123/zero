@@ -130,6 +130,13 @@ static size_t flatten_profile(const integration_test_profile_t *profile,
 				printk("  [FAIL] iter=%u test=%s result=%ld seed=%u inject=%x\n",
 					iteration, test->name, result, environment->seed,
 					environment->inject_mask);
+				printk("test: complete iterations=%u executed=%u skipped=%u failures=%u "
+					"pages=%lu/%lu cooperative_tlb=%lu seed=%u inject=%x FAIL\n",
+					environment->iterations, total_executed, total_skipped,
+					total_failures, buddy_allocated_pages(), start_pages,
+					paging_test_cooperative_services(), environment->seed,
+					environment->inject_mask);
+				integration_test_environment_finish(false);
 			}
 		}
 		environment->progress.current_test_name = NULL;

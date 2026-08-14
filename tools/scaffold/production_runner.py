@@ -11,6 +11,7 @@ import time
 from pathlib import Path
 
 import common
+from dump_decode import DumpDecodeError, decode_dump
 from qmp import QmpError, quit_qemu
 
 
@@ -32,6 +33,20 @@ def _count(path: Path, marker: str) -> int:
                if line.strip().removeprefix("[0.000] ") == marker)
 
 
+def _terminal_dump_reason(path: Path) -> str | None:
+    if not path.is_file():
+        return None
+    try:
+        dump = decode_dump(path.read_bytes())
+    except (OSError, DumpDecodeError):
+        return None
+    reason = dump.get("reason")
+    if not isinstance(reason, dict):
+        return None
+    value = reason.get("reason")
+    return value if isinstance(value, str) else None
+
+
 def _preserve(source: Path, destination: Path) -> None:
     temporary = destination.parent / f".{destination.name}.tmp.{os.getpid()}"
     if destination.exists():
@@ -44,12 +59,12 @@ def _preserve(source: Path, destination: Path) -> None:
 
 
 def run(ovmf: Path, efi: Path, expected_hash: str, profile: str) -> int:
-    if profile not in ("generic", "q35-acceptance"):
+    if profile not in ("generic", "device-acceptance"):
         raise ValueError(f"invalid production init profile: {profile}")
     actual_hash = common.sha256_file(efi)
     if actual_hash != expected_hash:
         raise ValueError(f"production EFI hash mismatch: expected={expected_hash} artifact={actual_hash}")
-    expected_devices = 1 if profile == "q35-acceptance" else 0
+    expected_devices = 1 if profile == "device-acceptance" else 0
     dmar = os.environ.get("ZERO_PRODUCTION_REQUIRE_DMAR_TOPOLOGY") == "1"
     adapter = os.environ.get("ZERO_PRODUCTION_ADAPTER_REGRESSION") == "1"
     accel = os.environ.get("ZERO_QEMU_ACCEL", "tcg")
@@ -86,7 +101,11 @@ def run(ovmf: Path, efi: Path, expected_hash: str, profile: str) -> int:
         process = subprocess.Popen(qemu, cwd=common.REPO_ROOT)
         deadline = time.monotonic() + timeout
         stable = 0
+        terminal_reason = None
         while time.monotonic() < deadline:
+            terminal_reason = _terminal_dump_reason(serial)
+            if terminal_reason is not None:
+                break
             if _count(serial, MARKERS["ready"]) == 1 and _count(serial, MARKERS["lifecycle"]) == 1:
                 stable += 1
                 if stable >= 2:
@@ -99,7 +118,18 @@ def run(ovmf: Path, efi: Path, expected_hash: str, profile: str) -> int:
         else:
             (run_dir / "host-timeout").touch()
             raise RuntimeError(f"production EFI ready smoke timed out after {timeout}s")
-        expected_com2 = COM2_PAYLOAD if profile == "q35-acceptance" else b""
+        if terminal_reason is not None:
+            quit_qemu(qmp, timeout=3)
+            try:
+                process.wait(timeout=10)
+            except subprocess.TimeoutExpired:
+                raise RuntimeError("production EFI terminal dump QMP quit timed out")
+            (run_dir / "runner-terminal.txt").write_text(
+                f"qemu_status=0\nexit_reason={terminal_reason}\nrunner_exit_status=1\n",
+                encoding="ascii",
+            )
+            raise RuntimeError(f"production EFI terminal failure: {terminal_reason}")
+        expected_com2 = COM2_PAYLOAD if profile == "device-acceptance" else b""
         if com2.read_bytes() != expected_com2:
             raise RuntimeError("production EFI COM2 output mismatch")
         required = ("catalog", "com2", "com2-ready", "com2-service")

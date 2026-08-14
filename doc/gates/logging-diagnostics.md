@@ -30,15 +30,16 @@
 4. 普通用户态日志使用用户态IPC；配置后的串口发布使用用户态UART driver和serial service。
 5. `printk()`format string必须是内核控制的literal。外部字节串只有在有界复制并终止后
    使用`%s`，或在验证长度后使用`%.*s`。
-6. 只有唯一fatal owner可以写COM1。owner先捕获primary context并停止其他CPU，再在panic/fatal
-   路径中mask并重新初始化COM1，输出build/image identity、异常信息、寄存器和有界验证的stack trace。
-7. primary dump完成后，owner在其他secondary section前尝试有界、fatal-safe的kernel ring
-   尾部转储，并包含sequence及overwrite/drop信息。损坏或未commit的record只截断该section。
+6. 只有唯一terminal owner可以写COM1。owner先捕获primary context并停止其他CPU，再在
+   terminal路径中mask并重新初始化COM1，输出typed reason、build/image identity、异常信息、
+   寄存器和有界验证的stack trace。
+7. primary dump完成后，owner尽可能导出bounded kernel ring中全部可用字节，并包含sequence及
+   overwrite/drop信息。损坏或未commit的record只截断该section；不得为了等待某个marker继续运行。
 8. 各secondary dump section相互独立且best-effort。Panic不得获取allocator、scheduler、
    普通日志或设备栈锁；UART永久busy不能阻止terminal halt。
-9. 每个dump模块携带独立协议版本。当前已分配`zero.fatal.envelope.v1`、
-   `zero.fatal.panic.v1`、`zero.fatal.exception.v1`、`zero.fatal.ist.v1`、
-   `zero.fatal.stack.v1`、`zero.fatal.stop.v1`和`zero.fatal.ring.v1`；模块可以独立演进，
+9. 每个dump模块携带独立协议版本。当前已分配`zero.dump.envelope.v1`、
+    `zero.dump.panic.v1`、`zero.dump.exception.v1`、`zero.dump.ist.v1`、
+    `zero.dump.test.v1`、`zero.dump.stack.v1`、`zero.dump.stop.v1`和`zero.dump.ring.v1`；模块可以独立演进，
    parser不得只依据envelope版本猜测内部layout。
 
 ## 当前验证证据
@@ -62,15 +63,16 @@
       record；未授权writer失败，overwrite gap明确可见。
 - [ ] 用户态检查：attenuated reader可以跨logger重启恢复，并通过用户态UART service发布，
       不阻塞kernel producer。
-- [ ] Debug和Release fatal QEMU检查：恰有一个owner停止其他CPU、接管并重新初始化COM1、
-      输出完整primary dump、尝试有界ring尾部转储；secondary section失败或UART busy时仍halt。
-- [ ] Artifact/oracle检查：普通PASS、boot dump和ready marker不依赖正常kernel COM1输出；
-      fatal COM1、用户态serial和completion evidence是可区分的typed channel。
+- [ ] Debug和Release terminal QEMU检查：恰有一个owner停止其他CPU、接管并重新初始化COM1，
+      输出完整primary dump并尽可能导出全部ring；secondary section失败或UART busy时仍halt。
+- [ ] Artifact/oracle检查：普通PASS、首个FAIL、boot dump和ready marker不依赖正常kernel COM1输出；
+      COM1只承载terminal dump，用户态serial和completion evidence是可区分的typed channel。
 
 当前迁移进度：唯一owner、stop-first、远端无串口写入、per-CPU一次性ACK、owner重新初始化
-COM1以及Debug/Release fatal oracle唯一性检查已经实现。Fatal输出已使用独立versioned
+COM1以及Debug/Release terminal oracle唯一性检查已经实现。Fatal输出已使用独立versioned
 section；panic和普通kernel exception支持已知stack bounds内最多32帧的frame-pointer回溯；
-当前global byte ring以odd/even commit generation提供无锁一致性检查，并有界输出最后4 KiB。
+当前global byte ring以odd/even commit generation提供无锁一致性检查；terminal dump尽可能输出
+全部可用ring（容量上限32 KiB），真正panic不再为了固定4 KiB预算而缩短证据。
 Writer和fatal reader都以原子byte access访问并发窗口，payload使用hex编码，日志内容不能伪造
 section delimiter。`ring.v1`是内部过渡转储格式，不是未来kernel-log-read ABI。Exact build ID、IST完整GPR、
 per-CPU record ring、UART busy注入和正常console删除仍未完成，因此替代Gate保持打开。

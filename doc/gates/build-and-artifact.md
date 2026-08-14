@@ -30,9 +30,8 @@ interleaving Gate 均已通过。该状态只覆盖仓库代码和 QEMU 自动 G
 - production init只由Git跟踪的`production_init.nasm`确定生成到当前`OBJ_DIR`；`container.S`显式
   依赖并`incbin`该variant路径。artifact Gate接收本次生成的bin，拒绝把ignored源码树bin作为输入或
   oracle，并验证start/end符号精确覆盖整个`.production_init` section。
-- `clean` 清理整个 generated `output/` 与 NASM `.bin`；`.gdbinit` 是 ignored generated file，
-  不再提交开发机绝对路径，需要时由当前 variant 强制重写，`check-gdbinit` 校验其精确 ELF
-  路径。
+- `clean` 清理整个 generated `output/` 与 NASM `.bin`。仓库不再生成`.gdbinit`或写入开发机绝对路径；
+  integration交互调试由Scaffold从当前BuildResult选择精确ELF，并通过命令行`-ex`加载运行时image base。
 - Release由`./scaffold release milestone`串行执行。完整事务要求clean worktree，并记录起止
   repository content identity；`--only`仅生成`PARTIAL_PASS`，不得生成milestone receipt。
 - production release构建通过后生成内容寻址`ProductionArtifactSet`，归档ELF、EFI和production init，

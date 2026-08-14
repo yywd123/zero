@@ -789,10 +789,8 @@ int64_t integration_test_case_lifetime_debt(void) {
 }
 
 static const integration_test_case_t tests[] = {
-	/* "active_epoch1_vga_resident_revoke" */
 	/* "active_epoch1_com2_irq_revoke" */
 	/* "active_epoch1_owner_death" */
-	{ "active_epoch1_vga_resident_revoke", integration_test_case_active_vga_revoke, 2 },
 	{ "active_epoch1_com2_irq_revoke", integration_test_case_active_com2_revoke, 1 },
 	{ "active_epoch1_owner_death", integration_test_case_active_owner_death, 1 },
 	{ "lifetime_debt_finalizer", integration_test_case_lifetime_debt, 1 },

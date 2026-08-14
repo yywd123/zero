@@ -433,19 +433,18 @@ snapshot 均不能单独证明 stable ABI。
 ```sh
 ./scaffold check repository
 ./scaffold build production-generic
-make run-unittest
-make run-qemu-integration
+./scaffold debug-matrix host-unittest
+./scaffold debug qemu-integration
 ```
 
 按改动范围增加focused和artifact验证：
 
 ```sh
-make check-device-boundaries
-make check-integration-layout
+./scaffold check repository
 ./scaffold build integration-validated --mode release --cc gcc
 ./scaffold build integration-validated --mode release --cc clang
-make check-release-artifacts
-make run-qemu-active-device-integration
+./scaffold build production-generic --mode release
+./scaffold debug qemu-active-device
 ```
 
 Repository CheckSpec当前组合ABI namespace、Active Device/Wait source profile、
@@ -497,8 +496,8 @@ grep -R -n "需要清理的旧名称或旧约定" src include doc
 - guest 启动时打印的 seed/mask/test count 必须与 runner 请求一致，必要时校验 artifact hash。
 - 普通 production ELF 必须拒绝 integration helper、test marker、ring3 payload 和注入字符串；只有
   明确的 test artifact Gate 可以有范围受限的例外。
-- production和active integration是不同artifact personalities。分别使用`check-release-artifacts`、
-  `build.integration-validated`和`check-active-device-integration-artifacts`验证；`run-qemu-integration`通过本身不能
+- production和active integration是不同artifact personalities。分别使用`production-generic`的release validation和
+  `build.integration-validated`验证；`qemu-integration`通过本身不能
   证明production artifact隔离。
 - kernel/userspace service边界由`check-kernel-service-isolation`验证，不能只靠source目录名推断。
 - clean-commit milestone snapshot、QEMU软件证据和正式硬件发布证据必须分开声明。

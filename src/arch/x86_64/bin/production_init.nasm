@@ -6,7 +6,7 @@ global production_debug_child_start
 global production_debug_child_end
 global production_registry_child_start
 global production_registry_child_end
-%if ZERO_PRODUCTION_Q35_ACCEPTANCE
+%if ZERO_PRODUCTION_DEVICE_ACCEPTANCE
   global production_experimental_com2_child_start
   global production_experimental_com2_child_end
   global production_experimental_vga_child_start
@@ -405,7 +405,7 @@ production_registry_child_start:
 	ud2
 production_registry_child_end:
 
-%if ZERO_PRODUCTION_Q35_ACCEPTANCE
+%if ZERO_PRODUCTION_DEVICE_ACCEPTANCE
 production_experimental_com2_child_start:
 	%define DEVICE_PIO_READ 0x7f000111
 	%define DEVICE_PIO_WRITE 0x7f000112

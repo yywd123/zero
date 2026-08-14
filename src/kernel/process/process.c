@@ -23,6 +23,7 @@
 #include <kernel/syscall_descriptor.h>
 #include <kernel/wait_operation.h>
 #include <kernel/address_space_mapping.h>
+#include <kernel/panic.h>
 #if !__STDC_HOSTED__
 #include <kernel/cpu.h>
 #endif
@@ -299,6 +300,7 @@ static int process_create_in_domain_internal(resource_domain_t *domain,
 	process->audit_cookie = audit_cookie;
 	process->bootstrap_debug_write_authorized
 		= bootstrap_debug_write_authorized;
+	process->production_init_root = false;
 	process->process_charge_held = true;
 	capability_table_bind_resource_account(&process->capabilities,
 		process->resource_account, RESOURCE_CAP_ENTRIES);
@@ -343,8 +345,10 @@ int process_create_in_domain(resource_domain_t *domain, uint64_t audit_cookie,
 
 int process_create_production_bootstrap(resource_domain_t *domain,
 		uint64_t audit_cookie, process_t **out_process) {
-	return process_create_in_domain_internal(domain, audit_cookie, true,
+	int ret = process_create_in_domain_internal(domain, audit_cookie, true,
 		out_process);
+	if(ret == 0) (*out_process)->production_init_root = true;
+	return ret;
 }
 
 int process_create(process_t **out_process) {
@@ -492,6 +496,9 @@ bool process_begin_exit_info_deferred(process_t *process,
 	ranked_spinlock_release(&process->state_lock, irq_flags);
 	if(construction_token) kobject_put(construction_token);
 	list_append(completions, &process->exit_completion_node);
+	if(process->production_init_root)
+		panic("production init exited: status=%ld reason=%u",
+			exit_info->status, exit_info->reason);
 	return true;
 }
 

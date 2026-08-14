@@ -420,7 +420,7 @@ TLB mailbox/generation 和 lock depth。
 
 ```text
 ZERO_TEST_SEED=4660 ZERO_TEST_ITERATIONS=100 ZERO_TEST_INJECT_MASK=7 \
-ZERO_QEMU_SMP=4 ZERO_QEMU_CPU=max make run-qemu-integration
+./scaffold debug qemu-integration --smp 4 --cpu max
 ```
 
 完整串行矩阵由 `scripts/run-concurrency-matrix.sh` 执行。默认使用 3 个 seed，覆盖
@@ -522,7 +522,7 @@ shootdown 协议，否则观察者会再次选择不同的“事实源”。
 当前证据：
 
 ```text
-make run-qemu-integration
+./scaffold debug qemu-integration
 test: complete iterations=100 failures=0 pages=146/146 PASS
 ```
 

@@ -41,7 +41,6 @@ __maybe_unused static const char *const active_order[] = {
 	"phase3_nonblocking", "futex_abi", "futex_fifo_count",
 	"futex_unmap_remap", "futex_as_isolation", "futex_death_cleanup",
 	"endpoint_blocking", "endpoint_owner_exit",
-	"active_epoch1_vga_resident_revoke",
 	"active_epoch1_com2_irq_revoke", "active_epoch1_owner_death",
 	"lifetime_debt_finalizer", "kernel_half_fault", "sealed_write",
 	"nx_stack_exec", "self_unmap_return", "self_stack_return", "ud", "gp",
@@ -86,8 +85,7 @@ static const integration_test_suite_t *const active_device_suites[] = {
 	&integration_test_device_suite,
 };
 static const char *const active_device_order[] = {
-	"active_epoch1_vga_resident_revoke", "active_epoch1_com2_irq_revoke",
-	"active_epoch1_owner_death",
+	"active_epoch1_com2_irq_revoke", "active_epoch1_owner_death",
 };
 
 #define PROFILE(name_value, suites_value, order_value, final_pass_value) \

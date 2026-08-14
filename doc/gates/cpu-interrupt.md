@@ -47,8 +47,9 @@ owner先为`CPU_STARTED` snapshot中的每个远端CPU发布per-CPU target bit�
 COM1后，缺失ACK输出`fatal-stop incomplete`，否则输出唯一`fatal-stop complete`。
 
 后续目标是在现有唯一owner/target/ACK基础上增加远端静态context保存。当前panic与普通kernel
-exception已经输出image-relative bounded stack trace，fatal reader以commit generation检查并将
-最后4 KiB ring按hex编码输出；仍需补齐exact build ID、IST完整GPR和per-CPU record metadata。
+exception已经输出image-relative bounded stack trace，terminal reader以commit generation检查并将
+当前bounded ring尽可能完整地按hex编码输出（容量上限32 KiB）；仍需补齐exact build ID、IST完整
+GPR和per-CPU record metadata。
 COM1失败不得阻止halt。
 
 独立 `make run-qemu-fatal-stop` 以四核受控 panic 验证：
@@ -66,7 +67,7 @@ COM1失败不得阻止halt。
 - Debug 与 Release 强制全量构建通过。
 - 当前 host unit tests 12/12 通过。
 - 四核 QEMU `-cpu max`（x2APIC）、2 轮、27 项测试通过，页数 `131/131`。
-- `scripts/run-qemu-integration.sh` shell syntax 与相关 diff whitespace 检查通过。
+- Scaffold integration runner的Python语法与相关diff whitespace检查通过。
 - xAPIC fallback matrix（`max,-x2apic`、4 CPU、2 iterations）已通过：27 项共执行 54 次，
   0 skip、0 failure，页数 `132/132`；证明 BSP/AP mode transition、timer、IPI 和普通矩阵
   在无 x2APIC 路径成立。

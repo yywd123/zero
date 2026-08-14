@@ -10,6 +10,7 @@ def register_cli_argparser(subcommands) -> None:
     parser = subcommands.add_parser("plan", help="show a resolved Scaffold plan")
     parser.add_argument("transaction", choices=("build", "check", "image", "debug", "debug-matrix", "release"))
     parser.add_argument("profile")
+    parser.add_argument("--filter", action="append", default=[], metavar="FACTOR=VALUES")
 
 
 def run(argument: argparse.Namespace) -> int:
@@ -44,12 +45,16 @@ def run(argument: argparse.Namespace) -> int:
                 node_id = f"release:{step['id']}"
                 node = {"id": node_id, "kind": step["kind"], "depends_on": previous}
                 if step["kind"] == "matrix":
-                    matrix = config.matrix_profile(str(step["profile"]))
+                    import matrix as matrix_runner
+                    matrix = config.matrix_profile(str(step["target_profile"]))
                     node["profile"] = matrix["profile"]
-                    node["instances"] = _matrix_instances(matrix)
+                    node["instances"] = matrix_runner._instances(
+                        matrix, list(step.get("filters", [])),
+                    )
                 nodes.append(node)
                 previous = [node_id]
         elif argument.transaction == "debug-matrix":
+            import matrix as matrix_runner
             matrix_profile = config.matrix_profile(argument.profile)
             debug_name = str(matrix_profile["profile"])
             debug_profile = config.debug_profile(debug_name)
@@ -58,7 +63,8 @@ def run(argument: argparse.Namespace) -> int:
             nodes.append({
                 "id": f"matrix:{argument.profile}", "kind": "matrix",
                 "depends_on": [f"build:{build_name}"] if build_name else [],
-                "profile": debug_name, "instances": _matrix_instances(matrix_profile),
+                "profile": debug_name,
+                "instances": matrix_runner._instances(matrix_profile, list(getattr(argument, "filter", []))),
             })
         elif argument.transaction == "debug":
             debug_profile = config.debug_profile(argument.profile)

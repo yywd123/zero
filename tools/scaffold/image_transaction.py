@@ -3,6 +3,7 @@ from __future__ import annotations
 import argparse
 import json
 import shutil
+import secrets
 from pathlib import Path
 
 import build
@@ -34,15 +35,18 @@ def run(arguments: argparse.Namespace) -> int:
 
 def create(profile_name: str, build_policy: str, output_mode: str, force: bool = False) -> dict[str, object]:
     profile = config.image_profile(profile_name)
-    debug_profile = config.debug_profile(str(profile["debug"]))
+    debug_profile = config.debug_profile(str(profile["debug_profile"]))
     run_spec = debug_profile.get("run")
     if not isinstance(run_spec, dict):
         raise ValueError("image profile requires a Debug RunSpec")
+    run_spec = dict(run_spec)
+    if run_spec.get("seed") is None:
+        run_spec["seed"] = secrets.randbelow(0x100000000)
     build_name = str(profile["build"])
     compiler = str(debug_profile["compiler"])
     build_mode = str(debug_profile["build_mode"])
     build_identity = build.identity_for(build_name, compiler, build_mode)
-    build_result_path = common.REPO_ROOT / "output/scaffold-results/build" / f"{build_identity}.json"
+    build_result_path = common.REPO_ROOT / "output/scaffold-results/build" / build_identity / "result.json"
     reusable = build_result_path.is_file() and _build_result_is_reusable(build_result_path, build_name, build_identity)
     if build_policy == "reuse" and not reusable:
         raise ValueError(f"no reusable BuildResult for {build_name}")
@@ -57,7 +61,7 @@ def create(profile_name: str, build_policy: str, output_mode: str, force: bool =
     build_result = _read_json(build_result_path)
 
     transaction_identity = common.value_identity({
-        "schema": "scaffold.image-transaction.v1",
+        "schema": "scaffold.image-transaction.v2",
         "profile": profile_name,
         "profile_identity": config.profile_identity("image", profile_name),
         "build_identity": build_identity,
@@ -88,26 +92,26 @@ def create(profile_name: str, build_policy: str, output_mode: str, force: bool =
         if isinstance(source_role, str):
             source = _artifact_path(build_result, source_role)
             if source is None:
-                raise ValueError(f"BuildResult lacks image member role: {source_role}")
+                raise ValueError(f"BuildResult lacks artifact role for image member: {source_role}")
             shutil.copyfile(source, destination)
-        elif member.get("generated") == "integration-manifest":
+        elif member.get("generator") == "integration-manifest":
             payload = _artifact_path(build_result, "runtime-payload")
             if payload is None:
                 raise ValueError("BuildResult lacks runtime-payload")
             integration_manifest.write(
                 destination, payload, int(run_spec["iterations"]), int(run_spec["seed"]),
-                tuple(run_spec["inject"]), str(run_spec["profile"]),
+                tuple(run_spec["inject"]), str(run_spec["test_profile"]), "exit",
             )
         else:
-            raise ValueError(f"unsupported generated image member: {member.get('generated')}")
-        members.append((str(member["role"]), str(member["image_path"])))
+            raise ValueError(f"unsupported image member generator: {member.get('generator')}")
+        members.append((str(member["member_role"]), str(member["image_path"])))
 
     result = image_builder.build_fat32_esp(
         source_efi,
         image_dir / "esp.img",
         result_path,
         members,
-        size_bytes=int(profile["size_bytes"]),
+        capacity_bytes=int(profile["capacity_bytes"]),
         label=str(profile["label"]),
         bindings={
             "image_profile": profile_name,
@@ -167,7 +171,7 @@ def _image_result_is_reusable(path: Path, transaction_identity: str) -> bool:
         if not isinstance(bindings, dict) or not isinstance(image_path, str):
             return False
         if common.value_identity({
-            "schema": "scaffold.image-transaction.v1",
+            "schema": "scaffold.image-transaction.v2",
             "profile": bindings.get("image_profile"),
             "profile_identity": bindings.get("image_profile_identity"),
             "build_identity": bindings.get("build_identity"),

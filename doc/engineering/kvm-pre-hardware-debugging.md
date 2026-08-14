@@ -68,13 +68,13 @@ kernel、QEMU版本、KVM模块参数、guest CPU model、SMP数、APIC模式、
 ```text
 -accel tcg -cpu max
 -accel kvm -cpu host
--accel kvm -cpu host,-vmx
+-accel kvm -cpu max,-vmx
 ```
 
 `-cpu host`向guest暴露host允许KVM转发的CPU feature。它适合寻找TCG通用模型无法表现的真实CPU
 组合问题，但会降低跨机器可复现性。
 
-`-cpu host,-vmx`只是不向guest暴露VMX。它适合排除nested virtualization参与，不会让异常日志
+`-cpu max,-vmx`只是不向guest暴露VMX。它适合排除nested virtualization参与，不会让异常日志
 自动变得更详细，也不会改变QEMU对三重错误的基本捕获能力。AMD host上的对应nested feature和
 具体可禁用名称应以`qemu-system-x86_64 -cpu help`及本机QEMU输出为准，不能机械照搬`-vmx`。
 
@@ -83,7 +83,7 @@ kernel、QEMU版本、KVM模块参数、guest CPU model、SMP数、APIC模式、
 ```text
 TCG max SMP4
 KVM host SMP4
-KVM host,-vmx SMP4
+KVM max,-vmx SMP4
 KVM host SMP8
 ```
 
@@ -306,7 +306,7 @@ trampoline必须可写的权限契约。
 5. 用TCG的`int,mmu,pcall`尝试恢复第一个exception。
 6. 用KVM tracepoint确认最终exit和可能的exception injection。
 7. 检查fault address所在PTE及identity/high-half alias是否共享预期leaf。
-8. 只改变一个条件重跑，例如RWX、SMP数、xAPIC/x2APIC或`host,-vmx`。
+8. 只改变一个条件重跑，例如RWX、SMP数、xAPIC/x2APIC或`max,-vmx`。
 
 结论应区分：
 
@@ -325,8 +325,8 @@ remaining uncertainty: KVM未暴露完整#PF -> #DF注入链
 权威Debug运行应进入Scaffold，而不是长期依赖手写QEMU或Make命令。当前内置KVM预实机profile为：
 
 ```sh
-./scaffold debug-matrix kvm-topology --output on-failure
-./scaffold debug-matrix kvm-topology-no-vmx --output on-failure
+./scaffold debug-matrix topology --filter qemu_accel=kvm --output on-failure
+./scaffold debug-matrix topology --filter qemu_accel=kvm --filter qemu_cpu=max,-vmx --output on-failure
 ```
 
 Profile catalog未覆盖的单变量实验可以使用typed CLI override：
@@ -343,7 +343,7 @@ KVM预实机profile和typed CLI override遵守：
 - 显式覆盖逐项写入manifest的`run_overrides`，最终RunSpec产生新identity，并进入receipt绑定和rerun command。
 - BuildResult只在build identity一致时复用；run override不能污染artifact identity。
 - 不开放任意环境变量透传，不允许覆盖oracle expected count、skip或PASS合同。
-- `host,-vmx`等CPU字符串原样记录，但profile必须同时记录host CPU identity。
+- `max,-vmx`等CPU字符串原样记录，KVM运行仍必须记录host CPU identity。
 - KVM不可用时明确失败，不能静默fallback到TCG。
 - QEMU `-d`类别、`-D`输出和host KVM trace artifact需要成为有角色的evidence，而不是散落临时文件。
 - Release Gate继续使用提交到`scaffold.toml`的固定profile；本地override不能冒充发布证据。
@@ -366,7 +366,7 @@ stdout/stderr拆分、角色化`-d`日志、host trace artifact以及override对
 | TCG `max,-x2apic` SMP4 | xAPIC fallback |
 | KVM `host` SMP4 | host CPU与KVM基础路径 |
 | KVM `host` SMP8 | 高核数INIT/SIPI、TLB和时序 |
-| KVM `host,-vmx` SMP4或8 | 排除nested VMX暴露影响 |
+| KVM `max,-vmx` SMP4或8 | 排除nested VMX暴露影响 |
 | KVM host的xAPIC变体 | KVM irqchip和目标ID边界 |
 | 真机xAPIC与x2APIC各至少一台 | firmware/chipset最终Gate |
 

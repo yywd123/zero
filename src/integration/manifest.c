@@ -120,6 +120,19 @@ static int manifest_parse_profile(const boot_cmdline_kv_t *record,
 	return -EINVAL;
 }
 
+static int manifest_parse_terminal_policy(const boot_cmdline_kv_t *record,
+		integration_test_terminal_policy_t *policy) {
+	if(manifest_value_is(record, "exit")) {
+		*policy = INTEGRATION_TEST_TERMINAL_EXIT;
+		return 0;
+	}
+	if(manifest_value_is(record, "hang-on-fault")) {
+		*policy = INTEGRATION_TEST_TERMINAL_HANG_ON_FAULT;
+		return 0;
+	}
+	return -EINVAL;
+}
+
 static int manifest_parse_injection(const boot_cmdline_kv_t *record,
 
 		uint32_t *mask) {
@@ -143,12 +156,18 @@ static int manifest_parse_injection(const boot_cmdline_kv_t *record,
 		{ "phase4-wait-target-death", BIT(8) },
 		{ "phase4-wait-revoke", BIT(9) },
 	};
-	if(record->value_length == 0) return 0;
-	size_t start = 0;
+	if(record->value_length < 2 || record->value[0] != '['
+			|| record->value[record->value_length - 1] != ']') return -EINVAL;
+	if(record->value_length == 2) {
+		*mask = 0;
+		return 0;
+	}
+	size_t start = 1;
+	size_t limit = record->value_length - 1;
 	uint32_t result = 0;
-	while(start < record->value_length) {
+	while(start < limit) {
 		size_t end = start;
-		while(end < record->value_length && record->value[end] != ',') ++end;
+		while(end < limit && record->value[end] != ',') ++end;
 		if(end == start) return -EINVAL;
 		bool found = false;
 		for(size_t index = 0; index < sizeof(injections) / sizeof(injections[0]); ++index) {
@@ -162,7 +181,7 @@ static int manifest_parse_injection(const boot_cmdline_kv_t *record,
 			}
 		}
 		if(!found) return -EINVAL;
-		start = end < record->value_length ? end + 1 : end;
+		start = end < limit ? end + 1 : end;
 	}
 	*mask = result;
 	return 0;
@@ -193,6 +212,7 @@ int integration_test_manifest_import_boot_payload(void) {
 	bool have_seed = false;
 	bool have_inject = false;
 	bool have_profile = false;
+	bool have_terminal_policy = false;
 	bool have_payload_id = false;
 	bool have_payload_size = false;
 	bool have_payload_sha256 = false;
@@ -225,6 +245,12 @@ int integration_test_manifest_import_boot_payload(void) {
 						&candidate.config.profile_id) != 0)
 				return -EINVAL;
 			have_profile = true;
+		} else if(manifest_key_is(&record, "terminal_policy")) {
+			if(have_terminal_policy
+					|| manifest_parse_terminal_policy(&record,
+						&candidate.config.terminal_policy) != 0)
+				return -EINVAL;
+			have_terminal_policy = true;
 		} else if(manifest_key_is(&record, "payload_id")) {
 			if(have_payload_id || !manifest_value_is(&record,
 					INTEGRATION_TEST_RUNTIME_PAYLOAD_ID))
@@ -247,7 +273,7 @@ int integration_test_manifest_import_boot_payload(void) {
 		}
 	}
 	if(parsed < 0 || !have_iterations || !have_seed || !have_inject
-			|| !have_profile || !have_payload_id || !have_payload_size
+			|| !have_profile || !have_terminal_policy || !have_payload_id || !have_payload_size
 			|| !have_payload_sha256)
 		return -EINVAL;
 	if(candidate.config.inject_mask & ~INTEGRATION_TEST_ALLOWED_INJECT_MASK)

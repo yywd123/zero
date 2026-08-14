@@ -15,7 +15,7 @@ class ConditionTests(unittest.TestCase):
             result = conditions.evaluate(
                 {"inventory": {
                     "source": "build.test-catalog", "parser": "test-catalog.v1",
-                    "assert": "executed == discovered",
+                    "match_policy": "catalog-complete", "match_data": True,
                 }},
                 log_path=log, run_spec={"discovered_test_count": 3},
             )
@@ -30,11 +30,11 @@ class ConditionTests(unittest.TestCase):
                 {
                     "inventory": {
                         "source": "build.test-catalog", "parser": "test-catalog.v1",
-                        "assert": "executed == discovered",
+                        "match_policy": "catalog-complete", "match_data": True,
                     },
                     "marker": {
                         "source": "serial.records", "parser": "text-records.v1",
-                        "assert": "count == 1", "record": "endpoint.complete",
+                        "match_policy": "equals", "match_data": 1, "record": "endpoint.complete",
                     },
                 },
                 log_path=log, run_spec={"discovered_test_count": 1},
@@ -46,11 +46,53 @@ class ConditionTests(unittest.TestCase):
     def test_unknown_parser_is_structured_error(self) -> None:
         with tempfile.TemporaryDirectory() as directory:
             result = conditions.evaluate(
-                {"unknown": {"source": "x", "parser": "not-built-in", "assert": "true"}},
+                {"unknown": {
+                    "source": "x", "parser": "not-built-in",
+                    "match_policy": "equals", "match_data": True,
+                }},
                 log_path=Path(directory) / "missing.log", run_spec=None,
             )
         self.assertEqual(result[0]["status"], "ERROR")
         self.assertIn("unsupported parser", result[0]["failure_reason"])
+
+    def test_fatal_dump_condition_uses_decoded_schema_data(self) -> None:
+        with tempfile.TemporaryDirectory() as directory:
+            result = conditions.evaluate(
+                {"reason": {
+                    "source": "fatal.dump", "parser": "fatal-dump.v1",
+                    "field": "reason.reason", "match_policy": "equals", "match_data": "panic",
+                }},
+                log_path=Path(directory) / "missing.log", run_spec=None,
+                decoded_dump={"reason": {"reason": "panic"}},
+            )
+        self.assertEqual(result[0]["status"], "PASS")
+        self.assertEqual(result[0]["observed"]["value"], "panic")
+
+    def test_fatal_dump_condition_supports_policies(self) -> None:
+        with tempfile.TemporaryDirectory() as directory:
+            result = conditions.evaluate(
+                {"status": {
+                    "source": "fatal.dump", "parser": "fatal-dump.v1",
+                    "field": "status.code", "match_policy": "one-of",
+                    "match_data": ["panic", "exception"],
+                }},
+                log_path=Path(directory) / "missing.log", run_spec=None,
+                decoded_dump={"status": {"code": "exception"}},
+            )
+        self.assertEqual(result[0]["status"], "PASS")
+
+    def test_fatal_dump_condition_supports_numeric_comparison(self) -> None:
+        with tempfile.TemporaryDirectory() as directory:
+            result = conditions.evaluate(
+                {"code": {
+                    "source": "fatal.dump", "parser": "fatal-dump.v1",
+                    "field": "status.code", "match_policy": "greater-than",
+                    "match_data": 3,
+                }},
+                log_path=Path(directory) / "missing.log", run_spec=None,
+                decoded_dump={"status": {"code": "7"}},
+            )
+        self.assertEqual(result[0]["status"], "PASS")
 
 
 if __name__ == "__main__":

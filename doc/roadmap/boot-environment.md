@@ -1953,7 +1953,7 @@ make run-unittest
 make CC=clang CXX=clang++ run-unittest
 ./scaffold check repository
 make run-production-vtd-capability-smoke
-ZERO_TEST_ITERATIONS=1 make run-qemu-integration
+./scaffold debug qemu-integration --iterations 1
 ```
 
 PMEM firmware departure 迁移阶段还需要重点验证：

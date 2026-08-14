@@ -680,7 +680,7 @@ derivation tree 必须有界：
 
 ### 未决问题
 
-- process-owned root authority 在 process death 时哪些 descendants自动 revoke，哪些作为独立 transferred authority 保留。
+- process-owned root authority 在 process death 时哪些 descendants自动 revoke，哪些作为独立 transferred authority 保留；这必须与 process lifetime scope 的默认父死子死、显式 detach/adopt 和 scope 转移原子性对齐，不能把 capability transfer 默认为 process detach。
 - descendant quota 记在 source process、target process、tree owner 还是组合账户。
 
 当前实现使用parent pointer、child list和全局derivation lock；revoke同步摘除subtree全部entry/

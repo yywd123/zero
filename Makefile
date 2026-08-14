@@ -8,10 +8,14 @@ SOURCE_DATE_EPOCH ?= $(shell git log -1 --format=%ct 2>/dev/null || echo 0)
 
 QEMU_EXTRA_ARGS ?=
 QEMU_INTEGRATION_TEST ?= 0
+ifeq ($(QEMU_INTEGRATION_TEST),1)
+override QEMU_EXTRA_ARGS += -device isa-debug-exit,iobase=0xf4,iosize=0x04
+endif
 QEMU_TEST_SEED ?= 1
 QEMU_TEST_ITERATIONS ?= 16
 QEMU_TEST_INJECT ?=
 QEMU_TEST_PROFILE ?= active
+QEMU_TERMINAL_POLICY ?= exit
 PRODUCTION_INIT_PROFILE ?= generic
 PRODUCTION_ADAPTER_INJECT_MASK ?= 0
 SCAFFOLD_TERM_COLOR ?= auto
@@ -30,7 +34,7 @@ DIAGNOSTIC_COLOR_CFLAGS := -fdiagnostics-color=always
 endif
 endif
 
-ifeq ($(filter $(PRODUCTION_INIT_PROFILE),generic q35-acceptance),)
+ifeq ($(filter $(PRODUCTION_INIT_PROFILE),generic device-acceptance),)
 $(error Invalid PRODUCTION_INIT_PROFILE: $(PRODUCTION_INIT_PROFILE))
 endif
 
@@ -147,16 +151,16 @@ CFLAGS += -DQEMU_INTEGRATION_TEST \
 	-DREGISTRY_BROKER_BIN=\"$(abspath $(REGISTRY_BROKER_BIN))\"
 endif
 
-ifeq ($(PRODUCTION_INIT_PROFILE),q35-acceptance)
-PRODUCTION_INIT_CFLAGS += -DZERO_PRODUCTION_Q35_ACCEPTANCE=1
-PRODUCTION_INIT_NASM_FLAGS := -DZERO_PRODUCTION_Q35_ACCEPTANCE=1
+ifeq ($(PRODUCTION_INIT_PROFILE),device-acceptance)
+PRODUCTION_INIT_CFLAGS += -DZERO_PRODUCTION_DEVICE_ACCEPTANCE=1
+PRODUCTION_INIT_NASM_FLAGS := -DZERO_PRODUCTION_DEVICE_ACCEPTANCE=1
 else
-PRODUCTION_INIT_CFLAGS += -DZERO_PRODUCTION_Q35_ACCEPTANCE=0
-PRODUCTION_INIT_NASM_FLAGS := -DZERO_PRODUCTION_Q35_ACCEPTANCE=0
+PRODUCTION_INIT_CFLAGS += -DZERO_PRODUCTION_DEVICE_ACCEPTANCE=0
+PRODUCTION_INIT_NASM_FLAGS := -DZERO_PRODUCTION_DEVICE_ACCEPTANCE=0
 endif
 ifneq ($(PRODUCTION_ADAPTER_INJECT_MASK),0)
-ifneq ($(PRODUCTION_INIT_PROFILE),q35-acceptance)
-$(error PRODUCTION_ADAPTER_INJECT_MASK requires PRODUCTION_INIT_PROFILE=q35-acceptance)
+ifneq ($(PRODUCTION_INIT_PROFILE),device-acceptance)
+$(error PRODUCTION_ADAPTER_INJECT_MASK requires PRODUCTION_INIT_PROFILE=device-acceptance)
 endif
 PRODUCTION_INIT_CFLAGS += \
 	-DZERO_PRODUCTION_ADAPTER_INJECT_MASK=$(PRODUCTION_ADAPTER_INJECT_MASK)
@@ -230,12 +234,52 @@ ifneq ($(QEMU_INTEGRATION_TEST),1)
 BIN_OBJS += $(PRODUCTION_INIT_BIN)
 endif
 
-include mk/tests.mk
+UNITTEST_SRCS := $(call find_files,unittests,,".*\.c$$")
+UNITTEST_SRCS += src/integration/manifest.c
+UNITTEST_SRCS += src/integration/user/smoke_supervisor_plan.c
+UNITTEST_CFLAGS := -std=c23 -g -Wall -Wextra -Werror -pthread
+UNITTEST_CFLAGS += -DZERO_HOST_TEST -DARCH=\"$(ARCH)\" -DBUILD_TRIPLE=\"$(BUILD_TRIPLE)\"
+UNITTEST_CFLAGS += -Iinclude -Iinclude/arch/$(ARCH) -include include/base.h
+UNITTEST_CFLAGS += -Isrc/third-party/uacpi/include
+HOST_TEST_OBJ_DIR := $(OBJ_DIR)/host-test
+HOST_TEST_C_SRCS := $(sort $(C_SRCS) $(SERVICE_SRCS))
+HOST_TEST_C_OBJS := $(patsubst %.c,$(HOST_TEST_OBJ_DIR)/%.c.o,\
+	$(HOST_TEST_C_SRCS))
+HOST_TEST_AS_OBJS := $(patsubst src/%.S,$(HOST_TEST_OBJ_DIR)/src/%.S.o,$(AS_SRCS))
+HOST_TEST_OBJS := $(HOST_TEST_C_OBJS) $(HOST_TEST_AS_OBJS)
+HOST_TEST_DEPS := $(HOST_TEST_C_OBJS:.o=.d) $(HOST_TEST_AS_OBJS:.o=.o.d)
+HOST_TEST_LIB := $(OBJ_DIR)/libzero-host-test.so
+UNITTEST_LDFLAGS := -L$(OBJ_DIR) -lzero-host-test -Wl,-z,origin,-rpath,'$$ORIGIN'
+
+$(HOST_TEST_OBJ_DIR)/%.c.o: %.c $(CONFIG_STAMP)
+	@echo "  HOST-CC $@"
+	$(shell mkdir -p $(dir $@))
+	@$(CC) $(CFLAGS) -DZERO_HOST_TEST -o $@ $<
+
+$(HOST_TEST_OBJ_DIR)/src/%.S.o: src/%.S $(CONFIG_STAMP)
+	@echo "  HOST-AS $@"
+	$(shell mkdir -p $(dir $@))
+	@$(CC) $(CFLAGS) -DZERO_HOST_TEST $(AS_DRIVER_FLAGS) -o $@ $<
+
+$(HOST_TEST_LIB): $(BIN_OBJS) $(HOST_TEST_OBJS)
+	@echo "  HOST-LINK $@"
+	@$(CC) $(LDFLAGS) -o $@ $(HOST_TEST_OBJS)
+
+-include $(HOST_TEST_DEPS)
+
+$(OBJ_DIR)/unittest: $(HOST_TEST_LIB) $(CONFIG_STAMP) $(UNITTEST_SRCS) \
+		include/zero/experimental/device.h include/integration/smoke_supervisor.h
+	@echo "  MAKE-UNITTEST $@"
+	@$(CC) $(UNITTEST_CFLAGS) -o $@ $(UNITTEST_SRCS) $(UNITTEST_LDFLAGS)
+
+run-unittest: $(OBJ_DIR)/unittest
+	@echo "  UNITTEST $(abspath $(OBJ_DIR)/unittest)"
+	@./$(OBJ_DIR)/unittest
 
 $(OBJ_DIR)/zero.efi: $(OBJ_DIR)/libzero.so
 	@echo "  EFI $@"
 	@SOURCE_DATE_EPOCH=$(SOURCE_DATE_EPOCH) $(OBJCOPY) \
-		-j .text -j .data -j .rodata -j .production_init \
+		-j .text -j .data -j .rodata -j .note.gnu.build-id -j .production_init \
 		-j .dynamic -j .rela* -j .reloc \
 		--target efi-app-x86_64 --subsystem efi-app \
 		--change-addresses=0x1000000 --image-base=0x1000000 $< $@
@@ -245,7 +289,7 @@ $(OBJ_DIR)/libzero.so: $(BIN_OBJS) $(OBJS) src/arch/$(ARCH)/linker.ld
 	@echo "  LINK $@"
 	@$(CC) $(LDFLAGS) -o $@ $(OBJS)
 
-$(CONFIG_STAMP): FORCE Makefile mk/tests.mk
+$(CONFIG_STAMP): FORCE Makefile
 	@mkdir -p $(dir $@)
 	@tmp="$@.$$$$.tmp"; printf '%s\n' \
 		"CC=$(CC)" \
@@ -465,10 +509,6 @@ $(OBJ_DIR)/%.S.o: %.S $(CONFIG_STAMP)
 	@sed -e 's| /tmp/[^ ]*\.[sS]||g' $@.d.tmp > $@.d
 	@rm $@.d.tmp
 
-.gdbinit: FORCE
-	@printf 'define zero_load_dbgsym\nadd-symbol-file %s -o $$arg0\nend\n' \
-		"$(realpath $(OBJ_DIR)/libzero.so)" > .gdbinit
-
 DEPS = $(OBJS:.o=.d)
 DEPS += $(AS_OBJS:.o=.o.d)
 DEPS += $(PRODUCTION_INIT_C_OBJ:.o=.d) $(PRODUCTION_INIT_USER_OBJS:.o=.d) \
@@ -498,17 +538,17 @@ $(INTEGRATION_TEST_MANIFEST): FORCE $(INTEGRATION_TEST_RUNTIME_PAYLOAD) \
 	@python3 tools/scaffold/integration_manifest.py write "$@" \
 		"$(INTEGRATION_TEST_RUNTIME_PAYLOAD)" \
 		"$(QEMU_TEST_ITERATIONS)" "$(QEMU_TEST_SEED)" "$(QEMU_TEST_INJECT)" \
-		"$(QEMU_TEST_PROFILE)"
+		"$(QEMU_TEST_PROFILE)" "$(QEMU_TERMINAL_POLICY)"
 copy-esp: $(INTEGRATION_TEST_RUNTIME_PAYLOAD) $(INTEGRATION_TEST_MANIFEST)
 endif
 
 copy-esp: $(OBJ_DIR)/zero.efi
 	cp $(OBJ_DIR)/zero.efi $(ESP_DIR)/efi/boot/bootx64.efi
 
-run-only: .gdbinit
-	qemu-system-x86_64 -drive if=pflash,format=raw,unit=0,readonly=on,file=$(OVMF_PATH) -drive file=fat:rw:$(ESP_DIR),format=raw -machine q35 -net none -smp 4 -serial stdio -s $(QEMU_EXTRA_ARGS)
+run-only:
+	qemu-system-x86_64 -drive if=pflash,format=raw,unit=0,readonly=on,file=$(OVMF_PATH) -drive file=fat:rw:$(ESP_DIR),format=raw -machine q35,accel=tcg -device intel-iommu,aw-bits=39,intremap=off,caching-mode=off,device-iotlb=off -vga std -net none -smp 4 -display none -monitor none -no-reboot -cpu max -serial stdio $(QEMU_EXTRA_ARGS)
 
 build-run: $(OBJ_DIR)/zero.efi copy-esp run-only
 
-.PHONY: all clean copy-esp \
-	run-only build-run .gdbinit FORCE
+.PHONY: all clean copy-esp run-unittest $(OBJ_DIR)/unittest \
+	run-only build-run FORCE

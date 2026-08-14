@@ -7,6 +7,8 @@ import json
 import unittest
 
 import plan
+import matrix
+import config
 
 
 class PlanTests(unittest.TestCase):
@@ -46,12 +48,61 @@ class PlanTests(unittest.TestCase):
         self.assertIn("check:capability-escrow-source", {node["id"] for node in value["nodes"]})
 
     def test_matrix_plan_expands_declared_instances(self) -> None:
-        argument = argparse.Namespace(transaction="debug-matrix", profile="topology-smp")
+        argument = argparse.Namespace(transaction="debug-matrix", profile="topology")
         self.run_plan(argument)
         from common import REPO_ROOT
-        path = REPO_ROOT / "output" / "scaffold-plans" / "debug-matrix-topology-smp.json"
+        path = REPO_ROOT / "output" / "scaffold-plans" / "debug-matrix-topology.json"
         value = json.loads(path.read_text(encoding="utf-8"))
-        self.assertEqual(value["nodes"][1]["instances"], [{"qemu_smp": 2}, {"qemu_smp": 4}, {"qemu_smp": 8}])
+        instances = value["nodes"][1]["instances"]
+        self.assertEqual(len(instances), 20)
+        self.assertNotIn(
+            {"qemu_accel": "tcg", "qemu_cpu": "max,-vmx", "qemu_smp": 1},
+            instances,
+        )
+        self.assertIn(
+            {"qemu_accel": "kvm", "qemu_cpu": "max", "qemu_smp": 1},
+            instances,
+        )
+
+    def test_matrix_plan_filters_factor_values(self) -> None:
+        argument = argparse.Namespace(
+            transaction="debug-matrix", profile="topology",
+            filter=["qemu_accel=tcg", "qemu_cpu=max", "qemu_smp=1,8"],
+        )
+        self.run_plan(argument)
+        from common import REPO_ROOT
+        path = REPO_ROOT / "output" / "scaffold-plans" / "debug-matrix-topology.json"
+        value = json.loads(path.read_text(encoding="utf-8"))
+        self.assertEqual(value["nodes"][1]["instances"], [
+            {"qemu_accel": "tcg", "qemu_cpu": "max", "qemu_smp": 1},
+            {"qemu_accel": "tcg", "qemu_cpu": "max", "qemu_smp": 8},
+        ])
+
+    def test_matrix_filter_rejects_undeclared_values(self) -> None:
+        with self.assertRaises(config.ConfigError):
+            matrix._instances(config.matrix_profile("topology"), ["qemu_smp=3"])
+
+    def test_matrix_filter_preserves_declared_value_containing_comma(self) -> None:
+        instances = matrix._instances(
+            config.matrix_profile("topology"),
+            ["qemu_accel=kvm", "qemu_cpu=max,-vmx", "qemu_smp=8"],
+        )
+        self.assertEqual(instances, [{
+            "qemu_accel": "kvm", "qemu_cpu": "max,-vmx", "qemu_smp": 8,
+        }])
+
+    def test_matrix_plan_uses_cartesian_product(self) -> None:
+        argument = argparse.Namespace(transaction="debug-matrix", profile="host-unittest")
+        self.run_plan(argument)
+        from common import REPO_ROOT
+        path = REPO_ROOT / "output" / "scaffold-plans" / "debug-matrix-host-unittest.json"
+        value = json.loads(path.read_text(encoding="utf-8"))
+        self.assertEqual(value["nodes"][0]["instances"], [
+            {"test_compiler": "gcc", "test_mode": "debug"},
+            {"test_compiler": "gcc", "test_mode": "release"},
+            {"test_compiler": "clang", "test_mode": "debug"},
+            {"test_compiler": "clang", "test_mode": "release"},
+        ])
 
 
 if __name__ == "__main__":

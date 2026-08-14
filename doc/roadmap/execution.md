@@ -55,7 +55,9 @@ process B
 - process 内 thread 共享地址空间，符合多线程程序对代码、堆和共享数据的预期。
 - 不需要处理多个独立 process 共同修改同一页表根的权限和 teardown 语义。
 - 跨进程共享通过显式 memory object 表达，可以为每个 process 分别限制 virtual address 和 protection。
-- process death 只需要停止本 process 的 thread 并拆除本 address space mappings，不会直接销毁其他 process 的页表。
+- process death 至少需要停止本 process 的 thread 并拆除本 address space mappings；如果该 process
+  拥有默认 lifetime scope，还必须异步触发其 descendants 的 termination cascade。cascade 不会
+  直接销毁其他 process 的页表，而是让每个 descendant 走自己的受控 teardown。
 - TLB active CPU tracking、shootdown 和 address-space destroy 可以围绕单一 process owner 设计。
 
 ### 不采用的方案
@@ -480,7 +482,9 @@ DYING -> DEAD
 
 - 最后一个 thread 退出是否默认触发 process exit。
 - process exit status 的字段和编码。
-- parent/child、waitpid 或 POSIX zombie 语义。
+- wait record 的完整 parent/child 兼容语义、waitpid/POSIX zombie 语义；但默认 process lifetime
+  scope、父死子死、显式 detach/adopt 和异步 subtree cascade 已属于长期内核 contract，不能再
+  被视为纯 userspace process manager 的可选策略。
 - teardown 的具体锁顺序和 deferred reaper 实现。
 - `exec` 是否允许 ACTIVE process 替换 image。
 
@@ -543,7 +547,8 @@ DYING -> DEAD
 主要原因：
 
 - process kobject 在 DEAD 后可以由 capability/reference 保留。
-- parent/child 和 waitpid 是更高层 process manager 或兼容层策略。
+- POSIX waitpid/zombie 表现仍可由更高层 process manager 或兼容层提供；但底层 kernel 必须维护
+  有界的 lifetime scope 关系并在 parent 退出时终止未显式 detach/adopt 的 descendants。
 - 内核只需保证 exit record 在对象被引用期间稳定可读。
 
 ### 实现不变量
@@ -557,6 +562,8 @@ DYING -> DEAD
 - process 进入 `DEAD` 前，任何 CPU 都不得继续使用其 address space。
 - process 进入 `DEAD` 前，必须完成 address-space teardown 或将其交给一个保证不再可运行的受控最终回收阶段。
 - `DEAD` process 不拥有可恢复的 service publication、device claim、IRQ binding 或 DMA activity。
+- parent 进入退出提交后不得创建新 child；默认 scope 内的 descendants 必须进入异步 cascade，
+  只有已原子提交到新 supervisor/service scope 的 child 可以继续运行。
 - process kobject 的最终释放必须晚于所有内部资源和 child thread references 的释放。
 
 ### 专题影响

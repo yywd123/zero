@@ -59,12 +59,12 @@ def build_fat32_esp(
     result_path: Path,
     members: list[tuple[str, str]],
     *,
-    size_bytes: int = 64 * 1024 * 1024,
+    capacity_bytes: int = 64 * 1024 * 1024,
     label: str = "ZEROESP",
     bindings: dict[str, object] | None = None,
 ) -> dict[str, object]:
-    if size_bytes <= 0:
-        raise ImageError("image size must be positive")
+    if capacity_bytes <= 0:
+        raise ImageError("image capacity must be positive")
     if not source_efi.is_dir():
         raise ImageError(f"EFI source directory is missing: {source_efi}")
     normalized = _normalize_members(source_efi, members)
@@ -74,7 +74,7 @@ def build_fat32_esp(
         "purpose": "test-boot-media",
         "publication": "not-release",
         "reproducible": False,
-        "size_bytes": size_bytes,
+        "capacity_bytes": capacity_bytes,
         "label": label,
         "members": normalized,
         "bindings": bindings or {},
@@ -85,7 +85,7 @@ def build_fat32_esp(
     output.parent.mkdir(parents=True, exist_ok=True)
     try:
         with temporary.open("wb") as stream:
-            stream.truncate(size_bytes)
+            stream.truncate(capacity_bytes)
         _run(["mkfs.vfat", "-F", "32", "-n", label, str(temporary)])
         _run(["mcopy", "-s", "-i", str(temporary), str(source_efi), "::/"])
         verify_dir.mkdir()
@@ -130,7 +130,7 @@ def _normalize_members(source_efi: Path, members: list[tuple[str, str]]) -> list
     for role, raw_path in members:
         image_path = PurePosixPath(raw_path)
         if not role or role in roles:
-            raise ImageError(f"duplicate or empty image member role: {role}")
+            raise ImageError(f"duplicate or empty image member_role: {role}")
         if image_path.is_absolute() or ".." in image_path.parts \
                 or not image_path.parts or image_path.parts[0].lower() != "efi":
             raise ImageError(f"invalid EFI image member path: {raw_path}")
@@ -141,14 +141,14 @@ def _normalize_members(source_efi: Path, members: list[tuple[str, str]]) -> list
         if not source.is_file():
             raise ImageError(f"image member is missing: {source}")
         normalized.append({
-            "role": role,
+            "member_role": role,
             "image_path": path_text,
             "bytes": source.stat().st_size,
             "sha256": common.sha256_file(source),
         })
         roles.add(role)
         paths.add(path_text)
-    return sorted(normalized, key=lambda member: str(member["role"]))
+    return sorted(normalized, key=lambda member: str(member["member_role"]))
 
 
 def _run(command: list[str]) -> None:

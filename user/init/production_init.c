@@ -38,7 +38,7 @@
 #define PROVIDER_ENROLLMENT_SEED 0x1000ULL
 #define PROVIDER_NONCE_SEED 0x7000ULL
 #define PRODUCTION_POLL_LIMIT 100000U
-#if ZERO_PRODUCTION_Q35_ACCEPTANCE
+#if ZERO_PRODUCTION_DEVICE_ACCEPTANCE
 #define DEVICE_CHILD_CODE_VADDR 0x0000000000900000ULL
 #define DEVICE_CHILD_BOOTSTRAP_VADDR 0x0000000000910000ULL
 #define DEVICE_CHILD_STATUS_VADDR 0x0000000000920000ULL
@@ -84,7 +84,7 @@ typedef struct production_child {
 
 typedef struct production_state production_state_t;
 
-#if ZERO_PRODUCTION_Q35_ACCEPTANCE
+#if ZERO_PRODUCTION_DEVICE_ACCEPTANCE
 typedef struct production_com2_service production_com2_service_t;
 static bool production_com2_provider_dead_complete(production_state_t *state,
 	uint64_t identity);
@@ -111,7 +111,7 @@ struct production_state {
 	uint64_t next_descriptor_token;
 	uint64_t provider_dead_cleanup_identity;
 	uint64_t unenroll_cleanup_identity;
-#if ZERO_PRODUCTION_Q35_ACCEPTANCE
+#if ZERO_PRODUCTION_DEVICE_ACCEPTANCE
 	uint64_t device_catalog;
 	uint64_t com2_registry_generation;
 	production_com2_service_t *com2_service;
@@ -125,7 +125,7 @@ struct production_state {
 extern const uint8_t production_registry_child_start[];
 extern const uint8_t production_registry_child_end[];
 
-#if ZERO_PRODUCTION_Q35_ACCEPTANCE
+#if ZERO_PRODUCTION_DEVICE_ACCEPTANCE
 typedef struct device_child_bootstrap {
 	uint32_t magic;
 	uint16_t version;
@@ -489,7 +489,7 @@ static int supervisor_spawn(void *opaque,
 	production_state_t *state = opaque;
 	if(request->token.slot == PRODUCTION_SUPERVISOR_SLOT_COM2
 			&& request->service_cookie == COM2_SERVICE_COOKIE) {
-#if ZERO_PRODUCTION_Q35_ACCEPTANCE
+#if ZERO_PRODUCTION_DEVICE_ACCEPTANCE
 		return production_com2_spawn(state, request, out_result);
 #else
 		return -SYSCALL_ENOTSUP;
@@ -564,7 +564,7 @@ static int supervisor_wait_poll(void *opaque, uint64_t process_handle,
 static int supervisor_provider_dead(void *opaque, uint64_t identity,
 		uint32_t reason) {
 	production_state_t *state = opaque;
-#if ZERO_PRODUCTION_Q35_ACCEPTANCE
+#if ZERO_PRODUCTION_DEVICE_ACCEPTANCE
 	if(production_com2_provider_dead_complete(state, identity))
 		return 0;
 #endif
@@ -589,7 +589,7 @@ static int supervisor_provider_dead(void *opaque, uint64_t identity,
 
 static int supervisor_unenroll(void *opaque, uint64_t identity) {
 	production_state_t *state = opaque;
-#if ZERO_PRODUCTION_Q35_ACCEPTANCE
+#if ZERO_PRODUCTION_DEVICE_ACCEPTANCE
 	int com2_result = production_com2_unenroll(state, identity, false);
 	if(com2_result != -SYSCALL_ENOENT) return com2_result;
 #endif
@@ -599,7 +599,7 @@ static int supervisor_unenroll(void *opaque, uint64_t identity) {
 		if(state->unenroll_cleanup_identity != identity) return -SYSCALL_EBUSY;
 		if(actor_cleanup_pending(&state->actor)) return -SYSCALL_EAGAIN;
 		state->unenroll_cleanup_identity = 0;
-#if ZERO_PRODUCTION_Q35_ACCEPTANCE
+#if ZERO_PRODUCTION_DEVICE_ACCEPTANCE
 		com2_result = production_com2_unenroll(state, identity, true);
 		if(com2_result != -SYSCALL_ENOENT && com2_result != 0)
 			return com2_result;
@@ -614,7 +614,7 @@ static int supervisor_unenroll(void *opaque, uint64_t identity) {
 		return -SYSCALL_EIO;
 	if(actor_cleanup_pending(&state->actor)) return -SYSCALL_EAGAIN;
 	state->unenroll_cleanup_identity = 0;
-#if ZERO_PRODUCTION_Q35_ACCEPTANCE
+#if ZERO_PRODUCTION_DEVICE_ACCEPTANCE
 	com2_result = production_com2_unenroll(state, identity, true);
 	if(com2_result != -SYSCALL_ENOENT && com2_result != 0)
 		return com2_result;
@@ -629,7 +629,7 @@ static int supervisor_service_reconcile(void *opaque,
 	if(request->token.slot == PRODUCTION_SUPERVISOR_SLOT_PING
 			&& request->service_cookie == PROVIDER_SERVICE_COOKIE)
 		return SUPERVISOR_RUNTIME_OP_COMPLETE;
-#if ZERO_PRODUCTION_Q35_ACCEPTANCE
+#if ZERO_PRODUCTION_DEVICE_ACCEPTANCE
 	if(request->token.slot == PRODUCTION_SUPERVISOR_SLOT_COM2
 			&& request->service_cookie == COM2_SERVICE_COOKIE)
 		return production_com2_reconcile(state, request);
@@ -706,7 +706,7 @@ static uint64_t service_waitset_create(production_state_t *state) {
 	zero_experimental_wait_waitset_create_descriptor_t create = {
 		.size = ZERO_EXPERIMENTAL_WAIT_WAITSET_CREATE_DESCRIPTOR_SIZE,
 		.version = ZERO_EXPERIMENTAL_WAIT_ABI_EPOCH,
-		.capacity = ZERO_PRODUCTION_Q35_ACCEPTANCE ? 4 : 2,
+		.capacity = ZERO_PRODUCTION_DEVICE_ACCEPTANCE ? 4 : 2,
 		.rights = ZERO_EXPERIMENTAL_WAIT_WAITSET_RIGHT_CONTROL
 			| ZERO_EXPERIMENTAL_WAIT_WAITSET_RIGHT_WAIT | CAP_RIGHT_CLOSE,
 		.resource_domain = state->root_resource_domain,
@@ -762,7 +762,7 @@ static void service_waitset_bind(production_state_t *state, uint32_t slot,
 			&endpoint_bound, &process_bound) != 0) fail(52);
 }
 
-#if ZERO_PRODUCTION_Q35_ACCEPTANCE
+#if ZERO_PRODUCTION_DEVICE_ACCEPTANCE
 static int service_waitset_unbind(production_state_t *state, uint32_t slot,
 		bool *endpoint_bound, bool *process_bound) {
 	if(*endpoint_bound) {
@@ -805,7 +805,7 @@ static void service_waitset_block(production_state_t *state) {
 			if(ret != 0 && ret != -EAGAIN) fail(55);
 		} else if(kind == PRODUCTION_WAITSET_ENDPOINT_KIND
 				&& slot == PRODUCTION_SUPERVISOR_SLOT_COM2) {
-#if ZERO_PRODUCTION_Q35_ACCEPTANCE
+#if ZERO_PRODUCTION_DEVICE_ACCEPTANCE
 			int ret = production_com2_process_request(state,
 				state->supervisor.slots[slot].incarnation);
 			if(ret != 0 && ret != -EAGAIN) fail(55);
@@ -961,7 +961,7 @@ static void build_child_image(production_state_t *state) {
 			!= ZERO_EXPERIMENTAL_NATIVE_IMAGE_OK) fail(11);
 }
 
-#if ZERO_PRODUCTION_Q35_ACCEPTANCE
+#if ZERO_PRODUCTION_DEVICE_ACCEPTANCE
 static uint64_t device_now(uint64_t failure) {
 	int64_t now = zero_syscall6(SYSCALL_CLOCK_MONOTONIC, 0, 0, 0, 0, 0, 0);
 	if(now < 0) fail(failure);
@@ -2070,7 +2070,7 @@ __attribute__((noreturn)) void init_main(
 		.monotonic_now_ns = monotonic_now,
 	};
 	supervisor_runtime_config_t config = {
-		.slot_count = ZERO_PRODUCTION_Q35_ACCEPTANCE ? 2 : 1,
+		.slot_count = ZERO_PRODUCTION_DEVICE_ACCEPTANCE ? 2 : 1,
 		.restart_budget = 2,
 		.base_backoff_ns = 0,
 		.maximum_backoff_ns = 0,
@@ -2080,7 +2080,7 @@ __attribute__((noreturn)) void init_main(
 	};
 	if(supervisor_runtime_init(&state->supervisor, &config, &ops, state)
 			!= SUPERVISOR_RUNTIME_OK) fail(4);
-#if ZERO_PRODUCTION_Q35_ACCEPTANCE
+#if ZERO_PRODUCTION_DEVICE_ACCEPTANCE
 	state->com2_service = (void *)COM2_SERVICE_VADDR;
 	memset(state->com2_service, 0, sizeof(*state->com2_service));
 	int64_t device_catalog = zero_experimental_device_catalog_open();
@@ -2149,7 +2149,7 @@ __attribute__((noreturn)) void init_main(
 	state->service_waitset = service_waitset_create(state);
 	service_waitset_bind(state, PRODUCTION_SUPERVISOR_SLOT_PING,
 		state->provider.request_receive, state->provider.spawn.process_handle);
-#if ZERO_PRODUCTION_Q35_ACCEPTANCE
+#if ZERO_PRODUCTION_DEVICE_ACCEPTANCE
 	service_waitset_bind(state, PRODUCTION_SUPERVISOR_SLOT_COM2,
 		state->com2_service->child.request_receive,
 		state->com2_service->child.process);
@@ -2168,7 +2168,7 @@ __attribute__((noreturn)) void init_main(
 		if(zero_experimental_registry_actor_maintenance(&state->actor) != 0
 				|| supervisor_runtime_poll(&state->supervisor, 1, &progressed)
 					!= SUPERVISOR_RUNTIME_OK) fail(51);
-#if ZERO_PRODUCTION_Q35_ACCEPTANCE
+#if ZERO_PRODUCTION_DEVICE_ACCEPTANCE
 		if(state->supervisor.slots[PRODUCTION_SUPERVISOR_SLOT_COM2].state
 				== SUPERVISOR_RUNTIME_RUNNING_UNPUBLISHED) {
 			if(production_com2_activate(state)) progressed++;

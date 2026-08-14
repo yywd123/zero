@@ -2,8 +2,10 @@
 
 #include <drv/early_serial.h>
 #include <kernel/apic.h>
+#include <kernel/cpu.h>
 #include <kernel/fatal_dump.h>
 #include <kernel/integration_test.h>
+#include <kernel/sched.h>
 
 #include <third-party/nanoprintf.h>
 
@@ -21,10 +23,8 @@
 	if(!stop.owner) panic_halt();
 	early_serial_terminal_seize();
 
-	char record[640];
-	int prefix = npf_snprintf(record, sizeof(record), "panic: ");
-	if(prefix < 0) prefix = 0;
-	if((size_t)prefix >= sizeof(record)) prefix = sizeof(record) - 1;
+	char record[1024];
+	int prefix = 0;
 
 	va_list args;
 	va_start(args, fmt);
@@ -35,16 +35,27 @@
 	size_t length = prefix + (size_t)body;
 	if(length >= sizeof(record)) length = sizeof(record) - 1;
 	uintptr_t image_base = kmeta_get_image_base();
+	thread_t *thread = per_cpu->current_thread;
+	uint64_t cpu_id = per_cpu->apic_id;
+	uint64_t thread_id = thread ? thread->object.debug_id : 0;
+	uint64_t process_id = thread && thread->process
+		? thread->process->object.debug_id : 0;
+	uint64_t cr3;
+	asm volatile("mov %%cr3, %0" : "=r"(cr3));
 	if(length < sizeof(record) - 1) {
+		record[length++] = '\n';
 		int suffix = npf_snprintf(record + length, sizeof(record) - length,
-			" caller=[<%lx>] +0x%lx", caller, caller - image_base);
+			"caller=[<%lx>] +0x%lx cpu=%lx thread=%lx process=%lx rsp=%lx rbp=%lx cr3=%lx",
+			caller, caller - image_base, cpu_id, thread_id, process_id,
+			stack_pointer, frame_pointer, cr3);
 		if(suffix > 0) length += (size_t)suffix;
 	}
 	if(length >= sizeof(record) - 1) length = sizeof(record) - 2;
 	record[length++] = '\n';
 	x86_fatal_dump_begin("panic");
-	x86_fatal_dump_section("zero.fatal.panic.v1", record, length);
-	x86_fatal_dump_stack(frame_pointer, stack_pointer, stop.stop_available);
+	x86_fatal_dump_section("zero.dump.panic.v1", record, length);
+	/* The panic CPU's own stack is readable even when remote stop is incomplete. */
+	x86_fatal_dump_stack(frame_pointer, stack_pointer, true);
 	x86_fatal_dump_stop(&stop);
 	x86_fatal_dump_ring();
 	x86_fatal_dump_end();

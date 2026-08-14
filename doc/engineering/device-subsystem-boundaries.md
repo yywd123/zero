@@ -90,7 +90,7 @@ construction迁到受权userspace service，kernel只保留graph facts、resourc
 
 ## 静态约束
 
-`make check-device-boundaries`目前对claim core、authority、bootstrap、废弃的构建耦合和目录归属执行高信号检查。
+`./scaffold check repository`中的`check-device-boundaries`目前对claim core、authority、bootstrap、废弃的构建耦合和目录归属执行高信号检查。
 上述规范边界比token扫描更宽：审查还必须检查manifest/profile parsing、discovery、IRQ routing和typed resource
 adapters。
 

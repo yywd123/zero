@@ -74,7 +74,8 @@ higher_half_trampoline()          [src/arch/x86_64/boot/efi/entry.c]
 
 历史`early_serial_register()`描述的是已删除的当前代码，不是长期架构。正常启动不初始化串口；已确认cleanup
 保留底层early serial transport，仅由panic/fatal dump路径在停止其他CPU后初始化并使用。
-注册与正常COM1输出；COM1只保留为fatal owner停止其他CPU后终态接管的dump transport。
+注册与正常COM1输出；COM1只保留为terminal owner停止其他CPU后终态接管的dump transport，
+terminal reason可以是pass、fail或fatal。
 
 ## 为什么需要两次 x86_boot_relocate？
 

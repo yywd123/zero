@@ -7,11 +7,12 @@
 #include <kernel/paging.h>
 #include <kernel/sched.h>
 
-#define FATAL_RING_TAIL_CAPACITY 4096
-#define FATAL_STACK_MAX_DEPTH 32
+#define TERMINAL_RING_CAPACITY (32 * 1024)
+#define FATAL_STACK_MAX_DEPTH 128
 #define FATAL_STACK_MAX_FRAME_SPAN 4096
+#define FATAL_STACK_MAX_TOTAL_SPAN (32 * 1024)
 
-static char fatal_ring_tail[FATAL_RING_TAIL_CAPACITY] __attribute__((aligned(64)));
+static char terminal_ring[TERMINAL_RING_CAPACITY] __attribute__((aligned(64)));
 
 static size_t append_text(char *buffer, size_t offset, size_t capacity,
 		const char *text) {
@@ -56,7 +57,30 @@ static void write_hex_payload(const char *data, size_t length) {
 }
 
 void x86_fatal_dump_begin(const char *reason) {
-	write_line("zero.fatal.envelope.v1 begin reason=", reason);
+	char line[384];
+	const uint8_t *build_id = NULL;
+	size_t build_id_size = 0;
+	size_t length = append_text(line, 0, sizeof(line),
+		"zero.dump.envelope.v1 begin reason=");
+	length = append_text(line, length, sizeof(line), reason);
+	length = append_text(line, length, sizeof(line), " version_id=");
+	length = append_text(line, length, sizeof(line), kmeta_get_version_id());
+	length = append_text(line, length, sizeof(line), " build_triple=");
+	length = append_text(line, length, sizeof(line), kmeta_get_build_triple());
+	length = append_text(line, length, sizeof(line), " image_base=");
+	length = append_hex(line, length, sizeof(line), kmeta_get_image_base());
+	length = append_text(line, length, sizeof(line), " build_id=");
+	if(kmeta_get_gnu_build_id(&build_id, &build_id_size)) {
+		static const char digits[] = "0123456789abcdef";
+		for(size_t index = 0; index < build_id_size && length + 2 <= sizeof(line); ++index) {
+			line[length++] = digits[build_id[index] >> 4];
+			line[length++] = digits[build_id[index] & 0xf];
+		}
+	} else {
+		length = append_text(line, length, sizeof(line), "unknown");
+	}
+	if(length < sizeof(line)) line[length++] = '\n';
+	early_serial_emergency_write(line, length);
 }
 
 void x86_fatal_dump_section(const char *schema, const char *data, size_t length) {
@@ -116,14 +140,15 @@ void x86_fatal_dump_stack(uintptr_t frame_pointer, uintptr_t stack_pointer,
 	if(!cpu_state_available || !paging_vaddr_canonical(frame_pointer)
 			|| !paging_vaddr_canonical(stack_pointer)
 			|| !fatal_stack_bounds(frame_pointer, stack_pointer, &bottom, &top)) {
-		write_line("zero.fatal.stack.v1 begin status=", "unavailable");
-		write_line("zero.fatal.stack.v1 end status=", "unavailable");
+		write_line("zero.dump.stack.v1 begin status=", "unavailable");
+		write_line("zero.dump.stack.v1 end status=", "unavailable");
 		return;
 	}
 
-	write_line("zero.fatal.stack.v1 begin status=", "ok");
+	write_line("zero.dump.stack.v1 begin status=", "ok");
 	uintptr_t image_base = kmeta_get_image_base();
 	const char *status = "complete";
+	uintptr_t initial_frame_pointer = frame_pointer;
 	for(size_t depth = 0; depth < FATAL_STACK_MAX_DEPTH; ++depth) {
 		if((frame_pointer & (sizeof(uintptr_t) - 1)) != 0
 				|| !stack_contains(bottom, top, frame_pointer,
@@ -136,7 +161,7 @@ void x86_fatal_dump_stack(uintptr_t frame_pointer, uintptr_t stack_pointer,
 		uintptr_t address = frame[1];
 		char line[256];
 		size_t length = append_text(line, 0, sizeof(line),
-			"zero.fatal.stack.v1 frame=");
+			"zero.dump.stack.v1 frame=");
 		length = append_hex(line, length, sizeof(line), depth);
 		length = append_text(line, length, sizeof(line), " address=");
 		length = append_hex(line, length, sizeof(line), address);
@@ -154,15 +179,19 @@ void x86_fatal_dump_stack(uintptr_t frame_pointer, uintptr_t stack_pointer,
 			status = "span";
 			break;
 		}
+		if(next - initial_frame_pointer > FATAL_STACK_MAX_TOTAL_SPAN) {
+			status = "total-span";
+			break;
+		}
 		frame_pointer = next;
 		if(depth + 1 == FATAL_STACK_MAX_DEPTH) status = "depth";
 	}
-	write_line("zero.fatal.stack.v1 end status=", status);
+	write_line("zero.dump.stack.v1 end status=", status);
 }
 
 void x86_fatal_dump_stop(const apic_fatal_stop_result_t *result) {
 	char line[320];
-	size_t length = append_text(line, 0, sizeof(line), "zero.fatal.stop.v1");
+	size_t length = append_text(line, 0, sizeof(line), "zero.dump.stop.v1");
 	length = append_text(line, length, sizeof(line), " targets=");
 	length = append_hex(line, length, sizeof(line), result->targets);
 	length = append_text(line, length, sizeof(line), " acknowledgements=");
@@ -189,12 +218,11 @@ void x86_fatal_dump_stop(const apic_fatal_stop_result_t *result) {
 	}
 }
 
-void x86_fatal_dump_ring(void) {
-	log_fatal_snapshot_t snapshot = log_fatal_snapshot_tail(fatal_ring_tail,
-		sizeof(fatal_ring_tail));
+static void dump_ring(char *buffer, size_t capacity) {
+	log_fatal_snapshot_t snapshot = log_fatal_snapshot_tail(buffer, capacity);
 	char line[384];
 	size_t length = append_text(line, 0, sizeof(line),
-		"zero.fatal.ring.v1 begin status=");
+		"zero.dump.ring.v1 begin status=");
 	const char *status = "changed";
 	if(snapshot.status == LOG_FATAL_SNAPSHOT_OK) status = "ok";
 	else if(snapshot.status == LOG_FATAL_SNAPSHOT_WRITER_ACTIVE)
@@ -214,12 +242,16 @@ void x86_fatal_dump_ring(void) {
 	if(length < sizeof(line)) line[length++] = '\n';
 	early_serial_emergency_write(line, length);
 	if(snapshot.status == LOG_FATAL_SNAPSHOT_OK && snapshot.copied_bytes != 0)
-		write_hex_payload(fatal_ring_tail, snapshot.copied_bytes);
-	early_serial_emergency_write("zero.fatal.ring.v1 end\n",
-		sizeof("zero.fatal.ring.v1 end\n") - 1);
+		write_hex_payload(buffer, snapshot.copied_bytes);
+	early_serial_emergency_write("zero.dump.ring.v1 end\n",
+		sizeof("zero.dump.ring.v1 end\n") - 1);
+}
+
+void x86_fatal_dump_ring(void) {
+	dump_ring(terminal_ring, sizeof(terminal_ring));
 }
 
 void x86_fatal_dump_end(void) {
-	early_serial_emergency_write("zero.fatal.envelope.v1 end\n",
-		sizeof("zero.fatal.envelope.v1 end\n") - 1);
+	early_serial_emergency_write("zero.dump.envelope.v1 end\n",
+		sizeof("zero.dump.envelope.v1 end\n") - 1);
 }

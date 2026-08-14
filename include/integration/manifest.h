@@ -19,11 +19,17 @@ typedef enum integration_test_profile_id {
 	INTEGRATION_TEST_PROFILE_COUNT,
 } integration_test_profile_id_t;
 
+typedef enum integration_test_terminal_policy {
+	INTEGRATION_TEST_TERMINAL_EXIT = 0,
+	INTEGRATION_TEST_TERMINAL_HANG_ON_FAULT,
+} integration_test_terminal_policy_t;
+
 struct integration_test_runtime_config {
 	uint32_t iterations;
 	uint32_t seed;
 	uint32_t inject_mask;
 	integration_test_profile_id_t profile_id;
+	integration_test_terminal_policy_t terminal_policy;
 };
 typedef struct integration_test_runtime_config integration_test_runtime_config_t;
 

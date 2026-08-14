@@ -4,8 +4,9 @@ import subprocess
 from pathlib import Path
 
 from common import REPO_ROOT, sha256_file, utc_now, write_json
-from log_decode import LogDecodeError, decode_dump, dump_json_value, format_dump
+from dump_decode import DumpDecodeError, decode_dump, dump_json_value, format_dump
 from serial import classify_debug_exit, parse_serial
+from structured_kv import StructuredKVError, parse_fields
 
 
 class ReceiptError(ValueError):
@@ -21,7 +22,7 @@ RECEIPT_REQUIRED = {
         "payload_source_path", "payload_source_sha256", "payload_path", "payload_sha256",
         "esp_image_path", "esp_image_sha256", "image_result_path", "image_spec_identity",
         "image_result_identity", "qemu_version", "qemu_accel", "qemu_cpu",
-        "qemu_smp", "timeout_seconds", "profile", "seed", "iterations", "inject",
+        "qemu_smp", "timeout_seconds", "profile", "terminal_policy", "seed", "iterations", "inject",
     },
     "production": {
         "schema", "kind", "run_spec_identity", "artifact_set_identity",
@@ -30,7 +31,7 @@ RECEIPT_REQUIRED = {
         "qemu_smp", "timeout_seconds",
     },
 }
-RECEIPT_OPTIONAL = {"symbol_path", "symbol_sha256"}
+RECEIPT_OPTIONAL = {"symbol_path", "symbol_sha256", "gdb_attach", "gdb_attach_reason"}
 TERMINAL_ALLOWED = {"qemu_status", "exit_reason", "runner_exit_status"}
 
 
@@ -55,12 +56,12 @@ def capture_evidence(
         try:
             parsed_dump = decode_dump(serial_path.read_bytes())
             dump = dump_json_value(parsed_dump)
-        except (OSError, LogDecodeError):
+        except (OSError, DumpDecodeError):
             pass
         else:
             semantic_input = {
                 "kind": "fatal_dump",
-                "schema": "zero.fatal.dump.v1",
+                "schema": "zero.dump.v1",
                 "source": "serial",
             }
             write_json(result_dir / "dump.json", dump)
@@ -122,8 +123,8 @@ def read_runner_receipt(
     expected_kind: str | None = None,
     run_spec_identity: str | None = None,
     artifact_set_identity: str | None = None,
-) -> dict[str, dict[str, str]]:
-    receipt = _read_receipt(receipt_dir / "runner-receipt.txt")
+) -> dict[str, dict[str, object]]:
+    receipt = read_receipt(receipt_dir / "runner-receipt.txt")
     kind = receipt.get("kind")
     if kind not in RECEIPT_REQUIRED:
         raise ReceiptError(f"unsupported runner receipt kind: {kind}")
@@ -136,26 +137,30 @@ def read_runner_receipt(
         raise ReceiptError("runner RunSpec identity mismatch")
     if artifact_set_identity and receipt["artifact_set_identity"] != artifact_set_identity:
         raise ReceiptError("runner ArtifactSet identity mismatch")
-    terminal = _read_receipt(receipt_dir / "runner-terminal.txt")
+    terminal = read_receipt(receipt_dir / "runner-terminal.txt")
     _validate_keys(terminal, {"runner_exit_status"}, TERMINAL_ALLOWED)
     return {"receipt": receipt, "terminal": terminal}
 
 
-def _read_receipt(path: Path) -> dict[str, str]:
+def read_receipt(path: Path) -> dict[str, object]:
     if not path.is_file():
         raise ReceiptError(f"receipt is missing: {path}")
-    values: dict[str, str] = {}
+    values: dict[str, object] = {}
     for line_number, line in enumerate(path.read_text(encoding="utf-8", errors="strict").splitlines(), 1):
-        key, separator, value = line.partition("=")
-        if not separator or not key or not value:
-            raise ReceiptError(f"malformed receipt line {line_number}")
+        try:
+            fields = parse_fields(line)
+        except StructuredKVError as error:
+            raise ReceiptError(f"malformed receipt line {line_number}: {error}") from error
+        if len(fields) != 1:
+            raise ReceiptError(f"receipt line {line_number} must contain one field")
+        key, value = next(iter(fields.items()))
         if key in values:
             raise ReceiptError(f"duplicate receipt key: {key}")
         values[key] = value
     return values
 
 
-def _validate_keys(values: dict[str, str], required: set[str], allowed: set[str]) -> None:
+def _validate_keys(values: dict[str, object], required: set[str], allowed: set[str]) -> None:
     missing = required - values.keys()
     unknown = values.keys() - allowed
     if missing:
@@ -164,17 +169,17 @@ def _validate_keys(values: dict[str, str], required: set[str], allowed: set[str]
         raise ReceiptError(f"unknown receipt keys: {', '.join(sorted(unknown))}")
 
 
-def _symbol_from_receipt(receipt: dict[str, str], fallback: Path | None) -> tuple[Path | None, str]:
+def _symbol_from_receipt(receipt: dict[str, object], fallback: Path | None) -> tuple[Path | None, str]:
     configured = receipt.get("symbol_path")
-    path = Path(configured) if configured else fallback
+    path = Path(configured) if isinstance(configured, str) and configured else fallback
     if path is not None and not path.is_absolute():
         path = REPO_ROOT / path
     expected = receipt.get("symbol_sha256")
     if path is None or not path.is_file():
         return None, "unavailable"
-    if expected and sha256_file(path) != expected:
+    if isinstance(expected, str) and expected and sha256_file(path) != expected:
         return None, "stale"
-    return path, "verified" if expected else "unverified"
+    return path, "verified" if isinstance(expected, str) and expected else "unverified"
 
 
 def _resolve_panic_callers(parsed: dict[str, object], symbol_file: Path | None, result_dir: Path) -> list[str]:

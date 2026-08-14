@@ -5,6 +5,7 @@ import contextlib
 import os
 import shutil
 import signal
+import socket
 import subprocess
 import sys
 import tempfile
@@ -15,6 +16,7 @@ import common
 import image
 import integration_manifest
 import integration_oracle
+from structured_kv import format_value
 
 
 def _sha(path: Path) -> str:
@@ -48,7 +50,7 @@ def _boot_dump(profile: str, ovmf: Path, efi: Path, payload: Path,
         "boot_dump.v1 runner.test "
         f"profile={profile} seed={os.environ.get('ZERO_TEST_SEED', 'not-applicable')} "
         f"iterations={os.environ.get('ZERO_TEST_ITERATIONS', 'not-applicable')} "
-        f"inject={os.environ.get('ZERO_TEST_INJECT', 'not-applicable')} "
+        f"inject={format_value([name for name in os.environ.get('ZERO_TEST_INJECT', '').split(',') if name])} "
         f"manifest_sha256={os.environ.get('ZERO_TEST_MANIFEST_SHA256', 'not-applicable')} "
         f"payload_sha256={os.environ.get('ZERO_TEST_PAYLOAD_SHA256', 'not-applicable')} "
         f"esp_image_sha256={os.environ.get('ZERO_TEST_ESP_IMAGE_SHA256', 'not-applicable')}"
@@ -66,6 +68,16 @@ def _copy_failure(source: Path, destination: Path) -> None:
     shutil.copytree(source, temporary)
     (temporary / "preservation-complete").touch()
     temporary.replace(destination)
+
+
+def _gdb_stub_available() -> bool:
+    with socket.socket(socket.AF_INET, socket.SOCK_STREAM) as probe:
+        probe.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 1)
+        try:
+            probe.bind(("127.0.0.1", 1234))
+        except OSError:
+            return False
+    return True
 
 
 def run(arguments: argparse.Namespace) -> int:
@@ -111,7 +123,7 @@ def run(arguments: argparse.Namespace) -> int:
             raise RuntimeError("QEMU integration private ESP snapshot identity mismatch")
 
         values = integration_manifest.parse(manifest_path.read_bytes(), payload_path.read_bytes())
-        iterations, seed, inject_mask, profile, payload_id, payload_size, payload_digest = values
+        iterations, seed, inject_mask, profile, terminal_policy, payload_id, payload_size, payload_digest = values
         if payload_id != integration_manifest.PAYLOAD_ID or payload_digest != payload_hash \
                 or payload_size != payload_path.stat().st_size:
             raise RuntimeError("QEMU integration runtime payload identity mismatch")
@@ -124,6 +136,7 @@ def run(arguments: argparse.Namespace) -> int:
                 name for name, bit in integration_manifest.INJECTION_BITS.items() if inject_mask & bit
             ),
             "ZERO_QEMU_TEST_PROFILE": profile,
+            "ZERO_QEMU_TERMINAL_POLICY": terminal_policy,
         })
 
         image_result_path = os.environ.get("SCAFFOLD_IMAGE_RESULT")
@@ -150,19 +163,38 @@ def run(arguments: argparse.Namespace) -> int:
             "qemu-system-x86_64",
             "-drive", f"if=pflash,format=raw,unit=0,readonly=on,file={ovmf}",
             "-drive", f"if=virtio,file={image_path},format=raw,readonly=on",
-            "-machine", f"q35,accel={accel}", "-vga", "std", "-net", "none",
+            "-machine", f"q35,accel={accel}",
+            "-device", "intel-iommu,aw-bits=39,intremap=off,caching-mode=off,device-iotlb=off",
+            "-vga", "std", "-net", "none",
             "-smp", str(smp), "-display", "none", "-monitor", "none", "-no-reboot",
             "-cpu", cpu, "-chardev", f"file,id=serial0,path={serial}",
             "-serial", "chardev:serial0", "-chardev", "null,id=serial1",
             "-serial", "chardev:serial1", "-device", "isa-debug-exit,iobase=0xf4,iosize=0x04",
             "-qmp", f"unix:{qmp},server=on,wait=off",
         ]
+        launch_gdb = terminal_policy == "hang-on-fault" \
+            and os.environ.get("ZERO_LAUNCH_GDB_ON_FAULT") == "1"
+        gdb_skip_reason = None
+        if launch_gdb and _gdb_stub_available():
+            qemu_argv.append("-s")
+        elif launch_gdb:
+            gdb_skip_reason = "port-in-use"
+        gdb_result = run_dir / "gdb-attach.txt"
         qemu_timeout = int(os.environ.get("ZERO_QEMU_TIMEOUT", "120"))
         helper = [sys.executable, str(Path(__file__).with_name("qemu_process.py")),
-                  "--timeout", str(qemu_timeout), "--qmp", str(qmp),
-                  "--timeout-marker", str(timeout_marker), "--log", str(qemu_log), "--", *qemu_argv]
-        result = common.run_command(helper, output_mode="live", execution_timeout=qemu_timeout + 15,
-                                    termination_timeout=15)
+                   "--timeout", str(qemu_timeout), "--qmp", str(qmp),
+                   "--timeout-marker", str(timeout_marker), "--log", str(qemu_log)]
+        if launch_gdb:
+            helper.extend(("--serial", str(serial), "--symbols", os.environ["ZERO_SYMBOL_PATH"],
+                           "--gdb-result", str(gdb_result)))
+            if gdb_skip_reason:
+                helper.extend(("--gdb-skip-reason", gdb_skip_reason))
+        helper.extend(("--", *qemu_argv))
+        result = common.run_command(helper, output_mode="live", execution_timeout=None if launch_gdb else qemu_timeout + 15,
+                                    termination_timeout=15,
+                                    start_new_session=not launch_gdb,
+                                    process_group=0 if launch_gdb else None,
+                                    foreground_terminal=launch_gdb)
         qemu_status = result.exit_code
         (run_dir / "runner-terminal.txt").write_text(f"qemu_status={qemu_status}\n", encoding="ascii")
         final_hashes = (_sha(manifest_path), _sha(payload_path), _sha(image_path),
@@ -193,16 +225,32 @@ def run(arguments: argparse.Namespace) -> int:
             "qemu_version": common.command_identity(["qemu-system-x86_64", "--version"]),
             "qemu_accel": accel, "qemu_cpu": cpu, "qemu_smp": str(smp),
             "timeout_seconds": str(qemu_timeout), "profile": profile,
+            "terminal_policy": terminal_policy,
             "seed": str(seed), "iterations": str(iterations),
-            "inject": os.environ.get("ZERO_TEST_INJECT", ""),
+            "inject": [name for name in os.environ.get("ZERO_TEST_INJECT", "").split(",") if name],
         }
+        symbol_path = os.environ.get("ZERO_SYMBOL_PATH")
+        if symbol_path:
+            receipt.update(symbol_path=symbol_path, symbol_sha256=_sha(Path(symbol_path)))
+        if launch_gdb:
+            attach = gdb_result.read_text(encoding="utf-8").splitlines() if gdb_result.is_file() else []
+            fields = dict(line.split("=", 1) for line in attach if "=" in line)
+            if not fields and qemu_status == 1:
+                fields = {"gdb_attach": "not-triggered", "reason": "test-pass"}
+            receipt.update(
+                gdb_attach=fields.get("gdb_attach", "skipped"),
+                gdb_attach_reason=fields.get("reason", "supervisor-result-missing"),
+            )
+            force_preserve = force_preserve or fields.get("gdb_attach") != "not-triggered"
         (run_dir / "runner-receipt.txt").write_text(
-            "".join(f"{key}={value}\n" for key, value in receipt.items()), encoding="utf-8")
+            "".join(f"{key}={format_value(value)}\n" for key, value in receipt.items()),
+            encoding="utf-8")
         status = integration_oracle.main([
             "--serial", str(serial), "--terminal", str(run_dir / "runner-terminal.txt"),
             "--timeout-marker", str(timeout_marker), "--qemu-status", str(qemu_status),
             "--expected-test-count", str(expected), "--qemu-smp", str(smp),
             "--timeout-seconds", str(qemu_timeout),
+            "--terminal-policy", terminal_policy,
         ])
         return status
     except KeyboardInterrupt:
@@ -225,11 +273,12 @@ def run(arguments: argparse.Namespace) -> int:
                 _copy_failure(run_dir, Path(preserve))
             except OSError as error:
                 print(f"QEMU integration: could not preserve evidence: {error}", file=sys.stderr)
-            shutil.rmtree(run_dir, ignore_errors=True)
+        shutil.rmtree(run_dir, ignore_errors=True)
 
 
 def run_internal(*, ovmf: Path, source_esp: Path, efi: Path, expected_test_count: int,
-                 environment: dict[str, str], log_path: Path, output_mode: str) -> common.CommandResult:
+                 environment: dict[str, str], log_path: Path, output_mode: str,
+                 symbols: Path) -> common.CommandResult:
     started = time.monotonic()
     previous = os.environ.copy()
     try:

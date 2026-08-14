@@ -73,7 +73,12 @@ SECTIONS
    *(COMMON)
    *(.rel.local)
   }
-  .note.gnu.build-id : { *(.note.gnu.build-id) }
+  .note.gnu.build-id :
+  {
+    __gnu_build_id_start = .;
+    *(.note.gnu.build-id)
+    __gnu_build_id_end = .;
+  }
 
   _edata = .;
   _data_size = _edata - _etext;

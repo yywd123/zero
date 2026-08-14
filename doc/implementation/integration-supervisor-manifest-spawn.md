@@ -171,6 +171,37 @@ local cleanup、terminate、blocking wait和process close，child不得执行；
 cleanup失败返回有效started process及cleanup handles，supervisor runtime进入terminate/wait/reconcile。Stale completion携带
 process时由orphan reconcile取得全部ownership并完成terminate、wait、cleanup handles和process close。
 
+该处的`orphan reconcile`是supervisor对已提交spawn transaction的ownership recovery，不表示
+普通process可以脱离父级生命周期继续运行。
+
+## Process Scope Contract
+
+除`production init`外，普通 process 创建的 child 默认加入创建者的 process lifetime scope。
+scope 是生命周期/故障传播边界，与 capability derivation lineage 分开建模；不能用 capability
+parent-child 关系替代 process scope。
+
+固定默认语义：
+
+- parent 的退出提交一旦成功，禁止继续创建 child，并启动有界的异步 descendant termination
+  cascade。
+- cascade 必须覆盖整个 scope subtree；不能因为 child 当前没有 wait handle、已经 orphaned
+  或 parent capability 已关闭而放弃终止。
+- cascade 由 kernel scheduler/process reaper 分批推进，不能持有 process lock 同步遍历并递归
+  调用任意用户回调。
+- 已经退出或正在退出的 descendant 合并到已有 terminal state；重复 terminate 必须幂等。
+- child 只有在显式 detach/adopt 成功后才能脱离 parent scope。detach 必须同时指定新的
+  supervisor/service scope；没有接收者的 detach 不得成为隐式 daemonize。
+- scope 转移必须是原子提交：转移失败时 child 仍属于原 scope；parent 退出与转移并发时，只有
+  已提交的转移可以阻止 cascade。
+- scope 的终止、转移和 cleanup debt 必须能由 wait/reconcile 观察；超过固定预算或无法收敛时
+  进入 kernel watchdog/fail-stop，而不是静默保留活跃 descendants。
+
+`production init` 是系统 root supervisor。它退出时不走普通 process exit 语义，kernel 直接
+panic 并通过统一 terminal dump 停止系统；其 descendants 不另行提供独立存活例外。
+
+上述通用 scope/cascade/detach/adopt 仍是待实现 contract。本文件当前已实现的`supervisor_runtime`
+cleanup/reconcile只覆盖显式spawn transaction ownership，不等价于kernel-wide process scope。
+
 ## One-shot Supervisor状态机
 
 固定配置：
@@ -215,7 +246,8 @@ Kernel：
 - supervisor process reference保留到wait完成；
 - code、payload和stack object在mapping成功后释放初始ref；
 - thread start后释放thread创建ref；
-- kernel临时child-domain ref只能在supervisor source capability安装成功后释放；parent hierarchy不反向持有child；
+- kernel临时child-domain ref只能在supervisor source capability安装成功后释放；child的process
+  lifetime scope必须在spawn commit时绑定，不能依赖parent hierarchy的隐式 strong reference；
 - supervisor teardown释放payload只读mapping的最后transport ref。
 
 Supervisor：

@@ -9,6 +9,7 @@ import time
 from pathlib import Path
 
 import common
+import build
 
 
 TESTS: dict[str, tuple[str, ...]] = {
@@ -29,13 +30,6 @@ TESTS: dict[str, tuple[str, ...]] = {
         "hosttests/supervisor_backend_test.c",
     ),
 }
-
-UNITTEST_SOURCES = (
-    "unittests",
-    "src/integration/manifest.c",
-    "src/integration/user/smoke_supervisor_plan.c",
-)
-
 
 def run(name: str) -> int:
     sources = TESTS.get(name)
@@ -61,24 +55,11 @@ def run(name: str) -> int:
 def run_unittest(compiler: str, mode: str) -> int:
     if compiler not in ("gcc", "clang") or mode not in ("debug", "release"):
         raise ValueError("unsupported unittest compiler or mode")
-    sources = [
-        path for root in UNITTEST_SOURCES
-        for path in ((common.REPO_ROOT / root).rglob("*.c") if (common.REPO_ROOT / root).is_dir()
-                     else [common.REPO_ROOT / root])
-    ]
-    with tempfile.TemporaryDirectory(prefix=f"zero-unittest-{compiler}-{mode}-", dir=os.environ.get("TMPDIR")) as directory:
-        output = Path(directory) / "unittest"
-        command = [
-            compiler, "-std=c23", "-g", "-Wall", "-Wextra", "-Werror", "-pthread",
-            "-DZERO_HOST_TEST", '-DARCH="x86_64"', '-DBUILD_TRIPLE="scaffold-host-test"',
-            "-Iinclude", "-Iinclude/arch/x86_64", "-include", "include/base.h",
-            *(str(path) for path in sources), "-o", str(output),
-        ]
-        result = common.run_command(command, output_mode="live", execution_timeout=600)
-        if result.exit_code != 0 or result.timed_out:
-            return result.exit_code or 1
-        executed = common.run_command([str(output)], output_mode="live", execution_timeout=600)
-        return executed.exit_code if not executed.timed_out else 1
+    cxx = "g++" if compiler == "gcc" else "clang++"
+    result = build.run_make_target("run-unittest", {
+        "CC": compiler, "CXX": cxx, "BUILD_MODE": mode,
+    }, output_mode="live", timeout_seconds=600)
+    return result.exit_code if not result.timed_out else 1
 
 
 def _internal_call(function, args: tuple[object, ...], command: list[str], log_path: Path) -> common.CommandResult:

@@ -59,63 +59,82 @@ Zero 采用一种以代码、文档和验证相互约束的开发方式。AI 会
 - OVMF，用于 UEFI 启动
 - dosfstools和mtools，提供`mkfs.vfat`和`mcopy`
 - socat，用于部分有界 QMP 测试流程
+- GDB，可选；只在交互式fatal dump attach流程中使用
 
-### Scaffold
-
-`./scaffold`是项目的统一host侧工程入口，配置源为[`scaffold.toml`](scaffold.toml)。Scaffold负责profile解析、依赖计划、
-BuildResult和ImageResult identity、QEMU生命周期、日志及验证结果；Make仍负责底层编译、链接、打包和源码Gate，不应作为新的
-host事务编排入口。完整职责边界见[`Scaffold构建、检查与调试框架`](doc/engineering/build-test-framework.md)。
-
-查看事务计划不会执行构建或QEMU：
+克隆后初始化第三方submodule：
 
 ```sh
-./scaffold plan build production-generic
-./scaffold plan check repository
-./scaffold plan image qemu-integration
-./scaffold plan debug qemu-integration
+git submodule update --init --recursive
 ```
 
-### 构建
+### 普通开发
 
-默认production构建：
+日常开发直接使用Make完成增量构建、简单运行和手动调试。默认production构建：
 
 ```sh
-./scaffold build production-generic
+make
 ```
 
-Integration构建或使用Clang：
+构建并启动QEMU，或选择构建模式和编译器：
 
 ```sh
-./scaffold build integration
-./scaffold build production-generic --cc clang
+make build-run QEMU_EXTRA_ARGS=""
+make BUILD_MODE=release
+make CC=clang CXX=clang++
 ```
 
-可通过`--mode debug|release`选择构建模式，通过`--output live|on-failure|quiet`控制终端输出；raw log和带完整identity的
-BuildResult始终写入`output/scaffold-results/build/`。
+已有serial log包含完整fatal dump时，使用Scaffold提供的离线decoder，不需要重新运行测试：
 
-### Host tests
+```sh
+./scaffold decode-dump - # 读标准输入 输入后记得EOF
+./scaffold decode-dump path/to/serial.log
+./scaffold decode-dump path/to/serial.log --symbols output/obj/debug/x86_64-gcc-production-generic/libzero.so
+```
+
+### 自动测试
+
+Scaffold是项目的自动测试与证据编排框架，不是普通开发构建的包装层。它负责测试profile、依赖计划、QEMU生命周期、
+PASS/FAIL oracle、失败现场、结果identity和大规模matrix；自动测试内部可受控调用Make生成artifact。
+
+运行单个自动测试profile：
+
+```sh
+./scaffold debug qemu-integration
+./scaffold debug qemu-integration --launch-gdb-on-fault
+```
+
+`--launch-gdb-on-fault`只适用于单个integration Debug：PASS正常退出；`test-fail`或panic在完整fatal envelope后暂停，
+Scaffold先解码dump并校验本次BuildResult的精确`libzero.so` build-id，再启动GDB。退出GDB后QEMU通过QMP收尾并保留证据。
+该模式不会进入matrix或release。
+
+大规模自动测试运行声明式matrix。Matrix默认在首个失败实例停止：
+
+```sh
+./scaffold debug-matrix topology --output live
+./scaffold debug-matrix host-unittest
+```
+
+诊断完整失败分布时添加`--continue-on-error`；使用可重复的`--filter factor=value1,value2`缩小matrix。完整MatrixResult
+按内容identity写入`output/scaffold-results/matrix/<identity>.json`，各实例保留独立DebugResult。
 
 运行repository静态Gate和Scaffold自身测试：
 
 ```sh
-./scaffold check
+./scaffold check repository
 ```
 
-尚未迁移进Scaffold profile的内核host单元测试仍使用：
+查看计划不会执行构建或QEMU：
 
 ```sh
-make run-unittest
+./scaffold plan debug-matrix topology
+./scaffold plan release milestone
 ```
 
-### QEMU integration
+基础命令、输出目录、filter、build policy和失败证据读取见
+[`Scaffold构建、检查与调试框架`](doc/engineering/build-test-framework.md)开头的“快速入门”；事务模型、schema、receipt和
+release机制属于该文后续进阶内容。
 
-```sh
-./scaffold debug qemu-integration -P ensure
-```
-
-`-P/--build-policy`支持`ensure`、`reuse`和`never`。`reuse`只接受与当前源码内容、配置、compiler和artifact hash完全匹配的
-BuildResult；失败运行的serial、receipt和其他证据保存在`output/scaffold-runs/`，DebugResult保存在
-`output/scaffold-results/debug/`。
+### 测试介质
 
 构造可持久化复用的测试boot media：
 
@@ -126,6 +145,9 @@ BuildResult；失败运行的serial、receipt和其他证据保存在`output/sca
 
 第一条命令会打印`esp.img`和ImageResult路径。相同输入默认复用已经验证的image，显式`-f`才重新构造。该介质明确是
 `test-boot-media`且`publication=not-release`，不是发行版镜像；安装目标、最终分区布局、升级策略和发布签名由未来的上层发行工具决定。
+
+Image profile中的`capacity_bytes`是ESP介质的固定总容量；`debug_profile`绑定提供Build/RunSpec输入的Debug profile；
+成员使用`member_role`表示镜像内角色，使用`source_role`表示BuildResult artifact来源，或使用`generator`表示Scaffold生成器。
 
 当前QEMU profile默认从仓库根目录读取`OVMF_CODE_4M.fd`。
 

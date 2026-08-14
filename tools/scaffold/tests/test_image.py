@@ -4,11 +4,12 @@ import sys
 import tempfile
 import unittest
 from pathlib import Path
+from unittest import mock
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 
 import common
-from image import ImageError, _normalize_members, verify_image_result
+from image import ImageError, _normalize_members, build_fat32_esp, verify_image_result
 
 
 class ImageTests(unittest.TestCase):
@@ -20,7 +21,7 @@ class ImageTests(unittest.TestCase):
             member.parent.mkdir(parents=True)
             member.write_bytes(b"efi")
             normalized = _normalize_members(source_efi, [("efi", "EFI/BOOT/BOOTX64.EFI")])
-            self.assertEqual(normalized[0]["role"], "efi")
+            self.assertEqual(normalized[0]["member_role"], "efi")
             self.assertEqual(normalized[0]["bytes"], 3)
 
     def test_rejects_paths_outside_efi(self) -> None:
@@ -67,6 +68,26 @@ class ImageTests(unittest.TestCase):
             artifact_path.write_bytes(b"changed")
             with self.assertRaises(ImageError):
                 verify_image_result(result_path)
+
+    def test_image_capacity_is_the_output_file_size(self) -> None:
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            source_efi = root / "EFI"
+            source_efi.mkdir()
+            (source_efi / "BOOT.EFI").write_bytes(b"efi")
+            output = root / "esp.img"
+            result_path = root / "image-result.json"
+            def emulate_tools(command: list[str]) -> None:
+                if command[0] == "mcopy" and command[-1] != "::/":
+                    Path(command[-1]).write_bytes(b"efi")
+
+            with mock.patch("image._run", side_effect=emulate_tools):
+                result = build_fat32_esp(
+                    source_efi, output, result_path, [("efi", "EFI/BOOT.EFI")],
+                    capacity_bytes=4096,
+                )
+            self.assertEqual(output.stat().st_size, 4096)
+            self.assertEqual(result["spec"]["capacity_bytes"], 4096)
 
 
 if __name__ == "__main__":

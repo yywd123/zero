@@ -216,9 +216,9 @@ rollback和kernel实现泄漏，因此已经`SUPERSEDED`并物理退役，不提
 - Active host aggregate及普通Debug/Release kernel/EFI build已验证；旧Device V1 host数字只作为checkpoint历史证据。
 - Production ready smoke验证Experimental Catalog open、COM2 PIO/IRQ claim lifecycle、VGA MMIO claim lifecycle、
   exact marker、EFI hash与QMP退出。
-- 默认active integration运行`54/54`测试，其中3项直接覆盖Experimental Device epoch 1；此前56项表的100轮
-  `5600/5600`为历史证据，当前54项表的100轮Gate要求`5400/5400`。Device V1 regression profile、构建宏和
-  synthetic payload均已删除。更早的`58/58`、`57/57`、`114/114`、
+- 默认active integration当前运行`51/51`测试，其中2项直接覆盖Experimental Device epoch 1；Bochs VGA publisher和
+  profile backend退役后，对应case已从catalog移除。此前56项表的`5600/5600`和54项表的`5400/5400`均为历史证据。
+  Device V1 regression profile、构建宏和synthetic payload均已删除。更早的`58/58`、`57/57`、`114/114`、
   interleaving、release和topology数字都是superseded V1机制历史证据，不作为active phase证据。
 - 当前证据不外推到DMA、IOMMU、任意PCI BAR或真机IRQ delivery，也不构成stable promotion。替代graph/Catalog/interrupt
   contract未完成。Clean milestone
@@ -229,8 +229,8 @@ rollback和kernel实现泄漏，因此已经`SUPERSEDED`并物理退役，不提
 当前状态：**implementation and software/QEMU acceptance closed; Storage/Manifest Bootstrap runtime profile、外置payload和
 Ring 3 supervisor spawn slices implemented**。Seed、iterations、injection mask、focused profile和首个smoke payload已脱离kernel
 artifact；长期运行的用户态COM2 UART service也已完成Device、Waitset、Registry和Supervisor组合闭环。当前仍不是完整硬盘
- VFS、block service或任意userspace文件加载；Phase 7 D2 production VT-d deny-all activation仍未实现，且operational
- graph/Catalog/interrupt前置contract尚未完成。接口仍为experimental，
+VFS、block service或任意userspace文件加载；Phase 7 Stage 1 VT-d deny-all activation虽已部分接入production boot路径，但
+authority、fault语义和evidence Gate尚未闭合，因此仍未验收。Operational graph/Catalog/interrupt前置contract同样尚未完成。接口仍为experimental，
 不构成stable promotion或真机硬件声明。
 
 Phase 6.0 stage 2状态：**implemented, Endpoint migration complete**。
@@ -285,7 +285,7 @@ Phase 6.0 stage 2状态：**implemented, Endpoint migration complete**。
 - accepted call恰有一个 terminal completion。
 - reply/cancel/timeout/server death不双重完成。
 - waitset token cancel、source revoke/close和blocked thread death不遗留operation、registration、quota或page。
-- GCC/Clang host `39/39`；active QEMU `54/54`；Release waitset 10轮`60/60`；Release call 10轮`20/20`；
+- GCC/Clang host `39/39`；当前active QEMU表为`51/51`；Release waitset 10轮`60/60`；Release call 10轮`20/20`；
   各lane pages `133/133`。Production Release ready smoke和repository static gate通过。
 - clean milestone receipt仍要求提交后的clean tree执行`make milestone-snapshot`。
 
@@ -336,22 +336,22 @@ Phase 7保留`device.md`的D1-D2 epoch 1实施事实；但任何userspace device
 Phase 7不包含动态bundle resolver、hotplug生态或stable promotion；这些必须在provider graph、Catalog reset和通用
 `INTERRUPT_EVENT`闭合后由独立contract推进，不再沿用D4/D5 driver-framework阶段名。
 
-当前D2 capability-only增量已完成DMAR结构解析、PCI scope path解析、唯一DRHD ownership和RMRR拒绝、固定ICH9 AHCI
-direct-root singleton requester proof，以及全部DRHD的只读`VER`/`CAP`/`ECAP` discovery和`GSTS.TES=0`观测。它不写
-VT-d寄存器，也不完成translation activation、blocked domain、context/IOTLB invalidation、fault handling或通用ACS/reset group；
-这些仍是D2 consumer闭环的后续前置机制。
+当前Stage 1已超出只读capability-only增量：代码包含production DMA32 blocked tables、cache writeback、register whitelist、
+requester/engine preflight、fault MSI基础接线、root/context/IOTLB命令和`TE/TES`轮询，并已从boot路径调用activation。
+该状态只能称为**partially connected**，不能称为accepted activation。
 
-随后完成的只读plan增量解释legacy AGAW、domain/register范围和coherency，建立全部枚举requester ownership与全RID blocked
-table布局，但不分配硬件可见页面。x86 range cache writeback现使当前`ECAP.C=0` QEMU能形成plan ready；离线table image、
-VT-d write-buffer flush、invalidation completion和fault readiness仍必须在首次VT-d写寄存器前分别闭合。
+当前实现与权威证据仍有明确错位：boot dump和runner继续要求`implementation=capability-only translation=disabled`，没有独立
+deny-all或真实fault-delivery Scaffold Gate；冻结合同中的runtime authority/receipt、commit后fatal ownership、fault reset tuple、
+完整`FSTS`稳定drain、`FECTL.IP`/APIC quiet、final drain和invalidation actual-granularity证明尚未完成。因此不得把当前代码
+接线外推为production DMA containment、blocked-domain acceptance或userspace DMA claim开放。
 
-- 只实现固定D2角色的DMA object、4 KiB page pin accounting和direction；不实现通用scatter/gather。
-- 实现 IOMMU blocked domain、IOVA、fault和group绑定。
-- D2无IOMMU时拒绝claim，不提供`TRUSTED_UNISOLATED` fallback。
-- 首个DMA driver固定为隔离次级ICH9 AHCI单扇区只读service。
+下一有界包为**Stage 1A：activation authority与evidence对齐**。它只负责隔离capability-only/deny-all lane，闭合
+`PREPARING/FAULT_COMMITTED/ROOT_COMMITTED/ACTIVE/FATAL_STOP`及receipt/fatal-claim语义，使boot dump反映实际readback，
+并建立无fault deny-all happy-path及失败矩阵的Host/production QEMU Gate。完整fault-status稳定drain和双epoch真实fault delivery
+留在Stage 1B；Stage 1B通过前Stage 1整体保持未验收。
 
-COM2 UART纵切已完成；D2 production VT-d deny-all activation与fault readiness仍是下一实现工作包，不能把本节的
-capability-only evidence写成production activation或userspace DMA claim已开放。
+Stage 1完成后才进入首个DMA consumer所需的DMA object、4 KiB pin accounting、direction、IOVA、requester attach/block和
+AHCI只读service；无IOMMU时继续拒绝claim，不提供`TRUSTED_UNISOLATED` fallback。
 
 ## Phase 8：VFS 与存储服务
 

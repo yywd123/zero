@@ -6,7 +6,8 @@ static const char valid_manifest[] =
 	"profile=active\n"
 	"iterations=2\n"
 	"seed=7\n"
-	"inject=\n"
+	"inject=[]\n"
+	"terminal_policy=exit\n"
 	"payload_id=ring3-smoke-flat-v1\n"
 	"payload_size=3\n"
 	"payload_sha256=0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef\n";
@@ -39,10 +40,26 @@ bool integration_manifest_test(void) {
 		integration_test_runtime_config();
 	TEST_CHECK(config && config->iterations == 2 && config->seed == 7
 		&& config->inject_mask == 0
-		&& config->profile_id == INTEGRATION_TEST_PROFILE_ACTIVE);
+		&& config->profile_id == INTEGRATION_TEST_PROFILE_ACTIVE
+		&& config->terminal_policy == INTEGRATION_TEST_TERMINAL_EXIT);
 	TEST_CHECK(integration_test_runtime_payload(&payload_length) == payload
 		&& payload_length == sizeof(payload));
 	TEST_CHECK(integration_test_manifest_import_boot_payload() == -EALREADY);
+
+	static const char injected_manifest[] =
+		"profile=active\niterations=1\nseed=9\n"
+		"inject=[boundary,sched-commit]\n"
+		"terminal_policy=hang-on-fault\n"
+		"payload_id=ring3-smoke-flat-v1\npayload_size=3\n"
+		"payload_sha256=0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef\n";
+	integration_test_manifest_test_reset();
+	backend = manifest_backend(injected_manifest, sizeof(injected_manifest) - 1,
+		payload, sizeof(payload));
+	integration_test_manifest_set_test_backend(&backend);
+	TEST_CHECK(integration_test_manifest_import_boot_payload() == 0);
+	config = integration_test_runtime_config();
+	TEST_CHECK(config && config->inject_mask == (BIT(0) | BIT(2))
+		&& config->terminal_policy == INTEGRATION_TEST_TERMINAL_HANG_ON_FAULT);
 
 	integration_test_manifest_test_reset();
 	backend = manifest_backend(valid_manifest, sizeof(valid_manifest) - 1,

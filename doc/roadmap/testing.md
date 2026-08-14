@@ -173,7 +173,7 @@ git diff --check
 make run-unittest
 make all
 make BUILD_MODE=release all
-make BUILD_MODE=release check-release-artifacts
+./scaffold build production-generic --mode release
 ```
 
 - `git diff --check`只证明patch没有空白/冲突标记等机械问题，不证明代码正确。
@@ -199,6 +199,8 @@ make BUILD_MODE=release check-release-artifacts
 
 - `ZERO_TEST_SEED`控制测试排列和软件注入决策，必须记录在失败报告中。
 - 相同seed用于重放相同软件决策，但QEMU/KVM和SMP的真实指令交错仍可能不同。
+- 未显式指定seed时，每次debug运行生成新的u32 seed，以避免默认Gate长期覆盖同一条测试排列；失败结果必须保存该seed，
+  并通过rerun命令支持确定性重放。
 - `ZERO_TEST_ITERATIONS`表示完整guest test registry重复次数，不是单个测试内部循环次数。
 - `executed = 实际执行测试项总数`；`skipped`必须解释原因。正式多CPUGate设置
   `ZERO_QEMU_REQUIRE_NO_SKIPS=1`，单CPU允许明确标记的remote-only skip。
@@ -231,14 +233,14 @@ runner默认`ZERO_QEMU_ACCEL=tcg`。TCG较慢，但执行环境更可控，适�
 release evidence。开发者可显式设置：
 
 ```sh
-ZERO_QEMU_ACCEL=kvm make run-qemu-integration
+./scaffold debug qemu-integration --accel kvm
 ```
 
 KVM用于本机长时间压力和更接近硬件速度的SMP交错，不写入默认Gate。使用KVM前runner验证
 `/dev/kvm`可读写，并打印实际accelerator。KVM通过不能替代TCG：host CPU、KVM版本和真实调度会影响
 交错，可重复性弱于固定TCG环境；反过来，TCG通过也不能替代KVM/真机并发证据。
 
-`make run-qemu-ap-startup-gate`是显式本机KVM Gate，覆盖TCG 2 CPU、KVM x2APIC 2/4 CPU和KVM
+`./scaffold debug-matrix topology`是显式topology Gate，覆盖TCG与KVM的CPU/SMP组合；KVM
 xAPIC 2 CPU。它要求`boot_dump.v1 guest.topology`中的`described_cpus`和`started_cpus`都精确等于
 runner请求的SMP数量，并保留`-no-reboot`，防止AP triple fault重启被误判为普通测试失败。该target在
 `/dev/kvm`不可用时明确失败，但不进入默认release或milestone Gate。
@@ -249,16 +251,19 @@ runner请求的SMP数量，并保留`-no-reboot`，防止AP triple fault重启�
 - host watchdog只限制整个VM，默认以历史30项profile为基线，按
   `iterations * max(expected_tests_per_iteration, 30) / smp`缩放并保留启动/退出余量；它不修改guest单项deadline。
   `ZERO_QEMU_TIMEOUT`仍可为命名Gate提供显式外部suite预算。超时先通过QMP请求退出，再有界终止本次runner创建的QEMU。
-- 正常PASS要求QEMU debug-exit host status为`1`且serial包含`test: complete ... PASS`。
-- 受控panic/fatal-stop使用独立预期status和marker；它不能计入普通integration PASS。
+- 正常PASS要求QEMU debug-exit host status为`1`且terminal dump reason为`test-pass`；
+  `test: complete ... PASS`必须存在于解码后的kernel ring中，而不是COM1 live output。
+- 首个测试失败立即停止后进入`test-fail` terminal reason，QEMU debug-exit host status为`3`；
+  后续测试不得继续执行，避免把前置故障造成的连锁错误混入证据。
+- 受控panic/fatal-stop使用独立预期status和reason；它不计入普通integration PASS，但必须使用
+  相同的terminal dump和ring解析路径。
 - host timeout、局部guest deadline、未来global guest watchdog、kernel panic和普通assert failure必须分别记录，不能统一写成“QEMU失败”。
 
-以上serial completion是当前测试实现事实，不是长期kernel COM1契约。console cleanup必须把证据
-拆成独立typed channel：普通completion使用debug-exit配套的结构化target/runner receipt；
-kernel records通过capability-protected reader或配置后的用户态日志服务观察；用户态UART
-输出证明driver/service数据面；COM1 kernel字节只允许表示terminal fatal dump，且COM1只能在
-panic/fatal路径由唯一owner初始化并接管。迁移完成前，当前serial oracle继续作为基线，但不得据此
-保留正常kernel COM1初始化或输出。
+以上serial completion是历史测试实现事实，不是长期kernel COM1契约。当前证据统一为：
+terminal owner输出typed dump，Scaffold从COM1物理输入解析dump，再从ring和primary sections
+判断结果；kernel records通过capability-protected reader或配置后的用户态日志服务观察；用户态
+UART输出证明driver/service数据面。COM1只能在terminal owner路径初始化并接管，不提供正常运行期
+kernel日志流。
 
 ### 8. 长压测与失败处理
 
@@ -281,6 +286,43 @@ start/end pages
 失败后先用原参数重放，再缩小到单seed、单topology和最少iteration；不得通过删除测试、放宽断言、
 增加timeout或无证明跳过target来制造PASS。修复后必须重跑原失败参数，并至少再运行一个更长或不同
 seed的矩阵。
+
+### 8.1 Production EFI Ready Smoke 迁移
+
+当前 production EFI ready smoke 仍把 `production_init` 写入 kernel ring 的 ready/lifecycle/device
+marker 当作 COM1 live protocol，并由 host 在 marker 出现后通过 QMP 主动退出。这是过渡实现，
+不是 terminal dump 设计的完成形态。
+
+迁移时机：只有以下前置条件全部满足后才迁移，不能仅因为 kernel console 已删除就直接改 runner：
+
+- `production_init` 的 ready smoke completion contract 已冻结，能明确区分 pass、assert/fail、
+  timeout 和 kernel fatal；
+- kernel 向受权 production init 提供的 terminal-finish authority 已冻结，包括授予边界、typed
+  reason、一次性提交、unknown-commit、revoke、process death 和非 smoke 启动的拒绝语义；
+- terminal dump 的 `zero.dump.test.v1` payload 已能表达 production profile、build/EFI identity、
+  device profile 和最后断言结果，不再依赖单个字符串 marker 判断成功；
+- production runner/receipt 已能把 COM1 只作为 terminal dump 物理输入，并由 Scaffold 通用 decoder
+  解析 reason、primary section、stop、ring 和用户态 UART evidence；
+- generic 与 device-acceptance 两个 profile 都有 pass、首个 fail、kernel fatal、UART/COM2 mismatch
+  和 QMP/timeout 的失败证据矩阵。
+
+迁移步骤：
+
+1. `production_init` 完成最后一个 smoke assertion 后，向 kernel 提交一次 typed `test-pass`；
+   任一 assertion 或关键服务状态失败时立即提交 `test-fail`，不继续执行后续 smoke 步骤。
+2. kernel 校验该 authority、profile/build binding 和一次性 terminal state，随后由唯一 terminal
+   owner 停止其他 CPU、接管 COM1、输出 `zero.dump.test.v1`、stop 和尽可能完整的 kernel ring，
+   再进入不可返回 terminal state。
+3. production runner 等待 QEMU terminal/debug-exit，不再轮询 `serial.log` 中的 ready/lifecycle
+   marker；COM2/user UART 仍作为独立 data-plane evidence 校验。
+4. Scaffold 从统一 terminal dump 解码 production result；required marker 只作为 ring 中的
+   可选诊断内容，不再作为成功协议或唯一通过条件。
+5. 删除 production runner 的正常 COM1 marker polling、`production_init` 的 marker-only completion
+   依赖及对应的平行 oracle；保留 typed dump、runner receipt 和用户态 UART evidence。
+
+迁移完成判据：两个 production profile 的 pass/fail/fatal/timeout 矩阵通过，普通运行期间 kernel
+不初始化或访问 COM1，QMP quit 不再是成功路径的终止 owner，且 Scaffold capture 只通过通用 terminal
+dump 得出 production result。
 
 ### 9. Milestone Snapshot
 
@@ -407,17 +449,17 @@ tests/process, scheduler, memory, endpoint, registry, device
 
 | Evidence lane | Profile / tests | Required result | Acceptance role |
 |---|---|---|---|
-| active host | `make run-unittest`, 41 groups | GCC/Clang `41/41` | current native ABI, lifetime, wait-operation/waitset/call, Device discovery/claim, x86 cache writeback, VT-d plan and service regression |
-| default active QEMU | `make run-qemu-integration`, 54 tests | `54/54`, no skip/failure on default SMP4 | current phase aggregate after obsolete `wqueue` test retirement; includes exactly three active Device epoch 1 tests |
-| active Device targeted | `make run-qemu-active-device-integration` | three named active tests pass | fast targeting only; does not replace aggregate/milestone |
-| Phase 6 waitset targeted | `make run-qemu-phase6-waitset` | Release 10 rounds `60/60`, pages `133/133` | public ABI, heterogeneous sources, timeout, token cancel, revoke/close and thread death |
-| Phase 6 call targeted | `make run-qemu-call-completion-integration` | Release 10 rounds `20/20`, pages `133/133` | public submit/receive/reply/read/cancel, deadline and exactly-one terminal |
-| active long run | default active profile, 16 rounds | `864/864`, no skip/failure | current authoritative stress Gate, capped by permanent IRQ vector quarantine |
+| active host | `./scaffold debug-matrix host-unittest`, 41 groups | GCC/Clang `41/41` | current native ABI, lifetime, wait-operation/waitset/call, Device discovery/claim, x86 cache writeback, VT-d plan and service regression |
+| default active QEMU | `./scaffold debug qemu-integration`, 51 tests | `51/51`, no skip/failure on default SMP4 | current phase aggregate; includes two active Device epoch 1 tests |
+| active Device targeted | `./scaffold debug qemu-active-device` | two named active tests pass | fast targeting only; does not replace aggregate/milestone |
+| Phase 6 waitset targeted | `./scaffold debug qemu-release-phase6-waitset` | Release 10 rounds `60/60`, pages `133/133` | public ABI, heterogeneous sources, timeout, token cancel, revoke/close and thread death |
+| Phase 6 call targeted | `./scaffold debug qemu-release-phase6-call-completion` | Release 10 rounds `20/20`, pages `133/133` | public submit/receive/reply/read/cancel, deadline and exactly-one terminal |
+| active long run | default active profile, 16 rounds | `816/816`, no skip/failure | current authoritative stress Gate, capped by permanent IRQ vector quarantine |
 | production QEMU smoke | production ready smoke | Catalog open, COM2 PIO/IRQ and VGA MMIO exact markers/hash/QMP exit | production-consumed experimental path; no stable/hardware promotion |
 
-The three active Device tests are `active_epoch1_vga_resident_revoke`, `active_epoch1_com2_irq_revoke` and
-`active_epoch1_owner_death`. The retired V1 tests remain historical checkpoint evidence only. Active acceptance must not add the V1
-counts to produce a combined total.
+The two active Device tests are `active_epoch1_com2_irq_revoke` and `active_epoch1_owner_death`. The Bochs VGA publisher and
+profile backend were retired, so its stale catalog case is not part of current acceptance. The retired V1 tests remain historical
+checkpoint evidence only. Active acceptance must not add the V1 counts to produce a combined total.
 
 Current evidence was collected from a dirty/uncommitted tree. `make milestone-snapshot` therefore remains pending and
 must not be described as a clean milestone. QEMU q35+OVMF is software evidence only; formal hardware promotion remains
@@ -426,8 +468,9 @@ false.
 The bare active target previously defaulted to 100 rounds and reproducibly crossed the 16-round permanent-vector budget:
 seed 1, TCG, SMP4 and inject 0 reached `test: active device commit failed` with debug-exit status 7. This is a target-default
 configuration defect, not a random test flake. The default is now locked to the statically derived safe budget; 100 rounds
-remain blocked until certified vector reclaim exists and the original configuration passes. The corrected bare default has
-completed `864/864` with pages `136/136` under the same seed, backend, SMP and injection settings.
+remain blocked until certified vector reclaim exists and the original configuration passes. Before the Bochs VGA lane retired,
+the corrected bare default completed `864/864` with pages `136/136` under the same seed, backend, SMP and injection settings.
+The current 51-test table requires `816/816` for 16 rounds.
 
 ## Phase 4.1 Clean Milestone 证据
 

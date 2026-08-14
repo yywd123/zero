@@ -8,11 +8,90 @@
 Scaffold可以在自动测试内部调用Make产生测试artifact，但这不改变两者边界：Make是日常开发使用的基本构建与手动调试入口，
 Scaffold是自动测试框架。Scaffold不得反向成为日常开发必须经过的包装层。
 
+## 快速入门
+
+先按任务选择入口，不需要先理解后文的事务模型和schema。
+
+### 普通开发：Make
+
+日常增量构建和简单QEMU运行直接使用Make：
+
+```sh
+make
+make build-run
+make BUILD_MODE=release
+make CC=clang CXX=clang++
+```
+
+`make`生成production EFI；`make build-run`构建、复制ESP并以前台QEMU启动。Make适合快速编辑-编译-运行循环，不负责
+自动PASS/FAIL、matrix、失败证据归档或release验收。
+
+需要在完整fatal dump后检查guest内存和寄存器时，使用单实例Scaffold交互入口：
+
+```sh
+./scaffold debug qemu-integration --launch-gdb-on-fault
+```
+
+该参数隐含guest `terminal_policy=hang-on-fault`和QEMU GDB stub。PASS仍正常退出；Scaffold只在检测到完整的
+`test-fail`、`panic`或其他fault `zero.dump.envelope.v1`后形成可解码的serial baseline，再使用对应BuildResult中的精确
+`libzero.so`和envelope `image_base`启动GDB。GDB退出后Scaffold通过QMP关闭QEMU并运行正常oracle、retention和receipt流程。
+人工GDB时间不计入guest watchdog；GDB缺失、端口占用或attach失败会记录`gdb_attach=skipped`及原因，并正常保存证据。
+该现场已经位于`terminal_hang_loop`，用于post-mortem检查，不代表fault瞬间寄存器。Matrix和release不提供此参数。
+
+### 已有故障日志：decode-dump
+
+serial log中已经存在`zero.dump.envelope.v1`时，直接离线解码：
+
+```sh
+./scaffold decode-dump path/to/serial.log
+./scaffold decode-dump path/to/serial.log --format json
+./scaffold decode-dump path/to/serial.log \
+  --symbols output/obj/debug/x86_64-gcc-production-generic/libzero.so
+```
+
+默认输出适合人工阅读；`--format json`供工具消费；`--symbols`使用对应构建的`libzero.so`解析image-relative地址。
+
+### 单个自动测试：debug
+
+需要自动构建依赖、运行QEMU、判断PASS/FAIL并保存失败现场时运行Debug profile：
+
+```sh
+./scaffold debug qemu-integration
+./scaffold debug qemu-integration --output on-failure
+```
+
+失败证据位于`output/scaffold-runs/<run-id>/`，DebugResult位于`output/scaffold-results/debug/<run-id>/manifest.json`。
+`-P/--build-policy ensure|reuse|never`控制artifact策略；通常保持默认`ensure`。
+
+### 大规模自动测试：matrix
+
+需要覆盖compiler、build mode、QEMU accelerator、CPU feature或SMP组合时运行声明式matrix：
+
+```sh
+./scaffold debug-matrix host-unittest
+./scaffold debug-matrix topology --output live
+./scaffold debug-matrix topology --filter qemu_accel=tcg --filter qemu_smp=1,4
+```
+
+Matrix默认`fail-fast`。需要收集所有失败组合时添加`--continue-on-error`。终端输出逐实例状态和最终摘要；完整结果写入
+`output/scaffold-results/matrix/<identity>.json`，不会覆盖历史结果。
+
+### Repository与计划
+
+```sh
+./scaffold check repository
+./scaffold plan debug-matrix topology
+./scaffold plan release milestone
+```
+
+`plan`只展开依赖和实例，不执行构建或QEMU。完成上述基础使用后，再阅读下面的事务、配置、identity、receipt、oracle、
+capture和release章节。
+
 当前状态：**S1-S3已实现，S4为部分实现，配置驱动的Build/Check/Image/Debug/Release纵切已实现**。已有integration、production smoke和host test的
 Scaffold内部模块；26个repository checker已全部接入Scaffold checker registry并在进程内执行，不再通过旧脚本或Make target间接调度。当前实现已经提供
 BuildResult、repository check聚合、test boot media、失败目录、receipt、serial分析、QEMU生命周期和production artifact绑定；
-条件继承、结构化条件结果和integration test catalog驱动的动态数量已经接入Debug纵切；通用serial record解析、完整派生表达式
-和host unittest catalog仍需完成。host stop、all-vCPU寄存器baseline和同进程handler尚未实现。
+条件继承、结构化条件结果、integration test catalog动态数量及host unittest二维matrix已经接入。host stop、all-vCPU寄存器
+baseline和同进程handler尚未实现。
 
 ```text
 CONFIRMED   已确认方向，后续实现默认遵守
@@ -20,7 +99,7 @@ PROPOSED    首次实现可以调整的细节
 DEFERRED    当前纵切不实现，出现真实需求后重新设计
 ```
 
-## 一、三种事务
+## 一、三种事务（进阶）
 
 Scaffold只定义标准事务；测试、production smoke和普通QEMU运行不是外部脚本类型，而是DebugTransaction的内置profile backend：
 
@@ -30,7 +109,7 @@ Scaffold只定义标准事务；测试、production smoke和普通QEMU运行不�
     DebugTransaction   建立测试运行环境并观察、保存和分析现场
 ```
 
-最终用户入口为：
+核心自动测试事务入口为：
 
 ```sh
 ./scaffold build [profile] [--mode debug|release] [--cc COMPILER]
@@ -71,8 +150,69 @@ override；oracle expected count、skip policy和PASS合同不允许从CLI修改
 - 默认build/check/debug路径不要求用户编写Python。
 - Check/Debug统一run目录、原始日志、artifact identity、退出原因和复现命令；Build默认只输出摘要和artifact存在性结果。
 - 失败run必须保留，cleanup不能删除唯一的serial或诊断证据。
-- 成功Build默认不产生Scaffold result；Check/Debug的成功result清理策略已确认但尚未实现，当前仍保留其结果目录。
+- Build、Check、Debug和Matrix均写入带identity或run ID的结构化result；成功Debug的临时运行现场可按retention policy清理，
+  但结果记录仍保留。
 - QEMU失败处理采用capture-first；分析和用户handler不能发生在最低现场保存之前。
+
+### 结构化 `key=value` 值语法（CONFIRMED）
+
+Receipt、oracle marker和typed dump使用同一套基础词法；具体schema可以复用词法解析器，但必须独立声明
+字段语义和类型。基础记录只有一个等号分隔的key/value对：
+
+```text
+key=value
+```
+
+约定如下：
+
+- 裸`value`默认为字符串字面量。通用parser不得因为内容看起来像十进制、十六进制、布尔值或identity而自动转换或重新解释。
+- `key=`非法。空字符串必须显式写成`key=""`；空数组必须显式写成`key=[]`；无值必须显式写成`key=(null)`。
+- 数组使用`[]`包裹，元素默认仍是字符串；例如无注入项写成`inject=[]`，不能写成`inject=`。非空数组例如
+  `inject=[boundary,sched-prepare]`。
+- 需要表达空白、逗号、括号、方括号、双引号或转义字符的字符串使用双引号；转义采用JSON风格的反斜杠规则。
+- 括号包裹的特殊标记是保留语法；当前确认的无值标记只有`(null)`。普通状态枚举仍写成裸字符串，例如
+  `status=unavailable`，不能把所有状态都编码成特殊标记。
+- key不能为空、不能重复；缺少等号、未闭合引号/数组、非法转义和未定义的特殊标记都必须fail closed。
+
+通用parser只负责记录边界、字符串转义、数组结构、显式`null`和重复key检查。schema validator负责决定字段是否必需、
+允许scalar/array/null中的哪一种、整数进制和范围、枚举集合以及数组元素约束。例如：
+
+```text
+cpu=000000000000000a
+qemu_smp=4
+inject=[]
+```
+
+parser必须保留这三个原始字符串；只有对应schema明确声明`cpu`为hex整数、`qemu_smp`为十进制整数时，schema层才可以
+进行解释。pretty decoder不得仅凭固定宽度或字符集把值自动显示成`0x...`，因为外部无法判断该字段是数值、固定宽度文本、
+bit mask还是opaque identity。
+
+该契约适用于runner receipt、integration oracle和fatal dump；它们可以拥有不同的required/allowed字段集合，但不应拥有
+不同的基础value语法。CLI和环境变量仍可以接受便于人工输入的逗号分隔参数，但写入receipt、manifest或dump时必须转换为
+结构化数组，不能把`key=`默认为兼容格式。
+
+Fatal dump decoder采用两层结构：通用层负责envelope、section边界和基础字段词法；schema decoder registry按
+`zero.dump.<name>.v1`注册各section的语义解码器，例如`zero.dump.ring.v1`负责hex payload的校验和解码。输出层不重复解码：
+机器输出和人类输出都消费同一个已解码语义对象。机器输出使用`--format json`，人类输出使用`--format human`；不再使用
+含义宽泛的`pretty`名称。JSON中的`stacktrace`是结构化frame数组，每项显式携带整数`depth`、`address`和
+`image_offset`，符号化成功时同时携带`symbol`，消费者不得依赖数组位置推断栈深。原始bytes在JSON中同时保留hex和
+替换后的text表示，不能因为某一种输出格式方便而删除另一种语义。
+
+`decode-dump`不是schema owner，而是该通用对象的一个展示/导出consumer。Debug条件、integration oracle、capture摘要和
+其他host消费者应直接消费同一个schema registry产出的dict，不得各自重新扫描ring文本或复制ring decoder。TOML条件可以声明：
+
+```toml
+[debug.example.conditions.panic_reason]
+source = "fatal.dump"
+parser = "fatal-dump.v1"
+field = "reason.reason"
+match_policy = "equals"
+match_data = "panic"
+```
+
+其中`field`是解码后dict的点路径，`match_policy`描述匹配操作，`match_data`描述操作数据。内建策略包括`equals`、
+`not-equals`、`one-of`、`none-of`、`greater-than`和`less-than`；因此白名单和黑名单分别可以用`one-of`和`none-of`
+表达。条件不再使用自由格式`assert`字符串；通用key/value parser不负责数值进制或业务断言。
 - Scaffold自身控制参数使用`SCAFFOLD_*`命名空间；QEMU runner和项目测试输入继续使用各自的`ZERO_QEMU_*`、`ZERO_TEST_*`或`ZERO_PRODUCTION_*`命名空间。
 - `SCAFFOLD_TERM_COLOR=auto|always|never`控制编译器诊断颜色；默认只在TTY中启用，日志不注入ANSI控制符。
 - 调试和检查输出以机器解析为第一目标，不以人类可读排版作为稳定接口。每条记录应使用有界、稳定、可分帧的键值或结构化记录；
@@ -169,8 +309,7 @@ ProfileCatalog -> normalized BuildSpec/RunSpec -> manifest -> runner readback
 常用运行组合优先登记为profile，避免每次调查重新拼接参数。当前KVM预实机基线为：
 
 ```text
-matrix kvm-topology
-matrix kvm-topology-no-vmx
+matrix topology
 ```
 
 只有profile catalog没有覆盖的单变量实验才使用CLI override。例如：
@@ -202,9 +341,15 @@ Scaffold可以从ArtifactSet生成带`ImageSpec/ImageResult`的测试boot media�
 `purpose=test-boot-media`、`publication=not-release`和`reproducible=false`；它不是发行版镜像。最终分区布局、安装目标、升级/回滚策略、
 发布签名和distribution metadata由独立上层profile或外部发行工具决定，内核默认profile不替其补策略。
 
-当前`scaffold image qemu-integration`会按Image profile、BuildResult和RunSpec identity发布持久化ESP与ImageResult；相同输入默认验证并复用
+当前`scaffold image qemu-integration`会按Image profile、BuildResult和RunSpec identity发布持久化ESP与ImageResult；其中Image profile通过
+`debug_profile`明确绑定提供Build/RunSpec输入的Debug profile，`capacity_bytes`明确表示固定ESP介质总容量，而不是成员占用量。相同输入默认验证并复用
 既有image，只有显式`-f`才允许为同一输入重新构造非可复现FAT介质。`scaffold debug qemu-integration --image-result <path>`会在启动前
 复核ImageResult、ImageSpec、artifact和source member identity，并拒绝与当前BuildResult/RunSpec binding不一致的介质。
+
+配置字段使用所属命名空间的完整名称：`debug_profile`引用Scaffold Debug profile，`run.test_profile`选择guest integration
+测试集合，`release.steps[].build_mode`选择编译模式。它们分别不同于Image profile、guest manifest中的`profile`和Debug CLI
+的`--mode`参数。Debug profile顶层`timeout_seconds`是整个Scaffold事务的wall-clock上限；RunSpec中的
+`qemu_timeout_seconds`只限制QEMU guest运行，两者不是重复配置。
 
 Receipt parser必须严格拒绝unknown key、duplicate key、缺失schema、缺失required field、非法值和RunSpec/ArtifactSet identity不匹配。
 现有milestone archive中的严格receipt、hash和原子发布规则应迁入Python实现。
@@ -224,32 +369,24 @@ latch original reason
 ```
 
 cleanup或证据追加失败必须进入result，但不能阻止进程回收和剩余原始证据保存。`Makefile run-only`和无watchdog的自动化QEMU入口
-必须删除、迁移或明确隔离为interactive-only。
+必须删除、迁移或明确隔离为interactive-only。当前`make run-only`只保留为无oracle、无归档的人工逃生入口；确定性的
+fault dump attach由`scaffold debug ... --launch-gdb-on-fault`承担。
 
 ## 条件命名空间与判定结果
 
 一个profile的成功规则不得写成单个不可分解的oracle大块。每个独立成功条件必须位于自己的命名空间，并拥有稳定的条件ID：
 
 ```toml
-[debug.qemu-integration.conditions.ready_marker]
-source = "serial.records"
-parser = "text-records.v1"
-assert = "count == 1"
-record = "test.ready"
-
-[debug.qemu-integration.conditions.test_inventory]
-source = "build.integration-tests"
-parser = "test-catalog.v1"
-assert = "executed == discovered"
-
 [debug.qemu-integration.conditions.payload_identity]
 source = "artifact.runtime-payload"
 parser = "file-identity.v1"
-assert = "declared_sha256 == observed_sha256"
+match_policy = "fields-equal"
+match_data = ["declared_sha256", "observed_sha256"]
 ```
 
 `conditions`的直接子命名空间就是条件ID；条件ID不能重复、不能由脚本路径代替，也不能把多个互不相关的判断隐藏在一个
-`assert`字符串或一个自定义runner中。profile的最终状态由所有条件结果汇总得到：
+自定义runner中。测试目录完整性、运行迭代数和kernel根据当前CPU拓扑自动跳过不适用测试的行为由integration oracle
+统一验证，不再在profile中维护test inventory、required log或skip名单。profile的最终状态由所有条件结果汇总得到：
 
 ```text
 PASS       所有条件PASS
@@ -266,7 +403,8 @@ condition_id
 status = PASS|FAIL|ERROR|SKIP
 source
 parser
-assertion
+match_policy
+match_data
 observed
 expected
 failure_reason
@@ -307,23 +445,37 @@ remove = true
 ```
 
 删除表不得包含其他字段。当前已实现的Debug matrix同样保持有限边界：只接受已声明的integration Debug profile和typed
-参数值，按笛卡尔积顺序执行，不接受任意argv，也不能修改conditions、skip policy或PASS合同。`failure_policy`支持`continue`
-和`fail-fast`。例如：
+参数值，按笛卡尔积顺序执行，不接受任意argv，也不能修改conditions、skip policy或PASS合同。matrix默认在首个错误时
+`fail-fast`；诊断时可用`--continue-on-error`运行剩余实例，配置也可显式声明`failure_policy = "continue"`。例如：
 
 ```toml
-[matrix.topology-smp]
+[matrix.topology]
 schema = "scaffold.debug-matrix.v1"
 profile = "qemu-topology"
 execution = "sequential"
-failure_policy = "continue"
+exclude = [
+  { qemu_accel = "tcg", qemu_cpu = "max,-vmx" },
+]
 
-[matrix.topology-smp.parameters.qemu_smp]
+[matrix.topology.parameters.qemu_accel]
+type = "string"
+values = ["tcg", "kvm"]
+
+[matrix.topology.parameters.qemu_cpu]
+type = "string"
+values = ["max", "max,-x2apic", "max,-vmx"]
+
+[matrix.topology.parameters.qemu_smp]
 type = "u16"
-values = [2, 4, 8]
+values = [1, 2, 4, 8]
 ```
 
-使用`./scaffold plan debug-matrix topology-smp`查看展开结果，使用`./scaffold debug-matrix topology-smp`执行。每个实例复用现有
-Debug transaction，并保留独立的run结果。
+使用`./scaffold plan debug-matrix topology`查看展开结果，使用`./scaffold debug-matrix topology`执行。每个实例复用现有
+Debug transaction，并保留独立的run结果。重复的`--filter factor=value1,value2`可在因素内部选择已声明值，例如
+`--filter qemu_smp=1,8`；filter不能引入matrix未声明的值，多个因素filter在笛卡尔积展开前同时生效。
+`exclude`是部分匹配规则，只要组合包含规则声明的全部字段就会被移除；它用于表达跨因素无效组合。Release可以在matrix step
+中声明`filters`，例如只运行不依赖host KVM的`qemu_accel=tcg`子集。MatrixResult按内容identity写入
+`output/scaffold-results/matrix/<identity>.json`，终端只输出人类摘要和结果路径，不回放完整JSON。
 
 ## 机器输出与动态断言
 
@@ -411,8 +563,8 @@ canonical kernel artifact
 architecture、production/integration personality、debug/release和compiler validation matrix保持构建边界。seed、
 iterations、injection mask和focused profile选择已经迁移；test dataset和userspace test program仍应迁移到运行时manifest。
 
-Build事务不启动QEMU、不解释测试结果。需要artifact的`check-lto`、release artifact和reproducibility验证仍由Make的
-构建侧目标负责，不混入repository check。
+Build事务不启动QEMU、不解释测试结果。需要artifact的LTO、release artifact、integration artifact和reproducibility
+验证由Scaffold Build validation registry编排；Make只负责产生声明的构建产物和依赖，不再提供validation target。
 
 VFS和用户空间loader是上述迁移的前置基础设施。第一阶段不要求完整POSIX filesystem；需要先提供有界的只读文件读取、
 有界experimental boot/test manifest加载和userspace test payload加载，使同一个integration kernel可以接受不同seed、suite和
@@ -448,7 +600,7 @@ conditions
 `make check-repository-static`target已删除；这不是日常开发入口。
 稳定check ID必须在迁移前后保持不变，但其实现只能是Scaffold内部checker callable；迁移完成后Makefile不再提供对应check规则。
 
-Check事务不读debug run目录、不构建artifact、不启动QEMU。需要artifact的`check-lto`、release artifact和
+Check事务不读debug run目录、不构建artifact、不启动QEMU。需要artifact的LTO、release artifact和
 reproducibility验证属于Build步骤。`scaffold release milestone`按TOML ReleaseSpec顺序执行Host Debug、Build、QEMU Debug、
 ProductionArtifactSet和production smoke；ReleaseSpec禁止raw command节点。完整运行强制clean tree和前后repository identity一致，
 `--only`只生成`PARTIAL_PASS`。generic/q35 production归档与milestone receipt由ReleaseTransaction生成；旧Make release composites、
@@ -497,8 +649,9 @@ completion/fatal-stop协议、业务oracle和artifact复核。当前迁移状态
 
 ## 五、默认调试流程
 
-Scaffold内建default policy，不要求加载用户脚本。它复用现有`panic:`、`test: complete`、`boot_dump.v1`、
-`isa-debug-exit`和QEMU退出状态；只在这些信息无法表达新事实时增加严格的`scaffold.event.v1`文本记录。
+Scaffold内建default policy，不要求加载用户脚本。它复用通用terminal dump、`panic:`、
+`test: complete`、`boot_dump.v1`、`isa-debug-exit`和QEMU退出状态；只在这些信息无法表达新事实时
+增加严格的`scaffold.event.v1`文本记录。COM1是terminal dump的物理输入，不是正常kernel日志流。
 
 ```text
 PREPARE
@@ -515,7 +668,8 @@ PREPARE
         -> FINALIZE FAILURE
 ```
 
-成功时不执行寄存器、memory或大型QMP dump。失败时首先保存廉价且易失的证据，再允许耗时分析。
+成功、首个测试失败和kernel fatal都先由terminal owner尽可能导出当前ring及primary sections；
+Scaffold统一解析这些dump。失败后不继续运行剩余测试，不为了某个marker在两侧增加专用处理。
 
 ### 5.1 Failure signal不是根因
 

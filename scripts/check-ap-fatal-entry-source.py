@@ -70,15 +70,15 @@ for source, label in ((INTR_C, "interrupt"), (PANIC, "panic")):
 if SERIAL.find("void early_serial_terminal_seize(void)") < 0:
     raise SystemExit("AP/fatal entry source gate: terminal COM1 seizure missing")
 for schema in (
-    "zero.fatal.envelope.v1", "zero.fatal.stack.v1", "zero.fatal.stop.v1",
-    "zero.fatal.ring.v1",
+    "zero.dump.envelope.v1", "zero.dump.stack.v1", "zero.dump.stop.v1",
+    "zero.dump.ring.v1",
 ):
     if schema not in FATAL_DUMP:
         raise SystemExit(f"AP/fatal entry source gate: missing dump schema {schema}")
 for schema, source in (
-    ("zero.fatal.panic.v1", PANIC),
-    ("zero.fatal.exception.v1", INTR_C),
-    ("zero.fatal.ist.v1", INTR_C),
+    ("zero.dump.panic.v1", PANIC),
+    ("zero.dump.exception.v1", INTR_C),
+    ("zero.dump.ist.v1", INTR_C),
 ):
     if schema not in source:
         raise SystemExit(f"AP/fatal entry source gate: missing dump schema {schema}")

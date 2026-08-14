@@ -114,5 +114,5 @@ device discovery 完成。
 make -j4 all
 make run-unittest
 ZERO_TEST_ITERATIONS=2 ZERO_TEST_INJECT_MASK=0 ZERO_TEST_SEED=3 \
-ZERO_QEMU_SMP=4 ZERO_QEMU_TIMEOUT=30 make run-qemu-integration
+./scaffold debug qemu-integration --smp 4 --qemu-timeout 30
 ```

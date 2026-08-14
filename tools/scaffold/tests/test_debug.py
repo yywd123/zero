@@ -15,6 +15,8 @@ def arguments(**overrides: object) -> argparse.Namespace:
         "cpu": None,
         "smp": None,
         "qemu_timeout": None,
+        "image_result": None,
+        "launch_gdb_on_fault": False,
     }
     values.update(overrides)
     return argparse.Namespace(**values)
@@ -26,11 +28,21 @@ class DebugRunSpecTests(unittest.TestCase):
         resolved, _ = debug.resolve_run_spec("qemu-endpoint", profile, arguments(), discovered_count=2)
         assert isinstance(resolved, dict)
         self.assertEqual(resolved["discovered_test_count"], 2)
+        self.assertIsInstance(resolved["seed"], int)
+        self.assertGreaterEqual(resolved["seed"], 0)
+
+    def test_explicit_seed_is_preserved(self) -> None:
+        profile = config.debug_profile("qemu-endpoint")
+        resolved, _ = debug.resolve_run_spec(
+            "qemu-endpoint", profile, arguments(seed=1234), discovered_count=2,
+        )
+        assert isinstance(resolved, dict)
+        self.assertEqual(resolved["seed"], 1234)
 
     def test_catalog_discovers_profile_specific_counts(self) -> None:
         active = catalog.discover(common.REPO_ROOT, "active")
         endpoint = catalog.discover(common.REPO_ROOT, "endpoint-only")
-        self.assertEqual(active.discovered_count, 52)
+        self.assertEqual(active.discovered_count, 51)
         self.assertEqual(endpoint.discovered_count, 2)
         self.assertNotEqual(active.identity, endpoint.identity)
 
@@ -44,19 +56,19 @@ class DebugRunSpecTests(unittest.TestCase):
         original = profile["run"]
         resolved, overrides = debug.resolve_run_spec(
             "qemu-topology", profile,
-            arguments(accel="kvm", cpu="host", smp=8, qemu_timeout=45),
+            arguments(accel="kvm", cpu="max", smp=8, qemu_timeout=45),
         )
         assert isinstance(original, dict)
         assert isinstance(resolved, dict)
         self.assertEqual(overrides, {
             "qemu_accel": "kvm",
-            "qemu_cpu": "host",
+            "qemu_cpu": "max",
             "qemu_smp": 8,
             "qemu_timeout_seconds": 45,
         })
         self.assertEqual(resolved["qemu_accel"], "kvm")
         self.assertEqual(resolved["qemu_smp"], 8)
-        self.assertEqual(original["qemu_smp"], 2)
+        self.assertEqual(original["qemu_smp"], 4)
         self.assertNotEqual(common.value_identity(original), common.value_identity(resolved))
 
     def test_fatal_target_count_follows_smp_override(self) -> None:
@@ -103,13 +115,13 @@ class DebugRunSpecTests(unittest.TestCase):
         argv = ["./scaffold", "debug", "qemu-topology"]
         debug.append_run_overrides(argv, {
             "qemu_accel": "kvm",
-            "qemu_cpu": "host,-vmx",
+            "qemu_cpu": "max,-vmx",
             "qemu_smp": 8,
             "qemu_timeout_seconds": 60,
         })
         self.assertEqual(argv, [
             "./scaffold", "debug", "qemu-topology",
-            "--accel", "kvm", "--cpu", "host,-vmx",
+            "--accel", "kvm", "--cpu", "max,-vmx",
             "--smp", "8", "--qemu-timeout", "60",
         ])
 

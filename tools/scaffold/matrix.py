@@ -13,20 +13,71 @@ def register_cli_argparser(subcommands) -> None:
     parser = subcommands.add_parser("debug-matrix", help="run a declared debug matrix")
     parser.add_argument("profile")
     parser.add_argument("--output", choices=("live", "on-failure", "quiet"), default="live")
+    parser.add_argument(
+        "--filter", action="append", default=[], metavar="FACTOR=VALUES",
+        help="select declared factor values; repeat for multiple factors",
+    )
+    parser.add_argument(
+        "--continue-on-error", action="store_true",
+        help="run all selected instances instead of stopping at the first failure",
+    )
 
 
-def _instances(matrix: dict[str, object]) -> list[dict[str, object]]:
+def _instances(matrix: dict[str, object], filters: list[str] | None = None) -> list[dict[str, object]]:
     parameters = matrix["parameters"]
     assert isinstance(parameters, dict)
+    selected = _selected_values(parameters, filters or [])
     names = list(parameters)
     values = []
     for name in names:
         spec = parameters[name]
         assert isinstance(spec, dict)
-        items = spec["values"]
+        items = selected.get(name, spec["values"])
         assert isinstance(items, list)
         values.append(items)
-    return [dict(zip(names, combination)) for combination in itertools.product(*values)]
+    instances = [dict(zip(names, combination)) for combination in itertools.product(*values)]
+    exclude = matrix.get("exclude", [])
+    assert isinstance(exclude, list)
+    return [
+        instance for instance in instances
+        if not any(
+            isinstance(rule, dict)
+            and all(instance.get(name) == value for name, value in rule.items())
+            for rule in exclude
+        )
+    ]
+
+
+def _selected_values(parameters: dict[str, object], filters: list[str]) -> dict[str, list[object]]:
+    selected: dict[str, list[object]] = {}
+    for expression in filters:
+        name, separator, text = expression.partition("=")
+        if not separator or not name or not text or name not in parameters:
+            raise config.ConfigError(f"invalid matrix filter: {expression}")
+        spec = parameters[name]
+        assert isinstance(spec, dict)
+        declared = spec["values"]
+        assert isinstance(declared, list)
+        raw_values = [text] if text in declared else text.split(",")
+        values = [_typed_filter_value(str(spec["type"]), value) for value in raw_values]
+        if any(value not in declared for value in values):
+            raise config.ConfigError(f"matrix filter selects undeclared value: {expression}")
+        bucket = selected.setdefault(name, [])
+        bucket.extend(value for value in values if value not in bucket)
+    return selected
+
+
+def _typed_filter_value(parameter_type: str, value: str) -> object:
+    if parameter_type in ("u16", "u32"):
+        try:
+            return int(value, 0)
+        except ValueError as error:
+            raise config.ConfigError(f"matrix filter value is not {parameter_type}: {value}") from error
+    if parameter_type == "bool":
+        if value not in ("true", "false"):
+            raise config.ConfigError(f"matrix filter value is not bool: {value}")
+        return value == "true"
+    return value
 
 
 def _override_namespace(overrides: dict[str, object], output: str) -> argparse.Namespace:
@@ -42,6 +93,9 @@ def _override_namespace(overrides: dict[str, object], output: str) -> argparse.N
         "seed": None,
         "iterations": None,
         "inject": None,
+        "test_compiler": None,
+        "test_mode": None,
+        "launch_gdb_on_fault": False,
     }
     mapping = {
         "qemu_accel": "accel",
@@ -63,11 +117,13 @@ def _override_namespace(overrides: dict[str, object], output: str) -> argparse.N
 def run(argument: argparse.Namespace) -> int:
     try:
         matrix = config.matrix_profile(argument.profile)
+        instances = _instances(matrix, list(getattr(argument, "filter", [])))
     except config.ConfigError as error:
         print(f"matrix: {error}")
         return 1
     profile = str(matrix["profile"])
-    instances = _instances(matrix)
+    failure_policy = "continue" if getattr(argument, "continue_on_error", False) \
+        else str(matrix["failure_policy"])
     results: list[dict[str, object]] = []
     overall = 0
     for index, overrides in enumerate(instances, start=1):
@@ -88,21 +144,27 @@ def run(argument: argparse.Namespace) -> int:
         results.append(item)
         if status != 0:
             overall = 1
-            if matrix["failure_policy"] == "fail-fast":
+            if failure_policy == "fail-fast":
                 break
     result = {
         "schema": "scaffold.debug-matrix-result.v1",
         "matrix": argument.profile,
         "profile": profile,
         "execution": matrix["execution"],
-        "failure_policy": matrix["failure_policy"],
+        "failure_policy": failure_policy,
+        "filters": list(getattr(argument, "filter", [])),
         "instances": results,
         "status": "PASS" if overall == 0 and len(results) == len(instances) else "FAIL",
     }
     result["identity"] = common.value_identity(result)
     result_dir = common.REPO_ROOT / "output" / "scaffold-results" / "matrix"
     result_dir.mkdir(parents=True, exist_ok=True)
-    path = result_dir / f"{argument.profile}.json"
+    path = result_dir / f"{result['identity']}.json"
     common.write_json(path, result)
-    print(common.canonical_json(result).decode("utf-8"), end="")
+    relative_path = path.relative_to(common.REPO_ROOT)
+    print(
+        f"matrix {argument.profile}: {result['status']} "
+        f"executed={len(results)}/{len(instances)} policy={failure_policy}"
+    )
+    print(f"result: {relative_path}")
     return overall

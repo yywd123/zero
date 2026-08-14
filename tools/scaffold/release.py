@@ -76,7 +76,7 @@ def run(arguments: argparse.Namespace) -> int:
             if step["kind"] == "production-artifacts":
                 command, production = _production_artifact_set(
                     profile,
-                    str(step["profile"]),
+                    str(step["target_profile"]),
                     argv,
                     result_dir / f"{index:02d}-{step_id}.log",
                     arguments.output,
@@ -85,7 +85,7 @@ def run(arguments: argparse.Namespace) -> int:
             elif step["kind"] == "production-smoke":
                 if release_artifact_set is None:
                     raise ValueError("production smoke requires a preceding ProductionArtifactSet")
-                argv = _production_smoke_argv(str(step["profile"]), release_artifact_set)
+                argv = _production_smoke_argv(str(step["target_profile"]), release_artifact_set)
                 receipt_dir = result_dir / f"{index:02d}-{step_id}-runner-receipt"
                 environment = common.controlled_environment()
                 environment.update({
@@ -105,7 +105,7 @@ def run(arguments: argparse.Namespace) -> int:
                 if command.exit_code == 0 and not command.timed_out:
                     production_receipt = _validate_production_receipt(
                         receipt_dir,
-                        str(step["profile"]),
+                        str(step["target_profile"]),
                         release_artifact_set,
                         config.profile_identity("release", arguments.profile),
                     )
@@ -176,13 +176,13 @@ def run(arguments: argparse.Namespace) -> int:
 
 def _step_argv(step: dict[str, object], output: str) -> list[str]:
     kind = step["kind"]
-    profile = str(step["profile"])
+    profile = str(step["target_profile"])
     if kind == "check":
         return ["./scaffold", "check", profile, "--output", output]
     if kind == "build":
         argv = [
             "./scaffold", "build", profile,
-            "--mode", str(step.get("mode", "release")),
+            "--mode", str(step.get("build_mode", "release")),
             "--cc", str(step.get("compiler", "gcc")),
             "--output", output,
         ]
@@ -194,7 +194,10 @@ def _step_argv(step: dict[str, object], output: str) -> list[str]:
     if kind == "production-smoke":
         return ["python3", "tools/scaffold/production_runner.py", "<ProductionArtifactSet>", profile]
     if kind == "matrix":
-        return ["./scaffold", "debug-matrix", profile, "--output", output]
+        argv = ["./scaffold", "debug-matrix", profile, "--output", output]
+        for expression in step.get("filters", []):
+            argv.extend(("--filter", str(expression)))
+        return argv
     return [
         "./scaffold", "debug", profile,
         "-P", str(step.get("build_policy", "ensure")),
@@ -222,7 +225,7 @@ def _production_artifact_set(
     compiler = "gcc"
     mode = "release"
     identity = build.identity_for(build_profile, compiler, mode)
-    build_path = common.REPO_ROOT / "output/scaffold-results/build" / f"{identity}.json"
+    build_path = common.REPO_ROOT / "output/scaffold-results/build" / identity / "result.json"
     if not build_path.is_file():
         raise ValueError(f"Production BuildResult is missing: {build_path}")
     value = json.loads(build_path.read_text(encoding="utf-8"))
@@ -339,11 +342,11 @@ def _artifact_path(artifact_set: dict[str, object], role: str) -> str:
 
 
 def _production_smoke_argv(profile: str, artifact_set: dict[str, object]) -> list[str]:
-    if profile not in ("generic", "q35-acceptance"):
+    if profile not in ("generic", "device-acceptance"):
         raise ValueError(f"unsupported archived production smoke profile: {profile}")
     expected_build = {
         "generic": "production-generic",
-        "q35-acceptance": "production-q35-acceptance",
+        "device-acceptance": "production-device-acceptance",
     }[profile]
     if artifact_set.get("build_profile") != expected_build:
         raise ValueError("ProductionArtifactSet profile does not match smoke profile")
@@ -410,8 +413,8 @@ def _write_milestone_receipt(result_dir: Path, manifest: dict[str, object]) -> P
         for item in production
         if isinstance(item, dict)
     }
-    if set(by_profile) != {"production-generic", "production-q35-acceptance"}:
-        raise ValueError("full milestone release requires generic and q35 ProductionArtifactSets")
+    if set(by_profile) != {"production-generic", "production-device-acceptance"}:
+        raise ValueError("full milestone release requires generic and device acceptance ProductionArtifactSets")
     path = result_dir / "milestone-receipt.json"
     common.write_json(path, {
         "schema": "scaffold.milestone-receipt.v1",
@@ -422,7 +425,7 @@ def _write_milestone_receipt(result_dir: Path, manifest: dict[str, object]) -> P
         "steps": manifest["steps"],
         "excluded": manifest["excluded"],
         "production_artifact_set": by_profile["production-generic"],
-        "acceptance_artifact_sets": [by_profile["production-q35-acceptance"]],
+        "acceptance_artifact_sets": [by_profile["production-device-acceptance"]],
         "formal_hardware_release": False,
     })
     return path

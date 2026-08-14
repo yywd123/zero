@@ -117,7 +117,7 @@ static apic_fatal_stop_result_t fatal_begin(void) {
 	length = fatal_append_hex(record, length, sizeof(record), rsp);
 	length = fatal_append_text(record, length, sizeof(record), "\n");
 	x86_fatal_dump_begin("ist");
-	x86_fatal_dump_section("zero.fatal.ist.v1", record, length);
+	x86_fatal_dump_section("zero.dump.ist.v1", record, length);
 	x86_fatal_dump_stack(0, rsp, false);
 	x86_fatal_dump_stop(&stop);
 	x86_fatal_dump_ring();
@@ -194,8 +194,9 @@ static apic_fatal_stop_result_t fatal_begin(void) {
 	length = fatal_append_text(record, length, sizeof(record), "\n");
 
 	x86_fatal_dump_begin("kernel-exception");
-	x86_fatal_dump_section("zero.fatal.exception.v1", record, length);
-	x86_fatal_dump_stack(frame->regs.rbp, stack_pointer, stop.stop_available);
+	x86_fatal_dump_section("zero.dump.exception.v1", record, length);
+	/* Local exception context remains available if remote CPU stop is incomplete. */
+	x86_fatal_dump_stack(frame->regs.rbp, stack_pointer, true);
 	x86_fatal_dump_stop(&stop);
 	x86_fatal_dump_ring();
 	x86_fatal_dump_end();

@@ -44,8 +44,8 @@
 | capability 只信内核 entry，不信用户 handle 位 | `include/kernel/capability.h:1-9` | ABI 安全边界 |
 | slot 状态机 FREE/OCCUPIED/RESERVED/RETIRED | `include/kernel/capability.h:11-16` | handle 防复用 |
 | kobject lifecycle LIVE/CLOSING/DEAD 线性化 | `include/kernel/kobject.h` | 关闭与并发操作 |
-| production/integration artifact 隔离 | `check-release-artifacts`、`check-kernel-service-isolation` | 测试不得泄漏进发布产物 |
-| LTO 实效、EFI 可复现、ELF/PE 契约 | `check-lto`、`check-efi-reproducible` | 构建侧保命项 |
+| production/integration artifact 隔离 | `tools/scaffold/artifact_validation.py` | 测试不得泄漏进发布产物 |
+| LTO 实效、EFI 可复现、ELF/PE 契约 | Scaffold Build validation registry | 构建侧保命项 |
 | QEMU 完成/fatal 协议 oracle | `tools/scaffold/integration_oracle.py` | 结果不能靠猜 |
 
 ### 本仓库的仪式清单（可瘦身，删前先记录）

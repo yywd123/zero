@@ -21,7 +21,7 @@ class SerialParserTests(unittest.TestCase):
 
     def test_panic_caller_and_fatal_rip(self) -> None:
         result = parse_bytes(
-            b"panic: broken caller=[<ffff800000001234>] +0x1234\n"
+            b"broken\ncaller=[<ffff800000001234>] +0x1234\n"
             b"fatal-kernel: cpu=2 rip=ffff800000004321\n"
         )
         self.assertEqual(result["panic_callers"][0]["offset"], "1234")
@@ -40,7 +40,7 @@ class SerialParserTests(unittest.TestCase):
         self.assertGreater(result["findings"][1]["serial_offset"], 0)
 
     def test_zero_terminal_and_truncated_tail(self) -> None:
-        result = parse_bytes(b"panic: truncated")
+        result = parse_bytes(b"truncated")
         self.assertEqual(result["terminal_count"], 0)
         self.assertFalse(result["tail_complete"])
 

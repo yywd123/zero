@@ -97,7 +97,7 @@ architecture依赖，新增代码不得无理由扩大。边界分为：
   QEMU backend 私自解释。
 - platform adapter 实现目标架构必须提供的 guest loader、CPU/interrupt glue、reclaim drain 和资源读取。
 - target backend只负责完成协议。当前QEMU backend使用`isa-debug-exit`；外部启动、watchdog、QMP和日志验证由
-  `scripts/run-qemu-integration.sh`负责，不属于`integration_test_backend_t`。
+  Scaffold integration backend负责，不属于`integration_test_backend_t`。
 - case 的 PASS/FAIL oracle 必须在 target 内成立。host 只验证完成 marker、退出类别、预算和 artifact 身份，
   不能把串口文本近似当作 kernel transaction 结果。
 - 当前runner只实现`min_cpus` topology skip并打印原因。新增非拓扑backend capability前，必须先扩展case/result
@@ -360,16 +360,15 @@ capability。现有可执行
 命令包括：
 
 ```sh
-make run-qemu-integration
-make run-qemu-active-device-integration
-make run-qemu-endpoint-integration
-make run-qemu-wait-operation-integration
-make run-qemu-phase6-waitset
-make run-qemu-call-completion-integration
+./scaffold debug qemu-integration
+./scaffold debug qemu-active-device
+./scaffold debug qemu-endpoint
+./scaffold debug qemu-wait-operation
+./scaffold debug qemu-phase6-waitset
+./scaffold debug qemu-phase6-call-completion
 ```
 
-`run-qemu-waitset-infrastructure`是`run-qemu-phase6-waitset`的底层入口，不作为首选author命令。新增focused
-profile时接入catalog的runtime profile表并定义精确expected count。通用`run-integration`、从VFS加载userspace test
+新增focused profile时接入catalog的runtime profile表并定义精确expected count。通用`run-integration`、从VFS加载userspace test
 payload及非QEMU backend尚未实现；不得把backend-neutral C contract描述成已有
 多backend执行矩阵。
 

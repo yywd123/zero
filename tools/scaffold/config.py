@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 from pathlib import Path
+import re
 import tomllib
 
 import common
@@ -48,9 +49,42 @@ def _validate_conditions(profile: str, conditions: object) -> dict[str, object]:
             raise ConfigError(f"debug.{profile}.conditions has invalid condition ID")
         if not isinstance(condition, dict):
             raise ConfigError(f"debug.{profile}.conditions.{condition_id} must be a table")
-        for key in ("source", "parser", "assert"):
+        for key in ("source", "parser"):
             if not isinstance(condition.get(key), str) or not condition[key]:
                 raise ConfigError(f"debug.{profile}.conditions.{condition_id}.{key} must be a non-empty string")
+        parser = condition["parser"]
+        if parser == "fatal-dump.v1":
+            for key in ("field", "match_policy"):
+                if not isinstance(condition.get(key), str) or not condition[key]:
+                    raise ConfigError(
+                        f"debug.{profile}.conditions.{condition_id}.{key} must be a non-empty string"
+                    )
+            if "match_data" not in condition:
+                raise ConfigError(
+                    f"debug.{profile}.conditions.{condition_id}.match_data is required"
+                )
+            if condition["match_policy"] not in {
+                "equals", "not-equals", "one-of", "none-of", "greater-than", "less-than",
+            }:
+                raise ConfigError(
+                    f"debug.{profile}.conditions.{condition_id}.match_policy is unsupported"
+                )
+        elif parser in {"test-catalog.v1", "text-records.v1", "file-identity.v1"}:
+            if not isinstance(condition.get("match_policy"), str) or not condition["match_policy"]:
+                raise ConfigError(
+                    f"debug.{profile}.conditions.{condition_id}.match_policy must be a non-empty string"
+                )
+            if "match_data" not in condition:
+                raise ConfigError(f"debug.{profile}.conditions.{condition_id}.match_data is required")
+            allowed = {
+                "test-catalog.v1": {"catalog-complete"},
+                "text-records.v1": {"equals"},
+                "file-identity.v1": {"fields-equal"},
+            }[parser]
+            if condition["match_policy"] not in allowed:
+                raise ConfigError(f"debug.{profile}.conditions.{condition_id}.match_policy is unsupported")
+        else:
+            raise ConfigError(f"debug.{profile}.conditions.{condition_id}.parser is unsupported")
         required = condition.get("required", True)
         if not isinstance(required, bool):
             raise ConfigError(f"debug.{profile}.conditions.{condition_id}.required must be boolean")
@@ -73,8 +107,6 @@ def matrix_profile(name: str) -> dict[str, object]:
     if not isinstance(profile.get("profile"), str) or not profile["profile"]:
         raise ConfigError(f"matrix.{name}.profile must be a non-empty debug profile")
     debug = debug_profile(str(profile["profile"]))
-    if debug.get("kind") != "integration" or not isinstance(debug.get("run"), dict):
-        raise ConfigError(f"matrix.{name}.profile must be an integration debug profile")
     if profile.get("execution", "sequential") != "sequential":
         raise ConfigError(f"matrix.{name}.execution must be sequential")
     if profile.get("failure_policy", "fail-fast") not in ("continue", "fail-fast"):
@@ -82,14 +114,22 @@ def matrix_profile(name: str) -> dict[str, object]:
     parameters = profile.get("parameters")
     if not isinstance(parameters, dict) or not parameters:
         raise ConfigError(f"matrix.{name}.parameters must be a non-empty table")
-    supported_parameters = {
-        "qemu_accel": ("string", {"tcg", "kvm"}),
-        "qemu_cpu": ("string", None),
-        "qemu_smp": ("u16", None),
-        "qemu_timeout_seconds": ("u32", None),
-        "seed": ("u32", None),
-        "iterations": ("u32", None),
-    }
+    if debug.get("kind") == "integration" and isinstance(debug.get("run"), dict):
+        supported_parameters = {
+            "qemu_accel": ("string", {"tcg", "kvm"}),
+            "qemu_cpu": ("string", None),
+            "qemu_smp": ("u16", None),
+            "qemu_timeout_seconds": ("u32", None),
+            "seed": ("u32", None),
+            "iterations": ("u32", None),
+        }
+    elif debug.get("kind") == "host" and debug.get("backend") == "host-unittest":
+        supported_parameters = {
+            "test_compiler": ("string", {"gcc", "clang"}),
+            "test_mode": ("string", {"debug", "release"}),
+        }
+    else:
+        raise ConfigError(f"matrix.{name}.profile does not support matrix parameters")
     for parameter, spec in parameters.items():
         if not isinstance(parameter, str) or not parameter:
             raise ConfigError(f"matrix.{name}.parameters has an invalid name")
@@ -179,6 +219,12 @@ def build_profile(name: str) -> dict[str, object]:
             raise ConfigError(f"build.{name}.artifacts must contain role/path tables")
         if not item["role"] or not item["path"] or item["role"] in roles:
             raise ConfigError(f"build.{name}.artifacts contains an empty or duplicate role")
+        if not re.fullmatch(r"[a-z0-9-]+", item["role"]):
+            raise ConfigError(f"build.{name}.artifacts contains an invalid role")
+        if not re.fullmatch(r"\{object_dir\}/[A-Za-z0-9_./-]+", item["path"]):
+            raise ConfigError(
+                f"build.{name}.artifacts paths must be relative to {{object_dir}}"
+            )
         roles.add(item["role"])
     if not isinstance(merged.get("make_vars", {}), dict):
         raise ConfigError(f"build.{name}.make_vars must be a table")
@@ -241,10 +287,10 @@ def release_profile(name: str) -> dict[str, object]:
             raise ConfigError(f"release.{name}.step {step_id} has invalid kind")
         if not isinstance(timeout, int) or timeout <= 0:
             raise ConfigError(f"release.{name}.step {step_id} timeout must be positive")
-        if not isinstance(step.get("profile"), str) or not step["profile"]:
-            raise ConfigError(f"release.{name}.step {step_id} requires profile")
+        if not isinstance(step.get("target_profile"), str) or not step["target_profile"]:
+            raise ConfigError(f"release.{name}.step {step_id} requires target_profile")
         if kind == "build":
-            if step.get("mode", "release") not in ("debug", "release"):
+            if step.get("build_mode", "release") not in ("debug", "release"):
                 raise ConfigError(f"release.{name}.step {step_id} has invalid build mode")
             if not isinstance(step.get("compiler", "gcc"), str) or not step.get("compiler", "gcc"):
                 raise ConfigError(f"release.{name}.step {step_id} has invalid compiler")
@@ -252,6 +298,10 @@ def release_profile(name: str) -> dict[str, object]:
                 raise ConfigError(f"release.{name}.step {step_id} force must be boolean")
         if kind in ("debug", "matrix") and step.get("build_policy", "ensure") not in ("ensure", "reuse", "never"):
             raise ConfigError(f"release.{name}.step {step_id} has invalid build policy")
+        if kind == "matrix":
+            filters = step.get("filters", [])
+            if not isinstance(filters, list) or not all(isinstance(item, str) and item for item in filters):
+                raise ConfigError(f"release.{name}.step {step_id} filters must be a string array")
         ids.add(step_id)
     excluded = result.get("excluded", [])
     if not isinstance(excluded, list) or not all(
@@ -286,13 +336,13 @@ def image_profile(name: str) -> dict[str, object]:
     if not isinstance(profile, dict):
         raise _unknown_profile("image", name, profiles)
     result = dict(profile)
-    for key in ("build", "debug", "format", "label"):
+    for key in ("build", "debug_profile", "format", "label"):
         if not isinstance(result.get(key), str) or not result[key]:
             raise ConfigError(f"image.{name}.{key} must be a non-empty string")
     if result["format"] != "fat32-esp":
         raise ConfigError(f"image.{name}.format is unsupported")
-    if not isinstance(result.get("size_bytes"), int) or result["size_bytes"] <= 0:
-        raise ConfigError(f"image.{name}.size_bytes must be a positive integer")
+    if not isinstance(result.get("capacity_bytes"), int) or result["capacity_bytes"] <= 0:
+        raise ConfigError(f"image.{name}.capacity_bytes must be a positive integer")
     members = result.get("members")
     if not isinstance(members, list) or not members:
         raise ConfigError(f"image.{name}.members must be a non-empty array")
@@ -300,13 +350,13 @@ def image_profile(name: str) -> dict[str, object]:
     for member in members:
         if not isinstance(member, dict):
             raise ConfigError(f"image.{name}.members must contain tables")
-        role = member.get("role")
+        role = member.get("member_role")
         image_path = member.get("image_path")
-        sources = int(isinstance(member.get("source_role"), str)) + int(isinstance(member.get("generated"), str))
+        sources = int(isinstance(member.get("source_role"), str)) + int(isinstance(member.get("generator"), str))
         if not isinstance(role, str) or not role or role in roles:
-            raise ConfigError(f"image.{name}.members contains an empty or duplicate role")
+            raise ConfigError(f"image.{name}.members contains an empty or duplicate member_role")
         if not isinstance(image_path, str) or not image_path or sources != 1:
-            raise ConfigError(f"image.{name}.members require image_path and exactly one source")
+            raise ConfigError(f"image.{name}.members require image_path and exactly one source_role or generator")
         roles.add(role)
     result["name"] = name
     return result
@@ -389,21 +439,39 @@ def normalize_debug_run(name: str, run: object) -> dict[str, object]:
     if not isinstance(run, dict):
         raise ConfigError(f"debug.{name}.run must be a table")
     result = dict(run)
+    defaults: dict[str, object] = {
+        "test_profile": "active",
+        "iterations": 1,
+        "seed": None,
+        "inject": [],
+        "qemu_accel": "tcg",
+        "qemu_cpu": "max",
+        "qemu_smp": 4,
+        "qemu_timeout_seconds": 120,
+        "oracle_kind": "pass",
+        "fatal_trigger": "",
+        "fatal_panic": "",
+        "require_fatal_ack": True,
+        "fatal_target_policy": "none",
+        "expected_fatal_targets": 0,
+    }
+    for key, value in defaults.items():
+        result.setdefault(key, value)
     if "discovered_test_count" in result:
         if not isinstance(result["discovered_test_count"], int) or result["discovered_test_count"] <= 0:
             raise ConfigError(f"debug.{name}.run.discovered_test_count must be positive")
     for key in (
-        "profile", "iterations", "seed", "inject",
-        "qemu_accel", "qemu_cpu", "qemu_smp", "require_no_skips", "required_log",
-        "qemu_timeout_seconds", "oracle_kind", "require_skips", "expected_skip_names",
-        "require_complete_topology", "fatal_trigger", "fatal_panic", "require_fatal_ack",
+        "test_profile", "iterations", "seed", "inject",
+        "qemu_accel", "qemu_cpu", "qemu_smp",
+        "qemu_timeout_seconds", "oracle_kind",
+        "fatal_trigger", "fatal_panic", "require_fatal_ack",
         "fatal_target_policy", "expected_fatal_targets",
     ):
         if key not in result:
             raise ConfigError(f"debug.{name}.run.{key} is required")
-    if not isinstance(result["profile"], str) or not result["profile"]:
-        raise ConfigError(f"debug.{name}.run.profile must be a non-empty string")
-    for key in ("iterations", "seed", "qemu_smp",
+    if not isinstance(result["test_profile"], str) or not result["test_profile"]:
+        raise ConfigError(f"debug.{name}.run.test_profile must be a non-empty string")
+    for key in ("iterations", "qemu_smp",
             "qemu_timeout_seconds", "expected_fatal_targets"):
         if not isinstance(result[key], int) or result[key] < 0:
             raise ConfigError(f"debug.{name}.run.{key} must be a non-negative integer")
@@ -412,6 +480,10 @@ def normalize_debug_run(name: str, run: object) -> dict[str, object]:
             f"debug.{name}.run iterations, qemu_smp and "
             "qemu_timeout_seconds must be positive"
         )
+    if result["seed"] is not None and (
+            not isinstance(result["seed"], int) or isinstance(result["seed"], bool)
+            or result["seed"] < 0 or result["seed"] > 0xFFFFFFFF):
+        raise ConfigError(f"debug.{name}.run.seed must be a u32 when specified")
     if not isinstance(result["inject"], list) or not all(
             isinstance(item, str) and item for item in result["inject"]):
         raise ConfigError(f"debug.{name}.run.inject must be a string array")
@@ -427,18 +499,11 @@ def normalize_debug_run(name: str, run: object) -> dict[str, object]:
         raise ConfigError(f"debug.{name}.run.qemu_accel must be tcg or kvm")
     if not isinstance(result["qemu_cpu"], str) or not result["qemu_cpu"]:
         raise ConfigError(f"debug.{name}.run.qemu_cpu must be a non-empty string")
-    if not isinstance(result["require_no_skips"], bool):
-        raise ConfigError(f"debug.{name}.run.require_no_skips must be boolean")
-    if not isinstance(result["required_log"], str) or not result["required_log"]:
-        raise ConfigError(f"debug.{name}.run.required_log must be a non-empty string")
     if result["oracle_kind"] not in ("pass", "fatal-stop"):
         raise ConfigError(f"debug.{name}.run.oracle_kind is invalid")
-    for key in ("require_skips", "require_complete_topology", "require_fatal_ack"):
+    for key in ("require_fatal_ack",):
         if not isinstance(result[key], bool):
             raise ConfigError(f"debug.{name}.run.{key} must be boolean")
-    if not isinstance(result["expected_skip_names"], list) \
-            or not all(isinstance(item, str) and item for item in result["expected_skip_names"]):
-        raise ConfigError(f"debug.{name}.run.expected_skip_names must be a string array")
     for key in ("fatal_trigger", "fatal_panic"):
         if not isinstance(result[key], str):
             raise ConfigError(f"debug.{name}.run.{key} must be a string")

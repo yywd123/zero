@@ -3,17 +3,86 @@ from __future__ import annotations
 import os
 import argparse
 from pathlib import Path
+import shlex
 
 import common
 import config
 import catalog
+import artifact_validation
 
 
-BUILD_VALIDATIONS = {
-    "lto": "check-lto",
-    "efi-reproducible": "check-efi-reproducible",
-    "release-artifacts": "check-release-artifacts",
-}
+def run_make_target(target: str, variables: dict[str, str], *,
+                    output_mode: str, timeout_seconds: float) -> common.CommandResult:
+    argv = ["make", *(f"{key}={value}" for key, value in variables.items()), target]
+    return common.run_command(argv, output_mode=output_mode,
+                              execution_timeout=timeout_seconds)
+
+
+def _write_makefile(
+        path: Path, artifact_manifest: Path, metadata_path: Path, make_target: str,
+        artifacts: list[dict[str, object]], validation_ids: list[str],
+        ) -> None:
+    entries = [
+        (str(item["role"]), str(item["path"]).replace("{object_dir}", "$(OBJ_DIR)", 1))
+        for item in artifacts
+    ]
+    prerequisites = " \\\n\t".join([
+        make_target,
+        *(artifact_path for _, artifact_path in entries),
+        *artifact_validation.prerequisites(validation_ids),
+    ])
+    temporary_manifest = artifact_manifest.with_name(f".{artifact_manifest.name}.tmp")
+    temporary_metadata = metadata_path.with_name(f".{metadata_path.name}.tmp")
+    records = " \\\n\t\t".join(shlex.quote(f"{role}={artifact_path}") for role, artifact_path in entries)
+    metadata = " \\\n\t\t".join(shlex.quote(item) for item in (
+        "object_dir=$(OBJ_DIR)",
+        "config_stamp=$(CONFIG_STAMP)",
+        "lto_object=$(firstword $(C_OBJS))",
+        "source_date_epoch=$(SOURCE_DATE_EPOCH)",
+        "objcopy=$(OBJCOPY)",
+        "production_init=$(PRODUCTION_INIT_BIN)",
+        "production_init_profile=$(PRODUCTION_INIT_PROFILE)",
+        "registry_broker_elf=$(REGISTRY_BROKER_ELF)",
+        "smoke_supervisor_elf=$(RING3_SMOKE_SUPERVISOR_ELF)",
+        "smoke_supervisor_bin=$(RING3_SMOKE_SUPERVISOR_BIN)",
+        "runtime_payload=$(INTEGRATION_RUNTIME_PAYLOAD_BIN)",
+        "build_mode=$(BUILD_MODE)",
+        "cc=$(CC)",
+        "cxx=$(CXX)",
+        "symbols=$(OBJ_DIR)/libzero.so",
+        "efi=$(OBJ_DIR)/zero.efi",
+    ))
+    content = (
+        ".PHONY: scaffold-profile-artifacts\n"
+        f"scaffold-profile-artifacts: {prerequisites}\n"
+        f"\t@printf '%s\\n' {records} > {shlex.quote(str(temporary_manifest))}\n"
+        f"\t@mv {shlex.quote(str(temporary_manifest))} {shlex.quote(str(artifact_manifest))}\n"
+        f"\t@printf '%s\\n' {metadata} > {shlex.quote(str(temporary_metadata))}\n"
+        f"\t@mv {shlex.quote(str(temporary_metadata))} {shlex.quote(str(metadata_path))}\n"
+    )
+    temporary = path.with_name(f".{path.name}.tmp")
+    temporary.write_text(content, encoding="utf-8")
+    temporary.replace(path)
+
+
+def _read_artifact_manifest(path: Path) -> list[tuple[str, Path]]:
+    artifacts: list[tuple[str, Path]] = []
+    for line in path.read_text(encoding="utf-8").splitlines():
+        role, separator, artifact_path = line.partition("=")
+        if not separator or not role or not artifact_path:
+            raise ValueError("generated artifact manifest is malformed")
+        artifacts.append((role, common.REPO_ROOT / artifact_path))
+    return artifacts
+
+
+def _read_metadata(path: Path) -> dict[str, str]:
+    metadata: dict[str, str] = {}
+    for line in path.read_text(encoding="utf-8").splitlines():
+        key, separator, value = line.partition("=")
+        if not separator or not key:
+            raise ValueError("generated build metadata is malformed")
+        metadata[key] = value
+    return metadata
 
 def register_cli_argparser(subcommands : argparse._SubParsersAction[argparse.ArgumentParser]) -> None:
     build_parser = subcommands.add_parser("build", help="build and verify artifacts")
@@ -34,6 +103,7 @@ def identity_for(profile: str, cc: str = "gcc", mode: str = "debug") -> str:
         "BUILD_MODE": mode,
         "BUILD_PLATFORM": "linux",
         "CC": cc,
+        "CXX": "clang++" if "clang" in cc else "g++",
         "PRODUCTION_INIT_PROFILE": "generic",
         "QEMU_INTEGRATION_TEST": "0",
     }
@@ -75,32 +145,45 @@ def run(argument : argparse.Namespace) -> int:
         "BUILD_MODE": mode,
         "BUILD_PLATFORM": "linux",
         "CC": cc,
+        "CXX": "clang++" if toolchain == "clang" else "g++",
         "PRODUCTION_INIT_PROFILE": "generic",
         "QEMU_INTEGRATION_TEST": "0",
     }
     make_variables.update({str(key): str(value) for key, value in configured_vars.items()})
-    argv = ["make"]
-    argv.extend(f"{key}={value}" for key, value in make_variables.items())
-    if forced_rebuild is True:
-        argv.append("-B")
-    argv.extend(("-j", str(os.cpu_count() or 1), str(build_profile["make_target"])))
+    build_identity = identity_for(profile, cc, mode)
+    result_dir = common.REPO_ROOT / "output" / "scaffold-results" / "build" / build_identity
+    result_dir.mkdir(parents=True, exist_ok=True)
+    generated_makefile = result_dir / "build.mk"
+    artifact_manifest = result_dir / "artifacts"
+    metadata_path = result_dir / "build-metadata"
+    templates = build_profile.get("artifacts", [])
+    assert isinstance(templates, list)
     validation_ids = [
         *build_profile.get("validation", []),
         *build_profile.get(f"{mode}_validation", []),
     ]
     try:
-        validation_targets = [BUILD_VALIDATIONS[str(item)] for item in validation_ids]
-    except KeyError as error:
-        print(f"build: unknown validation ID: {error.args[0]}")
+        artifact_validation.validate_ids([str(item) for item in validation_ids])
+    except ValueError as error:
+        print(f"build: {error}")
         return 1
-    argv.extend(str(target) for target in validation_targets)
+    _write_makefile(
+        generated_makefile, artifact_manifest, metadata_path,
+        str(build_profile["make_target"]), templates,
+        [str(item) for item in validation_ids],
+    )
+    artifact_manifest.unlink(missing_ok=True)
+    metadata_path.unlink(missing_ok=True)
+
+    argv = ["make", "-f", "Makefile", "-f", str(generated_makefile)]
+    argv.extend(f"{key}={value}" for key, value in make_variables.items())
+    if forced_rebuild is True:
+        argv.append("-B")
+    argv.extend(("-j", str(os.cpu_count() or 1), "scaffold-profile-artifacts"))
     print(f"build {profile}: mode={mode} compiler={toolchain}", flush=True)
     try:
-        result_dir = common.REPO_ROOT / "output" / "scaffold-results" / "build"
-        result_dir.mkdir(parents=True, exist_ok=True)
-        build_identity = identity_for(profile, cc, mode)
         command_result = common.run_command(
-            argv, log_path=result_dir / f"{build_identity}.log", execution_timeout=1800,
+            argv, log_path=result_dir / "build.log", execution_timeout=1800,
             output_mode=output_mode,
         )
     except KeyboardInterrupt:
@@ -109,21 +192,63 @@ def run(argument : argparse.Namespace) -> int:
         print(f"build: could not launch {argv[0]}: {error}")
         return 1
 
-    templates = build_profile.get("artifacts", [])
-    if not isinstance(templates, list):
-        print("build: artifacts must be an array")
-        return 1
-    values = {"mode": mode, "compiler": toolchain}
     try:
-        artifact_specs = [
-            (str(template["role"]), common.REPO_ROOT / str(template["path"]).format(**values))
-            for template in templates
-        ]
-    except KeyError as error:
-        print(f"build: unknown artifact template field: {error}")
+        artifact_specs = _read_artifact_manifest(artifact_manifest)
+        metadata = _read_metadata(metadata_path)
+    except (OSError, ValueError) as error:
+        print(f"build: could not read generated build description: {error}")
+        artifact_specs = []
+        metadata = {}
+    validation_results: list[dict[str, object]] = []
+    if command_result.exit_code == 0:
+        for validation_id in validation_ids:
+            try:
+                validation_result = artifact_validation.run(
+                    str(validation_id), metadata, result_dir=result_dir,
+                    output_mode=output_mode,
+                )
+            except (OSError, KeyError, ValueError) as error:
+                print(f"build: validation {validation_id} failed to start: {error}")
+                command_result = common.CommandResult(
+                    command_result.argv, 1, command_result.duration_seconds,
+                    command_result.timed_out,
+                )
+                validation_results.append({
+                    "id": str(validation_id),
+                    "status": "ERROR",
+                    "error": str(error),
+                })
+                break
+            validation_results.append({
+                "id": str(validation_id),
+                "status": "PASS" if validation_result.exit_code == 0 and not validation_result.timed_out else "FAIL",
+                "command": validation_result.argv,
+                "exit_code": validation_result.exit_code,
+                "duration_seconds": validation_result.duration_seconds,
+                "timed_out": validation_result.timed_out,
+            })
+            if validation_result.exit_code != 0 or validation_result.timed_out:
+                command_result = common.CommandResult(
+                    command_result.argv, validation_result.exit_code or 1,
+                    command_result.duration_seconds + validation_result.duration_seconds,
+                    validation_result.timed_out,
+                )
+                break
+    if command_result.exit_code == 0 and len(artifact_specs) != len(templates):
+        print("build: generated artifact manifest does not match profile")
+        command_result = common.CommandResult(
+            command_result.argv, 1, command_result.duration_seconds,
+            command_result.timed_out,
+        )
+    if not artifact_specs and command_result.exit_code != 0:
+        missing = [str(item["path"]) for item in templates]
+    else:
+        missing = [str(path.relative_to(common.REPO_ROOT)) for _, path in artifact_specs if not path.is_file()]
+    try:
+        artifacts = [dict(common.file_identity(path), role=role) for role, path in artifact_specs if path.is_file()]
+    except ValueError as error:
+        print(f"build: generated artifact path escapes repository: {error}")
         return 1
-    missing = [str(path.relative_to(common.REPO_ROOT)) for _, path in artifact_specs if not path.is_file()]
-    artifacts = [dict(common.file_identity(path), role=role) for role, path in artifact_specs if path.is_file()]
     status = "PASS" if command_result.exit_code == 0 and not missing else "FAIL"
 
     build_identity = identity_for(profile, cc, mode)
@@ -152,14 +277,14 @@ def run(argument : argparse.Namespace) -> int:
             "validation": validation_ids,
         },
         "artifacts": artifacts,
+        "validations": validation_results,
         "test_catalog": test_catalog,
         "exit_code": command_result.exit_code,
         "duration_seconds": command_result.duration_seconds,
         "command": command_result.argv,
         "finished_at": common.utc_now(),
     }
-    common.write_json(result_dir / f"{build_identity}.json", result)
-    common.write_json(result_dir / f"{profile}.latest.json", result)
+    common.write_json(result_dir / "result.json", result)
     print(f"build {profile}: {status} artifacts={len(artifacts)}")
     if missing:
         print(f"missing artifacts: {', '.join(missing)}")

@@ -487,7 +487,8 @@ Test adapter必须整组启用，不能分别探测allocator、free、lock和rel
 
 优先复用`scaffold.toml`中的权威Debug/Release profile，不手工拼装“等价”QEMU命令：
 
-- `qemu-topology-smp1/2/4/8`覆盖Release topology矩阵和精确skip policy。
+- `topology` matrix覆盖TCG/KVM、CPU feature和SMP 1/2/4/8；Release过滤为TCG子集，kernel根据实际online CPU与test
+  `min_cpus`自动skip不适用测试。
 - `qemu-release-interleaving`覆盖确定性交错；失效AHCI injection入口已删除并明确排除。
 - `qemu-release-xapic`覆盖APIC personality；relocation需按完整ImageSpec重建后才能恢复。
 - `release.milestone`组合clean-tree aggregate、双production artifact-set、exact-hash smoke和receipt。

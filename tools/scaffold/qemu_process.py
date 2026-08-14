@@ -1,11 +1,20 @@
 from __future__ import annotations
 
 import argparse
+import os
+import re
+import shutil
 import signal
+import subprocess
 import sys
+import time
 from pathlib import Path
 
 import common
+from dump_decode import (
+    DumpDecodeError, _resolve_symbols, decode_dump, format_dump, format_symbols,
+    verify_symbol_file,
+)
 from qmp import quit_qemu
 
 
@@ -15,6 +24,10 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument("--qmp", type=Path, required=True)
     parser.add_argument("--timeout-marker", type=Path, required=True)
     parser.add_argument("--log", type=Path, required=True)
+    parser.add_argument("--serial", type=Path)
+    parser.add_argument("--symbols", type=Path)
+    parser.add_argument("--gdb-result", type=Path)
+    parser.add_argument("--gdb-skip-reason")
     parser.add_argument("command", nargs=argparse.REMAINDER)
     arguments = parser.parse_args(argv)
     command = arguments.command
@@ -29,22 +42,173 @@ def main(argv: list[str] | None = None) -> int:
     for signum in (signal.SIGHUP, signal.SIGTERM):
         signal.signal(signum, interrupted)
 
-    def timeout() -> None:
-        arguments.timeout_marker.touch()
-        quit_qemu(arguments.qmp)
-
     try:
-        result = common.run_command(
-            command,
-            output_mode="quiet",
-            log_path=arguments.log,
-            execution_timeout=arguments.timeout,
-            termination_timeout=5,
-            timeout_handler=timeout,
-        )
+        if arguments.serial is None:
+            def timeout() -> None:
+                arguments.timeout_marker.touch()
+                quit_qemu(arguments.qmp)
+
+            result = common.run_command(
+                command,
+                output_mode="quiet",
+                log_path=arguments.log,
+                execution_timeout=arguments.timeout,
+                termination_timeout=5,
+                timeout_handler=timeout,
+            )
+            return result.exit_code
+        return _run_interactive(arguments, command)
     except KeyboardInterrupt:
         return 130
-    return result.exit_code
+
+
+def _complete_envelope(path: Path) -> tuple[bool, int | None, str | None]:
+    try:
+        text = path.read_text(encoding="utf-8", errors="replace")
+    except OSError:
+        return False, None, None
+    begin = text.rfind("zero.dump.envelope.v1 begin ")
+    end = text.rfind("zero.dump.envelope.v1 end")
+    if begin < 0 or end < begin:
+        return False, None, None
+    match = re.search(r"\bimage_base=([0-9a-fA-F]+)\b", text[begin:end])
+    reason = re.search(r"\breason=([^\s]+)", text[begin:end])
+    return (
+        True,
+        int(match.group(1), 16) if match else None,
+        reason.group(1) if reason else None,
+    )
+
+
+def _write_gdb_result(path: Path | None, status: str, reason: str) -> None:
+    if path is not None:
+        path.write_text(f"gdb_attach={status}\nreason={reason}\n", encoding="ascii")
+
+
+def _decode_for_gdb(serial: Path, symbols: Path) -> tuple[str, int]:
+    dump = decode_dump(serial.read_bytes())
+    build_id = verify_symbol_file(dump, symbols)
+    symbols_file, resolved = _resolve_symbols(dump, symbols)
+    reason = dump.get("reason")
+    image_base_text = reason.get("image_base") if isinstance(reason, dict) else None
+    if not isinstance(image_base_text, str) or not re.fullmatch(r"[0-9a-fA-F]+", image_base_text):
+        raise DumpDecodeError("fatal envelope has no valid image_base")
+    output = "Pre-GDB fatal dump\n==================\n" + format_dump(dump)
+    output += f"\nSymbols verified\n  file: {symbols.resolve()}\n  build-id: {build_id}\n"
+    if resolved:
+        assert symbols_file is not None
+        output += "\n" + format_symbols(dump, symbols_file, resolved)
+    elif symbols_file is not None:
+        output += "  stacktrace: no image-relative addresses in dump\n"
+    return output, int(image_base_text, 16)
+
+
+def _run_gdb(argv: list[str], terminal: object) -> int:
+    original_foreground = os.tcgetpgrp(terminal.fileno())
+    gdb = subprocess.Popen(
+        argv, cwd=common.REPO_ROOT, stdin=terminal, stdout=terminal, stderr=terminal,
+        process_group=0,
+    )
+    try:
+        _set_terminal_foreground(terminal.fileno(), gdb.pid)
+        os.killpg(gdb.pid, signal.SIGCONT)
+        return gdb.wait()
+    finally:
+        _set_terminal_foreground(terminal.fileno(), original_foreground)
+
+
+def _set_terminal_foreground(fd: int, process_group: int) -> None:
+    previous = signal.signal(signal.SIGTTOU, signal.SIG_IGN)
+    try:
+        os.tcsetpgrp(fd, process_group)
+    finally:
+        signal.signal(signal.SIGTTOU, previous)
+
+
+def _run_interactive(arguments: argparse.Namespace, command: list[str]) -> int:
+    started = time.monotonic()
+    with arguments.log.open("wb") as log:
+        process = subprocess.Popen(
+            command, cwd=common.REPO_ROOT, stdout=log, stderr=subprocess.STDOUT,
+            start_new_session=True,
+        )
+        try:
+            while process.poll() is None:
+                complete, image_base, reason = _complete_envelope(arguments.serial)
+                if complete and reason == "test-pass":
+                    time.sleep(0.05)
+                    continue
+                if complete:
+                    if arguments.gdb_skip_reason:
+                        _write_gdb_result(arguments.gdb_result, "skipped", arguments.gdb_skip_reason)
+                    elif shutil.which("gdb") is None:
+                        _write_gdb_result(arguments.gdb_result, "skipped", "gdb-missing")
+                    elif image_base is None or arguments.symbols is None:
+                        _write_gdb_result(arguments.gdb_result, "skipped", "dump-metadata-missing")
+                    else:
+                        try:
+                            terminal = open(os.ttyname(sys.stdin.fileno()), "r+b", buffering=0)
+                        except OSError:
+                            _write_gdb_result(
+                                arguments.gdb_result, "skipped", "interactive-terminal-missing",
+                            )
+                            terminal = None
+                        if terminal is not None:
+                            with terminal:
+                                try:
+                                    decoded, verified_image_base = _decode_for_gdb(
+                                        arguments.serial, arguments.symbols,
+                                    )
+                                except (OSError, DumpDecodeError) as error:
+                                    terminal.write(f"debug: pre-GDB decode failed: {error}\n".encode("utf-8"))
+                                    _write_gdb_result(
+                                        arguments.gdb_result, "skipped", "pre-gdb-decode-failed",
+                                    )
+                                else:
+                                    terminal.write(decoded.encode("utf-8"))
+                                    terminal.write(
+                                        f"\ndebug: launching GDB for image_base=0x{verified_image_base:x}; "
+                                        "exit GDB to finalize capture\n".encode("utf-8")
+                                    )
+                                    gdb_status = _run_gdb([
+                                        "gdb", "-q", "-ex", "set pagination off",
+                                        "-ex", "set confirm off",
+                                        "-ex", "target remote :1234",
+                                        "-ex", f"add-symbol-file {arguments.symbols} -o 0x{verified_image_base:x}",
+                                        "-ex", "set confirm on",
+                                        "-ex", "x/i $pc",
+                                    ], terminal)
+                                    _write_gdb_result(
+                                        arguments.gdb_result,
+                                        "completed" if gdb_status == 0 else "skipped",
+                                        "gdb-exited" if gdb_status == 0 else f"attach-failed-{gdb_status}",
+                                    )
+                    try:
+                        quit_qemu(arguments.qmp)
+                    except Exception:
+                        process.terminate()
+                    break
+                if time.monotonic() - started > arguments.timeout:
+                    arguments.timeout_marker.touch()
+                    try:
+                        quit_qemu(arguments.qmp)
+                    except Exception:
+                        process.terminate()
+                    break
+                time.sleep(0.1)
+            try:
+                return process.wait(timeout=5)
+            except subprocess.TimeoutExpired:
+                process.kill()
+                return process.wait()
+        except KeyboardInterrupt:
+            process.terminate()
+            try:
+                process.wait(timeout=5)
+            except subprocess.TimeoutExpired:
+                process.kill()
+                process.wait()
+            raise
 
 
 if __name__ == "__main__":

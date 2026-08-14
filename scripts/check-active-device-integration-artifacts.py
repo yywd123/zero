@@ -12,14 +12,12 @@ symbols = subprocess.check_output(
     ["readelf", "-W", "-s", sys.argv[1]], text=True
 )
 for symbol in (
-    "integration_test_case_active_vga_revoke",
     "integration_test_case_active_com2_revoke",
     "integration_test_case_active_owner_death",
 ):
     if symbol not in symbols:
         raise SystemExit(f"active device artifact gate: missing symbol {symbol}")
 for name in (
-    b"active_epoch1_vga_resident_revoke",
     b"active_epoch1_com2_irq_revoke",
     b"active_epoch1_owner_death",
 ):

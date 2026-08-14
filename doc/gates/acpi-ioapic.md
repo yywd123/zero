@@ -41,7 +41,7 @@
 ```sh
 make -j4 all
 make run-unittest
-make run-qemu-integration
+./scaffold debug qemu-integration
 ```
 
 QEMU 的常见 q35 MADT 只有一个 IOAPIC，因而不能替代多 IOAPIC 真机 Gate。

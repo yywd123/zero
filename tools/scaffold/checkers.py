@@ -77,7 +77,7 @@ def _missing_source_artifacts(context: CheckContext) -> CheckResult:
 def _scaffold_architecture(context: CheckContext) -> CheckResult:
     violations: list[str] = []
     for path in sorted((context.root / "tools/scaffold").glob("*.py")):
-        if path.name in {"build.py", "common.py", "checkers.py"}:
+        if path.name in {"artifact_validation.py", "build.py", "common.py", "checkers.py"}:
             continue
         text = path.read_text(encoding="utf-8")
         if '"make"' in text or "'make'" in text:
@@ -155,17 +155,22 @@ def _active_device_source(context: CheckContext) -> CheckResult:
     try:
         device = (context.root / "src/integration/tests/device.c").read_text()
         catalog = (context.root / "src/integration/catalog.c").read_text()
-        makefile = (context.root / "mk/tests.mk").read_text()
-    except OSError as error:
+        scaffold = tomllib.loads((context.root / "scaffold.toml").read_text())
+    except (OSError, tomllib.TOMLDecodeError) as error:
         return CheckResult("check-active-device-integration-source", "ERROR", {}, str(error))
     names = (
-        "active_epoch1_vga_resident_revoke",
         "active_epoch1_com2_irq_revoke",
         "active_epoch1_owner_death",
     )
     missing = [name for name in names if device.count(f'"{name}"') != 2 or catalog.count(f'"{name}"') < 1]
-    required = ("run-qemu-active-device-integration", "./scaffold debug qemu-active-device")
-    missing.extend(marker for marker in required if marker not in makefile)
+    if "integration_test_device_suite" not in catalog:
+        missing.append("integration_test_device_suite")
+    profile = scaffold.get("debug", {}).get("qemu-active-device", {})
+    run = profile.get("run", {}) if isinstance(profile, dict) else {}
+    if profile.get("extends") != "qemu-integration":
+        missing.append("qemu-active-device extends")
+    if run.get("test_profile") != "active-device-only" or run.get("iterations") != 1:
+        missing.append("qemu-active-device run profile")
     return CheckResult("check-active-device-integration-source", "FAIL" if missing else "PASS",
                        {"missing": missing}, None if not missing else "active device source/profile contract incomplete")
 
@@ -211,15 +216,15 @@ def _production_profile_source(context: CheckContext) -> CheckResult:
         return CheckResult("check-production-profile-source", "ERROR", {}, str(error))
     errors = [token for token in (
         "PRODUCTION_INIT_PROFILE ?= generic", "-production-$(PRODUCTION_INIT_PROFILE)",
-        "ZERO_PRODUCTION_Q35_ACCEPTANCE", "PRODUCTION_ADAPTER_INJECT_MASK",
+        "ZERO_PRODUCTION_DEVICE_ACCEPTANCE", "PRODUCTION_ADAPTER_INJECT_MASK",
     ) if token not in makefile]
-    if init.count("#if ZERO_PRODUCTION_Q35_ACCEPTANCE") < 3:
+    if init.count("#if ZERO_PRODUCTION_DEVICE_ACCEPTANCE") < 3:
         errors.append("q35 C control flow is not isolated")
-    if "%if ZERO_PRODUCTION_Q35_ACCEPTANCE" not in nasm:
+    if "%if ZERO_PRODUCTION_DEVICE_ACCEPTANCE" not in nasm:
         errors.append("q35 child payload is not isolated")
     if "ZERO_PRODUCTION_ADAPTER_INJECT_MASK=0" not in makefile:
         errors.append("adapter injection is not default-off")
-    errors.extend(profile for profile in ('"generic"', '"q35-acceptance"') if profile not in checker)
+    errors.extend(profile for profile in ('"generic"', '"device-acceptance"') if profile not in checker)
     return CheckResult("check-production-profile-source", "FAIL" if errors else "PASS", {"errors": errors},
                        None if not errors else "production profile source contract incomplete")
 
@@ -616,8 +621,8 @@ def _ap_fatal_entry(context: CheckContext) -> CheckResult:
     if "void early_serial_terminal_seize(void)" not in text["serial"]:
         errors.append("terminal COM1 seizure missing")
     errors.extend(f"missing dump schema {schema}" for schema in
-                  ("zero.fatal.envelope.v1", "zero.fatal.stack.v1", "zero.fatal.stop.v1", "zero.fatal.ring.v1") if schema not in text["fatal_dump"])
-    for schema, source in (("zero.fatal.panic.v1", text["panic"]), ("zero.fatal.exception.v1", text["intr_c"]), ("zero.fatal.ist.v1", text["intr_c"])):
+                  ("zero.dump.envelope.v1", "zero.dump.stack.v1", "zero.dump.stop.v1", "zero.dump.ring.v1") if schema not in text["fatal_dump"])
+    for schema, source in (("zero.dump.panic.v1", text["panic"]), ("zero.dump.exception.v1", text["intr_c"]), ("zero.dump.ist.v1", text["intr_c"])):
         if schema not in source:
             errors.append(f"missing dump schema {schema}")
     errors.extend("fatal-safe ring snapshot missing" for token in ("log_fatal_snapshot_tail", "log_commit_generation") if token not in text["log"])

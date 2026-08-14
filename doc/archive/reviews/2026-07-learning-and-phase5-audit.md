@@ -648,7 +648,7 @@ mentry        -> madt_entry
 如果单位会影响正确性，名称也应保留单位。例如：
 
 - `page_count_4k` 表示数量以 4 KiB page 为单位。
-- `size_bytes` 表示字节数。
+- `capacity_bytes` 表示生成的 FAT32 ESP boot media 的固定总容量，单位为字节；它不是成员文件总大小或已使用空间。
 - `timeout_ns` 表示纳秒。
 
 不要为了消除缩写而把 `n4kpages` 简化成语义更弱的 `page_count`。如果上下文已经由类型

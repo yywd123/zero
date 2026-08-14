@@ -4,7 +4,7 @@ import re
 from pathlib import Path
 
 
-PANIC_CALLER = re.compile(r"panic:.*caller=\[<(?P<address>[0-9a-fA-F]+)>\] \+0x(?P<offset>[0-9a-fA-F]+)")
+PANIC_CALLER = re.compile(r"caller=\[<(?P<address>[0-9a-fA-F]+)>\] \+0x(?P<offset>[0-9a-fA-F]+)")
 FATAL_RIP = re.compile(r"\brip=(?:0x)?(?P<rip>[0-9a-fA-F]+)")
 COMPLETE = re.compile(r"^test: complete .*")
 
@@ -27,7 +27,7 @@ def parse_bytes(data: bytes) -> dict[str, object]:
     byte_offset = 0
     for index, line in enumerate(lines):
         clean = _strip_prefix(line)
-        if "panic:" in clean:
+        if "panic:" in clean or "caller=[<" in clean:
             finding: dict[str, object] = {
                 "kind": "kernel-panic", "line": index + 1,
                 "serial_offset": byte_offset, "source": "serial", "text": clean,

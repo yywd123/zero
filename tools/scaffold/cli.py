@@ -7,7 +7,7 @@ import plan
 import image_transaction
 import release
 import matrix
-import log_decode
+import dump_decode
 
 import argparse
 import signal
@@ -49,7 +49,7 @@ def parser() -> argparse.ArgumentParser:
     release.register_cli_argparser(subcommands)
     plan.register_cli_argparser(subcommands)
     matrix.register_cli_argparser(subcommands)
-    log_decode.register_cli_argparser(subcommands)
+    dump_decode.register_cli_argparser(subcommands)
     root.command_parsers = subcommands.choices
 
     return root
@@ -76,8 +76,8 @@ def main() -> int:
         return plan.run(arguments)
     if arguments.command == "debug-matrix":
         return matrix.run(arguments)
-    if arguments.command == "decode-log":
-        return log_decode.run(arguments)
+    if arguments.command == "decode-dump":
+        return dump_decode.run(arguments)
     raise AssertionError(f"unhandled command: {arguments.command}")
 
 

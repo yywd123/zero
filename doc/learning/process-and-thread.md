@@ -110,6 +110,31 @@ PROCESS_DEAD
 - thread reaper 安全释放内核栈并移出 process 后递减 `thread_count`；最后一个完成时
   调用 `process_retire()`，由独立 process reaper 推进地址空间和资源销毁。
 
+## Process Lifetime Scope
+
+普通 process 默认属于创建它的 process lifetime scope。这里的 parent/child 关系是生命周期
+和故障传播关系，不是 capability derivation tree，也不要求 parent 持有 child 的普通 strong
+reference。
+
+默认契约如下：
+
+- parent 首次进入退出提交后，不能再创建新的 child。
+- parent 退出会导致其 scope 内的全部 descendants 进入异步 termination cascade；不能只回收
+  parent 而让未声明的 child 继续运行。
+- cascade 先发布有界的 terminating 状态并取得 subtree work ownership，再由 scheduler/process
+  reaper 分批请求 child termination。不得在任意 process lock 内同步递归杀树。
+- cascade 必须幂等；已经 DYING、DEAD 或正在被其他 supervisor terminate 的 descendant 只合并
+  已有请求，不重复执行退出提交。
+- child 若需要在 parent 退出后继续运行，必须通过显式 detach/adopt 脱离原 scope，并归属于
+  另一个明确的 supervisor/service scope。默认不提供隐式 daemonize 或 orphan survival。
+- scope owner 的退出、detach、adopt、cascade 和最终回收必须可被 wait/reconcile 观察；失败的
+  cleanup debt 进入 typed reaper/watchdog，不能静默遗留。
+
+当前实现仍只有 process 内部 thread/address-space lifecycle 和 userspace supervisor 的局部
+child bookkeeping，尚未实现通用 kernel process scope、detach/adopt ABI 或 descendant cascade。
+后续实现必须先冻结 scope ownership、创建/转移原子性、递归深度/数量上限、退出状态传播、
+wait 语义和 cleanup watchdog，再修改 process ABI。
+
 ## 分层 Reaper
 
 thread reaper 判断的是“旧 CPU 是否已经切离 thread 内核栈和相关地址空间”；process
@@ -158,3 +183,4 @@ handoff必须由具名状态和断言保护，不能被理解为一般对象允�
 - 当前并发架构：`doc/implementation/concurrency.md`
 - 内存对象：`doc/learning/virtual-memory.md`
 - Capability：`doc/learning/capability-and-kobject.md`
+- Process scope 与 supervisor spawn：`doc/implementation/integration-supervisor-manifest-spawn.md`

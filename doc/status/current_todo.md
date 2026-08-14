@@ -30,7 +30,14 @@
   fault reservation、双向per-page ownership、alias gate、TLB/cache/DMA ordering、terminal ownership matrix、
   quarantine/reclaim authority、hard resource bounds和backpressure作为未来重开时的前置contract，普通memory_object/slice不变。
 - 明确无外部消费者的experimental allocation可删除并重新分配；只有真实外部消费者、持久化数据或明确兼容承诺才保留不可复用编号。
+- 冻结并实现process lifetime scope：普通child默认随parent退出进入异步subtree termination；只有
+  显式detach/adopt到明确supervisor/service scope后才能存活。scope ownership、创建/转移原子性、
+  cascade预算、wait/reconcile、cleanup debt和watchdog必须先于process ABI实现冻结。production init
+  退出继续直接panic，不提供scope外逃逸路径。
 - 分离descriptor version、ABI epoch、serialized wire version和persistence generation的字段与生命周期规则。
+- 将receipt、integration oracle、fatal dump和runtime manifest的基础`key=value`词法收敛为统一契约：裸值默认是字符串，
+  禁止`key=`隐式空值，空字符串/空数组/无值分别使用`""`、`[]`/`(null)`显式表达；通用parser不推断数值进制，
+  由schema validator解释字段类型。迁移完成前不得新增依赖旧空值或裸逗号数组的格式。
 - 冻结Storage的userspace session模型：block/partition/filesystem/VFS session默认不新增kernel kobject，使用service session、capability和generation语义。
 - 修正memory accounting的backing ownership，避免共享mapping重复计费；为memory object超过512 KiB的payload决定chunked backing或分层metadata方案。
 - 收口reaper/account budget、IRQ certified reclaim和manager/driver revoke的基础Gate，避免Storage restart依赖未证明的资源回收。
@@ -47,20 +54,28 @@
   `SYSCALL_DEBUG_WRITE`当前仅作为受限bootstrap/integration marker seam保留，不是普通用户日志API；
   observability service具备独立调试和日志发布能力后，应删除该syscall、授权字段、dispatcher分支、
   integration override及全部调用方，不保留兼容wrapper或numeric alias。
-- 将COM1收缩为所有build共有的x86 terminal dump transport：正常运行期间kernel不初始化、不访问；
-  fatal owner先保存primary context并停止其他CPU，仅在panic/fatal路径中重新初始化COM1，优先输出build ID、
-  image base、exception/register和有界stack trace；随后以fatal-safe方式有界打印kernel ring
-  尾部及sequence/drop信息，再best-effort输出其他secondary sections。
+ - 将COM1收缩为所有build共有的x86 terminal dump transport：正常运行期间kernel不初始化、不访问；
+  terminal owner先保存primary context并停止其他CPU，仅在terminal路径中重新初始化COM1，优先输出
+  typed reason、build ID、image base、exception/register和有界stack trace；随后以fatal-safe方式尽可能
+  导出全部可用kernel ring及sequence/drop信息，再best-effort输出其他secondary sections。
   第一批stop-first迁移已完成：唯一owner election、`PREPARING/STOPPING/TERMINAL`状态、per-CPU
   一次性ACK、远端无串口写入、owner COM1重新初始化和stop结果唯一性均有Release QEMU证据。
   第二批已增加独立versioned envelope/panic/exception/IST/stack/stop/ring section、panic与普通
-  exception的bounded frame-pointer trace，以及基于odd/even commit generation的4 KiB fatal-safe
-  byte-ring尾部；payload以hex编码避免delimiter注入，并使用原子byte access覆盖stop不完整时的
+  exception的bounded frame-pointer trace，以及基于odd/even commit generation的32 KiB bounded
+  byte-ring可用内容；payload以hex编码避免delimiter注入，并使用原子byte access覆盖stop不完整时的
   并发writer。剩余项为exact build ID、IST完整GPR、per-CPU committed record ring及drop/gap、
   其他CPU静态context、UART busy注入和最终用户态kernel-log-read ABI。
 - 迁移integration与production oracle，普通PASS、boot dump和ready marker不得继续依赖kernel
   COM1输出；fatal COM1 dump、用户态UART输出、kernel-log reader和target completion必须成为
   可区分的证据通道。
+  QEMU integration已改为typed terminal finish：测试到达pass/fail终点后由唯一owner停止其他CPU、
+  接管COM1并输出`test-pass`/`test-fail` envelope及有界完整ring，Scaffold oracle从terminal dump
+  解码ring后验证completion和required marker。production EFI ready smoke尚未接入同等kernel-owned
+  terminal finish，当前仍是迁移剩余项，不得继续依赖COM1上的正常marker。当前最小failure迁移
+  已确定：production init的`fail()`通过现有`DEBUG_WRITE`写ring后`process_exit()`，kernel识别
+  不可替代bootstrap init的首次退出并直接`panic`，由统一panic terminal dump接管COM1；runner
+  发现typed envelope后QMP收尾并保留dump。成功路径仍是常驻init，待completion contract冻结后再迁移。
+  完整迁移时机与前置契约见`doc/roadmap/testing.md`第8.1节。
 
 ### Device graph、firmware provider与builtin driver清理
 
@@ -126,7 +141,7 @@ implementation contract仍待后续冻结。不得继续扩展现有`device_t`�
 - ReleaseSpec已禁止raw command并完成Host Debug、GCC/Clang Debug/Release Build、integration artifact、全部QEMU profile、generic/q35 ProductionArtifactSet、exact-hash smoke和strict runner receipt迁移。旧Make release composites、shell matrix、archive脚本与`milestone-snapshot`已删除。
 - 2026-08-09 dirty-tree全图acceptance当时除SMP8外均PASS；后续已确认SMP8根因为
   `boot_env_begin()`在EFI栈上的约164 KiB自动对象并完成修复，TCG SMP1/2/4/8、KVM SMP8及
-  KVM `host,-vmx` SMP8均已通过。`active-release`首次在Phase4第7轮timeout，精确重放PASS。
+  KVM `max,-vmx` SMP8均已通过。`active-release`首次在Phase4第7轮timeout，精确重放PASS。
 - Repository CheckSpec已迁入`scaffold.toml`并覆盖25个Gate；`./scaffold check repository`和对应plan是自动测试框架的聚合入口，`make check-repository-static`已删除。单项Make检查不再作为自动测试聚合入口；日常开发只保留基本构建、简单运行和手动调试所需的Make内容。
 - AHCI mask 8/16/32 marker在当前QEMU拓扑不可达：runner只提供virtio ESP，ICH9 AHCI仅发现port 2 ATAPI并跳过，没有ATA command path。旧Make Gate和shell编排已删除；需在AHCI/storage测试介质提供真实ATA target后以新DebugSpec重建。
 - 旧relocation Gate只生成`EFI/BOOT/BOOTX64.EFI`，缺少当前runner强制要求的integration manifest和runtime payload。旧入口已删除；重建时必须让Relocation BuildResult进入正常ImageSpec。
@@ -190,19 +205,27 @@ implementation contract仍待后续冻结。不得继续扩展现有`device_t`�
 
 ### Phase 7 / Stage 1：VT-d deny-all activation
 
-状态：契约已冻结，代码尚未实现。
+状态：**production路径已部分接入，但未通过Stage 1 acceptance；当前代码、boot evidence和runner oracle不一致。**
 
-- 接入kernel boot-critical firmware facts与PCI requester reconciliation完成之后、任何userspace device claim开放
-  之前的production activation gate；不得继续依赖待删除的`driver_init_all()`顺序点。
-- 实现trusted PCI requester readable/covered preflight；在table allocation前、table publication后和`GCMD.TE`前分别readback。
-- 实现VT-d production register backend、DMA32 table backing、root/context/blocked-root image和writeback。
-- 实现`PREPARING`、`FAULT_COMMITTED`、`ROOT_COMMITTED`、`ACTIVE`、`FATAL_STOP`状态及不可逆ownership receipt。
-- 实现fault register/vector/handler setup、initial drain、unmask、FRCD persist-before-ack和bounded final drain。
-- 实现`RTADDR`、`SRTP`、WBF、global context invalidation、global IOTLB invalidation、`TE`及所有readback/completion gate。
-- 删除legacy builtin AHCI diagnostic及其builtin driver注册；Stage 1保持AHCI userspace claim
-  `-ENOTSUP`且不发布可执行claim profile。
-- 为fatal path加入独立`fatal_claim` CAS，保证receipt exactly-once并永久保留硬件引用资源。
-- 增加Host transaction矩阵和QEMU production deny-all/fault-delivery Gate；记录machine evidence。
+已接入但尚未验收：
+
+- boot调用点、production DMA32 table backing、全RID blocked image/writeback和受白名单约束的register backend；
+- requester/command-engine preflight、fault vector/handler/MSI基础接线和raw FRCD persist-before-ack路径；
+- `RTADDR/SRTP`、WBF、global context/IOTLB invalidation、`TE/TES`命令与轮询；
+- 现有Host测试覆盖上述若干纯逻辑事务和失败注入，但不是冻结Stage 1状态机、ownership或production Gate的完整矩阵。
+
+下一有界工作包为**Stage 1A：activation authority与evidence对齐**：
+
+- 隔离capability-only与deny-all运行lane；capability-only lane保持零VT-d写入，只有显式deny-all profile进入activation。
+- 实现`PREPARING -> FAULT_COMMITTED -> ROOT_COMMITTED -> ACTIVE/FATAL_STOP`runtime authority、commit masks、
+  不可变activation/fatal receipt和exactly-once `fatal_claim`；commit后的失败不得普通返回或释放硬件引用资源。
+- 在首次fault寄存器写入前验证冻结的fault-event reset tuple；补齐三次requester readback的receipt/generation记录，并使
+  root、invalidation、`TE/TES` completion evidence来自实际readback。
+- 让boot dump发布实际runtime state，删除activation后仍报告`capability-only/translation=disabled`的矛盾；增加独立
+  `production-vtd-deny-all` Scaffold profile、strict oracle和artifact/source Gate。
+- Stage 1A只接受无fault的deny-all activation happy path及其失败矩阵；完整`FSTS/FRI/PPF/PFO`稳定drain、
+  `FECTL.IP`/APIC quiet、final drain和双epoch真实fault delivery作为后续Stage 1B，Stage 1B闭合前Stage 1整体仍为未验收。
+- Stage 1期间继续不发布AHCI，不开放DMA/pin/IOVA、allowing domain、requester attach或userspace DMA claim。
 
 ### Phase 7 / Stage 2：DMA/IOVA primitives与AHCI claim
 

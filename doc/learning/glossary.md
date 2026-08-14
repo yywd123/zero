@@ -184,7 +184,7 @@
 
 <dl>
 <dt>personality（人格 / 构建变体）</dt>
-<dd>同一内核源码的构建变体，决定 artifact 目录、静态 Gate 和 smoke 预期（<code>scaffold.toml</code> 的 <code>personality = "production"/"integration"</code>）。production 下再分 generic 与 q35-acceptance 两种 init profile，各自有独立 artifact 与归档 identity。</dd>
+<dd>同一内核源码的构建变体，决定 artifact 目录、静态 Gate 和 smoke 预期（<code>scaffold.toml</code> 的 <code>personality = "production"/"integration"</code>）。production 下再分 generic 与 device-acceptance 两种 init profile，各自有独立 artifact 与归档 identity；两者都运行在QEMU q35 machine上。</dd>
 
 <dt>device claim（设备声明事务）</dt>
 <dd>把设备资源（PIO/MMIO/IRQ）授权给目标进程的状态机事务（<code>include/kernel/device_claim.h</code>）：BUILDING → PREPARED → COMMITTING → COMMITTED（或 ABORTED）→ REVOKING → TERMINAL_RELEASED / TERMINAL_QUARANTINED / TERMINAL_REMOVED。提案有 TTL，提交通过 capability publication 安装进目标进程。</dd>
@@ -215,10 +215,10 @@
 <dd>BuildResult 的不可变标识：包含 Git commit、tracked diff、untracked 内容、compiler、mode、配置和 artifact hash。Debug 的 <code>ensure/reuse/never</code> 策略据此拒绝 stale 或内容不匹配的复用。</dd>
 
 <dt>ProductionArtifactSet（归档集）</dt>
-<dd>内容寻址归档目录（<code>output/scaffold-releases/&lt;identity&gt;/</code>），包含 libzero.so、zero.efi、production init 和 OVMF identity。generic 与 q35-acceptance 各自独立，receipt 同时绑定两者。</dd>
+<dd>内容寻址归档目录（<code>output/scaffold-releases/&lt;identity&gt;/</code>），包含 libzero.so、zero.efi、production init 和 OVMF identity。generic 与 device-acceptance 各自独立，receipt 同时绑定两者。</dd>
 
 <dt>runner receipt（运行回执）</dt>
-<dd>guest 运行结束后 shell runner 发布的 key=value 契约（<code>runner-receipt.txt</code> + <code>runner-terminal.txt</code>），绑定 run_spec/artifact_set identity、ovmf/efi/esp hash、qemu 版本和 terminal 状态。strict parser 对 missing/duplicate/unknown 一律 fail closed。</dd>
+<dd>guest 运行结束后 shell runner 发布的 key=value 契约（<code>runner-receipt.txt</code> + <code>runner-terminal.txt</code>），绑定 run_spec/artifact_set identity、ovmf/efi/esp hash、qemu 版本和 terminal 状态。基础值语法默认保留字符串字面量；空值、空数组和空字符串分别显式写成<code>(null)</code>、<code>[]</code>和<code>""</code>，禁止<code>key=</code>。strict parser 对 missing/duplicate/unknown/malformed 一律 fail closed，schema层再解释十进制、十六进制、枚举和数组元素。</dd>
 
 <dt>integration oracle（集成判定器）</dt>
 <dd>Python 侧对 serial 输出做协议判定：boot dump 完整性、completion 行、fatal-stop 触发与 ACK、expected test count 与 skip 集合。判断结果不靠 shell grep 猜测。</dd>
