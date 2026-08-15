@@ -211,7 +211,6 @@ def _production_profile_source(context: CheckContext) -> CheckResult:
         makefile = (root / "Makefile").read_text()
         init = (root / "user/init/production_init.c").read_text()
         nasm = (root / "src/arch/x86_64/bin/production_init.nasm").read_text()
-        checker = (root / "scripts/check-production-init.py").read_text()
     except OSError as error:
         return CheckResult("check-production-profile-source", "ERROR", {}, str(error))
     errors = [token for token in (
@@ -228,7 +227,11 @@ def _production_profile_source(context: CheckContext) -> CheckResult:
         errors.append("adapter injection is not default-off")
     if "#if ZERO_PRODUCTION_ACCEPTANCE_COMPLETION\n\tprocess_exit(0);" not in init:
         errors.append("acceptance completion exit is not artifact-isolated")
-    errors.extend(profile for profile in ('"generic"', '"device-acceptance"') if profile not in checker)
+    try:
+        init_checker = (root / "scripts/check-production-init.py").read_text()
+    except OSError as error:
+        return CheckResult("check-production-profile-source", "ERROR", {}, str(error))
+    errors.extend(profile for profile in ('"generic"', '"device-acceptance"') if profile not in init_checker)
     return CheckResult("check-production-profile-source", "FAIL" if errors else "PASS", {"errors": errors},
                        None if not errors else "production profile source contract incomplete")
 
@@ -871,12 +874,15 @@ def _repository_layout(context: CheckContext) -> CheckResult:
     errors.extend(f"retired owner path remains: {item}" for item in retired if (root / item).exists())
     spellings = ("mm/memory_capability.h", "mm/memory_slice_capability.h", "mm/resource.h", "kernel_meta.h", "user/integration_phase4.c", "INTEGRATION_PHASE4", "user/production_init.c", "user/runtime.c", "user/registry_backend.c", "user/registry_actor.c", "user/supervisor_backend.c")
     active_roots = (root / "Makefile", root / "mk", root / "scripts", root / "src", root / "include", root / "user", root / "unittests", root / "hosttests", root / "doc/engineering", root / "doc/implementation", root / "doc/learning", root / "doc/roadmap", root / "doc/status")
+    deprecated = root / "scripts/check-deprecated"
     for base in active_roots:
         paths = (base,) if base.is_file() else base.rglob("*")
         for path in paths:
-            if path.is_file() and path.suffix in {".c", ".h", ".S", ".md", ".mk", ".nasm", ".py", ""} and path.name != "check-repository-layout.py":
-                text = path.read_text(encoding="utf-8", errors="ignore")
-                errors.extend(f"retired spelling {spelling!r} in {path.relative_to(root)}" for spelling in spellings if spelling in text)
+            if not path.is_file() or path.is_relative_to(deprecated) \
+                    or path.suffix not in {".c", ".h", ".S", ".md", ".mk", ".nasm", ".py", ""}:
+                continue
+            text = path.read_text(encoding="utf-8", errors="ignore")
+            errors.extend(f"retired spelling {spelling!r} in {path.relative_to(root)}" for spelling in spellings if spelling in text)
     return CheckResult("check-repository-layout", "FAIL" if errors else "PASS", {"errors": errors},
                        None if not errors else "repository layout ownership violation")
 
@@ -1033,9 +1039,9 @@ def _abi_namespace(context: CheckContext) -> CheckResult:
                 errors.append(f"Registry wire header lacks {token}")
         old_registry = re.compile(r"\b(?:registry_v1(?:_[A-Za-z0-9_]+)?|REGISTRY_V1_[A-Z0-9_]+|zero_registry_[A-Za-z0-9_]+|ZERO_REGISTRY_[A-Z0-9_]+)\b")
         old_native = re.compile(r"\b(?:native_image_v1(?:_[A-Za-z0-9_]+)?|NATIVE_IMAGE_V1_[A-Z0-9_]+)\b")
-        exempt = (root / "doc/abi/checkpoints", root / "doc/archive", root / "milestone-snapshots", root / "output")
+        exempt = (root / "doc/abi/checkpoints", root / "doc/archive", root / "milestone-snapshots", root / "output", root / "scripts/check-deprecated")
         for path in root.rglob("*"):
-            if not path.is_file() or path.is_relative_to(root / ".git") or any(path.is_relative_to(item) for item in exempt) or path in {context.root / "scripts/check-abi-namespace.py", context.root / "tools/scaffold/checkers.py"}:
+            if not path.is_file() or path.is_relative_to(root / ".git") or any(path.is_relative_to(item) for item in exempt) or path == context.root / "tools/scaffold/checkers.py":
                 continue
             relative = path.relative_to(root).as_posix()
             try:
