@@ -140,7 +140,7 @@
 - 因正常COM1输出已删除，shipping production init会按设计常驻，不能以host观察不到ready marker推断kernel hang；此前候选和
   `1f75000`基线的相同OVMF-only超时不构成kernel hang证明。现有acceptance artifact使用structured sidecar加terminal-only diagnosis：
   PASS只来自host diagnostic intent前的显式guest completion；deadline NMI只产生`kind=diagnostic`证据且guest来源保持
-  `origin=unknown`。完整契约和最坏环境降级矩阵见`doc/implementation/silent-boot-diagnostics.md`。
+  `origin=unknown`（已启用，见下）。完整契约和最坏环境降级矩阵见`doc/implementation/silent-boot-diagnostics.md`。
 - Silent boot diagnostics前两包已落地：256个固定append-only slot在allocator、lock、clocksource、formatter和serial之外
   发布boot/production/VT-d事实事件，满后保留已有record并显式累计drop；fatal dump在旧`ring.v1`之前shadow导出
   strict `sidecar.v1`。VT-d MMIO poll同时受100 ms monotonic deadline和固定read/iteration budget约束，并发布begin/complete

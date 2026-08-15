@@ -79,10 +79,7 @@ Silent boot、structured ring、diagnostic NMI与production completion的冻结�
   使用普通QMP quit收尾；generic、device-acceptance及VT-d deny-all focused QEMU均已通过。非零退出仍进入
   production-root panic terminal dump。首个init fail、kernel fatal、COM2 payload mismatch、QMP quit unknown/no-replay
   和shipping timeout证据矩阵已由隔离Debug/Release focused profiles验证；`expected_outcome`现为strict production receipt
-  contract并与terminal reason交叉验证。Production deadline NMI也已启用：guest把LINT1固定编程为NMI delivery，
-  非fatal-stop、diag-ready的vector 2 NMI输出`kind=diagnostic reason=nmi-snapshot entry=architectural-nmi origin=unknown`
-  有界snapshot；runner在observation deadline先durable发布diagnostic intent再`inject-nmi`并按降级矩阵分类，
-  隔离Debug/Release `production-deadline-nmi-smoke` profiles通过，receipt固定`diagnostic_verdict=no-pass`。
+  contract并与terminal reason交叉验证。Production deadline NMI已启用，详情见下条silent boot诊断阶段条目。
 - 按`doc/implementation/silent-boot-diagnostics.md`分阶段实现silent boot诊断。第一包的256-slot append-only structured
   sidecar、boot/production/VT-d progress、fatal shadow export、strict decoder和独立poll iteration budget已实现；第二包的per-CPU
   one-shot crash slot、capture-before-ACK/election、`CPU_DIAG_READY` targeting、bounded `capture.v1`及terminal-owner NMI返回也已实现，

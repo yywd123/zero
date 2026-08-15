@@ -136,6 +136,11 @@ non-owner halt
 owner bounded terminal dump
 ```
 
+分类规则：fatal-stop target/owner沿用既有ACK/返回路径；diag-ready（`CPU_DIAG_READY`）且不在fatal-stop中的
+vector 2分类为diagnostic，输出`kind=diagnostic reason=nmi-snapshot`；未diag-ready或无法安全snapshot的NMI
+（以及#DF/#MC）落回`reason=ist` fatal路径，host按organic fatal处理。结果分类中的`nmi-unclassified`是
+该fatal路径的抽象枚举名，guest当前以`ist` reason提交同一envelope语义。
+
 每个CPU先保存自身context再参与owner election。新增`CPU_DIAG_READY`，不能以`CPU_STARTED`代替。Owner优先BSP；BSP未响应时
 其他已capture CPU经过固定instruction budget后才可成为fallback owner。已有terminal owner被NMI打断时必须返回原dump路径，
 不能因owner CAS失败而halt。
