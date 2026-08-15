@@ -93,7 +93,7 @@ architecture依赖，新增代码不得无理由扩大。边界分为：
                    expected count/marker/artifact验证
 ```
 
-- environment 保存 profile、seed、iterations、inject mask、online CPU 和 progress；这些字段不能由
+- environment保存profile、seed、iterations、bounded typed injection set、online CPU和progress；这些字段不能由
   QEMU backend 私自解释。
 - platform adapter 实现目标架构必须提供的 guest loader、CPU/interrupt glue、reclaim drain 和资源读取。
 - target backend只负责完成协议。当前QEMU backend使用`isa-debug-exit`；外部启动、watchdog、QMP和日志验证由
@@ -305,7 +305,7 @@ exit:
 runtime profile表选择，manifest的profile id只选出执行profile。新增focused profile必须同步catalog profile表、
 runner expected count和对应Gate。
 
-运行参数与构建身份必须分开：seed、iterations、injection mask、profile选择和测试数据不应继续新增到`OBJ_VARIANT`。
+运行参数与构建身份必须分开：seed、iterations、named injection selection、profile选择和测试数据不应继续新增到`OBJ_VARIANT`。
 当前runtime manifest已经选择focused profile，让多个运行复用同一个canonical integration kernel hash。只有architecture、
 production/integration personality、debug/release和compiler验证矩阵保留为构建边界。
 

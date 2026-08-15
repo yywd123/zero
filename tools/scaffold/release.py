@@ -5,6 +5,7 @@ import json
 import shutil
 import subprocess
 import tempfile
+import uuid
 from pathlib import Path
 
 import build
@@ -71,6 +72,7 @@ def run(arguments: argparse.Namespace) -> int:
         argv = _step_argv(step, arguments.output)
         production: dict[str, object] | None = None
         production_receipt: dict[str, dict[str, str]] | None = None
+        debug_receipt: dict[str, object] | None = None
         print(f"release [{index:02d}/{len(steps):02d}] {step_id} ...", flush=True)
         try:
             if step["kind"] == "production-artifacts":
@@ -85,12 +87,16 @@ def run(arguments: argparse.Namespace) -> int:
             elif step["kind"] == "production-smoke":
                 if release_artifact_set is None:
                     raise ValueError("production smoke requires a preceding ProductionArtifactSet")
-                argv = _production_smoke_argv(str(step["target_profile"]), release_artifact_set)
+                argv = _production_smoke_argv(
+                    str(step["target_profile"]), release_artifact_set,
+                    str(profile["qemu_path"]))
                 receipt_dir = result_dir / f"{index:02d}-{step_id}-runner-receipt"
                 environment = common.controlled_environment()
                 environment.update({
                     "SCAFFOLD_ARTIFACT_SET_IDENTITY": str(release_artifact_set["identity"]),
+                    "SCAFFOLD_BUILD_IDENTITY": str(release_artifact_set["build_identity"]),
                     "SCAFFOLD_RUN_SPEC_IDENTITY": config.profile_identity("release", arguments.profile),
+                    "SCAFFOLD_ATTEMPT_UUID": str(uuid.uuid4()),
                     "ZERO_SYMBOL_PATH": _artifact_path(release_artifact_set, "symbols"),
                     "ZERO_QEMU_RECEIPT_DIR": str(receipt_dir),
                 })
@@ -117,6 +123,10 @@ def run(arguments: argparse.Namespace) -> int:
                     output_mode=arguments.output,
                     termination_timeout=15,
                 )
+                if command.exit_code == 0 and not command.timed_out \
+                        and _is_uart_busy_debug_step(step):
+                    debug_receipt = _debug_receipt(
+                        result_dir / f"{index:02d}-{step_id}.log")
         except KeyboardInterrupt:
             manifest.update(status="INTERRUPTED", finished_at=common.utc_now(), steps=results)
             common.write_json(result_dir / "manifest.json", manifest)
@@ -144,6 +154,8 @@ def run(arguments: argparse.Namespace) -> int:
             step_result["efi_sha256"] = _artifact(release_artifact_set, "efi")["sha256"]
             if production_receipt is not None:
                 step_result["runner_receipt"] = production_receipt
+        if debug_receipt is not None:
+            step_result["debug_receipt"] = debug_receipt
         results.append(step_result)
         print(f"release [{index:02d}/{len(steps):02d}] {step_id}: {status}")
         if status != "PASS":
@@ -172,6 +184,35 @@ def run(arguments: argparse.Namespace) -> int:
     print(f"release {arguments.profile}: {status} passed={sum(result['status'] == 'PASS' for result in results)}/{len(steps)}")
     common.print_result_path(result_dir)
     return 0 if passed else 1
+
+
+def _debug_receipt(log_path: Path) -> dict[str, object]:
+    result_lines = [line.removeprefix("result: ")
+                    for line in log_path.read_text(encoding="utf-8").splitlines()
+                    if line.startswith("result: ")]
+    if len(result_lines) != 1:
+        raise ReceiptError("debug step did not publish exactly one result path")
+    result_path = common.REPO_ROOT / result_lines[0]
+    try:
+        manifest = json.loads((result_path / "manifest.json").read_text(encoding="utf-8"))
+        capture = manifest["capture"]
+        return {
+            "result": result_lines[0],
+            "runner_receipt": capture["runner_receipt"],
+            "runner_terminal": capture["runner_terminal"],
+            "serial": capture["serial"],
+            "active_manifest": capture["active_manifest"],
+            "active_payload": capture["active_payload"],
+        }
+    except (KeyError, OSError, TypeError, json.JSONDecodeError) as error:
+        raise ReceiptError(f"debug step receipt is malformed: {error}") from error
+
+
+def _is_uart_busy_debug_step(step: dict[str, object]) -> bool:
+    if step.get("kind") != "debug":
+        return False
+    run = config.debug_profile(str(step["target_profile"])).get("run")
+    return isinstance(run, dict) and run.get("oracle_kind") == "fatal-uart-busy"
 
 
 def _step_argv(step: dict[str, object], output: str) -> list[str]:
@@ -255,7 +296,7 @@ def _production_artifact_set(
         path = common.REPO_ROOT / str(item["path"])
         if not path.is_file() or common.sha256_file(path) != item.get("sha256"):
             raise ValueError(f"Production BuildResult artifact hash mismatch: {role}")
-    ovmf_path = common.REPO_ROOT / str(release_profile.get("ovmf_path", "./OVMF_CODE_4M.fd"))
+    ovmf_path = common.REPO_ROOT / str(release_profile["ovmf_path"])
     if not ovmf_path.is_file():
         raise ValueError(f"OVMF artifact is missing: {ovmf_path}")
     ovmf = dict(common.file_identity(ovmf_path))
@@ -341,12 +382,13 @@ def _artifact_path(artifact_set: dict[str, object], role: str) -> str:
     return str(common.REPO_ROOT / str(_artifact(artifact_set, role)["path"]))
 
 
-def _production_smoke_argv(profile: str, artifact_set: dict[str, object]) -> list[str]:
+def _production_smoke_argv(profile: str, artifact_set: dict[str, object],
+                           qemu_path: str) -> list[str]:
     if profile not in ("generic", "device-acceptance"):
         raise ValueError(f"unsupported archived production smoke profile: {profile}")
     expected_build = {
-        "generic": "production-generic",
-        "device-acceptance": "production-device-acceptance",
+        "generic": "production-generic-acceptance",
+        "device-acceptance": "production-device-acceptance-completion",
     }[profile]
     if artifact_set.get("build_profile") != expected_build:
         raise ValueError("ProductionArtifactSet profile does not match smoke profile")
@@ -357,6 +399,7 @@ def _production_smoke_argv(profile: str, artifact_set: dict[str, object]) -> lis
     return [
         "python3",
         "tools/scaffold/production_runner.py",
+        "--qemu-path", qemu_path,
         str(common.REPO_ROOT / ovmf["path"]),
         _artifact_path(artifact_set, "efi"),
         str(efi["sha256"]),
@@ -397,7 +440,7 @@ def _validate_production_receipt(
         if receipt.get(key) != value:
             raise ReceiptError(f"production runner receipt mismatch: {key}")
     if terminal.get("runner_exit_status") != "0" or terminal.get("qemu_status") != "0" \
-            or terminal.get("exit_reason") != "pass":
+            or terminal.get("exit_reason") != "production-acceptance":
         raise ReceiptError("production runner terminal status is not PASS")
     return runner
 
@@ -413,8 +456,12 @@ def _write_milestone_receipt(result_dir: Path, manifest: dict[str, object]) -> P
         for item in production
         if isinstance(item, dict)
     }
-    if set(by_profile) != {"production-generic", "production-device-acceptance"}:
-        raise ValueError("full milestone release requires generic and device acceptance ProductionArtifactSets")
+    required = {
+        "production-generic", "production-generic-acceptance",
+        "production-device-acceptance", "production-device-acceptance-completion",
+    }
+    if set(by_profile) != required:
+        raise ValueError("full milestone release requires shipping and acceptance-completion ProductionArtifactSets")
     path = result_dir / "milestone-receipt.json"
     common.write_json(path, {
         "schema": "scaffold.milestone-receipt.v1",
@@ -425,7 +472,11 @@ def _write_milestone_receipt(result_dir: Path, manifest: dict[str, object]) -> P
         "steps": manifest["steps"],
         "excluded": manifest["excluded"],
         "production_artifact_set": by_profile["production-generic"],
-        "acceptance_artifact_sets": [by_profile["production-device-acceptance"]],
+        "production_device_artifact_set": by_profile["production-device-acceptance"],
+        "acceptance_artifact_sets": [
+            by_profile["production-generic-acceptance"],
+            by_profile["production-device-acceptance-completion"],
+        ],
         "formal_hardware_release": False,
     })
     return path

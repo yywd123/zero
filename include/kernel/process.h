@@ -101,6 +101,8 @@ struct process {
 	bool bootstrap_debug_write_authorized;
 	/* Production bootstrap init death is a terminal kernel failure. */
 	bool production_init_root;
+	/* Armed only in the isolated acceptance-completion artifact. */
+	bool production_acceptance_completion_armed;
 	/* Integration-only authority; process creation never inherits it. */
 	bool integration_smoke_child_factory_authorized;
 	bool process_charge_held;

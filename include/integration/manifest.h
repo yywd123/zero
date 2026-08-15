@@ -4,10 +4,17 @@
 #include <stddef.h>
 #include <stdint.h>
 
+#include <kernel/integration_test.h>
+
 #define INTEGRATION_TEST_MANIFEST_MAX_ITERATIONS 100000U
 #define INTEGRATION_TEST_RUNTIME_PAYLOAD_ID "ring3-smoke-flat-v1"
 #define INTEGRATION_TEST_RUNTIME_PAYLOAD_MAX_SIZE (64U * 1024U)
-#define INTEGRATION_TEST_ALLOWED_INJECT_MASK UINT32_C(0x800001bf)
+#define INTEGRATION_TEST_INJECTION_FORMAT_MAX 128U
+
+typedef struct integration_test_injection_set {
+	integration_test_injection_id_t items[INTEGRATION_TEST_INJECTION_COUNT];
+	size_t count;
+} integration_test_injection_set_t;
 
 typedef enum integration_test_profile_id {
 	INTEGRATION_TEST_PROFILE_ACTIVE = 0,
@@ -27,15 +34,18 @@ typedef enum integration_test_terminal_policy {
 struct integration_test_runtime_config {
 	uint32_t iterations;
 	uint32_t seed;
-	uint32_t inject_mask;
+	integration_test_injection_set_t injections;
 	integration_test_profile_id_t profile_id;
 	integration_test_terminal_policy_t terminal_policy;
 };
-typedef struct integration_test_runtime_config integration_test_runtime_config_t;
 
 int integration_test_manifest_import_boot_payload(void);
 const integration_test_runtime_config_t *integration_test_runtime_config(void);
 const void *integration_test_runtime_payload(size_t *out_length);
+bool integration_test_injection_enabled(integration_test_injection_id_t id);
+bool integration_test_injections_format(
+	const integration_test_injection_set_t *injections,
+	char *buffer, size_t capacity);
 
 #ifdef ZERO_HOST_TEST
 typedef struct integration_test_manifest_test_backend {

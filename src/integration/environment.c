@@ -27,6 +27,6 @@ integration_test_environment_t *integration_test_environment_current(void) {
 [[noreturn]] void integration_test_environment_panic_exit(void) {
 	integration_test_environment_t *environment
 		= integration_test_environment_current();
-	environment->backend->panic_exit();
+	environment->backend->panic_exit(0);
 	panic("test: integration backend panic exit returned");
 }

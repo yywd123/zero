@@ -47,12 +47,29 @@ class ConfigTests(unittest.TestCase):
         self.assertEqual(debug["run"]["test_profile"], "active")
         self.assertEqual(debug["run"]["iterations"], 16)
         self.assertEqual(debug["timeout_seconds"], 1800)
+        self.assertEqual(debug["qemu_path"], "qemu-system-x86_64")
+        self.assertEqual(debug["ovmf_path"], "./OVMF_CODE_4M.fd")
+        self.assertEqual(config.release_profile("milestone")["ovmf_path"],
+                         "./OVMF_CODE_4M.fd")
         self.assertEqual(set(debug["conditions"]), {"payload_identity"})
         self.assertIn("check-capability-escrow-source", check["checks"])
         fatal = config.debug_profile("qemu-partial-ap-fatal-stop")
         self.assertEqual(fatal["backend"], "integration-qemu")
         self.assertEqual(fatal["run"]["inject"], ["ap-partial-start-fatal"])
         self.assertEqual(fatal["run"]["oracle_kind"], "fatal-stop")
+        owner_nmi = config.debug_profile("qemu-fatal-owner-nmi")
+        self.assertEqual(owner_nmi["run"]["inject"],
+                         ["fatal-stop", "fatal-owner-nmi"])
+        self.assertEqual(owner_nmi["run"]["fatal_trigger"],
+                         "test: fatal owner NMI returned")
+        self.assertEqual(config.debug_profile("qemu-release-fatal-owner-nmi")["build_mode"],
+                         "release")
+        uart_busy = config.debug_profile("qemu-fatal-uart-busy")
+        self.assertEqual(uart_busy["run"]["inject"], ["fatal-uart-busy"])
+        self.assertEqual(uart_busy["run"]["oracle_kind"], "fatal-uart-busy")
+        self.assertEqual(uart_busy["run"]["qemu_timeout_seconds"], 30)
+        self.assertEqual(config.debug_profile("qemu-release-fatal-uart-busy")["build_mode"],
+                         "release")
         self.assertEqual(fatal["run"]["fatal_target_policy"], "fixed")
         release_clang = config.debug_profile("qemu-release-clang")
         self.assertEqual(release_clang["build_mode"], "release")
@@ -65,6 +82,21 @@ class ConfigTests(unittest.TestCase):
             config.matrix_profile("topology")["parameters"]["qemu_cpu"]["values"],
             ["max", "max,-x2apic", "max,-vmx"],
         )
+
+    def test_uart_busy_oracle_requires_exact_injection(self) -> None:
+        for inject in ([], ["fatal-stop"], ["fatal-uart-busy", "fatal-stop"]):
+            with self.assertRaises(config.ConfigError):
+                config.normalize_debug_run("invalid-uart", {
+                    "oracle_kind": "fatal-uart-busy",
+                    "inject": inject,
+                })
+
+    def test_debug_run_rejects_unknown_and_removed_injections(self) -> None:
+        for injection in ("unknown", "phase4-resource-child-quota"):
+            with self.assertRaises(config.ConfigError):
+                config.normalize_debug_run("invalid-injection", {
+                    "inject": [injection],
+                })
 
     def test_profile_identity_changes_with_profile(self) -> None:
         self.assertNotEqual(
@@ -83,6 +115,44 @@ class ConfigTests(unittest.TestCase):
         )
         self.assertIn("release-artifacts", generic["release_validation"])
 
+    def test_acceptance_completion_profiles_are_artifact_isolated(self) -> None:
+        generic = config.build_profile("production-generic-acceptance")
+        device = config.build_profile("production-device-acceptance-completion")
+        self.assertEqual(generic["personality"], "production-acceptance-completion")
+        self.assertEqual(generic["make_vars"]["PRODUCTION_ACCEPTANCE_COMPLETION"], "1")
+        self.assertEqual(device["make_vars"]["PRODUCTION_ACCEPTANCE_COMPLETION"], "1")
+        self.assertEqual(device["make_vars"]["PRODUCTION_INIT_PROFILE"], "device-acceptance")
+        self.assertNotEqual(
+            config.profile_identity("build", "production-generic"),
+            config.profile_identity("build", "production-generic-acceptance"),
+        )
+
+    def test_production_failure_matrix_profiles_are_typed_and_isolated(self) -> None:
+        expected = {
+            "production-init-fail-smoke": ("production-generic-acceptance-init-fail", "init-fail"),
+            "production-kernel-fatal-smoke": ("production-generic-acceptance-kernel-fatal", "kernel-fatal"),
+            "production-com2-mismatch-smoke": ("production-device-acceptance-com2-mismatch", "com2-mismatch"),
+            "production-qmp-unknown-smoke": ("production-generic-acceptance", "qmp-unknown"),
+            "production-shipping-timeout": ("production-generic", "timeout"),
+        }
+        for profile_name, (build_name, outcome) in expected.items():
+            profile = config.debug_profile(profile_name)
+            self.assertEqual(profile["backend"], "production-efi-ready")
+            self.assertEqual(profile["build"], build_name)
+            self.assertEqual(profile["environment"]["ZERO_PRODUCTION_EXPECT"], outcome)
+        self.assertEqual(
+            config.build_profile("production-generic-acceptance-init-fail")
+            ["make_vars"]["PRODUCTION_SMOKE_INJECT_MASK"], "1",
+        )
+        self.assertEqual(
+            config.build_profile("production-generic-acceptance-kernel-fatal")
+            ["make_vars"]["PRODUCTION_SMOKE_INJECT_MASK"], "2",
+        )
+        self.assertEqual(
+            config.build_profile("production-device-acceptance-com2-mismatch")
+            ["make_vars"]["PRODUCTION_SMOKE_INJECT_MASK"], "4",
+        )
+
     def test_vtd_deny_all_profile_is_artifact_isolated(self) -> None:
         generic = config.build_profile("production-generic")
         deny_all = config.build_profile("production-vtd-deny-all")
@@ -93,7 +163,7 @@ class ConfigTests(unittest.TestCase):
             config.profile_identity("build", "production-vtd-deny-all"),
         )
         debug = config.debug_profile("production-vtd-deny-all-smoke")
-        self.assertEqual(debug["build"], "production-vtd-deny-all")
+        self.assertEqual(debug["build"], "production-vtd-deny-all-acceptance")
         self.assertEqual(debug["environment"]["ZERO_PRODUCTION_REQUIRE_VTD_DENY_ALL"], "1")
 
     def test_release_has_no_raw_command_steps(self) -> None:
@@ -101,7 +171,10 @@ class ConfigTests(unittest.TestCase):
         self.assertNotIn("command", {step["kind"] for step in release["steps"]})
         self.assertEqual(
             [step["target_profile"] for step in release["steps"] if step["kind"] == "production-artifacts"],
-            ["production-generic", "production-device-acceptance"],
+            [
+                "production-generic", "production-generic-acceptance",
+                "production-device-acceptance", "production-device-acceptance-completion",
+            ],
         )
 
     def test_host_debug_profile_has_no_build_dependency(self) -> None:
@@ -120,10 +193,9 @@ class ConfigTests(unittest.TestCase):
             )
 
     def test_production_debug_profiles_use_typed_backend(self) -> None:
-        self.assertEqual(
-            config.debug_profile("production-efi-ready-smoke")["backend"],
-            "production-efi-ready",
-        )
+        profile = config.debug_profile("production-efi-ready-smoke")
+        self.assertEqual(profile["backend"], "production-efi-ready")
+        self.assertEqual(profile["build"], "production-generic-acceptance")
 
     def test_host_unittest_profiles_are_typed(self) -> None:
         profile = config.debug_profile("host-unittest")

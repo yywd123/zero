@@ -2,6 +2,7 @@
 
 #include <kernel/cache.h>
 #include <kernel/clocksource.h>
+#include <kernel/diagnostic_record.h>
 #include <kernel/external_vector.h>
 #include <kernel/io.h>
 #include <kernel/intr.h>
@@ -60,6 +61,9 @@
 #define VTD_IOTLB_GLOBAL (UINT64_C(1) << 61)
 #define VTD_WRITE_BUFFER_FLUSH_OFFSET 0xd0U
 #define VTD_POLL_TIMEOUT_NS UINT64_C(100000000)
+#define VTD_POLL_MAX_ITERATIONS UINT64_C(1000000)
+#define VTD_DIAGNOSTIC_FLAGS (DIAGNOSTIC_RECORD_FLAG_CPU_UNAVAILABLE \
+	| DIAGNOSTIC_RECORD_FLAG_TIMESTAMP_UNAVAILABLE)
 #define VTD_FAULT_STATUS_W1C_MASK UINT32_C(0x80000003)
 #define VTD_REGISTER_IOTLB_COMMAND_OFFSET(profile) \
 	((profile)->iotlb_register_offset + 8U)
@@ -186,6 +190,9 @@ static bool vtd_activation_claim_fatal(vtd_activation_authority_t *authority,
 static int vtd_activation_fail(vtd_activation_authority_t *authority,
 		vtd_activation_receipt_t *receipt, int error) {
 	vtd_runtime_state_t state = vtd_activation_authority_state(authority);
+	diagnostic_record_publish(DIAGNOSTIC_EVENT_VTD_FAILED, error,
+		VTD_DIAGNOSTIC_FLAGS, state, receipt->fault_ready_mask,
+		receipt->root_committed_mask, receipt->translation_enabled_mask);
 	if(state >= VTD_RUNTIME_FAULT_COMMITTED
 			&& state <= VTD_RUNTIME_ACTIVE) {
 		vtd_activation_claim_fatal(authority, receipt, error);
@@ -826,6 +833,9 @@ int vtd_activate_published_tables(const vtd_activation_plan_t *plan,
 		result.root_committed_mask |= bit;
 		vtd_activation_state_publish(authority,
 			VTD_RUNTIME_ROOT_COMMITTED, &result);
+		diagnostic_record_publish(DIAGNOSTIC_EVENT_VTD_ROOT_COMMITTED, 0,
+			VTD_DIAGNOSTIC_FLAGS, unit, result.root_committed_mask,
+			storage->physical[unit][0], 0);
 		ret = backend->install_root(backend->private, unit,
 			storage->physical[unit][0]);
 		if(ret != 0) {
@@ -877,6 +887,8 @@ int vtd_activate_published_tables(const vtd_activation_plan_t *plan,
 	for(size_t unit = 0; unit < plan->unit_count; ++unit) {
 		result.translation_command_mask |= UINT32_C(1) << unit;
 		vtd_activation_receipt_publish(authority, &result);
+		diagnostic_record_publish(DIAGNOSTIC_EVENT_VTD_TRANSLATION_COMMAND, 0,
+			VTD_DIAGNOSTIC_FLAGS, unit, result.translation_command_mask, 0, 0);
 		ret = backend->enable_translation(backend->private, unit);
 		if(ret != 0) {
 			vtd_activation_fail(authority, &result, ret);
@@ -909,6 +921,10 @@ int vtd_activate_published_tables(const vtd_activation_plan_t *plan,
 		vtd_activation_receipt_publish(authority, &result);
 	}
 	vtd_activation_state_publish(authority, VTD_RUNTIME_ACTIVE, &result);
+	diagnostic_record_publish(DIAGNOSTIC_EVENT_VTD_ACTIVE, 0,
+		VTD_DIAGNOSTIC_FLAGS, result.fault_ready_mask,
+		result.root_installed_mask, result.translation_enabled_mask,
+		result.final_translation_enabled_mask);
 	*receipt = result;
 	return 0;
 }
@@ -1508,27 +1524,65 @@ static int vtd_pci_read_command(void *private, uint16_t segment, uint8_t bus,
 
 static int vtd_poll32(const vtd_register32_io_t *io, size_t unit,
 		uint32_t offset, uint32_t mask, uint32_t expected) {
+	diagnostic_record_publish(DIAGNOSTIC_EVENT_VTD_POLL_BEGIN, 0,
+		VTD_DIAGNOSTIC_FLAGS | DIAGNOSTIC_RECORD_FLAG_WIDTH_32,
+		unit, offset, mask, expected);
 	uint64_t started = clocksource_ns();
-	while(clocksource_ns() - started < VTD_POLL_TIMEOUT_NS) {
-		uint32_t value;
+	uint32_t value = 0;
+	uint64_t iterations = 0;
+	while(iterations < VTD_POLL_MAX_ITERATIONS
+			&& clocksource_ns() - started < VTD_POLL_TIMEOUT_NS) {
 		int ret = io->read32(io->private, unit, offset, &value);
-		if(ret != 0) return ret;
-		if((value & mask) == expected) return 0;
+		iterations++;
+		if(ret != 0) {
+			diagnostic_record_publish(DIAGNOSTIC_EVENT_VTD_POLL_COMPLETE,
+				ret, VTD_DIAGNOSTIC_FLAGS | DIAGNOSTIC_RECORD_FLAG_WIDTH_32,
+				unit, offset, value, iterations);
+			return ret;
+		}
+		if((value & mask) == expected) {
+			diagnostic_record_publish(DIAGNOSTIC_EVENT_VTD_POLL_COMPLETE, 0,
+				VTD_DIAGNOSTIC_FLAGS | DIAGNOSTIC_RECORD_FLAG_WIDTH_32,
+				unit, offset, value, iterations);
+			return 0;
+		}
 		asm volatile("pause");
 	}
+	diagnostic_record_publish(DIAGNOSTIC_EVENT_VTD_POLL_COMPLETE, -ETIMEDOUT,
+		VTD_DIAGNOSTIC_FLAGS | DIAGNOSTIC_RECORD_FLAG_WIDTH_32,
+		unit, offset, value, iterations);
 	return -ETIMEDOUT;
 }
 
 static int vtd_poll64(const vtd_register_io_t *io, size_t unit,
 		uint32_t offset, uint64_t mask, uint64_t expected) {
+	diagnostic_record_publish(DIAGNOSTIC_EVENT_VTD_POLL_BEGIN, 0,
+		VTD_DIAGNOSTIC_FLAGS | DIAGNOSTIC_RECORD_FLAG_WIDTH_64,
+		unit, offset, mask, expected);
 	uint64_t started = clocksource_ns();
-	while(clocksource_ns() - started < VTD_POLL_TIMEOUT_NS) {
-		uint64_t value;
+	uint64_t value = 0;
+	uint64_t iterations = 0;
+	while(iterations < VTD_POLL_MAX_ITERATIONS
+			&& clocksource_ns() - started < VTD_POLL_TIMEOUT_NS) {
 		int ret = io->read64(io->private, unit, offset, &value);
-		if(ret != 0) return ret;
-		if((value & mask) == expected) return 0;
+		iterations++;
+		if(ret != 0) {
+			diagnostic_record_publish(DIAGNOSTIC_EVENT_VTD_POLL_COMPLETE,
+				ret, VTD_DIAGNOSTIC_FLAGS | DIAGNOSTIC_RECORD_FLAG_WIDTH_64,
+				unit, offset, value, iterations);
+			return ret;
+		}
+		if((value & mask) == expected) {
+			diagnostic_record_publish(DIAGNOSTIC_EVENT_VTD_POLL_COMPLETE, 0,
+				VTD_DIAGNOSTIC_FLAGS | DIAGNOSTIC_RECORD_FLAG_WIDTH_64,
+				unit, offset, value, iterations);
+			return 0;
+		}
 		asm volatile("pause");
 	}
+	diagnostic_record_publish(DIAGNOSTIC_EVENT_VTD_POLL_COMPLETE, -ETIMEDOUT,
+		VTD_DIAGNOSTIC_FLAGS | DIAGNOSTIC_RECORD_FLAG_WIDTH_64,
+		unit, offset, value, iterations);
 	return -ETIMEDOUT;
 }
 
@@ -1650,6 +1704,9 @@ int vtd_runtime_activate_deny_all(const vtd_activation_plan_t *plan,
 		return -EINVAL;
 	int ret = vtd_activation_authority_begin(&runtime_authority);
 	if(ret != 0) return ret;
+	diagnostic_record_publish(DIAGNOSTIC_EVENT_VTD_ACTIVATION_BEGIN, 0,
+		VTD_DIAGNOSTIC_FLAGS, plan->unit_count, plan->requester_count,
+		plan->topology_generation, 0);
 	memset(&production_activation, 0, sizeof(production_activation));
 	production_activation.plan = plan;
 	production_activation.register_context = (vtd_production_register_io_t) {
@@ -1668,9 +1725,10 @@ int vtd_runtime_activate_deny_all(const vtd_activation_plan_t *plan,
 	vtd_pci_command_reader_t pci_reader = {
 		.read = vtd_pci_read_command,
 	};
-	vtd_preflight_receipt_t preflight;
-	ret = vtd_preflight_requesters(plan, &pci_reader, &preflight);
+	vtd_preflight_receipt_t requester_preflight;
+	ret = vtd_preflight_requesters(plan, &pci_reader, &requester_preflight);
 	if(ret != 0) return vtd_production_precommit_fail(ret);
+	vtd_preflight_receipt_t preflight;
 	ret = vtd_preflight_registers(plan, &production_activation.register32,
 		&production_activation.register64, &preflight);
 	if(ret != 0) {
@@ -1696,6 +1754,10 @@ int vtd_runtime_activate_deny_all(const vtd_activation_plan_t *plan,
 		}
 		return vtd_production_precommit_fail(ret);
 	}
+	diagnostic_record_publish(DIAGNOSTIC_EVENT_VTD_PREFLIGHT_COMPLETE, 0,
+		VTD_DIAGNOSTIC_FLAGS, preflight.unit_checked_mask,
+		requester_preflight.requester_checked_mask[0], plan->unit_count,
+		plan->requester_count);
 	vtd_table_page_allocator_t allocator = vtd_production_table_page_allocator();
 	ret = vtd_table_storage_allocate(plan, &allocator,
 		&production_activation.storage);
@@ -1712,6 +1774,9 @@ int vtd_runtime_activate_deny_all(const vtd_activation_plan_t *plan,
 		vtd_table_storage_release(&allocator, &production_activation.storage);
 		return vtd_production_precommit_fail(ret);
 	}
+	diagnostic_record_publish(DIAGNOSTIC_EVENT_VTD_TABLES_PUBLISHED, 0,
+		VTD_DIAGNOSTIC_FLAGS, production_activation.publication.unit_count,
+		plan->unit_count, VTD_BLOCKED_TABLE_PAGES, 0);
 	ret = vtd_preflight_requesters(plan, &pci_reader, &preflight);
 	if(ret != 0) {
 		vtd_table_storage_release(&allocator, &production_activation.storage);
@@ -1735,6 +1800,10 @@ int vtd_runtime_activate_deny_all(const vtd_activation_plan_t *plan,
 		vtd_table_storage_release(&allocator, &production_activation.storage);
 		return ret;
 	}
+	diagnostic_record_publish(DIAGNOSTIC_EVENT_VTD_FAULT_READY, 0,
+		VTD_DIAGNOSTIC_FLAGS, production_activation.fault_receipt.unmasked_mask,
+		production_activation.fault_receipt.post_drain_mask,
+		production_activation.fault_receipt.msi_programmed_mask, 0);
 	vtd_activation_backend_t activation_backend = {
 		.fault_ready = vtd_activation_fault_ready,
 		.install_root = vtd_activation_install_root,

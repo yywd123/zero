@@ -30,7 +30,7 @@ global guest watchdog
 - 当前QEMU backend配置`isa-debug-exit`，其他backend可提供真机mailbox、simulator stop API或hosted完成通道。
 - 构建/运行开关使用 `QEMU_INTEGRATION_TEST=1`；Makefile 自动定义 guest 测试宏，并向 `QEMU_EXTRA_ARGS` 追加 `-device isa-debug-exit,iobase=0xf4,iosize=0x04`。
 - QEMU integration mode使用canonical variant目录，形如
-  `output/obj/<mode>/<arch>-<toolchain>-qemu-integration/`。每次运行的seed、iterations和inject mask写入私有ESP staging
+  `output/obj/<mode>/<arch>-<toolchain>-qemu-integration/`。每次运行的seed、iterations和named `inject` selection写入私有ESP staging
   目录中的runtime manifest，避免共享运行输入或重复编译同一kernel。
 - 模块case位于`src/integration/tests/<module>.c`并导出一个suite；profile只组合suite和可选显式顺序。
 - 目标架构NASM guest位于`src/arch/<arch>/bin/integration/<module>/`；production构建排除整个integration目录。
@@ -41,7 +41,7 @@ global guest watchdog
 
 状态：`CONFIRMED; FIRST RUNTIME MANIFEST SLICE IMPLEMENTED`
 
-测试参数不应无限扩展kernel build matrix。seed、iterations、injection mask和focused profile已迁移到runtime manifest，
+测试参数不应无限扩展kernel build matrix。seed、iterations、named injection selection和focused profile已迁移到runtime manifest，
 运行只复用canonical kernel并写入不同ESP staging manifest，不应扩展为新的长期profile。
 
 长期测试运行使用：
@@ -54,7 +54,7 @@ canonical integration kernel
 ```
 
 - architecture、production/integration personality、debug/release和compiler validation仍可形成独立artifact。
-- seed、iterations、injection mask、focused profile和首个`ring3_smoke` program已迁移到runtime manifest/payload链路；
+- seed、iterations、named injection selection、focused profile和首个`ring3_smoke` program已迁移到runtime manifest/payload链路；
   其余test dataset和userspace program按storage主线逐项迁移。
 - 同一runtime矩阵必须记录并校验相同kernel hash；userspace payload hash和manifest hash单独记录。
 - production artifact不得因为测试运行时配置而开启integration capability或fault injection。
@@ -164,7 +164,7 @@ host确定性覆盖。
 状态：`CONFIRMED`
 
 测试结果必须回答“验证了哪个不变量”，不能只记录命令成功。推荐从便宜、确定的层级逐步进入昂贵
-压力层级；前一层失败时停止后续Gate，先保存seed、topology、inject mask和guest完成行。
+压力层级；前一层失败时停止后续Gate，先保存seed、topology、named injection selection和guest完成行。
 
 ### 1. 静态与构建门槛
 
@@ -207,17 +207,16 @@ make BUILD_MODE=release all
 - 多seed用于改变测试顺序和注入选择；多iteration用于重复生命周期、回收和资源基线验证。两者不能
   相互替代。
 
-### 4. Injection Mask
+### 4. Named Injection Selection
 
-`ZERO_TEST_INJECT_MASK`在实现明确标记的publication、scheduler prepare/commit、blocked cancel或
-driver failure边界制造延迟/失败。它的作用是把低概率窗口变成可重复状态，不是模拟任意硬件故障。
+RunSpec的`inject`字符串数组在实现明确标记的test boundary、scheduler prepare/commit或fatal fault边界制造延迟/失败。
+Manifest以`inject=[name,...]`保存精确选择，Guest一次解析为bounded typed set；数字布局不属于manifest ABI或receipt identity。
 
-- mask `0`验证无主动扰动的基础路径。
-- scheduler/interleaving mask `7`验证wait publication、switch commit、terminate/cleanup、TLB progress
+- `inject=[]`验证无主动扰动的基础路径。
+- `inject=[boundary,sched-prepare,sched-commit]`验证wait publication、switch commit、terminate/cleanup、TLB progress
   等竞争。
-- AHCI allocation/timeout/quiesce使用独立mask和required marker；不能用scheduler pause通过来声称
-  driver fault injection已覆盖。
-- 新增inject bit时必须记录命中位置、预期结果和required log marker。
+- AHCI allocation/timeout/quiesce旧数字Gate已经退役；重建时必须登记唯一named injection和required typed evidence，不能用scheduler pause通过来声称driver fault injection已覆盖。
+- 新增injection ID时必须登记唯一名称、typed domain、consumer、预期结果和required evidence；禁止alias、无consumer项目和raw bit判断。
 
 ### 5. CPU与APIC矩阵
 
@@ -257,6 +256,14 @@ runner请求的SMP数量，并保留`-no-reboot`，防止AP triple fault重启�
   后续测试不得继续执行，避免把前置故障造成的连锁错误混入证据。
 - 受控panic/fatal-stop使用独立预期status和reason；它不计入普通integration PASS，但必须使用
   相同的terminal dump和ring解析路径。
+- `qemu-fatal-owner-nmi`只有在self-NMI handler设置completion flag且`iretq`返回被中断的terminal owner后才可输出
+  `test: fatal owner NMI returned`；APIC delivery完成本身不得作为handler返回证据。
+- fatal oracle要求controlled panic的`capture.v1`为complete、local source为panic、vector为0、RIP非零，且target/ACK
+  与targeted/committed计数一致；complete `cpus.v1`必须恰有一个local panic record，所有target必须是已ACK的NMI/IST
+  committed record，并与capture/stop精确交叉校验。partial-AP需同时覆盖x2APIC和xAPIC，证明只定向`CPU_DIAG_READY`集合，
+  未ready CPU保留missing/active而不得被target或ACK。
+- `fatal-uart-busy`必须精确绑定同名manifest injection，在无完整envelope和无guest PASS evidence时以poll-exhaustion专用status 9于watchdog前退出；
+  host receipt固定声明poll budget耗尽、watchdog未触发和`diagnostic_verdict=no-pass`。该profile的Host Gate PASS不得提升为guest PASS。
 - host timeout、局部guest deadline、未来global guest watchdog、kernel panic和普通assert failure必须分别记录，不能统一写成“QEMU失败”。
 
 以上serial completion是历史测试实现事实，不是长期kernel COM1契约。当前证据统一为：
@@ -274,7 +281,7 @@ commit/dirty state
 compiler + Debug/Release
 accelerator + QEMU version
 CPU model + SMP count
-seed + iterations + inject mask
+seed + iterations + named injection selection
 executed/skipped/failures
 start/end pages
 首个panic、局部deadline或watchdog marker
@@ -289,40 +296,57 @@ seed的矩阵。
 
 ### 8.1 Production EFI Ready Smoke 迁移
 
-当前 production EFI ready smoke 仍把 `production_init` 写入 kernel ring 的 ready/lifecycle/device
-marker 当作 COM1 live protocol，并由 host 在 marker 出现后通过 QMP 主动退出。这是过渡实现，
-不是 terminal dump 设计的完成形态。
+Silent boot的completion、diagnostic NMI、structured record、QMP correlation及降级矩阵以
+`../implementation/silent-boot-diagnostics.md`为权威。尤其禁止把host注入NMI后取得的healthy snapshot判为PASS；
+diagnostic intent一经发布，本次attempt永久禁止PASS。
 
-迁移时机：只有以下前置条件全部满足后才迁移，不能仅因为 kernel console 已删除就直接改 runner：
+Production EFI ready smoke已迁移到独立acceptance-completion artifact。Shipping `production_init`继续
+常驻；只有隔离变体在最后ready assertion后正常零状态退出，kernel提交typed terminal completion。Host不再
+轮询COM1 live marker，QMP quit只负责完整dump后的普通收尾。
 
-- `production_init` 的 ready smoke completion contract 已冻结，能明确区分 pass、assert/fail、
-  timeout 和 kernel fatal；
-- kernel 向受权 production init 提供的 terminal-finish authority 已冻结，包括授予边界、typed
-  reason、一次性提交、unknown-commit、revoke、process death 和非 smoke 启动的拒绝语义；
-- terminal dump 的 `zero.dump.test.v1` payload 已能表达 production profile、build/EFI identity、
+Host QMP基础设施已完成可靠session与证据迁移：现有integration/production owner使用bounded session、唯一command ID、
+matching response和明确outcome，side-effect command不自动重放；canonical JSONL journal与runner receipt通过SHA-256绑定，
+receipt bundle durable publication后才出现completion marker。NMI前durable diagnostic intent、guest boot nonce和独立production
+completion均已落地；production deadline NMI仍未启用。
+
+Attempt identity现为`scaffold.attempt-journal.v1`：Debug/Release transaction生成UUID，runner绑定build、artifact、RunSpec、QEMU process
+start identity、serial终点和QMP socket identity。Attempt-bound `inject-nmi`会先发布one-shot diagnostic token、QMP command ID和
+pre-command serial observation；capture要求其与`scaffold.qmp-journal.v1`及terminal serial evidence一致，且不会把该observation解释为
+精确因果ordering。Attempt启动时boot nonce为`not-observed`；完整fatal envelope随后通过strict `zero.dump.boot.v1`提供guest生成的
+128-bit nonce或显式`unavailable`，Scaffold以retained serial及attempt UUID建立关联。
+
+当前已完成的contract：
+
+- `production_init` 的ready smoke pass contract已冻结；assert/fail、timeout和kernel fatal继续使用
+  typed panic/runner failure路径；
+- terminal-finish authority只在隔离构建创建production root时授予，并在`state_lock`保护的首次正常
+  零状态退出中一次性消费；shipping/nonzero/process-death路径不能取得PASS。该内部authority没有独立
+  userspace commit或revoke syscall，因此不引入无法判定的外部unknown-commit状态；
+- terminal dump 的 `zero.dump.production.v1` payload表达acceptance personality、production profile、
   device profile 和最后断言结果，不再依赖单个字符串 marker 判断成功；
 - production runner/receipt 已能把 COM1 只作为 terminal dump 物理输入，并由 Scaffold 通用 decoder
   解析 reason、primary section、stop、ring 和用户态 UART evidence；
-- generic 与 device-acceptance 两个 profile 都有 pass、首个 fail、kernel fatal、UART/COM2 mismatch
-  和 QMP/timeout 的失败证据矩阵。
+- generic、device-acceptance和VT-d deny-all focused pass已通过；首个init fail、kernel fatal、COM2 payload
+  mismatch、QMP quit unknown/no-replay和shipping timeout均有隔离Debug/Release focused profile。Host只有在
+  `expected_outcome`与typed dump、COM2 bytes、QMP journal或timeout terminal reason精确匹配时才接受负向测试。
 
 迁移步骤：
 
-1. `production_init` 完成最后一个 smoke assertion 后，向 kernel 提交一次 typed `test-pass`；
-   任一 assertion 或关键服务状态失败时立即提交 `test-fail`，不继续执行后续 smoke 步骤。
-2. kernel 校验该 authority、profile/build binding 和一次性 terminal state，随后由唯一 terminal
-   owner 停止其他 CPU、接管 COM1、输出 `zero.dump.test.v1`、stop 和尽可能完整的 kernel ring，
-   再进入不可返回 terminal state。
-3. production runner 等待 QEMU terminal/debug-exit，不再轮询 `serial.log` 中的 ready/lifecycle
+1. 独立acceptance变体在最后ready assertion后执行正常`process_exit(0)`；shipping变体继续常驻，任一
+   assertion失败仍以非零状态退出并进入production-root panic。
+2. kernel在process首次退出线性化中校验并消费一次性authority，随后由唯一terminal owner停止其他CPU、
+   接管COM1、输出`reason=production-acceptance`、`zero.dump.production.v1`、stop和尽可能完整的kernel ring，
+   再进入不可返回terminal state。
+3. production runner等待完整terminal envelope，不再轮询`serial.log`中的ready/lifecycle
    marker；COM2/user UART 仍作为独立 data-plane evidence 校验。
-4. Scaffold 从统一 terminal dump 解码 production result；required marker 只作为 ring 中的
-   可选诊断内容，不再作为成功协议或唯一通过条件。
+4. Scaffold从统一terminal dump解码production result；required marker只从receipt-bound ring读取，
+   作为typed completion要求的交叉验证，而不是live completion协议。
 5. 删除 production runner 的正常 COM1 marker polling、`production_init` 的 marker-only completion
    依赖及对应的平行 oracle；保留 typed dump、runner receipt 和用户态 UART evidence。
 
-迁移完成判据：两个 production profile 的 pass/fail/fatal/timeout 矩阵通过，普通运行期间 kernel
-不初始化或访问 COM1，QMP quit 不再是成功路径的终止 owner，且 Scaffold capture 只通过通用 terminal
-dump 得出 production result。
+迁移完成判据：两个production profile的pass/fail/fatal/timeout矩阵通过，普通运行期间kernel不初始化或
+访问COM1，QMP quit不再是成功路径的终止owner，且Scaffold capture只通过通用terminal dump得出
+production result。当前pass主线与上述失败证据矩阵已完成；production deadline NMI不在该完成声明内，仍保持禁用。
 
 ### 9. Milestone Snapshot
 
@@ -360,7 +384,7 @@ QEMU or simulator version, machine type and accelerator
 firmware kind/version and firmware artifact hash when available
 requested CPU model/features, SMP sockets/cores/threads and RAM size
 test commit/dirty state, build ID, artifact hash, compiler and build mode
-seed, iterations, injection mask and profile
+seed, iterations, named injection selection and profile
 ```
 
 Guest实际枚举记录：
@@ -449,7 +473,7 @@ tests/process, scheduler, memory, endpoint, registry, device
 
 | Evidence lane | Profile / tests | Required result | Acceptance role |
 |---|---|---|---|
-| active host | `./scaffold debug-matrix host-unittest`, 41 groups | GCC/Clang `41/41` | current native ABI, lifetime, wait-operation/waitset/call, Device discovery/claim, x86 cache writeback, VT-d plan and service regression |
+| active host | `./scaffold debug-matrix host-unittest`, 48 groups | GCC/Clang `48/48` | current native ABI, lifetime, wait-operation/waitset/call, Device discovery/claim, x86 cache writeback, boot nonce policy, VT-d plan and service regression |
 | default active QEMU | `./scaffold debug qemu-integration`, 51 tests | `51/51`, no skip/failure on default SMP4 | current phase aggregate; includes two active Device epoch 1 tests |
 | active Device targeted | `./scaffold debug qemu-active-device` | two named active tests pass | fast targeting only; does not replace aggregate/milestone |
 | Phase 6 waitset targeted | `./scaffold debug qemu-release-phase6-waitset` | Release 10 rounds `60/60`, pages `133/133` | public ABI, heterogeneous sources, timeout, token cancel, revoke/close and thread death |

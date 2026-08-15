@@ -5,6 +5,7 @@ import re
 import tomllib
 
 import common
+import integration_manifest
 
 
 class ConfigError(ValueError):
@@ -185,7 +186,7 @@ def load() -> dict[str, object]:
         raise ConfigError(f"could not read {path}: {error}") from error
     if value.get("schema") != "scaffold.config.v1":
         raise ConfigError("unsupported Scaffold config schema")
-    for section in ("defaults", "check", "release", "build", "image", "debug"):
+    for section in ("defaults", "runtime", "check", "release", "build", "image", "debug"):
         if not isinstance(value.get(section), dict):
             raise ConfigError(f"missing config section: {section}")
     defaults = value["defaults"]
@@ -193,6 +194,11 @@ def load() -> dict[str, object]:
     for key in ("architecture", "build_mode", "compiler"):
         if not isinstance(defaults.get(key), str) or not defaults[key]:
             raise ConfigError(f"defaults.{key} must be a non-empty string")
+    runtime = value["runtime"]
+    assert isinstance(runtime, dict)
+    for key in ("qemu_path", "ovmf_path"):
+        if not isinstance(runtime.get(key), str) or not runtime[key]:
+            raise ConfigError(f"runtime.{key} must be a non-empty string")
     return value
 
 
@@ -269,6 +275,10 @@ def release_profile(name: str) -> dict[str, object]:
     if not isinstance(profile, dict):
         raise _unknown_profile("release", name, profiles)
     result = dict(profile)
+    runtime = value["runtime"]
+    assert isinstance(runtime, dict)
+    result.setdefault("qemu_path", runtime["qemu_path"])
+    result.setdefault("ovmf_path", runtime["ovmf_path"])
     if not isinstance(result.get("require_clean"), bool):
         raise ConfigError(f"release.{name}.require_clean must be boolean")
     steps = result.get("steps")
@@ -310,8 +320,9 @@ def release_profile(name: str) -> dict[str, object]:
     ):
         raise ConfigError(f"release.{name}.excluded must contain id/reason tables")
     result["name"] = name
-    if "ovmf_path" in result and (not isinstance(result["ovmf_path"], str) or not result["ovmf_path"]):
-        raise ConfigError(f"release.{name}.ovmf_path must be a non-empty string")
+    for key in ("qemu_path", "ovmf_path"):
+        if not isinstance(result.get(key), str) or not result[key]:
+            raise ConfigError(f"release.{name}.{key} must be a non-empty string")
     return result
 
 
@@ -324,6 +335,9 @@ def profile_identity(kind: str, name: str) -> str:
         raise _unknown_profile(kind, name, profiles)
     if kind == "debug":
         profile = debug_profile(name)
+        profile.pop("name", None)
+    elif kind == "release":
+        profile = release_profile(name)
         profile.pop("name", None)
     return common.value_identity({"schema": value["schema"], "kind": kind, "name": name, "profile": profile, "defaults": value["defaults"]})
 
@@ -403,6 +417,11 @@ def debug_profile(name: str, _stack: tuple[str, ...] = ()) -> dict[str, object]:
         raise ConfigError(f"debug.{name}.kind is invalid")
     if debug_kind != "host" and (not isinstance(result.get("build"), str) or not result["build"]):
         raise ConfigError(f"debug.{name}.build must be a non-empty string")
+    if debug_kind != "host":
+        runtime = value["runtime"]
+        assert isinstance(runtime, dict)
+        result.setdefault("qemu_path", runtime["qemu_path"])
+        result.setdefault("ovmf_path", runtime["ovmf_path"])
     if not isinstance(result.get("compiler"), str) or not result["compiler"]:
         raise ConfigError(f"debug.{name}.compiler must be a non-empty string")
     if result.get("build_mode") not in ("debug", "release"):
@@ -420,8 +439,10 @@ def debug_profile(name: str, _stack: tuple[str, ...] = ()) -> dict[str, object]:
     if not isinstance(timeout, int) or timeout <= 0:
         raise ConfigError(f"debug.{name}.timeout_seconds must be a positive integer")
     result["timeout_seconds"] = timeout
-    if "ovmf_path" in result and (not isinstance(result["ovmf_path"], str) or not result["ovmf_path"]):
-        raise ConfigError(f"debug.{name}.ovmf_path must be a non-empty string")
+    if debug_kind != "host":
+        for key in ("qemu_path", "ovmf_path"):
+            if not isinstance(result.get(key), str) or not result[key]:
+                raise ConfigError(f"debug.{name}.{key} must be a non-empty string")
     environment = result.get("environment", {})
     if not isinstance(environment, dict) or not all(
         isinstance(key, str) and key and isinstance(value, str)
@@ -489,6 +510,11 @@ def normalize_debug_run(name: str, run: object) -> dict[str, object]:
         raise ConfigError(f"debug.{name}.run.inject must be a string array")
     if len(result["inject"]) != len(set(result["inject"])):
         raise ConfigError(f"debug.{name}.run.inject contains duplicates")
+    unknown_injections = [item for item in result["inject"]
+                          if item not in integration_manifest.INJECTIONS]
+    if unknown_injections:
+        raise ConfigError(
+            f"debug.{name}.run.inject contains unsupported names: {unknown_injections}")
     if result["qemu_smp"] > 256:
         raise ConfigError(f"debug.{name}.run.qemu_smp must be in [1, 256]")
     if result["qemu_timeout_seconds"] > 2147483647:
@@ -499,7 +525,7 @@ def normalize_debug_run(name: str, run: object) -> dict[str, object]:
         raise ConfigError(f"debug.{name}.run.qemu_accel must be tcg or kvm")
     if not isinstance(result["qemu_cpu"], str) or not result["qemu_cpu"]:
         raise ConfigError(f"debug.{name}.run.qemu_cpu must be a non-empty string")
-    if result["oracle_kind"] not in ("pass", "fatal-stop"):
+    if result["oracle_kind"] not in ("pass", "fatal-stop", "fatal-uart-busy"):
         raise ConfigError(f"debug.{name}.run.oracle_kind is invalid")
     for key in ("require_fatal_ack",):
         if not isinstance(result[key], bool):
@@ -525,5 +551,10 @@ def normalize_debug_run(name: str, run: object) -> dict[str, object]:
             and result["expected_fatal_targets"] == 0:
         raise ConfigError(
             f"debug.{name}.run fatal-stop ACK gate requires expected_fatal_targets"
+        )
+    if result["oracle_kind"] == "fatal-uart-busy" \
+            and result["inject"] != ["fatal-uart-busy"]:
+        raise ConfigError(
+            f"debug.{name}.run fatal-uart-busy requires exactly its named injection"
         )
     return result

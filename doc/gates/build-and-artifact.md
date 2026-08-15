@@ -25,7 +25,7 @@ interleaving Gate 均已通过。该状态只覆盖仓库代码和 QEMU 自动 G
 - artifact Gate 拒绝 RWX LOAD、可执行栈、未解析符号、非 `R_X86_64_RELATIVE` 动态重定位、
   缺失 GNU build-id、错误 PE timestamp/ImageBase，以及越界、截断、无 DIR64 或包含未知
   relocation type 的 PE Base Relocation Directory。
-- integration object variant包含compiler和mode；seed、iterations、inject mask和focused
+- integration object variant包含compiler和mode；seed、iterations、named injection selection和focused
   profile由runtime manifest提供。Scaffold integration run使用私有ESP staging，GCC/Clang或不同测试运行不共享可变的`TEST.MF`。
 - production init只由Git跟踪的`production_init.nasm`确定生成到当前`OBJ_DIR`；`container.S`显式
   依赖并`incbin`该variant路径。artifact Gate接收本次生成的bin，拒绝把ignored源码树bin作为输入或
@@ -93,7 +93,7 @@ ReleaseTransaction固定有序执行xAPIC、fatal-stop、双模式partial-AP fat
 
 - clean commit `f58ca02`的永久guest表为42项；Release 100轮为
   `executed=4200 skipped=0 failures=0 pages=131/131`。
-- Release injection mask `7` 10轮通过，并另有30轮`executed=1260`压力通过；1/2/8 CPU、xAPIC、
+- 历史Release interleaving selection `boundary/sched-prepare/sched-commit` 10轮通过，并另有30轮`executed=1260`压力通过；1/2/8 CPU、xAPIC、
   EFI relocation、四组合构建、LTO、artifact test-isolation和EFI reproducibility均已闭合。
 - 对应production artifact与manifest由commit `7d9ab19`归档；QEMU只直接启动integration variant，
   production artifact的边界仍是test隔离、ELF/PE契约和可复现性静态检查。

@@ -11,6 +11,7 @@
  * 详见 doc/learning/interrupt-and-syscall.md
  */
 #include <kernel/cpu.h>
+#include <kernel/fatal_capture.h>
 #include <kernel/fatal_dump.h>
 #include <kernel/io.h>
 #include <kernel/integration_test.h>
@@ -89,9 +90,14 @@ static apic_fatal_stop_result_t fatal_begin(void) {
 	return stop;
 }
 
-[[noreturn]] void arch_fatal_ist_entry(uint64_t vector, uint64_t error_code,
-		const uint64_t *hardware_frame) {
+void arch_fatal_ist_entry(uint64_t vector, uint64_t error_code,
+		const uint64_t *hardware_frame, const struct regs_block *regs) {
 	asm volatile("cli");
+	x86_crash_capture_ist(vector, error_code, regs, hardware_frame);
+	if(vector == INTERRUPT_VECTOR_NMI && apic_fatal_stop_owner_is_self()) {
+		INTEGRATION_HOOK_FATAL_OWNER_NMI_HANDLED();
+		return;
+	}
 	if(vector == INTERRUPT_VECTOR_NMI && apic_fatal_stop_acknowledge())
 		fatal_halt();
 	apic_fatal_stop_result_t stop = fatal_begin();
@@ -118,11 +124,12 @@ static apic_fatal_stop_result_t fatal_begin(void) {
 	length = fatal_append_text(record, length, sizeof(record), "\n");
 	x86_fatal_dump_begin("ist");
 	x86_fatal_dump_section("zero.dump.ist.v1", record, length);
-	x86_fatal_dump_stack(0, rsp, false);
 	x86_fatal_dump_stop(&stop);
+	x86_fatal_dump_capture();
+	x86_fatal_dump_stack(0, rsp, false);
 	x86_fatal_dump_ring();
 	x86_fatal_dump_end();
-	INTEGRATION_HOOK_PANIC_EXIT();
+	INTEGRATION_HOOK_PANIC_EXIT(early_serial_emergency_status());
 	fatal_halt();
 }
 
@@ -132,6 +139,7 @@ static apic_fatal_stop_result_t fatal_begin(void) {
 	if(frame->vector == INTERRUPT_VECTOR_PAGE_FAULT)
 		asm volatile("mov %%cr2, %0" : "=r"(fault_address));
 	uintptr_t stack_pointer = interrupt_frame_stack_pointer(frame);
+	x86_crash_capture_exception(frame, fault_address);
 	apic_fatal_stop_result_t stop = fatal_begin();
 	char record[1024];
 	size_t length = 0;
@@ -195,12 +203,13 @@ static apic_fatal_stop_result_t fatal_begin(void) {
 
 	x86_fatal_dump_begin("kernel-exception");
 	x86_fatal_dump_section("zero.dump.exception.v1", record, length);
+	x86_fatal_dump_stop(&stop);
+	x86_fatal_dump_capture();
 	/* Local exception context remains available if remote CPU stop is incomplete. */
 	x86_fatal_dump_stack(frame->regs.rbp, stack_pointer, true);
-	x86_fatal_dump_stop(&stop);
 	x86_fatal_dump_ring();
 	x86_fatal_dump_end();
-	INTEGRATION_HOOK_PANIC_EXIT();
+	INTEGRATION_HOOK_PANIC_EXIT(early_serial_emergency_status());
 	fatal_halt();
 }
 

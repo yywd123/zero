@@ -63,7 +63,7 @@
       record；未授权writer失败，overwrite gap明确可见。
 - [ ] 用户态检查：attenuated reader可以跨logger重启恢复，并通过用户态UART service发布，
       不阻塞kernel producer。
-- [ ] Debug和Release terminal QEMU检查：恰有一个owner停止其他CPU、接管并重新初始化COM1，
+- [x] Debug和Release terminal QEMU检查：恰有一个owner停止其他CPU、接管并重新初始化COM1，
       输出完整primary dump并尽可能导出全部ring；secondary section失败或UART busy时仍halt。
 - [ ] Artifact/oracle检查：普通PASS、首个FAIL、boot dump和ready marker不依赖正常kernel COM1输出；
       COM1只承载terminal dump，用户态serial和completion evidence是可区分的typed channel。
@@ -71,8 +71,11 @@
 当前迁移进度：唯一owner、stop-first、远端无串口写入、per-CPU一次性ACK、owner重新初始化
 COM1以及Debug/Release terminal oracle唯一性检查已经实现。Fatal输出已使用独立versioned
 section；panic和普通kernel exception支持已知stack bounds内最多32帧的frame-pointer回溯；
+`cpus.v1`已按APIC ID完整导出最多256个CPU的one-shot crash slot、target/ACK/local状态和全部committed寄存器，
+并与capture/stop严格交叉校验。Emergency serial现使用一次dump-wide 384 KiB wire-byte与2,097,152 poll budget，
+耗尽后latch且后续write不再访问UART；
 当前global byte ring以odd/even commit generation提供无锁一致性检查；terminal dump尽可能输出
 全部可用ring（容量上限32 KiB），真正panic不再为了固定4 KiB预算而缩短证据。
 Writer和fatal reader都以原子byte access访问并发窗口，payload使用hex编码，日志内容不能伪造
-section delimiter。`ring.v1`是内部过渡转储格式，不是未来kernel-log-read ABI。Exact build ID、IST完整GPR、
-per-CPU record ring、UART busy注入和正常console删除仍未完成，因此替代Gate保持打开。
+section delimiter。`ring.v1`是内部过渡转储格式，不是未来kernel-log-read ABI。永久UART busy注入与不完整stream
+typed host receipt已在Debug/Release通过；用户态kernel-log-read主线仍未完成，因此替代Gate保持打开。

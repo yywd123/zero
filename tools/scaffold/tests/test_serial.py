@@ -48,7 +48,7 @@ class SerialParserTests(unittest.TestCase):
         self.assertEqual(classify_debug_exit(1), "PASS")
         self.assertEqual(classify_debug_exit(3), "FAIL")
         self.assertEqual(classify_debug_exit(7), "PANIC")
-        self.assertEqual(classify_debug_exit(9), "UNKNOWN")
+        self.assertEqual(classify_debug_exit(9), "UART_POLL_EXHAUSTED")
 
 
 if __name__ == "__main__":

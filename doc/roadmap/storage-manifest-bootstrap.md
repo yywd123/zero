@@ -17,7 +17,7 @@ UEFI Simple File System
     -> integration runtime configuration
 ```
 
-manifest只控制integration artifact中的seed、iterations、injection mask和后续runtime suite selection。它不包含地址、
+manifest只控制integration artifact中的seed、iterations、named injection selection和后续runtime suite selection。它不包含地址、
 function pointer、capability handle、native image bytes、任意路径或绕过production/integration隔离的请求。
 
 ## 构建边界
@@ -29,7 +29,7 @@ function pointer、capability handle、native image bytes、任意路径或绕�
 - debug/release。
 - compiler validation matrix。
 
-seed、iterations、injection mask、suite selection和测试数据迁移为runtime manifest identity。迁移完成的每个运行矩阵必须
+seed、iterations、named injection selection、suite selection和测试数据迁移为runtime manifest identity。迁移完成的每个运行矩阵必须
 绑定相同kernel hash，并分别记录manifest和userspace payload hash。
 
 在manifest尚未覆盖的宏仍参与预处理期间，现有variant继续隔离；不得混用不同宏object。每迁移一个字段，才允许从
@@ -37,14 +37,14 @@ seed、iterations、injection mask、suite selection和测试数据迁移为runt
 
 ## Experimental Manifest
 
-当前experimental格式是最大64 KiB的ASCII `key=value`记录流。base metadata包含profile、iterations、seed和inject mask；
+当前experimental格式是最大64 KiB的ASCII `key=value`记录流。base metadata包含profile、iterations、seed和`inject=[name,...]`；
 `cfg.*`保留为可跳过的扩展配置命名空间。key、value、总payload和整数解析都必须有界；base key不得重复，未知顶层key必须拒绝，
 避免拼写错误静默改变运行行为。该格式不是已发布的独立schema版本。
 
 该experimental格式不承诺自校验或认证。host runner记录manifest SHA-256用于证据绑定；未实现freestanding verifier前，不在manifest内部
 放置会造成虚假安全保证的digest字段。
 
-当前已实现有界KV parser、EFI固定路径读取、boot resource handoff、seed/iterations/injection mask/profile导入、固定
+当前已实现有界KV parser、EFI固定路径读取、boot resource handoff、seed/iterations/named injection selection/profile导入、固定
 userspace payload identity/size/SHA-256、外置payload handoff及Ring 3 supervisor spawn。Payload仍是boot-lifetime opaque
 resource，没有通用provider release协议；真实runtime storage provider按后续主线实现。
 
@@ -59,7 +59,7 @@ resource，没有通用provider release协议；真实runtime storage provider�
 
 ## 退出条件
 
-1. 同一个active integration kernel可接受不同seed、iterations和injection mask，而不改变kernel hash。
+1. 同一个active integration kernel可接受不同seed、iterations和named injection selection，而不改变kernel hash。
 2. QEMU runner在ESP放置manifest，并在receipt、boot dump和Scaffold manifest中记录其hash。
 3. guest验证manifest总大小、record边界、重复/未知key和字段范围，并输出实际配置。
 4. 现有completion、panic、timeout和artifact Gate保持成立。

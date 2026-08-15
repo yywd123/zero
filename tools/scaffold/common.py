@@ -6,6 +6,7 @@ import os
 import platform
 import selectors
 import shlex
+import shutil
 import signal
 import subprocess
 import sys
@@ -43,6 +44,34 @@ def write_json(path: Path, value: object) -> None:
         stream.flush()
         os.fsync(stream.fileno())
     temporary.replace(path)
+    fsync_directory(path.parent)
+
+
+def fsync_directory(path: Path) -> None:
+    descriptor = os.open(path, os.O_RDONLY | os.O_DIRECTORY)
+    try:
+        os.fsync(descriptor)
+    finally:
+        os.close(descriptor)
+
+
+def durable_copy(source: Path, destination: Path) -> None:
+    temporary = destination.with_name(f".{destination.name}.{os.getpid()}.tmp")
+    with source.open("rb") as input_stream, temporary.open("wb") as output_stream:
+        shutil.copyfileobj(input_stream, output_stream)
+        output_stream.flush()
+        os.fsync(output_stream.fileno())
+    temporary.replace(destination)
+    fsync_directory(destination.parent)
+
+
+def durable_marker(path: Path) -> None:
+    temporary = path.with_name(f".{path.name}.{os.getpid()}.tmp")
+    with temporary.open("wb") as stream:
+        stream.flush()
+        os.fsync(stream.fileno())
+    temporary.replace(path)
+    fsync_directory(path.parent)
 
 
 def sha256_file(path: Path) -> str:
@@ -202,6 +231,7 @@ def run_command(
     execution_timeout: float | None = None,
     termination_timeout: float = 2.0,
     timeout_handler: Callable[[], None] | None = None,
+    process_started_handler: Callable[[subprocess.Popen[bytes]], None] | None = None,
     start_new_session: bool = True,
     process_group: int | None = None,
     foreground_terminal: bool = False,
@@ -227,6 +257,27 @@ def run_command(
         start_new_session=start_new_session,
         process_group=process_group,
     )
+    try:
+        if process_started_handler is not None:
+            process_started_handler(process)
+    except BaseException:
+        _signal_process_group(process, signal.SIGTERM)
+        try:
+            process.terminate()
+        except ProcessLookupError:
+            pass
+        try:
+            process.wait(timeout=termination_timeout)
+        except subprocess.TimeoutExpired:
+            _signal_process_group(process, signal.SIGKILL)
+            try:
+                process.kill()
+            except ProcessLookupError:
+                pass
+            process.wait()
+        if process.stdout is not None:
+            process.stdout.close()
+        raise
     terminal_fd = sys.stdin.fileno() if foreground_terminal and sys.stdin.isatty() else None
     original_foreground = os.tcgetpgrp(terminal_fd) if terminal_fd is not None else None
     if terminal_fd is not None:

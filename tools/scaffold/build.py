@@ -42,6 +42,8 @@ def _write_makefile(
         "objcopy=$(OBJCOPY)",
         "production_init=$(PRODUCTION_INIT_BIN)",
         "production_init_profile=$(PRODUCTION_INIT_PROFILE)",
+        "production_acceptance_completion=$(PRODUCTION_ACCEPTANCE_COMPLETION)",
+        "production_smoke_inject_mask=$(PRODUCTION_SMOKE_INJECT_MASK)",
         "vtd_deny_all_activation=$(VTD_DENY_ALL_ACTIVATION)",
         "registry_broker_elf=$(REGISTRY_BROKER_ELF)",
         "smoke_supervisor_elf=$(RING3_SMOKE_SUPERVISOR_ELF)",
@@ -106,6 +108,8 @@ def identity_for(profile: str, cc: str = "gcc", mode: str = "debug") -> str:
         "CC": cc,
         "CXX": "clang++" if "clang" in cc else "g++",
         "PRODUCTION_INIT_PROFILE": "generic",
+        "PRODUCTION_ACCEPTANCE_COMPLETION": "0",
+        "PRODUCTION_SMOKE_INJECT_MASK": "0",
         "QEMU_INTEGRATION_TEST": "0",
         "VTD_DENY_ALL_ACTIVATION": "0",
     }
@@ -149,6 +153,8 @@ def run(argument : argparse.Namespace) -> int:
         "CC": cc,
         "CXX": "clang++" if toolchain == "clang" else "g++",
         "PRODUCTION_INIT_PROFILE": "generic",
+        "PRODUCTION_ACCEPTANCE_COMPLETION": "0",
+        "PRODUCTION_SMOKE_INJECT_MASK": "0",
         "QEMU_INTEGRATION_TEST": "0",
         "VTD_DENY_ALL_ACTIVATION": "0",
     }

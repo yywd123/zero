@@ -18,6 +18,7 @@ def dump(ring: bytes = b"ok\n") -> bytes:
     encoded = ring.hex().encode()
     return (
         b"zero.dump.envelope.v1 begin reason=panic version_id=test build_triple=test image_base=0000000000000000 build_id=abcd\n"
+        b"zero.dump.boot.v1 status=available source=rdseed nonce=00112233445566778899aabbccddeeff\n"
         b"zero.dump.panic.v1 begin\n"
          b"kernel: example\n"
          b"caller=[<0000000000001000>] +0x0000000000000100\n"
@@ -28,11 +29,89 @@ def dump(ring: bytes = b"ok\n") -> bytes:
         b"zero.dump.stack.v1 end status=complete\n"
         b"zero.dump.stop.v1 targets=0000000000000003 acknowledgements=0000000000000003 "
         b"stop_available=0000000000000001 delivery_failed=0000000000000000 status=complete\n"
+        b"zero.dump.capture.v1 status=complete ready_cpus=0000000000000001 "
+        b"committed_cpus=0000000000000001 targeted_cpus=0000000000000000 "
+        b"targeted_committed=0000000000000000 local_status=committed "
+        b"local_source=0000000000000003 local_vector=0000000000000000 "
+        b"local_rip=0000000000001000\n"
         b"zero.dump.ring.v1 begin status=ok encoding=hex "
         b"commit_sequence=0000000000000001 total_bytes=0000000000000002 "
         b"rotations=0000000000000000 available_bytes=0000000000000002 "
         + f"copied_bytes={len(ring):016x}".encode() + b"\n"
         + encoded + b"\nzero.dump.ring.v1 end\n"
+        b"zero.dump.envelope.v1 end\n"
+    )
+
+
+def _u64(value: int) -> bytes:
+    return value.to_bytes(8, "little")
+
+
+def cpus_dump() -> bytes:
+    gprs = [0] * 15
+    gprs[6] = 0x2000
+    values = gprs + [0x1000, 0, 0, 0x3000, 0, 0, 0x4000]
+    payload = (
+        (0).to_bytes(4, "little") + bytes((2, 0x09, 3, 0x26, 0))
+        + _u64(0) + b"".join(_u64(value) for value in values)
+    )
+    section = (
+        b"zero.dump.cpus.v1 begin status=complete encoding=hex "
+        b"total_cpus=0000000000000001 serialized_cpus=0000000000000001 "
+        + f"payload_bytes={len(payload):016x}\n".encode()
+        + payload.hex().encode() + b"\nzero.dump.cpus.v1 end\n"
+    )
+    return dump().replace(
+        b"targets=0000000000000003 acknowledgements=0000000000000003",
+        b"targets=0000000000000000 acknowledgements=0000000000000000",
+    ).replace(
+        b"zero.dump.ring.v1 begin", section + b"zero.dump.ring.v1 begin",
+    )
+
+
+def _mix_integrity(value: int, field: int) -> int:
+    return ((value ^ (field & 0xffffffffffffffff)) * 1099511628211) & 0xffffffffffffffff
+
+
+def sidecar_dump() -> bytes:
+    values = (1, 7, -7, 3, 1, 2, 3, 4)
+    integrity = 1469598103934665603
+    for value in values:
+        integrity = _mix_integrity(integrity, value)
+    section = (
+        b"zero.dump.sidecar.v1 begin status=ok first_sequence=0000000000000001 "
+        b"next_sequence=0000000000000001 copied_records=0000000000000001 "
+        b"missing_records=0000000000000000 dropped_records=0000000000000000 "
+        b"truncated=0000000000000000\n"
+        b"zero.dump.sidecar.v1 sequence=0000000000000001 event=0000000000000007 "
+        b"status=00000000fffffff9 flags=0000000000000003 arg0=0000000000000001 "
+        b"arg1=0000000000000002 arg2=0000000000000003 "
+        b"arg3=0000000000000004 "
+        + f"integrity={integrity:016x}\n".encode()
+        + b"zero.dump.sidecar.v1 end\n"
+    )
+    return dump().replace(b"zero.dump.envelope.v1 end\n", section + b"zero.dump.envelope.v1 end\n")
+
+
+def production_dump(profile: bytes = b"generic", device_profile: bytes = b"none") -> bytes:
+    ring = b"[0.000] zero: production lifecycle verified\n[0.000] zero: production init ready\n"
+    return (
+        b"zero.dump.envelope.v1 begin reason=production-acceptance version_id=test "
+        b"build_triple=test image_base=0000000000000000 build_id=abcd\n"
+        b"zero.dump.boot.v1 status=available source=rdseed "
+        b"nonce=00112233445566778899aabbccddeeff\n"
+        b"zero.dump.production.v1 begin\n"
+        b"personality=acceptance-completion profile=" + profile
+        + b" device_profile=" + device_profile
+        + b" assertion=ready authority=committed status=pass\n"
+        b"zero.dump.production.v1 end\n"
+        b"zero.dump.stop.v1 targets=0000000000000000 acknowledgements=0000000000000000 "
+        b"stop_available=0000000000000001 delivery_failed=0000000000000000 status=complete\n"
+        b"zero.dump.ring.v1 begin status=ok encoding=hex "
+        b"commit_sequence=0000000000000001 total_bytes=" + f"{len(ring):016x}".encode()
+        + b" rotations=0000000000000000 available_bytes=" + f"{len(ring):016x}".encode()
+        + b" copied_bytes=" + f"{len(ring):016x}".encode() + b"\n"
+        + ring.hex().encode() + b"\nzero.dump.ring.v1 end\n"
         b"zero.dump.envelope.v1 end\n"
     )
 
@@ -48,7 +127,7 @@ class DumpDecodeTests(unittest.TestCase):
         })
         self.assertEqual(parsed["records"], [])
         sections = parsed["sections"]
-        self.assertEqual(len(sections), 4)
+        self.assertEqual(len(sections), 6)
         machine = dump_json_value(parsed)
         self.assertEqual(machine["stacktrace"], [{
             "depth": 0,
@@ -72,7 +151,56 @@ class DumpDecodeTests(unittest.TestCase):
         ).replace(b"zero.dump.panic.v1", b"zero.dump.test.v1"))
 
         self.assertEqual(parsed["reason"]["reason"], "test-pass")
-        self.assertEqual(parsed["sections"][0]["schema"], "zero.dump.test.v1")
+        self.assertEqual(parsed["sections"][1]["schema"], "zero.dump.test.v1")
+
+    def test_decodes_strict_production_acceptance_completion(self) -> None:
+        parsed = decode_dump(production_dump())
+        self.assertEqual(parsed["reason"]["reason"], "production-acceptance")
+        self.assertEqual(parsed["sections"][1]["fields"]["profile"], "generic")
+
+    def test_rejects_production_section_reason_or_profile_mismatch(self) -> None:
+        with self.assertRaisesRegex(DumpDecodeError, "requires production-acceptance"):
+            decode_dump(production_dump().replace(
+                b"reason=production-acceptance", b"reason=panic", 1,
+            ))
+        with self.assertRaisesRegex(DumpDecodeError, "device profile"):
+            decode_dump(production_dump(b"device-acceptance", b"none"))
+
+    def test_rejects_production_completion_without_complete_stop_or_ring(self) -> None:
+        without_stop = production_dump().replace(
+            b"zero.dump.stop.v1 targets=0000000000000000 acknowledgements=0000000000000000 "
+            b"stop_available=0000000000000001 delivery_failed=0000000000000000 status=complete\n",
+            b"",
+        )
+        with self.assertRaisesRegex(DumpDecodeError, "complete stop.v1"):
+            decode_dump(without_stop)
+        unreadable_ring = production_dump().replace(
+            b"zero.dump.ring.v1 begin status=ok", b"zero.dump.ring.v1 begin status=changed",
+        )
+        with self.assertRaisesRegex(DumpDecodeError, "readable ring.v1"):
+            decode_dump(unreadable_ring)
+
+    def test_rejects_malformed_or_missing_boot_nonce(self) -> None:
+        malformed = dump().replace(
+            b"source=rdseed nonce=00112233445566778899aabbccddeeff",
+            b"source=none nonce=00112233445566778899aabbccddeeff",
+        )
+        with self.assertRaisesRegex(DumpDecodeError, "boot nonce is malformed"):
+            decode_dump(malformed)
+        missing = dump().replace(
+            b"zero.dump.boot.v1 status=available source=rdseed "
+            b"nonce=00112233445566778899aabbccddeeff\n", b"",
+        )
+        with self.assertRaisesRegex(DumpDecodeError, "exactly one boot.v1"):
+            decode_dump(missing)
+
+    def test_accepts_explicitly_unavailable_boot_nonce(self) -> None:
+        parsed = decode_dump(dump().replace(
+            b"status=available source=rdseed "
+            b"nonce=00112233445566778899aabbccddeeff",
+            b"status=unavailable source=none nonce=unavailable",
+        ))
+        self.assertEqual(parsed["sections"][0]["fields"]["status"], "unavailable")
 
     def test_human_and_json_share_decoded_ring_semantics(self) -> None:
         parsed = decode_dump(dump(b"ok\n"))
@@ -93,6 +221,182 @@ class DumpDecodeTests(unittest.TestCase):
         with self.assertRaisesRegex(DumpDecodeError, "depths are not contiguous"):
             decode_dump(malformed)
 
+    def test_rejects_incomplete_capture_claimed_complete(self) -> None:
+        malformed = dump().replace(
+            b"targeted_cpus=0000000000000000 targeted_committed=0000000000000000",
+            b"targeted_cpus=0000000000000001 targeted_committed=0000000000000000",
+        )
+        with self.assertRaisesRegex(DumpDecodeError, "status contradicts"):
+            decode_dump(malformed)
+
+    def test_rejects_local_capture_not_in_committed_count(self) -> None:
+        malformed = dump().replace(
+            b"committed_cpus=0000000000000001",
+            b"committed_cpus=0000000000000000",
+        )
+        with self.assertRaisesRegex(DumpDecodeError, "counters or local record"):
+            decode_dump(malformed)
+
+    def test_rejects_committed_capture_without_source(self) -> None:
+        malformed = dump().replace(
+            b"local_source=0000000000000003", b"local_source=0000000000000000",
+        )
+        with self.assertRaisesRegex(DumpDecodeError, "committed local record"):
+            decode_dump(malformed)
+
+    def test_rejects_missing_capture_with_evidence(self) -> None:
+        malformed = dump().replace(
+            b"status=complete", b"status=incomplete", 1,
+        ).replace(
+            b"local_status=committed", b"local_status=missing",
+        )
+        with self.assertRaisesRegex(DumpDecodeError, "missing local record"):
+            decode_dump(malformed)
+
+    def test_accepts_capture_between_idt_and_readiness(self) -> None:
+        degraded = dump().replace(
+            b"status=complete ready_cpus=0000000000000001",
+            b"status=incomplete ready_cpus=0000000000000000",
+        ).replace(
+            b"local_status=committed local_source=0000000000000003 "
+            b"local_vector=0000000000000000 local_rip=0000000000001000",
+            b"local_status=missing local_source=0000000000000000 "
+            b"local_vector=0000000000000000 local_rip=0000000000000000",
+        )
+        decode_dump(degraded)
+
+    def test_decodes_full_per_cpu_crash_record(self) -> None:
+        parsed = decode_dump(cpus_dump())
+        section = next(section for section in parsed["sections"]
+                       if section["schema"] == "zero.dump.cpus.v1")
+        record = section["crash_records"][0]
+        self.assertEqual(record["slot_state"], "committed")
+        self.assertEqual(record["source"], 3)
+        self.assertEqual(record["rip"], "0000000000001000")
+        self.assertIn("CPU crash record:", format_dump(parsed))
+
+    def test_rejects_cpu_record_capture_count_mismatch(self) -> None:
+        malformed = cpus_dump().replace(
+            b"committed_cpus=0000000000000001",
+            b"committed_cpus=0000000000000002",
+        )
+        with self.assertRaisesRegex(DumpDecodeError, "counts contradict"):
+            decode_dump(malformed)
+
+    def test_rejects_cpu_record_with_unknown_source(self) -> None:
+        data = cpus_dump()
+        marker = b"\nzero.dump.cpus.v1 end"
+        before, after = data.split(marker, 1)
+        lines = before.splitlines()
+        payload = bytearray.fromhex(lines[-1].decode())
+        payload[6] = 4
+        lines[-1] = payload.hex().encode()
+        malformed = b"\n".join(lines) + marker + after
+        with self.assertRaisesRegex(DumpDecodeError, "invalid source"):
+            decode_dump(malformed)
+
+    def test_rejects_truncated_cpu_section_below_capacity(self) -> None:
+        malformed = cpus_dump().replace(
+            b"status=complete encoding=hex total_cpus=0000000000000001",
+            b"status=truncated encoding=hex total_cpus=0000000000000002",
+        )
+        with self.assertRaisesRegex(DumpDecodeError, "count exceeds"):
+            decode_dump(malformed)
+
+    def test_rejects_cpu_section_without_strict_stop_record(self) -> None:
+        malformed = cpus_dump().replace(
+            b"zero.dump.stop.v1 targets=0000000000000000 ",
+            b"zero.dump.stop.v1 ",
+        )
+        with self.assertRaisesRegex(DumpDecodeError, "stop.v1 fields"):
+            decode_dump(malformed)
+
+    def test_rejects_targeted_local_cpu_record(self) -> None:
+        data = cpus_dump()
+        marker = b"\nzero.dump.cpus.v1 end"
+        before, after = data.split(marker, 1)
+        lines = before.splitlines()
+        payload = bytearray.fromhex(lines[-1].decode())
+        payload[5] |= 0x02
+        lines[-1] = payload.hex().encode()
+        malformed = b"\n".join(lines) + marker + after
+        with self.assertRaisesRegex(DumpDecodeError, "target/ACK invariants"):
+            decode_dump(malformed)
+
+    def test_rejects_committed_capture_without_local_cpu(self) -> None:
+        data = cpus_dump()
+        marker = b"\nzero.dump.cpus.v1 end"
+        before, after = data.split(marker, 1)
+        lines = before.splitlines()
+        payload = bytearray.fromhex(lines[-1].decode())
+        payload[5] &= ~0x08
+        lines[-1] = payload.hex().encode()
+        malformed = b"\n".join(lines) + marker + after
+        with self.assertRaisesRegex(DumpDecodeError, "local status contradicts"):
+            decode_dump(malformed)
+
+    def test_rejects_stop_status_contradiction_with_cpu_records(self) -> None:
+        malformed = cpus_dump().replace(
+            b"delivery_failed=0000000000000000 status=complete",
+            b"delivery_failed=0000000000000001 status=complete",
+        )
+        with self.assertRaisesRegex(DumpDecodeError, "stop.v1 values"):
+            decode_dump(malformed)
+
+    def test_decodes_structured_diagnostic_sidecar(self) -> None:
+        parsed = decode_dump(sidecar_dump())
+        sidecar = parsed["sections"][-1]
+        records = sidecar["diagnostic_records"]
+
+        self.assertEqual(sidecar["schema"], "zero.dump.sidecar.v1")
+        self.assertEqual(records[0]["sequence"], "0000000000000001")
+        self.assertEqual(records[0]["status"], -7)
+        self.assertIn("diagnostic record:", format_dump(parsed))
+
+    def test_rejects_sidecar_integrity_mismatch(self) -> None:
+        malformed = sidecar_dump().replace(
+            b"arg3=0000000000000004", b"arg3=0000000000000005", 1,
+        )
+        with self.assertRaisesRegex(DumpDecodeError, "integrity mismatch"):
+            decode_dump(malformed)
+
+    def test_accepts_sidecar_missing_slot_evidence(self) -> None:
+        missing = sidecar_dump().replace(
+            b"first_sequence=0000000000000001 next_sequence=0000000000000001 "
+            b"copied_records=0000000000000001 missing_records=0000000000000000",
+            b"first_sequence=0000000000000001 next_sequence=0000000000000002 "
+            b"copied_records=0000000000000001 missing_records=0000000000000001",
+        )
+        self.assertEqual(
+            decode_dump(missing)["sections"][-1]["diagnostic_records"][0]["sequence"],
+            "0000000000000001",
+        )
+
+    def test_rejects_noncanonical_sidecar_integer(self) -> None:
+        malformed = sidecar_dump().replace(
+            b"event=0000000000000007", b"event=0007", 1,
+        )
+        with self.assertRaisesRegex(DumpDecodeError, "fixed-width lowercase hex"):
+            decode_dump(malformed)
+
+    def test_rejects_sidecar_sequence_beyond_capacity(self) -> None:
+        malformed = sidecar_dump().replace(
+            b"next_sequence=0000000000000001",
+            b"next_sequence=0000000000000101",
+            1,
+        )
+        with self.assertRaisesRegex(DumpDecodeError, "exceeds sidecar.v1 capacity"):
+            decode_dump(malformed)
+
+    def test_rejects_drops_before_sidecar_is_full(self) -> None:
+        malformed = sidecar_dump().replace(
+            b"dropped_records=0000000000000000",
+            b"dropped_records=0000000000000001",
+            1,
+        )
+        with self.assertRaisesRegex(DumpDecodeError, "require a full sidecar"):
+            decode_dump(malformed)
+
     def test_rejects_incomplete_envelope(self) -> None:
         with self.assertRaises(DumpDecodeError):
             decode_dump(dump().replace(b"zero.dump.envelope.v1 end\n", b""))
@@ -101,7 +405,8 @@ class DumpDecodeTests(unittest.TestCase):
         parsed = filter_dump(decode_dump(dump()), ["zero.dump.*"], ["zero.dump.ring.v1"])
         self.assertEqual(
             [section["schema"] for section in parsed["sections"]],
-            ["zero.dump.panic.v1", "zero.dump.stack.v1", "zero.dump.stop.v1"],
+            ["zero.dump.boot.v1", "zero.dump.panic.v1", "zero.dump.stack.v1", "zero.dump.stop.v1",
+             "zero.dump.capture.v1"],
         )
 
     def test_include_patterns_form_a_union(self) -> None:

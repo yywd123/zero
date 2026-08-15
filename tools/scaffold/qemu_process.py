@@ -9,8 +9,10 @@ import subprocess
 import sys
 import time
 from pathlib import Path
+from typing import Callable
 
 import common
+from attempt_journal import AttemptJournal, process_start_identity, stream_identity
 from dump_decode import (
     DumpDecodeError, _resolve_symbols, decode_dump, format_dump, format_symbols,
     verify_symbol_file,
@@ -22,6 +24,10 @@ def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser()
     parser.add_argument("--timeout", type=int, required=True)
     parser.add_argument("--qmp", type=Path, required=True)
+    parser.add_argument("--qmp-journal", type=Path)
+    parser.add_argument("--attempt-id")
+    parser.add_argument("--attempt-journal", type=Path)
+    parser.add_argument("--attempt-serial", type=Path)
     parser.add_argument("--timeout-marker", type=Path, required=True)
     parser.add_argument("--log", type=Path, required=True)
     parser.add_argument("--serial", type=Path)
@@ -35,6 +41,20 @@ def main(argv: list[str] | None = None) -> int:
         command = command[1:]
     if not command:
         parser.error("QEMU command is required after --")
+    if (arguments.attempt_id is None) != (arguments.attempt_journal is None):
+        parser.error("--attempt-id and --attempt-journal must be provided together")
+    attempt = AttemptJournal(arguments.attempt_journal, arguments.attempt_id) \
+        if arguments.attempt_journal is not None else None
+
+    def process_started(process: subprocess.Popen[bytes]) -> None:
+        if attempt is not None:
+            attempt.append(
+                "qemu-started",
+                qemu_process=process_start_identity(process.pid, command),
+                serial=stream_identity(arguments.attempt_serial)
+                if arguments.attempt_serial else {
+                    "status": "unavailable", "reason": "serial-path-not-provided"},
+            )
 
     def interrupted(_signum: int, _frame: object) -> None:
         raise KeyboardInterrupt
@@ -46,7 +66,9 @@ def main(argv: list[str] | None = None) -> int:
         if arguments.serial is None:
             def timeout() -> None:
                 arguments.timeout_marker.touch()
-                quit_qemu(arguments.qmp)
+                quit_qemu(arguments.qmp, journal_path=arguments.qmp_journal,
+                          attempt_id=arguments.attempt_id,
+                          attempt_journal_path=arguments.attempt_journal)
 
             result = common.run_command(
                 command,
@@ -55,10 +77,32 @@ def main(argv: list[str] | None = None) -> int:
                 execution_timeout=arguments.timeout,
                 termination_timeout=5,
                 timeout_handler=timeout,
+                process_started_handler=process_started,
             )
-            return result.exit_code
-        return _run_interactive(arguments, command)
+            status = result.exit_code
+        else:
+            status = _run_interactive(arguments, command, process_started)
+        if attempt is not None:
+            attempt.append(
+                "terminal-observed", qemu_status=status,
+                serial=stream_identity(arguments.attempt_serial, include_hash=True)
+                if arguments.attempt_serial else {
+                    "status": "unavailable", "reason": "serial-path-not-provided"},
+                unique=True,
+            )
+        return status
     except KeyboardInterrupt:
+        if attempt is not None:
+            try:
+                attempt.append(
+                    "terminal-observed", qemu_status=130,
+                    serial=stream_identity(arguments.attempt_serial, include_hash=True)
+                    if arguments.attempt_serial else {
+                        "status": "unavailable", "reason": "serial-path-not-provided"},
+                    unique=True,
+                )
+            except RuntimeError:
+                pass
         return 130
 
 
@@ -125,13 +169,25 @@ def _set_terminal_foreground(fd: int, process_group: int) -> None:
         signal.signal(signal.SIGTTOU, previous)
 
 
-def _run_interactive(arguments: argparse.Namespace, command: list[str]) -> int:
+def _run_interactive(arguments: argparse.Namespace, command: list[str],
+                     process_started: Callable[[subprocess.Popen[bytes]], None]
+                     = lambda _process: None) -> int:
     started = time.monotonic()
     with arguments.log.open("wb") as log:
         process = subprocess.Popen(
             command, cwd=common.REPO_ROOT, stdout=log, stderr=subprocess.STDOUT,
             start_new_session=True,
         )
+        try:
+            process_started(process)
+        except BaseException:
+            process.terminate()
+            try:
+                process.wait(timeout=5)
+            except subprocess.TimeoutExpired:
+                process.kill()
+                process.wait()
+            raise
         try:
             while process.poll() is None:
                 complete, image_base, reason = _complete_envelope(arguments.serial)
@@ -184,14 +240,20 @@ def _run_interactive(arguments: argparse.Namespace, command: list[str]) -> int:
                                         "gdb-exited" if gdb_status == 0 else f"attach-failed-{gdb_status}",
                                     )
                     try:
-                        quit_qemu(arguments.qmp)
+                        quit_qemu(arguments.qmp,
+                                  journal_path=arguments.qmp_journal,
+                                  attempt_id=arguments.attempt_id,
+                                  attempt_journal_path=arguments.attempt_journal)
                     except Exception:
                         process.terminate()
                     break
                 if time.monotonic() - started > arguments.timeout:
                     arguments.timeout_marker.touch()
                     try:
-                        quit_qemu(arguments.qmp)
+                        quit_qemu(arguments.qmp,
+                                  journal_path=arguments.qmp_journal,
+                                  attempt_id=arguments.attempt_id,
+                                  attempt_journal_path=arguments.attempt_journal)
                     except Exception:
                         process.terminate()
                     break

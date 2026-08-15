@@ -87,4 +87,5 @@ def _strip_prefix(line: str) -> str:
 
 
 def classify_debug_exit(status: int) -> str:
-    return {1: "PASS", 3: "FAIL", 7: "PANIC"}.get(status, "UNKNOWN")
+    return {1: "PASS", 3: "FAIL", 7: "PANIC",
+            9: "UART_POLL_EXHAUSTED"}.get(status, "UNKNOWN")

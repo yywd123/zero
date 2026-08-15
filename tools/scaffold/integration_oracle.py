@@ -9,7 +9,6 @@ from pathlib import Path
 
 from dump_decode import DumpDecodeError, decode_dump
 from serial import _strip_prefix
-from integration_manifest import injection_mask
 from structured_kv import StructuredKVError, parse_fields
 
 
@@ -24,7 +23,7 @@ def evaluate(
     expected_test_count: int,
     iterations: int,
     seed: int,
-    inject: int,
+    inject: tuple[str, ...],
     profile: str,
     qemu_smp: int,
 ) -> dict[str, int | str]:
@@ -47,7 +46,7 @@ def evaluate_text(
     expected_test_count: int,
     iterations: int,
     seed: int,
-    inject: int,
+    inject: tuple[str, ...],
     profile: str,
     qemu_smp: int,
 ) -> dict[str, int | str]:
@@ -67,31 +66,36 @@ def evaluate_text(
     completions = [line for line in lines if line.startswith("test: complete ")]
     if len(completions) != 1:
         raise OracleError("requires exactly one test: complete line")
-    tokens = completions[0].split()
-    if len(tokens) != 11 or tokens[:2] != ["test:", "complete"] or tokens[-1] != "PASS":
-        raise OracleError(f"malformed or non-PASS complete line: {completions[0]}")
-    fields = _scalar_fields(tokens[2:-1])
+    fields = _completion_fields(completions[0], "PASS")
     required = {"iterations", "executed", "skipped", "failures", "pages", "cooperative_tlb", "seed", "inject"}
     if fields.keys() != required:
         raise OracleError("completion fields do not match the protocol")
+    actual_inject = fields["inject"]
+    if not isinstance(actual_inject, list):
+        raise OracleError("completion inject field must be an array")
     try:
-        actual_iterations = int(fields["iterations"])
-        executed = int(fields["executed"])
-        skipped = int(fields["skipped"])
-        failures = int(fields["failures"])
-        int(fields["cooperative_tlb"])
-        actual_seed = int(fields["seed"])
-        final_pages_text, separator, start_pages_text = fields["pages"].partition("/")
+        scalar_fields = {
+            key: value for key, value in fields.items() if isinstance(value, str)
+        }
+        if len(scalar_fields) != 7:
+            raise ValueError
+        actual_iterations = int(scalar_fields["iterations"])
+        executed = int(scalar_fields["executed"])
+        skipped = int(scalar_fields["skipped"])
+        failures = int(scalar_fields["failures"])
+        int(scalar_fields["cooperative_tlb"])
+        actual_seed = int(scalar_fields["seed"])
+        final_pages_text, separator, start_pages_text = scalar_fields["pages"].partition("/")
         if not separator:
             raise ValueError
         final_pages = int(final_pages_text)
         start_pages = int(start_pages_text)
-        actual_inject = int(fields["inject"], 16)
     except ValueError as error:
         raise OracleError("completion contains malformed numeric fields") from error
     expected_total = expected_test_count * iterations
     if actual_iterations != iterations or executed + skipped != expected_total \
-            or failures != 0 or final_pages != start_pages or actual_seed != seed or actual_inject != inject:
+            or failures != 0 or final_pages != start_pages or actual_seed != seed \
+            or tuple(actual_inject) != inject:
         raise OracleError(f"completion metadata mismatch: {completions[0]}")
     return {
         "profile": profile,
@@ -127,6 +131,17 @@ def _scalar_fields(tokens: list[str]) -> dict[str, str]:
     return {key: value for key, value in fields.items() if isinstance(value, str)}
 
 
+def _completion_fields(line: str, verdict: str) -> dict[str, str | list[str] | None]:
+    prefix = "test: complete "
+    suffix = f" {verdict}"
+    if not line.startswith(prefix) or not line.endswith(suffix):
+        raise OracleError(f"malformed or non-{verdict} complete line: {line}")
+    try:
+        return parse_fields(line[len(prefix):-len(suffix)])
+    except StructuredKVError as error:
+        raise OracleError("completion contains malformed or duplicate fields") from error
+
+
 def _enabled(name: str, default: bool = False) -> bool:
     return os.environ.get(name, "1" if default else "0") == "1"
 
@@ -148,6 +163,43 @@ def _append_terminal(path: Path, reason: str, runner_status: int) -> None:
     with path.open("a", encoding="utf-8") as stream:
         stream.write(f"exit_reason={reason}\n")
         stream.write(f"runner_exit_status={runner_status}\n")
+
+
+def _complete_envelope(text: str) -> bool:
+    return re.search(
+        r"zero\.dump\.envelope\.v1 begin .*?zero\.dump\.envelope\.v1 end",
+        text, re.DOTALL) is not None
+
+
+def evaluate_fatal_uart_busy(text: str, qemu_status: int,
+        injections: tuple[str, ...]) -> None:
+    if injections != ("fatal-uart-busy",):
+        raise OracleError("fatal UART busy oracle requires its manifest injection")
+    if qemu_status != 9:
+        raise OracleError("fatal UART busy QEMU status does not attest poll exhaustion")
+    if _complete_envelope(text):
+        raise OracleError("fatal UART busy unexpectedly produced a complete envelope")
+    if re.search(r"^test: complete .* PASS\r?$", text, re.MULTILINE) \
+            or re.search(r"zero\.dump\.envelope\.v1 begin .*reason=test-pass(?:\s|$)", text):
+        raise OracleError("fatal UART busy contains guest PASS evidence")
+
+
+def _append_uart_busy_terminal(path: Path) -> None:
+    fields = {
+        "transport_schema": "scaffold.uart-transport.v1",
+        "transport": "uart16550-com1",
+        "transport_fault": "permanent-busy",
+        "transport_outcome": "poll-budget-exhausted",
+        "transport_source": "guest-latch-debug-exit",
+        "terminal_envelope": "not-complete",
+        "watchdog": "not-fired",
+        "diagnostic_verdict": "no-pass",
+        "exit_reason": "uart-failure-bounded",
+        "runner_exit_status": "0",
+    }
+    with path.open("a", encoding="utf-8") as stream:
+        for key, value in fields.items():
+            stream.write(f"{key}={value}\n")
 
 
 def _ring_text(dump: dict[str, object]) -> str:
@@ -176,18 +228,17 @@ def evaluate_failure_text(text: str) -> dict[str, int | str]:
     completions = [line for line in lines if line.startswith("test: complete ")]
     if len(completions) != 1:
         raise OracleError("test-fail terminal dump requires exactly one completion record")
-    tokens = completions[0].split()
-    if len(tokens) != 11 or tokens[:2] != ["test:", "complete"] or tokens[-1] != "FAIL":
-        raise OracleError(f"malformed test-fail completion line: {completions[0]}")
-    fields = _scalar_fields(tokens[2:-1])
+    fields = _completion_fields(completions[0], "FAIL")
     if set(fields) != {"iterations", "executed", "skipped", "failures", "pages",
                        "cooperative_tlb", "seed", "inject"}:
         raise OracleError("test-fail completion fields do not match the protocol")
+    if not isinstance(fields["inject"], list):
+        raise OracleError("test-fail completion inject field must be an array")
     try:
-        executed = int(fields["executed"])
-        skipped = int(fields["skipped"])
-        failures = int(fields["failures"])
-    except ValueError as error:
+        executed = int(str(fields["executed"]))
+        skipped = int(str(fields["skipped"]))
+        failures = int(str(fields["failures"]))
+    except (TypeError, ValueError) as error:
         raise OracleError("test-fail completion contains malformed counts") from error
     if executed <= 0 or skipped < 0 or failures <= 0:
         raise OracleError("test-fail completion does not describe a first failure")
@@ -213,11 +264,15 @@ def evaluate_fatal(text: str, qemu_status: int, trigger: str, panic: str,
         raise OracleError("controlled fatal-stop panic owner is not unique")
     ordered_markers = (
         "zero.dump.envelope.v1 begin ",
+        "zero.dump.boot.v1 ",
         "zero.dump.panic.v1 begin",
         "zero.dump.panic.v1 end",
+        "zero.dump.stop.v1",
+        "zero.dump.capture.v1",
+        "zero.dump.cpus.v1 begin",
+        "zero.dump.cpus.v1 end",
         "zero.dump.stack.v1 begin",
         "zero.dump.stack.v1 end",
-        "zero.dump.stop.v1",
         "zero.dump.ring.v1 begin",
         "zero.dump.ring.v1 end",
         envelope_end,
@@ -251,6 +306,57 @@ def evaluate_fatal(text: str, qemu_status: int, trigger: str, panic: str,
     if stop_fields["status"] != ("complete" if complete else "incomplete"):
         raise OracleError("controlled fatal-stop status contradicts its counters")
 
+    capture_record = _single_record(envelope, "zero.dump.capture.v1 ")
+    capture_fields = _scalar_fields(capture_record.split()[1:])
+    required_capture_fields = {
+        "status", "ready_cpus", "committed_cpus", "targeted_cpus",
+        "targeted_committed", "local_status", "local_source", "local_vector",
+        "local_rip",
+    }
+    if set(capture_fields) != required_capture_fields:
+        raise OracleError("controlled fatal capture fields do not match schema")
+    try:
+        ready_cpus = _hex_field(capture_fields["ready_cpus"])
+        committed_cpus = _hex_field(capture_fields["committed_cpus"])
+        targeted_cpus = _hex_field(capture_fields["targeted_cpus"])
+        targeted_committed = _hex_field(capture_fields["targeted_committed"])
+        local_source = _hex_field(capture_fields["local_source"])
+        local_vector = _hex_field(capture_fields["local_vector"])
+        local_rip = _hex_field(capture_fields["local_rip"])
+    except KeyError as error:
+        raise OracleError("controlled fatal capture count is invalid") from error
+    if capture_fields["status"] != "complete" \
+            or capture_fields["local_status"] != "committed" \
+            or local_source != 3 or local_vector != 0 or local_rip == 0 \
+            or targeted_cpus != targets or targeted_committed != targets \
+            or ready_cpus < targets + 1 or committed_cpus < targets + 1:
+        raise OracleError("controlled fatal capture is incomplete")
+
+    try:
+        decoded = decode_dump(envelope.encode())
+    except DumpDecodeError as error:
+        raise OracleError(f"controlled fatal dump does not decode: {error}") from error
+    cpu_sections = [section for section in decoded["sections"]
+                    if section.get("schema") == "zero.dump.cpus.v1"]
+    if len(cpu_sections) != 1 or cpu_sections[0].get("begin_fields", {}).get("status") != "complete":
+        raise OracleError("controlled fatal CPU records are missing or truncated")
+    cpu_records = cpu_sections[0].get("crash_records")
+    if not isinstance(cpu_records, list):
+        raise OracleError("controlled fatal CPU records did not decode")
+    local_records = [record for record in cpu_records if record.get("local")]
+    targeted_records = [record for record in cpu_records if record.get("targeted")]
+    if len(local_records) != 1 or local_records[0].get("slot_state") != "committed" \
+            or local_records[0].get("source") != 3 or local_records[0].get("vector") != 0 \
+            or int(str(local_records[0].get("rip", "0")), 16) == 0:
+        raise OracleError("controlled fatal local CPU record is not the panic capture")
+    if len(targeted_records) != targets or any(
+            record.get("slot_state") != "committed"
+            or (require_ack and not record.get("acknowledged"))
+            or record.get("source") != 1
+            or record.get("vector") != 2
+            for record in targeted_records):
+        raise OracleError("controlled fatal remote CPU records are incomplete")
+
     ring_record = _single_record(envelope, "zero.dump.ring.v1 begin ")
     ring_fields = _scalar_fields(ring_record.split()[2:])
     required_ring_fields = {
@@ -283,7 +389,7 @@ def evaluate_fatal(text: str, qemu_status: int, trigger: str, panic: str,
     if len(payload) != copied_bytes * 2:
         raise OracleError("controlled fatal ring payload length does not match metadata")
 
-    if "fatal-stop incomplete" in envelope:
+    if require_ack and "fatal-stop incomplete" in envelope:
         raise OracleError("controlled fatal-stop did not stop every target CPU")
     if require_ack:
         if not stop_available or targets == 0 or not complete:
@@ -311,9 +417,18 @@ def main(argv: list[str] | None = None) -> int:
         sys.stdout.buffer.flush()
         if arguments.timeout_marker.is_file():
             _append_terminal(arguments.terminal, "timeout", 1)
-            raise OracleError(f"timed out after {arguments.timeout_seconds}s")
+            print(f"QEMU integration oracle: timed out after "
+                  f"{arguments.timeout_seconds}s", file=sys.stderr)
+            return 1
         data = arguments.serial.read_bytes()
         text = data.decode("utf-8", errors="replace")
+        if _enabled("ZERO_QEMU_EXPECT_FATAL_UART_BUSY"):
+            injections = tuple(filter(None,
+                os.environ.get("ZERO_TEST_INJECT", "").split(",")))
+            evaluate_fatal_uart_busy(text, arguments.qemu_status, injections)
+            _append_uart_busy_terminal(arguments.terminal)
+            print("QEMU fatal UART busy: bounded diagnostic failure, no guest PASS")
+            return 0
         dump = decode_dump(data)
         ring_text = _ring_text(dump)
         sys.stdout.write("\nDecoded kernel ring\n===================\n")
@@ -353,7 +468,7 @@ def main(argv: list[str] | None = None) -> int:
                 expected_test_count=arguments.expected_test_count,
                 iterations=int(os.environ.get("ZERO_TEST_ITERATIONS", "100")),
                 seed=int(seed_text),
-                inject=injection_mask(tuple(filter(None, os.environ.get("ZERO_TEST_INJECT", "").split(",")))),
+                inject=tuple(filter(None, os.environ.get("ZERO_TEST_INJECT", "").split(","))),
                 profile=os.environ.get("ZERO_QEMU_TEST_PROFILE", "active"),
                 qemu_smp=arguments.qemu_smp,
             )

@@ -9,7 +9,7 @@ import sys
 from pathlib import Path
 
 from serial import _strip_prefix
-from dump_schemas import DumpSchemaError, decode_section, scalar_fields
+from dump_schemas import DumpSchemaError, decode_section, scalar_fields, validate_sections
 
 
 class DumpDecodeError(ValueError):
@@ -73,12 +73,13 @@ def decode_dump(data: bytes) -> dict[str, object]:
     index = begin_index + 1
     while index < end_index:
         line = lines[index]
-        if line.startswith("zero.dump.stop.v1 "):
+        if line.startswith(("zero.dump.boot.v1 ", "zero.dump.stop.v1 ",
+                            "zero.dump.capture.v1 ")):
             if active is not None:
                 raise DumpDecodeError("stop record occurs inside another section")
             tokens = line.split()
             sections.append({
-                "schema": "zero.dump.stop.v1",
+                "schema": tokens[0],
                 "fields": _scalar_fields(tokens[1:]),
                 "records": [],
             })
@@ -122,6 +123,10 @@ def decode_dump(data: bytes) -> dict[str, object]:
             decode_section(section)
         except DumpSchemaError as error:
             raise DumpDecodeError(str(error)) from error
+    try:
+        validate_sections(sections, reason_fields.get("reason"))
+    except DumpSchemaError as error:
+        raise DumpDecodeError(str(error)) from error
     return {
         "schema": "zero.dump.v1",
         "reason": reason_fields,
@@ -182,6 +187,22 @@ def format_dump(dump: dict[str, object]) -> str:
                     continue
                 lines.append("  frame:")
                 for key, value in frame.items():
+                    lines.append(f"    {key}: {_display_value(str(value))}")
+        diagnostic_records = section.get("diagnostic_records")
+        if isinstance(diagnostic_records, list):
+            for record in diagnostic_records:
+                if not isinstance(record, dict):
+                    continue
+                lines.append("  diagnostic record:")
+                for key, value in record.items():
+                    lines.append(f"    {key}: {_display_value(str(value))}")
+        crash_records = section.get("crash_records")
+        if isinstance(crash_records, list):
+            for record in crash_records:
+                if not isinstance(record, dict):
+                    continue
+                lines.append("  CPU crash record:")
+                for key, value in record.items():
                     lines.append(f"    {key}: {_display_value(str(value))}")
         records = section.get("records")
         if isinstance(records, list):

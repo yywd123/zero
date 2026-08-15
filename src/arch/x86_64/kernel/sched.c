@@ -1141,7 +1141,7 @@ static struct intr_regs_frame *sched_irq_handler(struct intr_regs_frame *frame,
 	thread_t *current = cpu->current_thread;
 	list_node_t exit_completions;
 	list_init(&exit_completions);
-	INTEGRATION_HOOK_INJECT(TEST_INJECT_SCHED_PREPARE);
+	INTEGRATION_HOOK_INJECT(INTEGRATION_TEST_INJECTION_SCHED_PREPARE);
 	sched_transition(cpu, CPU_SCHED_OUTSIDE, CPU_SCHED_PREPARE);
 	if(reason == SCHED_ENTRY_TIMER) {
 		bool more_expired = false;
@@ -1210,7 +1210,7 @@ static struct intr_regs_frame *sched_irq_handler(struct intr_regs_frame *frame,
 		process_complete_exit_deferred(&exit_completions);
 		struct intr_regs_frame *commit_frame = idle_frame ? idle_frame : frame;
 		sched_validate_commit(cpu, commit_frame);
-		INTEGRATION_HOOK_INJECT(TEST_INJECT_SCHED_COMMIT);
+		INTEGRATION_HOOK_INJECT(INTEGRATION_TEST_INJECTION_SCHED_COMMIT);
 		sched_transition(cpu, CPU_SCHED_PICK, CPU_SCHED_COMMIT);
 		return commit_frame;
 	}
@@ -1248,7 +1248,7 @@ static struct intr_regs_frame *sched_irq_handler(struct intr_regs_frame *frame,
 	ranked_spinlock_release(&sched_lock, irq_flags);
 	process_complete_exit_deferred(&exit_completions);
 	sched_validate_commit(cpu, next_frame);
-	INTEGRATION_HOOK_INJECT(TEST_INJECT_SCHED_COMMIT);
+	INTEGRATION_HOOK_INJECT(INTEGRATION_TEST_INJECTION_SCHED_COMMIT);
 	sched_transition(cpu, CPU_SCHED_PICK, CPU_SCHED_COMMIT);
 	INTEGRATION_HOOK_SCHED_COMMITTED();
 	return next_frame;

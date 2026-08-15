@@ -29,27 +29,26 @@ emergency record 和全核终止路径。
   使用 `x2APIC -> disabled -> xAPIC` 的合法 transition。
 - xAPIC mode 将 MSR APIC base 与 MADT 地址统一，并拒绝不可表示的物理地址和
   大于 255 的 CPU APIC ID。
-- xAPIC ICR delivery-status 有界等待；fatal NMI只向`CPU_STARTED` snapshot中的目标CPU
+- xAPIC ICR delivery-status 有界等待；fatal NMI只向`CPU_DIAG_READY` snapshot中的目标CPU
   逐个定向发送，并在每次写ICR前有界等待，避免命中尚无有效IDT/IST的partial-start CPU。
 
 ### Stable-SMP fatal stop
 
 当前实现已经完成terminal stop基础迁移：fatal state在任何COM1输出前选出唯一owner，
-owner先为`CPU_STARTED` snapshot中的每个远端CPU发布per-CPU target bit，再定向发送NMI；只有
+owner先为`CPU_DIAG_READY` snapshot中的每个远端CPU发布per-CPU target bit，再定向发送NMI；只有
 已被标记的CPU可以通过一次性ACK并停止，非目标NMI不能污染ACK计数。owner完成有界stop等待后
 重新初始化COM1，再输出独立versioned panic/exception/IST、bounded stack、stop及ring section。
 
 在开始逐个启动 AP 前，BSP 发布 NMI stop availability；这只表示 fatal NMI handler/IDT/APIC
 路径可用，不表示所有 AP 已启动。第一个 panic、CPL0 fatal 或 nested fatal 通过原子 CAS
-成为 owner，向其他 CPU 定向发送 NMI；等待目标只统计已经发布 `CPU_STARTED` 的 AP，
+成为 owner，向其他 CPU 定向发送 NMI；等待目标只统计已经发布 `CPU_DIAG_READY` 的 AP，
 远端在NMI/IST入口通过per-CPU CAS至多发布一次ACK，随后只执行`cli; hlt`。owner仅作固定
 上界等待，不取普通锁、不依赖clocksource，也不会因缺失ACK永久挂起；完成stop并重新初始化
 COM1后，缺失ACK输出`fatal-stop incomplete`，否则输出唯一`fatal-stop complete`。
 
-后续目标是在现有唯一owner/target/ACK基础上增加远端静态context保存。当前panic与普通kernel
-exception已经输出image-relative bounded stack trace，terminal reader以commit generation检查并将
-当前bounded ring尽可能完整地按hex编码输出（容量上限32 KiB）；仍需补齐exact build ID、IST完整
-GPR和per-CPU record metadata。
+当前每CPU在ACK/election前保存one-shot crash slot，`cpus.v1`按APIC ID导出最多256个CPU的完整committed
+context并保留missing/active降级证据。panic与普通kernel exception输出image-relative bounded stack trace，
+terminal reader以commit generation检查并将当前bounded ring尽可能完整地按hex编码输出（容量上限32 KiB）。
 COM1失败不得阻止halt。
 
 独立 `make run-qemu-fatal-stop` 以四核受控 panic 验证：

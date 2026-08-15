@@ -11,6 +11,7 @@ production_callers = (
     "src/kernel/process/process.c",
     "src/arch/x86_64/kernel/intr.c",
     "src/arch/x86_64/kernel/sched.c",
+    "src/arch/x86_64/drv/early_serial.c",
 )
 
 for relative in production_callers:
@@ -39,6 +40,7 @@ for marker in (
     "uintptr_t integration_hook_query(",
     "#define INTEGRATION_HOOK_EMIT(event, argument0, argument1) ((void)0)",
     "#define INTEGRATION_HOOK_QUERY(query, argument0, argument1) ((uintptr_t)0)",
+    "#define INTEGRATION_HOOK_FAULT_ENABLED(point)",
 ):
     if marker not in header:
         raise SystemExit(f"integration hook gate: missing {marker!r}")

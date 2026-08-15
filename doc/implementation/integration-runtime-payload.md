@@ -13,7 +13,7 @@ supervisor按manifest启动。
 - integration profile、case catalog和test count不变；
 - guest code仍复制到独立memory object、seal为RX并映射到`0x400000`；
 - smoke resource-domain quota、self capability slot和退出语义不变；
-- 不同iterations、seed、inject mask和profile继续复用同一个kernel artifact；
+- 不同iterations、seed、named injection selection和profile继续复用同一个kernel artifact；
 - production EFI不包含、不读取也不登记该payload。
 
 ## 固定身份与边界

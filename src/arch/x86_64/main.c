@@ -12,6 +12,8 @@
 #include <kernel/device_catalog_bootstrap.h>
 #include <kernel/device_claim_profile_backend.h>
 #include <kernel/boot_dump.h>
+#include <kernel/boot_nonce.h>
+#include <kernel/diagnostic_record.h>
 #ifndef QEMU_INTEGRATION_TEST
 #include <kernel/production_init.h>
 #endif
@@ -96,6 +98,10 @@ restore_interrupts:
 }
 
 [[noreturn]] void kernel_main(void) {
+	x86_boot_nonce_init();
+	diagnostic_record_publish(DIAGNOSTIC_EVENT_BOOT_KERNEL_ENTER, 0,
+		DIAGNOSTIC_RECORD_FLAG_CPU_UNAVAILABLE
+			| DIAGNOSTIC_RECORD_FLAG_TIMESTAMP_UNAVAILABLE, 0, 0, 0, 0);
 	paging_cache_type_init();
 	if(boot_env_complete_bootstrap_address_space(
 			complete_bootstrap_address_space, NULL) != 0)
@@ -120,6 +126,9 @@ restore_interrupts:
 		panic("kernel: boot memory handoff completion failed");
 	slub_init();
 	kmalloc_init();
+	diagnostic_record_publish(DIAGNOSTIC_EVENT_BOOT_MEMORY_READY, 0,
+		DIAGNOSTIC_RECORD_FLAG_CPU_UNAVAILABLE
+			| DIAGNOSTIC_RECORD_FLAG_TIMESTAMP_UNAVAILABLE, 0, 0, 0, 0);
 #ifdef QEMU_INTEGRATION_TEST
 	if(integration_test_manifest_import_boot_payload() != 0)
 		panic("kernel: integration manifest is unavailable or invalid");
@@ -132,6 +141,10 @@ restore_interrupts:
 
 [[noreturn]] static void kernel_main_guarded(const char *load_options) {
 	(void)load_options;
+	diagnostic_record_publish(DIAGNOSTIC_EVENT_BOOT_GUARDED_STACK, 0,
+		DIAGNOSTIC_RECORD_FLAG_CPU_UNAVAILABLE
+			| DIAGNOSTIC_RECORD_FLAG_TIMESTAMP_UNAVAILABLE,
+		bsp_bootstrap_stack.usable_bottom, bsp_bootstrap_stack.usable_top, 0, 0);
 
 	acpi_init();
 	if(boot_env_finalize() != 0)
@@ -146,6 +159,10 @@ restore_interrupts:
 	per_cpu->flags |= CPU_BSP;
 	intr_init();
 	intr_load_idt();
+	cpu_mark_diagnostic_ready();
+	diagnostic_record_publish(DIAGNOSTIC_EVENT_BOOT_BSP_DIAGNOSTIC_READY, 0,
+		DIAGNOSTIC_RECORD_FLAG_TIMESTAMP_UNAVAILABLE,
+		per_cpu->apic_id, 0, 0, 0);
 	paging_init_smp();
 
 	pci_bus_init();
@@ -155,6 +172,9 @@ restore_interrupts:
 	if(uacpi_unlikely_error(acpi_status))
 		panic("kernel: ACPI namespace setup failed: %s",
 			uacpi_status_to_string(acpi_status));
+	diagnostic_record_publish(DIAGNOSTIC_EVENT_BOOT_ACPI_READY, 0,
+		DIAGNOSTIC_RECORD_FLAG_TIMESTAMP_UNAVAILABLE,
+		per_cpu->apic_id, 0, 0, 0);
 
 	show_mem_usage("post acpi_load_namespace");
 
@@ -181,12 +201,21 @@ restore_interrupts:
 	apic_mark_nmi_stop_available();
 	apic_start_timer();
 	cpu_wakeup_all_ap();
+	diagnostic_record_publish(DIAGNOSTIC_EVENT_BOOT_RUNTIME_READY, 0,
+		DIAGNOSTIC_RECORD_FLAG_TIMESTAMP_UNAVAILABLE,
+		per_cpu->apic_id, 0, 0, 0);
 	boot_dump_print();
 
 #ifdef QEMU_INTEGRATION_TEST
 	integration_test_run();
 #else
+	diagnostic_record_publish(DIAGNOSTIC_EVENT_PRODUCTION_INIT_BEGIN, 0,
+		DIAGNOSTIC_RECORD_FLAG_TIMESTAMP_UNAVAILABLE,
+		per_cpu->apic_id, 0, 0, 0);
 	production_init_bootstrap();
+	diagnostic_record_publish(DIAGNOSTIC_EVENT_PRODUCTION_READY, 0,
+		DIAGNOSTIC_RECORD_FLAG_TIMESTAMP_UNAVAILABLE,
+		per_cpu->apic_id, 0, 0, 0);
 #endif
 
 	while(1) {

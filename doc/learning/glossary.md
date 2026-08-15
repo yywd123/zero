@@ -229,8 +229,8 @@
 <dt>marker（精确标记）</dt>
 <dd>serial 里需要精确计数的字符串（如 <code>zero: production init ready</code>）。production smoke 对每个 marker 要求精确次数，COM2/VGA claim 有独立 marker 集。</dd>
 
-<dt>inject mask（注入掩码）</dt>
-<dd>故障注入位图，如 interleaving(mask 7)、phase4 fault、fatal-stop(2147483648)。不同 Gate 的 mask 语义不同，不能把调度 pause 当作真实资源错误。</dd>
+<dt>named injection selection（命名注入选择）</dt>
+<dd>Runtime manifest中的结构化名称数组，例如 <code>inject=[boundary,sched-prepare,sched-commit]</code>。每个名称具有唯一typed ID和consumer；scheduler pause、phase4 coverage hit与fatal fault属于不同domain，数字布局不构成manifest ABI。</dd>
 
 <dt>exact-hash smoke</dt>
 <dd>production smoke 必须对"将被归档的 EFI"的精确 SHA-256 运行，不能拿默认构建路径的产物替代；归档 identity、step result 和 runner receipt 三者 hash 一致才 PASS。</dd>

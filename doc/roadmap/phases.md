@@ -227,7 +227,7 @@ rollback和kernel实现泄漏，因此已经`SUPERSEDED`并物理退役，不提
 ## Phase 6：Async Call、Completion 与 Waitset
 
 当前状态：**implementation and software/QEMU acceptance closed; Storage/Manifest Bootstrap runtime profile、外置payload和
-Ring 3 supervisor spawn slices implemented**。Seed、iterations、injection mask、focused profile和首个smoke payload已脱离kernel
+Ring 3 supervisor spawn slices implemented**。Seed、iterations、named injection selection、focused profile和首个smoke payload已脱离kernel
 artifact；长期运行的用户态COM2 UART service也已完成Device、Waitset、Registry和Supervisor组合闭环。当前仍不是完整硬盘
 VFS、block service或任意userspace文件加载；Phase 7 Stage 1 VT-d deny-all activation虽已部分接入production boot路径，但
 authority、fault语义和evidence Gate尚未闭合，因此仍未验收。Operational graph/Catalog/interrupt前置contract同样尚未完成。接口仍为experimental，

@@ -11,24 +11,19 @@ PROFILES = (
     "active", "active-device-only", "endpoint-only", "wait-operation-only",
     "phase6-waitset", "phase6-call-completion",
 )
-INJECTION_BITS = {
-    "boundary": 1 << 0,
-    "sched-prepare": 1 << 1,
-    "sched-commit": 1 << 2,
-    "ap-partial-start-fatal": 1 << 7,
-    "fatal-stop": 1 << 31,
-    "phase4-resource-child-quota": 1 << 0,
-    "phase4-resource-process-quota": 1 << 1,
-    "phase4-thread-stack": 1 << 2,
-    "phase4-thread-revalidate": 1 << 3,
-    "phase4-thread-cap-install": 1 << 4,
-    "phase4-endpoint-domain": 1 << 5,
-    "phase4-endpoint-owner-bind": 1 << 6,
-    "phase4-endpoint-cap-install": 1 << 7,
-    "phase4-wait-target-death": 1 << 8,
-    "phase4-wait-revoke": 1 << 9,
-}
-ALLOWED_MASK = 0x800001BF
+INJECTIONS = (
+    "boundary",
+    "sched-prepare",
+    "sched-commit",
+    "ap-partial-start-fatal",
+    "fatal-owner-nmi",
+    "fatal-uart-busy",
+    "fatal-stop",
+)
+INJECT_RECORD_PATTERN = re.compile(
+    r"^inject=\[(?:(?:" + "|".join(re.escape(name) for name in INJECTIONS)
+    + r")(?:,(?:" + "|".join(re.escape(name) for name in INJECTIONS) + r"))*)?\]$"
+)
 PAYLOAD_ID = "ring3-smoke-flat-v1"
 PAYLOAD_MAX_SIZE = 64 * 1024
 KEY_PATTERN = re.compile(r"^[A-Za-z0-9_.-]+$")
@@ -36,15 +31,14 @@ SHA256_PATTERN = re.compile(r"^[0-9a-f]{64}$")
 TERMINAL_POLICIES = ("exit", "hang-on-fault")
 
 
-def injection_mask(names: list[str] | tuple[str, ...]) -> int:
-    mask = 0
-    for name in names:
-        if name not in INJECTION_BITS:
+def _validate_injections(names: list[str] | tuple[str, ...]) -> tuple[str, ...]:
+    selection = tuple(names)
+    if len(selection) != len(set(selection)):
+        raise ValueError("integration injection selection contains duplicates")
+    for name in selection:
+        if name not in INJECTIONS:
             raise ValueError(f"unsupported integration injection: {name}")
-        mask |= INJECTION_BITS[name]
-    if mask & ~ALLOWED_MASK:
-        raise ValueError("integration injection selection contains unsupported bits")
-    return mask
+    return selection
 
 
 def _parse_number(name: str, raw: str, maximum: int) -> int:
@@ -68,7 +62,7 @@ def write(output: Path, payload: Path, iterations: int, seed: int,
         raise ValueError("iterations is outside its supported range")
     if terminal_policy not in TERMINAL_POLICIES:
         raise ValueError("terminal policy is unsupported")
-    injection_mask(injections)
+    injections = _validate_injections(injections)
     runtime_payload = payload.read_bytes()
     if not runtime_payload or len(runtime_payload) > PAYLOAD_MAX_SIZE:
         raise ValueError("runtime payload size is outside its supported range")
@@ -86,7 +80,7 @@ def write(output: Path, payload: Path, iterations: int, seed: int,
     output.write_bytes(text)
 
 
-def parse(manifest: bytes, runtime_payload: bytes) -> tuple[int, int, int, str, str, str, int, str]:
+def parse(manifest: bytes, runtime_payload: bytes) -> tuple[int, int, tuple[str, ...], str, str, str, int, str]:
     if not manifest or len(manifest) > 64 * 1024:
         raise ValueError("manifest size is outside its supported range")
     try:
@@ -109,6 +103,8 @@ def parse(manifest: bytes, runtime_payload: bytes) -> tuple[int, int, int, str, 
             raise ValueError("manifest key or value is outside its bounds")
         if key.startswith("cfg."):
             continue
+        if key == "inject" and not INJECT_RECORD_PATTERN.fullmatch(line):
+            raise ValueError("manifest inject is not canonical")
         if key in values or key not in {"profile", "iterations", "seed", "inject", "terminal_policy", "payload_id", "payload_size", "payload_sha256"}:
             raise ValueError(f"manifest key is unsupported or duplicated: {key}")
         values[key] = value
@@ -126,10 +122,7 @@ def parse(manifest: bytes, runtime_payload: bytes) -> tuple[int, int, int, str, 
     inject = values["inject"]
     if not isinstance(inject, list):
         raise ValueError("manifest inject must be an array")
-    names = inject
-    if len(names) != len(set(names)) or any(not name for name in names):
-        raise ValueError("manifest injection selection is malformed")
-    mask = injection_mask(names)
+    injections = _validate_injections(inject)
     scalar_values = {
         key: value for key, value in values.items() if isinstance(value, str)
     }
@@ -147,7 +140,7 @@ def parse(manifest: bytes, runtime_payload: bytes) -> tuple[int, int, int, str, 
         raise ValueError("payload metadata is malformed")
     if len(runtime_payload) != payload_size or hashlib.sha256(runtime_payload).hexdigest() != digest:
         raise ValueError("runtime payload does not match manifest")
-    return iterations, seed, mask, profile, terminal_policy, PAYLOAD_ID, payload_size, digest
+    return iterations, seed, injections, profile, terminal_policy, PAYLOAD_ID, payload_size, digest
 
 
 def main() -> int:

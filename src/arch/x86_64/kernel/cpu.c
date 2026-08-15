@@ -115,6 +115,17 @@ cpu_t *cpu_get_by_apic_id(uint32_t apic_id) {
 	return NULL;
 }
 
+cpu_t *cpu_diagnostic_self(void) {
+	uintptr_t gs_base = io_rdmsr(MSR_GS_BASE);
+	cpu_t *cpu = NULL;
+	list_for_each_entry(cpu, &cpu_list, node) {
+		if((uintptr_t)cpu != gs_base) continue;
+		return (atomic_load(&cpu->flags, ATOMIC_ACQUIRE) & CPU_DIAG_READY)
+			? cpu : NULL;
+	}
+	return NULL;
+}
+
 void cpu_init_self() {
 	cpu_validate_required_features();
 	x86_cache_validate_cpu();
@@ -203,11 +214,19 @@ void cpu_init_self() {
 	debug_msg("cpu: core 0x%x up\n", apic_get_self_id());
 }
 
+void cpu_mark_diagnostic_ready(void) {
+	for(size_t i = 0; i < 3; ++i)
+		if(per_cpu->tss.ist[i] == 0)
+			panic("cpu: diagnostic readiness without IST stack");
+	atomic_fetch_or(&per_cpu->flags, CPU_DIAG_READY, ATOMIC_RELEASE);
+}
+
 void cpu_ap_startup_routine() {
 	cpu_validate_required_features();
 	apic_ap_init();
 	cpu_init_self();
 	intr_load_idt();
+	cpu_mark_diagnostic_ready();
 	sched_init_cpu();
 
 	atomic_store(&AP_PARAM->is_ready, 1, ATOMIC_RELEASE);
@@ -267,7 +286,8 @@ static void cpu_wakeup_ap(cpu_t *cpu) {
 static uint32_t cpu_test_started_aps;
 
 static bool cpu_test_ap_partial_start_enabled(void) {
-	return integration_test_injection_enabled(TEST_INJECT_AP_PARTIAL_START_FATAL);
+	return integration_test_injection_enabled(
+		INTEGRATION_TEST_INJECTION_AP_PARTIAL_START_FATAL);
 }
 
 static void cpu_test_before_ap_start(const cpu_t *cpu) {

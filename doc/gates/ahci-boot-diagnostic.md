@@ -19,13 +19,10 @@ resource claim/revoke、quiesce/remove 和 DMA transaction 生命周期前保持
 
 ## QEMU 定向故障注入
 
-runtime manifest的`inject_mask`字段控制额外故障注入：
-
-- `0x08`：command-table allocation failure；
-- `0x10`：IDENTIFY-buffer allocation failure；
-- `0x20`：写入 `PxCI`、发布 transaction ownership 后强制 timeout。
-- `0x100`：ATAPI/PM skip cleanup 和统一 rollback 都模拟永久 quiesce failure；预期受控
-  fatal-stop，而不是继续执行 integration tests。
+旧`inject_mask` 8/16/32/256 Gate及其Make/shell编排已经退役，当前named manifest registry不包含AHCI injection。
+在QEMU/storage介质提供真实ATA target前，本节不是可执行发布Gate。重建时必须使用唯一named injection ID分别表达
+command-table allocation failure、IDENTIFY-buffer allocation failure、transaction timeout和permanent quiesce failure，
+不得恢复数字mask、共享bit或无consumer注册项；permanent quiesce failure仍预期受控fatal-stop，而不是继续执行integration tests。
 
 每条注入均要求串口出现：
 

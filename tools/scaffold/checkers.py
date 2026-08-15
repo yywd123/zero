@@ -216,6 +216,8 @@ def _production_profile_source(context: CheckContext) -> CheckResult:
         return CheckResult("check-production-profile-source", "ERROR", {}, str(error))
     errors = [token for token in (
         "PRODUCTION_INIT_PROFILE ?= generic", "-production-$(PRODUCTION_INIT_PROFILE)",
+        "PRODUCTION_ACCEPTANCE_COMPLETION ?= 0", "ZERO_PRODUCTION_ACCEPTANCE_COMPLETION",
+        "PRODUCTION_SMOKE_INJECT_MASK ?= 0", "ZERO_PRODUCTION_SMOKE_INJECT_MASK",
         "ZERO_PRODUCTION_DEVICE_ACCEPTANCE", "PRODUCTION_ADAPTER_INJECT_MASK",
     ) if token not in makefile]
     if init.count("#if ZERO_PRODUCTION_DEVICE_ACCEPTANCE") < 3:
@@ -224,6 +226,8 @@ def _production_profile_source(context: CheckContext) -> CheckResult:
         errors.append("q35 child payload is not isolated")
     if "ZERO_PRODUCTION_ADAPTER_INJECT_MASK=0" not in makefile:
         errors.append("adapter injection is not default-off")
+    if "#if ZERO_PRODUCTION_ACCEPTANCE_COMPLETION\n\tprocess_exit(0);" not in init:
+        errors.append("acceptance completion exit is not artifact-isolated")
     errors.extend(profile for profile in ('"generic"', '"device-acceptance"') if profile not in checker)
     return CheckResult("check-production-profile-source", "FAIL" if errors else "PASS", {"errors": errors},
                        None if not errors else "production profile source contract incomplete")
@@ -308,7 +312,7 @@ def _integration_hook_boundary(context: CheckContext) -> CheckResult:
     callers = (
         "src/kernel/syscall.c", "src/kernel/panic.c", "src/kernel/address_space/address_space.c",
         "src/kernel/capability.c", "src/kernel/process/process.c", "src/arch/x86_64/kernel/intr.c",
-        "src/arch/x86_64/kernel/sched.c",
+        "src/arch/x86_64/kernel/sched.c", "src/arch/x86_64/drv/early_serial.c",
     )
     forbidden = (
         "integration_test_inject(", "integration_test_syscall_override(", "integration_test_panic_exit(",
@@ -327,6 +331,7 @@ def _integration_hook_boundary(context: CheckContext) -> CheckResult:
             "#ifdef QEMU_INTEGRATION_TEST", "void integration_hook_emit(", "uintptr_t integration_hook_query(",
             "#define INTEGRATION_HOOK_EMIT(event, argument0, argument1) ((void)0)",
             "#define INTEGRATION_HOOK_QUERY(query, argument0, argument1) ((uintptr_t)0)",
+            "#define INTEGRATION_HOOK_FAULT_ENABLED(point)",
         )
         errors.extend(f"missing {token}" for token in required if token not in header)
         dispatcher = (context.root / "src/integration/hooks.c").read_text()
@@ -578,8 +583,15 @@ def _ap_fatal_entry(context: CheckContext) -> CheckResult:
         "cpu": root / "src/arch/x86_64/kernel/cpu.c", "cpu_header": root / "include/arch/x86_64/kernel/cpu.h",
         "apic": root / "src/arch/x86_64/kernel/apic.c", "paging": root / "src/arch/x86_64/kernel/paging.c",
         "intr_c": root / "src/arch/x86_64/kernel/intr.c", "fatal_dump": root / "src/arch/x86_64/kernel/fatal_dump.c",
+        "fatal_capture": root / "src/arch/x86_64/kernel/fatal_capture.c",
+        "boot_nonce": root / "src/arch/x86_64/kernel/boot_nonce.c",
         "panic": root / "src/kernel/panic.c", "log": root / "src/kernel/log.c",
         "serial": root / "src/arch/x86_64/drv/early_serial.c", "makefile": root / "Makefile",
+        "diagnostic": root / "src/kernel/diagnostic_record.c",
+        "diagnostic_header": root / "include/kernel/diagnostic_record.h",
+        "vtd": root / "src/arch/x86_64/kernel/vtd.c",
+        "main": root / "src/arch/x86_64/main.c",
+        "dump_schemas": root / "tools/scaffold/dump_schemas.py",
     }
     try:
         text = {name: path.read_text() for name, path in paths.items()}
@@ -607,10 +619,22 @@ def _ap_fatal_entry(context: CheckContext) -> CheckResult:
                   ("*pte = (*pte | PAGE_RW) & ~PAGE_NX;", "*pte &= ~(PAGE_RW | PAGE_NX);",
                    "paging_tlb_shootdown_kernel(AP_BOOTSTRAP_PADDR);", "paging_tlb_shootdown_kernel(vmem_higher_half(AP_BOOTSTRAP_PADDR));")
                   if token not in text["paging"])
-    errors.extend("fatal GS normalization missing" for token in ("FATAL_NORMALIZE_GS 8", "FATAL_NORMALIZE_GS 16") if token not in text["intr"])
+    entry_begin = text["intr"].find(".macro FATAL_IST_ENTRY")
+    entry_end = text["intr"].find(".endm", entry_begin)
+    entry = text["intr"][entry_begin:entry_end]
+    save = entry.find("\tFATAL_SAVE_GPRS")
+    normalize = entry.find("\tFATAL_NORMALIZE_GS", save)
+    guard = entry.find("%gs:CPU_FATAL_IST_ACTIVE_OFFSET", normalize)
+    fatal_call = entry.find("\tcall arch_fatal_ist_entry", guard)
+    if min(save, normalize, guard, fatal_call) < 0 or not save < normalize < guard < fatal_call:
+        errors.append("capture-before-C IST entry missing")
+    if "FATAL_RESTORE_GPRS" not in text["intr"] or "iretq" not in text["intr"]:
+        errors.append("resumable owner NMI path missing")
     if "io_wrmsr(MSR_GS_BASE, 0);" not in cpu:
         errors.append("user GS zero invariant missing")
-    errors.extend(f"per-CPU {field} state missing" for field in ("fatal_stop_targeted", "fatal_stop_acknowledged") if field not in text["cpu_header"])
+    errors.extend(f"per-CPU {field} state missing" for field in
+                  ("fatal_stop_targeted", "fatal_stop_acknowledged", "fatal_ist_active", "crash_slot")
+                  if field not in text["cpu_header"])
     if "early_serial" in text["apic"]:
         errors.append("APIC stop path writes serial")
     errors.extend(f"missing fatal state {state}" for state in ("APIC_FATAL_STOP_PREPARING", "APIC_FATAL_STOP_STOPPING", "APIC_FATAL_STOP_TERMINAL") if state not in text["apic"])
@@ -618,21 +642,106 @@ def _ap_fatal_entry(context: CheckContext) -> CheckResult:
         stop, seize = source.find("apic_fatal_stop_others()"), source.find("early_serial_terminal_seize()")
         if stop < 0 or seize < 0 or stop > seize:
             errors.append(f"{label} serial seizure precedes CPU stop")
+    ist_capture = text["intr_c"].find("x86_crash_capture_ist(")
+    ist_ack = text["intr_c"].find("apic_fatal_stop_acknowledge()", ist_capture)
+    ist_stop = text["intr_c"].find("fatal_begin()", ist_capture)
+    if min(ist_capture, ist_ack, ist_stop) < 0 or not ist_capture < ist_ack < ist_stop:
+        errors.append("IST capture does not precede ACK/election")
+    exception_capture = text["intr_c"].find("x86_crash_capture_exception(")
+    exception_stop = text["intr_c"].find("fatal_begin()", exception_capture)
+    if min(exception_capture, exception_stop) < 0 or exception_capture > exception_stop:
+        errors.append("exception capture does not precede election")
+    panic_capture = text["panic"].find("x86_crash_capture_panic(")
+    panic_stop = text["panic"].find("apic_fatal_stop_others()", panic_capture)
+    if min(panic_capture, panic_stop) < 0 or panic_capture > panic_stop:
+        errors.append("panic capture does not precede election")
+    if "CPU_DIAG_READY" not in text["apic"] or "CPU_STARTED" in text["apic"]:
+        errors.append("fatal stop targets are not diagnostic-ready CPUs")
+    for source, label in ((text["cpu"], "AP"), (text["main"], "BSP")):
+        if "intr_load_idt();\n\tcpu_mark_diagnostic_ready();" not in source:
+            errors.append(f"{label} diagnostic readiness precedes IDT")
+    if "apic_fatal_stop_owner_is_self" not in text["apic"] or "fatal_stop_owner" not in text["apic"]:
+        errors.append("resumable terminal owner identity missing")
     if "void early_serial_terminal_seize(void)" not in text["serial"]:
         errors.append("terminal COM1 seizure missing")
     errors.extend(f"missing dump schema {schema}" for schema in
-                  ("zero.dump.envelope.v1", "zero.dump.stack.v1", "zero.dump.stop.v1", "zero.dump.ring.v1") if schema not in text["fatal_dump"])
+                   ("zero.dump.envelope.v1", "zero.dump.stack.v1", "zero.dump.stop.v1", "zero.dump.ring.v1",
+                    "zero.dump.boot.v1", "zero.dump.sidecar.v1", "zero.dump.capture.v1",
+                    "zero.dump.cpus.v1") if schema not in text["fatal_dump"])
     for schema, source in (("zero.dump.panic.v1", text["panic"]), ("zero.dump.exception.v1", text["intr_c"]), ("zero.dump.ist.v1", text["intr_c"])):
         if schema not in source:
             errors.append(f"missing dump schema {schema}")
     errors.extend("fatal-safe ring snapshot missing" for token in ("log_fatal_snapshot_tail", "log_commit_generation") if token not in text["log"])
+    errors.extend(f"sidecar wire contract missing {token}" for token in
+                  ("zero.dump.sidecar.v1 begin status=ok first_sequence=", '" arg0="', '" integrity="')
+                  if token not in text["fatal_dump"])
+    if "zero.dump.sidecar.v1" not in text["dump_schemas"] or "decode_sidecar" not in text["dump_schemas"]:
+        errors.append("sidecar strict decoder missing")
+    if '"zero.dump.capture.v1": decode_capture' not in text["dump_schemas"]:
+        errors.append("strict capture decoder is not registered")
+    if '"zero.dump.cpus.v1": decode_cpus' not in text["dump_schemas"]:
+        errors.append("strict per-CPU decoder is not registered")
+    if '"zero.dump.boot.v1": decode_boot' not in text["dump_schemas"]:
+        errors.append("strict boot nonce decoder is not registered")
+    if '"zero.dump.production.v1": decode_production' not in text["dump_schemas"]:
+        errors.append("strict production completion decoder is not registered")
+    errors.extend(f"boot nonce contract missing {token}" for token in
+                  ("BOOT_NONCE_ATTEMPTS_PER_WORD 16", "rdseed", "rdrand",
+                   "BOOT_NONCE_COMMITTED_AVAILABLE", "__ATOMIC_RELEASE")
+                  if token not in text["boot_nonce"])
+    if any(token in text["boot_nonce"] for token in
+           ("rdtsc", "g_load_option", "apic_id", "host_boot_id")):
+        errors.append("boot nonce uses a forbidden identity or pseudo-entropy source")
+    if "x86_boot_nonce_init();" not in text["main"] \
+            or "x86_boot_nonce_snapshot(&nonce);" not in text["fatal_dump"]:
+        errors.append("boot nonce is not initialized once and exported by fatal dump")
+    errors.extend("dump-wide UART budget missing" for token in
+                  ("SERIAL_DUMP_BYTE_LIMIT", "SERIAL_DUMP_POLL_LIMIT",
+                   "serial_dump_budget.polls_remaining--",
+                   "EARLY_SERIAL_EMERGENCY_POLL_BUDGET_EXHAUSTED")
+                  if token not in text["serial"])
+    errors.extend("UART busy injection seam missing" for token in
+                  ("INTEGRATION_TEST_INJECTION_FATAL_UART_BUSY", "INTEGRATION_HOOK_FAULT_ENABLED(",
+                   "serial_dump_budget.force_busy", "!serial_dump_budget.force_busy")
+                  if token not in text["serial"])
+    errors.extend("early serial directly depends on integration implementation" for token in
+                  ("integration_test_runtime_config(", "integration_test_injection_enabled(",
+                   "integration_hook_query(") if token in text["serial"])
+    if "SERIAL_TX_SPIN_LIMIT" in text["serial"]:
+        errors.append("per-write UART budget remains")
     if "atomic_store(&log_buf[head]" not in text["log"] or "atomic_load(&log_buf[" not in text["log"]:
         errors.append("ring bytes are not atomically sampled")
     errors.extend(f"restricted flags missing for {obj}" for obj in
-                  ("kernel/intr.c.o", "kernel/apic.c.o", "kernel/fatal_dump.c.o", "drv/early_serial.c.o", "src/kernel/panic.c.o", "src/kernel/log.c.o")
+                  ("kernel/intr.c.o", "kernel/apic.c.o", "kernel/fatal_dump.c.o", "kernel/fatal_capture.c.o",
+                   "drv/early_serial.c.o", "src/kernel/panic.c.o",
+                   "src/kernel/log.c.o", "src/kernel/diagnostic_record.c.o")
                   if obj not in text["makefile"])
     if "-mgeneral-regs-only" not in text["makefile"] or "filter-out -flto" not in text["makefile"]:
         errors.append("fatal C closure is not restricted")
+    diagnostic = text["diagnostic"]
+    errors.extend(f"diagnostic publisher uses forbidden dependency {token}" for token in
+                  ("clocksource", "printk", "early_serial", "kmalloc", "spinlock") if token in diagnostic)
+    errors.extend(f"diagnostic fixed-slot contract missing {token}" for token in
+                  ("DIAGNOSTIC_RECORD_CAPACITY", "begin_commit", "end_commit", "diagnostic_record_integrity")
+                  if token not in diagnostic + text["diagnostic_header"])
+    capacity = re.search(r"#define DIAGNOSTIC_RECORD_CAPACITY (\d+)U", text["diagnostic_header"])
+    decoder_capacity = re.search(r"next_sequence > (\d+)", text["dump_schemas"])
+    if capacity is None or decoder_capacity is None or capacity.group(1) != decoder_capacity.group(1):
+        errors.append("sidecar producer and decoder capacity mismatch")
+    errors.extend(f"boot diagnostic event missing {event}" for event in
+                  ("DIAGNOSTIC_EVENT_BOOT_KERNEL_ENTER", "DIAGNOSTIC_EVENT_BOOT_MEMORY_READY",
+                   "DIAGNOSTIC_EVENT_BOOT_GUARDED_STACK", "DIAGNOSTIC_EVENT_BOOT_BSP_DIAGNOSTIC_READY",
+                   "DIAGNOSTIC_EVENT_BOOT_ACPI_READY", "DIAGNOSTIC_EVENT_BOOT_RUNTIME_READY",
+                   "DIAGNOSTIC_EVENT_PRODUCTION_INIT_BEGIN", "DIAGNOSTIC_EVENT_PRODUCTION_READY")
+                  if event not in text["main"])
+    errors.extend(f"VT-d diagnostic event missing {event}" for event in
+                  ("DIAGNOSTIC_EVENT_VTD_ACTIVATION_BEGIN", "DIAGNOSTIC_EVENT_VTD_PREFLIGHT_COMPLETE",
+                   "DIAGNOSTIC_EVENT_VTD_TABLES_PUBLISHED", "DIAGNOSTIC_EVENT_VTD_FAULT_READY",
+                   "DIAGNOSTIC_EVENT_VTD_ROOT_COMMITTED", "DIAGNOSTIC_EVENT_VTD_POLL_BEGIN",
+                   "DIAGNOSTIC_EVENT_VTD_POLL_COMPLETE", "DIAGNOSTIC_EVENT_VTD_TRANSLATION_COMMAND",
+                   "DIAGNOSTIC_EVENT_VTD_ACTIVE", "DIAGNOSTIC_EVENT_VTD_FAILED") if event not in text["vtd"])
+    if "iterations < VTD_POLL_MAX_ITERATIONS" not in text["vtd"] or "VTD_POLL_TIMEOUT_NS" not in text["vtd"]:
+        errors.append("VT-d poll does not have independent time and iteration bounds")
     return CheckResult("check-ap-fatal-entry-source", "FAIL" if errors else "PASS", {"errors": errors},
                        None if not errors else "; ".join(errors))
 
@@ -827,7 +936,7 @@ def _test_manifest_source(context: CheckContext) -> CheckResult:
             source = path.read_text(encoding="utf-8")
             if any(token in source for token in ("QEMU_TEST_SEED", "QEMU_TEST_ITERATIONS", "QEMU_TEST_INJECT_MASK", "QEMU_ACTIVE_DEVICE_ONLY", "QEMU_ENDPOINT_ONLY", "QEMU_WAIT_OPERATION_ONLY", "QEMU_WAITSET_ONLY", "QEMU_CALL_COMPLETION_ONLY")):
                 errors.append(f"runtime test value remains compile-time in {path.relative_to(root)}")
-    for source, token in ((text["common"], "integration_test_runtime_config"), (text["hooks"], "integration_test_runtime_config"), (text["cpu"], "integration_test_injection_enabled")):
+    for source, token in ((text["common"], "integration_test_runtime_config"), (text["hooks"], "integration_test_injection_enabled"), (text["cpu"], "integration_test_injection_enabled")):
         require(source, token, f"runtime configuration owner missing {token}")
     if re.search(r"\bring3_smoke(?!_supervisor)\b", text["container"]):
         errors.append("runtime smoke payload returned to kernel container")

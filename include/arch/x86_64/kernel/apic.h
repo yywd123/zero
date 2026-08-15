@@ -59,7 +59,7 @@ void apic_ipi_broadcast_excluding_self(uint8_t vector);
 /*
  * BSP 的 IDT/IST/scheduler 初始化完成后启用 fatal stop 基础设施；这不表示所有 AP
  * 已经完成启动。emergency 路径不取普通锁、不依赖 clocksource；第一个调用者只向
- * 已发布 CPU_STARTED 的其他 CPU 定向发送 NMI。
+ * 已发布 CPU_DIAG_READY 的其他 CPU 定向发送 NMI。
  */
 void apic_mark_nmi_stop_available(void);
 typedef struct {
@@ -71,6 +71,7 @@ typedef struct {
 } apic_fatal_stop_result_t;
 
 bool apic_fatal_stop_acknowledge(void);
+bool apic_fatal_stop_owner_is_self(void);
 apic_fatal_stop_result_t apic_fatal_stop_others(void);
 
 uint32_t apic_get_self_id(void);

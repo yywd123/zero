@@ -4,6 +4,8 @@
 `doc/implementation/storage-runtime-mainline.md`及对应Gate为准；长期架构边界以`doc/roadmap/`专题和
 `doc/roadmap/microkernel-boundary-audit.md`为准；VT-d阶段1的冻结契约以
 `doc/implementation/vtd-deny-all-activation.md`为准。
+Silent boot、structured ring、diagnostic NMI与production completion的冻结契约见
+`doc/implementation/silent-boot-diagnostics.md`。
 
 全局微内核边界审计见`doc/roadmap/microkernel-boundary-audit.md`。该审计不是实现进度，但其BLOCKER
 必须在相关ABI扩展或promotion前完成contract reset；不得以当前代码方便、减少userspace round trip或已有
@@ -63,19 +65,40 @@
   第二批已增加独立versioned envelope/panic/exception/IST/stack/stop/ring section、panic与普通
   exception的bounded frame-pointer trace，以及基于odd/even commit generation的32 KiB bounded
   byte-ring可用内容；payload以hex编码避免delimiter注入，并使用原子byte access覆盖stop不完整时的
-  并发writer。剩余项为exact build ID、IST完整GPR、per-CPU committed record ring及drop/gap、
-  其他CPU静态context、UART busy注入和最终用户态kernel-log-read ABI。
+  并发writer。后续包已补齐per-CPU完整context、dump-wide UART budget、永久busy注入和typed不完整stream receipt；
+  该主线剩余项为最终用户态kernel-log-read ABI及旧`ring.v1` shadow删除条件。
 - 迁移integration与production oracle，普通PASS、boot dump和ready marker不得继续依赖kernel
   COM1输出；fatal COM1 dump、用户态UART输出、kernel-log reader和target completion必须成为
   可区分的证据通道。
   QEMU integration已改为typed terminal finish：测试到达pass/fail终点后由唯一owner停止其他CPU、
   接管COM1并输出`test-pass`/`test-fail` envelope及有界完整ring，Scaffold oracle从terminal dump
-  解码ring后验证completion和required marker。production EFI ready smoke尚未接入同等kernel-owned
-  terminal finish，当前仍是迁移剩余项，不得继续依赖COM1上的正常marker。当前最小failure迁移
-  已确定：production init的`fail()`通过现有`DEBUG_WRITE`写ring后`process_exit()`，kernel识别
-  不可替代bootstrap init的首次退出并直接`panic`，由统一panic terminal dump接管COM1；runner
-  发现typed envelope后QMP收尾并保留dump。成功路径仍是常驻init，待completion contract冻结后再迁移。
-  完整迁移时机与前置契约见`doc/roadmap/testing.md`第8.1节。
+  解码ring后验证completion和required marker。production EFI ready smoke的独立acceptance-completion
+  artifact也已接入：shipping init保持常驻；只有隔离变体在最后ready assertion后`process_exit(0)`，kernel
+  在首次退出线性化中消费一次性authority并输出`reason=production-acceptance`、strict
+  `zero.dump.production.v1`、stop及ring。runner不再轮询live marker，只接受完整decoded completion，随后
+  使用普通QMP quit收尾；generic、device-acceptance及VT-d deny-all focused QEMU均已通过。非零退出仍进入
+  production-root panic terminal dump。首个init fail、kernel fatal、COM2 payload mismatch、QMP quit unknown/no-replay
+  和shipping timeout证据矩阵已由隔离Debug/Release focused profiles验证；`expected_outcome`现为strict production receipt
+  contract并与terminal reason交叉验证。剩余项是deadline NMI，完整判据见`doc/roadmap/testing.md`第8.1节。
+- 按`doc/implementation/silent-boot-diagnostics.md`分阶段实现silent boot诊断。第一包的256-slot append-only structured
+  sidecar、boot/production/VT-d progress、fatal shadow export、strict decoder和独立poll iteration budget已实现；第二包的per-CPU
+  one-shot crash slot、capture-before-ACK/election、`CPU_DIAG_READY` targeting、bounded `capture.v1`及terminal-owner NMI返回也已实现，
+  并有SMP4、owner self-NMI和partial-AP x2APIC/xAPIC QEMU证据。第三包的dump-wide UART byte/poll/record/frame budget与strict
+  `cpus.v1`完整per-CPU capture serialization也已实现；第四包已完成永久UART busy fault injection、Debug/Release bounded-exit Gate
+  和`diagnostic_verdict=no-pass` typed host receipt。可靠QMP package 5a也已完成：bounded connect/reconnect、strict greeting与
+  capability negotiation、attempt-scoped command ID、matching response、event/mismatch retention、`accepted/rejected/unknown/unavailable`
+  outcome、side-effect command no-replay、durable `scaffold.qmp-journal.v1`及hash-bound atomic receipt publication均已接入现有
+  integration/production QMP owner。Package 5b的attempt identity基础也已接入：transaction-owned UUID、build/artifact/RunSpec identity、
+  QEMU host boot ID/PID/start ticks/executable identity、serial final offset/hash及QMP socket identity统一写入durable
+  `scaffold.attempt-journal.v1`并由receipt绑定。NMI前diagnostic intent也已实现：connected attempt-bound QMP session先原子发布
+  one-shot token、QMP command ID和pre-command serial observation，再发送`inject-nmi`；capture严格交叉验证attempt、QMP和serial relation，
+  不把该observation夸大为精确因果ordering；intent一经发布
+  Debug verdict永久禁止PASS。Guest boot nonce也已实现：kernel entry一次性尝试bounded `RDSEED`，失败后完整回退bounded `RDRAND`，
+  两者不可用时明确提交`unavailable`；fatal envelope中的strict `zero.dump.boot.v1`由Scaffold绑定到attempt UUID。默认、禁用RDSEED及
+  同时禁用RDSEED/RDRAND的QEMU路径均已验证，独立boot不会复用nonce。独立production acceptance completion
+  及其失败证据矩阵已完成，Production deadline NMI尚未启用。下一步评估deadline NMI。
+  后续必须保持PASS只来自diagnostic intent前的guest
+  completion；guest NMI evidence只声明`architectural-nmi/origin=unknown`，QMP来源只由host receipt记录。
 
 ### Device graph、firmware provider与builtin driver清理
 
@@ -128,6 +151,10 @@ implementation contract仍待后续冻结。不得继续扩展现有`device_t`�
 
 ### Scaffold plan与事务编排
 
+- **配置权威约束**：Scaffold不得在Python backend中写死OVMF、QEMU或其他宿主工具路径；统一由`scaffold.toml`的
+  `[runtime]`默认值及profile override解析，执行、identity查询和receipt必须使用同一resolved值。后续发现新的宿主环境
+  常量时先进入typed config，不增加Python fallback literal。
+
 状态：Release编排迁移已完成；统一plan graph的进一步泛化、typed日志和长期缓存策略尚未完成。
 
 - 强制长期边界：日常开发仅使用Make完成基本编译/链接/打包、简单构建变体、简单运行和手动调试；Make不承担自动测试矩阵、复杂故障注入、自动PASS/FAIL判定、测试证据归档或release验收。Python Scaffold明确定位为自动测试框架，独占自动测试的host侧配置、计划、运行、判断、日志、证据和receipt；只有BuildTransaction内部的BuildBackend可以受控调用Make，Check/Debug/Release/Image不得直接或间接调用Make或项目脚本。Debug需要artifact时只能声明并解析BuildTransaction依赖，不能在Debug backend内自行触发Make。guest C/NASM保留target语义oracle。
@@ -137,7 +164,12 @@ implementation contract仍待后续冻结。不得继续扩展现有`device_t`�
 - 实现`dependency_resolver`：显式解析`debug -> build -> artifact -> manifest/staging -> runner -> evidence`，不复制Make源码依赖。
 - 让Debug profile支持`ensure/reuse/never` build策略、精确BuildResult匹配和stale artifact拒绝。
 - 将当前硬编码debug profile迁移到TOML，支持runtime manifest和多seed/iterations/focused-profile矩阵，而不扩大Build Variant。
-- 当前integration RunSpec已由TOML提供profile、iterations、seed、inject mask、expected test count和QEMU/oracle配置；active、active-device、endpoint、wait-operation、phase6 waitset/call-completion及3个fatal-stop Debug profiles均已登记。Python helper已接管测试boot media、QEMU进程组、timeout/QMP、serial settle、completion/fatal协议和业务oracle；runner只保留source ESP snapshot和最终readback。
+- 当前integration RunSpec已由TOML提供profile、iterations、seed、named `inject` array、expected test count和QEMU/oracle配置；active、active-device、endpoint、wait-operation、phase6 waitset/call-completion及3个fatal-stop Debug profiles均已登记。Python helper已接管测试boot media、QEMU进程组、timeout/QMP、serial settle、completion/fatal协议和业务oracle；runner只保留source ESP snapshot和最终readback。
+- **Named manifest injection normalization任务包**：实现迁移已完成，仍需随当前dirty主线完成clean full milestone publication后从本文件移除；在该publication完成前不得新增injection、重建AHCI fault Gate或冻结runtime manifest schema。当前七个manifest injection均有唯一typed ID；Host保留原始有序selection，Guest一次解析为bounded typed set，completion/boot dump/oracle/receipt统一使用`inject=[name,...]`。
+  - 已删除phase4 coverage alias、无consumer注册项、raw fatal-stop bit、mask反向展开和runtime/evidence `inject_mask`；scheduler interleaving、phase4 coverage hit和fatal fault injection现为独立domain。
+  - Host/Guest均拒绝duplicate、unknown、removed phase4 alias、quoted/whitespace/trailing-comma非canonical数组；active manifest与payload副本由receipt重新解析并逐字段核对。
+  - `fatal-owner-nmi`已有Release profile和milestone step；Debug/Release interleaving、fatal、partial-AP、UART-busy与typed receipt回归已通过。
+  - 剩余完成判据仅为clean tree上的full milestone receipt及对应commit publication；AHCI在具备真实ATA target后只以新named injection和DebugSpec重建，不恢复旧数字Gate。
 - ReleaseSpec已禁止raw command并完成Host Debug、GCC/Clang Debug/Release Build、integration artifact、全部QEMU profile、generic/q35 ProductionArtifactSet、exact-hash smoke和strict runner receipt迁移。旧Make release composites、shell matrix、archive脚本与`milestone-snapshot`已删除。
 - 2026-08-09 dirty-tree全图acceptance当时除SMP8外均PASS；后续已确认SMP8根因为
   `boot_env_begin()`在EFI栈上的约164 KiB自动对象并完成修复，TCG SMP1/2/4/8、KVM SMP8及

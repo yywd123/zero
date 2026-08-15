@@ -112,7 +112,7 @@ static inline uintptr_t interrupt_frame_stack_pointer(
 }
 
 void intr_load_idt(void);
-[[noreturn]] void arch_fatal_ist_entry(uint64_t vector, uint64_t error_code,
-	const uint64_t *hardware_frame);
+void arch_fatal_ist_entry(uint64_t vector, uint64_t error_code,
+	const uint64_t *hardware_frame, const struct regs_block *regs);
 
 #endif

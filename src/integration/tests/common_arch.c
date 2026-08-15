@@ -58,8 +58,8 @@ incbin_extern(ring3_smoke_supervisor);
 static memory_object_t *test_map_control_page(process_t *process,
 	volatile uint64_t **out_words);
 
-[[noreturn]] void integration_test_panic_exit(void) {
-	integration_test_qemu_backend.panic_exit();
+[[noreturn]] void integration_test_panic_exit(uintptr_t transport_status) {
+	integration_test_qemu_backend.panic_exit(transport_status);
 	__builtin_unreachable();
 }
 
@@ -261,8 +261,12 @@ static int64_t wait_for_process_dead(process_t *process) {
 		address_space_state_load(&process->address_space),
 		atomic_load(&process->thread_count, ATOMIC_ACQUIRE),
 		atomic_load(&process->live_thread_count, ATOMIC_ACQUIRE));
+	char injections[INTEGRATION_TEST_INJECTION_FORMAT_MAX];
+	if(!integration_test_injections_format(&g_test_environment.injections,
+			injections, sizeof(injections)))
+		panic("test: failed to format injections");
 	printk("test: replay iter=%u index=%u test=%s order=%x seed=%u "
-		"inject=%x inject_seq=%lu\n",
+		"inject=%s inject_seq=%lu\n",
 		atomic_load(&g_test_environment.progress.current_iteration,
 			ATOMIC_ACQUIRE),
 		atomic_load(&g_test_environment.progress.current_test_index,
@@ -271,7 +275,7 @@ static int64_t wait_for_process_dead(process_t *process) {
 			? g_test_environment.progress.current_test_name : "none",
 		atomic_load(&g_test_environment.progress.current_order_hash,
 			ATOMIC_ACQUIRE),
-		g_test_environment.seed, g_test_environment.inject_mask,
+		g_test_environment.seed, injections,
 		atomic_load(&g_inject_sequence, ATOMIC_ACQUIRE));
 	cpu_t *cpu = NULL;
 	list_for_each_entry(cpu, &cpu_list, node) {
@@ -479,14 +483,14 @@ memory_object_t *integration_test_platform_map_control_page(process_t *process,
 	return test_map_control_page(process, out_words);
 }
 
-void integration_test_inject(uint32_t point) {
+void integration_test_inject(integration_test_injection_id_t id) {
 	const integration_test_runtime_config_t *config =
 		integration_test_runtime_config();
-	if(!config || !(config->inject_mask & point)) return;
+	if(!config || !integration_test_injection_enabled(id)) return;
 	uint64_t sequence = atomic_fetch_add(
 		&g_inject_sequence, 1, ATOMIC_RELAXED);
 	uint64_t value = sequence ^ ((uint64_t)config->seed << 32)
-		^ ((uint64_t)point << 16) ^ per_cpu->apic_id;
+		^ ((uint64_t)(id + 1) << 16) ^ per_cpu->apic_id;
 	value ^= value >> 30;
 	value *= 0xbf58476d1ce4e5b9ULL;
 	value ^= value >> 27;
@@ -503,7 +507,7 @@ uint32_t qemu_test_phase4_fault_hits(void) {
 }
 
 static void integration_test_inject_boundary(void) {
-	integration_test_inject(TEST_INJECT_BOUNDARY);
+	integration_test_inject(INTEGRATION_TEST_INJECTION_BOUNDARY);
 }
 
 [[noreturn]] void integration_test_common_arch_run(void) {
@@ -534,7 +538,12 @@ static void integration_test_inject_boundary(void) {
 		integration_test_runtime_config();
 	if(!runtime_config)
 		panic("test: runtime manifest is unavailable");
-	if(runtime_config->inject_mask & 0x80000000U) {
+	if(integration_test_injection_enabled(
+			INTEGRATION_TEST_INJECTION_FATAL_UART_BUSY)) {
+		printk("test: triggering fatal UART busy probe cpus=%u\n", online_cpus);
+		panic("test: fatal UART busy probe");
+	}
+	if(integration_test_injection_enabled(INTEGRATION_TEST_INJECTION_FATAL_STOP)) {
 		printk("test: triggering fatal-stop probe cpus=%u\n", online_cpus);
 		panic("test: fatal-stop probe");
 	}
@@ -543,14 +552,18 @@ static void integration_test_inject_boundary(void) {
 		.profile = integration_test_catalog_selected_profile(),
 		.iterations = runtime_config->iterations,
 		.seed = runtime_config->seed,
-		.inject_mask = runtime_config->inject_mask,
+		.injections = runtime_config->injections,
 		.online_cpus = online_cpus,
 	};
 	integration_test_environment_install(&g_test_environment);
+	char injections[INTEGRATION_TEST_INJECTION_FORMAT_MAX];
+	if(!integration_test_injections_format(&g_test_environment.injections,
+			injections, sizeof(injections)))
+		panic("test: failed to format injections");
 	printk("boot_dump.v1 guest.test backend=%s profile=%s iterations=%u "
-		"seed=%u inject=%x\n", g_test_environment.backend->name,
+		"seed=%u inject=%s\n", g_test_environment.backend->name,
 		g_test_environment.profile->name, g_test_environment.iterations,
-		g_test_environment.seed, g_test_environment.inject_mask);
+		g_test_environment.seed, injections);
 
 	integration_test_runner_config_t config = {
 		.environment = &g_test_environment,

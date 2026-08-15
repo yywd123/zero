@@ -11,6 +11,7 @@ def fail(message: str) -> None:
 
 
 header = (ROOT / "include/integration/manifest.h").read_text(encoding="utf-8")
+hook_header = (ROOT / "include/kernel/integration_test.h").read_text(encoding="utf-8")
 efi = (ROOT / "src/arch/x86_64/boot/efi/environment.c").read_text(encoding="utf-8")
 makefile = (ROOT / "Makefile").read_text(encoding="utf-8")
 runner = (ROOT / "tools/scaffold/integration_runner.py").read_text(encoding="utf-8")
@@ -52,14 +53,37 @@ def require_qemu_integration_only(source: str, symbols: tuple[str, ...]) -> None
 
 for required in (
     "INTEGRATION_TEST_MANIFEST_MAX_ITERATIONS",
+    "integration_test_injection_set_t",
     "integration_test_profile_id",
     "integration_test_runtime_config_t",
 ):
     if required not in header:
         fail(f"manifest header lost required contract: {required}")
+if "integration_test_injection_id" not in hook_header:
+    fail("kernel integration hook header lost typed injection ID contract")
 if any(forbidden in header for forbidden in (
-        "MANIFEST_MAGIC", "MANIFEST_VERSION", "manifest_header")):
+        "MANIFEST_MAGIC", "MANIFEST_VERSION", "manifest_header",
+        "inject_mask", "INTEGRATION_TEST_ALLOWED_INJECT_MASK")):
     fail("fixed binary manifest contract returned")
+for injection_id in (
+        "BOUNDARY", "SCHED_PREPARE", "SCHED_COMMIT", "AP_PARTIAL_START_FATAL",
+        "FATAL_OWNER_NMI", "FATAL_UART_BUSY", "FATAL_STOP"):
+    if f"INTEGRATION_TEST_INJECTION_{injection_id}" not in hook_header:
+        fail(f"typed integration injection ID missing: {injection_id}")
+for injection_name in (
+        '"boundary"', '"sched-prepare"', '"sched-commit"',
+        '"ap-partial-start-fatal"', '"fatal-owner-nmi"',
+        '"fatal-uart-busy"', '"fatal-stop"'):
+    if injection_name not in manifest:
+        fail(f"canonical integration injection name missing: {injection_name}")
+if "phase4-" in manifest:
+    fail("phase4 fault bitmap names returned to manifest parsing")
+for path in (ROOT / "include", ROOT / "src", ROOT / "unittests"):
+    for source_path in path.rglob("*"):
+        if source_path.is_file() and source_path.suffix in {".c", ".h", ".S", ".nasm"}:
+            source = source_path.read_text(encoding="utf-8")
+            if "inject_mask" in source or "INTEGRATION_TEST_ALLOWED_INJECT_MASK" in source:
+                fail(f"legacy integration injection mask remains in {source_path.relative_to(ROOT)}")
 for required in (
     "EFI_SIMPLE_FILE_SYSTEM_PROTOCOL_GUID",
     "integration_manifest_path",
@@ -150,7 +174,7 @@ for path in (ROOT / "src").rglob("*"):
                 "QEMU_CALL_COMPLETION_ONLY")):
             fail(f"runtime test value remains compile-time in {path.relative_to(ROOT)}")
 for source, required in ((common, "integration_test_runtime_config"),
-                         (hooks, "integration_test_runtime_config"),
+                         (hooks, "integration_test_injection_enabled"),
                          (cpu, "integration_test_injection_enabled")):
     if required not in source:
         fail("integration runtime configuration is not consumed by all owners")

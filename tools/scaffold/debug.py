@@ -4,6 +4,7 @@ import os
 import secrets
 import shutil
 import argparse
+import uuid
 from pathlib import Path
 
 from capture import capture_evidence
@@ -21,11 +22,13 @@ import conditions
 
 DEBUG_ENV_KEYS = (
     "BUILD_MODE", "CC", "OVMF_PATH", "PRODUCTION_INIT_PROFILE",
+    "SCAFFOLD_ATTEMPT_UUID", "SCAFFOLD_BUILD_IDENTITY",
     "ZERO_QEMU_ACCEL", "ZERO_QEMU_CPU", "ZERO_QEMU_SMP", "ZERO_QEMU_TIMEOUT",
     "ZERO_TEST_SEED", "ZERO_TEST_ITERATIONS", "ZERO_TEST_INJECT",
     "ZERO_QEMU_TEST_PROFILE", "ZERO_QEMU_TERMINAL_POLICY", "ZERO_QEMU_EXPECTED_TEST_COUNT",
+    "ZERO_QEMU_EXPECT_FATAL_UART_BUSY",
     "ZERO_PRODUCTION_ADAPTER_REGRESSION", "ZERO_PRODUCTION_REQUIRE_DMAR_TOPOLOGY",
-    "ZERO_PRODUCTION_REQUIRE_VTD_DENY_ALL",
+    "ZERO_PRODUCTION_REQUIRE_VTD_DENY_ALL", "ZERO_PRODUCTION_EXPECT",
 )
 
 def register_cli_argparser(subcommands) -> None:
@@ -113,7 +116,8 @@ def _run_backend(
         if run_spec is None or efi is None or symbols is None:
             raise OSError("integration backend requires a RunSpec, EFI, and symbols artifact")
         return integration_runner.run_internal(
-            ovmf=common.REPO_ROOT / str(profile.get("ovmf_path", "./OVMF_CODE_4M.fd")),
+            qemu_path=str(profile["qemu_path"]),
+            ovmf=common.REPO_ROOT / str(profile["ovmf_path"]),
             source_esp=private_esp,
             efi=efi,
             expected_test_count=int(run_spec["discovered_test_count"]),
@@ -126,7 +130,8 @@ def _run_backend(
         if efi is None:
             raise OSError("production backend requires an EFI artifact")
         return production_runner.run_internal(
-            ovmf=common.REPO_ROOT / str(profile.get("ovmf_path", "./OVMF_CODE_4M.fd")),
+            qemu_path=str(profile["qemu_path"]),
+            ovmf=common.REPO_ROOT / str(profile["ovmf_path"]),
             efi=efi,
             expected_hash=common.sha256_file(efi),
             profile=str(environment.get("PRODUCTION_INIT_PROFILE", "generic")),
@@ -223,6 +228,8 @@ def run(argument : argparse.Namespace) -> int:
     command: list[str] = []
     private_esp = result_dir / "esp"
     environment = common.controlled_environment()
+    if build_identity is not None:
+        environment["SCAFFOLD_BUILD_IDENTITY"] = build_identity
     profile_environment = debug_profile.get("environment", {})
     if isinstance(profile_environment, dict):
         environment.update({str(key): str(value) for key, value in profile_environment.items()})
@@ -238,6 +245,8 @@ def run(argument : argparse.Namespace) -> int:
             "ZERO_QEMU_SMP": str(run_spec["qemu_smp"]),
             "ZERO_QEMU_TIMEOUT": str(run_spec["qemu_timeout_seconds"]),
             "ZERO_QEMU_EXPECT_FATAL_STOP": "1" if run_spec["oracle_kind"] == "fatal-stop" else "0",
+            "ZERO_QEMU_EXPECT_FATAL_UART_BUSY": "1"
+                if run_spec["oracle_kind"] == "fatal-uart-busy" else "0",
             "ZERO_QEMU_FATAL_TRIGGER": str(run_spec["fatal_trigger"]),
             "ZERO_QEMU_FATAL_PANIC": str(run_spec["fatal_panic"]),
             "ZERO_QEMU_REQUIRE_FATAL_ACK": "1" if run_spec["require_fatal_ack"] else "0",
@@ -247,6 +256,11 @@ def run(argument : argparse.Namespace) -> int:
     if run_spec_identity:
         environment["SCAFFOLD_RUN_SPEC_IDENTITY"] = run_spec_identity
         environment["SCAFFOLD_PYTHON_ORACLE"] = "1"
+    elif not is_host:
+        environment["SCAFFOLD_RUN_SPEC_IDENTITY"] = config.profile_identity(
+            "debug", profile)
+    if not is_host:
+        environment["SCAFFOLD_ATTEMPT_UUID"] = str(uuid.uuid4())
     prepare_manifest = None
     is_integration = debug_profile.get("kind") == "integration"
     if is_integration and isinstance(run_spec, dict):
@@ -289,7 +303,7 @@ def run(argument : argparse.Namespace) -> int:
         except (OSError, ValueError) as error:
             print(f"debug: RunSpec manifest preparation failed: {error}")
             return 1
-        ovmf_path = str(debug_profile.get("ovmf_path", "./OVMF_CODE_4M.fd"))
+        ovmf_path = str(debug_profile["ovmf_path"])
         ovmf = common.REPO_ROOT / ovmf_path
         if not ovmf.is_file():
             print(f"debug: OVMF artifact is missing: {ovmf_path}")
@@ -341,7 +355,7 @@ def run(argument : argparse.Namespace) -> int:
         if efi is None or symbols is None:
             print("debug: BuildResult lacks required production artifact roles")
             return 1
-        ovmf_path = str(debug_profile.get("ovmf_path", "./OVMF_CODE_4M.fd"))
+        ovmf_path = str(debug_profile["ovmf_path"])
         ovmf = common.REPO_ROOT / ovmf_path
         if not ovmf.is_file():
             print(f"debug: OVMF artifact is missing: {ovmf_path}")
@@ -481,15 +495,18 @@ def run(argument : argparse.Namespace) -> int:
         }]
     preserved = (evidence_dir / "preservation-complete").is_file()
     runner_timed_out = bool(capture and capture["runner_timed_out"])
+    diagnostic_tainted = bool(
+        capture and isinstance(capture.get("diagnostic_intent"), dict)
+        and capture["diagnostic_intent"].get("status") == "issued")
     identity_error = command_result.exit_code == 0 and capture is None and not is_host
     condition_error = any(item["status"] in ("ERROR", "SKIP") and item.get("required", True) for item in condition_results)
     condition_failure = any(item["status"] == "FAIL" for item in condition_results)
     status = (
         "ERROR" if identity_error
         or condition_error
-        else "FAIL" if condition_failure
-        else "PASS" if command_result.exit_code == 0
         else "TIMEOUT" if command_result.timed_out or runner_timed_out
+        else "FAIL" if condition_failure or diagnostic_tainted
+        else "PASS" if command_result.exit_code == 0
         else "FAIL"
     )
     manifest.update(

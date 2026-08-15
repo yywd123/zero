@@ -3,14 +3,16 @@
 #include <stdbool.h>
 #include <stdint.h>
 
+#include <integration/manifest.h>
+
 struct intr_regs_frame;
 struct address_space;
 struct process;
 struct thread;
 
 bool integration_test_wait_syscall_override(struct intr_regs_frame *frame);
-void integration_test_inject(uint32_t point);
-[[noreturn]] void integration_test_panic_exit(void);
+void integration_test_inject(integration_test_injection_id_t id);
+[[noreturn]] void integration_test_panic_exit(uintptr_t transport_status);
 void integration_test_wait_formal_callback(bool dependency);
 void integration_test_scheduler_commit(void);
 void integration_test_address_space_last_release(void);

@@ -8,6 +8,10 @@
 Scaffold可以在自动测试内部调用Make产生测试artifact，但这不改变两者边界：Make是日常开发使用的基本构建与手动调试入口，
 Scaffold是自动测试框架。Scaffold不得反向成为日常开发必须经过的包装层。
 
+Scaffold Python代码不得把固件位置、hypervisor executable、设备节点或外部工具路径作为隐藏常量。自动运行所需的
+环境相关路径必须由`scaffold.toml`声明，profile可以覆盖全局runtime默认值；执行argv、tool identity和receipt必须使用
+同一个resolved配置值。当前QEMU与OVMF权威配置位于`[runtime].qemu_path`和`[runtime].ovmf_path`。
+
 ## 快速入门
 
 先按任务选择入口，不需要先理解后文的事务模型和schema。
@@ -263,7 +267,7 @@ RunSpec -> private manifest prepare -> Scaffold Session staging -> Session readb
 增量依赖逻辑、不生成任意shell规则。generated fragment是临时派生产物，必须纳入plan identity和清理策略。
 
 Build Variant与Run Variant分离：architecture、personality、compiler、debug/release和编译feature影响Build；seed、iterations、
-injection mask、focused profile、runtime manifest和QEMU参数属于Run。一个canonical artifact应能承载多个runtime manifest和独立证据。
+named injection selection、focused profile、runtime manifest和QEMU参数属于Run。一个canonical artifact应能承载多个runtime manifest和独立证据。
 
 Python generator只用于受控的动态矩阵、runtime manifest、profile expansion和artifact metadata生成。generator输入输出必须明确、
 有界、可hash且可复现，不得成为隐式Make或任意shell执行入口。
@@ -547,7 +551,7 @@ Build默认不写manifest、build log或Scaffold result；后续如需审计某�
 
 ### 2.1 Artifact与运行参数边界
 
-当前Make已从`OBJ_VARIANT`移除seed、iterations、injection mask和focused profile，并由runtime manifest提供这些值。
+当前Make已从`OBJ_VARIANT`移除seed、iterations、named injection selection和focused profile，并由runtime manifest提供这些值。
 Device V1 regression build variant也已退役。Scaffold为每次integration debug创建私有ESP staging目录，不应继续为
 运行输入增加新的build profile。
 
@@ -561,7 +565,7 @@ canonical kernel artifact
 ```
 
 architecture、production/integration personality、debug/release和compiler validation matrix保持构建边界。seed、
-iterations、injection mask和focused profile选择已经迁移；test dataset和userspace test program仍应迁移到运行时manifest。
+iterations、named injection selection和focused profile选择已经迁移；test dataset和userspace test program仍应迁移到运行时manifest。
 
 Build事务不启动QEMU、不解释测试结果。需要artifact的LTO、release artifact、integration artifact和reproducibility
 验证由Scaffold Build validation registry编排；Make只负责产生声明的构建产物和依赖，不再提供validation target。

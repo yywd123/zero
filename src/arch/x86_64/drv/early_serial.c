@@ -1,6 +1,7 @@
 #include <drv/early_serial.h>
 
 #include <kernel/io.h>
+#include <kernel/integration_test.h>
 
 #include <stdint.h>
 
@@ -23,13 +24,23 @@
 #define MODEMCTL_REQUEST_TO_SEND BIT(1)
 
 #define LINE_STATUS_ABLE_TO_Tx BIT(5)
-#define SERIAL_TX_SPIN_LIMIT 100000U
+#define SERIAL_DUMP_BYTE_LIMIT (384U * 1024U)
+#define SERIAL_DUMP_POLL_LIMIT (2U * 1024U * 1024U)
 
 #define SERIAL_PORT 0x3f8
 #define SERIAL_BAUDRATE 115200
 
 static_assert((115200 / SERIAL_BAUDRATE) != 0);
 static_assert((115200 / SERIAL_BAUDRATE) <= UINT16_MAX);
+
+typedef struct serial_dump_budget {
+	uint32_t bytes_remaining;
+	uint32_t polls_remaining;
+	early_serial_emergency_status_t status;
+	bool force_busy;
+} serial_dump_budget_t;
+
+static serial_dump_budget_t serial_dump_budget;
 
 static void serial_configure(void) {
 	uint32_t divisor = 115200 / SERIAL_BAUDRATE;
@@ -46,24 +57,50 @@ static void serial_configure(void) {
 }
 
 void early_serial_terminal_seize(void) {
+	serial_dump_budget = (serial_dump_budget_t) {
+		.bytes_remaining = SERIAL_DUMP_BYTE_LIMIT,
+		.polls_remaining = SERIAL_DUMP_POLL_LIMIT,
+		.force_busy = INTEGRATION_HOOK_FAULT_ENABLED(
+			INTEGRATION_TEST_INJECTION_FATAL_UART_BUSY),
+	};
 	serial_configure();
 }
 
-static bool serial_write_byte_with_budget(uint8_t byte, uint32_t *budget_spins) {
-	while((io_read8(SERIAL_PORT + REG_LINE_STATUS) & LINE_STATUS_ABLE_TO_Tx) == 0) {
-		if(*budget_spins == 0) return false;
-		--*budget_spins;
+static bool serial_write_byte_with_budget(uint8_t byte) {
+	if(serial_dump_budget.status != EARLY_SERIAL_EMERGENCY_READY) return false;
+	if(serial_dump_budget.bytes_remaining == 0) {
+		serial_dump_budget.status =
+			EARLY_SERIAL_EMERGENCY_BYTE_BUDGET_EXHAUSTED;
+		return false;
+	}
+	while(1) {
+		if(serial_dump_budget.polls_remaining == 0) {
+			serial_dump_budget.status =
+				EARLY_SERIAL_EMERGENCY_POLL_BUDGET_EXHAUSTED;
+			return false;
+		}
+		serial_dump_budget.polls_remaining--;
+		if(!serial_dump_budget.force_busy
+				&& (io_read8(SERIAL_PORT + REG_LINE_STATUS)
+					& LINE_STATUS_ABLE_TO_Tx))
+			break;
 		asm volatile("pause");
 	}
 	io_write8(SERIAL_PORT, byte);
+	serial_dump_budget.bytes_remaining--;
 	return true;
 }
 
-void early_serial_emergency_write(const char *data, size_t length) {
-	if(!data) return;
-	uint32_t spins = SERIAL_TX_SPIN_LIMIT;
+bool early_serial_emergency_write(const char *data, size_t length) {
+	if(!data || serial_dump_budget.status != EARLY_SERIAL_EMERGENCY_READY)
+		return false;
 	for(size_t i = 0; i < length; i++) {
-		if(data[i] == '\n' && !serial_write_byte_with_budget('\r', &spins)) return;
-		if(!serial_write_byte_with_budget((uint8_t)data[i], &spins)) return;
+		if(data[i] == '\n' && !serial_write_byte_with_budget('\r')) return false;
+		if(!serial_write_byte_with_budget((uint8_t)data[i])) return false;
 	}
+	return true;
+}
+
+early_serial_emergency_status_t early_serial_emergency_status(void) {
+	return serial_dump_budget.status;
 }

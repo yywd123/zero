@@ -5,6 +5,7 @@
 #define CPU_ENABLED BIT(0)
 #define CPU_ONLINE BIT(1)
 #define CPU_STARTED BIT(2)
+#define CPU_DIAG_READY BIT(3)
 #define CPU_BSP BIT(63)
 #define CPU_USABLE_FLAGS (CPU_ENABLED | CPU_ONLINE)
 
@@ -26,6 +27,7 @@
 #define CPU_USER_RETURN_ADDRESS_SPACE_OFFSET 96
 #define CPU_USER_FS_BASE_OFFSET 104
 #define CPU_SCHED_TRANSITION_STAGE_OFFSET 436
+#define CPU_FATAL_IST_ACTIVE_OFFSET 1628
 #define ADDRESS_SPACE_ACTIVE_REFS_OFFSET 0
 #define ADDRESS_SPACE_USER_RETURN_GATE_OFFSET 4
 
@@ -45,6 +47,7 @@
 
 #ifndef __ASSEMBLER__
 
+#include <kernel/fatal_capture.h>
 #include <utils/list.h>
 #include <utils/atomic.h>
 #include <kernel/paging.h>
@@ -141,6 +144,8 @@ typedef struct cpu_t {
 	volatile uint32_t user_copy_state;
 	volatile uint32_t fatal_stop_targeted;
 	volatile uint32_t fatal_stop_acknowledged;
+	volatile uint32_t fatal_ist_active;
+	x86_crash_slot_t crash_slot;
 } cpu_t;
 
 typedef struct {
@@ -215,6 +220,8 @@ static_assert(offsetof(cpu_t, user_return_address_space)
 static_assert(offsetof(cpu_t, user_fs_base) == CPU_USER_FS_BASE_OFFSET);
 static_assert(offsetof(cpu_t, sched_transition_stage)
 	== CPU_SCHED_TRANSITION_STAGE_OFFSET);
+static_assert(offsetof(cpu_t, fatal_ist_active)
+	== CPU_FATAL_IST_ACTIVE_OFFSET);
 
 #define per_cpu                                                                \
 	({                                                                           \
@@ -227,8 +234,10 @@ static_assert(offsetof(cpu_t, sched_transition_stage)
 
 void cpu_register(uint32_t apic_id, uint32_t acpi_id, uint64_t flags);
 cpu_t *cpu_get_by_apic_id(uint32_t apic_id);
+cpu_t *cpu_diagnostic_self(void);
 void cpu_validate_required_features(void);
 void cpu_init_self(void);
+void cpu_mark_diagnostic_ready(void);
 void cpu_wakeup_all_ap(void);
 extern list_node_t cpu_list;
 

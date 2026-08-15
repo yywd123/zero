@@ -16,6 +16,17 @@ typedef struct integration_test_runtime_state {
 static integration_test_runtime_state_t g_runtime_state;
 static bool g_runtime_state_ready;
 
+static const char *const injection_names[INTEGRATION_TEST_INJECTION_COUNT] = {
+	[INTEGRATION_TEST_INJECTION_BOUNDARY] = "boundary",
+	[INTEGRATION_TEST_INJECTION_SCHED_PREPARE] = "sched-prepare",
+	[INTEGRATION_TEST_INJECTION_SCHED_COMMIT] = "sched-commit",
+	[INTEGRATION_TEST_INJECTION_AP_PARTIAL_START_FATAL] =
+		"ap-partial-start-fatal",
+	[INTEGRATION_TEST_INJECTION_FATAL_OWNER_NMI] = "fatal-owner-nmi",
+	[INTEGRATION_TEST_INJECTION_FATAL_UART_BUSY] = "fatal-uart-busy",
+	[INTEGRATION_TEST_INJECTION_FATAL_STOP] = "fatal-stop",
+};
+
 #ifdef ZERO_HOST_TEST
 #define TEST_MANIFEST_PHYSICAL MEM_4K
 #define TEST_PAYLOAD_PHYSICAL (2 * MEM_4K)
@@ -134,56 +145,39 @@ static int manifest_parse_terminal_policy(const boot_cmdline_kv_t *record,
 }
 
 static int manifest_parse_injection(const boot_cmdline_kv_t *record,
-
-		uint32_t *mask) {
-	static const struct {
-		const char *name;
-		uint32_t bit;
-	} injections[] = {
-		{ "boundary", BIT(0) },
-		{ "sched-prepare", BIT(1) },
-		{ "sched-commit", BIT(2) },
-		{ "ap-partial-start-fatal", BIT(7) },
-		{ "fatal-stop", BIT(31) },
-		{ "phase4-resource-child-quota", BIT(0) },
-		{ "phase4-resource-process-quota", BIT(1) },
-		{ "phase4-thread-stack", BIT(2) },
-		{ "phase4-thread-revalidate", BIT(3) },
-		{ "phase4-thread-cap-install", BIT(4) },
-		{ "phase4-endpoint-domain", BIT(5) },
-		{ "phase4-endpoint-owner-bind", BIT(6) },
-		{ "phase4-endpoint-cap-install", BIT(7) },
-		{ "phase4-wait-target-death", BIT(8) },
-		{ "phase4-wait-revoke", BIT(9) },
-	};
+		integration_test_injection_set_t *injections) {
+	if(record->value[-1] != '=') return -EINVAL;
 	if(record->value_length < 2 || record->value[0] != '['
 			|| record->value[record->value_length - 1] != ']') return -EINVAL;
 	if(record->value_length == 2) {
-		*mask = 0;
+		injections->count = 0;
 		return 0;
 	}
+	if(record->value[record->value_length - 2] == ',') return -EINVAL;
 	size_t start = 1;
 	size_t limit = record->value_length - 1;
-	uint32_t result = 0;
 	while(start < limit) {
 		size_t end = start;
 		while(end < limit && record->value[end] != ',') ++end;
 		if(end == start) return -EINVAL;
-		bool found = false;
-		for(size_t index = 0; index < sizeof(injections) / sizeof(injections[0]); ++index) {
-			size_t length = strlen(injections[index].name);
+		integration_test_injection_id_t found = INTEGRATION_TEST_INJECTION_COUNT;
+		for(size_t index = 0; index < INTEGRATION_TEST_INJECTION_COUNT; ++index) {
+			size_t length = strlen(injection_names[index]);
 			if(length == end - start
-					&& memcmp(record->value + start, injections[index].name, length) == 0) {
-				if(result & injections[index].bit) return -EINVAL;
-				result |= injections[index].bit;
-				found = true;
+					&& memcmp(record->value + start, injection_names[index], length) == 0) {
+				found = (integration_test_injection_id_t)index;
 				break;
 			}
 		}
-		if(!found) return -EINVAL;
+		if(found == INTEGRATION_TEST_INJECTION_COUNT
+				|| injections->count == INTEGRATION_TEST_INJECTION_COUNT)
+			return -EINVAL;
+		for(size_t index = 0; index < injections->count; ++index) {
+			if(injections->items[index] == found) return -EINVAL;
+		}
+		injections->items[injections->count++] = found;
 		start = end < limit ? end + 1 : end;
 	}
-	*mask = result;
 	return 0;
 }
 
@@ -237,7 +231,7 @@ int integration_test_manifest_import_boot_payload(void) {
 			have_seed = true;
 		} else if(manifest_key_is(&record, "inject")) {
 			if(have_inject || manifest_parse_injection(&record,
-					&candidate.config.inject_mask) != 0) return -EINVAL;
+					&candidate.config.injections) != 0) return -EINVAL;
 			have_inject = true;
 		} else if(manifest_key_is(&record, "profile")) {
 			if(have_profile
@@ -276,8 +270,6 @@ int integration_test_manifest_import_boot_payload(void) {
 			|| !have_profile || !have_terminal_policy || !have_payload_id || !have_payload_size
 			|| !have_payload_sha256)
 		return -EINVAL;
-	if(candidate.config.inject_mask & ~INTEGRATION_TEST_ALLOWED_INJECT_MASK)
-		return -EINVAL;
 	boot_payload_view_t runtime_view;
 #ifdef ZERO_HOST_TEST
 	if(g_test_backend_active) {
@@ -311,10 +303,49 @@ const void *integration_test_runtime_payload(size_t *out_length) {
 	return g_runtime_state.payload;
 }
 
-bool integration_test_injection_enabled(uint32_t mask) {
+bool integration_test_injection_enabled(integration_test_injection_id_t id) {
 	const integration_test_runtime_config_t *config =
 		integration_test_runtime_config();
-	return config && (config->inject_mask & mask) != 0;
+	if(!config || (uint32_t)id >= INTEGRATION_TEST_INJECTION_COUNT) return false;
+	for(size_t index = 0; index < config->injections.count; ++index) {
+		if(config->injections.items[index] == id) return true;
+	}
+	return false;
+}
+
+bool integration_test_injections_format(
+		const integration_test_injection_set_t *injections,
+		char *buffer, size_t capacity) {
+	if(!buffer || capacity == 0) return false;
+	buffer[0] = '\0';
+	if(!injections || injections->count > INTEGRATION_TEST_INJECTION_COUNT)
+		return false;
+	size_t used = 0;
+#define APPEND_BYTE(value) do { \
+	if(used + 1 >= capacity) { buffer[0] = '\0'; return false; } \
+	buffer[used++] = (value); \
+} while(0)
+	APPEND_BYTE('[');
+	for(size_t index = 0; index < injections->count; ++index) {
+		integration_test_injection_id_t id = injections->items[index];
+		if((uint32_t)id >= INTEGRATION_TEST_INJECTION_COUNT) {
+			buffer[0] = '\0';
+			return false;
+		}
+		for(size_t previous = 0; previous < index; ++previous) {
+			if(injections->items[previous] == id) {
+				buffer[0] = '\0';
+				return false;
+			}
+		}
+		if(index != 0) APPEND_BYTE(',');
+		const char *name = injection_names[id];
+		while(*name) APPEND_BYTE(*name++);
+	}
+	APPEND_BYTE(']');
+	buffer[used] = '\0';
+#undef APPEND_BYTE
+	return true;
 }
 
 #ifdef ZERO_HOST_TEST

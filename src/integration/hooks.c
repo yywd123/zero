@@ -2,13 +2,20 @@
 #include <integration/manifest.h>
 
 #include <kernel/integration_test.h>
+#include <kernel/apic.h>
+#include <kernel/cpu.h>
+#include <kernel/log.h>
+
+#include <utils/atomic.h>
+
+static volatile uint32_t fatal_owner_nmi_handled;
 
 void integration_hook_emit(integration_hook_event_t event,
 		uintptr_t argument0, uintptr_t argument1) {
 	(void)argument1;
 	switch(event) {
 		case INTEGRATION_HOOK_EVENT_INJECT:
-			integration_test_inject((uint32_t)argument0);
+			integration_test_inject((integration_test_injection_id_t)argument0);
 			break;
 		case INTEGRATION_HOOK_EVENT_SCHED_COMMITTED:
 			integration_test_scheduler_commit();
@@ -23,8 +30,22 @@ void integration_hook_emit(integration_hook_event_t event,
 		case INTEGRATION_HOOK_EVENT_INTERRUPT_POST_EOI:
 			integration_test_device_interrupt_eoi((uint8_t)argument0);
 			break;
+		case INTEGRATION_HOOK_EVENT_FATAL_OWNER_READY:
+			if(integration_test_injection_enabled(
+					INTEGRATION_TEST_INJECTION_FATAL_OWNER_NMI)) {
+				atomic_store(&fatal_owner_nmi_handled, 0, ATOMIC_RELEASE);
+				printk("test: injecting fatal owner NMI\n");
+				apic_ipi_send(per_cpu->apic_id, IPI_NMI, 0);
+				while(!atomic_load(&fatal_owner_nmi_handled, ATOMIC_ACQUIRE))
+					asm volatile("pause");
+				printk("test: fatal owner NMI returned\n");
+			}
+			break;
+		case INTEGRATION_HOOK_EVENT_FATAL_OWNER_NMI_HANDLED:
+			atomic_store(&fatal_owner_nmi_handled, 1, ATOMIC_RELEASE);
+			break;
 		case INTEGRATION_HOOK_EVENT_PANIC_EXIT:
-			integration_test_panic_exit();
+			integration_test_panic_exit(argument0);
 		default:
 			break;
 	}
@@ -40,8 +61,8 @@ uintptr_t integration_hook_query(integration_hook_query_t query,
 			return integration_test_thread_fault((uint32_t)argument0,
 				(struct process *)argument1);
 		case INTEGRATION_HOOK_QUERY_FAULT_ENABLED:
-			return integration_test_runtime_config()->inject_mask
-				& (uint32_t)argument0;
+			return integration_test_injection_enabled(
+				(integration_test_injection_id_t)argument0);
 		default:
 			return 0;
 	}

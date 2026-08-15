@@ -88,10 +88,14 @@ static size_t flatten_profile(const integration_test_profile_t *profile,
 	size_t test_count = flatten_profile(profile, base_queue,
 		sizeof(base_queue) / sizeof(base_queue[0]));
 	uint64_t start_pages = buddy_allocated_pages();
+	char injections[INTEGRATION_TEST_INJECTION_FORMAT_MAX];
+	if(!integration_test_injections_format(&environment->injections,
+			injections, sizeof(injections)))
+		panic("test: failed to format injections");
 	printk("test: running %u iterations (start=%lu pages, %zu tests, cpus=%u "
-		"seed=%u inject=%x)\n", environment->iterations, start_pages,
+		"seed=%u inject=%s)\n", environment->iterations, start_pages,
 		test_count, environment->online_cpus, environment->seed,
-		environment->inject_mask);
+		injections);
 
 	uint32_t total_failures = 0;
 	uint32_t total_executed = 0;
@@ -127,15 +131,15 @@ static size_t flatten_profile(const integration_test_profile_t *profile,
 			if(result == 0 && !reclaimed) result = -ENOMEM;
 			if(result != 0) {
 				total_failures++;
-				printk("  [FAIL] iter=%u test=%s result=%ld seed=%u inject=%x\n",
+				printk("  [FAIL] iter=%u test=%s result=%ld seed=%u inject=%s\n",
 					iteration, test->name, result, environment->seed,
-					environment->inject_mask);
+					injections);
 				printk("test: complete iterations=%u executed=%u skipped=%u failures=%u "
-					"pages=%lu/%lu cooperative_tlb=%lu seed=%u inject=%x FAIL\n",
+					"pages=%lu/%lu cooperative_tlb=%lu seed=%u inject=%s FAIL\n",
 					environment->iterations, total_executed, total_skipped,
 					total_failures, buddy_allocated_pages(), start_pages,
 					paging_test_cooperative_services(), environment->seed,
-					environment->inject_mask);
+					injections);
 				integration_test_environment_finish(false);
 			}
 		}
@@ -158,10 +162,10 @@ static size_t flatten_profile(const integration_test_profile_t *profile,
 	if(profile->final_pass) passed = profile->final_pass() && passed;
 
 	printk("test: complete iterations=%u executed=%u skipped=%u failures=%u "
-		"pages=%lu/%lu cooperative_tlb=%lu seed=%u inject=%x %s\n",
+		"pages=%lu/%lu cooperative_tlb=%lu seed=%u inject=%s %s\n",
 		environment->iterations, total_executed, total_skipped, total_failures,
 		final_pages, start_pages, cooperative_tlb, environment->seed,
-		environment->inject_mask, passed ? "PASS" : "FAIL");
+		injections, passed ? "PASS" : "FAIL");
 
 	integration_test_environment_finish(passed);
 }

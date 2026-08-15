@@ -9,6 +9,8 @@ typedef enum {
 	INTEGRATION_HOOK_EVENT_ADDRESS_SPACE_LAST_RELEASE,
 	INTEGRATION_HOOK_EVENT_WAIT_CALLBACK,
 	INTEGRATION_HOOK_EVENT_INTERRUPT_POST_EOI,
+	INTEGRATION_HOOK_EVENT_FATAL_OWNER_READY,
+	INTEGRATION_HOOK_EVENT_FATAL_OWNER_NMI_HANDLED,
 	INTEGRATION_HOOK_EVENT_PANIC_EXIT,
 } integration_hook_event_t;
 
@@ -23,13 +25,20 @@ typedef enum {
 	INTEGRATION_HOOK_WAIT_CAPABILITY_DEPENDENCY,
 } integration_hook_wait_kind_t;
 
-#ifdef QEMU_INTEGRATION_TEST
+typedef enum integration_test_injection_id {
+	INTEGRATION_TEST_INJECTION_BOUNDARY = 0,
+	INTEGRATION_TEST_INJECTION_SCHED_PREPARE,
+	INTEGRATION_TEST_INJECTION_SCHED_COMMIT,
+	INTEGRATION_TEST_INJECTION_AP_PARTIAL_START_FATAL,
+	INTEGRATION_TEST_INJECTION_FATAL_OWNER_NMI,
+	INTEGRATION_TEST_INJECTION_FATAL_UART_BUSY,
+	INTEGRATION_TEST_INJECTION_FATAL_STOP,
+	INTEGRATION_TEST_INJECTION_COUNT,
+} integration_test_injection_id_t;
+
 typedef struct integration_test_runtime_config integration_test_runtime_config_t;
 
-#define TEST_INJECT_BOUNDARY BIT(0)
-#define TEST_INJECT_SCHED_PREPARE BIT(1)
-#define TEST_INJECT_SCHED_COMMIT BIT(2)
-#define TEST_INJECT_AP_PARTIAL_START_FATAL BIT(7)
+#ifdef QEMU_INTEGRATION_TEST
 
 #define TEST_THREAD_CREATE_FAULT_KERNEL_STACK 1U
 #define TEST_THREAD_CREATE_FAULT_PROCESS_DYING 2U
@@ -61,8 +70,8 @@ uintptr_t integration_hook_query(integration_hook_query_t query,
 [[noreturn]] void integration_test_run(void);
 int integration_test_manifest_import_boot_payload(void);
 const integration_test_runtime_config_t *integration_test_runtime_config(void);
-bool integration_test_injection_enabled(uint32_t mask);
-void integration_test_inject(uint32_t point);
+bool integration_test_injection_enabled(integration_test_injection_id_t id);
+void integration_test_inject(integration_test_injection_id_t id);
 void qemu_test_thread_create_fault_arm(uint32_t point);
 void qemu_test_phase4_fault_hit(uint32_t point);
 uint32_t qemu_test_phase4_fault_hits(void);
@@ -91,8 +100,13 @@ uint32_t qemu_test_phase4_fault_hits(void);
 	INTEGRATION_HOOK_EMIT(INTEGRATION_HOOK_EVENT_WAIT_CALLBACK, (kind), 0)
 #define INTEGRATION_HOOK_INTERRUPT_POST_EOI(vector) \
 	INTEGRATION_HOOK_EMIT(INTEGRATION_HOOK_EVENT_INTERRUPT_POST_EOI, (vector), 0)
-#define INTEGRATION_HOOK_PANIC_EXIT() \
-	INTEGRATION_HOOK_EMIT(INTEGRATION_HOOK_EVENT_PANIC_EXIT, 0, 0)
+#define INTEGRATION_HOOK_FATAL_OWNER_READY() \
+	INTEGRATION_HOOK_EMIT(INTEGRATION_HOOK_EVENT_FATAL_OWNER_READY, 0, 0)
+#define INTEGRATION_HOOK_FATAL_OWNER_NMI_HANDLED() \
+	INTEGRATION_HOOK_EMIT(INTEGRATION_HOOK_EVENT_FATAL_OWNER_NMI_HANDLED, 0, 0)
+#define INTEGRATION_HOOK_PANIC_EXIT(transport_status) \
+	INTEGRATION_HOOK_EMIT(INTEGRATION_HOOK_EVENT_PANIC_EXIT, \
+		(transport_status), 0)
 
 #define INTEGRATION_HOOK_SYSCALL_OVERRIDE(frame) \
 	((bool)INTEGRATION_HOOK_QUERY(INTEGRATION_HOOK_QUERY_SYSCALL_OVERRIDE, \

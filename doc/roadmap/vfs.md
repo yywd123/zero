@@ -59,7 +59,7 @@ read-only block/filesystem path
     -> loader/supervisor spawn
 ```
 
-manifest提供seed、iterations、injection mask、suite选择和测试数据引用。它们是runtime input，不得继续通过
+manifest提供seed、iterations、named injection selection、suite选择和测试数据引用。它们是runtime input，不得继续通过
 `OBJ_VARIANT`或C预处理宏制造新的kernel artifact。Scaffold运行矩阵绑定canonical kernel hash，同时单独绑定manifest
 和userspace payload hash。
 

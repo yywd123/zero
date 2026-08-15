@@ -26,6 +26,7 @@ static uint64_t apic_physical_base;
 static volatile uint32_t nmi_stop_available;
 static volatile uint32_t fatal_stop_state;
 static volatile uint32_t fatal_stop_acks;
+static volatile uintptr_t fatal_stop_owner;
 
 enum {
 	APIC_FATAL_STOP_IDLE,
@@ -281,22 +282,45 @@ bool apic_fatal_stop_acknowledge(void) {
 	return true;
 }
 
+bool apic_fatal_stop_owner_is_self(void) {
+	return atomic_load(&fatal_stop_owner, ATOMIC_ACQUIRE)
+		== (uintptr_t)per_cpu;
+}
+
+static void fatal_stop_join_as_target(void) {
+	uint32_t spins = APIC_FATAL_ACK_SPIN_LIMIT;
+	while(--spins != 0) {
+		uint32_t state = atomic_load(&fatal_stop_state, ATOMIC_ACQUIRE);
+		if(state == APIC_FATAL_STOP_TERMINAL) return;
+		if(state == APIC_FATAL_STOP_STOPPING
+				&& atomic_load(&per_cpu->fatal_stop_targeted, ATOMIC_ACQUIRE)) {
+			(void)apic_fatal_stop_acknowledge();
+			return;
+		}
+		asm volatile("pause");
+	}
+}
+
 apic_fatal_stop_result_t apic_fatal_stop_others(void) {
 	apic_fatal_stop_result_t result = {0};
-	uint32_t expected = 0;
-	while(!atomic_compare_exchange_weak(&fatal_stop_state, &expected,
-			APIC_FATAL_STOP_PREPARING,
-			ATOMIC_ACQ_REL, ATOMIC_RELAXED)) {
-		if(expected != APIC_FATAL_STOP_IDLE) return result;
+	cpu_t *self = cpu_diagnostic_self();
+	result.stop_available = self
+		&& atomic_load(&nmi_stop_available, ATOMIC_ACQUIRE) != 0;
+	uintptr_t owner = result.stop_available ? (uintptr_t)self : UINTPTR_MAX;
+	uintptr_t expected_owner = 0;
+	if(!atomic_compare_exchange_strong(&fatal_stop_owner, &expected_owner,
+			owner, ATOMIC_ACQ_REL, ATOMIC_ACQUIRE)) {
+		if(self && expected_owner != UINTPTR_MAX) fatal_stop_join_as_target();
+		return result;
 	}
+	atomic_store(&fatal_stop_state, APIC_FATAL_STOP_PREPARING, ATOMIC_RELEASE);
 	result.owner = true;
-	result.stop_available = atomic_load(&nmi_stop_available, ATOMIC_ACQUIRE) != 0;
 	if(!result.stop_available) {
 		atomic_store(&fatal_stop_state, APIC_FATAL_STOP_TERMINAL, ATOMIC_RELEASE);
 		return result;
 	}
 
-	uint32_t self = per_cpu->apic_id;
+	uint32_t self_apic_id = self->apic_id;
 	uint32_t targets = 0;
 	cpu_t *cpu = NULL;
 	atomic_store(&fatal_stop_acks, 0, ATOMIC_RELAXED);
@@ -305,13 +329,25 @@ apic_fatal_stop_result_t apic_fatal_stop_others(void) {
 	/*
 	 * Partial AP startup leaves MADT CPUs which do not yet have a valid IDT/IST.
 	 * A shorthand broadcast would also hit those CPUs.  Send only to the
-	 * CPU_STARTED snapshot.  xAPIC serializes ICR writes with a fixed spin bound;
+	 * CPU_DIAG_READY snapshot. Publish the complete target set before any ICR
+	 * wait so a CPU concurrently losing fatal election can ACK before halting.
+	 */
+	list_for_each_entry(cpu, &cpu_list, node) {
+		if(cpu->apic_id == self_apic_id
+				|| !(atomic_load(&cpu->flags, ATOMIC_ACQUIRE) & CPU_DIAG_READY))
+			continue;
+		atomic_store(&cpu->fatal_stop_acknowledged, 0, ATOMIC_RELAXED);
+		atomic_store(&cpu->fatal_stop_targeted, 1, ATOMIC_RELEASE);
+		targets++;
+	}
+
+	/*
+	 * xAPIC serializes ICR writes with a fixed spin bound;
 	 * x2APIC MSR writes are architecturally serialized and have no pending bit.
 	 * The emergency path never takes a normal lock or depends on clocksource.
 	 */
 	list_for_each_entry(cpu, &cpu_list, node) {
-		if(cpu->apic_id == self
-				|| !(atomic_load(&cpu->flags, ATOMIC_ACQUIRE) & CPU_STARTED))
+		if(!atomic_load(&cpu->fatal_stop_targeted, ATOMIC_ACQUIRE))
 			continue;
 		if(mmio_base) {
 			uint32_t spins = APIC_FATAL_ACK_SPIN_LIMIT;
@@ -323,12 +359,9 @@ apic_fatal_stop_result_t apic_fatal_stop_others(void) {
 				break;
 			}
 		}
-		atomic_store(&cpu->fatal_stop_acknowledged, 0, ATOMIC_RELAXED);
-		atomic_store(&cpu->fatal_stop_targeted, 1, ATOMIC_RELEASE);
 		uint32_t destination = mmio_base ? cpu->apic_id << 24 : cpu->apic_id;
 		apic_write64(APIC_REG_ICR,
 			((uint64_t)destination << 32) | (IPI_NMI << 8));
-		targets++;
 	}
 
 	uint32_t spins = APIC_FATAL_ACK_SPIN_LIMIT;

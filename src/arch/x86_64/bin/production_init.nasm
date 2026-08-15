@@ -375,6 +375,9 @@ production_registry_child_start:
 	mov dword [rbp + 88], SERIAL_SECOND_PAYLOAD_SIZE
 	mov rax, SERIAL_SECOND_PAYLOAD
 	mov [rbp + 96], rax
+	%if ZERO_PRODUCTION_SMOKE_INJECT_MASK & 4
+	  mov byte [rbp + 101], 'x'
+	%endif
 .registry_serial_payload_final:
 	cmp r12d, 7
 	je .registry_serial_send

@@ -3,6 +3,7 @@ from __future__ import annotations
 import argparse
 import contextlib
 import os
+import re
 import shutil
 import signal
 import subprocess
@@ -11,8 +12,10 @@ import time
 from pathlib import Path
 
 import common
-from dump_decode import DumpDecodeError, decode_dump
-from qmp import QmpError, quit_qemu
+from attempt_journal import ATTEMPT_JOURNAL_SCHEMA, AttemptJournal, process_start_identity, stream_identity
+from dump_decode import decode_dump
+from qmp import QMP_JOURNAL_SCHEMA, QmpError, quit_qemu
+from structured_kv import format_value
 
 
 MARKERS = {
@@ -24,27 +27,106 @@ MARKERS = {
     "com2-service": "zero: production experimental COM2 serial service verified",
 }
 COM2_PAYLOAD = b"uart-u2-pass\nuart-u3-pass\nuart-u4\n"
+EXPECTED_OUTCOMES = {
+    "pass", "init-fail", "kernel-fatal", "com2-mismatch", "qmp-unknown", "timeout",
+}
 
 
-def _count(path: Path, marker: str) -> int:
-    if not path.is_file():
-        return 0
-    return sum(1 for line in path.read_text(encoding="utf-8", errors="replace").splitlines()
-               if line.strip().removeprefix("[0.000] ") == marker)
-
-
-def _terminal_dump_reason(path: Path) -> str | None:
+def _terminal_dump(path: Path) -> dict[str, object] | None:
     if not path.is_file():
         return None
-    try:
-        dump = decode_dump(path.read_bytes())
-    except (OSError, DumpDecodeError):
+    data = path.read_bytes()
+    if data.count(b"zero.dump.envelope.v1 begin ") != 1 \
+            or data.count(b"zero.dump.envelope.v1 end") != 1:
         return None
+    return decode_dump(data)
+
+
+def _section(dump: dict[str, object], schema: str) -> dict[str, object]:
+    sections = dump.get("sections")
+    if isinstance(sections, list):
+        matches = [section for section in sections
+                   if isinstance(section, dict) and section.get("schema") == schema]
+        if len(matches) == 1:
+            return matches[0]
+    raise RuntimeError(f"production completion requires exactly one {schema} section")
+
+
+def _ring_text(dump: dict[str, object]) -> str:
+    payload = _section(dump, "zero.dump.ring.v1").get("payload")
+    if not isinstance(payload, bytes):
+        raise RuntimeError("production completion ring payload is unavailable")
+    return payload.decode("utf-8", errors="replace")
+
+
+def _count_text(text: str, marker: str) -> int:
+    return sum(1 for line in text.splitlines()
+               if re.sub(r"^\[\s*\d+\.\d+\]\s+", "", line.strip()) == marker)
+
+
+def _validate_com2(data: bytes, profile: str) -> None:
+    guest_lines = b"\n".join(
+        line for line in data.splitlines() if line.startswith(b"uart-")
+    )
+    if guest_lines:
+        guest_lines += b"\n"
+    expected = COM2_PAYLOAD if profile == "device-acceptance" else b""
+    if guest_lines != expected:
+        raise RuntimeError("production EFI COM2 output mismatch")
+
+
+def _validate_completion(dump: dict[str, object], profile: str) -> str:
     reason = dump.get("reason")
-    if not isinstance(reason, dict):
-        return None
-    value = reason.get("reason")
-    return value if isinstance(value, str) else None
+    if not isinstance(reason, dict) or reason.get("reason") != "production-acceptance":
+        observed = reason.get("reason") if isinstance(reason, dict) else "malformed"
+        raise RuntimeError(f"production EFI terminal failure: {observed}")
+    fields = _section(dump, "zero.dump.production.v1").get("fields")
+    if not isinstance(fields, dict) or fields.get("profile") != profile:
+        raise RuntimeError("production completion profile mismatch")
+    return _ring_text(dump)
+
+
+def _validate_failure_dump(dump: dict[str, object], expected: str) -> None:
+    reason = dump.get("reason")
+    if not isinstance(reason, dict) or reason.get("reason") != "panic":
+        observed = reason.get("reason") if isinstance(reason, dict) else "malformed"
+        raise RuntimeError(f"production failure expected panic, observed {observed}")
+    sections = dump.get("sections")
+    if not isinstance(sections, list) or any(
+            isinstance(section, dict)
+            and section.get("schema") == "zero.dump.production.v1"
+            for section in sections):
+        raise RuntimeError("production failure unexpectedly carried completion evidence")
+    panic_records = _section(dump, "zero.dump.panic.v1").get("records")
+    if not isinstance(panic_records, list):
+        raise RuntimeError("production failure panic payload is unavailable")
+    panic_text = "\n".join(str(record) for record in panic_records)
+    ring_text = _ring_text(dump)
+    if expected == "init-fail":
+        if "panic: production init exited: status=1 reason=1" not in panic_text \
+                or _count_text(ring_text, "zero: production init fail 01") != 1:
+            raise RuntimeError("production init-fail evidence mismatch")
+    elif expected == "kernel-fatal":
+        if "panic: production init: stage=smoke-injected-kernel-fatal errno=-5" \
+                not in panic_text:
+            raise RuntimeError("production kernel-fatal evidence mismatch")
+    else:
+        raise RuntimeError(f"unsupported production failure expectation: {expected}")
+
+
+def _quit_and_wait(process: subprocess.Popen[bytes], qmp: Path,
+                   qmp_journal: Path, attempt: AttemptJournal,
+                   attempt_journal_path: Path) -> int:
+    quit_qemu(qmp, timeout=3, journal_path=qmp_journal,
+              attempt_id=attempt.attempt_uuid,
+              attempt_journal_path=attempt_journal_path)
+    try:
+        process.wait(timeout=10)
+    except subprocess.TimeoutExpired as error:
+        raise RuntimeError("production EFI QMP quit timed out") from error
+    if process.returncode != 0:
+        raise RuntimeError(f"production EFI QMP quit returned status={process.returncode}")
+    return process.returncode
 
 
 def _preserve(source: Path, destination: Path) -> None:
@@ -58,13 +140,16 @@ def _preserve(source: Path, destination: Path) -> None:
     temporary.replace(destination)
 
 
-def run(ovmf: Path, efi: Path, expected_hash: str, profile: str) -> int:
+def run(qemu_path: str, ovmf: Path, efi: Path, expected_hash: str, profile: str) -> int:
     if profile not in ("generic", "device-acceptance"):
         raise ValueError(f"invalid production init profile: {profile}")
     actual_hash = common.sha256_file(efi)
     if actual_hash != expected_hash:
         raise ValueError(f"production EFI hash mismatch: expected={expected_hash} artifact={actual_hash}")
     expected_devices = 1 if profile == "device-acceptance" else 0
+    expected_outcome = os.environ.get("ZERO_PRODUCTION_EXPECT", "pass")
+    if expected_outcome not in EXPECTED_OUTCOMES:
+        raise ValueError(f"invalid production expected outcome: {expected_outcome}")
     deny_all = os.environ.get("ZERO_PRODUCTION_REQUIRE_VTD_DENY_ALL") == "1"
     dmar = deny_all or os.environ.get("ZERO_PRODUCTION_REQUIRE_DMAR_TOPOLOGY") == "1"
     adapter = os.environ.get("ZERO_PRODUCTION_ADAPTER_REGRESSION") == "1"
@@ -75,20 +160,56 @@ def run(ovmf: Path, efi: Path, expected_hash: str, profile: str) -> int:
     preserve = os.environ.get("ZERO_QEMU_PRESERVE_DIR")
     receipt_dir = os.environ.get("ZERO_QEMU_RECEIPT_DIR")
     run_dir = Path(tempfile.mkdtemp(prefix="zero-production-ready."))
+    serial = run_dir / "serial.log"
+    qmp = run_dir / "qmp.sock"
+    qmp_journal = run_dir / "qmp.jsonl"
+    attempt_journal_path = run_dir / "attempt.jsonl"
+    attempt: AttemptJournal | None = None
     status = 1
     process = None
+    qemu_started = False
+    ovmf_sha256 = "unavailable"
+    qemu_identity = "unavailable"
     try:
+        requested_attempt = os.environ.get("SCAFFOLD_ATTEMPT_UUID")
+        if requested_attempt:
+            attempt = AttemptJournal(attempt_journal_path, requested_attempt)
+            attempt.append(
+                "attempt-created", transaction="production-smoke", profile=profile,
+                expected_outcome=expected_outcome,
+                build_identity=os.environ.get("SCAFFOLD_BUILD_IDENTITY", "unavailable"),
+                artifact_set_identity=os.environ.get(
+                    "SCAFFOLD_ARTIFACT_SET_IDENTITY", "legacy-unbound"),
+                run_spec_identity=os.environ.get(
+                    "SCAFFOLD_RUN_SPEC_IDENTITY", "legacy-unbound"),
+                boot_nonce={"status": "not-observed"},
+                diagnostic_token={"status": "not-issued",
+                                  "reason": "deadline-nmi-disabled"},
+            )
+        else:
+            attempt = AttemptJournal.create(
+                attempt_journal_path, transaction="production-smoke", profile=profile,
+                expected_outcome=expected_outcome,
+                build_identity=os.environ.get("SCAFFOLD_BUILD_IDENTITY", "unavailable"),
+                artifact_set_identity=os.environ.get(
+                    "SCAFFOLD_ARTIFACT_SET_IDENTITY", "legacy-unbound"),
+                run_spec_identity=os.environ.get(
+                    "SCAFFOLD_RUN_SPEC_IDENTITY", "legacy-unbound"),
+                boot_nonce={"status": "not-observed"},
+                diagnostic_token={"status": "not-issued",
+                                  "reason": "deadline-nmi-disabled"},
+            )
         esp = run_dir / "esp/efi/boot"
         esp.mkdir(parents=True)
         esp_efi = esp / "bootx64.efi"
         shutil.copyfile(efi, esp_efi)
         if common.sha256_file(esp_efi) != expected_hash:
             raise RuntimeError("production EFI private ESP hash mismatch")
-        serial = run_dir / "serial.log"
         com2 = run_dir / "com2.log"
-        qmp = run_dir / "qmp.sock"
+        ovmf_sha256 = common.sha256_file(ovmf)
+        qemu_identity = common.command_identity([qemu_path, "--version"])
         qemu = [
-            "qemu-system-x86_64", "-drive", f"if=pflash,format=raw,unit=0,readonly=on,file={ovmf}",
+            qemu_path, "-drive", f"if=pflash,format=raw,unit=0,readonly=on,file={ovmf}",
             "-drive", f"file=fat:rw:{run_dir / 'esp'},format=raw",
             "-machine", f"q35,accel={accel}", "-vga", "std", "-net", "none", "-smp", str(smp),
             "-display", "none", "-monitor", "none", "-no-reboot", "-cpu", cpu,
@@ -98,48 +219,91 @@ def run(ovmf: Path, efi: Path, expected_hash: str, profile: str) -> int:
         ]
         if dmar:
             qemu[9:9] = ["-device", "intel-iommu,aw-bits=39,intremap=off,caching-mode=off,device-iotlb=off"]
+        resolved_qemu = shutil.which(qemu_path)
+        if resolved_qemu is None:
+            raise RuntimeError(f"configured QEMU executable is unavailable: {qemu_path}")
+        attempt.append(
+            "runner-prepared", qemu_path=qemu_path,
+            qemu_resolved_path=str(Path(resolved_qemu).resolve()),
+            qemu_argv_sha256=common.value_identity(qemu),
+            qmp_socket=str(qmp), serial=stream_identity(serial),
+        )
         print(f"production EFI ready smoke: hash={expected_hash} accel={accel} cpu={cpu} smp={smp} timeout={timeout}s")
         process = subprocess.Popen(qemu, cwd=common.REPO_ROOT)
+        attempt.append(
+            "qemu-started", qemu_process=process_start_identity(process.pid, qemu),
+            serial=stream_identity(serial),
+        )
+        qemu_started = True
         deadline = time.monotonic() + timeout
-        stable = 0
-        terminal_reason = None
+        completion: dict[str, object] | None = None
         while time.monotonic() < deadline:
-            terminal_reason = _terminal_dump_reason(serial)
-            if terminal_reason is not None:
+            completion = _terminal_dump(serial)
+            if completion is not None:
                 break
-            if _count(serial, MARKERS["ready"]) == 1 and _count(serial, MARKERS["lifecycle"]) == 1:
-                stable += 1
-                if stable >= 2:
-                    break
-            else:
-                stable = 0
             if process.poll() is not None:
-                raise RuntimeError("production EFI exited before exact ready marker")
+                raise RuntimeError("production EFI exited before terminal completion")
             time.sleep(1)
         else:
-            (run_dir / "host-timeout").touch()
-            raise RuntimeError(f"production EFI ready smoke timed out after {timeout}s")
-        if terminal_reason is not None:
-            quit_qemu(qmp, timeout=3)
+            if expected_outcome != "timeout":
+                (run_dir / "host-timeout").touch()
+            cleanup_error: BaseException | None = None
             try:
+                quit_qemu(qmp, timeout=3, journal_path=qmp_journal,
+                          attempt_id=attempt.attempt_uuid,
+                          attempt_journal_path=attempt_journal_path)
                 process.wait(timeout=10)
-            except subprocess.TimeoutExpired:
-                raise RuntimeError("production EFI terminal dump QMP quit timed out")
+            except (OSError, QmpError, subprocess.TimeoutExpired) as error:
+                cleanup_error = error
+            qemu_status = process.returncode if process.returncode is not None else "unknown"
             (run_dir / "runner-terminal.txt").write_text(
-                f"qemu_status=0\nexit_reason={terminal_reason}\nrunner_exit_status=1\n",
-                encoding="ascii",
-            )
-            raise RuntimeError(f"production EFI terminal failure: {terminal_reason}")
-        expected_com2 = COM2_PAYLOAD if profile == "device-acceptance" else b""
-        if com2.read_bytes() != expected_com2:
-            raise RuntimeError("production EFI COM2 output mismatch")
+                f"qemu_status={qemu_status}\n"
+                f"exit_reason={'expected-timeout' if expected_outcome == 'timeout' else 'timeout'}\n"
+                f"runner_exit_status={0 if expected_outcome == 'timeout' else 1}\n",
+                encoding="ascii")
+            if cleanup_error is not None:
+                raise RuntimeError(
+                    f"production EFI ready smoke timed out after {timeout}s; "
+                    f"QMP cleanup failed: {cleanup_error}") from cleanup_error
+            if expected_outcome == "timeout":
+                status = 0
+                return status
+            raise RuntimeError(f"production EFI ready smoke timed out after {timeout}s")
+        assert completion is not None
+        if expected_outcome == "timeout":
+            raise RuntimeError("production timeout expectation observed a terminal dump")
+        if expected_outcome in ("init-fail", "kernel-fatal"):
+            _validate_failure_dump(completion, expected_outcome)
+            _quit_and_wait(process, qmp, qmp_journal, attempt,
+                           attempt_journal_path)
+            (run_dir / "runner-terminal.txt").write_text(
+                f"qemu_status=0\nexit_reason=expected-{expected_outcome}\n"
+                "runner_exit_status=0\n", encoding="ascii")
+            status = 0
+            return status
+        ring_text = _validate_completion(completion, profile)
+        if expected_outcome not in ("pass", "com2-mismatch", "qmp-unknown"):
+            raise RuntimeError("production failure expectation observed acceptance completion")
         required = ("catalog", "com2", "com2-ready", "com2-service")
-        if any(_count(serial, MARKERS[key]) != expected_devices for key in required):
+        if _count_text(ring_text, MARKERS["ready"]) != 1 \
+                or _count_text(ring_text, MARKERS["lifecycle"]) != 1:
+            raise RuntimeError("production completion lacks exact final assertions")
+        if any(_count_text(ring_text, MARKERS[key]) != expected_devices for key in required):
             raise RuntimeError("production EFI device marker mismatch")
-        if _count(serial, "zero: unauthorized child debug marker") != 0:
+        if _count_text(ring_text, "zero: unauthorized child debug marker") != 0:
             raise RuntimeError("production EFI unauthorized child marker appeared")
+        if expected_outcome == "com2-mismatch":
+            try:
+                _validate_com2(com2.read_bytes(), profile)
+            except RuntimeError as error:
+                if str(error) != "production EFI COM2 output mismatch":
+                    raise
+            else:
+                raise RuntimeError("production COM2 mismatch expectation unexpectedly matched")
+        else:
+            _validate_com2(com2.read_bytes(), profile)
         if dmar:
-            serial_text = serial.read_text(errors="replace")
+            serial_text = serial.read_text(errors="replace") + ring_text
             required_vtd = (
                 "guest.dmar parsed=1",
                 "guest.iommu implementation=deny-all state=active" if deny_all
@@ -163,17 +327,43 @@ def run(ovmf: Path, efi: Path, expected_hash: str, profile: str) -> int:
                 if "translation=disabled" in serial_text \
                         or "implementation=capability-only" in serial_text:
                     raise RuntimeError("production EFI deny-all evidence crossed lane boundary")
-        quit_qemu(qmp, timeout=3)
-        try:
-            process.wait(timeout=10)
-        except subprocess.TimeoutExpired:
-            raise RuntimeError("production EFI QMP quit timed out")
-        if process.returncode != 0:
-            raise RuntimeError(f"production EFI QMP quit returned status={process.returncode}")
+        if expected_outcome == "qmp-unknown":
+            try:
+                quit_qemu(
+                    qmp, timeout=3, journal_path=qmp_journal,
+                    attempt_id=attempt.attempt_uuid,
+                    attempt_journal_path=attempt_journal_path,
+                    test_disconnect_after_send=True,
+                )
+            except QmpError as error:
+                if "QMP quit was unknown" not in str(error):
+                    raise
+            else:
+                raise RuntimeError("production QMP unknown expectation was accepted")
+            try:
+                process.wait(timeout=10)
+            except subprocess.TimeoutExpired:
+                pass
+            qemu_status = process.returncode if process.returncode is not None else "unknown"
+            (run_dir / "runner-terminal.txt").write_text(
+                f"qemu_status={qemu_status}\nexit_reason=expected-qmp-unknown\n"
+                "runner_exit_status=0\n", encoding="ascii")
+            status = 0
+            return status
+        _quit_and_wait(process, qmp, qmp_journal, attempt,
+                       attempt_journal_path)
         (run_dir / "runner-terminal.txt").write_text(
-            "qemu_status=0\nexit_reason=pass\nrunner_exit_status=0\n", encoding="ascii")
+            f"qemu_status=0\nexit_reason={'expected-com2-mismatch' if expected_outcome == 'com2-mismatch' else 'production-acceptance'}\n"
+            "runner_exit_status=0\n",
+            encoding="ascii")
         status = 0
     except (OSError, QmpError, RuntimeError, ValueError) as error:
+        if not (run_dir / "runner-terminal.txt").is_file():
+            qemu_status = process.returncode if process is not None \
+                and process.returncode is not None else "unknown"
+            (run_dir / "runner-terminal.txt").write_text(
+                f"qemu_status={qemu_status}\nexit_reason=runner-error\n"
+                "runner_exit_status=1\n", encoding="ascii")
         print(f"production EFI: {error}", file=os.sys.stderr)
         return 1
     finally:
@@ -183,36 +373,100 @@ def run(ovmf: Path, efi: Path, expected_hash: str, profile: str) -> int:
                 process.wait(timeout=3)
             except subprocess.TimeoutExpired:
                 process.kill()
-        if receipt_dir and (run_dir / "runner-terminal.txt").is_file():
-            destination = Path(receipt_dir)
-            destination.mkdir(parents=True, exist_ok=True)
-            if not (run_dir / "runner-receipt.txt").exists():
-                (run_dir / "runner-receipt.txt").write_text(
-                    "schema=scaffold.runner.v1\nkind=production\nprofile=" + profile + "\n"
-                    f"oracle={'vtd-deny-all' if deny_all else 'capability-only'}\n"
-                    f"run_spec_identity={os.environ.get('SCAFFOLD_RUN_SPEC_IDENTITY', 'legacy-unbound')}\n"
-                    f"artifact_set_identity={os.environ.get('SCAFFOLD_ARTIFACT_SET_IDENTITY', 'legacy-unbound')}\n"
-                    f"ovmf_path={ovmf}\novmf_sha256={common.sha256_file(ovmf)}\n"
-                    f"efi_path={efi}\nefi_sha256={expected_hash}\nprivate_esp_efi={run_dir / 'esp/efi/boot/bootx64.efi'}\n"
-                    f"private_esp_sha256={expected_hash}\nqemu_version={common.command_identity(['qemu-system-x86_64', '--version'])}\n"
-                    f"qemu_accel={accel}\nqemu_cpu={cpu}\nqemu_smp={smp}\ntimeout_seconds={timeout}\n",
-                    encoding="utf-8")
-            for name in ("runner-receipt.txt", "runner-terminal.txt"):
-                shutil.copyfile(run_dir / name, destination / name)
-            (destination / "receipt-complete").touch()
+                process.wait()
+        if attempt is not None:
+            try:
+                attempt.append(
+                    "terminal-observed",
+                    qemu_status=process.returncode if process is not None
+                    and process.returncode is not None else "unknown",
+                    serial=stream_identity(serial, include_hash=True),
+                )
+            except (OSError, RuntimeError) as error:
+                print(f"production EFI: could not finalize attempt journal: {error}",
+                      file=os.sys.stderr)
+        try:
+            if receipt_dir and attempt is not None and qemu_started \
+                    and (run_dir / "runner-terminal.txt").is_file():
+                destination = Path(receipt_dir)
+                destination_created = not destination.exists()
+                destination.mkdir(parents=True, exist_ok=True)
+                if destination_created:
+                    common.fsync_directory(destination.parent)
+                if not (run_dir / "runner-receipt.txt").exists():
+                    receipt = {
+                        "schema": "scaffold.runner.v1",
+                        "kind": "production",
+                        "profile": profile,
+                        "expected_outcome": expected_outcome,
+                        "oracle": "vtd-deny-all" if deny_all else "capability-only",
+                        "run_spec_identity": os.environ.get(
+                            "SCAFFOLD_RUN_SPEC_IDENTITY", "legacy-unbound"),
+                        "artifact_set_identity": os.environ.get(
+                            "SCAFFOLD_ARTIFACT_SET_IDENTITY", "legacy-unbound"),
+                        "build_identity": os.environ.get(
+                            "SCAFFOLD_BUILD_IDENTITY", "unavailable"),
+                        "qemu_path": qemu_path,
+                        "attempt_uuid": attempt.attempt_uuid,
+                        "attempt_journal_schema": ATTEMPT_JOURNAL_SCHEMA,
+                        "attempt_journal_sha256": common.sha256_file(
+                            attempt_journal_path),
+                        "ovmf_path": str(ovmf),
+                        "ovmf_sha256": ovmf_sha256,
+                        "efi_path": str(efi),
+                        "efi_sha256": expected_hash,
+                        "private_esp_efi": str(run_dir / "esp/efi/boot/bootx64.efi"),
+                        "private_esp_sha256": expected_hash,
+                        "qemu_version": qemu_identity,
+                        "qemu_accel": accel,
+                        "qemu_cpu": cpu,
+                        "qemu_smp": str(smp),
+                        "timeout_seconds": str(timeout),
+                    }
+                    symbol_path = os.environ.get("ZERO_SYMBOL_PATH")
+                    if symbol_path:
+                        receipt.update(
+                            symbol_path=symbol_path,
+                            symbol_sha256=common.sha256_file(Path(symbol_path)),
+                        )
+                    if qmp_journal.is_file():
+                        receipt.update(
+                            qmp_journal_schema=QMP_JOURNAL_SCHEMA,
+                            qmp_journal_sha256=common.sha256_file(qmp_journal),
+                        )
+                    (run_dir / "runner-receipt.txt").write_text(
+                        "".join(f"{key}={format_value(value)}\n"
+                                for key, value in receipt.items()), encoding="utf-8")
+                for name in ("runner-receipt.txt", "runner-terminal.txt", "qmp.jsonl",
+                             "attempt.jsonl"):
+                    source = run_dir / name
+                    if source.is_file():
+                        common.durable_copy(source, destination / name)
+                if serial.is_file():
+                    common.durable_copy(serial, destination / serial.name)
+                common.durable_marker(destination / "receipt-complete")
+        except (OSError, TypeError, ValueError) as error:
+            print(f"production EFI: could not publish receipt: {error}",
+                  file=os.sys.stderr)
         if status != 0 and preserve:
-            _preserve(run_dir, Path(preserve))
+            try:
+                _preserve(run_dir, Path(preserve))
+            except OSError as error:
+                print(f"production EFI: could not preserve evidence: {error}",
+                      file=os.sys.stderr)
         shutil.rmtree(run_dir, ignore_errors=True)
+    return status
 
 
-def run_internal(*, ovmf: Path, efi: Path, expected_hash: str, profile: str,
+def run_internal(*, qemu_path: str, ovmf: Path, efi: Path, expected_hash: str,
+                 profile: str,
                  environment: dict[str, str], log_path: Path, output_mode: str) -> common.CommandResult:
     started = time.monotonic()
     previous = os.environ.copy()
     try:
         os.environ.update(environment)
         with log_path.open("w", encoding="utf-8") as log, contextlib.redirect_stdout(log), contextlib.redirect_stderr(log):
-            status = run(ovmf, efi, expected_hash, profile)
+            status = run(qemu_path, ovmf, efi, expected_hash, profile)
     finally:
         os.environ.clear()
         os.environ.update(previous)
@@ -221,11 +475,14 @@ def run_internal(*, ovmf: Path, efi: Path, expected_hash: str, profile: str,
 
 def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser()
+    parser.add_argument("--qemu-path", required=True)
     parser.add_argument("ovmf", type=Path)
     parser.add_argument("efi", type=Path)
     parser.add_argument("expected_hash")
     parser.add_argument("profile")
-    return run(*vars(parser.parse_args(argv)).values())
+    arguments = parser.parse_args(argv)
+    return run(arguments.qemu_path, arguments.ovmf, arguments.efi,
+               arguments.expected_hash, arguments.profile)
 
 
 if __name__ == "__main__":

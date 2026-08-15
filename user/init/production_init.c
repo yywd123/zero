@@ -2163,6 +2163,9 @@ __attribute__((noreturn)) void init_main(
 	static const char ready[] = "zero: production init ready\n";
 	if(zero_syscall6(SYSCALL_DEBUG_WRITE, (uintptr_t)ready, sizeof(ready) - 1,
 			0, 0, 0, 0) != (int64_t)(sizeof(ready) - 1)) fail(50);
+#if ZERO_PRODUCTION_ACCEPTANCE_COMPLETION
+	process_exit(0);
+#endif
 	for(;;) {
 		uint32_t progressed;
 		if(zero_experimental_registry_actor_maintenance(&state->actor) != 0

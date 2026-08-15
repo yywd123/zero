@@ -13,9 +13,11 @@ import time
 from pathlib import Path
 
 import common
+from attempt_journal import ATTEMPT_JOURNAL_SCHEMA, AttemptJournal, stream_identity
 import image
 import integration_manifest
 import integration_oracle
+from qmp import QMP_JOURNAL_SCHEMA
 from structured_kv import format_value
 
 
@@ -23,9 +25,9 @@ def _sha(path: Path) -> str:
     return common.sha256_file(path)
 
 
-def _boot_dump(profile: str, ovmf: Path, efi: Path, payload: Path,
+def _boot_dump(qemu_path: str, profile: str, ovmf: Path, efi: Path, payload: Path,
                image_path: Path) -> None:
-    qemu = common.command_identity(["qemu-system-x86_64", "--version"])
+    qemu = common.command_identity([qemu_path, "--version"])
     print("boot dump runner:")
     print(f"boot_dump.v1 runner.begin kind=integration backend=qemu-{os.environ.get('ZERO_QEMU_ACCEL', 'tcg')}")
     print(
@@ -81,6 +83,7 @@ def _gdb_stub_available() -> bool:
 
 
 def run(arguments: argparse.Namespace) -> int:
+    qemu_path = str(arguments.qemu_path)
     ovmf = Path(arguments.ovmf)
     source_esp = Path(arguments.esp)
     efi = Path(arguments.efi)
@@ -123,7 +126,7 @@ def run(arguments: argparse.Namespace) -> int:
             raise RuntimeError("QEMU integration private ESP snapshot identity mismatch")
 
         values = integration_manifest.parse(manifest_path.read_bytes(), payload_path.read_bytes())
-        iterations, seed, inject_mask, profile, terminal_policy, payload_id, payload_size, payload_digest = values
+        iterations, seed, injections, profile, terminal_policy, payload_id, payload_size, payload_digest = values
         if payload_id != integration_manifest.PAYLOAD_ID or payload_digest != payload_hash \
                 or payload_size != payload_path.stat().st_size:
             raise RuntimeError("QEMU integration runtime payload identity mismatch")
@@ -132,9 +135,7 @@ def run(arguments: argparse.Namespace) -> int:
             "ZERO_TEST_PAYLOAD_SHA256": payload_hash,
             "ZERO_TEST_ITERATIONS": str(iterations),
             "ZERO_TEST_SEED": str(seed),
-            "ZERO_TEST_INJECT": ",".join(
-                name for name, bit in integration_manifest.INJECTION_BITS.items() if inject_mask & bit
-            ),
+            "ZERO_TEST_INJECT": ",".join(injections),
             "ZERO_QEMU_TEST_PROFILE": profile,
             "ZERO_QEMU_TERMINAL_POLICY": terminal_policy,
         })
@@ -153,14 +154,44 @@ def run(arguments: argparse.Namespace) -> int:
                  ("runtime-payload", "EFI/zero/ring3.bin")],
             )
         os.environ["ZERO_TEST_ESP_IMAGE_SHA256"] = _sha(image_path)
-        _boot_dump(profile, ovmf, efi, payload_path, image_path)
+        shutil.copyfile(manifest_path, run_dir / "active-manifest.mf")
+        shutil.copyfile(payload_path, run_dir / "active-payload.bin")
+        _boot_dump(qemu_path, profile, ovmf, efi, payload_path, image_path)
 
         qmp = run_dir / "qmp.sock"
+        qmp_journal = run_dir / "qmp.jsonl"
+        attempt_journal_path = run_dir / "attempt.jsonl"
         timeout_marker = run_dir / "host-timeout"
         serial = run_dir / "serial.log"
         qemu_log = run_dir / "qemu.log"
+        requested_attempt = os.environ.get("SCAFFOLD_ATTEMPT_UUID")
+        if requested_attempt:
+            attempt = AttemptJournal(attempt_journal_path, requested_attempt)
+            attempt.append(
+                "attempt-created", transaction="debug", profile=profile,
+                build_identity=os.environ.get("SCAFFOLD_BUILD_IDENTITY", "unavailable"),
+                artifact_set_identity=os.environ.get(
+                    "SCAFFOLD_ARTIFACT_SET_IDENTITY", "legacy-unbound"),
+                run_spec_identity=os.environ.get(
+                    "SCAFFOLD_RUN_SPEC_IDENTITY", "legacy-unbound"),
+                boot_nonce={"status": "not-observed"},
+                diagnostic_token={"status": "not-issued",
+                                  "reason": "deadline-nmi-disabled"},
+            )
+        else:
+            attempt = AttemptJournal.create(
+                attempt_journal_path, transaction="debug", profile=profile,
+                build_identity=os.environ.get("SCAFFOLD_BUILD_IDENTITY", "unavailable"),
+                artifact_set_identity=os.environ.get(
+                    "SCAFFOLD_ARTIFACT_SET_IDENTITY", "legacy-unbound"),
+                run_spec_identity=os.environ.get(
+                    "SCAFFOLD_RUN_SPEC_IDENTITY", "legacy-unbound"),
+                boot_nonce={"status": "not-observed"},
+                diagnostic_token={"status": "not-issued",
+                                  "reason": "deadline-nmi-disabled"},
+            )
         qemu_argv = [
-            "qemu-system-x86_64",
+            qemu_path,
             "-drive", f"if=pflash,format=raw,unit=0,readonly=on,file={ovmf}",
             "-drive", f"if=virtio,file={image_path},format=raw,readonly=on",
             "-machine", f"q35,accel={accel}",
@@ -179,10 +210,23 @@ def run(arguments: argparse.Namespace) -> int:
             qemu_argv.append("-s")
         elif launch_gdb:
             gdb_skip_reason = "port-in-use"
+        resolved_qemu = shutil.which(qemu_path)
+        if resolved_qemu is None:
+            raise RuntimeError(f"configured QEMU executable is unavailable: {qemu_path}")
+        attempt.append(
+            "runner-prepared", qemu_path=qemu_path,
+            qemu_resolved_path=str(Path(resolved_qemu).resolve()),
+            qemu_argv_sha256=common.value_identity(qemu_argv),
+            qmp_socket=str(qmp), serial=stream_identity(serial),
+        )
         gdb_result = run_dir / "gdb-attach.txt"
         qemu_timeout = int(os.environ.get("ZERO_QEMU_TIMEOUT", "120"))
         helper = [sys.executable, str(Path(__file__).with_name("qemu_process.py")),
                    "--timeout", str(qemu_timeout), "--qmp", str(qmp),
+                   "--qmp-journal", str(qmp_journal),
+                   "--attempt-id", attempt.attempt_uuid,
+                   "--attempt-journal", str(attempt_journal_path),
+                   "--attempt-serial", str(serial),
                    "--timeout-marker", str(timeout_marker), "--log", str(qemu_log)]
         if launch_gdb:
             helper.extend(("--serial", str(serial), "--symbols", os.environ["ZERO_SYMBOL_PATH"],
@@ -207,6 +251,11 @@ def run(arguments: argparse.Namespace) -> int:
             "kind": "integration",
             "run_spec_identity": os.environ.get("SCAFFOLD_RUN_SPEC_IDENTITY", "legacy-unbound"),
             "artifact_set_identity": os.environ.get("SCAFFOLD_ARTIFACT_SET_IDENTITY", "legacy-unbound"),
+            "build_identity": os.environ.get("SCAFFOLD_BUILD_IDENTITY", "unavailable"),
+            "qemu_path": qemu_path,
+            "attempt_uuid": attempt.attempt_uuid,
+            "attempt_journal_schema": ATTEMPT_JOURNAL_SCHEMA,
+            "attempt_journal_sha256": _sha(attempt_journal_path),
             "ovmf_path": str(ovmf), "ovmf_sha256": _sha(ovmf),
             "efi_path": str(efi), "efi_sha256": _sha(efi),
             "esp_efi_path": str(esp_efi), "esp_efi_sha256": _sha(esp_efi),
@@ -222,16 +271,19 @@ def run(arguments: argparse.Namespace) -> int:
             "image_result_path": str(image_result_path),
             "image_spec_identity": str(image_result["spec_identity"]),
             "image_result_identity": str(image_result["identity"]),
-            "qemu_version": common.command_identity(["qemu-system-x86_64", "--version"]),
+            "qemu_version": common.command_identity([qemu_path, "--version"]),
             "qemu_accel": accel, "qemu_cpu": cpu, "qemu_smp": str(smp),
             "timeout_seconds": str(qemu_timeout), "profile": profile,
             "terminal_policy": terminal_policy,
             "seed": str(seed), "iterations": str(iterations),
-            "inject": [name for name in os.environ.get("ZERO_TEST_INJECT", "").split(",") if name],
+            "inject": list(injections),
         }
         symbol_path = os.environ.get("ZERO_SYMBOL_PATH")
         if symbol_path:
             receipt.update(symbol_path=symbol_path, symbol_sha256=_sha(Path(symbol_path)))
+        if qmp_journal.is_file():
+            receipt.update(qmp_journal_schema=QMP_JOURNAL_SCHEMA,
+                           qmp_journal_sha256=_sha(qmp_journal))
         if launch_gdb:
             attach = gdb_result.read_text(encoding="utf-8").splitlines() if gdb_result.is_file() else []
             fields = dict(line.split("=", 1) for line in attach if "=" in line)
@@ -261,13 +313,19 @@ def run(arguments: argparse.Namespace) -> int:
         print(f"QEMU integration: {error}", file=sys.stderr)
         return 1
     finally:
-        if receipt_dir is not None and (run_dir / "runner-terminal.txt").is_file():
+        if receipt_dir is not None and (run_dir / "runner-terminal.txt").is_file() \
+                and (run_dir / "runner-receipt.txt").is_file():
+            receipt_dir_created = not receipt_dir.exists()
             receipt_dir.mkdir(parents=True, exist_ok=True)
-            for name in ("runner-receipt.txt", "runner-terminal.txt"):
+            if receipt_dir_created:
+                common.fsync_directory(receipt_dir.parent)
+            for name in ("runner-receipt.txt", "runner-terminal.txt", "serial.log",
+                          "active-manifest.mf", "active-payload.bin", "qmp.jsonl",
+                          "attempt.jsonl"):
                 source = run_dir / name
                 if source.is_file():
-                    shutil.copyfile(source, receipt_dir / name)
-            (receipt_dir / "receipt-complete").touch()
+                    common.durable_copy(source, receipt_dir / name)
+            common.durable_marker(receipt_dir / "receipt-complete")
         if (status != 0 or force_preserve) and preserve:
             try:
                 _copy_failure(run_dir, Path(preserve))
@@ -276,7 +334,8 @@ def run(arguments: argparse.Namespace) -> int:
         shutil.rmtree(run_dir, ignore_errors=True)
 
 
-def run_internal(*, ovmf: Path, source_esp: Path, efi: Path, expected_test_count: int,
+def run_internal(*, qemu_path: str, ovmf: Path, source_esp: Path, efi: Path,
+                 expected_test_count: int,
                  environment: dict[str, str], log_path: Path, output_mode: str,
                  symbols: Path) -> common.CommandResult:
     started = time.monotonic()
@@ -285,7 +344,8 @@ def run_internal(*, ovmf: Path, source_esp: Path, efi: Path, expected_test_count
         os.environ.update(environment)
         with log_path.open("w", encoding="utf-8") as log, contextlib.redirect_stdout(log), contextlib.redirect_stderr(log):
             status = run(argparse.Namespace(
-                ovmf=str(ovmf), esp=str(source_esp), expected_test_count=expected_test_count, efi=str(efi),
+                qemu_path=qemu_path, ovmf=str(ovmf), esp=str(source_esp),
+                expected_test_count=expected_test_count, efi=str(efi),
             ))
     finally:
         os.environ.clear()
@@ -295,6 +355,7 @@ def run_internal(*, ovmf: Path, source_esp: Path, efi: Path, expected_test_count
 
 def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser()
+    parser.add_argument("--qemu-path", required=True)
     parser.add_argument("ovmf")
     parser.add_argument("esp")
     parser.add_argument("expected_test_count", type=int)

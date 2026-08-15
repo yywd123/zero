@@ -2,17 +2,50 @@
 
 #include <drv/early_serial.h>
 #include <kernel/cpu.h>
+#include <kernel/boot_nonce.h>
+#include <kernel/diagnostic_record.h>
+#include <kernel/fatal_capture.h>
 #include <kernel/log.h>
 #include <kernel/meta.h>
 #include <kernel/paging.h>
 #include <kernel/sched.h>
 
 #define TERMINAL_RING_CAPACITY (32 * 1024)
-#define FATAL_STACK_MAX_DEPTH 128
+#define FATAL_STACK_MAX_DEPTH 32
 #define FATAL_STACK_MAX_FRAME_SPAN 4096
 #define FATAL_STACK_MAX_TOTAL_SPAN (32 * 1024)
+#define FATAL_CPU_RECORD_CAPACITY 256
+#define FATAL_CPU_COMMITTED_WIRE_SIZE 193
+#define FATAL_DIAGNOSTIC_RECORD_LIMIT 256
+
+#define FATAL_CPU_FLAG_DIAG_READY BIT(0)
+#define FATAL_CPU_FLAG_TARGETED BIT(1)
+#define FATAL_CPU_FLAG_ACKNOWLEDGED BIT(2)
+#define FATAL_CPU_FLAG_LOCAL BIT(3)
+
+typedef struct fatal_cpu_snapshot {
+	uint32_t apic_id;
+	uint8_t slot_state;
+	uint8_t cpu_flags;
+	x86_crash_record_t record;
+} fatal_cpu_snapshot_t;
 
 static char terminal_ring[TERMINAL_RING_CAPACITY] __attribute__((aligned(64)));
+static diagnostic_record_t terminal_diagnostic_records[DIAGNOSTIC_RECORD_CAPACITY]
+	__attribute__((aligned(64)));
+static fatal_cpu_snapshot_t terminal_cpu_snapshots[FATAL_CPU_RECORD_CAPACITY]
+	__attribute__((aligned(64)));
+static uint8_t terminal_cpu_payload[
+	FATAL_CPU_RECORD_CAPACITY * FATAL_CPU_COMMITTED_WIRE_SIZE]
+	__attribute__((aligned(64)));
+static uint32_t fatal_frames_remaining;
+static uint32_t fatal_records_remaining;
+
+static const char *boot_nonce_source_name(x86_boot_nonce_source_t source) {
+	if(source == X86_BOOT_NONCE_SOURCE_RDSEED) return "rdseed";
+	if(source == X86_BOOT_NONCE_SOURCE_RDRAND) return "rdrand";
+	return "none";
+}
 
 static size_t append_text(char *buffer, size_t offset, size_t capacity,
 		const char *text) {
@@ -32,6 +65,28 @@ static void write_line(const char *prefix, const char *value) {
 	char line[192];
 	size_t length = append_text(line, 0, sizeof(line), prefix);
 	length = append_text(line, length, sizeof(line), value);
+	if(length < sizeof(line)) line[length++] = '\n';
+	early_serial_emergency_write(line, length);
+}
+
+static void dump_boot_nonce(void) {
+	char line[192];
+	x86_boot_nonce_t nonce;
+	x86_boot_nonce_snapshot(&nonce);
+	size_t length = append_text(line, 0, sizeof(line),
+		"zero.dump.boot.v1 status=");
+	length = append_text(line, length, sizeof(line),
+		nonce.status == X86_BOOT_NONCE_AVAILABLE ? "available" : "unavailable");
+	length = append_text(line, length, sizeof(line), " source=");
+	length = append_text(line, length, sizeof(line),
+		boot_nonce_source_name(nonce.source));
+	length = append_text(line, length, sizeof(line), " nonce=");
+	if(nonce.status == X86_BOOT_NONCE_AVAILABLE) {
+		length = append_hex(line, length, sizeof(line), nonce.words[0]);
+		length = append_hex(line, length, sizeof(line), nonce.words[1]);
+	} else {
+		length = append_text(line, length, sizeof(line), "unavailable");
+	}
 	if(length < sizeof(line)) line[length++] = '\n';
 	early_serial_emergency_write(line, length);
 }
@@ -57,6 +112,8 @@ static void write_hex_payload(const char *data, size_t length) {
 }
 
 void x86_fatal_dump_begin(const char *reason) {
+	fatal_frames_remaining = FATAL_STACK_MAX_DEPTH;
+	fatal_records_remaining = FATAL_DIAGNOSTIC_RECORD_LIMIT;
 	char line[384];
 	const uint8_t *build_id = NULL;
 	size_t build_id_size = 0;
@@ -81,6 +138,7 @@ void x86_fatal_dump_begin(const char *reason) {
 	}
 	if(length < sizeof(line)) line[length++] = '\n';
 	early_serial_emergency_write(line, length);
+	dump_boot_nonce();
 }
 
 void x86_fatal_dump_section(const char *schema, const char *data, size_t length) {
@@ -99,9 +157,9 @@ static bool stack_contains(uintptr_t bottom, uintptr_t top, uintptr_t address,
 		&& address <= top && length <= top - address;
 }
 
-static bool fatal_stack_bounds(uintptr_t frame_pointer, uintptr_t stack_pointer,
-		uintptr_t *bottom, uintptr_t *top) {
-	thread_t *thread = per_cpu->current_thread;
+static bool fatal_stack_bounds(const cpu_t *cpu, uintptr_t frame_pointer,
+		uintptr_t stack_pointer, uintptr_t *bottom, uintptr_t *top) {
+	thread_t *thread = cpu->current_thread;
 	if(thread && stack_contains(thread->stack_bottom, thread->stack_top,
 			stack_pointer, sizeof(uintptr_t))
 			&& stack_contains(thread->stack_bottom, thread->stack_top,
@@ -110,7 +168,7 @@ static bool fatal_stack_bounds(uintptr_t frame_pointer, uintptr_t stack_pointer,
 		*top = thread->stack_top;
 		return true;
 	}
-	const volatile guarded_stack_mapping_t *bootstrap = &per_cpu->bootstrap_stack;
+	const volatile guarded_stack_mapping_t *bootstrap = &cpu->bootstrap_stack;
 	if(stack_contains(bootstrap->usable_bottom, bootstrap->usable_top,
 			stack_pointer, sizeof(uintptr_t))
 			&& stack_contains(bootstrap->usable_bottom, bootstrap->usable_top,
@@ -120,7 +178,7 @@ static bool fatal_stack_bounds(uintptr_t frame_pointer, uintptr_t stack_pointer,
 		return true;
 	}
 	for(size_t index = 0; index < 3; ++index) {
-		const volatile guarded_stack_mapping_t *stack = &per_cpu->ist_stack[index];
+		const volatile guarded_stack_mapping_t *stack = &cpu->ist_stack[index];
 		if(stack_contains(stack->usable_bottom, stack->usable_top,
 				stack_pointer, sizeof(uintptr_t))
 				&& stack_contains(stack->usable_bottom, stack->usable_top,
@@ -137,9 +195,11 @@ void x86_fatal_dump_stack(uintptr_t frame_pointer, uintptr_t stack_pointer,
 		bool cpu_state_available) {
 	uintptr_t bottom = 0;
 	uintptr_t top = 0;
+	cpu_t *cpu = cpu_state_available ? cpu_diagnostic_self() : NULL;
 	if(!cpu_state_available || !paging_vaddr_canonical(frame_pointer)
 			|| !paging_vaddr_canonical(stack_pointer)
-			|| !fatal_stack_bounds(frame_pointer, stack_pointer, &bottom, &top)) {
+			|| !cpu || !fatal_stack_bounds(cpu, frame_pointer, stack_pointer,
+				&bottom, &top)) {
 		write_line("zero.dump.stack.v1 begin status=", "unavailable");
 		write_line("zero.dump.stack.v1 end status=", "unavailable");
 		return;
@@ -150,6 +210,10 @@ void x86_fatal_dump_stack(uintptr_t frame_pointer, uintptr_t stack_pointer,
 	const char *status = "complete";
 	uintptr_t initial_frame_pointer = frame_pointer;
 	for(size_t depth = 0; depth < FATAL_STACK_MAX_DEPTH; ++depth) {
+		if(fatal_frames_remaining == 0) {
+			status = "budget";
+			break;
+		}
 		if((frame_pointer & (sizeof(uintptr_t) - 1)) != 0
 				|| !stack_contains(bottom, top, frame_pointer,
 					2 * sizeof(uintptr_t))) {
@@ -170,6 +234,7 @@ void x86_fatal_dump_stack(uintptr_t frame_pointer, uintptr_t stack_pointer,
 			address >= image_base ? address - image_base : UINT64_MAX);
 		if(length < sizeof(line)) line[length++] = '\n';
 		early_serial_emergency_write(line, length);
+		fatal_frames_remaining--;
 		if(next == 0) break;
 		if(!paging_vaddr_canonical(next) || next <= frame_pointer) {
 			status = "nonmonotonic";
@@ -247,7 +312,214 @@ static void dump_ring(char *buffer, size_t capacity) {
 		sizeof("zero.dump.ring.v1 end\n") - 1);
 }
 
+static void dump_diagnostic_records(void) {
+	size_t capacity = fatal_records_remaining;
+	if(capacity > DIAGNOSTIC_RECORD_CAPACITY)
+		capacity = DIAGNOSTIC_RECORD_CAPACITY;
+	diagnostic_record_snapshot_t snapshot = diagnostic_record_snapshot(
+		terminal_diagnostic_records, capacity);
+	fatal_records_remaining -= snapshot.copied_records;
+	char line[512];
+	size_t length = append_text(line, 0, sizeof(line),
+		"zero.dump.sidecar.v1 begin status=ok first_sequence=");
+	length = append_hex(line, length, sizeof(line), snapshot.first_sequence);
+	length = append_text(line, length, sizeof(line), " next_sequence=");
+	length = append_hex(line, length, sizeof(line), snapshot.next_sequence);
+	length = append_text(line, length, sizeof(line), " copied_records=");
+	length = append_hex(line, length, sizeof(line), snapshot.copied_records);
+	length = append_text(line, length, sizeof(line), " missing_records=");
+	length = append_hex(line, length, sizeof(line), snapshot.missing_records);
+	length = append_text(line, length, sizeof(line), " dropped_records=");
+	length = append_hex(line, length, sizeof(line), snapshot.dropped_records);
+	length = append_text(line, length, sizeof(line), " truncated=");
+	length = append_hex(line, length, sizeof(line), snapshot.truncated);
+	if(length < sizeof(line)) line[length++] = '\n';
+	early_serial_emergency_write(line, length);
+	for(size_t i = 0; i < snapshot.copied_records; ++i) {
+		const diagnostic_record_t *record = &terminal_diagnostic_records[i];
+		length = append_text(line, 0, sizeof(line),
+			"zero.dump.sidecar.v1 sequence=");
+		length = append_hex(line, length, sizeof(line), record->sequence);
+		length = append_text(line, length, sizeof(line), " event=");
+		length = append_hex(line, length, sizeof(line), record->event);
+		length = append_text(line, length, sizeof(line), " status=");
+		length = append_hex(line, length, sizeof(line), (uint32_t)record->status);
+		length = append_text(line, length, sizeof(line), " flags=");
+		length = append_hex(line, length, sizeof(line), record->flags);
+		for(size_t argument = 0; argument < 4; ++argument) {
+			length = append_text(line, length, sizeof(line), argument == 0
+				? " arg0=" : argument == 1 ? " arg1="
+				: argument == 2 ? " arg2=" : " arg3=");
+			length = append_hex(line, length, sizeof(line),
+				record->arguments[argument]);
+		}
+		length = append_text(line, length, sizeof(line), " integrity=");
+		length = append_hex(line, length, sizeof(line), record->integrity);
+		if(length < sizeof(line)) line[length++] = '\n';
+		early_serial_emergency_write(line, length);
+	}
+	early_serial_emergency_write("zero.dump.sidecar.v1 end\n",
+		sizeof("zero.dump.sidecar.v1 end\n") - 1);
+}
+
+static void sort_cpu_snapshots(size_t count) {
+	for(size_t index = 1; index < count; ++index) {
+		fatal_cpu_snapshot_t value = terminal_cpu_snapshots[index];
+		size_t position = index;
+		while(position != 0
+				&& terminal_cpu_snapshots[position - 1].apic_id > value.apic_id) {
+			terminal_cpu_snapshots[position] = terminal_cpu_snapshots[position - 1];
+			position--;
+		}
+		terminal_cpu_snapshots[position] = value;
+	}
+}
+
+static size_t append_u8(uint8_t *buffer, size_t offset, size_t capacity,
+		uint8_t value) {
+	if(offset < capacity) buffer[offset++] = value;
+	return offset;
+}
+
+static size_t append_u32le(uint8_t *buffer, size_t offset, size_t capacity,
+		uint32_t value) {
+	for(unsigned shift = 0; shift < 32; shift += 8)
+		offset = append_u8(buffer, offset, capacity, value >> shift);
+	return offset;
+}
+
+static size_t append_u64le(uint8_t *buffer, size_t offset, size_t capacity,
+		uint64_t value) {
+	for(unsigned shift = 0; shift < 64; shift += 8)
+		offset = append_u8(buffer, offset, capacity, value >> shift);
+	return offset;
+}
+
+static size_t append_cpu_record(uint8_t *buffer, size_t offset, size_t capacity,
+		const fatal_cpu_snapshot_t *snapshot) {
+	offset = append_u32le(buffer, offset, capacity, snapshot->apic_id);
+	offset = append_u8(buffer, offset, capacity, snapshot->slot_state);
+	offset = append_u8(buffer, offset, capacity, snapshot->cpu_flags);
+	if(snapshot->slot_state != X86_CRASH_SLOT_COMMITTED) return offset;
+	const x86_crash_record_t *record = &snapshot->record;
+	offset = append_u8(buffer, offset, capacity, record->source);
+	offset = append_u8(buffer, offset, capacity, record->flags);
+	offset = append_u8(buffer, offset, capacity, record->vector);
+	offset = append_u64le(buffer, offset, capacity, record->error_code);
+	const uint64_t *gprs = (const uint64_t *)&record->regs;
+	for(size_t index = 0; index < sizeof(record->regs) / sizeof(uint64_t); ++index)
+		offset = append_u64le(buffer, offset, capacity, gprs[index]);
+	for(size_t index = 0; index < 7; ++index) {
+		const uint64_t values[] = {
+			record->rip, record->cs, record->rflags, record->rsp,
+			record->ss, record->cr2, record->cr3,
+		};
+		offset = append_u64le(buffer, offset, capacity, values[index]);
+	}
+	return offset;
+}
+
+static void dump_crash_capture(void) {
+	uint64_t ready_cpus = 0;
+	uint64_t committed_cpus = 0;
+	uint64_t targeted_cpus = 0;
+	uint64_t targeted_committed = 0;
+	uint64_t total_cpus = 0;
+	size_t serialized_cpus = 0;
+	cpu_t *cpu = NULL;
+	cpu_t *self = cpu_diagnostic_self();
+	x86_crash_record_t local = {0};
+	bool local_committed = false;
+	list_for_each_entry(cpu, &cpu_list, node) {
+		total_cpus++;
+		x86_crash_record_t record = {0};
+		x86_crash_slot_state_t slot_state = x86_crash_slot_snapshot_state(
+			&cpu->crash_slot, &record);
+		uint64_t flags = atomic_load(&cpu->flags, ATOMIC_ACQUIRE);
+		bool targeted = atomic_load(&cpu->fatal_stop_targeted, ATOMIC_ACQUIRE);
+		bool acknowledged = atomic_load(&cpu->fatal_stop_acknowledged,
+			ATOMIC_ACQUIRE);
+		if(flags & CPU_DIAG_READY)
+			ready_cpus++;
+		bool committed = slot_state == X86_CRASH_SLOT_COMMITTED;
+		if(committed) committed_cpus++;
+		if(targeted) {
+			targeted_cpus++;
+			if(committed) targeted_committed++;
+		}
+		if(cpu == self && committed) {
+			local = record;
+			local_committed = true;
+		}
+		if(serialized_cpus < FATAL_CPU_RECORD_CAPACITY) {
+			fatal_cpu_snapshot_t *snapshot =
+				&terminal_cpu_snapshots[serialized_cpus++];
+			*snapshot = (fatal_cpu_snapshot_t) {
+				.apic_id = cpu->apic_id,
+				.slot_state = slot_state,
+				.cpu_flags = ((flags & CPU_DIAG_READY)
+					? FATAL_CPU_FLAG_DIAG_READY : 0)
+					| (targeted ? FATAL_CPU_FLAG_TARGETED : 0)
+					| (acknowledged ? FATAL_CPU_FLAG_ACKNOWLEDGED : 0)
+					| (cpu == self ? FATAL_CPU_FLAG_LOCAL : 0),
+				.record = record,
+			};
+		}
+	}
+	sort_cpu_snapshots(serialized_cpus);
+	bool complete = local_committed && targeted_cpus == targeted_committed;
+	char line[512];
+	size_t length = append_text(line, 0, sizeof(line),
+		"zero.dump.capture.v1 status=");
+	length = append_text(line, length, sizeof(line),
+		complete ? "complete" : "incomplete");
+	length = append_text(line, length, sizeof(line), " ready_cpus=");
+	length = append_hex(line, length, sizeof(line), ready_cpus);
+	length = append_text(line, length, sizeof(line), " committed_cpus=");
+	length = append_hex(line, length, sizeof(line), committed_cpus);
+	length = append_text(line, length, sizeof(line), " targeted_cpus=");
+	length = append_hex(line, length, sizeof(line), targeted_cpus);
+	length = append_text(line, length, sizeof(line), " targeted_committed=");
+	length = append_hex(line, length, sizeof(line), targeted_committed);
+	length = append_text(line, length, sizeof(line), " local_status=");
+	length = append_text(line, length, sizeof(line),
+		local_committed ? "committed" : "missing");
+	length = append_text(line, length, sizeof(line), " local_source=");
+	length = append_hex(line, length, sizeof(line), local.source);
+	length = append_text(line, length, sizeof(line), " local_vector=");
+	length = append_hex(line, length, sizeof(line), local.vector);
+	length = append_text(line, length, sizeof(line), " local_rip=");
+	length = append_hex(line, length, sizeof(line), local.rip);
+	if(length < sizeof(line)) line[length++] = '\n';
+	early_serial_emergency_write(line, length);
+
+	size_t payload_bytes = 0;
+	for(size_t index = 0; index < serialized_cpus; ++index)
+		payload_bytes = append_cpu_record(terminal_cpu_payload, payload_bytes,
+			sizeof(terminal_cpu_payload), &terminal_cpu_snapshots[index]);
+	length = append_text(line, 0, sizeof(line),
+		"zero.dump.cpus.v1 begin status=");
+	length = append_text(line, length, sizeof(line),
+		total_cpus == serialized_cpus ? "complete" : "truncated");
+	length = append_text(line, length, sizeof(line), " encoding=hex total_cpus=");
+	length = append_hex(line, length, sizeof(line), total_cpus);
+	length = append_text(line, length, sizeof(line), " serialized_cpus=");
+	length = append_hex(line, length, sizeof(line), serialized_cpus);
+	length = append_text(line, length, sizeof(line), " payload_bytes=");
+	length = append_hex(line, length, sizeof(line), payload_bytes);
+	if(length < sizeof(line)) line[length++] = '\n';
+	early_serial_emergency_write(line, length);
+	write_hex_payload((const char *)terminal_cpu_payload, payload_bytes);
+	early_serial_emergency_write("zero.dump.cpus.v1 end\n",
+		sizeof("zero.dump.cpus.v1 end\n") - 1);
+}
+
+void x86_fatal_dump_capture(void) {
+	dump_crash_capture();
+}
+
 void x86_fatal_dump_ring(void) {
+	dump_diagnostic_records();
 	dump_ring(terminal_ring, sizeof(terminal_ring));
 }
 

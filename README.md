@@ -149,7 +149,7 @@ release机制属于该文后续进阶内容。
 Image profile中的`capacity_bytes`是ESP介质的固定总容量；`debug_profile`绑定提供Build/RunSpec输入的Debug profile；
 成员使用`member_role`表示镜像内角色，使用`source_role`表示BuildResult artifact来源，或使用`generator`表示Scaffold生成器。
 
-当前QEMU profile默认从仓库根目录读取`OVMF_CODE_4M.fd`。
+当前Scaffold QEMU与OVMF位置由`scaffold.toml`的`[runtime].qemu_path`和`[runtime].ovmf_path`配置；profile可显式覆盖。
 
 ### Release acceptance
 

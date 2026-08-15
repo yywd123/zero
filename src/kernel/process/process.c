@@ -24,6 +24,11 @@
 #include <kernel/wait_operation.h>
 #include <kernel/address_space_mapping.h>
 #include <kernel/panic.h>
+#if ZERO_PRODUCTION_ACCEPTANCE_COMPLETION && !defined(ZERO_HOST_TEST)
+#include <drv/early_serial.h>
+#include <kernel/apic.h>
+#include <kernel/fatal_dump.h>
+#endif
 #if !__STDC_HOSTED__
 #include <kernel/cpu.h>
 #endif
@@ -89,6 +94,31 @@ static volatile uintptr_t process_reaper_owner;
 #endif
 
 static void process_retire_unreferenced(process_t *process);
+
+#if ZERO_PRODUCTION_ACCEPTANCE_COMPLETION && !defined(ZERO_HOST_TEST)
+[[noreturn]] static void production_acceptance_complete(void) {
+	asm volatile("cli");
+	apic_fatal_stop_result_t stop = apic_fatal_stop_others();
+	if(!stop.owner) while(1) asm volatile("hlt");
+	early_serial_terminal_seize();
+	x86_fatal_dump_begin("production-acceptance");
+#if ZERO_PRODUCTION_DEVICE_ACCEPTANCE
+	static const char record[] =
+		"personality=acceptance-completion profile=device-acceptance "
+		"device_profile=q35-com2 assertion=ready authority=committed status=pass\n";
+#else
+	static const char record[] =
+		"personality=acceptance-completion profile=generic "
+		"device_profile=none assertion=ready authority=committed status=pass\n";
+#endif
+	x86_fatal_dump_section("zero.dump.production.v1", record,
+		sizeof(record) - 1);
+	x86_fatal_dump_stop(&stop);
+	x86_fatal_dump_ring();
+	x86_fatal_dump_end();
+	while(1) asm volatile("hlt");
+}
+#endif
 
 typedef struct process_wait_wake_batch {
 	process_waiter_t *waiters[PROCESS_MAX_WAITERS];
@@ -301,6 +331,7 @@ static int process_create_in_domain_internal(resource_domain_t *domain,
 	process->bootstrap_debug_write_authorized
 		= bootstrap_debug_write_authorized;
 	process->production_init_root = false;
+	process->production_acceptance_completion_armed = false;
 	process->process_charge_held = true;
 	capability_table_bind_resource_account(&process->capabilities,
 		process->resource_account, RESOURCE_CAP_ENTRIES);
@@ -347,7 +378,12 @@ int process_create_production_bootstrap(resource_domain_t *domain,
 		uint64_t audit_cookie, process_t **out_process) {
 	int ret = process_create_in_domain_internal(domain, audit_cookie, true,
 		out_process);
-	if(ret == 0) (*out_process)->production_init_root = true;
+	if(ret == 0) {
+		(*out_process)->production_init_root = true;
+#if ZERO_PRODUCTION_ACCEPTANCE_COMPLETION
+		(*out_process)->production_acceptance_completion_armed = true;
+#endif
+	}
 	return ret;
 }
 
@@ -487,6 +523,13 @@ bool process_begin_exit_info_deferred(process_t *process,
 	if(kobject_begin_close(&process->object) != 0)
 		panic("process: LIVE state without live kobject lifecycle");
 	process_exit_record_freeze_locked(process, exit_info);
+	bool production_acceptance_completion = process->production_init_root
+		&& process->production_acceptance_completion_armed
+		&& exit_info->reason
+			== ZERO_EXPERIMENTAL_WAIT_PROCESS_EXIT_REASON_NORMAL
+		&& exit_info->status == 0;
+	if(production_acceptance_completion)
+		process->production_acceptance_completion_armed = false;
 	process->exit_completion_pending = true;
 	process_state_store(process, PROCESS_DYING);
 	if(!lifetime_anchor_seal(&process->lifetime_anchor))
@@ -496,6 +539,13 @@ bool process_begin_exit_info_deferred(process_t *process,
 	ranked_spinlock_release(&process->state_lock, irq_flags);
 	if(construction_token) kobject_put(construction_token);
 	list_append(completions, &process->exit_completion_node);
+	if(production_acceptance_completion) {
+#if ZERO_PRODUCTION_ACCEPTANCE_COMPLETION && !defined(ZERO_HOST_TEST)
+		production_acceptance_complete();
+#else
+		panic("production acceptance completion reached unavailable backend");
+#endif
+	}
 	if(process->production_init_root)
 		panic("production init exited: status=%ld reason=%u",
 			exit_info->status, exit_info->reason);

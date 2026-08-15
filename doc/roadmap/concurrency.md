@@ -268,7 +268,7 @@ fatal path禁止调用普通`sched_dump()`、allocator、设备栈或对象遍�
    page-table page 必须在 gather transaction 的 flush generation 完成后才进入 allocator。
 6. 用户fault、kernel fault、嵌套fault和UART故障均有界终止，不产生异常风暴。fatal
    primary dump不依赖普通日志锁，只有唯一owner写COM1；注入UART永久busy时仍能进入
-   terminal halt。
+   独立panic debug-exit，host receipt证明poll budget耗尽且明确禁止guest PASS。
 7. 集成测试支持 deterministic seed、CPU feature matrix、随机 preemption/yield 注入，
    失败能输出首个 fault 与等待图。
 8. 至少连续完成规定轮次的 SMP stress，并在每轮验证 allocator、对象、mapping、run
@@ -405,22 +405,21 @@ QEMU integration build 接受：
 
 - `ZERO_TEST_SEED`：测试 shuffle 与注入决策 seed；
 - `ZERO_TEST_ITERATIONS`：每个 guest 的迭代数；
-- `ZERO_TEST_INJECT_MASK`：bit 0 测试边界、bit 1 scheduler prepare、bit 2
-  scheduler commit；
+- `--inject boundary,sched-prepare,sched-commit`：选择精确的named test-boundary和scheduler注入点；
 - `ZERO_QEMU_SMP`、`ZERO_QEMU_CPU`、`ZERO_QEMU_TIMEOUT`：topology、APIC model 和
   host watchdog。
 
-seed/iterations/mask由ESP中的runtime manifest提供；Scaffold为每次integration run创建私有ESP，并由runner解码、校验和记录
+seed/iterations/named injection selection由ESP中的runtime manifest提供；Scaffold为每次integration run创建私有ESP，并由runner解码、校验和记录
 实际manifest值，避免复用canonical kernel时运行错误配置。
-guest 的起始、失败和最终行均打印 seed/mask；timeout 还打印 iteration、test index/name、
+guest 的起始、失败和最终行均打印seed及canonical `inject=[...]`；timeout还打印iteration、test index/name、
 test-order hash、inject sequence，以及每 CPU 的 AS、scheduler stage、switch generation、
 TLB mailbox/generation 和 lock depth。
 
 示例：
 
 ```text
-ZERO_TEST_SEED=4660 ZERO_TEST_ITERATIONS=100 ZERO_TEST_INJECT_MASK=7 \
-./scaffold debug qemu-integration --smp 4 --cpu max
+./scaffold debug qemu-integration --seed 4660 --iterations 100 \
+  --inject boundary,sched-prepare,sched-commit --smp 4 --cpu max
 ```
 
 完整串行矩阵由 `scripts/run-concurrency-matrix.sh` 执行。默认使用 3 个 seed，覆盖

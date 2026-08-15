@@ -49,12 +49,49 @@ INTENTRY_NOERR 10 	//	#MF	x87浮点数异常
 INTENTRY_WITHERR 11 	//	#AC 内存数据引用未对齐 仅在Ring3触发
 INTENTRY_NOERR 13 	//	#XM	SIMD浮点数异常
 
+/* Save before RDMSR or argument setup so the crash slot receives raw GPRs. */
+.macro FATAL_SAVE_GPRS
+	pushq %r15
+	pushq %r14
+	pushq %r13
+	pushq %r12
+	pushq %r11
+	pushq %r10
+	pushq %r9
+	pushq %r8
+	pushq %rbp
+	pushq %rdi
+	pushq %rsi
+	pushq %rdx
+	pushq %rcx
+	pushq %rbx
+	pushq %rax
+.endm
+
+.macro FATAL_RESTORE_GPRS
+	popq %rax
+	popq %rbx
+	popq %rcx
+	popq %rdx
+	popq %rsi
+	popq %rdi
+	popq %rbp
+	popq %r8
+	popq %r9
+	popq %r10
+	popq %r11
+	popq %r12
+	popq %r13
+	popq %r14
+	popq %r15
+.endm
+
 /*
- * IST fatal entries normalize GS before entering the restricted C closure.
  * User GS is fixed at zero, so a ring-0 frame with GS_BASE zero identifies the
- * return-side swapgs window. The C target is noreturn.
+ * return-side swapgs window. R13 records whether a resumable NMI must swap back.
  */
 .macro FATAL_NORMALIZE_GS cs_offset
+	xor %r13d, %r13d
 	testq $SELECTOR_PRIVILEGE_MASK, \cs_offset(%rsp)
 	jnz 1f
 	mov $MSR_GS_BASE, %ecx
@@ -65,41 +102,49 @@ INTENTRY_NOERR 13 	//	#XM	SIMD浮点数异常
 	jnz 2f
 1:
 	swapgs
+	mov $1, %r13d
 2:
 .endm
 
-.global intr_entry_02
-intr_entry_02:
-	FATAL_NORMALIZE_GS 8
-	mov %rsp, %rdx
+.macro FATAL_IST_ENTRY name vector has_error hardware_offset cs_offset
+.global \name
+\name:
+	FATAL_SAVE_GPRS
+	FATAL_NORMALIZE_GS \cs_offset
+	xor %eax, %eax
+	mov $1, %edx
+	lock cmpxchgl %edx, %gs:CPU_FATAL_IST_ACTIVE_OFFSET
+	jnz .Lfatal_nested_\@
+	mov %rsp, %r12
+	mov %rsp, %rcx
+	lea \hardware_offset(%rsp), %rdx
+.if \has_error
+	mov 120(%rsp), %rsi
+.else
 	xor %esi, %esi
-	mov $INTERRUPT_VECTOR_NMI, %edi
+.endif
+	mov $\vector, %edi
 	cld
 	andq $-16, %rsp
 	call arch_fatal_ist_entry
-	ud2
+	mov %r12, %rsp
+	movl $0, %gs:CPU_FATAL_IST_ACTIVE_OFFSET
+	test %r13d, %r13d
+	jz .Lfatal_restore_\@
+	swapgs
+.Lfatal_restore_\@:
+	FATAL_RESTORE_GPRS
+	iretq
+.Lfatal_nested_\@:
+	cli
+.Lfatal_nested_halt_\@:
+	hlt
+	jmp .Lfatal_nested_halt_\@
+.endm
 
-.global intr_entry_08
-intr_entry_08:
-	FATAL_NORMALIZE_GS 16
-	mov (%rsp), %rsi
-	lea 8(%rsp), %rdx
-	mov $INTERRUPT_VECTOR_DOUBLE_FAULT, %edi
-	cld
-	andq $-16, %rsp
-	call arch_fatal_ist_entry
-	ud2
-
-.global intr_entry_12
-intr_entry_12:
-	FATAL_NORMALIZE_GS 8
-	mov %rsp, %rdx
-	xor %esi, %esi
-	mov $INTERRUPT_VECTOR_MACHINE_CHECK, %edi
-	cld
-	andq $-16, %rsp
-	call arch_fatal_ist_entry
-	ud2
+FATAL_IST_ENTRY intr_entry_02 INTERRUPT_VECTOR_NMI 0 120 128
+FATAL_IST_ENTRY intr_entry_08 INTERRUPT_VECTOR_DOUBLE_FAULT 1 128 136
+FATAL_IST_ENTRY intr_entry_12 INTERRUPT_VECTOR_MACHINE_CHECK 0 120 128
 
 INTENTRY_NOERR 14
 INTENTRY_WITHERR 15 	// #CP Control-protection exception

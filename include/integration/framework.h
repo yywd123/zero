@@ -4,6 +4,8 @@
 #include <stddef.h>
 #include <stdint.h>
 
+#include <integration/manifest.h>
+
 typedef struct integration_test_case {
 	const char *name;
 	int64_t (*run)(void);
@@ -28,7 +30,7 @@ typedef struct integration_test_profile {
 typedef struct integration_test_backend {
 	const char *name;
 	void (*finish)(bool passed);
-	void (*panic_exit)(void);
+	void (*panic_exit)(uintptr_t transport_status);
 } integration_test_backend_t;
 
 typedef struct integration_test_progress {
@@ -44,7 +46,7 @@ typedef struct integration_test_environment {
 	integration_test_progress_t progress;
 	uint32_t iterations;
 	uint32_t seed;
-	uint32_t inject_mask;
+	integration_test_injection_set_t injections;
 	uint32_t online_cpus;
 } integration_test_environment_t;
 

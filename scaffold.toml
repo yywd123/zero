@@ -5,6 +5,10 @@ architecture = "x86_64"
 build_mode = "debug"
 compiler = "gcc"
 
+[runtime]
+qemu_path = "qemu-system-x86_64"
+ovmf_path = "./OVMF_CODE_4M.fd"
+
 [check.repository]
 timeout_seconds = 120
 checks = [
@@ -38,7 +42,6 @@ checks = [
 
 [release.milestone]
 require_clean = true
-ovmf_path = "./OVMF_CODE_4M.fd"
 steps = [
   { id = "repository", kind = "check", target_profile = "repository", timeout_seconds = 180 },
   { id = "registry-backend-host", kind = "debug", target_profile = "host-registry-backend", build_policy = "never", timeout_seconds = 300 },
@@ -59,12 +62,21 @@ steps = [
   { id = "phase4-fault-qemu", kind = "debug", target_profile = "qemu-release-phase4-fault", timeout_seconds = 300 },
   { id = "xapic-release", kind = "debug", target_profile = "qemu-release-xapic", timeout_seconds = 300 },
   { id = "fatal-stop-release", kind = "debug", target_profile = "qemu-release-fatal-stop", timeout_seconds = 180 },
+  { id = "fatal-owner-nmi-release", kind = "debug", target_profile = "qemu-release-fatal-owner-nmi", timeout_seconds = 180 },
+  { id = "fatal-uart-busy-release", kind = "debug", target_profile = "qemu-release-fatal-uart-busy", timeout_seconds = 180 },
   { id = "partial-ap-fatal-x2apic", kind = "debug", target_profile = "qemu-release-partial-ap-fatal-stop", timeout_seconds = 180 },
   { id = "partial-ap-fatal-xapic", kind = "debug", target_profile = "qemu-release-partial-ap-fatal-stop-xapic", timeout_seconds = 180 },
   { id = "topology", kind = "matrix", target_profile = "topology", filters = ["qemu_accel=tcg"], timeout_seconds = 1800 },
+  { id = "production-init-fail", kind = "debug", target_profile = "production-release-init-fail-smoke", timeout_seconds = 300 },
+  { id = "production-kernel-fatal", kind = "debug", target_profile = "production-release-kernel-fatal-smoke", timeout_seconds = 300 },
+  { id = "production-com2-mismatch", kind = "debug", target_profile = "production-release-com2-mismatch-smoke", timeout_seconds = 300 },
+  { id = "production-qmp-unknown", kind = "debug", target_profile = "production-release-qmp-unknown-smoke", timeout_seconds = 300 },
+  { id = "production-shipping-timeout", kind = "debug", target_profile = "production-release-shipping-timeout", timeout_seconds = 300 },
   { id = "production-release-artifacts", kind = "production-artifacts", target_profile = "production-generic", timeout_seconds = 1800 },
+  { id = "production-acceptance-artifacts", kind = "production-artifacts", target_profile = "production-generic-acceptance", timeout_seconds = 1800 },
   { id = "production-ready-smoke", kind = "production-smoke", target_profile = "generic", timeout_seconds = 300 },
   { id = "production-device-artifacts", kind = "production-artifacts", target_profile = "production-device-acceptance", timeout_seconds = 1800 },
+  { id = "production-device-completion-artifacts", kind = "production-artifacts", target_profile = "production-device-acceptance-completion", timeout_seconds = 1800 },
   { id = "production-device-smoke", kind = "production-smoke", target_profile = "device-acceptance", timeout_seconds = 300 },
 ]
 excluded = [
@@ -95,12 +107,78 @@ artifacts = [
   { role = "production-init", path = "{object_dir}/src/arch/x86_64/bin/production_init.bin" },
 ]
 
+[build.production-generic-acceptance]
+personality = "production-acceptance-completion"
+make_target = "all"
+make_vars = { PRODUCTION_INIT_PROFILE = "generic", PRODUCTION_ACCEPTANCE_COMPLETION = "1" }
+validation = ["lto", "efi-reproducible"]
+artifacts = [
+  { role = "symbols", path = "{object_dir}/libzero.so" },
+  { role = "efi", path = "{object_dir}/zero.efi" },
+  { role = "production-init", path = "{object_dir}/src/arch/x86_64/bin/production_init.bin" },
+]
+
+[build.production-device-acceptance-completion]
+personality = "production-acceptance-completion"
+make_target = "all"
+make_vars = { PRODUCTION_INIT_PROFILE = "device-acceptance", PRODUCTION_ACCEPTANCE_COMPLETION = "1" }
+validation = ["lto", "efi-reproducible"]
+artifacts = [
+  { role = "symbols", path = "{object_dir}/libzero.so" },
+  { role = "efi", path = "{object_dir}/zero.efi" },
+  { role = "production-init", path = "{object_dir}/src/arch/x86_64/bin/production_init.bin" },
+]
+
+[build.production-generic-acceptance-init-fail]
+personality = "production-acceptance-completion"
+make_target = "all"
+make_vars = { PRODUCTION_INIT_PROFILE = "generic", PRODUCTION_ACCEPTANCE_COMPLETION = "1", PRODUCTION_SMOKE_INJECT_MASK = "1" }
+validation = ["lto", "efi-reproducible"]
+artifacts = [
+  { role = "symbols", path = "{object_dir}/libzero.so" },
+  { role = "efi", path = "{object_dir}/zero.efi" },
+  { role = "production-init", path = "{object_dir}/src/arch/x86_64/bin/production_init.bin" },
+]
+
+[build.production-generic-acceptance-kernel-fatal]
+personality = "production-acceptance-completion"
+make_target = "all"
+make_vars = { PRODUCTION_INIT_PROFILE = "generic", PRODUCTION_ACCEPTANCE_COMPLETION = "1", PRODUCTION_SMOKE_INJECT_MASK = "2" }
+validation = ["lto", "efi-reproducible"]
+artifacts = [
+  { role = "symbols", path = "{object_dir}/libzero.so" },
+  { role = "efi", path = "{object_dir}/zero.efi" },
+  { role = "production-init", path = "{object_dir}/src/arch/x86_64/bin/production_init.bin" },
+]
+
+[build.production-device-acceptance-com2-mismatch]
+personality = "production-acceptance-completion"
+make_target = "all"
+make_vars = { PRODUCTION_INIT_PROFILE = "device-acceptance", PRODUCTION_ACCEPTANCE_COMPLETION = "1", PRODUCTION_SMOKE_INJECT_MASK = "4" }
+validation = ["lto", "efi-reproducible"]
+artifacts = [
+  { role = "symbols", path = "{object_dir}/libzero.so" },
+  { role = "efi", path = "{object_dir}/zero.efi" },
+  { role = "production-init", path = "{object_dir}/src/arch/x86_64/bin/production_init.bin" },
+]
+
 [build.production-vtd-deny-all]
 personality = "production"
 make_target = "all"
 make_vars = { PRODUCTION_INIT_PROFILE = "generic", VTD_DENY_ALL_ACTIVATION = "1" }
 validation = ["lto", "efi-reproducible"]
 release_validation = ["release-artifacts"]
+artifacts = [
+  { role = "symbols", path = "{object_dir}/libzero.so" },
+  { role = "efi", path = "{object_dir}/zero.efi" },
+  { role = "production-init", path = "{object_dir}/src/arch/x86_64/bin/production_init.bin" },
+]
+
+[build.production-vtd-deny-all-acceptance]
+personality = "production-acceptance-completion"
+make_target = "all"
+make_vars = { PRODUCTION_INIT_PROFILE = "generic", PRODUCTION_ACCEPTANCE_COMPLETION = "1", VTD_DENY_ALL_ACTIVATION = "1" }
+validation = ["lto", "efi-reproducible"]
 artifacts = [
   { role = "symbols", path = "{object_dir}/libzero.so" },
   { role = "efi", path = "{object_dir}/zero.efi" },
@@ -145,7 +223,6 @@ kind = "integration"
 backend = "integration-qemu"
 build = "integration"
 timeout_seconds = 1800
-ovmf_path = "./OVMF_CODE_4M.fd"
 
 [debug.qemu-integration.conditions.payload_identity]
 source = "artifact.runtime-payload"
@@ -201,6 +278,22 @@ oracle_kind = "fatal-stop"
 fatal_trigger = "test: triggering fatal-stop probe"
 fatal_panic = "panic: test: fatal-stop probe"
 fatal_target_policy = "all-remote"
+
+[debug.qemu-fatal-owner-nmi]
+extends = "qemu-fatal-stop"
+
+[debug.qemu-fatal-owner-nmi.run]
+inject = ["fatal-stop", "fatal-owner-nmi"]
+fatal_trigger = "test: fatal owner NMI returned"
+
+[debug.qemu-fatal-uart-busy]
+extends = "qemu-integration"
+
+[debug.qemu-fatal-uart-busy.run]
+iterations = 1
+inject = ["fatal-uart-busy"]
+oracle_kind = "fatal-uart-busy"
+qemu_timeout_seconds = 30
 
 [debug.qemu-partial-ap-fatal-stop]
 extends = "qemu-integration"
@@ -301,6 +394,14 @@ build_mode = "release"
 [debug.qemu-release-fatal-stop.run]
 qemu_timeout_seconds = 30
 
+[debug.qemu-release-fatal-owner-nmi]
+extends = "qemu-fatal-owner-nmi"
+build_mode = "release"
+
+[debug.qemu-release-fatal-uart-busy]
+extends = "qemu-fatal-uart-busy"
+build_mode = "release"
+
 [debug.qemu-release-partial-ap-fatal-stop]
 extends = "qemu-partial-ap-fatal-stop"
 build_mode = "release"
@@ -317,7 +418,7 @@ qemu_cpu = "max,-x2apic"
 [debug.production-efi-ready-smoke]
 kind = "production-smoke"
 backend = "production-efi-ready"
-build = "production-generic"
+build = "production-generic-acceptance"
 build_policy = "ensure"
 timeout_seconds = 1800
 environment = { ZERO_PRODUCTION_REQUIRE_DMAR_TOPOLOGY = "1" }
@@ -325,20 +426,78 @@ environment = { ZERO_PRODUCTION_REQUIRE_DMAR_TOPOLOGY = "1" }
 [debug.production-device-efi-ready-smoke]
 kind = "production-smoke"
 backend = "production-efi-ready"
-build = "production-device-acceptance"
+build = "production-device-acceptance-completion"
 build_policy = "ensure"
 timeout_seconds = 1800
-ovmf_path = "./OVMF_CODE_4M.fd"
 environment = { PRODUCTION_INIT_PROFILE = "device-acceptance", ZERO_PRODUCTION_REQUIRE_DMAR_TOPOLOGY = "1" }
 
 [debug.production-vtd-deny-all-smoke]
 kind = "production-smoke"
 backend = "production-efi-ready"
-build = "production-vtd-deny-all"
+build = "production-vtd-deny-all-acceptance"
 build_policy = "ensure"
 timeout_seconds = 1800
-ovmf_path = "./OVMF_CODE_4M.fd"
 environment = { ZERO_PRODUCTION_REQUIRE_VTD_DENY_ALL = "1" }
+
+[debug.production-init-fail-smoke]
+kind = "production-smoke"
+backend = "production-efi-ready"
+build = "production-generic-acceptance-init-fail"
+build_policy = "ensure"
+timeout_seconds = 1800
+environment = { ZERO_PRODUCTION_EXPECT = "init-fail" }
+
+[debug.production-kernel-fatal-smoke]
+kind = "production-smoke"
+backend = "production-efi-ready"
+build = "production-generic-acceptance-kernel-fatal"
+build_policy = "ensure"
+timeout_seconds = 1800
+environment = { ZERO_PRODUCTION_EXPECT = "kernel-fatal" }
+
+[debug.production-com2-mismatch-smoke]
+kind = "production-smoke"
+backend = "production-efi-ready"
+build = "production-device-acceptance-com2-mismatch"
+build_policy = "ensure"
+timeout_seconds = 1800
+environment = { PRODUCTION_INIT_PROFILE = "device-acceptance", ZERO_PRODUCTION_EXPECT = "com2-mismatch" }
+
+[debug.production-qmp-unknown-smoke]
+kind = "production-smoke"
+backend = "production-efi-ready"
+build = "production-generic-acceptance"
+build_policy = "ensure"
+timeout_seconds = 1800
+environment = { ZERO_PRODUCTION_EXPECT = "qmp-unknown" }
+
+[debug.production-shipping-timeout]
+kind = "production-smoke"
+backend = "production-efi-ready"
+build = "production-generic"
+build_policy = "ensure"
+timeout_seconds = 1800
+environment = { ZERO_PRODUCTION_EXPECT = "timeout", ZERO_QEMU_TIMEOUT = "8" }
+
+[debug.production-release-init-fail-smoke]
+extends = "production-init-fail-smoke"
+build_mode = "release"
+
+[debug.production-release-kernel-fatal-smoke]
+extends = "production-kernel-fatal-smoke"
+build_mode = "release"
+
+[debug.production-release-com2-mismatch-smoke]
+extends = "production-com2-mismatch-smoke"
+build_mode = "release"
+
+[debug.production-release-qmp-unknown-smoke]
+extends = "production-qmp-unknown-smoke"
+build_mode = "release"
+
+[debug.production-release-shipping-timeout]
+extends = "production-shipping-timeout"
+build_mode = "release"
 
 [debug.host-registry-backend]
 kind = "host"

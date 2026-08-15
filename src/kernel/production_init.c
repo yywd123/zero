@@ -21,6 +21,8 @@
 #define PRODUCTION_INIT_STACK_BASE \
 	(USER_VADDR_MAX - PRODUCTION_INIT_STACK_PAGES * MEM_4K)
 #define PRODUCTION_INIT_AUDIT_COOKIE 0x5048494e49543031ULL
+#define PRODUCTION_SMOKE_INJECT_INVALID_BOOTSTRAP BIT(0)
+#define PRODUCTION_SMOKE_INJECT_KERNEL_FATAL BIT(1)
 
 extern const uint8_t __production_init_start[];
 extern const uint8_t __production_init_end[];
@@ -144,6 +146,9 @@ void production_init_bootstrap(void) {
 		.user_vaddr_max = USER_VADDR_MAX,
 		.audit_cookie = PRODUCTION_INIT_AUDIT_COOKIE,
 	};
+	if(ZERO_PRODUCTION_SMOKE_INJECT_MASK
+			& PRODUCTION_SMOKE_INJECT_INVALID_BOOTSTRAP)
+		block.magic ^= 1;
 	memcpy((void *)vmem_higher_half_from_page(bootstrap->pages[0]), &block,
 		sizeof(block));
 	if((ret = memory_object_protect_in(bootstrap, &process->address_space,
@@ -152,6 +157,8 @@ void production_init_bootstrap(void) {
 				MEMORY_SEAL_NO_WRITE)) != 0)
 		production_init_fail("bootstrap-ro-nx", ret);
 
+	if(ZERO_PRODUCTION_SMOKE_INJECT_MASK & PRODUCTION_SMOKE_INJECT_KERNEL_FATAL)
+		production_init_fail("smoke-injected-kernel-fatal", -EIO);
 	if((ret = thread_start(thread)) != 0)
 		production_init_fail("thread-start", ret);
 

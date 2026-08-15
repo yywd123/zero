@@ -10,6 +10,7 @@
 #define QEMU_TEST_PASS 0
 #define QEMU_TEST_FAIL 1
 #define QEMU_TEST_PANIC 3
+#define QEMU_TEST_UART_POLL_EXHAUSTED 4
 
 [[noreturn, gnu::noinline]] void terminal_hang_loop(void) {
 	asm volatile("cli");
@@ -40,6 +41,7 @@ static void terminal_fault_or_exit(bool fault) {
 	size_t record_size = passed ? sizeof(pass_record) - 1 : sizeof(fail_record) - 1;
 	x86_fatal_dump_section("zero.dump.test.v1", record, record_size);
 	x86_fatal_dump_stop(&stop);
+	x86_fatal_dump_capture();
 	x86_fatal_dump_ring();
 	x86_fatal_dump_end();
 	terminal_fault_or_exit(!passed);
@@ -47,9 +49,11 @@ static void terminal_fault_or_exit(bool fault) {
 	while(1) asm volatile("hlt");
 }
 
-[[noreturn]] static void qemu_panic_exit(void) {
+[[noreturn]] static void qemu_panic_exit(uintptr_t transport_status) {
 	terminal_fault_or_exit(true);
-	io_write32(QEMU_DEBUG_EXIT_PORT, QEMU_TEST_PANIC);
+	io_write32(QEMU_DEBUG_EXIT_PORT,
+		transport_status == EARLY_SERIAL_EMERGENCY_POLL_BUDGET_EXHAUSTED
+			? QEMU_TEST_UART_POLL_EXHAUSTED : QEMU_TEST_PANIC);
 	while(1) asm volatile("hlt");
 }
 
