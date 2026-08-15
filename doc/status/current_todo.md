@@ -79,7 +79,10 @@ Silent boot、structured ring、diagnostic NMI与production completion的冻结�
   使用普通QMP quit收尾；generic、device-acceptance及VT-d deny-all focused QEMU均已通过。非零退出仍进入
   production-root panic terminal dump。首个init fail、kernel fatal、COM2 payload mismatch、QMP quit unknown/no-replay
   和shipping timeout证据矩阵已由隔离Debug/Release focused profiles验证；`expected_outcome`现为strict production receipt
-  contract并与terminal reason交叉验证。剩余项是deadline NMI，完整判据见`doc/roadmap/testing.md`第8.1节。
+  contract并与terminal reason交叉验证。Production deadline NMI也已启用：guest把LINT1固定编程为NMI delivery，
+  非fatal-stop、diag-ready的vector 2 NMI输出`kind=diagnostic reason=nmi-snapshot entry=architectural-nmi origin=unknown`
+  有界snapshot；runner在observation deadline先durable发布diagnostic intent再`inject-nmi`并按降级矩阵分类，
+  隔离Debug/Release `production-deadline-nmi-smoke` profiles通过，receipt固定`diagnostic_verdict=no-pass`。
 - 按`doc/implementation/silent-boot-diagnostics.md`分阶段实现silent boot诊断。第一包的256-slot append-only structured
   sidecar、boot/production/VT-d progress、fatal shadow export、strict decoder和独立poll iteration budget已实现；第二包的per-CPU
   one-shot crash slot、capture-before-ACK/election、`CPU_DIAG_READY` targeting、bounded `capture.v1`及terminal-owner NMI返回也已实现，
@@ -96,7 +99,9 @@ Silent boot、structured ring、diagnostic NMI与production completion的冻结�
   Debug verdict永久禁止PASS。Guest boot nonce也已实现：kernel entry一次性尝试bounded `RDSEED`，失败后完整回退bounded `RDRAND`，
   两者不可用时明确提交`unavailable`；fatal envelope中的strict `zero.dump.boot.v1`由Scaffold绑定到attempt UUID。默认、禁用RDSEED及
   同时禁用RDSEED/RDRAND的QEMU路径均已验证，独立boot不会复用nonce。独立production acceptance completion
-  及其失败证据矩阵已完成，Production deadline NMI尚未启用。下一步评估deadline NMI。
+  及其失败证据矩阵已完成，Production deadline NMI已启用：guest LINT1固定NMI delivery，diag-ready非fatal-stop NMI输出
+  `kind=diagnostic reason=nmi-snapshot entry=architectural-nmi origin=unknown`；runner在observation deadline先发布durable
+  diagnostic intent再经QMP `inject-nmi`，有界等待snapshot并按降级矩阵分类，focused Debug/Release profiles通过。
   后续必须保持PASS只来自diagnostic intent前的guest
   completion；guest NMI evidence只声明`architectural-nmi/origin=unknown`，QMP来源只由host receipt记录。
 

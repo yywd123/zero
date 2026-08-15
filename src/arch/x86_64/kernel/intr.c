@@ -100,6 +100,35 @@ void arch_fatal_ist_entry(uint64_t vector, uint64_t error_code,
 	}
 	if(vector == INTERRUPT_VECTOR_NMI && apic_fatal_stop_acknowledge())
 		fatal_halt();
+	if(vector == INTERRUPT_VECTOR_NMI && cpu_diagnostic_self() != NULL) {
+		apic_fatal_stop_result_t stop = fatal_begin();
+		char record[256];
+		size_t length = 0;
+		uint64_t rip = hardware_frame ? hardware_frame[0] : 0;
+		uint64_t cs = hardware_frame ? hardware_frame[1] : 0;
+		uint64_t rflags = hardware_frame ? hardware_frame[2] : 0;
+		uint64_t rsp = hardware_frame ? hardware_frame[3] : 0;
+		length = fatal_append_text(record, length, sizeof(record),
+			"entry=architectural-nmi origin=unknown source=ist vector=");
+		length = fatal_append_hex(record, length, sizeof(record), vector);
+		length = fatal_append_text(record, length, sizeof(record), " rip=");
+		length = fatal_append_hex(record, length, sizeof(record), rip);
+		length = fatal_append_text(record, length, sizeof(record), " cs=");
+		length = fatal_append_hex(record, length, sizeof(record), cs);
+		length = fatal_append_text(record, length, sizeof(record), " rflags=");
+		length = fatal_append_hex(record, length, sizeof(record), rflags);
+		length = fatal_append_text(record, length, sizeof(record), " rsp=");
+		length = fatal_append_hex(record, length, sizeof(record), rsp);
+		length = fatal_append_text(record, length, sizeof(record), "\n");
+		x86_fatal_dump_begin_diagnostic();
+		x86_fatal_dump_section("zero.dump.diagnostic.v1", record, length);
+		x86_fatal_dump_stop(&stop);
+		x86_fatal_dump_capture();
+		x86_fatal_dump_stack(0, rsp, false);
+		x86_fatal_dump_ring();
+		x86_fatal_dump_end();
+		fatal_halt();
+	}
 	apic_fatal_stop_result_t stop = fatal_begin();
 	char record[160];
 	size_t length = 0;

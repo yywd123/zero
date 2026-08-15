@@ -165,6 +165,14 @@ void apic_init() {
 	}
 
 	for(uint64_t i = 0; i < 6; ++i) apic_write_lvt(i, APIC_LVT_MASKED);
+	/*
+	 * QEMU inject-nmi (QMP and HMP) delivers via the LINT1 LVT entry when
+	 * the local APIC is enabled.  The guest keeps LINT1 programmed for NMI
+	 * delivery so a host-injected diagnostic NMI reaches the vector-2 IST
+	 * handler; the handler classifies it as architectural NMI with
+	 * origin=unknown rather than assuming a specific host source.
+	 */
+	apic_write_lvt(LVT_IDX_LINT1, APIC_LVT_DELIVERY_NMI);
 	apic_write32(APIC_REG_SVR, APIC_SVR_ENABLED);
 }
 
@@ -172,6 +180,7 @@ uint32_t apic_ap_init() {
 	apic_enable_local(mmio_base == 0);
 
 	for(uint64_t i = 0; i < 6; ++i) apic_write_lvt(i, APIC_LVT_MASKED);
+	apic_write_lvt(LVT_IDX_LINT1, APIC_LVT_DELIVERY_NMI);
 
 	apic_write32(APIC_REG_SVR, APIC_SVR_ENABLED);
 

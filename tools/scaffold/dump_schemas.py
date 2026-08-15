@@ -151,6 +151,23 @@ def decode_production(section: dict[str, object]) -> None:
     section["records"] = []
 
 
+def decode_diagnostic(section: dict[str, object]) -> None:
+    records = section["records"]
+    assert isinstance(records, list)
+    if section.get("begin_fields") != {} or section.get("end_fields") != {} \
+            or len(records) != 1:
+        raise DumpSchemaError("diagnostic section does not match diagnostic.v1")
+    fields = scalar_fields(str(records[0]).split())
+    expected = {"entry", "origin", "source", "vector", "rip", "cs", "rflags", "rsp"}
+    if set(fields) != expected or fields["entry"] != "architectural-nmi" \
+            or fields["origin"] != "unknown" or fields["source"] != "ist":
+        raise DumpSchemaError("diagnostic fields do not match diagnostic.v1")
+    for name in ("vector", "rip", "cs", "rflags", "rsp"):
+        _hex64(fields[name], f"diagnostic {name}")
+    section["fields"] = fields
+    section["records"] = []
+
+
 def decode_stop(section: dict[str, object]) -> None:
     fields = section["fields"]
     assert isinstance(fields, dict)
@@ -308,6 +325,21 @@ def validate_sections(sections: list[dict[str, object]], reason: str | None = No
             raise DumpSchemaError("production acceptance requires readable ring.v1")
     elif production:
         raise DumpSchemaError("production.v1 requires production-acceptance reason")
+    if reason == "nmi-snapshot":
+        diagnostics = [section for section in sections
+                       if section.get("schema") == "zero.dump.diagnostic.v1"]
+        stops = [section for section in sections
+                 if section.get("schema") == "zero.dump.stop.v1"]
+        rings = [section for section in sections
+                 if section.get("schema") == "zero.dump.ring.v1"]
+        if len(diagnostics) != 1 \
+                or not isinstance(diagnostics[0].get("fields"), dict):
+            raise DumpSchemaError("diagnostic snapshot requires one diagnostic.v1 section")
+        if len(stops) != 1 or stops[0].get("fields", {}).get("status") != "complete":
+            raise DumpSchemaError("diagnostic snapshot requires complete stop.v1")
+        if len(rings) != 1 or rings[0].get("begin_fields", {}).get("status") != "ok" \
+                or not isinstance(rings[0].get("payload"), bytes):
+            raise DumpSchemaError("diagnostic snapshot requires readable ring.v1")
     cpus = [section for section in sections if section.get("schema") == "zero.dump.cpus.v1"]
     if not cpus:
         return
@@ -471,6 +503,7 @@ SECTION_DECODERS: dict[str, SectionDecoder] = {
     "zero.dump.boot.v1": decode_boot,
     "zero.dump.capture.v1": decode_capture,
     "zero.dump.cpus.v1": decode_cpus,
+    "zero.dump.diagnostic.v1": decode_diagnostic,
     "zero.dump.production.v1": decode_production,
     "zero.dump.ring.v1": decode_ring,
     "zero.dump.sidecar.v1": decode_sidecar,

@@ -166,7 +166,12 @@
   Guest boot nonce现于kernel entry一次性生成：每个64-bit word最多尝试16次`RDSEED`，完整128-bit失败后才回退同样bounded的
   `RDRAND`；两者不可用时提交显式`unavailable`，不使用TSC、地址、APIC ID、manifest、host UUID或时钟。Fatal envelope恰好包含一个
   strict `zero.dump.boot.v1`，Scaffold decoder验证source/value组合并通过retained serial identity绑定attempt UUID。默认RDSEED、
-  `max,-rdseed` RDRAND fallback、`max,-rdseed,-rdrand` unavailable及两次独立boot nonce不复用均已通过。Production deadline NMI仍未启用。
+  `max,-rdseed` RDRAND fallback、`max,-rdseed,-rdrand` unavailable及两次独立boot nonce不复用均已通过。Production deadline NMI已启用：
+  guest在BSP和AP的APIC初始化中把LINT1固定编程为`APIC_LVT_DELIVERY_NMI`（QEMU inject-nmi经LINT1 LVT entry投递，masked时会静默丢弃），
+  非fatal-stop、diag-ready的vector 2 NMI分类为diagnostic并输出`kind=diagnostic reason=nmi-snapshot entry=architectural-nmi origin=unknown`
+  及strict `zero.dump.diagnostic.v1` section后halt；runner在`completion_deadline`先durable发布diagnostic intent再`inject-nmi`，
+  在`diagnostic_dump_deadline`内有界等待snapshot并按降级矩阵分类。隔离Debug/Release `production-deadline-nmi-smoke` profiles已通过，
+  receipt固定声明`diagnostic_verdict=no-pass`，Host Gate PASS只证明故障路径有界，intent发布后Debug永久禁止guest PASS。
 - Fatal COM1迁移第一批已经实现：APIC stop不再写串口，fatal state使用`PREPARING -> STOPPING ->
   TERMINAL`发布；远端NMI通过per-CPU CAS至多ACK一次并直接halt。panic、普通CPL0 exception和
   IST fatal入口都在任何串口输出前选owner并停止远端，owner随后重新初始化COM1。普通exception
@@ -192,7 +197,10 @@
   `DEBUG_WRITE`写ring后退出，kernel识别其首次死亡并触发统一panic terminal dump，runner发现
   typed envelope后QMP收尾并保留dump。隔离的init fail、kernel fatal、COM2 payload mismatch、QMP quit
   unknown/no-replay及shipping timeout Debug/Release focused profiles均已通过；production receipt要求
-  `expected_outcome`并与成功terminal reason严格交叉验证。deadline NMI仍待后续，具体判据见
+  `expected_outcome`并与成功terminal reason严格交叉验证。deadline NMI已启用：focused Debug/Release
+  `production-deadline-nmi-smoke` profiles证明shipping init超过`completion_deadline`时host先durable发布
+  diagnostic intent、经QMP `inject-nmi`得到`kind=diagnostic reason=nmi-snapshot entry=architectural-nmi origin=unknown`
+  有界snapshot，attempt按`diagnostic_verdict=no-pass`分类，Host Gate PASS不提升为guest PASS。完整判据见
   `doc/roadmap/testing.md`第8.1节。
 
 - 项目仍处于 pre-production 打地基阶段，尚未承诺正式原生 ABI 兼容。已确认允许跨 Phase 3、Phase 4

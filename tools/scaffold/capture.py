@@ -58,7 +58,9 @@ PRODUCTION_TERMINAL_REASONS = {
     "com2-mismatch": "expected-com2-mismatch",
     "qmp-unknown": "expected-qmp-unknown",
     "timeout": "expected-timeout",
+    "deadline-nmi": "expected-deadline-nmi",
 }
+DIAGNOSTIC_NO_PASS_OUTCOMES = {"deadline-nmi"}
 
 
 def capture_evidence(
@@ -639,6 +641,7 @@ def _diagnostic_intent_summary(
         if terminal_offset >= intent_offset else "before-pre-command-observation"
     return {
         "status": "issued",
+        "diagnostic_verdict": "no-pass",
         "diagnostic_token": intent["diagnostic_token"],
         "qmp_command_id": intent["qmp_command_id"],
         "serial_offset": intent_offset,

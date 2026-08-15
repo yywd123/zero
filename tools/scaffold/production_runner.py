@@ -14,7 +14,7 @@ from pathlib import Path
 import common
 from attempt_journal import ATTEMPT_JOURNAL_SCHEMA, AttemptJournal, process_start_identity, stream_identity
 from dump_decode import decode_dump
-from qmp import QMP_JOURNAL_SCHEMA, QmpError, quit_qemu
+from qmp import QMP_JOURNAL_SCHEMA, CommandOutcome, QmpError, QmpSession, quit_qemu
 from structured_kv import format_value
 
 
@@ -29,7 +29,9 @@ MARKERS = {
 COM2_PAYLOAD = b"uart-u2-pass\nuart-u3-pass\nuart-u4\n"
 EXPECTED_OUTCOMES = {
     "pass", "init-fail", "kernel-fatal", "com2-mismatch", "qmp-unknown", "timeout",
+    "deadline-nmi",
 }
+DIAGNOSTIC_EXPECTED_OUTCOME = "deadline-nmi"
 
 
 def _terminal_dump(path: Path) -> dict[str, object] | None:
@@ -114,6 +116,29 @@ def _validate_failure_dump(dump: dict[str, object], expected: str) -> None:
         raise RuntimeError(f"unsupported production failure expectation: {expected}")
 
 
+def _validate_diagnostic_dump(dump: dict[str, object]) -> str:
+    reason = dump.get("reason")
+    if not isinstance(reason, dict) or reason.get("kind") != "diagnostic" \
+            or reason.get("reason") != "nmi-snapshot" \
+            or reason.get("entry") != "architectural-nmi" \
+            or reason.get("origin") != "unknown":
+        observed = reason.get("reason") if isinstance(reason, dict) else "malformed"
+        raise RuntimeError(
+            f"production deadline NMI expected diagnostic snapshot, observed {observed}")
+    sections = dump.get("sections")
+    if not isinstance(sections, list) or any(
+            isinstance(section, dict)
+            and section.get("schema") == "zero.dump.production.v1"
+            for section in sections):
+        raise RuntimeError("production deadline NMI carried completion evidence")
+    diagnostic = _section(dump, "zero.dump.diagnostic.v1")
+    fields = diagnostic.get("fields")
+    if not isinstance(fields, dict) or fields.get("entry") != "architectural-nmi" \
+            or fields.get("origin") != "unknown" or fields.get("source") != "ist":
+        raise RuntimeError("production deadline NMI diagnostic classification mismatch")
+    return _ring_text(dump)
+
+
 def _quit_and_wait(process: subprocess.Popen[bytes], qmp: Path,
                    qmp_journal: Path, attempt: AttemptJournal,
                    attempt_journal_path: Path) -> int:
@@ -127,6 +152,82 @@ def _quit_and_wait(process: subprocess.Popen[bytes], qmp: Path,
     if process.returncode != 0:
         raise RuntimeError(f"production EFI QMP quit returned status={process.returncode}")
     return process.returncode
+
+
+def _deadline_nmi(
+    process: subprocess.Popen[bytes],
+    qmp: Path,
+    qmp_journal: Path,
+    serial: Path,
+    attempt: AttemptJournal,
+    attempt_journal_path: Path,
+    run_dir: Path,
+    diagnostic_deadline: float,
+) -> int:
+    """Run the observation-deadline NMI diagnostic flow and return runner status.
+
+    Durable diagnostic intent is published before the inject-nmi side effect,
+    the diagnostic snapshot is awaited within a bounded deadline, and the
+    outcome is classified per the silent-boot degradation matrix.  A
+    diagnostic snapshot can only be evidence (never guest PASS).
+    """
+    session = QmpSession(qmp, timeout=3, journal_path=qmp_journal,
+                         attempt_id=attempt.attempt_uuid,
+                         attempt_journal_path=attempt_journal_path)
+    try:
+        session.connect()
+        injection = session.inject_nmi(serial_path=serial)
+    except (OSError, QmpError) as error:
+        print(f"production EFI: deadline NMI QMP setup failed: {error}",
+              file=os.sys.stderr)
+        (run_dir / "runner-terminal.txt").write_text(
+            f"qemu_status={process.returncode if process.returncode is not None else 'unknown'}\n"
+            "exit_reason=qmp-unavailable\n"
+            "runner_exit_status=1\n", encoding="ascii")
+        return 1
+    diagnostic: dict[str, object] | None = None
+    while time.monotonic() < diagnostic_deadline:
+        diagnostic = _terminal_dump(serial)
+        if diagnostic is not None:
+            break
+        if process.poll() is not None:
+            break
+        time.sleep(1)
+    if injection.outcome is CommandOutcome.REJECTED:
+        exit_reason, runner_status = "qmp-rejected", 1
+    elif injection.outcome is CommandOutcome.UNKNOWN:
+        exit_reason, runner_status = "qmp-unknown-diagnostic", 1
+    elif process.poll() is not None:
+        exit_reason, runner_status = "exited", 1
+    elif diagnostic is None:
+        exit_reason, runner_status = "no-dump", 1
+    else:
+        try:
+            _validate_diagnostic_dump(diagnostic)
+        except RuntimeError as error:
+            print(f"production EFI: {error}", file=os.sys.stderr)
+            exit_reason, runner_status = "diagnostic-invalid", 1
+        else:
+            exit_reason, runner_status = "expected-deadline-nmi", 0
+    cleanup_error: BaseException | None = None
+    try:
+        result = session.quit(timeout=3)
+        if not result.accepted:
+            raise QmpError(f"QMP quit was {result.outcome.value}")
+        session.close()
+        process.wait(timeout=10)
+    except (OSError, QmpError, subprocess.TimeoutExpired) as error:
+        cleanup_error = error
+    qemu_status = process.returncode if process.returncode is not None else "unknown"
+    (run_dir / "runner-terminal.txt").write_text(
+        f"qemu_status={qemu_status}\n"
+        f"exit_reason={exit_reason}\n"
+        f"runner_exit_status={runner_status}\n",
+        encoding="ascii")
+    if cleanup_error is not None:
+        raise RuntimeError(
+            f"production EFI deadline NMI shutdown failed: {cleanup_error}") from cleanup_error
+    return runner_status
 
 
 def _preserve(source: Path, destination: Path) -> None:
@@ -150,6 +251,9 @@ def run(qemu_path: str, ovmf: Path, efi: Path, expected_hash: str, profile: str)
     expected_outcome = os.environ.get("ZERO_PRODUCTION_EXPECT", "pass")
     if expected_outcome not in EXPECTED_OUTCOMES:
         raise ValueError(f"invalid production expected outcome: {expected_outcome}")
+    diagnostic_token_reason = (
+        "deadline-nmi-pending" if expected_outcome == DIAGNOSTIC_EXPECTED_OUTCOME
+        else "deadline-nmi-disabled")
     deny_all = os.environ.get("ZERO_PRODUCTION_REQUIRE_VTD_DENY_ALL") == "1"
     dmar = deny_all or os.environ.get("ZERO_PRODUCTION_REQUIRE_DMAR_TOPOLOGY") == "1"
     adapter = os.environ.get("ZERO_PRODUCTION_ADAPTER_REGRESSION") == "1"
@@ -157,6 +261,7 @@ def run(qemu_path: str, ovmf: Path, efi: Path, expected_hash: str, profile: str)
     cpu = os.environ.get("ZERO_QEMU_CPU", "max")
     smp = int(os.environ.get("ZERO_QEMU_SMP", "4"))
     timeout = int(os.environ.get("ZERO_QEMU_TIMEOUT", "60"))
+    diagnostic_timeout = int(os.environ.get("ZERO_QEMU_DIAGNOSTIC_DEADLINE", "15"))
     preserve = os.environ.get("ZERO_QEMU_PRESERVE_DIR")
     receipt_dir = os.environ.get("ZERO_QEMU_RECEIPT_DIR")
     run_dir = Path(tempfile.mkdtemp(prefix="zero-production-ready."))
@@ -184,7 +289,7 @@ def run(qemu_path: str, ovmf: Path, efi: Path, expected_hash: str, profile: str)
                     "SCAFFOLD_RUN_SPEC_IDENTITY", "legacy-unbound"),
                 boot_nonce={"status": "not-observed"},
                 diagnostic_token={"status": "not-issued",
-                                  "reason": "deadline-nmi-disabled"},
+                                  "reason": diagnostic_token_reason},
             )
         else:
             attempt = AttemptJournal.create(
@@ -197,7 +302,7 @@ def run(qemu_path: str, ovmf: Path, efi: Path, expected_hash: str, profile: str)
                     "SCAFFOLD_RUN_SPEC_IDENTITY", "legacy-unbound"),
                 boot_nonce={"status": "not-observed"},
                 diagnostic_token={"status": "not-issued",
-                                  "reason": "deadline-nmi-disabled"},
+                                  "reason": diagnostic_token_reason},
             )
         esp = run_dir / "esp/efi/boot"
         esp.mkdir(parents=True)
@@ -245,6 +350,13 @@ def run(qemu_path: str, ovmf: Path, efi: Path, expected_hash: str, profile: str)
                 raise RuntimeError("production EFI exited before terminal completion")
             time.sleep(1)
         else:
+            if expected_outcome == "deadline-nmi":
+                runner_status = _deadline_nmi(
+                    process, qmp, qmp_journal, serial, attempt,
+                    attempt_journal_path, run_dir,
+                    time.monotonic() + diagnostic_timeout)
+                status = 0 if runner_status == 0 else 1
+                return status
             if expected_outcome != "timeout":
                 (run_dir / "host-timeout").touch()
             cleanup_error: BaseException | None = None

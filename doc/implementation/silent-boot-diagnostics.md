@@ -209,6 +209,11 @@ host_watchdog_deadline
 QMP session必须使用bounded connect retry、capability negotiation、unique command ID、matching response、event journal、
 `query-status`、`inject-nmi`、`stop`、`quit`和bounded reconnect。QMP/HMP fallback不得静默改变CPU targeting语义。
 
+QEMU在x86启用local APIC时，`inject-nmi`（QMP与HMP `nmi`一致）通过**LINT1 LVT entry**投递（`apic_local_deliver(s, LINT1)`），
+该entry被mask时NMI静默丢弃。因此guest在BSP和AP的APIC初始化中把LINT1固定编程为`APIC_LVT_DELIVERY_NMI`（unmasked NMI delivery），
+使host注入的diagnostic NMI能到达vector-2 IST handler；handler仍只声明`architectural-nmi/origin=unknown`，不假设具体host来源。
+该配置不改变guest内建ICR-based NMI IPI（fatal-stop target/owner）语义，integration的self-NMI路径不受影响。
+
 Attempt evidence绑定：
 
 ```text
@@ -259,7 +264,13 @@ runner interrupted              INTERRUPTED
     `zero.dump.production.v1`、stop及retained ring。Scaffold只从完整decoded envelope得出PASS，QMP仅做
     dump后的普通收尾。隔离Debug/Release profiles已验证init fail、kernel fatal、COM2 payload mismatch、
     QMP quit unknown/no-replay和shipping timeout；strict production receipt使用`expected_outcome`绑定对应
-    typed terminal evidence。deadline NMI diagnostic fallback仍未启用。
-7. 增加QMP stop和noninteractive GDB batch；最后逐步迁移全部普通日志到structured records。
+    typed terminal evidence。
+7. Production deadline NMI diagnostic fallback已启用：guest把非fatal-stop、diag-ready的vector 2分类为diagnostic，
+    输出`kind=diagnostic reason=nmi-snapshot entry=architectural-nmi origin=unknown`及`zero.dump.diagnostic.v1` section后halt；
+    runner在`completion_deadline`先durable发布diagnostic intent再`inject-nmi`，在`diagnostic_dump_deadline`内有界等待snapshot，
+    并按降级矩阵分类（`expected-deadline-nmi`/`no-dump`/`qmp-rejected`/`qmp-unknown-diagnostic`/`exited`）。isolated
+    Debug/Release `production-deadline-nmi-smoke` profiles通过；receipt固定声明`diagnostic_verdict=no-pass`，
+    Host Gate的PASS只证明故障路径有界，intent发布后Debug永久禁止guest PASS。
+8. 增加QMP stop和noninteractive GDB batch；最后逐步迁移全部普通日志到structured records。
 
 每阶段独立验证，不把record migration、fatal owner重构、decoder替换和QMP注入合并为一个不可定位的大改动。

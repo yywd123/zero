@@ -137,6 +137,27 @@ class DebugRunSpecTests(unittest.TestCase):
         self.assertEqual(resolved["inject"], ["boundary", "sched-commit"])
         self.assertEqual(overrides["inject"], ["boundary", "sched-commit"])
 
+    def test_issued_diagnostic_intent_taints_unless_no_pass_outcome(self) -> None:
+        issued = {"diagnostic_intent": {"status": "issued"}}
+        self.assertTrue(debug._diagnostic_tainted(issued))
+        not_issued = {"diagnostic_intent": {"status": "not-issued"}}
+        self.assertFalse(debug._diagnostic_tainted(not_issued))
+        self.assertFalse(debug._diagnostic_tainted(None))
+
+    def test_declared_no_pass_diagnostic_outcome_is_not_tainted(self) -> None:
+        capture = {
+            "runner_receipt": {"expected_outcome": "deadline-nmi"},
+            "diagnostic_intent": {"status": "issued"},
+        }
+        self.assertFalse(debug._diagnostic_tainted(capture))
+
+    def test_unexpected_outcome_with_issued_intent_is_tainted(self) -> None:
+        capture = {
+            "runner_receipt": {"expected_outcome": "pass"},
+            "diagnostic_intent": {"status": "issued"},
+        }
+        self.assertTrue(debug._diagnostic_tainted(capture))
+
 
 if __name__ == "__main__":
     unittest.main()

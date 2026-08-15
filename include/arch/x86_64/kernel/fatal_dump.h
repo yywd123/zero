@@ -3,6 +3,7 @@
 #include <kernel/apic.h>
 
 void x86_fatal_dump_begin(const char *reason);
+void x86_fatal_dump_begin_diagnostic(void);
 void x86_fatal_dump_section(const char *schema, const char *data, size_t length);
 void x86_fatal_dump_stack(uintptr_t frame_pointer, uintptr_t stack_pointer,
 	bool cpu_state_available);

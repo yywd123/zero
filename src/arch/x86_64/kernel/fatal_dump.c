@@ -141,6 +141,35 @@ void x86_fatal_dump_begin(const char *reason) {
 	dump_boot_nonce();
 }
 
+void x86_fatal_dump_begin_diagnostic(void) {
+	fatal_frames_remaining = FATAL_STACK_MAX_DEPTH;
+	fatal_records_remaining = FATAL_DIAGNOSTIC_RECORD_LIMIT;
+	char line[384];
+	const uint8_t *build_id = NULL;
+	size_t build_id_size = 0;
+	size_t length = append_text(line, 0, sizeof(line),
+		"zero.dump.envelope.v1 begin kind=diagnostic reason=nmi-snapshot "
+		"entry=architectural-nmi origin=unknown version_id=");
+	length = append_text(line, length, sizeof(line), kmeta_get_version_id());
+	length = append_text(line, length, sizeof(line), " build_triple=");
+	length = append_text(line, length, sizeof(line), kmeta_get_build_triple());
+	length = append_text(line, length, sizeof(line), " image_base=");
+	length = append_hex(line, length, sizeof(line), kmeta_get_image_base());
+	length = append_text(line, length, sizeof(line), " build_id=");
+	if(kmeta_get_gnu_build_id(&build_id, &build_id_size)) {
+		static const char digits[] = "0123456789abcdef";
+		for(size_t index = 0; index < build_id_size && length + 2 <= sizeof(line); ++index) {
+			line[length++] = digits[build_id[index] >> 4];
+			line[length++] = digits[build_id[index] & 0xf];
+		}
+	} else {
+		length = append_text(line, length, sizeof(line), "unknown");
+	}
+	if(length < sizeof(line)) line[length++] = '\n';
+	early_serial_emergency_write(line, length);
+	dump_boot_nonce();
+}
+
 void x86_fatal_dump_section(const char *schema, const char *data, size_t length) {
 	write_line(schema, " begin");
 	if(data && length != 0) {

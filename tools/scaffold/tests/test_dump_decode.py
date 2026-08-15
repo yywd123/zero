@@ -116,6 +116,35 @@ def production_dump(profile: bytes = b"generic", device_profile: bytes = b"none"
     )
 
 
+def diagnostic_dump() -> bytes:
+    ring = b""
+    return (
+        b"zero.dump.envelope.v1 begin kind=diagnostic reason=nmi-snapshot "
+        b"entry=architectural-nmi origin=unknown version_id=test "
+        b"build_triple=test image_base=0000000000000000 build_id=abcd\n"
+        b"zero.dump.boot.v1 status=available source=rdseed "
+        b"nonce=00112233445566778899aabbccddeeff\n"
+        b"zero.dump.diagnostic.v1 begin\n"
+        b"entry=architectural-nmi origin=unknown source=ist "
+        b"vector=0000000000000002 rip=0000000000003000 cs=0000000000000008 "
+        b"rflags=0000000000000202 rsp=0000000000004000\n"
+        b"zero.dump.diagnostic.v1 end\n"
+        b"zero.dump.stop.v1 targets=0000000000000003 acknowledgements=0000000000000003 "
+        b"stop_available=0000000000000001 delivery_failed=0000000000000000 status=complete\n"
+        b"zero.dump.capture.v1 status=complete ready_cpus=0000000000000004 "
+        b"committed_cpus=0000000000000004 targeted_cpus=0000000000000003 "
+        b"targeted_committed=0000000000000003 local_status=committed "
+        b"local_source=0000000000000001 local_vector=0000000000000002 "
+        b"local_rip=0000000000003000\n"
+        b"zero.dump.ring.v1 begin status=ok encoding=hex "
+        b"commit_sequence=0000000000000001 total_bytes=0000000000000000 "
+        b"rotations=0000000000000000 available_bytes=0000000000000000 "
+        b"copied_bytes=0000000000000000\n"
+        b"\nzero.dump.ring.v1 end\n"
+        b"zero.dump.envelope.v1 end\n"
+    )
+
+
 class DumpDecodeTests(unittest.TestCase):
     def test_decodes_all_sections_and_ring_payload(self) -> None:
         parsed = decode_dump(dump())
@@ -157,6 +186,58 @@ class DumpDecodeTests(unittest.TestCase):
         parsed = decode_dump(production_dump())
         self.assertEqual(parsed["reason"]["reason"], "production-acceptance")
         self.assertEqual(parsed["sections"][1]["fields"]["profile"], "generic")
+
+    def test_decodes_diagnostic_nmi_snapshot(self) -> None:
+        parsed = decode_dump(diagnostic_dump())
+        self.assertEqual(parsed["reason"]["reason"], "nmi-snapshot")
+        self.assertEqual(parsed["reason"]["kind"], "diagnostic")
+        self.assertEqual(parsed["reason"]["entry"], "architectural-nmi")
+        self.assertEqual(parsed["reason"]["origin"], "unknown")
+        diagnostic = next(section for section in parsed["sections"]
+                          if section["schema"] == "zero.dump.diagnostic.v1")
+        self.assertEqual(diagnostic["fields"]["entry"], "architectural-nmi")
+        self.assertEqual(diagnostic["fields"]["origin"], "unknown")
+        self.assertEqual(diagnostic["fields"]["source"], "ist")
+        self.assertEqual(diagnostic["fields"]["vector"], "0000000000000002")
+
+    def test_rejects_diagnostic_snapshot_without_diagnostic_section(self) -> None:
+        without_diagnostic = diagnostic_dump().replace(
+            b"zero.dump.diagnostic.v1 begin\n"
+            b"entry=architectural-nmi origin=unknown source=ist "
+            b"vector=0000000000000002 rip=0000000000003000 cs=0000000000000008 "
+            b"rflags=0000000000000202 rsp=0000000000004000\n"
+            b"zero.dump.diagnostic.v1 end\n",
+            b"",
+        )
+        with self.assertRaisesRegex(DumpDecodeError, "diagnostic.v1"):
+            decode_dump(without_diagnostic)
+
+    def test_rejects_diagnostic_snapshot_with_incomplete_stop(self) -> None:
+        incomplete_stop = diagnostic_dump().replace(
+            b"zero.dump.stop.v1 targets=0000000000000003 acknowledgements=0000000000000003 "
+            b"stop_available=0000000000000001 delivery_failed=0000000000000000 status=complete\n",
+            b"zero.dump.stop.v1 targets=0000000000000003 acknowledgements=0000000000000002 "
+            b"stop_available=0000000000000001 delivery_failed=0000000000000000 status=incomplete\n",
+        )
+        with self.assertRaisesRegex(DumpDecodeError, "complete stop.v1"):
+            decode_dump(incomplete_stop)
+
+    def test_rejects_diagnostic_snapshot_with_unreadable_ring(self) -> None:
+        unreadable_ring = diagnostic_dump().replace(
+            b"zero.dump.ring.v1 begin status=ok", b"zero.dump.ring.v1 begin status=changed",
+        )
+        with self.assertRaisesRegex(DumpDecodeError, "readable ring.v1"):
+            decode_dump(unreadable_ring)
+
+    def test_rejects_diagnostic_snapshot_with_production_evidence(self) -> None:
+        with_production = diagnostic_dump().replace(
+            b"zero.dump.ring.v1 begin", b"zero.dump.production.v1 begin\n"
+            b"personality=acceptance-completion profile=generic device_profile=none "
+            b"assertion=ready authority=committed status=pass\n"
+            b"zero.dump.production.v1 end\nzero.dump.ring.v1 begin",
+        )
+        with self.assertRaisesRegex(DumpDecodeError, "requires production-acceptance"):
+            decode_dump(with_production)
 
     def test_rejects_production_section_reason_or_profile_mismatch(self) -> None:
         with self.assertRaisesRegex(DumpDecodeError, "requires production-acceptance"):

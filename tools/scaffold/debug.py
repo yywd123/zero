@@ -7,7 +7,7 @@ import argparse
 import uuid
 from pathlib import Path
 
-from capture import capture_evidence
+from capture import DIAGNOSTIC_NO_PASS_OUTCOMES, capture_evidence
 import common
 import config
 import build
@@ -24,6 +24,7 @@ DEBUG_ENV_KEYS = (
     "BUILD_MODE", "CC", "OVMF_PATH", "PRODUCTION_INIT_PROFILE",
     "SCAFFOLD_ATTEMPT_UUID", "SCAFFOLD_BUILD_IDENTITY",
     "ZERO_QEMU_ACCEL", "ZERO_QEMU_CPU", "ZERO_QEMU_SMP", "ZERO_QEMU_TIMEOUT",
+    "ZERO_QEMU_DIAGNOSTIC_DEADLINE",
     "ZERO_TEST_SEED", "ZERO_TEST_ITERATIONS", "ZERO_TEST_INJECT",
     "ZERO_QEMU_TEST_PROFILE", "ZERO_QEMU_TERMINAL_POLICY", "ZERO_QEMU_EXPECTED_TEST_COUNT",
     "ZERO_QEMU_EXPECT_FATAL_UART_BUSY",
@@ -495,9 +496,7 @@ def run(argument : argparse.Namespace) -> int:
         }]
     preserved = (evidence_dir / "preservation-complete").is_file()
     runner_timed_out = bool(capture and capture["runner_timed_out"])
-    diagnostic_tainted = bool(
-        capture and isinstance(capture.get("diagnostic_intent"), dict)
-        and capture["diagnostic_intent"].get("status") == "issued")
+    diagnostic_tainted = _diagnostic_tainted(capture)
     identity_error = command_result.exit_code == 0 and capture is None and not is_host
     condition_error = any(item["status"] in ("ERROR", "SKIP") and item.get("required", True) for item in condition_results)
     condition_failure = any(item["status"] == "FAIL" for item in condition_results)
@@ -592,6 +591,23 @@ def _artifact_path(result: dict[str, object], role: str) -> Path | None:
         if isinstance(artifact, dict) and artifact.get("role") == role and isinstance(artifact.get("path"), str):
             return common.REPO_ROOT / artifact["path"]
     return None
+
+
+def _diagnostic_tainted(capture: dict[str, object] | None) -> bool:
+    """A run that published durable diagnostic intent can never be guest PASS.
+
+    Profiles that explicitly declare a diagnostic no-pass expected outcome are
+    exempt: their Host Gate PASS proves the negative path is bounded, while the
+    receipt still records `diagnostic_verdict=no-pass`.
+    """
+    if not isinstance(capture, dict):
+        return False
+    expected_no_pass = isinstance(capture.get("runner_receipt"), dict) \
+        and capture["runner_receipt"].get("expected_outcome") in DIAGNOSTIC_NO_PASS_OUTCOMES
+    if expected_no_pass:
+        return False
+    return isinstance(capture.get("diagnostic_intent"), dict) \
+        and capture["diagnostic_intent"].get("status") == "issued"
 
 
 def _finalize_evidence(

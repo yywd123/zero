@@ -72,6 +72,8 @@ steps = [
   { id = "production-com2-mismatch", kind = "debug", target_profile = "production-release-com2-mismatch-smoke", timeout_seconds = 300 },
   { id = "production-qmp-unknown", kind = "debug", target_profile = "production-release-qmp-unknown-smoke", timeout_seconds = 300 },
   { id = "production-shipping-timeout", kind = "debug", target_profile = "production-release-shipping-timeout", timeout_seconds = 300 },
+  { id = "production-deadline-nmi", kind = "debug", target_profile = "production-deadline-nmi-smoke", timeout_seconds = 300 },
+  { id = "production-deadline-nmi-release", kind = "debug", target_profile = "production-release-deadline-nmi-smoke", timeout_seconds = 300 },
   { id = "production-release-artifacts", kind = "production-artifacts", target_profile = "production-generic", timeout_seconds = 1800 },
   { id = "production-acceptance-artifacts", kind = "production-artifacts", target_profile = "production-generic-acceptance", timeout_seconds = 1800 },
   { id = "production-ready-smoke", kind = "production-smoke", target_profile = "generic", timeout_seconds = 300 },
@@ -479,6 +481,14 @@ build_policy = "ensure"
 timeout_seconds = 1800
 environment = { ZERO_PRODUCTION_EXPECT = "timeout", ZERO_QEMU_TIMEOUT = "8" }
 
+[debug.production-deadline-nmi-smoke]
+kind = "production-smoke"
+backend = "production-efi-ready"
+build = "production-generic"
+build_policy = "ensure"
+timeout_seconds = 1800
+environment = { ZERO_PRODUCTION_EXPECT = "deadline-nmi", ZERO_QEMU_TIMEOUT = "60", ZERO_QEMU_DIAGNOSTIC_DEADLINE = "20" }
+
 [debug.production-release-init-fail-smoke]
 extends = "production-init-fail-smoke"
 build_mode = "release"
@@ -497,6 +507,10 @@ build_mode = "release"
 
 [debug.production-release-shipping-timeout]
 extends = "production-shipping-timeout"
+build_mode = "release"
+
+[debug.production-release-deadline-nmi-smoke]
+extends = "production-deadline-nmi-smoke"
 build_mode = "release"
 
 [debug.host-registry-backend]

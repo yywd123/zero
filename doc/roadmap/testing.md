@@ -307,7 +307,7 @@ Production EFI ready smoke已迁移到独立acceptance-completion artifact。Shi
 Host QMP基础设施已完成可靠session与证据迁移：现有integration/production owner使用bounded session、唯一command ID、
 matching response和明确outcome，side-effect command不自动重放；canonical JSONL journal与runner receipt通过SHA-256绑定，
 receipt bundle durable publication后才出现completion marker。NMI前durable diagnostic intent、guest boot nonce和独立production
-completion均已落地；production deadline NMI仍未启用。
+completion均已落地；production deadline NMI已启用（见下）。
 
 Attempt identity现为`scaffold.attempt-journal.v1`：Debug/Release transaction生成UUID，runner绑定build、artifact、RunSpec、QEMU process
 start identity、serial终点和QMP socket identity。Attempt-bound `inject-nmi`会先发布one-shot diagnostic token、QMP command ID和
@@ -327,8 +327,8 @@ pre-command serial observation；capture要求其与`scaffold.qmp-journal.v1`及
 - production runner/receipt 已能把 COM1 只作为 terminal dump 物理输入，并由 Scaffold 通用 decoder
   解析 reason、primary section、stop、ring 和用户态 UART evidence；
 - generic、device-acceptance和VT-d deny-all focused pass已通过；首个init fail、kernel fatal、COM2 payload
-  mismatch、QMP quit unknown/no-replay和shipping timeout均有隔离Debug/Release focused profile。Host只有在
-  `expected_outcome`与typed dump、COM2 bytes、QMP journal或timeout terminal reason精确匹配时才接受负向测试。
+  mismatch、QMP quit unknown/no-replay、shipping timeout和deadline NMI均有隔离Debug/Release focused profile。
+  Host只有在`expected_outcome`与typed dump、COM2 bytes、QMP journal或timeout terminal reason精确匹配时才接受负向测试。
 
 迁移步骤：
 
@@ -346,7 +346,8 @@ pre-command serial observation；capture要求其与`scaffold.qmp-journal.v1`及
 
 迁移完成判据：两个production profile的pass/fail/fatal/timeout矩阵通过，普通运行期间kernel不初始化或
 访问COM1，QMP quit不再是成功路径的终止owner，且Scaffold capture只通过通用terminal dump得出
-production result。当前pass主线与上述失败证据矩阵已完成；production deadline NMI不在该完成声明内，仍保持禁用。
+production result。当前pass主线与上述失败证据矩阵已完成；production deadline NMI已启用并通过
+隔离Debug/Release focused profiles验证。
 
 ### 9. Milestone Snapshot
 
