@@ -330,6 +330,13 @@ pre-command serial observation；capture要求其与`scaffold.qmp-journal.v1`及
   mismatch、QMP quit unknown/no-replay、shipping timeout和deadline NMI均有隔离Debug/Release focused profile。
   Host只有在`expected_outcome`与typed dump、COM2 bytes、QMP journal或timeout terminal reason精确匹配时才接受负向测试。
 
+Production证据断言已迁移到描述性配置：debug profile的`[debug.<profile>.conditions.*]`表在`scaffold.toml`
+中声明terminal reason、production/panic section字段、ring marker计数和VT-d receipt token等验收规则，
+由Scaffold统一conditions registry评估（`fatal-dump.v1`字段匹配、`dump-text.v1` section文本记录计数），
+runner不再单独维护平行oracle副本。runner仍负责运行时判定（terminal类型识别、QMP quit时序、bounded
+diagnostic等待与exit code），但证据内容断言以toml conditions为权威；负向数据面校验（COM2 payload）与
+QMP行为校验（unknown/no-replay）因不进入decoded dump，继续由runner执行并写入receipt。
+
 迁移步骤：
 
 1. 独立acceptance变体在最后ready assertion后执行正常`process_exit(0)`；shipping变体继续常驻，任一

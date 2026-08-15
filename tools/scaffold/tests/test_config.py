@@ -32,6 +32,32 @@ class ConfigTests(unittest.TestCase):
                 },
             })
 
+    def test_dump_text_condition_requires_section_and_record(self) -> None:
+        conditions = config._validate_conditions("example", {
+            "ready": {
+                "source": "fatal.dump",
+                "parser": "dump-text.v1",
+                "section": "zero.dump.ring.v1",
+                "record": "zero: production init ready",
+                "match_policy": "equals",
+                "match_data": 1,
+            },
+        })
+        self.assertEqual(conditions["ready"]["section"], "zero.dump.ring.v1")
+        self.assertEqual(conditions["ready"]["record"], "zero: production init ready")
+
+    def test_dump_text_condition_rejects_missing_fields(self) -> None:
+        with self.assertRaises(config.ConfigError):
+            config._validate_conditions("example", {
+                "ready": {
+                    "source": "fatal.dump",
+                    "parser": "dump-text.v1",
+                    "record": "x",
+                    "match_policy": "equals",
+                    "match_data": 1,
+                },
+            })
+
     def test_profiles_are_loaded_from_toml(self) -> None:
         build = config.build_profile("integration")
         debug = config.debug_profile("qemu-integration")

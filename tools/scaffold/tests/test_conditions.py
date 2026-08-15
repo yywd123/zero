@@ -94,6 +94,72 @@ class ConditionTests(unittest.TestCase):
             )
         self.assertEqual(result[0]["status"], "PASS")
 
+    def test_dump_text_condition_counts_ring_records(self) -> None:
+        with tempfile.TemporaryDirectory() as directory:
+            dump = {"sections": [{
+                "schema": "zero.dump.ring.v1",
+                "payload": {"encoding": "bytes", "hex": "6f6b0a",
+                            "text": "[0.000] zero: production init ready\n[0.000] zero: production lifecycle verified\n"},
+            }]}
+            result = conditions.evaluate(
+                {"ready": {
+                    "source": "fatal.dump", "parser": "dump-text.v1",
+                    "section": "zero.dump.ring.v1", "record": "zero: production init ready",
+                    "match_policy": "equals", "match_data": 1,
+                }},
+                log_path=Path(directory) / "missing.log", run_spec=None, decoded_dump=dump,
+            )
+        self.assertEqual(result[0]["status"], "PASS")
+        self.assertEqual(result[0]["observed"]["count"], 1)
+
+    def test_dump_text_condition_counts_panic_records(self) -> None:
+        with tempfile.TemporaryDirectory() as directory:
+            dump = {"sections": [{
+                "schema": "zero.dump.panic.v1",
+                "records": ["panic: production init exited: status=1 reason=1", "caller=[...]"],
+            }]}
+            result = conditions.evaluate(
+                {"panic": {
+                    "source": "fatal.dump", "parser": "dump-text.v1",
+                    "section": "zero.dump.panic.v1", "record": "panic: production init exited: status=1",
+                    "match_policy": "greater-than", "match_data": 0,
+                }},
+                log_path=Path(directory) / "missing.log", run_spec=None, decoded_dump=dump,
+            )
+        self.assertEqual(result[0]["status"], "PASS")
+
+    def test_dump_text_condition_rejects_wrong_section_count(self) -> None:
+        with tempfile.TemporaryDirectory() as directory:
+            dump = {"sections": []}
+            result = conditions.evaluate(
+                {"missing": {
+                    "source": "fatal.dump", "parser": "dump-text.v1",
+                    "section": "zero.dump.ring.v1", "record": "x",
+                    "match_policy": "equals", "match_data": 1,
+                }},
+                log_path=Path(directory) / "missing.log", run_spec=None, decoded_dump=dump,
+            )
+        self.assertEqual(result[0]["status"], "ERROR")
+
+    def test_dump_text_condition_falls_back_to_scalar_fields(self) -> None:
+        with tempfile.TemporaryDirectory() as directory:
+            dump = {"sections": [{
+                "schema": "zero.dump.production.v1",
+                "fields": {"personality": "acceptance-completion", "profile": "generic",
+                           "status": "pass"},
+                "records": [],
+            }]}
+            result = conditions.evaluate(
+                {"profile": {
+                    "source": "fatal.dump", "parser": "dump-text.v1",
+                    "section": "zero.dump.production.v1", "record": "profile=generic",
+                    "match_policy": "greater-than", "match_data": 0,
+                }},
+                log_path=Path(directory) / "missing.log", run_spec=None, decoded_dump=dump,
+            )
+        self.assertEqual(result[0]["status"], "PASS")
+        self.assertEqual(result[0]["observed"]["count"], 1)
+
 
 if __name__ == "__main__":
     unittest.main()

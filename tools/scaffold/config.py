@@ -70,6 +70,22 @@ def _validate_conditions(profile: str, conditions: object) -> dict[str, object]:
                 raise ConfigError(
                     f"debug.{profile}.conditions.{condition_id}.match_policy is unsupported"
                 )
+        elif parser == "dump-text.v1":
+            for key in ("section", "record", "match_policy"):
+                if not isinstance(condition.get(key), str) or not condition[key]:
+                    raise ConfigError(
+                        f"debug.{profile}.conditions.{condition_id}.{key} must be a non-empty string"
+                    )
+            if "match_data" not in condition:
+                raise ConfigError(
+                    f"debug.{profile}.conditions.{condition_id}.match_data is required"
+                )
+            if condition["match_policy"] not in {
+                "equals", "not-equals", "one-of", "none-of", "greater-than", "less-than",
+            }:
+                raise ConfigError(
+                    f"debug.{profile}.conditions.{condition_id}.match_policy is unsupported"
+                )
         elif parser in {"test-catalog.v1", "text-records.v1", "file-identity.v1"}:
             if not isinstance(condition.get("match_policy"), str) or not condition["match_policy"]:
                 raise ConfigError(

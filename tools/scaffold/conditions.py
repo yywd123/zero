@@ -101,6 +101,32 @@ def evaluate(
                 result["status"] = "PASS" if _matches(observed_value, policy, expected) else "FAIL"
                 if result["status"] == "FAIL":
                     result["failure_reason"] = "decoded dump field does not satisfy match policy"
+            elif parser == "dump-text.v1":
+                if decoded_dump is None:
+                    raise ConditionError("decoded fatal dump unavailable")
+                section_schema = str(spec.get("section", ""))
+                record = str(spec.get("record", ""))
+                sections = decoded_dump.get("sections")
+                if not isinstance(sections, list):
+                    raise ConditionError("decoded dump has no sections")
+                matches = [section for section in sections
+                           if isinstance(section, dict)
+                           and section.get("schema") == section_schema]
+                if len(matches) != 1:
+                    raise ConditionError(
+                        f"decoded dump requires exactly one {section_schema} section")
+                text = _section_text(matches[0])
+                count = sum(1 for line in text.splitlines() if record and record in line)
+                policy = str(spec["match_policy"])
+                expected = spec["match_data"]
+                result["observed"] = {
+                    "section": section_schema, "record": record, "count": count,
+                }
+                result["expected"] = {"policy": policy, "data": expected}
+                result["status"] = "PASS" if _matches(count, policy, expected) else "FAIL"
+                if result["status"] == "FAIL":
+                    result["failure_reason"] = (
+                        f"section record count {count} does not satisfy match policy")
             else:
                 raise ConditionError(f"unsupported parser: {parser}")
         except (KeyError, ValueError, ConditionError) as error:
@@ -108,6 +134,24 @@ def evaluate(
             result["failure_reason"] = str(error)
         results.append(result)
     return results
+
+
+def _section_text(section: dict[str, object]) -> str:
+    """Extract readable text from a decoded dump section.
+
+    Supports ring-style ``payload`` objects (``{"text": ...}``), record lists
+    (panic/ist sections), and scalar field maps (stop/capture summaries).
+    """
+    payload = section.get("payload")
+    if isinstance(payload, dict) and isinstance(payload.get("text"), str):
+        return payload["text"]
+    records = section.get("records")
+    if isinstance(records, list) and records:
+        return "\n".join(str(record) for record in records)
+    fields = section.get("fields")
+    if isinstance(fields, dict):
+        return " ".join(f"{key}={value}" for key, value in fields.items())
+    return ""
 
 
 def _lookup(value: object, path: str) -> Any:

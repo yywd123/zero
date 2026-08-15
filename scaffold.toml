@@ -425,6 +425,37 @@ build_policy = "ensure"
 timeout_seconds = 1800
 environment = { ZERO_PRODUCTION_REQUIRE_DMAR_TOPOLOGY = "1" }
 
+[debug.production-efi-ready-smoke.conditions.terminal_reason]
+source = "fatal.dump"
+parser = "fatal-dump.v1"
+field = "reason.reason"
+match_policy = "equals"
+match_data = "production-acceptance"
+
+[debug.production-efi-ready-smoke.conditions.profile]
+source = "fatal.dump"
+parser = "dump-text.v1"
+section = "zero.dump.production.v1"
+record = "profile=generic"
+match_policy = "greater-than"
+match_data = 0
+
+[debug.production-efi-ready-smoke.conditions.ready_marker]
+source = "fatal.dump"
+parser = "dump-text.v1"
+section = "zero.dump.ring.v1"
+record = "zero: production init ready"
+match_policy = "equals"
+match_data = 1
+
+[debug.production-efi-ready-smoke.conditions.lifecycle_marker]
+source = "fatal.dump"
+parser = "dump-text.v1"
+section = "zero.dump.ring.v1"
+record = "zero: production lifecycle verified"
+match_policy = "equals"
+match_data = 1
+
 [debug.production-device-efi-ready-smoke]
 kind = "production-smoke"
 backend = "production-efi-ready"
@@ -432,6 +463,37 @@ build = "production-device-acceptance-completion"
 build_policy = "ensure"
 timeout_seconds = 1800
 environment = { PRODUCTION_INIT_PROFILE = "device-acceptance", ZERO_PRODUCTION_REQUIRE_DMAR_TOPOLOGY = "1" }
+
+[debug.production-device-efi-ready-smoke.conditions.terminal_reason]
+source = "fatal.dump"
+parser = "fatal-dump.v1"
+field = "reason.reason"
+match_policy = "equals"
+match_data = "production-acceptance"
+
+[debug.production-device-efi-ready-smoke.conditions.profile]
+source = "fatal.dump"
+parser = "dump-text.v1"
+section = "zero.dump.production.v1"
+record = "profile=device-acceptance"
+match_policy = "greater-than"
+match_data = 0
+
+[debug.production-device-efi-ready-smoke.conditions.ready_marker]
+source = "fatal.dump"
+parser = "dump-text.v1"
+section = "zero.dump.ring.v1"
+record = "zero: production init ready"
+match_policy = "equals"
+match_data = 1
+
+[debug.production-device-efi-ready-smoke.conditions.com2_claim]
+source = "fatal.dump"
+parser = "dump-text.v1"
+section = "zero.dump.ring.v1"
+record = "zero: production experimental COM2 claim verified"
+match_policy = "equals"
+match_data = 1
 
 [debug.production-vtd-deny-all-smoke]
 kind = "production-smoke"
@@ -441,6 +503,77 @@ build_policy = "ensure"
 timeout_seconds = 1800
 environment = { ZERO_PRODUCTION_REQUIRE_VTD_DENY_ALL = "1" }
 
+[debug.production-vtd-deny-all-smoke.conditions.terminal_reason]
+source = "fatal.dump"
+parser = "fatal-dump.v1"
+field = "reason.reason"
+match_policy = "equals"
+match_data = "production-acceptance"
+
+[debug.production-vtd-deny-all-smoke.conditions.dmar_topology]
+source = "fatal.dump"
+parser = "dump-text.v1"
+section = "zero.dump.ring.v1"
+record = "guest.dmar parsed=1"
+match_policy = "greater-than"
+match_data = 0
+
+[debug.production-vtd-deny-all-smoke.conditions.deny_all_active]
+source = "fatal.dump"
+parser = "dump-text.v1"
+section = "zero.dump.ring.v1"
+record = "guest.iommu implementation=deny-all state=active"
+match_policy = "greater-than"
+match_data = 0
+
+[debug.production-vtd-deny-all-smoke.conditions.translation_enabled]
+source = "fatal.dump"
+parser = "dump-text.v1"
+section = "zero.dump.ring.v1"
+record = "translation=enabled"
+match_policy = "greater-than"
+match_data = 0
+
+[debug.production-vtd-deny-all-smoke.conditions.receipt_active]
+source = "fatal.dump"
+parser = "dump-text.v1"
+section = "zero.dump.ring.v1"
+record = "guest.vtd_receipt state=active"
+match_policy = "greater-than"
+match_data = 0
+
+[debug.production-vtd-deny-all-smoke.conditions.fault_ready]
+source = "fatal.dump"
+parser = "dump-text.v1"
+section = "zero.dump.ring.v1"
+record = "fault_attempted=00000001 fault_ready=00000001"
+match_policy = "greater-than"
+match_data = 0
+
+[debug.production-vtd-deny-all-smoke.conditions.commit_masks]
+source = "fatal.dump"
+parser = "dump-text.v1"
+section = "zero.dump.ring.v1"
+record = "root_committed=00000001 root_installed=00000001"
+match_policy = "greater-than"
+match_data = 0
+
+[debug.production-vtd-deny-all-smoke.conditions.te_committed]
+source = "fatal.dump"
+parser = "dump-text.v1"
+section = "zero.dump.ring.v1"
+record = "te_command=00000001 te_first=00000001 te_final=00000001 quarantine=0"
+match_policy = "greater-than"
+match_data = 0
+
+[debug.production-vtd-deny-all-smoke.conditions.no_cross_lane]
+source = "fatal.dump"
+parser = "dump-text.v1"
+section = "zero.dump.ring.v1"
+record = "translation=disabled"
+match_policy = "equals"
+match_data = 0
+
 [debug.production-init-fail-smoke]
 kind = "production-smoke"
 backend = "production-efi-ready"
@@ -448,6 +581,29 @@ build = "production-generic-acceptance-init-fail"
 build_policy = "ensure"
 timeout_seconds = 1800
 environment = { ZERO_PRODUCTION_EXPECT = "init-fail" }
+
+[debug.production-init-fail-smoke.conditions.terminal_reason]
+source = "fatal.dump"
+parser = "fatal-dump.v1"
+field = "reason.reason"
+match_policy = "equals"
+match_data = "panic"
+
+[debug.production-init-fail-smoke.conditions.panic_text]
+source = "fatal.dump"
+parser = "dump-text.v1"
+section = "zero.dump.panic.v1"
+record = "panic: production init exited: status=1 reason=1"
+match_policy = "greater-than"
+match_data = 0
+
+[debug.production-init-fail-smoke.conditions.fail_marker]
+source = "fatal.dump"
+parser = "dump-text.v1"
+section = "zero.dump.ring.v1"
+record = "zero: production init fail 01"
+match_policy = "equals"
+match_data = 1
 
 [debug.production-kernel-fatal-smoke]
 kind = "production-smoke"
@@ -457,6 +613,21 @@ build_policy = "ensure"
 timeout_seconds = 1800
 environment = { ZERO_PRODUCTION_EXPECT = "kernel-fatal" }
 
+[debug.production-kernel-fatal-smoke.conditions.terminal_reason]
+source = "fatal.dump"
+parser = "fatal-dump.v1"
+field = "reason.reason"
+match_policy = "equals"
+match_data = "panic"
+
+[debug.production-kernel-fatal-smoke.conditions.panic_text]
+source = "fatal.dump"
+parser = "dump-text.v1"
+section = "zero.dump.panic.v1"
+record = "panic: production init: stage=smoke-injected-kernel-fatal errno=-5"
+match_policy = "greater-than"
+match_data = 0
+
 [debug.production-com2-mismatch-smoke]
 kind = "production-smoke"
 backend = "production-efi-ready"
@@ -464,6 +635,21 @@ build = "production-device-acceptance-com2-mismatch"
 build_policy = "ensure"
 timeout_seconds = 1800
 environment = { PRODUCTION_INIT_PROFILE = "device-acceptance", ZERO_PRODUCTION_EXPECT = "com2-mismatch" }
+
+[debug.production-com2-mismatch-smoke.conditions.terminal_reason]
+source = "fatal.dump"
+parser = "fatal-dump.v1"
+field = "reason.reason"
+match_policy = "equals"
+match_data = "production-acceptance"
+
+[debug.production-com2-mismatch-smoke.conditions.profile]
+source = "fatal.dump"
+parser = "dump-text.v1"
+section = "zero.dump.production.v1"
+record = "profile=device-acceptance"
+match_policy = "greater-than"
+match_data = 0
 
 [debug.production-qmp-unknown-smoke]
 kind = "production-smoke"
@@ -488,6 +674,34 @@ build = "production-generic"
 build_policy = "ensure"
 timeout_seconds = 1800
 environment = { ZERO_PRODUCTION_EXPECT = "deadline-nmi", ZERO_QEMU_TIMEOUT = "60", ZERO_QEMU_DIAGNOSTIC_DEADLINE = "20" }
+
+[debug.production-deadline-nmi-smoke.conditions.terminal_reason]
+source = "fatal.dump"
+parser = "fatal-dump.v1"
+field = "reason.reason"
+match_policy = "equals"
+match_data = "nmi-snapshot"
+
+[debug.production-deadline-nmi-smoke.conditions.diagnostic_kind]
+source = "fatal.dump"
+parser = "fatal-dump.v1"
+field = "reason.kind"
+match_policy = "equals"
+match_data = "diagnostic"
+
+[debug.production-deadline-nmi-smoke.conditions.architectural_entry]
+source = "fatal.dump"
+parser = "fatal-dump.v1"
+field = "reason.entry"
+match_policy = "equals"
+match_data = "architectural-nmi"
+
+[debug.production-deadline-nmi-smoke.conditions.origin_unknown]
+source = "fatal.dump"
+parser = "fatal-dump.v1"
+field = "reason.origin"
+match_policy = "equals"
+match_data = "unknown"
 
 [debug.production-release-init-fail-smoke]
 extends = "production-init-fail-smoke"
