@@ -100,7 +100,7 @@ restore_interrupts:
 [[noreturn]] void kernel_main(void) {
 	x86_boot_nonce_init();
 	diagnostic_record_publish(DIAGNOSTIC_EVENT_BOOT_KERNEL_ENTER, 0,
-		DIAGNOSTIC_RECORD_FLAG_CPU_UNAVAILABLE
+		DIAGNOSTIC_RECORD_FLAG_PERCPU_UNAVAILABLE
 			| DIAGNOSTIC_RECORD_FLAG_TIMESTAMP_UNAVAILABLE, 0, 0, 0, 0);
 	paging_cache_type_init();
 	if(boot_env_complete_bootstrap_address_space(
@@ -127,7 +127,7 @@ restore_interrupts:
 	slub_init();
 	kmalloc_init();
 	diagnostic_record_publish(DIAGNOSTIC_EVENT_BOOT_MEMORY_READY, 0,
-		DIAGNOSTIC_RECORD_FLAG_CPU_UNAVAILABLE
+		DIAGNOSTIC_RECORD_FLAG_PERCPU_UNAVAILABLE
 			| DIAGNOSTIC_RECORD_FLAG_TIMESTAMP_UNAVAILABLE, 0, 0, 0, 0);
 #ifdef QEMU_INTEGRATION_TEST
 	if(integration_test_manifest_import_boot_payload() != 0)
@@ -142,7 +142,7 @@ restore_interrupts:
 [[noreturn]] static void kernel_main_guarded(const char *load_options) {
 	(void)load_options;
 	diagnostic_record_publish(DIAGNOSTIC_EVENT_BOOT_GUARDED_STACK, 0,
-		DIAGNOSTIC_RECORD_FLAG_CPU_UNAVAILABLE
+		DIAGNOSTIC_RECORD_FLAG_PERCPU_UNAVAILABLE
 			| DIAGNOSTIC_RECORD_FLAG_TIMESTAMP_UNAVAILABLE,
 		bsp_bootstrap_stack.usable_bottom, bsp_bootstrap_stack.usable_top, 0, 0);
 

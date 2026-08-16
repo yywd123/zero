@@ -8,7 +8,7 @@ static void *publish_records(void *private) {
 	uintptr_t writer = (uintptr_t)private;
 	for(size_t i = 0; i < 8; ++i)
 		if(!diagnostic_record_publish(DIAGNOSTIC_EVENT_BOOT_KERNEL_ENTER,
-				0, DIAGNOSTIC_RECORD_FLAG_CPU_UNAVAILABLE, writer, i, 0, 0))
+				0, DIAGNOSTIC_RECORD_FLAG_PERCPU_UNAVAILABLE, writer, i, 0, 0))
 			return (void *)1;
 	return NULL;
 }

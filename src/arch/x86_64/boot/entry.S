@@ -1,26 +1,3 @@
-.equ DT_NULL,           0
-.equ DT_RELA,           7
-.equ DT_RELASZ,         8
-.equ DT_RELAENT,        9
-.equ R_X86_64_NONE,     0
-.equ R_X86_64_RELATIVE, 8
-
-.struct 0
-Elf64_Dyn.d_tag:
-  .quad 0
-Elf64_Dyn.d_un:
-  .quad 0
-sizeof_Elf64_Dyn = . - Elf64_Dyn.d_tag
-
-.struct 0
-Elf64_Rela.r_offset:
-  .quad 0
-Elf64_Rela.r_info:
-  .quad 0
-Elf64_Rela.r_addend:
-  .quad 0
-sizeof_Elf64_Rela = . - Elf64_Rela.r_offset
-
 .text
 
 .globl _start
