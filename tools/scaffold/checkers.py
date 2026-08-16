@@ -236,6 +236,54 @@ def _production_profile_source(context: CheckContext) -> CheckResult:
                        None if not errors else "production profile source contract incomplete")
 
 
+def _production_oracle_conditions(context: CheckContext) -> CheckResult:
+    """Production evidence tokens must be declared in scaffold.toml conditions.
+
+    The runner may retain runtime judgment (terminal type identification, QMP
+    sequencing, bounded waits, exit codes) and the release production-smoke
+    path relies on it as its only guard, but every *evidence-content* token the
+    runner checks (ring markers, VT-d receipt tokens, panic text fragments,
+    production profile strings) must also be declared as a ``record`` in some
+    production debug profile's ``conditions`` table.  This keeps the toml
+    description authoritative and prevents new hardcoded assertions from being
+    added without a matching declarative rule.
+    """
+    root = context.root
+    try:
+        runner = (root / "tools/scaffold/production_runner.py").read_text()
+        scaffold = tomllib.loads((root / "scaffold.toml").read_text())
+    except (OSError, tomllib.TOMLDecodeError) as error:
+        return CheckResult("check-production-oracle-conditions", "ERROR", {}, str(error))
+    markers = re.findall(r'MARKERS\["[^"]+"\]\s*=\s*"([^"]+)"', runner)
+    markers += re.findall(r'"([^"]*zero: production[^"]*)"', runner)
+    vtd_tokens = re.findall(r'"((?:guest\.(?:dmar|iommu|vtd_unit|vtd_plan|vtd_receipt|cache))[^"]*)"', runner)
+    panic_tokens = re.findall(r'"((?:panic: production)[^"]*)"', runner)
+    profile_tokens = [f'profile={profile}' for profile in ('generic', 'device-acceptance')]
+    evidence_tokens = sorted(set(markers + vtd_tokens + panic_tokens + profile_tokens))
+    declared: set[str] = set()
+    debug = scaffold.get("debug", {})
+    assert isinstance(debug, dict)
+    for profile in debug.values():
+        if not isinstance(profile, dict):
+            continue
+        conditions = profile.get("conditions")
+        if not isinstance(conditions, dict):
+            continue
+        for condition in conditions.values():
+            if not isinstance(condition, dict):
+                continue
+            record = condition.get("record")
+            if isinstance(record, str) and record:
+                declared.add(record)
+            match_data = condition.get("match_data")
+            if isinstance(match_data, str) and match_data:
+                declared.add(match_data)
+    missing = [token for token in evidence_tokens if token not in declared]
+    return CheckResult("check-production-oracle-conditions", "FAIL" if missing else "PASS",
+                       {"runner_tokens": evidence_tokens, "undeclared": missing},
+                       None if not missing else "runner evidence tokens lack toml conditions")
+
+
 def _integration_vector_budget(context: CheckContext) -> CheckResult:
     root = context.root
     try:
@@ -1068,6 +1116,7 @@ REGISTRY: dict[str, Checker] = {
     "check-active-device-integration-source": _active_device_source,
     "check-integration-layout": _integration_layout,
     "check-production-profile-source": _production_profile_source,
+    "check-production-oracle-conditions": _production_oracle_conditions,
     "check-integration-vector-budget": _integration_vector_budget,
     "check-early-direct-map-source": _early_direct_map,
     "check-interrupt-lifecycle-source": _interrupt_lifecycle,

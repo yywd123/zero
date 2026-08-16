@@ -34,10 +34,8 @@ class ProductionRunnerTests(unittest.TestCase):
             _validate_com2(COM2_PAYLOAD.replace(b"uart-u4", b"uart-x4"),
                            "device-acceptance")
 
-    def test_failure_oracle_requires_exact_init_and_kernel_panic(self) -> None:
-        init_failure = decode_dump(dump(
-            b"[    1.000000] zero: production init fail 01\n",
-        ).replace(
+    def test_failure_oracle_identifies_organic_fatal_type(self) -> None:
+        init_failure = decode_dump(dump().replace(
             b"kernel: example",
             b"panic: production init exited: status=1 reason=1",
         ))
@@ -47,8 +45,13 @@ class ProductionRunnerTests(unittest.TestCase):
             b"panic: production init: stage=smoke-injected-kernel-fatal errno=-5",
         ))
         _validate_failure_dump(kernel_failure, "kernel-fatal")
-        with self.assertRaisesRegex(RuntimeError, "init-fail evidence mismatch"):
-            _validate_failure_dump(kernel_failure, "init-fail")
+        # any organic panic satisfies the control-flow type check; precise
+        # panic-text assertions are declared in toml conditions
+        _validate_failure_dump(kernel_failure, "init-fail")
+        with self.assertRaisesRegex(RuntimeError, "expected panic"):
+            _validate_failure_dump(decode_dump(production_dump()), "init-fail")
+        with self.assertRaisesRegex(RuntimeError, "unsupported production failure"):
+            _validate_failure_dump(kernel_failure, "completion")
 
     def test_diagnostic_oracle_accepts_architectural_nmi_snapshot(self) -> None:
         ring = _validate_diagnostic_dump(decode_dump(diagnostic_dump()))
@@ -68,13 +71,17 @@ class ProductionRunnerTests(unittest.TestCase):
         with self.assertRaisesRegex(RuntimeError, "completion evidence"):
             _validate_diagnostic_dump(completion_like)
 
-    def test_diagnostic_oracle_rejects_wrong_guest_origin(self) -> None:
+    def test_diagnostic_oracle_classification_is_toml_asserted(self) -> None:
+        # the runner only identifies the snapshot type; precise origin/entry
+        # classification is asserted by the deadline-nmi profile conditions
         snapshot = diagnostic_dump().replace(
             b"kind=diagnostic reason=nmi-snapshot entry=architectural-nmi origin=unknown",
             b"kind=diagnostic reason=nmi-snapshot entry=architectural-nmi origin=qmp-injected",
         )
-        with self.assertRaisesRegex(RuntimeError, "diagnostic"):
-            _validate_diagnostic_dump(decode_dump(snapshot))
+        ring = _validate_diagnostic_dump(decode_dump(snapshot))
+        self.assertIsInstance(ring, str)
+        with self.assertRaisesRegex(RuntimeError, "expected diagnostic snapshot"):
+            _validate_diagnostic_dump(decode_dump(production_dump()))
 
 
 if __name__ == "__main__":

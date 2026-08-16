@@ -269,7 +269,8 @@ class ConfigTests(unittest.TestCase):
 
     def test_repository_check_profile_uses_checker_ids(self) -> None:
         checks = config.check_profile("repository")["checks"]
-        self.assertEqual(len(checks), 26)
+        self.assertEqual(len(checks), 27)
+        self.assertIn("check-production-oracle-conditions", checks)
         self.assertTrue(all(isinstance(checker, str) and checker for checker in checks))
         self.assertFalse(any(str(checker).startswith("make") for checker in checks))
 

@@ -26,6 +26,7 @@ checks = [
   "check-boot-env-boundary",
   "check-test-manifest-source",
   "check-production-profile-source",
+  "check-production-oracle-conditions",
   "check-device-boundaries",
   "check-integration-layout",
   "check-integration-catalog",
@@ -456,6 +457,46 @@ record = "zero: production lifecycle verified"
 match_policy = "equals"
 match_data = 1
 
+[debug.production-efi-ready-smoke.conditions.vtd_capability_only]
+source = "fatal.dump"
+parser = "dump-text.v1"
+section = "zero.dump.ring.v1"
+record = "guest.iommu implementation=capability-only"
+match_policy = "greater-than"
+match_data = 0
+
+[debug.production-efi-ready-smoke.conditions.vtd_translation_disabled]
+source = "fatal.dump"
+parser = "dump-text.v1"
+section = "zero.dump.ring.v1"
+record = "translation=disabled"
+match_policy = "greater-than"
+match_data = 0
+
+[debug.production-efi-ready-smoke.conditions.vtd_plan_ready]
+source = "fatal.dump"
+parser = "dump-text.v1"
+section = "zero.dump.ring.v1"
+record = "guest.vtd_plan state=ready"
+match_policy = "greater-than"
+match_data = 0
+
+[debug.production-efi-ready-smoke.conditions.vtd_unit]
+source = "fatal.dump"
+parser = "dump-text.v1"
+section = "zero.dump.ring.v1"
+record = "guest.vtd_unit index=0"
+match_policy = "greater-than"
+match_data = 0
+
+[debug.production-efi-ready-smoke.conditions.vtd_cache]
+source = "fatal.dump"
+parser = "dump-text.v1"
+section = "zero.dump.ring.v1"
+record = "guest.cache line_bytes="
+match_policy = "greater-than"
+match_data = 0
+
 [debug.production-device-efi-ready-smoke]
 kind = "production-smoke"
 backend = "production-efi-ready"
@@ -495,6 +536,30 @@ record = "zero: production experimental COM2 claim verified"
 match_policy = "equals"
 match_data = 1
 
+[debug.production-device-efi-ready-smoke.conditions.com2_driver_ready]
+source = "fatal.dump"
+parser = "dump-text.v1"
+section = "zero.dump.ring.v1"
+record = "zero: production experimental COM2 driver READY verified"
+match_policy = "equals"
+match_data = 1
+
+[debug.production-device-efi-ready-smoke.conditions.com2_service]
+source = "fatal.dump"
+parser = "dump-text.v1"
+section = "zero.dump.ring.v1"
+record = "zero: production experimental COM2 serial service verified"
+match_policy = "equals"
+match_data = 1
+
+[debug.production-device-efi-ready-smoke.conditions.device_catalog]
+source = "fatal.dump"
+parser = "dump-text.v1"
+section = "zero.dump.ring.v1"
+record = "zero: production experimental device catalog opened"
+match_policy = "equals"
+match_data = 1
+
 [debug.production-vtd-deny-all-smoke]
 kind = "production-smoke"
 backend = "production-efi-ready"
@@ -523,6 +588,22 @@ source = "fatal.dump"
 parser = "dump-text.v1"
 section = "zero.dump.ring.v1"
 record = "guest.iommu implementation=deny-all state=active"
+match_policy = "greater-than"
+match_data = 0
+
+[debug.production-vtd-deny-all-smoke.conditions.vtd_unit]
+source = "fatal.dump"
+parser = "dump-text.v1"
+section = "zero.dump.ring.v1"
+record = "guest.vtd_unit index=0"
+match_policy = "greater-than"
+match_data = 0
+
+[debug.production-vtd-deny-all-smoke.conditions.vtd_plan_active]
+source = "fatal.dump"
+parser = "dump-text.v1"
+section = "zero.dump.ring.v1"
+record = "guest.vtd_plan state=active"
 match_policy = "greater-than"
 match_data = 0
 

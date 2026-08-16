@@ -337,6 +337,23 @@ runner不再单独维护平行oracle副本。runner仍负责运行时判定（te
 diagnostic等待与exit code），但证据内容断言以toml conditions为权威；负向数据面校验（COM2 payload）与
 QMP行为校验（unknown/no-replay）因不进入decoded dump，继续由runner执行并写入receipt。
 
+判断归属按性质分层，不是全部进toml：
+
+```text
+证据断言（验收final evidence内容）   -> toml conditions（fatal-dump.v1/dump-text.v1）
+数据面断言（独立data-plane输出）     -> runner（期望payload可声明为profile配置）
+控制流断言（QMP outcome/进程/时序）  -> runner（有副作用，toml无法表达）
+身份/设置断言（artifact hash/ESP）   -> runner（前置不变式，非测试判断）
+```
+
+控制流断言（如"QMP应拒绝但接受了"、"期望timeout却见dump"、"进程提前退出"）依赖运行时执行，
+是命令式行为而非静态证据，永远不进toml；强行声明会要求conditions有副作用。`expected_outcome`
+表达"期望的控制流类型"，runner据此分支并写入`exit_reason`，capture以`PRODUCTION_TERMINAL_REASONS`
+验收该映射。`check-production-oracle-conditions`静态Gate强制：runner内出现的证据token（ring marker、
+VT-d receipt、panic文本、profile字符串）必须同时在某production profile的conditions中声明，防止新增
+写死断言而不同步描述性规则；正向`production-smoke` release路径不评估conditions，runner保留
+`_validate_completion`作为该路径唯一证据校验。
+
 迁移步骤：
 
 1. 独立acceptance变体在最后ready assertion后执行正常`process_exit(0)`；shipping变体继续常驻，任一
