@@ -138,7 +138,11 @@ class QemuProcessTests(unittest.TestCase):
             terminal_path = root / "terminal"
             terminal_path.touch()
             result_path = root / "gdb-result.txt"
-            with mock.patch("qemu_process.os.ttyname", return_value=str(terminal_path)), \
+            # pytest capture replaces sys.stdin with a non-fileno object, so the
+            # GDB branch would be skipped; simulate the interactive terminal by
+            # giving stdin a fileno (os.ttyname is mocked below regardless).
+            with mock.patch.object(sys.stdin, "fileno", return_value=0), \
+                    mock.patch("qemu_process.os.ttyname", return_value=str(terminal_path)), \
                     mock.patch("qemu_process.shutil.which", return_value="/usr/bin/gdb"), \
                     mock.patch("qemu_process._decode_for_gdb", return_value=(
                         "decoded dump\n", 0x1000000,
@@ -166,6 +170,38 @@ class QemuProcessTests(unittest.TestCase):
             self.assertLess(argv.index("set confirm off"), add_symbols)
             self.assertGreater(argv.index("set confirm on"), add_symbols)
             self.assertIn(b"decoded dump\n", terminal_path.read_bytes())
+
+    def test_interactive_skips_when_stdin_is_not_a_terminal(self) -> None:
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            serial = root / "serial.log"
+            serial.write_text(
+                "zero.dump.envelope.v1 begin reason=test-fail image_base=1000000\n"
+                "zero.dump.envelope.v1 end\n",
+                encoding="ascii",
+            )
+            result_path = root / "gdb-result.txt"
+            with mock.patch.object(
+                    sys.stdin, "fileno", side_effect=OSError("not a tty")), \
+                    mock.patch("qemu_process.os.ttyname"), \
+                    mock.patch("qemu_process.shutil.which", return_value="/usr/bin/gdb"), \
+                    mock.patch("qemu_process._run_gdb") as run_gdb:
+                status = qemu_process._run_interactive(argparse.Namespace(
+                    timeout=5,
+                    qmp=root / "missing-qmp.sock",
+                    timeout_marker=root / "timeout",
+                    log=root / "process.log",
+                    serial=serial,
+                    symbols=root / "libzero.so",
+                    gdb_result=result_path,
+                    gdb_skip_reason=None,
+                ), [sys.executable, "-c", "import time; time.sleep(30)"])
+            self.assertNotEqual(status, 0)
+            run_gdb.assert_not_called()
+            self.assertEqual(
+                result_path.read_text(encoding="ascii"),
+                "gdb_attach=skipped\nreason=interactive-terminal-missing\n",
+            )
 
     def test_gdb_owns_terminal_foreground_while_running(self) -> None:
         terminal = mock.Mock()
