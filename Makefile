@@ -294,30 +294,7 @@ HOST_TEST_DEPS := $(HOST_TEST_C_OBJS:.o=.d) $(HOST_TEST_AS_OBJS:.o=.o.d)
 HOST_TEST_LIB := $(OBJ_DIR)/libzero-host-test.so
 UNITTEST_LDFLAGS := -L$(OBJ_DIR) -lzero-host-test -Wl,-z,origin,-rpath,'$$ORIGIN'
 
-$(HOST_TEST_OBJ_DIR)/%.c.o: %.c $(CONFIG_STAMP)
-	@echo "  HOST-CC $@"
-	$(shell mkdir -p $(dir $@))
-	@$(CC) $(CFLAGS) -DZERO_HOST_TEST -o $@ $<
-
-$(HOST_TEST_OBJ_DIR)/src/%.S.o: src/%.S $(CONFIG_STAMP)
-	@echo "  HOST-AS $@"
-	$(shell mkdir -p $(dir $@))
-	@$(CC) $(CFLAGS) -DZERO_HOST_TEST $(AS_DRIVER_FLAGS) -o $@ $<
-
-$(HOST_TEST_LIB): $(BIN_OBJS) $(HOST_TEST_OBJS)
-	@echo "  HOST-LINK $@"
-	@$(CC) $(LDFLAGS) -o $@ $(HOST_TEST_OBJS)
-
--include $(HOST_TEST_DEPS)
-
-$(OBJ_DIR)/unittest: $(HOST_TEST_LIB) $(CONFIG_STAMP) $(UNITTEST_SRCS) \
-		include/zero/experimental/device.h include/integration/smoke_supervisor.h
-	@echo "  MAKE-UNITTEST $@"
-	@$(CC) $(UNITTEST_CFLAGS) -o $@ $(UNITTEST_SRCS) $(UNITTEST_LDFLAGS)
-
-run-unittest: $(OBJ_DIR)/unittest
-	@echo "  UNITTEST $(abspath $(OBJ_DIR)/unittest)"
-	@./$(OBJ_DIR)/unittest
+include mk/hosttest.mk
 
 $(OBJ_DIR)/zero.efi: $(OBJ_DIR)/libzero.so
 	@echo "  EFI $@"
@@ -362,100 +339,7 @@ $(OBJ_DIR)/%.bin: %.nasm
 	@mkdir -p $(dir $@)
 	@$(NASM) -o $@ $<
 
-$(PRODUCTION_INIT_START_OBJ): src/arch/$(ARCH)/bin/production_init.nasm \
-		$(CONFIG_STAMP)
-	@echo "  USER-NASM $@"
-	@mkdir -p $(dir $@)
-	@$(NASM) $(PRODUCTION_INIT_NASM_FLAGS) -f elf64 -o $@ $<
-
-# User-space image objects are compiled with PRODUCTION_INIT_CFLAGS (freestanding,
-# no-pic, small model) rather than the kernel CFLAGS.  The source path is embedded
-# in the object path, so the three prefix rules below cover every user object:
-# user/init, user/runtime, user/service, src/service, src/integration/user.
-# Header dependencies are tracked by -MMD/-MP through DEPS (see below); no
-# per-object header lists are needed.
-$(OBJ_DIR)/user/%.c.o: user/%.c $(CONFIG_STAMP)
-	@echo "  USER-CC $@"
-	@mkdir -p $(dir $@)
-	@$(CC) $(PRODUCTION_INIT_CFLAGS) -o $@ $<
-
-$(OBJ_DIR)/src/service/%.c.o: src/service/%.c $(CONFIG_STAMP)
-	@echo "  USER-CC $@"
-	@mkdir -p $(dir $@)
-	@$(CC) $(PRODUCTION_INIT_CFLAGS) -o $@ $<
-
-$(OBJ_DIR)/src/integration/user/%.c.o: src/integration/user/%.c $(CONFIG_STAMP)
-	@echo "  USER-CC $@"
-	@mkdir -p $(dir $@)
-	@$(CC) $(PRODUCTION_INIT_CFLAGS) -o $@ $<
-
-$(PRODUCTION_INIT_ELF): $(PRODUCTION_INIT_START_OBJ) $(PRODUCTION_INIT_C_OBJ) \
-		$(PRODUCTION_INIT_USER_OBJS) $(USERSPACE_SERVICE_OBJS) \
-		src/arch/$(ARCH)/bin/production_init.ld
-	@echo "  USER-LINK $@"
-	@$(LD) $(PRODUCTION_INIT_LDFLAGS) -o $@ $(PRODUCTION_INIT_START_OBJ) \
-		$(PRODUCTION_INIT_C_OBJ) $(PRODUCTION_INIT_USER_OBJS) \
-		$(USERSPACE_SERVICE_OBJS)
-
-$(PRODUCTION_INIT_BIN): $(PRODUCTION_INIT_ELF)
-	@echo "  USER-BIN $@"
-	@mkdir -p $(dir $@)
-	@$(OBJCOPY) -O binary $< $@
-	@python3 scripts/check-production-init.py $(PRODUCTION_INIT_ELF) $@ \
-		$(PRODUCTION_INIT_PROFILE) $(PRODUCTION_ADAPTER_INJECT_MASK)
-
-$(REGISTRY_BROKER_START_OBJ): \
-		src/arch/$(ARCH)/bin/integration/registry/ring3_registry_broker.nasm \
-		$(CONFIG_STAMP)
-	@echo "  USER-NASM $@"
-	@mkdir -p $(dir $@)
-	@$(NASM) -f elf64 -o $@ $<
-
-$(REGISTRY_BROKER_ELF): $(REGISTRY_BROKER_START_OBJ) \
-		$(REGISTRY_BROKER_C_OBJ) $(PRODUCTION_INIT_RUNTIME_OBJ) \
-		$(PRODUCTION_INIT_REGISTRY_BACKEND_OBJ) \
-		$(PRODUCTION_INIT_REGISTRY_ACTOR_OBJ) \
-		$(PRODUCTION_INIT_SUPERVISOR_BACKEND_OBJ) \
-		$(USERSPACE_SERVICE_OBJS) \
-		src/arch/$(ARCH)/bin/production_init.ld
-	@echo "  USER-LINK $@"
-	@$(LD) $(PRODUCTION_INIT_LDFLAGS) -o $@ \
-		$(REGISTRY_BROKER_START_OBJ) $(REGISTRY_BROKER_C_OBJ) \
-		$(PRODUCTION_INIT_RUNTIME_OBJ) $(PRODUCTION_INIT_REGISTRY_BACKEND_OBJ) \
-		$(PRODUCTION_INIT_REGISTRY_ACTOR_OBJ) \
-		$(PRODUCTION_INIT_SUPERVISOR_BACKEND_OBJ) \
-		$(USERSPACE_SERVICE_OBJS)
-
-$(REGISTRY_BROKER_BIN): $(REGISTRY_BROKER_ELF)
-	@echo "  USER-BIN $@"
-	@mkdir -p $(dir $@)
-	@$(OBJCOPY) -O binary $< $@
-
-$(RING3_SMOKE_SUPERVISOR_START_OBJ): \
-		src/arch/$(ARCH)/bin/integration/common/ring3_smoke_supervisor.nasm \
-		$(CONFIG_STAMP)
-	@echo "  USER-NASM $@"
-	@mkdir -p $(dir $@)
-	@$(NASM) -f elf64 -o $@ $<
-
-$(RING3_SMOKE_SUPERVISOR_ELF): $(RING3_SMOKE_SUPERVISOR_START_OBJ) \
-		$(RING3_SMOKE_SUPERVISOR_C_OBJ) $(RING3_SMOKE_SUPERVISOR_PLAN_OBJ) \
-		$(PRODUCTION_INIT_RUNTIME_OBJ) $(PRODUCTION_INIT_SUPERVISOR_BACKEND_OBJ) \
-		$(PRODUCTION_INIT_SUPERVISOR_OBJ) \
-		$(PRODUCTION_INIT_SUPERVISOR_RUNTIME_OBJ) $(PRODUCTION_INIT_SPAWN_OBJ) \
-		src/arch/$(ARCH)/bin/production_init.ld
-	@echo "  USER-LINK $@"
-	@$(LD) $(PRODUCTION_INIT_LDFLAGS) -o $@ \
-		$(RING3_SMOKE_SUPERVISOR_START_OBJ) \
-		$(RING3_SMOKE_SUPERVISOR_C_OBJ) $(RING3_SMOKE_SUPERVISOR_PLAN_OBJ) \
-		$(PRODUCTION_INIT_RUNTIME_OBJ) $(PRODUCTION_INIT_SUPERVISOR_BACKEND_OBJ) \
-		$(PRODUCTION_INIT_SUPERVISOR_OBJ) \
-		$(PRODUCTION_INIT_SUPERVISOR_RUNTIME_OBJ) $(PRODUCTION_INIT_SPAWN_OBJ)
-
-$(RING3_SMOKE_SUPERVISOR_BIN): $(RING3_SMOKE_SUPERVISOR_ELF)
-	@echo "  USER-BIN $@"
-	@mkdir -p $(dir $@)
-	@$(OBJCOPY) -O binary $< $@
+include mk/userspace.mk
 
 ifneq ($(QEMU_INTEGRATION_TEST),1)
 $(OBJ_DIR)/src/arch/$(ARCH)/bin/container.S.o: $(PRODUCTION_INIT_BIN)
@@ -519,7 +403,7 @@ copy-esp: $(OBJ_DIR)/zero.efi
 	cp $(OBJ_DIR)/zero.efi $(ESP_DIR)/efi/boot/bootx64.efi
 
 run-only:
-	qemu-system-x86_64 -drive if=pflash,format=raw,unit=0,readonly=on,file=$(OVMF_PATH) -drive file=fat:rw:$(ESP_DIR),format=raw -machine q35 -smp 4 $(QEMU_EXTRA_ARGS)
+	qemu-system-x86_64 -drive if=pflash,format=raw,unit=0,readonly=on,file=$(OVMF_PATH) -drive file=fat:rw:$(ESP_DIR),format=raw -machine q35,accel=tcg -vga std -net none -smp 4 -display none -monitor none -no-reboot -cpu max -serial stdio $(QEMU_EXTRA_ARGS)
 
 build-run: $(OBJ_DIR)/zero.efi copy-esp run-only
 
