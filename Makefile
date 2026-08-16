@@ -7,15 +7,16 @@ COMPILER_PREFIX :=
 SOURCE_DATE_EPOCH ?= $(shell git log -1 --format=%ct 2>/dev/null || echo 0)
 
 QEMU_EXTRA_ARGS ?=
+# Integration runs are owned by the Scaffold runner (scaffold run <profile>):
+# debug.py stages a private ESP (test.mf/ring3.bin) and integration_runner.py
+# adds completion devices. QEMU_INTEGRATION_TEST=1 here is build-only, used by
+# the [build.integration] profile via `make all`.
 QEMU_INTEGRATION_TEST ?= 0
 ifeq ($(QEMU_INTEGRATION_TEST),1)
-override QEMU_EXTRA_ARGS += -device isa-debug-exit,iobase=0xf4,iosize=0x04
+ifneq ($(filter run-only build-run copy-esp,$(MAKECMDGOALS)),)
+$(error integration runs are not part of the Make surface: use `scaffold run <profile>`; QEMU_INTEGRATION_TEST=1 is build-only for `make all`)
 endif
-QEMU_TEST_SEED ?= 1
-QEMU_TEST_ITERATIONS ?= 16
-QEMU_TEST_INJECT ?=
-QEMU_TEST_PROFILE ?= active
-QEMU_TERMINAL_POLICY ?= exit
+endif
 PRODUCTION_INIT_PROFILE ?= generic
 PRODUCTION_ACCEPTANCE_COMPLETION ?= 0
 PRODUCTION_SMOKE_INJECT_MASK ?= 0
@@ -380,24 +381,6 @@ clean:
 	@echo "  CLEAN $(abspath $(OUTPUT_DIR)) and generated source-tree NASM binaries"
 	@find $(OUTPUT_DIR) -mindepth 1 -delete 2>/dev/null || true
 	@find src/arch/$(ARCH)/bin -type f -name '*.bin' -delete
-
-INTEGRATION_TEST_MANIFEST := $(ESP_DIR)/efi/zero/test.mf
-INTEGRATION_TEST_RUNTIME_PAYLOAD := $(ESP_DIR)/efi/zero/ring3.bin
-ifeq ($(QEMU_INTEGRATION_TEST),1)
-$(INTEGRATION_TEST_RUNTIME_PAYLOAD): $(INTEGRATION_RUNTIME_PAYLOAD_BIN)
-	@echo "  TEST-PAYLOAD $@"
-	@mkdir -p $(dir $@)
-	@cp "$<" "$@"
-
-$(INTEGRATION_TEST_MANIFEST): FORCE $(INTEGRATION_TEST_RUNTIME_PAYLOAD) \
-		tools/scaffold/integration_manifest.py
-	@echo "  TEST-MANIFEST $@"
-	@python3 tools/scaffold/integration_manifest.py write "$@" \
-		"$(INTEGRATION_TEST_RUNTIME_PAYLOAD)" \
-		"$(QEMU_TEST_ITERATIONS)" "$(QEMU_TEST_SEED)" "$(QEMU_TEST_INJECT)" \
-		"$(QEMU_TEST_PROFILE)" "$(QEMU_TERMINAL_POLICY)"
-copy-esp: $(INTEGRATION_TEST_RUNTIME_PAYLOAD) $(INTEGRATION_TEST_MANIFEST)
-endif
 
 copy-esp: $(OBJ_DIR)/zero.efi
 	cp $(OBJ_DIR)/zero.efi $(ESP_DIR)/efi/boot/bootx64.efi

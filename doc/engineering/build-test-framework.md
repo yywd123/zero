@@ -30,7 +30,9 @@ make CC=clang CXX=clang++
 `make`生成production EFI；`make build-run`构建、复制ESP并以前台QEMU启动。Make适合快速编辑-编译-运行循环，不负责
 自动PASS/FAIL、matrix、失败证据归档或release验收。`build-run`只带基础QEMU参数（OVMF、ESP、q35、SMP及常用调试
 开关），不附加VT-d等设备参数；需要`intel-iommu`的capability/deny-all路径由Scaffold受控profile按需添加，避免普通
-手工运行被专用硬件参数污染。
+手工运行被专用硬件参数污染。`QEMU_INTEGRATION_TEST=1`只作为integration构建开关（`make all`），integration运行
+不属于Make面：`make build-run/run-only/copy-esp`在`QEMU_INTEGRATION_TEST=1`下直接报错，ESP staging与QEMU完成
+设备由Scaffold runner（`debug.py`/`integration_runner.py`）负责。
 
 需要在完整fatal dump后检查guest内存和寄存器时，使用单实例Scaffold交互入口：
 

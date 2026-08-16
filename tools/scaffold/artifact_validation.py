@@ -66,7 +66,7 @@ def _runtime_payload_isolation(metadata: dict[str, str], result_dir: Path,
     mutated = bytearray(original)
     mutated[0] ^= 0xff
     command = [
-        "make", "copy-esp", "QEMU_INTEGRATION_TEST=1",
+        "make", "all", "QEMU_INTEGRATION_TEST=1",
         f"BUILD_MODE={metadata['build_mode']}", f"CC={metadata['cc']}",
         f"CXX={metadata['cxx']}",
     ]

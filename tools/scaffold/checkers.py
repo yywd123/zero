@@ -299,15 +299,14 @@ def _integration_vector_budget(context: CheckContext) -> CheckResult:
     routes = len(re.findall(r"active_device_claim\(false,", device)) + len(re.findall(r"active_device_clean_rebind\(false\)", device))
     run = scaffold.get("debug", {}).get("qemu-release-guest", {}).get("run", {})
     iterations = run.get("iterations")
-    match = re.search(r"^QEMU_TEST_ITERATIONS \?= (\d+)$", makefile, re.M)
     safe = available // routes if routes else 0
     errors = []
     if routes == 0 or not isinstance(iterations, int):
         errors.append("missing active route budget")
     elif iterations != safe:
         errors.append(f"release iterations {iterations} != safe iterations {safe}")
-    if not match or int(match.group(1)) != safe:
-        errors.append("Make default iterations do not match safe budget")
+    if "QEMU_TEST_ITERATIONS" in makefile:
+        errors.append("runtime iterations returned to Makefile")
     return CheckResult("check-integration-vector-budget", "FAIL" if errors else "PASS",
                        {"available_vectors": available, "routes_per_iteration": routes, "safe_iterations": safe},
                        None if not errors else "; ".join(errors))
@@ -962,13 +961,19 @@ def _test_manifest_source(context: CheckContext) -> CheckResult:
         require(text["efi"], token, f"EFI manifest loader lost {token}")
     for token in ("integration_runtime_payload_path", "efi_capture_integration_runtime_payload"):
         require(text["efi"], token, f"EFI integration-only contract missing {token}")
-    for token in ("INTEGRATION_TEST_MANIFEST :=", "INTEGRATION_TEST_RUNTIME_PAYLOAD :=", "INTEGRATION_RUNTIME_PAYLOAD_BIN :=", "$(filter-out $(INTEGRATION_RUNTIME_PAYLOAD_BIN),$(BIN_OBJS))", "INTEGRATION_TEST_RUNTIME_PAYLOAD", "copy-esp: $(INTEGRATION_TEST_RUNTIME_PAYLOAD) $(INTEGRATION_TEST_MANIFEST)"):
-        require(text["makefile"], token, f"manifest staging lost {token}")
+    for token in ("INTEGRATION_RUNTIME_PAYLOAD_BIN :=", "$(filter-out $(INTEGRATION_RUNTIME_PAYLOAD_BIN),$(BIN_OBJS))", "QEMU_INTEGRATION_TEST ?= 0", "filter run-only build-run copy-esp"):
+        require(text["makefile"], token, f"integration build-only contract lost {token}")
+    makefile_texts = {"Makefile": text["makefile"]}
+    for path in sorted((root / "mk").glob("*.mk")):
+        makefile_texts[str(path.relative_to(root))] = path.read_text(encoding="utf-8")
+    for name, source in makefile_texts.items():
+        for token in ("INTEGRATION_TEST_MANIFEST", "INTEGRATION_TEST_RUNTIME_PAYLOAD",
+                      "TEST-PAYLOAD", "TEST-MANIFEST", "QEMU_TEST_SEED", "QEMU_TEST_ITERATIONS",
+                      "QEMU_TEST_INJECT", "QEMU_TEST_PROFILE", "QEMU_TERMINAL_POLICY"):
+            if token in source:
+                errors.append(f"integration run staging returned to {name}: {token}")
     for source, token in ((text["parser_header"], "boot_cmdline_next_kv"), (text["parser_header"], "boot_cmdline_parse_uint"), (text["parser_source"], "boot_cmdline_is_key_char"), (text["manifest"], "boot_cmdline_next_kv"), (text["manifest"], '"cfg."'), (text["writer"], 'f"profile='), (text["writer"], 'f"iterations=')):
         require(source, token, f"dynamic KV manifest contract lost {token}")
-    variant = "\n".join(line for line in text["makefile"].splitlines() if "OBJ_VARIANT" in line or "CFLAGS" in line)
-    if any(token in variant for token in ("QEMU_TEST_SEED", "QEMU_TEST_ITERATIONS", "QEMU_TEST_INJECT", "QEMU_TEST_PROFILE")):
-        errors.append("runtime test values returned to compile-time configuration")
     if any(token in text["makefile"] for token in ("QEMU_ACTIVE_DEVICE_ONLY", "QEMU_ENDPOINT_ONLY", "QEMU_WAIT_OPERATION_ONLY", "QEMU_WAITSET_ONLY", "QEMU_CALL_COMPLETION_ONLY")):
         errors.append("focused profile returned to compile-time configuration")
     require(text["runner"], "integration_manifest.parse", "runner does not consume staged manifest")

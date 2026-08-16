@@ -28,7 +28,7 @@ global guest watchdog
 
 - target runner通过`integration_test_backend_t`完成PASS/FAIL/panic；测试case和suite不得直接访问QEMU端口。
 - 当前QEMU backend配置`isa-debug-exit`，其他backend可提供真机mailbox、simulator stop API或hosted完成通道。
-- 构建/运行开关使用 `QEMU_INTEGRATION_TEST=1`；Makefile 自动定义 guest 测试宏，并向 `QEMU_EXTRA_ARGS` 追加 `-device isa-debug-exit,iobase=0xf4,iosize=0x04`。
+- `QEMU_INTEGRATION_TEST=1` 只是构建开关（供 `[build.integration]` profile 以 `make all` 使用），Makefile 自动定义 guest 测试宏；integration 运行不属于 Make 面，`make build-run/run-only/copy-esp` 在 `QEMU_INTEGRATION_TEST=1` 下直接报错。运行由 Scaffold runner 负责：`debug.py` 在私有 ESP 中 stage `test.mf`/`ring3.bin`，`integration_runner.py` 自行追加 `-device isa-debug-exit,iobase=0xf4,iosize=0x04`。
 - QEMU integration mode使用canonical variant目录，形如
   `output/obj/<mode>/<arch>-<toolchain>-qemu-integration/`。每次运行的seed、iterations和named `inject` selection写入私有ESP staging
   目录中的runtime manifest，避免共享运行输入或重复编译同一kernel。

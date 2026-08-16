@@ -140,14 +140,14 @@ quota及slot 1 domain capability。其他active Ring 3 test images和registry br
 
 ## Build与Runner
 
-Integration Make graph必须：
+Integration Make graph只负责构建，不负责运行staging：
 
-- 正常构建现有`ring3_smoke.bin`；
-- 将其复制到ESP固定路径；
-- 用该staged文件生成manifest metadata；
-- `copy-esp`同时依赖EFI、manifest和runtime payload；
+- 正常构建现有`ring3_smoke.bin`为`INTEGRATION_RUNTIME_PAYLOAD_BIN`；
 - 从embedded `BIN_OBJS`中拆出runtime payload，kernel ELF、container object和host-test library均不依赖它；
-- 不把payload path、size或digest放回CFLAGS、OBJ variant或kernel link输入。
+- 不把payload path、size或digest放回CFLAGS、OBJ variant或kernel link输入；
+- 不stage `test.mf`/`ring3.bin`（无TEST-PAYLOAD/TEST-MANIFEST，`copy-esp`只复制EFI）；`QEMU_INTEGRATION_TEST=1`下`make build-run/run-only/copy-esp`被拒绝，integration运行全部交给Scaffold runner。
+
+Runner（`debug.py`）拥有运行staging：在私有ESP将EFI复制到`efi/boot/bootx64.efi`、payload复制到`efi/zero/ring3.bin`，并通过`integration_manifest.write`生成`efi/zero/test.mf`。
 
 Runner必须在复制source ESP前确认manifest和payload都存在；在private snapshot中验证manifest声明与payload实际
 size/digest；source与snapshot的manifest/payload digest必须分别一致；receipt记录source/snapshot path及SHA-256；
