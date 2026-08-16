@@ -368,79 +368,23 @@ $(PRODUCTION_INIT_START_OBJ): src/arch/$(ARCH)/bin/production_init.nasm \
 	@mkdir -p $(dir $@)
 	@$(NASM) $(PRODUCTION_INIT_NASM_FLAGS) -f elf64 -o $@ $<
 
-$(PRODUCTION_INIT_C_OBJ): user/init/production_init.c \
-		include/service/experimental/serial.h \
-		include/zero/experimental/device.h \
-		include/zero/experimental/device_syscall.h \
-		include/zero/experimental/construction.h \
-		include/zero/experimental/construction_syscall.h \
-		include/zero/experimental/wait.h \
-		include/zero/experimental/wait_syscall.h $(CONFIG_STAMP)
+# User-space image objects are compiled with PRODUCTION_INIT_CFLAGS (freestanding,
+# no-pic, small model) rather than the kernel CFLAGS.  The source path is embedded
+# in the object path, so the three prefix rules below cover every user object:
+# user/init, user/runtime, user/service, src/service, src/integration/user.
+# Header dependencies are tracked by -MMD/-MP through DEPS (see below); no
+# per-object header lists are needed.
+$(OBJ_DIR)/user/%.c.o: user/%.c $(CONFIG_STAMP)
 	@echo "  USER-CC $@"
 	@mkdir -p $(dir $@)
 	@$(CC) $(PRODUCTION_INIT_CFLAGS) -o $@ $<
 
-$(PRODUCTION_INIT_RUNTIME_OBJ): user/runtime/runtime.c $(CONFIG_STAMP)
+$(OBJ_DIR)/src/service/%.c.o: src/service/%.c $(CONFIG_STAMP)
 	@echo "  USER-CC $@"
 	@mkdir -p $(dir $@)
 	@$(CC) $(PRODUCTION_INIT_CFLAGS) -o $@ $<
 
-$(PRODUCTION_INIT_REGISTRY_BACKEND_OBJ): user/service/registry_backend.c \
-		$(CONFIG_STAMP)
-	@echo "  USER-CC $@"
-	@mkdir -p $(dir $@)
-	@$(CC) $(PRODUCTION_INIT_CFLAGS) -o $@ $<
-
-$(PRODUCTION_INIT_REGISTRY_ACTOR_OBJ): user/service/registry_actor.c \
-		$(CONFIG_STAMP)
-	@echo "  USER-CC $@"
-	@mkdir -p $(dir $@)
-	@$(CC) $(PRODUCTION_INIT_CFLAGS) -o $@ $<
-
-$(PRODUCTION_INIT_REGISTRY_CORE_OBJ): src/service/registry/registry.c \
-		src/service/registry/registry_internal.h $(CONFIG_STAMP)
-	@echo "  USER-CC $@"
-	@mkdir -p $(dir $@)
-	@$(CC) $(PRODUCTION_INIT_CFLAGS) -o $@ $<
-
-$(PRODUCTION_INIT_REGISTRY_WIRE_OBJ): src/service/registry/registry_wire.c \
-		src/service/registry/registry_internal.h $(CONFIG_STAMP)
-	@echo "  USER-CC $@"
-	@mkdir -p $(dir $@)
-	@$(CC) $(PRODUCTION_INIT_CFLAGS) -o $@ $<
-
-$(PRODUCTION_INIT_SUPERVISOR_OBJ): src/service/supervisor/supervisor.c \
-		$(CONFIG_STAMP)
-	@echo "  USER-CC $@"
-	@mkdir -p $(dir $@)
-	@$(CC) $(PRODUCTION_INIT_CFLAGS) -o $@ $<
-
-$(PRODUCTION_INIT_SUPERVISOR_RUNTIME_OBJ): src/service/supervisor/supervisor_runtime.c \
-		$(CONFIG_STAMP)
-	@echo "  USER-CC $@"
-	@mkdir -p $(dir $@)
-	@$(CC) $(PRODUCTION_INIT_CFLAGS) -o $@ $<
-
-$(PRODUCTION_INIT_SUPERVISOR_BACKEND_OBJ): user/service/supervisor_backend.c \
-		$(CONFIG_STAMP)
-	@echo "  USER-CC $@"
-	@mkdir -p $(dir $@)
-	@$(CC) $(PRODUCTION_INIT_CFLAGS) -o $@ $<
-
-$(PRODUCTION_INIT_NATIVE_IMAGE_OBJ): src/service/native_image.c \
-		$(CONFIG_STAMP)
-	@echo "  USER-CC $@"
-	@mkdir -p $(dir $@)
-	@$(CC) $(PRODUCTION_INIT_CFLAGS) -o $@ $<
-
-$(PRODUCTION_INIT_SPAWN_OBJ): src/service/spawn.c $(CONFIG_STAMP)
-	@echo "  USER-CC $@"
-	@mkdir -p $(dir $@)
-	@$(CC) $(PRODUCTION_INIT_CFLAGS) -o $@ $<
-
-$(PRODUCTION_INIT_DEVICE_CLAIM_SPAWN_OBJ): \
-		src/service/device_claim_spawn.c \
-		include/service/experimental/device_claim_spawn.h $(CONFIG_STAMP)
+$(OBJ_DIR)/src/integration/user/%.c.o: src/integration/user/%.c $(CONFIG_STAMP)
 	@echo "  USER-CC $@"
 	@mkdir -p $(dir $@)
 	@$(CC) $(PRODUCTION_INIT_CFLAGS) -o $@ $<
@@ -466,11 +410,6 @@ $(REGISTRY_BROKER_START_OBJ): \
 	@echo "  USER-NASM $@"
 	@mkdir -p $(dir $@)
 	@$(NASM) -f elf64 -o $@ $<
-
-$(REGISTRY_BROKER_C_OBJ): src/integration/user/registry_broker.c $(CONFIG_STAMP)
-	@echo "  USER-CC $@"
-	@mkdir -p $(dir $@)
-	@$(CC) $(PRODUCTION_INIT_CFLAGS) -o $@ $<
 
 $(REGISTRY_BROKER_ELF): $(REGISTRY_BROKER_START_OBJ) \
 		$(REGISTRY_BROKER_C_OBJ) $(PRODUCTION_INIT_RUNTIME_OBJ) \
@@ -498,18 +437,6 @@ $(RING3_SMOKE_SUPERVISOR_START_OBJ): \
 	@echo "  USER-NASM $@"
 	@mkdir -p $(dir $@)
 	@$(NASM) -f elf64 -o $@ $<
-
-$(RING3_SMOKE_SUPERVISOR_C_OBJ): \
-		src/integration/user/smoke_supervisor.c $(CONFIG_STAMP)
-	@echo "  USER-CC $@"
-	@mkdir -p $(dir $@)
-	@$(CC) $(PRODUCTION_INIT_CFLAGS) -o $@ $<
-
-$(RING3_SMOKE_SUPERVISOR_PLAN_OBJ): \
-		src/integration/user/smoke_supervisor_plan.c $(CONFIG_STAMP)
-	@echo "  USER-CC $@"
-	@mkdir -p $(dir $@)
-	@$(CC) $(PRODUCTION_INIT_CFLAGS) -o $@ $<
 
 $(RING3_SMOKE_SUPERVISOR_ELF): $(RING3_SMOKE_SUPERVISOR_START_OBJ) \
 		$(RING3_SMOKE_SUPERVISOR_C_OBJ) $(RING3_SMOKE_SUPERVISOR_PLAN_OBJ) \
@@ -592,7 +519,7 @@ copy-esp: $(OBJ_DIR)/zero.efi
 	cp $(OBJ_DIR)/zero.efi $(ESP_DIR)/efi/boot/bootx64.efi
 
 run-only:
-	qemu-system-x86_64 -drive if=pflash,format=raw,unit=0,readonly=on,file=$(OVMF_PATH) -drive file=fat:rw:$(ESP_DIR),format=raw -machine q35,accel=tcg -vga std -net none -smp 4 -display none -monitor none -no-reboot -cpu max -serial stdio $(QEMU_EXTRA_ARGS)
+	qemu-system-x86_64 -drive if=pflash,format=raw,unit=0,readonly=on,file=$(OVMF_PATH) -drive file=fat:rw:$(ESP_DIR),format=raw -machine q35 -smp 4 $(QEMU_EXTRA_ARGS)
 
 build-run: $(OBJ_DIR)/zero.efi copy-esp run-only
 
