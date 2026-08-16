@@ -200,6 +200,7 @@ class ConfigTests(unittest.TestCase):
             [
                 "production-generic", "production-generic-acceptance",
                 "production-device-acceptance", "production-device-acceptance-completion",
+                "production-vtd-deny-all",
             ],
         )
 

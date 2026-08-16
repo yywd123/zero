@@ -75,12 +75,14 @@ steps = [
   { id = "production-shipping-timeout", kind = "debug", target_profile = "production-release-shipping-timeout", timeout_seconds = 300 },
   { id = "production-deadline-nmi", kind = "debug", target_profile = "production-deadline-nmi-smoke", timeout_seconds = 300 },
   { id = "production-deadline-nmi-release", kind = "debug", target_profile = "production-release-deadline-nmi-smoke", timeout_seconds = 300 },
+  { id = "production-vtd-deny-all-release", kind = "debug", target_profile = "production-release-vtd-deny-all-smoke", timeout_seconds = 300 },
   { id = "production-release-artifacts", kind = "production-artifacts", target_profile = "production-generic", timeout_seconds = 1800 },
   { id = "production-acceptance-artifacts", kind = "production-artifacts", target_profile = "production-generic-acceptance", timeout_seconds = 1800 },
   { id = "production-ready-smoke", kind = "production-smoke", target_profile = "generic", timeout_seconds = 300 },
   { id = "production-device-artifacts", kind = "production-artifacts", target_profile = "production-device-acceptance", timeout_seconds = 1800 },
   { id = "production-device-completion-artifacts", kind = "production-artifacts", target_profile = "production-device-acceptance-completion", timeout_seconds = 1800 },
   { id = "production-device-smoke", kind = "production-smoke", target_profile = "device-acceptance", timeout_seconds = 300 },
+  { id = "production-vtd-deny-all-artifacts", kind = "production-artifacts", target_profile = "production-vtd-deny-all", timeout_seconds = 1800 },
 ]
 excluded = [
   { id = "efi-relocation-gcc-clang", reason = "legacy gate does not provide the required integration manifest and runtime payload" },
@@ -806,6 +808,10 @@ build_mode = "release"
 
 [debug.production-release-deadline-nmi-smoke]
 extends = "production-deadline-nmi-smoke"
+build_mode = "release"
+
+[debug.production-release-vtd-deny-all-smoke]
+extends = "production-vtd-deny-all-smoke"
 build_mode = "release"
 
 [debug.host-registry-backend]
