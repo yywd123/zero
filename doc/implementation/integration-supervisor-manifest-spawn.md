@@ -6,6 +6,15 @@
 `supervisor_runtime`启动固定`ring3-smoke-flat-v1`。本增量不新增public ABI、syscall、Native Image Wire版本、
 Registry协议或通用文件loader。
 
+## 当前实现切片
+
+当前实现已增加包内契约身份绑定：Spawn API epoch、Registry API/protocol epochs、非零issuer、32字节软件包摘要、
+目标process identity和supervisor incarnation随`supervisor_runtime`、Spawn request/result及reconcile request传递。
+Registry actor enrollment从Spawn result/request接收同一有效身份；Registry core在publish commit重新核对provider enrollment，
+过期或错配一律fail closed。低层无身份enrollment helper仅供隔离legacy core/wire fixtures使用；Registry Wire V1布局和codec签名未改变。
+Spawn完成只接受不可变字段一致、目标identity等于返回process identity且incarnation匹配的结果；迟到或不匹配结果进入
+orphan reconcile并使当前spawn失败。该字段只属于包内C辅助面，不改变Registry/Spawn public wire layout。
+
 ## 目标
 
 当前`common::smoke`仍由kernel integration harness直接把runtime payload作为可执行image创建process/thread。本增量

@@ -12,6 +12,15 @@ KARCH-011同步修订状态：`CONFIRMED; EFFECTIVE`
 
 ## 当前结论
 
+- Spawn -> Supervisor runtime首个契约身份绑定切片已实现：包内identity携带API/Registry epochs、非零issuer、32字节软件包摘要、
+  target process identity和supervisor incarnation，贯穿runtime config/slot、Spawn request/result及reconcile request。
+  Spawn完成验证不可变字段、目标process identity和incarnation；迟到或失配结果进入orphan reconcile并fail closed。Registry/Spawn
+  public wire layout未修改。focused unit和repository Gate结果以本次实现验证为准。
+
+- Registry actor契约身份纵向切片已接入：真实actor enrollment要求有效的`zero_experimental_contract_identity_t`，并将其绑定到core
+  enrollment、provider publication和publish transaction。publish commit重新核对当前provider enrollment，过期或不匹配时撤销准备状态
+  并拒绝发布；provider死亡和unenroll沿用原有publication、watch和endpoint cleanup。Registry Wire V1布局及public codec签名未改变。
+
 - Phase 6.0 stage 1已建立非kobject、quota-backed、独立分配和引用计数的internal
   `wait_operation` core。terminal result与signed detail共享单个CAS；participant attach/settle、terminal detach队列、
   scheduler association release和最终storage retire均由`kernel_reap_deferred()`服务，IRQ/持锁路径的last put不直接释放。

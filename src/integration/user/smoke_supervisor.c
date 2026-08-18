@@ -86,6 +86,14 @@ static int smoke_spawn(void *opaque,
 	};
 	uint64_t bootstrap = 0;
 	spawn_request_t request = {
+		.contract_identity = {
+			.api_epoch = ZERO_EXPERIMENTAL_CONTRACT_API_EPOCH,
+			.registry_api_epoch = ZERO_EXPERIMENTAL_REGISTRY_API_EPOCH,
+			.registry_protocol_epoch = ZERO_EXPERIMENTAL_REGISTRY_PROTOCOL_EPOCH,
+			.supervisor_incarnation = runtime_request->contract_identity.supervisor_incarnation,
+			.issuer_identity = runtime_request->contract_identity.issuer_identity,
+			.package_digest = { 0x61, 0x62, 0x63, 0x64 },
+		},
 		.image_bytes = context->payload,
 		.image_size = context->payload_length,
 		.image = &context->image,
@@ -113,6 +121,9 @@ static int smoke_spawn(void *opaque,
 		if(integration_smoke_supervisor_export_spawn_result(&result,
 				out_result) != 0)
 			return -SYSCALL_EIO;
+		out_result->contract_identity = runtime_request->contract_identity;
+		out_result->contract_identity.target_process_identity =
+			out_result->process_identity;
 		return status == SPAWN_OK ? SUPERVISOR_RUNTIME_OP_COMPLETE
 			: operation_error(&result);
 	}
@@ -224,6 +235,14 @@ __attribute__((noreturn)) void ring3_smoke_supervisor_main(
 		.monotonic_now_ns = smoke_now,
 	};
 	supervisor_runtime_config_t config = {
+		.contract_identity = {
+			.api_epoch = ZERO_EXPERIMENTAL_CONTRACT_API_EPOCH,
+			.registry_api_epoch = ZERO_EXPERIMENTAL_REGISTRY_API_EPOCH,
+			.registry_protocol_epoch = ZERO_EXPERIMENTAL_REGISTRY_PROTOCOL_EPOCH,
+			.supervisor_incarnation = 1,
+			.issuer_identity = 0x3101,
+			.package_digest = { 0x61, 0x62, 0x63, 0x64 },
+		},
 		.slot_count = 1,
 		.restart_budget = 0,
 		.base_backoff_ns = 0,

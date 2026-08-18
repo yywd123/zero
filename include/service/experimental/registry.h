@@ -2,6 +2,7 @@
 
 #include <service/experimental/registry_api.h>
 #include <service/experimental/registry_protocol.h>
+#include <service/experimental/contract_identity.h>
 #include <zero/experimental/registry_wire.h>
 
 #define REGISTRY_MAX_ENROLLMENTS 16U
@@ -46,6 +47,7 @@ typedef uint32_t registry_status_t;
 #define REGISTRY_INTERNAL_ERROR 10U
 
 typedef struct registry_enrollment {
+	zero_experimental_contract_identity_t contract_identity;
 	uint64_t identity;
 	uint64_t install_capability;
 	uint64_t control_endpoint;
@@ -62,6 +64,7 @@ typedef enum registry_publication_state {
 } registry_publication_state_t;
 
 typedef struct registry_publication {
+	zero_experimental_contract_identity_t contract_identity;
 	registry_key_t key;
 	uint64_t provider_identity;
 	uint64_t provider_nonce;
@@ -92,6 +95,7 @@ typedef struct registry_unenroll_result {
 } registry_unenroll_result_t;
 
 typedef struct registry_publish_tx {
+	zero_experimental_contract_identity_t contract_identity;
 	uint16_t slot;
 	uint64_t provider_identity;
 	uint64_t generation;
@@ -240,6 +244,10 @@ void registry_init(registry_t *registry, uint64_t epoch);
 void registry_set_owner_assert(registry_t *registry,
 	registry_owner_assert_fn owner_assert, void *context);
 registry_status_t registry_enroll(registry_t *registry,
+	uint64_t identity, uint64_t install_capability, uint64_t control_endpoint,
+	uint32_t policy_class, bool provider);
+registry_status_t registry_enroll_with_contract(registry_t *registry,
+	const zero_experimental_contract_identity_t *contract_identity,
 	uint64_t identity, uint64_t install_capability, uint64_t control_endpoint,
 	uint32_t policy_class, bool provider);
 registry_status_t registry_unenroll(registry_t *registry,

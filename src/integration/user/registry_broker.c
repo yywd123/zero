@@ -139,6 +139,14 @@ static spawn_result_t spawn_child(const zero_experimental_native_image_t *image,
 		.loader_staging_address = CHILD_LOADER_STAGING_VADDR,
 	};
 	spawn_request_t request = {
+		.contract_identity = {
+			.api_epoch = ZERO_EXPERIMENTAL_CONTRACT_API_EPOCH,
+			.registry_api_epoch = ZERO_EXPERIMENTAL_REGISTRY_API_EPOCH,
+			.registry_protocol_epoch = ZERO_EXPERIMENTAL_REGISTRY_PROTOCOL_EPOCH,
+			.supervisor_incarnation = 1,
+			.issuer_identity = 0x3201,
+			.package_digest = { 0x71, 0x72, 0x73, 0x74 },
+		},
 		.image_bytes = wire,
 		.image_size = wire_size,
 		.image = image,
@@ -217,6 +225,14 @@ static void verify_spawn_rollback(const zero_experimental_native_image_t *image,
 		.expected_object_type = SPAWN_OBJECT_MEMORY,
 	};
 	spawn_request_t request = {
+		.contract_identity = {
+			.api_epoch = ZERO_EXPERIMENTAL_CONTRACT_API_EPOCH,
+			.registry_api_epoch = ZERO_EXPERIMENTAL_REGISTRY_API_EPOCH,
+			.registry_protocol_epoch = ZERO_EXPERIMENTAL_REGISTRY_PROTOCOL_EPOCH,
+			.supervisor_incarnation = 1,
+			.issuer_identity = 0x3201,
+			.package_digest = { 0x71, 0x72, 0x73, 0x74 },
+		},
 		.image_bytes = wire, .image_size = wire_size, .image = image,
 		.audit_cookie = 0x3001, .stack_address = CHILD_STACK_BASE,
 		.stack_size = ZERO_PAGE_SIZE,
@@ -253,6 +269,7 @@ static registry_key_t registry_key(void) {
 
 static actor_channel_t actor_enroll(phase4_context_t *context,
 		uint64_t identity, uint64_t process, bool provider,
+		const zero_experimental_contract_identity_t *contract_identity,
 		const void *descriptor, size_t descriptor_size) {
 	uintptr_t scratch = 0;
 	for(size_t slot = 0; slot < ZERO_EXPERIMENTAL_REGISTRY_ACTOR_MAX_ENROLLMENTS; slot++) {
@@ -291,6 +308,7 @@ static actor_channel_t actor_enroll(phase4_context_t *context,
 		fail(71);
 	channel.descriptor = (uint64_t)memory;
 	zero_experimental_registry_actor_enrollment_t enrollment = {
+		.contract_identity = *contract_identity,
 		.identity = identity,
 		.process_install_capability = process,
 		.request_receive_endpoint = channel.request,
@@ -378,6 +396,9 @@ static int supervisor_spawn(void *opaque,
 		context->image_size, audit, BROKER_CHILD_ROLE_PROVIDER, true);
 	out_result->process_handle = context->provider_spawn->process_handle;
 	out_result->process_identity = context->provider_spawn->process_identity;
+	out_result->contract_identity = request->contract_identity;
+	out_result->contract_identity.target_process_identity =
+		out_result->process_identity;
 	out_result->started = context->provider_spawn->started;
 	out_result->handle_count = context->provider_spawn->cleanup_handle_count;
 	memcpy(out_result->handles, context->provider_spawn->cleanup_handles,
@@ -396,7 +417,7 @@ static int supervisor_spawn(void *opaque,
 		return -SYSCALL_EINVAL;
 	*context->provider_channel = actor_enroll(context,
 		request->enrollment_identity, context->provider_spawn->process_handle,
-		true, descriptor, descriptor_size);
+		true, &out_result->contract_identity, descriptor, descriptor_size);
 	control[context->spawn_count == 1 ? 11 : 12] =
 		context->provider_channel->descriptor_scratch_address;
 	return SUPERVISOR_RUNTIME_OP_COMPLETE;
@@ -558,6 +579,7 @@ __attribute__((noreturn)) void registry_broker_main(void) {
 		fail(5);
 	actor_channel_t client_channel = actor_enroll(&context,
 		client.process_identity, client.process_handle, false,
+		&client.contract_identity,
 		connect_descriptor, connect_size);
 	control[13] = client_channel.descriptor_scratch_address;
 
@@ -574,6 +596,14 @@ __attribute__((noreturn)) void registry_broker_main(void) {
 		.monotonic_now_ns = supervisor_now,
 	};
 	supervisor_runtime_config_t supervisor_config = {
+		.contract_identity = {
+			.api_epoch = ZERO_EXPERIMENTAL_CONTRACT_API_EPOCH,
+			.registry_api_epoch = ZERO_EXPERIMENTAL_REGISTRY_API_EPOCH,
+			.registry_protocol_epoch = ZERO_EXPERIMENTAL_REGISTRY_PROTOCOL_EPOCH,
+			.supervisor_incarnation = 1,
+			.issuer_identity = 0x3201,
+			.package_digest = { 0x71, 0x72, 0x73, 0x74 },
+		},
 		.slot_count = 1, .restart_budget = 2, .base_backoff_ns = 1,
 		.maximum_backoff_ns = 4, .stable_after_ns = 1000,
 		.enrollment_identity_seed = 0x600, .nonce_seed = 0x700,

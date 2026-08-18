@@ -2,6 +2,9 @@
 
 Registry当前具有四个彼此独立的实验身份，不能从其中一个的版本推导其他身份：
 
+真实Registry actor enrollment还必须携带有效的`zero_experimental_contract_identity_t`。该身份绑定到内存中的enrollment、provider
+publication和publish transaction；commit发现过期或不匹配时终止事务且不留下可发现publication。它不进入Registry Wire V1布局。
+
 - 原生应用编程接口（API）纪元：`ZERO_EXPERIMENTAL_REGISTRY_API_EPOCH == 1`，覆盖参与者和运行时入口。
 - 服务协议纪元：`ZERO_EXPERIMENTAL_REGISTRY_PROTOCOL_EPOCH == 1`，覆盖发布、连接、观察、重新扫描、会话和监督语义。
 - Registry Wire V1线格式：`ZERO_EXPERIMENTAL_REGISTRY_WIRE_FORMAT_VERSION == 1`，只标识序列化字节格式。

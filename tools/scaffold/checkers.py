@@ -1665,6 +1665,7 @@ def _abi_namespace(context: CheckContext) -> CheckResult:
             errors.append("stable service retains unpromoted spawn header")
         service_contracts = {
             "spawn.h": "ZERO_EXPERIMENTAL_SPAWN_API_EPOCH 1U",
+            "contract_identity.h": "ZERO_EXPERIMENTAL_CONTRACT_API_EPOCH 1U",
             "registry_api.h": "ZERO_EXPERIMENTAL_REGISTRY_API_EPOCH 1U",
             "registry_protocol.h": "ZERO_EXPERIMENTAL_REGISTRY_PROTOCOL_EPOCH 1U",
         }
@@ -1674,13 +1675,14 @@ def _abi_namespace(context: CheckContext) -> CheckResult:
                     header.read_text()):
                 errors.append(f"experimental service header lacks {token}: {name}")
         contract_header_digests = {
-            service_root / "spawn.h": "e028126929144399e22dfb8f787128458f70a42eb8393bfdeb10bc96a316e7ba",
+			service_root / "spawn.h": "12f8410d7762cf9cca3d1eb609c6d7faca02ded9bdc4ee960b71b86d9dd232d9",
             experimental_root / "native_image.h": "2fb16b5c75fe2c6edf1f2bcf8e3ae3671c266be072e7532d358013f904003987",
             service_root / "registry_api.h": "3f4d5ea4d153cdf3d7d19567e89401cd7ac9e4684530b12f32332744f4e92f42",
             service_root / "registry_protocol.h": "d47790aaa412d1ad1aa9ed8c6bd61e39c865a0a2555182c29ee411a5130430fd",
-            service_root / "registry.h": "bac896af9fe6fc0319920c376df33e1696ef009a1e3547b606f36e26b65af96a",
+            service_root / "registry.h": "31b4a6e410cc4dfa4f7785dc9a4f74374833be758baa0aea4636d4c716894554",
             service_root / "registry_runtime.h": "c70f01d62c404bde38c3377bdae1e4bcf980eba480ccc2e1e982185115430bcc",
-            service_root / "registry_actor.h": "aaf6be22d40fda17c146bc65f6a4e2a79ffef615f55a045ecc27fdf8afd151a7",
+            service_root / "registry_actor.h": "4d9c9b946565959a4ba41aacd7c07a57183f7367b806eaa407a8c6f2a8c0fdf4",
+            service_root / "contract_identity.h": "40a02a3f7c6d43d8cee7b7c1adf0d3da548caf0ac9f917de78c7234506526c6a",
             service_root / "registry_worker.h": "6d84361e32fe3ab0f1d675ab25282407fd48807cff76122a7361a2168957b227",
             service_root / "registry_wire_codec.h": "4b1c35ecf6c0b8ce7c6547046ad0339fdcd663a4920d87e2bf3d7740ba63f6fd",
             experimental_root / "registry_wire.h": "9056b488401baa56d93d7a2a9a96ba1f606351333e094946e0311093e7e89858",

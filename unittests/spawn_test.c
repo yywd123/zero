@@ -364,6 +364,14 @@ static spawn_request_t fake_request(zero_experimental_native_image_t *image,
 	memset(image_bytes, 0x5a, 32);
 	memset(bootstrap, 0xa5, 64);
 	return (spawn_request_t) {
+		.contract_identity = {
+			.api_epoch = ZERO_EXPERIMENTAL_CONTRACT_API_EPOCH,
+			.registry_api_epoch = ZERO_EXPERIMENTAL_REGISTRY_API_EPOCH,
+			.registry_protocol_epoch = ZERO_EXPERIMENTAL_REGISTRY_PROTOCOL_EPOCH,
+			.supervisor_incarnation = 1,
+			.issuer_identity = 0x2222,
+			.package_digest = { 0x51, 0x52, 0x53, 0x54 },
+		},
 		.image_bytes = image_bytes,
 		.image_size = 32,
 		.image = image,

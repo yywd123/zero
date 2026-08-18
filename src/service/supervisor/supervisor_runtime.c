@@ -36,6 +36,8 @@ static void prepare_spawn(supervisor_runtime_t *runtime,
 		supervisor_runtime_slot_t *slot) {
 	slot->incarnation++;
 	if(slot->incarnation == 0) slot->incarnation++;
+	slot->contract_identity.supervisor_incarnation = slot->incarnation;
+	slot->contract_identity.target_process_identity = 0;
 	slot->enrollment_identity = next_nonzero(
 		&runtime->next_enrollment_identity);
 	slot->instance_nonce = next_nonzero(&runtime->next_nonce);
@@ -69,6 +71,17 @@ static bool valid_spawn_result(const supervisor_runtime_spawn_result_t *result) 
 		&& result->handle_count <= SUPERVISOR_RUNTIME_MAX_HANDLES;
 }
 
+static bool matching_spawn_identity(const supervisor_runtime_slot_t *slot,
+		const supervisor_runtime_spawn_result_t *result) {
+	return valid_spawn_result(result)
+		&& zero_contract_identity_valid(&result->contract_identity)
+		&& zero_contract_identity_immutable_equal(&slot->contract_identity,
+			&result->contract_identity)
+		&& result->contract_identity.supervisor_incarnation == slot->incarnation
+		&& result->contract_identity.target_process_identity
+			== result->process_identity;
+}
+
 static void reconcile_orphan(supervisor_runtime_t *runtime,
 		const supervisor_runtime_spawn_result_t *result) {
 	if(!runtime || !result || result->process_handle == 0) return;
@@ -84,6 +97,7 @@ static bool terminal_process_error(int error) {
 
 static void accept_spawn(supervisor_runtime_slot_t *slot,
 		const supervisor_runtime_spawn_result_t *result) {
+	slot->contract_identity.target_process_identity = result->process_identity;
 	slot->process_handle = result->process_handle;
 	slot->process_identity = result->process_identity;
 	slot->handle_count = result->handle_count;
@@ -139,11 +153,13 @@ supervisor_runtime_status_t supervisor_runtime_init(
 		const supervisor_runtime_ops_t *ops, void *ops_context) {
 	if(!runtime || !config || !valid_ops(ops) || config->slot_count == 0
 			|| config->slot_count > SUPERVISOR_RUNTIME_MAX_SLOTS
-			|| config->maximum_backoff_ns < config->base_backoff_ns)
+			|| config->maximum_backoff_ns < config->base_backoff_ns
+			|| !zero_contract_identity_valid(&config->contract_identity))
 		return SUPERVISOR_RUNTIME_INVALID_ARGUMENT;
 	memset(runtime, 0, sizeof(*runtime));
 	runtime->ops = *ops;
 	runtime->ops_context = ops_context;
+	runtime->contract_identity = config->contract_identity;
 	runtime->slot_count = config->slot_count;
 	runtime->restart_budget = config->restart_budget;
 	runtime->base_backoff_ns = config->base_backoff_ns;
@@ -189,6 +205,7 @@ supervisor_runtime_status_t supervisor_runtime_start_with_policy(
 	slot->stable_after_ns = policy->stable_after_ns;
 	slot->occupied = true;
 	slot->service_cookie = service_cookie;
+	slot->contract_identity = runtime->contract_identity;
 	supervisor_init(&slot->backoff, policy->restart_budget,
 		policy->base_backoff_ns, policy->maximum_backoff_ns);
 	prepare_spawn(runtime, slot);
@@ -252,7 +269,7 @@ supervisor_runtime_status_t supervisor_runtime_spawn_complete(
 		reconcile_orphan(runtime, result);
 		return SUPERVISOR_RUNTIME_STALE_COMPLETION;
 	}
-	if(valid_spawn_result(result)) {
+	if(matching_spawn_identity(slot, result)) {
 		accept_spawn(slot, result);
 		if(operation_error != 0) {
 			slot->last_error = operation_error;
@@ -263,6 +280,7 @@ supervisor_runtime_status_t supervisor_runtime_spawn_complete(
 		slot->spawn_pending = false;
 		reconcile_orphan(runtime, result);
 		schedule_failure(runtime, slot, operation_error != 0 ? operation_error : -1);
+		return SUPERVISOR_RUNTIME_STALE_COMPLETION;
 	}
 	return SUPERVISOR_RUNTIME_OK;
 }
@@ -289,6 +307,7 @@ static bool step_spawn(supervisor_runtime_t *runtime,
 	if(slot->spawn_pending) return false;
 	supervisor_runtime_spawn_request_t request = {
 		.token = slot_token(runtime, slot),
+		.contract_identity = slot->contract_identity,
 		.service_cookie = slot->service_cookie,
 		.enrollment_identity = slot->enrollment_identity,
 		.instance_nonce = slot->instance_nonce,
@@ -300,7 +319,7 @@ static bool step_spawn(supervisor_runtime_t *runtime,
 	};
 	supervisor_runtime_spawn_result_t result = {0};
 	int operation = runtime->ops.spawn(runtime->ops_context, &request, &result);
-	if(operation < 0 && valid_spawn_result(&result)) {
+	if(operation < 0 && matching_spawn_identity(slot, &result)) {
 		accept_spawn(slot, &result);
 		slot->last_error = operation;
 		slot->terminate_requested = true;
@@ -310,7 +329,7 @@ static bool step_spawn(supervisor_runtime_t *runtime,
 		schedule_failure(runtime, slot, operation);
 	}
 	else if(operation == SUPERVISOR_RUNTIME_OP_COMPLETE) {
-		if(valid_spawn_result(&result)) accept_spawn(slot, &result);
+		if(matching_spawn_identity(slot, &result)) accept_spawn(slot, &result);
 		else {
 			reconcile_orphan(runtime, &result);
 			schedule_failure(runtime, slot, -1);
@@ -377,6 +396,7 @@ static bool step_reconcile(supervisor_runtime_t *runtime,
 		}
 		supervisor_runtime_reconcile_request_t request = {
 			.token = slot_token(runtime, slot),
+			.contract_identity = slot->contract_identity,
 			.service_cookie = slot->service_cookie,
 			.enrollment_identity = slot->enrollment_identity,
 			.process_handle = slot->process_handle,

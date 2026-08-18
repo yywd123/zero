@@ -22,22 +22,23 @@ Silent boot、structured ring、diagnostic NMI与production completion的冻结�
 ## 当前进行中
 
 推进判断：转入实践优先，但不以此绕过架构治理。首个最小纵向切片已在现有COM2 supervision路径补齐两次owner-death终态、完整清理和
-三类身份不复用的production acceptance证据，未新增公共ABI或kernel workflow。KARCH-011治理闭包已完成，当前修复已确认架构下的
-Spawn/Registry运行时契约身份绑定偏差；随后回到Storage ABI前的Foundation cleanup，并按冻结边界推进Device graph/firmware provider与
-Storage contract。Release PE artifact gate和observability收口分别保留为发布证据与日志ABI专题，不占用普通内核功能开发的关键路径。
+三类身份不复用的production acceptance证据，未新增公共ABI或kernel workflow。KARCH-011治理闭包已完成，Spawn/Registry运行时契约身份
+绑定的两个包内切片已完成；host、Scaffold和短QEMU证据通过。长QEMU矩阵暴露既有active-device压力失败，需单独修复或登记后再进入
+Storage ABI前的Foundation cleanup，并按冻结边界推进Device graph/firmware provider与Storage contract。Release PE artifact gate和
+observability收口分别保留为发布证据与日志ABI专题，不占用普通内核功能开发的关键路径。
 
 这里的KARCH-011治理闭包已完成：维护者已完成最新修订文本第二阶段复确认，完整正式四视角全部返回`READY`，并于2026-08-19完成最终落盘确认。
 
 ### 实践优先纵向验收
 
-状态：COM2 owner-death恢复证据已完成；下一项等待上述KARCH-011完整治理顺序闭合。
+状态：COM2 owner-death恢复证据已完成；KARCH-011已闭合，Spawn/Registry身份绑定切片已完成；当前下一项是处置长QEMU压力失败。
 
 - `device-acceptance` production personality现跨三代COM2验证两次owner-death：receipt必须进入`TERMINAL_RELEASED`，携带非零撤销原因且
   cleanup error为零；reconcile完成时receipt/control/status handle、status mapping和ownership必须全部清理。
 - 每次恢复后的process identity、supervisor incarnation和claim identity均不得复用最近释放身份；第三代完成READY、Registry publish和
   `mark_published`后输出独立恢复marker，Scaffold strict QEMU Gate要求该marker精确出现一次。
-- 该切片只验证现有KARCH-003至KARCH-006及KARCH-008/009组合；KARCH-011现已确认生效，下一步先实现
-  Spawn/Registry软件包契约身份绑定和fail-closed拒绝，再决定是否进入下一硬件纵切。
+- 该切片只验证现有KARCH-003至KARCH-006及KARCH-008/009组合；KARCH-011现已确认生效。Spawn/Registry软件包契约身份绑定和fail-closed
+  拒绝已接入；下一步先处置长QEMU矩阵的active-device commit失败，再决定是否进入下一硬件纵切。
 
 ### Foundation cleanup before Storage ABI
 

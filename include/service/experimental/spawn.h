@@ -6,6 +6,7 @@
 
 #include <zero/abi.h>
 #include <zero/experimental/native_image.h>
+#include <service/experimental/contract_identity.h>
 
 #define ZERO_EXPERIMENTAL_SPAWN_API_EPOCH 1U
 #define SPAWN_MAX_CAP_INSTALLS 8U
@@ -86,6 +87,7 @@ typedef int (*spawn_prepare_start_t)(void *context, uint64_t process,
 typedef int (*spawn_prepare_start_finish_t)(void *context);
 
 typedef struct spawn_request {
+	zero_experimental_contract_identity_t contract_identity;
 	const void *image_bytes;
 	size_t image_size;
 	const zero_experimental_native_image_t *image;
@@ -171,6 +173,7 @@ typedef enum spawn_transaction_state {
 } spawn_transaction_state_t;
 
 typedef struct spawn_result {
+	zero_experimental_contract_identity_t contract_identity;
 	uint64_t process_handle;
 	uint64_t process_identity;
 	uint64_t installed_capabilities[SPAWN_MAX_CAP_INSTALLS];

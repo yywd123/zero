@@ -25,6 +25,7 @@ KARCH-007启动授权中的软件包内容摘要，不是独立进程协议、�
 有界、可重试的清理债务，不能把未提交子进程报告为成功。提交后失败不得回滚已经开始的执行，只能报告`SPAWN_POST_START_ERROR`并由显式
 监督策略终止或接管。
 
-接口纪元换代必须关闭旧准入，并按原绑定语义结算或隔离全部在途事务；不能透明重绑到新纪元。当前请求和事务尚未携带KARCH-011候选要求的
-运行时纪元绑定与纪元中立查询身份；KARCH-011最终确认后，该差异才按`doc/status/current.md`成为相对已确认架构的实现偏差。候选阶段只
-记录这一预期实施差异，不反向改变现行已确认规则或本文件登记的实验身份。
+接口纪元换代必须关闭旧准入，并按原绑定语义结算或隔离全部在途事务；不能透明重绑到新纪元。当前包内组合面通过
+`zero_experimental_contract_identity_t`携带Spawn API epoch、Registry API/protocol epochs、非零issuer、32字节软件包摘要、
+目标process identity和supervisor incarnation。Spawn完成必须验证不可变字段、目标identity和incarnation；失配或迟到结果进入
+orphan reconcile并fail closed。该身份只扩展内存中的包内C辅助面，不改变Registry/Spawn public wire layout。

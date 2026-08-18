@@ -469,7 +469,8 @@ void zero_experimental_registry_actor_init(zero_experimental_registry_actor_t *a
 registry_status_t zero_experimental_registry_actor_enroll(
 		zero_experimental_registry_actor_t *actor,
 		const zero_experimental_registry_actor_enrollment_t *enrollment) {
-	if(!actor || !enrollment || !enrollment->identity
+	if(!actor || !enrollment || !zero_contract_identity_valid(
+			&enrollment->contract_identity) || !enrollment->identity
 			|| !enrollment->process_install_capability
 			|| !enrollment->request_receive_endpoint
 			|| !enrollment->reply_send_endpoint || !enrollment->descriptor_slice
@@ -488,7 +489,8 @@ registry_status_t zero_experimental_registry_actor_enroll(
 	for(size_t i = 0; i < ZERO_EXPERIMENTAL_REGISTRY_ACTOR_MAX_ENROLLMENTS; i++) {
 		if(actor->enrollments[i].occupied) continue;
 		actor->dispatching = true;
-		registry_status_t status = registry_enroll(&actor->core,
+		registry_status_t status = registry_enroll_with_contract(&actor->core,
+			&enrollment->contract_identity,
 			enrollment->identity, enrollment->process_install_capability,
 			enrollment->request_receive_endpoint, 0, enrollment->provider);
 		actor->dispatching = false;

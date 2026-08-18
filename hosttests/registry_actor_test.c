@@ -69,6 +69,14 @@ static int check(bool condition, const char *message) {
 
 static zero_experimental_registry_actor_enrollment_t enrollment(uint64_t identity) {
 	return (zero_experimental_registry_actor_enrollment_t) {
+		.contract_identity = {
+			.api_epoch = ZERO_EXPERIMENTAL_CONTRACT_API_EPOCH,
+			.registry_api_epoch = ZERO_EXPERIMENTAL_REGISTRY_API_EPOCH,
+			.registry_protocol_epoch = ZERO_EXPERIMENTAL_REGISTRY_PROTOCOL_EPOCH,
+			.supervisor_incarnation = 1,
+			.issuer_identity = 2,
+			.package_digest = {1},
+		},
 		.identity = identity,
 		.process_install_capability = 10,
 		.request_receive_endpoint = 11,
@@ -79,6 +87,41 @@ static zero_experimental_registry_actor_enrollment_t enrollment(uint64_t identit
 		.descriptor_scratch_address = ZERO_PAGE_SIZE,
 		.descriptor_size = ZERO_PAGE_SIZE,
 	};
+}
+
+static int invalid_contract_rejected_test(void) {
+	zero_experimental_registry_actor_t actor;
+	zero_experimental_registry_actor_init(&actor, 1, 2);
+	zero_experimental_registry_actor_enrollment_t item = enrollment(19);
+	item.contract_identity.registry_protocol_epoch = 0;
+	return check(zero_experimental_registry_actor_enroll(&actor, &item)
+		== REGISTRY_INVALID_ARGUMENT, "actor rejects invalid contract identity");
+}
+
+static int publication_contract_mismatch_test(void) {
+	zero_experimental_registry_actor_t actor;
+	zero_experimental_registry_actor_init(&actor, 1, 2);
+	zero_experimental_registry_actor_enrollment_t item = enrollment(21);
+	if(check(zero_experimental_registry_actor_enroll(&actor, &item) == REGISTRY_OK,
+			"enroll for publication contract test")) return 1;
+	registry_key_t key = { .name_length = 3, .interface_id = {1}, .name = "svc" };
+	registry_publish_tx_t transaction;
+	if(check(registry_publish_prepare(&actor.core, item.identity, &key, 1, 0,
+			1, 0, &transaction) == REGISTRY_OK,
+			"publication prepares with enrollment contract")) return 1;
+	actor.core.enrollments[0].contract_identity.package_digest[0] ^= 1;
+	if(check(registry_publish_commit(&actor.core, &transaction, 30, 31, NULL)
+			== REGISTRY_STALE_GENERATION,
+			"publication contract mismatch fails closed")) return 1;
+	if(check(actor.core.publications[0].state == REGISTRY_PUBLICATION_FREE,
+			"mismatched publication is aborted")) return 1;
+	if(check(registry_publish_prepare(&actor.core, item.identity, &key, 1, 0,
+			1, 0, &transaction) == REGISTRY_OK,
+			"publication can be retried after mismatch")) return 1;
+	actor.core.publications[0].contract_identity.package_digest[0] ^= 1;
+	return check(registry_publish_commit(&actor.core, &transaction, 32, 33, NULL)
+		== REGISTRY_STALE_GENERATION,
+		"publication state mismatch fails closed");
 }
 
 static int source_fault_test(void) {
@@ -160,5 +203,6 @@ static int scratch_ownership_test(void) {
 }
 
 int main(void) {
-	return source_fault_test() || reservation_test() || scratch_ownership_test();
+	return invalid_contract_rejected_test() || publication_contract_mismatch_test()
+		|| source_fault_test() || reservation_test() || scratch_ownership_test();
 }

@@ -67,6 +67,8 @@ static int fake_spawn(void *opaque,
 		.handle_count = 1,
 		.started = true,
 	};
+	out->contract_identity = request->contract_identity;
+	out->contract_identity.target_process_identity = process_identity;
 	return fake->spawn_error_after_start != 0
 		? fake->spawn_error_after_start : SUPERVISOR_RUNTIME_OP_COMPLETE;
 }
@@ -166,6 +168,14 @@ static const supervisor_runtime_ops_t fake_ops = {
 static bool make_runtime(supervisor_runtime_t *runtime,
 		runtime_fake_t *fake, uint32_t budget) {
 	supervisor_runtime_config_t config = {
+		.contract_identity = {
+			.api_epoch = ZERO_EXPERIMENTAL_CONTRACT_API_EPOCH,
+			.registry_api_epoch = ZERO_EXPERIMENTAL_REGISTRY_API_EPOCH,
+			.registry_protocol_epoch = ZERO_EXPERIMENTAL_REGISTRY_PROTOCOL_EPOCH,
+			.supervisor_incarnation = 1,
+			.issuer_identity = 0x1111,
+			.package_digest = { 0x42, 0x43, 0x44, 0x45 },
+		},
 		.slot_count = 2,
 		.restart_budget = budget,
 		.base_backoff_ns = 10,
@@ -360,6 +370,8 @@ static bool stale_completion_and_bounded_poll_test(void) {
 		.process_handle = 90, .process_identity = 9000,
 		.handles = { 91 }, .handle_count = 1, .started = true,
 	};
+	result.contract_identity = runtime.slots[0].contract_identity;
+	result.contract_identity.target_process_identity = result.process_identity;
 	TEST_CHECK(supervisor_runtime_spawn_complete(&runtime, old, 0, &result)
 		== SUPERVISOR_RUNTIME_STALE_COMPLETION
 		&& fake.orphan_calls == 1 && fake.orphan_process == 90);
@@ -369,6 +381,37 @@ static bool stale_completion_and_bounded_poll_test(void) {
 		== SUPERVISOR_RUNTIME_OK
 		&& runtime.slots[0].state
 			== SUPERVISOR_RUNTIME_RUNNING_UNPUBLISHED);
+	return true;
+}
+
+static bool contract_identity_mismatch_rejected_test(void) {
+	runtime_fake_t fake = { .async_spawn = true };
+	supervisor_runtime_t runtime;
+	TEST_CHECK(make_runtime(&runtime, &fake, 2));
+	supervisor_runtime_token_t token;
+	TEST_CHECK(supervisor_runtime_start(&runtime, 0, 1, &token)
+		== SUPERVISOR_RUNTIME_OK && step(&runtime, 0));
+	supervisor_runtime_spawn_result_t result = {
+		.process_handle = 90, .process_identity = 9001, .started = true,
+	};
+	result.contract_identity = runtime.slots[0].contract_identity;
+	result.contract_identity.target_process_identity = result.process_identity;
+	result.contract_identity.package_digest[0] ^= 1;
+	TEST_CHECK(supervisor_runtime_spawn_complete(&runtime, token, 0, &result)
+		== SUPERVISOR_RUNTIME_STALE_COMPLETION
+		&& runtime.slots[0].state == SUPERVISOR_RUNTIME_BACKOFF
+		&& fake.orphan_calls == 1);
+
+	fake = (runtime_fake_t) { .async_spawn = true };
+	TEST_CHECK(make_runtime(&runtime, &fake, 2));
+	TEST_CHECK(supervisor_runtime_start(&runtime, 0, 1, &token)
+		== SUPERVISOR_RUNTIME_OK && step(&runtime, 0));
+	result.contract_identity = runtime.slots[0].contract_identity;
+	result.contract_identity.target_process_identity = result.process_identity + 1;
+	TEST_CHECK(supervisor_runtime_spawn_complete(&runtime, token, 0, &result)
+		== SUPERVISOR_RUNTIME_STALE_COMPLETION
+		&& runtime.slots[0].state == SUPERVISOR_RUNTIME_BACKOFF
+		&& fake.orphan_calls == 1);
 	return true;
 }
 
@@ -401,6 +444,8 @@ static bool post_start_cleanup_debt_test(void) {
 	supervisor_runtime_spawn_result_t result = {
 		.process_handle = 90, .process_identity = 9001, .started = true,
 	};
+	result.contract_identity = runtime.slots[0].contract_identity;
+	result.contract_identity.target_process_identity = result.process_identity;
 	TEST_CHECK(supervisor_runtime_spawn_complete(&runtime, token, -88, &result)
 		== SUPERVISOR_RUNTIME_OK
 		&& runtime.slots[0].state == SUPERVISOR_RUNTIME_WAITING_DEAD
@@ -574,6 +619,7 @@ bool supervisor_runtime_test(void) {
 		&& wait_record_barrier_and_fault_test()
 		&& restart_budget_and_stable_reset_test()
 		&& stale_completion_and_bounded_poll_test()
+		&& contract_identity_mismatch_rejected_test()
 		&& post_start_cleanup_debt_test()
 		&& terminate_error_does_not_block_wait_test()
 		&& stop_reconciliation_does_not_record_failure_test()

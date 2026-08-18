@@ -52,6 +52,7 @@ static bool valid_cap_installs(const spawn_request_t *request,
 
 static bool valid_request(const spawn_request_t *request) {
 	if(!request || !request->image_bytes || !request->image
+			|| !zero_contract_identity_valid(&request->contract_identity)
 			|| request->image_size == 0 || request->image->segment_count == 0
 			|| request->image->segment_count
 				> ZERO_EXPERIMENTAL_NATIVE_IMAGE_MAX_SEGMENTS
@@ -210,6 +211,7 @@ spawn_status_t spawn_transaction_begin(spawn_transaction_t *transaction,
 		if(request->cap_installs[i].operation == SPAWN_CAP_MOVE)
 			return SPAWN_MOVE_REJECTED;
 	transaction->request = *request;
+	transaction->result.contract_identity = request->contract_identity;
 	transaction->image = *request->image;
 	transaction->request.image = &transaction->image;
 	transaction->ops = *ops;
@@ -294,6 +296,8 @@ spawn_status_t spawn_transaction_step(spawn_transaction_t *transaction,
 		if(error != 0 || transaction->result.process_identity == 0)
 			return start_rollback(transaction, out_result, SPAWN_STAGE_PROCESS,
 				error != 0 ? error : -1);
+		transaction->result.contract_identity.target_process_identity =
+			transaction->result.process_identity;
 		transaction->state = request->prepare_start
 			? SPAWN_TRANSACTION_PREPARE_START : SPAWN_TRANSACTION_CAP_PREPARE;
 		break;

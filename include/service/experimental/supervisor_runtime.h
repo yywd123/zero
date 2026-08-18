@@ -5,6 +5,7 @@
 #include <stdint.h>
 
 #include <service/experimental/supervisor.h>
+#include <service/experimental/contract_identity.h>
 
 /* Package-internal Spawn/Registry composition API; not independently versioned. */
 
@@ -49,6 +50,7 @@ typedef struct supervisor_runtime_listener_plan {
 
 typedef struct supervisor_runtime_spawn_request {
 	supervisor_runtime_token_t token;
+	zero_experimental_contract_identity_t contract_identity;
 	uint64_t service_cookie;
 	uint64_t enrollment_identity;
 	uint64_t instance_nonce;
@@ -56,6 +58,7 @@ typedef struct supervisor_runtime_spawn_request {
 } supervisor_runtime_spawn_request_t;
 
 typedef struct supervisor_runtime_spawn_result {
+	zero_experimental_contract_identity_t contract_identity;
 	uint64_t process_handle;
 	uint64_t process_identity;
 	uint64_t handles[SUPERVISOR_RUNTIME_MAX_HANDLES];
@@ -81,6 +84,7 @@ typedef struct supervisor_exit_record {
 
 typedef struct supervisor_runtime_reconcile_request {
 	supervisor_runtime_token_t token;
+	zero_experimental_contract_identity_t contract_identity;
 	uint64_t service_cookie;
 	uint64_t enrollment_identity;
 	uint64_t process_handle;
@@ -124,6 +128,7 @@ typedef struct supervisor_runtime_ops {
 } supervisor_runtime_ops_t;
 
 typedef struct supervisor_runtime_config {
+	zero_experimental_contract_identity_t contract_identity;
 	uint32_t slot_count;
 	uint32_t restart_budget;
 	uint64_t base_backoff_ns;
@@ -143,6 +148,7 @@ typedef struct supervisor_runtime_policy {
 typedef struct supervisor_runtime_slot {
 	supervisor_runtime_state_t state;
 	uint32_t incarnation;
+	zero_experimental_contract_identity_t contract_identity;
 	uint32_t death_reason;
 	uint64_t service_cookie;
 	uint64_t enrollment_identity;
@@ -175,6 +181,7 @@ typedef struct supervisor_runtime_slot {
 
 typedef struct supervisor_runtime {
 	supervisor_runtime_slot_t slots[SUPERVISOR_RUNTIME_MAX_SLOTS];
+	zero_experimental_contract_identity_t contract_identity;
 	supervisor_runtime_ops_t ops;
 	void *ops_context;
 	uint32_t slot_count;

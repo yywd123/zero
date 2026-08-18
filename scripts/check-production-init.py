@@ -51,7 +51,7 @@ required = (
     "init_main",
     "registry_init",
     "registry_set_owner_assert",
-    "registry_enroll",
+    "registry_enroll_with_contract",
     "zero_experimental_registry_wire_v1_dispatch_prepare",
     "zero_experimental_registry_wire_v1_dispatch_commit",
     "zero_experimental_registry_wire_v1_dispatch_abort",

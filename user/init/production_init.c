@@ -445,6 +445,14 @@ static int child_spawn(production_state_t *state, production_child_t *child,
 	};
 	state->active_child = child;
 	spawn_request_t request = {
+		.contract_identity = {
+			.api_epoch = ZERO_EXPERIMENTAL_CONTRACT_API_EPOCH,
+			.registry_api_epoch = ZERO_EXPERIMENTAL_REGISTRY_API_EPOCH,
+			.registry_protocol_epoch = ZERO_EXPERIMENTAL_REGISTRY_PROTOCOL_EPOCH,
+			.supervisor_incarnation = 1,
+			.issuer_identity = 0x3301,
+			.package_digest = { 0x81, 0x82, 0x83, 0x84 },
+		},
 		.image_bytes = state->child_wire,
 		.image_size = state->child_wire_size,
 		.image = &state->child_image,
@@ -472,6 +480,7 @@ static int child_spawn(production_state_t *state, production_child_t *child,
 	child->spawn = result;
 	if(result.installed_capability_count != 3) fail(33);
 	zero_experimental_registry_actor_enrollment_t enrollment = {
+		.contract_identity = result.contract_identity,
 		.identity = enrollment_identity,
 		.process_install_capability = result.process_handle,
 		.request_receive_endpoint = child->request_receive,
@@ -498,7 +507,13 @@ static int supervisor_spawn(void *opaque,
 	if(request->token.slot == PRODUCTION_SUPERVISOR_SLOT_COM2
 			&& request->service_cookie == COM2_SERVICE_COOKIE) {
 #if ZERO_PRODUCTION_DEVICE_ACCEPTANCE
-		return production_com2_spawn(state, request, out_result);
+		int operation = production_com2_spawn(state, request, out_result);
+		if(out_result->started) {
+			out_result->contract_identity = request->contract_identity;
+			out_result->contract_identity.target_process_identity =
+				out_result->process_identity;
+		}
+		return operation;
 #else
 		return -SYSCALL_ENOTSUP;
 #endif
@@ -518,6 +533,9 @@ static int supervisor_spawn(void *opaque,
 		.handle_count = state->provider.spawn.cleanup_handle_count,
 		.started = state->provider.spawn.started,
 	};
+	out_result->contract_identity = request->contract_identity;
+	out_result->contract_identity.target_process_identity =
+		out_result->process_identity;
 	memcpy(out_result->handles, state->provider.spawn.cleanup_handles,
 		out_result->handle_count * sizeof(out_result->handles[0]));
 	state->provider_spawned = true;
@@ -2148,6 +2166,14 @@ __attribute__((noreturn)) void init_main(
 		.monotonic_now_ns = monotonic_now,
 	};
 	supervisor_runtime_config_t config = {
+		.contract_identity = {
+			.api_epoch = ZERO_EXPERIMENTAL_CONTRACT_API_EPOCH,
+			.registry_api_epoch = ZERO_EXPERIMENTAL_REGISTRY_API_EPOCH,
+			.registry_protocol_epoch = ZERO_EXPERIMENTAL_REGISTRY_PROTOCOL_EPOCH,
+			.supervisor_incarnation = 1,
+			.issuer_identity = 0x3301,
+			.package_digest = { 0x81, 0x82, 0x83, 0x84 },
+		},
 		.slot_count = ZERO_PRODUCTION_DEVICE_ACCEPTANCE ? 2 : 1,
 		.restart_budget = 2,
 		.base_backoff_ns = 0,

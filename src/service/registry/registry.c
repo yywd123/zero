@@ -18,16 +18,21 @@ void registry_set_owner_assert(registry_t *registry,
 	registry->owner_assert_context = context;
 }
 
-registry_status_t registry_enroll(registry_t *registry,
+registry_status_t registry_enroll_with_contract(registry_t *registry,
+		const zero_experimental_contract_identity_t *contract_identity,
 		uint64_t identity, uint64_t install_capability, uint64_t control_endpoint,
 		uint32_t policy_class, bool provider) {
 	if(!registry || !identity || !install_capability || !control_endpoint)
+		return REGISTRY_INVALID_ARGUMENT;
+	if(contract_identity && !zero_contract_identity_valid(contract_identity))
 		return REGISTRY_INVALID_ARGUMENT;
 	if(!registry_enter(registry)) return REGISTRY_INTERNAL_ERROR;
 	if(enrollment_find(registry, identity)) return REGISTRY_ALREADY_EXISTS;
 	for(size_t i = 0; i < REGISTRY_MAX_ENROLLMENTS; i++) {
 		if(registry->enrollments[i].occupied) continue;
 		registry->enrollments[i] = (registry_enrollment_t) {
+			.contract_identity = contract_identity
+				? *contract_identity : (zero_experimental_contract_identity_t) {0},
 			.identity = identity,
 			.install_capability = install_capability,
 			.control_endpoint = control_endpoint,
@@ -38,6 +43,13 @@ registry_status_t registry_enroll(registry_t *registry,
 		return REGISTRY_OK;
 	}
 	return REGISTRY_RESOURCE_EXHAUSTED;
+}
+
+registry_status_t registry_enroll(registry_t *registry,
+		uint64_t identity, uint64_t install_capability, uint64_t control_endpoint,
+		uint32_t policy_class, bool provider) {
+	return registry_enroll_with_contract(registry, NULL, identity,
+		install_capability, control_endpoint, policy_class, provider);
 }
 
 registry_status_t registry_unenroll(registry_t *registry,
@@ -151,6 +163,7 @@ registry_status_t registry_publish_prepare_properties(
 		if(floor_slot < 0) return REGISTRY_RESOURCE_EXHAUSTED;
 	}
 	registry->publications[free_slot] = (registry_publication_t) {
+		.contract_identity = provider->contract_identity,
 		.key = *key,
 		.provider_identity = provider_identity,
 		.provider_nonce = provider_nonce,
@@ -164,6 +177,7 @@ registry_status_t registry_publish_prepare_properties(
 	for(uint8_t i = 0; i < property_count; i++)
 		registry->publications[free_slot].properties[i] = properties[i];
 	*transaction = (registry_publish_tx_t) {
+		.contract_identity = provider->contract_identity,
 		.slot = (uint16_t)free_slot,
 		.provider_identity = provider_identity,
 		.generation = floor + 1,
@@ -189,6 +203,22 @@ registry_status_t registry_publish_commit(registry_t *registry,
 	}
 	registry_publication_t *publication =
 		&registry->publications[transaction->slot];
+	registry_enrollment_t *provider = enrollment_find(registry,
+		transaction->provider_identity);
+	bool legacy_contract = !zero_contract_identity_valid(
+		&transaction->contract_identity)
+		&& provider && !zero_contract_identity_valid(&provider->contract_identity);
+	if(!provider || (!legacy_contract
+			&& !zero_contract_identity_immutable_equal(
+				&provider->contract_identity, &transaction->contract_identity))) {
+		registry_publish_abort(registry, transaction);
+		return REGISTRY_STALE_GENERATION;
+	}
+	if(!legacy_contract && !zero_contract_identity_immutable_equal(
+			&publication->contract_identity, &transaction->contract_identity)) {
+		registry_publish_abort(registry, transaction);
+		return REGISTRY_STALE_GENERATION;
+	}
 	if(publication->state != REGISTRY_PUBLICATION_PREPARED
 			|| publication->provider_identity != transaction->provider_identity
 			|| publication->generation != transaction->generation

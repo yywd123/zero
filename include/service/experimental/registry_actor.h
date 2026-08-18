@@ -31,6 +31,7 @@ typedef struct zero_experimental_registry_child_bootstrap {
 static_assert(sizeof(zero_experimental_registry_child_bootstrap_t) == 64);
 
 typedef struct zero_experimental_registry_actor_enrollment {
+	zero_experimental_contract_identity_t contract_identity;
 	uint64_t identity;
 	uint64_t process_install_capability;
 	uint64_t request_receive_endpoint;
