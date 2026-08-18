@@ -1,5 +1,10 @@
 # 实施阶段与验收 Gate
 
+KARCH-011同步修订状态：`PROPOSED; EFFECTIVE ONLY WITH KARCH-011 FINAL CONFIRMATION`
+
+条件边界：当前实现阶段、历史checkpoint和Gate事实始终有效；最终确认前，Phase 3/4中的KARCH-011长期成熟度解释及Device稳定分叉硬件
+顺序只作候选。精确原子采用/取代集合见`doc/architecture/kernel-architecture.md`第11节矩阵。
+
 本文将已确认架构转换为单人可持续推进的小阶段。每阶段必须自动验证后才能进入下一阶段。
 当前文档中的历史commit、测试数字和实现状态只属于阶段证据，不会覆盖
 `microkernel-boundary-audit.md`、专题roadmap或`doc/status/`中的长期边界；发生冲突时，先完成边界review，
@@ -84,8 +89,9 @@ APIC ID、xAPIC/x2APIC 真机和真实 AHCI 异常等硬件证据也仍未完成
 
 Phase 3 V1 endpoint、blocking wait/cancel、immutable memory slice和private futex在clean commit `f58ca02`完成
 software/QEMU Gate和milestone snapshot；该段只描述历史checkpoint。Active native接口现为Experimental
-Memory Slice、Endpoint和Wait epoch 1；历史低编号当前未分配，精确契约见
-`doc/abi/experimental/ipc.md`与`doc/abi/experimental/wait.md`。旧`wqueue`和`ipcbuf`原型已在其正式替代物
+Memory Slice、Endpoint和Wait epoch 1；历史低编号当前不分派，精确契约见
+`doc/abi/experimental/ipc.md`与`doc/abi/experimental/wait.md`。KARCH-011最终确认时，这些历史编号按其生命周期证明永久占位或在满足
+完整复用条件后处置。旧`wqueue`和`ipcbuf`原型已在其正式替代物
 完成后物理退役；用户waitset、notification、call和completion保留到Phase 6。
 
 前置 Gate：
@@ -146,12 +152,14 @@ kernel mechanisms、production bootstrap、userspace core及测试场景。
 
 - 已建立共享freestanding userspace runtime、受限native image解析/装载和唯一production
   `spawn_transaction`提交/回滚路径；production init与QEMU integration复用同一userspace组件。
-- Active Construction、Wait、Native Image、Spawn和Registry native API均为experimental epoch 1。Registry
-  Wire V1与Native Image Wire V1只标识serialized byte format；Phase 4.1完成、production消费和Gate通过都不
-  构成promotion。
-- 该historical checkpoint曾分配`CLOCK_MONOTONIC=38`和descriptor-based `PROCESS_INSPECT=39`。当前
-  `CLOCK_MONOTONIC=38`保留在stable low core，`PROCESS_INSPECT`已迁移到Construction epoch 1的
-  `0x7f000202` experimental allocation；spawn仍在启动前固化process identity，不依赖integration-only probe。
+- 当前Construction、Wait、Native Image和Registry原生应用编程接口（API）使用实验纪元1身份；Spawn使用实验API纪元1身份。Registry
+  Wire V1与Native Image Wire V1是当前字节格式名称，兼容承诺登记没有对应稳定基线。KARCH-011最终确认时，Phase 4.1完成、生产环境使用
+  和验证关卡通过都不能自动建立稳定分叉。
+- 该历史检查点曾分配`CLOCK_MONOTONIC=38`和基于描述符的`PROCESS_INSPECT=39`。当前
+  `CLOCK_MONOTONIC=38`仍是实验主线分配，`PROCESS_INSPECT`已迁移到Construction纪元1的
+  `0x7f000202`实验分配；Spawn仍在启动前固定进程身份，不依赖仅供集成测试使用的探针。
+- `CLOCK_MONOTONIC=38`没有对应稳定分叉记录，当前未复用或重解释；已移除低编号`9..14`、`20..37`和`39`当前不分派并在分配清单中保持占用。
+  KARCH-011最终确认时，其永久占位/复用条件及“历史里程碑和生产环境使用不产生稳定义务”解释按生命周期候选生效。
 - production registry actor使用每个enrollment一对单向endpoint（request SEND -> RECEIVE、reply SEND
   -> RECEIVE），request只携带descriptor token；actor映射只读slice并形成actor-owned
   snapshot后再dispatch，不信任跨capability-table裸handle。
@@ -220,9 +228,9 @@ rollback和kernel实现泄漏，因此已经`SUPERSEDED`并物理退役，不提
   profile backend退役后，对应case已从catalog移除。此前56项表的`5600/5600`和54项表的`5400/5400`均为历史证据。
   Device V1 regression profile、构建宏和synthetic payload均已删除。更早的`58/58`、`57/57`、`114/114`、
   interleaving、release和topology数字都是superseded V1机制历史证据，不作为active phase证据。
-- 当前证据不外推到DMA、IOMMU、任意PCI BAR或真机IRQ delivery，也不构成stable promotion。替代graph/Catalog/interrupt
+- 当前证据不外推到DMA、IOMMU、任意PCI BAR或真机IRQ delivery，也不建立稳定分叉。替代graph/Catalog/interrupt
   contract未完成。Clean milestone
-  仍为PENDING，因为当前树dirty/uncommitted；没有hardware promotion。
+  仍为`PENDING`，因为当前工作树包含未提交修改；没有完成硬件发布确认。
 
 ## Phase 6：Async Call、Completion 与 Waitset
 
@@ -231,7 +239,7 @@ Ring 3 supervisor spawn slices implemented**。Seed、iterations、named injecti
 artifact；长期运行的用户态COM2 UART service也已完成Device、Waitset、Registry和Supervisor组合闭环。当前仍不是完整硬盘
 VFS、block service或任意userspace文件加载；Phase 7 Stage 1 VT-d deny-all activation虽已部分接入production boot路径，但
 authority、fault语义和evidence Gate尚未闭合，因此仍未验收。Operational graph/Catalog/interrupt前置contract同样尚未完成。接口仍为experimental，
-不构成stable promotion或真机硬件声明。
+不构成稳定分叉或真机硬件声明。
 
 Phase 6.0 stage 2状态：**implemented, Endpoint migration complete**。
 
@@ -268,7 +276,7 @@ Phase 6.0 stage 2状态：**implemented, Endpoint migration complete**。
   一个临时multi-participant `wait_operation`，registration metadata持久但source waiter不跨调用常驻。单active waiter、
   level-triggered scan、无event history queue；notification保留后续子阶段。设计边界见
   `doc/abi/experimental/waitset-design.md`。
-- Phase 6目标“reviewed experimental endpoint/waitset/call”已达到，但不是stable promotion。
+- Phase 6目标“已复审的实验Endpoint/Waitset/Call”已达到，但没有建立稳定分叉。
 - Call/completion capability-safe纵切已完成：accepted call publication+enqueue和server receive reply-publication+dequeue
   各自单一commit；reply capability consume-only；reply/cancel/timeout/server death/drop竞争exactly-one terminal；completion
   read immutable/repeatable。
@@ -333,7 +341,7 @@ Phase 7保留`device.md`的D1-D2 epoch 1实施事实；但任何userspace device
 3. **替代contract下的第二个异构consumer**：只有第二个真实设备证明需求后，才按`device-graph.md`泛化多BAR/多IRQ、
    resource subset、optional resource、MSI/MSI-X、WC MMIO和多成员safe group。
 
-Phase 7不包含动态bundle resolver、hotplug生态或stable promotion；这些必须在provider graph、Catalog reset和通用
+Phase 7不包含动态bundle resolver、hotplug生态或稳定分叉；这些必须在provider graph、Catalog reset和通用
 `INTERRUPT_EVENT`闭合后由独立contract推进，不再沿用D4/D5 driver-framework阶段名。
 
 当前Stage 1A已建立独立activation authority、seqcount receipt、fault/root/TE commit masks和exactly-once fatal claim；
@@ -429,12 +437,13 @@ firmware provider/device graph/reconciliation
     -> syscall interception and Linux x86-64 profile
     -> Windows x64 console
     -> provider/hotplug ecosystem and later desktop/media work
-    -> replacement ABI hardware/stable promotion
+    -> Device替代ABI硬件验证与稳定分叉评估
 ```
 
 - 一个可靠块设备足以触发主线从Device D2切到VFS，不继续为了“填满框架”增加无消费方driver。
 - 第二个异构consumer足以触发replacement resource contract按证据泛化；bundle/hotplug生态仍等待该consumer退出Gate。
-- 真机证据从各阶段开始持续积累，但stable promotion只在替代ABI硬件矩阵、长期压力和故障注入闭合后讨论。
+- 真机证据从各阶段开始持续积累；Device替代ABI只有在其硬件矩阵、长期压力和故障注入闭合后才讨论稳定分叉。纯软件ABI、服务协议、
+  线格式或兼容配置档只服从各自生命周期门槛；仅当其稳定承诺明确包含硬件支持时，相关硬件证据才成为准入条件。
 
 ## 性能阶段
 

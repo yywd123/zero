@@ -58,6 +58,22 @@ class ConfigTests(unittest.TestCase):
                 },
             })
 
+    def test_message_record_condition_accepts_typed_filters(self) -> None:
+        conditions = config._validate_conditions("example", {
+            "memory": {
+                "source": "fatal.dump",
+                "parser": "message-record.v1",
+                "message": "BOOT_MEMORY_SUMMARY",
+                "source_id": 1,
+                "arg1": 4096,
+                "arg3": 0,
+                "match_policy": "equals",
+                "match_data": 1,
+            },
+        })
+        self.assertEqual(conditions["memory"]["message"], "BOOT_MEMORY_SUMMARY")
+        self.assertEqual(conditions["memory"]["arg1"], 4096)
+
     def test_profiles_are_loaded_from_toml(self) -> None:
         build = config.build_profile("integration")
         debug = config.debug_profile("qemu-integration")
@@ -191,6 +207,14 @@ class ConfigTests(unittest.TestCase):
         debug = config.debug_profile("production-vtd-deny-all-smoke")
         self.assertEqual(debug["build"], "production-vtd-deny-all-acceptance")
         self.assertEqual(debug["environment"]["ZERO_PRODUCTION_REQUIRE_VTD_DENY_ALL"], "1")
+        condition = debug["conditions"]["structured_vtd_active"]
+        self.assertEqual(condition["parser"], "diagnostic-record.v1")
+        self.assertEqual(condition["event"], "VTD_ACTIVE")
+
+        generic = config.debug_profile("production-efi-ready-smoke")
+        topology = generic["conditions"]["structured_topology_summary"]
+        self.assertEqual(topology["parser"], "message-record.v1")
+        self.assertEqual(topology["message"], "BOOT_TOPOLOGY_SUMMARY")
 
     def test_release_has_no_raw_command_steps(self) -> None:
         release = config.release_profile("milestone")

@@ -50,6 +50,7 @@ bool address_space_mapping_test(void);
 bool physical_resource_registry_test(void);
 bool user_output_transaction_test(void);
 bool diagnostic_record_test(void);
+bool formatted_message_record_test(void);
 bool fatal_capture_test(void);
 bool boot_nonce_test(void);
 
@@ -88,6 +89,7 @@ int main(int argc, char **argv) {
 		{"physical memory map", pmem_test},
 		{"log formatting", log_format_test},
 		{"structured diagnostic record", diagnostic_record_test},
+		{"formatted message record", formatted_message_record_test},
 		{"per-CPU fatal capture", fatal_capture_test},
 		{"guest boot nonce", boot_nonce_test},
 		{"syscall ABI", syscall_abi_test},

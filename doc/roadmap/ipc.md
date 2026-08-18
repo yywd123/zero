@@ -5,6 +5,15 @@
 > 当前没有active定义。旧`wqueue`/`ipcbuf`原型已物理退役；用户可见队列、共享内存、waitset和
 > call/completion分别由Experimental Endpoint、Memory Slice、Waitset和Call epoch 1承担。
 
+KARCH-005同步修订状态：`CONFIRMED; EFFECTIVE SINCE 2026-08-18 JOINT PACKAGE FINAL CONFIRMATION`
+
+KARCH-009同步修订状态：`CONFIRMED; EFFECTIVE SINCE 2026-08-18 JOINT PACKAGE FINAL CONFIRMATION`
+
+KARCH-011同步修订状态：`PROPOSED; EFFECTIVE ONLY WITH KARCH-011 FINAL CONFIRMATION`
+
+条件边界：KARCH-005/009已确认Endpoint、Call、Completion和Session规则继续有效；最终确认前只有`KARCH-011 IPC ABI重置同步候选`
+不生效。精确原子采用/取代集合见`doc/architecture/kernel-architecture.md`第11节矩阵。
+
 本文记录 Zero 的 endpoint queue、message transaction、blocking/nonblocking 操作、wait registration
 和 futex 约定。用户可见waitset、notification、call和completion属于Phase 6，不是当前epoch 1接口。
 
@@ -271,7 +280,22 @@ private futex，但不能继续复制到wait-many、waitset、notification或新
 
 所有formal wait source最终必须复用该生命周期模型；当前wait epoch 1可以在迁移期间保留用户可见语义，
 但不能以thread-stack registration继续增加新的wait source。若最终需要不兼容ABI变化则推进epoch；这是
-Phase 6横向扩展和任何新wait source的architecture Gate，不是stable promotion Gate。
+Phase 6横向扩展和任何新等待来源的架构验证关卡，不是稳定分叉准入条件。
+
+#### KARCH-005正式等待同步候选
+
+状态：`CONFIRMED; EFFECTIVE SINCE 2026-08-18 JOINT PACKAGE FINAL CONFIRMATION`
+
+- KARCH-005最终确认时，本候选取代上文“引用计数`wait_operation`”这一算法限定；长期架构只要求等待操作独立于线程栈、具有
+  稳定存储生命周期和有界参与关系，引用计数只是允许的实现。
+- 布防遵循准备私有状态、公开参与者、提交完整布防、提交调度阻塞四阶段协议。提前事件必须锁存或立即提交终态；部分布防失败
+  整体幂等脱离；等待胜者与调度阻塞提交原子协调，禁止事件已胜出后线程仍进入阻塞。
+- 普通条件就绪只触发重新检查。若后续进程间通信协议需要消费式结果，必须在自身有界提交闸门中预留资源、原子提交有类型结果、
+  选出唯一消费者并为失败参与者结算，不能把普通唤醒隐含为消息预留。
+- 普通等待取消和期限到达只结束本地观察。只有取消参与者与被观察操作的提交闸门共同线性化时，才能证明“确定未提交”；提交
+  已发生时只能进入具体协议定义的终止或结算。
+- 精确取消令牌是不可复用的一次性授权并支持取消先于布防；能力位置关闭不触发取消。期限容量和时钟必须在布防提交前准入，
+  迟到期限回调持有独立存储保护并只能结算自身参与关系。
 
 ## Futex 风格的用户态锁慢路径
 
@@ -451,3 +475,33 @@ lock futex bucket
 - shared futex 的显式 mapping/flag ABI，保留到后续阶段。
 - priority-aware wake；V1 同优先级 FIFO wake-one。
 - robust owner-death list 和 priority inheritance 的实施阶段。
+
+## KARCH-009 IPC与调用同步候选
+
+状态：`CONFIRMED; EFFECTIVE SINCE 2026-08-18 JOINT PACKAGE FINAL CONFIRMATION`
+
+- Endpoint创建时固定消息或调用监听模式，取代同一FIFO混合datagram/call的实验语义。普通能力`close`不shutdown；receive shutdown
+  与新enqueue/Call准入共同线性化并结算既有队列，不能形成关闭后无人可收的新工作。
+- Send提交、shutdown、取消、期限和调用者退出共同线性化；MOVE与完整消息发布同一提交。任何提交后可能丢失结果的同步、异步或代理
+  Send都必须在发布前建立故障域外操作身份、查询授权和墓碑。
+- 用户可见Call提交前由Caller持有Completion公共对象。Submit绑定Listener/Provider，Server receive才绑定精确Server并取得由
+  Completion派生的一次性reply authority。
+- Call准入一次性认领`PRISTINE` Completion；Reply、timeout/cancel、Caller/Server death、shutdown和回复撤销竞争同一终态闸门，
+  唯一胜者消费/终止reply authority并发布不可变Completion。任何传输终态都不证明业务operation未提交。
+- Connect使用绑定Publication/Provider/Service-scope撤销域的内核租约，最终能力包安装是提交锚；Session、Publication和Watch
+  保持用户态协议，不新增通用内核对象。
+
+## KARCH-011 IPC ABI重置同步候选
+
+状态：`PROPOSED; EFFECTIVE ONLY WITH KARCH-011 FINAL CONFIRMATION`
+
+- `Endpoint`、`Call`和`Completion`的新实验纪元采用KARCH-009确认的固定模式、`Completion`认领、唯一终止结果和发送恢复；旧混合队列、
+  回复cookie或不完整关闭语义不保留兼容系统调用、描述符或转换适配层。
+- `Endpoint`、`Call`、`Completion`及附件托管固定创建纪元。破坏性换代审计绑定兼容承诺索引和编号清单修订并封锁新承诺，再关闭旧入队、
+  调用和连接准入及签发者；旧在途关系按旧契约结算到唯一终止结果或隔离。KARCH-003业务authority的唯一canonical owner在业务准入时验证
+  精确source incarnation、目标操作、允许字段和恢复委托，并把query issuance authorization、操作、序列、槽和`PENDING`写入同一事务；类型化
+  query issuer只能按该授权在不可逆commit前把凭据写入caller-owned事务槽和独立、期限/费用有界的query revoke domain；最终commit仅原子发布
+  业务准入和已经就绪的稳定query locator/凭据，不再执行签发或可失败交付。这不是capability derive/reparent，旧执行authority或签发者撤销不删除该查询路径。查询凭据、完成/发送/调用结果和有界
+  防重放摘要转交只具提交/保管/按凭据披露权的故障域外纪元中立责任主体后，才删除旧分派器；`PENDING`占用预留槽并须终止或隔离，
+  不永久保存逐操作墓碑，排空未闭合时不发布新纪元。
+- 服务协议或线格式稳定基线与内核IPC稳定基线分离；Registry或兼容线格式建立稳定分叉，不会自动为`Endpoint`/`Call`建立稳定分叉。

@@ -2,6 +2,19 @@
 
 本文记录 Zero 的用户态 driver、device ownership、传统 port I/O、MMIO、IRQ、DMA 和 IOMMU 约定。
 
+KARCH-004同步修订状态：`CONFIRMED; EFFECTIVE SINCE 2026-08-18 JOINT PACKAGE FINAL CONFIRMATION`
+
+KARCH-006同步修订状态：`CONFIRMED; EFFECTIVE SINCE 2026-08-18 JOINT PACKAGE FINAL CONFIRMATION`
+
+KARCH-007同步修订状态：`CONFIRMED; EFFECTIVE SINCE 2026-08-18 JOINT PACKAGE FINAL CONFIRMATION`
+
+KARCH-008同步修订状态：`CONFIRMED; EFFECTIVE SINCE 2026-08-18 JOINT PACKAGE FINAL CONFIRMATION`
+
+KARCH-011同步修订状态：`PROPOSED; EFFECTIVE ONLY WITH KARCH-011 FINAL CONFIRMATION`
+
+条件边界：KARCH-006/008已确认Device职责、作用和终态规则继续有效；最终确认前只有`KARCH-011 Device ABI重置同步候选`不生效。
+精确原子采用/取代集合见`doc/architecture/kernel-architecture.md`第11节矩阵。
+
 > 当前成熟度：Device V1 公共 workflow 已被取代，本文只冻结长期安全语义，不冻结新 experimental
 > ABI 的 syscall、record、rights 或 object allocation。近期实现先采用 mediated PIO、typed MMIO/IRQ、
 > scan/device/proposal、atomic claim commit 和 resource bundle；direct TSS IOPB 是后续优化，不是第一轮
@@ -14,7 +27,8 @@
 - Phase 6软件/QEMU clean baseline、Storage/Manifest Bootstrap runtime profile/payload/supervisor纵切和长期运行的用户态
   COM2 UART consumer均已完成。
 - Epoch 1历史consumer曾按`Catalog匹配 -> INERT process -> claim commit -> driver启动 -> READY -> service publish`
-  推进；替代contract必须改为读取带source generation的graph Catalog projection并提交bounded claim request，
+  推进；替代contract必须改为读取带operational-graph source identity/incarnation、snapshot/reconciliation anchor和有界dependency集合或owner-issued validation
+  token的graph Catalog projection并提交bounded claim request，
   不把该workflow固化为kernel ABI。discovery不等于authority，Catalog publication不等于claim，claim成功也不等于service ready。
 - UART纵切已覆盖独立client、driver crash、owner-bound revoke、service撤销、restart和new generation。
 - 当前以固定ICH9 AHCI最小DMA隔离块设备driver驱动Phase 7 D2契约。IOMMU、DMA pin/IOVA/fault仍由内核
@@ -29,8 +43,9 @@
 - 任何driver image、provider或profile均是外部数据；文件来源、ESP路径或manifest存在本身不授予执行权或设备权。
 - `device_manager`是每个受权管理域中的userspace driver-orchestrator role：验证signed member、读取graph projection、
   创建INERT child、申请claim、验证READY并发布service。它不要求全系统只有一个固定process，kernel graph也不依赖其存活。
-- manager只有不可转授的manager authority；kernel将manager identity、device-graph generation、resource bounds和claim generation
-  一并验证后才创建具体device authority。Userspace profile只能缩减请求，不能铸造authority；driver不能直接以普通用户态请求
+- manager只有不可转授的manager authority；kernel将manager authority、operational-graph source/entity incarnation、精确有界
+  resource/relation dependency或owner-issued validation token、resource bounds和claim/effect incarnation一并验证后才创建具体
+  device authority。Userspace profile只能缩减请求，不能铸造authority；driver不能直接以普通用户态请求
   获得raw BAR、BDF、IOVA或Bus Master。
 - manager/driver death、manager authority revoke或bundle policy失效必须阻止新claim，并以现有owner-bound claim cleanup回收或quarantine旧claim。
 
@@ -235,20 +250,21 @@ Storage/VFS和native runtime MVP之后，第二个真实consumer固定为modern 
 
 D4不得早于D3；在只有两个hardcoded profile时建设动态resolver会固化错误抽象。
 
-### D5：真机与stable promotion
+### D5：真机与稳定分叉
 
 状态：`SUPERSEDED AS DEVICE-V1 PROMOTION STAGE`
 
 - 非OVMF UEFI和至少两类真实机器拓扑。
 - 真实IOAPIC/ISO、MSI/MSI-X、IOMMU group、fault、reset和hot-remove证据。
 - certified IRQ vector reclaim，覆盖LAPIC IRR/ISR、IOAPIC remote-IRR和旧delivery ABA；此前继续永久quarantine。
-- 长期压力、故障注入和硬件异常矩阵通过后，才讨论替代Device Catalog/graph与interrupt-event ABI的stable promotion。
+- 长期压力、故障注入和硬件异常矩阵通过后，才讨论从指定Device实验修订建立设备目录/图和中断事件ABI的稳定分叉。
 
 ### 持续不变量
 
 - discovery不授予authority；claim不等于service ready。
-- userspace claim request只能缩减于其管理域已有授权；kernel最终提交的authority必须独立匹配graph facts、generation、
-  safe group、range和revoke safety constraints，不接受userspace proposal作为硬件事实。
+- userspace claim request只能缩减于其管理域已有授权；kernel最终提交的authority必须独立匹配精确graph source/entity incarnation、
+  有固定上限的resource/relation revision dependency或owner-issued validation token、safe group、range和revoke safety constraints，
+  不接受userspace proposal作为硬件事实。
 - 具体硬件identity、register、quiesce/reset和publication policy不得进入generic claim/discovery core。
 - DMA containment、interrupt disable和bus-master revoke必须由内核可验证，不能依赖driver自报完成。
 - 新设备优先新增显式profile和consumer Gate；只有第二个consumer重复暴露同一需求时才提取新通用机制。
@@ -316,9 +332,9 @@ ring 3 driver
 
 process 的 PIO policy 可以用规范化 port interval set 和 materialized bitmap 表达。每次 thread switch 不必无条件复制完整 bitmap：
 
-- per-CPU 状态记录当前安装的 PIO owner process/debug ID 和 policy generation。
-- 切换到同一 process 的另一个 thread，且 generation 未变化时，不需要重新安装 bitmap。
-- 切换到不同 process、policy generation 改变或进入 idle 时，必须更新为目标 bitmap或 deny-all。
+- per-CPU状态记录当前安装的exact typed process identity/incarnation和non-wrapping PIO-policy incarnation；debug ID不得参与该fence。
+- 切换到同一process incarnation的另一个thread，且PIO-policy incarnation未变化时，不需要重新安装bitmap。
+- 切换到不同process incarnation、PIO-policy incarnation改变或进入idle时，必须更新为目标bitmap或deny-all。
 - bitmap 更新必须在返回 ring 3 之前完成。
 - 初期可以直接复制完整 bitmap以优先保证正确性；后续再使用 dirty-word/range update 等优化。
 
@@ -466,6 +482,10 @@ mediated PIO 和 direct IOPB PIO 使用同一 resource capability 与 ownership 
 `device-graph.md`中的provider-owned attachment、kernel operational graph、Catalog ABI reset、
 userspace uACPI和通用`INTERRUPT_EVENT`确认决策取代。后续实现不得继续从本节推导builtin driver、
 raw ACPI node、扁平Catalog或每IRQ专用wait ABI。
+
+本`SUPERSEDED`节以下直至下一项`CONFIRMED`章节之前的世代、登记表、设备树所有者及同步未决项全部是历史语义，不属于
+KARCH-004同步候选，也不得与后续已确认的声明组规则合并解释。长期替代语义只来自`device-graph.md`、本文非历史章节及后续
+KARCH-006/KARCH-008。
 
 ### 历史范围
 
@@ -823,7 +843,7 @@ request claim(device A)
 - group 的 claim、IOMMU attach、bus-master enable、quiesce、reset、revoke 和 release 按整体协调。
 - 不能把同一不可安全隔离 group 的成员同时分配给互不信任的 owner。
 
-claim group capability 表示当前 group generation 的所有权。单 member resource capability 从 group claim 派生，但不能脱离 group 生命周期继续有效。
+claim group capability表示当前group claim incarnation的所有权。单member resource capability从该group claim派生，但不能脱离其生命周期继续有效。
 
 ### Group 生命周期
 
@@ -844,7 +864,7 @@ driver death / revoke / remove / reset
     -> detach/block IOMMU group
     -> perform required group reset
     -> revoke all member capabilities
-    -> generation++
+    -> 退役旧声明实例；重新接纳时创建新实例
     -> UNBOUND / FAILED / REMOVED
 ```
 
@@ -856,7 +876,7 @@ driver death / revoke / remove / reset
 - 始终按大 parent bus 分配会过度扩大 driver 权限和故障影响面。
 - 动态计算最小安全 group 在安全与最小权限之间取得平衡。
 - 显式返回扩大原因避免 device manager 在不知情时接收额外硬件控制权。
-- group generation 和整体 revoke 可以保证 member capability 不会在 reset/rebind 后继续有效。
+- group claim incarnation和整体revoke可以保证member capability不会在reset/rebind后继续有效。
 
 ### 不采用的方案
 
@@ -891,7 +911,7 @@ driver death / revoke / remove / reset
 - group member set 和扩大原因必须来自内核可信 discovery/isolation data。
 - group 大于请求 node 时，必须经过 device manager 显式接受。
 - group claim 必须原子完成；失败不能留下部分 claimed members。
-- resource bundle和typed member capability必须引用parent group claim generation。
+- resource bundle和typed member capability必须引用精确parent group claim incarnation。
 - group revoke/reset/remove 必须使全部 member resource capabilities 失效。
 - group 内任一 member 的 bus-master/IOMMU safety 不能依赖另一个不受控 owner 配合。
 - group reset 影响范围不能超出已 claim/协调的 reset group。
@@ -916,3 +936,61 @@ driver death / revoke / remove / reset
 - trusted no-IOMMU group 如何在 UI、日志和 capability metadata 中明确标记。
 - hotplug 导致 group topology 改变时，是否强制 revoke 全 group。
 - isolation group 与 reset group 不完全相同时，内部使用一个合并 claim group还是多个关联 group object。
+
+## KARCH-006硬件作用同步候选
+
+状态：`CONFIRMED; EFFECTIVE SINCE 2026-08-18 JOINT PACKAGE FINAL CONFIRMATION`
+
+- KARCH-006最终确认时，D2中`IOTLB completion -> unmap/unpin -> terminal receipt`只保留为AHCI具体步骤的历史简写；长期撤销还必须
+  先证明历史DMA读写完成、旧故障来源/处理路径/记录排空及故障世代交接，再拆除IOVA和解除固定，最后形成资源处置证明并发布
+  终态；只有`RELEASED`资源可以重新签发。
+- 声明/资源授权只提供安全基线下的精确资源实例；MMIO、PIO、中断和DMA的激活是后续独立作用提交。任何启用或解除屏蔽都是最后
+  步骤，此前反向隔离控制、结算根和隔离保留容量已经建立。
+- DMA分别结算固定页、IOVA转换和请求者附接。撤销必须证明新请求已关闭、旧请求者/转换不可达、历史读写与旧故障世代已排空，
+  此后才能拆除IOVA和解除固定；具体设备命令由KARCH-008有类型作用计划提供。
+- MMIO交接同时需要旧处理器本地排序、TLB隔离和总线/设备排序域证明。PIO直接权限提交与调度派遣、恢复和用户返回共同线性化。
+- 中断处理函数排空不等于来源静默。向量复用需要来源、路由/重映射、处理器待处理/服务中状态和处理函数联合静默；裸硬件投递
+  不假定携带软件实例，证明失败时向量有费用隔离保留。
+- KARCH-008决定资源真实性、安全/重置组、具体来源静默和设备命令；设备图移除、驱动死亡或声明终态不能替代KARCH-006隔离与
+  `RELEASED/RETAINED/QUARANTINED`资源处置证明。
+
+## KARCH-007驱动验证边界同步候选
+
+状态：`CONFIRMED; EFFECTIVE SINCE 2026-08-18 JOINT PACKAGE FINAL CONFIRMATION`
+
+- Driver包、manifest、签名域、世代、依赖和profile由首验证器建立的统一用户态验证路径解释；`device_manager`只根据设备事实选择
+  候选，并消费绑定精确驱动字节、组件身份和能力计划的已验证启动授权。
+- 设备描述、驱动匹配、签名有效或claim成功都不直接授予进程执行权。内核仍独立验证已验证启动授权、目标实例、声明/资源授权、
+  权限、配额和KARCH-006硬件作用提交。
+- 引导执行闭包不因首个设备或storage consumer需要驱动而扩张到完整driver依赖图；这些组件在首验证器交接后启动。
+
+## KARCH-008声明与驱动同步候选
+
+状态：`CONFIRMED; EFFECTIVE SINCE 2026-08-18 JOINT PACKAGE FINAL CONFIRMATION`
+
+- 现有Scan/View/Proposal/Receipt/Control/Bundle只作为实验迁移对象；长期声明评估返回不可变记录/验证令牌，声明提交前已有操作身份、
+  查询授权和管理器/目标/成员资源及可选监督/接管授权的确定预留槽。它们与共享查询锚在同一事务全有或全无安装；丢失回复时，
+  管理器及已选择监督者均可查询精确声明和已安装授权，不产生孤儿声明。
+- 声明普通`close`只放弃能力位置。正常release、授权revoke、驱动死亡、管理租约、remove和安全事实变化加入同一关闭主原因与结算根。
+  顶层终态内联总体结果并定位每成员资源的`RELEASED/RETAINED/QUARANTINED`明细。
+- 每个声明在准入时绑定管理器租约，或预安装故障域外监督/接管授权；无后继控制主体的独立声明不得接纳。KARCH-008最终确认时，
+  本候选取代“manager死亡默认清理全部既有claim”的无条件语义。
+- 声明成功只建立安全所有权和资源授权，设备保持安全基线；驱动启动、KARCH-006作用、READY和Registry发布是后续独立里程碑。
+- 只有重新计算当前安全组且所需旧资源全部`RELEASED`时才可重签发；单成员释放不能绕过共享reset/route/isolation闭包。
+
+## KARCH-011 Device ABI重置同步候选
+
+状态：`PROPOSED; EFFECTIVE ONLY WITH KARCH-011 FINAL CONFIRMATION`
+
+- 当前Device纪元是实验主线的破坏性迁移输入，不是稳定基线。新纪元按KARCH-006/008确认模型替换扁平目录、私有绑定和每中断专用形状；
+  不保留旧系统调用、对象类型、权限位、类型别名、数值别名或内核转换适配层。
+- 破坏性换代审计先绑定兼容承诺索引和编号清单修订并封锁新承诺，再关闭旧`Process`/声明准入和签发者；旧声明及已建立作用按原纪元关闭到
+  `RELEASED/RETAINED/QUARANTINED`或安全隔离。KARCH-003业务authority的唯一canonical owner在准入时验证管理器/目标/已选监督者的source
+  incarnation、目标操作、允许字段和恢复委托，并把query issuance authorization、操作、序列、槽和`PENDING`写入同一事务；类型化query issuer
+  只能按该授权在不可逆commit前把凭据写入caller-owned事务槽，最终commit原子发布业务准入和稳定query locator/凭据到独立、期限/费用有界的
+  query revoke domain；这不是capability derive/reparent，资源/执行authority或
+  签发者撤销不删除已承诺查询路径；无法无扩权
+  补装时不接纳换代。凭据、终止结果、成员明细和有界防重放摘要转交只具提交/保管/按凭据披露权的故障域外纪元中立责任主体后，才删除
+  旧Device执行面。排空未闭合时不发布新纪元；历史检查点和验证关卡只保留旧提交证据。
+- Device稳定分叉必须由独立提案从精确实验修订建立新身份，冻结设备图、声明、资源和中断的外部不变量、公开声明、符合性测试和发布清单；
+  不冻结具体实现，实验Device区域继续演进。

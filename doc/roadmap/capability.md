@@ -2,6 +2,14 @@
 
 本文记录 Zero 的 kernel object identity、per-process capability space、handle、rights、delegation、transfer、revocation 和 object lifetime 约定。
 
+KARCH-005同步修订状态：`CONFIRMED; EFFECTIVE SINCE 2026-08-18 JOINT PACKAGE FINAL CONFIRMATION`
+
+KARCH-006同步修订状态：`CONFIRMED; EFFECTIVE SINCE 2026-08-18 JOINT PACKAGE FINAL CONFIRMATION`
+
+KARCH-009同步修订状态：`CONFIRMED; EFFECTIVE SINCE 2026-08-18 JOINT PACKAGE FINAL CONFIRMATION`
+
+KARCH-010同步修订状态：`CONFIRMED; EFFECTIVE SINCE 2026-08-18 JOINT PACKAGE FINAL CONFIRMATION`
+
 ## Per-Process Capability Table 与 Handle
 
 状态：`CONFIRMED`
@@ -258,7 +266,8 @@ handle = ((uint64_t)generation << 32) | slot;
 ### Phase 2 编码补充
 
 - 当前内部 table 只开放 `CAP_TABLE_MAX_SLOTS=1024`，默认 occupied quota 为 256；32-bit slot
-  只是稳定 handle ABI，未来替换 radix 层级不改变编码。
+  是当前实验handle编码，不表示已经建立稳定基线。替换内部radix层级可以保持当前编码而不改变用户可见行为；若改变编码，必须按当时有效的
+  ABI生命周期规则审计和换代。
 - process rights 命名空间中的 bit 18 和历史 `PROCESS_START` syscall 编号永久保留；前者不能作为
   process authority 授予，后者作为低位 tombstone 返回 `-ENOSYS`。rights 是 object-local，其他对象
   类型可在自身 epoch 中独立使用数值 bit 18。
@@ -470,6 +479,19 @@ attachment类型扩展、异步receive reservation或多跳转发仍需各自的
 - capability transfer与lifetime binding保持正交，转移handle不自动改变owner。
 - process teardown不得重新增长`owned_endpoints/owned_notifications/owned_*`式类型列表。
 - death callback可返回cleanup debt；process finalization等待subscription显式完成并drain。
+
+#### KARCH-005所有者生命周期同步候选
+
+状态：`CONFIRMED; EFFECTIVE SINCE 2026-08-18 JOINT PACKAGE FINAL CONFIRMATION`
+
+- 所有者关闭中与所有者已退出是两个事件：前者关闭新绑定和新作用入口，后者要求执行已隔离且死亡结果不可变。每个
+  `lifetime_subscription`必须声明绑定哪一事件，不能用一个`death`位同时表达。
+- 生命周期事件提交只以固定工作发布共享不可变事实并冻结订阅世代；逐订阅唤醒、回调和脱离由准入时预留的根信用分片推进。
+  订阅排空可以阻塞进程已回收或对象最终释放，不能阻塞进程已退出结果发布。
+- 回调只关闭入口并把有类型清理债务转交给独立执行所有者，不得依赖死亡进程、旧线程栈、普通IPC或未知析构继续推进。
+- 能力位置关闭、授权撤销、对象生命周期关闭和作用结算继续保持正交。已取得且不再依赖授权的操作引用不因位置关闭而失效；
+  只有显式绑定精确授权实例/撤销域的等待或操作才接受撤销参与竞争。
+- 所有延迟订阅和清理动作携带精确源、订阅、债务、作用与资源实例；过期动作只能结算自身参与关系，不能触碰复用后的实例。
 
 ### 采用原因
 
@@ -1204,6 +1226,19 @@ bool kobject_weak_try_upgrade(
 - weak reference cycle 不能阻止 object strong lifetime结束。
 - control block allocation/failure必须有明确策略，不能在 object 已发布后才发现无法建立基本 weak identity。
 
+## KARCH-006内存与硬件作用绑定同步候选
+
+状态：`CONFIRMED; EFFECTIVE SINCE 2026-08-18 JOINT PACKAGE FINAL CONFIRMATION`
+
+- 普通RAM映射提交后由目标地址空间持有；来源内存对象/切片能力位置关闭或授权撤销不追溯拆除既有映射。MMIO、直接PIO、中断
+  和DMA仍绑定资源/声明撤销域及精确目标实例。
+- 映射作用、固定页、DMA对象、普通操作引用和对象强引用是不同关系。固定页不能只表示为内存对象强引用，DMA解除固定必须晚于
+  请求者、设备转换、历史写入和故障世代结算。
+- 操作身份、映射定位符、物理地址、IOVA、端口和向量不是持有者授权。未知提交查询授权在提交前建立，来源授权撤销不能删除已
+  承诺的查询和终态恢复路径。
+- 资源只有在KARCH-003终态明确为`RELEASED`时才能重新签发；`RETAINED`和`QUARANTINED`保持原费用与实例隔离，后续回收使用
+  新操作，不能改写原终态。
+
 ### 专题影响
 
 - `observability.md` 继续把 debug ID 定义为 non-upgradeable identity。
@@ -1218,3 +1253,34 @@ bool kobject_weak_try_upgrade(
 - DEAD inspect object 是否允许专用 observer weak upgrade，默认不允许。
 - weak reference 是否需要 timeout/lease，通常不应与 authority lease 混用。
 - 哪些首批 concrete subsystem 真正需要通用 weak reference。
+
+## KARCH-009 IPC授权同步候选
+
+状态：`CONFIRMED; EFFECTIVE SINCE 2026-08-18 JOINT PACKAGE FINAL CONFIRMATION`
+
+- Message附件COPY/MOVE使用opaque escrow；MOVE source失效与完整enqueue同一提交，discard不返还Sender。Session多能力结果包全有或全无
+  安装，不逐handle补偿。
+- 用户Call的Completion是公共对象和提交前查询锚；一次性reply authority只能派生并引用该Completion，不把内部Call事务变成公共对象。
+- Connect租约是绑定Publication、Provider Process和Service-scope撤销域的衰减授权，不是Session。Final bundle commit、Client取消/
+  death、unpublish、Provider exit和manager cutover共同竞争；Client和Provider都预装衰减查询授权，prepared state可幂等激活或结算。
+- Operation identity、request/cookie、Publication name、Session ID和Cursor都不是bearer authority；查询授权在不可逆提交前建立。
+- Completion认领及Connect到Session的结算信用只能原子转移/合并且总量不增加，不能为结果包或重试重新建立隔离预算。
+
+## KARCH-010证据与调试授权同步候选
+
+状态：`CONFIRMED; EFFECTIVE SINCE 2026-08-18 JOINT PACKAGE FINAL CONFIRMATION`
+
+- Debug/log/audit reader capability绑定精确producer/target、类别、字段投影、parent lease和期限；debug ID、PID/TID、sequence和record identity
+  不可升级为authority。
+- Evidence disclosure authority由root-policy授权的分域manager拥有policy，内核lease commit sink执行；reader grant/delegate/renew/revoke
+  使用提交前operation identity、查询授权和唯一结果，manager replacement不接管旧lease。Reader grant同时预留最终revoke、
+  descendant invalidation、结果/墓碑及mandatory-audit关闭容量；renew不得消费该关闭保留。
+- Reader delegate创建子lease时承担与grant相同的关闭、descendant invalidation、结果/墓碑和audit预留，不能从parent复制出未计费授权。
+- Debug grant/delegate/renew/revoke使用提交前operation identity、查询授权和不可变结果；grant/delegate预留新lease最终revoke/expire、
+  descendant invalidation、结果/墓碑、settlement及audit容量，audit满载不能让既有authority逃逸撤销。
+- Debug attach预留新session最终detach、结果/墓碑及mandatory-audit关闭容量；detach查询锚持续返回单调settlement/debt和最终处置。
+- 显式detach、manager death、parent revoke/close、expiry和target death只能消费同一预建close operation/根；至少debugger和故障域外
+  恢复主体的衰减查询授权不依赖manager继续存活。
+- Disclosure复制提交与revoke/expiry共同线性化；撤销停止后续字节但不删除原规范记录。Debug write/control作用按KARCH-003提交/结算。
+- 对持久/远端sink，全有或全无进入授权控制的有界sink queue是披露提交；已提交item可发送且无法收回，revoke胜出后禁止新enqueue。
+- Debug session、overlay、suspend token、强制audit和cleanup共享不可放大结算根；子层不能为detach失败重新建立隔离预算。

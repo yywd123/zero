@@ -196,6 +196,14 @@ def format_dump(dump: dict[str, object]) -> str:
                 lines.append("  diagnostic record:")
                 for key, value in record.items():
                     lines.append(f"    {key}: {_display_value(str(value))}")
+        message_records = section.get("message_records")
+        if isinstance(message_records, list):
+            for record in message_records:
+                if not isinstance(record, dict):
+                    continue
+                lines.append("  formatted message record:")
+                for key, value in record.items():
+                    lines.append(f"    {key}: {_display_value(str(value))}")
         crash_records = section.get("crash_records")
         if isinstance(crash_records, list):
             for record in crash_records:

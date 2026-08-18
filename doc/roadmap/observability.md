@@ -1,5 +1,7 @@
 # 日志、Trace、Audit 与 Panic
 
+KARCH-010同步修订状态：`CONFIRMED; EFFECTIVE SINCE 2026-08-18 JOINT PACKAGE FINAL CONFIRMATION`
+
 ## Identity
 
 状态：`CONFIRMED`
@@ -83,3 +85,33 @@
 - process/thread final record使用 size/version前缀。
 - primary reason由首次 DYING transition确定，secondary events作为flags/audit。
 - record随 kobject strong lifetime可读；observability service可保留有界摘要，但摘要不授予authority。
+
+## KARCH-010证据平面同步候选
+
+状态：`CONFIRMED; EFFECTIVE SINCE 2026-08-18 JOINT PACKAGE FINAL CONFIRMATION`
+
+- KARCH-010最终确认时，以带issuer/type的逻辑服务、Deployment、Process/Provider、READY、Publication、Session和Registry namespace
+  incarnation取代统一`service generation`。旧字段只作为`legacy composite projection`按原schema读取，不能参与新鲜度、授权或跨重启join。
+- 内核普通诊断使用有界分片/ring并允许显式drop/gap；普通用户日志走用户态IPC。敏感授权、debug写/控、claim/revoke等强制audit
+  在操作准入时预留本地真实性record，无法预留则操作不提交或进入预定安全域终态；远端持久化失败不回滚操作。
+- 强制audit使用不可覆盖sequence journal，保留到授权collector持久化ACK或boot终态；ACK后保留有界chain/range摘要。Grant预留最终
+  revoke/expire及descendant invalidation audit，collector缺失时停止新敏感准入但不能阻止已授权关系关闭。
+- Reader capability绑定来源、类别、字段投影、期限和target scope；撤销与下一字段/page披露共同线性化。正确性主记录/墓碑仍由原事实
+  所有者保留，observability副本不能替代查询锚。
+- Root policy授权分域evidence disclosure manager，manager负责caller policy/字段衰减，内核lease commit sink验证manager、来源/类别、
+  target和期限。不存在按服务名称取得的全局reader root；manager replacement不接管旧reader lease。
+- Reader grant/delegate/renew/revoke在提交前建立operation identity、查询授权和不可变结果，grant/delegate预留新lease的最终revoke、
+  descendant invalidation、结果和强制audit。上述授权
+  变更本身进入mandatory audit，但audit不是其查询锚。
+- 持久/远端披露以record全有或全无进入reader授权控制的有界sink queue为提交点；已提交item可继续传输，revoke胜出后不得enqueue
+  新item，部分网络发送或formatter进度不能冒充提交。
+- KARCH-010最终确认时，本项取代上文“先election fatal owner、再保存owner context”的执行顺序。Terminal入口先capture本CPU最小
+  现场，再由共同仲裁记录冻结owner/profile/reason/diagnostic授权；organic fatal在reason冻结前优先于
+  diagnostic，targeted stop NMI不竞争owner。顺序为envelope/primary、ownership与CPU capture/ACK、正确性phase、outstanding
+  mandatory-audit sequence/range/chain与collector ACK摘要、ring、optional sections。
+  Guest end marker是best-effort，transport耗尽由host receipt表达。只有认证
+  profile允许raw地址/寄存器；默认production优先image-relative位置且不输出密钥、capability、任意用户内存或稳定硬件唯一标识。
+- Diagnostic NMI必须消费认证模式预装的一次性terminal授权，只能产生诊断/不完整/失败。Host intent后出现的completion不得成为guest
+  PASS；QMP接受、GDB、partial dump和自由文本marker都不是guest completion或attestation。
+- Terminal correctness摘要至少声明未持久化mandatory-audit sequence/range/chain和collector ACK边界；预算不足可截断具体record，不能
+  冒充全部audit已持久化。

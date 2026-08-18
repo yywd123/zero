@@ -1,9 +1,9 @@
 BITS 64
 ORG 0x400000
 
-%define SYSCALL_PROCESS_EXIT 3
-%define SYSCALL_CAP_CLOSE 4
-%define SYSCALL_CLOCK_MONOTONIC 38
+%define LOCAL_SYSCALL_PROCESS_EXIT 3
+%define LOCAL_SYSCALL_CAP_CLOSE 4
+%define LOCAL_SYSCALL_CLOCK_MONOTONIC 38
 %define CALL_SUBMIT 0x7f000600
 %define CALL_RECEIVE 0x7f000601
 %define CALL_REPLY 0x7f000602
@@ -161,14 +161,14 @@ start:
 	int 0x80
 	cmp rax, -114
 	jne failed
-	mov rax, SYSCALL_CAP_CLOSE
+	mov rax, LOCAL_SYSCALL_CAP_CLOSE
 	mov rdi, r13
 	int 0x80
 	test rax, rax
 	jnz failed
 
 	; finite deadline produces TIMED_OUT through the public completion record
-	mov rax, SYSCALL_CLOCK_MONOTONIC
+	mov rax, LOCAL_SYSCALL_CLOCK_MONOTONIC
 	int 0x80
 	add rax, 20000000
 	mov [rsp + 16], rax
@@ -194,7 +194,7 @@ start:
 	jne failed
 	cmp dword [r14 + 28], -110
 	jne failed
-	mov rax, SYSCALL_CAP_CLOSE
+	mov rax, LOCAL_SYSCALL_CAP_CLOSE
 	mov rdi, r13
 	int 0x80
 	test rax, rax
@@ -226,7 +226,7 @@ start:
 	jne failed
 	cmp dword [r14 + 28], -125
 	jne failed
-	mov rax, SYSCALL_CAP_CLOSE
+	mov rax, LOCAL_SYSCALL_CAP_CLOSE
 	mov rdi, r13
 	int 0x80
 	test rax, rax
@@ -237,7 +237,7 @@ start:
 failed:
 	mov edi, 107
 exit:
-	mov rax, SYSCALL_PROCESS_EXIT
+	mov rax, LOCAL_SYSCALL_PROCESS_EXIT
 	int 0x80
 	hlt
 

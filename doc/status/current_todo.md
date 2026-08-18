@@ -1,8 +1,9 @@
 # Zero 当前未完成工作
 
-本文只记录尚未完成的实现、验证和发布工作。阶段执行顺序、固定数值和停止条件以
-`doc/implementation/storage-runtime-mainline.md`及对应Gate为准；长期架构边界以`doc/roadmap/`专题和
-`doc/roadmap/microkernel-boundary-audit.md`为准；VT-d阶段1的冻结契约以
+本文只记录尚未完成的实现、验证和发布工作。整体架构重新评估的框架和裁决顺序以`doc/architecture/`及项目根目录
+临时`ARCHITECTURE_TODO.md`为准；具体architecture条目只有明确标为`CONFIRMED`后才覆盖既有roadmap决策。
+未完成整体review的专题继续以`doc/roadmap/`现有`CONFIRMED`决策为准。阶段执行顺序、固定数值和停止条件以
+`doc/implementation/storage-runtime-mainline.md`及对应Gate为准；VT-d阶段1冻结契约以
 `doc/implementation/vtd-deny-all-activation.md`为准。
 Silent boot、structured ring、diagnostic NMI与production completion的冻结契约见
 `doc/implementation/silent-boot-diagnostics.md`。
@@ -20,18 +21,40 @@ Silent boot、structured ring、diagnostic NMI与production completion的冻结�
 
 ## 当前进行中
 
+推进判断：转入实践优先，但不以此绕过架构治理。首个最小纵向切片已在现有COM2 supervision路径补齐两次owner-death终态、完整清理和
+三类身份不复用的production acceptance证据，未新增公共ABI或kernel workflow。当前先完成KARCH-011治理闭包，再修复其最终确认后成立的
+Spawn/Registry运行时契约身份绑定偏差；随后回到Storage ABI前的Foundation cleanup，并按冻结边界推进Device graph/firmware provider与
+Storage contract。Release PE artifact gate和observability收口分别保留为发布证据与日志ABI专题，不占用普通内核功能开发的关键路径。
+
+这里的KARCH-011治理闭包当前顺序是：最新正式复审`NOT READY`发现修订后的候选质量复核、维护者第二阶段复确认、重新执行完整正式四视角并
+处置全部阻断发现，最后单独取得最终落盘确认。前次确认、定向复核或实现证据不能替代其中任一步。
+
+### 实践优先纵向验收
+
+状态：COM2 owner-death恢复证据已完成；下一项等待上述KARCH-011完整治理顺序闭合。
+
+- `device-acceptance` production personality现跨三代COM2验证两次owner-death：receipt必须进入`TERMINAL_RELEASED`，携带非零撤销原因且
+  cleanup error为零；reconcile完成时receipt/control/status handle、status mapping和ownership必须全部清理。
+- 每次恢复后的process identity、supervisor incarnation和claim identity均不得复用最近释放身份；第三代完成READY、Registry publish和
+  `mark_published`后输出独立恢复marker，Scaffold strict QEMU Gate要求该marker精确出现一次。
+- 该切片只验证现有KARCH-003至KARCH-006及KARCH-008/009组合，不使KARCH-011候选提前生效。KARCH-011最终确认后先实现
+  Spawn/Registry软件包契约身份绑定和fail-closed拒绝，再决定是否进入下一硬件纵切。
+
 ### Foundation cleanup before Storage ABI
 
 状态：审计完成，必须先于Storage ABI分配和大规模实现推进。
 
-- Device V1 regression机制、syscall/rights/object type、旧payload、专属hook和无实际消费者的相关测试已删除；未建立新tombstone，历史追溯依赖Git history。
+- Device V1 regression机制、syscall/rights/object type、旧payload、专属hook和无实际消费者的相关测试已删除；未额外创建实现兼容层，
+  历史对象编号`8..14`当前保持未使用且不复用；永久占位结论只有在KARCH-011最终确认或其他显式当前有效决策建立后才生效。其他历史追溯
+  依赖Git history。
 - 删除`ipcbuf`、`wqueue`及旧scheduler wait相关的无价值archive/专属数据记录；保留当前设计事实，不保留无人阅读的历史副本。
 - 将C/NASM/Make/runner使用的syscall、rights、object type、wire/profile和artifact常量统一迁入Scaffold单一登记与生成路径；清除production和integration中的手写raw ABI literal及平行脚本包装。
 - 将测试、故障注入和数据处理需求收敛到Scaffold的production-neutral抽象；删除production编译图中的legacy weak hook、兼容wrapper和测试旁路。
 - Page-granular Ownership Handoff Stream已明确延期为未来扩展，不属于当前基础实现、ABI分配或稳定性Gate；保留其
   fault reservation、双向per-page ownership、alias gate、TLB/cache/DMA ordering、terminal ownership matrix、
   quarantine/reclaim authority、hard resource bounds和backpressure作为未来重开时的前置contract，普通memory_object/slice不变。
-- 明确无外部消费者的experimental allocation可删除并重新分配；只有真实外部消费者、持久化数据或明确兼容承诺才保留不可复用编号。
+- 编号删除、复用和永久占位只由当前有效的架构决策及`doc/abi/lifecycle.md`权威清单裁决，本TODO不另行定义候选规则。当前对象编号`8..14`
+  保持未使用且不复用；任何后续改变必须先取得对应有效决策。
 - 冻结并实现process lifetime scope：普通child默认随parent退出进入异步subtree termination；只有
   显式detach/adopt到明确supervisor/service scope后才能存活。scope ownership、创建/转移原子性、
   cascade预算、wait/reconcile、cleanup debt和watchdog必须先于process ABI实现冻结。production init
@@ -80,27 +103,11 @@ Silent boot、structured ring、diagnostic NMI与production completion的冻结�
   production-root panic terminal dump。首个init fail、kernel fatal、COM2 payload mismatch、QMP quit unknown/no-replay
   和shipping timeout证据矩阵已由隔离Debug/Release focused profiles验证；`expected_outcome`现为strict production receipt
   contract并与terminal reason交叉验证。Production deadline NMI已启用，详情见下条silent boot诊断阶段条目。
-- 按`doc/implementation/silent-boot-diagnostics.md`分阶段实现silent boot诊断。第一包的256-slot append-only structured
-  sidecar、boot/production/VT-d progress、fatal shadow export、strict decoder和独立poll iteration budget已实现；第二包的per-CPU
-  one-shot crash slot、capture-before-ACK/election、`CPU_DIAG_READY` targeting、bounded `capture.v1`及terminal-owner NMI返回也已实现，
-  并有SMP4、owner self-NMI和partial-AP x2APIC/xAPIC QEMU证据。第三包的dump-wide UART byte/poll/record/frame budget与strict
-  `cpus.v1`完整per-CPU capture serialization也已实现；第四包已完成永久UART busy fault injection、Debug/Release bounded-exit Gate
-  和`diagnostic_verdict=no-pass` typed host receipt。可靠QMP package 5a也已完成：bounded connect/reconnect、strict greeting与
-  capability negotiation、attempt-scoped command ID、matching response、event/mismatch retention、`accepted/rejected/unknown/unavailable`
-  outcome、side-effect command no-replay、durable `scaffold.qmp-journal.v1`及hash-bound atomic receipt publication均已接入现有
-  integration/production QMP owner。Package 5b的attempt identity基础也已接入：transaction-owned UUID、build/artifact/RunSpec identity、
-  QEMU host boot ID/PID/start ticks/executable identity、serial final offset/hash及QMP socket identity统一写入durable
-  `scaffold.attempt-journal.v1`并由receipt绑定。NMI前diagnostic intent也已实现：connected attempt-bound QMP session先原子发布
-  one-shot token、QMP command ID和pre-command serial observation，再发送`inject-nmi`；capture严格交叉验证attempt、QMP和serial relation，
-  不把该observation夸大为精确因果ordering；intent一经发布
-  Debug verdict永久禁止PASS。Guest boot nonce也已实现：kernel entry一次性尝试bounded `RDSEED`，失败后完整回退bounded `RDRAND`，
-  两者不可用时明确提交`unavailable`；fatal envelope中的strict `zero.dump.boot.v1`由Scaffold绑定到attempt UUID。默认、禁用RDSEED及
-  同时禁用RDSEED/RDRAND的QEMU路径均已验证，独立boot不会复用nonce。独立production acceptance completion
-  及其失败证据矩阵已完成，Production deadline NMI已启用：guest LINT1固定NMI delivery，diag-ready非fatal-stop NMI输出
-  `kind=diagnostic reason=nmi-snapshot entry=architectural-nmi origin=unknown`；runner在observation deadline先发布durable
-  diagnostic intent再经QMP `inject-nmi`，有界等待snapshot并按降级矩阵分类，focused Debug/Release profiles通过。
-  后续必须保持PASS只来自diagnostic intent前的guest
-  completion；guest NMI evidence只声明`architectural-nmi/origin=unknown`，QMP来源只由host receipt记录。
+- Silent-boot diagnostics主干已完成：structured progress/message records、per-CPU capture、bounded UART、reliable QMP、attempt identity、
+  diagnostic intent、deadline NMI、QMP stop和GDB batch均已接入。Kernel固定格式boot/VT-d oracle已从byte ring迁移到strict typed records，
+  production和integration focused profiles通过。该专题不再阻塞Foundation、Device graph或Storage主线。
+  剩余工作仅为修复Release PE relocation artifact gate，以及在observability contract冻结后移除userspace `DEBUG_WRITE` markers；
+  PASS仍只能来自diagnostic intent前的guest completion，NMI evidence保持`architectural-nmi/origin=unknown`。
 
 ### Device graph、firmware provider与builtin driver清理
 
@@ -176,7 +183,7 @@ implementation contract仍待后续冻结。不得继续扩展现有`device_t`�
 - 2026-08-09 dirty-tree全图acceptance当时除SMP8外均PASS；后续已确认SMP8根因为
   `boot_env_begin()`在EFI栈上的约164 KiB自动对象并完成修复，TCG SMP1/2/4/8、KVM SMP8及
   KVM `max,-vmx` SMP8均已通过。`active-release`首次在Phase4第7轮timeout，精确重放PASS。
-- Repository CheckSpec已迁入`scaffold.toml`并覆盖25个Gate；`./scaffold check repository`和对应plan是自动测试框架的聚合入口，`make check-repository-static`已删除。单项Make检查不再作为自动测试聚合入口；日常开发只保留基本构建、简单运行和手动调试所需的Make内容。
+- Repository CheckSpec已迁入`scaffold.toml`并覆盖27个Gate；`./scaffold check repository`和对应plan是自动测试框架的聚合入口，`make check-repository-static`已删除。单项Make检查不再作为自动测试聚合入口；日常开发只保留基本构建、简单运行和手动调试所需的Make内容。
 - AHCI mask 8/16/32 marker在当前QEMU拓扑不可达：runner只提供virtio ESP，ICH9 AHCI仅发现port 2 ATAPI并跳过，没有ATA command path。旧Make Gate和shell编排已删除；需在AHCI/storage测试介质提供真实ATA target后以新DebugSpec重建。
 - 旧relocation Gate只生成`EFI/BOOT/BOOTX64.EFI`，缺少当前runner强制要求的integration manifest和runtime payload。旧入口已删除；重建时必须让Relocation BuildResult进入正常ImageSpec。
 - `scaffold image qemu-integration`已提供持久化test boot media；Debug可通过`--image-result`复用并双重校验已有介质。当前FAT32构造明确不可复现且非release，相同输入默认复用，显式`-f`才重建。

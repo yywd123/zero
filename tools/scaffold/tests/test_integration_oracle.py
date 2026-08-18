@@ -12,6 +12,7 @@ from integration_oracle import (
     OracleError, evaluate, evaluate_failure_text, evaluate_fatal,
     evaluate_fatal_uart_busy, main,
 )
+from tools.scaffold.tests.test_dump_decode import catalog_messages_dump, dump
 
 
 def _u64(value: int) -> bytes:
@@ -62,12 +63,18 @@ FATAL_BOOT = (
 
 
 def serial(completion: str, extra: str = "") -> bytes:
-    return (
-        "[ 0.1] boot_dump.v1 guest.begin arch=x86_64\n"
-        "[ 0.2] boot_dump.v1 guest.topology described_cpus=4 started_cpus=4\n"
-        "[ 0.3] boot_dump.v1 guest.end\n"
-        f"{extra}{completion}\n"
-    ).encode()
+    ring = f"{extra}{completion}\n".encode()
+    message_dump = catalog_messages_dump([
+        (0x101, (4, 4, 0, 0)),
+        (0x10c, (1, 1, 4, 1)),
+    ])
+    begin = message_dump.index(b"zero.dump.messages.v1 begin")
+    end_marker = b"zero.dump.messages.v1 end\n"
+    end = message_dump.index(end_marker, begin) + len(end_marker)
+    return dump(ring).replace(
+        b"zero.dump.envelope.v1 end\n",
+        message_dump[begin:end] + b"zero.dump.envelope.v1 end\n",
+    )
 
 
 class IntegrationOracleTests(unittest.TestCase):

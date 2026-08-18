@@ -2,6 +2,8 @@
 
 #include <service/experimental/supervisor_runtime.h>
 
+/* Package-internal Spawn/Registry composition API; not independently versioned. */
+
 typedef int64_t (*zero_experimental_supervisor_syscall_fn)(void *opaque,
 	uint64_t number, uint64_t argument0, uint64_t argument1,
 	uint64_t argument2, uint64_t argument3, uint64_t argument4,

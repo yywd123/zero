@@ -1,5 +1,7 @@
 #pragma once
 
+#include <service/experimental/registry_api.h>
+#include <service/experimental/registry_protocol.h>
 #include <zero/experimental/registry_wire.h>
 
 #define REGISTRY_MAX_ENROLLMENTS 16U
@@ -53,10 +55,10 @@ typedef struct registry_enrollment {
 } registry_enrollment_t;
 
 typedef enum registry_publication_state {
-	REGISTRY_PUBLICATION_FREE,
-	REGISTRY_PUBLICATION_PREPARED,
-	REGISTRY_PUBLICATION_LIVE,
-	REGISTRY_PUBLICATION_REMOVING,
+	REGISTRY_PUBLICATION_FREE = 0,
+	REGISTRY_PUBLICATION_PREPARED = 1,
+	REGISTRY_PUBLICATION_LIVE = 2,
+	REGISTRY_PUBLICATION_REMOVING = 3,
 } registry_publication_state_t;
 
 typedef struct registry_publication {

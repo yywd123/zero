@@ -1,0 +1,3 @@
+#pragma once
+
+#define ZERO_EXPERIMENTAL_REGISTRY_PROTOCOL_EPOCH 1U

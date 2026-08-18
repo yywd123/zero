@@ -511,7 +511,7 @@ __attribute__((noreturn)) void registry_broker_main(void) {
 	((uint64_t *)record)[1] = ZERO_PAGE_SIZE;
 	((uint64_t *)record)[2] = data_offset;
 	((uint64_t *)record)[3] = child_size;
-	((uint32_t *)record)[8] = ZERO_EXPERIMENTAL_NATIVE_IMAGE_PROT_RX;
+	((uint32_t *)record)[8] = ZERO_EXPERIMENTAL_NATIVE_IMAGE_WIRE_V1_PROT_RX;
 	memcpy(wire + data_offset, registry_broker_child_start, child_size);
 	zero_experimental_native_image_t image;
 	const zero_experimental_native_image_policy_t policy = {

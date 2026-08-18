@@ -2,6 +2,10 @@
 
 状态：`IMPLEMENTED_BASELINE_WITH_FUTURE_DESIGN_NOTES`
 
+KARCH-007同步修订状态：`CONFIRMED; EFFECTIVE SINCE 2026-08-18 JOINT PACKAGE FINAL CONFIRMATION`
+
+KARCH-008同步修订状态：`CONFIRMED; EFFECTIVE SINCE 2026-08-18 JOINT PACKAGE FINAL CONFIRMATION`
+
 本文最初是启动环境重构讨论稿。当前第一版基线已经实现；正文中保留的request batch、预留arena、
 mapping generation、完整protected-firmware-range iterator和optional handoff result等内容仍是后续设计，
 不能当作当前代码已经提供的API或发布能力。当前正式发布事实以`doc/gates/boot-firmware.md`为准。
@@ -2140,3 +2144,28 @@ PMEM firmware departure 迁移阶段还需要重点验证：
   production Gate。
 - 当前接口以`include/boot/environment.h`及其`#include_next`加载的x86 overlay为唯一权威定义。
 - 当前发布能力和验证证据以`doc/gates/boot-firmware.md`为准；roadmap不得覆盖Gate中的限制。
+
+## KARCH-007启动环境同步候选
+
+状态：`CONFIRMED; EFFECTIVE SINCE 2026-08-18 JOINT PACKAGE FINAL CONFIRMATION`
+
+- Boot environment只规范化有类型范围、所有者、可寻址性、缓存类别、固件生命周期、资源账本和不可逆交接；它不是根策略、构件
+  目录、服务定位器或丰富配置语言。Production内核早期策略默认保持空白。
+- 外部来源认证一个不可变根策略描述元组。内核一次性构造器在同一线性化点选出唯一元组和启动实例；来源冲突或无法规范化时，
+  不发布根策略域。
+- 首验证器使用已认证外层绑定的固定预链接ABI或完整启动描述，不能从待验证包读取入口、重定位或布局。外置bundle仅交接为有界、
+  只读、不可执行、封印候选。
+- `boot_env_finalize()`后固件退出、最终内存图、所有权和查询关闭不可回退。固件退出后的引导失败只能安全停止、等待预认证外部恢复
+  或进入系统终态，不能返回固件或降低验证要求。
+- 普通命令行只允许非秘密、非安全白名单选择项；不得完整打印原始值，安全相关模式必须由认证根描述绑定。
+
+## KARCH-008固件提供者交接同步候选
+
+状态：`CONFIRMED; EFFECTIVE SINCE 2026-08-18 JOINT PACKAGE FINAL CONFIRMATION`
+
+- Boot environment只交付不可变固件表快照、启动关键有类型事实、范围所有权和固件生命周期；它不是运行ACPI/DT提供者、设备图或
+  driver owner。
+- 运行`firmware_service`以新provider source/incarnation解释完整namespace、方法、Notify/GPE和动态关系。Native pointer/handle
+  只存在于provider私有attachment，不能由启动期裸指针重建权限。
+- 已复制并由内核接纳的immutable facts可以在provider死亡后保留；依赖在线方法的操作立即陈旧。Provider进程替换本身不等于
+  物理remove，只有存在/资源/安全事实变化或在线依赖是claim前提时才撤销受影响声明。

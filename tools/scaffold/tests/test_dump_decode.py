@@ -93,6 +93,56 @@ def sidecar_dump() -> bytes:
     return dump().replace(b"zero.dump.envelope.v1 end\n", section + b"zero.dump.envelope.v1 end\n")
 
 
+def messages_dump() -> bytes:
+    values = (1, 0x100, 1, 0, 10, 4096, 48, 0)
+    integrity = 1469598103934665603
+    for value in values:
+        integrity = _mix_integrity(integrity, value)
+    section = (
+        b"zero.dump.messages.v1 begin status=ok capacity=0000000000000080 "
+        b"first_available_sequence=0000000000000001 first_sequence=0000000000000001 "
+        b"next_sequence=0000000000000001 copied_records=0000000000000001 "
+        b"missing_records=0000000000000000 dropped_records=0000000000000000 "
+        b"overwritten_records=0000000000000000 truncated=0000000000000000\n"
+        b"zero.dump.messages.v1 sequence=0000000000000001 message=0000000000000100 "
+        b"source=0000000000000001 flags=0000000000000000 arg0=000000000000000a "
+        b"arg1=0000000000001000 arg2=0000000000000030 arg3=0000000000000000 "
+        + f"integrity={integrity:016x}\n".encode()
+        + b"zero.dump.messages.v1 end\n"
+    )
+    return dump().replace(
+        b"zero.dump.envelope.v1 end\n", section + b"zero.dump.envelope.v1 end\n",
+    )
+
+
+def catalog_messages_dump(records: list[tuple[int, tuple[int, int, int, int]]]) -> bytes:
+    lines: list[bytes] = []
+    for sequence, (message, arguments) in enumerate(records, 1):
+        values = (sequence, message, 1, 0, *arguments)
+        integrity = 1469598103934665603
+        for value in values:
+            integrity = _mix_integrity(integrity, value)
+        lines.append(
+            f"zero.dump.messages.v1 sequence={sequence:016x} message={message:016x} "
+            f"source={1:016x} flags={0:016x} arg0={arguments[0]:016x} "
+            f"arg1={arguments[1]:016x} arg2={arguments[2]:016x} "
+            f"arg3={arguments[3]:016x} integrity={integrity:016x}\n".encode()
+        )
+    count = len(records)
+    section = (
+        b"zero.dump.messages.v1 begin status=ok capacity=0000000000000080 "
+        + f"first_available_sequence={1 if count else 0:016x} ".encode()
+        + f"first_sequence={1 if count else 0:016x} next_sequence={count:016x} ".encode()
+        + f"copied_records={count:016x} ".encode()
+        + b"missing_records=0000000000000000 dropped_records=0000000000000000 "
+        b"overwritten_records=0000000000000000 truncated=0000000000000000\n"
+        + b"".join(lines) + b"zero.dump.messages.v1 end\n"
+    )
+    return dump().replace(
+        b"zero.dump.envelope.v1 end\n", section + b"zero.dump.envelope.v1 end\n",
+    )
+
+
 def production_dump(profile: bytes = b"generic", device_profile: bytes = b"none") -> bytes:
     ring = b"[0.000] zero: production lifecycle verified\n[0.000] zero: production init ready\n"
     return (
@@ -476,6 +526,174 @@ class DumpDecodeTests(unittest.TestCase):
             1,
         )
         with self.assertRaisesRegex(DumpDecodeError, "require a full sidecar"):
+            decode_dump(malformed)
+
+    def test_decodes_formatted_message_records(self) -> None:
+        parsed = decode_dump(messages_dump())
+        messages = parsed["sections"][-1]
+        records = messages["message_records"]
+
+        self.assertEqual(messages["schema"], "zero.dump.messages.v1")
+        self.assertEqual(records[0]["message"], 0x100)
+        self.assertEqual(records[0]["arg1"], "0000000000001000")
+        self.assertIn("formatted message record:", format_dump(parsed))
+
+    def test_rejects_message_integrity_mismatch(self) -> None:
+        malformed = messages_dump().replace(
+            b"arg2=0000000000000030", b"arg2=0000000000000031", 1,
+        )
+        with self.assertRaisesRegex(DumpDecodeError, "integrity mismatch"):
+            decode_dump(malformed)
+
+    def test_rejects_message_catalog_mismatch(self) -> None:
+        malformed = messages_dump().replace(
+            b"arg1=0000000000001000", b"arg1=0000000000002000", 1,
+        )
+        integrity = 1469598103934665603
+        for value in (1, 0x100, 1, 0, 10, 8192, 48, 0):
+            integrity = _mix_integrity(integrity, value)
+        malformed = malformed.replace(
+            messages_dump().split(b"integrity=", 1)[1].splitlines()[0],
+            f"{integrity:016x}".encode(), 1,
+        )
+        with self.assertRaisesRegex(DumpDecodeError, "catalog ABI"):
+            decode_dump(malformed)
+
+    def test_rejects_message_overwrite_bounds_mismatch(self) -> None:
+        malformed = messages_dump().replace(
+            b"overwritten_records=0000000000000000",
+            b"overwritten_records=0000000000000001", 1,
+        )
+        with self.assertRaisesRegex(DumpDecodeError, "overwrite bounds"):
+            decode_dump(malformed)
+
+    def test_decodes_boot_topology_message(self) -> None:
+        topology = messages_dump().replace(
+            b"message=0000000000000100", b"message=0000000000000101", 1,
+        ).replace(
+            b"arg0=000000000000000a", b"arg0=0000000000000004", 1,
+        ).replace(
+            b"arg1=0000000000001000", b"arg1=0000000000000004", 1,
+        ).replace(
+            b"arg2=0000000000000030", b"arg2=0000000000000000", 1,
+        )
+        integrity = 1469598103934665603
+        for value in (1, 0x101, 1, 0, 4, 4, 0, 0):
+            integrity = _mix_integrity(integrity, value)
+        topology = topology.replace(
+            messages_dump().split(b"integrity=", 1)[1].splitlines()[0],
+            f"{integrity:016x}".encode(), 1,
+        )
+        record = decode_dump(topology)["sections"][-1]["message_records"][0]
+        self.assertEqual(record["message"], 0x101)
+        self.assertEqual(record["arg1"], "0000000000000004")
+
+    def test_decodes_boot_cache_message(self) -> None:
+        cache = messages_dump().replace(
+            b"message=0000000000000100", b"message=0000000000000102", 1,
+        ).replace(
+            b"arg0=000000000000000a", b"arg0=0000000000000040", 1,
+        ).replace(
+            b"arg1=0000000000001000", b"arg1=0000000000000003", 1,
+        ).replace(
+            b"arg2=0000000000000030", b"arg2=0000000000000001", 1,
+        )
+        integrity = 1469598103934665603
+        for value in (1, 0x102, 1, 0, 64, 3, 1, 0):
+            integrity = _mix_integrity(integrity, value)
+        cache = cache.replace(
+            messages_dump().split(b"integrity=", 1)[1].splitlines()[0],
+            f"{integrity:016x}".encode(), 1,
+        )
+        record = decode_dump(cache)["sections"][-1]["message_records"][0]
+        self.assertEqual(record["message"], 0x102)
+        self.assertEqual(record["arg0"], "0000000000000040")
+
+    def test_decodes_boot_pci_summary_message(self) -> None:
+        pci = messages_dump().replace(
+            b"message=0000000000000100", b"message=0000000000000103", 1,
+        ).replace(
+            b"arg0=000000000000000a", b"arg0=0000000000000028", 1,
+        ).replace(
+            b"arg1=0000000000001000", b"arg1=0000000000000020", 1,
+        ).replace(
+            b"arg2=0000000000000030", b"arg2=0000000000000020", 1,
+        ).replace(
+            b"arg3=0000000000000000", b"arg3=0000000000000001", 1,
+        )
+        integrity = 1469598103934665603
+        for value in (1, 0x103, 1, 0, 40, 32, 32, 1):
+            integrity = _mix_integrity(integrity, value)
+        pci = pci.replace(
+            messages_dump().split(b"integrity=", 1)[1].splitlines()[0],
+            f"{integrity:016x}".encode(), 1,
+        )
+        record = decode_dump(pci)["sections"][-1]["message_records"][0]
+        self.assertEqual(record["message"], 0x103)
+        self.assertEqual(record["arg3"], "0000000000000001")
+
+    def test_decodes_boot_acpi_table_summary_message(self) -> None:
+        acpi = messages_dump().replace(
+            b"message=0000000000000100", b"message=0000000000000104", 1,
+        ).replace(
+            b"arg0=000000000000000a", b"arg0=0000000000000010", 1,
+        ).replace(
+            b"arg1=0000000000001000", b"arg1=000000000000000f", 1,
+        ).replace(
+            b"arg2=0000000000000030", b"arg2=000000000000001f", 1,
+        )
+        integrity = 1469598103934665603
+        for value in (1, 0x104, 1, 0, 16, 0x0f, 0x1f, 0):
+            integrity = _mix_integrity(integrity, value)
+        acpi = acpi.replace(
+            messages_dump().split(b"integrity=", 1)[1].splitlines()[0],
+            f"{integrity:016x}".encode(), 1,
+        )
+        record = decode_dump(acpi)["sections"][-1]["message_records"][0]
+        self.assertEqual(record["message"], 0x104)
+        self.assertEqual(record["arg1"], "000000000000000f")
+
+    def test_decodes_capability_only_vtd_catalog(self) -> None:
+        parsed = decode_dump(catalog_messages_dump([
+            (0x105, (39, 1, 1, 1 << 32)),
+            (0x108, (0, 0, 0xfed90000, 0x10)),
+            (0x109, (0, 0x1234, 0x5678, 0)),
+            (0x106, (3, 1, 1, 1)),
+            (0x107, (1, 1, 1, 258)),
+        ]))
+        messages = parsed["sections"][-1]["message_records"]
+        self.assertEqual([record["message"] for record in messages],
+                         [0x105, 0x108, 0x109, 0x106, 0x107])
+
+    def test_decodes_deny_all_vtd_catalog(self) -> None:
+        parsed = decode_dump(catalog_messages_dump([
+            (0x105, (39, 1, 1, 1 << 32)),
+            (0x108, (0, 0, 0xfed90000, 0x10)),
+            (0x109, (0, 0x1234, 0x5678, 1)),
+            (0x106, (5, 5, 1, 2)),
+            (0x10a, (1, 1, 1, 1)),
+            (0x10b, (1, 1, 1, 0)),
+            (0x107, (2, 1, 1, 258)),
+        ]))
+        messages = parsed["sections"][-1]["message_records"]
+        self.assertEqual(messages[-2]["message"], 0x10B)
+
+    def test_decodes_platform_summary_catalog(self) -> None:
+        record = decode_dump(catalog_messages_dump([
+            (0x10c, (1, 1, 4, 1)),
+        ]))["sections"][-1]["message_records"][0]
+        self.assertEqual(record["message"], 0x10C)
+        with self.assertRaisesRegex(DumpDecodeError, "catalog ABI"):
+            decode_dump(catalog_messages_dump([(0x10c, (1, 1, 5, 1))]))
+
+    def test_rejects_incomplete_vtd_unit_pair(self) -> None:
+        malformed = catalog_messages_dump([
+            (0x105, (39, 1, 1, 1 << 32)),
+            (0x108, (0, 0, 0xfed90000, 0x10)),
+            (0x106, (3, 1, 1, 1)),
+            (0x107, (1, 1, 1, 258)),
+        ])
+        with self.assertRaisesRegex(DumpDecodeError, "record set is inconsistent"):
             decode_dump(malformed)
 
     def test_rejects_incomplete_envelope(self) -> None:

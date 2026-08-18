@@ -45,7 +45,13 @@ ATTEMPT_RECEIPT_FIELDS = {
 }
 RECEIPT_OPTIONAL = {
     "symbol_path", "symbol_sha256", "gdb_attach", "gdb_attach_reason",
-} | QMP_RECEIPT_FIELDS | ATTEMPT_RECEIPT_FIELDS
+} | QMP_RECEIPT_FIELDS | ATTEMPT_RECEIPT_FIELDS | {
+    "host_capture", "qmp_stop_outcome", "qmp_stop_command_id",
+    "qmp_stop_event", "qmp_status_outcome", "qmp_status_command_id",
+    "qmp_status",
+    "gdb_batch_status", "gdb_batch_reason", "gdb_batch_exit_status",
+    "gdb_batch_threads", "gdb_batch_sha256",
+}
 TERMINAL_TRANSPORT = {
     "transport_schema", "transport", "transport_fault", "transport_outcome",
     "transport_source", "terminal_envelope", "watchdog", "diagnostic_verdict",
@@ -178,7 +184,16 @@ def capture_evidence(
         "parsed": parsed,
         "panic_symbols": symbols,
         "symbol_state": symbol_state,
-        "host_registers": {"status": "unavailable", "reason": "migration wrapper owns QEMU and exits before Scaffold capture"},
+        "host_quiescence": {
+            "status": receipt.get("host_capture", "unavailable"),
+            "stop_outcome": receipt.get("qmp_stop_outcome", "unavailable"),
+            "stop_command_id": receipt.get("qmp_stop_command_id"),
+            "stop_event": receipt.get("qmp_stop_event", "not-observed"),
+            "status_outcome": receipt.get("qmp_status_outcome", "unavailable"),
+            "status_command_id": receipt.get("qmp_status_command_id"),
+            "qemu_status": receipt.get("qmp_status", "unavailable"),
+        },
+        "host_registers": _host_register_summary(receipt_source, receipt),
         "rerun": "see manifest command",
     }
     write_json(result_dir / "capture.json", summary)
@@ -227,6 +242,8 @@ def read_runner_receipt(
     diagnostic_intent = _validate_attempt_journal(receipt_dir, receipt)
     qmp_outcome = _validate_qmp_journal(
         receipt_dir, receipt, diagnostic_intent=diagnostic_intent)
+    _validate_live_capture_receipt(receipt, qmp_outcome)
+    _validate_gdb_batch_receipt(receipt_dir, receipt)
     if kind == "integration":
         active_manifest = receipt_dir / "active-manifest.mf"
         active_payload = receipt_dir / "active-payload.bin"
@@ -295,11 +312,11 @@ def _validate_qmp_journal(
     receipt: dict[str, object],
     *,
     diagnostic_intent: dict[str, object] | None,
-) -> str | None:
+) -> dict[str, object]:
     journal = receipt_dir / "qmp.jsonl"
     fields_present = QMP_RECEIPT_FIELDS & receipt.keys()
     if not fields_present and not journal.is_file():
-        return None
+        return {"diagnostic_outcome": None, "commands": {}, "events": []}
     if fields_present != QMP_RECEIPT_FIELDS or not journal.is_file():
         raise ReceiptError("QMP journal binding is incomplete")
     if receipt["qmp_journal_schema"] != QMP_JOURNAL_SCHEMA \
@@ -311,6 +328,8 @@ def _validate_qmp_journal(
     allowed_outcomes = {"accepted", "rejected", "unknown", "unavailable"}
     diagnostic_outcome: str | None = None
     injection_count = 0
+    command_evidence: dict[str, dict[str, object]] = {}
+    events: list[str] = []
     try:
         lines = journal.read_text(encoding="ascii", errors="strict").splitlines()
         if not lines:
@@ -362,6 +381,7 @@ def _validate_qmp_journal(
                         or request.get("execute") != command or command_id in commands:
                     raise ValueError("invalid command")
                 commands[command_id] = command
+                command_evidence[command_id] = {"command": command}
                 if command == "human-monitor-command":
                     raise ValueError("human-monitor-command is not admissible evidence")
                 if command == "inject-nmi":
@@ -395,6 +415,10 @@ def _validate_qmp_journal(
                     raise ValueError("unobserved response outcome has no command error")
                 failures.pop(command_id, None)
                 terminal.add(command_id)
+                command_evidence[command_id].update(
+                    outcome=outcome,
+                    value=message.get("return") if isinstance(message, dict) else None,
+                )
                 if diagnostic_intent is not None \
                         and command_id == diagnostic_intent.get("qmp_command_id"):
                     diagnostic_outcome = str(outcome)
@@ -405,6 +429,7 @@ def _validate_qmp_journal(
                         or command_id in failures or outcome not in allowed_outcomes:
                     raise ValueError("invalid command error")
                 failures[command_id] = outcome
+                command_evidence[command_id]["outcome"] = outcome
                 if diagnostic_intent is not None \
                         and command_id == diagnostic_intent.get("qmp_command_id"):
                     diagnostic_outcome = str(outcome)
@@ -412,6 +437,12 @@ def _validate_qmp_journal(
                 state["errors"] = int(state["errors"]) + 1
             elif record_type == "event" and not isinstance(record.get("message"), dict):
                 raise ValueError("invalid event")
+            elif record_type == "event":
+                message = record["message"]
+                assert isinstance(message, dict)
+                event = message.get("event")
+                if isinstance(event, str):
+                    events.append(event)
             elif record_type == "disconnect":
                 if not state["connected"]:
                     raise ValueError("invalid disconnect")
@@ -430,7 +461,122 @@ def _validate_qmp_journal(
             raise ValueError("multiple inject-nmi commands")
     except (OSError, UnicodeDecodeError, json.JSONDecodeError, ValueError) as error:
         raise ReceiptError(f"QMP journal is malformed: {error}") from error
-    return diagnostic_outcome
+    return {
+        "diagnostic_outcome": diagnostic_outcome,
+        "commands": command_evidence,
+        "events": events,
+    }
+
+
+def _validate_live_capture_receipt(
+    receipt: dict[str, object], qmp_evidence: dict[str, object],
+) -> None:
+    fields = {
+        "host_capture", "qmp_stop_outcome", "qmp_stop_command_id",
+        "qmp_stop_event", "qmp_status_outcome", "qmp_status_command_id",
+        "qmp_status",
+    }
+    present = fields & receipt.keys()
+    if not present:
+        return
+    if present != fields:
+        raise ReceiptError("live capture receipt binding is incomplete")
+    if receipt["host_capture"] not in {
+            "post-event-quiescent", "partial", "unavailable"}:
+        raise ReceiptError("live capture classification is invalid")
+    if receipt["qmp_stop_event"] not in {"observed", "not-observed"}:
+        raise ReceiptError("live capture STOP event state is invalid")
+    commands = qmp_evidence["commands"]
+    events = qmp_evidence["events"]
+    assert isinstance(commands, dict) and isinstance(events, list)
+    for prefix, command in (("qmp_stop", "stop"), ("qmp_status", "query-status")):
+        command_id = receipt[f"{prefix}_command_id"]
+        outcome = receipt[f"{prefix}_outcome"]
+        if command_id == "unavailable":
+            if outcome != "unavailable":
+                raise ReceiptError("live capture unavailable command contradicts outcome")
+            continue
+        observed = commands.get(command_id)
+        if not isinstance(observed, dict) or observed.get("command") != command \
+                or observed.get("outcome") != outcome:
+            raise ReceiptError("live capture command contradicts QMP journal")
+    status_id = receipt["qmp_status_command_id"]
+    observed_status = None
+    if status_id != "unavailable":
+        status_command = commands[status_id]
+        assert isinstance(status_command, dict)
+        value = status_command.get("value")
+        if isinstance(value, dict):
+            observed_status = value.get("status")
+    expected_status = observed_status if isinstance(observed_status, str) else "unavailable"
+    if receipt["qmp_status"] != expected_status \
+            or receipt["qmp_stop_event"] != (
+                "observed" if "STOP" in events else "not-observed"):
+        raise ReceiptError("live capture state contradicts QMP journal")
+    expected_capture = "post-event-quiescent" \
+        if receipt["qmp_status_outcome"] == "accepted" \
+        and receipt["qmp_status"] == "paused" else "partial"
+    if receipt["qmp_stop_command_id"] == "unavailable" \
+            and receipt["qmp_status_command_id"] == "unavailable":
+        expected_capture = "unavailable"
+    if receipt["host_capture"] != expected_capture:
+        raise ReceiptError("live capture classification contradicts QMP state")
+
+
+def _validate_gdb_batch_receipt(
+    receipt_dir: Path, receipt: dict[str, object],
+) -> None:
+    fields = {
+        "gdb_batch_status", "gdb_batch_reason", "gdb_batch_exit_status",
+        "gdb_batch_threads", "gdb_batch_sha256",
+    }
+    present = fields & receipt.keys()
+    if not present:
+        return
+    if present != fields:
+        raise ReceiptError("GDB batch receipt binding is incomplete")
+    status = receipt["gdb_batch_status"]
+    if status not in {"complete", "partial", "unavailable"}:
+        raise ReceiptError("GDB batch status is invalid")
+    log = receipt_dir / "gdb-batch.log"
+    digest = receipt["gdb_batch_sha256"]
+    if status == "unavailable":
+        if digest != "unavailable" or log.is_file() \
+                or receipt.get("host_capture") == "post-event-quiescent" \
+                and receipt["gdb_batch_reason"] == "not-attempted":
+            raise ReceiptError("unavailable GDB batch receipt contradicts evidence")
+        return
+    if receipt.get("host_capture") != "post-event-quiescent" \
+            or not log.is_file() or not isinstance(digest, str) \
+            or not re.fullmatch(r"[0-9a-f]{64}", digest) \
+            or sha256_file(log) != digest:
+        raise ReceiptError("GDB batch evidence identity mismatch")
+    threads = receipt["gdb_batch_threads"]
+    if not isinstance(threads, str) or not threads.isdigit():
+        raise ReceiptError("GDB batch thread count is invalid")
+    expected_threads = receipt.get("qemu_smp")
+    if status == "complete" and (
+            receipt["gdb_batch_exit_status"] != "0"
+            or not isinstance(expected_threads, str) or not expected_threads.isdigit()
+            or int(threads) != int(expected_threads)):
+        raise ReceiptError("complete GDB batch has no all-vCPU register evidence")
+
+
+def _host_register_summary(
+    receipt_dir: Path, receipt: dict[str, object],
+) -> dict[str, object]:
+    status = receipt.get("gdb_batch_status", "unavailable")
+    log = receipt_dir / "gdb-batch.log"
+    return {
+        "status": status,
+        "reason": receipt.get("gdb_batch_reason", "not-attempted"),
+        "exit_status": receipt.get("gdb_batch_exit_status", "unavailable"),
+        "threads": receipt.get("gdb_batch_threads", "unavailable"),
+        "path": str(log) if log.is_file() else None,
+        "sha256": receipt.get("gdb_batch_sha256") if log.is_file() else None,
+        "consistency": "post-event-quiescent" if status in {"complete", "partial"}
+        else "unavailable",
+    }
 
 
 def _validate_attempt_journal(
@@ -624,7 +770,7 @@ def _validate_attempt_journal(
 def _diagnostic_intent_summary(
     receipt_dir: Path,
     intent: dict[str, object] | None,
-    qmp_outcome: str | None,
+    qmp_evidence: dict[str, object],
 ) -> dict[str, object]:
     if intent is None:
         return {"status": "not-issued"}
@@ -645,11 +791,11 @@ def _diagnostic_intent_summary(
         "diagnostic_token": intent["diagnostic_token"],
         "qmp_command_id": intent["qmp_command_id"],
         "serial_offset": intent_offset,
-        "qmp_outcome": qmp_outcome or "unavailable",
+        "qmp_outcome": qmp_evidence.get("diagnostic_outcome") or "unavailable",
         "terminal_begin_offset": terminal_offset,
         "ordering": ordering,
         "correlation": "qmp-associated"
-        if qmp_outcome == "accepted" \
+        if qmp_evidence.get("diagnostic_outcome") == "accepted" \
         and ordering == "at-or-after-pre-command-observation"
         else "unproven",
     }

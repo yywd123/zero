@@ -27,8 +27,10 @@ def evaluate(
     profile: str,
     qemu_smp: int,
 ) -> dict[str, int | str]:
+    dump = decode_dump(serial_path.read_bytes())
+    _validate_boot_messages(dump, qemu_smp)
     return evaluate_text(
-        serial_path.read_text(encoding="utf-8", errors="replace"),
+        _ring_text(dump),
         qemu_status=qemu_status,
         expected_test_count=expected_test_count,
         iterations=iterations,
@@ -51,16 +53,7 @@ def evaluate_text(
     qemu_smp: int,
 ) -> dict[str, int | str]:
     lines = [_strip_prefix(line) for line in text.splitlines()]
-    if sum(line.startswith("boot_dump.v1 guest.begin ") for line in lines) != 1 \
-            or sum(line == "boot_dump.v1 guest.end" for line in lines) != 1:
-        raise OracleError("requires one complete guest boot dump")
-    topology = [line for line in lines if line.startswith("boot_dump.v1 guest.topology ")]
-    if len(topology) != 1:
-        raise OracleError("requires exactly one guest topology record")
-    fields = _scalar_fields(topology[0].split()[2:])
-    if int(fields.get("described_cpus", "-1")) != qemu_smp \
-            or int(fields.get("started_cpus", "-1")) != qemu_smp:
-        raise OracleError("guest topology does not match requested SMP")
+    del qemu_smp
     if qemu_status != 1:
         raise OracleError(f"unexpected debug-exit status={qemu_status}, expected 1")
     completions = [line for line in lines if line.startswith("test: complete ")]
@@ -211,6 +204,35 @@ def _ring_text(dump: dict[str, object]) -> str:
     if len(rings) != 1 or not isinstance(rings[0].get("payload"), bytes):
         raise OracleError("terminal dump has no unique decoded ring")
     return rings[0]["payload"].decode("utf-8", errors="replace")
+
+
+def _validate_boot_messages(dump: dict[str, object], qemu_smp: int) -> None:
+    sections = dump.get("sections")
+    if not isinstance(sections, list):
+        raise OracleError("terminal dump has no sections")
+    matches = [section for section in sections
+               if isinstance(section, dict)
+               and section.get("schema") == "zero.dump.messages.v1"]
+    if len(matches) != 1 or not isinstance(matches[0].get("message_records"), list):
+        raise OracleError("terminal dump has no unique decoded message section")
+    records = matches[0]["message_records"]
+    topology = [record for record in records
+                if isinstance(record, dict) and record.get("message") == 0x101]
+    platform = [record for record in records
+                if isinstance(record, dict) and record.get("message") == 0x10c]
+    if len(topology) != 1 or len(platform) != 1:
+        raise OracleError("requires one complete typed guest boot summary")
+    try:
+        described = int(str(topology[0]["arg0"]), 16)
+        started = int(str(topology[0]["arg1"]), 16)
+        platform_values = tuple(int(str(platform[0][f"arg{index}"]), 16)
+                                for index in range(4))
+    except (KeyError, ValueError) as error:
+        raise OracleError("typed guest boot summary is malformed") from error
+    if described != qemu_smp or started != qemu_smp:
+        raise OracleError("guest topology does not match requested SMP")
+    if platform_values[:3] != (1, 1, 4) or platform_values[3] not in (0, 1):
+        raise OracleError("guest platform summary does not match x86_64 UEFI boot")
 
 
 def _terminal_reason(dump: dict[str, object]) -> str:
@@ -430,6 +452,7 @@ def main(argv: list[str] | None = None) -> int:
             print("QEMU fatal UART busy: bounded diagnostic failure, no guest PASS")
             return 0
         dump = decode_dump(data)
+        _validate_boot_messages(dump, arguments.qemu_smp)
         ring_text = _ring_text(dump)
         sys.stdout.write("\nDecoded kernel ring\n===================\n")
         sys.stdout.write(ring_text)

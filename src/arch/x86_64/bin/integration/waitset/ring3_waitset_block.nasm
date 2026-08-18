@@ -1,14 +1,14 @@
 BITS 64
 ORG 0x400000
 
-%define SYSCALL_PROCESS_EXIT 3
-%define SYSCALL_CAP_CLOSE 4
+%define LOCAL_SYSCALL_PROCESS_EXIT 3
+%define LOCAL_SYSCALL_CAP_CLOSE 4
 %define WAITSET_ADD 0x7f000306
 %define WAITSET_DELETE 0x7f000307
 %define WAITSET_WAIT 0x7f000308
 %define WAITSET_RIGHT_CONTROL (1 << 7)
 %define WAITSET_RIGHT_WAIT (1 << 8)
-%define CAP_RIGHT_CLOSE (1 << 5)
+%define LOCAL_CAP_RIGHT_CLOSE (1 << 5)
 %define ENDPOINT_READABLE 1
 
 start:
@@ -71,7 +71,7 @@ start:
 	test rax, rax
 	jnz failed_close
 
-	mov rax, SYSCALL_CAP_CLOSE
+	mov rax, LOCAL_SYSCALL_CAP_CLOSE
 	mov rdi, r15
 	int 0x80
 	test rax, rax
@@ -80,12 +80,12 @@ start:
 	jmp exit
 
 failed_close:
-	mov rax, SYSCALL_CAP_CLOSE
+	mov rax, LOCAL_SYSCALL_CAP_CLOSE
 	mov rdi, r15
 	int 0x80
 failed:
 	mov edi, 109
 exit:
-	mov rax, SYSCALL_PROCESS_EXIT
+	mov rax, LOCAL_SYSCALL_PROCESS_EXIT
 	int 0x80
 	hlt

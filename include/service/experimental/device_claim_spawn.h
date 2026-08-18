@@ -3,6 +3,8 @@
 #include <stdbool.h>
 #include <stdint.h>
 
+/* Package-internal Spawn/Device composition API; not independently versioned. */
+
 typedef struct device_claim_spawn_outputs {
 	uint64_t bundle;
 	uint64_t pio;

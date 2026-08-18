@@ -51,7 +51,8 @@ zero_experimental_native_image_parse_wire_v1(const void *image,
 				< ZERO_EXPERIMENTAL_NATIVE_IMAGE_WIRE_V1_HEADER_SIZE
 			|| (table_offset & 7U) != 0)
 		return ZERO_EXPERIMENTAL_NATIVE_IMAGE_BAD_FORMAT;
-	if(count > ZERO_EXPERIMENTAL_NATIVE_IMAGE_MAX_SEGMENTS)
+	if(count > ZERO_EXPERIMENTAL_NATIVE_IMAGE_WIRE_V1_MAX_SEGMENTS
+			|| count > ZERO_EXPERIMENTAL_NATIVE_IMAGE_MAX_SEGMENTS)
 		return ZERO_EXPERIMENTAL_NATIVE_IMAGE_TOO_MANY_SEGMENTS;
 	uint64_t table_size = (uint64_t)count
 		* ZERO_EXPERIMENTAL_NATIVE_IMAGE_WIRE_V1_SEGMENT_RECORD_SIZE;
@@ -74,13 +75,21 @@ zero_experimental_native_image_parse_wire_v1(const void *image,
 		segment->memory_size = read_u64(record + 8);
 		segment->data_offset = read_u64(record + 16);
 		segment->data_size = read_u64(record + 24);
-		segment->protection = read_u32(record + 32);
+		uint32_t wire_protection = read_u32(record + 32);
 		if(read_u32(record + 36) != 0)
 			return ZERO_EXPERIMENTAL_NATIVE_IMAGE_BAD_FORMAT;
-		if(segment->protection != ZERO_EXPERIMENTAL_NATIVE_IMAGE_PROT_R
-				&& segment->protection != ZERO_EXPERIMENTAL_NATIVE_IMAGE_PROT_RW
-				&& segment->protection != ZERO_EXPERIMENTAL_NATIVE_IMAGE_PROT_RX)
-			return ZERO_EXPERIMENTAL_NATIVE_IMAGE_BAD_FORMAT;
+		switch(wire_protection) {
+		case ZERO_EXPERIMENTAL_NATIVE_IMAGE_WIRE_V1_PROT_R:
+			segment->protection = ZERO_EXPERIMENTAL_NATIVE_IMAGE_PROT_R;
+			break;
+		case ZERO_EXPERIMENTAL_NATIVE_IMAGE_WIRE_V1_PROT_RW:
+			segment->protection = ZERO_EXPERIMENTAL_NATIVE_IMAGE_PROT_RW;
+			break;
+		case ZERO_EXPERIMENTAL_NATIVE_IMAGE_WIRE_V1_PROT_RX:
+			segment->protection = ZERO_EXPERIMENTAL_NATIVE_IMAGE_PROT_RX;
+			break;
+		default: return ZERO_EXPERIMENTAL_NATIVE_IMAGE_BAD_FORMAT;
+		}
 		if(segment->memory_size == 0
 				|| (segment->virtual_address & (policy->page_size - 1)) != 0
 				|| (segment->memory_size & (policy->page_size - 1)) != 0

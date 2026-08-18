@@ -32,19 +32,19 @@ static void make_image(uint8_t image[512]) {
 	put_u64(record + 8, 0x1000);
 	put_u64(record + 16, 160);
 	put_u64(record + 24, 64);
-	put_u32(record + 32, ZERO_EXPERIMENTAL_NATIVE_IMAGE_PROT_RX);
+	put_u32(record + 32, ZERO_EXPERIMENTAL_NATIVE_IMAGE_WIRE_V1_PROT_RX);
 	record += ZERO_EXPERIMENTAL_NATIVE_IMAGE_WIRE_V1_SEGMENT_RECORD_SIZE;
 	put_u64(record, 0x200000);
 	put_u64(record + 8, 0x1000);
 	put_u64(record + 16, 224);
 	put_u64(record + 24, 32);
-	put_u32(record + 32, ZERO_EXPERIMENTAL_NATIVE_IMAGE_PROT_R);
+	put_u32(record + 32, ZERO_EXPERIMENTAL_NATIVE_IMAGE_WIRE_V1_PROT_R);
 	record += ZERO_EXPERIMENTAL_NATIVE_IMAGE_WIRE_V1_SEGMENT_RECORD_SIZE;
 	put_u64(record, 0x300000);
 	put_u64(record + 8, 0x2000);
 	put_u64(record + 16, 256);
 	put_u64(record + 24, 64);
-	put_u32(record + 32, ZERO_EXPERIMENTAL_NATIVE_IMAGE_PROT_RW);
+	put_u32(record + 32, ZERO_EXPERIMENTAL_NATIVE_IMAGE_WIRE_V1_PROT_RW);
 }
 
 bool native_image_wire_v1_test(void) {
@@ -61,6 +61,10 @@ bool native_image_wire_v1_test(void) {
 	TEST_CHECK(parsed.segment_count == 3 && parsed.entry_point == 0x100010
 		&& parsed.segments[0].protection
 			== ZERO_EXPERIMENTAL_NATIVE_IMAGE_PROT_RX
+		&& parsed.segments[1].protection
+			== ZERO_EXPERIMENTAL_NATIVE_IMAGE_PROT_R
+		&& parsed.segments[2].protection
+			== ZERO_EXPERIMENTAL_NATIVE_IMAGE_PROT_RW
 		&& parsed.segments[2].memory_size == 0x2000);
 
 	uint8_t bad[512];
@@ -70,7 +74,7 @@ bool native_image_wire_v1_test(void) {
 		sizeof(bad), &policy, &parsed)
 		== ZERO_EXPERIMENTAL_NATIVE_IMAGE_NOT_SUPPORTED);
 	memcpy(bad, image, sizeof(bad));
-	put_u32(bad + 24, ZERO_EXPERIMENTAL_NATIVE_IMAGE_MAX_SEGMENTS + 1);
+	put_u32(bad + 24, ZERO_EXPERIMENTAL_NATIVE_IMAGE_WIRE_V1_MAX_SEGMENTS + 1);
 	TEST_CHECK(zero_experimental_native_image_parse_wire_v1(bad,
 		sizeof(bad), &policy, &parsed)
 		== ZERO_EXPERIMENTAL_NATIVE_IMAGE_TOO_MANY_SEGMENTS);

@@ -1,5 +1,6 @@
 #pragma once
 
+#include <service/experimental/registry_api.h>
 #include <service/experimental/registry.h>
 
 enum registry_worker_result {

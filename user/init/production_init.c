@@ -19,10 +19,10 @@
 #define CHILD_DESCRIPTOR_VADDR 0x0000000000600000ULL
 #define CHILD_LOADER_STAGING_VADDR 0x0000000000610000ULL
 #define CHILD_STACK_BASE 0x00007fffffdfc000ULL
-#define REGISTRY_ARENA_VADDR 0x0000000000700000ULL
-#define REGISTRY_ARENA_PAGES 32ULL
+#define PRODUCTION_REGISTRY_ARENA_VADDR 0x0000000000700000ULL
+#define PRODUCTION_REGISTRY_ARENA_PAGES 32ULL
 #define COM2_SERVICE_VADDR \
-	(REGISTRY_ARENA_VADDR + (REGISTRY_ARENA_PAGES - 1) * ZERO_PAGE_SIZE)
+	(PRODUCTION_REGISTRY_ARENA_VADDR + (PRODUCTION_REGISTRY_ARENA_PAGES - 1) * ZERO_PAGE_SIZE)
 #define ACTOR_DESCRIPTOR_BUILD 0x0000000000880000ULL
 #define ACTOR_DESCRIPTOR_SCRATCH_BASE 0x0000000000890000ULL
 
@@ -116,6 +116,14 @@ struct production_state {
 	uint64_t com2_registry_generation;
 	production_com2_service_t *com2_service;
 	production_child_t com2_stale_client;
+	zero_experimental_device_identity_t com2_active_claim_identity;
+	zero_experimental_device_identity_t com2_released_claim_identity;
+	uint64_t com2_active_process_identity;
+	uint64_t com2_released_process_identity;
+	uint32_t com2_active_incarnation;
+	uint32_t com2_released_incarnation;
+	uint32_t com2_owner_death_terminal_count;
+	uint32_t com2_owner_death_cleanup_count;
 	uint32_t adapter_inject_hits;
 #endif
 	uint64_t service_waitset;
@@ -210,8 +218,8 @@ static_assert(sizeof(device_driver_status_t) == 64);
 #endif
 
 static_assert(sizeof(production_state_t)
-	<= (REGISTRY_ARENA_PAGES - 1) * ZERO_PAGE_SIZE);
-static_assert(REGISTRY_ARENA_VADDR + REGISTRY_ARENA_PAGES * ZERO_PAGE_SIZE
+	<= (PRODUCTION_REGISTRY_ARENA_PAGES - 1) * ZERO_PAGE_SIZE);
+static_assert(PRODUCTION_REGISTRY_ARENA_VADDR + PRODUCTION_REGISTRY_ARENA_PAGES * ZERO_PAGE_SIZE
 	<= ACTOR_DESCRIPTOR_BUILD);
 static_assert(ACTOR_DESCRIPTOR_BUILD + ZERO_PAGE_SIZE
 	<= ACTOR_DESCRIPTOR_SCRATCH_BASE);
@@ -426,7 +434,7 @@ static int child_spawn(production_state_t *state, production_child_t *child,
 	};
 	zero_experimental_registry_child_bootstrap_t bootstrap = {
 		.magic = ZERO_EXPERIMENTAL_REGISTRY_CHILD_BOOTSTRAP_MAGIC,
-		.version = 1,
+		.version = ZERO_EXPERIMENTAL_REGISTRY_CHILD_BOOTSTRAP_VERSION,
 		.role = role,
 		.descriptor_token = child->descriptor_token,
 		.expected_generation = role == ZERO_EXPERIMENTAL_REGISTRY_CHILD_ROLE_PROVIDER
@@ -948,7 +956,7 @@ static void build_child_image(production_state_t *state) {
 	((uint64_t *)record)[1] = ZERO_PAGE_SIZE;
 	((uint64_t *)record)[2] = data_offset;
 	((uint64_t *)record)[3] = child_size;
-	((uint32_t *)record)[8] = ZERO_EXPERIMENTAL_NATIVE_IMAGE_PROT_RX;
+	((uint32_t *)record)[8] = ZERO_EXPERIMENTAL_NATIVE_IMAGE_WIRE_V1_PROT_RX;
 	memcpy(wire + data_offset, production_registry_child_start, child_size);
 	state->child_wire_size = data_offset + child_size;
 	zero_experimental_native_image_policy_t policy = {
@@ -1424,7 +1432,8 @@ static int device_com2_claim_commit(void *opaque, uint64_t proposal) {
 
 static int device_com2_receipt_wait(void *opaque, uint64_t receipt,
 		uint32_t expected) {
-	(void)opaque;
+	device_com2_spawn_context_t *context = opaque;
+	production_state_t *state = context->state;
 	zero_experimental_device_receipt_status_record_t status;
 	int64_t result = zero_experimental_device_receipt_state_read(receipt,
 		&status, sizeof(status), 0);
@@ -1444,6 +1453,49 @@ static int device_com2_receipt_wait(void *opaque, uint64_t receipt,
 	if(expected == ZERO_EXPERIMENTAL_DEVICE_RECEIPT_COMMITTED
 			&& (status.commit_errno != 0 || (status.claim_identity.low == 0
 				&& status.claim_identity.high == 0))) return -SYSCALL_EIO;
+	if(expected == ZERO_EXPERIMENTAL_DEVICE_RECEIPT_COMMITTED) {
+		if(state->com2_active_claim_identity.low != 0
+				|| state->com2_active_claim_identity.high != 0) {
+			if(!device_identity_equal(state->com2_active_claim_identity,
+					status.claim_identity)
+					|| state->com2_active_process_identity
+						!= context->child->process_identity
+					|| state->com2_active_incarnation
+						!= state->com2_service->token.incarnation)
+				return -SYSCALL_EIO;
+			return 0;
+		}
+		if(state->com2_owner_death_terminal_count != 0
+				&& (device_identity_equal(state->com2_released_claim_identity,
+						status.claim_identity)
+					|| state->com2_released_process_identity
+						== context->child->process_identity
+					|| state->com2_released_incarnation
+						== state->com2_service->token.incarnation))
+			return -SYSCALL_EIO;
+		state->com2_active_claim_identity = status.claim_identity;
+		state->com2_active_process_identity = context->child->process_identity;
+		state->com2_active_incarnation = state->com2_service->token.incarnation;
+	}
+	if(expected == ZERO_EXPERIMENTAL_DEVICE_RECEIPT_TERMINAL_RELEASED) {
+		if(status.cleanup_errno != 0 || status.revoke_reason == 0
+				|| !device_identity_equal(state->com2_active_claim_identity,
+					status.claim_identity)
+				|| state->com2_active_process_identity
+					!= context->child->process_identity
+				|| state->com2_active_incarnation
+					!= state->com2_service->token.incarnation)
+			return -SYSCALL_EIO;
+		state->com2_released_claim_identity = status.claim_identity;
+		state->com2_released_process_identity
+			= state->com2_active_process_identity;
+		state->com2_released_incarnation = state->com2_active_incarnation;
+		state->com2_active_claim_identity
+			= (zero_experimental_device_identity_t){0};
+		state->com2_active_process_identity = 0;
+		state->com2_active_incarnation = 0;
+		state->com2_owner_death_terminal_count++;
+	}
 	return 0;
 }
 
@@ -1500,7 +1552,8 @@ static int production_com2_reconcile(production_state_t *state,
 	int error = service_waitset_unbind(state, PRODUCTION_SUPERVISOR_SLOT_COM2,
 		&service->endpoint_bound, &service->process_bound);
 	if(error != 0) return error;
-	if(service->context.claim.ownership_transferred)
+	bool owner_dead = service->context.claim.ownership_transferred;
+	if(owner_dead)
 		error = device_claim_spawn_owner_dead_cleanup_step(
 			&service->context.claim, &device_com2_claim_ops, &service->context,
 			request->process_identity);
@@ -1510,6 +1563,18 @@ static int production_com2_reconcile(production_state_t *state,
 	if(error == DEVICE_CLAIM_SPAWN_PENDING)
 		return SUPERVISOR_RUNTIME_OP_IDLE;
 	if(error != 0) return error;
+	if(owner_dead && (service->context.claim.stage != DEVICE_CLAIM_SPAWN_IDLE
+			|| service->context.claim.status_memory != 0
+			|| service->context.claim.receipt != 0
+			|| service->context.claim.control != 0
+			|| service->context.claim.status_mapped
+			|| service->context.claim.ownership_transferred
+			|| service->child.status_memory != 0 || service->child.receipt != 0
+			|| service->child.control != 0
+			|| state->com2_owner_death_cleanup_count
+				!= state->com2_owner_death_terminal_count - 1))
+		return -SYSCALL_EIO;
+	if(owner_dead) state->com2_owner_death_cleanup_count++;
 	if(service->view.handle != 0) {
 		error = (int)zero_cap_close(service->view.handle);
 		if(error != 0) return error;
@@ -2032,6 +2097,19 @@ static void production_experimental_com2_supervised(production_state_t *state) {
 	supervisor_poll_until(state, PRODUCTION_SUPERVISOR_SLOT_COM2,
 		SUPERVISOR_RUNTIME_RUNNING_UNPUBLISHED);
 	production_com2_activate_until_published(state);
+	if(state->com2_owner_death_terminal_count != 2
+			|| state->com2_owner_death_cleanup_count != 2
+			|| state->com2_active_process_identity
+				!= state->com2_service->child.process_identity
+			|| state->com2_active_incarnation
+				!= state->com2_service->token.incarnation
+			|| (state->com2_active_claim_identity.low == 0
+				&& state->com2_active_claim_identity.high == 0)) fail(0x182);
+	static const char recovery_marker[] =
+		"zero: production experimental COM2 owner-death recovery verified\n";
+	if(zero_syscall6(SYSCALL_DEBUG_WRITE, (uintptr_t)recovery_marker,
+			sizeof(recovery_marker) - 1, 0, 0, 0, 0)
+			!= (int64_t)(sizeof(recovery_marker) - 1)) fail(0x183);
 }
 
 #endif
@@ -2040,13 +2118,13 @@ __attribute__((noreturn)) void init_main(
 		const zero_experimental_construction_production_bootstrap_t *block,
 		size_t size) {
 	if(!bootstrap_valid(block, size)) fail(1);
-	uint64_t arena_size = REGISTRY_ARENA_PAGES * ZERO_PAGE_SIZE;
+	uint64_t arena_size = PRODUCTION_REGISTRY_ARENA_PAGES * ZERO_PAGE_SIZE;
 	int64_t arena = zero_memory_create(arena_size,
 		CAP_RIGHT_MEMORY_MAP | CAP_RIGHT_CLOSE, 0);
-	if(arena < 0 || zero_memory_map((uint64_t)arena, REGISTRY_ARENA_VADDR,
+	if(arena < 0 || zero_memory_map((uint64_t)arena, PRODUCTION_REGISTRY_ARENA_VADDR,
 			MEMORY_PROT_READ | MEMORY_PROT_WRITE) != 0) fail(2);
 	if(zero_cap_close((uint64_t)arena) != 0) fail(3);
-	production_state_t *state = (void *)REGISTRY_ARENA_VADDR;
+	production_state_t *state = (void *)PRODUCTION_REGISTRY_ARENA_VADDR;
 	memset(state, 0, sizeof(*state));
 	state->root_resource_domain = block->root_resource_domain;
 	state->boot_timestamp_ns = block->boot_timestamp_ns;

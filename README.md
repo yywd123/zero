@@ -40,7 +40,8 @@ Zero 采用一种以代码、文档和验证相互约束的开发方式。AI 会
 
 - 当前实现和验证状态：[`doc/status/current.md`](doc/status/current.md)
 - 文档层次和权威来源：[`doc/README.md`](doc/README.md)
-- 长期架构与路线：[`doc/roadmap/README.md`](doc/roadmap/README.md)
+- 整体内核架构与裁决层：[`doc/architecture/README.md`](doc/architecture/README.md)
+- 专题设计与阶段路线：[`doc/roadmap/README.md`](doc/roadmap/README.md)
 - ABI 生命周期与实验性接口：[`doc/abi/README.md`](doc/abi/README.md)
 - 实现契约：[`doc/implementation/README.md`](doc/implementation/README.md)
 - 构建、产物和硬件边界：[`doc/gates/README.md`](doc/gates/README.md)

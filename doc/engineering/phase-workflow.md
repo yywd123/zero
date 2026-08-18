@@ -1,5 +1,10 @@
 # 阶段推进工作流程
 
+KARCH-011同步修订状态：`PROPOSED; EFFECTIVE ONLY WITH KARCH-011 FINAL CONFIRMATION`
+
+条件边界：最终确认前，既有阶段工程流程及其成熟度规则继续有效；只有`KARCH-011稳定分叉流程同步候选`枚举的精确条款替代不生效。
+精确原子采用/取代集合见`doc/architecture/kernel-architecture.md`第11节矩阵。
+
 本文定义 Zero 后续每个实施阶段的标准工程流程。目标是让架构决策、用户 ABI、公共头文件、
 具体实现和验证证据按固定顺序推进，避免先写实现再倒推接口，或让代码悄悄偏离已确认设计。
 
@@ -553,3 +558,30 @@ Test adapter必须整组启用，不能分别探测allocator、free、lock和rel
 
 发生冲突时，先区分设计、已冻结 ABI、当前实现和验证事实属于哪一层，再按 roadmap 的决策状态
 和最新 Gate 修正文档；不能简单以篇幅更长或文件更旧者优先。
+
+## KARCH-011稳定分叉流程同步候选
+
+状态：`PROPOSED; EFFECTIVE ONLY WITH KARCH-011 FINAL CONFIRMATION`
+
+- KARCH-011最终确认时只取代下列当前树条款及其连续句，不按模糊主题扩大范围：开篇“原生 ABI 的 experimental/stable 成熟度、破坏性
+  重置、promotion 和持久化规则”；第1节“前一阶段接口属于 experimental 还是已经显式 promotion 的 stable ABI”以及从“软件/QEMU Gate、
+  milestone snapshot和正式硬件发布是三个不同边界”至“ABI promotion 是第四个独立边界”的两段；第2.3节“审查者不得自行宣称Phase或
+  promotion Gate通过”；第3节清单中的“稳定 enum”“稳定 errno”“ABI maturity、experimental epoch 或 stable promotion 状态”以及从
+  “已交付外部消费者”至“允许删除并重新分配”的编号复用规则；第4节保留“只有精确 API/ABI 文档完成 review 后，才修改用户可见公共头文件”、
+  “推荐顺序”及编号列表结构，只取代从“尚未 promotion 的接口进入”至“experimental header”的命名空间条款，以及从“公共头文件冻结”至
+  “项目负责人显式批准”的成熟度条款；编号列表中的“稳定 errno”和“flags 和稳定 enum”分别替换为“显式 errno”和“flags 和显式外部编码
+  enum”，要求/退出条件中的“stable 变更确认旧 ABI 没有变化”“稳定未实现结果”“stable syscall、rights、object type 和 descriptor数值
+  不变”按新稳定分叉模型替换；第6节“只有完成 doc/abi/lifecycle.md promotion Gate 才能标为 stable”；
+  第7节“把 milestone snapshot 或 public header
+  presence 当作 ABI promotion”；第8节关于checkpoint“不自动代表 stable”和lifecycle作为“promotion事实源”的两项。其余阶段工程、审查、
+  Gate和文档职责条款继续有效。
+- 所有新接口始终先在实验主线完成设计、公开声明、实现和验证。建立稳定分叉时，从一个精确实验契约修订创建新的稳定身份和带不可变
+  目录版本标签的基线目录；新增可观察语义创建新身份，不在同一身份下递增版本。原实验身份和公开声明不迁移、不删除，继续在实验主线演进。
+- 稳定基线目录最低保存职责与接口契约、公开声明、符合性测试和发布清单。具体实现可以共享、复制、独立维护或重写；工程流程不得要求
+  通过复制实现来证明稳定，也不得让实现目录决定稳定身份。
+- 同一稳定基线只允许保持可观察行为不变的澄清、缺陷修复、测试加强和实现替换。新增编号、字段、功能、结果或其他可观察语义必须创建
+  新的稳定基线；无法安全保持旧语义时执行安全撤回。
+- 实验编号、权限位或对象类型只有在审计证明不存在稳定基线、治理偏差、仓库外分发或独立升级消费方和持久数据，且旧构建工件与进程会被
+  接口纪元验证拒绝时才能复用；证明缺失时永久占位或分配新编号，不能只依据“没有外部消费者”。
+- 阶段退出、公共头文件冻结、验证关卡通过和里程碑快照都不会自动建立稳定分叉。只有`doc/abi/lifecycle.md`中的独立稳定分叉记录及维护者
+  批准才能建立兼容义务。

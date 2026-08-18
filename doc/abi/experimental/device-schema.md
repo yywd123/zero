@@ -57,7 +57,8 @@ allocation和hard limit是experimental epoch 1事实；实现与header不支持�
 | 25 | claim IRQ resource | active |
 | 26 | claim PIO resource | active |
 
-Object type `8..14` are retired Device V1 tombstones and are not reusable.
+Object type `8..14` are retired Device V1 allocations and are not reused by the current tree. Permanent tombstone status remains conditional on KARCH-011 final
+confirmation or another explicit current-effective decision.
 
 ### 0.3 Record Type
 

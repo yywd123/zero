@@ -459,45 +459,130 @@ record = "zero: production lifecycle verified"
 match_policy = "equals"
 match_data = 1
 
-[debug.production-efi-ready-smoke.conditions.vtd_capability_only]
+[debug.production-efi-ready-smoke.conditions.structured_kernel_enter]
 source = "fatal.dump"
-parser = "dump-text.v1"
-section = "zero.dump.ring.v1"
-record = "guest.iommu implementation=capability-only"
-match_policy = "greater-than"
-match_data = 0
+parser = "diagnostic-record.v1"
+event = "BOOT_KERNEL_ENTER"
+status = 0
+match_policy = "equals"
+match_data = 1
 
-[debug.production-efi-ready-smoke.conditions.vtd_translation_disabled]
+[debug.production-efi-ready-smoke.conditions.structured_init_begin]
 source = "fatal.dump"
-parser = "dump-text.v1"
-section = "zero.dump.ring.v1"
-record = "translation=disabled"
-match_policy = "greater-than"
-match_data = 0
+parser = "diagnostic-record.v1"
+event = "PRODUCTION_INIT_BEGIN"
+status = 0
+match_policy = "equals"
+match_data = 1
 
-[debug.production-efi-ready-smoke.conditions.vtd_plan_ready]
+[debug.production-efi-ready-smoke.conditions.structured_ready]
 source = "fatal.dump"
-parser = "dump-text.v1"
-section = "zero.dump.ring.v1"
-record = "guest.vtd_plan state=ready"
-match_policy = "greater-than"
-match_data = 0
+parser = "diagnostic-record.v1"
+event = "PRODUCTION_READY"
+status = 0
+match_policy = "equals"
+match_data = 1
 
-[debug.production-efi-ready-smoke.conditions.vtd_unit]
+[debug.production-efi-ready-smoke.conditions.structured_memory_summary]
 source = "fatal.dump"
-parser = "dump-text.v1"
-section = "zero.dump.ring.v1"
-record = "guest.vtd_unit index=0"
-match_policy = "greater-than"
-match_data = 0
+parser = "message-record.v1"
+message = "BOOT_MEMORY_SUMMARY"
+source_id = 1
+arg1 = 4096
+arg3 = 0
+match_policy = "equals"
+match_data = 1
 
-[debug.production-efi-ready-smoke.conditions.vtd_cache]
+[debug.production-efi-ready-smoke.conditions.structured_topology_summary]
 source = "fatal.dump"
-parser = "dump-text.v1"
-section = "zero.dump.ring.v1"
-record = "guest.cache line_bytes="
-match_policy = "greater-than"
-match_data = 0
+parser = "message-record.v1"
+message = "BOOT_TOPOLOGY_SUMMARY"
+source_id = 1
+flags_none = 4294967295
+match_policy = "equals"
+match_data = 1
+
+[debug.production-efi-ready-smoke.conditions.structured_cache_summary]
+source = "fatal.dump"
+parser = "message-record.v1"
+message = "BOOT_CACHE_SUMMARY"
+source_id = 1
+flags_none = 4294967295
+arg2 = 1
+arg3 = 0
+match_policy = "equals"
+match_data = 1
+
+[debug.production-efi-ready-smoke.conditions.structured_pci_summary]
+source = "fatal.dump"
+parser = "message-record.v1"
+message = "BOOT_PCI_SUMMARY"
+source_id = 1
+flags_none = 4294967295
+arg2 = 32
+match_policy = "equals"
+match_data = 1
+
+[debug.production-efi-ready-smoke.conditions.structured_acpi_summary]
+source = "fatal.dump"
+parser = "message-record.v1"
+message = "BOOT_ACPI_TABLE_SUMMARY"
+source_id = 1
+flags_none = 4294967295
+arg2 = 31
+arg3 = 0
+match_policy = "equals"
+match_data = 1
+
+[debug.production-efi-ready-smoke.conditions.structured_platform_summary]
+source = "fatal.dump"
+parser = "message-record.v1"
+message = "BOOT_PLATFORM_SUMMARY"
+source_id = 1
+flags_none = 4294967295
+arg0 = 1
+arg1 = 1
+arg2 = 4
+match_policy = "equals"
+match_data = 1
+
+[debug.production-efi-ready-smoke.conditions.structured_dmar_summary]
+source = "fatal.dump"
+parser = "message-record.v1"
+message = "BOOT_DMAR_SUMMARY"
+source_id = 1
+arg2 = 1
+match_policy = "equals"
+match_data = 1
+
+[debug.production-efi-ready-smoke.conditions.structured_iommu_capability]
+source = "fatal.dump"
+parser = "message-record.v1"
+message = "BOOT_IOMMU_SUMMARY"
+arg0 = 3
+arg2 = 1
+arg3 = 1
+match_policy = "equals"
+match_data = 1
+
+[debug.production-efi-ready-smoke.conditions.structured_vtd_plan]
+source = "fatal.dump"
+parser = "message-record.v1"
+message = "BOOT_VTD_PLAN_SUMMARY"
+arg0 = 1
+arg1 = 1
+arg3 = 258
+match_policy = "equals"
+match_data = 1
+
+[debug.production-efi-ready-smoke.conditions.structured_vtd_unit]
+source = "fatal.dump"
+parser = "message-record.v1"
+message = "BOOT_VTD_UNIT_CAPABILITIES"
+arg0 = 0
+arg3 = 0
+match_policy = "equals"
+match_data = 1
 
 [debug.production-device-efi-ready-smoke]
 kind = "production-smoke"
@@ -554,6 +639,14 @@ record = "zero: production experimental COM2 serial service verified"
 match_policy = "equals"
 match_data = 1
 
+[debug.production-device-efi-ready-smoke.conditions.com2_owner_death_recovery]
+source = "fatal.dump"
+parser = "dump-text.v1"
+section = "zero.dump.ring.v1"
+record = "zero: production experimental COM2 owner-death recovery verified"
+match_policy = "equals"
+match_data = 1
+
 [debug.production-device-efi-ready-smoke.conditions.device_catalog]
 source = "fatal.dump"
 parser = "dump-text.v1"
@@ -577,85 +670,113 @@ field = "reason.reason"
 match_policy = "equals"
 match_data = "production-acceptance"
 
-[debug.production-vtd-deny-all-smoke.conditions.dmar_topology]
+[debug.production-vtd-deny-all-smoke.conditions.structured_vtd_active]
 source = "fatal.dump"
-parser = "dump-text.v1"
-section = "zero.dump.ring.v1"
-record = "guest.dmar parsed=1"
-match_policy = "greater-than"
-match_data = 0
+parser = "diagnostic-record.v1"
+event = "VTD_ACTIVE"
+status = 0
+flags_all = 3
+arg0 = 1
+arg1 = 1
+arg2 = 1
+arg3 = 1
+match_policy = "equals"
+match_data = 1
 
-[debug.production-vtd-deny-all-smoke.conditions.deny_all_active]
+[debug.production-vtd-deny-all-smoke.conditions.structured_vtd_not_failed]
 source = "fatal.dump"
-parser = "dump-text.v1"
-section = "zero.dump.ring.v1"
-record = "guest.iommu implementation=deny-all state=active"
-match_policy = "greater-than"
-match_data = 0
-
-[debug.production-vtd-deny-all-smoke.conditions.vtd_unit]
-source = "fatal.dump"
-parser = "dump-text.v1"
-section = "zero.dump.ring.v1"
-record = "guest.vtd_unit index=0"
-match_policy = "greater-than"
-match_data = 0
-
-[debug.production-vtd-deny-all-smoke.conditions.vtd_plan_active]
-source = "fatal.dump"
-parser = "dump-text.v1"
-section = "zero.dump.ring.v1"
-record = "guest.vtd_plan state=active"
-match_policy = "greater-than"
-match_data = 0
-
-[debug.production-vtd-deny-all-smoke.conditions.translation_enabled]
-source = "fatal.dump"
-parser = "dump-text.v1"
-section = "zero.dump.ring.v1"
-record = "translation=enabled"
-match_policy = "greater-than"
-match_data = 0
-
-[debug.production-vtd-deny-all-smoke.conditions.receipt_active]
-source = "fatal.dump"
-parser = "dump-text.v1"
-section = "zero.dump.ring.v1"
-record = "guest.vtd_receipt state=active"
-match_policy = "greater-than"
-match_data = 0
-
-[debug.production-vtd-deny-all-smoke.conditions.fault_ready]
-source = "fatal.dump"
-parser = "dump-text.v1"
-section = "zero.dump.ring.v1"
-record = "fault_attempted=00000001 fault_ready=00000001"
-match_policy = "greater-than"
-match_data = 0
-
-[debug.production-vtd-deny-all-smoke.conditions.commit_masks]
-source = "fatal.dump"
-parser = "dump-text.v1"
-section = "zero.dump.ring.v1"
-record = "root_committed=00000001 root_installed=00000001"
-match_policy = "greater-than"
-match_data = 0
-
-[debug.production-vtd-deny-all-smoke.conditions.te_committed]
-source = "fatal.dump"
-parser = "dump-text.v1"
-section = "zero.dump.ring.v1"
-record = "te_command=00000001 te_first=00000001 te_final=00000001 quarantine=0"
-match_policy = "greater-than"
-match_data = 0
-
-[debug.production-vtd-deny-all-smoke.conditions.no_cross_lane]
-source = "fatal.dump"
-parser = "dump-text.v1"
-section = "zero.dump.ring.v1"
-record = "translation=disabled"
+parser = "diagnostic-record.v1"
+event = "VTD_FAILED"
 match_policy = "equals"
 match_data = 0
+
+[debug.production-vtd-deny-all-smoke.conditions.structured_dmar_summary]
+source = "fatal.dump"
+parser = "message-record.v1"
+message = "BOOT_DMAR_SUMMARY"
+arg2 = 1
+match_policy = "equals"
+match_data = 1
+
+[debug.production-vtd-deny-all-smoke.conditions.structured_iommu_active]
+source = "fatal.dump"
+parser = "message-record.v1"
+message = "BOOT_IOMMU_SUMMARY"
+arg0 = 5
+arg1 = 5
+arg2 = 1
+arg3 = 2
+match_policy = "equals"
+match_data = 1
+
+[debug.production-vtd-deny-all-smoke.conditions.structured_vtd_plan]
+source = "fatal.dump"
+parser = "message-record.v1"
+message = "BOOT_VTD_PLAN_SUMMARY"
+arg0 = 2
+arg1 = 1
+arg3 = 258
+match_policy = "equals"
+match_data = 1
+
+[debug.production-vtd-deny-all-smoke.conditions.structured_vtd_unit]
+source = "fatal.dump"
+parser = "message-record.v1"
+message = "BOOT_VTD_UNIT_CAPABILITIES"
+arg0 = 0
+arg3 = 1
+match_policy = "equals"
+match_data = 1
+
+[debug.production-vtd-deny-all-smoke.conditions.structured_vtd_receipt_root]
+source = "fatal.dump"
+parser = "message-record.v1"
+message = "BOOT_VTD_RECEIPT_ROOT"
+arg0 = 1
+arg1 = 1
+arg2 = 1
+arg3 = 1
+match_policy = "equals"
+match_data = 1
+
+[debug.production-vtd-deny-all-smoke.conditions.structured_vtd_receipt_translation]
+source = "fatal.dump"
+parser = "message-record.v1"
+message = "BOOT_VTD_RECEIPT_TRANSLATION"
+arg0 = 1
+arg1 = 1
+arg2 = 1
+arg3 = 0
+match_policy = "equals"
+match_data = 1
+
+[debug.production-vtd-deny-all-smoke.conditions.structured_vtd_fault_ready]
+source = "fatal.dump"
+parser = "diagnostic-record.v1"
+event = "VTD_FAULT_READY"
+arg0 = 1
+arg1 = 1
+arg2 = 1
+match_policy = "equals"
+match_data = 1
+
+[debug.production-vtd-deny-all-smoke.conditions.structured_vtd_root_committed]
+source = "fatal.dump"
+parser = "diagnostic-record.v1"
+event = "VTD_ROOT_COMMITTED"
+arg0 = 0
+arg1 = 1
+match_policy = "equals"
+match_data = 1
+
+[debug.production-vtd-deny-all-smoke.conditions.structured_vtd_translation_command]
+source = "fatal.dump"
+parser = "diagnostic-record.v1"
+event = "VTD_TRANSLATION_COMMAND"
+arg0 = 0
+arg1 = 1
+match_policy = "equals"
+match_data = 1
 
 [debug.production-init-fail-smoke]
 kind = "production-smoke"

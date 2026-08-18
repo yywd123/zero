@@ -1,5 +1,7 @@
 # 日志与诊断Gate
 
+KARCH-010同步修订状态：`CONFIRMED; EFFECTIVE SINCE 2026-08-18 JOINT PACKAGE FINAL CONFIRMATION`
+
 状态：kernel console及normal logging同步串口路径已删除。普通kernel日志已迁移为ring-only；
 用户态发布路径、最终kernel-log-read ABI及COM1终态转储的完整替代Gate仍未全部闭合。
 
@@ -68,14 +70,23 @@
 - [ ] Artifact/oracle检查：普通PASS、首个FAIL、boot dump和ready marker不依赖正常kernel COM1输出；
       COM1只承载terminal dump，用户态serial和completion evidence是可区分的typed channel。
 
-当前迁移进度：唯一owner、stop-first、远端无串口写入、per-CPU一次性ACK、owner重新初始化
-COM1以及Debug/Release terminal oracle唯一性检查已经实现。Fatal输出已使用独立versioned
-section；panic和普通kernel exception支持已知stack bounds内最多32帧的frame-pointer回溯；
-`cpus.v1`已按APIC ID完整导出最多256个CPU的one-shot crash slot、target/ACK/local状态和全部committed寄存器，
-并与capture/stop严格交叉校验。Emergency serial现使用一次dump-wide 384 KiB wire-byte与2,097,152 poll budget，
-耗尽后latch且后续write不再访问UART；
-当前global byte ring以odd/even commit generation提供无锁一致性检查；terminal dump尽可能输出
-全部可用ring（容量上限32 KiB），真正panic不再为了固定4 KiB预算而缩短证据。
-Writer和fatal reader都以原子byte access访问并发窗口，payload使用hex编码，日志内容不能伪造
-section delimiter。`ring.v1`是内部过渡转储格式，不是未来kernel-log-read ABI。永久UART busy注入与不完整stream
-typed host receipt已在Debug/Release通过；用户态kernel-log-read主线仍未完成，因此替代Gate保持打开。
+当前实现已具备唯一terminal owner、stop-first、per-CPU capture、bounded UART、versioned dump sections和strict typed
+boot/VT-d records。Kernel固定格式boot oracle不再依赖byte ring；当前ring oracle仅剩受限userspace `DEBUG_WRITE` markers及
+integration completion/trigger协议。`ring.v1`仍是内部过渡格式，不是未来kernel-log-read ABI。
+
+本Gate不再阻塞普通内核功能主线。保持打开的项目是userspace observability/kernel-log-read替代路径及Release artifact证据闭合；
+在它们完成前不得promotion日志ABI、删除必要的shadow evidence或把`DEBUG_WRITE`扩展为普通用户日志接口。
+
+## KARCH-010 Gate同步候选
+
+状态：`CONFIRMED; EFFECTIVE SINCE 2026-08-18 JOINT PACKAGE FINAL CONFIRMATION`
+
+- Gate新增验证强制audit准入保留：容量不足时敏感操作确定未提交或进入声明的安全域终态，不能提交后只留下gap。
+- Terminal oracle按owner primary、CPU ownership/capture、正确性phase、outstanding mandatory-audit sequence/range/chain与collector ACK、
+  ring、optional section顺序检查；具体audit record可因总预算截断，但不得声称全部已持久化。每个module独立schema和
+  complete/truncated/corrupt状态，UART budget耗尽时guest end marker可缺失但host receipt必须记录，系统仍进入halt。
+- Gate覆盖capture-before-arbitration、targeted stop不参与owner election、fatal优先未冻结diagnostic、existing-owner reentry和一次性
+  diagnostic授权消费竞态。
+- Production-minimal与authenticated debug/integration披露profile分别验证，terminal时不得升级profile；默认production不泄漏禁止字段。
+- 只有host在durable diagnostic intent前已完整收到并验证typed completion才允许guest PASS；host action、guest evidence、transport和
+  parser verdict必须在receipt中分层，fallback不能制造PASS。Unknown optional module只限制其附加声明，required未知才降级整体verdict。

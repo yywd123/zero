@@ -1,5 +1,7 @@
 # Silent Boot Structured Diagnostics 契约
 
+KARCH-010同步修订状态：`CONFIRMED; EFFECTIVE SINCE 2026-08-18 JOINT PACKAGE FINAL CONFIRMATION`
+
 ## 目标与边界
 
 正常运行期间kernel不初始化或使用COM1。Silent boot诊断不能通过恢复kernel console、轮询普通串口marker或扩大
@@ -82,8 +84,28 @@ end sequence
 - NMI/fatal路径只读，不向normal record ring追加；
 - publication不调用allocator、spinlock、clocksource、formatter、`printk()`或serial。
 
-第一阶段record用于事实型progress。自由文本继续留在现有byte ring；后续迁移为typed formatted-message record，但oracle
-永远不依赖自由文本payload。
+第一阶段record用于事实型progress。自由文本继续留在现有byte ring；固定格式日志逐步迁移为独立typed formatted-message
+record，但oracle永远不依赖自由文本payload。实现位于`src/kernel/debug/`，公共ABI头仍位于`include/kernel/`。
+
+formatted-message ring v1契约：
+
+- 128个固定slot，sequence单调递增并覆盖最旧slot；publisher不等待busy slot，冲突计入`dropped_records`；
+- record固定包含`sequence/message/source/flags/arg0..arg3/integrity`，采用与progress record相同的prepare/commit和完整性模型；
+- snapshot显式报告`first_available_sequence`、实际导出`first_sequence`、`overwritten_records`、missing和truncated；
+- fatal owner最多导出最近64条，message与progress sidecar共享256条record预算，message先保留预算；
+- wire section为`zero.dump.messages.v1`，所有整数均为16位小写hex，Scaffold执行catalog、完整性、sequence和overwrite strict校验；
+- 首个catalog项`BOOT_MEMORY_SUMMARY=0x100`、`source=BOOT(1)`、`flags=0`，参数依次为usable pages、page size、physical
+  address bits和保留零值。
+- `BOOT_TOPOLOGY_SUMMARY=0x101`参数依次为described CPUs、started CPUs、BSP APIC ID和APIC mode（0=xAPIC，1=x2APIC）。
+- `BOOT_CACHE_SUMMARY=0x102`参数依次为cache line bytes、writeback method（0=none、1=CLFLUSH、2=CLFLUSHOPT、3=CLWB）、
+  availability和保留零值。
+- `BOOT_PCI_SUMMARY=0x103`参数依次为发现设备总数、已输出设备数、固定输出上限32和truncated布尔值。
+- `BOOT_ACPI_TABLE_SUMMARY=0x104`参数依次为ACPI table总数、presence bitmask、固定known mask `0x1f`和保留零值；
+  bit 0..4依次表示APIC、FADT、MCFG、DMAR、IVRS。
+- `BOOT_DMAR_SUMMARY=0x105`至`BOOT_VTD_RECEIPT_TRANSLATION=0x10b`覆盖DMAR topology、IOMMU lane、activation plan、
+  每unit identity/capability pair以及deny-all root/translation receipt；decoder执行unit count、连续index、lane和mask交叉校验。
+- `BOOT_PLATFORM_SUMMARY=0x10c`在boot dump完成点发布，参数依次为architecture（1=x86_64）、boot protocol（1=UEFI）、
+  paging levels（4）和PDPE1GB capability布尔值。
 
 ## Boot与VT-d事件
 
@@ -277,5 +299,43 @@ runner interrupted              INTERRUPTED
     Debug/Release `production-deadline-nmi-smoke` profiles通过；receipt固定声明`diagnostic_verdict=no-pass`，
     Host Gate的PASS只证明故障路径有界，intent发布后Debug永久禁止guest PASS。
 8. 增加QMP stop和noninteractive GDB batch；最后逐步迁移全部普通日志到structured records。
+   - 8a/8b已完成：timeout与diagnostic no-dump路径使用one-shot QMP `stop`和non-replay `query-status`确认暂停；确认后通过
+     attempt-private GDB endpoint执行5秒bounded batch capture。Receipt绑定QMP outcome、STOP event、thread count、raw evidence和hash，
+     只声明`post-event-quiescent`。Release focused运行仍受独立`PE relocation block size is invalid` artifact gate阻断。
+   - 8c已完成kernel固定格式oracle迁移：`sidecar.v1`提供progress facts，`messages.v1`以128-slot typed ring导出
+     boot、platform、DMAR和VT-d summaries，fatal最多保留最近64条并与sidecar共享256-record预算。Decoder严格校验catalog、integrity、
+     sequence、overwrite及VT-d跨记录一致性；production与integration不再解析kernel boot text。
+   - 剩余byte-ring oracle仅包括受限userspace `DEBUG_WRITE` acceptance markers及integration completion/trigger协议；panic和production
+     metadata已有独立typed section。它们需要userspace observability或专用schema，不应继续扩张boot message catalog。
+
+## 当前判断
+
+Silent-boot diagnostics已达到支持内核主线开发的稳定边界，不再是Foundation、Device graph或Storage推进的前置阻塞。现在应回归
+内核主线，diagnostics仅按回归需求维护：新增或修改boot/VT-d事实时同步typed record和strict decoder，并持续运行focused QEMU Gate。
+
+以下事项仍需保留为独立收口工作，但不应阻止普通内核功能推进：
+
+- 修复Release PE relocation artifact gate；它阻塞Release证据闭合和promotion，不阻塞Debug/Host主线开发。
+- 冻结userspace observability与attenuated kernel-log-read contract后，替换并删除`SYSCALL_DEBUG_WRITE` marker seam。
+- 为integration completion和动态/bounded collections设计专用schema；不得通过继续分配单行message ID规避协议设计。
 
 每阶段独立验证，不把record migration、fatal owner重构、decoder替换和QMP注入合并为一个不可定位的大改动。
+
+## KARCH-010条件同步候选
+
+状态：`CONFIRMED; EFFECTIVE SINCE 2026-08-18 JOINT PACKAGE FINAL CONFIRMATION`
+
+- Host请求NMI不创造guest授权；只有认证integration/diagnostic/recovery模式预装的一次性terminal授权时，guest才分类diagnostic snapshot。
+  授权绑定入口/CPU集合、profile和nonce。来源不可知，因此指定CPU/阶段首个eligible NMI均消费授权，包括非QMP物理来源；Guest仍只
+  声明architectural NMI entry/origin unknown，snapshot永不产生PASS。
+- Terminal入口先commit本CPU最小capture，再由共同仲裁记录冻结owner/profile/reason和可选授权消费；targeted stop不竞争owner，organic
+  fatal在reason冻结前优先于diagnostic，existing-owner reentry/nested fatal保持同一owner。
+- Dump优先级以terminal ownership及CPU capture/ACK证明先于sidecar/message/ring；这条件取代任何把完整ring提前到CPU证明之前的顺序。
+- 在sidecar/message/ring前增加outstanding mandatory-audit摘要，至少携带未持久化sequence/range/chain、collector ACK边界和
+  complete/truncated状态；预算不足可省略具体audit record，但不能冒充全部已持久化。
+- 现有raw register/address输出须映射到启动时认证的披露profile；production-minimal优先image-relative位置，禁止字段不能因fatal绕过。
+- Guest PASS只在host于durable intent前已完整收到并验证receipt-bound completion时成立；未观测的内部commit先后不作推断。
+- Attempt receipt分别保留host intent/QMP outcome、guest evidence、transport和parser verdict；required schema未知、section截断或
+  ownership unproven稳定降级，unknown optional只限制对应附加声明。Guest end marker在transport耗尽时允许缺失，由host receipt表达。
+- Root policy安装前使用fail-closed minimal profile；profile identity进入envelope，全部section经单一evidence builder过滤，禁止formatter
+  绕过profile直接写terminal sink。

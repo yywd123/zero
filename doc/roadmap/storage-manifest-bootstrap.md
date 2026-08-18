@@ -2,6 +2,8 @@
 
 状态：`CONFIRMED; EFI MANIFEST SLICE AND SUPERVISOR SPAWN IMPLEMENTED; STORAGE MAINLINE ACTIVE`
 
+KARCH-007同步修订状态：`CONFIRMED; EFFECTIVE SINCE 2026-08-18 JOINT PACKAGE FINAL CONFIRMATION`
+
 本专题先解决测试运行参数不应继续生成kernel artifact的问题。它不提前实现完整硬盘VFS、block service、任意文件路径、
 native image filesystem loader或生产环境的测试控制能力。
 
@@ -83,6 +85,17 @@ block device -> VFS/file object -> read-only memory object -> memory slice -> us
 EFI把ESP上的有界bundle作为opaque boot resource交给kernel。Kernel只验证handoff范围、所有权和受bootstrap policy绑定的
 `device_manager` identity，再包装为sealed `memory_object`；bundle/member的签名、密钥域、generation、依赖和profile由
 `device_manager`公共验证路径处理。它不构成通用filesystem、block service或运行期文件读取接口，也不替代AHCI/virtio driver。
+
+## KARCH-007验证职责同步候选
+
+状态：`CONFIRMED; EFFECTIVE SINCE 2026-08-18 JOINT PACKAGE FINAL CONFIRMATION`
+
+- KARCH-007最终确认时，本候选取代上文由`device_manager`统一验证bundle签名、依赖和profile的职责。EFI和storage只提供封印候选
+  transport；首验证器是系统构件信任判断的唯一初始入口，设备管理器只选择驱动候选并消费已验证启动授权。
+- 内核引导执行闭包不包含设备管理器、驱动、block/VFS或完整storage依赖图；只包含首验证器、固定启动描述、根策略描述、候选
+  只读视图和使验证器能请求内核签发有界启动授权的最小能力。
+- EFI候选和storage候选最终复用同一用户态验证接口。包来源、路径或介质不授予执行权；验证成功也只产生绑定精确字节和能力计划
+  的一次性启动授权。
 
 该bundle transport的后续contract必须冻结locator、envelope/member wire、最大长度、物理页所有权、signature/keyring/generation
 policy、candidate到memory_object的转换和失败处理。在此contract冻结并实现前，继续使用embedded bootstrap closure。

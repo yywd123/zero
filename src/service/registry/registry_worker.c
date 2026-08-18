@@ -3,6 +3,15 @@
 
 #include "registry_internal.h"
 
+static uint16_t wire_event_type(registry_event_type_t type) {
+	switch(type) {
+	case REGISTRY_EVENT_ADDED: return ZERO_EXPERIMENTAL_REGISTRY_WIRE_V1_EVENT_ADDED;
+	case REGISTRY_EVENT_REMOVED: return ZERO_EXPERIMENTAL_REGISTRY_WIRE_V1_EVENT_REMOVED;
+	case REGISTRY_EVENT_OVERFLOW: return ZERO_EXPERIMENTAL_REGISTRY_WIRE_V1_EVENT_OVERFLOW;
+	default: return 0;
+	}
+}
+
 int registry_worker_drain_watch(registry_t *registry,
 		uint64_t watch_identity, const registry_worker_backend_t *backend,
 		void *backend_context, uint32_t budget, uint32_t *out_sent) {
@@ -35,7 +44,7 @@ int registry_worker_drain_watch(registry_t *registry,
 			.name_length = event.key.name_length,
 			.generation = event.generation,
 			.sequence = event.sequence,
-			.type = event.type,
+			.type = wire_event_type((registry_event_type_t)event.type),
 			.remove_reason = event.remove_reason,
 			.major = event.major,
 			.minor = event.minor,

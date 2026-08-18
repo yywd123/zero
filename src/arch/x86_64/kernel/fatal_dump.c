@@ -5,6 +5,7 @@
 #include <kernel/boot_nonce.h>
 #include <kernel/diagnostic_record.h>
 #include <kernel/fatal_capture.h>
+#include <kernel/formatted_message_record.h>
 #include <kernel/log.h>
 #include <kernel/meta.h>
 #include <kernel/paging.h>
@@ -17,6 +18,7 @@
 #define FATAL_CPU_RECORD_CAPACITY 256
 #define FATAL_CPU_COMMITTED_WIRE_SIZE 193
 #define FATAL_DIAGNOSTIC_RECORD_LIMIT 256
+#define FATAL_FORMATTED_MESSAGE_RECORD_LIMIT 64
 
 #define FATAL_CPU_FLAG_DIAG_READY BIT(0)
 #define FATAL_CPU_FLAG_TARGETED BIT(1)
@@ -32,6 +34,9 @@ typedef struct fatal_cpu_snapshot {
 
 static char terminal_ring[TERMINAL_RING_CAPACITY] __attribute__((aligned(64)));
 static diagnostic_record_t terminal_diagnostic_records[DIAGNOSTIC_RECORD_CAPACITY]
+	__attribute__((aligned(64)));
+static formatted_message_record_t
+	terminal_formatted_message_records[FATAL_FORMATTED_MESSAGE_RECORD_LIMIT]
 	__attribute__((aligned(64)));
 static fatal_cpu_snapshot_t terminal_cpu_snapshots[FATAL_CPU_RECORD_CAPACITY]
 	__attribute__((aligned(64)));
@@ -391,6 +396,67 @@ static void dump_diagnostic_records(void) {
 		sizeof("zero.dump.sidecar.v1 end\n") - 1);
 }
 
+static void dump_formatted_message_records(void) {
+	size_t capacity = fatal_records_remaining;
+	if(capacity > FATAL_FORMATTED_MESSAGE_RECORD_LIMIT)
+		capacity = FATAL_FORMATTED_MESSAGE_RECORD_LIMIT;
+	formatted_message_record_snapshot_t snapshot =
+		formatted_message_record_snapshot(terminal_formatted_message_records,
+			capacity);
+	fatal_records_remaining -= snapshot.copied_records;
+	char line[512];
+	size_t length = append_text(line, 0, sizeof(line),
+		"zero.dump.messages.v1 begin status=ok capacity=");
+	length = append_hex(line, length, sizeof(line),
+		FORMATTED_MESSAGE_RECORD_CAPACITY);
+	length = append_text(line, length, sizeof(line),
+		" first_available_sequence=");
+	length = append_hex(line, length, sizeof(line),
+		snapshot.first_available_sequence);
+	length = append_text(line, length, sizeof(line), " first_sequence=");
+	length = append_hex(line, length, sizeof(line), snapshot.first_sequence);
+	length = append_text(line, length, sizeof(line), " next_sequence=");
+	length = append_hex(line, length, sizeof(line), snapshot.next_sequence);
+	length = append_text(line, length, sizeof(line), " copied_records=");
+	length = append_hex(line, length, sizeof(line), snapshot.copied_records);
+	length = append_text(line, length, sizeof(line), " missing_records=");
+	length = append_hex(line, length, sizeof(line), snapshot.missing_records);
+	length = append_text(line, length, sizeof(line), " dropped_records=");
+	length = append_hex(line, length, sizeof(line), snapshot.dropped_records);
+	length = append_text(line, length, sizeof(line), " overwritten_records=");
+	length = append_hex(line, length, sizeof(line), snapshot.overwritten_records);
+	length = append_text(line, length, sizeof(line), " truncated=");
+	length = append_hex(line, length, sizeof(line), snapshot.truncated);
+	if(length < sizeof(line)) line[length++] = '\n';
+	early_serial_emergency_write(line, length);
+	for(size_t i = 0; i < snapshot.copied_records; ++i) {
+		const formatted_message_record_t *record =
+			&terminal_formatted_message_records[i];
+		length = append_text(line, 0, sizeof(line),
+			"zero.dump.messages.v1 sequence=");
+		length = append_hex(line, length, sizeof(line), record->sequence);
+		length = append_text(line, length, sizeof(line), " message=");
+		length = append_hex(line, length, sizeof(line), record->message);
+		length = append_text(line, length, sizeof(line), " source=");
+		length = append_hex(line, length, sizeof(line), record->source);
+		length = append_text(line, length, sizeof(line), " flags=");
+		length = append_hex(line, length, sizeof(line), record->flags);
+		for(size_t argument = 0; argument < 4; ++argument) {
+			length = append_text(line, length, sizeof(line), argument == 0
+				? " arg0=" : argument == 1 ? " arg1="
+				: argument == 2 ? " arg2=" : " arg3=");
+			length = append_hex(line, length, sizeof(line),
+				record->arguments[argument]);
+		}
+		length = append_text(line, length, sizeof(line), " integrity=");
+		length = append_hex(line, length, sizeof(line), record->integrity);
+		if(length < sizeof(line)) line[length++] = '\n';
+		early_serial_emergency_write(line, length);
+	}
+	early_serial_emergency_write("zero.dump.messages.v1 end\n",
+		sizeof("zero.dump.messages.v1 end\n") - 1);
+}
+
 static void sort_cpu_snapshots(size_t count) {
 	for(size_t index = 1; index < count; ++index) {
 		fatal_cpu_snapshot_t value = terminal_cpu_snapshots[index];
@@ -548,6 +614,7 @@ void x86_fatal_dump_capture(void) {
 }
 
 void x86_fatal_dump_ring(void) {
+	dump_formatted_message_records();
 	dump_diagnostic_records();
 	dump_ring(terminal_ring, sizeof(terminal_ring));
 }

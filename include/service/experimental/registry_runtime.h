@@ -1,5 +1,6 @@
 #pragma once
 
+#include <service/experimental/registry_api.h>
 #include <service/experimental/registry_worker.h>
 #include <zero/experimental/registry_wire.h>
 #include <zero/runtime.h>

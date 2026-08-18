@@ -100,6 +100,30 @@ def _validate_conditions(profile: str, conditions: object) -> dict[str, object]:
             }[parser]
             if condition["match_policy"] not in allowed:
                 raise ConfigError(f"debug.{profile}.conditions.{condition_id}.match_policy is unsupported")
+        elif parser in {"diagnostic-record.v1", "message-record.v1"}:
+            symbol = "event" if parser == "diagnostic-record.v1" else "message"
+            if not isinstance(condition.get(symbol), str) or not condition[symbol]:
+                raise ConfigError(
+                    f"debug.{profile}.conditions.{condition_id}.{symbol} must be a non-empty string")
+            if condition.get("match_policy") not in {
+                    "equals", "not-equals", "one-of", "none-of",
+                    "greater-than", "less-than"}:
+                raise ConfigError(
+                    f"debug.{profile}.conditions.{condition_id}.match_policy is unsupported")
+            if "match_data" not in condition:
+                raise ConfigError(
+                    f"debug.{profile}.conditions.{condition_id}.match_data is required")
+            numeric_fields = ("status", "flags_all", "flags_none",
+                              "arg0", "arg1", "arg2", "arg3")
+            if parser == "message-record.v1":
+                numeric_fields = ("source_id", "flags_all", "flags_none",
+                                  "arg0", "arg1", "arg2", "arg3")
+            for key in numeric_fields:
+                if key in condition and (
+                        not isinstance(condition[key], int)
+                        or isinstance(condition[key], bool)):
+                    raise ConfigError(
+                        f"debug.{profile}.conditions.{condition_id}.{key} must be an integer")
         else:
             raise ConfigError(f"debug.{profile}.conditions.{condition_id}.parser is unsupported")
         required = condition.get("required", True)

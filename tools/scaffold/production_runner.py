@@ -34,6 +34,110 @@ EXPECTED_OUTCOMES = {
 DIAGNOSTIC_EXPECTED_OUTCOME = "deadline-nmi"
 
 
+def _unavailable_live_capture() -> dict[str, str]:
+    return {
+        "host_capture": "unavailable",
+        "qmp_stop_outcome": "unavailable",
+        "qmp_stop_command_id": "unavailable",
+        "qmp_stop_event": "not-observed",
+        "qmp_status_outcome": "unavailable",
+        "qmp_status_command_id": "unavailable",
+        "qmp_status": "unavailable",
+    }
+
+
+def _unavailable_gdb_capture() -> dict[str, str]:
+    return {
+        "gdb_batch_status": "unavailable",
+        "gdb_batch_reason": "not-attempted",
+        "gdb_batch_exit_status": "unavailable",
+        "gdb_batch_threads": "unavailable",
+        "gdb_batch_sha256": "unavailable",
+    }
+
+
+def _capture_gdb_batch(endpoint: Path, run_dir: Path,
+                       timeout: float = 5.0) -> dict[str, str]:
+    evidence = _unavailable_gdb_capture()
+    gdb = shutil.which(os.environ.get("GDB", "gdb"))
+    if gdb is None:
+        evidence["gdb_batch_reason"] = "gdb-missing"
+        return evidence
+    if not endpoint.exists():
+        evidence["gdb_batch_reason"] = "endpoint-missing"
+        return evidence
+    output_path = run_dir / "gdb-batch.log"
+    argv = [
+        gdb, "-q", "-nx", "--batch",
+        "-ex", "set pagination off",
+        "-ex", "set confirm off",
+        "-ex", "set remotetimeout 2",
+        "-ex", f"target remote {endpoint}",
+        "-ex", "info threads",
+        "-ex", "thread apply all info registers",
+        "-ex", "detach",
+    ]
+    try:
+        result = subprocess.run(
+            argv, cwd=common.REPO_ROOT, stdout=subprocess.PIPE,
+            stderr=subprocess.STDOUT, timeout=timeout, check=False,
+        )
+        output = result.stdout
+        exit_status = str(result.returncode)
+        reason = "completed" if result.returncode == 0 else f"exit-{result.returncode}"
+    except subprocess.TimeoutExpired as error:
+        partial = error.stdout if isinstance(error.stdout, bytes) else b""
+        output = partial + b"\ngdb-batch: timed out\n"
+        exit_status = "timeout"
+        reason = "timeout"
+    except OSError as error:
+        output = f"gdb-batch: launch failed: {error}\n".encode(
+            "utf-8", errors="replace")
+        exit_status = "unavailable"
+        reason = "launch-failed"
+    output_path.write_bytes(output)
+    threads = len(re.findall(
+        rb"(?m)^\s*\*?\s*\d+(?:\.\d+)?\s+Thread\s+", output))
+    status = "complete" if exit_status == "0" and threads > 0 else "partial"
+    evidence.update(
+        gdb_batch_status=status,
+        gdb_batch_reason=reason,
+        gdb_batch_exit_status=exit_status,
+        gdb_batch_threads=str(threads),
+        gdb_batch_sha256=common.sha256_file(output_path),
+    )
+    return evidence
+
+
+def _quiesce_live_vm(session: QmpSession, timeout: float = 1.0) -> dict[str, str]:
+    """Attempt one QMP stop and confirm the resulting state without replaying it."""
+    evidence = _unavailable_live_capture()
+    stop = session.stop(timeout=timeout)
+    evidence.update(
+        host_capture="partial",
+        qmp_stop_outcome=stop.outcome.value,
+        qmp_stop_command_id=stop.id,
+    )
+    if not session.connected:
+        try:
+            session.reconnect(timeout=timeout)
+        except (OSError, QmpError):
+            return evidence
+    status = session.query_status(timeout=timeout)
+    observed = status.value.get("status") if status.accepted \
+        and isinstance(status.value, dict) else None
+    evidence.update(
+        qmp_stop_event="observed" if any(
+            event.get("event") == "STOP" for event in session.events) else "not-observed",
+        qmp_status_outcome=status.outcome.value,
+        qmp_status_command_id=status.id,
+        qmp_status=observed if isinstance(observed, str) else "unavailable",
+    )
+    if status.accepted and observed == "paused":
+        evidence["host_capture"] = "post-event-quiescent"
+    return evidence
+
+
 def _terminal_dump(path: Path) -> dict[str, object] | None:
     if not path.is_file():
         return None
@@ -64,6 +168,35 @@ def _ring_text(dump: dict[str, object]) -> str:
 def _count_text(text: str, marker: str) -> int:
     return sum(1 for line in text.splitlines()
                if re.sub(r"^\[\s*\d+\.\d+\]\s+", "", line.strip()) == marker)
+
+
+def _validate_vtd_messages(dump: dict[str, object], deny_all: bool) -> None:
+    records = _section(dump, "zero.dump.messages.v1").get("message_records")
+    if not isinstance(records, list):
+        raise RuntimeError("production EFI VT-d message records are unavailable")
+    by_message: dict[int, list[dict[str, object]]] = {}
+    for record in records:
+        if not isinstance(record, dict) or not isinstance(record.get("message"), int):
+            raise RuntimeError("production EFI VT-d message record is malformed")
+        by_message.setdefault(record["message"], []).append(record)
+
+    required = {0x102, 0x105, 0x106, 0x107, 0x108, 0x109}
+    if deny_all:
+        required.update((0x10a, 0x10b))
+    if any(message not in by_message for message in required):
+        raise RuntimeError("production EFI VT-d message set is incomplete")
+
+    iommu = by_message[0x106]
+    plans = by_message[0x107]
+    if len(iommu) != 1 or len(plans) != 1:
+        raise RuntimeError("production EFI VT-d message set is ambiguous")
+    expected_iommu = (5, 5, 2) if deny_all else (3, 1, 1)
+    observed_iommu = tuple(int(str(iommu[0][field]), 16)
+                           for field in ("arg0", "arg1", "arg3"))
+    expected_plan = 2 if deny_all else 1
+    if observed_iommu != expected_iommu \
+            or int(str(plans[0]["arg0"]), 16) != expected_plan:
+        raise RuntimeError("production EFI VT-d message lane mismatch")
 
 
 def _validate_com2(data: bytes, profile: str) -> None:
@@ -157,6 +290,10 @@ def _deadline_nmi(
     attempt_journal_path: Path,
     run_dir: Path,
     diagnostic_deadline: float,
+    live_capture: dict[str, str],
+    gdb_endpoint: Path,
+    gdb_capture: dict[str, str],
+    expected_threads: int,
 ) -> int:
     """Run the observation-deadline NMI diagnostic flow and return runner status.
 
@@ -203,6 +340,14 @@ def _deadline_nmi(
             exit_reason, runner_status = "diagnostic-invalid", 1
         else:
             exit_reason, runner_status = "expected-deadline-nmi", 0
+    if process.poll() is None and diagnostic is None:
+        try:
+            live_capture.update(_quiesce_live_vm(session))
+        except (OSError, QmpError):
+            pass
+        if live_capture["host_capture"] == "post-event-quiescent":
+            gdb_capture.update(_capture_gdb_batch(
+                gdb_endpoint, run_dir, expected_threads))
     cleanup_error: BaseException | None = None
     try:
         result = session.quit(timeout=3)
@@ -261,6 +406,7 @@ def run(qemu_path: str, ovmf: Path, efi: Path, expected_hash: str, profile: str)
     run_dir = Path(tempfile.mkdtemp(prefix="zero-production-ready."))
     serial = run_dir / "serial.log"
     qmp = run_dir / "qmp.sock"
+    gdb_endpoint = run_dir / "gdb.sock"
     qmp_journal = run_dir / "qmp.jsonl"
     attempt_journal_path = run_dir / "attempt.jsonl"
     attempt: AttemptJournal | None = None
@@ -269,6 +415,8 @@ def run(qemu_path: str, ovmf: Path, efi: Path, expected_hash: str, profile: str)
     qemu_started = False
     ovmf_sha256 = "unavailable"
     qemu_identity = "unavailable"
+    live_capture = _unavailable_live_capture()
+    gdb_capture = _unavailable_gdb_capture()
     try:
         requested_attempt = os.environ.get("SCAFFOLD_ATTEMPT_UUID")
         if requested_attempt:
@@ -315,6 +463,7 @@ def run(qemu_path: str, ovmf: Path, efi: Path, expected_hash: str, profile: str)
             "-chardev", f"file,id=serial0,path={serial}", "-serial", "chardev:serial0",
             "-chardev", f"file,id=serial1,path={com2}", "-serial", "chardev:serial1",
             "-qmp", f"unix:{qmp},server=on,wait=off",
+            "-gdb", f"unix:{gdb_endpoint},server=on,wait=off",
         ]
         if dmar:
             qemu[9:9] = ["-device", "intel-iommu,aw-bits=39,intremap=off,caching-mode=off,device-iotlb=off"]
@@ -348,16 +497,27 @@ def run(qemu_path: str, ovmf: Path, efi: Path, expected_hash: str, profile: str)
                 runner_status = _deadline_nmi(
                     process, qmp, qmp_journal, serial, attempt,
                     attempt_journal_path, run_dir,
-                    time.monotonic() + diagnostic_timeout)
+                    time.monotonic() + diagnostic_timeout, live_capture,
+                    gdb_endpoint, gdb_capture, smp)
                 status = 0 if runner_status == 0 else 1
                 return status
             if expected_outcome != "timeout":
                 (run_dir / "host-timeout").touch()
             cleanup_error: BaseException | None = None
             try:
-                quit_qemu(qmp, timeout=3, journal_path=qmp_journal,
-                          attempt_id=attempt.attempt_uuid,
-                          attempt_journal_path=attempt_journal_path)
+                session = QmpSession(
+                    qmp, timeout=3, journal_path=qmp_journal,
+                    attempt_id=attempt.attempt_uuid,
+                    attempt_journal_path=attempt_journal_path)
+                session.connect()
+                live_capture.update(_quiesce_live_vm(session))
+                if live_capture["host_capture"] == "post-event-quiescent":
+                    gdb_capture.update(_capture_gdb_batch(
+                        gdb_endpoint, run_dir, smp))
+                result = session.quit(timeout=3)
+                if not result.accepted:
+                    raise QmpError(f"QMP quit was {result.outcome.value}")
+                session.close()
                 process.wait(timeout=10)
             except (OSError, QmpError, subprocess.TimeoutExpired) as error:
                 cleanup_error = error
@@ -409,30 +569,7 @@ def run(qemu_path: str, ovmf: Path, efi: Path, expected_hash: str, profile: str)
         else:
             _validate_com2(com2.read_bytes(), profile)
         if dmar:
-            serial_text = serial.read_text(errors="replace") + ring_text
-            required_vtd = (
-                "guest.dmar parsed=1",
-                "guest.iommu implementation=deny-all state=active" if deny_all
-                    else "guest.iommu implementation=capability-only",
-                "translation=enabled" if deny_all else "translation=disabled",
-                "guest.vtd_unit index=0",
-                "guest.vtd_plan state=active" if deny_all else "guest.vtd_plan state=ready",
-                "guest.cache line_bytes=",
-            )
-            if not all(token in serial_text for token in required_vtd):
-                raise RuntimeError("production EFI VT-d boot dump mismatch")
-            if deny_all:
-                required_receipt = (
-                    "guest.vtd_receipt state=active",
-                    "fault_attempted=00000001 fault_ready=00000001",
-                    "root_committed=00000001 root_installed=00000001",
-                    "te_command=00000001 te_first=00000001 te_final=00000001 quarantine=0",
-                )
-                if not all(token in serial_text for token in required_receipt):
-                    raise RuntimeError("production EFI deny-all receipt mismatch")
-                if "translation=disabled" in serial_text \
-                        or "implementation=capability-only" in serial_text:
-                    raise RuntimeError("production EFI deny-all evidence crossed lane boundary")
+            _validate_vtd_messages(completion, deny_all)
         if expected_outcome == "qmp-unknown":
             try:
                 quit_qemu(
@@ -528,6 +665,8 @@ def run(qemu_path: str, ovmf: Path, efi: Path, expected_hash: str, profile: str)
                         "qemu_cpu": cpu,
                         "qemu_smp": str(smp),
                         "timeout_seconds": str(timeout),
+                        **live_capture,
+                        **gdb_capture,
                     }
                     symbol_path = os.environ.get("ZERO_SYMBOL_PATH")
                     if symbol_path:
@@ -544,7 +683,7 @@ def run(qemu_path: str, ovmf: Path, efi: Path, expected_hash: str, profile: str)
                         "".join(f"{key}={format_value(value)}\n"
                                 for key, value in receipt.items()), encoding="utf-8")
                 for name in ("runner-receipt.txt", "runner-terminal.txt", "qmp.jsonl",
-                             "attempt.jsonl"):
+                             "attempt.jsonl", "gdb-batch.log"):
                     source = run_dir / name
                     if source.is_file():
                         common.durable_copy(source, destination / name)

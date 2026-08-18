@@ -6,4 +6,5 @@
 - `phase4-v1.md`：Init、spawn 与 registry checkpoint。
 - `phase5-device-v1-superseded.md`：已被取代的 Device snapshot/claim V1。
 
-除非 `../lifecycle.md` 记录了显式 stable promotion，否则这里的编号和布局都可在迁移全部消费者后重置。
+历史检查点不建立稳定承诺，但其编号也不能仅在迁移仓库内消费者后复用。实验分配的重置、永久占位和复用证明统一服从`../lifecycle.md`；
+缺少完整审计时使用新编号或保留永久占位。

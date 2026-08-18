@@ -35,12 +35,12 @@ static process_t *syscall_current_process(void) {
 	return thread ? thread->process : NULL;
 }
 
-#define SYSCALL_DEBUG_WRITE_MAX 4096U
+#define DEBUG_WRITE_MAX 4096U
 
 static int64_t syscall_debug_write(process_t *process, uintptr_t user_buffer,
 		size_t size) {
 	if(!process->bootstrap_debug_write_authorized) return -EPERM;
-	if(size > SYSCALL_DEBUG_WRITE_MAX) return -E2BIG;
+	if(size > DEBUG_WRITE_MAX) return -E2BIG;
 	char buffer[128];
 	size_t copied = 0;
 	while(copied < size) {

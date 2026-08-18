@@ -45,11 +45,20 @@ production_registry_child_start:
 	%define CHILD_SYSCALL_RECEIVE 0x7f000502
 	%define CHILD_WAIT 1
 	%define CHILD_MAGIC 0x5a524342
-	%define REGISTRY_MAGIC 0x5a524547
+	%define CHILD_REGISTRY_MAGIC 0x5a524547
 	%define SERIAL_TRANSACTION_TAG_BASE 0x53455249414c0000
 	%define SERIAL_PROBE_TRANSACTION_TAG 0x53455249414c00ff
 	%define SERIAL_TX_MAGIC 0x5854535a
+	%define SERIAL_TX_VERSION 1
+	%define SERIAL_TX_OPCODE 1
 	%define SERIAL_TX_HEADER_SIZE 16
+	%define SERIAL_TX_MAGIC_OFFSET 0
+	%define SERIAL_TX_VERSION_OFFSET 4
+	%define SERIAL_TX_FLAGS_OFFSET 6
+	%define SERIAL_TX_PAYLOAD_LENGTH_OFFSET 8
+	%define SERIAL_TX_RESERVED_OFFSET 12
+	%define SERIAL_TX_PAYLOAD_OFFSET 16
+	%define SERIAL_TX_MAX_PAYLOAD 16
 	%define SERIAL_ACCEPTANCE_PAYLOAD_SIZE 13
 	%define SERIAL_ACCEPTANCE_FRAME_SIZE 29
 	%define SERIAL_SECOND_PAYLOAD_SIZE 8
@@ -203,7 +212,7 @@ production_registry_child_start:
 	mov rax, SERIAL_PROBE_TRANSACTION_TAG
 	mov [rbp + 32], rax
 	mov qword [rbp + 40], 0
-	mov dword [rbp + 48], 1
+	mov dword [rbp + 48], SERIAL_TX_OPCODE
 	mov dword [rbp + 52], 0
 	mov dword [rbp + 56], SERIAL_TX_HEADER_SIZE
 	mov word [rbp + 60], 0
@@ -211,11 +220,11 @@ production_registry_child_start:
 	mov dword [rbp + 64], 0
 	mov dword [rbp + 68], 80
 	mov qword [rbp + 72], 0
-	mov dword [rbp + 80], SERIAL_TX_MAGIC
-	mov word [rbp + 84], 1
-	mov word [rbp + 86], 0
-	mov dword [rbp + 88], 0
-	mov dword [rbp + 92], 0
+	mov dword [rbp + 80 + SERIAL_TX_MAGIC_OFFSET], SERIAL_TX_MAGIC
+	mov word [rbp + 80 + SERIAL_TX_VERSION_OFFSET], SERIAL_TX_VERSION
+	mov word [rbp + 80 + SERIAL_TX_FLAGS_OFFSET], 0
+	mov dword [rbp + 80 + SERIAL_TX_PAYLOAD_LENGTH_OFFSET], 0
+	mov dword [rbp + 80 + SERIAL_TX_RESERVED_OFFSET], 0
 	mov eax, CHILD_SYSCALL_SEND
 	mov rdi, r11
 	mov rsi, rbp
@@ -244,7 +253,7 @@ production_registry_child_start:
 	mov dword [rbp + 64], 0
 	mov dword [rbp + 68], 80
 	mov qword [rbp + 72], 0
-	mov dword [rbp + 80], REGISTRY_MAGIC
+	mov dword [rbp + 80], CHILD_REGISTRY_MAGIC
 	mov word [rbp + 84], 1
 	mov ax, 5
 	cmp r12d, 1
@@ -287,7 +296,7 @@ production_registry_child_start:
 	int 0x80
 	test rax, rax
 	jnz .registry_bad
-	cmp dword [rbp + 88], REGISTRY_MAGIC
+	cmp dword [rbp + 88], CHILD_REGISTRY_MAGIC
 	jne .registry_bad
 	ret
 
@@ -345,7 +354,7 @@ production_registry_child_start:
 	or rax, r12
 	mov [rbp + 32], rax
 	mov qword [rbp + 40], 0
-	mov dword [rbp + 48], 1
+	mov dword [rbp + 48], SERIAL_TX_OPCODE
 	mov dword [rbp + 52], 0
 	mov dword [rbp + 56], SERIAL_ACCEPTANCE_FRAME_SIZE
 	mov word [rbp + 60], 0
@@ -353,15 +362,15 @@ production_registry_child_start:
 	mov dword [rbp + 64], 0
 	mov dword [rbp + 68], 80
 	mov qword [rbp + 72], 0
-	mov dword [rbp + 80], SERIAL_TX_MAGIC
+	mov dword [rbp + 80 + SERIAL_TX_MAGIC_OFFSET], SERIAL_TX_MAGIC
 	cmp r12d, 8
 	jne .registry_serial_magic_ready
-	inc dword [rbp + 80]
+	inc dword [rbp + 80 + SERIAL_TX_MAGIC_OFFSET]
 .registry_serial_magic_ready:
-	mov word [rbp + 84], 1
-	mov word [rbp + 86], 0
-	mov dword [rbp + 88], SERIAL_ACCEPTANCE_PAYLOAD_SIZE
-	mov dword [rbp + 92], 0
+	mov word [rbp + 80 + SERIAL_TX_VERSION_OFFSET], SERIAL_TX_VERSION
+	mov word [rbp + 80 + SERIAL_TX_FLAGS_OFFSET], 0
+	mov dword [rbp + 80 + SERIAL_TX_PAYLOAD_LENGTH_OFFSET], SERIAL_ACCEPTANCE_PAYLOAD_SIZE
+	mov dword [rbp + 80 + SERIAL_TX_RESERVED_OFFSET], 0
 	mov rax, SERIAL_PAYLOAD_PREFIX
 	mov [rbp + 96], rax
 	mov dword [rbp + 104], SERIAL_PAYLOAD_SUFFIX
@@ -425,9 +434,6 @@ production_experimental_com2_child_start:
 	%define DEVICE_ENDPOINT_RECEIVE 0x7f000502
 	%define DEVICE_ENDPOINT_SEND 0x7f000501
 	%define DEVICE_REGISTRY_MAGIC 0x5a524547
-	%define DEVICE_SERIAL_TX_MAGIC 0x5854535a ; ZERO_EXPERIMENTAL_SERIAL_TX_V1_MAGIC
-	%define DEVICE_SERIAL_TX_HEADER_SIZE 16
-	%define DEVICE_SERIAL_TX_MAX_PAYLOAD 16
 	%define DEVICE_DRIVER_READY_ACCEPTED 1
 	%define DEVICE_REGISTRY_TRANSACTION_TAG 0x53455249414c0001
 	%define DEVICE_CLOCK_MONOTONIC 38
@@ -618,24 +624,24 @@ production_experimental_com2_child_start:
 	int 0x80
 	test rax, rax
 	jnz .com2_fail_receive
-	cmp dword [rsp + 64], 1
+	cmp dword [rsp + 64], SERIAL_TX_OPCODE
 	jne .com2_drop_request
-	cmp dword [rsp + 88], DEVICE_SERIAL_TX_MAGIC
+	cmp dword [rsp + 88 + SERIAL_TX_MAGIC_OFFSET], SERIAL_TX_MAGIC
 	jne .com2_drop_request
-	cmp word [rsp + 92], 1
+	cmp word [rsp + 88 + SERIAL_TX_VERSION_OFFSET], SERIAL_TX_VERSION
 	jne .com2_drop_request
-	cmp word [rsp + 94], 0
+	cmp word [rsp + 88 + SERIAL_TX_FLAGS_OFFSET], 0
 	jne .com2_drop_request
-	mov r9d, [rsp + 96]
-	cmp r9d, DEVICE_SERIAL_TX_MAX_PAYLOAD
+	mov r9d, [rsp + 88 + SERIAL_TX_PAYLOAD_LENGTH_OFFSET]
+	cmp r9d, SERIAL_TX_MAX_PAYLOAD
 	ja .com2_drop_request
-	cmp dword [rsp + 100], 0
+	cmp dword [rsp + 88 + SERIAL_TX_RESERVED_OFFSET], 0
 	jne .com2_drop_request
 	mov eax, r9d
-	add eax, DEVICE_SERIAL_TX_HEADER_SIZE
+	add eax, SERIAL_TX_HEADER_SIZE
 	cmp dword [rsp + 72], eax
 	jne .com2_drop_request
-	lea r8, [rsp + 104]
+	lea r8, [rsp + 88 + SERIAL_TX_PAYLOAD_OFFSET]
 	test r9d, r9d
 	jz .com2_tx_complete
 .com2_tx_next:

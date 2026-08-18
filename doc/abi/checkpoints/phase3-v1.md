@@ -2,14 +2,18 @@
 
 > 成熟度更正：本文记录已经实现并归档 milestone 的 pre-production ABI，不代表正式 stable
 > promotion。按 `doc/abi/lifecycle.md`，Phase 3 syscall、rights、object type、descriptor 和 runtime API
-> 可在整体 ABI review 后破坏性重置；历史 snapshot 继续作为对应 commit 的验证证据。
+> 只能按`../lifecycle.md`完成兼容承诺审计、旧构建拒绝证明和永久占位处置后破坏性换代；历史snapshot继续作为对应commit的验证证据。
+
+时态说明：除明确引用现行`doc/abi/lifecycle.md`的句子外，本文中的“当前”“后续”“永久”“现有”和现在时都只描述Phase 3 V1归档
+检查点及其当时确认的检查点内规则，不约束当前工作树或后续实验纪元；现行分配、实现和Gate事实只由`doc/abi/lifecycle.md`与
+`doc/status/`记录。
 
 本文是 Phase 3 endpoint、memory slice、直接阻塞等待和 private futex 的精确设计入口。它在
 `doc/roadmap/*.md` 已确认语义与公共头文件之间提供 review 边界。
 
 状态规则：
 
-- 标为 `CONFIRMED` 的语义已经由项目维护者确认，后续实现默认遵守。
+- 标为 `CONFIRMED` 的语义已经由项目维护者确认为该历史检查点内部语义；后续提交只在现行生命周期规则未取代它时遵守。
 - 标为 `PROPOSED` 的编号、bit、layout 或上限仍需逐项 ABI review，不得提前视为已发布 ABI。
 - 公共头文件只应接收完成 review 后的 `CONFIRMED` 数值。
 

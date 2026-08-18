@@ -2,6 +2,12 @@
 
 状态：`CODE GATE CLOSED`（真机发布边界另行保留）
 
+KARCH-005同步修订状态：`CONFIRMED; EFFECTIVE SINCE 2026-08-18 JOINT PACKAGE FINAL CONFIRMATION`
+
+KARCH-006同步修订状态：`CONFIRMED; EFFECTIVE SINCE 2026-08-18 JOINT PACKAGE FINAL CONFIRMATION`
+
+KARCH-009同步修订状态：`CONFIRMED; EFFECTIVE SINCE 2026-08-18 JOINT PACKAGE FINAL CONFIRMATION`
+
 ## 决策
 
 本文保留 Concurrency Gate 的历史决策、不变量和验证方法。历史 gate 曾关闭，随后 Release
@@ -231,6 +237,21 @@ detach-vs-shootdown、two-sender reverse delivery 和 CPU terminal fault。
 
 该 epoch 只解决短期只读裸指针的 grace period，不替代对象 refcount、TLB ACK 或锁。
 若无法清楚标注 read-side section，就不得使用裸指针，必须持 operation reference。
+
+#### KARCH-005清理与宽限同步候选
+
+状态：`CONFIRMED; EFFECTIVE SINCE 2026-08-18 JOINT PACKAGE FINAL CONFIRMATION`
+
+- KARCH-005最终确认时，本候选取代“后续横向扩展Gate”中独立且引用计数的`wait_operation`算法限定；Gate仍要求等待操作独立于
+  线程栈、具有稳定存储生命周期和有界参与关系，引用计数只是允许的实现。
+- 每个可能产生不可丢结果或清理工作的关系在准入时建立唯一结算根。等待参与者、生命周期订阅、回调、脱离分片、终态/墓碑
+  和宽限记录共同消耗不可放大的根信用；子域不得各自重置总工作量、重试或隔离保留预算。
+- 每次非终态重新排队必须使有限单调剩余量下降，或消耗根级有限重试信用。外部条件变化只能恢复执行资格，不能补充信用；信用
+  耗尽时不可逆进入预留的隔离保留、域失败或系统终态。
+- 逻辑退役先关闭全部新强引用、回调和宽限读者入口，再冻结有限成员集合；退役后不得新增扩大集合的成员。无法静默的处理器
+  服从KARCH-002隔离，其他成员保持对象隔离并继续占用原根信用，禁止按超时释放。
+- 通用处理器宽限只证明声明的读者集合静默，不替代对象引用归零、线程最终切换世代、页表刷新、中断处理函数排空或设备静默。
+- 生命周期事件发布和结算不得遍历全系统对象或观察者；分片必须具有唯一执行所有者、稳定游标、固定最大触及量和共享根预算。
 
 ## 可观测性不是同步机制
 
@@ -623,3 +644,28 @@ last-put typed retire 和 scheduler transaction assertions。
 本地源码对照版本：Linux 6.14.0，重点文件为 `kernel/sched/core.c`、
 `kernel/fork.c`、`mm/mmap.c`、`mm/mmu_gather.c`、
 `Documentation/locking/locktypes.rst` 和 `Documentation/RCU/whatisRCU.rst`。
+
+## KARCH-006转换与复用同步候选
+
+状态：`CONFIRMED; EFFECTIVE SINCE 2026-08-18 JOINT PACKAGE FINAL CONFIRMATION`
+
+- KARCH-006最终确认时，本候选取代上文仅凭“先写resident mask、再读generation”即可关闭双漏的断言。附接与刷新快照必须共享
+  串行化域，或采用经过内存模型证明的全序栅栏/等价握手；不同原子位置上的普通release/acquire不足以排除双方都读到旧值。
+- TLB目标集合覆盖驻留、正在切换和仍可保留旧上下文标签的处理器；确认不能跳过未知世代，缺代执行覆盖旧代的刷新。上下文标签
+  复用前完成全上下文失效或使用不可混淆的新实例。
+- 地址空间拆除关闭新附接/用户返回/缺页/映射参与者，结算已准备附接，等待全部处理器脱离及活动事务保护归零，再完成全地址空间
+  收集、页表读者宽限和根释放。普通区间拆除不要求全体处理器脱离。
+- TLB确认只证明对应处理器转换失效；软件页表读者、页表结构缓存、固定页、IOMMU、设备转换、处理函数和设备来源分别需要专用
+  证明。超时不能替代任一证明。
+- 收集批次、目标快照、失效记录、终态和隔离保留共同消费KARCH-003唯一结算根信用；容量不足时有界中间刷新，不能丢失退役项。
+
+## KARCH-009 IPC公平与根信用同步候选
+
+状态：`CONFIRMED; EFFECTIVE SINCE 2026-08-18 JOINT PACKAGE FINAL CONFIRMATION`
+
+- 在依赖健康、准入负载和容量周期性可用条件下，同优先级已接纳Endpoint等待者不能无限饥饿；等待年龄跨唤醒/重试保持，单次容量
+  释放只唤醒固定上限参与者。大请求若容量可用不能被小请求无限跨越。
+- Endpoint及每个Message、Call/Completion、Connect、Session、Publication、Watch/snapshot和业务Operation在首次准入时建立各自不可
+  放大settlement root；全部escrow、wait、result、tombstone和cleanup消费对应根。关系转换只能转移/合并剩余信用且总量不增加。
+- 满载语义按类型固定：消息/调用/会话/发布准入前背压，Watch用预留sticky overflow后rescan，不可丢terminal使用预留槽或升级
+  domain failure，settlement/quarantine耗尽进入预定域或系统终态。

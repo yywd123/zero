@@ -2,6 +2,10 @@
 
 状态：`ARCHITECTURE REVIEW FINDINGS; BLOCKERS TRACKED`
 
+KARCH-004同步修订状态：`CONFIRMED; EFFECTIVE SINCE 2026-08-18 JOINT PACKAGE FINAL CONFIRMATION`
+
+KARCH-007同步修订状态：`CONFIRMED; EFFECTIVE SINCE 2026-08-18 JOINT PACKAGE FINAL CONFIRMATION`
+
 本文只审查Zero文档定义的长期体系，不以当前实现限制为架构理由。它记录会让ring 0承担系统策略、
 协议解释、服务编排或重复事实源的机制风险，并为后续专题重置提供统一入口。精确替代ABI仍须在对应
 roadmap/ABI contract中冻结；本文不为尚未review的syscall、object或wire layout直接分配数值。
@@ -43,17 +47,21 @@ boot root policy
 
 | 事实 | Canonical owner | 允许的副本 |
 |---|---|---|
-| process/thread/object identity与generation | kernel object model | capability-bound snapshot/cache |
-| mapping与address-space effect | kernel VM state | generation-bound inspect view |
-| device identity/topology/resource safety facts | kernel operational graph/resource arbiter | Catalog projection和带generation cache |
+| process/thread/object typed identity/incarnation | kernel object model | capability-bound snapshot/cache |
+| mapping与address-space effect | kernel VM state | source address-space identity/incarnation和mapping revision-bound inspect view |
+| device identity/topology/resource safety facts | kernel operational graph/resource arbiter | 带source identity/incarnation和相关revision的Catalog projection/cache |
 | firmware native namespace与语义解释 | userspace firmware provider | kernel只保留boot-critical typed facts |
 | driver匹配、package/profile选择 | userspace manager | audit record |
-| service lifecycle与restart policy | owning userspace supervisor | Registry projection |
+| logical service/deployment identity、desired lifecycle与restart policy | owning userspace supervisor | Service Record projection |
+| provider READY/FAILED | provider instance bound to exact deployment/process incarnation | supervisor与Registry引用 |
+| service name/interface/publication incarnation与namespace visibility | Registry namespace domain | watch/cache projection |
+| actual process existence/death | kernel process model | supervisor/Service Record projection |
 | capability/resource authority | kernel capability/claim object | userspace receipt，不可重新解释authority |
 | package、ABI、namespace和兼容语义 | userspace module/ABI service | opaque identity token |
 
 Catalog、Registry、manager mirror、Service Record、receipt和diagnostic tree都不能独立修改canonical硬件或
-lifecycle事实。所有cache必须携带source identity/generation并在stale时fail closed或rescan。
+lifecycle事实。用于canonical revalidation的projection/cache必须携带或不可歧义继承typed source identity/incarnation和相关fact
+revision，并在stale时fail closed或rescan；aggregate/redacted diagnostic projection可以按rights省略不需要的canonical entity identity。
 
 ## Blocker 1：Policy Workflow进入Kernel ABI
 
@@ -169,9 +177,11 @@ type、target binding和quota组成的小型claim/launch plan。Kernel仍必须�
 
 - `device_manager`是每个授权管理域中的逻辑role，不是不可替代的全局singleton process。
 - Kernel graph、object identity和resource authority不依赖任何manager实例存活。
-- Registry只负责name/interface/generation/namespace visibility和返回已授权、可attenuate的connect authority；
+- Registry只负责name/interface/publication incarnation/namespace visibility和返回已授权、可attenuate的connect authority；
   它不能铸造硬件authority，也不能成为第二套service admission root。
-- 公共Service Record只共享identity、process/domain identity、generation、lifecycle state和dependency references。
+- 公共Service Record是带per-field source identity/incarnation的projection envelope：supervisor拥有logical service/deployment和desired
+  dependency/lifecycle，provider拥有READY/FAILED，Registry拥有publication，kernel拥有process existence/death，session owner拥有
+  session incarnation。它不拥有这些事实，也不把它们压成一个可独立裁决的统一generation/lifecycle state。
   Profile、claim/session handles、restart policy、cleanup debt及service-specific payload使用typed extension或owner-local
   state，不能强迫所有service进入大而全framework。
 - `system_manager`、`module_manager`、`device_manager`和registry死亡只撤销其自身authority和publication；不能
@@ -238,3 +248,14 @@ filesystem/network或service policy，也不得演化成一般kernel worker/serv
 
 在上述blocker对应contract完成前，不得promotion相关ABI，也不得以“已有consumer”“当前实现方便”或“减少
 userspace round trip”为理由扩大kernel policy surface。
+
+## KARCH-007引导边界同步候选
+
+状态：`CONFIRMED; EFFECTIVE SINCE 2026-08-18 JOINT PACKAGE FINAL CONFIRMATION`
+
+- Kernel bootstrap authentication收窄为根策略描述、首验证器精确字节和固定启动描述、封印候选范围及初始能力计划身份；kernel不解析
+  包清单、签名策略、依赖、镜像格式或恢复工作流。
+- 首验证器运行后，由其受限授权请求内核签发绑定精确候选和能力计划的已验证启动授权；module/device/service manager只能选择并
+  消费该授权，不能形成第二信任解释入口或自行铸造能力。
+- 引导执行闭包只覆盖首验证器开始自管理所需代码、只读根描述、候选视图和枚举能力；固件服务、设备管理器、驱动、存储/VFS和
+  普通服务依赖图均在交接后由用户态组合。

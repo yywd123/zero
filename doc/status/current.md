@@ -1,7 +1,15 @@
 # Zero 当前实现与迁移状态
 
+KARCH-011同步修订状态：`PROPOSED; EFFECTIVE ONLY WITH KARCH-011 FINAL CONFIRMATION`
+
 本文只记录当前事实，不保留逐轮 review 流水。历史改动由 Git 追溯；可复用的失效模式和
 发布前检查规则统一维护在 `doc/engineering/review-standard.md`。
+
+条件边界：当前没有任何稳定分叉记录、兼容承诺批准或独立稳定身份是登记事实；“全部接口属于实验主线”、稳定分叉建立方式、永久占位和
+换代责任属于KARCH-011长期候选，只有明确写为当前代码/清单事实的部分在最终确认前生效，不能由本文件头或相邻段落提前推导。
+
+当前治理Gate：KARCH-011最新完整正式四视角返回`NOT READY`且发现已实质修订，前次第二阶段复确认不覆盖当前文本。当前进行候选质量复核；
+全部`READY`后须再次取得维护者第二阶段复确认、重新执行完整正式四视角并处置发现，最后另行取得最终落盘确认。候选仍不生效。
 
 ## 当前结论
 
@@ -141,37 +149,12 @@
   `1f75000`基线的相同OVMF-only超时不构成kernel hang证明。现有acceptance artifact使用structured sidecar加terminal-only diagnosis：
   PASS只来自host diagnostic intent前的显式guest completion；deadline NMI只产生`kind=diagnostic`证据且guest来源保持
   `origin=unknown`（已启用，见下）。完整契约和最坏环境降级矩阵见`doc/implementation/silent-boot-diagnostics.md`。
-- Silent boot diagnostics前两包已落地：256个固定append-only slot在allocator、lock、clocksource、formatter和serial之外
-  发布boot/production/VT-d事实事件，满后保留已有record并显式累计drop；fatal dump在旧`ring.v1`之前shadow导出
-  strict `sidecar.v1`。VT-d MMIO poll同时受100 ms monotonic deadline和固定read/iteration budget约束，并发布begin/complete
-  evidence。Host覆盖commit/integrity、满载drop、active slot和并发writer；Scaffold decoder严格校验字段宽度、sequence、容量、
-  drop语义和integrity。每CPU one-shot crash slot现于IST、普通kernel exception和ready后的panic在ACK/election前commit；
-  fatal stop只定向`CPU_DIAG_READY`集合，terminal owner被单次NMI打断后返回原dump路径。`capture.v1` bounded summary严格校验
-  ready/target/commit计数及local source/status一致性；ready前panic不解引用GS/per-CPU，明确降级为missing capture和unavailable stack。
-  第三包进一步增加strict `cpus.v1`：按APIC ID导出missing/active/committed slot、target/ACK/local flags及全部已commit寄存器，
-  并与`capture.v1`和`stop.v1`交叉校验。COM1 emergency transport现共享一次dump-wide 384 KiB byte与2,097,152 poll budget，
-  CRLF计入wire bytes，耗尽后latch并永久no-op；stack与diagnostic record分别受32/256上限。Debug SMP4 fatal-stop、
-  terminal-owner self-NMI以及partial-AP x2APIC/xAPIC QEMU均已通过。Debug/Release `fatal-uart-busy`进一步证明永久TX busy
-  会耗尽同一poll budget后经guest latch专用debug-exit status 9有界退出；serial无guest envelope或PASS，typed host receipt绑定manifest injection、
-  `poll-budget-exhausted`、watchdog未触发和`diagnostic_verdict=no-pass`。Host现已使用可靠QMP session：bounded connect/reconnect、
-  strict greeting/capability negotiation、attempt-scoped unique command ID、matching response、event/mismatch retention及
-  `accepted/rejected/unknown/unavailable` outcome；发送后的side-effect command不会自动重放。Canonical JSONL journal逐record fsync并绑定
-  socket identity，runner receipt通过SHA-256绑定journal，使用file fsync、atomic rename、directory fsync后才发布`receipt-complete`；
-  production timeout也保留terminal receipt、QMP cleanup outcome和serial。Host attempt现由transaction-owned UUID关联build/artifact/RunSpec、
-  QEMU host boot ID/PID/start ticks/executable、serial offset/hash和QMP socket；`scaffold.attempt-journal.v1`与
-  `scaffold.qmp-journal.v1`使用相同UUID并由receipt hash绑定。当前内部格式仍未冻结，因此保持`v1`名称并只接受当前严格layout；
-  遗留journal不做兼容迁移，缺失或旧字段会明确报告format/contract mismatch。Attempt-bound `inject-nmi`现先durable发布one-shot diagnostic token、
-  QMP command ID和pre-command serial observation；literal及HMP NMI路径均不能绕过该入口，capture会交叉验证intent、command、
-  socket/process identity和terminal serial relation，但不声称无法证明的精确因果ordering。Debug在intent发布后永久禁止PASS。
-  Guest boot nonce现于kernel entry一次性生成：每个64-bit word最多尝试16次`RDSEED`，完整128-bit失败后才回退同样bounded的
-  `RDRAND`；两者不可用时提交显式`unavailable`，不使用TSC、地址、APIC ID、manifest、host UUID或时钟。Fatal envelope恰好包含一个
-  strict `zero.dump.boot.v1`，Scaffold decoder验证source/value组合并通过retained serial identity绑定attempt UUID。默认RDSEED、
-  `max,-rdseed` RDRAND fallback、`max,-rdseed,-rdrand` unavailable及两次独立boot nonce不复用均已通过。Production deadline NMI已启用：
-  guest在BSP和AP的APIC初始化中把LINT1固定编程为`APIC_LVT_DELIVERY_NMI`（QEMU inject-nmi经LINT1 LVT entry投递，masked时会静默丢弃），
-  非fatal-stop、diag-ready的vector 2 NMI分类为diagnostic并输出`kind=diagnostic reason=nmi-snapshot entry=architectural-nmi origin=unknown`
-  及strict `zero.dump.diagnostic.v1` section后halt；runner在`completion_deadline`先durable发布diagnostic intent再`inject-nmi`，
-  在`diagnostic_dump_deadline`内有界等待snapshot并按降级矩阵分类。隔离Debug/Release `production-deadline-nmi-smoke` profiles已通过，
-  receipt固定声明`diagnostic_verdict=no-pass`，Host Gate PASS只证明故障路径有界，intent发布后Debug永久禁止guest PASS。
+- Silent boot diagnostics主干已完成：structured progress/message rings、per-CPU crash capture、bounded UART、reliable QMP、
+  attempt identity、boot nonce、diagnostic intent、deadline NMI、QMP stop和GDB batch均已接入strict dump与receipt。Kernel固定格式
+  boot/platform/DMAR/VT-d oracle已迁移到typed records，production与integration不再解析这些byte-ring文本；永久UART busy、SMP4、
+  owner self-NMI和partial-AP路径均有focused证据。PASS只来自diagnostic intent前的guest completion，NMI仍只声明
+  `architectural-nmi/origin=unknown`。该专题已不再阻塞内核功能主线；剩余边界是Release PE artifact gate和userspace
+  observability/kernel-log-read替代路径。
 - Fatal COM1迁移第一批已经实现：APIC stop不再写串口，fatal state使用`PREPARING -> STOPPING ->
   TERMINAL`发布；远端NMI通过per-CPU CAS至多ACK一次并直接halt。panic、普通CPL0 exception和
   IST fatal入口都在任何串口输出前选owner并停止远端，owner随后重新初始化COM1。普通exception
@@ -188,11 +171,11 @@
 
 - QEMU integration的正常`pass/fail`终点现复用terminal owner机制：停止其他CPU、接管COM1、输出
   `zero.dump.envelope.v1 reason=test-pass|test-fail`、`zero.dump.test.v1`、stop及32 KiB ring，
-  然后写debug-exit。Scaffold只把COM1作为物理dump输入，并从解码后的ring验证completion和required
-  marker；production EFI ready smoke现使用独立`production-acceptance-completion` personality：shipping
+  然后写debug-exit。Scaffold只把COM1作为物理dump输入，从typed message records验证boot completion/topology，
+  并从ring验证尚未迁移的integration completion协议；production EFI ready smoke现使用独立`production-acceptance-completion` personality：shipping
   init保持常驻，隔离变体在最后ready assertion后正常零状态退出，kernel在首次退出线性化中消费一次性
   authority，停止其他CPU并输出`reason=production-acceptance`、strict `zero.dump.production.v1`、stop及ring。
-  Scaffold只接受完整decoded envelope，并从ring验证required assertions；generic、device-acceptance和VT-d deny-all
+  Scaffold只接受完整decoded envelope；boot/VT-d facts使用typed records，ring仅保留userspace acceptance markers。Generic、device-acceptance和VT-d deny-all
   focused QEMU均已通过，QMP quit仅是dump后的host cleanup。failure路径仍为：受保护的bootstrap init通过现有
   `DEBUG_WRITE`写ring后退出，kernel识别其首次死亡并触发统一panic terminal dump，runner发现
   typed envelope后QMP收尾并保留dump。隔离的init fail、kernel fatal、COM2 payload mismatch、QMP quit
@@ -203,22 +186,24 @@
   有界snapshot，attempt按`diagnostic_verdict=no-pass`分类，Host Gate PASS不提升为guest PASS。完整判据见
   `doc/roadmap/testing.md`第8.1节。
 
-- 项目仍处于 pre-production 打地基阶段，尚未承诺正式原生 ABI 兼容。已确认允许跨 Phase 3、Phase 4
-  和 Phase 5 激进重置 syscall、rights、object type、descriptor、handle workflow 和 runtime API，以安全、
-  ownership 和事务完整性优先。规则见 `doc/abi/lifecycle.md`。
-- 既有 clean milestone 和 snapshot 继续证明对应 commit 的实现与验证结果，但不自动构成 ABI promotion。
-  后续接口先进入 `include/zero/experimental/`；只有显式 promotion 才进入 stable namespace。
-- 项目距离正式生产投入仍有较长周期，当前默认不主动开启stable promotion。即使实现和Gate完整，也保持
-  experimental，直到出现真实跨版本/第三方兼容需求、长期维护承诺和项目负责人显式批准。
+- 项目仍处于正式生产前的基础建设阶段；`doc/abi/lifecycle.md`的当前兼容承诺登记为`NONE`，仓库中没有已批准稳定分叉、独立稳定身份或
+  稳定基线目录。当前有效规则允许在完成兼容承诺审计、旧构建拒绝证明和编号处置后，跨Phase 3、Phase 4和Phase 5破坏性换代系统调用、
+  权限位、对象类型、描述符、句柄流程和运行时API，以安全、所有权和事务完整性优先。“全部归入实验主线”的统一长期分类待KARCH-011最终确认。
+- KARCH-011最终确认时，既有干净里程碑和快照继续只证明对应提交的实现与验证结果，不会自动建立稳定分叉；后续接口始终在
+  `include/zero/experimental/`演进，稳定分叉只从指定实验契约修订建立新的独立稳定身份，原实验身份继续存在。即使实现和验证关卡完整，
+  也保持实验状态，直到出现真实跨版本或第三方兼容需求、明确长期维护责任，并由项目负责人批准建立稳定分叉；最终确认前本条不生效。
 - Active native process/thread/endpoint ABI已停止累积`V1/V2`责任名：process create/inspect使用当前职责名，
   thread create只接受96-byte epoch layout，endpoint create只接受80-byte显式resource-domain/lifetime-owner
   layout。旧编号和双layout语义只在历史checkpoint中保留事实记录。
 - Active native ABI现已按职责迁入Construction、Wait、Memory Slice、Endpoint、Device和Native Image
-  experimental epoch area；原Phase 3/4低编号当前未分配，由unknown-syscall路径返回`-ENOSYS`。Registry Wire V1与Native Image
-  Wire V1仍在production使用，但没有promotion提案、兼容承诺或负责人批准。Native Image的parsed API与
-  spawn service已破坏性迁入experimental namespace，`V1`只保留在serialized wire名称中。
-- Construction、Wait、Memory Slice、Endpoint、Device、Native Image和Registry native API均为epoch 1
-  experimental。Registry Wire V1与Native Image Wire V1只定义byte format；当前没有任何native area promotion。
+  experimental epoch area；原Phase 3/4低编号当前不分派、在分配清单中保持占用，并由unknown-syscall路径返回`-ENOSYS`。其永久占位或
+  经完整证明后复用的长期规则待KARCH-011最终确认。Registry Wire V1与Native Image
+  Wire V1仍在生产环境使用，但没有稳定分叉提案、兼容承诺或负责人批准。Native Image解析API与Spawn服务接口已破坏性迁入实验命名空间，
+  `V1`只保留在线格式名称中。
+- Construction、Wait、Memory Slice、Endpoint、Device、Native Image和Registry原生API当前公开身份均命名为实验纪元1；Registry Wire V1
+  与Native Image Wire V1当前只定义字节格式。兼容承诺登记中没有任何原生区域、服务协议或线格式稳定分叉记录。
+- KARCH-011候选要求未来Registry API入口显式绑定并校验API纪元，协议关系绑定协议纪元和签发者，子进程启动包绑定软件包摘要与目标进程。
+  当前实现尚未携带这些全部字段，属于候选最终确认后的实现偏差，不表示四类身份已在运行时完成独立换代验证。
 - Phase 5 Device V1 已标为 `SUPERSEDED` 的实验检查点。Experimental Device epoch 1现已实现
   Catalog/Scan/View、Proposal/Receipt、atomic claim commit、typed PIO/MMIO/IRQ authority和production Catalog
   bootstrap；旧实现、synthetic payload和独立回归lane均已物理退役，历史基线只保留在ABI checkpoint。
@@ -287,12 +272,11 @@
   `milestone-snapshots/f58ca021186dadab535547077a1c2e1b4e395d56/`。
 - 非 OVMF 和真机硬件发布矩阵为 **PENDING**。
 - Phase 3 V1 的 syscall `25..34`、descriptor、rights 和 object type 在该历史里程碑内固定并完整
-  开放，但尚未完成 stable promotion：memory slice `25`、bounded endpoint create/send/receive/shutdown/inspect `26..30`、wait-token
+  开放，但尚未建立稳定分叉：memory slice `25`、bounded endpoint create/send/receive/shutdown/inspect `26..30`、wait-token
   create/cancel `31/32`、process-private futex wait/wake `33/34`。
 - Historical Phase 3 V1的Endpoint WAIT支持absolute monotonic deadline、一次性cancel token和attachment source incarnation
   dependency；deadline、endpoint/futex source、unmap/process death和thread teardown竞争同一formal wait
   terminal CAS。用户waitset、notification、call和completion仍保留到Phase 6。
-- 最新外部复审未发现核心数据结构背离当前设计；主要差距均已标记为 Phase 3 或长期性能目标。
 - roadmap 已明确映射长期 `DYING` 到实现 `THREAD_EXITED`，并把内部 `PROCESS_FINALIZING` 归入
   不可逆 teardown；kobject 概念 identity 与完整 deferred-reaper 布局也已区分。
 - kobject reaper 已有调用方预算，live lookup 的 lifecycle 线性化成立；suspend 同步域和当前
@@ -304,8 +288,10 @@
   endpoint loop和真实supervisor lifecycle属于Phase 4.1，不计入该snapshot。milestone snapshot已归档到
   `milestone-snapshots/88d9a93d346bc8ddbdd04d3658ddbad586214a96/`。
 - Phase 4.1 active实现包含共享freestanding runtime、受限native image、production spawn transaction、
-  registry actor和supervisor lifecycle闭环。`CLOCK_MONOTONIC=38`保留在stable low core；
+  registry actor和supervisor lifecycle闭环。`CLOCK_MONOTONIC=38`仍是实验主线分配；
   `PROCESS_INSPECT`当前属于Construction epoch 1的`0x7f000202` experimental allocation。
+- `CLOCK_MONOTONIC=38`没有稳定分叉记录，当前实现未复用或重解释；已移除低编号`9..14`、`20..37`和`39`不在分派器实现并在分配清单中保持
+  占用。是否永久占位或在完整证明后复用服从KARCH-011最终确认后的生命周期规则；实现存在不等于兼容承诺。
 - production registry enrollment使用request/reply两个单向endpoint；descriptor以token引用预安装只读
   slice，actor一次映射并复制snapshot后dispatch。publish/connect、provider death撤销、generation 2
   restart和old session no redirect已接入production init。
@@ -520,7 +506,7 @@ QEMU/q35/OVMF Gate 不替代以下外部证据：
   spawn request/transaction/result、claim、Registry enrollment、Supervisor token和waitset registrations跨poll保留；
   claim receipt与rollback process wait均为nonblocking probe，不再占住另一个Supervisor slot。
 - UART U1、Phase 6与启动基础最新clean milestone已归档到
-  `milestone-snapshots/e5c06cd83b516e951dc810668a97d4ffa6d87f87/`；该证据仍不构成hardware promotion。
+  `milestone-snapshots/e5c06cd83b516e951dc810668a97d4ffa6d87f87/`；该证据仍不构成硬件发布确认。
 
 ## 下一阶段
 
@@ -580,7 +566,10 @@ QEMU/q35/OVMF Gate 不替代以下外部证据：
   并与ping provider共同受双slot runtime监视。production waitset按slot/kind
   编码registration，q35 personality同时绑定两slot的Registry endpoint和process；COM2未来死亡时先可重试delete旧registration，
   再进入claim cleanup和runtime restart。VGA manager status已迁到独立地址，Registry publication验证也改为按provider identity定位，
-  不依赖publication数组顺序。GCC/Clang host `38/38`、repository static、Release generic/q35 smoke及Clang q35 artifact均PASS。
+  不依赖publication数组顺序。production state现跨service清零保留当前/最近释放的claim、process和incarnation身份；两次owner-death均要求
+  receipt终态为`TERMINAL_RELEASED`、撤销原因非零、cleanup error为零，并只在receipt/control/status和ownership全部清理后计数。每次
+  后继claim必须同时更换process identity、supervisor incarnation和claim identity；第三代激活后输出独立恢复marker。
+  GCC/Clang host `38/38`、repository static、Release generic/q35 smoke及Clang q35 artifact均PASS。
 - serial TX数据面不再依赖manager逐请求ack：driver按声明的`payload_length <= 16`验证`inline_length`并发送0..16-byte payload，
   completion sequence只作telemetry，TX后直接回到阻塞Endpoint receive。malformed magic等请求级错误只丢弃当前frame，不再杀死driver；
   acceptance还以zero-byte合法frame探测旧listener关闭，并验证bad-magic frame不增加completion sequence或产生UART字节。后续fault/stop
@@ -627,7 +616,7 @@ QEMU/q35/OVMF Gate 不替代以下外部证据：
 - 这些证据不提升旧 Device V1 ABI，也不外推到DMA/IOMMU、任意PCI BAR或真机IRQ delivery。
 - 当前production acceptance smoke已直接验证Experimental Catalog open、COM2 PIO/IRQ claim lifecycle和VGA MMIO
   claim lifecycle，并要求strict production completion、retained ring中的exact device/lifecycle/ready assertions、
-  exact COM2 payload、EFI hash与dump后QMP cleanup。该QEMU q35+OVMF smoke不构成stable promotion，也不替代
+  两次COM2 owner-death终态/清理/身份不复用、exact COM2 payload、EFI hash与dump后QMP cleanup。该QEMU q35+OVMF smoke不构成稳定分叉，也不替代
   真机IRQ/MMIO证据。
 - mapping registry retain race已有host和aggregate QEMU覆盖；新 ABI 实现时仍需保留确定性 targeted 并发覆盖，
   不能只依赖aggregate长跑。

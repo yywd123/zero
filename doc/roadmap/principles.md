@@ -2,6 +2,10 @@
 
 本文记录 Zero 跨专题适用的总体架构决策。只有经过确认的内容才作为后续实现约定。
 
+KARCH-004同步修订状态：`CONFIRMED; EFFECTIVE SINCE 2026-08-18 JOINT PACKAGE FINAL CONFIRMATION`
+
+KARCH-007同步修订状态：`CONFIRMED; EFFECTIVE SINCE 2026-08-18 JOINT PACKAGE FINAL CONFIRMATION`
+
 ## 微内核机制边界
 
 状态：`CONFIRMED`
@@ -33,7 +37,8 @@ console、terminal、driver lifecycle 和服务编排属于 ring 3。
   `revoke postcondition`，不得用模糊的“kernel policy”容纳选择、匹配、重启和用户体验逻辑。
 - Kernel不解析driver/package/compatibility manifest，不选择service、driver、ABI profile或地址布局，
   不维护foreign syscall table、filesystem namespace或package dependency。
-- 每项安全事实只有一个canonical owner。Userspace projection/cache必须携带source identity/generation；
+- 每项安全事实只有一个canonical owner。用于后续revalidation的userspace projection/cache必须携带或不可歧义继承source
+  identity/incarnation及相关fact revision；
   Catalog、Registry、manager mirror、receipt和diagnostic view不能成为第二份authority database。
 - 只有一个boot-established root policy domain。System component、manager、firmware service、driver和
   compatibility server都是受限委托；签名、profile或firmware evidence本身不能铸造硬件authority。
@@ -58,7 +63,8 @@ console、terminal、driver lifecycle 和服务编排属于 ring 3。
    identity、range、rights、generation、quota和硬件postcondition。
 5. **所有异步生命周期统一且有界。** Formal wait使用`wait_operation + participant`和唯一terminal winner；kernel
    deferred work只能是typed、bounded、nonblocking的内部cleanup。
-6. **Canonical state、trust root和authority issuer唯一。** Projection/cache必须带source generation；只有boot root
+6. **Canonical state、trust root和authority issuer唯一。** 用于revalidation的projection/cache必须绑定typed source
+   identity/incarnation和相关revision；只有boot root
    policy建立初始信任链，只有kernel签发硬件authority，userspace manager不能成为第二信任根。
 
 ### 默认优化原则
@@ -166,3 +172,15 @@ ring 0 execution context
 - thread 与 process 的精确状态机和销毁顺序。
 - 内核抢占模型和 syscall 内可阻塞范围。
 - 用户 fault 是终止 thread、终止整个 process，还是允许交给用户态 exception handler。
+
+## KARCH-007启动信任链同步候选
+
+状态：`CONFIRMED; EFFECTIVE SINCE 2026-08-18 JOINT PACKAGE FINAL CONFIRMATION`
+
+- 一个启动实例只有一个Zero根策略域。外部固件、平台、密钥和签名只认证不可变根策略描述元组；内核一次性引导构造器是唯一权限
+  发行者和根域创建者。多个来源冲突或组合不唯一时关闭式失败。
+- 内核只解释封闭、有类型、有上限的启动强制元数据和首验证器固定启动描述；丰富签名策略、清单、依赖、加载、组件选择和恢复在
+  可信用户态执行。
+- 验证结论通过内核签发的一次性、不可扩权“已验证启动授权”绑定精确封印字节、组件身份、根策略实例和能力计划；签名、路径、
+  PID或启动顺序本身不授予能力。
+- 没有持久单调且抗分叉发行者时，不宣称跨启动抗回滚或重验证旧身份/权限。普通命令行不是根策略或秘密载体。

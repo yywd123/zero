@@ -5,16 +5,19 @@
 > bootstrap 和 runtime API 可在整体 ABI review 后破坏性重置。Registry V1 与 Native Image V1 是否作为
 > 长期 wire 格式保留，需要在重写时单独确认，不能仅凭 `V1` 名称推导兼容义务。
 
-本文冻结 Phase 4 V1 的最小实现边界。当前通用 ABI 扩展事实基线是 clean commit `10d31e3`，并以
+时态说明：除明确引用现行`doc/abi/lifecycle.md`的句子外，本文中的“当前”“现有”和现在时都只指clean commit `10d31e3`及其后该
+Phase 4检查点当时的实现与证据，不描述当前工作树；现行实现和Gate事实只由`doc/status/`记录。
+
+本文冻结 Phase 4 V1 的历史最小实现边界。该检查点的通用 ABI 扩展事实基线是 clean commit `10d31e3`，并以
 `doc/roadmap/services.md`、`doc/roadmap/phases.md`、`doc/roadmap/defaults.md` 和 Phase 4 前置
 readiness 审查为长期语义来源。本文是公共头文件、ring 3 init/loader/registry 协议和实现 Gate
 之间的精确 review 边界。
 
 本文分为两类契约：syscall编号、rights、object type、kernel descriptor和production bootstrap layout
 已经进入SDK-facing `include/zero/abi.h`及公共kernel头，属于该 checkpoint 的已实现 ABI；spawn和registry wire已进入
-Phase 4.1 shared public userspace header并由production endpoint actor消费，但当前仍是dirty实现协议，需在
+Phase 4.1 shared public userspace header并由production endpoint actor消费，但在该检查点仍是dirty实现协议，需在
 clean milestone Gate后才视为该 checkpoint 的已验证协议。实现若发现数值或语义问题，必须停止编码并重新
-review；在 stable promotion 前允许迁移全部消费者后换号或重设计，不保留无需求兼容层。
+review；编号换代必须服从`../lifecycle.md`的完整审计、旧构建拒绝证明和永久占位规则，不能只因迁移全部仓库内消费者就换号。
 
 ## 1. 目标与边界
 
@@ -1118,11 +1121,11 @@ Wire ABI limits：
   cleanup debt；已提交publication/connect不因staging close失败回滚，未交付branch则保持ownership直到
   revoke/close补偿完成。
 - watch/overflow/rescan core、wire codec、immutable snapshot/result-slice和host worker prepare/commit/abort
-  已完成。当前production ready smoke没有实际发送`WATCH_CREATE`/`RESCAN`，所以该smoke不构成production
+  在该检查点已完成。当时的production ready smoke没有实际发送`WATCH_CREATE`/`RESCAN`，所以该smoke不构成production
   watch/rescan端到端证据。
-- Phase 4.1没有waitset。固定同步调度与worker上限是当前production约束；增加公平多enrollment、watch或
+- Phase 4.1检查点没有waitset。固定同步调度与worker上限是当时的production约束；增加公平多enrollment、watch或
   lease multiplex必须以Phase 6 waitset为前置Gate。
-- 当前host test count为`28/28`，QEMU integration表为`52 tests`。这些dirty软件/QEMU事实不宣称
+- 该检查点的host test count为`28/28`，QEMU integration表为`52 tests`。这些历史dirty软件/QEMU事实不宣称
   非OVMF或真机硬件验证。
 
 ## 15. Error 与 Terminal Mapping

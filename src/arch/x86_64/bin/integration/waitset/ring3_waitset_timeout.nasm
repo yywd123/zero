@@ -1,15 +1,15 @@
 BITS 64
 ORG 0x400000
 
-%define SYSCALL_PROCESS_EXIT 3
-%define SYSCALL_CAP_CLOSE 4
-%define SYSCALL_CLOCK_MONOTONIC 38
+%define LOCAL_SYSCALL_PROCESS_EXIT 3
+%define LOCAL_SYSCALL_CAP_CLOSE 4
+%define LOCAL_SYSCALL_CLOCK_MONOTONIC 38
 %define WAITSET_CREATE 0x7f000305
 %define WAITSET_ADD 0x7f000306
 %define WAITSET_WAIT 0x7f000308
 %define WAITSET_RIGHT_CONTROL (1 << 7)
 %define WAITSET_RIGHT_WAIT (1 << 8)
-%define CAP_RIGHT_CLOSE (1 << 5)
+%define LOCAL_CAP_RIGHT_CLOSE (1 << 5)
 %define ENDPOINT_READABLE 1
 
 start:
@@ -24,7 +24,7 @@ start:
 	mov qword [rsp + 8], 0
 	mov dword [rsp + 16], 1
 	mov dword [rsp + 20], 0
-	mov qword [rsp + 24], WAITSET_RIGHT_CONTROL | WAITSET_RIGHT_WAIT | CAP_RIGHT_CLOSE
+	mov qword [rsp + 24], WAITSET_RIGHT_CONTROL | WAITSET_RIGHT_WAIT | LOCAL_CAP_RIGHT_CLOSE
 	mov dword [rsp + 32], 0
 	mov dword [rsp + 36], 0
 	mov rax, 0x100000001
@@ -60,7 +60,7 @@ start:
 	jnz failed
 
 	; absolute deadline 20ms in the future
-	mov rax, SYSCALL_CLOCK_MONOTONIC
+	mov rax, LOCAL_SYSCALL_CLOCK_MONOTONIC
 	int 0x80
 	add rax, 20000000
 	lea r14, [rsp + 128]
@@ -84,7 +84,7 @@ start:
 	cmp rax, -110
 	jne failed
 
-	mov rax, SYSCALL_CAP_CLOSE
+	mov rax, LOCAL_SYSCALL_CAP_CLOSE
 	mov rdi, r13
 	int 0x80
 	test rax, rax
@@ -95,6 +95,6 @@ start:
 failed:
 	mov edi, 108
 exit:
-	mov rax, SYSCALL_PROCESS_EXIT
+	mov rax, LOCAL_SYSCALL_PROCESS_EXIT
 	int 0x80
 	hlt

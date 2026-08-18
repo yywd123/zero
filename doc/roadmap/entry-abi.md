@@ -1,5 +1,10 @@
 # Ring 3 Entry、Exception 与 Syscall ABI
 
+KARCH-011同步修订状态：`PROPOSED; EFFECTIVE ONLY WITH KARCH-011 FINAL CONFIRMATION`
+
+条件边界：最终确认前，既有`CONFIRMED`入口、编号和历史占位规则继续有效；只有`KARCH-011编号与接口纪元同步候选`及其明确列出的替代
+对象不生效。精确原子采用/取代集合见`doc/architecture/kernel-architecture.md`第11节矩阵。
+
 本文记录 Zero 从 ring 3 进入 ring 0、返回用户态、处理用户异常和定义 syscall ABI 时必须遵守的约定。
 
 ## 用户同步异常的默认处理策略
@@ -516,7 +521,7 @@ RAX    return value
 
 Phase 1 的 DPL3 interrupt-gate syscall 入口也使用该寄存器布局。未来切换或增加 `SYSCALL` fast path 时，不改变用户可见 ABI。
 
-Syscall number位于单一32-bit namespace，版本不编码进编号。当前stable low core是稀疏集合；未分配编号统一
+系统调用编号位于单一32位命名空间，版本不编码进编号。当前低编号核心是稀疏的实验主线分配集合；未分配编号统一
 由dispatcher的unknown-syscall路径返回`-ENOSYS`，不在公共enum或switch中逐段声明历史用途。当前native扩展
 使用按职责划分的`0x7f...` experimental bands。
 
@@ -538,7 +543,6 @@ number = 0x7f000000 | (area_id << 8) | operation_id
 - 新area必须先在本表登记唯一`area_id`，再同步增加公共header、dispatcher、runtime wrapper、ABI test和namespace Gate。
 - 当前内核和全部用户程序作为同一artifact同步构建，尚无外置动态用户程序，因此experimental area内编号可在显式
   ABI reset中复用。复用必须同步迁移仓库内header、runtime、guest和测试，不能作为无记录的局部改动。
-- 只有接口完成stable promotion，或开始支持可独立升级、持久化或仓库外分发的用户程序后，相应编号才进入不可复用状态。
 
 当前area分配：
 
@@ -589,16 +593,18 @@ pointer、`size_t`、内部 enum 或 compiler-dependent bitfield。已知 versio
 `include/zero/experimental/construction.h`为事实源。历史72-byte V1只存在于Phase 4 checkpoint，
 active dispatcher不接受双layout。
 
-`PROCESS_INSPECT` 和 `THREAD_INSPECT` 返回独立稳定编码，不返回 C 内部 enum ordinal。
+`PROCESS_INSPECT` 和 `THREAD_INSPECT` 返回独立显式编码，不返回 C 内部 enum ordinal。下列数值是当前Experimental Construction epoch 1
+的精确契约，不代表已经建立稳定基线；改变这些数值必须按当前有效生命周期规则完成审计、接口纪元处置和消费者同步。
 process 编码为 `INERT=1, ACTIVE=2, TERMINATING=3, EXITED=4`，其中内部
 `DYING/FINALIZING` 合并为 `TERMINATING`；thread 编码为
 `INERT=1, RUNNABLE=2, RUNNING=3, BLOCKED=4, SUSPENDED=5, EXITED=6`，其中内部
-`EXITED/DEAD` 合并为 `EXITED`。未来增加 exit/fault record 使用新 versioned output
-descriptor 或新 syscall，不改变这些 scalar 的值。
+`EXITED/DEAD` 合并为 `EXITED`。在当前实验纪元内增加 exit/fault record 使用新versioned output descriptor或新syscall，不静默改变这些
+scalar；跨实验纪元变化按当时有效的生命周期规则处理。
 
-错误号冻结为 `include/kernel/syscall.h` 中列出的 Linux-compatible 数值子集。构建时
+当前实验接口的错误号精确集合为 `include/kernel/syscall.h` 中列出的 Linux-compatible 数值子集；这项精确性用于阻止实现漂移，不构成
+稳定基线或跨纪元兼容承诺。构建时
 static assertion 会检查 toolchain `<errno.h>` 与公共数值一致；新增内部 errno 不会自动成为
-用户 ABI，必须先加入该显式集合。
+当前用户ABI，必须先加入该显式集合并按实验纪元规则审查。
 
 Phase 3 V1 已确认需要表达 queue/futex retry、message size 和显式 wait cancel；建议加入
 Linux-compatible `EAGAIN=11`、`EMSGSIZE=90`、`ECANCELED=125`。这些数值和 Phase 3 syscall
@@ -662,4 +668,26 @@ commit 前保证结果可交付，不能先改变 capability/message 状态再�
 ### 未决问题
 
 - 返回多个 scalar 或 capability 时使用 output descriptor 还是专门结果对象。
-- 新stable syscall子系统区间的精确边界；现有stable low core与experimental band分配相互独立。
+
+## KARCH-011编号与接口纪元同步候选
+
+状态：`PROPOSED; EFFECTIVE ONLY WITH KARCH-011 FINAL CONFIRMATION`
+
+- 包括`CLOCK_MONOTONIC=38`在内，当前所有低编号接口都是实验主线分配；
+  长期存在、公开头文件或低编号不建立稳定分叉或兼容义务。
+- `Process`首线程前消费KARCH-007验证器请求、内核签发的一次性已验证启动授权；ABI执行清单是其不可分割子记录，绑定封印执行映像、
+  运行时/服务软件包内容摘要、执行配置、发布签发者和目标`Process`。软件包责任主体声明有界直接依赖，权威配额修订冻结闭包节点、边、
+  深度、编码字节和解析/验证工作单位的非零上限；构建/发布事务解析原生ABI、运行时
+  API和服务协议传递闭包；使用范围覆盖封印配置下静态链接、启动或任一允许动态模块/功能分支可能到达的契约，只有证明不可达且不属于允许
+  动态模块的区域才不登记，不同功能选择形成不同清单和启动授权。循环、闭包外模块、未声明契约或任一上限超限都在签发授权前中止、释放
+  预留且不产生作用。每项选择实验身份/接口纪元/摘要，
+  或稳定身份/签发者/不可变目录版本标签/摘要；入口和会话先验证该绑定，再解释操作编号。不得缺省选择、“最近版本”协商、跨稳定基线
+  复用或从稳定基线回退到实验纪元。
+- 本节取代以“系统调用编号位于单一32位命名空间”开头的编号/epoch解释段，以及以“当前内核和全部用户程序作为同一artifact同步构建”
+  和“当前artifact模型不会把旧用户程序与新内核组合”开头的宽松复用/无显式墓碑段。实验编号只在证明没有稳定基线、治理偏差、仓库外分发、
+  独立升级消费方或持久数据，且旧构建工件和进程被接口纪元验证拒绝时复用；否则永久占位。稳定基线编号永不复用。
+- 破坏性换代审计绑定兼容承诺索引和编号清单修订，并封锁新分发/持久承诺；随后关闭旧准入、封锁签发者并排空或隔离旧`Process`和关系。
+  调用方authority派生的独立查询凭据、旧结果和有界防重放摘要转交仅有提交/保管/按凭据披露权的故障域外纪元中立责任主体后，才发布
+  新接口纪元并删除旧分派器；不永久保存逐操作墓碑。
+- 稳定分叉获得独立稳定身份、不可变目录版本标签和编号空间；同一稳定身份不得增加编号、字段、协商功能或其他可观察语义，任何此类变化
+  都建立新身份，不能只递增版本标签。

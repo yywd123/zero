@@ -160,6 +160,92 @@ class ConditionTests(unittest.TestCase):
         self.assertEqual(result[0]["status"], "PASS")
         self.assertEqual(result[0]["observed"]["count"], 1)
 
+    def test_diagnostic_record_condition_filters_fixed_fields(self) -> None:
+        with tempfile.TemporaryDirectory() as directory:
+            dump = {"sections": [{
+                "schema": "zero.dump.sidecar.v1",
+                "diagnostic_records": [{
+                    "sequence": "0000000000000007",
+                    "event": 0x208,
+                    "status": 0,
+                    "flags": 2,
+                    "arg0": "0000000000000001",
+                    "arg1": "0000000000000001",
+                    "arg2": "0000000000000001",
+                    "arg3": "0000000000000001",
+                }],
+            }]}
+            result = conditions.evaluate(
+                {"vtd_active": {
+                    "source": "fatal.dump", "parser": "diagnostic-record.v1",
+                    "event": "VTD_ACTIVE", "status": 0, "flags_all": 2,
+                    "arg0": 1, "arg1": 1, "arg2": 1, "arg3": 1,
+                    "match_policy": "equals", "match_data": 1,
+                }},
+                log_path=Path(directory) / "missing.log", run_spec=None,
+                decoded_dump=dump,
+            )
+        self.assertEqual(result[0]["status"], "PASS")
+        self.assertEqual(result[0]["observed"]["event_id"], 0x208)
+        self.assertEqual(result[0]["observed"]["sequences"], ["0000000000000007"])
+
+    def test_diagnostic_record_condition_requires_strict_sidecar(self) -> None:
+        with tempfile.TemporaryDirectory() as directory:
+            result = conditions.evaluate(
+                {"ready": {
+                    "source": "fatal.dump", "parser": "diagnostic-record.v1",
+                    "event": "PRODUCTION_READY",
+                    "match_policy": "equals", "match_data": 1,
+                }},
+                log_path=Path(directory) / "missing.log", run_spec=None,
+                decoded_dump={"sections": []},
+            )
+        self.assertEqual(result[0]["status"], "ERROR")
+        self.assertIn("exactly one", result[0]["failure_reason"])
+
+    def test_message_record_condition_filters_fixed_arguments(self) -> None:
+        with tempfile.TemporaryDirectory() as directory:
+            dump = {"sections": [{
+                "schema": "zero.dump.messages.v1",
+                "message_records": [{
+                    "sequence": "0000000000000003",
+                    "message": 0x100,
+                    "source": 1,
+                    "flags": 0,
+                    "arg0": "0000000000000100",
+                    "arg1": "0000000000001000",
+                    "arg2": "0000000000000030",
+                    "arg3": "0000000000000000",
+                }],
+            }]}
+            result = conditions.evaluate(
+                {"memory": {
+                    "source": "fatal.dump", "parser": "message-record.v1",
+                    "message": "BOOT_MEMORY_SUMMARY", "source_id": 1,
+                    "arg1": 4096, "arg3": 0,
+                    "match_policy": "equals", "match_data": 1,
+                }},
+                log_path=Path(directory) / "missing.log", run_spec=None,
+                decoded_dump=dump,
+            )
+        self.assertEqual(result[0]["status"], "PASS")
+        self.assertEqual(result[0]["observed"]["message_id"], 0x100)
+        self.assertEqual(result[0]["observed"]["sequences"], ["0000000000000003"])
+
+    def test_message_record_condition_requires_strict_section(self) -> None:
+        with tempfile.TemporaryDirectory() as directory:
+            result = conditions.evaluate(
+                {"memory": {
+                    "source": "fatal.dump", "parser": "message-record.v1",
+                    "message": "BOOT_MEMORY_SUMMARY",
+                    "match_policy": "equals", "match_data": 1,
+                }},
+                log_path=Path(directory) / "missing.log", run_spec=None,
+                decoded_dump={"sections": []},
+            )
+        self.assertEqual(result[0]["status"], "ERROR")
+        self.assertIn("exactly one", result[0]["failure_reason"])
+
 
 if __name__ == "__main__":
     unittest.main()

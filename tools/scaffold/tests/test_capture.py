@@ -10,13 +10,74 @@ from pathlib import Path
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 
 from capture import (RECEIPT_REQUIRED, ReceiptError, _boot_nonce_from_dump,
-                     capture_evidence, read_receipt, read_runner_receipt)
+                     _validate_gdb_batch_receipt, _validate_live_capture_receipt,
+                     capture_evidence,
+                     read_receipt, read_runner_receipt)
 from dump_decode import decode_dump
 from qmp import QmpError, QmpSession
 from structured_kv import format_value
 
 
 class ReceiptTests(unittest.TestCase):
+    def test_gdb_batch_receipt_binds_register_log(self) -> None:
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            log = root / "gdb-batch.log"
+            log.write_bytes(b"all-vcpu registers\n")
+            receipt = {
+                "host_capture": "post-event-quiescent",
+                "qemu_smp": "4",
+                "gdb_batch_status": "complete",
+                "gdb_batch_reason": "completed",
+                "gdb_batch_exit_status": "0",
+                "gdb_batch_threads": "4",
+                "gdb_batch_sha256": hashlib.sha256(log.read_bytes()).hexdigest(),
+            }
+            _validate_gdb_batch_receipt(root, receipt)
+            receipt["gdb_batch_sha256"] = "0" * 64
+            with self.assertRaisesRegex(ReceiptError, "identity mismatch"):
+                _validate_gdb_batch_receipt(root, receipt)
+
+    def test_live_capture_receipt_requires_journal_confirmed_pause(self) -> None:
+        receipt = {
+            "host_capture": "post-event-quiescent",
+            "qmp_stop_outcome": "accepted",
+            "qmp_stop_command_id": "attempt-qmp-stop",
+            "qmp_stop_event": "observed",
+            "qmp_status_outcome": "accepted",
+            "qmp_status_command_id": "attempt-qmp-status",
+            "qmp_status": "paused",
+        }
+        evidence = {
+            "diagnostic_outcome": None,
+            "commands": {
+                "attempt-qmp-stop": {"command": "stop", "outcome": "accepted",
+                                     "value": {}},
+                "attempt-qmp-status": {"command": "query-status",
+                                       "outcome": "accepted",
+                                       "value": {"status": "paused"}},
+            },
+            "events": ["STOP"],
+        }
+        _validate_live_capture_receipt(receipt, evidence)
+        receipt["qmp_status"] = "running"
+        with self.assertRaisesRegex(ReceiptError, "contradicts"):
+            _validate_live_capture_receipt(receipt, evidence)
+
+    def test_live_capture_receipt_accepts_fail_closed_unavailable(self) -> None:
+        receipt = {
+            "host_capture": "unavailable",
+            "qmp_stop_outcome": "unavailable",
+            "qmp_stop_command_id": "unavailable",
+            "qmp_stop_event": "not-observed",
+            "qmp_status_outcome": "unavailable",
+            "qmp_status_command_id": "unavailable",
+            "qmp_status": "unavailable",
+        }
+        _validate_live_capture_receipt(receipt, {
+            "diagnostic_outcome": None, "commands": {}, "events": [],
+        })
+
     def test_extracts_guest_boot_nonce(self) -> None:
         parsed = decode_dump(
             b"zero.dump.envelope.v1 begin reason=test\n"

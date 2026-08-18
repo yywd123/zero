@@ -30,6 +30,303 @@ class CheckResult:
 Checker = Callable[[CheckContext], CheckResult]
 
 
+def _strip_c_comments(text: str) -> str:
+    text = text.replace("\\\r\n", "").replace("\\\n", "")
+    result: list[str] = []
+    index = 0
+    state = "normal"
+    quote = ""
+    while index < len(text):
+        char = text[index]
+        following = text[index + 1] if index + 1 < len(text) else ""
+        if state == "normal":
+            if char in {'"', "'"}:
+                state = "quoted"
+                quote = char
+                result.append(char)
+            elif char == "/" and following == "/":
+                state = "line"
+                result.append(" ")
+                index += 1
+            elif char == "/" and following == "*":
+                state = "block"
+                result.append(" ")
+                index += 1
+            else:
+                result.append(char)
+        elif state == "quoted":
+            result.append(char)
+            if char == "\\" and following:
+                result.append(following)
+                index += 1
+            elif char == quote:
+                state = "normal"
+        elif state == "line":
+            if char == "\\" and following == "\n":
+                result.append("\n")
+                index += 1
+            elif char == "\n":
+                result.append("\n")
+                state = "normal"
+        elif char == "*" and following == "/":
+            state = "normal"
+            index += 1
+        elif char == "\n":
+            result.append("\n")
+        index += 1
+    return "".join(result)
+
+
+def _strip_c_comments_and_literals(text: str) -> str:
+    active = _strip_c_comments(text)
+    result: list[str] = []
+    index = 0
+    quote = ""
+    while index < len(active):
+        char = active[index]
+        following = active[index + 1] if index + 1 < len(active) else ""
+        if quote:
+            if char == "\\" and following:
+                result.extend((" ", " "))
+                index += 1
+            elif char == quote:
+                result.append(" ")
+                quote = ""
+            else:
+                result.append("\n" if char == "\n" else " ")
+        elif char in {'"', "'"}:
+            quote = char
+            result.append(" ")
+        else:
+            result.append(char)
+        index += 1
+    return "".join(result)
+
+
+def _strip_nasm_comments(text: str) -> str:
+    result: list[str] = []
+    index = 0
+    quote = ""
+    while index < len(text):
+        char = text[index]
+        following = text[index + 1] if index + 1 < len(text) else ""
+        if quote:
+            result.append(char)
+            if quote == "`" and char == "\\" and following:
+                result.append(following)
+                index += 1
+            elif char == quote and following == quote:
+                result.append(following)
+                index += 1
+            elif char == quote:
+                quote = ""
+        elif char in {'"', "'", "`"}:
+            quote = char
+            result.append(char)
+        elif char == ";":
+            while index < len(text) and text[index] != "\n":
+                index += 1
+            if index < len(text):
+                result.append("\n")
+        else:
+            result.append(char)
+        index += 1
+    return "".join(result)
+
+
+def _strip_definitely_disabled_preprocessor_regions(text: str, marker: str) -> str:
+    marker_pattern = r"(?:#|%:)" if marker == "#" else re.escape(marker)
+    directive_re = re.compile(
+        rf"^\s*{marker_pattern}\s*(if|ifdef|ifndef|elif|else|endif)\b(.*)$",
+        re.IGNORECASE,
+    )
+
+    def constant_bool(expression: str) -> bool | None:
+        compact = re.sub(r"\s+", "", expression)
+        while compact.startswith("(") and compact.endswith(")"):
+            depth = 0
+            encloses_all = True
+            for index, char in enumerate(compact):
+                depth += char == "("
+                depth -= char == ")"
+                if depth == 0 and index != len(compact) - 1:
+                    encloses_all = False
+                    break
+            if not encloses_all or depth != 0:
+                break
+            compact = compact[1:-1]
+        match = re.fullmatch(r"([01])(?:[uUlL]+)?", compact)
+        return match.group(1) == "1" if match else None
+
+    stack: list[tuple[bool, bool | None, bool]] = []
+    active = True
+    result: list[str] = []
+    for line in text.splitlines(keepends=True):
+        match = directive_re.match(line)
+        if match:
+            directive = match.group(1).lower()
+            expression = match.group(2).strip()
+            if directive in {"if", "ifdef", "ifndef"}:
+                known = None
+                if directive == "if":
+                    known = constant_bool(expression)
+                parent_active = active
+                branch_active = parent_active and (known is not False)
+                stack.append((parent_active, known, known is True))
+                active = branch_active
+            elif directive in {"elif", "else"} and stack:
+                parent_active, known, branch_taken = stack[-1]
+                if known is None:
+                    branch_active = parent_active
+                elif directive == "else":
+                    branch_active = parent_active and not branch_taken
+                else:
+                    branch_known = constant_bool(expression)
+                    branch_active = parent_active and not branch_taken and branch_known is not False
+                    if branch_known is None:
+                        known = None
+                    elif branch_active:
+                        branch_taken = True
+                stack[-1] = (parent_active, known, branch_taken)
+                active = branch_active
+            elif directive == "endif" and stack:
+                parent_active, _, _ = stack.pop()
+                active = parent_active
+            result.append(line if active or directive == "endif" else "\n")
+            continue
+        result.append(line if active else "\n")
+    return "".join(result)
+
+
+def _declared_c_symbol_occurrences(text: str, prefix: str) -> list[str]:
+    active = _strip_definitely_disabled_preprocessor_regions(
+        _strip_c_comments_and_literals(text), "#")
+    symbols = re.findall(
+        rf"(?m)^\s*(?:#|%:)\s*define\s+({re.escape(prefix)}[A-Z0-9_]+)\b",
+        active)
+    for body in re.findall(r"\benum(?:\s+[A-Za-z_][A-Za-z0-9_]*)?\s*\{(.*?)\}",
+                           active, flags=re.DOTALL):
+        for member in body.split(","):
+            match = re.match(
+                rf"\s*({re.escape(prefix)}[A-Z0-9_]+)\b(?:\s*=.*)?\s*$", member,
+                flags=re.DOTALL,
+            )
+            if match:
+                symbols.append(match.group(1))
+    return symbols
+
+
+def _declared_nasm_symbol_occurrences(text: str, prefix: str) -> list[str]:
+    return re.findall(
+        rf"(?m)^\s*%i?(?:define|xdefine|assign|defalias)\s+({re.escape(prefix)}[A-Z0-9_]+)\b",
+        _strip_definitely_disabled_preprocessor_regions(
+            _strip_nasm_comments(text), "%"),
+    )
+
+
+def _declared_c_symbols(text: str, prefix: str) -> tuple[set[str], set[str]]:
+    symbols = _declared_c_symbol_occurrences(text, prefix)
+    seen: set[str] = set()
+    duplicates: set[str] = set()
+    for symbol in symbols:
+        if symbol in seen:
+            duplicates.add(symbol)
+        seen.add(symbol)
+    return seen, duplicates
+
+
+def _c_symbol_owner_map(texts: dict[Path, str], prefix: str) -> dict[str, list[Path]]:
+    owners: dict[str, list[Path]] = {}
+    for path, text in texts.items():
+        for symbol in _declared_c_symbol_occurrences(text, prefix):
+            owners.setdefault(symbol, []).append(path)
+    return owners
+
+
+def _symbol_owner_map(c_texts: dict[Path, str], nasm_texts: dict[Path, str],
+                      prefix: str) -> dict[str, list[Path]]:
+    owners = _c_symbol_owner_map(c_texts, prefix)
+    for path, text in nasm_texts.items():
+        for symbol in _declared_nasm_symbol_occurrences(text, prefix):
+            owners.setdefault(symbol, []).append(path)
+    return owners
+
+
+def _numeric_symbol_map(text: str, pattern: str) -> tuple[dict[str, int], set[str]]:
+    matches = re.findall(pattern, _strip_definitely_disabled_preprocessor_regions(
+        _strip_c_comments_and_literals(text), "#"))
+    values: dict[str, int] = {}
+    duplicates: set[str] = set()
+    for symbol, value in matches:
+        if symbol in values:
+            duplicates.add(symbol)
+        values[symbol] = int(value, 0)
+    return values, duplicates
+
+
+def _c_struct_layout_map(text: str, prefix: str) -> tuple[dict[str, tuple[str, ...]], set[str]]:
+    layouts: dict[str, tuple[str, ...]] = {}
+    duplicates: set[str] = set()
+    pattern = re.compile(
+        r"typedef\s+struct(?:\s+[A-Za-z_][A-Za-z0-9_]*)?\s*\{(.*?)\}\s*"
+        r"([A-Za-z_][A-Za-z0-9_]*)\s*;",
+        re.DOTALL,
+    )
+    active = _strip_definitely_disabled_preprocessor_regions(
+        _strip_c_comments_and_literals(text), "#")
+    for body, alias in pattern.findall(active):
+        if not alias.startswith(prefix):
+            continue
+        fields = tuple(" ".join(field.split()) for field in body.split(";") if field.strip())
+        if alias in layouts:
+            duplicates.add(alias)
+        layouts[alias] = fields
+    return layouts, duplicates
+
+
+def _c_struct_declarations(text: str, prefix: str) -> tuple[set[tuple[str | None, str]], set[str]]:
+    active = _strip_definitely_disabled_preprocessor_regions(
+        _strip_c_comments_and_literals(text), "#")
+    definitions = re.compile(
+        r"typedef\s+struct(?:\s+([A-Za-z_][A-Za-z0-9_]*))?\s*\{.*?\}\s*"
+        r"([A-Za-z_][A-Za-z0-9_]*)\s*;",
+        re.DOTALL,
+    )
+    declarations = {
+        (tag or None, alias) for tag, alias in definitions.findall(active)
+        if (tag and tag.startswith(prefix)) or alias.startswith(prefix)
+    }
+    forward_aliases = {
+        alias for tag, alias in re.findall(
+            r"typedef\s+struct\s+([A-Za-z_][A-Za-z0-9_]*)\s+"
+            r"([A-Za-z_][A-Za-z0-9_]*)\s*;", active)
+        if tag.startswith(prefix) or alias.startswith(prefix)
+    }
+    return declarations, forward_aliases
+
+
+def _c_struct_tag_occurrences(text: str, prefix: str) -> list[str]:
+    return re.findall(
+        rf"\bstruct\s+({re.escape(prefix)}[A-Za-z0-9_]*)\b",
+        _strip_definitely_disabled_preprocessor_regions(
+            _strip_c_comments_and_literals(text), "#"))
+
+
+def _c_typedef_alias_occurrences(text: str, prefix: str) -> list[str]:
+    active = _strip_definitely_disabled_preprocessor_regions(
+        _strip_c_comments_and_literals(text), "#")
+    aliases = re.findall(
+        rf"\btypedef\b[^;{{}}]*\(\s*\*\s*"
+        rf"({re.escape(prefix)}[A-Za-z0-9_]*)\s*\)[^;]*;", active)
+    aliases.extend(re.findall(
+        rf"\btypedef\b[^;{{}}]*\b({re.escape(prefix)}[A-Za-z0-9_]*)\s*"
+        rf"(?:\[[^\]]*\]\s*)?;", active))
+    aliases.extend(re.findall(
+        rf"\btypedef\s+(?:struct|enum)\b[^{{;]*\{{.*?\}}\s*"
+        rf"({re.escape(prefix)}[A-Za-z0-9_]*)\s*;", active, flags=re.DOTALL))
+    return aliases
+
+
 def _diff(context: CheckContext) -> CheckResult:
     result = subprocess.run(
         ["git", "diff", "--check", "HEAD", "--"], cwd=context.root,
@@ -637,8 +934,11 @@ def _ap_fatal_entry(context: CheckContext) -> CheckResult:
         "boot_nonce": root / "src/arch/x86_64/kernel/boot_nonce.c",
         "panic": root / "src/kernel/panic.c", "log": root / "src/kernel/log.c",
         "serial": root / "src/arch/x86_64/drv/early_serial.c", "makefile": root / "Makefile",
-        "diagnostic": root / "src/kernel/diagnostic_record.c",
+        "diagnostic": root / "src/kernel/debug/diagnostic_record.c",
         "diagnostic_header": root / "include/kernel/diagnostic_record.h",
+        "messages": root / "src/kernel/debug/formatted_message_record.c",
+        "messages_header": root / "include/kernel/formatted_message_record.h",
+        "boot_dump": root / "src/arch/x86_64/kernel/boot_dump.c",
         "vtd": root / "src/arch/x86_64/kernel/vtd.c",
         "main": root / "src/arch/x86_64/main.c",
         "dump_schemas": root / "tools/scaffold/dump_schemas.py",
@@ -717,7 +1017,8 @@ def _ap_fatal_entry(context: CheckContext) -> CheckResult:
     errors.extend(f"missing dump schema {schema}" for schema in
                    ("zero.dump.envelope.v1", "zero.dump.stack.v1", "zero.dump.stop.v1", "zero.dump.ring.v1",
                     "zero.dump.boot.v1", "zero.dump.sidecar.v1", "zero.dump.capture.v1",
-                    "zero.dump.cpus.v1") if schema not in text["fatal_dump"])
+                    "zero.dump.cpus.v1", "zero.dump.messages.v1")
+                  if schema not in text["fatal_dump"])
     for schema, source in (("zero.dump.panic.v1", text["panic"]), ("zero.dump.exception.v1", text["intr_c"]), ("zero.dump.ist.v1", text["intr_c"])):
         if schema not in source:
             errors.append(f"missing dump schema {schema}")
@@ -727,6 +1028,8 @@ def _ap_fatal_entry(context: CheckContext) -> CheckResult:
                   if token not in text["fatal_dump"])
     if "zero.dump.sidecar.v1" not in text["dump_schemas"] or "decode_sidecar" not in text["dump_schemas"]:
         errors.append("sidecar strict decoder missing")
+    if '"zero.dump.messages.v1": decode_messages' not in text["dump_schemas"]:
+        errors.append("formatted message strict decoder missing")
     if '"zero.dump.capture.v1": decode_capture' not in text["dump_schemas"]:
         errors.append("strict capture decoder is not registered")
     if '"zero.dump.cpus.v1": decode_cpus' not in text["dump_schemas"]:
@@ -763,8 +1066,9 @@ def _ap_fatal_entry(context: CheckContext) -> CheckResult:
         errors.append("ring bytes are not atomically sampled")
     errors.extend(f"restricted flags missing for {obj}" for obj in
                   ("kernel/intr.c.o", "kernel/apic.c.o", "kernel/fatal_dump.c.o", "kernel/fatal_capture.c.o",
-                   "drv/early_serial.c.o", "src/kernel/panic.c.o",
-                   "src/kernel/log.c.o", "src/kernel/diagnostic_record.c.o")
+                    "drv/early_serial.c.o", "src/kernel/panic.c.o",
+                    "src/kernel/log.c.o", "src/kernel/debug/diagnostic_record.c.o",
+                    "src/kernel/debug/formatted_message_record.c.o")
                   if obj not in text["makefile"])
     if "-mgeneral-regs-only" not in text["makefile"] or "filter-out -flto" not in text["makefile"]:
         errors.append("fatal C closure is not restricted")
@@ -778,6 +1082,28 @@ def _ap_fatal_entry(context: CheckContext) -> CheckResult:
     decoder_capacity = re.search(r"next_sequence > (\d+)", text["dump_schemas"])
     if capacity is None or decoder_capacity is None or capacity.group(1) != decoder_capacity.group(1):
         errors.append("sidecar producer and decoder capacity mismatch")
+    messages = text["messages"]
+    errors.extend(f"formatted message publisher uses forbidden dependency {token}" for token in
+                  ("clocksource", "printk", "early_serial", "kmalloc", "spinlock")
+                  if token in messages)
+    errors.extend(f"formatted message fixed-slot contract missing {token}" for token in
+                  ("FORMATTED_MESSAGE_RECORD_CAPACITY", "begin_commit", "end_commit",
+                   "formatted_message_record_integrity")
+                  if token not in messages + text["messages_header"])
+    message_capacity = re.search(
+        r"#define FORMATTED_MESSAGE_RECORD_CAPACITY (\d+)U", text["messages_header"])
+    decoder_message_capacity = re.search(
+        r'values\["capacity"\] != (\d+)', text["dump_schemas"])
+    if message_capacity is None or decoder_message_capacity is None \
+            or message_capacity.group(1) != decoder_message_capacity.group(1):
+        errors.append("formatted message producer and decoder capacity mismatch")
+    errors.extend(f"boot formatted message is not published: {message}" for message in
+                  ("FORMATTED_MESSAGE_BOOT_MEMORY_SUMMARY",
+                   "FORMATTED_MESSAGE_BOOT_TOPOLOGY_SUMMARY",
+                   "FORMATTED_MESSAGE_BOOT_CACHE_SUMMARY",
+                   "FORMATTED_MESSAGE_BOOT_PCI_SUMMARY",
+                   "FORMATTED_MESSAGE_BOOT_ACPI_TABLE_SUMMARY")
+                  if message not in text["boot_dump"])
     errors.extend(f"boot diagnostic event missing {event}" for event in
                   ("DIAGNOSTIC_EVENT_BOOT_KERNEL_ENTER", "DIAGNOSTIC_EVENT_BOOT_MEMORY_READY",
                    "DIAGNOSTIC_EVENT_BOOT_GUARDED_STACK", "DIAGNOSTIC_EVENT_BOOT_BSP_DIAGNOSTIC_READY",
@@ -1017,12 +1343,13 @@ def _abi_namespace(context: CheckContext) -> CheckResult:
     service_root = include_root / "service/experimental"
     regression_root = root / "regression/include"
     include_re = re.compile(r"^\s*#\s*include\s*([<\"])([^>\"]+)[>\"]")
-    syscall_re = re.compile(r"^#define\s+ZERO_EXPERIMENTAL_[A-Z0-9_]+_SYSCALL_[A-Z0-9_]+\s+UINT64_C\((0x[0-9a-fA-F]+|[0-9]+)\)$", re.M)
+    syscall_re = re.compile(r"^#define\s+ZERO_EXPERIMENTAL_[A-Z0-9_]+_SYSCALL_[A-Z0-9_]+\s+(?:\\\s*)?UINT64_C\((0x[0-9a-fA-F]+|[0-9]+)\)$", re.M)
     areas = {1, 2, 3, 4, 5, 6}
     errors: list[str] = []
     def local_includes(header: Path) -> list[Path]:
         result: list[Path] = []
-        for match in include_re.finditer(header.read_text(encoding="utf-8", errors="replace")):
+        active = _strip_c_comments(header.read_text(encoding="utf-8", errors="replace"))
+        for match in include_re.finditer(active):
             delimiter, spelling = match.groups()
             if "regression" in Path(spelling.replace("\\", "/")).parts:
                 errors.append(f"stable header uses regression include spelling: {header.relative_to(root)} -> {spelling}")
@@ -1049,7 +1376,8 @@ def _abi_namespace(context: CheckContext) -> CheckResult:
         for header in experimental_headers:
             if re.search(r"_v[0-9]+\.h$", header.name):
                 errors.append(f"experimental header uses compatibility version name: {header.name}")
-            for spelling, included in ((m.group(2), p) for m in include_re.finditer(header.read_text()) for p in local_includes(header)):
+            active_header = _strip_c_comments(header.read_text())
+            for spelling, included in ((m.group(2), p) for m in include_re.finditer(active_header) for p in local_includes(header)):
                 if included.is_relative_to(service_root):
                     errors.append(f"experimental header reaches service-private API: {header.relative_to(root)} -> {spelling}")
         schema_headers = [experimental_root / name for name in ("device.h", "construction.h", "wait.h", "memory_slice.h", "endpoint.h", "call.h", "native_image.h", "registry_wire.h")]
@@ -1058,21 +1386,254 @@ def _abi_namespace(context: CheckContext) -> CheckResult:
             if not header.is_file():
                 errors.append(f"experimental schema header missing: {header.name}")
                 continue
-            schema = header.read_text()
-            namespace = "REGISTRY" if header.name == "registry_wire.h" else header.stem.upper()
-            if f"ZERO_EXPERIMENTAL_{namespace}_ABI_EPOCH" not in schema:
-                errors.append(f"experimental {namespace} header has no ABI epoch")
+            schema = _strip_c_comments_and_literals(header.read_text())
+            namespace = header.stem.upper()
+            identity = "ZERO_EXPERIMENTAL_REGISTRY_WIRE_FORMAT_VERSION" if header.name == "registry_wire.h" else f"ZERO_EXPERIMENTAL_{namespace}_ABI_EPOCH"
+            if identity not in schema:
+                errors.append(f"experimental {namespace} header has no contract identity")
             numbers.extend(int(value, 0) for value in syscall_re.findall(schema))
-        registry = (experimental_root / "registry_wire.h").read_text()
+        registry = _strip_c_comments_and_literals(
+            (experimental_root / "registry_wire.h").read_text())
         errors.extend(f"Registry Wire exposes native service name: {name}" for name in ("registry_t", "registry_dispatch_tx_t", "dispatch_prepare") if name in registry)
         for source in sorted((root / "src").rglob("*.c")):
-            if "syscall_descriptor_copy_fixed(" in source.read_text() and source.name != "syscall_descriptor.c":
+            if "syscall_descriptor_copy_fixed(" in _strip_c_comments_and_literals(
+                    source.read_text()) and source.name != "syscall_descriptor.c":
                 errors.append(f"experimental descriptor uses global ABI helper: {source.relative_to(root)}")
         if len(numbers) != len(set(numbers)):
             errors.append("experimental syscall numbers are not unique")
         errors.extend("experimental syscall outside isolated range" for number in numbers if not 0x7F000000 <= number <= 0x7F00FFFF)
         errors.extend(f"experimental syscall uses unregistered area: 0x{(number >> 8) & 0xff:02x}" for number in numbers if ((number >> 8) & 0xff) not in areas)
-        abi = (zero_root / "abi.h").read_text()
+        expected_syscall_groups = {
+            experimental_root / "device.h": (0x7F000100, (
+                "CATALOG_SCAN", "SCAN_NEXT", "VIEW_DESCRIBE", "VIEW_REVALIDATE",
+                "CLAIM_PROPOSE", "PROPOSAL_DESCRIBE", "RECEIPT_OPEN",
+                "RECEIPT_STATE_READ", "RECEIPT_STATE_WAIT", "RECEIPT_FORGET",
+                "CLAIM_COMMIT", "MMIO_MAP", "MMIO_UNMAP", "CATALOG_OPEN",
+                "CONTROL_STATE_READ", "CONTROL_REVOKE", "BUNDLE_DESCRIBE",
+                "PIO_READ", "PIO_WRITE", "IRQ_ARM", "IRQ_WAIT",
+                "IRQ_DELIVERY_READ", "IRQ_ACK", "IRQ_MASK")),
+            experimental_root / "construction.h": (0x7F000200, (
+                "PROCESS_CREATE", "PROCESS_TERMINATE", "PROCESS_INSPECT",
+                "THREAD_CREATE", "THREAD_START", "THREAD_SUSPEND", "THREAD_RESUME",
+                "THREAD_TERMINATE", "THREAD_INSPECT", "RESOURCE_DOMAIN_CREATE",
+                "MEMORY_MAP_INTO_PROCESS")),
+            experimental_root / "wait.h": (0x7F000300, (
+                "TOKEN_CREATE", "CANCEL", "FUTEX_WAIT", "FUTEX_WAKE", "PROCESS_WAIT",
+                "WAITSET_CREATE", "WAITSET_ADD", "WAITSET_DELETE", "WAITSET_WAIT")),
+            experimental_root / "memory_slice.h": (0x7F000400, ("CREATE",)),
+            experimental_root / "endpoint.h": (0x7F000500, (
+                "CREATE", "SEND", "RECEIVE", "SHUTDOWN", "INSPECT")),
+            experimental_root / "call.h": (0x7F000600, (
+                "SUBMIT", "RECEIVE", "REPLY", "COMPLETION_READ", "CANCEL")),
+        }
+        expected_syscalls: dict[str, int] = {}
+        for header, (base, suffixes) in expected_syscall_groups.items():
+            text = " ".join(_strip_c_comments_and_literals(
+                header.read_text()).replace("\\\n", " ").split())
+            area = header.stem.upper()
+            for offset, suffix in enumerate(suffixes):
+                symbol = f"ZERO_EXPERIMENTAL_{area}_SYSCALL_{suffix}"
+                expected_syscalls[symbol] = base + offset
+                token = f"#define {symbol} UINT64_C(0x{base + offset:08x})"
+                if token not in text:
+                    errors.append(f"experimental syscall allocation changed: {token}")
+        syscall_definition_re = re.compile(
+            r"#define\s+(ZERO_EXPERIMENTAL_[A-Z0-9_]+_SYSCALL_[A-Z0-9_]+)\s+"
+            r"(?:\\\s*)?UINT64_C\((0x[0-9a-fA-F]+|[0-9]+)\)")
+        actual_syscalls, duplicate_syscalls = _numeric_symbol_map(
+            "\n".join(header.read_text() for header in schema_headers),
+            syscall_definition_re.pattern,
+        )
+        if actual_syscalls != expected_syscalls or duplicate_syscalls:
+            errors.append("experimental syscall allocation inventory is not closed")
+        expected_rights = {
+            experimental_root / "construction.h": {
+                "ZERO_EXPERIMENTAL_CONSTRUCTION_PROCESS_RIGHT_CREATE_THREAD": 16,
+                "ZERO_EXPERIMENTAL_CONSTRUCTION_PROCESS_RIGHT_MAP_MEMORY": 17,
+                "ZERO_EXPERIMENTAL_CONSTRUCTION_PROCESS_RIGHT_TERMINATE": 19,
+                "ZERO_EXPERIMENTAL_CONSTRUCTION_PROCESS_RIGHT_INSPECT": 20,
+                "ZERO_EXPERIMENTAL_CONSTRUCTION_PROCESS_RIGHT_INSTALL_CAPABILITY": 21,
+                "ZERO_EXPERIMENTAL_CONSTRUCTION_PROCESS_RIGHT_WAIT": 38,
+                "ZERO_EXPERIMENTAL_CONSTRUCTION_PROCESS_RIGHT_BIND_LIFETIME": 42,
+                "ZERO_EXPERIMENTAL_CONSTRUCTION_THREAD_RIGHT_START": 24,
+                "ZERO_EXPERIMENTAL_CONSTRUCTION_THREAD_RIGHT_SUSPEND": 25,
+                "ZERO_EXPERIMENTAL_CONSTRUCTION_THREAD_RIGHT_TERMINATE": 26,
+                "ZERO_EXPERIMENTAL_CONSTRUCTION_THREAD_RIGHT_INSPECT": 27,
+                "ZERO_EXPERIMENTAL_CONSTRUCTION_RESOURCE_DOMAIN_RIGHT_CREATE_CHILD": 39,
+                "ZERO_EXPERIMENTAL_CONSTRUCTION_RESOURCE_DOMAIN_RIGHT_CREATE_PROCESS": 40,
+                "ZERO_EXPERIMENTAL_CONSTRUCTION_RESOURCE_DOMAIN_RIGHT_CREATE_ENDPOINT": 41,
+                "ZERO_EXPERIMENTAL_CONSTRUCTION_RESOURCE_DOMAIN_RIGHT_CREATE_WAITSET": 18,
+            },
+            experimental_root / "wait.h": {
+                "ZERO_EXPERIMENTAL_WAIT_WAITSET_RIGHT_CONTROL": 7,
+                "ZERO_EXPERIMENTAL_WAIT_WAITSET_RIGHT_WAIT": 8,
+            },
+            experimental_root / "memory_slice.h": {
+                "ZERO_EXPERIMENTAL_MEMORY_SLICE_MEMORY_RIGHT_CREATE_SLICE": 7,
+            },
+            experimental_root / "endpoint.h": {
+                "ZERO_EXPERIMENTAL_ENDPOINT_RIGHT_SEND": 32,
+                "ZERO_EXPERIMENTAL_ENDPOINT_RIGHT_RECEIVE": 33,
+                "ZERO_EXPERIMENTAL_ENDPOINT_RIGHT_SHUTDOWN": 34,
+                "ZERO_EXPERIMENTAL_ENDPOINT_RIGHT_INSPECT": 35,
+                "ZERO_EXPERIMENTAL_ENDPOINT_RIGHT_CALL_SUBMIT": 9,
+                "ZERO_EXPERIMENTAL_ENDPOINT_RIGHT_CALL_RECEIVE": 10,
+            },
+            experimental_root / "call.h": {
+                "ZERO_EXPERIMENTAL_CALL_COMPLETION_RIGHT_READ": 7,
+                "ZERO_EXPERIMENTAL_CALL_COMPLETION_RIGHT_CANCEL": 8,
+                "ZERO_EXPERIMENTAL_CALL_REPLY_RIGHT_REPLY": 9,
+            },
+            experimental_root / "device.h": {
+                "ZERO_EXPERIMENTAL_DEVICE_PIO_RIGHT_READ": 0,
+                "ZERO_EXPERIMENTAL_DEVICE_PIO_RIGHT_WRITE": 1,
+                "ZERO_EXPERIMENTAL_DEVICE_MMIO_RIGHT_MAP": 0,
+                "ZERO_EXPERIMENTAL_DEVICE_MMIO_MAPPING_RIGHT_UNMAP": 0,
+                "ZERO_EXPERIMENTAL_DEVICE_IRQ_RIGHT_ARM": 0,
+                "ZERO_EXPERIMENTAL_DEVICE_IRQ_RIGHT_WAIT": 1,
+                "ZERO_EXPERIMENTAL_DEVICE_IRQ_RIGHT_READ_DELIVERY": 2,
+                "ZERO_EXPERIMENTAL_DEVICE_IRQ_RIGHT_ACK": 3,
+                "ZERO_EXPERIMENTAL_DEVICE_IRQ_RIGHT_MASK_OPERATION": 4,
+                "ZERO_EXPERIMENTAL_DEVICE_CATALOG_RIGHT_SCAN": 0,
+                "ZERO_EXPERIMENTAL_DEVICE_CATALOG_RIGHT_DESCRIBE_HARDWARE": 1,
+                "ZERO_EXPERIMENTAL_DEVICE_CATALOG_RIGHT_PROPOSE": 2,
+                "ZERO_EXPERIMENTAL_DEVICE_CATALOG_RIGHT_RECEIPT_OPEN": 3,
+                "ZERO_EXPERIMENTAL_DEVICE_SCAN_RIGHT_NEXT": 0,
+                "ZERO_EXPERIMENTAL_DEVICE_VIEW_RIGHT_DESCRIBE": 0,
+                "ZERO_EXPERIMENTAL_DEVICE_VIEW_RIGHT_PROPOSE": 1,
+                "ZERO_EXPERIMENTAL_DEVICE_PROPOSAL_RIGHT_DESCRIBE": 0,
+                "ZERO_EXPERIMENTAL_DEVICE_PROPOSAL_RIGHT_COMMIT": 1,
+                "ZERO_EXPERIMENTAL_DEVICE_RECEIPT_RIGHT_READ_STATE": 0,
+                "ZERO_EXPERIMENTAL_DEVICE_RECEIPT_RIGHT_WAIT_STATE": 1,
+                "ZERO_EXPERIMENTAL_DEVICE_RECEIPT_RIGHT_FORGET": 2,
+                "ZERO_EXPERIMENTAL_DEVICE_CONTROL_RIGHT_READ_STATE": 0,
+                "ZERO_EXPERIMENTAL_DEVICE_CONTROL_RIGHT_REVOKE": 1,
+                "ZERO_EXPERIMENTAL_DEVICE_CONTROL_RIGHT_WAIT_STATE": 2,
+                "ZERO_EXPERIMENTAL_DEVICE_BUNDLE_RIGHT_DESCRIBE": 0,
+            },
+        }
+        for header, rights in expected_rights.items():
+            text = " ".join(_strip_c_comments_and_literals(
+                header.read_text()).replace("\\\n", " ").split())
+            for symbol, bit in rights.items():
+                spellings = (f"#define {symbol} ZERO_ABI_BIT({bit})",
+                             f"#define {symbol} (UINT64_C(1) << {bit})")
+                if not any(spelling in text for spelling in spellings):
+                    errors.append(f"experimental right allocation changed: {symbol}")
+        expected_right_inventory = {
+            symbol: bit for rights in expected_rights.values() for symbol, bit in rights.items()
+        }
+        right_re = re.compile(
+            r"#define (ZERO_EXPERIMENTAL_[A-Z0-9_]+_RIGHT_[A-Z0-9_]+) "
+            r"(?:ZERO_ABI_BIT\(([0-9]+)\)|\(UINT64_C\(1\) << ([0-9]+)\))")
+        right_matches = right_re.findall("\n".join(
+            " ".join(_strip_c_comments_and_literals(
+                header.read_text()).replace("\\\n", " ").split())
+            for header in expected_rights))
+        actual_right_inventory: dict[str, int] = {}
+        duplicate_right_inventory: set[str] = set()
+        for symbol, abi_bit, uint_bit in right_matches:
+            if symbol in actual_right_inventory:
+                duplicate_right_inventory.add(symbol)
+            actual_right_inventory[symbol] = int(abi_bit or uint_bit)
+        if actual_right_inventory != expected_right_inventory or duplicate_right_inventory:
+            errors.append("experimental right allocation inventory is not closed")
+        device_text = " ".join(_strip_c_comments_and_literals(
+            (experimental_root / "device.h").read_text()).replace("\\\n", " ").split())
+        device_records = (
+            "DEVICE_SUMMARY", "DEVICE_PROPERTY", "VIEW_RESOURCE", "PIO_DETAIL",
+            "MMIO_DETAIL", "IRQ_DETAIL", "IRQ_DELIVERY", "PROFILE_HEADER",
+            "PROFILE_RESOURCE_REQUEST", "PROPOSAL_SUMMARY", "PROPOSAL_GROUP_MEMBER",
+            "PROPOSAL_RESOURCE", "PROPOSAL_PIO_DETAIL", "PROPOSAL_MMIO_DETAIL",
+            "PROPOSAL_IRQ_DETAIL", "PROPOSAL_RISK", "PROPOSAL_INSTALL", "RECEIPT_STATUS",
+        )
+        for value, suffix in enumerate(device_records, 1):
+            token = f"#define ZERO_EXPERIMENTAL_DEVICE_RECORD_{suffix} UINT16_C({value})"
+            if token not in device_text:
+                errors.append(f"Device record allocation changed: {suffix}")
+        actual_device_records, duplicate_device_records = _numeric_symbol_map(
+            device_text,
+            r"#define (ZERO_EXPERIMENTAL_DEVICE_RECORD_[A-Z0-9_]+) UINT16_C\(([0-9]+)\)",
+        )
+        expected_device_records = {
+            f"ZERO_EXPERIMENTAL_DEVICE_RECORD_{suffix}": value
+            for value, suffix in enumerate(device_records, 1)
+        }
+        if actual_device_records != expected_device_records or duplicate_device_records:
+            errors.append("Device record allocation inventory is not closed")
+        for token in (
+                "#define ZERO_EXPERIMENTAL_DEVICE_PROPERTY_NAMESPACE_PLATFORM UINT32_C(1)",
+                "#define ZERO_EXPERIMENTAL_DEVICE_PROPERTY_NAMESPACE_PCI UINT32_C(2)",
+                "#define ZERO_EXPERIMENTAL_DEVICE_PROPERTY_PLATFORM_INSTANCE UINT32_C(1)",
+                "#define ZERO_EXPERIMENTAL_DEVICE_PROPERTY_PCI_VENDOR_ID UINT32_C(1)",
+                "#define ZERO_EXPERIMENTAL_DEVICE_PROPERTY_PCI_DEVICE_ID UINT32_C(2)",
+                "#define ZERO_EXPERIMENTAL_DEVICE_PROPERTY_PCI_CLASS UINT32_C(3)",
+                "#define ZERO_EXPERIMENTAL_DEVICE_PROPERTY_PCI_SUBCLASS UINT32_C(4)",
+                "#define ZERO_EXPERIMENTAL_DEVICE_PROPERTY_PCI_PROG_IF UINT32_C(5)",
+                "#define ZERO_EXPERIMENTAL_DEVICE_PLATFORM_INSTANCE_COM2 UINT32_C(2)",
+                "#define ZERO_EXPERIMENTAL_DEVICE_CLASS_LEGACY_UART_16550_LOW UINT64_C(0x315452415547454c)",
+                "#define ZERO_EXPERIMENTAL_DEVICE_CLASS_LEGACY_UART_16550_HIGH UINT64_C(0x454c42495441504d)",
+                "#define ZERO_EXPERIMENTAL_DEVICE_CLASS_QEMU_BOCHS_VGA_LOW UINT64_C(0x4147565348434f42)",
+                "#define ZERO_EXPERIMENTAL_DEVICE_CLASS_QEMU_BOCHS_VGA_HIGH UINT64_C(0x3144455453455451)"):
+            if token not in device_text:
+                errors.append(f"Device registered identity changed: {token.split()[1]}")
+        expected_device_properties = {
+            "ZERO_EXPERIMENTAL_DEVICE_PROPERTY_NAMESPACE_PLATFORM": 1,
+            "ZERO_EXPERIMENTAL_DEVICE_PROPERTY_NAMESPACE_PCI": 2,
+            "ZERO_EXPERIMENTAL_DEVICE_PROPERTY_PLATFORM_INSTANCE": 1,
+            "ZERO_EXPERIMENTAL_DEVICE_PROPERTY_PCI_VENDOR_ID": 1,
+            "ZERO_EXPERIMENTAL_DEVICE_PROPERTY_PCI_DEVICE_ID": 2,
+            "ZERO_EXPERIMENTAL_DEVICE_PROPERTY_PCI_CLASS": 3,
+            "ZERO_EXPERIMENTAL_DEVICE_PROPERTY_PCI_SUBCLASS": 4,
+            "ZERO_EXPERIMENTAL_DEVICE_PROPERTY_PCI_PROG_IF": 5,
+            "ZERO_EXPERIMENTAL_DEVICE_PROPERTY_VALUE_U32": 1,
+        }
+        actual_device_properties, duplicate_device_properties = _numeric_symbol_map(
+            device_text,
+            r"#define (ZERO_EXPERIMENTAL_DEVICE_PROPERTY_[A-Z0-9_]+) UINT32_C\(([0-9]+)\)",
+        )
+        if actual_device_properties != expected_device_properties or duplicate_device_properties:
+            errors.append("Device property allocation inventory is not closed")
+        expected_device_classes = {
+            "ZERO_EXPERIMENTAL_DEVICE_CLASS_LEGACY_UART_16550_LOW": 0x315452415547454C,
+            "ZERO_EXPERIMENTAL_DEVICE_CLASS_LEGACY_UART_16550_HIGH": 0x454C42495441504D,
+            "ZERO_EXPERIMENTAL_DEVICE_CLASS_QEMU_BOCHS_VGA_LOW": 0x4147565348434F42,
+            "ZERO_EXPERIMENTAL_DEVICE_CLASS_QEMU_BOCHS_VGA_HIGH": 0x3144455453455451,
+        }
+        actual_device_classes, duplicate_device_classes = _numeric_symbol_map(
+            device_text,
+            r"#define (ZERO_EXPERIMENTAL_DEVICE_CLASS_[A-Z0-9_]+) UINT64_C\((0x[0-9a-fA-F]+)\)",
+        )
+        if actual_device_classes != expected_device_classes or duplicate_device_classes:
+            errors.append("Device class identity inventory is not closed")
+        device_declared_families = (
+            ("ZERO_EXPERIMENTAL_DEVICE_RECORD_",
+             set(expected_device_records) | {
+                 "ZERO_EXPERIMENTAL_DEVICE_RECORD_HEADER_SIZE",
+                 "ZERO_EXPERIMENTAL_DEVICE_RECORD_CRITICAL",
+                 "ZERO_EXPERIMENTAL_DEVICE_RECORD_PRIVILEGED_DETAIL",
+             }),
+            ("ZERO_EXPERIMENTAL_DEVICE_PROPERTY_", set(expected_device_properties)),
+            ("ZERO_EXPERIMENTAL_DEVICE_CLASS_", set(expected_device_classes)),
+            ("ZERO_EXPERIMENTAL_DEVICE_PLATFORM_INSTANCE_", {
+                "ZERO_EXPERIMENTAL_DEVICE_PLATFORM_INSTANCE_COM2",
+            }),
+        )
+        for prefix, expected_symbols in device_declared_families:
+            symbols, duplicates = _declared_c_symbols(
+                (experimental_root / "device.h").read_text(), prefix)
+            if symbols != expected_symbols or duplicates:
+                errors.append(f"Device public symbol family is not closed: {prefix}")
+        construction_text = " ".join(_strip_definitely_disabled_preprocessor_regions(
+            _strip_c_comments_and_literals(
+                (experimental_root / "construction.h").read_text()), "#").replace(
+                    "\\\n", " ").split())
+        for token in (
+                "#define ZERO_EXPERIMENTAL_CONSTRUCTION_PRODUCTION_BOOTSTRAP_MAGIC 0x5a425354U",
+                "#define ZERO_EXPERIMENTAL_CONSTRUCTION_ABI_IDENTITY_ZERO_NATIVE UINT64_C(1)"):
+            if token not in construction_text:
+                errors.append(f"Construction registered identity changed: {token.split()[1]}")
+        abi = _strip_c_comments_and_literals((zero_root / "abi.h").read_text())
         retired = ("SYSCALL_WAIT_TOKEN_CREATE", "SYSCALL_WAIT_CANCEL", "SYSCALL_FUTEX_WAIT", "SYSCALL_FUTEX_WAKE", "SYSCALL_PROCESS_WAIT", "syscall_wait_token_create_descriptor_t", "syscall_process_wait_descriptor_t", "syscall_process_exit_record_t", "SYSCALL_MEMORY_SLICE_CREATE", "SYSCALL_ENDPOINT_CREATE", "SYSCALL_ENDPOINT_SEND", "SYSCALL_ENDPOINT_RECEIVE", "SYSCALL_ENDPOINT_SHUTDOWN", "SYSCALL_ENDPOINT_INSPECT", "CAP_RIGHT_MEMORY_CREATE_SLICE", "CAP_RIGHT_MEMORY_SLICE_ALL", "CAP_RIGHT_ENDPOINT_SEND", "CAP_RIGHT_ENDPOINT_RECEIVE", "CAP_RIGHT_ENDPOINT_SHUTDOWN", "CAP_RIGHT_ENDPOINT_INSPECT", "CAP_RIGHT_ENDPOINT_ALL", "syscall_memory_slice_create_descriptor_t", "syscall_endpoint_", "CAP_RIGHT_SYNTHETIC_", "CAP_RIGHT_DEVICE_PIO_", "CAP_RIGHT_DEVICE_MMIO_", "CAP_RIGHT_DEVICE_IRQ_", "SYSCALL_SYNTHETIC_DEVICE_", "SYSCALL_DEVICE_PIO_", "SYSCALL_DEVICE_MMIO_", "SYSCALL_DEVICE_IRQ_", "syscall_synthetic_device_", "syscall_device_irq_", "syscall_device_mmio_")
         errors.extend(f"stable ABI retains retired name: {name}" for name in retired if name in abi)
         for header in sorted(zero_root.rglob("*.h")):
@@ -1085,11 +1646,918 @@ def _abi_namespace(context: CheckContext) -> CheckResult:
                 errors.append(f"service experimental header uses compatibility version name: {header.name}")
         if (include_root / "service/spawn.h").exists():
             errors.append("stable service retains unpromoted spawn header")
+        service_contracts = {
+            "spawn.h": "ZERO_EXPERIMENTAL_SPAWN_API_EPOCH 1U",
+            "registry_api.h": "ZERO_EXPERIMENTAL_REGISTRY_API_EPOCH 1U",
+            "registry_protocol.h": "ZERO_EXPERIMENTAL_REGISTRY_PROTOCOL_EPOCH 1U",
+        }
+        for name, token in service_contracts.items():
+            header = service_root / name
+            if not header.is_file() or token not in _strip_c_comments_and_literals(
+                    header.read_text()):
+                errors.append(f"experimental service header lacks {token}: {name}")
+        contract_header_digests = {
+            service_root / "spawn.h": "e028126929144399e22dfb8f787128458f70a42eb8393bfdeb10bc96a316e7ba",
+            experimental_root / "native_image.h": "2fb16b5c75fe2c6edf1f2bcf8e3ae3671c266be072e7532d358013f904003987",
+            service_root / "registry_api.h": "3f4d5ea4d153cdf3d7d19567e89401cd7ac9e4684530b12f32332744f4e92f42",
+            service_root / "registry_protocol.h": "d47790aaa412d1ad1aa9ed8c6bd61e39c865a0a2555182c29ee411a5130430fd",
+            service_root / "registry.h": "bac896af9fe6fc0319920c376df33e1696ef009a1e3547b606f36e26b65af96a",
+            service_root / "registry_runtime.h": "c70f01d62c404bde38c3377bdae1e4bcf980eba480ccc2e1e982185115430bcc",
+            service_root / "registry_actor.h": "aaf6be22d40fda17c146bc65f6a4e2a79ffef615f55a045ecc27fdf8afd151a7",
+            service_root / "registry_worker.h": "023a06a46a300c0de4efc64b1ba5cbc276fcfaf3a54ec26f931946718b2d1483",
+            experimental_root / "registry_wire.h": "9056b488401baa56d93d7a2a9a96ba1f606351333e094946e0311093e7e89858",
+            service_root / "serial.h": "a4b1c2b31f2ac45e3897aef1d30d3824f8ddb4b22bc78d26693bbf112746f49b",
+        }
+        for header, expected_digest in contract_header_digests.items():
+            actual_digest = hashlib.sha256(header.read_bytes()).hexdigest()
+            if actual_digest != expected_digest:
+                errors.append(f"registered contract header digest changed: {header.relative_to(root)}")
         wire = experimental_root / "registry_wire.h"
         wire_text = wire.read_text()
-        for token in ("ZERO_EXPERIMENTAL_REGISTRY_ABI_EPOCH 1U", "ZERO_EXPERIMENTAL_REGISTRY_WIRE_V1_MAGIC", "zero_experimental_registry_wire_v1_message_header_t", "zero_experimental_registry_wire_v1_status_t"):
-            if token not in wire_text:
+        wire_active_text = _strip_c_comments_and_literals(wire_text)
+        for token in ("ZERO_EXPERIMENTAL_REGISTRY_WIRE_FORMAT_VERSION 1U", "ZERO_EXPERIMENTAL_REGISTRY_WIRE_V1_MAGIC", "zero_experimental_registry_wire_v1_message_header_t", "zero_experimental_registry_wire_v1_status_t"):
+            if token not in wire_active_text:
                 errors.append(f"Registry wire header lacks {token}")
+        if "ZERO_EXPERIMENTAL_REGISTRY_ABI_EPOCH" in wire_active_text or any(
+                "ZERO_EXPERIMENTAL_REGISTRY_ABI_EPOCH" in _strip_c_comments_and_literals(
+                    header.read_text())
+                for header in service_root.glob("*.h")):
+            errors.append("Registry retains ambiguous aggregate ABI epoch")
+        identity_owners = {
+            "SYSCALL_ABI_VERSION": zero_root / "abi.h",
+            "ZERO_EXPERIMENTAL_DEVICE_ABI_EPOCH": experimental_root / "device.h",
+            "ZERO_EXPERIMENTAL_CONSTRUCTION_ABI_EPOCH": experimental_root / "construction.h",
+            "ZERO_EXPERIMENTAL_WAIT_ABI_EPOCH": experimental_root / "wait.h",
+            "ZERO_EXPERIMENTAL_WAIT_PROCESS_EXIT_RECORD_VERSION": experimental_root / "wait.h",
+            "ZERO_EXPERIMENTAL_MEMORY_SLICE_ABI_EPOCH": experimental_root / "memory_slice.h",
+            "ZERO_EXPERIMENTAL_ENDPOINT_ABI_EPOCH": experimental_root / "endpoint.h",
+            "ZERO_EXPERIMENTAL_CALL_ABI_EPOCH": experimental_root / "call.h",
+            "ZERO_EXPERIMENTAL_NATIVE_IMAGE_ABI_EPOCH": experimental_root / "native_image.h",
+            "ZERO_EXPERIMENTAL_NATIVE_IMAGE_WIRE_V1_VERSION": experimental_root / "native_image.h",
+            "ZERO_EXPERIMENTAL_SPAWN_API_EPOCH": service_root / "spawn.h",
+            "ZERO_EXPERIMENTAL_REGISTRY_API_EPOCH": service_root / "registry_api.h",
+            "ZERO_EXPERIMENTAL_REGISTRY_PROTOCOL_EPOCH": service_root / "registry_protocol.h",
+            "ZERO_EXPERIMENTAL_REGISTRY_WIRE_FORMAT_VERSION": wire,
+            "ZERO_EXPERIMENTAL_REGISTRY_WIRE_V1_PROTOCOL_VERSION": wire,
+            "ZERO_EXPERIMENTAL_REGISTRY_WIRE_V1_DESCRIPTOR_VERSION": wire,
+            "ZERO_EXPERIMENTAL_REGISTRY_CHILD_BOOTSTRAP_VERSION": service_root / "registry_actor.h",
+            "ZERO_EXPERIMENTAL_SERIAL_TX_V1_VERSION": service_root / "serial.h",
+        }
+        identity_sources = sorted({
+            source
+            for header_root in (
+                include_root, root / "src", root / "user", regression_root,
+                root / "regression/src", root / "regression/user",
+                root / "unittests", root / "hosttests")
+            if header_root.is_dir()
+            for source in header_root.rglob("*")
+            if source.is_file() and source.suffix in {".h", ".c", ".S", ".s"}
+        })
+        identity_nasm_sources = sorted({
+            source
+            for source_root in (root / "src", root / "user", root / "regression/src",
+                                root / "regression/user", root / "unittests",
+                                root / "hosttests")
+            if source_root.is_dir()
+            for source in source_root.rglob("*")
+            if source.is_file() and source.suffix in {".asm", ".nasm"}
+        })
+        identity_source_texts = {source: source.read_text() for source in identity_sources}
+        identity_nasm_texts = {source: source.read_text() for source in identity_nasm_sources}
+        all_symbol_owner_map = _symbol_owner_map(
+            identity_source_texts, identity_nasm_texts, "")
+
+        def owners_with_prefix(prefix: str) -> dict[str, list[Path]]:
+            return {
+                symbol: owners for symbol, owners in all_symbol_owner_map.items()
+                if symbol.startswith(prefix)
+            }
+
+        experimental_owner_map = owners_with_prefix("ZERO_EXPERIMENTAL_")
+        expected_device_owners = {
+            symbol: [experimental_root / "device.h"] for symbol in (
+                set(expected_device_records) | set(expected_device_properties)
+                | set(expected_device_classes) | {
+                    "ZERO_EXPERIMENTAL_DEVICE_PLATFORM_INSTANCE_COM2",
+                    "ZERO_EXPERIMENTAL_DEVICE_RECORD_HEADER_SIZE",
+                    "ZERO_EXPERIMENTAL_DEVICE_RECORD_CRITICAL",
+                    "ZERO_EXPERIMENTAL_DEVICE_RECORD_PRIVILEGED_DETAIL",
+                })
+        }
+        if any(experimental_owner_map.get(symbol) != owners
+               for symbol, owners in expected_device_owners.items()):
+            errors.append("Device registered symbols lack unique global owners")
+        for prefix, expected_symbols in device_declared_families:
+            actual_owners = {
+                symbol: owners for symbol, owners in experimental_owner_map.items()
+                if symbol.startswith(prefix)
+            }
+            expected_owners = {
+                symbol: [experimental_root / "device.h"] for symbol in expected_symbols
+            }
+            if actual_owners != expected_owners:
+                errors.append(f"Device global symbol family is not closed: {prefix}")
+        syscall_owner_map = {
+            symbol: owners for symbol, owners in experimental_owner_map.items()
+            if "_SYSCALL_" in symbol
+        }
+        expected_syscall_owners = {
+            f"ZERO_EXPERIMENTAL_{header.stem.upper()}_SYSCALL_{suffix}": [header]
+            for header, (_, suffixes) in expected_syscall_groups.items()
+            for suffix in suffixes
+        }
+        if syscall_owner_map != expected_syscall_owners:
+            errors.append("experimental syscall symbols lack unique global owners")
+        expected_right_owners = {
+            symbol: [header] for header, rights in expected_rights.items() for symbol in rights
+        }
+        expected_right_masks = {
+            experimental_root / "wait.h": {"ZERO_EXPERIMENTAL_WAIT_WAITSET_RIGHT_MASK"},
+            experimental_root / "memory_slice.h": {"ZERO_EXPERIMENTAL_MEMORY_SLICE_RIGHT_MASK"},
+            experimental_root / "endpoint.h": {"ZERO_EXPERIMENTAL_ENDPOINT_RIGHT_MASK"},
+            experimental_root / "device.h": {
+                "ZERO_EXPERIMENTAL_DEVICE_PIO_RIGHT_MASK",
+                "ZERO_EXPERIMENTAL_DEVICE_MMIO_MAPPING_RIGHT_MASK",
+                "ZERO_EXPERIMENTAL_DEVICE_IRQ_RIGHT_MASK",
+                "ZERO_EXPERIMENTAL_DEVICE_CATALOG_RIGHT_MASK",
+                "ZERO_EXPERIMENTAL_DEVICE_SCAN_RIGHT_MASK",
+                "ZERO_EXPERIMENTAL_DEVICE_VIEW_RIGHT_MASK",
+                "ZERO_EXPERIMENTAL_DEVICE_PROPOSAL_RIGHT_MASK",
+                "ZERO_EXPERIMENTAL_DEVICE_RECEIPT_RIGHT_MASK",
+            },
+            experimental_root / "construction.h": {
+                "ZERO_EXPERIMENTAL_CONSTRUCTION_PROCESS_RIGHT_MASK",
+                "ZERO_EXPERIMENTAL_CONSTRUCTION_THREAD_RIGHT_MASK",
+                "ZERO_EXPERIMENTAL_CONSTRUCTION_RESOURCE_DOMAIN_RIGHT_MASK",
+            },
+            experimental_root / "call.h": {
+                "ZERO_EXPERIMENTAL_CALL_COMPLETION_RIGHT_MASK",
+                "ZERO_EXPERIMENTAL_CALL_REPLY_RIGHT_MASK",
+            },
+        }
+        expected_all_right_owners = expected_right_owners | {
+            symbol: [header] for header, symbols in expected_right_masks.items()
+            for symbol in symbols
+        }
+        actual_right_symbols = {
+            symbol: owners for symbol, owners in experimental_owner_map.items()
+            if "_RIGHT_" in symbol
+        }
+        if actual_right_symbols != expected_all_right_owners:
+            errors.append("experimental right symbols lack unique global owners")
+        for token, owner in identity_owners.items():
+            token_owners = all_symbol_owner_map.get(token, [])
+            if token_owners != [owner]:
+                errors.append(f"Registry contract identity lacks unique owner: {token}")
+        registry_sources = [root / "src/service/registry/registry_wire.c", root / "src/service/registry/registry_worker.c", root / "user/service/registry_actor.c"]
+        registry_source_texts = {
+            source: _strip_c_comments_and_literals(source.read_text())
+            for source in registry_sources
+        }
+        if any("(zero_experimental_registry_wire_v1_status_t)" in text
+               for text in registry_source_texts.values()):
+            errors.append("Registry status mapping uses a numeric cast")
+        if ".type = event.type" in registry_source_texts[root / "src/service/registry/registry_worker.c"]:
+            errors.append("Registry event mapping relies on numeric identity")
+        if "REGISTRY_EVENT_" in registry_source_texts[root / "src/service/registry/registry_wire.c"]:
+            errors.append("Registry Wire codec depends on protocol event values")
+        status_pairs = (
+            ("REGISTRY_OK", "ZERO_EXPERIMENTAL_REGISTRY_WIRE_V1_OK"),
+            ("REGISTRY_INVALID_ARGUMENT", "ZERO_EXPERIMENTAL_REGISTRY_WIRE_V1_INVALID_ARGUMENT"),
+            ("REGISTRY_NOT_AUTHORIZED", "ZERO_EXPERIMENTAL_REGISTRY_WIRE_V1_NOT_AUTHORIZED"),
+            ("REGISTRY_NOT_FOUND", "ZERO_EXPERIMENTAL_REGISTRY_WIRE_V1_NOT_FOUND"),
+            ("REGISTRY_ALREADY_EXISTS", "ZERO_EXPERIMENTAL_REGISTRY_WIRE_V1_ALREADY_EXISTS"),
+            ("REGISTRY_NOT_SUPPORTED", "ZERO_EXPERIMENTAL_REGISTRY_WIRE_V1_NOT_SUPPORTED"),
+            ("REGISTRY_RESOURCE_EXHAUSTED", "ZERO_EXPERIMENTAL_REGISTRY_WIRE_V1_RESOURCE_EXHAUSTED"),
+            ("REGISTRY_STALE_GENERATION", "ZERO_EXPERIMENTAL_REGISTRY_WIRE_V1_STALE_GENERATION"),
+            ("REGISTRY_PROVIDER_DEAD", "ZERO_EXPERIMENTAL_REGISTRY_WIRE_V1_PROVIDER_DEAD"),
+            ("REGISTRY_OVERFLOW_REQUIRED", "ZERO_EXPERIMENTAL_REGISTRY_WIRE_V1_OVERFLOW_REQUIRED"),
+            ("REGISTRY_INTERNAL_ERROR", "ZERO_EXPERIMENTAL_REGISTRY_WIRE_V1_INTERNAL_ERROR"),
+        )
+        for source in (root / "src/service/registry/registry_wire.c", root / "user/service/registry_actor.c"):
+            text = _strip_c_comments_and_literals(source.read_text())
+            for protocol, wire_status in status_pairs:
+                if f"case {protocol}: return {wire_status};" not in text:
+                    errors.append(f"Registry status mapping is incomplete: {source.relative_to(root)} {protocol}")
+        worker_text = _strip_c_comments_and_literals(
+            (root / "src/service/registry/registry_worker.c").read_text())
+        for protocol, wire_event in (
+                ("REGISTRY_EVENT_ADDED", "ZERO_EXPERIMENTAL_REGISTRY_WIRE_V1_EVENT_ADDED"),
+                ("REGISTRY_EVENT_REMOVED", "ZERO_EXPERIMENTAL_REGISTRY_WIRE_V1_EVENT_REMOVED"),
+                ("REGISTRY_EVENT_OVERFLOW", "ZERO_EXPERIMENTAL_REGISTRY_WIRE_V1_EVENT_OVERFLOW")):
+            if f"case {protocol}: return {wire_event};" not in worker_text:
+                errors.append(f"Registry event mapping is incomplete: {protocol}")
+        spawn_text = (service_root / "spawn.h").read_text()
+        spawn_aliases = (
+                ("SPAWN_OBJECT_MEMORY", "ZERO_ABI_OBJECT_MEMORY_OBJECT"),
+                ("SPAWN_OBJECT_PROCESS", "ZERO_ABI_OBJECT_PROCESS"),
+                ("SPAWN_OBJECT_THREAD", "ZERO_ABI_OBJECT_THREAD"),
+                ("SPAWN_OBJECT_MEMORY_SLICE", "ZERO_ABI_OBJECT_MEMORY_SLICE"),
+                ("SPAWN_OBJECT_ENDPOINT", "ZERO_ABI_OBJECT_ENDPOINT"),
+                ("SPAWN_OBJECT_WAIT_TOKEN", "ZERO_ABI_OBJECT_WAIT_TOKEN"),
+                ("SPAWN_OBJECT_RESOURCE_DOMAIN", "ZERO_ABI_OBJECT_RESOURCE_DOMAIN"))
+        spawn_active_text = _strip_c_comments_and_literals(spawn_text)
+        for alias, owner in spawn_aliases:
+            if f"#define {alias} {owner}" not in spawn_active_text:
+                errors.append(f"Spawn object alias lacks ABI owner: {alias}")
+        registered_values = {
+            service_root / "spawn.h": {
+                "SPAWN_OK": 0, "SPAWN_INVALID_ARGUMENT": 1, "SPAWN_NOT_SUPPORTED": 2,
+                "SPAWN_MOVE_REJECTED": 3, "SPAWN_BACKEND_ERROR": 4,
+                "SPAWN_ROLLBACK_ERROR": 5, "SPAWN_POST_START_ERROR": 6,
+                "SPAWN_BAD_STATE": 7, "SPAWN_IN_PROGRESS": 8,
+                "SPAWN_STAGE_NONE": 0, "SPAWN_STAGE_PROCESS": 1,
+                "SPAWN_STAGE_SEGMENT": 2, "SPAWN_STAGE_STACK": 3,
+                "SPAWN_STAGE_BOOTSTRAP": 4, "SPAWN_STAGE_THREAD": 5,
+                "SPAWN_STAGE_START": 6, "SPAWN_STAGE_POST_START": 7,
+                "SPAWN_RESOURCE_PROCESS": 1, "SPAWN_RESOURCE_SEGMENT": 2,
+                "SPAWN_RESOURCE_STACK": 3, "SPAWN_RESOURCE_BOOTSTRAP": 4,
+                "SPAWN_RESOURCE_THREAD": 5, "SPAWN_RESOURCE_CAP_BRANCH": 6,
+                "SPAWN_CAP_DERIVE": 1, "SPAWN_CAP_MOVE": 2,
+                "SPAWN_CAP_SOURCE_HANDLE": 0, "SPAWN_CAP_SOURCE_PROCESS_SELF": 1,
+                "SPAWN_CAP_SOURCE_THREAD_SELF": 2,
+                "SPAWN_OPERATION_COMPLETE": 0, "SPAWN_OPERATION_PENDING": 1,
+                "SPAWN_TRANSACTION_UNINITIALIZED": 0,
+                "SPAWN_TRANSACTION_PROCESS_CREATE": 1,
+                "SPAWN_TRANSACTION_SEGMENT_CREATE": 2,
+                "SPAWN_TRANSACTION_STACK_CREATE": 3,
+                "SPAWN_TRANSACTION_BOOTSTRAP_CREATE": 4,
+                "SPAWN_TRANSACTION_THREAD_CREATE": 5,
+                "SPAWN_TRANSACTION_PROCESS_INSPECT": 6,
+                "SPAWN_TRANSACTION_PREPARE_START": 7,
+                "SPAWN_TRANSACTION_CAP_PREPARE": 8,
+                "SPAWN_TRANSACTION_CAP_PATCH": 9,
+                "SPAWN_TRANSACTION_BOOTSTRAP_FINALIZE": 10,
+                "SPAWN_TRANSACTION_THREAD_START": 11,
+                "SPAWN_TRANSACTION_PREPARE_COMMIT": 12,
+                "SPAWN_TRANSACTION_LOCAL_CLEANUP": 13,
+                "SPAWN_TRANSACTION_ROLLBACK_PREPARE_ABORT": 14,
+                "SPAWN_TRANSACTION_ROLLBACK_LOCAL_CLEANUP": 15,
+                "SPAWN_TRANSACTION_ROLLBACK_TERMINATE": 16,
+                "SPAWN_TRANSACTION_ROLLBACK_WAIT": 17,
+                "SPAWN_TRANSACTION_ROLLBACK_PROCESS_CLOSE": 18,
+                "SPAWN_TRANSACTION_COMPLETE": 19, "SPAWN_TRANSACTION_FAILED": 20,
+            },
+            service_root / "registry.h": {
+                "REGISTRY_OK": 0, "REGISTRY_INVALID_ARGUMENT": 1,
+                "REGISTRY_NOT_AUTHORIZED": 2, "REGISTRY_NOT_FOUND": 3,
+                "REGISTRY_ALREADY_EXISTS": 4, "REGISTRY_NOT_SUPPORTED": 5,
+                "REGISTRY_RESOURCE_EXHAUSTED": 6, "REGISTRY_STALE_GENERATION": 7,
+                "REGISTRY_PROVIDER_DEAD": 8, "REGISTRY_OVERFLOW_REQUIRED": 9,
+                "REGISTRY_INTERNAL_ERROR": 10, "REGISTRY_PUBLICATION_FREE": 0,
+                "REGISTRY_PUBLICATION_PREPARED": 1, "REGISTRY_PUBLICATION_LIVE": 2,
+                "REGISTRY_PUBLICATION_REMOVING": 3, "REGISTRY_EVENT_ADDED": 1,
+                "REGISTRY_EVENT_REMOVED": 2, "REGISTRY_EVENT_OVERFLOW": 3,
+            },
+            service_root / "registry_actor.h": {
+                "ZERO_EXPERIMENTAL_REGISTRY_CHILD_BOOTSTRAP_MAGIC": 0x5a524342,
+                "ZERO_EXPERIMENTAL_REGISTRY_CHILD_BOOTSTRAP_VERSION": 1,
+                "ZERO_EXPERIMENTAL_REGISTRY_CHILD_ROLE_PROVIDER": 1,
+                "ZERO_EXPERIMENTAL_REGISTRY_CHILD_ROLE_CLIENT": 2,
+                "ZERO_EXPERIMENTAL_REGISTRY_CHILD_ROLE_PROVIDER_RESTART": 3,
+                "ZERO_EXPERIMENTAL_REGISTRY_CHILD_ROLE_CLIENT_NEW": 4,
+                "ZERO_EXPERIMENTAL_REGISTRY_CHILD_ROLE_SERIAL_CLIENT": 5,
+                "ZERO_EXPERIMENTAL_REGISTRY_CHILD_ROLE_SERIAL_STALE_CLIENT": 6,
+                "ZERO_EXPERIMENTAL_REGISTRY_CHILD_ROLE_SERIAL_CLIENT_SECOND": 7,
+                "ZERO_EXPERIMENTAL_REGISTRY_CHILD_ROLE_SERIAL_MALFORMED": 8,
+            },
+            wire: {
+                "ZERO_EXPERIMENTAL_REGISTRY_WIRE_FORMAT_VERSION": 1,
+                "ZERO_EXPERIMENTAL_REGISTRY_WIRE_V1_NAME_MAX": 96,
+                "ZERO_EXPERIMENTAL_REGISTRY_WIRE_V1_PROPERTY_MAX": 8,
+                "ZERO_EXPERIMENTAL_REGISTRY_WIRE_V1_PROPERTY_KEY_MAX": 24,
+                "ZERO_EXPERIMENTAL_REGISTRY_WIRE_V1_PROPERTY_VALUE_MAX": 32,
+                "ZERO_EXPERIMENTAL_REGISTRY_WIRE_V1_INLINE_MAX": 256,
+                "ZERO_EXPERIMENTAL_REGISTRY_WIRE_V1_DESCRIPTOR_MAX": 4096,
+                "ZERO_EXPERIMENTAL_REGISTRY_WIRE_V1_MAGIC": 0x5a524547,
+                "ZERO_EXPERIMENTAL_REGISTRY_WIRE_V1_PROTOCOL_VERSION": 1,
+                "ZERO_EXPERIMENTAL_REGISTRY_WIRE_V1_DESCRIPTOR_VERSION": 1,
+                "ZERO_EXPERIMENTAL_REGISTRY_WIRE_V1_SNAPSHOT_RECORD_STRIDE": 192,
+                "ZERO_EXPERIMENTAL_REGISTRY_WIRE_V1_RESULT_MAX": 5632,
+                "ZERO_EXPERIMENTAL_REGISTRY_WIRE_V1_PUBLISH": 1,
+                "ZERO_EXPERIMENTAL_REGISTRY_WIRE_V1_PUBLISH_REPLY": 2,
+                "ZERO_EXPERIMENTAL_REGISTRY_WIRE_V1_UNPUBLISH": 3,
+                "ZERO_EXPERIMENTAL_REGISTRY_WIRE_V1_UNPUBLISH_REPLY": 4,
+                "ZERO_EXPERIMENTAL_REGISTRY_WIRE_V1_CONNECT": 5,
+                "ZERO_EXPERIMENTAL_REGISTRY_WIRE_V1_CONNECT_REPLY": 6,
+                "ZERO_EXPERIMENTAL_REGISTRY_WIRE_V1_WATCH_CREATE": 7,
+                "ZERO_EXPERIMENTAL_REGISTRY_WIRE_V1_WATCH_REPLY": 8,
+                "ZERO_EXPERIMENTAL_REGISTRY_WIRE_V1_WATCH_EVENT": 9,
+                "ZERO_EXPERIMENTAL_REGISTRY_WIRE_V1_RESCAN": 10,
+                "ZERO_EXPERIMENTAL_REGISTRY_WIRE_V1_RESCAN_REPLY": 11,
+                "ZERO_EXPERIMENTAL_REGISTRY_WIRE_V1_OK": 0,
+                "ZERO_EXPERIMENTAL_REGISTRY_WIRE_V1_INVALID_ARGUMENT": 1,
+                "ZERO_EXPERIMENTAL_REGISTRY_WIRE_V1_NOT_AUTHORIZED": 2,
+                "ZERO_EXPERIMENTAL_REGISTRY_WIRE_V1_NOT_FOUND": 3,
+                "ZERO_EXPERIMENTAL_REGISTRY_WIRE_V1_ALREADY_EXISTS": 4,
+                "ZERO_EXPERIMENTAL_REGISTRY_WIRE_V1_NOT_SUPPORTED": 5,
+                "ZERO_EXPERIMENTAL_REGISTRY_WIRE_V1_RESOURCE_EXHAUSTED": 6,
+                "ZERO_EXPERIMENTAL_REGISTRY_WIRE_V1_STALE_GENERATION": 7,
+                "ZERO_EXPERIMENTAL_REGISTRY_WIRE_V1_PROVIDER_DEAD": 8,
+                "ZERO_EXPERIMENTAL_REGISTRY_WIRE_V1_OVERFLOW_REQUIRED": 9,
+                "ZERO_EXPERIMENTAL_REGISTRY_WIRE_V1_INTERNAL_ERROR": 10,
+                "ZERO_EXPERIMENTAL_REGISTRY_WIRE_V1_EVENT_ADDED": 1,
+                "ZERO_EXPERIMENTAL_REGISTRY_WIRE_V1_EVENT_REMOVED": 2,
+                "ZERO_EXPERIMENTAL_REGISTRY_WIRE_V1_EVENT_OVERFLOW": 3,
+            },
+        }
+        for header, values in registered_values.items():
+            text = header.read_text()
+            actual_values, duplicate_values = _numeric_symbol_map(
+                text,
+                r"(?m)^\s*(?:#define\s+)?([A-Z][A-Z0-9_]+)\s*(?:=\s*|\s+)"
+                r"(0x[0-9a-fA-F]+|[0-9]+)U?\s*,?\s*$",
+            )
+            if header == service_root / "spawn.h":
+                actual_values = {
+                    symbol: value for symbol, value in actual_values.items()
+                    if symbol.startswith("SPAWN_") and not symbol.startswith("SPAWN_MAX_")
+                }
+            elif header == service_root / "registry.h":
+                excluded_registry_prefixes = (
+                    "REGISTRY_MAX_", "REGISTRY_DISPATCH_", "REGISTRY_PROPERTY_",
+                )
+                excluded_registry_symbols = {
+                    "REGISTRY_WATCH_QUEUE_DEPTH", "REGISTRY_RESCAN_PAGE", "REGISTRY_NAME_MAX",
+                }
+                actual_values = {
+                    symbol: value for symbol, value in actual_values.items()
+                    if symbol.startswith("REGISTRY_")
+                    and not symbol.startswith(excluded_registry_prefixes)
+                    and symbol not in excluded_registry_symbols
+                }
+            elif header == service_root / "registry_actor.h":
+                actual_values = {
+                    symbol: value for symbol, value in actual_values.items()
+                    if symbol.startswith("ZERO_EXPERIMENTAL_REGISTRY_CHILD_")
+                }
+            elif header == wire:
+                actual_values = {
+                    symbol: value for symbol, value in actual_values.items()
+                    if symbol.startswith("ZERO_EXPERIMENTAL_REGISTRY_WIRE_")
+                }
+            duplicate_values.intersection_update(actual_values)
+            if duplicate_values:
+                errors.append(f"registered value family has duplicate symbols: {header.relative_to(root)}")
+            if actual_values != values:
+                errors.append(f"registered value inventory is not closed: {header.relative_to(root)}")
+        expected_declared_families = {
+            service_root / "spawn.h": (
+                "SPAWN_",
+                set(registered_values[service_root / "spawn.h"])
+                | {alias for alias, _ in spawn_aliases}
+                | {"SPAWN_MAX_CAP_INSTALLS", "SPAWN_LEDGER_CAPACITY"},
+            ),
+            service_root / "registry.h": (
+                "REGISTRY_",
+                set(registered_values[service_root / "registry.h"])
+                | {
+                    "REGISTRY_MAX_ENROLLMENTS", "REGISTRY_MAX_PUBLICATIONS",
+                    "REGISTRY_MAX_WATCHES", "REGISTRY_WATCH_QUEUE_DEPTH",
+                    "REGISTRY_MAX_CURSORS", "REGISTRY_RESCAN_PAGE", "REGISTRY_NAME_MAX",
+                    "REGISTRY_PROPERTY_MAX", "REGISTRY_PROPERTY_KEY_MAX",
+                    "REGISTRY_PROPERTY_VALUE_MAX", "REGISTRY_DISPATCH_NONE",
+                    "REGISTRY_DISPATCH_COMMIT_AFTER_REPLY", "REGISTRY_DISPATCH_ROLLBACK",
+                },
+            ),
+            service_root / "registry_actor.h": (
+                "ZERO_EXPERIMENTAL_REGISTRY_CHILD_",
+                set(registered_values[service_root / "registry_actor.h"]),
+            ),
+            wire: (
+                "ZERO_EXPERIMENTAL_REGISTRY_WIRE_",
+                set(registered_values[wire])
+                | {"ZERO_EXPERIMENTAL_REGISTRY_WIRE_V1_WATCH_INCLUDE_EXISTING"},
+            ),
+        }
+        registry_worker = service_root / "registry_worker.h"
+        expected_registry_worker_values = {
+            "REGISTRY_WORKER_OK": 0, "REGISTRY_WORKER_AGAIN": 1,
+            "REGISTRY_WORKER_CLOSED": 2, "REGISTRY_WORKER_FAILED": 3,
+        }
+        registry_worker_values, duplicate_registry_worker_values = _numeric_symbol_map(
+            registry_worker.read_text(), r"(REGISTRY_WORKER_[A-Z0-9_]+)\s*=\s*([0-9]+)")
+        registry_worker_symbols, duplicate_registry_worker_symbols = _declared_c_symbols(
+            registry_worker.read_text(), "REGISTRY_WORKER_")
+        if (registry_worker_values != expected_registry_worker_values
+                or duplicate_registry_worker_values
+                or registry_worker_symbols != set(expected_registry_worker_values)
+                or duplicate_registry_worker_symbols):
+            errors.append("Registry Worker internal symbol family is not closed")
+        expected_registry_worker_layouts = {
+            "registry_worker_backend_t": (
+                "int (*endpoint_send)(void *context, uint64_t endpoint_handle, const void *inline_bytes, uint32_t inline_size)",
+                "int (*capability_derive)(void *context, uint64_t source_handle, uint64_t target_install_capability, uint64_t rights, uint32_t flags, uint64_t *out_target_handle)",
+                "int (*capability_close)(void *context, uint64_t target_install_capability, uint64_t handle)",
+                "int (*capability_branch_prepare)(void *context, uint64_t source_handle, uint64_t target_install_capability, uint64_t rights, uint32_t flags, uint64_t *out_branch, uint64_t *out_target_handle)",
+                "int (*capability_branch_commit)(void *context, uint64_t branch)",
+                "int (*capability_branch_rollback)(void *context, uint64_t branch)",
+                "int (*result_slice_create)(void *context, const void *bytes, size_t size, uint64_t *out_source_handle)",
+                "int (*result_slice_seal)(void *context, uint64_t source_handle)",
+                "int (*result_slice_install)(void *context, uint64_t source_handle, uint64_t target_install_capability, uint64_t *out_target_handle)",
+                "int (*result_slice_install_prepare)(void *context, uint64_t source_handle, uint64_t target_install_capability, uint64_t *out_branch, uint64_t *out_target_handle)",
+            ),
+            "registry_worker_rescan_result_t": (
+                "uint64_t client_handle", "uint64_t snapshot_sequence",
+                "uint64_t next_cursor", "uint64_t epoch", "uint32_t record_count",
+                "uint32_t wire_size",
+            ),
+            "registry_worker_rescan_tx_t": (
+                "registry_rescan_tx_t cursor", "uint64_t capability_branch",
+                "registry_status_t cleanup_status", "bool cursor_committed",
+                "bool rollback_pending", "bool active",
+            ),
+        }
+        registry_worker_layouts, duplicate_registry_worker_layouts = _c_struct_layout_map(
+            registry_worker.read_text(), "registry_worker_")
+        if (registry_worker_layouts != expected_registry_worker_layouts
+                or duplicate_registry_worker_layouts):
+            errors.append("Registry Worker public layout inventory is not closed")
+        for header, (prefix, expected_symbols) in expected_declared_families.items():
+            declared_symbols, duplicate_symbols = _declared_c_symbols(header.read_text(), prefix)
+            if declared_symbols != expected_symbols or duplicate_symbols:
+                errors.append(f"registered symbol family is not closed: {header.relative_to(root)}")
+            owner_map = owners_with_prefix(prefix)
+            global_expected_symbols = expected_symbols
+            if prefix == "REGISTRY_":
+                global_expected_symbols = (
+                    expected_symbols | set(expected_registry_worker_values) | {"REGISTRY_PRIVATE"})
+            if set(owner_map) != global_expected_symbols or any(
+                    len(owners) != 1 for owners in owner_map.values()):
+                errors.append(f"registered global symbol family is not closed: {prefix}")
+            for symbol in expected_symbols:
+                if owner_map.get(symbol) != [header]:
+                    errors.append(f"registered symbol lacks one owner: {symbol}")
+            if prefix == "REGISTRY_" and any(
+                    owner_map.get(symbol) != [registry_worker]
+                    for symbol in expected_registry_worker_values):
+                errors.append("Registry Worker internal symbols lack designated owners")
+            if prefix == "REGISTRY_" and owner_map.get("REGISTRY_PRIVATE") != [
+                    root / "src/service/registry/registry_internal.h"]:
+                errors.append("Registry private helper marker lacks designated owner")
+        wire_bits, duplicate_wire_bits = _numeric_symbol_map(
+            wire_text,
+            r"(?m)^\s*#define\s+(ZERO_EXPERIMENTAL_REGISTRY_WIRE_[A-Z0-9_]+)\s+BIT\(([0-9]+)\)\s*$",
+        )
+        expected_wire_bits = {"ZERO_EXPERIMENTAL_REGISTRY_WIRE_V1_WATCH_INCLUDE_EXISTING": 0}
+        if wire_bits != expected_wire_bits or duplicate_wire_bits:
+            errors.append("Registry Wire bit allocation inventory is not closed")
+        expected_registry_wire_layouts = {
+            "zero_experimental_registry_wire_v1_message_header_t": (
+                "uint32_t magic", "uint16_t version", "uint16_t opcode", "uint32_t size",
+                "uint32_t flags", "uint64_t request_id", "uint64_t descriptor_handle",
+            ),
+            "zero_experimental_registry_wire_v1_descriptor_header_t": (
+                "uint32_t size", "uint16_t version", "uint16_t flags", "uint64_t reserved0",
+            ),
+            "zero_experimental_registry_wire_v1_property_record_t": (
+                "uint8_t key_length", "uint8_t value_length", "uint16_t flags",
+                "uint8_t key[ZERO_EXPERIMENTAL_REGISTRY_WIRE_V1_PROPERTY_KEY_MAX]",
+                "uint8_t value[ZERO_EXPERIMENTAL_REGISTRY_WIRE_V1_PROPERTY_VALUE_MAX]",
+                "uint32_t reserved",
+            ),
+            "zero_experimental_registry_wire_v1_publish_descriptor_t": (
+                "zero_experimental_registry_wire_v1_descriptor_header_t header",
+                "uint8_t name_length", "uint8_t property_count", "uint16_t major",
+                "uint16_t minor", "uint16_t reserved1", "uint8_t interface_id[16]",
+                "uint8_t name[ZERO_EXPERIMENTAL_REGISTRY_WIRE_V1_NAME_MAX]",
+                "uint32_t listener_queue_depth", "uint32_t maximum_inline_bytes",
+                "uint32_t maximum_queued_inline_bytes", "uint32_t reserved2",
+                "uint64_t provider_nonce", "uint64_t expected_previous_generation",
+                "uint32_t properties_offset", "uint32_t reserved3", "uint64_t reserved4[2]",
+            ),
+            "zero_experimental_registry_wire_v1_connect_descriptor_t": (
+                "zero_experimental_registry_wire_v1_descriptor_header_t header",
+                "uint8_t name_length", "uint8_t property_count", "uint16_t major",
+                "uint16_t minimum_minor", "uint16_t reserved1", "uint8_t interface_id[16]",
+                "uint8_t name[ZERO_EXPERIMENTAL_REGISTRY_WIRE_V1_NAME_MAX]",
+                "uint64_t requested_endpoint_rights", "uint32_t requested_capability_flags",
+                "uint32_t reserved2", "uint64_t minimum_generation", "uint64_t reserved3",
+                "uint32_t properties_offset", "uint32_t reserved4", "uint64_t reserved5[2]",
+            ),
+            "zero_experimental_registry_wire_v1_watch_descriptor_t": (
+                "zero_experimental_registry_wire_v1_descriptor_header_t header",
+                "uint8_t prefix_length", "uint8_t interface_present", "uint16_t reserved1",
+                "uint8_t interface_id[16]",
+                "uint8_t prefix[ZERO_EXPERIMENTAL_REGISTRY_WIRE_V1_NAME_MAX]",
+                "uint32_t watch_flags", "uint8_t reserved2[24]",
+            ),
+            "zero_experimental_registry_wire_v1_rescan_descriptor_t": (
+                "zero_experimental_registry_wire_v1_descriptor_header_t header",
+                "uint64_t watch_identity", "uint64_t snapshot_cursor",
+                "uint64_t expected_registry_epoch", "uint64_t reserved1",
+            ),
+            "zero_experimental_registry_wire_v1_unpublish_request_t": (
+                "zero_experimental_registry_wire_v1_message_header_t header",
+                "uint8_t name_length", "uint8_t reserved0[7]", "uint8_t interface_id[16]",
+                "uint8_t name[ZERO_EXPERIMENTAL_REGISTRY_WIRE_V1_NAME_MAX]",
+                "uint64_t generation",
+            ),
+            "zero_experimental_registry_wire_v1_event_t": (
+                "uint8_t name_length", "uint8_t interface_id[16]",
+                "char name[ZERO_EXPERIMENTAL_REGISTRY_WIRE_V1_NAME_MAX]",
+                "uint64_t generation", "uint64_t sequence", "uint16_t type",
+                "uint16_t remove_reason", "uint16_t major", "uint16_t minor",
+            ),
+        }
+        registry_wire_layouts, duplicate_registry_wire_layouts = _c_struct_layout_map(
+            wire_text, "zero_experimental_registry_wire_v1_")
+        wire_type_prefix = "zero_experimental_registry_wire_v1_"
+        registry_wire_structs, registry_wire_forward_aliases = _c_struct_declarations(
+            wire_text, wire_type_prefix)
+        expected_registry_wire_structs = {
+            (alias.removesuffix("_t"), alias) for alias in expected_registry_wire_layouts
+        }
+        registry_wire_struct_tags = _c_struct_tag_occurrences(wire_text, wire_type_prefix)
+        expected_registry_wire_struct_tags = {
+            alias.removesuffix("_t") for alias in expected_registry_wire_layouts
+        }
+        registry_wire_typedef_aliases = _c_typedef_alias_occurrences(
+            wire_text, wire_type_prefix)
+        expected_registry_wire_typedef_aliases = set(expected_registry_wire_layouts) | {
+            "zero_experimental_registry_wire_v1_opcode_t",
+            "zero_experimental_registry_wire_v1_status_t",
+            "zero_experimental_registry_wire_v1_event_type_t",
+        }
+        if (registry_wire_layouts != expected_registry_wire_layouts
+                or duplicate_registry_wire_layouts
+                or registry_wire_structs != expected_registry_wire_structs
+                or registry_wire_forward_aliases
+                or set(registry_wire_struct_tags) != expected_registry_wire_struct_tags
+                or len(registry_wire_struct_tags) != len(expected_registry_wire_struct_tags)
+                or set(registry_wire_typedef_aliases) != expected_registry_wire_typedef_aliases
+                or len(registry_wire_typedef_aliases) != len(expected_registry_wire_typedef_aliases)):
+            errors.append("Registry Wire public layout inventory is not closed")
+        exact_contract_tokens = {
+            service_root / "spawn.h": (
+                "SPAWN_OPERATION_COMPLETE = 0", "SPAWN_OPERATION_PENDING = 1",
+                "SPAWN_STAGE_NONE = 0", "SPAWN_STAGE_POST_START = 7",
+                "SPAWN_RESOURCE_PROCESS = 1", "SPAWN_RESOURCE_CAP_BRANCH = 6",
+                "SPAWN_CAP_DERIVE = 1", "SPAWN_CAP_MOVE = 2",
+                "SPAWN_CAP_SOURCE_HANDLE = 0", "SPAWN_CAP_SOURCE_THREAD_SELF = 2",
+                "SPAWN_TRANSACTION_UNINITIALIZED = 0", "SPAWN_TRANSACTION_FAILED = 20",
+            ),
+            service_root / "registry_actor.h": (
+                "ZERO_EXPERIMENTAL_REGISTRY_CHILD_BOOTSTRAP_MAGIC 0x5a524342U",
+                "ZERO_EXPERIMENTAL_REGISTRY_CHILD_BOOTSTRAP_VERSION 1U",
+                "ZERO_EXPERIMENTAL_REGISTRY_CHILD_ROLE_PROVIDER 1U",
+                "ZERO_EXPERIMENTAL_REGISTRY_CHILD_ROLE_SERIAL_MALFORMED 8U",
+            ),
+            wire: (
+                "ZERO_EXPERIMENTAL_REGISTRY_WIRE_FORMAT_VERSION 1U",
+                "ZERO_EXPERIMENTAL_REGISTRY_WIRE_V1_MAGIC 0x5a524547U",
+                "ZERO_EXPERIMENTAL_REGISTRY_WIRE_V1_PROTOCOL_VERSION 1U",
+                "ZERO_EXPERIMENTAL_REGISTRY_WIRE_V1_DESCRIPTOR_VERSION 1U",
+                "ZERO_EXPERIMENTAL_REGISTRY_WIRE_V1_PUBLISH = 1",
+                "ZERO_EXPERIMENTAL_REGISTRY_WIRE_V1_RESCAN_REPLY = 11",
+                "ZERO_EXPERIMENTAL_REGISTRY_WIRE_V1_OK = 0",
+                "ZERO_EXPERIMENTAL_REGISTRY_WIRE_V1_INTERNAL_ERROR = 10",
+                "ZERO_EXPERIMENTAL_REGISTRY_WIRE_V1_EVENT_ADDED = 1",
+                "ZERO_EXPERIMENTAL_REGISTRY_WIRE_V1_EVENT_OVERFLOW = 3",
+                "ZERO_EXPERIMENTAL_REGISTRY_WIRE_V1_WATCH_INCLUDE_EXISTING BIT(0)",
+                "ZERO_EXPERIMENTAL_REGISTRY_WIRE_V1_NAME_MAX 96U",
+                "ZERO_EXPERIMENTAL_REGISTRY_WIRE_V1_PROPERTY_MAX 8U",
+                "ZERO_EXPERIMENTAL_REGISTRY_WIRE_V1_PROPERTY_KEY_MAX 24U",
+                "ZERO_EXPERIMENTAL_REGISTRY_WIRE_V1_PROPERTY_VALUE_MAX 32U",
+                "ZERO_EXPERIMENTAL_REGISTRY_WIRE_V1_INLINE_MAX 256U",
+                "ZERO_EXPERIMENTAL_REGISTRY_WIRE_V1_DESCRIPTOR_MAX 4096U",
+                "ZERO_EXPERIMENTAL_REGISTRY_WIRE_V1_SNAPSHOT_RECORD_STRIDE 192U",
+                "ZERO_EXPERIMENTAL_REGISTRY_WIRE_V1_RESULT_MAX 5632U",
+            ),
+        }
+        for header, tokens in exact_contract_tokens.items():
+            text = _strip_c_comments_and_literals(header.read_text())
+            for token in tokens:
+                if token not in text:
+                    errors.append(f"registered contract token changed: {header.relative_to(root)} {token}")
+        abi_text = (include_root / "zero/abi.h").read_text()
+        abi_active_text = _strip_c_comments_and_literals(abi_text)
+        actual_object_symbols, duplicate_object_symbols = _numeric_symbol_map(
+            abi_text, r"#define\s+(ZERO_ABI_OBJECT_[A-Z0-9_]+)\s+([0-9]+)U")
+        if duplicate_object_symbols:
+            errors.append("public object allocation inventory has duplicate symbols")
+        object_values = list(actual_object_symbols.values())
+        if any(8 <= value <= 14 for value in object_values):
+            errors.append("currently unused object allocation 8..14 was reused")
+        expected_objects = {1, 2, 3, 4, 5, 6, 7, *range(15, 29)}
+        if set(object_values) != expected_objects:
+            errors.append("public object allocation set changed")
+        expected_object_symbols = {
+            symbol: value for symbol, value in {
+                "ZERO_ABI_OBJECT_MEMORY_OBJECT": 1, "ZERO_ABI_OBJECT_PROCESS": 2,
+                "ZERO_ABI_OBJECT_THREAD": 3, "ZERO_ABI_OBJECT_MEMORY_SLICE": 4,
+                "ZERO_ABI_OBJECT_ENDPOINT": 5, "ZERO_ABI_OBJECT_WAIT_TOKEN": 6,
+                "ZERO_ABI_OBJECT_RESOURCE_DOMAIN": 7,
+                "ZERO_ABI_OBJECT_DEVICE_DISCOVERY_CATALOG": 15,
+                "ZERO_ABI_OBJECT_DEVICE_DISCOVERY_SCAN": 16,
+                "ZERO_ABI_OBJECT_DEVICE_DISCOVERY_VIEW": 17,
+                "ZERO_ABI_OBJECT_DEVICE_CLAIM_PROPOSAL": 18,
+                "ZERO_ABI_OBJECT_DEVICE_CLAIM_RECEIPT": 19,
+                "ZERO_ABI_OBJECT_DEVICE_CLAIM_CONTROL": 20,
+                "ZERO_ABI_OBJECT_DEVICE_RESOURCE_BUNDLE": 21,
+                "ZERO_ABI_OBJECT_DEVICE_PIO_RESOURCE": 22,
+                "ZERO_ABI_OBJECT_DEVICE_CLAIM_MMIO_RESOURCE": 23,
+                "ZERO_ABI_OBJECT_DEVICE_CLAIM_MMIO_MAPPING": 24,
+                "ZERO_ABI_OBJECT_DEVICE_CLAIM_IRQ_RESOURCE": 25,
+                "ZERO_ABI_OBJECT_DEVICE_CLAIM_PIO_RESOURCE": 26,
+                "ZERO_ABI_OBJECT_WAITSET": 27,
+                "ZERO_ABI_OBJECT_CALL_COMPLETION": 28,
+            }.items()
+        }
+        if actual_object_symbols != expected_object_symbols:
+            errors.append("public object allocation inventory is not closed")
+        syscall_block = abi_active_text.split("enum syscall_number {", 1)[1].split("};", 1)[0]
+        syscall_values = {int(value) for value in re.findall(r"SYSCALL_[A-Z0-9_]+\s*=\s*([0-9]+)", syscall_block)}
+        syscall_tombstones = {*range(9, 15), *range(20, 38), 39}
+        if syscall_values & syscall_tombstones:
+            errors.append("reserved syscall tombstone was reused")
+        expected_low_core_syscalls = {
+            "SYSCALL_DEBUG_WRITE": 0, "SYSCALL_THREAD_YIELD": 1,
+            "SYSCALL_THREAD_EXIT": 2, "SYSCALL_PROCESS_EXIT": 3,
+            "SYSCALL_CAP_CLOSE": 4, "SYSCALL_CAP_DUPLICATE": 5,
+            "SYSCALL_CAP_REVOKE": 6, "SYSCALL_MEMORY_CREATE": 7,
+            "SYSCALL_MEMORY_MAP": 8, "SYSCALL_MEMORY_UNMAP": 15,
+            "SYSCALL_MEMORY_PROTECT": 16, "SYSCALL_MEMORY_SEAL": 17,
+            "SYSCALL_CAP_DERIVE": 18, "SYSCALL_CAP_MOVE": 19,
+            "SYSCALL_CLOCK_MONOTONIC": 38,
+        }
+        actual_low_core_syscalls, duplicate_syscalls = _numeric_symbol_map(
+            syscall_block, r"(SYSCALL_[A-Z0-9_]+)\s*=\s*([0-9]+)")
+        if duplicate_syscalls:
+            errors.append("low-core syscall allocation inventory has duplicate symbols")
+        if actual_low_core_syscalls != expected_low_core_syscalls:
+            errors.append("low-core syscall allocation inventory is not closed")
+        expected_syscall_metadata = {
+            "SYSCALL_ABI_VERSION": 1,
+            "SYSCALL_DESCRIPTOR_MAX_SIZE": 4096,
+        }
+        actual_syscall_metadata, duplicate_syscall_metadata = _numeric_symbol_map(
+            abi_text, r"#define\s+(SYSCALL_(?:ABI_VERSION|DESCRIPTOR_MAX_SIZE))\s+([0-9]+)U")
+        if duplicate_syscall_metadata:
+            errors.append("low-core syscall metadata inventory has duplicate symbols")
+        if actual_syscall_metadata != expected_syscall_metadata:
+            errors.append("low-core syscall metadata inventory is not closed")
+        errno_block = abi_active_text.split("enum syscall_error_number {", 1)[1].split("};", 1)[0]
+        expected_syscall_errors = {
+            "SYSCALL_EPERM": 1, "SYSCALL_ENOENT": 2, "SYSCALL_ESRCH": 3,
+            "SYSCALL_EIO": 5, "SYSCALL_E2BIG": 7, "SYSCALL_EBADF": 9,
+            "SYSCALL_EAGAIN": 11, "SYSCALL_ENOMEM": 12, "SYSCALL_EFAULT": 14,
+            "SYSCALL_EBUSY": 16, "SYSCALL_EEXIST": 17, "SYSCALL_ENODEV": 19,
+            "SYSCALL_EINVAL": 22, "SYSCALL_ENOSPC": 28, "SYSCALL_EPIPE": 32,
+            "SYSCALL_ERANGE": 34, "SYSCALL_EDEADLK": 35, "SYSCALL_ENOSYS": 38,
+            "SYSCALL_ELOOP": 40, "SYSCALL_EOVERFLOW": 75, "SYSCALL_EMSGSIZE": 90,
+            "SYSCALL_EPROTONOSUPPORT": 93, "SYSCALL_ENOTSUP": 95,
+            "SYSCALL_ETIMEDOUT": 110, "SYSCALL_EALREADY": 114,
+            "SYSCALL_EINPROGRESS": 115, "SYSCALL_ESTALE": 116,
+            "SYSCALL_EDQUOT": 122, "SYSCALL_ECANCELED": 125,
+            "SYSCALL_EKEYREVOKED": 128,
+        }
+        actual_syscall_errors, duplicate_syscall_errors = _numeric_symbol_map(
+            errno_block, r"(SYSCALL_E[A-Z0-9_]+)\s*=\s*([0-9]+)")
+        if duplicate_syscall_errors:
+            errors.append("low-core syscall errno inventory has duplicate symbols")
+        if actual_syscall_errors != expected_syscall_errors:
+            errors.append("low-core syscall errno inventory is not closed")
+        expected_syscall_symbols = (
+            set(expected_syscall_metadata) | set(expected_low_core_syscalls)
+            | set(expected_syscall_errors)
+        )
+        declared_syscall_symbols, duplicate_declared_syscalls = _declared_c_symbols(
+            abi_text, "SYSCALL_")
+        if (declared_syscall_symbols != expected_syscall_symbols
+                or duplicate_declared_syscalls):
+            errors.append("low-core syscall public symbol family is not closed")
+        syscall_owner_map = owners_with_prefix("SYSCALL_")
+        if any(syscall_owner_map.get(symbol) != [include_root / "zero/abi.h"]
+               for symbol in expected_syscall_symbols):
+            errors.append("low-core syscall public symbol family lacks unique global owners")
+        exact_abi_values = {
+            "ZERO_ABI_OBJECT_MEMORY_OBJECT": 1, "ZERO_ABI_OBJECT_PROCESS": 2,
+            "ZERO_ABI_OBJECT_THREAD": 3, "ZERO_ABI_OBJECT_MEMORY_SLICE": 4,
+            "ZERO_ABI_OBJECT_ENDPOINT": 5, "ZERO_ABI_OBJECT_WAIT_TOKEN": 6,
+            "ZERO_ABI_OBJECT_RESOURCE_DOMAIN": 7,
+            "ZERO_ABI_OBJECT_DEVICE_DISCOVERY_CATALOG": 15,
+            "ZERO_ABI_OBJECT_DEVICE_DISCOVERY_SCAN": 16,
+            "ZERO_ABI_OBJECT_DEVICE_DISCOVERY_VIEW": 17,
+            "ZERO_ABI_OBJECT_DEVICE_CLAIM_PROPOSAL": 18,
+            "ZERO_ABI_OBJECT_DEVICE_CLAIM_RECEIPT": 19,
+            "ZERO_ABI_OBJECT_DEVICE_CLAIM_CONTROL": 20,
+            "ZERO_ABI_OBJECT_DEVICE_RESOURCE_BUNDLE": 21,
+            "ZERO_ABI_OBJECT_DEVICE_PIO_RESOURCE": 22,
+            "ZERO_ABI_OBJECT_DEVICE_CLAIM_MMIO_RESOURCE": 23,
+            "ZERO_ABI_OBJECT_DEVICE_CLAIM_MMIO_MAPPING": 24,
+            "ZERO_ABI_OBJECT_DEVICE_CLAIM_IRQ_RESOURCE": 25,
+            "ZERO_ABI_OBJECT_DEVICE_CLAIM_PIO_RESOURCE": 26,
+            "ZERO_ABI_OBJECT_WAITSET": 27, "ZERO_ABI_OBJECT_CALL_COMPLETION": 28,
+            "SYSCALL_DEBUG_WRITE": 0, "SYSCALL_THREAD_YIELD": 1,
+            "SYSCALL_THREAD_EXIT": 2, "SYSCALL_PROCESS_EXIT": 3,
+            "SYSCALL_CAP_CLOSE": 4, "SYSCALL_CAP_DUPLICATE": 5,
+            "SYSCALL_CAP_REVOKE": 6, "SYSCALL_MEMORY_CREATE": 7,
+            "SYSCALL_MEMORY_MAP": 8, "SYSCALL_MEMORY_UNMAP": 15,
+            "SYSCALL_MEMORY_PROTECT": 16, "SYSCALL_MEMORY_SEAL": 17,
+            "SYSCALL_CAP_DERIVE": 18, "SYSCALL_CAP_MOVE": 19,
+            "SYSCALL_CLOCK_MONOTONIC": 38,
+        }
+        for symbol, value in exact_abi_values.items():
+            if not re.search(rf"\b{symbol}\s+(?:=\s*)?{value}(?:U)?\b", abi_active_text):
+                errors.append(f"public ABI symbol changed value: {symbol}")
+        expected_low_core_rights = {
+            "CAP_RIGHT_MEMORY_MAP": 0, "CAP_RIGHT_MEMORY_PROTECT": 1,
+            "CAP_RIGHT_MEMORY_SEAL": 2, "CAP_RIGHT_DUPLICATE": 3,
+            "CAP_RIGHT_TRANSFER": 4, "CAP_RIGHT_CLOSE": 5,
+            "CAP_RIGHT_REVOKE": 6, "CAP_RIGHT_WAIT_BIND": 36,
+            "CAP_RIGHT_WAIT_CANCEL": 37,
+        }
+        actual_low_core_rights, duplicate_low_core_rights = _numeric_symbol_map(
+            abi_text, r"#define\s+(CAP_RIGHT_[A-Z0-9_]+)\s+ZERO_ABI_BIT\(([0-9]+)\)")
+        if duplicate_low_core_rights:
+            errors.append("low-core right allocation inventory has duplicate symbols")
+        if actual_low_core_rights != expected_low_core_rights:
+            errors.append("low-core right allocation inventory is not closed")
+        declared_object_symbols, duplicate_declared_objects = _declared_c_symbols(
+            abi_text, "ZERO_ABI_OBJECT_")
+        if (declared_object_symbols != set(expected_object_symbols)
+                or duplicate_declared_objects):
+            errors.append("public object symbol family is not closed")
+        object_owner_map = owners_with_prefix("ZERO_ABI_OBJECT_")
+        if set(object_owner_map) != set(expected_object_symbols) or any(
+                owners != [include_root / "zero/abi.h"] for owners in object_owner_map.values()):
+            errors.append("public object symbol family lacks unique global owners")
+        declared_right_symbols, duplicate_declared_rights = _declared_c_symbols(
+            abi_text, "CAP_RIGHT_")
+        expected_right_symbols = set(expected_low_core_rights) | {
+            "CAP_RIGHT_MEMORY_OBJECT_ALL", "CAP_RIGHT_WAIT_TOKEN_ALL", "CAP_RIGHT_MEMORY_ALL",
+        }
+        if declared_right_symbols != expected_right_symbols or duplicate_declared_rights:
+            errors.append("low-core right public symbol family is not closed")
+        right_owner_map = owners_with_prefix("CAP_RIGHT_")
+        if set(right_owner_map) != expected_right_symbols or any(
+                owners != [include_root / "zero/abi.h"] for owners in right_owner_map.values()):
+            errors.append("low-core right public symbol family lacks unique global owners")
+        api_includes = {
+            service_root / "registry.h": "#include <service/experimental/registry_api.h>",
+            service_root / "registry_runtime.h": "#include <service/experimental/registry_api.h>",
+            service_root / "registry_worker.h": "#include <service/experimental/registry_api.h>",
+            service_root / "registry_actor.h": "#include <service/experimental/registry_runtime.h>",
+        }
+        for header, include in api_includes.items():
+            if include not in _strip_c_comments(header.read_text()):
+                errors.append(f"Registry API surface lost epoch owner: {header.name}")
+        native_image_text = (experimental_root / "native_image.h").read_text()
+        expected_native_image_values = {
+            "ZERO_EXPERIMENTAL_NATIVE_IMAGE_ABI_EPOCH": 1,
+            "ZERO_EXPERIMENTAL_NATIVE_IMAGE_WIRE_V1_MAGIC": 0x56494e5a,
+            "ZERO_EXPERIMENTAL_NATIVE_IMAGE_WIRE_V1_VERSION": 1,
+            "ZERO_EXPERIMENTAL_NATIVE_IMAGE_WIRE_V1_HEADER_SIZE": 40,
+            "ZERO_EXPERIMENTAL_NATIVE_IMAGE_WIRE_V1_SEGMENT_RECORD_SIZE": 40,
+            "ZERO_EXPERIMENTAL_NATIVE_IMAGE_WIRE_V1_MAX_SEGMENTS": 8,
+            "ZERO_EXPERIMENTAL_NATIVE_IMAGE_WIRE_V1_PROT_R": 1,
+            "ZERO_EXPERIMENTAL_NATIVE_IMAGE_WIRE_V1_PROT_RW": 3,
+            "ZERO_EXPERIMENTAL_NATIVE_IMAGE_WIRE_V1_PROT_RX": 5,
+            "ZERO_EXPERIMENTAL_NATIVE_IMAGE_MAX_SEGMENTS": 8,
+            "ZERO_EXPERIMENTAL_NATIVE_IMAGE_OK": 0,
+            "ZERO_EXPERIMENTAL_NATIVE_IMAGE_INVALID_ARGUMENT": 1,
+            "ZERO_EXPERIMENTAL_NATIVE_IMAGE_BAD_FORMAT": 2,
+            "ZERO_EXPERIMENTAL_NATIVE_IMAGE_NOT_SUPPORTED": 3,
+            "ZERO_EXPERIMENTAL_NATIVE_IMAGE_TOO_MANY_SEGMENTS": 4,
+            "ZERO_EXPERIMENTAL_NATIVE_IMAGE_OVERFLOW": 5,
+            "ZERO_EXPERIMENTAL_NATIVE_IMAGE_OVERLAP": 6,
+            "ZERO_EXPERIMENTAL_NATIVE_IMAGE_BAD_ENTRY": 7,
+            "ZERO_EXPERIMENTAL_NATIVE_IMAGE_PROT_R": 1,
+            "ZERO_EXPERIMENTAL_NATIVE_IMAGE_PROT_RW": 3,
+            "ZERO_EXPERIMENTAL_NATIVE_IMAGE_PROT_RX": 5,
+        }
+        actual_native_image_values, duplicate_native_image_values = _numeric_symbol_map(
+            native_image_text,
+            r"(?m)^\s*(?:#define\s+)?(ZERO_EXPERIMENTAL_NATIVE_IMAGE_[A-Z0-9_]+)"
+            r"\s*(?:=\s*|\s+)(0x[0-9a-fA-F]+|[0-9]+)U?\s*,?\s*$",
+        )
+        if actual_native_image_values != expected_native_image_values or duplicate_native_image_values:
+            errors.append("Native Image value inventory is not closed")
+        declared_native_image_symbols, duplicate_declared_native_image_symbols = _declared_c_symbols(
+            native_image_text, "ZERO_EXPERIMENTAL_NATIVE_IMAGE_")
+        if (declared_native_image_symbols != set(expected_native_image_values)
+                or duplicate_declared_native_image_symbols):
+            errors.append("Native Image public symbol family is not closed")
+        native_image_owner_map = owners_with_prefix("ZERO_EXPERIMENTAL_NATIVE_IMAGE_")
+        if set(native_image_owner_map) != set(expected_native_image_values) or any(
+                owners != [experimental_root / "native_image.h"]
+                for owners in native_image_owner_map.values()):
+            errors.append("Native Image public symbol family lacks unique global owners")
+        native_image_parser = _strip_c_comments_and_literals(
+            (root / "src/service/native_image.c").read_text())
+        for wire_value, api_value in (
+                ("ZERO_EXPERIMENTAL_NATIVE_IMAGE_WIRE_V1_PROT_R", "ZERO_EXPERIMENTAL_NATIVE_IMAGE_PROT_R"),
+                ("ZERO_EXPERIMENTAL_NATIVE_IMAGE_WIRE_V1_PROT_RW", "ZERO_EXPERIMENTAL_NATIVE_IMAGE_PROT_RW"),
+                ("ZERO_EXPERIMENTAL_NATIVE_IMAGE_WIRE_V1_PROT_RX", "ZERO_EXPERIMENTAL_NATIVE_IMAGE_PROT_RX")):
+            mapping = re.compile(
+                rf"case\s+{wire_value}:\s*segment->protection\s*=\s*{api_value};\s*break;")
+            if not mapping.search(native_image_parser):
+                errors.append(f"Native Image Wire/API mapping is incomplete: {wire_value}")
+        if not re.search(
+                r"count\s*>\s*ZERO_EXPERIMENTAL_NATIVE_IMAGE_WIRE_V1_MAX_SEGMENTS\s*"
+                r"\|\|\s*count\s*>\s*ZERO_EXPERIMENTAL_NATIVE_IMAGE_MAX_SEGMENTS",
+                native_image_parser):
+            errors.append("Native Image parser does not enforce independent Wire/API capacities")
+        serial_text = (service_root / "serial.h").read_text()
+        serial_values, duplicate_serial_values = _numeric_symbol_map(
+            serial_text,
+            r"(?m)^\s*#define\s+(ZERO_EXPERIMENTAL_SERIAL_TX_V1_[A-Z0-9_]+)\s+"
+            r"(0x[0-9a-fA-F]+|[0-9]+)U\s*$",
+        )
+        expected_serial_values = {
+            "ZERO_EXPERIMENTAL_SERIAL_TX_V1_MAGIC": 0x5854535a,
+            "ZERO_EXPERIMENTAL_SERIAL_TX_V1_VERSION": 1,
+            "ZERO_EXPERIMENTAL_SERIAL_TX_V1_OPCODE": 1,
+            "ZERO_EXPERIMENTAL_SERIAL_TX_V1_MAX_PAYLOAD": 16,
+        }
+        if serial_values != expected_serial_values or duplicate_serial_values:
+            errors.append("Serial contract value inventory is not closed")
+        declared_serial_symbols, duplicate_declared_serial_symbols = _declared_c_symbols(
+            serial_text, "ZERO_EXPERIMENTAL_SERIAL_TX_V1_")
+        if declared_serial_symbols != set(expected_serial_values) or duplicate_declared_serial_symbols:
+            errors.append("Serial contract symbol family is not closed")
+        serial_owner_map = owners_with_prefix("ZERO_EXPERIMENTAL_SERIAL_TX_V1_")
+        if set(serial_owner_map) != set(expected_serial_values) or any(
+                owners != [service_root / "serial.h"] for owners in serial_owner_map.values()):
+            errors.append("Serial contract symbol family lacks unique global owners")
+        for header in (
+                service_root / "supervisor.h", service_root / "supervisor_runtime.h",
+                service_root / "supervisor_backend.h", service_root / "device_claim_spawn.h"):
+            if "Package-internal" not in header.read_text() or "not independently versioned" not in header.read_text():
+                errors.append(f"Spawn package helper lost lifecycle classification: {header.name}")
+        production_nasm = _strip_definitely_disabled_preprocessor_regions(
+            _strip_nasm_comments(
+                (root / "src/arch/x86_64/bin/production_init.nasm").read_text()), "%")
+        registry_child_nasm = production_nasm.split(
+            "production_registry_child_start:", 1)[1].split(
+                "production_registry_child_end:", 1)[0]
+        bootstrap_field_tokens = (
+            "cmp dword [rdi], CHILD_MAGIC",
+            "cmp word [rdi + 4], 1",
+            "movzx r12d, word [rdi + 6]",
+            "mov r13, [rdi + 8]",
+            "mov r14, [rdi + 16]",
+            "mov r15, [rdi + 24]",
+            "mov rbx, [rdi + 32]",
+            "mov r10, [rdi + 40]",
+            "mov r11, [rdi + 48]",
+            "mov r9, [rdi + 56]",
+        )
+        for token in bootstrap_field_tokens:
+            if registry_child_nasm.count(token) != 1:
+                errors.append(f"Registry child bootstrap field mapping drifted: {token}")
+        for role, target in (
+                (1, ".registry_provider"), (2, ".registry_client"),
+                (4, ".registry_client"), (5, ".registry_client"),
+                (6, ".registry_client"), (7, ".registry_client"),
+                (8, ".registry_client")):
+            if len(re.findall(
+                    rf"cmp\s+r12d,\s*{role}\s+je\s+{re.escape(target)}",
+                    registry_child_nasm)) != 1:
+                errors.append(f"Registry child role mapping drifted: role={role}")
+        if len(re.findall(
+                r"cmp\s+r12d,\s*3\s+jne\s+\.registry_bad", registry_child_nasm)) != 1:
+            errors.append("Registry child role mapping drifted: role=3")
+        secondary_role_patterns = {
+            5: r"cmp\s+r12d,\s*5\s+jne\s+\.registry_serial_payload_ready\s+mov\s+byte\s+\[rbp\s*\+\s*102\],\s*'3'",
+            6: r"cmp\s+r12d,\s*6\s+jne\s+\.registry_exit_ok\s+\.registry_serial_wait_closed:\s+call\s+\.registry_serial_probe.*?\.registry_serial_yield_closed:\s+mov\s+eax,\s*CHILD_SYSCALL_YIELD\s+int\s+0x80\s+jmp\s+\.registry_serial_wait_closed",
+            7: r"cmp\s+r12d,\s*7\s+jne\s+\.registry_serial_payload_final.*?cmp\s+r12d,\s*7\s+je\s+\.registry_serial_send",
+            8: r"cmp\s+r12d,\s*8\s+jne\s+\.registry_serial_magic_ready\s+inc\s+dword\s+\[rbp\s*\+\s*80\s*\+\s*SERIAL_TX_MAGIC_OFFSET\]",
+        }
+        for role, pattern in secondary_role_patterns.items():
+            if len(re.findall(pattern, registry_child_nasm, re.DOTALL)) != 1:
+                errors.append(f"Registry child secondary role mapping drifted: role={role}")
+        for token in (
+                "%define CHILD_MAGIC 0x5a524342", "%define CHILD_REGISTRY_MAGIC 0x5a524547",
+                "%define SERIAL_TX_MAGIC 0x5854535a", "cmp word [rdi + 4], 1",
+                "cmp r12d, 1", "cmp r12d, 8", "mov ax, 1", "mov ax, 5",
+                "%define SERIAL_TX_HEADER_SIZE 16", "%define SERIAL_TX_MAGIC_OFFSET 0",
+                "%define SERIAL_TX_VERSION 1", "%define SERIAL_TX_OPCODE 1",
+                "%define SERIAL_TX_MAX_PAYLOAD 16",
+                "%define SERIAL_TX_VERSION_OFFSET 4", "%define SERIAL_TX_FLAGS_OFFSET 6",
+                "%define SERIAL_TX_PAYLOAD_LENGTH_OFFSET 8",
+                "%define SERIAL_TX_RESERVED_OFFSET 12", "%define SERIAL_TX_PAYLOAD_OFFSET 16",
+                "[rsp + 88 + SERIAL_TX_MAGIC_OFFSET]", "[rsp + 88 + SERIAL_TX_VERSION_OFFSET]",
+                "[rsp + 88 + SERIAL_TX_FLAGS_OFFSET]",
+                "[rsp + 88 + SERIAL_TX_PAYLOAD_LENGTH_OFFSET]",
+                "[rsp + 88 + SERIAL_TX_RESERVED_OFFSET]", "[rsp + 88 + SERIAL_TX_PAYLOAD_OFFSET]"):
+            if token not in production_nasm:
+                errors.append(f"production init NASM contract value drifted: {token}")
+        for token in (
+                "mov dword [rbp + 48], SERIAL_TX_OPCODE",
+                "mov word [rbp + 80 + SERIAL_TX_VERSION_OFFSET], SERIAL_TX_VERSION",
+                "cmp dword [rsp + 64], SERIAL_TX_OPCODE",
+                "cmp word [rsp + 88 + SERIAL_TX_VERSION_OFFSET], SERIAL_TX_VERSION"):
+            if token not in production_nasm:
+                errors.append(f"Serial NASM producer/consumer lost contract symbol: {token}")
+        if production_nasm.count("mov dword [rbp + 48], SERIAL_TX_OPCODE") != 2:
+            errors.append("Serial NASM producers do not both bind the opcode owner")
+        if production_nasm.count("mov word [rbp + 80 + SERIAL_TX_VERSION_OFFSET], SERIAL_TX_VERSION") != 2:
+            errors.append("Serial NASM producers do not both bind the version owner")
+        if production_nasm.count("cmp dword [rsp + 64], SERIAL_TX_OPCODE") != 1 \
+                or production_nasm.count("cmp word [rsp + 88 + SERIAL_TX_VERSION_OFFSET], SERIAL_TX_VERSION") != 1:
+            errors.append("Serial NASM consumer does not bind the opcode/version owners")
         old_registry = re.compile(r"\b(?:registry_v1(?:_[A-Za-z0-9_]+)?|REGISTRY_V1_[A-Z0-9_]+|zero_registry_[A-Za-z0-9_]+|ZERO_REGISTRY_[A-Z0-9_]+)\b")
         old_native = re.compile(r"\b(?:native_image_v1(?:_[A-Za-z0-9_]+)?|NATIVE_IMAGE_V1_[A-Z0-9_]+)\b")
         exempt = (root / "doc/abi/checkpoints", root / "doc/archive", root / "milestone-snapshots", root / "output", root / "scripts/check-deprecated")
@@ -1101,6 +2569,10 @@ def _abi_namespace(context: CheckContext) -> CheckResult:
                 source = path.read_text(encoding="utf-8")
             except (OSError, UnicodeError):
                 continue
+            if path.suffix in {".c", ".h", ".S"}:
+                source = _strip_c_comments_and_literals(source)
+            elif path.suffix in {".asm", ".nasm"}:
+                source = _strip_nasm_comments(source)
             if re.search(r"(?:registry_v1(?:_wire|_test)?\.(?:c|h)|include/zero/registry(?:_actor)?\.h)$", relative) or old_registry.search(source) or old_native.search(source) or re.search(r"native_image_v1(?:_test)?\.(?:c|h)$", path.name):
                 errors.append(f"retired ABI spelling/path remains: {relative}")
         for name in ("synthetic_manager_v1.h", "synthetic_driver_v1.h", "synthetic_uart_v1.h"):

@@ -257,7 +257,8 @@ $(OBJ_DIR)/src/arch/$(ARCH)/kernel/boot_nonce.c.o: private CFLAGS := $(FATAL_CFL
 $(OBJ_DIR)/src/arch/$(ARCH)/drv/early_serial.c.o: private CFLAGS := $(FATAL_CFLAGS)
 $(OBJ_DIR)/src/kernel/panic.c.o: private CFLAGS := $(FATAL_CFLAGS)
 $(OBJ_DIR)/src/kernel/log.c.o: private CFLAGS := $(FATAL_CFLAGS)
-$(OBJ_DIR)/src/kernel/diagnostic_record.c.o: private CFLAGS := $(FATAL_CFLAGS)
+$(OBJ_DIR)/src/kernel/debug/diagnostic_record.c.o: private CFLAGS := $(FATAL_CFLAGS)
+$(OBJ_DIR)/src/kernel/debug/formatted_message_record.c.o: private CFLAGS := $(FATAL_CFLAGS)
 
 BIN_SRCS := $(call find_files,src/arch/$(ARCH)/bin/,,".*\.nasm$$")
 ifneq ($(QEMU_INTEGRATION_TEST),1)

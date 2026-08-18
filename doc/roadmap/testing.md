@@ -4,6 +4,8 @@
 `concurrency.md` 定义的 ownership、publication、grace period 和 progress 不变量。
 Concurrency Gate 关闭前，任何后续 Phase 的功能测试通过都不构成开工依据。
 
+KARCH-010同步修订状态：`CONFIRMED; EFFECTIVE SINCE 2026-08-18 JOINT PACKAGE FINAL CONFIRMATION`
+
 ## 自动退出 Runner
 
 状态：`CONFIRMED; BACKEND-NEUTRAL TARGET CONTRACT IMPLEMENTED`
@@ -536,3 +538,19 @@ The current 51-test table requires `816/816` for 16 rounds.
   stable ABI promotion，也不构成非OVMF或真机硬件证据。
 - Phase 4.1 checkpoint本身没有waitset；当前production init已经使用Phase 6 waitset event loop。真实production
   `WATCH_CREATE`/`RESCAN`端到端smoke仍未完成，不能由当前ready smoke外推。
+
+## KARCH-010证据与Verdict同步候选
+
+状态：`CONFIRMED; EFFECTIVE SINCE 2026-08-18 JOINT PACKAGE FINAL CONFIRMATION`
+
+- 测试记录中的`driver/service generation`改为显式typed issuer字段；旧schema字段保持legacy composite语义，parser不得静默重命名或
+  与新逻辑服务、Deployment、Process/Provider、READY、Publication、Session或Registry namespace incarnation比较。
+- Guest PASS只来自host在durable diagnostic intent前已完整接收、绑定attempt并验证的typed completion；不能证明的guest内部commit顺序
+  采用保守tainted结果。QMP/GDB、partial/损坏dump、日志marker和“未见失败”只能产生FAIL/INCOMPLETE/ERROR。
+- Receipt分别绑定guest evidence、host action、transport、parser identity/version和parser verdict。Required未知/缺失降级整体结果，unknown
+  optional只限制对应附加声明。QMP accepted不证明NMI delivered，Gate PASS不提升ABI或架构状态。
+- Gate覆盖reader/debug grant/delegate/renew/revoke和attach/detach丢失回复、revoke-vs-disclosure/effect、grant/delegate关闭预留、audit
+  journal/collector耗尽、descendant invalidation、multiple overlay冲突/兼容移除、safe-detach quarantine及结算根信用守恒。
+- 具体覆盖attach成功后audit journal耗尽仍使用预留audit/result完成detach；显式detach与manager death、parent revoke/close、expiry、
+  target death竞态只产生一个close结果/根；丢失detach回复后重复查询单调经过settlement/debt到removed、`RETAINED/QUARANTINED`或
+  target terminal；兼容共享overlay按任意session detach顺序均保留另一session作用且信用不放大。

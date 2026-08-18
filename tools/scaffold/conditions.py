@@ -11,6 +11,44 @@ class ConditionError(ValueError):
     pass
 
 
+DIAGNOSTIC_EVENTS = {
+    "BOOT_KERNEL_ENTER": 0x100,
+    "BOOT_MEMORY_READY": 0x101,
+    "BOOT_GUARDED_STACK": 0x102,
+    "BOOT_ACPI_READY": 0x103,
+    "BOOT_BSP_DIAGNOSTIC_READY": 0x104,
+    "BOOT_RUNTIME_READY": 0x105,
+    "PRODUCTION_INIT_BEGIN": 0x106,
+    "PRODUCTION_READY": 0x107,
+    "VTD_ACTIVATION_BEGIN": 0x200,
+    "VTD_PREFLIGHT_COMPLETE": 0x201,
+    "VTD_TABLES_PUBLISHED": 0x202,
+    "VTD_FAULT_READY": 0x203,
+    "VTD_ROOT_COMMITTED": 0x204,
+    "VTD_POLL_BEGIN": 0x205,
+    "VTD_POLL_COMPLETE": 0x206,
+    "VTD_TRANSLATION_COMMAND": 0x207,
+    "VTD_ACTIVE": 0x208,
+    "VTD_FAILED": 0x209,
+}
+
+FORMATTED_MESSAGES = {
+    "BOOT_MEMORY_SUMMARY": 0x100,
+    "BOOT_TOPOLOGY_SUMMARY": 0x101,
+    "BOOT_CACHE_SUMMARY": 0x102,
+    "BOOT_PCI_SUMMARY": 0x103,
+    "BOOT_ACPI_TABLE_SUMMARY": 0x104,
+    "BOOT_DMAR_SUMMARY": 0x105,
+    "BOOT_IOMMU_SUMMARY": 0x106,
+    "BOOT_VTD_PLAN_SUMMARY": 0x107,
+    "BOOT_VTD_UNIT_IDENTITY": 0x108,
+    "BOOT_VTD_UNIT_CAPABILITIES": 0x109,
+    "BOOT_VTD_RECEIPT_ROOT": 0x10A,
+    "BOOT_VTD_RECEIPT_TRANSLATION": 0x10B,
+    "BOOT_PLATFORM_SUMMARY": 0x10C,
+}
+
+
 def evaluate(
     conditions: object,
     *,
@@ -127,6 +165,72 @@ def evaluate(
                 if result["status"] == "FAIL":
                     result["failure_reason"] = (
                         f"section record count {count} does not satisfy match policy")
+            elif parser == "diagnostic-record.v1":
+                if decoded_dump is None:
+                    raise ConditionError("decoded fatal dump unavailable")
+                event_name = str(spec.get("event", ""))
+                event = DIAGNOSTIC_EVENTS.get(event_name)
+                if event is None:
+                    raise ConditionError(f"unknown diagnostic event: {event_name}")
+                records = _diagnostic_records(decoded_dump)
+                filters = {
+                    key: spec[key] for key in (
+                        "status", "flags_all", "flags_none",
+                        "arg0", "arg1", "arg2", "arg3",
+                    ) if key in spec
+                }
+                matches = [record for record in records
+                           if record.get("event") == event
+                           and _diagnostic_record_matches(record, filters)]
+                policy = str(spec["match_policy"])
+                expected = spec["match_data"]
+                result["observed"] = {
+                    "section": "zero.dump.sidecar.v1",
+                    "event": event_name,
+                    "event_id": event,
+                    "filters": filters,
+                    "count": len(matches),
+                    "sequences": [record.get("sequence") for record in matches],
+                }
+                result["expected"] = {"policy": policy, "data": expected}
+                result["status"] = "PASS" if _matches(
+                    len(matches), policy, expected) else "FAIL"
+                if result["status"] == "FAIL":
+                    result["failure_reason"] = (
+                        "structured diagnostic record count does not satisfy match policy")
+            elif parser == "message-record.v1":
+                if decoded_dump is None:
+                    raise ConditionError("decoded fatal dump unavailable")
+                message_name = str(spec.get("message", ""))
+                message = FORMATTED_MESSAGES.get(message_name)
+                if message is None:
+                    raise ConditionError(f"unknown formatted message: {message_name}")
+                records = _message_records(decoded_dump)
+                filters = {
+                    key: spec[key] for key in (
+                        "source_id", "flags_all", "flags_none",
+                        "arg0", "arg1", "arg2", "arg3",
+                    ) if key in spec
+                }
+                matches = [record for record in records
+                           if record.get("message") == message
+                           and _message_record_matches(record, filters)]
+                policy = str(spec["match_policy"])
+                expected = spec["match_data"]
+                result["observed"] = {
+                    "section": "zero.dump.messages.v1",
+                    "message": message_name,
+                    "message_id": message,
+                    "filters": filters,
+                    "count": len(matches),
+                    "sequences": [record.get("sequence") for record in matches],
+                }
+                result["expected"] = {"policy": policy, "data": expected}
+                result["status"] = "PASS" if _matches(
+                    len(matches), policy, expected) else "FAIL"
+                if result["status"] == "FAIL":
+                    result["failure_reason"] = (
+                        "formatted message record count does not satisfy match policy")
             else:
                 raise ConditionError(f"unsupported parser: {parser}")
         except (KeyError, ValueError, ConditionError) as error:
@@ -152,6 +256,100 @@ def _section_text(section: dict[str, object]) -> str:
     if isinstance(fields, dict):
         return " ".join(f"{key}={value}" for key, value in fields.items())
     return ""
+
+
+def _diagnostic_records(dump: dict[str, object]) -> list[dict[str, object]]:
+    sections = dump.get("sections")
+    if not isinstance(sections, list):
+        raise ConditionError("decoded dump has no sections")
+    matches = [section for section in sections
+               if isinstance(section, dict)
+               and section.get("schema") == "zero.dump.sidecar.v1"]
+    if len(matches) != 1:
+        raise ConditionError(
+            "decoded dump requires exactly one zero.dump.sidecar.v1 section")
+    records = matches[0].get("diagnostic_records")
+    if not isinstance(records, list) or any(
+            not isinstance(record, dict) for record in records):
+        raise ConditionError("decoded sidecar diagnostic records are unavailable")
+    return records
+
+
+def _diagnostic_record_matches(
+    record: dict[str, object], filters: dict[str, object],
+) -> bool:
+    status = filters.get("status")
+    if status is not None and record.get("status") != status:
+        return False
+    flags = record.get("flags")
+    if not isinstance(flags, int):
+        return False
+    flags_all = filters.get("flags_all")
+    if isinstance(flags_all, int) and flags & flags_all != flags_all:
+        return False
+    flags_none = filters.get("flags_none")
+    if isinstance(flags_none, int) and flags & flags_none:
+        return False
+    for key in ("arg0", "arg1", "arg2", "arg3"):
+        if key not in filters:
+            continue
+        value = record.get(key)
+        if not isinstance(value, str):
+            return False
+        try:
+            observed = int(value, 16)
+        except ValueError:
+            return False
+        if observed != filters[key]:
+            return False
+    return True
+
+
+def _message_records(dump: dict[str, object]) -> list[dict[str, object]]:
+    sections = dump.get("sections")
+    if not isinstance(sections, list):
+        raise ConditionError("decoded dump has no sections")
+    matches = [section for section in sections
+               if isinstance(section, dict)
+               and section.get("schema") == "zero.dump.messages.v1"]
+    if len(matches) != 1:
+        raise ConditionError(
+            "decoded dump requires exactly one zero.dump.messages.v1 section")
+    records = matches[0].get("message_records")
+    if not isinstance(records, list) or any(
+            not isinstance(record, dict) for record in records):
+        raise ConditionError("decoded formatted message records are unavailable")
+    return records
+
+
+def _message_record_matches(
+    record: dict[str, object], filters: dict[str, object],
+) -> bool:
+    source = filters.get("source_id")
+    if source is not None and record.get("source") != source:
+        return False
+    flags = record.get("flags")
+    if not isinstance(flags, int):
+        return False
+    flags_all = filters.get("flags_all")
+    if isinstance(flags_all, int) and flags & flags_all != flags_all:
+        return False
+    flags_none = filters.get("flags_none")
+    if isinstance(flags_none, int) and flags & flags_none:
+        return False
+    for key in ("arg0", "arg1", "arg2", "arg3"):
+        if key not in filters:
+            continue
+        value = record.get(key)
+        if not isinstance(value, str):
+            return False
+        try:
+            observed = int(value, 16)
+        except ValueError:
+            return False
+        if observed != filters[key]:
+            return False
+    return True
 
 
 def _lookup(value: object, path: str) -> Any:

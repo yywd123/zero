@@ -265,11 +265,16 @@ bool syscall_abi_test(void) {
 	TEST_CHECK(offsetof(zero_experimental_endpoint_inspect_descriptor_t,
 		state_sequence) == 56);
 	TEST_CHECK(ZERO_EXPERIMENTAL_SERIAL_TX_V1_MAGIC == 0x5854535a);
+	TEST_CHECK(ZERO_EXPERIMENTAL_SERIAL_TX_V1_VERSION == 1);
 	TEST_CHECK(ZERO_EXPERIMENTAL_SERIAL_TX_V1_OPCODE == 1);
 	TEST_CHECK(ZERO_EXPERIMENTAL_SERIAL_TX_V1_MAX_PAYLOAD == 16);
 	TEST_CHECK(sizeof(zero_experimental_serial_tx_v1_header_t) == 16);
+	TEST_CHECK(offsetof(zero_experimental_serial_tx_v1_header_t, magic) == 0);
+	TEST_CHECK(offsetof(zero_experimental_serial_tx_v1_header_t, version) == 4);
+	TEST_CHECK(offsetof(zero_experimental_serial_tx_v1_header_t, flags) == 6);
 	TEST_CHECK(offsetof(zero_experimental_serial_tx_v1_header_t,
 		payload_length) == 8);
+	TEST_CHECK(offsetof(zero_experimental_serial_tx_v1_header_t, reserved) == 12);
 	TEST_CHECK(sizeof(zero_experimental_wait_token_create_descriptor_t) == 32);
 	TEST_CHECK(offsetof(zero_experimental_wait_token_create_descriptor_t,
 		rights) == 16);

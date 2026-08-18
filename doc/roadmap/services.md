@@ -2,6 +2,21 @@
 
 本文记录 ring 3 系统服务的启动、发现、监督、重启和 driver bootstrap 默认架构。
 
+KARCH-004同步修订状态：`CONFIRMED; EFFECTIVE SINCE 2026-08-18 JOINT PACKAGE FINAL CONFIRMATION`
+
+KARCH-007同步修订状态：`CONFIRMED; EFFECTIVE SINCE 2026-08-18 JOINT PACKAGE FINAL CONFIRMATION`
+
+KARCH-008同步修订状态：`CONFIRMED; EFFECTIVE SINCE 2026-08-18 JOINT PACKAGE FINAL CONFIRMATION`
+
+KARCH-009同步修订状态：`CONFIRMED; EFFECTIVE SINCE 2026-08-18 JOINT PACKAGE FINAL CONFIRMATION`
+
+KARCH-010同步修订状态：`CONFIRMED; EFFECTIVE SINCE 2026-08-18 JOINT PACKAGE FINAL CONFIRMATION`
+
+KARCH-011同步修订状态：`PROPOSED; EFFECTIVE ONLY WITH KARCH-011 FINAL CONFIRMATION`
+
+条件边界：KARCH-004/007/008/009/010已确认服务、Registry和监督规则继续有效；最终确认前只有“KARCH-011 Registry与服务协议演进
+同步候选”不生效。精确原子采用/取代集合见`doc/architecture/kernel-architecture.md`第11节矩阵。
+
 ## 服务边界
 
 状态：`CONFIRMED`
@@ -9,8 +24,8 @@
 历史实现状态：Phase 4.1 clean commit `3fd9aca32dc7d19fbc4c8654fce2c9d959df52f2`及对应milestone曾在
 production init内运行共享native image/spawn、registry actor和supervisor runtime，完成provider/client
 publish/connect、provider death、generation 2 restart闭环。Active Native Image、Registry actor/runtime和
-Spawn接口现均为experimental epoch 1；`Wire V1`只标识Registry/Native Image serialized byte format，不是
-native API promotion。
+Spawn接口现均属于实验纪元1；`Wire V1`只标识Registry/Native Image序列化字节格式，不是
+原生应用编程接口（API）稳定分叉。
 device/debug/observability/VFS等后续服务仍未因此变成已运行服务；`CONFIRMED`表示责任边界已确认。
 
 - `system_manager`（init/supervisor）、loader/spawn manager、service registry、`device_manager`、debug manager、observability service、VFS、
@@ -103,8 +118,9 @@ device_manager -> driver claim requests
 kernel         -> actual capability/resource issuer and revoke enforcer
 ```
 
-manager不能凭自身policy铸造硬件权限；driver、provider和普通service都必须通过kernel的device-graph generation、resource
-policy、resource bound和claim generation检查。manager负责控制面，provider和filesystem负责数据面；成功取得session后client直连数据面，不经
+manager不能凭自身policy铸造硬件权限；driver、provider和普通service都必须通过kernel验证精确operational-graph source/entity
+incarnation、bounded resource/relation dependency或owner-issued validation token、resource bound和claim/effect incarnation。
+manager负责控制面，provider和filesystem负责数据面；成功取得session后client直连数据面，不经
 `system_manager`、`device_manager`或VFS逐请求代理。
 
 这里的kernel `resource policy`仅指不可绕过的graph facts、ownership/isolation、range、generation和revoke safety
@@ -154,7 +170,7 @@ init
     -> starts registry module/service
     -> starts loader/spawn path
     -> starts firmware_service with immutable firmware snapshots and attenuated controller authority
-    -> waits for required firmware graph generation and boot-critical reconciliation
+    -> waits for required reconciliation-domain snapshot/barrier and boot-critical reconciliation
     -> starts device_manager
     -> starts configured UART driver and publishes serial service
     -> starts observability service with attenuated kernel-log-read capability
@@ -197,7 +213,7 @@ process_create
 - argv、environment、service handles 和 runtime metadata 使用 versioned bootstrap descriptor，不固化到内核 spawn syscall。
 - Historical Phase 4 V1新增resource-domain/process-wait、clock syscall 38和当时的process inspect接口；
   精确历史边界见`doc/abi/checkpoints/phase4-v1.md`。Active construction/wait已迁入experimental epoch 1，
-  Native Image/Spawn也未promotion。Phase 4.1 production init和integration复用freestanding runtime、受限
+  Native Image/Spawn也未建立稳定分叉。Phase 4.1 production init和integration复用freestanding runtime、受限
   native image loader及`spawn_transaction`这一实现事实仍成立。
 - caller 默认得到 process wait/inspect capability；是否得到 terminate/debug authority由 spawn policy决定。
 - 未来非native ABI process只能在首次启动前由loader/supervisor通过受限spawn authority绑定opaque ABI
@@ -261,10 +277,10 @@ namespace不可发现/不可连接，不改变kernel object或provider authority
 状态：`CONFIRMED`
 
 ```text
-read graph Catalog projection with source generation
+read graph Catalog projection with operational-graph source identity/incarnation and snapshot anchor
     -> userspace matches signed driver policy
-    -> build bounded claim request
-    -> kernel validates graph facts, generation and safety group
+    -> build bounded claim request with exact dependencies or owner-issued validation token
+    -> kernel validates graph source/entity/resource/relation incarnations and safety group
     -> create driver process and install typed resource authority
     -> start driver
     -> wait for driver ready/publication
@@ -286,3 +302,99 @@ read graph Catalog projection with source generation
 
 - 多 init/service namespace、分布式 registry和持久服务配置等真实需求出现后再设计。
 - init各模块何时拆 process由故障隔离收益和协议稳定性决定，不为形式纯粹提前拆分。
+
+## KARCH-004服务事实同步候选
+
+状态：`CONFIRMED; EFFECTIVE SINCE 2026-08-18 JOINT PACKAGE FINAL CONFIRMATION`
+
+- KARCH-004最终确认时，取代上文由单一Service Record统一裁决identity、generation和current state的规则。Record只能作为投影；
+  每个字段携带或继承自己的规范所有者、issuer和incarnation，组合workflow不成为第二规范状态机。
+- Supervisor拥有期望生命周期/Deployment，Provider拥有精确READY/FAILED，Registry namespace domain拥有Publication/可见性，内核
+  Process域拥有退出记录，Session协议所有者拥有Session终态。不同事实的incarnation不能仅因数值相同而互换。
+
+## KARCH-007可信启动与管理同步候选
+
+状态：`CONFIRMED; EFFECTIVE SINCE 2026-08-18 JOINT PACKAGE FINAL CONFIRMATION`
+
+- KARCH-007最终确认时，本候选取代上文`module_manager`处理组件签名/key domain/generation验证以及`device_manager`处理driver验证
+  的准入职责。首验证器解释信任策略并请求内核签发不可扩权启动授权；manager只处理依赖、版本选择、匹配、启用和恢复策略。
+- 首验证器负责丰富信任判断并请求内核签发不可扩权的已验证启动授权；`module_manager`负责选择已验证系统构件，`device_manager`
+  负责选择已验证驱动，二者不再各自成为签名/世代策略的独立准入根。
+- 首线程提交前的闭包只包含首验证器及其固定启动描述、根策略描述、候选只读视图和枚举能力。Registry、firmware/device manager、
+  普通服务、驱动和storage依赖均在交接后按KARCH-009服务协议启动。
+- 根验证器/管理器自动恢复需要故障前委托给独立故障域的受限监督者。若init模块合并在一个进程且无外部恢复主体，根进程死亡后
+  自动恢复不受支持，系统进入安全不可用或终态。
+- 管理器替换必须原子关闭旧管理租约和提交入口，再发布新实例；旧发布、会话、作用和未声明跨管理器存活的委托不能透明继承。
+
+## KARCH-008驱动生命周期同步候选
+
+状态：`CONFIRMED; EFFECTIVE SINCE 2026-08-18 JOINT PACKAGE FINAL CONFIRMATION`
+
+- KARCH-008最终确认时，本候选取代上文manager死亡无条件撤销全部claim/owner-bound资源的规则。每个claim在准入时显式选择
+  manager租约绑定，或原子预安装故障域外监督/接管授权；后者的共享查询锚同时覆盖claim和`READY/FAILED`结果。
+- 驱动流程固定为已验证启动授权、未运行进程、声明评估/提交、首线程启动、硬件作用、READY结果、Registry发布。KARCH-008最终
+  确认时取代任何把ready/publication合并为同一步的描述。
+- 声明提交预安装一次性、精确进程和声明绑定的READY发布授权及管理器查询授权。`READY/FAILED`是不可变、幂等可查询结果；通知
+  或回复丢失不能产生第二结果。Registry发布失败不回滚READY或声明。
+- Manager死亡只关闭新管理入口；既有声明按准入时选择的管理租约撤销，或由预安装故障域外监督/接管授权继续控制，不能成为无人
+  管理的长期声明。
+- Driver restart创建新进程、声明、作用、READY和发布实例；`RETAINED/QUARANTINED`资源不能普通重绑，客户端会话由KARCH-009处理。
+
+## KARCH-009服务发布与会话同步候选
+
+状态：`CONFIRMED; EFFECTIVE SINCE 2026-08-18 JOINT PACKAGE FINAL CONFIRMATION`
+
+- KARCH-009最终确认时，Publication、Connect授权和Session不再混写为Registry一次返回的同一capability。Registry返回绑定精确
+  Publication/Provider/Service-scope的Connect租约，Provider接受后由内核原子安装fresh Session结果包。
+- Publication提交验证精确READY、Process未退出、Service-scope/manager lease及接口约束；Process生命周期锚自动关闭入口，
+  不依赖Supervisor存活后主动清理。READY、Publication和Session没有统一service generation。
+- Registry namespace在准入时选择fail-stop或故障域外监督模式。外部模式由稳定namespace domain唯一拥有规范状态和commit sink，
+  Registry executor持有可fence写入租约；替换保留domain incarnation但创建新executor/issuer。Fail-stop重启创建全新domain。
+- Publication撤销阻止新Connect，默认不终止既有Session。Provider/Registry/Manager replacement创建新issuer或实例，旧Session
+  不redirect；Client通过故障域外discovery authority显式重连。
+- Watch有显式close/query、粘性overflow和rescan；成功重扫覆盖全部可见记录并以`COMPLETE`结束。快照创建前预留完整容量，授权撤销、
+  policy替换、owner death或schema退役立即过期，后续读取/回放返回稳定`SNAPSHOT_EXPIRED`。
+- Connect final commit同时竞争Client取消/death、unpublish、Provider exit和manager cutover；Client/Provider各有查询授权，Provider prepared
+  state按同一结果锚幂等激活或结算。Supervisor replacement也必须预装故障域外Deployment commit sink和旧执行租约fencing。
+
+## KARCH-010服务证据身份同步候选
+
+状态：`CONFIRMED; EFFECTIVE SINCE 2026-08-18 JOINT PACKAGE FINAL CONFIRMATION`
+
+- 服务证据分别记录带issuer/type的逻辑服务、Deployment、Process/Provider、READY、Publication、Session和Registry namespace incarnation。
+  旧`service_generation`只作为legacy composite projection保留，不证明任一新实例相等、新鲜或可接管。
+- Observability保存的服务重启/降级摘要不是Supervisor、Registry或Session规范状态；日志丢失、服务重启和持久化失败不能改变原结果。
+
+## KARCH-011 Registry与服务协议演进同步候选
+
+状态：`PROPOSED; EFFECTIVE ONLY WITH KARCH-011 FINAL CONFIRMATION`
+
+- Registry原生应用编程接口（API）、Registry Wire数据格式、服务协议和外部兼容配置档具有独立状态。Wire V1只是实验格式，不会为参与者/运行时建立稳定
+  分叉，生产环境使用也不自动建立跨版本承诺。
+- Registry API换代只封锁绑定旧API纪元的软件包和进程准入；Registry协议换代另行封锁旧发布、连接、观察、重新扫描和会话准入及协议签发者。
+  `Publication`、`Connect`、`Watch`和`Session`固定协议纪元及签发者实例，不能由API或Wire格式变化透明重绑。两类审计分别绑定兼容承诺索引、
+  身份/编号清单和旧/新契约摘要；各自在既有进程或协议关系按原语义终止或隔离。KARCH-003业务authority的唯一canonical owner在准入时验证
+  Client/Provider source incarnation、目标协议操作、允许字段和恢复委托，并把query issuance authorization、操作、序列、槽和`PENDING`写入
+  同一事务；类型化query issuer只能按该授权在不可逆commit前把凭据写入caller-owned事务槽，最终commit原子发布业务准入和稳定query locator/
+  凭据到独立、期限/费用有界的query revoke domain；这不是capability derive/reparent，旧
+  执行/协议authority或签发者撤销不删除已承诺查询路径；凭据、结果和有界
+  防重放摘要转交只具提交/保管/按凭据披露权的故障域外纪元中立责任主体后，才删除对应旧API执行面或旧服务端。
+  新纪元不能接管旧能力、`Cursor`或`Session`，客户端通过迁移记录中的类型化入口和自身查询凭据恢复或显式重新发现。
+- Spawn API换代先封锁旧软件包和新事务准入。已受理但未启动首线程的事务按原纪元提交或回滚；已启动子进程保持其已验证启动清单绑定，
+  不因Spawn API换代被重绑定。KARCH-003业务authority的唯一canonical owner在准入时验证source incarnation、目标Spawn操作、允许字段和恢复
+  委托，并把query issuance authorization、操作、序列、槽和`PENDING`写入同一事务；类型化query issuer只能按该授权在不可逆commit前把凭据
+  写入caller-owned事务槽，最终commit原子发布业务准入和稳定query locator/凭据到独立、期限/费用有界的
+  query revoke domain；这不是capability derive/reparent，原执行authority或签发者撤销不删除已承诺查询路径。事务终止结果、回滚/清理债务和查询凭据
+  转交仅有提交/保管/按凭据披露权的故障域外
+  纪元中立责任主体，且准入时预留在途事务、子进程终止或隔离、结果查询和清理容量后，才删除旧Spawn执行面。
+- Registry子进程启动包格式独立绑定魔数、格式版本、角色、软件包摘要和目标子进程。格式换代先封锁旧包签发和新子进程准入；已启动子进程
+  固定旧格式生成的启动事实直到终止，未启动事务按原格式提交或中止。KARCH-003业务authority的唯一canonical owner在准入时验证source
+  incarnation、目标子进程/启动操作、允许字段和恢复委托，并把query issuance authorization、操作、序列、槽和`PENDING`写入同一事务；类型化
+  query issuer只能按该授权在不可逆commit前把凭据写入caller-owned事务槽，最终commit原子发布业务准入和稳定query locator/凭据到
+  独立、期限/费用有界query revoke domain；这不是capability derive/reparent，原执行authority或包签发者撤销不
+  删除已承诺查询路径。查询凭据转交仅有提交/保管/按凭据
+  披露权的故障域外责任主体后，才停止接受旧包；
+  API、协议或Wire格式换代都不能静默重解释旧启动块。
+- 若Registry Wire需要独立升级消费方或跨版本持久状态，从指定实验格式建立稳定基线和读写兼容矩阵。迁移由唯一可封锁迁移域持有持久
+  决策/查询记录和命名空间/路由唯一提交点，准入预留复制/验证、写入者封锁、提交前回退、提交后前滚和清理信用；责任主体死亡由故障域外
+  恢复主体继续同一结果。若仅同一构建工件使用，按精确软件包与契约清单拒绝不匹配输入且不保留旧适配层。

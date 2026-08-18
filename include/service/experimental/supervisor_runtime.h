@@ -6,6 +6,8 @@
 
 #include <service/experimental/supervisor.h>
 
+/* Package-internal Spawn/Registry composition API; not independently versioned. */
+
 #define SUPERVISOR_RUNTIME_MAX_SLOTS 8U
 #define SUPERVISOR_RUNTIME_MAX_HANDLES 32U
 

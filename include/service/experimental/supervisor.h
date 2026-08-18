@@ -3,6 +3,8 @@
 #include <stdbool.h>
 #include <stdint.h>
 
+/* Package-internal Spawn/Registry composition API; not independently versioned. */
+
 typedef struct supervisor {
 	uint32_t restart_budget;
 	uint32_t attempts;

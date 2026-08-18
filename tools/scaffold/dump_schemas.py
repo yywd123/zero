@@ -499,11 +499,237 @@ def decode_sidecar(section: dict[str, object]) -> None:
     section["records"] = []
 
 
+def decode_messages(section: dict[str, object]) -> None:
+    raw_records = section["records"]
+    assert isinstance(raw_records, list)
+    metadata = section["begin_fields"]
+    assert isinstance(metadata, dict)
+    if section.get("end_fields") != {} or set(metadata) != {
+        "status", "capacity", "first_available_sequence", "first_sequence",
+        "next_sequence", "copied_records", "missing_records", "dropped_records",
+        "overwritten_records", "truncated",
+    } or metadata["status"] != "ok":
+        raise DumpSchemaError("messages metadata does not match messages.v1")
+    values = {
+        name: _hex64(metadata[name], f"messages {name}") for name in (
+            "capacity", "first_available_sequence", "first_sequence",
+            "next_sequence", "copied_records", "missing_records", "dropped_records",
+            "overwritten_records", "truncated",
+        )
+    }
+    if values["capacity"] != 128 or values["truncated"] not in (0, 1) \
+            or values["copied_records"] != len(raw_records) \
+            or values["dropped_records"] > values["next_sequence"]:
+        raise DumpSchemaError("messages metadata exceeds messages.v1")
+    available = min(values["next_sequence"], values["capacity"])
+    inspected = min(available, 64)
+    expected_first_available = (
+        values["next_sequence"] - available + 1 if available else 0
+    )
+    expected_first = values["next_sequence"] - inspected + 1 if inspected else 0
+    if values["first_available_sequence"] != expected_first_available \
+            or values["first_sequence"] != expected_first \
+            or values["overwritten_records"] != max(expected_first_available - 1, 0) \
+            or values["copied_records"] + values["missing_records"] != inspected \
+            or values["truncated"] != int(inspected < available):
+        raise DumpSchemaError("messages sequence or overwrite bounds are inconsistent")
+
+    records: list[dict[str, object]] = []
+    expected_fields = (
+        "sequence", "message", "source", "flags", "arg0", "arg1", "arg2",
+        "arg3", "integrity",
+    )
+    parsed_sequences: list[int] = []
+    catalog_values: list[dict[str, int]] = []
+    for raw_record in raw_records:
+        tokens = str(raw_record).split()
+        if not tokens or tokens[0] != "zero.dump.messages.v1":
+            raise DumpSchemaError("message record does not match messages.v1")
+        fields = scalar_fields(tokens[1:])
+        if set(fields) != set(expected_fields):
+            raise DumpSchemaError("message record fields do not match messages.v1")
+        record_values = {
+            name: _hex64(fields[name], f"messages {name}") for name in expected_fields
+        }
+        if any(record_values[name] > 0xffffffff
+               for name in ("message", "source", "flags")):
+            raise DumpSchemaError("message record field exceeds its ABI width")
+        integrity = 1469598103934665603
+        for value in (
+                record_values["sequence"], record_values["message"],
+                record_values["source"], record_values["flags"],
+                record_values["arg0"], record_values["arg1"],
+                record_values["arg2"], record_values["arg3"],
+                ):
+            integrity = _integrity_mix(integrity, value)
+        if integrity != record_values["integrity"]:
+            raise DumpSchemaError("message record integrity mismatch")
+        memory_summary = record_values["message"] == 0x100 \
+            and record_values["arg0"] != 0 and record_values["arg1"] == 4096 \
+            and 1 <= record_values["arg2"] <= 64 and record_values["arg3"] == 0
+        topology_summary = record_values["message"] == 0x101 \
+            and record_values["arg0"] != 0 \
+            and record_values["arg1"] <= record_values["arg0"] \
+            and record_values["arg2"] <= 0xffffffff \
+            and record_values["arg3"] in (0, 1)
+        line_bytes = record_values["arg0"]
+        writeback_method = record_values["arg1"]
+        writeback_available = record_values["arg2"]
+        cache_summary = record_values["message"] == 0x102 \
+            and record_values["arg3"] == 0 \
+            and ((line_bytes == 0 and writeback_method == 0
+                  and writeback_available == 0)
+                 or (line_bytes != 0 and line_bytes <= 4096
+                     and line_bytes & (line_bytes - 1) == 0
+                     and writeback_method in (1, 2, 3)
+                     and writeback_available == 1))
+        pci_total = record_values["arg0"]
+        pci_emitted = record_values["arg1"]
+        pci_summary = record_values["message"] == 0x103 \
+            and record_values["arg2"] == 32 \
+            and pci_emitted == min(pci_total, 32) \
+            and record_values["arg3"] == int(pci_total > pci_emitted)
+        acpi_table_count = record_values["arg0"]
+        acpi_present_mask = record_values["arg1"]
+        acpi_summary = record_values["message"] == 0x104 \
+            and acpi_table_count >= acpi_present_mask.bit_count() \
+            and acpi_present_mask & ~0x1f == 0 \
+            and record_values["arg2"] == 0x1f \
+            and record_values["arg3"] == 0
+        dmar_summary = record_values["message"] == 0x105 \
+            and 1 <= record_values["arg0"] <= 64 \
+            and record_values["arg1"] <= 0xff \
+            and record_values["arg2"] <= 16 \
+            and record_values["arg3"] & ~(0xff | (1 << 32)) == 0 \
+            and (record_values["arg3"] & 0xff) <= 16
+        implementation = record_values["arg0"]
+        runtime = record_values["arg1"]
+        unit_count = record_values["arg2"]
+        translation = record_values["arg3"]
+        iommu_summary = record_values["message"] == 0x106 \
+            and implementation <= 5 and runtime <= 7 and unit_count <= 16 \
+            and translation <= 3 \
+            and ((implementation == 0 and runtime == 0 and unit_count == 0
+                  and translation == 0)
+                 or (implementation == 1 and runtime == 0
+                     and translation == 1)
+                 or (implementation == 2 and runtime == 0 and unit_count == 0
+                     and translation == 1)
+                 or (implementation == 3 and runtime in (0, 1)
+                     and unit_count != 0 and translation == 1)
+                 or (implementation == 4 and runtime == 0 and unit_count == 0
+                     and translation == 3)
+                 or (implementation == 5 and runtime == 5
+                     and unit_count != 0 and translation == 2))
+        plan_state = record_values["arg0"]
+        plan_summary = record_values["message"] == 0x107 \
+            and ((plan_state in (1, 2) and 1 <= record_values["arg1"] <= 16
+                  and record_values["arg2"] <= 256
+                  and record_values["arg3"] == 258)
+                 or (plan_state in (3, 4)
+                     and record_values["arg1"] == 0
+                     and record_values["arg2"] == 0
+                     and record_values["arg3"] == 0))
+        unit_identity = record_values["message"] == 0x108 \
+            and record_values["arg0"] < 16 \
+            and record_values["arg1"] <= 0xffff \
+            and record_values["arg2"] != 0 \
+            and record_values["arg2"] & 0xfff == 0 \
+            and record_values["arg3"] <= 0xffffffff
+        unit_capabilities = record_values["message"] == 0x109 \
+            and record_values["arg0"] < 16 \
+            and record_values["arg3"] in (0, 1)
+        receipt_root = record_values["message"] == 0x10a \
+            and all(record_values[f"arg{index}"] <= 0xffffffff
+                    for index in range(4))
+        receipt_translation = record_values["message"] == 0x10b \
+            and all(record_values[f"arg{index}"] <= 0xffffffff
+                    for index in range(3)) \
+            and record_values["arg3"] in (0, 1)
+        platform_summary = record_values["message"] == 0x10c \
+            and record_values["arg0"] == 1 \
+            and record_values["arg1"] == 1 \
+            and record_values["arg2"] == 4 \
+            and record_values["arg3"] in (0, 1)
+        if record_values["source"] != 1 or record_values["flags"] != 0 \
+                or not (memory_summary or topology_summary or cache_summary
+                        or pci_summary or acpi_summary or dmar_summary
+                        or iommu_summary or plan_summary or unit_identity
+                        or unit_capabilities or receipt_root
+                        or receipt_translation or platform_summary):
+            raise DumpSchemaError("message record does not match its catalog ABI")
+        records.append({
+            "sequence": fields["sequence"],
+            "message": record_values["message"],
+            "source": record_values["source"],
+            "flags": record_values["flags"],
+            "arg0": fields["arg0"],
+            "arg1": fields["arg1"],
+            "arg2": fields["arg2"],
+            "arg3": fields["arg3"],
+            "integrity": fields["integrity"],
+        })
+        parsed_sequences.append(record_values["sequence"])
+        catalog_values.append(record_values)
+    if parsed_sequences != sorted(set(parsed_sequences)):
+        raise DumpSchemaError("message record sequences are not strictly increasing")
+    if records and (parsed_sequences[0] < values["first_sequence"]
+                    or parsed_sequences[-1] > values["next_sequence"]):
+        raise DumpSchemaError("messages sequence bounds do not match its records")
+    vtd_records = [record for record in catalog_values
+                   if 0x105 <= record["message"] <= 0x10b]
+    if vtd_records:
+        summaries = [record for record in vtd_records if record["message"] == 0x106]
+        if len(summaries) != 1:
+            raise DumpSchemaError("messages require exactly one IOMMU summary")
+        summary = summaries[0]
+        implementation = summary["arg0"]
+        unit_count = summary["arg2"]
+        dmars = [record for record in vtd_records if record["message"] == 0x105]
+        plans = [record for record in vtd_records if record["message"] == 0x107]
+        identities = [record for record in vtd_records if record["message"] == 0x108]
+        capabilities = [record for record in vtd_records if record["message"] == 0x109]
+        roots = [record for record in vtd_records if record["message"] == 0x10a]
+        translations = [record for record in vtd_records if record["message"] == 0x10b]
+        has_capabilities = implementation in (3, 5)
+        if len(dmars) != int(implementation in (1, 3, 5)) \
+                or len(plans) != int(has_capabilities) \
+                or len(identities) != (unit_count if has_capabilities else 0) \
+                or len(capabilities) != (unit_count if has_capabilities else 0) \
+                or len(roots) != int(implementation == 5) \
+                or len(translations) != int(implementation == 5):
+            raise DumpSchemaError("messages IOMMU record set is inconsistent")
+        expected_indices = list(range(unit_count)) if has_capabilities else []
+        if sorted(record["arg0"] for record in identities) != expected_indices \
+                or sorted(record["arg0"] for record in capabilities) != expected_indices:
+            raise DumpSchemaError("messages VT-d unit records are not contiguous pairs")
+        if has_capabilities and dmars[0]["arg2"] != unit_count \
+                or has_capabilities and plans[0]["arg1"] != unit_count:
+            raise DumpSchemaError("messages VT-d counts contradict their summary")
+        if implementation == 3:
+            if plans[0]["arg0"] not in (1, 3, 4) \
+                    or any(record["arg3"] != 0 for record in capabilities):
+                raise DumpSchemaError("messages capability-only lane is inconsistent")
+        if implementation == 5:
+            full_mask = (1 << unit_count) - 1
+            if plans[0]["arg0"] != 2 \
+                    or any(record["arg3"] != 1 for record in capabilities) \
+                    or any(roots[0][f"arg{index}"] != full_mask
+                           for index in range(4)) \
+                    or any(translations[0][f"arg{index}"] != full_mask
+                           for index in range(3)) \
+                    or translations[0]["arg3"] != 0:
+                raise DumpSchemaError("messages deny-all lane is inconsistent")
+    section["message_records"] = records
+    section["records"] = []
+
+
 SECTION_DECODERS: dict[str, SectionDecoder] = {
     "zero.dump.boot.v1": decode_boot,
     "zero.dump.capture.v1": decode_capture,
     "zero.dump.cpus.v1": decode_cpus,
     "zero.dump.diagnostic.v1": decode_diagnostic,
+    "zero.dump.messages.v1": decode_messages,
     "zero.dump.production.v1": decode_production,
     "zero.dump.ring.v1": decode_ring,
     "zero.dump.sidecar.v1": decode_sidecar,

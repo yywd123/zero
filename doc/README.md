@@ -1,5 +1,10 @@
 # Zero 文档导航与权威层次
 
+KARCH-011同步修订状态：`PROPOSED; EFFECTIVE ONLY WITH KARCH-011 FINAL CONFIRMATION`
+
+条件边界：最终确认前，既有文档导航、权威顺序和项目级成熟度段继续有效；只有显式写为“KARCH-011最终确认时”的替代段不生效。
+精确原子采用/取代集合见`architecture/kernel-architecture.md`第11节矩阵。
+
 本文是 `doc/` 的入口。阅读或修改文档时，先按内容所属层次选择目录，不把当前实现、长期设计、
 验证证据和历史讨论写入同一文件。
 
@@ -8,7 +13,8 @@
 | 目录 | 回答的问题 | 内容约束 |
 |---|---|---|
 | `status/` | 当前代码、验证和下一步是什么 | 只保留当前事实，不保存完整 review 流水 |
-| `roadmap/` | 长期责任边界和已确认语义是什么 | 不冒充当前实现；未确认内容明确标记 |
+| `architecture/` | 整体内核架构和最高层裁决是什么 | 不包含ABI编码、实现算法、当前进度或Gate结果 |
+| `roadmap/` | 专题长期设计和阶段依赖是什么 | 服从已确认整体架构；未确认内容明确标记 |
 | `abi/` | 原生 ABI 处于什么成熟度，精确 checkpoint 契约是什么 | lifecycle 是成熟度事实源；checkpoint 不等于 stable promotion |
 | `engineering/` | 代码、接口、文档和 Phase 如何开发与 review | 集中项目通用规范，不混入子系统实现细节 |
 | `implementation/` | 当前内核子系统具体依赖哪些不变量 | 描述当前实现契约，不承担长期路线规划 |
@@ -19,19 +25,25 @@
 发生冲突时：
 
 1. 当前代码与验证状态以 `status/current.md` 为入口。
-2. 长期语义以 `roadmap/` 中最新 `CONFIRMED` 决策为准；`roadmap/defaults.md` 处理仍存在的旧未决项。
-3. ABI 成熟度、reset 和 promotion 以 `abi/lifecycle.md` 为准。
-4. 当前实现锁序和机制不变量以 `implementation/` 为准。
-5. `learning/` 和 `archive/` 不覆盖上述事实源。
+2. 整体架构以`architecture/`中明确标为`CONFIRMED`的决策为最高裁决层。
+3. 没有对应整体裁决时，以`roadmap/`最新`CONFIRMED`专题决策为准；architecture草案不能覆盖它。
+4. ABI成熟度、实验接口的破坏性换代和稳定分叉以`abi/lifecycle.md`为准，但精确ABI不能自行创造整体架构未允许的职责。
+5. 当前实现锁序和机制不变量以`implementation/`为准；与目标架构不同应记录为偏差。
+6. `learning/`和`archive/`不覆盖上述事实源。
 
 当前项目级默认是不急于建立stable ABI：production尚远，技术Gate、clean milestone、公共header或
 `V1`名称都不能自动触发promotion。没有真实外部兼容需求和项目负责人显式批准时，接口继续留在
 experimental namespace。
 
+KARCH-011最终确认时，上段由以下规则取代：当前全部接口和实现属于实验主线；验证关卡、干净里程碑、公开头文件、`V1`名称或生产环境
+使用都不会自动建立稳定分叉。稳定分叉只从精确实验契约修订创建新的稳定身份和带不可变目录版本标签的基线目录；新增可观察语义创建
+新身份，不在同一身份下递增版本。原实验身份继续演进；基线目录最低保存契约、公开声明、符合性测试和发布清单，不强制实现副本。
+
 ## 当前入口
 
 - 当前实现与下一步：`status/current.md`
-- 长期架构索引：`roadmap/README.md`
+- 整体内核架构与裁决层：`architecture/README.md`
+- 专题设计与阶段路线：`roadmap/README.md`
 - ABI 生命周期：`abi/lifecycle.md`
 - 历史 ABI checkpoint：`abi/checkpoints/`
 - Phase 推进流程：`engineering/phase-workflow.md`

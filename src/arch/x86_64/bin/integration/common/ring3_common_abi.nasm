@@ -1,9 +1,9 @@
 BITS 64
 
-%define SYSCALL_PROCESS_EXIT 3
-%define SYSCALL_LEGACY_PROCESS_INSPECT 22
-%define SYSCALL_CLOCK_MONOTONIC 38
-%define ZERO_EXPERIMENTAL_CONSTRUCTION_SYSCALL_PROCESS_INSPECT 0x7f000202
+%define LOCAL_SYSCALL_PROCESS_EXIT 3
+%define LOCAL_SYSCALL_LEGACY_PROCESS_INSPECT 22
+%define LOCAL_SYSCALL_CLOCK_MONOTONIC 38
+%define LOCAL_ZERO_EXPERIMENTAL_CONSTRUCTION_SYSCALL_PROCESS_INSPECT 0x7f000202
 
 %define PROCESS_STATE_ACTIVE 2
 %define AUDIT_COOKIE 0x434f4d4d4f4e4142
@@ -15,25 +15,25 @@ start:
 	mov r13, rsi
 
 	; The public clock is non-negative and monotonic across calls.
-	mov rax, SYSCALL_CLOCK_MONOTONIC
+	mov rax, LOCAL_SYSCALL_CLOCK_MONOTONIC
 	int 0x80
 	test rax, rax
 	js failed
 	mov r14, rax
-	mov rax, SYSCALL_CLOCK_MONOTONIC
+	mov rax, LOCAL_SYSCALL_CLOCK_MONOTONIC
 	int 0x80
 	cmp rax, r14
 	jl failed
 
 	; Retired scalar construction dispatch remains an ENOSYS tombstone.
-	mov rax, SYSCALL_LEGACY_PROCESS_INSPECT
+	mov rax, LOCAL_SYSCALL_LEGACY_PROCESS_INSPECT
 	mov rdi, r12
 	int 0x80
 	cmp rax, -38
 	jne failed
 
 	call init_descriptor
-	mov rax, ZERO_EXPERIMENTAL_CONSTRUCTION_SYSCALL_PROCESS_INSPECT
+	mov rax, LOCAL_ZERO_EXPERIMENTAL_CONSTRUCTION_SYSCALL_PROCESS_INSPECT
 	mov rdi, r12
 	mov rsi, rsp
 	int 0x80
@@ -48,14 +48,14 @@ start:
 	jne failed
 
 	; A copyout fault has no consumptive effect; the same query can retry.
-	mov rax, ZERO_EXPERIMENTAL_CONSTRUCTION_SYSCALL_PROCESS_INSPECT
+	mov rax, LOCAL_ZERO_EXPERIMENTAL_CONSTRUCTION_SYSCALL_PROCESS_INSPECT
 	mov rdi, r12
 	lea rsi, [rel readonly_descriptor]
 	int 0x80
 	cmp rax, -14
 	jne failed
 	call init_descriptor
-	mov rax, ZERO_EXPERIMENTAL_CONSTRUCTION_SYSCALL_PROCESS_INSPECT
+	mov rax, LOCAL_ZERO_EXPERIMENTAL_CONSTRUCTION_SYSCALL_PROCESS_INSPECT
 	mov rdi, r12
 	mov rsi, rsp
 	int 0x80
@@ -63,7 +63,7 @@ start:
 	jnz failed
 
 	; Alignment, version, reserved fields, and authority are strict.
-	mov rax, ZERO_EXPERIMENTAL_CONSTRUCTION_SYSCALL_PROCESS_INSPECT
+	mov rax, LOCAL_ZERO_EXPERIMENTAL_CONSTRUCTION_SYSCALL_PROCESS_INSPECT
 	mov rdi, r12
 	lea rsi, [rsp + 1]
 	int 0x80
@@ -76,7 +76,7 @@ start:
 	mov qword [rsp + 40], 1
 	call inspect_expect_einval
 	call init_descriptor
-	mov rax, ZERO_EXPERIMENTAL_CONSTRUCTION_SYSCALL_PROCESS_INSPECT
+	mov rax, LOCAL_ZERO_EXPERIMENTAL_CONSTRUCTION_SYSCALL_PROCESS_INSPECT
 	mov rdi, r13
 	mov rsi, rsp
 	int 0x80
@@ -100,7 +100,7 @@ init_descriptor:
 	ret
 
 inspect_expect_eprotonosupport:
-	mov rax, ZERO_EXPERIMENTAL_CONSTRUCTION_SYSCALL_PROCESS_INSPECT
+	mov rax, LOCAL_ZERO_EXPERIMENTAL_CONSTRUCTION_SYSCALL_PROCESS_INSPECT
 	mov rdi, r12
 	lea rsi, [rsp + 8]
 	int 0x80
@@ -109,7 +109,7 @@ inspect_expect_eprotonosupport:
 	ret
 
 inspect_expect_einval:
-	mov rax, ZERO_EXPERIMENTAL_CONSTRUCTION_SYSCALL_PROCESS_INSPECT
+	mov rax, LOCAL_ZERO_EXPERIMENTAL_CONSTRUCTION_SYSCALL_PROCESS_INSPECT
 	mov rdi, r12
 	lea rsi, [rsp + 8]
 	int 0x80
@@ -120,7 +120,7 @@ inspect_expect_einval:
 failed:
 	mov edi, 98
 exit:
-	mov rax, SYSCALL_PROCESS_EXIT
+	mov rax, LOCAL_SYSCALL_PROCESS_EXIT
 	int 0x80
 	hlt
 

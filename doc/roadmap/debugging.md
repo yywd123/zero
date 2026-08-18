@@ -2,6 +2,10 @@
 
 本文记录 Zero 的 debug boot policy、debug capability、ring 3 debug manager、目标发现、调试数据路径和 sealed code patch 原则。自动 syscall entry/exit 拦截使用独立 session capability，详见 `syscall-interception.md`。
 
+KARCH-007同步修订状态：`CONFIRMED; EFFECTIVE SINCE 2026-08-18 JOINT PACKAGE FINAL CONFIRMATION`
+
+KARCH-010同步修订状态：`CONFIRMED; EFFECTIVE SINCE 2026-08-18 JOINT PACKAGE FINAL CONFIRMATION`
+
 ## Debug Root 与目标绑定的调试授权
 
 状态：`CONFIRMED`
@@ -322,3 +326,39 @@ mark authorization inactive
 - in-flight read-only inspect 在 expiry 时允许完成，还是与 write/control 一样取消。
 - safe detach 失败时是保持 target suspended、终止 target process，还是升级给 supervisor。
 - 多个 debugger session 对同一 target 的 suspend token 和 overlay 合并规则。
+
+## KARCH-007认证调试启动同步候选
+
+状态：`CONFIRMED; EFFECTIVE SINCE 2026-08-18 JOINT PACKAGE FINAL CONFIRMATION`
+
+- “显式debug boot mode”必须由外部认证链绑定的根策略描述选择；普通命令行、测试清单、包profile或运行时服务不能启用调试或
+  创建`DEBUG_ROOT`。Production始终建立普通根策略域，但不创建调试根授权。
+- 若debug manager是首验证器，`DEBUG_ROOT`在其首线程前直接绑定；若为后续独立进程，根提交只建立绑定精确debug-manager身份和
+  能力计划的一次性启动授权，内核在该进程首线程前直接安装实际调试根。
+- 普通init、module manager和service registry不临时持有可转移的`DEBUG_ROOT`。身份不符、启动授权消费失败或能力安装失败时
+  关闭式失败，不回退给其他进程。
+- Debug和integration模式都不能关闭NX、W^X、能力验证、处理器隔离或IOMMU安全；测试配置不授予调试根或故障注入根。
+
+## KARCH-010调试使用与脱离同步候选
+
+状态：`CONFIRMED; EFFECTIVE SINCE 2026-08-18 JOINT PACKAGE FINAL CONFIRMATION`
+
+- KARCH-007只决定认证模式和`DEBUG_ROOT`安装；KARCH-010从该根开始固定ring 3 manager policy、目标实例绑定、rights衰减和内核数据面。
+  PID/TID/debug ID仅用于发现，授权绑定精确Process/Thread及parent lease。
+- Grant/delegate/renew/revoke在提交前建立operation identity、规范请求、查询授权和结果/墓碑；kernel lease commit sink发布唯一结果。
+  Revoke结果原子关闭lease/descendant准入，audit不是授权操作的查询锚。Grant/delegate为每个新lease预留最终revoke/expire、descendant
+  invalidation、结果和audit容量。
+- Attach/detach使用同一operation/result规则；attach原子建立target-bound session/lease并预留最终detach、结果/墓碑及mandatory-audit
+  关闭容量，未知返回不得按PID/TID重试。
+  Detach发布唯一关闭结果后再按安全脱离规则结算overlay、暂停token和in-flight作用；同一查询锚返回单调settlement/debt状态及最终
+  removed、`RETAINED/QUARANTINED`或target terminal，不能只通知Supervisor。
+- Attach预建唯一close operation及debugger/manager/故障域外恢复查询授权；显式detach、manager death、parent revoke/close、expiry和
+  target death竞争一个close-cause闸门并共享同一结算根。迟到触发不能发布第二关闭结果或删除剩余查询路径。
+- Read disclosure提交与revoke/expiry竞争，revoke胜出后不复制新字节；racy inspect必须标记不一致。Write/register/control/patch/terminate
+  服从作用提交，commit胜出后即使撤销也继续结算并可查询，不能把已提交作用改写为取消。
+- 每个session、suspend token、overlay、breakpoint和in-flight operation共享不可放大结算根。多个session的overlay只在expected bytes和
+  合并作用可证明兼容时组合，否则拒绝冲突操作。
+- Detach只释放本session的暂停原因和作用。若overlay移除、TLB/指令同步或作用结算无法证明，目标保持安全暂停并进入
+  `RETAINED/QUARANTINED`后通知Supervisor；只有预先授权和policy允许时才terminate，不能盲目resume。
+- 所有grant/delegate/renew/revoke、attach、敏感read、write/patch/control/terminate和detach结果进入KARCH-010强制audit准入；audit delivery失败
+  不复活授权或回滚已提交debug作用。

@@ -5,7 +5,20 @@
 
 static zero_experimental_registry_wire_v1_status_t wire_status(
 		registry_status_t status) {
-	return (zero_experimental_registry_wire_v1_status_t)status;
+	switch(status) {
+	case REGISTRY_OK: return ZERO_EXPERIMENTAL_REGISTRY_WIRE_V1_OK;
+	case REGISTRY_INVALID_ARGUMENT: return ZERO_EXPERIMENTAL_REGISTRY_WIRE_V1_INVALID_ARGUMENT;
+	case REGISTRY_NOT_AUTHORIZED: return ZERO_EXPERIMENTAL_REGISTRY_WIRE_V1_NOT_AUTHORIZED;
+	case REGISTRY_NOT_FOUND: return ZERO_EXPERIMENTAL_REGISTRY_WIRE_V1_NOT_FOUND;
+	case REGISTRY_ALREADY_EXISTS: return ZERO_EXPERIMENTAL_REGISTRY_WIRE_V1_ALREADY_EXISTS;
+	case REGISTRY_NOT_SUPPORTED: return ZERO_EXPERIMENTAL_REGISTRY_WIRE_V1_NOT_SUPPORTED;
+	case REGISTRY_RESOURCE_EXHAUSTED: return ZERO_EXPERIMENTAL_REGISTRY_WIRE_V1_RESOURCE_EXHAUSTED;
+	case REGISTRY_STALE_GENERATION: return ZERO_EXPERIMENTAL_REGISTRY_WIRE_V1_STALE_GENERATION;
+	case REGISTRY_PROVIDER_DEAD: return ZERO_EXPERIMENTAL_REGISTRY_WIRE_V1_PROVIDER_DEAD;
+	case REGISTRY_OVERFLOW_REQUIRED: return ZERO_EXPERIMENTAL_REGISTRY_WIRE_V1_OVERFLOW_REQUIRED;
+	case REGISTRY_INTERNAL_ERROR: return ZERO_EXPERIMENTAL_REGISTRY_WIRE_V1_INTERNAL_ERROR;
+	default: return ZERO_EXPERIMENTAL_REGISTRY_WIRE_V1_INTERNAL_ERROR;
+	}
 }
 
 static zero_experimental_registry_wire_v1_status_t descriptor_validate(const void *snapshot,
@@ -336,15 +349,15 @@ zero_experimental_registry_wire_v1_status_t zero_experimental_registry_wire_v1_s
 		uint64_t request_id,
 		uint8_t out_inline[ZERO_EXPERIMENTAL_REGISTRY_WIRE_V1_INLINE_MAX], uint32_t *out_size) {
 	if(!event || !out_inline || !out_size
-			|| event->type < REGISTRY_EVENT_ADDED
-			|| event->type > REGISTRY_EVENT_OVERFLOW)
+			|| event->type < ZERO_EXPERIMENTAL_REGISTRY_WIRE_V1_EVENT_ADDED
+			|| event->type > ZERO_EXPERIMENTAL_REGISTRY_WIRE_V1_EVENT_OVERFLOW)
 		return ZERO_EXPERIMENTAL_REGISTRY_WIRE_V1_INVALID_ARGUMENT;
 	bytes_zero(out_inline, ZERO_EXPERIMENTAL_REGISTRY_WIRE_V1_INLINE_MAX);
 	message_header_write(out_inline, ZERO_EXPERIMENTAL_REGISTRY_WIRE_V1_WATCH_EVENT, 176, request_id);
 	write_u16(out_inline + 32, event->type);
-	if(event->type == REGISTRY_EVENT_REMOVED)
+	if(event->type == ZERO_EXPERIMENTAL_REGISTRY_WIRE_V1_EVENT_REMOVED)
 		write_u16(out_inline + 34, event->remove_reason);
-	if(event->type != REGISTRY_EVENT_OVERFLOW) {
+	if(event->type != ZERO_EXPERIMENTAL_REGISTRY_WIRE_V1_EVENT_OVERFLOW) {
 		registry_key_t key = {
 			.name_length = event->name_length,
 		};

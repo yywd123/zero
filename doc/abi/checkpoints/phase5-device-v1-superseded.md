@@ -4,19 +4,21 @@
 > 项目已确认允许跨 Phase 3/4/5 做 pre-production ABI 重置；新 Device ABI 必须按
 > `doc/abi/lifecycle.md` 进入 `include/zero/experimental/`，不得为本文接口保留兼容 alias。
 
-本文记录从clean HEAD `420edf0a45f7d66ab7df0efbe0858945d91cc363`开始推进的Phase 5 V1历史设计与当前
-dirty实现。environment-independent公共声明位于`include/service/device_v1.h`，纯状态机core位于
-`regression/src/service/device_v1.c`。这些文件仍描述当前代码事实，但其 syscall、descriptor、handle workflow、runtime
-协议和命名都可被直接替换。
+时态说明：除明确引用现行`doc/abi/lifecycle.md`的句子外，本文中的“当前”“现有”和现在时都只指该Phase 5 V1检查点当时的实现与
+证据，不描述当前工作树；现行实现和Gate事实只由`doc/status/`记录。
 
-本文记录当前dirty Phase 5 checkpoint，不是clean milestone或冻结完成态。当前实现包含synthetic ring3
+本文记录从clean HEAD `420edf0a45f7d66ab7df0efbe0858945d91cc363`开始推进的Phase 5 V1历史设计与当时实现。
+当时的公共声明`include/service/device_v1.h`和状态机`regression/src/service/device_v1.c`均已删除，不再描述当前代码事实；本文只保留其
+历史系统调用、描述符、句柄流程、运行时协议和失效证据。
+
+本文记录当时的dirty Phase 5 checkpoint，不是clean milestone或冻结完成态。当时实现包含synthetic ring3
 driver production/integration纵切：可信 device/resource snapshot、
 minimum safe group、claim proposal/token/accept、generation、revoke cleanup plan、resource attenuation、
 manager/claim/resource kobject与syscall adapter，以及固定容量userspace manager helper。其后已增加COM2真实
 mediated PIO/IRQ3、受控MMIO mapping和production VGA VRAM末页load/store Gate。DMA、IOMMU、raw PCI config、通用reset/power和
-direct IOPB仍不在当前实现范围。
+direct IOPB仍不在该检查点实现范围。
 
-当前可靠证据与声明边界：
+该检查点当时的可靠证据与声明边界：
 
 - host tests `35/35`、普通kernel/EFI build和`git diff --check`通过。
 - Release完整guest表已增长到`58 tests × 100 iterations`；外部suite预算为300秒，单项内部watchdog仍为5秒，
@@ -35,9 +37,9 @@ direct IOPB仍不在当前实现范围。
   pages `89/89`；4 CPU seed `424242`单轮通过`58/58`、pages `131/131`；4 CPU production exact
   lifecycle/ready/hash smoke通过。futex death cleanup测试现等待`PROCESS_FINALIZING -> PROCESS_DEAD`提交，MMIO
   residency barrier使用delivery-ACK节流重试，不再以IPI洪泛或中间状态误报失败。
-- 当前工作树尚未提交，也未运行Phase 5 milestone snapshot。
+- 当时工作树尚未提交，也未运行Phase 5 milestone snapshot。
 - 不再以归档当前 V1 ABI 为目标；下一次 Device milestone 应在新 experimental ABI 上完成，并在 manifest
-  中明确 maturity。当前 V1 Gate 只作为机制安全性和重写回归基线。
+  中明确 maturity。该 V1 Gate 只作为机制安全性和重写回归基线。
 - Phase 5接口归属审查已完成：direct-map query/UC commit、PCI BAR destructive probe、address-space、deferred
   cleanup、EFI pointer normalization、PCI config access和generic device presentation均使用职责owner；通用
   claim/resource/MMIO authority类型和实现位于`device_authority.[ch]`。既有`SYSCALL_SYNTHETIC_DEVICE_*`名称
