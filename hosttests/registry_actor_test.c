@@ -86,6 +86,7 @@ static zero_experimental_registry_actor_enrollment_t enrollment(uint64_t identit
 		.descriptor_token = 15,
 		.descriptor_scratch_address = ZERO_PAGE_SIZE,
 		.descriptor_size = ZERO_PAGE_SIZE,
+		.provider = true,
 	};
 }
 
@@ -109,7 +110,7 @@ static int publication_contract_mismatch_test(void) {
 	if(check(registry_publish_prepare(&actor.core, item.identity, &key, 1, 0,
 			1, 0, &transaction) == REGISTRY_OK,
 			"publication prepares with enrollment contract")) return 1;
-	actor.core.enrollments[0].contract_identity.package_digest[0] ^= 1;
+	actor.core.enrollments[0].contract_identity.package_digest[0] ^= 3;
 	if(check(registry_publish_commit(&actor.core, &transaction, 30, 31, NULL)
 			== REGISTRY_STALE_GENERATION,
 			"publication contract mismatch fails closed")) return 1;
@@ -118,7 +119,7 @@ static int publication_contract_mismatch_test(void) {
 	if(check(registry_publish_prepare(&actor.core, item.identity, &key, 1, 0,
 			1, 0, &transaction) == REGISTRY_OK,
 			"publication can be retried after mismatch")) return 1;
-	actor.core.publications[0].contract_identity.package_digest[0] ^= 1;
+	actor.core.publications[transaction.slot].contract_identity.package_digest[0] ^= 3;
 	return check(registry_publish_commit(&actor.core, &transaction, 32, 33, NULL)
 		== REGISTRY_STALE_GENERATION,
 		"publication state mismatch fails closed");
