@@ -347,6 +347,29 @@ def _shell_syntax(context: CheckContext) -> CheckResult:
                        None if not failures else "shell syntax errors")
 
 
+def _script_boundary(context: CheckContext) -> CheckResult:
+    script_dir = context.root / "scripts"
+    allowed = re.compile(r"check-[a-z0-9-]+\.(?:py|sh)$")
+    violations: list[str] = []
+    for path in sorted(script_dir.iterdir()):
+        if path.name == "README.md" or path.is_dir():
+            continue
+        if not path.is_file() or not allowed.fullmatch(path.name):
+            violations.append(f"scripts entry is not an external checker: {path.name}")
+    owners = [context.root / "tools/scaffold", context.root / "mk", context.root / "Makefile"]
+    owner_text = "\n".join(
+        path.read_text(encoding="utf-8")
+        for owner in owners
+        for path in ([owner] if owner.is_file() else owner.rglob("*"))
+        if path.is_file() and path.suffix in {".py", ".mk", ""}
+    )
+    for path in sorted(script_dir.glob("check-*")):
+        if path.is_file() and f"scripts/{path.name}" not in owner_text:
+            violations.append(f"external checker has no Scaffold or Make owner: {path.name}")
+    return CheckResult("check-script-boundary", "PASS" if not violations else "FAIL",
+                       {"violations": violations}, None if not violations else "; ".join(violations))
+
+
 def _scaffold(context: CheckContext) -> CheckResult:
     result = subprocess.run(
         ["python3", "-m", "unittest", "discover", "-s", "tools/scaffold/tests"],
@@ -1658,7 +1681,8 @@ def _abi_namespace(context: CheckContext) -> CheckResult:
             service_root / "registry.h": "bac896af9fe6fc0319920c376df33e1696ef009a1e3547b606f36e26b65af96a",
             service_root / "registry_runtime.h": "c70f01d62c404bde38c3377bdae1e4bcf980eba480ccc2e1e982185115430bcc",
             service_root / "registry_actor.h": "aaf6be22d40fda17c146bc65f6a4e2a79ffef615f55a045ecc27fdf8afd151a7",
-            service_root / "registry_worker.h": "023a06a46a300c0de4efc64b1ba5cbc276fcfaf3a54ec26f931946718b2d1483",
+            service_root / "registry_worker.h": "6d84361e32fe3ab0f1d675ab25282407fd48807cff76122a7361a2168957b227",
+            service_root / "registry_wire_codec.h": "4b1c35ecf6c0b8ce7c6547046ad0339fdcd663a4920d87e2bf3d7740ba63f6fd",
             experimental_root / "registry_wire.h": "9056b488401baa56d93d7a2a9a96ba1f606351333e094946e0311093e7e89858",
             service_root / "serial.h": "a4b1c2b31f2ac45e3897aef1d30d3824f8ddb4b22bc78d26693bbf112746f49b",
         }
@@ -1666,6 +1690,27 @@ def _abi_namespace(context: CheckContext) -> CheckResult:
             actual_digest = hashlib.sha256(header.read_bytes()).hexdigest()
             if actual_digest != expected_digest:
                 errors.append(f"registered contract header digest changed: {header.relative_to(root)}")
+        codec_header = service_root / "registry_wire_codec.h"
+        codec_active = _strip_definitely_disabled_preprocessor_regions(
+            _strip_c_comments_and_literals(codec_header.read_text()), "#")
+        expected_codec_functions = {
+            "zero_experimental_registry_wire_v1_parse_publish_descriptor",
+            "zero_experimental_registry_wire_v1_serialize_publish_descriptor",
+            "zero_experimental_registry_wire_v1_parse_connect_descriptor",
+            "zero_experimental_registry_wire_v1_serialize_connect_descriptor",
+            "zero_experimental_registry_wire_v1_parse_watch_descriptor",
+            "zero_experimental_registry_wire_v1_serialize_watch_descriptor",
+            "zero_experimental_registry_wire_v1_parse_rescan_descriptor",
+            "zero_experimental_registry_wire_v1_serialize_rescan_descriptor",
+            "zero_experimental_registry_wire_v1_serialize_watch_event",
+            "zero_experimental_registry_wire_v1_dispatch_prepare",
+            "zero_experimental_registry_wire_v1_dispatch_commit",
+            "zero_experimental_registry_wire_v1_dispatch_abort",
+        }
+        codec_functions = set(re.findall(
+            r"\b(zero_experimental_registry_wire_v1_[a-z0-9_]+)\s*\(", codec_active))
+        if codec_functions != expected_codec_functions:
+            errors.append("Registry Wire codec public function inventory is not closed")
         wire = experimental_root / "registry_wire.h"
         wire_text = wire.read_text()
         wire_active_text = _strip_c_comments_and_literals(wire_text)
@@ -2041,14 +2086,12 @@ def _abi_namespace(context: CheckContext) -> CheckResult:
         expected_registry_worker_layouts = {
             "registry_worker_backend_t": (
                 "int (*endpoint_send)(void *context, uint64_t endpoint_handle, const void *inline_bytes, uint32_t inline_size)",
-                "int (*capability_derive)(void *context, uint64_t source_handle, uint64_t target_install_capability, uint64_t rights, uint32_t flags, uint64_t *out_target_handle)",
                 "int (*capability_close)(void *context, uint64_t target_install_capability, uint64_t handle)",
                 "int (*capability_branch_prepare)(void *context, uint64_t source_handle, uint64_t target_install_capability, uint64_t rights, uint32_t flags, uint64_t *out_branch, uint64_t *out_target_handle)",
                 "int (*capability_branch_commit)(void *context, uint64_t branch)",
                 "int (*capability_branch_rollback)(void *context, uint64_t branch)",
                 "int (*result_slice_create)(void *context, const void *bytes, size_t size, uint64_t *out_source_handle)",
                 "int (*result_slice_seal)(void *context, uint64_t source_handle)",
-                "int (*result_slice_install)(void *context, uint64_t source_handle, uint64_t target_install_capability, uint64_t *out_target_handle)",
                 "int (*result_slice_install_prepare)(void *context, uint64_t source_handle, uint64_t target_install_capability, uint64_t *out_branch, uint64_t *out_target_handle)",
             ),
             "registry_worker_rescan_result_t": (
@@ -2058,6 +2101,7 @@ def _abi_namespace(context: CheckContext) -> CheckResult:
             ),
             "registry_worker_rescan_tx_t": (
                 "registry_rescan_tx_t cursor", "uint64_t capability_branch",
+                "uint64_t source_handle",
                 "registry_status_t cleanup_status", "bool cursor_committed",
                 "bool rollback_pending", "bool active",
             ),
@@ -2483,6 +2527,25 @@ def _abi_namespace(context: CheckContext) -> CheckResult:
         production_nasm = _strip_definitely_disabled_preprocessor_regions(
             _strip_nasm_comments(
                 (root / "src/arch/x86_64/bin/production_init.nasm").read_text()), "%")
+        registry_broker_path = root / "src/arch/x86_64/bin/integration/registry/ring3_registry_broker.nasm"
+        registry_broker_nasm = _strip_definitely_disabled_preprocessor_regions(
+            _strip_nasm_comments(registry_broker_path.read_text()), "%")
+        if hashlib.sha256(registry_broker_path.read_bytes()).hexdigest() != \
+                "e993457b44c390495ee8776af9997277269d1025b1a54e7d08a04bc8e0116ea9":
+            errors.append("Registry broker NASM contract digest changed")
+        for token in (
+                "%define BROKER_CHILD_ROLE_PROVIDER 0x101",
+                "%define BROKER_CHILD_ROLE_CLIENT 0x102",
+                "%define BROKER_CHILD_ROLE_ROLLBACK 0x103",
+                "cmp rdi, BROKER_CHILD_ROLE_PROVIDER", "cmp rdi, BROKER_CHILD_ROLE_CLIENT",
+                "cmp rdi, BROKER_CHILD_ROLE_ROLLBACK", "jmp .wait_watch",
+                "mov eax, 0x7f000501", "mov eax, 0x7f000502", "mov dword [rsp + 44], 88",
+                "mov dword [rsp + 68], 80", "imul eax, 192", "imul edx, 512",
+                "add edx, 1536", "cmp dword [0x720000 + rax + 144], 8",
+                "cmp dword [0x720000 + rax + 148], edx", "cmp qword [0x600000 + 224], 8",
+                "cmp qword [0x600000 + 256], 6"):
+            if token not in registry_broker_nasm:
+                errors.append(f"Registry broker NASM contract value drifted: {token}")
         registry_child_nasm = production_nasm.split(
             "production_registry_child_start:", 1)[1].split(
                 "production_registry_child_end:", 1)[0]
@@ -2581,6 +2644,7 @@ def _abi_namespace(context: CheckContext) -> CheckResult:
 REGISTRY: dict[str, Checker] = {
     "check-diff": _diff,
     "check-shell-syntax": _shell_syntax,
+    "check-script-boundary": _script_boundary,
     "check-scaffold": _scaffold,
     "check-no-generated-source-artifacts": _missing_source_artifacts,
     "check-integration-catalog": _integration_catalog,

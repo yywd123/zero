@@ -9,7 +9,7 @@ KARCH-005同步修订状态：`CONFIRMED; EFFECTIVE SINCE 2026-08-18 JOINT PACKA
 
 KARCH-009同步修订状态：`CONFIRMED; EFFECTIVE SINCE 2026-08-18 JOINT PACKAGE FINAL CONFIRMATION`
 
-KARCH-011同步修订状态：`PROPOSED; EFFECTIVE ONLY WITH KARCH-011 FINAL CONFIRMATION`
+KARCH-011同步修订状态：`CONFIRMED; EFFECTIVE`
 
 条件边界：KARCH-005/009已确认Endpoint、Call、Completion和Session规则继续有效；最终确认前只有`KARCH-011 IPC ABI重置同步候选`
 不生效。精确原子采用/取代集合见`doc/architecture/kernel-architecture.md`第11节矩阵。
@@ -493,15 +493,15 @@ lock futex bucket
 
 ## KARCH-011 IPC ABI重置同步候选
 
-状态：`PROPOSED; EFFECTIVE ONLY WITH KARCH-011 FINAL CONFIRMATION`
+状态：`CONFIRMED; EFFECTIVE`
 
 - `Endpoint`、`Call`和`Completion`的新实验纪元采用KARCH-009确认的固定模式、`Completion`认领、唯一终止结果和发送恢复；旧混合队列、
   回复cookie或不完整关闭语义不保留兼容系统调用、描述符或转换适配层。
 - `Endpoint`、`Call`、`Completion`及附件托管固定创建纪元。破坏性换代审计绑定兼容承诺索引和编号清单修订并封锁新承诺，再关闭旧入队、
   调用和连接准入及签发者；旧在途关系按旧契约结算到唯一终止结果或隔离。KARCH-003业务authority的唯一canonical owner在业务准入时验证
-  精确source incarnation、目标操作、允许字段和恢复委托，并把query issuance authorization、操作、序列、槽和`PENDING`写入同一事务；类型化
-  query issuer只能按该授权在不可逆commit前把凭据写入caller-owned事务槽和独立、期限/费用有界的query revoke domain；最终commit仅原子发布
-  业务准入和已经就绪的稳定query locator/凭据，不再执行签发或可失败交付。这不是capability derive/reparent，旧执行authority或签发者撤销不删除该查询路径。查询凭据、完成/发送/调用结果和有界
+  精确source incarnation、目标操作、允许字段和恢复委托，并把query issuance authorization、操作、序列、槽、query capability安装槽和`PENDING`写入同一事务；类型化
+  query issuer只能按该授权在不可逆commit前把凭据写入caller-owned事务槽，capability/authority domain唯一owner按业务授权建立prepared branch并安装衰减后的query capability；业务operation canonical owner作为唯一协调/恢复记录owner，最终commit原子消费两者并仅发布
+  业务准入和已经就绪的稳定query locator/凭据/能力，不再执行签发或可失败交付。签名凭据/locator不是KARCH-003 authority或query capability。这不是capability derive/reparent，旧执行authority或签发者撤销不删除该查询路径。查询凭据、完成/发送/调用结果和有界
   防重放摘要转交只具提交/保管/按凭据披露权的故障域外纪元中立责任主体后，才删除旧分派器；`PENDING`占用预留槽并须终止或隔离，
   不永久保存逐操作墓碑，排空未闭合时不发布新纪元。
 - 服务协议或线格式稳定基线与内核IPC稳定基线分离；Registry或兼容线格式建立稳定分叉，不会自动为`Endpoint`/`Call`建立稳定分叉。

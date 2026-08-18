@@ -10,7 +10,7 @@ KARCH-009同步修订状态：`CONFIRMED; EFFECTIVE SINCE 2026-08-18 JOINT PACKA
 
 KARCH-010同步修订状态：`CONFIRMED; EFFECTIVE SINCE 2026-08-18 JOINT PACKAGE FINAL CONFIRMATION`
 
-KARCH-011同步修订状态：`PROPOSED; EFFECTIVE ONLY WITH KARCH-011 FINAL CONFIRMATION`
+KARCH-011同步修订状态：`CONFIRMED; EFFECTIVE`
 
 条件边界：KARCH-005/006/009/010已确认执行规则继续有效；最终确认前只有`KARCH-011 Process ABI迁移同步候选`不生效。精确原子
 采用/取代集合见`doc/architecture/kernel-architecture.md`第11节矩阵。
@@ -943,7 +943,7 @@ kernel SIMD section 初期规则：
 
 ## KARCH-011 Process ABI迁移同步候选
 
-状态：`PROPOSED; EFFECTIVE ONLY WITH KARCH-011 FINAL CONFIRMATION`
+状态：`CONFIRMED; EFFECTIVE`
 
 - 下一`Process`/等待实验接口纪元必须分别编码`PROCESS_EXITED`和`PROCESS_REAPED`及其查询/等待语义；旧检查合并编码只留历史检查点。
 - `Process`首线程前消费KARCH-007验证器请求、内核签发的一次性已验证启动授权；软件包责任主体声明有界直接依赖，构建/发布事务解析
@@ -954,8 +954,8 @@ kernel SIMD section 初期规则：
   分派器、运行时和服务端不接受缺省绑定、“最近版本”协商、跨基线复用、稳定到实验回退或旧、新描述符双布局。
 - 破坏性换代审计先绑定兼容承诺索引和编号清单修订并封锁新承诺，再关闭旧`Process`/等待准入和旧签发者，停止全部旧纪元`Process`。
   既有等待和生命周期关系按创建纪元推进到终止结果或隔离。KARCH-003业务authority的唯一canonical owner在准入时验证source incarnation、
-  目标操作、允许字段和恢复委托，并把query issuance authorization、操作、序列、槽和`PENDING`写入同一事务；类型化query issuer只能按该授权
-  在不可逆commit前把凭据写入caller-owned事务槽，最终commit原子发布业务准入和稳定query locator/凭据到独立、期限/费用有界的query revoke
+  目标操作、允许字段和恢复委托，并把query issuance authorization、操作、序列、槽、query capability安装槽和`PENDING`写入同一事务；类型化query issuer只能按该授权
+  在不可逆commit前把凭据写入caller-owned事务槽，capability/authority domain唯一owner按业务授权建立prepared branch并安装衰减后的query capability；业务operation canonical owner作为唯一协调/恢复记录owner，最终commit原子消费两者并发布业务准入和稳定query locator/凭据/能力到独立、期限/费用有界的query revoke
   domain；这不是capability derive/reparent，原执行authority/签发者撤销不删除
   已承诺查询路径；无法无扩权
   补装时不接纳换代。凭据、结果和有界防重放摘要转交仅有提交/保管/按凭据披露权的故障域外纪元中立责任主体后，才发布新纪元；

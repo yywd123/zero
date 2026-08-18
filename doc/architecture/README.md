@@ -1,9 +1,9 @@
 # Zero Architecture
 
-状态：`FRAMEWORK CONFIRMED; KARCH-001 THROUGH KARCH-010 CONFIRMED; KARCH-011 PROPOSED`
+状态：`FRAMEWORK CONFIRMED; KARCH-001 THROUGH KARCH-011 CONFIRMED`
 
-本目录用于固定Zero整体内核架构及其最高层裁决规则。KARCH-001至KARCH-010已按决策登记确认；KARCH-011正在正式复审修订后的候选质量复核，
-仍为`PROPOSED`且不生效。历史“只确认框架”阶段已经结束，但任何未标为`CONFIRMED`的正文仍不能因位于总纲中自动生效。
+本目录用于固定Zero整体内核架构及其最高层裁决规则。KARCH-001至KARCH-011已按决策登记确认并生效。历史“只确认框架”阶段已经结束，但任何未标为
+`CONFIRMED`的正文仍不能因位于总纲中自动生效。
 
 ## 目录职责
 

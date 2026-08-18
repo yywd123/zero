@@ -12,7 +12,7 @@ KARCH-009同步修订状态：`CONFIRMED; EFFECTIVE SINCE 2026-08-18 JOINT PACKA
 
 KARCH-010同步修订状态：`CONFIRMED; EFFECTIVE SINCE 2026-08-18 JOINT PACKAGE FINAL CONFIRMATION`
 
-KARCH-011同步修订状态：`PROPOSED; EFFECTIVE ONLY WITH KARCH-011 FINAL CONFIRMATION`
+KARCH-011同步修订状态：`CONFIRMED; EFFECTIVE`
 
 条件边界：KARCH-004/007/008/009/010已确认服务、Registry和监督规则继续有效；最终确认前只有“KARCH-011 Registry与服务协议演进
 同步候选”不生效。精确原子采用/取代集合见`doc/architecture/kernel-architecture.md`第11节矩阵。
@@ -367,30 +367,30 @@ read graph Catalog projection with operational-graph source identity/incarnation
 
 ## KARCH-011 Registry与服务协议演进同步候选
 
-状态：`PROPOSED; EFFECTIVE ONLY WITH KARCH-011 FINAL CONFIRMATION`
+状态：`CONFIRMED; EFFECTIVE`
 
 - Registry原生应用编程接口（API）、Registry Wire数据格式、服务协议和外部兼容配置档具有独立状态。Wire V1只是实验格式，不会为参与者/运行时建立稳定
   分叉，生产环境使用也不自动建立跨版本承诺。
 - Registry API换代只封锁绑定旧API纪元的软件包和进程准入；Registry协议换代另行封锁旧发布、连接、观察、重新扫描和会话准入及协议签发者。
   `Publication`、`Connect`、`Watch`和`Session`固定协议纪元及签发者实例，不能由API或Wire格式变化透明重绑。两类审计分别绑定兼容承诺索引、
   身份/编号清单和旧/新契约摘要；各自在既有进程或协议关系按原语义终止或隔离。KARCH-003业务authority的唯一canonical owner在准入时验证
-  Client/Provider source incarnation、目标协议操作、允许字段和恢复委托，并把query issuance authorization、操作、序列、槽和`PENDING`写入
-  同一事务；类型化query issuer只能按该授权在不可逆commit前把凭据写入caller-owned事务槽，最终commit原子发布业务准入和稳定query locator/
-  凭据到独立、期限/费用有界的query revoke domain；这不是capability derive/reparent，旧
+  Client/Provider source incarnation、目标协议操作、允许字段和恢复委托，并把query issuance authorization、操作、序列、槽、query capability安装槽和`PENDING`写入
+  同一事务；类型化query issuer只能按该授权在不可逆commit前把凭据写入caller-owned事务槽，capability/authority domain唯一owner按业务授权建立prepared branch并安装衰减后的query capability；业务operation canonical owner作为唯一协调/恢复记录owner，最终commit原子消费两者并发布业务准入和稳定query locator/
+  凭据/能力到独立、期限/费用有界的query revoke domain；签名凭据/locator不是authority或query capability；这不是capability derive/reparent，旧
   执行/协议authority或签发者撤销不删除已承诺查询路径；凭据、结果和有界
   防重放摘要转交只具提交/保管/按凭据披露权的故障域外纪元中立责任主体后，才删除对应旧API执行面或旧服务端。
   新纪元不能接管旧能力、`Cursor`或`Session`，客户端通过迁移记录中的类型化入口和自身查询凭据恢复或显式重新发现。
 - Spawn API换代先封锁旧软件包和新事务准入。已受理但未启动首线程的事务按原纪元提交或回滚；已启动子进程保持其已验证启动清单绑定，
   不因Spawn API换代被重绑定。KARCH-003业务authority的唯一canonical owner在准入时验证source incarnation、目标Spawn操作、允许字段和恢复
-  委托，并把query issuance authorization、操作、序列、槽和`PENDING`写入同一事务；类型化query issuer只能按该授权在不可逆commit前把凭据
-  写入caller-owned事务槽，最终commit原子发布业务准入和稳定query locator/凭据到独立、期限/费用有界的
+  委托，并把query issuance authorization、操作、序列、槽、query capability安装槽和`PENDING`写入同一事务；类型化query issuer只能按该授权在不可逆commit前把凭据
+  写入caller-owned事务槽，capability/authority domain唯一owner按业务授权建立prepared branch并安装衰减后的query capability；业务operation canonical owner作为唯一协调/恢复记录owner，最终commit原子消费两者并发布业务准入和稳定query locator/凭据/能力到独立、期限/费用有界的
   query revoke domain；这不是capability derive/reparent，原执行authority或签发者撤销不删除已承诺查询路径。事务终止结果、回滚/清理债务和查询凭据
   转交仅有提交/保管/按凭据披露权的故障域外
   纪元中立责任主体，且准入时预留在途事务、子进程终止或隔离、结果查询和清理容量后，才删除旧Spawn执行面。
 - Registry子进程启动包格式独立绑定魔数、格式版本、角色、软件包摘要和目标子进程。格式换代先封锁旧包签发和新子进程准入；已启动子进程
   固定旧格式生成的启动事实直到终止，未启动事务按原格式提交或中止。KARCH-003业务authority的唯一canonical owner在准入时验证source
-  incarnation、目标子进程/启动操作、允许字段和恢复委托，并把query issuance authorization、操作、序列、槽和`PENDING`写入同一事务；类型化
-  query issuer只能按该授权在不可逆commit前把凭据写入caller-owned事务槽，最终commit原子发布业务准入和稳定query locator/凭据到
+  incarnation、目标子进程/启动操作、允许字段和恢复委托，并把query issuance authorization、操作、序列、槽、query capability安装槽和`PENDING`写入同一事务；类型化
+  query issuer只能按该授权在不可逆commit前把凭据写入caller-owned事务槽，capability/authority domain唯一owner按业务授权建立prepared branch并安装衰减后的query capability；业务operation canonical owner作为唯一协调/恢复记录owner，最终commit原子消费两者并发布业务准入和稳定query locator/凭据/能力到
   独立、期限/费用有界query revoke domain；这不是capability derive/reparent，原执行authority或包签发者撤销不
   删除已承诺查询路径。查询凭据转交仅有提交/保管/按凭据
   披露权的故障域外责任主体后，才停止接受旧包；

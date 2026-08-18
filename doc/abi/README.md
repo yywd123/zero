@@ -1,8 +1,8 @@
 # ABI 文档入口
 
-KARCH-011同步修订状态：`PROPOSED; EFFECTIVE ONLY WITH KARCH-011 FINAL CONFIRMATION`
+KARCH-011同步修订状态：`CONFIRMED; EFFECTIVE`
 
-条件边界：最终确认前，既有导航和非KARCH-011规则继续有效；只有`KARCH-011同步候选`及显式稳定分叉改写不生效。精确原子采用/取代
+条件边界：KARCH-011已最终确认；既有导航和非KARCH-011规则继续有效，`KARCH-011同步候选`及显式稳定分叉改写已原子采用。精确原子采用/取代
 集合见`doc/architecture/kernel-architecture.md`第11节“十五份同步采用与取代矩阵”。
 
 - `lifecycle.md`：原生ABI、服务协议、线格式/持久数据格式和外部兼容配置档的全局兼容承诺索引、编号分配清单、实验主线、稳定分叉、
@@ -24,7 +24,7 @@ KARCH-011同步修订状态：`PROPOSED; EFFECTIVE ONLY WITH KARCH-011 FINAL CON
 
 ## KARCH-011同步候选
 
-状态：`PROPOSED; EFFECTIVE ONLY WITH KARCH-011 FINAL CONFIRMATION`
+状态：`CONFIRMED; EFFECTIVE`
 
 - `lifecycle.md`维护全局兼容承诺索引、显式`NONE`记录和编号分配清单；ABI、协议、数据格式和兼容配置档责任主体保存精确记录，每个稳定
   基线及其支持状态从本入口链接版本化契约。

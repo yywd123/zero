@@ -19,7 +19,7 @@
 | KARCH-008 | 设备与固件 | CONFIRMED | 2026-08-18完成两阶段确认、独立复审和联合package最终落盘确认 | 提供者、设备图、中断和驱动边界 | `device-graph.md`、`device.md`、independent review |
 | KARCH-009 | IPC与服务 | CONFIRMED | 2026-08-18完成两阶段确认、独立复审和联合package最终落盘确认 | IPC原语、会话、监督和重启层次 | `ipc.md`、`services.md`、`execution.md`、independent review |
 | KARCH-010 | 可观测性与调试 | CONFIRMED | 2026-08-18完成两阶段确认、修订后复确认、正式独立复审和联合package最终落盘确认 | 日志、调试和终态证据职责边界 | `observability.md`、`debugging.md`、silent boot、KARCH-009、independent review |
-| KARCH-011 | 演进与兼容 | PROPOSED | 最新正式复审`NOT READY`发现已修订；等待候选质量复核、第二阶段复确认、完整正式复审及最终落盘确认 | 架构、实验主线、稳定分叉和兼容关系 | `compatibility.md`、ABI生命周期、entry ABI、independent review |
+| KARCH-011 | 演进与兼容 | CONFIRMED | 2026-08-19完成候选质量复核、维护者第二阶段复确认、完整正式四视角和最终落盘确认 | 架构、实验主线、稳定分叉和兼容关系 | `compatibility.md`、ABI生命周期、entry ABI、independent review |
 | GOV-001 | 独立复审治理修订 | CONFIRMED | 2026-08-17完成两阶段确认、最终独立复审和最终落盘确认 | 最终确认前的独立复审Gate | `document-authority.md`、retrospective review |
 
 ## 2026-08-17独立复审记录
@@ -340,7 +340,15 @@
   证明工作和稳定分叉完整峰值缺少显式非零维度；API阻断为预处理拼写、全源owner、公开契约完整布局/入口和Registry child跨语言映射未闭合；
   治理阻断为顶部摘要和框架状态过时。当前已改为项目root仅治理准入、逐domain防回滚子链，hazard-stop后才提交`WITHDRAWAL_FROZEN`，由业务
   authority owner原子提交query authorization，并补齐容量维度、公开头精确摘要、全源符号owner及Bootstrap全部offset/role消费检查；NASM本地
-  公开名常量已机械改为`LOCAL_*`，不再冒充owner。上述实质修订再次使前次第二阶段复确认失效；当前返回候选质量复核，不能直接最终确认。
+  公开名常量已机械改为`LOCAL_*`，不再冒充owner。上述实质修订再次使前次第二阶段复确认失效；当时返回候选质量复核，不能直接最终确认。
+- 维护者随后明确确认当前修订候选质量复核四视角均为`READY`，并完成本轮第二阶段复确认。确认范围包括项目root/domain ledger分片、
+  transition identity与额度/清理守恒、hazard-stop撤回线性化、KARCH-003 canonical owner query准入、容量非零维度、跨文档契约边界和ABI
+  静态闭集。KARCH-011及同步候选仍为`PROPOSED`且不生效；当前Gate为重新执行完整正式四视角，全部发现处置后仍须单独最终落盘确认。
+- 第二阶段复确认后的完整正式四视角已重新执行。架构安全视角在补齐`ACK_IN_FLIGHT`独占排空/无锚定ack证明边、业务operation
+  canonical owner最终协调/恢复责任和自治DMA三选一平台谓词后返回`READY`；API/静态视角在Registry Worker仅保留事务入口、缺失rollback
+  backend仍持久保留cleanup debt以及Codec/布局/broker/摘要闭集检查后返回`READY`；容量和治理视角均返回`READY`。Release PE relocation
+  artifact失败仍按第160至162行登记为实现/证据偏差，不反向阻断本架构package。维护者于2026-08-19明确最终落盘确认，KARCH-011及十五份同步
+  候选现转为`CONFIRMED`并生效。
 
 ## 登记规则
 

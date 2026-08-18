@@ -697,7 +697,7 @@ kernel fatal/panic event
 
 内核panic/fatal路径在错误点输出的信息是最接近故障点的primary forensic source。但当前证据面有限：普通panic只输出
 单个`caller=[<...>] +0x...`帧；fatal-kernel输出register和绝对`rip=`，没有完整stack或统一offset格式；现有
-`resolve_stacktrace.py`只能解析前一种形式。完整stack、统一fatal RIP解析和per-CPU错误点记录是后续改进，不能写成
+Scaffold capture只解析前一种形式。完整stack、统一fatal RIP解析和per-CPU错误点记录是后续改进，不能写成
 Scaffold已经可以消费的事实。
 Host读到serial后再发QMP `stop`存在不可消除的延迟；VM可能已经继续执行数千条指令。
 

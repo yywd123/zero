@@ -1,6 +1,6 @@
 # Zero 整体内核架构
 
-状态：`ACTIVE; KARCH-001 THROUGH KARCH-010 CONFIRMED; KARCH-011 PROPOSED, FORMAL REVIEW REVISIONS REQUIRE QUALITY REVIEW AND SECOND-STAGE RECONFIRMATION`
+状态：`ACTIVE; KARCH-001 THROUGH KARCH-011 CONFIRMED`
 
 本文将成为Zero整体内核模型的唯一总纲。当前版本只固定讨论结构、问题边界和输入来源；除明确引用的既有
 `CONFIRMED`决策外，不因本提纲创建新的架构约束。
@@ -3056,7 +3056,9 @@ trace drop/disable，敏感操作准入拒绝或域终态，debug保持安全暂
 本节候选不因KARCH-004至010已确认而自动生效。维护者已完成第一阶段确认、正式复审实质修订后的第二阶段复确认和复确认前候选质量复核。
 再次执行的完整正式独立复审返回阻断发现，最新修订进一步把项目治理root与责任域子链分离、把危险作用containment前置到不可逆撤回冻结、
 由KARCH-003 authority owner原子授权query issuance，并补齐清理/封存/稳定分叉峰值容量和全源契约闭集。上述修订再次超出前次第二阶段复确认。
-当前Gate是修订候选质量复核；全部`READY`后须再次取得维护者第二阶段复确认并重新执行完整正式四视角，之后仍须单独最终落盘确认。
+当前修订候选质量复核四视角均为`READY`；维护者已明确完成本轮第二阶段复确认，覆盖项目root/domain ledger分片、transition identity与额度/清理
+守恒、hazard-stop撤回线性化、KARCH-003 canonical owner query准入、容量非零维度、跨文档契约边界和ABI静态闭集。当前Gate是重新执行
+完整正式四视角；候选仍不生效，全部发现处置后仍须单独最终落盘确认。
 
 #### 问题、范围与非目标
 
@@ -3139,7 +3141,18 @@ gate，这些gate只重验本域链头、锚定摘要、世代下限及所引用
 项目root退役责任域或减少/撤销其子额度采用跨root/domain的有界两阶段治理：一个不可变transition identity同时绑定root proposal、目标domain
 generation、project quota revision、domain acknowledgement和最终commit；root先持久记录带该identity的提案，目标domain owner必须在自身子链提交
 并锚定`DOMAIN_RETIRING`或新有效上限，关闭后续普通准入并使既有清理债务继续收费，然后root才能提交提案完成。两阶段各自预留entry/commit/use、
-恢复记录、abort/cleanup索引、证明、字节和工作费用，任一阶段失败保持原状态并继续收费，不能另起identity重复收费。目标domain
+恢复记录、abort/cleanup索引、证明、字节和工作费用。root提案在domain确认前可进入`ABORT_FENCING`并前向终止；domain一旦锚定
+`DOMAIN_RETIRING`或新上限，事务不得回到旧状态，只能由同一identity重试root完成或提交不可逆`TRANSITION_FROZEN`终态并继续按新domain事实
+拒绝普通准入。状态格固定为`PROPOSED -> ACK_IN_FLIGHT -> DOMAIN_ACKED -> ROOT_COMMITTED -> SETTLING -> ARCHIVED`，domain确认后无法完成root commit时为
+`DOMAIN_ACKED -> TRANSITION_FROZEN -> SETTLING -> ARCHIVED`，或在ack未落盘时
+`PROPOSED -> ABORT_FENCING -> ABORTED -> ARCHIVED`及
+`ACK_IN_FLIGHT --[恢复owner独占排空domain ack gate且证明无锚定ack]--> ABORT_FENCING -> ABORTED -> ARCHIVED`。root签发绑定identity/generation的一次性ack token；domain提交前必须在root治理gate原子消费
+该token并建立`ACK_IN_FLIGHT`，abort先撤销未消费token并等待该gate在途者排空，不能与迟到ack并发越过。domain锚定后，故障域外恢复owner凭已消费
+token和domain证明只前向补交`DOMAIN_ACKED/ROOT_COMMITTED`；`TRANSITION_FROZEN`也必须进入有界`SETTLING`，把proposal/ack/final记录封存到历史段后
+释放活动transition槽但保留归档收费。任一阶段都保持原子收费，不能另起identity重复收费。目标domain
+`ACK_IN_FLIGHT`具有配额修订冻结的非零期限和恢复工作上限；期限后恢复owner先独占并排空目标domain治理ack gate，再读取锚定子链。若已存在该
+identity的domain ack则只前向进入`DOMAIN_ACKED`；若不存在且gate已证明无在途提交，则撤销token并进入`ABORT_FENCING -> ABORTED`。无法取得排他
+证明时保持fail closed但按预留恢复预算继续，超过预算进入项目定义的系统级安全停止，不能无限占用普通transition槽。
 不可用、generation不符或本地锚未确认时，root操作保持未完成且不能宣称退役/缩额生效；紧急安全停止必须走本节安全撤回fence，不能把项目root
 记录当作普通业务可见的撤销旁路。额度增加或新domain创建则先由root提交不可变准入证明，再由domain子链显式接受后才可使用。
 索引按类型化责任域分段追加：初始根必须显式列出`NONE`（表示没有记录），后续修订只提交有界变更集、父根摘要和新根摘要，不能重写或扫描
@@ -3152,7 +3165,8 @@ generation、project quota revision、domain acknowledgement和最终commit；ro
 项目维护者批准的唯一项目配额清单拥有全局活动集、历史分段和硬归档池，并以不可变配额修订身份参与每次准入；责任域清单只能在该权威
 修订分配给本域的子额度内进一步收紧，不能自行声明不同的“全局”值。项目配额清单和每个责任域清单必须给出适用的非零数值上限：单次
 索引delta的条目数、编码字节数、证明数和触及责任域数；全局及逐责任主体活动责任域、活动基线、活动签发者和活动查询域数，以及全局/逐
-query domain活动query数、可用query slot数、`PENDING` slot数和每域最大在途query数；未封历史段数，
+query domain活动query数、可用query slot数、`PENDING` slot数和每域最大在途query数；transition proposal/ack/final记录数、并行transition数
+及其恢复索引数；未封历史段数，
 以及每个未封段的记录数、编码字节数、证明数、规范工作单位数和触发封存的确定阈值；已封历史段数、段根/归档目录条目数、逐证明编码字节/
 节点数、单次精确查询的证明数和验证工作、单次封存/压实的输入记录/输出节点/工作单位；项目硬归档字节数且每类记录冻结非零最小编码收费。
 还必须给出全局及逐责任主体活动额度事务总数、`RESERVED`、`COMMITTED_ACTIVE`、`COMMITTED_CLEANUP`、`ABORTING`各状态数、恢复记录/活动索引
@@ -3163,7 +3177,9 @@ query domain活动query数、可用query slot数、`PENDING` slot数和每域最
 只能在物理容量已落实后使用该余量提交新配额修订，不能按尚未生效的新上限自举，余量不足时扩容确定失败。
 
 项目配额修订只是同一权威账本上的单调配置链，不创建平行额度池。新修订激活时必须原子承接全部活动、预留、清理债务和治理余量；若新上限
-不能覆盖现有使用、最坏恢复和治理余量则拒绝激活，旧修订绑定操作仍由同一账本恢复和结算，不能双花物理容量。
+不能覆盖现有使用、最坏恢复和治理余量则拒绝激活。每个活动operation仍保留创建revision identity，但新revision的carried-charge索引按operation
+identity原子接管其全部收费；后续use/cleanup/release gate接受“创建revision是当前revision已验证祖先且carried-charge存在”这一唯一例外，所有
+计数修改只提交到当前账本。缺少祖先证明或承接索引时拒绝，不得把旧池与新池同时扣减或释放。
 
 所有额度预留都属于绑定操作身份和项目配额修订的持久事务：`RESERVED -> COMMITTED_ACTIVE -> COMMITTED_CLEANUP -> RELEASED`，或
 `RESERVED -> ABORTING -> ABORTED_RELEASED`。创建/修订事实提交与额度进入`COMMITTED_ACTIVE`使用同一权威提交。提交前失败只进入
@@ -3172,7 +3188,17 @@ query domain活动query数、可用query slot数、`PENDING` slot数和每域最
 提前释放、永久泄漏或重复收费。
 每个额度事务在创建前必须从上述活动事务、目标状态、恢复记录、活动索引、证明、字节、最坏恢复工作以及最坏abort/cleanup索引、证明、字节和
 工作额度中原子收费；状态转换先预留目标状态费用再释放来源状态费用。`ABORTING`和`COMMITTED_CLEANUP`不能成为独立无界债务池，owner死亡
-恢复也不得绕过最大并行数或证明/工作预算。
+恢复也不得绕过最大并行数或证明/工作预算。每个项目配额修订必须以十进制`uint64`字段落盘每个适用维度的实际正整数上限；`0`只允许
+与显式`NONE`责任边界同时出现，不能作为默认值。修订提交前必须验证并持久保存以下峰值不等式，任何一项溢出或缺字段即拒绝：
+`project_peak = active + reserved + pending_query + query_result + cleanup + recovery + transition + fork_overlap + withdrawal <= project_limit`；
+`domain_peak = active_domain + reserved + pending_query + query_result + transition + cleanup + recovery + fork_overlap + withdrawal <= domain_limit`；
+`archive_peak = unsealed + sealing_overlap + sealed + compaction_overlap + failed_retention <= archive_limit`。
+计数分区固定为互斥持久状态：业务已提交事实只计`active`；未提交预留只计`reserved`；query凭据/locator/结果/revoke/retention按终态前后只计
+`pending_query`或`query_result`之一；transition proposal至root commit只计`transition`，之后只计`cleanup`，封存后只计`sealed`；恢复副本、封存
+输入/输出重叠、稳定分叉和撤回并存由对应`recovery/sealing_overlap/fork_overlap/withdrawal`额外保守收费。状态转换先收费目标项再释放来源项，
+同一记录只有在明确声明的重叠阶段才可同时收费。每个加数都必须绑定记录数、编码字节、证明数、索引节点和工作单位的同类向量，按逐责任主体和逐稳定基线分别求和；不能用平均值、按需分配或
+运行时自动扩容替代最坏峰值。transition、query、封存、撤回和owner-death恢复各自必须有并发数上限、阶段记录上限和对应向量收费，容量耗尽
+时该阶段保持不可用并进入已有前向终态，不能开放新作用或释放未完成收费。
 每项稳定基线至少绑定：
 
 - 每个基线独有的类型化稳定身份、签发者、不可变目录版本标签和精确契约内容摘要。目录版本只用于展示、归档和工具定位，不表示同一
@@ -3223,9 +3249,12 @@ query domain活动query数、可用query slot数、`PENDING` slot数和每域最
 - 每个需要跨旧执行面删除后查询的操作或会话在准入时获得类型化、带签发者、不会发生旧身份复用的操作身份和独立查询凭据。查询凭据
   只能按调用方原有操作authority及其准入时明确授权的恢复委托衰减披露范围。KARCH-003对应业务authority的唯一canonical owner必须在业务
   准入线性化点验证精确source authority identity/incarnation、目标对象/操作、允许披露字段集合和恢复委托，并把不可变query issuance
-  authorization、连续query序列、查询槽及`PENDING`写入同一准入事务。类型化query issuer只能按该授权预先物化签名凭据到caller-owned事务槽，
-  不能自行选择对象、字段或调用方，也不是从执行capability树`derive`后重挂父节点；签名、写槽或交付准备失败时事务在业务不可逆commit前中止。
-  最终业务准入commit原子发布操作和该槽中的稳定query locator/凭据，commit后不再依赖issuer运行或可失败消息交付。授权记录把只读
+  authorization、连续query序列、查询槽、query capability安装槽及`PENDING`写入同一准入事务。类型化query issuer只能按该授权预先物化签名凭据到
+  caller-owned事务槽。业务authority canonical owner只提交不可变授权；KARCH-003 capability/authority domain的唯一owner按该授权建立有界prepared
+  install branch，把衰减后的query capability安装到同一caller-owned事务槽。业务operation的canonical owner是唯一最终协调和恢复记录owner，
+  原子消费业务授权和prepared branch并持久记录提交/中止；capability owner只恢复、提交或回滚同一branch，不能独立发布业务结果。任一owner失败、
+  签名/写槽/能力安装或交付准备失败时事务在业务不可逆commit前中止并结算branch。签名凭据和locator只是结果定位证明，不是KARCH-003业务authority或独立query capability本身。
+  最终业务准入commit原子发布操作、稳定query locator/凭据和已经安装的query capability，commit后不再依赖issuer运行或可失败消息交付。授权记录把只读
   范围安装到独立、冻结期限和费用的query revoke domain，原执行authority/签发者撤销不追溯删除已承诺查询路径。调用方持有自己的查询能力及独立query revoke控制，故障域外后继只能通过
   同一独立域中的预授权委托或原查询能力的显式move/derive取得，迁移控制面、Provider、管理员和查询存储都不能扩大可见结果集合。期限到达、
   调用方显式撤销query domain或结果按规则过期可终止查询，但执行authority撤销不能。旧契约缺少该能力时，换代
@@ -3309,6 +3338,11 @@ STABLE_SUPPORTED -> STABLE_DEPRECATED -> STABLE_RETIRED
   发出危险事务的域级/系统级平台安全停止。只有全部危险直接事务已经停止且恢复锚保存逐项证明时，第一不可逆线性化点才能原子持久提交
   `WITHDRAWAL_FROZEN`、推进fence epoch并撤销旧lease。该commit以hazard-stop证明为前置条件，不能先冻结后contain；失败或崩溃只能保持
   `WITHDRAWAL_PREPARED`并在任何受影响代码/设备重新运行前继续containment，不能恢复普通业务。
+  `WITHDRAWAL_PREPARED`锚是早期启动的最高优先级安全输入：在固件交接、设备驱动、IOMMU/总线主控、IRQ路由或受影响物理页重新分配前，
+  启动代码必须读取该锚并建立平台级bus-master禁止、IOMMU隔离、中断封锁和页分配保留；无法读取或建立containment时保持平台安全停止，不能
+  进入受影响代码、恢复设备或复用旧映射。自治DMA即使没有可运行的旧Process也视为持续危险作用，必须逐项写入hazard-stop证明。
+  若平台不能提供跨warm reset保持的硬件bus-master/IOMMU fence、在固件之前消费恢复锚的可信启动级，或证明复位会物理停止全部相关DMA，
+  则任何依赖自治DMA撤回的稳定基线不得在该平台建立或发布；软件取得控制后才执行的“早期”检查不构成该证明。
   `WITHDRAWAL_FROZEN`尚不发布`WITHDRAWN_UNSAFE`，但全部受影响业务保持不可用；完成非危险结算、隔离、结果转交和清理后，第二线性化点才
   持久发布`WITHDRAWN_UNSAFE`。已经提交的作用只能结算或隔离，只读终态查询可按原授权继续。不得在安全判定获批后临时申请结算、安全隔离、
   结果查询、审计或清理容量。原因和结果提交到故障域外的纪元中立
@@ -3383,7 +3417,7 @@ SUPPORTED_PROFILE -> DEPRECATED_PROFILE -> RETIRED_PROFILE
   结果和变更封锁，不能独立发布。提交只原子替换一个命名空间可见的不可变前缀实例指针；所有运行时解析从该指针取得同一软件包、数据
   格式、路由和权限闭包，因此不要求跨普通用户态责任主体执行通用分布式原子事务。每个可变数据参与者必须采用前述持久迁移顺序：先
   封锁旧写入者并等待已接纳写入终止，再冻结规范源快照、复制并验证，最后才允许提交实例指针；未完成该顺序时迁移不得提交。
-- 新`Process`只从新前缀实例启动。既有`Process`/`Session`固定旧实例；升级准入时必须为其完整旧软件包、数据读取器、路由、权限和结果
+ 新`Process`只从新前缀实例启动。既有`Process`/`Session`固定旧实例；升级准入时必须为其完整旧软件包、数据读取器、路由、权限和结果
   查询预留到排空期限，或由显式授权终止/隔离。旧实例排空前不能清理，运行中对象不会观察新指针。提交前可回退且新写入者不可见；
   提交后只允许前滚或以新操作恢复。
 - 应用前缀迁移准入时同时创建类型化迁移操作身份、持久决策/查询锚、独立查询权限、写入租约封锁和故障域外恢复主体。规范责任主体死亡
@@ -3486,9 +3520,8 @@ SUPPORTED_PROFILE -> DEPRECATED_PROFILE -> RETIRED_PROFILE
 维护者随后对包含不可逆`WITHDRAWAL_FROZEN`两阶段撤回、持久额度事务、依赖/配置档/应用前缀完整预算和low-core ABI闭集治理的当时候选
 再次明确完成第二阶段复确认。其后的完整正式四视角仍返回`NOT READY`；当前修订进一步加入防回滚/分叉治理链头及逐类gate清单、由类型化
 issuer另行签发的独立query authority、跨修订额度承接、完整迁移峰值预算和全局唯一owner静态闭集。这些修改再次超出前次复确认范围。
-当前候选仍为`PROPOSED`且不生效。最新完整正式四视角返回`NOT READY`，并已按发现修订治理分片、撤回hazard barrier、query canonical
-authorization、容量闭集和ABI静态契约；这些修改不受前次复确认覆盖。当前Gate是候选质量复核，之后再次取得第二阶段复确认、重新执行完整
-正式四视角并处置发现，最后另行请求最终落盘确认。
+上述记录均为历史正式复审结果。维护者已完成当前修订候选质量复核后的第二阶段复确认，完整正式四视角均为`READY`，并于2026-08-19完成最终
+落盘确认；KARCH-011及十五份同步候选现为`CONFIRMED`并生效。
 
 ## 复核完成条件
 

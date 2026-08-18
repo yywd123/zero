@@ -36,6 +36,7 @@ checks = [
   "check-compile-commands",
   "check-diff",
   "check-shell-syntax",
+  "check-script-boundary",
   "check-no-generated-source-artifacts",
   "check-scaffold",
   "check-scaffold-architecture",
@@ -370,6 +371,35 @@ values = ["max", "max,-x2apic", "max,-vmx"]
 [matrix.topology.parameters.qemu_smp]
 type = "u16"
 values = [1, 2, 4, 8]
+
+[debug.qemu-concurrency]
+extends = "qemu-integration"
+
+[debug.qemu-concurrency.run]
+iterations = 100
+inject = ["boundary", "sched-prepare", "sched-commit"]
+
+[matrix.concurrency]
+schema = "scaffold.debug-matrix.v1"
+profile = "qemu-concurrency"
+execution = "sequential"
+exclude = [
+  { qemu_cpu = "max,-x2apic", qemu_smp = 1 },
+  { qemu_cpu = "max,-x2apic", qemu_smp = 2 },
+  { qemu_cpu = "max,-x2apic", qemu_smp = 8 },
+]
+
+[matrix.concurrency.parameters.qemu_cpu]
+type = "string"
+values = ["max", "max,-x2apic"]
+
+[matrix.concurrency.parameters.qemu_smp]
+type = "u16"
+values = [1, 2, 4, 8]
+
+[matrix.concurrency.parameters.seed]
+type = "u32"
+values = [1, 4660, 3735928559]
 
 [debug.qemu-release-phase4-fault]
 extends = "qemu-integration"

@@ -10,7 +10,7 @@ KARCH-007同步修订状态：`CONFIRMED; EFFECTIVE SINCE 2026-08-18 JOINT PACKA
 
 KARCH-008同步修订状态：`CONFIRMED; EFFECTIVE SINCE 2026-08-18 JOINT PACKAGE FINAL CONFIRMATION`
 
-KARCH-011同步修订状态：`PROPOSED; EFFECTIVE ONLY WITH KARCH-011 FINAL CONFIRMATION`
+KARCH-011同步修订状态：`CONFIRMED; EFFECTIVE`
 
 条件边界：KARCH-006/008已确认Device职责、作用和终态规则继续有效；最终确认前只有`KARCH-011 Device ABI重置同步候选`不生效。
 精确原子采用/取代集合见`doc/architecture/kernel-architecture.md`第11节矩阵。
@@ -980,17 +980,18 @@ driver death / revoke / remove / reset
 
 ## KARCH-011 Device ABI重置同步候选
 
-状态：`PROPOSED; EFFECTIVE ONLY WITH KARCH-011 FINAL CONFIRMATION`
+状态：`CONFIRMED; EFFECTIVE`
 
 - 当前Device纪元是实验主线的破坏性迁移输入，不是稳定基线。新纪元按KARCH-006/008确认模型替换扁平目录、私有绑定和每中断专用形状；
   不保留旧系统调用、对象类型、权限位、类型别名、数值别名或内核转换适配层。
 - 破坏性换代审计先绑定兼容承诺索引和编号清单修订并封锁新承诺，再关闭旧`Process`/声明准入和签发者；旧声明及已建立作用按原纪元关闭到
   `RELEASED/RETAINED/QUARANTINED`或安全隔离。KARCH-003业务authority的唯一canonical owner在准入时验证管理器/目标/已选监督者的source
-  incarnation、目标操作、允许字段和恢复委托，并把query issuance authorization、操作、序列、槽和`PENDING`写入同一事务；类型化query issuer
-  只能按该授权在不可逆commit前把凭据写入caller-owned事务槽，最终commit原子发布业务准入和稳定query locator/凭据到独立、期限/费用有界的
+  incarnation、目标操作、允许字段和恢复委托，并把query issuance authorization、操作、序列、槽、query capability安装槽和`PENDING`写入同一事务；类型化query issuer
+  只能按该授权在不可逆commit前把凭据写入caller-owned事务槽，capability/authority domain唯一owner按业务授权建立prepared branch并安装衰减后的query capability；业务operation canonical owner作为唯一协调/恢复记录owner，最终commit原子消费两者并发布业务准入和稳定query locator/凭据/能力到独立、期限/费用有界的
   query revoke domain；这不是capability derive/reparent，资源/执行authority或
   签发者撤销不删除已承诺查询路径；无法无扩权
   补装时不接纳换代。凭据、终止结果、成员明细和有界防重放摘要转交只具提交/保管/按凭据披露权的故障域外纪元中立责任主体后，才删除
   旧Device执行面。排空未闭合时不发布新纪元；历史检查点和验证关卡只保留旧提交证据。
 - Device稳定分叉必须由独立提案从精确实验修订建立新身份，冻结设备图、声明、资源和中断的外部不变量、公开声明、符合性测试和发布清单；
-  不冻结具体实现，实验Device区域继续演进。
+  不冻结具体实现，实验Device区域继续演进。涉及自治DMA的稳定分叉只能发布到具备跨warm reset硬件fence、固件前可信撤回锚消费级，或能
+  证明复位物理停止全部相关DMA的平台；三项可验证机制均不具备的平台从支持矩阵排除，不能用软件取得控制后的早期检查替代。

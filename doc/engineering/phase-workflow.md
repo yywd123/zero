@@ -1,6 +1,6 @@
 # 阶段推进工作流程
 
-KARCH-011同步修订状态：`PROPOSED; EFFECTIVE ONLY WITH KARCH-011 FINAL CONFIRMATION`
+KARCH-011同步修订状态：`CONFIRMED; EFFECTIVE`
 
 条件边界：最终确认前，既有阶段工程流程及其成熟度规则继续有效；只有`KARCH-011稳定分叉流程同步候选`枚举的精确条款替代不生效。
 精确原子采用/取代集合见`doc/architecture/kernel-architecture.md`第11节矩阵。
@@ -561,7 +561,7 @@ Test adapter必须整组启用，不能分别探测allocator、free、lock和rel
 
 ## KARCH-011稳定分叉流程同步候选
 
-状态：`PROPOSED; EFFECTIVE ONLY WITH KARCH-011 FINAL CONFIRMATION`
+状态：`CONFIRMED; EFFECTIVE`
 
 - KARCH-011最终确认时只取代下列当前树条款及其连续句，不按模糊主题扩大范围：开篇“原生 ABI 的 experimental/stable 成熟度、破坏性
   重置、promotion 和持久化规则”；第1节“前一阶段接口属于 experimental 还是已经显式 promotion 的 stable ABI”以及从“软件/QEMU Gate、

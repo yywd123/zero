@@ -9,6 +9,7 @@ from pathlib import Path
 from common import REPO_ROOT, sha256_file, utc_now, write_json
 from dump_decode import DumpDecodeError, decode_dump, dump_json_value, format_dump
 from serial import classify_debug_exit, parse_serial
+from stacktrace import resolve_panic_callers
 from structured_kv import StructuredKVError, parse_fields
 import integration_manifest
 from attempt_journal import ATTEMPT_JOURNAL_SCHEMA
@@ -845,20 +846,9 @@ def _resolve_panic_callers(parsed: dict[str, object], symbol_file: Path | None, 
     callers = parsed["panic_callers"]
     if not callers or symbol_file is None or not symbol_file.is_file():
         return []
-    lines = [f"[<{caller['address']}>] +0x{caller['offset']}" for caller in callers]
     try:
-        result = subprocess.run(
-            ["python3", str(REPO_ROOT / "scripts" / "resolve_stacktrace.py"), str(symbol_file)],
-            input="\n".join(lines) + "\n",
-            text=True,
-            stdout=subprocess.PIPE,
-            stderr=subprocess.STDOUT,
-            timeout=5,
-            check=False,
-        )
+        resolved = resolve_panic_callers(symbol_file, callers)
     except (OSError, subprocess.TimeoutExpired) as error:
         resolved = [f"resolver unavailable: {error}"]
-    else:
-        resolved = result.stdout.splitlines()
     (result_dir / "stacktrace.log").write_text("\n".join(resolved) + "\n", encoding="utf-8")
     return resolved

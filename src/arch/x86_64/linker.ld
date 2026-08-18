@@ -24,6 +24,11 @@ SECTIONS
   .data :
   {
     _data = .;
+
+    _pe_reloc_target = .;
+    QUAD(0)
+
+    . = ALIGN(16);
     
     *(.got.plt)
     *(.got)
@@ -44,9 +49,6 @@ SECTIONS
     __builtin_drivers_begin = .;
     KEEP(*(.builtin_drivers))
     __builtin_drivers_end = .;
-
-    _pe_reloc_target = .;
-    QUAD(0)
 
     *(.sbss)
     *(.scommon)

@@ -1,6 +1,6 @@
 # Ring 3 Entry、Exception 与 Syscall ABI
 
-KARCH-011同步修订状态：`PROPOSED; EFFECTIVE ONLY WITH KARCH-011 FINAL CONFIRMATION`
+KARCH-011同步修订状态：`CONFIRMED; EFFECTIVE`
 
 条件边界：最终确认前，既有`CONFIRMED`入口、编号和历史占位规则继续有效；只有`KARCH-011编号与接口纪元同步候选`及其明确列出的替代
 对象不生效。精确原子采用/取代集合见`doc/architecture/kernel-architecture.md`第11节矩阵。
@@ -671,7 +671,7 @@ commit 前保证结果可交付，不能先改变 capability/message 状态再�
 
 ## KARCH-011编号与接口纪元同步候选
 
-状态：`PROPOSED; EFFECTIVE ONLY WITH KARCH-011 FINAL CONFIRMATION`
+状态：`CONFIRMED; EFFECTIVE`
 
 - 包括`CLOCK_MONOTONIC=38`在内，当前所有低编号接口都是实验主线分配；
   长期存在、公开头文件或低编号不建立稳定分叉或兼容义务。

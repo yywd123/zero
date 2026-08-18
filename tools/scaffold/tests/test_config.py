@@ -294,7 +294,7 @@ class ConfigTests(unittest.TestCase):
 
     def test_repository_check_profile_uses_checker_ids(self) -> None:
         checks = config.check_profile("repository")["checks"]
-        self.assertEqual(len(checks), 27)
+        self.assertEqual(len(checks), 28)
         self.assertIn("check-production-oracle-conditions", checks)
         self.assertTrue(all(isinstance(checker, str) and checker for checker in checks))
         self.assertFalse(any(str(checker).startswith("make") for checker in checks))
@@ -322,6 +322,12 @@ class ConfigTests(unittest.TestCase):
         self.assertEqual(matrix["parameters"]["qemu_smp"]["type"], "u16")
         self.assertEqual(matrix["parameters"]["qemu_smp"]["values"], [1, 2, 4, 8])
         self.assertEqual(matrix["exclude"], [{"qemu_accel": "tcg", "qemu_cpu": "max,-vmx"}])
+
+    def test_concurrency_matrix_preserves_the_declared_serial_cases(self) -> None:
+        matrix = config.matrix_profile("concurrency")
+        self.assertEqual(matrix["profile"], "qemu-concurrency")
+        self.assertEqual(matrix["parameters"]["seed"]["values"], [1, 4660, 3735928559])
+        self.assertEqual(matrix["parameters"]["qemu_smp"]["values"], [1, 2, 4, 8])
 
 
 if __name__ == "__main__":

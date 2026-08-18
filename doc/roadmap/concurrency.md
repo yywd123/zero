@@ -443,7 +443,7 @@ TLB mailbox/generation 和 lock depth。
   --inject boundary,sched-prepare,sched-commit --smp 4 --cpu max
 ```
 
-完整串行矩阵由 `scripts/run-concurrency-matrix.sh` 执行。默认使用 3 个 seed，覆盖
+完整串行矩阵由 `./scaffold debug-matrix concurrency` 执行。默认使用 3 个 seed，覆盖
 1/2/4/8 CPU 和 4 CPU xAPIC。单核跳过明确要求 remote CPU 的 `remote_stop`，其他
 topology 运行完整测试。
 

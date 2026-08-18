@@ -1,5 +1,9 @@
 bits 64
 
+%define BROKER_CHILD_ROLE_PROVIDER 0x101
+%define BROKER_CHILD_ROLE_CLIENT 0x102
+%define BROKER_CHILD_ROLE_ROLLBACK 0x103
+
 section .text.production_init_start
 global _start
 global registry_broker_child_start
@@ -20,11 +24,11 @@ registry_broker_child_start:
 	test rax, rax
 	jnz .bad
 	mov rdi, [r12]
-	cmp rdi, 1
+	cmp rdi, BROKER_CHILD_ROLE_PROVIDER
 	je .provider
-	cmp rdi, 2
+	cmp rdi, BROKER_CHILD_ROLE_CLIENT
 	je .client
-	cmp rdi, 3
+	cmp rdi, BROKER_CHILD_ROLE_ROLLBACK
 	je .rollback
 	mov edi, 90
 	jmp .exit
@@ -67,8 +71,7 @@ registry_broker_child_start:
 	jne .bad
 	cmp dword [rsp + 88], 0x676e6970
 	jne .bad
-	xor edi, edi
-	jmp .exit
+	jmp .wait_watch
 
 .client:
 	and rsp, -16

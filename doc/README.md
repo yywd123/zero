@@ -1,8 +1,8 @@
 # Zero 文档导航与权威层次
 
-KARCH-011同步修订状态：`PROPOSED; EFFECTIVE ONLY WITH KARCH-011 FINAL CONFIRMATION`
+KARCH-011同步修订状态：`CONFIRMED; EFFECTIVE`
 
-条件边界：最终确认前，既有文档导航、权威顺序和项目级成熟度段继续有效；只有显式写为“KARCH-011最终确认时”的替代段不生效。
+条件边界：KARCH-011已最终确认；项目级成熟度、文档导航和权威顺序按下方确认后的规则解释。
 精确原子采用/取代集合见`architecture/kernel-architecture.md`第11节矩阵。
 
 本文是 `doc/` 的入口。阅读或修改文档时，先按内容所属层次选择目录，不把当前实现、长期设计、

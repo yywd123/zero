@@ -68,7 +68,6 @@ interleaving Gate 均已通过。该状态只覆盖仓库代码和 QEMU 自动 G
   AP2 尚未启动时的受控 panic 收到全部 started remote CPU ACK。
 - xAPIC fallback（`max,-x2apic`、4 CPU、2 iterations）通过：27 项共执行 54 次，0 skip、
   0 failure，页数 `132/132`。
-- `make check-clean-tree`：当前开发工作树 exit 2 并列出 dirty paths，拒绝行为符合契约。
 
 ## 仍需区分的发布边界
 

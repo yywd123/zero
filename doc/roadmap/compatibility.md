@@ -1,6 +1,6 @@
 # 外部用户态 ABI 与应用兼容
 
-KARCH-011同步修订状态：`PROPOSED; EFFECTIVE ONLY WITH KARCH-011 FINAL CONFIRMATION`
+KARCH-011同步修订状态：`CONFIRMED; EFFECTIVE`
 
 条件边界：最终确认前，既有`CONFIRMED`用户态兼容职责、规划顺序和规划名称继续有效；只有`KARCH-011兼容配置档生命周期同步候选`及
 显式写为KARCH-011身份澄清的内联句不生效。精确原子采用/取代集合见`doc/architecture/kernel-architecture.md`第11节矩阵。
@@ -274,7 +274,7 @@ Zero内核继续只直接执行64位用户代码。旧x86应用通过64位动态
 
 ## KARCH-011兼容配置档生命周期同步候选
 
-状态：`PROPOSED; EFFECTIVE ONLY WITH KARCH-011 FINAL CONFIRMATION`
+状态：`CONFIRMED; EFFECTIVE`
 
 - KARCH-011最终确认时，本节在保留前述用户态职责边界的同时，取代前文把规划字符串当作已分配配置档身份、把配置档原地提升为稳定状态，
   以及使用`profile`、`prefix`、`quirk`和`personality`普通英文概念的表述；代码路径和配置键中的既有标识不受此语言替代影响。

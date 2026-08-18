@@ -1,6 +1,6 @@
 # 架构默认决策登记表
 
-KARCH-011同步修订状态：`PROPOSED; EFFECTIVE ONLY WITH KARCH-011 FINAL CONFIRMATION`
+KARCH-011同步修订状态：`CONFIRMED; EFFECTIVE`
 
 条件边界：最终确认前，既有`CONFIRMED`默认值继续有效；只有显式写为“KARCH-011最终确认时”的原生syscall编号空间和Device稳定分叉替代句
 不生效。

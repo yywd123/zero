@@ -8,7 +8,7 @@ KARCH-006同步修订状态：`CONFIRMED; EFFECTIVE SINCE 2026-08-18 JOINT PACKA
 
 KARCH-008同步修订状态：`CONFIRMED; EFFECTIVE SINCE 2026-08-18 JOINT PACKAGE FINAL CONFIRMATION`
 
-KARCH-011同步修订状态：`PROPOSED; EFFECTIVE ONLY WITH KARCH-011 FINAL CONFIRMATION`
+KARCH-011同步修订状态：`CONFIRMED; EFFECTIVE`
 
 条件边界：KARCH-008已确认提供者、设备图、声明和中断规则继续有效；最终确认前只有`KARCH-011设备图投影ABI迁移同步候选`不生效。
 精确原子采用/取代集合见`doc/architecture/kernel-architecture.md`第11节矩阵。
@@ -308,13 +308,13 @@ forced reset/poweroff fallback及evidence，不在`cli`后busy-wait AML。
 
 ## KARCH-011设备图投影ABI迁移同步候选
 
-状态：`PROPOSED; EFFECTIVE ONLY WITH KARCH-011 FINAL CONFIRMATION`
+状态：`CONFIRMED; EFFECTIVE`
 
 - 提供者中立的设备图投影、快照/重扫、类型化声明和`INTERRUPT_EVENT`进入新的实验区域纪元；旧目录记录/索引不与新实体或来源实例共存互译。
 - 游标、快照、操作和声明固定创建纪元及签发者。破坏性换代审计绑定兼容承诺索引和编号清单修订并封锁新承诺，再关闭旧准入和签发者；
   旧操作/声明按原契约达到终止结果或隔离。KARCH-003业务authority的唯一canonical owner在准入时验证source incarnation、目标操作、允许字段
-  和恢复委托，并把query issuance authorization、操作、序列、槽和`PENDING`写入同一事务；类型化query issuer只能按该授权在不可逆commit前把
-  凭据写入caller-owned事务槽，最终commit原子发布业务准入和稳定query locator/凭据到独立、期限/费用有界的query revoke domain；这不是
+  和恢复委托，并把query issuance authorization、操作、序列、槽、query capability安装槽和`PENDING`写入同一事务；类型化query issuer只能按该授权在不可逆commit前把
+  凭据写入caller-owned事务槽，capability/authority domain唯一owner按业务授权建立prepared branch并安装衰减后的query capability；业务operation canonical owner作为唯一协调/恢复记录owner，最终commit原子消费两者并发布业务准入和稳定query locator/凭据/能力到独立、期限/费用有界的query revoke domain；这不是
   capability derive/reparent，旧资源/执行authority或签发者撤销不删除查询路径；凭据、快照/游标过期结果、声明成员
   结果和有界防重放摘要转交只具提交/保管/按凭据披露权的故障域外纪元中立责任主体后，才删除旧设备图执行面，不能只返回笼统
   “过期/不支持”或把披露authority转交新责任主体。

@@ -206,4 +206,4 @@ Phase 6内部同步边界：
 4. `include/arch/x86_64/kernel/cpu.h`：per-CPU transaction 字段。
 5. `include/kernel/process.h`、`src/kernel/process/process.c`：address-space 引用和 process reaper。
 6. `src/mm/memory/memory_object.c`：mapping ownership 和 quiescent unmap。
-7. `scripts/run-concurrency-matrix.sh`：并发验收矩阵。
+7. `scaffold.toml`的`matrix.concurrency`：并发验收矩阵。

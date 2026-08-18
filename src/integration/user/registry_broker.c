@@ -21,6 +21,9 @@
 #define DESCRIPTOR_BUILD_VADDR 0xa00000ULL
 #define DESCRIPTOR_SCRATCH_BASE 0xb00000ULL
 #define IMAGE_WIRE_VADDR 0xc00000ULL
+#define BROKER_CHILD_ROLE_PROVIDER 0x101ULL
+#define BROKER_CHILD_ROLE_CLIENT 0x102ULL
+#define BROKER_CHILD_ROLE_ROLLBACK 0x103ULL
 
 typedef struct child_bootstrap {
 	uint64_t role;
@@ -183,7 +186,7 @@ static int record_cap_install_prepare(void *opaque, uint64_t process,
 
 static void verify_spawn_rollback(const zero_experimental_native_image_t *image,
 		const void *wire, size_t wire_size) {
-	child_bootstrap_t bootstrap = { .role = 3 };
+	child_bootstrap_t bootstrap = { .role = BROKER_CHILD_ROLE_ROLLBACK };
 	rollback_verify_context_t context = { .spawn = {
 		.resource_domain = DOMAIN_HANDLE,
 		.process_rights = ZERO_EXPERIMENTAL_CONSTRUCTION_PROCESS_RIGHT_CREATE_THREAD
@@ -372,7 +375,7 @@ static int supervisor_spawn(void *opaque,
 	phase4_context_t *context = opaque;
 	uint64_t audit = context->spawn_count++ == 0 ? 0x1001 : 0x1002;
 	*context->provider_spawn = spawn_child(context->image, context->image_wire,
-		context->image_size, audit, 1, true);
+		context->image_size, audit, BROKER_CHILD_ROLE_PROVIDER, true);
 	out_result->process_handle = context->provider_spawn->process_handle;
 	out_result->process_identity = context->provider_spawn->process_identity;
 	out_result->started = context->provider_spawn->started;
@@ -544,7 +547,7 @@ __attribute__((noreturn)) void registry_broker_main(void) {
 	};
 
 	spawn_result_t client = spawn_child(&image, wire,
-		data_offset + child_size, 0x2001, 2, false);
+		data_offset + child_size, 0x2001, BROKER_CHILD_ROLE_CLIENT, false);
 	registry_key_t key = registry_key();
 	uint8_t connect_descriptor[sizeof(zero_experimental_registry_wire_v1_connect_descriptor_t)] = {0};
 	size_t connect_size = 0;

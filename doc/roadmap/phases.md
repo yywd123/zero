@@ -1,6 +1,6 @@
 # 实施阶段与验收 Gate
 
-KARCH-011同步修订状态：`PROPOSED; EFFECTIVE ONLY WITH KARCH-011 FINAL CONFIRMATION`
+KARCH-011同步修订状态：`CONFIRMED; EFFECTIVE`
 
 条件边界：当前实现阶段、历史checkpoint和Gate事实始终有效；最终确认前，Phase 3/4中的KARCH-011长期成熟度解释及Device稳定分叉硬件
 顺序只作候选。精确原子采用/取代集合见`doc/architecture/kernel-architecture.md`第11节矩阵。
@@ -443,7 +443,9 @@ firmware provider/device graph/reconciliation
 - 一个可靠块设备足以触发主线从Device D2切到VFS，不继续为了“填满框架”增加无消费方driver。
 - 第二个异构consumer足以触发replacement resource contract按证据泛化；bundle/hotplug生态仍等待该consumer退出Gate。
 - 真机证据从各阶段开始持续积累；Device替代ABI只有在其硬件矩阵、长期压力和故障注入闭合后才讨论稳定分叉。纯软件ABI、服务协议、
-  线格式或兼容配置档只服从各自生命周期门槛；仅当其稳定承诺明确包含硬件支持时，相关硬件证据才成为准入条件。
+  线格式或兼容配置档只服从各自生命周期门槛；仅当其稳定承诺明确包含硬件支持时，相关硬件证据才成为准入条件。涉及自治DMA撤回的支持矩阵
+  必须至少具备以下一项可验证机制：跨warm reset硬件fence、固件前可信撤回锚消费级、复位物理停止全部相关DMA的证明；三项均不具备的平台
+  必须从支持矩阵排除。
 
 ## 性能阶段
 

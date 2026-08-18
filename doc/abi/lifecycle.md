@@ -1,9 +1,9 @@
 # Zero ABI、协议与数据格式生命周期规则
 
-KARCH-011同步修订状态：`PROPOSED; EFFECTIVE ONLY WITH KARCH-011 FINAL CONFIRMATION`
+KARCH-011同步修订状态：`CONFIRMED; EFFECTIVE`
 
-当前治理Gate：最新完整正式四视角返回`NOT READY`且发现已实质修订；前次第二阶段复确认不覆盖当前文本。当前进行候选质量复核，全部
-`READY`后须再次取得维护者第二阶段复确认、重新执行完整正式四视角独立复审，最后单独取得最终落盘确认。候选仍不生效。
+当前治理Gate：最新修订候选质量复核四视角均为`READY`，维护者已明确完成本轮第二阶段复确认；当前重新执行完整正式四视角独立复审，
+处置全部发现后最后单独取得最终落盘确认。候选仍不生效。
 
 本文是Zero原生系统调用、能力、公开描述符、用户态运行时API和服务协议成熟状态的事实源。它回答一个与验证关卡不同的问题：哪些
 接口已经建立兼容义务，哪些接口仍允许被更安全的实验设计直接替换。
@@ -191,7 +191,7 @@ Device重设计的目标方向是扫描句柄、只读检查设备句柄、不�
 
 ## 9. KARCH-011演进与兼容同步候选
 
-状态：`PROPOSED; EFFECTIVE ONLY WITH KARCH-011 FINAL CONFIRMATION`
+状态：`CONFIRMED; EFFECTIVE`
 
 - KARCH-011最终确认时，本节取代第1至7节及第8节清单中由本次同步改写的实验主线、稳定分叉、状态轴和换代规则。后续所有新接口和实现始终
   在实验主线开发；稳定分叉只从指定实验契约修订建立新的稳定身份，不改变或删除原实验身份。
@@ -208,9 +208,17 @@ Device重设计的目标方向是扫描句柄、只读检查设备句柄、不�
   下限和对应链头摘要。项目root不可用只封锁新项目治理准入；已准入domain凭不可变证明和本域anchor继续，不能因无关domain变化而失效。本域
   低于下限、分叉、链断裂、签名/锚定摘要错误或anchor不可用时，仅本域治理写入和受影响业务fail closed。业务gate只重验本域链头、锚定摘要、
   世代下限和项目准入证明，不能恢复旧配额、撤销冻结或复用身份。
-- 项目root退役domain或减少/撤销子额度时先记录带目标domain generation的提案；目标domain必须在本域子链锚定`DOMAIN_RETIRING`或新有效上限、
-  关闭后续普通准入并保留既有清理收费，root才能提交完成。目标domain不可用或未确认时root操作保持未完成，不能以旧准入证明之外的root最新
-  状态旁路普通gate；紧急安全停止使用安全撤回fence。增加额度或创建domain则在root证明提交后由domain子链接受才可使用。
+- 项目root退役domain或减少/撤销子额度时以不可变transition identity绑定root proposal、目标generation、quota revision、domain acknowledgement
+  和final commit；目标domain必须在本域子链锚定`DOMAIN_RETIRING`或新有效上限、关闭后续普通准入并保留既有清理收费，root才能提交完成。
+  root提案在domain确认前可前向进入`ABORT_FENCING`；domain锚定后不得回到旧状态，只能由同一identity重试完成或提交
+  `TRANSITION_FROZEN`终态并继续拒绝普通准入。root的一次性ack token必须在domain提交前由治理gate原子消费并进入`ACK_IN_FLIGHT`；abort撤销
+  未消费token并等待在途gate排空，迟到ack不能越过。状态格为`PROPOSED -> ACK_IN_FLIGHT -> DOMAIN_ACKED -> ROOT_COMMITTED -> SETTLING -> ARCHIVED`、
+  `DOMAIN_ACKED -> TRANSITION_FROZEN -> SETTLING -> ARCHIVED`、`PROPOSED -> ABORT_FENCING -> ABORTED -> ARCHIVED`，或
+  `ACK_IN_FLIGHT --[独占排空domain ack gate且证明无锚定ack]--> ABORT_FENCING -> ABORTED -> ARCHIVED`；冻结终态也必须有界结算并把活动槽转为归档收费。两阶段各自预留entry/commit/use、恢复、abort/cleanup索引、证明、字节和工作费用，不能另起
+  identity重复收费。目标domain不可用或未确认时root操作保持未完成，不能以root最新状态旁路普通gate；紧急安全停止使用安全撤回fence。
+  `ACK_IN_FLIGHT`绑定非零期限和恢复工作上限；期限后恢复owner独占并排空domain ack gate，读取锚定子链，有ack则前向完成，无ack且无在途提交
+  才进入`ABORT_FENCING -> ABORTED`。无法取得排他证明时fail closed并消耗预留恢复预算，超预算进入冻结的系统级安全停止而非无限占用普通槽。
+  增加额度或创建domain则在root证明提交后由domain子链接受才可使用。
 - 每个责任域清单必须实例化以下最小gate清单；不适用项显式记为`NONE`并给出责任边界，不能省略：身份/实验ABI纪元在分配、稳定分叉、对象/
   会话/数据创建、目录/编号/纪元提交以及分派/解析/发布/连接/恢复时重验；配额修订在预留、激活/状态转换、消耗和释放时重验；签发者与
   query domain纪元/序列在登记、连续序列及`PENDING`槽分配、凭据签发、结果/过期摘要提交、验证/披露/委托/撤销和退役时重验；迁移、编号
@@ -218,19 +226,28 @@ Device重设计的目标方向是扫描句柄、只读检查设备句柄、不�
   发布/启动请求、前缀commit、支持集/fence激活、启动/加载/系统调用/服务连接/恢复时重验；`WITHDRAWAL_PREPARED`、`WITHDRAWAL_FROZEN`及撤回终态在撤回事务、
   危险作用准入、冻结/containment/终态提交、既有MMIO/PIO/DMA/IRQ作用commit/dispatch和重新签发时重验。责任域可增加更窄gate，不能删除
   适用gate；任一绑定缺失时对应entry、commit和use均确定拒绝。
-- 唯一项目配额清单以不可变修订身份拥有全局活动集、历史分段和硬归档池；责任域清单只能在分配子额度内收紧。两级清单必须为适用维度给出
+- 唯一项目配额清单以不可变修订身份拥有全局活动集、历史分段和硬归档池；责任域清单只能在分配子额度内收紧。两级清单必须以十进制`uint64`
+  字段落盘每个适用维度的实际正整数上限，`0`只与显式`NONE`责任边界同时出现，并为适用维度给出
   非零数值：单次delta条目/字节/证明/触及域数，全局及逐责任主体活动责任域/基线/签发者/查询域数，未封历史段数及逐段记录/字节/证明/
-  规范工作单位上限和确定封存阈值，已封段/段根/归档目录条目数，证明字节/节点/单次查询证明数及验证工作，单次封存/压实输入/输出/工作，
+  规范工作单位上限和确定封存阈值，全局/逐query domain活动query、可用slot、`PENDING`和最大在途数，transition proposal/ack/final记录与并行
+  数，已封段/段根/归档目录条目数，证明字节/节点/单次查询证明数及验证工作，单次封存/压实输入/输出/工作，
   项目硬归档字节数及每类记录非零最小编码收费；还包括活动额度事务总数和`RESERVED`/`COMMITTED_ACTIVE`/`COMMITTED_CLEANUP`/`ABORTING`
   逐状态数、恢复记录/活动索引/证明/字节/恢复工作及最大并行恢复数。工作单位至少计费记录解码/验证、摘要节点和证明生成，昂贵操作冻结更高固定费用，
   不能记为零成本。所有创建/修订绑定同一配额修订并向其权威owner原子预留，缺失、修订不符或超限确定拒绝。治理事务、
   实验纪元/编号退役、签发者/查询域历史、审计/撤回和稳定目录全部扣减同一硬归档额度；其中保留普通记录不可占用的治理余量，扩容只能在
   物理容量落实后用该余量提交新修订，不能按未生效上限自举。
 - 配额修订是同一账本的单调配置链，不是平行额度池；激活新修订原子承接全部活动、预留、清理债务和治理余量，不能覆盖现有使用和最坏恢复
-  时拒绝。预留状态为`RESERVED -> COMMITTED_ACTIVE -> COMMITTED_CLEANUP -> RELEASED`或`RESERVED -> ABORTING -> ABORTED_RELEASED`。
+  时拒绝。活动operation保留创建revision identity，但当前revision以carried-charge索引按operation identity接管全部收费；后续gate仅在创建revision
+  是当前revision已验证祖先且承接索引存在时接受旧绑定，计数只修改当前账本。预留状态为`RESERVED -> COMMITTED_ACTIVE -> COMMITTED_CLEANUP -> RELEASED`或`RESERVED -> ABORTING -> ABORTED_RELEASED`。
   abort/commit后的目标、暂存、锁、快照和双版本费用只在逐项幂等回收证明后释放；结果不明或owner死亡保持收费并恢复，不提前释放、双花、
   重复收费或永久泄漏。事务创建前同时收费活动事务、目标状态、恢复记录/索引、证明、字节和最坏恢复工作；状态转换先收费目标再释放来源，
-  `ABORTING`和`COMMITTED_CLEANUP`不能形成旁路债务池。
+  `ABORTING`和`COMMITTED_CLEANUP`不能形成旁路债务池。修订提交前必须验证并持久保存
+  `project_peak = active + reserved + pending_query + query_result + cleanup + recovery + transition + fork_overlap + withdrawal <= project_limit`、
+  `domain_peak = active_domain + reserved + pending_query + query_result + transition + cleanup + recovery + fork_overlap + withdrawal <= domain_limit`和
+  `archive_peak = unsealed + sealing_overlap + sealed + compaction_overlap + failed_retention <= archive_limit`；每个加数同时按记录、
+  字节、证明、索引节点和工作单位求和。`active/reserved/pending_query/query_result/transition/cleanup/sealed`按持久状态互斥归类，只有
+  `recovery/sealing_overlap/fork_overlap/withdrawal`声明的峰值阶段可保守重叠；状态转换先收费目标再释放来源。缺字段、溢出或容量耗尽时保持
+  不可用并进入前向终态，不能开放新作用或释放未完成收费。
 - 架构决策、实现检查点、验证关卡、里程碑快照、原生ABI/服务协议稳定基线、线格式/持久数据格式基线、外部兼容配置档基线和硬件发布是
   八个独立状态轴；任何一轴都不能推导另一轴。
 - 当前兼容承诺登记：
@@ -308,9 +325,11 @@ Device重设计的目标方向是扫描句柄、只读检查设备句柄、不�
   线格式/持久格式绑定由对应操作、会话或数据记录承担，兼容配置档完整发布闭包由应用前缀清单承担。
 - 破坏性换代审计绑定本索引和分配清单修订、旧/新契约摘要、发布/持久数据责任主体证明及换代操作；审计提交到切换或中止期间封锁新
   承诺。KARCH-003对应业务authority的唯一canonical owner在业务准入线性化点验证source authority identity/incarnation、目标操作、允许披露
-  字段和恢复委托，并把query issuance authorization、连续序列、查询槽和`PENDING`写入同一准入事务。类型化query issuer只能按该不可变授权
-  在业务不可逆commit前把签名凭据写入caller-owned事务槽，不能自行扩大对象/字段或调用方，也不是capability derive/reparent；签名/写槽失败
-  时事务中止。最终commit原子发布业务准入和稳定query locator/凭据，之后不依赖issuer或可失败交付。旧关系达到终止结果或隔离后，独立、冻结期限/费用的
+  字段和恢复委托，并把query issuance authorization、连续序列、查询槽、query capability安装槽和`PENDING`写入同一准入事务。类型化query issuer只能按该不可变授权
+  在业务不可逆commit前把签名凭据写入caller-owned事务槽；业务authority owner只提交授权，capability/authority domain唯一owner按授权建立
+  有界prepared install branch并安装衰减后的query capability；业务operation canonical owner是唯一最终协调/恢复记录owner，原子消费两者并记录
+  提交或中止，capability owner只恢复/提交/回滚同一branch。签名凭据/locator只是定位证明，不是KARCH-003业务
+  authority或query capability；任一owner、能力安装或写槽失败时事务中止并结算branch。最终commit原子发布业务准入、稳定query locator/凭据和已安装能力，之后不依赖issuer或可失败交付。旧关系达到终止结果或隔离后，独立、冻结期限/费用的
   query revoke domain中的查询凭据、结果和
   有界防重放摘要转交故障域外纪元中立责任主体后，才发布新纪元并删除旧执行面。执行authority/签发者撤销不删除已承诺查询路径；期限到达、
   调用方持有的独立query revoke控制或结果过期可以终止它；查询存储只拥有持久提交、保管、恢复和按凭据披露的权限，不自动取得业务结果
@@ -336,7 +355,9 @@ Device重设计的目标方向是扫描句柄、只读检查设备句柄、不�
   `WITHDRAWN_UNSAFE`。状态变化不修改原基线语义，所有旧编码和身份永久占位。安全判定获批后先持久进入`WITHDRAWAL_PREPARED`，占用全部
   已预留撤回容量并关闭新分发/签发者/准入；随后关闭逐次gate并完成MMIO/PIO/DMA/IRQ的硬件containment，无法contain时先进入能证明不再执行
   或发出危险事务的平台安全停止。只有hazard-stop证明进入恢复锚后，第一不可逆线性化点才原子提交`WITHDRAWAL_FROZEN`、推进epoch并撤销旧
-  lease；不能先冻结后contain。崩溃只能停在`WITHDRAWAL_PREPARED`并在任何受影响代码/设备重启前继续containment。冻结后业务保持不可用但尚不
+  lease；不能先冻结后contain。崩溃只能停在`WITHDRAWAL_PREPARED`并在任何受影响代码/设备重启前继续containment；早期启动必须先读取该锚，
+  建立bus-master禁止、IOMMU/IRQ隔离和旧物理页保留，无法建立时平台安全停止，自治DMA也必须列入逐项hazard-stop证明。若平台没有跨warm reset
+  硬件fence、固件前可信锚消费级或复位物理停止全部相关DMA的证明，则依赖自治DMA撤回的稳定基线不得在该平台建立。冻结后业务保持不可用但尚不
   发布`WITHDRAWN_UNSAFE`；非危险结算/隔离/结果转交完成后第二线性化点才发布撤回。不能在安全判定后临时申请容量；随后结算
   或隔离既有关系，原因和结果写入故障域外
   纪元中立查询锚后才删除不安全执行面。容量不足时旧基线保持封锁和不可用，并按冻结的域级或系统级失败策略升级，不能重新开放或按

@@ -1,6 +1,6 @@
 # Zero Architecture Roadmap
 
-KARCH-011同步修订状态：`PROPOSED; EFFECTIVE ONLY WITH KARCH-011 FINAL CONFIRMATION`
+KARCH-011同步修订状态：`CONFIRMED; EFFECTIVE`
 
 条件边界：最终确认前，既有文档权威和决策状态规则继续有效；只有`KARCH-011文档状态同步候选`及显式稳定分叉内联说明不生效。
 精确原子采用/取代集合见`doc/architecture/kernel-architecture.md`第11节矩阵。
@@ -168,7 +168,7 @@ milestone的历史流水。当前代码、验证结果和下一工作包统一�
 
 ## KARCH-011文档状态同步候选
 
-状态：`PROPOSED; EFFECTIVE ONLY WITH KARCH-011 FINAL CONFIRMATION`
+状态：`CONFIRMED; EFFECTIVE`
 
 - 架构确认、实现检查点、验证关卡、里程碑快照、原生ABI/服务协议稳定基线、线格式/持久数据格式基线、外部兼容配置档基线和硬件发布八轴
   分别记录；`CONFIRMED`专题、验证关卡、里程碑、`V1`或生产环境使用都不会自动建立稳定分叉。

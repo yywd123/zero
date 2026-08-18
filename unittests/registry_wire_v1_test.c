@@ -774,14 +774,13 @@ typedef struct worker_fake {
 	uint32_t send_calls;
 	uint16_t sent_types[4];
 	uint64_t sent_sequences[4];
-	int derive_result;
 	int create_result;
 	int seal_result;
-	int install_result;
 	uint64_t next_handle;
 	uint64_t closed[8];
 	uint64_t close_targets[8];
 	uint32_t close_count;
+	int close_result;
 	uint64_t next_branch;
 	uint64_t prepared_branches[8];
 	uint64_t branch_sources[8];
@@ -825,24 +824,13 @@ static int worker_fake_send(void *opaque, uint64_t endpoint,
 		? fake->send_results[index] : REGISTRY_WORKER_OK;
 }
 
-static int worker_fake_derive(void *opaque, uint64_t source,
-		uint64_t target, uint64_t rights, uint32_t flags, uint64_t *out) {
-	worker_fake_t *fake = opaque;
-	(void)flags;
-	if(!source || !target || !rights) return -1;
-	if(fake->branch_prepare_result != 0) return fake->branch_prepare_result;
-	if(fake->derive_result != 0) return fake->derive_result;
-	*out = ++fake->next_handle;
-	return 0;
-}
-
 static int worker_fake_close(void *opaque, uint64_t target, uint64_t handle) {
 	worker_fake_t *fake = opaque;
 	if(fake->close_count < TEST_ARRAY_SIZE(fake->closed)) {
 		fake->closed[fake->close_count++] = handle;
 		fake->close_targets[fake->close_count - 1] = target;
 	}
-	return 0;
+	return fake->close_result;
 }
 
 static int worker_fake_branch_prepare(void *opaque, uint64_t source,
@@ -896,15 +884,6 @@ static int worker_fake_seal(void *opaque, uint64_t handle) {
 	return handle ? fake->seal_result : -1;
 }
 
-static int worker_fake_install(void *opaque, uint64_t source,
-		uint64_t target, uint64_t *out) {
-	worker_fake_t *fake = opaque;
-	if(!source || !target) return -1;
-	if(fake->install_result != 0) return fake->install_result;
-	*out = ++fake->next_handle;
-	return 0;
-}
-
 static int worker_fake_install_prepare(void *opaque, uint64_t source,
 		uint64_t target, uint64_t *out_branch, uint64_t *out) {
 	return worker_fake_branch_prepare(opaque, source, target, 1, 0, out_branch,
@@ -913,16 +892,28 @@ static int worker_fake_install_prepare(void *opaque, uint64_t source,
 
 static const registry_worker_backend_t worker_fake_backend = {
 	.endpoint_send = worker_fake_send,
-	.capability_derive = worker_fake_derive,
 	.capability_close = worker_fake_close,
 	.capability_branch_prepare = worker_fake_branch_prepare,
 	.capability_branch_commit = worker_fake_branch_commit,
 	.capability_branch_rollback = worker_fake_branch_rollback,
 	.result_slice_create = worker_fake_create,
 	.result_slice_seal = worker_fake_seal,
-	.result_slice_install = worker_fake_install,
 	.result_slice_install_prepare = worker_fake_install_prepare,
 };
+
+static registry_status_t worker_fake_rescan(registry_t *registry,
+		uint64_t now_ns, uint64_t client_identity, uint64_t watch_identity,
+		uint64_t cursor, uint64_t expected_epoch, worker_fake_t *fake,
+		uint8_t wire_buffer[ZERO_EXPERIMENTAL_REGISTRY_WIRE_V1_RESULT_MAX],
+		registry_worker_rescan_result_t *out_result) {
+	registry_worker_rescan_tx_t transaction;
+	registry_status_t status = registry_worker_rescan_prepare(registry, now_ns,
+		client_identity, watch_identity, cursor, expected_epoch,
+		&worker_fake_backend, fake, wire_buffer, &transaction, out_result);
+	if(status != REGISTRY_OK) return status;
+	return registry_worker_rescan_commit(registry, &worker_fake_backend, fake,
+		&transaction);
+}
 
 static bool registry_worker_watch_test(void) {
 	registry_t registry;
@@ -1086,8 +1077,8 @@ static bool registry_worker_rescan_test(void) {
 	uint8_t wire[ZERO_EXPERIMENTAL_REGISTRY_WIRE_V1_RESULT_MAX];
 	registry_worker_rescan_result_t result;
 	worker_fake_t fake = { .next_handle = 300 };
-	TEST_CHECK(registry_worker_rescan(&registry, 100, 2, watch, 0, 202,
-		&worker_fake_backend, &fake, wire, &result) == REGISTRY_OK
+	TEST_CHECK(worker_fake_rescan(&registry, 100, 2, watch, 0, 202,
+		&fake, wire, &result) == REGISTRY_OK
 		&& result.record_count == REGISTRY_RESCAN_PAGE
 		&& result.wire_size == ZERO_EXPERIMENTAL_REGISTRY_WIRE_V1_RESULT_MAX
 		&& fake.created_size == ZERO_EXPERIMENTAL_REGISTRY_WIRE_V1_RESULT_MAX
@@ -1105,19 +1096,19 @@ static bool registry_worker_rescan_test(void) {
 	TEST_CHECK(fake.created_bytes[ZERO_EXPERIMENTAL_REGISTRY_WIRE_V1_RESULT_MAX - 1] == 0);
 	uint64_t cursor = result.next_cursor;
 	fake = (worker_fake_t) { .next_handle = 400, .seal_result = -1 };
-	TEST_CHECK(registry_worker_rescan(&registry, 101, 2, watch, cursor, 202,
-		&worker_fake_backend, &fake, wire, &result)
+	TEST_CHECK(worker_fake_rescan(&registry, 101, 2, watch, cursor, 202,
+		&fake, wire, &result)
 		== REGISTRY_INTERNAL_ERROR && fake.close_count == 1
 		&& fake.closed[0] == 401);
 	fake = (worker_fake_t) { .next_handle = 500, .branch_prepare_result = -1 };
-	TEST_CHECK(registry_worker_rescan(&registry, 102, 2, watch, cursor, 202,
-		&worker_fake_backend, &fake, wire, &result)
+	TEST_CHECK(worker_fake_rescan(&registry, 102, 2, watch, cursor, 202,
+		&fake, wire, &result)
 		== REGISTRY_RESOURCE_EXHAUSTED);
 	TEST_CHECK(fake.close_count == 1 && fake.closed[0] == 501
 		&& fake.close_targets[0] == 0);
 	fake = (worker_fake_t) { .next_handle = 600 };
-	TEST_CHECK(registry_worker_rescan(&registry, 103, 2, watch, cursor, 202,
-		&worker_fake_backend, &fake, wire, &result) == REGISTRY_OK
+	TEST_CHECK(worker_fake_rescan(&registry, 103, 2, watch, cursor, 202,
+		&fake, wire, &result) == REGISTRY_OK
 		&& result.next_cursor == 0 && result.client_handle == 602);
 	return true;
 }
@@ -1218,8 +1209,8 @@ static bool registry_reply_failure_transaction_test(void) {
 	uint8_t wire[ZERO_EXPERIMENTAL_REGISTRY_WIRE_V1_RESULT_MAX];
 	registry_worker_rescan_result_t result;
 	worker_fake_t fake = { .next_handle = 500 };
-	TEST_CHECK(registry_worker_rescan(&registry, 1, 2, watch, 0, 204,
-		&worker_fake_backend, &fake, wire, &result) == REGISTRY_OK);
+	TEST_CHECK(worker_fake_rescan(&registry, 1, 2, watch, 0, 204,
+		&fake, wire, &result) == REGISTRY_OK);
 	uint64_t cursor = result.next_cursor;
 	registry_worker_rescan_tx_t transaction;
 	fake = (worker_fake_t) { .next_handle = 600 };
@@ -1231,6 +1222,17 @@ static bool registry_reply_failure_transaction_test(void) {
 	registry_worker_rescan_abort(&registry, &worker_fake_backend, &fake,
 		&transaction);
 	TEST_CHECK(fake.branch_rollback_count == 1);
+	fake = (worker_fake_t) { .next_handle = 650 };
+	TEST_CHECK(registry_worker_rescan_prepare(&registry, 2, 2, watch, cursor,
+		204, &worker_fake_backend, &fake, wire, &transaction, &result)
+		== REGISTRY_OK && transaction.capability_branch != 0);
+	registry_worker_rescan_abort(&registry, NULL, &fake, &transaction);
+	TEST_CHECK(transaction.active && transaction.rollback_pending
+		&& transaction.capability_branch != 0 && fake.branch_rollback_count == 0);
+	registry_worker_rescan_abort(&registry, &worker_fake_backend, &fake,
+		&transaction);
+	TEST_CHECK(!transaction.active && !transaction.rollback_pending
+		&& transaction.capability_branch == 0 && fake.branch_rollback_count == 1);
 	fake = (worker_fake_t) { .next_handle = 700 };
 	TEST_CHECK(registry_worker_rescan_prepare(&registry, 3, 2, watch, cursor,
 		204, &worker_fake_backend, &fake, wire, &transaction, &result)
@@ -1275,10 +1277,23 @@ static bool registry_reply_failure_transaction_test(void) {
 		&fake, &transaction) == REGISTRY_OK && transaction.active
 		&& registry.cursors[committed_slot].next == committed_next
 		&& fake.branch_commit_count == 1 && fake.branch_rollback_count == 0);
+	registry_worker_rescan_abort(&registry, &worker_fake_backend, &fake,
+		&transaction);
+	TEST_CHECK(transaction.active && transaction.cursor_committed
+		&& fake.branch_rollback_count == 0);
 	fake.branch_commit_result = 0;
 	TEST_CHECK(registry_worker_rescan_commit(&registry, &worker_fake_backend,
 		&fake, &transaction) == REGISTRY_OK && !transaction.active
 		&& fake.branch_commit_count == 2);
+	fake = (worker_fake_t) { .next_handle = 950, .close_result = -1 };
+	TEST_CHECK(registry_worker_rescan_prepare(&registry, 7, 2, watch, 0,
+		204, &worker_fake_backend, &fake, wire, &transaction, &result)
+		== REGISTRY_INTERNAL_ERROR && transaction.active
+		&& transaction.rollback_pending && transaction.source_handle != 0);
+	fake.close_result = 0;
+	TEST_CHECK(registry_worker_rescan_commit(&registry, &worker_fake_backend,
+		&fake, &transaction) == REGISTRY_INTERNAL_ERROR
+		&& !transaction.active && transaction.source_handle == 0);
 	return true;
 }
 

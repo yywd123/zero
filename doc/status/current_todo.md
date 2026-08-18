@@ -22,12 +22,11 @@ Silent boot、structured ring、diagnostic NMI与production completion的冻结�
 ## 当前进行中
 
 推进判断：转入实践优先，但不以此绕过架构治理。首个最小纵向切片已在现有COM2 supervision路径补齐两次owner-death终态、完整清理和
-三类身份不复用的production acceptance证据，未新增公共ABI或kernel workflow。当前先完成KARCH-011治理闭包，再修复其最终确认后成立的
+三类身份不复用的production acceptance证据，未新增公共ABI或kernel workflow。KARCH-011治理闭包已完成，当前修复已确认架构下的
 Spawn/Registry运行时契约身份绑定偏差；随后回到Storage ABI前的Foundation cleanup，并按冻结边界推进Device graph/firmware provider与
 Storage contract。Release PE artifact gate和observability收口分别保留为发布证据与日志ABI专题，不占用普通内核功能开发的关键路径。
 
-这里的KARCH-011治理闭包当前顺序是：最新正式复审`NOT READY`发现修订后的候选质量复核、维护者第二阶段复确认、重新执行完整正式四视角并
-处置全部阻断发现，最后单独取得最终落盘确认。前次确认、定向复核或实现证据不能替代其中任一步。
+这里的KARCH-011治理闭包已完成：维护者已完成最新修订文本第二阶段复确认，完整正式四视角全部返回`READY`，并于2026-08-19完成最终落盘确认。
 
 ### 实践优先纵向验收
 
@@ -37,7 +36,7 @@ Storage contract。Release PE artifact gate和observability收口分别保留为
   cleanup error为零；reconcile完成时receipt/control/status handle、status mapping和ownership必须全部清理。
 - 每次恢复后的process identity、supervisor incarnation和claim identity均不得复用最近释放身份；第三代完成READY、Registry publish和
   `mark_published`后输出独立恢复marker，Scaffold strict QEMU Gate要求该marker精确出现一次。
-- 该切片只验证现有KARCH-003至KARCH-006及KARCH-008/009组合，不使KARCH-011候选提前生效。KARCH-011最终确认后先实现
+- 该切片只验证现有KARCH-003至KARCH-006及KARCH-008/009组合；KARCH-011现已确认生效，下一步先实现
   Spawn/Registry软件包契约身份绑定和fail-closed拒绝，再决定是否进入下一硬件纵切。
 
 ### Foundation cleanup before Storage ABI

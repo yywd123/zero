@@ -1,6 +1,6 @@
 # Zero 当前实现与迁移状态
 
-KARCH-011同步修订状态：`PROPOSED; EFFECTIVE ONLY WITH KARCH-011 FINAL CONFIRMATION`
+KARCH-011同步修订状态：`CONFIRMED; EFFECTIVE`
 
 本文只记录当前事实，不保留逐轮 review 流水。历史改动由 Git 追溯；可复用的失效模式和
 发布前检查规则统一维护在 `doc/engineering/review-standard.md`。
@@ -8,8 +8,7 @@ KARCH-011同步修订状态：`PROPOSED; EFFECTIVE ONLY WITH KARCH-011 FINAL CON
 条件边界：当前没有任何稳定分叉记录、兼容承诺批准或独立稳定身份是登记事实；“全部接口属于实验主线”、稳定分叉建立方式、永久占位和
 换代责任属于KARCH-011长期候选，只有明确写为当前代码/清单事实的部分在最终确认前生效，不能由本文件头或相邻段落提前推导。
 
-当前治理Gate：KARCH-011最新完整正式四视角返回`NOT READY`且发现已实质修订，前次第二阶段复确认不覆盖当前文本。当前进行候选质量复核；
-全部`READY`后须再次取得维护者第二阶段复确认、重新执行完整正式四视角并处置发现，最后另行取得最终落盘确认。候选仍不生效。
+当前治理Gate：KARCH-011修订候选质量复核、维护者第二阶段复确认和完整正式四视角均已完成；维护者已于2026-08-19最终落盘确认，候选已生效。
 
 ## 当前结论
 

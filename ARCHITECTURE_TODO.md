@@ -1,6 +1,6 @@
 # Temporary Architecture TODO
 
-状态：`ACTIVE; KARCH-011 GOVERNANCE CLOSURE`
+状态：`ACTIVE; KARCH-011 CONFIRMED; IMPLEMENTATION FOLLOW-UP`
 
 本文是项目根目录的临时推进清单，只用于整体架构重新评估期间固定顺序和停止条件。架构框架稳定、
 `doc/status/current_todo.md`完成重分类后删除本文；它不承担长期架构、ABI或实现事实。
@@ -40,7 +40,7 @@
   该正式复审再次返回阻断并已修订防回滚治理根、独立query revoke domain、跨修订/清理收费、活动额度守恒、配置档结果fence和ABI闭集；
   前次复确认不覆盖当时文本。该轮修订的架构、容量、治理和API/静态候选质量复核已全部`READY`，维护者已再次完成第二阶段复确认。
   最新完整正式复审再次返回`NOT READY`，当前已修订治理分片、撤回hazard barrier、query authority准入、容量闭集和全源ABI契约；前次复确认
-  不覆盖当前文本。KARCH-011保持`PROPOSED`，当前返回候选质量复核，之后仍须复确认、完整正式复审和最终落盘确认。
+  不覆盖当时文本。维护者已于2026-08-19对当前修订候选完成最终落盘确认；完整正式四视角均为`READY`，KARCH-011及同步路线现已`CONFIRMED`并生效。
   不依赖KARCH-011候选新语义的首个实践切片已完成：现有COM2 production acceptance现会验证两次owner死亡后的claim终态、
   句柄清理及新process/incarnation/claim身份不复用。KARCH-011治理闭包后停止继续横向扩张整体架构，下一项优先修复
   Spawn/Registry运行时契约身份绑定这一最小实现偏差；Storage继续等待既有Foundation、Device graph和DMA/IOMMU前置条件。
