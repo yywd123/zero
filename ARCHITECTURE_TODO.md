@@ -13,6 +13,8 @@
 - 每次只讨论一个边界；项目维护者明确确认后，才能将结论标为`CONFIRMED`。
 - 每个架构ID至少经过两次实质确认：先确认问题范围、术语和总体模型，再确认不变量、例外、依赖与重评条件；
   任一轮确认都不能单独把条目标为`CONFIRMED`。
+- 下述历史摘要中的`READY`/`NOT READY`只记录已结束复核轮次；当前KARCH-011状态和Gate以`doc/architecture/decision-register.md`及状态页为准，
+  不因历史`READY`提前生效。
 - 现有`roadmap/`中的`CONFIRMED`决策在被逐项review、采用或取代前继续有效。
 - Foundation cleanup和明确的正确性修复可以继续；新的公共ABI、public kobject和kernel policy workflow暂停扩张。
 - 当前转入实践优先：除修正已发现矛盾或实现证明核心模型不可行外，不再为假想稳定基线、第三方SDK、通用IDL、在线迁移或完整兼容产品

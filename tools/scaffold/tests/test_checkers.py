@@ -138,6 +138,27 @@ class CDefinitionParsingTests(unittest.TestCase):
             ),
             ["ABI_LIVE"],
         )
+        self.assertEqual(
+            _declared_c_symbol_occurrences(
+                "#if 1\n#define ABI_FIRST 1\n#elif MAYBE\n#define ABI_MAYBE 2\n#else\n#define ABI_ELSE 3\n#endif\n",
+                "ABI_",
+            ),
+            ["ABI_FIRST"],
+        )
+        self.assertEqual(
+            _declared_c_symbol_occurrences(
+                "%:if MAYBE\n#define ABI_MAYBE 1\n%:elif 0\n#define ABI_DEAD 2\n%:elif 1\n#define ABI_FALLBACK 3\n%:else\n#define ABI_ELSE 4\n%:endif\n",
+                "ABI_",
+            ),
+            ["ABI_MAYBE", "ABI_FALLBACK"],
+        )
+        self.assertEqual(
+            _declared_nasm_symbol_occurrences(
+                "%if MAYBE\n%define ABI_MAYBE 1\n%elif 0\n%define ABI_DEAD 2\n%elif 1\n%define ABI_FALLBACK 3\n%else\n%define ABI_ELSE 4\n%endif\n",
+                "ABI_",
+            ),
+            ["ABI_MAYBE", "ABI_FALLBACK"],
+        )
 
     def test_comment_strippers_preserve_quoted_markers_and_c_continuations(self) -> None:
         c_active = _strip_c_comments(

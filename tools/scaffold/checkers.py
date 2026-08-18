@@ -158,7 +158,7 @@ def _strip_definitely_disabled_preprocessor_regions(text: str, marker: str) -> s
         match = re.fullmatch(r"([01])(?:[uUlL]+)?", compact)
         return match.group(1) == "1" if match else None
 
-    stack: list[tuple[bool, bool | None, bool]] = []
+    stack: list[tuple[bool, bool]] = []
     active = True
     result: list[str] = []
     for line in text.splitlines(keepends=True):
@@ -167,30 +167,24 @@ def _strip_definitely_disabled_preprocessor_regions(text: str, marker: str) -> s
             directive = match.group(1).lower()
             expression = match.group(2).strip()
             if directive in {"if", "ifdef", "ifndef"}:
-                known = None
-                if directive == "if":
-                    known = constant_bool(expression)
+                condition = constant_bool(expression) if directive == "if" else None
                 parent_active = active
-                branch_active = parent_active and (known is not False)
-                stack.append((parent_active, known, known is True))
+                branch_active = parent_active and condition is not False
+                stack.append((parent_active, condition is True))
                 active = branch_active
             elif directive in {"elif", "else"} and stack:
-                parent_active, known, branch_taken = stack[-1]
-                if known is None:
-                    branch_active = parent_active
-                elif directive == "else":
-                    branch_active = parent_active and not branch_taken
+                parent_active, blocked = stack[-1]
+                if directive == "else":
+                    branch_active = parent_active and not blocked
+                    blocked = True
                 else:
-                    branch_known = constant_bool(expression)
-                    branch_active = parent_active and not branch_taken and branch_known is not False
-                    if branch_known is None:
-                        known = None
-                    elif branch_active:
-                        branch_taken = True
-                stack[-1] = (parent_active, known, branch_taken)
+                    condition = constant_bool(expression)
+                    branch_active = parent_active and not blocked and condition is not False
+                    blocked = blocked or condition is True
+                stack[-1] = (parent_active, blocked)
                 active = branch_active
             elif directive == "endif" and stack:
-                parent_active, _, _ = stack.pop()
+                parent_active, _ = stack.pop()
                 active = parent_active
             result.append(line if active or directive == "endif" else "\n")
             continue

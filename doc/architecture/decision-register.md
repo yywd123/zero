@@ -165,6 +165,9 @@
 
 ## KARCH-011预确认候选质量复审返回记录
 
+本节自首轮记录起的所有`READY`/`NOT READY`均为已结束轮次的历史结果；除第22行状态表和本节最后一条明确标注的当前Gate外，不能解释为当前
+候选质量复核、第二阶段复确认或正式复审结论。当前KARCH-011仍为`PROPOSED`且不生效。
+
 - 2026-08-18形成首轮候选，范围覆盖架构/实现/Gate/milestone/ABI/schema/profile/hardware独立状态轴、兼容承诺登记、experimental
   epoch/reset与artifact绑定、stable promotion/deprecation/retirement/安全撤回、持久schema migration、foreign profile/prefix/quirk及
   migration容量/失败终态。
