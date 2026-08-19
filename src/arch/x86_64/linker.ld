@@ -94,7 +94,9 @@ SECTIONS
     PROVIDE(__production_init_section_end = .);
   }
   
-  .reloc :
+  /* Keep the PE relocation directory outside the preceding image section. */
+  . = ALIGN(4096);
+  .reloc : ALIGN(4)
   {
     LONG(_pe_reloc_target)
     LONG(12)
