@@ -168,19 +168,6 @@ static void pci_dump_device_details(const device_t *dev) {
 		printk(" BRIDGE");
 }
 
-static int pci_id_match(pci_device_id_t *id, pci_device_t *dev) {
-	if(id->vendor && id->vendor != dev->vendor_id)
-		return 0;
-	if(id->device && id->device != dev->device_id)
-		return 0;
-	uint32_t dev_class = (uint32_t)dev->class_code
-		| ((uint32_t)dev->subclass << 8)
-		| ((uint32_t)dev->prog_if << 16);
-	if((dev_class ^ id->class) & id->class_mask)
-		return 0;
-	return 1;
-}
-
 static uint8_t pci_device_bar_count(const pci_device_t *dev) {
 	switch(PCI_HEADER_TYPE(dev->header_type)) {
 	case PCI_HEADER_TYPE_NORMAL: return 6;
@@ -329,23 +316,8 @@ bool pci_device_probe_bar_info(pci_device_t *dev, uint8_t idx,
 	return valid;
 }
 
-static int pci_match_driver(device_t *dev, driver_t *drv) {
-	pci_device_t *pci_dev = container_of(dev, pci_device_t, meta);
-
-	for(pci_device_id_t *id = drv->id_table;
-		id->vendor || id->device || id->class; id++) {
-		if(pci_id_match(id, pci_dev)) {
-			int ret = drv->probe(dev);
-			return ret < 0 ? ret : ret == 1;
-		}
-	}
-
-	return 0;
-}
-
 bus_t g_pci_bus = {
 	.name = "pci",
-	.match = pci_match_driver
 };
 
 struct pci_enumeration_context {
@@ -498,8 +470,6 @@ int pci_enumerate_bus(device_t *parent, uint16_t segment, uint8_t bus) {
 
 void pci_bus_init(void) {
 	list_init(&g_pci_bus.devices);
-	list_init(&g_pci_bus.drivers);
-
 	pci_config_access_init_arch();
 }
 

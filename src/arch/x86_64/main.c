@@ -192,8 +192,6 @@ restore_interrupts:
 	if(device_catalog_bootstrap_publish(&com2_publication) != 0)
 		panic("kernel: failed to publish x86 COM2 device profile");
 
-	driver_init_all();
-
 	sched_init();
 	syscall_init();
 	sched_init_cpu();

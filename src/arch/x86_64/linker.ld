@@ -40,16 +40,6 @@ SECTIONS
     KEEP(*(.__glob_list))
     __global_list_heads_end = .;
 
-    . = ALIGN(16);
-    __stage_hooks_begin = .;
-    KEEP(*(.__stage_hook))
-    __stage_hooks_end = .;
-
-    . = ALIGN(8);
-    __builtin_drivers_begin = .;
-    KEEP(*(.builtin_drivers))
-    __builtin_drivers_end = .;
-
     *(.sbss)
     *(.scommon)
     *(.dynbss)

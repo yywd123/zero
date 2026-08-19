@@ -8,19 +8,12 @@
 #include <uacpi/utilities.h>
 #include <uacpi/uacpi.h>
 
-static int platform_match_driver(device_t *dev, driver_t *drv) {
-	int ret = drv->probe(dev);
-	return ret < 0 ? ret : ret == 1;
-}
-
 bus_t g_platform_bus = {
   .name = "platform",
-  .match = platform_match_driver,
 };
 
 void platform_bus_init() {
   list_init(&g_platform_bus.devices);
-  list_init(&g_platform_bus.drivers);
 }
 
 platform_device_t *platform_device_register(const char *name,

@@ -12,11 +12,10 @@ AHCI 控制器是 PCI 设备，class=0x01（Mass Storage）、subclass=0x06（SA
 
 ```
 pci_enumerate()            ← kernel_main() 调用，发现并记录所有 PCI 设备
-  └─ driver_init_all()     ← 遍历 device_list，匹配 driver→probe
-       └─ ahci_probe()    ← class 0x010601 匹配
+  └─ userspace driver service ← 后续通过typed device graph/claim contract接管
 ```
 
-`ahci_probe()` 临时完成：
+历史`ahci_probe()`曾临时完成：
 - 从 PCI BAR5 读出 ABAR（AHCI Base Address Register）物理地址
 - 通过 `vmem_higher_half()` 映射到更高半虚拟地址
 - 读取 CAP / PI 寄存器获得端口信息

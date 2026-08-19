@@ -1,6 +1,6 @@
 #pragma once
 
-#include <kernel/driver.h>
+#include <kernel/device.h>
 
 #define PCI_VENDOR_INVALID 0xffff
 
@@ -80,15 +80,6 @@ typedef struct pci_device {
 
 bool pci_requester_id_checked(uint8_t bus, uint8_t dev, uint8_t func,
 	uint16_t *out_requester_id);
-
-typedef struct {
-	uint32_t vendor;
-	uint32_t device;
-	uint32_t subvendor;
-	uint32_t subdevice;
-	uint32_t class;
-	uint32_t class_mask;
-} pci_device_id_t;
 
 #define PCI_BAR_IS_IO(bar) ((bar) & BIT(0))
 #define PCI_BAR_MMIO_TYPE_MASK (BIT(2) | BIT(1))

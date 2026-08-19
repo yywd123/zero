@@ -15,8 +15,6 @@ int device_init(device_t *dev, const char *name, bus_t *bus) {
 	if(!dev->name) return -ENOMEM;
 	dev->bus = bus;
 	dev->parent = NULL;
-	dev->driver = NULL;
-	dev->driver_data = NULL;
 	dev->acpi_node = NULL;
 	dev->dump_bus_details = NULL;
 	dev->dump_firmware_details = NULL;
@@ -56,8 +54,6 @@ static void dump_device(device_t *dev, int depth, bool last) {
 	if(dev->dump_firmware_details) dev->dump_firmware_details(dev);
 
 	if(dev->nr_resources > 0) printk(" nr_resources=%d", dev->nr_resources);
-
-	if(dev->driver) printk(" drv=%s ", dev->driver->name);
 
 	printk("\n");
 

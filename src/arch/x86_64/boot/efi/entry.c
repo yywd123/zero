@@ -23,7 +23,6 @@
 
 #include <kernel/machine_conf.h>
 #include <kernel/paging.h>
-#include <kernel/stage_hook.h>
 #include <kernel/global_state.h>
 
 #include <mm/vmem.h>
@@ -99,10 +98,6 @@ efi_status_t kernel_entry(efi_handle_t image_handle,
 		&g_kernel_pgd_paddr);
 	if(boot_env_ret != 0)
 		panic("efi: early page-table preparation failed: %d", boot_env_ret);
-
-	int stage_ret = stage_hook_run(STAGE_HOOK_BEFORE_HIGHER_HALF, NULL);
-	if(stage_ret != 0)
-		panic("efi: pre-higher-half stage failed ret=%d", stage_ret);
 
 	debug_msg("jumping to higher half...\n");
 

@@ -21,8 +21,6 @@ kernel_entry()                    [src/arch/x86_64/boot/efi/entry.c]
     │     3. 分配新 PGD/PUD/PMD，构造 higher-half 映射
     │     4. PGD[0] → 恒等映射  PGD[256] → higher-half 映射
     │
-	├── stage_hook_run(BEFORE_HIGHER_HALF)
-	│     运行需要UEFI Boot Services的静态early-BSP capture hook
 	│
     └── bootstrap_higher_half()   [src/arch/x86_64/boot/entry.S]
            mov cr3, new_pgd       加载新页表
@@ -61,7 +59,6 @@ higher_half_trampoline()          [src/arch/x86_64/boot/efi/entry.c]
            ├── platform_bus_init()
            ├── acpi_load_namespace()  uACPI namespace；任一步失败均终止启动
            ├── acpi_discover_devices()
-           ├── driver_init_all()   初始化所有内置驱动
            ├── sched_init()        注册调度器中断向量
            ├── syscall_init()      注册 syscall 向量
            ├── sched_init_cpu()    BSP 调度器初始化

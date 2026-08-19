@@ -4,17 +4,12 @@
 
 #include <mm/vmem.h>
 
-#include <kernel/driver.h>
 #include <kernel/io.h>
-#include <kernel/device.h>
 #include <kernel/clocksource.h>
 #include <kernel/log.h>
 #include <kernel/paging.h>
 
 #include <utils/debug.h>
-#include <utils/memutils.h>
-#include <utils/string.h>
-
 #include <uacpi/tables.h>
 #include <uacpi/acpi.h>
 #include <uacpi/utilities.h>
@@ -37,45 +32,6 @@ static clocksource_t hpet_cs = {
 	.read = hpet_read_counter,
 	.period_fs = 0,
 };
-
-static int hpet_probe(device_t *dev) {
-	if (!dev->acpi_node)
-		return 0;
-
-	uacpi_namespace_node_info *info = NULL;
-	if (uacpi_unlikely_error(uacpi_get_namespace_node_info(dev->acpi_node, &info)))
-		return 0;
-
-	static const char hpet_id[] = "PNP0103";
-	bool matched = (info->flags & UACPI_NS_NODE_INFO_HAS_HID)
-		&& info->hid.value && info->hid.size == sizeof(hpet_id)
-		&& memcmp(info->hid.value, hpet_id, sizeof(hpet_id)) == 0;
-	uacpi_free_namespace_node_info(info);
-
-	if (!matched)
-		return 0;
-
-	for(int i = 0; i < dev->nr_resources; i++) {
-		resource_t *resource = &dev->resources[i];
-		if(resource->type != RESOURCE_MEM || resource->start != hpet_paddr
-				|| resource->end < resource->start
-				|| resource->end - resource->start < HPET_COUNTER + 7)
-			continue;
-		printk("hpet: platform device matches bootstrap clocksource at 0x%lx\n",
-			hpet_paddr);
-		return 1;
-	}
-
-	printk("hpet: ignoring PNP0103 device with inconsistent _CRS\n");
-	return 0;
-}
-
-BUILTIN_DRIVER(hpet, {
-	.name = "hpet",
-	.bus_name = "platform",
-	.id_table = NULL,
-	.probe = hpet_probe
-});
 
 void hpet_early_register() {
 	uacpi_table tbl;
