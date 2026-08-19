@@ -154,7 +154,7 @@ void integration_test_device_residency_enter(thread_t *owner_thread,
 	atomic_store(&residency_barrier_address_space, address_space, ATOMIC_RELEASE);
 	uint32_t target_cpu;
 	uint64_t initial_generation;
-	int dispatch = qemu_test_sched_dispatch_arm(owner_thread, per_cpu->apic_id,
+	int dispatch = integration_test_sched_dispatch_arm(owner_thread, per_cpu->apic_id,
 		&target_cpu, &initial_generation);
 	if(dispatch != 0)
 		panic("test: residency dispatch arm failed ret=%d owner=%p state=%u cpu=%u",
@@ -188,7 +188,7 @@ void integration_test_device_residency_enter(thread_t *owner_thread,
 				atomic_store(&residency_barrier_sent, sent + 1, ATOMIC_RELEASE);
 				apic_ipi_send(target_cpu, IPI_FIXED, TEST_RESIDENCY_BARRIER_VECTOR);
 			} else if(now >= next_kick) {
-				qemu_test_sched_dispatch_kick(owner_thread, target_cpu);
+		integration_test_sched_dispatch_kick(owner_thread, target_cpu);
 				next_kick = now + TIME_1MS;
 			}
 		}
@@ -241,7 +241,7 @@ void integration_test_device_residency_leave(void) {
 	thread_t *owner_thread = atomic_load(&residency_barrier_thread,
 		ATOMIC_ACQUIRE);
 	uint32_t target_cpu = atomic_load(&residency_barrier_cpu, ATOMIC_ACQUIRE);
-	qemu_test_sched_dispatch_disarm(owner_thread, target_cpu);
+	integration_test_sched_dispatch_disarm(owner_thread, target_cpu);
 	atomic_store(&residency_barrier_address_space, NULL, ATOMIC_RELEASE);
 	atomic_store(&residency_barrier_thread, NULL, ATOMIC_RELEASE);
 }

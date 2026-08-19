@@ -205,7 +205,7 @@ static int64_t test_process_wait_callback_termination(bool dependency) {
 	}
 	if(atomic_load(&g_formal_wait_callback_fired, ATOMIC_ACQUIRE) != 1)
 		panic("test: formal wait callback termination hook did not fire");
-	qemu_test_phase4_fault_hit(dependency ? PHASE4_FAULT_WAIT_REVOKE
+	integration_test_phase4_fault_hit(dependency ? PHASE4_FAULT_WAIT_REVOKE
 		: PHASE4_FAULT_WAIT_TARGET_DEATH);
 	atomic_store(&g_formal_wait_callback_kind, FORMAL_WAIT_CALLBACK_NONE,
 		ATOMIC_RELEASE);

@@ -68,6 +68,6 @@ uintptr_t integration_hook_query(integration_hook_query_t query,
 	}
 }
 
-void qemu_test_thread_create_fault_arm(uint32_t point) {
+void integration_test_thread_create_fault_arm(uint32_t point) {
 	integration_test_thread_fault_arm(point);
 }

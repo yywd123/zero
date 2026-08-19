@@ -757,7 +757,7 @@ void sched_reschedule_all(void) {
 }
 
 #ifdef QEMU_INTEGRATION_TEST
-int qemu_test_sched_dispatch_arm(thread_t *thread, uint32_t origin_cpu,
+int integration_test_sched_dispatch_arm(thread_t *thread, uint32_t origin_cpu,
 		uint32_t *out_target_cpu, uint64_t *out_initial_generation) {
 	if(!thread || !out_target_cpu || !out_initial_generation) return -EINVAL;
 	if(!kobject_try_get(&thread->object)) return -EPIPE;
@@ -795,7 +795,7 @@ int qemu_test_sched_dispatch_arm(thread_t *thread, uint32_t origin_cpu,
 	return 0;
 }
 
-void qemu_test_sched_dispatch_kick(thread_t *thread, uint32_t target_cpu) {
+void integration_test_sched_dispatch_kick(thread_t *thread, uint32_t target_cpu) {
 	if(atomic_load(&g_test_dispatch_thread, ATOMIC_ACQUIRE) != thread
 			|| atomic_load(&g_test_dispatch_cpu, ATOMIC_ACQUIRE) != target_cpu)
 		panic("test: stale scheduler dispatch kick thread=%p cpu=%u",
@@ -806,7 +806,7 @@ void qemu_test_sched_dispatch_kick(thread_t *thread, uint32_t target_cpu) {
 	apic_ipi_send(target_cpu, IPI_FIXED, INTERRUPT_VECTOR_SCHED_RESCHEDULE);
 }
 
-void qemu_test_sched_dispatch_disarm(thread_t *thread, uint32_t target_cpu) {
+void integration_test_sched_dispatch_disarm(thread_t *thread, uint32_t target_cpu) {
 	irq_flags_t irq_flags = ranked_spinlock_acquire(&sched_lock);
 	if(atomic_load(&g_test_dispatch_thread, ATOMIC_RELAXED) != thread
 			|| atomic_load(&g_test_dispatch_cpu, ATOMIC_RELAXED) != target_cpu)

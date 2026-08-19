@@ -441,7 +441,7 @@ int endpoint_test_fault_transaction(process_t *installer,
 		resource_account_t *account, process_t *owner, uint32_t fault_point) {
 	if(!installer || !account || !owner) return -EINVAL;
 	if(fault_point == TEST_ENDPOINT_FAULT_DOMAIN) {
-		qemu_test_phase4_fault_hit(PHASE4_FAULT_ENDPOINT_DOMAIN);
+		integration_test_phase4_fault_hit(PHASE4_FAULT_ENDPOINT_DOMAIN);
 		return -ENOMEM;
 	}
 	endpoint_limits_t limits = {
@@ -454,12 +454,12 @@ int endpoint_test_fault_transaction(process_t *installer,
 		RESOURCE_QUEUED_MESSAGE_BYTES, &limits, &endpoint);
 	if(ret != 0) return ret;
 	if(fault_point == TEST_ENDPOINT_FAULT_OWNER_BIND) {
-		qemu_test_phase4_fault_hit(PHASE4_FAULT_ENDPOINT_OWNER_BIND);
+		integration_test_phase4_fault_hit(PHASE4_FAULT_ENDPOINT_OWNER_BIND);
 		ret = -ENOMEM;
 	} else ret = endpoint_bind_owner(endpoint, owner);
 	cap_handle_t handle = CAP_HANDLE_INVALID;
 	if(ret == 0 && fault_point == TEST_ENDPOINT_FAULT_CAP_INSTALL) {
-		qemu_test_phase4_fault_hit(PHASE4_FAULT_ENDPOINT_CAP_INSTALL);
+		integration_test_phase4_fault_hit(PHASE4_FAULT_ENDPOINT_CAP_INSTALL);
 		ret = -ENOMEM;
 	} else if(ret == 0) ret = capability_install(&installer->capabilities,
 		endpoint_kobject(endpoint), ZERO_EXPERIMENTAL_ENDPOINT_RIGHT_INSPECT, 0,

@@ -498,11 +498,11 @@ void integration_test_inject(integration_test_injection_id_t id) {
 	while(pauses-- != 0) asm volatile("pause");
 }
 
-void qemu_test_phase4_fault_hit(uint32_t point) {
+void integration_test_phase4_fault_hit(uint32_t point) {
 	atomic_fetch_or(&g_phase4_fault_hits, point, ATOMIC_RELAXED);
 }
 
-uint32_t qemu_test_phase4_fault_hits(void) {
+uint32_t integration_test_phase4_fault_hits(void) {
 	return atomic_load(&g_phase4_fault_hits, ATOMIC_ACQUIRE);
 }
 

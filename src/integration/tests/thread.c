@@ -38,7 +38,7 @@ bool integration_test_thread_fault(uint32_t point, process_t *process) {
 	if(point == TEST_THREAD_CREATE_FAULT_PROCESS_DYING
 			&& !process_begin_exit(process, -ECANCELED))
 		panic("test: could not inject process DYING thread-create revalidation");
-	qemu_test_phase4_fault_hit(point == TEST_THREAD_CREATE_FAULT_KERNEL_STACK
+	integration_test_phase4_fault_hit(point == TEST_THREAD_CREATE_FAULT_KERNEL_STACK
 		? PHASE4_FAULT_THREAD_STACK : PHASE4_FAULT_THREAD_REVALIDATE);
 	return true;
 }
@@ -287,7 +287,7 @@ static int64_t test_thread_capability_install_failure_reap(void) {
 			ZERO_EXPERIMENTAL_CONSTRUCTION_THREAD_RIGHT_INSPECT, 0,
 			&rejected) != -EDQUOT || rejected != CAP_HANDLE_INVALID)
 		panic("test: thread capability install failure not reported");
-	qemu_test_phase4_fault_hit(PHASE4_FAULT_THREAD_CAP_INSTALL);
+	integration_test_phase4_fault_hit(PHASE4_FAULT_THREAD_CAP_INSTALL);
 
 	kernel_reap_deferred(INTEGRATION_TEST_REAPER_BUDGET);
 	kobject_reap(CAP_TABLE_DEFAULT_QUOTA);
@@ -330,7 +330,7 @@ static int64_t test_thread_create_failure_unwind(void) {
 		panic("test: failed to read create unwind baseline");
 
 	thread_t *rejected = NULL;
-	qemu_test_thread_create_fault_arm(TEST_THREAD_CREATE_FAULT_KERNEL_STACK);
+	integration_test_thread_create_fault_arm(TEST_THREAD_CREATE_FAULT_KERNEL_STACK);
 	if(thread_create(process, &context, &rejected) != -ENOMEM || rejected)
 		panic("test: kernel stack failure injection did not fail create");
 	uint64_t usage;
@@ -340,7 +340,7 @@ static int64_t test_thread_create_failure_unwind(void) {
 	kernel_reap_deferred(INTEGRATION_TEST_REAPER_BUDGET);
 	kobject_reap(CAP_TABLE_DEFAULT_QUOTA);
 
-	qemu_test_thread_create_fault_arm(TEST_THREAD_CREATE_FAULT_PROCESS_DYING);
+	integration_test_thread_create_fault_arm(TEST_THREAD_CREATE_FAULT_PROCESS_DYING);
 	if(thread_create(process, &context, &rejected) != -EPERM || rejected
 			|| process_state_load(process) != PROCESS_DYING)
 		panic("test: process DYING revalidation injection did not fail create");

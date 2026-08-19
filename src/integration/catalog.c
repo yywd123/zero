@@ -56,7 +56,7 @@ __maybe_unused static const char *const active_order[] = {
 };
 
 __maybe_unused static bool active_profile_pass(void) {
-	uint32_t hits = qemu_test_phase4_fault_hits();
+	uint32_t hits = integration_test_phase4_fault_hits();
 	bool passed = hits == PHASE4_FAULT_EXPECTED;
 	printk("phase4-fault-gate: qemu hook_hits=%x expected=%x %s\n",
 		hits, PHASE4_FAULT_EXPECTED, passed ? "PASS" : "FAIL");

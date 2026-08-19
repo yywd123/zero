@@ -72,9 +72,9 @@ int integration_test_manifest_import_boot_payload(void);
 const integration_test_runtime_config_t *integration_test_runtime_config(void);
 bool integration_test_injection_enabled(integration_test_injection_id_t id);
 void integration_test_inject(integration_test_injection_id_t id);
-void qemu_test_thread_create_fault_arm(uint32_t point);
-void qemu_test_phase4_fault_hit(uint32_t point);
-uint32_t qemu_test_phase4_fault_hits(void);
+void integration_test_thread_create_fault_arm(uint32_t point);
+void integration_test_phase4_fault_hit(uint32_t point);
+uint32_t integration_test_phase4_fault_hits(void);
 #endif
 
 #ifdef QEMU_INTEGRATION_TEST

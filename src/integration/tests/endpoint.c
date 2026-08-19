@@ -256,7 +256,7 @@ static int64_t test_phase4_resource_endpoint_faults(void) {
 			|| resource_usage(&domain->account, RESOURCE_CHILD_DOMAINS)
 				!= child_baseline)
 		panic("test: phase4 child quota rollback failed");
-	qemu_test_phase4_fault_hit(PHASE4_FAULT_RESOURCE_CHILD_QUOTA);
+	integration_test_phase4_fault_hit(PHASE4_FAULT_RESOURCE_CHILD_QUOTA);
 	process_t *owner = NULL;
 	process_t *installer = NULL;
 	process_t *rejected_process = NULL;
@@ -268,7 +268,7 @@ static int64_t test_phase4_resource_endpoint_faults(void) {
 			|| rejected_process
 			|| resource_usage(&domain->account, RESOURCE_PROCESSES) != process_usage)
 		panic("test: phase4 process quota rollback failed");
-	qemu_test_phase4_fault_hit(PHASE4_FAULT_RESOURCE_PROCESS_QUOTA);
+	integration_test_phase4_fault_hit(PHASE4_FAULT_RESOURCE_PROCESS_QUOTA);
 	uint64_t fixed_baseline = resource_usage(&domain->account,
 		RESOURCE_ENDPOINT_FIXED_BYTES);
 	for(uint32_t point = TEST_ENDPOINT_FAULT_DOMAIN;

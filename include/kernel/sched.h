@@ -152,10 +152,10 @@ int thread_capability_lookup_inspect(process_t *caller, cap_handle_t handle,
 void sched_yield(void);
 void sched_reschedule_all(void);
 #ifdef QEMU_INTEGRATION_TEST
-int qemu_test_sched_dispatch_arm(thread_t *thread, uint32_t origin_cpu,
+int integration_test_sched_dispatch_arm(thread_t *thread, uint32_t origin_cpu,
 	uint32_t *out_target_cpu, uint64_t *out_initial_generation);
-void qemu_test_sched_dispatch_kick(thread_t *thread, uint32_t target_cpu);
-void qemu_test_sched_dispatch_disarm(thread_t *thread, uint32_t target_cpu);
+void integration_test_sched_dispatch_kick(thread_t *thread, uint32_t target_cpu);
+void integration_test_sched_dispatch_disarm(thread_t *thread, uint32_t target_cpu);
 #endif
 void sched_dump_thread(thread_t *thread);
 void sched_dump(void);
