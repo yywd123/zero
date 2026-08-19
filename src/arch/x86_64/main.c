@@ -21,7 +21,6 @@
 #include <mm/kmalloc.h>
 
 #include <drv/pci.h>
-#include <drv/platform.h>
 #include <drv/hpet.h>
 
 #include <utils/memutils.h>
@@ -166,7 +165,6 @@ restore_interrupts:
 	paging_init_smp();
 
 	pci_bus_init();
-	platform_bus_init();
 
 	uacpi_status acpi_status = acpi_load_namespace();
 	if(uacpi_unlikely_error(acpi_status))

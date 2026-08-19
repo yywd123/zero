@@ -22,7 +22,6 @@ int device_init(device_t *dev, const char *name, bus_t *bus) {
 	dev->nr_resources = 0;
 	dev->irq = 0;
 	dev->irq_valid = false;
-
 	list_init(&dev->bus_node);
 	list_init(&dev->class_node);
 	list_init(&dev->sibling);
@@ -37,37 +36,6 @@ void device_deinit(device_t *dev) {
 	dev->resources = NULL;
 	dev->nr_resources = 0;
 	dev->name = NULL;
-}
-
-static void dump_device(device_t *dev, int depth, bool last) {
-	for(int i = 0; i < depth; i++)
-		if(i != depth - 1) {
-			printk("  │  ");
-		} else if(last) {
-			printk("  └─ ");
-		} else {
-			printk("  ├─ ");
-		}
-
-	printk("%s [%s]", dev->name, dev->bus ? dev->bus->name : "?");
-	if(dev->dump_bus_details) dev->dump_bus_details(dev);
-	if(dev->dump_firmware_details) dev->dump_firmware_details(dev);
-
-	if(dev->nr_resources > 0) printk(" nr_resources=%d", dev->nr_resources);
-
-	printk("\n");
-
-	list_node_t *pos;
-	int i = 0, n = list_length(&dev->children);
-	list_for_each(pos, &dev->children) {
-		device_t *child = container_of(pos, device_t, sibling);
-		dump_device(child, depth + 1, ++i == n);
-	}
-}
-
-void device_dump_tree(device_t *root) {
-	printk("device tree:\n");
-	if (root) dump_device(root, 0, true);
 }
 
 #ifdef ZERO_HOST_TEST

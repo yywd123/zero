@@ -4,15 +4,9 @@
 #include <uacpi/namespace.h>
 #include <uacpi/utilities.h>
 #include <uacpi/uacpi.h>
-#include <uacpi/resources.h>
-
 #include <kernel/log.h>
 #include <kernel/device.h>
-#include <drv/platform.h>
 #include <drv/pci.h>
-
-#include <mm/kmalloc.h>
-#include <kernel/device_resource.h>
 
 #include <utils/list.h>
 #include <utils/memutils.h>
@@ -21,8 +15,6 @@
 
 #define MAX_ANCESTOR_DEPTH 128
 #define MAX_BUS_DEPTH 32
-#define ACPI_DEVICE_RESOURCE_METADATA_MAX_BYTES 1024U
-
 struct acpi_visit_ctx {
 	device_t *ancestor_stack[MAX_ANCESTOR_DEPTH];
 	uacpi_namespace_node *ancestor_nodes[MAX_ANCESTOR_DEPTH];
@@ -31,10 +23,8 @@ struct acpi_visit_ctx {
 	int pci_bus_stack[MAX_BUS_DEPTH];
 	int pci_bus_sp;
 	bool provides_pci_bus[MAX_ANCESTOR_DEPTH];
-	device_t *acpi_root;
 };
 
-device_t *g_acpi_root_device;
 static uintptr_t g_acpi_rsdp_physical;
 
 #define ACPI_RSDP_V1_SIZE 20
@@ -203,51 +193,6 @@ bool acpi_pci_adr_context_valid(bool parent_provides_pci_bus,
 		&& direct_parent_matches;
 }
 
-static void acpi_dump_id(const char *label, const uacpi_id_string *id) {
-	if(!id || !id->value || id->size == 0) return;
-	size_t length = id->size - 1;
-	if(length > 255) {
-		printk(" %s=<invalid-length:%lu>", label, length);
-		return;
-	}
-	printk(" %s=%.*s", label, (int)length, id->value);
-}
-
-static void acpi_dump_device_details(const device_t *dev) {
-	if(!dev->acpi_node) return;
-	uacpi_namespace_node_info *info = NULL;
-	if(uacpi_get_namespace_node_info(dev->acpi_node, &info)
-			!= UACPI_STATUS_OK)
-		return;
-	if(info->flags & UACPI_NS_NODE_INFO_HAS_HID)
-		acpi_dump_id("hid", &info->hid);
-	if(info->flags & UACPI_NS_NODE_INFO_HAS_CID && info->cid.num_ids) {
-		printk(" cid=[");
-		for(size_t i = 0; i < info->cid.num_ids; i++) {
-			if(i != 0) printk(",");
-			const uacpi_id_string *id = &info->cid.ids[i];
-			if(!id->value || id->size == 0) continue;
-			size_t length = id->size - 1;
-			if(length <= 255)
-				printk("%.*s", (int)length, id->value);
-			else
-				printk("<invalid-length:%lu>", length);
-		}
-		printk("]");
-	}
-	uacpi_free_namespace_node_info(info);
-}
-
-static void acpi_attach_node(device_t *dev, uacpi_namespace_node *node) {
-	dev->acpi_node = node;
-	dev->dump_firmware_details = acpi_dump_device_details;
-}
-
-static device_t *current_parent(struct acpi_visit_ctx *ctx) {
-	if(ctx->ancestor_sp > 0) return ctx->ancestor_stack[ctx->ancestor_sp - 1];
-	return ctx->acpi_root;
-}
-
 static int current_bus(struct acpi_visit_ctx *ctx) {
 	if(ctx->pci_bus_sp > 0) return ctx->pci_bus_stack[ctx->pci_bus_sp - 1];
 	return 0;
@@ -287,13 +232,6 @@ static bool direct_parent_provides_pci_bus(struct acpi_visit_ctx *ctx,
 		uacpi_namespace_node_parent(node) == ctx->ancestor_nodes[parent_index]);
 }
 
-static platform_device_t *register_platform_device(
-		const char *path, device_t *parent) {
-	platform_device_t *plat = platform_device_register(path, parent);
-	if(!plat) panic("acpi: OOM registering platform device %s", path);
-	return plat;
-}
-
 static bool pnp_id_equal(const uacpi_id_string *candidate, const char *id) {
 	if(!candidate || !candidate->value || !id) return false;
 	size_t id_size = strlen(id) + 1;
@@ -319,171 +257,10 @@ static bool is_pci_root_bridge(uacpi_namespace_node_info *info) {
 	return has_pnp_id(info, "PNP0A03") || has_pnp_id(info, "PNP0A08");
 }
 
-struct acpi_crs_count_ctx {
-	size_t nr_mem_io;
-};
-
-static bool acpi_resource_get_range(uacpi_resource *res,
-		resource_type_t *out_type, uintptr_t *out_start, uintptr_t *out_end) {
-	uacpi_u64 start;
-	uacpi_u64 length;
-	resource_type_t type;
-
-	switch(res->type) {
-	case UACPI_RESOURCE_TYPE_IO:
-		type = RESOURCE_IO;
-		start = res->io.minimum;
-		length = res->io.length;
-		break;
-	case UACPI_RESOURCE_TYPE_FIXED_IO:
-		type = RESOURCE_IO;
-		start = res->fixed_io.address;
-		length = res->fixed_io.length;
-		break;
-	case UACPI_RESOURCE_TYPE_FIXED_MEMORY32:
-		type = RESOURCE_MEM;
-		start = res->fixed_memory32.address;
-		length = res->fixed_memory32.length;
-		break;
-	case UACPI_RESOURCE_TYPE_ADDRESS16:
-		if(res->address16.common.direction != UACPI_CONSUMER
-				|| (res->address16.common.type != UACPI_RANGE_IO
-					&& res->address16.common.type != UACPI_RANGE_MEMORY))
-			return false;
-		type = res->address16.common.type == UACPI_RANGE_IO
-			? RESOURCE_IO : RESOURCE_MEM;
-		start = res->address16.minimum;
-		length = res->address16.address_length;
-		break;
-	case UACPI_RESOURCE_TYPE_ADDRESS32:
-		if(res->address32.common.direction != UACPI_CONSUMER
-				|| (res->address32.common.type != UACPI_RANGE_IO
-					&& res->address32.common.type != UACPI_RANGE_MEMORY))
-			return false;
-		type = res->address32.common.type == UACPI_RANGE_IO
-			? RESOURCE_IO : RESOURCE_MEM;
-		start = res->address32.minimum;
-		length = res->address32.address_length;
-		break;
-	case UACPI_RESOURCE_TYPE_ADDRESS64:
-		if(res->address64.common.direction != UACPI_CONSUMER
-				|| (res->address64.common.type != UACPI_RANGE_IO
-					&& res->address64.common.type != UACPI_RANGE_MEMORY))
-			return false;
-		type = res->address64.common.type == UACPI_RANGE_IO
-			? RESOURCE_IO : RESOURCE_MEM;
-		start = res->address64.minimum;
-		length = res->address64.address_length;
-		break;
-	default:
-		return false;
-	}
-
-	if(length == 0 || start > UINTPTR_MAX
-			|| length - 1 > UINTPTR_MAX - (uintptr_t)start)
-		return false;
-
-	*out_type = type;
-	*out_start = (uintptr_t)start;
-	*out_end = (uintptr_t)start + (uintptr_t)length - 1;
-	return true;
-}
-
-static uacpi_iteration_decision acpi_crs_count_cb(void *user, uacpi_resource *res) {
-	struct acpi_crs_count_ctx *ctx = user;
-	resource_type_t type;
-	uintptr_t start;
-	uintptr_t end;
-	if(acpi_resource_get_range(res, &type, &start, &end)) {
-		if(ctx->nr_mem_io != SIZE_MAX) ctx->nr_mem_io++;
-	}
-
-	return UACPI_ITERATION_DECISION_CONTINUE;
-}
-
-struct acpi_crs_fill_ctx {
-	device_t *dev;
-	size_t idx;
-	size_t capacity;
-};
-
-static uacpi_iteration_decision acpi_crs_fill_cb(void *user, uacpi_resource *res) {
-	struct acpi_crs_fill_ctx *ctx = user;
-	resource_type_t type;
-	uintptr_t start;
-	uintptr_t end;
-	if(acpi_resource_get_range(res, &type, &start, &end)) {
-		if(ctx->idx >= ctx->capacity)
-			panic("acpi: _CRS changed while populating device %s",
-				ctx->dev->name);
-		resource_t *r = &ctx->dev->resources[ctx->idx++];
-		r->type = type;
-		r->start = start;
-		r->end = end;
-		return UACPI_ITERATION_DECISION_CONTINUE;
-	}
-
-	switch (res->type) {
-	case UACPI_RESOURCE_TYPE_IRQ:
-		if (res->irq.num_irqs > 0) {
-			ctx->dev->irq = res->irq.irqs[0];
-			ctx->dev->irq_valid = true;
-		}
-		break;
-	case UACPI_RESOURCE_TYPE_EXTENDED_IRQ:
-		if (res->extended_irq.num_irqs > 0) {
-			ctx->dev->irq = res->extended_irq.irqs[0];
-			ctx->dev->irq_valid = true;
-		}
-		break;
-	default:
-		break;
-	}
-
-	return UACPI_ITERATION_DECISION_CONTINUE;
-}
-
-static void acpi_platform_dev_populate_resources(device_t *dev) {
-	if (!dev->acpi_node) return;
-
-	uacpi_resources *resources;
-	if (uacpi_unlikely_error(uacpi_get_current_resources(dev->acpi_node, &resources)))
-		return;
-
-	struct acpi_crs_count_ctx count_ctx = {0};
-	uacpi_for_each_resource(resources, acpi_crs_count_cb, &count_ctx);
-
-	if(count_ctx.nr_mem_io
-			> ACPI_DEVICE_RESOURCE_METADATA_MAX_BYTES / sizeof(resource_t)
-			|| count_ctx.nr_mem_io > INT32_MAX) {
-		uacpi_free_resources(resources);
-		panic("acpi: too many resources for device %s: %lu",
-			dev->name, count_ctx.nr_mem_io);
-	}
-	if(count_ctx.nr_mem_io > 0) {
-		dev->resources = kmalloc(count_ctx.nr_mem_io * sizeof(resource_t), 0);
-		if(!dev->resources) {
-			uacpi_free_resources(resources);
-			panic("acpi: OOM allocating resources for device %s", dev->name);
-		}
-	}
-	dev->nr_resources = count_ctx.nr_mem_io;
-
-	struct acpi_crs_fill_ctx fill_ctx = {
-		.dev = dev,
-		.idx = 0,
-		.capacity = count_ctx.nr_mem_io,
-	};
-	uacpi_for_each_resource(resources, acpi_crs_fill_cb, &fill_ctx);
-
-	uacpi_free_resources(resources);
-}
-
 static uacpi_iteration_decision discoder_cb_descending(void *user, uacpi_namespace_node *node, uacpi_u32 depth) {
 	(void)depth;
 
 	struct acpi_visit_ctx *ctx = user;
-	device_t *parent = current_parent(ctx);
 
 	uacpi_namespace_node_info *info = NULL;
 	uacpi_status ret = uacpi_get_namespace_node_info(node, &info);
@@ -504,17 +281,10 @@ static uacpi_iteration_decision discoder_cb_descending(void *user, uacpi_namespa
 		return UACPI_ITERATION_DECISION_NEXT_PEER;
 	}
 
-	const uacpi_char *path = uacpi_namespace_node_generate_absolute_path(node);
-	if(!path) panic("acpi: OOM generating namespace path");
-
 	bool bus_changed = false;
 	uacpi_iteration_decision decision = UACPI_ITERATION_DECISION_CONTINUE;
 
 	if(is_pci_root_bridge(info)) {
-		platform_device_t *plat = register_platform_device(path, parent);
-		acpi_attach_node(&plat->meta, node);
-		acpi_platform_dev_populate_resources(&plat->meta);
-
 		uacpi_u64 value;
 		uint16_t segment = 0;
 		uint8_t bus = 0;
@@ -533,12 +303,12 @@ static uacpi_iteration_decision discoder_cb_descending(void *user, uacpi_namespa
 		push_pci_bus(ctx, segment, bus);
 		bus_changed = true;
 
-		int nr_devices = pci_enumerate_bus(&plat->meta, segment, bus);
+		int nr_devices = pci_enumerate_bus(NULL, segment, bus);
 		if(nr_devices < 0)
 			panic("acpi: PCI enumeration failed for %u:%u: %d",
 				segment, bus, nr_devices);
 
-		push_ancestor(ctx, node, &plat->meta, bus_changed);
+		push_ancestor(ctx, node, NULL, bus_changed);
 
 	} else if((info->flags & UACPI_NS_NODE_INFO_HAS_ADR)
 			&& direct_parent_provides_pci_bus(ctx, node)) {
@@ -546,7 +316,7 @@ static uacpi_iteration_decision discoder_cb_descending(void *user, uacpi_namespa
 		uint8_t dev_nr;
 		uint8_t func_nr;
 		if(!acpi_pci_adr_decode(adr, &dev_nr, &func_nr)) {
-			printk("acpi: skipping invalid PCI _ADR 0x%lx for %s\n", adr, path);
+			printk("acpi: skipping invalid PCI _ADR 0x%lx\n", adr);
 			decision = UACPI_ITERATION_DECISION_NEXT_PEER;
 			goto next_peer;
 		}
@@ -555,7 +325,7 @@ static uacpi_iteration_decision discoder_cb_descending(void *user, uacpi_namespa
 
 		pci_device_t *pci_dev = pci_find_device(segment, bus_nr, dev_nr, func_nr);
 		if(pci_dev) {
-			acpi_attach_node(&pci_dev->meta, node);
+			pci_dev->meta.acpi_node = node;
 
 			if(PCI_HEADER_TYPE(pci_dev->header_type) == PCI_HEADER_TYPE_BRIDGE) {
 				if(!pci_dev->bridge_bus_valid)
@@ -577,28 +347,20 @@ static uacpi_iteration_decision discoder_cb_descending(void *user, uacpi_namespa
 			}
 			push_ancestor(ctx, node, &pci_dev->meta, bus_changed);
 		} else {
-			platform_device_t *plat = register_platform_device(path, parent);
-			acpi_attach_node(&plat->meta, node);
-			acpi_platform_dev_populate_resources(&plat->meta);
-			push_ancestor(ctx, node, &plat->meta, false);
-			// debug_msg("acpi: PCI device %s (%02x:%02x.%x) unclaimed -> platform",
+			push_ancestor(ctx, node, NULL, false);
+			// debug_msg("acpi: PCI device (%02x:%02x.%x) unresolved",
 			// 					path,
 			// 					bus_nr,
 			// 					dev_nr,
 			// 					func_nr);
 		}
 	} else {
-		platform_device_t *plat = register_platform_device(path, parent);
-		acpi_attach_node(&plat->meta, node);
-		acpi_platform_dev_populate_resources(&plat->meta);
-		push_ancestor(ctx, node, &plat->meta, false);
-		// debug_msg("acpi: platform device %s", path);
+		push_ancestor(ctx, node, NULL, false);
 	}
 
 
 next_peer:
 	uacpi_free_namespace_node_info(info);
-	uacpi_free_absolute_path(path);
 
 	return decision;
 }
@@ -683,13 +445,8 @@ uacpi_status acpi_load_namespace() {
 }
 
 void acpi_discover_devices() {
-	platform_device_t *root = platform_device_register("\\_SB", NULL);
-	if(!root) panic("acpi: OOM registering namespace root");
-	g_acpi_root_device = &root->meta;
-
 	struct acpi_visit_ctx ctx;
 	memset(&ctx, 0, sizeof(ctx));
-	ctx.acpi_root = g_acpi_root_device;
 
 	uacpi_status ret = uacpi_namespace_for_each_child(uacpi_namespace_root(),
 															 discoder_cb_descending,
@@ -702,8 +459,4 @@ void acpi_discover_devices() {
 	dmar_runtime_pci_ready();
 
 	printk("acpi: discovery complete\n");
-}
-
-void acpi_dump_device_tree(void) {
-	device_dump_tree(g_acpi_root_device);
 }

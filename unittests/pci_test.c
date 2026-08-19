@@ -1,5 +1,16 @@
 #include <drv/pci.h>
 
+static uint32_t device_bus_detail_calls;
+static uint32_t device_firmware_detail_calls;
+
+static void device_bus_detail_probe(const device_t *dev) {
+	if(dev) device_bus_detail_calls++;
+}
+
+static void device_firmware_detail_probe(const device_t *dev) {
+	if(dev) device_firmware_detail_calls++;
+}
+
 #include <utils/memutils.h>
 
 #include "test.h"
@@ -20,17 +31,6 @@ typedef struct pci_probe_test_state {
 } pci_probe_test_state_t;
 
 static pci_probe_test_state_t pci_probe_state;
-static uint32_t device_bus_detail_calls;
-static uint32_t device_firmware_detail_calls;
-
-static void device_bus_detail_probe(const device_t *dev) {
-	if(dev) device_bus_detail_calls++;
-}
-
-static void device_firmware_detail_probe(const device_t *dev) {
-	if(dev) device_firmware_detail_calls++;
-}
-
 static uint32_t pci_probe_test_read(uint16_t segment, uint8_t bus, uint8_t dev,
 		uint8_t func, uint16_t offset, int width) {
 	(void)segment;

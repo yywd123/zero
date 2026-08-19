@@ -13,10 +13,7 @@ uint64_t acpi_rsdp_physical(void);
 /* Validate signature, revision, declared length and both ACPI checksums. */
 int acpi_validate_rsdp(const struct acpi_rsdp *rsdp, size_t mapped_size);
 
-extern device_t *g_acpi_root_device;
-
 void acpi_discover_devices(void);
-void acpi_dump_device_tree(void);
 
 /* 验证 MADT 总长度和每个通用 entry 边界后逐项调用 callback。 */
 int acpi_madt_for_each(const struct acpi_madt *madt,

@@ -1,7 +1,8 @@
 #include <drv/pci.h>
 
-#include <mm/kmalloc.h>
 #include <kernel/device_resource.h>
+
+#include <mm/kmalloc.h>
 
 #include <utils/debug.h>
 #include <utils/memutils.h>
@@ -158,14 +159,6 @@ bool pci_topology_is_descendant(const pci_device_t *target,
 		parent = parent->parent;
 	}
 	return false;
-}
-
-static void pci_dump_device_details(const device_t *dev) {
-	const pci_device_t *pci = container_of(dev, pci_device_t, meta);
-	printk(" %04x:%02x:%02x.%x %04x:%04x", pci->segment, pci->bus,
-		pci->dev, pci->func, pci->vendor_id, pci->device_id);
-	if(PCI_HEADER_TYPE(pci->header_type) == PCI_HEADER_TYPE_BRIDGE)
-		printk(" BRIDGE");
 }
 
 static uint8_t pci_device_bar_count(const pci_device_t *dev) {
@@ -384,7 +377,6 @@ static int pci_enumerate_bus_inner(device_t *parent, uint16_t segment,
 				return -ENOMEM;
 			}
 			pci_dev->meta.parent = parent;
-			pci_dev->meta.dump_bus_details = pci_dump_device_details;
 
 			struct {
 				uintptr_t addr;
@@ -429,7 +421,7 @@ static int pci_enumerate_bus_inner(device_t *parent, uint16_t segment,
 			pci_dev->meta.irq_valid = pci_dev->irq_pin != 0
 				&& pci_dev->irq_line != 0xff;
 			list_append(&g_pci_bus.devices, &pci_dev->meta.bus_node);
-			list_append(&parent->children, &pci_dev->meta.sibling);
+			if(parent) list_append(&parent->children, &pci_dev->meta.sibling);
 			nr_devices++;
 
 			if(PCI_HEADER_TYPE(pci_dev->header_type) == PCI_HEADER_TYPE_BRIDGE) {
