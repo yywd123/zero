@@ -258,7 +258,7 @@ int dmar_resolve_requester(const dmar_topology_t *topology,
 
 	bool pci_parent = false;
 	for(size_t i = 0; i < pci->count; i++)
-		if(pci->devices[i] && target->meta.parent == &pci->devices[i]->meta) {
+		if(pci->devices[i] && target->parent_bridge == pci->devices[i]) {
 			pci_parent = true;
 			break;
 		}

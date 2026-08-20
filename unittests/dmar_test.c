@@ -385,7 +385,7 @@ bool dmar_test(void) {
 		.segment = 0, .bus = 1, .dev = 3, .func = 0,
 		.header_type = PCI_HEADER_TYPE_NORMAL,
 	};
-	child.meta.parent = &bridge.meta;
+	child.parent_bridge = &bridge;
 	pci_topology_path_element_t child_path[] = {{2, 0}, {3, 0}};
 	pci_topology_view_t bridged = {
 		.devices = {&bridge, &child},

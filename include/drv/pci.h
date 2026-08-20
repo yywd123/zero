@@ -1,6 +1,6 @@
 #pragma once
 
-#include <kernel/device.h>
+#include <utils/list.h>
 
 #define PCI_VENDOR_INVALID 0xffff
 
@@ -45,8 +45,6 @@
 #define PCI_CLASS_BRIDGE_HOST 0x0600
 #define PCI_CLASS_BRIDGE_PCI 0x0604
 
-extern bus_t g_pci_bus;
-
 typedef struct pci_bar_info {
 	uintptr_t addr;
 	uintptr_t size;
@@ -54,7 +52,8 @@ typedef struct pci_bar_info {
 } pci_bar_info_t;
 
 typedef struct pci_device {
-	device_t meta;
+	list_node_t list_node;
+	struct pci_device *parent_bridge;
 	uint16_t segment;
 	uint8_t bus;
 	uint8_t dev;
@@ -140,7 +139,7 @@ size_t pci_config_space_size(uint16_t segment, uint8_t bus);
 void pci_bus_init(void);
 void pci_print_device(pci_device_t *dev);
 
-int pci_enumerate_bus(device_t *parent, uint16_t segment, uint8_t bus);
+int pci_enumerate_bus(pci_device_t *parent_bridge, uint16_t segment, uint8_t bus);
 pci_device_t *pci_find_device(uint16_t segment, uint8_t bus, uint8_t dev,
 	uint8_t func);
 

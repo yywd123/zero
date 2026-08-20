@@ -14,6 +14,8 @@ void pci_probe_set_test_backend(const pci_probe_test_backend_t *backend) {
 }
 #endif
 
+static list_node_t g_pci_devices;
+
 bool pci_requester_id_checked(uint8_t bus, uint8_t dev, uint8_t func,
 		uint16_t *out_requester_id) {
 	if(!out_requester_id || dev > 31 || func > 7) return false;
@@ -91,10 +93,10 @@ int pci_topology_snapshot(pci_topology_view_t *view) {
 	if(!view) return -EINVAL;
 	memset(view, 0, sizeof(*view));
 	list_node_t *node;
-	list_for_each(node, &g_pci_bus.devices) {
+	list_for_each(node, &g_pci_devices) {
 		if(view->count == PCI_TOPOLOGY_MAX_DEVICES) return -EOVERFLOW;
 		view->devices[view->count++] = container_of(node, pci_device_t,
-			meta.bus_node);
+			list_node);
 	}
 	return pci_topology_validate(view);
 }
@@ -149,10 +151,10 @@ bool pci_topology_has_sibling_function(const pci_topology_view_t *view,
 bool pci_topology_is_descendant(const pci_device_t *target,
 		const pci_device_t *bridge) {
 	if(!target || !bridge || target == bridge) return false;
-	const device_t *parent = target->meta.parent;
+	const pci_device_t *parent = target->parent_bridge;
 	for(size_t depth = 0; parent && depth < 256; depth++) {
-		if(parent == &bridge->meta) return true;
-		parent = parent->parent;
+		if(parent == bridge) return true;
+		parent = parent->parent_bridge;
 	}
 	return false;
 }
@@ -305,16 +307,13 @@ bool pci_device_probe_bar_info(pci_device_t *dev, uint8_t idx,
 	return valid;
 }
 
-bus_t g_pci_bus = {
-};
-
 struct pci_enumeration_context {
 	bool visited[256];
 };
 
-static int pci_enumerate_bus_inner(device_t *parent, uint16_t segment,
+static int pci_enumerate_bus_inner(pci_device_t *parent_bridge, uint16_t segment,
 		uint8_t bus, struct pci_enumeration_context *context) {
-	if(!parent || !pci_config_available(segment, bus)) return -ENODEV;
+	if(!pci_config_available(segment, bus)) return -ENODEV;
 	if(context->visited[bus]) {
 		debug_msg("pci: segment %u bus %u is reachable more than once\n",
 			segment, bus);
@@ -364,9 +363,9 @@ static int pci_enumerate_bus_inner(device_t *parent, uint16_t segment,
 			pci_dev->irq_pin = pci_read_config_segment(
 				segment, bus, dev, func, PCI_CONFIG_INTR_PIN, 1);
 
-			pci_dev->meta.parent = parent;
-			list_init(&pci_dev->meta.bus_node);
-			list_append(&g_pci_bus.devices, &pci_dev->meta.bus_node);
+			pci_dev->parent_bridge = parent_bridge;
+			list_init(&pci_dev->list_node);
+			list_append(&g_pci_devices, &pci_dev->list_node);
 			nr_devices++;
 
 			if(PCI_HEADER_TYPE(pci_dev->header_type) == PCI_HEADER_TYPE_BRIDGE) {
@@ -388,7 +387,7 @@ static int pci_enumerate_bus_inner(device_t *parent, uint16_t segment,
 				pci_dev->bridge_subordinate_bus = subordinate_bus;
 				pci_dev->bridge_bus_valid = true;
 				int child_count = pci_enumerate_bus_inner(
-					&pci_dev->meta, segment, secondary_bus, context);
+					pci_dev, segment, secondary_bus, context);
 				if(child_count < 0) return child_count;
 				nr_devices += child_count;
 			}
@@ -400,21 +399,21 @@ static int pci_enumerate_bus_inner(device_t *parent, uint16_t segment,
 	return nr_devices;
 }
 
-int pci_enumerate_bus(device_t *parent, uint16_t segment, uint8_t bus) {
+int pci_enumerate_bus(pci_device_t *parent_bridge, uint16_t segment, uint8_t bus) {
 	struct pci_enumeration_context context = {0};
-	return pci_enumerate_bus_inner(parent, segment, bus, &context);
+	return pci_enumerate_bus_inner(parent_bridge, segment, bus, &context);
 }
 
 void pci_bus_init(void) {
-	list_init(&g_pci_bus.devices);
+	list_init(&g_pci_devices);
 	pci_config_access_init_arch();
 }
 
 pci_device_t *pci_find_device(uint16_t segment, uint8_t bus, uint8_t dev,
 		uint8_t func) {
 	list_node_t *pos;
-	list_for_each(pos, &g_pci_bus.devices) {
-		pci_device_t *pci_dev = container_of(pos, pci_device_t, meta.bus_node);
+	list_for_each(pos, &g_pci_devices) {
+		pci_device_t *pci_dev = container_of(pos, pci_device_t, list_node);
 		if(pci_dev->segment == segment && pci_dev->bus == bus
 				&& pci_dev->dev == dev && pci_dev->func == func)
 			return pci_dev;

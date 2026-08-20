@@ -141,11 +141,12 @@ static void boot_dump_print_cpu(void) {
 static void boot_dump_print_pci(void) {
 	uint32_t total = 0;
 	uint32_t emitted = 0;
-	list_node_t *node = NULL;
-	list_for_each(node, &g_pci_bus.devices) {
+	pci_topology_view_t view;
+	if(pci_topology_snapshot(&view) != 0) return;
+	for(size_t i = 0; i < view.count; i++) {
 		total++;
 		if(emitted >= BOOT_DUMP_PCI_LIMIT) continue;
-		pci_device_t *device = container_of(node, pci_device_t, meta.bus_node);
+		pci_device_t *device = (pci_device_t *)view.devices[i];
 		printk("boot_dump.v1 guest.pci index=%u bdf=%04x:%02x:%02x.%x "
 			"vendor=%04x device=%04x class=%02x%02x prog_if=%02x "
 			"revision=%02x irq_line=%u irq_pin=%u\n", emitted,

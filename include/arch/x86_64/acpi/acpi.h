@@ -1,6 +1,5 @@
 #pragma once
 
-#include <kernel/device.h>
 #include <uacpi/acpi.h>
 
 typedef int (*acpi_madt_entry_callback_t)(

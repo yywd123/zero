@@ -5,7 +5,6 @@
 #include <uacpi/utilities.h>
 #include <uacpi/uacpi.h>
 #include <kernel/log.h>
-#include <kernel/device.h>
 #include <drv/pci.h>
 
 #include <utils/list.h>
@@ -16,7 +15,6 @@
 #define MAX_ANCESTOR_DEPTH 128
 #define MAX_BUS_DEPTH 32
 struct acpi_visit_ctx {
-	device_t *ancestor_stack[MAX_ANCESTOR_DEPTH];
 	uacpi_namespace_node *ancestor_nodes[MAX_ANCESTOR_DEPTH];
 	int ancestor_sp;
 	uint16_t pci_segment_stack[MAX_BUS_DEPTH];
@@ -214,10 +212,9 @@ static void push_pci_bus(struct acpi_visit_ctx *ctx, uint16_t segment,
 }
 
 static void push_ancestor(struct acpi_visit_ctx *ctx,
-		uacpi_namespace_node *node, device_t *dev, bool provides_pci_bus) {
+		uacpi_namespace_node *node, bool provides_pci_bus) {
 	if(ctx->ancestor_sp >= MAX_ANCESTOR_DEPTH)
 		panic("acpi: device nesting exceeds %d", MAX_ANCESTOR_DEPTH);
-	ctx->ancestor_stack[ctx->ancestor_sp] = dev;
 	ctx->ancestor_nodes[ctx->ancestor_sp] = node;
 	ctx->provides_pci_bus[ctx->ancestor_sp] = provides_pci_bus;
 	ctx->ancestor_sp++;
@@ -308,7 +305,7 @@ static uacpi_iteration_decision discoder_cb_descending(void *user, uacpi_namespa
 			panic("acpi: PCI enumeration failed for %u:%u: %d",
 				segment, bus, nr_devices);
 
-		push_ancestor(ctx, node, NULL, bus_changed);
+		push_ancestor(ctx, node, bus_changed);
 
 	} else if((info->flags & UACPI_NS_NODE_INFO_HAS_ADR)
 			&& direct_parent_provides_pci_bus(ctx, node)) {
@@ -343,9 +340,9 @@ static uacpi_iteration_decision discoder_cb_descending(void *user, uacpi_namespa
 				// 					dev_nr,
 				// 					func_nr);
 			}
-			push_ancestor(ctx, node, &pci_dev->meta, bus_changed);
+			push_ancestor(ctx, node, bus_changed);
 		} else {
-			push_ancestor(ctx, node, NULL, false);
+			push_ancestor(ctx, node, false);
 			// debug_msg("acpi: PCI device (%02x:%02x.%x) unresolved",
 			// 					path,
 			// 					bus_nr,
@@ -353,7 +350,7 @@ static uacpi_iteration_decision discoder_cb_descending(void *user, uacpi_namespa
 			// 					func_nr);
 		}
 	} else {
-		push_ancestor(ctx, node, NULL, false);
+		push_ancestor(ctx, node, false);
 	}
 
 
