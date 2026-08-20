@@ -254,7 +254,8 @@ static bool is_pci_root_bridge(uacpi_namespace_node_info *info) {
 	return has_pnp_id(info, "PNP0A03") || has_pnp_id(info, "PNP0A08");
 }
 
-static uacpi_iteration_decision discoder_cb_descending(void *user, uacpi_namespace_node *node, uacpi_u32 depth) {
+static uacpi_iteration_decision discover_cb_descending(void *user,
+		uacpi_namespace_node *node, uacpi_u32 depth) {
 	(void)depth;
 
 	struct acpi_visit_ctx *ctx = user;
@@ -263,8 +264,7 @@ static uacpi_iteration_decision discoder_cb_descending(void *user, uacpi_namespa
 	uacpi_status ret = uacpi_get_namespace_node_info(node, &info);
 	if(uacpi_unlikely_error(ret)) return UACPI_ITERATION_DECISION_NEXT_PEER;
 
-	/* _STA absent means present/enabled/functioning. Evaluation errors are not
-	 * absence and must not publish a device with unknown firmware state. */
+	/* Missing _STA means present/enabled/functioning; evaluation errors are not. */
 	uacpi_u64 sta = 0x0f;
 	ret = uacpi_eval_simple_integer(node, "_STA", &sta);
 	if(ret != UACPI_STATUS_OK && ret != UACPI_STATUS_NOT_FOUND) {
@@ -439,12 +439,12 @@ uacpi_status acpi_load_namespace() {
 	return ret;
 }
 
-void acpi_discover_devices() {
+void acpi_discover_pci_topology() {
 	struct acpi_visit_ctx ctx;
 	memset(&ctx, 0, sizeof(ctx));
 
 	uacpi_status ret = uacpi_namespace_for_each_child(uacpi_namespace_root(),
-															 discoder_cb_descending,
+										 discover_cb_descending,
 																 discover_cb_ascending,
 																 UACPI_OBJECT_DEVICE_BIT,
 															 UACPI_MAX_DEPTH_ANY,

@@ -12,7 +12,7 @@ uint64_t acpi_rsdp_physical(void);
 /* Validate signature, revision, declared length and both ACPI checksums. */
 int acpi_validate_rsdp(const struct acpi_rsdp *rsdp, size_t mapped_size);
 
-void acpi_discover_devices(void);
+void acpi_discover_pci_topology(void);
 
 /* 验证 MADT 总长度和每个通用 entry 边界后逐项调用 callback。 */
 int acpi_madt_for_each(const struct acpi_madt *madt,
@@ -39,7 +39,7 @@ int acpi_madt_route_isa_irq(const struct acpi_interrupt_topology *topology,
 int acpi_madt_route_sci_irq(const struct acpi_interrupt_topology *topology,
 	uint8_t source, uint32_t *gsi, uint16_t *flags);
 
-/* _STA: present + enabled + functioning are required for publication. */
+/* _STA: only present, enabled, functioning firmware nodes are traversed. */
 bool acpi_device_sta_enabled(uint64_t sta);
 
 /* PCI _ADR 只允许 device bits 20:16 和 function bits 2:0。 */
