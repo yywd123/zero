@@ -57,7 +57,7 @@ higher_half_trampoline()          [src/arch/x86_64/boot/efi/entry.c]
            ├── paging_init_smp()   注册 TLB shootdown 中断向量
            ├── pci_bus_init()      PCI 总线枚举
            ├── acpi_load_namespace()  uACPI namespace；任一步失败均终止启动
-           ├── acpi_discover_devices()
+           ├── acpi_discover_pci_topology()
            ├── sched_init()        注册调度器中断向量
            ├── syscall_init()      注册 syscall 向量
            ├── sched_init_cpu()    BSP 调度器初始化

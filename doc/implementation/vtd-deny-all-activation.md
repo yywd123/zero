@@ -31,7 +31,7 @@ Fault-event preflight必须读取这些原始寄存器并exact匹配；否则在
 唯一production调用点位于：
 
 ```text
-acpi_discover_devices()
+acpi_discover_pci_topology()
     -> vtd_runtime_activate_deny_all()
     -> initial device-graph fact publication
     -> explicit kernel-foundation initialization
