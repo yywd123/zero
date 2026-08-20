@@ -20,10 +20,10 @@ struct acpi_ancestor_frame {
 };
 struct acpi_visit_ctx {
 	struct acpi_ancestor_frame ancestors[MAX_ANCESTOR_DEPTH];
-	int ancestor_sp;
+	int ancestor_depth;
 	uint16_t pci_segment_stack[MAX_BUS_DEPTH];
 	int pci_bus_stack[MAX_BUS_DEPTH];
-	int pci_bus_sp;
+	int pci_bus_depth;
 };
 
 static uintptr_t g_acpi_rsdp_physical;
@@ -195,42 +195,42 @@ bool acpi_pci_adr_context_valid(bool parent_provides_pci_bus,
 }
 
 static int current_bus(struct acpi_visit_ctx *ctx) {
-	if(ctx->pci_bus_sp > 0) return ctx->pci_bus_stack[ctx->pci_bus_sp - 1];
+	if(ctx->pci_bus_depth > 0) return ctx->pci_bus_stack[ctx->pci_bus_depth - 1];
 	return 0;
 }
 
 static uint16_t current_segment(struct acpi_visit_ctx *ctx) {
-	if(ctx->pci_bus_sp > 0)
-		return ctx->pci_segment_stack[ctx->pci_bus_sp - 1];
+	if(ctx->pci_bus_depth > 0)
+		return ctx->pci_segment_stack[ctx->pci_bus_depth - 1];
 	return 0;
 }
 
 static void push_pci_bus(struct acpi_visit_ctx *ctx, uint16_t segment,
 		uint8_t bus) {
-	if(ctx->pci_bus_sp >= MAX_BUS_DEPTH)
+	if(ctx->pci_bus_depth >= MAX_BUS_DEPTH)
 		panic("acpi: PCI bridge nesting exceeds %d", MAX_BUS_DEPTH);
-	ctx->pci_segment_stack[ctx->pci_bus_sp] = segment;
-	ctx->pci_bus_stack[ctx->pci_bus_sp] = bus;
-	ctx->pci_bus_sp++;
+	ctx->pci_segment_stack[ctx->pci_bus_depth] = segment;
+	ctx->pci_bus_stack[ctx->pci_bus_depth] = bus;
+	ctx->pci_bus_depth++;
 }
 
 static void push_ancestor(struct acpi_visit_ctx *ctx,
 		uacpi_namespace_node *node, bool provides_pci_bus) {
-	if(ctx->ancestor_sp >= MAX_ANCESTOR_DEPTH)
+	if(ctx->ancestor_depth >= MAX_ANCESTOR_DEPTH)
 		panic("acpi: device nesting exceeds %d", MAX_ANCESTOR_DEPTH);
-	ctx->ancestors[ctx->ancestor_sp] = (struct acpi_ancestor_frame) {
+	ctx->ancestors[ctx->ancestor_depth] = (struct acpi_ancestor_frame) {
 		.node = node,
 		.provides_pci_bus = provides_pci_bus,
 	};
-	ctx->ancestor_sp++;
+	ctx->ancestor_depth++;
 }
 
 static bool direct_parent_provides_pci_bus(struct acpi_visit_ctx *ctx,
 		uacpi_namespace_node *node) {
-	if(ctx->ancestor_sp <= 0) return false;
-	size_t parent_index = (size_t)ctx->ancestor_sp - 1;
+	if(ctx->ancestor_depth <= 0) return false;
+	size_t parent_index = (size_t)ctx->ancestor_depth - 1;
 	return acpi_pci_adr_context_valid(ctx->ancestors[parent_index].provides_pci_bus,
-		ctx->pci_bus_sp > 0,
+		ctx->pci_bus_depth > 0,
 		uacpi_namespace_node_parent(node) == ctx->ancestors[parent_index].node);
 }
 
@@ -371,12 +371,12 @@ discover_cb_ascending(void *user, uacpi_namespace_node *node, uacpi_u32 depth) {
 
 	struct acpi_visit_ctx *ctx = user;
 
-	if(ctx->ancestor_sp > 0
-			&& ctx->ancestors[ctx->ancestor_sp - 1].node == node) {
-		ctx->ancestor_sp--;
-		if(ctx->ancestors[ctx->ancestor_sp].provides_pci_bus
-				&& ctx->pci_bus_sp > 0)
-			ctx->pci_bus_sp--;
+	if(ctx->ancestor_depth > 0
+			&& ctx->ancestors[ctx->ancestor_depth - 1].node == node) {
+		ctx->ancestor_depth--;
+		if(ctx->ancestors[ctx->ancestor_depth].provides_pci_bus
+				&& ctx->pci_bus_depth > 0)
+			ctx->pci_bus_depth--;
 	}
 
 	return UACPI_ITERATION_DECISION_CONTINUE;
