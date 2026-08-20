@@ -164,7 +164,7 @@ restore_interrupts:
 		per_cpu->apic_id, 0, 0, 0);
 	paging_init_smp();
 
-	pci_bus_init();
+	pci_topology_init();
 
 	uacpi_status acpi_status = acpi_load_namespace();
 	if(uacpi_unlikely_error(acpi_status))

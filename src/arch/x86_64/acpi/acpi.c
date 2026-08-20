@@ -305,7 +305,7 @@ static uacpi_iteration_decision discover_cb_descending(void *user,
 		push_pci_bus(ctx, segment, bus);
 		bus_changed = true;
 
-		int nr_devices = pci_enumerate_bus(NULL, segment, bus);
+		int nr_devices = pci_enumerate_segment(NULL, segment, bus);
 		if(nr_devices < 0)
 			panic("acpi: PCI enumeration failed for %u:%u: %d",
 				segment, bus, nr_devices);

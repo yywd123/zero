@@ -136,10 +136,11 @@ void pci_write_config_segment(uint16_t segment, uint8_t bus, uint8_t dev,
 bool pci_config_available(uint16_t segment, uint8_t bus);
 size_t pci_config_space_size(uint16_t segment, uint8_t bus);
 
-void pci_bus_init(void);
+void pci_topology_init(void);
 void pci_print_device(pci_device_t *dev);
 
-int pci_enumerate_bus(pci_device_t *parent_bridge, uint16_t segment, uint8_t bus);
+int pci_enumerate_segment(pci_device_t *parent_bridge, uint16_t segment,
+	uint8_t bus);
 pci_device_t *pci_find_device(uint16_t segment, uint8_t bus, uint8_t dev,
 	uint8_t func);
 

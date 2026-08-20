@@ -399,12 +399,13 @@ static int pci_enumerate_bus_inner(pci_device_t *parent_bridge, uint16_t segment
 	return nr_devices;
 }
 
-int pci_enumerate_bus(pci_device_t *parent_bridge, uint16_t segment, uint8_t bus) {
+int pci_enumerate_segment(pci_device_t *parent_bridge, uint16_t segment,
+		uint8_t bus) {
 	struct pci_enumeration_context context = {0};
 	return pci_enumerate_bus_inner(parent_bridge, segment, bus, &context);
 }
 
-void pci_bus_init(void) {
+void pci_topology_init(void) {
 	list_init(&g_pci_devices);
 	pci_config_access_init_arch();
 }
