@@ -14,13 +14,16 @@
 
 #define MAX_ANCESTOR_DEPTH 128
 #define MAX_BUS_DEPTH 32
+struct acpi_ancestor_frame {
+	uacpi_namespace_node *node;
+	bool provides_pci_bus;
+};
 struct acpi_visit_ctx {
-	uacpi_namespace_node *ancestor_nodes[MAX_ANCESTOR_DEPTH];
+	struct acpi_ancestor_frame ancestors[MAX_ANCESTOR_DEPTH];
 	int ancestor_sp;
 	uint16_t pci_segment_stack[MAX_BUS_DEPTH];
 	int pci_bus_stack[MAX_BUS_DEPTH];
 	int pci_bus_sp;
-	bool provides_pci_bus[MAX_ANCESTOR_DEPTH];
 };
 
 static uintptr_t g_acpi_rsdp_physical;
@@ -215,8 +218,10 @@ static void push_ancestor(struct acpi_visit_ctx *ctx,
 		uacpi_namespace_node *node, bool provides_pci_bus) {
 	if(ctx->ancestor_sp >= MAX_ANCESTOR_DEPTH)
 		panic("acpi: device nesting exceeds %d", MAX_ANCESTOR_DEPTH);
-	ctx->ancestor_nodes[ctx->ancestor_sp] = node;
-	ctx->provides_pci_bus[ctx->ancestor_sp] = provides_pci_bus;
+	ctx->ancestors[ctx->ancestor_sp] = (struct acpi_ancestor_frame) {
+		.node = node,
+		.provides_pci_bus = provides_pci_bus,
+	};
 	ctx->ancestor_sp++;
 }
 
@@ -224,9 +229,9 @@ static bool direct_parent_provides_pci_bus(struct acpi_visit_ctx *ctx,
 		uacpi_namespace_node *node) {
 	if(ctx->ancestor_sp <= 0) return false;
 	size_t parent_index = (size_t)ctx->ancestor_sp - 1;
-	return acpi_pci_adr_context_valid(ctx->provides_pci_bus[parent_index],
+	return acpi_pci_adr_context_valid(ctx->ancestors[parent_index].provides_pci_bus,
 		ctx->pci_bus_sp > 0,
-		uacpi_namespace_node_parent(node) == ctx->ancestor_nodes[parent_index]);
+		uacpi_namespace_node_parent(node) == ctx->ancestors[parent_index].node);
 }
 
 static bool pnp_id_equal(const uacpi_id_string *candidate, const char *id) {
@@ -367,9 +372,10 @@ discover_cb_ascending(void *user, uacpi_namespace_node *node, uacpi_u32 depth) {
 	struct acpi_visit_ctx *ctx = user;
 
 	if(ctx->ancestor_sp > 0
-			&& ctx->ancestor_nodes[ctx->ancestor_sp - 1] == node) {
+			&& ctx->ancestors[ctx->ancestor_sp - 1].node == node) {
 		ctx->ancestor_sp--;
-		if(ctx->provides_pci_bus[ctx->ancestor_sp] && ctx->pci_bus_sp > 0)
+		if(ctx->ancestors[ctx->ancestor_sp].provides_pci_bus
+				&& ctx->pci_bus_sp > 0)
 			ctx->pci_bus_sp--;
 	}
 
