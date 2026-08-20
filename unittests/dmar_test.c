@@ -386,6 +386,8 @@ bool dmar_test(void) {
 		.header_type = PCI_HEADER_TYPE_NORMAL,
 	};
 	child.parent_bridge = &bridge;
+	TEST_CHECK(pci_topology_is_descendant(&child, &bridge));
+	TEST_CHECK(!pci_topology_is_descendant(&bridge, &child));
 	pci_topology_path_element_t child_path[] = {{2, 0}, {3, 0}};
 	pci_topology_view_t bridged = {
 		.devices = {&bridge, &child},
