@@ -1,16 +1,5 @@
 #include <drv/pci.h>
 
-static uint32_t device_bus_detail_calls;
-static uint32_t device_firmware_detail_calls;
-
-static void device_bus_detail_probe(const device_t *dev) {
-	if(dev) device_bus_detail_calls++;
-}
-
-static void device_firmware_detail_probe(const device_t *dev) {
-	if(dev) device_firmware_detail_calls++;
-}
-
 #include <utils/memutils.h>
 
 #include "test.h"
@@ -195,17 +184,6 @@ bool pci_test(void) {
 	TEST_CHECK(!pci_device_probe_bar_info(&dev, 0, &info));
 	TEST_CHECK(dev.bar_probed_mask == BIT(0) && dev.bar_valid_mask == 0);
 	pci_probe_set_test_backend(NULL);
-
-	device_t child;
-	memset(&child, 0, sizeof(child));
-	child.name = "child";
-	child.dump_bus_details = device_bus_detail_probe;
-	child.dump_firmware_details = device_firmware_detail_probe;
-	device_bus_detail_calls = 0;
-	device_firmware_detail_calls = 0;
-	device_test_invoke_dump_details(&child);
-	TEST_CHECK(device_bus_detail_calls == 1);
-	TEST_CHECK(device_firmware_detail_calls == 1);
 
 	return true;
 }

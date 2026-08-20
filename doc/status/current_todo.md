@@ -144,9 +144,9 @@ implementation contract仍待后续冻结。不得继续扩展现有`device_t`�
 - 统一built-in kernel基础设施与userspace claim使用的MMIO、PIO、IRQ、PCI config、DMA/IOMMU及可变
   clock/reset资源仲裁。Exclusivity绑定到entity、claim group或具体resource，不依赖PCI singleton特例；
   provider/resource变化按generation阻止新claim并触发有界revoke。
-- 分阶段迁移：空`stage_hook`、builtin driver framework和kernel `platform_device`/ACPI tree已删除；后续处理不可用AHCI D2
-  backend等负资产，再引入provider attachment、operational device graph和trusted requester reconciliation。当前uACPI遍历仅
-  为PCI拓扑关联保留临时路径，不发布普通firmware device；再由graph生成Catalog projection并接入最小`INTERRUPT_EVENT`。在这些authority facts
+- 分阶段迁移：空`stage_hook`、builtin driver framework、kernel `platform_device`/ACPI tree以及旧通用device/resource metadata已删除；后续处理不可用
+  AHCI D2 backend等负资产，再引入provider attachment、operational device graph和trusted requester reconciliation。当前uACPI遍历仅为PCI拓扑关联
+  保留临时路径，不发布普通firmware device；再由graph生成Catalog projection并接入最小`INTERRUPT_EVENT`。在这些authority facts
   和generation闭合前，不开放任何userspace device claim、DMA authority或driver bootstrap；最后实现DT及其他架构
   provider并删除临时tree。
 - 修复当前uACPI过渡实现的独立正确性问题：mapping失败返回`UACPI_MAP_FAILED`、区分immutable table与

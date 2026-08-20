@@ -1233,7 +1233,7 @@ def _production_includes(context: CheckContext) -> CheckResult:
 def _repository_layout(context: CheckContext) -> CheckResult:
     root = context.root
     required = (
-        "include/kernel/memory_capability.h", "include/kernel/memory_slice_capability.h", "include/kernel/device_resource.h",
+        "include/kernel/memory_capability.h", "include/kernel/memory_slice_capability.h",
         "include/kernel/meta.h", "include/arch/x86_64/kernel/meta.h", "src/kernel/address_space/address_space.c",
         "src/kernel/address_space/address_space_mapping.c", "src/kernel/call/call_capability.c", "src/kernel/call/call_completion.c",
         "src/kernel/endpoint/endpoint.c", "src/kernel/endpoint/endpoint_capability.c", "src/kernel/memory/memory_capability.c",

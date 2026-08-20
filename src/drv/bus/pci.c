@@ -1,14 +1,10 @@
 #include <drv/pci.h>
 
-#include <kernel/device_resource.h>
-
 #include <mm/kmalloc.h>
 
 #include <utils/debug.h>
 #include <utils/memutils.h>
 #include <utils/string.h>
-
-#include <third-party/nanoprintf.h>
 
 #ifdef ZERO_HOST_TEST
 static const pci_probe_test_backend_t *pci_probe_test_backend;
@@ -310,7 +306,6 @@ bool pci_device_probe_bar_info(pci_device_t *dev, uint8_t idx,
 }
 
 bus_t g_pci_bus = {
-	.name = "pci",
 };
 
 struct pci_enumeration_context {
@@ -369,59 +364,9 @@ static int pci_enumerate_bus_inner(device_t *parent, uint16_t segment,
 			pci_dev->irq_pin = pci_read_config_segment(
 				segment, bus, dev, func, PCI_CONFIG_INTR_PIN, 1);
 
-			char buf[sizeof("pci:DDDD:bb:dd.f")];
-			npf_snprintf(buf, sizeof(buf), "pci:%04x:%02x:%02x.%d",
-				segment, bus, dev, func);
-			if(device_init(&pci_dev->meta, buf, &g_pci_bus) != 0) {
-				slub_free(pci_dev);
-				return -ENOMEM;
-			}
 			pci_dev->meta.parent = parent;
-
-			struct {
-				uintptr_t addr;
-				uintptr_t size;
-				resource_type_t type;
-			} bars_decoded[6];
-			int nr_bars = 0;
-
-			for(uint8_t i = 0; i < bar_count; i++) {
-				pci_bar_info_t info;
-				if(!pci_device_probe_bar_info(pci_dev, i, &info)) continue;
-				if(info.size == 0 || info.addr > UINTPTR_MAX - (info.size - 1))
-					continue;
-
-				bars_decoded[nr_bars].addr = info.addr;
-				bars_decoded[nr_bars].size = info.size;
-				bars_decoded[nr_bars].type =
-					(info.flags & PCI_BAR_INFO_IO) ? RESOURCE_IO : RESOURCE_MEM;
-				nr_bars++;
-				if(info.flags & PCI_BAR_INFO_64BITS_MMIO) i++;
-			}
-
-			if(nr_bars > 0) {
-				pci_dev->meta.resources = kmalloc(
-					nr_bars * sizeof(resource_t), 0);
-				if(!pci_dev->meta.resources) {
-					device_deinit(&pci_dev->meta);
-					slub_free(pci_dev);
-					return -ENOMEM;
-				}
-				pci_dev->meta.nr_resources = nr_bars;
-
-				for(int i = 0; i < nr_bars; i++) {
-					resource_t *r = &pci_dev->meta.resources[i];
-					r->type = bars_decoded[i].type;
-					r->start = bars_decoded[i].addr;
-					r->end = bars_decoded[i].addr + bars_decoded[i].size - 1;
-				}
-			}
-
-			pci_dev->meta.irq = pci_dev->irq_line;
-			pci_dev->meta.irq_valid = pci_dev->irq_pin != 0
-				&& pci_dev->irq_line != 0xff;
+			list_init(&pci_dev->meta.bus_node);
 			list_append(&g_pci_bus.devices, &pci_dev->meta.bus_node);
-			if(parent) list_append(&parent->children, &pci_dev->meta.sibling);
 			nr_devices++;
 
 			if(PCI_HEADER_TYPE(pci_dev->header_type) == PCI_HEADER_TYPE_BRIDGE) {
