@@ -1,4 +1,5 @@
 #include <kernel/device_graph.h>
+#include <kernel/device_graph_catalog.h>
 
 #include "test.h"
 
@@ -57,6 +58,14 @@ bool device_graph_test(void) {
 		projection.entity_id, &projection) == 0);
 	TEST_CHECK(device_graph_project_entity_by_id(&graph, UINT64_C(0xdead),
 		&projection) == -ENODEV);
+	device_discovery_publication_t publication;
+	TEST_CHECK(device_graph_catalog_publication(&graph, 1, &publication) == 0
+		&& publication.generation == graph.generation
+		&& publication.resource_count == 0
+		&& publication.flags == ZERO_EXPERIMENTAL_DEVICE_FLAG_PRESENT
+		&& publication.property_count == 5
+		&& publication.properties[0].key
+			== ZERO_EXPERIMENTAL_DEVICE_PROPERTY_PCI_VENDOR_ID);
 	firmware.device = 31;
 	TEST_CHECK(device_graph_attach_acpi_fact(&graph, &firmware) == -ENODEV);
 	TEST_CHECK(device_graph_advance_generation(&graph, 11) == 0);
