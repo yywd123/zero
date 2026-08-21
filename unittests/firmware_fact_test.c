@@ -29,10 +29,17 @@ bool firmware_fact_test(void) {
 		.vendor_id = 0x8086,
 	};
 	TEST_CHECK(pci_function_fact_validate(&pci) == 0);
+	firmware_pci_relation_t relation;
+	TEST_CHECK(firmware_pci_relation_from_facts(&fact, &pci, &relation) == 0
+		&& relation.state == FIRMWARE_RELATION_RESOLVED);
+	pci.bus = 4;
+	TEST_CHECK(firmware_pci_relation_from_facts(&fact, &pci, &relation) == 0
+		&& relation.state == FIRMWARE_RELATION_UNRESOLVED);
+	pci.bus = 3;
 	pci.vendor_id = PCI_VENDOR_INVALID;
 	TEST_CHECK(pci_function_fact_validate(&pci) == -EINVAL);
 
-	firmware_pci_relation_t relation = {
+	relation = (firmware_pci_relation_t) {
 		.provider_id = 1, .provider_generation = 7, .provider_key = 0x1234,
 		.segment = 2, .bus = 3, .device = 4, .function = 1,
 		.state = FIRMWARE_RELATION_RESOLVED,

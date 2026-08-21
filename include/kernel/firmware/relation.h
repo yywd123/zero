@@ -20,4 +20,6 @@ typedef struct firmware_pci_relation {
 	firmware_relation_state_t state;
 } firmware_pci_relation_t;
 
+int firmware_pci_relation_from_facts(const acpi_pci_fact_t *firmware,
+	const pci_function_fact_t *pci, firmware_pci_relation_t *relation);
 int firmware_pci_relation_validate(const firmware_pci_relation_t *relation);
