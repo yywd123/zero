@@ -2155,6 +2155,16 @@ static bool device_catalog_bootstrap_test(void) {
 			&& entity != NULL);
 	}
 	TEST_CHECK(device_catalog_bootstrap_publish_graph(&graph, 1) == -ENOSPC);
+	device_graph_t small_graph;
+	device_graph_init(&small_graph, 2);
+	device_graph_entity_t *small_entity = NULL;
+	pci_function_fact_t small_pci = {
+		.segment = 0, .bus = 0, .dev = 7, .func = 0,
+		.vendor_id = 0x8086, .device_id = 0x1234,
+	};
+	TEST_CHECK(device_graph_add_pci(&small_graph, &small_pci, &small_entity) == 0
+		&& small_entity != NULL);
+	TEST_CHECK(device_catalog_bootstrap_publish_graph(&small_graph, 1) == 0);
 	device_discovery_publication_t publication = com2_publication(1);
 	TEST_CHECK(device_catalog_bootstrap_publish(&publication) == 0);
 	TEST_CHECK(device_catalog_bootstrap_init(&authorized) == 0);
@@ -2174,6 +2184,10 @@ static bool device_catalog_bootstrap_test(void) {
 	device_discovery_view_t view;
 	TEST_CHECK(device_discovery_scan_open(&opened->domain, true, &scan) == 0);
 	TEST_CHECK(device_discovery_scan_next(&scan, &view) == 1);
+	TEST_CHECK(view.identity.low == small_entity->entity_id);
+	device_discovery_view_close(&view);
+	TEST_CHECK(device_discovery_scan_next(&scan, &view) == 1);
+	TEST_CHECK(view.identity.low == publication.identity.low);
 	device_discovery_view_close(&view);
 	TEST_CHECK(device_discovery_scan_next(&scan, &view) == 0);
 	device_discovery_scan_close(&scan);
