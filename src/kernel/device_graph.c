@@ -29,6 +29,16 @@ void device_graph_init(device_graph_t *graph, uint64_t generation) {
 	graph->generation = generation;
 }
 
+int device_graph_advance_generation(device_graph_t *graph, uint64_t generation) {
+	if(!graph || graph->generation == 0 || generation <= graph->generation)
+		return -EINVAL;
+	for(size_t i = 0; i < graph->entity_count; i++)
+		if(graph->entities[i].state == DEVICE_GRAPH_ENTITY_LIVE)
+			graph->entities[i].state = DEVICE_GRAPH_ENTITY_STALE;
+	graph->generation = generation;
+	return 0;
+}
+
 uint64_t device_graph_pci_entity_id(const pci_function_fact_t *pci) {
 	if(!pci) return 0;
 	return ((uint64_t)pci->segment << 32) | ((uint64_t)pci->bus << 24)
@@ -129,7 +139,12 @@ int device_graph_validate(const device_graph_t *graph) {
 		return -EINVAL;
 	for(size_t i = 0; i < graph->entity_count; i++) {
 		const device_graph_entity_t *entity = &graph->entities[i];
-		if(entity->entity_id == 0 || entity->generation != graph->generation
+		if(entity->entity_id == 0
+				|| (entity->state == DEVICE_GRAPH_ENTITY_LIVE
+					&& entity->generation != graph->generation)
+				|| (entity->state == DEVICE_GRAPH_ENTITY_STALE
+					&& entity->generation >= graph->generation)
+				|| entity->state > DEVICE_GRAPH_ENTITY_STALE
 				|| entity->pci.list_node.next || entity->pci.list_node.prev
 				|| entity->pci.parent_bridge
 				|| pci_function_fact_validate(&entity->pci) != 0)
@@ -142,7 +157,8 @@ int device_graph_validate(const device_graph_t *graph) {
 		const device_graph_relation_t *relation = &graph->relations[i];
 		if(!find_entity((device_graph_t *)graph, relation->source_entity)
 				|| !find_entity((device_graph_t *)graph, relation->target_entity)
-				|| relation->generation != graph->generation
+				|| relation->generation == 0
+				|| relation->generation > graph->generation
 				|| relation->type > DEVICE_GRAPH_REL_FIRMWARE_DESCRIBES)
 			return -EINVAL;
 	}

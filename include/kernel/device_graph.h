@@ -48,6 +48,7 @@ typedef struct device_graph {
 } device_graph_t;
 
 void device_graph_init(device_graph_t *graph, uint64_t generation);
+int device_graph_advance_generation(device_graph_t *graph, uint64_t generation);
 uint64_t device_graph_pci_entity_id(const pci_function_fact_t *pci);
 int device_graph_add_pci(device_graph_t *graph,
 	const pci_function_fact_t *pci, device_graph_entity_t **out);
