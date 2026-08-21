@@ -30,6 +30,9 @@ struct acpi_visit_ctx {
 
 static uintptr_t g_acpi_rsdp_physical;
 static device_graph_t g_acpi_device_graph;
+#define ACPI_MAX_PCI_FACTS 256U
+static acpi_pci_fact_t g_acpi_pci_facts[ACPI_MAX_PCI_FACTS];
+static size_t g_acpi_pci_fact_count;
 
 static uint64_t acpi_namespace_key(const uacpi_namespace_node *node) {
 	const uacpi_char *path = uacpi_namespace_node_generate_absolute_path(node);
@@ -356,8 +359,11 @@ static uacpi_iteration_decision discover_cb_descending(void *user,
 					| ACPI_PCI_OBSERVATION_FUNCTIONING,
 			};
 			acpi_pci_fact_t firmware;
-			if(acpi_pci_fact_from_observation(&observation, &firmware) == 0)
-				(void)device_graph_attach_acpi_fact(&g_acpi_device_graph, &firmware);
+			if(acpi_pci_fact_from_observation(&observation, &firmware) == 0) {
+				if(g_acpi_pci_fact_count == ACPI_MAX_PCI_FACTS)
+					panic("acpi: typed PCI fact buffer exhausted");
+				g_acpi_pci_facts[g_acpi_pci_fact_count++] = firmware;
+			}
 			if(PCI_HEADER_TYPE(pci_dev->header_type) == PCI_HEADER_TYPE_BRIDGE) {
 				if(!pci_dev->bridge_bus_valid)
 					panic("acpi: PCI bridge routing was not frozen");
@@ -479,13 +485,8 @@ uacpi_status acpi_load_namespace() {
 void acpi_discover_pci_topology() {
 	struct acpi_visit_ctx ctx;
 	memset(&ctx, 0, sizeof(ctx));
+	g_acpi_pci_fact_count = 0;
 	pci_topology_view_t pci_snapshot;
-	if(pci_topology_snapshot(&pci_snapshot) != 0
-			|| pci_topology_validate(&pci_snapshot) != 0)
-		panic("acpi: failed to snapshot PCI topology");
-	device_graph_init(&g_acpi_device_graph, 1);
-	if(device_graph_reconcile_pci(&g_acpi_device_graph, &pci_snapshot) != 0)
-		panic("acpi: failed to establish device graph");
 
 	uacpi_status ret = uacpi_namespace_for_each_child(uacpi_namespace_root(),
 										 discover_cb_descending,
@@ -495,6 +496,18 @@ void acpi_discover_pci_topology() {
 															 &ctx);
 	if(uacpi_unlikely_error(ret))
 		panic("acpi: namespace discovery failed: %s", uacpi_status_to_string(ret));
+	if(pci_topology_snapshot(&pci_snapshot) != 0
+			|| pci_topology_validate(&pci_snapshot) != 0)
+		panic("acpi: failed to snapshot PCI topology");
+	device_graph_init(&g_acpi_device_graph, 1);
+	if(device_graph_reconcile_pci(&g_acpi_device_graph, &pci_snapshot) != 0)
+		panic("acpi: failed to establish device graph");
+	for(size_t i = 0; i < g_acpi_pci_fact_count; i++) {
+		int attach_ret = device_graph_attach_acpi_fact(&g_acpi_device_graph,
+			&g_acpi_pci_facts[i]);
+		if(attach_ret != 0 && attach_ret != -EEXIST)
+			printk("acpi: PCI fact attachment unresolved: %d\n", attach_ret);
+	}
 	dmar_runtime_pci_ready();
 
 	printk("acpi: discovery complete\n");
