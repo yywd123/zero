@@ -7,6 +7,7 @@
 #include <kernel/device_test_backend.h>
 #include <kernel/physical_resource_registry.h>
 #include <kernel/device_catalog_bootstrap.h>
+#include <kernel/device_graph.h>
 #include <kernel/device_claim_authority.h>
 #include <kernel/external_vector.h>
 #include <kernel/user_copy.h>
@@ -2142,6 +2143,18 @@ static bool device_catalog_bootstrap_test(void) {
 	capability_table_init(&wrong.capabilities, 8);
 	kobject_init(&authorized.object, KOBJECT_TYPE_PROCESS, discovery_dummy_release);
 	kobject_init(&wrong.object, KOBJECT_TYPE_PROCESS, discovery_dummy_release);
+	device_graph_t graph;
+	device_graph_init(&graph, 1);
+	for(uint8_t dev = 1; dev <= DEVICE_DISCOVERY_MAX_DEVICES; dev++) {
+		device_graph_entity_t *entity = NULL;
+		pci_function_fact_t pci = {
+			.segment = 0, .bus = 0, .dev = dev, .func = 0,
+			.vendor_id = 0x8086, .device_id = 0x1000 + dev,
+		};
+		TEST_CHECK(device_graph_add_pci(&graph, &pci, &entity) == 0
+			&& entity != NULL);
+	}
+	TEST_CHECK(device_catalog_bootstrap_publish_graph(&graph, 1) == -ENOSPC);
 	device_discovery_publication_t publication = com2_publication(1);
 	TEST_CHECK(device_catalog_bootstrap_publish(&publication) == 0);
 	TEST_CHECK(device_catalog_bootstrap_init(&authorized) == 0);
