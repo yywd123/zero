@@ -167,6 +167,15 @@ int device_graph_project_entity(const device_graph_t *graph, size_t index,
 	return 0;
 }
 
+int device_graph_project_entity_by_id(const device_graph_t *graph,
+		uint64_t entity_id, device_graph_projection_t *projection) {
+	if(!graph || entity_id == 0 || !projection) return -EINVAL;
+	for(size_t i = 0; i < graph->entity_count; i++)
+		if(graph->entities[i].entity_id == entity_id)
+			return device_graph_project_entity(graph, i, projection);
+	return -ENODEV;
+}
+
 int device_graph_validate(const device_graph_t *graph) {
 	if(!graph || graph->generation == 0
 			|| graph->entity_count > DEVICE_GRAPH_MAX_ENTITIES

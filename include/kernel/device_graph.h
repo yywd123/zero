@@ -72,4 +72,6 @@ int device_graph_reconcile_pci(device_graph_t *graph,
 		const pci_topology_view_t *snapshot);
 int device_graph_project_entity(const device_graph_t *graph, size_t index,
 		device_graph_projection_t *projection);
+int device_graph_project_entity_by_id(const device_graph_t *graph,
+		uint64_t entity_id, device_graph_projection_t *projection);
 int device_graph_validate(const device_graph_t *graph);
