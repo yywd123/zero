@@ -39,6 +39,7 @@ bool device_graph_test(void) {
 	TEST_CHECK(device_graph_reconcile_pci(&graph, &snapshot) == 0);
 	TEST_CHECK(graph.entity_count == 2 && graph.relation_count == 1
 		&& graph.relations[0].type == DEVICE_GRAPH_REL_BUS_PARENT);
+	TEST_CHECK(device_graph_reconcile_pci(&graph, &snapshot) == -EINVAL);
 	acpi_pci_fact_t firmware = {
 		.provider = {.provider_id = 3, .generation = 11},
 		.provider_key = 12, .segment = 0, .bus = 1,

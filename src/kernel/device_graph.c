@@ -10,6 +10,14 @@ static device_graph_entity_t *find_entity(device_graph_t *graph,
 	return NULL;
 }
 
+static const device_graph_entity_t *find_entity_const(
+		const device_graph_t *graph, uint64_t entity_id) {
+	for(size_t i = 0; i < graph->entity_count; i++)
+		if(graph->entities[i].entity_id == entity_id)
+			return &graph->entities[i];
+	return NULL;
+}
+
 static device_graph_entity_t *find_pci_entity(device_graph_t *graph,
 		const acpi_pci_fact_t *firmware) {
 	for(size_t i = 0; i < graph->entity_count; i++) {
@@ -121,7 +129,12 @@ int device_graph_reconcile_pci(device_graph_t *graph,
 		if(graph->relation_count == DEVICE_GRAPH_MAX_RELATIONS) return -EOVERFLOW;
 		uint64_t source = device_graph_pci_entity_id(pci);
 		uint64_t target = device_graph_pci_entity_id(pci->parent_bridge);
-		if(!find_entity(graph, target)) return -ENODEV;
+		if(source == target || !find_entity(graph, target)) return -ENODEV;
+		for(size_t j = 0; j < graph->relation_count; j++)
+			if(graph->relations[j].source_entity == source
+					&& graph->relations[j].target_entity == target
+					&& graph->relations[j].type == DEVICE_GRAPH_REL_BUS_PARENT)
+				return -EEXIST;
 		graph->relations[graph->relation_count++] = (device_graph_relation_t) {
 			.source_entity = source,
 			.target_entity = target,
@@ -155,8 +168,9 @@ int device_graph_validate(const device_graph_t *graph) {
 	}
 	for(size_t i = 0; i < graph->relation_count; i++) {
 		const device_graph_relation_t *relation = &graph->relations[i];
-		if(!find_entity((device_graph_t *)graph, relation->source_entity)
-				|| !find_entity((device_graph_t *)graph, relation->target_entity)
+		if(!find_entity_const(graph, relation->source_entity)
+				|| !find_entity_const(graph, relation->target_entity)
+				|| relation->source_entity == relation->target_entity
 				|| relation->generation == 0
 				|| relation->generation > graph->generation
 				|| relation->type > DEVICE_GRAPH_REL_FIRMWARE_DESCRIBES)
