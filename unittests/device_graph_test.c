@@ -39,5 +39,14 @@ bool device_graph_test(void) {
 	TEST_CHECK(device_graph_reconcile_pci(&graph, &snapshot) == 0);
 	TEST_CHECK(graph.entity_count == 2 && graph.relation_count == 1
 		&& graph.relations[0].type == DEVICE_GRAPH_REL_BUS_PARENT);
+	acpi_pci_fact_t firmware = {
+		.provider = {.provider_id = 3, .generation = 11},
+		.provider_key = 12, .segment = 0, .bus = 1,
+		.device = 3, .function = 0, .state = FIRMWARE_FACT_VALID,
+	};
+	TEST_CHECK(device_graph_attach_acpi_fact(&graph, &firmware) == 0);
+	TEST_CHECK(graph.entities[1].has_firmware);
+	firmware.device = 31;
+	TEST_CHECK(device_graph_attach_acpi_fact(&graph, &firmware) == -ENODEV);
 	return true;
 }

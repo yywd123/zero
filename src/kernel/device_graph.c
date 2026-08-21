@@ -10,6 +10,19 @@ static device_graph_entity_t *find_entity(device_graph_t *graph,
 	return NULL;
 }
 
+static device_graph_entity_t *find_pci_entity(device_graph_t *graph,
+		const acpi_pci_fact_t *firmware) {
+	for(size_t i = 0; i < graph->entity_count; i++) {
+		device_graph_entity_t *entity = &graph->entities[i];
+		if(entity->pci.segment == firmware->segment
+				&& entity->pci.bus == firmware->bus
+				&& entity->pci.dev == firmware->device
+				&& entity->pci.func == firmware->function)
+			return entity;
+	}
+	return NULL;
+}
+
 void device_graph_init(device_graph_t *graph, uint64_t generation) {
 	if(!graph) return;
 	memset(graph, 0, sizeof(*graph));
@@ -66,6 +79,20 @@ int device_graph_attach_firmware(device_graph_t *graph,
 		.provider_key = relation->provider_key,
 	};
 	return 0;
+}
+
+int device_graph_attach_acpi_fact(device_graph_t *graph,
+		const acpi_pci_fact_t *firmware) {
+	if(!graph || !firmware || firmware->state != FIRMWARE_FACT_VALID)
+		return -EINVAL;
+	device_graph_entity_t *entity = find_pci_entity(graph, firmware);
+	if(!entity) return -ENODEV;
+	firmware_pci_relation_t relation;
+	pci_function_fact_t pci = entity->pci;
+	int ret = firmware_pci_relation_from_facts(firmware, &pci, &relation);
+	if(ret != 0 || relation.state != FIRMWARE_RELATION_RESOLVED)
+		return -ENODEV;
+	return device_graph_attach_firmware(graph, entity->entity_id, &relation);
 }
 
 int device_graph_reconcile_pci(device_graph_t *graph,

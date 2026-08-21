@@ -53,6 +53,8 @@ int device_graph_add_pci(device_graph_t *graph,
 	const pci_function_fact_t *pci, device_graph_entity_t **out);
 int device_graph_attach_firmware(device_graph_t *graph,
 	uint64_t entity_id, const firmware_pci_relation_t *relation);
+int device_graph_attach_acpi_fact(device_graph_t *graph,
+	const acpi_pci_fact_t *firmware);
 int device_graph_reconcile_pci(device_graph_t *graph,
 	const pci_topology_view_t *snapshot);
 int device_graph_validate(const device_graph_t *graph);
