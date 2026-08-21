@@ -27,6 +27,18 @@ typedef struct device_graph_entity {
 	firmware_attachment_t firmware;
 } device_graph_entity_t;
 
+typedef struct device_graph_projection {
+	uint64_t entity_id;
+	uint64_t incarnation;
+	uint64_t generation;
+	device_graph_entity_state_t state;
+	uint16_t segment;
+	uint8_t bus;
+	uint8_t device;
+	uint8_t function;
+	bool has_firmware;
+} device_graph_projection_t;
+
 typedef enum device_graph_relation_type {
 	DEVICE_GRAPH_REL_BUS_PARENT = 0,
 	DEVICE_GRAPH_REL_FIRMWARE_DESCRIBES,
@@ -57,5 +69,7 @@ int device_graph_attach_firmware(device_graph_t *graph,
 int device_graph_attach_acpi_fact(device_graph_t *graph,
 	const acpi_pci_fact_t *firmware);
 int device_graph_reconcile_pci(device_graph_t *graph,
-	const pci_topology_view_t *snapshot);
+		const pci_topology_view_t *snapshot);
+int device_graph_project_entity(const device_graph_t *graph, size_t index,
+		device_graph_projection_t *projection);
 int device_graph_validate(const device_graph_t *graph);

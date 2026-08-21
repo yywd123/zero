@@ -145,6 +145,28 @@ int device_graph_reconcile_pci(device_graph_t *graph,
 	return device_graph_validate(graph);
 }
 
+int device_graph_project_entity(const device_graph_t *graph, size_t index,
+		device_graph_projection_t *projection) {
+	if(!graph || !projection || index >= graph->entity_count)
+		return -EINVAL;
+	const device_graph_entity_t *entity = &graph->entities[index];
+	if(entity->state != DEVICE_GRAPH_ENTITY_LIVE
+			|| entity->generation != graph->generation)
+		return -ESTALE;
+	*projection = (device_graph_projection_t) {
+		.entity_id = entity->entity_id,
+		.incarnation = entity->incarnation,
+		.generation = entity->generation,
+		.state = entity->state,
+		.segment = entity->pci.segment,
+		.bus = entity->pci.bus,
+		.device = entity->pci.dev,
+		.function = entity->pci.func,
+		.has_firmware = entity->has_firmware,
+	};
+	return 0;
+}
+
 int device_graph_validate(const device_graph_t *graph) {
 	if(!graph || graph->generation == 0
 			|| graph->entity_count > DEVICE_GRAPH_MAX_ENTITIES

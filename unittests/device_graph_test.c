@@ -47,11 +47,17 @@ bool device_graph_test(void) {
 	};
 	TEST_CHECK(device_graph_attach_acpi_fact(&graph, &firmware) == 0);
 	TEST_CHECK(graph.entities[1].has_firmware);
+	device_graph_projection_t projection;
+	TEST_CHECK(device_graph_project_entity(&graph, 1, &projection) == 0
+		&& projection.entity_id == graph.entities[1].entity_id
+		&& projection.bus == 1 && projection.device == 3
+		&& projection.has_firmware);
 	firmware.device = 31;
 	TEST_CHECK(device_graph_attach_acpi_fact(&graph, &firmware) == -ENODEV);
 	TEST_CHECK(device_graph_advance_generation(&graph, 11) == 0);
 	TEST_CHECK(graph.entities[0].state == DEVICE_GRAPH_ENTITY_STALE
 		&& device_graph_validate(&graph) == 0);
+	TEST_CHECK(device_graph_project_entity(&graph, 0, &projection) == -ESTALE);
 	TEST_CHECK(device_graph_attach_firmware(&graph, entity->entity_id,
 		&relation) == -ESTALE);
 	return true;
