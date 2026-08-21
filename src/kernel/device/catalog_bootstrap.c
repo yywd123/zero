@@ -1,6 +1,7 @@
 #include <kernel/device_catalog_bootstrap.h>
 
 #include <kernel/device_discovery_capability.h>
+#include <kernel/device_graph_catalog.h>
 
 #include <utils/debug.h>
 #include <utils/memutils.h>
@@ -33,6 +34,40 @@ int device_catalog_bootstrap_publish(
 	}
 	raw_spinlock_release(&bootstrap_lock);
 	return ret;
+}
+
+int device_catalog_bootstrap_publish_graph(const device_graph_t *graph,
+		size_t reserved_slots) {
+	if(!graph || device_graph_validate(graph) != 0) return -EINVAL;
+	size_t live_count = 0;
+	for(size_t i = 0; i < graph->entity_count; i++)
+		if(graph->entities[i].state == DEVICE_GRAPH_ENTITY_LIVE)
+			live_count++;
+	if(live_count > DEVICE_DISCOVERY_MAX_DEVICES
+			|| reserved_slots > DEVICE_DISCOVERY_MAX_DEVICES
+			|| live_count + reserved_slots
+			> DEVICE_DISCOVERY_MAX_DEVICES)
+		return -ENOSPC;
+	raw_spinlock_acquire(&bootstrap_lock);
+	if(bootstrap_state != DEVICE_CATALOG_BOOTSTRAP_COLLECTING
+			|| pending_count + live_count + reserved_slots
+			> DEVICE_DISCOVERY_MAX_DEVICES) {
+		raw_spinlock_release(&bootstrap_lock);
+		return bootstrap_state == DEVICE_CATALOG_BOOTSTRAP_COLLECTING
+			? -ENOSPC : -EALREADY;
+	}
+	for(size_t i = 0; i < graph->entity_count; i++) {
+		if(graph->entities[i].state != DEVICE_GRAPH_ENTITY_LIVE) continue;
+		device_discovery_publication_t publication;
+		int ret = device_graph_catalog_publication(graph, i, &publication);
+		if(ret != 0) {
+			raw_spinlock_release(&bootstrap_lock);
+			return ret;
+		}
+		pending[pending_count++] = publication;
+	}
+	raw_spinlock_release(&bootstrap_lock);
+	return 0;
 }
 
 int device_catalog_bootstrap_init(process_t *production_process) {
