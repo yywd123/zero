@@ -186,8 +186,8 @@ static dmar_topology_t include_all_topology(uint16_t segment) {
 	return topology;
 }
 
-static pci_device_t ahci_target(void) {
-	return (pci_device_t) {
+static pci_function_fact_t ahci_target(void) {
+	return (pci_function_fact_t) {
 		.segment = 0,
 		.bus = 0,
 		.dev = 4,
@@ -336,7 +336,7 @@ bool dmar_test(void) {
 	TEST_CHECK(dmar_parse(bad.bytes, bad.length, &parsed) == 0
 		&& !parsed.proof_supported);
 
-	pci_device_t target = ahci_target();
+	pci_function_fact_t target = ahci_target();
 	pci_topology_view_t pci = {.devices = {&target}, .count = 1};
 	dmar_topology_t topology = include_all_topology(0);
 	dmar_requester_proof_t proof;
@@ -375,13 +375,13 @@ bool dmar_test(void) {
 	TEST_CHECK(dmar_resolve_requester(&topology, &pci, &target, &proof)
 		== -EPERM);
 
-	pci_device_t bridge = {
+	pci_function_fact_t bridge = {
 		.segment = 0, .bus = 0, .dev = 2, .func = 0,
 		.header_type = PCI_HEADER_TYPE_BRIDGE,
 		.bridge_primary_bus = 0, .bridge_secondary_bus = 1,
 		.bridge_subordinate_bus = 1, .bridge_bus_valid = true,
 	};
-	pci_device_t child = {
+	pci_function_fact_t child = {
 		.segment = 0, .bus = 1, .dev = 3, .func = 0,
 		.header_type = PCI_HEADER_TYPE_NORMAL,
 	};
@@ -393,7 +393,7 @@ bool dmar_test(void) {
 		.devices = {&bridge, &child},
 		.count = 2,
 	};
-	const pci_device_t *resolved = NULL;
+	const pci_function_fact_t *resolved = NULL;
 	TEST_CHECK(pci_topology_resolve_path(&bridged, 0, 0, child_path, 2, false,
 		&resolved) == 0 && resolved == &child);
 	topology = (dmar_topology_t) {
@@ -420,7 +420,7 @@ bool dmar_test(void) {
 		&& binding.group_member_count == 1 && binding.group_generation == 12
 		&& binding.requester_id == 0x20 && binding.reserved8 == 0
 		&& binding.reserved32 == 0);
-	pci_device_t sibling = target;
+	pci_function_fact_t sibling = target;
 	sibling.func = 1;
 	pci.devices[1] = &sibling;
 	pci.count = 2;
@@ -523,7 +523,7 @@ bool dmar_test(void) {
 	TEST_CHECK(dmar_discover_capabilities(&topology, dmar_fixture_read,
 		&registers, &unchanged) == -EINVAL);
 
-	pci_device_t duplicate = target;
+	pci_function_fact_t duplicate = target;
 	pci = (pci_topology_view_t) {.devices = {&target, &duplicate}, .count = 2};
 	TEST_CHECK(pci_topology_validate(&pci) == -EEXIST);
 	return true;

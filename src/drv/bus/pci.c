@@ -23,7 +23,7 @@ bool pci_requester_id_checked(uint8_t bus, uint8_t dev, uint8_t func,
 	return true;
 }
 
-static uint32_t pci_probe_read_config(pci_device_t *dev, uint16_t offset,
+static uint32_t pci_probe_read_config(pci_function_fact_t *dev, uint16_t offset,
 		int width) {
 #ifdef ZERO_HOST_TEST
 	if(pci_probe_test_backend && pci_probe_test_backend->read)
@@ -34,7 +34,7 @@ static uint32_t pci_probe_read_config(pci_device_t *dev, uint16_t offset,
 		dev->func, offset, width);
 }
 
-static void pci_probe_write_config(pci_device_t *dev, uint16_t offset,
+static void pci_probe_write_config(pci_function_fact_t *dev, uint16_t offset,
 		uint32_t value, int width) {
 #ifdef ZERO_HOST_TEST
 	if(pci_probe_test_backend && pci_probe_test_backend->write) {
@@ -47,11 +47,11 @@ static void pci_probe_write_config(pci_device_t *dev, uint16_t offset,
 		offset, value, width);
 }
 
-static pci_device_t *pci_new_device(void) {
+static pci_function_fact_t *pci_new_device(void) {
 	static slub_cache_t *cache = NULL;
 
 	if (!cache) {
-		cache = kmalloc_get_cache(sizeof(pci_device_t), 0);
+		cache = kmalloc_get_cache(sizeof(pci_function_fact_t), 0);
 	}
 
 	return cache ? slub_allocate(cache) : NULL;
@@ -59,10 +59,10 @@ static pci_device_t *pci_new_device(void) {
 
 static int pci_topology_find_exact(const pci_topology_view_t *view,
 		uint16_t segment, uint8_t bus, uint8_t dev, uint8_t func,
-		const pci_device_t **out) {
-	const pci_device_t *match = NULL;
+		const pci_function_fact_t **out) {
+	const pci_function_fact_t *match = NULL;
 	for(size_t i = 0; i < view->count; i++) {
-		const pci_device_t *candidate = view->devices[i];
+		const pci_function_fact_t *candidate = view->devices[i];
 		if(!candidate || candidate->segment != segment || candidate->bus != bus
 				|| candidate->dev != dev || candidate->func != func)
 			continue;
@@ -77,10 +77,10 @@ static int pci_topology_find_exact(const pci_topology_view_t *view,
 int pci_topology_validate(const pci_topology_view_t *view) {
 	if(!view || view->count > PCI_TOPOLOGY_MAX_DEVICES) return -EINVAL;
 	for(size_t i = 0; i < view->count; i++) {
-		const pci_device_t *device = view->devices[i];
+		const pci_function_fact_t *device = view->devices[i];
 		if(!device || device->dev > 31 || device->func > 7) return -EINVAL;
 		for(size_t j = 0; j < i; j++) {
-			const pci_device_t *other = view->devices[j];
+			const pci_function_fact_t *other = view->devices[j];
 			if(other->segment == device->segment && other->bus == device->bus
 					&& other->dev == device->dev && other->func == device->func)
 				return -EEXIST;
@@ -95,7 +95,7 @@ int pci_topology_snapshot(pci_topology_view_t *view) {
 	list_node_t *node;
 	list_for_each(node, &g_pci_devices) {
 		if(view->count == PCI_TOPOLOGY_MAX_DEVICES) return -EOVERFLOW;
-		view->devices[view->count++] = container_of(node, pci_device_t,
+		view->devices[view->count++] = container_of(node, pci_function_fact_t,
 			list_node);
 	}
 	return pci_topology_validate(view);
@@ -104,7 +104,7 @@ int pci_topology_snapshot(pci_topology_view_t *view) {
 int pci_topology_resolve_path(const pci_topology_view_t *view,
 		uint16_t segment, uint8_t start_bus,
 		const pci_topology_path_element_t *path, size_t path_count,
-		bool bridge_target, const pci_device_t **out_device) {
+		bool bridge_target, const pci_function_fact_t **out_device) {
 	if(!view || !path || !out_device || path_count == 0
 			|| path_count > PCI_TOPOLOGY_MAX_PATH)
 		return -EINVAL;
@@ -112,7 +112,7 @@ int pci_topology_resolve_path(const pci_topology_view_t *view,
 	if(ret != 0) return ret;
 
 	uint8_t bus = start_bus;
-	const pci_device_t *device = NULL;
+	const pci_function_fact_t *device = NULL;
 	for(size_t i = 0; i < path_count; i++) {
 		ret = pci_topology_find_exact(view, segment, bus, path[i].device,
 			path[i].function, &device);
@@ -135,10 +135,10 @@ int pci_topology_resolve_path(const pci_topology_view_t *view,
 }
 
 bool pci_topology_has_sibling_function(const pci_topology_view_t *view,
-		const pci_device_t *target) {
+		const pci_function_fact_t *target) {
 	if(!view || !target) return true;
 	for(size_t i = 0; i < view->count; i++) {
-		const pci_device_t *candidate = view->devices[i];
+		const pci_function_fact_t *candidate = view->devices[i];
 		if(candidate && candidate != target
 				&& candidate->segment == target->segment
 				&& candidate->bus == target->bus
@@ -148,10 +148,10 @@ bool pci_topology_has_sibling_function(const pci_topology_view_t *view,
 	return false;
 }
 
-bool pci_topology_is_descendant(const pci_device_t *target,
-		const pci_device_t *bridge) {
+bool pci_topology_is_descendant(const pci_function_fact_t *target,
+		const pci_function_fact_t *bridge) {
 	if(!target || !bridge || target == bridge) return false;
-	const pci_device_t *parent = target->parent_bridge;
+	const pci_function_fact_t *parent = target->parent_bridge;
 	for(size_t depth = 0; parent && depth < 256; depth++) {
 		if(parent == bridge) return true;
 		parent = parent->parent_bridge;
@@ -159,7 +159,7 @@ bool pci_topology_is_descendant(const pci_device_t *target,
 	return false;
 }
 
-static uint8_t pci_device_bar_count(const pci_device_t *dev) {
+static uint8_t pci_device_bar_count(const pci_function_fact_t *dev) {
 	switch(PCI_HEADER_TYPE(dev->header_type)) {
 	case PCI_HEADER_TYPE_NORMAL: return 6;
 	case PCI_HEADER_TYPE_BRIDGE: return 2;
@@ -168,7 +168,7 @@ static uint8_t pci_device_bar_count(const pci_device_t *dev) {
 	}
 }
 
-bool pci_device_bar_is_high_half(const pci_device_t *dev, uint8_t idx) {
+bool pci_device_bar_is_high_half(const pci_function_fact_t *dev, uint8_t idx) {
 	if(!dev) return false;
 	uint8_t bar_count = pci_device_bar_count(dev);
 	if(idx >= bar_count) return false;
@@ -188,7 +188,7 @@ bool pci_device_bar_is_high_half(const pci_device_t *dev, uint8_t idx) {
 	return false;
 }
 
-uintptr_t pci_device_get_bar(pci_device_t *dev, uint8_t idx) {
+uintptr_t pci_device_get_bar(pci_function_fact_t *dev, uint8_t idx) {
 	if(!dev) return 0;
 	uint8_t bar_count = pci_device_bar_count(dev);
 	if(idx >= bar_count) return 0;
@@ -213,7 +213,7 @@ uintptr_t pci_device_get_bar(pci_device_t *dev, uint8_t idx) {
 	}
 }
 
-static bool pci_device_size_bar_destructive(pci_device_t *dev, uint8_t idx,
+static bool pci_device_size_bar_destructive(pci_function_fact_t *dev, uint8_t idx,
 	pci_bar_info_t *out) {
 	if(!dev || !out) return false;
 	uint8_t bar_count = pci_device_bar_count(dev);
@@ -282,7 +282,7 @@ static bool pci_device_size_bar_destructive(pci_device_t *dev, uint8_t idx,
 		&& !(out->addr & (out->size - 1));
 }
 
-bool pci_device_probe_bar_info(pci_device_t *dev, uint8_t idx,
+bool pci_device_probe_bar_info(pci_function_fact_t *dev, uint8_t idx,
 	pci_bar_info_t *out) {
 	if(!dev || !out || idx >= pci_device_bar_count(dev)
 			|| pci_device_bar_is_high_half(dev, idx))
@@ -311,7 +311,7 @@ struct pci_enumeration_context {
 	bool visited[256];
 };
 
-static int pci_enumerate_bus_inner(pci_device_t *parent_bridge, uint16_t segment,
+static int pci_enumerate_bus_inner(pci_function_fact_t *parent_bridge, uint16_t segment,
 		uint8_t bus, struct pci_enumeration_context *context) {
 	if(!pci_config_available(segment, bus)) return -ENODEV;
 	if(context->visited[bus]) {
@@ -328,7 +328,7 @@ static int pci_enumerate_bus_inner(pci_device_t *parent_bridge, uint16_t segment
 				segment, bus, dev, func, PCI_CONFIG_VENDOR, 2);
 			if(vendor == PCI_VENDOR_INVALID) continue;
 
-			pci_device_t *pci_dev = pci_new_device();
+			pci_function_fact_t *pci_dev = pci_new_device();
 			if(!pci_dev) return -ENOMEM;
 			memset(pci_dev, 0, sizeof(*pci_dev));
 			pci_dev->segment = segment;
@@ -399,7 +399,7 @@ static int pci_enumerate_bus_inner(pci_device_t *parent_bridge, uint16_t segment
 	return nr_devices;
 }
 
-int pci_enumerate_segment(pci_device_t *parent_bridge, uint16_t segment,
+int pci_enumerate_segment(pci_function_fact_t *parent_bridge, uint16_t segment,
 		uint8_t bus) {
 	struct pci_enumeration_context context = {0};
 	return pci_enumerate_bus_inner(parent_bridge, segment, bus, &context);
@@ -410,11 +410,11 @@ void pci_topology_init(void) {
 	pci_config_access_init_arch();
 }
 
-pci_device_t *pci_find_device(uint16_t segment, uint8_t bus, uint8_t dev,
+pci_function_fact_t *pci_find_device(uint16_t segment, uint8_t bus, uint8_t dev,
 		uint8_t func) {
 	list_node_t *pos;
 	list_for_each(pos, &g_pci_devices) {
-		pci_device_t *pci_dev = container_of(pos, pci_device_t, list_node);
+		pci_function_fact_t *pci_dev = container_of(pos, pci_function_fact_t, list_node);
 		if(pci_dev->segment == segment && pci_dev->bus == bus
 				&& pci_dev->dev == dev && pci_dev->func == func)
 			return pci_dev;
@@ -422,7 +422,7 @@ pci_device_t *pci_find_device(uint16_t segment, uint8_t bus, uint8_t dev,
 	return NULL;
 }
 
-void pci_print_device(pci_device_t *dev) {
+void pci_print_device(pci_function_fact_t *dev) {
 	printk("pci: %04x:%02x:%02x.%x %04x:%04x (class %02x%02x, prog-if %02x)\n",
 								dev->segment,
 								dev->bus,

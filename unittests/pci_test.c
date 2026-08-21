@@ -74,7 +74,7 @@ bool pci_test(void) {
 	TEST_CHECK(!pci_requester_id_checked(0, 32, 0, &requester_id));
 	TEST_CHECK(!pci_requester_id_checked(0, 0, 8, &requester_id));
 	TEST_CHECK(!pci_requester_id_checked(0, 0, 0, NULL));
-	pci_device_t dev;
+	pci_function_fact_t dev;
 	memset(&dev, 0, sizeof(dev));
 
 	dev.header_type = PCI_HEADER_TYPE_NORMAL;

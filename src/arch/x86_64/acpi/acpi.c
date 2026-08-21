@@ -325,7 +325,7 @@ static uacpi_iteration_decision discover_cb_descending(void *user,
 		int bus_nr = current_bus(ctx);
 		uint16_t segment = current_segment(ctx);
 
-		pci_device_t *pci_dev = pci_find_device(segment, bus_nr, dev_nr, func_nr);
+		pci_function_fact_t *pci_dev = pci_find_device(segment, bus_nr, dev_nr, func_nr);
 		if(pci_dev) {
 			if(PCI_HEADER_TYPE(pci_dev->header_type) == PCI_HEADER_TYPE_BRIDGE) {
 				if(!pci_dev->bridge_bus_valid)

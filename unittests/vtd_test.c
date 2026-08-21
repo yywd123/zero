@@ -364,11 +364,11 @@ bool vtd_test(void) {
 	raw.extended_capability = UINT64_MAX;
 	TEST_CHECK(vtd_interpret_unit_capability(&raw, 48, &profile) == -EINVAL);
 
-	pci_device_t first = {
+	pci_function_fact_t first = {
 		.segment = 0, .bus = 0, .dev = 1, .func = 0,
 		.header_type = PCI_HEADER_TYPE_NORMAL,
 	};
-	pci_device_t second = {
+	pci_function_fact_t second = {
 		.segment = 1, .bus = 0, .dev = 2, .func = 0,
 		.header_type = PCI_HEADER_TYPE_NORMAL,
 	};

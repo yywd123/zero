@@ -51,9 +51,9 @@ typedef struct pci_bar_info {
 	uint32_t flags;
 } pci_bar_info_t;
 
-typedef struct pci_device {
+typedef struct pci_function_fact {
 	list_node_t list_node;
-	struct pci_device *parent_bridge;
+	struct pci_function_fact *parent_bridge;
 	uint16_t segment;
 	uint8_t bus;
 	uint8_t dev;
@@ -75,7 +75,7 @@ typedef struct pci_device {
 	uint8_t bridge_secondary_bus;
 	uint8_t bridge_subordinate_bus;
 	bool bridge_bus_valid;
-} pci_device_t;
+} pci_function_fact_t;
 
 bool pci_requester_id_checked(uint8_t bus, uint8_t dev, uint8_t func,
 	uint16_t *out_requester_id);
@@ -101,14 +101,14 @@ static inline uintptr_t pci_bar_size_from_mask32(uint32_t mask, bool is_io) {
 #define PCI_BAR_INFO_IO BIT(0)
 #define PCI_BAR_INFO_64BITS_MMIO BIT(1)
 
-uintptr_t pci_device_get_bar(pci_device_t *dev, uint8_t idx);
-bool pci_device_bar_is_high_half(const pci_device_t *dev, uint8_t idx);
+uintptr_t pci_device_get_bar(pci_function_fact_t *dev, uint8_t idx);
+bool pci_device_bar_is_high_half(const pci_function_fact_t *dev, uint8_t idx);
 /*
  * The first call for a BAR temporarily disables decode and bus mastering,
  * writes all ones to size the BAR, restores hardware state, and caches the
  * result. Later calls only read the cached result.
  */
-bool pci_device_probe_bar_info(pci_device_t *dev, uint8_t idx,
+bool pci_device_probe_bar_info(pci_function_fact_t *dev, uint8_t idx,
 	pci_bar_info_t *out);
 
 #ifdef ZERO_HOST_TEST
@@ -137,11 +137,11 @@ bool pci_config_available(uint16_t segment, uint8_t bus);
 size_t pci_config_space_size(uint16_t segment, uint8_t bus);
 
 void pci_topology_init(void);
-void pci_print_device(pci_device_t *dev);
+void pci_print_device(pci_function_fact_t *dev);
 
-int pci_enumerate_segment(pci_device_t *parent_bridge, uint16_t segment,
+int pci_enumerate_segment(pci_function_fact_t *parent_bridge, uint16_t segment,
 	uint8_t bus);
-pci_device_t *pci_find_device(uint16_t segment, uint8_t bus, uint8_t dev,
+pci_function_fact_t *pci_find_device(uint16_t segment, uint8_t bus, uint8_t dev,
 	uint8_t func);
 
 /* Initialize architecture PCI config-space access before enumeration. */

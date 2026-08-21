@@ -585,7 +585,7 @@ int vtd_build_activation_plan(const dmar_topology_t *topology,
 		};
 	}
 	for(size_t i = 0; i < pci->count; i++) {
-		const pci_device_t *device = pci->devices[i];
+		const pci_function_fact_t *device = pci->devices[i];
 		if(device->class_code == 0x06) continue;
 		dmar_requester_proof_t proof;
 		ret = dmar_resolve_requester(topology, pci, device, &proof);

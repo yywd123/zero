@@ -1,7 +1,5 @@
 #include <kernel/firmware/fact.h>
 
-#include <drv/pci.h>
-
 int acpi_pci_fact_from_observation(const acpi_pci_observation_t *observation,
 	acpi_pci_fact_t *fact) {
 	if(!observation || !fact || observation->provider.provider_id == 0
@@ -28,7 +26,7 @@ int acpi_pci_fact_from_observation(const acpi_pci_observation_t *observation,
 }
 
 int pci_function_fact_validate(const pci_function_fact_t *fact) {
-	if(!fact || fact->device > 31 || fact->function > 7
+	if(!fact || fact->dev > 31 || fact->func > 7
 			|| fact->vendor_id == PCI_VENDOR_INVALID)
 		return -EINVAL;
 	return 0;

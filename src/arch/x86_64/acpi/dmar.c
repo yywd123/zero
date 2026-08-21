@@ -198,11 +198,11 @@ int dmar_parse(const void *table, size_t mapped_size,
 }
 
 static int scope_matches(const dmar_scope_t *scope,
-		const pci_topology_view_t *pci, const pci_device_t *target) {
+		const pci_topology_view_t *pci, const pci_function_fact_t *target) {
 	if(scope->type != DMAR_SCOPE_PCI_ENDPOINT
 			&& scope->type != DMAR_SCOPE_PCI_BRIDGE)
 		return 0;
-	const pci_device_t *resolved = NULL;
+	const pci_function_fact_t *resolved = NULL;
 	int ret = pci_topology_resolve_path(pci, target->segment, scope->start_bus,
 		scope->path, scope->path_count, scope->type == DMAR_SCOPE_PCI_BRIDGE,
 		&resolved);
@@ -214,7 +214,7 @@ static int scope_matches(const dmar_scope_t *scope,
 }
 
 int dmar_resolve_requester(const dmar_topology_t *topology,
-		const pci_topology_view_t *pci, const pci_device_t *target,
+		const pci_topology_view_t *pci, const pci_function_fact_t *target,
 		dmar_requester_proof_t *proof) {
 	if(!topology || !pci || !target || !proof || topology->proof_generation == 0
 			|| !topology->proof_supported)
@@ -278,7 +278,7 @@ int dmar_resolve_requester(const dmar_topology_t *topology,
 }
 
 int dmar_ahci_d2_binding(const dmar_topology_t *topology,
-		const pci_topology_view_t *pci, const pci_device_t *target,
+		const pci_topology_view_t *pci, const pci_function_fact_t *target,
 		device_discovery_private_binding_t *binding) {
 	if(!target || !binding || target->segment != 0 || target->bus != 0
 			|| target->dev != 4 || target->func != 0

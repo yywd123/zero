@@ -146,7 +146,7 @@ static void boot_dump_print_pci(void) {
 	for(size_t i = 0; i < view.count; i++) {
 		total++;
 		if(emitted >= BOOT_DUMP_PCI_LIMIT) continue;
-		const pci_device_t *device = view.devices[i];
+		const pci_function_fact_t *device = view.devices[i];
 		printk("boot_dump.v1 guest.pci index=%u bdf=%04x:%02x:%02x.%x "
 			"vendor=%04x device=%04x class=%02x%02x prog_if=%02x "
 			"revision=%02x irq_line=%u irq_pin=%u\n", emitted,

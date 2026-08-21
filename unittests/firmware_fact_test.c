@@ -25,7 +25,7 @@ bool firmware_fact_test(void) {
 	TEST_CHECK(acpi_pci_fact_from_observation(&observation, &fact) == -EINVAL);
 
 	pci_function_fact_t pci = {
-		.segment = 2, .bus = 3, .device = 4, .function = 1,
+		.segment = 2, .bus = 3, .dev = 4, .func = 1,
 		.vendor_id = 0x8086,
 	};
 	TEST_CHECK(pci_function_fact_validate(&pci) == 0);
