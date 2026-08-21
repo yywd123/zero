@@ -44,7 +44,7 @@ static uint64_t acpi_namespace_key(const uacpi_namespace_node *node) {
 		hash *= UINT64_C(1099511628211);
 	}
 	uacpi_free_absolute_path(path);
-	return hash;
+	return hash ? hash : 1;
 }
 
 #define ACPI_RSDP_V1_SIZE 20
@@ -354,9 +354,9 @@ static uacpi_iteration_decision discover_cb_descending(void *user,
 				.bus = bus_nr,
 				.device = dev_nr,
 				.function = func_nr,
-				.state = ACPI_PCI_OBSERVATION_PRESENT
-					| ACPI_PCI_OBSERVATION_ENABLED
-					| ACPI_PCI_OBSERVATION_FUNCTIONING,
+				.state = ((sta & BIT(0)) ? ACPI_PCI_OBSERVATION_PRESENT : 0)
+					| ((sta & BIT(1)) ? ACPI_PCI_OBSERVATION_ENABLED : 0)
+					| ((sta & BIT(3)) ? ACPI_PCI_OBSERVATION_FUNCTIONING : 0),
 			};
 			acpi_pci_fact_t firmware;
 			if(acpi_pci_fact_from_observation(&observation, &firmware) == 0) {

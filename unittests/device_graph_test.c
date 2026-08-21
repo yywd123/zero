@@ -47,6 +47,7 @@ bool device_graph_test(void) {
 	};
 	TEST_CHECK(device_graph_attach_acpi_fact(&graph, &firmware) == 0);
 	TEST_CHECK(graph.entities[1].has_firmware);
+	TEST_CHECK(device_graph_attach_acpi_fact(&graph, &firmware) == -EEXIST);
 	device_graph_projection_t projection;
 	TEST_CHECK(device_graph_project_entity(&graph, 1, &projection) == 0
 		&& projection.entity_id == graph.entities[1].entity_id
@@ -60,5 +61,10 @@ bool device_graph_test(void) {
 	TEST_CHECK(device_graph_project_entity(&graph, 0, &projection) == -ESTALE);
 	TEST_CHECK(device_graph_attach_firmware(&graph, entity->entity_id,
 		&relation) == -ESTALE);
+	pci_function_fact_t replacement = pci;
+	replacement.dev = 9;
+	TEST_CHECK(device_graph_add_pci(&graph, &replacement, &entity) == 0
+		&& entity->generation == graph.generation
+		&& entity->state == DEVICE_GRAPH_ENTITY_LIVE);
 	return true;
 }
