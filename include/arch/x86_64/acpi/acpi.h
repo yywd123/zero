@@ -1,6 +1,7 @@
 #pragma once
 
 #include <uacpi/acpi.h>
+#include <kernel/device_graph.h>
 
 typedef int (*acpi_madt_entry_callback_t)(
 	const struct acpi_entry_hdr *entry, void *context);
@@ -13,6 +14,7 @@ uint64_t acpi_rsdp_physical(void);
 int acpi_validate_rsdp(const struct acpi_rsdp *rsdp, size_t mapped_size);
 
 void acpi_discover_pci_topology(void);
+const device_graph_t *acpi_runtime_device_graph(void);
 
 /* 验证 MADT 总长度和每个通用 entry 边界后逐项调用 callback。 */
 int acpi_madt_for_each(const struct acpi_madt *madt,

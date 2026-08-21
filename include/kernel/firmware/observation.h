@@ -5,6 +5,10 @@ typedef struct firmware_provider_ref {
 	uint64_t generation;
 } firmware_provider_ref_t;
 
+enum {
+	FIRMWARE_PROVIDER_ACPI = 1,
+};
+
 typedef struct acpi_pci_observation {
 	firmware_provider_ref_t provider;
 	uint64_t namespace_key;

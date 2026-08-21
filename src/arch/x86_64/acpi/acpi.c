@@ -5,6 +5,8 @@
 #include <uacpi/utilities.h>
 #include <uacpi/uacpi.h>
 #include <kernel/log.h>
+#include <kernel/device_graph.h>
+#include <kernel/firmware/fact.h>
 #include <drv/pci.h>
 
 #include <utils/list.h>
@@ -27,6 +29,20 @@ struct acpi_visit_ctx {
 };
 
 static uintptr_t g_acpi_rsdp_physical;
+static device_graph_t g_acpi_device_graph;
+
+static uint64_t acpi_namespace_key(const uacpi_namespace_node *node) {
+	const uacpi_char *path = uacpi_namespace_node_generate_absolute_path(node);
+	if(!path) return 0;
+	uint64_t hash = UINT64_C(1469598103934665603);
+	for(const unsigned char *cursor = (const unsigned char *)path; *cursor;
+			cursor++) {
+		hash ^= *cursor;
+		hash *= UINT64_C(1099511628211);
+	}
+	uacpi_free_absolute_path(path);
+	return hash;
+}
 
 #define ACPI_RSDP_V1_SIZE 20
 
@@ -327,6 +343,21 @@ static uacpi_iteration_decision discover_cb_descending(void *user,
 
 		pci_function_fact_t *pci_dev = pci_find_device(segment, bus_nr, dev_nr, func_nr);
 		if(pci_dev) {
+			acpi_pci_observation_t observation = {
+				.provider = {.provider_id = FIRMWARE_PROVIDER_ACPI,
+					.generation = 1},
+				.namespace_key = acpi_namespace_key(node),
+				.segment = segment,
+				.bus = bus_nr,
+				.device = dev_nr,
+				.function = func_nr,
+				.state = ACPI_PCI_OBSERVATION_PRESENT
+					| ACPI_PCI_OBSERVATION_ENABLED
+					| ACPI_PCI_OBSERVATION_FUNCTIONING,
+			};
+			acpi_pci_fact_t firmware;
+			if(acpi_pci_fact_from_observation(&observation, &firmware) == 0)
+				(void)device_graph_attach_acpi_fact(&g_acpi_device_graph, &firmware);
 			if(PCI_HEADER_TYPE(pci_dev->header_type) == PCI_HEADER_TYPE_BRIDGE) {
 				if(!pci_dev->bridge_bus_valid)
 					panic("acpi: PCI bridge routing was not frozen");
@@ -448,6 +479,13 @@ uacpi_status acpi_load_namespace() {
 void acpi_discover_pci_topology() {
 	struct acpi_visit_ctx ctx;
 	memset(&ctx, 0, sizeof(ctx));
+	pci_topology_view_t pci_snapshot;
+	if(pci_topology_snapshot(&pci_snapshot) != 0
+			|| pci_topology_validate(&pci_snapshot) != 0)
+		panic("acpi: failed to snapshot PCI topology");
+	device_graph_init(&g_acpi_device_graph, 1);
+	if(device_graph_reconcile_pci(&g_acpi_device_graph, &pci_snapshot) != 0)
+		panic("acpi: failed to establish device graph");
 
 	uacpi_status ret = uacpi_namespace_for_each_child(uacpi_namespace_root(),
 										 discover_cb_descending,
@@ -460,4 +498,8 @@ void acpi_discover_pci_topology() {
 	dmar_runtime_pci_ready();
 
 	printk("acpi: discovery complete\n");
+}
+
+const device_graph_t *acpi_runtime_device_graph(void) {
+	return &g_acpi_device_graph;
 }
