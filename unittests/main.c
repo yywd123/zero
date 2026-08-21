@@ -12,6 +12,7 @@ bool capability_batch_test(void);
 bool sort_test(void);
 bool acpi_test(void);
 bool firmware_fact_test(void);
+bool device_graph_test(void);
 bool dmar_test(void);
 bool vtd_test(void);
 bool cache_test(void);
@@ -75,6 +76,7 @@ int main(int argc, char **argv) {
 		{"sort", sort_test},
 		{"ACPI bounds", acpi_test},
 		{"firmware typed facts", firmware_fact_test},
+		{"device graph", device_graph_test},
 		{"DMAR topology and capability", dmar_test},
 		{"VT-d activation plan", vtd_test},
 		{"x86 cache writeback", cache_test},

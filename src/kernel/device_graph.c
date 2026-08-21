@@ -1,0 +1,84 @@
+#include <kernel/device_graph.h>
+
+#include <utils/memutils.h>
+
+static device_graph_entity_t *find_entity(device_graph_t *graph,
+		uint64_t entity_id) {
+	for(size_t i = 0; i < graph->entity_count; i++)
+		if(graph->entities[i].entity_id == entity_id)
+			return &graph->entities[i];
+	return NULL;
+}
+
+void device_graph_init(device_graph_t *graph, uint64_t generation) {
+	if(!graph) return;
+	memset(graph, 0, sizeof(*graph));
+	graph->generation = generation;
+}
+
+uint64_t device_graph_pci_entity_id(const pci_function_fact_t *pci) {
+	if(!pci) return 0;
+	return ((uint64_t)pci->segment << 32) | ((uint64_t)pci->bus << 24)
+		| ((uint64_t)pci->dev << 8) | pci->func;
+}
+
+int device_graph_add_pci(device_graph_t *graph,
+		const pci_function_fact_t *pci, device_graph_entity_t **out) {
+	if(!graph || !pci || !out || graph->generation == 0
+			|| pci_function_fact_validate(pci) != 0)
+		return -EINVAL;
+	uint64_t entity_id = device_graph_pci_entity_id(pci);
+	if(entity_id == 0 || find_entity(graph, entity_id)) return -EEXIST;
+	if(graph->entity_count == DEVICE_GRAPH_MAX_ENTITIES) return -EOVERFLOW;
+	device_graph_entity_t *entity = &graph->entities[graph->entity_count++];
+	*entity = (device_graph_entity_t) {
+		.entity_id = entity_id,
+		.incarnation = 1,
+		.generation = graph->generation,
+		.state = DEVICE_GRAPH_ENTITY_LIVE,
+		.pci = *pci,
+	};
+	*out = entity;
+	return 0;
+}
+
+int device_graph_attach_firmware(device_graph_t *graph,
+		uint64_t entity_id, const firmware_pci_relation_t *relation) {
+	if(!graph || !relation || relation->state != FIRMWARE_RELATION_RESOLVED
+			|| relation->provider_generation == 0
+			|| firmware_pci_relation_validate(relation) != 0)
+		return -EINVAL;
+	device_graph_entity_t *entity = find_entity(graph, entity_id);
+	if(!entity || entity->state != DEVICE_GRAPH_ENTITY_LIVE
+			|| entity->generation != graph->generation
+			|| entity->pci.segment != relation->segment
+			|| entity->pci.bus != relation->bus
+			|| entity->pci.dev != relation->device
+			|| entity->pci.func != relation->function)
+		return -ESTALE;
+	if(entity->has_firmware) return -EEXIST;
+	entity->has_firmware = true;
+	entity->firmware = (firmware_attachment_t) {
+		.provider_id = relation->provider_id,
+		.provider_generation = relation->provider_generation,
+		.provider_key = relation->provider_key,
+	};
+	return 0;
+}
+
+int device_graph_validate(const device_graph_t *graph) {
+	if(!graph || graph->generation == 0
+			|| graph->entity_count > DEVICE_GRAPH_MAX_ENTITIES
+			|| graph->relation_count > DEVICE_GRAPH_MAX_RELATIONS)
+		return -EINVAL;
+	for(size_t i = 0; i < graph->entity_count; i++) {
+		const device_graph_entity_t *entity = &graph->entities[i];
+		if(entity->entity_id == 0 || entity->generation != graph->generation
+				|| pci_function_fact_validate(&entity->pci) != 0)
+			return -EINVAL;
+		for(size_t j = 0; j < i; j++)
+			if(graph->entities[j].entity_id == entity->entity_id)
+				return -EEXIST;
+	}
+	return 0;
+}
