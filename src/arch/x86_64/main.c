@@ -10,6 +10,7 @@
 #include <kernel/syscall.h>
 #include <kernel/deferred_cleanup.h>
 #include <kernel/device_catalog_bootstrap.h>
+#include <kernel/device_graph.h>
 #include <kernel/device_claim_profile_backend.h>
 #include <kernel/boot_dump.h>
 #include <kernel/boot_nonce.h>
@@ -177,6 +178,9 @@ restore_interrupts:
 	show_mem_usage("post acpi_load_namespace");
 
 	acpi_discover_pci_topology();
+	const device_graph_t *device_graph = acpi_runtime_device_graph();
+	if(device_catalog_bootstrap_publish_graph(device_graph, 1) != 0)
+		panic("kernel: failed to stage PCI graph catalog summaries");
 #if defined(VTD_DENY_ALL_ACTIVATION) && !defined(ZERO_HOST_TEST)
 	const vtd_activation_plan_t *vtd_plan = vtd_runtime_activation_plan();
 	const dmar_register_windows_t *vtd_windows = dmar_runtime_register_windows();
