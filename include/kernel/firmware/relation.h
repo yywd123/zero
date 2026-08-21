@@ -1,0 +1,23 @@
+#pragma once
+
+#include <kernel/firmware/fact.h>
+
+typedef enum firmware_relation_state {
+	FIRMWARE_RELATION_RESOLVED = 0,
+	FIRMWARE_RELATION_UNRESOLVED,
+	FIRMWARE_RELATION_REJECTED,
+	FIRMWARE_RELATION_STALE,
+} firmware_relation_state_t;
+
+typedef struct firmware_pci_relation {
+	uint32_t provider_id;
+	uint64_t provider_generation;
+	uint64_t provider_key;
+	uint16_t segment;
+	uint8_t bus;
+	uint8_t device;
+	uint8_t function;
+	firmware_relation_state_t state;
+} firmware_pci_relation_t;
+
+int firmware_pci_relation_validate(const firmware_pci_relation_t *relation);

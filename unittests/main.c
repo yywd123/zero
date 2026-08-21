@@ -11,6 +11,7 @@ bool capability_handle_test(void);
 bool capability_batch_test(void);
 bool sort_test(void);
 bool acpi_test(void);
+bool firmware_fact_test(void);
 bool dmar_test(void);
 bool vtd_test(void);
 bool cache_test(void);
@@ -73,6 +74,7 @@ int main(int argc, char **argv) {
 		{"capability batch escrow", capability_batch_test},
 		{"sort", sort_test},
 		{"ACPI bounds", acpi_test},
+		{"firmware typed facts", firmware_fact_test},
 		{"DMAR topology and capability", dmar_test},
 		{"VT-d activation plan", vtd_test},
 		{"x86 cache writeback", cache_test},
