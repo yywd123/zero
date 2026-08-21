@@ -24,5 +24,20 @@ bool device_graph_test(void) {
 	TEST_CHECK(device_graph_attach_firmware(&graph, entity->entity_id,
 		&relation) == -EEXIST);
 	TEST_CHECK(device_graph_validate(&graph) == 0);
+
+	pci_function_fact_t bridge = pci;
+	bridge.dev = 2;
+	bridge.header_type = PCI_HEADER_TYPE_BRIDGE;
+	pci_function_fact_t child = pci;
+	child.bus = 1;
+	child.dev = 3;
+	child.parent_bridge = &bridge;
+	pci_topology_view_t snapshot = {
+		.devices = {&bridge, &child}, .count = 2,
+	};
+	device_graph_init(&graph, 10);
+	TEST_CHECK(device_graph_reconcile_pci(&graph, &snapshot) == 0);
+	TEST_CHECK(graph.entity_count == 2 && graph.relation_count == 1
+		&& graph.relations[0].type == DEVICE_GRAPH_REL_BUS_PARENT);
 	return true;
 }

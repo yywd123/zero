@@ -38,6 +38,8 @@ int device_graph_add_pci(device_graph_t *graph,
 		.state = DEVICE_GRAPH_ENTITY_LIVE,
 		.pci = *pci,
 	};
+	entity->pci.list_node = (list_node_t){0};
+	entity->pci.parent_bridge = NULL;
 	*out = entity;
 	return 0;
 }
@@ -66,6 +68,33 @@ int device_graph_attach_firmware(device_graph_t *graph,
 	return 0;
 }
 
+int device_graph_reconcile_pci(device_graph_t *graph,
+		const pci_topology_view_t *snapshot) {
+	if(!graph || !snapshot || pci_topology_validate(snapshot) != 0
+			|| graph->entity_count != 0 || graph->relation_count != 0)
+		return -EINVAL;
+	for(size_t i = 0; i < snapshot->count; i++) {
+		device_graph_entity_t *entity = NULL;
+		int ret = device_graph_add_pci(graph, snapshot->devices[i], &entity);
+		if(ret != 0) return ret;
+	}
+	for(size_t i = 0; i < snapshot->count; i++) {
+		const pci_function_fact_t *pci = snapshot->devices[i];
+		if(!pci->parent_bridge) continue;
+		if(graph->relation_count == DEVICE_GRAPH_MAX_RELATIONS) return -EOVERFLOW;
+		uint64_t source = device_graph_pci_entity_id(pci);
+		uint64_t target = device_graph_pci_entity_id(pci->parent_bridge);
+		if(!find_entity(graph, target)) return -ENODEV;
+		graph->relations[graph->relation_count++] = (device_graph_relation_t) {
+			.source_entity = source,
+			.target_entity = target,
+			.type = DEVICE_GRAPH_REL_BUS_PARENT,
+			.generation = graph->generation,
+		};
+	}
+	return device_graph_validate(graph);
+}
+
 int device_graph_validate(const device_graph_t *graph) {
 	if(!graph || graph->generation == 0
 			|| graph->entity_count > DEVICE_GRAPH_MAX_ENTITIES
@@ -74,11 +103,21 @@ int device_graph_validate(const device_graph_t *graph) {
 	for(size_t i = 0; i < graph->entity_count; i++) {
 		const device_graph_entity_t *entity = &graph->entities[i];
 		if(entity->entity_id == 0 || entity->generation != graph->generation
+				|| entity->pci.list_node.next || entity->pci.list_node.prev
+				|| entity->pci.parent_bridge
 				|| pci_function_fact_validate(&entity->pci) != 0)
 			return -EINVAL;
 		for(size_t j = 0; j < i; j++)
 			if(graph->entities[j].entity_id == entity->entity_id)
 				return -EEXIST;
+	}
+	for(size_t i = 0; i < graph->relation_count; i++) {
+		const device_graph_relation_t *relation = &graph->relations[i];
+		if(!find_entity((device_graph_t *)graph, relation->source_entity)
+				|| !find_entity((device_graph_t *)graph, relation->target_entity)
+				|| relation->generation != graph->generation
+				|| relation->type > DEVICE_GRAPH_REL_FIRMWARE_DESCRIBES)
+			return -EINVAL;
 	}
 	return 0;
 }
