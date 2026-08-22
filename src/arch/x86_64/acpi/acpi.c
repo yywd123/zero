@@ -344,7 +344,13 @@ static uacpi_iteration_decision discover_cb_descending(void *user,
 		int bus_nr = current_bus(ctx);
 		uint16_t segment = current_segment(ctx);
 
-		pci_function_fact_t *pci_dev = pci_find_device(segment, bus_nr, dev_nr, func_nr);
+		pci_function_location_t location = {
+			.segment = segment,
+			.bus = bus_nr,
+			.device = dev_nr,
+			.function = func_nr,
+		};
+		const pci_function_fact_t *pci_dev = pci_find_function(&location);
 		if(pci_dev) {
 			acpi_pci_observation_t observation = {
 				.provider = {.provider_id = FIRMWARE_PROVIDER_ACPI,
@@ -499,7 +505,7 @@ void acpi_discover_pci_topology() {
 	if(pci_topology_snapshot(&pci_snapshot) != 0
 			|| pci_topology_validate(&pci_snapshot) != 0)
 		panic("acpi: failed to snapshot PCI topology");
-	device_graph_init(&g_acpi_device_graph, 1);
+	device_graph_init(&g_acpi_device_graph, pci_snapshot.generation);
 	if(device_graph_reconcile_pci(&g_acpi_device_graph, &pci_snapshot) != 0)
 		panic("acpi: failed to establish device graph");
 	for(size_t i = 0; i < g_acpi_pci_fact_count; i++) {

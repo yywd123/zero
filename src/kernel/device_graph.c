@@ -22,10 +22,10 @@ static device_graph_entity_t *find_pci_entity(device_graph_t *graph,
 		const acpi_pci_fact_t *firmware) {
 	for(size_t i = 0; i < graph->entity_count; i++) {
 		device_graph_entity_t *entity = &graph->entities[i];
-		if(entity->pci.segment == firmware->segment
-				&& entity->pci.bus == firmware->bus
-				&& entity->pci.dev == firmware->device
-				&& entity->pci.func == firmware->function)
+		if(entity->pci.location.segment == firmware->segment
+				&& entity->pci.location.bus == firmware->bus
+				&& entity->pci.location.device == firmware->device
+				&& entity->pci.location.function == firmware->function)
 			return entity;
 	}
 	return NULL;
@@ -47,15 +47,23 @@ int device_graph_advance_generation(device_graph_t *graph, uint64_t generation) 
 	return 0;
 }
 
+static uint64_t pci_location_entity_id(
+		const pci_function_location_t *location) {
+	if(!location) return 0;
+	return ((uint64_t)location->segment << 32)
+		| ((uint64_t)location->bus << 24)
+		| ((uint64_t)location->device << 8)
+		| location->function;
+}
+
 uint64_t device_graph_pci_entity_id(const pci_function_fact_t *pci) {
-	if(!pci) return 0;
-	return ((uint64_t)pci->segment << 32) | ((uint64_t)pci->bus << 24)
-		| ((uint64_t)pci->dev << 8) | pci->func;
+	return pci ? pci_location_entity_id(&pci->location) : 0;
 }
 
 int device_graph_add_pci(device_graph_t *graph,
 		const pci_function_fact_t *pci, device_graph_entity_t **out) {
 	if(!graph || !pci || !out || graph->generation == 0
+			|| pci->generation != graph->generation
 			|| pci_function_fact_validate(pci) != 0)
 		return -EINVAL;
 	uint64_t entity_id = device_graph_pci_entity_id(pci);
@@ -64,13 +72,11 @@ int device_graph_add_pci(device_graph_t *graph,
 	device_graph_entity_t *entity = &graph->entities[graph->entity_count++];
 	*entity = (device_graph_entity_t) {
 		.entity_id = entity_id,
-		.incarnation = 1,
+		.incarnation = pci->incarnation,
 		.generation = graph->generation,
 		.state = DEVICE_GRAPH_ENTITY_LIVE,
 		.pci = *pci,
 	};
-	entity->pci.list_node = (list_node_t){0};
-	entity->pci.parent_bridge = NULL;
 	*out = entity;
 	return 0;
 }
@@ -84,10 +90,10 @@ int device_graph_attach_firmware(device_graph_t *graph,
 	device_graph_entity_t *entity = find_entity(graph, entity_id);
 	if(!entity || entity->state != DEVICE_GRAPH_ENTITY_LIVE
 			|| entity->generation != graph->generation
-			|| entity->pci.segment != relation->segment
-			|| entity->pci.bus != relation->bus
-			|| entity->pci.dev != relation->device
-			|| entity->pci.func != relation->function)
+			|| entity->pci.location.segment != relation->segment
+			|| entity->pci.location.bus != relation->bus
+			|| entity->pci.location.device != relation->device
+			|| entity->pci.location.function != relation->function)
 		return -ESTALE;
 	if(entity->has_firmware) return -EEXIST;
 	entity->has_firmware = true;
@@ -120,15 +126,15 @@ int device_graph_reconcile_pci(device_graph_t *graph,
 		return -EINVAL;
 	for(size_t i = 0; i < snapshot->count; i++) {
 		device_graph_entity_t *entity = NULL;
-		int ret = device_graph_add_pci(graph, snapshot->devices[i], &entity);
+		int ret = device_graph_add_pci(graph, snapshot->functions[i], &entity);
 		if(ret != 0) return ret;
 	}
 	for(size_t i = 0; i < snapshot->count; i++) {
-		const pci_function_fact_t *pci = snapshot->devices[i];
-		if(!pci->parent_bridge) continue;
+		const pci_function_fact_t *pci = snapshot->functions[i];
+		if(!pci->has_parent_bridge) continue;
 		if(graph->relation_count == DEVICE_GRAPH_MAX_RELATIONS) return -EOVERFLOW;
 		uint64_t source = device_graph_pci_entity_id(pci);
-		uint64_t target = device_graph_pci_entity_id(pci->parent_bridge);
+		uint64_t target = pci_location_entity_id(&pci->parent_bridge_location);
 		if(source == target || !find_entity(graph, target)) return -ENODEV;
 		for(size_t j = 0; j < graph->relation_count; j++)
 			if(graph->relations[j].source_entity == source
@@ -158,10 +164,10 @@ int device_graph_project_entity(const device_graph_t *graph, size_t index,
 		.incarnation = entity->incarnation,
 		.generation = entity->generation,
 		.state = entity->state,
-		.segment = entity->pci.segment,
-		.bus = entity->pci.bus,
-		.device = entity->pci.dev,
-		.function = entity->pci.func,
+		.segment = entity->pci.location.segment,
+		.bus = entity->pci.location.bus,
+		.device = entity->pci.location.device,
+		.function = entity->pci.location.function,
 		.has_firmware = entity->has_firmware,
 	};
 	return 0;
@@ -189,8 +195,8 @@ int device_graph_validate(const device_graph_t *graph) {
 				|| (entity->state == DEVICE_GRAPH_ENTITY_STALE
 					&& entity->generation >= graph->generation)
 				|| entity->state > DEVICE_GRAPH_ENTITY_STALE
-				|| entity->pci.list_node.next || entity->pci.list_node.prev
-				|| entity->pci.parent_bridge
+				|| entity->pci.generation != entity->generation
+				|| entity->pci.incarnation != entity->incarnation
 				|| pci_function_fact_validate(&entity->pci) != 0)
 			return -EINVAL;
 		for(size_t j = 0; j < i; j++)

@@ -320,7 +320,7 @@ int vtd_production_register_write32(void *private, size_t unit,
 int vtd_preflight_requesters(const vtd_activation_plan_t *plan,
 		const vtd_pci_command_reader_t *reader, vtd_preflight_receipt_t *receipt) {
 	if(!plan || !reader || !reader->read || !receipt
-			|| plan->requester_count > PCI_TOPOLOGY_MAX_DEVICES)
+			|| plan->requester_count > PCI_TOPOLOGY_MAX_FUNCTIONS)
 		return -EINVAL;
 	vtd_preflight_receipt_t result = {
 		.requester_count = plan->requester_count,
@@ -585,7 +585,7 @@ int vtd_build_activation_plan(const dmar_topology_t *topology,
 		};
 	}
 	for(size_t i = 0; i < pci->count; i++) {
-		const pci_function_fact_t *device = pci->devices[i];
+		const pci_function_fact_t *device = pci->functions[i];
 		if(device->class_code == 0x06) continue;
 		dmar_requester_proof_t proof;
 		ret = dmar_resolve_requester(topology, pci, device, &proof);

@@ -16,8 +16,10 @@ int firmware_pci_relation_from_facts(const acpi_pci_fact_t *firmware,
 		.bus = firmware->bus,
 		.device = firmware->device,
 		.function = firmware->function,
-		.state = firmware->segment == pci->segment && firmware->bus == pci->bus
-			&& firmware->device == pci->dev && firmware->function == pci->func
+		.state = firmware->segment == pci->location.segment
+			&& firmware->bus == pci->location.bus
+			&& firmware->device == pci->location.device
+			&& firmware->function == pci->location.function
 			? FIRMWARE_RELATION_RESOLVED : FIRMWARE_RELATION_UNRESOLVED,
 	};
 	return 0;

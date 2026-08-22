@@ -25,5 +25,5 @@ $(OBJ_DIR)/unittest: $(HOST_TEST_LIB) $(CONFIG_STAMP) $(UNITTEST_SRCS) \
 
 run-unittest: $(OBJ_DIR)/unittest
 	@echo "  UNITTEST $(abspath $(OBJ_DIR)/unittest)"
-	@./$(OBJ_DIR)/unittest
+	@$(UNITTEST_DEBUGGER) ./$(OBJ_DIR)/unittest
 

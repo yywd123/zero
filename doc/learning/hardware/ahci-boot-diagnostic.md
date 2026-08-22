@@ -27,6 +27,8 @@ pci_enumerate()            ← kernel_main() 调用，发现并记录所有 PCI 
 ### BAR5 解码
 
 ```
+pci_bar_info_t info;
+
 ctrl->abar = vmem_higher_half(PCI_BAR_MMIO_ADDRESS(pci_device_get_bar(pci_dev, 5)))
           = 0xFFFF800081010000           ← 更高半虚拟地址
 ```

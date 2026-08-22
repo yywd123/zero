@@ -1,5 +1,6 @@
 #pragma once
 
+#include <stdint.h>
 #include <utils/list.h>
 
 #define PCI_VENDOR_INVALID 0xffff
@@ -51,13 +52,48 @@ typedef struct pci_bar_info {
 	uint32_t flags;
 } pci_bar_info_t;
 
-typedef struct pci_function_fact {
-	list_node_t list_node;
-	struct pci_function_fact *parent_bridge;
+typedef struct pci_function_location {
 	uint16_t segment;
 	uint8_t bus;
-	uint8_t dev;
-	uint8_t func;
+	uint8_t device;
+	uint8_t function;
+} pci_function_location_t;
+
+typedef struct pci_function_runtime_state {
+	pci_function_location_t location;
+	uint64_t generation;
+	uint64_t incarnation;
+	uint32_t raw_bars[6];
+	pci_bar_info_t cached_bar_info[6];
+	uint8_t bar_probed_mask;
+	uint8_t bar_valid_mask;
+} pci_function_runtime_state_t;
+
+static inline bool pci_function_location_equal(
+		const pci_function_location_t *left,
+		const pci_function_location_t *right) {
+	return left && right
+		&& left->segment == right->segment
+		&& left->bus == right->bus
+		&& left->device == right->device
+		&& left->function == right->function;
+}
+
+static inline bool pci_function_location_same_device(
+		const pci_function_location_t *left,
+		const pci_function_location_t *right) {
+	return left && right
+		&& left->segment == right->segment
+		&& left->bus == right->bus
+		&& left->device == right->device;
+}
+
+typedef struct pci_function_fact {
+	/* Frozen PCI function observation; mutable probe state lives in runtime. */
+	pci_function_location_t location;
+	pci_function_location_t parent_bridge_location;
+	uint64_t generation;
+	uint64_t incarnation;
 	uint16_t vendor_id;
 	uint16_t device_id;
 	uint8_t revision;
@@ -65,51 +101,60 @@ typedef struct pci_function_fact {
 	uint8_t class_code;
 	uint8_t subclass;
 	uint8_t header_type;
-	uint32_t bars[6];
-	pci_bar_info_t bar_info[6];
-	uint8_t bar_probed_mask;
-	uint8_t bar_valid_mask;
 	uint8_t irq_line;
 	uint8_t irq_pin;
 	uint8_t bridge_primary_bus;
 	uint8_t bridge_secondary_bus;
 	uint8_t bridge_subordinate_bus;
 	bool bridge_bus_valid;
+	bool has_parent_bridge;
 } pci_function_fact_t;
 
 bool pci_requester_id_checked(uint8_t bus, uint8_t dev, uint8_t func,
 	uint16_t *out_requester_id);
 
-#define PCI_BAR_IS_IO(bar) ((bar) & BIT(0))
-#define PCI_BAR_MMIO_TYPE_MASK (BIT(2) | BIT(1))
-#define PCI_BAR_MMIO_TYPE_64BIT BIT(2)
+#define PCI_BAR_IS_IO(bar_lo) ((bar_lo) & BIT(0))
+#define PCI_BAR_IO_ATTR_MASK (BIT(1) | BIT(0))
+
+#define PCI_BAR_MMIO_TYPE_32BIT (0)
+#define PCI_BAR_MMIO_TYPE_64BIT (BIT(2))
 #define PCI_BAR_MMIO_TYPE_RESERVED (BIT(2) | BIT(1))
+#define PCI_BAR_MMIO_TYPE_MASK (BIT(2) | BIT(1))
+#define PCI_BAR_MMIO_PREFETCHABLE (BIT(3))
+#define PCI_BAR_MMIO_IS_PREFETCHABLE(bar_lo) ((bar_lo) & PCI_BAR_MMIO_PREFETCHABLE)
+#define PCI_BAR_MMIO_ATTR_MASK (BIT(3) | BIT(2) | BIT(1) | BIT(0))
+
 #define PCI_BAR_MMIO_IS_64BIT(bar) \
 	(((bar) & PCI_BAR_MMIO_TYPE_MASK) == PCI_BAR_MMIO_TYPE_64BIT)
 #define PCI_BAR_MMIO_TYPE_VALID(bar) \
 	(((bar) & PCI_BAR_MMIO_TYPE_MASK) != PCI_BAR_MMIO_TYPE_RESERVED)
 
-#define PCI_BAR_IO_ADDRESS(bar) ((uintptr_t)(bar) & ~0x3ull)
-#define PCI_BAR_MMIO_ADDRESS(bar) ((uintptr_t)(bar) & ~0xfull)
+#define PCI_BAR_IO_ADDRESS(bar) ((uint32_t)(bar) & ~PCI_BAR_IO_ATTR_MASK)
+#define PCI_BAR_MMIO_ADDRESS(bar_hi, bar_lo) (((uintptr_t)(bar_hi) << 32) | ((uint32_t)(bar_lo) & ~PCI_BAR_MMIO_ATTR_MASK))
 
-static inline uintptr_t pci_bar_size_from_mask32(uint32_t mask, bool is_io) {
-	uint32_t address_mask = is_io ? ~0x3U : ~0xfU;
-	uint32_t size_mask = mask & address_mask;
-	return size_mask ? (uint32_t)(~size_mask + 1U) : 0;
+static inline uintptr_t pci_bar_size32(uint32_t size_raw, bool is_io) {
+	//	这个一定是u32 如果u64 高32位被翻转后会全1
+	uint32_t size_mask = is_io ? PCI_BAR_IO_ADDRESS(size_raw) : PCI_BAR_MMIO_ADDRESS(0, size_raw);
+	return size_mask ? ~size_mask + 1 : 0;
+}
+
+static inline uintptr_t pci_bar_size64(uint32_t size_raw_hi, uint32_t size_raw_lo) {
+ uintptr_t size_mask = PCI_BAR_MMIO_ADDRESS(size_raw_hi, size_raw_lo);
+ return size_mask ? ~size_mask + 1 : 0;
 }
 
 #define PCI_BAR_INFO_IO BIT(0)
-#define PCI_BAR_INFO_64BITS_MMIO BIT(1)
+#define PCI_BAR_INFO_MMIO_64BITS BIT(1)
+#define PCI_BAR_INFO_MMIO_PREFETCHABLE BIT(2)
 
-uintptr_t pci_device_get_bar(pci_function_fact_t *dev, uint8_t idx);
-bool pci_device_bar_is_high_half(const pci_function_fact_t *dev, uint8_t idx);
-/*
- * The first call for a BAR temporarily disables decode and bus mastering,
- * writes all ones to size the BAR, restores hardware state, and caches the
- * result. Later calls only read the cached result.
- */
-bool pci_device_probe_bar_info(pci_function_fact_t *dev, uint8_t idx,
-	pci_bar_info_t *out);
+bool pci_is_bar_index_high_half(const pci_function_fact_t *fact,
+	const pci_function_runtime_state_t *runtime, uint8_t bar_idx);
+
+//	该函数会缓存以往结果
+int pci_function_runtime_state_init(pci_function_runtime_state_t *runtime,
+	const pci_function_fact_t *fact);
+bool pci_function_get_bar_info(const pci_function_fact_t *fact,
+	uint8_t bar_idx, pci_bar_info_t *out);
 
 #ifdef ZERO_HOST_TEST
 typedef struct pci_probe_test_backend {
@@ -117,6 +162,7 @@ typedef struct pci_probe_test_backend {
 		uint8_t func, uint16_t offset, int width);
 	void (*write)(uint16_t segment, uint8_t bus, uint8_t dev,
 		uint8_t func, uint16_t offset, uint32_t value, int width);
+	pci_function_runtime_state_t *runtime;
 } pci_probe_test_backend_t;
 void pci_probe_set_test_backend(const pci_probe_test_backend_t *backend);
 #endif
@@ -137,12 +183,13 @@ bool pci_config_available(uint16_t segment, uint8_t bus);
 size_t pci_config_space_size(uint16_t segment, uint8_t bus);
 
 void pci_topology_init(void);
-void pci_print_device(pci_function_fact_t *dev);
+void pci_print_function(const pci_function_fact_t *fact);
 
-int pci_enumerate_segment(pci_function_fact_t *parent_bridge, uint16_t segment,
+int pci_enumerate_segment(const pci_function_fact_t *parent_bridge,
+	uint16_t segment,
 	uint8_t bus);
-pci_function_fact_t *pci_find_device(uint16_t segment, uint8_t bus, uint8_t dev,
-	uint8_t func);
+const pci_function_fact_t *pci_find_function(
+	const pci_function_location_t *location);
 
 /* Initialize architecture PCI config-space access before enumeration. */
 void pci_config_access_init_arch(void);

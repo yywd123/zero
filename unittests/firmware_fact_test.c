@@ -25,17 +25,22 @@ bool firmware_fact_test(void) {
 	TEST_CHECK(acpi_pci_fact_from_observation(&observation, &fact) == -EINVAL);
 
 	pci_function_fact_t pci = {
-		.segment = 2, .bus = 3, .dev = 4, .func = 1,
+		.location = {.segment = 2, .bus = 3, .device = 4, .function = 1},
+		.generation = 1, .incarnation = 1,
 		.vendor_id = 0x8086,
 	};
 	TEST_CHECK(pci_function_fact_validate(&pci) == 0);
 	firmware_pci_relation_t relation;
 	TEST_CHECK(firmware_pci_relation_from_facts(&fact, &pci, &relation) == 0
 		&& relation.state == FIRMWARE_RELATION_RESOLVED);
-	pci.bus = 4;
+	pci.location.bus = 4;
 	TEST_CHECK(firmware_pci_relation_from_facts(&fact, &pci, &relation) == 0
 		&& relation.state == FIRMWARE_RELATION_UNRESOLVED);
-	pci.bus = 3;
+	pci.location.bus = 3;
+	pci.has_parent_bridge = true;
+	pci.parent_bridge_location.device = 32;
+	TEST_CHECK(pci_function_fact_validate(&pci) == -EINVAL);
+	pci.has_parent_bridge = false;
 	pci.vendor_id = PCI_VENDOR_INVALID;
 	TEST_CHECK(pci_function_fact_validate(&pci) == -EINVAL);
 

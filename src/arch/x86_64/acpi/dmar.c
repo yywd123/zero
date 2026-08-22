@@ -84,7 +84,7 @@ static int parse_scopes(const uint8_t *bytes, size_t length,
 			uint8_t device = raw[DMAR_SCOPE_HEADER_SIZE + i * 2];
 			uint8_t function = raw[DMAR_SCOPE_HEADER_SIZE + i * 2 + 1];
 			if(device > 31 || function > 7) return -EINVAL;
-			scope->path[i] = (pci_topology_path_element_t) {
+			scope->path[i] = (pci_topology_path_step_t) {
 				.device = device,
 				.function = function,
 			};
@@ -203,13 +203,15 @@ static int scope_matches(const dmar_scope_t *scope,
 			&& scope->type != DMAR_SCOPE_PCI_BRIDGE)
 		return 0;
 	const pci_function_fact_t *resolved = NULL;
-	int ret = pci_topology_resolve_path(pci, target->segment, scope->start_bus,
+	int ret = pci_topology_resolve_path(pci, target->location.segment,
+		scope->start_bus,
 		scope->path, scope->path_count, scope->type == DMAR_SCOPE_PCI_BRIDGE,
 		&resolved);
 	if(ret == -ENODEV) return 0;
 	if(ret != 0) return ret;
 	if(scope->type == DMAR_SCOPE_PCI_BRIDGE)
-		return resolved == target || pci_topology_is_descendant(target, resolved);
+		return resolved == target
+			|| pci_topology_is_descendant_of(pci, target, resolved);
 	return resolved == target;
 }
 
@@ -222,7 +224,8 @@ int dmar_resolve_requester(const dmar_topology_t *topology,
 	int ret = pci_topology_validate(pci);
 	if(ret != 0) return ret;
 	uint16_t requester_id;
-	if(!pci_requester_id_checked(target->bus, target->dev, target->func,
+	if(!pci_requester_id_checked(target->location.bus, target->location.device,
+			target->location.function,
 			&requester_id))
 		return -EINVAL;
 
@@ -230,7 +233,7 @@ int dmar_resolve_requester(const dmar_topology_t *topology,
 	const dmar_drhd_t *include_all = NULL;
 	for(size_t i = 0; i < topology->drhd_count; i++) {
 		const dmar_drhd_t *drhd = &topology->drhds[i];
-		if(drhd->segment != target->segment) continue;
+		if(drhd->segment != target->location.segment) continue;
 		if(drhd->include_all) {
 			if(include_all) return -EEXIST;
 			include_all = drhd;
@@ -248,7 +251,7 @@ int dmar_resolve_requester(const dmar_topology_t *topology,
 
 	for(size_t i = 0; i < topology->rmrr_count; i++) {
 		const dmar_rmrr_t *rmrr = &topology->rmrrs[i];
-		if(rmrr->segment != target->segment) continue;
+		if(rmrr->segment != target->location.segment) continue;
 		for(size_t j = 0; j < rmrr->scope_count; j++) {
 			ret = scope_matches(&rmrr->scopes[j], pci, target);
 			if(ret < 0) return ret;
@@ -256,22 +259,17 @@ int dmar_resolve_requester(const dmar_topology_t *topology,
 		}
 	}
 
-	bool pci_parent = false;
-	for(size_t i = 0; i < pci->count; i++)
-		if(pci->devices[i] && target->parent_bridge == pci->devices[i]) {
-			pci_parent = true;
-			break;
-		}
 	*proof = (dmar_requester_proof_t) {
 		.generation = topology->proof_generation,
 		.drhd_register_base = owner->register_base,
-		.segment = target->segment,
+		.segment = target->location.segment,
 		.requester_id = requester_id,
-		.bus = target->bus,
-		.device = target->dev,
-		.function = target->func,
+		.bus = target->location.bus,
+		.device = target->location.device,
+		.function = target->location.function,
 		.explicit_scope = explicit_owner != NULL,
-		.direct_root_endpoint = target->bus == 0 && !pci_parent
+		.direct_root_endpoint = target->location.bus == 0
+			&& !target->has_parent_bridge
 			&& PCI_HEADER_TYPE(target->header_type) == PCI_HEADER_TYPE_NORMAL,
 	};
 	return 0;
@@ -280,8 +278,9 @@ int dmar_resolve_requester(const dmar_topology_t *topology,
 int dmar_ahci_d2_binding(const dmar_topology_t *topology,
 		const pci_topology_view_t *pci, const pci_function_fact_t *target,
 		device_discovery_private_binding_t *binding) {
-	if(!target || !binding || target->segment != 0 || target->bus != 0
-			|| target->dev != 4 || target->func != 0
+	if(!target || !binding || target->location.segment != 0
+			|| target->location.bus != 0 || target->location.device != 4
+			|| target->location.function != 0
 			|| target->vendor_id != 0x8086 || target->device_id != 0x2922
 			|| target->class_code != 0x01 || target->subclass != 0x06
 			|| target->prog_if != 0x01

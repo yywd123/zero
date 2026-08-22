@@ -19,7 +19,7 @@ typedef struct dmar_scope {
 	uint8_t enumeration_id;
 	uint8_t start_bus;
 	uint8_t path_count;
-	pci_topology_path_element_t path[DMAR_MAX_SCOPE_PATH];
+	pci_topology_path_step_t path[DMAR_MAX_SCOPE_PATH];
 } dmar_scope_t;
 
 typedef struct dmar_drhd {

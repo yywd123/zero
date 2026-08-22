@@ -27,7 +27,7 @@ static uint32_t register32_offsets[8];
 static uint32_t register32_values[8];
 static size_t register32_event_count;
 static uint32_t fault_event_control;
-static uint16_t preflight_pci_commands[PCI_TOPOLOGY_MAX_DEVICES];
+static uint16_t preflight_pci_commands[PCI_TOPOLOGY_MAX_FUNCTIONS];
 static uint32_t preflight_status[DMAR_MAX_DRHDS];
 static uint64_t preflight_context_command[DMAR_MAX_DRHDS];
 static uint64_t preflight_iotlb_command[DMAR_MAX_DRHDS];
@@ -365,16 +365,19 @@ bool vtd_test(void) {
 	TEST_CHECK(vtd_interpret_unit_capability(&raw, 48, &profile) == -EINVAL);
 
 	pci_function_fact_t first = {
-		.segment = 0, .bus = 0, .dev = 1, .func = 0,
+		.location = {.segment = 0, .bus = 0, .device = 1, .function = 0},
+		.generation = 1, .incarnation = 1,
 		.header_type = PCI_HEADER_TYPE_NORMAL,
 	};
 	pci_function_fact_t second = {
-		.segment = 1, .bus = 0, .dev = 2, .func = 0,
+		.location = {.segment = 1, .bus = 0, .device = 2, .function = 0},
+		.generation = 1, .incarnation = 1,
 		.header_type = PCI_HEADER_TYPE_NORMAL,
 	};
 	pci_topology_view_t pci = {
-		.devices = {&first, &second},
+		.functions = {&first, &second},
 		.count = 2,
+		.generation = 1,
 	};
 	dmar_topology_t topology = {
 		.proof_generation = 7,

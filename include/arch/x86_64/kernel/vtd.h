@@ -77,7 +77,7 @@ typedef struct vtd_activation_plan {
 	bool invalidation_required;
 	vtd_unit_profile_t units[DMAR_MAX_DRHDS];
 	vtd_unit_table_plan_t tables[DMAR_MAX_DRHDS];
-	vtd_requester_plan_t requesters[PCI_TOPOLOGY_MAX_DEVICES];
+	vtd_requester_plan_t requesters[PCI_TOPOLOGY_MAX_FUNCTIONS];
 } vtd_activation_plan_t;
 
 typedef int (*vtd_table_page_allocate_t)(void *private,
@@ -235,7 +235,7 @@ typedef struct vtd_pci_command_reader {
 
 typedef struct vtd_preflight_receipt {
 	uint16_t requester_count;
-	uint32_t requester_checked_mask[PCI_TOPOLOGY_MAX_DEVICES / 32 + 1];
+	uint32_t requester_checked_mask[PCI_TOPOLOGY_MAX_FUNCTIONS / 32 + 1];
 	uint32_t unit_checked_mask;
 	bool all_requesters_bus_master_disabled;
 	uint16_t active_requester_count;

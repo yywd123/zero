@@ -2148,7 +2148,9 @@ static bool device_catalog_bootstrap_test(void) {
 	for(uint8_t dev = 1; dev <= DEVICE_DISCOVERY_MAX_DEVICES; dev++) {
 		device_graph_entity_t *entity = NULL;
 		pci_function_fact_t pci = {
-			.segment = 0, .bus = 0, .dev = dev, .func = 0,
+			.location = {.segment = 0, .bus = 0,
+				.device = dev, .function = 0},
+			.generation = 1, .incarnation = 1,
 			.vendor_id = 0x8086, .device_id = 0x1000 + dev,
 		};
 		TEST_CHECK(device_graph_add_pci(&graph, &pci, &entity) == 0
@@ -2159,7 +2161,8 @@ static bool device_catalog_bootstrap_test(void) {
 	device_graph_init(&small_graph, 2);
 	device_graph_entity_t *small_entity = NULL;
 	pci_function_fact_t small_pci = {
-		.segment = 0, .bus = 0, .dev = 7, .func = 0,
+		.location = {.segment = 0, .bus = 0, .device = 7, .function = 0},
+		.generation = 2, .incarnation = 1,
 		.vendor_id = 0x8086, .device_id = 0x1234,
 	};
 	TEST_CHECK(device_graph_add_pci(&small_graph, &small_pci, &small_entity) == 0

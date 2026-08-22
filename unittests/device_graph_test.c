@@ -5,7 +5,8 @@
 
 bool device_graph_test(void) {
 	pci_function_fact_t pci = {
-		.segment = 0, .bus = 0, .dev = 4, .func = 0,
+		.location = {.segment = 0, .bus = 0, .device = 4, .function = 0},
+		.generation = 9, .incarnation = 1,
 		.vendor_id = 0x8086, .device_id = 0x2922,
 	};
 	device_graph_t graph;
@@ -27,15 +28,18 @@ bool device_graph_test(void) {
 	TEST_CHECK(device_graph_validate(&graph) == 0);
 
 	pci_function_fact_t bridge = pci;
-	bridge.dev = 2;
+	bridge.location.device = 2;
 	bridge.header_type = PCI_HEADER_TYPE_BRIDGE;
 	pci_function_fact_t child = pci;
-	child.bus = 1;
-	child.dev = 3;
-	child.parent_bridge = &bridge;
+	child.location.bus = 1;
+	child.location.device = 3;
+	child.has_parent_bridge = true;
+	child.parent_bridge_location = bridge.location;
 	pci_topology_view_t snapshot = {
-		.devices = {&bridge, &child}, .count = 2,
+		.functions = {&bridge, &child}, .count = 2, .generation = 10,
 	};
+	bridge.generation = snapshot.generation;
+	child.generation = snapshot.generation;
 	device_graph_init(&graph, 10);
 	TEST_CHECK(device_graph_reconcile_pci(&graph, &snapshot) == 0);
 	TEST_CHECK(graph.entity_count == 2 && graph.relation_count == 1
@@ -88,7 +92,8 @@ bool device_graph_test(void) {
 	TEST_CHECK(device_graph_attach_firmware(&graph, entity->entity_id,
 		&relation) == -ESTALE);
 	pci_function_fact_t replacement = pci;
-	replacement.dev = 9;
+	replacement.location.device = 9;
+	replacement.generation = graph.generation;
 	TEST_CHECK(device_graph_add_pci(&graph, &replacement, &entity) == 0
 		&& entity->generation == graph.generation
 		&& entity->state == DEVICE_GRAPH_ENTITY_LIVE);
