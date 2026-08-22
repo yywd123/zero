@@ -70,8 +70,8 @@ static int parse_scopes(const uint8_t *bytes, size_t length,
 				|| ((scope_length - DMAR_SCOPE_HEADER_SIZE) & 1U) != 0)
 			return -EINVAL;
 		if(raw[3] != 0) return -EINVAL;
-		size_t path_count = (scope_length - DMAR_SCOPE_HEADER_SIZE) / 2;
-		if(path_count == 0 || path_count > DMAR_MAX_SCOPE_PATH)
+		size_t step_count = (scope_length - DMAR_SCOPE_HEADER_SIZE) / 2;
+		if(step_count == 0 || step_count > DMAR_MAX_SCOPE_STEPS)
 			return -EINVAL;
 		if(*scope_count == DMAR_MAX_SCOPES) return -EOVERFLOW;
 
@@ -79,12 +79,12 @@ static int parse_scopes(const uint8_t *bytes, size_t length,
 		scope->type = raw[0];
 		scope->enumeration_id = raw[4];
 		scope->start_bus = raw[5];
-		scope->path_count = (uint8_t)path_count;
-		for(size_t i = 0; i < path_count; i++) {
+		scope->step_count = (uint8_t)step_count;
+		for(size_t i = 0; i < step_count; i++) {
 			uint8_t device = raw[DMAR_SCOPE_HEADER_SIZE + i * 2];
 			uint8_t function = raw[DMAR_SCOPE_HEADER_SIZE + i * 2 + 1];
 			if(device > 31 || function > 7) return -EINVAL;
-			scope->path[i] = (pci_topology_path_step_t) {
+			scope->steps[i] = (pci_topology_resolve_step_t) {
 				.device = device,
 				.function = function,
 			};
@@ -203,9 +203,9 @@ static int scope_matches(const dmar_scope_t *scope,
 			&& scope->type != DMAR_SCOPE_PCI_BRIDGE)
 		return 0;
 	const pci_function_fact_t *resolved = NULL;
-	int ret = pci_topology_resolve_path(pci, target->location.segment,
+	int ret = pci_topology_resolve_by_steps(pci, target->location.segment,
 		scope->start_bus,
-		scope->path, scope->path_count, scope->type == DMAR_SCOPE_PCI_BRIDGE,
+		scope->steps, scope->step_count, scope->type == DMAR_SCOPE_PCI_BRIDGE,
 		&resolved);
 	if(ret == -ENODEV) return 0;
 	if(ret != 0) return ret;

@@ -424,18 +424,18 @@ int pci_topology_snapshot(pci_topology_view_t *view) {
 	return pci_topology_validate(view);
 }
 
-int pci_topology_resolve_path(
+int pci_topology_resolve_by_steps(
 	const pci_topology_view_t *view,
 	uint16_t segment,
 	uint8_t start_bus,
-	const pci_topology_path_step_t *path,
-	size_t path_count,
+	const pci_topology_resolve_step_t *steps,
+	size_t step_count,
 	bool target_is_bridge,
 	const pci_function_fact_t **out_device
 ) {
-	if(!view || !path || !out_device
-		|| path_count == 0
-		|| path_count > PCI_TOPOLOGY_MAX_PATH)
+	if(!view || !steps || !out_device
+		|| step_count == 0
+		|| step_count > PCI_TOPOLOGY_MAX_RESOLVE_STEPS)
 		return -EINVAL;
 
 	int ret = pci_topology_validate(view);
@@ -444,19 +444,19 @@ int pci_topology_resolve_path(
 
 	uint8_t bus = start_bus;
 	const pci_function_fact_t *device = NULL;
-	for(size_t i = 0; i < path_count; i++) {
+	for(size_t i = 0; i < step_count; i++) {
 		pci_function_location_t location = {
 			.segment = segment,
 			.bus = bus,
-			.device = path[i].device,
-			.function = path[i].function,
+			.device = steps[i].device,
+			.function = steps[i].function,
 		};
 		device = pci_topology_find_exact(view, &location);
 
 		if(!device)
 			return -ENODEV;
 
-		if(i + 1 == path_count)
+		if(i + 1 == step_count)
 			break;
 
 		if(PCI_HEADER_TYPE(device->header_type) != PCI_HEADER_TYPE_BRIDGE

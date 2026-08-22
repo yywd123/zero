@@ -1,6 +1,5 @@
 #pragma once
 
-#include <stdint.h>
 #include <utils/list.h>
 
 #define PCI_VENDOR_INVALID 0xffff

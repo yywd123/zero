@@ -2,6 +2,7 @@
 
 #include <utils/memutils.h>
 
+#include "arch/x86_64/drv/pci.h"
 #include "test.h"
 
 #define TEST_DMAR_HEADER_SIZE 48U
@@ -102,17 +103,17 @@ static void dmar_blob_init(dmar_blob_t *blob) {
 }
 
 static size_t dmar_add_scope(dmar_blob_t *blob, uint8_t type,
-		uint8_t start_bus, const pci_topology_path_step_t *path,
-		size_t path_count) {
+		uint8_t start_bus, const pci_topology_resolve_step_t *steps,
+		size_t step_count) {
 	size_t offset = blob->length;
 	blob->bytes[offset] = type;
-	blob->bytes[offset + 1] = 6 + path_count * 2;
+	blob->bytes[offset + 1] = 6 + step_count * 2;
 	blob->bytes[offset + 5] = start_bus;
-	for(size_t i = 0; i < path_count; i++) {
-		blob->bytes[offset + 6 + i * 2] = path[i].device;
-		blob->bytes[offset + 7 + i * 2] = path[i].function;
+	for(size_t i = 0; i < step_count; i++) {
+		blob->bytes[offset + 6 + i * 2] = steps[i].device;
+		blob->bytes[offset + 7 + i * 2] = steps[i].function;
 	}
-	blob->length += 6 + path_count * 2;
+	blob->length += 6 + step_count * 2;
 	return offset;
 }
 
@@ -129,26 +130,26 @@ static void dmar_end_entry(dmar_blob_t *blob, size_t offset) {
 
 static size_t dmar_add_drhd(dmar_blob_t *blob, uint8_t flags,
 		uint16_t segment, uint64_t base,
-		const pci_topology_path_step_t *path, size_t path_count,
+		const pci_topology_resolve_step_t *steps, size_t step_count,
 		uint8_t scope_type, uint8_t start_bus) {
 	size_t offset = dmar_begin_entry(blob, 0);
 	blob->bytes[offset + 4] = flags;
 	put16(blob->bytes + offset + 6, segment);
 	put64(blob->bytes + offset + 8, base);
-	if(path_count) dmar_add_scope(blob, scope_type, start_bus, path, path_count);
+	if(step_count) dmar_add_scope(blob, scope_type, start_bus, steps, step_count);
 	dmar_end_entry(blob, offset);
 	return offset;
 }
 
 static size_t dmar_add_rmrr(dmar_blob_t *blob, uint16_t segment,
 		uint64_t base, uint64_t limit,
-		const pci_topology_path_step_t *path, size_t path_count,
+		const pci_topology_resolve_step_t *steps, size_t step_count,
 		uint8_t scope_type, uint8_t start_bus) {
 	size_t offset = dmar_begin_entry(blob, 1);
 	put16(blob->bytes + offset + 6, segment);
 	put64(blob->bytes + offset + 8, base);
 	put64(blob->bytes + offset + 16, limit);
-	dmar_add_scope(blob, scope_type, start_bus, path, path_count);
+	dmar_add_scope(blob, scope_type, start_bus, steps, step_count);
 	dmar_end_entry(blob, offset);
 	return offset;
 }
@@ -165,8 +166,8 @@ static dmar_scope_t endpoint_scope(uint8_t bus, uint8_t dev, uint8_t func) {
 	return (dmar_scope_t) {
 		.type = DMAR_SCOPE_PCI_ENDPOINT,
 		.start_bus = bus,
-		.path_count = 1,
-		.path = {{dev, func}},
+		.step_count = 1,
+		.steps = {{dev, func}},
 	};
 }
 
@@ -201,7 +202,7 @@ static pci_function_fact_t ahci_target(void) {
 }
 
 bool dmar_test(void) {
-	pci_topology_path_step_t endpoint[] = {{4, 0}};
+	pci_topology_resolve_step_t endpoint[] = {{4, 0}};
 	dmar_blob_t blob;
 	dmar_topology_t parsed;
 	dmar_blob_init(&blob);
@@ -211,7 +212,7 @@ bool dmar_test(void) {
 	TEST_CHECK(dmar_parse(blob.bytes, blob.length, &parsed) == 0);
 	TEST_CHECK(parsed.host_address_width == 48 && parsed.drhd_count == 1
 		&& parsed.drhds[0].scope_count == 1
-		&& parsed.drhds[0].scopes[0].path[0].device == 4);
+		&& parsed.drhds[0].scopes[0].steps[0].device == 4);
 	TEST_CHECK(dmar_parse(blob.bytes, blob.length - 1, &parsed) == -EINVAL);
 
 	dmar_blob_t bad = blob;
@@ -390,7 +391,7 @@ bool dmar_test(void) {
 	};
 	child.has_parent_bridge = true;
 	child.parent_bridge_location = bridge.location;
-	pci_topology_path_step_t child_path[] = {{2, 0}, {3, 0}};
+	pci_topology_resolve_step_t child_steps[] = {{2, 0}, {3, 0}};
 	pci_topology_view_t bridged = {
 		.functions = {&bridge, &child},
 		.count = 2,
@@ -401,7 +402,7 @@ bool dmar_test(void) {
 	const pci_function_fact_t *resolved = NULL;
 	TEST_CHECK(pci_topology_parent_bridge(&bridged, &child, &resolved) == 0
 		&& resolved == &bridge);
-	TEST_CHECK(pci_topology_resolve_path(&bridged, 0, 0, child_path, 2, false,
+	TEST_CHECK(pci_topology_resolve_by_steps(&bridged, 0, 0, child_steps, 2, false,
 		&resolved) == 0 && resolved == &child);
 	topology = (dmar_topology_t) {
 		.proof_generation = 11, .host_address_width = 47,
@@ -411,8 +412,8 @@ bool dmar_test(void) {
 	topology.drhds[0] = (dmar_drhd_t) {
 		.segment = 0, .register_base = 0xfed90000, .scope_count = 1,
 		.scopes = {{
-			.type = DMAR_SCOPE_PCI_ENDPOINT, .start_bus = 0, .path_count = 2,
-			.path = {{2, 0}, {3, 0}},
+			.type = DMAR_SCOPE_PCI_ENDPOINT, .start_bus = 0, .step_count = 2,
+			.steps = {{2, 0}, {3, 0}},
 		}},
 	};
 	TEST_CHECK(dmar_resolve_requester(&topology, &bridged, &child, &proof)

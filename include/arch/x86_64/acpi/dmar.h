@@ -7,7 +7,7 @@
 #define DMAR_MAX_DRHDS 16U
 #define DMAR_MAX_RMRRS 16U
 #define DMAR_MAX_SCOPES 32U
-#define DMAR_MAX_SCOPE_PATH PCI_TOPOLOGY_MAX_PATH
+#define DMAR_MAX_SCOPE_STEPS PCI_TOPOLOGY_MAX_RESOLVE_STEPS
 
 #define DMAR_SCOPE_PCI_ENDPOINT 1U
 #define DMAR_SCOPE_PCI_BRIDGE 2U
@@ -18,8 +18,8 @@ typedef struct dmar_scope {
 	uint8_t type;
 	uint8_t enumeration_id;
 	uint8_t start_bus;
-	uint8_t path_count;
-	pci_topology_path_step_t path[DMAR_MAX_SCOPE_PATH];
+	uint8_t step_count;
+	pci_topology_resolve_step_t steps[DMAR_MAX_SCOPE_STEPS];
 } dmar_scope_t;
 
 typedef struct dmar_drhd {
