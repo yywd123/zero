@@ -406,7 +406,8 @@ bool vtd_test(void) {
 	});
 	TEST_CHECK(vtd_build_activation_plan(&topology, &capabilities, &pci,
 		&plan) == 0);
-	TEST_CHECK(plan.topology_generation == 7 && plan.unit_count == 2
+	TEST_CHECK(plan.topology_generation == 7 && plan.pci_generation == 1
+		&& plan.unit_count == 2
 		&& plan.requester_count == 2 && plan.legacy_mode
 		&& plan.all_units_translation_disabled
 		&& plan.all_requesters_uniquely_owned && plan.rmrr_absent
@@ -418,9 +419,29 @@ bool vtd_test(void) {
 		&& plan.tables[0].cover_all_requester_ids
 		&& plan.tables[0].require_dma32_table_pages
 		&& plan.requesters[0].requester_id == 0x08
+		&& plan.requesters[0].incarnation == first.incarnation
 		&& plan.requesters[0].unit_index == 0
 		&& plan.requesters[1].requester_id == 0x10
+		&& plan.requesters[1].incarnation == second.incarnation
 		&& plan.requesters[1].unit_index == 1);
+	TEST_CHECK(vtd_activation_plan_validate_pci(&plan, &pci) == 0);
+	first.incarnation++;
+	TEST_CHECK(vtd_activation_plan_validate_pci(&plan, &pci) == -ESTALE);
+	first.incarnation--;
+	plan.requesters[0].requester_id ^= 1;
+	TEST_CHECK(vtd_activation_plan_validate_pci(&plan, &pci) == -ESTALE);
+	plan.requesters[0].requester_id ^= 1;
+	uint8_t requester_unit = plan.requesters[0].unit_index;
+	plan.requesters[0].unit_index = plan.unit_count;
+	TEST_CHECK(vtd_activation_plan_validate_pci(&plan, &pci) == -EINVAL);
+	plan.requesters[0].unit_index = requester_unit;
+	uint64_t requester_incarnation = plan.requesters[0].incarnation;
+	plan.requesters[0].incarnation = 0;
+	TEST_CHECK(vtd_activation_plan_validate_pci(&plan, &pci) == -EINVAL);
+	plan.requesters[0].incarnation = requester_incarnation;
+	pci.generation++;
+	TEST_CHECK(vtd_activation_plan_validate_pci(&plan, &pci) == -ESTALE);
+	pci.generation--;
 	memset(preflight_pci_commands, 0, sizeof(preflight_pci_commands));
 	memset(preflight_status, 0, sizeof(preflight_status));
 	memset(preflight_context_command, 0, sizeof(preflight_context_command));
@@ -820,6 +841,11 @@ bool vtd_test(void) {
 	vtd_activation_plan_t unchanged;
 	memset(&unchanged, 0x5a, sizeof(unchanged));
 	vtd_activation_plan_t expected = unchanged;
+	topology.drhd_count = DMAR_MAX_DRHDS + 1;
+	TEST_CHECK(vtd_build_activation_plan(&topology, &capabilities, &pci,
+		&unchanged) == -EINVAL
+		&& memcmp(&unchanged, &expected, sizeof(unchanged)) == 0);
+	topology.drhd_count = 2;
 	topology.rmrr_count = 1;
 	TEST_CHECK(vtd_build_activation_plan(&topology, &capabilities, &pci,
 		&unchanged) == -EINVAL

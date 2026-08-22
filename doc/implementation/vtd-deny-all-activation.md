@@ -32,8 +32,8 @@ Fault-event preflight必须读取这些原始寄存器并exact匹配；否则在
 
 ```text
 acpi_discover_pci_topology()
+    -> initial device-graph catalog summary publication
     -> vtd_runtime_activate_deny_all()
-    -> initial device-graph fact publication
     -> explicit kernel-foundation initialization
     -> scheduler/timer/AP startup
     -> userspace service and contained claim activation

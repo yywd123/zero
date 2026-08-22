@@ -22,8 +22,8 @@ capability、消息传递和用户态服务为中心的微内核系统。
 稳定的用户空间发行版。
 
 VT-d/DMA 目前处在能力发现和隔离基础建设阶段：已经有 DMAR topology proof、逐unit capability snapshot、table image
-事务、fault record 原始日志和部分 fault readiness 纯逻辑；production 仍保持 `translation=disabled`，没有开启通用
-DMA、AHCI 用户态服务、requester attach 或正式 IOMMU containment。AHCI 当前只保留启动期诊断路径。
+事务、fault record 原始日志和deny-all隔离验证。generic production保持`translation=disabled`；独立deny-all profile可以启用
+全requester阻断，但仍没有通用DMA、AHCI用户态服务、requester allowing-domain attach或正式通用IOMMU containment。AHCI当前只保留启动期诊断路径。
 
 ## 开发方式
 

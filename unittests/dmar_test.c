@@ -344,8 +344,20 @@ bool dmar_test(void) {
 	dmar_requester_proof_t proof;
 	topology.proof_generation = 9;
 	TEST_CHECK(dmar_resolve_requester(&topology, &pci, &target, &proof) == 0);
-	TEST_CHECK(proof.requester_id == 0x20 && proof.generation == 9
-		&& !proof.explicit_scope);
+	TEST_CHECK(proof.requester_id == 0x20 && proof.dmar_generation == 9
+		&& proof.pci_generation == pci.generation
+		&& proof.incarnation == target.incarnation && !proof.explicit_scope);
+	pci_function_fact_t copied_target = target;
+	TEST_CHECK(dmar_resolve_requester(&topology, &pci, &copied_target, &proof)
+		== -ESTALE);
+	topology.drhd_count = DMAR_MAX_DRHDS + 1;
+	TEST_CHECK(dmar_resolve_requester(&topology, &pci, &target, &proof)
+		== -EINVAL);
+	topology.drhd_count = 1;
+	topology.drhds[0].scope_count = DMAR_MAX_SCOPES + 1;
+	TEST_CHECK(dmar_resolve_requester(&topology, &pci, &target, &proof)
+		== -EINVAL);
+	topology.drhds[0].scope_count = 0;
 
 	topology.drhd_count = 2;
 	topology.drhds[1] = (dmar_drhd_t) {
@@ -404,6 +416,26 @@ bool dmar_test(void) {
 		&& resolved == &bridge);
 	TEST_CHECK(pci_topology_resolve_by_steps(&bridged, 0, 0, child_steps, 2, false,
 		&resolved) == 0 && resolved == &child);
+	TEST_CHECK(pci_topology_resolve_by_steps(&bridged, 0, 0, child_steps, 0, false,
+		&resolved) == -EINVAL);
+	TEST_CHECK(pci_topology_resolve_by_steps(&bridged, 0, 0, child_steps,
+		PCI_TOPOLOGY_MAX_RESOLVE_STEPS + 1, false, &resolved) == -EINVAL);
+	TEST_CHECK(pci_topology_resolve_by_steps(&bridged, 0, 0, child_steps, 1, true,
+		&resolved) == 0 && resolved == &bridge);
+	TEST_CHECK(pci_topology_resolve_by_steps(&bridged, 0, 0, child_steps, 1, false,
+		&resolved) == -ENODEV);
+	TEST_CHECK(pci_topology_resolve_by_steps(&bridged, 0, 0, child_steps, 2, true,
+		&resolved) == -ENODEV);
+	pci_topology_resolve_step_t endpoint_then_more[] = {{3, 0}, {0, 0}};
+	TEST_CHECK(pci_topology_resolve_by_steps(&bridged, 0, 1,
+		endpoint_then_more, 2, false, &resolved) == -ENODEV);
+	pci_topology_resolve_step_t invalid_step[] = {{32, 0}};
+	TEST_CHECK(pci_topology_resolve_by_steps(&bridged, 0, 0, invalid_step, 1,
+		false, &resolved) == -EINVAL);
+	bridge.bridge_bus_valid = false;
+	TEST_CHECK(pci_topology_resolve_by_steps(&bridged, 0, 0, child_steps, 2, false,
+		&resolved) == -ENODEV);
+	bridge.bridge_bus_valid = true;
 	topology = (dmar_topology_t) {
 		.proof_generation = 11, .host_address_width = 47,
 		.drhd_count = 1, .entry_count = 1,

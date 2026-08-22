@@ -219,10 +219,20 @@ int dmar_resolve_requester(const dmar_topology_t *topology,
 		const pci_topology_view_t *pci, const pci_function_fact_t *target,
 		dmar_requester_proof_t *proof) {
 	if(!topology || !pci || !target || !proof || topology->proof_generation == 0
-			|| !topology->proof_supported)
+			|| !topology->proof_supported || topology->drhd_count == 0
+			|| topology->drhd_count > DMAR_MAX_DRHDS
+			|| topology->rmrr_count > DMAR_MAX_RMRRS
+			|| topology->entry_count > DMAR_MAX_ENTRIES)
 		return -EINVAL;
 	int ret = pci_topology_validate(pci);
 	if(ret != 0) return ret;
+	bool target_is_current = false;
+	for(size_t i = 0; i < pci->count; i++)
+		if(pci->functions[i] == target) {
+			target_is_current = true;
+			break;
+		}
+	if(!target_is_current) return -ESTALE;
 	uint16_t requester_id;
 	if(!pci_requester_id_checked(target->location.bus, target->location.device,
 			target->location.function,
@@ -233,6 +243,7 @@ int dmar_resolve_requester(const dmar_topology_t *topology,
 	const dmar_drhd_t *include_all = NULL;
 	for(size_t i = 0; i < topology->drhd_count; i++) {
 		const dmar_drhd_t *drhd = &topology->drhds[i];
+		if(drhd->scope_count > DMAR_MAX_SCOPES) return -EINVAL;
 		if(drhd->segment != target->location.segment) continue;
 		if(drhd->include_all) {
 			if(include_all) return -EEXIST;
@@ -251,6 +262,7 @@ int dmar_resolve_requester(const dmar_topology_t *topology,
 
 	for(size_t i = 0; i < topology->rmrr_count; i++) {
 		const dmar_rmrr_t *rmrr = &topology->rmrrs[i];
+		if(rmrr->scope_count > DMAR_MAX_SCOPES) return -EINVAL;
 		if(rmrr->segment != target->location.segment) continue;
 		for(size_t j = 0; j < rmrr->scope_count; j++) {
 			ret = scope_matches(&rmrr->scopes[j], pci, target);
@@ -260,7 +272,9 @@ int dmar_resolve_requester(const dmar_topology_t *topology,
 	}
 
 	*proof = (dmar_requester_proof_t) {
-		.generation = topology->proof_generation,
+		.dmar_generation = topology->proof_generation,
+		.pci_generation = pci->generation,
+		.incarnation = target->incarnation,
 		.drhd_register_base = owner->register_base,
 		.segment = target->location.segment,
 		.requester_id = requester_id,
@@ -294,7 +308,7 @@ int dmar_ahci_d2_binding(const dmar_topology_t *topology,
 	if(proof.requester_id != 0x0020 || !proof.direct_root_endpoint)
 		return -EPERM;
 	*binding = (device_discovery_private_binding_t) {
-		.group_generation = proof.generation,
+		.group_generation = proof.dmar_generation,
 		.flags = DEVICE_DISCOVERY_PRIVATE_PCI_BINDING
 			| DEVICE_DISCOVERY_PRIVATE_VERIFIED_SINGLETON,
 		.segment = proof.segment,

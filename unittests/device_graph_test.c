@@ -15,6 +15,23 @@ bool device_graph_test(void) {
 	TEST_CHECK(device_graph_add_pci(&graph, &pci, &entity) == 0);
 	TEST_CHECK(entity && entity->entity_id == device_graph_pci_entity_id(&pci));
 	TEST_CHECK(device_graph_add_pci(&graph, &pci, &entity) == -EEXIST);
+	pci_function_fact_t root = pci;
+	root.location = (pci_function_location_t) {0};
+	device_graph_entity_t *root_entity = NULL;
+	TEST_CHECK(device_graph_add_pci(&graph, &root, &root_entity) == 0
+		&& root_entity->entity_id != 0
+		&& root_entity->entity_id != entity->entity_id);
+	pci_function_fact_t maximum = pci;
+	maximum.location = (pci_function_location_t) {
+		.segment = UINT16_MAX,
+		.bus = UINT8_MAX,
+		.device = 31,
+		.function = 7,
+	};
+	device_graph_entity_t *maximum_entity = NULL;
+	TEST_CHECK(device_graph_add_pci(&graph, &maximum, &maximum_entity) == 0
+		&& maximum_entity->entity_id != 0
+		&& maximum_entity->entity_id != root_entity->entity_id);
 
 	firmware_pci_relation_t relation = {
 		.provider_id = 2, .provider_generation = 3, .provider_key = 4,
@@ -26,6 +43,17 @@ bool device_graph_test(void) {
 	TEST_CHECK(device_graph_attach_firmware(&graph, entity->entity_id,
 		&relation) == -EEXIST);
 	TEST_CHECK(device_graph_validate(&graph) == 0);
+	uint32_t provider_id = entity->firmware.provider_id;
+	entity->firmware.provider_id = 0;
+	TEST_CHECK(device_graph_validate(&graph) == -EINVAL);
+	entity->firmware.provider_id = provider_id;
+	uint64_t root_entity_id = root_entity->entity_id;
+	root_entity->entity_id &= ~BIT(63);
+	TEST_CHECK(device_graph_validate(&graph) == -EINVAL);
+	root_entity->entity_id = root_entity_id;
+	root_entity->entity_id ^= UINT64_C(1) << 62;
+	TEST_CHECK(device_graph_validate(&graph) == -EINVAL);
+	root_entity->entity_id = root_entity_id;
 
 	pci_function_fact_t bridge = pci;
 	bridge.location.device = 2;

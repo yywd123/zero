@@ -120,11 +120,11 @@ bool pci_test(void) {
 	TEST_CHECK(!pci_requester_id_checked(0, 0, 8, &requester_id));
 	TEST_CHECK(!pci_requester_id_checked(0, 0, 0, NULL));
 
-	pci_function_fact_t dev;
+	pci_function_fact_t function;
 	pci_function_runtime_state_t runtime = {0};
 	pci_bar_info_t info;
 
-	TEST_CHECK(pci_probe_test_reset_function(&dev, &runtime));
+	TEST_CHECK(pci_probe_test_reset_function(&function, &runtime));
 	memset(&info, 0, sizeof(info));
 
 	const pci_probe_test_backend_t backend = {
@@ -134,65 +134,65 @@ bool pci_test(void) {
 	};
 	pci_probe_set_test_backend(&backend);
 
-	dev.header_type = PCI_HEADER_TYPE_NORMAL;
+	function.header_type = PCI_HEADER_TYPE_NORMAL;
 	runtime.raw_bars[0] = 0x12345004;
 	runtime.raw_bars[1] = 0x00000002;
 	const uint32_t initial_size_masks[] = {0xfffff004, 0xffffffff};
 	pci_probe_test_configure_function(&runtime, 0, initial_size_masks,
 		TEST_ARRAY_SIZE(initial_size_masks));
-	TEST_CHECK(!pci_is_bar_index_high_half(&dev, &runtime, 0));
-	TEST_CHECK(pci_is_bar_index_high_half(&dev, &runtime, 1));
-	TEST_CHECK(pci_function_get_bar_info(&dev, 0, &info));
+	TEST_CHECK(!pci_function_bar_is_high_half(&function, &runtime, 0));
+	TEST_CHECK(pci_function_bar_is_high_half(&function, &runtime, 1));
+	TEST_CHECK(pci_function_query_bar_info(&function, 0, &info));
 	TEST_CHECK(info.addr == 0x0000000212345000ULL);
-	pci_function_fact_t stale = dev;
+	pci_function_fact_t stale = function;
 	stale.incarnation++;
-	TEST_CHECK(!pci_function_get_bar_info(&stale, 0, &info)
+	TEST_CHECK(!pci_function_query_bar_info(&stale, 0, &info)
 		&& info.addr == 0);
-	TEST_CHECK(!pci_function_get_bar_info(&dev, 1, &info));
+	TEST_CHECK(!pci_function_query_bar_info(&function, 1, &info));
 	TEST_CHECK(info.addr == 0);
 	TEST_CHECK(runtime.bar_probed_mask == 0b11 && runtime.bar_valid_mask == 0b1);
 
 	/* 高半 DWORD 即使位模式像 64-bit low，也不能吞掉后一个独立 BAR。 */
 	runtime.raw_bars[1] = 0x00000004;
 	runtime.raw_bars[2] = 0xabcdf000;
-	TEST_CHECK(pci_is_bar_index_high_half(&dev, &runtime, 1));
-	TEST_CHECK(!pci_is_bar_index_high_half(&dev, &runtime, 2));
+	TEST_CHECK(pci_function_bar_is_high_half(&function, &runtime, 1));
+	TEST_CHECK(!pci_function_bar_is_high_half(&function, &runtime, 2));
 
 	/* 64-bit BAR 必须在当前 header 的真实 BAR 范围内有高半。 */
-	dev.header_type = PCI_HEADER_TYPE_BRIDGE;
+	function.header_type = PCI_HEADER_TYPE_BRIDGE;
 	runtime.raw_bars[1] = 0x12345004;
 	runtime.raw_bars[2] = 0xabcdef01;
 	pci_probe_test_clear_bar_cache(&runtime);
-	TEST_CHECK(!pci_function_get_bar_info(&dev, 1, &info));
+	TEST_CHECK(!pci_function_query_bar_info(&function, 1, &info));
 	TEST_CHECK(info.addr == 0);
 
-	dev.header_type = PCI_HEADER_TYPE_CARDBUS;
+	function.header_type = PCI_HEADER_TYPE_CARDBUS;
 	runtime.raw_bars[0] = 0x12345004;
 	pci_probe_test_clear_bar_cache(&runtime);
-	TEST_CHECK(!pci_function_get_bar_info(&dev, 0, &info));
+	TEST_CHECK(!pci_function_query_bar_info(&function, 0, &info));
 	TEST_CHECK(info.addr == 0);
 
 	/* MMIO type bits 11b 是保留编码，不能被当成 64-bit BAR。 */
-	dev.header_type = PCI_HEADER_TYPE_NORMAL;
+	function.header_type = PCI_HEADER_TYPE_NORMAL;
 	runtime.raw_bars[0] = 0x12345006;
 	runtime.raw_bars[1] = 0x00000002;
 	pci_probe_test_clear_bar_cache(&runtime);
-	TEST_CHECK(!pci_function_get_bar_info(&dev, 0, &info));
+	TEST_CHECK(!pci_function_query_bar_info(&function, 0, &info));
 	TEST_CHECK(info.addr == 0);
 
 	TEST_CHECK(pci_bar_size32(0xfffff000U, false) == 0x1000);
 	TEST_CHECK(pci_bar_size32(0xffffff01U, true) == 0x100);
 	TEST_CHECK(pci_bar_size32(0, false) == 0);
 
-	TEST_CHECK(pci_probe_test_reset_function(&dev, &runtime));
-	dev.header_type = PCI_HEADER_TYPE_NORMAL;
+	TEST_CHECK(pci_probe_test_reset_function(&function, &runtime));
+	function.header_type = PCI_HEADER_TYPE_NORMAL;
 	runtime.raw_bars[0] = 0x12345004;
 	runtime.raw_bars[1] = 0x00000002;
 	const uint32_t size_masks[] = {0xfffff004, 0xffffffff};
 	pci_probe_test_configure_function(&runtime,
 		PCI_COMMAND_IO_SPACE | PCI_COMMAND_MEMORY_SPACE | PCI_COMMAND_BUS_MASTER,
 		size_masks, TEST_ARRAY_SIZE(size_masks));
-	TEST_CHECK(pci_function_get_bar_info(&dev, 0, &info));
+	TEST_CHECK(pci_function_query_bar_info(&function, 0, &info));
 	TEST_CHECK(info.addr == 0x0000000212345000ULL);
 	TEST_CHECK(info.size == 0x1000);
 	TEST_CHECK(info.flags == PCI_BAR_INFO_MMIO_64BITS);
@@ -219,36 +219,36 @@ bool pci_test(void) {
 		&& pci_probe_state.writes[5].value
 			== (PCI_COMMAND_IO_SPACE | PCI_COMMAND_MEMORY_SPACE
 				| PCI_COMMAND_BUS_MASTER));
-	TEST_CHECK(pci_function_get_bar_info(&dev, 0, &info));
+	TEST_CHECK(pci_function_query_bar_info(&function, 0, &info));
 	TEST_CHECK(pci_probe_state.command_writes == 2);
 	TEST_CHECK(pci_probe_state.bar_writes == 4);
 	TEST_CHECK(pci_probe_state.write_count == 6);
 
-	TEST_CHECK(pci_probe_test_reset_function(&dev, &runtime));
-	dev.header_type = PCI_HEADER_TYPE_NORMAL;
+	TEST_CHECK(pci_probe_test_reset_function(&function, &runtime));
+	function.header_type = PCI_HEADER_TYPE_NORMAL;
 	runtime.raw_bars[0] = 0x10000000;
 	runtime.raw_bars[1] = 0x20000000;
 	const uint32_t mmio32_size_mask[] = {0xfffff000};
 	pci_probe_test_configure_function(&runtime, PCI_COMMAND_MEMORY_SPACE,
 		mmio32_size_mask, TEST_ARRAY_SIZE(mmio32_size_mask));
-	TEST_CHECK(pci_function_get_bar_info(&dev, 0, &info));
+	TEST_CHECK(pci_function_query_bar_info(&function, 0, &info));
 	TEST_CHECK(info.addr == 0x10000000
 		&& info.size == 0x1000
 		&& info.flags == 0);
 
-	TEST_CHECK(pci_probe_test_reset_function(&dev, &runtime));
-	dev.header_type = PCI_HEADER_TYPE_NORMAL;
+	TEST_CHECK(pci_probe_test_reset_function(&function, &runtime));
+	function.header_type = PCI_HEADER_TYPE_NORMAL;
 	runtime.raw_bars[0] = 0x12345000;
 	const uint32_t ignored_size_mask[] = {0x12345000};
 	pci_probe_test_configure_function(&runtime, PCI_COMMAND_MEMORY_SPACE,
 		ignored_size_mask, TEST_ARRAY_SIZE(ignored_size_mask));
 	/* An ignored sizing write reads the original BAR, not a valid size mask. */
 	pci_probe_state.size_masks[0] = runtime.raw_bars[0];
-	TEST_CHECK(!pci_function_get_bar_info(&dev, 0, &info));
+	TEST_CHECK(!pci_function_query_bar_info(&function, 0, &info));
 	TEST_CHECK(runtime.bar_probed_mask == BIT(0) && runtime.bar_valid_mask == 0);
 
-	TEST_CHECK(pci_probe_test_reset_function(&dev, &runtime));
-	dev.header_type = PCI_HEADER_TYPE_NORMAL;
+	TEST_CHECK(pci_probe_test_reset_function(&function, &runtime));
+	function.header_type = PCI_HEADER_TYPE_NORMAL;
 	runtime.raw_bars[0] = 0x10000000;
 	const uint32_t io_size_mask[] = {0xfffff001};
 	pci_probe_test_configure_function(&runtime, PCI_COMMAND_MEMORY_SPACE,
@@ -256,7 +256,7 @@ bool pci_test(void) {
 		TEST_ARRAY_SIZE(io_size_mask));
 	/* The address mask encodes 4 KiB, but the response incorrectly says I/O. */
 	pci_probe_state.size_masks[0] = 0xfffff001;
-	TEST_CHECK(!pci_function_get_bar_info(&dev, 0, &info));
+	TEST_CHECK(!pci_function_query_bar_info(&function, 0, &info));
 	TEST_CHECK(runtime.bar_probed_mask == BIT(0) && runtime.bar_valid_mask == 0);
 	pci_probe_set_test_backend(NULL);
 

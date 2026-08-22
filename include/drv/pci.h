@@ -146,14 +146,14 @@ static inline uintptr_t pci_bar_size64(uint32_t size_raw_hi, uint32_t size_raw_l
 #define PCI_BAR_INFO_MMIO_64BITS BIT(1)
 #define PCI_BAR_INFO_MMIO_PREFETCHABLE BIT(2)
 
-bool pci_is_bar_index_high_half(const pci_function_fact_t *fact,
-	const pci_function_runtime_state_t *runtime, uint8_t bar_idx);
+bool pci_function_bar_is_high_half(const pci_function_fact_t *fact,
+	const pci_function_runtime_state_t *runtime, uint8_t bar_index);
 
 //	该函数会缓存以往结果
 int pci_function_runtime_state_init(pci_function_runtime_state_t *runtime,
 	const pci_function_fact_t *fact);
-bool pci_function_get_bar_info(const pci_function_fact_t *fact,
-	uint8_t bar_idx, pci_bar_info_t *out);
+bool pci_function_query_bar_info(const pci_function_fact_t *fact,
+	uint8_t bar_index, pci_bar_info_t *out);
 
 #ifdef ZERO_HOST_TEST
 typedef struct pci_probe_test_backend {

@@ -24,7 +24,7 @@ int pci_topology_resolve_by_steps(
 	const pci_topology_view_t *view,
 	uint16_t segment, uint8_t start_bus,
 	const pci_topology_resolve_step_t *steps, size_t step_count,
-	bool target_is_bridge, const pci_function_fact_t **out_device);
+	bool target_is_bridge, const pci_function_fact_t **out_function);
 
 bool pci_topology_has_sibling_function(
 	const pci_topology_view_t *view,

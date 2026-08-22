@@ -51,7 +51,9 @@ typedef struct dmar_topology {
 } dmar_topology_t;
 
 typedef struct dmar_requester_proof {
-	uint64_t generation;
+	uint64_t dmar_generation;
+	uint64_t pci_generation;
+	uint64_t incarnation;
 	uint64_t drhd_register_base;
 	uint16_t segment;
 	uint16_t requester_id;

@@ -2,6 +2,8 @@
 
 #include <utils/memutils.h>
 
+#define DEVICE_GRAPH_PCI_ENTITY_NAMESPACE BIT(63)
+
 static device_graph_entity_t *find_entity(device_graph_t *graph,
 		uint64_t entity_id) {
 	for(size_t i = 0; i < graph->entity_count; i++)
@@ -50,7 +52,8 @@ int device_graph_advance_generation(device_graph_t *graph, uint64_t generation) 
 static uint64_t pci_location_entity_id(
 		const pci_function_location_t *location) {
 	if(!location) return 0;
-	return ((uint64_t)location->segment << 32)
+	return DEVICE_GRAPH_PCI_ENTITY_NAMESPACE
+		| ((uint64_t)location->segment << 32)
 		| ((uint64_t)location->bus << 24)
 		| ((uint64_t)location->device << 8)
 		| location->function;
@@ -189,7 +192,7 @@ int device_graph_validate(const device_graph_t *graph) {
 		return -EINVAL;
 	for(size_t i = 0; i < graph->entity_count; i++) {
 		const device_graph_entity_t *entity = &graph->entities[i];
-		if(entity->entity_id == 0
+		if(entity->entity_id != device_graph_pci_entity_id(&entity->pci)
 				|| (entity->state == DEVICE_GRAPH_ENTITY_LIVE
 					&& entity->generation != graph->generation)
 				|| (entity->state == DEVICE_GRAPH_ENTITY_STALE
@@ -197,6 +200,10 @@ int device_graph_validate(const device_graph_t *graph) {
 				|| entity->state > DEVICE_GRAPH_ENTITY_STALE
 				|| entity->pci.generation != entity->generation
 				|| entity->pci.incarnation != entity->incarnation
+				|| (entity->has_firmware
+					&& (entity->firmware.provider_id == 0
+						|| entity->firmware.provider_generation == 0
+						|| entity->firmware.provider_key == 0))
 				|| pci_function_fact_validate(&entity->pci) != 0)
 			return -EINVAL;
 		for(size_t j = 0; j < i; j++)

@@ -55,7 +55,7 @@ BDF 相同不代表还是原来的设备。驱动或资源状态不能只用 BDF
 - registry 链表节点
 - 指向其他 fact 的裸指针
 
-当前仍存在的 `bars[]` 是枚举时读取的原始配置空间观察。以后如果支持 BAR remap，需要进一步区分 BAR 的静态能力和当前分配地址，避免把可变地址长期当成稳定 fact。
+枚举时读取的 BAR 原值和探测缓存保存在 occupant runtime state 中。以后如果支持 BAR remap，需要进一步区分 BAR 的静态能力和当前分配地址，避免把可变地址长期当成稳定 fact。
 
 ## Runtime state 必须绑定 occupant
 
@@ -123,7 +123,7 @@ BAR remap或IRQ路由变化通常不表示 occupant 被替换，不应增加 inc
 
 ## Topology 关系不要保存裸 fact 指针
 
-`parent_bridge` 这类关系最终应改为location关系，而不是 `pci_function_fact_t *`：
+`parent_bridge` 这类关系使用location关系，而不是 `pci_function_fact_t *`：
 
 ```text
 child location -> parent bridge location
@@ -137,7 +137,7 @@ child location -> parent bridge location
 - snapshot校验依赖对象地址
 - device graph复制fact时需要额外清理指针
 
-最小过渡方案可以是：
+当前表示为：
 
 ```c
 bool has_parent_bridge;
@@ -152,6 +152,18 @@ pci_function_location_t parent_bridge_location;
 - parent链没有环
 
 更完整的方案是把关系完全移出fact，使用独立的固定容量relation数组。这样fact描述观察，topology relation描述连接方式，runtime state描述可变状态。
+
+## Device graph entity identity
+
+当前device graph只物化PCI function entity。entity ID是PCI location的规范编码，并带有PCI namespace标志；它必须满足：
+
+```text
+entity_id == encode_pci_namespace(segment:bus:device.function)
+```
+
+namespace保证合法的`0000:00:00.0`不会编码成保留的无效ID `0`，也为未来其他entity类型保留独立编码空间。validator必须比较完整规范编码，不能只检查namespace位或非零。
+
+entity ID表示location，不表示该位置上的occupant生命周期。同一个BDF被替换后entity ID可以相同，安全引用仍必须同时验证generation和incarnation。未来引入非PCI entity时，应给每种entity类型分配独立namespace/tag，并使用对应fact验证其完整编码。
 
 ## 查重只在边界做
 
@@ -182,6 +194,10 @@ bridge在同一次枚举中回到已访问bus，应由visited bus检测为环路
 
 DMAR、VT-d、device graph和boot dump应只消费经过validate的同代snapshot，不能混用不同generation的fact或parent关系。
 
+DMAR requester proof同时记录DMAR proof generation、PCI topology generation和function incarnation。VT-d activation plan继承这些绑定；真正激活前必须再次按完整location、PCI generation和incarnation核对当前snapshot。只保存requester ID或BDF不足以证明目标仍是制定计划时的occupant。
+
+DMAR固件scope提供的是从`start_bus`开始的一组`device/function`步骤，因此接口命名为`pci_topology_resolve_by_steps()`。中间step必须是有效bridge，最后一个step才是endpoint或bridge target；不要把step命名成device对象或假设每一步都是bridge。
+
 ## BAR 探测注意点
 
 BAR size探测会临时修改硬件，必须：
@@ -198,7 +214,7 @@ BAR size探测会临时修改硬件，必须：
 
 BAR探测结果属于runtime cache。cache必须与location、generation和incarnation绑定，旧occupant的结果不能复用于新occupant。
 
-## 以后整理代码时
+## 后续演进
 
 可以逐步把当前实现拆成以下职责，但不要为拆分而引入过多抽象：
 
@@ -213,7 +229,7 @@ runtime操作和生命周期验证
 
 枚举失败目前可能留下已插入的部分结果。启动失败后直接panic时影响有限，但真正支持重试或rescan前，必须改成候选集合构建、失败回滚或原子提交。
 
-`list_node`等registry实现字段最终也应离开fact，进入内部record/node。不要让对外只读fact因为容器实现而携带可变链接状态。
+`list_node`等registry实现字段已经位于内部record/node，不属于对外只读fact。后续重构必须保持这一边界。
 
 优先保持以下原则：
 

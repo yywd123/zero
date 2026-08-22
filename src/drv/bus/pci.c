@@ -81,31 +81,31 @@ bool pci_requester_id_checked(
 }
 
 static uint32_t pci_probe_read_config(
-	const pci_function_fact_t *dev,
+	const pci_function_fact_t *fact,
 	uint16_t offset,
 	int width
 ) {
 #ifdef ZERO_HOST_TEST
 	if(pci_probe_test_backend && pci_probe_test_backend->read)
 		return pci_probe_test_backend->read(
-			dev->location.segment,
-			dev->location.bus,
-			dev->location.device,
-			dev->location.function,
+			fact->location.segment,
+			fact->location.bus,
+			fact->location.device,
+			fact->location.function,
 			offset,
 			width);
 #endif
 	return pci_read_config_segment(
-		dev->location.segment,
-		dev->location.bus,
-		dev->location.device,
-		dev->location.function,
+		fact->location.segment,
+		fact->location.bus,
+		fact->location.device,
+		fact->location.function,
 		offset,
 		width);
 }
 
 static void pci_probe_write_config(
-	const pci_function_fact_t *dev,
+	const pci_function_fact_t *fact,
 	uint16_t offset,
 	uint32_t value,
 	int width
@@ -113,10 +113,10 @@ static void pci_probe_write_config(
 #ifdef ZERO_HOST_TEST
 	if(pci_probe_test_backend && pci_probe_test_backend->write) {
 		pci_probe_test_backend->write(
-			dev->location.segment,
-			dev->location.bus,
-			dev->location.device,
-			dev->location.function,
+			fact->location.segment,
+			fact->location.bus,
+			fact->location.device,
+			fact->location.function,
 			offset,
 			value,
 			width);
@@ -124,17 +124,17 @@ static void pci_probe_write_config(
 	}
 #endif
 	pci_write_config_segment(
-		dev->location.segment,
-		dev->location.bus,
-		dev->location.device,
-		dev->location.function,
+		fact->location.segment,
+		fact->location.bus,
+		fact->location.device,
+		fact->location.function,
 		offset,
 		value,
 		width);
 }
 
-static uint8_t pci_device_bar_count(const pci_function_fact_t *dev) {
-	switch(PCI_HEADER_TYPE(dev->header_type)) {
+static uint8_t pci_function_bar_count(const pci_function_fact_t *fact) {
+	switch(PCI_HEADER_TYPE(fact->header_type)) {
 		case PCI_HEADER_TYPE_NORMAL: return 6;
 		case PCI_HEADER_TYPE_BRIDGE: return 2;
 		case PCI_HEADER_TYPE_CARDBUS: return 1;
@@ -142,19 +142,19 @@ static uint8_t pci_device_bar_count(const pci_function_fact_t *dev) {
 	}
 }
 
-bool pci_is_bar_index_high_half(
-	const pci_function_fact_t *dev,
+bool pci_function_bar_is_high_half(
+	const pci_function_fact_t *fact,
 	const pci_function_runtime_state_t *runtime,
-	uint8_t bar_idx
+	uint8_t bar_index
 ) {
-	if(!dev || !runtime)
+	if(!fact || !runtime)
 		return false;
 
-	uint8_t bar_count = pci_device_bar_count(dev);
-	if(bar_idx >= bar_count)
+	uint8_t bar_count = pci_function_bar_count(fact);
+	if(bar_index >= bar_count)
 		return false;
 
-	for(uint8_t slot = 0; slot < bar_idx;) {
+	for(uint8_t slot = 0; slot < bar_index;) {
 		uint32_t bar = runtime->raw_bars[slot];
 		bool is_64bit_low =
 			bar != 0 && bar != UINT32_MAX
@@ -163,7 +163,7 @@ bool pci_is_bar_index_high_half(
 			&& PCI_BAR_MMIO_IS_64BIT(bar) && slot + 1 < bar_count;
 
 		if(is_64bit_low) {
-			if(slot + 1 == bar_idx)
+			if(slot + 1 == bar_index)
 				return true;
 
 			slot += 2;
@@ -174,35 +174,35 @@ bool pci_is_bar_index_high_half(
 	return false;
 }
 
-static bool pci_device_query_bar_info(
-	const pci_function_fact_t *dev,
+static bool pci_function_probe_bar_info(
+	const pci_function_fact_t *fact,
 	pci_function_runtime_state_t *runtime,
-	uint8_t bar_idx,
+	uint8_t bar_index,
 	pci_bar_info_t *out
 ) {
-	if(!dev || !runtime || !out)
+	if(!fact || !runtime || !out)
 		return false;
 
 	*out = (pci_bar_info_t){0};
 
-	uint8_t bar_count = pci_device_bar_count(dev);
-	if(bar_idx >= bar_count)
+	uint8_t bar_count = pci_function_bar_count(fact);
+	if(bar_index >= bar_count)
 		return false;
-	if(pci_is_bar_index_high_half(dev, runtime, bar_idx))
+	if(pci_function_bar_is_high_half(fact, runtime, bar_index))
 		return false;
 
-	bool no_next_bar = bar_idx + 1 >= bar_count;
+	bool no_next_bar = bar_index + 1 >= bar_count;
 
-	uint32_t bar_raw_lo = runtime->raw_bars[bar_idx];
-	uint32_t bar_raw_hi = no_next_bar ? 0 : runtime->raw_bars[bar_idx + 1];
+	uint32_t bar_raw_lo = runtime->raw_bars[bar_index];
+	uint32_t bar_raw_hi = no_next_bar ? 0 : runtime->raw_bars[bar_index + 1];
 
 	if(bar_raw_lo == 0 || bar_raw_lo == 0xffffffff)
 		return false;
 	if(!PCI_BAR_IS_IO(bar_raw_lo) && !PCI_BAR_MMIO_TYPE_VALID(bar_raw_lo))
 		return false;
 
-	uint16_t off_bar_lo = PCI_CONFIG_BAR0 + bar_idx * 4;
-	uint16_t off_bar_hi = PCI_CONFIG_BAR0 + (bar_idx + 1) * 4;
+	uint16_t off_bar_lo = PCI_CONFIG_BAR0 + bar_index * 4;
+	uint16_t off_bar_hi = PCI_CONFIG_BAR0 + (bar_index + 1) * 4;
 	uint32_t size_raw_lo = 0;
 	uintptr_t size_raw_hi = 0;
 
@@ -232,30 +232,30 @@ static bool pci_device_query_bar_info(
 			PCI_BAR_IO_ADDRESS(bar_raw_lo) :
 			PCI_BAR_MMIO_ADDRESS(bar_raw_hi, bar_raw_lo);
 
-	uint16_t command_orig = pci_probe_read_config(dev, PCI_CONFIG_COMMAND, 2);
+	uint16_t command_orig = pci_probe_read_config(fact, PCI_CONFIG_COMMAND, 2);
 	uint16_t sizing_command =
 		command_orig &
 			~(PCI_COMMAND_IO_SPACE
 			| PCI_COMMAND_MEMORY_SPACE
 			| PCI_COMMAND_BUS_MASTER);
 
-	pci_probe_write_config(dev, PCI_CONFIG_COMMAND, sizing_command, 2);
+	pci_probe_write_config(fact, PCI_CONFIG_COMMAND, sizing_command, 2);
 
 	if(out->flags & PCI_BAR_INFO_MMIO_64BITS) {
-		pci_probe_write_config(dev, off_bar_lo, 0xffffffff, 4);
-		pci_probe_write_config(dev, off_bar_hi, 0xffffffff, 4);
+		pci_probe_write_config(fact, off_bar_lo, 0xffffffff, 4);
+		pci_probe_write_config(fact, off_bar_hi, 0xffffffff, 4);
 
-		size_raw_lo = pci_probe_read_config(dev, off_bar_lo, 4);
-		size_raw_hi = pci_probe_read_config(dev, off_bar_hi, 4);
+		size_raw_lo = pci_probe_read_config(fact, off_bar_lo, 4);
+		size_raw_hi = pci_probe_read_config(fact, off_bar_hi, 4);
 
-		pci_probe_write_config(dev, off_bar_lo, bar_raw_lo, 4);
-		pci_probe_write_config(dev, off_bar_hi, bar_raw_hi, 4);
+		pci_probe_write_config(fact, off_bar_lo, bar_raw_lo, 4);
+		pci_probe_write_config(fact, off_bar_hi, bar_raw_hi, 4);
 
 		out->size = pci_bar_size64(size_raw_hi, size_raw_lo);
 	} else {
-		pci_probe_write_config(dev, off_bar_lo, 0xffffffff, 4);
-		size_raw_lo = pci_probe_read_config(dev, off_bar_lo, 4);
-		pci_probe_write_config(dev, off_bar_lo, bar_raw_lo, 4);
+		pci_probe_write_config(fact, off_bar_lo, 0xffffffff, 4);
+		size_raw_lo = pci_probe_read_config(fact, off_bar_lo, 4);
+		pci_probe_write_config(fact, off_bar_lo, bar_raw_lo, 4);
 
 		out->size = pci_bar_size32(size_raw_lo, is_io);
 	}
@@ -264,7 +264,7 @@ static bool pci_device_query_bar_info(
 	if((size_raw_lo & attribute_mask) != (bar_raw_lo & attribute_mask))
 		out->size = 0;
 
-	pci_probe_write_config(dev, PCI_CONFIG_COMMAND, command_orig, 2);
+	pci_probe_write_config(fact, PCI_CONFIG_COMMAND, command_orig, 2);
 
 	return out->size != 0
 		&& !(out->size & (out->size - 1))
@@ -290,9 +290,9 @@ int pci_function_runtime_state_init(
 	return 0;
 }
 
-bool pci_function_get_bar_info(
+bool pci_function_query_bar_info(
 	const pci_function_fact_t *fact,
-	uint8_t bar_idx,
+	uint8_t bar_index,
 	pci_bar_info_t *out
 ) {
 	if(!out)
@@ -304,28 +304,28 @@ bool pci_function_get_bar_info(
 	if(!runtime)
 		return false;
 
-	if(bar_idx >= pci_device_bar_count(fact))
+	if(bar_index >= pci_function_bar_count(fact))
 		return false;
 
-	uint8_t bit = BIT(bar_idx);
+	uint8_t bit = BIT(bar_index);
 	if(runtime->bar_probed_mask & bit) {
 		if(!(runtime->bar_valid_mask & bit))
 			return false;
 
-		*out = runtime->cached_bar_info[bar_idx];
+		*out = runtime->cached_bar_info[bar_index];
 		return true;
 	}
 
 	pci_bar_info_t info;
-	bool valid = pci_device_query_bar_info(fact, runtime, bar_idx, &info);
+	bool valid = pci_function_probe_bar_info(fact, runtime, bar_index, &info);
 
 	runtime->bar_probed_mask |= bit;
 	if(valid) {
-		runtime->cached_bar_info[bar_idx] = info;
+		runtime->cached_bar_info[bar_index] = info;
 		runtime->bar_valid_mask |= bit;
 
 		if(info.flags & PCI_BAR_INFO_MMIO_64BITS)
-			runtime->bar_probed_mask |= BIT(bar_idx + 1);
+			runtime->bar_probed_mask |= BIT(bar_index + 1);
 
 		*out = info;
 	}
@@ -364,24 +364,27 @@ int pci_topology_validate(const pci_topology_view_t *view) {
 		return -EINVAL;
 
 	for(size_t i = 0; i < view->count; i++) {
-		const pci_function_fact_t *device = view->functions[i];
+		const pci_function_fact_t *function = view->functions[i];
 
-		if(!device
-			|| device->location.device > 31
-			|| device->location.function > 7
-			|| device->generation != view->generation
-			|| device->incarnation == 0)
+		if(!function || function->location.device > 31
+				|| function->location.function > 7
+				|| function->vendor_id == PCI_VENDOR_INVALID
+				|| function->generation != view->generation
+				|| function->incarnation == 0
+				|| (function->has_parent_bridge
+					&& (function->parent_bridge_location.device > 31
+						|| function->parent_bridge_location.function > 7)))
 			return -EINVAL;
 
 		for(size_t j = 0; j < i; j++) {
 			const pci_function_fact_t *other = view->functions[j];
 
-			if(pci_function_location_equal(&other->location, &device->location))
+			if(pci_function_location_equal(&other->location, &function->location))
 				return -EEXIST;
 		}
 
-		if(device->has_parent_bridge) {
-			const pci_function_fact_t *ancestor = device;
+		if(function->has_parent_bridge) {
+			const pci_function_fact_t *ancestor = function;
 			for(size_t depth = 0; ancestor->has_parent_bridge; depth++) {
 				if(depth >= view->count)
 					return -ELOOP;
@@ -394,7 +397,7 @@ int pci_topology_validate(const pci_topology_view_t *view) {
 					|| PCI_HEADER_TYPE(ancestor->header_type) != PCI_HEADER_TYPE_BRIDGE)
 					return -EINVAL;
 
-				if(ancestor == device)
+				if(ancestor == function)
 					return -ELOOP;
 			}
 		}
@@ -431,9 +434,9 @@ int pci_topology_resolve_by_steps(
 	const pci_topology_resolve_step_t *steps,
 	size_t step_count,
 	bool target_is_bridge,
-	const pci_function_fact_t **out_device
+	const pci_function_fact_t **out_function
 ) {
-	if(!view || !steps || !out_device
+	if(!view || !steps || !out_function
 		|| step_count == 0
 		|| step_count > PCI_TOPOLOGY_MAX_RESOLVE_STEPS)
 		return -EINVAL;
@@ -443,37 +446,39 @@ int pci_topology_resolve_by_steps(
 		return ret;
 
 	uint8_t bus = start_bus;
-	const pci_function_fact_t *device = NULL;
+	const pci_function_fact_t *function = NULL;
 	for(size_t i = 0; i < step_count; i++) {
+		if(steps[i].device > 31 || steps[i].function > 7)
+			return -EINVAL;
 		pci_function_location_t location = {
 			.segment = segment,
 			.bus = bus,
 			.device = steps[i].device,
 			.function = steps[i].function,
 		};
-		device = pci_topology_find_exact(view, &location);
+		function = pci_topology_find_exact(view, &location);
 
-		if(!device)
+		if(!function)
 			return -ENODEV;
 
 		if(i + 1 == step_count)
 			break;
 
-		if(PCI_HEADER_TYPE(device->header_type) != PCI_HEADER_TYPE_BRIDGE
-			 || !device->bridge_bus_valid
-			 || device->bridge_primary_bus != bus
-			 || device->bridge_secondary_bus <= bus
-			 || device->bridge_secondary_bus > device->bridge_subordinate_bus)
+		if(PCI_HEADER_TYPE(function->header_type) != PCI_HEADER_TYPE_BRIDGE
+			 || !function->bridge_bus_valid
+			 || function->bridge_primary_bus != bus
+			 || function->bridge_secondary_bus <= bus
+			 || function->bridge_secondary_bus > function->bridge_subordinate_bus)
 			return -ENODEV;
 
-		bus = device->bridge_secondary_bus;
+		bus = function->bridge_secondary_bus;
 	}
 
-	if((PCI_HEADER_TYPE(device->header_type) == PCI_HEADER_TYPE_BRIDGE)
+	if((PCI_HEADER_TYPE(function->header_type) == PCI_HEADER_TYPE_BRIDGE)
 		 != target_is_bridge)
 		return -ENODEV;
 
-	*out_device = device;
+	*out_function = function;
 	return 0;
 }
 
@@ -633,7 +638,7 @@ static int pci_enumerate_bus_inner(
 				return -EINVAL;
 			}
 
-			uint8_t bar_count = pci_device_bar_count(pci_dev);
+			uint8_t bar_count = pci_function_bar_count(pci_dev);
 			for(uint8_t i = 0; i < bar_count; i++)
 				record->runtime.raw_bars[i] =
 					pci_read_config_segment(
@@ -722,15 +727,15 @@ const pci_function_fact_t *pci_find_function(
 	return record ? &record->fact : NULL;
 }
 
-void pci_print_function(const pci_function_fact_t *dev) {
+void pci_print_function(const pci_function_fact_t *fact) {
 	printk("pci: %04x:%02x:%02x.%x %04x:%04x (class %02x%02x, prog-if %02x)\n",
-				 dev->location.segment,
-				 dev->location.bus,
-				 dev->location.device,
-				 dev->location.function,
-				 dev->vendor_id,
-				 dev->device_id,
-				 dev->class_code,
-				 dev->subclass,
-				 dev->prog_if);
+				 fact->location.segment,
+				 fact->location.bus,
+				 fact->location.device,
+				 fact->location.function,
+				 fact->vendor_id,
+				 fact->device_id,
+				 fact->class_code,
+				 fact->subclass,
+				 fact->prog_if);
 }

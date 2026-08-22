@@ -547,6 +547,9 @@ int vtd_build_activation_plan(const dmar_topology_t *topology,
 		const pci_topology_view_t *pci, vtd_activation_plan_t *plan) {
 	if(!topology || !capabilities || !pci || !plan
 			|| !topology->proof_supported || topology->proof_generation == 0
+			|| topology->drhd_count == 0
+			|| topology->drhd_count > DMAR_MAX_DRHDS
+			|| capabilities->drhd_count > DMAR_MAX_DRHDS
 			|| capabilities->topology_generation != topology->proof_generation
 			|| capabilities->drhd_count != topology->drhd_count
 			|| topology->rmrr_count != 0)
@@ -555,6 +558,7 @@ int vtd_build_activation_plan(const dmar_topology_t *topology,
 	if(ret != 0) return ret;
 	vtd_activation_plan_t built = {
 		.topology_generation = topology->proof_generation,
+		.pci_generation = pci->generation,
 		.unit_count = topology->drhd_count,
 		.legacy_mode = true,
 		.all_units_translation_disabled = true,
@@ -585,11 +589,15 @@ int vtd_build_activation_plan(const dmar_topology_t *topology,
 		};
 	}
 	for(size_t i = 0; i < pci->count; i++) {
-		const pci_function_fact_t *device = pci->functions[i];
-		if(device->class_code == 0x06) continue;
+		const pci_function_fact_t *function = pci->functions[i];
+		if(function->class_code == 0x06) continue;
 		dmar_requester_proof_t proof;
-		ret = dmar_resolve_requester(topology, pci, device, &proof);
+		ret = dmar_resolve_requester(topology, pci, function, &proof);
 		if(ret != 0) return ret;
+		if(proof.dmar_generation != topology->proof_generation
+				|| proof.pci_generation != pci->generation
+				|| proof.incarnation != function->incarnation)
+			return -ESTALE;
 		size_t unit_index;
 		for(unit_index = 0; unit_index < topology->drhd_count; unit_index++)
 			if(topology->drhds[unit_index].register_base
@@ -598,6 +606,7 @@ int vtd_build_activation_plan(const dmar_topology_t *topology,
 				break;
 		if(unit_index == topology->drhd_count) return -ENODEV;
 		built.requesters[built.requester_count++] = (vtd_requester_plan_t) {
+			.incarnation = proof.incarnation,
 			.segment = proof.segment,
 			.requester_id = proof.requester_id,
 			.bus = proof.bus,
@@ -608,6 +617,42 @@ int vtd_build_activation_plan(const dmar_topology_t *topology,
 		};
 	}
 	*plan = built;
+	return 0;
+}
+
+int vtd_activation_plan_validate_pci(
+		const vtd_activation_plan_t *plan,
+		const pci_topology_view_t *pci) {
+	if(!plan || !pci || plan->topology_generation == 0
+			|| plan->pci_generation == 0 || plan->unit_count == 0
+			|| plan->unit_count > DMAR_MAX_DRHDS
+			|| plan->requester_count > PCI_TOPOLOGY_MAX_FUNCTIONS)
+		return -EINVAL;
+	if(plan->pci_generation != pci->generation) return -ESTALE;
+	int ret = pci_topology_validate(pci);
+	if(ret != 0) return ret;
+	for(size_t i = 0; i < plan->requester_count; i++) {
+		const vtd_requester_plan_t *requester = &plan->requesters[i];
+		if(requester->incarnation == 0 || requester->unit_index >= plan->unit_count)
+			return -EINVAL;
+		const pci_function_fact_t *function = NULL;
+		for(size_t j = 0; j < pci->count; j++) {
+			const pci_function_fact_t *candidate = pci->functions[j];
+			if(candidate->location.segment == requester->segment
+					&& candidate->location.bus == requester->bus
+					&& candidate->location.device == requester->device
+					&& candidate->location.function == requester->function) {
+				function = candidate;
+				break;
+			}
+		}
+		uint16_t requester_id;
+		if(!function || function->incarnation != requester->incarnation
+				|| !pci_requester_id_checked(requester->bus, requester->device,
+					requester->function, &requester_id)
+				|| requester_id != requester->requester_id)
+			return -ESTALE;
+	}
 	return 0;
 }
 
@@ -1702,7 +1747,9 @@ int vtd_runtime_activate_deny_all(const vtd_activation_plan_t *plan,
 		const dmar_register_windows_t *windows) {
 	if(!plan || !pci || !windows || windows->count != plan->unit_count)
 		return -EINVAL;
-	int ret = vtd_activation_authority_begin(&runtime_authority);
+	int ret = vtd_activation_plan_validate_pci(plan, pci);
+	if(ret != 0) return ret;
+	ret = vtd_activation_authority_begin(&runtime_authority);
 	if(ret != 0) return ret;
 	diagnostic_record_publish(DIAGNOSTIC_EVENT_VTD_ACTIVATION_BEGIN, 0,
 		VTD_DIAGNOSTIC_FLAGS, plan->unit_count, plan->requester_count,

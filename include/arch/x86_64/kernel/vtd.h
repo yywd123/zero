@@ -45,6 +45,7 @@ typedef struct vtd_unit_profile {
 } vtd_unit_profile_t;
 
 typedef struct vtd_requester_plan {
+	uint64_t incarnation;
 	uint16_t segment;
 	uint16_t requester_id;
 	uint8_t bus;
@@ -67,6 +68,7 @@ typedef struct vtd_unit_table_plan {
 
 typedef struct vtd_activation_plan {
 	uint64_t topology_generation;
+	uint64_t pci_generation;
 	uint8_t unit_count;
 	uint16_t requester_count;
 	bool legacy_mode;
@@ -334,6 +336,8 @@ int vtd_runtime_activate_deny_all(const vtd_activation_plan_t *plan,
 int vtd_build_activation_plan(const dmar_topology_t *topology,
 	const dmar_capability_snapshot_t *capabilities,
 	const pci_topology_view_t *pci, vtd_activation_plan_t *plan);
+int vtd_activation_plan_validate_pci(const vtd_activation_plan_t *plan,
+	const pci_topology_view_t *pci);
 int vtd_table_storage_allocate(const vtd_activation_plan_t *plan,
 	const vtd_table_page_allocator_t *allocator,
 	vtd_table_storage_t *storage);

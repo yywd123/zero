@@ -3,6 +3,9 @@
 本Gate位于DMAR topology proof之后、任何VT-d activation之前。目标是对每个已解析DRHD建立有界、只读、可审计的
 hardware capability snapshot，不建立DMA containment。
 
+本文中的“production不写寄存器/不activation”只约束generic capability-only lane。独立的deny-all production profile及其backend由
+`doc/implementation/vtd-deny-all-activation.md`冻结，不改变本Gate的只读证据语义。
+
 ## 冻结契约
 
 - 遍历DMAR中全部DRHD，不只读取首个D2 AHCI requester所属unit。
