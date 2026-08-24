@@ -252,13 +252,16 @@ bootstrap内嵌key授权”的功能真实性，lane必须命名为`signed-stora
 
 ### 子阶段
 
-1. 冻结production table backing、register I/O、timeout、sticky quarantine和boot ownership；
-2. 用production buddy/DMA32 allocator建立root、256 context和blocked root backing；
-3. 构造deny-all image并按coherency执行writeback；
-4. 连接FECTL/FEADDR/FEDATA、dynamic vector、handler、initial drain和unmask；
-5. 连接RTADDR、write-buffer flush、global context invalidation、global IOTLB invalidation；
-6. 最后统一enable translation并readback；
-7. 发布immutable activation receipt和machine evidence。
+1. ~~冻结production table backing、register I/O、timeout、sticky quarantine和boot ownership。~~
+2. ~~用production buddy/DMA32 allocator建立root、256 context和blocked root backing。~~
+3. ~~构造deny-all image并按coherency执行writeback。~~
+4. ~~连接FECTL/FEADDR/FEDATA、dynamic vector、handler、initial drain和unmask。~~
+5. ~~连接RTADDR、write-buffer flush、global context invalidation、global IOTLB invalidation。~~
+6. ~~最后统一enable translation并readback。~~
+7. ~~发布immutable activation receipt和machine evidence。~~
+
+上述Stage 1A production happy path已经实现，并由`production-vtd-deny-all-smoke`验证为`ACTIVE`。Stage 1整体仍保留完整
+fault-delivery稳定drain和真实故障矩阵等Stage 1B工作。
 
 ### 退出Gate
 

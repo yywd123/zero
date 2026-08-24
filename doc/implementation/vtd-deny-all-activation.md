@@ -17,7 +17,8 @@ PCI Bus Master，但只能命中VT-d deny-all上下文。
 - `ECAP.C=0`时BSP已验证并发布cache writeback primitive，activation期间只有BSP执行writeback；每个AP在启动并可能使用
   该primitive前必须通过既有per-CPU兼容验证，不一致立即fail-stop；
 - BSP APIC、IDT和dynamic external vector allocator可用，AP尚未启动，普通timer interrupt尚未开放；
-- 全部DMAR requester在任何table allocation前由trusted topology view新鲜readback PCI Command，确认配置空间可读并且requester
+- 全部DMAR requester在任何table allocation前由新鲜capture并验证的`pci_topology_snapshot_t`及其`pci_function_identity_t`
+  readback PCI Command，确认配置空间可读并且requester
   已被deny-all table覆盖；本阶段不尝试接管、清除或猜测已经active的Bus Master。
 
 任一条件不满足时不得写VT-d寄存器。Capability-only evidence lane保持原样，不由本阶段静默接管已启用translation的机器。
@@ -39,7 +40,8 @@ acpi_discover_pci_topology()
     -> userspace service and contained claim activation
 ```
 
-此时IDT和BSP APIC已ready，PCI/DMAR snapshot已冻结，`IF=0`且AP未启动。Activation失败不得继续foundation初始化、
+此时IDT和BSP APIC已ready，DMAR planning snapshot已冻结；activation调用点会重新capture按值拥有fact的当前PCI snapshot并校验
+全部requester identity。此时`IF=0`且AP未启动。Activation失败不得继续foundation初始化、
 scheduler或production init。该顺序点不得重新引入`driver_init_all()`或其他builtin probe/bind框架。
 
 ## Runtime状态机
@@ -92,7 +94,8 @@ activation/fault readiness receipts
 terminal error, timestamps and topology generation
 ```
 
-Topology、capability snapshot和register windows为boot-lifetime borrowed immutable input。Fault commit前可逆失败释放实际取得的
+PCI topology是按值拥有fact的`pci_topology_snapshot_t`；capability snapshot和register windows是boot-lifetime immutable input。
+Fault commit前可逆失败释放实际取得的
 pages并取消尚未注册handler的vector；root commit后任何table page均不可释放。Handler注册成功后vector永远不能cancel：若
 rollback成功完成`irq_unregister()`，只能`external_vector_retire()`；若handler不能quiesce，则保留runtime和vector并进入
 noreturn fatal-stop。
@@ -252,8 +255,9 @@ Drain不得只信任FRI。Log容量、repeat次数和每handler最大records在�
 建议普通command completion timeout固定100 ms，initial drain总timeout固定1 s；具体QEMU证据可收紧但不能通过放宽timeout掩盖失败。
 Elapsed-time计算使用减法，poll循环使用`pause`。
 
-`install_root` callback一旦被调用，失败也视为可能已写hardware，不能回到可逆cleanup。现有activation transaction必须新增
-root preflight/commit receipt，不能继续以callback成功返回作为ownership commit。
+`install_root` callback一旦被调用，失败也视为可能已写hardware，不能回到可逆cleanup。
+~~现有activation transaction必须新增root preflight/commit receipt，不能继续以callback成功返回作为ownership commit。~~
+已实现：调用root backend前发布root commit bit和`ROOT_COMMITTED`状态，callback失败进入fatal-stop并保留ownership。
 
 ## Receipt
 
@@ -312,7 +316,8 @@ tables/vectors/windows，不得发布AHCI、继续generic init或启动productio
 
 ### Production QEMU
 
-新增独立`run-production-vtd-deny-all-smoke`，不修改现有capability-only lane。冻结QEMU `9.2.1`并在运行前检查
+~~新增独立`run-production-vtd-deny-all-smoke`，不修改现有capability-only lane。~~ 已实现为
+`./scaffold debug production-vtd-deny-all-smoke`；capability-only lane继续独立。冻结QEMU `9.2.1`并在运行前检查
 `-device intel-iommu,help`参数surface；显式固定39-bit HAW、interrupt remapping/scalable/PASID关闭、DMA translation/drain
 开启。QEMU即使发布`ECAP.QI`也只要求`GSTS.QIES=0`，不得写IQA/IQH/IQT或`GCMD.QIE`。要求：
 

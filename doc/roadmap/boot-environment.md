@@ -1956,7 +1956,7 @@ make -j4 CC=clang CXX=clang++
 make run-unittest
 make CC=clang CXX=clang++ run-unittest
 ./scaffold check repository
-make run-production-vtd-capability-smoke
+./scaffold debug production-efi-ready-smoke
 ./scaffold debug qemu-integration --iterations 1
 ```
 

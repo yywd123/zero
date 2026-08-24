@@ -215,7 +215,11 @@ KARCH-011同步修订状态：`CONFIRMED; EFFECTIVE`
 - Phase 5 Device V1 已标为 `SUPERSEDED` 的实验检查点。Experimental Device epoch 1现已实现
   Catalog/Scan/View、Proposal/Receipt、atomic claim commit、typed PIO/MMIO/IRQ authority和production Catalog
   bootstrap；旧实现、synthetic payload和独立回归lane均已物理退役，历史基线只保留在ABI checkpoint。
-- VT-d Stage 1当前为**Stage 1A部分闭合、Stage 1整体尚未验收**。既有DMAR topology proof、逐unit capability snapshot、
+- PCI boot topology现已完成fact/runtime/registry分离、显式`location + generation + incarnation` occupant identity、按值owned
+  snapshot、值身份topology关系、bridge routing/parent-child一致性验证、bridge fact发布冻结和segment失败回滚，boot discovery baseline
+  已收口。DMAR proof与VT-d plan保存完整function identity，activation前重新capture当前registry snapshot。当前边界仍是一次性boot枚举；
+  并发rescan/hotplug、generation发布锁和runtime资源generation未实现。
+- VT-d Stage 1当前为**Stage 1A production happy path已闭合、Stage 1B仍未验收**。既有DMAR topology proof、逐unit capability snapshot、
   legacy AGAW解释、RMRR拒绝、全部枚举PCI requester唯一DRHD归属和全RID blocked table plan仍已实现；production DMA32
   table allocator、blocked image/writeback、register whitelist、requester/engine preflight、fault MSI基础路径及
   `RTADDR/SRTP`、WBF、global context/IOTLB invalidation、`TE/TES`轮询继续保留。
@@ -227,10 +231,10 @@ KARCH-011同步修订状态：`CONFIRMED; EFFECTIVE`
   activation，`production-vtd-deny-all` artifact才在设备发布、scheduler和userspace启动前执行。Boot dump按runtime receipt
   发布实际`deny-all/active/translation=enabled`或`capability-only/translation=disabled`，Scaffold已增加独立build/debug
   profile和strict oracle，禁止两条证据lane混用。
-- 上述状态仍不构成Stage 1 acceptance或DMA containment证据。fault-event reset tuple、完整`FSTS/FRI/PPF/PFO`稳定drain、
-  `FECTL.IP`与APIC quiet/final-drain、第三次requester复核及其generation receipt、invalidation actual-granularity证明仍未闭合。
-  当前production QEMU Gate还受既有baseline阻塞：dirty候选和隔离的`1f75000`基线均只到OVMF启动行、无内核串口并在60秒超时；
-  因此不得宣称deny-all QEMU happy path通过，也不得开放AHCI、DMA/pin/IOVA、requester attach或userspace DMA claim。
+- `production-efi-ready-smoke`与`production-vtd-deny-all-smoke`现均通过，deny-all lane已形成`ACTIVE`、完整commit/readback mask且无
+  fatal/quarantine的Stage 1A machine evidence。上述状态仍不构成Stage 1B完整fault-delivery或allowing DMA domain证据；完整
+  `FSTS/FRI/PPF/PFO`稳定drain、`FECTL.IP`与APIC quiet/final-drain及双epoch真实fault delivery仍未闭合，因此仍不得开放AHCI、
+  DMA/pin/IOVA、requester attach或userspace DMA claim。
 - 已物理退役无production consumer的`ipcbuf`和`wqueue`原型、专属integration suite及旧scheduler condition-list
   wait/cancel字段和API。Blocking thread现在只允许通过引用计数的`wait_operation`关联；memory sharing只使用
    capability-backed memory object/slice路径。现有原型整改archive不作为active机制，待foundation cleanup确认无证据保留需求后删除。

@@ -69,7 +69,7 @@ int device_graph_attach_firmware(device_graph_t *graph,
 int device_graph_attach_acpi_fact(device_graph_t *graph,
 	const acpi_pci_fact_t *firmware);
 int device_graph_reconcile_pci(device_graph_t *graph,
-		const pci_topology_view_t *snapshot);
+		const pci_topology_snapshot_t *snapshot);
 int device_graph_project_entity(const device_graph_t *graph, size_t index,
 		device_graph_projection_t *projection);
 int device_graph_project_entity_by_id(const device_graph_t *graph,

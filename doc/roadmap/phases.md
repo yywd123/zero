@@ -348,13 +348,12 @@ Phase 7不包含动态bundle resolver、hotplug生态或稳定分叉；这些必
 capability-only与deny-all由构建变量、object variant和Scaffold profile隔离，boot dump与strict oracle已按实际runtime state对齐。
 Host覆盖同一authority从fault readiness续接到`ACTIVE`及commit前后失败矩阵，generic与deny-all artifact均可独立构建。
 
-该状态仍只能称为**Stage 1A部分闭合**，不能称为accepted activation。fault reset tuple、第三次requester复核及generation receipt、
-完整`FSTS`稳定drain、`FECTL.IP`/APIC quiet、final drain和invalidation actual-granularity证明尚未完成；production QEMU候选与
-隔离`1f75000`基线还共同存在OVMF启动后无内核串口的60秒超时，deny-all happy path尚无QEMU PASS证据。因此不得把当前代码
-外推为production DMA containment、blocked-domain acceptance或userspace DMA claim开放。
+~~该状态仍只能称为Stage 1A部分闭合，且deny-all happy path尚无QEMU PASS证据。~~ Stage 1A production happy path现已通过
+fault reset tuple、三次requester复核、invalidation actual-granularity、generic EFI ready和deny-all `ACTIVE` QEMU Gate。
+完整`FSTS`稳定drain、`FECTL.IP`/APIC quiet、final drain和双epoch真实fault delivery仍属于Stage 1B。因此不得把Stage 1A
+外推为allowing DMA domain、AHCI attach或userspace DMA claim开放。
 
-下一有界包继续完成Stage 1A剩余readback/receipt与QEMU Gate；随后Stage 1B闭合fault-status稳定drain和双epoch真实fault
-delivery。Stage 1B通过前Stage 1整体保持未验收。
+下一有界包进入Stage 1B fault-status稳定drain和双epoch真实fault delivery。Stage 1B通过前Stage 1整体保持未验收。
 
 Stage 1完成后才进入首个DMA consumer所需的DMA object、4 KiB pin accounting、direction、IOVA、requester attach/block和
 AHCI只读service；无IOMMU时继续拒绝claim，不提供`TRUSTED_UNISOLATED` fallback。

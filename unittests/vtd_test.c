@@ -38,8 +38,10 @@ static int preflight_pci_read(void *private, uint16_t segment, uint8_t bus,
 	const vtd_activation_plan_t *plan = private;
 	for(size_t i = 0; i < plan->requester_count; ++i) {
 		const vtd_requester_plan_t *requester = &plan->requesters[i];
-		if(requester->segment == segment && requester->bus == bus
-				&& requester->device == device && requester->function == function) {
+		if(requester->function.location.segment == segment
+				&& requester->function.location.bus == bus
+				&& requester->function.location.device == device
+				&& requester->function.location.function == function) {
 			*command = preflight_pci_commands[i];
 			return 0;
 		}
@@ -374,8 +376,8 @@ bool vtd_test(void) {
 		.generation = 1, .incarnation = 1,
 		.header_type = PCI_HEADER_TYPE_NORMAL,
 	};
-	pci_topology_view_t pci = {
-		.functions = {&first, &second},
+	pci_topology_snapshot_t pci = {
+		.functions = {first, second},
 		.count = 2,
 		.generation = 1,
 	};
@@ -419,15 +421,15 @@ bool vtd_test(void) {
 		&& plan.tables[0].cover_all_requester_ids
 		&& plan.tables[0].require_dma32_table_pages
 		&& plan.requesters[0].requester_id == 0x08
-		&& plan.requesters[0].incarnation == first.incarnation
+		&& plan.requesters[0].function.incarnation == first.incarnation
 		&& plan.requesters[0].unit_index == 0
 		&& plan.requesters[1].requester_id == 0x10
-		&& plan.requesters[1].incarnation == second.incarnation
+		&& plan.requesters[1].function.incarnation == second.incarnation
 		&& plan.requesters[1].unit_index == 1);
 	TEST_CHECK(vtd_activation_plan_validate_pci(&plan, &pci) == 0);
-	first.incarnation++;
+	pci.functions[0].incarnation++;
 	TEST_CHECK(vtd_activation_plan_validate_pci(&plan, &pci) == -ESTALE);
-	first.incarnation--;
+	pci.functions[0].incarnation--;
 	plan.requesters[0].requester_id ^= 1;
 	TEST_CHECK(vtd_activation_plan_validate_pci(&plan, &pci) == -ESTALE);
 	plan.requesters[0].requester_id ^= 1;
@@ -435,10 +437,10 @@ bool vtd_test(void) {
 	plan.requesters[0].unit_index = plan.unit_count;
 	TEST_CHECK(vtd_activation_plan_validate_pci(&plan, &pci) == -EINVAL);
 	plan.requesters[0].unit_index = requester_unit;
-	uint64_t requester_incarnation = plan.requesters[0].incarnation;
-	plan.requesters[0].incarnation = 0;
+	uint64_t requester_incarnation = plan.requesters[0].function.incarnation;
+	plan.requesters[0].function.incarnation = 0;
 	TEST_CHECK(vtd_activation_plan_validate_pci(&plan, &pci) == -EINVAL);
-	plan.requesters[0].incarnation = requester_incarnation;
+	plan.requesters[0].function.incarnation = requester_incarnation;
 	pci.generation++;
 	TEST_CHECK(vtd_activation_plan_validate_pci(&plan, &pci) == -ESTALE);
 	pci.generation--;

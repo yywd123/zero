@@ -2,6 +2,32 @@
 
 这不是正式设计文档，只记录整理 PCI 代码时已经想清楚的边界，以及以后做 rescan、hotplug、BAR remap 时容易踩的坑。
 
+## 当前实现状态
+
+状态：**BOOT DISCOVERY BASELINE CLOSED**。
+
+截至当前实现，boot期PCI主干已经完成以下收口：
+
+- [x] ~~以完整`segment:bus:device.function`作为核心基本单位，不再用含混的device对象代替function。~~
+- [x] ~~将冻结观察`pci_function_fact_t`、可变`pci_function_runtime_state_t`和内部registry record分离。~~
+- [x] ~~用`pci_function_identity_t { location, generation, incarnation }`表达occupant身份，硬件操作不再把fact对象地址当授权。~~
+- [x] ~~将parent bridge关系从fact裸指针改为`parent_bridge_location`。~~
+- [x] ~~将borrowed pointer view替换为按值拥有fact的`pci_topology_snapshot_t`。~~
+- [x] ~~统一snapshot成员、parent、descendant、sibling和DMAR scope解析为值身份语义，不再依赖指针相等。~~
+- [x] ~~在完整读取并验证bridge routing后才发布fact。~~
+- [x] ~~单次segment枚举失败回滚该调用追加的全部record。~~
+- [x] ~~统一验证bridge primary/secondary/subordinate routing，并要求immediate child与parent bridge的segment和secondary bus一致。~~
+- [x] ~~DMAR proof和VT-d requester plan绑定完整PCI identity，并在activation前重新capture当前registry snapshot。~~
+- [x] ~~覆盖copied identity、stale generation/incarnation、owned snapshot、非法parent chain及VT-d plan freshness测试。~~
+
+仍然明确保留的后续工作：
+
+- [ ] 实现真正的rescan/hotplug generation构建、incarnation延续或递增以及旧generation退休。
+- [ ] 为并发snapshot capture、current occupant解析和完整配置空间事务增加生命周期锁或等价同步。
+- [ ] 将多个root的候选topology作为完整generation原子发布，而不是依赖当前boot期无并发读者的顺序枚举。
+- [ ] 在需要BAR remap或IRQ动态路由时引入独立runtime/resource generation。
+- [ ] 只有出现实际需求时，才把parent关系从fact location字段进一步迁移到独立relation数组。
+
 ## 基本单位是 function
 
 PCI 核心当前以一个完整 BDF 对应的 function 为基本单位：
@@ -34,7 +60,7 @@ BDF 相同不代表还是原来的设备。驱动或资源状态不能只用 BDF
 
 ## Fact 应该冻结并只读
 
-枚举完成后，`pci_function_fact_t` 应作为不可变观察结果暴露。外部查询接口优先接收或返回 `const pci_function_fact_t *`。
+枚举完成后，`pci_function_fact_t` 应作为不可变观察结果暴露。snapshot按值拥有fact；临时观察接口可以接收`const pci_function_fact_t *`，但跨阶段状态不得保存该指针。
 
 适合放在 fact 中的是：
 
@@ -67,9 +93,9 @@ location + generation + incarnation
 
 不能允许 function A 的 fact 与 function B 的 runtime state 任意组合。所有可能访问硬件的入口都应先验证绑定信息。
 
-仅验证 runtime 与传入 fact 一致还不够。执行配置空间读写前，还应确认该 fact 仍是 location registry 中的当前 occupant。否则旧驱动可能在设备被替换后误操作同一 BDF 上的新设备。
+硬件操作入口接收`pci_function_identity_t`，显式携带location、generation和incarnation。执行配置空间读写前，还应确认该identity仍对应location registry中的当前occupant。否则旧驱动可能在设备被替换后误操作同一BDF上的新设备。fact对象地址不构成身份或授权。
 
-未来长期操作还需要 pin/reference 或生命周期锁，避免以下竞态：
+未来长期硬件操作还需要生命周期锁或等价同步，避免以下竞态：
 
 ```text
 CPU 0 验证旧设备仍存在
@@ -144,7 +170,7 @@ bool has_parent_bridge;
 pci_function_location_t parent_bridge_location;
 ```
 
-解析关系时必须在同一个经过验证的 topology view 中按 location 查找parent，并检查：
+解析关系时必须在同一个经过验证的topology snapshot中按location查找parent，并检查：
 
 - parent存在且属于同一generation
 - parent确实是bridge function
@@ -173,28 +199,28 @@ entity ID表示location，不表示该位置上的occupant生命周期。同一�
 - 不同root的bus范围重叠
 - 同一segment/bus被重复枚举
 - 枚举部分失败后直接重试
-- 手工构造的topology view无效
+- 手工构造的topology snapshot无效
 
 bridge在同一次枚举中回到已访问bus，应由visited bus检测为环路。跨root重复仍需要location registry的唯一性检查。
 
 重复检查适合放在：
 
 - 插入全局location registry之前
-- `pci_topology_validate()`处理外部或手工构造view时
+- `pci_topology_validate()`处理外部或手工构造snapshot时
 
-已经通过validate的view，其内部exact lookup只需要返回唯一function或`NULL`。不要让普通lookup再次承担重复诊断，否则错误语义混乱，还会丢失首次匹配与冲突项。
+已经通过validate的snapshot，其内部exact lookup只需要返回唯一function或`NULL`。不要让普通lookup再次承担重复诊断，否则错误语义混乱，还会丢失首次匹配与冲突项。
 
 如果以后需要详细诊断，让validate可选返回冲突双方，而不是扩张普通lookup接口。
 
-## Snapshot 是固定代的只读view
+## Snapshot 按值拥有固定代fact
 
-`pci_topology_view_t` 当前保存固定容量的function指针集合和generation。它不是完整PCI地址空间，也不是物理slot表。
+`pci_topology_snapshot_t`保存固定容量的function fact值和generation。`pci_topology_snapshot_capture()`复制当前registry中的已冻结fact，因此后续registry对象变化不会修改已捕获snapshot。它不是完整PCI地址空间，也不是物理slot表。
 
-需要持续记住它目前仍是borrowed view：function对象的生命周期必须覆盖view使用期。真正支持rescan时，要么为旧generation保留对象直到读者退出，要么改成拥有内容的不可变snapshot。
+snapshot内部返回的fact指针只借用snapshot自身存储，其有效期不超过snapshot对象。DMAR等跨阶段消费者使用静态owner保存snapshot，局部消费者也应避免把完整snapshot放入较小的内核栈。真正支持并发rescan时，仍需在capture与generation发布之间增加同步，但不再需要为fact内存本身引入pin或refcount。
 
 DMAR、VT-d、device graph和boot dump应只消费经过validate的同代snapshot，不能混用不同generation的fact或parent关系。
 
-DMAR requester proof同时记录DMAR proof generation、PCI topology generation和function incarnation。VT-d activation plan继承这些绑定；真正激活前必须再次按完整location、PCI generation和incarnation核对当前snapshot。只保存requester ID或BDF不足以证明目标仍是制定计划时的occupant。
+DMAR requester proof和VT-d requester plan直接保存`pci_function_identity_t`。真正激活前必须重新capture当前snapshot，并按完整location、PCI generation和incarnation核对。只保存requester ID或BDF不足以证明目标仍是制定计划时的occupant。
 
 DMAR固件scope提供的是从`start_bus`开始的一组`device/function`步骤，因此接口命名为`pci_topology_resolve_by_steps()`。中间step必须是有效bridge，最后一个step才是endpoint或bridge target；不要把step命名成device对象或假设每一步都是bridge。
 
@@ -227,7 +253,7 @@ topology snapshot和validation
 runtime操作和生命周期验证
 ```
 
-枚举失败目前可能留下已插入的部分结果。启动失败后直接panic时影响有限，但真正支持重试或rescan前，必须改成候选集合构建、失败回滚或原子提交。
+单次`pci_enumerate_segment()`失败会回滚该调用追加的全部record，不会留下可见的半棵subtree。真正支持并发rescan前仍应改成完整候选generation构建和原子提交，避免多个root逐次发布期间被并发读者观察。
 
 `list_node`等registry实现字段已经位于内部record/node，不属于对外只读fact。后续重构必须保持这一边界。
 

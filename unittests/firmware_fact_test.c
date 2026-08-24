@@ -30,6 +30,16 @@ bool firmware_fact_test(void) {
 		.vendor_id = 0x8086,
 	};
 	TEST_CHECK(pci_function_fact_validate(&pci) == 0);
+	pci_function_fact_t bridge = pci;
+	bridge.header_type = PCI_HEADER_TYPE_BRIDGE;
+	TEST_CHECK(pci_function_fact_validate(&bridge) == -EINVAL);
+	bridge.bridge_primary_bus = bridge.location.bus;
+	bridge.bridge_secondary_bus = bridge.location.bus + 1;
+	bridge.bridge_subordinate_bus = bridge.bridge_secondary_bus;
+	bridge.bridge_bus_valid = true;
+	TEST_CHECK(pci_function_fact_validate(&bridge) == 0);
+	bridge.bridge_primary_bus++;
+	TEST_CHECK(pci_function_fact_validate(&bridge) == -EINVAL);
 	firmware_pci_relation_t relation;
 	TEST_CHECK(firmware_pci_relation_from_facts(&fact, &pci, &relation) == 0
 		&& relation.state == FIRMWARE_RELATION_RESOLVED);

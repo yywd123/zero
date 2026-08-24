@@ -337,19 +337,29 @@ bool dmar_test(void) {
 		&& !parsed.proof_supported);
 
 	pci_function_fact_t target = ahci_target();
-	pci_topology_view_t pci = {
-		.functions = {&target}, .count = 1, .generation = 1,
+	pci_topology_snapshot_t pci = {
+		.functions = {target}, .count = 1, .generation = 1,
 	};
 	dmar_topology_t topology = include_all_topology(0);
 	dmar_requester_proof_t proof;
 	topology.proof_generation = 9;
 	TEST_CHECK(dmar_resolve_requester(&topology, &pci, &target, &proof) == 0);
 	TEST_CHECK(proof.requester_id == 0x20 && proof.dmar_generation == 9
-		&& proof.pci_generation == pci.generation
-		&& proof.incarnation == target.incarnation && !proof.explicit_scope);
+		&& proof.function.generation == pci.generation
+		&& proof.function.incarnation == target.incarnation
+		&& !proof.explicit_scope);
 	pci_function_fact_t copied_target = target;
 	TEST_CHECK(dmar_resolve_requester(&topology, &pci, &copied_target, &proof)
+		== 0);
+	TEST_CHECK(!pci_topology_has_sibling_function(&pci, &copied_target));
+	copied_target.incarnation++;
+	TEST_CHECK(dmar_resolve_requester(&topology, &pci, &copied_target, &proof)
 		== -ESTALE);
+	copied_target.incarnation--;
+	copied_target.generation++;
+	TEST_CHECK(dmar_resolve_requester(&topology, &pci, &copied_target, &proof)
+		== -ESTALE);
+	copied_target.generation--;
 	topology.drhd_count = DMAR_MAX_DRHDS + 1;
 	TEST_CHECK(dmar_resolve_requester(&topology, &pci, &target, &proof)
 		== -EINVAL);
@@ -404,24 +414,25 @@ bool dmar_test(void) {
 	child.has_parent_bridge = true;
 	child.parent_bridge_location = bridge.location;
 	pci_topology_resolve_step_t child_steps[] = {{2, 0}, {3, 0}};
-	pci_topology_view_t bridged = {
-		.functions = {&bridge, &child},
+	pci_topology_snapshot_t bridged = {
+		.functions = {bridge, child},
 		.count = 2,
 		.generation = 2,
 	};
+	bridge.bridge_bus_valid = false;
 	TEST_CHECK(pci_topology_is_descendant_of(&bridged, &child, &bridge));
 	TEST_CHECK(!pci_topology_is_descendant_of(&bridged, &bridge, &child));
 	const pci_function_fact_t *resolved = NULL;
 	TEST_CHECK(pci_topology_parent_bridge(&bridged, &child, &resolved) == 0
-		&& resolved == &bridge);
+		&& resolved == &bridged.functions[0]);
 	TEST_CHECK(pci_topology_resolve_by_steps(&bridged, 0, 0, child_steps, 2, false,
-		&resolved) == 0 && resolved == &child);
+		&resolved) == 0 && resolved == &bridged.functions[1]);
 	TEST_CHECK(pci_topology_resolve_by_steps(&bridged, 0, 0, child_steps, 0, false,
 		&resolved) == -EINVAL);
 	TEST_CHECK(pci_topology_resolve_by_steps(&bridged, 0, 0, child_steps,
 		PCI_TOPOLOGY_MAX_RESOLVE_STEPS + 1, false, &resolved) == -EINVAL);
 	TEST_CHECK(pci_topology_resolve_by_steps(&bridged, 0, 0, child_steps, 1, true,
-		&resolved) == 0 && resolved == &bridge);
+		&resolved) == 0 && resolved == &bridged.functions[0]);
 	TEST_CHECK(pci_topology_resolve_by_steps(&bridged, 0, 0, child_steps, 1, false,
 		&resolved) == -ENODEV);
 	TEST_CHECK(pci_topology_resolve_by_steps(&bridged, 0, 0, child_steps, 2, true,
@@ -432,10 +443,27 @@ bool dmar_test(void) {
 	pci_topology_resolve_step_t invalid_step[] = {{32, 0}};
 	TEST_CHECK(pci_topology_resolve_by_steps(&bridged, 0, 0, invalid_step, 1,
 		false, &resolved) == -EINVAL);
-	bridge.bridge_bus_valid = false;
+	bridged.functions[0].bridge_bus_valid = false;
 	TEST_CHECK(pci_topology_resolve_by_steps(&bridged, 0, 0, child_steps, 2, false,
-		&resolved) == -ENODEV);
-	bridge.bridge_bus_valid = true;
+		&resolved) == -EINVAL);
+	bridged.functions[0].bridge_bus_valid = true;
+	bridged.functions[0].bridge_primary_bus = 1;
+	TEST_CHECK(pci_topology_validate(&bridged) == -EINVAL);
+	bridged.functions[0].bridge_primary_bus = 0;
+	bridged.functions[0].bridge_secondary_bus = 0;
+	TEST_CHECK(pci_topology_validate(&bridged) == -EINVAL);
+	bridged.functions[0].bridge_secondary_bus = 2;
+	TEST_CHECK(pci_topology_validate(&bridged) == -EINVAL);
+	bridged.functions[0].bridge_secondary_bus = 1;
+	bridged.functions[1].location.bus = 2;
+	TEST_CHECK(pci_topology_validate(&bridged) == -EINVAL);
+	bridged.functions[1].location.bus = 1;
+	bridged.functions[1].location.segment = 1;
+	TEST_CHECK(pci_topology_validate(&bridged) == -EINVAL);
+	bridged.functions[1].location.segment = 0;
+	bridged.functions[1].bridge_bus_valid = true;
+	TEST_CHECK(pci_topology_validate(&bridged) == -EINVAL);
+	bridged.functions[1].bridge_bus_valid = false;
 	topology = (dmar_topology_t) {
 		.proof_generation = 11, .host_address_width = 47,
 		.drhd_count = 1, .entry_count = 1,
@@ -460,24 +488,28 @@ bool dmar_test(void) {
 		&& binding.group_member_count == 1 && binding.group_generation == 12
 		&& binding.requester_id == 0x20 && binding.reserved8 == 0
 		&& binding.reserved32 == 0);
+	pci.functions[0].device_id = 0x2923;
+	TEST_CHECK(dmar_ahci_d2_binding(&topology, &pci, &target, &binding)
+		== -ENODEV);
+	pci.functions[0].device_id = 0x2922;
 	pci_function_fact_t sibling = target;
 	sibling.location.function = 1;
-	pci.functions[1] = &sibling;
+	pci.functions[1] = sibling;
 	pci.count = 2;
 	TEST_CHECK(dmar_ahci_d2_binding(&topology, &pci, &target, &binding)
 		== -ENODEV);
 	pci.count = 1;
-	target.header_type |= PCI_HEADER_TYPE_MULTIFN;
+	pci.functions[0].header_type |= PCI_HEADER_TYPE_MULTIFN;
 	TEST_CHECK(dmar_ahci_d2_binding(&topology, &pci, &target, &binding)
 		== -ENODEV);
-	target.header_type = PCI_HEADER_TYPE_NORMAL;
-	target.device_id = 0x2923;
+	pci.functions[0].header_type = PCI_HEADER_TYPE_NORMAL;
+	pci.functions[0].device_id = 0x2923;
 	TEST_CHECK(dmar_ahci_d2_binding(&topology, &pci, &target, &binding)
 		== -ENODEV);
-	target.device_id = 0x2922;
+	pci.functions[0].device_id = 0x2922;
 	target.location.segment = 1;
 	TEST_CHECK(dmar_ahci_d2_binding(&topology, &pci, &target, &binding)
-		== -ENODEV);
+		== -ESTALE);
 
 	topology = include_all_topology(0);
 	topology.proof_generation = 13;
@@ -564,22 +596,26 @@ bool dmar_test(void) {
 		&registers, &unchanged) == -EINVAL);
 
 	pci_function_fact_t duplicate = target;
-	pci = (pci_topology_view_t) {
-		.functions = {&target, &duplicate}, .count = 2, .generation = 1,
+	pci = (pci_topology_snapshot_t) {
+		.functions = {target, duplicate}, .count = 2, .generation = 1,
 	};
 	TEST_CHECK(pci_topology_validate(&pci) == -EEXIST);
-	duplicate.location.function = 1;
-	duplicate.generation = 2;
+	pci.functions[1].location.function = 1;
+	pci.functions[1].generation = 2;
 	TEST_CHECK(pci_topology_validate(&pci) == -EINVAL);
-	duplicate.generation = 1;
-	duplicate.has_parent_bridge = true;
-	duplicate.parent_bridge_location = bridge.location;
+	pci.functions[1].generation = 1;
+	pci.functions[1].has_parent_bridge = true;
+	pci.functions[1].parent_bridge_location = bridge.location;
 	TEST_CHECK(pci_topology_validate(&pci) == -EINVAL);
 	bridge.generation = 1;
 	bridge.has_parent_bridge = true;
-	bridge.parent_bridge_location = duplicate.location;
-	duplicate.header_type = PCI_HEADER_TYPE_BRIDGE;
-	pci.functions[0] = &bridge;
-	TEST_CHECK(pci_topology_validate(&pci) == -ELOOP);
+	bridge.parent_bridge_location = pci.functions[1].location;
+	pci.functions[1].header_type = PCI_HEADER_TYPE_BRIDGE;
+	pci.functions[1].bridge_bus_valid = true;
+	pci.functions[1].bridge_primary_bus = pci.functions[1].location.bus;
+	pci.functions[1].bridge_secondary_bus = 2;
+	pci.functions[1].bridge_subordinate_bus = 2;
+	pci.functions[0] = bridge;
+	TEST_CHECK(pci_topology_validate(&pci) == -EINVAL);
 	return true;
 }

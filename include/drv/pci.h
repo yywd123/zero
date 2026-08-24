@@ -4,6 +4,9 @@
 
 #define PCI_VENDOR_INVALID 0xffff
 
+#define PCI_TOPOLOGY_MAX_FUNCTIONS 256U
+#define PCI_TOPOLOGY_MAX_RESOLVE_STEPS 8U
+
 #define PCI_CONFIG_VENDOR 0x00
 #define PCI_CONFIG_DEVICE 0x02
 #define PCI_CONFIG_COMMAND 0x04
@@ -58,6 +61,12 @@ typedef struct pci_function_location {
 	uint8_t function;
 } pci_function_location_t;
 
+typedef struct pci_function_identity {
+	pci_function_location_t location;
+	uint64_t generation;
+	uint64_t incarnation;
+} pci_function_identity_t;
+
 typedef struct pci_function_runtime_state {
 	pci_function_location_t location;
 	uint64_t generation;
@@ -87,6 +96,15 @@ static inline bool pci_function_location_same_device(
 		&& left->device == right->device;
 }
 
+static inline bool pci_function_identity_equal(
+		const pci_function_identity_t *left,
+		const pci_function_identity_t *right) {
+	return left && right
+		&& pci_function_location_equal(&left->location, &right->location)
+		&& left->generation == right->generation
+		&& left->incarnation == right->incarnation;
+}
+
 typedef struct pci_function_fact {
 	/* Frozen PCI function observation; mutable probe state lives in runtime. */
 	pci_function_location_t location;
@@ -108,6 +126,41 @@ typedef struct pci_function_fact {
 	bool bridge_bus_valid;
 	bool has_parent_bridge;
 } pci_function_fact_t;
+
+typedef struct pci_topology_resolve_step {
+	uint8_t device;
+	uint8_t function;
+} pci_topology_resolve_step_t;
+
+typedef struct pci_topology_snapshot {
+	pci_function_fact_t functions[PCI_TOPOLOGY_MAX_FUNCTIONS];
+	size_t count;
+	uint64_t generation;
+} pci_topology_snapshot_t;
+
+static inline pci_function_identity_t pci_function_identity_from_fact(
+		const pci_function_fact_t *fact) {
+	return fact ? (pci_function_identity_t) {
+		.location = fact->location,
+		.generation = fact->generation,
+		.incarnation = fact->incarnation,
+	} : (pci_function_identity_t){0};
+}
+
+static inline bool pci_function_bridge_routing_valid(
+		const pci_function_fact_t *fact) {
+	if(!fact)
+		return false;
+	if(PCI_HEADER_TYPE(fact->header_type) != PCI_HEADER_TYPE_BRIDGE)
+		return !fact->bridge_bus_valid
+			&& fact->bridge_primary_bus == 0
+			&& fact->bridge_secondary_bus == 0
+			&& fact->bridge_subordinate_bus == 0;
+	return fact->bridge_bus_valid
+		&& fact->bridge_primary_bus == fact->location.bus
+		&& fact->bridge_secondary_bus > fact->bridge_primary_bus
+		&& fact->bridge_secondary_bus <= fact->bridge_subordinate_bus;
+}
 
 bool pci_requester_id_checked(uint8_t bus, uint8_t dev, uint8_t func,
 	uint16_t *out_requester_id);
@@ -152,7 +205,7 @@ bool pci_function_bar_is_high_half(const pci_function_fact_t *fact,
 //	该函数会缓存以往结果
 int pci_function_runtime_state_init(pci_function_runtime_state_t *runtime,
 	const pci_function_fact_t *fact);
-bool pci_function_query_bar_info(const pci_function_fact_t *fact,
+bool pci_function_query_bar_info(const pci_function_identity_t *identity,
 	uint8_t bar_index, pci_bar_info_t *out);
 
 #ifdef ZERO_HOST_TEST
@@ -161,6 +214,7 @@ typedef struct pci_probe_test_backend {
 		uint8_t func, uint16_t offset, int width);
 	void (*write)(uint16_t segment, uint8_t bus, uint8_t dev,
 		uint8_t func, uint16_t offset, uint32_t value, int width);
+	const pci_function_fact_t *fact;
 	pci_function_runtime_state_t *runtime;
 } pci_probe_test_backend_t;
 void pci_probe_set_test_backend(const pci_probe_test_backend_t *backend);
@@ -184,11 +238,12 @@ size_t pci_config_space_size(uint16_t segment, uint8_t bus);
 void pci_topology_init(void);
 void pci_print_function(const pci_function_fact_t *fact);
 
-int pci_enumerate_segment(const pci_function_fact_t *parent_bridge,
+int pci_enumerate_segment(
+	const pci_function_location_t *parent_bridge_location,
 	uint16_t segment,
 	uint8_t bus);
-const pci_function_fact_t *pci_find_function(
-	const pci_function_location_t *location);
+int pci_function_current_fact(const pci_function_location_t *location,
+	pci_function_fact_t *out);
 
 /* Initialize architecture PCI config-space access before enumeration. */
 void pci_config_access_init_arch(void);

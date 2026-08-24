@@ -123,17 +123,17 @@ int device_graph_attach_acpi_fact(device_graph_t *graph,
 }
 
 int device_graph_reconcile_pci(device_graph_t *graph,
-		const pci_topology_view_t *snapshot) {
+		const pci_topology_snapshot_t *snapshot) {
 	if(!graph || !snapshot || pci_topology_validate(snapshot) != 0
 			|| graph->entity_count != 0 || graph->relation_count != 0)
 		return -EINVAL;
 	for(size_t i = 0; i < snapshot->count; i++) {
 		device_graph_entity_t *entity = NULL;
-		int ret = device_graph_add_pci(graph, snapshot->functions[i], &entity);
+		int ret = device_graph_add_pci(graph, &snapshot->functions[i], &entity);
 		if(ret != 0) return ret;
 	}
 	for(size_t i = 0; i < snapshot->count; i++) {
-		const pci_function_fact_t *pci = snapshot->functions[i];
+		const pci_function_fact_t *pci = &snapshot->functions[i];
 		if(!pci->has_parent_bridge) continue;
 		if(graph->relation_count == DEVICE_GRAPH_MAX_RELATIONS) return -EOVERFLOW;
 		uint64_t source = device_graph_pci_entity_id(pci);

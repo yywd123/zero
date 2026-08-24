@@ -27,7 +27,7 @@ void pci_probe_set_test_backend(
 #endif
 
 static pci_function_record_t *pci_find_function_record(
-		const pci_function_location_t *location
+	const pci_function_location_t *location
 ) {
 	if(!location)
 		return NULL;
@@ -44,27 +44,47 @@ static pci_function_record_t *pci_find_function_record(
 	return NULL;
 }
 
-static pci_function_runtime_state_t *pci_function_current_runtime(
-		const pci_function_fact_t *fact
+typedef struct pci_function_binding {
+	const pci_function_fact_t *fact;
+	pci_function_runtime_state_t *runtime;
+} pci_function_binding_t;
+
+static bool pci_function_current_binding(
+	const pci_function_identity_t *identity,
+	pci_function_binding_t *binding
 ) {
-	if(!fact)
-		return NULL;
+	if(!identity || !binding || identity->generation == 0
+			|| identity->incarnation == 0)
+		return false;
 
 #ifdef ZERO_HOST_TEST
-	if(pci_probe_test_backend && pci_probe_test_backend->runtime) {
+	if(pci_probe_test_backend && pci_probe_test_backend->fact
+			&& pci_probe_test_backend->runtime) {
+		const pci_function_fact_t *fact = pci_probe_test_backend->fact;
 		pci_function_runtime_state_t *runtime = pci_probe_test_backend->runtime;
-		return pci_function_location_equal(&runtime->location, &fact->location)
-				&& runtime->generation == fact->generation
-				&& runtime->incarnation == fact->incarnation
-			? runtime : NULL;
+		pci_function_identity_t fact_identity = pci_function_identity_from_fact(fact);
+		if(!pci_function_identity_equal(identity, &fact_identity)
+				|| !pci_function_location_equal(&runtime->location, &identity->location)
+				|| runtime->generation != identity->generation
+				|| runtime->incarnation != identity->incarnation)
+			return false;
+		*binding = (pci_function_binding_t) {.fact = fact, .runtime = runtime};
+		return true;
 	}
 #endif
-	pci_function_record_t *record = pci_find_function_record(&fact->location);
-	return (record
-			&& &record->fact == fact
-			&& record->runtime.generation == fact->generation
-			&& record->runtime.incarnation == fact->incarnation)
-		? &record->runtime : NULL;
+	pci_function_record_t *record = pci_find_function_record(&identity->location);
+	if(!record)
+		return false;
+	pci_function_identity_t current = pci_function_identity_from_fact(&record->fact);
+	if(!pci_function_identity_equal(identity, &current)
+			|| record->runtime.generation != identity->generation
+			|| record->runtime.incarnation != identity->incarnation)
+		return false;
+	*binding = (pci_function_binding_t) {
+		.fact = &record->fact,
+		.runtime = &record->runtime,
+	};
+	return true;
 }
 
 bool pci_requester_id_checked(
@@ -291,7 +311,7 @@ int pci_function_runtime_state_init(
 }
 
 bool pci_function_query_bar_info(
-	const pci_function_fact_t *fact,
+	const pci_function_identity_t *identity,
 	uint8_t bar_index,
 	pci_bar_info_t *out
 ) {
@@ -300,9 +320,11 @@ bool pci_function_query_bar_info(
 
 	*out = (pci_bar_info_t){0};
 
-	pci_function_runtime_state_t *runtime = pci_function_current_runtime(fact);
-	if(!runtime)
+	pci_function_binding_t binding;
+	if(!pci_function_current_binding(identity, &binding))
 		return false;
+	const pci_function_fact_t *fact = binding.fact;
+	pci_function_runtime_state_t *runtime = binding.runtime;
 
 	if(bar_index >= pci_function_bar_count(fact))
 		return false;
@@ -344,40 +366,41 @@ static pci_function_record_t *pci_new_function_record(void) {
 }
 
 static const pci_function_fact_t *pci_topology_find_exact(
-	const pci_topology_view_t *view,
+	const pci_topology_snapshot_t *view,
 	const pci_function_location_t *location
 ) {
 	for(size_t i = 0; i < view->count; i++) {
-		const pci_function_fact_t *candidate = view->functions[i];
+		const pci_function_fact_t *candidate = &view->functions[i];
 
-		if(candidate && pci_function_location_equal(&candidate->location, location))
+		if(pci_function_location_equal(&candidate->location, location))
 			return candidate;
 	}
 
 	return NULL;
 }
 
-int pci_topology_validate(const pci_topology_view_t *view) {
+int pci_topology_validate(const pci_topology_snapshot_t *view) {
 	if(!view
 		|| view->generation == 0
 		|| view->count > PCI_TOPOLOGY_MAX_FUNCTIONS)
 		return -EINVAL;
 
 	for(size_t i = 0; i < view->count; i++) {
-		const pci_function_fact_t *function = view->functions[i];
+		const pci_function_fact_t *function = &view->functions[i];
 
-		if(!function || function->location.device > 31
+		if(function->location.device > 31
 				|| function->location.function > 7
 				|| function->vendor_id == PCI_VENDOR_INVALID
 				|| function->generation != view->generation
 				|| function->incarnation == 0
+				|| !pci_function_bridge_routing_valid(function)
 				|| (function->has_parent_bridge
 					&& (function->parent_bridge_location.device > 31
 						|| function->parent_bridge_location.function > 7)))
 			return -EINVAL;
 
 		for(size_t j = 0; j < i; j++) {
-			const pci_function_fact_t *other = view->functions[j];
+			const pci_function_fact_t *other = &view->functions[j];
 
 			if(pci_function_location_equal(&other->location, &function->location))
 				return -EEXIST;
@@ -389,15 +412,19 @@ int pci_topology_validate(const pci_topology_view_t *view) {
 				if(depth >= view->count)
 					return -ELOOP;
 
-				ancestor =
-					pci_topology_find_exact(view, &ancestor->parent_bridge_location);
+				const pci_function_fact_t *child = ancestor;
+				ancestor = pci_topology_find_exact(
+					view, &child->parent_bridge_location);
 
 				if(!ancestor
 					|| ancestor->generation != view->generation
-					|| PCI_HEADER_TYPE(ancestor->header_type) != PCI_HEADER_TYPE_BRIDGE)
+					|| PCI_HEADER_TYPE(ancestor->header_type) != PCI_HEADER_TYPE_BRIDGE
+					|| child->location.segment != ancestor->location.segment
+					|| child->location.bus != ancestor->bridge_secondary_bus)
 					return -EINVAL;
 
-				if(ancestor == function)
+				if(pci_function_location_equal(
+						&ancestor->location, &function->location))
 					return -ELOOP;
 			}
 		}
@@ -406,7 +433,7 @@ int pci_topology_validate(const pci_topology_view_t *view) {
 	return 0;
 }
 
-int pci_topology_snapshot(pci_topology_view_t *view) {
+int pci_topology_snapshot_capture(pci_topology_snapshot_t *view) {
 	if(!view)
 		return -EINVAL;
 
@@ -415,20 +442,47 @@ int pci_topology_snapshot(pci_topology_view_t *view) {
 
 	list_node_t *node;
 	list_for_each(node, &g_pci_functions) {
-		if(view->count == PCI_TOPOLOGY_MAX_FUNCTIONS)
+		if(view->count == PCI_TOPOLOGY_MAX_FUNCTIONS) {
+			memset(view, 0, sizeof(*view));
 			return -EOVERFLOW;
+		}
 
 		pci_function_record_t *record =
 			container_of(node, pci_function_record_t, list_node);
 
-		view->functions[view->count++] = &record->fact;
+		view->functions[view->count++] = record->fact;
 	}
 
-	return pci_topology_validate(view);
+	int ret = pci_topology_validate(view);
+	if(ret != 0)
+		memset(view, 0, sizeof(*view));
+	return ret;
+}
+
+int pci_topology_resolve_identity(
+	const pci_topology_snapshot_t *view,
+	const pci_function_identity_t *identity,
+	const pci_function_fact_t **out_function
+) {
+	if(!view || !identity || !out_function
+		|| identity->generation == 0 || identity->incarnation == 0)
+		return -EINVAL;
+	int ret = pci_topology_validate(view);
+	if(ret != 0)
+		return ret;
+	const pci_function_fact_t *function =
+		pci_topology_find_exact(view, &identity->location);
+	if(!function)
+		return -ENODEV;
+	pci_function_identity_t current = pci_function_identity_from_fact(function);
+	if(!pci_function_identity_equal(identity, &current))
+		return -ESTALE;
+	*out_function = function;
+	return 0;
 }
 
 int pci_topology_resolve_by_steps(
-	const pci_topology_view_t *view,
+	const pci_topology_snapshot_t *view,
 	uint16_t segment,
 	uint8_t start_bus,
 	const pci_topology_resolve_step_t *steps,
@@ -483,19 +537,22 @@ int pci_topology_resolve_by_steps(
 }
 
 bool pci_topology_has_sibling_function(
-	const pci_topology_view_t *view,
+	const pci_topology_snapshot_t *view,
 	const pci_function_fact_t *target
 ) {
 	if(!view || !target)
 		return true;
+	pci_function_identity_t identity = pci_function_identity_from_fact(target);
+	const pci_function_fact_t *current = NULL;
+	if(pci_topology_resolve_identity(view, &identity, &current) != 0)
+		return true;
 
 	for(size_t i = 0; i < view->count; i++) {
-		const pci_function_fact_t *candidate = view->functions[i];
+		const pci_function_fact_t *candidate = &view->functions[i];
 
-		if(candidate
-			&& candidate != target
+		if(!pci_function_location_equal(&candidate->location, &current->location)
 			&& pci_function_location_same_device(
-				&candidate->location, &target->location))
+				&candidate->location, &current->location))
 			return true;
 	}
 
@@ -503,7 +560,7 @@ bool pci_topology_has_sibling_function(
 }
 
 int pci_topology_parent_bridge(
-	const pci_topology_view_t *view,
+	const pci_topology_snapshot_t *view,
 	const pci_function_fact_t *target,
 	const pci_function_fact_t **out_parent_bridge
 ) {
@@ -513,12 +570,17 @@ int pci_topology_parent_bridge(
 	int ret = pci_topology_validate(view);
 	if(ret != 0)
 		return ret;
+	const pci_function_fact_t *current =
+		pci_topology_find_exact(view, &target->location);
+	if(!current || current->generation != target->generation
+			|| current->incarnation != target->incarnation)
+		return -ESTALE;
 
-	if(!target->has_parent_bridge)
+	if(!current->has_parent_bridge)
 		return -ENODEV;
 
 	const pci_function_fact_t *parent =
-		pci_topology_find_exact(view, &target->parent_bridge_location);
+		pci_topology_find_exact(view, &current->parent_bridge_location);
 	if(!parent)
 		return -ENODEV;
 
@@ -527,23 +589,33 @@ int pci_topology_parent_bridge(
 }
 
 bool pci_topology_is_descendant_of(
-	const pci_topology_view_t *view,
+	const pci_topology_snapshot_t *view,
 	const pci_function_fact_t *target,
 	const pci_function_fact_t *bridge
 ) {
 	if(!view || !target || !bridge
-		|| target == bridge
+		|| pci_function_location_equal(&target->location, &bridge->location)
 		|| pci_topology_validate(view) != 0)
 		return false;
 
-	const pci_function_fact_t *parent = target;
+	const pci_function_fact_t *parent =
+		pci_topology_find_exact(view, &target->location);
+	const pci_function_fact_t *current_bridge =
+		pci_topology_find_exact(view, &bridge->location);
+	if(!parent || !current_bridge
+			|| parent->generation != target->generation
+			|| parent->incarnation != target->incarnation
+			|| current_bridge->generation != bridge->generation
+			|| current_bridge->incarnation != bridge->incarnation)
+		return false;
 	for(size_t depth = 0; parent->has_parent_bridge && depth < view->count; depth++) {
 		parent = pci_topology_find_exact(view, &parent->parent_bridge_location);
 
 		if(!parent)
 			return false;
 
-		if(parent == bridge)
+		if(pci_function_location_equal(
+				&parent->location, &current_bridge->location))
 			return true;
 	}
 
@@ -555,7 +627,7 @@ struct pci_enumeration_context {
 };
 
 static int pci_enumerate_bus_inner(
-	const pci_function_fact_t *parent_bridge,
+	const pci_function_location_t *parent_bridge_location,
 	uint16_t segment,
 	uint8_t bus,
 	struct pci_enumeration_context *context
@@ -623,14 +695,14 @@ static int pci_enumerate_bus_inner(
 					segment, bus, dev, func,
 					PCI_CONFIG_HEADER_TYPE, 1);
 
-			if(pci_find_function(&pci_dev->location)) {
+			if(pci_find_function_record(&pci_dev->location)) {
 				slub_free(record);
 				return -EEXIST;
 			}
 
-			if(parent_bridge) {
+			if(parent_bridge_location) {
 				pci_dev->has_parent_bridge = true;
-				pci_dev->parent_bridge_location = parent_bridge->location;
+				pci_dev->parent_bridge_location = *parent_bridge_location;
 			}
 
 			if(pci_function_runtime_state_init(&record->runtime, pci_dev) != 0) {
@@ -654,10 +726,6 @@ static int pci_enumerate_bus_inner(
 					segment, bus, dev, func,
 					PCI_CONFIG_INTR_PIN, 1);
 
-			list_init(&record->list_node);
-			list_append(&g_pci_functions, &record->list_node);
-			nr_devices++;
-
 			if(PCI_HEADER_TYPE(pci_dev->header_type) == PCI_HEADER_TYPE_BRIDGE) {
 				uint8_t primary_bus =
 					pci_read_config_segment(
@@ -678,6 +746,7 @@ static int pci_enumerate_bus_inner(
 					debug_msg("pci: invalid bridge buses %u/%u/%u on %04x:%02x:%02x.%x\n",
 										primary_bus, secondary_bus, subordinate_bus,
 										segment, bus, dev, func);
+					slub_free(record);
 					return -EINVAL;
 				}
 
@@ -685,10 +754,17 @@ static int pci_enumerate_bus_inner(
 				pci_dev->bridge_secondary_bus = secondary_bus;
 				pci_dev->bridge_subordinate_bus = subordinate_bus;
 				pci_dev->bridge_bus_valid = true;
+			}
 
+			list_init(&record->list_node);
+			list_append(&g_pci_functions, &record->list_node);
+			nr_devices++;
+
+			if(PCI_HEADER_TYPE(pci_dev->header_type) == PCI_HEADER_TYPE_BRIDGE) {
 				int child_count =
 						pci_enumerate_bus_inner(
-							pci_dev, segment, secondary_bus, context);
+							&pci_dev->location, segment,
+							pci_dev->bridge_secondary_bus, context);
 				if(child_count < 0)
 					return child_count;
 
@@ -703,13 +779,27 @@ static int pci_enumerate_bus_inner(
 }
 
 int pci_enumerate_segment(
-	const pci_function_fact_t *parent_bridge,
+	const pci_function_location_t *parent_bridge_location,
 	uint16_t segment,
 	uint8_t bus
 ) {
 	struct pci_enumeration_context context = {0};
+	list_node_t *previous_tail = g_pci_functions.prev;
+	int ret = pci_enumerate_bus_inner(
+		parent_bridge_location, segment, bus, &context);
+	if(ret >= 0)
+		return ret;
 
-	return pci_enumerate_bus_inner(parent_bridge, segment, bus, &context);
+	list_node_t *node = previous_tail->next;
+	while(node != &g_pci_functions) {
+		list_node_t *next = node->next;
+		pci_function_record_t *record =
+			container_of(node, pci_function_record_t, list_node);
+		list_remove(node);
+		slub_free(record);
+		node = next;
+	}
+	return ret;
 }
 
 void pci_topology_init(void) {
@@ -719,12 +809,17 @@ void pci_topology_init(void) {
 	pci_config_access_init_arch();
 }
 
-const pci_function_fact_t *pci_find_function(
-	const pci_function_location_t *location
+int pci_function_current_fact(
+	const pci_function_location_t *location,
+	pci_function_fact_t *out
 ) {
+	if(!location || !out)
+		return -EINVAL;
 	pci_function_record_t *record = pci_find_function_record(location);
-
-	return record ? &record->fact : NULL;
+	if(!record)
+		return -ENODEV;
+	*out = record->fact;
+	return 0;
 }
 
 void pci_print_function(const pci_function_fact_t *fact) {

@@ -184,8 +184,12 @@ restore_interrupts:
 #if defined(VTD_DENY_ALL_ACTIVATION) && !defined(ZERO_HOST_TEST)
 	const vtd_activation_plan_t *vtd_plan = vtd_runtime_activation_plan();
 	const dmar_register_windows_t *vtd_windows = dmar_runtime_register_windows();
+	static pci_topology_snapshot_t current_pci;
 	int vtd_activation_ret = (!vtd_plan || !vtd_windows) ? -EINVAL
-		: vtd_runtime_activate_deny_all(vtd_plan, dmar_runtime_pci(), vtd_windows);
+		: pci_topology_snapshot_capture(&current_pci);
+	if(vtd_activation_ret == 0)
+		vtd_activation_ret = vtd_runtime_activate_deny_all(
+			vtd_plan, &current_pci, vtd_windows);
 	if(vtd_activation_ret != 0)
 		panic("kernel: VT-d deny-all activation failed error=%d", vtd_activation_ret);
 #endif

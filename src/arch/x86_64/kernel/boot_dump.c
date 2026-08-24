@@ -141,12 +141,12 @@ static void boot_dump_print_cpu(void) {
 static void boot_dump_print_pci(void) {
 	uint32_t total = 0;
 	uint32_t emitted = 0;
-	pci_topology_view_t view;
-	if(pci_topology_snapshot(&view) != 0) return;
-	for(size_t i = 0; i < view.count; i++) {
+	static pci_topology_snapshot_t snapshot;
+	if(pci_topology_snapshot_capture(&snapshot) != 0) return;
+	for(size_t i = 0; i < snapshot.count; i++) {
 		total++;
 		if(emitted >= BOOT_DUMP_PCI_LIMIT) continue;
-		const pci_function_fact_t *function = view.functions[i];
+		const pci_function_fact_t *function = &snapshot.functions[i];
 		printk("boot_dump.v1 guest.pci index=%u bdf=%04x:%02x:%02x.%x "
 			"vendor=%04x device=%04x class=%02x%02x prog_if=%02x "
 			"revision=%02x irq_line=%u irq_pin=%u\n", emitted,

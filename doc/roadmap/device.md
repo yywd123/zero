@@ -132,7 +132,20 @@ syscall编号、rights位或wire record布局。
 
 ### D2：首个DMA隔离consumer
 
-状态：`IN PROGRESS - PRODUCTION VT-d DENY-ALL ACTIVATION NEXT`
+状态：`IN PROGRESS - STAGE 1A DENY-ALL ACTIVE; STAGE 1B FAULT CLOSURE NEXT`
+
+当前状态覆盖下方按时间累积的host-only实现记录：
+
+- ~~production DMA32 backing、deny-all image/writeback和register backend尚未接入。~~
+- ~~fault vector/handler/MSI、FRCD persist-before-ack和fault-event寄存器尚无production路径。~~
+- ~~`RTADDR/SRTP`、WBF、context/IOTLB invalidation及`TE/TES`尚未接入真实硬件。~~
+- ~~production QEMU只能证明capability-only、不能形成deny-all ACTIVE证据。~~
+
+以上Stage 1A路径现已接入并通过`production-vtd-deny-all-smoke`。仍未完成的是Stage 1B完整fault状态稳定drain、APIC quiet/final
+drain、双epoch真实fault delivery，以及后续allowing domain、AHCI attach和DMA ABI。
+
+<details>
+<summary>历史增量记录，已被上方当前状态覆盖</summary>
 
 当前完成kernel-private DMAR结构解析、DRHD/RMRR和PCI endpoint/bridge scope规范化、冻结PCI bridge bus routing、
 唯一DRHD/requester/RMRR topology proof，以及精确`0000:00:04.0`/`0x0020`、`8086:2922`、`01/06/01`的direct-root
@@ -140,7 +153,7 @@ singleton binding生成。PCI topology冻结后，kernel对全部DRHD register p
 只有全部unit观测`GSTS.TES=0`才发布capability snapshot。未知或当前不支持的remapping structure会阻止requester proof，
 capability读取失败或已启用translation会记录`capability-rejected/translation=unknown`，不会修改硬件接管它。AHCI prepare仍明确返回`-ENOTSUP`，
 production不发布AHCI。该状态不代表DMA、blocked domain、translation activation、invalidation、fault handling或bus-master控制已实现，
-也不声称通用ACS/reset group语义。`run-production-vtd-capability-smoke`只验证真实QEMU逐unit capability evidence和
+也不声称通用ACS/reset group语义。`production-efi-ready-smoke`只验证真实QEMU逐unit capability evidence和
 `translation=disabled`，不能作为DMA containment证据。
 
 Capability snapshot之上现已建立immutable activation plan builder：首版只选择legacy 39/48-bit AGAW、4 KiB leaf策略，
@@ -201,6 +214,8 @@ handler将只按unit索引使用这些固定alias；当前仍未安装handler或
 每个unit现有长期fault runtime object，绑定immutable activation plan、register I/O、append-only raw log和fail-stop状态；handler
 调用只执行该unit legacy drain并增加interrupt计数，失败后sticky拒绝后续处理。它不执行EOI、FECTL清除、vector管理或requester
 quarantine，尚未注册到IDT，故production仍没有fault MSI投递路径。
+
+</details>
 
 只实现上述ICH9 AHCI单扇区只读consumer闭环所需机制：
 

@@ -58,16 +58,20 @@ bool device_graph_test(void) {
 	pci_function_fact_t bridge = pci;
 	bridge.location.device = 2;
 	bridge.header_type = PCI_HEADER_TYPE_BRIDGE;
+	bridge.bridge_primary_bus = 0;
+	bridge.bridge_secondary_bus = 1;
+	bridge.bridge_subordinate_bus = 1;
+	bridge.bridge_bus_valid = true;
 	pci_function_fact_t child = pci;
 	child.location.bus = 1;
 	child.location.device = 3;
 	child.has_parent_bridge = true;
 	child.parent_bridge_location = bridge.location;
-	pci_topology_view_t snapshot = {
-		.functions = {&bridge, &child}, .count = 2, .generation = 10,
+	bridge.generation = 10;
+	child.generation = 10;
+	pci_topology_snapshot_t snapshot = {
+		.functions = {bridge, child}, .count = 2, .generation = 10,
 	};
-	bridge.generation = snapshot.generation;
-	child.generation = snapshot.generation;
 	device_graph_init(&graph, 10);
 	TEST_CHECK(device_graph_reconcile_pci(&graph, &snapshot) == 0);
 	TEST_CHECK(graph.entity_count == 2 && graph.relation_count == 1

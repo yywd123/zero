@@ -20,32 +20,21 @@ hardware capability snapshot，不建立DMA containment。
 - Capability interpretation和activation plan属于只读纯逻辑：首版选择legacy 39/48-bit AGAW，要求coherent table walk或
   可用的显式cache maintenance、无RMRR，并证明全部枚举PCI requester唯一归属。每unit计划1张root、256张context和1张
   全零second-level root，覆盖全部RID；plan中不保存物理页地址，也不代表table已分配。
-- Activation plan之后已有host-only、可注入allocator的table-backing transaction，验证DMA32/alignment/physical uniqueness、
-  全零初始化和中途失败逆序回滚。Production仍不调用该transaction，runtime plan仍不保存物理页地址；因此本Gate继续
-  保持只读capability-only，不提升为activation或containment证据。
-- Host-only storage还可构造覆盖全部RID的legacy deny-all image：root指向256张context table，所有context entry指向
-  全零blocked second-level root。该image未writeback、未安装到`RTADDR`且未执行invalidation，不能作为硬件已阻断DMA的证据。
-- Host-only publication transaction对noncoherent unit按blocked root、context tables、root table顺序执行可注入writeback，
-  并只在全部unit成功后发布结果；它不包含IOMMU write-buffer flush、invalidation或任何MMIO write。
-- Host-only activation transaction已冻结fault readiness、root install、`CAP.RWBF` write-buffer flush、context invalidation、
-  IOTLB invalidation、enable/readback的
-  跨unit顺序和失败receipt；root install后的失败必须标记quarantine。当前没有production backend，因此仍无VT-d寄存器写入。
-- VT-d已有host-tested固定容量raw fault log，按sequence保存topology/unit/segment/register/timestamp和原始128-bit record，溢出
-  sticky fail-stop且不覆盖旧证据；尚无fault interrupt或硬件record drain，因此activation的fault-ready backend仍未实现。
-- Host-only fault drain transaction强制先persist raw record再ack硬件槽，并在read/log/ack失败时发布fail-stop receipt；真实valid-bit、
-  `FSTS`和record ack backend仍未实现。
-- Legacy FRCD host adapter按`FRO + n*16`先读high/F、再按需读low，并在持久化后仅写high bit63执行W1C；production仍无
-  register-write backend，`FSTS/FECTL`和fault MSI lifecycle尚未实现。
-- Host-only fault MSI readiness transaction冻结masked、vector allocation、handler registration、MSI programming、initial drain和
-  最终unmask顺序，并区分cancel/retire/quarantine失败语义；production尚未接真实vector和fault-event寄存器。
-- Fault-event host adapter将写面限制为`FECTL/FEUADDR/FEADDR/FEDATA`，在masked状态编程xAPIC MSI并最后只清`FECTL.IM`；
-  production没有register I/O backend，read-only capability Gate不变。
+- table backing、legacy deny-all image、noncoherent writeback、fault readiness、root install、WBF、context/IOTLB invalidation及
+  `TE/TES`事务首先在Host注入backend中冻结；这些步骤现已由独立deny-all production profile复用并形成`ACTIVE`证据。
+- ~~当前没有production backend，因此仍无VT-d寄存器写入。~~ 独立`VTD_DENY_ALL_ACTIVATION=1`artifact现提供受白名单约束的
+  production register backend；generic capability-only artifact仍不链接activation调用点，因而本Gate本身继续保持只读。
+- ~~尚无fault interrupt、真实FRCD drain、vector或fault-event寄存器production接线。~~ Stage 1A现已连接dynamic vector、IDT
+  handler、`FECTL/FE*`、initial drain、persist-before-ack和fault readiness receipt；完整稳定fault drain和双epoch真实fault delivery
+  仍属于Stage 1B。
+- raw fault log继续按sequence保存topology/unit/segment/register/timestamp和原始128-bit record，overflow或read/log/ack失败sticky
+  fail-stop且不覆盖旧证据。Legacy FRCD按`FRO + n*16`先读high/F、再按需读low，并只在持久化后W1C high bit63。
 - FRCD raw value已有host-tested纯解码视图，提供valid、方向、reason、requester、PASID和page-aligned fault information；该视图
   不替代generation绑定、requester block、IOTLB invalidation或fault interrupt readiness。
 - Runtime capability reader现先事务性建立per-DRHD 4 KiB UC window，plan ready后按`required_register_bytes`扩展为长期window
   snapshot；多unit映射失败不发布部分snapshot，production路径仍只读。
-- Host-tested fault runtime object按unit绑定plan/window/log，handler只做persist-first drain并sticky fail-stop；不执行EOI、FECTL
-  clear、vector管理或requester quarantine，且production尚未注册IDT handler。
+- fault runtime object按unit绑定plan/window/log，production handler执行persist-first drain并sticky fail-stop；requester quarantine、
+  allowing domain和claim generation仍不属于本Gate。
 - `ECAP.C=0`要求架构提供显式table cache maintenance。x86按synthetic CPUID policy选择`CLWB > CLFLUSHOPT > CLFLUSH`，
   range helper执行overflow-safe cache-line遍历和前后`SFENCE`；BSP发布选择，所有AP必须证明兼容。若method不可用则发布
   `state=rejected reason=cache-maintenance-unavailable`。
@@ -56,7 +45,7 @@ hardware capability snapshot，不建立DMA containment。
   向量另行验证39/48-bit选择、coherency、register span、多unit配对、requester ownership、RMRR/generation拒绝和事务输出。
 - `check-vtd-capability-source.py`禁止VT-d写路径，并锁定AHCI production prepare仍为`-ENOTSUP`、test publication仍在
   `ZERO_HOST_TEST`下、production main不发布AHCI。
-- `run-production-vtd-capability-smoke`在QEMU q35 `intel-iommu`、39-bit HAW、interrupt remapping关闭配置下要求恰好一个
+- `./scaffold debug production-efi-ready-smoke`在QEMU q35 `intel-iommu`、39-bit HAW、interrupt remapping关闭配置下要求恰好一个
   capability-only summary、一个格式完整且`translation_enabled=0`的unit record、可用cache writeback boot dump，以及
   immutable legacy plan ready，同时继续完成generic production ready。
 

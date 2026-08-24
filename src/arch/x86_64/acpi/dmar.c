@@ -30,7 +30,7 @@
 static dmar_topology_t runtime_topology;
 static dmar_capability_snapshot_t runtime_capabilities;
 static dmar_runtime_state_t runtime_state = DMAR_RUNTIME_ABSENT;
-static pci_topology_view_t runtime_pci;
+static pci_topology_snapshot_t runtime_pci;
 static bool runtime_pci_valid;
 static uint64_t next_proof_generation;
 
@@ -198,7 +198,7 @@ int dmar_parse(const void *table, size_t mapped_size,
 }
 
 static int scope_matches(const dmar_scope_t *scope,
-		const pci_topology_view_t *pci, const pci_function_fact_t *target) {
+		const pci_topology_snapshot_t *pci, const pci_function_fact_t *target) {
 	if(scope->type != DMAR_SCOPE_PCI_ENDPOINT
 			&& scope->type != DMAR_SCOPE_PCI_BRIDGE)
 		return 0;
@@ -210,13 +210,13 @@ static int scope_matches(const dmar_scope_t *scope,
 	if(ret == -ENODEV) return 0;
 	if(ret != 0) return ret;
 	if(scope->type == DMAR_SCOPE_PCI_BRIDGE)
-		return resolved == target
+		return pci_function_location_equal(&resolved->location, &target->location)
 			|| pci_topology_is_descendant_of(pci, target, resolved);
-	return resolved == target;
+	return pci_function_location_equal(&resolved->location, &target->location);
 }
 
 int dmar_resolve_requester(const dmar_topology_t *topology,
-		const pci_topology_view_t *pci, const pci_function_fact_t *target,
+		const pci_topology_snapshot_t *pci, const pci_function_fact_t *target,
 		dmar_requester_proof_t *proof) {
 	if(!topology || !pci || !target || !proof || topology->proof_generation == 0
 			|| !topology->proof_supported || topology->drhd_count == 0
@@ -226,13 +226,12 @@ int dmar_resolve_requester(const dmar_topology_t *topology,
 		return -EINVAL;
 	int ret = pci_topology_validate(pci);
 	if(ret != 0) return ret;
-	bool target_is_current = false;
-	for(size_t i = 0; i < pci->count; i++)
-		if(pci->functions[i] == target) {
-			target_is_current = true;
-			break;
-		}
-	if(!target_is_current) return -ESTALE;
+	pci_function_identity_t target_identity =
+		pci_function_identity_from_fact(target);
+	const pci_function_fact_t *current_target = NULL;
+	ret = pci_topology_resolve_identity(pci, &target_identity, &current_target);
+	if(ret != 0) return ret == -ENODEV ? -ESTALE : ret;
+	target = current_target;
 	uint16_t requester_id;
 	if(!pci_requester_id_checked(target->location.bus, target->location.device,
 			target->location.function,
@@ -273,14 +272,9 @@ int dmar_resolve_requester(const dmar_topology_t *topology,
 
 	*proof = (dmar_requester_proof_t) {
 		.dmar_generation = topology->proof_generation,
-		.pci_generation = pci->generation,
-		.incarnation = target->incarnation,
+		.function = pci_function_identity_from_fact(target),
 		.drhd_register_base = owner->register_base,
-		.segment = target->location.segment,
 		.requester_id = requester_id,
-		.bus = target->location.bus,
-		.device = target->location.device,
-		.function = target->location.function,
 		.explicit_scope = explicit_owner != NULL,
 		.direct_root_endpoint = target->location.bus == 0
 			&& !target->has_parent_bridge
@@ -290,9 +284,17 @@ int dmar_resolve_requester(const dmar_topology_t *topology,
 }
 
 int dmar_ahci_d2_binding(const dmar_topology_t *topology,
-		const pci_topology_view_t *pci, const pci_function_fact_t *target,
+		const pci_topology_snapshot_t *pci, const pci_function_fact_t *target,
 		device_discovery_private_binding_t *binding) {
-	if(!target || !binding || target->location.segment != 0
+	if(!pci || !target || !binding)
+		return -EINVAL;
+	pci_function_identity_t identity = pci_function_identity_from_fact(target);
+	const pci_function_fact_t *current_target = NULL;
+	int ret = pci_topology_resolve_identity(pci, &identity, &current_target);
+	if(ret != 0)
+		return ret == -ENODEV ? -ESTALE : ret;
+	target = current_target;
+	if(target->location.segment != 0
 			|| target->location.bus != 0 || target->location.device != 4
 			|| target->location.function != 0
 			|| target->vendor_id != 0x8086 || target->device_id != 0x2922
@@ -303,7 +305,7 @@ int dmar_ahci_d2_binding(const dmar_topology_t *topology,
 			|| pci_topology_has_sibling_function(pci, target))
 		return -ENODEV;
 	dmar_requester_proof_t proof;
-	int ret = dmar_resolve_requester(topology, pci, target, &proof);
+	ret = dmar_resolve_requester(topology, pci, target, &proof);
 	if(ret != 0) return ret;
 	if(proof.requester_id != 0x0020 || !proof.direct_root_endpoint)
 		return -EPERM;
@@ -311,12 +313,12 @@ int dmar_ahci_d2_binding(const dmar_topology_t *topology,
 		.group_generation = proof.dmar_generation,
 		.flags = DEVICE_DISCOVERY_PRIVATE_PCI_BINDING
 			| DEVICE_DISCOVERY_PRIVATE_VERIFIED_SINGLETON,
-		.segment = proof.segment,
+		.segment = proof.function.location.segment,
 		.requester_id = proof.requester_id,
 		.group_member_count = 1,
-		.bus = proof.bus,
-		.device = proof.device,
-		.function = proof.function,
+		.bus = proof.function.location.bus,
+		.device = proof.function.location.device,
+		.function = proof.function.location.function,
 	};
 	return 0;
 }
@@ -436,7 +438,7 @@ void dmar_runtime_capture(void) {
 }
 
 void dmar_runtime_pci_ready(void) {
-	runtime_pci_valid = pci_topology_snapshot(&runtime_pci) == 0;
+	runtime_pci_valid = pci_topology_snapshot_capture(&runtime_pci) == 0;
 	if(runtime_state != DMAR_RUNTIME_TOPOLOGY_ONLY) return;
 	if(!runtime_pci_valid) {
 		runtime_state = DMAR_RUNTIME_TOPOLOGY_REJECTED;
@@ -492,6 +494,6 @@ const dmar_register_windows_t *dmar_runtime_register_windows(void) {
 #endif
 }
 
-const pci_topology_view_t *dmar_runtime_pci(void) {
+const pci_topology_snapshot_t *dmar_runtime_pci(void) {
 	return runtime_pci_valid ? &runtime_pci : NULL;
 }

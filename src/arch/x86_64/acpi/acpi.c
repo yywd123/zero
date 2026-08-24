@@ -350,8 +350,8 @@ static uacpi_iteration_decision discover_cb_descending(void *user,
 			.device = dev_nr,
 			.function = func_nr,
 		};
-		const pci_function_fact_t *pci_dev = pci_find_function(&location);
-		if(pci_dev) {
+		pci_function_fact_t pci_dev;
+		if(pci_function_current_fact(&location, &pci_dev) == 0) {
 			acpi_pci_observation_t observation = {
 				.provider = {.provider_id = FIRMWARE_PROVIDER_ACPI,
 					.generation = 1},
@@ -370,10 +370,10 @@ static uacpi_iteration_decision discover_cb_descending(void *user,
 					panic("acpi: typed PCI fact buffer exhausted");
 				g_acpi_pci_facts[g_acpi_pci_fact_count++] = firmware;
 			}
-			if(PCI_HEADER_TYPE(pci_dev->header_type) == PCI_HEADER_TYPE_BRIDGE) {
-				if(!pci_dev->bridge_bus_valid)
+			if(PCI_HEADER_TYPE(pci_dev.header_type) == PCI_HEADER_TYPE_BRIDGE) {
+				if(!pci_dev.bridge_bus_valid)
 					panic("acpi: PCI bridge routing was not frozen");
-				push_pci_bus(ctx, segment, pci_dev->bridge_secondary_bus);
+				push_pci_bus(ctx, segment, pci_dev.bridge_secondary_bus);
 				bus_changed = true;
 				// debug_msg("acpi: PCI bridge %s (%02x:%02x.%x -> sec=%d)",
 				// 					path,
@@ -492,7 +492,7 @@ void acpi_discover_pci_topology() {
 	struct acpi_visit_ctx ctx;
 	memset(&ctx, 0, sizeof(ctx));
 	g_acpi_pci_fact_count = 0;
-	pci_topology_view_t pci_snapshot;
+	static pci_topology_snapshot_t pci_snapshot;
 
 	uacpi_status ret = uacpi_namespace_for_each_child(uacpi_namespace_root(),
 										 discover_cb_descending,
@@ -502,7 +502,7 @@ void acpi_discover_pci_topology() {
 															 &ctx);
 	if(uacpi_unlikely_error(ret))
 		panic("acpi: namespace discovery failed: %s", uacpi_status_to_string(ret));
-	if(pci_topology_snapshot(&pci_snapshot) != 0
+	if(pci_topology_snapshot_capture(&pci_snapshot) != 0
 			|| pci_topology_validate(&pci_snapshot) != 0)
 		panic("acpi: failed to snapshot PCI topology");
 	device_graph_init(&g_acpi_device_graph, pci_snapshot.generation);
