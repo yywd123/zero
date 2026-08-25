@@ -88,6 +88,32 @@ Epoch 1 active Device discovery、profile parsing和manifest construction位于k
 `src/kernel/device/`及对应头文件；这不是长期目录归属决策。替代实现必须把rich profile、manifest、matching和Catalog
 construction迁到受权userspace service，kernel只保留graph facts、resource safety和claim/revoke mechanism。
 
+Kernel operational graph的目标实现按模块目录收拢，而不是继续使用单个平铺`device_graph.c`承载core、PCI、
+firmware和Catalog职责。目标形状如下；名称可以在implementation contract冻结时微调，但所有权方向不得反转：
+
+```text
+src/kernel/device_graph/
+    core.c          entity/relation storage、lifecycle和通用不变量
+    pci.c           PCI snapshot到typed facet/entity/relation的graph侧适配
+    firmware.c      provider evidence attachment与occupant identity核对
+    catalog.c       operational graph到受权Catalog projection的适配
+    validate.c      组合core及各typed adapter validator
+    internal.h      仅该模块实现可见的builder和私有声明
+
+include/kernel/device_graph.h
+include/kernel/device_graph_pci.h
+include/kernel/device_graph_firmware.h
+include/kernel/device_graph_catalog.h
+```
+
+`device_graph/core.c`不得包含`drv/pci.h`、ACPI/provider-native类型或Catalog property规则。`pci.c`属于device graph，
+因为entity identity、facet复制和`BUS_PARENT`生成策略由graph拥有；不得在PCI scanner目录建立反向
+`device_graph`入口。`firmware.c`与`catalog.c`遵循同一消费者所有权规则。
+
+该迁移不采用一次性大搬迁。先移动现有PCI/firmware/Catalog入口并保持行为不变，再让core API只接收通用
+entity/relation spec或等价builder输入，随后拆出owned typed fact storage，最后删除平铺旧文件和无关include。
+中间阶段不得增加forwarding wrapper作为长期兼容层，也不得因尚未完成数据结构拆分而宣称core已经与PCI解耦。
+
 ## 静态约束
 
 `./scaffold check repository`中的`check-device-boundaries`目前对claim core、authority、bootstrap、废弃的构建耦合和目录归属执行高信号检查。

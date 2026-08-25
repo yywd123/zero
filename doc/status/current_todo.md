@@ -131,6 +131,11 @@ implementation contract仍待后续冻结。不得继续扩展现有`device_t`�
 - 以bus facet隔离PCI、platform MMIO及未来架构总线语义。Firmware provider发布host bridge及native
   evidence，PCI等enumerator发布function facet；通过显式reconciliation transaction关联ACPI `_ADR`、
   DT PCI `reg`或其他provider证据。未匹配的PCI evidence保持unresolved，不得静默降级成platform device。
+- 分阶段迁移device graph源码所有权，不做一次性大搬迁：建立`src/kernel/device_graph/`模块目录；先将现有
+  PCI reconciliation、firmware attachment和Catalog projection分别迁入graph侧独立文件，保持行为与公共契约不变；
+  再把core收窄为entity/relation/generation/lifecycle/capacity机制，引入owned typed fact storage及
+  `kind + fact index/handle`或等价有界关联；最后删除平铺旧文件、无关include和临时转发入口。PCI scanner、
+  firmware provider和Catalog不得反向访问graph internal结构；同一模块对只保留一个适配owner。
 - 设计不丢失provider语义的resource descriptor：保留resource identity/generation、producer/consumer、
   source address domain、translated address、window/range、cache、sharing/exclusivity、operation rights、
   provenance及native extension。Interrupt以domain entity、native specifier和normalized attributes表示，

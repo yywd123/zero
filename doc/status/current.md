@@ -341,6 +341,10 @@ KARCH-011同步修订状态：`CONFIRMED; EFFECTIVE`
 operational device graph和受权Catalog projection。完整uACPI/AML迁入独立userspace `firmware_service`；
 设备IRQ与SCI统一使用支持waitset、overflow和exact ACK/rearm的通用`INTERRUPT_EVENT`。当前代码与验证仍只
 证明kernel-resident静态namespace、窄COM2 IRQ及冻结的GPE/Notify，不得按新目标描述为已经完成。
+当前boot graph原型仍由平铺的`src/kernel/device_graph.c`同时承担通用entity/relation操作、PCI reconciliation和
+firmware attachment，`device_graph_catalog.c`另行承担Catalog投影；模块目录、graph-side adapter和typed fact
+storage尚未按已冻结所有权规则拆分。这是已登记的实现结构偏差，不改变当前boot-static行为，也不得以文件已分开
+代替数据结构和依赖方向的真正解耦。
 
 ## 当前关键协议
 

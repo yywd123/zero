@@ -92,6 +92,24 @@
 architecture integration、userspace guest和service分别列出自己的根。禁止先递归收集整个`src/`再用
 `filter-out`排除测试或service目录；这种负向ownership会让新文件默认进入错误artifact。
 
+模块实现默认收拢到以模块命名的目录。该目录是职责和私有实现的所有权边界，不只是文件分类：
+
+- 模块自身的状态、存储、生命周期和通用不变量由该目录内的core实现拥有；core不得理解具体provider、
+  总线、firmware、展示层或首个调用者的语义。
+- 模块消费另一个模块的事实或向另一个模块投影结果时，每种交互使用独立translation unit；胶水代码归
+  高层消费者或转换策略owner，不归原始数据provider。例如device graph消费PCI snapshot的转换属于
+  `device_graph/pci.c`，PCI scanner不得反向依赖device graph。
+- 同一模块对只能有一个明确的适配所有者。不得同时保留`A/b.c`和`B/a.c`两套相反方向的转换，也不得用
+  forwarding wrapper、共享私有结构或循环include掩盖所有权不清。
+- 模块目录内的交互文件可以使用本模块私有builder/API，但只能通过对方公共契约消费外部模块；不得读取
+  对方internal record、保存borrowed内部指针或复制对方的validation policy。
+- `core.c`不是剩余代码收容处。交互开始拥有独立状态机、authority、生命周期或多个消费者时，应提升为
+  独立模块，而不是继续增加pairwise glue或引入`void *` payload、callback registry和假想plugin框架。
+
+大型历史实现允许分阶段迁移，不要求一次性搬动全部文件。迁移顺序应先冻结依赖方向和唯一owner，再移动
+胶水入口，随后拆分typed fact storage和core数据结构，最后删除旧文件、旧include和转发入口；任一阶段都
+必须保持普通调用者只依赖当前正确owner。
+
 本轮Phase 5接口审查形成以下固定流程，以后review不得只看声明名或首个调用点：
 
 1. 静态搜索声明、定义、全部调用者、测试和文档，给每个调用者写出它真正需要的事实，例如window

@@ -112,6 +112,30 @@ PCI host bridge、bus range、config mechanism、address window和interrupt mapp
 Reconciliation transaction把ACPI `_ADR`、DT PCI `reg`或其他provider证据关联到PCI function。未匹配的
 firmware PCI evidence保持`UNRESOLVED`并阻止claim，不能静默降级为platform device。
 
+### 实现依赖与适配所有权
+
+Operational graph core只拥有entity、relation、generation、lifecycle、capacity和通用结构不变量，不得直接
+解释PCI header/BDF/bridge routing、ACPI namespace、provider-native key或Catalog schema。各事实源通过graph
+侧独立adapter转换为typed facet、attachment和relation；adapter可以调用graph私有builder，但只能消费事实源的
+公共typed contract。
+
+依赖方向固定为：
+
+```text
+PCI trusted snapshot ---------> device graph PCI adapter ----+
+firmware provider evidence ---> device graph firmware adapter +--> operational graph core
+operational graph snapshot ---> Catalog projection adapter ---+
+```
+
+胶水代码归拥有转换策略和输出不变量的高层消费者。PCI scanner不认识device graph，firmware provider不直接修改
+graph内部数组，Catalog不成为graph事实的第二owner。同一模块对只能存在一个适配方向和一个实现owner，不建立双方
+各自转换、共享internal结构或循环依赖。
+
+Graph整体仍可按值拥有typed facts，但common entity不得直接扩张为PCI/ACPI字段集合。实现可以使用
+`entity kind + typed fact index/handle`或等价有界结构，把typed fact storage留给对应graph adapter；不得改为
+borrowed snapshot指针、`void *` payload或运行时plugin registry。完整snapshot validator由顶层编排组合core、
+PCI、firmware和projection validator，core validator自身不反向调用具体adapter。
+
 ## Resource Descriptor
 
 Resource descriptor不是authority，且不得过早压平provider语义。至少保留：
