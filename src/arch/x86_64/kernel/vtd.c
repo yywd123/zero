@@ -49,17 +49,20 @@
 #define VTD_REG_FAULT_EVENT_DATA 0x3cU
 #define VTD_REG_FAULT_EVENT_ADDRESS 0x40U
 #define VTD_REG_FAULT_EVENT_UPPER_ADDRESS 0x44U
-#define VTD_REG_WRITE_BUFFER_FLUSH 0xd0U
 #define VTD_GLOBAL_COMMAND_TE BIT(31)
 #define VTD_GLOBAL_COMMAND_SRTP BIT(30)
+#define VTD_GLOBAL_COMMAND_WBF BIT(27)
 #define VTD_GLOBAL_STATUS_TE BIT(31)
 #define VTD_GLOBAL_STATUS_RTPS BIT(30)
 #define VTD_GLOBAL_STATUS_WBFS BIT(27)
 #define VTD_CONTEXT_COMMAND_ICC BIT(63)
 #define VTD_CONTEXT_COMMAND_GLOBAL (UINT64_C(1) << 61)
+#define VTD_CONTEXT_ACTUAL_GRANULARITY_MASK (UINT64_C(3) << 59)
+#define VTD_CONTEXT_ACTUAL_GRANULARITY_GLOBAL (UINT64_C(1) << 59)
 #define VTD_IOTLB_IVT BIT(63)
-#define VTD_IOTLB_GLOBAL (UINT64_C(1) << 61)
-#define VTD_WRITE_BUFFER_FLUSH_OFFSET 0xd0U
+#define VTD_IOTLB_GLOBAL (UINT64_C(1) << 60)
+#define VTD_IOTLB_ACTUAL_GRANULARITY_MASK (UINT64_C(3) << 57)
+#define VTD_IOTLB_ACTUAL_GRANULARITY_GLOBAL (UINT64_C(1) << 57)
 #define VTD_POLL_TIMEOUT_NS UINT64_C(100000000)
 #define VTD_POLL_MAX_ITERATIONS UINT64_C(1000000)
 #define VTD_DIAGNOSTIC_FLAGS (DIAGNOSTIC_RECORD_FLAG_PERCPU_UNAVAILABLE \
@@ -208,10 +211,41 @@ static int vtd_production_register_window(const vtd_production_register_io_t *io
 	if(!io || !io->plan || !io->windows || unit >= io->plan->unit_count
 			|| unit >= io->windows->count || (width != 4 && width != 8))
 		return -EINVAL;
+	int ret = vtd_register_windows_validate(io->plan, io->windows);
+	if(ret != 0) return ret;
 	const vtd_unit_profile_t *profile = &io->plan->units[unit];
 	if(offset > profile->required_register_bytes
 			|| width > profile->required_register_bytes - offset)
 		return -ERANGE;
+	return 0;
+}
+
+int vtd_register_windows_validate(const vtd_activation_plan_t *plan,
+		const dmar_register_windows_t *windows) {
+	if(!plan || !windows || plan->unit_count == 0
+			|| plan->unit_count > DMAR_MAX_DRHDS
+			|| windows->count != plan->unit_count)
+		return -EINVAL;
+	for(size_t i = 0; i < plan->unit_count; i++) {
+		const vtd_unit_profile_t *profile = &plan->units[i];
+		const dmar_register_window_t *window = &windows->units[i];
+		if(window->physical_start != profile->register_base
+				|| window->virtual_start == 0
+				|| window->byte_length < profile->required_register_bytes)
+			return -EINVAL;
+		if(window->physical_start > UINT64_MAX - window->byte_length)
+			return -EOVERFLOW;
+		if(window->virtual_start > UINTPTR_MAX - window->byte_length)
+			return -EOVERFLOW;
+		uint64_t end = window->physical_start + window->byte_length;
+		for(size_t j = 0; j < i; j++) {
+			const dmar_register_window_t *other = &windows->units[j];
+			uint64_t other_end = other->physical_start + other->byte_length;
+			if(window->physical_start < other_end
+					&& other->physical_start < end)
+				return -EEXIST;
+		}
+	}
 	return 0;
 }
 
@@ -234,8 +268,7 @@ static bool vtd_production_read_allowed(const vtd_unit_profile_t *profile,
 		|| offset == VTD_REG_FAULT_EVENT_CONTROL
 		|| offset == VTD_REG_FAULT_EVENT_DATA
 		|| offset == VTD_REG_FAULT_EVENT_ADDRESS
-		|| offset == VTD_REG_FAULT_EVENT_UPPER_ADDRESS
-		|| offset == VTD_REG_WRITE_BUFFER_FLUSH))
+		|| offset == VTD_REG_FAULT_EVENT_UPPER_ADDRESS))
 		|| (width == 8 && (offset == 0x08 || offset == 0x10
 		|| offset == VTD_REG_ROOT_TABLE_ADDRESS
 		|| offset == VTD_REG_CONTEXT_COMMAND
@@ -252,8 +285,7 @@ static bool vtd_production_write_allowed(const vtd_unit_profile_t *profile,
 		|| offset == VTD_REG_FAULT_EVENT_CONTROL
 		|| offset == VTD_REG_FAULT_EVENT_DATA
 		|| offset == VTD_REG_FAULT_EVENT_ADDRESS
-		|| offset == VTD_REG_FAULT_EVENT_UPPER_ADDRESS
-		|| offset == VTD_REG_WRITE_BUFFER_FLUSH))
+		|| offset == VTD_REG_FAULT_EVENT_UPPER_ADDRESS))
 		|| (width == 8 && (offset == VTD_REG_ROOT_TABLE_ADDRESS
 		|| offset == VTD_REG_CONTEXT_COMMAND
 		|| offset == profile->iotlb_register_offset
@@ -519,9 +551,6 @@ int vtd_interpret_unit_capability(const dmar_drhd_capability_t *raw,
 		interpreted.fault_record_count, VTD_FAULT_RECORD_BYTES, &fault_end);
 	if(ret != 0) return ret;
 	uint32_t required = VTD_FIXED_REGISTER_BYTES;
-	if(interpreted.write_buffer_flush_required
-			&& VTD_REG_WRITE_BUFFER_FLUSH + sizeof(uint32_t) > required)
-		required = VTD_REG_WRITE_BUFFER_FLUSH + sizeof(uint32_t);
 	if(iotlb_end > required) required = iotlb_end;
 	if(fault_end > required) required = fault_end;
 	if(required > UINT32_MAX - MEM_4KMASK) return -EOVERFLOW;
@@ -543,6 +572,13 @@ static int capability_index(const dmar_capability_snapshot_t *capabilities,
 		}
 	}
 	return -ENODEV;
+}
+
+static bool vtd_pci_function_is_requester_candidate(
+		const pci_function_fact_t *function) {
+	return function && !(function->class_code == 0x06
+		&& function->subclass == 0x00
+		&& PCI_HEADER_TYPE(function->header_type) == PCI_HEADER_TYPE_NORMAL);
 }
 
 int vtd_build_activation_plan(const dmar_topology_t *topology,
@@ -593,7 +629,7 @@ int vtd_build_activation_plan(const dmar_topology_t *topology,
 	}
 	for(size_t i = 0; i < pci->count; i++) {
 		const pci_function_fact_t *function = &pci->functions[i];
-		if(function->class_code == 0x06) continue;
+		if(!vtd_pci_function_is_requester_candidate(function)) continue;
 		dmar_requester_proof_t proof;
 		ret = dmar_resolve_requester(topology, pci, function, &proof);
 		if(ret != 0) return ret;
@@ -630,7 +666,13 @@ int vtd_activation_plan_validate_pci(
 			|| plan->unit_count > DMAR_MAX_DRHDS
 			|| plan->requester_count > PCI_TOPOLOGY_MAX_FUNCTIONS)
 		return -EINVAL;
-	if(plan->pci_generation != pci->generation) return -ESTALE;
+	size_t expected_requester_count = 0;
+	for(size_t i = 0; i < pci->count; i++)
+		if(vtd_pci_function_is_requester_candidate(&pci->functions[i]))
+			expected_requester_count++;
+	if(plan->pci_generation != pci->generation
+			|| plan->requester_count != expected_requester_count)
+		return -ESTALE;
 	int ret = pci_topology_validate(pci);
 	if(ret != 0) return ret;
 	for(size_t i = 0; i < plan->requester_count; i++) {
@@ -644,11 +686,16 @@ int vtd_activation_plan_validate_pci(
 			pci, &requester->function, &function);
 		uint16_t requester_id;
 		if(ret != 0
+				|| !vtd_pci_function_is_requester_candidate(function)
 				|| !pci_requester_id_checked(requester->function.location.bus,
 					requester->function.location.device,
 					requester->function.location.function, &requester_id)
 				|| requester_id != requester->requester_id)
 			return -ESTALE;
+		for(size_t j = 0; j < i; j++)
+			if(pci_function_identity_equal(&requester->function,
+					&plan->requesters[j].function))
+				return -ESTALE;
 	}
 	return 0;
 }
@@ -1317,6 +1364,29 @@ int vtd_fault_msi_build(uint32_t apic_id, uint8_t vector,
 	return 0;
 }
 
+int vtd_fault_event_reset_validate(const vtd_register32_io_t *register_io,
+		size_t unit) {
+	if(!register_io || !register_io->read32) return -EINVAL;
+	uint32_t control;
+	uint32_t upper;
+	uint32_t address;
+	uint32_t data;
+	int ret = register_io->read32(register_io->private, unit,
+		VTD_FAULT_EVENT_CONTROL_OFFSET, &control);
+	if(ret != 0) return ret;
+	ret = register_io->read32(register_io->private, unit,
+		VTD_FAULT_EVENT_UPPER_ADDRESS_OFFSET, &upper);
+	if(ret != 0) return ret;
+	ret = register_io->read32(register_io->private, unit,
+		VTD_FAULT_EVENT_ADDRESS_OFFSET, &address);
+	if(ret != 0) return ret;
+	ret = register_io->read32(register_io->private, unit,
+		VTD_FAULT_EVENT_DATA_OFFSET, &data);
+	if(ret != 0) return ret;
+	return control == VTD_FAULT_EVENT_MASKED
+		&& upper == 0 && address == 0 && data == 0 ? 0 : -EIO;
+}
+
 int vtd_fault_event_program_masked(const vtd_register32_io_t *register_io,
 		size_t unit, const vtd_fault_msi_t *msi) {
 	if(!register_io || !register_io->read32 || !register_io->write32 || !msi)
@@ -1497,8 +1567,10 @@ int vtd_production_fault_backend_init(vtd_production_fault_context_t *context,
 		const vtd_activation_plan_t *plan,
 		const dmar_register_windows_t *windows,
 		vtd_fault_readiness_backend_t *backend) {
-	if(!context || !plan || !windows || !backend || plan->unit_count == 0
-			|| windows->count != plan->unit_count) return -EINVAL;
+	if(!context || !plan || !windows || !backend || plan->unit_count == 0)
+		return -EINVAL;
+	int windows_ret = vtd_register_windows_validate(plan, windows);
+	if(windows_ret != 0) return windows_ret;
 	uint32_t apic_id = apic_get_self_id();
 	if(apic_id > UINT8_MAX) return -ENOTSUP;
 	memset(context, 0, sizeof(*context));
@@ -1519,7 +1591,10 @@ int vtd_production_fault_backend_init(vtd_production_fault_context_t *context,
 		.private = &context->register_context,
 	};
 	for(size_t unit = 0; unit < plan->unit_count; ++unit) {
-		int ret = vtd_fault_runtime_init(&context->runtimes[unit], plan,
+		int ret = vtd_fault_event_reset_validate(
+			&context->register32_io, unit);
+		if(ret != 0) return ret;
+		ret = vtd_fault_runtime_init(&context->runtimes[unit], plan,
 			&context->register64_io, unit);
 		if(ret != 0) return ret;
 	}
@@ -1664,8 +1739,12 @@ static int vtd_activation_install_root(void *private, size_t unit,
 static int vtd_activation_flush_write_buffer(void *private, size_t unit) {
 	vtd_production_activation_context_t *context = private;
 	if(!context->plan->units[unit].write_buffer_flush_required) return 0;
-	int ret = context->register32.write32(context->register32.private, unit,
-		VTD_WRITE_BUFFER_FLUSH_OFFSET, 0);
+	uint32_t command;
+	int ret = context->register32.read32(context->register32.private, unit,
+		VTD_REG_GLOBAL_COMMAND, &command);
+	if(ret != 0) return ret;
+	ret = context->register32.write32(context->register32.private, unit,
+		VTD_REG_GLOBAL_COMMAND, command | VTD_GLOBAL_COMMAND_WBF);
 	if(ret != 0) return ret;
 	return vtd_poll32(&context->register32, unit, VTD_REG_GLOBAL_STATUS,
 		VTD_GLOBAL_STATUS_WBFS, 0);
@@ -1677,8 +1756,15 @@ static int vtd_activation_invalidate_context(void *private, size_t unit) {
 		VTD_REG_CONTEXT_COMMAND, VTD_CONTEXT_COMMAND_ICC
 			| VTD_CONTEXT_COMMAND_GLOBAL);
 	if(ret != 0) return ret;
-	return vtd_poll64(&context->register64, unit,
+	ret = vtd_poll64(&context->register64, unit,
 		VTD_REG_CONTEXT_COMMAND, VTD_CONTEXT_COMMAND_ICC, 0);
+	if(ret != 0) return ret;
+	uint64_t command;
+	ret = context->register64.read64(context->register64.private, unit,
+		VTD_REG_CONTEXT_COMMAND, &command);
+	return ret != 0 ? ret
+		: (command & VTD_CONTEXT_ACTUAL_GRANULARITY_MASK)
+			== VTD_CONTEXT_ACTUAL_GRANULARITY_GLOBAL ? 0 : -EIO;
 }
 
 static int vtd_activation_invalidate_iotlb(void *private, size_t unit) {
@@ -1688,8 +1774,15 @@ static int vtd_activation_invalidate_iotlb(void *private, size_t unit) {
 	int ret = context->register64.write64(context->register64.private, unit,
 		offset, VTD_IOTLB_IVT | VTD_IOTLB_GLOBAL);
 	if(ret != 0) return ret;
-	return vtd_poll64(&context->register64, unit, offset,
+	ret = vtd_poll64(&context->register64, unit, offset,
 		VTD_IOTLB_IVT, 0);
+	if(ret != 0) return ret;
+	uint64_t command;
+	ret = context->register64.read64(context->register64.private, unit,
+		offset, &command);
+	return ret != 0 ? ret
+		: (command & VTD_IOTLB_ACTUAL_GRANULARITY_MASK)
+			== VTD_IOTLB_ACTUAL_GRANULARITY_GLOBAL ? 0 : -EIO;
 }
 
 static int vtd_activation_enable_translation(void *private, size_t unit) {
@@ -1742,9 +1835,11 @@ static int vtd_production_precommit_fail(int error) {
 int vtd_runtime_activate_deny_all(const vtd_activation_plan_t *plan,
 		const pci_topology_snapshot_t *pci,
 		const dmar_register_windows_t *windows) {
-	if(!plan || !pci || !windows || windows->count != plan->unit_count)
+	if(!plan || !pci || !windows)
 		return -EINVAL;
-	int ret = vtd_activation_plan_validate_pci(plan, pci);
+	int ret = vtd_register_windows_validate(plan, windows);
+	if(ret != 0) return ret;
+	ret = vtd_activation_plan_validate_pci(plan, pci);
 	if(ret != 0) return ret;
 	ret = vtd_activation_authority_begin(&runtime_authority);
 	if(ret != 0) return ret;
@@ -1890,6 +1985,12 @@ void vtd_runtime_plan(const dmar_topology_t *topology,
 				runtime_plan_state = VTD_PLAN_REJECTED_CACHE_MAINTENANCE;
 				break;
 			}
+}
+
+void vtd_runtime_plan_invalidate(void) {
+	memset(&runtime_plan, 0, sizeof(runtime_plan));
+	vtd_activation_authority_init(&runtime_authority, NULL);
+	runtime_plan_state = VTD_PLAN_UNAVAILABLE;
 }
 
 const vtd_activation_plan_t *vtd_runtime_activation_plan(void) {

@@ -320,6 +320,8 @@ int vtd_production_register_read32(void *private, size_t unit,
 	uint32_t offset, uint32_t *value);
 int vtd_production_register_write32(void *private, size_t unit,
 	uint32_t offset, uint32_t value);
+int vtd_register_windows_validate(const vtd_activation_plan_t *plan,
+	const dmar_register_windows_t *windows);
 int vtd_preflight_requesters(const vtd_activation_plan_t *plan,
 	const vtd_pci_command_reader_t *reader, vtd_preflight_receipt_t *receipt);
 int vtd_preflight_registers(const vtd_activation_plan_t *plan,
@@ -373,6 +375,8 @@ int vtd_fault_readiness_prepare(const vtd_activation_plan_t *plan,
 	vtd_fault_readiness_receipt_t *receipt);
 int vtd_fault_msi_build(uint32_t apic_id, uint8_t vector,
 	vtd_fault_msi_t *msi);
+int vtd_fault_event_reset_validate(const vtd_register32_io_t *register_io,
+	size_t unit);
 int vtd_fault_event_program_masked(const vtd_register32_io_t *register_io,
 	size_t unit, const vtd_fault_msi_t *msi);
 int vtd_fault_event_unmask(const vtd_register32_io_t *register_io,
@@ -386,6 +390,7 @@ int vtd_fault_runtime_handle(vtd_fault_runtime_t *runtime,
 void vtd_runtime_plan(const dmar_topology_t *topology,
 	const dmar_capability_snapshot_t *capabilities,
 	const pci_topology_snapshot_t *pci);
+void vtd_runtime_plan_invalidate(void);
 const vtd_activation_plan_t *vtd_runtime_activation_plan(void);
 vtd_plan_state_t vtd_runtime_plan_state(void);
 void vtd_activation_authority_init(vtd_activation_authority_t *authority,

@@ -12,6 +12,8 @@ int firmware_pci_relation_from_facts(const acpi_pci_fact_t *firmware,
 		.provider_id = firmware->provider.provider_id,
 		.provider_generation = firmware->provider.generation,
 		.provider_key = firmware->provider_key,
+		.pci_generation = pci->generation,
+		.pci_incarnation = pci->incarnation,
 		.segment = firmware->segment,
 		.bus = firmware->bus,
 		.device = firmware->device,
@@ -29,6 +31,8 @@ int firmware_pci_relation_validate(const firmware_pci_relation_t *relation) {
 	if(!relation || relation->provider_id == 0
 			|| relation->provider_generation == 0
 			|| relation->provider_key == 0
+			|| relation->pci_generation == 0
+			|| relation->pci_incarnation == 0
 			|| relation->device > 31 || relation->function > 7
 			|| relation->state > FIRMWARE_RELATION_STALE)
 		return -EINVAL;

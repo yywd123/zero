@@ -93,6 +93,8 @@ int device_graph_attach_firmware(device_graph_t *graph,
 	device_graph_entity_t *entity = find_entity(graph, entity_id);
 	if(!entity || entity->state != DEVICE_GRAPH_ENTITY_LIVE
 			|| entity->generation != graph->generation
+			|| entity->generation != relation->pci_generation
+			|| entity->incarnation != relation->pci_incarnation
 			|| entity->pci.location.segment != relation->segment
 			|| entity->pci.location.bus != relation->bus
 			|| entity->pci.location.device != relation->device

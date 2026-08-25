@@ -60,7 +60,8 @@ static bool checksum_valid(const uint8_t *p, size_t length) {
 }
 
 static int parse_scopes(const uint8_t *bytes, size_t length,
-		dmar_scope_t *scopes, uint8_t *scope_count, bool *proof_supported) {
+		dmar_scope_t *scopes, uint8_t *scope_count, bool pci_scopes_only,
+		bool *proof_supported) {
 	size_t offset = 0;
 	while(offset < length) {
 		if(length - offset < DMAR_SCOPE_HEADER_SIZE) return -EINVAL;
@@ -70,6 +71,7 @@ static int parse_scopes(const uint8_t *bytes, size_t length,
 				|| ((scope_length - DMAR_SCOPE_HEADER_SIZE) & 1U) != 0)
 			return -EINVAL;
 		if(raw[3] != 0) return -EINVAL;
+		if(raw[2] != 0) *proof_supported = false;
 		size_t step_count = (scope_length - DMAR_SCOPE_HEADER_SIZE) / 2;
 		if(step_count == 0 || step_count > DMAR_MAX_SCOPE_STEPS)
 			return -EINVAL;
@@ -91,12 +93,12 @@ static int parse_scopes(const uint8_t *bytes, size_t length,
 		}
 		if(scope->type == DMAR_SCOPE_PCI_ENDPOINT
 				|| scope->type == DMAR_SCOPE_PCI_BRIDGE) {
-			if(raw[2] != 0)
-				*proof_supported = false;
-			else if(scope->enumeration_id != 0)
+			if(scope->enumeration_id != 0)
 				return -EINVAL;
 		} else if(scope->type != DMAR_SCOPE_IOAPIC
 				&& scope->type != DMAR_SCOPE_MSI_HPET)
+			*proof_supported = false;
+		else if(pci_scopes_only)
 			*proof_supported = false;
 		offset += scope_length;
 	}
@@ -128,7 +130,8 @@ static int parse_drhd(const uint8_t *raw, uint16_t length,
 	drhd->register_base = register_base;
 	drhd->include_all = (raw[4] & DMAR_DRHD_INCLUDE_ALL) != 0;
 	return parse_scopes(raw + DMAR_DRHD_SIZE, length - DMAR_DRHD_SIZE,
-		drhd->scopes, &drhd->scope_count, &topology->proof_supported);
+		drhd->scopes, &drhd->scope_count, false,
+		&topology->proof_supported);
 }
 
 static int parse_rmrr(const uint8_t *raw, uint16_t length,
@@ -148,7 +151,8 @@ static int parse_rmrr(const uint8_t *raw, uint16_t length,
 	rmrr->base = base;
 	rmrr->limit = limit;
 	int ret = parse_scopes(raw + DMAR_RMRR_SIZE, length - DMAR_RMRR_SIZE,
-		rmrr->scopes, &rmrr->scope_count, &topology->proof_supported);
+		rmrr->scopes, &rmrr->scope_count, true,
+		&topology->proof_supported);
 	if(ret != 0) return ret;
 	return rmrr->scope_count == 0 ? -EINVAL : 0;
 }
@@ -419,6 +423,7 @@ static int runtime_map_register(void *context, uintptr_t physical_start,
 #endif
 
 void dmar_runtime_capture(void) {
+	vtd_runtime_plan_invalidate();
 	memset(&runtime_topology, 0, sizeof(runtime_topology));
 	memset(&runtime_capabilities, 0, sizeof(runtime_capabilities));
 	runtime_state = DMAR_RUNTIME_ABSENT;
@@ -441,6 +446,7 @@ void dmar_runtime_pci_ready(void) {
 	runtime_pci_valid = pci_topology_snapshot_capture(&runtime_pci) == 0;
 	if(runtime_state != DMAR_RUNTIME_TOPOLOGY_ONLY) return;
 	if(!runtime_pci_valid) {
+		vtd_runtime_plan_invalidate();
 		runtime_state = DMAR_RUNTIME_TOPOLOGY_REJECTED;
 		return;
 	}
@@ -452,6 +458,8 @@ void dmar_runtime_pci_ready(void) {
 				dmar_read_register_windows, &runtime_register_windows,
 				&runtime_capabilities) != 0) {
 		memset(&runtime_capabilities, 0, sizeof(runtime_capabilities));
+		memset(&runtime_register_windows, 0, sizeof(runtime_register_windows));
+		vtd_runtime_plan_invalidate();
 		runtime_state = DMAR_RUNTIME_CAPABILITY_REJECTED;
 		return;
 	}
@@ -465,6 +473,8 @@ void dmar_runtime_pci_ready(void) {
 		if(dmar_map_register_windows(&runtime_topology, lengths,
 				runtime_map_register, NULL, &runtime_register_windows) != 0) {
 			memset(&runtime_capabilities, 0, sizeof(runtime_capabilities));
+			memset(&runtime_register_windows, 0, sizeof(runtime_register_windows));
+			vtd_runtime_plan_invalidate();
 			runtime_state = DMAR_RUNTIME_CAPABILITY_REJECTED;
 		}
 	}
@@ -490,7 +500,8 @@ const dmar_register_windows_t *dmar_runtime_register_windows(void) {
 #ifdef ZERO_HOST_TEST
 	return NULL;
 #else
-	return &runtime_register_windows;
+	return runtime_state == DMAR_RUNTIME_CAPABILITY_ONLY
+		? &runtime_register_windows : NULL;
 #endif
 }
 

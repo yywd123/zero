@@ -404,6 +404,13 @@ int pci_topology_validate(const pci_topology_snapshot_t *view) {
 
 			if(pci_function_location_equal(&other->location, &function->location))
 				return -EEXIST;
+			if(PCI_HEADER_TYPE(other->header_type) == PCI_HEADER_TYPE_BRIDGE
+					&& PCI_HEADER_TYPE(function->header_type)
+						== PCI_HEADER_TYPE_BRIDGE
+					&& other->location.segment == function->location.segment
+					&& other->bridge_secondary_bus
+						== function->bridge_secondary_bus)
+				return -EEXIST;
 		}
 
 		if(function->has_parent_bridge) {
@@ -501,6 +508,7 @@ int pci_topology_resolve_by_steps(
 
 	uint8_t bus = start_bus;
 	const pci_function_fact_t *function = NULL;
+	const pci_function_fact_t *parent_bridge = NULL;
 	for(size_t i = 0; i < step_count; i++) {
 		if(steps[i].device > 31 || steps[i].function > 7)
 			return -EINVAL;
@@ -514,6 +522,11 @@ int pci_topology_resolve_by_steps(
 
 		if(!function)
 			return -ENODEV;
+		if(parent_bridge && (!function->has_parent_bridge
+				|| !pci_function_location_equal(
+					&function->parent_bridge_location,
+					&parent_bridge->location)))
+			return -ENODEV;
 
 		if(i + 1 == step_count)
 			break;
@@ -525,6 +538,7 @@ int pci_topology_resolve_by_steps(
 			 || function->bridge_secondary_bus > function->bridge_subordinate_bus)
 			return -ENODEV;
 
+		parent_bridge = function;
 		bus = function->bridge_secondary_bus;
 	}
 

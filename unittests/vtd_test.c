@@ -27,6 +27,9 @@ static uint32_t register32_offsets[8];
 static uint32_t register32_values[8];
 static size_t register32_event_count;
 static uint32_t fault_event_control;
+static uint32_t fault_event_upper_address;
+static uint32_t fault_event_address;
+static uint32_t fault_event_data;
 static uint16_t preflight_pci_commands[PCI_TOPOLOGY_MAX_FUNCTIONS];
 static uint32_t preflight_status[DMAR_MAX_DRHDS];
 static uint64_t preflight_context_command[DMAR_MAX_DRHDS];
@@ -72,10 +75,17 @@ static int register_read32(void *private, size_t unit, uint32_t offset,
 	uint32_t *value) {
 	(void)private;
 	(void)unit;
-	if(offset != VTD_FAULT_EVENT_CONTROL_OFFSET) return -EINVAL;
 	register32_offsets[register32_event_count] = offset;
 	register32_values[register32_event_count++] = UINT32_MAX;
-	*value = fault_event_control;
+	if(offset == VTD_FAULT_EVENT_CONTROL_OFFSET)
+		*value = fault_event_control;
+	else if(offset == VTD_FAULT_EVENT_UPPER_ADDRESS_OFFSET)
+		*value = fault_event_upper_address;
+	else if(offset == VTD_FAULT_EVENT_ADDRESS_OFFSET)
+		*value = fault_event_address;
+	else if(offset == VTD_FAULT_EVENT_DATA_OFFSET)
+		*value = fault_event_data;
+	else return -EINVAL;
 	return 0;
 }
 
@@ -369,16 +379,25 @@ bool vtd_test(void) {
 	pci_function_fact_t first = {
 		.location = {.segment = 0, .bus = 0, .device = 1, .function = 0},
 		.generation = 1, .incarnation = 1,
-		.header_type = PCI_HEADER_TYPE_NORMAL,
+		.header_type = PCI_HEADER_TYPE_BRIDGE,
+		.class_code = 0x06, .subclass = 0x04,
+		.bridge_primary_bus = 0, .bridge_secondary_bus = 1,
+		.bridge_subordinate_bus = 1, .bridge_bus_valid = true,
 	};
 	pci_function_fact_t second = {
 		.location = {.segment = 1, .bus = 0, .device = 2, .function = 0},
 		.generation = 1, .incarnation = 1,
 		.header_type = PCI_HEADER_TYPE_NORMAL,
 	};
+	pci_function_fact_t host_bridge = {
+		.location = {.segment = 0, .bus = 0, .device = 3, .function = 0},
+		.generation = 1, .incarnation = 1,
+		.header_type = PCI_HEADER_TYPE_NORMAL,
+		.class_code = 0x06, .subclass = 0x00,
+	};
 	pci_topology_snapshot_t pci = {
-		.functions = {first, second},
-		.count = 2,
+		.functions = {first, second, host_bridge},
+		.count = 3,
 		.generation = 1,
 	};
 	dmar_topology_t topology = {
@@ -427,6 +446,13 @@ bool vtd_test(void) {
 		&& plan.requesters[1].function.incarnation == second.incarnation
 		&& plan.requesters[1].unit_index == 1);
 	TEST_CHECK(vtd_activation_plan_validate_pci(&plan, &pci) == 0);
+	plan.requester_count--;
+	TEST_CHECK(vtd_activation_plan_validate_pci(&plan, &pci) == -ESTALE);
+	plan.requester_count++;
+	vtd_requester_plan_t second_requester = plan.requesters[1];
+	plan.requesters[1] = plan.requesters[0];
+	TEST_CHECK(vtd_activation_plan_validate_pci(&plan, &pci) == -ESTALE);
+	plan.requesters[1] = second_requester;
 	pci.functions[0].incarnation++;
 	TEST_CHECK(vtd_activation_plan_validate_pci(&plan, &pci) == -ESTALE);
 	pci.functions[0].incarnation--;
@@ -444,6 +470,30 @@ bool vtd_test(void) {
 	pci.generation++;
 	TEST_CHECK(vtd_activation_plan_validate_pci(&plan, &pci) == -ESTALE);
 	pci.generation--;
+	dmar_register_windows_t register_windows = {
+		.count = 2,
+		.units = {{
+			.physical_start = plan.units[0].register_base,
+			.virtual_start = 0x1000,
+			.byte_length = plan.units[0].required_register_bytes,
+		}, {
+			.physical_start = plan.units[1].register_base,
+			.virtual_start = 0x2000,
+			.byte_length = plan.units[1].required_register_bytes,
+		}},
+	};
+	TEST_CHECK(vtd_register_windows_validate(&plan, &register_windows) == 0);
+	register_windows.units[1].physical_start = plan.units[0].register_base;
+	TEST_CHECK(vtd_register_windows_validate(&plan, &register_windows) == -EINVAL);
+	register_windows.units[1].physical_start = plan.units[1].register_base;
+	register_windows.units[1].byte_length =
+		plan.units[1].required_register_bytes - 1;
+	TEST_CHECK(vtd_register_windows_validate(&plan, &register_windows) == -EINVAL);
+	register_windows.units[1].byte_length = plan.units[1].required_register_bytes;
+	register_windows.units[1].virtual_start = UINTPTR_MAX
+		- register_windows.units[1].byte_length + 1;
+	TEST_CHECK(vtd_register_windows_validate(&plan, &register_windows)
+		== -EOVERFLOW);
 	memset(preflight_pci_commands, 0, sizeof(preflight_pci_commands));
 	memset(preflight_status, 0, sizeof(preflight_status));
 	memset(preflight_context_command, 0, sizeof(preflight_context_command));
@@ -793,6 +843,17 @@ bool vtd_test(void) {
 	fault_event_control = BIT(30);
 	register32_event_count = 0;
 	TEST_CHECK(vtd_fault_msi_build(3, 0x40, &fault_msi) == 0);
+	fault_event_control = VTD_FAULT_EVENT_MASKED;
+	fault_event_upper_address = 0;
+	fault_event_address = 0;
+	fault_event_data = 0;
+	TEST_CHECK(vtd_fault_event_reset_validate(&register32_io, 0) == 0
+		&& register32_event_count == 4);
+	fault_event_address = 1;
+	TEST_CHECK(vtd_fault_event_reset_validate(&register32_io, 0) == -EIO);
+	fault_event_address = 0;
+	fault_event_control = BIT(30);
+	register32_event_count = 0;
 	TEST_CHECK(vtd_fault_event_program_masked(&register32_io, 0,
 		&fault_msi) == 0);
 	TEST_CHECK(register32_event_count == 5

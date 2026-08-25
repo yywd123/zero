@@ -13,6 +13,8 @@ typedef struct firmware_pci_relation {
 	uint32_t provider_id;
 	uint64_t provider_generation;
 	uint64_t provider_key;
+	uint64_t pci_generation;
+	uint64_t pci_incarnation;
 	uint16_t segment;
 	uint8_t bus;
 	uint8_t device;

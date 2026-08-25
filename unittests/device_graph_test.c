@@ -35,9 +35,14 @@ bool device_graph_test(void) {
 
 	firmware_pci_relation_t relation = {
 		.provider_id = 2, .provider_generation = 3, .provider_key = 4,
+		.pci_generation = pci.generation, .pci_incarnation = pci.incarnation,
 		.segment = 0, .bus = 0, .device = 4, .function = 0,
 		.state = FIRMWARE_RELATION_RESOLVED,
 	};
+	relation.pci_incarnation++;
+	TEST_CHECK(device_graph_attach_firmware(&graph, entity->entity_id,
+		&relation) == -ESTALE);
+	relation.pci_incarnation--;
 	TEST_CHECK(device_graph_attach_firmware(&graph, entity->entity_id,
 		&relation) == 0 && entity->has_firmware);
 	TEST_CHECK(device_graph_attach_firmware(&graph, entity->entity_id,

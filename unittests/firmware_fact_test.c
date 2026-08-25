@@ -42,7 +42,9 @@ bool firmware_fact_test(void) {
 	TEST_CHECK(pci_function_fact_validate(&bridge) == -EINVAL);
 	firmware_pci_relation_t relation;
 	TEST_CHECK(firmware_pci_relation_from_facts(&fact, &pci, &relation) == 0
-		&& relation.state == FIRMWARE_RELATION_RESOLVED);
+		&& relation.state == FIRMWARE_RELATION_RESOLVED
+		&& relation.pci_generation == pci.generation
+		&& relation.pci_incarnation == pci.incarnation);
 	pci.location.bus = 4;
 	TEST_CHECK(firmware_pci_relation_from_facts(&fact, &pci, &relation) == 0
 		&& relation.state == FIRMWARE_RELATION_UNRESOLVED);
@@ -56,6 +58,7 @@ bool firmware_fact_test(void) {
 
 	relation = (firmware_pci_relation_t) {
 		.provider_id = 1, .provider_generation = 7, .provider_key = 0x1234,
+		.pci_generation = 1, .pci_incarnation = 1,
 		.segment = 2, .bus = 3, .device = 4, .function = 1,
 		.state = FIRMWARE_RELATION_RESOLVED,
 	};

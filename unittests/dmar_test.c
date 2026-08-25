@@ -316,6 +316,13 @@ bool dmar_test(void) {
 	put64(bad.bytes + rmrr_offset + 16, 0x1fff);
 	dmar_finish(&bad);
 	TEST_CHECK(dmar_parse(bad.bytes, bad.length, &parsed) == -EINVAL);
+	dmar_blob_init(&bad);
+	dmar_add_drhd(&bad, 1, 0, 0xfed90000, NULL, 0, 0, 0);
+	dmar_add_rmrr(&bad, 0, 0x1000, 0x1fff, endpoint, 1,
+		DMAR_SCOPE_IOAPIC, 0);
+	dmar_finish(&bad);
+	TEST_CHECK(dmar_parse(bad.bytes, bad.length, &parsed) == 0
+		&& !parsed.proof_supported);
 
 	dmar_blob_init(&bad);
 	dmar_add_drhd(&bad, 0, 0, 0xfed90000, endpoint, 1, 5, 0);
@@ -464,6 +471,12 @@ bool dmar_test(void) {
 	bridged.functions[1].bridge_bus_valid = true;
 	TEST_CHECK(pci_topology_validate(&bridged) == -EINVAL);
 	bridged.functions[1].bridge_bus_valid = false;
+	pci_function_fact_t duplicate_bridge = bridged.functions[0];
+	duplicate_bridge.location.device = 4;
+	bridged.functions[2] = duplicate_bridge;
+	bridged.count = 3;
+	TEST_CHECK(pci_topology_validate(&bridged) == -EEXIST);
+	bridged.count = 2;
 	topology = (dmar_topology_t) {
 		.proof_generation = 11, .host_address_width = 47,
 		.drhd_count = 1, .entry_count = 1,
