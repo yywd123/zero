@@ -105,8 +105,9 @@
   tracked deletion：566个`ZERO_GPL_OWNED`、8个`ZERO_MIT_PUBLIC`、35个`THIRD_PARTY_UPSTREAM`、19个`GENERATED_OR_DERIVED`、
   4个`BINARY_OR_DATA_PROVENANCE_REQUIRED`及7个`COMPLIANCE_METADATA`，排序路径集合digest为
   `9c5cdf8c49f4491867babbf121d9b2bce82a58af0c9d54808d712a798c18a846`。第三方、derived和binary规则另绑定当前内容或Git object identity。
-  当前policy已选择`index-anchor`并按staged object重冻结identity；checker拒绝untracked、unstaged divergence、隐藏index flags、replace refs及
-  起止HEAD/index变化，当前639路径已形成待提交Git审计锚点。该事实不等于L1 provenance closure完成；OVMF/source/archive等剩余来源证据闭合前
+  当前policy已选择`index-anchor`，以显式`deletion_base_commit`保留29个已提交删除的历史object，并按index object重冻结当前identity；checker拒绝
+  base非当前HEAD祖先、untracked、unstaged divergence、隐藏index flags、replace refs及起止HEAD/base/index变化，当前639路径已形成持久Git审计锚点。
+  该事实不等于L1 provenance closure完成；OVMF/source/archive等剩余来源证据闭合前
   仍不得进入L2/L3；
   L2-L4也尚未完成，当前文件不得按目标分类猜测重标。
 

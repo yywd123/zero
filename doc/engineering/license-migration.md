@@ -115,9 +115,10 @@ include/zero/experimental/device.h
 生成全tracked-file inventory，核对Git历史、submodule、vendored source、binary/data/image和非Git来源；逐项记录copyright、provenance和
 `relicense_authority`。所有unknown或未授权表达先关闭，不修改SPDX。
 Required checker的`working-tree-candidate`只证明当前dirty工作树及index deletion tombstone，不是可提交锚点。形成稳定锚点时必须切换为
-`index-anchor`：路径集合取`HEAD`与index并集，index拥有将提交对象，`HEAD`独占路径作为staged deletion tombstone；任一non-ignored untracked路径或
+`index-anchor`：路径集合取显式`deletion_base_commit`与index并集，index拥有当前对象，base独占路径作为deletion tombstone；首次形成anchor时base是
+提交前`HEAD`，持久化后仍绑定同一不可变commit且必须是当前`HEAD`祖先；任一non-ignored untracked路径或
 index之外的unstaged变化均拒绝。Anchor拒绝`assume-unchanged`、`skip-worktree`等隐藏index状态；policy与parent evidence从index object读取，
-gitlink内部证据从禁用replace refs后的exact gitlink commit读取，并在结束时复核HEAD commit、index、untracked和unstaged状态未变化。切换后必须按
+gitlink内部证据从禁用replace refs后的exact gitlink commit读取，并在结束时复核当前HEAD commit、base tree、index、untracked和unstaged状态未变化。切换后必须按
 index object重新冻结第三方、derived和binary identity，不能沿用working-tree digest。
 
 ### L2：Compliance closure

@@ -141,7 +141,7 @@ def host_identity() -> dict[str, object]:
 
 def git_identity(root: Path = REPO_ROOT) -> dict[str, object]:
     commit = subprocess.run(
-        ["git", "rev-parse", "HEAD"],
+        ["git", "--no-replace-objects", "rev-parse", "HEAD"],
         cwd=root,
         text=True,
         stdout=subprocess.PIPE,
@@ -149,7 +149,7 @@ def git_identity(root: Path = REPO_ROOT) -> dict[str, object]:
         check=False,
     )
     status = subprocess.run(
-        ["git", "status", "--porcelain=v1", "--untracked-files=all"],
+        ["git", "--no-replace-objects", "status", "--porcelain=v1", "--untracked-files=all"],
         cwd=root,
         text=True,
         stdout=subprocess.PIPE,
@@ -168,7 +168,7 @@ def git_identity(root: Path = REPO_ROOT) -> dict[str, object]:
 def _git_content_identity(root: Path = REPO_ROOT) -> str:
     digest = hashlib.sha256()
     diff = subprocess.run(
-        ["git", "diff", "--binary", "HEAD", "--"],
+        ["git", "--no-replace-objects", "diff", "--binary", "HEAD", "--"],
         cwd=root,
         stdout=subprocess.PIPE,
         stderr=subprocess.DEVNULL,
@@ -179,7 +179,7 @@ def _git_content_identity(root: Path = REPO_ROOT) -> str:
     digest.update(b"tracked\0")
     digest.update(diff.stdout)
     untracked = subprocess.run(
-        ["git", "ls-files", "--others", "--exclude-standard", "-z"],
+        ["git", "--no-replace-objects", "ls-files", "--others", "--exclude-standard", "-z"],
         cwd=root,
         stdout=subprocess.PIPE,
         stderr=subprocess.DEVNULL,

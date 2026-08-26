@@ -20,6 +20,7 @@ from checkers import (
     _declared_c_symbol_occurrences,
     _declared_c_symbols,
     _declared_nasm_symbol_occurrences,
+    _inventory_identity_digest,
     _numeric_symbol_map,
     _path_set_digest,
     _index_supporting_path_digest,
@@ -76,6 +77,9 @@ class CDefinitionParsingTests(unittest.TestCase):
             subprocess.run([
                 "git", "-c", "user.name=Zero Test", "-c", "user.email=zero@example.invalid",
                 "commit", "-q", "-m", "inventory fixture"], cwd=root, check=True)
+            deletion_base_commit = subprocess.run(
+                ["git", "rev-parse", "HEAD"], cwd=root, check=True,
+                text=True, stdout=subprocess.PIPE).stdout.strip()
             self.assertEqual(run("check-license-inventory", CheckContext(root, 10)).status, "PASS")
 
             (root / "owned.txt").unlink()
@@ -91,7 +95,8 @@ class CDefinitionParsingTests(unittest.TestCase):
             (root / "unexpected.txt").unlink()
             anchor_policy = policy.replace(
                 'snapshot_semantics = "working-tree-candidate"',
-                'snapshot_semantics = "index-anchor"')
+                'snapshot_semantics = "index-anchor"\n'
+                f'deletion_base_commit = "{deletion_base_commit}"')
             evidence_oid = subprocess.run(
                 ["git", "rev-parse", ":evidence.txt"], cwd=root, check=True,
                 text=True, stdout=subprocess.PIPE).stdout.strip()
@@ -106,6 +111,65 @@ class CDefinitionParsingTests(unittest.TestCase):
             anchor = run("check-license-inventory", CheckContext(root, 10))
             self.assertEqual(anchor.status, "PASS", anchor.failure_reason)
             self.assertEqual(anchor.observed.get("path_count"), 3)
+            subprocess.run([
+                "git", "-c", "user.name=Zero Test", "-c", "user.email=zero@example.invalid",
+                "commit", "-q", "-m", "persist inventory anchor"], cwd=root, check=True)
+            persisted = run("check-license-inventory", CheckContext(root, 10))
+            self.assertEqual(persisted.status, "PASS", persisted.failure_reason)
+            self.assertEqual(persisted.observed.get("path_count"), 3)
+            project_rule = next(rule for rule in persisted.observed["rules"]
+                                if rule["id"] == "project")
+            policy_oid = subprocess.run(
+                ["git", "rev-parse", ":compliance/license-inventory.toml"], cwd=root,
+                check=True, text=True, stdout=subprocess.PIPE).stdout.strip()
+            evidence_oid = subprocess.run(
+                ["git", "rev-parse", ":evidence.txt"], cwd=root,
+                check=True, text=True, stdout=subprocess.PIPE).stdout.strip()
+            owned_oid = subprocess.run(
+                ["git", "rev-parse", f"{deletion_base_commit}:owned.txt"], cwd=root,
+                check=True, text=True, stdout=subprocess.PIPE).stdout.strip()
+            self.assertEqual(project_rule["identity_digest"], _inventory_identity_digest(
+                ["evidence.txt", "owned.txt"], {
+                    policy_path: f"index:100644:{policy_oid}",
+                    "evidence.txt": f"index:100644:{evidence_oid}",
+                    "owned.txt": f"deleted:100644:{owned_oid}",
+                }))
+
+            abbreviated = anchor_policy.replace(deletion_base_commit,
+                                                deletion_base_commit[:12])
+            (root / policy_path).write_text(abbreviated, encoding="utf-8")
+            subprocess.run(["git", "add", policy_path], cwd=root, check=True)
+            noncanonical = run("check-license-inventory", CheckContext(root, 10))
+            self.assertEqual(noncanonical.status, "FAIL")
+            self.assertIn("deletion base commit is not canonical",
+                          noncanonical.failure_reason or "")
+
+            missing = anchor_policy.replace(deletion_base_commit, "f" * 40)
+            (root / policy_path).write_text(missing, encoding="utf-8")
+            subprocess.run(["git", "add", policy_path], cwd=root, check=True)
+            invalid = run("check-license-inventory", CheckContext(root, 10))
+            self.assertEqual(invalid.status, "FAIL")
+            self.assertIn("deletion base commit is invalid", invalid.failure_reason or "")
+
+            descendant = subprocess.run([
+                "git", "-c", "user.name=Zero Test", "-c", "user.email=zero@example.invalid",
+                "commit-tree", "HEAD^{tree}", "-p", "HEAD", "-m", "descendant base"],
+                cwd=root, check=True, text=True, stdout=subprocess.PIPE).stdout.strip()
+            unrelated = anchor_policy.replace(deletion_base_commit, descendant)
+            (root / policy_path).write_text(unrelated, encoding="utf-8")
+            subprocess.run(["git", "add", policy_path], cwd=root, check=True)
+            not_ancestor = run("check-license-inventory", CheckContext(root, 10))
+            self.assertEqual(not_ancestor.status, "FAIL")
+            self.assertIn("deletion base commit is not an ancestor of HEAD",
+                          not_ancestor.failure_reason or "")
+
+            (root / policy_path).write_text(anchor_policy, encoding="utf-8")
+            subprocess.run(["git", "add", policy_path], cwd=root, check=True)
+            subprocess.run(["git", "replace", "HEAD", deletion_base_commit], cwd=root, check=True)
+            replaced = run("check-license-inventory", CheckContext(root, 10))
+            self.assertEqual(replaced.status, "FAIL")
+            self.assertIn("index anchor has active replace refs", replaced.failure_reason or "")
+            subprocess.run(["git", "replace", "-d", "HEAD"], cwd=root, check=True)
 
             (root / "evidence.txt").write_text("worktree divergence\n", encoding="utf-8")
             divergent = run("check-license-inventory", CheckContext(root, 10))

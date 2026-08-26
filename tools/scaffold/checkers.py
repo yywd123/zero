@@ -1419,6 +1419,10 @@ def _license_inventory(context: CheckContext) -> CheckResult:
     snapshot_semantics = policy.get("snapshot_semantics")
     if snapshot_semantics not in {"working-tree-candidate", "index-anchor"}:
         violations.append("license inventory snapshot semantics mismatch")
+    deletion_base_commit = policy.get("deletion_base_commit")
+    if snapshot_semantics == "index-anchor" \
+            and (not isinstance(deletion_base_commit, str) or not deletion_base_commit):
+        violations.append("index anchor deletion base commit is missing")
     evidence = policy.get("evidence")
     if not isinstance(evidence, dict):
         evidence = {}
@@ -1444,12 +1448,25 @@ def _license_inventory(context: CheckContext) -> CheckResult:
             stdout=subprocess.PIPE, stderr=subprocess.PIPE, check=False,
             timeout=context.timeout_seconds,
         )
+        deletion_base_oid = subprocess.run(
+            ["git", "--no-replace-objects", "rev-parse", "--verify",
+             f"{deletion_base_commit}^{{commit}}"], cwd=context.root,
+            stdout=subprocess.PIPE, stderr=subprocess.PIPE, check=False,
+            timeout=context.timeout_seconds,
+        ) if isinstance(deletion_base_commit, str) and deletion_base_commit else None
         head = subprocess.run(
             ["git", "--no-replace-objects", "ls-tree", "-r", "-z",
-             head_oid.stdout.strip()],
+             deletion_base_oid.stdout.strip() if deletion_base_oid is not None
+             and deletion_base_oid.returncode == 0 else head_oid.stdout.strip()],
             cwd=context.root, stdout=subprocess.PIPE, stderr=subprocess.PIPE,
             check=False, timeout=context.timeout_seconds,
         )
+        deletion_base_ancestor = subprocess.run(
+            ["git", "--no-replace-objects", "merge-base", "--is-ancestor",
+             deletion_base_oid.stdout.strip(), head_oid.stdout.strip()], cwd=context.root,
+            stdout=subprocess.PIPE, stderr=subprocess.PIPE, check=False,
+            timeout=context.timeout_seconds,
+        ) if deletion_base_oid is not None and deletion_base_oid.returncode == 0 else None
         index_flags = subprocess.run(
             ["git", "ls-files", "-v", "-z"], cwd=context.root,
             stdout=subprocess.PIPE, stderr=subprocess.PIPE, check=False,
@@ -1460,15 +1477,30 @@ def _license_inventory(context: CheckContext) -> CheckResult:
             stdout=subprocess.PIPE, stderr=subprocess.PIPE, check=False,
             timeout=context.timeout_seconds,
         )
+        replace_refs = subprocess.run(
+            ["git", "--no-replace-objects", "for-each-ref", "--format=%(refname):%(objectname)",
+             "refs/replace"], cwd=context.root,
+            stdout=subprocess.PIPE, stderr=subprocess.PIPE, check=False,
+            timeout=context.timeout_seconds,
+        )
     except (OSError, subprocess.TimeoutExpired) as error:
         return CheckResult("check-license-inventory", "ERROR", {}, str(error))
     if tracked.returncode != 0 or untracked.returncode != 0 or head_oid.returncode != 0 \
             or head.returncode != 0 or index_flags.returncode != 0 \
-            or unstaged.returncode not in {0, 1}:
+            or unstaged.returncode not in {0, 1} or replace_refs.returncode != 0:
         return CheckResult("check-license-inventory", "ERROR", {},
                            (tracked.stderr + untracked.stderr + head_oid.stderr + head.stderr
-                            + index_flags.stderr + unstaged.stderr).decode(
+                             + index_flags.stderr + unstaged.stderr + replace_refs.stderr).decode(
                                "utf-8", errors="replace").strip())
+    if snapshot_semantics == "index-anchor":
+        if deletion_base_oid is None or deletion_base_oid.returncode != 0:
+            violations.append("index anchor deletion base commit is invalid")
+        elif deletion_base_oid.stdout.strip().decode("ascii") != deletion_base_commit:
+            violations.append("index anchor deletion base commit is not canonical")
+        if deletion_base_ancestor is None or deletion_base_ancestor.returncode != 0:
+            violations.append("index anchor deletion base commit is not an ancestor of HEAD")
+        if replace_refs.stdout:
+            violations.append("index anchor has active replace refs")
     identities: dict[str, str] = {}
     try:
         staged_entries: dict[str, tuple[str, str]] = {}
@@ -1676,7 +1708,9 @@ def _license_inventory(context: CheckContext) -> CheckResult:
             )
             final_head = subprocess.run(
                 ["git", "--no-replace-objects", "ls-tree", "-r", "-z",
-                 head_oid.stdout.strip()], cwd=context.root,
+                 deletion_base_oid.stdout.strip() if deletion_base_oid is not None
+                 and deletion_base_oid.returncode == 0 else head_oid.stdout.strip()],
+                cwd=context.root,
                 stdout=subprocess.PIPE, stderr=subprocess.PIPE, check=False,
                 timeout=context.timeout_seconds,
             )
@@ -1700,16 +1734,24 @@ def _license_inventory(context: CheckContext) -> CheckResult:
                 stdout=subprocess.PIPE, stderr=subprocess.PIPE, check=False,
                 timeout=context.timeout_seconds,
             )
+            final_replace_refs = subprocess.run(
+                ["git", "--no-replace-objects", "for-each-ref",
+                 "--format=%(refname):%(objectname)", "refs/replace"], cwd=context.root,
+                stdout=subprocess.PIPE, stderr=subprocess.PIPE, check=False,
+                timeout=context.timeout_seconds,
+            )
         except (OSError, subprocess.TimeoutExpired) as error:
             return CheckResult("check-license-inventory", "ERROR", {}, str(error))
         if final_tracked.returncode != 0 or final_head.returncode != 0 \
                 or final_head_oid.returncode != 0 or final_index_flags.returncode != 0 \
-                or final_untracked.returncode != 0 or final_unstaged.returncode not in {0, 1}:
+                or final_untracked.returncode != 0 or final_unstaged.returncode not in {0, 1} \
+                or final_replace_refs.returncode != 0:
             return CheckResult("check-license-inventory", "ERROR", {},
                                "could not revalidate index anchor snapshot")
         if final_tracked.stdout != tracked.stdout or final_head.stdout != head.stdout \
                 or final_head_oid.stdout != head_oid.stdout \
-                or final_index_flags.stdout != index_flags.stdout:
+                or final_index_flags.stdout != index_flags.stdout \
+                or final_replace_refs.stdout != replace_refs.stdout:
             violations.append("index anchor snapshot changed during validation")
         if final_untracked.stdout or final_unstaged.returncode == 1:
             violations.append("index anchor worktree changed during validation")
