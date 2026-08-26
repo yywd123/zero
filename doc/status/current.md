@@ -89,11 +89,18 @@
 - Integration harness按production module拆分suite，runner使用backend-neutral contract；QEMU `isa-debug-exit`只是当前completion backend，
   不代表simulator、hosted或真实硬件支持。
 - Guest关键等待的absolute deadline尚未完成全量审计；global guest watchdog保持deferred，不能用于掩盖缺失的局部deadline。
-- `third-party/ovmf/`中的两个平行artifact、receipt及license bundle是当前dirty-tree迁移候选；现有receipt仍携带baseline/forward旧role，
-  `scaffold.toml` default选择202502并另有202608验证profile。它们已经通过本地QEMU观测，
-  但新文件、旧blob删除和全部路径引用尚未形成Git commit closure，因此不是release证据。
+- `third-party/ovmf/`中的两个平行artifact、receipt及license bundle已经进入当前Git闭包；现有receipt仍携带baseline/forward旧role，
+  `scaffold.toml` default选择202502并另有202608验证profile。既有本地QEMU观测只属于未绑定支持性证据，不是release证据。
 - OVMF peer-version contract已确认，但实现仍是旧`check-third-party-receipts`通用schema和baseline/forward role。当前PASS不能解释为新contract
   已实施；仍须原子换代为`check-ovmf-receipts`和`zero.ovmf-receipt.v1`，删除artifact role，并由default/profile/Distribution Manifest显式选择。
+- 2026-08-26至27使用官方`edk2-stable202502` commit archive和构建所需submodule源码执行两处独立RELEASE X64/4 MiB构建；仓库artifact hash为
+  `14a5ce424e365ff0601a4e8fdfedc3a571ca553fafd58f874b283ee4fe35f458`，两处本地输出分别为
+  `5ab91cd276ab093c67d90c73eb21a66d1b1f399ed8a0ef4258b788a40a6ef556`和
+  `6853ad4dd6e27cec4157c0ddad847761cad6da109e286ceb2e06b9b64574d355`。未持久化本地观测显示同一路径`cleanall`后重建保持后者不变；两处workspace输出不同，
+  且都不能重建仓库artifact。当前receipt未固定Binutils、完整GCC package/LTO、BaseTools executable及workspace identity，这些tool closure缺口尚未通过
+  受控矩阵逐项归因。因此202502只能保持provenance/reproducibility incomplete；不得选择任一本地输出替换blob后宣称L1或release闭合。
+- `zero.ovmf-receipt.v1`的canonical owner、candidate/release snapshot、evidence依赖和identity形状已在`doc/roadmap/distribution.md`形成
+  `PROPOSED`第一阶段草案；依赖typed evidence schema、精确projection和测试向量仍待第二阶段补齐，维护者确认前不得实现该schema identity或旧checker原子换代。
 - Required `check-public-headers`当前仍按原始include字符串判断domain、从compiler basename选择ambient C++ driver，且subprocess未共享
   单一checker budget；当前PASS不能证明规范化路径隔离、配对tool identity或timeout终态。
 - `scaffold.build-result.v1`当前只发布`PASS/FAIL`并使用`validations`字段，validation timeout折叠为`FAIL`；统一transaction result schema及

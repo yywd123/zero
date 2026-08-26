@@ -221,8 +221,9 @@ Required set和Scaffold绑定固定为：
 - `[runtime].ovmf_path`只拥有当前default选择，现值为`edk2-stable202502`；default不创建更高artifact等级、promotion权或未来release承诺。
 - 任一Debug、verification或release profile选中的OVMF都必须由有效receipt拥有；profile继承环、未知artifact或无法解析的binding fail closed。
 - 每个release profile必须显式声明exact `ovmf_path`，不得从`[runtime].ovmf_path`继承或回退；host-only profile不得声明无消费效果的`ovmf_path`。
-- 每次Distribution Release Manifest按exact artifact identity决定该次发行包含哪些OVMF版本。未被manifest选择的版本可以保留为验证输入，但不自动
-  进入release acceptance、source archive、NOTICE或SBOM；被选择的每个版本都必须独立完成linked-binary closure及全部合规证据，不能借default身份复用。
+- 每次发行的exact System ArtifactSet graph拥有runtime OVMF membership和artifact选择；Distribution Release Manifest只为其中每个firmware node绑定唯一
+  provenance edge及合规闭包，不另行选择版本。未进入System ArtifactSet的仓库版本可以保留为验证输入，但不自动进入release acceptance、source archive、
+  NOTICE或SBOM；进入System ArtifactSet的每个版本都必须独立完成linked-binary closure及全部合规证据，不能借default身份复用。
 - Verification只允许`evidence_grade = "unbound-local-observation"`，不能用`status = "pass"`把dirty/local观测提升为release evidence。
 
 该Gate枚举`third-party/ovmf/`的封闭直接子目录集合，要求每个版本目录恰有一个receipt和一个声明artifact，并拒绝orphan artifact/receipt；它不解释其他
@@ -245,6 +246,188 @@ runtime-to-release fallback及host dead selection；在同一换代中删除旧c
 archive、build recipe/tool identity、NOTICE和SPDX SBOM逐member coverage。Gate从实际member和coverage edge重新派生状态并拒绝自述错配；补齐coverage发布
 新的receipt identity，历史identity不改写。Distribution Release Manifest只引用`release-complete` exact receipt identity；当前`ProductionArtifactSet`路径
 不能冒充KARCH-012 Distribution Release Manifest已实现。
+
+#### OVMF Receipt V1编码与identity候选
+
+状态：`PROPOSED; MAINTAINER CONFIRMATION REQUIRED BEFORE IMPLEMENTATION`
+
+本候选第一阶段只确认已确认OVMF-specific contract的canonical owner、证据依赖、candidate/release snapshot边界和content identity形状，不改变
+peer-version、profile选择、发行owner或许可证职责。精确字段类型、依赖typed evidence schema、canonical projection和测试向量仍属于第二阶段输入；
+确认前不得以`zero.ovmf-receipt.v1`写入receipt、修改checker或生成可由Distribution Release Manifest消费的identity。本文中的`V1`均为
+repository-internal实验schema token，不建立stable ABI、wire protocol或外部兼容基线；编码变化使用新token只用于隔离content identity。
+
+##### 第一阶段确认集合
+
+本轮只请求确认以下职责和失败边界；后续“第二阶段工作草案”不在本轮确认范围内：
+
+- `zero.ovmf-receipt.v1`是每个OVMF版本唯一Firmware Provenance Record owner；source archive、build evidence、tool manifest和Scaffold result只提供
+  被receipt验证并纳入identity的typed evidence，不建立第二份firmware source/artifact事实源。
+- Candidate/repository检查从固定Git index objects形成候选identity；release只从同一clean committed tree形成identity和immutable artifact输入。
+  Distribution Release Manifest另绑定同一release transaction的typed validation witness，证明clean commit/tree、release-mode checker result、receipt identity
+  及immutable artifact capture一致；witness只拥有admissibility observation，不成为provenance owner。
+- Receipt声明的submodule集合必须与构建实际使用的递归initialized submodule closure精确相等；遗漏、额外、未声明gitlink或commit/tree错配均fail closed。
+  Source archive必须与receipt声明的exact upstream commit tree及该完整submodule closure逐entry等价，初版不允许排除source tree entry。Archive compression、
+  metadata normalization和不改变source blob集合的容器表示留到第二阶段。
+- Evidence依赖DAG固定为：source archive先证明source components，source components与ordered patches共同进入build evidence；build recipe和完整tool runtime
+  closure也进入同一build evidence；build evidence成功且至少两个clean action output共同等于artifact后才能证明artifact reproduction；linked components、
+  source components、ordered patches和artifact共同进入license coverage；NOTICE和SBOM分别独立闭合。任一上游predicate失败时全部下游predicate fail closed，
+  patch coverage失败也必须使license coverage失败，不存在UNKNOWN或
+  真空成功。
+- Distribution firmware provenance edge必须绑定exact System ArtifactSet identity及其中的exact firmware node identity，并绑定唯一receipt、member inventory、
+  release validation witness及exact artifact identity；Distribution Manifest不得另行选择runtime OVMF版本。
+
+##### 第二阶段工作草案（不属于本轮确认）
+
+##### TOML语义模型
+
+每个版本目录中的`receipt.toml`只允许下列顶层key/table。除明确标为conditional的字段外全部required；array/table即使为空也必须显式存在，
+duplicate、unknown、类型错误、非法空值或缺required字段直接失败。SHA-256及其他content identity统一为64字符小写hex，Git commit为40字符小写hex，
+日期统一为`YYYY-MM-DD`：
+
+```text
+schema = "zero.ovmf-receipt.v1"
+name = "edk2-ovmf"
+version = <直接版本目录名>
+
+[upstream]
+repository, tag, commit, checkout_command, submodule_command, submodule_scope,
+archive_path, license_component
+
+[artifact]
+member
+
+[[submodules]]
+path, repository, commit, archive_path, license_component
+
+[[members]]
+path, kind, role, bytes, sha256, realpath
+
+[[license_components]]
+id, expression, selected, source, source_paths, members, applicability
+
+[[notices]]
+id, source, member
+
+[[observations]]
+id, profile, record_kind, evidence_grade, observed_at, environment, scope,
+result_member, result_schema, result_identity, repository_content_identity, artifact_sha256
+
+[coverage]
+state, missing, patch_members, linked_component_inventory_member, source_archive_member,
+build_recipe_member, tool_manifest_member, build_evidence_member,
+notice_member, sbom_member
+```
+
+`upstream.archive_path`及每个`submodules.archive_path`是其在同一deterministic source archive中的规范相对根；仅当
+`coverage.source_archive_member`存在时required，否则禁止。一个source archive可以聚合主树及全部submodule，但每个archive内路径只能由一个source component拥有。
+`selected`只在`expression`含`OR`时required，否则禁止。
+
+`observations.id`是receipt内唯一ASCII token。`observations.record_kind`是`context-only | observed`：前者禁止`observed_at`及全部`result_*`、
+`repository_content_identity`、`artifact_sha256`字段；后者要求这些字段全部存在，`result_member`指向role为`supporting-evidence`的持久typed Scaffold
+result，并由checker验证result schema/identity、repository content identity和实际使用的OVMF hash。`evidence_grade`固定为
+`unbound-local-observation`。`observed`记录的profile、resolved mode/configuration、attempt/result identity、artifact path/hash、repository identity、
+result-owned date/environment/scope必须由被引用result projection逐字段派生并相等；result不能证明的自由说明只能放入明确不参与coverage的context字段。
+任何outcome、`status`、`resolved_failure`、`resolution`或`SKIP`字段均不在schema内。
+
+`members.kind`是`file | symlink`；`members.role`是封闭枚举`artifact | source-archive | source-patch | build-recipe | tool-manifest |
+build-evidence | license | notice | sbom | supporting-evidence`。每个member只有一个role；`artifact.member`
+必须唯一指向role为`artifact`且basename为`OVMF_CODE_4M.fd`的member。
+
+`upstream`及每个实际初始化submodule的source/license coverage由archive内路径和`license_component`唯一绑定；未初始化submodule不进入
+`submodules`。`coverage.patch_members`是按实际应用顺序保存的source-patch member array，空array明确表示无本地patch。一个source archive可以拥有多个
+互不重叠的archive内component path；同一member被不同artifact/patch/license/NOTICE/SBOM owner重复认领时失败。
+
+`coverage.missing`是下列closed token的无重复集合：`linked-components`、`source-archive`、`source-components`、`patch-closure`、
+`build-recipe`、`tool-runtime-closure`、`build-evidence`、`artifact-reproduction`、`license-coverage`、`notice`、`sbom`。Checker逐项验证对应predicate，
+并要求`missing`与所有失败predicate的token集合精确相等；输入顺序可以任意，projection前按ASCII token排序。
+
+`coverage.state`是`audit-incomplete | release-complete`。`audit-incomplete`可以保留任意已经验证的edge，包括全部`*_member`，但必须至少有一个
+missing token；`release-complete`要求`missing`为空、全部edge和predicate闭合。存在文件或自述hash不构成predicate成功：linked inventory、source archive、
+recipe、tool manifest、build evidence、NOTICE和SBOM都必须解析各自typed schema并与receipt member identity一致；source/submodule/archive path、patch顺序、
+license及NOTICE必须全覆盖。Checker从实际member和edge重新派生状态，自述与派生结果不一致直接失败。
+
+Predicate与token的唯一映射为：对应coverage edge缺失、typed record解析失败或member identity错配时，分别产生`linked-components`、`source-archive`、
+`build-recipe`、`tool-runtime-closure`、`build-evidence`、`notice`或`sbom`；主树/submodule commit、archive path或component owner不全产生
+`source-components`；build evidence中的ordered patch set与`coverage.patch_members`不等产生`patch-closure`；任一action result不成功、request identity不等或
+输出不等于artifact产生`artifact-reproduction`；任一source/artifact/bundled component没有唯一适用license owner产生`license-coverage`。Coverage edge在
+`audit-incomplete`中均为conditional且可以独立存在，在`release-complete`中全部required。
+
+所有predicate都是fail-closed二值判断，不允许UNKNOWN或因前置缺失而真空成功；依赖edge缺失、无法解析或上游predicate失败时，所有依赖predicate也失败并
+进入`missing`。因此缺`build_evidence_member`至少同时产生`build-evidence`和`artifact-reproduction`，缺source archive至少同时产生
+`source-archive`、`source-components`、`patch-closure`、`build-evidence`和`artifact-reproduction`。
+
+`build_evidence_member`指向后续第二阶段冻结的`zero.ovmf-build-evidence.v1` canonical JSON evidence。它不是第二个firmware provenance owner；
+`zero.ovmf-receipt.v1`仍是唯一canonical OVMF Firmware Provenance Record，并把已验证evidence identity及其派生关系纳入receipt identity。Evidence必须绑定
+source archive、ordered patch members、build recipe、
+tool manifest、规范workspace root、完整argv/environment/stdin/umask/clock/network policy、parallelism、每个action的输入输出DAG及至少两个clean action result。
+每个action result绑定相同request identity、完整tool/runtime closure和exact output length/hash；只有两个结果均为`success`且输出都等于
+`artifact.member`时，`artifact-reproduction` predicate才成立。Tool manifest必须递归绑定compiler driver、subprogram、LTO plugin、assembler、linker、
+BaseTools、interpreter、dynamic loader、shared library、sysroot、specs和builtin header等实际exec/read closure；未观测或无法封闭的ambient input使
+`tool-runtime-closure`失败。Receipt不得复制第二份action outcome，只验证evidence与自身source/artifact/coverage edge逐字段相等。
+
+Deterministic source archive evidence必须从禁用replace object后的exact upstream commit tree及receipt列出的initialized submodule commit tree递归派生，
+逐路径绑定type、mode和blob bytes；主树gitlink只可由同path的声明submodule tree展开。缺失、额外、重叠、未声明gitlink或commit/tree错配失败。初版禁止
+排除tree entry；archive metadata normalization和容器表示不得改变source blob集合，精确编码由第二阶段冻结。
+
+##### Snapshot与member identity
+
+Candidate/repository模式以单次捕获的Git index object snapshot为identity byte source；release模式只接受clean committed `HEAD` tree，并要求index与HEAD tree
+完全相等、working tree及untracked/ignored集合为空。两种模式都不把可变working-tree pathname冒充identity source。Checker在禁用replace object的受控Git
+环境中固定起始`HEAD`、index checksum及`git ls-files --stage -z -- third-party/ovmf/`结果，随后只从对应Git object读取`receipt.toml`及member bytes；结束前
+重新读取HEAD、index checksum和entry集合，任一变化直接失败。
+
+Working-tree cleanliness是独立admissibility witness，不是identity byte source：受控枚举必须前后复核version目录下全部tracked、untracked和ignored pathname，
+并拒绝unstaged divergence、intent-to-add、skip-worktree、assume-unchanged、gitlink、conflict stage、权限/枚举错误或非`100644 | 100755 | 120000`
+mode。Release consumer必须从同一已验证commit tree捕获artifact bytes到其immutable transaction input，不能验证receipt后再从可变working-tree path重新读取。
+
+除`receipt.toml`自身外，version目录index前缀下全部regular blob和symlink blob必须恰好出现一次；目录由path prefix派生而不成为member。Git object缺失、
+类型错误或读取失败直接失败。由于identity建立在Git object而非filesystem inode上，hardlink和外部pathname alias不参与snapshot模型，也不能改变已捕获bytes。
+
+- `path`使用ASCII POSIX相对路径，禁止空component、`.`、`..`、反斜线、NUL、absolute path及非最短拼写；长度上限512 bytes，目录深度上限32。
+- regular file的`bytes`和`sha256`覆盖Git blob exact bytes，`realpath == path`。
+- symlink的`bytes`和`sha256`覆盖mode `120000` Git blob中的exact link payload bytes，不跟随host filesystem。Payload必须是1..512 bytes的ASCII POSIX
+  相对路径，拒绝NUL、反斜线、absolute path、空component和超深度；从symlink所在parent目录开始解析，`.`按无操作规范化，`..`逐component回退但不得
+  越出version root。`realpath`绑定在同一
+  index graph中解析后的最短规范相对target；escape、cycle、超过32次symlink解析或target不是已声明regular-file member均失败。
+  Target内容由其自身member identity另行绑定。
+- 单个member上限1 GiB，单版本最多4096个member且总regular-file bytes上限4 GiB；超限先失败，不进行部分identity发布。
+
+##### Canonical serialization
+
+Identity输入不是原始TOML bytes，而是成功解析、完成默认禁止检查并按schema投影后的语义对象。Canonical serialization使用RFC 8785 JSON
+Canonicalization Scheme的exact UTF-8 bytes，不附加换行；数据模型只允许object、array、string、boolean及`0..2^53-1`整数，禁止float和null。
+所有路径、schema token、hash、commit、role、license expression及identity字段必须为ASCII；free-text observation字段允许Unicode scalar value，
+禁止lone surrogate。
+
+所有语义为set的array先按下列ASCII key排序并拒绝重复：`members/submodules`按`path`，
+`license_components/notices/observations`按`id`，`coverage.missing`按token；`license_components.source_paths`和`.members`分别按path排序。
+`coverage.patch_members`是唯一保留声明顺序的array。其他array是否为set必须由其typed member schema明确，不得由checker猜测可交换性。
+
+Member inventory projection固定为：
+
+```text
+{"schema":"zero.ovmf-member-inventory.v1","version":<version>,"members":<排序后的完整member records>}
+```
+
+`member_inventory_identity = lowercase-hex(SHA-256(ASCII("zero.ovmf-member-inventory.v1") || 0x00 || JCS(projection)))`。Receipt projection包含上述除原始
+`members` array外的全部语义字段，并新增计算所得`member_inventory_identity`；receipt不保存自述identity字段，也不hash `receipt.toml`自身。
+Conditional字段不存在时从projection省略，required空array/map按空值保留；不得用空字符串代替缺失字段。
+`receipt_identity = lowercase-hex(SHA-256(ASCII("zero.ovmf-receipt.v1") || 0x00 || JCS(receipt projection)))`。Checker result发布两个identity、
+artifact member path/length/hash及完整version目录相对路径。第二阶段确认前必须附一份完整TOML、两个projection的exact JCS bytes和预期digest测试向量。
+未来Distribution Release Manifest的firmware provenance edge必须同时绑定所引用`System ArtifactSet identity`、其中exact firmware node/member identity、
+封闭firmware role、artifact length/hash、artifact member path、`member_inventory_identity`、`receipt_identity`及同一release transaction的typed
+validation witness identity；每个System firmware节点必须恰有一个匹配provenance edge，consumer重新验证两个projection、clean committed tree witness、
+`release-complete`派生状态及exact immutable artifact equality。路径只用于定位，Manifest不得另行选择runtime版本。
+
+##### Required反例与迁移边界
+
+实现Gate至少覆盖TOML空白/comment/table顺序不改变identity、任一语义字段或member path/content/link payload变化改变对应identity、枚举顺序不影响root、
+unknown/orphan/overlap、symlink escape/dangling/cycle、index/HEAD race、untracked/unstaged/hidden-index state、容量边界、旧schema/checker拒绝、host dead
+selection、release fallback、伪造或错配build result、相同source不同artifact及`audit-incomplete`进入release失败。还必须证明已闭合edge可以在
+`audit-incomplete`中保留，且两个clean action result未共同匹配artifact时不能派生`release-complete`。
+
+原子迁移必须同步两份receipt、checker ID/schema、Scaffold config、release显式选择、release fail-closed consumer、测试和文档；不保留旧alias。
+现有OVMF artifact在新recipe下bit-for-bit复验失败时只能登记为`audit-incomplete`，不得通过替换hash或选择另一次本地输出伪造来源闭合。
 
 ### Zero许可证政策
 
