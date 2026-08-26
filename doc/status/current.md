@@ -101,11 +101,12 @@
 - 静态语义分析路线仍为`PROPOSED`：LSP只用于交互xref，正式Gate候选消费BuildResult绑定的canonical semantic manifest并使用受控Clang
   semantic checker；`compile_commands.json`只作为同一sealed snapshot的派生开发视图，Sparse和Coccinelle只在真实规则证明需要时接入。
 - 根`LICENSE`仍为MIT，尚未批量修改SPDX。维护者已完成许可证L0确认；dirty-tree L1 inventory candidate由
-  `compliance/license-inventory.toml`和required `check-license-inventory`拥有，当前封闭639个parent-repository index/non-ignored-untracked路径，包含29个
-  tracked deletion：566个`ZERO_GPL_OWNED`、8个`ZERO_MIT_PUBLIC`、35个`THIRD_PARTY_UPSTREAM`、19个`GENERATED_OR_DERIVED`、
-  4个`BINARY_OR_DATA_PROVENANCE_REQUIRED`及7个`COMPLIANCE_METADATA`，排序路径集合digest为
+  `compliance/license-inventory.toml`和required `check-license-inventory`拥有，当前封闭639个parent-repository index/non-ignored-untracked路径，包含30个
+  tracked deletion；删除无仓库消费者的`.vscode/c_cpp_properties.json`后，分类为557个`ZERO_GPL_OWNED`、8个`ZERO_MIT_PUBLIC`、
+  35个`THIRD_PARTY_UPSTREAM`、19个`GENERATED_OR_DERIVED`、4个`BINARY_OR_DATA_PROVENANCE_REQUIRED`、7个`COMPLIANCE_METADATA`及
+  9个`RETIRED_NOT_DISTRIBUTED`，排序路径集合digest为
   `9c5cdf8c49f4491867babbf121d9b2bce82a58af0c9d54808d712a798c18a846`。第三方、derived和binary规则另绑定当前内容或Git object identity。
-  当前policy已选择`index-anchor`，以显式`deletion_base_commit`保留29个已提交删除的历史object，并按index object重冻结当前identity；checker拒绝
+  当前policy已选择`index-anchor`，以显式`deletion_base_commit`保留30个删除历史object，并按index object重冻结当前identity；checker拒绝
   base非当前HEAD祖先、untracked、unstaged divergence、隐藏index flags、replace refs及起止HEAD/base/index变化，当前639路径已形成持久Git审计锚点。
   该事实不等于L1 provenance closure完成；OVMF/source/archive等剩余来源证据闭合前
   仍不得进入L2/L3；

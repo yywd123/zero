@@ -70,10 +70,12 @@ receipt。以上只规定closure顺序；只有维护者明确授权后才stage�
 - L0以KARCH-012确认的Kernel ABI、component SDK、package-private实现和third-party artifact技术owner为输入，另行冻结license domain；同仓不合并license或
   production closure，当前混合service header按实际内容审计而不是按未来目标路径猜测。
 - L1 index anchor已由`compliance/license-inventory.toml`和required `check-license-inventory`封闭显式`deletion_base_commit`与index并集的639个
-  parent路径，包含29个deletion tombstone；base固定为提交前`HEAD`且必须是当前`HEAD`祖先，逐规则count/digest及第三方/gitlink/derived/binary index
+  parent路径；删除无消费者的`.vscode/c_cpp_properties.json`后包含30个deletion tombstone。base固定为提交前`HEAD`且必须是当前`HEAD`祖先，逐规则
+  count/digest及第三方/gitlink/derived/binary/retired index
   identity拒绝新增、删除、overlap、来源变化和fallback静默吸收，
-  当前分类计数为566/8/35/19/4/7。下一停止点是继续核对binary/image、fixture、archive及逐artifact provenance；Git author identity不能单独证明
-  重许可权。初始anchor已持久化为commit `b5ced33`；提交后复核发现原实现隐式使用当前`HEAD`导致tombstone集合消失，后续修复以显式base恢复可复现语义。
+  当前分类计数为557/8/35/19/4/7/9（最后一项为`RETIRED_NOT_DISTRIBUTED`）。活跃非OVMF树已确认没有tracked binary、image、archive或独立fixture；
+  uACPI nested ACPICA CI archive明确排除在Zero production source archive之外。下一停止点是逐artifact OVMF provenance和L2闭包；Git author identity不能单独证明
+  重许可权。初始anchor已持久化为commit `b5ced33`，显式base修复位于`e2528b0`。
 - L2闭包：准备license texts、实际NOTICE、SPDX SBOM、deterministic source archive、适用的附加source offer、public-header exact-allowlist Gate和
   third-party attribution；`reuse`当前不可用，
   若采用必须先冻结tool version/取得方式/identity，否则使用范围更小且有反例的repository checker。

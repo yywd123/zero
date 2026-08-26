@@ -114,6 +114,11 @@ include/zero/experimental/device.h
 
 生成全tracked-file inventory，核对Git历史、submodule、vendored source、binary/data/image和非Git来源；逐项记录copyright、provenance和
 `relicense_authority`。所有unknown或未授权表达先关闭，不修改SPDX。
+当前文件审计另确认：非OVMF活跃树不存在tracked binary、image、archive或独立fixture payload；无仓库消费者且来源职责不明确的
+`.vscode/c_cpp_properties.json`已删除。删除对象不再按目标项目许可证分类，而进入`RETIRED_NOT_DISTRIBUTED`并绑定base object identity；该分类只证明
+不进入当前分发，不推断历史重许可权。uACPI父仓只拥有exact gitlink identity，不能把子模块中的ACPICA再打包CI二进制继承为MIT；Zero后续production
+source archive只纳入实际构建所需的uACPI source/header和上游license，不纳入`.github/`、测试fixture或该nested archive。若未来分发完整子模块，必须先为
+ACPICA archive建立独立来源、成员、license和notice闭包。
 Required checker的`working-tree-candidate`只证明当前dirty工作树及index deletion tombstone，不是可提交锚点。形成稳定锚点时必须切换为
 `index-anchor`：路径集合取显式`deletion_base_commit`与index并集，index拥有当前对象，base独占路径作为deletion tombstone；首次形成anchor时base是
 提交前`HEAD`，持久化后仍绑定同一不可变commit且必须是当前`HEAD`祖先；任一non-ignored untracked路径或

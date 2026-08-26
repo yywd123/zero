@@ -1366,7 +1366,7 @@ def _license_inventory(context: CheckContext) -> CheckResult:
     classes = {
         "ZERO_GPL_OWNED", "ZERO_MIT_PUBLIC", "THIRD_PARTY_UPSTREAM",
         "GENERATED_OR_DERIVED", "BINARY_OR_DATA_PROVENANCE_REQUIRED",
-        "COMPLIANCE_METADATA",
+        "COMPLIANCE_METADATA", "RETIRED_NOT_DISTRIBUTED",
     }
     required_evidence = {
         "git_origin", "copyright_holder", "current_license_expression",
@@ -1680,7 +1680,8 @@ def _license_inventory(context: CheckContext) -> CheckResult:
             violations.append(f"rule {rule_id} path digest changed: {actual_digest}")
         expected_identity_digest = rule.get("expected_identity_digest")
         if rule.get("class") in {"THIRD_PARTY_UPSTREAM", "GENERATED_OR_DERIVED",
-                                 "BINARY_OR_DATA_PROVENANCE_REQUIRED"}:
+                                 "BINARY_OR_DATA_PROVENANCE_REQUIRED",
+                                 "RETIRED_NOT_DISTRIBUTED"}:
             if expected_identity_digest != actual_identity_digest:
                 violations.append(
                     f"rule {rule_id} content identity changed: {actual_identity_digest}")
