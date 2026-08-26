@@ -119,7 +119,7 @@ build_distribution_role = "retired snapshot or derived artifact"
 relicense_authority = "not inferred; deletion prevents current distribution"
 evidence = "doc/status/current_todo.md audit-anchor deletion rule"
 supporting_paths = ["doc/status/current_todo.md"]
-supporting_digest = "124b1e269d442518b42c3a8e5f6ffecd7a9b7d57095d1adc1b2fefafe1465aba"
+supporting_digest = "fb52745bef691b5c0b94f79885cdf7a7cecfb3bcac958cfc8a22fb54dfe5930d"
 
 [evidence.retired-project]
 git_origin = "historical Zero paths retained only through the immutable deletion base commit"
@@ -132,7 +132,7 @@ build_distribution_role = "none; retained only as an audit tombstone"
 relicense_authority = "not inferred; deletion prevents current distribution"
 evidence = "doc/engineering/license-migration.md retired-path closure"
 supporting_paths = ["doc/engineering/license-migration.md", "doc/status/current_todo.md"]
-supporting_digest = "8c6298a0fcc2947d131f1502e76f9beaaccca82e7977b1556c9743c7f3a5682d"
+supporting_digest = "ca33d22ff46dc6974d968b1b5f6fec46a54b4afc447a9bbb8dd1afef7e363b35"
 
 [[rules]]
 id = "zero-mit-public"

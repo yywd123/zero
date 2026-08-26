@@ -100,7 +100,8 @@
   且都不能重建仓库artifact。当前receipt未固定Binutils、完整GCC package/LTO、BaseTools executable及workspace identity，这些tool closure缺口尚未通过
   受控矩阵逐项归因。因此202502只能保持provenance/reproducibility incomplete；不得选择任一本地输出替换blob后宣称L1或release闭合。
 - `zero.ovmf-receipt.v1`的canonical owner、candidate/release snapshot、evidence依赖和identity形状已在`doc/roadmap/distribution.md`形成
-  `PROPOSED`第一阶段草案；依赖typed evidence schema、精确projection和测试向量仍待第二阶段补齐，维护者确认前不得实现该schema identity或旧checker原子换代。
+  `PROPOSED`候选；维护者已于2026-08-27确认第一阶段五项职责和失败边界，依赖typed evidence schema、精确projection和测试向量仍待第二阶段补齐并确认，
+  第二阶段确认前不得实现该schema identity或旧checker原子换代。
 - Required `check-public-headers`当前仍按原始include字符串判断domain、从compiler basename选择ambient C++ driver，且subprocess未共享
   单一checker budget；当前PASS不能证明规范化路径隔离、配对tool identity或timeout终态。
 - `scaffold.build-result.v1`当前只发布`PASS/FAIL`并使用`validations`字段，validation timeout折叠为`FAIL`；统一transaction result schema及

@@ -249,7 +249,7 @@ archive、build recipe/tool identity、NOTICE和SPDX SBOM逐member coverage。Ga
 
 #### OVMF Receipt V1编码与identity候选
 
-状态：`PROPOSED; MAINTAINER CONFIRMATION REQUIRED BEFORE IMPLEMENTATION`
+状态：`PROPOSED; FIRST-STAGE CONFIRMED 2026-08-27; SECOND-STAGE CONFIRMATION REQUIRED BEFORE IMPLEMENTATION`
 
 本候选第一阶段只确认已确认OVMF-specific contract的canonical owner、证据依赖、candidate/release snapshot边界和content identity形状，不改变
 peer-version、profile选择、发行owner或许可证职责。精确字段类型、依赖typed evidence schema、canonical projection和测试向量仍属于第二阶段输入；
@@ -275,6 +275,9 @@ repository-internal实验schema token，不建立stable ABI、wire protocol或�
   真空成功。
 - Distribution firmware provenance edge必须绑定exact System ArtifactSet identity及其中的exact firmware node identity，并绑定唯一receipt、member inventory、
   release validation witness及exact artifact identity；Distribution Manifest不得另行选择runtime OVMF版本。
+
+维护者于2026-08-27确认以上五项第一阶段职责和失败边界；该确认不覆盖后续字段、typed evidence schema、canonical projection、测试向量、实现完成度或
+release evidence。第二阶段发生canonical owner、snapshot模式、source tree等价边界、证据DAG或System ArtifactSet派生方向变化时必须退回第一阶段。
 
 ##### 第二阶段工作草案（不属于本轮确认）
 

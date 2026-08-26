@@ -75,7 +75,7 @@ receipt。以上只规定closure顺序；只有维护者明确授权后才stage�
   identity拒绝新增、删除、overlap、来源变化和fallback静默吸收，
   当前分类计数为557/8/35/19/4/7/9（最后一项为`RETIRED_NOT_DISTRIBUTED`）。活跃非OVMF树已确认没有tracked binary、image、archive或独立fixture；
   uACPI nested ACPICA CI archive明确排除在Zero production source archive之外。OVMF 202502官方源码两处独立构建不能重建仓库artifact，且不同workspace
-  产生不同输出；下一停止点是先确认OVMF receipt V1 canonical identity候选，再固定workspace、完整tool/action identity并完成逐artifact provenance和L2闭包。
+  产生不同输出；Receipt V1第一阶段职责已确认，下一停止点是补齐并确认第二阶段精确schema、workspace及完整tool/action identity，再完成逐artifact provenance和L2闭包。
   Git author identity不能单独证明重许可权。初始anchor已持久化为commit `b5ced33`，显式base修复位于`e2528b0`。
 - L2闭包：准备license texts、实际NOTICE、SPDX SBOM、deterministic source archive、适用的附加source offer、public-header exact-allowlist Gate和
   third-party attribution；`reuse`当前不可用，
@@ -172,7 +172,8 @@ receipt。以上只规定closure顺序；只有维护者明确授权后才stage�
 
 ## Scaffold与供应链
 
-- OVMF-specific peer-version职责已经确认；下一步先确认`doc/roadmap/distribution.md`中的Receipt V1编码与identity候选，再将平行artifact、无role receipt、
+- OVMF-specific peer-version职责及Receipt V1第一阶段五项边界已经确认；下一步先补齐并确认`doc/roadmap/distribution.md`中的第二阶段精确编码、typed evidence和
+  identity测试向量，再将平行artifact、无role receipt、
   license bundle、checker/schema、显式profile/release选择、release fail-closed consumer及全部路径引用形成一个原子Git commit closure。当前202502 blob未通过
   bit-for-bit来源复验，不能仅替换为某次path-dependent本地输出后提升coverage。
 - uACPI、musl、nanoprintf或其他第三方consumer进入构建/发行闭包前，分别建立与其artifact、源码取得、许可证和验证owner匹配的typed
