@@ -41,13 +41,12 @@
 
 ### MMIO cache type
 
-early direct map 使用 2 MiB leaf 建立启动窗口。设备寄存器不能继续沿用可能为 WB 的普通
-direct-map 属性：`paging_direct_map_set_uc()` 会在原 higher-half 地址上把完整 2 MiB leaf 或所需
-4 KiB page 改成 UC、RW、NX，并完成 kernel TLB shootdown，因此不会再创建第二个缓存属性
-冲突的 alias。这个接口只重标当前存在且保持 identity translation 的 direct-map leaf，不会创建
-缺失页表路径，也不会恢复已由 `paging_direct_map_quarantine_mmio()` 移除的 alias。内核在进入
-allocator/driver 初始化前把 IA32_PAT 固定为标准布局，因而
-`PCD|PWT` 对应的 entry 3 明确是 UC，不依赖固件遗留 PAT。HPET、xAPIC、IOAPIC、PCI ECAM、AHCI 和 uACPI physical mapping 使用这条
+early direct map 使用 2 MiB leaf 建立启动窗口。设备寄存器不能继续沿用可能为 WB 的普通direct-map属性：
+`paging_direct_map_set_uc()`会在原higher-half地址上重标完整2 MiB leaf，或拆分后重标所需4 KiB page，并完成kernel TLB shootdown。
+当前运行期large-leaf split尚未保持原PAT selector，可能改变相邻page的effective cache type；该路径在Pre-Pivot paging/PAT closure前不能
+声称只影响目标page。这个接口不会创建缺失页表路径，也不会恢复已由`paging_direct_map_quarantine_mmio()`移除的alias。EFI路径在early projection前要求
+`IA32_PAT == X86_PAT_STANDARD`，切换CR3后内核只复核而不重写；不满足时fail-stop。因此`PCD|PWT`对应的entry 3明确是UC，但该事实
+来自已经验证的firmware前置状态，不是内核重新编程PAT。HPET、xAPIC、IOAPIC、PCI ECAM、AHCI 和 uACPI physical mapping 使用这条
 路径；未完成的 framebuffer/Gen9 驱动只报告物理资源，不访问未建立 cache policy 的 BAR。
 
 `paging_physical_range_in_direct_map_window()` 只做 overflow-safe 启动窗口 containment，不查询当前

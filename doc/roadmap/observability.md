@@ -55,17 +55,17 @@ KARCH-010同步修订状态：`CONFIRMED; EFFECTIVE SINCE 2026-08-18 JOINT PACKA
 - `panic`、未处理CPL0 exception、nested fatal、integration `pass`和integration首个`fail`
   都是typed terminal reason；它们通过同一不可返回的terminal owner路径停止系统并导出证据，
   只有reason和对应primary section不同。
-- 首个panic、未处理CPL0 exception或nested fatal通过原子election成为唯一fatal owner；其他
-  CPU通过NMI stop protocol保存最小静态现场、发布ACK并停止，不写串口。
-- owner先保存本CPU primary context，再停止其他已启动CPU；只有进入不可恢复且绝不返回
-  用户态的terminal state后，才能mask UART IRQ、直接重新初始化并终态接管COM1。
+- 每个terminal入口先提交本CPU最小静态现场，再由共同仲裁记录原子冻结唯一owner、披露profile和reason；targeted stop不竞争owner，organic fatal
+  在reason冻结前优先于diagnostic candidate。
+- owner冻结后停止其他已启动CPU；远端NMI只保存一次性最小现场、发布ACK并停止，不写串口。只有进入不可恢复且绝不返回用户态的terminal
+  state后，唯一owner才能mask UART IRQ、直接重新初始化并终态接管COM1。
 - primary dump必须最先输出format version、exact build ID、loaded image base、CPU/APIC ID、
   entry reason、exception vector/error、CR2、通用寄存器、RIP/RSP/RBP/RFLAGS和有界stack trace。
   stack unwind只接受canonical、对齐、单调且位于已知kernel/IST stack范围内的frame，并有
   固定深度和跨度上限；任何检查失败立即结束trace。
 - 符号解析不进入fatal path。dump输出原始地址和image-relative offset，使用exact build ID
   对应的未剥离ELF离线符号化。
-- primary dump完成后，owner尽可能导出当前bounded kernel ring中全部可用字节，包括record
+- primary dump及terminal ownership/CPU capture/ACK证明完成后，owner尽可能导出当前bounded kernel ring中全部可用字节，包括record
   sequence和overwrite/drop摘要；ring读取必须lock-free或使用fatal-safe snapshot，遇到未commit、
   越界或损坏record立即截断该section。容量不足时不为保留某个marker而继续运行；后续日志不
   具有已证明的因果价值。随后才可best-effort尝试其他CPU现场、scheduler、页表、
@@ -79,6 +79,20 @@ KARCH-010同步修订状态：`CONFIRMED; EFFECTIVE SINCE 2026-08-18 JOINT PACKA
   stack、CPU stop、kernel ring、test result和后续module summary都必须在自身record中携带独立schema
   identity与version；新增或升级一个section不能迫使其他section同步升级。Host parser按模块
   分别检查唯一begin/end、版本和有界字段，未知可选section可以保留原始证据但不能冒充已解析。
+
+### KARCH-012 ABI结果与内部诊断同步规则
+
+状态：`CONFIRMED; EFFECTIVE SINCE 2026-08-26 KARCH-012 FINAL CONFIRMATION`
+
+- Userspace Kernel ABI测试的规范结果由public ABI和独立typed completion contract拥有。Fatal/terminal dump、kernel ring、panic stack、private
+  symbol/source line和private layout只提供内部诊断，不属于userspace ABI，也不能单独形成ABI PASS/FAIL。
+- Typed completion与internal dump可以共用有界terminal transport和基础记录词法，但必须拥有独立schema owner、semantic-result owner、identity、
+  parser condition及verdict owner。停止CPU、冻结reason/profile和写入terminal sink仍由KARCH-010唯一terminal owner负责；Host同时收集两者时
+  先按各自contract验证，不得从dump marker、缺失section或离线符号化结果推导completion。
+- 同一Kernel ABI identity的可观察语义不因Debug/Release或其他构建类型变化。只有启动时认证的diagnostic profile控制字段allowlist和披露
+  authority；构建差异只能影响该profile已允许的optional诊断是否可用、完整或可符号化，不能改变ABI结果、补造PASS或把缺少dump解释为ABI失败。
+- Kernel/architecture integration仍可使用隔离的内部semantic result和诊断section验证Kernel私有危险窗口，但这些schema、runner和parser不得进入
+  userspace Kernel ABI contract或production closure。
 
 ## Exit/Fault Records
 
@@ -105,8 +119,8 @@ KARCH-010同步修订状态：`CONFIRMED; EFFECTIVE SINCE 2026-08-18 JOINT PACKA
   变更本身进入mandatory audit，但audit不是其查询锚。
 - 持久/远端披露以record全有或全无进入reader授权控制的有界sink queue为提交点；已提交item可继续传输，revoke胜出后不得enqueue
   新item，部分网络发送或formatter进度不能冒充提交。
-- KARCH-010最终确认时，本项取代上文“先election fatal owner、再保存owner context”的执行顺序。Terminal入口先capture本CPU最小
-  现场，再由共同仲裁记录冻结owner/profile/reason/diagnostic授权；organic fatal在reason冻结前优先于
+- KARCH-010最终确认后的执行顺序是Terminal入口先capture本CPU最小现场，再由共同仲裁记录冻结owner/profile/reason/diagnostic授权；
+  organic fatal在reason冻结前优先于
   diagnostic，targeted stop NMI不竞争owner。顺序为envelope/primary、ownership与CPU capture/ACK、正确性phase、outstanding
   mandatory-audit sequence/range/chain与collector ACK摘要、ring、optional sections。
   Guest end marker是best-effort，transport耗尽由host receipt表达。只有认证

@@ -174,6 +174,14 @@ waitset core(4)
 新增跨模块路径前先按此顺序画出获取链。IRQ-safe spinlock 持有期间不得等待需要本地
 中断、timer 或 IPI handler 推进的事件。
 
+锁类型的IF语义必须精确区分：
+
+- `raw_spinlock_t`的acquire/release不保存或改变本地IF。调用方若与本CPU IRQ共享状态，必须已经在更外层关闭中断，或改用
+  `irq_spinlock_t`；不能假设raw lock会阻止同CPU IRQ重入。
+- `irq_spinlock_t`在acquire时保存并关闭本地中断，在release时恢复该调用方保存的IF状态。它仍是不可睡眠的leaf锁，持有期间不得等待
+  timer、IPI或本地IRQ推进。
+- 不得混用两类API释放同一lock，也不得在文档或review中用“raw IRQ-safe lock”合并其语义。
+
 Phase 6内部同步边界：
 
 - `waitset_core.lock`保护registration slots、active wait和cursor；scan持有rank 4时允许调用

@@ -40,7 +40,6 @@ static uint64_t tlb_generation;
 
 #define PAGE_4K_CALLER_FLAGS \
 	(PAGE_RW | PAGE_US | PAGE_WT | PAGE_CD | PAGE_AC | PAGE_NX)
-#define IA32_PAT_STANDARD 0x0007040600070406ULL
 
 #ifdef QEMU_INTEGRATION_TEST
 static volatile int32_t paging_test_allocations_before_failure = -1;
@@ -189,27 +188,9 @@ void paging_service_pending_tlb(void) {
 
 void paging_cache_type_init(void) {
 	uint64_t original_pat = io_rdmsr(MSR_IA32_PAT);
-	if(original_pat == IA32_PAT_STANDARD) return;
-
-	uintptr_t irq_flags;
-	uintptr_t original_cr0;
-	uintptr_t cr3;
-	asm volatile("pushfq; popq %0; cli" : "=r"(irq_flags) :: "memory");
-	asm volatile("mov %%cr0, %0" : "=r"(original_cr0));
-	asm volatile("mov %%cr3, %0" : "=r"(cr3));
-
-	asm volatile("wbinvd" ::: "memory");
-	uintptr_t uncached_cr0 = (original_cr0 | CR0_CACHE_DISABLE)
-		& ~CR0_NOT_WRITE_THROUGH;
-	asm volatile("mov %0, %%cr0" : : "r"(uncached_cr0) : "memory");
-	asm volatile("wbinvd" ::: "memory");
-	io_wrmsr(MSR_IA32_PAT, IA32_PAT_STANDARD);
-	asm volatile("mov %0, %%cr3" : : "r"(cr3) : "memory");
-	asm volatile("wbinvd" ::: "memory");
-	asm volatile("mov %0, %%cr0" : : "r"(original_cr0) : "memory");
-	asm volatile("wbinvd" ::: "memory");
-	asm volatile("mov %0, %%cr3" : : "r"(cr3) : "memory");
-	asm volatile("pushq %0; popfq" : : "r"(irq_flags) : "memory");
+	if(original_pat != X86_PAT_STANDARD)
+		panic("paging: firmware PAT layout is unsupported: 0x%llx",
+			(unsigned long long)original_pat);
 }
 
 static struct intr_regs_frame *paging_tlb_shootdown_handler(

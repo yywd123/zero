@@ -10,8 +10,8 @@ KARCH-008同步修订状态：`CONFIRMED; EFFECTIVE SINCE 2026-08-18 JOINT PACKA
 
 KARCH-011同步修订状态：`CONFIRMED; EFFECTIVE`
 
-条件边界：KARCH-008已确认提供者、设备图、声明和中断规则继续有效；最终确认前只有`KARCH-011设备图投影ABI迁移同步候选`不生效。
-精确原子采用/取代集合见`doc/architecture/kernel-architecture.md`第11节矩阵。
+生效边界：KARCH-008已确认提供者、设备图、声明和中断规则继续有效；`KARCH-011设备图投影ABI迁移同步规则`已经原子采用。
+精确采用/取代集合见`doc/architecture/kernel-architecture.md`第11节矩阵。
 
 本文冻结Zero跨架构设备发现、firmware解释、设备关系、用户态driver、interrupt event和Catalog投影的
 长期边界。精确syscall编号、record layout及阶段实现仍须在各ABI/implementation contract中单独冻结。
@@ -330,7 +330,7 @@ forced reset/poweroff fallback及evidence，不在`cli`后busy-wait AML。
   串行化；共享线使用单一整线事件或内核父状态，不可观测且不可重扫的边沿不接纳长期用户确认模式。
 - 存在性墓碑、声明生命周期结果和KARCH-006资源处置终态是不同不可变事实；`REMOVED`不能解释为资源已释放。
 
-## KARCH-011设备图投影ABI迁移同步候选
+## KARCH-011设备图投影ABI迁移同步规则
 
 状态：`CONFIRMED; EFFECTIVE`
 

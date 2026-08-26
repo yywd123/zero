@@ -65,7 +65,7 @@ ifneq ($(CC_IS_CLANG),)
 AS_DRIVER_FLAGS += -fno-integrated-as
 endif
 
-OVMF_PATH ?= ./OVMF_CODE_4M.fd
+OVMF_PATH ?= ./third-party/ovmf/edk2-stable202502/OVMF_CODE_4M.fd
 
 OUTPUT_DIR := output
 OBJ_VARIANT := -$(TOOLCHAIN_ID)$(if $(filter 1,$(QEMU_INTEGRATION_TEST)),-qemu-integration,-production-$(PRODUCTION_INIT_PROFILE)$(if $(filter 1,$(PRODUCTION_ACCEPTANCE_COMPLETION)),-acceptance-completion,)$(if $(filter-out 0,$(PRODUCTION_SMOKE_INJECT_MASK)),-smoke-i$(PRODUCTION_SMOKE_INJECT_MASK),)$(if $(filter 1,$(VTD_DENY_ALL_ACTIVATION)),-vtd-deny-all,)$(if $(filter-out 0,$(PRODUCTION_ADAPTER_INJECT_MASK)),-adapter-i$(PRODUCTION_ADAPTER_INJECT_MASK),))

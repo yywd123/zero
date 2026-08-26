@@ -1,6 +1,9 @@
 from __future__ import annotations
 
 import sys
+import shutil
+import subprocess
+import tempfile
 import unittest
 from pathlib import Path
 from unittest import mock
@@ -18,6 +21,9 @@ from checkers import (
     _declared_c_symbols,
     _declared_nasm_symbol_occurrences,
     _numeric_symbol_map,
+    _path_set_digest,
+    _index_supporting_path_digest,
+    _supporting_path_digest,
     _strip_nasm_comments,
     _strip_c_comments,
     run,
@@ -32,6 +38,109 @@ class CDefinitionParsingTests(unittest.TestCase):
         )
         self.assertEqual(values, {"ABI_REAL": 2})
         self.assertEqual(duplicates, set())
+
+    def test_path_set_digest_is_order_independent_and_path_delimited(self) -> None:
+        self.assertEqual(_path_set_digest(["b", "a"]), _path_set_digest(["a", "b"]))
+        self.assertNotEqual(_path_set_digest(["ab", "c"]), _path_set_digest(["a", "bc"]))
+
+    def test_license_inventory_rejects_a_new_fallback_path(self) -> None:
+        with tempfile.TemporaryDirectory() as temporary:
+            root = Path(temporary)
+            (root / "compliance").mkdir()
+            (root / "owned.txt").write_text("owned\n", encoding="utf-8")
+            (root / "evidence.txt").write_text("evidence\n", encoding="utf-8")
+            subprocess.run(["git", "init", "-q"], cwd=root, check=True)
+            policy_path = "compliance/license-inventory.toml"
+            paths = [policy_path, "evidence.txt", "owned.txt"]
+            evidence = "\n".join(
+                f'{field} = "known"' for field in (
+                    "git_origin", "copyright_holder", "current_license_expression",
+                    "target_license_expression", "source_identity", "local_modification",
+                    "build_distribution_role", "relicense_authority", "evidence"))
+            candidate_supporting_digest = _supporting_path_digest(root, ["evidence.txt"])
+            evidence += (f'\nsupporting_paths = ["evidence.txt"]\n'
+                         f'supporting_digest = "{candidate_supporting_digest}"')
+            policy = (
+                'schema = "zero.license-inventory-policy.v1"\n'
+                'snapshot_semantics = "working-tree-candidate"\n'
+                f'expected_path_count = 3\nexpected_path_digest = "{_path_set_digest(paths)}"\n\n'
+                f'[evidence.known]\n{evidence}\n\n'
+                '[[rules]]\nid = "metadata"\nclass = "COMPLIANCE_METADATA"\n'
+                'evidence = "known"\npaths = ["compliance/license-inventory.toml"]\n'
+                f'expected_path_count = 1\nexpected_path_digest = "{_path_set_digest([policy_path])}"\n\n'
+                '[[rules]]\nid = "project"\nclass = "ZERO_GPL_OWNED"\n'
+                'evidence = "known"\nfallback = true\nexpected_path_count = 2\n'
+                f'expected_path_digest = "{_path_set_digest(["evidence.txt", "owned.txt"])}"\n')
+            (root / policy_path).write_text(policy, encoding="utf-8")
+            subprocess.run(["git", "add", "."], cwd=root, check=True)
+            subprocess.run([
+                "git", "-c", "user.name=Zero Test", "-c", "user.email=zero@example.invalid",
+                "commit", "-q", "-m", "inventory fixture"], cwd=root, check=True)
+            self.assertEqual(run("check-license-inventory", CheckContext(root, 10)).status, "PASS")
+
+            (root / "owned.txt").unlink()
+            deleted = run("check-license-inventory", CheckContext(root, 10))
+            self.assertEqual(deleted.status, "PASS")
+            self.assertEqual(deleted.observed.get("path_count"), 3)
+
+            (root / "unexpected.txt").write_text("new\n", encoding="utf-8")
+            result = run("check-license-inventory", CheckContext(root, 10))
+            self.assertEqual(result.status, "FAIL")
+            self.assertIn("rule project path count changed: 3", result.failure_reason or "")
+
+            (root / "unexpected.txt").unlink()
+            anchor_policy = policy.replace(
+                'snapshot_semantics = "working-tree-candidate"',
+                'snapshot_semantics = "index-anchor"')
+            evidence_oid = subprocess.run(
+                ["git", "rev-parse", ":evidence.txt"], cwd=root, check=True,
+                text=True, stdout=subprocess.PIPE).stdout.strip()
+            anchor_supporting_digest = _index_supporting_path_digest(
+                root, ["evidence.txt"], {"evidence.txt": ("100644", evidence_oid)})
+            anchor_policy = anchor_policy.replace(
+                f'supporting_digest = "{candidate_supporting_digest}"',
+                f'supporting_digest = "{anchor_supporting_digest}"')
+            (root / policy_path).write_text(anchor_policy, encoding="utf-8")
+            subprocess.run(["git", "add", policy_path], cwd=root, check=True)
+            subprocess.run(["git", "add", "-u", "owned.txt"], cwd=root, check=True)
+            anchor = run("check-license-inventory", CheckContext(root, 10))
+            self.assertEqual(anchor.status, "PASS", anchor.failure_reason)
+            self.assertEqual(anchor.observed.get("path_count"), 3)
+
+            (root / "evidence.txt").write_text("worktree divergence\n", encoding="utf-8")
+            divergent = run("check-license-inventory", CheckContext(root, 10))
+            self.assertEqual(divergent.status, "FAIL")
+            self.assertIn("index anchor has unstaged changes", divergent.failure_reason or "")
+
+            (root / "evidence.txt").write_text("evidence\n", encoding="utf-8")
+            subprocess.run(
+                ["git", "update-index", "--assume-unchanged", "evidence.txt"],
+                cwd=root, check=True)
+            (root / "evidence.txt").write_text("hidden divergence\n", encoding="utf-8")
+            hidden_evidence = run("check-license-inventory", CheckContext(root, 10))
+            self.assertEqual(hidden_evidence.status, "FAIL")
+            self.assertIn("index anchor has hidden index flags",
+                          hidden_evidence.failure_reason or "")
+            subprocess.run(
+                ["git", "update-index", "--no-assume-unchanged", "evidence.txt"],
+                cwd=root, check=True)
+            (root / "evidence.txt").write_text("evidence\n", encoding="utf-8")
+
+            (root / policy_path).write_text(anchor_policy + "\n# worktree-only\n", encoding="utf-8")
+            subprocess.run(
+                ["git", "update-index", "--assume-unchanged", policy_path],
+                cwd=root, check=True)
+            hidden_policy = run("check-license-inventory", CheckContext(root, 10))
+            self.assertEqual(hidden_policy.status, "FAIL")
+            self.assertIn("index anchor policy differs from worktree",
+                          hidden_policy.failure_reason or "")
+
+    def test_index_supporting_evidence_cannot_escape_snapshot(self) -> None:
+        with tempfile.TemporaryDirectory() as temporary:
+            root = Path(temporary)
+            (root / "ignored.bin").write_bytes(b"ignored")
+            with self.assertRaisesRegex(ValueError, "outside index snapshot"):
+                _index_supporting_path_digest(root, ["ignored.bin"], {})
 
     def test_duplicate_active_definitions_are_reported(self) -> None:
         values, duplicates = _numeric_symbol_map(
@@ -187,6 +296,239 @@ class CDefinitionParsingTests(unittest.TestCase):
         )
         self.assertEqual(tags, ["wire_forward", "wire_record"])
 
+
+class ThirdPartyReceiptTests(unittest.TestCase):
+    def _package(self, root: Path, *, digest: str) -> None:
+        package = root / "third-party/component/version"
+        licenses = package / "licenses"
+        licenses.mkdir(parents=True)
+        (package / "artifact.bin").write_bytes(b"artifact")
+        (licenses / "LICENSE.txt").write_text("license\n", encoding="utf-8")
+        (package / "receipt.toml").write_text(
+            'schema = "zero.third-party-receipt.v1"\n'
+            'name = "component"\nversion = "version"\nrole = "support"\n'
+            'upstream = "https://example.invalid/component"\ntag = "v1"\n'
+            f'commit = "{"1" * 40}"\n'
+            'checkout = "git clone ..."\nsubmodule_command = "git submodule update --init"\n'
+            'submodule_scope = "direct"\n'
+            '[artifact]\npath = "artifact.bin"\nsize = 8\n'
+            f'sha256 = "{digest}"\n'
+            '[build]\ncommand = "build"\n'
+            '[verification]\nprofile = "test"\n'
+            'evidence_grade = "unbound-local-observation"\n'
+            'verified_at = "2026-08-25"\nenvironment = "host"\n'
+            'evidence_scope = "unit fixture"\n'
+            f'[submodules]\n"dependency" = "{"2" * 40}"\n'
+            '[licenses]\nscope = "fixture"\n'
+            '[licenses.components]\nfixture = { expression = "MIT", source = "LICENSE", '
+            'source_paths = ["dependency"], '
+            'files = ["licenses/LICENSE.txt"], '
+            'sha256 = ["c0c56958ef8be5c1979366896b7e0c7206949a5aa2b23f51429c7f56b10990d3"], '
+            'applicability = "fixture" }\n'
+            '[licenses.notices]\n',
+            encoding="utf-8",
+        )
+
+    def test_receipt_binds_artifact_and_license(self) -> None:
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            self._package(
+                root,
+                digest="c7c5c1d70c5dec4416ab6158afd0b223ef40c29b1dc1f97ed9428b94d4cadb1c",
+            )
+            result = run("check-third-party-receipts", CheckContext(root, 60))
+            self.assertEqual(result.status, "PASS", result.observed)
+
+    def test_receipt_rejects_artifact_hash_drift(self) -> None:
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            self._package(root, digest="0" * 64)
+            result = run("check-third-party-receipts", CheckContext(root, 60))
+            self.assertEqual(result.status, "FAIL")
+            self.assertIn("artifact SHA-256 does not match receipt", str(result.observed))
+
+    def test_receipt_rejects_license_hash_drift(self) -> None:
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            self._package(
+                root,
+                digest="c7c5c1d70c5dec4416ab6158afd0b223ef40c29b1dc1f97ed9428b94d4cadb1c",
+            )
+            (root / "third-party/component/version/licenses/LICENSE.txt").write_text(
+                "changed\n", encoding="utf-8")
+            result = run("check-third-party-receipts", CheckContext(root, 60))
+            self.assertEqual(result.status, "FAIL")
+            self.assertIn("declared license hash differs", str(result.observed))
+
+    def test_receipt_rejects_unknown_schema_key(self) -> None:
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            self._package(
+                root,
+                digest="c7c5c1d70c5dec4416ab6158afd0b223ef40c29b1dc1f97ed9428b94d4cadb1c",
+            )
+            receipt = root / "third-party/component/version/receipt.toml"
+            receipt.write_text(receipt.read_text(encoding="utf-8").replace(
+                '[artifact]\n', 'unknown = true\n[artifact]\n'), encoding="utf-8")
+            result = run("check-third-party-receipts", CheckContext(root, 60))
+            self.assertEqual(result.status, "FAIL")
+            self.assertIn("unknown", str(result.observed))
+
+    def test_receipt_rejects_uncovered_submodule(self) -> None:
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            self._package(
+                root,
+                digest="c7c5c1d70c5dec4416ab6158afd0b223ef40c29b1dc1f97ed9428b94d4cadb1c",
+            )
+            receipt = root / "third-party/component/version/receipt.toml"
+            receipt.write_text(receipt.read_text(encoding="utf-8").replace(
+                '[licenses]\n', f'"uncovered" = "{"3" * 40}"\n[licenses]\n'),
+                encoding="utf-8")
+            result = run("check-third-party-receipts", CheckContext(root, 60))
+            self.assertEqual(result.status, "FAIL")
+            self.assertIn("submodule lacks license component coverage", str(result.observed))
+
+    def test_receipt_rejects_duplicate_component_version(self) -> None:
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            self._package(root,
+                digest="c7c5c1d70c5dec4416ab6158afd0b223ef40c29b1dc1f97ed9428b94d4cadb1c")
+            source = root / "third-party/component/version"
+            duplicate = root / "third-party/duplicate/version"
+            shutil.copytree(source, duplicate)
+            result = run("check-third-party-receipts", CheckContext(root, 60))
+            self.assertEqual(result.status, "FAIL")
+            self.assertIn("duplicate component version", str(result.observed))
+
+    def test_receipt_rejects_missing_or_selection(self) -> None:
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            self._package(root,
+                digest="c7c5c1d70c5dec4416ab6158afd0b223ef40c29b1dc1f97ed9428b94d4cadb1c")
+            receipt = root / "third-party/component/version/receipt.toml"
+            receipt.write_text(receipt.read_text(encoding="utf-8").replace(
+                'expression = "MIT"', 'expression = "MIT OR Apache-2.0"'),
+                encoding="utf-8")
+            result = run("check-third-party-receipts", CheckContext(root, 60))
+            self.assertEqual(result.status, "FAIL")
+            self.assertIn("license selection does not match expression", str(result.observed))
+
+    def test_receipt_rejects_duplicate_submodule_license_owner(self) -> None:
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            self._package(root,
+                digest="c7c5c1d70c5dec4416ab6158afd0b223ef40c29b1dc1f97ed9428b94d4cadb1c")
+            receipt = root / "third-party/component/version/receipt.toml"
+            duplicate = ('duplicate = { expression = "MIT", source = "LICENSE", '
+                'source_paths = ["dependency"], files = ["licenses/LICENSE.txt"], '
+                'sha256 = ["c0c56958ef8be5c1979366896b7e0c7206949a5aa2b23f51429c7f56b10990d3"], '
+                'applicability = "fixture" }\n')
+            receipt.write_text(receipt.read_text(encoding="utf-8").replace(
+                '[licenses.notices]\n', duplicate + '[licenses.notices]\n'),
+                encoding="utf-8")
+            result = run("check-third-party-receipts", CheckContext(root, 60))
+            self.assertEqual(result.status, "FAIL")
+            self.assertIn("submodule has multiple license owners", str(result.observed))
+
+    def test_receipt_rejects_legacy_pass_status(self) -> None:
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            self._package(root,
+                digest="c7c5c1d70c5dec4416ab6158afd0b223ef40c29b1dc1f97ed9428b94d4cadb1c")
+            receipt = root / "third-party/component/version/receipt.toml"
+            receipt.write_text(receipt.read_text(encoding="utf-8").replace(
+                'evidence_grade = "unbound-local-observation"', 'status = "pass"'),
+                encoding="utf-8")
+            result = run("check-third-party-receipts", CheckContext(root, 60))
+            self.assertEqual(result.status, "FAIL")
+            self.assertIn("evidence_grade", str(result.observed))
+
+    def _run_scaffold_mutation(self, mutation) -> object:
+        root = Path(".").resolve()
+        scaffold = (root / "scaffold.toml").resolve()
+        original_read_text = Path.read_text
+
+        def read_text(path, *args, **kwargs):
+            text = original_read_text(path, *args, **kwargs)
+            return mutation(text) if path.resolve() == scaffold else text
+
+        with mock.patch.object(Path, "read_text", read_text):
+            return run("check-third-party-receipts", CheckContext(root, 60))
+
+    def test_receipt_rejects_forward_release_override(self) -> None:
+        result = self._run_scaffold_mutation(lambda text: text.replace(
+            '[release.milestone]\n',
+            '[release.milestone]\novmf_path = "third-party/ovmf/edk2-stable202608/OVMF_CODE_4M.fd"\n'))
+        self.assertEqual(result.status, "FAIL")
+        self.assertIn("release.milestone is not receipt-owned baseline OVMF",
+                      str(result.observed))
+
+    def test_receipt_rejects_undeclared_forward_debug_lane(self) -> None:
+        result = self._run_scaffold_mutation(lambda text: text.replace(
+            '[debug.host-registry-backend]\n',
+            '[debug.host-registry-backend]\n'
+            'ovmf_path = "third-party/ovmf/edk2-stable202608/OVMF_CODE_4M.fd"\n'))
+        self.assertEqual(result.status, "FAIL")
+        self.assertIn("host-registry-backend is not the receipt-declared forward lane",
+                      str(result.observed))
+
+
+class EarlyDirectMapMutationTests(unittest.TestCase):
+    def _run_mutation(self, relative: str, old: str, new: str) -> object:
+        root = Path(".").resolve()
+        target = (root / relative).resolve()
+        original_read_text = Path.read_text
+
+        def read_text(path, *args, **kwargs):
+            text = original_read_text(path, *args, **kwargs)
+            return text.replace(old, new) if path.resolve() == target else text
+
+        with mock.patch.object(Path, "read_text", read_text):
+            return run("check-early-direct-map-source", CheckContext(root, 60))
+
+    def test_rejects_removed_ancestor_nx(self) -> None:
+        result = self._run_mutation("src/arch/x86_64/boot/early_pagetable.c",
+            "if(ancestor_nx || (entry & PAGE_NX)) flags |= PAGE_NX;",
+            "if(entry & PAGE_NX) flags |= PAGE_NX;")
+        self.assertEqual(result.status, "FAIL")
+
+    def test_rejects_removed_large_pat_conversion(self) -> None:
+        result = self._run_mutation("src/arch/x86_64/boot/early_pagetable.c",
+            "if(common_flags & PAGE_PAT_4K) large_flags |= PAGE_PAT_LARGE;", "")
+        self.assertEqual(result.status, "FAIL")
+
+
+class PublicHeaderMutationTests(unittest.TestCase):
+    def _copy_public_headers(self, root: Path) -> Path:
+        include = root / "include"
+        shutil.copytree(Path("include/zero"), include / "zero")
+        shutil.copytree(Path("include/service/experimental"),
+                        include / "service/experimental")
+        return include
+
+    def test_rejects_non_mit_project_include(self) -> None:
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            include = self._copy_public_headers(root)
+            (include / "internal.h").write_text("#pragma once\n", encoding="utf-8")
+            base = include / "zero/base.h"
+            base.write_text(base.read_text(encoding="utf-8") +
+                            '#include <internal.h>\n', encoding="utf-8")
+            result = run("check-public-headers", CheckContext(root, 60))
+            self.assertEqual(result.status, "FAIL")
+            self.assertIn("non-MIT project header", str(result.observed))
+
+    def test_rejects_zero_bit64_value_drift(self) -> None:
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            include = self._copy_public_headers(root)
+            base = include / "zero/base.h"
+            base.write_text(base.read_text(encoding="utf-8")
+                .replace("(UINT64_C(1) << (n))", "(UINT64_C(1) << ((n) & 31))")
+                .replace("(1 << (n))", "(1 << ((n) & 31))"), encoding="utf-8")
+            result = run("check-public-headers", CheckContext(root, 60))
+            self.assertEqual(result.status, "FAIL")
 
 class AbiNamespaceMutationTests(unittest.TestCase):
     def _run_with_mutations(self, mutations) -> object:

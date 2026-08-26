@@ -51,9 +51,10 @@ nonblocking retry 或专用 worker thread，但不能假设已有多源 event lo
 
 Phase 3 公共头文件和实现编码前必须：
 
-1. 在已提交且 clean 的前置 commit 上运行 `make milestone-snapshot`。
+1. 当时在已提交且clean的前置commit上运行旧`make milestone-snapshot`入口；当前入口为`./scaffold release milestone`。
 2. 确认 Gate 前后 HEAD 不变且工作树 clean。
-3. 归档 `milestone-snapshots/<commit>/` 下的二进制和 `manifest.txt`。
+3. 当时将二进制和`manifest.txt`归档到`milestone-snapshots/<commit>/`。该旧式归档目录后续已从当前
+   tree删除，历史artifact仍可从Git历史取回；当前里程碑使用Scaffold release result与receipt。
 4. 在 `doc/status/current.md` 和 build/artifact Gate 中记录实际 commit、manifest 和 scope。
 5. 保持 `scope=validated-software-qemu-q35-ovmf` 与正式硬件发布边界的区别。
 6. 完成公共头文件所需数值的 ABI review；实现相关 limit 和 lock rank 可在对应机制 Gate 前冻结。

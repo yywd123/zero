@@ -12,8 +12,8 @@ KARCH-010同步修订状态：`CONFIRMED; EFFECTIVE SINCE 2026-08-18 JOINT PACKA
 
 KARCH-011同步修订状态：`CONFIRMED; EFFECTIVE`
 
-条件边界：KARCH-005/006/009/010已确认执行规则继续有效；最终确认前只有`KARCH-011 Process ABI迁移同步候选`不生效。精确原子
-采用/取代集合见`doc/architecture/kernel-architecture.md`第11节矩阵。
+生效边界：KARCH-005/006/009/010已确认执行规则继续有效；`KARCH-011 Process ABI迁移同步规则`已经原子采用。精确采用/取代集合见
+`doc/architecture/kernel-architecture.md`第11节矩阵。
 
 ## Process 与 Address Space 的基本关系
 
@@ -941,7 +941,7 @@ kernel SIMD section 初期规则：
 - 撤销时若overlay移除、转换/指令同步或作用结算无法证明，目标保持安全暂停并通知Supervisor；仅凭timeout不能resume或复活目标。
 - Fatal/diagnostic terminal owner不可逆关闭正常调度后，系统不得恢复Thread或用户态；CPU capture/ACK证明先于附加ring导出。
 
-## KARCH-011 Process ABI迁移同步候选
+## KARCH-011 Process ABI迁移同步规则
 
 状态：`CONFIRMED; EFFECTIVE`
 

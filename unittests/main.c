@@ -18,9 +18,9 @@ bool vtd_test(void);
 bool cache_test(void);
 bool boot_cmdline_test(void);
 bool boot_env_test(void);
+bool early_pagetable_test(void);
 bool integration_manifest_test(void);
 bool smoke_supervisor_plan_test(void);
-bool igfx_test(void);
 bool pci_test(void);
 bool pmem_test(void);
 bool log_format_test(void);
@@ -86,9 +86,9 @@ int main(int argc, char **argv) {
 		{"bounded user output transaction", user_output_transaction_test},
 		{"boot command line", boot_cmdline_test},
 		{"boot environment", boot_env_test},
+		{"early firmware page-table projection", early_pagetable_test},
 		{"integration runtime manifest", integration_manifest_test},
 		{"integration smoke supervisor plan", smoke_supervisor_plan_test},
-		{"driver: IGFX", igfx_test},
 		{"driver: PCI", pci_test},
 		{"physical memory map", pmem_test},
 		{"log formatting", log_format_test},

@@ -2,7 +2,10 @@
 
 KARCH-011同步修订状态：`CONFIRMED; EFFECTIVE`
 
-条件边界：KARCH-011已最终确认；既有导航和非KARCH-011规则继续有效，`KARCH-011同步候选`及显式稳定分叉改写已原子采用。精确原子采用/取代
+KARCH-013候选状态：`PROPOSED; NOT EFFECTIVE`。拟以每责任域`(base_revision, unstable_epoch)`替代单epoch；确认和逐域迁移前，下列纪元1
+文档继续描述当前实现，不能自动映射。见`doc/architecture/abi-revision-identity.md`。
+
+生效边界：KARCH-011已最终确认；既有导航和非KARCH-011规则继续有效，`KARCH-011同步规则`及显式稳定分叉改写已原子采用。精确原子采用/取代
 集合见`doc/architecture/kernel-architecture.md`第11节“十五份同步采用与取代矩阵”。
 
 - `lifecycle.md`：原生ABI、服务协议、线格式/持久数据格式和外部兼容配置档的全局兼容承诺索引、编号分配清单、实验主线、稳定分叉、
@@ -22,7 +25,7 @@ KARCH-011同步修订状态：`CONFIRMED; EFFECTIVE`
 
 新的精确ABI在设计复审期间应有独立主题文档，不能只依赖公开头文件反推语义。
 
-## KARCH-011同步候选
+## KARCH-011同步规则
 
 状态：`CONFIRMED; EFFECTIVE`
 

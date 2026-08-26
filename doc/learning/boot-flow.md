@@ -36,7 +36,7 @@ higher_half_trampoline()          [src/arch/x86_64/boot/efi/entry.c]
     │
     └── kernel_main()             [src/arch/x86_64/main.c]
            │
-           ├── paging_cache_type_init() 固定 PAT/cache type policy
+           ├── paging_cache_type_init() 复核EFI已验证的标准PAT，不重写
            ├── complete bootstrap address space 验证当前CR3
            ├── 读取persistent boot command line
            ├── buddy_init()       伙伴分配器的 zone 结构

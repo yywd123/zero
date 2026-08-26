@@ -19,7 +19,8 @@
 - long mode 与 64 位页表。
 - NX（`EFER.NXE`）。
 - APIC、TSC。
-- PAT（内核在设备访问前建立标准 cache-type layout）。
+- PAT，且firmware进入Zero时`IA32_PAT`必须已经是Zero采用的标准cache-type layout。Early direct map保持
+  firmware leaf selector；非标准layout无法在不翻译全部现存mapping的情况下安全重写，因此当前明确拒绝启动。
 - x87、SSE、FXSAVE/FXRSTOR，以及 `CR4.OSFXSR`。
 
 构建参数显式使用 `-march=x86-64`。NX 在早期启动阶段通过 CPUID 强制验证；APIC、

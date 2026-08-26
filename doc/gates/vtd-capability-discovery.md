@@ -22,9 +22,9 @@ hardware capability snapshot，不建立DMA containment。
   全零second-level root，覆盖全部RID；plan中不保存物理页地址，也不代表table已分配。
 - table backing、legacy deny-all image、noncoherent writeback、fault readiness、root install、WBF、context/IOTLB invalidation及
   `TE/TES`事务首先在Host注入backend中冻结；这些步骤现已由独立deny-all production profile复用并形成`ACTIVE`证据。
-- ~~当前没有production backend，因此仍无VT-d寄存器写入。~~ 独立`VTD_DENY_ALL_ACTIVATION=1`artifact现提供受白名单约束的
+- 独立`VTD_DENY_ALL_ACTIVATION=1`artifact提供受白名单约束的
   production register backend；generic capability-only artifact仍不链接activation调用点，因而本Gate本身继续保持只读。
-- ~~尚无fault interrupt、真实FRCD drain、vector或fault-event寄存器production接线。~~ Stage 1A现已连接dynamic vector、IDT
+- Stage 1A已连接dynamic vector、IDT
   handler、`FECTL/FE*`、initial drain、persist-before-ack和fault readiness receipt；完整稳定fault drain和双epoch真实fault delivery
   仍属于Stage 1B。
 - raw fault log继续按sequence保存topology/unit/segment/register/timestamp和原始128-bit record，overflow或read/log/ack失败sticky
@@ -43,8 +43,8 @@ hardware capability snapshot，不建立DMA containment。
 
 - Host unit test使用注入式只读reader验证32/64-bit offset与宽度、多DRHD、部分失败不发布和`TES=1`拒绝；固定capability
   向量另行验证39/48-bit选择、coherency、register span、多unit配对、requester ownership、RMRR/generation拒绝和事务输出。
-- `check-vtd-capability-source.py`禁止VT-d写路径，并锁定AHCI production prepare仍为`-ENOTSUP`、test publication仍在
-  `ZERO_HOST_TEST`下、production main不发布AHCI。
+- Repository checker `check-vtd-capability-source`禁止capability-only lane写VT-d寄存器，并锁定AHCI production prepare仍为
+  `-ENOTSUP`、test publication仍在`ZERO_HOST_TEST`下、production main不发布AHCI；入口为`./scaffold check repository`。
 - `./scaffold debug production-efi-ready-smoke`在QEMU q35 `intel-iommu`、39-bit HAW、interrupt remapping关闭配置下要求恰好一个
   capability-only summary、一个格式完整且`translation_enabled=0`的unit record、可用cache writeback boot dump，以及
   immutable legacy plan ready，同时继续完成generic production ready。

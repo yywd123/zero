@@ -1,10 +1,8 @@
 #pragma once
 
-#ifndef __ASSEMBLER__
-#define BIT(n) (1ull << (n))
-#else
-#define BIT(n) (1 << (n))
-#endif
+#include <zero/base.h>
+
+#define BIT(n) ZERO_BIT64(n)
 
 #ifndef __ASSEMBLER__
 
@@ -52,11 +50,9 @@
 	extern char __##name __attribute__((visibility("hidden"))), \
 		__end_##name __attribute__((visibility("hidden")))
 
-#define container_of(ptr, type, member)                                        \
-	({                                                                           \
-		const typeof(((type *)0)->member) *__mptr = (ptr);                         \
-		(type *)((char *)__mptr - offsetof(type, member));                         \
-	})
+#define container_of(member_pointer, owner_type, member_name)                  \
+	((owner_type *)((uintptr_t)(member_pointer)                                  \
+		- offsetof(owner_type, member_name)))
 
 typedef unsigned short char16_t;
 typedef unsigned int char32_t;

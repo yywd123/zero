@@ -139,10 +139,10 @@ def host_identity() -> dict[str, object]:
     }
 
 
-def git_identity() -> dict[str, object]:
+def git_identity(root: Path = REPO_ROOT) -> dict[str, object]:
     commit = subprocess.run(
         ["git", "rev-parse", "HEAD"],
-        cwd=REPO_ROOT,
+        cwd=root,
         text=True,
         stdout=subprocess.PIPE,
         stderr=subprocess.DEVNULL,
@@ -150,13 +150,13 @@ def git_identity() -> dict[str, object]:
     )
     status = subprocess.run(
         ["git", "status", "--porcelain=v1", "--untracked-files=all"],
-        cwd=REPO_ROOT,
+        cwd=root,
         text=True,
         stdout=subprocess.PIPE,
         stderr=subprocess.DEVNULL,
         check=False,
     )
-    content_identity = _git_content_identity()
+    content_identity = _git_content_identity(root)
     return {
         "commit": commit.stdout.strip() if commit.returncode == 0 else "unknown",
         "dirty": bool(status.stdout),
@@ -165,11 +165,11 @@ def git_identity() -> dict[str, object]:
     }
 
 
-def _git_content_identity() -> str:
+def _git_content_identity(root: Path = REPO_ROOT) -> str:
     digest = hashlib.sha256()
     diff = subprocess.run(
         ["git", "diff", "--binary", "HEAD", "--"],
-        cwd=REPO_ROOT,
+        cwd=root,
         stdout=subprocess.PIPE,
         stderr=subprocess.DEVNULL,
         check=False,
@@ -180,7 +180,7 @@ def _git_content_identity() -> str:
     digest.update(diff.stdout)
     untracked = subprocess.run(
         ["git", "ls-files", "--others", "--exclude-standard", "-z"],
-        cwd=REPO_ROOT,
+        cwd=root,
         stdout=subprocess.PIPE,
         stderr=subprocess.DEVNULL,
         check=False,
@@ -191,7 +191,7 @@ def _git_content_identity() -> str:
         digest.update(b"untracked\0")
         digest.update(raw_path)
         digest.update(b"\0")
-        path = REPO_ROOT / os.fsdecode(raw_path)
+        path = root / os.fsdecode(raw_path)
         if not path.is_file():
             digest.update(b"non-file\0")
             continue

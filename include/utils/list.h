@@ -8,7 +8,7 @@
  *   thread_t *thread = container_of(node, thread_t, run_queue_node);
  *   已知 node 是某个 thread_t 的 run_queue_node 成员,反推出该 thread_t 的指针
  *
- * container_of 使用了 GCC 的 typeof 和语句表达式扩展 (include/base.h)
+ * container_of 基于成员offset回推所属结构体 (include/base.h)
  */
 #pragma once
 
@@ -65,18 +65,32 @@ static inline list_node_t *list_pop(list_node_t *head) {
 	return node;
 }
 
-#define list_next_entry(entry, node_member)                                    \
-	(container_of(entry->node_member.next, typeof(*(entry)), node_member))
+static inline list_node_t *list_first(list_node_t *sentinel) {
+	return sentinel->next;
+}
+
+static inline list_node_t *list_advance(list_node_t *node) {
+	return node->next;
+}
+
+static inline bool list_finished(const list_node_t *node,
+	const list_node_t *sentinel) {
+	return node == sentinel;
+}
 
 // 遍历
-#define list_for_each(pos, head)                                               \
-	for(pos = (head)->next; pos != (head); pos = pos->next)
+#define list_for_each(position, sentinel)                                      \
+	for((position) = list_first(sentinel);                                       \
+		!list_finished((position), (sentinel));                                    \
+		(position) = list_advance(position))
 
-// 带类型的遍历(__node为当前pos对应的节点)
-#define list_for_each_entry(pos, head, node_member)                            \
-	for(list_node_t *__node = (head)->next;                                      \
-			__node && (pos = container_of(__node, typeof(*(pos)), node_member))      \
-			&& __node != (head) && (__node = __node->next);)
+// 带类型的遍历
+#define list_for_each_entry(owner, sentinel, node_member)                      \
+	for(list_node_t *__list_cursor = list_first(sentinel);                       \
+		__list_cursor != NULL                                                      \
+			&& !list_finished(__list_cursor, (sentinel))                             \
+			&& ((owner) = container_of(__list_cursor, typeof(*(owner)),             \
+				node_member), __list_cursor = list_advance(__list_cursor), true);)
 
 static inline int list_length(list_node_t *head) {
 	int length = 0;

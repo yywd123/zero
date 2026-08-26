@@ -50,13 +50,13 @@
 
 ### 本仓库的仪式清单（可瘦身，删前先记录）
 
-- `doc/status/current.md` 这种超长状态文档（真实值：当前事实入口；仪式值：被当成
-  唯一真相后，任何遗漏都会制造恐慌）。
+- `doc/status/current.md`只保留当前事实、限制和偏差；下一步、历史流水和精确Gate结果分别由TODO、Git和Scaffold拥有。
 - exact-hash receipt / milestone 仪式：保底价值是"防误用旧产物"，但可以压缩成
   `./scaffold release milestone` 一个入口 + 一份 JSON，不必维护并行叙述。
 - 一部分 check script 里偏"行为规约"的断言：如果它既不能证明不变量，又不能捕获
   AI 的明显错误，就有删的资格。
-- `milestone-snapshots/` 历史快照：不再重新生成，只作为历史证据保留。
+- 旧`milestone-snapshots/`二进制已从当前tree删除；需要时从Git历史取回。新里程碑只由
+  `./scaffold release milestone`生成内容寻址release结果和receipt。
 
 ### 判定规则（每次想加/想删 Gate 时都问）
 
@@ -80,8 +80,8 @@
 
 冻结期只做三件事：
 
-1. 修存量缺陷（当前头号：SMP8 8-vCPU 早期启动三错误复位，见 `doc/status/current_todo.md`）。
-2. foundation cleanup（`doc/status/current_todo.md` 的 "Foundation cleanup" 一节）。
+1. 修`doc/status/current_todo.md`当前排序中的存量缺陷，不在本指南镜像具体优先级。
+2. 执行`doc/status/current_todo.md`中的Foundation cleanup。
 3. 跑 Gate 保证据。
 
 判断"能不能动"的边界：只改**实现**不改**契约**。任何会触碰 `abi/`、公共 header、
@@ -112,7 +112,7 @@ Gate——你在低谷时会跳过它。
 加新 Gate 前过三问：
 
 1. 它防的是哪条**已有**不变量？（没有就说明你在为还不存在的东西建仪式。）
-2. 有没有更便宜的方式（单项 `make check-*` 而不是新复合入口）？
+2. 能否复用现有Scaffold checker/profile或更窄的单元测试，而不是增加新的复合入口？
 3. 半年后我不看文档还能解释它为什么存在吗？
 
 当前格局是：Make 服务日常开发，只做基本编译/链接/打包、简单构建变体、简单运行和手动调试；
@@ -194,20 +194,12 @@ Scaffold 是自动测试框架，负责自动测试编排、判断、证据和�
 | 感觉失控时 | 回到冻结纪律：只做存量缺陷 + cleanup + Gate 证据，不碰新东西 |
 
 失败现场的处置：QEMU 失败会保留在 `output/scaffold-runs/<run-id>/`，不要急着删，
-先看 `runner-terminal.txt`（qemu_status/exit_reason）和 `serial.log`，判断是
-guest 协议失败还是宿主/固件问题（参考 SMP8 的排查路径：先用同一 ESP 手工跑 QEMU，
-再换 `-smp`、`-cpu`、`-d int` 隔离变量）。
+先看 `runner-terminal.txt`（qemu_status/exit_reason）和`serial.log`，判断是guest协议失败还是宿主/固件问题；先用receipt中的精确
+rerun argv重放，再一次只改变SMP、CPU、accelerator或诊断选项中的一个变量。
 
 ---
 
-## 8. 仪式税账本（随手记，定期清）
+## 8. 仪式税处理
 
-把你想删的仪式、删它的理由、删后的替代证据写在这里。每季度清理一次，已经删的
-打勾，犹豫的注明"留着，因为 X"。
-
-| 项目 | 状态 | 理由 / 保留原因 |
-|---|---|---|
-| `doc/status/current.md` 超长叙述 | 待瘦身 | 入口有价值，叙述冗余 |
-| exact-hash receipt 仪式 | 已压缩 | 只剩 `scaffold release milestone` 一个入口 |
-| `milestone-snapshots/` 历史快照 | 冻结 | 历史证据，不再生成 |
-| SMP8 存量缺陷 | 待修复 | 阻塞 clean milestone，非迁移问题 |
+需要删除或压缩的仪式直接登记到`doc/status/current_todo.md`，并同时写明替代证据和停止条件。本指南不维护第二份状态账本；
+已删除的脚本、artifact和历史缺陷由Git追溯。

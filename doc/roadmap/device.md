@@ -12,74 +12,35 @@ KARCH-008同步修订状态：`CONFIRMED; EFFECTIVE SINCE 2026-08-18 JOINT PACKA
 
 KARCH-011同步修订状态：`CONFIRMED; EFFECTIVE`
 
-条件边界：KARCH-006/008已确认Device职责、作用和终态规则继续有效；最终确认前只有`KARCH-011 Device ABI重置同步候选`不生效。
-精确原子采用/取代集合见`doc/architecture/kernel-architecture.md`第11节矩阵。
+生效边界：KARCH-006/008已确认Device职责、作用和终态规则继续有效；`KARCH-011 Device ABI重置同步规则`已经原子采用。
+精确采用/取代集合见`doc/architecture/kernel-architecture.md`第11节矩阵。
 
 > 当前成熟度：Device V1 公共 workflow 已被取代，本文只冻结长期安全语义，不冻结新 experimental
 > ABI 的 syscall、record、rights 或 object allocation。近期实现先采用 mediated PIO、typed MMIO/IRQ、
 > scan/device/proposal、atomic claim commit 和 resource bundle；direct TSS IOPB 是后续优化，不是第一轮
 > experimental Device ABI 的前置目标。精确成熟度规则见 `../abi/lifecycle.md`。
 
-## 近期实施节奏
-
-状态：`TRANSITIONAL EPOCH 1; REPLACEMENT CONTRACT REQUIRED`
-
-- Phase 6软件/QEMU clean baseline、Storage/Manifest Bootstrap runtime profile/payload/supervisor纵切和长期运行的用户态
-  COM2 UART consumer均已完成。
-- Epoch 1历史consumer曾按`Catalog匹配 -> INERT process -> claim commit -> driver启动 -> READY -> service publish`
-  推进；替代contract必须改为读取带operational-graph source identity/incarnation、snapshot/reconciliation anchor和有界dependency集合或owner-issued validation
-  token的graph Catalog projection并提交bounded claim request，
-  不把该workflow固化为kernel ABI。discovery不等于authority，Catalog publication不等于claim，claim成功也不等于service ready。
-- UART纵切已覆盖独立client、driver crash、owner-bound revoke、service撤销、restart和new generation。
-- 当前以固定ICH9 AHCI最小DMA隔离块设备driver驱动Phase 7 D2契约。IOMMU、DMA pin/IOVA/fault仍由内核
-  掌握隔离authority，用户态driver只获得绑定claim generation的最小资源。
-- 长期production不包含`builtin_driver`段或任何driver image。EFI只能搬运外部bundle的opaque bytes；kernel只验证handoff边界、
-  bootstrap system-component identity及root policy。`device_manager`验证/选择driver并编排其生命周期，但只有kernel可按
-  device-graph facts、ownership/isolation和revoke safety constraints，通过claim transaction签发PIO/MMIO/IRQ/DMA/VT-d authority。
-- 通用pre-EBS shim、动态bundle resolver、额外Device profile和完整AHCI/NVMe框架均不属于当前入口条件。
+当前实现、已完成结果和下一工作包只见`doc/status/current.md`与`doc/status/current_todo.md`。本文不维护近期推进顺序；长期production
+不包含`builtin_driver`段或内建driver image，Device authority边界如下。
 
 ### 长期Driver Authority边界
 
 - 任何driver image、provider或profile均是外部数据；文件来源、ESP路径或manifest存在本身不授予执行权或设备权。
-- `device_manager`是每个受权管理域中的userspace driver-orchestrator role：验证signed member、读取graph projection、
-  创建INERT child、申请claim、验证READY并发布service。它不要求全系统只有一个固定process，kernel graph也不依赖其存活。
+- `device_manager`是每个受权管理域中的userspace driver-orchestrator role：读取graph projection、选择候选，并消费“首验证器完成验证后请求、
+  由kernel签发且绑定精确driver bytes/identity/capability plan”的已验证启动授权，随后创建INERT child、申请claim、验证READY并发布service。它不解释签名、
+  key epoch或依赖真实性，不要求全系统只有一个固定process，kernel graph也不依赖其存活。
 - manager只有不可转授的manager authority；kernel将manager authority、operational-graph source/entity incarnation、精确有界
   resource/relation dependency或owner-issued validation token、resource bounds和claim/effect incarnation一并验证后才创建具体
   device authority。Userspace profile只能缩减请求，不能铸造authority；driver不能直接以普通用户态请求
   获得raw BAR、BDF、IOVA或Bus Master。
 - manager/driver death、manager authority revoke或bundle policy失效必须阻止新claim，并以现有owner-bound claim cleanup回收或quarantine旧claim。
 
-## Epoch 1实施记录与迁移里程碑
+## Consumer-driven Device阶段
 
-状态：`TRANSITIONAL`
+旧Epoch 1执行记录由Git、ABI checkpoint和带identity的result/receipt恢复，不在roadmap镜像。以下阶段只保留长期依赖、真实consumer需求和
+退出Gate；被`device-graph.md`取代的Catalog或kernel profile语义不得复活。
 
-以下D0-D2保留已完成或正在进行的epoch 1事实与Gate；D3-D5中的旧Catalog、kernel profile backend和driver framework
-推广目标均由`device-graph.md`取代。迁移期间新抽象仍必须由真实consumer提出，不得扩大待重置的Experimental Device ABI。
-
-### D0：PIO/MMIO/IRQ纵切基线
-
-状态：`COMPLETED`
-
-范围：
-
-- COM2 UART证明`Catalog -> INERT process -> atomic claim -> READY -> Registry publish -> resident Supervisor`，并覆盖
-  PIO、GSI IRQ、malformed request隔离、owner death、generation 1/2/3和长期restart。
-- QEMU Bochs VGA证明已审计单页UC MMIO、physical lease、mapping revoke和claim terminal release。
-- 通用core不得识别COM2/VGA identity；具体publication validator和`prepare/quiesce`留在profile backend。
-
-退出Gate：
-
-- GCC/Clang host、repository static、generic/q35 production smoke和Clang q35 artifact通过。
-- q35 COM2 service-owned字节流精确，generic不产生`uart-`输出。
-- 当前结果只冻结epoch 1窄机制，不宣称一般PCI、DMA或真机支持。
-
-### D1：Phase 7入口准备
-
-当前进度：持久化`spawn_transaction`、Device claim step接口、Supervisor双slot非阻塞推进、COM2持久化service
-record及其pre-start/post-start补偿已完成；VGA one-shot adapter已复用同一spawn/claim事务完成可恢复错误补偿。首个DMA
-block consumer需求已冻结为独立次级QEMU ICH9 AHCI单扇区只读service。
-
-状态：`COMPLETED`
+### D1：DMA authority入口准备
 
 目标是在引入DMA authority前消除会阻塞慢设备构造和多设备并发的基础限制：
 
@@ -87,13 +48,12 @@ block consumer需求已冻结为独立次级QEMU ICH9 AHCI单扇区只读service
   hardware prepare时不能阻塞Registry、其他Supervisor slot或waitset。
 - 让COM2/VGA production adapter中的可恢复错误返回slot policy，而不是由`fail()`终止整个init；保留不可恢复bootstrap
   不变量的fail-stop。
-- 明确production driver manager的owner-local service state：stable device identity、spawn transaction、claim、Registry
-  enrollment、Supervisor token和waitset registrations；它不扩大最小公共lifecycle envelope，COM2继续是首个实现，不能复制
-  第三套生命周期状态机。
+- 明确production driver manager的owner-local关联记录：分别绑定Device、Deployment、Process、Claim、Publication、Session和waitset registration
+  的issuer/incarnation；它不建立公共lifecycle envelope或统一generation，不能复制第三套canonical状态机。
 - 选定一个最小DMA隔离块设备consumer，并冻结其最小需求表：PCI identity、BAR、IRQ方式、DMA direction、最大segment、
   reset/quiesce、IOMMU requester和fault模型。不得先按AHCI/NVMe全集设计。
 
-进入条件：D0 clean baseline存在，COM2 generation 3保持resident。
+进入条件：Foundation semantic Gate、resident driver lifecycle和对应Release evidence前置条件均已按其权威契约闭合。
 
 退出Gate：
 
@@ -132,91 +92,6 @@ syscall编号、rights位或wire record布局。
 
 ### D2：首个DMA隔离consumer
 
-状态：`IN PROGRESS - STAGE 1A DENY-ALL ACTIVE; STAGE 1B FAULT CLOSURE NEXT`
-
-当前状态覆盖下方按时间累积的host-only实现记录：
-
-- ~~production DMA32 backing、deny-all image/writeback和register backend尚未接入。~~
-- ~~fault vector/handler/MSI、FRCD persist-before-ack和fault-event寄存器尚无production路径。~~
-- ~~`RTADDR/SRTP`、WBF、context/IOTLB invalidation及`TE/TES`尚未接入真实硬件。~~
-- ~~production QEMU只能证明capability-only、不能形成deny-all ACTIVE证据。~~
-
-以上Stage 1A路径现已接入并通过`production-vtd-deny-all-smoke`。仍未完成的是Stage 1B完整fault状态稳定drain、APIC quiet/final
-drain、双epoch真实fault delivery，以及后续allowing domain、AHCI attach和DMA ABI。
-
-<details>
-<summary>历史增量记录，已被上方当前状态覆盖</summary>
-
-当前完成kernel-private DMAR结构解析、DRHD/RMRR和PCI endpoint/bridge scope规范化、冻结PCI bridge bus routing、
-唯一DRHD/requester/RMRR topology proof，以及精确`0000:00:04.0`/`0x0020`、`8086:2922`、`01/06/01`的direct-root
-singleton binding生成。PCI topology冻结后，kernel对全部DRHD register page设置UC并只读`VER`、`CAP`、`ECAP`和`GSTS`；
-只有全部unit观测`GSTS.TES=0`才发布capability snapshot。未知或当前不支持的remapping structure会阻止requester proof，
-capability读取失败或已启用translation会记录`capability-rejected/translation=unknown`，不会修改硬件接管它。AHCI prepare仍明确返回`-ENOTSUP`，
-production不发布AHCI。该状态不代表DMA、blocked domain、translation activation、invalidation、fault handling或bus-master控制已实现，
-也不声称通用ACS/reset group语义。`production-efi-ready-smoke`只验证真实QEMU逐unit capability evidence和
-`translation=disabled`，不能作为DMA containment证据。
-
-Capability snapshot之上现已建立immutable activation plan builder：首版只选择legacy 39/48-bit AGAW、4 KiB leaf策略，
-要求全部unit coherent、无RMRR且所有枚举PCI requester可唯一解析到DRHD；未来每unit预留1张root、256张context和1张
-全零blocked second-level root，从activation前覆盖全部RID。该plan不包含物理地址，不分配页面、不写`RTADDR/GCMD`。
-当前QEMU `ECAP.C=0`；x86 cache maintenance现按CPUID选择`CLWB`、`CLFLUSHOPT`或保守`CLFLUSH`，对overflow-safe range执行
-逐line writeback和前后`SFENCE`，并验证全部CPU兼容。因此当前QEMU可形成plan ready。该primitive只解决CPU dirty line写回，
-不能替代VT-d context/IOTLB invalidation、write-buffer flush或fault readiness。
-
-Activation plan之上现增加可注入allocator的table-backing transaction：按每unit冻结预算取得DMA32、4 KiB对齐且
-物理地址唯一的root/context/blocked-root页面，清零全部backing，并在任一步失败时只逆序释放实际已取得页面。该事务
-当前只由host测试驱动，不接production buddy、不保存runtime物理页，也不写VT-d寄存器；它证明后续activation所需
-storage可以全有或全无地建立，但不表示table entry、fault handling、invalidation或translation已经完成。
-
-同一host-only路径现在可以在完整storage上构造legacy deny-all table image：256个root entry覆盖全部bus，全部
-65536个context entry绑定独立blocked domain并指向全零second-level root。构造前先验证完整预算、DMA32地址、物理页
-唯一性和全部alias存在，验证失败不修改table image。该image尚未执行noncoherent writeback、fault readiness、context/
-IOTLB invalidation或`RTADDR/GCMD`发布，因此仍不构成硬件deny-all证据。
-
-Table image现可经过host-only publication transaction：coherent unit直接完成软件publication，noncoherent unit必须按
-blocked second-level root、全部context table、最后root table的依赖顺序完成每页writeback；任一步失败都不发布部分
-result。该transaction尚未执行IOMMU write-buffer flush、context/IOTLB invalidation或寄存器安装，production也仍不调用。
-
-Published image之上现有host-only activation sequencing transaction，冻结跨unit全局phase：全部fault handling ready、全部
-root install、按`CAP.RWBF`完成全部必要write-buffer flush、全部context invalidation、全部IOTLB invalidation，最后向全部unit
-发enable translation并统一readback。root install前失败
-可作为未激活失败返回；任一root安装后失败的receipt必须设置`quarantine_required`并保留各phase完成mask，禁止伪装成已回滚。
-当前backend仍为测试注入，不包含真实MMIO、timeout或硬件fault record drain。
-
-Fault readiness现先建立固定容量、append-only的raw fault log底座：每条记录绑定sequence、topology generation、unit、segment、
-register base、timestamp和硬件原始128-bit record。日志满或sequence耗尽后进入sticky overflow/fail-stop状态，不覆盖旧证据。
-当前尚未连接VT-d fault interrupt、`FSTS`/record drain、requester/IOVA解码或claim generation，因此仍不能声明fault handling ready。
-
-Raw log之上现有可注入fault drain transaction：按unit的capability记录数逐槽读取，只有raw record成功持久化后才允许ack对应
-硬件槽；读取、日志容量或ack任一步失败都返回`fail_stop_required`和已inspect/persist/ack计数。当前valid-bit判定和ack仍由
-host backend注入，尚未连接真实fault register或中断。
-
-Legacy FRCD现有register-I/O适配器：按`FRO + record*16`计算offset，先读high并检查bit 63 `F`，未置位时不读low；置位时
-读取low、进入persist-first drain，最后只向high写`F`位完成W1C ack。该访问顺序已按QEMU 9.2实现验证，但register I/O仍为
-测试注入，production没有`mmio_write64()`路径。
-
-Fault MSI readiness现有可注入资源事务：每unit先保持设备侧masked，再分配dynamic vector、注册长期handler、编程MSI、执行
-initial drain；全部unit完成后才进入统一unmask phase。首次unmask前失败会逆序撤销handler，未编程vector可cancel，已编程
-vector必须retire；unmask开始后的失败直接标记quarantine。当前尚未连接真实external vector、IDT handler或`FECTL/FE*`。
-
-Fault-event寄存器写面现由纯构造器和注入式32-bit I/O限定：xAPIC MSI只接受8-bit destination，生成`FEADDR=0xfee00000 |
-apic_id<<12`、`FEUADDR=0`、`FEDATA=vector`；program transaction先读取并设置`FECTL.IM`，再依次写upper/address/data，unmask
-只清`IM`且保留其他status位。Production仍未提供真实register I/O，因此capability-only路径继续无MMIO write。
-
-Raw FRCD现可独立解码为present、读写方向、PASID valid、fault reason、requester ID、PASID和page-aligned fault information；
-解码不改变raw log，也不把driver提供的BDF用于authority判断。后续fault handler仍需绑定claim generation、校验segment/unit
-拓扑、持久化immutable decoded view并完成requester block/invalidation。
-
-DMAR runtime register访问现由长期per-DRHD window snapshot承载，不再依赖栈上单unit reader。Capability discovery先为全部unit
-建立4 KiB UC window；activation plan ready后按各unit `required_register_bytes`事务性重建完整window snapshot。后续fault
-handler将只按unit索引使用这些固定alias；当前仍未安装handler或执行寄存器写入。
-
-每个unit现有长期fault runtime object，绑定immutable activation plan、register I/O、append-only raw log和fail-stop状态；handler
-调用只执行该unit legacy drain并增加interrupt计数，失败后sticky拒绝后续处理。它不执行EOI、FECTL清除、vector管理或requester
-quarantine，尚未注册到IDT，故production仍没有fault MSI投递路径。
-
-</details>
-
 只实现上述ICH9 AHCI单扇区只读consumer闭环所需机制：
 
 - 固定D2角色的DMA object、4 KiB page pin accounting、direction和owner/claim generation绑定；不实现通用scatter/gather。
@@ -232,11 +107,10 @@ quarantine，尚未注册到IDT，故production仍没有fault MSI投递路径。
 - driver crash、manager death、timeout、IOMMU fault和reset失败均验证containment；无法证明停止DMA时必须fail-stop，不能假装
   `TERMINAL_RELEASED`。
 - pin、IOVA、domain、capability、physical lease和cleanup debt回到基线。
-- 首个块服务完成多次I/O、重启和新generation，但该结果不自动推广为通用AHCI/NVMe支持。
+- 首个block service完成多次I/O和restart，并分别证明新Deployment、Process、Claim、Provider READY、Publication、Session、domain及IOVA
+  incarnation；该结果不自动推广为通用AHCI/NVMe支持。
 
 ### D3：第二个异构consumer与资源模型泛化
-
-状态：`SUPERSEDED AS ABI STAGE; SECOND-CONSUMER GATE RETAINED`
 
 Storage/VFS和native runtime MVP之后，第二个真实consumer固定为modern virtio-blk只读backend；只有它提出并证明的需求才扩展：
 
@@ -257,17 +131,13 @@ Storage/VFS和native runtime MVP之后，第二个真实consumer固定为modern 
 
 ### D4：Driver manager与bundle生态
 
-状态：`SUPERSEDED AS DRIVER-FRAMEWORK STAGE`
-
 - 引入版本化driver manifest、bundle resolver、profile/ABI兼容选择和独立driver package生命周期。
 - 支持设备事件、hotplug/remove、driver update、rolling restart和service handoff；manager不代理正常数据面I/O。
 - 建立devfs/Registry可见性、policy/audit和资源配额接口。
 
 D4不得早于D3；在只有两个hardcoded profile时建设动态resolver会固化错误抽象。
 
-### D5：真机与稳定分叉
-
-状态：`SUPERSEDED AS DEVICE-V1 PROMOTION STAGE`
+### D5：真机与稳定基线分叉
 
 - 非OVMF UEFI和至少两类真实机器拓扑。
 - 真实IOAPIC/ISO、MSI/MSI-X、IOMMU group、fault、reset和hot-remove证据。
@@ -993,7 +863,7 @@ driver death / revoke / remove / reset
 - 声明成功只建立安全所有权和资源授权，设备保持安全基线；驱动启动、KARCH-006作用、READY和Registry发布是后续独立里程碑。
 - 只有重新计算当前安全组且所需旧资源全部`RELEASED`时才可重签发；单成员释放不能绕过共享reset/route/isolation闭包。
 
-## KARCH-011 Device ABI重置同步候选
+## KARCH-011 Device ABI重置同步规则
 
 状态：`CONFIRMED; EFFECTIVE`
 

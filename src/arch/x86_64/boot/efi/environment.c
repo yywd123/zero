@@ -4,6 +4,7 @@
 
 #include <acpi/acpi.h>
 #include <boot/environment.h>
+#include <kernel/io.h>
 #include <kernel/machine_conf.h>
 #include <kernel/paging.h>
 
@@ -180,6 +181,8 @@ static bool efi_memory_is_manageable(uint32_t type) {
 }
 
 static int efi_validate_bootstrap_prerequisites(void) {
+	if(io_rdmsr(MSR_IA32_PAT) != X86_PAT_STANDARD)
+		return -ENOTSUP;
 	uintptr_t cr3;
 	asm volatile("mov %%cr3, %0" : "=r"(cr3));
 	if((cr3 & MEM_4KMASK) != 0
@@ -188,9 +191,9 @@ static int efi_validate_bootstrap_prerequisites(void) {
 	const uint64_t *root = (const uint64_t *)cr3;
 	if(!(root[0] & BIT(0)))
 		return -ENOTSUP;
-	uintptr_t root0_table = root[0] & ~PAGE_FLAGMASK;
-	if((root0_table & MEM_4KMASK) != 0 || root0_table >= EFI_BOOTSTRAP_PHYS_LIMIT
-		 || (root0_table >> g_machine_conf.physical_address_bits) != 0)
+	uintptr_t root0_table;
+	if(!paging_entry_phys_addr(root[0], MEM_4K, false, &root0_table)
+			|| root0_table >= EFI_BOOTSTRAP_PHYS_LIMIT)
 		return -ENOTSUP;
 	return 0;
 }

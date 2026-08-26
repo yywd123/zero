@@ -24,25 +24,8 @@ resource claim/revoke、quiesce/remove 和 DMA transaction 生命周期前保持
 command-table allocation failure、IDENTIFY-buffer allocation failure、transaction timeout和permanent quiesce failure，
 不得恢复数字mask、共享bit或无consumer注册项；permanent quiesce failure仍预期受控fatal-stop，而不是继续执行integration tests。
 
-每条注入均要求串口出现：
-
-```text
-ahci: teardown complete, PCI command/GHC restored, DMA released
-driver: 0/5 devices matched on 'pci'
-```
-
-并且后续 integration test 必须 `failures=0`、起止页数相等。
-
-2026-07-23 在 QEMU q35、SMP=4、seed=3、1 iteration 分别运行 mask `0x08`、`0x10`、
-`0x20`，三组均满足上述日志，25 项 integration test 全部通过，页数均为 `131/131`。
-无注入两轮还实际完成 QEMU HARDDISK IDENTIFY 与 ATAPI skip，PCI driver matched 仍为 0。
-
-上述 25 项是 AHCI 代码整改批次的历史定向证据。当前 release gate 对 masks `8/16/32`
-要求命中对应错误 marker、保持 driver unbound、完成 DMA/PCI/GHC 回滚并维持页数平衡。
-mask `256` 另外要求在 skip cleanup 与 outer rollback 连续失败后命中
-`panic: ahci: rollback could not quiesce DMA`；该 panic 发生在 AP 启动前，因此 runner 只验证
-受控 debug-exit、注入 marker 和 panic 文本，不要求远端 NMI ACK。下节真实控制器永久
-CR/FR、reset 和掉电边界仍未被证明。
+重建后的每条named injection必须验证对应错误原因、driver保持unbound、DMA/PCI/GHC回滚和资源基线；permanent quiesce failure必须进入
+受控fatal-stop。历史数字mask、固定marker和旧测试总数只描述旧提交，可从Git恢复，不再构成当前release Gate。
 
 ## 尚不能由 QEMU 证明的边界
 

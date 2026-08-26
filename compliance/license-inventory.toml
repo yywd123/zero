@@ -1,0 +1,243 @@
+schema = "zero.license-inventory-policy.v1"
+snapshot_semantics = "index-anchor"
+expected_path_count = 639
+expected_path_digest = "9c5cdf8c49f4491867babbf121d9b2bce82a58af0c9d54808d712a798c18a846"
+
+[evidence.zero-project]
+git_origin = "Zero repository history through the L1 audit anchor"
+copyright_holder = "Copyright (c) 2023- yywd_123"
+current_license_expression = "MIT before the atomic L3 cutover"
+target_license_expression = "GPL-3.0-only"
+source_identity = "project-owned expression; exact worktree identity is emitted by the checker"
+local_modification = "maintained by Zero"
+build_distribution_role = "project source, documentation, configuration, tests, or tools"
+relicense_authority = "maintainer declaration recorded on 2026-08-26"
+evidence = "doc/engineering/license-migration.md L0 confirmation"
+supporting_paths = ["doc/engineering/license-migration.md"]
+supporting_digest = "c19c0346b5ef9451f4085e2bc5b54ba6e300ceeb7704b495470a90fc3217012b"
+
+[evidence.zero-public]
+git_origin = "Zero repository history through the L1 audit anchor"
+copyright_holder = "Copyright (c) 2023- yywd_123"
+current_license_expression = "MIT"
+target_license_expression = "MIT"
+source_identity = "L0 exact public-header allowlist"
+local_modification = "maintained by Zero"
+build_distribution_role = "Kernel ABI public contract"
+relicense_authority = "not applicable; remains MIT"
+evidence = "doc/engineering/license-migration.md L0 confirmation"
+supporting_paths = ["doc/engineering/license-migration.md"]
+supporting_digest = "c19c0346b5ef9451f4085e2bc5b54ba6e300ceeb7704b495470a90fc3217012b"
+
+[evidence.compliance-metadata]
+git_origin = "Zero repository or declared external artifact metadata"
+copyright_holder = "record-specific; metadata does not replace the referenced license owner"
+current_license_expression = "record-specific"
+target_license_expression = "preserved or generated as compliance metadata"
+source_identity = "repository-visible license and provenance records"
+local_modification = "maintained as compliance metadata"
+build_distribution_role = "license, provenance, receipt, or submodule metadata"
+relicense_authority = "not inferred from metadata classification"
+evidence = "doc/engineering/license-migration.md file-class audit"
+supporting_paths = ["doc/engineering/license-migration.md", "LICENSE", ".gitmodules"]
+supporting_digest = "46d2087046e8204c9b928c2f1b14622aacd1c4d5f65f14c01736665e60747567"
+
+[evidence.musl]
+git_origin = "musl upstream commit f21a96538f78fa8e2040831b4209b35f2fb581da"
+copyright_holder = "musl contributors named by include/third-party/musl/COPYRIGHT"
+current_license_expression = "MIT"
+target_license_expression = "MIT"
+source_identity = "include/third-party/musl/elf.h and COPYRIGHT"
+local_modification = "vendored header; preserve local history"
+build_distribution_role = "third-party ELF definitions"
+relicense_authority = "not applicable; upstream license preserved"
+evidence = "doc/engineering/license-migration.md L0 confirmation"
+supporting_paths = ["include/third-party/musl/COPYRIGHT", "doc/engineering/license-migration.md"]
+supporting_digest = "5e6185d2f6b5412920f3199a411f9ada27fd958a57d61207511dadf7e32b595c"
+
+[evidence.nanoprintf]
+git_origin = "nanoprintf upstream commit 2e5ce699db2e4109c215a33885e104cb4d6c3ea1"
+copyright_holder = "nanoprintf upstream copyright holders"
+current_license_expression = "0BSD"
+target_license_expression = "0BSD"
+source_identity = "include/third-party/nanoprintf.h"
+local_modification = "NPF_FORCE_INLINE to NPF_NOINLINE local patch recorded separately"
+build_distribution_role = "third-party formatting implementation"
+relicense_authority = "not applicable; selected upstream 0BSD option preserved"
+evidence = "doc/engineering/license-migration.md L0 confirmation"
+supporting_paths = ["include/third-party/nanoprintf.h", "doc/engineering/license-migration.md"]
+supporting_digest = "f505f66e507f23027a561844d6eb4da6ef88ab9651c4b6d16aa2463b3912cb32"
+
+[evidence.uacpi]
+git_origin = "uACPI submodule commit 9c9b26d6291a1cdd9014cc5bb6b03e596697cbfd"
+copyright_holder = "uACPI upstream copyright holders"
+current_license_expression = "MIT"
+target_license_expression = "MIT"
+source_identity = "src/third-party/uacpi gitlink"
+local_modification = "submodule identity; parent inventory does not reclassify members"
+build_distribution_role = "third-party ACPI implementation"
+relicense_authority = "not applicable; upstream license preserved"
+evidence = "src/third-party/uacpi/LICENSE"
+supporting_paths = ["src/third-party/uacpi/LICENSE", ".gitmodules"]
+supporting_digest = "79445898237ab880b190608509c2318ef46aec9c4d6bc618f82ecb7baa08f502"
+
+[evidence.ovmf-202502]
+git_origin = "edk2-stable202502 external OVMF artifact candidate"
+copyright_holder = "component holders named by the adjacent license bundle"
+current_license_expression = "component-specific"
+target_license_expression = "component-specific"
+source_identity = "third-party/ovmf/edk2-stable202502/receipt.toml"
+local_modification = "external binary and collected upstream license texts"
+build_distribution_role = "peer-version firmware artifact candidate"
+relicense_authority = "not applicable; upstream terms preserved"
+evidence = "OVMF receipt remains audit-incomplete until L2 closure"
+supporting_paths = ["third-party/ovmf/edk2-stable202502/receipt.toml"]
+supporting_digest = "74f48c5d116e47930a78a1832079f74d356c53751dc6ddbcdf6b8c36b90257cd"
+
+[evidence.ovmf-202608]
+git_origin = "edk2-stable202608 external OVMF artifact candidate"
+copyright_holder = "component holders named by the adjacent license bundle"
+current_license_expression = "component-specific"
+target_license_expression = "component-specific"
+source_identity = "third-party/ovmf/edk2-stable202608/receipt.toml"
+local_modification = "external binary and collected upstream license texts"
+build_distribution_role = "peer-version firmware artifact candidate"
+relicense_authority = "not applicable; upstream terms preserved"
+evidence = "OVMF receipt remains audit-incomplete until L2 closure"
+supporting_paths = ["third-party/ovmf/edk2-stable202608/receipt.toml"]
+supporting_digest = "8570eec224aabd24b36910e148fa1e7f4f99736a8f8c1b9f79b7a348602280b8"
+
+[evidence.retired-derived]
+git_origin = "tracked historical objects retained in the current index as deletions"
+copyright_holder = "record-specific historical owner"
+current_license_expression = "historical record-specific"
+target_license_expression = "not distributed after deletion"
+source_identity = "Git index mode and object identity"
+local_modification = "deleted from the L1 candidate; retained for audit through Git history"
+build_distribution_role = "retired snapshot or derived artifact"
+relicense_authority = "not inferred; deletion prevents current distribution"
+evidence = "doc/status/current_todo.md audit-anchor deletion rule"
+supporting_paths = ["doc/status/current_todo.md"]
+supporting_digest = "f564582d24da3e77ce79d6b2b34382ecde04ead8d1aeb2eb70bb9ff9bf0c8ea8"
+
+[[rules]]
+id = "zero-mit-public"
+class = "ZERO_MIT_PUBLIC"
+evidence = "zero-public"
+paths = [
+  "include/zero/base.h",
+  "include/zero/abi.h",
+  "include/zero/experimental/construction.h",
+  "include/zero/experimental/wait.h",
+  "include/zero/experimental/memory_slice.h",
+  "include/zero/experimental/endpoint.h",
+  "include/zero/experimental/call.h",
+  "include/zero/experimental/device.h",
+]
+expected_path_count = 8
+expected_path_digest = "7d7d817f257cda0146a9470b904087466a93ee9d0a8a1583ba13912fec34fa2b"
+
+[[rules]]
+id = "musl-upstream"
+class = "THIRD_PARTY_UPSTREAM"
+evidence = "musl"
+paths = ["include/third-party/musl/COPYRIGHT", "include/third-party/musl/elf.h"]
+expected_path_count = 2
+expected_path_digest = "df29a578c3a9db2bc76c5b7a3b3364d4105ad9e4fabca8cfdddab8691b12fa6d"
+expected_identity_digest = "56e1852ab0280e85f503a8d512d8bb081511e916b7c2e24d3d1224fe17307d84"
+
+[[rules]]
+id = "nanoprintf-upstream"
+class = "THIRD_PARTY_UPSTREAM"
+evidence = "nanoprintf"
+paths = ["include/third-party/nanoprintf.h"]
+expected_path_count = 1
+expected_path_digest = "d35e4a8e590cebbabacbf36e3844a65250eab492c31a56924fb830d67e231146"
+expected_identity_digest = "098da197412aaca96bcfd09664ac5bd1ecfd28d8b5a947e291640ce0d8cfbc12"
+
+[[rules]]
+id = "uacpi-upstream"
+class = "THIRD_PARTY_UPSTREAM"
+evidence = "uacpi"
+paths = ["src/third-party/uacpi"]
+expected_path_count = 1
+expected_path_digest = "f693f9a4547c0e38bab64372cc412a1db66dd54ae80b76582768a9cd9b4fdeae"
+expected_identity_digest = "fd6967cfd160698a8fd27ac63b423db1a96f6b529bd2e2dcd1d4842028d1c7da"
+
+[[rules]]
+id = "ovmf-202502-licenses"
+class = "THIRD_PARTY_UPSTREAM"
+evidence = "ovmf-202502"
+prefixes = ["third-party/ovmf/edk2-stable202502/licenses"]
+expected_path_count = 15
+expected_path_digest = "b05dddf0f66ba0f1c4dbd3ed81559dc743f02ac1d86095ab0fb603a09579f046"
+expected_identity_digest = "e88c5fe9150ea41374c7a94c3e0f96fa69be15ae22f7e311becf7a34ab0da116"
+
+[[rules]]
+id = "ovmf-202608-licenses"
+class = "THIRD_PARTY_UPSTREAM"
+evidence = "ovmf-202608"
+prefixes = ["third-party/ovmf/edk2-stable202608/licenses"]
+expected_path_count = 16
+expected_path_digest = "fc22d2da9cc1daea7e0c11e36d6f8e34db0721e474d5bc4cd788e3dc482a53ce"
+expected_identity_digest = "f42be87bdf87c80fa4540c1c9c9ef883096d3fc75118816d3c21b675993932df"
+
+[[rules]]
+id = "ovmf-202502-binary"
+class = "BINARY_OR_DATA_PROVENANCE_REQUIRED"
+evidence = "ovmf-202502"
+paths = ["third-party/ovmf/edk2-stable202502/OVMF_CODE_4M.fd"]
+expected_path_count = 1
+expected_path_digest = "3665c12fa489f216e0d7a4c89e7a93a53ef95c82668a6044d8d4454fba847430"
+expected_identity_digest = "379706086995de62d853cc0fc7512441239c85d418661204472581dd8df4fac5"
+
+[[rules]]
+id = "ovmf-202608-binary"
+class = "BINARY_OR_DATA_PROVENANCE_REQUIRED"
+evidence = "ovmf-202608"
+paths = ["third-party/ovmf/edk2-stable202608/OVMF_CODE_4M.fd"]
+expected_path_count = 1
+expected_path_digest = "917f37039ac5da3a0cc9ad1171c8b2f5e0af5c12a8e2c1e71432d833327fdf89"
+expected_identity_digest = "06724f6ede576e1499acc64ae5aeae1a7055237555cb65f19a7df37b01fa885c"
+
+[[rules]]
+id = "retired-milestone-snapshots"
+class = "GENERATED_OR_DERIVED"
+evidence = "retired-derived"
+prefixes = ["milestone-snapshots"]
+expected_path_count = 19
+expected_path_digest = "ab987a948f0acba056c4ad50698fb3e1e9f2cc70642917d643a9163810f16b49"
+expected_identity_digest = "68eb2b43deb49f29338fc0790f172228bee60ebdb0b18e8701961602ed453f5e"
+
+[[rules]]
+id = "retired-binary-data"
+class = "BINARY_OR_DATA_PROVENANCE_REQUIRED"
+evidence = "retired-derived"
+paths = ["OVMF_CODE_4M.fd", "doc/mem/x86mmap.png"]
+expected_path_count = 2
+expected_path_digest = "e970c166d47f3bb66bee97b4734fb735f57a44e4d45d0ddc91899baaec5bb592"
+expected_identity_digest = "a2f4cde717954e84f0951267297ebfc69840310520134e57411a2f964ab0545e"
+
+[[rules]]
+id = "compliance-metadata"
+class = "COMPLIANCE_METADATA"
+evidence = "compliance-metadata"
+paths = [
+  ".gitmodules",
+  ".gitattributes",
+  "LICENSE",
+  "compliance/license-inventory.toml",
+  "third-party/ovmf/README.md",
+  "third-party/ovmf/edk2-stable202502/receipt.toml",
+  "third-party/ovmf/edk2-stable202608/receipt.toml",
+]
+expected_path_count = 7
+expected_path_digest = "116dbdd99a18a205fad58cce1d2bac3c090f6eefb47967358a342b50bf7b9937"
+
+[[rules]]
+id = "zero-gpl-owned"
+class = "ZERO_GPL_OWNED"
+evidence = "zero-project"
+fallback = true
+expected_path_count = 566
+expected_path_digest = "45c729cff33bc32b2c2172a095453df27d46f2fa7bf9af0f67da158885473151"

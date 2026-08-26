@@ -6,6 +6,9 @@
 完成后全部枚举PCI requester在首次translation enable前由legacy deny-all tables覆盖，全部DRHD fault delivery ready，translation
 在所有unit统一enable并readback。
 
+当前状态边界：Stage 1A无fault deny-all activation happy path已经实现；Stage 1B完整fault-status稳定drain、APIC quiet/final drain和
+双epoch真实fault delivery尚未闭合。当前事实和关闭动作分别见`doc/status/current.md`与`doc/status/current_todo.md`，本文只冻结完整Stage 1契约。
+
 本阶段不创建可用DMA domain，不attach AHCI到allowing domain，不发布AHCI、不开放DMA/pin/IOVA ABI。未知设备可以继续保持
 PCI Bus Master，但只能命中VT-d deny-all上下文。
 
@@ -255,9 +258,8 @@ Drain不得只信任FRI。Log容量、repeat次数和每handler最大records在�
 建议普通command completion timeout固定100 ms，initial drain总timeout固定1 s；具体QEMU证据可收紧但不能通过放宽timeout掩盖失败。
 Elapsed-time计算使用减法，poll循环使用`pause`。
 
-`install_root` callback一旦被调用，失败也视为可能已写hardware，不能回到可逆cleanup。
-~~现有activation transaction必须新增root preflight/commit receipt，不能继续以callback成功返回作为ownership commit。~~
-已实现：调用root backend前发布root commit bit和`ROOT_COMMITTED`状态，callback失败进入fatal-stop并保留ownership。
+`install_root` callback一旦被调用，失败也视为可能已写hardware，不能回到可逆cleanup。当前实现会在调用root backend前发布root commit bit和
+`ROOT_COMMITTED`状态；callback失败进入fatal-stop并保留ownership。
 
 ## Receipt
 
@@ -316,8 +318,7 @@ tables/vectors/windows，不得发布AHCI、继续generic init或启动productio
 
 ### Production QEMU
 
-~~新增独立`run-production-vtd-deny-all-smoke`，不修改现有capability-only lane。~~ 已实现为
-`./scaffold debug production-vtd-deny-all-smoke`；capability-only lane继续独立。冻结QEMU `9.2.1`并在运行前检查
+使用独立`./scaffold debug production-vtd-deny-all-smoke`；capability-only lane继续独立。冻结QEMU `9.2.1`并在运行前检查
 `-device intel-iommu,help`参数surface；显式固定39-bit HAW、interrupt remapping/scalable/PASID关闭、DMA translation/drain
 开启。QEMU即使发布`ECAP.QI`也只要求`GSTS.QIES=0`，不得写IQA/IQH/IQT或`GCMD.QIE`。要求：
 

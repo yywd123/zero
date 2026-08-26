@@ -2,8 +2,8 @@
 
 KARCH-011同步修订状态：`CONFIRMED; EFFECTIVE`
 
-条件边界：最终确认前，既有文档权威和决策状态规则继续有效；只有`KARCH-011文档状态同步候选`及显式稳定分叉内联说明不生效。
-精确原子采用/取代集合见`doc/architecture/kernel-architecture.md`第11节矩阵。
+生效边界：KARCH-011已最终确认；既有文档权威和决策状态规则继续有效，`KARCH-011文档状态同步规则`及稳定分叉内联说明已原子采用。
+精确采用/取代集合见`doc/architecture/kernel-architecture.md`第11节矩阵。
 
 本目录用于记录Zero后续实现前的专题设计、候选方案、已确认语义和阶段计划。整体内核架构及最高层裁决位于
 `../architecture/`；本目录不得建立与已确认整体架构冲突的局部模型。
@@ -108,6 +108,9 @@ testing.md
 storage-manifest-bootstrap.md
     EFI启动介质的有界integration manifest、runtime测试参数迁移和真实VFS前置边界
 
+storage-runtime-mainline.md
+    Storage-backed runtime的长期阶段顺序、进入/退出Gate和停止条件
+
 phases.md
     实施顺序、阶段依赖、迁移边界和验收标准
 ```
@@ -123,7 +126,7 @@ doc/abi/checkpoints/phase3-v1.md
 ```
 
 Roadmap 专题负责长期语义；`doc/abi/checkpoints/` 保存阶段精确契约及当时的 `PROPOSED/CONFIRMED` 数值；
-公共头文件只包含完成 ABI review 的编码；Gate 文档记录当前实现和验证事实。
+公共头文件只包含完成 ABI review 的编码；Gate文档记录验证契约和证据边界，当前实现状态由`status/`、当前机制由`implementation/`维护。
 
 实际文件可以根据讨论结果继续拆分；如果一个专题过大，应优先拆成更小的独立决策文档。
 
@@ -163,10 +166,10 @@ Roadmap 专题负责长期语义；`doc/abi/checkpoints/` 保存阶段精确契�
 ## 当前状态
 
 Roadmap只记录长期架构、确认过的语义和阶段依赖，不复制当前实现进度、测试数字或最近一次
-milestone的历史流水。当前代码、验证结果和下一工作包统一以`../status/current.md`为入口；
+milestone的历史流水。当前代码与验证边界以`../status/current.md`为入口，下一工作包以`../status/current_todo.md`为入口；
 阶段的长期顺序与验收条件仍以本目录的专题文档为准。
 
-## KARCH-011文档状态同步候选
+## KARCH-011文档状态同步规则
 
 状态：`CONFIRMED; EFFECTIVE`
 

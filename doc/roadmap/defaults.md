@@ -2,9 +2,8 @@
 
 KARCH-011同步修订状态：`CONFIRMED; EFFECTIVE`
 
-条件边界：最终确认前，既有`CONFIRMED`默认值继续有效；只有显式写为“KARCH-011最终确认时”的原生syscall编号空间和Device稳定分叉替代句
-不生效。
-精确原子采用/取代集合见`doc/architecture/kernel-architecture.md`第11节矩阵。
+生效边界：KARCH-011已最终确认；既有`CONFIRMED`默认值继续有效，原生syscall编号空间和Device稳定分叉替代规则已原子采用。
+精确采用/取代集合见`doc/architecture/kernel-architecture.md`第11节矩阵。
 
 本文集中记录已经授权按默认推荐直接拍板的剩余架构问题。专题文档负责解释完整模型；本文负责消除实现时的选择歧义。
 
@@ -105,8 +104,7 @@ THREAD_TERMINATE
 - syscall interrupt vector 固定保留 `0x80`，永久排除硬件 IRQ allocator。
 - Phase 1 entry frame 内部保存全部 GPR，用户 ABI 只保证 `RBX/RBP/R12-R15` 和正常恢复的 `RSP`；caller-saved registers 可被破坏。
 - 返回用户态只使用一个集中 validation helper：检查 lower-half canonical RIP/RSP、固定 CS/SS、允许 RFLAGS、IOPL=0、mapping permissions 和 committed state。
-- syscall number 使用单一稳定 32-bit namespace，按 subsystem 预留连续区间，不在 number 中编码 ABI version。
-- KARCH-011最终确认时，上句由以下规则取代：实验主线继续使用按区域分配的32位编号空间且不在编号中编码接口纪元；每个稳定分叉获得
+- 实验主线继续使用按区域分配的32位编号空间且不在编号中编码接口纪元；每个稳定分叉获得
   独立稳定身份和编号分配，不能把实验编号原地改名为稳定编号，也不能要求所有稳定基线共享单一编号命名空间。
 - native Zero syscall namespace 与 process ABI identity 分离；未来 target-bound interception 可以解释
   Linux x86-64 或模拟 ILP32 frame，但 entry instruction 本身不选择 ABI，非 native ABI 也不得在
@@ -242,9 +240,7 @@ THREAD_TERMINATE
 ## Device 默认值
 
 - Device V1 snapshot/index/token/逐资源derive workflow已被取代；Experimental Device epoch 1字段级
-  契约和实现已完成当前review，但尚未promotion到stable namespace，不保留旧接口兼容层。
-- KARCH-011最终确认时，上句中的“尚未promotion到stable namespace”精确替换为“未建立任何稳定分叉”，“不保留旧接口兼容层”继续有效；
-  Device始终在实验主线演进，只有独立稳定分叉提案才能从精确实验修订
+  契约和实现已完成当前review，但未建立任何稳定分叉，也不保留旧接口兼容层。Device始终在实验主线演进，只有独立稳定分叉提案才能从精确实验修订
   建立新的稳定身份和带不可变目录版本标签的基线；新增可观察语义建立新身份，原实验身份不会原地改变状态。
 - 内核保留operational graph、可信device/resource/generation facts、ownership/isolation验证和revoke safety；
   ring 3 device manager维护Catalog projection cache、driver matching和policy。

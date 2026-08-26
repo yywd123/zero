@@ -4,6 +4,7 @@ import re
 import tomllib
 import hashlib
 import json
+import os
 import subprocess
 from dataclasses import dataclass
 from pathlib import Path
@@ -630,20 +631,41 @@ def _early_direct_map(context: CheckContext) -> CheckResult:
     try:
         early = (context.root / "src/arch/x86_64/boot/early_pagetable.c").read_text()
         paging = (context.root / "src/arch/x86_64/kernel/paging.c").read_text()
+        efi_environment = (context.root / "src/arch/x86_64/boot/efi/environment.c").read_text()
     except OSError as error:
         return CheckResult("check-early-direct-map-source", "ERROR", {}, str(error))
     requirements = (
         (early, "direct_map_page_flags", "missing per-page firmware presence policy"),
         (early, "direct_map_pte_page", "missing partial 2 MiB PTE construction"),
         (early, "direct_map_range_present", "missing sparse range prefilter"),
+        (early, "source_leaf_flags", "firmware leaf attributes are not normalized"),
+        (early, "if(ancestor_nx || (entry & PAGE_NX)) flags |= PAGE_NX;",
+         "firmware ancestor NX policy is not preserved"),
+        (early, "if(entry & pat_flag) flags |= DIRECT_MAP_SOURCE_PAT;",
+         "firmware PAT selector is not collected"),
+        (early, "if(common_flags & PAGE_PAT_4K) large_flags |= PAGE_PAT_LARGE;",
+         "firmware PAT selector is not preserved across leaf sizes"),
+        (early, "paging_entry_phys_addr", "firmware entry addresses bypass MAXPHYADDR extraction"),
+        (early, "DIRECT_MAP_SOURCE_FLAGS",
+         "firmware regions are not normalized to effective direct-map attributes"),
+        (early, "g_early_pagetable_workspace", "large early mapping workspace returned to EFI stack"),
+        (early, "collect_mapping_ranges", "bootstrap mapping membership is not coalesced"),
         (early, "nr_regions, paddr, MEM_1G", "empty 1 GiB windows allocate PMDs"),
         (early, "nr_regions, leaf, MEM_2M", "empty 2 MiB ranges scan every page"),
         (early, "end <= region_end", "uniform 2 MiB ranges still scan every 4 KiB page"),
         (paging, "paging_translate(kernel_pgd, vmem_higher_half(page)", "range validation omits direct-map presence"),
+        (paging, "if(original_pat != X86_PAT_STANDARD)",
+         "non-standard firmware PAT is reinterpreted after direct-map projection"),
+        (efi_environment, "io_rdmsr(MSR_IA32_PAT) != X86_PAT_STANDARD",
+         "EFI bootstrap prerequisites do not reject non-standard PAT"),
     )
     errors = [message for text, token, message in requirements if token not in text]
     if "pmd[j] = leaf | direct_map_leaf_flags" in early:
         errors.append("unconditional PMD mapping returned")
+    if "map_region_t *map_regions = g_early_pagetable_workspace.map_regions" not in early:
+        errors.append("map region workspace returned to automatic storage")
+    if "page_shift" in early:
+        errors.append("firmware leaf size still fragments effective mapping regions")
     return CheckResult("check-early-direct-map-source", "FAIL" if errors else "PASS", {"errors": errors},
                        None if not errors else "; ".join(errors))
 
@@ -837,17 +859,60 @@ def _capability_escrow_source(context: CheckContext) -> CheckResult:
 
 
 def _public_headers(context: CheckContext) -> CheckResult:
-    headers = sorted((context.root / "include/zero").rglob("*.h"))
+    include_root = context.root / "include"
+    headers = sorted((include_root / "zero").rglob("*.h")) + sorted(
+        (include_root / "service/experimental").rglob("*.h"))
     failures: list[dict[str, object]] = []
+    compiler_name = Path(context.compiler).name
+    cxx = "clang++" if "clang" in compiler_name else "g++"
+    project_include = re.compile(r'^\s*#include\s+[<"]([^>"]+)[>"]', re.MULTILINE)
     for header in headers:
-        relative = header.relative_to(context.root / "include")
-        source = f"#include <{relative.as_posix()}>\nint main(void) {{ return 0; }}\n"
-        result = subprocess.run(
-            [context.compiler, "-std=gnu2x", "-ffreestanding", "-fsyntax-only", "-I", str(context.root / "include"), "-x", "c", "-"],
-            input=source, text=True, capture_output=True, check=False,
-        )
-        if result.returncode:
-            failures.append({"header": relative.as_posix(), "stderr": result.stderr})
+        relative = header.relative_to(include_root)
+        for include in project_include.findall(header.read_text(encoding="utf-8")):
+            candidate = include_root / include
+            if candidate.exists() and not (include.startswith("zero/")
+                                            or include.startswith("service/experimental/")):
+                failures.append({
+                    "header": relative.as_posix(), "language": "include-domain",
+                    "stderr": f"MIT public header includes non-MIT project header: {include}",
+                })
+        assertions = ""
+        if relative.as_posix() == "zero/base.h":
+            assertions = ("_Static_assert(ZERO_BIT64(0) == UINT64_C(1), \"bit0\");\n"
+                          "_Static_assert(ZERO_BIT64(31) == UINT64_C(0x80000000), \"bit31\");\n"
+                          "_Static_assert(ZERO_BIT64(32) == UINT64_C(0x100000000), \"bit32\");\n"
+                          "_Static_assert(ZERO_BIT64(63) == UINT64_C(0x8000000000000000), \"bit63\");\n")
+        source = f"#include <{relative.as_posix()}>\n{assertions}int main(void) {{ return 0; }}\n"
+        for language, command in (
+                ("c23", [context.compiler, "-std=gnu2x", "-ffreestanding",
+                         "-fsyntax-only", "-I", str(include_root), "-x", "c", "-"]),
+                ("c++17", [cxx, "-std=gnu++17", "-ffreestanding",
+                            "-fsyntax-only", "-I", str(include_root), "-x", "c++", "-"])):
+            language_source = source.replace("_Static_assert", "static_assert") \
+                if language == "c++17" else source
+            result = subprocess.run(command, input=language_source, text=True,
+                                    capture_output=True, check=False)
+            if result.returncode:
+                failures.append({
+                    "header": relative.as_posix(), "language": language,
+                    "stderr": result.stderr,
+                })
+    assembler_source = ("#include <zero/base.h>\n"
+                        ".if ZERO_BIT64(0) != 1\n.error \"bit0\"\n.endif\n"
+                        ".if ZERO_BIT64(31) != 0x80000000\n.error \"bit31\"\n.endif\n"
+                        ".if ZERO_BIT64(32) != 0x100000000\n.error \"bit32\"\n.endif\n"
+                        ".if ZERO_BIT64(63) != 0x8000000000000000\n.error \"bit63\"\n.endif\n"
+                        ".quad ZERO_BIT64(63)\n")
+    assembler = subprocess.run(
+        [context.compiler, "-ffreestanding", "-c", "-o", "/dev/null", "-I",
+         str(include_root), "-x", "assembler-with-cpp", "-"],
+        input=assembler_source, text=True, capture_output=True, check=False,
+    )
+    if assembler.returncode:
+        failures.append({
+            "header": "zero/base.h", "language": "assembler-with-cpp",
+            "stderr": assembler.stderr,
+        })
     return CheckResult("check-public-headers", "FAIL" if failures else "PASS",
                        {"header_count": len(headers), "failures": failures},
                        None if not failures else "public header is not standalone")
@@ -1228,6 +1293,690 @@ def _production_includes(context: CheckContext) -> CheckResult:
     return CheckResult("check-production-includes", "FAIL" if violations else "PASS",
                        {"checked_files": checked, "violations": violations},
                        None if not violations else "production include allowlist violation")
+
+
+def _path_set_digest(paths: list[str]) -> str:
+    digest = hashlib.sha256()
+    for path in sorted(paths):
+        digest.update(path.encode("utf-8"))
+        digest.update(b"\0")
+    return digest.hexdigest()
+
+
+def _inventory_identity_digest(paths: list[str], identities: dict[str, str]) -> str:
+    digest = hashlib.sha256()
+    for path in sorted(paths):
+        digest.update(path.encode("utf-8"))
+        digest.update(b"\0")
+        digest.update(identities[path].encode("ascii"))
+        digest.update(b"\0")
+    return digest.hexdigest()
+
+
+def _supporting_path_digest(root: Path, paths: list[str]) -> str:
+    digest = hashlib.sha256()
+    for path in sorted(paths):
+        absolute = root / path
+        digest.update(path.encode("utf-8"))
+        digest.update(b"\0")
+        if absolute.is_symlink():
+            identity = "symlink:" + hashlib.sha256(
+                os.readlink(absolute).encode("utf-8")).hexdigest()
+        else:
+            identity = "file:" + common.sha256_file(absolute)
+        digest.update(identity.encode("ascii"))
+        digest.update(b"\0")
+    return digest.hexdigest()
+
+
+def _index_supporting_path_digest(
+        root: Path, paths: list[str], staged_entries: dict[str, tuple[str, str]]) -> str:
+    digest = hashlib.sha256()
+    gitlinks = {path: object_id for path, (mode, object_id) in staged_entries.items()
+                if mode == "160000"}
+    for path in sorted(paths):
+        digest.update(path.encode("utf-8"))
+        digest.update(b"\0")
+        if path in staged_entries and staged_entries[path][0] != "160000":
+            mode, object_id = staged_entries[path]
+            identity = f"index:{mode}:{object_id}"
+        else:
+            owners = [owner for owner in gitlinks if path.startswith(owner + "/")]
+            if len(owners) != 1:
+                raise ValueError(f"supporting path is outside index snapshot: {path}")
+            owner = owners[0]
+            relative = path[len(owner) + 1:]
+            object_id = gitlinks[owner]
+            member = subprocess.run(
+                ["git", "--no-replace-objects", "-C", str(root / owner),
+                 "show", f"{object_id}:{relative}"],
+                stdout=subprocess.PIPE, stderr=subprocess.PIPE, check=False,
+            )
+            if member.returncode != 0:
+                raise ValueError(f"gitlink supporting object is unavailable: {path}")
+            identity = (f"gitlink-member:{object_id}:"
+                        f"{hashlib.sha256(member.stdout).hexdigest()}")
+        digest.update(identity.encode("ascii"))
+        digest.update(b"\0")
+    return digest.hexdigest()
+
+
+def _license_inventory(context: CheckContext) -> CheckResult:
+    policy_path = context.root / "compliance/license-inventory.toml"
+    classes = {
+        "ZERO_GPL_OWNED", "ZERO_MIT_PUBLIC", "THIRD_PARTY_UPSTREAM",
+        "GENERATED_OR_DERIVED", "BINARY_OR_DATA_PROVENANCE_REQUIRED",
+        "COMPLIANCE_METADATA",
+    }
+    required_evidence = {
+        "git_origin", "copyright_holder", "current_license_expression",
+        "target_license_expression", "source_identity", "local_modification",
+        "build_distribution_role", "relicense_authority", "evidence",
+    }
+    violations: list[str] = []
+    try:
+        policy_bytes = policy_path.read_bytes()
+        policy = tomllib.loads(policy_bytes.decode("utf-8"))
+    except OSError as error:
+        return CheckResult("check-license-inventory", "ERROR", {}, str(error))
+    except (UnicodeError, tomllib.TOMLDecodeError) as error:
+        return CheckResult("check-license-inventory", "FAIL", {}, str(error))
+    if policy.get("schema") != "zero.license-inventory-policy.v1":
+        violations.append("license inventory schema mismatch")
+    worktree_snapshot_semantics = policy.get("snapshot_semantics")
+    index_policy_oid: str | None = None
+    try:
+        staged_policy = subprocess.run(
+            ["git", "--no-replace-objects", "show",
+             ":compliance/license-inventory.toml"], cwd=context.root,
+            stdout=subprocess.PIPE, stderr=subprocess.PIPE, check=False,
+            timeout=context.timeout_seconds,
+        )
+        staged_policy_oid = subprocess.run(
+            ["git", "--no-replace-objects", "rev-parse",
+             ":compliance/license-inventory.toml"], cwd=context.root,
+            stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True, check=False,
+            timeout=context.timeout_seconds,
+        )
+    except (OSError, subprocess.TimeoutExpired) as error:
+        return CheckResult("check-license-inventory", "ERROR", {}, str(error))
+    index_policy: dict[str, object] | None = None
+    if staged_policy.returncode == 0 and staged_policy_oid.returncode == 0:
+        try:
+            index_policy = tomllib.loads(staged_policy.stdout.decode("utf-8"))
+            index_policy_oid = staged_policy_oid.stdout.strip()
+        except (UnicodeError, tomllib.TOMLDecodeError) as error:
+            return CheckResult("check-license-inventory", "FAIL", {}, str(error))
+    index_snapshot_semantics = index_policy.get("snapshot_semantics") \
+        if isinstance(index_policy, dict) else None
+    if "index-anchor" in {worktree_snapshot_semantics, index_snapshot_semantics}:
+        if index_snapshot_semantics != "index-anchor" or index_policy is None:
+            violations.append("index anchor policy is not staged")
+        else:
+            policy = index_policy
+            if staged_policy.stdout != policy_bytes:
+                violations.append("index anchor policy differs from worktree")
+    snapshot_semantics = policy.get("snapshot_semantics")
+    if snapshot_semantics not in {"working-tree-candidate", "index-anchor"}:
+        violations.append("license inventory snapshot semantics mismatch")
+    evidence = policy.get("evidence")
+    if not isinstance(evidence, dict):
+        evidence = {}
+        violations.append("license inventory evidence table is missing")
+    rules = policy.get("rules")
+    if not isinstance(rules, list) or not rules:
+        return CheckResult("check-license-inventory", "FAIL", {"violations": violations},
+                           "license inventory rules are missing")
+
+    try:
+        tracked = subprocess.run(
+            ["git", "ls-files", "--stage", "-z"],
+            cwd=context.root, stdout=subprocess.PIPE, stderr=subprocess.PIPE,
+            check=False, timeout=context.timeout_seconds,
+        )
+        untracked = subprocess.run(
+            ["git", "ls-files", "--others", "--exclude-standard", "-z"],
+            cwd=context.root, stdout=subprocess.PIPE, stderr=subprocess.PIPE,
+            check=False, timeout=context.timeout_seconds,
+        )
+        head_oid = subprocess.run(
+            ["git", "--no-replace-objects", "rev-parse", "HEAD"], cwd=context.root,
+            stdout=subprocess.PIPE, stderr=subprocess.PIPE, check=False,
+            timeout=context.timeout_seconds,
+        )
+        head = subprocess.run(
+            ["git", "--no-replace-objects", "ls-tree", "-r", "-z",
+             head_oid.stdout.strip()],
+            cwd=context.root, stdout=subprocess.PIPE, stderr=subprocess.PIPE,
+            check=False, timeout=context.timeout_seconds,
+        )
+        index_flags = subprocess.run(
+            ["git", "ls-files", "-v", "-z"], cwd=context.root,
+            stdout=subprocess.PIPE, stderr=subprocess.PIPE, check=False,
+            timeout=context.timeout_seconds,
+        )
+        unstaged = subprocess.run(
+            ["git", "diff", "--quiet", "--"], cwd=context.root,
+            stdout=subprocess.PIPE, stderr=subprocess.PIPE, check=False,
+            timeout=context.timeout_seconds,
+        )
+    except (OSError, subprocess.TimeoutExpired) as error:
+        return CheckResult("check-license-inventory", "ERROR", {}, str(error))
+    if tracked.returncode != 0 or untracked.returncode != 0 or head_oid.returncode != 0 \
+            or head.returncode != 0 or index_flags.returncode != 0 \
+            or unstaged.returncode not in {0, 1}:
+        return CheckResult("check-license-inventory", "ERROR", {},
+                           (tracked.stderr + untracked.stderr + head_oid.stderr + head.stderr
+                            + index_flags.stderr + unstaged.stderr).decode(
+                               "utf-8", errors="replace").strip())
+    identities: dict[str, str] = {}
+    try:
+        staged_entries: dict[str, tuple[str, str]] = {}
+        for record in (raw for raw in tracked.stdout.split(b"\0") if raw):
+            metadata, separator, raw_path = record.partition(b"\t")
+            fields = metadata.split()
+            if not separator or len(fields) != 3 or fields[2] != b"0":
+                violations.append("invalid staged Git inventory record")
+                continue
+            mode, object_id = fields[0].decode("ascii"), fields[1].decode("ascii")
+            path = raw_path.decode("utf-8")
+            staged_entries[path] = (mode, object_id)
+        if snapshot_semantics == "index-anchor" \
+                and (index_policy_oid is None
+                     or staged_entries.get("compliance/license-inventory.toml", (None, None))[1]
+                     != index_policy_oid):
+            violations.append("index anchor policy object changed during validation")
+        head_entries: dict[str, tuple[str, str]] = {}
+        for record in (raw for raw in head.stdout.split(b"\0") if raw):
+            metadata, separator, raw_path = record.partition(b"\t")
+            fields = metadata.split()
+            if not separator or len(fields) != 3:
+                violations.append("invalid HEAD inventory record")
+                continue
+            mode, object_id = fields[0].decode("ascii"), fields[2].decode("ascii")
+            head_entries[raw_path.decode("utf-8")] = (mode, object_id)
+
+        if snapshot_semantics == "index-anchor":
+            hidden_flags = [record.decode("utf-8", errors="replace")
+                            for record in index_flags.stdout.split(b"\0") if record
+                            and not record.startswith(b"H ")]
+            if hidden_flags:
+                violations.append("index anchor has hidden index flags: "
+                                  + ", ".join(hidden_flags))
+            if untracked.stdout:
+                violations.append("index anchor contains untracked paths")
+            if unstaged.returncode == 1:
+                violations.append("index anchor has unstaged changes")
+            for path in sorted(set(head_entries) | set(staged_entries)):
+                if path in staged_entries:
+                    mode, object_id = staged_entries[path]
+                    identities[path] = f"index:{mode}:{object_id}"
+                else:
+                    mode, object_id = head_entries[path]
+                    identities[path] = f"deleted:{mode}:{object_id}"
+        else:
+            for path, (mode, object_id) in staged_entries.items():
+                absolute = context.root / path
+                if mode == "160000":
+                    identities[path] = f"gitlink:{object_id}"
+                elif absolute.is_symlink():
+                    target = os.readlink(absolute).encode("utf-8")
+                    identities[path] = "symlink:" + hashlib.sha256(target).hexdigest()
+                elif absolute.is_file():
+                    identities[path] = "file:" + common.sha256_file(absolute)
+                elif absolute.exists():
+                    identities[path] = f"unsupported:{mode}:{object_id}"
+                    violations.append(f"tracked path has unsupported type: {path}")
+                else:
+                    identities[path] = f"deleted:{mode}:{object_id}"
+            for raw_path in (raw for raw in untracked.stdout.split(b"\0") if raw):
+                path = raw_path.decode("utf-8")
+                absolute = context.root / path
+                if absolute.is_symlink():
+                    target = os.readlink(absolute).encode("utf-8")
+                    identities[path] = "untracked-symlink:" + hashlib.sha256(target).hexdigest()
+                elif absolute.is_file():
+                    identities[path] = "untracked-file:" + common.sha256_file(absolute)
+                else:
+                    violations.append(f"untracked path is not a regular file or symlink: {path}")
+    except (OSError, UnicodeError) as error:
+        return CheckResult("check-license-inventory", "FAIL", {}, str(error))
+    paths = sorted(identities)
+    explicit_owners: dict[str, list[int]] = {path: [] for path in paths}
+    fallback_indices: list[int] = []
+    rule_paths: list[list[str]] = [[] for _ in rules]
+    rule_ids: set[str] = set()
+
+    for index, rule in enumerate(rules):
+        if not isinstance(rule, dict):
+            violations.append(f"rule {index} is not a table")
+            continue
+        rule_id = rule.get("id")
+        if not isinstance(rule_id, str) or not rule_id or rule_id in rule_ids:
+            violations.append(f"rule {index} has invalid or duplicate id")
+        else:
+            rule_ids.add(rule_id)
+        class_name = rule.get("class")
+        if class_name not in classes:
+            violations.append(f"rule {rule_id or index} has unknown class")
+        evidence_id = rule.get("evidence")
+        record = evidence.get(evidence_id) if isinstance(evidence_id, str) else None
+        if not isinstance(record, dict) or set(record) != required_evidence | {
+                "supporting_paths", "supporting_digest"} \
+                or any(not isinstance(record.get(field), str) or not record[field]
+                       for field in required_evidence):
+            violations.append(f"rule {rule_id or index} has invalid evidence record")
+        else:
+            supporting_paths = record.get("supporting_paths")
+            if not isinstance(supporting_paths, list) or not supporting_paths \
+                    or not all(isinstance(item, str) and item for item in supporting_paths):
+                violations.append(f"rule {rule_id or index} has invalid supporting paths")
+            else:
+                supporting_valid = True
+                for supporting in supporting_paths:
+                    relative = Path(supporting)
+                    if relative.is_absolute() or ".." in relative.parts \
+                            or not (context.root / relative).is_file():
+                        supporting_valid = False
+                        violations.append(
+                            f"rule {rule_id or index} has missing supporting path: {supporting}")
+                if supporting_valid:
+                    actual_supporting_digest = (_index_supporting_path_digest(
+                        context.root, supporting_paths, staged_entries)
+                        if snapshot_semantics == "index-anchor"
+                        else _supporting_path_digest(context.root, supporting_paths))
+                    if record.get("supporting_digest") != actual_supporting_digest:
+                        violations.append(
+                            f"rule {rule_id or index} supporting evidence changed: "
+                            f"{actual_supporting_digest}")
+        exact = rule.get("paths", [])
+        prefixes = rule.get("prefixes", [])
+        fallback = rule.get("fallback", False)
+        if not isinstance(exact, list) or not all(isinstance(item, str) and item for item in exact):
+            violations.append(f"rule {rule_id or index} has invalid paths")
+            exact = []
+        if not isinstance(prefixes, list) or not all(isinstance(item, str) and item for item in prefixes):
+            violations.append(f"rule {rule_id or index} has invalid prefixes")
+            prefixes = []
+        selectors = [*exact, *prefixes]
+        if any(Path(item).is_absolute() or ".." in Path(item).parts for item in selectors):
+            violations.append(f"rule {rule_id or index} has escaping selector")
+        if not isinstance(fallback, bool) or (fallback and selectors) or (not fallback and not selectors):
+            violations.append(f"rule {rule_id or index} has invalid selector mode")
+            fallback = False
+        if fallback:
+            fallback_indices.append(index)
+            continue
+        exact_set = set(exact)
+        for path in paths:
+            if path in exact_set or any(path == prefix or path.startswith(prefix + "/")
+                                        for prefix in prefixes):
+                explicit_owners[path].append(index)
+
+    if len(fallback_indices) != 1:
+        violations.append("license inventory must contain exactly one fallback rule")
+    fallback_index = fallback_indices[0] if len(fallback_indices) == 1 else None
+    unclassified: list[str] = []
+    overlaps: list[str] = []
+    for path, owners in explicit_owners.items():
+        if len(owners) > 1:
+            overlaps.append(path)
+        elif len(owners) == 1:
+            rule_paths[owners[0]].append(path)
+        elif fallback_index is not None:
+            rule_paths[fallback_index].append(path)
+        else:
+            unclassified.append(path)
+    if overlaps:
+        violations.append("overlapping paths: " + ", ".join(overlaps))
+    if unclassified:
+        violations.append("unclassified paths: " + ", ".join(unclassified))
+
+    observed_rules: list[dict[str, object]] = []
+    class_counts = {name: 0 for name in sorted(classes)}
+    for index, rule in enumerate(rules):
+        if not isinstance(rule, dict):
+            continue
+        actual = sorted(rule_paths[index])
+        actual_count = len(actual)
+        actual_digest = _path_set_digest(actual)
+        actual_identity_digest = _inventory_identity_digest(actual, identities)
+        rule_id = rule.get("id", index)
+        if rule.get("expected_path_count") != actual_count:
+            violations.append(f"rule {rule_id} path count changed: {actual_count}")
+        if rule.get("expected_path_digest") != actual_digest:
+            violations.append(f"rule {rule_id} path digest changed: {actual_digest}")
+        expected_identity_digest = rule.get("expected_identity_digest")
+        if rule.get("class") in {"THIRD_PARTY_UPSTREAM", "GENERATED_OR_DERIVED",
+                                 "BINARY_OR_DATA_PROVENANCE_REQUIRED"}:
+            if expected_identity_digest != actual_identity_digest:
+                violations.append(
+                    f"rule {rule_id} content identity changed: {actual_identity_digest}")
+        elif expected_identity_digest is not None:
+            violations.append(f"rule {rule_id} has unexpected content identity constraint")
+        if rule.get("class") in class_counts:
+            class_counts[rule["class"]] += actual_count
+        observed_rules.append({"id": rule_id, "path_count": actual_count,
+                               "path_digest": actual_digest,
+                               "identity_digest": actual_identity_digest})
+    total_digest = _path_set_digest(paths)
+    if policy.get("expected_path_count") != len(paths):
+        violations.append(f"total path count changed: {len(paths)}")
+    if policy.get("expected_path_digest") != total_digest:
+        violations.append(f"total path digest changed: {total_digest}")
+    repository = common.git_identity(context.root)
+    if repository.get("commit") == "unknown" or repository.get("content_identity") == "unavailable":
+        violations.append("repository identity is unavailable")
+    if snapshot_semantics == "index-anchor":
+        try:
+            final_tracked = subprocess.run(
+                ["git", "ls-files", "--stage", "-z"], cwd=context.root,
+                stdout=subprocess.PIPE, stderr=subprocess.PIPE, check=False,
+                timeout=context.timeout_seconds,
+            )
+            final_head = subprocess.run(
+                ["git", "--no-replace-objects", "ls-tree", "-r", "-z",
+                 head_oid.stdout.strip()], cwd=context.root,
+                stdout=subprocess.PIPE, stderr=subprocess.PIPE, check=False,
+                timeout=context.timeout_seconds,
+            )
+            final_head_oid = subprocess.run(
+                ["git", "--no-replace-objects", "rev-parse", "HEAD"], cwd=context.root,
+                stdout=subprocess.PIPE, stderr=subprocess.PIPE, check=False,
+                timeout=context.timeout_seconds,
+            )
+            final_index_flags = subprocess.run(
+                ["git", "ls-files", "-v", "-z"], cwd=context.root,
+                stdout=subprocess.PIPE, stderr=subprocess.PIPE, check=False,
+                timeout=context.timeout_seconds,
+            )
+            final_untracked = subprocess.run(
+                ["git", "ls-files", "--others", "--exclude-standard", "-z"],
+                cwd=context.root, stdout=subprocess.PIPE, stderr=subprocess.PIPE,
+                check=False, timeout=context.timeout_seconds,
+            )
+            final_unstaged = subprocess.run(
+                ["git", "diff", "--quiet", "--"], cwd=context.root,
+                stdout=subprocess.PIPE, stderr=subprocess.PIPE, check=False,
+                timeout=context.timeout_seconds,
+            )
+        except (OSError, subprocess.TimeoutExpired) as error:
+            return CheckResult("check-license-inventory", "ERROR", {}, str(error))
+        if final_tracked.returncode != 0 or final_head.returncode != 0 \
+                or final_head_oid.returncode != 0 or final_index_flags.returncode != 0 \
+                or final_untracked.returncode != 0 or final_unstaged.returncode not in {0, 1}:
+            return CheckResult("check-license-inventory", "ERROR", {},
+                               "could not revalidate index anchor snapshot")
+        if final_tracked.stdout != tracked.stdout or final_head.stdout != head.stdout \
+                or final_head_oid.stdout != head_oid.stdout \
+                or final_index_flags.stdout != index_flags.stdout:
+            violations.append("index anchor snapshot changed during validation")
+        if final_untracked.stdout or final_unstaged.returncode == 1:
+            violations.append("index anchor worktree changed during validation")
+    observed = {"path_count": len(paths), "path_digest": total_digest,
+                "class_counts": class_counts, "rules": observed_rules,
+                "repository": repository,
+                "snapshot_semantics": snapshot_semantics,
+                "violations": violations}
+    return CheckResult("check-license-inventory", "FAIL" if violations else "PASS", observed,
+                       None if not violations else "; ".join(violations))
+
+
+def _third_party_receipts(context: CheckContext) -> CheckResult:
+    receipt_root = context.root / "third-party"
+    receipts = sorted(receipt_root.rglob("receipt.toml")) if receipt_root.is_dir() else []
+    violations: list[dict[str, str]] = []
+    observed: list[dict[str, object]] = []
+    artifact_owners: dict[Path, Path] = {}
+    artifact_roles: dict[Path, str] = {}
+    role_owners: dict[tuple[str, str], Path] = {}
+    version_owners: dict[tuple[str, str], Path] = {}
+    verification_bindings: list[tuple[Path, str, Path]] = []
+    has_ovmf = False
+
+    def violation(receipt: Path, reason: str) -> None:
+        violations.append({"receipt": str(receipt.relative_to(context.root)), "reason": reason})
+
+    if not receipts:
+        violations.append({"receipt": "third-party", "reason": "no third-party receipt found"})
+    for receipt in receipts:
+        package = receipt.parent.resolve()
+        try:
+            value = tomllib.loads(receipt.read_text(encoding="utf-8"))
+        except (OSError, UnicodeError, tomllib.TOMLDecodeError) as error:
+            violation(receipt, f"could not parse receipt: {error}")
+            continue
+        allowed_top = {
+            "schema", "name", "version", "role", "upstream", "tag", "commit",
+            "checkout", "submodule_command", "submodule_scope", "artifact", "build",
+            "verification", "submodules", "licenses",
+        }
+        unknown_top = set(value) - allowed_top
+        if unknown_top:
+            violation(receipt, f"unknown top-level keys: {sorted(unknown_top)}")
+        for key in ("name", "version", "role", "upstream", "tag", "checkout",
+                    "submodule_command", "submodule_scope"):
+            if not isinstance(value.get(key), str) or not value[key]:
+                violation(receipt, f"{key} must be a non-empty string")
+        if value.get("name") == "edk2-ovmf":
+            has_ovmf = True
+        if value.get("version") != receipt.parent.name:
+            violation(receipt, "version must match its package directory")
+        if isinstance(value.get("name"), str) and isinstance(value.get("version"), str):
+            version_key = (value["name"], value["version"])
+            if version_key in version_owners:
+                violation(receipt, f"duplicate component version: {version_key}")
+            else:
+                version_owners[version_key] = receipt
+        if value.get("schema") != "zero.third-party-receipt.v1":
+            violation(receipt, "unsupported receipt schema")
+        commit = value.get("commit")
+        if not isinstance(commit, str) or re.fullmatch(r"[0-9a-f]{40}", commit) is None:
+            violation(receipt, "commit must be a lowercase 40-hex object ID")
+        if value.get("role") not in {"baseline", "forward", "support"}:
+            violation(receipt, "role must be baseline, forward, or support")
+        elif isinstance(value.get("name"), str):
+            role_key = (value["name"], value["role"])
+            if role_key in role_owners:
+                violation(receipt, f"duplicate component role: {role_key}")
+            else:
+                role_owners[role_key] = receipt
+
+        artifact = value.get("artifact")
+        artifact_path: Path | None = None
+        if not isinstance(artifact, dict):
+            violation(receipt, "artifact table is required")
+        else:
+            if set(artifact) - {"path", "size", "sha256"}:
+                violation(receipt, "artifact table contains unknown keys")
+            relative = artifact.get("path")
+            expected_size = artifact.get("size")
+            expected_hash = artifact.get("sha256")
+            if not isinstance(relative, str) or not relative:
+                violation(receipt, "artifact.path must be a non-empty string")
+            else:
+                artifact_path = (package / relative).resolve()
+                if not artifact_path.is_relative_to(package):
+                    violation(receipt, "artifact.path escapes its package")
+                    artifact_path = None
+                elif artifact_path in artifact_owners:
+                    violation(receipt, "artifact is owned by more than one receipt")
+                else:
+                    artifact_owners[artifact_path] = receipt
+                    if isinstance(value.get("role"), str):
+                        artifact_roles[artifact_path] = value["role"]
+            if not isinstance(expected_size, int) or expected_size <= 0:
+                violation(receipt, "artifact.size must be a positive integer")
+            if not isinstance(expected_hash, str) or re.fullmatch(r"[0-9a-f]{64}", expected_hash) is None:
+                violation(receipt, "artifact.sha256 must be a lowercase SHA-256")
+            if artifact_path is not None:
+                try:
+                    data = artifact_path.read_bytes()
+                except OSError as error:
+                    violation(receipt, f"could not read artifact: {error}")
+                else:
+                    if isinstance(expected_size, int) and len(data) != expected_size:
+                        violation(receipt, "artifact size does not match receipt")
+                    if isinstance(expected_hash, str) and hashlib.sha256(data).hexdigest() != expected_hash:
+                        violation(receipt, "artifact SHA-256 does not match receipt")
+
+        build = value.get("build")
+        if not isinstance(build, dict) or not isinstance(build.get("command"), str) or not build["command"]:
+            violation(receipt, "build.command must be a non-empty string")
+        elif set(build) - {"command", "gcc", "make", "nasm", "iasl", "python"}:
+            violation(receipt, "build table contains unknown keys")
+        submodules = value.get("submodules")
+        if not isinstance(submodules, dict) or not submodules:
+            violation(receipt, "submodules must be a non-empty table")
+        elif any(not isinstance(path, str) or not path or not isinstance(object_id, str)
+                 or re.fullmatch(r"[0-9a-f]{40}", object_id) is None
+                 for path, object_id in submodules.items()):
+            violation(receipt, "submodules must map paths to lowercase 40-hex object IDs")
+        verification = value.get("verification")
+        if not isinstance(verification, dict) \
+                or verification.get("evidence_grade") != "unbound-local-observation":
+            violation(receipt, "verification.evidence_grade must be unbound-local-observation")
+        elif set(verification) - {
+                "profile", "evidence_grade", "verified_at", "environment", "evidence_scope",
+                "resolved_failure", "resolution"}:
+            violation(receipt, "verification table contains unknown keys")
+        elif any(not isinstance(verification.get(key), str) or not verification[key]
+                 for key in ("profile", "verified_at", "environment", "evidence_scope")):
+            violation(receipt, "verification must bind profile, date, environment, and evidence scope")
+        elif artifact_path is not None:
+            verification_bindings.append((receipt, verification["profile"], artifact_path))
+        licenses = value.get("licenses")
+        if not isinstance(licenses, dict) or set(licenses) != {"scope", "components", "notices"}:
+            violation(receipt, "licenses must contain only scope, components, and notices")
+        else:
+            if not isinstance(licenses["scope"], str) or not licenses["scope"]:
+                violation(receipt, "licenses.scope must be a non-empty string")
+            components = licenses["components"]
+            if not isinstance(components, dict) or not components:
+                violation(receipt, "licenses.components must be a non-empty table")
+            else:
+                covered_submodules: set[str] = set()
+                for component, record in components.items():
+                    allowed = {"expression", "selected", "source", "source_paths", "files",
+                               "sha256", "applicability"}
+                    if not isinstance(component, str) or not component or not isinstance(record, dict):
+                        violation(receipt, "license component record is invalid")
+                        continue
+                    if set(record) - allowed or any(
+                            not isinstance(record.get(key), str) or not record[key]
+                            for key in ("expression", "source", "applicability")):
+                        violation(receipt, f"license component metadata is invalid: {component}")
+                    expression = record.get("expression")
+                    selected = record.get("selected")
+                    if selected is not None and (not isinstance(selected, str) or not selected):
+                        violation(receipt, f"license selection is invalid: {component}")
+                    if isinstance(expression, str) and " OR " in expression:
+                        choices = {choice.strip("() ") for choice in expression.split(" OR ")}
+                        if selected not in choices:
+                            violation(receipt, f"license selection does not match expression: {component}")
+                    source_paths = record.get("source_paths", [])
+                    if not isinstance(source_paths, list) or not all(
+                            isinstance(path, str) and path for path in source_paths):
+                        violation(receipt, f"license source_paths is invalid: {component}")
+                    else:
+                        for source_path in source_paths:
+                            if not isinstance(submodules, dict) or source_path not in submodules:
+                                violation(receipt, f"license source_path is not a declared submodule: {source_path}")
+                            elif source_path in covered_submodules:
+                                violation(receipt, f"submodule has multiple license owners: {source_path}")
+                            else:
+                                covered_submodules.add(source_path)
+                    files = record.get("files")
+                    hashes = record.get("sha256")
+                    if not isinstance(files, list) or not files or not all(
+                            isinstance(path, str) and path for path in files) \
+                            or not isinstance(hashes, list) or len(files) != len(hashes) \
+                            or not all(isinstance(digest, str) and re.fullmatch(
+                                r"[0-9a-f]{64}", digest) for digest in hashes):
+                        violation(receipt, f"license component file/hash list is invalid: {component}")
+                        continue
+                    for relative, expected_hash in zip(files, hashes):
+                        license_path = (package / relative).resolve()
+                        if not license_path.is_relative_to(package):
+                            violation(receipt, f"license path escapes its package: {relative}")
+                        elif not license_path.is_file():
+                            violation(receipt, f"declared license is missing: {relative}")
+                        elif hashlib.sha256(license_path.read_bytes()).hexdigest() != expected_hash:
+                            violation(receipt, f"declared license hash differs: {relative}")
+                if isinstance(submodules, dict):
+                    for source_path in set(submodules) - covered_submodules:
+                        violation(receipt, f"submodule lacks license component coverage: {source_path}")
+            notices = licenses["notices"]
+            if not isinstance(notices, dict):
+                violation(receipt, "licenses.notices must be a table")
+            else:
+                for notice, record in notices.items():
+                    if not isinstance(notice, str) or not isinstance(record, dict) \
+                            or set(record) != {"source", "file", "sha256"} \
+                            or any(not isinstance(record.get(key), str) or not record[key]
+                                   for key in ("source", "file", "sha256")):
+                        violation(receipt, f"license notice metadata is invalid: {notice}")
+                        continue
+                    notice_path = (package / record["file"]).resolve()
+                    if not notice_path.is_relative_to(package) or not notice_path.is_file():
+                        violation(receipt, f"declared notice is missing: {record['file']}")
+                    elif hashlib.sha256(notice_path.read_bytes()).hexdigest() != record["sha256"]:
+                        violation(receipt, f"declared notice hash differs: {record['file']}")
+        observed.append({
+            "receipt": str(receipt.relative_to(context.root)),
+            "version": value.get("version"),
+            "role": value.get("role"),
+            "artifact": str(artifact_path.relative_to(context.root)) if artifact_path is not None else None,
+        })
+    if has_ovmf:
+        try:
+            scaffold = tomllib.loads((context.root / "scaffold.toml").read_text(encoding="utf-8"))
+            runtime_path = (context.root / scaffold["runtime"]["ovmf_path"]).resolve()
+            if artifact_roles.get(runtime_path) != "baseline":
+                violations.append({"receipt": "scaffold.toml", "reason": "runtime OVMF is not receipt-owned baseline"})
+            def profile_ovmf(profile: str, active: set[str] | None = None) -> Path:
+                active = set() if active is None else active
+                if profile in active:
+                    raise ValueError(f"debug profile inheritance cycle: {profile}")
+                active.add(profile)
+                spec = scaffold["debug"][profile]
+                if "ovmf_path" in spec:
+                    return (context.root / spec["ovmf_path"]).resolve()
+                parent = spec.get("extends")
+                if isinstance(parent, str):
+                    return profile_ovmf(parent, active)
+                return runtime_path
+            forward_profiles = {
+                profile for _, profile, artifact_path in verification_bindings
+                if artifact_roles.get(artifact_path) == "forward"
+            }
+            for profile in scaffold["debug"]:
+                profile_path = profile_ovmf(profile)
+                role = artifact_roles.get(profile_path)
+                if role is None:
+                    violations.append({"receipt": "scaffold.toml", "reason": f"{profile} selects receipt-unowned OVMF"})
+                elif role == "forward" and profile not in forward_profiles:
+                    violations.append({"receipt": "scaffold.toml", "reason": f"{profile} is not the receipt-declared forward lane"})
+            for profile, spec in scaffold["release"].items():
+                release_path = (context.root / spec.get("ovmf_path",
+                    scaffold["runtime"]["ovmf_path"])).resolve()
+                if artifact_roles.get(release_path) != "baseline":
+                    violations.append({"receipt": "scaffold.toml", "reason": f"release.{profile} is not receipt-owned baseline OVMF"})
+            for receipt, profile, artifact_path in verification_bindings:
+                try:
+                    configured = profile_ovmf(profile)
+                except (KeyError, TypeError, ValueError) as error:
+                    violation(receipt, f"verification profile cannot be resolved: {error}")
+                else:
+                    if configured != artifact_path:
+                        violation(receipt, "verification profile does not select receipt artifact")
+        except (OSError, KeyError, TypeError, tomllib.TOMLDecodeError) as error:
+            violations.append({"receipt": "scaffold.toml", "reason": f"cannot bind OVMF roles: {error}"})
+    return CheckResult(
+        "check-third-party-receipts", "FAIL" if violations else "PASS",
+        {"receipts": observed, "violations": violations},
+        None if not violations else "third-party receipt validation failed",
+    )
 
 
 def _repository_layout(context: CheckContext) -> CheckResult:
@@ -1685,7 +2434,7 @@ def _abi_namespace(context: CheckContext) -> CheckResult:
             service_root / "contract_identity.h": "40a02a3f7c6d43d8cee7b7c1adf0d3da548caf0ac9f917de78c7234506526c6a",
             service_root / "registry_worker.h": "6d84361e32fe3ab0f1d675ab25282407fd48807cff76122a7361a2168957b227",
             service_root / "registry_wire_codec.h": "4b1c35ecf6c0b8ce7c6547046ad0339fdcd663a4920d87e2bf3d7740ba63f6fd",
-            experimental_root / "registry_wire.h": "9056b488401baa56d93d7a2a9a96ba1f606351333e094946e0311093e7e89858",
+            experimental_root / "registry_wire.h": "1ee967be0db8b88cc968af86c14018793f74314722467b2b6ee81f6884392e57",
             service_root / "serial.h": "a4b1c2b31f2ac45e3897aef1d30d3824f8ddb4b22bc78d26693bbf112746f49b",
         }
         for header, expected_digest in contract_header_digests.items():
@@ -2137,7 +2886,7 @@ def _abi_namespace(context: CheckContext) -> CheckResult:
                 errors.append("Registry private helper marker lacks designated owner")
         wire_bits, duplicate_wire_bits = _numeric_symbol_map(
             wire_text,
-            r"(?m)^\s*#define\s+(ZERO_EXPERIMENTAL_REGISTRY_WIRE_[A-Z0-9_]+)\s+BIT\(([0-9]+)\)\s*$",
+            r"(?m)^\s*#define\s+(ZERO_EXPERIMENTAL_REGISTRY_WIRE_[A-Z0-9_]+)\s+ZERO_BIT64\(([0-9]+)\)\s*$",
         )
         expected_wire_bits = {"ZERO_EXPERIMENTAL_REGISTRY_WIRE_V1_WATCH_INCLUDE_EXISTING": 0}
         if wire_bits != expected_wire_bits or duplicate_wire_bits:
@@ -2254,7 +3003,7 @@ def _abi_namespace(context: CheckContext) -> CheckResult:
                 "ZERO_EXPERIMENTAL_REGISTRY_WIRE_V1_INTERNAL_ERROR = 10",
                 "ZERO_EXPERIMENTAL_REGISTRY_WIRE_V1_EVENT_ADDED = 1",
                 "ZERO_EXPERIMENTAL_REGISTRY_WIRE_V1_EVENT_OVERFLOW = 3",
-                "ZERO_EXPERIMENTAL_REGISTRY_WIRE_V1_WATCH_INCLUDE_EXISTING BIT(0)",
+                "ZERO_EXPERIMENTAL_REGISTRY_WIRE_V1_WATCH_INCLUDE_EXISTING ZERO_BIT64(0)",
                 "ZERO_EXPERIMENTAL_REGISTRY_WIRE_V1_NAME_MAX 96U",
                 "ZERO_EXPERIMENTAL_REGISTRY_WIRE_V1_PROPERTY_MAX 8U",
                 "ZERO_EXPERIMENTAL_REGISTRY_WIRE_V1_PROPERTY_KEY_MAX 24U",
@@ -2619,7 +3368,7 @@ def _abi_namespace(context: CheckContext) -> CheckResult:
             errors.append("Serial NASM consumer does not bind the opcode/version owners")
         old_registry = re.compile(r"\b(?:registry_v1(?:_[A-Za-z0-9_]+)?|REGISTRY_V1_[A-Z0-9_]+|zero_registry_[A-Za-z0-9_]+|ZERO_REGISTRY_[A-Z0-9_]+)\b")
         old_native = re.compile(r"\b(?:native_image_v1(?:_[A-Za-z0-9_]+)?|NATIVE_IMAGE_V1_[A-Z0-9_]+)\b")
-        exempt = (root / "doc/abi/checkpoints", root / "doc/archive", root / "milestone-snapshots", root / "output", root / "scripts/check-deprecated")
+        exempt = (root / "doc/abi/checkpoints", root / "doc/archive", root / "output", root / "scripts/check-deprecated")
         for path in root.rglob("*"):
             if not path.is_file() or path.is_relative_to(root / ".git") or any(path.is_relative_to(item) for item in exempt) or path == context.root / "tools/scaffold/checkers.py":
                 continue
@@ -2668,6 +3417,8 @@ REGISTRY: dict[str, Checker] = {
     "check-ap-fatal-entry-source": _ap_fatal_entry,
     "check-boot-env-boundary": _boot_env_boundary,
     "check-production-includes": _production_includes,
+    "check-license-inventory": _license_inventory,
+    "check-third-party-receipts": _third_party_receipts,
     "check-repository-layout": _repository_layout,
     "check-test-manifest-source": _test_manifest_source,
     "check-abi-namespace": _abi_namespace,

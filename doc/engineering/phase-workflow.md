@@ -2,8 +2,8 @@
 
 KARCH-011同步修订状态：`CONFIRMED; EFFECTIVE`
 
-条件边界：最终确认前，既有阶段工程流程及其成熟度规则继续有效；只有`KARCH-011稳定分叉流程同步候选`枚举的精确条款替代不生效。
-精确原子采用/取代集合见`doc/architecture/kernel-architecture.md`第11节矩阵。
+生效边界：KARCH-011已最终确认；既有阶段工程流程继续有效，`KARCH-011稳定分叉流程同步规则`枚举的成熟度条款替代已原子采用。
+精确采用/取代集合见`doc/architecture/kernel-architecture.md`第11节矩阵。
 
 本文定义 Zero 后续每个实施阶段的标准工程流程。目标是让架构决策、用户 ABI、公共头文件、
 具体实现和验证证据按固定顺序推进，避免先写实现再倒推接口，或让代码悄悄偏离已确认设计。
@@ -11,15 +11,14 @@ KARCH-011同步修订状态：`CONFIRMED; EFFECTIVE`
 本流程适用于新增内核机制、用户 syscall、capability-visible object、ring 3 服务基础和硬件资源
 接口。小型 bug fix 可以缩短流程，但不能绕过已发布 ABI、生命周期、锁序和发布 Gate。
 
-原生 ABI 的 experimental/stable 成熟度、破坏性重置、promotion 和持久化规则以
-`doc/abi/lifecycle.md` 为事实源。当前项目仍处于 pre-production 阶段；clean milestone 是验证
-检查点，不自动建立 ABI 兼容义务。
+原生ABI的实验主线、破坏性换代、稳定基线分叉和持久化规则以`doc/abi/lifecycle.md`为事实源。当前项目仍处于pre-production阶段；
+clean milestone只是验证检查点，不自动建立ABI兼容义务或稳定身份。
 
 ## 核心顺序
 
 ```text
 确认前一阶段 Gate
-    -> 阅读当前文档和实现
+    -> 阅读当前事实、执行清单和实现
     -> 询问并检查参考源码
     -> 架构打磨与多视角独立审查
     -> 用户确认
@@ -29,8 +28,8 @@ KARCH-011同步修订状态：`CONFIRMED; EFFECTIVE`
     -> 分层填充实现
     -> 实现后并发/集成对抗审查
     -> 自动验证与故障注入
-    -> clean milestone snapshot
-    -> 同步当前状态
+    -> clean HEAD milestone release receipt
+    -> 同步当前事实与执行清单
 ```
 
 不得颠倒为：
@@ -48,6 +47,7 @@ KARCH-011同步修订状态：`CONFIRMED; EFFECTIVE`
 
 - `README.md`。
 - `doc/status/current.md`。
+- `doc/status/current_todo.md`。
 - `doc/roadmap/README.md`。
 - `doc/roadmap/phases.md`。
 - 当前阶段涉及的专题文档和`doc/roadmap/defaults.md`。
@@ -56,25 +56,25 @@ KARCH-011同步修订状态：`CONFIRMED; EFFECTIVE`
 必须确认：
 
 - 前一阶段的软件正确性Gate是否通过。
-- 是否存在 clean、已提交版本生成的 milestone snapshot。
-- 前一阶段接口属于 experimental 还是已经显式 promotion 的 stable ABI。
+- 是否存在clean、已提交HEAD生成的完整milestone release receipt。
+- 前一阶段接口属于实验主线，还是已有独立稳定身份和不可变基线目录。
 - 尚未完成的是实现阻断项，还是可以并行推进的硬件发布证据。
 - 当前阶段的范围、明确非目标、依赖和验收条件。
 - 当前工作树中的已有改动，不得覆盖或回退其他工作。
 
-软件/QEMU Gate、milestone snapshot和正式硬件发布是三个不同边界。后续阶段是否可以与
+软件/QEMU Gate、milestone release receipt和正式硬件发布是三个不同边界。后续阶段是否可以与
 硬件矩阵并行推进，必须在阶段文档中明确，不能用 QEMU 结果宣称真机发布，也不能默认所有真机
 证据都阻塞架构开发。
 
-ABI promotion 是第四个独立边界。milestone snapshot 只归档某个 clean commit 的 artifact 和证据；
-即使 snapshot 已存在，也不能据此宣称 syscall、descriptor 或 runtime API 已稳定。
+建立稳定基线分叉是第四个独立边界。Milestone receipt只绑定某个clean commit的ReleaseResult、artifact和证据；
+即使milestone receipt已存在，也不能据此宣称syscall、descriptor或runtime API已稳定。
 
 退出条件：
 
 - 前置正确性 Gate 已闭合。
 - 未完成发布边界已明确记录。
 - 当前阶段不依赖尚未定义的上一阶段行为。
-- 建立了可追踪的设计、API、实现和验证任务列表。
+- 在`doc/status/current_todo.md`建立了可追踪的设计、API、实现和验证任务；专题文档只保存对应契约和阶段依赖，不建立第二份执行清单。
 
 ## 2. 架构打磨与参考实现
 
@@ -183,7 +183,7 @@ Gate关闭前：
 - 审查者不得以另一审查者的总结代替原始文件检查。
 - 主实现者不能把自己的第二次阅读计作独立视角。
 - 多个subagent若使用同一类型，也必须给出不同角色、攻击面和成功条件；简单复制同一prompt不增加证据。
-- 审查者不得自行宣称Phase或promotion Gate通过，只能报告其范围内的findings和残余风险。
+- 审查者不得自行宣称Phase或稳定基线分叉Gate通过，只能报告其范围内的findings和残余风险。
 - 负面结论同样必须保留：没有finding时要写明读取范围、未运行测试和仍可能遗漏的风险。
 
 主协调者必须建立finding处置记录。每项finding只能进入以下状态之一：
@@ -243,16 +243,16 @@ DUPLICATE  指向已存在且仍有效的finding
 
 - syscall 编号和参数寄存器。
 - capability-visible object type。
-- rights bit、flags 和稳定 enum。
+- rights bit、flags和显式外部编码enum。
 - descriptor 字段、offset、宽度、alignment 和最小尺寸。
 - 输入、输出和 reserved 字段验证。
-- 返回值和稳定 errno。
+- 返回值和显式errno。
 - quota、hard limit 和 accounting 单位。
 - success 的线性化点。
 - commit 前后失败语义。
 - close、revoke、shutdown、timeout、cancel 和 process death 的结果。
 - descriptor/version 的兼容扩展规则。
-- ABI maturity、experimental epoch 或 stable promotion 状态。
+- ABI maturity、experimental epoch或独立稳定基线identity。
 - ABI static assertions 和非法参数测试矩阵。
 
 规则：
@@ -263,8 +263,8 @@ DUPLICATE  指向已存在且仍有效的finding
 - wire layout 不直接暴露 compiler-dependent C struct、pointer、`size_t`、bitfield 或内部 enum。
 - 用户可见状态编码与内部 enum ordinal 分离。
 - 复杂 descriptor 使用固定宽度、单层布局，避免嵌套用户指针图。
-- 已交付外部消费者、持久化数据或已承诺跨版本兼容的 syscall、字段和编码不得复用或重解释；没有外部消费者的
-  experimental allocation不建立无收益的tombstone，清理全部引用后允许删除并重新分配。
+- 实验allocation只有在审计证明不存在稳定基线、治理偏差、仓库外分发/独立升级consumer和持久数据，且旧artifact/process会被接口
+  epoch验证拒绝时才能复用；证明缺失时永久占位或分配新编号。稳定基线中的可观察编号、字段和结果不得原地重解释。
 - public syscall、capability-visible object type、rights bit以及独立wire/persistence schema中的opcode、
   record kind等注册型数值，必须在唯一owner header中使用命名macro或显式赋值定义；使用方不得散布
   对应raw literal。该规则不泛化到普通算法常量或硬件register bit。
@@ -295,19 +295,17 @@ DUPLICATE  指向已存在且仍有效的finding
 
 ## 4. 公共头文件声明
 
-只有精确 API/ABI 文档完成 review 后，才修改用户可见公共头文件。尚未 promotion 的接口进入
-`include/zero/experimental/`；stable 接口进入 `include/zero/`，且 stable header 不得 transitively include
-experimental header。推荐顺序：
+只有精确API/ABI文档完成review后，才修改用户可见公共头文件。所有新接口先进入实验主线公开声明；建立稳定分叉时，在带不可变版本标签的
+稳定基线目录保存独立contract、公开声明、符合性测试和发布清单，稳定声明不得依赖实验公开声明。推荐顺序：
 
-公共头文件冻结、实现完成、Gate通过和Phase退出都不应顺带触发promotion。项目仍长期处于
-pre-production时，默认继续使用experimental；stable迁移必须有真实外部兼容需求、独立promotion提案和
-项目负责人显式批准。
+公共头文件冻结、实现完成、Gate通过和Phase退出都不应顺带建立稳定分叉。稳定基线必须有真实跨版本或第三方兼容需求、独立提案和
+项目负责人显式批准；原实验身份继续演进，不迁移或删除。
 
-1. 稳定 errno。
+1. 显式 errno。
 2. object type 编码。
 3. capability rights。
 4. syscall number。
-5. flags 和稳定 enum。
+5. flags和显式外部编码enum。
 6. descriptor wire struct。
 7. size、offset 和数值 static assertions。
 8. 内核内部机制接口声明。
@@ -318,15 +316,15 @@ pre-production时，默认继续使用experimental；stable迁移必须有真实
 - 所有 reserved 字段必须显式存在并要求为零。
 - descriptor 允许兼容尾部时，最小尺寸必须独立常量化。
 - 头文件中的注释指向对应阶段 ABI 文档，不复制容易漂移的长篇语义。
-- 新声明先有 host ABI tests；stable 变更确认旧 ABI 没有变化，experimental 变更确认 epoch 和全部消费者一致。
+- 新声明先有host ABI tests；实验变更确认epoch和全部consumer一致，稳定基线变更必须保持该稳定身份的可观察行为不变。
 - experimental epoch 变化时同步迁移仓库内全部消费者，不增加旧 epoch forwarding wrapper。
-- 编号冻结但实现尚未接入时，只能使用文档规定的稳定未实现结果，不能提供部分行为。
+- 编号冻结但实现尚未接入时，只能使用文档规定的显式未实现结果，不能提供部分行为。
 
 退出条件：
 
 - 公共头文件逐字段匹配已确认 ABI 文档。
 - ABI static assertions 和 host ABI tests 通过。
-- stable syscall、rights、object type 和 descriptor 数值不变；experimental 数值变化已同步更新消费者和测试。
+- 独立稳定基线的syscall、rights、object type和descriptor数值不变；实验数值变化已同步更新consumer和测试。
 - 新增或清理注册型数值后，静态Gate确认唯一性、owner header定义、dispatcher覆盖和active实现source无
   未批准raw literal。历史活动文档的数值表按触及范围渐进迁移，不要求无关阶段一次性重写。
 - 内部接口足以表达生命周期和事务，不要求 syscall 层绕过机制。
@@ -520,9 +518,10 @@ Test adapter必须整组启用，不能分别探测allocator、free、lock和rel
 - 所有失败路径有明确结果并完成资源回收。
 - clean tree 上的 aggregate Gate 通过。
 - HEAD 在 Gate 前后不变。
-- 生成与该 commit 对应的 milestone snapshot。
-- README、`doc/status/current.md` 和阶段 Gate 已同步。
-- snapshot manifest 明确记录 ABI maturity；只有完成 `doc/abi/lifecycle.md` promotion Gate 才能标为 stable。
+- 生成与该commit对应的完整`./scaffold release milestone` ReleaseResult和milestone receipt。
+- README、`doc/status/current.md`、`doc/status/current_todo.md`和阶段Gate已同步；已完成任务的执行条目从`current_todo.md`删除，其仍成立的
+  实现、验证、限制或偏差结果同步到`current.md`，历史执行流水由Git或必要checkpoint保存。
+- Milestone receipt明确记录ABI maturity；只有`doc/abi/lifecycle.md`中的独立稳定分叉记录才能建立stable identity。
 
 ## 7. 实现反馈和设计变更
 
@@ -542,39 +541,33 @@ Test adapter必须整组启用，不能分别探测allocator、free、lock和rel
 - 让代码静默偏离文档。
 - 为保持错误 API 而增加无真实消费者的兼容代码。
 - 未经 review 重解释已冻结 syscall、rights、flags 或 descriptor 字段。
-- 把 milestone snapshot 或 public header presence 当作 ABI promotion。
+- 把milestone receipt或public header presence当作稳定基线分叉。
 - 把当前实现限制误写成永久 ABI，或把长期目标误写成当前能力。
 
 ## 8. 文档职责
 
 - `doc/roadmap/*.md`：长期责任边界、已确认语义、默认值和阶段依赖。
 - `doc/abi/checkpoints/`：历史阶段的精确 API/ABI、数值状态和 review checklist，不自动代表 stable。
-- `doc/abi/lifecycle.md`：原生 ABI 成熟度、reset、experimental namespace 和 promotion 事实源。
+- `doc/abi/lifecycle.md`：原生ABI成熟度、reset、实验主线和稳定基线分叉事实源。
 - `include/`：已经完成 review 并进入代码的公共 ABI 事实源。
 - `doc/gates/`：当前验证规则、证据和发布边界；历史 Gate 进入 `doc/archive/gates/`。
-- `doc/status/current.md`：当前事实、最近阶段验收和仍影响下一步的迁移账本；长期设计进入roadmap，已经关闭且
-  不再影响当前决策的历史流水通常直接由Git history保留；只有仍需作为外部ABI、法律/发布证据或明确复现输入的材料才进入
-  `doc/archive/`或ABI checkpoint。不得为了保存无人使用的旧机制而增加archive，也不得让`current.md`无限累积已失效过程记录。
+- `doc/status/current.md`：当前代码、验证、限制和架构偏差的摘要入口，不保存执行清单或完整review流水。
+- `doc/status/current_todo.md`：唯一当前执行清单，记录未完成工作、进入/退出条件、阻塞和defer边界；专题roadmap、Gate和working note不得
+  建立平行todo owner。
+- 长期设计进入roadmap；已经关闭且不再影响当前决策的历史流水通常直接由Git history保留。只有仍需作为外部ABI、法律/发布证据或明确
+  复现输入的材料才进入`doc/archive/`或ABI checkpoint。不得为了保存无人使用的旧机制而增加archive，也不得让status文件累积已失效过程记录。
 
-发生冲突时，先区分设计、已冻结 ABI、当前实现和验证事实属于哪一层，再按 roadmap 的决策状态
-和最新 Gate 修正文档；不能简单以篇幅更长或文件更旧者优先。
+发生冲突时按`doc/README.md`和`doc/architecture/document-authority.md`裁决：先区分整体架构、专题roadmap、ABI成熟度、当前实现和Gate证据
+属于哪一层；Gate不能创建或覆盖架构、ABI和实现契约。`current.md`只登记当前事实与偏差，`current_todo.md`记录当前可执行工作、阻塞及
+已裁决冲突的关闭动作，不在TODO中隐式裁决冲突。冲突必须回到对应architecture、roadmap、ABI、implementation或Gate owner处理；不能
+简单以篇幅更长、文件更旧或结果更新者优先。
 
-## KARCH-011稳定分叉流程同步候选
+## KARCH-011稳定分叉流程约束
 
 状态：`CONFIRMED; EFFECTIVE`
 
-- KARCH-011最终确认时只取代下列当前树条款及其连续句，不按模糊主题扩大范围：开篇“原生 ABI 的 experimental/stable 成熟度、破坏性
-  重置、promotion 和持久化规则”；第1节“前一阶段接口属于 experimental 还是已经显式 promotion 的 stable ABI”以及从“软件/QEMU Gate、
-  milestone snapshot和正式硬件发布是三个不同边界”至“ABI promotion 是第四个独立边界”的两段；第2.3节“审查者不得自行宣称Phase或
-  promotion Gate通过”；第3节清单中的“稳定 enum”“稳定 errno”“ABI maturity、experimental epoch 或 stable promotion 状态”以及从
-  “已交付外部消费者”至“允许删除并重新分配”的编号复用规则；第4节保留“只有精确 API/ABI 文档完成 review 后，才修改用户可见公共头文件”、
-  “推荐顺序”及编号列表结构，只取代从“尚未 promotion 的接口进入”至“experimental header”的命名空间条款，以及从“公共头文件冻结”至
-  “项目负责人显式批准”的成熟度条款；编号列表中的“稳定 errno”和“flags 和稳定 enum”分别替换为“显式 errno”和“flags 和显式外部编码
-  enum”，要求/退出条件中的“stable 变更确认旧 ABI 没有变化”“稳定未实现结果”“stable syscall、rights、object type 和 descriptor数值
-  不变”按新稳定分叉模型替换；第6节“只有完成 doc/abi/lifecycle.md promotion Gate 才能标为 stable”；
-  第7节“把 milestone snapshot 或 public header
-  presence 当作 ABI promotion”；第8节关于checkpoint“不自动代表 stable”和lifecycle作为“promotion事实源”的两项。其余阶段工程、审查、
-  Gate和文档职责条款继续有效。
+- 本文正文已直接采用KARCH-011；精确采用范围和高层裁决以`doc/architecture/kernel-architecture.md`第11节矩阵为准，不在本文件保留旧
+  原地成熟度模型或逐句替换说明。
 - 所有新接口始终先在实验主线完成设计、公开声明、实现和验证。建立稳定分叉时，从一个精确实验契约修订创建新的稳定身份和带不可变
   目录版本标签的基线目录；新增可观察语义创建新身份，不在同一身份下递增版本。原实验身份和公开声明不迁移、不删除，继续在实验主线演进。
 - 稳定基线目录最低保存职责与接口契约、公开声明、符合性测试和发布清单。具体实现可以共享、复制、独立维护或重写；工程流程不得要求

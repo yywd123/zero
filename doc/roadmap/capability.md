@@ -452,12 +452,9 @@ ESCROW(message, attachment index)
 
 ### Escrow Ownership 收敛 Gate
 
-状态：`IMPLEMENTED`
+状态：`CONFIRMED`
 
-当前Endpoint attachment已经迁移到capability层拥有的opaque、引用计数`cap_escrow`。Transport不再内嵌
-capability record，lineage node和target reservation也不再反向指向Endpoint message或caller receive storage。
-
-当前实现满足：
+当前实现由`doc/implementation/capability-escrow.md`拥有。本Gate要求：
 
 - transport只保存`cap_escrow`引用，不暴露或内嵌capability record布局。
 - derivation node不得反向保存指向endpoint/message storage的裸指针。
@@ -470,9 +467,9 @@ attachment类型扩展、异步receive reservation或多跳转发仍需各自的
 
 ### Owner-Death Lifetime Anchor
 
-状态：`IMPLEMENTED`
+状态：`CONFIRMED`
 
-通用`lifetime_anchor`/`lifetime_subscription`已经实现并由Endpoint和Experimental Device claim共同使用：
+当前实现由`doc/implementation/lifetime-anchor.md`拥有。长期约束为：
 
 - process只发布anchor death，不认识每一种被绑定对象类型。
 - concrete object通过subscription定义shutdown/detach policy。

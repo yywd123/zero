@@ -31,24 +31,24 @@ KARCH-011同步修订状态：`CONFIRMED; EFFECTIVE`
 5. 当前实现锁序和机制不变量以`implementation/`为准；与目标架构不同应记录为偏差。
 6. `learning/`和`archive/`不覆盖上述事实源。
 
-当前项目级默认是不急于建立stable ABI：production尚远，技术Gate、clean milestone、公共header或
-`V1`名称都不能自动触发promotion。没有真实外部兼容需求和项目负责人显式批准时，接口继续留在
-experimental namespace。
-
-KARCH-011最终确认时，上段由以下规则取代：当前全部接口和实现属于实验主线；验证关卡、干净里程碑、公开头文件、`V1`名称或生产环境
+当前全部接口和实现属于实验主线；验证关卡、干净里程碑、公开头文件、`V1`名称或生产环境
 使用都不会自动建立稳定分叉。稳定分叉只从精确实验契约修订创建新的稳定身份和带不可变目录版本标签的基线目录；新增可观察语义创建
 新身份，不在同一身份下递增版本。原实验身份继续演进；基线目录最低保存契约、公开声明、符合性测试和发布清单，不强制实现副本。
 
 ## 当前入口
 
-- 当前实现与下一步：`status/current.md`
+- 当前实现、限制与偏差：`status/current.md`
+- 当前未完成工作与阻塞：`status/current_todo.md`
 - 整体内核架构与裁决层：`architecture/README.md`
+- Root Bundle与Kernel closure决策：`architecture/root-bundle-and-kernel-closure.md`
+- Base revision与unstable epoch候选：`architecture/abi-revision-identity.md`
 - 专题设计与阶段路线：`roadmap/README.md`
 - ABI 生命周期：`abi/lifecycle.md`
 - 历史 ABI checkpoint：`abi/checkpoints/`
 - Phase 推进流程：`engineering/phase-workflow.md`
 - 文档与实现双向约束：`engineering/document-centered-development.md`
 - Scaffold构建与调试框架：`engineering/build-test-framework.md`
+- C源码静态语义分析候选路线：`engineering/static-semantic-analysis.md`
 - KVM预实机调试：`engineering/kvm-pre-hardware-debugging.md`
 - 代码与文档 Review 规范：`engineering/review-standard.md`
 - 单人维护指南：`engineering/maintenance-guide.md`

@@ -13,9 +13,9 @@ KARCH-010同步修订状态：`CONFIRMED; EFFECTIVE SINCE 2026-08-18 JOINT PACKA
   抽象现已删除。正常运行期间内核不初始化、不访问COM1，内存ring才是普通kernel日志的唯一记录。
 - early serial只保留fatal/panic终态转储所需的底层传输能力。UART初始化必须位于panic/fatal路径，
   由唯一fatal owner在停止其他CPU后重新初始化COM1；正常启动路径不得初始化串口。
-- Panic输出不依赖普通log和console锁。当前实现已改为先关闭本地中断、选出唯一fatal
-  owner并停止其他已启动CPU；远端NMI只执行per-CPU一次性ACK并halt。owner随后重新初始化
-  COM1，输出panic/exception record和结构化stop结果，最后执行debug-exit或halt。
+- Panic输出不依赖普通log和console锁。当前实现先关闭本地中断并提交本CPU最小capture，再由共同仲裁冻结唯一fatal owner/reason/profile；
+  owner停止其他已启动CPU，远端NMI只执行per-CPU一次性capture/ACK并halt。owner随后重新初始化COM1，输出panic/exception record和
+  结构化stop结果，最后执行debug-exit或halt。
 - nanoprintf已禁用`%n`写回。用户指针和用户控制字符串不作为format string；当前
   debug-write syscall每次最多复制127字节，并在使用`%s`前自行补终止符。
 
@@ -32,10 +32,9 @@ KARCH-010同步修订状态：`CONFIRMED; EFFECTIVE SINCE 2026-08-18 JOINT PACKA
 4. 普通用户态日志使用用户态IPC；配置后的串口发布使用用户态UART driver和serial service。
 5. `printk()`format string必须是内核控制的literal。外部字节串只有在有界复制并终止后
    使用`%s`，或在验证长度后使用`%.*s`。
-6. 只有唯一terminal owner可以写COM1。owner先捕获primary context并停止其他CPU，再在
-   terminal路径中mask并重新初始化COM1，输出typed reason、build/image identity、异常信息、
-   寄存器和有界验证的stack trace。
-7. primary dump完成后，owner尽可能导出bounded kernel ring中全部可用字节，并包含sequence及
+6. Terminal入口先提交本CPU最小capture，再由共同仲裁冻结唯一owner/reason/profile。只有该owner可以停止目标CPU、写COM1并在terminal路径中
+   mask和重新初始化UART，输出typed reason、build/image identity、异常信息、寄存器和有界验证的stack trace。
+7. primary dump及terminal ownership/CPU capture/ACK证明完成后，owner尽可能导出bounded kernel ring中全部可用字节，并包含sequence及
    overwrite/drop信息。损坏或未commit的record只截断该section；不得为了等待某个marker继续运行。
 8. 各secondary dump section相互独立且best-effort。Panic不得获取allocator、scheduler、
    普通日志或设备栈锁；UART永久busy不能阻止terminal halt。
@@ -44,18 +43,13 @@ KARCH-010同步修订状态：`CONFIRMED; EFFECTIVE SINCE 2026-08-18 JOINT PACKA
     `zero.dump.test.v1`、`zero.dump.stack.v1`、`zero.dump.stop.v1`和`zero.dump.ring.v1`；模块可以独立演进，
    parser不得只依据envelope版本猜测内部layout。
 
-## 当前验证证据
+## Required Evidence
 
-- [x] GCC Debug构建。
-- [x] GCC Release构建。
-- [x] Host单测证明`%n`不能修改参数，precision-bounded `%s`不会扫描超过给定字段。
-- [x] QEMU integration证明重复console注册被拒绝，注销会等待active writer，retired console
-      不再收到后续record。
-- [x] SMP QEMU panic测试证明best-effort remote CPU stop不递归进入logging或获取普通锁；
-      三个远端CPU均确认terminal NMI，日志中不存在`fatal-stop incomplete`marker。
-- [x] 四CPU scheduler故障注入运行（`mask=7`，10轮）完成，`failures=0`且页计数
-      `131/131`平衡。
-- [x] 当时Host单测为12/12通过，包括bounded formatting和`%n`拒绝覆盖。
+- GCC/Clang与Debug/Release构建必须通过。
+- Host单测必须证明`%n`不能修改参数，precision-bounded `%s`不会扫描超过给定字段。
+- SMP fatal测试必须证明remote CPU stop不递归进入logging或获取普通锁，全部started remote CPU确认terminal NMI，且不存在
+  `fatal-stop incomplete`marker。
+- Scheduler故障注入必须记录精确topology、mask、轮数、failure和资源基线；当前结果只由Scaffold result/receipt拥有。
 
 ## 替代Gate
 
@@ -76,6 +70,21 @@ integration completion/trigger协议。`ring.v1`仍是内部过渡格式，不�
 
 本Gate不再阻塞普通内核功能主线。保持打开的项目是userspace observability/kernel-log-read替代路径及Release artifact证据闭合；
 在它们完成前不得promotion日志ABI、删除必要的shadow evidence或把`DEBUG_WRITE`扩展为普通用户日志接口。
+
+## KARCH-012 ABI/诊断分离Evidence
+
+状态：`CONFIRMED; REQUIRED BY KARCH-012 SINCE 2026-08-26`
+
+- Userspace Kernel ABI测试只从public typed completion形成semantic verdict；fatal dump、kernel ring、private symbol/source line、stack和private layout
+  只形成diagnostic condition。删除、截断或mutate可选内部dump不得改变已验证的ABI result。
+- Completion与dump即使共用COM1、debug-exit收尾或基础`key=value`词法，也必须由独立schema owner、semantic-result owner、parser condition、
+  identity和verdict owner消费；停止CPU、terminal仲裁和sink写入仍只有一个KARCH-010 terminal owner。Dump parser failure只能降级对应诊断
+  声明，不能从文本fallback制造ABI PASS/FAIL。
+- GCC/Clang及Debug/Release矩阵必须对同一ABI identity应用同一语义预期。Build identity仍进入result；只有启动时认证的diagnostic profile控制
+  字段allowlist和披露authority，构建差异只能影响已允许optional诊断的可用性、完整性或可符号化程度，不能改变public字段含义、成功提交点、
+  错误或终止结果。
+- Root Bundle反例证明Kernel不解析test role且不选择test-only launch入口；production拒绝test member/authority的证据来自认证root policy、首验证器
+  结果和通用mode-bound launch authorization验证。
 
 ## KARCH-010 Gate同步候选
 

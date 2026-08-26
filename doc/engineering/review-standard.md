@@ -413,9 +413,8 @@ irq_flags_t object_irq_flags = spinlock_acquire(&process->object_lock);
 
 ## 九、文档一致性检查
 
-原生 ABI review 还必须先读取 `doc/abi/lifecycle.md`，区分 implementation checkpoint、validation
-Gate、milestone snapshot、ABI promotion 和正式硬件发布。公共 header presence、clean commit、`V1` 名称或
-snapshot 均不能单独证明 stable ABI。
+原生ABI review还必须先读取`doc/abi/lifecycle.md`，区分implementation checkpoint、validation Gate、milestone receipt、独立稳定基线
+分叉和正式硬件发布。Public header presence、clean commit、`V1`名称或receipt均不能单独证明stable identity。
 
 发布前搜索并核对：
 
@@ -518,7 +517,7 @@ grep -R -n "需要清理的旧名称或旧约定" src include doc
   `build.integration-validated`验证；`qemu-integration`通过本身不能
   证明production artifact隔离。
 - kernel/userspace service边界由`check-kernel-service-isolation`验证，不能只靠source目录名推断。
-- clean-commit milestone snapshot、QEMU软件证据和正式硬件发布证据必须分开声明。
+- Clean-commit milestone receipt、QEMU软件证据和正式硬件发布证据必须分开声明。
 
 ## 十一、发布前 Checklist
 
@@ -561,8 +560,8 @@ grep -R -n "需要清理的旧名称或旧约定" src include doc
 - [ ] 文档内部没有前后矛盾。
 - [ ] 当前测试数量和结果数字来自当前测试表，历史证据已明确标记。
 - [ ] roadmap 未来功能没有混入 learning 当前实现说明。
-- [ ] ABI maturity 已明确，milestone snapshot 没有被误写为 stable promotion。
-- [ ] experimental header/symbol/epoch 与 stable namespace 隔离，未增加旧 epoch 兼容层。
+- [ ] ABI maturity已明确，milestone receipt没有被误写为独立稳定基线分叉。
+- [ ] 实验主线header/symbol/epoch与独立稳定基线目录隔离，未增加旧epoch兼容层。
 - [ ] `V1/V2` 只用于确需长期共存的 wire/persistence schema，而不是内部迭代编号。
 
 ### 验证

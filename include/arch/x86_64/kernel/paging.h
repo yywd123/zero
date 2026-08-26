@@ -11,8 +11,10 @@
 #define PAGE_CD BIT(4)
 #define PAGE_AC BIT(5)
 #define PAGE_PS BIT(7)
+#define PAGE_PAT_LARGE BIT(12)
 #define PAGE_NX BIT(63)
 #define PAGE_FLAGMASK (MEM_4KMASK | PAGE_NX)
+#define X86_PAT_STANDARD 0x0007040600070406ULL
 
 #define PAGE_TABLE_INDEX_BITS 9
 #define PAGE_TABLE_INDEX_MASK 0x1ff
@@ -50,6 +52,29 @@ typedef page_entry_t pud_t;
 typedef page_entry_t pmd_t;
 typedef page_entry_t pte_t;
 
+#ifdef ZERO_HOST_TEST
+typedef struct early_pagetable_test_region {
+	uintptr_t base;
+	uint64_t page_count;
+	uint8_t cache_selector;
+	bool no_execute;
+} early_pagetable_test_region_t;
+
+typedef struct early_pagetable_test_range {
+	uintptr_t physical_start;
+	uint64_t page_count;
+} early_pagetable_test_range_t;
+
+size_t early_pagetable_test_collect(pgd_t *pgd,
+	early_pagetable_test_region_t *out_regions, size_t region_capacity,
+	early_pagetable_test_range_t *out_ranges, size_t range_capacity,
+	size_t *out_mapping_range_count, uint8_t physical_address_bits);
+uint64_t early_pagetable_test_leaf_flags(uint8_t cache_selector,
+	bool no_execute, bool large);
+bool early_pagetable_test_2m_leaf(uint8_t cache_selector, bool no_execute,
+	bool split_attributes, uint64_t *out_entry);
+#endif
+
 typedef struct paging_reclaim_batch {
 	list_node_t pages;
 } paging_reclaim_batch_t;
@@ -78,6 +103,22 @@ static inline bool paging_vaddr_canonical(uintptr_t address) {
 static inline bool paging_phys_addr_valid(uintptr_t address) {
 	uint8_t bits = g_machine_conf.physical_address_bits;
 	return bits >= 32 && bits <= 52 && (address >> bits) == 0;
+}
+
+static inline bool paging_entry_phys_addr(page_entry_t entry,
+		uintptr_t alignment, bool large_leaf, uintptr_t *out_address) {
+	uint8_t bits = g_machine_conf.physical_address_bits;
+	if(bits < 32 || bits > 52 || !alignment || (alignment & (alignment - 1)))
+		return false;
+	uint64_t architectural_address = entry & ((BIT(52) - 1) & ~MEM_4KMASK);
+	if(large_leaf)
+		architectural_address &= ~PAGE_PAT_LARGE;
+	uint64_t valid_address = (BIT(bits) - 1) & ~MEM_4KMASK;
+	if((architectural_address & ~valid_address)
+			|| (architectural_address & (alignment - 1)))
+		return false;
+	*out_address = (uintptr_t)architectural_address;
+	return true;
 }
 
 static inline int paging_p4d_index(uintptr_t address) {

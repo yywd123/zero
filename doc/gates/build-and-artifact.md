@@ -1,121 +1,94 @@
-# Build / release engineering Gate
+# Build / Release Engineering Gate
 
-状态：**CODE CANDIDATE SOFTWARE GATE PASS；正式硬件发布 PENDING**
-（2026-07-24）。构建产物门禁已经机器化；固定 Release
-guest 曾在第 56 轮暴露两项 scheduler terminal wake/exit P1，修复后相同 100 轮和
-interleaving Gate 均已通过。该状态只覆盖仓库代码和 QEMU 自动 Gate，不替代真机支持矩阵，
-也不代表 dirty 工作树可以生成正式 manifest。下方 27 项与 30 项记录均为 Phase 2 历史证据；
-当前 Phase 3 的 42 项里程碑证据见后文。
+状态：`REQUIRED CONTRACT`
 
-## 仓库内已闭合的门禁
+本文只定义Build、artifact与Release必须验证的声明、证据和不能外推的范围。当前Build/Release机制见
+`doc/engineering/build-test-framework.md`，当前实现缺口见`doc/status/current.md`与`doc/status/current_todo.md`，历史迁移记录见
+`doc/archive/gates/build-and-artifact-history.md`。
 
-- `scaffold release milestone`登记GCC/Clang × Debug/Release四个强制Build步骤和对应host Debug步骤；
-  BuildResult记录LTO、Release ELF/PE契约和EFI双转换可复现检查。
-- `-flto` 同时进入 compile 和 link；Gate 对 GCC object 的 `.gnu.lto_*` 和 Clang LLVM IR
-  object 做独立检查，避免只有链接参数的假 LTO。
-- kernel 改用 `-fPIC -mcmodel=small`。镜像小于 2 GiB且整体重定位，内部 RIP-relative
-  引用不依赖运行物理/高半基址；这同时消除了 GCC large-model LTO 产生未重定位 GOT slot
-  的 host crash。
-- EFI 时间戳固定为 Git commit 的 `SOURCE_DATE_EPOCH`；同一 ELF 连续转换的 SHA-256 必须
-  相同，而且重建结果必须与将被归档的 `zero.efi` 逐字节一致；转换显式包含
-  `.production_init`。
-- PE 保留一个合法的 DIR64 Base Relocation block，删除了 `entry.S` 的旧伪造 block；默认
-  preferred ImageBase 为 16 MiB。旧relocation入口缺少当前ImageSpec要求的manifest和runtime payload，
-  已删除且不计入当前Release证据；重建该Gate必须使用完整BuildResult/ImageSpec。
-- artifact Gate 拒绝 RWX LOAD、可执行栈、未解析符号、非 `R_X86_64_RELATIVE` 动态重定位、
-  缺失 GNU build-id、错误 PE timestamp/ImageBase，以及越界、截断、无 DIR64 或包含未知
-  relocation type 的 PE Base Relocation Directory。
-- integration object variant包含compiler和mode；seed、iterations、named injection selection和focused
-  profile由runtime manifest提供。Scaffold integration run使用私有ESP staging，GCC/Clang或不同测试运行不共享可变的`TEST.MF`。
-- production init只由Git跟踪的`production_init.nasm`确定生成到当前`OBJ_DIR`；`container.S`显式
-  依赖并`incbin`该variant路径。artifact Gate接收本次生成的bin，拒绝把ignored源码树bin作为输入或
-  oracle，并验证start/end符号精确覆盖整个`.production_init` section。
-- `clean` 清理整个 generated `output/` 与 NASM `.bin`。仓库不再生成`.gdbinit`或写入开发机绝对路径；
-  integration交互调试由Scaffold从当前BuildResult选择精确ELF，并通过命令行`-ex`加载运行时image base。
-- Release由`./scaffold release milestone`串行执行。完整事务要求clean worktree，并记录起止
-  repository content identity；`--only`仅生成`PARTIAL_PASS`，不得生成milestone receipt。
-- production release构建通过后生成内容寻址`ProductionArtifactSet`，归档ELF、EFI和production init，
-  同时绑定BuildResult、Git content identity、OVMF与全部SHA-256。generic production smoke直接启动归档
-  EFI并将artifact-set identity和精确EFI hash写入step result。只有完整事务全部通过且repository稳定时，
-  Scaffold才生成`scaffold.milestone-receipt.v1`；该receipt明确`formal_hardware_release=false`。
-- integration 完成行报告 executed/skipped；Release topology固定1/2/4/8 CPU，单核明确允许并要求
-  remote-only skip，2/4/8核要求`skipped=0`。其他正式release targets要求`skipped=0`。
-  调度 pause（mask 7）与 AHCI allocation/timeout error injection（mask 8/16/32）已拆为不同
-  Gate，三种 AHCI 错误要求分别出现对应路径 marker，不能把 pause 当真实资源错误。
+## Build Required Evidence
 
-## 2026-07-24 Phase 2 历史实测证据
+- Release必须覆盖声明的compiler/mode/personality矩阵；每个BuildResult绑定exact profile、compiler/tool identity、repository identity、
+  source/config identity和artifact roles。
+- LTO必须同时进入compile和link，并由artifact-level evidence证明object/link结果确实使用对应GCC LTO或Clang LLVM IR路径。
+- Kernel ELF必须拒绝RWX LOAD、executable stack、unresolved symbol、unsupported dynamic relocation、missing build-id及越界section/symbol。
+- EFI转换必须绑定exact input ELF、ImageSpec、timestamp policy、ImageBase、relocation directory及included production payload；同一输入重复转换的
+  archived bytes必须可复现。
+- Generated header/include/Make fragment/JSON mirror只进入object/output tree，参与identity与cleanup；source tree中的ignored/generated候选不得
+  成为Build input或oracle。
+- Production kernel、architecture production、kernel integration、architecture integration和userspace guest使用互斥正向source group；
+  production artifact不得携带test symbol、payload、registration、relocation或injection branch。
 
-- `make build-matrix`：四种 compiler/mode 组合全部完成；每组 host tests `12/12`，LTO、
-  artifact 与 reproducibility Gate 全部 PASS。
-- `make run-qemu-relocation-gate`：ImageBase=0，OVMF 将 kernel 装载到非零地址；4 vCPU、
-  seed 424242、2 iterations、27 tests，`executed=54 skipped=0 failures=0`，页数 `131/131`。
-- `make release-guest-gate`：历史运行曾在第 56 轮暴露 scheduler P1；两项整改后使用相同
-  Release/O2/LTO、4 vCPU、seed 1592594996、100 iterations 复跑通过：27 项，
-  `executed=2700 skipped=0 failures=0`，页数 `131/131`。历史 panic marker 为：
+## Artifact Required Evidence
 
-  ```text
-  sched: wake non-blocked thread=... state=6 owner=4294967295
-  ```
+- 当前`ProductionArtifactSet`必须内容寻址并绑定BuildResult、repository identity、ELF、EFI、production bootstrap artifact、OVMF及每个成员的exact
+  byte length/hash；convenience path不得替代identity。按KARCH-012，由`System ArtifactSet`原子取代该名称和owner，不得长期并列。
+- Generic production smoke必须消费归档ArtifactSet，不得从可变default output path重新选择artifact。
+- Integration runtime manifest、seed、iterations和focused selection不改变canonical kernel Build identity；每次run使用private staging并绑定
+  exact runtime input identity。
+- Artifact cleanup必须删除受控generated output，但不得删除失败run的唯一raw evidence、typed result或receipt。
 
-- `make release-interleaving-gate`：Release、mask 7、10 iterations，27 项共执行 270 次，
-  `skipped=0 failures=0`，页数闭合。
-- `make release-error-injection-gate`：AHCI masks `8/16/32` 三组全部通过，对应 marker、无绑定
-  和页数平衡均满足。
-- scheduler 修复后的最终 `make build-matrix` 再次通过 GCC/Clang × Debug/Release 四组合；
-  每组 host 12/12、LTO、artifact 和 reproducibility 检查均为 PASS。
-- `make run-qemu-fatal-stop` 通过。
-- `make release-partial-ap-fatal-stop-gate` 在 x2APIC 与 xAPIC 两种模式均通过；AP1 已启动、
-  AP2 尚未启动时的受控 panic 收到全部 started remote CPU ACK。
-- xAPIC fallback（`max,-x2apic`、4 CPU、2 iterations）通过：27 项共执行 54 次，0 skip、
-  0 failure，页数 `132/132`。
+## KARCH-012 Evidence
 
-## 仍需区分的发布边界
+状态：`CONFIRMED; REQUIRED BY KARCH-012 SINCE 2026-08-26`
 
-- milestone manifest 只能在已提交、clean tree 的验证快照上生成；Phase 3 已在clean commit
-  `f58ca02`完成，并由commit `7d9ab19`归档对应snapshot。
-- OVMF nonpreferred relocation 证明了当前自动平台，不替代不同厂商真实 UEFI、不同 MADT/
-  IOAPIC 拓扑和真实硬件证据。硬件 Gate 仍需外部测试记录。
-- 各测试层级的作用、seed/iteration/injection含义、TCG/KVM证据区别、watchdog分类和失败重放流程见
-  `doc/roadmap/testing.md`。正式release targets显式固定`ZERO_QEMU_ACCEL=tcg`；KVM只用于非正式本机压力，
-  ambient环境不能改变归档Gate的执行环境。
+- Typed Kernel build record证明exact Kernel artifact由所引用closure/recipe产生；Root Bundle Manifest绑定member runtime package/artifact投影及exact sealed
+  bundle bytes。最终System ArtifactSet以role/schema-labeled canonical graph引用这些派生边、root-policy/mode-applicability source record、启动模式、首验证器
+  构件/launch description及外层启动artifact，原子取代`ProductionArtifactSet`且不得合并或替代子identity。
+- Production/test Root Bundle共用format和transport；认证root policy与首验证器必须拒绝production中的test-only member、role、capability plan和
+  terminal policy。Kernel artifact不得包含role parser或test-only launch分支，只通过同一mode-bound authorization算法处理后继component。
+- Required Root Bundle negative matrix还覆盖mode confusion、sealed candidate mutation、member substitution、错配认证descriptor/首验证器和未授权
+  capability/terminal/retry plan。每项只能形成对应pre-launch rejection，不得发布canonical target、launch commit或completion PASS；缺少任一反例
+  证据时本Gate不完整。
+- 只改变外部component/member内容的双构建必须证明Kernel source/include/generated/config/link closure和Kernel-owned artifact语义不变；whole-tree
+  metadata变化单独记录，不能算作Kernel closure变化或掩盖真实反向依赖。
+- Kernel build在内容寻址、只读、无ambient fallback的hermetic execution root和唯一初始为空的private output root中运行；复用只允许完整action
+  identity寻址的CAS。Kernel Closure Manifest覆盖TU、depfile/header、generator transitive input、configuration、build recipe、archive/link member、
+  link map及全部tool runtime closure。Action Request Identity绑定schema/generator/validator、argv、environment、canonical working directory、stdin、
+  execution-platform/namespace policy、tool/input、声明output集合和前驱Action Result identity；clock/random/network/host identity/`uname`/`umask`必须固定进入pre-execution
+  identity或禁止。Action Result Identity绑定request、exact output tree和validator result；CAS按request查询唯一immutable result并重验全部绑定。Root外
+  read/exec、跨transaction写入、orphan object、mutable overlap、cache key不完整、unknown/invalid schema或无法追溯输入直接失败。CAS命中必须重新
+  验证record、input/output hash、前驱边及validator成功结果，不能只比较key。
+  路径和mutation检查只提供反例证据。
+- 随发行选择的firmware/trust configuration进入System ArtifactSet。Platform Applicability Descriptor绑定发行预期条件、支持范围、策略及封闭
+  versioned measurement inventory。Platform Launch Challenge domain在measurement前签发并绑定Descriptor/System/外层配置/boot/launch/attempt/scope/
+  expiry及observer issuer/key generation/scope/revocation revision，Observation consume与revocation cutover gate原子排序并重新验证revision，receipt只引用
+  terminal。Observer Authority/Revocation domain拥有issuer tuple；replacement/revocation关闭旧入口并默认撤销outstanding challenge。Survivable类型必须
+  预先绑定唯一successor revision和一次性transfer规则。Platform Launch Observation由当前授权observer绑定这些身份、machine/platform、
+  boot/launch incarnation和measurement scope，并完整枚举当前
+  firmware、Secure Boot `db`/`dbx`、TPM policy及其他信任/认证状态。可观测内容绑定digest/version，不可观测内容typed unknown并fail closed；
+  stale/replay、unknown/已撤销issuer或scope不完整直接失败。Gate验证当前认证链、授权scope、replacement/revocation状态，并从Descriptor inventory、
+  实际measurement、launch incarnation和一次性challenge重新派生coverage/freshness；不得信任Observation自述结论。Observation到Descriptor、System、
+  外层认证配置和当前attempt的全部派生边均须成立；System不得复制实际观测状态。Descriptor允许的unknown按逐项规则解释，未授权unknown fail closed。
+  Gate覆盖challenge issuance-vs-cutover、consume-vs-cutover、旧revision outstanding默认撤销、survivable向exact successor转移、revocation query unavailable、
+  expiry/cancel-vs-consume及同challenge并发consume唯一winner。
+- Challenge issuance/consume分别验证完整KARCH-003 operation identity、authority、capacity、query、replay、terminal/ACK/tombstone/retirement。Measurement
+  inventory逐项证明immutable或challenge-bound post-issuance freshness；可变跨项事实必须共享snapshot/cut revision并验证mutation fence，混合时点失败。
+- Distribution Release Manifest是唯一source/license compliance聚合owner；它引用且不得改写System ArtifactSet，并为每个runtime artifact绑定按role
+  匹配的唯一typed provenance edge：Kernel build record、Component Build/Provenance Record、external binary provenance result或对应bundle/descriptor/
+  config/boot/firmware来源record，再绑定deterministic source archive、NOTICE、SPDX SBOM、适用source offer及Platform Applicability Descriptor。
+  Gate逐record验证exact artifact及适用source/recipe/tool/action/来源事实，并拒绝第二owner或把不可重建/外部binary伪装为source-derived；
+  Manifest不得把自身或receipt列入member closure；独立构造record证明manifest，闭包外receipt绑定manifest/record/签发authority并作为terminal root。
+  Root Bundle/System不直接绑定source/license identity。缺失、错配或第二聚合owner
+  直接失败，完整release receipt必须直接绑定该manifest及applicability descriptor；实际runtime/hardware evidence另绑定当前Platform Launch
+  Observation及其到System、外层认证配置和launch attempt的派生边。
 
-阶段性验证入口是`./scaffold release milestone`；执行图可由`./scaffold plan release milestone`审计。
-ReleaseTransaction固定有序执行xAPIC、fatal-stop、双模式partial-AP fatal-stop、topology和production Gate，
-并在`output/scaffold-results/release/<run-id>/`保存逐步日志、argv、状态与最终receipt。production归档位于
-`output/scaffold-releases/<artifact-set-identity>/`，generic smoke消费该归档而不是可变的默认构建路径。
+## Release Required Evidence
 
-这里的receipt用于防止误绕过aggregate、误拿旧产物或把partial run当作完整Gate
-证据，并准确连接同一ReleaseTransaction中的Gate、归档与exact-hash smoke。它是同一工作区内的工程防误用机制，不是签名或远端证明，
-不声称能抵抗拥有仓库、脚本或构建产物写权限的恶意维护者。
+- 完整ReleaseTransaction只能从已提交、clean HEAD开始。开始、每个子结果接收点、ArtifactSet发布、结束及receipt发布前都必须验证同一
+  `commit + content identity + dirty=false`。
+- 全部Check/Build/Debug/Matrix结果必须绑定Release起始repository identity；任一mismatch、dirty transition、HEAD switch或unknown identity
+  立即fail closed，不得继续发布receipt。
+- Focused/`--only`运行可以接受dirty candidate，但只能产生`PARTIAL_PASS`，不得生成milestone receipt。
+- Milestone receipt必须绑定ReleaseResult、ordered step results、ArtifactSet和exact repository identity，并明确
+  `formal_hardware_release=false`，除非另有独立正式硬件发布contract。
+- KARCH-012生效后，上述ArtifactSet必须是唯一System ArtifactSet；完整release receipt还必须绑定唯一Distribution Release Manifest及Platform
+  Applicability Descriptor，不能只绑定runtime artifact closure。实际launch/hardware receipt绑定当前Platform Launch Observation。
+- Required step的`SKIP`、`INCOMPLETE`、tool failure、timeout或evidence缺失不得聚合为完整PASS。
 
-## Phase 3 42项里程碑证据
+## 证据边界
 
-- clean commit `f58ca02`的永久guest表为42项；Release 100轮为
-  `executed=4200 skipped=0 failures=0 pages=131/131`。
-- 历史Release interleaving selection `boundary/sched-prepare/sched-commit` 10轮通过，并另有30轮`executed=1260`压力通过；1/2/8 CPU、xAPIC、
-  EFI relocation、四组合构建、LTO、artifact test-isolation和EFI reproducibility均已闭合。
-- 对应production artifact与manifest由commit `7d9ab19`归档；QEMU只直接启动integration variant，
-  production artifact的边界仍是test隔离、ELF/PE契约和可复现性静态检查。
-
-## Paging/TLB Phase 2 历史复验补充
-
-新增 `remote_tlb` 后，当时的 guest 表为 30 项。该轮完整复验结果：
-
-- `make build-matrix`：GCC/Clang × Debug/Release、host `12/12`、LTO、artifact 和 EFI
-  reproducibility 全部 PASS。
-- `make release-guest-gate`：100 iterations，
-  `executed=3000 skipped=0 failures=0 pages=131/131`。
-- `make release-interleaving-gate`：10 iterations，
-  `executed=300 skipped=0 failures=0 pages=131/131`。
-- `make release-xapic-gate`：2 iterations，
-  `executed=60 skipped=0 failures=0 pages=132/132`。
-- `make run-qemu-relocation-gate`：2 iterations，
-  `executed=60 skipped=0 failures=0 pages=131/131`。
-- `make release-error-injection-gate`：masks `8/16/32` 各执行 30 项且页数闭合；mask `256`
-  命中预期 AHCI quiesce fatal-stop。
-- emergency serial 整条 record 共享预算后，普通 fatal-stop 与双模式 partial-AP Gate PASS。
-
-压力复验同时修复了 shootdown 读取 residency snapshot 的自等待风险：TLB receiver 可能在本
-CPU odd-generation CR3 commit 中断窗口运行，sender 也可能与另一 sender 形成 stable-snapshot
-环等。TLB 路径现在不等待 snapshot 变为 stable even；odd 或前后变化一律保守视为 target/flush。
-mailbox/ACK wait 使用 1 秒 monotonic deadline，并保留 clocksource 不可用时的固定自旋兜底。
+- Milestone receipt是同一工作区内防止绕过aggregate、复用旧artifact或误用partial result的工程证据，不是签名、remote attestation或
+  hostile-maintainer threat model。
+- QEMU/OVMF、TCG/KVM及software relocation证据不能替代非OVMF firmware、真实APIC/IOMMU/device、真机或正式hardware release。
+- Gate PASS不建立ABI稳定分叉；ABI maturity只由`doc/abi/lifecycle.md`及独立稳定基线记录决定。

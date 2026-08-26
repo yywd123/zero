@@ -1,370 +1,187 @@
 # Zero 当前未完成工作
 
-本文只记录尚未完成的实现、验证和发布工作。整体架构重新评估的框架和裁决顺序以`doc/architecture/`及项目根目录
-临时`ARCHITECTURE_TODO.md`为准；具体architecture条目只有明确标为`CONFIRMED`后才覆盖既有roadmap决策。
-未完成整体review的专题继续以`doc/roadmap/`现有`CONFIRMED`决策为准。阶段执行顺序、固定数值和停止条件以
-`doc/implementation/storage-runtime-mainline.md`及对应Gate为准；VT-d阶段1冻结契约以
-`doc/implementation/vtd-deny-all-activation.md`为准。
-Silent boot、structured ring、diagnostic NMI与production completion的冻结契约见
-`doc/implementation/silent-boot-diagnostics.md`。
-
-全局微内核边界审计见`doc/roadmap/microkernel-boundary-audit.md`。该审计不是实现进度，但其BLOCKER
-必须在相关ABI扩展或promotion前完成contract reset；不得以当前代码方便、减少userspace round trip或已有
-实验性consumer为理由绕过。当前跨专题前置项包括：
-
-- 重置Device workflow、syscall interception和native hostcall中的kernel policy surface。
-- 统一所有formal wait为`wait_operation + participant`，并在rich supervision前分离`PROCESS_EXITED`/`PROCESS_REAPED`。
-- 建立唯一boot trust chain、canonical state hierarchy和kernel safety constraint词汇，拆开manager/registry/service authority。
-- 明确mapping creation authority与ongoing mapping effect/lifetime，尤其是MMIO、DMA、IRQ、debug overlay和owner-bound shared mapping。
-- 收窄boot policy、manifest、loader、compatibility和rich profile parser到userspace；kernel只消费bounded enforcement metadata和typed launch/claim plan。
-- 将worker、cleanup debt、registry transaction、firmware worker和test seam的上限与production artifact隔离写入Gate。
-
-## 当前进行中
-
-推进判断：转入实践优先，但不以此绕过架构治理。首个最小纵向切片已在现有COM2 supervision路径补齐两次owner-death终态、完整清理和
-三类身份不复用的production acceptance证据，未新增公共ABI或kernel workflow。KARCH-011治理闭包已完成，Spawn/Registry运行时契约身份
-绑定的两个包内切片已完成；host、Scaffold和短QEMU证据通过。长QEMU矩阵暴露既有active-device压力失败，需单独修复或登记后再进入
-Storage ABI前的Foundation cleanup，并按冻结边界推进Device graph/firmware provider与Storage contract。Release PE artifact gate和
-observability收口分别保留为发布证据与日志ABI专题，不占用普通内核功能开发的关键路径。
-
-这里的KARCH-011治理闭包已完成：维护者已完成最新修订文本第二阶段复确认，完整正式四视角全部返回`READY`，并于2026-08-19完成最终落盘确认。
-
-### 实践优先纵向验收
-
-状态：COM2 owner-death恢复证据已完成；KARCH-011已闭合，Spawn/Registry身份绑定切片已完成；当前下一项是处置长QEMU压力失败。
-
-- `device-acceptance` production personality现跨三代COM2验证两次owner-death：receipt必须进入`TERMINAL_RELEASED`，携带非零撤销原因且
-  cleanup error为零；reconcile完成时receipt/control/status handle、status mapping和ownership必须全部清理。
-- 每次恢复后的process identity、supervisor incarnation和claim identity均不得复用最近释放身份；第三代完成READY、Registry publish和
-  `mark_published`后输出独立恢复marker，Scaffold strict QEMU Gate要求该marker精确出现一次。
-- 该切片只验证现有KARCH-003至KARCH-006及KARCH-008/009组合；KARCH-011现已确认生效。Spawn/Registry软件包契约身份绑定和fail-closed
-  拒绝已接入；下一步先处置长QEMU矩阵的active-device commit失败，再决定是否进入下一硬件纵切。
-
-### Foundation cleanup before Storage ABI
-
-状态：审计完成，必须先于Storage ABI分配和大规模实现推进。
-
-- Device V1 regression机制、syscall/rights/object type、旧payload、专属hook和无实际消费者的相关测试已删除；未额外创建实现兼容层，
-  历史对象编号`8..14`当前保持未使用且不复用；永久占位结论只有在KARCH-011最终确认或其他显式当前有效决策建立后才生效。其他历史追溯
-  依赖Git history。
-- 删除`ipcbuf`、`wqueue`及旧scheduler wait相关的无价值archive/专属数据记录；保留当前设计事实，不保留无人阅读的历史副本。
-- 将C/NASM/Make/runner使用的syscall、rights、object type、wire/profile和artifact常量统一迁入Scaffold单一登记与生成路径；清除production和integration中的手写raw ABI literal及平行脚本包装。
-- 将测试、故障注入和数据处理需求收敛到Scaffold的production-neutral抽象；删除production编译图中的legacy weak hook、兼容wrapper和测试旁路。
-- Page-granular Ownership Handoff Stream已明确延期为未来扩展，不属于当前基础实现、ABI分配或稳定性Gate；保留其
-  fault reservation、双向per-page ownership、alias gate、TLB/cache/DMA ordering、terminal ownership matrix、
-  quarantine/reclaim authority、hard resource bounds和backpressure作为未来重开时的前置contract，普通memory_object/slice不变。
-- 编号删除、复用和永久占位只由当前有效的架构决策及`doc/abi/lifecycle.md`权威清单裁决，本TODO不另行定义候选规则。当前对象编号`8..14`
-  保持未使用且不复用；任何后续改变必须先取得对应有效决策。
-- 冻结并实现process lifetime scope：普通child默认随parent退出进入异步subtree termination；只有
-  显式detach/adopt到明确supervisor/service scope后才能存活。scope ownership、创建/转移原子性、
-  cascade预算、wait/reconcile、cleanup debt和watchdog必须先于process ABI实现冻结。production init
-  退出继续直接panic，不提供scope外逃逸路径。
-- 分离descriptor version、ABI epoch、serialized wire version和persistence generation的字段与生命周期规则。
-- 将receipt、integration oracle、fatal dump和runtime manifest的基础`key=value`词法收敛为统一契约：裸值默认是字符串，
-  禁止`key=`隐式空值，空字符串/空数组/无值分别使用`""`、`[]`/`(null)`显式表达；通用parser不推断数值进制，
-  由schema validator解释字段类型。迁移完成前不得新增依赖旧空值或裸逗号数组的格式。
-- 冻结Storage的userspace session模型：block/partition/filesystem/VFS session默认不新增kernel kobject，使用service session、capability和generation语义。
-- 修正memory accounting的backing ownership，避免共享mapping重复计费；为memory object超过512 KiB的payload决定chunked backing或分层metadata方案。
-- 收口reaper/account budget、IRQ certified reclaim和manager/driver revoke的基础Gate，避免Storage restart依赖未证明的资源回收。
-- kernel console抽象及其register/unregister、snapshot/pinning和lifecycle test已删除；`printk()`
-  与仅向显式debug/test authority开放的受限`SYSCALL_DEBUG_WRITE`只写bounded kernel diagnostic ring，
-  不再同步调用COM1；普通用户日志必须通过observability IPC。正常启动期串口初始化也已删除，
-  COM1仅由panic/fatal路径的唯一owner停止其他CPU后初始化并用于终态转储。
-- 实现attenuated kernel-log-read capability和sequence/gap语义；由用户态observability service
-  读取kernel ring，普通用户日志通过IPC进入该服务，再按配置连接用户态UART/file/network后端。
-  当前不预留stable low-core syscall number：未分配编号由dispatcher统一返回`-ENOSYS`，而该接口
-  仍属于experimental observability area。冻结authority/capability、reader cursor、sequence与
-  overwrite gap、blocking/nonblocking、record framing、buffer contract、错误和reader/service
-  生命周期后，再登记独立的`0x7f...` area并分配编号；不为追求读写相邻而提前占用公共编号。
-  `SYSCALL_DEBUG_WRITE`当前仅作为受限bootstrap/integration marker seam保留，不是普通用户日志API；
-  observability service具备独立调试和日志发布能力后，应删除该syscall、授权字段、dispatcher分支、
-  integration override及全部调用方，不保留兼容wrapper或numeric alias。
- - 将COM1收缩为所有build共有的x86 terminal dump transport：正常运行期间kernel不初始化、不访问；
-  terminal owner先保存primary context并停止其他CPU，仅在terminal路径中重新初始化COM1，优先输出
-  typed reason、build ID、image base、exception/register和有界stack trace；随后以fatal-safe方式尽可能
-  导出全部可用kernel ring及sequence/drop信息，再best-effort输出其他secondary sections。
-  第一批stop-first迁移已完成：唯一owner election、`PREPARING/STOPPING/TERMINAL`状态、per-CPU
-  一次性ACK、远端无串口写入、owner COM1重新初始化和stop结果唯一性均有Release QEMU证据。
-  第二批已增加独立versioned envelope/panic/exception/IST/stack/stop/ring section、panic与普通
-  exception的bounded frame-pointer trace，以及基于odd/even commit generation的32 KiB bounded
-  byte-ring可用内容；payload以hex编码避免delimiter注入，并使用原子byte access覆盖stop不完整时的
-  并发writer。后续包已补齐per-CPU完整context、dump-wide UART budget、永久busy注入和typed不完整stream receipt；
-  该主线剩余项为最终用户态kernel-log-read ABI及旧`ring.v1` shadow删除条件。
-- 迁移integration与production oracle，普通PASS、boot dump和ready marker不得继续依赖kernel
-  COM1输出；fatal COM1 dump、用户态UART输出、kernel-log reader和target completion必须成为
-  可区分的证据通道。
-  QEMU integration已改为typed terminal finish：测试到达pass/fail终点后由唯一owner停止其他CPU、
-  接管COM1并输出`test-pass`/`test-fail` envelope及有界完整ring，Scaffold oracle从terminal dump
-  解码ring后验证completion和required marker。production EFI ready smoke的独立acceptance-completion
-  artifact也已接入：shipping init保持常驻；只有隔离变体在最后ready assertion后`process_exit(0)`，kernel
-  在首次退出线性化中消费一次性authority并输出`reason=production-acceptance`、strict
-  `zero.dump.production.v1`、stop及ring。runner不再轮询live marker，只接受完整decoded completion，随后
-  使用普通QMP quit收尾；generic、device-acceptance及VT-d deny-all focused QEMU均已通过。非零退出仍进入
-  production-root panic terminal dump。首个init fail、kernel fatal、COM2 payload mismatch、QMP quit unknown/no-replay
-  和shipping timeout证据矩阵已由隔离Debug/Release focused profiles验证；`expected_outcome`现为strict production receipt
-  contract并与terminal reason交叉验证。Production deadline NMI已启用，详情见下条silent boot诊断阶段条目。
-- Silent-boot diagnostics主干已完成：structured progress/message records、per-CPU capture、bounded UART、reliable QMP、attempt identity、
-  diagnostic intent、deadline NMI、QMP stop和GDB batch均已接入。Kernel固定格式boot/VT-d oracle已从byte ring迁移到strict typed records，
-  production和integration focused profiles通过。该专题不再阻塞Foundation、Device graph或Storage主线。
-  剩余工作仅为修复Release PE relocation artifact gate，以及在observability contract冻结后移除userspace `DEBUG_WRITE` markers；
-  PASS仍只能来自diagnostic intent前的guest completion，NMI evidence保持`architectural-nmi/origin=unknown`。
-
-### Device graph、firmware provider与builtin driver清理
-
-状态：核心边界与不变量已由`doc/roadmap/device-graph.md`冻结；精确ABI编号、record layout和分阶段
-implementation contract仍待后续冻结。不得继续扩展现有`device_t`、`driver_t`、`bus_t`或增加新的kernel builtin driver。
-
-- 冻结微内核长期边界：kernel只保留设备发现所需的基础事实整合、资源仲裁、隔离、claim、revoke和
-  capability约束；所有普通设备driver均为独立userspace service。删除遗留`driver_t`/`bus_t`、
-  linker builtin-driver registry、generic probe/bind流程及只服务该模型的测试和兼容字段。
-- 盘点当前HPET、Bochs VGA、AHCI、Gen9和PCI/platform probe路径：将仍属kernel基础设施的时钟、
-  interrupt、IOMMU或early framebuffer事实转成显式typed boot步骤或resource provider；将诊断性
-  hardware操作迁入host/integration fixture或userspace driver，不以新wrapper保留builtin driver模型。
-- 设计跨架构firmware provider contract。Provider只发布provider identity、稳定provider-local key、
-  immutable/versioned evidence、原生关系和受限query/event operation；ACPI namespace pointer、DT node
-  offset/phandle、UEFI handle及未来其他固件对象只能存在于provider-owned attachment，不能进入通用
-  `device_entity`字段或演化为按架构扩张的union。
-- 定义kernel-owned operational device graph：稳定entity identity、incarnation/resource/topology
-  generation、lifecycle、零个或多个firmware attachment、bus facet、claim group及typed relation。
-  Parent/child只可作为展示投影；`BUS_PARENT`、`FIRMWARE_CONTAINS`、`DESCRIBES`、`INTERRUPT_PARENT`、
-  `IOMMU_GROUP_MEMBER`、power/clock/reset/DMA dependency等关系必须独立表达。
-- 以bus facet隔离PCI、platform MMIO及未来架构总线语义。Firmware provider发布host bridge及native
-  evidence，PCI等enumerator发布function facet；通过显式reconciliation transaction关联ACPI `_ADR`、
-  DT PCI `reg`或其他provider证据。未匹配的PCI evidence保持unresolved，不得静默降级成platform device。
-- 分阶段迁移device graph源码所有权，不做一次性大搬迁：建立`src/kernel/device_graph/`模块目录；先将现有
-  PCI reconciliation、firmware attachment和Catalog projection分别迁入graph侧独立文件，保持行为与公共契约不变；
-  再把core收窄为entity/relation/generation/lifecycle/capacity机制，引入owned typed fact storage及
-  `kind + fact index/handle`或等价有界关联；最后删除平铺旧文件、无关include和临时转发入口。PCI scanner、
-  firmware provider和Catalog不得反向访问graph internal结构；同一模块对只保留一个适配owner。
-- 设计不丢失provider语义的resource descriptor：保留resource identity/generation、producer/consumer、
-  source address domain、translated address、window/range、cache、sharing/exclusivity、operation rights、
-  provenance及native extension。Interrupt以domain entity、native specifier和normalized attributes表示，
-  不把ACPI GSI、DT interrupt cells、IOAPIC或MSI提前压成单一`irq`整数。
-- 将现有Device Discovery Catalog改为device graph的受权投影，而非独立手写扁平数据库。投影按rights暴露
-  entity summary、relation、bus facet、normalized resource和可选provider detail；property/record namespace
-  必须可版本化扩展，不能每增加一种firmware provider就修改core固定key allowlist。
-- 立即重置当前Experimental Device Catalog ABI：推进epoch并同步迁移全部consumer，不保留旧syscall、
-  record、typedef、numeric alias或translation shim。替代ABI同时移除PCI-specific private binding和每IRQ
-  专用wait/read/ack形状。
-- 统一built-in kernel基础设施与userspace claim使用的MMIO、PIO、IRQ、PCI config、DMA/IOMMU及可变
-  clock/reset资源仲裁。Exclusivity绑定到entity、claim group或具体resource，不依赖PCI singleton特例；
-  provider/resource变化按generation阻止新claim并触发有界revoke。
-- 分阶段迁移：空`stage_hook`、builtin driver framework、kernel `platform_device`/ACPI tree以及旧通用device/resource metadata已删除；PCI拓扑已从通用
-  `device_t`/`bus_t`迁移到PCI专属字段；后续处理不可用
-  AHCI D2 backend等负资产，再引入provider attachment、operational device graph和trusted requester reconciliation。当前uACPI遍历仅为PCI拓扑关联
-  保留临时路径，不发布普通firmware device；再由graph生成Catalog projection并接入最小`INTERRUPT_EVENT`。在这些authority facts
-  和generation闭合前，不开放任何userspace device claim、DMA authority或driver bootstrap；最后实现DT及其他架构
-  provider并删除临时tree。
-- 修复当前uACPI过渡实现的独立正确性问题：mapping失败返回`UACPI_MAP_FAILED`、区分immutable table与
-  SystemMemory OpRegion mapping、停止永久UC/no-op unmap、澄清SCI已unmask但GPE/Notify worker缺失、避免
-  `cli`后执行S5准备AML，并为逐SSDT/`_INI`失败建立结构化Gate。
-- 完整uACPI最终迁入独立userspace `firmware_service`。Kernel保留boot-critical ACPI typed facts、SCI/PM
-  mechanism和scoped OpRegion broker；EC/GPIO/SMBus/I2C/SPI/UART OpRegion委托对应controller service。
-- 建立通用`INTERRUPT_EVENT`作为设备IRQ、SCI及未来MSI的共同机制：non-wrapping sequence、persistent
-  delivery、coalesced/overflow、waitset source、exactly-once ACK、verified mask/rearm和owner-death revoke。
-  SCI只增加provider-specific source snapshot，不建立第二套事件生命周期。
-
-### Scaffold plan与事务编排
-
-- **配置权威约束**：Scaffold不得在Python backend中写死OVMF、QEMU或其他宿主工具路径；统一由`scaffold.toml`的
-  `[runtime]`默认值及profile override解析，执行、identity查询和receipt必须使用同一resolved值。后续发现新的宿主环境
-  常量时先进入typed config，不增加Python fallback literal。
-
-状态：Release编排迁移已完成；统一plan graph的进一步泛化、typed日志和长期缓存策略尚未完成。
-
-- 强制长期边界：日常开发仅使用Make完成基本编译/链接/打包、简单构建变体、简单运行和手动调试；Make不承担自动测试矩阵、复杂故障注入、自动PASS/FAIL判定、测试证据归档或release验收。Python Scaffold明确定位为自动测试框架，独占自动测试的host侧配置、计划、运行、判断、日志、证据和receipt；只有BuildTransaction内部的BuildBackend可以受控调用Make，Check/Debug/Release/Image不得直接或间接调用Make或项目脚本。Debug需要artifact时只能声明并解析BuildTransaction依赖，不能在Debug backend内自行触发Make。guest C/NASM保留target语义oracle。
-
-- 冻结`scaffold.toml`/profile TOML schema；TOML是唯一人工配置源，禁止JSON和TOML并列维护同一配置。
-- 建立`BuildSpec`、`RunSpec`、`ArtifactSet`、`TaskNode`、`ExecutionPlan`和`BuildResult`模型，并为派生JSON固定schema identity。
-- 实现`dependency_resolver`：显式解析`debug -> build -> artifact -> manifest/staging -> runner -> evidence`，不复制Make源码依赖。
-- 让Debug profile支持`ensure/reuse/never` build策略、精确BuildResult匹配和stale artifact拒绝。
-- 将当前硬编码debug profile迁移到TOML，支持runtime manifest和多seed/iterations/focused-profile矩阵，而不扩大Build Variant。
-- 当前integration RunSpec已由TOML提供profile、iterations、seed、named `inject` array、expected test count和QEMU/oracle配置；active、active-device、endpoint、wait-operation、phase6 waitset/call-completion及3个fatal-stop Debug profiles均已登记。Python helper已接管测试boot media、QEMU进程组、timeout/QMP、serial settle、completion/fatal协议和业务oracle；runner只保留source ESP snapshot和最终readback。
-- **Named manifest injection normalization任务包**：实现迁移已完成，仍需随当前dirty主线完成clean full milestone publication后从本文件移除；在该publication完成前不得新增injection、重建AHCI fault Gate或冻结runtime manifest schema。当前七个manifest injection均有唯一typed ID；Host保留原始有序selection，Guest一次解析为bounded typed set，completion/boot dump/oracle/receipt统一使用`inject=[name,...]`。
-  - 已删除phase4 coverage alias、无consumer注册项、raw fatal-stop bit、mask反向展开和runtime/evidence `inject_mask`；scheduler interleaving、phase4 coverage hit和fatal fault injection现为独立domain。
-  - Host/Guest均拒绝duplicate、unknown、removed phase4 alias、quoted/whitespace/trailing-comma非canonical数组；active manifest与payload副本由receipt重新解析并逐字段核对。
-  - `fatal-owner-nmi`已有Release profile和milestone step；Debug/Release interleaving、fatal、partial-AP、UART-busy与typed receipt回归已通过。
-  - 剩余完成判据仅为clean tree上的full milestone receipt及对应commit publication；AHCI在具备真实ATA target后只以新named injection和DebugSpec重建，不恢复旧数字Gate。
-- ReleaseSpec已禁止raw command并完成Host Debug、GCC/Clang Debug/Release Build、integration artifact、全部QEMU profile、generic/q35 ProductionArtifactSet、exact-hash smoke和strict runner receipt迁移。旧Make release composites、shell matrix、archive脚本与`milestone-snapshot`已删除。
-- 2026-08-09 dirty-tree全图acceptance当时除SMP8外均PASS；后续已确认SMP8根因为
-  `boot_env_begin()`在EFI栈上的约164 KiB自动对象并完成修复，TCG SMP1/2/4/8、KVM SMP8及
-  KVM `max,-vmx` SMP8均已通过。`active-release`首次在Phase4第7轮timeout，精确重放PASS。
-- Repository CheckSpec已迁入`scaffold.toml`并覆盖27个Gate；`./scaffold check repository`和对应plan是自动测试框架的聚合入口，`make check-repository-static`已删除。单项Make检查不再作为自动测试聚合入口；日常开发只保留基本构建、简单运行和手动调试所需的Make内容。
-- AHCI mask 8/16/32 marker在当前QEMU拓扑不可达：runner只提供virtio ESP，ICH9 AHCI仅发现port 2 ATAPI并跳过，没有ATA command path。旧Make Gate和shell编排已删除；需在AHCI/storage测试介质提供真实ATA target后以新DebugSpec重建。
-- 旧relocation Gate只生成`EFI/BOOT/BOOTX64.EFI`，缺少当前runner强制要求的integration manifest和runtime payload。旧入口已删除；重建时必须让Relocation BuildResult进入正常ImageSpec。
-- `scaffold image qemu-integration`已提供持久化test boot media；Debug可通过`--image-result`复用并双重校验已有介质。当前FAT32构造明确不可复现且非release，相同输入默认复用，显式`-f`才重建。
-- 生成受限`build.mk`/Make include fragment供静态Makefile消费；不生成完整Makefile，不生成任意shell规则，生成输入纳入plan identity。
-- 将C/NASM/Make/runner常量和artifact metadata接入Scaffold单一生成路径，清除平行profile解析脚本。
-- 增加`scaffold plan`或等价dry-run输出，展示节点、依赖、输入identity、将复用的BuildResult和实际命令。
-- 设计BuildResult索引、并发build/debug锁、取消/超时传播、结果保留和失败证据清理策略。
-- 将BuildResult索引继续收口为仅以完整Build identity为权威，移除或明确标记profile latest convenience文件，支持同一profile的多compiler/mode并存而不产生错误复用。
-- 为config、generator、plan、generated fragment、BuildResult和DebugResult增加schema validation、确定性排序和最小单元测试。
-- 冻结Scaffold registry TOML作为跨语言常量唯一登记源；实现C header、NASM include、Make fragment和canonical JSON mirror生成及exact-value交叉检查。
-- 将Scaffold内部命令执行统一为结构化argv；消除当前Build通过`sh -c`拼接Make命令的路径，shell只允许显式、受审查的runner边界。
-- 将compiler identity、Make变量、受控环境、generator版本、config hash、generated fragment hash和artifact identity完整写入BuildResult，拒绝隐式环境改变造成的错误复用。
-- 为plan resolver增加循环依赖检测、确定性拓扑排序、明确失败节点和可解释的`plan`/dry-run输出。
-- 规定同一artifact/profile的并发Build、Debug和staging锁；取消时有界终止子进程组并保留最小失败证据。
-- 设计artifact/BuildResult缓存与保留策略：缓存只按完整identity命中，成功结果可清理，失败和超时结果按证据策略保留。
-- 将production QEMU/Make子进程以及integration剩余ESP/serial/oracle迁入Scaffold统一DebugSession；integration QEMU process-group、timeout QMP quit和TERM/wait/KILL/drain已由Python supervisor接管，terminal reason仍需从shell迁入。
-- 删除自动测试事务中的Make和项目脚本包装边界：Debug的`ensure`不得从Debug backend调用Make，必须通过显式BuildTransaction依赖取得BuildResult；Release production smoke不得直接启动`tools/scaffold/production_runner.py`，必须迁入Scaffold内部backend。外部基础工具（编译器、QEMU、镜像工具、Git读取命令）只能通过受控middleware调用，不能成为项目脚本生命周期owner。
-- 实现`live/on-failure/quiet`统一输出策略和`host/qemu stdout/qemu stderr/serial/qmp/events/result`分离日志通道，禁止runner内部延迟或隐藏输出。
-- `-P`/`--build-policy`和`--output live|on-failure|quiet`已接入，Build/Check/Debug共用Python输出层；下一步拆分qemu stdout/stderr、serial和QMP typed channels。
-- 将所有运行默认值收回TOML ProfileCatalog；Make、shell和ambient environment不得为RunSpec字段补默认值或静默覆盖。
-- 为debug profile声明runner requirements和oracle全集，修复EFI relocation等调用通用runner却缺少manifest/payload的隐式输入冲突。
-- 构造带角色的immutable ArtifactSet并在运行前后复核EFI、payload、manifest、OVMF、symbol和disk/ESP；删除文件后缀猜角色逻辑。
-- 将receipt parser改为strict schema：unknown/duplicate/missing/illegal identity全部fail closed，并绑定完整RunSpec、ArtifactSet和oracle identity。
-- strict receipt key/schema校验已实现；继续把RunSpec identity、ArtifactSet identity、oracle identity和值域写入receipt并强制匹配。
-- 统一transaction private root、cleanup和atomic result publication；删除可预测`/tmp/foo.$$`、late trap和cleanup错误中断证据保存的路径。
-- 迁移后删除无watchdog的`Makefile run-only`自动化入口；需要交互运行时提供明确的interactive-only Scaffold profile。
-- 合并三个重复host-test脚本、三份EFI转换命令和两套QEMU evidence/cleanup逻辑；保留业务oracle，不保留重复shell生命周期实现。
-
-### Userspace service topology contract
-
-状态：职责边界已确认，具体Service Record和状态wire contract尚未冻结。
-
-- 明确`system_manager`只是Ring 3 service lifecycle/policy orchestrator，不复制systemd的PID 1、cgroup、namespace、socket activation或journald实现。
-- 冻结`system_manager`、`device_manager`、Registry、provider、VFS和ordinary application的职责表与authority lineage。
-- 固定命名约定：只缩写领域词（如`mod_manager`、`sys_manager`、`dev_manager`、`ver_controller`、`svc_registry`、`blk_provider`），保留职责后缀完整。
-- 为driver、block/filesystem provider、VFS和普通service共享最小lifecycle envelope（identity、process/domain、generation、
-  dependency references、state）；claim/session handles、restart policy、cleanup debt和service-specific payload使用
-  typed extension或owner-local record，不建立大而全Service Record framework。
-- 统一启动期bundle加载与运行期手动加载的manager验证、claim、READY、publish和restart路径。
-- 以`module_manager`统一system component验证、依赖、版本和启用策略；其内部先实现`ver_controller`，负责staging、generation、激活和回滚。普通应用包不自动进入该namespace。
-- 以低权限observability service收集日志、事件、receipt和crash evidence；只授予attenuated
-  kernel-log-read capability，普通用户日志走IPC，串口发布依赖用户态UART service；它不决定
-  restart、不持有driver authority，也不阻塞kernel fault path。
-- 只有出现独立权限、生命周期或故障隔离需求后，才将`module_manager`内部模块拆分为独立process。
-
-### Bootstrap transport与userspace driver manager
-
-状态：方向已确认，contract和实现尚未开始；当前继续使用embedded bootstrap closure。
-
-- 冻结EFI locator、ESP可访问介质、bundle-set/bundle/member wire、各层最大长度、对齐和candidate resource格式；bundle是可承载
-  多个独立component member的容器，EFI可交接`base-system`和一个或多个storage-unlock driver/provider bundle。
-- 冻结不含driver image/profile的embedded verifier/keyring/bootstrap config/handoff最小信任根，以及bundle signature、system identity、epoch和generation policy。
-- 将EFI读取的opaque物理页接入boot environment，由kernel验证handoff边界和bootstrap system-component root identity并转换为immutable sealed `memory_object`/R-only payload view；最小bootstrap verifier与manager共用验证core。
-- 从首个bundle set按dependency启动受boot root policy认证的`base-system` members：先启动独立`firmware_service`并等待required graph generation，再启动受权管理域
-  中的`device_manager` claim orchestration；manager读取带source generation的Catalog projection并提交bounded claim request，
-  不把Catalog当作第二份authority database。
-- 明确bundle成员、manager和driver都不能携带或自行铸造raw handle、BDF、IOVA或额外rights；kernel只验证graph facts、
-  generation、ownership/isolation、range和revoke safety constraints，再通过正式Device claim和DMA/VT-d事务取得硬件权限。
-- 增加缺失、重复、超限、hash/signature失败和generation拒绝的fail-closed证据；contract完成前不得把普通ESP文件当作driver执行。
-
-### Phase 7 / Stage 1：VT-d deny-all activation
-
-状态：**Stage 1A production happy path已通过Host、artifact和QEMU acceptance；Stage 1B fault-delivery闭环仍未验收。**
-
-Stage 1A已完成并验收：
-
-- ~~boot调用点、production DMA32 table backing、全RID blocked image/writeback和受白名单约束的register backend。~~
-- ~~requester/command-engine preflight、fault vector/handler/MSI基础接线和raw FRCD persist-before-ack路径。~~
-- ~~`RTADDR/SRTP`、WBF、global context/IOTLB invalidation、`TE/TES`命令与轮询。~~
-- ~~Host失败注入、production EFI ready和VT-d deny-all QEMU happy path acceptance。~~
-
-Stage 1A完成证据：
-
-- capability-only与deny-all由`VTD_DENY_ALL_ACTIVATION=0|1`、独立object variant和独立Scaffold build/debug profile隔离；
-  capability-only artifact不调用activation。
-- 已实现独立runtime authority、seqcount receipt、fault/root/TE attempted/commit masks和exactly-once fatal claim；callback内
-  Host断言证明fault unmask与`RTADDR`前commit已发布，commit后失败进入`FATAL_STOP`并保留硬件引用资源。
-- root `RTPS`后再次readback `RTADDR`，`TES`执行双次readback；boot dump按authority/receipt输出真实runtime state，strict
-  production oracle要求active receipt并拒绝`capability-only`或`translation=disabled`跨lane证据。
-- GCC/Clang generic与deny-all build均PASS；Host为`51/51`，repository checks为`28/28`，topology matrix为`20/20`。
-
-Stage 1剩余有界工作：
-
-- ~~在首次fault寄存器写入前验证冻结的fault-event reset tuple；补齐三次requester readback receipt，并验证context/IOTLB
-  invalidation actual granularity。~~
-- ~~修复production EFI QEMU启动阻塞并恢复generic smoke。~~
-- ~~运行`production-vtd-deny-all-smoke`，取得`ACTIVE`、完整commit/readback mask、无fatal/quarantine证据，并复验generic lane。~~
-- Stage 1A只接受无fault的deny-all activation happy path及其失败矩阵；完整`FSTS/FRI/PPF/PFO`稳定drain、
-  `FECTL.IP`/APIC quiet、final drain和双epoch真实fault delivery作为后续Stage 1B，Stage 1B闭合前Stage 1整体仍为未验收。
-- Stage 1期间继续不发布AHCI，不开放DMA/pin/IOVA、allowing domain、requester attach或userspace DMA claim。
-
-### Phase 7 / Stage 2：DMA/IOVA primitives与AHCI claim
-
-状态：未开始。
-
-- 实现4 KiB、低4 GiB、direction-bounded IOVA allocator和typed DMA role/page pin accounting。
-- 实现单trusted singleton requester的blocked domain、attach/block、IOTLB completion和generation ownership。
-- 实现受控PCI config、固定AHCI identity/BAR5/Command范围和独立controller reset。
-- 冻结并实现AHCI claim commit/rollback/revoke、BAR authority和Bus Master最后开启顺序。
-- 覆盖stale、越界、错误direction、faulted generation、unmap/unpin前quiescent barrier及baseline Gate。
-
-### Phase 7 / Stage 3：Ring 3 AHCI只读Block Service
-
-状态：未开始。
-
-- 固定port 0、slot 0、polling、单PRDT、单sector `READ DMA EXT`。
-- 实现形式独立的backend-neutral `block_provider`及generation-bound service handle；首版可透明转发AHCI，ABI允许有界byte range但首个profile只开放单sector READ。
-- 加入request bounds、timeout、controller fault、revoke和restart语义及Host/QEMU证据。
-
-### Phase 7 / Stage 4：GPT partition view
-
-状态：未开始。
-
-- 实现GPT primary/secondary header与entry CRC、范围、唯一性、重叠和一致性检查。
-- 固定单只读FAT32分区拓扑，拒绝越界、异常sector size和不支持布局。
-
-### Phase 7 / Stage 5：FAT32 fixed-file view
-
-状态：未开始。
-
-- 实现ASCII uppercase 8.3 fixed-file lookup、有限目录遍历和有界cluster chain。
-- 明确EOF、短读、坏链、循环链、文件大小与分区边界检查。
-- 保持只读；不实现write、LFN、symlink、repair、pager或file-backed mmap。
-
-### Phase 7 / Stage 6A：Strict Ed25519 signed manifest
-
-状态：未开始。
-
-- 实现binary envelope、canonical exact bytes、strict Ed25519 verification和embedded keyring。
-- 校验`ZERO-ID-ED25519-KEY-V1`、system identity、keyring epoch、minimum generation、payload length/hash和policy。
-- 保持authenticated bootstrap前置；未满足时只能发布`signed-storage-development`证据。
-
-### Phase 7 / Stage 6B：Storage-backed spawn
-
-状态：未开始。
-
-- 将manifest验证后的storage file view接入sealed R-only payload mapping和`spawn_transaction`。
-- 保证payload identity、mapping权限、quota、child domain/capability和generation绑定。
-- 增加坏签名、过期generation、hash mismatch、越界文件和重复spawn失败矩阵。
-
-### Phase 7 / Stage 7：Production service与多Payload
-
-状态：未开始。
-
-- 迁移首个production userspace service到storage-backed payload。
-- 冻结production init/bootstrap closure、service restart、dependency和generation语义。
-- 扩展多个受manifest授权的payload，保持supervisor与kernel ownership边界。
-
-### Phase 8：VFS Namespace、Mount、Open与Runtime FD
-
-状态：未开始。
-
-- 实现只读VFS namespace、mount、root identity和path/open session语义。
-- 保持VFS在userspace；它只管理namespace/mount/open，成功open后由client直连filesystem/backend session，不把VFS变成数据面代理或硬件authority持有者。
-- 实现runtime fd、read/close/seek同步包装、quota、capability和错误传播。
-- 保持backend、filesystem、manifest和userspace service之间的generation/revoke契约。
-
-### Phase 8.1：Native Runtime与基础工具MVP
-
-状态：未开始。
-
-- 冻结首个Native Image Wire V1 payload格式和loader contract。
-- 实现native runtime启动、最小stdio/console、文件读取和基础验证工具。
-- 证明native payload由storage/VFS/manifest链路加载，不回退到kernel embedded payload。
-
-### Phase 8.2：Virtio-blk第二Backend
-
-状态：未开始。
-
-- 在Storage/VFS稳定、native runtime MVP通过后实现virtio-blk backend。
-- 复用typed block service与上层契约，不引入backend-specific VFS或manifest ABI。
-- 增加AHCI与virtio-blk等价读路径、故障、generation和性能基线对比证据。
-
-## 跨阶段收口
-
-- 每个阶段完成独立契约审查、Host矩阵、QEMU/硬件适用性说明和artifact静态Gate。
-- 生产路径不得借用integration injector、test marker、legacy builtin payload或未冻结的fallback。
-- 继续维护`doc/status/current.md`中的实现事实；本文件只在工作包完成或边界变化时更新。
+本文只记录当前可执行工作、阻塞和进入/停止条件。已完成流水由Git追溯；长期设计、阶段细节和Gate契约分别由`doc/roadmap/`、
+`doc/implementation/`和`doc/gates/`维护。当前架构偏差由`current.md`编号登记，本文件只跟踪关闭动作。
+
+## 当前顺序
+
+1. 冻结许可证审计输入：全部被tracked源码、配置、测试或artifact声明引用的内容必须进入tracked closure，或先删除对应引用。该审计锚点允许
+   临时不可完整构建，但不得称为clean checkpoint、milestone、Release证据或稳定基线。
+2. 按已确认KARCH-012边界完成许可证L0-L3。L3前只阻塞于法律授权、全部tracked file provenance/classification、MIT exact allowlist及传递
+   realpath closure、实际分发第三方/OVMF来源、NOTICE/SBOM/source archive等许可证切换必需证据。
+3. 完成许可证L4最小验证和fresh-context provenance复审；不把Paging/PAT、一般semantic checker、完整milestone或无关文档重构加入退出条件。
+4. 许可证退出后先完成KARCH-013两阶段确认、独立复审和最终落盘，再恢复被推迟的实验基线技术包与clean checkpoint。
+5. clean checkpoint闭合后只解锁Semantic Verification：取得维护者确认，冻结tool dependency与首个Clang包，依次闭合`SVF-1`和首条required rule。
+6. Semantic对应Gate闭合后才进入Foundation Cleanup；`DEV-003`、reaper/account和新lifetime/revoke路径还必须等待`SVF-3`。
+7. Foundation退出后才进入Device graph/firmware provider；Device owner/依赖方向变化必须等待`SVF-4`。
+8. Device纵向包退出后才进入VT-d Stage 1B；Stage 1B同时等待`SVF-7`，闭合前禁止DMA/AHCI authority。
+9. VT-d Stage 1B退出后，才按`doc/roadmap/storage-runtime-mainline.md`进入DMA/AHCI和Storage后续阶段。
+
+任何架构职责、公共ABI、状态机、ownership或高风险失败语义变化，仍须先形成`PROPOSED`候选并完成适用确认和独立复审。
+
+## 许可证前审计锚定与后置实验基线
+
+许可证L1 inventory必须有封闭输入，但该输入不要求先成为可构建clean checkpoint。先冻结当前tracked/untracked引用图：所有被tracked文件消费、
+配置或声明为分发输入的内容必须纳入tracked审计锚点，或删除对应tracked引用；旧snapshot若不再分发则在L1分类中明确删除并以Git历史追溯。
+锚定候选允许临时构建失败，必须记录exact commit/worktree identity及已知缺口，不得生成milestone或Release receipt。
+
+### L3前最小阻塞
+
+1. 以已确认KARCH-012技术owner为L0分类输入，由许可证政策和L0另行冻结Kernel ABI MIT候选域、component SDK、package-private实现和third-party artifact边界。
+2. 对全部tracked file和实际分发输入完成唯一provenance/license分类；tracked配置或源码不得继续依赖审计外untracked内容。
+3. 对`include/zero/**`建立精确allowlist和规范化后的传递realpath closure检查，拒绝`..`、绝对路径、symlink或间接include逃出MIT域。
+   C23/C++17/assembler矩阵、配对compiler identity及通用AST semantic checker可推迟，但L3前至少必须证明MIT域不传递消费GPL/private header。
+4. 若L3 closure分发任一OVMF artifact，则确认OVMF-specific来源/receipt契约并绑定实际bytes、来源、许可证和profile；不分发的artifact必须
+   从配置、manifest和source archive中移除，不能仅因存在于untracked目录而忽略。
+5. 完成L0-L2要求的重许可授权、第三方归属、NOTICE、SBOM和deterministic source archive输入，才允许执行原子L3切换。
+
+当前工作树的审计锚点选择如下；这里只确定必须审计和追踪的输入，不确认其技术契约或许可证结论：
+
+- 纳入`include/zero/base.h`。Tracked `include/base.h`、`include/zero/experimental/registry_wire.h`、production/host编译和public-header Gate均已消费它，
+  删除引用会扩大为canonical base ABI owner迁移。
+- 纳入`unittests/early_pagetable_test.c`。Tracked `unittests/main.c`已注册并调用其符号；纳入锚点不表示Paging/PAT候选已确认，相关行为和反例仍整体后置。
+- 若保留当前default/verification profile，则分别完整纳入`third-party/ovmf/edk2-stable202502/**`和
+  `third-party/ovmf/edk2-stable202608/**`的artifact、receipt、license与notice closure；不能只追踪固件blob或receipt之一。
+- 纳入已被tracked导航、decision register、status或authority转交文本引用的当前候选/归档文档；不准备保留的文档必须先删除全部tracked引用，
+  不能以untracked状态规避L1分类。
+- 其余non-ignored untracked文件也必须逐项选择纳入或删除。Scaffold repository `content_identity`会哈希`git ls-files --others --exclude-standard`
+  返回的regular file；ignored output不因此成为审计输入，但任何被tracked配置或发行metadata引用的ignored输入仍必须由对应artifact/source owner显式纳入，
+  不能以ignore规则规避审计。该事实不把纯文档提升为编译依赖。
+
+### 许可证后恢复事项
+
+- Paging/PAT level policy、large-leaf PAT保持、runtime split反例和对应候选确认整体推迟，不作为许可证切换证据。
+- 公共header完整技术矩阵、checker tool identity/budget、一般semantic规则和ABI digest工程化在许可证L4最小闭合后恢复。
+- Release same-clean-HEAD enforcement、完整`./scaffold release milestone`、平行OVMF版本验证、VT-d Stage 1A及完整实验checkpoint后置；L4若不使用
+  milestone receipt作为证据，就不得声称该路径已经验证。
+- KARCH/status之外的大规模roadmap压缩、独立learning清理及无关文档重构继续分离，不进入许可证closure。
+
+后置checkpoint恢复时仍须按Paging/PAT、公共header/ABI、artifact/release分别执行定向fresh-context复审，绑定实际variant、backend、topology、
+artifact和repository identity；退出条件仍是默认构建不依赖untracked文件、实现/测试/文档无已知矛盾，并在同一clean HEAD产生完整milestone
+receipt。以上只规定closure顺序；只有维护者明确授权后才stage或commit。
+
+## 许可证迁移优先Lane
+
+状态：`L0 CONFIRMED; L1 INDEX ANCHOR ESTABLISHED; L1 PROVENANCE CLOSURE AND L2-L4 REQUIRED`。精确工程事务见`doc/engineering/license-migration.md`，许可证政策见
+`doc/roadmap/distribution.md`。
+
+- L0已确认：`GPL-3.0-only`项目域、8文件MIT public header exact allowlist、第三方保留、copyright文字、历史MIT声明、根notice形态、维护者
+  `relicense_authority`声明、uACPI/musl来源、nanoprintf `0BSD`选择及OVMF peer-version contract均已落盘。
+- L0以KARCH-012确认的Kernel ABI、component SDK、package-private实现和third-party artifact技术owner为输入，另行冻结license domain；同仓不合并license或
+  production closure，当前混合service header按实际内容审计而不是按未来目标路径猜测。
+- L1 index anchor已由`compliance/license-inventory.toml`和required `check-license-inventory`封闭`HEAD`与index并集的639个parent路径，包含29个
+  staged deletion tombstone；逐规则count/digest及第三方/gitlink/derived/binary index identity拒绝新增、删除、overlap、来源变化和fallback静默吸收，
+  当前分类计数为566/8/35/19/4/7。下一停止点是继续核对binary/image、fixture、archive及逐artifact provenance；Git author identity不能单独证明
+  重许可权。未经明确commit授权，该anchor仍只存在于index，不能称为持久Git checkpoint。
+- L2闭包：准备license texts、实际NOTICE、SPDX SBOM、deterministic source archive、适用的附加source offer、public-header exact-allowlist Gate和
+  third-party attribution；`reuse`当前不可用，
+  若采用必须先冻结tool version/取得方式/identity，否则使用范围更小且有反例的repository checker。
+- L3切换：根notice、`LICENSES/`、SPDX/annotation、MIT allowlist、third-party保留、实际NOTICE/SBOM/source archive及适用附加source offer、
+  distribution/status和release metadata在一个repository-visible closure中同步，不提交中间不一致状态。
+- L4验证：repository/public-header/third-party/artifact Gate、GCC/Clang host及fresh-context provenance/release复审全部闭合；未运行QEMU不写成PASS。
+
+停止条件：任一文件copyright、重许可授权、来源、license compatibility、NOTICE/source offer或public-header closure无法证明时停止并请求维护者/法律审查，
+不得猜测重标。退出前禁止新功能实现；只允许许可证工作和保持当前构建/Gate成立的最小修复。
+
+## Semantic Verification Foundation
+
+状态：`PROPOSED; IMPLEMENTATION AND TOOL SELECTION NOT CONFIRMED`。精确路线见
+`doc/engineering/static-semantic-analysis.md`。本节只跟踪确认与实施顺序，不建立第二份工具契约。
+
+- 四视角fresh-context复审和finding定向复审已完成，最终均为`NO FINDINGS`；维护者确认、tool dependency取得方式和首个实施包仍未确认。
+- 维护者确认前只允许保留`PROPOSED`文档，不写analyzer实现、不新增analysis attribute，也不把候选Gate描述成现有能力。
+- 确认后先实施提案中的`SVF-1` canonical semantic input closure，再实施首个Clang shadow rule；required Gate、promotion和各迁移解锁条件
+  全部以提案确认后的精确contract为准，不在TODO重复定义。
+- Sparse当前不得作为required Gate；后续是否接入只按提案中的真实C23 fixture和tool identity进入条件评审。
+
+## Foundation Cleanup
+
+### 生命周期与资源
+
+- 关闭`DEV-003`：冻结并实现process lifetime scope。普通child默认随parent进入异步subtree termination；只有原子转移到明确
+  supervisor/service scope后才能存活。必须覆盖cascade预算、wait/reconcile、cleanup debt和owner死亡。
+- 修正memory backing ownership accounting，避免共享mapping重复计费；为超过512 KiB的memory object选择chunked backing或分层metadata，
+  不通过放宽固定数组绕过有界性。
+- 冻结reaper/account预算、IRQ certified reclaim及manager/driver revoke基础Gate。无法证明reclaim时继续永久quarantine，不能猜测复用vector。
+- 按KARCH-013最终裁决分离`base_revision`、`unstable_epoch`、descriptor version、serialized wire version、package revision和persistence
+  generation；完整revision pair共同验证，其他字段只由对应责任域解释。
+- 冻结Storage userspace session模型：block、partition、filesystem和VFS session默认由service session、capability及generation承担，
+  不预先增加kernel kobject。
+
+### 契约与观测
+
+- 将receipt、runtime manifest、integration oracle和fatal dump的基础`key=value`词法收敛为统一契约；schema负责类型解释，parser不猜测
+  空值、数组或数值进制。
+- 关闭`DEV-005`：冻结attenuated kernel-log-read实验ABI及sequence/gap、cursor、blocking、buffer、record framing和reader/service lifecycle；实现
+  userspace observability service后删除`SYSCALL_DEBUG_WRITE`及全部授权、dispatcher和integration调用方，不保留wrapper或numeric alias。
+- 删除旧`ring.v1` shadow的条件必须由新kernel-log-read和terminal evidence覆盖证明，不能仅因新路径存在就移除。
+- 全局微内核边界审计中的相关BLOCKER必须在对应ABI扩展或promotion前关闭；详见`doc/roadmap/microkernel-boundary-audit.md`。
+- 关闭`DEV-007`前不得扩大embedded bootstrap closure。先冻结首验证器fixed launch、sealed candidate、verified launch authorization和后继
+  loader/manager handoff contract；按KARCH-012，production/test统一Root Bundle envelope/transport，`init`、manager、driver、provider和
+  test dispatcher全部作为首验证器后userspace member迁移，embedded closure不得成为fallback。
+
+### 生成与测试边界
+
+- 将C/NASM/Make/runner共享的syscall、rights、object type、wire/profile和artifact常量收敛到Scaffold单一登记与受控generator；派生产物只进入
+  object/output tree并纳入identity、清理和exact-value交叉检查。
+- 清除production编译图中的legacy weak hook、兼容wrapper、测试旁路和无consumer seam；测试适配只替换host无法执行的最小底层设施。
+- 建立Kernel Closure Manifest、typed Kernel build/action record、Component Build/Provenance Record、Root Bundle Manifest/bundle、System ArtifactSet、
+  Platform Applicability Descriptor、Platform Launch Observation及Distribution Release Manifest的唯一owner和typed派生边；外部component/member mutation反例必须证明Kernel
+  source/include/generated/config/tool/environment/link closure及Kernel-owned artifact语义不变。
+- 按KARCH-012，将userspace Kernel ABI typed completion与Kernel internal dump拆为独立schema owner、semantic-result owner、parser
+  condition和verdict；共享transport仍复用KARCH-010唯一terminal owner。物理transport或基础词法复用不得允许dump/log fallback成为ABI oracle；
+  同一ABI identity的预期不得按Debug/Release或compiler分叉，构建差异也不得扩大认证diagnostic profile的披露authority。
+- 为Registry `WATCH_CREATE`/`RESCAN`补齐production端到端Gate，并将Supervisor剩余nonblocking process poll迁入已确认的Waitset lifecycle；
+  在此之前不得把watch/rescan或完整supervision event loop写成production闭环。
+- 关闭`DEV-008`：冻结唯一typed guest profile/catalog owner，以受控generator或严格派生adapter替换C/Python手写镜像，并增加闭集、顺序、
+  suite membership和identity mutation repository反例；`scaffold.toml`继续只拥有Scaffold transaction profile。
+- 关闭`DEV-006`：统一Scaffold transaction private root、cleanup和atomic result publication，并继续删除重复shell runner生命周期实现。
+
+## Device Graph与Firmware Provider
+
+进入条件：不得扩展遗留`device_t`、`driver_t`、`bus_t`或新增kernel builtin driver；每批保持当前boot-static行为和公共契约不变。
+
+- 关闭`DEV-002`：建立`src/kernel/device_graph/`模块目录，先迁移PCI reconciliation、firmware attachment和Catalog projection三个独立adapter，
+  再将core收窄为entity/relation/generation/lifecycle/capacity及owned typed fact storage。
+- 关闭`DEV-001`：修复uACPI过渡实现的mapping、OpRegion、SCI/GPE/Notify和S5失败边界，随后将完整uACPI迁入userspace
+  `firmware_service`；kernel只保留boot-critical typed facts、SCI/PM机制和scoped OpRegion broker。
+- 实现provider identity、provider-local key、immutable evidence和typed attachment；ACPI pointer、DT offset/phandle和UEFI handle不得进入
+  通用entity或形成跨provider union。
+- 建立bus facet和显式reconciliation transaction；未匹配PCI evidence保持unresolved，不能静默降级为platform device。
+- 关闭`DEV-004`：从operational graph生成受权Catalog projection并冻结replacement claim ABI，不维护第二份authority database；
+  property/record namespace必须可扩展而不修改core固定allowlist；同步迁移全部consumer并删除旧workflow对象。
+- 冻结并实现通用`INTERRUPT_EVENT`：non-wrapping sequence、persistent delivery、coalesced/overflow、Waitset source、exact ACK、
+  verified mask/rearm和owner-death revoke。
+- 在graph identity、generation、resource ownership和requester reconciliation闭合前，不开放userspace DMA authority或driver bootstrap。
+
+## VT-d Stage 1B
+
+当前Stage 1A只证明无fault deny-all activation及失败矩阵。Stage 1B必须完成：
+
+- 稳定读取并drain `FSTS/FRI/PPF/PFO`，保持fault record persist-before-ack。
+- 证明`FECTL.IP`、APIC pending/in-service和final drain达到quiet，所有等待均有明确timeout和commit后fail-stop策略。
+- 冻结独立fault epoch identity和handoff线性化点，并用QEMU 9.2.1双epochfault-delivery acceptance验证late record不会误归属，
+  新fault不会在unmask、drain或terminal窗口丢失；该结果不等于真机VT-d/IRQ验证。
+- 将overflow、drain failure和commit后hardware uncertainty绑定现有activation authority、receipt及sticky fatal/quarantine终态。
+
+停止条件：Stage 1B闭合前继续禁止AHCI requester attach、DMA/pin/IOVA、allowing domain和userspace DMA claim。
+
+## Scaffold与供应链
+
+- 先确认OVMF-specific peer-version contract，再将平行artifact、无role receipt、license bundle、checker/schema、显式profile/release选择、旧blob删除及
+  全部路径引用形成一个Git commit closure；提交前继续只称dirty-tree候选。
+- uACPI、musl、nanoprintf或其他第三方consumer进入构建/发行闭包前，分别建立与其artifact、源码取得、许可证和验证owner匹配的typed
+  receipt/checker；不得直接套用OVMF schema。SBOM/NOTICE按实际发行闭包统一聚合，但不要求先建立通用receipt schema。
+- 完整绑定BuildResult、RunSpec、ArtifactSet、oracle和receipt identity；同一profile的compiler/mode结果不得通过latest convenience文件错误复用。
+- 先确认统一transaction result schema，再迁移BuildResult的`conditions/evidence/identity`和typed `ERROR/TIMEOUT`；确认前保持
+  `scaffold.build-result.v1`事实描述，不让文档提前宣称已实现。
+- 继续将QEMU stdout/stderr、serial、QMP和events拆成typed channels；QEMU/Make子进程和剩余runner owner迁入Scaffold `DebugSession`。
+- 结构化argv取代Build路径中的`sh -c`；所有运行默认值只来自TOML ProfileCatalog，ambient environment不得静默补值。
+- 真实ATA target出现前不重建AHCI injection Gate；届时使用named injection和DebugSpec，不恢复旧数字mask。
+
+## 后续阶段
+
+- DMA/IOVA、AHCI claim、Ring 3 block service、GPT、FAT32、signed manifest、storage-backed Spawn、VFS、Native Runtime和virtio-blk的长期顺序、
+  进入/退出Gate及停止条件由`doc/roadmap/storage-runtime-mainline.md`维护。
+- 当前只在前置条件满足时，由本TODO登记一个已激活阶段及其关闭动作；未激活的长期阶段不是当前执行清单。Service topology和bootstrap
+  bundle职责分别见`doc/roadmap/services.md`与`doc/roadmap/storage-manifest-bootstrap.md`。

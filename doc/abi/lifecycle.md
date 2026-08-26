@@ -2,35 +2,15 @@
 
 KARCH-011同步修订状态：`CONFIRMED; EFFECTIVE`
 
-当前治理Gate：最新修订候选质量复核四视角均为`READY`，维护者已明确完成本轮第二阶段复确认；当前重新执行完整正式四视角独立复审，
-处置全部发现后最后单独取得最终落盘确认。候选仍不生效。
+维护者已完成最新修订的第二阶段复确认和完整正式四视角独立复审，并于2026-08-19最终落盘确认。第9节及十五份同步矩阵列出的
+内联规则已经原子生效。
 
 本文是Zero原生系统调用、能力、公开描述符、用户态运行时API和服务协议成熟状态的事实源。它回答一个与验证关卡不同的问题：哪些
 接口已经建立兼容义务，哪些接口仍允许被更安全的实验设计直接替换。
 
-## 0. KARCH-011最终确认前的当前有效规则快照
-
-状态：`CURRENT EFFECTIVE SUMMARY; NOT A NEW DECISION`
-
-当前树中第1至8节已包含条件同步措辞，因此最终确认前只按以下完整语义解释，不从内联候选反推新规则：
-
-- 项目处于pre-production且没有已批准稳定基线；兼容义务只能由当时有效的生命周期记录和项目负责人显式批准建立。
-- 公开头、低编号、`V1`名称、production使用、验证关卡或干净里程碑都不会自行建立兼容义务。
-- Phase 3/4/5接口可在完成兼容承诺审计、旧构建拒绝证明、编号处置和完整复审后破坏性重置；旧快照只描述旧提交。
-- 当前`experimental/`目录和接口纪元是实现/命名事实；“所有新接口必须先进入统一实验主线”“稳定分叉必须建立新身份”及其完整迁移、
-  查询、安全撤回和支持状态模型尚未生效。
-- 实验编号是否复用由逐项审计裁决；没有审计证明时使用新编号或保留占位。除既有文档明确冻结的历史编号外，KARCH-011的统一永久占位
-  规则尚未生效。
-
-KARCH-011最终确认时，第9节、采用矩阵列出的内联候选及十五份同步文档原子取代本节快照；最终确认前本节是恢复当前有效生命周期规则的
-唯一自包含入口。
-
 ## 1. 当前项目状态
 
 状态：`CONFIRMED`
-
-条件生效边界：KARCH-011最终确认前，第1至7节及第8节清单中由本次同步改写的实验主线、稳定分叉、状态轴和换代措辞都只作为第9节
-内联候选，当前有效语义完整固定在第0节。KARCH-011最终确认时，第9节与全部这些内联候选原子取代第0节，不允许从当前排版提前推导其已生效。
 
 Zero当前处于正式生产前的基础建设阶段，尚未承诺正式生产部署、第三方二进制兼容或长期原生ABI稳定性。当前优先级是：
 
@@ -42,6 +22,17 @@ Zero当前处于正式生产前的基础建设阶段，尚未承诺正式生产�
 因此，Phase 3、Phase 4和尚未归档的Phase 5原生ABI都可以在完成兼容承诺审计、旧构建拒绝证明、编号占位处置和复审后做破坏性换代，
 包括系统调用编号、权限位、对象类型、描述符布局、句柄流程和运行时API。已有干净里程碑继续作为对应提交的可复现实现与验证证据，
 但不构成对未来提交的兼容承诺。
+
+## KARCH-013 Revision Identity条件候选
+
+状态：`PROPOSED; NOT EFFECTIVE BEFORE KARCH-013 CONFIRMATION`
+
+KARCH-013拟以每责任域独立的`(base_revision, unstable_epoch)`替代单一实验epoch：`(0,0)`invalid，`(0,E>=1)`表示尚无stable ancestor，
+`(B>=1,0)`只用于stable baseline，且`(B>=1,E>=1)`要求同域stable base已存在。Promotion从来源`(B,E)`创建新stable identity
+`(B+1,0)`，不重命名历史来源；后续实验主线从`(B+1,1)`开始。完整pair默认exact match，descriptor/wire/package/generation等身份继续独立。
+
+该候选确认和逐责任域数值迁移前，本文后续单epoch规则、现有public header及生命周期索引仍描述当前事实；不得机械把现有`epoch == 1`
+解释为任一pair。精确候选、取代范围和迁移反例见`doc/architecture/abi-revision-identity.md`。
 
 不得仅因为某个编号进入公开头文件、某个验证关卡通过或某个里程碑快照已归档，就把它描述为正式发布ABI。只有从精确实验修订建立
 并登记独立稳定分叉，才形成兼容义务。
@@ -189,11 +180,11 @@ Device重设计的目标方向是扫描句柄、只读检查设备句柄、不�
 - [ ] 里程碑文档记录ABI状态，不从干净提交自动推导稳定性。
 - [ ] 稳定分叉有真实外部兼容需求和项目负责人显式批准，不是由技术验证关卡或阶段完成自动触发。
 
-## 9. KARCH-011演进与兼容同步候选
+## 9. KARCH-011演进与兼容规则
 
 状态：`CONFIRMED; EFFECTIVE`
 
-- KARCH-011最终确认时，本节取代第1至7节及第8节清单中由本次同步改写的实验主线、稳定分叉、状态轴和换代规则。后续所有新接口和实现始终
+- KARCH-011最终确认已使本节取代第1至7节及第8节清单中先前的实验主线、稳定分叉、状态轴和换代规则。后续所有新接口和实现始终
   在实验主线开发；稳定分叉只从指定实验契约修订建立新的稳定身份，不改变或删除原实验身份。
 - 稳定基线的版本化目录最低保存职责与接口契约、公开声明、符合性测试和发布清单。实现可以共享、复制、独立维护或重写，不属于最低
   冻结集合。同一稳定基线只允许保持可观察行为不变的澄清、修复、测试加强和实现替换；任何新增可观察语义都建立新基线。
@@ -269,7 +260,7 @@ Device重设计的目标方向是扫描句柄、只读检查设备句柄、不�
 
 | 类型化区域/数据格式身份 | 接口纪元/版本 | 唯一owner符号 | 当前分配 | 永久占位与复用规则 | 契约来源 |
 |---|---|---|---|---|---|
-| `native.device` | 实验纪元1 | `ZERO_EXPERIMENTAL_DEVICE_*`、`ZERO_ABI_OBJECT_DEVICE_*` | 系统调用`0x7f000100..117`；对象`15..26`；记录`1..18`；属性命名空间`1/2`及属性键`1..5`；平台实例`2`；类身份`LEGACY_UART_16550`/`QEMU_BOCHS_VGA`；Catalog权限`0..3`、Scan权限`0`、View权限`0/1`、Proposal权限`0/1`、Receipt权限`0..2`、Control权限`0..2`、Bundle权限`0`、PIO权限`0/1`、MMIO及其Mapping权限`0`、IRQ权限`0..4` | 当前树不复用对象`8..14`；KARCH-011最终确认时永久占位。其余换代前不可复用 | `experimental/device.md`、`device-schema.md`、`include/zero/experimental/device.h`、`include/zero/abi.h` |
+| `native.device` | 实验纪元1 | `ZERO_EXPERIMENTAL_DEVICE_*`、`ZERO_ABI_OBJECT_DEVICE_*` | 系统调用`0x7f000100..117`；对象`15..26`；记录`1..18`；属性命名空间`1/2`及属性键`1..5`；平台实例`2`；类身份`LEGACY_UART_16550`/`QEMU_BOCHS_VGA`；Catalog权限`0..3`、Scan权限`0`、View权限`0/1`、Proposal权限`0/1`、Receipt权限`0..2`、Control权限`0..2`、Bundle权限`0`、PIO权限`0/1`、MMIO及其Mapping权限`0`、IRQ权限`0..4` | 对象`8..14`永久占位。其余换代前不可复用 | `experimental/device.md`、`device-schema.md`、`include/zero/experimental/device.h`、`include/zero/abi.h` |
 | `native.construction` | 实验纪元1；原生ABI身份`1` | `ZERO_EXPERIMENTAL_CONSTRUCTION_*`、`ZERO_ABI_OBJECT_PROCESS/THREAD/RESOURCE_DOMAIN` | 系统调用`0x7f000200..20a`；既有对象`2/3/7`；启动块魔数`0x5a425354`；`Process`权限`16/17/19..21/38/42`、`Thread`权限`24..27`、资源域权限`18/39..41` | `Process`权限位18及历史启动操作永久占位 | `experimental/construction.md`、`include/zero/experimental/construction.h`、`include/zero/abi.h` |
 | `native.wait`/`native.waitset` | 实验纪元1 | `ZERO_EXPERIMENTAL_WAIT_*`、`ZERO_ABI_OBJECT_WAIT_TOKEN/WAITSET` | 系统调用`0x7f000300..308`；对象`6/27`；等待令牌权限`36/37`；等待集权限`7/8`；`Process`等待权限`38`；资源域创建等待集权限`18` | 换代前不可复用 | `experimental/wait.md`、`waitset-design.md`、`include/zero/abi.h` |
 | `native.memory-slice` | 实验纪元1 | `ZERO_EXPERIMENTAL_MEMORY_SLICE_*`、`ZERO_ABI_OBJECT_MEMORY_SLICE` | 系统调用`0x7f000400`；对象`4`；内存对象创建切片权限`7`；切片使用权限`0/1/3..6` | 换代前不可复用 | `experimental/ipc.md`、`include/zero/abi.h` |

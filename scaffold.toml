@@ -7,7 +7,7 @@ compiler = "gcc"
 
 [runtime]
 qemu_path = "qemu-system-x86_64"
-ovmf_path = "./OVMF_CODE_4M.fd"
+ovmf_path = "./third-party/ovmf/edk2-stable202502/OVMF_CODE_4M.fd"
 
 [check.repository]
 timeout_seconds = 120
@@ -32,6 +32,8 @@ checks = [
   "check-integration-catalog",
   "check-public-headers",
   "check-production-includes",
+  "check-license-inventory",
+  "check-third-party-receipts",
   "check-repository-layout",
   "check-compile-commands",
   "check-diff",
@@ -613,6 +615,10 @@ arg0 = 0
 arg3 = 0
 match_policy = "equals"
 match_data = 1
+
+[debug.production-efi-ready-smoke-forward-ovmf]
+extends = "production-efi-ready-smoke"
+ovmf_path = "./third-party/ovmf/edk2-stable202608/OVMF_CODE_4M.fd"
 
 [debug.production-device-efi-ready-smoke]
 kind = "production-smoke"

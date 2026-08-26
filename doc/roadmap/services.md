@@ -14,19 +14,15 @@ KARCH-010同步修订状态：`CONFIRMED; EFFECTIVE SINCE 2026-08-18 JOINT PACKA
 
 KARCH-011同步修订状态：`CONFIRMED; EFFECTIVE`
 
-条件边界：KARCH-004/007/008/009/010已确认服务、Registry和监督规则继续有效；最终确认前只有“KARCH-011 Registry与服务协议演进
-同步候选”不生效。精确原子采用/取代集合见`doc/architecture/kernel-architecture.md`第11节矩阵。
+生效边界：KARCH-004/007/008/009/010已确认服务、Registry和监督规则继续有效；“KARCH-011 Registry与服务协议演进同步规则”已经
+原子采用。精确采用/取代集合见`doc/architecture/kernel-architecture.md`第11节矩阵。
 
 ## 服务边界
 
 状态：`CONFIRMED`
 
-历史实现状态：Phase 4.1 clean commit `3fd9aca32dc7d19fbc4c8654fce2c9d959df52f2`及对应milestone曾在
-production init内运行共享native image/spawn、registry actor和supervisor runtime，完成provider/client
-publish/connect、provider death、generation 2 restart闭环。Active Native Image、Registry actor/runtime和
-Spawn接口现均属于实验纪元1；`Wire V1`只标识Registry/Native Image序列化字节格式，不是
-原生应用编程接口（API）稳定分叉。
-device/debug/observability/VFS等后续服务仍未因此变成已运行服务；`CONFIRMED`表示责任边界已确认。
+当前已运行服务和实现边界见`doc/status/current.md`。`CONFIRMED`只表示本节责任边界已确认，不表示所有列出的service已经实现、
+建立稳定分叉或形成硬件发布。
 
 - `system_manager`（init/supervisor）、loader/spawn manager、service registry、`device_manager`、debug manager、observability service、VFS、
   block/filesystem provider和外部ABI compatibility provider都是普通 ring 3 process。
@@ -44,9 +40,9 @@ Linux namespace、socket activation、journald、udev或POSIX service-unit兼容
 
 ```text
 system_manager       系统服务生命周期、依赖、restart和degraded mode
-module_manager       system component验证、依赖、版本和启用策略
+module_manager       已验证system component选择、依赖编排、版本和启用策略
 firmware_service     ACPI/DT等firmware解释、事件和provider attachment publication
-device_manager       driver验证、匹配、claim和driver lifecycle
+device_manager       已验证driver选择、匹配、claim和driver lifecycle
 registry              service discovery、publication和generation
 provider              block/filesystem等具体数据服务
 vfs                   namespace、mount、path和open控制平面
@@ -54,9 +50,11 @@ observability         事件、日志、receipt和诊断数据收集
 ordinary application  普通用户程序
 ```
 
-`module_manager`负责受系统信任的system component，而不是通用应用包管理。它统一处理component manifest、签名/key domain、
-generation、依赖解析、启用策略和module set选择；其内部可以包含`ver_controller`，负责staging、current/previous generation、
-原子激活、回滚和anti-rollback状态。`module_manager`不直接持有硬件authority，driver的设备匹配和claim仍由`device_manager`完成。
+`module_manager`负责从内核签发的已验证启动授权中选择system component，并在验证器给出的dependency/configuration result上编排版本、启用与
+恢复策略，而不是通用应用包管理。首验证器只验证并请求授权，不自行签发。
+Signature、key domain、generation floor及candidate真实性由受权验证器解释；manager不得成为第二信任根。其内部可以包含负责staging、
+current/previous generation、atomic activation和rollback policy的`ver_controller`，但anti-rollback事实仍来自认证policy owner。
+`module_manager`不直接持有hardware authority，driver匹配和claim仍由`device_manager`完成。
 
 `observability service`负责日志、事件、receipt、metrics和crash evidence收集，不决定restart、不持有driver authority，也不能
 阻塞kernel fault path。它只取得attenuated kernel-log-read capability，按sequence读取kernel diagnostic ring；普通用户态日志
@@ -89,26 +87,23 @@ filesystem_provider  -> fs_provider
 不把`manager`、`provider`、`controller`或`registry`进一步压缩为`mgr`、`prov`、`ctl`或`reg`。`trusted_components`原则上
 保持完整；需要代码短名时最多使用`trusted_comps`。缩写不得改变正式概念的职责边界，也不得因为缩写引入同名硬件或协议歧义。
 
-## Service Record与生命周期
+## Service组合投影与生命周期
 
-所有长期service、driver和provider共享最小lifecycle envelope，只绑定service identity、process/domain identity、
-generation、dependency references和current state。Manager authority identity、payload identity、selected profile、
-claim/session handles、publication lease、restart policy、cleanup debt及service-specific状态属于typed extension或
-owner-local record，不能强迫普通service、driver、VFS和provider进入大而全的公共framework。
-
-共享envelope用于统一terminal state和generation，不要求所有service复制同一业务状态机。只有两个行为不同的真实
-consumer证明字段具有相同authority、lifetime和failure语义后，字段才可提升为公共部分。
-
-通用状态为：
+不存在统一Service state或service generation。诊断、UI或manager可以组合只读projection，但每个字段必须携带或继承自己的canonical owner、
+issuer和incarnation：
 
 ```text
-DISCOVERED -> PREPARING -> STARTING -> READY -> PUBLISHED
-                              \-> FAILED
-PUBLISHED -> STOPPING -> REVOKED/DEAD
+desired lifecycle / Deployment       -> Supervisor
+process exit                          -> kernel Process domain
+provider READY/FAILED                 -> Provider protocol owner
+Registry visibility / Publication     -> Registry namespace domain
+client/server terminal                -> Session protocol owner
+claim/effect/resource disposition     -> corresponding kernel/device owner
 ```
 
-`READY`只表示服务内部完成初始化；`PUBLISHED`后才允许Registry发现。死亡、撤销或manager authority失效后，旧session不能
-静默接管，新实例必须使用新的generation并重新完成依赖和authority验证。
+`DISCOVERED/PREPARING/STARTING/READY/PUBLISHED/STOPPING`只能作为非权威展示或Deployment plan phase，不能统一重解释上述事实或创建第二状态机。
+Provider READY incarnation、Publication incarnation和Session incarnation即使数值相同也不得比较或继承。重启必须分别创建新Deployment、Process、
+Provider READY、Publication及Session实例；旧session按自己的terminal contract关闭，不被新实例静默接管。
 
 权限层次固定为：
 
@@ -141,19 +136,30 @@ Call completion、driver/provider restart和service-local cleanup；不得用无
 
 状态：`CONFIRMED`
 
-为了降低单人开发和bootstrapping难度，过渡期允许以下职责作为一个可信init binary内的模块运行；长期目标是按下列边界拆为
-独立userspace process，协议和capability边界不因过渡期合并而消失：
+KARCH-012同步规则：`CONFIRMED; EFFECTIVE SINCE 2026-08-26 KARCH-012 FINAL CONFIRMATION`。Production与测试均把`init`/`system_manager`、Registry、
+Supervisor、driver/provider和test dispatcher作为Root Bundle中的userspace component；它们不得embedded进Kernel或反向成为Kernel build/link输入。
+Root Bundle只统一封装、transport和首验证器后launch路径，不统一production/test authority或artifact identity。
+按KARCH-012，首验证器固定映像可以包含由已认证launch description精确绑定的small、typed、bounded bootstrap loader surface；这取代
+下文“不得链接loader”的KARCH-007部署选择，但仍禁止普通loader、Registry、Supervisor、manager、driver或provider进入首映像。确认后的启动顺序
+为：验证member后由该固定surface构造并seal首批最终映像，验证器再请求绑定source member/最终映像的Kernel授权，最后授权consumer向精确target
+process消费授权。普通后继loader必须先取得自身authorization，不能参与首次自举；固定surface不解释dependency、mode、capability或service policy。
+首验证器与该surface可以同进程或由外层固定描述拆分，拆分进程也必须由该description预先授权。下文当前启动顺序中的简写由该顺序取代。
+
+首个可执行映像只包含首验证器及其固定launch surface，不得链接Registry、loader/supervisor、firmware/device manager、driver或storage
+provider代码。首验证器完成candidate verification并取得已验证启动授权后，后继system component可以按故障域和部署需求暂时合并为一个
+普通userspace process，但每项code range仍须来自授权绑定的sealed executable image，协议和capability边界不因合并而消失：
 
 ```text
-init
+post-verification system process
     supervisor
     loader/spawn manager
     service registry
     device_manager
 ```
 
-协议和capability边界仍按独立服务设计，稳定后可以拆成多个process，而不修改内核ABI。`system_manager`负责系统服务依赖、
-restart和degraded mode；`device_manager`负责driver验证、匹配、claim编排和READY，不负责普通service策略。
+该合并不属于kernel引导执行闭包。协议和capability边界仍按独立服务设计，稳定后可以拆成多个process，而不修改内核ABI。
+`system_manager`只在已验证dependency result上决定service启动顺序、restart和degraded mode；`device_manager`负责选择已验证driver、匹配、
+claim编排和READY，不负责签名解释或普通service策略。
 
 debug manager 只在 debug boot mode 启动并单独接收 `DEBUG_ROOT`。observability service 可以独立启动；其死亡不得阻塞 kernel logging。
 
@@ -162,13 +168,17 @@ debug manager 只在 debug boot mode 启动并单独接收 `DEBUG_ROOT`。observ
 ```text
 kernel initializes CPU/memory/interrupt and activates VT-d deny-all
     -> starts scheduler only after isolation foundation is ready
-    -> constructs init process
-    -> installs minimal bootstrap capabilities
-    -> starts init first thread
+    -> constructs first-verifier process from fixed launch description
+    -> installs enumerated minimal verifier capabilities and sealed candidate views
+    -> starts first-verifier thread
 
-init
-    -> starts registry module/service
-    -> starts loader/spawn path
+first verifier
+    -> validates candidate envelope/member/signature/key domain/generation/dependency/configuration
+    -> requests kernel-issued verified launch authorizations
+    -> starts authorized system_manager/loader path
+
+authorized system_manager
+    -> starts registry module/service from verified authorization
     -> starts firmware_service with immutable firmware snapshots and attenuated controller authority
     -> waits for required reconciliation-domain snapshot/barrier and boot-critical reconciliation
     -> starts device_manager
@@ -180,12 +190,14 @@ init
     -> starts ordinary services/applications
 ```
 
-- dependency 使用显式 session capability 和 ready event，不使用固定 sleep 猜测服务启动完成。
-- init只获得boot root policy明确派生的、逐项可审计的bootstrap capabilities；不定义可携带任意创建/硬件权力的
+- Manager只在verifier-authenticated candidate集合及已验证dependency/configuration result上执行选择、启动顺序和恢复策略，不解析raw
+  member dependency、profile或configuration字段。Dependency readiness使用显式session capability和ready event，不使用fixed sleep。
+- 首验证器只获得boot root policy明确派生的、逐项可审计的bootstrap capabilities；不定义可携带任意创建/硬件权力的
   general-purpose root domain，也不会因为普通 boot 自动获得`DEBUG_ROOT`。
 - bootstrap capabilities应尽早派生最小权限并关闭不再需要的临时entry；签名、manager identity或boot来源不能单独
   产生硬件authority。
-- 启动期bundle加载与运行期手动加载必须进入同一manager验证和claim路径；不得用ESP路径或boot来源绕过package、driver或profile policy。
+- 启动期与运行期candidate必须进入同一受权验证接口，再由manager消费已验证启动授权并进入claim路径；不得用ESP路径或boot来源绕过
+  package、driver或profile policy。
 - observability service或UART driver死亡时，kernel继续写bounded ring；服务重启后通过sequence
   gap/overwrite信息恢复，不能要求kernel等待publisher。
 - ACPI runtime GPE在firmware worker、SCI exact ACK/drain、EC/controller dependencies和service death policy
@@ -211,10 +223,7 @@ process_create
 - start 前任一步失败必须回滚未运行 process。
 - `thread_start` 成功后不承诺透明回滚；失败处理是 terminate 新 process。
 - argv、environment、service handles 和 runtime metadata 使用 versioned bootstrap descriptor，不固化到内核 spawn syscall。
-- Historical Phase 4 V1新增resource-domain/process-wait、clock syscall 38和当时的process inspect接口；
-  精确历史边界见`doc/abi/checkpoints/phase4-v1.md`。Active construction/wait已迁入experimental epoch 1，
-  Native Image/Spawn也未建立稳定分叉。Phase 4.1 production init和integration复用freestanding runtime、受限
-  native image loader及`spawn_transaction`这一实现事实仍成立。
+- Historical Phase 4 V1的精确边界见`doc/abi/checkpoints/phase4-v1.md`；当前接口身份和实现状态分别由ABI与status文档维护。
 - caller 默认得到 process wait/inspect capability；是否得到 terminate/debug authority由 spawn policy决定。
 - 未来非native ABI process只能在首次启动前由loader/supervisor通过受限spawn authority绑定opaque ABI
   identity和ABI-server authorization lease；该authority仅作用于本次构造的child，不能attach任意既有process。
@@ -232,16 +241,13 @@ process_create
 - 知道名称不等于有权 connect。
 - provider death自动撤销publication；Registry Wire V1 provider通过显式`UNPUBLISH`释放publication lease，
   普通capability close不改变endpoint语义。未来close-detectable lease若有需要使用独立object设计。
-- 同名服务重启产生新 generation；旧 session 不得静默指向新实例。
+- 同名service重启产生新Deployment、Process和Provider READY incarnation；Registry重新发布使用新Publication incarnation，client连接产生新
+  Session incarnation。旧Session不得静默指向新实例。
 - watch 使用 bounded event queue；overflow 必须发送 OVERFLOW，要求 client rescan。
 - Registry Wire V1名称使用受限ASCII hierarchical names；UTF-8 normalization和复杂查询以后扩展。
 - Registry Wire V1消息只使用bounded inline control record，不增加endpoint attachment类型；capability
   交付使用已有construction期跨表derive/move，publication lease由owner-bound endpoint表达。
-- Phase 4.1 production registry为每个enrollment建立request/reply两个单向endpoint；request只传
-  descriptor token，actor把预安装只读slice映射成私有descriptor snapshot后dispatch。production闭环已
-  验证publish/connect、provider death withdrawal、restart generation 2和旧session不重定向。
-- watch/overflow/rescan core、host worker transaction和immutable result-slice已完成；当前production ready
-  smoke没有实际发送`WATCH_CREATE`/`RESCAN`，不能写成production watch/rescan端到端已跑。
+- 当前Registry实现与production验证缺口见`doc/status/current.md`；历史Phase 4证据见对应ABI checkpoint。
 
 Registry policy边界固定为：
 
@@ -266,10 +272,7 @@ namespace不可发现/不可连接，不改变kernel object或provider authority
 - crash loop 使用 bounded restart budget和 exponential backoff；超限进入 FAILED/degraded状态并记录。
 - graceful shutdown通过服务协议请求并给出 absolute deadline；超时后 supervisor 使用 kernel terminate。
 - registry/loader/device manager 等 critical component失败时，由 init 决定 restart或 degraded mode，内核不硬编码策略。
-- 当前supervisor runtime以nonblocking `PROCESS_WAIT` poll推进lifecycle；terminate、provider-dead、unenroll
-  和handle close失败进入有界可重试cleanup debt，不撤销已经确认的publish/connect状态。
-- 当前production已接入基础waitset event loop；Device IRQ和未来`INTERRUPT_EVENT`仍未成为waitset source。
-  增加firmware/driver并发事件前必须先完成通用interrupt-event adapter、overflow和ACK/rearm Gate，不能用
+- Device IRQ和未来`INTERRUPT_EVENT`成为waitset source前，必须完成通用interrupt-event adapter、overflow和ACK/rearm Gate，不能用
   无界thread、busy poll或每event capability替代。
 
 ## Driver Manager
@@ -278,7 +281,8 @@ namespace不可发现/不可连接，不改变kernel object或provider authority
 
 ```text
 read graph Catalog projection with operational-graph source identity/incarnation and snapshot anchor
-    -> userspace matches signed driver policy
+    -> select verifier-authenticated driver candidate and policy result
+    -> consume verified launch authorization bound to exact bytes/dependency/configuration result
     -> build bounded claim request with exact dependencies or owner-issued validation token
     -> kernel validates graph source/entity/resource/relation incarnations and safety group
     -> create driver process and install typed resource authority
@@ -316,8 +320,8 @@ read graph Catalog projection with operational-graph source identity/incarnation
 
 状态：`CONFIRMED; EFFECTIVE SINCE 2026-08-18 JOINT PACKAGE FINAL CONFIRMATION`
 
-- KARCH-007最终确认时，本候选取代上文`module_manager`处理组件签名/key domain/generation验证以及`device_manager`处理driver验证
-  的准入职责。首验证器解释信任策略并请求内核签发不可扩权启动授权；manager只处理依赖、版本选择、匹配、启用和恢复策略。
+- 首验证器解释component/driver信任策略并请求内核签发不可扩权启动授权；manager只在已验证candidate和dependency/configuration result上
+  处理版本选择、匹配、启动顺序、启用和恢复策略。
 - 首验证器负责丰富信任判断并请求内核签发不可扩权的已验证启动授权；`module_manager`负责选择已验证系统构件，`device_manager`
   负责选择已验证驱动，二者不再各自成为签名/世代策略的独立准入根。
 - 首线程提交前的闭包只包含首验证器及其固定启动描述、根策略描述、候选只读视图和枚举能力。Registry、firmware/device manager、
@@ -325,6 +329,12 @@ read graph Catalog projection with operational-graph source identity/incarnation
 - 根验证器/管理器自动恢复需要故障前委托给独立故障域的受限监督者。若init模块合并在一个进程且无外部恢复主体，根进程死亡后
   自动恢复不受支持，系统进入安全不可用或终态。
 - 管理器替换必须原子关闭旧管理租约和提交入口，再发布新实例；旧发布、会话、作用和未声明跨管理器存活的委托不能透明继承。
+
+KARCH-012同步规则：`CONFIRMED; EFFECTIVE SINCE 2026-08-26 KARCH-012 FINAL CONFIRMATION`。Atomic launch commit对首验证器、`init`/`system_manager`、system
+process和ordinary process使用同一Kernel机制；差异只来自逐项typed、bounded、attenuated initial capability plan，不来自名称、PID或隐式process类别。
+`init`不持有`CAP_ALL`或任意target install authority；后续capability只能通过正式derive/move、service session/broker或独立typed Kernel transaction
+取得。`init`死亡首先形成Process terminal并分别结算descendant/session/claim/effect；只有root policy预授权的独立fail-stop transaction才能提交
+KARCH-010 system terminal，不能由“根进程死亡”自动推导全部effect已结束。
 
 ## KARCH-008驱动生命周期同步候选
 
@@ -365,7 +375,7 @@ read graph Catalog projection with operational-graph source identity/incarnation
   旧`service_generation`只作为legacy composite projection保留，不证明任一新实例相等、新鲜或可接管。
 - Observability保存的服务重启/降级摘要不是Supervisor、Registry或Session规范状态；日志丢失、服务重启和持久化失败不能改变原结果。
 
-## KARCH-011 Registry与服务协议演进同步候选
+## KARCH-011 Registry与服务协议演进同步规则
 
 状态：`CONFIRMED; EFFECTIVE`
 

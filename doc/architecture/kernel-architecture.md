@@ -1,6 +1,6 @@
 # Zero 整体内核架构
 
-状态：`ACTIVE; KARCH-001 THROUGH KARCH-011 CONFIRMED`
+状态：`ACTIVE; KARCH-001 THROUGH KARCH-012 CONFIRMED`
 
 本文将成为Zero整体内核模型的唯一总纲。当前版本只固定讨论结构、问题边界和输入来源；除明确引用的既有
 `CONFIRMED`决策外，不因本提纲创建新的架构约束。
@@ -1990,6 +1990,9 @@ MMIO/PIO区间、路由/向量/事件、失效描述符、故障记录、终态�
 
 状态：`CONFIRMED`
 
+KARCH-012已由`root-bundle-and-kernel-closure.md`确认统一production/test Root Bundle transport、禁止`init`/test dispatcher进入Kernel closure，并要求
+同仓外部component对Kernel production closure零反向依赖；与本节冲突时以KARCH-012的精确认证root tuple、atomic launch和closure契约为准。
+
 现有讨论输入：`../roadmap/boot-environment.md`、`../roadmap/storage-manifest-bootstrap.md`、
 `../roadmap/microkernel-boundary-audit.md`、`../roadmap/principles.md`和`../roadmap/services.md`。另参考本地Linux 6.14源码中的
 EFI stub、initramfs、IMA/keyring和kexec机制，只提炼有界加载、不可变交接及反例，不采用其内核丰富策略解析、多来源准入根、
@@ -3051,14 +3054,15 @@ trace drop/disable，敏感操作准入拒绝或域终态，debug保持安全暂
 
 ### 11. 架构演进与兼容边界
 
-状态：`PROPOSED`
+状态：`CONFIRMED; EFFECTIVE`
 
-本节候选不因KARCH-004至010已确认而自动生效。维护者已完成第一阶段确认、正式复审实质修订后的第二阶段复确认和复确认前候选质量复核。
-再次执行的完整正式独立复审返回阻断发现，最新修订进一步把项目治理root与责任域子链分离、把危险作用containment前置到不可逆撤回冻结、
-由KARCH-003 authority owner原子授权query issuance，并补齐清理/封存/稳定分叉峰值容量和全源契约闭集。上述修订再次超出前次第二阶段复确认。
-当前修订候选质量复核四视角均为`READY`；维护者已明确完成本轮第二阶段复确认，覆盖项目root/domain ledger分片、transition identity与额度/清理
-守恒、hazard-stop撤回线性化、KARCH-003 canonical owner query准入、容量非零维度、跨文档契约边界和ABI静态闭集。当前Gate是重新执行
-完整正式四视角；候选仍不生效，全部发现处置后仍须单独最终落盘确认。
+待确认修订：KARCH-013正在`abi-revision-identity.md`提议以每责任域`(base_revision, unstable_epoch)`替代本节单一接口纪元规则；保留
+promotion创建新身份、历史实验身份不重命名及稳定语义不可原地修改。候选确认和逐责任域迁移前，本节当前规则继续生效。
+
+维护者已完成第一阶段确认、实质修订后的多轮第二阶段复确认及完整正式独立复审。最终文本覆盖项目root/domain ledger分片、
+transition identity与额度/清理守恒、hazard-stop撤回线性化、KARCH-003 canonical owner query准入、容量非零维度、跨文档契约边界和
+ABI静态闭集；完整正式四视角均为`READY`，并于2026-08-19完成最终落盘确认。历史推进和发现处置见本节末尾及
+`decision-register.md`，不再构成当前Gate。
 
 #### 问题、范围与非目标
 
@@ -3467,9 +3471,9 @@ SUPPORTED_PROFILE -> DEPRECATED_PROFILE -> RETIRED_PROFILE
 
 #### 与其他专题的关系、同步和重评
 
-- KARCH-011最终确认时必须同步`abi/lifecycle.md`、`abi/README.md`、`entry-abi.md`、`compatibility.md`、`roadmap/README.md`、`phases.md`、
+- KARCH-011最终确认已同步`abi/lifecycle.md`、`abi/README.md`、`entry-abi.md`、`compatibility.md`、`roadmap/README.md`、`phases.md`、
   `defaults.md`、`status/current.md`、`engineering/phase-workflow.md`和`doc/README.md`；Process、Device、IPC和Registry迁移边界同步
-  `execution.md`、`device.md`、`device-graph.md`、`ipc.md`和`services.md`。十五份同步候选在最终确认前不生效。
+  `execution.md`、`device.md`、`device-graph.md`、`ipc.md`和`services.md`。十五份同步规则已原子生效。
 - 实际代码和消费方迁移、编号清理及验证关卡状态进入`status/`、区域ABI、实现和验证关卡文档，不写入本节架构事实。
 - 若出现内核/用户态独立长期升级、第三方原生SDK、跨机器协议、不可中断持久数据、法律支持义务、热升级/回滚或在线迁移需求，须重评
   默认的共同构建实验换代、支持期和迁移协调模型。多个稳定基线在已冻结活动集、支持预算和硬归档额度内并存是正常结果；达到任一阈值
@@ -3477,26 +3481,26 @@ SUPPORTED_PROFILE -> DEPRECATED_PROFILE -> RETIRED_PROFILE
 
 #### 十五份同步采用与取代矩阵
 
-最终落盘确认必须原子采用下表全部行，不能按文件头或当前排版部分生效。最终确认前，“当前有效”列继续适用；实现状态和历史证据不因
-候选排版改变。最终确认后，“采用/取代”列成为对应文件的长期规则；未列出的既有`CONFIRMED`职责边界继续有效。
+最终落盘确认已原子采用下表全部行，没有按文件头或排版部分生效。表中“确认前规则”只用于解释历史，“已采用/取代”列是对应文件的
+长期规则；未列出的既有`CONFIRMED`职责边界继续有效，实现状态和历史证据不因本次采用自动改变。
 
-| 文件 | 最终确认前当前有效 | 最终确认时原子采用/取代 |
+| 文件 | 确认前规则 | 已采用/取代 |
 |---|---|---|
 | `abi/lifecycle.md` | 第0节自包含的pre-final当前有效规则快照 | 第9节及其明确列出的内联实验主线、稳定分叉、状态轴、换代、查询和安全撤回改写，并取代第0节 |
-| `abi/README.md` | 现有ABI文档导航和“精确ABI需独立主题文档” | `KARCH-011同步候选`及稳定身份/目录版本、生命周期入口和查询转交说明 |
-| `roadmap/entry-abi.md` | 既有已确认入口、编号空间和历史占位规则 | `KARCH-011编号与接口纪元同步候选`明确列出的旧单一空间/宽松复用规则替代 |
-| `roadmap/compatibility.md` | 已确认用户态兼容职责、规划顺序和规划名称 | `KARCH-011兼容配置档生命周期同步候选`及“规划字符串不是身份”的内联澄清 |
-| `roadmap/README.md` | 既有文档权威和决策状态规则 | `KARCH-011文档状态同步候选`及里程碑不自动建立稳定分叉的内联说明 |
+| `abi/README.md` | 现有ABI文档导航和“精确ABI需独立主题文档” | `KARCH-011同步规则`及稳定身份/目录版本、生命周期入口和查询转交说明 |
+| `roadmap/entry-abi.md` | 既有已确认入口、编号空间和历史占位规则 | `KARCH-011编号与接口纪元同步规则`明确列出的旧单一空间/宽松复用规则替代 |
+| `roadmap/compatibility.md` | 已确认用户态兼容职责、规划顺序和规划名称 | `KARCH-011兼容配置档生命周期同步规则`及“规划字符串不是身份”的内联澄清 |
+| `roadmap/README.md` | 既有文档权威和决策状态规则 | `KARCH-011文档状态同步规则`及里程碑不自动建立稳定分叉的内联说明 |
 | `roadmap/phases.md` | 当前实现阶段、历史checkpoint和Gate事实 | Phase 3/4中的KARCH-011长期成熟度解释，以及仅对Device稳定分叉适用的硬件矩阵顺序 |
-| `roadmap/defaults.md` | 当前`PROCESS_START -> unknown syscall -ENOSYS`墓碑、单一32位syscall namespace及既有Device promotion措辞 | 明确标注“KARCH-011最终确认时”取代的逐稳定身份独立编号空间和Device稳定分叉规则；PROCESS_START当前规则不受本候选切换 |
-| `status/current.md` | 当前代码、分派器、登记`NONE`、目录/符号名称和验证事实 | 文件条件边界列出的实验主线、稳定分叉、永久占位和换代长期解释；实现事实本身不被取代 |
-| `engineering/phase-workflow.md` | 既有阶段开发流程和旧promotion/复用说明 | `KARCH-011稳定分叉流程同步候选`按章节和原文短语枚举的精确旧规则替代 |
-| `doc/README.md` | 既有文档导航和权威顺序 | 明确写为“KARCH-011最终确认时”的项目级成熟度替代段 |
-| `roadmap/execution.md` | KARCH-005/006/009/010已确认执行与生命周期规则 | `KARCH-011 Process ABI迁移同步候选` |
-| `roadmap/device.md` | KARCH-006/008已确认声明、作用和终态规则 | `KARCH-011 Device ABI重置同步候选` |
-| `roadmap/device-graph.md` | KARCH-008已确认提供者、图、声明和中断规则 | `KARCH-011设备图投影ABI迁移同步候选` |
-| `roadmap/ipc.md` | KARCH-005/009已确认Endpoint、Call、Completion和Session规则 | `KARCH-011 IPC ABI重置同步候选` |
-| `roadmap/services.md` | KARCH-004/007/008/009/010已确认服务、Registry和监督规则 | `KARCH-011 Registry与服务协议演进同步候选` |
+| `roadmap/defaults.md` | 当前`PROCESS_START -> unknown syscall -ENOSYS`墓碑、单一32位syscall namespace及既有Device promotion措辞 | 已采用的逐稳定身份独立编号空间和Device稳定分叉规则；PROCESS_START当前规则不受本次切换 |
+| `status/current.md` | 当前代码、分派器、登记`NONE`、目录/符号名称和验证事实 | “项目与ABI状态”中的实验主线、稳定分叉、墓碑及生命周期owner规则；实现事实本身不被取代 |
+| `engineering/phase-workflow.md` | 既有阶段开发流程和旧promotion/复用说明 | `KARCH-011稳定分叉流程同步规则`按章节和原文短语枚举的精确旧规则替代 |
+| `doc/README.md` | 既有文档导航和权威顺序 | 已采用的项目级成熟度替代段 |
+| `roadmap/execution.md` | KARCH-005/006/009/010已确认执行与生命周期规则 | `KARCH-011 Process ABI迁移同步规则` |
+| `roadmap/device.md` | KARCH-006/008已确认声明、作用和终态规则 | `KARCH-011 Device ABI重置同步规则` |
+| `roadmap/device-graph.md` | KARCH-008已确认提供者、图、声明和中断规则 | `KARCH-011设备图投影ABI迁移同步规则` |
+| `roadmap/ipc.md` | KARCH-005/009已确认Endpoint、Call、Completion和Session规则 | `KARCH-011 IPC ABI重置同步规则` |
+| `roadmap/services.md` | KARCH-004/007/008/009/010已确认服务、Registry和监督规则 | `KARCH-011 Registry与服务协议演进同步规则` |
 
 #### 第二阶段确认与复确认记录
 
@@ -3521,7 +3525,7 @@ SUPPORTED_PROFILE -> DEPRECATED_PROFILE -> RETIRED_PROFILE
 再次明确完成第二阶段复确认。其后的完整正式四视角仍返回`NOT READY`；当前修订进一步加入防回滚/分叉治理链头及逐类gate清单、由类型化
 issuer另行签发的独立query authority、跨修订额度承接、完整迁移峰值预算和全局唯一owner静态闭集。这些修改再次超出前次复确认范围。
 上述记录均为历史正式复审结果。维护者已完成当前修订候选质量复核后的第二阶段复确认，完整正式四视角均为`READY`，并于2026-08-19完成最终
-落盘确认；KARCH-011及十五份同步候选现为`CONFIRMED`并生效。
+落盘确认；KARCH-011及十五份同步规则现为`CONFIRMED`并生效。
 
 ## 复核完成条件
 

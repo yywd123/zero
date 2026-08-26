@@ -1,8 +1,8 @@
 # Zero Architecture
 
-状态：`FRAMEWORK CONFIRMED; KARCH-001 THROUGH KARCH-011 CONFIRMED`
+状态：`FRAMEWORK CONFIRMED; KARCH-001 THROUGH KARCH-012 CONFIRMED; KARCH-013 PROPOSED`
 
-本目录用于固定Zero整体内核架构及其最高层裁决规则。KARCH-001至KARCH-011已按决策登记确认并生效。历史“只确认框架”阶段已经结束，但任何未标为
+本目录用于固定Zero整体内核架构及其最高层裁决规则。KARCH-001至KARCH-012已按决策登记确认并生效。历史“只确认框架”阶段已经结束，但任何未标为
 `CONFIRMED`的正文仍不能因位于总纲中自动生效。
 
 ## 目录职责
@@ -10,11 +10,13 @@
 - `document-authority.md`：文档层次、决策状态、冲突处理和变更流程。
 - `kernel-architecture.md`：整体内核模型的唯一总纲；只记录跨专题架构边界和不变量。
 - `decision-register.md`：架构问题、状态、讨论顺序和最终落点的索引。
+- `root-bundle-and-kernel-closure.md`：KARCH-012 Root Bundle、init外置和Kernel production closure隔离决策。
+- `abi-revision-identity.md`：KARCH-013 `base_revision + unstable_epoch`及promotion候选。
 
 后续可能增加：
 
 - 子系统边界或权限/生命周期专题，但只有总纲无法清晰承载且不会制造第二事实源时才拆分。
-- 偏差登记，但只能在对应架构已经确认后记录当前实现偏差。
+- 架构侧可增加对偏差类别及目标裁决的稳定说明，但当前偏差、状态和关闭进度只由`doc/status/current.md`登记。
 
 ## 与现有文档的关系
 
@@ -35,4 +37,4 @@
 6. 完成至少两次实质确认和独立复审后，再单独请求最终落盘确认；只有该次明确批准才能标记`CONFIRMED`。
 7. 总纲稳定后再重排implementation和status工作，不以实现便利倒推架构。
 
-根目录`ARCHITECTURE_TODO.md`是本轮工作的临时顺序清单，不是长期事实源。
+当前实现相对已确认架构的偏差由`doc/status/current.md`唯一登记；本目录只定义目标架构和偏差所对应的裁决，不维护当前关闭进度。

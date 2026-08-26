@@ -10,7 +10,8 @@ Scaffold是自动测试框架。Scaffold不得反向成为日常开发必须经�
 
 Scaffold Python代码不得把固件位置、hypervisor executable、设备节点或外部工具路径作为隐藏常量。自动运行所需的
 环境相关路径必须由`scaffold.toml`声明，profile可以覆盖全局runtime默认值；执行argv、tool identity和receipt必须使用
-同一个resolved配置值。当前QEMU与OVMF权威配置位于`[runtime].qemu_path`和`[runtime].ovmf_path`。
+同一个resolved配置值。当前QEMU与baseline OVMF权威配置位于`[runtime].qemu_path`和`[runtime].ovmf_path`。不同OVMF
+版本通过独立profile覆盖`ovmf_path`，每次运行的receipt继续绑定实际resolved路径和hash，禁止runner按失败结果自动回退。
 
 ## 快速入门
 
@@ -95,11 +96,8 @@ Matrix默认`fail-fast`。需要收集所有失败组合时添加`--continue-on-
 `plan`只展开依赖和实例，不执行构建或QEMU。完成上述基础使用后，再阅读下面的事务、配置、identity、receipt、oracle、
 capture和release章节。
 
-当前状态：**S1-S3已实现，S4为部分实现，配置驱动的Build/Check/Image/Debug/Release纵切已实现**。已有integration、production smoke和host test的
-Scaffold内部模块；26个repository checker已全部接入Scaffold checker registry并在进程内执行，不再通过旧脚本或Make target间接调度。当前实现已经提供
-BuildResult、repository check聚合、test boot media、失败目录、receipt、serial分析、QEMU生命周期和production artifact绑定；
-条件继承、结构化条件结果、integration test catalog动态数量及host unittest二维matrix已经接入。host stop、all-vCPU寄存器
-baseline和同进程handler尚未实现。
+当前实现状态和剩余工作由`doc/status/current.md`及`current_todo.md`维护。Scaffold已经提供配置驱动的Build/Check/Image/Debug/Release纵切，
+repository checker和test catalog均由registry动态发现；本文不固定checker数量、测试总数或某个迁移阶段的当前完成比例。
 
 ```text
 CONFIRMED   已确认方向，后续实现默认遵守
@@ -162,6 +160,83 @@ override；oracle expected count、skip policy和PASS合同不允许从CLI修改
   但结果记录仍保留。
 - QEMU失败处理采用capture-first；分析和用户handler不能发生在最低现场保存之前。
 
+### KARCH-012 Root Bundle构建模型
+
+状态：`CONFIRMED; EFFECTIVE SINCE 2026-08-26 KARCH-012 FINAL CONFIRMATION`
+
+- Build分别产生Kernel closure manifest、typed Kernel build record/artifact、Root Bundle Manifest/bundle及最终System ArtifactSet。Build record和
+  bundle manifest分别验证closure->artifact及member projection->sealed bytes派生边；Whole-repository、Kernel closure、bundle和system identity
+  不能合并成一个“image identity”。KARCH-012生效时System ArtifactSet原子取代当前ProductionArtifactSet owner。
+- Production和integration共用Root Bundle generator/envelope/transport及首验证器后launch transaction；Root Bundle Manifest与独立
+  mode-applicability source record/root-policy binding共同进入System ArtifactSet，不把runtime authority归入bundle或release artifact。不同mode使用不同root policy、member
+  set和capability plan；认证root policy与首验证器拒绝production中的test-only role/authority，Kernel只执行同一mode-bound launch authorization
+  验证和消费算法，不解析member业务角色。
+- Scaffold可以在private staging中组合test Root Bundle，但不能因此修改Kernel source selection、generated input、configuration或link；外部member
+  mutation测试必须证明Kernel closure manifest和Kernel-owned artifact语义不变。
+- Kernel build使用内容寻址、只读、无ambient fallback的hermetic execution root和唯一初始为空的private output root；复用仅来自完整action identity
+  寻址的CAS。每个compile/generate/archive/link Action Request Identity绑定schema/generator/validator、argv、environment、canonical working directory、stdin、
+  execution-platform/namespace policy、tool/input、声明output集合和前驱Action Result identity；clock、random、network、host identity/`uname`、`umask`等非文件输入必须固定并
+  进入pre-execution identity或被禁止。Action Result Identity绑定request、exact output tree和validator result；CAS按request查询唯一immutable result并
+  重验绑定、output tree及前驱边。Root外
+  read/exec、跨transaction写入、orphan object、mutable overlap、cache key不完整或unknown/invalid schema直接失败。CAS命中重新验证record、hash、
+  前驱边和validator成功结果，不能只比较key。
+- System ArtifactSet只聚合runtime/boot closure并引用Platform Applicability Descriptor。Descriptor拥有封闭versioned measurement inventory。独立
+  Platform Launch Challenge domain在measurement前签发并绑定Descriptor、System、外层认证配置、boot/launch、attempt、scope和expiry，Observation原子
+  消费outstanding challenge；issuance还绑定observer issuer/key generation/scope/revocation revision，consume与cutover gate原子排序并重新验证revision，
+  receipt只引用其terminal。独立Observer Authority/Revocation domain拥有issuer tuple；replacement/revocation关闭旧入口并默认撤销outstanding
+  challenge，survivable类型必须预绑定exact successor revision和one-shot transfer。Required oracle覆盖issuance/consume-vs-cutover、outstanding撤销、
+  successor transfer、revocation query unavailable、expiry/cancel竞态和并发consume唯一winner。当前平台实际状态由授权observer形成Observation并绑定完整
+  firmware/`db`/`dbx`/TPM policy事实；stale/replay、unknown/已撤销issuer或scope不完整fail closed。Verdict从独立owner查询当前认证/revocation，并从
+  Descriptor inventory、实际
+  measurement、launch incarnation和challenge重新派生coverage/freshness；unknown只按Descriptor逐项规则接受。Observation到Descriptor、System、
+  外层认证配置和attempt的全部派生边必须成立；实际观测状态不得复制进System ArtifactSet。
+- Challenge issuance/consume各自遵循完整KARCH-003 operation identity、authority、capacity、query/replay/terminal/ACK/tombstone/retirement规则。Inventory
+  每项声明immutable或提供challenge-bound post-issuance freshness proof；跨项可变事实必须共享typed snapshot/cut revision并验证mutation fence，混合时点失败。
+- Distribution Release Manifest是唯一source/license compliance聚合owner；它引用且不得改写System ArtifactSet，并绑定每个runtime artifact对应的
+  role-matched唯一typed provenance edge：Kernel build record、Component Build/Provenance Record、external binary provenance result或对应bundle/descriptor/
+  config/boot/firmware来源record，并绑定deterministic source archive、NOTICE、SPDX SBOM、适用source offer及Platform Applicability Descriptor。
+  每项record验证exact artifact及适用source/recipe/tool/action/来源事实；不可重建/外部binary不得伪装为source-derived。
+  Root Bundle/System不直接绑定source/license identity。完整release receipt直接绑定
+  manifest和descriptor；实际runtime/hardware receipt另绑定当前Platform Launch Observation。缺失、错配或第二聚合owner均fail closed。
+- Manifest member closure不包含manifest自身或release receipt；manifest由独立构造record证明，闭包外receipt作为terminal attestation root绑定manifest/
+  构造record/签发authority，且不进入自身证明的provenance集合。
+- 当前integration manifest、runtime payload和embedded supervisor仍是过渡实现，不能改名冒充Root Bundle已经落地。
+- Root-policy recovery domain是versioned launch-attempt record/retention/query的唯一canonical owner；固定launch surface只提交semantic result。
+  Attempt创建按KARCH-003预留query/terminal/replay/completion/fence容量并具备幂等operation identity。Scaffold拥有独立parser/verdict，unknown/missing
+  字段为`INCOMPLETE/ERROR`，不得从dump/log/completion补造。
+- Required oracle覆盖attempt同identity异请求、容量不足确定未开始、detail/tombstone/ACK/expiry replay及identity retirement；completion覆盖deadline与
+  publication/death/唯一结果选择竞态。Schema按stage拒绝错误target union variant。
+- Parser/oracle完整覆盖candidate/envelope validation、member/policy rejection、image construct/seal、authorization issuance、atomic consume/first-thread
+  launch commit和target running stage；attempt outcome `definitely-not-issued | issuance-unknown | definitely-not-consumed | atomic-commit-unknown |
+  launch-committed`不可改写。Completion和Process lifecycle各自拥有独立terminal；attempt projection只关联immutable引用。
+- Issuance negative oracle使用有效runtime fact替换member/package revision、capability plan、terminal policy及delegation issuer/revision，验证source
+  record或其授权selector/proof的逐字段派生边。
+- Authorization必须绑定同一attempt、terminal policy和retry contract；attempt admission先冻结participant slots/classes和全部settlement credit，issuance
+  只能认领不可放大预留，consume拒绝跨attempt authorization。Source record未授权retry contract identity/selector时，即使reservation有效也必须拒绝。
+- Atomic launch commit区分sealed pre-state、无authority staged reservations、plan delta和post-state，冻结全部入口并证明
+  `post = authorized base union exact plan`；completion authority必须显式枚举。唯一commit同时消费MOVE、激活entry、提交thread/identity。失败逐位恢复
+  pre-state，不得发布thread、消费authorization/MOVE source或留下
+  部分plan/effect。
+- Completion及故障域外canonical query绑定同一boot/root-policy、attempt、immutable launch-commit identity和exact Process incarnation；同operation/
+  payload重放幂等、异payload冲突，Process death或transport丢失后仍可query，host不信任userspace自述identity。Launch committed后默认
+  `INCOMPLETE_NO_RETRY`；只有authorization预声明、收费且全部participant quiesced的封闭retry effect set允许新attempt。
+- Atomic commit unknown oracle只接受`definitely-not-committed`，或`committed + exact Process fenced/terminated`；后者默认`INCOMPLETE_NO_RETRY`，只有
+  预声明retry effect set全部participant经query证明contained/quiesced时可重试。仅“已查询”或timeout不得推导未提交。Initial capability plan检查entry/bytes上限、source authority/incarnation或封闭bootstrap类别、
+  object/type、rights、scope/range、target Process、transfer/delegate flags、expiry/generation、revoke lineage、quota/accounting，以及unknown/overlap entry和
+  `CAP_ALL`/global install拒绝。四类process使用同一Kernel机制且名称/PID不产生authority；后续capability只允许attenuated delegation、service session
+  或独立typed Kernel transaction。Capability/effect分别结算；`init`死亡只产生Process terminal，system terminal要求预授权独立fail-stop transaction。
+- Userspace Kernel ABI result与Kernel internal dump分别拥有schema、condition和verdict。Scaffold可以在同一run中捕获两者，但不得把dump marker、
+  private symbol/source line、stack、layout或日志作为ABI oracle，也不得因缺少可选dump改变已验证completion。
+- 这里的分离是schema owner、semantic-result owner、parser condition和verdict owner分离；共享terminal transport时，停止CPU、reason/profile
+  仲裁和sink写入仍由KARCH-010唯一terminal owner负责。
+- 只有durable diagnostic intent前完整接收、绑定当前attempt并验证canonical completion commit proof的completion可形成PASS；该proof表明Kernel已验证并
+  消费publication authority，host不取得或解释authority。Intent后、dump引用或顺序不明的completion永久tainted。
+- Required Root Bundle matrix覆盖mode混淆、sealed candidate mutation、member substitution、错配descriptor/首验证器、production test-member、未授权plan和
+  external component mutation；pre-launch拒绝不得产生canonical target/launch/completion PASS，external mutation不得改变Kernel closure/artifact。
+- BuildResult记录compiler、Debug/Release和artifact identity用于复现；同一ABI identity的测试预期不得按构建类型分叉。只有启动时认证的
+  diagnostic profile控制字段allowlist和披露authority；构建差异只能影响已允许optional诊断的可用性、完整性或可符号化程度，不能改变
+  public ABI结果。
+
 ### 结构化 `key=value` 值语法（CONFIRMED）
 
 Receipt、oracle marker和typed dump使用同一套基础词法；具体schema可以复用词法解析器，但必须独立声明
@@ -198,6 +273,9 @@ bit mask还是opaque identity。
 该契约适用于runner receipt、integration oracle和fatal dump；它们可以拥有不同的required/allowed字段集合，但不应拥有
 不同的基础value语法。CLI和环境变量仍可以接受便于人工输入的逗号分隔参数，但写入receipt、manifest或dump时必须转换为
 结构化数组，不能把`key=`默认为兼容格式。
+
+基础词法复用不建立schema、owner或verdict共享。尤其是userspace ABI typed completion与Kernel internal dump必须分别注册schema和condition；
+通用parser不得把dump section投影成ABI result，也不得在completion缺失时使用日志或dump文本fallback。
 
 Fatal dump decoder采用两层结构：通用层负责envelope、section边界和基础字段词法；schema decoder registry按
 `zero.dump.<name>.v1`注册各section的语义解码器，例如`zero.dump.ring.v1`负责hex payload的校验和解码。输出层不重复解码：
@@ -334,9 +412,9 @@ KVM运行的Debug manifest额外记录host kernel、machine、首个CPU的vendor
 以及当前加载的`kvm`、`kvm_intel`或`kvm_amd`模块参数。Host identity不进入RunSpec identity，因为它不是
 请求配置；它作为运行provenance与结果一起保存。
 
-当前持久化`scaffold image`只能为已登记Image profile的固定RunSpec生成ImageResult，尚不能消费Debug CLI
-override。带override的运行仍记录实际ESP hash，但rerun不保证重新生成相同FAT image hash；需要exact boot-media
-重放时，应新增对应固定Image/Debug profile，而不是把临时override冒充可复现介质。
+持久化`scaffold image`只为已登记Image profile的固定RunSpec生成ImageResult，不消费Debug CLI override。带override的运行必须记录
+实际ESP hash，但不承诺重新生成相同FAT image hash；需要exact boot-media重放时，应新增对应固定Image/Debug profile，而不是把临时override
+冒充可复现介质。
 
 每个runner profile必须声明输入能力和oracle requirements，例如`requires_efi`、`requires_manifest`、
 `requires_runtime_payload`、`requires_qmp`、`requires_com2`和`requires_readonly_esp`。不得让不同Gate调用带有未声明隐式前置条件的
@@ -362,9 +440,9 @@ Scaffold可以从ArtifactSet生成带`ImageSpec/ImageResult`的测试boot media�
 Receipt parser必须严格拒绝unknown key、duplicate key、缺失schema、缺失required field、非法值和RunSpec/ArtifactSet identity不匹配。
 现有milestone archive中的严格receipt、hash和原子发布规则应迁入Python实现。
 
-当前Scaffold已拒绝malformed、duplicate、unknown和missing receipt字段，并按integration/production schema校验required keys。
-Integration Debug还会从TOML规范化RunSpec、构造带角色的ArtifactSet identity，要求runner在receipt中原样回显并强制匹配；
-production identity绑定和receipt全量值域校验仍属于后续纵切。
+Receipt验证必须拒绝malformed、duplicate、unknown和missing字段，按integration/production schema校验required keys，并从TOML规范化
+RunSpec、构造带角色的ArtifactSet identity，要求runner在receipt中原样回显并强制匹配。尚未闭合的identity和值域工作只在
+`doc/status/current_todo.md`登记，不在本文维护迁移进度。
 
 Transaction owner创建唯一私有root；runner不自行创建可预测`/tmp/foo.$$`、决定保留路径或安装不完整trap。Terminal顺序固定为：
 
@@ -399,8 +477,8 @@ match_data = ["declared_sha256", "observed_sha256"]
 ```text
 PASS       所有条件PASS
 FAIL       至少一个条件FAIL，且完成了可用的观测
-ERROR      条件无法执行、数据源缺失或解析协议错误
-TIMEOUT    Session或条件数据源超时
+ERROR      条件或checker无法执行、tool/identity不可用、数据源缺失或解析协议错误
+TIMEOUT    Session、条件数据源、checker或其受控tool超过本次invocation的wall-clock budget
 INTERRUPTED 用户或host信号中断
 ```
 
@@ -408,7 +486,7 @@ INTERRUPTED 用户或host信号中断
 
 ```text
 condition_id
-status = PASS|FAIL|ERROR|SKIP
+status = PASS|FAIL|ERROR|TIMEOUT|SKIP
 source
 parser
 match_policy
@@ -429,10 +507,10 @@ identity不匹配。若多个条件失败，全部条件都必须出现在CheckR
 条件命名空间可以被不同profile复用，但复用的是Scaffold内置condition middleware和parser，不是外部脚本。TOML只组合
 预制条件类型及其声明式参数；不提供任意Python、shell或Make表达式执行能力。
 
-当前内建condition evaluator已实现：`test-catalog.v1`从BuildResult的本次源码catalog读取`discovered_count`，
+内建condition evaluator必须提供：`test-catalog.v1`从BuildResult的本次源码catalog读取`discovered_count`，
 `text-records.v1`对稳定serial记录执行有限计数断言，`file-identity.v1`对runner receipt中的payload identity执行一致性断言。
-Debug会把所有条件结果写入最终manifest；一个条件失败不会短路其他条件。必需条件的`ERROR`或`SKIP`使事务进入`ERROR`，
-条件`FAIL`使事务进入`FAIL`，并保留每条条件的实际观测值和失败原因。
+Debug会把所有条件结果写入最终manifest；一个条件失败不会短路其他条件。必需条件的`TIMEOUT`使事务进入`TIMEOUT`，`ERROR`或`SKIP`
+使事务进入`ERROR`，条件`FAIL`使事务进入`FAIL`，并保留每条条件的实际观测值和失败原因。
 
 Conditions属于profile的可继承声明。`extends`解析完成后，父profile的条件默认全部保留；子profile可以：
 
@@ -452,7 +530,7 @@ Conditions属于profile的可继承声明。`extends`解析完成后，父profil
 remove = true
 ```
 
-删除表不得包含其他字段。当前已实现的Debug matrix同样保持有限边界：只接受已声明的integration Debug profile和typed
+删除表不得包含其他字段。Debug matrix保持有限边界：只接受已声明的integration Debug profile和typed
 参数值，按笛卡尔积顺序执行，不接受任意argv，也不能修改conditions、skip policy或PASS合同。matrix默认在首个错误时
 `fail-fast`；诊断时可用`--continue-on-error`运行剩余实例，配置也可显式声明`failure_policy = "continue"`。例如：
 
@@ -527,11 +605,9 @@ failed_count == 0
 如果无法可靠发现基准，条件必须报告`ERROR: reference unavailable`，不能静默退回旧固定数字。任何派生计算都必须记录
 输入字段、运算名称、结果和版本化parser/condition identity，保证失败结果可以复现。
 
-所有事务共用同一组条件结果字段；Build、Check、Image、Debug和Release不得各自定义不可互操作的失败格式。每个事务至少
-写出版本化的`result.json`，包含`schema`、`transaction_id`、`profile_id`、`status`、`conditions`、`artifacts`、`evidence`
-和`identity`。`conditions`是有序数组，元素包含上文规定的条件级字段；没有可用观测时`observed`为结构化缺失值而不是
-任意人类错误文本。`events.jsonl`用于追加式生命周期和条件事件，每行必须包含`schema`、`sequence`、`transaction_id`、
-`event`，以及事件类型要求的字段。stdout/stderr只作为原始证据和诊断view，不是稳定规则接口；退出码由事务status统一映射。
+统一事务结果schema仍是`PROPOSED`目标：Build、Check、Image、Debug和Release最终应共用可互操作的condition字段，并写出包含`schema`、
+`transaction_id`、`profile_id`、`status`、`conditions`、`artifacts`、`evidence`和`identity`的版本化`result.json`。该迁移在第十四节确认前
+不得被描述成当前BuildResult能力。`events.jsonl`追加式生命周期格式同属该候选；stdout/stderr始终只是raw evidence和diagnostic view。
 
 ## 二、BuildTransaction
 
@@ -551,7 +627,9 @@ BuildProfile当前控制：
 - Make变量和artifact目录。
 - 构建退出码及关键artifact存在性。
 
-Build默认不写manifest、build log或Scaffold result；后续如需审计某次Build，可增加显式record能力。
+当前Build始终写`scaffold.build-result.v1` `result.json`，字段包括`transaction`、`profile`、`build_identity`、`status`、`repository`、
+`profile_identity`、`inputs`、`artifacts`、`validations`、`test_catalog`、`exit_code`、`duration_seconds`、`command`和`finished_at`。当前terminal
+status只有`PASS/FAIL`，validation timeout折叠为`FAIL`；统一`conditions/evidence/identity`及`ERROR/TIMEOUT`迁移仍待第十四节候选确认。
 
 ### 2.1 Artifact与运行参数边界
 
@@ -595,23 +673,35 @@ CheckTransaction
 ```text
 id
 checker
-timeout
 conditions
 ```
 
+当前`CheckProfile.timeout_seconds`是每次checker invocation的唯一wall-clock budget；checker item不维护第二份timeout。预算从checker进入时
+开始，覆盖tool identity resolution及全部C/C++/assembler或其他受控subprocess；各子调用只消费剩余预算，不能分别重置完整timeout。
+Budget耗尽产生`TIMEOUT`，tool启动/identity失败产生`ERROR`，tool成功执行但发现源码/header不满足规则产生`FAIL`。
+
+`check-public-headers`只从resolved C compiler identity派生同目录、同family和同version/prefix的C++ driver并复验identity；未知wrapper或
+缺少精确配对driver时进入`ERROR`，不得回退ambient `g++`/`clang++`。Include-domain判断使用规范化后的真实目标，绝对路径、`..`或
+symlink只有在最终越出允许公共头根时拒绝，不额外建立canonical include spelling要求。
+
 每个checker由Scaffold内部注册表解析并执行，不能通过Make target、shell脚本或Python子进程间接执行。checker可以使用
 受控的SourceReader、SemanticScanner、ArtifactResolver、BuildGraph和ConditionEvaluator middleware。Scaffold默认顺序
-执行全部check；一项`FAIL`或`ERROR`不短路后续项，最终一次性汇总结果和完整finding。每项输出稳定的checker ID、条件结果、
+执行全部check；一项`FAIL`、`ERROR`或`TIMEOUT`不短路后续项，最终一次性汇总结果和完整finding。每项输出稳定的checker ID、条件结果、
 持续时间和结构化重跑描述。
 
 `./scaffold check repository`和`./scaffold plan check repository`是自动测试框架的repository检查聚合入口，旧
 `make check-repository-static`target已删除；这不是日常开发入口。
 稳定check ID必须在迁移前后保持不变，但其实现只能是Scaffold内部checker callable；迁移完成后Makefile不再提供对应check规则。
+当前部分source checker仍依赖token、正则或完整表达式字符串，只能证明受限结构事实。向AST、类型、调用关系和
+attribute分析迁移的候选路线见`static-semantic-analysis.md`；该文档仍为`PROPOSED`，不能据此把当前字符串Gate
+描述为已经完成语义证明。
 
 Check事务不读debug run目录、不构建artifact、不启动QEMU。需要artifact的LTO、release artifact和
 reproducibility验证属于Build步骤。`scaffold release milestone`按TOML ReleaseSpec顺序执行Host Debug、Build、QEMU Debug、
-ProductionArtifactSet和production smoke；ReleaseSpec禁止raw command节点。完整运行强制clean tree和前后repository identity一致，
-`--only`只生成`PARTIAL_PASS`。generic/q35 production归档与milestone receipt由ReleaseTransaction生成；旧Make release composites、
+ProductionArtifactSet和production smoke；ReleaseSpec禁止raw command节点。完整非partial运行在开始冻结
+`commit + content identity + dirty=false`，每个Check/Build/Debug/Matrix结果接收点、ProductionArtifactSet、事务结束及receipt发布前都必须
+重新匹配同一起始identity；receipt前仅重新检查clean不足以证明same HEAD。`--only`继续允许dirty candidate，只生成`PARTIAL_PASS`且永不
+生成receipt。generic/q35 production归档与milestone receipt由ReleaseTransaction生成；旧Make release composites、
 shell matrix、archive脚本和`milestone-snapshot`target已删除。
 
 ## 四、DebugTransaction
@@ -642,9 +732,9 @@ panic/fatal=`7`；profile记录期望类别，未知状态单独报告为backend
 
 ### 4.2 DebugSession
 
-目标架构中DebugSession拥有FAT32 ESP staging、QEMU进程组、timeout/QMP、TERM/KILL fallback、serial settle、
-completion/fatal-stop协议、业务oracle和artifact复核。当前迁移状态仍有部分Python helper通过旧shell runner包装这些能力；
-这只是过渡实现，不改变最终owner，也不允许新增依赖。后续DebugSession必须直接接管：
+DebugSession拥有FAT32 ESP staging、QEMU进程组、timeout/QMP、TERM/KILL fallback、serial settle、completion/fatal-stop协议、
+业务oracle和artifact复核。过渡shell/helper只能作为`doc/status/current.md`中的显式偏差存在，不改变最终owner，也不允许新增依赖。
+DebugSession必须直接接管：
 
 - QEMU进程组、实际argv和退出原因。
 - 从byte 0开始的serial唯一reader和持续落盘。
@@ -777,9 +867,8 @@ Fallback是失败路径的内建安全网，在handler之后运行且保持便�
 Memory dump、PCI/qtree/mtree和模块专用采集默认关闭，由DebugProfile或handler显式请求。每项扩展capture独立有超时，
 失败不覆盖原始failure。
 
-成功run可以按保留策略清理；当前实现仍保留`output/scaffold-results/debug/<run-id>/`，并只在runner失败时额外保留
-`output/scaffold-runs/<run-id>/`证据。目标策略是失败、超时、中断或显式`--keep-result`时保留，普通成功run自动清理。
-数量和容量上限仍待确认。Memory dump使用`0600`权限，不自动进入CI上传集合。
+保留策略必须让失败、超时、中断或显式`--keep-result`的run可追责；普通成功run可以按配置清理。保留目录必须进入result manifest，
+数量和容量上限由typed retention policy决定。Memory dump使用`0600`权限，不自动进入CI上传集合。
 
 ## 八、调查工作流
 
@@ -852,18 +941,9 @@ rerun recipe         复用输入重跑，不保证相同SMP交错
 第一阶段只承诺forensic capture和best-effort rerun。每个文件绑定run ID、artifact identity、capture类别、host时间和hash。
 Host寄存器/memory还要记录`post-event-quiescent`、`partial`或`unavailable`。
 
-## 十二、最小实现
+## 十二、最小实现边界
 
-当前实现状态：
-
-|阶段|状态|已提供能力|未提供能力|
-|---|---|---|---|
-|S0|完成|Make profile、check target、runner输入和artifact路径inventory|新profile仍需显式更新注册表|
-|S1|完成|`./scaffold build [profile]`、Make构建、关键artifact存在性验证和编译器颜色控制|Build manifest、持久build log、完整compiler matrix尚未包装|
-|S2|完成|25项有序repository check、单项日志、非短路汇总和重跑命令|全部未跟踪文件的内容语义检查仍受现有Gate限制|
-|S3|完成|两个QEMU runner的失败保留、原子发布、runner receipt、统一debug manifest和private ESP staging|QEMU/QMP/serial仍由shell runner拥有；成功result清理和显式keep参数尚未实现|
-|S4|部分完成|serial parser、panic caller符号解析、fatal RIP识别、runner timeout和debug-exit分类|host QMP stop、all-vCPU寄存器、硬baseline deadline和唯一serial reader|
-|S5|未开始|无|handler、run compare和interactive|
+实现按真实纵切演进，不在本文维护S0-S5完成表。当前可用能力、过渡owner和未完成动作只在status入口维护；本节只固定最小结构和依赖方向。
 
 建议文件：
 
@@ -884,32 +964,22 @@ tools/scaffold/
 不预建通用plugin、RPC、cache或生成系统。只实现少量受控、内建、类型化的registry和middleware：BuildBackend、checker、
 Session、parser和condition evaluator；它们不能执行任意命令，也不能成为TOML可编程扩展点。
 
-实施顺序：
+依赖顺序：
 
 ```text
-S0  inventory现有Make profile、runner、marker和输出
-S1  scaffold build production-generic
-S2  scaffold check：显式注册并由内部checker registry顺序执行所有repository check，删除Make check target依赖
-S3  scaffold debug：由DebugSession直接拥有QEMU生命周期、serial/QMP、staging和条件评估，持久化run目录
-S4  panic/timeout baseline：硬deadline；VM存活时all-vCPU registers；panic caller帧解析
-S5  可选同进程handler和两次run比较
+inventory -> BuildTransaction -> CheckTransaction -> DebugSession -> forensic capture -> optional handler/compare
 ```
 
-当前S3过渡实现仍通过`ZERO_QEMU_PRESERVE_DIR`和`ZERO_QEMU_RECEIPT_DIR`让旧shell runner发布失败证据和runner receipt；
-这两个变量属于待删除的兼容层，不属于最终Scaffold契约。S3完成标准是删除该wrapper，并由DebugSession直接拥有唯一reader、
-生命周期和receipt发布；不得把过渡变量继续扩展到新的profile。当前Release production smoke仍有直接启动
-`tools/scaffold/production_runner.py`的路径，Debug的`ensure`仍在调用Build模块后落到Make；二者均未满足上述硬边界，必须迁移
-为Scaffold内部backend和显式BuildTransaction依赖后，才能删除本节workaround。
-
-S0-S3构成当前可用纵切，S4的离线解析能力可用于分析但不等同于host forensic baseline。Interactive、双向内核协议、framed LOG和高级snapshot均不阻塞当前Scaffold投入使用；进入S4剩余实现前必须先把QEMU/QMP owner从shell runner迁移到`DebugSession`。
+任何兼容环境变量、shell runner或直接启动项目脚本的路径都只允许作为显式登记的迁移偏差，不属于最终Scaffold契约，也不得扩展到新profile。
+最终owner必须是Scaffold transaction、DebugSession和受控middleware；当前偏差及删除顺序见`doc/status/current_todo.md`。
 
 ## 十三、审查不变量
 
 - Make和Scaffold不重复决定同一build结果。
 - Check事务按显式注册顺序执行全部repository checks；单项失败不短路，不构建、不运行artifact，也不读取debug run。
-- 当前shell runner是QEMU生命周期owner；未来迁移到DebugSession后才由DebugSession成为唯一owner。
+- QEMU生命周期必须最终由DebugSession唯一拥有；任何过渡shell owner都必须在status登记且不得扩张。
 - 默认路径不要求用户提供Python handler。
-- raw serial由runner从启动起持续落盘；失败cleanup不删除runner failure evidence。Scaffold成功result清理策略尚未实现。
+- raw serial由runner从启动起持续落盘；失败cleanup不删除runner failure evidence；成功result只按typed retention policy清理。
 - kernel panic/fatal现有有限输出是故障点主证据；host freeze只标记post-event状态，panic退出后不假设QMP仍可用。
 - Baseline有硬deadline，失败后降级为partial而不是阻塞。
 - Handler执行前已经保存最低现场；handler异常后fallback继续，handler进程级损坏由外部watchdog有界终止。
@@ -920,7 +990,7 @@ S0-S3构成当前可用纵切，S4的离线解析能力可用于分析但不等�
 - Memory dump不冒充restorable snapshot。
 - 任何高级调试操作都会进入run记录，并可使Gate证据降级。
 
-## 十四、实现前待确认项
+## 十四、待确认的扩展契约
 
 以下细节仍为`PROPOSED`：
 
@@ -931,5 +1001,5 @@ S0-S3构成当前可用纵切，S4的离线解析能力可用于分析但不等�
 5. run目录保留数量和容量上限。
 6. 现有panic caller、fatal `rip=`、complete、skip/fail、CRLF、跨chunk、多CPU交错和零/重复terminal的parser fixture。
 
-这些细节不阻塞S1-S3。实现S4前必须确认capture completeness、QEMU debug-exit状态解码（PASS=1、FAIL=3、panic=7）、
+这些细节不阻塞当前基础纵切。扩展capture前必须确认capture completeness、QEMU debug-exit状态解码（PASS=1、FAIL=3、panic=7）、
 all-vCPU寄存器格式和resolver支持范围。

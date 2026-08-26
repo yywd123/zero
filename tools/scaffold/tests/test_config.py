@@ -90,9 +90,12 @@ class ConfigTests(unittest.TestCase):
         self.assertEqual(debug["run"]["iterations"], 16)
         self.assertEqual(debug["timeout_seconds"], 1800)
         self.assertEqual(debug["qemu_path"], "qemu-system-x86_64")
-        self.assertEqual(debug["ovmf_path"], "./OVMF_CODE_4M.fd")
+        self.assertEqual(
+            debug["ovmf_path"],
+            "./third-party/ovmf/edk2-stable202502/OVMF_CODE_4M.fd",
+        )
         self.assertEqual(config.release_profile("milestone")["ovmf_path"],
-                         "./OVMF_CODE_4M.fd")
+                         "./third-party/ovmf/edk2-stable202502/OVMF_CODE_4M.fd")
         self.assertEqual(set(debug["conditions"]), {"payload_identity"})
         self.assertIn("check-capability-escrow-source", check["checks"])
         fatal = config.debug_profile("qemu-partial-ap-fatal-stop")
@@ -215,6 +218,12 @@ class ConfigTests(unittest.TestCase):
         topology = generic["conditions"]["structured_topology_summary"]
         self.assertEqual(topology["parser"], "message-record.v1")
         self.assertEqual(topology["message"], "BOOT_TOPOLOGY_SUMMARY")
+        forward = config.debug_profile("production-efi-ready-smoke-forward-ovmf")
+        self.assertEqual(
+            forward["ovmf_path"],
+            "./third-party/ovmf/edk2-stable202608/OVMF_CODE_4M.fd",
+        )
+        self.assertEqual(forward["conditions"], generic["conditions"])
 
     def test_release_has_no_raw_command_steps(self) -> None:
         release = config.release_profile("milestone")
@@ -294,8 +303,10 @@ class ConfigTests(unittest.TestCase):
 
     def test_repository_check_profile_uses_checker_ids(self) -> None:
         checks = config.check_profile("repository")["checks"]
-        self.assertEqual(len(checks), 28)
+        self.assertEqual(len(checks), 30)
         self.assertIn("check-production-oracle-conditions", checks)
+        self.assertIn("check-license-inventory", checks)
+        self.assertIn("check-third-party-receipts", checks)
         self.assertTrue(all(isinstance(checker, str) and checker for checker in checks))
         self.assertFalse(any(str(checker).startswith("make") for checker in checks))
 

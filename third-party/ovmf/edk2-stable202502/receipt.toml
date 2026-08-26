@@ -1,0 +1,65 @@
+schema = "zero.third-party-receipt.v1"
+name = "edk2-ovmf"
+version = "edk2-stable202502"
+role = "baseline"
+upstream = "https://github.com/tianocore/edk2.git"
+tag = "edk2-stable202502"
+commit = "fbe0805b2091393406952e84724188f8c1941837"
+checkout = "git clone --branch edk2-stable202502 --depth 1 https://github.com/tianocore/edk2.git"
+submodule_command = "git submodule update --init --depth 1"
+submodule_scope = "initialized direct submodules; uninitialized nested test/upstream mirrors are not required by this build"
+
+[artifact]
+path = "OVMF_CODE_4M.fd"
+size = 3653632
+sha256 = "14a5ce424e365ff0601a4e8fdfedc3a571ca553fafd58f874b283ee4fe35f458"
+
+[build]
+command = "OvmfPkg/build.sh -a X64 -b RELEASE -n $(nproc) -D FD_SIZE_4MB"
+gcc = "14.2.0"
+make = "4.4.1"
+nasm = "2.16.03"
+iasl = "20241212"
+python = "3.13.9"
+
+[verification]
+profile = "production-efi-ready-smoke"
+evidence_grade = "unbound-local-observation"
+verified_at = "2026-08-25"
+environment = "QEMU 9.2.1, TCG, q35, cpu=max, smp=4, DMAR topology required"
+evidence_scope = "supporting dirty-worktree Scaffold observation; not release evidence"
+
+[submodules]
+"BaseTools/Source/C/BrotliCompress/brotli" = "f4153a09f87cbb9c826d8fc12c74642bb2d879ea"
+"CryptoPkg/Library/MbedTlsLib/mbedtls" = "8c89224991adff88d53cd380f42a2baa36f91454"
+"CryptoPkg/Library/OpensslLib/openssl" = "98acb6b02839c609ef5b837794e08d906d965335"
+"MdeModulePkg/Library/BrotliCustomDecompressLib/brotli" = "f4153a09f87cbb9c826d8fc12c74642bb2d879ea"
+"MdeModulePkg/Universal/RegularExpressionDxe/oniguruma" = "abfc8ff81df4067f309032467785e06975678f0d"
+"MdePkg/Library/BaseFdtLib/libfdt" = "cfff805481bdea27f900c32698171286542b8d3c"
+"MdePkg/Library/MipiSysTLib/mipisyst" = "370b5944c046bab043dd8b133727b2135af7747a"
+"RedfishPkg/Library/JsonLib/jansson" = "e9ebfa7e77a6bee77df44e096b100e7131044059"
+"SecurityPkg/DeviceSecurity/SpdmLib/libspdm" = "98ef964e1e9a0c39c7efb67143d3a13a819432e0"
+"UnitTestFrameworkPkg/Library/CmockaLib/cmocka" = "1cc9cde3448cdd2e000886a26acf1caac2db7cf1"
+"UnitTestFrameworkPkg/Library/GoogleTestLib/googletest" = "86add13493e5c881d7e4ba77fb91c1f57752b3a4"
+"UnitTestFrameworkPkg/Library/SubhookLib/subhook" = "83d4e1ebef3588fae48b69a7352cc21801cb70bc"
+
+[licenses]
+scope = "conservative initialized source closure; not a claim of exact linked binary closure"
+
+[licenses.components]
+edk2 = { expression = "BSD-2-Clause-Patent", source = "License.txt", source_paths = [], files = ["licenses/edk2-License.txt"], sha256 = ["50ce20c9cfdb0e19ee34fe0a51fc0afe961f743697b068359ab2f862b494df80"], applicability = "project" }
+ovmfpkg = { expression = "BSD-2-Clause-Patent", source = "OvmfPkg/License.txt", source_paths = [], files = ["licenses/OvmfPkg-License.txt"], sha256 = ["7e194e33a79425bfdc3814511b0bddb58823c90ddc95dfb54e8a9a23f4a7dc0a"], applicability = "artifact-owner" }
+brotli = { expression = "MIT", source = "MdeModulePkg/Library/BrotliCustomDecompressLib/brotli/LICENSE", source_paths = ["BaseTools/Source/C/BrotliCompress/brotli", "MdeModulePkg/Library/BrotliCustomDecompressLib/brotli"], files = ["licenses/Brotli-License.txt"], sha256 = ["3d180008e36922a4e8daec11c34c7af264fed5962d07924aea928c38e8663c94"], applicability = "initialized-source-closure" }
+mbedtls = { expression = "Apache-2.0", source = "CryptoPkg/Library/MbedTlsLib/mbedtls/LICENSE", source_paths = ["CryptoPkg/Library/MbedTlsLib/mbedtls"], files = ["licenses/MbedTLS-License.txt"], sha256 = ["cfc7749b96f63bd31c3c42b5c471bf756814053e847c10f3eb003417bc523d30"], applicability = "initialized-source-closure" }
+openssl = { expression = "Apache-2.0", source = "CryptoPkg/Library/OpensslLib/openssl/LICENSE.txt", source_paths = ["CryptoPkg/Library/OpensslLib/openssl"], files = ["licenses/OpenSSL-License.txt"], sha256 = ["7d5450cb2d142651b8afa315b5f238efc805dad827d91ba367d8516bc9d49e7a"], applicability = "initialized-source-closure" }
+oniguruma = { expression = "BSD-2-Clause", source = "MdeModulePkg/Universal/RegularExpressionDxe/oniguruma/COPYING", source_paths = ["MdeModulePkg/Universal/RegularExpressionDxe/oniguruma"], files = ["licenses/Oniguruma-License.txt"], sha256 = ["6c7038393e8f30fee16257e713f77e383712f1465d6d25929596746b10b42bd3"], applicability = "initialized-source-closure" }
+libfdt = { expression = "GPL-2.0-or-later OR BSD-2-Clause", selected = "BSD-2-Clause", source = "MdePkg/Library/BaseFdtLib/libfdt/{GPL,BSD-2-Clause}", source_paths = ["MdePkg/Library/BaseFdtLib/libfdt"], files = ["licenses/libfdt-GPL-2.0-or-later.txt", "licenses/libfdt-BSD-2-Clause.txt"], sha256 = ["8177f97513213526df2cf6184d8ff986c675afb514d4e68a404010521b880643", "6313108c23efffa36948f8b2cff1560a5935373b527b0e1a837cc77e6ed1bacd"], applicability = "initialized-source-closure" }
+mipisyst = { expression = "BSD-3-Clause", source = "MdePkg/Library/MipiSysTLib/mipisyst/LICENSE", source_paths = ["MdePkg/Library/MipiSysTLib/mipisyst"], files = ["licenses/MipiSysT-License.txt"], sha256 = ["3be61204a14e1ae0cafc7c98695d985d5efa2b4b573f0b617278a17cd192c6f8"], applicability = "initialized-source-closure" }
+jansson = { expression = "MIT", source = "RedfishPkg/Library/JsonLib/jansson/LICENSE", source_paths = ["RedfishPkg/Library/JsonLib/jansson"], files = ["licenses/Jansson-License.txt"], sha256 = ["1fff7d37d22157bcd81ab53b6c54da755d7c2f868f15807d9bde920f10730da0"], applicability = "initialized-source-closure" }
+libspdm = { expression = "BSD-3-Clause", source = "SecurityPkg/DeviceSecurity/SpdmLib/libspdm/LICENSE.md", source_paths = ["SecurityPkg/DeviceSecurity/SpdmLib/libspdm"], files = ["licenses/libspdm-License.md"], sha256 = ["c6ffa7e6889e63893078cb21b89594070183f7e2cf5b4ea01a4fb23eac59ed32"], applicability = "initialized-source-closure" }
+cmocka = { expression = "Apache-2.0", source = "UnitTestFrameworkPkg/Library/CmockaLib/cmocka/COPYING", source_paths = ["UnitTestFrameworkPkg/Library/CmockaLib/cmocka"], files = ["licenses/CMocka-License.txt"], sha256 = ["cfc7749b96f63bd31c3c42b5c471bf756814053e847c10f3eb003417bc523d30"], applicability = "initialized-source-closure" }
+googletest = { expression = "BSD-3-Clause", source = "UnitTestFrameworkPkg/Library/GoogleTestLib/googletest/LICENSE", source_paths = ["UnitTestFrameworkPkg/Library/GoogleTestLib/googletest"], files = ["licenses/GoogleTest-License.txt"], sha256 = ["9702de7e4117a8e2b20dafab11ffda58c198aede066406496bef670d40a22138"], applicability = "initialized-source-closure" }
+subhook = { expression = "BSD-2-Clause", source = "UnitTestFrameworkPkg/Library/SubhookLib/subhook/LICENSE.txt", source_paths = ["UnitTestFrameworkPkg/Library/SubhookLib/subhook"], files = ["licenses/Subhook-License.txt"], sha256 = ["1f260e70653e37184b34d8d0102d0bbac37518de5e8324af83569d84d7edd59c"], applicability = "initialized-source-closure" }
+
+[licenses.notices]
+edk2_history = { source = "License-History.txt", file = "licenses/edk2-License-History.txt", sha256 = "ffa82412001a194d32486a7c4bcb4f438555b95f438e8c6dc0a25f0710f3f65a" }

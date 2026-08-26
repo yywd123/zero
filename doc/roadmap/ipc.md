@@ -1,9 +1,7 @@
 # IPC、Endpoint、Wait 与同步
 
-> 当前状态：Phase 3 V1只描述clean commit `f58ca02`的历史checkpoint。Active native接口已迁入
-> Experimental Memory Slice、Endpoint和Wait epoch 1，分配与精确契约见`doc/abi/experimental/`；历史低编号
-> 当前没有active定义。旧`wqueue`/`ipcbuf`原型已物理退役；用户可见队列、共享内存、waitset和
-> call/completion分别由Experimental Endpoint、Memory Slice、Waitset和Call epoch 1承担。
+历史Phase 3 V1契约只在ABI checkpoint中解释；当前接口身份和实现状态分别由`doc/abi/`及`doc/status/current.md`维护。
+本文只记录IPC、Endpoint、Wait和同步的长期设计与阶段依赖。
 
 KARCH-005同步修订状态：`CONFIRMED; EFFECTIVE SINCE 2026-08-18 JOINT PACKAGE FINAL CONFIRMATION`
 
@@ -11,11 +9,11 @@ KARCH-009同步修订状态：`CONFIRMED; EFFECTIVE SINCE 2026-08-18 JOINT PACKA
 
 KARCH-011同步修订状态：`CONFIRMED; EFFECTIVE`
 
-条件边界：KARCH-005/009已确认Endpoint、Call、Completion和Session规则继续有效；最终确认前只有`KARCH-011 IPC ABI重置同步候选`
-不生效。精确原子采用/取代集合见`doc/architecture/kernel-architecture.md`第11节矩阵。
+生效边界：KARCH-005/009已确认Endpoint、Call、Completion和Session规则继续有效；`KARCH-011 IPC ABI重置同步规则`已经原子采用。
+精确采用/取代集合见`doc/architecture/kernel-architecture.md`第11节矩阵。
 
 本文记录 Zero 的 endpoint queue、message transaction、blocking/nonblocking 操作、wait registration
-和 futex 约定。用户可见waitset、notification、call和completion属于Phase 6，不是当前epoch 1接口。
+和 futex 约定。Waitset、Call与Completion的长期阶段依赖见`phases.md`，精确当前身份见ABI文档。
 
 ## Historical Phase 3 V1 Object 与 API 边界
 
@@ -491,7 +489,7 @@ lock futex bucket
 - Connect使用绑定Publication/Provider/Service-scope撤销域的内核租约，最终能力包安装是提交锚；Session、Publication和Watch
   保持用户态协议，不新增通用内核对象。
 
-## KARCH-011 IPC ABI重置同步候选
+## KARCH-011 IPC ABI重置同步规则
 
 状态：`CONFIRMED; EFFECTIVE`
 

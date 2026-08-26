@@ -20,7 +20,110 @@
 | KARCH-009 | IPC与服务 | CONFIRMED | 2026-08-18完成两阶段确认、独立复审和联合package最终落盘确认 | IPC原语、会话、监督和重启层次 | `ipc.md`、`services.md`、`execution.md`、independent review |
 | KARCH-010 | 可观测性与调试 | CONFIRMED | 2026-08-18完成两阶段确认、修订后复确认、正式独立复审和联合package最终落盘确认 | 日志、调试和终态证据职责边界 | `observability.md`、`debugging.md`、silent boot、KARCH-009、independent review |
 | KARCH-011 | 演进与兼容 | CONFIRMED | 2026-08-19完成候选质量复核、维护者第二阶段复确认、完整正式四视角和最终落盘确认 | 架构、实验主线、稳定分叉和兼容关系 | `compatibility.md`、ABI生命周期、entry ABI、independent review |
+| KARCH-012 | Root Bundle与Kernel闭包 | CONFIRMED | 2026-08-26最终落盘确认；全部正式finding已关闭 | production/test统一Root Bundle、init外置及同仓外部组件零反向依赖 | `root-bundle-and-kernel-closure.md`、KARCH-001/007、testing/build |
+| KARCH-013 | ABI revision identity | PROPOSED | 维护者方向已记录；待两阶段确认和独立复审 | `base_revision + unstable_epoch`、promotion重置及Kernel稳定承诺边界 | `abi-revision-identity.md`、KARCH-011、ABI lifecycle |
 | GOV-001 | 独立复审治理修订 | CONFIRMED | 2026-08-17完成两阶段确认、最终独立复审和最终落盘确认 | 最终确认前的独立复审Gate | `document-authority.md`、retrospective review |
+
+## KARCH-012历史与KARCH-013候选质量复审记录
+
+- 2026-08-26在维护者方向记录后、两阶段确认前执行候选质量复审；该复审只检查候选完整性和明显冲突，不是第二阶段后的正式独立复审，
+  不能替代后续确认或最终落盘。
+- KARCH-012首轮发现test dispatcher范围过宽、Kernel closure闭集证据不足、System ArtifactSet组成不完整、最终映像/授权顺序遗漏及services
+  loader自举死锁。候选已保留独立kernel/architecture integration、改用正向owner inventory加实际构建图、补齐聚合identity和
+  `construct/seal -> authorize -> consume`顺序；定向复核为`NO BLOCKER/HIGH/MEDIUM FINDINGS`。
+- KARCH-013首轮发现合法pair空间、base分配、domain ledger owner、KARCH-011 gate替换及promotion/cutover事务边界不完整。候选已补齐
+  `(0,0)`非法、base单调/溢出拒绝、完整pair canonical owner、三个独立治理事务和重评条件；定向复核为
+  `NO BLOCKER/HIGH/MEDIUM FINDINGS`。
+- 维护者于2026-08-26确认KARCH-012总体方向没有阻塞问题，本记录按第一阶段确认处理，不提升为最终架构裁决；KARCH-012下一Gate是
+  第二阶段确认，之后必须由新的fresh context执行正式独立复审。KARCH-013仍待第一/第二阶段确认。
+- 维护者随后按展示的精确候选完成KARCH-012第二阶段确认：确认统一Root Bundle envelope/transport、首验证器与认证root policy的member/authority
+  选择、Kernel typed launch authorization验证边界、外部component对Kernel production closure零反向依赖、ABI typed result与internal dump分离，
+  以及三层manifest/artifact identity；不确认实现完成、KARCH-013或稳定ABI。下一Gate为正式fresh-context独立复审。
+- 第二阶段后的正式复审使用四个相互独立fresh context，分别覆盖authority/lifecycle、build/artifact closure、ABI/testing及治理/license。原始finding为
+  `2 BLOCKER + 7 HIGH + 3 MEDIUM`，处置如下：
+  - `ACCEPTED`：第一阶段记录不足、路径通配式Kernel ABI/MIT owner、mode applicability owner、toolchain/environment closure、typed artifact派生边、
+    外层platform/trust identity、dispatcher前launch-attempt result、KARCH-007 root tuple/bootstrap loader显式修订、authorization替换/死亡fence及
+    distribution release identity。
+  - `DUPLICATE`：bootstrap loader自举歧义并入KARCH-007显式修订；既有`ProductionArtifactSet`与新聚合owner冲突并入typed派生边及唯一聚合owner。
+  - 无`DEFERRED`或`REJECTED` finding。修订新增canonical owner和高风险边界并改变候选范围，按治理规则退回第一阶段确认；此前第二阶段确认保留为
+    历史记录但不适用于修订后文本。
+- 修订后fresh-context finding-closure复核又发现两个残留并均标为`ACCEPTED`：平台提供但可内容寻址的信任状态未进入任何identity，以及
+  distribution/license同步文本未明确`Distribution Release Manifest` canonical owner。候选和Gate现要求所有平台实际firmware、Secure Boot
+  `db`/`dbx`、TPM policy及其他信任状态进入当时的Platform/Launch Environment identity候选，并由唯一Distribution Release Manifest绑定System ArtifactSet、
+  component package/source、deterministic source archive、NOTICE、SBOM、source offer及适用platform identity。再次fresh-context逐项复核结果为
+  `CLOSED`：完整receipt直接绑定distribution manifest与适用platform identity，缺失、错配或第二聚合owner均fail closed。该结果只关闭finding，
+  不替代修订后候选重新执行第一/第二阶段维护者确认及正式独立复审。
+- 维护者随后对修订后候选重新完成第一阶段确认，明确确认问题范围、核心术语、目标/非目标和总体职责模型，包括KARCH-007认证root tuple及
+  bootstrap loader部署选择的显式修订；不确认wire/schema实现、KARCH-013或稳定ABI。下一Gate为修订后精确不变量的第二阶段确认。
+- 维护者随后对修订后完整精确不变量完成第二阶段确认：确认root-policy/applicability绑定、bootstrap loader顺序、launch authorization
+  lifecycle/fence/query、dispatcher前typed result、逐文件ABI/package contract owner及许可证分类前置边界、tool/environment build closure、typed artifact派生图及
+  System/Platform/Distribution identity边界；不确认实现完成、KARCH-013或稳定ABI。下一Gate为新的正式fresh-context独立复审。
+- 新的第二阶段后正式复审使用四个全新fresh context，发现`2 BLOCKER + 7 HIGH + 2 MEDIUM`，全部标为`ACCEPTED`，无`DEFERRED`、`REJECTED`或
+  `DUPLICATE`：pre-boot applicability record与runtime instance身份环、authorization issuance恢复/容量准入、consume到首线程commit窗口、
+  envelope前target identity、tool runtime hermetic closure、platform observation owner/freshness、launch result到dispatcher completion关联、handoff
+  timeout/retry矩阵、launch result schema/parser/verdict owner、KARCH候选identity误写入CONFIRMED distribution段，以及技术owner与copyright/
+  `relicense_authority`混淆。修订拆分source record/runtime fact和platform applicability/launch observation，补齐issuance/consume KARCH-003事务、
+  原子first-thread commit、typed result/handoff链及hermetic build，并再次因核心模型变化退回第一阶段确认。
+- 新一轮修订后的fresh-context finding-closure复核覆盖上述全部accepted finding及handoff竞态、platform派生边和工程同步残留，结果为
+  `NO FINDINGS/CLOSED`。该复核不是第二阶段后的正式最终复审；下一Gate仍是维护者重新执行第一、第二阶段确认。
+- 维护者随后对最新修订重新完成第一阶段确认，确认pre-boot/runtime applicability拆分、issuance/consume可恢复事务、原子首线程commit、
+  launch-attempt/handoff owner、hermetic build、platform applicability/observation和技术owner/许可证权利分离的总体职责模型；不确认实现、
+  KARCH-013或稳定ABI。下一Gate为精确不变量第二阶段确认。
+- 维护者随后对最新完整精确不变量再次完成第二阶段确认，覆盖applicability派生、issuance/consume事务、原子first-thread commit、launch-attempt
+  canonical owner、handoff fence/retry、completion关联、hermetic tool closure、platform freshness派生边及distribution/license分离；不确认实现、
+  KARCH-013或稳定ABI。下一Gate为最终正式fresh-context独立复审。
+- 最终正式复审使用四个全新fresh context，发现`2 BLOCKER + 6 HIGH + 3 MEDIUM`，全部标为`ACCEPTED`：handoff前operational effect窗口、runtime
+  applicability授权派生验证、launch-attempt admission、completion publication authority/query、component source-to-binary provenance、platform
+  measurement inventory/challenge、hermetic output/action freshness、target union阶段、diagnostic-intent顺序及后续Semantic候选重建旧ArtifactSet owner。
+  修订将first-thread限制为handoff-only能力、handoff原子激活operational plan，补齐attempt/completion KARCH-003事务、Component Build/Provenance
+  Record、platform challenge和per-action build DAG，并再次因核心effect/provenance模型变化退回第一阶段确认。无`DEFERRED`、`REJECTED`或`DUPLICATE`。
+- 最终修订后的fresh-context finding-closure复核覆盖launch effect/admission/completion、diagnostic intent、component provenance、hermetic action DAG、
+  platform inventory/challenge/observer、System/Distribution owner和后续Semantic同步，结果为`NO FINDINGS/CLOSED`。该结果不替代重新执行两阶段确认。
+- 维护者在审阅`init`、system process和ordinary process的initial capability plan、逐层attenuation及死亡语义后，选择删除handoff-only first-thread阶段，
+  采用atomic launch commit：Kernel在任何target指令执行前原子消费authorization、安装精确完整initial capability plan、提交first-thread、发布
+  launch-commit identity并预装适用completion authority/query。该选择按最新修订第一阶段确认处理；service `READY`和业务completion继续是独立
+  userspace协议。下一Gate为atomic模型精确不变量第二阶段确认。
+- Atomic修订的fresh-context定向复核接受并关闭三组finding：commit unknown必须形成`definitely-not-committed`或Process已fence且全部effect经query证明
+  contained/quiesced；initial capability plan逐entry验证source/type/rights/scope/target/flags/generation/lineage/quota且后续传播封闭；测试合同完整绑定
+  stage/terminal及boot/root-policy/attempt/immutable launch-commit/Process tuple。修订后finding-closure结果为`NO FINDINGS/CLOSED`；该结果不替代第二阶段
+  维护者确认。
+- 维护者第二阶段确认atomic launch commit精确不变量：任何target指令前原子消费authorization、逐项验证并安装bounded initial capability plan、提交
+  first-thread、发布immutable launch identity并预装completion authority/query；失败无partial plan/thread/consume；unknown commit只有确定未提交或
+  Process已fence且全部effect已quiesce才可重试；所有process使用同一capability机制且无`CAP_ALL`/名称隐式权限；capability与hardware effect独立结算；
+  `init`死亡先形成Process terminal，system terminal只由预授权独立事务提交。下一Gate为正式fresh-context独立复审。
+- 正式fresh-context独立复审接受并修订八项finding：atomic commit必须绑定sealed INERT construction state并拒绝未枚举authority/effect；launch committed
+  后默认不可重试，只有authorization预声明、收费并封闭participant的retry effect set例外；attempt/completion/Process各自拥有独立terminal；host只验证
+  canonical completion commit proof；Distribution按artifact role引用唯一typed provenance edge；hermetic action identity封闭working directory/stdin及
+  non-file ambient input；Platform Launch Challenge和Observer Authority/Revocation分别建立canonical owner；System ArtifactSet只称runtime/boot owner。
+  这些改变重开核心职责与失败语义，候选退回第一阶段确认；此前atomic两阶段确认不覆盖本次修订。
+- 原四个正式独立复审context完成定向finding closure：launch sealed-state/MOVE rollback与封闭retry set、role-matched provenance/non-file hermetic input/
+  runtime owner、attempt/completion/Process terminal与host commit proof均为`CLOSED`；Platform Challenge owner关闭后追加的observer revision/cutover finding也在
+  绑定issuer/key/scope/revision、consume与cutover原子排序、默认撤销和exact-successor transfer后为`CLOSED`。当前正式finding全部关闭，但候选仍须重新
+  执行两阶段确认和最终复审，不得把finding closure提升为架构确认。
+- 维护者重新完成第一阶段确认：atomic commit只接受sealed INERT且完整authority/effect集合与plan精确相等的target；launch committed后默认不可重试，仅
+  authorization预声明、收费并封闭participant的retry effect set例外；launch attempt、component completion和Process lifecycle分别拥有terminal；
+  Platform Challenge与Observer Authority/Revocation分别拥有canonical domain；Distribution按artifact role引用唯一provenance owner，Kernel build action
+  禁止或身份化全部ambient input。下一Gate为修订后的第二阶段精确不变量确认。
+- 维护者重新完成第二阶段确认：consume以单一commit冻结并验证exact construction state、安装plan、提交thread/identity/completion authority，失败不消费
+  authorization或MOVE source；attempt/completion/Process terminal分离；unknown commit只恢复事实且默认不重试；retry set admission预留全部participant
+  settlement容量并与effect gate原子排序；challenge consume与observer revocation cutover原子排序；action CAS封闭非文件输入；每个artifact只有一个
+  role-matched provenance edge。下一Gate为全新context最终独立复审。
+- 最终fresh-context复审接受并修订六组闭合finding：authorization绑定attempt/terminal/retry contract并认领attempt admission预留；sealed pre-state、
+  non-authority reservations、plan delta和committed post-state分离；CAS拆分Action Request/Result identity；Distribution Manifest/receipt作为闭包外证明根避免
+  自引用；Platform Challenge issuance/consume完整采用KARCH-003并要求challenge-bound共同snapshot/cut；Root Bundle完整mode/candidate/verifier反例矩阵成为
+  required Gate。核心operation和证明链精确语义变化后再次退回第一阶段确认，此前两阶段确认不覆盖本轮修订。
+- 最终复审原context完成全部定向closure：authorization source授权retry contract、attempt reservation/跨attempt拒绝、sealed pre/reservation/plan/post及
+  completion plan entry；Action Request/Result CAS和闭包外Distribution attestation；Challenge KARCH-003及共同snapshot/cut；完整Root Bundle required Gate
+  均为`CLOSED`。`git diff --check`通过；未运行Scaffold。候选无未处置finding，但仍须对本轮修订重新执行两阶段确认。
+- 维护者确认最终修订第一阶段职责范围：source policy授权attempt/terminal/retry contract；attempt先预留不可放大的retry slots/settlement credit；atomic
+  commit以sealed pre-state、non-authority reservation、plan delta和exact post-state为边界；CAS拆分Action Request/Result；Distribution顶层attestation
+  不进入自身member closure；Platform Challenge采用KARCH-003及共同snapshot/cut；完整Root Bundle混淆/篡改矩阵为required Gate。
+- 维护者确认最终第二阶段精确不变量：attempt admission在issuance前预留固定retry contract/slot classes/settlement credit，source record授权且issuance只
+  认领同一attempt；consume证明`post = authorized base union exact plan`，completion authority为plan entry，唯一commit消费MOVE/激活entry/发布thread，
+  失败逐位恢复pre-state；CAS以Request查询唯一immutable Result；Challenge issuance/consume遵循KARCH-003且可变measurement共享challenge-bound
+  snapshot/cut；manifest与receipt不自引用。下一Gate仅为维护者最终落盘确认。
+- 维护者授权最终落盘。KARCH-012自2026-08-26起为`CONFIRMED`；该确认只冻结架构职责、operation与证明链契约，不声称Root Bundle、Kernel closure、
+  launch transaction、Platform observation、Distribution provenance、自动Gate、许可证L0-L4或clean milestone已经实现或通过。
 
 ## 2026-08-17独立复审记录
 
@@ -165,8 +268,8 @@
 
 ## KARCH-011预确认候选质量复审返回记录
 
-本节自首轮记录起的所有`READY`/`NOT READY`均为已结束轮次的历史结果；除第22行状态表和本节最后一条明确标注的当前Gate外，不能解释为当前
-候选质量复核、第二阶段复确认或正式复审结论。当前KARCH-011仍为`PROPOSED`且不生效。
+本节自首轮记录起的所有`READY`/`NOT READY`均为已结束轮次的历史结果；当前状态只由第22行状态表和本节最后一条最终落盘记录确定，
+不能从中间轮次反推当前候选质量复核、第二阶段复确认或正式复审结论。本节首轮记录时KARCH-011仍为`PROPOSED`且不生效。
 
 - 2026-08-18形成首轮候选，范围覆盖架构/实现/Gate/milestone/ABI/schema/profile/hardware独立状态轴、兼容承诺登记、experimental
   epoch/reset与artifact绑定、stable promotion/deprecation/retirement/安全撤回、持久schema migration、foreign profile/prefix/quirk及
@@ -319,9 +422,9 @@
   “下一Gate”措辞。现已把历史节点改为“当时/当轮”并在表格完整列出候选质量复核、第二阶段复确认和完整正式复审顺序，等待治理定向复核。
 - 治理定向复核继续发现status/lifecycle未完整列出最终落盘确认及Device历史编号条件边界；修订后由再次全新治理复核返回`READY`。至此该轮
   正式复审修订候选的架构安全、容量、API/静态检查和治理质量复核全部`READY`；Scaffold ABI闭集解析新增注释剥离、重复定义拒绝和两项对抗
-  单测。KARCH-011仍为`PROPOSED`，当时下一步仅为维护者对该修订文本完成第二阶段复确认，之后重新执行完整正式四视角。
+  单测。KARCH-011当时仍为`PROPOSED`，当时下一步仅为维护者对该修订文本完成第二阶段复确认，之后重新执行完整正式四视角。
 - 维护者已对上述当轮修订文本再次明确完成第二阶段复确认，确认两阶段安全撤回、持久额度事务、依赖/配置档/应用前缀预算和low-core ABI
-  闭集治理。KARCH-011及同步候选仍不生效；当时下一Gate是重新执行完整正式四视角，全部`READY`后才可请求最终落盘确认。
+  闭集治理。KARCH-011及同步候选当时仍不生效；当时下一Gate是重新执行完整正式四视角，全部`READY`后才可请求最终落盘确认。
 - 再次执行的完整正式四视角均返回`NOT READY`。阻断项为持久治理状态缺少防回滚/分叉世代根、query凭据仍可能随原执行authority撤销、配额
   修订未承接旧收费且abort/commit清理提前释放、运行期关系可超出撤回预留、各换代和配置档峰值活动维度不足、配置档查询终态未签名/fence、
   以及Registry/Spawn/Native Image/Wire静态检查仍非完整闭集。候选已增加唯一单调治理账本、独立query revoke domain、跨修订单一账本及
@@ -334,7 +437,7 @@
   修订文本明确复确认，之后重新执行完整正式四视角独立复审，全部处置后仍须单独最终落盘确认。
 - 维护者随后明确完成当轮修订文本的第二阶段复确认，确认范围包括世代与链头摘要原子防回滚锚、全部登记责任域entry/commit/use gate、typed
   query issuer与独立query revoke domain、跨修订额度/清理收费和活动关系守恒、配置档结果fence，以及词法和全局owner闭合的窄ABI静态
-  检查。KARCH-011及同步候选仍为`PROPOSED`且不生效；当时Gate是重新执行完整正式四视角独立复审，处置全部发现后才能请求最终落盘确认。
+  检查。KARCH-011及同步候选当时仍为`PROPOSED`且不生效；当时Gate是重新执行完整正式四视角独立复审，处置全部发现后才能请求最终落盘确认。
 - 复确认后的完整正式四视角再次全部返回`NOT READY`。架构阻断为全局治理链违反无关domain隔离、不可逆撤回冻结早于危险直接作用停止、query
   issuer缺少KARCH-003 authority owner原子授权，以及后加query模型泄漏进已确认KARCH-003正文；容量阻断为清理状态/恢复索引、sealed segment/
   证明工作和稳定分叉完整峰值缺少显式非零维度；API阻断为预处理拼写、全源owner、公开契约完整布局/入口和Registry child跨语言映射未闭合；
@@ -343,7 +446,7 @@
   公开名常量已机械改为`LOCAL_*`，不再冒充owner。上述实质修订再次使前次第二阶段复确认失效；当时返回候选质量复核，不能直接最终确认。
 - 维护者随后明确确认当前修订候选质量复核四视角均为`READY`，并完成本轮第二阶段复确认。确认范围包括项目root/domain ledger分片、
   transition identity与额度/清理守恒、hazard-stop撤回线性化、KARCH-003 canonical owner query准入、容量非零维度、跨文档契约边界和ABI
-  静态闭集。KARCH-011及同步候选仍为`PROPOSED`且不生效；当前Gate为重新执行完整正式四视角，全部发现处置后仍须单独最终落盘确认。
+  静态闭集。KARCH-011及同步候选当时仍为`PROPOSED`且不生效；当时Gate为重新执行完整正式四视角，全部发现处置后仍须单独最终落盘确认。
 - 第二阶段复确认后的完整正式四视角已重新执行。架构安全视角在补齐`ACK_IN_FLIGHT`独占排空/无锚定ack证明边、业务operation
   canonical owner最终协调/恢复责任和自治DMA三选一平台谓词后返回`READY`；API/静态视角在Registry Worker仅保留事务入口、缺失rollback
   backend仍持久保留cleanup debt以及Codec/布局/broker/摘要闭集检查后返回`READY`；容量和治理视角均返回`READY`。Release PE relocation

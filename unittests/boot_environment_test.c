@@ -270,6 +270,18 @@ bool boot_env_test(void) {
 	TEST_CHECK(boot_env_begin(&invalid_profile) == -ENOTSUP);
 	boot_env_test_reset();
 	TEST_CHECK(boot_env_begin(&input) == 0);
+	static const boot_mapping_range_t overlapping_mappings[] = {
+		{ .physical_start = 0x200000, .page_count = 4 },
+		{ .physical_start = 0x203000, .page_count = 8 },
+	};
+	TEST_CHECK(boot_env_publish_bootstrap_mapping(overlapping_mappings, 2)
+		== -EEXIST);
+	static const boot_mapping_range_t overflowing_mapping = {
+		.physical_start = UINTPTR_MAX & ~MEM_4KMASK,
+		.page_count = 2,
+	};
+	TEST_CHECK(boot_env_publish_bootstrap_mapping(&overflowing_mapping, 1)
+		== -EOVERFLOW);
 	static const boot_mapping_range_t mappings[] = {
 		{ .physical_start = 0x200000, .page_count = 4 },
 		{ .physical_start = 0x208000, .page_count = 8 },

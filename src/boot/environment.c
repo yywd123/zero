@@ -3,7 +3,7 @@
 #include <utils/memutils.h>
 
 #define BOOT_RESOURCE_CAPACITY 4096
-#define BOOT_MAPPING_RANGE_CAPACITY 256
+#define BOOT_MAPPING_RANGE_CAPACITY 512
 
 typedef enum boot_env_state {
 	BOOT_ENV_EMPTY,

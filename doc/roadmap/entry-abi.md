@@ -2,8 +2,8 @@
 
 KARCH-011同步修订状态：`CONFIRMED; EFFECTIVE`
 
-条件边界：最终确认前，既有`CONFIRMED`入口、编号和历史占位规则继续有效；只有`KARCH-011编号与接口纪元同步候选`及其明确列出的替代
-对象不生效。精确原子采用/取代集合见`doc/architecture/kernel-architecture.md`第11节矩阵。
+生效边界：KARCH-011已最终确认；既有`CONFIRMED`入口规则继续有效，`KARCH-011编号与接口纪元同步规则`明确列出的编号、纪元和历史占位
+替代已原子采用。精确采用/取代集合见`doc/architecture/kernel-architecture.md`第11节矩阵。
 
 本文记录 Zero 从 ring 3 进入 ring 0、返回用户态、处理用户异常和定义 syscall ABI 时必须遵守的约定。
 
@@ -669,7 +669,7 @@ commit 前保证结果可交付，不能先改变 capability/message 状态再�
 
 - 返回多个 scalar 或 capability 时使用 output descriptor 还是专门结果对象。
 
-## KARCH-011编号与接口纪元同步候选
+## KARCH-011编号与接口纪元同步规则
 
 状态：`CONFIRMED; EFFECTIVE`
 
