@@ -18,11 +18,11 @@
 bit-for-bit重建，行为回归结论不能把两者视为同一artifact，也不能把202502称为release-complete。
 
 新增或更新版本时必须同时提交`receipt.toml`、固件artifact和许可证目录。当前旧receipt记录上游tag、commit、
-直接submodule commit、构建命令、若干工具版本字符串、artifact hash、结构化许可证来源/hash和未绑定本地验证观测；这些字段不构成完整toolchain、
-runtime或action identity。
-`check-third-party-receipts`验证当前working tree内这些事实自洽以及Scaffold角色绑定，但不证明文件已进入未来
-Git提交，也不能代替逐文件许可证审查、上游对象复取或证明二进制只包含receipt列出的组件。正式release仍需
-clean tree、source archive和SBOM/NOTICE闭包。
+直接submodule commit、构建命令、若干工具版本字符串、artifact hash、结构化许可证来源/hash和未绑定本地验证观测；`distribution`table另以机器可读方式
+固定`binary-origin-unverified`、禁止`source-derived`/reproducible claim，并明确artifact license coverage和NOTICE completeness仍未闭合。这些字段不构成完整
+toolchain、runtime或action identity。
+`check-third-party-receipts`验证当前working tree内这些事实自洽、每个`licenses/`文件恰有一个receipt owner以及Scaffold角色绑定，但不证明文件已进入未来
+Git提交，也不能代替逐文件许可证审查、上游对象复取或证明二进制只包含receipt列出的组件。正式release仍须满足KARCH-012及其source/NOTICE/SBOM闭包。
 
 旧版本提升规则，待peer-version原子迁移时删除：
 

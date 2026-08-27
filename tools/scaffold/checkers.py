@@ -1767,6 +1767,7 @@ def _license_inventory(context: CheckContext) -> CheckResult:
 
 def _third_party_receipts(context: CheckContext) -> CheckResult:
     receipt_root = context.root / "third-party"
+    ovmf_root = (receipt_root / "ovmf").resolve()
     receipts = sorted(receipt_root.rglob("receipt.toml")) if receipt_root.is_dir() else []
     violations: list[dict[str, str]] = []
     observed: list[dict[str, object]] = []
@@ -1792,7 +1793,7 @@ def _third_party_receipts(context: CheckContext) -> CheckResult:
         allowed_top = {
             "schema", "name", "version", "role", "upstream", "tag", "commit",
             "checkout", "submodule_command", "submodule_scope", "artifact", "build",
-            "verification", "submodules", "licenses",
+            "distribution", "verification", "submodules", "licenses",
         }
         unknown_top = set(value) - allowed_top
         if unknown_top:
@@ -1801,8 +1802,13 @@ def _third_party_receipts(context: CheckContext) -> CheckResult:
                     "submodule_command", "submodule_scope"):
             if not isinstance(value.get(key), str) or not value[key]:
                 violation(receipt, f"{key} must be a non-empty string")
-        if value.get("name") == "edk2-ovmf":
+        is_ovmf = package.parent == ovmf_root
+        if is_ovmf:
             has_ovmf = True
+            if value.get("name") != "edk2-ovmf":
+                violation(receipt, "receipt under third-party/ovmf must be named edk2-ovmf")
+        elif value.get("name") == "edk2-ovmf":
+            violation(receipt, "edk2-ovmf receipt must be under third-party/ovmf")
         if value.get("version") != receipt.parent.name:
             violation(receipt, "version must match its package directory")
         if isinstance(value.get("name"), str) and isinstance(value.get("version"), str):
@@ -1868,6 +1874,30 @@ def _third_party_receipts(context: CheckContext) -> CheckResult:
             violation(receipt, "build.command must be a non-empty string")
         elif set(build) - {"command", "gcc", "make", "nasm", "iasl", "python"}:
             violation(receipt, "build table contains unknown keys")
+        distribution = value.get("distribution")
+        if is_ovmf:
+            required_distribution = {
+                "artifact_origin", "source_derived", "reproducible",
+                "artifact_license_coverage", "notice_coverage", "limitation",
+            }
+            if not isinstance(distribution, dict) or set(distribution) != required_distribution:
+                violation(receipt, "OVMF distribution table has invalid fields")
+            else:
+                if distribution.get("artifact_origin") != "binary-origin-unverified":
+                    violation(receipt, "OVMF artifact origin must be binary-origin-unverified")
+                if distribution.get("source_derived") is not False:
+                    violation(receipt, "OVMF source-derived claim must remain false")
+                if distribution.get("reproducible") is not False:
+                    violation(receipt, "OVMF reproducibility claim must remain false")
+                if distribution.get("artifact_license_coverage") != "incomplete":
+                    violation(receipt, "OVMF artifact license coverage must remain incomplete")
+                if distribution.get("notice_coverage") != "incomplete":
+                    violation(receipt, "OVMF NOTICE coverage must remain incomplete")
+                if not isinstance(distribution.get("limitation"), str) \
+                        or not distribution["limitation"]:
+                    violation(receipt, "OVMF distribution limitation must be non-empty")
+        elif distribution is not None:
+            violation(receipt, "distribution table is only supported for OVMF")
         submodules = value.get("submodules")
         if not isinstance(submodules, dict) or not submodules:
             violation(receipt, "submodules must be a non-empty table")
@@ -1895,6 +1925,30 @@ def _third_party_receipts(context: CheckContext) -> CheckResult:
             if not isinstance(licenses["scope"], str) or not licenses["scope"]:
                 violation(receipt, "licenses.scope must be a non-empty string")
             components = licenses["components"]
+            declared_license_paths: dict[Path, str] = {}
+
+            def claim_license_file(relative: str, expected_hash: str, owner: str) -> None:
+                relative_path = Path(relative)
+                if relative_path.is_absolute() or ".." in relative_path.parts \
+                        or relative_path.as_posix() != relative \
+                        or not relative_path.parts or relative_path.parts[0] != "licenses":
+                    violation(receipt, f"license path must be canonical under licenses/: {relative}")
+                    return
+                license_path = package / relative_path
+                if license_path == artifact_path:
+                    violation(receipt, f"artifact and license roles overlap: {relative}")
+                    return
+                if license_path in declared_license_paths:
+                    violation(receipt, f"license file has multiple owners: {relative}")
+                    return
+                declared_license_paths[license_path] = owner
+                if license_path.is_symlink():
+                    violation(receipt, f"declared license must not be a symlink: {relative}")
+                elif not license_path.is_file():
+                    violation(receipt, f"declared license is missing: {relative}")
+                elif hashlib.sha256(license_path.read_bytes()).hexdigest() != expected_hash:
+                    violation(receipt, f"declared license hash differs: {relative}")
+
             if not isinstance(components, dict) or not components:
                 violation(receipt, "licenses.components must be a non-empty table")
             else:
@@ -1939,13 +1993,7 @@ def _third_party_receipts(context: CheckContext) -> CheckResult:
                         violation(receipt, f"license component file/hash list is invalid: {component}")
                         continue
                     for relative, expected_hash in zip(files, hashes):
-                        license_path = (package / relative).resolve()
-                        if not license_path.is_relative_to(package):
-                            violation(receipt, f"license path escapes its package: {relative}")
-                        elif not license_path.is_file():
-                            violation(receipt, f"declared license is missing: {relative}")
-                        elif hashlib.sha256(license_path.read_bytes()).hexdigest() != expected_hash:
-                            violation(receipt, f"declared license hash differs: {relative}")
+                        claim_license_file(relative, expected_hash, f"component:{component}")
                 if isinstance(submodules, dict):
                     for source_path in set(submodules) - covered_submodules:
                         violation(receipt, f"submodule lacks license component coverage: {source_path}")
@@ -1960,15 +2008,34 @@ def _third_party_receipts(context: CheckContext) -> CheckResult:
                                    for key in ("source", "file", "sha256")):
                         violation(receipt, f"license notice metadata is invalid: {notice}")
                         continue
-                    notice_path = (package / record["file"]).resolve()
-                    if not notice_path.is_relative_to(package) or not notice_path.is_file():
-                        violation(receipt, f"declared notice is missing: {record['file']}")
-                    elif hashlib.sha256(notice_path.read_bytes()).hexdigest() != record["sha256"]:
-                        violation(receipt, f"declared notice hash differs: {record['file']}")
+                    claim_license_file(record["file"], record["sha256"], f"notice:{notice}")
+            license_root = package / "licenses"
+            if license_root.is_symlink():
+                violation(receipt, "licenses directory must not be a symlink")
+            elif not license_root.is_dir():
+                violation(receipt, "licenses directory is missing")
+            else:
+                actual_license_paths: set[Path] = set()
+                for path in license_root.rglob("*"):
+                    if path.is_symlink():
+                        violation(receipt, "license directory contains a symlink: "
+                                  f"{path.relative_to(package)}")
+                    elif path.is_dir():
+                        continue
+                    elif path.is_file():
+                        actual_license_paths.add(path)
+                    else:
+                        violation(receipt, "license directory contains a non-regular entry: "
+                                  f"{path.relative_to(package)}")
+                for undeclared in sorted(actual_license_paths - set(declared_license_paths)):
+                    violation(receipt, "license directory file is not declared: "
+                              f"{undeclared.relative_to(package)}")
         observed.append({
             "receipt": str(receipt.relative_to(context.root)),
             "version": value.get("version"),
             "role": value.get("role"),
+            "artifact_origin": distribution.get("artifact_origin")
+                if isinstance(distribution, dict) else None,
             "artifact": str(artifact_path.relative_to(context.root)) if artifact_path is not None else None,
         })
     if has_ovmf:

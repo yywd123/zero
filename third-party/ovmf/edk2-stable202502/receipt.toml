@@ -22,6 +22,14 @@ nasm = "2.16.03"
 iasl = "20241212"
 python = "3.13.9"
 
+[distribution]
+artifact_origin = "binary-origin-unverified"
+source_derived = false
+reproducible = false
+artifact_license_coverage = "incomplete"
+notice_coverage = "incomplete"
+limitation = "Two independent source rebuilds did not match this artifact; the originating action and complete tool closure were not captured."
+
 [verification]
 profile = "production-efi-ready-smoke"
 evidence_grade = "unbound-local-observation"

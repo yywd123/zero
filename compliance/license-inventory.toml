@@ -91,9 +91,9 @@ source_identity = "third-party/ovmf/edk2-stable202502/receipt.toml"
 local_modification = "external binary and collected upstream license texts"
 build_distribution_role = "peer-version firmware artifact candidate"
 relicense_authority = "not applicable; upstream terms preserved"
-evidence = "OVMF minimal distribution facts remain subject to L2 license and notice closure; reproducibility is deferred"
+evidence = "OVMF receipt records binary-origin-unverified and closed license-file ownership; bounded artifact-license and NOTICE coverage remain incomplete"
 supporting_paths = ["third-party/ovmf/edk2-stable202502/receipt.toml"]
-supporting_digest = "74f48c5d116e47930a78a1832079f74d356c53751dc6ddbcdf6b8c36b90257cd"
+supporting_digest = "fa0544f58c00c434c9d22978e3250d017de562bf60f046246841755cb0a28339"
 
 [evidence.ovmf-202608]
 git_origin = "edk2-stable202608 external OVMF artifact candidate"
@@ -104,9 +104,9 @@ source_identity = "third-party/ovmf/edk2-stable202608/receipt.toml"
 local_modification = "external binary and collected upstream license texts"
 build_distribution_role = "peer-version firmware artifact candidate"
 relicense_authority = "not applicable; upstream terms preserved"
-evidence = "OVMF minimal distribution facts remain subject to L2 license and notice closure; reproducibility is deferred"
+evidence = "OVMF receipt records binary-origin-unverified and closed license-file ownership; bounded artifact-license and NOTICE coverage remain incomplete"
 supporting_paths = ["third-party/ovmf/edk2-stable202608/receipt.toml"]
-supporting_digest = "8570eec224aabd24b36910e148fa1e7f4f99736a8f8c1b9f79b7a348602280b8"
+supporting_digest = "580db3cdeb92c6b8aa673707117bbe15af5c8a9f6c6c59631019da20a39ec011"
 
 [evidence.retired-derived]
 git_origin = "tracked historical objects retained in the current index as deletions"
@@ -119,7 +119,7 @@ build_distribution_role = "retired snapshot or derived artifact"
 relicense_authority = "not inferred; deletion prevents current distribution"
 evidence = "doc/status/current_todo.md audit-anchor deletion rule"
 supporting_paths = ["doc/status/current_todo.md"]
-supporting_digest = "1e8820fc9edaa28cdd1bbc18ce6fd34fd205530c1ff80b6bab26af6a399ad9ed"
+supporting_digest = "69e48f7c8cd75b4422974fac0553506d4b5893946692b8a5e28bc8b50a0dfb4a"
 
 [evidence.retired-project]
 git_origin = "historical Zero paths retained only through the immutable deletion base commit"
@@ -132,7 +132,7 @@ build_distribution_role = "none; retained only as an audit tombstone"
 relicense_authority = "not inferred; deletion prevents current distribution"
 evidence = "doc/engineering/license-migration.md retired-path closure"
 supporting_paths = ["doc/engineering/license-migration.md", "doc/status/current_todo.md"]
-supporting_digest = "8481d55731abcedf0137e0653844a087359bef771a29db4b2f9730159c4e4955"
+supporting_digest = "09d805c620b80273247bc677d8c3d1e5d9043df12a1b8ec8f59938131baa7719"
 
 [[rules]]
 id = "zero-mit-public"

@@ -80,8 +80,9 @@ receipt。以上只规定closure顺序；只有维护者明确授权后才stage�
   identity拒绝新增、删除、overlap、来源变化和fallback静默吸收，
   当前分类计数为557/8/35/19/4/7/9（最后一项为`RETIRED_NOT_DISTRIBUTED`）。活跃非OVMF树已确认没有tracked binary、image、archive或独立fixture；
   uACPI nested ACPICA CI archive明确排除在Zero release source bundle之外。OVMF 202502官方源码两处独立构建不能重建仓库artifact，且不同workspace
-  产生不同输出；该结果现在只阻塞reproducibility/`source-derived` claim。Receipt V1第一阶段职责保留为长期边界，第二阶段整体延后；当前下一停止点是闭合
-  两个OVMF版本的最小取得身份、license/NOTICE、选择和限制记录，再完成其余L2法律材料与generator/checker规则。
+  产生不同输出；该结果现在只阻塞reproducibility/`source-derived` claim。两个receipt已结构化固定`binary-origin-unverified`、false claim及incomplete coverage，
+  checker已封闭全部`licenses/`文件owner。Receipt V1第一阶段职责保留为长期边界，第二阶段整体延后；当前下一停止点是从exact DSC/FDF/module/prebuilt条件建立
+  bounded artifact-license coverage并闭合NOTICE completeness，再完成其余L2法律材料与generator/checker规则。
   Git author identity不能单独证明重许可权。初始anchor已持久化为commit `b5ced33`，显式base修复位于`e2528b0`。
 - L2闭包：准备license texts、根/third-party attribution、机器可读license inventory、release-time NOTICE/SPDX SBOM/source-bundle规则、适用source offer政策、
   public-header exact-allowlist Gate，并让每个分发path机械解析到exact license/branch/owner/source/authority/version-range；`reuse`当前不可用，
@@ -178,8 +179,9 @@ receipt。以上只规定closure顺序；只有维护者明确授权后才stage�
 
 ## Scaffold与供应链
 
-- OVMF-specific peer-version职责及Receipt V1第一阶段五项长期边界已经确认。许可证lane只补齐两个平行artifact的最小取得身份、artifact hash、license/NOTICE、
-  profile选择和非复现限制；当前202502 blob未通过bit-for-bit来源复验，不能替换为某次path-dependent本地输出或宣称`source-derived`。
+- OVMF-specific peer-version职责及Receipt V1第一阶段五项长期边界已经确认。两个平行artifact的最小取得身份、artifact hash、license file ownership、profile选择和
+  非复现限制已结构化并由现有checker验证；当前202502 blob未通过bit-for-bit来源复验，不能替换为某次path-dependent本地输出或宣称`source-derived`。许可证lane
+  剩余OVMF工作是bounded artifact-license coverage、NOTICE completeness及相应逐path L2 projection。
 - 许可证退出后、任何public release或新增firmware profile promotion前，先完成最小peer-selection清理：actual consumer显式选择exact版本，删除role authority解释、
   runtime-to-release fallback和host dead selection。该清理不要求Receipt V1、linked inventory或reproducibility framework。
 - Receipt V1第二阶段精确编码、typed build evidence、双workspace复现和release witness继续后置；只有更强正式发行claim、供应链事件或真实consumer满足roadmap触发条件时，

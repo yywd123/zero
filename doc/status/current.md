@@ -94,6 +94,9 @@
 - OVMF peer-version contract已确认，但实现仍是旧`check-third-party-receipts`通用schema和baseline/forward role。当前PASS不能解释为新contract
   已实施。删除role authority解释、runtime-to-release fallback和host dead selection属于独立的最小peer-selection清理：不阻塞许可证L1-L4，但阻塞后续public release
   和新增firmware profile promotion。只有更强provenance恢复触发条件成立并重新确认后，才进一步原子换代为OVMF-specific Receipt V1 checker/schema。
+- 两个现有OVMF receipt已用OVMF-only `distribution`table固定`binary-origin-unverified`、`source_derived = false`、`reproducible = false`及artifact-license/NOTICE
+  coverage incomplete；现有checker拒绝相反claim，并要求`licenses/`下每个file恰由一个component或notice record拥有。该闭合只消除来源和license file ownership歧义，
+  不证明bounded artifact-license coverage或NOTICE completeness。
 - 2026-08-26至27使用官方`edk2-stable202502` commit archive和构建所需submodule源码执行两处独立RELEASE X64/4 MiB构建；仓库artifact hash为
   `14a5ce424e365ff0601a4e8fdfedc3a571ca553fafd58f874b283ee4fe35f458`，两处本地输出分别为
   `5ab91cd276ab093c67d90c73eb21a66d1b1f399ed8a0ef4258b788a40a6ef556`和
@@ -120,7 +123,7 @@
   base非当前HEAD祖先、untracked、unstaged divergence、隐藏index flags、replace refs及起止HEAD/base/index变化，当前639路径已形成持久Git审计锚点。
   该inventory当前主要证明path/class/identity封闭，尚未为每个分发path机械投影exact license expression、选择branch、NOTICE owner、authority evidence和历史
   version range；`record-specific`及fallback evidence仍是L2需要消除或展开的缺口。
-  该事实不等于L1 provenance closure完成；OVMF逐版本最小取得身份、license/NOTICE、实际选择、bounded artifact-license coverage justification和其他剩余来源证据
+  该事实不等于L1 provenance closure完成；OVMF逐版本bounded artifact-license coverage justification、NOTICE completeness和其他剩余来源证据
   闭合前仍不得进入L2/L3，
   但bit-for-bit复现、hermetic action trace、预生成source archive和完整Distribution Release Manifest不在该停止条件内；
   L2-L4也尚未完成，当前文件不得按目标分类猜测重标。

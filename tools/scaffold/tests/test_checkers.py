@@ -424,6 +424,128 @@ class ThirdPartyReceiptTests(unittest.TestCase):
             self.assertEqual(result.status, "FAIL")
             self.assertIn("declared license hash differs", str(result.observed))
 
+    def test_receipt_rejects_undeclared_license_directory_file(self) -> None:
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            self._package(
+                root,
+                digest="c7c5c1d70c5dec4416ab6158afd0b223ef40c29b1dc1f97ed9428b94d4cadb1c",
+            )
+            (root / "third-party/component/version/licenses/ORPHAN.txt").write_text(
+                "orphan\n", encoding="utf-8")
+            result = run("check-third-party-receipts", CheckContext(root, 60))
+            self.assertEqual(result.status, "FAIL")
+            self.assertIn("license directory file is not declared", str(result.observed))
+
+    def test_receipt_rejects_license_directory_symlinks(self) -> None:
+        cases = {
+            "file-alias": ("LICENSE.txt", False),
+            "directory-alias": (".", True),
+            "escape": ("../../artifact.bin", False),
+            "dangling": ("missing.txt", False),
+        }
+        for name, (target, target_is_directory) in cases.items():
+            with self.subTest(name=name), tempfile.TemporaryDirectory() as directory:
+                root = Path(directory)
+                self._package(
+                    root,
+                    digest="c7c5c1d70c5dec4416ab6158afd0b223ef40c29b1dc1f97ed9428b94d4cadb1c",
+                )
+                (root / f"third-party/component/version/licenses/{name}").symlink_to(
+                    target, target_is_directory=target_is_directory)
+                result = run("check-third-party-receipts", CheckContext(root, 60))
+                self.assertEqual(result.status, "FAIL")
+                self.assertIn("license directory contains a symlink", str(result.observed))
+
+    def test_receipt_rejects_license_root_symlinks(self) -> None:
+        for target_scope in ("package", "external"):
+            with self.subTest(target_scope=target_scope), \
+                    tempfile.TemporaryDirectory() as directory:
+                root = Path(directory)
+                self._package(
+                    root,
+                    digest="c7c5c1d70c5dec4416ab6158afd0b223ef40c29b1dc1f97ed9428b94d4cadb1c",
+                )
+                package = root / "third-party/component/version"
+                license_root = package / "licenses"
+                target = (package / "real-licenses") if target_scope == "package" \
+                    else (root / "external-licenses")
+                license_root.rename(target)
+                license_root.symlink_to(target, target_is_directory=True)
+                result = run("check-third-party-receipts", CheckContext(root, 60))
+                self.assertEqual(result.status, "FAIL")
+                self.assertIn("licenses directory must not be a symlink",
+                              str(result.observed))
+
+    def test_receipt_rejects_declared_file_through_symlink_ancestor(self) -> None:
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            self._package(
+                root,
+                digest="c7c5c1d70c5dec4416ab6158afd0b223ef40c29b1dc1f97ed9428b94d4cadb1c",
+            )
+            package = root / "third-party/component/version"
+            external = package / "real-licenses"
+            external.mkdir()
+            (package / "licenses/LICENSE.txt").rename(external / "LICENSE.txt")
+            (package / "licenses/nested").symlink_to(external, target_is_directory=True)
+            receipt = package / "receipt.toml"
+            receipt.write_text(receipt.read_text(encoding="utf-8").replace(
+                'licenses/LICENSE.txt', 'licenses/nested/LICENSE.txt'), encoding="utf-8")
+            result = run("check-third-party-receipts", CheckContext(root, 60))
+            self.assertEqual(result.status, "FAIL")
+            self.assertIn("license directory contains a symlink", str(result.observed))
+
+    def test_receipt_rejects_license_path_outside_bundle(self) -> None:
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            self._package(
+                root,
+                digest="c7c5c1d70c5dec4416ab6158afd0b223ef40c29b1dc1f97ed9428b94d4cadb1c",
+            )
+            receipt = root / "third-party/component/version/receipt.toml"
+            receipt.write_text(receipt.read_text(encoding="utf-8").replace(
+                'files = ["licenses/LICENSE.txt"]', 'files = ["artifact.bin"]').replace(
+                'sha256 = ["c0c56958ef8be5c1979366896b7e0c7206949a5aa2b23f51429c7f56b10990d3"]',
+                'sha256 = ["c7c5c1d70c5dec4416ab6158afd0b223ef40c29b1dc1f97ed9428b94d4cadb1c"]'),
+                encoding="utf-8")
+            result = run("check-third-party-receipts", CheckContext(root, 60))
+            self.assertEqual(result.status, "FAIL")
+            self.assertIn("license path must be canonical under licenses/", str(result.observed))
+
+    def test_receipt_rejects_artifact_license_role_overlap(self) -> None:
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            self._package(
+                root,
+                digest="c7c5c1d70c5dec4416ab6158afd0b223ef40c29b1dc1f97ed9428b94d4cadb1c",
+            )
+            receipt = root / "third-party/component/version/receipt.toml"
+            receipt.write_text(receipt.read_text(encoding="utf-8").replace(
+                'path = "artifact.bin"', 'path = "licenses/LICENSE.txt"').replace(
+                'sha256 = "c7c5c1d70c5dec4416ab6158afd0b223ef40c29b1dc1f97ed9428b94d4cadb1c"',
+                'sha256 = "c0c56958ef8be5c1979366896b7e0c7206949a5aa2b23f51429c7f56b10990d3"'),
+                encoding="utf-8")
+            result = run("check-third-party-receipts", CheckContext(root, 60))
+            self.assertEqual(result.status, "FAIL")
+            self.assertIn("artifact and license roles overlap", str(result.observed))
+
+    def test_receipt_rejects_component_notice_file_overlap(self) -> None:
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            self._package(
+                root,
+                digest="c7c5c1d70c5dec4416ab6158afd0b223ef40c29b1dc1f97ed9428b94d4cadb1c",
+            )
+            receipt = root / "third-party/component/version/receipt.toml"
+            receipt.write_text(receipt.read_text(encoding="utf-8") +
+                'duplicate = { source = "NOTICE", file = "licenses/LICENSE.txt", '
+                'sha256 = "c0c56958ef8be5c1979366896b7e0c7206949a5aa2b23f51429c7f56b10990d3" }\n',
+                encoding="utf-8")
+            result = run("check-third-party-receipts", CheckContext(root, 60))
+            self.assertEqual(result.status, "FAIL")
+            self.assertIn("license file has multiple owners", str(result.observed))
+
     def test_receipt_rejects_unknown_schema_key(self) -> None:
         with tempfile.TemporaryDirectory() as directory:
             root = Path(directory)
@@ -508,7 +630,7 @@ class ThirdPartyReceiptTests(unittest.TestCase):
             self.assertEqual(result.status, "FAIL")
             self.assertIn("evidence_grade", str(result.observed))
 
-    def _run_scaffold_mutation(self, mutation) -> object:
+    def _run_scaffold_mutation(self, mutation):
         root = Path(".").resolve()
         scaffold = (root / "scaffold.toml").resolve()
         original_read_text = Path.read_text
@@ -519,6 +641,87 @@ class ThirdPartyReceiptTests(unittest.TestCase):
 
         with mock.patch.object(Path, "read_text", read_text):
             return run("check-third-party-receipts", CheckContext(root, 60))
+
+    def _run_ovmf_receipt_mutation(self, mutation):
+        root = Path(".").resolve()
+        ovmf_root = (root / "third-party/ovmf").resolve()
+        original_read_text = Path.read_text
+
+        def read_text(path, *args, **kwargs):
+            text = original_read_text(path, *args, **kwargs)
+            resolved = path.resolve()
+            if resolved.name == "receipt.toml" and resolved.is_relative_to(ovmf_root):
+                return mutation(text)
+            return text
+
+        with mock.patch.object(Path, "read_text", read_text):
+            return run("check-third-party-receipts", CheckContext(root, 60))
+
+    def test_ovmf_receipt_requires_distribution_limitations(self) -> None:
+        result = self._run_ovmf_receipt_mutation(
+            lambda text: text.replace("[distribution]\n", "[removed-distribution]\n"))
+        self.assertEqual(result.status, "FAIL")
+        self.assertIn("OVMF distribution table has invalid fields", str(result.observed))
+
+    def test_ovmf_scope_is_derived_from_canonical_path(self) -> None:
+        result = self._run_ovmf_receipt_mutation(
+            lambda text: text.replace('name = "edk2-ovmf"', 'name = "renamed-firmware"')
+                .replace("[distribution]\n", "[removed-distribution]\n"))
+        self.assertEqual(result.status, "FAIL")
+        self.assertIn("receipt under third-party/ovmf must be named edk2-ovmf",
+                      str(result.observed))
+        self.assertIn("OVMF distribution table has invalid fields", str(result.observed))
+
+    def test_ovmf_receipt_rejects_reproducibility_claim(self) -> None:
+        result = self._run_ovmf_receipt_mutation(
+            lambda text: text.replace("reproducible = false", "reproducible = true"))
+        self.assertEqual(result.status, "FAIL")
+        self.assertIn("OVMF reproducibility claim must remain false", str(result.observed))
+
+    def test_ovmf_receipt_rejects_source_derived_claim(self) -> None:
+        result = self._run_ovmf_receipt_mutation(
+            lambda text: text.replace("source_derived = false", "source_derived = true"))
+        self.assertEqual(result.status, "FAIL")
+        self.assertIn("OVMF source-derived claim must remain false", str(result.observed))
+
+    def test_ovmf_receipt_rejects_invalid_distribution_fields(self) -> None:
+        cases = (
+            ("artifact_origin = \"binary-origin-unverified\"",
+             "artifact_origin = \"source-derived\"", "artifact origin"),
+            ("artifact_license_coverage = \"incomplete\"",
+             "artifact_license_coverage = \"complete\"", "artifact license coverage"),
+            ("notice_coverage = \"incomplete\"",
+             "notice_coverage = \"complete\"", "NOTICE coverage"),
+            ("limitation = \"", "limitation = \"\" # ", "distribution limitation"),
+        )
+        for old, new, reason in cases:
+            with self.subTest(reason=reason):
+                result = self._run_ovmf_receipt_mutation(
+                    lambda text, old=old, new=new: text.replace(old, new))
+                self.assertEqual(result.status, "FAIL")
+                self.assertIn(reason, str(result.observed))
+
+    def test_ovmf_receipt_rejects_unknown_distribution_field(self) -> None:
+        result = self._run_ovmf_receipt_mutation(
+            lambda text: text.replace("[distribution]\n",
+                                      "[distribution]\nunknown = true\n"))
+        self.assertEqual(result.status, "FAIL")
+        self.assertIn("OVMF distribution table has invalid fields", str(result.observed))
+
+    def test_non_ovmf_receipt_rejects_distribution_table(self) -> None:
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            self._package(
+                root,
+                digest="c7c5c1d70c5dec4416ab6158afd0b223ef40c29b1dc1f97ed9428b94d4cadb1c",
+            )
+            receipt = root / "third-party/component/version/receipt.toml"
+            receipt.write_text(receipt.read_text(encoding="utf-8") +
+                '[distribution]\nartifact_origin = "binary-origin-unverified"\n',
+                encoding="utf-8")
+            result = run("check-third-party-receipts", CheckContext(root, 60))
+            self.assertEqual(result.status, "FAIL")
+            self.assertIn("distribution table is only supported for OVMF", str(result.observed))
 
     def test_receipt_rejects_forward_release_override(self) -> None:
         result = self._run_scaffold_mutation(lambda text: text.replace(
