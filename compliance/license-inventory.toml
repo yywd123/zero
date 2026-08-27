@@ -15,7 +15,7 @@ build_distribution_role = "project source, documentation, configuration, tests, 
 relicense_authority = "maintainer declaration recorded on 2026-08-26"
 evidence = "doc/engineering/license-migration.md L0 confirmation"
 supporting_paths = ["doc/engineering/license-migration.md"]
-supporting_digest = "71e93faf76df075a4db2b899ac47e55cd96a06bcb8c49dfc3c065b345541a59a"
+supporting_digest = "cd5f41b0d368f1fecfb5caa6bfb44ec49f356230785f6e4844c12032e559681a"
 
 [evidence.zero-public]
 git_origin = "Zero repository history through the L1 audit anchor"
@@ -28,7 +28,7 @@ build_distribution_role = "Kernel ABI public contract"
 relicense_authority = "not applicable; remains MIT"
 evidence = "doc/engineering/license-migration.md L0 confirmation"
 supporting_paths = ["doc/engineering/license-migration.md"]
-supporting_digest = "71e93faf76df075a4db2b899ac47e55cd96a06bcb8c49dfc3c065b345541a59a"
+supporting_digest = "cd5f41b0d368f1fecfb5caa6bfb44ec49f356230785f6e4844c12032e559681a"
 
 [evidence.compliance-metadata]
 git_origin = "Zero repository or declared external artifact metadata"
@@ -41,7 +41,7 @@ build_distribution_role = "license, provenance, receipt, or submodule metadata"
 relicense_authority = "not inferred from metadata classification"
 evidence = "doc/engineering/license-migration.md file-class audit"
 supporting_paths = ["doc/engineering/license-migration.md", "LICENSE", ".gitmodules"]
-supporting_digest = "f3074969dd5c40447038ed09881e3e3ab79cde9e9fdbdd44fb137fee11bfcab4"
+supporting_digest = "785ea0f119c51b1a3ee425da121fd8e1e86a16bf65a8d09d2e0fea9de594f2da"
 
 [evidence.musl]
 git_origin = "musl upstream commit f21a96538f78fa8e2040831b4209b35f2fb581da"
@@ -54,7 +54,7 @@ build_distribution_role = "third-party ELF definitions"
 relicense_authority = "not applicable; upstream license preserved"
 evidence = "doc/engineering/license-migration.md L0 confirmation"
 supporting_paths = ["include/third-party/musl/COPYRIGHT", "doc/engineering/license-migration.md"]
-supporting_digest = "c336e68238a88abca677fb685cb4f651bab1b88c5265387952e79469b4c3e68d"
+supporting_digest = "011d796e3df45d1af49846db7681ad40cb39cbe3a7879a6fef994811a4e6d2ae"
 
 [evidence.nanoprintf]
 git_origin = "nanoprintf upstream commit 2e5ce699db2e4109c215a33885e104cb4d6c3ea1"
@@ -67,7 +67,7 @@ build_distribution_role = "third-party formatting implementation"
 relicense_authority = "not applicable; selected upstream 0BSD option preserved"
 evidence = "doc/engineering/license-migration.md L0 confirmation"
 supporting_paths = ["include/third-party/nanoprintf.h", "doc/engineering/license-migration.md"]
-supporting_digest = "1b2da7c814d762e90ee90a294f665771419cae5240e2c0ad1cc3cfe5313c9ef1"
+supporting_digest = "3c619d51398da76ccc956ed8df1c8624aa8984f7c5bcbc17b22df5e24ea487bc"
 
 [evidence.uacpi]
 git_origin = "uACPI submodule commit 9c9b26d6291a1cdd9014cc5bb6b03e596697cbfd"
@@ -80,7 +80,7 @@ build_distribution_role = "third-party ACPI production implementation; nested AC
 relicense_authority = "not applicable; upstream license preserved"
 evidence = "src/third-party/uacpi/LICENSE"
 supporting_paths = ["src/third-party/uacpi/LICENSE", ".gitmodules", "doc/engineering/license-migration.md"]
-supporting_digest = "0c3a21d97e1ac19f2a04bcc2c79e69373344012a46d04f8549c6c793c4ea9ab2"
+supporting_digest = "98da2c17ac2d38513af200205c3e81dc114302303a06fb6723816ad7b0776a49"
 
 [evidence.ovmf-202502]
 git_origin = "edk2-stable202502 external OVMF artifact candidate"
@@ -91,7 +91,7 @@ source_identity = "third-party/ovmf/edk2-stable202502/receipt.toml"
 local_modification = "external binary and collected upstream license texts"
 build_distribution_role = "peer-version firmware artifact candidate"
 relicense_authority = "not applicable; upstream terms preserved"
-evidence = "OVMF receipt remains audit-incomplete until L2 closure"
+evidence = "OVMF minimal distribution facts remain subject to L2 license and notice closure; reproducibility is deferred"
 supporting_paths = ["third-party/ovmf/edk2-stable202502/receipt.toml"]
 supporting_digest = "74f48c5d116e47930a78a1832079f74d356c53751dc6ddbcdf6b8c36b90257cd"
 
@@ -104,7 +104,7 @@ source_identity = "third-party/ovmf/edk2-stable202608/receipt.toml"
 local_modification = "external binary and collected upstream license texts"
 build_distribution_role = "peer-version firmware artifact candidate"
 relicense_authority = "not applicable; upstream terms preserved"
-evidence = "OVMF receipt remains audit-incomplete until L2 closure"
+evidence = "OVMF minimal distribution facts remain subject to L2 license and notice closure; reproducibility is deferred"
 supporting_paths = ["third-party/ovmf/edk2-stable202608/receipt.toml"]
 supporting_digest = "8570eec224aabd24b36910e148fa1e7f4f99736a8f8c1b9f79b7a348602280b8"
 
@@ -119,7 +119,7 @@ build_distribution_role = "retired snapshot or derived artifact"
 relicense_authority = "not inferred; deletion prevents current distribution"
 evidence = "doc/status/current_todo.md audit-anchor deletion rule"
 supporting_paths = ["doc/status/current_todo.md"]
-supporting_digest = "fb52745bef691b5c0b94f79885cdf7a7cecfb3bcac958cfc8a22fb54dfe5930d"
+supporting_digest = "1e8820fc9edaa28cdd1bbc18ce6fd34fd205530c1ff80b6bab26af6a399ad9ed"
 
 [evidence.retired-project]
 git_origin = "historical Zero paths retained only through the immutable deletion base commit"
@@ -132,7 +132,7 @@ build_distribution_role = "none; retained only as an audit tombstone"
 relicense_authority = "not inferred; deletion prevents current distribution"
 evidence = "doc/engineering/license-migration.md retired-path closure"
 supporting_paths = ["doc/engineering/license-migration.md", "doc/status/current_todo.md"]
-supporting_digest = "ca33d22ff46dc6974d968b1b5f6fec46a54b4afc447a9bbb8dd1afef7e363b35"
+supporting_digest = "8481d55731abcedf0137e0653844a087359bef771a29db4b2f9730159c4e4955"
 
 [[rules]]
 id = "zero-mit-public"

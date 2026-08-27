@@ -8,7 +8,8 @@
 1. 冻结许可证审计输入：全部被tracked源码、配置、测试或artifact声明引用的内容必须进入tracked closure，或先删除对应引用。该审计锚点允许
    临时不可完整构建，但不得称为clean checkpoint、milestone、Release证据或稳定基线。
 2. 按已确认KARCH-012边界完成许可证L0-L3。L3前只阻塞于法律授权、全部tracked file provenance/classification、MIT exact allowlist及传递
-   realpath closure、实际分发第三方/OVMF来源、NOTICE/SBOM/source archive等许可证切换必需证据。
+   realpath closure、实际分发第三方/OVMF最小来源与license/NOTICE事实、OVMF bounded artifact-license coverage、逐path机器可读license projection及release-time
+   NOTICE/SBOM/source-bundle规则。
 3. 完成许可证L4最小验证和fresh-context provenance复审；不把Paging/PAT、一般semantic checker、完整milestone或无关文档重构加入退出条件。
 4. 许可证退出后先完成KARCH-013两阶段确认、独立复审和最终落盘，再恢复被推迟的实验基线技术包与clean checkpoint。
 5. clean checkpoint闭合后只解锁Semantic Verification：取得维护者确认，冻结tool dependency与首个Clang包，依次闭合`SVF-1`和首条required rule。
@@ -31,9 +32,12 @@
 2. 对全部tracked file和实际分发输入完成唯一provenance/license分类；tracked配置或源码不得继续依赖审计外untracked内容。
 3. 对`include/zero/**`建立精确allowlist和规范化后的传递realpath closure检查，拒绝`..`、绝对路径、symlink或间接include逃出MIT域。
    C23/C++17/assembler矩阵、配对compiler identity及通用AST semantic checker可推迟，但L3前至少必须证明MIT域不传递消费GPL/private header。
-4. 若L3 closure分发任一OVMF artifact，则确认OVMF-specific来源/receipt契约并绑定实际bytes、来源、许可证和profile；不分发的artifact必须
-   从配置、manifest和source archive中移除，不能仅因存在于untracked目录而忽略。
-5. 完成L0-L2要求的重许可授权、第三方归属、NOTICE、SBOM和deterministic source archive输入，才允许执行原子L3切换。
+4. 若L3 closure分发任一OVMF artifact，则逐版本绑定实际bytes/hash、upstream/tag/commit或取得identity、许可证/NOTICE、已知source范围、profile选择及
+   `binary-origin-unverified`等限制，并从exact build configuration、DSC/FDF/module清单及已知prebuilt/bundled input证明license component集合是actual binary的
+   bounded超集；无法证明时停止或移除blob。不分发的artifact必须
+   从配置、manifest和release source-bundle规则中移除，不能仅因存在于untracked目录而忽略。
+5. 完成L0-L2要求的重许可授权、第三方归属、license/NOTICE材料、逐path机器可读inventory及release-time NOTICE/SBOM/source-bundle generator/checker规则，
+   才允许执行原子L3切换。Bit-for-bit OVMF复现、完整Receipt V1和Distribution Release Manifest不是L3前置条件。
 
 当前工作树的审计锚点选择如下；这里只确定必须审计和追踪的输入，不确认其技术契约或许可证结论：
 
@@ -41,7 +45,8 @@
   删除引用会扩大为canonical base ABI owner迁移。
 - 纳入`unittests/early_pagetable_test.c`。Tracked `unittests/main.c`已注册并调用其符号；纳入锚点不表示Paging/PAT候选已确认，相关行为和反例仍整体后置。
 - 若保留当前default/verification profile，则分别完整纳入`third-party/ovmf/edk2-stable202502/**`和
-  `third-party/ovmf/edk2-stable202608/**`的artifact、receipt、license与notice closure；不能只追踪固件blob或receipt之一。
+  `third-party/ovmf/edk2-stable202608/**`的artifact、receipt、license与notice closure；不能只追踪固件blob或receipt之一。Receipt可明确保存非复现限制，
+  不要求许可证lane先证明exact linked inventory或hermetic build。
 - 纳入已被tracked导航、decision register、status或authority转交文本引用的当前候选/归档文档；不准备保留的文档必须先删除全部tracked引用，
   不能以untracked状态规避L1分类。
 - 其余non-ignored untracked文件也必须逐项选择纳入或删除。Scaffold repository `content_identity`会哈希`git ls-files --others --exclude-standard`
@@ -74,14 +79,15 @@ receipt。以上只规定closure顺序；只有维护者明确授权后才stage�
   count/digest及第三方/gitlink/derived/binary/retired index
   identity拒绝新增、删除、overlap、来源变化和fallback静默吸收，
   当前分类计数为557/8/35/19/4/7/9（最后一项为`RETIRED_NOT_DISTRIBUTED`）。活跃非OVMF树已确认没有tracked binary、image、archive或独立fixture；
-  uACPI nested ACPICA CI archive明确排除在Zero production source archive之外。OVMF 202502官方源码两处独立构建不能重建仓库artifact，且不同workspace
-  产生不同输出；Receipt V1第一阶段职责已确认，下一停止点是补齐并确认第二阶段精确schema、workspace及完整tool/action identity，再完成逐artifact provenance和L2闭包。
+  uACPI nested ACPICA CI archive明确排除在Zero release source bundle之外。OVMF 202502官方源码两处独立构建不能重建仓库artifact，且不同workspace
+  产生不同输出；该结果现在只阻塞reproducibility/`source-derived` claim。Receipt V1第一阶段职责保留为长期边界，第二阶段整体延后；当前下一停止点是闭合
+  两个OVMF版本的最小取得身份、license/NOTICE、选择和限制记录，再完成其余L2法律材料与generator/checker规则。
   Git author identity不能单独证明重许可权。初始anchor已持久化为commit `b5ced33`，显式base修复位于`e2528b0`。
-- L2闭包：准备license texts、实际NOTICE、SPDX SBOM、deterministic source archive、适用的附加source offer、public-header exact-allowlist Gate和
-  third-party attribution；`reuse`当前不可用，
+- L2闭包：准备license texts、根/third-party attribution、机器可读license inventory、release-time NOTICE/SPDX SBOM/source-bundle规则、适用source offer政策、
+  public-header exact-allowlist Gate，并让每个分发path机械解析到exact license/branch/owner/source/authority/version-range；`reuse`当前不可用，
   若采用必须先冻结tool version/取得方式/identity，否则使用范围更小且有反例的repository checker。
-- L3切换：根notice、`LICENSES/`、SPDX/annotation、MIT allowlist、third-party保留、实际NOTICE/SBOM/source archive及适用附加source offer、
-  distribution/status和release metadata在一个repository-visible closure中同步，不提交中间不一致状态。
+- L3切换：根notice、`LICENSES/`、SPDX/annotation、MIT allowlist、third-party保留、OVMF最小分发记录、机器可读inventory、release-time合规规则、
+  distribution/status和checker配置在一个repository-visible closure中同步，不提交中间不一致状态，不预生成尚未发布package的NOTICE/SBOM/source bundle。
 - L4验证：repository/public-header/third-party/artifact Gate、GCC/Clang host及fresh-context provenance/release复审全部闭合；未运行QEMU不写成PASS。
 
 停止条件：任一文件copyright、重许可授权、来源、license compatibility、NOTICE/source offer或public-header closure无法证明时停止并请求维护者/法律审查，
@@ -172,12 +178,15 @@ receipt。以上只规定closure顺序；只有维护者明确授权后才stage�
 
 ## Scaffold与供应链
 
-- OVMF-specific peer-version职责及Receipt V1第一阶段五项边界已经确认；下一步先补齐并确认`doc/roadmap/distribution.md`中的第二阶段精确编码、typed evidence和
-  identity测试向量，再将平行artifact、无role receipt、
-  license bundle、checker/schema、显式profile/release选择、release fail-closed consumer及全部路径引用形成一个原子Git commit closure。当前202502 blob未通过
-  bit-for-bit来源复验，不能仅替换为某次path-dependent本地输出后提升coverage。
-- uACPI、musl、nanoprintf或其他第三方consumer进入构建/发行闭包前，分别建立与其artifact、源码取得、许可证和验证owner匹配的typed
-  receipt/checker；不得直接套用OVMF schema。SBOM/NOTICE按实际发行闭包统一聚合，但不要求先建立通用receipt schema。
+- OVMF-specific peer-version职责及Receipt V1第一阶段五项长期边界已经确认。许可证lane只补齐两个平行artifact的最小取得身份、artifact hash、license/NOTICE、
+  profile选择和非复现限制；当前202502 blob未通过bit-for-bit来源复验，不能替换为某次path-dependent本地输出或宣称`source-derived`。
+- 许可证退出后、任何public release或新增firmware profile promotion前，先完成最小peer-selection清理：actual consumer显式选择exact版本，删除role authority解释、
+  runtime-to-release fallback和host dead selection。该清理不要求Receipt V1、linked inventory或reproducibility framework。
+- Receipt V1第二阶段精确编码、typed build evidence、双workspace复现和release witness继续后置；只有更强正式发行claim、供应链事件或真实consumer满足roadmap触发条件时，
+  才恢复完整receipt/checker原子换代。
+- uACPI、musl、nanoprintf或其他第三方consumer在新增/升级并准备作出`source-derived`、reproducibility或正式KARCH-012 release claim前，才分别建立与其artifact、
+  源码取得、许可证和验证owner匹配的typed receipt/checker；不得直接套用OVMF schema。许可证lane只要求exact来源、license/NOTICE、patch、分发限制和逐path inventory，
+  不要求先建立逐组件receipt framework或通用receipt schema。
 - 完整绑定BuildResult、RunSpec、ArtifactSet、oracle和receipt identity；同一profile的compiler/mode结果不得通过latest convenience文件错误复用。
 - 先确认统一transaction result schema，再迁移BuildResult的`conditions/evidence/identity`和typed `ERROR/TIMEOUT`；确认前保持
   `scaffold.build-result.v1`事实描述，不让文档提前宣称已实现。

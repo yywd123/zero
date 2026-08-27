@@ -92,16 +92,18 @@
 - `third-party/ovmf/`中的两个平行artifact、receipt及license bundle已经进入当前Git闭包；现有receipt仍携带baseline/forward旧role，
   `scaffold.toml` default选择202502并另有202608验证profile。既有本地QEMU观测只属于未绑定支持性证据，不是release证据。
 - OVMF peer-version contract已确认，但实现仍是旧`check-third-party-receipts`通用schema和baseline/forward role。当前PASS不能解释为新contract
-  已实施；仍须原子换代为`check-ovmf-receipts`和`zero.ovmf-receipt.v1`，删除artifact role，并由default/profile/Distribution Manifest显式选择。
+  已实施。删除role authority解释、runtime-to-release fallback和host dead selection属于独立的最小peer-selection清理：不阻塞许可证L1-L4，但阻塞后续public release
+  和新增firmware profile promotion。只有更强provenance恢复触发条件成立并重新确认后，才进一步原子换代为OVMF-specific Receipt V1 checker/schema。
 - 2026-08-26至27使用官方`edk2-stable202502` commit archive和构建所需submodule源码执行两处独立RELEASE X64/4 MiB构建；仓库artifact hash为
   `14a5ce424e365ff0601a4e8fdfedc3a571ca553fafd58f874b283ee4fe35f458`，两处本地输出分别为
   `5ab91cd276ab093c67d90c73eb21a66d1b1f399ed8a0ef4258b788a40a6ef556`和
   `6853ad4dd6e27cec4157c0ddad847761cad6da109e286ceb2e06b9b64574d355`。未持久化本地观测显示同一路径`cleanall`后重建保持后者不变；两处workspace输出不同，
   且都不能重建仓库artifact。当前receipt未固定Binutils、完整GCC package/LTO、BaseTools executable及workspace identity，这些tool closure缺口尚未通过
-  受控矩阵逐项归因。因此202502只能保持provenance/reproducibility incomplete；不得选择任一本地输出替换blob后宣称L1或release闭合。
+  受控矩阵逐项归因。因此202502只能保持reproducibility及`source-derived` claim incomplete；不得选择任一本地输出替换blob后提升该claim。该事实继续作为
+  来源限制记录，但不再单独阻塞repository许可证切换，只阻塞bit-for-bit复现和更强正式发行声明。
 - `zero.ovmf-receipt.v1`的canonical owner、candidate/release snapshot、evidence依赖和identity形状已在`doc/roadmap/distribution.md`形成
-  `PROPOSED`候选；维护者已于2026-08-27确认第一阶段五项职责和失败边界，依赖typed evidence schema、精确projection和测试向量仍待第二阶段补齐并确认，
-  第二阶段确认前不得实现该schema identity或旧checker原子换代。
+  长期候选；维护者已于2026-08-27确认第一阶段五项职责和失败边界，随后明确将第二阶段typed evidence、tool/action closure、双workspace复现和release witness
+  整体延后。恢复条件是实际更强claim或真实consumer证明需要，许可证lane不得实现该schema identity或把它作为L2-L4 blocker。
 - Required `check-public-headers`当前仍按原始include字符串判断domain、从compiler basename选择ambient C++ driver，且subprocess未共享
   单一checker budget；当前PASS不能证明规范化路径隔离、配对tool identity或timeout终态。
 - `scaffold.build-result.v1`当前只发布`PASS/FAIL`并使用`validations`字段，validation timeout折叠为`FAIL`；统一transaction result schema及
@@ -116,8 +118,11 @@
   `9c5cdf8c49f4491867babbf121d9b2bce82a58af0c9d54808d712a798c18a846`。第三方、derived和binary规则另绑定当前内容或Git object identity。
   当前policy已选择`index-anchor`，以显式`deletion_base_commit`保留30个删除历史object，并按index object重冻结当前identity；checker拒绝
   base非当前HEAD祖先、untracked、unstaged divergence、隐藏index flags、replace refs及起止HEAD/base/index变化，当前639路径已形成持久Git审计锚点。
-  该事实不等于L1 provenance closure完成；OVMF/source/archive等剩余来源证据闭合前
-  仍不得进入L2/L3；
+  该inventory当前主要证明path/class/identity封闭，尚未为每个分发path机械投影exact license expression、选择branch、NOTICE owner、authority evidence和历史
+  version range；`record-specific`及fallback evidence仍是L2需要消除或展开的缺口。
+  该事实不等于L1 provenance closure完成；OVMF逐版本最小取得身份、license/NOTICE、实际选择、bounded artifact-license coverage justification和其他剩余来源证据
+  闭合前仍不得进入L2/L3，
+  但bit-for-bit复现、hermetic action trace、预生成source archive和完整Distribution Release Manifest不在该停止条件内；
   L2-L4也尚未完成，当前文件不得按目标分类猜测重标。
 
 ## 当前架构偏差

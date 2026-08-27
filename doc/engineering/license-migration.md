@@ -10,7 +10,7 @@
 
 本事务只由`doc/status/current_todo.md`按当前唯一顺序激活，不在本文复制前后lane。激活后、许可证事务闭合前只允许：
 
-- 许可证/provenance审计、目录分类、NOTICE/SBOM/source-archive设计、checker及迁移验证；
+- 许可证/provenance审计、目录分类、release-time NOTICE/SBOM/source-bundle规则、checker及迁移验证；
 - 修复阻断许可证审计或保持现有构建/Gate成立的最小缺陷。
 
 不得借许可证工作混入ABI、状态机、driver、hardware authority、semantic analyzer或新userspace service实现。
@@ -22,7 +22,8 @@
   非Git输入或重许可授权。
 - `src/third-party/uacpi`是Git submodule，当前commit为`9c9b26d6291a1cdd9014cc5bb6b03e596697cbfd`，上游LICENSE为MIT。
 - `include/third-party/musl/elf.h`附带musl MIT `COPYRIGHT`；`nanoprintf`声明`0BSD OR Unlicense`，迁移时必须显式选择实际分发选项并保留原文。
-- `third-party/ovmf/`包含两个平行artifact与receipt候选；default/profile/release选择不改变artifact等级，许可证闭包仍需按OVMF-specific contract逐版本复核。
+- `third-party/ovmf/`包含两个平行artifact与receipt；default/profile/release选择不改变artifact等级，许可证闭包仍须逐版本复核最小来源、artifact hash、
+  license/NOTICE和实际选择。Bit-for-bit复现和完整Receipt V1供应链contract属于后续claim强化，不是本许可证事务前置条件。
 - 当前项目自有源码/文档没有系统化SPDX覆盖，本机也没有`reuse`命令。工具缺失不得静默跳过；若采用REUSE，必须冻结受控版本、取得方式和
   tool identity，或实现范围更小且有反例的repository checker。
 
@@ -104,11 +105,12 @@ include/zero/experimental/device.h
 
   该集合不建立stable ABI、独立升级或兼容义务；其他header必须另行逐文件确认。
 - uACPI commit `9c9b26d6291a1cdd9014cc5bb6b03e596697cbfd`和musl `elf.h`来源commit
-  `f21a96538f78fa8e2040831b4209b35f2fb581da`按上游MIT分类，保留原copyright/license并进入source archive、NOTICE/SBOM和binary provenance。
+  `f21a96538f78fa8e2040831b4209b35f2fb581da`按上游MIT分类，保留原copyright/license并进入实际release source bundle、NOTICE/SBOM和binary provenance。
 - nanoprintf按上游commit `2e5ce699db2e4109c215a33885e104cb4d6c3ea1`及`0BSD`分发；本地`NPF_FORCE_INLINE`到`NPF_NOINLINE`
   变化记录为Zero local patch，并保留0BSD原文。
-- OVMF采用已确认peer-version contract：所有版本平行，202502仅为当前runtime default；profile/release显式选择exact版本，每版本receipt独立完成
-  provenance/coverage。未来其他firmware先建立独立typed contract。
+- OVMF采用已确认peer-version contract：所有版本平行，202502仅为当前runtime default；profile/release显式选择exact版本。许可证事务逐版本闭合
+  artifact hash、upstream identity、取得方式、license/NOTICE及已知限制；完整Receipt V1 provenance/reproducibility contract延后。未来其他firmware先建立
+  与其实际分发义务匹配的独立最小记录，不预建通用framework。
 
 ### L1：Provenance审计
 
@@ -117,7 +119,7 @@ include/zero/experimental/device.h
 当前文件审计另确认：非OVMF活跃树不存在tracked binary、image、archive或独立fixture payload；无仓库消费者且来源职责不明确的
 `.vscode/c_cpp_properties.json`已删除。删除对象不再按目标项目许可证分类，而进入`RETIRED_NOT_DISTRIBUTED`并绑定base object identity；该分类只证明
 不进入当前分发，不推断历史重许可权。uACPI父仓只拥有exact gitlink identity，不能把子模块中的ACPICA再打包CI二进制继承为MIT；Zero后续production
-source archive只纳入实际构建所需的uACPI source/header和上游license，不纳入`.github/`、测试fixture或该nested archive。若未来分发完整子模块，必须先为
+source bundle只纳入实际构建所需的uACPI source/header和上游license，不纳入`.github/`、测试fixture或该nested archive。若未来分发完整子模块，必须先为
 ACPICA archive建立独立来源、成员、license和notice闭包。
 Required checker的`working-tree-candidate`只证明当前dirty工作树及index deletion tombstone，不是可提交锚点。形成稳定锚点时必须切换为
 `index-anchor`：路径集合取显式`deletion_base_commit`与index并集，index拥有当前对象，base独占路径作为deletion tombstone；首次形成anchor时base是
@@ -128,16 +130,24 @@ index object重新冻结第三方、derived和binary identity，不能沿用work
 
 ### L2：Compliance closure
 
-准备标准license texts、根licensing notice、third-party attribution、实际NOTICE、机器可读SPDX SBOM及deterministic source archive。Source offer
-只能作为具体组件许可证要求的附加机制，不能替代项目已确认的source archive要求。
-公共MIT header执行self-contained和transitive exact-allowlist审计；第三方artifact绑定exact upstream/source/receipt identity。每个将发行的binary、
-image和package必须能枚举完整source/member closure并绑定binary/source hash、local patch和build script。独立`Distribution Release Manifest`是
-唯一source/license compliance聚合owner；它引用既有System ArtifactSet identity，并为每个runtime artifact验证按role匹配的唯一typed provenance edge：
-Kernel build record、Component Build/Provenance Record、external binary provenance result或对应bundle/descriptor/config/boot/firmware来源record；另绑定
-source archive、NOTICE、SPDX SBOM、适用source offer和Platform Applicability Descriptor，不改写runtime artifact identity，第二聚合/provenance owner直接
-fail closed。Record覆盖exact artifact及适用source/recipe/tool/action/来源事实；不可重建/外部binary不得伪装为source-derived。
-Manifest member closure不包含manifest自身或release receipt；manifest使用独立构造record，闭包外receipt绑定manifest/record/签发authority并作为terminal
-attestation root，不进入其自身证明的provenance集合。
+准备标准license texts、根licensing notice、third-party attribution、机器可读file/license inventory，以及按actual release member closure生成NOTICE、SPDX SBOM和
+source bundle的规则与checker。L2冻结输入、选择规则和失败条件，不要求把尚未发布package的生成结果提交到repository。Repository clone/tag archive是包含两个
+OVMF blob的source/binary混合分发；所有tracked binary的再分发许可、选择branch、license/NOTICE及适用source-access义务必须在L3前由仓内材料闭合。
+
+Machine-readable inventory必须让每个当前分发path机械解析到exact current/target license expression、适用`OR` branch、copyright/NOTICE owner、source identity、
+distribution role、authority evidence及历史version range。多个path可以共享真实相同的record，但`record-specific`、unknown或无法生成NOTICE/SBOM输入的placeholder
+不得通过L2。
+
+公共MIT header执行self-contained和transitive exact-allowlist审计。第三方artifact只要求绑定与当前分发claim相称的事实：exact artifact path/length/hash、upstream
+repository/tag/commit或明确的取得identity、license expression及选择branch、随附license/NOTICE、local patch和可用build instructions。无法bit-for-bit重建的
+external binary必须明确标为非复现、不得声称`source-derived`，但只要其许可证允许当前再分发且法律材料闭合，不因缺少hermetic tool/action trace阻塞L3。
+OVMF允许使用明确标注scope的保守component/license超集，但必须从exact build configuration、DSC/FDF/module清单及已知prebuilt/bundled input建立bounded
+artifact-license coverage justification，证明实际binary不可能含集合外component；无法证明时移除blob或停止L3。该超集不能冒充exact linked inventory或精确SBOM。
+
+Repository许可证切换不以KARCH-012 `Distribution Release Manifest`、完整System ArtifactSet provenance或milestone receipt为退出条件，因为本事务不得同时发布正式
+public package/image。任何后续公开发行仍必须满足已确认KARCH-012完整release contract；内部最小compliance index只能用于fixture或诊断，不能替代canonical manifest。
+任何GPL-covered binary release还必须独立选择并验证合法的GPLv3 conveyance route，提供Complete Corresponding Source、适用控制build/install脚本、Installation
+Information及选择该route要求的availability/source-offer条件，不取决于reproducibility claim。
 
 ### L3：Repository-visible switch
 
@@ -147,7 +157,8 @@ attestation root，不进入其自身证明的provenance集合。
 - 全部project-owned SPDX或受控file annotation；
 - MIT public header说明及allowlist；
 - third-party copyright/license preservation；
-- `doc/roadmap/distribution.md`、`doc/status/current.md`、构建/发行metadata、实际NOTICE、SPDX SBOM、source archive、适用的附加source offer和checker配置。
+- `doc/roadmap/distribution.md`、`doc/status/current.md`、OVMF最小分发记录、机器可读license inventory、release-time NOTICE/SBOM/source-bundle规则、
+  适用source offer政策和checker配置。
 
 不得提交“根许可证已切换但文件未分类”或“SPDX已批量修改但第三方/NOTICE未闭合”的中间仓库状态。历史MIT版本已授予权利不撤回；迁移不自动
 建立持续维护MIT branch、dual licensing或稳定ABI承诺。
@@ -156,22 +167,19 @@ attestation root，不进入其自身证明的provenance集合。
 
 - Repository checker拒绝unclassified file、invalid SPDX、class overlap、third-party重标及MIT->GPL include escape。
 - 验证实际Build/ArtifactSet中每个source、binary和third-party member都能追溯到license/source identity。
-- 对实际package/image/System ArtifactSet生成并验证`Distribution Release Manifest`，证明每个artifact的typed Build/Provenance Record、NOTICE、SPDX
-  SBOM、source archive、member coverage、binary/source hash、local patch/build script和tool/action派生绑定完整，并拒绝将不可重建/外部binary
-  伪装为source-derived。适用的source offer是附加义务，不能替代archive；不能再分发的组件只能使用明确外部取得
-  或用户导入策略。完整release receipt必须直接绑定该manifest及Platform Applicability Descriptor；任一缺失、错配或第二聚合owner fail closed。
-  实际runtime/hardware evidence若作为发行声明，还必须绑定当前Platform Launch Observation及其freshness/scope。
+- 对release-time generator/checker运行有界fixture，证明实际member closure会生成并绑定NOTICE、SPDX SBOM、source bundle、binary/source hash、local patch和build
+  instructions，并拒绝缺失义务、hash错配、GPL Complete Corresponding Source缺口及把不可重建external binary伪装为source-derived。许可证事务不得同时发布正式
+  package/image；不能再分发的组件只能使用明确外部取得或用户导入策略。
 - 运行`git diff --check`、repository checks、GCC/Clang host与最小相关artifact build；许可证变化本身不需要机械运行无关QEMU profile。
-- Fresh context分别复审copyright/provenance、public-header closure、third-party/NOTICE/SBOM和release/source-archive边界。
+- Fresh context分别复审copyright/provenance、public-header closure、third-party材料及release-time NOTICE/SBOM/source-bundle边界。
 
 ## 退出条件
 
 - 目标边界获得维护者明确确认，全部tracked file有唯一当前class和历史license version-range记录；不存在unknown provenance、缺失或无法验证的
   重许可授权证据。
 - Root notice、license texts、SPDX/annotation、public MIT allowlist、third-party attribution和distribution文档原子一致。
-- 实际NOTICE、SPDX SBOM、source archive及适用的附加source offer由`Distribution Release Manifest`与每个发行System ArtifactSet精确绑定，并通过
-  coverage/hash验证；完整release receipt直接绑定该manifest和Platform Applicability Descriptor，任一缺失、错配或第二聚合owner均fail closed；
-  实际runtime/hardware声明另绑定当前Platform Launch Observation，runtime System ArtifactSet identity不因合规文件表达变化而重解释。
+- Release-time规则能从exact member closure生成NOTICE、SPDX SBOM、GPL Complete Corresponding Source及适用source offer并由checker验证；本事务不发布
+  public package，不伪造Distribution Release Manifest或milestone receipt。后续实际公开发行继续由完整KARCH-012 release contract单独阻塞。
 - Repository checker和定向构建通过；结果绑定实际dirty/clean worktree identity，未运行范围明确。
 - 当前TODO删除许可证迁移工作项，`current.md`记录新事实和历史MIT权利边界后，本事务只解除许可证阻塞；后续lane的激活和前序Gate唯一由
   `doc/status/current_todo.md`及对应权威决策决定。
