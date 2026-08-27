@@ -1,21 +1,28 @@
-MIT License
+Zero licensing notice
 
 Copyright (c) 2023- yywd_123
 
-Permission is hereby granted, free of charge, to any person obtaining a copy
-of this software and associated documentation files (the "Software"), to deal
-in the Software without restriction, including without limitation the rights
-to use, copy, modify, merge, publish, distribute, sublicense, and/or sell
-copies of the Software, and to permit persons to whom the Software is
-furnished to do so, subject to the following conditions:
+Except for the explicit exceptions below, project-owned content in this
+repository is licensed under the GNU General Public License version 3 only.
+The complete terms are in LICENSES/GPL-3.0-only.txt.
 
-The above copyright notice and this permission notice shall be included in all
-copies or substantial portions of the Software.
+The following public contract headers are licensed under the MIT License.
+The complete terms are in LICENSES/MIT.txt.
 
-THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
-IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
-FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE
-AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
-LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
-OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
-SOFTWARE.
+include/zero/base.h
+include/zero/abi.h
+include/zero/experimental/construction.h
+include/zero/experimental/wait.h
+include/zero/experimental/memory_slice.h
+include/zero/experimental/endpoint.h
+include/zero/experimental/call.h
+include/zero/experimental/device.h
+
+Third-party content retains the license and copyright notices supplied by its
+upstream copyright holders. See the adjacent notices and
+compliance/license-inventory.toml for the repository classification.
+
+Versions through commit 0d81eb6912a96b611e6366bb129ac41108d2c193 were
+previously offered under the MIT License. This notice does not revoke rights
+already granted for those historical versions, does not dual-license later
+project-owned content, and does not establish ABI stability.

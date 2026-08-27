@@ -1,47 +1,60 @@
 schema = "zero.license-inventory-policy.v1"
-snapshot_semantics = "index-anchor"
-deletion_base_commit = "dcee3f5e71bba1bfdbcff4a9ba26b4174e73a9e0"
-expected_path_count = 639
-expected_path_digest = "9c5cdf8c49f4491867babbf121d9b2bce82a58af0c9d54808d712a798c18a846"
+snapshot_semantics = "index-cutover"
+historical_mit_through_commit = "0d81eb6912a96b611e6366bb129ac41108d2c193"
+expected_path_count = 575
+expected_path_digest = "1b16815d0aa7482bc0d49418cec0f7b18cb0b059366b89a09bfaf00d8de2883d"
 
 [evidence.zero-project]
-git_origin = "Zero repository history through the L1 audit anchor"
+git_origin = "Zero repository history through the atomic license cutover"
 copyright_holder = "Copyright (c) 2023- yywd_123"
-current_license_expression = "MIT before the atomic L3 cutover"
+current_license_expression = "GPL-3.0-only"
 target_license_expression = "GPL-3.0-only"
-source_identity = "project-owned expression; exact worktree identity is emitted by the checker"
+source_identity = "project-owned expression in the staged cutover index"
 local_modification = "maintained by Zero"
 build_distribution_role = "project source, documentation, configuration, tests, or tools"
 relicense_authority = "maintainer declaration recorded on 2026-08-26"
-evidence = "doc/engineering/license-migration.md L0 confirmation"
-supporting_paths = ["doc/engineering/license-migration.md"]
-supporting_digest = "cd5f41b0d368f1fecfb5caa6bfb44ec49f356230785f6e4844c12032e559681a"
+evidence = "LICENSE and doc/engineering/license-migration.md"
+supporting_paths = ["LICENSE", "doc/engineering/license-migration.md"]
+supporting_digest = "ff6cbc4b05109b5285cf5ffb0584e760881a7d46cde92bbf0da769217cf1bd4a"
 
 [evidence.zero-public]
-git_origin = "Zero repository history through the L1 audit anchor"
+git_origin = "Zero repository history through the atomic license cutover"
 copyright_holder = "Copyright (c) 2023- yywd_123"
 current_license_expression = "MIT"
 target_license_expression = "MIT"
-source_identity = "L0 exact public-header allowlist"
+source_identity = "confirmed exact eight-file public-header allowlist"
 local_modification = "maintained by Zero"
 build_distribution_role = "Kernel ABI public contract"
 relicense_authority = "not applicable; remains MIT"
-evidence = "doc/engineering/license-migration.md L0 confirmation"
-supporting_paths = ["doc/engineering/license-migration.md"]
-supporting_digest = "cd5f41b0d368f1fecfb5caa6bfb44ec49f356230785f6e4844c12032e559681a"
+evidence = "LICENSE exact allowlist and doc/engineering/license-migration.md L0 confirmation"
+supporting_paths = ["LICENSE", "LICENSES/MIT.txt", "doc/engineering/license-migration.md"]
+supporting_digest = "062135206889823d08ed8e70fb0f42c2107aca890cb5de44c50c6e66dfe19a76"
 
-[evidence.compliance-metadata]
-git_origin = "Zero repository or declared external artifact metadata"
-copyright_holder = "record-specific; metadata does not replace the referenced license owner"
-current_license_expression = "record-specific"
-target_license_expression = "preserved or generated as compliance metadata"
-source_identity = "repository-visible license and provenance records"
-local_modification = "maintained as compliance metadata"
-build_distribution_role = "license, provenance, receipt, or submodule metadata"
-relicense_authority = "not inferred from metadata classification"
-evidence = "doc/engineering/license-migration.md file-class audit"
-supporting_paths = ["doc/engineering/license-migration.md", "LICENSE", ".gitmodules"]
-supporting_digest = "785ea0f119c51b1a3ee425da121fd8e1e86a16bf65a8d09d2e0fea9de594f2da"
+[evidence.compliance-project]
+git_origin = "Zero repository atomic license cutover"
+copyright_holder = "Copyright (c) 2023- yywd_123"
+current_license_expression = "GPL-3.0-only"
+target_license_expression = "GPL-3.0-only"
+source_identity = "project-authored repository compliance metadata"
+local_modification = "maintained by Zero"
+build_distribution_role = "repository licensing notice, attributes, submodule metadata, and inventory policy"
+relicense_authority = "maintainer declaration recorded on 2026-08-26"
+evidence = "LICENSE and doc/engineering/license-migration.md"
+supporting_paths = ["LICENSE", "doc/engineering/license-migration.md"]
+supporting_digest = "ff6cbc4b05109b5285cf5ffb0584e760881a7d46cde92bbf0da769217cf1bd4a"
+
+[evidence.standard-license-texts]
+git_origin = "verbatim standard license texts"
+copyright_holder = "license-specific authors and publishers named by each text"
+current_license_expression = "not-applicable-verbatim-license-text"
+target_license_expression = "not-applicable-verbatim-license-text"
+source_identity = "LICENSES/GPL-3.0-only.txt and LICENSES/MIT.txt"
+local_modification = "verbatim copies; no local modification"
+build_distribution_role = "standard license terms referenced by the root notice"
+relicense_authority = "not applicable; verbatim license documents"
+evidence = "root LICENSE references both exact paths"
+supporting_paths = ["LICENSE", "LICENSES/GPL-3.0-only.txt", "LICENSES/MIT.txt"]
+supporting_digest = "5f5cc45d0ebc2bfe007b91749b8815abbbc47ad5919f7e71e1640416971a6195"
 
 [evidence.musl]
 git_origin = "musl upstream commit f21a96538f78fa8e2040831b4209b35f2fb581da"
@@ -52,9 +65,9 @@ source_identity = "include/third-party/musl/elf.h and COPYRIGHT"
 local_modification = "vendored header; preserve local history"
 build_distribution_role = "third-party ELF definitions"
 relicense_authority = "not applicable; upstream license preserved"
-evidence = "doc/engineering/license-migration.md L0 confirmation"
+evidence = "include/third-party/musl/COPYRIGHT"
 supporting_paths = ["include/third-party/musl/COPYRIGHT", "doc/engineering/license-migration.md"]
-supporting_digest = "011d796e3df45d1af49846db7681ad40cb39cbe3a7879a6fef994811a4e6d2ae"
+supporting_digest = "3f31d6e41c78066dfd3d13b85e1d356f41e5768ec300a9bd55f79132c4a539c0"
 
 [evidence.nanoprintf]
 git_origin = "nanoprintf upstream commit 2e5ce699db2e4109c215a33885e104cb4d6c3ea1"
@@ -65,74 +78,22 @@ source_identity = "include/third-party/nanoprintf.h"
 local_modification = "NPF_FORCE_INLINE to NPF_NOINLINE local patch recorded separately"
 build_distribution_role = "third-party formatting implementation"
 relicense_authority = "not applicable; selected upstream 0BSD option preserved"
-evidence = "doc/engineering/license-migration.md L0 confirmation"
+evidence = "embedded Zero-Clause BSD text and license migration record"
 supporting_paths = ["include/third-party/nanoprintf.h", "doc/engineering/license-migration.md"]
-supporting_digest = "3c619d51398da76ccc956ed8df1c8624aa8984f7c5bcbc17b22df5e24ea487bc"
+supporting_digest = "2e829f99f560dad16f42dea25efb66b81716076e5795fe8084911d4d16904aa0"
 
 [evidence.uacpi]
 git_origin = "uACPI submodule commit 9c9b26d6291a1cdd9014cc5bb6b03e596697cbfd"
 copyright_holder = "uACPI upstream copyright holders"
 current_license_expression = "MIT"
 target_license_expression = "MIT"
-source_identity = "src/third-party/uacpi gitlink; parent inventory does not recursively relicense members"
-local_modification = "clean upstream submodule; Zero production source closure excludes upstream CI/test-only payloads"
-build_distribution_role = "third-party ACPI production implementation; nested ACPICA CI archive is not distributed"
+source_identity = "src/third-party/uacpi exact gitlink"
+local_modification = "clean upstream submodule; parent inventory does not recursively relicense members"
+build_distribution_role = "third-party ACPI production implementation"
 relicense_authority = "not applicable; upstream license preserved"
 evidence = "src/third-party/uacpi/LICENSE"
 supporting_paths = ["src/third-party/uacpi/LICENSE", ".gitmodules", "doc/engineering/license-migration.md"]
-supporting_digest = "98da2c17ac2d38513af200205c3e81dc114302303a06fb6723816ad7b0776a49"
-
-[evidence.ovmf-202502]
-git_origin = "edk2-stable202502 external OVMF artifact candidate"
-copyright_holder = "component holders named by the adjacent license bundle"
-current_license_expression = "component-specific"
-target_license_expression = "component-specific"
-source_identity = "third-party/ovmf/edk2-stable202502/receipt.toml"
-local_modification = "external binary and collected upstream license texts"
-build_distribution_role = "peer-version firmware artifact candidate"
-relicense_authority = "not applicable; upstream terms preserved"
-evidence = "OVMF receipt records binary-origin-unverified and closed license-file ownership; bounded artifact-license and NOTICE coverage remain incomplete"
-supporting_paths = ["third-party/ovmf/edk2-stable202502/receipt.toml"]
-supporting_digest = "fa0544f58c00c434c9d22978e3250d017de562bf60f046246841755cb0a28339"
-
-[evidence.ovmf-202608]
-git_origin = "edk2-stable202608 external OVMF artifact candidate"
-copyright_holder = "component holders named by the adjacent license bundle"
-current_license_expression = "component-specific"
-target_license_expression = "component-specific"
-source_identity = "third-party/ovmf/edk2-stable202608/receipt.toml"
-local_modification = "external binary and collected upstream license texts"
-build_distribution_role = "peer-version firmware artifact candidate"
-relicense_authority = "not applicable; upstream terms preserved"
-evidence = "OVMF receipt records binary-origin-unverified and closed license-file ownership; bounded artifact-license and NOTICE coverage remain incomplete"
-supporting_paths = ["third-party/ovmf/edk2-stable202608/receipt.toml"]
-supporting_digest = "580db3cdeb92c6b8aa673707117bbe15af5c8a9f6c6c59631019da20a39ec011"
-
-[evidence.retired-derived]
-git_origin = "tracked historical objects retained in the current index as deletions"
-copyright_holder = "record-specific historical owner"
-current_license_expression = "historical record-specific"
-target_license_expression = "not distributed after deletion"
-source_identity = "Git index mode and object identity"
-local_modification = "deleted from the L1 candidate; retained for audit through Git history"
-build_distribution_role = "retired snapshot or derived artifact"
-relicense_authority = "not inferred; deletion prevents current distribution"
-evidence = "doc/status/current_todo.md audit-anchor deletion rule"
-supporting_paths = ["doc/status/current_todo.md"]
-supporting_digest = "69e48f7c8cd75b4422974fac0553506d4b5893946692b8a5e28bc8b50a0dfb4a"
-
-[evidence.retired-project]
-git_origin = "historical Zero paths retained only through the immutable deletion base commit"
-copyright_holder = "record-specific historical owner; no current distribution claim"
-current_license_expression = "historical record-specific"
-target_license_expression = "not distributed after deletion"
-source_identity = "deletion-base Git mode and object identity"
-local_modification = "removed from the current tree after consumer and provenance review"
-build_distribution_role = "none; retained only as an audit tombstone"
-relicense_authority = "not inferred; deletion prevents current distribution"
-evidence = "doc/engineering/license-migration.md retired-path closure"
-supporting_paths = ["doc/engineering/license-migration.md", "doc/status/current_todo.md"]
-supporting_digest = "09d805c620b80273247bc677d8c3d1e5d9043df12a1b8ec8f59938131baa7719"
+supporting_digest = "0211ce36f3dee6468c3dbf2196d714cd82400a759e81cee62e1e636f46fda766"
 
 [[rules]]
 id = "zero-mit-public"
@@ -179,93 +140,20 @@ expected_path_digest = "f693f9a4547c0e38bab64372cc412a1db66dd54ae80b76582768a9cd
 expected_identity_digest = "fd6967cfd160698a8fd27ac63b423db1a96f6b529bd2e2dcd1d4842028d1c7da"
 
 [[rules]]
-id = "ovmf-202502-licenses"
-class = "THIRD_PARTY_UPSTREAM"
-evidence = "ovmf-202502"
-prefixes = ["third-party/ovmf/edk2-stable202502/licenses"]
-expected_path_count = 15
-expected_path_digest = "b05dddf0f66ba0f1c4dbd3ed81559dc743f02ac1d86095ab0fb603a09579f046"
-expected_identity_digest = "e88c5fe9150ea41374c7a94c3e0f96fa69be15ae22f7e311becf7a34ab0da116"
-
-[[rules]]
-id = "ovmf-202608-licenses"
-class = "THIRD_PARTY_UPSTREAM"
-evidence = "ovmf-202608"
-prefixes = ["third-party/ovmf/edk2-stable202608/licenses"]
-expected_path_count = 16
-expected_path_digest = "fc22d2da9cc1daea7e0c11e36d6f8e34db0721e474d5bc4cd788e3dc482a53ce"
-expected_identity_digest = "f42be87bdf87c80fa4540c1c9c9ef883096d3fc75118816d3c21b675993932df"
-
-[[rules]]
-id = "ovmf-202502-binary"
-class = "BINARY_OR_DATA_PROVENANCE_REQUIRED"
-evidence = "ovmf-202502"
-paths = ["third-party/ovmf/edk2-stable202502/OVMF_CODE_4M.fd"]
-expected_path_count = 1
-expected_path_digest = "3665c12fa489f216e0d7a4c89e7a93a53ef95c82668a6044d8d4454fba847430"
-expected_identity_digest = "379706086995de62d853cc0fc7512441239c85d418661204472581dd8df4fac5"
-
-[[rules]]
-id = "ovmf-202608-binary"
-class = "BINARY_OR_DATA_PROVENANCE_REQUIRED"
-evidence = "ovmf-202608"
-paths = ["third-party/ovmf/edk2-stable202608/OVMF_CODE_4M.fd"]
-expected_path_count = 1
-expected_path_digest = "917f37039ac5da3a0cc9ad1171c8b2f5e0af5c12a8e2c1e71432d833327fdf89"
-expected_identity_digest = "06724f6ede576e1499acc64ae5aeae1a7055237555cb65f19a7df37b01fa885c"
-
-[[rules]]
-id = "retired-milestone-snapshots"
-class = "GENERATED_OR_DERIVED"
-evidence = "retired-derived"
-prefixes = ["milestone-snapshots"]
-expected_path_count = 19
-expected_path_digest = "ab987a948f0acba056c4ad50698fb3e1e9f2cc70642917d643a9163810f16b49"
-expected_identity_digest = "68eb2b43deb49f29338fc0790f172228bee60ebdb0b18e8701961602ed453f5e"
-
-[[rules]]
-id = "retired-binary-data"
-class = "BINARY_OR_DATA_PROVENANCE_REQUIRED"
-evidence = "retired-derived"
-paths = ["OVMF_CODE_4M.fd", "doc/mem/x86mmap.png"]
-expected_path_count = 2
-expected_path_digest = "e970c166d47f3bb66bee97b4734fb735f57a44e4d45d0ddc91899baaec5bb592"
-expected_identity_digest = "a2f4cde717954e84f0951267297ebfc69840310520134e57411a2f964ab0545e"
-
-[[rules]]
-id = "retired-project-paths"
-class = "RETIRED_NOT_DISTRIBUTED"
-evidence = "retired-project"
-paths = [
-  ".vscode/c_cpp_properties.json",
-  "ARCHITECTURE_TODO.md",
-  "doc/implementation/storage-runtime-mainline.md",
-  "src/drv/igfx/igfx_edid.h",
-  "src/drv/igfx/igfx_gmbus.c",
-  "src/drv/igfx/igfx_gmbus.h",
-  "src/drv/igfx/igfx_vbt.c",
-  "src/drv/igfx/igfx_vbt.h",
-  "unittests/igfx_test.c",
-]
-expected_path_count = 9
-expected_path_digest = "59d7da82cf4a71c92c051697f3aede497b7438c152dae24e9c22b95303c3b9b4"
-expected_identity_digest = "691143c25acbd03b65e5ad343aa74162ac6ba58b1140cb96e7529e600d4980f8"
-
-[[rules]]
-id = "compliance-metadata"
+id = "project-compliance-metadata"
 class = "COMPLIANCE_METADATA"
-evidence = "compliance-metadata"
-paths = [
-  ".gitmodules",
-  ".gitattributes",
-  "LICENSE",
-  "compliance/license-inventory.toml",
-  "third-party/ovmf/README.md",
-  "third-party/ovmf/edk2-stable202502/receipt.toml",
-  "third-party/ovmf/edk2-stable202608/receipt.toml",
-]
-expected_path_count = 7
-expected_path_digest = "116dbdd99a18a205fad58cce1d2bac3c090f6eefb47967358a342b50bf7b9937"
+evidence = "compliance-project"
+paths = [".gitattributes", ".gitmodules", "LICENSE", "compliance/license-inventory.toml"]
+expected_path_count = 4
+expected_path_digest = "c88ab39ffe27b5c02341ccccf6d2cdfe125a1ac9ab75555874736adb3638137e"
+
+[[rules]]
+id = "standard-license-texts"
+class = "COMPLIANCE_METADATA"
+evidence = "standard-license-texts"
+paths = ["LICENSES/GPL-3.0-only.txt", "LICENSES/MIT.txt"]
+expected_path_count = 2
+expected_path_digest = "3aecca9a03ece2a581539d15585804ade6e93779342a3f73bf386d65a628d48f"
 
 [[rules]]
 id = "zero-gpl-owned"

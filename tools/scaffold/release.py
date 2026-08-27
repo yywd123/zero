@@ -2,6 +2,7 @@ from __future__ import annotations
 
 import argparse
 import json
+import re
 import shutil
 import subprocess
 import tempfile
@@ -12,6 +13,12 @@ import build
 from capture import ReceiptError, read_runner_receipt
 import common
 import config
+
+
+def _has_symlink_component(path: Path) -> bool:
+    relative = path.relative_to(common.REPO_ROOT)
+    return any(common.REPO_ROOT.joinpath(*relative.parts[:depth]).is_symlink()
+               for depth in range(1, len(relative.parts) + 1))
 
 
 def register_cli_argparser(subcommands) -> None:
@@ -289,26 +296,45 @@ def _production_artifact_set(
     if len(roles) != len(artifacts):
         raise ValueError("Production BuildResult has duplicate or invalid artifact roles")
     required = ("symbols", "efi", "production-init")
+    filenames = {
+        "symbols": "libzero.so",
+        "efi": "zero.efi",
+        "production-init": "production_init.bin",
+    }
     if any(role not in roles for role in required):
         raise ValueError("Production BuildResult lacks required artifact roles")
     for role in required:
         item = roles[role]
+        if type(item.get("bytes")) is not int or not isinstance(item.get("sha256"), str) \
+                or re.fullmatch(r"[0-9a-f]{64}", str(item["sha256"])) is None:
+            raise ValueError(f"Production BuildResult artifact identity is invalid: {role}")
         path = common.REPO_ROOT / str(item["path"])
-        if not path.is_file() or common.sha256_file(path) != item.get("sha256"):
+        if not path.is_file():
+            raise ValueError(f"Production BuildResult artifact is missing: {role}")
+        observed = common.file_identity(path)
+        if observed["bytes"] != item.get("bytes") \
+                or observed["sha256"] != item.get("sha256"):
             raise ValueError(f"Production BuildResult artifact hash mismatch: {role}")
     ovmf_path = common.REPO_ROOT / str(release_profile["ovmf_path"])
     if not ovmf_path.is_file():
         raise ValueError(f"OVMF artifact is missing: {ovmf_path}")
     ovmf = dict(common.file_identity(ovmf_path))
+    execution_inputs = {"ovmf": ovmf}
     archive_identity = common.value_identity({
         "schema": "scaffold.production-artifact-set.v1",
         "build_identity": identity,
         "build_profile": build_profile,
         "repository": repository,
-        "ovmf": ovmf,
-        "roles": {role: roles[role]["sha256"] for role in required},
+        "execution_inputs": execution_inputs,
+        "roles": {role: {
+            "filename": filenames[role],
+            "bytes": roles[role]["bytes"],
+            "sha256": roles[role]["sha256"],
+        } for role in required},
     })
     archive_parent = common.REPO_ROOT / "output/scaffold-releases"
+    if _has_symlink_component(archive_parent):
+        raise ValueError("ProductionArtifactSet archive path contains a symlink")
     archive_dir = archive_parent / archive_identity
     if archive_dir.exists():
         existing = _load_production_artifact_set(archive_dir, archive_identity)
@@ -320,10 +346,13 @@ def _production_artifact_set(
     try:
         for role in required:
             source = common.REPO_ROOT / str(roles[role]["path"])
-            filename = {"symbols": "libzero.so", "efi": "zero.efi", "production-init": "production_init.bin"}[role]
+            filename = filenames[role]
             staged = staging_dir / filename
             shutil.copyfile(source, staged)
             staged_identity = common.file_identity(staged)
+            if staged_identity["bytes"] != roles[role]["bytes"] \
+                    or staged_identity["sha256"] != roles[role]["sha256"]:
+                raise ValueError(f"Production artifact changed while archiving: {role}")
             copied.append({
                 "path": str((archive_dir / filename).relative_to(common.REPO_ROOT)),
                 "bytes": staged_identity["bytes"],
@@ -336,7 +365,7 @@ def _production_artifact_set(
             "build_identity": identity,
             "build_profile": build_profile,
             "repository": repository,
-            "ovmf": ovmf,
+            "execution_inputs": execution_inputs,
             "artifacts": copied,
             "purpose": "validated-software-qemu-artifact",
         }
@@ -350,22 +379,67 @@ def _production_artifact_set(
 
 
 def _load_production_artifact_set(archive_dir: Path, identity: str) -> dict[str, object]:
+    if _has_symlink_component(archive_dir):
+        raise ValueError("existing ProductionArtifactSet archive path contains a symlink")
     manifest = archive_dir / "production-artifact-set.json"
     try:
         value = json.loads(manifest.read_text(encoding="utf-8"))
     except (OSError, json.JSONDecodeError) as error:
         raise ValueError(f"invalid existing ProductionArtifactSet: {error}") from error
-    if not isinstance(value, dict) or value.get("identity") != identity:
+    if not isinstance(value, dict) or value.get("schema") != "scaffold.production-artifact-set.v1" \
+            or value.get("identity") != identity:
         raise ValueError("existing ProductionArtifactSet identity mismatch")
     artifacts = value.get("artifacts")
     if not isinstance(artifacts, list) or len(artifacts) != 3:
         raise ValueError("existing ProductionArtifactSet artifact list is invalid")
+    filenames = {
+        "symbols": "libzero.so",
+        "efi": "zero.efi",
+        "production-init": "production_init.bin",
+    }
+    roles: dict[str, dict[str, object]] = {}
     for item in artifacts:
         if not isinstance(item, dict) or not isinstance(item.get("path"), str):
             raise ValueError("existing ProductionArtifactSet artifact entry is invalid")
+        role = item.get("role")
+        if role not in {"symbols", "efi", "production-init"} or role in roles:
+            raise ValueError("existing ProductionArtifactSet artifact roles are invalid")
+        if type(item.get("bytes")) is not int or not isinstance(item.get("sha256"), str) \
+                or re.fullmatch(r"[0-9a-f]{64}", str(item["sha256"])) is None:
+            raise ValueError("existing ProductionArtifactSet artifact identity is invalid")
+        expected_path = archive_dir / filenames[str(role)]
         path = common.REPO_ROOT / item["path"]
-        if not path.is_file() or common.sha256_file(path) != item.get("sha256"):
+        expected_relative = expected_path.relative_to(common.REPO_ROOT).as_posix()
+        if item["path"] != expected_relative or path.is_symlink():
+            raise ValueError("existing ProductionArtifactSet artifact path is not canonical")
+        if not path.is_file() or common.file_identity(path) != {
+                "path": item["path"], "bytes": item.get("bytes"),
+                "sha256": item.get("sha256")}:
             raise ValueError(f"existing ProductionArtifactSet artifact hash mismatch: {path}")
+        roles[str(role)] = {
+            "filename": filenames[str(role)],
+            "bytes": item.get("bytes"),
+            "sha256": item.get("sha256"),
+        }
+    execution_inputs = value.get("execution_inputs")
+    ovmf = execution_inputs.get("ovmf") if isinstance(execution_inputs, dict) \
+        and set(execution_inputs) == {"ovmf"} else None
+    if not isinstance(ovmf, dict) or set(ovmf) != {"path", "bytes", "sha256"} \
+            or not isinstance(ovmf.get("path"), str):
+        raise ValueError("existing ProductionArtifactSet execution inputs are invalid")
+    ovmf_path = common.REPO_ROOT / ovmf["path"]
+    if not ovmf_path.is_file() or common.file_identity(ovmf_path) != ovmf:
+        raise ValueError("existing ProductionArtifactSet OVMF execution input changed")
+    projection = {
+        "schema": value["schema"],
+        "build_identity": value.get("build_identity"),
+        "build_profile": value.get("build_profile"),
+        "repository": value.get("repository"),
+        "execution_inputs": execution_inputs,
+        "roles": roles,
+    }
+    if common.value_identity(projection) != identity:
+        raise ValueError("existing ProductionArtifactSet content identity mismatch")
     return value
 
 
@@ -392,15 +466,19 @@ def _production_smoke_argv(profile: str, artifact_set: dict[str, object],
     }[profile]
     if artifact_set.get("build_profile") != expected_build:
         raise ValueError("ProductionArtifactSet profile does not match smoke profile")
-    ovmf = artifact_set.get("ovmf")
+    execution_inputs = artifact_set.get("execution_inputs")
+    ovmf = execution_inputs.get("ovmf") if isinstance(execution_inputs, dict) else None
     if not isinstance(ovmf, dict) or not isinstance(ovmf.get("path"), str):
-        raise ValueError("ProductionArtifactSet lacks OVMF identity")
+        raise ValueError("ProductionArtifactSet lacks OVMF execution input")
+    ovmf_path = common.REPO_ROOT / ovmf["path"]
+    if not ovmf_path.is_file() or common.file_identity(ovmf_path) != ovmf:
+        raise ValueError("ProductionArtifactSet OVMF execution input changed")
     efi = _artifact(artifact_set, "efi")
     return [
         "python3",
         "tools/scaffold/production_runner.py",
         "--qemu-path", qemu_path,
-        str(common.REPO_ROOT / ovmf["path"]),
+        str(ovmf_path),
         _artifact_path(artifact_set, "efi"),
         str(efi["sha256"]),
         profile,
@@ -425,7 +503,9 @@ def _validate_production_receipt(
     terminal = runner["terminal"]
     efi = _artifact(artifact_set, "efi")
     symbols = _artifact(artifact_set, "symbols")
-    ovmf = artifact_set["ovmf"]
+    execution_inputs = artifact_set["execution_inputs"]
+    assert isinstance(execution_inputs, dict)
+    ovmf = execution_inputs["ovmf"]
     assert isinstance(ovmf, dict)
     expected = {
         "profile": profile,

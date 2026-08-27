@@ -194,13 +194,22 @@ BSD和专有数据统一标为Zero的MIT许可证。
 5. 检查与其他链接或组合组件的许可证兼容性。
 6. 更新release-time SBOM、NOTICE、source bundle规则和自动合规检查。
 
-### OVMF固件更新事务
+### 已退役OVMF仓内事务记录
 
-状态：`CONFIRMED PEER VERSION MODEL; RECEIPT V1 IMPLEMENTATION DEFERRED`
+状态：`RETIRED; EXTERNAL WORKSPACE PROVISIONING DEFERRED`
 
-当前唯一进入Zero runtime firmware闭包的仓库内第三方artifact是OVMF，因此只确认OVMF-specific peer-version owner，不确认通用third-party receipt schema。
-当前生效规则是各版本平行、default不建立等级或promotion、实际consumer显式选择版本；现有baseline/forward字段只是待删除的legacy implementation metadata，
-不得被解释为authority。`check-ovmf-receipts`和`zero.ovmf-receipt.v1`的精确换代已按下方触发条件延后，不是当前许可证事务或无条件下一阶段。
+2026-08-27许可证切换移除了全部tracked OVMF binary、receipt和license bundle。OVMF当前只可能作为
+`output/scaffold-inputs/ovmf/OVMF_CODE_4M.fd`中的ignored workspace测试输入；仓库不提供、不下载、不回退到
+系统路径，也不把它列为Zero release member。缺失该输入时QEMU、Debug和依赖它的Release步骤必须明确失败。
+未来若恢复取得能力，必须先形成独立、显式、内容寻址的workspace provisioning操作；它不是第四种Scaffold
+标准事务，也不得在普通Build/Check/Debug中隐式执行。
+
+本小节以下旧peer-version/receipt设计仅保留为历史审计记录，不是当前配置、artifact或authority声明。重新引入
+任何仓内firmware、receipt、profile选择或发行成员前，必须按当时真实consumer和分发义务重新提案确认，不能
+恢复旧baseline/forward role或通用receipt checker。
+
+历史实现中唯一进入Zero runtime firmware闭包的仓库内第三方artifact曾是OVMF；当时只讨论OVMF-specific peer-version owner，没有确认通用third-party receipt schema。
+旧版本平行/default/`baseline`/`forward`规则均已退役，不是当前authority。下述`zero.ovmf-receipt.v1`设计只记录未实施的历史候选。
 
 满足恢复条件并重新确认后的目标仍是：`zero.ovmf-receipt.v1`作为对应版本唯一canonical typed OVMF Firmware Provenance Record，不建立第二份firmware
 source/artifact record。`third-party/ovmf/`中的每个版本继续是平行、独立、内容寻址的firmware artifact identity，不建立baseline/forward等级或隐式promotion关系。
@@ -219,7 +228,7 @@ source/artifact record。`third-party/ovmf/`中的每个版本继续是平行、
 - 每个version目录拥有递归封闭member inventory；除`receipt.toml`自身外，全部regular file和symlink必须由receipt逐项绑定typed role、长度/hash及目录内
   规范realpath，unknown、orphan、owner overlap或逃出目录直接失败。Receipt identity由固定canonical serialization计算并绑定完整member inventory root，
   不把自身文件hash纳入自引用集合。Artifact、source/patch、license、NOTICE和submodule coverage均通过唯一owner检查；含`OR`的license expression显式选择实际选项。
-- `[runtime].ovmf_path`只拥有当前default选择，现值为`edk2-stable202502`；default不创建更高artifact等级、promotion权或未来release承诺。
+- 若未来重新确认该设计，`[runtime].ovmf_path`只能拥有显式workspace输入选择；不得恢复旧`edk2-stable202502` default等级或promotion语义。
 - 任一Debug、verification或release profile选中的OVMF都必须由有效receipt拥有；profile继承环、未知artifact或无法解析的binding fail closed。
 - 每个release profile必须显式声明exact `ovmf_path`，不得从`[runtime].ovmf_path`继承或回退；host-only profile不得声明无消费效果的`ovmf_path`。
 - 每次发行的exact System ArtifactSet graph拥有runtime OVMF membership和artifact选择；Distribution Release Manifest只为其中每个firmware node绑定唯一
@@ -234,8 +243,8 @@ Receipt不保存`resolved_failure`、`resolution`或PASS/FAIL等outcome；支持
 是明确不声称已运行的context metadata。上游升级或新增平行版本造成Gate失败时，不得通过切回default后宣称该版本兼容；每个版本的结果、适用profile和
 未覆盖范围分别记录。删除版本必须由全仓typed consumer graph证明没有live引用，至少覆盖runtime default、实际消费OVMF的Debug/verification/release
 profile、Make/manual runtime配置、active System ArtifactSet/Distribution Release Manifest transaction input及受控manifest；不可变历史result继续引用已删除
-artifact identity不构成live dependency。不能把修改default等同于删除或降级其他版本。当前OVMF身份、receipt和许可证位于
-`third-party/ovmf/`。
+artifact identity不构成live dependency。不能把修改default等同于删除或降级其他版本。历史OVMF身份、receipt和许可证曾位于
+`third-party/ovmf/`，当前目录已删除。
 
 其他第三方consumer只有在新增/升级并准备作出source-derived、reproducibility或正式KARCH-012 release claim时，才建立与其真实职责匹配的独立typed checker/schema；
 许可证审计本身只要求逐path来源和法律事实。只有至少两个真实consumer证明字段、生命周期和失败语义相同后，才提出新的通用receipt contract。可抽取路径、hash和
@@ -245,23 +254,10 @@ object-ID等无策略私有helper，但OVMF版本receipt和profile选择策略�
 version，删除runtime-to-release fallback、host dead selection及`role`的authority解释。该清理可以沿当前实验配置/checker完成，不要求先建立linked inventory、
 reproducibility evidence或release witness，也不是许可证L1-L4前置条件。
 
-完整OVMF receipt/checker换代只有满足下方恢复触发条件并重新确认后才进入实施；进入实施时必须原子同步receipt、checker/schema、Scaffold config、release显式选择和
-tests，不保留alias。当前许可证事务只验证实际分发artifact的最小来源与法律事实，不能借许可证迁移预先实现完整release attestation体系。
-
-最小OVMF分发记录必须逐版本绑定artifact path/length/hash、upstream repository/tag/commit、实际取得方式、已知submodule/source范围、现有build command的
-非复现性说明、实际profile选择、license expression及选择的`OR` branch、随附license/NOTICE文件及其hash。无法bit-for-bit重建时必须明确写为
-`binary-origin-unverified`或等价限制，禁止声称`reproducible`或`source-derived`；但在上游许可证允许二进制再分发、所需license/NOTICE完整且来源身份足以取得
-对应版本源码时，该限制本身不阻塞repository许可证切换。保守license bundle可以覆盖可能进入artifact的上游component超集，但必须有bounded artifact-license
-coverage justification，至少从exact upstream OVMF build configuration、DSC/FDF/module清单及已知prebuilt/bundled input证明实际binary不可能超出该集合；无法建立该
-sup集证明时必须移除artifact或停止L3。该材料必须标明不是exact linked inventory，不得据此宣称精确SBOM。
-
-Repository-visible许可证切换只要求根notice、标准license文本、第三方归属、逐文件SPDX/annotation、OVMF最小分发记录及可执行的release合规生成/验证规则一致；
-但repository clone/tag archive本身已包含OVMF binary，因此这些tracked binary的再分发许可、选择branch、license/NOTICE和source-access义务必须在L3时已由仓内材料闭合，
-不能全部推迟到未来package。L3不要求预生成某个尚未发布package的source archive、package NOTICE、SBOM或Distribution Release Manifest。
-
-许可证事务不得同时发布正式public package/image。任何后续公开发行仍受已确认KARCH-012约束，必须在完整System ArtifactSet、typed provenance edge、
-Distribution Release Manifest及适用release witness闭合后进行；最小compliance index只能作为内部fixture或诊断projection，不能替代canonical manifest。
-OVMF bit-for-bit reproduction和完整action trace只有在该正式发行contract或其他恢复触发条件实际要求时才实施，但其延后不降低repository内当前binary的法律闭合要求。
+当前repository clone/tag archive不含OVMF binary，因此本次许可证切换不建立OVMF receipt、NOTICE或source-access记录。许可证事务不得同时发布正式public
+package/image；任何后续公开发行仍受已确认KARCH-012约束，必须在完整System ArtifactSet、typed provenance edge、Distribution Release Manifest及适用release
+witness闭合后进行。若未来重新分发OVMF，必须先逐版本绑定artifact、来源、license/NOTICE、Complete Corresponding Source适用性和实际consumer，不得用下述历史
+候选或内部compliance index替代canonical release manifest。
 
 #### OVMF Receipt V1编码与identity候选
 

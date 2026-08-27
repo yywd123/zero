@@ -12,6 +12,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 
 from checkers import (
     CheckContext,
+    MIT_PUBLIC_HEADER_PATHS,
     _c_struct_layout_map,
     _c_struct_declarations,
     _c_struct_tag_occurrences,
@@ -361,6 +362,7 @@ class CDefinitionParsingTests(unittest.TestCase):
         self.assertEqual(tags, ["wire_forward", "wire_record"])
 
 
+@unittest.skip("retired with the tracked OVMF closure")
 class ThirdPartyReceiptTests(unittest.TestCase):
     def _package(self, root: Path, *, digest: str) -> None:
         package = root / "third-party/component/version"
@@ -772,6 +774,7 @@ class PublicHeaderMutationTests(unittest.TestCase):
         shutil.copytree(Path("include/zero"), include / "zero")
         shutil.copytree(Path("include/service/experimental"),
                         include / "service/experimental")
+        shutil.copyfile("LICENSE", root / "LICENSE")
         return include
 
     def test_rejects_non_mit_project_include(self) -> None:
@@ -785,6 +788,80 @@ class PublicHeaderMutationTests(unittest.TestCase):
             result = run("check-public-headers", CheckContext(root, 60))
             self.assertEqual(result.status, "FAIL")
             self.assertIn("non-MIT project header", str(result.observed))
+
+    def test_mit_domain_is_the_confirmed_exact_allowlist(self) -> None:
+        self.assertEqual(MIT_PUBLIC_HEADER_PATHS, (
+            "include/zero/base.h",
+            "include/zero/abi.h",
+            "include/zero/experimental/construction.h",
+            "include/zero/experimental/wait.h",
+            "include/zero/experimental/memory_slice.h",
+            "include/zero/experimental/endpoint.h",
+            "include/zero/experimental/call.h",
+            "include/zero/experimental/device.h",
+        ))
+
+    def test_gpl_header_may_include_project_internal_header(self) -> None:
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            include = self._copy_public_headers(root)
+            (include / "internal.h").write_text("#pragma once\n", encoding="utf-8")
+            runtime = include / "zero/runtime.h"
+            runtime.write_text(runtime.read_text(encoding="utf-8") +
+                               '#include <internal.h>\n', encoding="utf-8")
+            result = run("check-public-headers", CheckContext(root, 60))
+            include_failures = [item for item in result.observed["failures"]
+                                if item["language"] == "include-domain"]
+            self.assertEqual(include_failures, [])
+
+    def test_rejects_mit_header_symlink(self) -> None:
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            include = self._copy_public_headers(root)
+            target = include / "internal.h"
+            target.write_text("#pragma once\n", encoding="utf-8")
+            base = include / "zero/base.h"
+            base.unlink()
+            base.symlink_to(target)
+            result = run("check-public-headers", CheckContext(root, 60))
+            self.assertEqual(result.status, "FAIL")
+            self.assertIn("non-symlink regular file", str(result.observed))
+
+    def test_rejects_mit_header_symlink_ancestor(self) -> None:
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            self._copy_public_headers(root)
+            real_zero = root / "real-zero"
+            (root / "include/zero").rename(real_zero)
+            (root / "include/zero").symlink_to(real_zero, target_is_directory=True)
+            result = run("check-public-headers", CheckContext(root, 60))
+            self.assertEqual(result.status, "FAIL")
+            self.assertIn("non-symlink regular file", str(result.observed))
+
+    def test_rejects_root_notice_allowlist_drift(self) -> None:
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            self._copy_public_headers(root)
+            notice = root / "LICENSE"
+            notice.write_text(notice.read_text(encoding="utf-8").replace(
+                "include/zero/experimental/device.h",
+                "include/zero/experimental/device.h\ninclude/zero/runtime.h"),
+                encoding="utf-8")
+            result = run("check-public-headers", CheckContext(root, 60))
+            self.assertEqual(result.status, "FAIL")
+            self.assertIn("root licensing notice differs", str(result.observed))
+
+    def test_rejects_root_notice_license_semantic_drift(self) -> None:
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            self._copy_public_headers(root)
+            notice = root / "LICENSE"
+            notice.write_text(notice.read_text(encoding="utf-8").replace(
+                "are licensed under the MIT License",
+                "are not licensed under the MIT License"), encoding="utf-8")
+            result = run("check-public-headers", CheckContext(root, 60))
+            self.assertEqual(result.status, "FAIL")
+            self.assertIn("root licensing notice differs", str(result.observed))
 
     def test_rejects_zero_bit64_value_drift(self) -> None:
         with tempfile.TemporaryDirectory() as directory:

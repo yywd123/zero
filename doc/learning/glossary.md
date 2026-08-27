@@ -215,7 +215,7 @@
 <dd>BuildResult 的不可变标识：包含 Git commit、tracked diff、untracked 内容、compiler、mode、配置和 artifact hash。Debug 的 <code>ensure/reuse/never</code> 策略据此拒绝 stale 或内容不匹配的复用。</dd>
 
 <dt>ProductionArtifactSet（归档集）</dt>
-<dd>内容寻址归档目录（<code>output/scaffold-releases/&lt;identity&gt;/</code>），包含 libzero.so、zero.efi、production init 和 OVMF identity。generic 与 device-acceptance 各自独立，receipt 同时绑定两者。</dd>
+<dd>内容寻址归档目录（<code>output/scaffold-releases/&lt;identity&gt;/</code>），软件artifact包含 libzero.so、zero.efi 和 production init；QEMU所需OVMF仅作为外部<code>execution_inputs</code>绑定，不是Zero release member。generic 与 device-acceptance 各自独立，receipt 同时绑定两者。</dd>
 
 <dt>runner receipt（运行回执）</dt>
 <dd>guest 运行结束后 shell runner 发布的 key=value 契约（<code>runner-receipt.txt</code> + <code>runner-terminal.txt</code>），绑定 run_spec/artifact_set identity、ovmf/efi/esp hash、qemu 版本和 terminal 状态。基础值语法默认保留字符串字面量；空值、空数组和空字符串分别显式写成<code>(null)</code>、<code>[]</code>和<code>""</code>，禁止<code>key=</code>。strict parser 对 missing/duplicate/unknown/malformed 一律 fail closed，schema层再解释十进制、十六进制、枚举和数组元素。</dd>

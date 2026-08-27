@@ -858,20 +858,92 @@ def _capability_escrow_source(context: CheckContext) -> CheckResult:
                        {"errors": errors, "abi_sha256": digest}, None if not errors else "; ".join(errors))
 
 
+MIT_PUBLIC_HEADER_PATHS = (
+    "include/zero/base.h",
+    "include/zero/abi.h",
+    "include/zero/experimental/construction.h",
+    "include/zero/experimental/wait.h",
+    "include/zero/experimental/memory_slice.h",
+    "include/zero/experimental/endpoint.h",
+    "include/zero/experimental/call.h",
+    "include/zero/experimental/device.h",
+)
+
+
 def _public_headers(context: CheckContext) -> CheckResult:
     include_root = context.root / "include"
     headers = sorted((include_root / "zero").rglob("*.h")) + sorted(
         (include_root / "service/experimental").rglob("*.h"))
     failures: list[dict[str, object]] = []
+    mit_headers = set(MIT_PUBLIC_HEADER_PATHS)
+    mit_realpaths: dict[str, Path] = {}
+    canonical_include_root = include_root.resolve()
+    for path in MIT_PUBLIC_HEADER_PATHS:
+        absolute = context.root / path
+        relative = Path(path)
+        ancestors = [context.root.joinpath(*relative.parts[:depth])
+                     for depth in range(1, len(relative.parts))]
+        if not absolute.is_file() or absolute.is_symlink() \
+                or any(ancestor.is_symlink() for ancestor in ancestors) \
+                or not absolute.resolve().is_relative_to(canonical_include_root):
+            failures.append({
+                "header": path.removeprefix("include/"), "language": "include-domain",
+                "stderr": "MIT public header must be a non-symlink regular file",
+            })
+            continue
+        mit_realpaths[path] = absolute.resolve()
+    try:
+        notice_text = (context.root / "LICENSE").read_text(encoding="utf-8")
+        notice_paths = re.findall(
+            r"(?m)^include/(?:zero|service)/[^\s]+\.h$",
+            notice_text,
+        )
+        required_notice = (
+            "project-owned content in this\nrepository is licensed under the "
+            "GNU General Public License version 3 only.",
+            "The complete terms are in LICENSES/GPL-3.0-only.txt.",
+            "The following public contract headers are licensed under the MIT License.",
+            "The complete terms are in LICENSES/MIT.txt.",
+        )
+        history = re.findall(r"(?m)^Versions through commit ([0-9a-f]{40}) were$",
+                             notice_text)
+        head = subprocess.run(
+            ["git", "--no-replace-objects", "rev-parse", "HEAD"],
+            cwd=context.root, text=True, stdout=subprocess.PIPE,
+            stderr=subprocess.PIPE, check=False,
+        )
+        if notice_paths != list(MIT_PUBLIC_HEADER_PATHS) \
+                or any(item not in notice_text for item in required_notice) \
+                or len(history) != 1 or head.returncode != 0 \
+                or history[0] != head.stdout.strip():
+            failures.append({
+                "header": "LICENSE", "language": "license-boundary",
+                "stderr": "root licensing notice differs from the confirmed MIT allowlist",
+            })
+    except OSError as error:
+        failures.append({"header": "LICENSE", "language": "license-boundary",
+                         "stderr": str(error)})
     compiler_name = Path(context.compiler).name
     cxx = "clang++" if "clang" in compiler_name else "g++"
     project_include = re.compile(r'^\s*#include\s+[<"]([^>"]+)[>"]', re.MULTILINE)
     for header in headers:
         relative = header.relative_to(include_root)
+        repository_relative = header.relative_to(context.root).as_posix()
         for include in project_include.findall(header.read_text(encoding="utf-8")):
-            candidate = include_root / include
-            if candidate.exists() and not (include.startswith("zero/")
-                                            or include.startswith("service/experimental/")):
+            include_path = Path(include)
+            if repository_relative in mit_headers \
+                    and (include_path.is_absolute() or ".." in include_path.parts):
+                failures.append({
+                    "header": relative.as_posix(), "language": "include-domain",
+                    "stderr": f"MIT public header has non-canonical include: {include}",
+                })
+                continue
+            candidate = include_root / include_path
+            candidate_relative = f"include/{include}"
+            if repository_relative in mit_headers and candidate.exists() \
+                    and (candidate_relative not in mit_headers
+                         or candidate.is_symlink()
+                         or candidate.resolve() != mit_realpaths.get(candidate_relative)):
                 failures.append({
                     "header": relative.as_posix(), "language": "include-domain",
                     "stderr": f"MIT public header includes non-MIT project header: {include}",
@@ -1409,20 +1481,30 @@ def _license_inventory(context: CheckContext) -> CheckResult:
             return CheckResult("check-license-inventory", "FAIL", {}, str(error))
     index_snapshot_semantics = index_policy.get("snapshot_semantics") \
         if isinstance(index_policy, dict) else None
-    if "index-anchor" in {worktree_snapshot_semantics, index_snapshot_semantics}:
-        if index_snapshot_semantics != "index-anchor" or index_policy is None:
-            violations.append("index anchor policy is not staged")
+    index_snapshot_modes = {"index-anchor", "index-cutover"}
+    requested_index_modes = ({worktree_snapshot_semantics, index_snapshot_semantics}
+                             & index_snapshot_modes)
+    index_snapshot_label = "index anchor" \
+        if index_snapshot_semantics == "index-anchor" else "index cutover"
+    if requested_index_modes:
+        if index_snapshot_semantics not in index_snapshot_modes or index_policy is None:
+            violations.append("index snapshot policy is not staged")
         else:
             policy = index_policy
             if staged_policy.stdout != policy_bytes:
-                violations.append("index anchor policy differs from worktree")
+                violations.append(f"{index_snapshot_label} policy differs from worktree")
     snapshot_semantics = policy.get("snapshot_semantics")
-    if snapshot_semantics not in {"working-tree-candidate", "index-anchor"}:
+    if snapshot_semantics not in {"working-tree-candidate", "index-anchor", "index-cutover"}:
         violations.append("license inventory snapshot semantics mismatch")
     deletion_base_commit = policy.get("deletion_base_commit")
     if snapshot_semantics == "index-anchor" \
             and (not isinstance(deletion_base_commit, str) or not deletion_base_commit):
         violations.append("index anchor deletion base commit is missing")
+    historical_mit_through_commit = policy.get("historical_mit_through_commit")
+    if snapshot_semantics == "index-cutover" \
+            and (not isinstance(historical_mit_through_commit, str)
+                 or not historical_mit_through_commit):
+        violations.append("index cutover historical MIT commit is missing")
     evidence = policy.get("evidence")
     if not isinstance(evidence, dict):
         evidence = {}
@@ -1467,6 +1549,19 @@ def _license_inventory(context: CheckContext) -> CheckResult:
             stdout=subprocess.PIPE, stderr=subprocess.PIPE, check=False,
             timeout=context.timeout_seconds,
         ) if deletion_base_oid is not None and deletion_base_oid.returncode == 0 else None
+        historical_mit_oid = subprocess.run(
+            ["git", "--no-replace-objects", "rev-parse", "--verify",
+             f"{historical_mit_through_commit}^{{commit}}"], cwd=context.root,
+            stdout=subprocess.PIPE, stderr=subprocess.PIPE, check=False,
+            timeout=context.timeout_seconds,
+        ) if isinstance(historical_mit_through_commit, str) \
+            and historical_mit_through_commit else None
+        historical_mit_ancestor = subprocess.run(
+            ["git", "--no-replace-objects", "merge-base", "--is-ancestor",
+             historical_mit_oid.stdout.strip(), head_oid.stdout.strip()], cwd=context.root,
+            stdout=subprocess.PIPE, stderr=subprocess.PIPE, check=False,
+            timeout=context.timeout_seconds,
+        ) if historical_mit_oid is not None and historical_mit_oid.returncode == 0 else None
         index_flags = subprocess.run(
             ["git", "ls-files", "-v", "-z"], cwd=context.root,
             stdout=subprocess.PIPE, stderr=subprocess.PIPE, check=False,
@@ -1501,6 +1596,17 @@ def _license_inventory(context: CheckContext) -> CheckResult:
             violations.append("index anchor deletion base commit is not an ancestor of HEAD")
         if replace_refs.stdout:
             violations.append("index anchor has active replace refs")
+    if snapshot_semantics == "index-cutover":
+        if historical_mit_oid is None or historical_mit_oid.returncode != 0:
+            violations.append("index cutover historical MIT commit is invalid")
+        elif historical_mit_oid.stdout.strip().decode("ascii") != historical_mit_through_commit:
+            violations.append("index cutover historical MIT commit is not canonical")
+        if historical_mit_ancestor is None or historical_mit_ancestor.returncode != 0:
+            violations.append("index cutover historical MIT commit is not an ancestor of HEAD")
+        elif historical_mit_oid.stdout.strip() != head_oid.stdout.strip():
+            violations.append("index cutover historical MIT commit is not HEAD")
+        if replace_refs.stdout:
+            violations.append("index cutover has active replace refs")
     identities: dict[str, str] = {}
     try:
         staged_entries: dict[str, tuple[str, str]] = {}
@@ -1513,11 +1619,12 @@ def _license_inventory(context: CheckContext) -> CheckResult:
             mode, object_id = fields[0].decode("ascii"), fields[1].decode("ascii")
             path = raw_path.decode("utf-8")
             staged_entries[path] = (mode, object_id)
-        if snapshot_semantics == "index-anchor" \
+        if snapshot_semantics in index_snapshot_modes \
                 and (index_policy_oid is None
                      or staged_entries.get("compliance/license-inventory.toml", (None, None))[1]
                      != index_policy_oid):
-            violations.append("index anchor policy object changed during validation")
+            violations.append(
+                f"{index_snapshot_label} policy object changed during validation")
         head_entries: dict[str, tuple[str, str]] = {}
         for record in (raw for raw in head.stdout.split(b"\0") if raw):
             metadata, separator, raw_path = record.partition(b"\t")
@@ -1528,18 +1635,20 @@ def _license_inventory(context: CheckContext) -> CheckResult:
             mode, object_id = fields[0].decode("ascii"), fields[2].decode("ascii")
             head_entries[raw_path.decode("utf-8")] = (mode, object_id)
 
-        if snapshot_semantics == "index-anchor":
+        if snapshot_semantics in index_snapshot_modes:
             hidden_flags = [record.decode("utf-8", errors="replace")
                             for record in index_flags.stdout.split(b"\0") if record
                             and not record.startswith(b"H ")]
             if hidden_flags:
-                violations.append("index anchor has hidden index flags: "
+                violations.append(f"{index_snapshot_label} has hidden index flags: "
                                   + ", ".join(hidden_flags))
             if untracked.stdout:
-                violations.append("index anchor contains untracked paths")
+                violations.append(f"{index_snapshot_label} contains untracked paths")
             if unstaged.returncode == 1:
-                violations.append("index anchor has unstaged changes")
-            for path in sorted(set(head_entries) | set(staged_entries)):
+                violations.append(f"{index_snapshot_label} has unstaged changes")
+            snapshot_paths = (set(head_entries) | set(staged_entries)) \
+                if snapshot_semantics == "index-anchor" else set(staged_entries)
+            for path in sorted(snapshot_paths):
                 if path in staged_entries:
                     mode, object_id = staged_entries[path]
                     identities[path] = f"index:{mode}:{object_id}"
@@ -1615,7 +1724,7 @@ def _license_inventory(context: CheckContext) -> CheckResult:
                 if supporting_valid:
                     actual_supporting_digest = (_index_supporting_path_digest(
                         context.root, supporting_paths, staged_entries)
-                        if snapshot_semantics == "index-anchor"
+                        if snapshot_semantics in index_snapshot_modes
                         else _supporting_path_digest(context.root, supporting_paths))
                     if record.get("supporting_digest") != actual_supporting_digest:
                         violations.append(
@@ -1663,6 +1772,20 @@ def _license_inventory(context: CheckContext) -> CheckResult:
         violations.append("overlapping paths: " + ", ".join(overlaps))
     if unclassified:
         violations.append("unclassified paths: " + ", ".join(unclassified))
+    if snapshot_semantics == "index-cutover":
+        mit_rule_indices = [index for index, rule in enumerate(rules)
+                            if isinstance(rule, dict)
+                            and rule.get("id") == "zero-mit-public"]
+        if len(mit_rule_indices) != 1:
+            violations.append("license inventory must contain exactly one zero-mit-public rule")
+        else:
+            mit_rule = rules[mit_rule_indices[0]]
+            if mit_rule.get("class") != "ZERO_MIT_PUBLIC" \
+                    or mit_rule.get("evidence") != "zero-public" \
+                    or mit_rule.get("paths") != list(MIT_PUBLIC_HEADER_PATHS) \
+                    or mit_rule.get("prefixes"):
+                violations.append(
+                    "zero-mit-public rule differs from the confirmed exact allowlist")
 
     observed_rules: list[dict[str, object]] = []
     class_counts = {name: 0 for name in sorted(classes)}
@@ -1700,7 +1823,7 @@ def _license_inventory(context: CheckContext) -> CheckResult:
     repository = common.git_identity(context.root)
     if repository.get("commit") == "unknown" or repository.get("content_identity") == "unavailable":
         violations.append("repository identity is unavailable")
-    if snapshot_semantics == "index-anchor":
+    if snapshot_semantics in index_snapshot_modes:
         try:
             final_tracked = subprocess.run(
                 ["git", "ls-files", "--stage", "-z"], cwd=context.root,
@@ -1748,14 +1871,14 @@ def _license_inventory(context: CheckContext) -> CheckResult:
                 or final_untracked.returncode != 0 or final_unstaged.returncode not in {0, 1} \
                 or final_replace_refs.returncode != 0:
             return CheckResult("check-license-inventory", "ERROR", {},
-                               "could not revalidate index anchor snapshot")
+                               "could not revalidate index snapshot")
         if final_tracked.stdout != tracked.stdout or final_head.stdout != head.stdout \
                 or final_head_oid.stdout != head_oid.stdout \
                 or final_index_flags.stdout != index_flags.stdout \
                 or final_replace_refs.stdout != replace_refs.stdout:
-            violations.append("index anchor snapshot changed during validation")
+            violations.append("index snapshot changed during validation")
         if final_untracked.stdout or final_unstaged.returncode == 1:
-            violations.append("index anchor worktree changed during validation")
+            violations.append("index snapshot worktree changed during validation")
     observed = {"path_count": len(paths), "path_digest": total_digest,
                 "class_counts": class_counts, "rules": observed_rules,
                 "repository": repository,
@@ -3528,7 +3651,6 @@ REGISTRY: dict[str, Checker] = {
     "check-boot-env-boundary": _boot_env_boundary,
     "check-production-includes": _production_includes,
     "check-license-inventory": _license_inventory,
-    "check-third-party-receipts": _third_party_receipts,
     "check-repository-layout": _repository_layout,
     "check-test-manifest-source": _test_manifest_source,
     "check-abi-namespace": _abi_namespace,

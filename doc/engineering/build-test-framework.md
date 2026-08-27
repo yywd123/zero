@@ -10,8 +10,10 @@ Scaffold是自动测试框架。Scaffold不得反向成为日常开发必须经�
 
 Scaffold Python代码不得把固件位置、hypervisor executable、设备节点或外部工具路径作为隐藏常量。自动运行所需的
 环境相关路径必须由`scaffold.toml`声明，profile可以覆盖全局runtime默认值；执行argv、tool identity和receipt必须使用
-同一个resolved配置值。当前QEMU与baseline OVMF权威配置位于`[runtime].qemu_path`和`[runtime].ovmf_path`。不同OVMF
-版本通过独立profile覆盖`ovmf_path`，每次运行的receipt继续绑定实际resolved路径和hash，禁止runner按失败结果自动回退。
+同一个resolved配置值。当前`[runtime].ovmf_path`只声明ignored workspace测试输入
+`output/scaffold-inputs/ovmf/OVMF_CODE_4M.fd`；仓库不携带或隐式取得该固件。每次运行的receipt继续绑定实际resolved
+路径和hash，缺失时明确失败，禁止runner回退到系统路径、其他版本或网络下载。未来显式workspace provisioning是
+独立准备操作，不新增第四种Scaffold标准事务，也不进入普通Build/Check/Debug控制流。
 
 ## 快速入门
 

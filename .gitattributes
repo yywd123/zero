@@ -1,2 +1,2 @@
-# Preserve externally sourced license texts byte-for-byte.
-third-party/ovmf/*/licenses/** -whitespace
+# Preserve standard license texts byte-for-byte.
+LICENSES/** -whitespace

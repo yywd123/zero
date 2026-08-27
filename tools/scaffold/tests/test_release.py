@@ -58,11 +58,15 @@ class ReleaseTests(unittest.TestCase):
     def test_production_smoke_binds_archived_efi_hash(self) -> None:
         artifact_set = {
             "build_profile": "production-generic-acceptance",
-            "ovmf": {"path": "OVMF_CODE_4M.fd"},
+            "execution_inputs": {"ovmf": {
+                "path": "OVMF_CODE_4M.fd", "bytes": 1, "sha256": "firmware"}},
             "artifacts": [{"role": "efi", "path": "output/archive/zero.efi", "sha256": "abc"}],
         }
-        argv = release._production_smoke_argv(
-            "generic", artifact_set, "qemu-system-x86_64")
+        with mock.patch.object(Path, "is_file", return_value=True), \
+                mock.patch.object(release.common, "file_identity",
+                                  return_value=artifact_set["execution_inputs"]["ovmf"]):
+            argv = release._production_smoke_argv(
+                "generic", artifact_set, "qemu-system-x86_64")
         self.assertEqual(argv[-2:], ["abc", "generic"])
         self.assertEqual(argv[2:4], ["--qemu-path", "qemu-system-x86_64"])
         self.assertTrue(argv[5].endswith("output/archive/zero.efi"))
@@ -71,12 +75,82 @@ class ReleaseTests(unittest.TestCase):
     def test_production_smoke_rejects_wrong_artifact_profile(self) -> None:
         artifact_set = {
             "build_profile": "production-generic",
-            "ovmf": {"path": "OVMF_CODE_4M.fd"},
+            "execution_inputs": {"ovmf": {
+                "path": "OVMF_CODE_4M.fd", "bytes": 1, "sha256": "firmware"}},
             "artifacts": [{"role": "efi", "path": "output/archive/zero.efi", "sha256": "abc"}],
         }
         with self.assertRaisesRegex(ValueError, "does not match"):
             release._production_smoke_argv(
                 "device-acceptance", artifact_set, "qemu-system-x86_64")
+
+    def test_archived_artifact_set_rejects_noncanonical_member_path(self) -> None:
+        output = release.common.REPO_ROOT / "output"
+        output.mkdir(exist_ok=True)
+        with tempfile.TemporaryDirectory(dir=output) as directory:
+            archive = Path(directory)
+            external = output / "mutable-zero.efi"
+            external.write_bytes(b"efi")
+            try:
+                artifacts = []
+                for role, filename, content in (
+                        ("symbols", "libzero.so", b"symbols"),
+                        ("efi", "zero.efi", b"efi"),
+                        ("production-init", "production_init.bin", b"init")):
+                    path = archive / filename
+                    path.write_bytes(content)
+                    identity = release.common.file_identity(path)
+                    artifacts.append(dict(identity, role=role))
+                artifacts[1] = dict(release.common.file_identity(external), role="efi")
+                execution_inputs = {"ovmf": {
+                    "path": str(external.relative_to(release.common.REPO_ROOT)),
+                    "bytes": 3,
+                    "sha256": release.common.sha256_file(external),
+                }}
+                roles = {item["role"]: {
+                    "filename": {"symbols": "libzero.so", "efi": "zero.efi",
+                                 "production-init": "production_init.bin"}[item["role"]],
+                    "bytes": item["bytes"], "sha256": item["sha256"],
+                } for item in artifacts}
+                projection = {
+                    "schema": "scaffold.production-artifact-set.v1",
+                    "build_identity": "build",
+                    "build_profile": "production-generic",
+                    "repository": {},
+                    "execution_inputs": execution_inputs,
+                    "roles": roles,
+                }
+                identity = release.common.value_identity(projection)
+                manifest = dict(projection, identity=identity, artifacts=artifacts)
+                (archive / "production-artifact-set.json").write_text(
+                    json.dumps(manifest), encoding="utf-8")
+                with self.assertRaisesRegex(ValueError, "path is not canonical"):
+                    release._load_production_artifact_set(archive, identity)
+
+                canonical_efi = archive / "zero.efi"
+                canonical_efi.unlink()
+                canonical_efi.symlink_to(external)
+                artifacts[1] = dict(release.common.file_identity(canonical_efi), role="efi")
+                roles["efi"] = {
+                    "filename": "zero.efi", "bytes": artifacts[1]["bytes"],
+                    "sha256": artifacts[1]["sha256"],
+                }
+                projection["roles"] = roles
+                identity = release.common.value_identity(projection)
+                manifest = dict(projection, identity=identity, artifacts=artifacts)
+                (archive / "production-artifact-set.json").write_text(
+                    json.dumps(manifest), encoding="utf-8")
+                with self.assertRaisesRegex(ValueError, "path is not canonical"):
+                    release._load_production_artifact_set(archive, identity)
+
+                alias = output / f"{archive.name}-alias"
+                alias.symlink_to(archive, target_is_directory=True)
+                try:
+                    with self.assertRaisesRegex(ValueError, "archive path contains a symlink"):
+                        release._load_production_artifact_set(alias, identity)
+                finally:
+                    alias.unlink()
+            finally:
+                external.unlink(missing_ok=True)
 
     def test_milestone_receipt_requires_shipping_and_completion_profiles(self) -> None:
         generic = {"build_profile": "production-generic", "identity": "generic"}

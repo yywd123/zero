@@ -1,6 +1,6 @@
 # Zero许可证迁移事务
 
-状态：`L0 CONFIRMED; L1 INDEX ANCHOR ESTABLISHED; L1 PROVENANCE CLOSURE AND L2-L4 REQUIRED`
+状态：`L3 CUTOVER CANDIDATE ACTIVE; L4 REQUIRED`
 
 本文定义从当前MIT仓库迁移到多许可证目录边界的工程事务、审计输入、原子切换和验证Gate。许可证政策候选由
 `doc/roadmap/distribution.md`拥有，当前事实由`doc/status/current.md`拥有，只有`doc/status/current_todo.md`可以激活本事务。本文不是法律意见；
@@ -22,8 +22,8 @@
   非Git输入或重许可授权。
 - `src/third-party/uacpi`是Git submodule，当前commit为`9c9b26d6291a1cdd9014cc5bb6b03e596697cbfd`，上游LICENSE为MIT。
 - `include/third-party/musl/elf.h`附带musl MIT `COPYRIGHT`；`nanoprintf`声明`0BSD OR Unlicense`，迁移时必须显式选择实际分发选项并保留原文。
-- `third-party/ovmf/`包含两个平行artifact与receipt；default/profile/release选择不改变artifact等级，许可证闭包仍须逐版本复核最小来源、artifact hash、
-  license/NOTICE和实际选择。Bit-for-bit复现和完整Receipt V1供应链contract属于后续claim强化，不是本许可证事务前置条件。
+- 旧`third-party/ovmf/` binary、receipt和license bundle无法建立stored-binary component bound，已在L3候选中整体移除；runtime只声明ignored workspace输入，
+  缺失时明确失败。未来provisioning和重新分发firmware必须另行确认。
 - 当前项目自有源码/文档没有系统化SPDX覆盖，本机也没有`reuse`命令。工具缺失不得静默跳过；若采用REUSE，必须冻结受控版本、取得方式和
   tool identity，或实现范围更小且有反例的repository checker。
 
@@ -108,15 +108,14 @@ include/zero/experimental/device.h
   `f21a96538f78fa8e2040831b4209b35f2fb581da`按上游MIT分类，保留原copyright/license并进入实际release source bundle、NOTICE/SBOM和binary provenance。
 - nanoprintf按上游commit `2e5ce699db2e4109c215a33885e104cb4d6c3ea1`及`0BSD`分发；本地`NPF_FORCE_INLINE`到`NPF_NOINLINE`
   变化记录为Zero local patch，并保留0BSD原文。
-- OVMF采用已确认peer-version contract：所有版本平行，202502仅为当前runtime default；profile/release显式选择exact版本。许可证事务逐版本闭合
-  artifact hash、upstream identity、取得方式、license/NOTICE及已知限制；完整Receipt V1 provenance/reproducibility contract延后。未来其他firmware先建立
-  与其实际分发义务匹配的独立最小记录，不预建通用framework。
+- OVMF不进入当前repository分发闭包；旧peer-version/receipt authority随tracked closure删除。未来其他firmware先建立与其真实消费和分发义务匹配的
+  独立最小记录，不恢复旧role，不预建通用framework。
 
 ### L1：Provenance审计
 
 生成全tracked-file inventory，核对Git历史、submodule、vendored source、binary/data/image和非Git来源；逐项记录copyright、provenance和
 `relicense_authority`。所有unknown或未授权表达先关闭，不修改SPDX。
-当前文件审计另确认：非OVMF活跃树不存在tracked binary、image、archive或独立fixture payload；无仓库消费者且来源职责不明确的
+当前文件审计另确认：活跃树不存在tracked binary、image、archive或独立fixture payload；无仓库消费者且来源职责不明确的
 `.vscode/c_cpp_properties.json`已删除。删除对象不再按目标项目许可证分类，而进入`RETIRED_NOT_DISTRIBUTED`并绑定base object identity；该分类只证明
 不进入当前分发，不推断历史重许可权。uACPI父仓只拥有exact gitlink identity，不能把子模块中的ACPICA再打包CI二进制继承为MIT；Zero后续production
 source bundle只纳入实际构建所需的uACPI source/header和上游license，不纳入`.github/`、测试fixture或该nested archive。若未来分发完整子模块，必须先为
@@ -128,11 +127,11 @@ index之外的unstaged变化均拒绝。Anchor拒绝`assume-unchanged`、`skip-w
 gitlink内部证据从禁用replace refs后的exact gitlink commit读取，并在结束时复核当前HEAD commit、base tree、index、untracked和unstaged状态未变化。切换后必须按
 index object重新冻结第三方、derived和binary identity，不能沿用working-tree digest。
 
-### L2：Compliance closure
+### L2：Repository compliance closure
 
-准备标准license texts、根licensing notice、third-party attribution、机器可读file/license inventory，以及按actual release member closure生成NOTICE、SPDX SBOM和
-source bundle的规则与checker。L2冻结输入、选择规则和失败条件，不要求把尚未发布package的生成结果提交到repository。Repository clone/tag archive是包含两个
-OVMF blob的source/binary混合分发；所有tracked binary的再分发许可、选择branch、license/NOTICE及适用source-access义务必须在L3前由仓内材料闭合。
+准备标准license texts、根licensing notice、third-party attribution及机器可读file/license inventory。Repository clone/tag archive不再包含OVMF binary。
+实际package/image的NOTICE、SPDX SBOM、Complete Corresponding Source、source bundle和Distribution Release Manifest只由未来真实public release closure生成和验证，
+不在本次repository切换中预建空壳规则或伪造release完成状态。
 
 Machine-readable inventory必须让每个当前分发path机械解析到exact current/target license expression、适用`OR` branch、copyright/NOTICE owner、source identity、
 distribution role、authority evidence及历史version range。多个path可以共享真实相同的record，但`record-specific`、unknown或无法生成NOTICE/SBOM输入的placeholder
@@ -157,8 +156,7 @@ Information及选择该route要求的availability/source-offer条件，不取决
 - 全部project-owned SPDX或受控file annotation；
 - MIT public header说明及allowlist；
 - third-party copyright/license preservation；
-- `doc/roadmap/distribution.md`、`doc/status/current.md`、OVMF最小分发记录、机器可读license inventory、release-time NOTICE/SBOM/source-bundle规则、
-  适用source offer政策和checker配置。
+- `doc/roadmap/distribution.md`、`doc/status/current.md`、机器可读license inventory、外部OVMF输入边界和checker配置。
 
 不得提交“根许可证已切换但文件未分类”或“SPDX已批量修改但第三方/NOTICE未闭合”的中间仓库状态。历史MIT版本已授予权利不撤回；迁移不自动
 建立持续维护MIT branch、dual licensing或稳定ABI承诺。

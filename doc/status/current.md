@@ -89,44 +89,36 @@
 - Integration harness按production module拆分suite，runner使用backend-neutral contract；QEMU `isa-debug-exit`只是当前completion backend，
   不代表simulator、hosted或真实硬件支持。
 - Guest关键等待的absolute deadline尚未完成全量审计；global guest watchdog保持deferred，不能用于掩盖缺失的局部deadline。
-- `third-party/ovmf/`中的两个平行artifact、receipt及license bundle已经进入当前Git闭包；现有receipt仍携带baseline/forward旧role，
-  `scaffold.toml` default选择202502并另有202608验证profile。既有本地QEMU观测只属于未绑定支持性证据，不是release证据。
-- OVMF peer-version contract已确认，但实现仍是旧`check-third-party-receipts`通用schema和baseline/forward role。当前PASS不能解释为新contract
-  已实施。删除role authority解释、runtime-to-release fallback和host dead selection属于独立的最小peer-selection清理：不阻塞许可证L1-L4，但阻塞后续public release
-  和新增firmware profile promotion。只有更强provenance恢复触发条件成立并重新确认后，才进一步原子换代为OVMF-specific Receipt V1 checker/schema。
-- 两个现有OVMF receipt已用OVMF-only `distribution`table固定`binary-origin-unverified`、`source_derived = false`、`reproducible = false`及artifact-license/NOTICE
-  coverage incomplete；现有checker拒绝相反claim，并要求`licenses/`下每个file恰由一个component或notice record拥有。该闭合只消除来源和license file ownership歧义，
-  不证明bounded artifact-license coverage或NOTICE completeness。
+- 全部tracked OVMF binary、receipt和license bundle已从当前Git闭包移除；旧`check-third-party-receipts`不再是required Gate，202608 forward profile已删除。
+- `Makefile`和`scaffold.toml`只声明ignored workspace输入`output/scaffold-inputs/ovmf/OVMF_CODE_4M.fd`。仓库不提供、下载或回退该输入；缺失时
+  QEMU、Debug及依赖它的Release步骤明确失败。当前许可证切换不以这些路径可运行为前提。
+- `scaffold.production-artifact-set.v1`把OVMF记录为`execution_inputs`，不把它列为Zero software artifact或预期发行成员。未来取得能力必须是显式、
+  内容寻址的workspace provisioning操作，不新增第四种Scaffold标准事务。
+- 下列202502/202608构建和静态审计只保留为删除决策的历史证据，不建立当前artifact、receipt或consumer authority：
 - 2026-08-26至27使用官方`edk2-stable202502` commit archive和构建所需submodule源码执行两处独立RELEASE X64/4 MiB构建；仓库artifact hash为
   `14a5ce424e365ff0601a4e8fdfedc3a571ca553fafd58f874b283ee4fe35f458`，两处本地输出分别为
   `5ab91cd276ab093c67d90c73eb21a66d1b1f399ed8a0ef4258b788a40a6ef556`和
   `6853ad4dd6e27cec4157c0ddad847761cad6da109e286ceb2e06b9b64574d355`。未持久化本地观测显示同一路径`cleanall`后重建保持后者不变；两处workspace输出不同，
-  且都不能重建仓库artifact。当前receipt未固定Binutils、完整GCC package/LTO、BaseTools executable及workspace identity，这些tool closure缺口尚未通过
-  受控矩阵逐项归因。因此202502只能保持reproducibility及`source-derived` claim incomplete；不得选择任一本地输出替换blob后提升该claim。该事实继续作为
-  来源限制记录，但不再单独阻塞repository许可证切换，只阻塞bit-for-bit复现和更强正式发行声明。
-- `zero.ovmf-receipt.v1`的canonical owner、candidate/release snapshot、evidence依赖和identity形状已在`doc/roadmap/distribution.md`形成
-  长期候选；维护者已于2026-08-27确认第一阶段五项职责和失败边界，随后明确将第二阶段typed evidence、tool/action closure、双workspace复现和release witness
-  整体延后。恢复条件是实际更强claim或真实consumer证明需要，许可证lane不得实现该schema identity或把它作为L2-L4 blocker。
-- Required `check-public-headers`当前仍按原始include字符串判断domain、从compiler basename选择ambient C++ driver，且subprocess未共享
-  单一checker budget；当前PASS不能证明规范化路径隔离、配对tool identity或timeout终态。
+  且都不能重建当时的仓库artifact。当时receipt未固定Binutils、完整GCC package/LTO、BaseTools executable及workspace identity，这些tool closure缺口未通过
+  受控矩阵逐项归因。因此历史202502 artifact不能获得reproducibility或`source-derived` claim；该结论支持删除决定，不再构成当前repository blocker。
+- 对202502和202608声明配方的DSC/FDF、实际模块/库、bundled input及prebuilt条件执行了静态审计；两者的配方级firmware license集合均为edk2
+  `BSD-2-Clause-Patent`、OpenSSL/`OpensslGen` `Apache-2.0`、实际消费的Xen header `MIT`及LZMA SDK public-domain。Brotli、MbedTLS、E1000、libfdt及其余
+  initialized direct submodule未进入这两个配方的firmware artifact；当时receipt仅把它们作为initialized source inventory保留。202608按声明命令产生的本地
+  `OVMF_CODE.fd` hash为`006a0604cf48d1df4c02a0f8c7796229e875a1e1327f8eeed74a578c5d877bba`，同样不匹配仓库artifact
+  `35a24ce341334fd3cb16749a0fb97d97b273507105379fed2590fb84ecbcae12`。因此上述集合当时不能证明两个binary的component bound，最终选择是删除artifact及receipt。
+- 旧`zero.ovmf-receipt.v1`候选已随仓内artifact删除而退役；未来真实consumer若要求重新分发firmware，必须重新提案，不能恢复旧role或schema authority。
+- Required `check-public-headers`已验证MIT exact allowlist、root notice投影、普通文件/祖先symlink和规范化realpath闭包；它仍从compiler basename选择ambient
+  C++ driver，且subprocess未共享单一checker budget，当前PASS不能证明配对tool identity或timeout终态。
 - `scaffold.build-result.v1`当前只发布`PASS/FAIL`并使用`validations`字段，validation timeout折叠为`FAIL`；统一transaction result schema及
   typed `ERROR/TIMEOUT`仍是`build-test-framework.md`中的待确认候选。
 - 静态语义分析路线仍为`PROPOSED`：LSP只用于交互xref，正式Gate候选消费BuildResult绑定的canonical semantic manifest并使用受控Clang
   semantic checker；`compile_commands.json`只作为同一sealed snapshot的派生开发视图，Sparse和Coccinelle只在真实规则证明需要时接入。
-- 根`LICENSE`仍为MIT，尚未批量修改SPDX。维护者已完成许可证L0确认；dirty-tree L1 inventory candidate由
-  `compliance/license-inventory.toml`和required `check-license-inventory`拥有，当前封闭639个parent-repository index/non-ignored-untracked路径，包含30个
-  tracked deletion；删除无仓库消费者的`.vscode/c_cpp_properties.json`后，分类为557个`ZERO_GPL_OWNED`、8个`ZERO_MIT_PUBLIC`、
-  35个`THIRD_PARTY_UPSTREAM`、19个`GENERATED_OR_DERIVED`、4个`BINARY_OR_DATA_PROVENANCE_REQUIRED`、7个`COMPLIANCE_METADATA`及
-  9个`RETIRED_NOT_DISTRIBUTED`，排序路径集合digest为
-  `9c5cdf8c49f4491867babbf121d9b2bce82a58af0c9d54808d712a798c18a846`。第三方、derived和binary规则另绑定当前内容或Git object identity。
-  当前policy已选择`index-anchor`，以显式`deletion_base_commit`保留30个删除历史object，并按index object重冻结当前identity；checker拒绝
-  base非当前HEAD祖先、untracked、unstaged divergence、隐藏index flags、replace refs及起止HEAD/base/index变化，当前639路径已形成持久Git审计锚点。
-  该inventory当前主要证明path/class/identity封闭，尚未为每个分发path机械投影exact license expression、选择branch、NOTICE owner、authority evidence和历史
-  version range；`record-specific`及fallback evidence仍是L2需要消除或展开的缺口。
-  该事实不等于L1 provenance closure完成；OVMF逐版本bounded artifact-license coverage justification、NOTICE completeness和其他剩余来源证据
-  闭合前仍不得进入L2/L3，
-  但bit-for-bit复现、hermetic action trace、预生成source archive和完整Distribution Release Manifest不在该停止条件内；
-  L2-L4也尚未完成，当前文件不得按目标分类猜测重标。
+- 根`LICENSE`现为多许可证边界notice：项目自有内容使用`GPL-3.0-only`，精确八个public header保持MIT，第三方保留上游条款；
+  `LICENSES/GPL-3.0-only.txt`和`LICENSES/MIT.txt`保存标准文本。历史MIT授权保留到切换parent commit `0d81eb6`，不建立后续双许可证或ABI稳定承诺。
+- `compliance/license-inventory.toml`使用`index-cutover`封闭当前staged index，不再把删除历史对象作为当前分发tombstone。Required
+  `check-license-inventory`拒绝untracked、unstaged divergence、隐藏index flags、replace refs、snapshot竞态及MIT exact allowlist漂移；第三方规则继续绑定exact index identity。
+- Repository L3只闭合clone/tag archive的当前许可证边界。实际package/image的NOTICE、SBOM、Complete Corresponding Source、source bundle和KARCH-012
+  `Distribution Release Manifest`继续由未来真实public release事务闭合；本次切换不生成或声称这些release artifact已完成。
 
 ## 当前架构偏差
 
@@ -164,7 +156,7 @@
   `output/scaffold-results/debug/20260825T160311.251325Z-debug-269775`，绑定content identity
   `4b127ab3cf909ebe7347d9ff60c984c2322f6167e587bad66f42d403ad0b1a1f`；本轮新增差异尚未重跑该Gate。
   Focused `qemu-active-device`只是一轮定向profile；certified vector reclaim仍未实现。
-- 工作树当前包含未提交的源码、文档、第三方artifact及删除项；任何本地PASS只能描述该dirty tree，不能称为clean milestone或release。
+- 工作树当前包含未提交的许可证、工具、文档和OVMF删除项；任何本地PASS只能描述该dirty tree，不能称为clean milestone或release。
 - Release必须由clean、已提交tree上的Scaffold ReleaseTransaction生成content-addressed result和receipt；旧`milestone-snapshots/`目录及
   `make milestone-snapshot`入口已经删除。
 - 当前Release实现只比较起止`content_identity`，尚未在子结果接收点、结束和receipt前验证同一`commit + content identity + dirty=false`；

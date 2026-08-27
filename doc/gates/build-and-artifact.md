@@ -21,8 +21,9 @@
 
 ## Artifact Required Evidence
 
-- 当前`ProductionArtifactSet`必须内容寻址并绑定BuildResult、repository identity、ELF、EFI、production bootstrap artifact、OVMF及每个成员的exact
-  byte length/hash；convenience path不得替代identity。按KARCH-012，由`System ArtifactSet`原子取代该名称和owner，不得长期并列。
+- 当前`ProductionArtifactSet`必须内容寻址并绑定BuildResult、repository identity、ELF、EFI、production bootstrap artifact及每个软件成员的exact
+  byte length/hash；QEMU使用的外部OVMF只作为独立`execution_inputs`绑定，不是Zero artifact或release member。convenience path不得替代identity。
+  按KARCH-012，由`System ArtifactSet`原子取代该名称和owner，不得长期并列。
 - Generic production smoke必须消费归档ArtifactSet，不得从可变default output path重新选择artifact。
 - Integration runtime manifest、seed、iterations和focused selection不改变canonical kernel Build identity；每次run使用private staging并绑定
   exact runtime input identity。
