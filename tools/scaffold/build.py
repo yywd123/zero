@@ -9,6 +9,7 @@ import common
 import config
 import catalog
 import artifact_validation
+from license_compliance import build_source_license_closure
 
 
 def run_make_target(target: str, variables: dict[str, str], *,
@@ -54,6 +55,8 @@ def _write_makefile(
         "cxx=$(CXX)",
         "symbols=$(OBJ_DIR)/libzero.so",
         "efi=$(OBJ_DIR)/zero.efi",
+        "build_source_inputs=$(SCAFFOLD_BUILD_SOURCE_INPUTS)",
+        "build_dependency_records=$(SCAFFOLD_BUILD_DEPENDENCY_RECORDS)",
     ))
     content = (
         ".PHONY: scaffold-profile-artifacts\n"
@@ -159,17 +162,25 @@ def run(argument : argparse.Namespace) -> int:
         "VTD_DENY_ALL_ACTIVATION": "0",
     }
     make_variables.update({str(key): str(value) for key, value in configured_vars.items()})
+    start_repository = common.git_identity()
     build_identity = identity_for(profile, cc, mode)
     result_dir = common.REPO_ROOT / "output" / "scaffold-results" / "build" / build_identity
     result_dir.mkdir(parents=True, exist_ok=True)
+    result_path = result_dir / "result.json"
+    result_path.unlink(missing_ok=True)
     generated_makefile = result_dir / "build.mk"
     artifact_manifest = result_dir / "artifacts"
     metadata_path = result_dir / "build-metadata"
     templates = build_profile.get("artifacts", [])
     assert isinstance(templates, list)
+    profile_validation = build_profile.get("validation", [])
+    mode_validation = build_profile.get(f"{mode}_validation", [])
+    if not isinstance(profile_validation, list) or not isinstance(mode_validation, list):
+        print("build: validation fields must be arrays")
+        return 1
     validation_ids = [
-        *build_profile.get("validation", []),
-        *build_profile.get(f"{mode}_validation", []),
+        *profile_validation,
+        *mode_validation,
     ]
     try:
         artifact_validation.validate_ids([str(item) for item in validation_ids])
@@ -253,14 +264,43 @@ def run(argument : argparse.Namespace) -> int:
         missing = [str(item["path"]) for item in templates]
     else:
         missing = [str(path.relative_to(common.REPO_ROOT)) for _, path in artifact_specs if not path.is_file()]
+    source_license_error = None
+    source_license_closure = None
     try:
-        artifacts = [dict(common.file_identity(path), role=role) for role, path in artifact_specs if path.is_file()]
+        source_license_closure = build_source_license_closure(
+            common.REPO_ROOT,
+            metadata.get("build_source_inputs", "").split(),
+            metadata.get("build_dependency_records", "").split(),
+        ) if command_result.exit_code == 0 else None
+        artifacts = [
+            dict(common.file_identity(path), role=role)
+            for role, path in artifact_specs if path.is_file()
+        ]
     except ValueError as error:
-        print(f"build: generated artifact path escapes repository: {error}")
-        return 1
+        print(f"build: generated artifact or source-license closure is invalid: {error}")
+        source_license_error = str(error)
+        artifacts = []
+        command_result = common.CommandResult(
+            command_result.argv, 1, command_result.duration_seconds,
+            command_result.timed_out,
+        )
+    end_repository = common.git_identity()
+    repository_stable = all((
+        start_repository.get("commit") == end_repository.get("commit"),
+        start_repository.get("content_identity") == end_repository.get("content_identity"),
+        start_repository.get("commit") not in {None, "unknown"},
+        start_repository.get("content_identity") not in {None, "unavailable"},
+        end_repository.get("commit") not in {None, "unknown"},
+        end_repository.get("content_identity") not in {None, "unavailable"},
+    ))
+    if not repository_stable:
+        source_license_error = "repository content changed during build"
+        command_result = common.CommandResult(
+            command_result.argv, 1, command_result.duration_seconds,
+            command_result.timed_out,
+        )
     status = "PASS" if command_result.exit_code == 0 and not missing else "FAIL"
 
-    build_identity = identity_for(profile, cc, mode)
     test_catalog = None
     if str(build_profile.get("personality")) == "integration":
         try:
@@ -274,7 +314,8 @@ def run(argument : argparse.Namespace) -> int:
         "profile": profile,
         "build_identity": build_identity,
         "status": status,
-        "repository": common.git_identity(),
+        "repository": start_repository,
+        "repository_stable": repository_stable,
         "profile_identity": config.profile_identity("build", profile),
         "inputs": {
             "architecture": make_variables["ARCH"],
@@ -286,6 +327,8 @@ def run(argument : argparse.Namespace) -> int:
             "validation": validation_ids,
         },
         "artifacts": artifacts,
+        "source_license_closure": source_license_closure,
+        "source_license_error": source_license_error,
         "validations": validation_results,
         "test_catalog": test_catalog,
         "exit_code": command_result.exit_code,
@@ -293,7 +336,7 @@ def run(argument : argparse.Namespace) -> int:
         "command": command_result.argv,
         "finished_at": common.utc_now(),
     }
-    common.write_json(result_dir / "result.json", result)
+    common.write_json(result_path, result)
     print(f"build {profile}: {status} artifacts={len(artifacts)}")
     if missing:
         print(f"missing artifacts: {', '.join(missing)}")

@@ -196,13 +196,24 @@ BSD和专有数据统一标为Zero的MIT许可证。
 
 ### 已退役OVMF仓内事务记录
 
-状态：`RETIRED; EXTERNAL WORKSPACE PROVISIONING DEFERRED`
+状态：`RETIRED; EXTERNAL WORKSPACE PREPARE CONTRACT CONFIRMED`
 
 2026-08-27许可证切换移除了全部tracked OVMF binary、receipt和license bundle。OVMF当前只可能作为
 `output/scaffold-inputs/ovmf/OVMF_CODE_4M.fd`中的ignored workspace测试输入；仓库不提供、不下载、不回退到
 系统路径，也不把它列为Zero release member。缺失该输入时QEMU、Debug和依赖它的Release步骤必须明确失败。
-未来若恢复取得能力，必须先形成独立、显式、内容寻址的workspace provisioning操作；它不是第四种Scaffold
-标准事务，也不得在普通Build/Check/Debug中隐式执行。
+取得能力由已确认的独立、显式、内容寻址`PrepareTransaction`拥有；当前尚未实现，manual path缺失行为不变。普通Build/Check/manual Debug、Image、Make及backend
+不得隐式执行Prepare。
+
+#### `SCAFFOLD-PREP-001`已确认替代
+
+状态：`CONFIRMED; NOT IMPLEMENTED`
+
+`engineering/workspace-preparation.md`确认第四种标准`PrepareTransaction`，并允许顶层resolver在两个名称明确的Auto Debug profile或显式`prepare`命令下可见地
+编排；Release只使用独立只读CAS consumer edge，runner/backend仍不得自行取得。本决策只授权identity-only `file` ResourceIdentity、project/file/HTTPS
+ordered source election和direct-file OVMF首片，全部Prepare-owned持久写入限制在项目managed workspace；CLI `--add-source`只能prepend配置已授权的local candidate，不能覆盖identity或
+动态扩大HTTPS authority。OVMF继续不是仓内artifact或
+release member，Prepare成功不建立来源真实性、许可证、NOTICE、可重建性或Distribution provenance。维护者已于2026-08-27完成两阶段确认、四视角独立复审及
+最终原子package确认；当前未实现事实和真实OVMF identity/source/network-policy冻结要求不因契约生效而消失。
 
 本小节以下旧peer-version/receipt设计仅保留为历史审计记录，不是当前配置、artifact或authority声明。重新引入
 任何仓内firmware、receipt、profile选择或发行成员前，必须按当时真实consumer和分发义务重新提案确认，不能

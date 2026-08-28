@@ -12,8 +12,14 @@ Scaffold Python代码不得把固件位置、hypervisor executable、设备节�
 环境相关路径必须由`scaffold.toml`声明，profile可以覆盖全局runtime默认值；执行argv、tool identity和receipt必须使用
 同一个resolved配置值。当前`[runtime].ovmf_path`只声明ignored workspace测试输入
 `output/scaffold-inputs/ovmf/OVMF_CODE_4M.fd`；仓库不携带或隐式取得该固件。每次运行的receipt继续绑定实际resolved
-路径和hash，缺失时明确失败，禁止runner回退到系统路径、其他版本或网络下载。未来显式workspace provisioning是
-独立准备操作，不新增第四种Scaffold标准事务，也不进入普通Build/Check/Debug控制流。
+路径和hash，缺失时明确失败，禁止runner回退到系统路径、其他版本或网络下载。显式workspace Prepare已确认为
+已确认的第四种标准`PrepareTransaction`，精确契约见`workspace-preparation.md`。全部Prepare-owned持久写入位于项目内`output/scaffold-workspace/`，并以
+identity-only ResourceIdentity、ordered source list和可见/persistent source election描述输入取得。只有两个名称明确的Auto Debug profile可由顶层编排Prepare；
+它们必须在consumer启动前打印并发布PrepareResult，把canonical
+AttemptPlan/PrepareResult byte-for-byte固化为Debug-owned input-evidence attachment，并让后续result引用该attachment及自身sealed snapshot，不得重新解释source
+election。Build、Image、Check、manual Debug和Make不得消费OVMF Prepare edge。Release不执行source election或发布PrepareResult，而由顶层Release resolver构造
+唯一Release-owned OVMF consumer edge，只记录独立只读CAS validation和sealed snapshot。
+当前CLI、Auto profile、CAS和network acquisition尚未实现；确认契约不授权现有Build/Debug/backend冒充该能力，当前manual path缺失仍明确失败。
 
 ## 快速入门
 
@@ -107,11 +113,15 @@ PROPOSED    首次实现可以调整的细节
 DEFERRED    当前纵切不实现，出现真实需求后重新设计
 ```
 
-## 一、三种事务（进阶）
+## 一、四种事务（进阶）
+
+本节是当前有效契约。`PrepareTransaction`的ResourceIdentity、policy、authority、publication/recovery和consumer snapshot细节由
+`workspace-preparation.md`拥有；实现状态仍以`status/current.md`为准。
 
 Scaffold只定义标准事务；测试、production smoke和普通QEMU运行不是外部脚本类型，而是DebugTransaction的内置profile backend：
 
 ```text
+    PrepareTransaction  取得、验证并发布exact workspace input
     BuildTransaction   为自动测试产生并验证artifact
     CheckTransaction   执行自动测试相关的repository检查
     DebugTransaction   建立测试运行环境并观察、保存和分析现场
@@ -120,15 +130,19 @@ Scaffold只定义标准事务；测试、production smoke和普通QEMU运行不�
 核心自动测试事务入口为：
 
 ```sh
+./scaffold prepare <profile> [--add-source RESOURCE=LOCATOR]
 ./scaffold build [profile] [--mode debug|release] [--cc COMPILER]
 ./scaffold check
 ./scaffold debug <profile> [--accel tcg|kvm] [--cpu MODEL] [--smp COUNT]
 ```
 
+`prepare`是已确认但尚未实现的入口；当前调用必须由CLI明确拒绝，不能fallback到下载helper或manual path mutation。
+
 上述命令是自动测试和自动验收命令，不是日常开发命令。日常开发使用Make的基本构建、简单运行和手动调试目标。
 
 Debug build policy同时提供`-P ensure|reuse|never`和`--build-policy`完整形式。Build、Check和Debug统一支持
-`--output live|on-failure|quiet`；输出模式只控制终端view，raw log始终保存。
+`--output live|on-failure|quiet`；对现有事务该模式只控制终端view，raw log始终保存。Prepare的bounded pre-effect authority summary、source election event和result path
+按`workspace-preparation.md`始终可见，不受该raw-stream view隐藏或延迟。
 
 Integration Debug允许对`qemu_accel`、`qemu_cpu`、`qemu_smp`和`qemu_timeout_seconds`做typed CLI
 override。Override只用于单变量调查：Scaffold在profile继承完成后应用、重新执行完整RunSpec校验，并把
@@ -136,7 +150,7 @@ override。Override只用于单变量调查：Scaffold在profile继承完成后�
 override；oracle expected count、skip policy和PASS合同不允许从CLI修改。
 
 测试、production smoke、fault injection和普通QEMU运行都是`DebugTransaction`的不同profile，不再定义新的事务。
-离线分析读取已有debug run，也属于调试流程，不形成第四种事务。
+离线分析读取已有debug run，也属于调试流程，不形成额外标准事务。
 
 以下方向为`CONFIRMED`：
 
@@ -309,12 +323,13 @@ match_data = "panic"
 
 ## 配置、计划与依赖
 
-Scaffold仍只定义三种标准事务：Build、Check和Debug。事务之下增加统一的声明式plan层，不新增第四种“测试”或“运行”事务。
+Scaffold定义四种标准事务：Prepare、Build、Check和Debug。事务之下使用统一的声明式plan层，不新增额外“测试”或“运行”事务。
 
 ```text
 human-authored TOML
     -> profile/schema validation
     -> dependency resolver / plan generator
+    -> optional top-level Prepare edge
     -> canonical plan.json
     -> transaction execution
 ```
@@ -329,6 +344,8 @@ Scaffold自动生成的plan、BuildResult、CheckResult、DebugResult、receipt�
 `dependency_resolver`只处理Scaffold事务间的依赖，不复制Make的C/header依赖扫描：
 
 ```text
+ResourceSpec -> ResolvedPreparePlan -> PrepareResult
+                                   -> named Auto Debug input-evidence edge
 BuildProfile
     -> BuildResult / artifact set
     -> runtime manifest and private staging

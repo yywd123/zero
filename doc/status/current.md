@@ -93,7 +93,7 @@
 - `Makefile`和`scaffold.toml`只声明ignored workspace输入`output/scaffold-inputs/ovmf/OVMF_CODE_4M.fd`。仓库不提供、下载或回退该输入；缺失时
   QEMU、Debug及依赖它的Release步骤明确失败。当前许可证切换不以这些路径可运行为前提。
 - `scaffold.production-artifact-set.v1`把OVMF记录为`execution_inputs`，不把它列为Zero software artifact或预期发行成员。未来取得能力必须是显式、
-  内容寻址的workspace provisioning操作，不新增第四种Scaffold标准事务。
+  内容寻址的workspace Prepare操作；`SCAFFOLD-PREP-001`已确认第四种Scaffold标准`PrepareTransaction`，但当前CLI、CAS、network和Auto profile尚未实现。
 - 下列202502/202608构建和静态审计只保留为删除决策的历史证据，不建立当前artifact、receipt或consumer authority：
 - 2026-08-26至27使用官方`edk2-stable202502` commit archive和构建所需submodule源码执行两处独立RELEASE X64/4 MiB构建；仓库artifact hash为
   `14a5ce424e365ff0601a4e8fdfedc3a571ca553fafd58f874b283ee4fe35f458`，两处本地输出分别为
@@ -113,12 +113,26 @@
   typed `ERROR/TIMEOUT`仍是`build-test-framework.md`中的待确认候选。
 - 静态语义分析路线仍为`PROPOSED`：LSP只用于交互xref，正式Gate候选消费BuildResult绑定的canonical semantic manifest并使用受控Clang
   semantic checker；`compile_commands.json`只作为同一sealed snapshot的派生开发视图，Sparse和Coccinelle只在真实规则证明需要时接入。
+- `SCAFFOLD-PREP-001`工作区准备事务契约已最终确认，以独立`PrepareTransaction`及顶层resolver可见编排取得direct-file OVMF；契约以可扩展但closed/versioned
+  ResourceIdentity、配置ordered sources、repeatable CLI `--add-source` prepended local candidate和visible/persistent source election分离content identity与取得方式，并禁止
+  Prepare在项目目录外主动拥有持久filesystem state；调用者预先建立的fd `0..2`输出delegation和read-side `atime`已明确限定。本次实质修订后的fresh-context
+  pre-confirmation finding closure已完成且未留BLOCKER/HIGH/MEDIUM；Archive
+  transform、Python/toolenv和git resource/materialization仍未授权；
+  维护者已于2026-08-27分别完成第一、第二阶段确认；四视角formal fresh-context review及受影响视角定向复审已完成，全部findings均`CLOSED`且未留
+  BLOCKER/HIGH/MEDIUM；最终原子package确认已于2026-08-27完成。确认已更新四事务和distribution契约，但不改变当前manual-only缺失输入失败行为；当前没有
+  `prepare` CLI、network/workspace effect、Auto Debug profile或Release CAS edge实现。许可证L4已在当前staged候选完成；真实OVMF
+  identity/source/network-policy冻结前不得开始取得实现。
 - 根`LICENSE`现为多许可证边界notice：项目自有内容使用`GPL-3.0-only`，精确八个public header保持MIT，第三方保留上游条款；
   `LICENSES/GPL-3.0-only.txt`和`LICENSES/MIT.txt`保存标准文本。历史MIT授权保留到切换parent commit `0d81eb6`，不建立后续双许可证或ABI稳定承诺。
-- `compliance/license-inventory.toml`使用`index-cutover`封闭当前staged index，不再把删除历史对象作为当前分发tombstone。Required
-  `check-license-inventory`拒绝untracked、unstaged divergence、隐藏index flags、replace refs、snapshot竞态及MIT exact allowlist漂移；第三方规则继续绑定exact index identity。
-- Repository L3只闭合clone/tag archive的当前许可证边界。实际package/image的NOTICE、SBOM、Complete Corresponding Source、source bundle和KARCH-012
-  `Distribution Release Manifest`继续由未来真实public release事务闭合；本次切换不生成或声称这些release artifact已完成。
+- `compliance/license-inventory.toml`使用`index-post-cutover`封闭当前staged index，不再把删除历史对象作为当前分发tombstone；它同时绑定历史MIT
+  parent `0d81eb6`、原子切换commit `528011d`及两者的直接parent关系，并要求切换commit是当前`HEAD`的祖先。Required `check-license-inventory`拒绝
+  untracked、unstaged divergence、隐藏index flags、replace refs、snapshot竞态及MIT exact allowlist漂移；第三方规则继续绑定exact index identity。
+- L4实现了仅供验证的、`not-release`有界NOTICE/SPDX SBOM/source-bundle fixture，以及`build-input-license-diagnostic`。fixture覆盖license text、
+  local patch、build instruction、GPL route/source offer与反例；diagnostic绑定实际object/source/depfile、generated input、third-party gitlink blob和
+  supporting material，但明确`artifact_provenance_claim=false`。两者均不成为artifact或distribution的canonical provenance owner。
+- 许可证迁移L0-L4已在当前staged候选完成并解除后续开发阻塞；本候选仍待维护者授权commit，不能作为clean milestone、公开发行或稳定基线证据。
+- 实际package/image的NOTICE、SBOM、Complete Corresponding Source、source bundle和KARCH-012 `Distribution Release Manifest`仍只由未来真实public
+  release事务闭合；L4 fixture不生成或声称这些release artifact已完成。
 
 ## 当前架构偏差
 
@@ -156,7 +170,8 @@
   `output/scaffold-results/debug/20260825T160311.251325Z-debug-269775`，绑定content identity
   `4b127ab3cf909ebe7347d9ff60c984c2322f6167e587bad66f42d403ad0b1a1f`；本轮新增差异尚未重跑该Gate。
   Focused `qemu-active-device`只是一轮定向profile；certified vector reclaim仍未实现。
-- 工作树当前包含未提交的许可证、工具、文档和OVMF删除项；任何本地PASS只能描述该dirty tree，不能称为clean milestone或release。
+- OVMF tracked删除和许可证cutover已进入当前`HEAD`；工作树另含尚未提交的post-cutover compliance checker、inventory和Prepare已确认契约采用变化。任何本地
+  PASS只能描述其绑定的staged/dirty tree，不能称为clean milestone或release。
 - Release必须由clean、已提交tree上的Scaffold ReleaseTransaction生成content-addressed result和receipt；旧`milestone-snapshots/`目录及
   `make milestone-snapshot`入口已经删除。
 - 当前Release实现只比较起止`content_identity`，尚未在子结果接收点、结束和receipt前验证同一`commit + content identity + dirty=false`；

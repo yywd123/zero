@@ -12,18 +12,23 @@ sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 
 from checkers import (
     CheckContext,
+    CONFIRMED_THIRD_PARTY_EVIDENCE,
+    CONFIRMED_THIRD_PARTY_RULES,
     MIT_PUBLIC_HEADER_PATHS,
     _c_struct_layout_map,
     _c_struct_declarations,
     _c_struct_tag_occurrences,
     _c_symbol_owner_map,
     _c_typedef_alias_occurrences,
+    _confirmed_third_party_rule_violations,
     _declared_c_symbol_occurrences,
     _declared_c_symbols,
     _declared_nasm_symbol_occurrences,
     _inventory_identity_digest,
     _numeric_symbol_map,
     _path_set_digest,
+    _post_cutover_history_violations,
+    _spdx_annotation_violations,
     _index_supporting_path_digest,
     _supporting_path_digest,
     _strip_nasm_comments,
@@ -44,6 +49,125 @@ class CDefinitionParsingTests(unittest.TestCase):
     def test_path_set_digest_is_order_independent_and_path_delimited(self) -> None:
         self.assertEqual(_path_set_digest(["b", "a"]), _path_set_digest(["a", "b"]))
         self.assertNotEqual(_path_set_digest(["ab", "c"]), _path_set_digest(["a", "bc"]))
+
+    def test_confirmed_third_party_rules_cannot_be_relabelled(self) -> None:
+        rules = [
+            {
+                "id": rule_id,
+                "class": expected["class"],
+                "evidence": expected["evidence"],
+                "paths": list(expected["paths"]),
+            }
+            for rule_id, expected in CONFIRMED_THIRD_PARTY_RULES.items()
+        ]
+        paths = [path for expected in CONFIRMED_THIRD_PARTY_RULES.values()
+                 for path in expected["paths"]]
+        paths.append("src/third-party/nanoprintf-impl.c")
+        self.assertEqual(_confirmed_third_party_rule_violations(rules, paths), [])
+
+        rules[0]["class"] = "ZERO_GPL_OWNED"
+        violations = _confirmed_third_party_rule_violations(rules, paths)
+        self.assertIn("confirmed third-party rule changed: musl-upstream", violations)
+
+    def test_new_third_party_path_requires_an_explicit_owner(self) -> None:
+        rules = [
+            {
+                "id": rule_id,
+                "class": expected["class"],
+                "evidence": expected["evidence"],
+                "paths": list(expected["paths"]),
+            }
+            for rule_id, expected in CONFIRMED_THIRD_PARTY_RULES.items()
+        ]
+        violations = _confirmed_third_party_rule_violations(
+            rules, ["include/third-party/new-vendor.h"])
+        self.assertEqual(violations, [
+            "third-party path lacks a confirmed explicit owner: "
+            "include/third-party/new-vendor.h",
+        ])
+
+    def test_confirmed_third_party_evidence_cannot_be_relabelled(self) -> None:
+        rules = [
+            {
+                "id": rule_id, "class": expected["class"],
+                "evidence": expected["evidence"], "paths": list(expected["paths"]),
+            }
+            for rule_id, expected in CONFIRMED_THIRD_PARTY_RULES.items()
+        ]
+        evidence = {key: dict(value) for key, value in CONFIRMED_THIRD_PARTY_EVIDENCE.items()}
+        paths = [path for expected in CONFIRMED_THIRD_PARTY_RULES.values()
+                 for path in expected["paths"]]
+        self.assertEqual(
+            _confirmed_third_party_rule_violations(rules, paths, evidence), [])
+        evidence["uacpi"]["current_license_expression"] = "GPL-3.0-only"
+        self.assertIn(
+            "confirmed third-party evidence changed: uacpi",
+            _confirmed_third_party_rule_violations(rules, paths, evidence),
+        )
+
+    def test_spdx_annotations_must_match_inventory_projection(self) -> None:
+        expected = {"owned.c": "GPL-3.0-only", "public.h": "MIT"}
+        self.assertEqual(_spdx_annotation_violations([
+            ("owned.c", 1, "// SPDX-License-Identifier: GPL-3.0-only"),
+            ("public.h", 1, "/* SPDX-License-Identifier: MIT */"),
+        ], expected), [])
+
+        violations = _spdx_annotation_violations([
+            ("owned.c", 1, "// SPDX-License-Identifier: MIT"),
+            ("owned.c", 2, "// SPDX-License-Identifier GPL-3.0-only"),
+            ("missing.c", 1, "// SPDX-License-Identifier: MIT"),
+        ], expected)
+        self.assertIn(
+            "SPDX annotation disagrees with license inventory: owned.c: "
+            "expected GPL-3.0-only, observed MIT", violations)
+        self.assertIn("malformed SPDX annotation: owned.c:2", violations)
+        self.assertIn("SPDX annotation has no license inventory owner: missing.c", violations)
+
+    def test_post_cutover_history_binds_exact_parent_and_current_ancestry(self) -> None:
+        with tempfile.TemporaryDirectory() as temporary:
+            root = Path(temporary)
+            subprocess.run(["git", "init", "-q"], cwd=root, check=True)
+
+            def commit(message: str) -> str:
+                (root / "state.txt").write_text(message + "\n", encoding="utf-8")
+                subprocess.run(["git", "add", "state.txt"], cwd=root, check=True)
+                subprocess.run([
+                    "git", "-c", "user.name=Zero Test", "-c",
+                    "user.email=zero@example.invalid", "commit", "-q", "-m", message,
+                ], cwd=root, check=True)
+                return subprocess.run(
+                    ["git", "rev-parse", "HEAD"], cwd=root, check=True,
+                    text=True, stdout=subprocess.PIPE).stdout.strip()
+
+            historical = commit("historical MIT boundary")
+            cutover = commit("license cutover")
+            head = commit("post-cutover work")
+            self.assertEqual(_post_cutover_history_violations(
+                root, historical, cutover, head, 10), [])
+
+            noncanonical = _post_cutover_history_violations(
+                root, historical[:12], cutover, head, 10)
+            self.assertIn(
+                "post-cutover index historical MIT commit is not canonical", noncanonical)
+            noncanonical_cutover = _post_cutover_history_violations(
+                root, historical, cutover[:12], head, 10)
+            self.assertIn(
+                "post-cutover index license cutover commit is not canonical",
+                noncanonical_cutover)
+            wrong_parent = _post_cutover_history_violations(
+                root, historical, head, head, 10)
+            self.assertIn(
+                "post-cutover index license cutover parent is not the historical MIT commit",
+                wrong_parent)
+
+            subprocess.run(["git", "checkout", "-q", "--orphan", "unrelated"],
+                           cwd=root, check=True)
+            unrelated = commit("unrelated root")
+            unrelated_history = _post_cutover_history_violations(
+                root, historical, unrelated, head, 10)
+            self.assertIn(
+                "post-cutover index license cutover commit is not an ancestor of HEAD",
+                unrelated_history)
 
     def test_license_inventory_rejects_a_new_fallback_path(self) -> None:
         with tempfile.TemporaryDirectory() as temporary:
@@ -775,6 +899,9 @@ class PublicHeaderMutationTests(unittest.TestCase):
         shutil.copytree(Path("include/service/experimental"),
                         include / "service/experimental")
         shutil.copyfile("LICENSE", root / "LICENSE")
+        (root / "compliance").mkdir()
+        shutil.copyfile("compliance/license-inventory.toml",
+                        root / "compliance/license-inventory.toml")
         return include
 
     def test_rejects_non_mit_project_include(self) -> None:

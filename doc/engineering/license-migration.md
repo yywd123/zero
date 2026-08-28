@@ -1,8 +1,8 @@
 # Zero许可证迁移事务
 
-状态：`L3 CUTOVER CANDIDATE ACTIVE; L4 REQUIRED`
+状态：`L3 CUTOVER COMPLETE; L4 REQUIRED`
 
-本文定义从当前MIT仓库迁移到多许可证目录边界的工程事务、审计输入、原子切换和验证Gate。许可证政策候选由
+本文记录从历史MIT仓库基线迁移到当前多许可证目录边界的工程事务、审计输入、原子切换和验证Gate。许可证政策由
 `doc/roadmap/distribution.md`拥有，当前事实由`doc/status/current.md`拥有，只有`doc/status/current_todo.md`可以激活本事务。本文不是法律意见；
 无法证明copyright ownership、授权、许可证兼容性或发行义务时必须停止并取得专业审查，不能按路径或作者名猜测。
 
@@ -15,32 +15,32 @@
 
 不得借许可证工作混入ABI、状态机、driver、hardware authority、semantic analyzer或新userspace service实现。
 
-## 直接观测基线
+## Cutover前直接观测基线
 
-- 根`LICENSE`当前是MIT，copyright行是`Copyright (c) 2023- yywd_123`。
+- Cutover前根`LICENSE`是MIT，copyright行是`Copyright (c) 2023- yywd_123`；当前根许可证事实由inventory和`status/current.md`记录。
 - `git shortlog -sne --all`当前只列出`yywd_123 <528839006@qq.com>`。Git author identity只是支持性观测，不能单独证明全部copyright、雇佣关系、
   非Git输入或重许可授权。
 - `src/third-party/uacpi`是Git submodule，当前commit为`9c9b26d6291a1cdd9014cc5bb6b03e596697cbfd`，上游LICENSE为MIT。
 - `include/third-party/musl/elf.h`附带musl MIT `COPYRIGHT`；`nanoprintf`声明`0BSD OR Unlicense`，迁移时必须显式选择实际分发选项并保留原文。
-- 旧`third-party/ovmf/` binary、receipt和license bundle无法建立stored-binary component bound，已在L3候选中整体移除；runtime只声明ignored workspace输入，
-  缺失时明确失败。未来provisioning和重新分发firmware必须另行确认。
+- 旧`third-party/ovmf/` binary、receipt和license bundle无法建立stored-binary component bound，已在L3 cutover中整体移除；runtime只声明ignored workspace输入，
+  缺失时明确失败。`SCAFFOLD-PREP-001` workspace Prepare契约已确认但尚未实现；重新分发firmware仍须按真实consumer和分发义务独立确认。
 - 当前项目自有源码/文档没有系统化SPDX覆盖，本机也没有`reuse`命令。工具缺失不得静默跳过；若采用REUSE，必须冻结受控版本、取得方式和
   tool identity，或实现范围更小且有反例的repository checker。
 
-## 待确认许可证边界
+## 已确认许可证边界
 
-候选边界保持：
+当前边界为：
 
 - Project-owned kernel、architecture、driver、native service、official userspace/runtime、tool、test、script和文档使用`GPL-3.0-only`。
-- Kernel ABI及其他public contract的MIT候选使用逐文件exact allowlist；`include/zero/**`和`include/service/experimental/**`都不能按目录自动视为MIT。
+- Kernel ABI及其他MIT public contract使用逐文件exact allowlist；`include/zero/**`和`include/service/experimental/**`都不能按目录自动视为MIT。
 - `include/base.h`及其他kernel-internal header属于GPL域；MIT header只能依赖roadmap确认后的精确MIT allowlist。任何非MIT依赖必须作为
   `distribution.md`中的逐文件exception单独确认并携带自身license、copyright和NOTICE义务。
 - `include/third-party/**`、`src/third-party/**`、`third-party/**`保持上游许可证与copyright，不得批量重标。
 - Generated output、artifact、binary、image、fixture和archive不按所在目录猜许可证；分别绑定其source/provenance owner或明确不进入源码发行闭包。
 
-维护者确认前不得替换根`LICENSE`、添加批量SPDX、创建双许可证承诺或把实验公共header写成稳定SDK。
+本次cutover确认不授权未来批量SPDX、双许可证承诺或把实验公共header写成稳定SDK；这些变化仍须独立审计和确认。
 
-KARCH-012只确认精确typed Kernel ABI inventory和component package技术owner；本许可证事务提议经L0逐文件确认的Kernel ABI inventory使用MIT domain，
+KARCH-012只确认精确typed Kernel ABI inventory和component package技术owner；本许可证事务已按L0逐文件确认让Kernel ABI inventory使用MIT domain，
 并让service public contract迁入component-owned SDK。实际
 header迁移前，许可证审计必须按当前文件的真实owner逐项分类；不能把`include/zero/**`或`include/service/experimental/**`整体重标MIT，也不能因
 未来路径计划把当前service/schema或混合public/private header当成已纯化。
@@ -120,12 +120,9 @@ include/zero/experimental/device.h
 不进入当前分发，不推断历史重许可权。uACPI父仓只拥有exact gitlink identity，不能把子模块中的ACPICA再打包CI二进制继承为MIT；Zero后续production
 source bundle只纳入实际构建所需的uACPI source/header和上游license，不纳入`.github/`、测试fixture或该nested archive。若未来分发完整子模块，必须先为
 ACPICA archive建立独立来源、成员、license和notice闭包。
-Required checker的`working-tree-candidate`只证明当前dirty工作树及index deletion tombstone，不是可提交锚点。形成稳定锚点时必须切换为
-`index-anchor`：路径集合取显式`deletion_base_commit`与index并集，index拥有当前对象，base独占路径作为deletion tombstone；首次形成anchor时base是
-提交前`HEAD`，持久化后仍绑定同一不可变commit且必须是当前`HEAD`祖先；任一non-ignored untracked路径或
-index之外的unstaged变化均拒绝。Anchor拒绝`assume-unchanged`、`skip-worktree`等隐藏index状态；policy与parent evidence从index object读取，
-gitlink内部证据从禁用replace refs后的exact gitlink commit读取，并在结束时复核当前HEAD commit、base tree、index、untracked和unstaged状态未变化。切换后必须按
-index object重新冻结第三方、derived和binary identity，不能沿用working-tree digest。
+Required checker当前使用`index-post-cutover`：当前index拥有分发snapshot；policy绑定canonical historical MIT commit和其唯一子提交cutover commit，并验证
+cutover仍是当前`HEAD`祖先。任一non-ignored untracked路径、index之外的unstaged变化、active replace ref、`assume-unchanged`或`skip-worktree`等隐藏
+index状态均拒绝；policy、parent evidence和gitlink内部证据从禁用replace refs后的exact object读取，并在结束时复核HEAD、index、untracked和unstaged状态未变化。
 
 ### L2：Repository compliance closure
 

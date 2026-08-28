@@ -365,7 +365,7 @@ $(OBJ_DIR)/%.S.o: %.S $(CONFIG_STAMP)
 	@echo "  AS $@"
 	$(shell mkdir -p $(dir $@))
 	@$(CC) $(CFLAGS) $(AS_DRIVER_FLAGS) -Wa,--MD,$@.d.tmp -o $@ $< # 这里源文件名.d是gcc生成的依赖 原文件名.o.d是gas生成的依赖
-	@sed -e 's| /tmp/[^ ]*\.[sS]||g' $@.d.tmp > $@.d
+	@sed -e 's| /tmp/[^ ]*\.[sS]||g' -e '1s|:|: $< |' $@.d.tmp > $@.d
 	@rm $@.d.tmp
 
 DEPS = $(OBJS:.o=.d)
@@ -374,6 +374,42 @@ DEPS += $(PRODUCTION_INIT_C_OBJ:.o=.d) $(PRODUCTION_INIT_USER_OBJS:.o=.d) \
 	$(USERSPACE_SERVICE_OBJS:.o=.d) $(REGISTRY_BROKER_C_OBJ:.o=.d) \
 	$(RING3_SMOKE_SUPERVISOR_C_OBJ:.o=.d) \
 	$(RING3_SMOKE_SUPERVISOR_PLAN_OBJ:.o=.d)
+SCAFFOLD_BUILD_SOURCE_INPUTS := $(C_SRCS) $(AS_SRCS) $(BIN_SRCS) \
+	Makefile mk/hosttest.mk mk/userspace.mk scaffold.toml tools/scaffold/build.py \
+	tools/scaffold/common.py tools/scaffold/config.py \
+	tools/scaffold/artifact_validation.py tools/scaffold/license_compliance.py \
+	src/arch/$(ARCH)/linker.ld
+SCAFFOLD_BUILD_DEPENDENCY_RECORDS := \
+	$(foreach source,$(C_SRCS),$(OBJ_DIR)/$(source).o|$(source)|$(OBJ_DIR)/$(source).d) \
+	$(foreach source,$(AS_SRCS),$(OBJ_DIR)/$(source).o|$(source)|$(OBJ_DIR)/$(source).o.d)
+ifeq ($(QEMU_INTEGRATION_TEST),1)
+SCAFFOLD_BUILD_SOURCE_INPUTS += \
+	src/arch/$(ARCH)/bin/integration/registry/ring3_registry_broker.nasm \
+	src/arch/$(ARCH)/bin/integration/common/ring3_smoke_supervisor.nasm \
+	src/integration/user/registry_broker.c \
+	src/integration/user/smoke_supervisor.c \
+	src/integration/user/smoke_supervisor_plan.c \
+	user/runtime/runtime.c user/service/registry_backend.c \
+	user/service/registry_actor.c user/service/supervisor_backend.c \
+	$(patsubst $(OBJ_DIR)/%.c.o,%.c,$(USERSPACE_SERVICE_OBJS)) \
+	src/arch/$(ARCH)/bin/production_init.ld
+SCAFFOLD_BUILD_DEPENDENCY_RECORDS += \
+	$(REGISTRY_BROKER_C_OBJ)|src/integration/user/registry_broker.c|$(REGISTRY_BROKER_C_OBJ:.o=.d) \
+	$(RING3_SMOKE_SUPERVISOR_C_OBJ)|src/integration/user/smoke_supervisor.c|$(RING3_SMOKE_SUPERVISOR_C_OBJ:.o=.d) \
+	$(RING3_SMOKE_SUPERVISOR_PLAN_OBJ)|src/integration/user/smoke_supervisor_plan.c|$(RING3_SMOKE_SUPERVISOR_PLAN_OBJ:.o=.d) \
+	$(foreach source,user/runtime/runtime.c user/service/registry_backend.c user/service/registry_actor.c user/service/supervisor_backend.c,$(OBJ_DIR)/$(source).o|$(source)|$(OBJ_DIR)/$(source).d) \
+	$(foreach source,$(patsubst $(OBJ_DIR)/%.c.o,%.c,$(USERSPACE_SERVICE_OBJS)),$(OBJ_DIR)/$(source).o|$(source)|$(OBJ_DIR)/$(source).d)
+else
+SCAFFOLD_BUILD_SOURCE_INPUTS += src/arch/$(ARCH)/bin/production_init.nasm \
+	user/init/production_init.c user/runtime/runtime.c \
+	user/service/registry_backend.c user/service/registry_actor.c \
+	user/service/supervisor_backend.c \
+	$(patsubst $(OBJ_DIR)/%.c.o,%.c,$(USERSPACE_SERVICE_OBJS)) \
+	src/arch/$(ARCH)/bin/production_init.ld scripts/check-production-init.py
+SCAFFOLD_BUILD_DEPENDENCY_RECORDS += \
+	$(foreach source,user/init/production_init.c user/runtime/runtime.c user/service/registry_backend.c user/service/registry_actor.c user/service/supervisor_backend.c,$(OBJ_DIR)/$(source).o|$(source)|$(OBJ_DIR)/$(source).d) \
+	$(foreach source,$(patsubst $(OBJ_DIR)/%.c.o,%.c,$(USERSPACE_SERVICE_OBJS)),$(OBJ_DIR)/$(source).o|$(source)|$(OBJ_DIR)/$(source).d)
+endif
 -include $(DEPS)
 
 all: $(OBJ_DIR)/zero.efi

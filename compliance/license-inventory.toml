@@ -1,8 +1,10 @@
 schema = "zero.license-inventory-policy.v1"
-snapshot_semantics = "index-cutover"
+snapshot_semantics = "index-post-cutover"
+annotation_kind = "inventory-projection"
 historical_mit_through_commit = "0d81eb6912a96b611e6366bb129ac41108d2c193"
-expected_path_count = 575
-expected_path_digest = "1b16815d0aa7482bc0d49418cec0f7b18cb0b059366b89a09bfaf00d8de2883d"
+license_cutover_commit = "528011d6330baa57b14ccb8fcaecc9700573d8b4"
+expected_path_count = 578
+expected_path_digest = "81455c4fbb46c29be3994f1a8ae3fb26103495058aa2930c1956cafe381a32f3"
 
 [evidence.zero-project]
 git_origin = "Zero repository history through the atomic license cutover"
@@ -15,7 +17,7 @@ build_distribution_role = "project source, documentation, configuration, tests, 
 relicense_authority = "maintainer declaration recorded on 2026-08-26"
 evidence = "LICENSE and doc/engineering/license-migration.md"
 supporting_paths = ["LICENSE", "doc/engineering/license-migration.md"]
-supporting_digest = "ff6cbc4b05109b5285cf5ffb0584e760881a7d46cde92bbf0da769217cf1bd4a"
+supporting_digest = "74b74e7ec2e0c385845423388f30efd096964fd2800fb3883da3251a6a9cac71"
 
 [evidence.zero-public]
 git_origin = "Zero repository history through the atomic license cutover"
@@ -28,7 +30,7 @@ build_distribution_role = "Kernel ABI public contract"
 relicense_authority = "not applicable; remains MIT"
 evidence = "LICENSE exact allowlist and doc/engineering/license-migration.md L0 confirmation"
 supporting_paths = ["LICENSE", "LICENSES/MIT.txt", "doc/engineering/license-migration.md"]
-supporting_digest = "062135206889823d08ed8e70fb0f42c2107aca890cb5de44c50c6e66dfe19a76"
+supporting_digest = "6f263aca030b5e2fe2aab509fb3d2d7d95db622f4450cbde0d4f8066beb15099"
 
 [evidence.compliance-project]
 git_origin = "Zero repository atomic license cutover"
@@ -41,7 +43,7 @@ build_distribution_role = "repository licensing notice, attributes, submodule me
 relicense_authority = "maintainer declaration recorded on 2026-08-26"
 evidence = "LICENSE and doc/engineering/license-migration.md"
 supporting_paths = ["LICENSE", "doc/engineering/license-migration.md"]
-supporting_digest = "ff6cbc4b05109b5285cf5ffb0584e760881a7d46cde92bbf0da769217cf1bd4a"
+supporting_digest = "74b74e7ec2e0c385845423388f30efd096964fd2800fb3883da3251a6a9cac71"
 
 [evidence.standard-license-texts]
 git_origin = "verbatim standard license texts"
@@ -67,7 +69,7 @@ build_distribution_role = "third-party ELF definitions"
 relicense_authority = "not applicable; upstream license preserved"
 evidence = "include/third-party/musl/COPYRIGHT"
 supporting_paths = ["include/third-party/musl/COPYRIGHT", "doc/engineering/license-migration.md"]
-supporting_digest = "3f31d6e41c78066dfd3d13b85e1d356f41e5768ec300a9bd55f79132c4a539c0"
+supporting_digest = "5bcccb2b051746b7b0917599e34e3a217098f867d443295f93148442760c22a3"
 
 [evidence.nanoprintf]
 git_origin = "nanoprintf upstream commit 2e5ce699db2e4109c215a33885e104cb4d6c3ea1"
@@ -80,7 +82,7 @@ build_distribution_role = "third-party formatting implementation"
 relicense_authority = "not applicable; selected upstream 0BSD option preserved"
 evidence = "embedded Zero-Clause BSD text and license migration record"
 supporting_paths = ["include/third-party/nanoprintf.h", "doc/engineering/license-migration.md"]
-supporting_digest = "2e829f99f560dad16f42dea25efb66b81716076e5795fe8084911d4d16904aa0"
+supporting_digest = "c0b00c1ec3c3f58eaa5e449c9d0cd867dd5e69d65ce3b76d3cc8c4d7f7476c23"
 
 [evidence.uacpi]
 git_origin = "uACPI submodule commit 9c9b26d6291a1cdd9014cc5bb6b03e596697cbfd"
@@ -93,7 +95,7 @@ build_distribution_role = "third-party ACPI production implementation"
 relicense_authority = "not applicable; upstream license preserved"
 evidence = "src/third-party/uacpi/LICENSE"
 supporting_paths = ["src/third-party/uacpi/LICENSE", ".gitmodules", "doc/engineering/license-migration.md"]
-supporting_digest = "0211ce36f3dee6468c3dbf2196d714cd82400a759e81cee62e1e636f46fda766"
+supporting_digest = "6a017e6ec22b0edec22e6158a0264e4957c0f734823272784525a1d4ebec3ef7"
 
 [[rules]]
 id = "zero-mit-public"
@@ -160,5 +162,5 @@ id = "zero-gpl-owned"
 class = "ZERO_GPL_OWNED"
 evidence = "zero-project"
 fallback = true
-expected_path_count = 557
-expected_path_digest = "53e7d9100dcd23b4852bfb94e60c8228a841e6171bb0bd1f7e550419f3081667"
+expected_path_count = 560
+expected_path_digest = "19ddc1d5a0fe01a65c115ec49bd2e1e7e7ee4fdd21608412cbcacd39ddbab1fd"

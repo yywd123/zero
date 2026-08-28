@@ -6,6 +6,7 @@ import hashlib
 import json
 import os
 import subprocess
+from collections.abc import Mapping, Sequence
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Callable
@@ -869,6 +870,124 @@ MIT_PUBLIC_HEADER_PATHS = (
     "include/zero/experimental/device.h",
 )
 
+CONFIRMED_THIRD_PARTY_RULES = {
+    "musl-upstream": {
+        "class": "THIRD_PARTY_UPSTREAM",
+        "evidence": "musl",
+        "paths": ("include/third-party/musl/COPYRIGHT", "include/third-party/musl/elf.h"),
+    },
+    "nanoprintf-upstream": {
+        "class": "THIRD_PARTY_UPSTREAM",
+        "evidence": "nanoprintf",
+        "paths": ("include/third-party/nanoprintf.h",),
+    },
+    "uacpi-upstream": {
+        "class": "THIRD_PARTY_UPSTREAM",
+        "evidence": "uacpi",
+        "paths": ("src/third-party/uacpi",),
+    },
+}
+
+CONFIRMED_THIRD_PARTY_EVIDENCE = {
+    "musl": {
+        "copyright_holder": "musl contributors named by include/third-party/musl/COPYRIGHT",
+        "current_license_expression": "MIT",
+        "target_license_expression": "MIT",
+        "source_identity": "include/third-party/musl/elf.h and COPYRIGHT",
+        "local_modification": "vendored header; preserve local history",
+        "relicense_authority": "not applicable; upstream license preserved",
+    },
+    "nanoprintf": {
+        "copyright_holder": "nanoprintf upstream copyright holders",
+        "current_license_expression": "0BSD",
+        "target_license_expression": "0BSD",
+        "source_identity": "include/third-party/nanoprintf.h",
+        "local_modification": "NPF_FORCE_INLINE to NPF_NOINLINE local patch recorded separately",
+        "relicense_authority": "not applicable; selected upstream 0BSD option preserved",
+    },
+    "uacpi": {
+        "copyright_holder": "uACPI upstream copyright holders",
+        "current_license_expression": "MIT",
+        "target_license_expression": "MIT",
+        "source_identity": "src/third-party/uacpi exact gitlink",
+        "local_modification": "clean upstream submodule; parent inventory does not recursively relicense members",
+        "relicense_authority": "not applicable; upstream license preserved",
+    },
+}
+
+CONFIRMED_PROJECT_THIRD_PARTY_ADAPTERS = {"src/third-party/nanoprintf-impl.c"}
+
+
+def _confirmed_third_party_rule_violations(
+        rules: Sequence[object], paths: list[str],
+        evidence: Mapping[str, object] | None = None) -> list[str]:
+    violations: list[str] = []
+    rules_by_id = {
+        rule.get("id"): rule for rule in rules
+        if isinstance(rule, dict) and isinstance(rule.get("id"), str)
+    }
+    confirmed_paths = {
+        path for expected in CONFIRMED_THIRD_PARTY_RULES.values()
+        for path in expected["paths"]
+    }
+    for rule_id, expected in CONFIRMED_THIRD_PARTY_RULES.items():
+        rule = rules_by_id.get(rule_id)
+        if rule is None:
+            violations.append(f"confirmed third-party rule is missing: {rule_id}")
+            continue
+        if rule.get("class") != expected["class"] \
+                or rule.get("evidence") != expected["evidence"] \
+                or rule.get("paths") != list(expected["paths"]) \
+                or rule.get("prefixes") or rule.get("fallback"):
+            violations.append(f"confirmed third-party rule changed: {rule_id}")
+    if evidence is not None:
+        for evidence_id, expected in CONFIRMED_THIRD_PARTY_EVIDENCE.items():
+            record = evidence.get(evidence_id)
+            if not isinstance(record, dict) or any(
+                    record.get(key) != value for key, value in expected.items()):
+                violations.append(
+                    f"confirmed third-party evidence changed: {evidence_id}")
+    for path in paths:
+        protected = path == "third-party" or path.startswith("third-party/") \
+            or path == "include/third-party" or path.startswith("include/third-party/") \
+            or path == "src/third-party" or path.startswith("src/third-party/")
+        if protected and path not in confirmed_paths \
+                and path not in CONFIRMED_PROJECT_THIRD_PARTY_ADAPTERS:
+            violations.append(f"third-party path lacks a confirmed explicit owner: {path}")
+    return violations
+
+
+def _spdx_annotation_violations(
+        annotations: list[tuple[str, int, str]],
+        expected_expressions: dict[str, str]) -> list[str]:
+    violations: list[str] = []
+    seen: set[str] = set()
+    candidate_re = re.compile(
+        r"^\s*(?://|#|;|--|\*|/\*)\s*SPDX-License-Identifier")
+    expression_re = re.compile(
+        r"^\s*(?:(?://|#|;|--|\*)\s*|/\*\s*)SPDX-License-Identifier:\s*"
+        r"([A-Za-z0-9.+-]+(?:\s+(?:AND|OR|WITH)\s+[A-Za-z0-9.+-]+)*)"
+        r"\s*(?:\*/)?\s*$")
+    for path, line_number, line in annotations:
+        if candidate_re.match(line) is None:
+            continue
+        match = expression_re.fullmatch(line)
+        if match is None:
+            violations.append(f"malformed SPDX annotation: {path}:{line_number}")
+            continue
+        if path in seen:
+            violations.append(f"duplicate SPDX annotation: {path}")
+            continue
+        seen.add(path)
+        expected = expected_expressions.get(path)
+        if expected is None or expected.startswith("not-applicable-"):
+            violations.append(f"SPDX annotation has no license inventory owner: {path}")
+        elif match.group(1) != expected:
+            violations.append(
+                f"SPDX annotation disagrees with license inventory: {path}:"
+                f" expected {expected}, observed {match.group(1)}")
+    return violations
+
 
 def _public_headers(context: CheckContext) -> CheckResult:
     include_root = context.root / "include"
@@ -894,6 +1013,11 @@ def _public_headers(context: CheckContext) -> CheckResult:
         mit_realpaths[path] = absolute.resolve()
     try:
         notice_text = (context.root / "LICENSE").read_text(encoding="utf-8")
+        license_policy = tomllib.loads(
+            (context.root / "compliance/license-inventory.toml").read_text(encoding="utf-8"))
+        historical_mit_commit = license_policy.get("historical_mit_through_commit")
+        historical_mit_boundary = historical_mit_commit \
+            if isinstance(historical_mit_commit, str) else ""
         notice_paths = re.findall(
             r"(?m)^include/(?:zero|service)/[^\s]+\.h$",
             notice_text,
@@ -907,20 +1031,29 @@ def _public_headers(context: CheckContext) -> CheckResult:
         )
         history = re.findall(r"(?m)^Versions through commit ([0-9a-f]{40}) were$",
                              notice_text)
-        head = subprocess.run(
-            ["git", "--no-replace-objects", "rev-parse", "HEAD"],
+        historical_mit_oid = subprocess.run(
+            ["git", "--no-replace-objects", "rev-parse", "--verify",
+             f"{historical_mit_boundary}^{{commit}}"],
             cwd=context.root, text=True, stdout=subprocess.PIPE,
             stderr=subprocess.PIPE, check=False,
-        )
+        ) if historical_mit_boundary else None
+        historical_mit_ancestor = subprocess.run(
+             ["git", "--no-replace-objects", "merge-base", "--is-ancestor",
+             historical_mit_boundary, "HEAD"], cwd=context.root,
+            stdout=subprocess.PIPE, stderr=subprocess.PIPE, check=False,
+        ) if historical_mit_oid is not None and historical_mit_oid.returncode == 0 else None
         if notice_paths != list(MIT_PUBLIC_HEADER_PATHS) \
                 or any(item not in notice_text for item in required_notice) \
-                or len(history) != 1 or head.returncode != 0 \
-                or history[0] != head.stdout.strip():
+                or len(history) != 1 or historical_mit_oid is None \
+                or historical_mit_oid.returncode != 0 \
+                or historical_mit_oid.stdout.strip() != historical_mit_boundary \
+                or historical_mit_ancestor is None or historical_mit_ancestor.returncode != 0 \
+                or history[0] != historical_mit_boundary:
             failures.append({
                 "header": "LICENSE", "language": "license-boundary",
                 "stderr": "root licensing notice differs from the confirmed MIT allowlist",
             })
-    except OSError as error:
+    except (OSError, UnicodeError, tomllib.TOMLDecodeError) as error:
         failures.append({"header": "LICENSE", "language": "license-boundary",
                          "stderr": str(error)})
     compiler_name = Path(context.compiler).name
@@ -1433,6 +1566,44 @@ def _index_supporting_path_digest(
     return digest.hexdigest()
 
 
+def _post_cutover_history_violations(
+        root: Path, historical_commit: str, cutover_commit: str,
+        head_commit: str, timeout_seconds: int) -> list[str]:
+    violations: list[str] = []
+
+    def run_git(*args: str) -> subprocess.CompletedProcess[str]:
+        return subprocess.run(
+            ["git", "--no-replace-objects", *args], cwd=root,
+            stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True,
+            check=False, timeout=timeout_seconds,
+        )
+
+    historical = run_git("rev-parse", "--verify", f"{historical_commit}^{{commit}}")
+    cutover = run_git("rev-parse", "--verify", f"{cutover_commit}^{{commit}}")
+    if historical.returncode != 0:
+        violations.append("post-cutover index historical MIT commit is invalid")
+    elif historical.stdout.strip() != historical_commit:
+        violations.append("post-cutover index historical MIT commit is not canonical")
+    if cutover.returncode != 0:
+        violations.append("post-cutover index license cutover commit is invalid")
+    elif cutover.stdout.strip() != cutover_commit:
+        violations.append("post-cutover index license cutover commit is not canonical")
+    if historical.returncode != 0 or cutover.returncode != 0:
+        return violations
+
+    parents = run_git("rev-list", "--parents", "-n", "1", cutover_commit)
+    history = parents.stdout.strip().split()
+    if parents.returncode != 0:
+        violations.append("post-cutover index license cutover parent is unavailable")
+    elif len(history) != 2 or history[1] != historical_commit:
+        violations.append(
+            "post-cutover index license cutover parent is not the historical MIT commit")
+    ancestor = run_git("merge-base", "--is-ancestor", cutover_commit, head_commit)
+    if ancestor.returncode != 0:
+        violations.append("post-cutover index license cutover commit is not an ancestor of HEAD")
+    return violations
+
+
 def _license_inventory(context: CheckContext) -> CheckResult:
     policy_path = context.root / "compliance/license-inventory.toml"
     classes = {
@@ -1481,11 +1652,16 @@ def _license_inventory(context: CheckContext) -> CheckResult:
             return CheckResult("check-license-inventory", "FAIL", {}, str(error))
     index_snapshot_semantics = index_policy.get("snapshot_semantics") \
         if isinstance(index_policy, dict) else None
-    index_snapshot_modes = {"index-anchor", "index-cutover"}
+    index_snapshot_modes = {"index-anchor", "index-cutover", "index-post-cutover"}
     requested_index_modes = ({worktree_snapshot_semantics, index_snapshot_semantics}
                              & index_snapshot_modes)
-    index_snapshot_label = "index anchor" \
-        if index_snapshot_semantics == "index-anchor" else "index cutover"
+    index_snapshot_label = "index snapshot"
+    if index_snapshot_semantics == "index-anchor":
+        index_snapshot_label = "index anchor"
+    elif index_snapshot_semantics == "index-cutover":
+        index_snapshot_label = "index cutover"
+    elif index_snapshot_semantics == "index-post-cutover":
+        index_snapshot_label = "post-cutover index"
     if requested_index_modes:
         if index_snapshot_semantics not in index_snapshot_modes or index_policy is None:
             violations.append("index snapshot policy is not staged")
@@ -1494,17 +1670,25 @@ def _license_inventory(context: CheckContext) -> CheckResult:
             if staged_policy.stdout != policy_bytes:
                 violations.append(f"{index_snapshot_label} policy differs from worktree")
     snapshot_semantics = policy.get("snapshot_semantics")
-    if snapshot_semantics not in {"working-tree-candidate", "index-anchor", "index-cutover"}:
+    if snapshot_semantics not in {
+            "working-tree-candidate", "index-anchor", "index-cutover", "index-post-cutover"}:
         violations.append("license inventory snapshot semantics mismatch")
+    if snapshot_semantics in {"index-cutover", "index-post-cutover"} \
+            and policy.get("annotation_kind") != "inventory-projection":
+        violations.append("confirmed license inventory annotation kind changed")
     deletion_base_commit = policy.get("deletion_base_commit")
     if snapshot_semantics == "index-anchor" \
             and (not isinstance(deletion_base_commit, str) or not deletion_base_commit):
         violations.append("index anchor deletion base commit is missing")
     historical_mit_through_commit = policy.get("historical_mit_through_commit")
-    if snapshot_semantics == "index-cutover" \
+    if snapshot_semantics in {"index-cutover", "index-post-cutover"} \
             and (not isinstance(historical_mit_through_commit, str)
                  or not historical_mit_through_commit):
-        violations.append("index cutover historical MIT commit is missing")
+        violations.append(f"{index_snapshot_label} historical MIT commit is missing")
+    license_cutover_commit = policy.get("license_cutover_commit")
+    if snapshot_semantics == "index-post-cutover" \
+            and (not isinstance(license_cutover_commit, str) or not license_cutover_commit):
+        violations.append("post-cutover index license cutover commit is missing")
     evidence = policy.get("evidence")
     if not isinstance(evidence, dict):
         evidence = {}
@@ -1603,10 +1787,22 @@ def _license_inventory(context: CheckContext) -> CheckResult:
             violations.append("index cutover historical MIT commit is not canonical")
         if historical_mit_ancestor is None or historical_mit_ancestor.returncode != 0:
             violations.append("index cutover historical MIT commit is not an ancestor of HEAD")
-        elif historical_mit_oid.stdout.strip() != head_oid.stdout.strip():
+        elif historical_mit_oid is not None \
+                and historical_mit_oid.stdout.strip() != head_oid.stdout.strip():
             violations.append("index cutover historical MIT commit is not HEAD")
         if replace_refs.stdout:
             violations.append("index cutover has active replace refs")
+    if snapshot_semantics == "index-post-cutover":
+        if isinstance(historical_mit_through_commit, str) \
+                and isinstance(license_cutover_commit, str):
+            try:
+                violations.extend(_post_cutover_history_violations(
+                    context.root, historical_mit_through_commit, license_cutover_commit,
+                    head_oid.stdout.strip().decode("ascii"), context.timeout_seconds))
+            except (OSError, subprocess.TimeoutExpired, UnicodeError) as error:
+                return CheckResult("check-license-inventory", "ERROR", {}, str(error))
+        if replace_refs.stdout:
+            violations.append("post-cutover index has active replace refs")
     identities: dict[str, str] = {}
     try:
         staged_entries: dict[str, tuple[str, str]] = {}
@@ -1772,7 +1968,8 @@ def _license_inventory(context: CheckContext) -> CheckResult:
         violations.append("overlapping paths: " + ", ".join(overlaps))
     if unclassified:
         violations.append("unclassified paths: " + ", ".join(unclassified))
-    if snapshot_semantics == "index-cutover":
+    if snapshot_semantics in {"index-cutover", "index-post-cutover"}:
+        violations.extend(_confirmed_third_party_rule_violations(rules, paths, evidence))
         mit_rule_indices = [index for index, rule in enumerate(rules)
                             if isinstance(rule, dict)
                             and rule.get("id") == "zero-mit-public"]
@@ -1786,6 +1983,40 @@ def _license_inventory(context: CheckContext) -> CheckResult:
                     or mit_rule.get("prefixes"):
                 violations.append(
                     "zero-mit-public rule differs from the confirmed exact allowlist")
+
+        expected_expressions: dict[str, str] = {}
+        for path, owners in explicit_owners.items():
+            owner_index = owners[0] if len(owners) == 1 else fallback_index
+            if owner_index is None or not isinstance(rules[owner_index], dict):
+                continue
+            evidence_id = rules[owner_index].get("evidence")
+            record = evidence.get(evidence_id) if isinstance(evidence_id, str) else None
+            expression = record.get("current_license_expression") \
+                if isinstance(record, dict) else None
+            if isinstance(expression, str):
+                expected_expressions[path] = expression
+        try:
+            spdx = subprocess.run(
+                ["git", "grep", "--cached", "-I", "-n", "-e",
+                 "SPDX-License-Identifier", "--"],
+                cwd=context.root, stdout=subprocess.PIPE, stderr=subprocess.PIPE,
+                text=True, check=False, timeout=context.timeout_seconds,
+            )
+        except (OSError, subprocess.TimeoutExpired) as error:
+            return CheckResult("check-license-inventory", "ERROR", {}, str(error))
+        if spdx.returncode not in {0, 1}:
+            violations.append("failed to inspect staged SPDX annotations")
+        else:
+            annotations: list[tuple[str, int, str]] = []
+            for line in spdx.stdout.splitlines():
+                path, separator, remainder = line.partition(":")
+                line_number, second_separator, content = remainder.partition(":")
+                if not separator or not second_separator or not line_number.isdecimal():
+                    violations.append("invalid staged SPDX grep record")
+                    continue
+                annotations.append((path, int(line_number), content))
+            violations.extend(_spdx_annotation_violations(
+                annotations, expected_expressions))
 
     observed_rules: list[dict[str, object]] = []
     class_counts = {name: 0 for name in sorted(classes)}

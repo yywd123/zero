@@ -5,83 +5,14 @@
 
 ## 当前顺序
 
-1. 冻结许可证审计输入：全部被tracked源码、配置、测试或artifact声明引用的内容必须进入tracked closure，或先删除对应引用。该审计锚点允许
-   临时不可完整构建，但不得称为clean checkpoint、milestone、Release证据或稳定基线。
-2. 按已确认KARCH-012边界完成许可证L0-L3。L3前只阻塞于法律授权、全部tracked file provenance/classification、MIT exact allowlist及传递
-   realpath closure、当前分发第三方的license/NOTICE事实和逐path机器可读license projection。OVMF未进入当前repository分发闭包。
-3. 完成许可证L4最小验证和fresh-context provenance复审；不把Paging/PAT、一般semantic checker、完整milestone或无关文档重构加入退出条件。
-4. 许可证退出后先完成KARCH-013两阶段确认、独立复审和最终落盘，再恢复被推迟的实验基线技术包与clean checkpoint。
-5. clean checkpoint闭合后只解锁Semantic Verification：取得维护者确认，冻结tool dependency与首个Clang包，依次闭合`SVF-1`和首条required rule。
-6. Semantic对应Gate闭合后才进入Foundation Cleanup；`DEV-003`、reaper/account和新lifetime/revoke路径还必须等待`SVF-3`。
-7. Foundation退出后才进入Device graph/firmware provider；Device owner/依赖方向变化必须等待`SVF-4`。
-8. Device纵向包退出后才进入VT-d Stage 1B；Stage 1B同时等待`SVF-7`，闭合前禁止DMA/AHCI authority。
-9. VT-d Stage 1B退出后，才按`doc/roadmap/storage-runtime-mainline.md`进入DMA/AHCI和Storage后续阶段。
+1. 先完成KARCH-013两阶段确认、独立复审和最终落盘，再恢复被推迟的实验基线技术包与clean checkpoint。
+2. clean checkpoint闭合后只解锁Semantic Verification：取得维护者确认，冻结tool dependency与首个Clang包，依次闭合`SVF-1`和首条required rule。
+3. Semantic对应Gate闭合后才进入Foundation Cleanup；`DEV-003`、reaper/account和新lifetime/revoke路径还必须等待`SVF-3`。
+4. Foundation退出后才进入Device graph/firmware provider；Device owner/依赖方向变化必须等待`SVF-4`。
+5. Device纵向包退出后才进入VT-d Stage 1B；Stage 1B同时等待`SVF-7`，闭合前禁止DMA/AHCI authority。
+6. VT-d Stage 1B退出后，才按`doc/roadmap/storage-runtime-mainline.md`进入DMA/AHCI和Storage后续阶段。
 
 任何架构职责、公共ABI、状态机、ownership或高风险失败语义变化，仍须先形成`PROPOSED`候选并完成适用确认和独立复审。
-
-## 许可证前审计锚定与后置实验基线
-
-许可证L1 inventory必须有封闭输入，但该输入不要求先成为可构建clean checkpoint。先冻结当前tracked/untracked引用图：所有被tracked文件消费、
-配置或声明为分发输入的内容必须纳入tracked审计锚点，或删除对应tracked引用；旧snapshot若不再分发则在L1分类中明确删除并以Git历史追溯。
-锚定候选允许临时构建失败，必须记录exact commit/worktree identity及已知缺口，不得生成milestone或Release receipt。
-
-### L3前最小阻塞
-
-1. 以已确认KARCH-012技术owner为L0分类输入，由许可证政策和L0另行冻结Kernel ABI MIT候选域、component SDK、package-private实现和third-party artifact边界。
-2. 对全部tracked file和实际分发输入完成唯一provenance/license分类；tracked配置或源码不得继续依赖审计外untracked内容。
-3. 对`include/zero/**`建立精确allowlist和规范化后的传递realpath closure检查，拒绝`..`、绝对路径、symlink或间接include逃出MIT域。
-   C23/C++17/assembler矩阵、配对compiler identity及通用AST semantic checker可推迟，但L3前至少必须证明MIT域不传递消费GPL/private header。
-4. 若L3 closure分发任一OVMF artifact，则逐版本绑定实际bytes/hash、upstream/tag/commit或取得identity、许可证/NOTICE、已知source范围、profile选择及
-   `binary-origin-unverified`等限制，并从exact build configuration、DSC/FDF/module清单及已知prebuilt/bundled input证明license component集合是actual binary的
-   bounded超集；无法证明时停止或移除blob。不分发的artifact必须
-   从配置、manifest和release source-bundle规则中移除，不能仅因存在于untracked目录而忽略。
-5. 完成L0-L2要求的重许可授权、当前第三方归属、license/NOTICE材料及逐path机器可读inventory，才允许执行原子L3切换。实际package/image的
-   NOTICE/SBOM/Complete Corresponding Source/source-bundle generator和Distribution Release Manifest在真实public release前另行闭合。
-
-当前工作树的审计锚点选择如下；这里只确定必须审计和追踪的输入，不确认其技术契约或许可证结论：
-
-- 纳入`include/zero/base.h`。Tracked `include/base.h`、`include/zero/experimental/registry_wire.h`、production/host编译和public-header Gate均已消费它，
-  删除引用会扩大为canonical base ABI owner迁移。
-- 纳入`unittests/early_pagetable_test.c`。Tracked `unittests/main.c`已注册并调用其符号；纳入锚点不表示Paging/PAT候选已确认，相关行为和反例仍整体后置。
-- OVMF tracked closure及其default/verification profile声明已经删除；当前配置只指向ignored workspace输入。未来若重新引入仓内firmware，必须先按真实consumer、
-  provenance和分发义务建立完整closure，不能恢复旧receipt role或只追踪binary。
-- 纳入已被tracked导航、decision register、status或authority转交文本引用的当前候选/归档文档；不准备保留的文档必须先删除全部tracked引用，
-  不能以untracked状态规避L1分类。
-- 其余non-ignored untracked文件也必须逐项选择纳入或删除。Scaffold repository `content_identity`会哈希`git ls-files --others --exclude-standard`
-  返回的regular file；ignored output不因此成为审计输入，但任何被tracked配置或发行metadata引用的ignored输入仍必须由对应artifact/source owner显式纳入，
-  不能以ignore规则规避审计。该事实不把纯文档提升为编译依赖。
-
-### 许可证后恢复事项
-
-- Paging/PAT level policy、large-leaf PAT保持、runtime split反例和对应候选确认整体推迟，不作为许可证切换证据。
-- 公共header完整技术矩阵、checker tool identity/budget、一般semantic规则和ABI digest工程化在许可证L4最小闭合后恢复。
-- Release same-clean-HEAD enforcement、完整`./scaffold release milestone`、平行OVMF版本验证、VT-d Stage 1A及完整实验checkpoint后置；L4若不使用
-  milestone receipt作为证据，就不得声称该路径已经验证。
-- KARCH/status之外的大规模roadmap压缩、独立learning清理及无关文档重构继续分离，不进入许可证closure。
-
-后置checkpoint恢复时仍须按Paging/PAT、公共header/ABI、artifact/release分别执行定向fresh-context复审，绑定实际variant、backend、topology、
-artifact和repository identity；退出条件仍是默认构建不依赖untracked文件、实现/测试/文档无已知矛盾，并在同一clean HEAD产生完整milestone
-receipt。以上只规定closure顺序；只有维护者明确授权后才stage或commit。
-
-## 许可证迁移优先Lane
-
-状态：`L3 CUTOVER CANDIDATE ACTIVE; FOCUSED VERIFICATION AND REVIEW REQUIRED`。精确工程事务见`doc/engineering/license-migration.md`，许可证政策见
-`doc/roadmap/distribution.md`。
-
-- L0已确认：`GPL-3.0-only`项目域、8文件MIT public header exact allowlist、第三方保留、copyright文字、历史MIT声明、根notice形态、维护者
-  `relicense_authority`声明、uACPI/musl来源及nanoprintf `0BSD`选择均已落盘。
-- L0以KARCH-012确认的Kernel ABI、component SDK、package-private实现和third-party artifact技术owner为输入，另行冻结license domain；同仓不合并license或
-  production closure，当前混合service header按实际内容审计而不是按未来目标路径猜测。
-- 当前L3候选删除全部tracked OVMF closure、旧receipt Gate和forward profile；runtime只指向ignored workspace输入，缺失时QEMU/Debug/Release明确失败。
-  OVMF不再是Zero artifact或release member，未来provisioning另行实现为显式workspace准备操作。
-- 根notice、标准GPL/MIT文本、当前index inventory、八文件MIT exact allowlist、第三方保留、distribution/status和checker配置必须保持同一staged closure。
-  Inventory绑定历史MIT parent `0d81eb6`，但只把当前index作为当前分发集合，不保留删除tombstone。
-- Repository L3不实现未来package NOTICE/SBOM/Complete Corresponding Source/source-bundle或Distribution Release Manifest；这些义务在真实public release前另行闭合。
-- 当前剩余动作：冻结inventory count/digest和第三方identity，补focused checker/config反例，运行repository/public-header/host相关验证并执行fresh-context复审。
-  OVMF缺失导致的QEMU/Release不可用是本checkpoint已知边界，不写成PASS，也不阻塞本次许可证切换。
-
-停止条件：任一文件copyright、重许可授权、来源、license compatibility、NOTICE/source offer或public-header closure无法证明时停止并请求维护者/法律审查，
-不得猜测重标。退出前禁止新功能实现；只允许许可证工作和保持当前构建/Gate成立的最小修复。
 
 ## Semantic Verification Foundation
 
@@ -169,8 +100,16 @@ receipt。以上只规定closure顺序；只有维护者明确授权后才stage�
 ## Scaffold与供应链
 
 - 旧OVMF peer-version artifact、receipt、checker和profile authority已随tracked closure删除；当前只有ignored workspace输入路径，缺失时明确失败。
-- 未来若真实consumer需要取得或重新分发OVMF，先单独提案显式、内容寻址的workspace provisioning及对应来源/许可证/release closure；不得恢复旧baseline/forward role、
-  runtime fallback或通用receipt checker，也不得把provisioning变成第四种Scaffold标准事务。
+- `SCAFFOLD-PREP-001`已最终确认第四种标准`PrepareTransaction`及顶层自动依赖编排，见`engineering/workspace-preparation.md`；build framework和distribution owner
+  已同步。契约使用identity-only versioned ResourceIdentity、ordered configured sources、repeatable CLI `--add-source` prepended local candidate、
+  visible/persistent source election和project-local persistent-write boundary；受影响的fresh-context pre-confirmation findings已闭合且无剩余
+  BLOCKER/HIGH/MEDIUM。维护者第一、第二阶段确认已于2026-08-27分别完成；四视角formal review及受影响视角定向复审已完成，全部findings均`CLOSED`且未发现
+  新的BLOCKER/HIGH/MEDIUM；维护者最终原子package确认、owner/inventory同步及29/29 repository Gate已于2026-08-27完成。
+- 许可证lane退出后，首个纵向切片只实现单一OVMF `file` ResourceIdentity、project/file/HTTPS ordered source election、repeatable CLI `--add-source` local-source prepend、single
+  OFD lock、fixed staging/quarantine slot、content-addressed final object、supervised worker timeout recovery、offline reuse及Auto Debug/Release sealed memfd
+  QEMU handoff；全部Prepare-owned持久filesystem state位于`output/scaffold-workspace/`，不建立多action journal、通用quota/GC或mutable projection，
+  不得恢复旧baseline/forward role、runtime fallback或通用receipt checker。Archive transform、Python/Clang toolenv和uACPI git resource/materialization当前
+  未授权，仍须分别重新提案。真实OVMF ResourceIdentity、ordered source descriptor和network policy bytes冻结/review前不得执行取得。
 - uACPI、musl、nanoprintf或其他第三方consumer在新增/升级并准备作出`source-derived`、reproducibility或正式KARCH-012 release claim前，才分别建立与其artifact、
   源码取得、许可证和验证owner匹配的typed receipt/checker；不得直接套用OVMF schema。许可证lane只要求exact来源、license/NOTICE、patch、分发限制和逐path inventory，
   不要求先建立逐组件receipt framework或通用receipt schema。
