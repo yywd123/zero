@@ -3,6 +3,7 @@ from __future__ import annotations
 import hashlib
 import io
 import json
+import posixpath
 import subprocess
 import tarfile
 import tomllib
@@ -362,6 +363,19 @@ def _dependency_inputs(path: Path) -> tuple[str, list[str]]:
     return target, parsed_dependencies
 
 
+def _normalized_dependency_path(root: Path, dependency: str) -> str:
+    normalized = PurePosixPath(posixpath.normpath(dependency))
+    if normalized.is_absolute():
+        try:
+            normalized = normalized.relative_to(PurePosixPath(root.resolve().as_posix()))
+        except ValueError as error:
+            raise ValueError(
+                f"build dependency escapes repository: {dependency}") from error
+    if any(part == ".." for part in normalized.parts):
+        raise ValueError(f"build dependency escapes repository: {dependency}")
+    return normalized.as_posix()
+
+
 def _validated_regular_file(root: Path, relative: str, label: str) -> Path:
     parsed = Path(relative)
     if parsed.is_absolute() or ".." in parsed.parts or parsed.as_posix() != relative:
@@ -511,13 +525,7 @@ def build_source_license_closure(
             "depfile": _closure_file_identity(root, absolute),
         })
         for dependency in dependencies:
-            dependency_path = Path(dependency)
-            if dependency_path.is_absolute():
-                try:
-                    dependency_path = dependency_path.relative_to(root)
-                except ValueError as error:
-                    raise ValueError(
-                        f"build dependency escapes repository: {dependency}") from error
+            dependency_path = Path(_normalized_dependency_path(root, dependency))
             if dependency_path.is_relative_to(Path("output")):
                 generated_inputs.add(dependency_path.as_posix())
                 continue

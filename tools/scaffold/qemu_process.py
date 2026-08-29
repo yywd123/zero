@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import argparse
+import json
 import os
 import re
 import shutil
@@ -9,7 +10,7 @@ import subprocess
 import sys
 import time
 from pathlib import Path
-from typing import Callable
+from typing import TYPE_CHECKING, Callable
 
 import common
 from attempt_journal import AttemptJournal, process_start_identity, stream_identity
@@ -18,6 +19,9 @@ from dump_decode import (
     verify_symbol_file,
 )
 from qmp import quit_qemu
+
+if TYPE_CHECKING:
+    import prepared_input
 
 
 def main(argv: list[str] | None = None) -> int:
@@ -34,6 +38,11 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument("--symbols", type=Path)
     parser.add_argument("--gdb-result", type=Path)
     parser.add_argument("--gdb-skip-reason")
+    parser.add_argument("--prepared-firmware-fd", type=int)
+    parser.add_argument("--prepared-record-fd", type=int)
+    parser.add_argument("--expected-record-identity")
+    parser.add_argument("--expected-resource-identity")
+    parser.add_argument("--verification-result", type=Path)
     parser.add_argument("command", nargs=argparse.REMAINDER)
     arguments = parser.parse_args(argv)
     command = arguments.command
@@ -43,6 +52,56 @@ def main(argv: list[str] | None = None) -> int:
         parser.error("QEMU command is required after --")
     if (arguments.attempt_id is None) != (arguments.attempt_journal is None):
         parser.error("--attempt-id and --attempt-journal must be provided together")
+    prepared_firmware = (
+        arguments.prepared_firmware_fd,
+        arguments.prepared_record_fd,
+        arguments.expected_record_identity,
+        arguments.expected_resource_identity,
+        arguments.verification_result,
+    )
+    if any(value is not None for value in prepared_firmware) \
+            and any(value is None for value in prepared_firmware):
+        parser.error(
+            "prepared firmware fd, record fd, expected identities, and verification result "
+            "must be provided together"
+        )
+    firmware_pass_fds: tuple[int, ...] = ()
+    received: prepared_input.PreparedInput | None = None
+    if arguments.prepared_firmware_fd is not None:
+        import prepared_input
+        import prepare_model
+
+        assert arguments.prepared_record_fd is not None
+        assert arguments.expected_record_identity is not None
+        assert arguments.expected_resource_identity is not None
+        assert arguments.verification_result is not None
+        resource_identity = prepare_model.parse_resource_identity(
+            arguments.expected_resource_identity,
+        )
+        os.set_inheritable(arguments.prepared_firmware_fd, False)
+        os.set_inheritable(arguments.prepared_record_fd, False)
+        received = prepared_input.receive_prepared_input(
+            arguments.prepared_firmware_fd,
+            arguments.prepared_record_fd,
+            arguments.expected_record_identity,
+            resource_identity,
+        )
+        try:
+            _validate_prepared_firmware_command(command, received.firmware_fd)
+            _write_verification_result(
+                arguments.verification_result,
+                preparation_record_identity=received.record_identity,
+                resource_identity=received.resource_identity.encode(),
+                qemu_argv_identity=common.value_identity(command),
+            )
+        except BaseException:
+            try:
+                received.close()
+            except BaseException:
+                pass
+            received = None
+            raise
+        firmware_pass_fds = (received.firmware_fd,)
     attempt = AttemptJournal(arguments.attempt_journal, arguments.attempt_id) \
         if arguments.attempt_journal is not None else None
 
@@ -62,6 +121,8 @@ def main(argv: list[str] | None = None) -> int:
     for signum in (signal.SIGHUP, signal.SIGTERM):
         signal.signal(signum, interrupted)
 
+    status: int
+    was_interrupted = False
     try:
         if arguments.serial is None:
             def timeout() -> None:
@@ -78,32 +139,49 @@ def main(argv: list[str] | None = None) -> int:
                 termination_timeout=5,
                 timeout_handler=timeout,
                 process_started_handler=process_started,
+                pass_fds=firmware_pass_fds,
             )
             status = result.exit_code
         else:
-            status = _run_interactive(arguments, command, process_started)
-        if attempt is not None:
-            attempt.append(
-                "terminal-observed", qemu_status=status,
-                serial=stream_identity(arguments.attempt_serial, include_hash=True)
-                if arguments.attempt_serial else {
-                    "status": "unavailable", "reason": "serial-path-not-provided"},
-                unique=True,
+            status = _run_interactive(
+                arguments, command, process_started, pass_fds=firmware_pass_fds,
             )
-        return status
     except KeyboardInterrupt:
-        if attempt is not None:
+        status = 130
+        was_interrupted = True
+    except BaseException:
+        if received is not None:
             try:
-                attempt.append(
-                    "terminal-observed", qemu_status=130,
-                    serial=stream_identity(arguments.attempt_serial, include_hash=True)
-                    if arguments.attempt_serial else {
-                        "status": "unavailable", "reason": "serial-path-not-provided"},
-                    unique=True,
-                )
-            except RuntimeError:
+                received.close()
+            except BaseException:
                 pass
-        return 130
+        raise
+
+    cleanup_error: BaseException | None = None
+    if received is not None:
+        try:
+            received.close()
+        except BaseException as error:
+            cleanup_error = error
+    terminal_status = status if status != 0 or cleanup_error is None else 1
+    if attempt is not None:
+        fields: dict[str, object] = {
+            "qemu_status": status,
+            "serial": stream_identity(arguments.attempt_serial, include_hash=True)
+            if arguments.attempt_serial else {
+                "status": "unavailable", "reason": "serial-path-not-provided"},
+        }
+        if cleanup_error is not None:
+            fields["prepared_input_cleanup_error"] = {
+                "type": type(cleanup_error).__name__,
+                "message": str(cleanup_error),
+            }
+        try:
+            attempt.append("terminal-observed", unique=True, **fields)
+        except RuntimeError:
+            if not was_interrupted:
+                raise
+    return terminal_status
 
 
 def _complete_envelope(path: Path) -> tuple[bool, int | None, str | None]:
@@ -122,6 +200,76 @@ def _complete_envelope(path: Path) -> tuple[bool, int | None, str | None]:
         int(match.group(1), 16) if match else None,
         reason.group(1) if reason else None,
     )
+
+
+def _validate_prepared_firmware_command(command: list[str], descriptor: int) -> None:
+    import prepared_input
+
+    expected = f"/proc/self/fd/{descriptor}"
+    pflash_specs: list[str] = []
+    index = 0
+    while index < len(command):
+        argument = command[index]
+        if argument in ("-bios", "-pflash") \
+                or argument.startswith("-bios=") or argument.startswith("-pflash="):
+            raise prepared_input.PreparedInputError(
+                "prepared firmware command must not contain a mutable firmware path"
+            )
+        if argument == "-drive":
+            if index + 1 >= len(command):
+                raise prepared_input.PreparedInputError("QEMU -drive option has no value")
+            specification = command[index + 1]
+            index += 1
+        elif argument.startswith("-drive="):
+            specification = argument.removeprefix("-drive=")
+        else:
+            index += 1
+            continue
+        fields = specification.split(",")
+        if "if=pflash" in fields:
+            pflash_specs.append(specification)
+        index += 1
+
+    references = []
+    for specification in pflash_specs:
+        references.extend(
+            field.removeprefix("file=")
+            for field in specification.split(",") if field.startswith("file=")
+        )
+    if len(pflash_specs) != 1 or references != [expected]:
+        raise prepared_input.PreparedInputError(
+            "prepared firmware command must contain exactly one pflash "
+            f"file={expected} reference and no mutable pflash path"
+        )
+
+
+def _write_verification_result(
+    path: Path,
+    *,
+    preparation_record_identity: str,
+    resource_identity: str,
+    qemu_argv_identity: str,
+) -> None:
+    result = {
+        "schema": "scaffold.qemu-prepared-input-verification.v1",
+        "preparation_record_identity": preparation_record_identity,
+        "resource_identity": resource_identity,
+        "qemu_argv_identity": qemu_argv_identity,
+    }
+    encoded = json.dumps(
+        result, sort_keys=True, separators=(",", ":"), ensure_ascii=True,
+    ).encode("ascii") + b"\n"
+    descriptor = os.open(path, os.O_WRONLY | os.O_CREAT | os.O_EXCL | os.O_CLOEXEC, 0o600)
+    try:
+        written = 0
+        while written < len(encoded):
+            count = os.write(descriptor, encoded[written:])
+            if count <= 0:
+                raise OSError("verification result write made no progress")
+            written += count
+        os.fsync(descriptor)
+    finally:
+        os.close(descriptor)
 
 
 def _write_gdb_result(path: Path | None, status: str, reason: str) -> None:
@@ -170,23 +318,18 @@ def _set_terminal_foreground(fd: int, process_group: int) -> None:
 
 
 def _run_interactive(arguments: argparse.Namespace, command: list[str],
-                     process_started: Callable[[subprocess.Popen[bytes]], None]
-                     = lambda _process: None) -> int:
+                      process_started: Callable[[subprocess.Popen[bytes]], None]
+                      = lambda _process: None,
+                      *, pass_fds: tuple[int, ...] = ()) -> int:
     started = time.monotonic()
     with arguments.log.open("wb") as log:
-        process = subprocess.Popen(
-            command, cwd=common.REPO_ROOT, stdout=log, stderr=subprocess.STDOUT,
-            start_new_session=True,
+        process = common.spawn_process(
+            command, stdout=log, stderr=subprocess.STDOUT, pass_fds=pass_fds,
         )
         try:
             process_started(process)
         except BaseException:
-            process.terminate()
-            try:
-                process.wait(timeout=5)
-            except subprocess.TimeoutExpired:
-                process.kill()
-                process.wait()
+            common.terminate_process_group(process, timeout=5)
             raise
         try:
             while process.poll() is None:
@@ -258,18 +401,9 @@ def _run_interactive(arguments: argparse.Namespace, command: list[str],
                         process.terminate()
                     break
                 time.sleep(0.1)
-            try:
-                return process.wait(timeout=5)
-            except subprocess.TimeoutExpired:
-                process.kill()
-                return process.wait()
+            return common.wait_process_group(process, timeout=5)
         except KeyboardInterrupt:
-            process.terminate()
-            try:
-                process.wait(timeout=5)
-            except subprocess.TimeoutExpired:
-                process.kill()
-                process.wait()
+            common.terminate_process_group(process, timeout=5)
             raise
 
 

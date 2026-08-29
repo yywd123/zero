@@ -8,6 +8,7 @@ import image_transaction
 import release
 import matrix
 import dump_decode
+import common
 
 import argparse
 import signal
@@ -50,17 +51,28 @@ def parser() -> argparse.ArgumentParser:
     plan.register_cli_argparser(subcommands)
     matrix.register_cli_argparser(subcommands)
     dump_decode.register_cli_argparser(subcommands)
+    prepare_parser = subcommands.add_parser(
+        "prepare", help="acquire or reuse one exact configured workspace resource",
+    )
+    prepare_parser.add_argument("resource")
+    prepare_parser.add_argument(
+        "--network-policy", choices=("allow-https", "deny"), default="allow-https",
+    )
+    prepare_parser.add_argument(
+        "--add-source", action="append", default=[], metavar="RESOURCE=LOCATOR",
+    )
     root.command_parsers = subcommands.choices
 
     return root
 
 
-def main() -> int:
-    def interrupted(_signum: int, _frame: object) -> None:
-        raise KeyboardInterrupt
+def _host_termination(_signum: int, _frame: object) -> None:
+    raise common.HostTerminationInterrupt
 
-    signal.signal(signal.SIGHUP, interrupted)
-    signal.signal(signal.SIGTERM, interrupted)
+
+def main() -> int:
+    signal.signal(signal.SIGHUP, _host_termination)
+    signal.signal(signal.SIGTERM, _host_termination)
     arguments = parser().parse_args()
     if arguments.command == "build":
         return build.run(arguments)
@@ -78,6 +90,13 @@ def main() -> int:
         return matrix.run(arguments)
     if arguments.command == "decode-dump":
         return dump_decode.run(arguments)
+    if arguments.command == "prepare":
+        try:
+            import prepare_command
+        except ImportError as error:
+            print(f"prepare: effect modules are unavailable: {error}")
+            return 1
+        return prepare_command.run(arguments)
     raise AssertionError(f"unhandled command: {arguments.command}")
 
 

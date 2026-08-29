@@ -1,13 +1,63 @@
 from __future__ import annotations
 
 import unittest
+import copy
 import tempfile
 from pathlib import Path
+from unittest import mock
 
 import config
 
 
 class ConfigTests(unittest.TestCase):
+    def test_release_rejects_missing_production_smoke_prerequisite(self) -> None:
+        loaded = copy.deepcopy(config.load())
+        smoke = next(
+            step for step in loaded["release"]["milestone"]["steps"]
+            if step["id"] == "production-ready-smoke"
+        )
+        smoke.pop("prerequisites")
+        with mock.patch("config.load", return_value=loaded), self.assertRaisesRegex(
+            config.ConfigError, "corresponding production-artifacts prerequisite",
+        ):
+            config.release_profile("milestone")
+
+    def test_release_rejects_unknown_prerequisite(self) -> None:
+        loaded = copy.deepcopy(config.load())
+        loaded["release"]["milestone"]["steps"][0]["prerequisites"] = ["missing"]
+        with mock.patch("config.load", return_value=loaded), self.assertRaisesRegex(
+            config.ConfigError, "unknown prerequisite missing",
+        ):
+            config.release_profile("milestone")
+
+    def test_release_rejects_prerequisite_cycle(self) -> None:
+        loaded = copy.deepcopy(config.load())
+        steps = loaded["release"]["milestone"]["steps"]
+        steps[0]["prerequisites"] = [steps[1]["id"]]
+        steps[1]["prerequisites"] = [steps[0]["id"]]
+        with mock.patch("config.load", return_value=loaded), self.assertRaisesRegex(
+            config.ConfigError, "prerequisite cycle",
+        ):
+            config.release_profile("milestone")
+
+    def test_release_rejects_manual_firmware_owner(self) -> None:
+        loaded = copy.deepcopy(config.load())
+        release = loaded["release"]["milestone"]
+        step = next(
+            item for item in release["steps"] if item["id"] == "active-release"
+        )
+        step["execution_inputs"] = {
+            "firmware": {
+                "input_owner": "manual-workspace",
+                "path": "output/manual/OVMF.fd",
+                "consumer_role": "qemu-pflash-code",
+            },
+        }
+        with mock.patch("config.load", return_value=loaded):
+            with self.assertRaisesRegex(
+                config.ConfigError, "closed Release firmware input",
+            ):
+                config.release_profile("milestone")
     def test_fatal_dump_condition_uses_match_policy_and_data(self) -> None:
         conditions = config._validate_conditions("example", {
             "panic": {
@@ -78,6 +128,12 @@ class ConfigTests(unittest.TestCase):
         build = config.build_profile("integration")
         debug = config.debug_profile("qemu-integration")
         check = config.check_profile("repository")
+        resources = config.prepare_resources()
+        self.assertEqual(set(resources), {"ovmf"})
+        self.assertEqual(resources["ovmf"].identity.sha256,
+                         "2a5cb47b67e043b2aa6df07a04ecf0c5a7bd849b9260fab8b0152d41a1f87c87")
+        self.assertEqual(resources["ovmf"].identity.size, 4194304)
+        self.assertEqual(resources["ovmf"].sources[0].kind, "https")
         self.assertEqual(build["personality"], "integration")
         self.assertEqual({item["role"] for item in build["artifacts"]}, {"symbols", "efi", "runtime-payload"})
         validated = config.build_profile("integration-validated")
@@ -92,11 +148,47 @@ class ConfigTests(unittest.TestCase):
         self.assertEqual(debug["qemu_path"], "qemu-system-x86_64")
         self.assertEqual(
             debug["ovmf_path"],
-            "./output/scaffold-inputs/ovmf/OVMF_CODE_4M.fd",
+            "output/scaffold-inputs/ovmf/OVMF_CODE_4M.fd",
         )
-        self.assertEqual(config.release_profile("milestone")["ovmf_path"],
-                         "./output/scaffold-inputs/ovmf/OVMF_CODE_4M.fd")
+        release = config.release_profile("milestone")
+        self.assertNotIn("ovmf_path", release)
+        qemu_steps = [
+            step for step in release["steps"]
+            if step["kind"] == "production-smoke"
+            or step["kind"] == "debug"
+            and config.debug_profile(step["target_profile"])["kind"] != "host"
+            or step["kind"] == "matrix"
+            and config.debug_profile(
+                config.matrix_profile(step["target_profile"])["profile"]
+            )["kind"] != "host"
+        ]
+        self.assertTrue(qemu_steps)
+        self.assertTrue(all(
+            step["execution_inputs"]["firmware"] == {
+                "input_owner": "release-readonly-prepared-resource",
+                "resource": "ovmf",
+                "consumer_role": "qemu-pflash-code",
+            }
+            for step in qemu_steps
+        ))
         self.assertEqual(set(debug["conditions"]), {"payload_identity"})
+        interactive = config.debug_profile("qemu-integration-auto-prepare")
+        offline = config.debug_profile("qemu-integration-auto-prepare-offline")
+        for auto in (interactive, offline):
+            self.assertNotIn("ovmf_path", auto)
+            self.assertEqual(auto["execution_inputs"]["firmware"], {
+                "resource": "ovmf",
+                "consumer_role": "qemu-pflash-code",
+                "input_owner": "prepared-resource",
+            })
+        self.assertEqual(
+            (interactive["prepare_policy"], interactive["network_policy"]),
+            ("ensure", "allow-https"),
+        )
+        self.assertEqual(
+            (offline["prepare_policy"], offline["network_policy"]),
+            ("reuse", "deny"),
+        )
         self.assertIn("check-capability-escrow-source", check["checks"])
         fatal = config.debug_profile("qemu-partial-ap-fatal-stop")
         self.assertEqual(fatal["backend"], "integration-qemu")

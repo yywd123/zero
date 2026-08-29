@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import fcntl
 import hashlib
 import json
 import os
@@ -8,17 +9,22 @@ import selectors
 import shlex
 import shutil
 import signal
+import stat
 import subprocess
 import sys
 import time
 from dataclasses import dataclass
 from datetime import datetime, timezone
 from pathlib import Path
-from typing import BinaryIO, Callable, Iterable, Mapping
+from typing import Any, BinaryIO, Callable, Iterable, Mapping
 
 
 REPO_ROOT = Path(__file__).resolve().parents[2]
 RUNNER_ENV_ALLOWLIST = ("HOME", "LANG", "LC_ALL", "PATH", "TMPDIR")
+
+
+class HostTerminationInterrupt(KeyboardInterrupt):
+    """Typed top-level interruption requested by the host environment."""
 
 
 def utc_now() -> str:
@@ -31,9 +37,48 @@ def new_run_id(kind: str) -> str:
 
 
 def make_result_dir(kind: str, run_id: str) -> Path:
+    if any(not value or value in {".", ".."} or "/" in value for value in (kind, run_id)):
+        raise ValueError("result directory component is invalid")
     path = REPO_ROOT / "output" / "scaffold-results" / kind / run_id
-    path.mkdir(parents=True, exist_ok=False)
+    descriptor = os.open(
+        REPO_ROOT, os.O_RDONLY | os.O_DIRECTORY | os.O_CLOEXEC | os.O_NOFOLLOW,
+    )
+    try:
+        for index, component in enumerate(("output", "scaffold-results", kind, run_id)):
+            descriptor = _open_or_durable_create_directory(
+                descriptor, component, exclusive=index == 3,
+            )
+    finally:
+        os.close(descriptor)
     return path
+
+
+def _open_or_durable_create_directory(parent: int, name: str, *, exclusive: bool) -> int:
+    try:
+        os.mkdir(name, dir_fd=parent)
+    except FileExistsError:
+        if exclusive:
+            raise
+    descriptor = os.open(
+        name, os.O_RDONLY | os.O_DIRECTORY | os.O_CLOEXEC | os.O_NOFOLLOW,
+        dir_fd=parent,
+    )
+    try:
+        metadata = os.fstat(descriptor)
+        pathname = os.stat(name, dir_fd=parent, follow_symlinks=False)
+        if not stat.S_ISDIR(metadata.st_mode) or (metadata.st_dev, metadata.st_ino) != \
+                (pathname.st_dev, pathname.st_ino):
+            raise OSError(f"result directory changed during anchored readback: {name}")
+        os.fsync(descriptor)
+        os.fsync(parent)
+        readback = os.stat(name, dir_fd=parent, follow_symlinks=False)
+        if (metadata.st_dev, metadata.st_ino) != (readback.st_dev, readback.st_ino):
+            raise OSError(f"result directory changed after durable creation: {name}")
+    except BaseException:
+        os.close(descriptor)
+        raise
+    os.close(parent)
+    return descriptor
 
 
 def write_json(path: Path, value: object) -> None:
@@ -221,6 +266,72 @@ class CommandResult:
     timed_out: bool
 
 
+def spawn_process(
+    argv: Iterable[str],
+    *,
+    env: Mapping[str, str] | None = None,
+    stdout: Any = None,
+    stderr: Any = None,
+    start_new_session: bool = True,
+    process_group: int | None = None,
+    pass_fds: tuple[int, ...] = (),
+) -> subprocess.Popen[bytes]:
+    _validate_pass_fds(pass_fds)
+    return subprocess.Popen(
+        list(argv), cwd=REPO_ROOT, env=env, stdout=stdout, stderr=stderr,
+        start_new_session=start_new_session, process_group=process_group,
+        pass_fds=pass_fds,
+    )
+
+
+def wait_process_group(
+    process: subprocess.Popen[bytes],
+    *,
+    timeout: float,
+    descendant_grace: float = 0.2,
+) -> int:
+    try:
+        status = process.wait(timeout=timeout)
+    except subprocess.TimeoutExpired:
+        return terminate_process_group(
+            process, timeout=timeout, descendant_grace=descendant_grace,
+        )
+    _finish_process_group(process.pid, descendant_grace)
+    return status
+
+
+def terminate_process_group(
+    process: subprocess.Popen[bytes],
+    *,
+    timeout: float,
+    descendant_grace: float = 0.2,
+) -> int:
+    _signal_process_group(process, signal.SIGTERM)
+    try:
+        status = process.wait(timeout=timeout)
+    except subprocess.TimeoutExpired:
+        _signal_process_group(process, signal.SIGKILL)
+        status = process.wait()
+    _finish_process_group(process.pid, descendant_grace)
+    return status
+
+
+def _validate_pass_fds(pass_fds: tuple[int, ...]) -> None:
+    if not isinstance(pass_fds, tuple):
+        raise ValueError("pass_fds must be a tuple")
+    if any(not isinstance(fd, int) or isinstance(fd, bool) or fd < 0 for fd in pass_fds):
+        raise ValueError("pass_fds must contain only non-negative integer descriptors")
+    if len(set(pass_fds)) != len(pass_fds):
+        raise ValueError("pass_fds must contain unique descriptors")
+    for fd in pass_fds:
+        try:
+            descriptor_flags = fcntl.fcntl(fd, fcntl.F_GETFD)
+        except OSError as error:
+            raise ValueError(f"pass_fds contains an invalid descriptor: {fd}") from error
+        if descriptor_flags != fcntl.FD_CLOEXEC:
+            raise ValueError(f"pass_fds descriptor {fd} must have exact FD_CLOEXEC flags")
+
+
 def run_command(
     argv: Iterable[str],
     *,
@@ -235,6 +346,7 @@ def run_command(
     start_new_session: bool = True,
     process_group: int | None = None,
     foreground_terminal: bool = False,
+    pass_fds: tuple[int, ...] = (),
 ) -> CommandResult:
     if output_mode is None:
         output_mode = "live" if echo else "quiet"
@@ -248,33 +360,20 @@ def run_command(
     if "SCAFFOLD_TERM_COLOR" not in child_env and sys.stdout.isatty():
         child_env["SCAFFOLD_TERM_COLOR"] = "always"
     started = time.monotonic()
-    process = subprocess.Popen(
+    process = spawn_process(
         command,
-        cwd=REPO_ROOT,
         env=child_env,
         stdout=subprocess.PIPE,
         stderr=subprocess.STDOUT,
         start_new_session=start_new_session,
         process_group=process_group,
+        pass_fds=pass_fds,
     )
     try:
         if process_started_handler is not None:
             process_started_handler(process)
     except BaseException:
-        _signal_process_group(process, signal.SIGTERM)
-        try:
-            process.terminate()
-        except ProcessLookupError:
-            pass
-        try:
-            process.wait(timeout=termination_timeout)
-        except subprocess.TimeoutExpired:
-            _signal_process_group(process, signal.SIGKILL)
-            try:
-                process.kill()
-            except ProcessLookupError:
-                pass
-            process.wait()
+        terminate_process_group(process, timeout=termination_timeout)
         if process.stdout is not None:
             process.stdout.close()
         raise
@@ -308,13 +407,7 @@ def run_command(
                             _finish_process_group(process.pid, 0.2)
                             _drain_bounded(process.stdout, log, echo_live, 1.0)
                             break
-                _signal_process_group(process, signal.SIGTERM)
-                try:
-                    process.wait(timeout=termination_timeout)
-                except subprocess.TimeoutExpired:
-                    _signal_process_group(process, signal.SIGKILL)
-                    process.wait()
-                _finish_process_group(process.pid, 0.2)
+                terminate_process_group(process, timeout=termination_timeout)
                 _drain_bounded(process.stdout, log, echo_live, 1.0)
                 break
             for key, _ in selector.select(timeout=0.1):
@@ -333,13 +426,7 @@ def run_command(
                 _drain_bounded(process.stdout, log, echo_live, 1.0)
                 break
     except KeyboardInterrupt:
-        _signal_process_group(process, signal.SIGTERM)
-        try:
-            process.wait(timeout=termination_timeout)
-        except subprocess.TimeoutExpired:
-            _signal_process_group(process, signal.SIGKILL)
-            process.wait()
-        _finish_process_group(process.pid, 0.2)
+        terminate_process_group(process, timeout=termination_timeout)
         _drain_bounded(process.stdout, log, echo_live, 1.0)
         raise
     finally:

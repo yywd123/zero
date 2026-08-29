@@ -6,6 +6,7 @@ import tomllib
 
 import common
 import integration_manifest
+import prepare_model
 
 
 class ConfigError(ValueError):
@@ -226,7 +227,9 @@ def load() -> dict[str, object]:
         raise ConfigError(f"could not read {path}: {error}") from error
     if value.get("schema") != "scaffold.config.v1":
         raise ConfigError("unsupported Scaffold config schema")
-    for section in ("defaults", "runtime", "check", "release", "build", "image", "debug"):
+    for section in (
+        "defaults", "runtime", "prepare", "check", "release", "build", "image", "debug",
+    ):
         if not isinstance(value.get(section), dict):
             raise ConfigError(f"missing config section: {section}")
     defaults = value["defaults"]
@@ -236,10 +239,30 @@ def load() -> dict[str, object]:
             raise ConfigError(f"defaults.{key} must be a non-empty string")
     runtime = value["runtime"]
     assert isinstance(runtime, dict)
-    for key in ("qemu_path", "ovmf_path"):
+    for key in ("qemu_path",):
         if not isinstance(runtime.get(key), str) or not runtime[key]:
             raise ConfigError(f"runtime.{key} must be a non-empty string")
     return value
+
+
+def prepare_resources() -> dict[str, prepare_model.ResourceSpec]:
+    value = load()
+    prepare = value["prepare"]
+    assert isinstance(prepare, dict)
+    if set(prepare) != {"resources"} or not isinstance(prepare.get("resources"), dict):
+        raise ConfigError("prepare must contain only a resources table")
+    resources = prepare["resources"]
+    assert isinstance(resources, dict)
+    if not resources:
+        raise ConfigError("prepare.resources must not be empty")
+    try:
+        return {
+            prepare_model.canonical_resource_name(name):
+                prepare_model.parse_resource_spec(name, spec)
+            for name, spec in resources.items()
+        }
+    except prepare_model.PrepareModelError as error:
+        raise ConfigError(f"invalid prepare resource: {error}") from error
 
 
 def build_profile(name: str) -> dict[str, object]:
@@ -318,7 +341,9 @@ def release_profile(name: str) -> dict[str, object]:
     runtime = value["runtime"]
     assert isinstance(runtime, dict)
     result.setdefault("qemu_path", runtime["qemu_path"])
-    result.setdefault("ovmf_path", runtime["ovmf_path"])
+    if "ovmf_path" in result:
+        raise ConfigError(f"release.{name}.ovmf_path is not allowed")
+    resources = prepare_resources()
     if not isinstance(result.get("require_clean"), bool):
         raise ConfigError(f"release.{name}.require_clean must be boolean")
     steps = result.get("steps")
@@ -339,6 +364,14 @@ def release_profile(name: str) -> dict[str, object]:
             raise ConfigError(f"release.{name}.step {step_id} timeout must be positive")
         if not isinstance(step.get("target_profile"), str) or not step["target_profile"]:
             raise ConfigError(f"release.{name}.step {step_id} requires target_profile")
+        prerequisites = step.get("prerequisites", [])
+        if not isinstance(prerequisites, list) or not all(
+            isinstance(item, str) and item for item in prerequisites
+        ) or len(prerequisites) != len(set(prerequisites)):
+            raise ConfigError(
+                f"release.{name}.step {step_id}.prerequisites must be a unique string array"
+            )
+        step["prerequisites"] = list(prerequisites)
         if kind == "build":
             if step.get("build_mode", "release") not in ("debug", "release"):
                 raise ConfigError(f"release.{name}.step {step_id} has invalid build mode")
@@ -352,7 +385,95 @@ def release_profile(name: str) -> dict[str, object]:
             filters = step.get("filters", [])
             if not isinstance(filters, list) or not all(isinstance(item, str) and item for item in filters):
                 raise ConfigError(f"release.{name}.step {step_id} filters must be a string array")
+        qemu_step = kind == "production-smoke"
+        if kind == "debug":
+            target_debug = debug_profile(str(step["target_profile"]))
+            qemu_step = target_debug.get("kind") != "host"
+            if qemu_step and str(step["target_profile"]) in {
+                "qemu-integration-auto-prepare",
+                "qemu-integration-auto-prepare-offline",
+            }:
+                raise ConfigError(
+                    f"release.{name}.step {step_id} must not select an Auto Prepare profile"
+                )
+        elif kind == "matrix":
+            matrix = matrix_profile(str(step["target_profile"]))
+            target_debug = debug_profile(str(matrix["profile"]))
+            qemu_step = target_debug.get("kind") != "host"
+            if qemu_step and str(matrix["profile"]) in {
+                "qemu-integration-auto-prepare",
+                "qemu-integration-auto-prepare-offline",
+            }:
+                raise ConfigError(
+                    f"release.{name}.step {step_id} must not select an Auto Prepare matrix"
+                )
+        raw_inputs = step.get("execution_inputs")
+        if qemu_step:
+            try:
+                execution_inputs = prepare_model.validate_execution_inputs(
+                    raw_inputs, resources, allow_release_readonly=True,
+                )
+            except prepare_model.PrepareModelError as error:
+                raise ConfigError(
+                    f"release.{name}.step {step_id}.execution_inputs is invalid: {error}"
+                ) from error
+            firmware = execution_inputs.get("firmware")
+            if set(execution_inputs) != {"firmware"} \
+                    or not isinstance(
+                        firmware, prepare_model.ReleaseReadonlyPreparedResourceInput,
+                    ) or firmware.resource != "ovmf" \
+                    or firmware.consumer_role != "qemu-pflash-code":
+                raise ConfigError(
+                    f"release.{name}.step {step_id} requires a closed Release firmware input"
+                )
+            step["execution_inputs"] = {
+                "firmware": dict(vars(firmware)),
+            }
+        elif raw_inputs is not None:
+            raise ConfigError(
+                f"release.{name}.step {step_id} must not declare execution inputs"
+            )
         ids.add(step_id)
+    by_id = {str(step["id"]): step for step in steps}
+    for step in steps:
+        step_id = str(step["id"])
+        for prerequisite in step["prerequisites"]:
+            if prerequisite not in by_id:
+                raise ConfigError(
+                    f"release.{name}.step {step_id} has unknown prerequisite {prerequisite}"
+                )
+        if step["kind"] == "production-smoke":
+            expected_build = {
+                "generic": "production-generic-acceptance",
+                "device-acceptance": "production-device-acceptance-completion",
+            }.get(str(step["target_profile"]))
+            matching = [
+                prerequisite for prerequisite in step["prerequisites"]
+                if by_id[prerequisite]["kind"] == "production-artifacts"
+                and by_id[prerequisite]["target_profile"] == expected_build
+            ]
+            if expected_build is None or len(matching) != 1:
+                raise ConfigError(
+                    f"release.{name}.step {step_id} requires its corresponding "
+                    "production-artifacts prerequisite"
+                )
+
+    visiting: set[str] = set()
+    visited: set[str] = set()
+
+    def visit(step_id: str) -> None:
+        if step_id in visiting:
+            raise ConfigError(f"release.{name} prerequisite cycle includes {step_id}")
+        if step_id in visited:
+            return
+        visiting.add(step_id)
+        for prerequisite in by_id[step_id]["prerequisites"]:
+            visit(prerequisite)
+        visiting.remove(step_id)
+        visited.add(step_id)
+
+    for step_id in by_id:
+        visit(step_id)
     excluded = result.get("excluded", [])
     if not isinstance(excluded, list) or not all(
         isinstance(item, dict) and isinstance(item.get("id"), str) and isinstance(item.get("reason"), str)
@@ -360,7 +481,7 @@ def release_profile(name: str) -> dict[str, object]:
     ):
         raise ConfigError(f"release.{name}.excluded must contain id/reason tables")
     result["name"] = name
-    for key in ("qemu_path", "ovmf_path"):
+    for key in ("qemu_path",):
         if not isinstance(result.get(key), str) or not result[key]:
             raise ConfigError(f"release.{name}.{key} must be a non-empty string")
     return result
@@ -435,7 +556,22 @@ def debug_profile(name: str, _stack: tuple[str, ...] = ()) -> dict[str, object]:
         child_run = profile.get("run")
         parent_conditions = result.get("conditions")
         child_conditions = profile.get("conditions")
-        result.update({key: item for key, item in profile.items() if key not in ("extends", "run")})
+        parent_inputs = result.get("execution_inputs")
+        child_inputs = profile.get("execution_inputs")
+        result.update({
+            key: item for key, item in profile.items()
+            if key not in ("extends", "run", "execution_inputs")
+        })
+        if parent_inputs is not None or child_inputs is not None:
+            try:
+                result["execution_inputs"] = prepare_model.inherit_execution_inputs(
+                    parent_inputs if isinstance(parent_inputs, dict) else None,
+                    child_inputs if isinstance(child_inputs, dict) else None,
+                )
+            except prepare_model.PrepareModelError as error:
+                raise ConfigError(
+                    f"debug.{name}.execution_inputs is invalid: {error}"
+                ) from error
         if parent_conditions is not None or child_conditions is not None:
             result["conditions"] = _merge_condition_tables(parent_conditions, child_conditions, name)
         if child_run is not None:
@@ -461,7 +597,8 @@ def debug_profile(name: str, _stack: tuple[str, ...] = ()) -> dict[str, object]:
         runtime = value["runtime"]
         assert isinstance(runtime, dict)
         result.setdefault("qemu_path", runtime["qemu_path"])
-        result.setdefault("ovmf_path", runtime["ovmf_path"])
+        if "execution_inputs" not in result:
+            result.setdefault("ovmf_path", runtime.get("ovmf_path"))
     if not isinstance(result.get("compiler"), str) or not result["compiler"]:
         raise ConfigError(f"debug.{name}.compiler must be a non-empty string")
     if result.get("build_mode") not in ("debug", "release"):
@@ -480,9 +617,44 @@ def debug_profile(name: str, _stack: tuple[str, ...] = ()) -> dict[str, object]:
         raise ConfigError(f"debug.{name}.timeout_seconds must be a positive integer")
     result["timeout_seconds"] = timeout
     if debug_kind != "host":
-        for key in ("qemu_path", "ovmf_path"):
-            if not isinstance(result.get(key), str) or not result[key]:
-                raise ConfigError(f"debug.{name}.{key} must be a non-empty string")
+        if not isinstance(result.get("qemu_path"), str) or not result["qemu_path"]:
+            raise ConfigError(f"debug.{name}.qemu_path must be a non-empty string")
+        raw_inputs = result.get("execution_inputs")
+        if raw_inputs is not None:
+            try:
+                inputs = prepare_model.validate_execution_inputs(
+                    raw_inputs, prepare_resources(),
+                )
+            except prepare_model.PrepareModelError as error:
+                raise ConfigError(
+                    f"debug.{name}.execution_inputs is invalid: {error}"
+                ) from error
+            prepared = any(
+                isinstance(binding, prepare_model.PreparedResourceInput)
+                for binding in inputs.values()
+            )
+            if prepared and name not in {
+                "qemu-integration-auto-prepare",
+                "qemu-integration-auto-prepare-offline",
+            }:
+                raise ConfigError(
+                    f"debug.{name} is not authorized to own a prepared resource"
+                )
+            firmware = inputs.get("firmware")
+            if isinstance(firmware, prepare_model.ManualWorkspaceInput):
+                result["ovmf_path"] = firmware.path
+            elif isinstance(firmware, prepare_model.PreparedResourceInput):
+                result.pop("ovmf_path", None)
+            result["execution_inputs"] = {
+                slot: dict(vars(binding)) for slot, binding in inputs.items()
+            }
+        elif not isinstance(result.get("ovmf_path"), str) or not result["ovmf_path"]:
+            raise ConfigError(f"debug.{name}.ovmf_path must be a non-empty string")
+    if name in {"qemu-integration-auto-prepare", "qemu-integration-auto-prepare-offline"}:
+        expected = ("ensure", "allow-https") \
+            if name == "qemu-integration-auto-prepare" else ("reuse", "deny")
+        if (result.get("prepare_policy"), result.get("network_policy")) != expected:
+            raise ConfigError(f"debug.{name} has invalid fixed Prepare policy")
     environment = result.get("environment", {})
     if not isinstance(environment, dict) or not all(
         isinstance(key, str) and key and isinstance(value, str)

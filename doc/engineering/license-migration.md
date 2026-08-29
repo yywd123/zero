@@ -22,8 +22,8 @@
   非Git输入或重许可授权。
 - `src/third-party/uacpi`是Git submodule，当前commit为`9c9b26d6291a1cdd9014cc5bb6b03e596697cbfd`，上游LICENSE为MIT。
 - `include/third-party/musl/elf.h`附带musl MIT `COPYRIGHT`；`nanoprintf`声明`0BSD OR Unlicense`，迁移时必须显式选择实际分发选项并保留原文。
-- 旧`third-party/ovmf/` binary、receipt和license bundle无法建立stored-binary component bound，已在L3 cutover中整体移除；runtime只声明ignored workspace输入，
-  缺失时明确失败。`SCAFFOLD-PREP-001` workspace Prepare契约已确认但尚未实现；重新分发firmware仍须按真实consumer和分发义务独立确认。
+- 旧`third-party/ovmf/` binary、receipt和license bundle无法建立stored-binary component bound，已在L3 cutover中整体移除；manual runtime只声明ignored workspace输入，
+  缺失时明确失败。PREP-003 workspace Prepare首片已实现，但不建立firmware provenance或release membership；重新分发仍须按真实consumer和分发义务独立确认。
 - 当前项目自有源码/文档没有系统化SPDX覆盖，本机也没有`reuse`命令。工具缺失不得静默跳过；若采用REUSE，必须冻结受控版本、取得方式和
   tool identity，或实现范围更小且有反例的repository checker。
 

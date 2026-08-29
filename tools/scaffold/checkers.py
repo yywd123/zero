@@ -2421,11 +2421,6 @@ def _third_party_receipts(context: CheckContext) -> CheckResult:
                     violations.append({"receipt": "scaffold.toml", "reason": f"{profile} selects receipt-unowned OVMF"})
                 elif role == "forward" and profile not in forward_profiles:
                     violations.append({"receipt": "scaffold.toml", "reason": f"{profile} is not the receipt-declared forward lane"})
-            for profile, spec in scaffold["release"].items():
-                release_path = (context.root / spec.get("ovmf_path",
-                    scaffold["runtime"]["ovmf_path"])).resolve()
-                if artifact_roles.get(release_path) != "baseline":
-                    violations.append({"receipt": "scaffold.toml", "reason": f"release.{profile} is not receipt-owned baseline OVMF"})
             for receipt, profile, artifact_path in verification_bindings:
                 try:
                     configured = profile_ovmf(profile)

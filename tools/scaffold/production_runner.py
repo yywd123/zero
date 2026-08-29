@@ -2,6 +2,7 @@ from __future__ import annotations
 
 import argparse
 import contextlib
+import json
 import os
 import re
 import shutil
@@ -9,13 +10,19 @@ import signal
 import subprocess
 import tempfile
 import time
+import sys
 from pathlib import Path
+from typing import TYPE_CHECKING
 
 import common
+import prepare_model
 from attempt_journal import ATTEMPT_JOURNAL_SCHEMA, AttemptJournal, process_start_identity, stream_identity
 from dump_decode import decode_dump
 from qmp import QMP_JOURNAL_SCHEMA, CommandOutcome, QmpError, QmpSession, quit_qemu
 from structured_kv import format_value
+
+if TYPE_CHECKING:
+    import prepared_input
 
 
 MARKERS = {
@@ -32,6 +39,7 @@ EXPECTED_OUTCOMES = {
     "deadline-nmi",
 }
 DIAGNOSTIC_EXPECTED_OUTCOME = "deadline-nmi"
+HELPER_TERMINATION_WAIT_SECONDS = 15
 
 
 def _unavailable_live_capture() -> dict[str, str]:
@@ -380,9 +388,133 @@ def _preserve(source: Path, destination: Path) -> None:
     temporary.replace(destination)
 
 
-def run(qemu_path: str, ovmf: Path, efi: Path, expected_hash: str, profile: str) -> int:
+def _read_helper_verification(path: Path) -> dict[str, str]:
+    try:
+        encoded = path.read_bytes()
+        result = json.loads(encoded.decode("ascii"))
+    except (OSError, UnicodeDecodeError, json.JSONDecodeError) as error:
+        raise RuntimeError("QEMU helper verification result is unavailable or invalid") from error
+    expected = {
+        "schema", "preparation_record_identity", "resource_identity", "qemu_argv_identity",
+    }
+    if not isinstance(result, dict) or set(result) != expected \
+            or result.get("schema") != "scaffold.qemu-prepared-input-verification.v1" \
+            or any(
+                not isinstance(result.get(key), str)
+                or re.fullmatch(r"[0-9a-f]{64}", str(result[key])) is None
+                for key in ("preparation_record_identity", "qemu_argv_identity")
+            ) \
+            or not isinstance(result.get("resource_identity"), str):
+        raise RuntimeError("QEMU helper verification result is not closed")
+    canonical = json.dumps(
+        result, sort_keys=True, separators=(",", ":"), ensure_ascii=True,
+    ).encode("ascii") + b"\n"
+    if encoded != canonical:
+        raise RuntimeError("QEMU helper verification result is not canonical")
+    try:
+        prepare_model.parse_resource_identity(result["resource_identity"])
+    except prepare_model.PrepareModelError as error:
+        raise RuntimeError("QEMU helper verification ResourceIdentity is invalid") from error
+    return result
+
+
+def _prepared_qemu_helper(
+    prepared: prepared_input.PreparedInput,
+    *,
+    qmp: Path,
+    qmp_journal: Path,
+    attempt_uuid: str,
+    attempt_journal: Path,
+    serial: Path,
+    timeout_marker: Path,
+    log: Path,
+    timeout_seconds: int,
+    verification_result: Path,
+    qemu: list[str],
+) -> tuple[list[str], tuple[int, int]]:
+    helper = [
+        sys.executable, str(Path(__file__).with_name("qemu_process.py")),
+        "--timeout", str(timeout_seconds),
+        "--qmp", str(qmp), "--qmp-journal", str(qmp_journal),
+        "--attempt-id", attempt_uuid,
+        "--attempt-journal", str(attempt_journal),
+        "--attempt-serial", str(serial),
+        "--timeout-marker", str(timeout_marker),
+        "--log", str(log),
+        "--prepared-firmware-fd", str(prepared.firmware_fd),
+        "--prepared-record-fd", str(prepared.record_fd),
+        "--expected-record-identity", prepared.record_identity,
+        "--expected-resource-identity", prepared.resource_identity.encode(),
+        "--verification-result", str(verification_result),
+        "--", *qemu,
+    ]
+    return helper, (prepared.firmware_fd, prepared.record_fd)
+
+
+def _terminate_helper(process: subprocess.Popen[bytes]) -> None:
+    process.terminate()
+    try:
+        process.wait(timeout=HELPER_TERMINATION_WAIT_SECONDS)
+    except subprocess.TimeoutExpired:
+        process.kill()
+        try:
+            process.wait(timeout=HELPER_TERMINATION_WAIT_SECONDS)
+        except subprocess.TimeoutExpired as kill_timeout:
+            raise RuntimeError("production QEMU helper did not exit after kill") \
+                from kill_timeout
+
+
+def _finalize_helper(
+    process: subprocess.Popen[bytes] | None,
+    terminal_path: Path,
+    primary_interrupt: KeyboardInterrupt | None,
+) -> BaseException | None:
+    cleanup_error: BaseException | None = None
+    if process is not None and process.poll() is None:
+        try:
+            _terminate_helper(process)
+        except BaseException as error:
+            cleanup_error = error
+    if primary_interrupt is not None or cleanup_error is not None:
+        qemu_status = process.returncode if process is not None \
+            and process.returncode is not None else "unknown"
+        try:
+            terminal_path.write_text(
+                f"qemu_status={qemu_status}\n"
+                f"exit_reason={'host-interrupt' if cleanup_error is None else 'runner-error'}\n"
+                f"runner_exit_status={130 if cleanup_error is None else 1}\n",
+                encoding="ascii",
+            )
+        except OSError as error:
+            if cleanup_error is None:
+                cleanup_error = error
+    return cleanup_error
+
+
+def _raise_helper_cleanup_failure(
+    cleanup_error: BaseException,
+    primary_interrupt: KeyboardInterrupt | None,
+) -> None:
+    failure = RuntimeError(
+        f"production EFI helper cleanup failed: {cleanup_error}")
+    if primary_interrupt is not None:
+        raise failure from primary_interrupt
+    raise failure from cleanup_error
+
+
+def run(
+    qemu_path: str,
+    ovmf: Path | None,
+    efi: Path,
+    expected_hash: str,
+    profile: str,
+    *,
+    prepared_firmware: prepared_input.PreparedInput | None = None,
+) -> int:
     if profile not in ("generic", "device-acceptance"):
         raise ValueError(f"invalid production init profile: {profile}")
+    if (ovmf is None) == (prepared_firmware is None):
+        raise ValueError("manual and prepared production firmware are mutually exclusive")
     actual_hash = common.sha256_file(efi)
     if actual_hash != expected_hash:
         raise ValueError(f"production EFI hash mismatch: expected={expected_hash} artifact={actual_hash}")
@@ -415,8 +547,13 @@ def run(qemu_path: str, ovmf: Path, efi: Path, expected_hash: str, profile: str)
     qemu_started = False
     ovmf_sha256 = "unavailable"
     qemu_identity = "unavailable"
+    helper_verification_path = run_dir / "helper-verification.json"
+    helper_verification: dict[str, str] | None = None
     live_capture = _unavailable_live_capture()
     gdb_capture = _unavailable_gdb_capture()
+    interrupted = False
+    primary_interrupt: KeyboardInterrupt | None = None
+    helper_cleanup_error: BaseException | None = None
     try:
         requested_attempt = os.environ.get("SCAFFOLD_ATTEMPT_UUID")
         if requested_attempt:
@@ -453,10 +590,16 @@ def run(qemu_path: str, ovmf: Path, efi: Path, expected_hash: str, profile: str)
         if common.sha256_file(esp_efi) != expected_hash:
             raise RuntimeError("production EFI private ESP hash mismatch")
         com2 = run_dir / "com2.log"
-        ovmf_sha256 = common.sha256_file(ovmf)
+        if ovmf is not None:
+            ovmf_sha256 = common.sha256_file(ovmf)
+            firmware_path = str(ovmf)
+        else:
+            assert prepared_firmware is not None
+            ovmf_sha256 = prepared_firmware.resource_identity.sha256
+            firmware_path = f"/proc/self/fd/{prepared_firmware.firmware_fd}"
         qemu_identity = common.command_identity([qemu_path, "--version"])
         qemu = [
-            qemu_path, "-drive", f"if=pflash,format=raw,unit=0,readonly=on,file={ovmf}",
+            qemu_path, "-drive", f"if=pflash,format=raw,unit=0,readonly=on,file={firmware_path}",
             "-drive", f"file=fat:rw:{run_dir / 'esp'},format=raw",
             "-machine", f"q35,accel={accel}", "-vga", "std", "-net", "none", "-smp", str(smp),
             "-display", "none", "-monitor", "none", "-no-reboot", "-cpu", cpu,
@@ -477,11 +620,28 @@ def run(qemu_path: str, ovmf: Path, efi: Path, expected_hash: str, profile: str)
             qmp_socket=str(qmp), serial=stream_identity(serial),
         )
         print(f"production EFI ready smoke: hash={expected_hash} accel={accel} cpu={cpu} smp={smp} timeout={timeout}s")
-        process = subprocess.Popen(qemu, cwd=common.REPO_ROOT)
-        attempt.append(
-            "qemu-started", qemu_process=process_start_identity(process.pid, qemu),
-            serial=stream_identity(serial),
-        )
+        if prepared_firmware is None:
+            process = subprocess.Popen(qemu, cwd=common.REPO_ROOT)
+            attempt.append(
+                "qemu-started", qemu_process=process_start_identity(process.pid, qemu),
+                serial=stream_identity(serial),
+            )
+        else:
+            helper, helper_fds = _prepared_qemu_helper(
+                prepared_firmware,
+                qmp=qmp, qmp_journal=qmp_journal,
+                attempt_uuid=attempt.attempt_uuid,
+                attempt_journal=attempt_journal_path, serial=serial,
+                timeout_marker=run_dir / "qemu-helper-timeout",
+                log=run_dir / "qemu.log",
+                timeout_seconds=timeout + diagnostic_timeout + 60,
+                verification_result=helper_verification_path,
+                qemu=qemu,
+            )
+            process = subprocess.Popen(
+                helper, cwd=common.REPO_ROOT,
+                pass_fds=helper_fds,
+            )
         qemu_started = True
         deadline = time.monotonic() + timeout
         completion: dict[str, object] | None = None
@@ -600,6 +760,10 @@ def run(qemu_path: str, ovmf: Path, efi: Path, expected_hash: str, profile: str)
             "runner_exit_status=0\n",
             encoding="ascii")
         status = 0
+    except KeyboardInterrupt as error:
+        interrupted = True
+        primary_interrupt = error
+        raise
     except (OSError, QmpError, RuntimeError, ValueError) as error:
         if not (run_dir / "runner-terminal.txt").is_file():
             qemu_status = process.returncode if process is not None \
@@ -610,14 +774,10 @@ def run(qemu_path: str, ovmf: Path, efi: Path, expected_hash: str, profile: str)
         print(f"production EFI: {error}", file=os.sys.stderr)
         return 1
     finally:
-        if process is not None and process.poll() is None:
-            process.terminate()
-            try:
-                process.wait(timeout=3)
-            except subprocess.TimeoutExpired:
-                process.kill()
-                process.wait()
-        if attempt is not None:
+        helper_cleanup_error = _finalize_helper(
+            process, run_dir / "runner-terminal.txt", primary_interrupt,
+        )
+        if attempt is not None and prepared_firmware is None:
             try:
                 attempt.append(
                     "terminal-observed",
@@ -637,6 +797,15 @@ def run(qemu_path: str, ovmf: Path, efi: Path, expected_hash: str, profile: str)
                 if destination_created:
                     common.fsync_directory(destination.parent)
                 if not (run_dir / "runner-receipt.txt").exists():
+                    if prepared_firmware is not None:
+                        helper_verification = _read_helper_verification(
+                            helper_verification_path)
+                        if helper_verification["resource_identity"] \
+                                != prepared_firmware.resource_identity.encode() \
+                                or helper_verification["preparation_record_identity"] \
+                                != prepared_firmware.record_identity:
+                            raise RuntimeError(
+                                "QEMU helper verified an unexpected prepared firmware input")
                     receipt = {
                         "schema": "scaffold.runner.v1",
                         "kind": "production",
@@ -654,7 +823,6 @@ def run(qemu_path: str, ovmf: Path, efi: Path, expected_hash: str, profile: str)
                         "attempt_journal_schema": ATTEMPT_JOURNAL_SCHEMA,
                         "attempt_journal_sha256": common.sha256_file(
                             attempt_journal_path),
-                        "ovmf_path": str(ovmf),
                         "ovmf_sha256": ovmf_sha256,
                         "efi_path": str(efi),
                         "efi_sha256": expected_hash,
@@ -668,6 +836,14 @@ def run(qemu_path: str, ovmf: Path, efi: Path, expected_hash: str, profile: str)
                         **live_capture,
                         **gdb_capture,
                     }
+                    if helper_verification is not None:
+                        receipt.update(
+                            firmware_owner="prepared-resource",
+                            firmware_identity=helper_verification["resource_identity"],
+                            firmware_preparation_identity=
+                                helper_verification["preparation_record_identity"],
+                            qemu_argv_identity=helper_verification["qemu_argv_identity"],
+                        )
                     symbol_path = os.environ.get("ZERO_SYMBOL_PATH")
                     if symbol_path:
                         receipt.update(
@@ -690,9 +866,12 @@ def run(qemu_path: str, ovmf: Path, efi: Path, expected_hash: str, profile: str)
                 if serial.is_file():
                     common.durable_copy(serial, destination / serial.name)
                 common.durable_marker(destination / "receipt-complete")
-        except (OSError, TypeError, ValueError) as error:
+        except (OSError, TypeError, ValueError, RuntimeError) as error:
             print(f"production EFI: could not publish receipt: {error}",
                   file=os.sys.stderr)
+            if not interrupted and helper_cleanup_error is None \
+                    and isinstance(error, RuntimeError):
+                raise
         if status != 0 and preserve:
             try:
                 _preserve(run_dir, Path(preserve))
@@ -700,18 +879,26 @@ def run(qemu_path: str, ovmf: Path, efi: Path, expected_hash: str, profile: str)
                 print(f"production EFI: could not preserve evidence: {error}",
                       file=os.sys.stderr)
         shutil.rmtree(run_dir, ignore_errors=True)
+        if helper_cleanup_error is not None:
+            _raise_helper_cleanup_failure(
+                helper_cleanup_error, primary_interrupt,
+            )
     return status
 
 
-def run_internal(*, qemu_path: str, ovmf: Path, efi: Path, expected_hash: str,
-                 profile: str,
+def run_internal(*, qemu_path: str, ovmf: Path | None = None,
+                 prepared_firmware: prepared_input.PreparedInput | None = None,
+                 efi: Path, expected_hash: str, profile: str,
                  environment: dict[str, str], log_path: Path, output_mode: str) -> common.CommandResult:
     started = time.monotonic()
     previous = os.environ.copy()
     try:
         os.environ.update(environment)
         with log_path.open("w", encoding="utf-8") as log, contextlib.redirect_stdout(log), contextlib.redirect_stderr(log):
-            status = run(qemu_path, ovmf, efi, expected_hash, profile)
+            status = run(
+                qemu_path, ovmf, efi, expected_hash, profile,
+                prepared_firmware=prepared_firmware,
+            )
     finally:
         os.environ.clear()
         os.environ.update(previous)

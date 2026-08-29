@@ -9,6 +9,13 @@ compiler = "gcc"
 qemu_path = "qemu-system-x86_64"
 ovmf_path = "./output/scaffold-inputs/ovmf/OVMF_CODE_4M.fd"
 
+[prepare.resources.ovmf]
+identity = "zero+resource:v1/file/v1?sha256=2a5cb47b67e043b2aa6df07a04ecf0c5a7bd849b9260fab8b0152d41a1f87c87&size=4194304"
+dynamic_source_kinds = ["project", "file"]
+sources = [
+  { locator = "https://raw.giteeusercontent.com:443/yywd123/ovmf-bin/raw/master/builds/848c6da0883d58e0822c39092bb1646d21591b4ff9cf15fe55bbd431634e2fec/OVMF.fd" },
+]
+
 [check.repository]
 timeout_seconds = 120
 checks = [
@@ -57,33 +64,33 @@ steps = [
   { id = "host-unittest", kind = "matrix", target_profile = "host-unittest", build_policy = "never", timeout_seconds = 2400 },
   { id = "integration-artifacts-gcc", kind = "build", target_profile = "integration-validated", compiler = "gcc", build_mode = "release", force = true, timeout_seconds = 1800 },
   { id = "integration-artifacts-clang", kind = "build", target_profile = "integration-validated", compiler = "clang", build_mode = "release", force = true, timeout_seconds = 1800 },
-  { id = "active-release", kind = "debug", target_profile = "qemu-release-guest", timeout_seconds = 600 },
-  { id = "active-release-clang", kind = "debug", target_profile = "qemu-release-clang", timeout_seconds = 300 },
-  { id = "active-interleaving", kind = "debug", target_profile = "qemu-release-interleaving", timeout_seconds = 300 },
-  { id = "waitset-release", kind = "debug", target_profile = "qemu-release-phase6-waitset", timeout_seconds = 300 },
-  { id = "call-completion-release", kind = "debug", target_profile = "qemu-release-phase6-call-completion", timeout_seconds = 300 },
-  { id = "phase4-fault-qemu", kind = "debug", target_profile = "qemu-release-phase4-fault", timeout_seconds = 300 },
-  { id = "xapic-release", kind = "debug", target_profile = "qemu-release-xapic", timeout_seconds = 300 },
-  { id = "fatal-stop-release", kind = "debug", target_profile = "qemu-release-fatal-stop", timeout_seconds = 180 },
-  { id = "fatal-owner-nmi-release", kind = "debug", target_profile = "qemu-release-fatal-owner-nmi", timeout_seconds = 180 },
-  { id = "fatal-uart-busy-release", kind = "debug", target_profile = "qemu-release-fatal-uart-busy", timeout_seconds = 180 },
-  { id = "partial-ap-fatal-x2apic", kind = "debug", target_profile = "qemu-release-partial-ap-fatal-stop", timeout_seconds = 180 },
-  { id = "partial-ap-fatal-xapic", kind = "debug", target_profile = "qemu-release-partial-ap-fatal-stop-xapic", timeout_seconds = 180 },
-  { id = "topology", kind = "matrix", target_profile = "topology", filters = ["qemu_accel=tcg"], timeout_seconds = 1800 },
-  { id = "production-init-fail", kind = "debug", target_profile = "production-release-init-fail-smoke", timeout_seconds = 300 },
-  { id = "production-kernel-fatal", kind = "debug", target_profile = "production-release-kernel-fatal-smoke", timeout_seconds = 300 },
-  { id = "production-com2-mismatch", kind = "debug", target_profile = "production-release-com2-mismatch-smoke", timeout_seconds = 300 },
-  { id = "production-qmp-unknown", kind = "debug", target_profile = "production-release-qmp-unknown-smoke", timeout_seconds = 300 },
-  { id = "production-shipping-timeout", kind = "debug", target_profile = "production-release-shipping-timeout", timeout_seconds = 300 },
-  { id = "production-deadline-nmi", kind = "debug", target_profile = "production-deadline-nmi-smoke", timeout_seconds = 300 },
-  { id = "production-deadline-nmi-release", kind = "debug", target_profile = "production-release-deadline-nmi-smoke", timeout_seconds = 300 },
-  { id = "production-vtd-deny-all-release", kind = "debug", target_profile = "production-release-vtd-deny-all-smoke", timeout_seconds = 300 },
+  { id = "active-release", kind = "debug", target_profile = "qemu-release-guest", execution_inputs = { firmware = { input_owner = "release-readonly-prepared-resource", resource = "ovmf", consumer_role = "qemu-pflash-code" } }, timeout_seconds = 600 },
+  { id = "active-release-clang", kind = "debug", target_profile = "qemu-release-clang", execution_inputs = { firmware = { input_owner = "release-readonly-prepared-resource", resource = "ovmf", consumer_role = "qemu-pflash-code" } }, timeout_seconds = 300 },
+  { id = "active-interleaving", kind = "debug", target_profile = "qemu-release-interleaving", execution_inputs = { firmware = { input_owner = "release-readonly-prepared-resource", resource = "ovmf", consumer_role = "qemu-pflash-code" } }, timeout_seconds = 300 },
+  { id = "waitset-release", kind = "debug", target_profile = "qemu-release-phase6-waitset", execution_inputs = { firmware = { input_owner = "release-readonly-prepared-resource", resource = "ovmf", consumer_role = "qemu-pflash-code" } }, timeout_seconds = 300 },
+  { id = "call-completion-release", kind = "debug", target_profile = "qemu-release-phase6-call-completion", execution_inputs = { firmware = { input_owner = "release-readonly-prepared-resource", resource = "ovmf", consumer_role = "qemu-pflash-code" } }, timeout_seconds = 300 },
+  { id = "phase4-fault-qemu", kind = "debug", target_profile = "qemu-release-phase4-fault", execution_inputs = { firmware = { input_owner = "release-readonly-prepared-resource", resource = "ovmf", consumer_role = "qemu-pflash-code" } }, timeout_seconds = 300 },
+  { id = "xapic-release", kind = "debug", target_profile = "qemu-release-xapic", execution_inputs = { firmware = { input_owner = "release-readonly-prepared-resource", resource = "ovmf", consumer_role = "qemu-pflash-code" } }, timeout_seconds = 300 },
+  { id = "fatal-stop-release", kind = "debug", target_profile = "qemu-release-fatal-stop", execution_inputs = { firmware = { input_owner = "release-readonly-prepared-resource", resource = "ovmf", consumer_role = "qemu-pflash-code" } }, timeout_seconds = 180 },
+  { id = "fatal-owner-nmi-release", kind = "debug", target_profile = "qemu-release-fatal-owner-nmi", execution_inputs = { firmware = { input_owner = "release-readonly-prepared-resource", resource = "ovmf", consumer_role = "qemu-pflash-code" } }, timeout_seconds = 180 },
+  { id = "fatal-uart-busy-release", kind = "debug", target_profile = "qemu-release-fatal-uart-busy", execution_inputs = { firmware = { input_owner = "release-readonly-prepared-resource", resource = "ovmf", consumer_role = "qemu-pflash-code" } }, timeout_seconds = 180 },
+  { id = "partial-ap-fatal-x2apic", kind = "debug", target_profile = "qemu-release-partial-ap-fatal-stop", execution_inputs = { firmware = { input_owner = "release-readonly-prepared-resource", resource = "ovmf", consumer_role = "qemu-pflash-code" } }, timeout_seconds = 180 },
+  { id = "partial-ap-fatal-xapic", kind = "debug", target_profile = "qemu-release-partial-ap-fatal-stop-xapic", execution_inputs = { firmware = { input_owner = "release-readonly-prepared-resource", resource = "ovmf", consumer_role = "qemu-pflash-code" } }, timeout_seconds = 180 },
+  { id = "topology", kind = "matrix", target_profile = "topology", execution_inputs = { firmware = { input_owner = "release-readonly-prepared-resource", resource = "ovmf", consumer_role = "qemu-pflash-code" } }, filters = ["qemu_accel=tcg"], timeout_seconds = 1800 },
+  { id = "production-init-fail", kind = "debug", target_profile = "production-release-init-fail-smoke", execution_inputs = { firmware = { input_owner = "release-readonly-prepared-resource", resource = "ovmf", consumer_role = "qemu-pflash-code" } }, timeout_seconds = 300 },
+  { id = "production-kernel-fatal", kind = "debug", target_profile = "production-release-kernel-fatal-smoke", execution_inputs = { firmware = { input_owner = "release-readonly-prepared-resource", resource = "ovmf", consumer_role = "qemu-pflash-code" } }, timeout_seconds = 300 },
+  { id = "production-com2-mismatch", kind = "debug", target_profile = "production-release-com2-mismatch-smoke", execution_inputs = { firmware = { input_owner = "release-readonly-prepared-resource", resource = "ovmf", consumer_role = "qemu-pflash-code" } }, timeout_seconds = 300 },
+  { id = "production-qmp-unknown", kind = "debug", target_profile = "production-release-qmp-unknown-smoke", execution_inputs = { firmware = { input_owner = "release-readonly-prepared-resource", resource = "ovmf", consumer_role = "qemu-pflash-code" } }, timeout_seconds = 300 },
+  { id = "production-shipping-timeout", kind = "debug", target_profile = "production-release-shipping-timeout", execution_inputs = { firmware = { input_owner = "release-readonly-prepared-resource", resource = "ovmf", consumer_role = "qemu-pflash-code" } }, timeout_seconds = 300 },
+  { id = "production-deadline-nmi", kind = "debug", target_profile = "production-deadline-nmi-smoke", execution_inputs = { firmware = { input_owner = "release-readonly-prepared-resource", resource = "ovmf", consumer_role = "qemu-pflash-code" } }, timeout_seconds = 300 },
+  { id = "production-deadline-nmi-release", kind = "debug", target_profile = "production-release-deadline-nmi-smoke", execution_inputs = { firmware = { input_owner = "release-readonly-prepared-resource", resource = "ovmf", consumer_role = "qemu-pflash-code" } }, timeout_seconds = 300 },
+  { id = "production-vtd-deny-all-release", kind = "debug", target_profile = "production-release-vtd-deny-all-smoke", execution_inputs = { firmware = { input_owner = "release-readonly-prepared-resource", resource = "ovmf", consumer_role = "qemu-pflash-code" } }, timeout_seconds = 300 },
   { id = "production-release-artifacts", kind = "production-artifacts", target_profile = "production-generic", timeout_seconds = 1800 },
   { id = "production-acceptance-artifacts", kind = "production-artifacts", target_profile = "production-generic-acceptance", timeout_seconds = 1800 },
-  { id = "production-ready-smoke", kind = "production-smoke", target_profile = "generic", timeout_seconds = 300 },
+  { id = "production-ready-smoke", kind = "production-smoke", target_profile = "generic", prerequisites = ["production-acceptance-artifacts"], execution_inputs = { firmware = { input_owner = "release-readonly-prepared-resource", resource = "ovmf", consumer_role = "qemu-pflash-code" } }, timeout_seconds = 300 },
   { id = "production-device-artifacts", kind = "production-artifacts", target_profile = "production-device-acceptance", timeout_seconds = 1800 },
   { id = "production-device-completion-artifacts", kind = "production-artifacts", target_profile = "production-device-acceptance-completion", timeout_seconds = 1800 },
-  { id = "production-device-smoke", kind = "production-smoke", target_profile = "device-acceptance", timeout_seconds = 300 },
+  { id = "production-device-smoke", kind = "production-smoke", target_profile = "device-acceptance", prerequisites = ["production-device-completion-artifacts"], execution_inputs = { firmware = { input_owner = "release-readonly-prepared-resource", resource = "ovmf", consumer_role = "qemu-pflash-code" } }, timeout_seconds = 300 },
   { id = "production-vtd-deny-all-artifacts", kind = "production-artifacts", target_profile = "production-vtd-deny-all", timeout_seconds = 1800 },
 ]
 excluded = [
@@ -230,6 +237,31 @@ kind = "integration"
 backend = "integration-qemu"
 build = "integration"
 timeout_seconds = 1800
+
+[debug.qemu-integration.execution_inputs.firmware]
+input_owner = "manual-workspace"
+path = "output/scaffold-inputs/ovmf/OVMF_CODE_4M.fd"
+consumer_role = "qemu-pflash-code"
+
+[debug.qemu-integration-auto-prepare]
+extends = "qemu-integration"
+prepare_policy = "ensure"
+network_policy = "allow-https"
+
+[debug.qemu-integration-auto-prepare.execution_inputs.firmware]
+input_owner = "prepared-resource"
+resource = "ovmf"
+consumer_role = "qemu-pflash-code"
+
+[debug.qemu-integration-auto-prepare-offline]
+extends = "qemu-integration-auto-prepare"
+prepare_policy = "reuse"
+network_policy = "deny"
+
+[debug.qemu-integration-auto-prepare-offline.execution_inputs.firmware]
+input_owner = "prepared-resource"
+resource = "ovmf"
+consumer_role = "qemu-pflash-code"
 
 [debug.qemu-integration.conditions.payload_identity]
 source = "artifact.runtime-payload"

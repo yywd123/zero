@@ -9,6 +9,7 @@ import common
 import config
 import catalog
 import artifact_validation
+import build_output
 from license_compliance import build_source_license_closure
 
 
@@ -99,56 +100,15 @@ def register_cli_argparser(subcommands : argparse._SubParsersAction[argparse.Arg
     build_parser.add_argument("--output", choices=("live", "on-failure", "quiet"), default="live")
 
 
-def identity_for(profile: str, cc: str = "gcc", mode: str = "debug") -> str:
+def _resolved_build(
+    profile: str, cc: str, mode: str,
+) -> tuple[dict[str, object], str, str, dict[str, str], build_output.BuildOutputNamespace]:
     build_profile = config.build_profile(profile)
     configured_vars = build_profile.get("make_vars", {})
     if not isinstance(configured_vars, dict):
         raise config.ConfigError("make_vars must be a table")
-    make_variables = {
-        "ARCH": str(build_profile.get("architecture", "x86_64")),
-        "BUILD_MODE": mode,
-        "BUILD_PLATFORM": "linux",
-        "CC": cc,
-        "CXX": "clang++" if "clang" in cc else "g++",
-        "PRODUCTION_INIT_PROFILE": "generic",
-        "PRODUCTION_ACCEPTANCE_COMPLETION": "0",
-        "PRODUCTION_SMOKE_INJECT_MASK": "0",
-        "QEMU_INTEGRATION_TEST": "0",
-        "VTD_DENY_ALL_ACTIVATION": "0",
-    }
-    make_variables.update({str(key): str(value) for key, value in configured_vars.items()})
-    return common.value_identity({
-        "profile": profile,
-        "profile_identity": config.profile_identity("build", profile),
-        "repository": common.git_identity(),
-        "inputs": {
-            "architecture": make_variables["ARCH"],
-            "mode": mode,
-            "compiler": cc,
-            "make_variables": make_variables,
-            "compiler_identity": common.command_identity([cc, "--version"]),
-        },
-    })
-
-def run(argument : argparse.Namespace) -> int:
-    profile = argument.profile
-    cc = getattr(argument, "cc", "gcc")
-    mode = getattr(argument, "mode", "debug")
-    forced_rebuild = getattr(argument, "f", False)
-    output_mode = getattr(argument, "output", "live")
-
-    try:
-        build_profile = config.build_profile(profile)
-    except config.ConfigError as error:
-        print(f"build: {error}")
-        return 1
-
     cc_identity = common.command_identity([cc, "--version"])
     toolchain = "clang" if "clang" in cc_identity.lower() else "gcc"
-    configured_vars = build_profile.get("make_vars", {})
-    if not isinstance(configured_vars, dict):
-        print("build: make_vars must be a table")
-        return 1
     make_variables = {
         "ARCH": str(build_profile.get("architecture", "x86_64")),
         "BUILD_MODE": mode,
@@ -158,10 +118,67 @@ def run(argument : argparse.Namespace) -> int:
         "PRODUCTION_INIT_PROFILE": "generic",
         "PRODUCTION_ACCEPTANCE_COMPLETION": "0",
         "PRODUCTION_SMOKE_INJECT_MASK": "0",
+        "PRODUCTION_ADAPTER_INJECT_MASK": "0",
         "QEMU_INTEGRATION_TEST": "0",
         "VTD_DENY_ALL_ACTIVATION": "0",
     }
     make_variables.update({str(key): str(value) for key, value in configured_vars.items()})
+    namespace = build_output.resolve_namespace(make_variables, toolchain)
+    make_variables["OBJ_DIR"] = namespace.relative_object_dir
+    return build_profile, cc_identity, toolchain, make_variables, namespace
+
+
+def namespace_for(
+    profile: str, cc: str = "gcc", mode: str = "debug",
+) -> build_output.BuildOutputNamespace:
+    return _resolved_build(profile, cc, mode)[4]
+
+
+def identity_for(profile: str, cc: str = "gcc", mode: str = "debug") -> str:
+    build_profile, cc_identity, _toolchain, make_variables, namespace = _resolved_build(
+        profile, cc, mode,
+    )
+    return common.value_identity({
+        "profile": profile,
+        "profile_identity": config.profile_identity("build", profile),
+        "repository": common.git_identity(),
+        "inputs": {
+            "architecture": make_variables["ARCH"],
+            "mode": mode,
+            "compiler": cc,
+            "make_variables": make_variables,
+            "compiler_identity": cc_identity,
+            "build_output_namespace_identity": namespace.identity,
+        },
+    })
+
+
+def run(argument: argparse.Namespace) -> int:
+    profile = argument.profile
+    cc = getattr(argument, "cc", "gcc")
+    mode = getattr(argument, "mode", "debug")
+    try:
+        resolved = _resolved_build(profile, cc, mode)
+        with build_output.namespace_lock(resolved[4], exclusive=True):
+            return _run_locked(argument, resolved)
+    except (config.ConfigError, build_output.BuildOutputError) as error:
+        print(f"build: {error}")
+        return 1
+
+
+def _run_locked(
+    argument: argparse.Namespace,
+    resolved: tuple[
+        dict[str, object], str, str, dict[str, str],
+        build_output.BuildOutputNamespace,
+    ],
+) -> int:
+    profile = argument.profile
+    cc = getattr(argument, "cc", "gcc")
+    mode = getattr(argument, "mode", "debug")
+    forced_rebuild = getattr(argument, "f", False)
+    output_mode = getattr(argument, "output", "live")
+    build_profile, cc_identity, toolchain, make_variables, namespace = resolved
     start_repository = common.git_identity()
     build_identity = identity_for(profile, cc, mode)
     result_dir = common.REPO_ROOT / "output" / "scaffold-results" / "build" / build_identity
@@ -219,6 +236,13 @@ def run(argument : argparse.Namespace) -> int:
         print(f"build: could not read generated build description: {error}")
         artifact_specs = []
         metadata = {}
+    if command_result.exit_code == 0 \
+            and metadata.get("object_dir") != namespace.relative_object_dir:
+        print("build: Make object directory does not match resolved namespace")
+        command_result = common.CommandResult(
+            command_result.argv, 1, command_result.duration_seconds,
+            command_result.timed_out,
+        )
     validation_results: list[dict[str, object]] = []
     if command_result.exit_code == 0:
         for validation_id in validation_ids:
@@ -325,6 +349,11 @@ def run(argument : argparse.Namespace) -> int:
             "config_identity": config.profile_identity("build", profile),
             "compiler_identity": cc_identity,
             "validation": validation_ids,
+        },
+        "build_output_namespace": {
+            "identity": namespace.identity,
+            "record": namespace.record,
+            "object_dir_observation": metadata.get("object_dir"),
         },
         "artifacts": artifacts,
         "source_license_closure": source_license_closure,

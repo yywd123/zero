@@ -1,17 +1,23 @@
 from __future__ import annotations
 
+import argparse
+import hashlib
+import json
+import os
 import subprocess
 import sys
 import tempfile
 import time
 import unittest
-import argparse
-from unittest import mock
 from pathlib import Path
+from types import SimpleNamespace
+from unittest import mock
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 
 import qemu_process
+import prepared_input
+from prepare_model import ResourceIdentity
 
 
 SCAFFOLD_DIR = Path(__file__).resolve().parents[1]
@@ -19,6 +25,21 @@ HELPER = SCAFFOLD_DIR / "qemu_process.py"
 
 
 class QemuProcessTests(unittest.TestCase):
+    def _helper_arguments(
+        self,
+        root: Path,
+        *extra: str,
+        command: tuple[str, ...] = ("qemu-system-x86_64",),
+    ) -> list[str]:
+        return [
+            "--timeout", "5",
+            "--qmp", str(root / "qmp.sock"),
+            "--timeout-marker", str(root / "timeout"),
+            "--log", str(root / "qemu.log"),
+            *extra,
+            "--", *command,
+        ]
+
     def test_returns_child_status(self) -> None:
         with tempfile.TemporaryDirectory() as directory:
             root = Path(directory)
@@ -53,6 +74,226 @@ class QemuProcessTests(unittest.TestCase):
             self.assertNotEqual(result.returncode, 0)
             self.assertTrue((root / "timeout").is_file())
             self.assertLess(time.monotonic() - started, 4)
+
+    def test_prepared_firmware_is_verified_and_passed_to_normal_qemu(self) -> None:
+        with tempfile.TemporaryDirectory() as directory, \
+                mock.patch("qemu_process.os.set_inheritable") as set_inheritable, \
+                mock.patch.object(prepared_input, "receive_prepared_input") as receive, \
+                mock.patch(
+                    "qemu_process.common.run_command",
+                    return_value=SimpleNamespace(exit_code=0),
+                ) as run_command:
+            root = Path(directory)
+            received = mock.Mock(
+                firmware_fd=17, record_fd=18, record_identity="b" * 64,
+                resource_identity=ResourceIdentity("a" * 64, 3),
+            )
+            receive.return_value = received
+            status = qemu_process.main(self._helper_arguments(
+                root,
+                "--prepared-firmware-fd", "17",
+                "--prepared-record-fd", "18",
+                "--expected-record-identity", "b" * 64,
+                "--expected-resource-identity", ResourceIdentity("a" * 64, 3).encode(),
+                "--verification-result", str(root / "verification.json"),
+                command=(
+                    "qemu-system-x86_64", "-drive",
+                    "if=pflash,format=raw,readonly=on,file=/proc/self/fd/17",
+                ),
+            ))
+            verification = json.loads(
+                (root / "verification.json").read_text(encoding="ascii"),
+            )
+        self.assertEqual(status, 0)
+        self.assertEqual(set_inheritable.call_args_list, [mock.call(17, False), mock.call(18, False)])
+        receive.assert_called_once_with(17, 18, "b" * 64, ResourceIdentity("a" * 64, 3))
+        self.assertEqual(run_command.call_args.kwargs["pass_fds"], (17,))
+        received.close.assert_called_once_with()
+        self.assertEqual(verification["preparation_record_identity"], "b" * 64)
+        self.assertEqual(verification["qemu_argv_identity"], qemu_process.common.value_identity(
+            ["qemu-system-x86_64", "-drive",
+             "if=pflash,format=raw,readonly=on,file=/proc/self/fd/17"],
+        ))
+
+    def test_prepared_firmware_is_passed_to_interactive_qemu(self) -> None:
+        with tempfile.TemporaryDirectory() as directory, \
+                mock.patch("qemu_process.os.set_inheritable"), \
+                mock.patch.object(prepared_input, "receive_prepared_input") as receive, \
+                mock.patch("qemu_process._run_interactive", return_value=0) as interactive:
+            root = Path(directory)
+            receive.return_value = mock.Mock(
+                firmware_fd=19, record_fd=20, record_identity="c" * 64,
+                resource_identity=ResourceIdentity("b" * 64, 5),
+            )
+            status = qemu_process.main(self._helper_arguments(
+                root,
+                "--serial", str(root / "serial.log"),
+                "--prepared-firmware-fd", "19",
+                "--prepared-record-fd", "20",
+                "--expected-record-identity", "c" * 64,
+                "--expected-resource-identity", ResourceIdentity("b" * 64, 5).encode(),
+                "--verification-result", str(root / "verification.json"),
+                command=(
+                    "qemu-system-x86_64",
+                    "-drive=if=pflash,format=raw,readonly=on,file=/proc/self/fd/19",
+                ),
+            ))
+        self.assertEqual(status, 0)
+        receive.assert_called_once()
+        self.assertEqual(interactive.call_args.kwargs["pass_fds"], (19,))
+
+    def test_backend_status_survives_prepared_input_close_failure(self) -> None:
+        for backend_status, expected_status in ((0, 1), (7, 7), (130, 130)):
+            with self.subTest(backend_status=backend_status), \
+                    tempfile.TemporaryDirectory() as directory, \
+                    mock.patch("qemu_process.os.set_inheritable"), \
+                    mock.patch.object(prepared_input, "receive_prepared_input") as receive, \
+                    mock.patch("qemu_process.AttemptJournal") as journal_type:
+                root = Path(directory)
+                received = mock.Mock(
+                    firmware_fd=17, record_fd=18, record_identity="b" * 64,
+                    resource_identity=ResourceIdentity("a" * 64, 3),
+                )
+                received.close.side_effect = RuntimeError("received close failed")
+                receive.return_value = received
+                backend_effect: object = KeyboardInterrupt() if backend_status == 130 else (
+                    lambda *_args, **_kwargs: SimpleNamespace(exit_code=backend_status)
+                )
+                with mock.patch(
+                    "qemu_process.common.run_command", side_effect=backend_effect,
+                ):
+                    status = qemu_process.main(self._helper_arguments(
+                        root,
+                        "--attempt-id", "00000000-0000-0000-0000-000000000001",
+                        "--attempt-journal", str(root / "attempt.jsonl"),
+                        "--prepared-firmware-fd", "17",
+                        "--prepared-record-fd", "18",
+                        "--expected-record-identity", "b" * 64,
+                        "--expected-resource-identity", ResourceIdentity("a" * 64, 3).encode(),
+                        "--verification-result", str(root / "verification.json"),
+                        command=(
+                            "qemu-system-x86_64", "-drive",
+                            "if=pflash,file=/proc/self/fd/17",
+                        ),
+                    ))
+                terminal = journal_type.return_value.append.call_args
+                self.assertEqual(status, expected_status)
+                self.assertEqual(terminal.args, ("terminal-observed",))
+                self.assertEqual(terminal.kwargs["qemu_status"], backend_status)
+                self.assertEqual(
+                    terminal.kwargs["prepared_input_cleanup_error"]["message"],
+                    "received close failed",
+                )
+
+    def test_prepared_firmware_identity_is_closed(self) -> None:
+        with tempfile.TemporaryDirectory() as directory, \
+                mock.patch.object(prepared_input, "receive_prepared_input") as receive, \
+                mock.patch("qemu_process.common.run_command") as run_command:
+            root = Path(directory)
+            with self.assertRaises(SystemExit):
+                qemu_process.main(self._helper_arguments(
+                    root, "--prepared-firmware-fd", "17",
+                ))
+        receive.assert_not_called()
+        run_command.assert_not_called()
+
+    def test_prepared_firmware_verification_failure_prevents_qemu_start(self) -> None:
+        with tempfile.TemporaryDirectory() as directory, \
+                mock.patch("qemu_process.os.set_inheritable"), \
+                mock.patch.object(
+                    prepared_input, "receive_prepared_input",
+                    side_effect=RuntimeError("invalid prepared input"),
+                ), mock.patch("qemu_process.common.run_command") as run_command:
+            root = Path(directory)
+            with self.assertRaisesRegex(RuntimeError, "invalid prepared input"):
+                qemu_process.main(self._helper_arguments(
+                    root,
+                    "--prepared-firmware-fd", "17",
+                    "--prepared-record-fd", "18",
+                    "--expected-record-identity", "b" * 64,
+                    "--expected-resource-identity", ResourceIdentity("a" * 64, 3).encode(),
+                    "--verification-result", str(root / "verification.json"),
+                    command=(
+                        "qemu-system-x86_64", "-drive",
+                        "if=pflash,file=/proc/self/fd/17",
+                    ),
+                ))
+        run_command.assert_not_called()
+
+    def test_prepared_firmware_rejects_missing_duplicate_or_mutable_reference(self) -> None:
+        commands = (
+            ("qemu-system-x86_64",),
+            (
+                "qemu-system-x86_64", "-drive", "if=pflash,file=/proc/self/fd/17",
+                "-drive", "if=pflash,file=/proc/self/fd/17",
+            ),
+            (
+                "qemu-system-x86_64", "-drive", "if=pflash,file=/proc/self/fd/17",
+                "-drive", "if=pflash,file=OVMF_CODE.fd",
+            ),
+            (
+                "qemu-system-x86_64", "-drive", "if=pflash,file=/proc/self/fd/17",
+                "-bios", "OVMF_CODE.fd",
+            ),
+        )
+        for command in commands:
+            with self.subTest(command=command), tempfile.TemporaryDirectory() as directory, \
+                    mock.patch("qemu_process.os.set_inheritable"), \
+                    mock.patch.object(prepared_input, "receive_prepared_input") as receive, \
+                    mock.patch("qemu_process.common.run_command") as run_command:
+                receive.return_value = mock.Mock(
+                    firmware_fd=17, record_fd=18, record_identity="b" * 64,
+                    resource_identity=ResourceIdentity("a" * 64, 3),
+                )
+                with self.assertRaises(prepared_input.PreparedInputError):
+                    qemu_process.main(self._helper_arguments(
+                        Path(directory),
+                        "--prepared-firmware-fd", "17",
+                        "--prepared-record-fd", "18",
+                        "--expected-record-identity", "b" * 64,
+                        "--expected-resource-identity", ResourceIdentity("a" * 64, 3).encode(),
+                        "--verification-result", str(Path(directory) / "verification.json"),
+                        command=command,
+                    ))
+                run_command.assert_not_called()
+
+    def test_prepared_firmware_crosses_helper_and_qemu_execs(self) -> None:
+        content = b"prepared firmware"
+        digest = hashlib.sha256(content).hexdigest()
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            source = root / "firmware.fd"
+            source.write_bytes(content)
+            source_fd = os.open(source, os.O_RDONLY | os.O_CLOEXEC)
+            try:
+                with prepared_input.prepare_file_v1(
+                    source_fd, ResourceIdentity(digest, len(content)),
+                ) as firmware:
+                    result = subprocess.run(
+                        [
+                            sys.executable, str(HELPER),
+                            *self._helper_arguments(
+                                root,
+                                "--prepared-firmware-fd", str(firmware.firmware_fd),
+                                "--prepared-record-fd", str(firmware.record_fd),
+                                "--expected-record-identity", firmware.record_identity,
+                                "--expected-resource-identity", firmware.resource_identity.encode(),
+                                "--verification-result", str(root / "verification.json"),
+                                command=(
+                                    sys.executable, "-c",
+                                    "import os, sys; data = os.read(int(sys.argv[1]), 4096); "
+                                    "raise SystemExit(0 if data == bytes.fromhex(sys.argv[2]) else 1)",
+                                    str(firmware.firmware_fd), content.hex(), "-drive",
+                                    f"if=pflash,file=/proc/self/fd/{firmware.firmware_fd}",
+                                ),
+                            ),
+                        ],
+                        pass_fds=(firmware.firmware_fd, firmware.record_fd),
+                        check=False,
+                    )
+            finally:
+                os.close(source_fd)
+        self.assertEqual(result.returncode, 0)
 
     def test_complete_envelope_returns_image_base(self) -> None:
         with tempfile.TemporaryDirectory() as directory:
@@ -125,6 +366,39 @@ class QemuProcessTests(unittest.TestCase):
                 ), [sys.executable, "-c", "raise SystemExit(0)"])
             self.assertEqual(status, 0)
             run_gdb.assert_not_called()
+
+    def test_interactive_reaps_descendants_after_parent_exit(self) -> None:
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            serial = root / "serial.log"
+            serial.write_text("", encoding="ascii")
+            child_pid = root / "child.pid"
+            status = qemu_process._run_interactive(argparse.Namespace(
+                timeout=5,
+                qmp=root / "missing-qmp.sock",
+                timeout_marker=root / "timeout",
+                log=root / "process.log",
+                serial=serial,
+                symbols=None,
+                gdb_result=None,
+                gdb_skip_reason=None,
+            ), [
+                sys.executable, "-c",
+                "import os, pathlib, signal, sys, time; pid=os.fork(); "
+                "(pathlib.Path(sys.argv[1]).write_text(str(os.getpid())), "
+                "signal.signal(signal.SIGTERM, signal.SIG_IGN), time.sleep(30)) "
+                "if pid == 0 else None",
+                str(child_pid),
+            ])
+            self.assertEqual(status, 0)
+            deadline = time.monotonic() + 2
+            while not child_pid.exists() and time.monotonic() < deadline:
+                time.sleep(0.01)
+            self.assertTrue(child_pid.exists())
+            pid = int(child_pid.read_text(encoding="ascii"))
+            while Path(f"/proc/{pid}").exists() and time.monotonic() < deadline:
+                time.sleep(0.01)
+            self.assertFalse(Path(f"/proc/{pid}").exists())
 
     def test_gdb_uses_the_calling_terminal(self) -> None:
         with tempfile.TemporaryDirectory() as directory:

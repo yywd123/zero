@@ -213,6 +213,69 @@ class ReceiptTests(unittest.TestCase):
             with self.assertRaisesRegex(ReceiptError, "contradicts"):
                 read_runner_receipt(root)
 
+    def test_accepts_prepared_firmware_receipt_and_rejects_mixed_schema(self) -> None:
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            self.write_uart_receipts(root)
+            receipt_path = root / "runner-receipt.txt"
+            receipt = read_receipt(receipt_path)
+            receipt.pop("ovmf_path")
+            receipt.pop("ovmf_sha256")
+            receipt.update(
+                firmware_owner="prepared-resource",
+                firmware_identity=(
+                    "zero+resource:v1/file/v1?" f"sha256={'a' * 64}&size=4096"
+                ),
+                firmware_preparation_identity="b" * 64,
+                qemu_argv_identity="c" * 64,
+            )
+            receipt_path.write_text(
+                "".join(f"{key}={format_value(value)}\n"
+                        for key, value in receipt.items()), encoding="utf-8")
+            parsed = read_runner_receipt(root)["receipt"]
+            self.assertEqual(parsed["firmware_owner"], "prepared-resource")
+            self.assertNotIn("ovmf_path", parsed)
+
+            receipt["ovmf_path"] = "OVMF.fd"
+            receipt["ovmf_sha256"] = "c" * 64
+            receipt_path.write_text(
+                "".join(f"{key}={format_value(value)}\n"
+                        for key, value in receipt.items()), encoding="utf-8")
+            with self.assertRaisesRegex(ReceiptError, "mixes manual and prepared"):
+                read_runner_receipt(root)
+
+    def test_accepts_prepared_production_receipt_without_ovmf_path(self) -> None:
+        receipt = {
+            "schema": "scaffold.runner.v1", "kind": "production",
+            "run_spec_identity": "run", "artifact_set_identity": "artifacts",
+            "build_identity": "build", "qemu_path": "qemu",
+            "profile": "generic", "oracle": "capability-only",
+            "ovmf_sha256": "a" * 64, "efi_path": "zero.efi",
+            "efi_sha256": "b" * 64, "private_esp_efi": "bootx64.efi",
+            "private_esp_sha256": "b" * 64, "qemu_version": "version",
+            "qemu_accel": "tcg", "qemu_cpu": "max", "qemu_smp": "4",
+            "timeout_seconds": "60", "expected_outcome": "pass",
+            "firmware_owner": "prepared-resource",
+            "firmware_identity": (
+                "zero+resource:v1/file/v1?" f"sha256={'a' * 64}&size=4096"
+            ),
+            "firmware_preparation_identity": "c" * 64,
+            "qemu_argv_identity": "d" * 64,
+        }
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            (root / "runner-receipt.txt").write_text(
+                "".join(f"{key}={format_value(value)}\n" for key, value in receipt.items()),
+                encoding="utf-8",
+            )
+            (root / "runner-terminal.txt").write_text(
+                "qemu_status=0\nexit_reason=production-acceptance\nrunner_exit_status=0\n",
+                encoding="ascii",
+            )
+            parsed = read_runner_receipt(root)["receipt"]
+        self.assertEqual(parsed["firmware_owner"], "prepared-resource")
+        self.assertNotIn("ovmf_path", parsed)
+
     def test_rejects_retained_payload_and_source_identity_mismatch(self) -> None:
         with tempfile.TemporaryDirectory() as directory:
             root = Path(directory)

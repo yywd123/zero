@@ -10,6 +10,9 @@
 - `phase-workflow.md`：从前置 Gate、架构讨论、ABI 文档、公共 header、实现到 milestone 的推进顺序。
 - `document-centered-development.md`：文档作为可审查契约、实现与文档双向同步，以及从文档追踪到代码和验证证据的方法。
 - `build-test-framework.md`：先提供Make、`decode-dump`、单profile和matrix的快速入门，再说明Scaffold事务、失败现场和演进边界。
+- `workspace-preparation.md`：已确认的`SCAFFOLD-PREP-001`工作区输入取得契约。
+- `workspace-preparation-revision.md`：已确认的`SCAFFOLD-PREP-002`资源、consumer binding和Build输出隔离修订。
+- `workspace-preparation-simplification.md`：已确认并在当前工作树实现的`SCAFFOLD-PREP-003`可信边界简化修订。
 - `static-semantic-analysis.md`：将字符串source Gate迁移到AST、类型、调用关系和受控attribute分析的
   `PROPOSED`路线，以及LSP、Clang、Sparse和Coccinelle的职责边界。
 - `license-migration.md`：`PROPOSED`许可证边界的provenance/重许可授权审计、原子切换、第三方保留和验证事务；仅推进顺序已确认。

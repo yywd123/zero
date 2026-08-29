@@ -2,7 +2,9 @@ from __future__ import annotations
 
 import argparse
 import contextlib
+import json
 import os
+import re
 import shutil
 import signal
 import socket
@@ -11,6 +13,7 @@ import sys
 import tempfile
 import time
 from pathlib import Path
+from typing import TYPE_CHECKING
 
 import common
 from attempt_journal import ATTEMPT_JOURNAL_SCHEMA, AttemptJournal, stream_identity
@@ -20,12 +23,15 @@ import integration_oracle
 from qmp import QMP_JOURNAL_SCHEMA
 from structured_kv import format_value
 
+if TYPE_CHECKING:
+    import prepared_input
+
 
 def _sha(path: Path) -> str:
     return common.sha256_file(path)
 
 
-def _boot_dump(qemu_path: str, profile: str, ovmf: Path, efi: Path, payload: Path,
+def _boot_dump(qemu_path: str, profile: str, firmware_sha256: str, efi: Path, payload: Path,
                image_path: Path) -> None:
     qemu = common.command_identity([qemu_path, "--version"])
     print("boot dump runner:")
@@ -40,7 +46,7 @@ def _boot_dump(qemu_path: str, profile: str, ovmf: Path, efi: Path, payload: Pat
         f"cpu={os.environ.get('ZERO_QEMU_CPU', 'max')} smp={os.environ.get('ZERO_QEMU_SMP', '4')} "
         "ram=implicit-qemu-default"
     )
-    print(f"boot_dump.v1 runner.firmware kind=ovmf sha256={_sha(ovmf)}")
+    print(f"boot_dump.v1 runner.firmware kind=ovmf sha256={firmware_sha256}")
     print(
         "boot_dump.v1 runner.build "
         f"describe={os.environ.get('ZERO_BUILD_DESCRIBE', 'unknown')} "
@@ -82,9 +88,55 @@ def _gdb_stub_available() -> bool:
     return True
 
 
+def _firmware_input(
+    arguments: argparse.Namespace,
+) -> tuple[Path | None, prepared_input.PreparedInput | None]:
+    manual_value = getattr(arguments, "ovmf", None)
+    prepared = getattr(arguments, "prepared_input", None)
+    if prepared is not None:
+        import prepared_input
+        if not isinstance(prepared, prepared_input.PreparedInput):
+            raise ValueError("prepared firmware input is not a PreparedInput")
+    if (manual_value is not None) == (prepared is not None):
+        raise ValueError("manual and prepared firmware inputs are mutually exclusive")
+    if manual_value is not None:
+        return Path(manual_value), None
+    return None, prepared
+
+
+def _read_helper_verification(path: Path) -> dict[str, str]:
+    try:
+        encoded = path.read_bytes()
+        result = json.loads(encoded.decode("ascii"))
+    except (OSError, UnicodeDecodeError, json.JSONDecodeError) as error:
+        raise RuntimeError("QEMU helper verification result is unavailable or invalid") from error
+    expected_keys = {
+        "schema", "preparation_record_identity", "resource_identity", "qemu_argv_identity",
+    }
+    if not isinstance(result, dict) or set(result) != expected_keys:
+        raise RuntimeError("QEMU helper verification result is not closed")
+    if json.dumps(result, sort_keys=True, separators=(",", ":"), ensure_ascii=True).encode("ascii") \
+            + b"\n" != encoded:
+        raise RuntimeError("QEMU helper verification result is not canonical")
+    if result.get("schema") != "scaffold.qemu-prepared-input-verification.v1" \
+            or any(
+                not isinstance(result.get(key), str)
+                or re.fullmatch(r"[0-9a-f]{64}", result[key]) is None
+                for key in ("preparation_record_identity", "qemu_argv_identity")
+            ):
+        raise RuntimeError("QEMU helper verification result identity is invalid")
+    if not isinstance(result.get("resource_identity"), str):
+        raise RuntimeError("QEMU helper verification ResourceIdentity is invalid")
+    return result
+
+
 def run(arguments: argparse.Namespace) -> int:
     qemu_path = str(arguments.qemu_path)
-    ovmf = Path(arguments.ovmf)
+    try:
+        ovmf, prepared = _firmware_input(arguments)
+    except ValueError as error:
+        print(f"QEMU integration: {error}", file=sys.stderr)
+        return 1
     source_esp = Path(arguments.esp)
     efi = Path(arguments.efi)
     expected = int(arguments.expected_test_count)
@@ -101,7 +153,9 @@ def run(arguments: argparse.Namespace) -> int:
     source_manifest = source_esp / "efi/zero/test.mf"
     source_payload = source_esp / "efi/zero/ring3.bin"
     source_efi = source_esp / "efi/boot/bootx64.efi"
-    if not all(path.is_file() for path in (source_manifest, source_payload, source_efi, ovmf)):
+    required_files = (source_manifest, source_payload, source_efi) \
+        if ovmf is None else (source_manifest, source_payload, source_efi, ovmf)
+    if not all(path.is_file() for path in required_files):
         print("QEMU integration manifest, payload, EFI, or OVMF artifact is missing", file=sys.stderr)
         return 1
     source_manifest_hash = _sha(source_manifest)
@@ -143,7 +197,10 @@ def run(arguments: argparse.Namespace) -> int:
         image_result_path = os.environ.get("SCAFFOLD_IMAGE_RESULT")
         if image_result_path:
             image_result = image.verify_image_result(Path(image_result_path), private_esp / "efi")
-            image_path = Path(str(image_result["artifact"]["path"]))
+            artifact = image_result["artifact"]
+            if not isinstance(artifact, dict) or not isinstance(artifact.get("path"), str):
+                raise RuntimeError("QEMU integration image result artifact is invalid")
+            image_path = Path(artifact["path"])
         else:
             image_path = run_dir / "esp.img"
             image_result_path = str(run_dir / "image-result.json")
@@ -156,7 +213,12 @@ def run(arguments: argparse.Namespace) -> int:
         os.environ["ZERO_TEST_ESP_IMAGE_SHA256"] = _sha(image_path)
         shutil.copyfile(manifest_path, run_dir / "active-manifest.mf")
         shutil.copyfile(payload_path, run_dir / "active-payload.bin")
-        _boot_dump(qemu_path, profile, ovmf, efi, payload_path, image_path)
+        if ovmf is not None:
+            firmware_sha256 = _sha(ovmf)
+        else:
+            assert prepared is not None
+            firmware_sha256 = prepared.resource_identity.sha256
+        _boot_dump(qemu_path, profile, firmware_sha256, efi, payload_path, image_path)
 
         qmp = run_dir / "qmp.sock"
         qmp_journal = run_dir / "qmp.jsonl"
@@ -190,9 +252,14 @@ def run(arguments: argparse.Namespace) -> int:
                 diagnostic_token={"status": "not-issued",
                                   "reason": "deadline-nmi-disabled"},
             )
+        if ovmf is not None:
+            firmware_path = str(ovmf)
+        else:
+            assert prepared is not None
+            firmware_path = f"/proc/self/fd/{prepared.firmware_fd}"
         qemu_argv = [
             qemu_path,
-            "-drive", f"if=pflash,format=raw,unit=0,readonly=on,file={ovmf}",
+            "-drive", f"if=pflash,format=raw,unit=0,readonly=on,file={firmware_path}",
             "-drive", f"if=virtio,file={image_path},format=raw,readonly=on",
             "-machine", f"q35,accel={accel}",
             "-device", "intel-iommu,aw-bits=39,intremap=off,caching-mode=off,device-iotlb=off",
@@ -228,6 +295,17 @@ def run(arguments: argparse.Namespace) -> int:
                    "--attempt-journal", str(attempt_journal_path),
                    "--attempt-serial", str(serial),
                    "--timeout-marker", str(timeout_marker), "--log", str(qemu_log)]
+        helper_verification_path = run_dir / "helper-verification.json"
+        helper_pass_fds: tuple[int, ...] = ()
+        if prepared is not None:
+            helper.extend((
+                "--prepared-firmware-fd", str(prepared.firmware_fd),
+                "--prepared-record-fd", str(prepared.record_fd),
+                "--expected-record-identity", prepared.record_identity,
+                "--expected-resource-identity", prepared.resource_identity.encode(),
+                "--verification-result", str(helper_verification_path),
+            ))
+            helper_pass_fds = (prepared.firmware_fd, prepared.record_fd)
         if launch_gdb:
             helper.extend(("--serial", str(serial), "--symbols", os.environ["ZERO_SYMBOL_PATH"],
                            "--gdb-result", str(gdb_result)))
@@ -236,10 +314,17 @@ def run(arguments: argparse.Namespace) -> int:
         helper.extend(("--", *qemu_argv))
         result = common.run_command(helper, output_mode="live", execution_timeout=None if launch_gdb else qemu_timeout + 15,
                                     termination_timeout=15,
-                                    start_new_session=not launch_gdb,
+                                     start_new_session=not launch_gdb,
                                     process_group=0 if launch_gdb else None,
-                                    foreground_terminal=launch_gdb)
+                                    foreground_terminal=launch_gdb,
+                                     pass_fds=helper_pass_fds)
         qemu_status = result.exit_code
+        helper_verification = _read_helper_verification(helper_verification_path) \
+            if prepared is not None else None
+        if prepared is not None:
+            assert helper_verification is not None
+            if helper_verification["resource_identity"] != prepared.resource_identity.encode():
+                raise RuntimeError("QEMU helper verified an unexpected ResourceIdentity")
         (run_dir / "runner-terminal.txt").write_text(f"qemu_status={qemu_status}\n", encoding="ascii")
         final_hashes = (_sha(manifest_path), _sha(payload_path), _sha(image_path),
                         _sha(source_manifest), _sha(source_payload))
@@ -256,7 +341,6 @@ def run(arguments: argparse.Namespace) -> int:
             "attempt_uuid": attempt.attempt_uuid,
             "attempt_journal_schema": ATTEMPT_JOURNAL_SCHEMA,
             "attempt_journal_sha256": _sha(attempt_journal_path),
-            "ovmf_path": str(ovmf), "ovmf_sha256": _sha(ovmf),
             "efi_path": str(efi), "efi_sha256": _sha(efi),
             "esp_efi_path": str(esp_efi), "esp_efi_sha256": _sha(esp_efi),
             "manifest_source_path": str(source_manifest),
@@ -278,6 +362,17 @@ def run(arguments: argparse.Namespace) -> int:
             "seed": str(seed), "iterations": str(iterations),
             "inject": list(injections),
         }
+        if ovmf is not None:
+            receipt.update(ovmf_path=str(ovmf), ovmf_sha256=firmware_sha256)
+        else:
+            assert prepared is not None and helper_verification is not None
+            receipt.update(
+                firmware_owner="prepared-resource",
+                firmware_identity=helper_verification["resource_identity"],
+                firmware_preparation_identity=
+                    helper_verification["preparation_record_identity"],
+                qemu_argv_identity=helper_verification["qemu_argv_identity"],
+            )
         symbol_path = os.environ.get("ZERO_SYMBOL_PATH")
         if symbol_path:
             receipt.update(symbol_path=symbol_path, symbol_sha256=_sha(Path(symbol_path)))
@@ -334,7 +429,9 @@ def run(arguments: argparse.Namespace) -> int:
         shutil.rmtree(run_dir, ignore_errors=True)
 
 
-def run_internal(*, qemu_path: str, ovmf: Path, source_esp: Path, efi: Path,
+def run_internal(*, qemu_path: str, ovmf: Path | None = None,
+                 prepared_firmware: prepared_input.PreparedInput | None = None,
+                 source_esp: Path, efi: Path,
                  expected_test_count: int,
                  environment: dict[str, str], log_path: Path, output_mode: str,
                  symbols: Path) -> common.CommandResult:
@@ -344,8 +441,9 @@ def run_internal(*, qemu_path: str, ovmf: Path, source_esp: Path, efi: Path,
         os.environ.update(environment)
         with log_path.open("w", encoding="utf-8") as log, contextlib.redirect_stdout(log), contextlib.redirect_stderr(log):
             status = run(argparse.Namespace(
-                qemu_path=qemu_path, ovmf=str(ovmf), esp=str(source_esp),
+                qemu_path=qemu_path, ovmf=ovmf, esp=str(source_esp),
                 expected_test_count=expected_test_count, efi=str(efi),
+                prepared_input=prepared_firmware,
             ))
     finally:
         os.environ.clear()
@@ -356,7 +454,7 @@ def run_internal(*, qemu_path: str, ovmf: Path, source_esp: Path, efi: Path,
 def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser()
     parser.add_argument("--qemu-path", required=True)
-    parser.add_argument("ovmf")
+    parser.add_argument("ovmf", type=Path)
     parser.add_argument("esp")
     parser.add_argument("expected_test_count", type=int)
     parser.add_argument("efi")

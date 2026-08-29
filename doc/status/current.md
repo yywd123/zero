@@ -90,10 +90,10 @@
   不代表simulator、hosted或真实硬件支持。
 - Guest关键等待的absolute deadline尚未完成全量审计；global guest watchdog保持deferred，不能用于掩盖缺失的局部deadline。
 - 全部tracked OVMF binary、receipt和license bundle已从当前Git闭包移除；旧`check-third-party-receipts`不再是required Gate，202608 forward profile已删除。
-- `Makefile`和`scaffold.toml`只声明ignored workspace输入`output/scaffold-inputs/ovmf/OVMF_CODE_4M.fd`。仓库不提供、下载或回退该输入；缺失时
-  QEMU、Debug及依赖它的Release步骤明确失败。当前许可证切换不以这些路径可运行为前提。
-- `scaffold.production-artifact-set.v1`把OVMF记录为`execution_inputs`，不把它列为Zero software artifact或预期发行成员。未来取得能力必须是显式、
-  内容寻址的workspace Prepare操作；`SCAFFOLD-PREP-001`已确认第四种Scaffold标准`PrepareTransaction`，但当前CLI、CAS、network和Auto profile尚未实现。
+- Manual Debug通过typed manual slot声明ignored workspace输入`output/scaffold-inputs/ovmf/OVMF_CODE_4M.fd`；仓库不提供或回退该输入，缺失时明确失败。
+  显式Prepare、两个固定Auto Debug profile和Release不消费该pathname，而是使用`output/scaffold-workspace/prepare-v1/`中的exact CAS及sealed双fd输入。
+- `scaffold.production-artifact-set.v1`把OVMF记录为无pathname、无membership/provenance的typed `execution_inputs` observation，不把它列为Zero software
+  artifact或预期发行成员。当前首包只支持`ovmf`的固定4194304-byte ResourceIdentity和已确认SHA-256。
 - 下列202502/202608构建和静态审计只保留为删除决策的历史证据，不建立当前artifact、receipt或consumer authority：
 - 2026-08-26至27使用官方`edk2-stable202502` commit archive和构建所需submodule源码执行两处独立RELEASE X64/4 MiB构建；仓库artifact hash为
   `14a5ce424e365ff0601a4e8fdfedc3a571ca553fafd58f874b283ee4fe35f458`，两处本地输出分别为
@@ -119,9 +119,22 @@
   pre-confirmation finding closure已完成且未留BLOCKER/HIGH/MEDIUM；Archive
   transform、Python/toolenv和git resource/materialization仍未授权；
   维护者已于2026-08-27分别完成第一、第二阶段确认；四视角formal fresh-context review及受影响视角定向复审已完成，全部findings均`CLOSED`且未留
-  BLOCKER/HIGH/MEDIUM；最终原子package确认已于2026-08-27完成。确认已更新四事务和distribution契约，但不改变当前manual-only缺失输入失败行为；当前没有
-  `prepare` CLI、network/workspace effect、Auto Debug profile或Release CAS edge实现。许可证L4已在当前staged候选完成；真实OVMF
-  identity/source/network-policy冻结前不得开始取得实现。
+  BLOCKER/HIGH/MEDIUM；最终原子package确认已于2026-08-27完成。其被PREP-003取代的phase-zero、host attestation、16-slot和旧consumer条款不再描述当前实现。
+- `SCAFFOLD-PREP-002`已于2026-08-28由维护者确认，记录于`engineering/workspace-preparation-revision.md`：修订移除资源的
+  `materialization_role`、建立per-resource Prepare目录、将Auto Debug资源选择收敛到profile `allowed_resources/default_resource`、以最小HTTPS
+  闭包替代复杂network broker，并新增BuildOutputNamespace OFD lock与consumer-private artifact snapshot。该修订按正文精确范围取代
+  `SCAFFOLD-PREP-001`的对应资源、网络和consumer binding规则。三种fresh-context review及原审查上下文定向复审已完成；network authority、resource dirfd、Build
+   namespace/lock/snapshot及Debug typed binding/fd handoff findings均已`CLOSED`，未发现新的BLOCKER/HIGH/MEDIUM。首个OVMF direct
+   locator、4194304-byte size和SHA-256 `2a5cb47b67e043b2aa6df07a04ecf0c5a7bd849b9260fab8b0152d41a1f87c87`已由维护者提供；
+   BuildOutputNamespace及consumer snapshot已在当前dirty工作树实现并通过定向Build/Image验证，但尚未形成clean milestone。
+- `SCAFFOLD-PREP-003`已于2026-08-29由维护者确认，记录于`engineering/workspace-preparation-simplification.md`。实现探索证明原首包把
+  phase-zero、HostRuntimeManifest、DNS/TLS authority、16-slot crash recovery和完整QEMU fd attestation叠加到单文件取得后，机制复杂度与
+  Zero当前威胁模型不匹配；候选建议信任host开发工具链，只保留exact ResourceIdentity、ordered sources、per-resource OFD lock、atomic CAS、
+  sealed memfd和Release `reuse+deny`。首轮定向审查后又执行了不以已有finding为边界的四视角全局复审；其架构replacement、最小
+  identity、Release/KARCH-012、旧prototype处置和可用性finding已进入候选并完成多轮fresh-context定向复审，最终全局closure review为
+  `NO FINDINGS`。当前dirty工作树已按精确矩阵完成迁移：BuildOutput exact namespace和readonly consumer、anchored OFD/CAS、ordered local/HTTPS source、
+  canonical result、sealed firmware/record双fd、显式`prepare`、interactive/offline两个Auto profile及Release逐consumer readonly edge均已实现；多轮独立
+  implementation review finding关闭后最终closure review为`NO FINDINGS`。Release live-worktree ABA仍属于独立Release候选。
 - 根`LICENSE`现为多许可证边界notice：项目自有内容使用`GPL-3.0-only`，精确八个public header保持MIT，第三方保留上游条款；
   `LICENSES/GPL-3.0-only.txt`和`LICENSES/MIT.txt`保存标准文本。历史MIT授权保留到切换parent commit `0d81eb6`，不建立后续双许可证或ABI稳定承诺。
 - `compliance/license-inventory.toml`使用`index-post-cutover`封闭当前staged index，不再把删除历史对象作为当前分发tombstone；它同时绑定历史MIT
@@ -130,7 +143,7 @@
 - L4实现了仅供验证的、`not-release`有界NOTICE/SPDX SBOM/source-bundle fixture，以及`build-input-license-diagnostic`。fixture覆盖license text、
   local patch、build instruction、GPL route/source offer与反例；diagnostic绑定实际object/source/depfile、generated input、third-party gitlink blob和
   supporting material，但明确`artifact_provenance_claim=false`。两者均不成为artifact或distribution的canonical provenance owner。
-- 许可证迁移L0-L4已在当前staged候选完成并解除后续开发阻塞；本候选仍待维护者授权commit，不能作为clean milestone、公开发行或稳定基线证据。
+- 许可证迁移L0-L4已进入当前`HEAD`并解除后续开发阻塞；本轮Prepare实现仍是未提交dirty工作树，不能作为clean milestone、公开发行或稳定基线证据。
 - 实际package/image的NOTICE、SBOM、Complete Corresponding Source、source bundle和KARCH-012 `Distribution Release Manifest`仍只由未来真实public
   release事务闭合；L4 fixture不生成或声称这些release artifact已完成。
 
@@ -165,13 +178,22 @@
 
 - 当前常用验证入口是`make`、`./scaffold debug-matrix host-unittest`、`./scaffold check repository`、
   `./scaffold debug-matrix topology`及focused production profiles。精确测试集合由当前Scaffold catalog解析。
+- 本轮PREP-003实现及初次状态同步后的dirty snapshot执行Scaffold Python host suite取得498项PASS、24项条件性SKIP；
+  `./scaffold prepare ovmf --network-policy deny`为`REUSED`，当前Build/Image均PASS。Image result为
+  `output/scaffold-results/image/908a4d78d74f7e04a2623890a56d65c49ae96afe56c805863777e69310e43497.json`。
+- Interactive Auto Debug显式降级`deny`的focused QEMU为PASS，result位于
+  `output/scaffold-results/debug/20260829T115204.618303Z-debug-1340593`。Release `--only production-ready-smoke`先展开
+  `production-acceptance-artifacts`并取得2/2 PASS，最终按dirty/partial规则记录`PARTIAL_PASS`，result位于
+  `output/scaffold-results/release/20260829T115236.852175Z-release-1340341`。这些结果只证明各自dirty snapshot和当前QEMU环境。
 - Generic production EFI ready和VT-d deny-all Stage 1A已有本地QEMU证据；Stage 1B、DMA/AHCI数据面、非OVMF firmware和真实硬件均未由这些结果证明。
 - 较早dirty snapshot的16轮active `qemu-integration`支持性PASS位于
   `output/scaffold-results/debug/20260825T160311.251325Z-debug-269775`，绑定content identity
   `4b127ab3cf909ebe7347d9ff60c984c2322f6167e587bad66f42d403ad0b1a1f`；本轮新增差异尚未重跑该Gate。
   Focused `qemu-active-device`只是一轮定向profile；certified vector reclaim仍未实现。
-- OVMF tracked删除和许可证cutover已进入当前`HEAD`；工作树另含尚未提交的post-cutover compliance checker、inventory和Prepare已确认契约采用变化。任何本地
-  PASS只能描述其绑定的staged/dirty tree，不能称为clean milestone或release。
+- OVMF tracked删除和许可证cutover已进入当前`HEAD`；工作树另含已暂存但尚未提交的Prepare实现、测试和文档变化。当前Scaffold host suite、Build/Image、Auto及Release
+  PASS只能描述其绑定的staged/dirty tree，不能称为clean milestone或release。同步刷新license inventory后，
+  `./scaffold check repository --output quiet`于2026-08-29取得29/29 PASS，result为
+  `output/scaffold-results/check/20260829T134722.848432Z-check-1407114`；该结果仍不替代commit后的clean checkpoint验证。
 - Release必须由clean、已提交tree上的Scaffold ReleaseTransaction生成content-addressed result和receipt；旧`milestone-snapshots/`目录及
   `make milestone-snapshot`入口已经删除。
 - 当前Release实现只比较起止`content_identity`，尚未在子结果接收点、结束和receipt前验证同一`commit + content identity + dirty=false`；

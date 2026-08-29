@@ -20,22 +20,31 @@ class ReceiptError(ValueError):
     pass
 
 
+INTEGRATION_RECEIPT_COMMON = {
+    "schema", "kind", "run_spec_identity", "artifact_set_identity",
+    "build_identity", "qemu_path",
+    "efi_path", "efi_sha256",
+    "esp_efi_path", "esp_efi_sha256", "manifest_source_path", "manifest_source_sha256",
+    "manifest_path", "manifest_sha256", "payload_id", "payload_size",
+    "payload_source_path", "payload_source_sha256", "payload_path", "payload_sha256",
+    "esp_image_path", "esp_image_sha256", "image_result_path", "image_spec_identity",
+    "image_result_identity", "qemu_version", "qemu_accel", "qemu_cpu",
+    "qemu_smp", "timeout_seconds", "profile", "terminal_policy", "seed", "iterations", "inject",
+}
+INTEGRATION_MANUAL_FIRMWARE = {"ovmf_path", "ovmf_sha256"}
+INTEGRATION_PREPARED_FIRMWARE = {
+    "firmware_owner", "firmware_identity", "firmware_preparation_identity",
+    "qemu_argv_identity",
+}
+PREPARED_FIRMWARE_IDENTITY = re.compile(
+    r"zero\+resource:v1/file/v1\?sha256=[0-9a-f]{64}&size=(0|[1-9][0-9]*)"
+)
 RECEIPT_REQUIRED = {
-    "integration": {
-        "schema", "kind", "run_spec_identity", "artifact_set_identity",
-        "build_identity", "qemu_path",
-        "ovmf_path", "ovmf_sha256", "efi_path", "efi_sha256",
-        "esp_efi_path", "esp_efi_sha256", "manifest_source_path", "manifest_source_sha256",
-        "manifest_path", "manifest_sha256", "payload_id", "payload_size",
-        "payload_source_path", "payload_source_sha256", "payload_path", "payload_sha256",
-        "esp_image_path", "esp_image_sha256", "image_result_path", "image_spec_identity",
-        "image_result_identity", "qemu_version", "qemu_accel", "qemu_cpu",
-        "qemu_smp", "timeout_seconds", "profile", "terminal_policy", "seed", "iterations", "inject",
-    },
+    "integration": INTEGRATION_RECEIPT_COMMON | INTEGRATION_MANUAL_FIRMWARE,
     "production": {
         "schema", "kind", "run_spec_identity", "artifact_set_identity",
         "build_identity", "qemu_path",
-        "profile", "oracle", "ovmf_path", "ovmf_sha256", "efi_path", "efi_sha256",
+        "profile", "oracle", "ovmf_sha256", "efi_path", "efi_sha256",
         "private_esp_efi", "private_esp_sha256", "qemu_version", "qemu_accel", "qemu_cpu",
         "qemu_smp", "timeout_seconds", "expected_outcome",
     },
@@ -233,7 +242,52 @@ def read_runner_receipt(
         raise ReceiptError(f"unsupported runner receipt kind: {kind}")
     if expected_kind and kind != expected_kind:
         raise ReceiptError(f"unexpected runner receipt kind: {kind}")
-    _validate_keys(receipt, RECEIPT_REQUIRED[kind], RECEIPT_REQUIRED[kind] | RECEIPT_OPTIONAL)
+    if kind == "integration":
+        manual_fields = INTEGRATION_MANUAL_FIRMWARE & receipt.keys()
+        prepared_fields = INTEGRATION_PREPARED_FIRMWARE & receipt.keys()
+        if manual_fields and prepared_fields:
+            raise ReceiptError("integration firmware receipt mixes manual and prepared schemas")
+        if manual_fields:
+            required = INTEGRATION_RECEIPT_COMMON | INTEGRATION_MANUAL_FIRMWARE
+            allowed = required | RECEIPT_OPTIONAL
+        elif prepared_fields:
+            required = INTEGRATION_RECEIPT_COMMON | INTEGRATION_PREPARED_FIRMWARE
+            allowed = required | RECEIPT_OPTIONAL
+        else:
+            raise ReceiptError("integration firmware receipt schema is missing")
+        _validate_keys(receipt, required, allowed)
+        if prepared_fields:
+            if receipt["firmware_owner"] != "prepared-resource" \
+                    or not isinstance(receipt["firmware_identity"], str) \
+                    or PREPARED_FIRMWARE_IDENTITY.fullmatch(
+                        receipt["firmware_identity"],
+                    ) is None \
+                    or not isinstance(receipt["firmware_preparation_identity"], str) \
+                    or re.fullmatch(
+                        r"[0-9a-f]{64}", receipt["firmware_preparation_identity"],
+                    ) is None:
+                raise ReceiptError("prepared integration firmware receipt is invalid")
+    elif kind == "production":
+        prepared_fields = INTEGRATION_PREPARED_FIRMWARE & receipt.keys()
+        required = RECEIPT_REQUIRED[kind]
+        if prepared_fields:
+            required = required | INTEGRATION_PREPARED_FIRMWARE
+        _validate_keys(receipt, required, required | RECEIPT_OPTIONAL)
+        if prepared_fields and (
+            prepared_fields != INTEGRATION_PREPARED_FIRMWARE
+            or receipt["firmware_owner"] != "prepared-resource"
+            or not isinstance(receipt["firmware_identity"], str)
+            or PREPARED_FIRMWARE_IDENTITY.fullmatch(receipt["firmware_identity"]) is None
+            or any(
+                not isinstance(receipt[key], str)
+                or re.fullmatch(r"[0-9a-f]{64}", receipt[key]) is None
+                for key in ("firmware_preparation_identity", "qemu_argv_identity")
+            )
+        ):
+            raise ReceiptError("prepared production firmware receipt is invalid")
+    else:
+        _validate_keys(receipt, RECEIPT_REQUIRED[kind],
+                       RECEIPT_REQUIRED[kind] | RECEIPT_OPTIONAL)
     if receipt["schema"] != "scaffold.runner.v1":
         raise ReceiptError("unsupported runner receipt schema")
     if run_spec_identity and receipt["run_spec_identity"] != run_spec_identity:

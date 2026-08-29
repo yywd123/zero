@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import sys
+import json
 import subprocess
 import tempfile
 import unittest
@@ -10,6 +11,9 @@ from unittest import mock
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 
 from dump_decode import decode_dump
+import prepared_input
+import production_runner
+from prepare_model import ResourceIdentity
 from production_runner import (
     COM2_PAYLOAD, MARKERS, _count_text, _validate_com2, _validate_completion,
     _capture_gdb_batch, _quiesce_live_vm, _validate_diagnostic_dump,
@@ -22,6 +26,134 @@ from tools.scaffold.tests.test_dump_decode import (
 
 
 class ProductionRunnerTests(unittest.TestCase):
+    def test_production_runner_requires_exactly_one_typed_or_manual_firmware(self) -> None:
+        typed = object.__new__(prepared_input.PreparedInput)
+        with self.assertRaisesRegex(ValueError, "mutually exclusive"):
+            production_runner.run("qemu", None, Path("zero.efi"), "0" * 64, "generic")
+        with self.assertRaisesRegex(ValueError, "mutually exclusive"):
+            production_runner.run(
+                "qemu", Path("OVMF.fd"), Path("zero.efi"), "0" * 64,
+                "generic", prepared_firmware=typed,
+            )
+
+    def test_helper_verification_has_closed_typed_identity(self) -> None:
+        value = {
+            "schema": "scaffold.qemu-prepared-input-verification.v1",
+            "preparation_record_identity": "a" * 64,
+            "resource_identity": "zero+resource:v1/file/v1?sha256=" + "b" * 64 + "&size=1",
+            "qemu_argv_identity": "c" * 64,
+        }
+        with tempfile.TemporaryDirectory() as directory:
+            path = Path(directory) / "verification.json"
+            path.write_text(
+                json.dumps(value, sort_keys=True, separators=(",", ":")) + "\n",
+                encoding="ascii",
+            )
+            self.assertEqual(production_runner._read_helper_verification(path), value)
+
+    def test_prepared_production_helper_uses_dual_fd_handoff(self) -> None:
+        typed = mock.Mock(spec=prepared_input.PreparedInput)
+        typed.firmware_fd = 17
+        typed.record_fd = 18
+        typed.record_identity = "a" * 64
+        typed.resource_identity = ResourceIdentity("b" * 64, 1)
+        helper, pass_fds = production_runner._prepared_qemu_helper(
+            typed, qmp=Path("qmp"), qmp_journal=Path("qmp.jsonl"),
+            attempt_uuid="attempt", attempt_journal=Path("attempt.jsonl"),
+            serial=Path("serial"), timeout_marker=Path("timeout"),
+            log=Path("qemu.log"), timeout_seconds=90,
+            verification_result=Path("verification.json"),
+            qemu=["qemu", "-drive", "if=pflash,file=/proc/self/fd/17"],
+        )
+        self.assertEqual(pass_fds, (17, 18))
+        self.assertIn("--prepared-firmware-fd", helper)
+        self.assertIn("--prepared-record-fd", helper)
+        self.assertIn(typed.record_identity, helper)
+        self.assertIn(typed.resource_identity.encode(), helper)
+
+    def test_helper_termination_wait_covers_bounded_qemu_cleanup(self) -> None:
+        process = mock.Mock()
+        production_runner._terminate_helper(process)
+        process.terminate.assert_called_once_with()
+        process.wait.assert_called_once_with(
+            timeout=production_runner.HELPER_TERMINATION_WAIT_SECONDS,
+        )
+        self.assertGreaterEqual(production_runner.HELPER_TERMINATION_WAIT_SECONDS, 10)
+
+    def test_helper_termination_kill_wait_is_bounded(self) -> None:
+        process = mock.Mock()
+        process.wait.side_effect = [
+            subprocess.TimeoutExpired("helper", 1),
+            subprocess.TimeoutExpired("helper", 1),
+        ]
+        with self.assertRaisesRegex(RuntimeError, "did not exit after kill"):
+            production_runner._terminate_helper(process)
+        process.kill.assert_called_once_with()
+        self.assertEqual(process.wait.call_args_list, [
+            mock.call(timeout=production_runner.HELPER_TERMINATION_WAIT_SECONDS),
+            mock.call(timeout=production_runner.HELPER_TERMINATION_WAIT_SECONDS),
+        ])
+
+    def test_helper_termination_reports_kill_failure(self) -> None:
+        process = mock.Mock()
+        process.wait.side_effect = subprocess.TimeoutExpired("helper", 1)
+        process.kill.side_effect = OSError("kill failed")
+        with self.assertRaisesRegex(OSError, "kill failed"):
+            production_runner._terminate_helper(process)
+        process.kill.assert_called_once_with()
+
+    def test_interrupt_terminal_requires_successful_helper_cleanup(self) -> None:
+        process = mock.Mock()
+        process.poll.return_value = None
+        process.returncode = None
+        interrupt = KeyboardInterrupt()
+        with tempfile.TemporaryDirectory() as directory:
+            terminal = Path(directory) / "runner-terminal.txt"
+            terminal.write_text(
+                "qemu_status=unknown\nexit_reason=host-interrupt\n"
+                "runner_exit_status=130\n",
+                encoding="ascii",
+            )
+            with mock.patch(
+                "production_runner._terminate_helper", side_effect=OSError("kill failed"),
+            ):
+                cleanup_error = production_runner._finalize_helper(
+                    process, terminal, interrupt,
+                )
+            fields = dict(
+                line.split("=", 1) for line in terminal.read_text().splitlines()
+            )
+        self.assertIsInstance(cleanup_error, OSError)
+        self.assertEqual(fields["exit_reason"], "runner-error")
+        self.assertEqual(fields["runner_exit_status"], "1")
+
+    def test_interrupt_terminal_is_retained_after_successful_helper_cleanup(self) -> None:
+        process = mock.Mock()
+        process.poll.return_value = None
+        process.returncode = 0
+        interrupt = KeyboardInterrupt()
+        with tempfile.TemporaryDirectory() as directory:
+            terminal = Path(directory) / "runner-terminal.txt"
+            with mock.patch("production_runner._terminate_helper"):
+                cleanup_error = production_runner._finalize_helper(
+                    process, terminal, interrupt,
+                )
+            fields = dict(
+                line.split("=", 1) for line in terminal.read_text().splitlines()
+            )
+        self.assertIsNone(cleanup_error)
+        self.assertEqual(fields["exit_reason"], "host-interrupt")
+        self.assertEqual(fields["runner_exit_status"], "130")
+
+    def test_closed_cleanup_failure_retains_primary_interrupt_as_cause(self) -> None:
+        interrupt = KeyboardInterrupt()
+        cleanup_error = OSError("kill failed")
+        with self.assertRaisesRegex(RuntimeError, "helper cleanup failed") as raised:
+            production_runner._raise_helper_cleanup_failure(
+                cleanup_error, interrupt,
+            )
+        self.assertIs(raised.exception.__cause__, interrupt)
+
     def test_gdb_batch_collects_all_thread_registers(self) -> None:
         with tempfile.TemporaryDirectory() as directory:
             root = Path(directory)

@@ -849,14 +849,6 @@ class ThirdPartyReceiptTests(unittest.TestCase):
             self.assertEqual(result.status, "FAIL")
             self.assertIn("distribution table is only supported for OVMF", str(result.observed))
 
-    def test_receipt_rejects_forward_release_override(self) -> None:
-        result = self._run_scaffold_mutation(lambda text: text.replace(
-            '[release.milestone]\n',
-            '[release.milestone]\novmf_path = "third-party/ovmf/edk2-stable202608/OVMF_CODE_4M.fd"\n'))
-        self.assertEqual(result.status, "FAIL")
-        self.assertIn("release.milestone is not receipt-owned baseline OVMF",
-                      str(result.observed))
-
     def test_receipt_rejects_undeclared_forward_debug_lane(self) -> None:
         result = self._run_scaffold_mutation(lambda text: text.replace(
             '[debug.host-registry-backend]\n',

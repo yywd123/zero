@@ -332,6 +332,10 @@ fallback = true
     def test_build_closure_binds_depfiles_and_third_party_owner(self) -> None:
         with tempfile.TemporaryDirectory() as directory:
             root = self._repository(directory)
+            (root / "output/src/kernel.c.d").write_text(
+                f"output/src/kernel.c.o: src/kernel.c src/third-party/../../include.h \\\n"
+                f" {root}/output/generated.bin\ninclude.h:\n",
+                encoding="utf-8")
             closure = build_source_license_closure(
                 root, ["src/kernel.c", "src/third-party/vendor/upstream.c"], [
                     "output/src/kernel.c.o|src/kernel.c|output/src/kernel.c.d",
@@ -353,6 +357,16 @@ fallback = true
         if not isinstance(generated_inputs, list):
             self.fail("generated inputs are not a list")
         self.assertEqual([item["path"] for item in generated_inputs], ["output/generated.bin"])
+
+    def test_build_closure_rejects_normalized_dependency_escape(self) -> None:
+        with tempfile.TemporaryDirectory() as directory:
+            root = self._repository(directory)
+            (root / "output/src/kernel.c.d").write_text(
+                "output/src/kernel.c.o: src/kernel.c ../outside.h\n", encoding="utf-8")
+            with self.assertRaisesRegex(ValueError, "dependency escapes repository"):
+                build_source_license_closure(
+                    root, ["src/kernel.c"],
+                    ["output/src/kernel.c.o|src/kernel.c|output/src/kernel.c.d"])
 
     def test_build_closure_rejects_missing_and_ambiguous_inputs(self) -> None:
         with tempfile.TemporaryDirectory() as directory:

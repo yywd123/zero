@@ -14,6 +14,20 @@
 
 任何架构职责、公共ABI、状态机、ownership或高风险失败语义变化，仍须先形成`PROPOSED`候选并完成适用确认和独立复审。
 
+## Scaffold Prepare简化修订
+
+状态：`SCAFFOLD-PREP-003 IMPLEMENTED IN CURRENT DIRTY WORKTREE; INDEPENDENT IMPLEMENTATION REVIEW COMPLETE`。精确契约见
+`doc/engineering/workspace-preparation-simplification.md`。
+
+- 首轮定向审查后，四个fresh context从架构权威、事务安全、普通维护者和实现迁移重新构造全局模型；全部候选层finding完成多轮
+  fresh-context定向复审，最终全局closure review为`NO FINDINGS`。维护者已于2026-08-29确认完整修订package。
+- 当前dirty工作树已实现显式`prepare`、两个固定Auto Debug profile、Release readonly edge、exact BuildOutput namespace、anchored OFD/CAS、
+  bounded HTTPS、canonical result和sealed双fd handoff；多轮fresh-context implementation finding均已关闭，最终closure review为`NO FINDINGS`。
+- 当前剩余动作仅是维护者决定是否形成clean commit/checkpoint；在此之前不得把dirty验证写成repository Gate PASS、milestone或release证据。
+- 真实网络结果只证明当前host取得匹配ResourceIdentity的bytes，不建立provenance或release membership；其他resource、transform或toolenv仍须重新提案。
+- Release live worktree起止检查存在ABA窗口，PREP-003不把重复point-in-time检查冒充freeze；可信milestone receipt所需immutable source snapshot
+  另立Release候选，不塞入Prepare取得事务。
+
 ## Semantic Verification Foundation
 
 状态：`PROPOSED; IMPLEMENTATION AND TOOL SELECTION NOT CONFIRMED`。精确路线见
@@ -105,11 +119,14 @@
   visible/persistent source election和project-local persistent-write boundary；受影响的fresh-context pre-confirmation findings已闭合且无剩余
   BLOCKER/HIGH/MEDIUM。维护者第一、第二阶段确认已于2026-08-27分别完成；四视角formal review及受影响视角定向复审已完成，全部findings均`CLOSED`且未发现
   新的BLOCKER/HIGH/MEDIUM；维护者最终原子package确认、owner/inventory同步及29/29 repository Gate已于2026-08-27完成。
-- 许可证lane退出后，首个纵向切片只实现单一OVMF `file` ResourceIdentity、project/file/HTTPS ordered source election、repeatable CLI `--add-source` local-source prepend、single
-  OFD lock、fixed staging/quarantine slot、content-addressed final object、supervised worker timeout recovery、offline reuse及Auto Debug/Release sealed memfd
-  QEMU handoff；全部Prepare-owned持久filesystem state位于`output/scaffold-workspace/`，不建立多action journal、通用quota/GC或mutable projection，
-  不得恢复旧baseline/forward role、runtime fallback或通用receipt checker。Archive transform、Python/Clang toolenv和uACPI git resource/materialization当前
-  未授权，仍须分别重新提案。真实OVMF ResourceIdentity、ordered source descriptor和network policy bytes冻结/review前不得执行取得。
+- PREP-003首个纵向切片已实现单一OVMF ResourceIdentity、project/file/HTTPS ordered source election、显式及interactive Auto local prepend、per-resource
+  OFD lock、atomic CAS、offline reuse、sealed双fd Auto/Release QEMU handoff和Release prerequisite expansion。全部Prepare-owned持久state位于
+  `output/scaffold-workspace/prepare-v1/`；不建立state ring、quarantine、通用quota/GC或mutable projection。Archive transform、Python/Clang toolenv和
+  uACPI git resource/materialization仍未授权，须分别重新提案。
+- `SCAFFOLD-PREP-002`已于2026-08-28确认并按精确范围修订`SCAFFOLD-PREP-001`，位于`engineering/workspace-preparation-revision.md`。修订采用
+  per-resource Prepare目录、无资源`materialization_role`、profile `allowed_resources/default_resource`、最小HTTPS闭包和BuildOutputNamespace
+  OFD lock/consumer-private snapshot。三种fresh-context review及定向复审已完成，全部findings均`CLOSED`且未发现新的BLOCKER/HIGH/MEDIUM；
+  其继续有效的BuildOutputNamespace和consumer-private snapshot职责已随PREP-003实现；被取代的`allowed_resources/default_resource`和旧HTTPS/consumer条款不再是TODO。
 - uACPI、musl、nanoprintf或其他第三方consumer在新增/升级并准备作出`source-derived`、reproducibility或正式KARCH-012 release claim前，才分别建立与其artifact、
   源码取得、许可证和验证owner匹配的typed receipt/checker；不得直接套用OVMF schema。许可证lane只要求exact来源、license/NOTICE、patch、分发限制和逐path inventory，
   不要求先建立逐组件receipt framework或通用receipt schema。

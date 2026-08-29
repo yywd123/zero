@@ -10,16 +10,18 @@ Scaffold是自动测试框架。Scaffold不得反向成为日常开发必须经�
 
 Scaffold Python代码不得把固件位置、hypervisor executable、设备节点或外部工具路径作为隐藏常量。自动运行所需的
 环境相关路径必须由`scaffold.toml`声明，profile可以覆盖全局runtime默认值；执行argv、tool identity和receipt必须使用
-同一个resolved配置值。当前`[runtime].ovmf_path`只声明ignored workspace测试输入
-`output/scaffold-inputs/ovmf/OVMF_CODE_4M.fd`；仓库不携带或隐式取得该固件。每次运行的receipt继续绑定实际resolved
-路径和hash，缺失时明确失败，禁止runner回退到系统路径、其他版本或网络下载。显式workspace Prepare已确认为
-已确认的第四种标准`PrepareTransaction`，精确契约见`workspace-preparation.md`。全部Prepare-owned持久写入位于项目内`output/scaffold-workspace/`，并以
-identity-only ResourceIdentity、ordered source list和可见/persistent source election描述输入取得。只有两个名称明确的Auto Debug profile可由顶层编排Prepare；
-它们必须在consumer启动前打印并发布PrepareResult，把canonical
-AttemptPlan/PrepareResult byte-for-byte固化为Debug-owned input-evidence attachment，并让后续result引用该attachment及自身sealed snapshot，不得重新解释source
-election。Build、Image、Check、manual Debug和Make不得消费OVMF Prepare edge。Release不执行source election或发布PrepareResult，而由顶层Release resolver构造
-唯一Release-owned OVMF consumer edge，只记录独立只读CAS validation和sealed snapshot。
-当前CLI、Auto profile、CAS和network acquisition尚未实现；确认契约不授权现有Build/Debug/backend冒充该能力，当前manual path缺失仍明确失败。
+同一个resolved配置值。Manual Debug继续由typed manual slot声明ignored workspace输入
+`output/scaffold-inputs/ovmf/OVMF_CODE_4M.fd`，缺失时明确失败且禁止runner回退。Auto Debug和Release不解析该pathname，
+而是消费exact ResourceIdentity对应的Prepare CAS及sealed双fd输入。显式workspace Prepare已确认为
+已确认的第四种标准`PrepareTransaction`，精确契约见`workspace-preparation.md`及后续已确认修订。全部Prepare-owned持久写入位于项目内
+`output/scaffold-workspace/`，并以identity-only ResourceIdentity、ordered source list和可见source election描述输入取得。若
+`SCAFFOLD-PREP-003`已确认；只有两个名称明确的Auto Debug profile可由顶层编排Prepare，它们必须在consumer启动前durable发布terminal
+Prepare result，后续Debug result引用该result及简化后的sealed-input preparation receipt，不再要求16-slot AttemptPlan/PrepareResult attachment或
+完整QEMU execution proof。Build、Image、Check、manual Debug和Make不得消费OVMF Prepare edge。Release不执行source election或发布PrepareResult，
+Release resolver在首个child step前按distinct ResourceIdentity只读preflight selected firmware，每个QEMU step启动前再独立验证并建立sealed snapshot。
+KARCH-012迁移前OVMF不是当前`ProductionArtifactSet`的Zero software member；迁移后由Release选择的firmware按role进入唯一
+`System ArtifactSet`，Prepare result不拥有membership。当前dirty工作树已实现显式`prepare`、per-resource OFD/CAS、bounded HTTPS、
+两个固定Auto profile及Release readonly edge；manual profile仍保持独立pathname owner。实现结论不建立clean milestone或provenance claim。
 
 ## 快速入门
 
@@ -130,13 +132,14 @@ Scaffold只定义标准事务；测试、production smoke和普通QEMU运行不�
 核心自动测试事务入口为：
 
 ```sh
-./scaffold prepare <profile> [--add-source RESOURCE=LOCATOR]
+./scaffold prepare <resource> [--network-policy allow-https|deny] [--add-source RESOURCE=LOCATOR]
 ./scaffold build [profile] [--mode debug|release] [--cc COMPILER]
 ./scaffold check
 ./scaffold debug <profile> [--accel tcg|kvm] [--cpu MODEL] [--smp COUNT]
 ```
 
-`prepare`是已确认但尚未实现的入口；当前调用必须由CLI明确拒绝，不能fallback到下载helper或manual path mutation。
+`PrepareTransaction`及PREP-003 CLI已实现。显式Prepare和两个固定Auto Debug profile只能使用已确认的typed policy/source；
+Release只消费readonly CAS edge，所有路径均禁止fallback到下载helper或manual path mutation。
 
 上述命令是自动测试和自动验收命令，不是日常开发命令。日常开发使用Make的基本构建、简单运行和手动调试目标。
 

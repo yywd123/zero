@@ -49,6 +49,8 @@ KARCH-011同步修订状态：`CONFIRMED; EFFECTIVE`
 - 文档与实现双向约束：`engineering/document-centered-development.md`
 - Scaffold构建与调试框架：`engineering/build-test-framework.md`
 - Scaffold工作区准备事务契约：`engineering/workspace-preparation.md`
+- Scaffold Prepare与Build输入隔离已确认修订：`engineering/workspace-preparation-revision.md`
+- Scaffold Prepare可信边界已确认简化修订：`engineering/workspace-preparation-simplification.md`
 - C源码静态语义分析候选路线：`engineering/static-semantic-analysis.md`
 - KVM预实机调试：`engineering/kvm-pre-hardware-debugging.md`
 - 代码与文档 Review 规范：`engineering/review-standard.md`

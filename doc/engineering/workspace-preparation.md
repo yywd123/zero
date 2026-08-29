@@ -1,6 +1,6 @@
 # Scaffold 工作区准备事务契约
 
-状态：`CONFIRMED; OWNER SYNC COMPLETE; NOT IMPLEMENTED; ACQUISITION INPUT FREEZE REQUIRED`
+状态：`CONFIRMED; SUPERSEDED IN PART BY SCAFFOLD-PREP-002/003; OWNER SYNC COMPLETE`
 
 决策编号：`SCAFFOLD-PREP-001`
 
@@ -14,9 +14,12 @@ authority closure、publication/recovery、consumer snapshot及Release边界。�
 维护者于2026-08-27完成最终原子package确认：采用本文完整契约及其owner同步要求。该确认不等于Git commit/push授权，也不表示当前CLI、network、workspace effect或
 Auto Debug/Release edge已经实现；真实OVMF ResourceIdentity、ordered source descriptor和network policy bytes冻结并review前，代码不得执行取得。
 
+维护者于2026-08-29确认`SCAFFOLD-PREP-003`。本文的phase-zero/host attestation、AttemptPlan/16-slot result、Auto attachment、完整sealed
+execution proof、旧Local Source/Make CAS handoff及Release Prepare条款按该文取代矩阵退役；其他未取代职责继续有效。
+
 本文确认第四种标准`PrepareTransaction`，用于取得并发布不属于仓库tracked closure的精确工作区输入，并取代
-`build-test-framework.md`原“三种标准事务”和`distribution.md`原“provisioning不是第四种事务”的规则。当前实现仍只有manual OVMF path；未实现能力必须明确失败，
-不得用确认后的目标契约冒充已存在行为。
+`build-test-framework.md`原“三种标准事务”和`distribution.md`原“provisioning不是第四种事务”的规则。当前实现已按PREP-003完成首个OVMF切片；
+本文被PREP-002/003取代的机制不得作为兼容入口恢复。
 
 ## 问题与首包范围
 

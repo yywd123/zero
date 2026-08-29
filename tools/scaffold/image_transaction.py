@@ -7,6 +7,7 @@ import secrets
 from pathlib import Path
 
 import build
+import build_output
 import common
 import config
 import image as image_builder
@@ -24,7 +25,8 @@ def register_cli_argparser(subcommands) -> None:
 def run(arguments: argparse.Namespace) -> int:
     try:
         result = create(arguments.profile, arguments.build_policy, arguments.output, arguments.force)
-    except (config.ConfigError, image_builder.ImageError, OSError, ValueError) as error:
+    except (config.ConfigError, image_builder.ImageError, build_output.BuildOutputError,
+            OSError, ValueError) as error:
         print(f"image: {error}")
         return 1
     print(f"image {arguments.profile}: PASS")
@@ -46,8 +48,26 @@ def create(profile_name: str, build_policy: str, output_mode: str, force: bool =
     compiler = str(debug_profile["compiler"])
     build_mode = str(debug_profile["build_mode"])
     build_identity = build.identity_for(build_name, compiler, build_mode)
+    build_namespace = build.namespace_for(build_name, compiler, build_mode)
     build_result_path = common.REPO_ROOT / "output/scaffold-results/build" / build_identity / "result.json"
-    reusable = build_result_path.is_file() and _build_result_is_reusable(build_result_path, build_name, build_identity)
+    transaction_identity = common.value_identity({
+        "schema": "scaffold.image-transaction.v2",
+        "profile": profile_name,
+        "profile_identity": config.profile_identity("image", profile_name),
+        "build_identity": build_identity,
+        "run_spec_identity": common.value_identity(run_spec),
+    })
+    try:
+        reusable = build_result_path.is_file() and _build_result_is_reusable(
+            build_result_path, build_name, build_identity, build_namespace,
+        )
+    except build_output.BuildOutputError as error:
+        if build_policy != "ensure":
+            _write_build_output_error(
+                transaction_identity, profile_name, error,
+            )
+            raise
+        reusable = False
     if build_policy == "reuse" and not reusable:
         raise ValueError(f"no reusable BuildResult for {build_name}")
     if build_policy == "ensure" and not reusable:
@@ -58,15 +78,51 @@ def create(profile_name: str, build_policy: str, output_mode: str, force: bool =
             raise ValueError(f"BuildResult failed for {build_name}")
     if not build_result_path.is_file():
         raise ValueError(f"BuildResult is required for {build_name}")
-    build_result = _read_json(build_result_path)
 
-    transaction_identity = common.value_identity({
-        "schema": "scaffold.image-transaction.v2",
+    try:
+        with build_output.named_exclusive_lock("image", transaction_identity):
+            return _create_locked(
+                profile_name, profile, run_spec, build_name, build_identity,
+                build_namespace, build_result_path, transaction_identity, force,
+            )
+    except build_output.BuildOutputError as error:
+        _write_build_output_error(transaction_identity, profile_name, error)
+        raise
+
+
+def _write_build_output_error(
+    transaction_identity: str,
+    profile_name: str,
+    error: build_output.BuildOutputError,
+) -> None:
+    result_path = (
+        common.REPO_ROOT / "output/scaffold-results/image"
+        / f"{transaction_identity}.json"
+    )
+    result_path.parent.mkdir(parents=True, exist_ok=True)
+    terminal = {
+        "schema": "scaffold.image-transaction-result.v1",
+        "transaction_identity": transaction_identity,
         "profile": profile_name,
-        "profile_identity": config.profile_identity("image", profile_name),
-        "build_identity": build_identity,
-        "run_spec_identity": common.value_identity(run_spec),
-    })
+        "status": "ERROR",
+        "reason": "BUILD_OUTPUT_UNAVAILABLE",
+        "error": str(error),
+    }
+    terminal["identity"] = common.value_identity(terminal)
+    common.write_json(result_path, terminal)
+
+
+def _create_locked(
+    profile_name: str,
+    profile: dict[str, object],
+    run_spec: dict[str, object],
+    build_name: str,
+    build_identity: str,
+    build_namespace: build_output.BuildOutputNamespace,
+    build_result_path: Path,
+    transaction_identity: str,
+    force: bool,
+) -> dict[str, object]:
     image_dir = common.REPO_ROOT / "output/scaffold-images" / transaction_identity
     result_path = common.REPO_ROOT / "output/scaffold-results/image" / f"{transaction_identity}.json"
     if not force and _image_result_is_reusable(result_path, transaction_identity):
@@ -75,11 +131,18 @@ def create(profile_name: str, build_policy: str, output_mode: str, force: bool =
         return result
     image_dir.mkdir(parents=True, exist_ok=True)
     result_path.parent.mkdir(parents=True, exist_ok=True)
-    source_root = image_dir / "source"
-    if source_root.exists():
-        shutil.rmtree(source_root)
+    nonce = secrets.token_hex(16)
+    source_root = image_dir / f".source.{nonce}"
+    build_result = build_output.snapshot_build_result(
+        build_namespace,
+        build_result_path,
+        profile=build_name,
+        build_identity=build_identity,
+        required_roles=("efi", "runtime-payload"),
+        snapshot_root=image_dir / f".build-inputs.{nonce}",
+    )
     source_efi = source_root / "EFI"
-    source_efi.mkdir(parents=True)
+    source_efi.mkdir(parents=True, exist_ok=False)
 
     member_specs = profile["members"]
     assert isinstance(member_specs, list)
@@ -106,21 +169,24 @@ def create(profile_name: str, build_policy: str, output_mode: str, force: bool =
             raise ValueError(f"unsupported image member generator: {member.get('generator')}")
         members.append((str(member["member_role"]), str(member["image_path"])))
 
-    result = image_builder.build_fat32_esp(
-        source_efi,
-        image_dir / "esp.img",
-        result_path,
-        members,
-        capacity_bytes=int(profile["capacity_bytes"]),
-        label=str(profile["label"]),
-        bindings={
-            "image_profile": profile_name,
-            "image_profile_identity": config.profile_identity("image", profile_name),
-            "build_identity": build_identity,
-            "run_spec_identity": common.value_identity(run_spec),
-        },
-    )
-    shutil.rmtree(source_root)
+    try:
+        result = image_builder.build_fat32_esp(
+            source_efi,
+            image_dir / "esp.img",
+            result_path,
+            members,
+            capacity_bytes=int(profile["capacity_bytes"]),
+            label=str(profile["label"]),
+            bindings={
+                "image_profile": profile_name,
+                "image_profile_identity": config.profile_identity("image", profile_name),
+                "build_identity": build_identity,
+                "run_spec_identity": common.value_identity(run_spec),
+            },
+        )
+    finally:
+        shutil.rmtree(source_root, ignore_errors=True)
+        shutil.rmtree(image_dir / f".build-inputs.{nonce}", ignore_errors=True)
     result["_result_path"] = str(result_path.relative_to(common.REPO_ROOT))
     return result
 
@@ -142,19 +208,30 @@ def _artifact_path(result: dict[str, object], role: str) -> Path | None:
     return None
 
 
-def _build_result_is_reusable(path: Path, profile: str, identity: str) -> bool:
+def _build_result_is_reusable(
+    path: Path,
+    profile: str,
+    identity: str,
+    namespace: build_output.BuildOutputNamespace,
+) -> bool:
     try:
-        result = _read_json(path)
-        if result.get("status") != "PASS" or result.get("profile") != profile or result.get("build_identity") != identity:
-            return False
-        artifacts = result.get("artifacts")
-        return isinstance(artifacts, list) and bool(artifacts) and all(
-            isinstance(item, dict)
-            and isinstance(item.get("path"), str)
-            and (common.REPO_ROOT / item["path"]).is_file()
-            and common.sha256_file(common.REPO_ROOT / item["path"]) == item.get("sha256")
-            for item in artifacts
-        )
+        with build_output.namespace_lock(namespace, exclusive=False):
+            result = _read_json(path)
+            if result.get("status") != "PASS" or result.get("profile") != profile or result.get("build_identity") != identity:
+                return False
+            output_namespace = result.get("build_output_namespace")
+            if not isinstance(output_namespace, dict) \
+                    or output_namespace.get("identity") != namespace.identity \
+                    or output_namespace.get("record") != namespace.record:
+                return False
+            artifacts = result.get("artifacts")
+            return isinstance(artifacts, list) and bool(artifacts) and all(
+                isinstance(item, dict)
+                and isinstance(item.get("path"), str)
+                and (common.REPO_ROOT / item["path"]).is_file()
+                and common.sha256_file(common.REPO_ROOT / item["path"]) == item.get("sha256")
+                for item in artifacts
+            )
     except (OSError, ValueError, TypeError):
         return False
 

@@ -5,12 +5,15 @@ import secrets
 import shutil
 import argparse
 import uuid
+import json
 from pathlib import Path
+from typing import TYPE_CHECKING, Any
 
 from capture import DIAGNOSTIC_NO_PASS_OUTCOMES, capture_evidence
 import common
 import config
 import build
+import build_output
 import image as image_builder
 import integration_manifest
 import integration_runner
@@ -18,6 +21,10 @@ import production_runner
 import host_tests
 import catalog
 import conditions
+
+if TYPE_CHECKING:
+    import prepared_input
+    import prepare_transaction
 
 
 DEBUG_ENV_KEYS = (
@@ -31,6 +38,49 @@ DEBUG_ENV_KEYS = (
     "ZERO_PRODUCTION_ADAPTER_REGRESSION", "ZERO_PRODUCTION_REQUIRE_DMAR_TOPOLOGY",
     "ZERO_PRODUCTION_REQUIRE_VTD_DENY_ALL", "ZERO_PRODUCTION_EXPECT",
 )
+
+AUTO_PREPARE_PROFILES = {
+    "qemu-integration-auto-prepare": ("ensure", "allow-https"),
+    "qemu-integration-auto-prepare-offline": ("reuse", "deny"),
+}
+
+
+class PrepareResultPublicationError(RuntimeError):
+    pass
+
+
+class AutoPrepareHandoffError(RuntimeError):
+    def __init__(
+        self,
+        result: prepare_transaction.PrepareResult,
+        message: str = "Auto Prepare handoff failed after durable result publication",
+    ) -> None:
+        super().__init__(message)
+        self.result = result
+
+
+class _AutoPreparedInputOwner:
+    def __init__(self) -> None:
+        self._prepared: prepared_input.PreparedInput | None = None
+
+    def adopt(self, prepared: prepared_input.PreparedInput) -> None:
+        if self._prepared is not None:
+            raise RuntimeError("Auto Prepare input ownership is already established")
+        self._prepared = prepared
+
+    def close(self, *, primary_terminal: bool) -> BaseException | None:
+        prepared = self._prepared
+        self._prepared = None
+        if prepared is None:
+            return None
+        try:
+            prepared.close()
+        except BaseException as error:
+            if not primary_terminal:
+                raise
+            return error
+        return None
+
 
 def register_cli_argparser(subcommands) -> None:
     debug_parser = subcommands.add_parser("debug", help="run and preserve a debug profile")
@@ -47,6 +97,12 @@ def register_cli_argparser(subcommands) -> None:
     debug_parser.add_argument("--inject", default=None)
     debug_parser.add_argument("--test-compiler", choices=("gcc", "clang"), default=None)
     debug_parser.add_argument("--test-mode", choices=("debug", "release"), default=None)
+    debug_parser.add_argument(
+        "--network-policy", choices=("allow-https", "deny"), default=None,
+    )
+    debug_parser.add_argument(
+        "--add-source", action="append", default=[], metavar="RESOURCE=LOCATOR",
+    )
     debug_parser.add_argument(
         "--launch-gdb-on-fault", action="store_true",
         help="attach GDB after a failing or panic terminal dump",
@@ -101,6 +157,14 @@ def append_run_overrides(argv: list[str], overrides: dict[str, object]) -> None:
             argv.extend((option, ",".join(value) if isinstance(value, list) else str(value)))
 
 
+def append_prepare_overrides(argv: list[str], argument: argparse.Namespace) -> None:
+    network_policy = getattr(argument, "network_policy", None)
+    if network_policy is not None:
+        argv.extend(("--network-policy", str(network_policy)))
+    for source in getattr(argument, "add_source", []):
+        argv.extend(("--add-source", str(source)))
+
+
 def _run_backend(
     backend: str,
     profile: dict[str, object],
@@ -112,13 +176,16 @@ def _run_backend(
     private_esp: Path,
     efi: Path | None,
     symbols: Path | None,
+    firmware_input: prepared_input.PreparedInput | None = None,
 ) -> common.CommandResult:
     if backend == "integration-qemu":
         if run_spec is None or efi is None or symbols is None:
             raise OSError("integration backend requires a RunSpec, EFI, and symbols artifact")
         return integration_runner.run_internal(
             qemu_path=str(profile["qemu_path"]),
-            ovmf=common.REPO_ROOT / str(profile["ovmf_path"]),
+            ovmf=None if firmware_input is not None
+            else common.REPO_ROOT / str(profile["ovmf_path"]),
+            prepared_firmware=firmware_input,
             source_esp=private_esp,
             efi=efi,
             expected_test_count=int(run_spec["discovered_test_count"]),
@@ -132,7 +199,9 @@ def _run_backend(
             raise OSError("production backend requires an EFI artifact")
         return production_runner.run_internal(
             qemu_path=str(profile["qemu_path"]),
-            ovmf=common.REPO_ROOT / str(profile["ovmf_path"]),
+            ovmf=None if firmware_input is not None
+            else common.REPO_ROOT / str(profile["ovmf_path"]),
+            prepared_firmware=firmware_input,
             efi=efi,
             expected_hash=common.sha256_file(efi),
             profile=str(environment.get("PRODUCTION_INIT_PROFILE", "generic")),
@@ -151,15 +220,319 @@ def _run_backend(
         )
     raise OSError(f"unknown Scaffold debug backend: {backend}")
 
-def run(argument : argparse.Namespace) -> int:
+
+def _resolve_auto_prepare_plan(
+    profile: str, debug_profile: dict[str, object],
+    network_policy_override: str | None = None,
+    add_sources: list[str] | None = None,
+) -> prepare_transaction.ResolvedPreparePlan | None:
+    add_sources = add_sources or []
+    if (network_policy_override is not None or add_sources) \
+            and profile != "qemu-integration-auto-prepare":
+        raise config.ConfigError(
+            f"debug profile {profile} does not accept Prepare overrides"
+        )
+    fixed_policy = AUTO_PREPARE_PROFILES.get(profile)
+    if fixed_policy is None:
+        return None
+    import prepare_transaction
+
+    inputs = debug_profile.get("execution_inputs")
+    firmware = inputs.get("firmware") if isinstance(inputs, dict) else None
+    if not isinstance(firmware, dict) or firmware != {
+        "input_owner": "prepared-resource",
+        "resource": "ovmf",
+        "consumer_role": "qemu-pflash-code",
+    }:
+        raise config.ConfigError(f"debug.{profile} has invalid fixed prepared binding")
+    if (debug_profile.get("prepare_policy"), debug_profile.get("network_policy")) != fixed_policy:
+        raise config.ConfigError(f"debug.{profile} has invalid fixed Prepare policy")
+    resource = config.prepare_resources().get("ovmf")
+    if resource is None:
+        raise config.ConfigError("Prepare resource ovmf is missing")
+    local_sources: list[str] = []
+    for value in add_sources:
+        selected, separator, locator = value.partition("=")
+        if not separator or selected != "ovmf" or not locator:
+            raise config.ConfigError(
+                "--add-source must use ovmf=<project:...|file:///...>"
+            )
+        local_sources.append(locator)
+    network_policy = network_policy_override or fixed_policy[1]
+    return prepare_transaction.resolve_prepare_plan(
+        resource,
+        local_sources,
+        prepare_policy=fixed_policy[0],
+        network_policy=network_policy,
+        consumer=prepare_transaction.ConsumerContext(
+            "auto-debug", profile=profile, slot="firmware", resource="ovmf",
+        ),
+    )
+
+
+def _execute_auto_prepare(
+    plan: prepare_transaction.ResolvedPreparePlan,
+    result_dir: Path,
+) -> tuple[prepare_transaction.PrepareResult, prepared_input.PreparedInput | None]:
+    import prepared_input
+    import prepare_store
+    import prepare_transaction
+
+    store = prepare_store.PrepareStore(common.REPO_ROOT)
+    published_result: prepare_transaction.PrepareResult | None = None
+    try:
+        project_fd = os.open(
+            common.REPO_ROOT,
+            os.O_RDONLY | os.O_DIRECTORY | os.O_CLOEXEC | os.O_NOFOLLOW,
+        )
+    except OSError as error:
+        raise prepare_store.PrepareStoreInvalid(
+            "project root is unavailable before Auto Prepare execution",
+        ) from error
+    try:
+        try:
+            project_metadata = os.fstat(project_fd)
+            if (project_metadata.st_dev, project_metadata.st_ino) != store.repository_anchor:
+                raise prepare_store.PrepareStoreInvalid(
+                    "project root changed before Auto Prepare execution",
+                )
+
+            def publish(
+                resolved: prepare_transaction.ResolvedPreparePlan,
+                result: prepare_transaction.PrepareResult,
+            ) -> None:
+                nonlocal published_result
+                try:
+                    for name, record in (
+                        ("plan.json", resolved.record),
+                        ("result.json", result.record),
+                        ("diagnostics.json", result.diagnostics.record),
+                    ):
+                        _write_prepare_record(
+                            result_dir / name, record, prepare_transaction,
+                        )
+                    read_plan = prepare_transaction.parse_plan_record(
+                        _read_prepare_record(result_dir / "plan.json", prepare_transaction),
+                    )
+                    read_result = prepare_transaction.parse_result_record(
+                        _read_prepare_record(result_dir / "result.json", prepare_transaction),
+                        read_plan,
+                    )
+                    read_diagnostics = prepare_transaction.parse_diagnostics(
+                        _read_prepare_record(
+                            result_dir / "diagnostics.json", prepare_transaction,
+                        ),
+                        read_plan,
+                    )
+                    prepare_transaction.validate_result_diagnostics_pair(
+                        read_result, read_diagnostics, read_plan,
+                    )
+                except BaseException as error:
+                    raise PrepareResultPublicationError(
+                        "Auto Prepare result record publication failed",
+                    ) from error
+                published_result = result
+
+            result = prepare_transaction.execute_prepare_plan(
+                plan, store, project_root_fd=project_fd, result_publisher=publish,
+            )
+        finally:
+            os.close(project_fd)
+    except BaseException as error:
+        if published_result is not None:
+            raise AutoPrepareHandoffError(published_result) from error
+        raise
+    if published_result is not result:
+        if published_result is not None:
+            raise AutoPrepareHandoffError(
+                published_result,
+                "Auto Prepare execution returned a different published result",
+            )
+        raise PrepareResultPublicationError("Auto Prepare result publisher lost the terminal result")
+    if not result.consumer_allowed:
+        return result, None
+
+    resource = store.reuse_resource(plan.resource_spec.name, result.resource_identity)
+    prepared: prepared_input.PreparedInput | None = None
+    try:
+        with resource.lock(exclusive=False):
+            source_fd = resource.open_object_locked()
+            try:
+                prepared = prepared_input.prepare_file_v1(
+                    source_fd, plan.resource_spec.identity,
+                    memfd_name=f"zero-debug-{plan.consumer.profile}-firmware",
+                )
+            finally:
+                try:
+                    os.close(source_fd)
+                except OSError as error:
+                    raise prepare_store.PrepareUnlockError(
+                        "CAS source descriptor close failed",
+                    ) from error
+        if prepared is None:
+            raise prepared_input.PreparedInputError(
+                "Auto Prepare did not create a typed input",
+            )
+        return result, prepared
+    except BaseException as error:
+        if prepared is not None:
+            try:
+                prepared.close()
+            except prepared_input.PreparedInputError:
+                # Preserve the already classified close/unlock terminal.
+                pass
+        raise AutoPrepareHandoffError(result) from error
+
+
+def _write_prepare_record(
+    path: Path,
+    value: object,
+    transaction_module: Any,
+) -> None:
+    encoded = transaction_module.canonical_record_bytes(value)
+    temporary = path.with_name(f".{path.name}.{os.getpid()}.tmp")
+    with temporary.open("wb") as stream:
+        stream.write(encoded)
+        stream.flush()
+        os.fsync(stream.fileno())
+    temporary.replace(path)
+    common.fsync_directory(path.parent)
+
+
+def _read_prepare_record(path: Path, transaction_module: Any) -> object:
+    with path.open("rb") as stream:
+        encoded = stream.read(transaction_module.MAX_RECORD_BYTES + 1)
+    if len(encoded) > transaction_module.MAX_RECORD_BYTES:
+        raise transaction_module.PrepareTransactionError(
+            "Prepare record exceeds 16384 bytes",
+        )
+    return transaction_module.parse_canonical_record(encoded)
+
+
+def _prepared_input_edge(
+    profile: str,
+    plan: prepare_transaction.ResolvedPreparePlan,
+    result: prepare_transaction.PrepareResult,
+    preparation_record_identity: str,
+    capture: dict[str, object] | None,
+) -> dict[str, object] | None:
+    receipt = capture.get("runner_receipt") if isinstance(capture, dict) else None
+    if not isinstance(receipt, dict):
+        return None
+    qemu_argv_identity = receipt.get("qemu_argv_identity")
+    if receipt.get("firmware_owner") != "prepared-resource" \
+            or receipt.get("firmware_identity") != result.resource_identity \
+            or receipt.get("firmware_preparation_identity") != preparation_record_identity \
+            or not isinstance(qemu_argv_identity, str) \
+            or len(qemu_argv_identity) != 64 \
+            or any(character not in "0123456789abcdef" for character in qemu_argv_identity):
+        return None
+    return {
+        "input_owner": "AUTO_DEBUG",
+        "consumer_key": profile,
+        "slot": "firmware",
+        "resource_name": plan.resource_spec.name,
+        "resource_identity": result.resource_identity,
+        "prepare_policy": plan.prepare_policy,
+        "network_policy": plan.network_policy,
+        "prepare_result_identity": result.identity,
+        "preparation_record_identity": preparation_record_identity,
+        "qemu_argv_identity": qemu_argv_identity,
+    }
+
+
+def _firmware_evidence(
+    firmware_input: prepared_input.PreparedInput,
+    capture: dict[str, object] | None,
+) -> dict[str, str] | None:
+    receipt = capture.get("runner_receipt") if isinstance(capture, dict) else None
+    if not isinstance(receipt, dict):
+        return None
+    qemu_identity = receipt.get("qemu_argv_identity")
+    if receipt.get("firmware_owner") != "prepared-resource" \
+            or receipt.get("firmware_identity") != firmware_input.resource_identity.encode() \
+            or receipt.get("firmware_preparation_identity") != firmware_input.record_identity \
+            or not isinstance(qemu_identity, str) \
+            or len(qemu_identity) != 64 \
+            or any(character not in "0123456789abcdef" for character in qemu_identity):
+        return None
+    return {
+        "preparation_record_identity": firmware_input.record_identity,
+        "qemu_argv_identity": qemu_identity,
+    }
+
+
+def run(
+    argument: argparse.Namespace,
+    *,
+    release_firmware: prepared_input.PreparedInput | None = None,
+    release_execution_inputs: dict[str, object] | None = None,
+) -> int:
+    auto_input_owner = _AutoPreparedInputOwner()
+    try:
+        status = _run(
+            argument,
+            release_firmware=release_firmware,
+            release_execution_inputs=release_execution_inputs,
+            auto_input_owner=auto_input_owner,
+        )
+    except BaseException:
+        auto_input_owner.close(primary_terminal=True)
+        raise
+    auto_input_owner.close(primary_terminal=status != 0)
+    return status
+
+
+def _run(
+    argument: argparse.Namespace,
+    *,
+    release_firmware: prepared_input.PreparedInput | None = None,
+    release_execution_inputs: dict[str, object] | None = None,
+    auto_input_owner: _AutoPreparedInputOwner,
+) -> int:
     profile = argument.profile
     output_mode = getattr(argument, "output", "live")
+    argument.firmware_evidence = None
+    if release_firmware is not None:
+        try:
+            import prepared_input
+        except ImportError as error:
+            print(f"debug: prepared input effect module is unavailable: {error}")
+            return 1
+        if not isinstance(release_firmware, prepared_input.PreparedInput):
+            print("debug: Release firmware input is not a PreparedInput")
+            return 1
 
     try:
         debug_profile = config.debug_profile(profile)
     except config.ConfigError as error:
         print(f"debug: {error}")
         return 1
+    if (getattr(argument, "network_policy", None) is not None
+            or getattr(argument, "add_source", [])) \
+            and profile != "qemu-integration-auto-prepare":
+        print(f"debug: profile {profile} does not accept Prepare overrides")
+        return 1
+    if release_firmware is not None:
+        try:
+            bindings = config.prepare_model.validate_execution_inputs(
+                release_execution_inputs, config.prepare_resources(),
+                allow_release_readonly=True,
+            )
+        except config.prepare_model.PrepareModelError as error:
+            print(f"debug: invalid Release execution inputs: {error}")
+            return 1
+        firmware_binding = bindings.get("firmware")
+        if set(bindings) != {"firmware"} or not isinstance(
+            firmware_binding,
+            config.prepare_model.ReleaseReadonlyPreparedResourceInput,
+        ):
+            print("debug: Release execution inputs do not contain the closed firmware slot")
+            return 1
+        debug_profile["execution_inputs"] = {
+            "firmware": dict(vars(firmware_binding)),
+        }
+        debug_profile.pop("ovmf_path", None)
     launch_gdb = bool(getattr(argument, "launch_gdb_on_fault", False))
     if launch_gdb and debug_profile.get("kind") != "integration":
         print("debug: --launch-gdb-on-fault requires an integration profile")
@@ -198,25 +571,11 @@ def run(argument : argparse.Namespace) -> int:
         print("debug: profile has no build dependency")
         return 1
     build_identity = build.identity_for(build_name, compiler, build_mode) if build_name else None
+    build_namespace = build.namespace_for(build_name, compiler, build_mode) if build_name else None
     build_result_path = (
         common.REPO_ROOT / "output" / "scaffold-results" / "build" / build_identity / "result.json"
         if build_identity else None
     )
-    reusable = bool(
-        build_result_path and build_result_path.is_file()
-        and _build_result_is_reusable(build_result_path, build_name, str(build_identity))
-    )
-    if build_name:
-        if build_policy == "reuse" and not reusable:
-            print(f"debug: no reusable BuildResult for {build_name}")
-            return 1
-        if build_policy == "ensure" and not reusable:
-            status = build.run(argparse.Namespace(
-                profile=build_name, cc=compiler, mode=build_mode, f=False, output=output_mode,
-            ))
-            if status != 0:
-                return status
-
     run_id = common.new_run_id("debug")
     result_dir = common.make_result_dir("debug", run_id)
     argument.result_path = result_dir
@@ -226,8 +585,112 @@ def run(argument : argparse.Namespace) -> int:
     if not isinstance(backend, str):
         print("debug: profile backend is missing")
         return 1
+    manifest: dict[str, object] = {
+        "schema": "scaffold.debug.v1",
+        "run_id": run_id,
+        "transaction": "debug",
+        "profile": profile,
+        "build_profile": build_name,
+        "build_policy": build_policy,
+        "status": "RUNNING",
+        "started_at": common.utc_now(),
+        "repository": common.git_identity(),
+    }
+    if profile in AUTO_PREPARE_PROFILES:
+        manifest.update(prepare_terminal=None, prepared_input_edge=None)
+    common.write_json(result_dir / "manifest.json", manifest)
+    try:
+        auto_prepare_plan = _resolve_auto_prepare_plan(
+            profile, debug_profile,
+            getattr(argument, "network_policy", None),
+            getattr(argument, "add_source", []),
+        )
+    except (config.ConfigError, ImportError, ValueError) as error:
+        manifest.update(status="ERROR", finished_at=common.utc_now(), prepare_error=str(error))
+        if profile in AUTO_PREPARE_PROFILES and isinstance(error, ImportError):
+            manifest["prepare_terminal"] = {
+                "kind": "NOT_STARTED",
+                "plan_identity": None,
+                "result_identity": None,
+                "reason": "REJECTED",
+                "cas_postcondition": "UNOBSERVED",
+            }
+        common.write_json(result_dir / "manifest.json", manifest)
+        print(f"debug: {error}")
+        return 1
+    if release_firmware is not None:
+        if debug_profile.get("kind") == "host":
+            print("debug: host profile cannot consume Release firmware")
+            return 1
+        if auto_prepare_plan is not None:
+            print("debug: Release firmware cannot use an Auto Prepare profile")
+            return 1
+    try:
+        reusable = bool(
+            build_result_path and build_result_path.is_file()
+            and build_namespace is not None
+            and _build_result_is_reusable(
+                build_result_path, build_name, str(build_identity), build_namespace,
+            )
+        )
+    except build_output.BuildOutputError as error:
+        if build_policy != "ensure":
+            manifest.update(
+                status="ERROR", finished_at=common.utc_now(),
+                build_output_error=str(error),
+            )
+            common.write_json(result_dir / "manifest.json", manifest)
+            print(f"debug: {error}")
+            common.print_result_path(result_dir)
+            return 1
+        reusable = False
+    if build_name:
+        if build_policy == "reuse" and not reusable:
+            manifest.update(
+                status="ERROR", finished_at=common.utc_now(),
+                build_error=f"no reusable BuildResult for {build_name}",
+            )
+            common.write_json(result_dir / "manifest.json", manifest)
+            print(f"debug: no reusable BuildResult for {build_name}")
+            return 1
+        if build_policy == "ensure" and not reusable:
+            status = build.run(argparse.Namespace(
+                profile=build_name, cc=compiler, mode=build_mode, f=False, output=output_mode,
+            ))
+            if status != 0:
+                manifest.update(
+                    status="ERROR", finished_at=common.utc_now(), build_exit_code=status,
+                )
+                common.write_json(result_dir / "manifest.json", manifest)
+                return status
+
     command: list[str] = []
     private_esp = result_dir / "esp"
+    build_result = None
+    if build_result_path is not None and build_namespace is not None:
+        required_roles = (
+            ("runtime-payload", "efi", "symbols")
+            if debug_profile.get("kind") == "integration"
+            else ("efi", "symbols")
+        )
+        try:
+            build_result = build_output.snapshot_build_result(
+                build_namespace,
+                build_result_path,
+                profile=build_name,
+                build_identity=str(build_identity),
+                required_roles=required_roles,
+                snapshot_root=result_dir / "build-inputs",
+            )
+        except build_output.BuildOutputError as error:
+            manifest.update(
+                status="ERROR", finished_at=common.utc_now(),
+                build_output_error=str(error),
+            )
+            common.write_json(result_dir / "manifest.json", manifest)
+            print(f"debug: {error}")
+            common.print_result_path(result_dir)
+            return 1
     environment = common.controlled_environment()
     if build_identity is not None:
         environment["SCAFFOLD_BUILD_IDENTITY"] = build_identity
@@ -268,7 +731,7 @@ def run(argument : argparse.Namespace) -> int:
         if build_result_path is None or not build_result_path.is_file():
             print("debug: integration staging requires a matching BuildResult")
             return 1
-        build_result = json_load(build_result_path)
+        assert isinstance(build_result, dict)
         build_catalog = build_result.get("test_catalog")
         catalog_profile = str(run_spec["test_profile"])
         if not isinstance(build_catalog, dict) or catalog_profile not in build_catalog:
@@ -304,19 +767,26 @@ def run(argument : argparse.Namespace) -> int:
         except (OSError, ValueError) as error:
             print(f"debug: RunSpec manifest preparation failed: {error}")
             return 1
-        ovmf_path = str(debug_profile["ovmf_path"])
-        ovmf = common.REPO_ROOT / ovmf_path
-        if not ovmf.is_file():
-            print(f"debug: OVMF artifact is missing: {ovmf_path}")
-            return 1
         artifact_set = [
             {"role": artifact["role"], "sha256": artifact["sha256"], "bytes": artifact["bytes"]}
             for artifact in build_result["artifacts"]
         ]
-        artifact_set.extend((
-            dict(common.file_identity(prepare_manifest), role="runtime-manifest"),
-            dict(common.file_identity(ovmf), role="ovmf"),
-        ))
+        artifact_set.append(dict(common.file_identity(prepare_manifest), role="runtime-manifest"))
+        if auto_prepare_plan is None and release_firmware is None:
+            ovmf_path = str(debug_profile["ovmf_path"])
+            ovmf = common.REPO_ROOT / ovmf_path
+            if not ovmf.is_file():
+                print(f"debug: OVMF artifact is missing: {ovmf_path}")
+                return 1
+            artifact_set.append(dict(common.file_identity(ovmf), role="ovmf"))
+        else:
+            resource_identity = auto_prepare_plan.resource_spec.identity \
+                if auto_prepare_plan is not None else release_firmware.resource_identity
+            artifact_set.append({
+                "role": "ovmf",
+                "sha256": resource_identity.sha256,
+                "bytes": resource_identity.size,
+            })
         image_result_argument = getattr(argument, "image_result", None)
         if image_result_argument is not None:
             image_result_path = image_result_argument if image_result_argument.is_absolute() \
@@ -350,17 +820,18 @@ def run(argument : argparse.Namespace) -> int:
         if build_result_path is None or not build_result_path.is_file():
             print("debug: production staging requires a matching BuildResult")
             return 1
-        build_result = json_load(build_result_path)
+        assert isinstance(build_result, dict)
         efi = _artifact_path(build_result, "efi")
         symbols = _artifact_path(build_result, "symbols")
         if efi is None or symbols is None:
             print("debug: BuildResult lacks required production artifact roles")
             return 1
-        ovmf_path = str(debug_profile["ovmf_path"])
-        ovmf = common.REPO_ROOT / ovmf_path
-        if not ovmf.is_file():
-            print(f"debug: OVMF artifact is missing: {ovmf_path}")
-            return 1
+        if release_firmware is None:
+            ovmf_path = str(debug_profile["ovmf_path"])
+            ovmf = common.REPO_ROOT / ovmf_path
+            if not ovmf.is_file():
+                print(f"debug: OVMF artifact is missing: {ovmf_path}")
+                return 1
         command = ["internal", backend]
         environment["ZERO_SYMBOL_PATH"] = str(symbols)
         artifact_set = [
@@ -369,6 +840,148 @@ def run(argument : argparse.Namespace) -> int:
         ]
         environment["SCAFFOLD_ARTIFACT_SET_IDENTITY"] = common.value_identity(
             sorted(artifact_set, key=lambda item: str(item["role"])))
+    firmware_input = release_firmware
+    preparation_record_identity: str | None = None
+    prepare_result: prepare_transaction.PrepareResult | None = None
+    if auto_prepare_plan is not None:
+        try:
+            import prepared_input
+            import prepare_store
+            import prepare_transaction
+        except ImportError as error:
+            manifest.update(
+                status="ERROR", finished_at=common.utc_now(), prepare_error=str(error),
+                prepare_terminal={
+                    "kind": "NOT_STARTED",
+                    "plan_identity": auto_prepare_plan.identity,
+                    "result_identity": None,
+                    "reason": "REJECTED",
+                    "cas_postcondition": "UNOBSERVED",
+                },
+            )
+            common.write_json(result_dir / "manifest.json", manifest)
+            print(f"debug: Auto Prepare effect modules are unavailable: {error}")
+            return 1
+        try:
+            prepare_result, firmware_input = _execute_auto_prepare(auto_prepare_plan, result_dir)
+            if firmware_input is not None:
+                try:
+                    auto_input_owner.adopt(firmware_input)
+                except BaseException as error:
+                    try:
+                        firmware_input.close()
+                    except BaseException:
+                        pass
+                    raise AutoPrepareHandoffError(prepare_result) from error
+        except (KeyboardInterrupt, prepare_transaction.PrepareInterrupted) as error:
+            prepare_interrupt = error if isinstance(
+                error, prepare_transaction.PrepareInterrupted,
+            ) else error.__context__
+            reason = prepare_interrupt.reason if isinstance(
+                prepare_interrupt, prepare_transaction.PrepareInterrupted,
+            ) else "HOST_TERMINATION" if isinstance(
+                error, common.HostTerminationInterrupt,
+            ) else "USER_INTERRUPT"
+            manifest.update(
+                status="INTERRUPTED", finished_at=common.utc_now(),
+                initial_signal="host-signal", prepare_error=str(error),
+                prepare_terminal=_auto_prepare_terminal(
+                    "INTERRUPTED", auto_prepare_plan, reason,
+                    "REVALIDATION_REQUIRED",
+                ),
+            )
+            common.write_json(result_dir / "manifest.json", manifest)
+            print("debug: Auto Prepare interrupted")
+            common.print_result_path(result_dir)
+            return 130
+        except AutoPrepareHandoffError as error:
+            prepare_result = error.result
+            cause = error.__cause__ or error
+            manifest.update(
+                status="ERROR", finished_at=common.utc_now(),
+                prepare_terminal={
+                    "kind": "RESULT",
+                    "plan_identity": auto_prepare_plan.identity,
+                    "result_identity": prepare_result.identity,
+                    "reason": None,
+                    "cas_postcondition": prepare_result.cas_postcondition,
+                },
+                prepare_handoff_error={
+                    "type": type(cause).__name__,
+                    "message": str(cause),
+                },
+            )
+            common.write_json(result_dir / "manifest.json", manifest)
+            print(f"debug: Auto Prepare handoff failed: {cause}")
+            common.print_result_path(result_dir)
+            return 1
+        except prepare_store.PrepareStoreInitError as error:
+            return _finish_auto_prepare_error(
+                manifest, result_dir, auto_prepare_plan, error,
+                "NOT_STARTED", "STORE_INIT_FAILED", "UNOBSERVED",
+            )
+        except prepare_store.PrepareLockUnavailable as error:
+            return _finish_auto_prepare_error(
+                manifest, result_dir, auto_prepare_plan, error,
+                "NOT_STARTED", "LOCK_UNAVAILABLE", "UNOBSERVED",
+            )
+        except prepare_store.PrepareStoreInvalid as error:
+            return _finish_auto_prepare_error(
+                manifest, result_dir, auto_prepare_plan, error,
+                "NOT_STARTED", "STORE_INVALID", "UNOBSERVED",
+            )
+        except PrepareResultPublicationError as error:
+            return _finish_auto_prepare_error(
+                manifest, result_dir, auto_prepare_plan, error,
+                "RESULT_ERROR", "RESULT_PUBLICATION_FAILED",
+                "REVALIDATION_REQUIRED",
+            )
+        except prepare_store.PrepareStagingCleanupError as error:
+            return _finish_auto_prepare_error(
+                manifest, result_dir, auto_prepare_plan, error,
+                "RESULT_ERROR", "STAGING_CLEANUP_FAILED",
+                "REVALIDATION_REQUIRED",
+            )
+        except prepare_transaction.PrepareInterruptQuiesceError as error:
+            return _finish_auto_prepare_error(
+                manifest, result_dir, auto_prepare_plan, error,
+                "RESULT_ERROR", "INTERRUPT_QUIESCE_FAILED",
+                "REVALIDATION_REQUIRED",
+            )
+        except prepare_store.PrepareUnlockError as error:
+            return _finish_auto_prepare_error(
+                manifest, result_dir, auto_prepare_plan, error,
+                "RESULT_ERROR", "UNLOCK_FAILED", "REVALIDATION_REQUIRED",
+            )
+        except (OSError, RuntimeError, prepare_store.PrepareStoreError,
+                prepare_transaction.PrepareTransactionError,
+                prepared_input.PreparedInputError) as error:
+            manifest.update(
+                status="ERROR", finished_at=common.utc_now(), prepare_error=str(error),
+            )
+            common.write_json(result_dir / "manifest.json", manifest)
+            print(f"debug: Auto Prepare failed without a closed terminal: {error}")
+            common.print_result_path(result_dir)
+            return 1
+        manifest["prepare_terminal"] = {
+            "kind": "RESULT",
+            "plan_identity": auto_prepare_plan.identity,
+            "result_identity": prepare_result.identity,
+            "reason": None,
+            "cas_postcondition": prepare_result.cas_postcondition,
+        }
+        common.write_json(result_dir / "manifest.json", manifest)
+        if firmware_input is None:
+            manifest.update(
+                status="ERROR", finished_at=common.utc_now(),
+                prepare_error=f"Auto Prepare ended with {prepare_result.resolution}",
+            )
+            common.write_json(result_dir / "manifest.json", manifest)
+            print(f"debug: Auto Prepare {prepare_result.resolution}")
+            common.print_result_path(result_dir)
+            return 1
+        preparation_record_identity = firmware_input.record_identity
+
     environment["ZERO_QEMU_PRESERVE_DIR"] = str(evidence_dir)
     receipt_dir = result_dir / "runner-receipt"
     environment["ZERO_QEMU_RECEIPT_DIR"] = str(receipt_dir)
@@ -379,6 +992,7 @@ def run(argument : argparse.Namespace) -> int:
         debug_inputs["run_overrides"] = run_overrides
     rerun_argv = ["./scaffold", "debug", profile, "--build-policy", "ensure"]
     append_run_overrides(rerun_argv, run_overrides)
+    append_prepare_overrides(rerun_argv, argument)
     for key, option in (("test_compiler", "--test-compiler"), ("test_mode", "--test-mode")):
         if key in profile_overrides:
             rerun_argv.extend((option, str(profile_overrides[key])))
@@ -387,7 +1001,7 @@ def run(argument : argparse.Namespace) -> int:
         rerun_argv.extend(("--image-result", str(image_result_argument)))
     if launch_gdb:
         rerun_argv.append("--launch-gdb-on-fault")
-    manifest: dict[str, object] = {
+    manifest.update({
         "schema": "scaffold.debug.v1",
         "run_id": run_id,
         "transaction": "debug",
@@ -401,13 +1015,13 @@ def run(argument : argparse.Namespace) -> int:
         "run_overrides_identity": common.value_identity(run_overrides) if run_overrides else None,
         "profile_overrides": profile_overrides,
         "artifact_set_identity": environment.get("SCAFFOLD_ARTIFACT_SET_IDENTITY"),
+        "build_snapshot": build_result.get("build_snapshot")
+        if isinstance(build_result, dict) else None,
         "image_result": environment.get("SCAFFOLD_IMAGE_RESULT"),
         "prepared_manifest": str(prepare_manifest.relative_to(common.REPO_ROOT)) if prepare_manifest else None,
         "launch_gdb_on_fault": launch_gdb,
         "timeout_seconds": debug_profile["timeout_seconds"],
         "status": "RUNNING",
-        "started_at": common.utc_now(),
-        "repository": common.git_identity(),
         "host": common.host_identity()
         if isinstance(run_spec, dict) and run_spec.get("qemu_accel") == "kvm" else None,
         "command": command,
@@ -418,18 +1032,27 @@ def run(argument : argparse.Namespace) -> int:
         if is_integration else None,
         "inputs": debug_inputs,
         "rerun": common.shell_command(rerun_argv),
-    }
+    })
     common.write_json(result_dir / "manifest.json", manifest)
     override_summary = "" if not run_overrides else " overrides=" + ",".join(
         f"{key}={value}" for key, value in run_overrides.items()
     )
     print(f"debug {profile}: starting{override_summary}", flush=True)
+    prepared_input_cleanup_error: BaseException | None = None
     try:
-        command_result = _run_backend(
-            backend, debug_profile, run_spec, command, log_path, output_mode,
-            environment, private_esp, efi if "efi" in locals() else None,
-            symbols if "symbols" in locals() else None,
-        )
+        try:
+            command_result = _run_backend(
+                backend, debug_profile, run_spec, command, log_path, output_mode,
+                environment, private_esp, efi if "efi" in locals() else None,
+                symbols if "symbols" in locals() else None, firmware_input,
+            )
+        except BaseException:
+            auto_input_owner.close(primary_terminal=True)
+            raise
+        else:
+            prepared_input_cleanup_error = auto_input_owner.close(
+                primary_terminal=True,
+            )
     except KeyboardInterrupt:
         capture = _finalize_evidence(
             evidence_dir, result_dir, run_id, profile, 130, receipt_dir=receipt_dir,
@@ -447,7 +1070,7 @@ def run(argument : argparse.Namespace) -> int:
         print("debug: interrupted; preservation result recorded")
         common.print_result_path(result_dir)
         return 130
-    except OSError as error:
+    except (OSError, RuntimeError) as error:
         manifest.update(status="ERROR", finished_at=common.utc_now(), launch_error=str(error))
         common.write_json(result_dir / "manifest.json", manifest)
         launch_target = command[0] if command else backend
@@ -471,10 +1094,25 @@ def run(argument : argparse.Namespace) -> int:
             analysis_error=f"{type(error).__name__}: {error}",
             evidence_preserved=(evidence_dir / "preservation-complete").is_file(),
         )
+        if prepared_input_cleanup_error is not None:
+            manifest["prepared_input_cleanup_error"] = {
+                "type": type(prepared_input_cleanup_error).__name__,
+                "message": str(prepared_input_cleanup_error),
+            }
         common.write_json(result_dir / "manifest.json", manifest)
         print(f"debug: evidence analysis failed: {error}")
         common.print_result_path(result_dir)
         return 1
+    auto_edge = None
+    if release_firmware is not None:
+        argument.firmware_evidence = _firmware_evidence(release_firmware, capture)
+    if auto_prepare_plan is not None and prepare_result is not None \
+            and preparation_record_identity is not None:
+        auto_edge = _prepared_input_edge(
+            profile, auto_prepare_plan, prepare_result,
+            preparation_record_identity, capture,
+        )
+        manifest["prepared_input_edge"] = auto_edge
     try:
         condition_results = conditions.evaluate(
             debug_profile.get("conditions"),
@@ -497,11 +1135,14 @@ def run(argument : argparse.Namespace) -> int:
     preserved = (evidence_dir / "preservation-complete").is_file()
     runner_timed_out = bool(capture and capture["runner_timed_out"])
     diagnostic_tainted = _diagnostic_tainted(capture)
-    identity_error = command_result.exit_code == 0 and capture is None and not is_host
+    identity_error = command_result.exit_code == 0 and not is_host and (
+        capture is None or (auto_prepare_plan is not None and auto_edge is None)
+    )
     condition_error = any(item["status"] in ("ERROR", "SKIP") and item.get("required", True) for item in condition_results)
     condition_failure = any(item["status"] == "FAIL" for item in condition_results)
     status = (
-        "ERROR" if identity_error
+        "ERROR" if prepared_input_cleanup_error is not None
+        or identity_error
         or condition_error
         else "TIMEOUT" if command_result.timed_out or runner_timed_out
         else "FAIL" if condition_failure or diagnostic_tainted
@@ -517,7 +1158,11 @@ def run(argument : argparse.Namespace) -> int:
         runner_timed_out=runner_timed_out,
         evidence_preserved=preserved,
         receipt_preserved=capture is not None,
-        identity_error="runner receipt unavailable" if identity_error else None,
+        identity_error=(
+            "prepared input launch edge unavailable"
+            if identity_error and auto_prepare_plan is not None
+            else "runner receipt unavailable" if identity_error else None
+        ),
         capture=capture,
         conditions=condition_results,
         initial_signal=(
@@ -527,6 +1172,11 @@ def run(argument : argparse.Namespace) -> int:
             else "runner-failure"
         ),
     )
+    if prepared_input_cleanup_error is not None:
+        manifest["prepared_input_cleanup_error"] = {
+            "type": type(prepared_input_cleanup_error).__name__,
+            "message": str(prepared_input_cleanup_error),
+        }
     common.write_json(result_dir / "manifest.json", manifest)
     if not preserved and private_esp.is_dir():
         shutil.rmtree(private_esp)
@@ -543,34 +1193,78 @@ def run(argument : argparse.Namespace) -> int:
     return 0 if status == "PASS" else 1
 
 
-def _build_result_is_reusable(path: Path, profile: str, identity: str) -> bool:
+def _auto_prepare_terminal(
+    kind: str,
+    plan: prepare_transaction.ResolvedPreparePlan,
+    reason: str,
+    postcondition: str,
+) -> dict[str, object]:
+    return {
+        "kind": kind,
+        "plan_identity": plan.identity,
+        "result_identity": None,
+        "reason": reason,
+        "cas_postcondition": postcondition,
+    }
+
+
+def _finish_auto_prepare_error(
+    manifest: dict[str, object],
+    result_dir: Path,
+    plan: prepare_transaction.ResolvedPreparePlan,
+    error: BaseException,
+    kind: str,
+    reason: str,
+    postcondition: str,
+) -> int:
+    manifest.update(
+        status="ERROR", finished_at=common.utc_now(), prepare_error=str(error),
+        prepare_terminal=_auto_prepare_terminal(kind, plan, reason, postcondition),
+    )
+    common.write_json(result_dir / "manifest.json", manifest)
+    print(f"debug: Auto Prepare failed: {error}")
+    common.print_result_path(result_dir)
+    return 1
+
+
+def _build_result_is_reusable(
+    path: Path,
+    profile: str,
+    identity: str,
+    namespace: build_output.BuildOutputNamespace,
+) -> bool:
     try:
-        import json
-        result = json_load(path)
-        if result.get("status") != "PASS" or result.get("profile") != profile or result.get("build_identity") != identity:
-            return False
-        if result.get("profile_identity") != config.profile_identity("build", profile):
-            return False
-        inputs = result.get("inputs")
-        if not isinstance(inputs, dict):
-            return False
-        repository = result.get("repository")
-        if not isinstance(repository, dict):
-            return False
-        current = common.git_identity()
-        if repository.get("commit") != current.get("commit") \
-                or repository.get("content_identity") != current.get("content_identity"):
-            return False
-        artifacts = result.get("artifacts")
-        if not isinstance(artifacts, list) or not artifacts:
-            return False
-        return all(
-            isinstance(item, dict)
-            and isinstance(item.get("path"), str)
-            and (common.REPO_ROOT / item["path"]).is_file()
-            and common.file_identity(common.REPO_ROOT / item["path"])["sha256"] == item.get("sha256")
-            for item in artifacts
-        )
+        with build_output.namespace_lock(namespace, exclusive=False):
+            result = json_load(path)
+            if result.get("status") != "PASS" or result.get("profile") != profile or result.get("build_identity") != identity:
+                return False
+            if result.get("profile_identity") != config.profile_identity("build", profile):
+                return False
+            output_namespace = result.get("build_output_namespace")
+            if not isinstance(output_namespace, dict) \
+                    or output_namespace.get("identity") != namespace.identity \
+                    or output_namespace.get("record") != namespace.record:
+                return False
+            inputs = result.get("inputs")
+            if not isinstance(inputs, dict):
+                return False
+            repository = result.get("repository")
+            if not isinstance(repository, dict):
+                return False
+            current = common.git_identity()
+            if repository.get("commit") != current.get("commit") \
+                    or repository.get("content_identity") != current.get("content_identity"):
+                return False
+            artifacts = result.get("artifacts")
+            if not isinstance(artifacts, list) or not artifacts:
+                return False
+            return all(
+                isinstance(item, dict)
+                and isinstance(item.get("path"), str)
+                and (common.REPO_ROOT / item["path"]).is_file()
+                and common.file_identity(common.REPO_ROOT / item["path"])["sha256"] == item.get("sha256")
+                for item in artifacts
+            )
     except (OSError, ValueError, TypeError, KeyError):
         return False
 

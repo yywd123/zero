@@ -2,11 +2,16 @@ from __future__ import annotations
 
 import argparse
 import itertools
+from collections.abc import Callable
 from pathlib import Path
+from typing import TYPE_CHECKING
 
 import common
 import config
 import debug
+
+if TYPE_CHECKING:
+    import prepared_input
 
 
 def register_cli_argparser(subcommands) -> None:
@@ -114,7 +119,17 @@ def _override_namespace(overrides: dict[str, object], output: str) -> argparse.N
     return argparse.Namespace(**values)
 
 
-def run(argument: argparse.Namespace) -> int:
+def consumer_key(prefix: str, index: int, overrides: dict[str, object]) -> str:
+    return f"{prefix}/instance-{index:04d}-{common.value_identity(overrides)[:16]}"
+
+
+def run(
+    argument: argparse.Namespace,
+    *,
+    release_firmware_factory: Callable[[str], prepared_input.PreparedInput] | None = None,
+    release_consumer_prefix: str | None = None,
+    release_execution_inputs: dict[str, object] | None = None,
+) -> int:
     try:
         matrix = config.matrix_profile(argument.profile)
         instances = _instances(matrix, list(getattr(argument, "filter", [])))
@@ -125,12 +140,43 @@ def run(argument: argparse.Namespace) -> int:
     failure_policy = "continue" if getattr(argument, "continue_on_error", False) \
         else str(matrix["failure_policy"])
     results: list[dict[str, object]] = []
+    argument.instance_results = results
     overall = 0
     for index, overrides in enumerate(instances, start=1):
         print(f"matrix {argument.profile}: instance {index}/{len(instances)} {overrides}", flush=True)
         namespace = _override_namespace(overrides, str(argument.output))
         namespace.profile = profile
-        status = debug.run(namespace)
+        key = consumer_key(
+            release_consumer_prefix or str(argument.profile), index, overrides,
+        )
+        firmware = None
+        error = None
+        primary_interrupt: KeyboardInterrupt | None = None
+        try:
+            if release_firmware_factory is not None:
+                firmware = release_firmware_factory(key)
+            status = debug.run(
+                namespace, release_firmware=firmware,
+                release_execution_inputs=release_execution_inputs,
+            )
+        except KeyboardInterrupt as failure:
+            status = 1
+            error = "INTERRUPTED"
+            primary_interrupt = failure
+        except (OSError, RuntimeError) as failure:
+            status = 1
+            error = str(failure)
+        if firmware is not None:
+            try:
+                firmware.close()
+            except KeyboardInterrupt as failure:
+                if primary_interrupt is None:
+                    primary_interrupt = failure
+                    error = "INTERRUPTED"
+                status = 1
+            except (OSError, RuntimeError):
+                status = 1
+                error = "HANDOFF_ERROR"
         result_path = getattr(namespace, "result_path", None)
         result_manifest = None
         if isinstance(result_path, Path):
@@ -141,7 +187,16 @@ def run(argument: argparse.Namespace) -> int:
             "status": "PASS" if status == 0 else "FAIL",
             "result": result_manifest,
         }
+        if release_firmware_factory is not None:
+            item.update(
+                consumer_key=key,
+                firmware_evidence=getattr(namespace, "firmware_evidence", None),
+            )
+        if error is not None:
+            item["error"] = error
         results.append(item)
+        if primary_interrupt is not None:
+            raise primary_interrupt
         if status != 0:
             overall = 1
             if failure_policy == "fail-fast":
