@@ -38,7 +38,7 @@ versioned panic/exception/IST、bounded stack、stop及ring section。
 成为 owner，向其他 CPU 定向发送 NMI；等待目标只统计已经发布 `CPU_DIAG_READY` 的 AP，
 远端在NMI/IST入口通过per-CPU CAS至多发布一次ACK，随后只执行`cli; hlt`。owner仅作固定
 上界等待，不取普通锁、不依赖clocksource，也不会因缺失ACK永久挂起；完成stop并重新初始化
-COM1后，缺失ACK输出`fatal-stop incomplete`，否则输出唯一`fatal-stop complete`。
+COM1后，缺失ACK输出`terminal-stop incomplete`，否则输出唯一`terminal-stop complete`。
 
 每个CPU必须在ACK/election前保存one-shot crash slot，`cpus.v1`按APIC ID导出最多256个CPU的完整committed
 context并保留missing/active降级证据。panic与普通kernel exception输出image-relative bounded stack trace，
@@ -50,7 +50,7 @@ Scaffold中具有稳定result identity的fatal-stop Gate必须验证：
 - guest 到达明确的 fatal-stop probe，而不是启动期偶然 panic；
 - QEMU `isa-debug-exit` status 为 panic 对应的 7；
 - owner在退出前收到本次started target snapshot中的全部远端ACK；
-- serial 中不存在 `fatal-stop incomplete`。
+- serial 中不存在 `terminal-stop incomplete`。
 
 Release aggregate必须包含fatal-stop、双模式partial-AP fatal-stop和xAPIC fallback的typed result；精确profile ID和结果只由当前
 ReleaseSpec及其receipt拥有。
@@ -59,7 +59,7 @@ ReleaseSpec及其receipt拥有。
 
 - GCC/Clang与Debug/Release构建、host tests及repository checks必须通过。
 - x2APIC与xAPIC fallback topology都必须验证BSP/AP mode transition、timer、IPI、TLB shootdown和普通integration矩阵。
-- Fatal-stop必须到达受控probe、返回精确terminal status、收到全部started remote CPU ACK，且没有`fatal-stop incomplete`。
+- Fatal-stop必须到达受控probe、返回精确terminal status、收到全部started remote CPU ACK，且没有`terminal-stop incomplete`。
 - Partial-start Gate在x2APIC与xAPIC两种模式都必须覆盖AP已启动/未启动边界。精确轮数、数量和结果只由本次Scaffold result/receipt拥有。
 
 ## 正式发布前仍需完成

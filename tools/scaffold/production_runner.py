@@ -219,10 +219,14 @@ def _validate_com2(data: bytes, profile: str) -> None:
 
 
 def _validate_completion(dump: dict[str, object], profile: str) -> str:
-    reason = dump.get("reason")
-    if not isinstance(reason, dict) or reason.get("reason") != "production-acceptance":
-        observed = reason.get("reason") if isinstance(reason, dict) else "malformed"
-        raise RuntimeError(f"production EFI terminal failure: {observed}")
+    envelope = dump.get("envelope")
+    observed = (
+        envelope.get("kind"), envelope.get("reason")
+    ) if isinstance(envelope, dict) else ("malformed", "malformed")
+    if observed != ("completion", "production-acceptance"):
+        raise RuntimeError(
+            f"production EFI terminal failure: {observed[0]}/{observed[1]}"
+        )
     fields = _section(dump, "zero.dump.production.v1").get("fields")
     if not isinstance(fields, dict) or fields.get("profile") != profile:
         raise RuntimeError("production completion profile mismatch")
@@ -238,10 +242,14 @@ def _validate_failure_dump(dump: dict[str, object], expected: str) -> None:
     only needs to confirm the terminal is an organic fatal so it takes the
     failure control-flow path (quit, write expected-* exit reason).
     """
-    reason = dump.get("reason")
-    if not isinstance(reason, dict) or reason.get("reason") != "panic":
-        observed = reason.get("reason") if isinstance(reason, dict) else "malformed"
-        raise RuntimeError(f"production failure expected panic, observed {observed}")
+    envelope = dump.get("envelope")
+    observed = (
+        envelope.get("kind"), envelope.get("reason")
+    ) if isinstance(envelope, dict) else ("malformed", "malformed")
+    if observed != ("fatal", "panic"):
+        raise RuntimeError(
+            f"production failure expected fatal/panic, observed {observed[0]}/{observed[1]}"
+        )
     sections = dump.get("sections")
     if not isinstance(sections, list) or any(
             isinstance(section, dict)
@@ -255,16 +263,19 @@ def _validate_failure_dump(dump: dict[str, object], expected: str) -> None:
 def _validate_diagnostic_dump(dump: dict[str, object]) -> str:
     """Identify a diagnostic snapshot terminal type for control-flow branching.
 
-    Precise classification fields (kind/entry/origin and the diagnostic.v1
-    section) are declared in the deadline-nmi profile's toml conditions; the
-    runner only needs to confirm the snapshot type so it takes the
-    expected-deadline-nmi control-flow path.
+    The shared decoder has already validated the closed kind/reason/entry/origin
+    combination and unique diagnostic primary section. The runner confirms that
+    typed classification before entering the expected-deadline-nmi path.
     """
-    reason = dump.get("reason")
-    if not isinstance(reason, dict) or reason.get("reason") != "nmi-snapshot":
-        observed = reason.get("reason") if isinstance(reason, dict) else "malformed"
+    envelope = dump.get("envelope")
+    observed = (
+        envelope.get("kind"), envelope.get("reason")
+    ) if isinstance(envelope, dict) else ("malformed", "malformed")
+    if observed != ("diagnostic", "nmi-snapshot"):
         raise RuntimeError(
-            f"production deadline NMI expected diagnostic snapshot, observed {observed}")
+            "production deadline NMI expected diagnostic/nmi-snapshot, "
+            f"observed {observed[0]}/{observed[1]}"
+        )
     sections = dump.get("sections")
     if not isinstance(sections, list) or any(
             isinstance(section, dict)

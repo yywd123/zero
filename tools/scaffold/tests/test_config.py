@@ -58,26 +58,26 @@ class ConfigTests(unittest.TestCase):
                 config.ConfigError, "closed Release firmware input",
             ):
                 config.release_profile("milestone")
-    def test_fatal_dump_condition_uses_match_policy_and_data(self) -> None:
+    def test_terminal_dump_condition_uses_match_policy_and_data(self) -> None:
         conditions = config._validate_conditions("example", {
             "panic": {
-                "source": "fatal.dump",
-                "parser": "fatal-dump.v1",
-                "field": "reason.reason",
+                "source": "terminal.dump",
+                "parser": "terminal-dump.v1",
+                "field": "envelope.reason",
                 "match_policy": "equals",
                 "match_data": "panic",
             },
         })
         self.assertEqual(conditions["panic"]["match_data"], "panic")
 
-    def test_fatal_dump_condition_rejects_legacy_equals(self) -> None:
+    def test_terminal_dump_condition_rejects_legacy_equals(self) -> None:
         with self.assertRaises(config.ConfigError):
             config._validate_conditions("example", {
                 "panic": {
-                    "source": "fatal.dump",
-                    "parser": "fatal-dump.v1",
+                    "source": "terminal.dump",
+                    "parser": "terminal-dump.v1",
                     "assert": "reason == panic",
-                    "field": "reason.reason",
+                    "field": "envelope.reason",
                     "equals": "panic",
                 },
             })
@@ -85,7 +85,7 @@ class ConfigTests(unittest.TestCase):
     def test_dump_text_condition_requires_section_and_record(self) -> None:
         conditions = config._validate_conditions("example", {
             "ready": {
-                "source": "fatal.dump",
+                "source": "terminal.dump",
                 "parser": "dump-text.v1",
                 "section": "zero.dump.ring.v1",
                 "record": "zero: production init ready",
@@ -100,7 +100,7 @@ class ConfigTests(unittest.TestCase):
         with self.assertRaises(config.ConfigError):
             config._validate_conditions("example", {
                 "ready": {
-                    "source": "fatal.dump",
+                    "source": "terminal.dump",
                     "parser": "dump-text.v1",
                     "record": "x",
                     "match_policy": "equals",
@@ -111,7 +111,7 @@ class ConfigTests(unittest.TestCase):
     def test_message_record_condition_accepts_typed_filters(self) -> None:
         conditions = config._validate_conditions("example", {
             "memory": {
-                "source": "fatal.dump",
+                "source": "terminal.dump",
                 "parser": "message-record.v1",
                 "message": "BOOT_MEMORY_SUMMARY",
                 "source_id": 1,
@@ -227,6 +227,16 @@ class ConfigTests(unittest.TestCase):
                     "oracle_kind": "fatal-uart-busy",
                     "inject": inject,
                 })
+
+    def test_terminal_parser_requires_terminal_source(self) -> None:
+        with self.assertRaisesRegex(config.ConfigError, "source must be terminal.dump"):
+            config._validate_conditions("test", {
+                "terminal": {
+                    "source": "serial.log", "parser": "terminal-dump.v1",
+                    "field": "envelope.reason", "match_policy": "equals",
+                    "match_data": "panic",
+                },
+            })
 
     def test_debug_run_rejects_unknown_and_removed_injections(self) -> None:
         for injection in ("unknown", "phase4-resource-child-quota"):

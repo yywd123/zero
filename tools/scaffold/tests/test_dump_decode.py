@@ -17,7 +17,7 @@ from dump_decode import (
 def dump(ring: bytes = b"ok\n") -> bytes:
     encoded = ring.hex().encode()
     return (
-        b"zero.dump.envelope.v1 begin reason=panic version_id=test build_triple=test image_base=0000000000000000 build_id=abcd\n"
+        b"zero.dump.envelope.v1 begin kind=fatal reason=panic trigger=guest version_id=test build_triple=test image_base=0000000000000000 build_id=abcd\n"
         b"zero.dump.boot.v1 status=available source=rdseed nonce=00112233445566778899aabbccddeeff\n"
         b"zero.dump.panic.v1 begin\n"
          b"kernel: example\n"
@@ -146,7 +146,7 @@ def catalog_messages_dump(records: list[tuple[int, tuple[int, int, int, int]]]) 
 def production_dump(profile: bytes = b"generic", device_profile: bytes = b"none") -> bytes:
     ring = b"[0.000] zero: production lifecycle verified\n[0.000] zero: production init ready\n"
     return (
-        b"zero.dump.envelope.v1 begin reason=production-acceptance version_id=test "
+        b"zero.dump.envelope.v1 begin kind=completion reason=production-acceptance trigger=guest version_id=test "
         b"build_triple=test image_base=0000000000000000 build_id=abcd\n"
         b"zero.dump.boot.v1 status=available source=rdseed "
         b"nonce=00112233445566778899aabbccddeeff\n"
@@ -163,6 +163,25 @@ def production_dump(profile: bytes = b"generic", device_profile: bytes = b"none"
         + b" copied_bytes=" + f"{len(ring):016x}".encode() + b"\n"
         + ring.hex().encode() + b"\nzero.dump.ring.v1 end\n"
         b"zero.dump.envelope.v1 end\n"
+    )
+
+
+def test_dump(result: str, ring: bytes = b"ok\n") -> bytes:
+    reason = "test-pass" if result == "pass" else "test-fail"
+    primary = (
+        b"zero.dump.test.v1 begin\n"
+        + f"test_result={result}\n".encode()
+        + b"zero.dump.test.v1 end"
+    )
+    return dump(ring).replace(
+        b"kind=fatal reason=panic trigger=guest",
+        f"kind=completion reason={reason} trigger=guest".encode(), 1,
+    ).replace(
+        b"zero.dump.panic.v1 begin\n"
+        b"kernel: example\n"
+        b"caller=[<0000000000001000>] +0x0000000000000100\n"
+        b"zero.dump.panic.v1 end",
+        primary, 1,
     )
 
 
@@ -199,8 +218,9 @@ class DumpDecodeTests(unittest.TestCase):
     def test_decodes_all_sections_and_ring_payload(self) -> None:
         parsed = decode_dump(dump())
         self.assertEqual(parsed["schema"], "zero.dump.v1")
-        self.assertEqual(parsed["reason"], {
-            "reason": "panic", "version_id": "test", "build_triple": "test",
+        self.assertEqual(parsed["envelope"], {
+            "kind": "fatal", "reason": "panic", "trigger": "guest",
+            "version_id": "test", "build_triple": "test",
             "build_id": "abcd",
             "image_base": "0000000000000000",
         })
@@ -225,24 +245,62 @@ class DumpDecodeTests(unittest.TestCase):
         self.assertNotIn("payload_text", json_ring)
 
     def test_decodes_pass_dump_with_generic_schema_namespace(self) -> None:
-        parsed = decode_dump(dump().replace(
-            b"reason=panic", b"reason=test-pass",
-        ).replace(b"zero.dump.panic.v1", b"zero.dump.test.v1"))
+        parsed = decode_dump(test_dump("pass"))
 
-        self.assertEqual(parsed["reason"]["reason"], "test-pass")
+        self.assertEqual(parsed["envelope"]["reason"], "test-pass")
         self.assertEqual(parsed["sections"][1]["schema"], "zero.dump.test.v1")
+        self.assertEqual(parsed["sections"][1]["fields"], {"test_result": "pass"})
+
+    def test_rejects_missing_unknown_or_mismatched_classification(self) -> None:
+        cases = (
+            dump().replace(b"kind=fatal ", b"", 1),
+            dump().replace(b"reason=panic", b"reason=unknown", 1),
+            dump().replace(b"kind=fatal reason=panic", b"kind=completion reason=panic", 1),
+            dump().replace(b"trigger=guest", b"trigger=host", 1),
+        )
+        for malformed in cases:
+            with self.subTest(malformed=malformed.splitlines()[0]), \
+                    self.assertRaises(DumpDecodeError):
+                decode_dump(malformed)
+
+    def test_rejects_test_result_mismatch_or_extra_fields(self) -> None:
+        with self.assertRaisesRegex(DumpDecodeError, "contradicts"):
+            decode_dump(test_dump("pass").replace(
+                b"reason=test-pass", b"reason=test-fail", 1,
+            ))
+        with self.assertRaisesRegex(DumpDecodeError, "test fields"):
+            decode_dump(test_dump("pass").replace(
+                b"test_result=pass", b"test_result=pass extra=value", 1,
+            ))
+
+    def test_rejects_missing_duplicate_or_wrong_primary_section(self) -> None:
+        primary = b"zero.dump.test.v1 begin\ntest_result=pass\nzero.dump.test.v1 end\n"
+        with self.assertRaisesRegex(DumpDecodeError, "exactly one"):
+            decode_dump(test_dump("pass").replace(primary, b"", 1))
+        with self.assertRaisesRegex(DumpDecodeError, "exactly one"):
+            decode_dump(test_dump("pass").replace(primary, primary + primary, 1))
+        with self.assertRaisesRegex(DumpDecodeError, "primary section"):
+            decode_dump(test_dump("pass").replace(
+                b"zero.dump.test.v1", b"zero.dump.panic.v1",
+            ))
+
+    def test_preserves_secondary_sections_for_completion(self) -> None:
+        parsed = decode_dump(test_dump("pass"))
+        schemas = [section["schema"] for section in parsed["sections"]]
+        self.assertIn("zero.dump.stack.v1", schemas)
+        self.assertIn("zero.dump.ring.v1", schemas)
 
     def test_decodes_strict_production_acceptance_completion(self) -> None:
         parsed = decode_dump(production_dump())
-        self.assertEqual(parsed["reason"]["reason"], "production-acceptance")
+        self.assertEqual(parsed["envelope"]["reason"], "production-acceptance")
         self.assertEqual(parsed["sections"][1]["fields"]["profile"], "generic")
 
     def test_decodes_diagnostic_nmi_snapshot(self) -> None:
         parsed = decode_dump(diagnostic_dump())
-        self.assertEqual(parsed["reason"]["reason"], "nmi-snapshot")
-        self.assertEqual(parsed["reason"]["kind"], "diagnostic")
-        self.assertEqual(parsed["reason"]["entry"], "architectural-nmi")
-        self.assertEqual(parsed["reason"]["origin"], "unknown")
+        self.assertEqual(parsed["envelope"]["reason"], "nmi-snapshot")
+        self.assertEqual(parsed["envelope"]["kind"], "diagnostic")
+        self.assertEqual(parsed["envelope"]["entry"], "architectural-nmi")
+        self.assertEqual(parsed["envelope"]["origin"], "unknown")
         diagnostic = next(section for section in parsed["sections"]
                           if section["schema"] == "zero.dump.diagnostic.v1")
         self.assertEqual(diagnostic["fields"]["entry"], "architectural-nmi")
@@ -286,13 +344,14 @@ class DumpDecodeTests(unittest.TestCase):
             b"assertion=ready authority=committed status=pass\n"
             b"zero.dump.production.v1 end\nzero.dump.ring.v1 begin",
         )
-        with self.assertRaisesRegex(DumpDecodeError, "requires production-acceptance"):
+        with self.assertRaisesRegex(DumpDecodeError, "primary section"):
             decode_dump(with_production)
 
     def test_rejects_production_section_reason_or_profile_mismatch(self) -> None:
-        with self.assertRaisesRegex(DumpDecodeError, "requires production-acceptance"):
+        with self.assertRaisesRegex(DumpDecodeError, "primary section"):
             decode_dump(production_dump().replace(
-                b"reason=production-acceptance", b"reason=panic", 1,
+                b"kind=completion reason=production-acceptance trigger=guest",
+                b"kind=fatal reason=panic trigger=guest", 1,
             ))
         with self.assertRaisesRegex(DumpDecodeError, "device profile"):
             decode_dump(production_dump(b"device-acceptance", b"none"))

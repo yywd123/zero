@@ -10,7 +10,7 @@ from unittest import mock
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 
-from dump_decode import decode_dump
+from dump_decode import DumpDecodeError, decode_dump
 import prepared_input
 import production_runner
 from prepare_model import ResourceIdentity
@@ -313,7 +313,7 @@ class ProductionRunnerTests(unittest.TestCase):
         # any organic panic satisfies the control-flow type check; precise
         # panic-text assertions are declared in toml conditions
         _validate_failure_dump(kernel_failure, "init-fail")
-        with self.assertRaisesRegex(RuntimeError, "expected panic"):
+        with self.assertRaisesRegex(RuntimeError, "expected fatal/panic"):
             _validate_failure_dump(decode_dump(production_dump()), "init-fail")
         with self.assertRaisesRegex(RuntimeError, "unsupported production failure"):
             _validate_failure_dump(kernel_failure, "completion")
@@ -323,11 +323,11 @@ class ProductionRunnerTests(unittest.TestCase):
         self.assertIsInstance(ring, str)
 
     def test_diagnostic_oracle_rejects_wrong_classification(self) -> None:
-        with self.assertRaisesRegex(RuntimeError, "diagnostic snapshot"):
+        with self.assertRaisesRegex(RuntimeError, "diagnostic/nmi-snapshot"):
             _validate_diagnostic_dump(decode_dump(dump()))
 
     def test_diagnostic_oracle_rejects_completion_evidence(self) -> None:
-        with self.assertRaisesRegex(RuntimeError, "observed production-acceptance"):
+        with self.assertRaisesRegex(RuntimeError, "observed completion/production-acceptance"):
             _validate_diagnostic_dump(decode_dump(production_dump()))
         completion_like = decode_dump(diagnostic_dump())
         completion_like["sections"] = completion_like["sections"] + [{
@@ -336,16 +336,14 @@ class ProductionRunnerTests(unittest.TestCase):
         with self.assertRaisesRegex(RuntimeError, "completion evidence"):
             _validate_diagnostic_dump(completion_like)
 
-    def test_diagnostic_oracle_classification_is_toml_asserted(self) -> None:
-        # the runner only identifies the snapshot type; precise origin/entry
-        # classification is asserted by the deadline-nmi profile conditions
+    def test_diagnostic_oracle_requires_strict_envelope_classification(self) -> None:
         snapshot = diagnostic_dump().replace(
             b"kind=diagnostic reason=nmi-snapshot entry=architectural-nmi origin=unknown",
             b"kind=diagnostic reason=nmi-snapshot entry=architectural-nmi origin=qmp-injected",
         )
-        ring = _validate_diagnostic_dump(decode_dump(snapshot))
-        self.assertIsInstance(ring, str)
-        with self.assertRaisesRegex(RuntimeError, "expected diagnostic snapshot"):
+        with self.assertRaisesRegex(DumpDecodeError, "origin=unknown"):
+            decode_dump(snapshot)
+        with self.assertRaisesRegex(RuntimeError, "diagnostic/nmi-snapshot"):
             _validate_diagnostic_dump(decode_dump(production_dump()))
 
 

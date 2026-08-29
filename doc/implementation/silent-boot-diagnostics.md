@@ -213,6 +213,18 @@ optional stack、end marker。第一次UART budget耗尽后所有后续write变�
 structured diagnostic record和32个stack frame。每次LSR read都扣减poll budget；byte或poll耗尽会latch failure，
 后续write不再访问UART。Primary顺序为envelope/reason、stop、capture、完整`cpus.v1`，随后才是stack、sidecar和ring。
 
+Host端只接受下列封闭分类，不从自由文本、section名称或debug-exit反推缺失字段：
+
+| `kind` | `reason` | 必需分类字段 | 唯一primary section |
+|---|---|---|---|
+| `completion` | `test-pass`、`test-fail`、`production-acceptance` | `trigger=guest` | 分别为`zero.dump.test.v1`、`zero.dump.test.v1`、`zero.dump.production.v1` |
+| `fatal` | `panic`、`kernel-exception`、`ist` | `trigger=guest` | 分别为`zero.dump.panic.v1`、`zero.dump.exception.v1`、`zero.dump.ist.v1` |
+| `diagnostic` | `nmi-snapshot` | `entry=architectural-nmi origin=unknown` | `zero.dump.diagnostic.v1` |
+
+缺失、未知或错配的`kind/reason`，错误的分类字段，以及缺失、重复或类型不匹配的primary section均拒绝。`zero.dump.test.v1`
+只允许单一`test_result=pass|fail`记录，并必须分别匹配`test-pass|test-fail`；其他secondary section继续保留并独立解码。
+Scaffold配置只注册`source=terminal.dump`、`parser=terminal-dump.v1`，capture使用`kind=terminal_dump`，不接受旧名称。
+
 Integration profile `fatal-uart-busy`在terminal seize时将TX readiness固定为false，必须通过同一2,097,152-poll路径耗尽，
 不能用立即返回的synthetic shortcut替代。成功验收要求guest读取真实poll-budget exhaustion latch，QEMU经独立debug-exit以专用status 9在watchdog前退出，serial中不存在guest diagnostic envelope或PASS；Host必须在清理前保留raw serial哈希与active manifest副本。
 完整envelope且不得包含guest PASS evidence。Host写入`scaffold.uart-transport.v1` receipt，固定声明manifest injection、

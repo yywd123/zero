@@ -28,6 +28,7 @@ def evaluate(
     qemu_smp: int,
 ) -> dict[str, int | str]:
     dump = decode_dump(serial_path.read_bytes())
+    _require_classification(dump, "completion", "test-pass")
     _validate_boot_messages(dump, qemu_smp)
     return evaluate_text(
         _ring_text(dump),
@@ -235,14 +236,26 @@ def _validate_boot_messages(dump: dict[str, object], qemu_smp: int) -> None:
         raise OracleError("guest platform summary does not match x86_64 UEFI boot")
 
 
-def _terminal_reason(dump: dict[str, object]) -> str:
-    reason = dump.get("reason")
-    if not isinstance(reason, dict) or "reason" not in reason:
-        raise OracleError("terminal dump reason is malformed")
-    value = reason.get("reason")
-    if not isinstance(value, str):
-        raise OracleError("terminal dump reason is not text")
-    return value
+def _classification(dump: dict[str, object]) -> tuple[str, str]:
+    envelope = dump.get("envelope")
+    if not isinstance(envelope, dict):
+        raise OracleError("terminal dump envelope is malformed")
+    kind = envelope.get("kind")
+    reason = envelope.get("reason")
+    if not isinstance(kind, str) or not isinstance(reason, str):
+        raise OracleError("terminal dump classification is malformed")
+    return kind, reason
+
+
+def _require_classification(
+    dump: dict[str, object], kind: str, reason: str,
+) -> None:
+    observed = _classification(dump)
+    if observed != (kind, reason):
+        raise OracleError(
+            f"terminal dump classification is {observed[0]}/{observed[1]}, "
+            f"expected {kind}/{reason}"
+        )
 
 
 def evaluate_failure_text(text: str) -> dict[str, int | str]:
@@ -357,7 +370,8 @@ def evaluate_fatal(text: str, qemu_status: int, trigger: str, panic: str,
     try:
         decoded = decode_dump(envelope.encode())
     except DumpDecodeError as error:
-        raise OracleError(f"controlled fatal dump does not decode: {error}") from error
+        raise OracleError(f"controlled terminal dump does not decode: {error}") from error
+    _require_classification(decoded, "fatal", "panic")
     cpu_sections = [section for section in decoded["sections"]
                     if section.get("schema") == "zero.dump.cpus.v1"]
     if len(cpu_sections) != 1 or cpu_sections[0].get("begin_fields", {}).get("status") != "complete":
@@ -411,14 +425,14 @@ def evaluate_fatal(text: str, qemu_status: int, trigger: str, panic: str,
     if len(payload) != copied_bytes * 2:
         raise OracleError("controlled fatal ring payload length does not match metadata")
 
-    if require_ack and "fatal-stop incomplete" in envelope:
+    if require_ack and "terminal-stop incomplete" in envelope:
         raise OracleError("controlled fatal-stop did not stop every target CPU")
     if require_ack:
         if not stop_available or targets == 0 or not complete:
             raise OracleError("controlled fatal-stop did not acknowledge every target CPU")
         if expected_targets is not None and targets != expected_targets:
             raise OracleError("controlled fatal-stop target count does not match profile")
-        if envelope.count("fatal-stop complete:") != 1:
+        if envelope.count("terminal-stop complete:") != 1:
             raise OracleError("controlled fatal-stop completion record is not unique")
 
 
@@ -463,10 +477,10 @@ def main(argv: list[str] | None = None) -> int:
         effective_status = arguments.qemu_status
         if arguments.terminal_policy == "hang-on-fault":
             effective_status = {
-                "test-pass": 1,
-                "test-fail": 3,
-                "panic": 7,
-            }.get(_terminal_reason(dump), arguments.qemu_status)
+                ("completion", "test-pass"): 1,
+                ("completion", "test-fail"): 3,
+                ("fatal", "panic"): 7,
+            }.get(_classification(dump), arguments.qemu_status)
         if _enabled("ZERO_QEMU_EXPECT_FATAL_STOP"):
             trigger = os.environ.get("ZERO_QEMU_FATAL_TRIGGER", "test: triggering fatal-stop probe")
             panic = os.environ.get("ZERO_QEMU_FATAL_PANIC", "panic: test: fatal-stop probe")
@@ -477,8 +491,7 @@ def main(argv: list[str] | None = None) -> int:
             _append_terminal(arguments.terminal, "controlled-fatal-pass", 0)
             return 0
         expected_reason = "test-pass" if effective_status == 1 else "test-fail"
-        if _terminal_reason(dump) != expected_reason:
-            raise OracleError("terminal dump reason does not match debug-exit status")
+        _require_classification(dump, "completion", expected_reason)
         if expected_reason == "test-fail":
             result = evaluate_failure_text(ring_text)
         else:

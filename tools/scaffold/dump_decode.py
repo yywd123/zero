@@ -21,12 +21,18 @@ ENVELOPE_END = "zero.dump.envelope.v1 end"
 SECTION_BEGIN = re.compile(r"^(zero\.dump\.[a-z]+\.v1) begin(?: (.*))?$")
 SECTION_END = re.compile(r"^(zero\.dump\.[a-z]+\.v1) end(?: (.*))?$")
 
+TERMINAL_CLASSIFICATIONS = {
+    "completion": {"test-pass", "test-fail", "production-acceptance"},
+    "fatal": {"panic", "kernel-exception", "ist"},
+    "diagnostic": {"nmi-snapshot"},
+}
+
 
 def register_cli_argparser(subcommands) -> None:
     parser = subcommands.add_parser(
-        "decode-dump", help="decode and render a fatal kernel dump"
+        "decode-dump", help="decode and render a terminal kernel dump"
     )
-    parser.add_argument("serial", help="serial log containing a fatal dump, or '-' for stdin")
+    parser.add_argument("serial", help="serial log containing a terminal dump, or '-' for stdin")
     parser.add_argument(
         "--format", choices=("human", "json"), default="human",
         help="output format (default: human)",
@@ -56,17 +62,36 @@ def _read_lines(data: bytes) -> list[str]:
     return [_strip_prefix(line) for line in data.decode("utf-8", errors="replace").splitlines()]
 
 
+def _validate_envelope(fields: dict[str, str]) -> tuple[str, str]:
+    kind = fields.get("kind")
+    reason = fields.get("reason")
+    if kind not in TERMINAL_CLASSIFICATIONS or reason not in TERMINAL_CLASSIFICATIONS[kind]:
+        raise DumpDecodeError("terminal envelope has missing, unknown, or mismatched kind/reason")
+    if kind in ("completion", "fatal"):
+        if fields.get("trigger") != "guest" or "entry" in fields or "origin" in fields:
+            raise DumpDecodeError(
+                f"{kind} terminal envelope requires trigger=guest without diagnostic fields"
+            )
+    elif fields.get("entry") != "architectural-nmi" \
+            or fields.get("origin") != "unknown" or "trigger" in fields:
+        raise DumpDecodeError(
+            "diagnostic terminal envelope requires entry=architectural-nmi origin=unknown"
+        )
+    return kind, reason
+
+
 def decode_dump(data: bytes) -> dict[str, object]:
     lines = _read_lines(data)
     begins = [line for line in lines if line.startswith(ENVELOPE_BEGIN)]
     if len(begins) != 1 or lines.count(ENVELOPE_END) != 1:
-        raise DumpDecodeError("expected exactly one complete fatal envelope")
+        raise DumpDecodeError("expected exactly one complete terminal envelope")
     begin_index = lines.index(begins[0])
     end_index = lines.index(ENVELOPE_END)
     if end_index <= begin_index:
-        raise DumpDecodeError("fatal envelope markers are out of order")
+        raise DumpDecodeError("terminal envelope markers are out of order")
 
-    reason_fields = _scalar_fields(begins[0][len(ENVELOPE_BEGIN):].split())
+    envelope_fields = _scalar_fields(begins[0][len(ENVELOPE_BEGIN):].split())
+    kind, reason = _validate_envelope(envelope_fields)
     sections: list[dict[str, object]] = []
     envelope_records: list[str] = []
     active: dict[str, object] | None = None
@@ -88,7 +113,7 @@ def decode_dump(data: bytes) -> dict[str, object]:
         match = SECTION_BEGIN.match(line)
         if match:
             if active is not None:
-                raise DumpDecodeError("nested fatal dump sections are not valid")
+                raise DumpDecodeError("nested terminal dump sections are not valid")
             active = {
                 "schema": match.group(1),
                 "begin_fields": _scalar_fields((match.group(2) or "").split()),
@@ -99,7 +124,7 @@ def decode_dump(data: bytes) -> dict[str, object]:
         end_match = SECTION_END.match(line)
         if end_match:
             if active is None or active["schema"] != end_match.group(1):
-                raise DumpDecodeError("fatal dump section end does not match begin")
+                raise DumpDecodeError("terminal dump section end does not match begin")
             active["end_fields"] = _scalar_fields((end_match.group(2) or "").split())
             sections.append(active)
             active = None
@@ -114,9 +139,9 @@ def decode_dump(data: bytes) -> dict[str, object]:
         records.append(line)
         index += 1
     if active is not None:
-        raise DumpDecodeError("fatal dump section is missing its end marker")
+        raise DumpDecodeError("terminal dump section is missing its end marker")
     if not sections:
-        raise DumpDecodeError("fatal envelope contains no sections")
+        raise DumpDecodeError("terminal envelope contains no sections")
 
     for section in sections:
         try:
@@ -124,12 +149,12 @@ def decode_dump(data: bytes) -> dict[str, object]:
         except DumpSchemaError as error:
             raise DumpDecodeError(str(error)) from error
     try:
-        validate_sections(sections, reason_fields.get("reason"))
+        validate_sections(sections, kind, reason)
     except DumpSchemaError as error:
         raise DumpDecodeError(str(error)) from error
     return {
         "schema": "zero.dump.v1",
-        "reason": reason_fields,
+        "envelope": envelope_fields,
         "records": envelope_records,
         "sections": sections,
     }
@@ -154,11 +179,11 @@ def _format_record(record: str) -> list[str]:
 
 
 def format_dump(dump: dict[str, object]) -> str:
-    lines = ["Fatal Kernel Dump", "=================", ""]
-    reason = dump["reason"]
-    assert isinstance(reason, dict)
+    lines = ["Terminal Kernel Dump", "====================", ""]
+    envelope = dump["envelope"]
+    assert isinstance(envelope, dict)
     lines.append("Envelope")
-    for key, value in reason.items():
+    for key, value in envelope.items():
         lines.append(f"  {key}: {value}")
     records = dump.get("records")
     if isinstance(records, list):
@@ -236,10 +261,10 @@ def symbol_build_id(symbols: Path) -> str:
 
 
 def verify_symbol_file(dump: dict[str, object], symbols: Path) -> str:
-    reason = dump.get("reason")
+    reason = dump.get("envelope")
     expected = reason.get("build_id") if isinstance(reason, dict) else None
     if not isinstance(expected, str) or not re.fullmatch(r"[0-9a-fA-F]+", expected):
-        raise DumpDecodeError("fatal envelope has no valid build-id")
+        raise DumpDecodeError("terminal envelope has no valid build-id")
     actual = symbol_build_id(symbols)
     if actual != expected.lower():
         raise DumpDecodeError(
@@ -282,7 +307,7 @@ def _symbol_offsets(dump: dict[str, object]) -> tuple[list[str], list[str]]:
 def _resolve_symbols(
         dump: dict[str, object], symbols: Path | None,
         ) -> tuple[Path | None, dict[str, str]]:
-    reason = dump.get("reason")
+    reason = dump.get("envelope")
     expected_build_id = reason.get("build_id") if isinstance(reason, dict) else None
     if symbols is None:
         candidates = sorted(Path("output").glob("**/libzero.so"),
@@ -396,7 +421,7 @@ def dump_json_value(dump: dict[str, object]) -> dict[str, object]:
 def filter_dump(dump: dict[str, object], includes: list[str], excludes: list[str]) -> dict[str, object]:
     sections = dump.get("sections")
     if not isinstance(sections, list):
-        raise DumpDecodeError("fatal dump sections are malformed")
+        raise DumpDecodeError("terminal dump sections are malformed")
 
     def matches(schema: object, patterns: list[str]) -> bool:
         return isinstance(schema, str) and any(fnmatch.fnmatchcase(schema, pattern) for pattern in patterns)

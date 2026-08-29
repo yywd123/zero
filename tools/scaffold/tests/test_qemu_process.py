@@ -299,30 +299,65 @@ class QemuProcessTests(unittest.TestCase):
         with tempfile.TemporaryDirectory() as directory:
             serial = Path(directory) / "serial.log"
             serial.write_text(
-                "zero.dump.envelope.v1 begin reason=test-pass image_base=0000000001000000\n"
+                "zero.dump.envelope.v1 begin kind=completion reason=test-pass trigger=guest image_base=0000000001000000\n"
+                "zero.dump.boot.v1 status=unavailable source=none nonce=unavailable\n"
+                "zero.dump.test.v1 begin\n"
+                "test_result=pass\n"
+                "zero.dump.test.v1 end\n"
                 "zero.dump.envelope.v1 end\n",
                 encoding="ascii",
             )
             self.assertEqual(
                 qemu_process._complete_envelope(serial),
-                (True, 0x1000000, "test-pass"),
+                (True, 0x1000000, "completion", "test-pass"),
             )
+
+    def test_gdb_attach_policy_uses_typed_classification(self) -> None:
+        for reason in ("panic", "kernel-exception", "ist"):
+            self.assertTrue(qemu_process._gdb_attachable("fatal", reason))
+        self.assertTrue(qemu_process._gdb_attachable("completion", "test-fail"))
+        self.assertFalse(qemu_process._gdb_attachable("completion", "test-pass"))
+        self.assertFalse(qemu_process._gdb_attachable(
+            "completion", "production-acceptance",
+        ))
+        self.assertFalse(qemu_process._gdb_attachable("diagnostic", "nmi-snapshot"))
 
     def test_incomplete_envelope_is_not_attachable(self) -> None:
         with tempfile.TemporaryDirectory() as directory:
             serial = Path(directory) / "serial.log"
             serial.write_text(
-                "zero.dump.envelope.v1 begin reason=panic image_base=0\n",
+                "zero.dump.envelope.v1 begin kind=fatal reason=panic trigger=guest image_base=0\n",
                 encoding="ascii",
             )
-            self.assertEqual(qemu_process._complete_envelope(serial), (False, None, None))
+            self.assertEqual(qemu_process._complete_envelope(serial), (False, None, None, None))
+
+    def test_mismatched_primary_section_is_not_attachable(self) -> None:
+        with tempfile.TemporaryDirectory() as directory:
+            serial = Path(directory) / "serial.log"
+            serial.write_text(
+                "zero.dump.envelope.v1 begin kind=completion reason=test-fail trigger=guest image_base=1000000\n"
+                "zero.dump.boot.v1 status=unavailable source=none nonce=unavailable\n"
+                "zero.dump.panic.v1 begin\n"
+                "panic: mismatched primary\n"
+                "zero.dump.panic.v1 end\n"
+                "zero.dump.envelope.v1 end\n",
+                encoding="ascii",
+            )
+            self.assertEqual(
+                qemu_process._complete_envelope(serial),
+                (False, None, None, None),
+            )
 
     def test_interactive_skip_finalizes_without_gdb(self) -> None:
         with tempfile.TemporaryDirectory() as directory:
             root = Path(directory)
             serial = root / "serial.log"
             serial.write_text(
-                "zero.dump.envelope.v1 begin reason=test-fail image_base=1000000\n"
+                "zero.dump.envelope.v1 begin kind=completion reason=test-fail trigger=guest image_base=1000000\n"
+                "zero.dump.boot.v1 status=unavailable source=none nonce=unavailable\n"
+                "zero.dump.test.v1 begin\n"
+                "test_result=fail\n"
+                "zero.dump.test.v1 end\n"
                 "zero.dump.envelope.v1 end\n",
                 encoding="ascii",
             )
@@ -349,7 +384,11 @@ class QemuProcessTests(unittest.TestCase):
             root = Path(directory)
             serial = root / "serial.log"
             serial.write_text(
-                "zero.dump.envelope.v1 begin reason=test-pass image_base=1000000\n"
+                "zero.dump.envelope.v1 begin kind=completion reason=test-pass trigger=guest image_base=1000000\n"
+                "zero.dump.boot.v1 status=unavailable source=none nonce=unavailable\n"
+                "zero.dump.test.v1 begin\n"
+                "test_result=pass\n"
+                "zero.dump.test.v1 end\n"
                 "zero.dump.envelope.v1 end\n",
                 encoding="ascii",
             )
@@ -366,6 +405,102 @@ class QemuProcessTests(unittest.TestCase):
                 ), [sys.executable, "-c", "raise SystemExit(0)"])
             self.assertEqual(status, 0)
             run_gdb.assert_not_called()
+
+    def test_pass_envelope_does_not_bypass_interactive_timeout(self) -> None:
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            serial = root / "serial.log"
+            serial.write_text(
+                "zero.dump.envelope.v1 begin kind=completion reason=test-pass trigger=guest image_base=1000000\n"
+                "zero.dump.boot.v1 status=unavailable source=none nonce=unavailable\n"
+                "zero.dump.test.v1 begin\n"
+                "test_result=pass\n"
+                "zero.dump.test.v1 end\n"
+                "zero.dump.envelope.v1 end\n",
+                encoding="ascii",
+            )
+            timeout_marker = root / "timeout"
+            with mock.patch("qemu_process._run_gdb") as run_gdb:
+                status = qemu_process._run_interactive(argparse.Namespace(
+                    timeout=0,
+                    qmp=root / "missing-qmp.sock",
+                    timeout_marker=timeout_marker,
+                    log=root / "process.log",
+                    serial=serial,
+                    symbols=root / "libzero.so",
+                    gdb_result=root / "gdb-result.txt",
+                    gdb_skip_reason=None,
+                ), [sys.executable, "-c", "import time; time.sleep(30)"])
+            self.assertNotEqual(status, 0)
+            self.assertTrue(timeout_marker.is_file())
+            run_gdb.assert_not_called()
+
+    def test_fail_envelope_after_deadline_does_not_attach(self) -> None:
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            serial = root / "serial.log"
+            serial.write_text(
+                "zero.dump.envelope.v1 begin kind=completion reason=test-fail trigger=guest image_base=1000000\n"
+                "zero.dump.boot.v1 status=unavailable source=none nonce=unavailable\n"
+                "zero.dump.test.v1 begin\n"
+                "test_result=fail\n"
+                "zero.dump.test.v1 end\n"
+                "zero.dump.envelope.v1 end\n",
+                encoding="ascii",
+            )
+            timeout_marker = root / "timeout"
+            gdb_result = root / "gdb-result.txt"
+            with mock.patch("qemu_process._run_gdb") as run_gdb:
+                qemu_process._run_interactive(argparse.Namespace(
+                    timeout=0,
+                    qmp=root / "missing-qmp.sock",
+                    timeout_marker=timeout_marker,
+                    log=root / "process.log",
+                    serial=serial,
+                    symbols=root / "libzero.so",
+                    gdb_result=gdb_result,
+                    gdb_skip_reason="port-in-use",
+                ), [sys.executable, "-c", "import time; time.sleep(30)"])
+            self.assertTrue(timeout_marker.is_file())
+            self.assertFalse(gdb_result.exists())
+            run_gdb.assert_not_called()
+
+    def test_diagnostic_envelope_after_deadline_is_timeout(self) -> None:
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            serial = root / "serial.log"
+            serial.write_text(
+                "zero.dump.envelope.v1 begin kind=diagnostic reason=nmi-snapshot "
+                "entry=architectural-nmi origin=unknown image_base=1000000\n"
+                "zero.dump.boot.v1 status=unavailable source=none nonce=unavailable\n"
+                "zero.dump.diagnostic.v1 begin\n"
+                "entry=architectural-nmi origin=unknown source=ist vector=0000000000000002 "
+                "rip=0000000000000001 cs=0000000000000008 rflags=0000000000000002 "
+                "rsp=0000000000001000\n"
+                "zero.dump.diagnostic.v1 end\n"
+                "zero.dump.stop.v1 targets=0000000000000000 acknowledgements=0000000000000000 "
+                "stop_available=0000000000000001 delivery_failed=0000000000000000 status=complete\n"
+                "zero.dump.ring.v1 begin status=ok encoding=hex commit_sequence=0000000000000000 "
+                "total_bytes=0000000000000000 rotations=0000000000000000 "
+                "available_bytes=0000000000000000 copied_bytes=0000000000000000\n"
+                "zero.dump.ring.v1 end\n"
+                "zero.dump.envelope.v1 end\n",
+                encoding="ascii",
+            )
+            timeout_marker = root / "timeout"
+            gdb_result = root / "gdb-result.txt"
+            qemu_process._run_interactive(argparse.Namespace(
+                timeout=0,
+                qmp=root / "missing-qmp.sock",
+                timeout_marker=timeout_marker,
+                log=root / "process.log",
+                serial=serial,
+                symbols=root / "libzero.so",
+                gdb_result=gdb_result,
+                gdb_skip_reason=None,
+            ), [sys.executable, "-c", "import time; time.sleep(30)"])
+            self.assertTrue(timeout_marker.is_file())
+            self.assertFalse(gdb_result.exists())
 
     def test_interactive_reaps_descendants_after_parent_exit(self) -> None:
         with tempfile.TemporaryDirectory() as directory:
@@ -405,7 +540,11 @@ class QemuProcessTests(unittest.TestCase):
             root = Path(directory)
             serial = root / "serial.log"
             serial.write_text(
-                "zero.dump.envelope.v1 begin reason=test-fail image_base=1000000\n"
+                "zero.dump.envelope.v1 begin kind=completion reason=test-fail trigger=guest image_base=1000000\n"
+                "zero.dump.boot.v1 status=unavailable source=none nonce=unavailable\n"
+                "zero.dump.test.v1 begin\n"
+                "test_result=fail\n"
+                "zero.dump.test.v1 end\n"
                 "zero.dump.envelope.v1 end\n",
                 encoding="ascii",
             )
@@ -450,7 +589,11 @@ class QemuProcessTests(unittest.TestCase):
             root = Path(directory)
             serial = root / "serial.log"
             serial.write_text(
-                "zero.dump.envelope.v1 begin reason=test-fail image_base=1000000\n"
+                "zero.dump.envelope.v1 begin kind=completion reason=test-fail trigger=guest image_base=1000000\n"
+                "zero.dump.boot.v1 status=unavailable source=none nonce=unavailable\n"
+                "zero.dump.test.v1 begin\n"
+                "test_result=fail\n"
+                "zero.dump.test.v1 end\n"
                 "zero.dump.envelope.v1 end\n",
                 encoding="ascii",
             )

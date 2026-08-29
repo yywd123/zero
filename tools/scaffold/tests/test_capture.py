@@ -80,10 +80,10 @@ class ReceiptTests(unittest.TestCase):
 
     def test_extracts_guest_boot_nonce(self) -> None:
         parsed = decode_dump(
-            b"zero.dump.envelope.v1 begin reason=test\n"
+            b"zero.dump.envelope.v1 begin kind=completion reason=test-pass trigger=guest\n"
             b"zero.dump.boot.v1 status=available source=rdrand "
             b"nonce=00112233445566778899aabbccddeeff\n"
-            b"zero.dump.test.v1 begin\n"
+            b"zero.dump.test.v1 begin\ntest_result=pass\n"
             b"zero.dump.test.v1 end\n"
             b"zero.dump.envelope.v1 end\n")
         self.assertEqual(_boot_nonce_from_dump(parsed), {
@@ -103,10 +103,10 @@ class ReceiptTests(unittest.TestCase):
             self.write_uart_receipts(receipt)
             (receipt / "serial.log").write_bytes(b"receipt-bound serial\n")
             (evidence / "serial.log").write_bytes(
-                b"zero.dump.envelope.v1 begin reason=test\n"
+                b"zero.dump.envelope.v1 begin kind=completion reason=test-pass trigger=guest\n"
                 b"zero.dump.boot.v1 status=available source=rdseed "
                 b"nonce=00112233445566778899aabbccddeeff\n"
-                b"zero.dump.test.v1 begin\nzero.dump.test.v1 end\n"
+                b"zero.dump.test.v1 begin\ntest_result=pass\nzero.dump.test.v1 end\n"
                 b"zero.dump.envelope.v1 end\n")
             captured = capture_evidence(
                 evidence, result, exit_code=0, timed_out=False,

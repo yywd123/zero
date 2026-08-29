@@ -1155,7 +1155,7 @@ class ProductionOracleConditionTests(unittest.TestCase):
         for index, record in enumerate(records):
             lines.append(
                 f"[debug.production-{index}-smoke.conditions.c{index}]\n"
-                f"source = \"fatal.dump\"\n"
+                f"source = \"terminal.dump\"\n"
                 f"parser = \"dump-text.v1\"\n"
                 f"section = \"zero.dump.ring.v1\"\n"
                 f"record = \"{record}\"\n"

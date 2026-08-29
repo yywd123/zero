@@ -27,7 +27,7 @@
 #if ZERO_PRODUCTION_ACCEPTANCE_COMPLETION && !defined(ZERO_HOST_TEST)
 #include <drv/early_serial.h>
 #include <kernel/apic.h>
-#include <kernel/fatal_dump.h>
+#include <kernel/terminal_dump.h>
 #endif
 #if !__STDC_HOSTED__
 #include <kernel/cpu.h>
@@ -101,7 +101,8 @@ static void process_retire_unreferenced(process_t *process);
 	apic_fatal_stop_result_t stop = apic_fatal_stop_others();
 	if(!stop.owner) while(1) asm volatile("hlt");
 	early_serial_terminal_seize();
-	x86_fatal_dump_begin("production-acceptance");
+	x86_terminal_dump_begin(
+		X86_TERMINAL_DUMP_COMPLETION_PRODUCTION_ACCEPTANCE);
 #if ZERO_PRODUCTION_DEVICE_ACCEPTANCE
 	static const char record[] =
 		"personality=acceptance-completion profile=device-acceptance "
@@ -111,11 +112,11 @@ static void process_retire_unreferenced(process_t *process);
 		"personality=acceptance-completion profile=generic "
 		"device_profile=none assertion=ready authority=committed status=pass\n";
 #endif
-	x86_fatal_dump_section("zero.dump.production.v1", record,
+	x86_terminal_dump_section("zero.dump.production.v1", record,
 		sizeof(record) - 1);
-	x86_fatal_dump_stop(&stop);
-	x86_fatal_dump_ring();
-	x86_fatal_dump_end();
+	x86_terminal_dump_stop(&stop);
+	x86_terminal_dump_ring();
+	x86_terminal_dump_end();
 	while(1) asm volatile("hlt");
 }
 #endif

@@ -317,7 +317,7 @@ Terminal-finish authority只在隔离构建创建production root时授予，并�
 
 Production证据断言使用描述性配置：debug profile的`[debug.<profile>.conditions.*]`表在`scaffold.toml`
 中声明terminal reason、production/panic section字段、ring marker计数和VT-d receipt token等验收规则，
-由Scaffold统一conditions registry评估（`fatal-dump.v1`字段匹配、`dump-text.v1` section文本记录计数），
+由Scaffold统一conditions registry评估（现名`terminal-dump.v1`字段匹配、`dump-text.v1` section文本记录计数），
 runner不再单独维护平行oracle副本。runner仍负责运行时判定（terminal类型识别、QMP quit时序、bounded
 diagnostic等待与exit code），但证据内容断言以toml conditions为权威；负向数据面校验（COM2 payload）与
 QMP行为校验（unknown/no-replay）因不进入decoded dump，继续由runner执行并写入receipt。
@@ -325,7 +325,7 @@ QMP行为校验（unknown/no-replay）因不进入decoded dump，继续由runner
 判断归属按性质分层，不是全部进toml：
 
 ```text
-证据断言（验收final evidence内容）   -> toml conditions（fatal-dump.v1/dump-text.v1）
+证据断言（验收final evidence内容）   -> toml conditions（现名terminal-dump.v1/dump-text.v1）
 数据面断言（独立data-plane输出）     -> runner（期望payload可声明为profile配置）
 控制流断言（QMP outcome/进程/时序）  -> runner（有副作用，toml无法表达）
 身份/设置断言（artifact hash/ESP）   -> runner（前置不变式，非测试判断）

@@ -124,9 +124,9 @@ def evaluate(
                 ) else "FAIL"
                 if result["status"] == "FAIL":
                     result["failure_reason"] = "payload identity is missing or mismatched"
-            elif parser == "fatal-dump.v1":
+            elif parser == "terminal-dump.v1":
                 if decoded_dump is None:
-                    raise ConditionError("decoded fatal dump unavailable")
+                    raise ConditionError("decoded terminal dump unavailable")
                 field = str(spec.get("field", ""))
                 policy = str(spec["match_policy"])
                 expected = spec["match_data"]
@@ -141,7 +141,7 @@ def evaluate(
                     result["failure_reason"] = "decoded dump field does not satisfy match policy"
             elif parser == "dump-text.v1":
                 if decoded_dump is None:
-                    raise ConditionError("decoded fatal dump unavailable")
+                    raise ConditionError("decoded terminal dump unavailable")
                 section_schema = str(spec.get("section", ""))
                 record = str(spec.get("record", ""))
                 sections = decoded_dump.get("sections")
@@ -167,7 +167,7 @@ def evaluate(
                         f"section record count {count} does not satisfy match policy")
             elif parser == "diagnostic-record.v1":
                 if decoded_dump is None:
-                    raise ConditionError("decoded fatal dump unavailable")
+                    raise ConditionError("decoded terminal dump unavailable")
                 event_name = str(spec.get("event", ""))
                 event = DIAGNOSTIC_EVENTS.get(event_name)
                 if event is None:
@@ -200,7 +200,7 @@ def evaluate(
                         "structured diagnostic record count does not satisfy match policy")
             elif parser == "message-record.v1":
                 if decoded_dump is None:
-                    raise ConditionError("decoded fatal dump unavailable")
+                    raise ConditionError("decoded terminal dump unavailable")
                 message_name = str(spec.get("message", ""))
                 message = FORMATTED_MESSAGES.get(message_name)
                 if message is None:

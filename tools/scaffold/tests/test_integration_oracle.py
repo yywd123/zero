@@ -12,7 +12,7 @@ from integration_oracle import (
     OracleError, evaluate, evaluate_failure_text, evaluate_fatal,
     evaluate_fatal_uart_busy, main,
 )
-from tools.scaffold.tests.test_dump_decode import catalog_messages_dump, dump
+from tools.scaffold.tests.test_dump_decode import catalog_messages_dump, test_dump
 
 
 def _u64(value: int) -> bytes:
@@ -71,7 +71,7 @@ def serial(completion: str, extra: str = "") -> bytes:
     begin = message_dump.index(b"zero.dump.messages.v1 begin")
     end_marker = b"zero.dump.messages.v1 end\n"
     end = message_dump.index(end_marker, begin) + len(end_marker)
-    return dump(ring).replace(
+    return test_dump("pass", ring).replace(
         b"zero.dump.envelope.v1 end\n",
         message_dump[begin:end] + b"zero.dump.envelope.v1 end\n",
     )
@@ -138,7 +138,7 @@ class IntegrationOracleTests(unittest.TestCase):
             serial_path = root / "serial.log"
             terminal_path = root / "runner-terminal.txt"
             timeout_path = root / "timeout"
-            serial_path.write_text("not a fatal dump\n", encoding="utf-8")
+            serial_path.write_text("not a terminal dump\n", encoding="utf-8")
             terminal_path.write_text("qemu_status=7\n", encoding="ascii")
             with mock.patch("integration_oracle.wait_for_stable"):
                 status = main([
@@ -157,7 +157,7 @@ class IntegrationOracleTests(unittest.TestCase):
         for text, status, injections in (
             ("", 7, ("fatal-uart-busy",)),
             ("", 9, ("fatal-uart-busy", "fatal-stop")),
-            ("zero.dump.envelope.v1 begin reason=panic\nzero.dump.envelope.v1 end\n",
+            ("zero.dump.envelope.v1 begin kind=fatal reason=panic trigger=guest\nzero.dump.envelope.v1 end\n",
              9, ("fatal-uart-busy",)),
             ("test: complete iterations=1 executed=1 skipped=0 failures=0 PASS\n",
              9, ("fatal-uart-busy",)),
@@ -191,9 +191,9 @@ class IntegrationOracleTests(unittest.TestCase):
     def test_complete_envelope_is_not_hidden_by_later_partial_begin(self) -> None:
         with self.assertRaises(OracleError):
             evaluate_fatal_uart_busy(
-                "zero.dump.envelope.v1 begin reason=panic\n"
+                "zero.dump.envelope.v1 begin kind=fatal reason=panic trigger=guest\n"
                 "zero.dump.envelope.v1 end\n"
-                "zero.dump.envelope.v1 begin reason=panic\n",
+                "zero.dump.envelope.v1 begin kind=fatal reason=panic trigger=guest\n",
                 9, ("fatal-uart-busy",))
 
     def test_fatal_uart_busy_main_writes_typed_receipt(self) -> None:
@@ -226,13 +226,13 @@ class IntegrationOracleTests(unittest.TestCase):
     def test_fatal_requires_one_owner_and_completion(self) -> None:
         panic = "panic: controlled probe"
         evaluate_fatal(
-            "trigger\nzero.dump.envelope.v1 begin reason=panic build_id=test build_triple=test image_base=0\n"
+            "trigger\nzero.dump.envelope.v1 begin kind=fatal reason=panic trigger=guest build_id=test build_triple=test image_base=0\n"
             + FATAL_BOOT
             + f"zero.dump.panic.v1 begin\n{panic}\nzero.dump.panic.v1 end\n"
             "zero.dump.stop.v1 targets=0000000000000003 "
             "acknowledgements=0000000000000003 stop_available=0000000000000001 "
             "delivery_failed=0000000000000000 status=complete\n"
-            "fatal-stop complete: all started remote CPUs acknowledged\n"
+            "terminal-stop complete: all started remote CPUs acknowledged\n"
             + FATAL_CAPTURE
             + FATAL_STACK
             + "zero.dump.ring.v1 begin status=ok encoding=hex "
@@ -244,14 +244,14 @@ class IntegrationOracleTests(unittest.TestCase):
         )
         with self.assertRaises(OracleError):
             evaluate_fatal(
-                "trigger\nzero.dump.envelope.v1 begin reason=panic build_id=test build_triple=test image_base=0\n"
+                "trigger\nzero.dump.envelope.v1 begin kind=fatal reason=panic trigger=guest build_id=test build_triple=test image_base=0\n"
                 + FATAL_BOOT
                 + f"zero.dump.panic.v1 begin\n{panic}\n{panic}\n"
                 "zero.dump.panic.v1 end\n"
                 "zero.dump.stop.v1 targets=0000000000000003 "
                 "acknowledgements=0000000000000003 stop_available=0000000000000001 "
                 "delivery_failed=0000000000000000 status=complete\n"
-                "fatal-stop complete: all started remote CPUs acknowledged\n"
+                "terminal-stop complete: all started remote CPUs acknowledged\n"
                 + FATAL_CAPTURE
                 + FATAL_STACK
                 + "zero.dump.ring.v1 begin status=ok encoding=hex "
@@ -265,7 +265,7 @@ class IntegrationOracleTests(unittest.TestCase):
     def test_fatal_rejects_inconsistent_stop_and_ring_records(self) -> None:
         panic = "panic: controlled probe"
         common = (
-            "trigger\nzero.dump.envelope.v1 begin reason=panic build_id=test build_triple=test image_base=0\n"
+            "trigger\nzero.dump.envelope.v1 begin kind=fatal reason=panic trigger=guest build_id=test build_triple=test image_base=0\n"
             + FATAL_BOOT
             + f"zero.dump.panic.v1 begin\n{panic}\nzero.dump.panic.v1 end\n"
         )
@@ -275,7 +275,7 @@ class IntegrationOracleTests(unittest.TestCase):
                 + "zero.dump.stop.v1 targets=0000000000000003 "
                 "acknowledgements=0000000000000002 stop_available=0000000000000001 "
                 "delivery_failed=0000000000000000 status=complete\n"
-                "fatal-stop complete: all started remote CPUs acknowledged\n"
+                "terminal-stop complete: all started remote CPUs acknowledged\n"
                 + FATAL_CAPTURE
                 + FATAL_STACK
                 + "zero.dump.ring.v1 begin status=ok encoding=hex "
@@ -291,7 +291,7 @@ class IntegrationOracleTests(unittest.TestCase):
                 + "zero.dump.stop.v1 targets=0000000000000003 "
                 "acknowledgements=0000000000000003 stop_available=0000000000000001 "
                 "delivery_failed=0000000000000000 status=complete\n"
-                "fatal-stop complete: all started remote CPUs acknowledged\n"
+                "terminal-stop complete: all started remote CPUs acknowledged\n"
                 + FATAL_CAPTURE
                 + FATAL_STACK
                 + "zero.dump.ring.v1 begin status=ok encoding=hex "
@@ -305,13 +305,13 @@ class IntegrationOracleTests(unittest.TestCase):
     def test_fatal_rejects_non_panic_local_capture(self) -> None:
         panic = "panic: controlled probe"
         text = (
-            "trigger\nzero.dump.envelope.v1 begin reason=panic build_id=test build_triple=test image_base=0\n"
+            "trigger\nzero.dump.envelope.v1 begin kind=fatal reason=panic trigger=guest build_id=test build_triple=test image_base=0\n"
             + FATAL_BOOT
             + f"zero.dump.panic.v1 begin\n{panic}\nzero.dump.panic.v1 end\n"
             "zero.dump.stop.v1 targets=0000000000000003 "
             "acknowledgements=0000000000000003 stop_available=0000000000000001 "
             "delivery_failed=0000000000000000 status=complete\n"
-            "fatal-stop complete: all started remote CPUs acknowledged\n"
+            "terminal-stop complete: all started remote CPUs acknowledged\n"
             + FATAL_CAPTURE.replace(
                 "local_source=0000000000000003",
                 "local_source=0000000000000001",
@@ -332,13 +332,13 @@ class IntegrationOracleTests(unittest.TestCase):
         payload[3 * 193 + 5] &= ~0x04
         capture = FATAL_CAPTURE.replace(_CPU_PAYLOAD.hex(), payload.hex())
         text = (
-            "trigger\nzero.dump.envelope.v1 begin reason=panic build_id=test build_triple=test image_base=0\n"
+            "trigger\nzero.dump.envelope.v1 begin kind=fatal reason=panic trigger=guest build_id=test build_triple=test image_base=0\n"
             + FATAL_BOOT
             + f"zero.dump.panic.v1 begin\n{panic}\nzero.dump.panic.v1 end\n"
             "zero.dump.stop.v1 targets=0000000000000003 "
             "acknowledgements=0000000000000002 stop_available=0000000000000001 "
             "delivery_failed=0000000000000000 status=incomplete\n"
-            "fatal-stop incomplete: one or more CPUs did not enter NMI stop\n"
+            "terminal-stop incomplete: one or more CPUs did not enter NMI stop\n"
             + capture + FATAL_STACK
             + "zero.dump.ring.v1 begin status=ok encoding=hex "
             "commit_sequence=0000000000000001 total_bytes=0000000000000002 "

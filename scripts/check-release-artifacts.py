@@ -252,6 +252,8 @@ if undefined:
 
 elf_data = elf.read_bytes()
 test_text_markers = (
+    b"test-pass",
+    b"test-fail",
     b"test: triggering",
     b"test: injected",
     b"test: running",

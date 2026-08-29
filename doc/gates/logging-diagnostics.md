@@ -48,7 +48,7 @@ KARCH-010同步修订状态：`CONFIRMED; EFFECTIVE SINCE 2026-08-18 JOINT PACKA
 - GCC/Clang与Debug/Release构建必须通过。
 - Host单测必须证明`%n`不能修改参数，precision-bounded `%s`不会扫描超过给定字段。
 - SMP fatal测试必须证明remote CPU stop不递归进入logging或获取普通锁，全部started remote CPU确认terminal NMI，且不存在
-  `fatal-stop incomplete`marker。
+  `terminal-stop incomplete`marker。
 - Scheduler故障注入必须记录精确topology、mask、轮数、failure和资源基线；当前结果只由Scaffold result/receipt拥有。
 
 ## 替代Gate
@@ -75,7 +75,7 @@ integration completion/trigger协议。`ring.v1`仍是内部过渡格式，不�
 
 状态：`CONFIRMED; REQUIRED BY KARCH-012 SINCE 2026-08-26`
 
-- Userspace Kernel ABI测试只从public typed completion形成semantic verdict；fatal dump、kernel ring、private symbol/source line、stack和private layout
+- Userspace Kernel ABI测试只从public typed completion形成semantic verdict；internal terminal dump、kernel ring、private symbol/source line、stack和private layout
   只形成diagnostic condition。删除、截断或mutate可选内部dump不得改变已验证的ABI result。
 - Completion与dump即使共用COM1、debug-exit收尾或基础`key=value`词法，也必须由独立schema owner、semantic-result owner、parser condition、
   identity和verdict owner消费；停止CPU、terminal仲裁和sink写入仍只有一个KARCH-010 terminal owner。Dump parser failure只能降级对应诊断

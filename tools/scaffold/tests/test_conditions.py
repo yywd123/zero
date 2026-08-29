@@ -55,24 +55,24 @@ class ConditionTests(unittest.TestCase):
         self.assertEqual(result[0]["status"], "ERROR")
         self.assertIn("unsupported parser", result[0]["failure_reason"])
 
-    def test_fatal_dump_condition_uses_decoded_schema_data(self) -> None:
+    def test_terminal_dump_condition_uses_decoded_schema_data(self) -> None:
         with tempfile.TemporaryDirectory() as directory:
             result = conditions.evaluate(
-                {"reason": {
-                    "source": "fatal.dump", "parser": "fatal-dump.v1",
-                    "field": "reason.reason", "match_policy": "equals", "match_data": "panic",
+                {"envelope": {
+                    "source": "terminal.dump", "parser": "terminal-dump.v1",
+                    "field": "envelope.reason", "match_policy": "equals", "match_data": "panic",
                 }},
                 log_path=Path(directory) / "missing.log", run_spec=None,
-                decoded_dump={"reason": {"reason": "panic"}},
+                decoded_dump={"envelope": {"reason": "panic"}},
             )
         self.assertEqual(result[0]["status"], "PASS")
         self.assertEqual(result[0]["observed"]["value"], "panic")
 
-    def test_fatal_dump_condition_supports_policies(self) -> None:
+    def test_terminal_dump_condition_supports_policies(self) -> None:
         with tempfile.TemporaryDirectory() as directory:
             result = conditions.evaluate(
                 {"status": {
-                    "source": "fatal.dump", "parser": "fatal-dump.v1",
+                    "source": "terminal.dump", "parser": "terminal-dump.v1",
                     "field": "status.code", "match_policy": "one-of",
                     "match_data": ["panic", "exception"],
                 }},
@@ -81,11 +81,11 @@ class ConditionTests(unittest.TestCase):
             )
         self.assertEqual(result[0]["status"], "PASS")
 
-    def test_fatal_dump_condition_supports_numeric_comparison(self) -> None:
+    def test_terminal_dump_condition_supports_numeric_comparison(self) -> None:
         with tempfile.TemporaryDirectory() as directory:
             result = conditions.evaluate(
                 {"code": {
-                    "source": "fatal.dump", "parser": "fatal-dump.v1",
+                    "source": "terminal.dump", "parser": "terminal-dump.v1",
                     "field": "status.code", "match_policy": "greater-than",
                     "match_data": 3,
                 }},
@@ -103,7 +103,7 @@ class ConditionTests(unittest.TestCase):
             }]}
             result = conditions.evaluate(
                 {"ready": {
-                    "source": "fatal.dump", "parser": "dump-text.v1",
+                    "source": "terminal.dump", "parser": "dump-text.v1",
                     "section": "zero.dump.ring.v1", "record": "zero: production init ready",
                     "match_policy": "equals", "match_data": 1,
                 }},
@@ -120,7 +120,7 @@ class ConditionTests(unittest.TestCase):
             }]}
             result = conditions.evaluate(
                 {"panic": {
-                    "source": "fatal.dump", "parser": "dump-text.v1",
+                    "source": "terminal.dump", "parser": "dump-text.v1",
                     "section": "zero.dump.panic.v1", "record": "panic: production init exited: status=1",
                     "match_policy": "greater-than", "match_data": 0,
                 }},
@@ -133,7 +133,7 @@ class ConditionTests(unittest.TestCase):
             dump = {"sections": []}
             result = conditions.evaluate(
                 {"missing": {
-                    "source": "fatal.dump", "parser": "dump-text.v1",
+                    "source": "terminal.dump", "parser": "dump-text.v1",
                     "section": "zero.dump.ring.v1", "record": "x",
                     "match_policy": "equals", "match_data": 1,
                 }},
@@ -151,7 +151,7 @@ class ConditionTests(unittest.TestCase):
             }]}
             result = conditions.evaluate(
                 {"profile": {
-                    "source": "fatal.dump", "parser": "dump-text.v1",
+                    "source": "terminal.dump", "parser": "dump-text.v1",
                     "section": "zero.dump.production.v1", "record": "profile=generic",
                     "match_policy": "greater-than", "match_data": 0,
                 }},
@@ -177,7 +177,7 @@ class ConditionTests(unittest.TestCase):
             }]}
             result = conditions.evaluate(
                 {"vtd_active": {
-                    "source": "fatal.dump", "parser": "diagnostic-record.v1",
+                    "source": "terminal.dump", "parser": "diagnostic-record.v1",
                     "event": "VTD_ACTIVE", "status": 0, "flags_all": 2,
                     "arg0": 1, "arg1": 1, "arg2": 1, "arg3": 1,
                     "match_policy": "equals", "match_data": 1,
@@ -193,7 +193,7 @@ class ConditionTests(unittest.TestCase):
         with tempfile.TemporaryDirectory() as directory:
             result = conditions.evaluate(
                 {"ready": {
-                    "source": "fatal.dump", "parser": "diagnostic-record.v1",
+                    "source": "terminal.dump", "parser": "diagnostic-record.v1",
                     "event": "PRODUCTION_READY",
                     "match_policy": "equals", "match_data": 1,
                 }},
@@ -220,7 +220,7 @@ class ConditionTests(unittest.TestCase):
             }]}
             result = conditions.evaluate(
                 {"memory": {
-                    "source": "fatal.dump", "parser": "message-record.v1",
+                    "source": "terminal.dump", "parser": "message-record.v1",
                     "message": "BOOT_MEMORY_SUMMARY", "source_id": 1,
                     "arg1": 4096, "arg3": 0,
                     "match_policy": "equals", "match_data": 1,
@@ -236,7 +236,7 @@ class ConditionTests(unittest.TestCase):
         with tempfile.TemporaryDirectory() as directory:
             result = conditions.evaluate(
                 {"memory": {
-                    "source": "fatal.dump", "parser": "message-record.v1",
+                    "source": "terminal.dump", "parser": "message-record.v1",
                     "message": "BOOT_MEMORY_SUMMARY",
                     "match_policy": "equals", "match_data": 1,
                 }},

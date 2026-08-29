@@ -168,6 +168,19 @@ def decode_diagnostic(section: dict[str, object]) -> None:
     section["records"] = []
 
 
+def decode_test(section: dict[str, object]) -> None:
+    records = section["records"]
+    assert isinstance(records, list)
+    if section.get("begin_fields") != {} or section.get("end_fields") != {} \
+            or len(records) != 1:
+        raise DumpSchemaError("test section does not match test.v1")
+    fields = scalar_fields(str(records[0]).split())
+    if set(fields) != {"test_result"} or fields["test_result"] not in ("pass", "fail"):
+        raise DumpSchemaError("test fields do not match test.v1")
+    section["fields"] = fields
+    section["records"] = []
+
+
 def decode_stop(section: dict[str, object]) -> None:
     fields = section["fields"]
     assert isinstance(fields, dict)
@@ -304,16 +317,40 @@ def decode_cpus(section: dict[str, object]) -> None:
     section["records"] = []
 
 
-def validate_sections(sections: list[dict[str, object]], reason: str | None = None) -> None:
+def validate_sections(
+    sections: list[dict[str, object]], kind: str, reason: str,
+) -> None:
     boot = [section for section in sections
             if section.get("schema") == "zero.dump.boot.v1"]
     if len(boot) != 1 or not isinstance(boot[0].get("fields"), dict):
         raise DumpSchemaError("expected exactly one boot.v1 record")
-    production = [section for section in sections
-                  if section.get("schema") == "zero.dump.production.v1"]
+
+    primary_schemas = {
+        "zero.dump.test.v1", "zero.dump.production.v1", "zero.dump.panic.v1",
+        "zero.dump.exception.v1", "zero.dump.ist.v1", "zero.dump.diagnostic.v1",
+    }
+    expected_primary = {
+        ("completion", "test-pass"): "zero.dump.test.v1",
+        ("completion", "test-fail"): "zero.dump.test.v1",
+        ("completion", "production-acceptance"): "zero.dump.production.v1",
+        ("fatal", "panic"): "zero.dump.panic.v1",
+        ("fatal", "kernel-exception"): "zero.dump.exception.v1",
+        ("fatal", "ist"): "zero.dump.ist.v1",
+        ("diagnostic", "nmi-snapshot"): "zero.dump.diagnostic.v1",
+    }[(kind, reason)]
+    primaries = [section for section in sections
+                 if section.get("schema") in primary_schemas]
+    if len(primaries) != 1 or primaries[0].get("schema") != expected_primary:
+        raise DumpSchemaError(
+            f"{kind}/{reason} requires exactly one {expected_primary} primary section"
+        )
+
+    if expected_primary == "zero.dump.test.v1":
+        fields = primaries[0].get("fields")
+        expected_result = "pass" if reason == "test-pass" else "fail"
+        if not isinstance(fields, dict) or fields.get("test_result") != expected_result:
+            raise DumpSchemaError("test.v1 result contradicts terminal reason")
     if reason == "production-acceptance":
-        if len(production) != 1 or not isinstance(production[0].get("fields"), dict):
-            raise DumpSchemaError("production acceptance requires one production.v1 section")
         stops = [section for section in sections
                  if section.get("schema") == "zero.dump.stop.v1"]
         rings = [section for section in sections
@@ -323,18 +360,11 @@ def validate_sections(sections: list[dict[str, object]], reason: str | None = No
         if len(rings) != 1 or rings[0].get("begin_fields", {}).get("status") != "ok" \
                 or not isinstance(rings[0].get("payload"), bytes):
             raise DumpSchemaError("production acceptance requires readable ring.v1")
-    elif production:
-        raise DumpSchemaError("production.v1 requires production-acceptance reason")
     if reason == "nmi-snapshot":
-        diagnostics = [section for section in sections
-                       if section.get("schema") == "zero.dump.diagnostic.v1"]
         stops = [section for section in sections
                  if section.get("schema") == "zero.dump.stop.v1"]
         rings = [section for section in sections
                  if section.get("schema") == "zero.dump.ring.v1"]
-        if len(diagnostics) != 1 \
-                or not isinstance(diagnostics[0].get("fields"), dict):
-            raise DumpSchemaError("diagnostic snapshot requires one diagnostic.v1 section")
         if len(stops) != 1 or stops[0].get("fields", {}).get("status") != "complete":
             raise DumpSchemaError("diagnostic snapshot requires complete stop.v1")
         if len(rings) != 1 or rings[0].get("begin_fields", {}).get("status") != "ok" \
@@ -735,6 +765,7 @@ SECTION_DECODERS: dict[str, SectionDecoder] = {
     "zero.dump.sidecar.v1": decode_sidecar,
     "zero.dump.stack.v1": decode_stack,
     "zero.dump.stop.v1": decode_stop,
+    "zero.dump.test.v1": decode_test,
 }
 
 

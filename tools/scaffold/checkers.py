@@ -1216,7 +1216,9 @@ def _ap_fatal_entry(context: CheckContext) -> CheckResult:
         "ap": root / "src/arch/x86_64/bin/ap_boot.nasm", "intr": root / "src/arch/x86_64/kernel/intr.S",
         "cpu": root / "src/arch/x86_64/kernel/cpu.c", "cpu_header": root / "include/arch/x86_64/kernel/cpu.h",
         "apic": root / "src/arch/x86_64/kernel/apic.c", "paging": root / "src/arch/x86_64/kernel/paging.c",
-        "intr_c": root / "src/arch/x86_64/kernel/intr.c", "fatal_dump": root / "src/arch/x86_64/kernel/fatal_dump.c",
+        "intr_c": root / "src/arch/x86_64/kernel/intr.c",
+        "terminal_dump": root / "src/arch/x86_64/kernel/terminal_dump.c",
+        "terminal_dump_header": root / "include/arch/x86_64/kernel/terminal_dump.h",
         "fatal_capture": root / "src/arch/x86_64/kernel/fatal_capture.c",
         "boot_nonce": root / "src/arch/x86_64/kernel/boot_nonce.c",
         "panic": root / "src/kernel/panic.c", "log": root / "src/kernel/log.c",
@@ -1228,7 +1230,10 @@ def _ap_fatal_entry(context: CheckContext) -> CheckResult:
         "boot_dump": root / "src/arch/x86_64/kernel/boot_dump.c",
         "vtd": root / "src/arch/x86_64/kernel/vtd.c",
         "main": root / "src/arch/x86_64/main.c",
+        "qemu_backend": root / "src/arch/x86_64/integration/qemu_backend.c",
+        "process": root / "src/kernel/process/process.c",
         "dump_schemas": root / "tools/scaffold/dump_schemas.py",
+        "release_artifact_checker": root / "scripts/check-release-artifacts.py",
     }
     try:
         text = {name: path.read_text() for name, path in paths.items()}
@@ -1305,14 +1310,61 @@ def _ap_fatal_entry(context: CheckContext) -> CheckResult:
                    ("zero.dump.envelope.v1", "zero.dump.stack.v1", "zero.dump.stop.v1", "zero.dump.ring.v1",
                     "zero.dump.boot.v1", "zero.dump.sidecar.v1", "zero.dump.capture.v1",
                     "zero.dump.cpus.v1", "zero.dump.messages.v1")
-                  if schema not in text["fatal_dump"])
+                  if schema not in text["terminal_dump"])
+    terminal_header = text["terminal_dump_header"]
+    required_terminal_kinds = (
+        "X86_TERMINAL_DUMP_COMPLETION_PRODUCTION_ACCEPTANCE",
+        "X86_TERMINAL_DUMP_FATAL_PANIC",
+        "X86_TERMINAL_DUMP_FATAL_KERNEL_EXCEPTION",
+        "X86_TERMINAL_DUMP_FATAL_IST",
+        "X86_TERMINAL_DUMP_DIAGNOSTIC_NMI_SNAPSHOT",
+    )
+    errors.extend(f"typed terminal kind missing {kind}" for kind in required_terminal_kinds
+                  if kind not in terminal_header)
+    integration_kinds = terminal_header[terminal_header.find("#ifdef QEMU_INTEGRATION_TEST"):
+                                        terminal_header.find("#endif")]
+    for kind in ("X86_TERMINAL_DUMP_COMPLETION_TEST_PASS",
+                 "X86_TERMINAL_DUMP_COMPLETION_TEST_FAIL"):
+        if kind not in integration_kinds:
+            errors.append(f"integration-only terminal kind is not build-bounded: {kind}")
+    terminal_classifications = (
+        '.reason = "production-acceptance",\n\t\t\t\t.trigger = "guest"',
+        '.kind = "fatal", .reason = "panic", .trigger = "guest"',
+        '.reason = "kernel-exception",\n\t\t\t\t.trigger = "guest"',
+        '.kind = "fatal", .reason = "ist", .trigger = "guest"',
+        '.kind = "diagnostic", .reason = "nmi-snapshot"',
+        '.entry = "architectural-nmi", .origin = "unknown"',
+        '"terminal-stop incomplete:', '"terminal-stop complete:',
+    )
+    errors.extend(f"terminal envelope classification missing {token}"
+                  for token in terminal_classifications
+                  if token not in text["terminal_dump"])
+    integration_mapping_begin = text["terminal_dump"].find("#ifdef QEMU_INTEGRATION_TEST")
+    integration_mapping_end = text["terminal_dump"].find("#endif", integration_mapping_begin)
+    integration_mapping = text["terminal_dump"][integration_mapping_begin:integration_mapping_end]
+    for token in ('.kind = "completion", .reason = "test-pass", .trigger = "guest"',
+                  '.kind = "completion", .reason = "test-fail", .trigger = "guest"'):
+        if token not in integration_mapping:
+            errors.append(f"integration-only terminal classification is not build-bounded: {token}")
+    if 'b"test-pass"' not in text["release_artifact_checker"] \
+            or 'b"test-fail"' not in text["release_artifact_checker"]:
+        errors.append("production artifact gate does not reject integration completion strings")
+    for source, label in ((text["qemu_backend"], "test completion"),
+                          (text["process"], "production completion"),
+                          (text["terminal_dump"], "terminal dump producer")):
+        if '"fatal-stop' in source or '"fatal dump' in source.lower():
+            errors.append(f"{label} emits legacy fatal dump text")
+    for legacy_path in (root / "include/arch/x86_64/kernel/fatal_dump.h",
+                        root / "src/arch/x86_64/kernel/fatal_dump.c"):
+        if legacy_path.exists():
+            errors.append(f"legacy terminal dump path remains: {legacy_path.relative_to(root)}")
     for schema, source in (("zero.dump.panic.v1", text["panic"]), ("zero.dump.exception.v1", text["intr_c"]), ("zero.dump.ist.v1", text["intr_c"])):
         if schema not in source:
             errors.append(f"missing dump schema {schema}")
     errors.extend("fatal-safe ring snapshot missing" for token in ("log_fatal_snapshot_tail", "log_commit_generation") if token not in text["log"])
     errors.extend(f"sidecar wire contract missing {token}" for token in
                   ("zero.dump.sidecar.v1 begin status=ok first_sequence=", '" arg0="', '" integrity="')
-                  if token not in text["fatal_dump"])
+                   if token not in text["terminal_dump"])
     if "zero.dump.sidecar.v1" not in text["dump_schemas"] or "decode_sidecar" not in text["dump_schemas"]:
         errors.append("sidecar strict decoder missing")
     if '"zero.dump.messages.v1": decode_messages' not in text["dump_schemas"]:
@@ -1333,8 +1385,8 @@ def _ap_fatal_entry(context: CheckContext) -> CheckResult:
            ("rdtsc", "g_load_option", "apic_id", "host_boot_id")):
         errors.append("boot nonce uses a forbidden identity or pseudo-entropy source")
     if "x86_boot_nonce_init();" not in text["main"] \
-            or "x86_boot_nonce_snapshot(&nonce);" not in text["fatal_dump"]:
-        errors.append("boot nonce is not initialized once and exported by fatal dump")
+            or "x86_boot_nonce_snapshot(&nonce);" not in text["terminal_dump"]:
+        errors.append("boot nonce is not initialized once and exported by terminal dump")
     errors.extend("dump-wide UART budget missing" for token in
                   ("SERIAL_DUMP_BYTE_LIMIT", "SERIAL_DUMP_POLL_LIMIT",
                    "serial_dump_budget.polls_remaining--",
@@ -1352,7 +1404,7 @@ def _ap_fatal_entry(context: CheckContext) -> CheckResult:
     if "atomic_store(&log_buf[head]" not in text["log"] or "atomic_load(&log_buf[" not in text["log"]:
         errors.append("ring bytes are not atomically sampled")
     errors.extend(f"restricted flags missing for {obj}" for obj in
-                  ("kernel/intr.c.o", "kernel/apic.c.o", "kernel/fatal_dump.c.o", "kernel/fatal_capture.c.o",
+                  ("kernel/intr.c.o", "kernel/apic.c.o", "kernel/terminal_dump.c.o", "kernel/fatal_capture.c.o",
                     "drv/early_serial.c.o", "src/kernel/panic.c.o",
                     "src/kernel/log.c.o", "src/kernel/debug/diagnostic_record.c.o",
                     "src/kernel/debug/formatted_message_record.c.o")

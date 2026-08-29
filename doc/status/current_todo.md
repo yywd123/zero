@@ -55,7 +55,7 @@
 
 ### 契约与观测
 
-- 将receipt、runtime manifest、integration oracle和fatal dump的基础`key=value`词法收敛为统一契约；schema负责类型解释，parser不猜测
+- 将receipt、runtime manifest、integration oracle和terminal dump的基础`key=value`词法收敛为统一契约；schema负责类型解释，parser不猜测
   空值、数组或数值进制。
 - 关闭`DEV-005`：冻结attenuated kernel-log-read实验ABI及sequence/gap、cursor、blocking、buffer、record framing和reader/service lifecycle；实现
   userspace observability service后删除`SYSCALL_DEBUG_WRITE`及全部授权、dispatcher和integration调用方，不保留wrapper或numeric alias。

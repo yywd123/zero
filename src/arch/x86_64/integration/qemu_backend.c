@@ -2,8 +2,8 @@
 
 #include <drv/early_serial.h>
 #include <kernel/apic.h>
-#include <kernel/fatal_dump.h>
 #include <kernel/io.h>
+#include <kernel/terminal_dump.h>
 #include <integration/manifest.h>
 
 #define QEMU_DEBUG_EXIT_PORT 0xf4
@@ -34,16 +34,18 @@ static void terminal_fault_or_exit(bool fault) {
 	apic_fatal_stop_result_t stop = apic_fatal_stop_others();
 	if(!stop.owner) while(1) asm volatile("hlt");
 	early_serial_terminal_seize();
-	x86_fatal_dump_begin(passed ? "test-pass" : "test-fail");
+	x86_terminal_dump_begin(passed
+		? X86_TERMINAL_DUMP_COMPLETION_TEST_PASS
+		: X86_TERMINAL_DUMP_COMPLETION_TEST_FAIL);
 	static const char pass_record[] = "test_result=pass\n";
 	static const char fail_record[] = "test_result=fail\n";
 	const char *record = passed ? pass_record : fail_record;
 	size_t record_size = passed ? sizeof(pass_record) - 1 : sizeof(fail_record) - 1;
-	x86_fatal_dump_section("zero.dump.test.v1", record, record_size);
-	x86_fatal_dump_stop(&stop);
-	x86_fatal_dump_capture();
-	x86_fatal_dump_ring();
-	x86_fatal_dump_end();
+	x86_terminal_dump_section("zero.dump.test.v1", record, record_size);
+	x86_terminal_dump_stop(&stop);
+	x86_terminal_dump_capture();
+	x86_terminal_dump_ring();
+	x86_terminal_dump_end();
 	terminal_fault_or_exit(!passed);
 	io_write32(QEMU_DEBUG_EXIT_PORT, passed ? QEMU_TEST_PASS : QEMU_TEST_FAIL);
 	while(1) asm volatile("hlt");

@@ -12,7 +12,7 @@
  */
 #include <kernel/cpu.h>
 #include <kernel/fatal_capture.h>
-#include <kernel/fatal_dump.h>
+#include <kernel/terminal_dump.h>
 #include <kernel/io.h>
 #include <kernel/integration_test.h>
 #include <kernel/log.h>
@@ -120,13 +120,13 @@ void arch_fatal_ist_entry(uint64_t vector, uint64_t error_code,
 		length = fatal_append_text(record, length, sizeof(record), " rsp=");
 		length = fatal_append_hex(record, length, sizeof(record), rsp);
 		length = fatal_append_text(record, length, sizeof(record), "\n");
-		x86_fatal_dump_begin_diagnostic();
-		x86_fatal_dump_section("zero.dump.diagnostic.v1", record, length);
-		x86_fatal_dump_stop(&stop);
-		x86_fatal_dump_capture();
-		x86_fatal_dump_stack(0, rsp, false);
-		x86_fatal_dump_ring();
-		x86_fatal_dump_end();
+		x86_terminal_dump_begin(X86_TERMINAL_DUMP_DIAGNOSTIC_NMI_SNAPSHOT);
+		x86_terminal_dump_section("zero.dump.diagnostic.v1", record, length);
+		x86_terminal_dump_stop(&stop);
+		x86_terminal_dump_capture();
+		x86_terminal_dump_stack(0, rsp, false);
+		x86_terminal_dump_ring();
+		x86_terminal_dump_end();
 		fatal_halt();
 	}
 	apic_fatal_stop_result_t stop = fatal_begin();
@@ -151,13 +151,13 @@ void arch_fatal_ist_entry(uint64_t vector, uint64_t error_code,
 	length = fatal_append_text(record, length, sizeof(record), " rsp=");
 	length = fatal_append_hex(record, length, sizeof(record), rsp);
 	length = fatal_append_text(record, length, sizeof(record), "\n");
-	x86_fatal_dump_begin("ist");
-	x86_fatal_dump_section("zero.dump.ist.v1", record, length);
-	x86_fatal_dump_stop(&stop);
-	x86_fatal_dump_capture();
-	x86_fatal_dump_stack(0, rsp, false);
-	x86_fatal_dump_ring();
-	x86_fatal_dump_end();
+	x86_terminal_dump_begin(X86_TERMINAL_DUMP_FATAL_IST);
+	x86_terminal_dump_section("zero.dump.ist.v1", record, length);
+	x86_terminal_dump_stop(&stop);
+	x86_terminal_dump_capture();
+	x86_terminal_dump_stack(0, rsp, false);
+	x86_terminal_dump_ring();
+	x86_terminal_dump_end();
 	INTEGRATION_HOOK_PANIC_EXIT(early_serial_emergency_status());
 	fatal_halt();
 }
@@ -230,14 +230,14 @@ void arch_fatal_ist_entry(uint64_t vector, uint64_t error_code,
 	length = fatal_append_hex(record, length, sizeof(record), frame->regs.r15);
 	length = fatal_append_text(record, length, sizeof(record), "\n");
 
-	x86_fatal_dump_begin("kernel-exception");
-	x86_fatal_dump_section("zero.dump.exception.v1", record, length);
-	x86_fatal_dump_stop(&stop);
-	x86_fatal_dump_capture();
+	x86_terminal_dump_begin(X86_TERMINAL_DUMP_FATAL_KERNEL_EXCEPTION);
+	x86_terminal_dump_section("zero.dump.exception.v1", record, length);
+	x86_terminal_dump_stop(&stop);
+	x86_terminal_dump_capture();
 	/* Local exception context remains available if remote CPU stop is incomplete. */
-	x86_fatal_dump_stack(frame->regs.rbp, stack_pointer, true);
-	x86_fatal_dump_ring();
-	x86_fatal_dump_end();
+	x86_terminal_dump_stack(frame->regs.rbp, stack_pointer, true);
+	x86_terminal_dump_ring();
+	x86_terminal_dump_end();
 	INTEGRATION_HOOK_PANIC_EXIT(early_serial_emergency_status());
 	fatal_halt();
 }

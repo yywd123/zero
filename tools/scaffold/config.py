@@ -55,7 +55,15 @@ def _validate_conditions(profile: str, conditions: object) -> dict[str, object]:
             if not isinstance(condition.get(key), str) or not condition[key]:
                 raise ConfigError(f"debug.{profile}.conditions.{condition_id}.{key} must be a non-empty string")
         parser = condition["parser"]
-        if parser == "fatal-dump.v1":
+        terminal_parsers = {
+            "terminal-dump.v1", "dump-text.v1", "diagnostic-record.v1",
+            "message-record.v1",
+        }
+        if parser in terminal_parsers and condition["source"] != "terminal.dump":
+            raise ConfigError(
+                f"debug.{profile}.conditions.{condition_id}.source must be terminal.dump"
+            )
+        if parser == "terminal-dump.v1":
             for key in ("field", "match_policy"):
                 if not isinstance(condition.get(key), str) or not condition[key]:
                     raise ConfigError(

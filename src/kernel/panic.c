@@ -4,7 +4,7 @@
 #include <kernel/apic.h>
 #include <kernel/cpu.h>
 #include <kernel/fatal_capture.h>
-#include <kernel/fatal_dump.h>
+#include <kernel/terminal_dump.h>
 #include <kernel/integration_test.h>
 #include <kernel/sched.h>
 
@@ -57,14 +57,14 @@
 	}
 	if(length >= sizeof(record) - 1) length = sizeof(record) - 2;
 	record[length++] = '\n';
-	x86_fatal_dump_begin("panic");
-	x86_fatal_dump_section("zero.dump.panic.v1", record, length);
-	x86_fatal_dump_stop(&stop);
-	x86_fatal_dump_capture();
+	x86_terminal_dump_begin(X86_TERMINAL_DUMP_FATAL_PANIC);
+	x86_terminal_dump_section("zero.dump.panic.v1", record, length);
+	x86_terminal_dump_stop(&stop);
+	x86_terminal_dump_capture();
 	/* The panic CPU's own stack is readable even when remote stop is incomplete. */
-	x86_fatal_dump_stack(frame_pointer, stack_pointer, cpu != NULL);
-	x86_fatal_dump_ring();
-	x86_fatal_dump_end();
+	x86_terminal_dump_stack(frame_pointer, stack_pointer, cpu != NULL);
+	x86_terminal_dump_ring();
+	x86_terminal_dump_end();
 
 	INTEGRATION_HOOK_PANIC_EXIT(early_serial_emergency_status());
 	panic_halt();

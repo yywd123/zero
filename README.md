@@ -60,7 +60,7 @@ Zero 采用一种以代码、文档和验证相互约束的开发方式。AI 会
 - OVMF，用于 UEFI 启动
 - dosfstools和mtools，提供`mkfs.vfat`和`mcopy`
 - socat，用于部分有界 QMP 测试流程
-- GDB，可选；只在交互式fatal dump attach流程中使用
+- GDB，可选；只在交互式terminal dump attach流程中使用
 
 克隆后初始化第三方submodule：
 
@@ -84,7 +84,7 @@ make BUILD_MODE=release
 make CC=clang CXX=clang++
 ```
 
-已有serial log包含完整fatal dump时，使用Scaffold提供的离线decoder，不需要重新运行测试：
+已有serial log包含完整terminal dump时，使用Scaffold提供的离线decoder，不需要重新运行测试：
 
 ```sh
 ./scaffold decode-dump - # 读标准输入 输入后记得EOF
@@ -104,8 +104,9 @@ PASS/FAIL oracle、失败现场、结果identity和大规模matrix；自动测�
 ./scaffold debug qemu-integration --launch-gdb-on-fault
 ```
 
-`--launch-gdb-on-fault`只适用于单个integration Debug：PASS正常退出；`test-fail`或panic在完整fatal envelope后暂停，
-Scaffold先解码dump并校验本次BuildResult的精确`libzero.so` build-id，再启动GDB。退出GDB后QEMU通过QMP收尾并保留证据。
+`--launch-gdb-on-fault`只适用于单个integration Debug：typed fatal和completion/test-fail可attach；completion/test-pass与
+production-acceptance不attach，diagnostic按诊断策略收尾且不冒充fatal。Scaffold先解码完整terminal envelope并校验本次
+BuildResult的精确`libzero.so` build-id，再启动GDB。退出GDB后QEMU通过QMP收尾并保留证据。
 该模式不会进入matrix或release。
 
 大规模自动测试运行声明式matrix。Matrix默认在首个失败实例停止：

@@ -45,7 +45,7 @@ make CC=clang CXX=clang++
 不属于Make面：`make build-run/run-only/copy-esp`在`QEMU_INTEGRATION_TEST=1`下直接报错，ESP staging与QEMU完成
 设备由Scaffold runner（`debug.py`/`integration_runner.py`）负责。
 
-需要在完整fatal dump后检查guest内存和寄存器时，使用单实例Scaffold交互入口：
+需要在完整terminal dump后检查guest内存和寄存器时，使用单实例Scaffold交互入口：
 
 ```sh
 ./scaffold debug qemu-integration --launch-gdb-on-fault
@@ -289,14 +289,14 @@ parser必须保留这三个原始字符串；只有对应schema明确声明`cpu`
 进行解释。pretty decoder不得仅凭固定宽度或字符集把值自动显示成`0x...`，因为外部无法判断该字段是数值、固定宽度文本、
 bit mask还是opaque identity。
 
-该契约适用于runner receipt、integration oracle和fatal dump；它们可以拥有不同的required/allowed字段集合，但不应拥有
+该契约适用于runner receipt、integration oracle和terminal dump；它们可以拥有不同的required/allowed字段集合，但不应拥有
 不同的基础value语法。CLI和环境变量仍可以接受便于人工输入的逗号分隔参数，但写入receipt、manifest或dump时必须转换为
 结构化数组，不能把`key=`默认为兼容格式。
 
 基础词法复用不建立schema、owner或verdict共享。尤其是userspace ABI typed completion与Kernel internal dump必须分别注册schema和condition；
 通用parser不得把dump section投影成ABI result，也不得在completion缺失时使用日志或dump文本fallback。
 
-Fatal dump decoder采用两层结构：通用层负责envelope、section边界和基础字段词法；schema decoder registry按
+Terminal dump decoder采用两层结构：通用层负责envelope、section边界和基础字段词法；schema decoder registry按
 `zero.dump.<name>.v1`注册各section的语义解码器，例如`zero.dump.ring.v1`负责hex payload的校验和解码。输出层不重复解码：
 机器输出和人类输出都消费同一个已解码语义对象。机器输出使用`--format json`，人类输出使用`--format human`；不再使用
 含义宽泛的`pretty`名称。JSON中的`stacktrace`是结构化frame数组，每项显式携带整数`depth`、`address`和
@@ -308,9 +308,9 @@ Fatal dump decoder采用两层结构：通用层负责envelope、section边界�
 
 ```toml
 [debug.example.conditions.panic_reason]
-source = "fatal.dump"
-parser = "fatal-dump.v1"
-field = "reason.reason"
+source = "terminal.dump"
+parser = "terminal-dump.v1"
+field = "envelope.reason"
 match_policy = "equals"
 match_data = "panic"
 ```

@@ -184,21 +184,30 @@ def main(argv: list[str] | None = None) -> int:
     return terminal_status
 
 
-def _complete_envelope(path: Path) -> tuple[bool, int | None, str | None]:
+def _complete_envelope(
+    path: Path,
+) -> tuple[bool, int | None, str | None, str | None]:
     try:
-        text = path.read_text(encoding="utf-8", errors="replace")
-    except OSError:
-        return False, None, None
-    begin = text.rfind("zero.dump.envelope.v1 begin ")
-    end = text.rfind("zero.dump.envelope.v1 end")
-    if begin < 0 or end < begin:
-        return False, None, None
-    match = re.search(r"\bimage_base=([0-9a-fA-F]+)\b", text[begin:end])
-    reason = re.search(r"\breason=([^\s]+)", text[begin:end])
+        dump = decode_dump(path.read_bytes())
+    except (OSError, DumpDecodeError):
+        return False, None, None, None
+    envelope = dump.get("envelope")
+    if not isinstance(envelope, dict):
+        return False, None, None, None
+    kind = envelope.get("kind")
+    reason = envelope.get("reason")
+    image_base = envelope.get("image_base")
+    if not isinstance(kind, str) or not isinstance(reason, str):
+        return False, None, None, None
+    try:
+        parsed_image_base = int(image_base, 16) if isinstance(image_base, str) else None
+    except ValueError:
+        parsed_image_base = None
     return (
         True,
-        int(match.group(1), 16) if match else None,
-        reason.group(1) if reason else None,
+        parsed_image_base,
+        kind,
+        reason,
     )
 
 
@@ -277,15 +286,19 @@ def _write_gdb_result(path: Path | None, status: str, reason: str) -> None:
         path.write_text(f"gdb_attach={status}\nreason={reason}\n", encoding="ascii")
 
 
+def _gdb_attachable(kind: str | None, reason: str | None) -> bool:
+    return kind == "fatal" or (kind, reason) == ("completion", "test-fail")
+
+
 def _decode_for_gdb(serial: Path, symbols: Path) -> tuple[str, int]:
     dump = decode_dump(serial.read_bytes())
     build_id = verify_symbol_file(dump, symbols)
     symbols_file, resolved = _resolve_symbols(dump, symbols)
-    reason = dump.get("reason")
+    reason = dump.get("envelope")
     image_base_text = reason.get("image_base") if isinstance(reason, dict) else None
     if not isinstance(image_base_text, str) or not re.fullmatch(r"[0-9a-fA-F]+", image_base_text):
-        raise DumpDecodeError("fatal envelope has no valid image_base")
-    output = "Pre-GDB fatal dump\n==================\n" + format_dump(dump)
+        raise DumpDecodeError("terminal envelope has no valid image_base")
+    output = "Pre-GDB terminal dump\n=====================\n" + format_dump(dump)
     output += f"\nSymbols verified\n  file: {symbols.resolve()}\n  build-id: {build_id}\n"
     if resolved:
         assert symbols_file is not None
@@ -333,11 +346,33 @@ def _run_interactive(arguments: argparse.Namespace, command: list[str],
             raise
         try:
             while process.poll() is None:
-                complete, image_base, reason = _complete_envelope(arguments.serial)
-                if complete and reason == "test-pass":
-                    time.sleep(0.05)
-                    continue
-                if complete:
+                complete, image_base, kind, reason = _complete_envelope(arguments.serial)
+                attach = _gdb_attachable(kind, reason)
+                if time.monotonic() - started > arguments.timeout:
+                    arguments.timeout_marker.touch()
+                    try:
+                        quit_qemu(arguments.qmp,
+                                  journal_path=arguments.qmp_journal,
+                                  attempt_id=arguments.attempt_id,
+                                  attempt_journal_path=arguments.attempt_journal)
+                    except Exception:
+                        process.terminate()
+                    break
+                if complete and kind == "diagnostic":
+                    _write_gdb_result(
+                        arguments.gdb_result, "not-triggered", "diagnostic-policy",
+                    )
+                    try:
+                        quit_qemu(
+                            arguments.qmp,
+                            journal_path=arguments.qmp_journal,
+                            attempt_id=arguments.attempt_id,
+                            attempt_journal_path=arguments.attempt_journal,
+                        )
+                    except Exception:
+                        process.terminate()
+                    break
+                if complete and attach:
                     if arguments.gdb_skip_reason:
                         _write_gdb_result(arguments.gdb_result, "skipped", arguments.gdb_skip_reason)
                     elif shutil.which("gdb") is None:
@@ -382,16 +417,6 @@ def _run_interactive(arguments: argparse.Namespace, command: list[str],
                                         "completed" if gdb_status == 0 else "skipped",
                                         "gdb-exited" if gdb_status == 0 else f"attach-failed-{gdb_status}",
                                     )
-                    try:
-                        quit_qemu(arguments.qmp,
-                                  journal_path=arguments.qmp_journal,
-                                  attempt_id=arguments.attempt_id,
-                                  attempt_journal_path=arguments.attempt_journal)
-                    except Exception:
-                        process.terminate()
-                    break
-                if time.monotonic() - started > arguments.timeout:
-                    arguments.timeout_marker.touch()
                     try:
                         quit_qemu(arguments.qmp,
                                   journal_path=arguments.qmp_journal,

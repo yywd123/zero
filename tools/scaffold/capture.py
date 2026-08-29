@@ -108,7 +108,7 @@ def capture_evidence(
             pass
         else:
             semantic_input = {
-                "kind": "fatal_dump",
+                "kind": "terminal_dump",
                 "schema": "zero.dump.v1",
                 "source": "serial",
             }
