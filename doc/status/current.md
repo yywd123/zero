@@ -181,38 +181,23 @@
 
 - 当前常用验证入口是`make`、`./scaffold debug-matrix host-unittest`、`./scaffold check repository`、
   `./scaffold debug-matrix topology`及focused production profiles。精确测试集合由当前Scaffold catalog解析。
-- 本轮PREP-003实现及初次状态同步后的dirty snapshot执行Scaffold Python host suite取得498项PASS、24项条件性SKIP；
-  `./scaffold prepare ovmf --network-policy deny`为`REUSED`，当前Build/Image均PASS。Image result为
-  `output/scaffold-results/image/908a4d78d74f7e04a2623890a56d65c49ae96afe56c805863777e69310e43497.json`。
-- 本轮terminal dump Host迁移及fresh-context finding修复后的实际dirty worktree执行Scaffold Python host suite取得508项PASS、24项条件性SKIP；
-  `./scaffold debug-matrix host-unittest --output on-failure`覆盖GCC/Clang与Debug/Release并取得4/4 PASS，matrix result为
-  `output/scaffold-results/matrix/f8534b99dbf7e725ed850fed301dec9ee2d9c4da1c616c120a00d29ce10825c3.json`。
-  `make`、Clang Debug/Release integration Build、`git diff --check`与Python compileall均PASS。使用
-  `intercept-build-20 ./scaffold build integration --mode debug --cc clang`捕获当前TU，并同步文件改名后的license inventory路径digest后，
-  最终staged repository check取得29/29 PASS，result为
-  `output/scaffold-results/check/20260829T153323.578439Z-check-1504177`；该结果绑定提交前staged tree，不替代commit后clean验证。
-- 本轮typed terminal端到端QEMU验证均为PASS：integration completion为
-  `output/scaffold-results/debug/20260829T143132.625231Z-debug-1442997`，controlled fatal-stop为
-  `output/scaffold-results/debug/20260829T143255.256814Z-debug-1443703`，production completion为
-  `output/scaffold-results/debug/20260829T143318.060192Z-debug-1443976`，organic production panic为
-  `output/scaffold-results/debug/20260829T143348.508168Z-debug-1445318`，deadline NMI diagnostic为
-  `output/scaffold-results/debug/20260829T143417.317875Z-debug-1446571`。这些结果只证明当前dirty tree、q35/OVMF和对应QEMU环境。
-- Fresh-context复审接受并关闭两项finding：integration-only `test-pass/test-fail`枚举与字符串现由`QEMU_INTEGRATION_TEST`编译边界拥有，
-  production artifact Gate显式拒绝这些字符串；交互GDB只有在完整typed envelope、primary section和`test_result`均通过共同decoder后才允许attach。
-  修复后integration completion与production completion分别再次取得PASS，result为
-  `output/scaffold-results/debug/20260829T145719.841035Z-debug-1469176`和
-  `output/scaffold-results/debug/20260829T145719.809313Z-debug-1469179`。
-  后续定向复审发现并关闭interactive classification绕过absolute timeout的问题：deadline检查现在先于PASS、diagnostic和attach策略；
-  回归测试分别覆盖完整`test-pass`、`test-fail`及diagnostic已出现但QEMU继续存活或deadline已过的反例。
-- Interactive Auto Debug显式降级`deny`的focused QEMU为PASS，result位于
-  `output/scaffold-results/debug/20260829T115204.618303Z-debug-1340593`。Release `--only production-ready-smoke`先展开
-  `production-acceptance-artifacts`并取得2/2 PASS，最终按dirty/partial规则记录`PARTIAL_PASS`，result位于
-  `output/scaffold-results/release/20260829T115236.852175Z-release-1340341`。这些结果只证明各自dirty snapshot和当前QEMU环境。
+- Typed terminal代码对应的提交前工作树执行Scaffold Python host suite取得508项PASS、24项条件性SKIP；
+  `./scaffold debug-matrix host-unittest --output on-failure`覆盖GCC/Clang与Debug/Release并取得4/4 PASS。
+- `make`、Clang Debug/Release integration Build、Python compileall和`git diff --check`均PASS；使用
+  `intercept-build-20 ./scaffold build integration --mode debug --cc clang`捕获当前TU后，提交前staged及提交后clean
+  `./scaffold check repository`均取得29/29 PASS。
+- Typed terminal端到端QEMU验证覆盖`qemu-integration-auto-prepare-offline`、`qemu-fatal-stop`、
+  `production-efi-ready-smoke`、`production-init-fail-smoke`和`production-deadline-nmi-smoke`并取得PASS。
+  这些结果只证明q35、OVMF和对应QEMU环境，不能外推为其他VMM、firmware或真实硬件结果。
+- Fresh-context复审确认integration-only completion字符串未进入production artifact，GDB attach依赖完整typed decoder，且absolute deadline
+  先于PASS、diagnostic和attach策略；针对primary错配及`test-pass`、`test-fail`、diagnostic超时窗口的回归测试均已纳入host suite。
+- Interactive Auto Debug离线Prepare路径已取得focused QEMU PASS。Release `--only production-ready-smoke`正确展开
+  `production-acceptance-artifacts`并取得2/2 PASS，但按partial运行规则仍只能记为`PARTIAL_PASS`。
 - Generic production EFI ready和VT-d deny-all Stage 1A已有本地QEMU证据；Stage 1B、DMA/AHCI数据面、非OVMF firmware和真实硬件均未由这些结果证明。
-- 当前Auto Prepare offline `qemu-integration`已在上述typed terminal dirty tree重跑并PASS；focused `qemu-active-device`仍只是一轮定向profile，
+- Auto Prepare offline `qemu-integration`已在上述typed terminal代码对应工作树重跑并PASS；focused `qemu-active-device`仍只是一轮定向profile，
   certified vector reclaim尚未实现。
-- OVMF tracked删除、许可证cutover和Prepare v1已进入当前`HEAD`；本轮typed terminal host suite、Build、QEMU和repository PASS均只描述其绑定的
-  staged/dirty tree，不能称为clean milestone或release，仍需提交后的clean checkpoint验证。
+- OVMF tracked删除、许可证cutover、Prepare v1和typed terminal分类修复已进入当前`HEAD`。上述验证是当前clean checkpoint，
+  但不等同于ReleaseTransaction生成的release证据。
 - Release必须由clean、已提交tree上的Scaffold ReleaseTransaction生成content-addressed result和receipt；旧`milestone-snapshots/`目录及
   `make milestone-snapshot`入口已经删除。
 - 当前Release实现只比较起止`content_identity`，尚未在子结果接收点、结束和receipt前验证同一`commit + content identity + dirty=false`；
