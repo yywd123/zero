@@ -119,7 +119,8 @@
   普通编译空展开macro carrier、shareable fact/linear custody、tagged lifecycle access mode、`LOCAL|CHAINED`结构传播和outer-before-inner偏序。
   Python/LLVM环境首包改为operator手动取得并只服务SHADOW observation，不接入Prepare或现有Scaffold profile；精确边界见
   `engineering/scaffold-tool-environment.md`。Exact experimental schema和manual/check-zero-impact契约已完成定向fresh-context复审且未留`BLOCKER/HIGH/MEDIUM`；Required
-  Semantic仍等待统一transaction result、tool evidence、workflow/KARCH-013阻塞关闭及维护者确认。Linux Sparse只
+  Semantic仍等待统一transaction result、tool evidence、workflow/KARCH-013阻塞关闭及维护者确认。`tools/semantic/contract.py`及独立manual CLI/test已实现ordinary-record
+  canonical JSON、contract marker、record hash和ordered set hash基础，但明确不验证具体schema、不发布SHADOW observation，也不进入Scaffold/Prepare。Linux Sparse只
   保留为外部研究输入，Zero不移植该工具或沿用其命名表面。
 - `SCAFFOLD-PREP-001`工作区准备事务契约已最终确认，以独立`PrepareTransaction`及顶层resolver可见编排取得direct-file OVMF；契约以可扩展但closed/versioned
   ResourceIdentity、配置ordered sources、repeatable CLI `--add-source` prepended local candidate和visible/persistent source election分离content identity与取得方式，并禁止

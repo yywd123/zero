@@ -158,7 +158,8 @@ KARCH-012实现完成原子迁移后，该聚合引用只使用唯一`System Art
 
 首包对现有Repository Check保持zero-impact：`[check.repository].checks`的29个condition ID、顺序、owner和claim均不改变；Semantic schema/rule登记不加入该profile，
 也不塞入现有condition扩大判定。`./scaffold plan/check repository`不得解析Semantic tool path、manual environment、LLVM或Prepare edge。Semantic/manual fixture在独立
-Gate promotion前不得进入`check-scaffold`自动发现目录或任何现有condition run closure，只能由显式人工测试命令运行。新tracked path与license inventory在同一staged index原子同步，
+Gate promotion前不得作为Semantic test/tool invocation进入`check-scaffold`或其他现有condition，只能由显式人工测试命令运行。Repository-wide的既有path inventory和
+license分类按staged/tracked view工作，retired spelling按其现有claim观察适用worktree file；这不增加Semantic执行、tool dependency或新verdict语义。新tracked path与license inventory在同一staged index原子同步，
 但不修改现有CheckResult schema、terminal或condition verdict解释。未来加入Repository Semantic condition属于独立Gate promotion。
 
 ## Experimental身份与schema冻结

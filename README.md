@@ -92,6 +92,17 @@ make CC=clang CXX=clang++
 ./scaffold decode-dump path/to/serial.log --symbols output/obj/debug/x86_64-gcc-production-generic/libzero.so
 ```
 
+Semantic Verification当前只有独立、非权威的experimental contract hash基础。它不验证具体schema、不产生SHADOW/BuildResult，也不接入Scaffold或Prepare；必须用explicit
+interpreter和isolated/no-site模式手动运行：
+
+```sh
+/usr/bin/python3 -I -B -S tools/semantic/contract_cli.py identities
+/usr/bin/python3 -I -B -S -m unittest discover -s tools/semantic/tests -p 'test_*.py'
+```
+
+`hash-record`和`hash-ordered-set`只实现受审domain-separated hash primitive，调用者仍须由具体schema owner验证closed fields、排序、nullable和跨record等式，输出不能作为
+Gate或release evidence。
+
 ### 自动测试
 
 Scaffold是项目的自动测试与证据编排框架，不是普通开发构建的包装层。它负责测试profile、依赖计划、QEMU生命周期、

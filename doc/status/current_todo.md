@@ -33,6 +33,8 @@
   收敛为manual provisioning。
 - LLVM官方archive尚未实取；manual audit的exact member grammar、expanded budget、required member、license/NOTICE和host runtime evidence保持OPEN。当前不新增
   Prepare action/profile/catalog；环境能运行并积累证据后，再决定是否另提Prepare integration。
+- 首个独立实现仅为`tools/semantic/contract.py`、manual hash CLI及显式测试：它绑定文档marker contract identity并实现ordinary-record canonical JSON/hash primitive，
+  不验证具体schema、不产生SHADOW/Build/Release result。下一纵切须先加入typed schema validator和非权威SHADOW writer，不能把通用hash CLI冒充evidence consumer。
 - 维护者确认前只允许保留`PROPOSED`文档和显式manual SHADOW feasibility，不写required analyzer integration、不新增analysis attribute，也不把候选Gate描述成
   现有能力。现有29项Repository Check的ID、顺序、owner、claim和tool dependency必须保持不变。
 - Semantic package、bounded recovery workflow修订及维护者当前KARCH-013调度阻塞全部关闭后，才实施`SVF-1` canonical semantic input closure，随后实施首个

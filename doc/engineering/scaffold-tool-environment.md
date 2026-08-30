@@ -18,7 +18,8 @@
 - 手动取得和解包只写入已忽略的`output/`或operator选择的仓库外临时目录，不创建tracked source/generated input。
 - 当前只允许SHADOW/feasibility observation；required Build和Release aggregate等待canonical Semantic result及统一transaction result契约确认。
 
-Semantic/manual tool测试在独立Gate promotion前不得进入`check-scaffold`自动发现目录或任何现有Repository Check closure。当前只能由显式人工测试命令运行；fixture仍须
+Semantic/manual tool测试在独立Gate promotion前不得进入`check-scaffold`自动发现目录，也不得由任何现有Repository condition启动Semantic tool。当前只能由显式人工测试命令
+运行；repository-wide inventory/license按staged或tracked view、retired spelling按现有worktree view观察适用path。Fixture仍须
 stdlib-only、network-deny和hermetic，只使用`TemporaryDirectory`、合成小archive或预置本地bytes，不读取项目真实manual tool root，不启动HTTPS worker，也不下载或
 解包官方LLVM archive。真实LLVM审计同样只使用显式人工命令。
 
