@@ -114,8 +114,13 @@
   C++ driver，且subprocess未共享单一checker budget，当前PASS不能证明配对tool identity或timeout终态。
 - `scaffold.build-result.v1`当前只发布`PASS/FAIL`并使用`validations`字段，validation timeout折叠为`FAIL`；统一transaction result schema及
   typed `ERROR/TIMEOUT`仍是`build-test-framework.md`中的待确认候选。
-- 静态语义分析路线仍为`PROPOSED`：LSP只用于交互xref，正式Gate候选消费BuildResult绑定的canonical semantic manifest并使用受控Clang
-  semantic checker；`compile_commands.json`只作为同一sealed snapshot的派生开发视图，Sparse和Coccinelle只在真实规则证明需要时接入。
+- 静态语义分析路线仍为`PROPOSED`：standalone工具可消费`compile_commands.json`作为TU命令接口，但正式Gate只消费BuildResult绑定的
+  immutable source snapshot、ExpectedSemanticView、canonical semantic manifest及其派生CDB；候选使用Python driver加rule-neutral Clang CFG helper、
+  普通编译空展开macro carrier、shareable fact/linear custody、tagged lifecycle access mode、`LOCAL|CHAINED`结构传播和outer-before-inner偏序。
+  Python/LLVM环境首包改为operator手动取得并只服务SHADOW observation，不接入Prepare或现有Scaffold profile；精确边界见
+  `engineering/scaffold-tool-environment.md`。Exact experimental schema和manual/check-zero-impact契约已完成定向fresh-context复审且未留`BLOCKER/HIGH/MEDIUM`；Required
+  Semantic仍等待统一transaction result、tool evidence、workflow/KARCH-013阻塞关闭及维护者确认。Linux Sparse只
+  保留为外部研究输入，Zero不移植该工具或沿用其命名表面。
 - `SCAFFOLD-PREP-001`工作区准备事务契约已最终确认，以独立`PrepareTransaction`及顶层resolver可见编排取得direct-file OVMF；契约以可扩展但closed/versioned
   ResourceIdentity、配置ordered sources、repeatable CLI `--add-source` prepended local candidate和visible/persistent source election分离content identity与取得方式，并禁止
   Prepare在项目目录外主动拥有持久filesystem state；调用者预先建立的fd `0..2`输出delegation和read-side `atime`已明确限定。本次实质修订后的fresh-context
@@ -129,13 +134,14 @@
   `SCAFFOLD-PREP-001`的对应资源、网络和consumer binding规则。三种fresh-context review及原审查上下文定向复审已完成；network authority、resource dirfd、Build
    namespace/lock/snapshot及Debug typed binding/fd handoff findings均已`CLOSED`，未发现新的BLOCKER/HIGH/MEDIUM。首个OVMF direct
    locator、4194304-byte size和SHA-256 `2a5cb47b67e043b2aa6df07a04ecf0c5a7bd849b9260fab8b0152d41a1f87c87`已由维护者提供；
-   BuildOutputNamespace及consumer snapshot已在当前dirty工作树实现并通过定向Build/Image验证，但尚未形成clean milestone。
+   BuildOutputNamespace及consumer snapshot已实现并通过定向Build/Image验证，Prepare实现已进入当前`HEAD`祖先提交`125e55f`；该提交事实本身不建立
+   clean milestone、provenance或release evidence。
 - `SCAFFOLD-PREP-003`已于2026-08-29由维护者确认，记录于`engineering/workspace-preparation-simplification.md`。实现探索证明原首包把
   phase-zero、HostRuntimeManifest、DNS/TLS authority、16-slot crash recovery和完整QEMU fd attestation叠加到单文件取得后，机制复杂度与
   Zero当前威胁模型不匹配；候选建议信任host开发工具链，只保留exact ResourceIdentity、ordered sources、per-resource OFD lock、atomic CAS、
   sealed memfd和Release `reuse+deny`。首轮定向审查后又执行了不以已有finding为边界的四视角全局复审；其架构replacement、最小
   identity、Release/KARCH-012、旧prototype处置和可用性finding已进入候选并完成多轮fresh-context定向复审，最终全局closure review为
-  `NO FINDINGS`。当前dirty工作树已按精确矩阵完成迁移：BuildOutput exact namespace和readonly consumer、anchored OFD/CAS、ordered local/HTTPS source、
+  `NO FINDINGS`。实现已按精确矩阵完成迁移并进入当前`HEAD`祖先提交`125e55f`：BuildOutput exact namespace和readonly consumer、anchored OFD/CAS、ordered local/HTTPS source、
   canonical result、sealed firmware/record双fd、显式`prepare`、interactive/offline两个Auto profile及Release逐consumer readonly edge均已实现；多轮独立
   implementation review finding关闭后最终closure review为`NO FINDINGS`。Release live-worktree ABA仍属于独立Release候选。
 - 根`LICENSE`现为多许可证边界notice：项目自有内容使用`GPL-3.0-only`，精确八个public header保持MIT，第三方保留上游条款；
@@ -146,7 +152,7 @@
 - L4实现了仅供验证的、`not-release`有界NOTICE/SPDX SBOM/source-bundle fixture，以及`build-input-license-diagnostic`。fixture覆盖license text、
   local patch、build instruction、GPL route/source offer与反例；diagnostic绑定实际object/source/depfile、generated input、third-party gitlink blob和
   supporting material，但明确`artifact_provenance_claim=false`。两者均不成为artifact或distribution的canonical provenance owner。
-- 许可证迁移L0-L4已进入当前`HEAD`并解除后续开发阻塞；本轮Prepare实现仍是未提交dirty工作树，不能作为clean milestone、公开发行或稳定基线证据。
+- 许可证迁移L0-L4及Prepare实现已进入当前`HEAD`并解除后续开发阻塞；后续dirty工作树验证仍不能作为clean milestone、公开发行或稳定基线证据。
 - 实际package/image的NOTICE、SBOM、Complete Corresponding Source、source bundle和KARCH-012 `Distribution Release Manifest`仍只由未来真实public
   release事务闭合；L4 fixture不生成或声称这些release artifact已完成。
 
@@ -196,8 +202,8 @@
 - Generic production EFI ready和VT-d deny-all Stage 1A已有本地QEMU证据；Stage 1B、DMA/AHCI数据面、非OVMF firmware和真实硬件均未由这些结果证明。
 - Auto Prepare offline `qemu-integration`已在上述typed terminal代码对应工作树重跑并PASS；focused `qemu-active-device`仍只是一轮定向profile，
   certified vector reclaim尚未实现。
-- OVMF tracked删除、许可证cutover、Prepare v1和typed terminal分类修复已进入当前`HEAD`。上述验证是当前clean checkpoint，
-  但不等同于ReleaseTransaction生成的release证据。
+- OVMF tracked删除、许可证cutover、Prepare v1和typed terminal分类修复已进入当前`HEAD`。上述验证绑定当前`HEAD`对应的最近clean checkpoint；本轮未提交
+  文档修改未重新执行这些验证，且任何checkpoint都不等同于ReleaseTransaction生成的release证据。
 - Release必须由clean、已提交tree上的Scaffold ReleaseTransaction生成content-addressed result和receipt；旧`milestone-snapshots/`目录及
   `make milestone-snapshot`入口已经删除。
 - 当前Release实现只比较起止`content_identity`，尚未在子结果接收点、结束和receipt前验证同一`commit + content identity + dirty=false`；

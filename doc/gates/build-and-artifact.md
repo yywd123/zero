@@ -83,7 +83,8 @@
 - Focused/`--only`运行可以接受dirty candidate，但只能产生`PARTIAL_PASS`，不得生成milestone receipt。
 - Milestone receipt必须绑定ReleaseResult、ordered step results、ArtifactSet和exact repository identity，并明确
   `formal_hardware_release=false`，除非另有独立正式硬件发布contract。
-- KARCH-012生效后，上述ArtifactSet必须是唯一System ArtifactSet；完整release receipt还必须绑定唯一Distribution Release Manifest及Platform
+- KARCH-012架构要求已经生效；当前`ProductionArtifactSet`是`current.md`登记的未迁移偏差，不得与`System ArtifactSet`并行成为owner。实现完成原子cutover后，
+  上述ArtifactSet必须是唯一System ArtifactSet；完整release receipt还必须绑定唯一Distribution Release Manifest及Platform
   Applicability Descriptor，不能只绑定runtime artifact closure。实际launch/hardware receipt绑定当前Platform Launch Observation。
 - Required step的`SKIP`、`INCOMPLETE`、tool failure、timeout或evidence缺失不得聚合为完整PASS。
 

@@ -19,9 +19,9 @@ Scaffold Python代码不得把固件位置、hypervisor executable、设备节�
 Prepare result，后续Debug result引用该result及简化后的sealed-input preparation receipt，不再要求16-slot AttemptPlan/PrepareResult attachment或
 完整QEMU execution proof。Build、Image、Check、manual Debug和Make不得消费OVMF Prepare edge。Release不执行source election或发布PrepareResult，
 Release resolver在首个child step前按distinct ResourceIdentity只读preflight selected firmware，每个QEMU step启动前再独立验证并建立sealed snapshot。
-KARCH-012迁移前OVMF不是当前`ProductionArtifactSet`的Zero software member；迁移后由Release选择的firmware按role进入唯一
-`System ArtifactSet`，Prepare result不拥有membership。当前dirty工作树已实现显式`prepare`、per-resource OFD/CAS、bounded HTTPS、
-两个固定Auto profile及Release readonly edge；manual profile仍保持独立pathname owner。实现结论不建立clean milestone或provenance claim。
+KARCH-012架构要求已经生效；当前实现cutover完成前，OVMF不是`ProductionArtifactSet`的Zero software member。实现完成原子cutover后，由Release选择的
+firmware按role进入唯一`System ArtifactSet`，Prepare result不拥有membership。显式`prepare`、per-resource OFD/CAS、bounded HTTPS、两个固定Auto profile及Release readonly edge已进入
+当前`HEAD`祖先提交`125e55f`；manual profile仍保持独立pathname owner。实现结论不建立clean milestone或provenance claim。
 
 ## 快速入门
 
@@ -185,7 +185,8 @@ override；oracle expected count、skip policy和PASS合同不允许从CLI修改
 
 - Build分别产生Kernel closure manifest、typed Kernel build record/artifact、Root Bundle Manifest/bundle及最终System ArtifactSet。Build record和
   bundle manifest分别验证closure->artifact及member projection->sealed bytes派生边；Whole-repository、Kernel closure、bundle和system identity
-  不能合并成一个“image identity”。KARCH-012生效时System ArtifactSet原子取代当前ProductionArtifactSet owner。
+  不能合并成一个“image identity”。KARCH-012架构要求已生效，当前Production ArtifactSet是登记的实现偏差；实现原子cutover时System ArtifactSet唯一取代
+  该owner，不允许并行过渡。
 - Production和integration共用Root Bundle generator/envelope/transport及首验证器后launch transaction；Root Bundle Manifest与独立
   mode-applicability source record/root-policy binding共同进入System ArtifactSet，不把runtime authority归入bundle或release artifact。不同mode使用不同root policy、member
   set和capability plan；认证root policy与首验证器拒绝production中的test-only role/authority，Kernel只执行同一mode-bound launch authorization

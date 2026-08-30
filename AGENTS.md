@@ -36,11 +36,11 @@
   不得猜测、静默降级或扩大authority。
 - Rich policy和协议解释留在userspace。Kernel只接受small、typed、bounded的selector、plan或事实，并独立
   验证安全约束。
-- 同仓不等于同一可信闭包。KARCH-012候选要求userspace service、driver、provider、test dispatcher及第三方组件不得进入或反向影响
+- 同仓不等于同一可信闭包。KARCH-012要求userspace service、driver、provider、test dispatcher及第三方组件不得进入或反向影响
   Kernel production source/include/generated/config/link/artifact closure；外部组件只消费明确Kernel ABI。
-- KARCH-012候选使用统一Root Bundle envelope和transport运行production/test：`boot_env`只交付opaque sealed candidate，固定首验证器后才由
-  userspace解释并启动`init`/`system_manager`等组件。共同格式不表示共同authority，候选确认前以现有KARCH-007和status事实为准。
-- KARCH-012候选中，认证root policy和userspace首验证器拒绝不适用于当前mode的member/authority；Kernel不解析test role，也不建立test-only
+- KARCH-012使用统一Root Bundle envelope和transport运行production/test：`boot_env`只交付opaque sealed candidate，固定首验证器后才由
+  userspace解释并启动`init`/`system_manager`等组件。共同格式不表示共同authority；具体实现cutover状态以`doc/status/current.md`为准。
+- KARCH-012中，认证root policy和userspace首验证器拒绝不适用于当前mode的member/authority；Kernel不解析test role，也不建立test-only
   launch入口，只验证并消费同一typed、mode-bound verified launch authorization。
 - 不为假想后端、未来设备或测试便利预先建立plugin registry、宽泛callback框架、`void *` payload或第二套
   生命周期模型。抽象必须由真实职责和真实消费者证明。
@@ -67,6 +67,12 @@
 - 优先选择最小正确改动。不要顺手重写无关代码，不要为形式统一扩大任务范围。
 - 实验接口换代默认同步迁移全部消费者并删除旧入口。只有完成生命周期审计、建立明确兼容承诺并获维护者批准，
   才增加兼容wrapper、旧类型别名、双布局分派或forwarding入口；公开header、`V1`命名或测试通过不构成理由。
+- 尚未建立稳定分叉的Zero-owned ABI、API、协议、schema、工具IR和内部结果身份统一保持`experimental`，不得在设计和实现迭代中滚动
+  `v1/v2`、`revision 1/2`或其他顺序版本号。上下文明确且不会与正式线格式或稳定版本混淆时，可以将`experimental`简写为`v0`；一旦
+  正在强调或记录`base_revision`、`unstable_epoch`或完整revision identity，就直接使用该完整identity，不再附加`v0`。
+- 未稳定身份发生破坏性变化时，同步迁移全部生产方/消费方并删除旧输出、旧parser和旧缓存，不建立双版本分派。不同实验快照使用source/
+  contract/content identity区分，不用递增版本号代替精确identity。只有建立独立稳定身份时才分配稳定版本；外部工具和已发布第三方格式的真实
+  版本号不受此规则影响。
 - 一旦建立稳定基线，同一稳定身份的可观察行为、编号、字段含义、成功提交点、错误和终止结果不得原地重解释；
   新语义使用新的稳定身份并遵循`doc/abi/lifecycle.md`。
 - 若KARCH-013确认，promotion从来源实验pair创建新的stable base identity，历史实验pair不重命名；`unstable_epoch`只在同一
@@ -126,7 +132,7 @@
 - Production kernel、architecture production、kernel integration、architecture integration和userspace guest使用
   正向source groups分别拥有源码，不递归收集后再以`filter-out`维持边界。Production artifact不得携带测试
   symbol、字符串、payload、registration、relocation或注入分支。
-- KARCH-012候选进一步要求外部component内容变化不得选择或改变Kernel TU、generated input、configuration、link member及Kernel-owned
+- KARCH-012进一步要求外部component内容变化不得选择或改变Kernel TU、generated input、configuration、link member及Kernel-owned
   artifact语义；Kernel Closure Manifest、Root Bundle Manifest和最终System ArtifactSet分别拥有identity。
 - Integration case必须执行真实production transaction、entry或跨CPU路径；target负责语义PASS/FAIL，host只
   验证完成协议、退出类别、预算和artifact identity。串口文本或平行host实现不能替代被测事务。

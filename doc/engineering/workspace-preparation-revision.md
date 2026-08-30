@@ -1,6 +1,6 @@
 # Scaffold Prepare与Build输入隔离修订
 
-状态：`CONFIRMED; SUPERSEDED IN PART BY SCAFFOLD-PREP-003; BUILDOUTPUT IMPLEMENTATION IN PROGRESS`
+状态：`CONFIRMED; SUPERSEDED IN PART BY SCAFFOLD-PREP-003; RETAINED BUILDOUTPUT CONTRACT IMPLEMENTED`
 
 决策编号：`SCAFFOLD-PREP-002`
 
@@ -9,8 +9,8 @@ consumer/materialization role，每个资源拥有独立Prepare目录，Debug从
 HTTPS取得保持精确内容验证但不建立专用DNS/TLS broker，Scaffold Build/consumer必须协调共享输出目录。
 
 维护者于2026-08-28确认本文完整修订package。本文按下述取代范围修改`SCAFFOLD-PREP-001`，并授权不依赖真实镜像输入的
-BuildOutputNamespace与consumer snapshot实现。当前仍没有`prepare` CLI、CAS、network effect或Auto Debug profile；真实OVMF URL、
-文件SHA-256和size冻结/review前不得执行取得。
+BuildOutputNamespace与consumer snapshot实现。确认当时尚无`prepare` CLI、CAS、network effect或Auto Debug profile；后续由已确认
+`SCAFFOLD-PREP-003`完成并进入提交`125e55f`，本文不得用于恢复确认当时的缺失状态。
 
 维护者于2026-08-29确认`SCAFFOLD-PREP-003`。本文的HTTPS/store、`allowed_resources/default_resource`、`--prepare-resource`及完整
 consumer binding/proof图按该文取代矩阵退役；ResourceIdentity/ResourceSpec分离、typed slot、slot整体继承和BuildOutputNamespace继续有效。
@@ -251,10 +251,10 @@ oracle和symbolization只能使用该private snapshot，不能重新打开共享
 
 ## 独立审查finding处置
 
-三种fresh-context只读审查已于2026-08-28完成，finding均接受并进入本次修订；原审查上下文完成定向复审，未发现新的
-BLOCKER/HIGH/MEDIUM：
+三种fresh-context只读审查已于2026-08-28完成，finding disposition均为`ACCEPTED`并进入本次修订；原审查上下文完成定向复审，未发现新的
+BLOCKER/HIGH/MEDIUM。下表`Closure`不替代disposition，全部`CLOSED`均表示`ACCEPTED; CLOSED`：
 
-| ID | Severity | Status | 修订位置 |
+| ID | Severity | Closure | 修订位置 |
 |---|---|---|---|
 | `PREP2-SEC-001` 简化HTTPS缺少唯一network authority闭包 | BLOCKER | `CLOSED` | `Source与最小HTTPS闭包` |
 | `PREP2-SEC-002` Release/consumer通用edge缺失 | HIGH | `CLOSED` | `Debug资源选择与consumer binding` |

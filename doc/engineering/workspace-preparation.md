@@ -178,8 +178,8 @@ credential、source-count/length超限或其他authority violation拒绝整个in
 Extensibility只保留typed envelope，不授权通用provider registry。未来单文件library只能复用`file` blob identity形状，不能据此新增resource、consumer、
 materialization或component/provenance authority；每个真实library仍须由其owner独立提案。Git submodule需要独立`git-commit` kind绑定object format、
 commit OID和tree OID，并把remote、checkout destination和materialization policy留在identity之外。Archive member必须建模为container identity加bounded typed
-extraction transform，不能藏在opaque `zip+https` handler中。Project-local venv/toolenv允许未来写入上述managed root，但Python interpreter、wheel set、lock、layout和
-creation tool closure须另行提案；这些未来kind/action当前均未授权。
+extraction transform，不能藏在opaque `zip+https` handler中。Project-local venv/toolenv若未来写入上述managed root，Python interpreter、wheel set、lock、layout和
+creation tool closure须另行提案；当前`scaffold-tool-environment.md`只授权候选层manual provisioning边界，不建立任何future Prepare kind/action。
 
 ## CLI与用户授权
 
@@ -732,7 +732,8 @@ membership，以及consumer backend出现network acquisition入口。
 6. Make manual-path缺失诊断、exact CAS override命令及互斥auto-profile建议，不增加Make自动Prepare。
 7. Policy、URL/DNS/TLS/HTTP、path、hash、source terminal、crash窗口、timeout、corruption、fd和Release反例，包括resolver验证后、QEMU取得前修改CAS path。
 
-Archive transform、Python/toolenv和Git resource/materialization仍须分别重新提案；versioned ResourceIdentity envelope只保留扩展位置，不能从本契约推导授权。
+Archive transform、Python/toolenv和Git resource/materialization仍须分别重新提案；`scaffold-tool-environment.md`当前只描述manual provisioning和未来准入条件，但
+versioned ResourceIdentity envelope和该候选状态都不能从本契约推导授权。
 首包consumer kind闭集为两个named Auto Debug edge和Release-owned QEMU execution-input projection。BuildTransaction、ImageTransaction、CheckTransaction、manual
 Debug、Make及其backend不得声明或消费OVMF Prepare edge。新增resource kind、materialization role、consumer kind，或让Prepare output影响Build/Image、Kernel
 closure、Root Bundle/System ArtifactSet membership或provenance，均须独立提案及相应KARCH-012/closure复审；`file/v1` envelope本身不授予该authority。
