@@ -103,8 +103,16 @@ arithmetic，先创建ordinary file/dir，再在target已验证位于root内时�
 - ELF interpreter、`DT_NEEDED`、symbol-version、CPU feature及host libc/libstdc++边界。
 - exact license/NOTICE member path、metadata和content identity。
 
-上述archive inventory、预算、required member、runtime及license observation仍为OPEN evidence。实取结果冻结前不得确认最终tool member schema，也不得把GitHub
-release metadata当作tree closure。
+2026-08-30已对上述固定archive执行首轮非权威只读inventory：同一`O_NOFOLLOW` ordinary-file fd两遍读取均匹配固定size/SHA-256；bounded USTAR/XZ reader未产生
+filesystem member，接受10570个archive member（9747 file、780 directory、43 symlink），补全1个缺失顶层directory后candidate tree为10571项。普通文件expanded bytes为
+11585544520，单文件最大314928816 bytes，archive member/tree path bytes分别为658382/658403，单一top-level为`LLVM-20.1.8-Linux-X64`；candidate
+`llvm_tree_content_identity`为`f6ead99455558f75214c000920e37ac6d69bfc81088615c1b4b11f04f6eb86d6`。该结果只关闭首轮archive identity、path/type/link、member及
+size budget观察，不授权extraction，也不建立最终tool member authority。
+
+Inventory观察到`bin/clang -> bin/clang-20`、`bin/clang++ -> bin/clang`、`lib/clang/20/include/stddef.h`、`libclang-cpp.so.20.1`及`libclang.so.20.1.8`
+候选；license候选仅为`include/llvm/Support/LICENSE.TXT`，content identity为
+`54cbc326a78b9400065bfc5830a57fdcdaf808286d4ac35d8a9e324aa77b7241`。Safe extraction、完整required member role选择、ELF/runtime及最终license/NOTICE admission仍为
+OPEN evidence；关闭前不得确认最终tool member schema，也不得把GitHub release metadata或本次diagnostic JSON当作tree closure。
 
 ## Consumer身份
 

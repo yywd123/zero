@@ -119,9 +119,12 @@
   普通编译空展开macro carrier、shareable fact/linear custody、tagged lifecycle access mode、`LOCAL|CHAINED`结构传播和outer-before-inner偏序。
   Python/LLVM环境首包改为operator手动取得并只服务SHADOW observation，不接入Prepare或现有Scaffold profile；精确边界见
   `engineering/scaffold-tool-environment.md`。Exact experimental schema和manual/check-zero-impact契约已完成定向fresh-context复审且未留`BLOCKER/HIGH/MEDIUM`；Required
-  Semantic仍等待统一transaction result、tool evidence、workflow/KARCH-013阻塞关闭及维护者确认。`tools/semantic/contract.py`及独立manual CLI/test已实现ordinary-record
-  canonical JSON、contract marker、record hash和ordered set hash基础，但明确不验证具体schema、不发布SHADOW observation，也不进入Scaffold/Prepare。Linux Sparse只
-  保留为外部研究输入，Zero不移植该工具或沿用其命名表面。
+  Semantic仍等待统一transaction result、其余tool evidence、workflow/KARCH-013阻塞关闭及维护者确认。`tools/semantic/contract.py`及独立manual CLI/test已实现ordinary-record
+  canonical JSON、contract marker、record hash和ordered set hash基础；`tools/semantic/archive_inventory.py`以同一no-follow fd先验fixed size/hash，再使用自有bounded
+  USTAR/XZ reader只读审计archive。2026-08-30固定LLVM输入在最终实现上PASS：10570个member、11585544520 expanded file bytes、单一top-level，补全1个顶层directory后的
+  10571项candidate tree identity为`f6ead99455558f75214c000920e37ac6d69bfc81088615c1b4b11f04f6eb86d6`；独立安全复审未留`BLOCKER/HIGH/MEDIUM`。
+  该diagnostic不授权extraction、不验证具体Semantic schema、不发布SHADOW observation，也不进入Scaffold/Prepare；safe extraction、runtime及最终license/NOTICE admission仍OPEN。
+  Linux Sparse只保留为外部研究输入，Zero不移植该工具或沿用其命名表面。
 - `SCAFFOLD-PREP-001`工作区准备事务契约已最终确认，以独立`PrepareTransaction`及顶层resolver可见编排取得direct-file OVMF；契约以可扩展但closed/versioned
   ResourceIdentity、配置ordered sources、repeatable CLI `--add-source` prepended local candidate和visible/persistent source election分离content identity与取得方式，并禁止
   Prepare在项目目录外主动拥有持久filesystem state；调用者预先建立的fd `0..2`输出delegation和read-side `atime`已明确限定。本次实质修订后的fresh-context

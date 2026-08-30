@@ -92,16 +92,18 @@ make CC=clang CXX=clang++
 ./scaffold decode-dump path/to/serial.log --symbols output/obj/debug/x86_64-gcc-production-generic/libzero.so
 ```
 
-Semantic Verification当前只有独立、非权威的experimental contract hash基础。它不验证具体schema、不产生SHADOW/BuildResult，也不接入Scaffold或Prepare；必须用explicit
-interpreter和isolated/no-site模式手动运行：
+Semantic Verification当前只有独立、非权威的experimental contract hash基础和只读archive inventory。它不验证具体schema、不产生SHADOW/BuildResult，也不接入
+Scaffold或Prepare；必须用explicit interpreter和isolated/no-site模式手动运行：
 
 ```sh
 /usr/bin/python3 -I -B -S tools/semantic/contract_cli.py identities
+/usr/bin/python3 -I -B -S tools/semantic/archive_inventory.py path/to/LLVM-20.1.8-Linux-X64.tar.xz
 /usr/bin/python3 -I -B -S -m unittest discover -s tools/semantic/tests -p 'test_*.py'
 ```
 
-`hash-record`和`hash-ordered-set`只实现受审domain-separated hash primitive，调用者仍须由具体schema owner验证closed fields、排序、nullable和跨record等式，输出不能作为
-Gate或release evidence。
+`hash-record`和`hash-ordered-set`只实现受审domain-separated hash primitive，调用者仍须由具体schema owner验证closed fields、排序、nullable和跨record等式。
+Archive inventory先在同一no-follow fd验证固定size/hash，再以自有bounded USTAR/XZ reader完成只读检查；其diagnostic JSON没有consumer contract，不能持久消费或作为
+Gate、release evidence及extraction authorization。
 
 ### 自动测试
 
