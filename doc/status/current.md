@@ -124,7 +124,11 @@
   USTAR/XZ reader只读审计archive。2026-08-30固定LLVM输入在最终实现上PASS：10570个member、11585544520 expanded file bytes、单一top-level，补全1个顶层directory后的
   10571项candidate tree identity为`f6ead99455558f75214c000920e37ac6d69bfc81088615c1b4b11f04f6eb86d6`；独立安全复审未留`BLOCKER/HIGH/MEDIUM`。
   该diagnostic不授权extraction、不验证具体Semantic schema、不发布SHADOW observation，也不进入Scaffold/Prepare；safe extraction、runtime及最终license/NOTICE admission仍OPEN。
-  Linux Sparse只保留为外部研究输入，Zero不移植该工具或沿用其命名表面。
+  `tools/semantic/archive_extract.py`已实现private-parent、anonymous archive snapshot、anchored/no-follow/no-overwrite staging、content hash、canonical symlink target、`syncfs`及
+  `RENAME_NOREPLACE`发布；Semantic suite共52项合成测试，其中20项定向覆盖extractor mutation、binding/lock、race、signal commit和writeback失败。但固定archive真实提取在
+  1800秒和3600秒预算均timeout且未发布tree，残留staging已
+  anchored清除，故safe extraction evidence仍为`INCOMPLETE`并阻塞runtime验证。维护者已暂停Zero仓内Semantic后续实现；该manual工具只保留已完成的安全机制与反例证据，
+  不建立主线Gate、tool authority或后继排期。Linux Sparse只保留为外部研究输入，Zero不移植该工具或沿用其命名表面。
 - `SCAFFOLD-PREP-001`工作区准备事务契约已最终确认，以独立`PrepareTransaction`及顶层resolver可见编排取得direct-file OVMF；契约以可扩展但closed/versioned
   ResourceIdentity、配置ordered sources、repeatable CLI `--add-source` prepended local candidate和visible/persistent source election分离content identity与取得方式，并禁止
   Prepare在项目目录外主动拥有持久filesystem state；调用者预先建立的fd `0..2`输出delegation和read-side `atime`已明确限定。本次实质修订后的fresh-context

@@ -103,6 +103,14 @@ arithmetic，先创建ordinary file/dir，再在target已验证位于root内时�
 - ELF interpreter、`DT_NEEDED`、symbol-version、CPU feature及host libc/libstdc++边界。
 - exact license/NOTICE member path、metadata和content identity。
 
+Manual extractor的destination parent必须由当前euid拥有、mode精确为`0700`并由本次调用持有nonblocking exclusive `flock`；全部path component逐项no-follow。该首包明确假定同UID
+进程协作遵守private parent与lock，不声称抵抗忽略advisory lock的恶意同UID mutation；若该威胁进入范围，必须先提案独立mount/user namespace或等价强制隔离，不能扩大当前
+diagnostic的安全claim。Extractor先把固定archive复制到parent内anonymous `O_TMPFILE`并验证exact size/hash，再对该snapshot执行inventory与extraction；snapshot本身不称为sealed
+或immutable，authority仍来自重复raw hash、member/content identity及fd metadata检查。Output先写入不可预测exclusive staging，ordinary member全部完成后从canonical root-relative
+target生成symlink bytes，执行一次`syncfs`，最终以`renameat2(RENAME_NOREPLACE)`发布并fsync parent。可捕获的进程内失败在durable commit前必须清理anchored staging；无法完成
+cleanup时返回包含secondary cleanup failure的`ERROR`，不得发布`PASS`。Parent fsync及binding复验完成后采用commit-wins，随后到达的signal不得回滚tree。`SIGKILL`、host crash或断电
+无法运行cleanup，可能留下随机命名staging；它不构成发布结果，人工清理前必须重新建立private parent和fd-safe binding，不能只按名称递归删除。
+
 2026-08-30已对上述固定archive执行首轮非权威只读inventory：同一`O_NOFOLLOW` ordinary-file fd两遍读取均匹配固定size/SHA-256；bounded USTAR/XZ reader未产生
 filesystem member，接受10570个archive member（9747 file、780 directory、43 symlink），补全1个缺失顶层directory后candidate tree为10571项。普通文件expanded bytes为
 11585544520，单文件最大314928816 bytes，archive member/tree path bytes分别为658382/658403，单一top-level为`LLVM-20.1.8-Linux-X64`；candidate
@@ -113,6 +121,10 @@ Inventory观察到`bin/clang -> bin/clang-20`、`bin/clang++ -> bin/clang`、`li
 候选；license候选仅为`include/llvm/Support/LICENSE.TXT`，content identity为
 `54cbc326a78b9400065bfc5830a57fdcdaf808286d4ac35d8a9e324aa77b7241`。Safe extraction、完整required member role选择、ELF/runtime及最终license/NOTICE admission仍为
 OPEN evidence；关闭前不得确认最终tool member schema，也不得把GitHub release metadata或本次diagnostic JSON当作tree closure。
+
+Semantic stdlib suite已通过52项合成测试，其中extractor定向测试20项，覆盖archive mutation、parent/root binding和lock、destination race、symlink-component加`..`逃逸、
+signal commit窗口、writeback失败及rollback fd offset。固定archive真实调用分别在1800秒和3600秒host预算耗尽，均未发布`tree`；timeout后残留staging由同一anchored cleanup
+实现清除。因此真实safe extraction、tree复验及后继runtime evidence继续为`INCOMPLETE`，不能从合成测试推断PASS。
 
 ## Consumer身份
 

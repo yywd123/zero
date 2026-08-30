@@ -8,6 +8,7 @@ import stat
 import sys
 from dataclasses import dataclass
 from pathlib import Path, PurePosixPath
+from typing import Protocol
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 
@@ -35,6 +36,26 @@ class InventoryBudget:
     max_path_bytes: int = 4096
     max_report_candidates: int = 4096
     xz_memory_limit_bytes: int = 512 * 1024 * 1024
+
+
+@dataclass(frozen=True)
+class ArchiveInspection:
+    report: dict[str, object]
+    entries: tuple[dict[str, object], ...]
+
+
+class _FileSink(Protocol):
+    def begin_file(self, path: str, mode: str, size: int) -> None:
+        ...
+
+    def write_file(self, data: bytes) -> None:
+        ...
+
+    def finish_file(self, content_identity: str) -> None:
+        ...
+
+    def abort_file(self) -> None:
+        ...
 
 
 class _FDReader:
@@ -370,7 +391,11 @@ def _complete_and_validate_tree(
     return len(implied_directories), tree_path_bytes
 
 
-def _parse_tar(source: _BoundedXZReader, budget: InventoryBudget) -> dict[str, object]:
+def _parse_tar(
+        source: _BoundedXZReader,
+        budget: InventoryBudget,
+        file_sink: _FileSink | None = None,
+) -> tuple[dict[str, object], list[dict[str, object]]]:
     entries_by_path: dict[str, dict[str, object]] = {}
     symlinks: dict[str, str] = {}
     required_candidates: list[dict[str, object]] = []
@@ -417,10 +442,27 @@ def _parse_tar(source: _BoundedXZReader, budget: InventoryBudget) -> dict[str, o
             )
             digest = hashlib.sha256()
             remaining = size
-            while remaining:
-                chunk = source.read_exact(min(remaining, RAW_READ_BYTES))
-                digest.update(chunk)
-                remaining -= len(chunk)
+            try:
+                if file_sink is not None:
+                    file_sink.begin_file(path, "0555" if archive_mode & 0o111 else "0444", size)
+                while remaining:
+                    chunk = source.read_exact(min(remaining, RAW_READ_BYTES))
+                    digest.update(chunk)
+                    if file_sink is not None:
+                        file_sink.write_file(chunk)
+                    remaining -= len(chunk)
+                content_identity = digest.hexdigest()
+                if file_sink is not None:
+                    file_sink.finish_file(content_identity)
+            except BaseException as primary_error:
+                if file_sink is not None:
+                    try:
+                        file_sink.abort_file()
+                    except BaseException as cleanup_error:
+                        raise InventoryError(
+                            f"file sink or parser failed ({primary_error}); "
+                            f"sink abort also failed: {cleanup_error}") from primary_error
+                raise
             padding_size = (-size) % TAR_BLOCK_BYTES
             if padding_size and any(source.read_exact(padding_size)):
                 raise InventoryError(f"file padding is non-zero: {path}")
@@ -508,7 +550,7 @@ def _parse_tar(source: _BoundedXZReader, budget: InventoryBudget) -> dict[str, o
         "archive_member_path_bytes": total_path_bytes,
         "tree_path_bytes": tree_path_bytes,
         "tree_entry_count": len(entries),
-    }
+    }, entries
 
 
 def _validate_budget(budget: InventoryBudget) -> None:
@@ -522,67 +564,39 @@ def _validate_budget(budget: InventoryBudget) -> None:
             raise InventoryError(f"budget {field} must be non-zero")
 
 
-def inventory_archive(
-        archive_path: Path,
+def _inspect_archive_fd(
+        fd: int,
         *,
         expected_size: int,
         expected_sha256: str,
-        budget: InventoryBudget = InventoryBudget()) -> dict[str, object]:
+        budget: InventoryBudget = InventoryBudget(),
+        file_sink: _FileSink | None = None) -> ArchiveInspection:
     _validate_budget(budget)
     if not isinstance(expected_size, int) or expected_size < 0:
         raise InventoryError("expected_size must be a non-negative integer")
     if len(expected_sha256) != 64 or any(character not in "0123456789abcdef" for character in expected_sha256):
         raise InventoryError("expected_sha256 must be 64 lowercase hexadecimal characters")
-    if not hasattr(os, "O_NOFOLLOW"):
-        raise InventoryError("platform does not provide O_NOFOLLOW")
-    if not hasattr(os, "O_PATH"):
-        raise InventoryError("platform does not provide O_PATH")
-    path_flags = os.O_PATH | os.O_CLOEXEC | os.O_NOFOLLOW
-    try:
-        path_fd = os.open(archive_path, path_flags)
-    except OSError as error:
-        raise InventoryError(f"cannot open archive without following symlinks: {error}") from error
-    fd: int | None = None
-    try:
-        initial_snapshot = _fd_snapshot(path_fd)
-        try:
-            fd = os.open(f"/proc/self/fd/{path_fd}", os.O_RDONLY | os.O_CLOEXEC)
-        except OSError as error:
-            raise InventoryError(f"cannot establish read fd for verified archive inode: {error}") from error
-        if _fd_snapshot(fd) != initial_snapshot:
-            os.close(fd)
-            fd = None
-            raise InventoryError("read fd does not refer to the verified archive inode")
-    except Exception:
-        if fd is not None:
-            os.close(fd)
-        raise
-    finally:
-        os.close(path_fd)
-    assert fd is not None
-    try:
-        if initial_snapshot[2] != expected_size:
-            raise InventoryError(
-                f"archive size mismatch: expected={expected_size} observed={initial_snapshot[2]}")
-        observed_size, observed_sha256 = _hash_fd(fd)
-        if observed_size != expected_size or observed_sha256 != expected_sha256:
-            raise InventoryError(
-                "archive identity mismatch: "
-                f"expected_size={expected_size} observed_size={observed_size} "
-                f"expected_sha256={expected_sha256} observed_sha256={observed_sha256}")
-        if _fd_snapshot(fd) != initial_snapshot:
-            raise InventoryError("archive fd changed during identity verification")
+    initial_snapshot = _fd_snapshot(fd)
+    if initial_snapshot[2] != expected_size:
+        raise InventoryError(
+            f"archive size mismatch: expected={expected_size} observed={initial_snapshot[2]}")
+    observed_size, observed_sha256 = _hash_fd(fd)
+    if observed_size != expected_size or observed_sha256 != expected_sha256:
+        raise InventoryError(
+            "archive identity mismatch: "
+            f"expected_size={expected_size} observed_size={observed_size} "
+            f"expected_sha256={expected_sha256} observed_sha256={observed_sha256}")
+    if _fd_snapshot(fd) != initial_snapshot:
+        raise InventoryError("archive fd changed during identity verification")
 
-        os.lseek(fd, 0, os.SEEK_SET)
-        raw_reader = _FDReader(fd)
-        xz_reader = _BoundedXZReader(raw_reader, budget)
-        parsed = _parse_tar(xz_reader, budget)
-        if raw_reader.size != expected_size or raw_reader.digest.hexdigest() != expected_sha256:
-            raise InventoryError("archive bytes changed between identity verification and parsing")
-        if _fd_snapshot(fd) != initial_snapshot:
-            raise InventoryError("archive fd changed during parsing")
-    finally:
-        os.close(fd)
+    os.lseek(fd, 0, os.SEEK_SET)
+    raw_reader = _FDReader(fd)
+    xz_reader = _BoundedXZReader(raw_reader, budget)
+    parsed, entries = _parse_tar(xz_reader, budget, file_sink)
+    if raw_reader.size != expected_size or raw_reader.digest.hexdigest() != expected_sha256:
+        raise InventoryError("archive bytes changed between identity verification and parsing")
+    if _fd_snapshot(fd) != initial_snapshot:
+        raise InventoryError("archive fd changed during parsing")
 
     report: dict[str, object] = {
         "archive_sha256": expected_sha256,
@@ -601,7 +615,56 @@ def inventory_archive(
         "status": "PASS",
     }
     report.update(parsed)
-    return report
+    return ArchiveInspection(report=report, entries=tuple(entries))
+
+
+def inspect_archive(
+        archive_path: Path,
+        *,
+        expected_size: int,
+        expected_sha256: str,
+        budget: InventoryBudget = InventoryBudget()) -> ArchiveInspection:
+    if not hasattr(os, "O_NOFOLLOW"):
+        raise InventoryError("platform does not provide O_NOFOLLOW")
+    if not hasattr(os, "O_PATH"):
+        raise InventoryError("platform does not provide O_PATH")
+    path_flags = os.O_PATH | os.O_CLOEXEC | os.O_NOFOLLOW
+    try:
+        path_fd = os.open(archive_path, path_flags)
+    except OSError as error:
+        raise InventoryError(f"cannot open archive without following symlinks: {error}") from error
+    fd: int | None = None
+    try:
+        initial_snapshot = _fd_snapshot(path_fd)
+        fd = os.open(f"/proc/self/fd/{path_fd}", os.O_RDONLY | os.O_CLOEXEC)
+        if _fd_snapshot(fd) != initial_snapshot:
+            raise InventoryError("read fd does not refer to the verified archive inode")
+        return _inspect_archive_fd(
+            fd,
+            expected_size=expected_size,
+            expected_sha256=expected_sha256,
+            budget=budget,
+        )
+    except OSError as error:
+        raise InventoryError(f"cannot establish read fd for verified archive inode: {error}") from error
+    finally:
+        if fd is not None:
+            os.close(fd)
+        os.close(path_fd)
+
+
+def inventory_archive(
+        archive_path: Path,
+        *,
+        expected_size: int,
+        expected_sha256: str,
+        budget: InventoryBudget = InventoryBudget()) -> dict[str, object]:
+    return inspect_archive(
+        archive_path,
+        expected_size=expected_size,
+        expected_sha256=expected_sha256,
+        budget=budget,
+    ).report
 
 
 def _parser() -> argparse.ArgumentParser:

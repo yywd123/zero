@@ -32,11 +32,13 @@
   transaction terminal/DAG及manual toolenv/Repository zero-impact完成三条定向复审；接受的finding修正后各lane最终均无`BLOCKER/HIGH/MEDIUM`。原自动Prepare toolenv候选已
   收敛为manual provisioning。
 - LLVM官方archive已手动取得并匹配固定size/SHA-256；自有bounded USTAR/XZ inventory在不产生filesystem member的前提下完成首轮path/type/link、member及expanded budget审计，
-  最终实现与32项合成反例测试均通过独立安全复审。下一步先实现anchored root fd、no-follow、no-overwrite的safe extractor并重验同一archive/tree identity；完整required member role、
-  license/NOTICE admission和host runtime evidence保持OPEN。当前不新增Prepare action/profile/catalog；环境能运行并积累证据后，再决定是否另提Prepare integration。
+  safe extractor也已完成实现及52项Semantic合成测试，其中extractor定向测试20项；但同一archive真实提取在1800秒和3600秒host预算均timeout且未发布tree。该结果固定为
+  `INCOMPLETE`，不以继续放宽
+  timeout替代根因证据。维护者已暂停Zero仓内Semantic后续实现；性能定位、完整extract+tree复验、required member role、license/NOTICE admission、host runtime evidence及Prepare
+  integration均不进入当前主线排期，恢复时必须从本状态重新建立proposal和实际输入证据。
 - 独立实现现包括`tools/semantic/contract.py`、manual hash CLI、只读archive inventory及显式测试：它们绑定或消费已冻结基础契约，但不验证具体Semantic schema、不产生
   SHADOW/Build/Release result。Safe extraction与LLVM/runtime输入闭包完成后，下一纵切加入typed schema validator和非权威SHADOW writer，不能把通用hash或diagnostic CLI冒充
-  evidence consumer。
+  evidence consumer。Typed schema validator和SHADOW writer不得绕过当前safe extraction `INCOMPLETE`去声称完整tool observation；维护者恢复该方向前不实施二者。
 - 维护者确认前只允许保留`PROPOSED`文档和显式manual SHADOW feasibility，不写required analyzer integration、不新增analysis attribute，也不把候选Gate描述成
   现有能力。现有29项Repository Check的ID、顺序、owner、claim和tool dependency必须保持不变。
 - Semantic package、bounded recovery workflow修订及维护者当前KARCH-013调度阻塞全部关闭后，才实施`SVF-1` canonical semantic input closure，随后实施首个
