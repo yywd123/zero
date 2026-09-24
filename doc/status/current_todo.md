@@ -125,6 +125,14 @@
   生产代码`intr.c`/`sched.c`/`early_serial.c`被使用。
   由此确立一条操作纪律：**零引用结论必须再过一遍引用数反查**（引用数>2即"定义+声明"之外还有引用形式），
   已写进工具头部。
+- **"仅测试驱动"那一组（86个）不是待清理项**：项目的测试策略是直接驱动 production 状态机
+  （AGENTS.md：test adapter 只替换 host 无法执行的最小底层设施，必须复用 production 状态机），
+  所以"有测试消费者、无生产调用者"是**正常形态**。它们与零引用组的区别是**有没有消费者**：
+  零引用组没有消费者才可能是死代码；这一组有。只有当一个函数与某个**在用**流程成对
+  （另一半在生产用）时，才可能是断口 —— 而这类配对项多数落在零引用组（如
+  `process_waiter_attach`/`detach` 两侧都零调用）。
+  引用数反查显示 86 个里只有 11 个是"单点测试调用"（引用数=3），其余 75 个被测试多处覆盖。
+  结论：这一组不需要逐个处置，工具里的组名已改为"仅测试驱动"并注明它不是候选池。
 - **剩余19个的真候选（已做引用数反查，引用数=2）**：`arch_fatal_ist_entry`、
   `device_claim_authority_prepare_mmio`（断口，见下）、`device_discovery_remove`、`dmar_runtime_pci`、
   `memory_object_unmap_in_quiescent`、`paging_direct_map_quarantine_mmio`、
