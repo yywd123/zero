@@ -16,3 +16,12 @@ const device_graph_entity_t *device_graph_find_entity_const(
 
 device_graph_entity_t *device_graph_find_pci_entity(device_graph_t *graph,
 		const acpi_pci_fact_t *firmware);
+
+/* facet的kind由拥有它的adapter定义；core只比较kind与size，不解释bytes。 */
+#define DEVICE_GRAPH_FACET_KIND_PCI 1U
+
+/* PCI facet存取。实现归pci.c；device_graph模块内其他TU只消费，不得自行转换bytes。 */
+void device_graph_pci_set_facet(device_graph_entity_t *entity,
+		const pci_function_fact_t *pci);
+const pci_function_fact_t *device_graph_pci_facet(
+		const device_graph_entity_t *entity);

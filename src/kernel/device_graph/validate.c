@@ -9,19 +9,20 @@ int device_graph_validate(const device_graph_t *graph) {
 		return -EINVAL;
 	for(size_t i = 0; i < graph->entity_count; i++) {
 		const device_graph_entity_t *entity = &graph->entities[i];
-		if(entity->entity_id != device_graph_pci_entity_id(&entity->pci)
+		const pci_function_fact_t *pci = device_graph_pci_facet(entity);
+		if(!pci || entity->entity_id != device_graph_pci_entity_id(pci)
 				|| (entity->state == DEVICE_GRAPH_ENTITY_LIVE
 					&& entity->generation != graph->generation)
 				|| (entity->state == DEVICE_GRAPH_ENTITY_STALE
 					&& entity->generation >= graph->generation)
 				|| entity->state > DEVICE_GRAPH_ENTITY_STALE
-				|| entity->pci.generation != entity->generation
-				|| entity->pci.incarnation != entity->incarnation
+				|| pci->generation != entity->generation
+				|| pci->incarnation != entity->incarnation
 				|| (entity->has_firmware
 					&& (entity->firmware.provider_id == 0
 						|| entity->firmware.provider_generation == 0
 						|| entity->firmware.provider_key == 0))
-				|| pci_function_fact_validate(&entity->pci) != 0)
+				|| pci_function_fact_validate(pci) != 0)
 			return -EINVAL;
 		for(size_t j = 0; j < i; j++)
 			if(graph->entities[j].entity_id == entity->entity_id)

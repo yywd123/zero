@@ -1,5 +1,7 @@
 #include <kernel/device_graph.h>
 
+#include <utils/memutils.h>
+
 #include "internal.h"
 
 #define DEVICE_GRAPH_PCI_ENTITY_NAMESPACE BIT(63)
@@ -18,6 +20,44 @@ uint64_t device_graph_pci_entity_id(const pci_function_fact_t *pci) {
 	return pci ? pci_location_entity_id(&pci->location) : 0;
 }
 
+static_assert(sizeof(pci_function_fact_t) <= DEVICE_GRAPH_FACET_MAX,
+	"PCI function fact exceeds DEVICE_GRAPH_FACET_MAX");
+
+void device_graph_pci_set_facet(device_graph_entity_t *entity,
+		const pci_function_fact_t *pci) {
+	if(!entity || !pci) return;
+	entity->facet.kind = DEVICE_GRAPH_FACET_KIND_PCI;
+	entity->facet.size = (uint16_t)sizeof(*pci);
+	memcpy(entity->facet.bytes, pci, sizeof(*pci));
+}
+
+const pci_function_fact_t *device_graph_pci_facet(
+		const device_graph_entity_t *entity) {
+	if(!entity || entity->facet.kind != DEVICE_GRAPH_FACET_KIND_PCI
+			|| entity->facet.size != sizeof(pci_function_fact_t))
+		return NULL;
+	return (const pci_function_fact_t *)entity->facet.bytes;
+}
+
+int device_graph_pci_project(const device_graph_t *graph, size_t index,
+		device_graph_pci_projection_t *projection) {
+	if(!graph || !projection || index >= graph->entity_count)
+		return -EINVAL;
+	const device_graph_entity_t *entity = &graph->entities[index];
+	if(entity->state != DEVICE_GRAPH_ENTITY_LIVE
+			|| entity->generation != graph->generation)
+		return -ESTALE;
+	const pci_function_fact_t *pci = device_graph_pci_facet(entity);
+	if(!pci) return -ENODEV;
+	*projection = (device_graph_pci_projection_t) {
+		.segment = pci->location.segment,
+		.bus = pci->location.bus,
+		.device = pci->location.device,
+		.function = pci->location.function,
+	};
+	return 0;
+}
+
 int device_graph_add_pci(device_graph_t *graph,
 		const pci_function_fact_t *pci, device_graph_entity_t **out) {
 	if(!graph || !pci || !out || graph->generation == 0
@@ -34,8 +74,8 @@ int device_graph_add_pci(device_graph_t *graph,
 		.incarnation = pci->incarnation,
 		.generation = graph->generation,
 		.state = DEVICE_GRAPH_ENTITY_LIVE,
-		.pci = *pci,
 	};
+	device_graph_pci_set_facet(entity, pci);
 	*out = entity;
 	return 0;
 }

@@ -117,7 +117,9 @@ entity/relation spec或等价builder输入，随后拆出owned typed fact storag
 
 ### core与PCI解耦的具体形态
 
-状态：`PROPOSED`。文件分离已完成（见上），本节的API与存储形态尚未确认，不得据此删改实现。
+状态：存储形态（步骤1）已实施。`device_graph_facet_t`取代了内嵌的`pci_function_fact_t`，core不再解释provider类型；
+原先挂在`device_graph_projection_t`上的PCI字段已迁为`device_graph_pci_projection_t` + `device_graph_pci_project`。
+步骤2/3仍待实施，不得据本节删改尚未迁移的声明。
 
 **现状的三个耦合点**
 
@@ -125,8 +127,12 @@ entity/relation spec或等价builder输入，随后拆出owned typed fact storag
    于是core头传递依赖PCI驱动头。
 2. `device_graph_entity_t`内嵌`pci_function_fact_t pci`（:25），因此`device_graph_t`的大小依赖PCI类型，
    而`src/arch/x86_64/acpi/acpi.c:32`用静态变量持有该类型。
-3. `device_graph_projection_t`的`segment/bus/device/function`（:35-38）当前**没有消费者**：唯一调用者
+3. `device_graph_projection_t`的`segment/bus/device/function`在**生产**代码里没有消费者：唯一生产调用者
    `catalog.c`只使用`entity_id`与`generation`，其PCI属性直接读`graph->entities[index].pci`。
+   但本节早期版本据此写成"没有消费者"，那是**错的**：`unittests/device_graph_test.c:96`在断言
+   `projection.bus == 1 && projection.device == 3`。该断言只统计生产代码就会漏掉，而漏掉它会让
+   "把projection的PCI字段搬走"看起来是零风险改动。这些字段属于PCI facet，搬迁时测试同步改用
+   `device_graph_pci_project`。
 
 **提议：opaque typed facet取代内嵌具体类型**
 
@@ -187,17 +193,26 @@ facet的写入与解释权唯一属于定义它的adapter。
 | `device_graph_attach_firmware`/`attach_acpi_fact` | `device_graph_firmware.h` | firmware.c |
 | `device_graph_catalog_publication` | `device_graph_catalog.h` | 不变 |
 
-**迁移中间态（不得跳步，每步可独立编译与回退）**
+**迁移步骤与状态**
 
-1. 先引入`device_graph_facet_t`，把`pci_function_fact_t pci`换成facet，由`pci.c`提供存取helper。
-   此步`device_graph.h`仍include pci头，因为`add_pci`等签名还在。
-2. 再把`add_pci`/`reconcile_pci`的声明移入`device_graph_pci.h`，并删除`device_graph.h`的两个include。
-   此步之后`core.c`不再能看到任何PCI类型。
-3. 最后把projection的PCI字段移成`device_graph_pci_project`，并让`catalog.c`改用它。
+1. **已完成**。引入`device_graph_facet_t`，把`device_graph_entity_t`内嵌的`pci_function_fact_t pci`换成facet，
+   由`pci.c`提供`device_graph_pci_set_facet`/`device_graph_pci_facet`，并以
+   `static_assert(sizeof(pci_function_fact_t) <= DEVICE_GRAPH_FACET_MAX)`把容量约束钉在编译期。
+   同时把投影的PCI字段迁为`device_graph_pci_projection_t` + `device_graph_pci_project`，
+   `catalog.c`与`unittests/device_graph_test.c`改用后者。
+   这两件事**不能拆开做**：facet一旦对core不透明，core就填不出projection的PCI字段，所以"搬存储"与
+   "搬视图"必须同时发生（原提案把它们放在步骤1与步骤3，那是把一组原子改动切成了两半）。
+   `device_graph.h`此时仍include pci头，因为`add_pci`等签名还在。
+2. **待实施**。把`add_pci`/`reconcile_pci`/`pci_project`的声明移入`device_graph_pci.h`，并删除
+   `device_graph.h`对pci与firmware的include。此步之后core在编译期看不到任何PCI类型
+   （当前`core.c`已零PCI引用，但include链仍在）。
+3. **待实施**。core API收窄为通用entity/relation spec（由`device_graph_add_entity`取代`add_pci`）。
 
 **验证**
 
 - 每步后`make`、`./scaffold check repository`和`./scaffold debug-matrix host-unittest`必须全绿。
+- 步骤1的完成判据：`src/kernel/device_graph/core.c`不出现`pci`字样；`device_graph_test.c`覆盖
+  facet的kind或size被篡改时`device_graph_pci_project`返回`-ENODEV`，即校验不是走过场。
 - 第2步的完成判据可以机检：`include/kernel/device_graph.h`不得匹配`arch/x86_64/drv/pci`、
   `kernel/firmware`、`pci_function_fact_t`或`pci_topology_snapshot_t`。
 - attached firmware与PCI facet的一致性校验必须只有一个owner，不得在`device_graph_pci_validate`与

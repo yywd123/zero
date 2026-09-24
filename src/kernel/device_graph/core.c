@@ -49,10 +49,6 @@ int device_graph_project_entity(const device_graph_t *graph, size_t index,
 		.incarnation = entity->incarnation,
 		.generation = entity->generation,
 		.state = entity->state,
-		.segment = entity->pci.location.segment,
-		.bus = entity->pci.location.bus,
-		.device = entity->pci.location.device,
-		.function = entity->pci.location.function,
 		.has_firmware = entity->has_firmware,
 	};
 	return 0;

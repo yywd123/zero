@@ -6,10 +6,11 @@ device_graph_entity_t *device_graph_find_pci_entity(device_graph_t *graph,
 		const acpi_pci_fact_t *firmware) {
 	for(size_t i = 0; i < graph->entity_count; i++) {
 		device_graph_entity_t *entity = &graph->entities[i];
-		if(entity->pci.location.segment == firmware->segment
-				&& entity->pci.location.bus == firmware->bus
-				&& entity->pci.location.device == firmware->device
-				&& entity->pci.location.function == firmware->function)
+		const pci_function_fact_t *pci = device_graph_pci_facet(entity);
+		if(pci && pci->location.segment == firmware->segment
+				&& pci->location.bus == firmware->bus
+				&& pci->location.device == firmware->device
+				&& pci->location.function == firmware->function)
 			return entity;
 	}
 	return NULL;
@@ -22,14 +23,16 @@ int device_graph_attach_firmware(device_graph_t *graph,
 			|| firmware_pci_relation_validate(relation) != 0)
 		return -EINVAL;
 	device_graph_entity_t *entity = device_graph_find_entity(graph, entity_id);
-	if(!entity || entity->state != DEVICE_GRAPH_ENTITY_LIVE
+	const pci_function_fact_t *pci =
+		entity ? device_graph_pci_facet(entity) : NULL;
+	if(!entity || !pci || entity->state != DEVICE_GRAPH_ENTITY_LIVE
 			|| entity->generation != graph->generation
 			|| entity->generation != relation->pci_generation
 			|| entity->incarnation != relation->pci_incarnation
-			|| entity->pci.location.segment != relation->segment
-			|| entity->pci.location.bus != relation->bus
-			|| entity->pci.location.device != relation->device
-			|| entity->pci.location.function != relation->function)
+			|| pci->location.segment != relation->segment
+			|| pci->location.bus != relation->bus
+			|| pci->location.device != relation->device
+			|| pci->location.function != relation->function)
 		return -ESTALE;
 	if(entity->has_firmware) return -EEXIST;
 	entity->has_firmware = true;
@@ -49,8 +52,9 @@ int device_graph_attach_acpi_fact(device_graph_t *graph,
 		device_graph_find_pci_entity(graph, firmware);
 	if(!entity) return -ENODEV;
 	firmware_pci_relation_t relation;
-	pci_function_fact_t pci = entity->pci;
-	int ret = firmware_pci_relation_from_facts(firmware, &pci, &relation);
+	const pci_function_fact_t *pci = device_graph_pci_facet(entity);
+	if(!pci) return -ENODEV;
+	int ret = firmware_pci_relation_from_facts(firmware, pci, &relation);
 	if(ret != 0 || relation.state != FIRMWARE_RELATION_RESOLVED)
 		return -ENODEV;
 	return device_graph_attach_firmware(graph, entity->entity_id, &relation);

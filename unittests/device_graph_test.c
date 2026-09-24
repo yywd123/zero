@@ -91,10 +91,20 @@ bool device_graph_test(void) {
 	TEST_CHECK(graph.entities[1].has_firmware);
 	TEST_CHECK(device_graph_attach_acpi_fact(&graph, &firmware) == -EEXIST);
 	device_graph_projection_t projection;
+	device_graph_pci_projection_t pci_view;
 	TEST_CHECK(device_graph_project_entity(&graph, 1, &projection) == 0
 		&& projection.entity_id == graph.entities[1].entity_id
-		&& projection.bus == 1 && projection.device == 3
 		&& projection.has_firmware);
+	TEST_CHECK(device_graph_pci_project(&graph, 1, &pci_view) == 0
+		&& pci_view.bus == 1 && pci_view.device == 3);
+	/* facet的kind/size校验必须挡住被篡改的块，而不是把它当PCI解释 */
+	graph.entities[1].facet.kind = 0xffffU;
+	TEST_CHECK(device_graph_pci_project(&graph, 1, &pci_view) == -ENODEV);
+	graph.entities[1].facet.kind = 1U;	/* pci.c定义的PCI facet kind */
+	graph.entities[1].facet.size = 1U;
+	TEST_CHECK(device_graph_pci_project(&graph, 1, &pci_view) == -ENODEV);
+	graph.entities[1].facet.size = (uint16_t)sizeof(pci_function_fact_t);
+	TEST_CHECK(device_graph_pci_project(&graph, 1, &pci_view) == 0);
 	TEST_CHECK(device_graph_project_entity_by_id(&graph,
 		projection.entity_id, &projection) == 0);
 	TEST_CHECK(device_graph_project_entity_by_id(&graph, UINT64_C(0xdead),
