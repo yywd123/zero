@@ -67,9 +67,19 @@
   （`syscall.c:62/155/157/347/355`直接调用），因为duplicate/move/revoke不需要memory语义。
   留着它们会让人以为memory capability有自己的一套duplicate/move语义。
   同文件的`memory_capability_{create,map,map_process,unmap,protect,seal}`有生产消费者（经`syscall.c`），保留。
-- 待查：`src/kernel/wait/wait_token.c`的部分函数（同类问题，尚未逐个确认）；
-  `physical_resource_registry_publish`（仅测试13处）与`device_claim_spawn_*`（仅测试，且
-  `doc/abi/experimental/spawn.md`已把它登记为"包内C组合辅助面"）的桶归属。
+- **待维护者判断（不属删除桶，但不能继续无登记地挂着）**：
+  - `physical_resource_registry_publish`：owner之外零生产调用者，测试13处覆盖它的`-EPERM`语义。
+    它是带flags（`DIRECT_MAP_QUARANTINED`、`TEST_ONLY|NON_DEREFERENCEABLE`）与publication校验的
+    物理范围登记入口。当前生产的登记走`physical_resource_registry_protect`（`mm/pmem.c`两处）与
+    `claim_mmio_*`（`device/claim_authority.c:383`），两者都不经它。
+    它的语义只在`doc/abi/checkpoints/phase5-device-v1-superseded.md`（`SUPERSEDED`）里描述过，
+    现行文档没有写它等哪个前置。注意`physical_resource_publication_t`**类型**仍是活的
+    （`claim_authority.c:176`在生产使用），死的是这个函数入口。
+    因它牵动VT-d quarantine与direct-map alias语义（安全面），接入还是删除需维护者判断。
+  - `device_claim_spawn_{init,prepare,abort,owner_dead_cleanup}`：生产与userspace均零调用，
+    测试4~10处。`doc/abi/lifecycle.md:198`已给它身份（精确运行时/服务软件包内部的C组合辅助面，
+    不是独立进程协议、不能独立分发），但没写它等哪个接入点。同属待判。
+- 待查：`src/kernel/wait/wait_token.c`的部分函数（同类问题，尚未逐个确认）。
 - 关闭条件：每个候选函数都有明确桶归属和理由；删除项通过`make`、`./scaffold check repository`和
   `./scaffold debug-matrix host-unittest`。
 
