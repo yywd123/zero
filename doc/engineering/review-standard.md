@@ -114,6 +114,52 @@ architecture integration、userspace guest和service分别列出自己的根。�
 胶水入口，随后拆分typed fact storage和core数据结构，最后删除旧文件、旧include和转发入口；任一阶段都
 必须保持普通调用者只依赖当前正确owner。
 
+### kernel顶层文件的归属提案
+
+状态：`PROPOSED`。本节只登记归属判断与牵连，不授权直接搬迁。`src/kernel/`顶层当前仍有20个`.c`，合计约5800行。
+
+已完成的搬迁：`device_graph.c`/`device_graph_catalog.c`已按上述原则拆入`src/kernel/device_graph/`；
+`futex.c`已归入`src/kernel/wait/`。
+
+**零工具牵连（移动只需更新license-inventory路径摘要）**
+
+| 文件 | 行数 | 建议归属 | 依据 |
+|---|---|---|---|
+| `kobject.c` | 156 | 新`object/` | 被55个文件引用，是全场被引用最多的基础设施；引用计数与object生命周期自成一层 |
+| `lifetime_anchor.c` | 260 | 新`object/`（与kobject同层） | owner死亡回调与锚定，依赖`process.h`但不定义process |
+| `deferred_cleanup.c` | 30 | 待定：`object/`或独立`reaper/` | 清理债务执行器，横跨kobject/process/sched/wait_operation/device_claim_authority；横跨多模块是它需要独立owner的证据，不是留在顶层的理由 |
+| `clocksource.c` | 81 | 新`time/` | 时钟源注册与换算 |
+| `deadline.c` | 226 | 新`time/` | 截止时间记账，依赖clocksource |
+| `syscall_descriptor.c` | 35 | 新`syscall/` | 公共descriptor校验入口 |
+| `user_copy.c` | 73 | 新`syscall/`或`mm/` | 用户内存访问原语；汇编实体在`arch/x86_64/kernel/user_copy.S` |
+| `user_output_transaction.c` | 203 | 新`syscall/` | 用户输出事务；依赖paging/pmem/vmem |
+| `meta.c` | 39 | `debug/`（已存在） | 构建元信息，唯一消费者是`terminal_dump.c` |
+| `physical_resource_registry.c` | 545 | 待定 | 物理资源登记与租约；消费者是`device/claim*.c`（4处）与`mm/pmem.c`（2处），因此不属于device专属 |
+| `production_init.c` | 171 | 待定：`boot/`或留顶层 | kernel侧bootstrap，依赖capability与clocksource |
+| `global_state.c` | 12 | 留在顶层 | 启动期初始化全局链表头，没有模块归属 |
+
+**有工具牵连（移动必须同步改工具，因此优先级更低）**
+
+| 文件 | 行数 | 牵连 |
+|---|---|---|
+| `capability.c` | 2809 | `tools/scaffold/checkers.py`按路径读取 |
+| `syscall.c` | 636 | 同上；且被dispatcher、`syscall_descriptor.h`、`registry_runtime.h`消费 |
+| `external_vector.c` | 108 | `checkers.py`按路径读取 |
+| `log.c` | 107 | `Makefile:259`为它的`.o`显式设置`FATAL_CFLAGS`，且`checkers.py`两处按路径读取 |
+| `panic.c` | 71 | `Makefile:258`同样设置`FATAL_CFLAGS`，且`checkers.py`两处按路径读取 |
+
+**判断规则**
+
+- 归属由职责和消费者决定，不由文件大小或搬迁难度决定。
+- 新建目录等于声明一个新模块owner，属于架构职责判断，需要维护者确认；把文件归入已存在目录同样改变模块边界声明，只是牵连面更小。
+- `capability.c`与`kobject.c`被数十个文件引用这一事实，本身就是它们应当成为独立底层模块的证据；继续让它们留在顶层会让每个新模块看起来都"依赖kernel"。
+- `log.c`/`panic.c`的`FATAL_CFLAGS`规则说明它们属于fatal C闭包，搬迁必须同时更新`Makefile`与`checkers.py`，且两者必须一致。
+
+**验证**
+
+- 每次搬迁后`make`、`./scaffold check repository`、`./scaffold debug-matrix host-unittest`必须全绿。
+- 文件移动后必须复查`search_files`全仓路径引用，递归编译通过不能证明脚本、manifest和Gate中的路径已同步。
+
 本轮Phase 5接口审查形成以下固定流程，以后review不得只看声明名或首个调用点：
 
 1. 静态搜索声明、定义、全部调用者、测试和文档，给每个调用者写出它真正需要的事实，例如window
