@@ -39,6 +39,26 @@
   loader/manager handoff contract；按KARCH-012，production/test统一Root Bundle envelope/transport，`init`、manager、driver、provider和
   test dispatcher全部作为首验证器后userspace member迁移，embedded closure不得成为fallback。
 
+### 未接线实现清理
+
+- 生产代码中存在一批"已实现、有公共头声明、但生产代码从不调用"的函数。它们必须逐个分类处置，不能一律当死代码删除，
+  也不能继续无登记地存在。分类规则：
+  - 真死代码（无变体取代、无既定计划、连测试也不调用）：删除函数体与头声明。
+  - 被变体取代的legacy：给出一条真实消费路径，或按"不为被替换的实验API保留旧名称"删除。两者必须选一个。
+  - 计划中未接线：保留，但必须有对应登记说明它等哪个前置。
+- 已确认的legacy取代关系：`registry_enroll`、`registry_publish_prepare`、`registry_connect_prepare`分别有
+  `registry_enroll_with_contract`、`registry_publish_prepare_properties`、`registry_connect_prepare_properties`变体，
+  且生产调用的是变体。`registry.c`的`legacy_contract`分支说明无契约路径仍被支持，因此这三个的处置取决于
+  "是否保留无契约provider"这个决定，不能单独删除。
+- 已确认的计划中未接线：`zero_experimental_registry_wire_v1_parse_watch_descriptor`与
+  `zero_experimental_registry_wire_v1_parse_rescan_descriptor`，对应`current.md`已登记的
+  "production ready smoke尚未实际发送`WATCH_CREATE`/`RESCAN`"。
+- `src/kernel/wait/wait.c`的`wait_registration_*`系列与`src/kernel/wait/wait_token.c`的部分函数在
+  `include/kernel/wait.h`中有声明，但生产代码零调用（仅测试使用）。它们要么是应改为文件内私有的过度暴露，
+  要么是等待接线；逐个确认后再决定收窄声明还是保留。
+- 关闭条件：每个候选函数都有明确桶归属和理由；删除项通过`make`、`./scaffold check repository`和
+  `./scaffold debug-matrix host-unittest`。
+
 ### 生成与测试边界
 
 - 将C/NASM/Make/runner共享的syscall、rights、object type、wire/profile和artifact常量收敛到Scaffold单一登记与受控generator；派生产物只进入
