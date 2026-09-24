@@ -116,10 +116,16 @@ architecture integration、userspace guest和service分别列出自己的根。�
 
 ### kernel顶层文件的归属提案
 
-状态：`PROPOSED`。本节只登记归属判断与牵连，不授权直接搬迁。`src/kernel/`顶层当前仍有20个`.c`，合计约5800行。
+状态：归属判断已由维护者确认，搬迁按分批实施；下表记录归属依据，未实施的项在行内标注。
 
-已完成的搬迁：`device_graph.c`/`device_graph_catalog.c`已按上述原则拆入`src/kernel/device_graph/`；
-`futex.c`已归入`src/kernel/wait/`。
+`src/kernel/`顶层原有21个`.c`，现已收拢至3个：`external_vector.c`、`global_state.c`、`production_init.c`。
+已完成：`device_graph.c`/`device_graph_catalog.c`→`device_graph/`；`futex.c`→`wait/`；
+`kobject.c`/`lifetime_anchor.c`→`object/`；`clocksource.c`/`deadline.c`→`time/`；
+`meta.c`/`log.c`/`panic.c`→`debug/`；`capability.c`→`capability/`；
+`syscall.c`/`syscall_descriptor.c`/`user_copy.c`/`user_output_transaction.c`→`syscall/`；
+`deferred_cleanup.c`→`reaper/`；`physical_resource_registry.c`→`physres/`。
+搬入`debug/`的`log.c`与`panic.c`同时更新了`Makefile`的`FATAL_CFLAGS`规则与`checkers.py`的路径引用，
+两者由`check-restricted-flag`类检查交叉约束。
 
 **零工具牵连（移动只需更新license-inventory路径摘要）**
 

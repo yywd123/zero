@@ -73,7 +73,7 @@ handler 返回新的 frame 指针。如果返回与传入不同的 frame，说�
 
 ### 注册
 
-`src/kernel/syscall.c` 中的 `syscall_init()` 将 `syscall_handler` 注册到 `SYSCALL_VECTOR`（当前为 `0x80`）。
+`src/kernel/syscall/syscall.c` 中的 `syscall_init()` 将 `syscall_handler` 注册到 `SYSCALL_VECTOR`（当前为 `0x80`）。
 
 ### 入口
 
@@ -206,6 +206,6 @@ copy 指令区间内发生读 #PF，且 CR2 位于已发布的用户源范围
 
 - 汇编入口：`src/arch/x86_64/kernel/intr.S`
 - C 处理：`src/arch/x86_64/kernel/intr.c`
-- Syscall：`src/kernel/syscall.c`
+- Syscall：`src/kernel/syscall/syscall.c`
 - User copy：`src/arch/x86_64/kernel/user_copy.S`、`src/kernel/user_copy.c`
 - 调度器：`doc/learning/scheduler.md`

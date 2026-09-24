@@ -261,8 +261,8 @@ def _interrupt_lifecycle(context: CheckContext) -> CheckResult:
 
 def _integration_hook_boundary(context: CheckContext) -> CheckResult:
     callers = (
-        "src/kernel/syscall.c", "src/kernel/panic.c", "src/kernel/address_space/address_space.c",
-        "src/kernel/capability.c", "src/kernel/process/process.c", "src/arch/x86_64/kernel/intr.c",
+        "src/kernel/syscall/syscall.c", "src/kernel/debug/panic.c", "src/kernel/address_space/address_space.c",
+        "src/kernel/capability/capability.c", "src/kernel/process/process.c", "src/arch/x86_64/kernel/intr.c",
         "src/arch/x86_64/kernel/sched.c", "src/arch/x86_64/drv/early_serial.c",
     )
     forbidden = (
@@ -626,7 +626,7 @@ def _ap_fatal_entry(context: CheckContext) -> CheckResult:
         "terminal_dump_header": root / "include/arch/x86_64/kernel/terminal_dump.h",
         "fatal_capture": root / "src/arch/x86_64/kernel/fatal_capture.c",
         "boot_nonce": root / "src/arch/x86_64/kernel/boot_nonce.c",
-        "panic": root / "src/kernel/panic.c", "log": root / "src/kernel/log.c",
+        "panic": root / "src/kernel/debug/panic.c", "log": root / "src/kernel/debug/log.c",
         "serial": root / "src/arch/x86_64/drv/early_serial.c", "makefile": root / "Makefile",
         "diagnostic": root / "src/kernel/debug/diagnostic_record.c",
         "diagnostic_header": root / "include/kernel/diagnostic_record.h",
@@ -810,8 +810,8 @@ def _ap_fatal_entry(context: CheckContext) -> CheckResult:
         errors.append("ring bytes are not atomically sampled")
     errors.extend(f"restricted flags missing for {obj}" for obj in
                   ("kernel/intr.c.o", "kernel/apic.c.o", "kernel/terminal_dump.c.o", "kernel/fatal_capture.c.o",
-                    "drv/early_serial.c.o", "src/kernel/panic.c.o",
-                    "src/kernel/log.c.o", "src/kernel/debug/diagnostic_record.c.o",
+                    "drv/early_serial.c.o", "src/kernel/debug/panic.c.o",
+                    "src/kernel/debug/log.c.o", "src/kernel/debug/diagnostic_record.c.o",
                     "src/kernel/debug/formatted_message_record.c.o")
                   if obj not in text["makefile"])
     if "-mgeneral-regs-only" not in text["makefile"] or "filter-out -flto" not in text["makefile"]:

@@ -13,8 +13,8 @@ capability table，用户只持有一个 64-bit handle。内核在每次操作�
 主要代码：
 
 - `include/kernel/capability.h`：handle、entry 状态和公共操作契约。
-- `src/kernel/capability.c`：slot 分配、lookup、duplicate 和 move。
-- `include/kernel/kobject.h`、`src/kernel/kobject.c`：公共 strong reference 生命周期。
+- `src/kernel/capability/capability.c`：slot 分配、lookup、duplicate 和 move。
+- `include/kernel/kobject.h`、`src/kernel/object/kobject.c`：公共 strong reference 生命周期。
 - `src/kernel/memory/memory_capability.c`：memory object 如何通过 capability 使用。
 
 ## Handle 与 Entry

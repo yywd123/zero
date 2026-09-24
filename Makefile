@@ -255,8 +255,8 @@ $(OBJ_DIR)/src/arch/$(ARCH)/kernel/terminal_dump.c.o: private CFLAGS := $(FATAL_
 $(OBJ_DIR)/src/arch/$(ARCH)/kernel/fatal_capture.c.o: private CFLAGS := $(FATAL_CFLAGS)
 $(OBJ_DIR)/src/arch/$(ARCH)/kernel/boot_nonce.c.o: private CFLAGS := $(FATAL_CFLAGS)
 $(OBJ_DIR)/src/arch/$(ARCH)/drv/early_serial.c.o: private CFLAGS := $(FATAL_CFLAGS)
-$(OBJ_DIR)/src/kernel/panic.c.o: private CFLAGS := $(FATAL_CFLAGS)
-$(OBJ_DIR)/src/kernel/log.c.o: private CFLAGS := $(FATAL_CFLAGS)
+$(OBJ_DIR)/src/kernel/debug/panic.c.o: private CFLAGS := $(FATAL_CFLAGS)
+$(OBJ_DIR)/src/kernel/debug/log.c.o: private CFLAGS := $(FATAL_CFLAGS)
 $(OBJ_DIR)/src/kernel/debug/diagnostic_record.c.o: private CFLAGS := $(FATAL_CFLAGS)
 $(OBJ_DIR)/src/kernel/debug/formatted_message_record.c.o: private CFLAGS := $(FATAL_CFLAGS)
 

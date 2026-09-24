@@ -260,9 +260,9 @@
 
 | 实现命名 | 概念 | 文档 / 头文件 |
 |---|---|---|
-| `kobject_put` / `kobject_try_get` | 引用计数、last-put | `include/kernel/kobject.h`；`src/kernel/kobject.c:90` |
+| `kobject_put` / `kobject_try_get` | 引用计数、last-put | `include/kernel/kobject.h`；`src/kernel/object/kobject.c:90` |
 | `kobject_try_get_live` / `kobject_begin_close` | lifecycle 线性化（LIVE/CLOSING/DEAD） | `include/kernel/kobject.h:74-79` |
-| `kobject_reap` / `retire_next` / `retire_queued` | retire 队列、reaper 安全点 | `include/kernel/kobject.h:61-63`；`src/kernel/kobject.c:103` |
+| `kobject_reap` / `retire_next` / `retire_queued` | retire 队列、reaper 安全点 | `include/kernel/kobject.h:61-63`；`src/kernel/object/kobject.c:103` |
 | `strong_refs` | 强引用计数（只保内存存活） | `include/kernel/kobject.h:58` |
 | `capability_entry_t` / `capability_table_t` | capability 条目 / 进程能力表 | `include/kernel/capability.h:74,92` |
 | `cap_handle_t` | handle（slot+generation） | `include/kernel/capability.h:53` |

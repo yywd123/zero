@@ -2,7 +2,7 @@
 
 状态：`IMPLEMENTED EXPERIMENTAL EPOCH 1`
 
-事实源是`include/zero/experimental/construction.h`、`construction_syscall.h`和`src/kernel/syscall.c`。
+事实源是`include/zero/experimental/construction.h`、`construction_syscall.h`和`src/kernel/syscall/syscall.c`。
 本接口未promotion；历史Phase 4 V1编号和layout只存在于checkpoint。当前低编号空洞没有active定义，按unknown
 syscall返回`-ENOSYS`。
 

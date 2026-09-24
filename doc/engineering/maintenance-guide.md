@@ -39,7 +39,7 @@
 
 | 不变量 / 机制 | 位置 | 一句话 |
 |---|---|---|
-| `last-put` 只在 reaper 安全点析构，锁内归零即 panic | `src/kernel/kobject.c:96-100` | 引用计数不能破坏 |
+| `last-put` 只在 reaper 安全点析构，锁内归零即 panic | `src/kernel/object/kobject.c:96-100` | 引用计数不能破坏 |
 | CPU ownership 不变量（ready queue ↔ `running_cpu`） | `include/kernel/sched.h:7-13` | 调度正确性根基 |
 | capability 只信内核 entry，不信用户 handle 位 | `include/kernel/capability.h:1-9` | ABI 安全边界 |
 | slot 状态机 FREE/OCCUPIED/RESERVED/RETIRED | `include/kernel/capability.h:11-16` | handle 防复用 |
@@ -129,9 +129,9 @@ Scaffold 是自动测试框架，负责自动测试编排、判断、证据和�
 学习材料（按顺序）：
 
 1. `doc/learning/capability-and-kobject.md` — 概念层。
-2. `include/kernel/kobject.h` + `src/kernel/kobject.c` — 引用计数与 retire 机制本体。
+2. `include/kernel/kobject.h` + `src/kernel/object/kobject.c` — 引用计数与 retire 机制本体。
 3. `include/kernel/capability.h` — slot 状态机、generation、escrow。
-4. `src/kernel/capability.c` — 分配/查找/derive/destroy 的实际路径。
+4. `src/kernel/capability/capability.c` — 分配/查找/derive/destroy 的实际路径。
 5. `doc/implementation/concurrency.md` — 锁序与发布不变量。
 6. `src/kernel/endpoint/endpoint.c` — 看一个真实消费者怎么用 escrow 做 send/receive。
 
