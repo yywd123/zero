@@ -4,7 +4,9 @@
 
 /* 本文件是wait模块内部状态机（`wait_registration_*`）的唯一owner。
  * 这些入口的声明刻意不放在公共头里（只在`ZERO_HOST_TEST`下对测试可见），
- * 因此生产编译时由本文件自己持有前置声明。 */
+ * 因此生产编译时由本文件自己持有前置声明。
+ * 注意：这条状态机在生产路径上不可达 —— 入口`wait_registration_prepare`/`arm`零生产调用，
+ * 且`token->registration`的唯一写入者`wait_token_link_registration`同样零生产调用。 */
 void wait_registration_init(wait_registration_t *registration);
 int wait_registration_prepare(wait_registration_t *registration,
 	uint64_t *out_generation);

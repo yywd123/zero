@@ -53,14 +53,21 @@
 - 已确认的计划中未接线：`zero_experimental_registry_wire_v1_parse_watch_descriptor`与
   `zero_experimental_registry_wire_v1_parse_rescan_descriptor`，对应`current.md`已登记的
   "production ready smoke尚未实际发送`WATCH_CREATE`/`RESCAN`"。
-- **已定案**：`src/kernel/wait/wait.c`的`wait_registration_*`系列（12个）**不属于任何删除桶**。
-  查证结果：它们是wait模块的内部状态机，生产路径经同文件的`wait_token_propagate`等调用它们
-  （调用点全在`wait.c`内）；跨TU只需要`wait_registration_t`类型（`wait_token.c`只取该类型做参数，
-  不调用这些函数）；host测试有182处直接驱动这些状态迁移。因此归属是**过度暴露**而非死代码：
-  处置为把12个函数声明收进`include/kernel/wait.h`的`ZERO_HOST_TEST`边界，生产TU不再看到它们，
-  `wait.c`自持前置声明；类型`wait_registration_t`按跨TU需要无条件保留，测试侧调用不变。
-  这条也说明本节的分类规则原先漏了一个桶：**被生产使用但声明放错作用域的过度暴露**，
-  判据是"生产TU里是否有除owner之外的调用者"，不是"是否有生产调用"。
+- **已定案（含一处修正）**：`src/kernel/wait/wait.c`的`wait_registration_*`系列（12个）不属于任何删除桶，
+  但本条目上一版给出的理由**是错的**。上一版写"生产路径经同文件`wait_token_propagate`等调用它们" ——
+  那是**静态调用点，不是运行时可达**：进入这条状态机需要`wait_registration_prepare`/`arm`，两者在生产
+  代码中零调用；`token->registration`只由`wait_token_link_registration`写入（`wait.c:440`），而它唯一的
+  非测试调用者是`wait_token_object_link_registration`，那个函数自身也没有消费者（它在`wait_token.c`内
+  连一处调用都没有）。
+  因此registration侧整条路径（12个状态机函数 + `wait_token_link/unlink_registration` +
+  `wait_token_object_{link_registration,unlink_registration,get_state,consume,close}`）在生产上**不可达**，
+  只被host测试驱动；`wait.c`内那些调用点位于`wait_token_propagate`的"registration非空"分支，
+  而该分支的进入条件never成立。教训：**静态被调用 ≠ 运行时可达**，可达性要追到"设置关联字段的那一步是谁调的"。
+  处置保持为把状态机声明收进`ZERO_HOST_TEST`边界；类型`wait_registration_t`按跨TU需要在头里保留。
+  **待维护者判断**：这条路径是接线还是退役 —— 当前所有生产等待（futex、endpoint、device claim、
+  process_wait、waitset）都经`wait_token_object_finish`走`wait_operation`侧，registration侧没有已知消费者。
+  上面那条"过度暴露"的桶修正仍然成立（判据是"owner之外是否有调用者"），但它只适用于`wait_registration_*`
+  的声明作用域问题，不适用于本条的运行时可达性结论。
 - **已定案**：`memory_capability_{duplicate,derive,move,close,revoke}`（5个）属**真死代码**，已删除。
   它们是`capability_{duplicate,derive,move,close,revoke}`的薄转发（仅加`process`非空与
   `accepts_install`检查），生产与测试均零调用；真实的通用capability操作走`capability`层
