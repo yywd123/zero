@@ -160,6 +160,48 @@ architecture integration、userspace guest和service分别列出自己的根。�
 - 每次搬迁后`make`、`./scaffold check repository`、`./scaffold debug-matrix host-unittest`必须全绿。
 - 文件移动后必须复查`search_files`全仓路径引用，递归编译通过不能证明脚本、manifest和Gate中的路径已同步。
 
+### 通用层不得暴露架构与具体provider类型
+
+状态：`PROPOSED`。本节登记规则与现状违反，不授权直接改实现。
+
+**规则**
+
+`include/kernel/`与`include/mm/`的头不得命名`include/arch/`或`include/drv/`定义的类型，也不得include它们的头。
+理由：这类头是通用机制契约，一旦命名架构或具体总线类型，每个消费者都被迫了解具体实现，"core不懂provider"就只剩声明。
+
+**现状四处违反**
+
+| 位置 | 命名了 | 该类型定义于 | 消费者 | 处置 |
+|---|---|---|---|---|
+| `include/kernel/device_graph.h:3-4,25,64-72` | `pci_function_fact_t`、`pci_topology_snapshot_t` | `drv/pci.h` | `arch/x86_64/acpi/acpi.c`、`device_subsystem-boundaries.md` | 已有独立提案，见`device-subsystem-boundaries.md`的"core与PCI解耦的具体形态" |
+| `include/kernel/firmware/fact.h:3,25`、`relation.h:3,26` | `pci_function_fact_t`、`acpi_pci_fact_t` | `drv/pci.h`、自身 | `acpi.c`、`device_graph/firmware.c` | 见下 |
+| `include/kernel/sched.h:84` | `guarded_stack_mapping_t` | `arch/x86_64/kernel/paging.h:93` | `arch/x86_64/kernel/sched.c`、`terminal_dump.c` | 见下 |
+| `include/kernel/address_space.h:23` | `pgd_t` | `arch/x86_64/kernel/paging.h` | 见下 | 见下 |
+
+**处置方向**
+
+- `firmware`：这是`DEV-001`（uACPI迁入userspace）的前置。`firmware/fact.h`声明了以`pci_function_fact_t`为参数的validator，
+  `relation.h`的构造函数也直接吃PCI类型。方向应是firmware侧只定义provider-neutral的occupant描述与provider key，
+  PCI facet由pci侧adapter提供；具体形态与`device_graph`的facet提案同源，应当一起设计而不是各做一套。
+- `sched`：`thread`结构体已经同时持有`stack_bottom`/`stack_top`两个`uintptr_t`通用表示，`guarded_stack_mapping_t kernel_stack`
+  是额外的架构明细。可行方向是通用层只保留栈的通用归属（范围与owner），完整映射由arch侧用不透明句柄管理。
+  注意该字段位于并发核心路径（线程切换、reaper），改动必须证明不引入新的生命周期或锁序问题。
+- `address_space`：`pgd`字段被`sched.c`（5处，含CR3装载）与`mm/memory/memory_object.c`（6处）直接用于页表操作，
+  解耦需要把整组`paging_*`接口抽象化。`doc/status/current.md`的"当前限制"已把这件事与resident mask、
+  per-AS generation、range batching、PCID一起登记为未做，因此**不应单独修**，应作为该组工作的入口一并设计。
+
+**优先级**
+
+1. `device_graph`（已有提案，且属于`DEV-002`）
+2. `firmware`（`DEV-001`前置，与1共用同一facet设计）
+3. `sched`（并发风险，需要独立证明）
+4. `address_space`（成本最大，且已被登记为"当前限制"的一部分，不单独立项）
+
+**验证**
+
+- 每处的完成判据都可以机检：对应的通用头不得匹配违反表中的类型名或其include路径。
+- 不得以"目录已分开"或"编译通过"作为解耦完成的证据；判据是通用头不再能看到该类型。
+
 本轮Phase 5接口审查形成以下固定流程，以后review不得只看声明名或首个调用点：
 
 1. 静态搜索声明、定义、全部调用者、测试和文档，给每个调用者写出它真正需要的事实，例如window
