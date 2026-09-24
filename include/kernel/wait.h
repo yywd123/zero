@@ -84,6 +84,10 @@ typedef void (*wait_token_wake_t)(void *context, uint64_t generation);
 typedef bool (*wait_token_retain_t)(void *context);
 typedef void (*wait_token_release_t)(void *context);
 
+#ifdef ZERO_HOST_TEST
+/* wait模块内部状态机的迁移入口。生产路径只经`wait.c`与`wait_token.c`使用它们，
+ * 这些声明留在头里的唯一理由是host测试要直接驱动状态迁移；
+ * 不得因为在这里看到它们就把它们当模块间API使用。 */
 void wait_registration_init(wait_registration_t *registration);
 int wait_registration_prepare(wait_registration_t *registration,
 	uint64_t *out_generation);
@@ -109,6 +113,7 @@ uint32_t wait_registration_run_cleanup(wait_registration_t *registration,
 	uint64_t generation, uint32_t bits, wait_cleanup_t cleanup, void *context);
 bool wait_registration_consume(wait_registration_t *registration,
 	uint64_t generation);
+#endif
 
 void wait_token_init(wait_token_t *token);
 int wait_token_bind(wait_token_t *token);

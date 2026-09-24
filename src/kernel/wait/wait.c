@@ -2,6 +2,35 @@
 #include <kernel/sched.h>
 #include <kernel/wait_operation.h>
 
+/* 本文件是wait模块内部状态机（`wait_registration_*`）的唯一owner。
+ * 这些入口的声明刻意不放在公共头里（只在`ZERO_HOST_TEST`下对测试可见），
+ * 因此生产编译时由本文件自己持有前置声明。 */
+void wait_registration_init(wait_registration_t *registration);
+int wait_registration_prepare(wait_registration_t *registration,
+	uint64_t *out_generation);
+bool wait_registration_abort_prepare(wait_registration_t *registration,
+	uint64_t generation);
+bool wait_registration_arm(wait_registration_t *registration,
+	uint64_t generation, wait_token_t *token);
+bool wait_registration_win(wait_registration_t *registration,
+	uint64_t generation, wait_result_t result);
+wait_registration_state_t wait_registration_state(
+	const wait_registration_t *registration);
+wait_result_t wait_registration_result(
+	const wait_registration_t *registration, uint64_t generation);
+bool wait_registration_begin_cleanup(wait_registration_t *registration,
+	uint64_t generation);
+uint32_t wait_registration_claim_cleanup(wait_registration_t *registration,
+	uint64_t generation, uint32_t bits);
+bool wait_registration_require_cleanup(wait_registration_t *registration,
+	uint64_t generation, uint32_t bits);
+bool wait_registration_complete_cleanup(wait_registration_t *registration,
+	uint64_t generation, uint32_t bits);
+uint32_t wait_registration_run_cleanup(wait_registration_t *registration,
+	uint64_t generation, uint32_t bits, wait_cleanup_t cleanup, void *context);
+bool wait_registration_consume(wait_registration_t *registration,
+	uint64_t generation);
+
 #define WAIT_STATE_BITS 8
 #define WAIT_STATE_MASK ((1U << WAIT_STATE_BITS) - 1)
 #define WAIT_RESULT_BITS 8

@@ -53,9 +53,15 @@
 - 已确认的计划中未接线：`zero_experimental_registry_wire_v1_parse_watch_descriptor`与
   `zero_experimental_registry_wire_v1_parse_rescan_descriptor`，对应`current.md`已登记的
   "production ready smoke尚未实际发送`WATCH_CREATE`/`RESCAN`"。
-- `src/kernel/wait/wait.c`的`wait_registration_*`系列与`src/kernel/wait/wait_token.c`的部分函数在
-  `include/kernel/wait.h`中有声明，但生产代码零调用（仅测试使用）。它们要么是应改为文件内私有的过度暴露，
-  要么是等待接线；逐个确认后再决定收窄声明还是保留。
+- **已定案**：`src/kernel/wait/wait.c`的`wait_registration_*`系列（12个）**不属于任何删除桶**。
+  查证结果：它们是wait模块的内部状态机，生产路径经同文件的`wait_token_propagate`等调用它们
+  （调用点全在`wait.c`内）；跨TU只需要`wait_registration_t`类型（`wait_token.c`只取该类型做参数，
+  不调用这些函数）；host测试有182处直接驱动这些状态迁移。因此归属是**过度暴露**而非死代码：
+  处置为把12个函数声明收进`include/kernel/wait.h`的`ZERO_HOST_TEST`边界，生产TU不再看到它们，
+  `wait.c`自持前置声明；类型`wait_registration_t`按跨TU需要无条件保留，测试侧调用不变。
+  这条也说明本节的分类规则原先漏了一个桶：**被生产使用但声明放错作用域的过度暴露**，
+  判据是"生产TU里是否有除owner之外的调用者"，不是"是否有生产调用"。
+- 待查：`src/kernel/wait/wait_token.c`的部分函数（同类问题，尚未逐个确认）。
 - 关闭条件：每个候选函数都有明确桶归属和理由；删除项通过`make`、`./scaffold check repository`和
   `./scaffold debug-matrix host-unittest`。
 
