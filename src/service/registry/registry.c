@@ -45,12 +45,14 @@ registry_status_t registry_enroll_with_contract(registry_t *registry,
 	return REGISTRY_RESOURCE_EXHAUSTED;
 }
 
+#ifdef ZERO_HOST_TEST
 registry_status_t registry_enroll(registry_t *registry,
 		uint64_t identity, uint64_t install_capability, uint64_t control_endpoint,
 		uint32_t policy_class, bool provider) {
 	return registry_enroll_with_contract(registry, NULL, identity,
 		install_capability, control_endpoint, policy_class, provider);
 }
+#endif
 
 registry_status_t registry_unenroll(registry_t *registry,
 		uint64_t identity, uint16_t publication_reason,
@@ -205,6 +207,9 @@ registry_status_t registry_publish_commit(registry_t *registry,
 		&registry->publications[transaction->slot];
 	registry_enrollment_t *provider = enrollment_find(registry,
 		transaction->provider_identity);
+	/* 两侧identity都无效时视为匹配。这条分支只服务host测试的registry_enroll入口；生产只能经
+	 * _with_contract登记有效identity，因此生产上它恒为false。保留为显式语义，而不依赖
+	 * "两个全零identity在immutable_equal下恰好相等"这一巧合。 */
 	bool legacy_contract = !zero_contract_identity_valid(
 		&transaction->contract_identity)
 		&& provider && !zero_contract_identity_valid(&provider->contract_identity);

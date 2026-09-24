@@ -243,9 +243,13 @@ typedef struct registry_rescan_page {
 void registry_init(registry_t *registry, uint64_t epoch);
 void registry_set_owner_assert(registry_t *registry,
 	registry_owner_assert_fn owner_assert, void *context);
+#ifdef ZERO_HOST_TEST
+/* 仅host测试使用的无contract入口。生产路径只能经registry_enroll_with_contract登记有效identity，
+ * 因此该入口不参与生产artifact；保留它是为了让测试不必构造contract identity，而不是为了兼容旧API。 */
 registry_status_t registry_enroll(registry_t *registry,
 	uint64_t identity, uint64_t install_capability, uint64_t control_endpoint,
 	uint32_t policy_class, bool provider);
+#endif
 registry_status_t registry_enroll_with_contract(registry_t *registry,
 	const zero_experimental_contract_identity_t *contract_identity,
 	uint64_t identity, uint64_t install_capability, uint64_t control_endpoint,
