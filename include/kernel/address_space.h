@@ -60,8 +60,6 @@ void address_space_allow_user_return(address_space_t *address_space);
 
 bool address_space_user_access_ok(address_space_t *address_space,
 	uintptr_t vaddr, uint32_t access);
-bool address_space_user_stack_range_ok(address_space_t *address_space,
-	uintptr_t vaddr, size_t size);
 int address_space_translate(address_space_t *address_space, uintptr_t vaddr,
 	uintptr_t *out_paddr);
 bool address_space_user_access_ok_under_active_ref(

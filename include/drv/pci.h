@@ -220,16 +220,8 @@ typedef struct pci_probe_test_backend {
 void pci_probe_set_test_backend(const pci_probe_test_backend_t *backend);
 #endif
 
-uint32_t pci_read_config(
-		uint8_t bus, uint8_t dev, uint8_t func, uint16_t offset, int width);
 uint32_t pci_read_config_segment(uint16_t segment, uint8_t bus, uint8_t dev,
 	uint8_t func, uint16_t offset, int width);
-void pci_write_config(uint8_t bus,
-											uint8_t dev,
-											uint8_t func,
-											uint16_t offset,
-											uint32_t val,
-											int width);
 void pci_write_config_segment(uint16_t segment, uint8_t bus, uint8_t dev,
 	uint8_t func, uint16_t offset, uint32_t val, int width);
 bool pci_config_available(uint16_t segment, uint8_t bus);

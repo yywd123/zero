@@ -100,30 +100,9 @@ int boot_cmdline_parse_uint(const char *value, size_t length,
 	return 0;
 }
 
-bool boot_cmdline_peek(const char *s, const char *prefix) {
-	if(!s || !prefix) return false;
 
-	while(*prefix) {
-		if(*s != *prefix) return false;
-		++s;
-		++prefix;
-	}
-	return true;
-}
 
-bool boot_cmdline_consume_prefix(const char **s, const char *prefix) {
-	if(!s || !*s || !prefix) return false;
 
-	const char *p = *s;
-	const char *q = prefix;
-	while(*q) {
-		if(*p != *q) return false;
-		++p;
-		++q;
-	}
-	*s = p;
-	return true;
-}
 
 int boot_cmdline_parse_int(const char **s, int64_t *out_value) {
 	if(!out_value) return -EINVAL;

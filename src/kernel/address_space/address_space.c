@@ -202,14 +202,7 @@ bool address_space_user_access_ok(address_space_t *address_space,
 	return allowed;
 }
 
-bool address_space_user_stack_range_ok(address_space_t *address_space,
-		uintptr_t vaddr, size_t size) {
-	if(!address_space_try_reserve_operation(address_space)) return false;
-	bool allowed = address_space_user_stack_range_ok_under_active_ref(
-		address_space, vaddr, size);
-	address_space_release_active(address_space);
-	return allowed;
-}
+
 
 int address_space_user_range_stabilize(address_space_t *address_space,
 		uintptr_t vaddr, size_t size, uint32_t access,

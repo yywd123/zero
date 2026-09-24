@@ -212,14 +212,7 @@ uint32_t apic_read32(uint32_t reg) {
 	}
 }
 
-uint64_t apic_read64(uint32_t reg) {
-	if(mmio_base) {
-		return ((uint64_t)mmio_read32(mmio_base, reg + 0x10) << 32)
-					 | mmio_read32(mmio_base, reg);
-	} else {
-		return io_rdmsr(0x800 + (reg >> 4));
-	}
-}
+
 
 uint32_t apic_read_lvt(uint32_t index) {
 	return apic_read32(APIC_REG_LVT_BASE + (index << 4));
@@ -229,12 +222,7 @@ void apic_write_lvt(uint32_t index, uint32_t val) {
 	apic_write32(APIC_REG_LVT_BASE + (index << 4), val);
 }
 
-void apic_mask_lvt(uint32_t index, bool enable) {
-	uint32_t lvt = apic_read_lvt(index);
 
-	apic_write_lvt(index,
-		enable ? lvt & ~APIC_LVT_MASKED : lvt | APIC_LVT_MASKED);
-}
 
 static void xapic_wait_icr_idle(uint32_t target, uint32_t ipi_type,
 		uint8_t vector) {

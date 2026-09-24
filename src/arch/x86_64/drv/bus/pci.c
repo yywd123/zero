@@ -119,10 +119,7 @@ uint32_t pci_read_config_segment(uint16_t segment, uint8_t bus, uint8_t dev,
 	}
 }
 
-uint32_t pci_read_config(
-		uint8_t bus, uint8_t dev, uint8_t func, uint16_t offset, int width) {
-	return pci_read_config_segment(0, bus, dev, func, offset, width);
-}
+
 
 void pci_write_config_segment(uint16_t segment, uint8_t bus, uint8_t dev,
 		uint8_t func, uint16_t offset, uint32_t val, int width) {
@@ -168,9 +165,4 @@ void pci_write_config_segment(uint16_t segment, uint8_t bus, uint8_t dev,
 
 	io_write32(0xcfc, val);
 	irq_spinlock_release(&pci_legacy_config_lock, irq_flags);
-}
-
-void pci_write_config(uint8_t bus, uint8_t dev, uint8_t func, uint16_t offset,
-		uint32_t val, int width) {
-	pci_write_config_segment(0, bus, dev, func, offset, val, width);
 }

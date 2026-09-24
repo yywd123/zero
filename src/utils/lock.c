@@ -66,24 +66,7 @@ irq_flags_t ranked_spinlock_acquire(ranked_spinlock_t *lock) {
 	return flags;
 }
 
-int ranked_spinlock_try_acquire(ranked_spinlock_t *lock, irq_flags_t *flags) {
-	if(!lock || !flags || lock->rank == 0)
-		panic("lockdep: try-acquiring invalid lock");
-	irq_flags_t saved_flags = 0;
-#if !__STDC_HOSTED__ && !defined(ZERO_HOST_TEST)
-	asm volatile("pushfq; cli; popq %0" : "=r"(saved_flags) : : "memory");
-#endif
-	lockdep_will_acquire(lock);
-	if(!raw_spinlock_try_acquire(&lock->raw)) {
-#if !__STDC_HOSTED__ && !defined(ZERO_HOST_TEST)
-		asm volatile("pushq %0; popfq" : : "r"(saved_flags) : "memory");
-#endif
-		return 0;
-	}
-	*flags = saved_flags;
-	lockdep_did_acquire(lock);
-	return 1;
-}
+
 
 void ranked_spinlock_release(ranked_spinlock_t *lock, irq_flags_t flags) {
 	cpu_t volatile *cpu = per_cpu;

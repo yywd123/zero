@@ -37,7 +37,6 @@ typedef struct {
 void ranked_spinlock_init(ranked_spinlock_t *lock, lock_rank_t rank,
 	const char *name);
 irq_flags_t ranked_spinlock_acquire(ranked_spinlock_t *lock);
-int ranked_spinlock_try_acquire(ranked_spinlock_t *lock, irq_flags_t *flags);
 void ranked_spinlock_release(ranked_spinlock_t *lock, irq_flags_t flags);
 
 // 实现位于src/arch/<arch>/lib/lock.S
