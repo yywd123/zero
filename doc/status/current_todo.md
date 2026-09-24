@@ -87,7 +87,7 @@
     测试4~10处。`doc/abi/lifecycle.md:198`已给它身份（精确运行时/服务软件包内部的C组合辅助面，
     不是独立进程协议、不能独立分发），但没写它等哪个接入点。同属待判。
 - **候选池已固化为可重跑的工具**：`python3 tools/audit/unwired_candidates.py`。
-  基线（2026-09-25）：零引用（有`.c/.S`定义，src/user/integration/unittests全都不调）**28 个**；
+  基线（2026-09-25）：零引用（有`.c/.S`定义，src/user/integration/unittests全都不调）**21 个**；
   无生产调用者（只有测试/integration调用）**86 个**；
   无`.c/.S`定义（头内联/类型名，误报）56 个；有非测试调用者 867 个。
   工具头部记录了三类判据与三个局限，重跑前先读它：owner文件内的调用要单独看、静态调用≠运行时可达、
@@ -107,6 +107,16 @@
   应由 userspace device service 驱动，而不是留在 kernel drv 层。
   注意级联：删除会让"只被被删者调用"的函数变成新的零引用（`sched_dump_thread`就是这样），
   删完要重跑审计脚本再决定下一批。
+- **已处置（零引用批第二批）**：删除了`address_space_user_stack_range_ok`、`apic_read64`、
+  `apic_mask_lvt`、`boot_cmdline_consume_prefix`、`boot_cmdline_peek`、`ranked_spinlock_try_acquire`、
+  `pci_read_config`、`pci_write_config`。零引用组从28降到21。
+  这一批的共同形态是**便捷包装**：完整版在用、便捷版没人用。对照证据——`apic_read32`/`apic_write32`
+  有8/10个调用点而`apic_read64`零调用；`pci_read_config_segment`被`uacpi_binding.c`与`vtd.c`调用
+  而`pci_read_config`（不带segment的版本）零调用；`address_space_user_stack_range_ok_under_active_ref`
+  被`sched.c:261`调用而同族的`..._range_ok`零调用。按"不为假想消费者预建立"删除。
+  **误报修正**：`__pmem_validate_pfn`不是零引用——它在`include/mm/pmem.h`里经`#ifndef NDEBUG`
+  的宏分支`pmem_validate_pfn`在Debug构建中可达，Release下才被`(pfn)`取代。脚本看不到宏展开，
+  已把这条局限写进工具头部（第4条）。
 - **已定位的断口候选**：`device_claim_authority_prepare_mmio`（`claim_authority.c:372`）零调用者，
   而它的同族`device_claim_authority_prepare_isa_irq`被`claim_profile_backend.c:106`调用。
   IRQ侧已接入、MMIO侧没有：要么claim流程本就该经两条`prepare_*`而MMIO那条漏接，
