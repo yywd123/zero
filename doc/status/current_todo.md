@@ -87,8 +87,8 @@
     测试4~10处。`doc/abi/lifecycle.md:198`已给它身份（精确运行时/服务软件包内部的C组合辅助面，
     不是独立进程协议、不能独立分发），但没写它等哪个接入点。同属待判。
 - **候选池已固化为可重跑的工具**：`python3 tools/audit/unwired_candidates.py`。
-  基线（2026-09-25，第3次修正过滤条件后）：零引用（有`.c/.S`定义，src/user/integration/unittests
-  全都不调）**38 个**；无生产调用者（只有测试/integration调用）**86 个**；
+  基线（2026-09-25）：零引用（有`.c/.S`定义，src/user/integration/unittests全都不调）**28 个**；
+  无生产调用者（只有测试/integration调用）**86 个**；
   无`.c/.S`定义（头内联/类型名，误报）56 个；有非测试调用者 867 个。
   工具头部记录了三类判据与三个局限，重跑前先读它：owner文件内的调用要单独看、静态调用≠运行时可达、
   汇编定义的函数与表驱动/函数指针引用抓不到。
@@ -99,6 +99,14 @@
   教训：批量审计的每个过滤条件都要用一个"这组数字合理吗"的自检来验；反常的0或过大的数都是bug信号。
   建议处置顺序：先做语义已查明的（wait族、registry族），再做牵动安全面的（device claim、vtd）。
   本节关闭条件不变：每个候选有明确桶归属和理由。
+- **已处置（零引用批第一批）**：删除了`beep`/`beep_short`/`beep_ok`/`beep_error`/`beep_trace`/
+  `beep_trace_reset`/`beep_trace_set`及整个`src/arch/x86_64/drv/pc_speaker.c`与`include/arch/x86_64/drv/pc_speaker.h`、
+  `buddy_dump_zone`、`sched_dump`（连带其唯一调用者`sched_dump_thread`）、`pci_print_function`。
+  判据：全仓引用数=2（定义+头声明）、取地址=0、字符串=0、文档零记载。删除后零引用组从38降到28。
+  删`pc_speaker`是摘掉一个未接线的内核侧调试驱动：按项目方向，PC speaker 这类设备若要有用，
+  应由 userspace device service 驱动，而不是留在 kernel drv 层。
+  注意级联：删除会让"只被被删者调用"的函数变成新的零引用（`sched_dump_thread`就是这样），
+  删完要重跑审计脚本再决定下一批。
 - **已定位的断口候选**：`device_claim_authority_prepare_mmio`（`claim_authority.c:372`）零调用者，
   而它的同族`device_claim_authority_prepare_isa_irq`被`claim_profile_backend.c:106`调用。
   IRQ侧已接入、MMIO侧没有：要么claim流程本就该经两条`prepare_*`而MMIO那条漏接，
