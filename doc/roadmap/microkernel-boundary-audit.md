@@ -2,10 +2,6 @@
 
 状态：`ARCHITECTURE REVIEW FINDINGS; BLOCKERS TRACKED`
 
-KARCH-004同步修订状态：`CONFIRMED; EFFECTIVE SINCE 2026-08-18 JOINT PACKAGE FINAL CONFIRMATION`
-
-KARCH-007同步修订状态：`CONFIRMED; EFFECTIVE SINCE 2026-08-18 JOINT PACKAGE FINAL CONFIRMATION`
-
 本文只审查Zero文档定义的长期体系，不以当前实现限制为架构理由。它记录会让ring 0承担系统策略、
 协议解释、服务编排或重复事实源的机制风险，并为后续专题重置提供统一入口。精确替代ABI仍须在对应
 roadmap/ABI contract中冻结；本文不为尚未review的syscall、object或wire layout直接分配数值。
@@ -249,9 +245,9 @@ filesystem/network或service policy，也不得演化成一般kernel worker/serv
 在上述blocker对应contract完成前，不得promotion相关ABI，也不得以“已有consumer”“当前实现方便”或“减少
 userspace round trip”为理由扩大kernel policy surface。
 
-## KARCH-007引导边界同步候选
+## 引导边界
 
-状态：`CONFIRMED; EFFECTIVE SINCE 2026-08-18 JOINT PACKAGE FINAL CONFIRMATION`
+状态：`CONFIRMED`
 
 - Kernel bootstrap authentication收窄为根策略描述、首验证器精确字节和固定启动描述、封印候选范围及初始能力计划身份；kernel不解析
   包清单、签名策略、依赖、镜像格式或恢复工作流。

@@ -13,12 +13,9 @@
 - `workspace-preparation.md`：已确认的`SCAFFOLD-PREP-001`工作区输入取得契约。
 - `workspace-preparation-revision.md`：已确认的`SCAFFOLD-PREP-002`资源、consumer binding和Build输出隔离修订。
 - `workspace-preparation-simplification.md`：已确认、实现并进入当前`HEAD`祖先提交的`SCAFFOLD-PREP-003`可信边界简化修订。
-- `scaffold-tool-environment.md`：Semantic Python/LLVM环境的manual provisioning、Repository Check零影响及未来Prepare准入边界候选。
-- `static-semantic-analysis.md`：将字符串source Gate迁移到AST、类型、调用关系和普通编译空展开annotation macro分析的
-  `PROPOSED`路线，以及Zero semantic tool、LSP、外部Linux checker研究和Coccinelle的职责边界。
 - `license-migration.md`：`PROPOSED`许可证边界的provenance/重许可授权审计、原子切换、第三方保留和验证事务；仅推进顺序已确认。
 - `kvm-pre-hardware-debugging.md`：TCG/KVM/真机证据边界、KVM trace、三重错误、AP启动和预实机调试方法。
-- `maintenance-guide.md`：单人维护的存活手册——严谨/仪式分离、冻结纪律、双轨学习、核心纵切与 AI 副驾协议。
+- `maintenance-guide.md`：单人维护与AI共同开发的存活手册——严谨/仪式分离、双轨学习、分步接管与互相反驳协议。
 - `integration-test-authoring.md`：integration 测试的模块文件、suite/profile、backend、fixture、故障注入和
   资源闭合模板。
 - `device-subsystem-boundaries.md`：Active Experimental Device 的通用机制、具体profile、publication、
@@ -41,8 +38,8 @@
 新增文档或改写既有文档时按此规则处理；不必一次性全量回改存量文档，随改动逐步对齐。
 
 修改Device或integration source layout时应运行`./scaffold check repository`。其中
-`check-device-boundaries`和`check-integration-layout`分别约束具体设备策略不得泄漏到generic core，以及
-architecture integration代码不得重新进入生产kernel目录。
+`check-integration-layout`约束architecture integration代码不得重新进入生产kernel目录；Device职责边界当前没有
+专用Repository checker，仍须按`device-subsystem-boundaries.md`检查模块API、依赖方向和build/source closure。
 
 新增代码规范时，优先加入 `review-standard.md` 的对应章节，不另建宽泛的 `style.md`、`rules.md` 或
 `best-practices.md`。只有内容拥有独立适用范围、责任人和验证方法时才拆分新文件。

@@ -463,7 +463,7 @@ Endpoint测试必须保留：
 - active receive与message destruction生命周期；
 - Call路径完全不使用escrow且全部回归通过。
 
-静态Gate必须证明：
+代码review必须检查：
 
 ```text
 Endpoint source不引用escrow private record字段
@@ -471,11 +471,11 @@ endpoint_message不内嵌capability transaction
 capability node不指向Endpoint/message/caller storage
 IPC receive reserved_owner不指向caller transaction
 旧capability_batch_transaction_t/record/receive类型引用为0
-include/zero/experimental/endpoint.h无ABI变化
+include/zero/experimental/endpoint.h的任何可观察变化按experimental ABI lifecycle同步迁移全部consumer
 ```
 
-完整Gate保持Host、repository static、GCC/Clang build、Endpoint focused、Call focused、active aggregate、q35
-acceptance和page baseline全部通过。
+完整验证组合保持Host、GCC/Clang build、Endpoint focused、Call focused、active aggregate、q35 acceptance和page
+baseline全部通过；repository checks只证明各自仍声明的窄事实，不覆盖上述source-shape review结论。
 
 ## 停止条件
 
@@ -490,16 +490,18 @@ acceptance和page baseline全部通过。
 
 ## 当前验证证据
 
-- 旧`capability_batch_transaction_t`、record、receive和全部旧batch API全仓引用为0，隐藏旧实现已删除。
+- 当前source review直接观测到旧`capability_batch_transaction_t`、record、receive和全部旧batch API全仓引用为0，
+  隐藏旧实现已删除；Endpoint只持有opaque escrow，node与receive reservation owner均指向capability-owned escrow，
+  不指向Endpoint、message或caller storage。
 - Host：GCC与Clang均`43/43`测试组通过；真实pthread矩阵确定性覆盖install/abort/discard/table destroy四种
   terminal-first顺序和revoke/install双向顺序，condition-variable interleave覆盖table destroy/discard pending
   cleanup合并；GCC Host二进制连续30轮通过。
 - Shared-ancestor MOVE discard证明root/source/target usage与reservation均在owner callback前回零，account callback、
   object最后release和cleanup interleave均发生在capability ranked lock外；allocation计数回到基线。
-- Repository static Gate通过，并固定校验Endpoint epoch 1 header SHA-256。
 - GCC和Clang Debug production build通过。
 - Endpoint focused：`2/2`，pages `137/137`。
 - Call focused：`2/2`，pages `137/137`，证明Call路径未引入escrow。
 - Production q35 acceptance smoke通过。
 - Active aggregate使用90秒TCG预算完成`864/864`，pages `137/137`。
+- Host、focused与QEMU行为测试不等价证明上述全部源码shape，仍须在代码review中直接检查这些边界。
 - 三轮设计审查和两轮实现审查最终无correctness blocker。

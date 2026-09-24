@@ -7,6 +7,7 @@ from pathlib import Path
 from unittest import mock
 
 import config
+import checkers
 
 
 class ConfigTests(unittest.TestCase):
@@ -189,7 +190,6 @@ class ConfigTests(unittest.TestCase):
             (offline["prepare_policy"], offline["network_policy"]),
             ("reuse", "deny"),
         )
-        self.assertIn("check-capability-escrow-source", check["checks"])
         fatal = config.debug_profile("qemu-partial-ap-fatal-stop")
         self.assertEqual(fatal["backend"], "integration-qemu")
         self.assertEqual(fatal["run"]["inject"], ["ap-partial-start-fatal"])
@@ -401,10 +401,27 @@ class ConfigTests(unittest.TestCase):
 
     def test_repository_check_profile_uses_checker_ids(self) -> None:
         checks = config.check_profile("repository")["checks"]
-        self.assertEqual(len(checks), 29)
-        self.assertIn("check-production-oracle-conditions", checks)
-        self.assertIn("check-license-inventory", checks)
-        self.assertNotIn("check-third-party-receipts", checks)
+        self.assertEqual(len(checks), 18)
+        self.assertEqual(set(checks), set(checkers.REGISTRY))
+        self.assertTrue({
+            "check-integration-layout",
+            "check-public-headers",
+            "check-license-inventory",
+            "check-scaffold",
+        }.issubset(checks))
+        self.assertTrue({
+            "check-abi-namespace",
+            "check-compile-commands",
+            "check-script-boundary",
+            "check-repository-layout",
+            "check-scaffold-architecture",
+            "check-active-device-integration-source",
+            "check-production-profile-source",
+            "check-production-oracle-conditions",
+            "check-device-boundaries",
+            "check-capability-escrow-source",
+            "check-active-wait-operation-source",
+        }.isdisjoint(checks))
         self.assertTrue(all(isinstance(checker, str) and checker for checker in checks))
         self.assertFalse(any(str(checker).startswith("make") for checker in checks))
 

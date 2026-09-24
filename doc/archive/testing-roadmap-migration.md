@@ -334,10 +334,12 @@ QMP行为校验（unknown/no-replay）因不进入decoded dump，继续由runner
 控制流断言（如"QMP应拒绝但接受了"、"期望timeout却见dump"、"进程提前退出"）依赖运行时执行，
 是命令式行为而非静态证据，永远不进toml；强行声明会要求conditions有副作用。`expected_outcome`
 表达"期望的控制流类型"，runner据此分支并写入`exit_reason`，capture以`PRODUCTION_TERMINAL_REASONS`
-验收该映射。Repository checker `check-production-oracle-conditions`强制：runner内出现的证据token（ring marker、
+验收该映射。当时的Repository checker `check-production-oracle-conditions`强制：runner内出现的证据token（ring marker、
 VT-d receipt、panic文本、profile字符串）必须同时在某production profile的conditions中声明，防止新增
 写死断言而不同步描述性规则；正向`production-smoke` release路径不评估conditions，runner保留
 `_validate_completion`作为该路径唯一证据校验。
+
+该checker后来已经退役；本段只保留迁移时的历史设计与实现状态，不能作为当前Repository Gate或当前覆盖声明。
 
 Gate必须覆盖pass/fail/fatal/timeout，证明普通运行期间kernel不初始化或访问COM1，QMP quit不是成功路径终止owner，且Scaffold只通过
 完整typed terminal dump得出production result。当前实现范围与验证结果只在`doc/status/current.md`及Scaffold result中登记。

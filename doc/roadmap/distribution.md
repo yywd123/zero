@@ -33,9 +33,13 @@ zero-distribution
 初期可以在同一工作区开发，但package、进程协议、来源和license domain必须保持可拆分；不得依靠
 共享私有结构形成事实上的单体。
 
-### KARCH-012组件与发行闭包
+### 组件与发行闭包
 
-状态：`CONFIRMED; EFFECTIVE SINCE 2026-08-26 KARCH-012 FINAL CONFIRMATION`
+状态：`CONFIRMED`
+
+本节发行机制用于落实KARCH-012的Kernel closure隔离以及Root Bundle、component package、System和distribution之间的authority/identity分离高层边界；
+`Distribution Release Manifest`、provenance edge、license/SBOM closure、平台对象和release receipt的格式与失败语义由本文及对应engineering/Gate文档拥有，
+不由KARCH-012冻结。
 
 - 同仓外部component和Root Bundle member不进入Kernel production closure。Kernel、Root Bundle、component package和最终distribution分别拥有
   各自技术source/artifact identity；只有Distribution Release Manifest聚合license/SBOM closure，Root Bundle/System不拥有该事实。
@@ -161,7 +165,7 @@ attribution和redistribution policy。最终发行版必须生成：
 - 适用source offer和平台适用条件。
 - 无法合法再分发组件的明确外部获取或用户导入说明。
 
-Receipt必须绑定实际package/source/license输入且拒绝缺失或错配；KARCH-012专属聚合identity和platform对象只由上文已确认规则拥有。
+Receipt必须绑定实际package/source/license输入且拒绝缺失或错配；聚合identity和platform对象只由上文已确认规则拥有。
 
 Git仓库、CI artifact或Release可以发布自有和允许再分发的兼容组件；不能因为技术上可加载就提交无
 再分发权的Windows DLL、字体、codec、firmware、游戏数据或专有应用。
@@ -211,8 +215,8 @@ BSD和专有数据统一标为Zero的MIT许可证。
 编排；Release只使用独立只读CAS consumer edge，runner/backend仍不得自行取得。本决策只授权identity-only `file` ResourceIdentity、project/file/HTTPS
 ordered source election和direct-file OVMF首片，全部Prepare-owned持久写入限制在项目managed workspace；CLI `--add-source`只能prepend配置已授权的local candidate，不能覆盖identity或
 动态扩大HTTPS authority。OVMF继续不是仓内artifact或
-release member，Prepare成功不建立来源真实性、许可证、NOTICE、可重建性或Distribution provenance。维护者已于2026-08-27完成两阶段确认、四视角独立复审及
-最终原子package确认；当前实现状态和PREP-003取代范围由`status/current.md`及`engineering/workspace-preparation-simplification.md`记录。
+release member，Prepare成功不建立来源真实性、许可证、NOTICE、可重建性或Distribution provenance。当前实现状态和PREP-003取代范围由
+`status/current.md`及`engineering/workspace-preparation-simplification.md`记录。
 
 本小节以下旧peer-version/receipt设计仅保留为历史审计记录，不是当前配置、artifact或authority声明。重新引入
 任何仓内firmware、receipt、profile选择或发行成员前，必须按当时真实consumer和分发义务重新提案确认，不能
@@ -256,7 +260,7 @@ profile、Make/manual runtime配置、active System ArtifactSet/Distribution Rel
 artifact identity不构成live dependency。不能把修改default等同于删除或降级其他版本。历史OVMF身份、receipt和许可证曾位于
 `third-party/ovmf/`，当前目录已删除。
 
-其他第三方consumer只有在新增/升级并准备作出source-derived、reproducibility或正式KARCH-012 release claim时，才建立与其真实职责匹配的独立typed checker/schema；
+其他第三方consumer只有在新增/升级并准备作出source-derived、reproducibility或正式release claim时，才建立与其真实职责匹配的独立typed checker/schema；
 许可证审计本身只要求逐path来源和法律事实。只有至少两个真实consumer证明字段、生命周期和失败语义相同后，才提出新的通用receipt contract。可抽取路径、hash和
 object-ID等无策略私有helper，但OVMF版本receipt和profile选择策略仍由各自owner维护；本事务不为未来firmware建立plugin registry、通用role枚举或共享升级生命周期。
 
@@ -265,7 +269,7 @@ version，删除runtime-to-release fallback、host dead selection及`role`的aut
 reproducibility evidence或release witness，也不是许可证L1-L4前置条件。
 
 当前repository clone/tag archive不含OVMF binary，因此本次许可证切换不建立OVMF receipt、NOTICE或source-access记录。许可证事务不得同时发布正式public
-package/image；任何后续公开发行仍受已确认KARCH-012约束，必须在完整System ArtifactSet、typed provenance edge、Distribution Release Manifest及适用release
+package/image；任何后续公开发行仍受本文发行契约约束，必须在完整System ArtifactSet、typed provenance edge、Distribution Release Manifest及适用release
 witness闭合后进行。若未来重新分发OVMF，必须先逐版本绑定artifact、来源、license/NOTICE、Complete Corresponding Source适用性和实际consumer，不得用下述历史
 候选或内部compliance index替代canonical release manifest。
 
@@ -329,8 +333,8 @@ Zero从当前MIT迁移为以下目录许可证边界：
 - `include/base.h`属于GPL内部头；MIT公共头只能依赖`include/zero/base.h`等MIT基础定义。
 - `include/third-party/**`、`src/third-party/**`、`third-party/**`保持各自上游许可证，不能重标为Zero许可证。
 
-KARCH-012只确认精确Kernel ABI inventory和component package技术owner；本许可证政策确认经L0逐文件确认的Kernel ABI inventory使用MIT domain，并让
-service public contract迁入component-owned SDK后逐package裁决。当前位于`include/zero/**`的Registry Wire等service/schema contract在迁移完成前仍由原责任域拥有，不得按路径计为Kernel ABI；迁移属于
+本许可证政策确认经L0逐文件确认的Kernel ABI inventory使用MIT domain，并让service public contract迁入component-owned SDK后逐package裁决。当前位于
+`include/zero/**`的Registry Wire等service/schema contract在迁移完成前仍由原责任域拥有，不得按路径计为Kernel ABI；迁移属于
 实验接口破坏性换代，必须同步全部consumer且不保留wrapper。
 
 迁移不能撤回历史版本已经授予的MIT权利，也不建立继续维护MIT分支的承诺。正式切换前必须完成每位实际权利人的重许可授权、历史贡献、非Git来源、

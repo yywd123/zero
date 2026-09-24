@@ -23,15 +23,19 @@
 
 - 当前`ProductionArtifactSet`必须内容寻址并绑定BuildResult、repository identity、ELF、EFI、production bootstrap artifact及每个软件成员的exact
   byte length/hash；QEMU使用的外部OVMF只作为独立`execution_inputs`绑定，不是Zero artifact或release member。convenience path不得替代identity。
-  按KARCH-012，由`System ArtifactSet`原子取代该名称和owner，不得长期并列。
+  完成当前登记的原子cutover后，由`System ArtifactSet`取代该名称和owner，不得长期并列。
 - Generic production smoke必须消费归档ArtifactSet，不得从可变default output path重新选择artifact。
 - Integration runtime manifest、seed、iterations和focused selection不改变canonical kernel Build identity；每次run使用private staging并绑定
   exact runtime input identity。
 - Artifact cleanup必须删除受控generated output，但不得删除失败run的唯一raw evidence、typed result或receipt。
 
-## KARCH-012 Evidence
+## Root Bundle与System Evidence
 
-状态：`CONFIRMED; REQUIRED BY KARCH-012 SINCE 2026-08-26`
+状态：`REQUIRED CONTRACT`
+
+本节Gate用于验证KARCH-012的Kernel closure隔离、opaque Root Bundle candidate、mode-bound verified launch以及authority/identity分离高层边界；
+下述证据字段、CAS事务、ArtifactSet、平台challenge/observation、release manifest和oracle均由本Gate及其引用的engineering/distribution契约拥有，
+不由KARCH-012冻结格式。
 
 - Typed Kernel build record证明exact Kernel artifact由所引用closure/recipe产生；Root Bundle Manifest绑定member runtime package/artifact投影及exact sealed
   bundle bytes。最终System ArtifactSet以role/schema-labeled canonical graph引用这些派生边、root-policy/mode-applicability source record、启动模式、首验证器
@@ -83,7 +87,7 @@
 - Focused/`--only`运行可以接受dirty candidate，但只能产生`PARTIAL_PASS`，不得生成milestone receipt。
 - Milestone receipt必须绑定ReleaseResult、ordered step results、ArtifactSet和exact repository identity，并明确
   `formal_hardware_release=false`，除非另有独立正式硬件发布contract。
-- KARCH-012架构要求已经生效；当前`ProductionArtifactSet`是`current.md`登记的未迁移偏差，不得与`System ArtifactSet`并行成为owner。实现完成原子cutover后，
+- 当前`ProductionArtifactSet`是`current.md`登记的未迁移偏差，不得与`System ArtifactSet`并行成为owner。实现完成原子cutover后，
   上述ArtifactSet必须是唯一System ArtifactSet；完整release receipt还必须绑定唯一Distribution Release Manifest及Platform
   Applicability Descriptor，不能只绑定runtime artifact closure。实际launch/hardware receipt绑定当前Platform Launch Observation。
 - Required step的`SKIP`、`INCOMPLETE`、tool failure、timeout或evidence缺失不得聚合为完整PASS。

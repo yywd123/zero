@@ -1,7 +1,5 @@
 # 日志、Trace、Audit 与 Panic
 
-KARCH-010同步修订状态：`CONFIRMED; EFFECTIVE SINCE 2026-08-18 JOINT PACKAGE FINAL CONFIRMATION`
-
 ## Identity
 
 状态：`CONFIRMED`
@@ -80,14 +78,12 @@ KARCH-010同步修订状态：`CONFIRMED; EFFECTIVE SINCE 2026-08-18 JOINT PACKA
   identity与version；新增或升级一个section不能迫使其他section同步升级。Host parser按模块
   分别检查唯一begin/end、版本和有界字段，未知可选section可以保留原始证据但不能冒充已解析。
 
-### KARCH-012 ABI结果与内部诊断同步规则
-
-状态：`CONFIRMED; EFFECTIVE SINCE 2026-08-26 KARCH-012 FINAL CONFIRMATION`
+### ABI结果与内部诊断边界
 
 - Userspace Kernel ABI测试的规范结果由public ABI和独立typed completion contract拥有。Fatal/terminal dump、kernel ring、panic stack、private
   symbol/source line和private layout只提供内部诊断，不属于userspace ABI，也不能单独形成ABI PASS/FAIL。
 - Typed completion与internal dump可以共用有界terminal transport和基础记录词法，但必须拥有独立schema owner、semantic-result owner、identity、
-  parser condition及verdict owner。停止CPU、冻结reason/profile和写入terminal sink仍由KARCH-010唯一terminal owner负责；Host同时收集两者时
+  parser condition及verdict owner。停止CPU、冻结reason/profile和写入terminal sink仍由唯一terminal owner负责；Host同时收集两者时
   先按各自contract验证，不得从dump marker、缺失section或离线符号化结果推导completion。
 - 同一Kernel ABI identity的可观察语义不因Debug/Release或其他构建类型变化。只有启动时认证的diagnostic profile控制字段allowlist和披露
   authority；构建差异只能影响该profile已允许的optional诊断是否可用、完整或可符号化，不能改变ABI结果、补造PASS或把缺少dump解释为ABI失败。
@@ -100,12 +96,10 @@ KARCH-010同步修订状态：`CONFIRMED; EFFECTIVE SINCE 2026-08-18 JOINT PACKA
 - primary reason由首次 DYING transition确定，secondary events作为flags/audit。
 - record随 kobject strong lifetime可读；observability service可保留有界摘要，但摘要不授予authority。
 
-## KARCH-010证据平面同步候选
+## Evidence Authority与披露边界
 
-状态：`CONFIRMED; EFFECTIVE SINCE 2026-08-18 JOINT PACKAGE FINAL CONFIRMATION`
-
-- KARCH-010最终确认时，以带issuer/type的逻辑服务、Deployment、Process/Provider、READY、Publication、Session和Registry namespace
-  incarnation取代统一`service generation`。旧字段只作为`legacy composite projection`按原schema读取，不能参与新鲜度、授权或跨重启join。
+- Evidence identity使用带issuer/type的逻辑服务、Deployment、Process/Provider、READY、Publication、Session和Registry namespace
+  incarnation，不使用统一`service generation`跨层拼接。旧字段只作为`legacy composite projection`按原schema读取，不能参与新鲜度、授权或跨重启join。
 - 内核普通诊断使用有界分片/ring并允许显式drop/gap；普通用户日志走用户态IPC。敏感授权、debug写/控、claim/revoke等强制audit
   在操作准入时预留本地真实性record，无法预留则操作不提交或进入预定安全域终态；远端持久化失败不回滚操作。
 - 强制audit使用不可覆盖sequence journal，保留到授权collector持久化ACK或boot终态；ACK后保留有界chain/range摘要。Grant预留最终
@@ -119,13 +113,10 @@ KARCH-010同步修订状态：`CONFIRMED; EFFECTIVE SINCE 2026-08-18 JOINT PACKA
   变更本身进入mandatory audit，但audit不是其查询锚。
 - 持久/远端披露以record全有或全无进入reader授权控制的有界sink queue为提交点；已提交item可继续传输，revoke胜出后不得enqueue
   新item，部分网络发送或formatter进度不能冒充提交。
-- KARCH-010最终确认后的执行顺序是Terminal入口先capture本CPU最小现场，再由共同仲裁记录冻结owner/profile/reason/diagnostic授权；
-  organic fatal在reason冻结前优先于
-  diagnostic，targeted stop NMI不竞争owner。顺序为envelope/primary、ownership与CPU capture/ACK、正确性phase、outstanding
-  mandatory-audit sequence/range/chain与collector ACK摘要、ring、optional sections。
-  Guest end marker是best-effort，transport耗尽由host receipt表达。只有认证
-  profile允许raw地址/寄存器；默认production优先image-relative位置且不输出密钥、capability、任意用户内存或稳定硬件唯一标识。
-- Diagnostic NMI必须消费认证模式预装的一次性terminal授权，只能产生诊断/不完整/失败。Host intent后出现的completion不得成为guest
-  PASS；QMP接受、GDB、partial dump和自由文本marker都不是guest completion或attestation。
+- Terminal evidence只能按启动时认证的披露profile公开字段。默认production优先image-relative位置，不输出密钥、capability、任意用户内存或
+  稳定硬件唯一标识；fatal路径不能扩大披露authority。
+- Diagnostic snapshot必须消费预装的一次性terminal授权，只能产生诊断、不完整或失败证据。Host intent后出现的completion不得成为guest
+  PASS；QMP接受、GDB、partial dump和自由文本marker都不是guest completion或attestation。具体仲裁、输出顺序和transport耗尽条件由
+  `doc/implementation/silent-boot-diagnostics.md`定义。
 - Terminal correctness摘要至少声明未持久化mandatory-audit sequence/range/chain和collector ACK边界；预算不足可截断具体record，不能
   冒充全部audit已持久化。

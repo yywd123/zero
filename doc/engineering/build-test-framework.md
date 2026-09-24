@@ -19,8 +19,8 @@ Scaffold Python代码不得把固件位置、hypervisor executable、设备节�
 Prepare result，后续Debug result引用该result及简化后的sealed-input preparation receipt，不再要求16-slot AttemptPlan/PrepareResult attachment或
 完整QEMU execution proof。Build、Image、Check、manual Debug和Make不得消费OVMF Prepare edge。Release不执行source election或发布PrepareResult，
 Release resolver在首个child step前按distinct ResourceIdentity只读preflight selected firmware，每个QEMU step启动前再独立验证并建立sealed snapshot。
-KARCH-012架构要求已经生效；当前实现cutover完成前，OVMF不是`ProductionArtifactSet`的Zero software member。实现完成原子cutover后，由Release选择的
-firmware按role进入唯一`System ArtifactSet`，Prepare result不拥有membership。显式`prepare`、per-resource OFD/CAS、bounded HTTPS、两个固定Auto profile及Release readonly edge已进入
+当前实现cutover完成前，OVMF不是`ProductionArtifactSet`的Zero software member。实现完成原子cutover后，由Release选择的firmware按role进入唯一
+`System ArtifactSet`，Prepare result不拥有membership；这是本地Release/System identity分离机制，不由KARCH-012冻结其ArtifactSet格式。显式`prepare`、per-resource OFD/CAS、bounded HTTPS、两个固定Auto profile及Release readonly edge已进入
 当前`HEAD`祖先提交`125e55f`；manual profile仍保持独立pathname owner。实现结论不建立clean milestone或provenance claim。
 
 ## 快速入门
@@ -179,13 +179,17 @@ override；oracle expected count、skip policy和PASS合同不允许从CLI修改
   但结果记录仍保留。
 - QEMU失败处理采用capture-first；分析和用户handler不能发生在最低现场保存之前。
 
-### KARCH-012 Root Bundle构建模型
+### Root Bundle构建与工程证据模型
 
-状态：`CONFIRMED; EFFECTIVE SINCE 2026-08-26 KARCH-012 FINAL CONFIRMATION`
+状态：`CONFIRMED`
+
+本节的本地构建、CAS、平台观测、发行manifest和oracle机制用于实现或验证KARCH-012的Kernel closure隔离、opaque Root Bundle
+candidate、mode-bound verified launch以及authority/identity分离高层边界；这些机制的格式、字段、事务和失败语义由本文及对应engineering、Gate和distribution
+文档拥有，不由KARCH-012冻结。
 
 - Build分别产生Kernel closure manifest、typed Kernel build record/artifact、Root Bundle Manifest/bundle及最终System ArtifactSet。Build record和
   bundle manifest分别验证closure->artifact及member projection->sealed bytes派生边；Whole-repository、Kernel closure、bundle和system identity
-  不能合并成一个“image identity”。KARCH-012架构要求已生效，当前Production ArtifactSet是登记的实现偏差；实现原子cutover时System ArtifactSet唯一取代
+  不能合并成一个“image identity”。当前Production ArtifactSet是登记的实现偏差；实现原子cutover时System ArtifactSet唯一取代
   该owner，不允许并行过渡。
 - Production和integration共用Root Bundle generator/envelope/transport及首验证器后launch transaction；Root Bundle Manifest与独立
   mode-applicability source record/root-policy binding共同进入System ArtifactSet，不把runtime authority归入bundle或release artifact。不同mode使用不同root policy、member
@@ -699,25 +703,24 @@ checker
 conditions
 ```
 
-当前`CheckProfile.timeout_seconds`是每次checker invocation的唯一wall-clock budget；checker item不维护第二份timeout。预算从checker进入时
-开始，覆盖tool identity resolution及全部C/C++/assembler或其他受控subprocess；各子调用只消费剩余预算，不能分别重置完整timeout。
-Budget耗尽产生`TIMEOUT`，tool启动/identity失败产生`ERROR`，tool成功执行但发现源码/header不满足规则产生`FAIL`。
+目标CheckTransaction要求`CheckProfile.timeout_seconds`成为每次checker invocation的唯一wall-clock budget，覆盖tool identity resolution及
+全部受控subprocess；各子调用只能消费剩余预算。预算耗尽、tool启动/identity失败和规则不满足必须分别产生typed terminal。
 
-`check-public-headers`只从resolved C compiler identity派生同目录、同family和同version/prefix的C++ driver并复验identity；未知wrapper或
-缺少精确配对driver时进入`ERROR`，不得回退ambient `g++`/`clang++`。Include-domain判断使用规范化后的真实目标，绝对路径、`..`或
-symlink只有在最终越出允许公共头根时拒绝，不额外建立canonical include spelling要求。
+这部分尚未闭合。当前部分checker的subprocess没有共享剩余deadline，`check-public-headers`仍按C compiler basename选择ambient
+`g++`/`clang++`，没有证明同目录、同family和同version/prefix。闭合前，现有PASS不能证明配对tool identity或完整timeout终态。
+Include-domain判断继续使用规范化后的真实目标；绝对路径、`..`或symlink只有在最终越出允许公共头根时拒绝，不额外建立canonical
+include spelling要求。
 
 每个checker由Scaffold内部注册表解析并执行，不能通过Make target、shell脚本或Python子进程间接执行。checker可以使用
-受控的SourceReader、SemanticScanner、ArtifactResolver、BuildGraph和ConditionEvaluator middleware。Scaffold默认顺序
+受控的source parser、ArtifactResolver、BuildGraph和ConditionEvaluator middleware。Scaffold默认顺序
 执行全部check；一项`FAIL`、`ERROR`或`TIMEOUT`不短路后续项，最终一次性汇总结果和完整finding。每项输出稳定的checker ID、条件结果、
 持续时间和结构化重跑描述。
 
 `./scaffold check repository`和`./scaffold plan check repository`是自动测试框架的repository检查聚合入口，旧
 `make check-repository-static`target已删除；这不是日常开发入口。
 稳定check ID必须在迁移前后保持不变，但其实现只能是Scaffold内部checker callable；迁移完成后Makefile不再提供对应check规则。
-当前部分source checker仍依赖token、正则或完整表达式字符串，只能证明受限结构事实。向AST、类型、调用关系和
-attribute分析迁移的候选路线见`static-semantic-analysis.md`；该文档仍为`PROPOSED`，不能据此把当前字符串Gate
-描述为已经完成语义证明。
+当前部分source checker仍依赖token、正则或完整表达式字符串，只能证明受限结构事实，不能描述为已经完成AST、类型、调用关系或完整语义证明。外部Analyzer存在或形成release
+不会自动改变现有checker ID、claim、tool dependency或verdict；任何消费都须独立提案。
 
 Check事务不读debug run目录、不构建artifact、不启动QEMU。需要artifact的LTO、release artifact和
 reproducibility验证属于Build步骤。`scaffold release milestone`按TOML ReleaseSpec顺序执行Host Debug、Build、QEMU Debug、

@@ -2,8 +2,6 @@
 
 状态：`CONFIRMED`
 
-KARCH-007同步修订状态：`CONFIRMED; EFFECTIVE SINCE 2026-08-18 JOINT PACKAGE FINAL CONFIRMATION`
-
 本专题先解决测试运行参数不应继续生成kernel artifact的问题。它不提前实现完整硬盘VFS、block service、任意文件路径、
 native image filesystem loader或生产环境的测试控制能力。
 
@@ -84,9 +82,9 @@ block device -> VFS/file object -> read-only memory object -> memory slice -> us
 sealed `memory_object`。Bundle/member的签名、密钥域、generation、依赖和profile只由首验证器及其后继受权验证器解释；
 `device_manager`只选择candidate并消费已验证启动授权。该transport不构成通用filesystem、block service或运行期文件读取接口。
 
-## KARCH-007验证职责同步候选
+## 验证职责
 
-状态：`CONFIRMED; EFFECTIVE SINCE 2026-08-18 JOINT PACKAGE FINAL CONFIRMATION`
+状态：`CONFIRMED`
 
 - EFI和storage只提供sealed candidate transport；首验证器是system component信任判断的唯一初始入口，设备管理器只选择driver candidate并
   消费已验证启动授权。

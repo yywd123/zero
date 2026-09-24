@@ -2,10 +2,6 @@
 
 本文记录 Zero 跨专题适用的总体架构决策。只有经过确认的内容才作为后续实现约定。
 
-KARCH-004同步修订状态：`CONFIRMED; EFFECTIVE SINCE 2026-08-18 JOINT PACKAGE FINAL CONFIRMATION`
-
-KARCH-007同步修订状态：`CONFIRMED; EFFECTIVE SINCE 2026-08-18 JOINT PACKAGE FINAL CONFIRMATION`
-
 ## 微内核机制边界
 
 状态：`CONFIRMED`
@@ -173,9 +169,9 @@ ring 0 execution context
 - 内核抢占模型和 syscall 内可阻塞范围。
 - 用户 fault 是终止 thread、终止整个 process，还是允许交给用户态 exception handler。
 
-## KARCH-007启动信任链同步候选
+## 启动信任链
 
-状态：`CONFIRMED; EFFECTIVE SINCE 2026-08-18 JOINT PACKAGE FINAL CONFIRMATION`
+状态：`CONFIRMED`
 
 - 一个启动实例只有一个Zero根策略域。外部固件、平台、密钥和签名只认证不可变根策略描述元组；内核一次性引导构造器是唯一权限
   发行者和根域创建者。多个来源冲突或组合不唯一时关闭式失败。

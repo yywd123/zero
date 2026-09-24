@@ -116,9 +116,9 @@ entity/relation spec或等价builder输入，随后拆出owned typed fact storag
 
 ## 静态约束
 
-`./scaffold check repository`中的`check-device-boundaries`目前对claim core、authority、bootstrap、废弃的构建耦合和目录归属执行高信号检查。
-上述规范边界比token扫描更宽：审查还必须检查manifest/profile parsing、discovery、IRQ routing和typed resource
-adapters。
+当前没有Device职责边界专用Repository checker。职责边界由模块公共API和依赖方向、正向build/source closure及
+工程review共同验证；审查必须覆盖manifest/profile parsing、discovery、IRQ routing和typed resource adapters，
+不能把目录名或编译成功当作边界证明。
 
-新增generic Device源文件时，必须复审并在有价值时扩展`scripts/check-device-boundaries.py`。Makefile递归发现
-文件只会更新编译收集，不会自动更新架构Gate。
+新增generic Device源文件时，必须复审其模块owner、include方向、source group和production/integration artifact closure。
+Makefile发现文件或现有Repository checker通过都不会自动证明上述架构边界。

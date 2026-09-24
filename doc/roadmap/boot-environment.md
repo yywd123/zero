@@ -2,7 +2,7 @@
 
 状态：`CONFIRMED`
 
-确认范围：长期Boot Environment职责及KARCH-007/008同步规则。明确标为`PROPOSED`的Paging/PAT与Framebuffer章节不在确认范围内。
+确认范围：长期Boot Environment、启动信任链与固件服务职责。明确标为`PROPOSED`的Paging/PAT与Framebuffer章节不在确认范围内。
 
 当前状态机、provider边界和已知限制见`doc/implementation/boot-environment.md`；当前偏差与验证结果见`doc/status/current.md`，发布证据边界见
 `doc/gates/boot-firmware.md`。历史重构输入见`doc/archive/boot-environment-migration.md`，不得作为当前事实源。
@@ -22,9 +22,9 @@
 - 当前接口、实现、偏差和Gate证据分别由公共header、`doc/implementation/boot-environment.md`、`doc/status/current.md`和
   `doc/gates/boot-firmware.md`拥有；roadmap不记录文件布局、容量、当前完成度或执行TODO。
 
-## KARCH-012 Root Bundle同步规则
+## Root Bundle边界
 
-状态：`CONFIRMED; EFFECTIVE SINCE 2026-08-26 KARCH-012 FINAL CONFIRMATION`
+状态：`CONFIRMED`
 
 - Production、integration、debug和recovery使用同一Root Bundle envelope与transport contract；共同格式不表示共同成员、authority、mode或
   artifact identity。
@@ -82,9 +82,9 @@ allocation/revalidation/alias/cache/TLB failure、容量512/513及membership coa
   不能证明ownership。
 - 该候选不预留无producer enum，不进入x86/UEFI hard-required profile；首个fallback consumer与首个接管driver共同证明最小ABI后再实施。
 
-## KARCH-007同步规则
+## 启动信任链
 
-状态：`CONFIRMED; EFFECTIVE SINCE 2026-08-18 JOINT PACKAGE FINAL CONFIRMATION`
+状态：`CONFIRMED`
 
 - 外部来源认证一个immutable root-policy descriptor tuple；kernel constructor在同一线性化点选出唯一tuple和boot instance，冲突或无法
   normalize时不发布root-policy domain。
@@ -93,9 +93,9 @@ allocation/revalidation/alias/cache/TLB failure、容量512/513及membership coa
   system terminal state。
 - 普通command line只允许non-secret、non-security whitelist selection；安全模式必须由认证root descriptor绑定。
 
-## KARCH-008同步规则
+## 固件服务边界
 
-状态：`CONFIRMED; EFFECTIVE SINCE 2026-08-18 JOINT PACKAGE FINAL CONFIRMATION`
+状态：`CONFIRMED`
 
 - Boot environment不运行完整ACPI/DT provider，不拥有device graph或driver。
 - `firmware_service`以新provider source/incarnation解释完整namespace、method、Notify/GPE及dynamic relation；native pointer/handle只存在于

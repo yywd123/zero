@@ -40,8 +40,7 @@
 
 本次cutover确认不授权未来批量SPDX、双许可证承诺或把实验公共header写成稳定SDK；这些变化仍须独立审计和确认。
 
-KARCH-012只确认精确typed Kernel ABI inventory和component package技术owner；本许可证事务已按L0逐文件确认让Kernel ABI inventory使用MIT domain，
-并让service public contract迁入component-owned SDK。实际
+本许可证事务按L0逐文件确认让Kernel ABI inventory使用MIT domain，并让service public contract迁入component-owned SDK。实际
 header迁移前，许可证审计必须按当前文件的真实owner逐项分类；不能把`include/zero/**`或`include/service/experimental/**`整体重标MIT，也不能因
 未来路径计划把当前service/schema或混合public/private header当成已纯化。
 
@@ -140,8 +139,8 @@ external binary必须明确标为非复现、不得声称`source-derived`，但�
 OVMF允许使用明确标注scope的保守component/license超集，但必须从exact build configuration、DSC/FDF/module清单及已知prebuilt/bundled input建立bounded
 artifact-license coverage justification，证明实际binary不可能含集合外component；无法证明时移除blob或停止L3。该超集不能冒充exact linked inventory或精确SBOM。
 
-Repository许可证切换不以KARCH-012 `Distribution Release Manifest`、完整System ArtifactSet provenance或milestone receipt为退出条件，因为本事务不得同时发布正式
-public package/image。任何后续公开发行仍必须满足已确认KARCH-012完整release contract；内部最小compliance index只能用于fixture或诊断，不能替代canonical manifest。
+Repository许可证切换不以`Distribution Release Manifest`、完整System ArtifactSet provenance或milestone receipt为退出条件，因为本事务不得同时发布正式
+public package/image。任何后续公开发行仍必须满足`doc/roadmap/distribution.md`及Build/Release Gate拥有的完整release contract；内部最小compliance index只能用于fixture或诊断，不能替代canonical manifest。
 任何GPL-covered binary release还必须独立选择并验证合法的GPLv3 conveyance route，提供Complete Corresponding Source、适用控制build/install脚本、Installation
 Information及选择该route要求的availability/source-offer条件，不取决于reproducibility claim。
 
@@ -174,7 +173,7 @@ Information及选择该route要求的availability/source-offer条件，不取决
   重许可授权证据。
 - Root notice、license texts、SPDX/annotation、public MIT allowlist、third-party attribution和distribution文档原子一致。
 - Release-time规则能从exact member closure生成NOTICE、SPDX SBOM、GPL Complete Corresponding Source及适用source offer并由checker验证；本事务不发布
-  public package，不伪造Distribution Release Manifest或milestone receipt。后续实际公开发行继续由完整KARCH-012 release contract单独阻塞。
+  public package，不伪造Distribution Release Manifest或milestone receipt。后续实际公开发行继续由distribution及Build/Release Gate拥有的完整release contract单独阻塞。
 - Repository checker和定向构建通过；结果绑定实际dirty/clean worktree identity，未运行范围明确。
 - 当前TODO删除许可证迁移工作项，`current.md`记录新事实和历史MIT权利边界后，本事务只解除许可证阻塞；后续lane的激活和前序Gate唯一由
   `doc/status/current_todo.md`及对应权威决策决定。

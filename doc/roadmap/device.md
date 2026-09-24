@@ -2,19 +2,6 @@
 
 本文记录 Zero 的用户态 driver、device ownership、传统 port I/O、MMIO、IRQ、DMA 和 IOMMU 约定。
 
-KARCH-004同步修订状态：`CONFIRMED; EFFECTIVE SINCE 2026-08-18 JOINT PACKAGE FINAL CONFIRMATION`
-
-KARCH-006同步修订状态：`CONFIRMED; EFFECTIVE SINCE 2026-08-18 JOINT PACKAGE FINAL CONFIRMATION`
-
-KARCH-007同步修订状态：`CONFIRMED; EFFECTIVE SINCE 2026-08-18 JOINT PACKAGE FINAL CONFIRMATION`
-
-KARCH-008同步修订状态：`CONFIRMED; EFFECTIVE SINCE 2026-08-18 JOINT PACKAGE FINAL CONFIRMATION`
-
-KARCH-011同步修订状态：`CONFIRMED; EFFECTIVE`
-
-生效边界：KARCH-006/008已确认Device职责、作用和终态规则继续有效；`KARCH-011 Device ABI重置同步规则`已经原子采用。
-精确采用/取代集合见`doc/architecture/kernel-architecture.md`第11节矩阵。
-
 > 当前成熟度：Device V1 公共 workflow 已被取代，本文只冻结长期安全语义，不冻结新 experimental
 > ABI 的 syscall、record、rights 或 object allocation。近期实现先采用 mediated PIO、typed MMIO/IRQ、
 > scan/device/proposal、atomic claim commit 和 resource bundle；direct TSS IOPB 是后续优化，不是第一轮
@@ -368,9 +355,8 @@ mediated PIO 和 direct IOPB PIO 使用同一 resource capability 与 ownership 
 userspace uACPI和通用`INTERRUPT_EVENT`确认决策取代。后续实现不得继续从本节推导builtin driver、
 raw ACPI node、扁平Catalog或每IRQ专用wait ABI。
 
-本`SUPERSEDED`节以下直至下一项`CONFIRMED`章节之前的世代、登记表、设备树所有者及同步未决项全部是历史语义，不属于
-KARCH-004同步候选，也不得与后续已确认的声明组规则合并解释。长期替代语义只来自`device-graph.md`、本文非历史章节及后续
-KARCH-006/KARCH-008。
+本`SUPERSEDED`节以下直至下一项`CONFIRMED`章节之前的世代、登记表、设备树所有者及同步未决项全部是历史语义，不得与后续已确认的
+声明组规则合并解释。长期语义只来自`device-graph.md`和本文非历史章节。
 
 ### 历史范围
 
@@ -822,11 +808,9 @@ driver death / revoke / remove / reset
 - hotplug 导致 group topology 改变时，是否强制 revoke 全 group。
 - isolation group 与 reset group 不完全相同时，内部使用一个合并 claim group还是多个关联 group object。
 
-## KARCH-006硬件作用同步候选
+## 硬件作用与资源处置
 
-状态：`CONFIRMED; EFFECTIVE SINCE 2026-08-18 JOINT PACKAGE FINAL CONFIRMATION`
-
-- KARCH-006最终确认时，D2中`IOTLB completion -> unmap/unpin -> terminal receipt`只保留为AHCI具体步骤的历史简写；长期撤销还必须
+- D2中的`IOTLB completion -> unmap/unpin -> terminal receipt`只是AHCI具体步骤的简写；长期撤销还必须
   先证明历史DMA读写完成、旧故障来源/处理路径/记录排空及故障世代交接，再拆除IOVA和解除固定，最后形成资源处置证明并发布
   终态；只有`RELEASED`资源可以重新签发。
 - 声明/资源授权只提供安全基线下的精确资源实例；MMIO、PIO、中断和DMA的激活是后续独立作用提交。任何启用或解除屏蔽都是最后
@@ -839,9 +823,7 @@ driver death / revoke / remove / reset
 - KARCH-008决定资源真实性、安全/重置组、具体来源静默和设备命令；设备图移除、驱动死亡或声明终态不能替代KARCH-006隔离与
   `RELEASED/RETAINED/QUARANTINED`资源处置证明。
 
-## KARCH-007驱动验证边界同步候选
-
-状态：`CONFIRMED; EFFECTIVE SINCE 2026-08-18 JOINT PACKAGE FINAL CONFIRMATION`
+## 驱动验证边界
 
 - Driver包、manifest、签名域、世代、依赖和profile由首验证器建立的统一用户态验证路径解释；`device_manager`只根据设备事实选择
   候选，并消费绑定精确驱动字节、组件身份和能力计划的已验证启动授权。
@@ -849,34 +831,26 @@ driver death / revoke / remove / reset
   权限、配额和KARCH-006硬件作用提交。
 - 引导执行闭包不因首个设备或storage consumer需要驱动而扩张到完整driver依赖图；这些组件在首验证器交接后启动。
 
-## KARCH-008声明与驱动同步候选
-
-状态：`CONFIRMED; EFFECTIVE SINCE 2026-08-18 JOINT PACKAGE FINAL CONFIRMATION`
+## 声明与驱动生命周期
 
 - 现有Scan/View/Proposal/Receipt/Control/Bundle只作为实验迁移对象；长期声明评估返回不可变记录/验证令牌，声明提交前已有操作身份、
   查询授权和管理器/目标/成员资源及可选监督/接管授权的确定预留槽。它们与共享查询锚在同一事务全有或全无安装；丢失回复时，
   管理器及已选择监督者均可查询精确声明和已安装授权，不产生孤儿声明。
 - 声明普通`close`只放弃能力位置。正常release、授权revoke、驱动死亡、管理租约、remove和安全事实变化加入同一关闭主原因与结算根。
   顶层终态内联总体结果并定位每成员资源的`RELEASED/RETAINED/QUARANTINED`明细。
-- 每个声明在准入时绑定管理器租约，或预安装故障域外监督/接管授权；无后继控制主体的独立声明不得接纳。KARCH-008最终确认时，
-  本候选取代“manager死亡默认清理全部既有claim”的无条件语义。
+- 每个声明在准入时绑定管理器租约，或预安装故障域外监督/接管授权；无后继控制主体的独立声明不得接纳。Manager死亡按该binding
+  结算既有claim，不能无条件清理或遗留无人控制的声明。
 - 声明成功只建立安全所有权和资源授权，设备保持安全基线；驱动启动、KARCH-006作用、READY和Registry发布是后续独立里程碑。
 - 只有重新计算当前安全组且所需旧资源全部`RELEASED`时才可重签发；单成员释放不能绕过共享reset/route/isolation闭包。
 
-## KARCH-011 Device ABI重置同步规则
+## Device实验ABI换代
 
-状态：`CONFIRMED; EFFECTIVE`
-
-- 当前Device纪元是实验主线的破坏性迁移输入，不是稳定基线。新纪元按KARCH-006/008确认模型替换扁平目录、私有绑定和每中断专用形状；
-  不保留旧系统调用、对象类型、权限位、类型别名、数值别名或内核转换适配层。
-- 破坏性换代审计先绑定兼容承诺索引和编号清单修订并封锁新承诺，再关闭旧`Process`/声明准入和签发者；旧声明及已建立作用按原纪元关闭到
-  `RELEASED/RETAINED/QUARANTINED`或安全隔离。KARCH-003业务authority的唯一canonical owner在准入时验证管理器/目标/已选监督者的source
-  incarnation、目标操作、允许字段和恢复委托，并把query issuance authorization、操作、序列、槽、query capability安装槽和`PENDING`写入同一事务；类型化query issuer
-  只能按该授权在不可逆commit前把凭据写入caller-owned事务槽，capability/authority domain唯一owner按业务授权建立prepared branch并安装衰减后的query capability；业务operation canonical owner作为唯一协调/恢复记录owner，最终commit原子消费两者并发布业务准入和稳定query locator/凭据/能力到独立、期限/费用有界的
-  query revoke domain；这不是capability derive/reparent，资源/执行authority或
-  签发者撤销不删除已承诺查询路径；无法无扩权
-  补装时不接纳换代。凭据、终止结果、成员明细和有界防重放摘要转交只具提交/保管/按凭据披露权的故障域外纪元中立责任主体后，才删除
-  旧Device执行面。排空未闭合时不发布新纪元；历史检查点和验证关卡只保留旧提交证据。
-- Device稳定分叉必须由独立提案从精确实验修订建立新身份，冻结设备图、声明、资源和中断的外部不变量、公开声明、符合性测试和发布清单；
-  不冻结具体实现，实验Device区域继续演进。涉及自治DMA的稳定分叉只能发布到具备跨warm reset硬件fence、固件前可信撤回锚消费级，或能
-  证明复位物理停止全部相关DMA的平台；三项可验证机制均不具备的平台从支持矩阵排除，不能用软件取得控制后的早期检查替代。
+- Device API、对象和结果始终绑定exact device identity、operational-graph source identity及各自incarnation/epoch。
+- 当前Device ABI属于experimental主线，不因production使用、公开header或测试通过建立稳定分叉。
+- 破坏性换代同步迁移仓库内全部manager、driver、service、测试和工具consumer。
+- 新实验契约替换旧syscall、object、rights和record时，不保留wrapper、类型别名、数值别名或双布局分派。
+- 换代先关闭旧process、claim、resource和effect的新准入，既有claim及hardware effect继续按原binding结算。
+- 旧claim必须到达明确terminal，旧effect必须形成`RELEASED/RETAINED/QUARANTINED`处置结果或安全隔离。
+- 只有旧claim/effect完成结算或隔离后，才删除旧入口、签发路径和执行面；新ABI不能透明接管旧authority。
+- syscall、object type、rights及其他编号墓碑统一归`doc/abi/lifecycle.md`管理，专题正文不复制编号治理。
+- 未建立独立稳定身份前，后续破坏性变化继续原地迁移整个repository，不维护旧实验分叉。

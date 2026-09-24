@@ -1,8 +1,6 @@
 # 实施阶段与验收Gate
 
-KARCH-011同步修订状态：`CONFIRMED; EFFECTIVE`
-
-KARCH-011已最终确认；本文件只记录长期阶段依赖、目标、进入/退出条件和非目标。当前实现、dirty-tree结果、测试数量、具体commit和
+本文件只记录长期阶段依赖、目标、进入/退出条件和非目标。当前实现、dirty-tree结果、测试数量、具体commit和
 下一工作包分别由`doc/status/`、Scaffold result、ABI checkpoint及Git维护。
 
 ## 通用规则

@@ -2,19 +2,6 @@
 
 本文记录 Zero 的 process、thread、address space、调度状态和执行生命周期约定。
 
-KARCH-005同步修订状态：`CONFIRMED; EFFECTIVE SINCE 2026-08-18 JOINT PACKAGE FINAL CONFIRMATION`
-
-KARCH-006同步修订状态：`CONFIRMED; EFFECTIVE SINCE 2026-08-18 JOINT PACKAGE FINAL CONFIRMATION`
-
-KARCH-009同步修订状态：`CONFIRMED; EFFECTIVE SINCE 2026-08-18 JOINT PACKAGE FINAL CONFIRMATION`
-
-KARCH-010同步修订状态：`CONFIRMED; EFFECTIVE SINCE 2026-08-18 JOINT PACKAGE FINAL CONFIRMATION`
-
-KARCH-011同步修订状态：`CONFIRMED; EFFECTIVE`
-
-生效边界：KARCH-005/006/009/010已确认执行规则继续有效；`KARCH-011 Process ABI迁移同步规则`已经原子采用。精确采用/取代集合见
-`doc/architecture/kernel-architecture.md`第11节矩阵。
-
 ## Process 与 Address Space 的基本关系
 
 状态：`CONFIRMED`
@@ -619,13 +606,10 @@ PROCESS_REAPED
 - primary death record只有一个事实源，不能同时维护可漂移的status副本。
 - syscall wire record由adapter从内部death info转换，内部生命周期不直接依赖wire struct布局。
 - EXITED publication不能等待持有process capability的waiter释放其自身reference。
-- 若保持V1 `PROCESS_WAIT == REAPED`语义，必须另设versioned API才能暴露EXITED，不能静默改变ABI。
-- 该分离不要求立即分配新的stable ABI编号，但必须在复杂service supervision和兼容层wait语义前完成review；
-  任何新supervisor contract不得把资源回收完成隐含为普通death notification。
+- 当前实验`PROCESS_WAIT`若只表达`REAPED`，暴露`EXITED`必须使用精确的新实验身份，不能静默重解释原接口。
+- 任何新supervisor contract不得把资源回收完成隐含为普通death notification。
 
-### KARCH-005生命周期同步候选
-
-状态：`CONFIRMED; EFFECTIVE SINCE 2026-08-18 JOINT PACKAGE FINAL CONFIRMATION`
+### 退出与回收里程碑
 
 - 本文既有`DEAD`在不区分执行隔离、退出结果发布、运行资源回收和存储释放时，只作为历史总括术语；新契约必须分别声明等待的
   里程碑。进程`PROCESS_EXITED`表示全部用户执行已隔离且生命周期主结果不可变，`PROCESS_REAPED`表示运行资源已回收或已形成
@@ -635,7 +619,6 @@ PROCESS_REAPED
 - 最后存活线程移除、进程关闭提交以及线程创建/首次启动入口属于同一线性化事务。创建先胜则新线程计入存活集合；关闭先胜则
   创建和启动稳定失败。
 - 订阅、观察者和能力引用不能阻塞`PROCESS_EXITED`结果发布；仍需结算的绑定关系和引用可以阻塞`PROCESS_REAPED`或最终释放。
-- 具体实验ABI如何从旧`PROCESS_WAIT == DEAD/REAPED`迁移由KARCH-011决定，不在本同步候选中冻结版本方式。
 
 ## Thread Exit 与 Process Exit 的关系
 
@@ -896,17 +879,6 @@ kernel SIMD section 初期规则：
 
 不再要求每次普通 interrupt entry 都无条件保存/恢复完整 FPU state。xstate 在实际 thread context switch或显式 kernel SIMD section 时处理，以避免高频 IRQ 固定开销。
 
-## KARCH-006地址空间生命周期同步候选
-
-状态：`CONFIRMED; EFFECTIVE SINCE 2026-08-18 JOINT PACKAGE FINAL CONFIRMATION`
-
-- 进程执行隔离与地址空间资源回收是不同里程碑。`PROCESS_EXITED`不证明页表、TLB、固定页或设备转换可释放；`PROCESS_REAPED`
-  要求地址空间资源已经释放，或无法释放部分已进入有费用所有者的隔离保留终态。
-- 地址空间生命周期关闭禁止新调度附接、用户返回、缺页、映射变更和固定页取得，并撤销或结算已准备但未提交的附接。
-- 地址空间根复用前，全部处理器必须脱离或可信隔离，正在切换者按最坏情况处理，驻留集合为空且活动/转换事务保护归零；随后完成
-  全地址空间收集和页表读者宽限。
-- 地址空间拆除由内核持有的有类型结算根分片推进，不依赖退出线程栈或死亡进程继续执行。
-
 ### 实现不变量
 
 - 任意时刻 SIMD register ownership 必须明确属于 current thread 或 active kernel SIMD section。
@@ -923,9 +895,16 @@ kernel SIMD section 初期规则：
 - 哪些 memcpy/crypto/checksum path 首先允许 SIMD 优化。
 - 以后是否允许 preemptible kernel SIMD section。
 
-## KARCH-009对端死亡同步候选
+## 地址空间生命周期
 
-状态：`CONFIRMED; EFFECTIVE SINCE 2026-08-18 JOINT PACKAGE FINAL CONFIRMATION`
+- 进程执行隔离与地址空间资源回收是不同里程碑。`PROCESS_EXITED`不证明页表、TLB、固定页或设备转换可释放；`PROCESS_REAPED`
+  要求地址空间资源已经释放，或无法释放部分已进入有费用所有者的隔离保留终态。
+- 地址空间生命周期关闭禁止新调度附接、用户返回、缺页、映射变更和固定页取得，并撤销或结算已准备但未提交的附接。
+- 地址空间根复用前，全部处理器必须脱离或可信隔离，正在切换者按最坏情况处理，驻留集合为空且活动/转换事务保护归零；随后完成
+  全地址空间收集和页表读者宽限。
+- 地址空间拆除由内核持有的有类型结算根分片推进，不依赖退出线程栈或死亡进程继续执行。
+
+## 对端死亡
 
 - Endpoint、Call、Session和Publication分别声明绑定owner closing还是`PROCESS_EXITED`；`PROCESS_REAPED`只影响资源回收，不应延迟
   低延迟peer-death结果。
@@ -933,31 +912,15 @@ kernel SIMD section 初期规则：
 - Provider restart创建新Process/Provider/Publication/Session；旧Session和pending Call不透明重定向。Supervisor可在`EXITED`后决定
   restart，但资源重绑仍等待claim/effect/session各自终态。
 
-## KARCH-010调试停止与终态同步候选
-
-状态：`CONFIRMED; EFFECTIVE SINCE 2026-08-18 JOINT PACKAGE FINAL CONFIRMATION`
+## 调试停止与终态
 
 - Debug suspend使用逐session token并与target exit/其他暂停原因正交；detach只释放本session token，不能错误恢复仍有暂停原因的Thread。
 - 撤销时若overlay移除、转换/指令同步或作用结算无法证明，目标保持安全暂停并通知Supervisor；仅凭timeout不能resume或复活目标。
 - Fatal/diagnostic terminal owner不可逆关闭正常调度后，系统不得恢复Thread或用户态；CPU capture/ACK证明先于附加ring导出。
 
-## KARCH-011 Process ABI迁移同步规则
+## Process与Wait实验ABI换代
 
-状态：`CONFIRMED; EFFECTIVE`
-
-- 下一`Process`/等待实验接口纪元必须分别编码`PROCESS_EXITED`和`PROCESS_REAPED`及其查询/等待语义；旧检查合并编码只留历史检查点。
-- `Process`首线程前消费KARCH-007验证器请求、内核签发的一次性已验证启动授权；软件包责任主体声明有界直接依赖，构建/发布事务解析
-  原生ABI、运行时API和服务协议传递闭包并与封印执行映像、软件包摘要、执行配置、发布签发者和目标`Process`共同绑定。权威配额修订冻结
-  闭包节点、边、深度、编码字节和解析/验证工作单位的非零上限；使用范围覆盖封印
-  配置下静态链接、启动或任一允许动态模块/功能分支可能到达的契约；只有证明不可达且不属于允许动态模块的区域才不登记，不同功能选择形成
-  不同清单和启动授权。循环、闭包外模块、未声明契约或任一上限超限都在授权签发前中止并释放预留。每项选择实验身份/纪元/摘要，或稳定身份/签发者/不可变目录版本标签/摘要；
-  分派器、运行时和服务端不接受缺省绑定、“最近版本”协商、跨基线复用、稳定到实验回退或旧、新描述符双布局。
-- 破坏性换代审计先绑定兼容承诺索引和编号清单修订并封锁新承诺，再关闭旧`Process`/等待准入和旧签发者，停止全部旧纪元`Process`。
-  既有等待和生命周期关系按创建纪元推进到终止结果或隔离。KARCH-003业务authority的唯一canonical owner在准入时验证source incarnation、
-  目标操作、允许字段和恢复委托，并把query issuance authorization、操作、序列、槽、query capability安装槽和`PENDING`写入同一事务；类型化query issuer只能按该授权
-  在不可逆commit前把凭据写入caller-owned事务槽，capability/authority domain唯一owner按业务授权建立prepared branch并安装衰减后的query capability；业务operation canonical owner作为唯一协调/恢复记录owner，最终commit原子消费两者并发布业务准入和稳定query locator/凭据/能力到独立、期限/费用有界的query revoke
-  domain；这不是capability derive/reparent，原执行authority/签发者撤销不删除
-  已承诺查询路径；无法无扩权
-  补装时不接纳换代。凭据、结果和有界防重放摘要转交仅有提交/保管/按凭据披露权的故障域外纪元中立责任主体后，才发布新纪元；
-  `PENDING`必须占用预留槽并在换代前终止或隔离，不能透明升级句柄或永久保存逐操作墓碑。
-- 本迁移只更新实验主线，不建立稳定分叉。未来稳定分叉从某个精确实验修订建立新身份，实验区域继续演进。
+- `Process`与等待实验接口分别表达`PROCESS_EXITED`和`PROCESS_REAPED`，并绑定精确experimental identity。
+- 换代时同步迁移仓库内全部producer、consumer、测试和文档，不保留旧、新描述符双布局或兼容分派。
+- 已建立的旧等待和生命周期关系保持原binding，推进到终止结果或明确隔离后再删除旧执行面。
+- 本次换代只更新实验主线，不建立stable fork。

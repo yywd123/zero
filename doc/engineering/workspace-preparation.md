@@ -1,20 +1,10 @@
 # Scaffold 工作区准备事务契约
 
-状态：`CONFIRMED; SUPERSEDED IN PART BY SCAFFOLD-PREP-002/003; OWNER SYNC COMPLETE`
+状态：`CONFIRMED; SUPERSEDED IN PART BY SCAFFOLD-PREP-002/003`
 
 决策编号：`SCAFFOLD-PREP-001`
 
-维护者于2026-08-27完成第一阶段确认：接受问题定义、单OVMF首包、第四`PrepareTransaction`、identity/source separation、名称明确的自动profile及本文明确
-非目标。该确认不包含第二阶段policy/authority/recovery确认，不授权实现。
-
-维护者于2026-08-27另行完成第二阶段确认：接受本文policy class、project-local Prepare-owned persistent-write boundary、`--add-source` source election、
-authority closure、publication/recovery、consumer snapshot及Release边界。该确认触发四视角formal fresh-context review，但在review findings闭合和最终原子package
-确认前仍不授权实现。
-
-维护者于2026-08-27完成最终原子package确认：采用本文完整契约及其owner同步要求。该确认不等于Git commit/push授权，也不表示当前CLI、network、workspace effect或
-Auto Debug/Release edge已经实现；真实OVMF ResourceIdentity、ordered source descriptor和network policy bytes冻结并review前，代码不得执行取得。
-
-维护者于2026-08-29确认`SCAFFOLD-PREP-003`。本文的phase-zero/host attestation、AttemptPlan/16-slot result、Auto attachment、完整sealed
+`SCAFFOLD-PREP-003`已确认并实现。本文的phase-zero/host attestation、AttemptPlan/16-slot result、Auto attachment、完整sealed
 execution proof、旧Local Source/Make CAS handoff及Release Prepare条款按该文取代矩阵退役；其他未取代职责继续有效。
 
 本文确认第四种标准`PrepareTransaction`，用于取得并发布不属于仓库tracked closure的精确工作区输入，并取代
@@ -83,7 +73,7 @@ top-level invocation
 
 Build backend、checker、manual Debug runner、Image、Release child/backend及QEMU helper不得在输入缺失时调用网络、Prepare、下载helper、`pip`或Git。首包只有顶层
 resolver可为两个named Auto Debug profile编排Prepare，或为Release selected QEMU step构造只读Release consumer edge。PrepareResult只证明取得、验证和发布；
-consumer必须重新观察实际消费snapshot，Distribution仍只接受KARCH-012规定的role-matched provenance owner。
+consumer必须重新观察实际消费snapshot，Distribution只接受其自身契约定义的role-matched provenance owner。
 
 ## ResourceIdentity与source election
 
@@ -179,7 +169,7 @@ Extensibility只保留typed envelope，不授权通用provider registry。未来
 materialization或component/provenance authority；每个真实library仍须由其owner独立提案。Git submodule需要独立`git-commit` kind绑定object format、
 commit OID和tree OID，并把remote、checkout destination和materialization policy留在identity之外。Archive member必须建模为container identity加bounded typed
 extraction transform，不能藏在opaque `zip+https` handler中。Project-local venv/toolenv若未来写入上述managed root，Python interpreter、wheel set、lock、layout和
-creation tool closure须另行提案；当前`scaffold-tool-environment.md`只授权候选层manual provisioning边界，不建立任何future Prepare kind/action。
+creation tool closure须另行提案；当前契约不建立任何future Prepare kind/action。
 
 ## CLI与用户授权
 
@@ -732,92 +722,9 @@ membership，以及consumer backend出现network acquisition入口。
 6. Make manual-path缺失诊断、exact CAS override命令及互斥auto-profile建议，不增加Make自动Prepare。
 7. Policy、URL/DNS/TLS/HTTP、path、hash、source terminal、crash窗口、timeout、corruption、fd和Release反例，包括resolver验证后、QEMU取得前修改CAS path。
 
-Archive transform、Python/toolenv和Git resource/materialization仍须分别重新提案；`scaffold-tool-environment.md`当前只描述manual provisioning和未来准入条件，但
-versioned ResourceIdentity envelope和该候选状态都不能从本契约推导授权。
+Archive transform、Python/toolenv和Git resource/materialization仍须分别重新提案；versioned ResourceIdentity envelope不能从本契约推导这些授权。
 首包consumer kind闭集为两个named Auto Debug edge和Release-owned QEMU execution-input projection。BuildTransaction、ImageTransaction、CheckTransaction、manual
 Debug、Make及其backend不得声明或消费OVMF Prepare edge。新增resource kind、materialization role、consumer kind，或让Prepare output影响Build/Image、Kernel
-closure、Root Bundle/System ArtifactSet membership或provenance，均须独立提案及相应KARCH-012/closure复审；`file/v1` envelope本身不授予该authority。
-
-## 最终采用package
-
-维护者已于2026-08-27确认完整package。Contract owner在本次原子文档同步中采用；实现owner只在许可证lane退出及真实OVMF输入冻结后修改：
-
-| Owner | 采用状态 |
-|---|---|
-| `roadmap/distribution.md` | 本次同步第四Prepare事务；OVMF仍非仓内artifact/release member |
-| `engineering/build-test-framework.md` | 本次同步四事务、Prepare plan/result和consumer readback契约；backend仍禁止取得 |
-| `Makefile` | 随首个实现切片增加manual缺失诊断和可用Auto profile建议；不得调用Prepare |
-| `status/current.md`、`current_todo.md` | 本次记录确认及实现blocker；实现完成后才记录实际network/workspace能力 |
-| `doc/README.md` | 本次同步已确认契约导航 |
-| `compliance/license-inventory.toml` | 本次刷新同一index supporting evidence；未来descriptor、代码和测试继续进入相同分类 |
-
-本次采用同步闭集搜索“三种事务”“不是第四事务”“不得取得/下载”和旧OVMF provisioning陈述。Prepare若未来成为KARCH-012 provenance、System
-ArtifactSet owner或hermetic Build Action tool owner，必须先提出KARCH-012 amendment；当前无需新增KARCH登记。
-
-## Pre-confirmation finding处置
-
-以下记录确认前质量复核，不是第二阶段后的正式独立复审：
-
-| ID | Severity | Status | 修订证据 | 定向复核 |
-|---|---|---|---|---|
-| `PREP-PRE-001` identity/observation freeze | HIGH | `ACCEPTED` | `ResourceIdentity与source election`、`Plan与结果`拆分Admission/AttemptRequest/PrepareResult | `CLOSED` |
-| `PREP-PRE-002` interactive dirty vs Release | HIGH | `ACCEPTED` | `Authority输入与网络闭包`保留无关dirty开发和dirty `release --only`边界 | `CLOSED` |
-| `PREP-PRE-003` canonical locator/version | HIGH | `ACCEPTED` | envelope/kind双版本及local locator byte grammar | `CLOSED` |
-| `PREP-PRE-004` CLI source authority/election UX | HIGH | `ACCEPTED` | ResourceSpec delegation、ordered election、visible/private plan record、Make handoff | `CLOSED` |
-| `PREP-PRE-005` phase-zero/Git ambient authority | HIGH | `ACCEPTED` | isolated bootstrap、anchored object closure、no lazy fetch | `CLOSED` |
-| `PREP-PRE-006` project-local persistent writes | HIGH | `ACCEPTED` | managed-root boundary、init-lock exception、atime claim qualification | `CLOSED` |
-| `PREP-PRE-007` worker OFD/descendant leakage | BLOCKER | `ACCEPTED` | pre-lock broker、Supervisor-only publication、staging-fd release handshake | `CLOSED` |
-| `PREP-PRE-008` source terminal/deadline ambiguity | HIGH | `ACCEPTED` | bounded wire schema、closed outcome table、terminal latch和acquisition deadline | `CLOSED` |
-| `PREP-PRE-009` staging/publication crash recovery | HIGH | `ACCEPTED` | fixed-slot legal-state matrix、cleanup precedence、quarantine lifecycle | `CLOSED` |
-| `PREP-PRE-010` result bounds/publication recovery | HIGH | `ACCEPTED` | exact field budgets、paired 16-slot plan/result namespace、late reconciliation | `CLOSED` |
-| `PREP-PRE-011` state sequence rollback/identity | HIGH | `ACCEPTED` | atomic incarnation/sequence state、operation nonce、Admission identity | `CLOSED` |
-| `PREP-PRE-012` Release CAS TOCTOU | HIGH | `ACCEPTED` | shared OFD lock、sealed memfd、no path fallback | `CLOSED` |
-| `PREP-PRE-013` future kind implicit authorization | MEDIUM | `ACCEPTED` | typed envelope only；library/Git/archive/toolenv均保留独立提案要求 | closed by extensibility review |
-| `PREP-PRE-014` sequence-bound plan recovery | HIGH | `ACCEPTED` | AttemptPlan envelope、slot congruence和sequence uniqueness check | `CLOSED` |
-| `PREP-PRE-015` downstream evidence retention | HIGH | `ACCEPTED` | canonical consumer input-evidence attachment及atomic copy-before-launch | `CLOSED` |
-| `PREP-PRE-016` terminal resource disposition | HIGH | `ACCEPTED` | closed final/staging/quarantine tuple和reason/retry matrix | `CLOSED` |
-| `PREP-PRE-017` init/OVMF lock ownership | HIGH | `ACCEPTED` | init-only temp与OVMF-lock state/record recovery分离 | `CLOSED` |
-| `PREP-PRE-018` attachment/start crash state | HIGH | `ACCEPTED` | attachment在handoff前durable并由现有consumer retention owner保留 | `CLOSED` |
-| `PREP-PRE-019` top-level disposition | HIGH | `ACCEPTED` | `UNOBSERVED` top-level matrix及record disposition | `CLOSED` |
-| `PREP-PRE-020` permanent lock inode owner | HIGH | `ACCEPTED` | init owner durable创建，Prepare/Release只open | `CLOSED` |
-| `PREP-PRE-021` consumer launch generation | HIGH | `ACCEPTED` | 删除Prepare-owned launch模型，保留现有consumer transaction唯一owner和已记录风险 | `CLOSED` |
-| `PREP-PRE-022` result publication unknown | HIGH | `ACCEPTED` | definite-unpublished与publication-uncertain record disposition拆分 | `CLOSED` |
-| `PREP-PRE-023` AttemptPlan identity naming | HIGH | `ACCEPTED` | ResolvedPreparePlan/AttemptPlan/PrepareResult identity分层去环 | `CLOSED` |
-
-## Formal review finding处置
-
-第二阶段确认后的四视角fresh-context formal review findings均已接受并完成契约修订；受影响视角已由原独立context完成定向复审，未留BLOCKER/HIGH/MEDIUM且未发现
-新的同级finding：
-
-| ID | Severity | Status | 修订证据 | 定向复审 |
-|---|---|---|---|---|
-| `UX-FR-001` pre-plan unresolved schema | HIGH | `ACCEPTED` | nullable resolved字段、closed reason及固定全量scan/precedence | `CLOSED` |
-| `UX-FR-002` private locator plan persistence | HIGH | `ACCEPTED` | 含local locator的plan仅stdout preview、不持久化 | `CLOSED` |
-| `UX-FR-003` Release prerequisite owner | HIGH | `ACCEPTED` | typed ReleaseSpec graph owner、requested/expanded steps | `CLOSED` |
-| `UX-FR-004` candidate verification visibility | MEDIUM | `ACCEPTED` | Supervisor verification/decision进入bounded event | `CLOSED` |
-| `UX-FR-005` output mode authority view | MEDIUM | `ACCEPTED` | authority view不受raw-stream mode隐藏或延迟 | `CLOSED` |
-| `UX-FR-006` caller-owned plan output persistence | MEDIUM | `ACCEPTED` | stdout-only限定为Scaffold-owned持久化边界并承认fd delegation | `CLOSED` |
-| `SEC-FR-001` inherited writable fd boundary | HIGH | `ACCEPTED` | fd 0..2 delegation、继承fd>=3无条件关闭及closed read-only bootstrap roles | `CLOSED` |
-| `SEC-FR-002` host runtime closure | HIGH | `ACCEPTED` | pre-plan persistent Git/broker/template实际mapping manifest | `CLOSED` |
-| `SEC-FR-003` worker network authority | HIGH | `ACCEPTED` | Supervisor-owned sealed raw DNS transcript及broker exact connect | `CLOSED` |
-| `SEC-FR-004` duplicate source authority | MEDIUM | `ACCEPTED` | SourceList成为唯一 executable election authority | `CLOSED` |
-| `SEC-FR-005` protocol/resource bounds | MEDIUM | `ACCEPTED` | DNS/TLS/HTTP及worker hard limit表 | `CLOSED` |
-| `CON-FR-001` ancestor directory durability | HIGH | `ACCEPTED` | bottom-up durable mkdir及ancestor readback | `CLOSED` |
-| `CON-FR-002` evidence result-root durability | HIGH | `ACCEPTED` | result root先durable publication再提交attachment | `CLOSED` |
-| `CON-FR-003` OFD inheritance/release | HIGH | `ACCEPTED` | CLOEXEC、closed pass-fd及F_UNLCK/last-close线性化 | `CLOSED` |
-| `CON-FR-004` plan-only retention ambiguity | MEDIUM | `ACCEPTED` | plan-only不再推导consumer历史 | `CLOSED` |
-| `CON-FR-005` slot rollover evidence race | MEDIUM | `ACCEPTED` | unlock前接管immutable canonical bytes | `CLOSED` |
-| `CON-FR-006` OFD range/wait mismatch | MEDIUM | `ACCEPTED` | exact byte range、lock kind及bounded nonblocking wait | `CLOSED` |
-| `ART-FR-001` Release input owner | HIGH | `ACCEPTED` | unique ReleaseOvmfConsumerEdge projection并移除manual binding | `CLOSED` |
-| `ART-FR-002` actual QEMU snapshot proof | HIGH | `ACCEPTED` | sealed_execution_input record、argv/fd/process readback | `CLOSED` |
-| `ART-FR-003` Release workspace-effect scope | MEDIUM | `ACCEPTED` | Prepare namespace只读与Release-owned evidence分离 | `CLOSED` |
-| `ART-FR-004` unauthorized Build/Image consumer | MEDIUM | `ACCEPTED` | 首包consumer kind闭集及新增consumer独立提案 | `CLOSED` |
-
-## 确认记录
-
-1. 维护者第一阶段确认已于2026-08-27完成。
-2. 维护者第二阶段确认已于2026-08-27独立完成。
-3. UX、安全、并发恢复及artifact/release四视角formal fresh-context review和受影响视角定向复审已完成，全部finding均`CLOSED`。
-4. 维护者最终原子package确认已于2026-08-27完成。
-5. 现行owner和license inventory已原子同步；`./scaffold check repository`于2026-08-27对同步后的实际staged/dirty tree取得29/29 PASS。许可证lane退出及真实
-   OVMF输入冻结/review后才进入实现。
+closure、Root Bundle/System ArtifactSet membership或provenance，均须独立提案并按对应closure、Build、Release和distribution契约复审；`file/v1`
+envelope本身不授予该authority。该本地限制用于保持KARCH-012的Kernel closure及authority/identity分离高层边界，但Prepare、ArtifactSet和provenance格式不由
+KARCH-012冻结。

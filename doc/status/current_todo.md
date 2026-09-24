@@ -5,46 +5,15 @@
 
 ## 当前顺序
 
-1. 维护者当前调度决定是KARCH-013确认前不实施Semantic package；这是项目调度边界，不从KARCH-013架构适用范围推导，也不阻塞独立Release source snapshot
-   修复、文档同步、局部修复和clean checkpoint。其他会编码、比较或迁移ABI/API/protocol revision identity的包仍按KARCH-013自身范围受阻。
-2. Semantic当前只允许完成候选确认、finding closure和tool evidence；`SVF-1`还等待confirmed phase workflow授权bounded recovery package，维护者确认前不实施。
-3. Foundation、Device、VT-d与Storage的整体先后仍是候选调度，不建立现行required Gate。候选路线建议在完整Semantic package确认后，让`DEV-003`、
-   reaper/account及新lifetime/revoke路径等待`SVF-3`，Device owner/依赖方向变化等待`SVF-4`，VT-d Stage 1B等待`SVF-7`；确认前这些编号不构成独立
-   blocker authority。
-4. VT-d Stage 1B闭合前继续禁止DMA/AHCI authority；其退出后才按`doc/roadmap/storage-runtime-mainline.md`进入DMA/AHCI和Storage后续阶段。
+1. Foundation、Device、VT-d与Storage的整体先后仍是候选调度，不建立现行required Gate；各任务只由自身专题契约、真实依赖和确认后的Gate建立blocker authority。
+2. VT-d Stage 1B闭合前继续禁止DMA/AHCI authority；其退出后才按`doc/roadmap/storage-runtime-mainline.md`进入DMA/AHCI和Storage后续阶段。
 
 任何架构职责、公共ABI、状态机、ownership或高风险失败语义变化，仍须先形成`PROPOSED`候选并完成适用确认和独立复审。
 
 ## Release Milestone Snapshot
 
-- Prepare实现已提交，历史closure由`doc/engineering/workspace-preparation-simplification.md`和Git记录，不再作为TODO。
 - Release live worktree起止检查存在ABA窗口；可信milestone receipt所需immutable source snapshot必须由Release候选闭合，不塞入Prepare取得事务。
-- 当前confirmed phase workflow要求下一阶段前已有完整receipt；Semantic候选提出的bounded recovery package尚未确认，确认前不能用clean checkpoint替代receipt
-  启动`SVF-1`。
-
-## Semantic Verification Foundation
-
-状态：`PROPOSED; TARGETED CONTRACT REVIEW COMPLETE, TOOL EVIDENCE/WORKFLOW/MAINTAINER CONFIRMATION OPEN`。精确路线见
-`doc/engineering/static-semantic-analysis.md`，Python/LLVM手动环境边界见`doc/engineering/scaffold-tool-environment.md`。本节只跟踪确认与
-实施顺序，不建立第二份工具契约。
-
-- 2026-08-30已从Build/reproducibility、domain/lifecycle、compiler/tooling和supply-chain四个fresh context完成初轮复审，并对exact experimental schema/identity、
-  transaction terminal/DAG及manual toolenv/Repository zero-impact完成三条定向复审；接受的finding修正后各lane最终均无`BLOCKER/HIGH/MEDIUM`。原自动Prepare toolenv候选已
-  收敛为manual provisioning。
-- LLVM官方archive已手动取得并匹配固定size/SHA-256；自有bounded USTAR/XZ inventory在不产生filesystem member的前提下完成首轮path/type/link、member及expanded budget审计，
-  safe extractor也已完成实现及52项Semantic合成测试，其中extractor定向测试20项；但同一archive真实提取在1800秒和3600秒host预算均timeout且未发布tree。该结果固定为
-  `INCOMPLETE`，不以继续放宽
-  timeout替代根因证据。维护者已暂停Zero仓内Semantic后续实现；性能定位、完整extract+tree复验、required member role、license/NOTICE admission、host runtime evidence及Prepare
-  integration均不进入当前主线排期，恢复时必须从本状态重新建立proposal和实际输入证据。
-- 独立实现现包括`tools/semantic/contract.py`、manual hash CLI、只读archive inventory及显式测试：它们绑定或消费已冻结基础契约，但不验证具体Semantic schema、不产生
-  SHADOW/Build/Release result。Safe extraction与LLVM/runtime输入闭包完成后，下一纵切加入typed schema validator和非权威SHADOW writer，不能把通用hash或diagnostic CLI冒充
-  evidence consumer。Typed schema validator和SHADOW writer不得绕过当前safe extraction `INCOMPLETE`去声称完整tool observation；维护者恢复该方向前不实施二者。
-- 维护者确认前只允许保留`PROPOSED`文档和显式manual SHADOW feasibility，不写required analyzer integration、不新增analysis attribute，也不把候选Gate描述成
-  现有能力。现有29项Repository Check的ID、顺序、owner、claim和tool dependency必须保持不变。
-- Semantic package、bounded recovery workflow修订及维护者当前KARCH-013调度阻塞全部关闭后，才实施`SVF-1` canonical semantic input closure，随后实施首个
-  Clang shadow rule。Exact experimental schema候选已冻结并完成定向复审；Required integration还必须等待统一transaction result无损表达`INCOMPLETE`；不建立临时双terminal或数字
-  schema升级。Required Gate、promotion和各迁移解锁条件全部以确认后的精确contract为准，不在TODO重复定义。
-- Linux Sparse只保留为外部研究输入；Zero不移植该工具，也不建立同名command、profile、condition、schema或annotation namespace。
+- 当前confirmed phase workflow要求下一阶段前已有完整receipt；Release若需要bounded recovery package，必须由Release owner独立提案，不能用clean checkpoint替代receipt。
 
 ## Foundation Cleanup
 
@@ -55,8 +24,6 @@
 - 修正memory backing ownership accounting，避免共享mapping重复计费；为超过512 KiB的memory object选择chunked backing或分层metadata，
   不通过放宽固定数组绕过有界性。
 - 冻结reaper/account预算、IRQ certified reclaim及manager/driver revoke基础Gate。无法证明reclaim时继续永久quarantine，不能猜测复用vector。
-- 按KARCH-013最终裁决分离`base_revision`、`unstable_epoch`、descriptor version、serialized wire version、package revision和persistence
-  generation；完整revision pair共同验证，其他字段只由对应责任域解释。
 - 冻结Storage userspace session模型：block、partition、filesystem和VFS session默认由service session、capability及generation承担，
   不预先增加kernel kobject。
 
@@ -120,9 +87,7 @@
 
 ## Scaffold与供应链
 
-- 已完成的OVMF Prepare、BuildOutput和review历史只由专题文档及Git记录，不在TODO复制。Archive transform及Python/Clang的Prepare integration仍未授权；manual Semantic
-  环境只按专题候选显式消费，当前精确OPEN项见
-  `scaffold-tool-environment.md`和本文件Semantic章节。
+- Archive transform、Python/toolenv、Clang toolchain和Git materialization的Prepare integration仍未授权；任何真实consumer必须分别重新提案。
 - uACPI、musl、nanoprintf或其他第三方consumer在新增/升级并准备作出`source-derived`、reproducibility或正式KARCH-012 release claim前，才分别建立与其artifact、
   源码取得、许可证和验证owner匹配的typed receipt/checker；不得直接套用OVMF schema。许可证lane只要求exact来源、license/NOTICE、patch、分发限制和逐path inventory，
   不要求先建立逐组件receipt framework或通用receipt schema。

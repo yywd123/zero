@@ -2,17 +2,6 @@
 
 状态：`CONFIRMED`
 
-KARCH-004同步修订状态：`CONFIRMED; EFFECTIVE SINCE 2026-08-18 JOINT PACKAGE FINAL CONFIRMATION`
-
-KARCH-006同步修订状态：`CONFIRMED; EFFECTIVE SINCE 2026-08-18 JOINT PACKAGE FINAL CONFIRMATION`
-
-KARCH-008同步修订状态：`CONFIRMED; EFFECTIVE SINCE 2026-08-18 JOINT PACKAGE FINAL CONFIRMATION`
-
-KARCH-011同步修订状态：`CONFIRMED; EFFECTIVE`
-
-生效边界：KARCH-008已确认提供者、设备图、声明和中断规则继续有效；`KARCH-011设备图投影ABI迁移同步规则`已经原子采用。
-精确采用/取代集合见`doc/architecture/kernel-architecture.md`第11节矩阵。
-
 本文冻结Zero跨架构设备发现、firmware解释、设备关系、用户态driver、interrupt event和Catalog投影的
 长期边界。精确syscall编号、record layout及阶段实现仍须在各ABI/implementation contract中单独冻结。
 
@@ -184,8 +173,8 @@ fail-closed终态；split/merge/migration创建新routing incarnation并fence旧
 transaction保持固定participant closure。精确shard key和storage algorithm留给implementation contract。
 
 Record使用versioned schema identity、critical/optional flag和bounded length。未知optional provider record可
-跳过；未知critical authority record必须fail closed。Catalog manager domain死亡不销毁device graph事实；它只
-结束该manager的scan/propose authority并触发其claim cleanup。
+跳过；未知critical authority record必须fail closed。Catalog manager domain死亡不销毁device graph事实；它只结束该manager的
+scan/propose authority，既有claim按准入时固定的manager lease或故障域外监督/接管binding结算。
 
 ## Generic Interrupt Event
 
@@ -220,8 +209,8 @@ terminal fail-closed状态。Outstanding ACK继续绑定旧segment；新segment�
 现有每IRQ专用blocking syscall只作为待迁移实现，不进入替代ABI。
 
 Route provider提供kernel-only的resolve、lease、install-masked、mask/unmask verify、uninstall-drain和release
-操作。Revocation顺序固定为拒绝新操作、发布terminal readiness、同步mask、source quiesce、handler drain、
-route/vector release、route/event incarnation invalidation和claim terminal publication。
+操作。Revocation先拒绝新操作并同步mask，再在同一稳定点证明source静默、route/remapping关闭、控制器和处理器旧pending/in-service
+投递排空及最终handler无在途执行；此后才能释放route/vector、失效route/event incarnation并发布claim terminal。
 
 ## uACPI与ACPI Service
 
@@ -299,26 +288,22 @@ forced reset/poweroff fallback及evidence，不在`cli`后busy-wait AML。
 - ACPI service crash recovery是否重建namespace还是触发system degraded/reboot。
 - suspend/resume S1-S4及wake vector完整协议。
 
-## KARCH-006资源授权接口同步候选
+## 资源授权与作用接口
 
-状态：`CONFIRMED; EFFECTIVE SINCE 2026-08-18 JOINT PACKAGE FINAL CONFIRMATION`
-
-- KARCH-006最终确认时，本候选取代上文`source quiesce -> handler drain -> route/vector release`的简化撤销顺序。路由/向量释放前
-  必须在同一稳定点证明来源静默、路由/重映射关闭、控制器和处理器旧待处理/服务中投递排空，以及最终处理函数无在途执行。
-- Firmware evidence、设备描述和Catalog投影不是硬件作用授权。KARCH-008最终定义的资源/声明授权必须绑定精确实体、资源和世代，
-  KARCH-006只消费该授权建立映射、PIO、中断或DMA作用。
+- 路由/向量释放前必须在同一稳定点证明来源静默、路由/重映射关闭、控制器和处理器旧待处理/服务中投递排空，以及最终处理函数
+  无在途执行。
+- Firmware evidence、设备描述和Catalog投影不是硬件作用授权。资源/声明授权必须绑定精确实体、资源和世代，作用接口只消费该授权
+  建立映射、PIO、中断或DMA作用。
 - 设备图负责给出最小安全组、请求者/重置/路由依赖和可用设备特定屏障；这些声明必须由内核验证，不能把用户态“已静默”陈述
   直接当作复用证明。
-- KARCH-006返回作用身份、提交状态、隔离范围和资源处置终态。设备图、声明和驱动生命周期只能消费该终态，不能自行提前释放
+- 作用接口返回作用身份、提交状态、隔离范围和资源处置终态。设备图、声明和驱动生命周期只能消费该终态，不能自行提前释放
   物理区间、端口、IOVA、固定页、路由或向量。
 - 资源描述、查询游标、操作身份和中断序号都不是持有者授权；需要再次建立作用时必须重新验证当前规范资源实例。
 
-## KARCH-008设备图与中断同步候选
+## 设备图、声明与中断
 
-状态：`CONFIRMED; EFFECTIVE SINCE 2026-08-18 JOINT PACKAGE FINAL CONFIRMATION`
-
-- KARCH-008最终确认时，本候选取代上文把任何provider replacement等同hotplug revoke、以及Catalog manager死亡无条件清理全部claim
-  的规则。仅在线attachment替换可保留已接纳静态事实；claim按管理器租约撤销或预安装监督/接管授权继续控制。
+- 仅在线attachment替换可保留已接纳静态事实；provider replacement不自动等同hotplug revoke。Claim按管理器租约撤销或由预安装的
+  监督/接管授权继续控制。
 - Provider inventory明确为完整替换或增量变更；完整替换缺失项等价撤回，增量必须显式列出撤回。修订缺口冻结新声明并要求完整
   重建，不能继续把旧记录当作`PRESENT`。
 - 运行设备图按分片拥有实体、关系和资源事实；跨分片关系有唯一关系所有者和端点关联完整性所有者，反向缓存只是投影。安全组
@@ -326,21 +311,17 @@ forced reset/poweroff fallback及evidence，不在`cli`后busy-wait AML。
   requester、ACS、reset、共享控制器、保留内存和hotplug事实所有者实例/修订。
 - Catalog只作受权投影；资源可请求权限由内核资源仲裁器派生。安全组扩大需要覆盖全部成员的组审查授权，隐藏成员不能用不透明
   布尔接受绕过。
-- KARCH-008最终确认时，本候选与KARCH-006候选共同取代旧简化中断撤销顺序。`INTERRUPT_EVENT`确认/重启与撤销硬件步骤正式
-  串行化；共享线使用单一整线事件或内核父状态，不可观测且不可重扫的边沿不接纳长期用户确认模式。
+- `INTERRUPT_EVENT`确认/重启与撤销硬件步骤正式串行化；共享线使用单一整线事件或内核父状态，不可观测且不可重扫的边沿不接纳
+  长期用户确认模式。
 - 存在性墓碑、声明生命周期结果和KARCH-006资源处置终态是不同不可变事实；`REMOVED`不能解释为资源已释放。
 
-## KARCH-011设备图投影ABI迁移同步规则
+## Projection与Claim实验ABI换代
 
-状态：`CONFIRMED; EFFECTIVE`
-
-- 提供者中立的设备图投影、快照/重扫、类型化声明和`INTERRUPT_EVENT`进入新的实验区域纪元；旧目录记录/索引不与新实体或来源实例共存互译。
-- 游标、快照、操作和声明固定创建纪元及签发者。破坏性换代审计绑定兼容承诺索引和编号清单修订并封锁新承诺，再关闭旧准入和签发者；
-  旧操作/声明按原契约达到终止结果或隔离。KARCH-003业务authority的唯一canonical owner在准入时验证source incarnation、目标操作、允许字段
-  和恢复委托，并把query issuance authorization、操作、序列、槽、query capability安装槽和`PENDING`写入同一事务；类型化query issuer只能按该授权在不可逆commit前把
-  凭据写入caller-owned事务槽，capability/authority domain唯一owner按业务授权建立prepared branch并安装衰减后的query capability；业务operation canonical owner作为唯一协调/恢复记录owner，最终commit原子消费两者并发布业务准入和稳定query locator/凭据/能力到独立、期限/费用有界的query revoke domain；这不是
-  capability derive/reparent，旧资源/执行authority或签发者撤销不删除查询路径；凭据、快照/游标过期结果、声明成员
-  结果和有界防重放摘要转交只具提交/保管/按凭据披露权的故障域外纪元中立责任主体后，才删除旧设备图执行面，不能只返回笼统
-  “过期/不支持”或把披露authority转交新责任主体。
-- 若未来设备图线格式需要独立生产方/消费方或持久读取，从指定实验格式修订建立独立稳定基线，并使用持久决策/查询记录、写入者封锁、
-  路由唯一提交点和故障域外恢复主体迁移；ABI接口纪元不能代替线格式版本。
+- Device graph projection、snapshot/rescan、typed claim和`INTERRUPT_EVENT`分别绑定精确实验contract identity。
+- Cursor、snapshot、operation、claim和event固定创建时的source、issuer及incarnation，不能透明解释为新ABI对象。
+- 破坏性换代同步迁移仓库内全部producer、consumer、测试和工具，不保留旧record互译、alias或双版本分派。
+- 换代关闭旧projection、snapshot、operation和claim的新准入；既有操作与claim按原binding到达terminal或安全隔离。
+- 只有旧操作和claim完成结算或隔离后，才删除旧projection、parser、claim入口和对应执行面。
+- Projection只投影operational graph事实，不因ABI换代成为第二份authority database或接管旧claim authority。
+- ABI编号、墓碑和稳定身份建立统一遵循`doc/abi/lifecycle.md`，本专题不复制通用ABI治理。
+- 真实独立升级consumer或跨升级持久读取需求出现前，projection wire/schema保持experimental且不建立稳定分叉。

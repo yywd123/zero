@@ -1,7 +1,5 @@
 # 日志与诊断Gate
 
-KARCH-010同步修订状态：`CONFIRMED; EFFECTIVE SINCE 2026-08-18 JOINT PACKAGE FINAL CONFIRMATION`
-
 状态：kernel console及normal logging同步串口路径已删除。普通kernel日志已迁移为ring-only；
 用户态发布路径、最终kernel-log-read ABI及COM1终态转储的完整替代Gate仍未全部闭合。
 
@@ -71,14 +69,12 @@ integration completion/trigger协议。`ring.v1`仍是内部过渡格式，不�
 本Gate不再阻塞普通内核功能主线。保持打开的项目是userspace observability/kernel-log-read替代路径及Release artifact证据闭合；
 在它们完成前不得promotion日志ABI、删除必要的shadow evidence或把`DEBUG_WRITE`扩展为普通用户日志接口。
 
-## KARCH-012 ABI/诊断分离Evidence
-
-状态：`CONFIRMED; REQUIRED BY KARCH-012 SINCE 2026-08-26`
+## ABI结果与诊断分离Evidence
 
 - Userspace Kernel ABI测试只从public typed completion形成semantic verdict；internal terminal dump、kernel ring、private symbol/source line、stack和private layout
   只形成diagnostic condition。删除、截断或mutate可选内部dump不得改变已验证的ABI result。
 - Completion与dump即使共用COM1、debug-exit收尾或基础`key=value`词法，也必须由独立schema owner、semantic-result owner、parser condition、
-  identity和verdict owner消费；停止CPU、terminal仲裁和sink写入仍只有一个KARCH-010 terminal owner。Dump parser failure只能降级对应诊断
+  identity和verdict owner消费；停止CPU、terminal仲裁和sink写入仍只有一个terminal owner。Dump parser failure只能降级对应诊断
   声明，不能从文本fallback制造ABI PASS/FAIL。
 - GCC/Clang及Debug/Release矩阵必须对同一ABI identity应用同一语义预期。Build identity仍进入result；只有启动时认证的diagnostic profile控制
   字段allowlist和披露authority，构建差异只能影响已允许optional诊断的可用性、完整性或可符号化程度，不能改变public字段含义、成功提交点、
@@ -86,9 +82,7 @@ integration completion/trigger协议。`ring.v1`仍是内部过渡格式，不�
 - Root Bundle反例证明Kernel不解析test role且不选择test-only launch入口；production拒绝test member/authority的证据来自认证root policy、首验证器
   结果和通用mode-bound launch authorization验证。
 
-## KARCH-010 Gate同步候选
-
-状态：`CONFIRMED; EFFECTIVE SINCE 2026-08-18 JOINT PACKAGE FINAL CONFIRMATION`
+## Terminal与Audit Oracle
 
 - Gate新增验证强制audit准入保留：容量不足时敏感操作确定未提交或进入声明的安全域终态，不能提交后只留下gap。
 - Terminal oracle按owner primary、CPU ownership/capture、正确性phase、outstanding mandatory-audit sequence/range/chain与collector ACK、

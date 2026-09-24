@@ -1,10 +1,5 @@
 # Zero 文档导航与权威层次
 
-KARCH-011同步修订状态：`CONFIRMED; EFFECTIVE`
-
-条件边界：KARCH-011已最终确认；项目级成熟度、文档导航和权威顺序按下方确认后的规则解释。
-精确原子采用/取代集合见`architecture/kernel-architecture.md`第11节矩阵。
-
 本文是 `doc/` 的入口。阅读或修改文档时，先按内容所属层次选择目录，不把当前实现、长期设计、
 验证证据和历史讨论写入同一文件。
 
@@ -41,7 +36,6 @@ KARCH-011同步修订状态：`CONFIRMED; EFFECTIVE`
 - 当前未完成工作与阻塞：`status/current_todo.md`
 - 整体内核架构与裁决层：`architecture/README.md`
 - Root Bundle与Kernel closure决策：`architecture/root-bundle-and-kernel-closure.md`
-- Base revision与unstable epoch候选：`architecture/abi-revision-identity.md`
 - 专题设计与阶段路线：`roadmap/README.md`
 - ABI 生命周期：`abi/lifecycle.md`
 - 历史 ABI checkpoint：`abi/checkpoints/`
@@ -51,8 +45,6 @@ KARCH-011同步修订状态：`CONFIRMED; EFFECTIVE`
 - Scaffold工作区准备事务契约：`engineering/workspace-preparation.md`
 - Scaffold Prepare与Build输入隔离已确认修订：`engineering/workspace-preparation-revision.md`
 - Scaffold Prepare可信边界已确认简化修订：`engineering/workspace-preparation-simplification.md`
-- Semantic Python/LLVM手动工具环境与未来Prepare边界候选：`engineering/scaffold-tool-environment.md`
-- C源码静态语义分析候选路线：`engineering/static-semantic-analysis.md`
 - KVM预实机调试：`engineering/kvm-pre-hardware-debugging.md`
 - 代码与文档 Review 规范：`engineering/review-standard.md`
 - 单人维护指南：`engineering/maintenance-guide.md`
@@ -62,6 +54,7 @@ KARCH-011同步修订状态：`CONFIRMED; EFFECTIVE`
 - 外部架构对照：`learning/managarm-comparison.md`
 - 硬件实现导读：`learning/hardware/`
 - 历史文档：`archive/README.md`
+- 静态语义分析探索迁出记录：`archive/semantic-analysis-exploration.md`
 
 ## 命名规则
 

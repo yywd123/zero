@@ -1,7 +1,5 @@
 # Silent Boot Structured Diagnostics 契约
 
-KARCH-010同步修订状态：`CONFIRMED; EFFECTIVE SINCE 2026-08-18 JOINT PACKAGE FINAL CONFIRMATION`
-
 ## 目标与边界
 
 正常运行期间kernel不初始化或使用COM1。Silent boot诊断不能通过恢复kernel console、轮询普通串口marker或扩大
@@ -333,16 +331,14 @@ Silent-boot diagnostics已达到支持内核主线开发的稳定边界，不再
 
 每阶段独立验证，不把record migration、fatal owner重构、decoder替换和QMP注入合并为一个不可定位的大改动。
 
-## KARCH-010条件同步候选
-
-状态：`CONFIRMED; EFFECTIVE SINCE 2026-08-18 JOINT PACKAGE FINAL CONFIRMATION`
+## Terminal授权、仲裁与披露条件
 
 - Host请求NMI不创造guest授权；只有认证integration/diagnostic/recovery模式预装的一次性terminal授权时，guest才分类diagnostic snapshot。
   授权绑定入口/CPU集合、profile和nonce。来源不可知，因此指定CPU/阶段首个eligible NMI均消费授权，包括非QMP物理来源；Guest仍只
   声明architectural NMI entry/origin unknown，snapshot永不产生PASS。
 - Terminal入口先commit本CPU最小capture，再由共同仲裁记录冻结owner/profile/reason和可选授权消费；targeted stop不竞争owner，organic
   fatal在reason冻结前优先于diagnostic，existing-owner reentry/nested fatal保持同一owner。
-- Dump优先级以terminal ownership及CPU capture/ACK证明先于sidecar/message/ring；这条件取代任何把完整ring提前到CPU证明之前的顺序。
+- Dump优先级以terminal ownership及CPU capture/ACK证明先于sidecar/message/ring；完整ring不得提前到CPU证明之前。
 - 在sidecar/message/ring前增加outstanding mandatory-audit摘要，至少携带未持久化sequence/range/chain、collector ACK边界和
   complete/truncated状态；预算不足可省略具体audit record，但不能冒充全部已持久化。
 - 现有raw register/address输出须映射到启动时认证的披露profile；production-minimal优先image-relative位置，禁止字段不能因fatal绕过。

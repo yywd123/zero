@@ -3,15 +3,6 @@
 历史Phase 3 V1契约只在ABI checkpoint中解释；当前接口身份和实现状态分别由`doc/abi/`及`doc/status/current.md`维护。
 本文只记录IPC、Endpoint、Wait和同步的长期设计与阶段依赖。
 
-KARCH-005同步修订状态：`CONFIRMED; EFFECTIVE SINCE 2026-08-18 JOINT PACKAGE FINAL CONFIRMATION`
-
-KARCH-009同步修订状态：`CONFIRMED; EFFECTIVE SINCE 2026-08-18 JOINT PACKAGE FINAL CONFIRMATION`
-
-KARCH-011同步修订状态：`CONFIRMED; EFFECTIVE`
-
-生效边界：KARCH-005/009已确认Endpoint、Call、Completion和Session规则继续有效；`KARCH-011 IPC ABI重置同步规则`已经原子采用。
-精确采用/取代集合见`doc/architecture/kernel-architecture.md`第11节矩阵。
-
 本文记录 Zero 的 endpoint queue、message transaction、blocking/nonblocking 操作、wait registration
 和 futex 约定。Waitset、Call与Completion的长期阶段依赖见`phases.md`，精确当前身份见ABI文档。
 
@@ -268,7 +259,7 @@ wait-token、capability dependency及scheduler cleanup。该实现已经覆盖�
 private futex，但不能继续复制到wait-many、waitset、notification或新的wait source。
 
 在实现Phase 6 waitset或增加第四类formal wait source前，必须引入不位于thread kernel stack上的
-引用计数`wait_operation`：
+稳定`wait_operation`：
 
 - scheduler只持有`wait_operation *`并负责block、wake和thread-death participant。
 - source、deadline、token和authority dependency各自注册participant并拥有自己的detach/settle。
@@ -280,12 +271,9 @@ private futex，但不能继续复制到wait-many、waitset、notification或新
 但不能以thread-stack registration继续增加新的wait source。若最终需要不兼容ABI变化则推进epoch；这是
 Phase 6横向扩展和任何新等待来源的架构验证关卡，不是稳定分叉准入条件。
 
-#### KARCH-005正式等待同步候选
+#### 等待操作的布防与终止
 
-状态：`CONFIRMED; EFFECTIVE SINCE 2026-08-18 JOINT PACKAGE FINAL CONFIRMATION`
-
-- KARCH-005最终确认时，本候选取代上文“引用计数`wait_operation`”这一算法限定；长期架构只要求等待操作独立于线程栈、具有
-  稳定存储生命周期和有界参与关系，引用计数只是允许的实现。
+- 等待操作独立于线程栈，具有稳定存储生命周期和有界参与关系；引用计数只是允许的实现。
 - 布防遵循准备私有状态、公开参与者、提交完整布防、提交调度阻塞四阶段协议。提前事件必须锁存或立即提交终态；部分布防失败
   整体幂等脱离；等待胜者与调度阻塞提交原子协调，禁止事件已胜出后线程仍进入阻塞。
 - 普通条件就绪只触发重新检查。若后续进程间通信协议需要消费式结果，必须在自身有界提交闸门中预留资源、原子提交有类型结果、
@@ -474,14 +462,12 @@ lock futex bucket
 - priority-aware wake；V1 同优先级 FIFO wake-one。
 - robust owner-death list 和 priority inheritance 的实施阶段。
 
-## KARCH-009 IPC与调用同步候选
+## Endpoint与Call生命周期
 
-状态：`CONFIRMED; EFFECTIVE SINCE 2026-08-18 JOINT PACKAGE FINAL CONFIRMATION`
-
-- Endpoint创建时固定消息或调用监听模式，取代同一FIFO混合datagram/call的实验语义。普通能力`close`不shutdown；receive shutdown
+- Endpoint创建时固定消息或调用监听模式，同一FIFO不得混合datagram与call。普通能力`close`不shutdown；receive shutdown
   与新enqueue/Call准入共同线性化并结算既有队列，不能形成关闭后无人可收的新工作。
 - Send提交、shutdown、取消、期限和调用者退出共同线性化；MOVE与完整消息发布同一提交。任何提交后可能丢失结果的同步、异步或代理
-  Send都必须在发布前建立故障域外操作身份、查询授权和墓碑。
+  Send都必须通过协议定义的Completion或其他稳定结果对象暴露终态，不能依赖重放发送猜测是否提交。
 - 用户可见Call提交前由Caller持有Completion公共对象。Submit绑定Listener/Provider，Server receive才绑定精确Server并取得由
   Completion派生的一次性reply authority。
 - Call准入一次性认领`PRISTINE` Completion；Reply、timeout/cancel、Caller/Server death、shutdown和回复撤销竞争同一终态闸门，
@@ -489,17 +475,9 @@ lock futex bucket
 - Connect使用绑定Publication/Provider/Service-scope撤销域的内核租约，最终能力包安装是提交锚；Session、Publication和Watch
   保持用户态协议，不新增通用内核对象。
 
-## KARCH-011 IPC ABI重置同步规则
+## Endpoint与Call实验ABI换代
 
-状态：`CONFIRMED; EFFECTIVE`
-
-- `Endpoint`、`Call`和`Completion`的新实验纪元采用KARCH-009确认的固定模式、`Completion`认领、唯一终止结果和发送恢复；旧混合队列、
-  回复cookie或不完整关闭语义不保留兼容系统调用、描述符或转换适配层。
-- `Endpoint`、`Call`、`Completion`及附件托管固定创建纪元。破坏性换代审计绑定兼容承诺索引和编号清单修订并封锁新承诺，再关闭旧入队、
-  调用和连接准入及签发者；旧在途关系按旧契约结算到唯一终止结果或隔离。KARCH-003业务authority的唯一canonical owner在业务准入时验证
-  精确source incarnation、目标操作、允许字段和恢复委托，并把query issuance authorization、操作、序列、槽、query capability安装槽和`PENDING`写入同一事务；类型化
-  query issuer只能按该授权在不可逆commit前把凭据写入caller-owned事务槽，capability/authority domain唯一owner按业务授权建立prepared branch并安装衰减后的query capability；业务operation canonical owner作为唯一协调/恢复记录owner，最终commit原子消费两者并仅发布
-  业务准入和已经就绪的稳定query locator/凭据/能力，不再执行签发或可失败交付。签名凭据/locator不是KARCH-003 authority或query capability。这不是capability derive/reparent，旧执行authority或签发者撤销不删除该查询路径。查询凭据、完成/发送/调用结果和有界
-  防重放摘要转交只具提交/保管/按凭据披露权的故障域外纪元中立责任主体后，才删除旧分派器；`PENDING`占用预留槽并须终止或隔离，
-  不永久保存逐操作墓碑，排空未闭合时不发布新纪元。
-- 服务协议或线格式稳定基线与内核IPC稳定基线分离；Registry或兼容线格式建立稳定分叉，不会自动为`Endpoint`/`Call`建立稳定分叉。
+- `Endpoint`、`Call`、`Completion`和附件托管绑定精确experimental identity。
+- 旧session和call保持创建时的binding，按原契约推进到唯一terminal result或明确隔离，不透明升级或重定向。
+- 换代先关闭旧入队、调用和连接准入，再同步迁移仓库内全部producer、consumer、测试和文档。
+- 旧关系排空或隔离后删除旧系统调用、描述符、分派入口和转换适配层；本次换代不建立stable fork。

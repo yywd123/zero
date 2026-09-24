@@ -25,9 +25,12 @@ Scaffold transaction profile声明；guest profile/suite membership最终必须�
 - Host-only adapter只替换host无法执行的最小底层设施，并复用production transaction、state machine、refcount、lock order和teardown算法。
 - Integration case必须执行真实production transaction、entry或跨CPU路径；host只验证完成协议、预算、artifact identity和typed result。
 
-### KARCH-012 Root Bundle同步规则
+### Root Bundle测试边界
 
-状态：`CONFIRMED; EFFECTIVE SINCE 2026-08-26 KARCH-012 FINAL CONFIRMATION`
+状态：`CONFIRMED`
+
+本节测试机制用于验证KARCH-012的Kernel closure隔离、opaque Root Bundle candidate、mode-bound verified launch以及authority/identity分离高层边界；
+具体matrix、attempt schema、parser、oracle、Result和ArtifactSet绑定由本文及对应engineering/Gate契约拥有，不由KARCH-012冻结格式。
 
 - Production与test共用Root Bundle format、transport、固定首验证器、verified launch和userspace loader路径；模式、member、capability plan和
   artifact identity分别绑定。认证root policy与首验证器拒绝production中的test-only member/authority；Kernel不解析member role，而是对全部
@@ -72,7 +75,7 @@ Scaffold transaction profile声明；guest profile/suite membership最终必须�
   非法transfer/delegate、过期expiry/generation、断裂revoke lineage、quota/accounting不足、unknown/overlap entry和通用root/install入口。首验证器、
   `init`/`system_manager`、system、ordinary四类矩阵必须证明使用同一Kernel机制且名称/PID/类别不产生authority；后续capability只允许attenuated
   derive/move、正式service session或独立typed Kernel transaction。Capability与mapping/IRQ/DMA/device effect分别结算；`init`死亡只提交Process
-  terminal，只有预授权独立fail-stop transaction可提交KARCH-010 system terminal。
+  terminal，只有预授权独立fail-stop transaction可提交system terminal。
 - Retry effect set反例覆盖未登记effect、多跳derive/move、service broker转移、child launch、claim/DMA commit、participant超限及detach/adopt竞态；任一
   participant identity/incarnation、gate ordering、settlement容量或quiesce结果不明都必须保持`INCOMPLETE_NO_RETRY`。
 - Root Bundle required matrix覆盖完整mode混淆、sealed candidate mutation、member substitution、错配认证descriptor/首验证器、test member进入production、
@@ -82,7 +85,7 @@ Scaffold transaction profile声明；guest profile/suite membership最终必须�
   才允许`canonical member/component`。
 - Userspace Kernel ABI case只调用public ABI并消费public typed result；Kernel internal dump、private symbol/source line、stack、layout和内部日志
   只用于诊断，不能成为ABI oracle。Typed completion与dump即使共用terminal transport或基础词法也必须分离schema owner、semantic-result
-  owner、parser condition和verdict；共享transport仍只有一个KARCH-010 terminal owner。
+  owner、parser condition和verdict；共享transport仍只有一个terminal owner。
 - 同一ABI identity的预期不得按Debug/Release或其他Kernel构建类型分叉。Result记录exact variant用于复现；构建差异只能影响认证diagnostic
   profile已允许的optional诊断是否可用、完整或可符号化，不得扩大披露authority或改变ABI PASS/FAIL。
 
@@ -122,9 +125,7 @@ Scaffold transaction profile声明；guest profile/suite membership最终必须�
 - Machine evidence是可追溯观测，不是security identity、remote attestation或hardware compatibility承诺。
 - Promotion到真机支持前必须覆盖不同firmware、APIC/IOAPIC/ISO、IOMMU group/fault、device reset/quiesce及真实异常；软件模型证据不能替代。
 
-## KARCH-010证据与Verdict同步规则
-
-状态：`CONFIRMED; EFFECTIVE SINCE 2026-08-18 JOINT PACKAGE FINAL CONFIRMATION`
+## Evidence与Verdict边界
 
 - Evidence中的driver/service generation必须使用typed issuer identity；legacy composite字段不得与logical service、Deployment、Process/Provider、
   READY、Publication、Session或Registry namespace incarnation混比较。

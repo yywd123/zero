@@ -21,6 +21,25 @@
 - 注释解释原因、不变量、竞态窗口以及硬件或ABI依据，不重复代码，不保留失效历史。第三方代码不做纯风格的
   大规模翻译；结构或命名能够直接表达语义时，不用长注释补救。
 
+## 维护者与AI的共同理解
+
+- 维护者和AI都可能因经验边界、注意力、惰性、过度抽象或局部最优而犯错。任何一方都不得仅凭身份、既有文档、
+  先前确认或表达自信压过源码、反例和运行证据；发现现有约束本身错误时，应明确提出修订，不能为了服从文档保留错误机制。
+- AI不只是被动执行者。它必须敢于指出维护者方案中的安全缺口、过度设计和更先进的可行方向，并把这些判断还原为
+  当前代码路径、现实反例、取舍和最小落地步骤；不得用术语密度或完整长文替代解释。
+- 维护者暂时不熟悉某个领域，不表示AI可以代替维护者成为项目方向或架构authority；也不表示工作必须停止。双方应把
+  大问题拆成可观察的小步骤，让维护者逐步接触真实实现，让AI持续接受项目目标和现实约束的校正。
+- 简短请求可以授权AI调查并完成边界明确、可逆且不改变公共契约的局部工作。它不自动授权AI独立决定架构职责、ABI、
+  authority、生命周期、并发协议、硬件安全语义或不可逆迁移。
+- 中高风险工作在请求确认前，AI必须说明当前真实代码路径、要阻止的具体反例、拟改变的不变量与失败语义、现实替代方案、
+  验证方法和仍不能证明的范围。维护者的“继续”只覆盖已经共同展示和理解的部分，不等于确认尚未披露的设计语义。
+- 共同理解不要求维护者预先具备与AI相同的知识量，也不要求逐行指导实现。判据是维护者能够对关键取舍提出问题、改变方向，
+  并在AI说明后定位主要代码和验证入口；若仍做不到，AI应继续分解和解释，而不是要求形式签字或一次性交付更大的体系。
+- 实现完成后，AI必须说明实际改变的执行路径、最危险反例如何被阻止、调试入口、直接观测与推论的区别以及最可能被后续改动
+  破坏的边界。测试通过但维护者无法接管或质疑实现，不算完整交付。
+- Fresh-context AI review只提供辅助技术意见。多个AI context的一致结论不能自行建立项目authority、架构事实或维护者确认；
+  finding仍须回到代码、契约、测试和现实适用条件逐项处置。
+
 ## 核心思想
 
 - Kernel是安全机制与事实验证器，不是系统策略执行器。Kernel只保留不可绕过的调度、地址空间、IPC、
@@ -51,7 +70,6 @@
 - 长期整体架构以`doc/architecture/`中明确标为`CONFIRMED`的决策为最高裁决层。
 - 没有对应整体裁决时，以`doc/roadmap/`中最新`CONFIRMED`的专题决策为准。
 - ABI成熟度、实验接口换代和稳定分叉以`doc/abi/lifecycle.md`为准。
-- KARCH-013正在提议以每责任域`(base_revision, unstable_epoch)`替代单epoch；确认和逐域迁移前，现有epoch仍是事实，不能猜测映射。
 - 当前机制、状态机、锁序和硬件不变量以对应`doc/implementation/`文档为准。
 - Gate只证明声明在指定环境成立，不能自行创建架构职责或提升ABI成熟度。
 - `doc/learning/`和`doc/archive/`用于理解与追溯，不覆盖当前权威文档。
@@ -69,14 +87,12 @@
   才增加兼容wrapper、旧类型别名、双布局分派或forwarding入口；公开header、`V1`命名或测试通过不构成理由。
 - 尚未建立稳定分叉的Zero-owned ABI、API、协议、schema、工具IR和内部结果身份统一保持`experimental`，不得在设计和实现迭代中滚动
   `v1/v2`、`revision 1/2`或其他顺序版本号。上下文明确且不会与正式线格式或稳定版本混淆时，可以将`experimental`简写为`v0`；一旦
-  正在强调或记录`base_revision`、`unstable_epoch`或完整revision identity，就直接使用该完整identity，不再附加`v0`。
+  正在强调或记录完整revision identity，就直接使用该identity，不再附加`v0`。
 - 未稳定身份发生破坏性变化时，同步迁移全部生产方/消费方并删除旧输出、旧parser和旧缓存，不建立双版本分派。不同实验快照使用source/
   contract/content identity区分，不用递增版本号代替精确identity。只有建立独立稳定身份时才分配稳定版本；外部工具和已发布第三方格式的真实
   版本号不受此规则影响。
 - 一旦建立稳定基线，同一稳定身份的可观察行为、编号、字段含义、成功提交点、错误和终止结果不得原地重解释；
   新语义使用新的稳定身份并遵循`doc/abi/lifecycle.md`。
-- 若KARCH-013确认，promotion从来源实验pair创建新的stable base identity，历史实验pair不重命名；`unstable_epoch`只在同一
-  `base_revision`内单调，并在新base开发线重置为1。完整pair必须共同验证，不能只比较epoch。
 - 不撤销、覆盖或格式化掉工作树中不是本任务产生的改动。若它们与当前任务直接冲突，应停止并说明冲突。
 - 开始工作和提交前区分tracked、untracked及已有差异。定向开发和验证可以在dirty tree进行，但结论必须绑定
   实际工作树；不得把dirty结果称为clean milestone、release证据或稳定基线。
@@ -102,6 +118,8 @@
   `ACCEPTED`、`DEFERRED`、`REJECTED`或`DUPLICATE`并附证据；关键修复完成后执行定向fresh-context复审。
 - 自动Gate不能替代契约review，review也不能替代自动Gate。测试通过不能无证据驳回ownership、ABI、锁序或
   线性化点finding。
+- Review结论本身也可能受错误前提约束。若finding只证明“当前文档这样要求”，必须继续判断该要求是否仍正确；
+  不能为了关闭finding恢复无现实价值的机制，也不能未经治理直接改写仍有效的高层契约。
 - 结果说明区分直接观测、支持性推论、根因证据和剩余不确定性。首个failure signal不自动等于根因；`SKIP`、
   `PARTIAL_PASS`和未运行项目不得写成完整PASS。
 - 验证结论注明实际命令、variant、backend、topology、artifact或工作树identity以及未覆盖范围。QEMU、KVM、
@@ -171,7 +189,6 @@ make
 - Integration测试编写：`doc/engineering/integration-test-authoring.md`
 - ABI生命周期：`doc/abi/lifecycle.md`
 - Root Bundle与Kernel闭包候选：`doc/architecture/root-bundle-and-kernel-closure.md`
-- ABI revision identity候选：`doc/architecture/abi-revision-identity.md`
 - Device graph与firmware provider：`doc/roadmap/device-graph.md`
 - Device职责边界：`doc/engineering/device-subsystem-boundaries.md`
 - PCI当前边界：`src/drv/bus/pci.md`

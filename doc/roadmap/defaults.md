@@ -1,10 +1,5 @@
 # 架构默认决策登记表
 
-KARCH-011同步修订状态：`CONFIRMED; EFFECTIVE`
-
-生效边界：KARCH-011已最终确认；既有`CONFIRMED`默认值继续有效，原生syscall编号空间和Device稳定分叉替代规则已原子采用。
-精确采用/取代集合见`doc/architecture/kernel-architecture.md`第11节矩阵。
-
 本文集中记录已经授权按默认推荐直接拍板的剩余架构问题。专题文档负责解释完整模型；本文负责消除实现时的选择歧义。
 
 默认取舍顺序：

@@ -23,6 +23,10 @@
 `phase-workflow.md`的多视角独立审查流程。并行写代码不等于独立review；提出方案或实现核心机制的上下文不能
 单独证明自己的设计完整。
 
+Review还必须检查前提本身是否正确，不能只判断实现是否服从现有文档。维护者和AI都可能误判、钻牛角尖或因
+经验边界遗漏现实约束；审查者应敢于用源码、反例和运行证据反驳任何一方。多个AI context的一致意见只属于辅助
+技术输入，不能代替维护者对关键取舍的可质疑理解，也不能自行建立项目authority。
+
 测试实现不得穿插在普通业务控制流中。优先把测试逻辑放入独立测试文件或独立 helper；只有
 必须命中特定提交窗口的注入点可以留在业务函数中，而且调用点和 helper 都必须由测试专用
 预处理条件包围，保证普通构建不包含测试分支、符号、字符串或测试 payload。
@@ -464,9 +468,10 @@ irq_flags_t object_irq_flags = spinlock_acquire(&process->object_lock);
 ./scaffold debug qemu-active-device
 ```
 
-Repository CheckSpec当前组合ABI namespace、Active Device/Wait source profile、
-Device mechanism/profile边界、architecture integration layout、compile database、shell syntax和generated-source
-artifact检查。不要用手工搜索替代已有Gate。
+Repository CheckSpec当前组合early direct map、AP fatal entry、interrupt lifecycle、integration hook/vector/layout/catalog、
+VT-d capability、EFI relocator、boot environment、test manifest、public header、
+production include、license inventory、shell syntax、diff和generated-source artifact等检查。每个checker只证明其声明的
+窄事实；不要把幸存Gate外推为已退役checker原先尝试覆盖的全仓语义。
 
 还应执行针对性静态检查：
 

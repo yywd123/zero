@@ -1,6 +1,6 @@
 # Scaffold Prepare可信边界简化修订
 
-状态：`CONFIRMED; IMPLEMENTED AND COMMITTED; INDEPENDENT IMPLEMENTATION REVIEW COMPLETE`
+状态：`CONFIRMED; IMPLEMENTED AND COMMITTED`
 
 决策编号：`SCAFFOLD-PREP-003`
 
@@ -11,8 +11,7 @@ policy engine、持久事务历史数据库和QEMU执行证明系统。
 
 维护者于2026-08-29确认本文完整修订package。本文按`取代范围与唯一事实图`原子取代`SCAFFOLD-PREP-001/002`对应条款；未被
 取代的BuildOutputNamespace、typed slot、许可证和provenance职责继续有效。Prepare typed model、store、source worker、transaction、sealed fd、显式
-`prepare`命令、两个固定Auto Debug profile及Release readonly edge迁移均已完成；实现finding经多轮fresh-context复审关闭，
-最终implementation closure review为`NO FINDINGS`，实现已进入当前`HEAD`祖先提交`125e55f`。该事实不等于clean milestone、额外commit/push授权、firmware
+`prepare`命令、两个固定Auto Debug profile及Release readonly edge迁移均已完成，实现已进入当前`HEAD`祖先提交`125e55f`。该事实不等于clean milestone、额外commit/push授权、firmware
 provenance或release membership证明。
 
 ## 问题与证据
@@ -357,9 +356,10 @@ prerequisites后，Release resolver必须在首个child step前按distinct Resou
 `reuse+deny -> shared lock -> verify -> sealed memfd`。同一次Release中多个QEMU step各自建立private memfd，不跨step保留live fd或CAS pathname。
 现有manual OVMF path必须与Release edge迁移同批删除，禁止双owner。
 
-KARCH-012架构要求已经生效；当前实现cutover完成前，OVMF只可作为`ProductionArtifactSet.execution_inputs`中的独立执行输入观察，不进入其Zero artifact
+当前实现cutover完成前，OVMF只可作为`ProductionArtifactSet.execution_inputs`中的独立执行输入观察，不进入其Zero artifact
 member集合。实现完成原子cutover后，随系统分发或由Release profile选择的OVMF必须按firmware role进入唯一`System ArtifactSet`；PrepareResult和preparation
-receipt都不能选择membership，该authority只属于Release/System resolver。
+receipt都不能选择membership，该authority只属于Release/System resolver。该本地机制用于保持KARCH-012的Kernel closure及authority/identity分离高层边界，
+但Prepare receipt和ArtifactSet格式不由KARCH-012冻结。
 
 所有Release invocation只在PREP-003事实中绑定exact loaded ReleaseSpec/config和实际repository observation；Prepare不建立或扩大committed
 repository claim。Dirty `--only`保持`PARTIAL_PASS`、无receipt。完整Release是否能签发可信milestone receipt继续由Release owner决定；当前live
@@ -569,7 +569,7 @@ busy或acquire timeout使用`LOCK_UNAVAILABLE`；其他managed namespace结构�
 - `file:`的`O_NOATIME` admission、flag readback及其拒绝测试；改为普通只读anchored open和copy前后`fstat`。
 - 只允许`[A-Za-z0-9._-]`的local path segment grammar；按本文exact host encoding规则迁移。
 
-公开`prepare` CLI、Auto Debug profile和Release edge只能在迁移、测试及复审完成后启用；确认本文不等于当前prototype自动获得完成状态。
+公开`prepare` CLI、Auto Debug profile和Release edge已经按本文完成迁移并启用；后续变更仍须满足本节验证与退出条件。
 
 ## 验证与退出条件
 
@@ -591,9 +591,7 @@ busy或acquire timeout使用`LOCK_UNAVAILABLE`；其他managed namespace结构�
 真实网络Gate只证明指定host/TLS/runtime环境下可以取得匹配ResourceIdentity的bytes，不证明上游provenance或其他mirror可用性。
 Release Gate必须使用预先准备的CAS和`deny`，不得依赖公网。
 
-## 确认问题
-
-维护者确认本文时同时确认：
+## 现行不变量
 
 1. Host OS、Python、DNS、TLS和系统CA作为开发工具链TCB，不再由Prepare自测量或认证。
 2. 删除phase-zero、HostRuntimeManifest、16-slot recovery和完整QEMU fd attestation要求。
@@ -602,82 +600,8 @@ Release Gate必须使用预先准备的CAS和`deny`，不得依赖公网。
 5. 允许rename后失败由本次`ERROR + no consumer`及下一invocation重新验证CAS闭合，不持久化跨重启uncertain状态。
 6. 本文按`取代范围与唯一事实图`原子取代旧attachment/proof/binding和通用resource selector，保留typed slot与BuildOutputNamespace。
 7. Interactive authority绑定exact loaded config而不冒充committed；只有完整非partial Release可由其repository owner建立clean committed claim。
-8. Release按distinct ResourceIdentity执行非权威只读preflight，并对每个step重新验证；实现完成KARCH-012原子cutover后，firmware membership只由System
+8. Release按distinct ResourceIdentity执行非权威只读preflight，并对每个step重新验证；实现完成ArtifactSet原子cutover后，firmware membership只由System
    resolver拥有。
 
-## 独立审查finding处置
-
-首轮三视角fresh-context审查及受影响视角定向复审已完成。下表历史短写按机械规则解释：`CLOSED`=`ACCEPTED; CLOSED`，
-`DEFERRED...`的disposition为`DEFERRED`，`REJECTED`的disposition为`REJECTED`，`ACCEPTED; ...`首项即disposition；后续文字只是closure/evidence，
-不创建第五种处置状态。
-
-| ID | Severity | Disposition / Closure shorthand | 修订位置 |
-|---|---|---|---|
-| `PREP3-SEC-001` managed namespace缺少anchored fail-closed边界 | HIGH | `CLOSED` | `Managed Store与崩溃语义` |
-| `PREP3-CON-001` permanent OFD lock inode owner未闭合 | HIGH | `CLOSED` | `Managed Store与崩溃语义` |
-| `PREP3-SEC-002` worker退出不能证明staging writer消失 | BLOCKER | `CLOSED` | `简化HTTPS取得` |
-| `PREP3-SEC-003` connect address authority未定义 | HIGH | `CLOSED` | `简化HTTPS取得` |
-| `PREP3-DOC-001` framework owner仍要求旧attachment/proof | MEDIUM | `CLOSED` | 本文及`build-test-framework.md`同步 |
-| `PREP3-USE-001`有效CLI/policy需跨三文档推导 | HIGH | `CLOSED` | `Profile与policy` |
-| `PREP3-USE-002`Release consumer edge未闭合 | HIGH | `CLOSED` | `Profile与policy` |
-| `PREP3-USE-003`terminal reason过粗 | MEDIUM | `CLOSED` | `Result与错误` |
-| `PREP3-USE-004`atime迁移未列出 | MEDIUM | `CLOSED` | `实现迁移` |
-| `PREP3-USE-005`local path grammar不必要受限 | MEDIUM | `CLOSED` | `Local Source` |
-| `PREP3-CON-002`160秒总deadline不可覆盖local filesystem | HIGH | `CLOSED` | `简化HTTPS取得` |
-| `PREP3-IMP-003`旧store不能增量收窄 | HIGH | `CLOSED` | `实现迁移` |
-| `PREP3-IMP-004`rename后错误缺少顶层terminal owner | HIGH | `CLOSED` | `Result与错误` |
-| `PREP3-CONS-005`Release仍有manual pathname双owner | HIGH | `CLOSED` | `Profile与policy` |
-| `PREP3-CONS-006`preparation identity与live fd分离 | MEDIUM | `CLOSED` | `Consumer与sealed memfd` |
-| `PREP3-R2-TERM-001`terminal集合与聚合优先级不唯一 | HIGH | `CLOSED` | `Result与错误` |
-| `PREP3-R2-PATH-001`local locator wire grammar未冻结 | HIGH | `CLOSED` | `Local Source` |
-| `PREP3-R2-CLI-001`完整矩阵遗漏resource selector | MEDIUM | `CLOSED` | `Profile与policy` |
-
-上述定向复审结论只覆盖当时已知finding。维护者要求扩大审查边界后，四个新fresh context从文档权威、全事务安全、普通维护者和实现迁移
-重新构造模型；去重后的finding处置如下：
-
-| ID | Severity | Disposition / Closure shorthand | 处置 |
-|---|---|---|---|
-| `PREP3-GLOBAL-001`旧001/002取代集合不封闭 | BLOCKER | `CLOSED` | 新增`取代范围与唯一事实图` |
-| `PREP3-GLOBAL-002`删除旧父节点后identity图未定义 | BLOCKER | `CLOSED` | plan直接绑定相关配置投影并冻结最小plan/result identity，拒绝旧record |
-| `PREP3-GLOBAL-003`dirty interactive配置冒充committed authority | HIGH | `CLOSED` | 改为exact loaded config；committed证明仅由Release owner建立 |
-| `PREP3-GLOBAL-004`firmware membership与KARCH-012冲突 | HIGH | `CLOSED` | 区分当前PAS execution-input observation与未来System role |
-| `PREP3-GLOBAL-005`Release preflight与per-step检查冲突 | HIGH | `CLOSED` | 两阶段均保留，职责不同 |
-| `PREP3-GLOBAL-006`旧prototype namespace处置未定义 | MEDIUM | `CLOSED` | 使用独立`prepare-v1/`namespace，永不读取旧root |
-| `PREP3-GLOBAL-007/008`状态和导航误述PREP-002 | MEDIUM/LOW | `CLOSED` | 同步`current.md`及文档导航 |
-| `PREP3-GLOBAL-USE-001`失败原因不可行动 | HIGH | `CLOSED` | canonical result保持最小；attempt reason作为closed bounded非权威diagnostic |
-| `PREP3-GLOBAL-USE-002`让Prepare写入manual canonical path | HIGH | `REJECTED` | 会让显式Prepare改变manual owner并恢复隐式双轨；同时明确删除旧CAS-path Make handoff |
-| `PREP3-GLOBAL-USE-003`首包通用resource selector缺少第二个真实选择 | MEDIUM | `CLOSED` | 保留typed slot，固定`resource = "ovmf"`并拒绝`--prepare-resource` |
-| `PREP3-GLOBAL-IMP-001`prototype仍含staging writer/store/result/fd绑定缺陷 | BLOCKER/HIGH | `ACCEPTED` | 提交`125e55f`按`实现迁移`一次性替换旧入口；定向implementation review及最终closure review完成 |
-| `PREP3-GLOBAL-IMP-002`Release child编排尚无typed live-fd handoff | BLOCKER | `ACCEPTED` | 提交`125e55f`完成typed sealed双fd handoff且未保留双owner阶段；implementation review完成 |
-| `PREP3-GLOBAL-IMP-003`BuildOutput允许跨namespace artifact path | HIGH | `ACCEPTED` | exact BuildOutput namespace和readonly consumer已实现并完成定向验证与review |
-| `PREP3-GLOBAL-IMP-004`Release live worktree起止检查存在ABA窗口 | HIGH | `DEFERRED TO RELEASE CANDIDATE` | PREP-003不声称闭合repository freeze；可信milestone receipt需独立immutable snapshot设计 |
-| `PREP3-GLOBAL-IMP-005`internal runner全局环境并发混合 | MEDIUM | `DEFERRED` | 当前top-level为独立进程且matrix串行；若开放进程内并发，须先移除全局环境输入 |
-| `PREP3-GLOBAL-IMP-006`Prepare effect模块进入所有CLI eager import closure | MEDIUM | `ACCEPTED` | 非Prepare命令只依赖纯typed model，store/network模块lazy加载；implementation review完成 |
-| `PREP3-R3-ID-001`plan/result字段仍不能机械重算 | HIGH | `CLOSED` | 冻结Plan、SourceDescriptor、ConsumerContext和Result exact schema |
-| `PREP3-R3-RESULT-001`失败terminal的selected/CAS语义不闭合 | HIGH | `CLOSED` | 冻结selected union、CAS postcondition映射并把`RESULT_ERROR`留给command owner |
-| `PREP3-R3-DOC-001`候选CLI被误称为已确认入口 | MEDIUM | `CLOSED` | `build-test-framework.md`区分已确认事务方向与PREP-003候选CLI |
-| `PREP3-R4-CMD-001`top-level Prepare terminal未冻结 | HIGH | `CLOSED` | 冻结embedded union及显式Prepare command result identity |
-| `PREP3-R4-INDEX/DIAG-001`source index与diagnostic typed范围不唯一 | HIGH/MEDIUM | `CLOSED` | 冻结0-based引用、顺序、范围、null和success约束 |
-| `PREP3-R4-READONLY-001`reuse可能执行writer删除路径 | HIGH | `CLOSED` | 独立shared-lock reader，零unlink/staging/fsync |
-| `PREP3-R4-INT-001`effect后中断没有terminal owner | HIGH | `CLOSED` | top-level `INTERRUPTED`、worker quiesce和CAS revalidation语义 |
-| `PREP3-R4-RECORD-001`跨进程preparation record schema未冻结 | HIGH | `CLOSED` | 冻结record字段、identity、seal和双fd验证顺序 |
-| `PREP3-R4-REL-001`PREP-003误授予Release committed receipt claim | HIGH | `CLOSED` | 明确不扩大Release authority，ABA留给独立Release候选 |
-| `PREP3-R4-NS-001`新init lock路径未冻结 | MEDIUM | `CLOSED` | 固定`.scaffold-prepare-v1-init.lock`并排除旧inode |
-| `PREP3-R5-RESULT-001`Auto/Release outer result不能表达多step edge | BLOCKER | `CLOSED` | 冻结Auto nullable edge与Release ordered bounded edge array |
-| `PREP3-R5-REPLACE-001`旧committed-only Release admission仍可复活 | HIGH | `CLOSED` | replacement矩阵纳入partial exact-loaded selection |
-| `PREP3-R5-INT-001`interrupt cleanup失败terminal冲突 | HIGH | `CLOSED` | quiesce成功才`INTERRUPTED`，否则closed `RESULT_ERROR` reason |
-| `PREP3-R5-INIT-001`init lock没有永久inode协议 | HIGH | `CLOSED` | 冻结anchored创建、OFD锁、durability、readback和never-replace |
-| `PREP3-R5-STAGING-001`崩溃staging残留无界 | HIGH | `CLOSED` | ensure writer在source前closed枚举并清理旧nonce |
-| `PREP3-R5-SCHEMA-001`Result prose与字段表不一致 | MEDIUM | `CLOSED` | 删除多余CAS observation字段，ResourceIdentity仍是唯一内容identity |
-| `PREP3-R6-EDGE-001`prepared edge不能机械绑定parent | BLOCKER | `CLOSED` | 使用parent canonical consumer key并冻结逐字段相等关系 |
-| `PREP3-R6-REPLACE-001`正文仍误述所有Release为committed | HIGH | `CLOSED` | 顶层可信边界同步partial exact-loaded语义 |
-| `PREP3-R6-TERM-001`正常unlock失败存在双terminal owner | HIGH | `CLOSED` | 保留已发布Result历史，外层唯一记录`RESULT_ERROR/UNLOCK_FAILED` |
-| `PREP3-R6-INIT-001`resource lock创建/durability未冻结 | HIGH | `CLOSED` | 与init lock同等级验证、parent fsync和same-inode readback |
-| `PREP3-R7-SOURCE-001`局部文字仍把source误称committed | HIGH | `CLOSED` | 全部改为exact loaded或显式source |
-| `PREP3-R7-RELEASE-001`Release错误引用Prepare terminal union | HIGH | `CLOSED` | Release改用每selected QEMU step closed `firmware_edges` union |
-
-全部候选层finding经fresh-context定向复审关闭，最终全局closure review为`NO FINDINGS`。除明确defer到Release候选的ABA及未来进程内并发项外，
-Implementation Gate已由提交`125e55f`和后续implementation closure review关闭；这些历史状态不建立release evidence。
-
-确认后，本文按上述精确范围取代`SCAFFOLD-PREP-001/002`。未列出的BuildOutputNamespace、typed slot、许可证和provenance职责继续以原确认
+本文按上述精确范围取代`SCAFFOLD-PREP-001/002`。未列出的BuildOutputNamespace、typed slot、许可证和provenance职责继续以原确认
 文档为准；旧Local Source、Make CAS handoff、selector、attachment、proof或Release Prepare条款不得以“未列出”为由复活。

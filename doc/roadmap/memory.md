@@ -2,10 +2,6 @@
 
 本文记录 Zero 的用户/内核虚拟地址边界、address space、mapping、memory object、用户内存访问和 TLB 一致性约定。
 
-KARCH-006同步修订状态：`CONFIRMED; EFFECTIVE SINCE 2026-08-18 JOINT PACKAGE FINAL CONFIRMATION`
-
-KARCH-010同步修订状态：`CONFIRMED; EFFECTIVE SINCE 2026-08-18 JOINT PACKAGE FINAL CONFIRMATION`
-
 ## Page-granular Ownership Handoff Stream
 
 状态：`DEFERRED FUTURE EXTENSION; NOT PART OF MEMORY OBJECT EPOCH 1`
@@ -958,12 +954,10 @@ kernel不承诺user bytes与kernel state形成单一全局原子瞬间，只保�
 `doc/implementation/user-output-transaction.md`，历史checkpoint transaction见
 `doc/abi/checkpoints/phase3-v1.md`。
 
-## KARCH-006映射与固定页同步候选
-
-状态：`CONFIRMED; EFFECTIVE SINCE 2026-08-18 JOINT PACKAGE FINAL CONFIRMATION`
+## 映射与固定页生命周期
 
 - 普通RAM映射是目标地址空间持有的可查询作用；来源能力位置关闭或授权撤销不追溯拆除既有映射。映射定位使用精确实例，裸VA
-  不能用于破坏性重试。丢失回复前必须已有稳定操作身份和查询授权，终态返回实际所选地址与映射实例。
+  不能用于破坏性重试。映射提交必须通过当前操作的稳定结果交付实际所选地址与映射实例。
 - 拆除先推进映射变更世代，冻结并排空关闭前缺页/安装参与者，再执行最终页表项清除和TLB世代发布；旧操作引用不能越过最终安装
   闸门补写页表。基础版禁止替换或解除承诺仍有映射/固定页的对象页。
 - 页表页记录精确分配实例、层级、父边、共享属性和读者域；复用前清除全部父项/根引用，完成页表结构缓存失效和软件读者宽限。
@@ -973,9 +967,7 @@ kernel不承诺user bytes与kernel state形成单一全局原子瞬间，只保�
 - 物理页复用必须合取对象页绑定、处理器/设备转换、固定页、缓存/历史写入、读者宽限和隔离保留状态；单一引用归零、TLB确认、
   进程退出或超时均不充分。
 
-## KARCH-010调试Overlay同步候选
-
-状态：`CONFIRMED; EFFECTIVE SINCE 2026-08-18 JOINT PACKAGE FINAL CONFIRMATION`
+## 调试Overlay
 
 - Debug code patch只能建立目标私有RX overlay或等价作用，不修改共享sealed backing、不授予目标writable executable/RWX映射。
 - Patch提交前停止所有可能执行目标页的Thread并验证expected bytes；提交/移除完成页表转换、TLB及架构指令同步后才能恢复执行。

@@ -1,12 +1,7 @@
 # ABI 文档入口
 
-KARCH-011同步修订状态：`CONFIRMED; EFFECTIVE`
-
-KARCH-013候选状态：`PROPOSED; NOT EFFECTIVE`。拟以每责任域`(base_revision, unstable_epoch)`替代单epoch；确认和逐域迁移前，下列纪元1
-文档继续描述当前实现，不能自动映射。见`doc/architecture/abi-revision-identity.md`。
-
-生效边界：KARCH-011已最终确认；既有导航和非KARCH-011规则继续有效，`KARCH-011同步规则`及显式稳定分叉改写已原子采用。精确原子采用/取代
-集合见`doc/architecture/kernel-architecture.md`第11节“十五份同步采用与取代矩阵”。
+本文是精确ABI文档的导航入口；成熟度、实验换代和稳定分叉事实由`lifecycle.md`拥有。
+当前各责任域使用现有单一实验纪元且没有stable fork。未来出现真实stable fork需求时，再按实际consumer和兼容义务评估revision identity。
 
 - `lifecycle.md`：原生ABI、服务协议、线格式/持久数据格式和外部兼容配置档的全局兼容承诺索引、编号分配清单、实验主线、稳定分叉、
   破坏性换代和持久迁移规则。
@@ -25,16 +20,8 @@ KARCH-013候选状态：`PROPOSED; NOT EFFECTIVE`。拟以每责任域`(base_rev
 
 新的精确ABI在设计复审期间应有独立主题文档，不能只依赖公开头文件反推语义。
 
-## KARCH-011同步规则
+当前没有任何stable fork。`lifecycle.md`记录成熟度、兼容承诺和编号审计索引；各`experimental/`专题文档、public header、contract source、
+dispatcher和显式Codec分别拥有其范围内的精确事实。
 
-状态：`CONFIRMED; EFFECTIVE`
-
-- `lifecycle.md`维护全局兼容承诺索引、显式`NONE`记录和编号分配清单；ABI、协议、数据格式和兼容配置档责任主体保存精确记录，每个稳定
-  基线及其支持状态从本入口链接版本化契约。
-- 建立稳定分叉时，为指定实验修订创建独立稳定身份和带不可变目录版本标签的基线目录，并从本入口记录其兼容范围；新增可观察语义创建
-  新身份，不在同一身份下递增版本。原实验文档继续演进。
-- 当前所有公开头文件、系统调用、线格式生产方接口和历史“稳定”名称都属于实验主线。历史检查点不要求生产环境提供兼容实现。
-- 编号分配清单为每个实验区域绑定类型化身份、接口纪元、精确契约来源、换代历史和旧编号处置；发布/构建清单计算内容摘要，并由
-  KARCH-007验证器请求内核签发的启动授权绑定。稳定基线目录最低保存契约、公开声明、符合性测试和发布清单，不强制实现副本。
-- 破坏性换代在旧关系排空，并把调用方授权血缘派生的独立查询凭据、结果和有界防重放摘要转交故障域外纪元中立责任主体后，才删除
-  旧执行面；存储责任主体不自动取得结果披露权限，也不永久保存逐操作墓碑。
+Compiler/`static_assert`、Codec测试、定向行为测试和review只证明各自声明的范围，不因公开命名、Gate通过或历史checkpoint自动建立兼容义务。
+未来出现真实stable identity时，再按现实consumer和分发边界记录其精确契约、deprecation及withdrawal事实。
