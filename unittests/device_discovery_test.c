@@ -8,6 +8,8 @@
 #include <kernel/physical_resource_registry.h>
 #include <kernel/device_catalog_bootstrap.h>
 #include <kernel/device_graph.h>
+#include <kernel/device_graph_pci.h>
+#include <drv/pci.h>
 #include <kernel/device_claim_authority.h>
 #include <kernel/external_vector.h>
 #include <kernel/user_copy.h>

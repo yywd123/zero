@@ -1,6 +1,7 @@
 #include <kernel/device_graph.h>
 
 #include "internal.h"
+#include "pci_internal.h"
 
 int device_graph_validate(const device_graph_t *graph) {
 	if(!graph || graph->generation == 0

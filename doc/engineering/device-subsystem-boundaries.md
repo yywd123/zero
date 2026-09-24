@@ -117,9 +117,10 @@ entity/relation spec或等价builder输入，随后拆出owned typed fact storag
 
 ### core与PCI解耦的具体形态
 
-状态：存储形态（步骤1）已实施。`device_graph_facet_t`取代了内嵌的`pci_function_fact_t`，core不再解释provider类型；
-原先挂在`device_graph_projection_t`上的PCI字段已迁为`device_graph_pci_projection_t` + `device_graph_pci_project`。
-步骤2/3仍待实施，不得据本节删改尚未迁移的声明。
+状态：步骤1与步骤2已实施。`device_graph_facet_t`取代了内嵌的`pci_function_fact_t`；
+原先挂在`device_graph_projection_t`上的PCI字段已迁为`device_graph_pci_projection_t` + `device_graph_pci_project`；
+PCI与firmware的入口已从`device_graph.h`迁入`device_graph_pci.h`/`device_graph_firmware.h`，
+core头不再传递依赖任何provider头。步骤3仍待实施。
 
 **现状的三个耦合点**
 
@@ -203,9 +204,19 @@ facet的写入与解释权唯一属于定义它的adapter。
    这两件事**不能拆开做**：facet一旦对core不透明，core就填不出projection的PCI字段，所以"搬存储"与
    "搬视图"必须同时发生（原提案把它们放在步骤1与步骤3，那是把一组原子改动切成了两半）。
    `device_graph.h`此时仍include pci头，因为`add_pci`等签名还在。
-2. **待实施**。把`add_pci`/`reconcile_pci`/`pci_project`的声明移入`device_graph_pci.h`，并删除
-   `device_graph.h`对pci与firmware的include。此步之后core在编译期看不到任何PCI类型
-   （当前`core.c`已零PCI引用，但include链仍在）。
+2. **已完成**。`add_pci`/`reconcile_pci`/`pci_project`/`pci_entity_id`与`device_graph_pci_projection_t`
+   迁入`device_graph_pci.h`，`attach_firmware`/`attach_acpi_fact`迁入`device_graph_firmware.h`，
+   `device_graph.h`不再include任何provider头。
+   实施中发现两件原提案没预见到的事：
+   (a) 模块私有头`internal.h`原先同时承载core查找helper与PCI facet helper，而`core.c`包含它，
+       于是core仍会经它看到PCI类型。"删掉device_graph.h的include"并不足以让core解耦，
+       必须把私有头也拆成`internal.h`（core私有，零provider类型）与`pci_internal.h`
+       （PCI facet存取，含`<drv/pci.h>`完整定义）。相应判据不是"头文件文本干净"，而是
+       "`core.c`的依赖文件里没有任何provider头"，用编译器生成的`.d`验证。
+   (b) `include/arch/x86_64/drv/pci.h`只是前置声明版，完整定义在`include/drv/pci.h`；原来
+       `device_graph.h`经`kernel/firmware/relation.h`间接拉入完整定义。删掉那条链后，
+       需要读`pci->location`或做`sizeof`的TU必须显式包含`<drv/pci.h>`。
+       这类"靠传递包含偶然成立"的依赖正是本拆分的收益之一：它以前不会被任何人注意到。
 3. **待实施**。core API收窄为通用entity/relation spec（由`device_graph_add_entity`取代`add_pci`）。
 
 **验证**
@@ -213,8 +224,9 @@ facet的写入与解释权唯一属于定义它的adapter。
 - 每步后`make`、`./scaffold check repository`和`./scaffold debug-matrix host-unittest`必须全绿。
 - 步骤1的完成判据：`src/kernel/device_graph/core.c`不出现`pci`字样；`device_graph_test.c`覆盖
   facet的kind或size被篡改时`device_graph_pci_project`返回`-ENODEV`，即校验不是走过场。
-- 第2步的完成判据可以机检：`include/kernel/device_graph.h`不得匹配`arch/x86_64/drv/pci`、
-  `kernel/firmware`、`pci_function_fact_t`或`pci_topology_snapshot_t`。
+- 步骤2的完成判据（已满足）：`include/kernel/device_graph.h`不得匹配`arch/x86_64/drv/pci`、
+  `kernel/firmware`、`pci_function_fact_t`或`pci_topology_snapshot_t`；
+  **并且`core.c`的依赖文件（`*.d`）不含任何provider头** —— 只检查头文件文本会漏掉模块私有头的传递路径。
 - attached firmware与PCI facet的一致性校验必须只有一个owner，不得在`device_graph_pci_validate`与
   `device_graph_validate`之间重复。
 
@@ -223,6 +235,8 @@ facet的写入与解释权唯一属于定义它的adapter。
 - facet采用变长字节区还是按kind的定长联合。本提案选前者（core零provider知识），代价是类型安全由adapter自证。
 - facet当前是值拷贝、无外部生命周期；若将来facet引用外部对象，需要独立的owner规则。
 - 多graph实例时facet storage是否仍内嵌。当前只有一个全局实例。
+- `pci_function_fact_validate`声明在`kernel/firmware/fact.h`（PCI事实的校验函数住在firmware侧），
+  因此PCI facet的校验实现必须包含firmware头。这是既有布局，未在本次拆分中改动，归属值得单独处理。
 
 ## 静态约束
 

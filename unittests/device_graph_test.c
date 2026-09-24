@@ -1,4 +1,6 @@
 #include <kernel/device_graph.h>
+#include <kernel/device_graph_pci.h>
+#include <kernel/device_graph_firmware.h>
 #include <kernel/device_graph_catalog.h>
 
 #include "test.h"

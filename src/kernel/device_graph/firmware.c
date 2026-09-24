@@ -1,8 +1,10 @@
 #include <kernel/device_graph.h>
+#include <kernel/device_graph_firmware.h>
 
 #include "internal.h"
+#include "pci_internal.h"
 
-device_graph_entity_t *device_graph_find_pci_entity(device_graph_t *graph,
+static device_graph_entity_t *find_pci_entity(device_graph_t *graph,
 		const acpi_pci_fact_t *firmware) {
 	for(size_t i = 0; i < graph->entity_count; i++) {
 		device_graph_entity_t *entity = &graph->entities[i];
@@ -49,7 +51,7 @@ int device_graph_attach_acpi_fact(device_graph_t *graph,
 	if(!graph || !firmware || firmware->state != FIRMWARE_FACT_VALID)
 		return -EINVAL;
 	device_graph_entity_t *entity =
-		device_graph_find_pci_entity(graph, firmware);
+		find_pci_entity(graph, firmware);
 	if(!entity) return -ENODEV;
 	firmware_pci_relation_t relation;
 	const pci_function_fact_t *pci = device_graph_pci_facet(entity);

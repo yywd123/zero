@@ -6,6 +6,8 @@
 #include <uacpi/uacpi.h>
 #include <kernel/log.h>
 #include <kernel/device_graph.h>
+#include <kernel/device_graph_pci.h>
+#include <kernel/device_graph_firmware.h>
 #include <kernel/firmware/fact.h>
 #include <drv/pci.h>
 

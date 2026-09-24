@@ -1,8 +1,5 @@
 #pragma once
 
-#include <kernel/firmware/relation.h>
-#include <arch/x86_64/drv/pci.h>
-
 #define DEVICE_GRAPH_MAX_ENTITIES 256U
 #define DEVICE_GRAPH_MAX_RELATIONS 512U
 
@@ -40,6 +37,8 @@ typedef struct device_graph_entity {
 	firmware_attachment_t firmware;
 } device_graph_entity_t;
 
+/* 只含core拥有的字段。provider特有视图由各自adapter的头提供
+ * （PCI见`device_graph_pci.h`的`device_graph_pci_projection_t`）。 */
 typedef struct device_graph_projection {
 	uint64_t entity_id;
 	uint64_t incarnation;
@@ -47,15 +46,6 @@ typedef struct device_graph_projection {
 	device_graph_entity_state_t state;
 	bool has_firmware;
 } device_graph_projection_t;
-
-/* provider特有视图。core的device_graph_projection_t不含这些字段，因为它们属于PCI facet，
- * 只能由拥有该facet的adapter解释。 */
-typedef struct device_graph_pci_projection {
-	uint16_t segment;
-	uint8_t bus;
-	uint8_t device;
-	uint8_t function;
-} device_graph_pci_projection_t;
 
 typedef enum device_graph_relation_type {
 	DEVICE_GRAPH_REL_BUS_PARENT = 0,
@@ -79,17 +69,6 @@ typedef struct device_graph {
 
 void device_graph_init(device_graph_t *graph, uint64_t generation);
 int device_graph_advance_generation(device_graph_t *graph, uint64_t generation);
-uint64_t device_graph_pci_entity_id(const pci_function_fact_t *pci);
-int device_graph_add_pci(device_graph_t *graph,
-	const pci_function_fact_t *pci, device_graph_entity_t **out);
-int device_graph_pci_project(const device_graph_t *graph, size_t index,
-		device_graph_pci_projection_t *projection);
-int device_graph_attach_firmware(device_graph_t *graph,
-	uint64_t entity_id, const firmware_pci_relation_t *relation);
-int device_graph_attach_acpi_fact(device_graph_t *graph,
-	const acpi_pci_fact_t *firmware);
-int device_graph_reconcile_pci(device_graph_t *graph,
-		const pci_topology_snapshot_t *snapshot);
 int device_graph_project_entity(const device_graph_t *graph, size_t index,
 		device_graph_projection_t *projection);
 int device_graph_project_entity_by_id(const device_graph_t *graph,

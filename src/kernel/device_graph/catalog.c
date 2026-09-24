@@ -1,6 +1,7 @@
 #include <kernel/device_graph_catalog.h>
 
 #include "internal.h"
+#include "pci_internal.h"
 
 static zero_experimental_device_identity_t catalog_identity(uint64_t entity_id) {
 	return (zero_experimental_device_identity_t) {

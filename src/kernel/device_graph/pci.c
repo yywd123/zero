@@ -1,8 +1,9 @@
-#include <kernel/device_graph.h>
+#include <kernel/device_graph_pci.h>
 
 #include <utils/memutils.h>
 
 #include "internal.h"
+#include "pci_internal.h"
 
 #define DEVICE_GRAPH_PCI_ENTITY_NAMESPACE BIT(63)
 
