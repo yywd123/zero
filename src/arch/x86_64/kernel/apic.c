@@ -214,9 +214,7 @@ uint32_t apic_read32(uint32_t reg) {
 
 
 
-uint32_t apic_read_lvt(uint32_t index) {
-	return apic_read32(APIC_REG_LVT_BASE + (index << 4));
-}
+
 
 void apic_write_lvt(uint32_t index, uint32_t val) {
 	apic_write32(APIC_REG_LVT_BASE + (index << 4), val);

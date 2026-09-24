@@ -711,13 +711,7 @@ int paging_map_noreplace(pgd_t *pgd, uintptr_t vaddr, uintptr_t phys,
 	return ret;
 }
 
-int paging_protect(pgd_t *pgd, uintptr_t vaddr, page_entry_t flags) {
-	irq_flags_t irq_flags = irq_spinlock_acquire(&paging_lock);
-	int ret = paging_protect_unlocked(pgd, vaddr, flags);
-	irq_spinlock_release(&paging_lock, irq_flags);
-	paging_shootdown_after_mutation(pgd, vaddr, ret);
-	return ret;
-}
+
 
 int paging_unmap(pgd_t *pgd, uintptr_t vaddr) {
 	paging_reclaim_batch_t reclaim;

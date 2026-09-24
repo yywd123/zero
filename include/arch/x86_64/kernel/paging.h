@@ -204,7 +204,6 @@ int paging_map_noreplace(pgd_t *pgd,
 												 uintptr_t vaddr,
 												 uintptr_t phys,
 												 page_entry_t flags);
-int paging_protect(pgd_t *pgd, uintptr_t vaddr, page_entry_t flags);
 int paging_unmap(pgd_t *pgd, uintptr_t vaddr);
 
 /*

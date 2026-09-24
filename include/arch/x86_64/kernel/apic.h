@@ -50,7 +50,6 @@ void apic_write32(uint32_t reg, uint32_t val);
 void apic_write64(uint32_t reg, uint64_t val);
 uint32_t apic_read32(uint32_t reg);
 
-uint32_t apic_read_lvt(uint32_t index);
 void apic_write_lvt(uint32_t index, uint32_t val);
 
 void apic_ipi_send(uint32_t apic_id, uint32_t ipi_type, uint8_t vector);

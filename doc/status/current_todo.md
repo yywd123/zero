@@ -87,7 +87,7 @@
     测试4~10处。`doc/abi/lifecycle.md:198`已给它身份（精确运行时/服务软件包内部的C组合辅助面，
     不是独立进程协议、不能独立分发），但没写它等哪个接入点。同属待判。
 - **候选池已固化为可重跑的工具**：`python3 tools/audit/unwired_candidates.py`。
-  基线（2026-09-25）：零引用（有`.c/.S`定义，src/user/integration/unittests全都不调）**21 个**；
+  基线（2026-09-25）：零引用（有`.c/.S`定义，src/user/integration/unittests全都不调）**19 个**；
   无生产调用者（只有测试/integration调用）**86 个**；
   无`.c/.S`定义（头内联/类型名，误报）56 个；有非测试调用者 867 个。
   工具头部记录了三类判据与三个局限，重跑前先读它：owner文件内的调用要单独看、静态调用≠运行时可达、
@@ -117,6 +117,24 @@
   **误报修正**：`__pmem_validate_pfn`不是零引用——它在`include/mm/pmem.h`里经`#ifndef NDEBUG`
   的宏分支`pmem_validate_pfn`在Debug构建中可达，Release下才被`(pfn)`取代。脚本看不到宏展开，
   已把这条局限写进工具头部（第4条）。
+- **已处置（零引用批第三批）**：删除`apic_read_lvt`（与已删的`apic_mask_lvt`成对）、
+  `paging_protect`（同族的`paging_map`/`paging_unmap`仍在用）。零引用组从21降到19。
+  **误报修正（本批又两类）**：`vtd_production_register_{read,write}{32,64}`4个**不是**零引用——
+  它们经`.read32 = vtd_production_register_read32`赋值进backend函数指针表（`vtd.c:1589/1860`）；
+  `integration_hook_emit`/`integration_hook_query`也不是——它们经`INTEGRATION_HOOK_*`宏在
+  生产代码`intr.c`/`sched.c`/`early_serial.c`被使用。
+  由此确立一条操作纪律：**零引用结论必须再过一遍引用数反查**（引用数>2即"定义+声明"之外还有引用形式），
+  已写进工具头部。
+- **剩余19个的真候选（已做引用数反查，引用数=2）**：`arch_fatal_ist_entry`、
+  `device_claim_authority_prepare_mmio`（断口，见下）、`device_discovery_remove`、`dmar_runtime_pci`、
+  `memory_object_unmap_in_quiescent`、`paging_direct_map_quarantine_mmio`、
+  `physical_resource_registry_claim_mmio_subscribe`、`physical_resource_registry_claim_mmio_range_subscribe`、
+  `physical_resource_registry_lease_pin`、`process_begin_exit_deferred`、`process_waiter_attach`、
+  `process_waiter_detach`。
+  这些的形态和"便捷包装"不同：它们看起来是**某个在用流程里的一个步骤**（如`process_waiter_attach/detach`
+  一对待用、`memory_object_unmap_in_quiescent`与在用的`memory_object_unmap`配对、
+  `physical_resource_registry_lease_pin`与在用的`lease_release/unpin`配对）。
+  删掉不会报错，但"该接线还是该退役"属设计意图，逐项登记在此，等维护者判断。
 - **已定位的断口候选**：`device_claim_authority_prepare_mmio`（`claim_authority.c:372`）零调用者，
   而它的同族`device_claim_authority_prepare_isa_irq`被`claim_profile_backend.c:106`调用。
   IRQ侧已接入、MMIO侧没有：要么claim流程本就该经两条`prepare_*`而MMIO那条漏接，
