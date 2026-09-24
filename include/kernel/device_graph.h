@@ -69,6 +69,11 @@ typedef struct device_graph {
 
 void device_graph_init(device_graph_t *graph, uint64_t generation);
 int device_graph_advance_generation(device_graph_t *graph, uint64_t generation);
+/* 通用登记入口：core只接收entity身份、incarnation和一个已构造好的facet，
+ * 不检查facet的kind含义（只要求kind/size非零且在容量内）。provider特有的校验归各adapter。 */
+int device_graph_add_entity(device_graph_t *graph, uint64_t entity_id,
+		uint64_t incarnation, const device_graph_facet_t *facet,
+		device_graph_entity_t **out);
 int device_graph_project_entity(const device_graph_t *graph, size_t index,
 		device_graph_projection_t *projection);
 int device_graph_project_entity_by_id(const device_graph_t *graph,

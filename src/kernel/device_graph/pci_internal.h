@@ -17,7 +17,8 @@
 
 #define DEVICE_GRAPH_FACET_KIND_PCI 1U
 
-void device_graph_pci_set_facet(device_graph_entity_t *entity,
+/* 构造PCI facet，供`device_graph_add_entity`（core的通用登记入口）消费。 */
+device_graph_facet_t device_graph_pci_make_facet(
 		const pci_function_fact_t *pci);
 const pci_function_fact_t *device_graph_pci_facet(
 		const device_graph_entity_t *entity);

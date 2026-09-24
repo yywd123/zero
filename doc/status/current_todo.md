@@ -104,9 +104,14 @@
 
 进入条件：不得扩展遗留`device_t`、`driver_t`、`bus_t`或新增kernel builtin driver；每批保持当前boot-static行为和公共契约不变。
 
-- 关闭`DEV-002`：`src/kernel/device_graph/`模块目录与PCI/firmware/Catalog三个adapter的文件分离已完成（行为不变的搬运，
-  函数体未改）。剩余动作是让core API只接收通用entity/relation spec，把core收窄为entity/relation/generation/lifecycle/capacity，
-  并拆出owned typed fact storage。
+- 关闭`DEV-002`：`src/kernel/device_graph/`的core/pci/firmware/catalog/validate拆分已完成，core与provider已在**编译期**分离：
+  `device_graph_facet_t`取代了内嵌的`pci_function_fact_t`，投影的PCI字段迁至`device_graph_pci_projection_t`，
+  provider入口迁至`device_graph_pci.h`/`device_graph_firmware.h`（`device_graph.h`不再include任何provider头），
+  私有头拆成core侧`internal.h`与provider侧`pci_internal.h`，core的通用登记入口`device_graph_add_entity`接手entity创建，
+  `device_graph_add_pci`降为"构造facet + 调用通用入口"的adapter。
+  判据可机检：`core.c`的`.d`依赖零provider头；`device_graph.h`的函数签名零provider类型。
+  剩余：relation侧的provider-neutral化（`reconcile_pci`仍直接写`DEVICE_GRAPH_REL_BUS_PARENT`），以及owned typed fact
+  storage的完整形态（含`firmware_attachment_t`的typed attachment化，与DEV-001相关）。
 - 关闭`DEV-001`：修复uACPI过渡实现的mapping、OpRegion、SCI/GPE/Notify和S5失败边界，随后将完整uACPI迁入userspace
   `firmware_service`；kernel只保留boot-critical typed facts、SCI/PM机制和scoped OpRegion broker。
 - 实现provider identity、provider-local key、immutable evidence和typed attachment；ACPI pointer、DT offset/phandle和UEFI handle不得进入

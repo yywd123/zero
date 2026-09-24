@@ -24,12 +24,14 @@ uint64_t device_graph_pci_entity_id(const pci_function_fact_t *pci) {
 static_assert(sizeof(pci_function_fact_t) <= DEVICE_GRAPH_FACET_MAX,
 	"PCI function fact exceeds DEVICE_GRAPH_FACET_MAX");
 
-void device_graph_pci_set_facet(device_graph_entity_t *entity,
+device_graph_facet_t device_graph_pci_make_facet(
 		const pci_function_fact_t *pci) {
-	if(!entity || !pci) return;
-	entity->facet.kind = DEVICE_GRAPH_FACET_KIND_PCI;
-	entity->facet.size = (uint16_t)sizeof(*pci);
-	memcpy(entity->facet.bytes, pci, sizeof(*pci));
+	device_graph_facet_t facet = {
+		.kind = DEVICE_GRAPH_FACET_KIND_PCI,
+		.size = (uint16_t)sizeof(*pci),
+	};
+	memcpy(facet.bytes, pci, sizeof(*pci));
+	return facet;
 }
 
 const pci_function_fact_t *device_graph_pci_facet(
@@ -66,19 +68,10 @@ int device_graph_add_pci(device_graph_t *graph,
 			|| pci_function_fact_validate(pci) != 0)
 		return -EINVAL;
 	uint64_t entity_id = device_graph_pci_entity_id(pci);
-	if(entity_id == 0 || device_graph_find_entity(graph, entity_id))
-		return -EEXIST;
-	if(graph->entity_count == DEVICE_GRAPH_MAX_ENTITIES) return -EOVERFLOW;
-	device_graph_entity_t *entity = &graph->entities[graph->entity_count++];
-	*entity = (device_graph_entity_t) {
-		.entity_id = entity_id,
-		.incarnation = pci->incarnation,
-		.generation = graph->generation,
-		.state = DEVICE_GRAPH_ENTITY_LIVE,
-	};
-	device_graph_pci_set_facet(entity, pci);
-	*out = entity;
-	return 0;
+	if(entity_id == 0) return -EINVAL;
+	device_graph_facet_t facet = device_graph_pci_make_facet(pci);
+	return device_graph_add_entity(graph, entity_id, pci->incarnation,
+		&facet, out);
 }
 
 int device_graph_reconcile_pci(device_graph_t *graph,
