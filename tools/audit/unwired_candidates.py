@@ -19,6 +19,9 @@
 4. **表驱动/回调引用抓不到**：函数指针赋值（如 `x = &f;`）与按名字查表都不算调用。
    报出的候选要再 grep 一次 `&name` 和字符串形式的名字。
 
+如果某一组是 0 或大得离谱，先怀疑过滤条件，而不是相信结果 —— 这份脚本的过滤条件已经错过三次：
+把 owner 文件的整行都当调用者排除、"只有定义行"没先剔除、漏掉 `unittests/` 与 `hosttests/`。
+
 用法：`python3 tools/audit/unwired_candidates.py [--all]`
 """
 
@@ -68,8 +71,11 @@ def main():
                              open(path, errors="replace").read(), re.M):
             asm_defined.add(m.group(1))
 
+    # 必须包含 unittests/ 与 hosttests/：漏掉它们会把"只在 host 测试里被调用"的函数
+    # 误报成"零引用"。TEST_PREFIX 负责在分类时把它们与生产调用者区分开。
     sources = sorted(glob.glob("src/**/*.c", recursive=True)
-                     + glob.glob("user/**/*.c", recursive=True))
+                     + glob.glob("user/**/*.c", recursive=True)
+                     + glob.glob("unittests/*.c") + glob.glob("hosttests/*.c"))
     callers = collections.defaultdict(set)
     defined = {}
     cache = {}
@@ -87,18 +93,18 @@ def main():
 
     unreferenced, testonly, reachable, no_owner = [], [], [], []
     for name in sorted(declared):
-        seen = callers.get(name, set())
-        if not seen:
-            # 有 .c 或 .S 定义 = 真函数；都没有 = 头内联/类型名，属误报单列。
+        owner = defined.get(name)
+        # 先剔除定义行自身。不剔的话"只有定义行"会被误判成"有（测试）调用者"，
+        # 而真正的"零引用"永远不可能出现 —— 有定义就一定有定义行。
+        rest = {(p, f) for (p, f) in callers.get(name, set())
+                if not (p == owner and (f is None or f == name))}
+        if not rest:
             (unreferenced if (name in defined or name in asm_defined) else no_owner).append(name)
             continue
-        owner = defined.get(name)
         live = None
-        for path, in_func in seen:
+        for path, in_func in rest:
             if path.startswith(TEST_PREFIX):
                 continue
-            if path == owner and (in_func is None or in_func == name):
-                continue          # 定义行自身
             live = (path, in_func)
             break
         (reachable if live else testonly).append(name)
