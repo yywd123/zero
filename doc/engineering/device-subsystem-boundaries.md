@@ -153,6 +153,25 @@ typedef struct device_graph_entity {
 
 `firmware_attachment_t`已经是provider-neutral的（`provider_id`/`provider_generation`/`provider_key`），可以留在core。
 
+**为什么是内嵌字节区，而不是union或指针**
+
+- 不用`union`：union必须列出所有成员类型，core就又要认识它们，等于没解耦。
+- 不用`void *`：会引入facet的owner与释放时机问题，而当前PCI fact是值拷贝、没有外部生命周期；
+  用一个指针等于凭空制造一个不存在的问题。AGENTS.md也明确禁止`void *` payload与callback registry这类预建抽象。
+- 用内嵌定长值：entity被清零或释放时facet自然一起走，不需要第二条同步路径。代价是有一个容量上限，
+  该上限由`static_assert(sizeof(pci_function_fact_t) <= DEVICE_GRAPH_FACET_MAX)`在编译期暴露，而不是运行期溢出。
+- 曾考虑的替代：把facet存在adapter自己的按entity_id索引的表里。更彻底，但当前只有一个全局graph实例时
+  索引表无法支持多实例，且facet生命周期需要手动跟随entity。该方案记入下方未决问题。
+
+**这块字节提供什么、不提供什么**
+
+提供：core在编译期无法书写任何具体provider类型；`device_graph_t`的大小不依赖provider结构体布局；
+facet的写入与解释权唯一属于定义它的adapter。
+
+不提供：运行期访问保护（facet就在结构体里，任何持有entity指针的代码都可读），
+也不提供类型系统保证（kind写错编译期不报，只有取用时的kind/size校验能挡）。
+这里的"private"是**语义私有**（core不解释），不是**访问私有**。不得据此宣称provider数据受保护。
+
 **API归属**
 
 | 符号 | 归属头 | 说明 |
