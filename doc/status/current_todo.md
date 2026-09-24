@@ -60,8 +60,9 @@
 
 进入条件：不得扩展遗留`device_t`、`driver_t`、`bus_t`或新增kernel builtin driver；每批保持当前boot-static行为和公共契约不变。
 
-- 关闭`DEV-002`：建立`src/kernel/device_graph/`模块目录，先迁移PCI reconciliation、firmware attachment和Catalog projection三个独立adapter，
-  再将core收窄为entity/relation/generation/lifecycle/capacity及owned typed fact storage。
+- 关闭`DEV-002`：`src/kernel/device_graph/`模块目录与PCI/firmware/Catalog三个adapter的文件分离已完成（行为不变的搬运，
+  函数体未改）。剩余动作是让core API只接收通用entity/relation spec，把core收窄为entity/relation/generation/lifecycle/capacity，
+  并拆出owned typed fact storage。
 - 关闭`DEV-001`：修复uACPI过渡实现的mapping、OpRegion、SCI/GPE/Notify和S5失败边界，随后将完整uACPI迁入userspace
   `firmware_service`；kernel只保留boot-critical typed facts、SCI/PM机制和scoped OpRegion broker。
 - 实现provider identity、provider-local key、immutable evidence和typed attachment；ACPI pointer、DT offset/phandle和UEFI handle不得进入

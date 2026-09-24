@@ -89,7 +89,8 @@ Epoch 1 active Device discovery、profile parsing和manifest construction位于k
 construction迁到受权userspace service，kernel只保留graph facts、resource safety和claim/revoke mechanism。
 
 Kernel operational graph的目标实现按模块目录收拢，而不是继续使用单个平铺`device_graph.c`承载core、PCI、
-firmware和Catalog职责。目标形状如下；名称可以在implementation contract冻结时微调，但所有权方向不得反转：
+firmware和Catalog职责。目录与文件分离已按下列形状完成；core尚未与PCI解耦（`core.c`仍经`device_graph.h`
+持有`pci_function_fact_t`并做PCI专用投影），因此迁移尚未越过第一步。名称可以在implementation contract冻结时微调，但所有权方向不得反转：
 
 ```text
 src/kernel/device_graph/

@@ -114,7 +114,7 @@
 | ID | 当前偏差 | 目标与关闭条件 |
 |---|---|---|
 | `DEV-001` | 完整uACPI/AML仍在kernel-resident静态namespace中，当前只证明窄COM2 IRQ及冻结的GPE/Notify | 按`roadmap/device-graph.md`迁入独立userspace `firmware_service`；设备IRQ与SCI使用支持Waitset、overflow和exact ACK/rearm的`INTERRUPT_EVENT` |
-| `DEV-002` | `src/kernel/device_graph.c`仍同时承担通用entity/relation、PCI reconciliation和firmware attachment | 建立模块目录、graph-side adapter和typed fact storage，按已冻结owner拆开依赖；文件分开本身不算关闭 |
+| `DEV-002` | graph模块目录与文件分离已完成(`src/kernel/device_graph/`的core/pci/firmware/catalog/validate)，但core仍经`device_graph.h`内嵌`pci_function_fact_t`并做PCI专用投影，未与PCI解耦 | 建立模块目录、graph-side adapter和typed fact storage，按已冻结owner拆开依赖；文件分开本身不算关闭 |
 | `DEV-003` | Kernel没有默认parent/child process lifetime scope；当前orphan reconcile只恢复显式Spawn transaction ownership | 实现父死子死及显式supervisor/service scope转移；普通应用child不得因parent退出而失去规范owner |
 | `DEV-004` | Experimental Device仍公开Catalog/Scan/View、Proposal/Receipt等旧workflow object，替代graph projection/claim ABI尚未冻结和迁移 | 按KARCH-004/006/008及`roadmap/device-graph.md`建立provider-neutral projection和bounded claim；同步迁移全部consumer并删除旧对象/入口，不保留shim |
 | `DEV-005` | `SYSCALL_DEBUG_WRITE`仍作为受限bootstrap/integration marker seam存在，userspace observability尚不能读取kernel ring | 冻结attenuated kernel-log-read ABI并启动observability service后，删除该syscall、authority、dispatcher和全部调用方 |
