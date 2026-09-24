@@ -115,6 +115,81 @@ include/kernel/device_graph_catalog.h
 entity/relation spec或等价builder输入，随后拆出owned typed fact storage，最后删除平铺旧文件和无关include。
 中间阶段不得增加forwarding wrapper作为长期兼容层，也不得因尚未完成数据结构拆分而宣称core已经与PCI解耦。
 
+### core与PCI解耦的具体形态
+
+状态：`PROPOSED`。文件分离已完成（见上），本节的API与存储形态尚未确认，不得据此删改实现。
+
+**现状的三个耦合点**
+
+1. `include/kernel/device_graph.h:3-4` include `kernel/firmware/relation.h`与`arch/x86_64/drv/pci.h`，
+   于是core头传递依赖PCI驱动头。
+2. `device_graph_entity_t`内嵌`pci_function_fact_t pci`（:25），因此`device_graph_t`的大小依赖PCI类型，
+   而`src/arch/x86_64/acpi/acpi.c:32`用静态变量持有该类型。
+3. `device_graph_projection_t`的`segment/bus/device/function`（:35-38）当前**没有消费者**：唯一调用者
+   `catalog.c`只使用`entity_id`与`generation`，其PCI属性直接读`graph->entities[index].pci`。
+
+**提议：opaque typed facet取代内嵌具体类型**
+
+core不识别任何具体provider类型，只搬运字节；解释权归拥有该facet的adapter。
+
+```c
+/* include/kernel/device_graph.h — 零PCI/firmware依赖 */
+#define DEVICE_GRAPH_FACET_MAX 64U   /* 由static_assert约束 >= 最大facet */
+
+typedef struct device_graph_facet {
+	uint16_t kind;   /* 由拥有它的adapter定义并解释；core不解释 */
+	uint16_t size;
+	uint8_t  bytes[DEVICE_GRAPH_FACET_MAX];
+} device_graph_facet_t;
+
+typedef struct device_graph_entity {
+	uint64_t entity_id;
+	uint64_t incarnation;
+	uint64_t generation;
+	device_graph_entity_state_t state;
+	device_graph_facet_t facet;
+} device_graph_entity_t;
+```
+
+`firmware_attachment_t`已经是provider-neutral的（`provider_id`/`provider_generation`/`provider_key`），可以留在core。
+
+**API归属**
+
+| 符号 | 归属头 | 说明 |
+|---|---|---|
+| `device_graph_init`/`advance_generation` | `device_graph.h` | core |
+| `device_graph_add_entity(graph, entity_id, incarnation, facet, out)` | `device_graph.h` | 通用入口，取代`device_graph_add_pci` |
+| `device_graph_add_relation(graph, source, target, type)` | `device_graph.h` | 通用 |
+| `device_graph_project_entity`/`_by_id` | `device_graph.h` | 只输出通用字段 |
+| `device_graph_validate` | `device_graph.h` | 组合core与各adapter validator |
+| `device_graph_pci_entity_id`/`add_pci`/`reconcile_pci` | `device_graph_pci.h` | pci.c |
+| `device_graph_pci_project(graph, index, pci_view)` | `device_graph_pci.h` | 取代projection里的PCI字段 |
+| `device_graph_pci_validate(graph)` | `device_graph_pci.h` | pci.c的facet校验 |
+| `device_graph_attach_firmware`/`attach_acpi_fact` | `device_graph_firmware.h` | firmware.c |
+| `device_graph_catalog_publication` | `device_graph_catalog.h` | 不变 |
+
+**迁移中间态（不得跳步，每步可独立编译与回退）**
+
+1. 先引入`device_graph_facet_t`，把`pci_function_fact_t pci`换成facet，由`pci.c`提供存取helper。
+   此步`device_graph.h`仍include pci头，因为`add_pci`等签名还在。
+2. 再把`add_pci`/`reconcile_pci`的声明移入`device_graph_pci.h`，并删除`device_graph.h`的两个include。
+   此步之后`core.c`不再能看到任何PCI类型。
+3. 最后把projection的PCI字段移成`device_graph_pci_project`，并让`catalog.c`改用它。
+
+**验证**
+
+- 每步后`make`、`./scaffold check repository`和`./scaffold debug-matrix host-unittest`必须全绿。
+- 第2步的完成判据可以机检：`include/kernel/device_graph.h`不得匹配`arch/x86_64/drv/pci`、
+  `kernel/firmware`、`pci_function_fact_t`或`pci_topology_snapshot_t`。
+- attached firmware与PCI facet的一致性校验必须只有一个owner，不得在`device_graph_pci_validate`与
+  `device_graph_validate`之间重复。
+
+**未决问题**
+
+- facet采用变长字节区还是按kind的定长联合。本提案选前者（core零provider知识），代价是类型安全由adapter自证。
+- facet当前是值拷贝、无外部生命周期；若将来facet引用外部对象，需要独立的owner规则。
+- 多graph实例时facet storage是否仍内嵌。当前只有一个全局实例。
+
 ## 静态约束
 
 当前没有Device职责边界专用Repository checker。职责边界由模块公共API和依赖方向、正向build/source closure及
