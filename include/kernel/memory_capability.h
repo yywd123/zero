@@ -23,13 +23,3 @@ int memory_capability_protect(process_t *process, cap_handle_t handle,
 	uint32_t protections);
 int memory_capability_seal(process_t *process, cap_handle_t handle,
 	size_t offset, size_t length, uint8_t seals);
-int memory_capability_duplicate(process_t *process, cap_handle_t source,
-	uint64_t rights, uint32_t flags, cap_handle_t *out_handle);
-int memory_capability_derive(process_t *source_process, cap_handle_t source,
-	process_t *target_process, uint64_t rights, uint32_t flags,
-	cap_handle_t *out_handle);
-int memory_capability_move(process_t *source_process, cap_handle_t source,
-	process_t *target_process, uint64_t rights, uint32_t flags,
-	cap_handle_t *out_handle);
-int memory_capability_close(process_t *process, cap_handle_t handle);
-int memory_capability_revoke(process_t *process, cap_handle_t handle);

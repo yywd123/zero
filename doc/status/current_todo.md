@@ -61,7 +61,15 @@
   `wait.c`自持前置声明；类型`wait_registration_t`按跨TU需要无条件保留，测试侧调用不变。
   这条也说明本节的分类规则原先漏了一个桶：**被生产使用但声明放错作用域的过度暴露**，
   判据是"生产TU里是否有除owner之外的调用者"，不是"是否有生产调用"。
-- 待查：`src/kernel/wait/wait_token.c`的部分函数（同类问题，尚未逐个确认）。
+- **已定案**：`memory_capability_{duplicate,derive,move,close,revoke}`（5个）属**真死代码**，已删除。
+  它们是`capability_{duplicate,derive,move,close,revoke}`的薄转发（仅加`process`非空与
+  `accepts_install`检查），生产与测试均零调用；真实的通用capability操作走`capability`层
+  （`syscall.c:62/155/157/347/355`直接调用），因为duplicate/move/revoke不需要memory语义。
+  留着它们会让人以为memory capability有自己的一套duplicate/move语义。
+  同文件的`memory_capability_{create,map,map_process,unmap,protect,seal}`有生产消费者（经`syscall.c`），保留。
+- 待查：`src/kernel/wait/wait_token.c`的部分函数（同类问题，尚未逐个确认）；
+  `physical_resource_registry_publish`（仅测试13处）与`device_claim_spawn_*`（仅测试，且
+  `doc/abi/experimental/spawn.md`已把它登记为"包内C组合辅助面"）的桶归属。
 - 关闭条件：每个候选函数都有明确桶归属和理由；删除项通过`make`、`./scaffold check repository`和
   `./scaffold debug-matrix host-unittest`。
 
