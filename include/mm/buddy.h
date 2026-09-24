@@ -74,7 +74,6 @@ void buddy_free_reclaimed_block(page_t *page, uint8_t order);
 /* 计算 pfn 所在 zone（给定 order 数后是否会跨 zone） */
 uint8_t buddy_calc_pfn_zone_id(uint64_t pfn, uint8_t order);
 
-void buddy_dump_zone(int zone);
 
 uint64_t buddy_total_pages(void);
 uint64_t buddy_allocated_pages(void);

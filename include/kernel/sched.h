@@ -157,8 +157,6 @@ int integration_test_sched_dispatch_arm(thread_t *thread, uint32_t origin_cpu,
 void integration_test_sched_dispatch_kick(thread_t *thread, uint32_t target_cpu);
 void integration_test_sched_dispatch_disarm(thread_t *thread, uint32_t target_cpu);
 #endif
-void sched_dump_thread(thread_t *thread);
-void sched_dump(void);
 
 /*
  * 当前 thread 退出不会返回到调用者

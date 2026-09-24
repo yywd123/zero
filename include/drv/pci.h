@@ -236,7 +236,6 @@ bool pci_config_available(uint16_t segment, uint8_t bus);
 size_t pci_config_space_size(uint16_t segment, uint8_t bus);
 
 void pci_topology_init(void);
-void pci_print_function(const pci_function_fact_t *fact);
 
 int pci_enumerate_segment(
 	const pci_function_location_t *parent_bridge_location,

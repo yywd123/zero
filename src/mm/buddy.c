@@ -329,29 +329,7 @@ uint8_t buddy_calc_pfn_zone_id(uint64_t pfn, uint8_t order) {
 	return ZONE_NORMAL;
 }
 
-void buddy_dump_zone(int zone) {
-	size_t total_page = 0;
 
-	printk("dumping buddy zones[%d]:\n", zone);
-
-	for(int order = 0; order <= BUDDY_MAX_ORDER; ++order) {
-		int count = 0;
-		page_t *page = NULL;
-
-		printk("order %d:\n", order);
-
-		list_for_each_entry(page, &zones[zone].freelist[order], buddy_priv.node) {
-			printk("\t#0x%016lx\n", pmem_page_to_pfn(page) << MEM_4KSHIFT);
-			count++;
-		}
-
-		printk("\tcount: %d(%lld KB)\n", count, count * 4 * (1ull << order));
-
-		total_page += count * (1 << order);
-	}
-
-	printk("total available pages: %ld\n", total_page);
-}
 
 uint64_t buddy_total_pages(void) {
 	return total_pages;

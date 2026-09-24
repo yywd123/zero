@@ -835,16 +835,3 @@ int pci_function_current_fact(
 	*out = record->fact;
 	return 0;
 }
-
-void pci_print_function(const pci_function_fact_t *fact) {
-	printk("pci: %04x:%02x:%02x.%x %04x:%04x (class %02x%02x, prog-if %02x)\n",
-				 fact->location.segment,
-				 fact->location.bus,
-				 fact->location.device,
-				 fact->location.function,
-				 fact->vendor_id,
-				 fact->device_id,
-				 fact->class_code,
-				 fact->subclass,
-				 fact->prog_if);
-}
