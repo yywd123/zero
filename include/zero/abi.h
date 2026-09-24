@@ -64,8 +64,7 @@
 #define ZERO_USER_VADDR_MIN 0x0000000000010000ULL
 #define ZERO_USER_VADDR_MAX 0x00007fffffe00000ULL
 
-/* Descriptor versions are independent from the syscall namespace. */
-#define SYSCALL_ABI_VERSION 1U
+/* Descriptors are independent from the syscall number namespace. */
 #define SYSCALL_DESCRIPTOR_MAX_SIZE 4096U
 
 enum syscall_number {

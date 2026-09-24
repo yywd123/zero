@@ -286,7 +286,7 @@ static bool memory_slice_capability_adapter_test(process_t *process) {
 static bool wait_token_capability_adapter_test(process_t *process) {
 	zero_experimental_wait_token_create_descriptor_t descriptor = {
 		.size = ZERO_EXPERIMENTAL_WAIT_TOKEN_CREATE_DESCRIPTOR_SIZE,
-		.version = SYSCALL_ABI_VERSION,
+		.version = ZERO_EXPERIMENTAL_WAIT_ABI_EPOCH,
 		.rights = CAP_RIGHT_WAIT_BIND | CAP_RIGHT_WAIT_CANCEL
 			| CAP_RIGHT_CLOSE,
 		.capability_flags = CAP_ENTRY_REVOCABLE,

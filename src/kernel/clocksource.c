@@ -19,12 +19,6 @@ void clocksource_register(clocksource_t *cs) {
 	}
 }
 
-uint64_t clocksource_read(void) {
-	clocksource_t *cs = atomic_load(&active_cs, ATOMIC_ACQUIRE);
-	if(!cs) return 0;
-	return cs->read();
-}
-
 uint64_t clocksource_ns(void) {
 	uint64_t now;
 	if(clocksource_ns_checked(&now)) return now;

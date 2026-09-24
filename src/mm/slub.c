@@ -49,13 +49,6 @@ static slub_cache_t internal_cache = {
 		.zone = ZONE_NORMAL,
 };
 
-void slub_dump(page_t *slub) {
-	printk("slub_dump: slub[%p]=>%p has %d free objects\n",
-				 slub,
-				 (void *)vmem_higher_half_from_page(slub),
-				 slub->slub_priv.freeobjs);
-}
-
 static size_t slub_max_alignment_padding(uint16_t align) {
 	return MEM_4K % align == 0 ? 0 : align - 1;
 }
@@ -326,28 +319,4 @@ slub_cache_t *slub_create_cache(uint16_t object_size,
 	list_init(&new_cache->full_slabs);
 
 	return new_cache;
-}
-
-void slub_dump_cache(slub_cache_t *cache) {
-	printk("dumping slub_cache@%016lx\n", (uintptr_t)cache);
-	printk("  align=%d obj_size=%d actual_size=%d base_order=%d\n",
-				 cache->align,
-				 cache->object_size,
-				 cache->actual_size,
-				 cache->base_order);
-
-	page_t *slub = NULL;
-	list_for_each_entry(slub, &cache->partial_slabs, slub_priv.node) {
-		printk("    partial slub@%016lx order=%u free=%u/%u\n",
-					 (uintptr_t)slub,
-					 slub->slub_priv.order,
-					 slub->slub_priv.freeobjs,
-					 slub->slub_priv.objects);
-	}
-	list_for_each_entry(slub, &cache->full_slabs, slub_priv.node) {
-		printk("    full slub@%016lx order=%u objects=%u\n",
-					 (uintptr_t)slub,
-					 slub->slub_priv.order,
-					 slub->slub_priv.objects);
-	}
 }

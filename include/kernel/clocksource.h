@@ -8,7 +8,6 @@ typedef struct clocksource {
 
 /* 启动期一次性发布静态 clocksource；当前不支持运行时替换或注销。 */
 void clocksource_register(clocksource_t *cs);
-uint64_t clocksource_read(void);
 uint64_t clocksource_ns(void);
 bool clocksource_counter_ns_checked(uint64_t counter, uint64_t period_fs,
 	uint64_t *out_ns);

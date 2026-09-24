@@ -65,9 +65,6 @@ slub_cache_t *slub_create_cache(uint16_t object_size, uint16_t align, uint8_t bu
 								void (*ctor)(slub_cache_t *, void *),
 								void (*dtor)(slub_cache_t *, void *));
 
-
-void slub_dump_cache(slub_cache_t *cache);
-
 #ifdef QEMU_INTEGRATION_TEST
 /* 仅供 guest 集成测试验证 backing slab OOM 传播与失败回滚。 */
 void slub_test_fail_next_extend(slub_cache_t *cache);
