@@ -86,7 +86,19 @@
   - `device_claim_spawn_{init,prepare,abort,owner_dead_cleanup}`：生产与userspace均零调用，
     测试4~10处。`doc/abi/lifecycle.md:198`已给它身份（精确运行时/服务软件包内部的C组合辅助面，
     不是独立进程协议、不能独立分发），但没写它等哪个接入点。同属待判。
-- 待查：`src/kernel/wait/wait_token.c`的部分函数（同类问题，尚未逐个确认）。
+- **候选池已固化为可重跑的工具**：`python3 tools/audit/unwired_candidates.py`。
+  基线（2026-09-25）：零引用（有`.c/.S`定义、连测试都不调）**0 个**；
+  无生产调用者（只有测试/integration调用）**122 个**；无`.c/.S`定义（头内联/类型名，误报）58 个。
+  工具头部记录了三类判据与三个局限，重跑前先读它：owner文件内的调用要单独看、静态调用≠运行时可达、
+  汇编定义的函数与表驱动/函数指针引用抓不到。
+  122个按模块聚集：wait族17（`wait_registration_*`8、`wait_token_object_*`5、`waitset_*`4）、
+  registry族12（`registry_*`7、`registry_worker_*`5）、device claim/discovery族13、
+  memory/address_space族17、vtd 6、process 6、pci 4、boot/beep族16，其余散项31。
+  建议处置顺序：先做语义已查明的（wait族、registry族），再做牵动安全面的（device claim、vtd）。
+  本节关闭条件不变：每个候选有明确桶归属和理由。
+- 已知的测试/integration设施不算候选：`*_test_backend`/`*_test_reset`、`integration_test_case_*`、
+  `integration_test_platform_*`等由host测试或`src/integration/manifest.c`的表驱动调用，
+  它们在"非测试代码里零调用者"是**预期**的。
 - 关闭条件：每个候选函数都有明确桶归属和理由；删除项通过`make`、`./scaffold check repository`和
   `./scaffold debug-matrix host-unittest`。
 

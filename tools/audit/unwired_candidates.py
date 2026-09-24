@@ -1,0 +1,121 @@
+#!/usr/bin/env python3
+"""未接线实现的候选审计（ad-hoc 审计工具，不属于任何 Gate）。
+
+回答的问题：`include/` 里声明、有 `.c` 定义，但**非测试代码**里没有任何调用者的函数有哪些。
+
+判据（来自多次踩坑后的修正，不要简化成"grep 一下没搜到就是死代码"）：
+
+1. **owner 文件自己的行不算调用者**，但**owner 文件里"谁"调用它很重要**：被同文件里
+   一个生产函数调用 = 生产可达（例如 `paging_map` 若被 `paging_map_unlocked` 调用）。
+   把整文件排除会把这类误判成死代码。
+2. **静态被调用 ≠ 运行时可达**：一个函数可能只被"其进入条件永不成立"的分支调用
+   （实例：`wait_registration_win` 只被 `wait_token_propagate` 的 registration 非空分支调用，
+   而 `token->registration` 的唯一写入者零生产调用）。本脚本**不做**可达性分析，
+   输出的"生产可达"只表示存在非测试调用者；真正的接线判断必须继续追到
+   "设置关联字段/置位状态的那一步是谁调的"。
+3. **测试设施本身是正常的**：`*_test_backend`、`*_test_reset`、`integration_test_*`、
+   `integration_test_case_*` 有非测试文件里的零调用者是**预期**的，它们由 host 测试或
+   `src/integration/manifest.c` 的表驱动调用。脚本不把它们和真候选分开，需要人工剔除。
+4. **表驱动/回调引用抓不到**：函数指针赋值（如 `x = &f;`）与按名字查表都不算调用。
+   报出的候选要再 grep 一次 `&name` 和字符串形式的名字。
+
+用法：`python3 tools/audit/unwired_candidates.py [--all]`
+"""
+
+import argparse
+import collections
+import glob
+import os
+import re
+
+KW = {"if", "while", "return", "for", "switch", "sizeof", "typeof", "static_assert",
+      "defined", "offsetof", "container_of"}
+DECL = re.compile(r"^[a-zA-Z_][a-zA-Z_0-9 \t*]*?\b([a-zA-Z_][a-zA-Z_0-9]*)\s*\(", re.M)
+TEST_PREFIX = ("unittests/", "hosttests/", "src/integration/")
+# 测试设施的命名约定，报为候选时另列一栏，避免和真候选混淆。
+TEST_FACILITY = re.compile(r"(_test_|_test$|^integration_test|^integration_smoke)")
+
+
+def function_at(lines, idx):
+    """向上找最近的函数定义行，返回函数名。多行参数的函数定义可能识别不准。"""
+    for j in range(idx, -1, -1):
+        line = lines[j]
+        m = re.match(r"^[a-zA-Z_][a-zA-Z_0-9 \t*]*?\b([a-zA-Z_][a-zA-Z_0-9]*)\s*\(", line)
+        if m and not line.rstrip().endswith(";") \
+                and not line.lstrip().startswith(("if", "while", "for", "return", "}")):
+            return m.group(1)
+    return None
+
+
+def main():
+    ap = argparse.ArgumentParser()
+    ap.add_argument("--all", action="store_true", help="连同测试设施一起列出")
+    ap.add_argument("--root", default=".")
+    args = ap.parse_args()
+    os.chdir(args.root)
+
+    declared = collections.defaultdict(set)
+    for path in sorted(glob.glob("include/**/*.h", recursive=True)):
+        for m in DECL.finditer(open(path, errors="replace").read()):
+            if m.group(1) not in KW:
+                declared[m.group(1)].add(path)
+
+    # 汇编里定义的函数（如 `user_copy.S` 的 `arch_copy_from_user_unchecked`）在 .c 里只有调用、
+    # 没有定义；不排除它们会把"完全零引用"这一组灌满假阳性。
+    asm_defined = set()
+    for path in sorted(glob.glob("src/**/*.S", recursive=True)):
+        for m in re.finditer(r"^\s*\.global\s+([a-zA-Z_][a-zA-Z_0-9]*)",
+                             open(path, errors="replace").read(), re.M):
+            asm_defined.add(m.group(1))
+
+    sources = sorted(glob.glob("src/**/*.c", recursive=True)
+                     + glob.glob("user/**/*.c", recursive=True))
+    callers = collections.defaultdict(set)
+    defined = {}
+    cache = {}
+    for path in sources:
+        text = open(path, errors="replace").read()
+        cache[path] = text.split("\n")
+        for m in re.finditer(r"\b([a-zA-Z_][a-zA-Z_0-9]*)\s*\(", text):
+            name = m.group(1)
+            if name in KW:
+                continue
+            callers[name].add((path, function_at(cache[path], text[:m.start()].count("\n"))))
+        for m in DECL.finditer(text):
+            if m.group(1) not in KW:
+                defined.setdefault(m.group(1), path)
+
+    unreferenced, testonly, reachable, no_owner = [], [], [], []
+    for name in sorted(declared):
+        seen = callers.get(name, set())
+        if not seen:
+            # 有 .c 或 .S 定义 = 真函数；都没有 = 头内联/类型名，属误报单列。
+            (unreferenced if (name in defined or name in asm_defined) else no_owner).append(name)
+            continue
+        owner = defined.get(name)
+        live = None
+        for path, in_func in seen:
+            if path.startswith(TEST_PREFIX):
+                continue
+            if path == owner and (in_func is None or in_func == name):
+                continue          # 定义行自身
+            live = (path, in_func)
+            break
+        (reachable if live else testonly).append(name)
+
+    def show(title, names):
+        if not args.all:
+            names = [n for n in names if not TEST_FACILITY.search(n)]
+        print(f"\n##### {title} —— {len(names)} 个 #####")
+        for n in names:
+            print(f"  {n:56} {defined.get(n, '(无 .c 定义)')}")
+
+    show("零引用（有 .c/.S 定义，但非测试源码里一处都没有）", unreferenced)
+    show("无生产调用者（只有测试/integration 调用）", testonly)
+    show("无 .c/.S 定义（头内联、类型名或宏，多为误报，人工确认）", no_owner)
+    print(f"\n（另有 {len(reachable)} 个有非测试调用者，未列出；--all 只作用于前两组）")
+    print("提示：候选仍需 (a) 追运行时可达性、(b) 查 &name / 字符串引用、(c) 剔除测试设施。")
+
+
+if __name__ == "__main__":
+    main()
