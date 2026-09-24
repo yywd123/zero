@@ -106,7 +106,7 @@ THREAD_TERMINATE
   interceptor失败后落入 Zero dispatcher。
 - 公共 descriptor 头统一为 `size/version/flags/reserved`；未知 critical flags 拒绝，已知版本的较大尾部可忽略。
 - 单 scalar/handle 用 `RAX` 返回；多结果使用 versioned output descriptor 或 completion object。
-- Zero 为当前实验主线定义显式errno表，常见错误尽量采用POSIX/Linux通行数值；该表的当前精确性不自动建立稳定基线。
+- Zero 为当前实验主线定义显式errno表，唯一数值来源是 `include/zero/abi.h` 的 `syscall_error_number`（`include/zero/errno.h` 只提供内核侧无前缀别名），常见错误尽量采用POSIX/Linux通行数值；该表的当前精确性不自动建立稳定基线。
 
 ## FPU 与 SIMD
 

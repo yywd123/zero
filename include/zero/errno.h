@@ -1,37 +1,45 @@
 #pragma once
 
-/* Zero native error ABI. Values are fixed explicitly and do not follow the
- * build host's libc headers. */
-#define EPERM 1
-#define ENOENT 2
-#define ESRCH 3
-#define EIO 5
-#define ENXIO 6
-#define E2BIG 7
-#define EBADF 9
-#define EAGAIN 11
-#define ENOMEM 12
-#define EFAULT 14
-#define EBUSY 16
-#define EEXIST 17
-#define ENODEV 19
-#define EINVAL 22
-#define ENOSPC 28
-#define EPIPE 32
-#define ERANGE 34
-#define EDEADLK 35
-#define ENOSYS 38
-#define ELOOP 40
-#define EOVERFLOW 75
-#define EMSGSIZE 90
-#define EPROTOTYPE 91
-#define EPROTONOSUPPORT 93
-#define ENOTSUP 95
-#define EADDRINUSE 98
-#define ETIMEDOUT 110
-#define EALREADY 114
-#define EINPROGRESS 115
-#define ESTALE 116
-#define EDQUOT 122
-#define ECANCELED 125
-#define EKEYREVOKED 128
+/* Zero native error ABI 的内核侧视图。
+ *
+ * 错误码的名字和数值只定义在 <zero/abi.h> 的 syscall_error_number。本头只提供
+ * 内核代码使用的无前缀别名，因此内核返回的负值和 userspace 观察到的
+ * -SYSCALL_E* 是同一组符号，不需要任何转换；集合差异和数值漂移在结构上都不
+ * 可能出现。新增错误码先加入 abi.h，再在此处补别名。
+ *
+ * 别名必须与内核直接使用的拼写一致（-EINVAL 等），不要在此重复写数值。
+ * 数值按 <doc/roadmap/defaults.md> 的约定采用 POSIX/Linux 通行值。 */
+#include <zero/abi.h>
+
+#define EPERM SYSCALL_EPERM
+#define ENOENT SYSCALL_ENOENT
+#define ESRCH SYSCALL_ESRCH
+#define EIO SYSCALL_EIO
+#define E2BIG SYSCALL_E2BIG
+#define EBADF SYSCALL_EBADF
+#define EAGAIN SYSCALL_EAGAIN
+#define ENOMEM SYSCALL_ENOMEM
+#define EFAULT SYSCALL_EFAULT
+#define EBUSY SYSCALL_EBUSY
+#define EEXIST SYSCALL_EEXIST
+#define ENODEV SYSCALL_ENODEV
+#define EINVAL SYSCALL_EINVAL
+#define ENOSPC SYSCALL_ENOSPC
+#define EPIPE SYSCALL_EPIPE
+#define ERANGE SYSCALL_ERANGE
+#define EDEADLK SYSCALL_EDEADLK
+#define ENOSYS SYSCALL_ENOSYS
+#define ELOOP SYSCALL_ELOOP
+#define EOVERFLOW SYSCALL_EOVERFLOW
+#define EMSGSIZE SYSCALL_EMSGSIZE
+#define EPROTOTYPE SYSCALL_EPROTOTYPE
+#define EPROTONOSUPPORT SYSCALL_EPROTONOSUPPORT
+#define ENOTSUP SYSCALL_ENOTSUP
+#define EADDRINUSE SYSCALL_EADDRINUSE
+#define ETIMEDOUT SYSCALL_ETIMEDOUT
+#define EALREADY SYSCALL_EALREADY
+#define EINPROGRESS SYSCALL_EINPROGRESS
+#define ESTALE SYSCALL_ESTALE
+#define EDQUOT SYSCALL_EDQUOT
+#define ECANCELED SYSCALL_ECANCELED
+#define EKEYREVOKED SYSCALL_EKEYREVOKED

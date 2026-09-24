@@ -597,10 +597,10 @@ process 编码为 `INERT=1, ACTIVE=2, TERMINATING=3, EXITED=4`，其中内部
 `EXITED/DEAD` 合并为 `EXITED`。在当前实验纪元内增加 exit/fault record 使用新versioned output descriptor或新syscall，不静默改变这些
 scalar；跨实验纪元变化按当时有效的生命周期规则处理。
 
-当前实验接口的错误号精确集合为 `include/kernel/syscall.h` 中列出的 Linux-compatible 数值子集；这项精确性用于阻止实现漂移，不构成
-稳定基线或跨纪元兼容承诺。构建时
-static assertion 会检查 toolchain `<errno.h>` 与公共数值一致；新增内部 errno 不会自动成为
-当前用户ABI，必须先加入该显式集合并按实验纪元规则审查。
+当前实验接口的错误号精确集合为 `include/zero/abi.h` 的 `syscall_error_number` 中列出的 Linux-compatible 数值子集；
+`include/zero/errno.h` 只提供内核代码使用的无前缀别名，不重复定义数值，因此内核返回的负值与 userspace 观察到的
+`-SYSCALL_E*` 是同一组符号，不需要任何转换。这项精确性用于阻止实现漂移，不构成稳定基线或跨纪元兼容承诺；
+新增错误码不会自动成为当前用户ABI，必须先加入该显式集合并按实验纪元规则审查。
 
 Phase 3 V1 已确认需要表达 queue/futex retry、message size 和显式 wait cancel；建议加入
 Linux-compatible `EAGAIN=11`、`EMSGSIZE=90`、`ECANCELED=125`。这些数值和 Phase 3 syscall
