@@ -4,7 +4,7 @@ annotation_kind = "inventory-projection"
 historical_mit_through_commit = "0d81eb6912a96b611e6366bb129ac41108d2c193"
 license_cutover_commit = "528011d6330baa57b14ccb8fcaecc9700573d8b4"
 expected_path_count = 601
-expected_path_digest = "456cda36c936ccb5125df394d4a28f544c134aeb3bcb11d9f20f82459077e8ca"
+expected_path_digest = "c4a0544c077b0c24f522ad057850492b82cc9747a118e75bb7a138953e239419"
 
 [evidence.zero-project]
 git_origin = "Zero repository history through the atomic license cutover"
@@ -163,4 +163,4 @@ class = "ZERO_GPL_OWNED"
 evidence = "zero-project"
 fallback = true
 expected_path_count = 583
-expected_path_digest = "1d6cb11ee376fd89f12847b1f64fb7bf5eb914fe2c4d09ca9c8de5ef8609ca61"
+expected_path_digest = "3df7793531bfc63d4c3b010f8310dd879c097823bcfbc7b82ea77987b2b4c939"
