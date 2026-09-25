@@ -23,50 +23,18 @@
   }
   button { font-family:var(--ui); }
 
-  /* ── 标题栏：项目名 + 命令入口（对应 VS Code 的命令中心） ── */
-  #titlebar {
-    flex:0 0 30px; display:flex; align-items:center; gap:12px; padding:0 10px;
-    background:var(--panel2); border-bottom:1px solid var(--line);
-    font-family:var(--ui); font-size:11.5px; user-select:none;
+  /* ── 左侧栏收起后才出现的展开按钮：不常驻，不占布局 ── */
+  .edge-btn {
+    position:absolute; top:26px; z-index:10; display:none; align-items:center;
+    padding:4px 3px; background:var(--panel); border:1px solid var(--line);
+    color:var(--dimmer); font:12px var(--ui); cursor:pointer;
   }
-  .tb-name { color:var(--cyan); flex:0 0 auto; }
-  #tb-search {
-    flex:0 1 520px; margin:0 auto; display:flex; align-items:center; gap:8px;
-    padding:2px 10px; background:var(--bg); border:1px solid var(--line);
-    border-radius:4px; color:var(--dimmer); font:inherit; font-size:11.5px; cursor:pointer;
-  }
-  #tb-search:hover { border-color:var(--cyan); color:var(--dim); }
-  #tb-search .grow { flex:1 1 auto; text-align:left; }
-  .kbd {
-    background:var(--panel); border:1px solid var(--line); border-radius:3px;
-    padding:0 4px; color:var(--dim); font-size:10.5px; font-family:var(--ui);
-  }
-  .tb-actions { display:flex; gap:6px; flex:0 0 auto; }
-  .tb-actions button {
-    background:transparent; border:1px solid transparent; border-radius:4px;
-    color:var(--dimmer); font:inherit; font-size:11px; padding:1px 7px; cursor:pointer;
-  }
-  .tb-actions button:hover { color:var(--ink); border-color:var(--line); }
+  .edge-btn.left  { left:0;  border-left:0;  border-radius:0 4px 4px 0; }
+  .edge-btn.right { right:0; border-right:0; border-radius:4px 0 0 4px; }
+  .edge-btn:hover { color:var(--ink); border-color:var(--cyan); }
+  .edge-btn.on { display:flex; }
 
   .cols { flex:1 1 auto; display:flex; min-height:0; }
-
-  /* ── 活动栏 ───────────────────────────────────────────── */
-  #activity {
-    flex:0 0 44px; display:flex; flex-direction:column; align-items:center;
-    gap:2px; padding:6px 0; background:var(--panel2);
-    border-right:1px solid var(--line);
-  }
-  #activity button {
-    width:44px; height:38px; display:flex; align-items:center; justify-content:center;
-    background:transparent; border:0; border-left:2px solid transparent;
-    color:var(--dimmer); cursor:pointer; padding:0;
-  }
-  #activity button:hover { color:var(--ink); }
-  #activity button.on { color:var(--cyan); border-left-color:var(--cyan); }
-  #activity svg { width:19px; height:19px; stroke:currentColor; fill:none;
-    stroke-width:1.5; stroke-linecap:round; stroke-linejoin:round; }
-  #activity .ab-gap { flex:1 1 auto; }
-  #activity .ab-help { font:600 13px var(--ui); }
 
   /* ── 侧边栏 ───────────────────────────────────────────── */
   #nav {
@@ -130,7 +98,8 @@
   body.resizing { cursor:col-resize; user-select:none; }
 
   /* ── 编辑区 ───────────────────────────────────────────── */
-  #center { flex:1 1 auto; min-width:0; display:flex; flex-direction:column; }
+  #center { flex:1 1 auto; min-width:0; display:flex; flex-direction:column;
+    position:relative; }
 
   #tabs {
     flex:0 0 auto; display:flex; align-items:stretch; height:34px;
@@ -197,7 +166,10 @@
     background-size:24px 24px; cursor:grab; }
   #cfgview.on { display:block; }
   #cfgview.dragging { cursor:grabbing; }
-  #cfgsvg { position:absolute; left:0; top:0; transform-origin:0 0; }
+  /* SVG 根元素默认 overflow:hidden，而缩放是靠内部 <g> 的 transform 做的 ——
+     内容放大后会超出这个盒子的尺寸而被整块裁掉（图越大看得越少，就是这里）。
+     视口的裁剪交给 #cfgview 负责。 */
+  #cfgsvg { position:absolute; left:0; top:0; overflow:visible; }
   #cfgview .blk { cursor:pointer; }
   #cfgview .blk:hover .blkbg { stroke-width:2.4; }
   #cfg-tools { position:absolute; right:12px; top:10px; display:flex; gap:6px; z-index:2; }
@@ -334,36 +306,7 @@
 </head>
 <body>
 
-<div id="titlebar">
-  <span class="tb-name">Zero</span>
-  <button id="tb-search" title="快速打开（Ctrl+P / Ctrl+T / Ctrl+Shift+F）">
-    <span class="grow">搜索文件或符号</span>
-    <span class="kbd">Ctrl</span><span class="kbd">P</span>
-  </button>
-  <span class="tb-actions">
-    <button id="tb-nav" title="收起 / 展开侧边栏（Ctrl+B）">侧栏</button>
-    <button id="tb-detail" title="收起 / 展开详情栏">详情</button>
-    <button id="tb-help" title="快捷键与用法">?</button>
-  </span>
-</div>
-
 <div class="cols">
-
-  <!-- 活动栏：只有一个视图是资源管理器；搜索和符号在 VS Code 里也各占一个视图，
-       这里先接命令面板（浮层），之后再搬进来。 -->
-  <div id="activity">
-    <button class="ab on" data-ab="files" title="资源管理器（Ctrl+B）">
-      <svg viewBox="0 0 24 24"><path d="M14 3H7a1 1 0 0 0-1 1v16a1 1 0 0 0 1 1h10a1 1 0 0 0 1-1V7z"/><path d="M14 3v4h4"/></svg>
-    </button>
-    <button class="ab" data-ab="search" title="全文搜索（Ctrl+Shift+F）">
-      <svg viewBox="0 0 24 24"><circle cx="11" cy="11" r="6"/><path d="M20.5 20.5 16 16"/></svg>
-    </button>
-    <button class="ab" data-ab="symbols" title="全局符号（Ctrl+T）">
-      <svg viewBox="0 0 24 24"><path d="M9.5 4H8.4A2.4 2.4 0 0 0 6 6.4v2.8A2.4 2.4 0 0 1 3.6 11.6 2.4 2.4 0 0 1 6 14v2.8A2.4 2.4 0 0 0 8.4 19.2H9.5"/><path d="M14.5 4h1.1A2.4 2.4 0 0 1 18 6.4v2.8a2.4 2.4 0 0 0 2.4 2.4A2.4 2.4 0 0 0 18 14v2.8a2.4 2.4 0 0 1-2.4 2.4h-1.1"/></svg>
-    </button>
-    <div class="ab-gap"></div>
-    <button class="ab ab-help" id="ab-help" title="快捷键与用法">?</button>
-  </div>
 
   <!-- 侧边栏 -->
   <nav id="nav">
@@ -393,6 +336,8 @@
       </div>
     </div>
     <div id="crumbs"></div>
+    <button class="edge-btn left"  id="expand-nav"  title="展开侧边栏（Ctrl+B）">»</button>
+    <button class="edge-btn right" id="expand-side" title="展开详情栏">«</button>
     <div id="code"></div>
     <div id="cfgview">
       <div id="cfg-note"></div>
@@ -409,17 +354,22 @@
 
   <!-- 详情栏 -->
   <aside id="side">
+    <div class="view-head">
+      <span class="grow">符号详情</span>
+      <button id="side-collapse" title="收起详情栏">»</button>
+    </div>
     <div id="panels"></div>
   </aside>
 </div>
 
 <!-- 状态栏：左边是"当前在做什么"，右边是"位置在哪"，和 VS Code 的分工一致 -->
 <div id="statusbar">
-  <span class="sb-item sb-sym" id="sb-sym">打开一个文件，单击代码里的符号看它的来源与去路</span>
+  <span class="sb-item sb-sym" id="sb-sym">打开一个文件，单击代码里的符号看它的来源与去路　·　按 ? 看快捷键</span>
   <span class="grow"></span>
   <span class="sb-item sb-dim sb-click" id="sb-path" title="点击复制完整路径"></span>
   <span class="sb-item" id="sb-pos"></span>
   <span class="sb-item sb-dim" id="sb-lang"></span>
+  <span class="sb-item sb-dim sb-click" id="sb-help" title="快捷键与用法">?</span>
 </div>
 
 <div id="palette">
@@ -1382,10 +1332,12 @@ function layoutCfg(fn) {
   const sized = blocks.map(b => {
     const lines = b.stmts.slice(0, 4);
     const term = b.term ? [`T: ${b.term}`] : [];
-    const widest = [...lines, ...term].reduce((m, s) => Math.max(m, textWidth(s)), 0);
-    const w = Math.min(420, Math.max(170, widest + 24));
+    // 宽度必须把块标签（B1 :620 / B0 EXIT）也算进去，否则标签会被挤出框外
+    const label = `B${b.id}` + (b.tag ? ` ${b.tag}` : "") + (b.line ? `  :${b.line}` : "");
+    const widest = [label, ...lines, ...term].reduce((m, s) => Math.max(m, textWidth(s)), 0);
+    const w = Math.min(460, Math.max(130, widest + 26));
     const visible = lines.length + (term.length ? 1 : 0);
-    const h = 26 + visible * 17 + (b.stmts.length > 4 ? 14 : 0);
+    const h = 28 + visible * 17 + (b.stmts.length > 4 ? 14 : 0);
     return { ...b, w, h };
   });
 
@@ -1414,13 +1366,23 @@ function layoutCfg(fn) {
   return { ...fn, blocks: sized, layer, width: 900, height: y };
 }
 
+// 内容边界。自环会画到块的右侧之外，所以右边要多留一点 ——
+// 否则 SVG 的 viewport 会把那一段裁掉（这就是"超出部分没渲染"的原因之一）。
+function cfgBounds() {
+  let maxX = 0, maxY = 0;
+  for (const b of CFG.blocks) {
+    maxX = Math.max(maxX, b.x + b.w);
+    maxY = Math.max(maxY, b.y + b.h);
+  }
+  return { maxX: maxX + 44, maxY: maxY + 44 };
+}
+
 function renderCfg() {
   if (!CFG) return;
   const g = document.querySelector("#cfgg");
   const svg = document.querySelector("#cfgsvg");
   const byId = new Map(CFG.blocks.map(b => [b.id, b]));
-  const maxX = Math.max(...CFG.blocks.map(b => b.x + b.w)) + 40;
-  const maxY = Math.max(...CFG.blocks.map(b => b.y + b.h)) + 40;
+  const { maxX, maxY } = cfgBounds();
   svg.setAttribute("width", maxX);
   svg.setAttribute("height", maxY);
 
@@ -1436,6 +1398,14 @@ function renderCfg() {
     for (const nx of b.succs) {
       const t = byId.get(nx);
       if (!t) continue;
+      // 自环（do-while）：在块右侧画一个小环，不能走回边那条路 —— 那样起点终点重合，
+      // 会退化成一条不可见的直线段
+      if (nx === b.id) {
+        const ex = b.x + b.w, ey = b.y + b.h - 14, r = 9;
+        s += `<path d="M ${ex} ${ey} a ${r} ${r} 0 1 1 0 ${-r * 2}" fill="none"
+                stroke="#fbbf24" stroke-width="1.3" marker-end="url(#ceb)"/>`;
+        continue;
+      }
       const forward = (CFG.layer.get(nx) ?? 0) > (CFG.layer.get(b.id) ?? 0);
       if (forward) {
         const x1 = b.x + b.w / 2, y1 = b.y + b.h;
@@ -1447,7 +1417,7 @@ function renderCfg() {
         // 回边：从左侧绕出去，用琥珀色区分
         const x1 = b.x, y1 = b.y + b.h / 2;
         const x2 = t.x, y2 = t.y + t.h / 2;
-        const bx = Math.min(x1, x2) - 26;
+        const bx = Math.max(8, Math.min(x1, x2) - 26);   // 别绕过左边界被裁
         s += `<path d="M ${x1} ${y1} C ${bx} ${y1} ${bx} ${y2} ${x2} ${y2}"
                 fill="none" stroke="#fbbf24" stroke-width="1.3" stroke-dasharray="4 3"
                 marker-end="url(#ceb)"/>`;
@@ -1505,12 +1475,12 @@ function applyView() {
 function cfgFit() {
   if (!CFG) return;
   const view = document.querySelector("#cfgview").getBoundingClientRect();
-  const maxX = Math.max(...CFG.blocks.map(b => b.x + b.w)) + 40;
-  const maxY = Math.max(...CFG.blocks.map(b => b.y + b.h)) + 40;
-  const k = Math.min(view.width / maxX, view.height / maxY, 1.2);
+  const { maxX, maxY } = cfgBounds();
+  const k = Math.min(view.width / maxX, view.height / maxY, 1.6);
   VIEW.k = k;
+  // 两个方向都居中：小函数（3 个块）以前贴在左上角，下面一大片空白
   VIEW.x = Math.max(0, (view.width - maxX * k) / 2);
-  VIEW.y = 12;
+  VIEW.y = Math.max(0, (view.height - maxY * k) / 2);
   applyView();
 }
 
@@ -1678,39 +1648,24 @@ function toggleNav(force) {
   const hide = force !== undefined ? force : !$("#nav").classList.contains("hidden");
   $("#nav").classList.toggle("hidden", hide);
   $("#vs-left").style.display = hide ? "none" : "";
+  $("#expand-nav").classList.toggle("on", hide);
 }
 
 function toggleSide(force) {
   const hide = force !== undefined ? force : !$("#side").classList.contains("hidden");
   $("#side").classList.toggle("hidden", hide);
   $("#vs-right").style.display = hide ? "none" : "";
+  $("#expand-side").classList.toggle("on", hide);
 }
 
-// ── 活动栏与顶栏 ─────────────────────────────────────────
-// 只有一个真视图（资源管理器）；搜索与符号按 VS Code 的位置先接命令面板，
-// 之后再把它们做成侧栏视图。
-document.querySelectorAll("#activity .ab[data-ab]").forEach((b) => {
-  b.addEventListener("click", () => {
-    const which = b.dataset.ab;
-    if (which === "files") {
-      toggleNav(false);
-      document.querySelectorAll("#activity .ab").forEach((x) => x.classList.remove("on"));
-      b.classList.add("on");
-    } else if (which === "search") {
-      palOpen("search");
-    } else if (which === "symbols") {
-      palOpen("symbols");
-    }
-  });
-});
-
+// ── 侧栏 / 详情栏的收起与展开 ────────────────────────────
+// 收起按钮长在各自的标题行上；收起后编辑区边缘浮出一个细按钮用来展开 ——
+// 不常驻任何容器，也就不会为了"像编辑器"而多出一堆空壳元素。
 $("#nav-collapse").addEventListener("click", () => toggleNav(true));
-$("#tb-nav").addEventListener("click", () => toggleNav());
-$("#tb-detail").addEventListener("click", () => toggleSide());
-$("#tb-search").addEventListener("click", () => palOpen("files"));
-const openHelp = () => palOpen("help");
-$("#tb-help").addEventListener("click", openHelp);
-$("#ab-help").addEventListener("click", openHelp);
+$("#side-collapse").addEventListener("click", () => toggleSide(true));
+$("#expand-nav").addEventListener("click", () => toggleNav(false));
+$("#expand-side").addEventListener("click", () => toggleSide(false));
+$("#sb-help").addEventListener("click", () => palOpen("help"));
 
 $("#sb-path").addEventListener("click", async () => {
   if (!CUR) return;
