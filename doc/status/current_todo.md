@@ -226,6 +226,21 @@
   `runtime->bar_probed_mask`/`cached_bar_info`、BAR探测期间对 command/BAR 的配置空间写全部无保护。
   当前只有 boot 单次枚举，没有第二个竞争者需要保护，因此**不预先加锁**；但 rescan / hotplug /
   generation发布锁落地时必须成组设计，不能留到那时才发现链本身不可并发访问。
+- **登记：`registry_worker.c` 不在 production/integration 链接行**。`Makefile:94` 的
+  `USERSPACE_SERVICE_OBJS` 没有它，因此它只经 `SERVICE_SRCS → HOST_TEST_C_SRCS` 进 host 测试库。
+  它不是死代码：它是 connect/rescan 落地路径的实现，而 watch/rescan 恰好是 production 尚未实发的部分。
+  等 `DEV-004` 冻结 claim ABI、userspace 服务实际接线时一起看。
+- **登记：`call_syscall.h` 的 userspace 入口零消费者**。kernel 侧实现完整（5 个编号只被分派器的
+  `case` 引用），缺的是 userspace 调用方 —— 与 endpoint 面（3 个真实消费者）的落差是明确事实，
+  应当保留并写清，不能静默挂着。
+- **登记：`firmware` 的 4 态枚举只有 2 态有生产者**。`FIRMWARE_FACT_{VALID,UNRESOLVED,REJECTED,STALE}`
+  里 `src/` 只产出 `VALID`；relation 侧同理只产 `RESOLVED`/`UNRESOLVED`，`REJECTED`/`STALE`
+  只出现在 `validate` 的上界比较和头文件里。这两个是 fail-closed 语义的预留位 ——
+  删掉要重审 validate 的上界比较，而 `DEV-001`/`DEV-002` 迁移时大概率还要用。保留，待迁移时确认。
+- **登记：`_CRS`/`_PRT`/`_SUN`/`_DSM` 未解析**，因此 PCI function 的 ACPI IRQ 路由与物理插槽身份
+  没有建模（`acpi_pci_observation_t` 只存 `irq_line`/`irq_pin`，唯一消费者是 `boot_dump.c` 的打印）。
+  `src/drv/bus/pci.md:59` 已指出 `_SUN` 应作为另一类实体建模。归属为 `DEV-001`/`DEV-004` 范围，
+  不单独立项。
 - 关闭条件：每个候选函数都有明确桶归属和理由；删除项通过`make`、`./scaffold check repository`和
   `./scaffold debug-matrix host-unittest`。
 
