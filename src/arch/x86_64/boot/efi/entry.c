@@ -32,6 +32,9 @@
 #include <third-party/musl/elf.h>
 
 
+/* 手工调试锚点：在串口/终端尚未可用的早期启动阶段，用 GDB 的
+ * `break debugger_breakpoint` 截住启动流程（打印 image_base 后原地自旋）。
+ * `used` 保证优化构建不消除它，因此没有代码调用者是预期状态，不是死代码。 */
 __attribute__((noinline, used)) static void debugger_breakpoint() {
 	printk("Waiting for debugger...(image_base: 0x%lx)\n",
 				 kmeta_get_image_base());

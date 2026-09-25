@@ -810,7 +810,7 @@ def _ap_fatal_entry(context: CheckContext) -> CheckResult:
         errors.append("ring bytes are not atomically sampled")
     errors.extend(f"restricted flags missing for {obj}" for obj in
                   ("kernel/intr.c.o", "kernel/apic.c.o", "kernel/terminal_dump.c.o", "kernel/fatal_capture.c.o",
-                    "drv/early_serial.c.o", "src/kernel/debug/panic.c.o",
+                    "kernel/boot_nonce.c.o", "drv/early_serial.c.o", "src/kernel/debug/panic.c.o",
                     "src/kernel/debug/log.c.o", "src/kernel/debug/diagnostic_record.c.o",
                     "src/kernel/debug/formatted_message_record.c.o")
                   if obj not in text["makefile"])

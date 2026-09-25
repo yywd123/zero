@@ -125,7 +125,11 @@ architecture integration、userspace guest和service分别列出自己的根。�
 `syscall.c`/`syscall_descriptor.c`/`user_copy.c`/`user_output_transaction.c`→`syscall/`；
 `deferred_cleanup.c`→`reaper/`；`physical_resource_registry.c`→`physres/`。
 搬入`debug/`的`log.c`与`panic.c`同时更新了`Makefile`的`FATAL_CFLAGS`规则与`checkers.py`的路径引用，
-两者由`check-restricted-flag`类检查交叉约束。
+两者由`check-restricted-flag`类检查交叉约束。该标志组是一个受限编译闭包，`Makefile`对10个`.o`显式设置
+`$(FATAL_CFLAGS)`（= `$(filter-out -flto,$(CFLAGS)) -mgeneral-regs-only`）：
+`arch/kernel/`下`intr.c.o`、`apic.c.o`、`terminal_dump.c.o`、`fatal_capture.c.o`、`boot_nonce.c.o`，
+`arch/drv/`下`early_serial.c.o`，以及`debug/`下`panic.c.o`、`log.c.o`、`diagnostic_record.c.o`、
+`formatted_message_record.c.o`。`checkers.py`逐项校验这10个object都带有该规则。
 
 **零工具牵连（移动只需更新license-inventory路径摘要）**
 
@@ -159,7 +163,7 @@ architecture integration、userspace guest和service分别列出自己的根。�
 - 归属由职责和消费者决定，不由文件大小或搬迁难度决定。
 - 新建目录等于声明一个新模块owner，属于架构职责判断，需要维护者确认；把文件归入已存在目录同样改变模块边界声明，只是牵连面更小。
 - `capability.c`与`kobject.c`被数十个文件引用这一事实，本身就是它们应当成为独立底层模块的证据；继续让它们留在顶层会让每个新模块看起来都"依赖kernel"。
-- `log.c`/`panic.c`的`FATAL_CFLAGS`规则说明它们属于fatal C闭包，搬迁必须同时更新`Makefile`与`checkers.py`，且两者必须一致。
+- `log.c`/`panic.c`/`diagnostic_record.c`/`formatted_message_record.c`的`FATAL_CFLAGS`规则说明它们属于fatal C闭包（共10个`.o`，完整清单见上），搬迁必须同时更新`Makefile`与`checkers.py`，且两者必须一致。
 
 **验证**
 

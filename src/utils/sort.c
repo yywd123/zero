@@ -1,3 +1,5 @@
+#include <utils/sort.h>
+
 static void __sort_swap(uint8_t *a, uint8_t *b, size_t size) {
 	while(size--) {
 		uint8_t tmp = *a;
