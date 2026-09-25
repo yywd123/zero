@@ -36,6 +36,7 @@ import urllib.parse
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 
 import cfg as cfgmod
+from pathlib import Path
 
 REPO_ROOT = os.path.abspath(os.path.join(os.path.dirname(__file__), "..", ".."))
 WEB_ROOT = os.path.join(os.path.dirname(__file__), "web")
@@ -326,11 +327,16 @@ class LspClient:
         uri = loc.get("uri") or (loc.get("targetUri") or "")
         rng = loc.get("range") or loc.get("targetRange") or {}
         start = rng.get("start", {})
+        rel = self._rel(uri)
+        line = start.get("line", 0) + 1
         return {
-            "path": self._rel(uri),
-            "line": start.get("line", 0) + 1,
+            "path": rel,
+            "line": line,
             "col": start.get("character", 0) + 1,
             "source": source,
+            # 带上这一行的源码，侧栏才能在引用点旁边显示片段，
+            # 否则读者只看到一堆 "文件:行:列"，无法判断哪条是他要找的
+            "text": line_text(rel, line),
         }
 
     def _call(self, call: dict, key: str) -> dict:
@@ -370,6 +376,31 @@ def resolve_include(current_rel: str, target: str, quoted: bool) -> str | None:
 
 # ── 模块导航树 ────────────────────────────────────────────────
 _TREE_CACHE: list[dict] | None = None
+
+# 源码行缓存。一个高引用符号（如 kobject_t 的 161 个引用）会在十几个文件里取行，
+# 每次都读盘不划算；trace 是按文件成批取行的，缓存命中率很高。
+_LINE_CACHE: dict[str, list[str]] = {}
+
+
+def file_lines(rel_path: str, root=None) -> list[str]:
+    """读一个仓库相对路径的源码行（按文件缓存，读不到就返回空列表）。"""
+    if rel_path not in _LINE_CACHE:
+        try:
+            # REPO_ROOT 是 str（下面很多地方按 str 用），这里显式转 Path
+            base = Path(root) if root is not None else Path(REPO_ROOT)
+            _LINE_CACHE[rel_path] = (base / rel_path).read_text(
+                encoding="utf-8", errors="replace").split("\n")
+        except OSError:
+            _LINE_CACHE[rel_path] = []
+    return _LINE_CACHE[rel_path]
+
+
+def line_text(rel_path: str, line: int, limit: int = 160) -> str:
+    """取某行的源码文本，压掉缩进、截断到 limit —— 侧栏里每条引用只配一小段。"""
+    lines = file_lines(rel_path)
+    if not rel_path or not (1 <= line <= len(lines)):
+        return ""
+    return lines[line - 1].strip()[:limit]
 
 
 def build_tree(use_cache: bool = True) -> list[dict]:

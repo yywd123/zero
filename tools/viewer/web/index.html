@@ -127,6 +127,29 @@
   .row.out { border-left-color:var(--emerald); }
   .row.def { border-left-color:var(--violet); }
   .empty { color:var(--dimmer); font-size:11px; padding:2px 7px; }
+  #reffilter {
+    width:100%; box-sizing:border-box; background:var(--panel2); border:1px solid var(--line);
+    border-radius:4px; color:var(--ink); font:inherit; font-size:11px; padding:3px 6px;
+    margin:4px 0 6px;
+  }
+  #reffilter:focus { outline:none; border-color:var(--cyan); }
+  .reflist { display:flex; flex-direction:column; }
+  .refhead {
+    display:flex; align-items:baseline; gap:6px; padding:3px 4px; cursor:pointer;
+    border-radius:3px; font-size:11px;
+  }
+  .refhead:hover { background:rgba(148,163,184,.09); }
+  .refhead .car { color:var(--dimmer); width:9px; flex:0 0 auto; }
+  .refhead .rp { color:var(--cyan); overflow:hidden; text-overflow:ellipsis;
+    white-space:nowrap; flex:1 1 auto; }
+  .refbody { padding-left:15px; border-left:1px solid var(--line); margin-left:4px; }
+  /* 引用点的行用 flex：位置固定宽度，片段吃掉剩余空间并自己省略 */
+  .row.refrow { display:flex; align-items:baseline; gap:6px; }
+  .row.refrow .loc { color:var(--dim); flex:0 0 auto; }
+  .row.refrow .snip {
+    color:#94a3b8; font-size:10.5px; flex:1 1 auto; min-width:0;
+    overflow:hidden; text-overflow:ellipsis; white-space:nowrap;
+  }
   #graph { width:100%; background:var(--panel2); border:1px solid var(--line);
     border-radius:8px; margin-top:2px; }
   #status { color:var(--dimmer); font-size:11px; padding:4px 7px; }
@@ -487,8 +510,100 @@ async function trace(name, line, col, el) {
   renderTrace(d, line, col);
 }
 
+// 一条可点击的位置：路径 + 行 + 片段。片段让读者不必逐条跳过去看这行是什么。
+function locationRow(it, cls) {
+  const r = document.createElement("span");
+  // 侧栏只有 420px：完整路径会把片段挤成省略号，所以这里用短路径，
+  // 完整位置和片段一起放进 title。
+  r.className = "row refrow " + (cls || "");
+  const seg = it.text ? `<span class="snip">${esc(it.text)}</span>` : "";
+  r.innerHTML = `<span class="loc">${short(it.path)}:${it.line}</span>${seg}`;
+  r.title = `${it.path}:${it.line}:${it.col}` + (it.text ? `\n${it.text}` : "");
+  if (it.path) r.addEventListener("click", async () => {
+    if (it.path !== CUR) await openFile(it.path);
+    focusLine(it.line, it.col);
+  });
+  return r;
+}
+
+// 引用点多的时候（kobject_t 有 161 个），平铺会变成一堵墙：既看不出集中在哪个文件，
+// 也没法找到特定的一条。按文件分组 + 默认折叠先给出分布；片段和过滤框负责"找那一条"。
+function renderRefGroup(items) {
+  const g = document.createElement("div");
+  g.className = "grp";
+  const byFile = new Map();
+  for (const it of items) {
+    if (!byFile.has(it.path)) byFile.set(it.path, []);
+    byFile.get(it.path).push(it);
+  }
+  // 当前文件排最前（最常找的就是"这个文件里还有哪些"），其余按条数多的在前
+  const files = [...byFile.entries()].sort((a, b) =>
+    (b[0] === CUR) - (a[0] === CUR) || b[1].length - a[1].length);
+
+  g.innerHTML = `<h3>引用点 <span class="p">${items.length}</span>` +
+                `<span class="p">　·　${files.length} 个文件</span></h3>`;
+  if (!items.length) { g.innerHTML += '<div class="empty">（无）</div>'; return g; }
+
+  const bar = document.createElement("input");
+  bar.type = "search";
+  bar.id = "reffilter";
+  bar.placeholder = "过滤引用（路径或代码片段）…";
+  g.appendChild(bar);
+
+  const list = document.createElement("div");
+  list.className = "reflist";
+  g.appendChild(list);
+
+  // 少量结果直接全展开；大量结果先给分布
+  const AUTO_EXPAND = items.length <= 15;
+
+  const paint = (needle) => {
+    list.innerHTML = "";
+    const q = (needle || "").trim().toLowerCase();
+    let shown = 0;
+    for (const [path, its] of files) {
+      const hit = q
+        ? its.filter(it => path.toLowerCase().includes(q) || (it.text || "").toLowerCase().includes(q))
+        : its;
+      if (!hit.length) continue;
+      shown += hit.length;
+
+      const head = document.createElement("div");
+      head.className = "refhead";
+      const body = document.createElement("div");
+      body.className = "refbody";
+      const openByDefault = q ? true : (AUTO_EXPAND || path === CUR);
+      body.style.display = openByDefault ? "" : "none";
+      head.innerHTML = `<span class="car">${openByDefault ? "▾" : "▸"}</span>` +
+                       `<span class="rp">${path}</span><span class="p">${hit.length}</span>`;
+      for (const it of hit) body.appendChild(locationRow(it));
+      head.addEventListener("click", () => {
+        const open = body.style.display !== "none";
+        body.style.display = open ? "none" : "";
+        head.querySelector(".car").textContent = open ? "▸" : "▾";
+      });
+      list.appendChild(head);
+      list.appendChild(body);
+    }
+    if (!shown) list.innerHTML = '<div class="empty">（没有匹配）</div>';
+  };
+
+  bar.addEventListener("input", () => paint(bar.value));
+  paint("");
+  return g;
+}
+
 function renderTrace(d, line, col) {
-  $("#status").textContent = d.symbol.raw ? `符号: ${d.symbol.raw}` : "未识别出符号（可能不是函数名）";
+  const total = d.references.length + d.definition.length + d.incoming.length + d.outgoing.length;
+  // 只有真的什么都没找到才说"未识别" —— 之前只要 clangd 没回名字就报未识别，
+  // 而 kobject_t 这类类型名明明有 161 个引用，状态栏和面板自相矛盾
+  if (d.symbol.raw) {
+    $("#status").textContent = `符号: ${d.symbol.raw}`;
+  } else if (total) {
+    $("#status").textContent = `符号: （clangd 未给出名字）· ${total} 个位置`;
+  } else {
+    $("#status").textContent = "未识别出符号（可能不是函数名）";
+  }
   // 索引没建好时只能给出头文件里的声明，明确说出来，免得被当成"找不到真实定义"
   if (d.index_ready === false && !d.definition.some(x => x.is_definition)) {
     $("#status").textContent += "　·　clangd 索引仍在建立，此时可能只显示声明（稍后重试即可）";
@@ -499,7 +614,6 @@ function renderTrace(d, line, col) {
     ["定义 / 声明", d.definition, "def",
      (x) => `${x.is_definition ? '<span class="t">定义</span>' : '<span class="p">声明</span>'} `
           + `<span class="p">${x.path}:${x.line}:${x.col}</span>`],
-    ["引用点", d.references, "", (x) => `<span class="p">${x.path}:${x.line}:${x.col}</span>`],
   ];
   const host = $("#panels");
   host.innerHTML = "";
@@ -523,6 +637,7 @@ function renderTrace(d, line, col) {
     }
     host.appendChild(g);
   }
+  host.appendChild(renderRefGroup(d.references));
   drawGraph(d, line, col);
 }
 
