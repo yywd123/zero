@@ -414,6 +414,12 @@ endif
 
 all: $(OBJ_DIR)/zero.efi
 
+# 生成 compile_commands.json（供 clang AST / 静态分析使用）。
+# 只依赖 make 与 python3，不需要 intercept-build —— 它的名字在各发行版不统一
+# （Ubuntu 只在 /usr/bin 暴露带版本后缀的 intercept-build-20）。
+compile-db:
+	@python3 tools/dev/compile_db.py -o compile_commands.json
+
 clean:
 	@echo "  CLEAN $(abspath $(OUTPUT_DIR)) and generated source-tree NASM binaries"
 	@find $(OUTPUT_DIR) -mindepth 1 -delete 2>/dev/null || true
@@ -427,5 +433,5 @@ run-only:
 
 build-run: $(OBJ_DIR)/zero.efi copy-esp run-only
 
-.PHONY: all clean copy-esp run-unittest $(OBJ_DIR)/unittest \
+.PHONY: all compile-db clean copy-esp run-unittest $(OBJ_DIR)/unittest \
 	run-only build-run FORCE
