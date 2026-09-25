@@ -35,6 +35,16 @@
   userspace observability service后删除`SYSCALL_DEBUG_WRITE`及全部授权、dispatcher和integration调用方，不保留wrapper或numeric alias。
 - 删除旧`ring.v1` shadow的条件必须由新kernel-log-read和terminal evidence覆盖证明，不能仅因新路径存在就移除。
 - 全局微内核边界审计中的相关BLOCKER必须在对应ABI扩展或promotion前关闭；详见`doc/roadmap/microkernel-boundary-audit.md`。
+- 迁移low-core到实验命名空间：`include/zero/abi.h`的`SYSCALL_*`、`CAP_RIGHT_*`、`ZERO_ABI_OBJECT_*`、
+  `MEMORY_PROT_*`、`MEMORY_SEAL_*`等按`doc/abi/lifecycle.md`第3.1节属于实验主线，但路径不在`include/zero/experimental/`，
+  是该节登记的遗留例外。待维护者定的两点：area如何划分（单一`abi`，还是拆`object`/`right`），
+  以及迁移顺序（实测引用面：`ZERO_ABI_OBJECT_*` 3个文件 → `MEMORY_PROT_*` 19个 → `CAP_RIGHT_*` 39个 →
+  `SYSCALL_*` 55个，其中userspace 179处）。以`doc/roadmap/defaults.md`第102行"稳定分叉获得独立编号分配"为前提：
+  实验编号不需要为将来稳定留余地。
+- 逐项审查errno：32个错误码已全部在用（无死码），其中30个是POSIX标准值的直接映射；`ESTALE`(116,NFS stale handle)
+  与`EKEYREVOKED`(128,keyring revoked key)是语义借用但概念同构，文档中的使用规则见`doc/roadmap/defaults.md:175`。
+  待做的判断：①这两个是保留（互操作收益）还是换成Zero自有扩展号段；②`defaults.md:175`已自标"专用peer-dead error"
+  待定，当前用`EPIPE`；③`EINVAL`全仓887处，需确认是正常用法还是精度不足的笼统回退。
 - 关闭`DEV-007`前不得扩大embedded bootstrap closure。先冻结首验证器fixed launch、sealed candidate、verified launch authorization和后继
   loader/manager handoff contract；按KARCH-012，production/test统一Root Bundle envelope/transport，`init`、manager、driver、provider和
   test dispatcher全部作为首验证器后userspace member迁移，embedded closure不得成为fallback。
