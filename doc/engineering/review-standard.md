@@ -179,7 +179,11 @@ architecture integration、userspace guest和service分别列出自己的根。�
 `include/kernel/`与`include/mm/`的头不得命名`include/arch/`或`include/drv/`定义的类型，也不得include它们的头。
 理由：这类头是通用机制契约，一旦命名架构或具体总线类型，每个消费者都被迫了解具体实现，"core不懂provider"就只剩声明。
 
-**现状四处违反**
+**补充**：`src/utils/`的实现同样不得依赖`kernel`或`arch`层。它是被所有人依赖的最底层，一旦反向依赖，分层方向就反转了。
+实测`include/utils/`的10个头**全部零include**，头层保持干净；违反只出现在`src/utils/lock.c`。
+反向依赖比正向暴露更难发现：它不表现为"通用头命名了具体类型"，而表现为"基础层include了上层头"。
+
+**现状五处违反**
 
 | 位置 | 命名了 | 该类型定义于 | 消费者 | 处置 |
 |---|---|---|---|---|
@@ -187,6 +191,7 @@ architecture integration、userspace guest和service分别列出自己的根。�
 | `include/kernel/firmware/fact.h:3,25`、`relation.h:3,26` | `pci_function_fact_t`、`acpi_pci_fact_t` | `drv/pci.h`、自身 | `acpi.c`、`device_graph/firmware.c` | 见下 |
 | `include/kernel/sched.h:84` | `guarded_stack_mapping_t` | `arch/x86_64/kernel/paging.h:93` | `arch/x86_64/kernel/sched.c`、`terminal_dump.c` | 见下 |
 | `include/kernel/address_space.h:23` | `pgd_t` | `arch/x86_64/kernel/paging.h` | 见下 | 见下 |
+| `src/utils/lock.c:11-12`（**反向**：基础层依赖上层） | `lockdep_depth`/`lockdep_held`/`LOCKDEP_MAX_HELD`、`panic` | `include/arch/x86_64/kernel/cpu.h:82,135`、`include/kernel/panic.h` | 自身 | 见下 |
 
 **处置方向**
 
@@ -201,6 +206,12 @@ architecture integration、userspace guest和service分别列出自己的根。�
   `kernel/device/claim_mmio.c`、`kernel/wait/futex.c`、`kernel/syscall/user_output_transaction.c`
   （实测全仓 28 处）。解耦需要把整组`paging_*`接口抽象化。`doc/status/current.md`的"当前限制"已把这件事与resident mask、
   per-AS generation、range batching、PCID一起登记为未做，因此**不应单独修**，应作为该组工作的入口一并设计。
+- `utils`反向依赖：`lock.c`有两处，性质不同。`<kernel/panic.h>`属**可接受** —— `panic()`是全层可用的终止原语，
+  且`panic.h`自身正向依赖`utils/lock.h`（头层面不成环，因为`utils/lock.h`零include）。
+  `<kernel/cpu.h>`是**真问题**：lockdep记账状态（`lockdep_depth`/`lockdep_held`/`LOCKDEP_MAX_HELD 16`）
+  定义在arch的per-CPU结构里，而`lock.c`的文件头注释自述它是"架构无关的ranked spinlock层"。
+  方向：把lockdep状态搬到utils自己拥有的存储（代价是每条锁路径多一次间接，需实测），
+  或明确承认utils是kernel-aware层并写进文档。两者必须选一个。
 
 **优先级**
 
@@ -208,6 +219,7 @@ architecture integration、userspace guest和service分别列出自己的根。�
 2. `firmware`（`DEV-001`前置，与1共用同一facet设计）
 3. `sched`（并发风险，需要独立证明）
 4. `address_space`（成本最大，且已被登记为"当前限制"的一部分，不单独立项）
+5. `utils`反向依赖（成本最小，但改动落在每条锁路径上，需先测开销）
 
 **验证**
 
