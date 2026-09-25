@@ -20,7 +20,7 @@
 | KARCH-011 | 架构演进与兼容边界 | CONFIRMED | `b5ced33bca8e` | `kernel-architecture.md`第11节 |
 | KARCH-012 | Root Bundle与Kernel Production Closure | CONFIRMED | `b5ced33bca8e` | `root-bundle-and-kernel-closure.md` |
 | KARCH-013 | 资源配额与授权边界 | CONFIRMED | `6128587` | `kernel-architecture.md`第12节 |
-| KARCH-014 | 时间基的Owner与形态边界 | PROPOSED | 无（新条目） | `kernel-architecture.md`第13节 |
+| KARCH-014 | 时间基的Owner与形态边界 | CONFIRMED | `6128587` | `kernel-architecture.md`第13节 |
 
 ## 索引规则
 

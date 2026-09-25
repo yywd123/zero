@@ -1,6 +1,6 @@
 # Zero 整体内核架构
 
-状态：`ACTIVE; KARCH-001 THROUGH KARCH-011 CONFIRMED; KARCH-013 CONFIRMED; KARCH-014 PROPOSED`
+状态：`ACTIVE; KARCH-001 THROUGH KARCH-011 CONFIRMED; KARCH-013/014 CONFIRMED`
 
 本文是Zero整体内核模型的唯一总纲，直接表达KARCH-001至KARCH-011当前有效的跨专题职责边界和高层不变量。
 下层roadmap、ABI和implementation必须服从本文对应条目，不得建立平行架构authority。
@@ -1253,8 +1253,8 @@ charge的提交点是"整条parent链在同一次临界区内全部成功"。提
 需要非层级关系（如跨域共享池）、需要CPU时间或其他连续量作为配额、或需要配额在process死亡后延迟回收时，应重评本边界。
 
 ### 13. 时间基的Owner与形态边界
-状态：`PROPOSED`
-上次语义基线：无（新条目，此前无对应架构裁决）
+状态：`CONFIRMED`
+上次语义基线：`6128587`
 
 #### 问题与边界
 
