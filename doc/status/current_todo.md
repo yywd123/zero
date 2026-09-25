@@ -133,6 +133,15 @@
   `process_waiter_attach`/`detach` 两侧都零调用）。
   引用数反查显示 86 个里只有 11 个是"单点测试调用"（引用数=3），其余 75 个被测试多处覆盖。
   结论：这一组不需要逐个处置，工具里的组名已改为"仅测试驱动"并注明它不是候选池。
+- **调研结论：属DEV-004范围，保留而非删除**（`device_discovery_remove`）。
+  证据链：(a)零引用——这一族里只有它没有使用者，`device_discovery_publish`/`scan_open`/`domain_*`
+  都经`discovery_object.c`使用；(b)它不是"被取代的旧变体"：`publish`允许re-publish
+  （`discovery.c:235` 只要generation更大就更新slot），所以"设备更新"有路径，而`remove`
+  （`:326` `slot->present = false` + 发新ticket）是**设备下线的唯一入口**，
+  当前没有设备消失的场景（无热插拔）；(c)它属于discovery（Scan/View）面，而`DEV-004`明写
+  "Experimental Device仍公开Catalog/Scan/View、Proposal/Receipt等旧workflow object，
+  替代graph projection/claim ABI尚未冻结和迁移"。
+  结论：设计位置是"待迁移的discovery面"，不是"职责被接管"→ 按准则第二句不成立，保留并挂DEV-004。
 - **已处置（第四份完整调研结论）**：`process_begin_exit_deferred`已删除。
   证据链：(a)零引用（只有定义+声明）；(b)它是`process_begin_exit_info_deferred`的薄包装，
   固定传入`REASON_TERMINATED`+`FLAG_SECONDARY_TERMINATE`；(c)这四个组合（info × deferred）里
