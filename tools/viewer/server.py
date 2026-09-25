@@ -15,6 +15,8 @@ API：
     GET /api/tree                          模块 → 文件 的树（quick navigator 的数据）
     GET /api/file?path=<相对路径>           文件内容 + 语言
     GET /api/trace?path=&line=&col=        核心：definition / references / 调用层次
+    GET /api/symbols?q=&limit=             全局符号搜索（clangd workspace/symbol）
+    GET /api/search?q=&limit=&regex=       全文搜索（grep 风格，扫仓库内已知源文件）
 记录（line/col 均为 1-based，内部转 LSP 的 0-based）。
 """
 
@@ -186,6 +188,34 @@ class LspClient:
         return picked, probe
 
     # ── 真正的查询 ────────────────────────────────────────────
+    # LSP SymbolKind → 给前端显示的短标签
+    KINDS = {
+        5: "class", 6: "method", 7: "property", 8: "field", 10: "enum",
+        11: "interface", 12: "func", 13: "var", 14: "const", 22: "enum",
+        23: "struct", 24: "event", 25: "op", 26: "type",
+    }
+
+    def symbols(self, query: str, limit: int = 100) -> list[dict]:
+        """全局符号搜索。clangd 的 workspace/symbol 就是这件事，不需要自己实现。"""
+        with self.lock:
+            raw = self._request("workspace/symbol", {"query": query}) or []
+        out = []
+        for s in raw[:limit]:
+            loc = s.get("location") or {}
+            uri = loc.get("uri", "")
+            rng = loc.get("range") or {}
+            start = rng.get("start", {})
+            out.append({
+                "name": s.get("name", ""),
+                "kind": s.get("kind", 0),
+                "kind_label": self.KINDS.get(s.get("kind", 0), "sym"),
+                "container": s.get("containerName") or "",
+                "path": self._rel(uri),
+                "line": start.get("line", 0) + 1,
+                "col": start.get("character", 0) + 1,
+            })
+        return out
+
     def trace(self, rel_path: str, line_1based: int, col_1based: int) -> dict:
         """给定位置，返回定义 / 引用 / 调用层次。行列对外都是 1-based。"""
         with self.lock:
@@ -335,8 +365,18 @@ def resolve_include(current_rel: str, target: str, quoted: bool) -> str | None:
 
 
 # ── 模块导航树 ────────────────────────────────────────────────
-def build_tree() -> list[dict]:
-    """按 src/ 下的一级模块目录聚合，附带每个文件的符号数（用轻量正则，不求精确）。"""
+_TREE_CACHE: list[dict] | None = None
+
+
+def build_tree(use_cache: bool = True) -> list[dict]:
+    """按 src/ 下的一级模块目录聚合。
+
+    结果被缓存：全文搜索每个请求都要用它，而 os.walk 整个仓库不便宜。
+    文件增删后需重启服务（这是调试工具，不做热重载）。
+    """
+    global _TREE_CACHE
+    if use_cache and _TREE_CACHE is not None:
+        return _TREE_CACHE
     modules: dict[str, list[dict]] = {}
     for base in ("src", "include", "user", "unittests", "tools"):
         top = os.path.join(REPO_ROOT, base)
@@ -352,10 +392,51 @@ def build_tree() -> list[dict]:
                 parts = rel.split(os.sep)
                 mod = os.sep.join(parts[:2]) if len(parts) > 2 else base
                 modules.setdefault(mod, []).append({"path": rel, "name": fn})
-    return [
+    result = [
         {"module": k, "files": sorted(v, key=lambda x: x["path"])}
         for k, v in sorted(modules.items())
     ]
+    _TREE_CACHE = result
+    return result
+
+
+# ── 全文搜索 ──────────────────────────────────────────────────
+SEARCHABLE_SUFFIXES = (".c", ".h", ".S", ".py", ".md")
+SEARCH_MAX_FILE_BYTES = 1024 * 1024
+
+
+def search_text(query: str, limit: int = 200, use_regex: bool = False) -> dict:
+    """grep 风格全文搜索，只扫 build_tree() 已知的文件（因此天然跳过 third-party）。"""
+    if not query or len(query) < 2:
+        return {"hits": [], "truncated": False}
+    try:
+        pattern = re.compile(query if use_regex else re.escape(query))
+    except re.error as exc:
+        return {"error": f"正则无效: {exc}"}
+
+    hits: list[dict] = []
+    for module in build_tree():
+        for entry in module["files"]:
+            rel = entry["path"]
+            if not rel.endswith(SEARCHABLE_SUFFIXES):
+                continue
+            abs_path = os.path.join(REPO_ROOT, rel)
+            try:
+                if os.path.getsize(abs_path) > SEARCH_MAX_FILE_BYTES:
+                    continue
+                with open(abs_path, encoding="utf-8", errors="replace") as fh:
+                    for lineno, line in enumerate(fh, start=1):
+                        match = pattern.search(line)
+                        if match:
+                            hits.append({
+                                "path": rel, "line": lineno, "col": match.start() + 1,
+                                "text": line.rstrip("\n")[:200],
+                            })
+                            if len(hits) >= limit:
+                                return {"hits": hits, "truncated": True}
+            except OSError:
+                continue
+    return {"hits": hits, "truncated": False}
 
 
 # ── HTTP ─────────────────────────────────────────────────────
@@ -419,6 +500,22 @@ class Handler(BaseHTTPRequestHandler):
                     includes[str(idx)] = resolved
             return self._json({"path": rel, "text": text, "lines": text.count("\n") + 1,
                                "includes": includes})
+
+        if parsed.path == "/api/symbols":
+            qv = (q.get("q") or [""])[0].strip()
+            if len(qv) < 2:
+                return self._json({"symbols": []})
+            limit = min(int((q.get("limit") or ["100"])[0]), 500)
+            try:
+                return self._json({"symbols": self.client.symbols(qv, limit)})
+            except Exception as e:  # noqa: BLE001 - 调试期直接回传
+                return self._json({"error": str(e)}, 500)
+
+        if parsed.path == "/api/search":
+            qv = (q.get("q") or [""])[0]
+            limit = min(int((q.get("limit") or ["200"])[0]), 2000)
+            use_regex = (q.get("regex") or ["0"])[0] == "1"
+            return self._json(search_text(qv, limit, use_regex))
 
         if parsed.path == "/api/trace":
             rel = (q.get("path") or [""])[0]

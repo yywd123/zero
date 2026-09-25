@@ -48,7 +48,14 @@
   }
   #center { flex:1 1 auto; min-width:0; display:flex; flex-direction:column; }
   #codepath { padding:6px 14px; border-bottom:1px solid var(--line); color:var(--dim);
-    font-size:11.5px; flex:0 0 auto; display:flex; gap:12px; }
+    font-size:11.5px; flex:0 0 auto; display:flex; gap:12px; align-items:baseline; }
+  #codepath .nav-btns { margin-left:auto; display:flex; gap:6px; }
+  #codepath button {
+    background:var(--panel2); border:1px solid var(--line); border-radius:4px;
+    color:var(--dim); font:inherit; font-size:11px; padding:1px 7px; cursor:pointer;
+  }
+  #codepath button:hover:not(:disabled) { color:var(--ink); border-color:var(--cyan); }
+  #codepath button:disabled { opacity:.35; cursor:default; }
   #code { flex:1 1 auto; overflow:auto; padding:8px 0 60px; }
   .ln { display:flex; }
   .ln:hover { background:rgba(30,41,59,.5); }
@@ -70,6 +77,7 @@
   .c  { color:#475569; font-style:italic; }  /* comment */
   .n  { color:#fbbf24; }   /* number */
   .pp { color:#fb7185; }   /* preprocessor */
+  mark.hit { background:rgba(251,191,36,.35); color:inherit; border-radius:2px; }
   #side {
     width:420px; flex:0 0 420px; border-left:1px solid var(--line);
     overflow:auto; padding:10px 12px 40px;
@@ -91,6 +99,37 @@
   #graph { width:100%; background:var(--panel2); border:1px solid var(--line);
     border-radius:8px; margin-top:2px; }
   #status { color:var(--dimmer); font-size:11px; padding:4px 7px; }
+
+  /* ── 命令面板 ─────────────────────────────────────────── */
+  #palette {
+    position:fixed; inset:0; z-index:50; display:none;
+    background:rgba(2,6,23,.55); backdrop-filter:blur(2px);
+  }
+  #palette.open { display:block; }
+  #pal-box {
+    position:absolute; left:50%; top:56px; transform:translateX(-50%);
+    width:min(760px, 88vw); max-height:70vh; display:flex; flex-direction:column;
+    background:var(--panel); border:1px solid var(--line); border-radius:8px;
+    box-shadow:0 18px 50px rgba(0,0,0,.6); overflow:hidden;
+  }
+  #pal-head { display:flex; align-items:center; gap:8px; padding:8px 10px;
+    border-bottom:1px solid var(--line); }
+  #pal-kind { color:var(--cyan); font-size:11px; flex:0 0 auto;
+    border:1px solid var(--line); border-radius:4px; padding:1px 6px; }
+  #pal-input {
+    flex:1 1 auto; background:transparent; border:0; outline:0;
+    color:var(--ink); font:inherit; font-size:13px; padding:2px 0;
+  }
+  #pal-hint { color:var(--dimmer); font-size:11px; flex:0 0 auto; }
+  #pal-list { overflow:auto; padding:4px 0 6px; }
+  .pi { display:flex; gap:9px; align-items:baseline; padding:4px 12px; cursor:pointer;
+        white-space:nowrap; overflow:hidden; }
+  .pi.sel { background:rgba(34,211,238,.14); }
+  .pi .k { color:var(--violet); font-size:11px; flex:0 0 56px; }
+  .pi .main { flex:1 1 auto; overflow:hidden; text-overflow:ellipsis; }
+  .pi .sub { color:var(--dimmer); font-size:11px; flex:0 0 auto; }
+  #pal-foot { border-top:1px solid var(--line); padding:5px 10px;
+    color:var(--dimmer); font-size:10.5px; display:flex; gap:14px; }
 </style>
 </head>
 <body>
@@ -98,9 +137,11 @@
 <header>
   <b>Zero 代码浏览器</b>
   <span class="hint">
-    <kbd>点击</kbd>标识符看来源与去路 ·
-    <kbd>Ctrl</kbd>+<kbd>点击</kbd>跳转（定义 / <code>#include</code>）·
-    <kbd>Ctrl</kbd>+悬停出现下划线提示
+    <kbd>Ctrl</kbd>+<kbd>P</kbd> 文件 ·
+    <kbd>Ctrl</kbd>+<kbd>T</kbd> 符号 ·
+    <kbd>Ctrl</kbd>+<kbd>Shift</kbd>+<kbd>F</kbd> 全文 ·
+    <kbd>Ctrl</kbd>+<kbd>Alt</kbd>+<kbd>←</kbd>/<kbd>→</kbd> 历史 ·
+    代码内：<kbd>Ctrl</kbd>+<kbd>点击</kbd>跳转，单击看来源与去路
   </span>
 </header>
 
@@ -111,7 +152,14 @@
   </nav>
 
   <div id="center">
-    <div id="codepath">未选择文件</div>
+    <div id="codepath">
+      <span id="curpath">未选择文件</span>
+      <span class="p" id="curmeta"></span>
+      <span class="nav-btns">
+        <button id="btn-back" title="后退 (Ctrl+Alt+←)" disabled>←</button>
+        <button id="btn-fwd" title="前进 (Ctrl+Alt+→)" disabled>→</button>
+      </span>
+    </div>
     <div id="code"></div>
   </div>
 
@@ -120,6 +168,21 @@
     <svg id="graph" viewBox="0 0 400 0" height="0"></svg>
     <div id="panels"></div>
   </aside>
+</div>
+
+<div id="palette">
+  <div id="pal-box">
+    <div id="pal-head">
+      <span id="pal-kind">文件</span>
+      <input id="pal-input" autocomplete="off" spellcheck="false">
+      <span id="pal-hint"></span>
+    </div>
+    <div id="pal-list"></div>
+    <div id="pal-foot">
+      <span>↑↓ 选择</span><span>Enter 打开</span><span>Esc 关闭</span>
+      <span id="pal-count"></span>
+    </div>
+  </div>
 </div>
 
 <script>
@@ -160,7 +223,7 @@ function renderTree(q) {
   host.innerHTML = "";
   let shown = 0;
   for (const m of TREE) {
-    const files = q ? m.files.filter(f => f.path.toLowerCase().includes(q.toLowerCase())) : m.files;
+    const files = q ? m.files.filter(f => matchPath(q, f.path) !== null) : m.files;
     if (!files.length) continue;
     shown += files.length;
     const h = document.createElement("div");
@@ -186,8 +249,66 @@ function renderTree(q) {
   if (!shown) host.innerHTML = '<div class="empty">没有匹配的文件</div>';
 }
 
+// ── 模糊匹配（子序列 + 连续/词边界加权） ──────────────────
+// 返回 null 表示不匹配；分值越大越靠前。用于文件面板与侧栏过滤。
+function matchPath(needle, hay) {
+  if (!needle) return 0;
+  const n = needle.toLowerCase(), h = hay.toLowerCase();
+  let score = 0, hi = 0, streak = 0;
+  for (let i = 0; i < n.length; i++) {
+    if (n[i] === " ") continue;
+    const found = h.indexOf(n[i], hi);
+    if (found < 0) return null;
+    streak = found === hi ? streak + 1 : 0;
+    score += 10 + streak * 6;
+    // 词边界（/ _ . - 之后）额外加权：让 "pci" 优先命中 /pci.c 而不是 xxxpciyyy
+    if (found === 0 || "/_.-".includes(h[found - 1])) score += 25;
+    hi = found + 1;
+  }
+  // 路径越短、匹配越靠前越好
+  score -= Math.floor(h.length / 8);
+  score -= Math.floor((hay.length - hay.split("/").pop().length) / 6);
+  return score;
+}
+
+// ── 跳转历史 ─────────────────────────────────────────────
+const HIST = [];
+let HIDX = -1;
+let HIST_LOCK = false;   // 历史导航期间不要重复入栈
+
+function pushHistory(path, line, col) {
+  if (HIST_LOCK) return;
+  const top = HIST[HIDX];
+  if (top && top.path === path && top.line === line) return;
+  HIST.splice(HIDX + 1);
+  HIST.push({ path, line: line || 1, col: col || 1 });
+  if (HIST.length > 200) HIST.shift();
+  HIDX = HIST.length - 1;
+  updateHistButtons();
+}
+
+function updateHistButtons() {
+  $("#btn-back").disabled = HIDX <= 0;
+  $("#btn-fwd").disabled = HIDX >= HIST.length - 1;
+}
+
+async function histGo(delta) {
+  const next = HIDX + delta;
+  if (next < 0 || next >= HIST.length) return;
+  HIDX = next;
+  const t = HIST[HIDX];
+  HIST_LOCK = true;
+  if (t.path !== CUR) await openFile(t.path, { noHistory: true });
+  focusLine(t.line, t.col);
+  HIST_LOCK = false;
+  updateHistButtons();
+}
+
+$("#btn-back").addEventListener("click", () => histGo(-1));
+$("#btn-fwd").addEventListener("click", () => histGo(1));
+
 // ── 代码渲染 ─────────────────────────────────────────────
-async function openFile(path) {
+async function openFile(path, opts = {}) {
   const data = await (await fetch("/api/file?path=" + encodeURIComponent(path))).json();
   if (data.error) { $("#status").textContent = "打开失败: " + data.error; return; }
   CUR = path;
@@ -195,8 +316,10 @@ async function openFile(path) {
   INCLUDES = data.includes || {};
   HOVER = null;
   document.querySelectorAll("#nav a.f").forEach(a => a.classList.toggle("on", a.dataset.path === path));
-  $("#codepath").innerHTML = `<span>${path}</span><span class="p">${data.lines} 行</span>`;
+  $("#curpath").textContent = path;
+  $("#curmeta").textContent = data.lines + " 行";
   renderCode();
+  if (!opts.noHistory && !opts.line) pushHistory(path, 1, 1);
 }
 
 const KW = new Set(("if else for while do switch case default break continue return goto sizeof "
@@ -268,6 +391,7 @@ function renderCode() {
   CUR_LINES.forEach((line, i) => {
     const row = document.createElement("div");
     row.className = "ln";
+    row.dataset.line = i + 1;
     const no = document.createElement("span");
     no.className = "no"; no.textContent = String(i + 1);
     const tx = document.createElement("span");
@@ -362,12 +486,12 @@ async function gotoDef(line, col) {
   if (d.error || !d.definition.length) { $("#status").textContent = "没有找到定义"; return; }
   const t = d.definition[0];
   if (t.path !== CUR) await openFile(t.path);
+  pushHistory(t.path, t.line, t.col);
   focusLine(t.line, t.col);
 }
 
 function focusLine(line, col) {
-  const rows = document.querySelectorAll("#code .ln");
-  const row = rows[line - 1];
+  const row = document.querySelectorAll("#code .ln")[line - 1];
   if (!row) return;
   row.scrollIntoView({ block: "center" });
   row.style.background = "rgba(34,211,238,.16)";
@@ -417,6 +541,189 @@ function drawGraph(d, line, col) {
 
   svg.innerHTML = s;
 }
+
+// ── 命令面板 ─────────────────────────────────────────────
+// 三种模式共用一套 UI：文件（Ctrl+P）/ 符号（Ctrl+T）/ 全文（Ctrl+Shift+F）
+const PAL = {
+  mode: null,        // "files" | "symbols" | "search"
+  items: [],         // 当前候选
+  sel: 0,
+  seq: 0,            // 请求序号，丢弃过期响应
+  timer: null,
+};
+
+const PAL_META = {
+  files:   { kind: "文件",   ph: "输入路径片段（模糊匹配，空格分段）" },
+  symbols: { kind: "符号",   ph: "输入符号名（clangd workspace/symbol）" },
+  search:  { kind: "全文",   ph: "输入文本或正则（以 / 开头表示正则）" },
+};
+
+function palOpen(mode, prefill = "") {
+  PAL.mode = mode;
+  PAL.sel = 0;
+  PAL.items = [];
+  PAL.seq++;
+  $("#palette").classList.add("open");
+  $("#pal-kind").textContent = PAL_META[mode].kind;
+  const inp = $("#pal-input");
+  inp.placeholder = PAL_META[mode].ph;
+  inp.value = prefill;
+  inp.focus();
+  palRefresh();
+}
+
+function palClose() {
+  PAL.mode = null;
+  $("#palette").classList.remove("open");
+}
+
+function palRefresh() {
+  if (!PAL.mode) return;
+  if (PAL.mode === "files") {
+    const q = $("#pal-input").value.trim();
+    PAL.items = palFileCandidates(q);
+    palRender();
+  } else {
+    clearTimeout(PAL.timer);
+    PAL.timer = setTimeout(palRemote, 140);   // 输入防抖，避免每个键都打 clangd
+  }
+}
+
+function palFileCandidates(q) {
+  const all = [];
+  for (const m of TREE) for (const f of m.files) all.push(f);
+  if (!q) {
+    // 空查询：先给一个可用的起始集合，而不是几千条
+    return all.slice(0, 300).map(f => ({ main: f.path, sub: "", path: f.path, line: 1, col: 1 }));
+  }
+  const scored = [];
+  for (const f of all) {
+    const s = matchPath(q, f.path);
+    if (s !== null) scored.push([s, f]);
+  }
+  scored.sort((a, b) => b[0] - a[0]);
+  return scored.slice(0, 300).map(([, f]) => ({ main: f.path, sub: "", path: f.path, line: 1, col: 1 }));
+}
+
+async function palRemote() {
+  if (!PAL.mode || PAL.mode === "files") return;
+  const q = $("#pal-input").value.trim();
+  const seq = ++PAL.seq;
+  if (q.length < 2) { PAL.items = []; palRender("至少 2 个字符"); return; }
+  palRender("查询中…");
+  try {
+    if (PAL.mode === "symbols") {
+      const d = await (await fetch(`/api/symbols?q=${encodeURIComponent(q)}`)).json();
+      if (seq !== PAL.seq) return;
+      if (d.error) { PAL.items = []; palRender(d.error); return; }
+      PAL.items = d.symbols.map(s => ({
+        kind: s.kind_label, main: s.name,
+        sub: (s.container ? s.container + " · " : "") + short(s.path) + ":" + s.line,
+        path: s.path, line: s.line, col: s.col,
+      }));
+    } else {
+      const re = q.startsWith("/");
+      const url = `/api/search?q=${encodeURIComponent(re ? q.slice(1) : q)}${re ? "&regex=1" : ""}`;
+      const d = await (await fetch(url)).json();
+      if (seq !== PAL.seq) return;
+      if (d.error) { PAL.items = []; palRender(d.error); return; }
+      PAL.items = d.hits.map(h => ({
+        kind: "", main: h.text.trim(), sub: short(h.path) + ":" + h.line,
+        path: h.path, line: h.line, col: h.col, hit: q.slice(re ? 1 : 0),
+      }));
+      if (d.truncated) palRender("已截断（结果过多）");
+    }
+  } catch (e) { PAL.items = []; palRender("查询失败: " + e); return; }
+  PAL.sel = 0;
+  palRender();
+}
+
+function palRender(note = "") {
+  const list = $("#pal-list");
+  list.innerHTML = "";
+  const n = PAL.items.length;
+  $("#pal-count").textContent = note || (n ? `${n} 项` : ($("#pal-input").value.trim() ? "无匹配" : ""));
+  if (!n) return;
+  PAL.sel = Math.max(0, Math.min(PAL.sel, n - 1));
+  const frag = document.createDocumentFragment();
+  PAL.items.forEach((it, i) => {
+    const d = document.createElement("div");
+    d.className = "pi" + (i === PAL.sel ? " sel" : "");
+    let main = esc(it.main);
+    // 全文模式：把命中片段高亮出来
+    if (it.hit) {
+      const idx = it.main.toLowerCase().indexOf(it.hit.toLowerCase());
+      if (idx >= 0) {
+        main = esc(it.main.slice(0, idx)) + "<mark class='hit'>" + esc(it.main.slice(idx, idx + it.hit.length)) + "</mark>" + esc(it.main.slice(idx + it.hit.length));
+      }
+    }
+    d.innerHTML = `<span class="k">${esc(it.kind || "")}</span>`
+                + `<span class="main">${main}</span>`
+                + (it.sub ? `<span class="sub">${esc(it.sub)}</span>` : "");
+    d.addEventListener("mousedown", (ev) => { ev.preventDefault(); palAccept(i); });
+    d.addEventListener("mouseenter", () => { PAL.sel = i; palMarkSel(); });
+    frag.appendChild(d);
+  });
+  list.innerHTML = "";
+  list.appendChild(frag);
+  palScrollIntoView();
+}
+
+function palMarkSel() {
+  const rows = $("#pal-list").children;
+  for (let i = 0; i < rows.length; i++) rows[i].classList.toggle("sel", i === PAL.sel);
+  palScrollIntoView();
+}
+
+function palScrollIntoView() {
+  const row = $("#pal-list").children[PAL.sel];
+  if (row) row.scrollIntoView({ block: "nearest" });
+}
+
+async function palAccept(i = PAL.sel) {
+  const it = PAL.items[i];
+  if (!it) return;
+  palClose();
+  if (it.path !== CUR) await openFile(it.path);
+  pushHistory(it.path, it.line, it.col);
+  focusLine(it.line, it.col);
+}
+
+// 面板内的键盘：与编辑器一致（方向键选择、Enter 打开、Esc 关闭）
+$("#pal-input").addEventListener("input", palRefresh);
+$("#pal-input").addEventListener("keydown", (e) => {
+  if (e.key === "Escape") { e.preventDefault(); palClose(); return; }
+  if (e.key === "ArrowDown") { e.preventDefault(); PAL.sel++; palMarkSel(); return; }
+  if (e.key === "ArrowUp") { e.preventDefault(); PAL.sel--; palMarkSel(); return; }
+  if (e.key === "Enter") { e.preventDefault(); palAccept(); return; }
+});
+$("#palette").addEventListener("mousedown", (e) => { if (e.target.id === "palette") palClose(); });
+
+// ── 全局快捷键 ───────────────────────────────────────────
+document.addEventListener("keydown", (e) => {
+  const mod = e.ctrlKey || e.metaKey;
+  if (mod && e.altKey && e.key === "ArrowLeft")  { e.preventDefault(); histGo(-1); return; }
+  if (mod && e.altKey && e.key === "ArrowRight") { e.preventDefault(); histGo(1); return; }
+  if (mod && e.shiftKey && (e.key === "F" || e.key === "f")) { e.preventDefault(); palOpen("search"); return; }
+  if (mod && (e.key === "T" || e.key === "t")) { e.preventDefault(); palOpen("symbols"); return; }
+  if (mod && (e.key === "P" || e.key === "p")) {
+    e.preventDefault();
+    // 对齐 VS Code：面板里输入 > 切换；这里用 `Ctrl+P` 后敲 `#` 切符号省一次快捷键
+    palOpen("files");
+    return;
+  }
+});
+
+// 面板开着时输入 `#` 前缀 → 切到符号模式（VS Code 习惯）
+$("#pal-input").addEventListener("input", (e) => {
+  const v = e.target.value;
+  if (PAL.mode === "files" && v.startsWith("#")) {
+    PAL.mode = "symbols";
+    $("#pal-kind").textContent = PAL_META.symbols.kind;
+    e.target.value = v.slice(1);
+    palRefresh();
+  }
+});
 
 loadTree();
 </script>
