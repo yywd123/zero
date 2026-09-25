@@ -8,56 +8,188 @@
     --bg:#020617; --panel:#0b1220; --panel2:#0f172a; --line:#1e293b;
     --ink:#e2e8f0; --dim:#94a3b8; --dimmer:#64748b;
     --cyan:#22d3ee; --emerald:#34d399; --violet:#a78bfa; --amber:#fbbf24; --rose:#fb7185;
+    /* 界面用无衬线、内容用等宽：借 VS Code 的信息分层，不借它的皮肤 */
+    --ui: system-ui, -apple-system, "Segoe UI", "Noto Sans CJK SC", "Noto Sans SC", sans-serif;
+    --mono: "JetBrains Mono", ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+    --nav-w: 262px;      /* 侧边栏宽度，可拖 */
+    --side-w: 420px;     /* 详情栏宽度，可拖 */
   }
   * { box-sizing:border-box; }
   html, body { height:100%; margin:0; }
   body {
     background:var(--bg); color:var(--ink);
-    font:12.5px/1.55 "JetBrains Mono", ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
-    display:flex; flex-direction:column;
+    font:12.5px/1.55 var(--mono);
+    display:flex; flex-direction:column; overflow:hidden;
   }
-  header {
-    padding:9px 14px; border-bottom:1px solid var(--line); display:flex; gap:14px;
-    align-items:baseline; flex:0 0 auto; background:rgba(2,6,23,.9);
+  button { font-family:var(--ui); }
+
+  /* ── 标题栏：项目名 + 命令入口（对应 VS Code 的命令中心） ── */
+  #titlebar {
+    flex:0 0 30px; display:flex; align-items:center; gap:12px; padding:0 10px;
+    background:var(--panel2); border-bottom:1px solid var(--line);
+    font-family:var(--ui); font-size:11.5px; user-select:none;
   }
-  header b { font-size:13px; }
-  header .hint { color:var(--dimmer); font-size:11px; }
-  header .hint kbd {
-    background:var(--panel2); border:1px solid var(--line); border-radius:3px;
-    padding:0 4px; color:var(--dim);
+  .tb-name { color:var(--cyan); flex:0 0 auto; }
+  #tb-search {
+    flex:0 1 520px; margin:0 auto; display:flex; align-items:center; gap:8px;
+    padding:2px 10px; background:var(--bg); border:1px solid var(--line);
+    border-radius:4px; color:var(--dimmer); font:inherit; font-size:11.5px; cursor:pointer;
   }
+  #tb-search:hover { border-color:var(--cyan); color:var(--dim); }
+  #tb-search .grow { flex:1 1 auto; text-align:left; }
+  .kbd {
+    background:var(--panel); border:1px solid var(--line); border-radius:3px;
+    padding:0 4px; color:var(--dim); font-size:10.5px; font-family:var(--ui);
+  }
+  .tb-actions { display:flex; gap:6px; flex:0 0 auto; }
+  .tb-actions button {
+    background:transparent; border:1px solid transparent; border-radius:4px;
+    color:var(--dimmer); font:inherit; font-size:11px; padding:1px 7px; cursor:pointer;
+  }
+  .tb-actions button:hover { color:var(--ink); border-color:var(--line); }
+
   .cols { flex:1 1 auto; display:flex; min-height:0; }
+
+  /* ── 活动栏 ───────────────────────────────────────────── */
+  #activity {
+    flex:0 0 44px; display:flex; flex-direction:column; align-items:center;
+    gap:2px; padding:6px 0; background:var(--panel2);
+    border-right:1px solid var(--line);
+  }
+  #activity button {
+    width:44px; height:38px; display:flex; align-items:center; justify-content:center;
+    background:transparent; border:0; border-left:2px solid transparent;
+    color:var(--dimmer); cursor:pointer; padding:0;
+  }
+  #activity button:hover { color:var(--ink); }
+  #activity button.on { color:var(--cyan); border-left-color:var(--cyan); }
+  #activity svg { width:19px; height:19px; stroke:currentColor; fill:none;
+    stroke-width:1.5; stroke-linecap:round; stroke-linejoin:round; }
+  #activity .ab-gap { flex:1 1 auto; }
+  #activity .ab-help { font:600 13px var(--ui); }
+
+  /* ── 侧边栏 ───────────────────────────────────────────── */
   #nav {
-    width:270px; flex:0 0 270px; border-right:1px solid var(--line);
-    overflow:auto; padding:8px 0 40px;
+    width:var(--nav-w); flex:0 0 var(--nav-w); display:flex; flex-direction:column;
+    background:var(--panel); border-right:1px solid var(--line); min-width:0;
   }
-  #nav .mod { padding:7px 12px 3px; color:var(--cyan); font-size:11px;
-    letter-spacing:.04em; cursor:pointer; user-select:none; }
-  #nav .mod:hover { background:var(--panel); }
-  #nav .mod .n { color:var(--dimmer); }
-  #nav a.f {
-    display:block; padding:2px 12px 2px 24px; color:var(--dim); font-size:11.5px;
-    white-space:nowrap; overflow:hidden; text-overflow:ellipsis; cursor:pointer;
+  #nav.hidden { display:none; }
+  .view-head {
+    flex:0 0 auto; display:flex; align-items:center; gap:6px; padding:7px 10px 5px;
+    font-family:var(--ui); font-size:11px; color:var(--dimmer);
+    letter-spacing:.07em; text-transform:uppercase;
   }
-  #nav a.f:hover { background:var(--panel); color:var(--ink); }
-  #nav a.f.on { background:rgba(34,211,238,.12); color:var(--cyan); }
-  #nav .filters { padding:6px 10px; }
+  .view-head .grow { flex:1 1 auto; }
+  .view-head button {
+    background:transparent; border:0; color:var(--dimmer); cursor:pointer;
+    font:inherit; font-size:13px; line-height:1; padding:0 2px;
+  }
+  .view-head button:hover { color:var(--ink); }
+  .proj-head {
+    flex:0 0 auto; display:flex; align-items:center; gap:5px; padding:3px 10px 6px;
+    font-family:var(--ui); font-size:11.5px; color:var(--ink); font-weight:600;
+    user-select:none;
+  }
+  #nav .filters { flex:0 0 auto; padding:0 8px 6px; }
   #nav input {
-    width:100%; background:var(--panel2); border:1px solid var(--line); border-radius:4px;
-    color:var(--ink); padding:4px 7px; font:inherit; font-size:11.5px;
+    width:100%; background:var(--bg); border:1px solid var(--line); border-radius:4px;
+    color:var(--ink); padding:3px 7px; font:inherit; font-size:11.5px;
   }
+  #nav input:focus { outline:none; border-color:var(--cyan); }
+  #tree { flex:1 1 auto; overflow:auto; padding-bottom:40px; }
+
+  /* 树节点：chevron + 类型图标 + 名称，选中是整行 */
+  .tn {
+    display:flex; align-items:center; gap:5px; height:22px; padding-right:8px;
+    font-size:11.5px; color:var(--dim); cursor:pointer; white-space:nowrap;
+    user-select:none;
+  }
+  .tn:hover { background:rgba(148,163,184,.09); color:var(--ink); }
+  .tn.on { background:rgba(34,211,238,.14); color:var(--cyan); }
+  .tn.cur { outline:1px solid var(--cyan); outline-offset:-1px; }
+  #tree:focus { outline:none; }
+  .tn .tw { flex:0 0 14px; text-align:center; color:var(--dimmer); font-size:9px; }
+  .tn .tw.blank { visibility:hidden; }
+  .tn .ico {
+    flex:0 0 15px; text-align:center; font:600 9px/15px var(--ui);
+    border-radius:2px; letter-spacing:-.02em;
+  }
+  .tn .lbl { flex:1 1 auto; overflow:hidden; text-overflow:ellipsis; }
+  .tn .badge { flex:0 0 auto; color:var(--dimmer); font-size:10px; }
+  .ico.dir { color:var(--amber); }
+  .ico.c   { color:#7dd3fc; } .ico.h { color:#a78bfa; }
+  .ico.s   { color:#fca5a5; } .ico.py{ color:#86efac; }
+  .ico.md  { color:#94a3b8; } .ico.gen { color:var(--dimmer); }
+  .tab .ico { flex:0 0 auto; font:600 9px/14px var(--ui); }
+
+  /* ── 底部状态栏（见下） ── */
+
+  /* ── 分区之间的拖拽条 ─────────────────────────────────── */
+  .vsplit { flex:0 0 5px; cursor:col-resize; background:transparent; }
+  .vsplit:hover, .vsplit.dragging { background:var(--cyan); opacity:.45; }
+  body.resizing { cursor:col-resize; user-select:none; }
+
+  /* ── 编辑区 ───────────────────────────────────────────── */
   #center { flex:1 1 auto; min-width:0; display:flex; flex-direction:column; }
-  #codepath { padding:6px 14px; border-bottom:1px solid var(--line); color:var(--dim);
-    font-size:11.5px; flex:0 0 auto; display:flex; gap:12px; align-items:baseline; }
-  #codepath .nav-btns { margin-left:auto; display:flex; gap:6px; }
-  #codepath button {
-    background:var(--panel2); border:1px solid var(--line); border-radius:4px;
-    color:var(--dim); font:inherit; font-size:11px; padding:1px 7px; cursor:pointer;
+
+  #tabs {
+    flex:0 0 auto; display:flex; align-items:stretch; height:34px;
+    background:var(--panel); border-bottom:1px solid var(--line);
   }
-  #codepath button:hover:not(:disabled) { color:var(--ink); border-color:var(--cyan); }
-  #codepath button:disabled { opacity:.35; cursor:default; }
+  #tab-list { flex:1 1 auto; display:flex; align-items:stretch; overflow-x:auto;
+    overflow-y:hidden; scrollbar-width:none; min-width:0; }
+  #tab-list::-webkit-scrollbar { height:0; }
+  .tab {
+    display:flex; align-items:center; gap:6px; padding:0 9px; flex:0 0 auto;
+    max-width:210px; border-right:1px solid var(--line); background:var(--panel);
+    color:var(--dimmer); font:11.5px var(--ui); cursor:pointer; white-space:nowrap;
+    border-top:1px solid transparent;
+  }
+  .tab:hover { color:var(--ink); }
+  .tab.on {
+    background:var(--bg); color:var(--ink); border-top-color:var(--cyan);
+  }
+  /* 预览标签：VS Code 用斜体表示"尚未固定，会被下一个预览替换掉" */
+  .tab.preview .lbl { font-style:italic; }
+  .tab .lbl { overflow:hidden; text-overflow:ellipsis; }
+  .tab .x {
+    flex:0 0 auto; width:15px; height:15px; line-height:14px; text-align:center;
+    border-radius:3px; color:var(--dimmer); font-size:12px;
+  }
+  .tab .x:hover { background:rgba(148,163,184,.2); color:var(--ink); }
+  .tab.on .x { color:var(--dim); }
+  #tabs .tab-actions {
+    flex:0 0 auto; margin-left:auto; position:sticky; right:0; display:flex;
+    align-items:center; gap:4px; padding:0 8px; background:var(--panel);
+    border-left:1px solid var(--line);
+  }
+  #tabs .tab-actions button {
+    flex:0 0 auto; white-space:nowrap; background:transparent;
+    border:1px solid transparent; border-radius:4px;
+    color:var(--dimmer); font:11px var(--ui); padding:2px 8px; cursor:pointer;
+  }
+  #tabs .tab-actions button:hover { color:var(--ink); border-color:var(--line); }
+  #tabs .tab-actions button.on { color:var(--cyan); border-color:var(--cyan); }
+  #tabs .tab-actions select {
+    flex:0 1 auto; min-width:0; background:var(--bg); border:1px solid var(--line);
+    border-radius:4px; color:var(--dim); font:11px var(--ui); padding:2px 4px;
+    max-width:230px;
+  }
+
+  #crumbs {
+    flex:0 0 auto; display:flex; align-items:center; gap:2px; padding:3px 10px;
+    font:11px var(--ui); color:var(--dimmer); border-bottom:1px solid var(--line);
+    white-space:nowrap; overflow:hidden; min-height:23px;
+  }
+  .crumb { color:var(--dim); cursor:pointer; padding:1px 3px; border-radius:3px; }
+  .crumb:hover { color:var(--ink); background:rgba(148,163,184,.12); }
+  .crumb.last { color:var(--ink); cursor:default; }
+  .crumb.last:hover { background:transparent; }
+  .crumbs-sep { color:#334155; }
+
   #code { flex:1 1 auto; overflow:auto; padding:8px 0 60px; }
   #code.hidden { display:none; }
+
   /* ── CFG 视图 ─────────────────────────────────────────── */
   #cfgview { flex:1 1 auto; display:none; position:relative; overflow:hidden;
     background:var(--panel2); background-image:
@@ -82,12 +214,7 @@
   #cfg-note { position:absolute; left:12px; top:10px; color:var(--dimmer);
     font-size:10.5px; background:rgba(11,18,32,.85); border:1px solid var(--line);
     border-radius:4px; padding:4px 8px; }
-  #funcbar { display:flex; gap:6px; align-items:center; margin-left:auto; }
-  #funcbar select {
-    background:var(--panel2); border:1px solid var(--line); border-radius:4px;
-    color:var(--dim); font:inherit; font-size:11px; padding:1px 4px; max-width:280px;
-  }
-  #funcbar button.on { color:var(--cyan); border-color:var(--cyan); }
+
   .ln { display:flex; }
   .ln:hover { background:rgba(30,41,59,.5); }
   .ln .no {
@@ -109,11 +236,15 @@
   .n  { color:#fbbf24; }   /* number */
   .pp { color:#fb7185; }   /* preprocessor */
   mark.hit { background:rgba(251,191,36,.35); color:inherit; border-radius:2px; }
+
+  /* ── 详情栏 ───────────────────────────────────────────── */
   #side {
-    width:420px; flex:0 0 420px; border-left:1px solid var(--line);
-    overflow:auto; padding:10px 12px 40px;
+    width:var(--side-w); flex:0 0 var(--side-w); overflow:auto;
+    padding:10px 12px 40px; background:var(--panel); border-left:1px solid var(--line);
+    min-width:0;
   }
-  #side h3 { margin:0 0 6px; font-size:11px; color:var(--cyan);
+  #side.hidden { display:none; }
+  #side h3 { margin:0 0 6px; font:11px var(--ui); color:var(--cyan);
     letter-spacing:.06em; text-transform:uppercase; }
   #side .grp { margin-bottom:14px; }
   .row {
@@ -121,14 +252,14 @@
     font-size:11.5px; cursor:pointer; white-space:nowrap; overflow:hidden;
     text-overflow:ellipsis; border-left:2px solid transparent;
   }
-  .row:hover { background:var(--panel); color:var(--ink); }
+  .row:hover { background:var(--bg); color:var(--ink); }
   .row .p { color:var(--dimmer); }
   .row.in  { border-left-color:var(--rose); }
   .row.out { border-left-color:var(--emerald); }
   .row.def { border-left-color:var(--violet); }
   .empty { color:var(--dimmer); font-size:11px; padding:2px 7px; }
   #reffilter {
-    width:100%; box-sizing:border-box; background:var(--panel2); border:1px solid var(--line);
+    width:100%; box-sizing:border-box; background:var(--bg); border:1px solid var(--line);
     border-radius:4px; color:var(--ink); font:inherit; font-size:11px; padding:3px 6px;
     margin:4px 0 6px;
   }
@@ -150,9 +281,22 @@
     color:#94a3b8; font-size:10.5px; flex:1 1 auto; min-width:0;
     overflow:hidden; text-overflow:ellipsis; white-space:nowrap;
   }
-  #graph { width:100%; background:var(--panel2); border:1px solid var(--line);
-    border-radius:8px; margin-top:2px; }
-  #status { color:var(--dimmer); font-size:11px; padding:4px 7px; }
+
+  /* ── 底部状态栏 ───────────────────────────────────────── */
+  #statusbar {
+    flex:0 0 22px; display:flex; align-items:center; gap:14px; padding:0 10px;
+    background:var(--panel2); border-top:1px solid var(--line);
+    font:11px var(--ui); color:var(--dim); user-select:none; white-space:nowrap;
+    overflow:hidden;
+  }
+  #statusbar .grow { flex:1 1 auto; }
+  #statusbar .sb-item { display:flex; align-items:center; gap:4px; flex:0 0 auto; }
+  #statusbar .sb-sym { color:var(--cyan); overflow:hidden; text-overflow:ellipsis;
+    max-width:44ch; }
+  #statusbar .sb-dim { color:var(--dimmer); }
+  #statusbar .sb-warn { color:var(--amber); }
+  #statusbar .sb-click { cursor:pointer; border-radius:3px; padding:0 3px; }
+  #statusbar .sb-click:hover { background:rgba(148,163,184,.16); color:var(--ink); }
 
   /* ── 命令面板 ─────────────────────────────────────────── */
   #palette {
@@ -169,12 +313,13 @@
   #pal-head { display:flex; align-items:center; gap:8px; padding:8px 10px;
     border-bottom:1px solid var(--line); }
   #pal-kind { color:var(--cyan); font-size:11px; flex:0 0 auto;
-    border:1px solid var(--line); border-radius:4px; padding:1px 6px; }
+    border:1px solid var(--line); border-radius:4px; padding:1px 6px;
+    font-family:var(--ui); }
   #pal-input {
     flex:1 1 auto; background:transparent; border:0; outline:0;
     color:var(--ink); font:inherit; font-size:13px; padding:2px 0;
   }
-  #pal-hint { color:var(--dimmer); font-size:11px; flex:0 0 auto; }
+  #pal-hint { color:var(--dimmer); font-size:11px; flex:0 0 auto; font-family:var(--ui); }
   #pal-list { overflow:auto; padding:4px 0 6px; }
   .pi { display:flex; gap:9px; align-items:baseline; padding:4px 12px; cursor:pointer;
         white-space:nowrap; overflow:hidden; }
@@ -183,42 +328,71 @@
   .pi .main { flex:1 1 auto; overflow:hidden; text-overflow:ellipsis; }
   .pi .sub { color:var(--dimmer); font-size:11px; flex:0 0 auto; }
   #pal-foot { border-top:1px solid var(--line); padding:5px 10px;
-    color:var(--dimmer); font-size:10.5px; display:flex; gap:14px; }
+    color:var(--dimmer); font-size:10.5px; display:flex; gap:14px;
+    font-family:var(--ui); }
 </style>
 </head>
 <body>
 
-<header>
-  <b>Zero 代码浏览器</b>
-  <span class="hint">
-    <kbd>Ctrl</kbd>+<kbd>P</kbd> 文件 ·
-    <kbd>Ctrl</kbd>+<kbd>T</kbd> 符号 ·
-    <kbd>Ctrl</kbd>+<kbd>Shift</kbd>+<kbd>F</kbd> 全文 ·
-    <kbd>Ctrl</kbd>+<kbd>Alt</kbd>+<kbd>←</kbd>/<kbd>→</kbd> 历史 ·
-    代码内：<kbd>Ctrl</kbd>+<kbd>点击</kbd>跳转，单击看来源与去路
+<div id="titlebar">
+  <span class="tb-name">Zero</span>
+  <button id="tb-search" title="快速打开（Ctrl+P / Ctrl+T / Ctrl+Shift+F）">
+    <span class="grow">搜索文件或符号</span>
+    <span class="kbd">Ctrl</span><span class="kbd">P</span>
+  </button>
+  <span class="tb-actions">
+    <button id="tb-nav" title="收起 / 展开侧边栏（Ctrl+B）">侧栏</button>
+    <button id="tb-detail" title="收起 / 展开详情栏">详情</button>
+    <button id="tb-help" title="快捷键与用法">?</button>
   </span>
-</header>
+</div>
 
 <div class="cols">
+
+  <!-- 活动栏：只有一个视图是资源管理器；搜索和符号在 VS Code 里也各占一个视图，
+       这里先接命令面板（浮层），之后再搬进来。 -->
+  <div id="activity">
+    <button class="ab on" data-ab="files" title="资源管理器（Ctrl+B）">
+      <svg viewBox="0 0 24 24"><path d="M14 3H7a1 1 0 0 0-1 1v16a1 1 0 0 0 1 1h10a1 1 0 0 0 1-1V7z"/><path d="M14 3v4h4"/></svg>
+    </button>
+    <button class="ab" data-ab="search" title="全文搜索（Ctrl+Shift+F）">
+      <svg viewBox="0 0 24 24"><circle cx="11" cy="11" r="6"/><path d="M20.5 20.5 16 16"/></svg>
+    </button>
+    <button class="ab" data-ab="symbols" title="全局符号（Ctrl+T）">
+      <svg viewBox="0 0 24 24"><path d="M9.5 4H8.4A2.4 2.4 0 0 0 6 6.4v2.8A2.4 2.4 0 0 1 3.6 11.6 2.4 2.4 0 0 1 6 14v2.8A2.4 2.4 0 0 0 8.4 19.2H9.5"/><path d="M14.5 4h1.1A2.4 2.4 0 0 1 18 6.4v2.8a2.4 2.4 0 0 0 2.4 2.4A2.4 2.4 0 0 0 18 14v2.8a2.4 2.4 0 0 1-2.4 2.4h-1.1"/></svg>
+    </button>
+    <div class="ab-gap"></div>
+    <button class="ab ab-help" id="ab-help" title="快捷键与用法">?</button>
+  </div>
+
+  <!-- 侧边栏 -->
   <nav id="nav">
-    <div class="filters"><input id="filter" placeholder="过滤文件 / 模块…"></div>
+    <div class="view-head">
+      <span class="grow" id="view-title">资源管理器</span>
+      <button id="nav-collapse" title="收起侧边栏（Ctrl+B）">«</button>
+    </div>
+    <div class="proj-head"><span id="proj-root">zero</span></div>
+    <div class="filters">
+      <input id="filter" placeholder="按名称过滤…" autocomplete="off" spellcheck="false">
+    </div>
     <div id="tree"></div>
   </nav>
 
+  <div class="vsplit" id="vs-left" title="拖动调整宽度 · 双击恢复默认"></div>
+
+  <!-- 编辑区 -->
   <div id="center">
-    <div id="codepath">
-      <span id="curpath">未选择文件</span>
-      <span class="p" id="curmeta"></span>
-      <span class="funcbar" id="funcbar">
+    <div id="tabs">
+      <div id="tab-list"></div>
+      <div class="tab-actions">
         <select id="funcsel" title="选择要查看控制流的函数"></select>
         <button id="btn-code" class="on">代码</button>
         <button id="btn-cfg">控制流</button>
-      </span>
-      <span class="nav-btns">
-        <button id="btn-back" title="后退 (Ctrl+Alt+←)" disabled>←</button>
-        <button id="btn-fwd" title="前进 (Ctrl+Alt+→)" disabled>→</button>
-      </span>
+        <button id="btn-back" title="后退（Ctrl+Alt+←）" disabled>←</button>
+        <button id="btn-fwd" title="前进（Ctrl+Alt+→）" disabled>→</button>
+      </div>
     </div>
+    <div id="crumbs"></div>
     <div id="code"></div>
     <div id="cfgview">
       <div id="cfg-note"></div>
@@ -231,11 +405,21 @@
     </div>
   </div>
 
+  <div class="vsplit" id="vs-right" title="拖动调整宽度 · 双击恢复默认"></div>
+
+  <!-- 详情栏 -->
   <aside id="side">
-    <div id="status">选择一个文件，然后点击代码里的符号。</div>
-    <svg id="graph" viewBox="0 0 400 0" height="0"></svg>
     <div id="panels"></div>
   </aside>
+</div>
+
+<!-- 状态栏：左边是"当前在做什么"，右边是"位置在哪"，和 VS Code 的分工一致 -->
+<div id="statusbar">
+  <span class="sb-item sb-sym" id="sb-sym">打开一个文件，单击代码里的符号看它的来源与去路</span>
+  <span class="grow"></span>
+  <span class="sb-item sb-dim sb-click" id="sb-path" title="点击复制完整路径"></span>
+  <span class="sb-item" id="sb-pos"></span>
+  <span class="sb-item sb-dim" id="sb-lang"></span>
 </div>
 
 <div id="palette">
@@ -279,42 +463,158 @@ function makeJumpable(el) {
   el.addEventListener("mouseleave", () => { if (HOVER === el) { HOVER = null; refreshHint(); } });
 }
 
-// ── 模块导航树 ────────────────────────────────────────────
+// ── 资源管理器 ───────────────────────────────────────────
+// 后端 /api/tree 给的是"模块 → 文件"的扁平列表，而模块名是按路径前两段聚合的，
+// 于是 src/kernel 会吞掉下面所有子目录（object/ capability/ time/ …）。
+// 这里丢掉那层伪模块，按完整路径重新组装成真目录树。
+let ALL_FILES = [];          // 仓库内全部可浏览文件（仓库相对路径）
+let EXPANDED = new Set();    // 已展开的目录路径
+let TSELECT = null;          // 树里选中的路径（也当键盘游标用）
+let TROWS = [];              // 当前渲染出的可见行，键盘导航按它走
+
 async function loadTree() {
-  TREE = await (await fetch("/api/tree")).json();
+  const data = await (await fetch("/api/tree")).json();
+  for (const m of data) for (const f of m.files) ALL_FILES.push(f.path);
+  ALL_FILES.sort();
+  // 顶层目录默认展开，其余折叠 —— 打开文件夹时的默认样子
+  for (const path of ALL_FILES) EXPANDED.add(path.split("/")[0]);
   renderTree("");
   $("#filter").addEventListener("input", (e) => renderTree(e.target.value.trim()));
+  buildTreeKeyNav();
+}
+
+const FILE_TEXT = { c:"C", h:"H", s:"S", py:"Py", md:"M", sh:"$",
+                    toml:"T", json:"{}", ld:"L", txt:"T", yml:"Y", yaml:"Y" };
+function fileIcon(name) {
+  const ext = name.split(".").pop().toLowerCase();
+  const cls = { c:"c", h:"h", s:"s", py:"py", md:"md" }[ext] || "gen";
+  return { cls, text: FILE_TEXT[ext] || "·" };
 }
 
 function renderTree(q) {
+  const needle = (q || "").trim();
+  const files = needle ? ALL_FILES.filter((p) => matchPath(needle, p) !== null) : ALL_FILES;
   const host = $("#tree");
   host.innerHTML = "";
-  let shown = 0;
-  for (const m of TREE) {
-    const files = q ? m.files.filter(f => matchPath(q, f.path) !== null) : m.files;
-    if (!files.length) continue;
-    shown += files.length;
-    const h = document.createElement("div");
-    h.className = "mod";
-    h.innerHTML = `${m.module} <span class="n">${files.length}</span>`;
-    h.addEventListener("click", () => {
-      const sec = h.nextElementSibling;
-      sec.style.display = sec.style.display === "none" ? "" : "none";
-    });
-    host.appendChild(h);
-    const sec = document.createElement("div");
-    for (const f of files) {
-      const a = document.createElement("a");
-      a.className = "f";
-      a.textContent = f.path.split("/").pop();
-      a.title = f.path;
-      a.dataset.path = f.path;
-      a.addEventListener("click", () => openFile(f.path));
-      sec.appendChild(a);
+  TROWS = [];
+  if (!files.length) { host.innerHTML = '<div class="empty">没有匹配的文件</div>'; return; }
+
+  // 只用命中文件重建子树，路径上每一级都保留（目录本身不参与匹配）
+  const root = { dirs: new Map(), files: [] };
+  for (const path of files) {
+    const parts = path.split("/");
+    let node = root;
+    for (let i = 0; i < parts.length - 1; i++) {
+      if (!node.dirs.has(parts[i])) {
+        node.dirs.set(parts[i], { name: parts[i], path: parts.slice(0, i + 1).join("/"),
+                                  dirs: new Map(), files: [] });
+      }
+      node = node.dirs.get(parts[i]);
     }
-    host.appendChild(sec);
+    node.files.push({ name: parts[parts.length - 1], path });
   }
-  if (!shown) host.innerHTML = '<div class="empty">没有匹配的文件</div>';
+
+  const emit = (node, depth) => {
+    const dirs = [...node.dirs.values()].sort((a, b) => a.name.localeCompare(b.name));
+    for (const d of dirs) {
+      // 过滤时全部展开（路径已经短了），否则看展开状态
+      const open = needle ? true : EXPANDED.has(d.path);
+      host.appendChild(mkRow(d, depth, "dir", open));
+      if (open) emit(d, depth + 1);
+    }
+    for (const f of node.files.sort((a, b) => a.name.localeCompare(b.name))) {
+      host.appendChild(mkRow(f, depth, "file", false));
+    }
+  };
+  emit(root, 0);
+
+  const at = TROWS.findIndex((el) => el.dataset.path === TSELECT);
+  if (at >= 0) markCursor(at, false);
+}
+
+function mkRow(node, depth, kind, open) {
+  const el = document.createElement("div");
+  el.className = "tn" + (node.path === TSELECT ? " on" : "");
+  el.style.paddingLeft = (6 + depth * 13) + "px";
+  el.dataset.path = node.path;
+  el.dataset.kind = kind;
+  el.title = node.path;
+  if (kind === "dir") {
+    // 目录只有 chevron，没有类型图标 —— 和资源管理器一致
+    el.innerHTML = `<span class="tw">${open ? "▾" : "▸"}</span>` +
+                   `<span class="ico"></span><span class="lbl">${esc(node.name)}</span>`;
+    el.addEventListener("click", () => toggleDir(node.path));
+  } else {
+    const ic = fileIcon(node.name);
+    el.innerHTML = `<span class="tw blank">·</span>` +
+                   `<span class="ico ${ic.cls}">${esc(ic.text)}</span>` +
+                   `<span class="lbl">${esc(node.name)}</span>`;
+    el.addEventListener("click", () => openFile(node.path, { preview: true }));
+  }
+  TROWS.push(el);
+  return el;
+}
+
+function toggleDir(path) {
+  if (EXPANDED.has(path)) EXPANDED.delete(path); else EXPANDED.add(path);
+  TSELECT = path;
+  renderTree($("#filter").value.trim());
+}
+
+// 面包屑点目录段时用：把路径上每一级都展开并滚过去
+function revealDir(dirPath) {
+  const parts = dirPath.split("/");
+  for (let i = 1; i <= parts.length; i++) EXPANDED.add(parts.slice(0, i).join("/"));
+  if ($("#filter").value) { $("#filter").value = ""; }
+  TSELECT = dirPath;
+  renderTree("");
+  const el = TROWS.find((e) => e.dataset.path === dirPath);
+  if (el) el.scrollIntoView({ block: "center" });
+  $("#tree").focus();
+}
+
+// 树的键盘导航：↑↓ 移动、→ 展开、← 折叠、Enter 打开（对齐资源管理器）
+function markCursor(i, scroll = true) {
+  TROWS.forEach((el) => el.classList.remove("cur"));
+  const el = TROWS[i];
+  if (!el) return;
+  el.classList.add("cur");
+  if (scroll) el.scrollIntoView({ block: "nearest" });
+}
+
+function buildTreeKeyNav() {
+  const host = $("#tree");
+  host.tabIndex = 0;
+  host.addEventListener("keydown", (e) => {
+    if (!TROWS.length) return;
+    let i = TROWS.indexOf(TROWS.find((el) => el.classList.contains("cur")));
+    if (e.key === "ArrowDown") { i = Math.min(TROWS.length - 1, i + 1); }
+    else if (e.key === "ArrowUp") { i = Math.max(0, i - 1); }
+    else if (e.key === "Enter") {
+      const el = TROWS[i];
+      if (el) el.click();
+      e.preventDefault(); return;
+    }
+    else if (e.key === "ArrowRight" || e.key === "ArrowLeft") {
+      const el = TROWS[i];
+      if (el && el.dataset.kind === "dir") {
+        const path = el.dataset.path;
+        const open = EXPANDED.has(path);
+        if (e.key === "ArrowRight" && !open) toggleDir(path);
+        else if (e.key === "ArrowLeft" && open) toggleDir(path);
+        else if (e.key === "ArrowLeft") {
+          const parent = path.split("/").slice(0, -1).join("/");
+          const pi = TROWS.findIndex((x) => x.dataset.path === parent);
+          if (pi >= 0) { TSELECT = parent; markCursor(pi); }
+        }
+      }
+      e.preventDefault(); return;
+    }
+    else return;
+    e.preventDefault();
+    const el = TROWS[i];
+    if (el) { TSELECT = el.dataset.path; markCursor(i); }
+  });
 }
 
 // ── 模糊匹配（子序列 + 连续/词边界加权） ──────────────────
@@ -337,6 +637,119 @@ function matchPath(needle, hay) {
   score -= Math.floor(h.length / 8);
   score -= Math.floor((hay.length - hay.split("/").pop().length) / 6);
   return score;
+}
+
+// ── 标签页 ───────────────────────────────────────────────
+// 对齐编辑器惯例：点开的文件先占一个"预览"标签（斜体），下一个预览会替换它；
+// 点它或双击才固定。跳转历史不新建标签，只切活动标签 —— 否则读一个函数就会
+// 堆出十几个标签。
+const TAB_MAX = 8;
+const TABS = [];              // [{path, pinned}]
+let TAB = -1;                 // 活动标签下标
+
+function openTab(path, pin) {
+  let i = TABS.findIndex((t) => t.path === path);
+  if (i < 0) {
+    if (!pin) {
+      const pv = TABS.findIndex((t) => !t.pinned);       // 预览位可以复用
+      if (pv >= 0) { TABS[pv] = { path, pinned: false }; i = pv; }
+    }
+    if (i < 0) { TABS.push({ path, pinned: !!pin }); i = TABS.length - 1; }
+    while (TABS.length > TAB_MAX) {                      // 先挤最旧的预览，没有就挤最早的
+      const pv = TABS.findIndex((t, k) => !t.pinned && k !== i);
+      const kill = pv >= 0 ? pv : (i === 0 ? 1 : 0);
+      if (kill === i) break;
+      TABS.splice(kill, 1);
+      if (kill < i) i--;
+    }
+  }
+  TAB = i;
+  renderTabs();
+}
+
+function closeTab(i) {
+  if (i < 0 || i >= TABS.length) return;
+  const wasActive = i === TAB;
+  TABS.splice(i, 1);
+  if (!TABS.length) { TAB = -1; renderTabs(); return; }
+  if (wasActive) {
+    TAB = Math.min(i, TABS.length - 1);
+    openFile(TABS[TAB].path, { noHistory: true, keepTab: true });
+  } else {
+    if (i < TAB) TAB--;
+    renderTabs();
+  }
+}
+
+function renderTabs() {
+  const host = $("#tab-list");
+  host.innerHTML = "";
+  TABS.forEach((t, i) => {
+    const name = t.path.split("/").pop();
+    const ic = fileIcon(name);
+    const el = document.createElement("div");
+    el.className = "tab" + (i === TAB ? " on" : "") + (t.pinned ? "" : " preview");
+    el.title = t.path + (t.pinned ? "" : "　（预览：再打开别处会被替换，点它或双击即固定）");
+    el.innerHTML = `<span class="ico ${ic.cls}">${esc(ic.text)}</span>` +
+                   `<span class="lbl">${esc(name)}</span>` +
+                   `<span class="x" title="关闭（Ctrl+W）">✕</span>`;
+    el.addEventListener("click", async (e) => {
+      if (e.target.classList.contains("x")) { closeTab(i); return; }
+      if (!t.pinned) { t.pinned = true; renderTabs(); }
+      if (i !== TAB) await openFile(t.path, { noHistory: true, keepTab: true, tabIndex: i });
+    });
+    el.addEventListener("dblclick", () => { t.pinned = true; renderTabs(); });
+    host.appendChild(el);
+  });
+  // 活动标签滚进视野
+  const on = host.children[TAB];
+  if (on) on.scrollIntoView({ block: "nearest", inline: "nearest" });
+}
+
+// ── 面包屑 ───────────────────────────────────────────────
+// 标签条下面那行，点目录段就在资源管理器里定位过去（编辑器惯例）
+function renderCrumbs(path) {
+  const host = $("#crumbs");
+  host.innerHTML = "";
+  if (!path) return;
+  const parts = path.split("/");
+  parts.forEach((seg, i) => {
+    if (i) {
+      const sep = document.createElement("span");
+      sep.className = "crumbs-sep";
+      sep.textContent = "›";
+      host.appendChild(sep);
+    }
+    const last = i === parts.length - 1;
+    const c = document.createElement("span");
+    c.className = "crumb" + (last ? " last" : "");
+    c.textContent = seg;
+    if (!last) {
+      c.title = "在资源管理器中定位";
+      c.addEventListener("click", () => revealDir(parts.slice(0, i + 1).join("/")));
+    }
+    host.appendChild(c);
+  });
+  host.scrollLeft = host.scrollWidth;
+}
+
+// ── 状态栏 ───────────────────────────────────────────────
+// 左边是"当前在做什么"，右边是"位置在哪" —— 和 VS Code 的分工一致
+function setStatus(text, cls) {
+  const el = $("#sb-sym");
+  el.textContent = text || "";
+  el.className = "sb-item sb-sym" + (cls ? " " + cls : "");
+}
+
+function setFileInfo(path, lines) {
+  $("#sb-path").textContent = path ? path + (lines ? ` · ${lines} 行` : "") : "";
+  const ext = path ? path.split(".").pop().toLowerCase() : "";
+  $("#sb-lang").textContent = { c:"C", h:"C 头文件", s:"汇编", py:"Python",
+                                md:"Markdown", sh:"Shell", toml:"TOML" }[ext] || "";
+}
+
+function setPos(line, col) {
+  $("#sb-pos").textContent = line ? `行 ${line}, 列 ${col}` : "";
 }
 
 // ── 跳转历史 ─────────────────────────────────────────────
@@ -378,18 +791,33 @@ $("#btn-fwd").addEventListener("click", () => histGo(1));
 // ── 代码渲染 ─────────────────────────────────────────────
 async function openFile(path, opts = {}) {
   const data = await (await fetch("/api/file?path=" + encodeURIComponent(path))).json();
-  if (data.error) { $("#status").textContent = "打开失败: " + data.error; return; }
+  if (data.error) { setStatus("打开失败: " + data.error, "sb-warn"); return; }
   CUR = path;
   CUR_LINES = data.text.split("\n");
   INCLUDES = data.includes || {};
   HOVER = null;
-  document.querySelectorAll("#nav a.f").forEach(a => a.classList.toggle("on", a.dataset.path === path));
-  $("#curpath").textContent = path;
-  $("#curmeta").textContent = data.lines + " 行";
+
+  // 标签：默认占预览位（会被下一个预览替换）；opts.tabIndex 表示"已经在某个标签上了"
+  if (opts.tabIndex !== undefined) { TAB = opts.tabIndex; renderTabs(); }
+  else if (!opts.keepTab) openTab(path, !!opts.pin);
+
+  document.title = path.split("/").pop() + " — Zero";
+  TSELECT = path;
+  renderCrumbs(path);
   renderCode();
   showCode();
+  syncTreeSelection();
   refreshFunctionList(path);
+  setFileInfo(path, data.lines);
+  setPos(1, 1);
   if (!opts.noHistory && !opts.line) pushHistory(path, 1, 1);
+}
+
+// 只改树的选中态，不重画整棵树（否则会丢掉滚动位置）
+function syncTreeSelection() {
+  document.querySelectorAll("#tree .tn").forEach((el) => {
+    el.classList.toggle("on", el.dataset.path === CUR);
+  });
 }
 
 const KW = new Set(("if else for while do switch case default break continue return goto sizeof "
@@ -501,12 +929,12 @@ function renderCode() {
 async function trace(name, line, col, el) {
   if (SEL) SEL.classList.remove("sel");
   SEL = el; el.classList.add("sel");
-  $("#status").textContent = `查询 ${name} …（clangd 首次索引可能稍慢）`;
+  setStatus(`查询 ${name} …（clangd 首次索引可能稍慢）`);
   const url = `/api/trace?path=${encodeURIComponent(CUR)}&line=${line}&col=${col}`;
   let d;
   try { d = await (await fetch(url)).json(); }
-  catch (e) { $("#status").textContent = "查询失败: " + e; return; }
-  if (d.error) { $("#status").textContent = "查询失败: " + d.error; return; }
+  catch (e) { setStatus("查询失败: " + e, "sb-warn"); return; }
+  if (d.error) { setStatus("查询失败: " + d.error, "sb-warn"); return; }
   renderTrace(d, line, col);
 }
 
@@ -598,15 +1026,15 @@ function renderTrace(d, line, col) {
   // 只有真的什么都没找到才说"未识别" —— 之前只要 clangd 没回名字就报未识别，
   // 而 kobject_t 这类类型名明明有 161 个引用，状态栏和面板自相矛盾
   if (d.symbol.raw) {
-    $("#status").textContent = `符号: ${d.symbol.raw}`;
+    setStatus("符号: " + d.symbol.raw);
   } else if (total) {
-    $("#status").textContent = `符号: （clangd 未给出名字）· ${total} 个位置`;
+    setStatus(`符号: （clangd 未给出名字）· ${total} 个位置`);
   } else {
-    $("#status").textContent = "未识别出符号（可能不是函数名）";
+    setStatus("未识别出符号（可能不是函数名）");
   }
   // 索引没建好时只能给出头文件里的声明，明确说出来，免得被当成"找不到真实定义"
   if (d.index_ready === false && !d.definition.some(x => x.is_definition)) {
-    $("#status").textContent += "　·　clangd 索引仍在建立，此时可能只显示声明（稍后重试即可）";
+    setStatus($("#sb-sym").textContent + "　·　clangd 索引仍在建立，此时可能只显示声明（稍后重试即可）");
   }
   const groups = [
     ["来源 · 谁调用它", d.incoming, "in", (x) => `${x.name}  <span class="p">${short(x.path)}:${x.line}</span>`],
@@ -638,14 +1066,13 @@ function renderTrace(d, line, col) {
     host.appendChild(g);
   }
   host.appendChild(renderRefGroup(d.references));
-  drawGraph(d, line, col);
 }
 
 function short(p) { return p ? p.split("/").slice(-2).join("/") : "?"; }
 
 async function gotoDef(line, col) {
   const d = await (await fetch(`/api/trace?path=${encodeURIComponent(CUR)}&line=${line}&col=${col}`)).json();
-  if (d.error || !d.definition.length) { $("#status").textContent = "没有找到定义"; return; }
+  if (d.error || !d.definition.length) { setStatus("没有找到定义"); return; }
   const t = d.definition[0];
   if (t.path !== CUR) await openFile(t.path);
   pushHistory(t.path, t.line, t.col);
@@ -655,54 +1082,13 @@ async function gotoDef(line, col) {
 function focusLine(line, col) {
   const row = document.querySelectorAll("#code .ln")[line - 1];
   if (!row) return;
+  setPos(line, col || 1);
   row.scrollIntoView({ block: "center" });
   row.style.background = "rgba(34,211,238,.16)";
   setTimeout(() => { row.style.background = ""; }, 1400);
 }
 
-// ── 图：当前符号 ↔ 来源 / 去路 ────────────────────────────
-function drawGraph(d, line, col) {
-  const inc = d.incoming.slice(0, 5), out = d.outgoing.slice(0, 5);
-  const H = 60 + Math.max(inc.length, out.length, 1) * 30;
-  const svg = $("#graph");
-  svg.setAttribute("viewBox", `0 0 400 ${H}`);
-  svg.setAttribute("height", H);
 
-  const box = (x, y, w, h, label, sub, color, op) =>
-    `<rect x="${x}" y="${y}" width="${w}" height="${h}" rx="6" fill="#0f172a"/>` +
-    `<rect x="${x}" y="${y}" width="${w}" height="${h}" rx="6" fill="rgba(76,29,149,${op})" stroke="${color}" stroke-width="1.4"/>` +
-    `<text x="${x + 10}" y="${y + 17}" fill="#e2e8f0" font-size="12">${label}</text>` +
-    (sub ? `<text x="${x + 10}" y="${y + 32}" fill="#64748b" font-size="10.5">${sub}</text>` : "");
-
-  let s = `<defs>
-    <marker id="gi" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="6" markerHeight="6" orient="auto">
-      <path d="M 0 0 L 10 5 L 0 10 z" fill="#fb7185"/></marker>
-    <marker id="go" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="6" markerHeight="6" orient="auto">
-      <path d="M 0 0 L 10 5 L 0 10 z" fill="#34d399"/></marker>
-  </defs>`;
-
-  const cy = H / 2 - 15;
-  const LX = 8, CX = 145, RX = 282;
-  const name = d.symbol.raw || "?";
-  s += box(CX, cy, 110, 30, name.length > 14 ? name.slice(0, 13) + "…" : name, "", "#a78bfa", .42);
-
-  inc.forEach((x, i) => {
-    const y = 8 + i * 30;
-    s += `<path d="M ${LX + 104} ${y + 15} C ${LX + 120} ${y + 15} ${CX - 12} ${cy + 15} ${CX - 2} ${cy + 15}"
-            fill="none" stroke="#fb7185" stroke-width="1.3" marker-end="url(#gi)"/>`;
-    s += box(LX, y, 104, 28, x.name.length > 12 ? x.name.slice(0, 11) + "…" : x.name, short(x.path) + ":" + x.line, "#fb7185", .22);
-  });
-  out.forEach((x, i) => {
-    const y = 8 + i * 30;
-    s += `<path d="M ${CX + 112} ${cy + 15} C ${CX + 128} ${cy + 15} ${RX - 12} ${y + 14} ${RX - 2} ${y + 14}"
-            fill="none" stroke="#34d399" stroke-width="1.3" marker-end="url(#go)"/>`;
-    s += box(RX, y, 110, 28, x.name.length > 12 ? x.name.slice(0, 11) + "…" : x.name, short(x.path) + ":" + x.line, "#34d399", .22);
-  });
-  if (!inc.length) s += `<text x="${LX + 8}" y="${cy + 20}" fill="#475569" font-size="10">无调用者</text>`;
-  if (!out.length) s += `<text x="${RX + 8}" y="${cy + 16}" fill="#475569" font-size="10">无出边</text>`, s += `<text x="${RX + 8}" y="${cy + 29}" fill="#334155" font-size="9">声明处无函数体</text>`;
-
-  svg.innerHTML = s;
-}
 
 // ── 命令面板 ─────────────────────────────────────────────
 // 三种模式共用一套 UI：文件（Ctrl+P）/ 符号（Ctrl+T）/ 全文（Ctrl+Shift+F）
@@ -718,7 +1104,24 @@ const PAL_META = {
   files:   { kind: "文件",   ph: "输入路径片段（模糊匹配，空格分段）" },
   symbols: { kind: "符号",   ph: "输入符号名（clangd workspace/symbol）" },
   search:  { kind: "全文",   ph: "输入文本或正则（以 / 开头表示正则）" },
+  goto:    { kind: "行",     ph: "输入行号并回车" },
+  help:    { kind: "帮助",   ph: "快捷键（Esc 关闭）" },
 };
+
+// 快捷键一览。抄编辑器的做法：藏在一个入口后面，而不是在顶栏糊一整行小字。
+const HELP_ITEMS = [
+  ["Ctrl+P",        "快速打开文件（路径模糊匹配，空格分段）"],
+  ["Ctrl+T",        "全局符号搜索（clangd workspace/symbol）"],
+  ["Ctrl+Shift+F",  "全文搜索（以 / 开头为正则）"],
+  ["Ctrl+Alt+← / →","跳转历史后退 / 前进"],
+  ["Ctrl+B",        "收起 / 展开侧边栏"],
+  ["Ctrl+W",        "关闭当前标签"],
+  ["Ctrl+点击",     "跳转（代码里的符号、#include）"],
+  ["单击符号",      "在详情栏看它的来源与去路"],
+  ["资源管理器",     "↑↓ 移动 · → 展开 · ← 折叠 · Enter 打开"],
+  ["分隔条",        "拖动改宽度 · 双击恢复默认"],
+  ["?",             "本页"],
+];
 
 function palOpen(mode, prefill = "") {
   PAL.mode = mode;
@@ -739,16 +1142,43 @@ function palClose() {
   $("#palette").classList.remove("open");
 }
 
+// quick open 的前缀，和编辑器一致：# 工作区符号、: 跳到行号。
+// 前缀字符留在输入框里，删掉它就自动回到文件模式。
 function palRefresh() {
   if (!PAL.mode) return;
-  if (PAL.mode === "files") {
-    const q = $("#pal-input").value.trim();
-    PAL.items = palFileCandidates(q);
-    palRender();
-  } else {
-    clearTimeout(PAL.timer);
-    PAL.timer = setTimeout(palRemote, 140);   // 输入防抖，避免每个键都打 clangd
+  if (PAL.mode === "help") {
+    PAL.items = HELP_ITEMS.map(([k, v]) => ({ kind: k, main: v }));
+    palRender("");
+    return;
   }
+  const raw = $("#pal-input").value;
+  if (PAL.mode === "files") {
+    if (raw.startsWith("#")) { palSetKind("symbols"); return palRemote(); }
+    if (raw.startsWith(":")) { palSetKind("goto"); return palGoto(raw.slice(1)); }
+    palSetKind("files");
+    PAL.items = palFileCandidates(raw.trim());
+    palRender();
+    return;
+  }
+  clearTimeout(PAL.timer);
+  PAL.timer = setTimeout(palRemote, 140);   // 输入防抖，避免每个键都打 clangd
+}
+
+function palSetKind(mode) {
+  const meta = PAL_META[mode] || PAL_META.files;
+  if ($("#pal-kind").textContent !== meta.kind) {
+    $("#pal-kind").textContent = meta.kind;
+    $("#pal-input").placeholder = meta.ph;
+  }
+}
+
+function palGoto(s) {
+  const n = parseInt(s, 10);
+  PAL.seq++;
+  PAL.items = (CUR && Number.isFinite(n) && n >= 1)
+    ? [{ kind: "行", main: `跳到第 ${n} 行`, sub: short(CUR), path: CUR, line: n, col: 1 }]
+    : [];
+  palRender(CUR ? "" : "先打开一个文件");
 }
 
 function palFileCandidates(q) {
@@ -768,13 +1198,19 @@ function palFileCandidates(q) {
 }
 
 async function palRemote() {
-  if (!PAL.mode || PAL.mode === "files") return;
-  const q = $("#pal-input").value.trim();
+  if (!PAL.mode) return;
+  const raw = $("#pal-input").value;
+  let mode = PAL.mode, q = raw.trim();
+  if (mode === "files") {
+    if (!raw.startsWith("#")) return;        // files 模式由 palFileCandidates 走本地匹配
+    mode = "symbols";
+    q = raw.slice(1).trim();
+  }
   const seq = ++PAL.seq;
   if (q.length < 2) { PAL.items = []; palRender("至少 2 个字符"); return; }
   palRender("查询中…");
   try {
-    if (PAL.mode === "symbols") {
+    if (mode === "symbols") {
       const d = await (await fetch(`/api/symbols?q=${encodeURIComponent(q)}`)).json();
       if (seq !== PAL.seq) return;
       if (d.error) { PAL.items = []; palRender(d.error); return; }
@@ -845,6 +1281,7 @@ function palScrollIntoView() {
 async function palAccept(i = PAL.sel) {
   const it = PAL.items[i];
   if (!it) return;
+  if (!it.path) { palClose(); return; }      // 帮助条目只展示，不跳转
   palClose();
   if (it.path !== CUR) await openFile(it.path);
   pushHistory(it.path, it.line, it.col);
@@ -870,9 +1307,17 @@ document.addEventListener("keydown", (e) => {
   if (mod && (e.key === "T" || e.key === "t")) { e.preventDefault(); palOpen("symbols"); return; }
   if (mod && (e.key === "P" || e.key === "p")) {
     e.preventDefault();
-    // 对齐 VS Code：面板里输入 > 切换；这里用 `Ctrl+P` 后敲 `#` 切符号省一次快捷键
+    // 面板里再敲前缀：`#` 切符号、`:` 跳行号（对齐 VS Code 的 quick open）
     palOpen("files");
     return;
+  }
+  if (mod && (e.key === "B" || e.key === "b")) { e.preventDefault(); toggleNav(); return; }
+  if (mod && (e.key === "W" || e.key === "w")) { e.preventDefault(); closeTab(TAB); return; }
+  if (e.key === "Escape") { palClose(); return; }
+  // `?` 打开快捷键一览 —— 不在输入框里才拦，否则打不了问号
+  const tag = (document.activeElement && document.activeElement.tagName) || "";
+  if (!mod && (e.key === "?" || (e.shiftKey && e.key === "/")) && !PAL.mode && tag !== "INPUT" && tag !== "SELECT") {
+    e.preventDefault(); palOpen("help"); return;
   }
 });
 
@@ -1177,6 +1622,100 @@ document.querySelector("#btn-cfg").addEventListener("click", () => {
 });
 document.querySelector("#funcsel").addEventListener("change", (e) => {
   if (document.querySelector("#cfgview").classList.contains("on")) loadCfg(e.target.value);
+});
+
+// ── 布局：可拖的分隔条 + 可折叠的分区 ─────────────────────
+// 宽度不写死：拖分隔条改宽度、双击回默认值、结果存在 localStorage 里。
+const LAYOUT = {
+  nav:  { cssVar:"--nav-w",  def:262, min:170, max:560, dir:1,
+          split:"#vs-left",  key:"viewer.navW" },
+  side: { cssVar:"--side-w", def:420, min:240, max:720, dir:-1,
+          split:"#vs-right", key:"viewer.sideW" },
+};
+
+(function setupLayout() {
+  const root = document.documentElement;
+  const widthOf = (L) => {
+    const v = parseInt(getComputedStyle(root).getPropertyValue(L.cssVar), 10);
+    return Number.isFinite(v) && v > 0 ? v : L.def;
+  };
+  const apply = (L, w) => {
+    const clamped = Math.round(Math.max(L.min, Math.min(L.max, w)));
+    root.style.setProperty(L.cssVar, clamped + "px");
+    return clamped;
+  };
+
+  for (const L of Object.values(LAYOUT)) {
+    const saved = Number(localStorage.getItem(L.key));
+    if (saved >= L.min && saved <= L.max) root.style.setProperty(L.cssVar, saved + "px");
+  }
+
+  for (const L of Object.values(LAYOUT)) {
+    const bar = $(L.split);
+    let dragging = false, startX = 0, startW = 0;
+    bar.addEventListener("mousedown", (e) => {
+      dragging = true; startX = e.clientX; startW = widthOf(L);
+      bar.classList.add("dragging"); document.body.classList.add("resizing");
+      e.preventDefault();
+    });
+    window.addEventListener("mousemove", (e) => {
+      if (dragging) apply(L, startW + (e.clientX - startX) * L.dir);   // 左栏右拖变宽，右栏左拖变宽
+    });
+    window.addEventListener("mouseup", () => {
+      if (!dragging) return;
+      dragging = false;
+      bar.classList.remove("dragging"); document.body.classList.remove("resizing");
+      localStorage.setItem(L.key, widthOf(L));
+    });
+    bar.addEventListener("dblclick", () => {
+      apply(L, L.def);
+      localStorage.setItem(L.key, L.def);
+    });
+  }
+})();
+
+function toggleNav(force) {
+  const hide = force !== undefined ? force : !$("#nav").classList.contains("hidden");
+  $("#nav").classList.toggle("hidden", hide);
+  $("#vs-left").style.display = hide ? "none" : "";
+}
+
+function toggleSide(force) {
+  const hide = force !== undefined ? force : !$("#side").classList.contains("hidden");
+  $("#side").classList.toggle("hidden", hide);
+  $("#vs-right").style.display = hide ? "none" : "";
+}
+
+// ── 活动栏与顶栏 ─────────────────────────────────────────
+// 只有一个真视图（资源管理器）；搜索与符号按 VS Code 的位置先接命令面板，
+// 之后再把它们做成侧栏视图。
+document.querySelectorAll("#activity .ab[data-ab]").forEach((b) => {
+  b.addEventListener("click", () => {
+    const which = b.dataset.ab;
+    if (which === "files") {
+      toggleNav(false);
+      document.querySelectorAll("#activity .ab").forEach((x) => x.classList.remove("on"));
+      b.classList.add("on");
+    } else if (which === "search") {
+      palOpen("search");
+    } else if (which === "symbols") {
+      palOpen("symbols");
+    }
+  });
+});
+
+$("#nav-collapse").addEventListener("click", () => toggleNav(true));
+$("#tb-nav").addEventListener("click", () => toggleNav());
+$("#tb-detail").addEventListener("click", () => toggleSide());
+$("#tb-search").addEventListener("click", () => palOpen("files"));
+const openHelp = () => palOpen("help");
+$("#tb-help").addEventListener("click", openHelp);
+$("#ab-help").addEventListener("click", openHelp);
+
+$("#sb-path").addEventListener("click", async () => {
+  if (!CUR) return;
+  try { await navigator.clipboard.writeText(CUR); setStatus("已复制 " + CUR); }
+  catch { setStatus("复制失败（浏览器拒绝了剪贴板访问）", "sb-warn"); }
 });
 
 loadTree();
