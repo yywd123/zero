@@ -241,6 +241,13 @@
   没有建模（`acpi_pci_observation_t` 只存 `irq_line`/`irq_pin`，唯一消费者是 `boot_dump.c` 的打印）。
   `src/drv/bus/pci.md:59` 已指出 `_SUN` 应作为另一类实体建模。归属为 `DEV-001`/`DEV-004` 范围，
   不单独立项。
+- **登记：MMIO 资源授权的"已移除 alias"没有发布流程，属 DEV-004 范围**。执行侧与登记侧都已齐备
+  （`paging_direct_map_quarantine_mmio` 与 `physical_resource_registry_publish`），但没有任何流程
+  发布过"已移除 alias 的 MMIO authority"。当前唯一 profile 是 COM2（PIO + IRQ），没有 MMIO 需求，
+  因此不单独接线。
+- **登记：`device_discovery_remove` 零引用，属 DEV-004 范围**。discovery 一族里只有它没有使用者；
+  `device_discovery_publish` 允许 generation 递增的 re-publish，所以"更新"另有路径。
+  它是**设备下线的唯一入口**，缺的是热插拔场景 —— 等 `DEV-004` 冻结 claim ABI 时一起看。
 - 关闭条件：每个候选函数都有明确桶归属和理由；删除项通过`make`、`./scaffold check repository`和
   `./scaffold debug-matrix host-unittest`。
 
