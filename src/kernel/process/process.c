@@ -172,8 +172,6 @@ static void process_waiters_collect(process_t *process,
 			if(!wait_operation_get(waiter->operation))
 				panic("process: failed to retain waiter callback operation");
 			atomic_store(&waiter->operation_callback_owned, 1, ATOMIC_RELEASE);
-		} else {
-			atomic_add_fetch(&waiter->readers, 1, ATOMIC_RELAXED);
 		}
 		process->waiter_count--;
 		batch->waiters[batch->count++] = waiter;
@@ -197,9 +195,6 @@ static void process_waiters_wake(process_wait_wake_batch_t *batch) {
 			if(participant)
 				(void)wait_operation_participant_settle(participant);
 			wait_operation_put(operation);
-		} else {
-			waiter->wake(waiter->wake_context, WAIT_RESULT_CONDITION);
-			atomic_sub_fetch(&waiter->readers, 1, ATOMIC_RELEASE);
 		}
 	}
 }
@@ -675,42 +670,9 @@ void process_waiter_init(process_waiter_t *waiter) {
 	list_init(&waiter->node);
 }
 
-int process_waiter_attach(process_t *process, process_waiter_t *waiter,
-		process_wait_wake_t wake, void *wake_context) {
-	if(!process || !waiter || !wake || waiter->attached) return -EINVAL;
-	irq_flags_t flags = process_wait_lock(process);
-	int ret = 0;
-	if(process_state_load(process) == PROCESS_DEAD) ret = 1;
-	else if(process->waiter_count >= PROCESS_MAX_WAITERS) ret = -ENOSPC;
-	else {
-		waiter->process = process;
-		waiter->wake = wake;
-		waiter->wake_context = wake_context;
-		waiter->attached = true;
-		list_append(&process->waiters, &waiter->node);
-		process->waiter_count++;
-	}
-	process_wait_unlock(process, flags);
-	return ret;
-}
 
-void process_waiter_detach(process_waiter_t *waiter) {
-	if(!waiter) return;
-	process_t *process = waiter->process;
-	if(process) {
-		irq_flags_t flags = process_wait_lock(process);
-		if(waiter->attached && waiter->process == process) {
-			list_remove(&waiter->node);
-			list_init(&waiter->node);
-			waiter->attached = false;
-			waiter->process = NULL;
-			process->waiter_count--;
-		}
-		process_wait_unlock(process, flags);
-	}
-	while(atomic_load(&waiter->readers, ATOMIC_ACQUIRE) != 0)
-		asm volatile("pause");
-}
+
+
 
 int process_waiter_attach_operation(process_t *process,
 		process_waiter_t *waiter, wait_operation_t *operation,

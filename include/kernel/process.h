@@ -47,13 +47,10 @@ typedef void (*wait_operation_detach_t)(struct wait_operation_participant *);
 
 #define PROCESS_MAX_WAITERS 64U
 
-typedef void (*process_wait_wake_t)(void *context, wait_result_t result);
 
 typedef struct process_waiter {
 	list_node_t node;
 	process_t *process;
-	process_wait_wake_t wake;
-	void *wake_context;
 	volatile uint32_t readers;
 	volatile uint32_t operation_callback_owned;
 	bool attached;
@@ -194,9 +191,6 @@ bool process_construction_commit_locked(process_t *process,
 
 void process_waiter_init(process_waiter_t *waiter);
 /* Returns 0 when attached, 1 when DEAD is already observable, or errno. */
-int process_waiter_attach(process_t *process, process_waiter_t *waiter,
-	process_wait_wake_t wake, void *wake_context);
-void process_waiter_detach(process_waiter_t *waiter);
 int process_waiter_attach_operation(process_t *process,
 	process_waiter_t *waiter, struct wait_operation *operation,
 	struct wait_operation_participant *participant,

@@ -133,7 +133,16 @@
   `process_waiter_attach`/`detach` 两侧都零调用）。
   引用数反查显示 86 个里只有 11 个是"单点测试调用"（引用数=3），其余 75 个被测试多处覆盖。
   结论：这一组不需要逐个处置，工具里的组名已改为"仅测试驱动"并注明它不是候选池。
-- **剩余19个的真候选（已做引用数反查，引用数=2）**：`arch_fatal_ist_entry`、
+- **已处置（第一份完整调研结论）**：`process_waiter_attach`/`process_waiter_detach`已删除，
+  连带`process_wait_wake_t`类型、`process_waiter_t`的`wake`/`wake_context`字段，
+  以及`process_waiters_collect`/`process_waiters_wake`两处不可达的`else`分支。
+  证据链：(a)两个函数零引用（引用数=2，反查排除宏/指针）；(b)它们的语义是**上一代回调式等待**
+  （参数`wake`/`wake_context`），而生产用的是operation式的`process_waiter_attach_operation`/
+  `try_detach_operation`（`process_wait.c:138`、`waitset_private.c:158`，两个生产创建点都走它）；
+  (c)`waiter->wake`的唯一写入点是`process_waiter_attach`，所以两处`else`分支运行时不可达。
+  结论：实现意义（零消费者）与设计意义（职责已被operation式完整接管，它不提供operation版没有的能力）
+  同时成立，按AGENTS.md新增的反向准则移除。
+- **剩余11个的真候选（已做引用数反查，引用数=2）**：`arch_fatal_ist_entry`、
   `device_claim_authority_prepare_mmio`（断口，见下）、`device_discovery_remove`、`dmar_runtime_pci`、
   `memory_object_unmap_in_quiescent`、`paging_direct_map_quarantine_mmio`、
   `physical_resource_registry_claim_mmio_subscribe`、`physical_resource_registry_claim_mmio_range_subscribe`、
