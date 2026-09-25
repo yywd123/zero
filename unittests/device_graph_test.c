@@ -146,5 +146,60 @@ bool device_graph_test(void) {
 	TEST_CHECK(device_graph_add_pci(&graph, &replacement, &entity) == 0
 		&& entity->generation == graph.generation
 		&& entity->state == DEVICE_GRAPH_ENTITY_LIVE);
+
+	/* core 的存储访问入口：provider 不再直接摸数组，边界必须在这里挡住 */
+	TEST_CHECK(device_graph_entity_count(&graph) == graph.entity_count);
+	TEST_CHECK(device_graph_entity_count(NULL) == 0);
+	TEST_CHECK(device_graph_entity_at(&graph, 0) == &graph.entities[0]);
+	TEST_CHECK(device_graph_entity_at(&graph, graph.entity_count) == NULL);
+	TEST_CHECK(device_graph_entity_at(NULL, 0) == NULL);
+	TEST_CHECK(device_graph_entity_at_mut(&graph, 0) == &graph.entities[0]);
+	TEST_CHECK(device_graph_entity_at_mut(&graph, graph.entity_count) == NULL);
+	TEST_CHECK(device_graph_relation_count(&graph) == graph.relation_count);
+	TEST_CHECK(device_graph_relation_count(NULL) == 0);
+	TEST_CHECK(device_graph_relation_at(&graph, graph.relation_count) == NULL);
+	TEST_CHECK(device_graph_relation_at(&graph, 0) == &graph.relations[0]);
+
+	/* add_relation：重复边、两端存在性、自环、非法 type、空图 */
+	uint64_t source_id = graph.entities[0].entity_id;
+	uint64_t target_id = graph.entities[1].entity_id;
+	device_graph_relation_t *relation_out = NULL;
+	TEST_CHECK(device_graph_add_relation(&graph, source_id, target_id,
+		DEVICE_GRAPH_REL_BUS_PARENT, &relation_out) == 0
+		&& relation_out && relation_out->generation == graph.generation);
+	TEST_CHECK(device_graph_add_relation(&graph, source_id, target_id,
+		DEVICE_GRAPH_REL_BUS_PARENT, &relation_out) == -EEXIST);
+	TEST_CHECK(device_graph_add_relation(&graph, source_id, target_id,
+		DEVICE_GRAPH_REL_FIRMWARE_DESCRIBES, &relation_out) == 0);
+	TEST_CHECK(device_graph_add_relation(&graph, source_id, UINT64_C(0xdead),
+		DEVICE_GRAPH_REL_BUS_PARENT, &relation_out) == -ENODEV);
+	TEST_CHECK(device_graph_add_relation(&graph, source_id, source_id,
+		DEVICE_GRAPH_REL_BUS_PARENT, &relation_out) == -EINVAL);
+	TEST_CHECK(device_graph_add_relation(&graph, source_id, target_id,
+		(device_graph_relation_type_t)99, &relation_out) == -EINVAL);
+	TEST_CHECK(device_graph_add_relation(&graph, 0, target_id,
+		DEVICE_GRAPH_REL_BUS_PARENT, &relation_out) == -EINVAL);
+	TEST_CHECK(device_graph_add_relation(NULL, source_id, target_id,
+		DEVICE_GRAPH_REL_BUS_PARENT, &relation_out) == -EINVAL);
+	TEST_CHECK(device_graph_validate(&graph) == 0);
+
+	/* firmware attachment 由 core 校验后写入：先查参数、再查重复 */
+	device_graph_entity_t *unattached = device_graph_entity_at_mut(&graph, 0);
+	TEST_CHECK(unattached && !unattached->has_firmware);
+	firmware_attachment_t attachment = {
+		.provider_id = 7, .provider_generation = 8, .provider_key = 9,
+	};
+	TEST_CHECK(device_graph_set_firmware_attachment(unattached,
+		&attachment) == 0 && unattached->has_firmware
+		&& unattached->firmware.provider_key == 9);
+	TEST_CHECK(device_graph_set_firmware_attachment(unattached,
+		&attachment) == -EEXIST);
+	firmware_attachment_t zeroed = {.provider_id = 0, .provider_generation = 8,
+		.provider_key = 9};
+	TEST_CHECK(device_graph_set_firmware_attachment(unattached,
+		&zeroed) == -EINVAL);
+	TEST_CHECK(device_graph_set_firmware_attachment(unattached, NULL) == -EINVAL);
+	TEST_CHECK(device_graph_set_firmware_attachment(NULL, &attachment) == -EINVAL);
+	TEST_CHECK(device_graph_validate(&graph) == 0);
 	return true;
 }

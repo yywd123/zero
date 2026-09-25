@@ -39,7 +39,9 @@ import re
 
 KW = {"if", "while", "return", "for", "switch", "sizeof", "typeof", "static_assert",
       "defined", "offsetof", "container_of"}
-DECL = re.compile(r"^[a-zA-Z_][a-zA-Z_0-9 \t*]*?\b([a-zA-Z_][a-zA-Z_0-9]*)\s*\(", re.M)
+# `(?!\*)` 排除函数指针声明：`typedef ret_t (*cb_t)(args);` 会把 ret_t 当成函数名抽出来
+# （`lifetime_death_result_t`、`int64_t` 曾被这样误收）。
+DECL = re.compile(r"^[a-zA-Z_][a-zA-Z_0-9 \t*]*?\b([a-zA-Z_][a-zA-Z_0-9]*)\s*\((?!\*)", re.M)
 TEST_PREFIX = ("unittests/", "hosttests/", "src/integration/")
 # 测试设施的命名约定，报为候选时另列一栏，避免和真候选混淆。
 TEST_FACILITY = re.compile(r"(_test_|_test$|^integration_test|^integration_smoke)")
@@ -65,6 +67,8 @@ def main():
 
     declared = collections.defaultdict(set)
     for path in sorted(glob.glob("include/**/*.h", recursive=True)):
+        if "third-party" in path or "third_party" in path:
+            continue                      # 第三方库的符号不是 Zero 的实现面
         for m in DECL.finditer(open(path, errors="replace").read()):
             if m.group(1) not in KW:
                 declared[m.group(1)].add(path)
@@ -77,8 +81,12 @@ def main():
     asm_calls = set()
     for path in sorted(glob.glob("src/**/*.S", recursive=True)):
         text = open(path, errors="replace").read()
-        for m in re.finditer(r"^\s*\.global\s+([a-zA-Z_][a-zA-Z_0-9]*)", text, re.M):
-            asm_defined.add(m.group(1))
+        # `.global` 和 `.globl` 都是合法拼写，而且一行常写多个符号（`lib/lock.S` 就是
+        # `.globl a, b, c`）；只认单数形式会漏掉整批汇编定义。
+        for m in re.finditer(r"^\s*\.(?:global|globl)\s+(.+)$", text, re.M):
+            for name in re.split(r"[,\s]+", m.group(1).strip()):
+                if re.fullmatch(r"[a-zA-Z_][a-zA-Z_0-9]*", name):
+                    asm_defined.add(name)
         for m in re.finditer(r"^\s*(?:call|jmp|j[a-z]+)\s+([a-zA-Z_][a-zA-Z_0-9]*)", text, re.M):
             asm_calls.add(m.group(1))
 

@@ -44,9 +44,9 @@ const pci_function_fact_t *device_graph_pci_facet(
 
 int device_graph_pci_project(const device_graph_t *graph, size_t index,
 		device_graph_pci_projection_t *projection) {
-	if(!graph || !projection || index >= graph->entity_count)
-		return -EINVAL;
-	const device_graph_entity_t *entity = &graph->entities[index];
+	if(!projection) return -EINVAL;
+	const device_graph_entity_t *entity = device_graph_entity_at(graph, index);
+	if(!entity) return -EINVAL;
 	if(entity->state != DEVICE_GRAPH_ENTITY_LIVE
 			|| entity->generation != graph->generation)
 		return -ESTALE;
@@ -77,7 +77,8 @@ int device_graph_add_pci(device_graph_t *graph,
 int device_graph_reconcile_pci(device_graph_t *graph,
 		const pci_topology_snapshot_t *snapshot) {
 	if(!graph || !snapshot || pci_topology_validate(snapshot) != 0
-			|| graph->entity_count != 0 || graph->relation_count != 0)
+			|| device_graph_entity_count(graph) != 0
+			|| device_graph_relation_count(graph) != 0)
 		return -EINVAL;
 	for(size_t i = 0; i < snapshot->count; i++) {
 		device_graph_entity_t *entity = NULL;
@@ -87,22 +88,13 @@ int device_graph_reconcile_pci(device_graph_t *graph,
 	for(size_t i = 0; i < snapshot->count; i++) {
 		const pci_function_fact_t *pci = &snapshot->functions[i];
 		if(!pci->has_parent_bridge) continue;
-		if(graph->relation_count == DEVICE_GRAPH_MAX_RELATIONS) return -EOVERFLOW;
-		uint64_t source = device_graph_pci_entity_id(pci);
-		uint64_t target = pci_location_entity_id(&pci->parent_bridge_location);
-		if(source == target || !device_graph_find_entity(graph, target))
-			return -ENODEV;
-		for(size_t j = 0; j < graph->relation_count; j++)
-			if(graph->relations[j].source_entity == source
-					&& graph->relations[j].target_entity == target
-					&& graph->relations[j].type == DEVICE_GRAPH_REL_BUS_PARENT)
-				return -EEXIST;
-		graph->relations[graph->relation_count++] = (device_graph_relation_t) {
-			.source_entity = source,
-			.target_entity = target,
-			.type = DEVICE_GRAPH_REL_BUS_PARENT,
-			.generation = graph->generation,
-		};
+		/* 查重、容量与两端存在性都归 core 的登记入口 —— provider 不再自己扫数组 */
+		device_graph_relation_t *relation = NULL;
+		int ret = device_graph_add_relation(graph,
+			device_graph_pci_entity_id(pci),
+			pci_location_entity_id(&pci->parent_bridge_location),
+			DEVICE_GRAPH_REL_BUS_PARENT, &relation);
+		if(ret != 0) return ret;
 	}
 	return device_graph_validate(graph);
 }

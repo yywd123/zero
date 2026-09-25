@@ -78,4 +78,27 @@ int device_graph_project_entity(const device_graph_t *graph, size_t index,
 		device_graph_projection_t *projection);
 int device_graph_project_entity_by_id(const device_graph_t *graph,
 		uint64_t entity_id, device_graph_projection_t *projection);
+
+/* 图存储由 core 独占读写：provider 侧一律经这些入口，不再直接摸数组。
+ * 这条边界让"谁改了图"可审计，也让 core 能在入口上集中做不变量校验 ——
+ * 之前 provider 直接写 `graph->relations[...]`，core 无从检查。 */
+size_t device_graph_entity_count(const device_graph_t *graph);
+const device_graph_entity_t *device_graph_entity_at(const device_graph_t *graph,
+		size_t index);
+device_graph_entity_t *device_graph_entity_at_mut(device_graph_t *graph,
+		size_t index);
+
+size_t device_graph_relation_count(const device_graph_t *graph);
+const device_graph_relation_t *device_graph_relation_at(const device_graph_t *graph,
+		size_t index);
+/* 登记一条 relation。重复边（同 source/target/type）返回 -EEXIST，
+ * 容量耗尽返回 -EOVERFLOW，两端实体不存在返回 -ENODEV。 */
+int device_graph_add_relation(device_graph_t *graph, uint64_t source_entity,
+		uint64_t target_entity, device_graph_relation_type_t type,
+		device_graph_relation_t **out);
+
+/* firmware 挂接事实由 core 校验后写入 entity；provider 只提供待挂接的 attachment。 */
+int device_graph_set_firmware_attachment(device_graph_entity_t *entity,
+		const firmware_attachment_t *attachment);
+
 int device_graph_validate(const device_graph_t *graph);

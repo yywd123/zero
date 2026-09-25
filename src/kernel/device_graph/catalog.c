@@ -17,7 +17,7 @@ int device_graph_catalog_publication(const device_graph_t *graph, size_t index,
 	int ret = device_graph_project_entity(graph, index, &projection);
 	if(ret != 0) return ret;
 	const pci_function_fact_t *pci =
-		device_graph_pci_facet(&graph->entities[index]);
+		device_graph_pci_facet(device_graph_entity_at(graph, index));
 	if(!pci) return -ENODEV;
 	*publication = (device_discovery_publication_t) {
 		.identity = catalog_identity(projection.entity_id),

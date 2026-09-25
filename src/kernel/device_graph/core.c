@@ -57,6 +57,73 @@ int device_graph_add_entity(device_graph_t *graph, uint64_t entity_id,
 	return 0;
 }
 
+size_t device_graph_entity_count(const device_graph_t *graph) {
+	return graph ? graph->entity_count : 0;
+}
+
+const device_graph_entity_t *device_graph_entity_at(const device_graph_t *graph,
+		size_t index) {
+	if(!graph || index >= graph->entity_count) return NULL;
+	return &graph->entities[index];
+}
+
+device_graph_entity_t *device_graph_entity_at_mut(device_graph_t *graph,
+		size_t index) {
+	if(!graph || index >= graph->entity_count) return NULL;
+	return &graph->entities[index];
+}
+
+size_t device_graph_relation_count(const device_graph_t *graph) {
+	return graph ? graph->relation_count : 0;
+}
+
+const device_graph_relation_t *device_graph_relation_at(const device_graph_t *graph,
+		size_t index) {
+	if(!graph || index >= graph->relation_count) return NULL;
+	return &graph->relations[index];
+}
+
+int device_graph_add_relation(device_graph_t *graph, uint64_t source_entity,
+		uint64_t target_entity, device_graph_relation_type_t type,
+		device_graph_relation_t **out) {
+	if(!graph || !out || graph->generation == 0
+			|| source_entity == 0 || target_entity == 0
+			|| source_entity == target_entity)
+		return -EINVAL;
+	if(type > DEVICE_GRAPH_REL_FIRMWARE_DESCRIBES) return -EINVAL;
+	if(!device_graph_find_entity_const(graph, source_entity)
+			|| !device_graph_find_entity_const(graph, target_entity))
+		return -ENODEV;
+	for(size_t i = 0; i < graph->relation_count; i++)
+		if(graph->relations[i].source_entity == source_entity
+				&& graph->relations[i].target_entity == target_entity
+				&& graph->relations[i].type == type)
+			return -EEXIST;
+	if(graph->relation_count == DEVICE_GRAPH_MAX_RELATIONS) return -EOVERFLOW;
+	device_graph_relation_t *relation = &graph->relations[graph->relation_count++];
+	*relation = (device_graph_relation_t) {
+		.source_entity = source_entity,
+		.target_entity = target_entity,
+		.type = type,
+		.generation = graph->generation,
+	};
+	*out = relation;
+	return 0;
+}
+
+int device_graph_set_firmware_attachment(device_graph_entity_t *entity,
+		const firmware_attachment_t *attachment) {
+	if(!entity || !attachment
+			|| attachment->provider_id == 0
+			|| attachment->provider_generation == 0
+			|| attachment->provider_key == 0)
+		return -EINVAL;
+	if(entity->has_firmware) return -EEXIST;
+	entity->has_firmware = true;
+	entity->firmware = *attachment;
+	return 0;
+}
+
 int device_graph_project_entity(const device_graph_t *graph, size_t index,
 		device_graph_projection_t *projection) {
 	if(!graph || !projection || index >= graph->entity_count)

@@ -6,8 +6,8 @@
 
 static device_graph_entity_t *find_pci_entity(device_graph_t *graph,
 		const acpi_pci_fact_t *firmware) {
-	for(size_t i = 0; i < graph->entity_count; i++) {
-		device_graph_entity_t *entity = &graph->entities[i];
+	for(size_t i = 0; i < device_graph_entity_count(graph); i++) {
+		device_graph_entity_t *entity = device_graph_entity_at_mut(graph, i);
 		const pci_function_fact_t *pci = device_graph_pci_facet(entity);
 		if(pci && pci->location.segment == firmware->segment
 				&& pci->location.bus == firmware->bus
@@ -36,14 +36,12 @@ int device_graph_attach_firmware(device_graph_t *graph,
 			|| pci->location.device != relation->device
 			|| pci->location.function != relation->function)
 		return -ESTALE;
-	if(entity->has_firmware) return -EEXIST;
-	entity->has_firmware = true;
-	entity->firmware = (firmware_attachment_t) {
+	firmware_attachment_t attachment = {
 		.provider_id = relation->provider_id,
 		.provider_generation = relation->provider_generation,
 		.provider_key = relation->provider_key,
 	};
-	return 0;
+	return device_graph_set_firmware_attachment(entity, &attachment);
 }
 
 int device_graph_attach_acpi_fact(device_graph_t *graph,
