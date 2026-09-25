@@ -3,21 +3,7 @@
 #include <kernel/panic.h>
 #include <utils/atomic.h>
 
-static clocksource_t *active_cs = NULL;
 static uint64_t last_ns;
-
-void clocksource_register(clocksource_t *cs) {
-	if(!cs || !cs->read || cs->period_fs < 1000)
-		panic("clocksource_register: invalid clocksource");
-	/* 当前时钟源是启动期一次性发布的静态对象，不支持运行时替换。 */
-	clocksource_t *expected = NULL;
-	while(!atomic_compare_exchange_weak(&active_cs, &expected, cs,
-			ATOMIC_RELEASE, ATOMIC_RELAXED)) {
-		if(expected)
-			panic("clocksource_register: active clocksource already registered");
-		expected = NULL;
-	}
-}
 
 uint64_t clocksource_ns(void) {
 	uint64_t now;
@@ -51,14 +37,16 @@ uint64_t clocksource_monotonic_clamp(uint64_t candidate_ns,
 }
 
 bool clocksource_ns_checked(uint64_t *out_ns) {
-	clocksource_t *cs = atomic_load(&active_cs, ATOMIC_ACQUIRE);
 	if(!out_ns) return false;
-	if(!cs) {
+	uint64_t counter;
+	uint64_t period_fs;
+	if(!arch_time_source_read(&counter, &period_fs)) {
+		/* 源尚未就绪：返回 0 而不是失败，与旧实现未注册时的语义一致。 */
 		*out_ns = 0;
 		return true;
 	}
 	uint64_t converted;
-	if(!clocksource_counter_ns_checked(cs->read(), cs->period_fs, &converted))
+	if(!clocksource_counter_ns_checked(counter, period_fs, &converted))
 		return false;
 	*out_ns = clocksource_monotonic_clamp(converted, &last_ns);
 	return true;
@@ -66,8 +54,10 @@ bool clocksource_ns_checked(uint64_t *out_ns) {
 
 void clocksource_busywait(uint64_t ns) {
 	if(ns == 0) return;
-	if(!atomic_load(&active_cs, ATOMIC_ACQUIRE))
-		panic("clocksource_busywait: no active clocksource");
+	uint64_t counter;
+	uint64_t period_fs;
+	if(!arch_time_source_read(&counter, &period_fs))
+		panic("clocksource_busywait: time source is not ready");
 	uint64_t start = clocksource_ns();
 	while (clocksource_ns() - start < ns) {
 		asm volatile("pause");

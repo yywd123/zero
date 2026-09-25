@@ -149,7 +149,7 @@ restore_interrupts:
 	acpi_init();
 	if(boot_env_finalize() != 0)
 		panic("kernel: boot environment finalization failed");
-	hpet_early_register();
+	hpet_time_source_init();
 
 	apic_init();
 	ioapic_init();
