@@ -18,7 +18,7 @@
 #include <kernel/physical_resource_registry.h>
 
 #include <utils/memutils.h>
-#include <utils/debug.h>
+#include <kernel/panic.h>
 #include <utils/math_helper.h>
 
 size_t g_pages_nr_entries = 0;

@@ -19,7 +19,7 @@
 
 #include <kernel/log.h>
 
-#include <utils/debug.h>
+#include <kernel/panic.h>
 #include <utils/lock.h>
 
 uacpi_status uacpi_kernel_get_rsdp(uacpi_phys_addr *out) {

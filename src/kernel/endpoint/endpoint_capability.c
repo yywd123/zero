@@ -14,7 +14,7 @@
 #include <mm/kmalloc.h>
 #include <mm/memory_slice.h>
 
-#include <utils/debug.h>
+#include <kernel/panic.h>
 #include <utils/memutils.h>
 
 typedef struct endpoint_wait_attachment endpoint_wait_attachment_t;

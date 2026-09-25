@@ -6,7 +6,7 @@
 #include <kernel/intr.h>
 #include <kernel/process.h>
 #include <kernel/sched.h>
-#include <utils/debug.h>
+#include <kernel/panic.h>
 
 incbin_extern(ring3_common_abi);
 incbin_extern(ring3_fault);

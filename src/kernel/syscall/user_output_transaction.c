@@ -5,7 +5,7 @@
 #include <mm/pmem.h>
 #include <mm/vmem.h>
 
-#include <utils/debug.h>
+#include <kernel/panic.h>
 #include <utils/memutils.h>
 
 #ifdef ZERO_HOST_TEST

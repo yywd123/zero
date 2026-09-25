@@ -10,7 +10,7 @@
 #include <mm/memory_object.h>
 #include <mm/buddy.h>
 #include <mm/vmem.h>
-#include <utils/debug.h>
+#include <kernel/panic.h>
 #include <utils/memutils.h>
 
 incbin_extern(ring3_spin);

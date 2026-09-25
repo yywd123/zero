@@ -3,7 +3,7 @@
 #include <kernel/io.h>
 #include <kernel/machine_conf.h>
 
-#include <utils/debug.h>
+#include <kernel/panic.h>
 
 #ifdef ZERO_HOST_TEST
 static const x86_cache_test_backend_t *test_backend;

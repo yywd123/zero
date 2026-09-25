@@ -13,7 +13,7 @@
 #include <kernel/wait_operation.h>
 #include <kernel/wait_token.h>
 #include <mm/buddy.h>
-#include <utils/debug.h>
+#include <kernel/panic.h>
 
 incbin_extern(ring3_wait_hook);
 incbin_extern(ring3_process_wait_block);

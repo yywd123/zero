@@ -16,7 +16,7 @@
 #include <mm/buddy.h>
 
 #include <utils/memutils.h>
-#include <utils/debug.h>
+#include <kernel/panic.h>
 #include <utils/atomic.h>
 
 // 与src/arch/x86_64/bin/ap_boot.nasm同步

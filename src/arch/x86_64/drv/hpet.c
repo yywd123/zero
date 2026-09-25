@@ -9,7 +9,7 @@
 #include <kernel/log.h>
 #include <kernel/paging.h>
 
-#include <utils/debug.h>
+#include <kernel/panic.h>
 #include <uacpi/tables.h>
 #include <uacpi/acpi.h>
 #include <uacpi/utilities.h>

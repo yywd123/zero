@@ -1,7 +1,7 @@
 #include <kernel/device_claim_authority.h>
 
 #include <kernel/io.h>
-#include <utils/debug.h>
+#include <kernel/panic.h>
 
 #ifdef ZERO_HOST_TEST
 #include <kernel/device_test_backend.h>

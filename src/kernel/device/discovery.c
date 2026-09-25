@@ -1,7 +1,7 @@
 #include <kernel/device_discovery.h>
 #include <drv/pci.h>
 
-#include <utils/debug.h>
+#include <kernel/panic.h>
 #include <utils/memutils.h>
 
 static irq_flags_t discovery_lock_acquire(device_discovery_domain_t *domain) {

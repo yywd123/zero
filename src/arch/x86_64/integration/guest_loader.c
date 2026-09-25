@@ -3,7 +3,7 @@
 #include <kernel/process.h>
 #include <mm/memory_object.h>
 #include <mm/vmem.h>
-#include <utils/debug.h>
+#include <kernel/panic.h>
 #include <utils/memutils.h>
 
 static void copy_image(memory_object_t *object, const void *source,

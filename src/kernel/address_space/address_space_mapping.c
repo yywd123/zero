@@ -2,7 +2,7 @@
 
 #include <kernel/address_space.h>
 
-#include <utils/debug.h>
+#include <kernel/panic.h>
 
 void address_space_mapping_init(address_space_mapping_t *mapping,
 		address_space_t *address_space, address_space_mapping_retain_t retain,

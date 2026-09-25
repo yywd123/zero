@@ -4,7 +4,7 @@
 #include <kernel/syscall_descriptor.h>
 #include <kernel/user_output_transaction.h>
 #include <kernel/user_copy.h>
-#include <utils/debug.h>
+#include <kernel/panic.h>
 
 static int lookup_typed(process_t *process, cap_handle_t handle,
 		kobject_type_t type, uint64_t rights, kobject_t **out_object) {

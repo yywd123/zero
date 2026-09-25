@@ -3,7 +3,7 @@
 #include <mm/vmem.h>
 #include <kernel/paging.h>
 
-#include <utils/debug.h>
+#include <kernel/panic.h>
 #include <utils/math_helper.h>
 #include <utils/memutils.h>
 

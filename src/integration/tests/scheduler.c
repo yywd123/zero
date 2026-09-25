@@ -6,7 +6,7 @@
 #include <kernel/process.h>
 #include <kernel/sched.h>
 #include <mm/buddy.h>
-#include <utils/debug.h>
+#include <kernel/panic.h>
 
 incbin_extern(ring3_spin);
 

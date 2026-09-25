@@ -7,7 +7,7 @@
 #include <kernel/clocksource.h>
 
 #include <utils/atomic.h>
-#include <utils/debug.h>
+#include <kernel/panic.h>
 #include <utils/memutils.h>
 
 static device_claim_authority_t claim_pool[DEVICE_CLAIM_MAX_TRANSACTIONS];

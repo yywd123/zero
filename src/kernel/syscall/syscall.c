@@ -26,7 +26,7 @@
 #include <kernel/integration_test.h>
 
 #include <utils/memutils.h>
-#include <utils/debug.h>
+#include <kernel/panic.h>
 
 #include <zero/experimental/device.h>
 

@@ -3,7 +3,7 @@
 #include <kernel/device_discovery_capability.h>
 #include <kernel/device_graph_catalog.h>
 
-#include <utils/debug.h>
+#include <kernel/panic.h>
 #include <utils/memutils.h>
 
 static device_discovery_catalog_object_t *catalog;

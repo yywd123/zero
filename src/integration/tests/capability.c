@@ -3,7 +3,7 @@
 #include <kernel/capability.h>
 #include <mm/memory_object.h>
 #include <mm/memory_slice.h>
-#include <utils/debug.h>
+#include <kernel/panic.h>
 
 static void test_publish_noop(void *context) {
 	(void)context;

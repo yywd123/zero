@@ -1,7 +1,7 @@
 #include <kernel/kobject.h>
 
 #include <utils/atomic.h>
-#include <utils/debug.h>
+#include <kernel/panic.h>
 #include <utils/lock.h>
 
 #if !__STDC_HOSTED__

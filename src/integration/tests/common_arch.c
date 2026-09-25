@@ -25,7 +25,7 @@
 #include <mm/slub.h>
 #include <mm/vmem.h>
 
-#include <utils/debug.h>
+#include <kernel/panic.h>
 #include <utils/memutils.h>
 
 #define TEST_CODE_VADDR 0x0000000000400000ULL

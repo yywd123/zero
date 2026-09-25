@@ -4,7 +4,7 @@
 
 #include <mm/kmalloc.h>
 #include <utils/atomic.h>
-#include <utils/debug.h>
+#include <kernel/panic.h>
 #include <utils/memutils.h>
 
 typedef enum waitset_private_source_kind {

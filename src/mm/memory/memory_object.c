@@ -20,7 +20,7 @@
 #include <mm/kmalloc.h>
 #include <mm/vmem.h>
 
-#include <utils/debug.h>
+#include <kernel/panic.h>
 #include <utils/atomic.h>
 #include <utils/memutils.h>
 

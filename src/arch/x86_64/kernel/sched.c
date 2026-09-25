@@ -26,7 +26,7 @@
 #include <mm/memory_object.h>
 #include <mm/vmem.h>
 
-#include <utils/debug.h>
+#include <kernel/panic.h>
 #include <utils/lock.h>
 #include <utils/memutils.h>
 #include <utils/atomic.h>

@@ -5,7 +5,7 @@
 #include <kernel/sched.h>
 #include <mm/kmalloc.h>
 #include <utils/atomic.h>
-#include <utils/debug.h>
+#include <kernel/panic.h>
 #include <utils/memutils.h>
 
 #define WAIT_OPERATION_RESULT_MASK UINT32_MAX

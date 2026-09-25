@@ -4,7 +4,7 @@
 #include <kernel/cpu.h>
 #include <kernel/io.h>
 
-#include <utils/debug.h>
+#include <kernel/panic.h>
 
 machine_conf_t g_machine_conf = {0};
 

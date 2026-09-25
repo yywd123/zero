@@ -3,7 +3,7 @@
 #include <mm/kmalloc.h>
 
 #include <stdint.h>
-#include <utils/debug.h>
+#include <kernel/panic.h>
 #include <utils/memutils.h>
 #include <utils/string.h>
 

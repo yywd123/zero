@@ -12,7 +12,7 @@
 #include <kernel/wait_operation.h>
 #include <kernel/waitset_private.h>
 #include <mm/buddy.h>
-#include <utils/debug.h>
+#include <kernel/panic.h>
 
 incbin_extern(ring3_waitset);
 incbin_extern(ring3_waitset_timeout);

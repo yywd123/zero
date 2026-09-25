@@ -27,7 +27,7 @@
 #include <mm/memory_object.h>
 #include <mm/vmem.h>
 
-#include <utils/debug.h>
+#include <kernel/panic.h>
 
 #include <drv/early_serial.h>
 #include <utils/memutils.h>

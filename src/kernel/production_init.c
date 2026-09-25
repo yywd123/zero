@@ -12,7 +12,7 @@
 #include <mm/memory_object.h>
 #include <mm/vmem.h>
 
-#include <utils/debug.h>
+#include <kernel/panic.h>
 #include <utils/memutils.h>
 
 #define PRODUCTION_INIT_CODE_VADDR 0x0000000000400000ULL

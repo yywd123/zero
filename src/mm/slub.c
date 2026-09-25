@@ -19,7 +19,7 @@
 
 #include <utils/memutils.h>
 #include <utils/math_helper.h>
-#include <utils/debug.h>
+#include <kernel/panic.h>
 #include <utils/atomic.h>
 
 #ifdef QEMU_INTEGRATION_TEST

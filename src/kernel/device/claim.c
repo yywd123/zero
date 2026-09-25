@@ -10,7 +10,7 @@
 #include <kernel/wait_operation.h>
 #include <kernel/wait_token_capability.h>
 #include <utils/atomic.h>
-#include <utils/debug.h>
+#include <kernel/panic.h>
 #include <utils/memutils.h>
 
 static irq_spinlock_t claim_lock = {0};

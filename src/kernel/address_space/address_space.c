@@ -3,7 +3,7 @@
 #include <kernel/futex.h>
 #include <kernel/integration_test.h>
 #include <kernel/process.h>
-#include <utils/debug.h>
+#include <kernel/panic.h>
 #include <utils/memutils.h>
 
 #ifdef ZERO_HOST_TEST

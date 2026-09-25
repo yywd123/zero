@@ -26,7 +26,7 @@
 #include <mm/memory_slice.h>
 
 #include <utils/atomic.h>
-#include <utils/debug.h>
+#include <kernel/panic.h>
 #include <utils/list.h>
 #include <utils/memutils.h>
 

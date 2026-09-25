@@ -1,7 +1,7 @@
 #include <kernel/resource_account.h>
 
 #include <utils/atomic.h>
-#include <utils/debug.h>
+#include <kernel/panic.h>
 
 static volatile uint32_t resource_account_transaction_lock;
 

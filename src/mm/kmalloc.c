@@ -12,7 +12,7 @@
 #include <mm/slub.h>
 #include <mm/kmalloc.h>
 
-#include <utils/debug.h>
+#include <kernel/panic.h>
 
 static const uint16_t kmalloc_sizes[] = {
 	16, 32, 64, 96, 128, 192, 256, 512, 1024, 2048

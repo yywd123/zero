@@ -27,7 +27,7 @@
 
 #include <mm/vmem.h>
 
-#include <utils/debug.h>
+#include <kernel/panic.h>
 
 #include <third-party/musl/elf.h>
 

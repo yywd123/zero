@@ -1,6 +1,6 @@
 #include <kernel/deadline.h>
 
-#include <utils/debug.h>
+#include <kernel/panic.h>
 #include <utils/lock.h>
 
 static ranked_spinlock_t deadline_lock = RANKED_SPINLOCK_INITIALIZER(

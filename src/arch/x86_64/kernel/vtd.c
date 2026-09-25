@@ -14,7 +14,7 @@
 #include <mm/vmem.h>
 
 #include <utils/memutils.h>
-#include <utils/debug.h>
+#include <kernel/panic.h>
 
 #define VTD_CAP_ND_MASK UINT64_C(0x7)
 #define VTD_CAP_RWBF BIT(4)

@@ -1,6 +1,6 @@
 #include <integration/framework.h>
 
-#include <utils/debug.h>
+#include <kernel/panic.h>
 
 static integration_test_environment_t *current_environment;
 

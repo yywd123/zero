@@ -2,7 +2,7 @@
 #include <kernel/paging.h>
 
 #include <utils/lock.h>
-#include <utils/debug.h>
+#include <kernel/panic.h>
 #include <utils/memutils.h>
 
 typedef struct protected_interval {

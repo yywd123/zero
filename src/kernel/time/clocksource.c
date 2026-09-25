@@ -1,6 +1,6 @@
 #include <kernel/clocksource.h>
 
-#include <utils/debug.h>
+#include <kernel/panic.h>
 #include <utils/atomic.h>
 
 static clocksource_t *active_cs = NULL;

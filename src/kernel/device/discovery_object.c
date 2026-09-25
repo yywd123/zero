@@ -2,7 +2,7 @@
 #include <kernel/device_claim.h>
 
 #include <utils/atomic.h>
-#include <utils/debug.h>
+#include <kernel/panic.h>
 #include <utils/memutils.h>
 
 #define DISCOVERY_CATALOG_POOL_CAPACITY 1U

@@ -14,7 +14,7 @@
 #include <utils/list.h>
 #include <utils/memutils.h>
 #include <utils/string.h>
-#include <utils/debug.h>
+#include <kernel/panic.h>
 
 #define MAX_ANCESTOR_DEPTH 128
 #define MAX_BUS_DEPTH 32

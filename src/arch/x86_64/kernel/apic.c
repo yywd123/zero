@@ -10,7 +10,7 @@
 #include <mm/vmem.h>
 
 #include <utils/memutils.h>
-#include <utils/debug.h>
+#include <kernel/panic.h>
 
 #include <uacpi/tables.h>
 #include <uacpi/acpi.h>

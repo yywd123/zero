@@ -1,6 +1,6 @@
 #include <boot/relocation.h>
 
-#include <utils/debug.h>
+#include <kernel/panic.h>
 
 void x86_boot_relocate(Elf64_Dyn *dynamic_begin, Elf64_Dyn *dynamic_end,
 		uintptr_t source_base, uintptr_t source_end,

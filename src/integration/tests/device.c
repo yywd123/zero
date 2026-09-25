@@ -20,7 +20,7 @@
 #include <kernel/sched.h>
 #include <mm/buddy.h>
 #include <mm/vmem.h>
-#include <utils/debug.h>
+#include <kernel/panic.h>
 #include <utils/memutils.h>
 
 #define TEST_RESIDENCY_BARRIER_VECTOR 0x85

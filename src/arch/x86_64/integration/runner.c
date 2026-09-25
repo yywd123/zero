@@ -4,7 +4,7 @@
 #include <kernel/paging.h>
 #include <kernel/wait_operation.h>
 #include <mm/buddy.h>
-#include <utils/debug.h>
+#include <kernel/panic.h>
 #include <utils/memutils.h>
 
 #include <utils/string.h>

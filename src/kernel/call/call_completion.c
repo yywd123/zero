@@ -3,7 +3,7 @@
 #include <kernel/lifetime_anchor.h>
 #include <kernel/process.h>
 
-#include <utils/debug.h>
+#include <kernel/panic.h>
 
 #include <utils/atomic.h>
 #include <utils/memutils.h>

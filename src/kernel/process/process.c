@@ -84,7 +84,6 @@ static void process_wait_unlock(process_t *process, irq_flags_t flags) {
 #endif
 	ranked_spinlock_release(&process->wait_lock, flags);
 }
-#include <utils/debug.h>
 #include <utils/atomic.h>
 
 static list_node_t process_reaper_queue GLOBAL_LIST_HEAD;

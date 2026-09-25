@@ -12,7 +12,7 @@
 #include <mm/buddy.h>
 #include <kernel/memory_capability.h>
 #include <mm/vmem.h>
-#include <utils/debug.h>
+#include <kernel/panic.h>
 
 incbin_extern(ring3_thread_context);
 incbin_extern(ring3_thread_exit);

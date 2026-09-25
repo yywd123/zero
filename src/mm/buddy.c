@@ -15,7 +15,7 @@
 #include <mm/buddy.h>
 
 #include <utils/list.h>
-#include <utils/debug.h>
+#include <kernel/panic.h>
 #include <utils/memutils.h>
 #include <utils/atomic.h>
 

@@ -7,7 +7,7 @@
 #include <mm/kmalloc.h>
 #include <kernel/memory_capability.h>
 #include <mm/memory_object.h>
-#include <utils/debug.h>
+#include <kernel/panic.h>
 
 #define STRINGIFY_INNER(value) #value
 #define STRINGIFY(value) STRINGIFY_INNER(value)

@@ -11,7 +11,7 @@
 #include <kernel/waitset_private.h>
 #include <mm/kmalloc.h>
 #include <utils/atomic.h>
-#include <utils/debug.h>
+#include <kernel/panic.h>
 #include <utils/memutils.h>
 
 typedef struct waitset_execution_context {

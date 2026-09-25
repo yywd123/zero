@@ -23,7 +23,7 @@
 
 #include <utils/math_helper.h>
 #include <utils/memutils.h>
-#include <utils/debug.h>
+#include <kernel/panic.h>
 
 #define MAP_REGION_CAPACITY 512
 #define BOOTSTRAP_PHYS_LIMIT (512ULL * MEM_1G)

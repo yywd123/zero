@@ -12,7 +12,7 @@
 #include <kernel/wait_token.h>
 #include <mm/buddy.h>
 #include <mm/memory_object.h>
-#include <utils/debug.h>
+#include <kernel/panic.h>
 
 incbin_extern(ring3_phase3_nonblocking);
 incbin_extern(ring3_endpoint_wait);

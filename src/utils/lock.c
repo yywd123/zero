@@ -10,7 +10,7 @@
 
 #include <kernel/cpu.h>
 
-#include <utils/debug.h>
+#include <kernel/panic.h>
 
 void ranked_spinlock_init(ranked_spinlock_t *lock, lock_rank_t rank,
 		const char *name) {
