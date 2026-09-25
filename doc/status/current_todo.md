@@ -74,6 +74,17 @@
   （`syscall.c:62/155/157/347/355`直接调用），因为duplicate/move/revoke不需要memory语义。
   留着它们会让人以为memory capability有自己的一套duplicate/move语义。
   同文件的`memory_capability_{create,map,map_process,unmap,protect,seal}`有生产消费者（经`syscall.c`），保留。
+- **调研结论：MMIO安全授权链未接线，保留并合并登记**（`paging_direct_map_quarantine_mmio`
+  与先前登记的`physical_resource_registry_publish`）。
+  证据链：(a)`paging_direct_map_quarantine_mmio`（`paging.c:883`）零引用，而它的**查询侧**
+  `paging_direct_map_range_quarantined`（`:866`）**被`physical_resource_registry.c:136`使用** ——
+  即registry的publish路径在检查quarantine状态；(b)`physical_resource_registry_publish`（零引用）正是
+  带`PHYSICAL_RESOURCE_FLAG_DIRECT_MAP_QUARANTINED`的登记入口，它在`:136`要求"若声明已quarantine则必须
+  查询为真"；所以**执行侧与登记侧的消费者是同一个缺失的流程**——"发布一个已移除direct-map alias的
+  MMIO authority"；(c)phase5 checkpoint描述过这条流程（"永久移除direct-map alias，再发布单页UC MMIO
+  authority"），但那是`SUPERSEDED`的设计。
+  结论：这不是"职责被接管的退役项"，而是**一条完整但未接线的安全链**（执行+登记两侧齐全、只缺召唤者），
+  且牵动direct-map alias与VT-d quarantine语义 → 按准则第二句不成立，保留并挂到DEV-004一并重审。
 - **待维护者判断（不属删除桶，但不能继续无登记地挂着）**：
   - `physical_resource_registry_publish`：owner之外零生产调用者，测试13处覆盖它的`-EPERM`语义。
     它是带flags（`DIRECT_MAP_QUARANTINED`、`TEST_ONLY|NON_DEREFERENCEABLE`）与publication校验的
