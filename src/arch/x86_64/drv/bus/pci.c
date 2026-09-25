@@ -16,6 +16,13 @@ static struct acpi_mcfg_allocation *ecam_allocations;
 static size_t nr_ecam_allocations;
 static irq_spinlock_t pci_legacy_config_lock;
 
+/* 有意不调 uacpi_table_unref 的说明：`ecam_allocations` 指向 MCFG 表内部的
+ * allocation 数组，而 `pci_find_ecam()` 在运行期每次配置空间访问都要遍历它
+ * （见 pci_read/write_config_segment）。`uacpi_table_find_by_signature()` 的隐式
+ * +1 引用正是保持这份表映射存活的手段，解引用会让 ecam 指针悬空。
+ * 对照 hpet.c：那里读完字段就 unref，因为它没有保留任何指向表内的指针。
+ * 若将来要把这份依赖显式化，应改调 `uacpi_table_ref()` 并在此写明释放点。 */
+
 static struct acpi_mcfg_allocation *pci_find_ecam(
 		uint16_t segment, uint8_t bus) {
 	for(size_t i = 0; i < nr_ecam_allocations; i++) {
