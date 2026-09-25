@@ -691,14 +691,7 @@ int memory_object_unmap_range_in(memory_object_t *object,
 		true);
 }
 
-int memory_object_unmap_in_quiescent(memory_object_t *object,
-	address_space_t *address_space) {
-	if(!address_space || address_space_state_load(address_space)
-			!= ADDRESS_SPACE_QUIESCENT)
-		return -EBUSY;
-	return memory_object_unmap_in_mode(object, NULL, address_space, false,
-		false);
-}
+
 
 int memory_object_unmap(memory_object_t *object) {
 	if(!object) return -EINVAL;

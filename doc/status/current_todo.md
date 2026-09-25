@@ -133,6 +133,13 @@
   `process_waiter_attach`/`detach` 两侧都零调用）。
   引用数反查显示 86 个里只有 11 个是"单点测试调用"（引用数=3），其余 75 个被测试多处覆盖。
   结论：这一组不需要逐个处置，工具里的组名已改为"仅测试驱动"并注明它不是候选池。
+- **已处置（第二份完整调研结论）**：`memory_object_unmap_in_quiescent`已删除，并修正
+  `include/mm/memory_object.h`两处声称"quiescent 入口仅供 finalizer"的注释。
+  证据链：(a)零引用（引用数=2）；(b)finalizer **是活的** —— `process_finalize_if_quiescent`
+  （`process.c:601`）存在且被调用，但它走的是`address_space_unmap_first_quiescent`（`process.c:624`），
+  即**按地址空间逐个拆 mapping** 的视角，而不是 memory object 视角；(c)所以该函数的"仅供 finalizer"
+  设计位置已由地址空间侧接管 —— 接上它反而要改 finalizer 的循环逻辑，不是接线问题。
+  结论：实现意义与设计意义同时缩小，且注释在描述一个不成立的消费者关系，按 AGENTS.md 反向准则移除。
 - **已处置（第一份完整调研结论）**：`process_waiter_attach`/`process_waiter_detach`已删除，
   连带`process_wait_wake_t`类型、`process_waiter_t`的`wake`/`wake_context`字段，
   以及`process_waiters_collect`/`process_waiters_wake`两处不可达的`else`分支。

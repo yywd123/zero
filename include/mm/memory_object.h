@@ -90,7 +90,7 @@ int memory_object_map_range_fixed(address_space_t *address_space,
 	uint32_t protections);
 /*
  * 修改已映射 object 的权限会检查 seal 约束
- * 普通入口内部保留 address-space operation reference；QUIESCENT finalizer 不使用此入口
+ * 普通入口内部保留 address-space operation reference
  * 返回: 0 成功,-EINVAL 参数、保护位无效或未映射,-EPERM 权限或 seal 不允许,
  *       -EPIPE object 已开始销毁
  */
@@ -102,7 +102,10 @@ int memory_object_protect_range_in(memory_object_t *object,
 int memory_object_protect(memory_object_t *object, uint32_t protections);
 /*
  * 取消当前映射物理页不被释放,可重新 map
- * 普通入口内部保留 address-space operation reference；quiescent 入口仅供 finalizer
+ * 普通入口内部保留 address-space operation reference。
+ * 注意：process finalizer 的 quiescent 拆解走 address_space_unmap_first_quiescent（按地址空间逐个拆，
+ * 见 process_finalize_if_quiescent），不经过本文件的 object 视角入口 —— 不要再为本文件添加
+ * "仅供 finalizer"的 object 视角 quiescent 入口，那个职责已由地址空间侧承担
  * 返回: 0 成功,-EINVAL 参数无效或未映射,-EPERM 地址空间正在退出,
  *       -EPIPE object 已开始销毁
  */
@@ -110,8 +113,6 @@ int memory_object_unmap_in(memory_object_t *object,
 	address_space_t *address_space);
 int memory_object_unmap_range_in(memory_object_t *object,
 	struct memory_slice *slice, address_space_t *address_space);
-int memory_object_unmap_in_quiescent(memory_object_t *object,
-	address_space_t *address_space);
 int memory_object_unmap(memory_object_t *object);
 /*
  * 为页范围设置 seal 标志seal 只能增加不能撤销
