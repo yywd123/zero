@@ -144,6 +144,17 @@
   `process_waiter_attach`/`detach` 两侧都零调用）。
   引用数反查显示 86 个里只有 11 个是"单点测试调用"（引用数=3），其余 75 个被测试多处覆盖。
   结论：这一组不需要逐个处置，工具里的组名已改为"仅测试驱动"并注明它不是候选池。
+- **已处置（74fe586）**：`wait_registration` 后端整体退役。
+  判定依据不是"没有消费者"，而是**语义位置被 operation 覆盖**：`wait.h` 原注释写明
+  `CONDITION here means operation commit, not a condition-only registration wake`；
+  而 token 的 operation 后端被 5 个模块真实使用（claim / claim_irq / endpoint /
+  process_wait / waitset_capability 经 `wait_token_link_operation`）。
+  删除范围：`wait.c` 的 registration 状态机与专属 helper、`wait.h` 的
+  `wait_registration_t` + 两个枚举 + 13 个公开面、`wait_token_t` 的
+  `registration`/`registration_generation` 字段、`wait_token.c` 的两个对象层包装、
+  以及 4 个测试文件里的驱动（共 -1347 行）。
+  **遗留项**：`unittests/deadline_test.c` 原以 registration 作 fixture，随之一并删除，
+  因此 **deadline 的 host 测试覆盖暂时缺失**，需后续用 operation 侧重建。
 - **调研结论：属DEV-004范围，保留而非删除**（`device_discovery_remove`）。
   证据链：(a)零引用——这一族里只有它没有使用者，`device_discovery_publish`/`scan_open`/`domain_*`
   都经`discovery_object.c`使用；(b)它不是"被取代的旧变体"：`publish`允许re-publish
