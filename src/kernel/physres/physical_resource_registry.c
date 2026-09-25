@@ -490,16 +490,7 @@ void physical_resource_registry_lease_release(physical_resource_lease_t *lease) 
 	if(release) release(context);
 }
 
-int physical_resource_registry_lease_pin(physical_resource_lease_t *lease) {
-	if(!lease) return -EINVAL;
-	irq_flags_t flags = registry_lock_acquire();
-	int ret = 0;
-	if(!lease->active || lease->notified) ret = -ESTALE;
-	else if(lease->pins == UINT32_MAX) ret = -EOVERFLOW;
-	else lease->pins++;
-	registry_lock_release(flags);
-	return ret;
-}
+
 
 void physical_resource_registry_lease_unpin(physical_resource_lease_t *lease) {
 	if(!lease) return;

@@ -133,6 +133,15 @@
   `process_waiter_attach`/`detach` 两侧都零调用）。
   引用数反查显示 86 个里只有 11 个是"单点测试调用"（引用数=3），其余 75 个被测试多处覆盖。
   结论：这一组不需要逐个处置，工具里的组名已改为"仅测试驱动"并注明它不是候选池。
+- **已处置（第三份完整调研结论）**：`physical_resource_registry_lease_pin`已删除。
+  证据链：(a)零引用（引用数=2）；(b)`pins`不是"引用计数"而是**防更新的保护**——
+  `physical_resource_registry.c:187`在publication更新时检查任何subscriber的`pins != 0`并返回`-EBUSY`，
+  `:472`在release时对pinned lease直接panic；`release`/`unpin`在生产用
+  （`claim_authority.c:195/513`、`claim.c:1379`）；(c)`pins`的**初值来自`subscribe_pinned`**
+  （`:432` `.pins = pinned ? 1 : 0`），所以删掉"主动增加pins"的`pin`不改变任何现有保护，
+  unpin仍有配对来源。
+  结论：它是"没有消费者的额外能力"（没有任何流程需要跨步骤持有lease），按反向准则移除；
+  与它对称的`unpin`保留，因为它在配对`subscribe_pinned`的初始pin。
 - **已处置（第二份完整调研结论）**：`memory_object_unmap_in_quiescent`已删除，并修正
   `include/mm/memory_object.h`两处声称"quiescent 入口仅供 finalizer"的注释。
   证据链：(a)零引用（引用数=2）；(b)finalizer **是活的** —— `process_finalize_if_quiescent`

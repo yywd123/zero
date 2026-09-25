@@ -108,7 +108,6 @@ int physical_resource_registry_claim_mmio_range_subscribe_pinned(
 	physical_resource_lease_revoke_t revoke, void *context,
 	physical_resource_claim_t *out_claim);
 void physical_resource_registry_lease_release(physical_resource_lease_t *lease);
-int physical_resource_registry_lease_pin(physical_resource_lease_t *lease);
 void physical_resource_registry_lease_unpin(physical_resource_lease_t *lease);
 int physical_resource_registry_validate_claim(
 	const physical_resource_claim_t *claim);
