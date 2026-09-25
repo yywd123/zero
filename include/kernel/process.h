@@ -51,7 +51,6 @@ typedef void (*wait_operation_detach_t)(struct wait_operation_participant *);
 typedef struct process_waiter {
 	list_node_t node;
 	process_t *process;
-	volatile uint32_t readers;
 	volatile uint32_t operation_callback_owned;
 	bool attached;
 	struct wait_operation *operation;
@@ -137,12 +136,6 @@ bool process_integration_smoke_child_debug_authorized(
 #endif
 int process_create_production_bootstrap(resource_domain_t *domain,
 	uint64_t audit_cookie, process_t **out_process);
-
-/*
- * 已废弃的内部 helper：process 激活由首个 thread_start() 原子完成，不再有
- * 对应的active syscall。
- */
-int process_start(process_t *process);
 
 /*
  * 开始退出流程,将 PROCESS_INERT/PROCESS_ACTIVE 转换为 PROCESS_DYING

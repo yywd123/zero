@@ -56,7 +56,7 @@ typedef struct cap_escrow_cleanup {
 ```
 
 完整escrow、record、node locator、source/target table、accounting和receive reservation布局只存在于
-`src/kernel/capability.c`。Endpoint不得通过private header重新取得这些字段。
+`src/kernel/capability/capability.c`。Endpoint不得通过private header重新取得这些字段。
 
 ## 状态机
 

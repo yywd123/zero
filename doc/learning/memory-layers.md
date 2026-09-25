@@ -165,7 +165,7 @@ void kfree(void *p);
 
 1. 根据 `flags` 选择 zone：`SLUB_DMA` → `ZONE_DMA`，`SLUB_DMA32` → `ZONE_DMA32`，0 →
    `ZONE_NORMAL`。两个 DMA 位互斥；冲突组合或未知位返回 `NULL`。
-2. 根据 `size` 选择最接近的 cache（预定义大小：16、32、64、96、128、192、256、512、1024）。
+2. 根据 `size` 选择最接近的 cache（预定义大小见 `src/mm/kmalloc.c` 的 `kmalloc_sizes[]`，共 10 档：16、32、64、96、128、192、256、512、1024、2048；超过 2048 或 OOM 返回 `NULL`）。
 3. 调用 `slub_allocate(cache)`。
 
 ## 常见问题

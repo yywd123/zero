@@ -11,7 +11,6 @@ size_t __pmem_validate_pfn(size_t pfn);
 #define pmem_validate_pfn(pfn) (pfn)
 #endif
 
-#define PMEM_NBLOCKS (64)
 
 #define PG_USED BIT(0)
 #define PG_SLUB BIT(1)

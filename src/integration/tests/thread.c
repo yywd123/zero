@@ -224,7 +224,6 @@ static int64_t test_thread_start_revalidates_context(void) {
 	thread_t *thread = create_thread_guest(
 		&__ring3_spin, incbin_sizeof(ring3_spin), &process);
 	if(process_state_load(process) != PROCESS_INERT
-			|| process_start(process) != -ENOTSUP
 			|| address_space_unmap_first(&process->address_space) != 0
 			|| thread_start(thread) != -EFAULT
 			|| process_state_load(process) != PROCESS_INERT)

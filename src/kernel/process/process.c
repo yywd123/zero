@@ -487,11 +487,6 @@ int process_capability_lookup_inspect(process_t *caller, cap_handle_t handle,
 	return 0;
 }
 
-int process_start(process_t *process) {
-	if(!process) return -EINVAL;
-	return -ENOTSUP;
-}
-
 bool process_begin_exit_info_deferred(process_t *process,
 		const process_exit_info_t *exit_info, list_node_t *completions) {
 	if(!process || !exit_info || !completions) return false;

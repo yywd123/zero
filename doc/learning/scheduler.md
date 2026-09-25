@@ -159,8 +159,9 @@ protect 和 live unmap 持有 writer。若 next thread 在 PICK 到 COMMIT 窗�
 ### 为什么有 budget 参数
 
 reaper 不在 `sched_irq_handler` 内执行资源释放。BSP/AP idle 维护循环调用通用
-`kernel_reap_deferred()`，由它串行调度 thread、process、device authority 和 kobject 四个 cleanup
-domain；scheduler只实现`sched_reap_threads()`所表达的thread队列职责。per-domain budget限制每轮每个
+`kernel_reap_deferred()`，由它按固定顺序串行调度 `sched_reap_threads()`、`wait_operation_reap()`、
+`process_reap()`、`device_claim_authority_reap()`、`kobject_reap()` 五个 cleanup domain
+（kobject 放在最后，由它触发真实的 release）；scheduler只实现`sched_reap_threads()`所表达的thread队列职责。per-domain budget限制每轮每个
 domain的处理量，避免一次回收工作占用CPU过久。
 
 `THREAD_EXITED` 的发布和 CPU ownership 的释放可以分属两个线性化点。例如并发

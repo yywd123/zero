@@ -46,7 +46,6 @@ typedef struct slub_cache_t {
 } slub_cache_t;
 
 #define SLUB_SMALL_OBJECT_MAXSIZE (512)
-#define SLUB_SMALL_OBJECT_AREA_SIZE (0x1000)
 #define SLUB_LARGE_OBJECTS_PER_AREA (8)
 #define SLUB_MIN_OBJECT_SIZE (sizeof(slub_object_t))
 #define SLUB_MAX_OBJECT_SIZE (32768)

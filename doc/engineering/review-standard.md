@@ -192,8 +192,10 @@ architecture integration、userspace guest和service分别列出自己的根。�
 - `sched`：`thread`结构体已经同时持有`stack_bottom`/`stack_top`两个`uintptr_t`通用表示，`guarded_stack_mapping_t kernel_stack`
   是额外的架构明细。可行方向是通用层只保留栈的通用归属（范围与owner），完整映射由arch侧用不透明句柄管理。
   注意该字段位于并发核心路径（线程切换、reaper），改动必须证明不引入新的生命周期或锁序问题。
-- `address_space`：`pgd`字段被`sched.c`（5处，含CR3装载）与`mm/memory/memory_object.c`（6处）直接用于页表操作，
-  解耦需要把整组`paging_*`接口抽象化。`doc/status/current.md`的"当前限制"已把这件事与resident mask、
+- `address_space`：`pgd`字段被多个模块直接用于页表操作 —— `mm/memory/memory_object.c`、
+  `kernel/address_space/address_space.c`、`arch/x86_64/kernel/sched.c`（含CR3装载）、
+  `kernel/device/claim_mmio.c`、`kernel/wait/futex.c`、`kernel/syscall/user_output_transaction.c`
+  （实测全仓 28 处）。解耦需要把整组`paging_*`接口抽象化。`doc/status/current.md`的"当前限制"已把这件事与resident mask、
   per-AS generation、range batching、PCID一起登记为未做，因此**不应单独修**，应作为该组工作的入口一并设计。
 
 **优先级**

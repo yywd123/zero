@@ -405,8 +405,9 @@ static void endpoint_send_publish(void *context) {
 
 static int endpoint_escrow_slice_bytes(cap_escrow_t *escrow,
 		uint64_t *out_bytes) {
+	if(!escrow) return -EINVAL;
 	uint32_t count = cap_escrow_count(escrow);
-	if(!escrow || count == 0 || count > ENDPOINT_MAX_ATTACHMENTS)
+	if(count == 0 || count > ENDPOINT_MAX_ATTACHMENTS)
 		return -EINVAL;
 	uint64_t bytes = 0;
 	for(uint32_t i = 0; i < count; i++) {

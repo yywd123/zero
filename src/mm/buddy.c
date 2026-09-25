@@ -101,6 +101,9 @@ void buddy_zone_init() {
 												buddy_priv.node) {
 			size_t pfn = pmem_page_to_pfn(page);
 			uint8_t zone = buddy_calc_pfn_zone_id(pfn, order);
+			if(!ZONE_IS_INDEX_VALID(zone))
+				panic("buddy_zone_init: block crosses zone page=%p order=%u",
+					page, order);
 
 			if(zone != ZONE_NORMAL) {
 				list_remove(&page->buddy_priv.node);
