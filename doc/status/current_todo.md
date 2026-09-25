@@ -133,6 +133,17 @@
   `process_waiter_attach`/`detach` 两侧都零调用）。
   引用数反查显示 86 个里只有 11 个是"单点测试调用"（引用数=3），其余 75 个被测试多处覆盖。
   结论：这一组不需要逐个处置，工具里的组名已改为"仅测试驱动"并注明它不是候选池。
+- **调研结论：属于DEV-004范围，保留而非删除**（`device_claim_authority_prepare_mmio`、
+  `physical_resource_registry_claim_mmio_subscribe`、`physical_resource_registry_claim_mmio_range_subscribe`）。
+  这一组和前面三项**性质相反**，正好落在AGENTS.md反向准则的第二句上：
+  - 实现意义确实缩小了：`prepare_mmio`零引用；`claim_mmio_subscribe`零引用（连测试都不调）；
+    registry侧真正在用/被测的是`claim_mmio`（测试）与`claim_mmio_range_subscribe_pinned`（经`prepare_mmio`）。
+  - 但**设计意义没有缩小**：它们是MMIO资源授权的kernel侧支撑，而`DEV-004`明写
+    "替代graph projection/claim ABI尚未冻结和迁移"。当前唯一有backend的profile是COM2
+    （`claim_profile_backend.c`检查`COM2_PIO_BASE`/`COM2_ISA_IRQ`，即用PIO+IRQ、不用MMIO），
+    所以MMIO侧没有消费者是**"还没有用MMIO的claim流程"**，不是"职责被接管"。
+  - 因此按准则"两句话同时成立才移除"，这里不成立 → 保留，并挂到DEV-004：
+    冻结claim ABI时连同这批kernel侧支撑一起重审，而不是现在单独删掉其中一个变体。
 - **已处置（第三份完整调研结论）**：`physical_resource_registry_lease_pin`已删除。
   证据链：(a)零引用（引用数=2）；(b)`pins`不是"引用计数"而是**防更新的保护**——
   `physical_resource_registry.c:187`在publication更新时检查任何subscriber的`pins != 0`并返回`-EBUSY`，
