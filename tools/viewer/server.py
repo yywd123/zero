@@ -17,6 +17,8 @@ API：
     GET /api/trace?path=&line=&col=        核心：definition / references / 调用层次
     GET /api/symbols?q=&limit=             全局符号搜索（clangd workspace/symbol）
     GET /api/search?q=&limit=&regex=       全文搜索（grep 风格，扫仓库内已知源文件）
+    GET /api/cfg?path=                     该文件里 clang CFG 能 dump 出的函数名列表
+    GET /api/cfg?path=&func=               该函数的控制流图（块 + 边 + 近似行号）
 记录（line/col 均为 1-based，内部转 LSP 的 0-based）。
 """
 
@@ -32,6 +34,8 @@ import threading
 import time
 import urllib.parse
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+
+import cfg as cfgmod
 
 REPO_ROOT = os.path.abspath(os.path.join(os.path.dirname(__file__), "..", ".."))
 WEB_ROOT = os.path.join(os.path.dirname(__file__), "web")
@@ -516,6 +520,23 @@ class Handler(BaseHTTPRequestHandler):
             limit = min(int((q.get("limit") or ["200"])[0]), 2000)
             use_regex = (q.get("regex") or ["0"])[0] == "1"
             return self._json(search_text(qv, limit, use_regex))
+
+        if parsed.path == "/api/cfg":
+            rel = (q.get("path") or [""])[0]
+            if not rel:
+                return self._json({"error": "缺少 path"}, 400)
+            func = (q.get("func") or [""])[0]
+            try:
+                if not func:
+                    # 不带 func：列出该文件里能 dump 出 CFG 的函数
+                    text = cfgmod.raw_dump(rel, REPO_ROOT)
+                    names = sorted(cfgmod.parse(text).keys())
+                    return self._json({"functions": names})
+                return self._json(cfgmod.cfg_for(rel, func, REPO_ROOT))
+            except cfgmod.CfgError as e:
+                return self._json({"error": str(e)}, 400)
+            except Exception as e:  # noqa: BLE001
+                return self._json({"error": f"{type(e).__name__}: {e}"}, 500)
 
         if parsed.path == "/api/trace":
             rel = (q.get("path") or [""])[0]

@@ -57,6 +57,37 @@
   #codepath button:hover:not(:disabled) { color:var(--ink); border-color:var(--cyan); }
   #codepath button:disabled { opacity:.35; cursor:default; }
   #code { flex:1 1 auto; overflow:auto; padding:8px 0 60px; }
+  #code.hidden { display:none; }
+  /* ── CFG 视图 ─────────────────────────────────────────── */
+  #cfgview { flex:1 1 auto; display:none; position:relative; overflow:hidden;
+    background:var(--panel2); background-image:
+      radial-gradient(circle at 1px 1px, #1e293b 1px, transparent 0);
+    background-size:24px 24px; cursor:grab; }
+  #cfgview.on { display:block; }
+  #cfgview.dragging { cursor:grabbing; }
+  #cfgsvg { position:absolute; left:0; top:0; transform-origin:0 0; }
+  #cfgview .blk { cursor:pointer; }
+  #cfgview .blk:hover .blkbg { stroke-width:2.4; }
+  #cfg-tools { position:absolute; right:12px; top:10px; display:flex; gap:6px; z-index:2; }
+  #cfg-tools button {
+    background:rgba(11,18,32,.92); border:1px solid var(--line); border-radius:4px;
+    color:var(--dim); font:inherit; font-size:11px; padding:3px 8px; cursor:pointer;
+  }
+  #cfg-tools button:hover { color:var(--ink); border-color:var(--cyan); }
+  #cfg-legend { position:absolute; left:12px; bottom:10px; color:var(--dimmer);
+    font-size:10.5px; background:rgba(11,18,32,.85); border:1px solid var(--line);
+    border-radius:4px; padding:5px 8px; line-height:1.6; }
+  #cfg-legend i { font-style:normal; display:inline-block; width:9px; height:9px;
+    border-radius:2px; margin-right:5px; vertical-align:-1px; }
+  #cfg-note { position:absolute; left:12px; top:10px; color:var(--dimmer);
+    font-size:10.5px; background:rgba(11,18,32,.85); border:1px solid var(--line);
+    border-radius:4px; padding:4px 8px; }
+  #funcbar { display:flex; gap:6px; align-items:center; margin-left:auto; }
+  #funcbar select {
+    background:var(--panel2); border:1px solid var(--line); border-radius:4px;
+    color:var(--dim); font:inherit; font-size:11px; padding:1px 4px; max-width:280px;
+  }
+  #funcbar button.on { color:var(--cyan); border-color:var(--cyan); }
   .ln { display:flex; }
   .ln:hover { background:rgba(30,41,59,.5); }
   .ln .no {
@@ -155,12 +186,26 @@
     <div id="codepath">
       <span id="curpath">未选择文件</span>
       <span class="p" id="curmeta"></span>
+      <span class="funcbar" id="funcbar">
+        <select id="funcsel" title="选择要查看控制流的函数"></select>
+        <button id="btn-code" class="on">代码</button>
+        <button id="btn-cfg">控制流</button>
+      </span>
       <span class="nav-btns">
         <button id="btn-back" title="后退 (Ctrl+Alt+←)" disabled>←</button>
         <button id="btn-fwd" title="前进 (Ctrl+Alt+→)" disabled>→</button>
       </span>
     </div>
     <div id="code"></div>
+    <div id="cfgview">
+      <div id="cfg-note"></div>
+      <div id="cfg-tools">
+        <button id="cfg-fit">适应窗口</button>
+        <button id="cfg-reset">重置</button>
+      </div>
+      <svg id="cfgsvg" width="0" height="0"><g id="cfgg"></g></svg>
+      <div id="cfg-legend"></div>
+    </div>
   </div>
 
   <aside id="side">
@@ -319,6 +364,8 @@ async function openFile(path, opts = {}) {
   $("#curpath").textContent = path;
   $("#curmeta").textContent = data.lines + " 行";
   renderCode();
+  showCode();
+  refreshFunctionList(path);
   if (!opts.noHistory && !opts.line) pushHistory(path, 1, 1);
 }
 
@@ -723,6 +770,298 @@ $("#pal-input").addEventListener("input", (e) => {
     e.target.value = v.slice(1);
     palRefresh();
   }
+});
+
+
+// ── 控制流视图 ───────────────────────────────────────────
+// 数据来自 clang 的 debug.DumpCFG（见 tools/viewer/cfg.py）。这里只负责布局与交互。
+let CFG = null;                                    // 当前函数的数据
+const VIEW = { x: 0, y: 0, k: 1 };                 // 平移 + 缩放
+
+const CFG_STYLE = {
+  ENTRY:    { fill: "rgba(6,78,59,.45)",   stroke: "#34d399" },
+  EXIT:     { fill: "rgba(136,19,55,.35)", stroke: "#fb7185" },
+  NORETURN: { fill: "rgba(136,19,55,.45)", stroke: "#fb7185" },
+  "":       { fill: "rgba(76,29,149,.28)", stroke: "#a78bfa" },
+};
+
+function cfgStyle(tag) { return CFG_STYLE[tag] || CFG_STYLE[""]; }
+
+function esc2(s) { return String(s).replace(/&/g,"&amp;").replace(/</g,"&lt;").replace(/>/g,"&gt;"); }
+
+// 块宽按最长一行估：等宽字体约 7px/字符，中文按 13px
+function textWidth(s) {
+  let w = 0;
+  for (const ch of String(s)) w += (ch.charCodeAt(0) > 0x2e80 ? 13 : 7);
+  return w;
+}
+
+function layoutCfg(fn) {
+  const blocks = fn.blocks;
+  const byId = new Map(blocks.map(b => [b.id, b]));
+
+  // 分层：从 entry 做 BFS（边方向即 succs）
+  const layer = new Map();
+  const queue = [];
+  if (fn.entry !== null && byId.has(fn.entry)) { layer.set(fn.entry, 0); queue.push(fn.entry); }
+  while (queue.length) {
+    const cur = queue.shift();
+    for (const nx of (byId.get(cur)?.succs || [])) {
+      if (!byId.has(nx) || layer.has(nx)) continue;
+      layer.set(nx, layer.get(cur) + 1);
+      queue.push(nx);
+    }
+  }
+  // 不可达块（clang 的 Unreachable 分支）放到最后一层之后，单独排
+  const unreachable = blocks.filter(b => !layer.has(b.id));
+  let maxLayer = 0;
+  for (const v of layer.values()) maxLayer = Math.max(maxLayer, v);
+  unreachable.forEach((b, i) => layer.set(b.id, maxLayer + 1 + i));
+
+  // 每个块的尺寸
+  const sized = blocks.map(b => {
+    const lines = b.stmts.slice(0, 4);
+    const term = b.term ? [`T: ${b.term}`] : [];
+    const widest = [...lines, ...term].reduce((m, s) => Math.max(m, textWidth(s)), 0);
+    const w = Math.min(420, Math.max(170, widest + 24));
+    const visible = lines.length + (term.length ? 1 : 0);
+    const h = 26 + visible * 17 + (b.stmts.length > 4 ? 14 : 0);
+    return { ...b, w, h };
+  });
+
+  // 同层横向排布
+  const groups = new Map();
+  for (const b of sized) {
+    const l = layer.get(b.id);
+    if (!groups.has(l)) groups.set(l, []);
+    groups.get(l).push(b);
+  }
+
+  const PAD = 40, VGAP = 58, HGAP = 26;
+  let y = PAD;
+  for (const l of [...groups.keys()].sort((a, b) => a - b)) {
+    const row = groups.get(l).sort((a, b) => a.id - b.id);
+    const widths = row.map(b => b.w);
+    const totalW = widths.reduce((a, b) => a + b, 0) + HGAP * (row.length - 1);
+    let x = PAD;
+    const maxH = Math.max(...row.map(b => b.h));
+    for (const b of row) {
+      b.x = x; b.y = y;
+      x += b.w + HGAP;
+    }
+    y += maxH + VGAP;
+  }
+  return { ...fn, blocks: sized, layer, width: 900, height: y };
+}
+
+function renderCfg() {
+  if (!CFG) return;
+  const g = document.querySelector("#cfgg");
+  const svg = document.querySelector("#cfgsvg");
+  const byId = new Map(CFG.blocks.map(b => [b.id, b]));
+  const maxX = Math.max(...CFG.blocks.map(b => b.x + b.w)) + 40;
+  const maxY = Math.max(...CFG.blocks.map(b => b.y + b.h)) + 40;
+  svg.setAttribute("width", maxX);
+  svg.setAttribute("height", maxY);
+
+  let s = `<defs>
+    <marker id="ce" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto">
+      <path d="M 0 0 L 10 5 L 0 10 z" fill="#64748b"/></marker>
+    <marker id="ceb" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto">
+      <path d="M 0 0 L 10 5 L 0 10 z" fill="#fbbf24"/></marker>
+  </defs>`;
+
+  // 边：向下的走直线，向上的（循环回边）走左侧曲线
+  for (const b of CFG.blocks) {
+    for (const nx of b.succs) {
+      const t = byId.get(nx);
+      if (!t) continue;
+      const forward = (CFG.layer.get(nx) ?? 0) > (CFG.layer.get(b.id) ?? 0);
+      if (forward) {
+        const x1 = b.x + b.w / 2, y1 = b.y + b.h;
+        const x2 = t.x + t.w / 2, y2 = t.y;
+        const my = (y1 + y2) / 2;
+        s += `<path d="M ${x1} ${y1} C ${x1} ${my} ${x2} ${my} ${x2} ${y2}"
+                fill="none" stroke="#64748b" stroke-width="1.4" marker-end="url(#ce)"/>`;
+      } else {
+        // 回边：从左侧绕出去，用琥珀色区分
+        const x1 = b.x, y1 = b.y + b.h / 2;
+        const x2 = t.x, y2 = t.y + t.h / 2;
+        const bx = Math.min(x1, x2) - 26;
+        s += `<path d="M ${x1} ${y1} C ${bx} ${y1} ${bx} ${y2} ${x2} ${y2}"
+                fill="none" stroke="#fbbf24" stroke-width="1.3" stroke-dasharray="4 3"
+                marker-end="url(#ceb)"/>`;
+      }
+    }
+  }
+
+  // 块
+  for (const b of CFG.blocks) {
+    const st = cfgStyle(b.tag);
+    const clickable = b.line ? "cursor:pointer" : "";
+    s += `<g class="blk" data-id="${b.id}" data-line="${b.line || ""}" style="${clickable}">`;
+    s += `<rect class="blkbg" x="${b.x}" y="${b.y}" width="${b.w}" height="${b.h}" rx="7"
+            fill="#0f172a" stroke="${st.stroke}" stroke-width="1.5"/>`;
+    s += `<rect x="${b.x}" y="${b.y}" width="${b.w}" height="${b.h}" rx="7" fill="${st.fill}"/>`;
+    let ty = b.y + 17;
+    const label = `B${b.id}` + (b.tag ? ` ${b.tag}` : "") + (b.line ? `  :${b.line}` : "");
+    s += `<text x="${b.x + 10}" y="${ty}" fill="${st.stroke}" font-size="11">${label}</text>`;
+    ty += 6;
+    for (const stmt of b.stmts.slice(0, 4)) {
+      ty += 17;
+      const shown = stmt.length > 46 ? stmt.slice(0, 45) + "…" : stmt;
+      s += `<text x="${b.x + 10}" y="${ty}" fill="#cbd5e1" font-size="11">${esc2(shown)}</text>`;
+    }
+    if (b.stmts.length > 4) {
+      ty += 14;
+      s += `<text x="${b.x + 10}" y="${ty}" fill="#64748b" font-size="10">…还有 ${b.stmts.length - 4} 条</text>`;
+    }
+    if (b.term) {
+      ty += 17;
+      const shown = b.term.length > 44 ? b.term.slice(0, 43) + "…" : b.term;
+      s += `<text x="${b.x + 10}" y="${ty}" fill="#fbbf24" font-size="11">T: ${esc2(shown)}</text>`;
+    }
+    s += `</g>`;
+  }
+  g.innerHTML = s;
+  applyView();
+
+  // 点击块跳源码
+  g.querySelectorAll(".blk").forEach(el => {
+    el.addEventListener("click", () => {
+      const line = Number(el.dataset.line);
+      if (!line) return;
+      showCode();
+      focusLine(line, 1);
+    });
+  });
+}
+
+function applyView() {
+  document.querySelector("#cfgg").setAttribute("transform",
+    `translate(${VIEW.x},${VIEW.y}) scale(${VIEW.k})`);
+}
+
+function cfgFit() {
+  if (!CFG) return;
+  const view = document.querySelector("#cfgview").getBoundingClientRect();
+  const maxX = Math.max(...CFG.blocks.map(b => b.x + b.w)) + 40;
+  const maxY = Math.max(...CFG.blocks.map(b => b.y + b.h)) + 40;
+  const k = Math.min(view.width / maxX, view.height / maxY, 1.2);
+  VIEW.k = k;
+  VIEW.x = Math.max(0, (view.width - maxX * k) / 2);
+  VIEW.y = 12;
+  applyView();
+}
+
+function cfgReset() { VIEW.x = 24; VIEW.y = 24; VIEW.k = 1; applyView(); }
+
+// 滚轮缩放（以指针位置为不动点）与拖拽平移
+document.querySelector("#cfgview").addEventListener("wheel", (e) => {
+  if (!CFG) return;
+  e.preventDefault();
+  const rect = e.currentTarget.getBoundingClientRect();
+  const px = e.clientX - rect.left, py = e.clientY - rect.top;
+  const before = VIEW.k;
+  const k = Math.min(3, Math.max(0.15, before * (e.deltaY < 0 ? 1.12 : 1 / 1.12)));
+  VIEW.x = px - (px - VIEW.x) * (k / before);
+  VIEW.y = py - (py - VIEW.y) * (k / before);
+  VIEW.k = k;
+  applyView();
+}, { passive: false });
+
+(function cfgDrag() {
+  const view = document.querySelector("#cfgview");
+  let dragging = false, sx = 0, sy = 0, ox = 0, oy = 0;
+  view.addEventListener("mousedown", (e) => {
+    if (e.button !== 0 || !CFG) return;
+    dragging = true; sx = e.clientX; sy = e.clientY; ox = VIEW.x; oy = VIEW.y;
+    view.classList.add("dragging");
+  });
+  window.addEventListener("mousemove", (e) => {
+    if (!dragging) return;
+    VIEW.x = ox + (e.clientX - sx);
+    VIEW.y = oy + (e.clientY - sy);
+    applyView();
+  });
+  window.addEventListener("mouseup", () => {
+    dragging = false;
+    view.classList.remove("dragging");
+  });
+})();
+
+document.querySelector("#cfg-fit").addEventListener("click", cfgFit);
+document.querySelector("#cfg-reset").addEventListener("click", cfgReset);
+
+function showCode() {
+  document.querySelector("#code").classList.remove("hidden");
+  document.querySelector("#cfgview").classList.remove("on");
+  document.querySelector("#btn-code").classList.add("on");
+  document.querySelector("#btn-cfg").classList.remove("on");
+}
+
+function showCfgView() {
+  document.querySelector("#code").classList.add("hidden");
+  document.querySelector("#cfgview").classList.add("on");
+  document.querySelector("#btn-cfg").classList.add("on");
+  document.querySelector("#btn-code").classList.remove("on");
+}
+
+// 只对编译数据库里的 .c 文件提供控制流 —— 头文件没有独立 TU，dump 不出东西
+async function refreshFunctionList(path) {
+  const sel = document.querySelector("#funcsel");
+  sel.innerHTML = "";
+  CFG = null;
+  if (!path || !path.endsWith(".c")) {
+    sel.innerHTML = '<option value="">（此文件无控制流）</option>';
+    return;
+  }
+  try {
+    const d = await (await fetch(`/api/cfg?path=${encodeURIComponent(path)}`)).json();
+    if (d.error) { sel.innerHTML = '<option value="">（' + esc2(d.error) + "）</option>"; return; }
+    for (const fn of d.functions) {
+      const o = document.createElement("option");
+      o.value = fn; o.textContent = fn;
+      sel.appendChild(o);
+    }
+    if (d.functions.length) sel.selectedIndex = 0;
+  } catch (e) {
+    sel.innerHTML = '<option value="">（加载失败）</option>';
+  }
+}
+
+async function loadCfg(func) {
+  if (!CUR || !func) return;
+  document.querySelector("#cfg-note").textContent = `加载 ${func} 的控制流…`;
+  let d;
+  try { d = await (await fetch(`/api/cfg?path=${encodeURIComponent(CUR)}&func=${encodeURIComponent(func)}`)).json(); }
+  catch (e) { document.querySelector("#cfg-note").textContent = "加载失败: " + e; return; }
+  if (d.error) { document.querySelector("#cfg-note").textContent = d.error; return; }
+
+  CFG = layoutCfg(d);
+  CFG.name = func;
+  const reachable = CFG.blocks.filter(b => b.line).length;
+  document.querySelector("#cfg-note").textContent =
+    `${func} · ${CFG.blocks.length} 个块 · ${reachable} 个可跳转`;
+  document.querySelector("#cfg-legend").innerHTML =
+    '<i style="background:rgba(6,78,59,.9)"></i>ENTRY　' +
+    '<i style="background:rgba(136,19,55,.9)"></i>EXIT/NORETURN　' +
+    '<i style="background:rgba(76,29,149,.9)"></i>普通块<br>' +
+    '实线=前向边　<span style="color:#fbbf24">虚线=循环回边</span>　' +
+    '滚轮缩放 · 拖动平移 · 点块跳源码';
+  showCfgView();
+  renderCfg();
+  cfgReset();
+  cfgFit();
+}
+
+document.querySelector("#btn-code").addEventListener("click", showCode);
+document.querySelector("#btn-cfg").addEventListener("click", () => {
+  const fn = document.querySelector("#funcsel").value;
+  if (fn) loadCfg(fn); else showCode();
+});
+document.querySelector("#funcsel").addEventListener("change", (e) => {
+  if (document.querySelector("#cfgview").classList.contains("on")) loadCfg(e.target.value);
 });
 
 loadTree();
