@@ -14,12 +14,6 @@ typedef struct wait_token_object {
 int wait_token_object_create(wait_token_object_t **out_object);
 
 int wait_token_object_bind(wait_token_object_t *object);
-int wait_token_object_link_registration(wait_token_object_t *object,
-	wait_registration_t *registration, uint64_t generation,
-	wait_token_wake_t wake, void *wake_context,
-	wait_token_retain_t retain_context, wait_token_release_t release_context);
-bool wait_token_object_unlink_registration(wait_token_object_t *object,
-	wait_registration_t *registration, uint64_t generation);
 int wait_token_object_cancel(wait_token_object_t *object);
 int wait_token_object_revoke(wait_token_object_t *object);
 /* Settlement operations remain valid for an operation that began before close. */

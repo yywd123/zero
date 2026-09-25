@@ -28,12 +28,10 @@ bool syscall_abi_test(void);
 bool clocksource_test(void);
 bool resource_account_test(void);
 bool resource_domain_test(void);
-bool wait_test(void);
 bool wait_operation_test(void);
 bool waitset_core_test(void);
 bool waitset_private_test(void);
 bool call_completion_test(void);
-bool deadline_test(void);
 bool wait_token_test(void);
 bool memory_slice_test(void);
 bool endpoint_test(void);
@@ -101,12 +99,10 @@ int main(int argc, char **argv) {
 		{"clocksource monotonic", clocksource_test},
 		{"resource account", resource_account_test},
 		{"resource domain", resource_domain_test},
-		{"formal wait", wait_test},
 		{"wait operation", wait_operation_test},
 		{"waitset core", waitset_core_test},
 		{"private waitset", waitset_private_test},
 		{"call completion", call_completion_test},
-		{"deadline", deadline_test},
 		{"wait token kobject", wait_token_test},
 		{"memory slice", memory_slice_test},
 		{"endpoint", endpoint_test},

@@ -36,7 +36,6 @@ static void wait_token_object_release(kobject_t *base) {
 	wait_token_object_t *object = container_of(base, wait_token_object_t,
 		object);
 	if(atomic_load(&object->token.link_claim, ATOMIC_ACQUIRE) != 0
-			|| atomic_load(&object->token.registration, ATOMIC_ACQUIRE) != 0
 			|| atomic_load(&object->token.link_readers, ATOMIC_ACQUIRE) != 0
 			|| atomic_load(&object->token.operation, ATOMIC_ACQUIRE) != 0
 			|| atomic_load(&object->token.operation_claim, ATOMIC_ACQUIRE) != 0
@@ -45,7 +44,7 @@ static void wait_token_object_release(kobject_t *base) {
 				ATOMIC_ACQUIRE) != 0
 			|| object->bound_authority.attached
 			|| atomic_load(&object->bound_authority.readers, ATOMIC_ACQUIRE) != 0)
-		panic("wait token: release with active registration id=%lu",
+		panic("wait token: release with active link or operation id=%lu",
 			base->debug_id);
 	wait_token_object_free(object);
 }
@@ -75,28 +74,6 @@ int wait_token_object_bind(wait_token_object_t *object) {
 	int ret = wait_token_bind(&object->token);
 	wait_token_object_put(object);
 	return ret;
-}
-
-int wait_token_object_link_registration(wait_token_object_t *object,
-		wait_registration_t *registration, uint64_t generation,
-		wait_token_wake_t wake, void *wake_context,
-		wait_token_retain_t retain_context, wait_token_release_t release_context) {
-	if(!object) return -EINVAL;
-	if(!kobject_try_get_live(&object->object)) return -EPIPE;
-	int ret = wait_token_link_registration(&object->token, registration,
-		generation, wake, wake_context, retain_context, release_context);
-	if(ret != 0) wait_token_object_put(object);
-	return ret;
-}
-
-bool wait_token_object_unlink_registration(wait_token_object_t *object,
-		wait_registration_t *registration, uint64_t generation) {
-	if(!object || !kobject_try_get(&object->object)) return false;
-	bool unlinked = wait_token_unlink_registration(&object->token,
-		registration, generation);
-	if(unlinked) wait_token_object_put(object);
-	wait_token_object_put(object);
-	return unlinked;
 }
 
 int wait_token_object_cancel(wait_token_object_t *object) {
