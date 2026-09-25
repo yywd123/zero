@@ -548,14 +548,7 @@ bool process_begin_exit_info_deferred(process_t *process,
 	return true;
 }
 
-bool process_begin_exit_deferred(process_t *process, int64_t exit_status,
-		list_node_t *completions) {
-	return process_begin_exit_info_deferred(process, &(process_exit_info_t) {
-		.reason = ZERO_EXPERIMENTAL_WAIT_PROCESS_EXIT_REASON_TERMINATED,
-		.flags = ZERO_EXPERIMENTAL_WAIT_PROCESS_EXIT_FLAG_SECONDARY_TERMINATE,
-		.status = exit_status,
-	}, completions);
-}
+
 
 void process_complete_exit_deferred(list_node_t *completions) {
 	if(!completions) return;

@@ -158,8 +158,6 @@ bool process_begin_exit_info(process_t *process,
  * wake-producing completion work until after dropping it. The completion list
  * owns one strong process reference per successful claim.
  */
-bool process_begin_exit_deferred(process_t *process, int64_t exit_status,
-	list_node_t *completions);
 bool process_begin_exit_info_deferred(process_t *process,
 	const process_exit_info_t *exit_info, list_node_t *completions);
 void process_complete_exit_deferred(list_node_t *completions);

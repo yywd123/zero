@@ -133,6 +133,13 @@
   `process_waiter_attach`/`detach` 两侧都零调用）。
   引用数反查显示 86 个里只有 11 个是"单点测试调用"（引用数=3），其余 75 个被测试多处覆盖。
   结论：这一组不需要逐个处置，工具里的组名已改为"仅测试驱动"并注明它不是候选池。
+- **已处置（第四份完整调研结论）**：`process_begin_exit_deferred`已删除。
+  证据链：(a)零引用（只有定义+声明）；(b)它是`process_begin_exit_info_deferred`的薄包装，
+  固定传入`REASON_TERMINATED`+`FLAG_SECONDARY_TERMINATE`；(c)这四个组合（info × deferred）里
+  `process_begin_exit_info`与`process_begin_exit_info_deferred`都在生产用，`process_begin_exit`
+  有integration测试用，**只有"deferred但不带info"这一格没有召唤者**；
+  而且那个预设语义本身在生产是有使用者的（`syscall.c:185-186`自己构造同样的info），
+  所以删掉的只是"预设值的便捷包装"，不是语义。
 - **调研结论：属于DEV-004范围，保留而非删除**（`device_claim_authority_prepare_mmio`、
   `physical_resource_registry_claim_mmio_subscribe`、`physical_resource_registry_claim_mmio_range_subscribe`）。
   这一组和前面三项**性质相反**，正好落在AGENTS.md反向准则的第二句上：
