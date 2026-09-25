@@ -59,6 +59,11 @@
   .sym { cursor:pointer; }
   .sym:hover { background:rgba(34,211,238,.22); border-radius:2px; }
   .sym.sel { background:rgba(167,139,250,.3); border-radius:2px; }
+  /* Ctrl+悬停：可跳转提示（对齐常见编辑器） */
+  .jumpable {
+    text-decoration:underline; text-underline-offset:2px; cursor:pointer;
+    text-decoration-color:#22d3ee;
+  }
   .k  { color:#c084fc; }   /* keyword */
   .t  { color:#22d3ee; }   /* type-ish */
   .s  { color:#86efac; }   /* string */
@@ -93,8 +98,9 @@
 <header>
   <b>Zero 代码浏览器</b>
   <span class="hint">
-    <kbd>点击</kbd>左侧文件 · <kbd>点击</kbd>标识符看来源与去路 ·
-    <kbd>Ctrl</kbd>+<kbd>点击</kbd>跳转定义 · <kbd>点击</kbd><code>#include</code> 打开被包含文件
+    <kbd>点击</kbd>标识符看来源与去路 ·
+    <kbd>Ctrl</kbd>+<kbd>点击</kbd>跳转（定义 / <code>#include</code>）·
+    <kbd>Ctrl</kbd>+悬停出现下划线提示
   </span>
 </header>
 
@@ -125,6 +131,22 @@ let CUR = null;          // 当前文件路径
 let CUR_LINES = [];      // 当前文件按行拆开
 let SEL = null;          // 当前选中的符号元素
 let INCLUDES = {};       // 行号 -> 被包含文件的仓库内路径（解析不出为 null）
+let CTRL = false;        // 是否按住了 Ctrl（所有跳转的前置条件）
+let HOVER = null;        // 当前悬停的可跳转元素
+
+// Ctrl+悬停 → 下划线；松开或移开即撤掉。对齐常见编辑器的交互。
+function refreshHint() {
+  document.querySelectorAll(".jumpable").forEach(e => e.classList.remove("jumpable"));
+  if (CTRL && HOVER) HOVER.classList.add("jumpable");
+}
+document.addEventListener("keydown", (e) => { if (e.key === "Control" && !CTRL) { CTRL = true; refreshHint(); } });
+document.addEventListener("keyup",   (e) => { if (e.key === "Control" && CTRL)  { CTRL = false; refreshHint(); } });
+window.addEventListener("blur", () => { CTRL = false; HOVER = null; refreshHint(); });
+
+function makeJumpable(el) {
+  el.addEventListener("mouseenter", () => { HOVER = el; refreshHint(); });
+  el.addEventListener("mouseleave", () => { if (HOVER === el) { HOVER = null; refreshHint(); } });
+}
 
 // ── 模块导航树 ────────────────────────────────────────────
 async function loadTree() {
@@ -171,6 +193,7 @@ async function openFile(path) {
   CUR = path;
   CUR_LINES = data.text.split("\n");
   INCLUDES = data.includes || {};
+  HOVER = null;
   document.querySelectorAll("#nav a.f").forEach(a => a.classList.toggle("on", a.dataset.path === path));
   $("#codepath").innerHTML = `<span>${path}</span><span class="p">${data.lines} 行</span>`;
   renderCode();
@@ -251,16 +274,14 @@ function renderCode() {
     tx.className = "tx";
     tx.innerHTML = highlight(line) || "&nbsp;";
 
-    // #include 行：整行可点，打开被包含文件（解析不出时给出提示样式）
+    // #include 行：Ctrl+点击 打开被包含文件（与其它跳转一致）
     const incTarget = INCLUDES[String(i + 1)];
     if (incTarget !== undefined) {
       tx.querySelectorAll(".sym").forEach(el => el.classList.remove("sym"));
       if (incTarget) {
-        tx.style.cursor = "pointer";
-        tx.title = "打开 " + incTarget;
-        tx.addEventListener("click", () => openFile(incTarget));
+        makeJumpable(tx);
+        tx.addEventListener("click", (ev) => { if (ev.ctrlKey || ev.metaKey) openFile(incTarget); });
       } else {
-        tx.style.cursor = "not-allowed";
         tx.title = "无法在仓库内定位这个头文件";
       }
     }
@@ -268,12 +289,12 @@ function renderCode() {
     tx.querySelectorAll(".sym").forEach(el => {
       const col = Number(el.dataset.col);   // 由扫描器给出，不再用 indexOf（同行同名会取错）
       el.dataset.line = i + 1;
+      makeJumpable(el);
       el.addEventListener("click", (ev) => {
         ev.stopPropagation();
-        if (ev.ctrlKey || ev.metaKey) gotoDef(i + 1, col);   // Ctrl+点击 跳转定义
-        else trace(el.dataset.name, i + 1, col, el);
+        if (ev.ctrlKey || ev.metaKey) gotoDef(i + 1, col);   // Ctrl+点击 = 跳转
+        else trace(el.dataset.name, i + 1, col, el);         // 普通点击 = 查看
       });
-      el.addEventListener("contextmenu", (ev) => { ev.preventDefault(); gotoDef(i + 1, col); });
     });
     row.appendChild(no); row.appendChild(tx);
     frag.appendChild(row);
