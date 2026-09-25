@@ -210,6 +210,29 @@
   一对待用、`memory_object_unmap_in_quiescent`与在用的`memory_object_unmap`配对、
   `physical_resource_registry_lease_pin`与在用的`lease_release/unpin`配对）。
   删掉不会报错，但"该接线还是该退役"属设计意图，逐项登记在此，等维护者判断。
+- **登记：`wait_token_object_consume` 是对象层唯一没有消费者的操作**（2026-09-25 用跨模块引用查询发现，
+  此前未登记）。证据：`wait_token.h` 的 9 个公开入口里，`finish`/`put`/`cancel`/`bind`/`create`/`revoke`/
+  `get_state`/`close` 分别出现在 2~13 个文件（含测试），只有它只出现在「声明 + 实现」两个文件里，**连测试都不碰**；
+  它唯一支撑的 `wait_token_consume`（`wait.c:129`）也只被它调用 —— 即整条链没有入口。
+  语义不是退役残留：`wait_token_finish` 提交终结（8 个生产消费者），`wait_token_consume` 是在终结后
+  用 CAS 把状态置为 `WAIT_TOKEN_CONSUMED`（要求所有 link/operation 引用计数归零），两者是配对的
+  两步；缺的是"谁来确认已消费"这一步。按反向准则"实现与设计两方面意义都变小"不成立 → 保留待判断，
+  与 `process_waiter_attach/detach` 同属断口形态。
+- **基线更新（2026-09-25）**：`tools/audit/unwired_candidates.py` 三次运行结果一致 ——
+  零引用从本节早先记录的 19 个降到 **13 个**（本会话已删除 `memory_object_unmap_in_quiescent`、
+  `physical_resource_registry_lease_pin`、`process_begin_exit_deferred`、`process_waiter_attach`、
+  `process_waiter_detach`，另有 `dmar_runtime_pci` 的 getter 已删、`arch_fatal_ist_entry` 属汇编误报）。
+  13 个里 7 个是脚本头部已登记的误报（`__pmem_validate_pfn` 宏、`integration_hook_*` 宏、
+  `vtd_production_register_*` 函数指针表），**真候选 6 个**：本节已登记的 5 个（`prepare_mmio`、
+  `device_discovery_remove`、`paging_direct_map_quarantine_mmio`、`claim_mmio_subscribe` 及其
+  `_range_` 变体）加上本节新增的 `wait_token_object_consume`。
+- **交叉验证结论：两个工具的候选池不该合并**。`tools/audit/unwired_candidates.py` 要求
+  「有 `.c/.S` 定义」并显式剔除宏展开与函数指针表，是权威口径；`tools/viewer/query.py unused`
+  按「对外头里声明、但除声明文件外无人提及」判定，会把 `static inline`（`paging_pte_index`、
+  `list_first` 等，真正在用它们的内联也在同一个头里）和 userspace syscall wrapper
+  （`zero_experimental_*` 那一族，缺的是 userspace 调用方而非实现）一并报出来。
+  后者适合看「模块的对外界面比实际宽多少」，不适合判死；前者才用于清理决策。
+
 - **已定位的断口候选**：`device_claim_authority_prepare_mmio`（`claim_authority.c:372`）零调用者，
   而它的同族`device_claim_authority_prepare_isa_irq`被`claim_profile_backend.c:106`调用。
   IRQ侧已接入、MMIO侧没有：要么claim流程本就该经两条`prepare_*`而MMIO那条漏接，
@@ -248,13 +271,14 @@
 - **登记：`device_discovery_remove` 零引用，属 DEV-004 范围**。discovery 一族里只有它没有使用者；
   `device_discovery_publish` 允许 generation 递增的 re-publish，所以"更新"另有路径。
   它是**设备下线的唯一入口**，缺的是热插拔场景 —— 等 `DEV-004` 冻结 claim ABI 时一起看。
-- **待裁决：`resource`/`time` 两个模块没有架构层归属**。`kernel-architecture.md` 的 11 个领域里
-  没有一节覆盖"逻辑配额/记账"或"时钟与 deadline"（`resource_account`/`resource_domain`/
-  `clocksource`/`deadline` 在该文档零匹配；唯一沾边的 `accounting owner` 出现在 effect admission
-  一节，指的是单个硬件 effect 的元数据，不是逻辑配额模块）。
-  而它们有大量真实消费者：`resource_account` 被 16 个生产 `.c` 使用、`resource_domain` 被 6 个。
-  这不是"实现偏离已确认架构"（那才是 DEV 条目的定义），而是**架构空缺** ——
-  因此不进 DEV 表，在此登记待裁决：是补一节架构裁决，还是明确它们归入现有领域。
+- **已闭合：`resource`/`time` 的架构层归属已由 KARCH-013/014 补齐**。
+  原登记指出 `kernel-architecture.md` 的 11 个领域没有覆盖"逻辑配额/记账"或"时钟与 deadline"，
+  是架构空缺而非实现偏差（因此不进 DEV 表）。现已补第 12/13 节并转 CONFIRMED：
+  KARCH-013（资源配额与授权边界，owner 为 `resource_account` 记账与 `resource_domain` 授权，
+  含层级守恒、子域只收紧、净零迁移不被祖先否决、用量不回绕四条硬不变量）、
+  KARCH-014（时间基 owner 为 `clocksource`，任何模块不得直接读硬件计数器或自建时间线；
+  当前单源、无升级驱动，per-CPU 与运行时校准属接口换代而非新增源）。
+  见提交 `6128587`/`1d2026b`/`3d48df6`。
 - 关闭条件：每个候选函数都有明确桶归属和理由；删除项通过`make`、`./scaffold check repository`和
   `./scaffold debug-matrix host-unittest`。
 

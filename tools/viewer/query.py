@@ -101,11 +101,16 @@ class Index:
     def __init__(self, root: Path):
         self.root = root
         self.exports: dict[str, list[str]] = {}
+        self.kinds: dict[str, str] = {}          # 符号 → func/type/tag/macro/var
         self.refs: dict[str, collections.Counter] = {}
+        # 文件粒度：判断"零引用"必须能排除掉声明它的那个头本身，
+        # 只按模块聚合会把声明行也算成一次使用。
+        self.ref_files: dict[str, set[str]] = {}
         self._build()
 
     def _build(self) -> None:
         exports: dict[str, set[str]] = collections.defaultdict(set)
+        kinds: dict[str, str] = {}
         for p in source_files(self.root):
             rel = p.relative_to(self.root).as_posix()
             if not rel.startswith("include/"):
@@ -114,10 +119,14 @@ class Index:
                 txt = p.read_text(encoding="utf-8", errors="replace")
             except OSError:
                 continue
-            for rx in (FUNC, TYPE_RECORD, TYPE_SIMPLE, TAG, MACRO, EXTERN):
+            for kind, rx in (("func", FUNC), ("type", TYPE_RECORD), ("type", TYPE_SIMPLE),
+                             ("tag", TAG), ("macro", MACRO), ("var", EXTERN)):
                 for m in rx.finditer(txt):
-                    exports[m.group(1)].add(rel)
+                    sym = m.group(1)
+                    exports[sym].add(rel)
+                    kinds.setdefault(sym, kind)
         self.exports = {k: sorted(v) for k, v in exports.items() if _is_interface_name(k)}
+        self.kinds = {k: v for k, v in kinds.items() if k in self.exports}
 
         # 一次扫描用一条大正则匹配所有符号，比每个符号各扫一遍快得多
         names = sorted(self.exports, key=len, reverse=True)
@@ -125,6 +134,7 @@ class Index:
             return
         pat = re.compile(r"\b(" + "|".join(re.escape(n) for n in names) + r")\b")
         refs: dict[str, collections.Counter] = collections.defaultdict(collections.Counter)
+        ref_files: dict[str, set[str]] = {}
         for p in source_files(self.root):
             rel = p.relative_to(self.root).as_posix()
             mod = module_of(self.root, rel)
@@ -133,8 +143,11 @@ class Index:
             except OSError:
                 continue
             for m in pat.finditer(txt):
-                refs[m.group(1)][mod] += 1
+                sym = m.group(1)
+                refs[sym][mod] += 1
+                ref_files.setdefault(sym, set()).add(rel)
         self.refs = refs
+        self.ref_files = ref_files
 
     def owner_modules(self, sym: str) -> set[str]:
         return {module_of(self.root, h) for h in self.exports.get(sym, [])}
@@ -179,6 +192,56 @@ def coarse(mod: str) -> str:
     return "/".join(parts[:2]) if len(parts) >= 2 else parts[0]
 
 
+def scan_unused(idx: Index, filt: str = "") -> list[tuple[str, list[str], int, str]]:
+    """找出对外头里声明了、但没人消费的符号。
+
+    分两类，因为处置完全不同：
+      zero           全仓（含测试）零引用 —— 这才是 unwired_candidates.py 说的"零引用"，
+                     真死代码只可能出在这一类。
+      internal-only  只有产出它的模块自己在用 —— 把内部 API 放在公开头里，
+                     通常是正常的，但它让"模块的对外界面"看起来比实际宽。
+    """
+    out = []
+    owners_cache: dict[str, set[str]] = {}
+    for sym, heads in idx.exports.items():
+        if filt and not any(filt in h for h in heads):
+            continue
+        # 声明它的头之外，还有哪些文件碰过这个名字
+        others = idx.ref_files.get(sym, set()) - set(heads)
+        if not others:
+            # 类型/宏定义一次就够，文本上没别处提到不代表没用 —— 只有函数才按此判死
+            out.append((sym, heads, 0, "zero" if idx.kinds.get(sym) == "func" else "zero-other"))
+            continue
+        touched = {module_of(idx.root, f) for f in others}
+        owners = owners_cache.setdefault(
+            sym, {module_of(idx.root, h) for h in heads})
+        if touched <= owners:
+            out.append((sym, heads, len(idx.ref_files.get(sym, ())), "internal-only"))
+    out.sort(key=lambda r: (r[3], -r[2]))
+    return out
+
+
+def human_unused(rows, filt: str) -> str:
+    zero = [r for r in rows if r[3] == "zero"]
+    other = [r for r in rows if r[3] == "zero-other"]
+    inner = [r for r in rows if r[3] == "internal-only"]
+    head = f"对外头里声明但没人消费的符号" + (f"（过滤 {filt}）" if filt else "")
+    out = [f"{head}：函数零引用 {len(zero)} 个，仅自用 {len(inner)} 个，"
+           f"类型/宏等无人引用 {len(other)} 个", ""]
+    out.append("  ── 函数且全仓零引用（真死代码只可能出在这一类）──")
+    for sym, heads, _, _ in zero[:80]:
+        out.append(f"    {sym:52s} {heads[0]}")
+    if len(zero) > 80:
+        out.append(f"    …共 {len(zero)} 个")
+    out.append("")
+    out.append("  ── 只有产出模块自己用（多半正常，但会让模块界面显得比实际宽）──")
+    for sym, heads, n, _ in inner[:25]:
+        out.append(f"    {sym:52s} 自用 {n:4d} 次 · {heads[0]}")
+    if len(inner) > 25:
+        out.append(f"    …共 {len(inner)} 个")
+    return "\n".join(out)
+
+
 def human_mods(idx: Index, limit: int, with_tests: bool = False) -> str:
     """全仓概览：谁被消费得最多（跨模块引用强度）。
 
@@ -208,7 +271,18 @@ def human_mods(idx: Index, limit: int, with_tests: bool = False) -> str:
 def human_module(idx: Index, mod: str) -> str:
     syms = idx.module_exports(mod)
     if not syms:
-        return f"没有模块 {mod}（或它不导出符号）。用 query.py mods 看有哪些模块。"
+        # 头的路径和源目录名不是一套体系（src/drv/bus/pci.c 的头是 include/drv/pci.h），
+        # 找错很正常 —— 所以给出实际的候选片段，而不是一句"没有"。
+        segs = collections.Counter()
+        for heads in idx.exports.values():
+            for h in heads:
+                for part in h.split("/")[1:-1]:
+                    if mod.split("/")[-1] in part or part in mod:
+                        segs[part] += 1
+        hint = "，".join(s for s, _ in segs.most_common(6))
+        return (f"没有模块 {mod}（或它不导出符号）。\n"
+                + (f"输出头里相近的路径段：{hint}\n" if hint else "")
+                + "提示：mods 按**头文件路径**匹配，头常在 include/<层>/ 下而不在源目录名下。")
     used, unused = [], []
     for s in syms:
         c = idx.consumers(s)
@@ -255,7 +329,7 @@ def human_use(idx: Index, symbols: list[str]) -> str:
 
 def main() -> int:
     ap = argparse.ArgumentParser(description="跨模块符号流向查询")
-    ap.add_argument("cmd", choices=("mods", "syms", "use"))
+    ap.add_argument("cmd", choices=("mods", "syms", "use", "unused"))
     ap.add_argument("args", nargs="*", help="模块名 或 符号名")
     ap.add_argument("--json", action="store_true", help="输出 JSON")
     ap.add_argument("--root", default=None, help="仓库根，默认往上找")
@@ -290,6 +364,16 @@ def main() -> int:
                 print(json.dumps(edges, ensure_ascii=False, indent=1))
             else:
                 print(human_mods(idx, a.limit, a.tests))
+    elif a.cmd == "unused":
+        rows = scan_unused(idx, a.args[0] if a.args else "")
+        if a.json:
+            print(json.dumps({"zero_reference": [{"symbol": s, "declared_in": h}
+                                                 for s, h, _, _ in rows if _ == "zero"],
+                              "internal_only": [{"symbol": s, "declared_in": h, "self_uses": n}
+                                                for s, h, n, k in rows if k == "internal-only"]},
+                             ensure_ascii=False, indent=1))
+        else:
+            print(human_unused(rows, a.args[0] if a.args else ""))
     elif a.cmd == "syms":
         if not a.args:
             print("用法：query.py syms <模块>")
