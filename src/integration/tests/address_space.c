@@ -1,4 +1,4 @@
-#include <integration/tests/cases.h>
+#include <integration/framework.h>
 #include <integration/platform.h>
 
 #include <kernel/address_space_mapping.h>

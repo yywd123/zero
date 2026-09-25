@@ -1,4 +1,4 @@
-#include <integration/tests/cases.h>
+#include <integration/framework.h>
 #include <integration/platform.h>
 #include <integration/hooks.h>
 
@@ -772,28 +772,19 @@ static int64_t test_lifetime_debt_finalizer(void) {
 	return buddy_allocated_pages() == baseline ? 0 : -ENOMEM;
 }
 
+/* VGA 侧的 resident revoke 测试：实现完整，但当前未登记进 case 表
+ * （COM2 版在表中运行）。保留为待启用入口，等 VGA claim 流程落地后接表。 */
+__attribute__((unused))
 int64_t integration_test_case_active_vga_revoke(void) {
 	return test_active_device_vga_resident_revoke();
-}
-
-int64_t integration_test_case_active_com2_revoke(void) {
-	return test_active_device_com2_irq_revoke();
-}
-
-int64_t integration_test_case_active_owner_death(void) {
-	return test_active_device_owner_death_cleanup();
-}
-
-int64_t integration_test_case_lifetime_debt(void) {
-	return test_lifetime_debt_finalizer();
 }
 
 static const integration_test_case_t tests[] = {
 	/* "active_epoch1_com2_irq_revoke" */
 	/* "active_epoch1_owner_death" */
-	{ "active_epoch1_com2_irq_revoke", integration_test_case_active_com2_revoke, 1 },
-	{ "active_epoch1_owner_death", integration_test_case_active_owner_death, 1 },
-	{ "lifetime_debt_finalizer", integration_test_case_lifetime_debt, 1 },
+	{ "active_epoch1_com2_irq_revoke", test_active_device_com2_irq_revoke, 1 },
+	{ "active_epoch1_owner_death", test_active_device_owner_death_cleanup, 1 },
+	{ "lifetime_debt_finalizer", test_lifetime_debt_finalizer, 1 },
 };
 
 const integration_test_suite_t integration_test_device_suite = {

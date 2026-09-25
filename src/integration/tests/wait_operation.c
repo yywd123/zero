@@ -1,4 +1,4 @@
-#include <integration/tests/cases.h>
+#include <integration/framework.h>
 #include <integration/hooks.h>
 #include <integration/platform.h>
 
@@ -277,23 +277,23 @@ static int64_t test_registration_token_terminate(void) {
 	return status == 0 ? 0 : -EINVAL;
 }
 
-int64_t integration_test_case_process_wait_dead_terminate(void) {
+static int64_t test_process_wait_dead_terminate(void) {
 	return test_process_wait_callback_termination(false);
 }
 
-int64_t integration_test_case_process_wait_revoke_terminate(void) {
+static int64_t test_process_wait_revoke_terminate(void) {
 	return test_process_wait_callback_termination(true);
 }
 
-int64_t integration_test_case_wait_early_wake(void) {
+static int64_t test_wait_early_wake(void) {
 	return test_registration_wake_before_switch();
 }
 
-int64_t integration_test_case_wait_token_cancel(void) {
+static int64_t test_wait_token_cancel(void) {
 	return test_registration_token_cancel();
 }
 
-int64_t integration_test_case_wait_token_terminate(void) {
+static int64_t test_wait_token_terminate(void) {
 	return test_registration_token_terminate();
 }
 
@@ -311,11 +311,11 @@ void integration_test_wait_formal_callback(bool dependency) {
 }
 
 static const integration_test_case_t tests[] = {
-	{ "process_wait_dead_terminate", integration_test_case_process_wait_dead_terminate, 1 },
-	{ "process_wait_revoke_terminate", integration_test_case_process_wait_revoke_terminate, 1 },
-	{ "wait_early_wake", integration_test_case_wait_early_wake, 1 },
-	{ "wait_token_cancel", integration_test_case_wait_token_cancel, 1 },
-	{ "wait_token_terminate", integration_test_case_wait_token_terminate, 1 },
+	{ "process_wait_dead_terminate", test_process_wait_dead_terminate, 1 },
+	{ "process_wait_revoke_terminate", test_process_wait_revoke_terminate, 1 },
+	{ "wait_early_wake", test_wait_early_wake, 1 },
+	{ "wait_token_cancel", test_wait_token_cancel, 1 },
+	{ "wait_token_terminate", test_wait_token_terminate, 1 },
 };
 
 const integration_test_suite_t integration_test_wait_operation_suite = {

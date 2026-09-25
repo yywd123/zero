@@ -64,7 +64,6 @@ include/integration/
     catalog.h                            # profile选择接口
     platform.h                           # architecture-neutral target platform contract
     hooks.h                              # integration内部hook实现接口
-    tests/cases.h                        # 测试case共享声明
 ```
 
 现有active suites已达到该目录布局。修改已有suite时必须继续在其owner文件中维护case和私有fixture，不能
