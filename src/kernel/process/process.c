@@ -291,7 +291,7 @@ static int process_create_in_domain_internal(resource_domain_t *domain,
 	if(ret != 0) return ret;
 	if(!resource_account_try_get(&domain->account)) {
 		resource_account_debit(&domain->account, RESOURCE_PROCESSES, 1);
-		return -EPIPE;
+		return -EOBJCLOSED;
 	}
 	process_t *process = kmalloc(sizeof(*process), 0);
 	if(!process) {
@@ -505,7 +505,7 @@ bool process_begin_exit_info_deferred(process_t *process,
 	}
 	/*
 	 * 退出线性化前先关闭 capability 安装。返回后，已在 table lock 下提交的安装
-	 * 属于退出前事务；尚未 reserve 的 derive/move/install 会看到 -EPIPE。
+	 * 属于退出前事务；尚未 reserve 的 derive/move/install 会看到 -EOBJCLOSED。
 	 */
 	capability_table_stop_accepting(&process->capabilities);
 	if(!kobject_try_get(&process->object))

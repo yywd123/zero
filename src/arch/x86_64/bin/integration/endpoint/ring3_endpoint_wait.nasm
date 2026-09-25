@@ -1,10 +1,8 @@
 bits 64
+
+%include "zero_syscall_numbers.inc"
 org 0x400000
 
-%define LOCAL_SYSCALL_THREAD_EXIT 2
-%define LOCAL_SYSCALL_PROCESS_EXIT 3
-%define LOCAL_ZERO_EXPERIMENTAL_ENDPOINT_SYSCALL_SEND 0x7f000501
-%define LOCAL_ZERO_EXPERIMENTAL_ENDPOINT_SYSCALL_RECEIVE 0x7f000502
 
 %define ENDPOINT_WAIT 1
 %define CONTROL 0x600000
@@ -18,7 +16,7 @@ start:
 
 	lea rbp, [rsp - 128]
 	call init_receive
-	mov rax, LOCAL_ZERO_EXPERIMENTAL_ENDPOINT_SYSCALL_RECEIVE
+	mov rax, ZERO_EXPERIMENTAL_ENDPOINT_SYSCALL_RECEIVE
 	mov rdi, [CONTROL]
 	mov rsi, rbp
 	int 0x80
@@ -51,7 +49,7 @@ send_wait:
 	mov dword [rbp + 68], 80
 	mov qword [rbp + 72], 0
 	mov dword [rbp + 80], 0x656b6177
-	mov rax, LOCAL_ZERO_EXPERIMENTAL_ENDPOINT_SYSCALL_SEND
+	mov rax, ZERO_EXPERIMENTAL_ENDPOINT_SYSCALL_SEND
 	mov rdi, [CONTROL]
 	mov rsi, rbp
 	int 0x80
@@ -61,26 +59,26 @@ receive_retry:
 	lea rbp, [rsp - 128]
 	call init_receive
 	mov dword [rbp + 32], 1
-	mov rax, LOCAL_ZERO_EXPERIMENTAL_ENDPOINT_SYSCALL_RECEIVE
+	mov rax, ZERO_EXPERIMENTAL_ENDPOINT_SYSCALL_RECEIVE
 	mov rdi, [CONTROL]
 	mov rsi, rbp
 	int 0x80
-	cmp rax, -90
+	cmp rax, -SYSCALL_EMSGSIZE
 	jne retry_failed
 	cmp dword [rbp + 72], 4
 	jne retry_failed
 	cmp dword [rbp + 80], 92
 	jne retry_failed
 
-	mov rax, LOCAL_ZERO_EXPERIMENTAL_ENDPOINT_SYSCALL_RECEIVE
+	mov rax, ZERO_EXPERIMENTAL_ENDPOINT_SYSCALL_RECEIVE
 	mov rdi, [CONTROL]
 	mov rsi, receive_read_only
 	int 0x80
-	cmp rax, -14
+	cmp rax, -SYSCALL_EFAULT
 	jne copyout_failed
 
 	call init_receive
-	mov rax, LOCAL_ZERO_EXPERIMENTAL_ENDPOINT_SYSCALL_RECEIVE
+	mov rax, ZERO_EXPERIMENTAL_ENDPOINT_SYSCALL_RECEIVE
 	mov rdi, [CONTROL]
 	mov rsi, rbp
 	int 0x80
@@ -127,7 +125,7 @@ bad_payload:
 
 exit_status:
 	mov rdi, rax
-	mov rax, LOCAL_SYSCALL_PROCESS_EXIT
+	mov rax, SYSCALL_PROCESS_EXIT
 	int 0x80
 	ud2
 

@@ -127,7 +127,7 @@ int wait_operation_create(resource_account_t *account, size_t allocation_size,
 	if(ret != 0) return ret;
 	if(!resource_account_try_get(account)) {
 		resource_account_debit(account, RESOURCE_WAITERS, 1);
-		return -EPIPE;
+		return -EOBJCLOSED;
 	}
 	wait_operation_t *operation = wait_operation_allocate(allocation_size);
 	if(!operation) {
@@ -183,7 +183,7 @@ int wait_operation_participant_attach(wait_operation_t *operation,
 	if(!operation || !participant || !detach || participant->operation
 			|| atomic_load(&participant->attached, ATOMIC_ACQUIRE) != 0)
 		return -EINVAL;
-	if(!wait_operation_get(operation)) return -EPIPE;
+	if(!wait_operation_get(operation)) return -EOBJCLOSED;
 	irq_flags_t flags = wait_operation_participant_lock(operation);
 	if(wait_operation_result(operation, NULL) != WAIT_RESULT_NONE) {
 		wait_operation_participant_unlock(operation, flags);
@@ -246,7 +246,7 @@ wait_result_t wait_operation_result(const wait_operation_t *operation,
 int wait_operation_bind_thread(wait_operation_t *operation,
 		struct thread *thread) {
 	if(!operation || !thread || operation->thread) return -EINVAL;
-	if(!kobject_try_get(&thread->object)) return -EPIPE;
+	if(!kobject_try_get(&thread->object)) return -EOBJCLOSED;
 	operation->thread = thread;
 	return 0;
 }

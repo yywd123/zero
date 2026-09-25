@@ -38,10 +38,9 @@ static int resource_account_init_common(resource_account_t *account,
 	if(!account || !quotas || !release || category_count == 0
 			|| category_count > RESOURCE_ACCOUNT_MAX_CATEGORIES)
 		return -EINVAL;
-	if(parent && (parent->category_count != category_count
-			|| parent->depth >= RESOURCE_ACCOUNT_MAX_DEPTH - 1))
-		return parent->depth >= RESOURCE_ACCOUNT_MAX_DEPTH - 1 ? -ELOOP : -EINVAL;
-	if(parent && !resource_account_try_get(parent)) return -EPIPE;
+	if(parent && parent->category_count != category_count) return -EINVAL;
+	if(parent && parent->depth >= RESOURCE_ACCOUNT_MAX_DEPTH - 1) return -EDEPTH;
+	if(parent && !resource_account_try_get(parent)) return -EOBJCLOSED;
 
 	account->references = 1;
 	account->category_count = category_count;
@@ -270,10 +269,10 @@ int resource_account_transfer_prepare(
 			|| (source && category >= source->category_count)
 			|| (target && category >= target->category_count))
 		return -EINVAL;
-	if(source && !resource_account_try_get(source)) return -EPIPE;
+	if(source && !resource_account_try_get(source)) return -EOBJCLOSED;
 	if(target && target != source && !resource_account_try_get(target)) {
 		if(source) resource_account_release(source);
-		return -EPIPE;
+		return -EOBJCLOSED;
 	}
 
 	resource_account_transfer_ticket_t prepared = {

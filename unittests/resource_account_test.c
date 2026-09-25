@@ -394,7 +394,7 @@ static bool transfer_ticket_depth_test(void) {
 	test_account_t too_deep = {0};
 	TEST_CHECK(resource_account_init_child(&too_deep.account,
 		&accounts[RESOURCE_ACCOUNT_MAX_DEPTH - 1].account, quota, 1,
-		test_account_release) == -ELOOP);
+		test_account_release) == -EDEPTH);
 	TEST_CHECK(resource_account_charge(
 		&accounts[RESOURCE_ACCOUNT_MAX_DEPTH - 1].account, 0, 1) == 0);
 	resource_account_transfer_ticket_t ticket = {0};

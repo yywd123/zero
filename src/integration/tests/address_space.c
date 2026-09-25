@@ -162,9 +162,9 @@ static int64_t test_memory_object_operation_gate(void) {
 	kobject_reap(CAP_TABLE_DEFAULT_QUOTA);
 	if(memory_object_create(MEM_4K, &object) != 0
 			|| kobject_begin_close(&object->object) != 0
-			|| memory_object_commit(object) != -EPIPE
+			|| memory_object_commit(object) != -EOBJCLOSED
 			|| memory_object_seal_range(object, 0, MEM_4K,
-				MEMORY_SEAL_NO_WRITE) != -EPIPE)
+				MEMORY_SEAL_NO_WRITE) != -EOBJCLOSED)
 		panic("test: closing memory object accepted a new operation");
 	kobject_put(&object->object);
 	kobject_reap(CAP_TABLE_DEFAULT_QUOTA);

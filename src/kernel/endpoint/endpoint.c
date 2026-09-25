@@ -267,7 +267,7 @@ static endpoint_message_t *endpoint_detach_messages_locked(
 		if(message->kind == ENDPOINT_MESSAGE_CALL
 				&& message->active_call_receive)
 			capability_publication_abort(
-				&message->active_call_receive->reply_publication, -EPIPE);
+				&message->active_call_receive->reply_publication, -EOBJCLOSED);
 		endpoint->ring[endpoint->head] = NULL;
 		endpoint->head = (endpoint->head + 1) % endpoint->queue_depth;
 		endpoint->count--;
@@ -336,7 +336,7 @@ int endpoint_create(resource_account_t *owner_account,
 
 	size_t ring_size = limits->queue_depth * sizeof(endpoint_message_t *);
 	uint64_t fixed_charge = sizeof(endpoint_t) + ring_size;
-	if(!resource_account_try_get(owner_account)) return -EPIPE;
+	if(!resource_account_try_get(owner_account)) return -EOBJCLOSED;
 	ret = resource_account_charge(owner_account, fixed_storage_category,
 		fixed_charge);
 	if(ret != 0) {
@@ -430,7 +430,7 @@ static int endpoint_send_internal(endpoint_t *endpoint,
 			|| (payload_length != 0 && !payload))
 		return -EINVAL;
 	if(header->flags != 0) return -EINVAL;
-	if(!kobject_try_get(&endpoint->object)) return -EPIPE;
+	if(!kobject_try_get(&endpoint->object)) return -EOBJCLOSED;
 	if(payload_length > endpoint->maximum_inline_bytes) {
 		endpoint_object_put(endpoint);
 		return -EMSGSIZE;
@@ -460,13 +460,13 @@ static int endpoint_send_internal(endpoint_t *endpoint,
 	if(!resource_account_try_get(endpoint->owner_account)) {
 		endpoint_free(message);
 		endpoint_object_put(endpoint);
-		return -EPIPE;
+		return -EOBJCLOSED;
 	}
 	if(!resource_account_try_get(sender_account)) {
 		resource_account_release(endpoint->owner_account);
 		endpoint_free(message);
 		endpoint_object_put(endpoint);
-		return -EPIPE;
+		return -EOBJCLOSED;
 	}
 
 	int ret = resource_account_charge(endpoint->owner_account,
@@ -509,7 +509,7 @@ static int endpoint_send_internal(endpoint_t *endpoint,
 	irq_flags_t flags = endpoint_lock(endpoint);
 	if(endpoint->state_flags
 			& (ENDPOINT_STATE_SEND_CLOSED | ENDPOINT_STATE_RECEIVE_CLOSED))
-		ret = -EPIPE;
+		ret = -EOBJCLOSED;
 	else if(endpoint->count == endpoint->queue_depth
 			|| payload_length > endpoint->maximum_queued_inline_bytes
 				- endpoint->queued_inline_bytes
@@ -570,7 +570,7 @@ int endpoint_call_submit_prepared(endpoint_t *endpoint,
 			|| completion_publication->state != CAP_PUBLICATION_PREPARED
 			|| (payload_length != 0 && !payload) || header->flags != 0)
 		return -EINVAL;
-	if(!kobject_try_get(&endpoint->object)) return -EPIPE;
+	if(!kobject_try_get(&endpoint->object)) return -EOBJCLOSED;
 	if(payload_length > endpoint->maximum_inline_bytes) {
 		endpoint_object_put(endpoint);
 		return -EMSGSIZE;
@@ -584,20 +584,20 @@ int endpoint_call_submit_prepared(endpoint_t *endpoint,
 	if(!resource_account_try_get(endpoint->owner_account)) {
 		endpoint_free(message);
 		endpoint_object_put(endpoint);
-		return -EPIPE;
+		return -EOBJCLOSED;
 	}
 	if(!resource_account_try_get(sender_account)) {
 		resource_account_release(endpoint->owner_account);
 		endpoint_free(message);
 		endpoint_object_put(endpoint);
-		return -EPIPE;
+		return -EOBJCLOSED;
 	}
 	if(!call_completion_get(completion)) {
 		resource_account_release(sender_account);
 		resource_account_release(endpoint->owner_account);
 		endpoint_free(message);
 		endpoint_object_put(endpoint);
-		return -EPIPE;
+		return -EOBJCLOSED;
 	}
 	int ret = resource_account_charge(endpoint->owner_account,
 		endpoint->queued_message_category, charge);
@@ -633,7 +633,7 @@ int endpoint_call_submit_prepared(endpoint_t *endpoint,
 	irq_flags_t flags = endpoint_lock(endpoint);
 	if(endpoint->state_flags
 			& (ENDPOINT_STATE_SEND_CLOSED | ENDPOINT_STATE_RECEIVE_CLOSED))
-		ret = -EPIPE;
+		ret = -EOBJCLOSED;
 	else if(!endpoint_send_admissible_locked(endpoint, payload_length, 0))
 		ret = -EAGAIN;
 	else if(!call_completion_accept_prepare(completion, clocksource_ns()))
@@ -665,17 +665,17 @@ int endpoint_receive_prepare(endpoint_t *endpoint,
 	if(!endpoint || !transaction || !out_result) return -EINVAL;
 	memset(transaction, 0, sizeof(*transaction));
 	memset(out_result, 0, sizeof(*out_result));
-	if(!kobject_try_get(&endpoint->object)) return -EPIPE;
+	if(!kobject_try_get(&endpoint->object)) return -EOBJCLOSED;
 
 	endpoint_message_t *message = NULL;
 	bool retained_message = false;
 	int ret;
 	irq_flags_t flags = endpoint_lock(endpoint);
 	if(endpoint->state_flags & ENDPOINT_STATE_RECEIVE_CLOSED)
-		ret = -EPIPE;
+		ret = -EOBJCLOSED;
 	else if(endpoint->count == 0)
 		ret = endpoint->state_flags & ENDPOINT_STATE_SEND_CLOSED
-			? -EPIPE : -EAGAIN;
+			? -EOBJCLOSED : -EAGAIN;
 	else {
 		message = endpoint->ring[endpoint->head];
 		out_result->header = message->header;
@@ -683,7 +683,7 @@ int endpoint_receive_prepare(endpoint_t *endpoint,
 		out_result->attachment_count = message->attachment_count;
 		out_result->slice_bytes = message->slice_bytes;
 		if(message->kind != ENDPOINT_MESSAGE_DATAGRAM)
-			ret = -EPROTOTYPE;
+			ret = -EBADKIND;
 		else if(message->receive_reserved)
 			ret = -EBUSY;
 		else if(message->payload_length > payload_capacity
@@ -765,19 +765,19 @@ int endpoint_call_receive_prepare(endpoint_t *endpoint,
 		return -EINVAL;
 	memset(transaction, 0, sizeof(*transaction));
 	memset(out_result, 0, sizeof(*out_result));
-	if(!kobject_try_get(&endpoint->object)) return -EPIPE;
+	if(!kobject_try_get(&endpoint->object)) return -EOBJCLOSED;
 	endpoint_message_t *message = NULL;
 	int ret;
 	irq_flags_t flags = endpoint_lock(endpoint);
-	if(endpoint->state_flags & ENDPOINT_STATE_RECEIVE_CLOSED) ret = -EPIPE;
+	if(endpoint->state_flags & ENDPOINT_STATE_RECEIVE_CLOSED) ret = -EOBJCLOSED;
 	else if(endpoint->count == 0)
 		ret = endpoint->state_flags & ENDPOINT_STATE_SEND_CLOSED
-			? -EPIPE : -EAGAIN;
+			? -EOBJCLOSED : -EAGAIN;
 	else {
 		message = endpoint->ring[endpoint->head];
 		out_result->header = message->header;
 		out_result->payload_length = message->payload_length;
-		if(message->kind != ENDPOINT_MESSAGE_CALL) ret = -EPROTOTYPE;
+		if(message->kind != ENDPOINT_MESSAGE_CALL) ret = -EBADKIND;
 		else if(message->receive_reserved) ret = -EBUSY;
 		else if(message->payload_length > payload_capacity) ret = -EMSGSIZE;
 		else {
@@ -1160,7 +1160,7 @@ static int endpoint_shutdown_internal(endpoint_t *endpoint, uint32_t flags,
 			|| flags & ~(ENDPOINT_SHUTDOWN_SEND
 				| ENDPOINT_SHUTDOWN_RECEIVE))
 		return -EINVAL;
-	if(!kobject_try_get(&endpoint->object)) return -EPIPE;
+	if(!kobject_try_get(&endpoint->object)) return -EOBJCLOSED;
 
 	endpoint_message_t *messages = NULL;
 	endpoint_wake_batch_t send_wakes = {.result = WAIT_RESULT_CLOSED};
@@ -1229,7 +1229,7 @@ static lifetime_death_result_t endpoint_owner_death_callback(
 int endpoint_bind_owner(endpoint_t *endpoint, process_t *owner) {
 	if(!endpoint || !owner) return -EINVAL;
 	process_state_t state = process_state_load(owner);
-	if(state != PROCESS_INERT && state != PROCESS_ACTIVE) return -EPIPE;
+	if(state != PROCESS_INERT && state != PROCESS_ACTIVE) return -EPEERDEAD;
 	return lifetime_anchor_bind(&owner->lifetime_anchor,
 		&endpoint->owner_subscription, &endpoint->object,
 		endpoint_owner_death_callback, NULL);
@@ -1242,7 +1242,7 @@ void endpoint_unbind_owner(endpoint_t *endpoint) {
 
 int endpoint_inspect(endpoint_t *endpoint, endpoint_inspect_t *out_inspect) {
 	if(!endpoint || !out_inspect) return -EINVAL;
-	if(!kobject_try_get(&endpoint->object)) return -EPIPE;
+	if(!kobject_try_get(&endpoint->object)) return -EOBJCLOSED;
 
 	irq_flags_t flags = endpoint_lock(endpoint);
 	uint32_t lifecycle = atomic_load(&endpoint->object.lifecycle,
@@ -1284,7 +1284,7 @@ int endpoint_waiter_attach(endpoint_t *endpoint, endpoint_waiter_t *waiter,
 				&& endpoint->state_flags & ENDPOINT_STATE_SEND_CLOSED)
 			|| (kind == ENDPOINT_WAIT_RECEIVE && endpoint->count == 0
 				&& endpoint->state_flags & ENDPOINT_STATE_SEND_CLOSED))
-		ret = -EPIPE;
+		ret = -EOBJCLOSED;
 	else if((kind == ENDPOINT_WAIT_SEND
 			&& endpoint_send_admissible_locked(endpoint, inline_length,
 				slice_bytes))
@@ -1353,7 +1353,7 @@ int endpoint_waiter_attach_operation(endpoint_t *endpoint,
 			|| (kind == ENDPOINT_WAIT_RECEIVE && endpoint->count == 0
 				&& endpoint->state_flags & ENDPOINT_STATE_SEND_CLOSED))) {
 		(void)wait_operation_participant_settle(participant);
-		ret = terminal_ready ? 1 : -EPIPE;
+		ret = terminal_ready ? 1 : -EOBJCLOSED;
 	} else if(ret == 0 && ((kind == ENDPOINT_WAIT_SEND
 			&& endpoint_send_admissible_locked(endpoint, inline_length,
 				slice_bytes))

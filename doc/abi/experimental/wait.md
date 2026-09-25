@@ -3,7 +3,8 @@
 状态：`IMPLEMENTED EXPERIMENTAL EPOCH 1`
 
 事实源是`include/zero/experimental/wait.h`、`wait_syscall.h`和formal-wait implementations。Historical Phase 3/4
-低编号只由checkpoint描述；当前没有active alias，调用未分配编号返回`-ENOSYS`。
+低编号只由checkpoint描述；当前没有active alias，调用未分配编号返回`-ENOSYS`。低端段此后不再分配给任何入口（迁移见
+`doc/abi/lifecycle.md`第3.1节），因此该段内不存在"属于本接口的历史空洞"这一概念。
 
 ## Allocation And Objects
 
@@ -28,7 +29,7 @@ wait authority is Construction process right bit 38.
 - Process wait descriptor: 112 bytes; deadline at 16, optional token at 24, exit record at 32.
 - Process exit record: 80 bytes, record version 1; reason at 6, status 16, process identity 24, winning thread identity
   32, timestamp 40, fault address/RIP 48/56 and audit cookie 64.
-- Descriptor epoch is 1; unsupported epoch is`-EPROTONOSUPPORT`; reserved fields are zero.
+- Descriptor epoch is 1; unsupported epoch is`-EABIEPOCH`; reserved fields are zero.
 
 Exit reasons are normal, terminated, user fault, last thread and construction failure. Secondary flags record competing
 terminate/fault/last-thread/owner-teardown facts without replacing the single winning reason.
@@ -65,7 +66,7 @@ terminate/fault/last-thread/owner-teardown facts without replacing the single wi
 ## Errors, Limits And Future Work
 
 Common errors are malformed`-EINVAL`, bad address/copy`-EFAULT`, live nonblocking`-EAGAIN`, timeout`-ETIMEDOUT`,
-cancel/thread death`-ECANCELED`, closed source`-EPIPE`, revoked authority`-EKEYREVOKED`, and capability lookup errors.
+cancel/thread death`-ECANCELED`, closed source`-EOBJCLOSED`, revoked authority`-EKEYREVOKED`, and capability lookup errors.
 Each thread supports one active formal wait; waiter/deadline/futex registrations are resource-account charged and
 bounded by fixed pools.
 

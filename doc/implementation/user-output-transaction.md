@@ -187,7 +187,7 @@ formal wait期间保留user range stabilization或future slot reservation。
   private leaf lock，postcommit按既有
   Call leaf -> wait-operation participant leaf顺序结算terminal，不在capability锁内取得rank 27 lifetime lock。
 - death callback与precommit activation竞争同一Call leaf lock。`PREPARED`期间death只记录pending；precommit
-  若先观察到pending，在任何output发布前返回`-EPIPE`，binding可abort且同一request可由后续server重试。
+  若先观察到pending，在任何output发布前返回`-EPEERDEAD`，binding可abort且同一request可由后续server重试。
 - precommit若先成功执行`PREPARED -> COMMITTING`，随后发布output；从该转换起death只记录pending，不能发布
   terminal或让receive commit失败。
 - postcommit必须先dequeue request，再执行`COMMITTING -> COMMITTED`并结算pending death。只有`COMMITTED`

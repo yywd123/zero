@@ -17,7 +17,7 @@
  * 并发与引用规则：
  *   table->lock 保护 leaf 安装、entry 状态、generation 和 quota 计数。
  *   lookup 成功会返回 operation strong reference，调用者必须 kobject_put()。
- *   destroy 会先关闭 accepting gate；之后的新安装事务返回 -EPIPE。
+ *   destroy 会先关闭 accepting gate；之后的新安装事务返回 -EOBJCLOSED。
  *
  * 详见 doc/learning/capability-and-kobject.md
  */
@@ -269,7 +269,7 @@ void capability_table_bind_resource_account(capability_table_t *table,
 	struct resource_account *account, size_t category);
 /*
  * 关闭新 slot reserve；已经安装的 entry 和已经取得的 operation reference 保持有效。
- * 返回后，所有尚未提交的 install/derive/move 都会失败为 -EPIPE。
+ * 返回后，所有尚未提交的 install/derive/move 都会失败为 -EOBJCLOSED。
  */
 void capability_table_stop_accepting(capability_table_t *table);
 /*
@@ -278,7 +278,7 @@ void capability_table_stop_accepting(capability_table_t *table);
  * 已返回的 operation reference 不再访问 table，可继续完成。调用者仍必须
  * 保证 table 所在内存在所有可能调用者离开 API 前存活。
  * destroy 会在derivation + table锁下abort active RESERVED receive并退还其
- * quota charge；之后安装稳定返回 -EPIPE，旧 handle 不再命中 entry。
+ * quota charge；之后安装稳定返回 -EOBJCLOSED，旧 handle 不再命中 entry。
  */
 void capability_table_destroy(capability_table_t *table);
 
@@ -287,7 +287,7 @@ int capability_install(capability_table_t *table, kobject_t *object,
 	uint64_t rights, uint32_t flags, cap_handle_t *out_handle);
 /*
  * 验证 generation、type、rights，并与 closing 原子排序后取得 LIVE operation
- * reference。closing 发布后开始的新 lookup 返回 -EPIPE。
+ * reference。closing 发布后开始的新 lookup 返回 -EOBJCLOSED。
  * 成功后 *out_object 必须由调用者 kobject_put()。
  */
 int capability_lookup(capability_table_t *table, cap_handle_t handle,

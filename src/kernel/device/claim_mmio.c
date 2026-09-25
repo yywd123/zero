@@ -174,7 +174,7 @@ static int unmap_mode(device_claim_mmio_mapping_t *mapping,
 	if(mode == ADDRESS_SPACE_MAPPING_UNMAP_ACTIVE && !operation_held
 			&& !acquired_active) {
 		kobject_put(&mapping->object);
-		return -EPIPE;
+		return -EOBJCLOSED;
 	}
 	if(mode == ADDRESS_SPACE_MAPPING_UNMAP_ACTIVE && !writer_held)
 		address_space_exclude_user_return(space);
@@ -407,7 +407,7 @@ int64_t device_claim_mmio_map(process_t *process,
 #ifndef ZERO_HOST_TEST
 	bool reserved = ret == 0
 		&& address_space_try_reserve_operation(&process->address_space);
-	if(ret == 0 && !reserved) ret = -EPIPE;
+	if(ret == 0 && !reserved) ret = -EOBJCLOSED;
 	if(ret == 0) address_space_exclude_user_return(&process->address_space);
 #else
 	bool reserved = ret == 0;

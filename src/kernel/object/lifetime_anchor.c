@@ -115,11 +115,11 @@ int lifetime_anchor_bind(lifetime_anchor_t *anchor,
 		lifetime_death_callback_t callback, void *context) {
 	if(!anchor || !anchor->owner || !subscription || !subscriber || !callback)
 		return -EINVAL;
-	if(!kobject_try_get(subscriber)) return -EPIPE;
+	if(!kobject_try_get(subscriber)) return -EOBJCLOSED;
 
 	irq_flags_t flags = lifetime_lock_acquire();
 	int ret = 0;
-	if(anchor->sealed) ret = -EPIPE;
+	if(anchor->sealed) ret = -EOBJCLOSED;
 	else if(subscription->anchor || subscription->attached
 			|| atomic_load(&subscription->callback_active, ATOMIC_RELAXED) != 0)
 		ret = -EALREADY;

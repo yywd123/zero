@@ -9,7 +9,7 @@ static int memory_slice_descriptor_validate(
 		return -EINVAL;
 	if(descriptor->size > SYSCALL_DESCRIPTOR_MAX_SIZE) return -E2BIG;
 	if(descriptor->version != ZERO_EXPERIMENTAL_MEMORY_SLICE_ABI_EPOCH)
-		return -EPROTONOSUPPORT;
+		return -EABIEPOCH;
 	if(descriptor->flags != 0 || descriptor->reserved0 != 0) return -EINVAL;
 	return 0;
 }

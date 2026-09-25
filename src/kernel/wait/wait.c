@@ -43,7 +43,7 @@ static int wait_token_terminal_error(wait_token_state_t state) {
 	switch(state) {
 		case WAIT_TOKEN_CANCELED: return -ECANCELED;
 		case WAIT_TOKEN_TIMED_OUT: return -ETIMEDOUT;
-		case WAIT_TOKEN_CLOSED: return -EPIPE;
+		case WAIT_TOKEN_CLOSED: return -EOBJCLOSED;
 		case WAIT_TOKEN_REVOKED: return -EKEYREVOKED;
 		case WAIT_TOKEN_UNMAPPED: return -EFAULT;
 		case WAIT_TOKEN_THREAD_DEATH: return -ECANCELED;
@@ -160,7 +160,7 @@ int wait_token_link_operation(wait_token_t *token,
 	}
 	if(!wait_operation_get(operation)) {
 		atomic_store(&token->operation_claim, 0, ATOMIC_RELEASE);
-		return -EPIPE;
+		return -EOBJCLOSED;
 	}
 	uintptr_t expected = 0;
 	if(!atomic_compare_exchange_strong(&token->operation, &expected,

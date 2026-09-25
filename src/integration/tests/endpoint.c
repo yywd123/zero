@@ -149,7 +149,7 @@ static int64_t run_endpoint_block_case(endpoint_block_case_t test_case) {
 		|| test_case == ENDPOINT_BLOCK_FUTURE ? -ETIMEDOUT
 		: test_case == ENDPOINT_BLOCK_CANCEL ? -ECANCELED
 		: test_case == ENDPOINT_BLOCK_SHUTDOWN
-			|| test_case == ENDPOINT_BLOCK_OWNER_DEATH ? -EPIPE : 0;
+			|| test_case == ENDPOINT_BLOCK_OWNER_DEATH ? -EOBJCLOSED : 0;
 	endpoint_inspect_t inspect;
 	if(endpoint_inspect(endpoint, &inspect) != 0
 			|| inspect.send_waiter_count != 0 || inspect.receive_waiter_count != 0)
@@ -221,7 +221,7 @@ static int64_t test_endpoint_owner_last_thread_exit(void) {
 	kobject_put(&control_object->object);
 	endpoint_put(endpoint);
 	kobject_reap(CAP_TABLE_DEFAULT_QUOTA * 4);
-	return owner_status == 0 && waiter_status == -EPIPE
+	return owner_status == 0 && waiter_status == -EOBJCLOSED
 		&& buddy_allocated_pages() == baseline ? 0 : -EINVAL;
 }
 

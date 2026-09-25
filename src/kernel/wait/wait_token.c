@@ -70,7 +70,7 @@ int wait_token_object_create(wait_token_object_t **out_object) {
 
 int wait_token_object_bind(wait_token_object_t *object) {
 	if(!object) return -EINVAL;
-	if(!kobject_try_get_live(&object->object)) return -EPIPE;
+	if(!kobject_try_get_live(&object->object)) return -EOBJCLOSED;
 	int ret = wait_token_bind(&object->token);
 	wait_token_object_put(object);
 	return ret;
@@ -78,7 +78,7 @@ int wait_token_object_bind(wait_token_object_t *object) {
 
 int wait_token_object_cancel(wait_token_object_t *object) {
 	if(!object) return -EINVAL;
-	if(!kobject_try_get_live(&object->object)) return -EPIPE;
+	if(!kobject_try_get_live(&object->object)) return -EOBJCLOSED;
 	int ret = wait_token_cancel(&object->token);
 	if(ret == 0 && object->bound_authority.table)
 		capability_dependency_detach(&object->bound_authority);
@@ -104,7 +104,7 @@ bool wait_token_object_finish(wait_token_object_t *object,
 int wait_token_object_get_state(wait_token_object_t *object,
 		wait_token_state_t *out_state) {
 	if(!object || !out_state) return -EINVAL;
-	if(!kobject_try_get_live(&object->object)) return -EPIPE;
+	if(!kobject_try_get_live(&object->object)) return -EOBJCLOSED;
 	*out_state = wait_token_state(&object->token);
 	wait_token_object_put(object);
 	return 0;

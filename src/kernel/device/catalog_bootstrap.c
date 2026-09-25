@@ -25,7 +25,7 @@ int device_catalog_bootstrap_publish(
 	if(bootstrap_state == DEVICE_CATALOG_BOOTSTRAP_READY) {
 		ret = device_discovery_catalog_object_publish(catalog, publication);
 	} else if(bootstrap_state == DEVICE_CATALOG_BOOTSTRAP_DELIVERED) {
-		ret = -EPIPE;
+		ret = -EOBJCLOSED;
 	} else if(pending_count == DEVICE_DISCOVERY_MAX_DEVICES) {
 		ret = -ENOSPC;
 	} else {
@@ -80,7 +80,7 @@ int device_catalog_bootstrap_init(process_t *production_process) {
 	}
 	if(!kobject_try_get(&production_process->object)) {
 		raw_spinlock_release(&bootstrap_lock);
-		return -EPIPE;
+		return -EOBJCLOSED;
 	}
 	device_discovery_catalog_object_t *created = NULL;
 	int ret = device_discovery_catalog_object_create(&created);

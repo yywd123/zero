@@ -35,16 +35,48 @@
   userspace observability service后删除`SYSCALL_DEBUG_WRITE`及全部授权、dispatcher和integration调用方，不保留wrapper或numeric alias。
 - 删除旧`ring.v1` shadow的条件必须由新kernel-log-read和terminal evidence覆盖证明，不能仅因新路径存在就移除。
 - 全局微内核边界审计中的相关BLOCKER必须在对应ABI扩展或promotion前关闭；详见`doc/roadmap/microkernel-boundary-audit.md`。
-- 迁移low-core到实验命名空间：`include/zero/abi.h`的`SYSCALL_*`、`CAP_RIGHT_*`、`ZERO_ABI_OBJECT_*`、
-  `MEMORY_PROT_*`、`MEMORY_SEAL_*`等按`doc/abi/lifecycle.md`第3.1节属于实验主线，但路径不在`include/zero/experimental/`，
-  是该节登记的遗留例外。待维护者定的两点：area如何划分（单一`abi`，还是拆`object`/`right`），
-  以及迁移顺序（实测引用面：`ZERO_ABI_OBJECT_*` 3个文件 → `MEMORY_PROT_*` 19个 → `CAP_RIGHT_*` 39个 →
-  `SYSCALL_*` 55个，其中userspace 179处）。以`doc/roadmap/defaults.md`第102行"稳定分叉获得独立编号分配"为前提：
+- 迁移low-core到实验命名空间：**系统调用编号部分已完成**。`include/zero/abi.h`不再拥有任何系统调用编号：低端段的15个
+  已实现编号按职责迁入`include/zero/experimental/`的五个区域头文件（`capability.h` 0x07、`memory_object.h` 0x08、
+  `execution.h` 0x09、`clock.h` 0x0a、`debug.h` 0x0b），宏名保持`SYSCALL_<职责>_<操作>`而不引入聚合前缀，低端编号
+  不再分配、不再有占位或墓碑规则（`doc/abi/lifecycle.md`第3.1节、§9与`doc/roadmap/entry-abi.md`已同步）。
+  nasm侧的编号副本改为由`tools/dev/gen_nasm_syscall_inc.py`从这些头文件生成
+  `output/generated/zero_syscall_numbers.inc`；派生产物进output树，二十余个`.nasm`里的手工`%define`副本和
+  `mov rax, 3`裸数值已删除，改用共享宏名。
+  仍未做：`CAP_RIGHT_*`、`ZERO_ABI_OBJECT_*`、`MEMORY_PROT_*`、`MEMORY_SEAL_*`的路径归位
+  （实测引用面：`ZERO_ABI_OBJECT_*` 3个文件 → `MEMORY_PROT_*` 19个 → `CAP_RIGHT_*` 39个；这些是位掩码与连续枚举，
+  没有低端占位语义，属文件归位问题）。以`doc/roadmap/defaults.md`第102行"稳定分叉获得独立编号分配"为前提：
   实验编号不需要为将来稳定留余地。
-- 逐项审查errno：32个错误码已全部在用（无死码），其中30个是POSIX标准值的直接映射；`ESTALE`(116,NFS stale handle)
-  与`EKEYREVOKED`(128,keyring revoked key)是语义借用但概念同构，文档中的使用规则见`doc/roadmap/defaults.md:175`。
-  待做的判断：①这两个是保留（互操作收益）还是换成Zero自有扩展号段；②`defaults.md:175`已自标"专用peer-dead error"
-  待定，当前用`EPIPE`；③`EINVAL`全仓887处，需确认是正常用法还是精度不足的笼统回退。
+  本轮验证：`make`、`make run-unittest` 51/51 组、`scaffold debug-matrix host-unittest` 4/4、`scaffold debug qemu-integration`、
+  `production-efi-ready-smoke`、`production-vtd-deny-all-smoke` 全部通过。迁移过程中踩到一个汇编侧陷阱并已修复：
+  把 `cmp rax, -32`（`EPIPE`）机械拆成两个语义码时，正确写法是 `cmp`/`je` 成对；写成两个连续 `cmp` 再跟两个 `je`
+  会覆盖标志位，使第一个 `je` 成为死代码，被拆出的第一个码静默失去容忍，production smoke 因此以
+  `production init fail 68` 失败（判据与正确写法见 `tools/dev/gen_nasm_syscall_inc.py` 的"汇编侧注意"）。
+  **许可证归属（已确认）**：维护者确认这五个区域头属 uapi（用户态入口`include/zero/runtime.h`引用的编号owner），
+  列入 MIT 公共契约头。驱动它的是硬约束：`construction.h`（MIT）include 了`memory_object.h`，
+  而 MIT 公共头不得 include 非 MIT 的项目头。四处已同步：`LICENSE`枚举、
+  `compliance/license-inventory.toml`的`zero-mit-public`规则paths、`tools/scaffold/checkers.py`的
+  `MIT_PUBLIC_HEADER_PATHS`、守卫测试`test_checkers.py::test_mit_domain_is_the_confirmed_exact_allowlist`。
+  这些头文件进入git索引时还需更新`license-inventory.toml`的计数与摘要（摘要算法：排序后逐条
+  `sha256(path + "\0")`）：`zero-mit-public`用 13 /
+  `5a2c3e607ec0e678309c9658a7fbe37e897e77389a94a1cf3b1a453a43afd470`；顶层总路径数与摘要用 610 /
+  `956c69930a62c96ff4bfe2271e6cf96efa68b559fb2d6082c531053209bdbe3a`。未入索引前保持现值，
+  否则`check-license-inventory`会红（该检查读git索引里的inventory再与工作树对比）。
+- errno迁移：`doc/abi/lifecycle.md`第10节的语义审计与迁移方案（10.8，`PROPOSED`，已过一轮独立复审，
+  findings处置见10.8.8）已就位，数值分配原则（10.7）已由维护者确认：errno数值不对任何外部ABI避让，
+  按Zero自己的语义分区组织，数值与用点都不在文档里重复记录。复审推翻了原方案的三处论断——
+  `EPIPE`并非单一语义（对象/入口不可用、对端死亡、内部哨兵三类）、`ESRCH`在userspace有多个消费者、
+  统计口径漏掉`-SYSCALL_E*`拼写。**两批均已实施并验证**：第一批分配并迁移`EABIEPOCH`/`EBADKIND`/`EDEPTH`，
+  第二批把`EPIPE`拆成`EOBJCLOSED`（目标对象/入口已关闭）与`EPEERDEAD`（对端或持有者已死亡）；
+  `EPIPE`/`EPROTOTYPE`/`EPROTONOSUPPORT`/`ESRCH`连同别名一起从`abi.h`/`errno.h`删除（现为33个码），
+  其数值记为可复用；`syscall.c`的内部不可达状态改为`panic()`（不用`assert()`，它在非DEBUG构建被展开为空）。
+  实施要点：**产生点**按语义择一，**判别点**（读该值做分类的地方，如`sched.c`的panic条件、
+  `endpoint_capability.c`的wait-result映射、userspace的terminal错误集合）同时接受两个码以保持行为等价。
+  验证：`make`、host-unittest（gcc/clang × debug/release 4/4，51个测试组）、`make all QEMU_INTEGRATION_TEST=1`
+  均通过；`check repository`除`check-license-inventory`外全过，后者因工作树有未提交改动而拒绝快照校验
+  （`post-cutover index has unstaged changes`），与改动内容无关。
+  已补`EBADKIND`/`EDEPTH`两处定向测试（都做过反向验证，排除了"跑绿只因没测到"）；
+  `ELOOP`需要PCI拓扑fixture，见10.8.7。
+  `EINVAL`的用点形态反映的内核内部错误域与ABI错误域共用`int`命名空间的问题另行立项，不属本次迁移。
 - 关闭`DEV-007`前不得扩大embedded bootstrap closure。先冻结首验证器fixed launch、sealed candidate、verified launch authorization和后继
   loader/manager handoff contract；按KARCH-012，production/test统一Root Bundle envelope/transport，`init`、manager、driver、provider和
   test dispatcher全部作为首验证器后userspace member迁移，embedded closure不得成为fallback。

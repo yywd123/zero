@@ -71,7 +71,7 @@ static int integration_wait_create(wait_token_object_t *token,
 		integration_wait_operation_t, operation);
 	if(token && !kobject_try_get(&token->object)) {
 		wait_operation_put(base);
-		return -EPIPE;
+		return -EOBJCLOSED;
 	}
 	wait->token = token;
 	ret = sched_wait_operation_install_current(base);

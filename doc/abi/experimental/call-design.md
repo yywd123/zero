@@ -64,7 +64,7 @@ Binding状态为`UNBOUND/PREPARED/COMMITTING/COMMITTED`。Prepare在capability�
 leaf顺序结算terminal，不在capability锁内取得lifetime lock或其他ranked lock。
 
 Capability层完成全部fallible table validation后执行precommit callback。它先在Call leaf lock下检查death pending：
-若server已死，在output发布前返回`-EPIPE`并允许其他server重试；否则进入`COMMITTING`并发布fixed prefix与inline
+若server已死，在output发布前返回`-EPEERDEAD`并允许其他server重试；否则进入`COMMITTING`并发布fixed prefix与inline
 output spans。其后reply capability publication与request dequeue必须不可失败。`COMMITTING`期间的新death只记录
 pending，postcommit先dequeue再进入`COMMITTED`并结算terminal。Future reply handle可能被共享alias提前读到但仍
 不可lookup；kernel不承诺user bytes与kernel state具有单一全局原子瞬间。

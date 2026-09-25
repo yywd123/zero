@@ -173,8 +173,8 @@ static int smoke_close(void *opaque, uint64_t handle) {
 }
 
 static bool terminal_process_error(int error) {
-	return error == 0 || error == -SYSCALL_EALREADY || error == -SYSCALL_ESRCH
-		|| error == -SYSCALL_EPIPE || error == -SYSCALL_EKEYREVOKED;
+	return error == 0 || error == -SYSCALL_EALREADY || (error == -SYSCALL_EOBJCLOSED || error == -SYSCALL_EPEERDEAD)
+		|| error == -SYSCALL_EKEYREVOKED;
 }
 
 static bool terminal_close_error(int error) {

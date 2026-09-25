@@ -69,14 +69,14 @@ static void memory_mapping_release(address_space_mapping_t *common) {
  */
 static int memory_object_begin_operation(memory_object_t *object) {
 	if(!object) return -EINVAL;
-	if(!kobject_try_get_live(&object->object)) return -EPIPE;
+	if(!kobject_try_get_live(&object->object)) return -EOBJCLOSED;
 
 	irq_flags_t irq_flags = ranked_spinlock_acquire(&object->lock);
 	if(atomic_load(&object->object.lifecycle, ATOMIC_ACQUIRE)
 			!= KOBJECT_LIVE) {
 		ranked_spinlock_release(&object->lock, irq_flags);
 		kobject_put(&object->object);
-		return -EPIPE;
+		return -EOBJCLOSED;
 	}
 	object->active_operations++;
 	ranked_spinlock_release(&object->lock, irq_flags);
@@ -182,7 +182,7 @@ static int memory_object_map_validate(address_space_t *address_space,
 		return -EINVAL;
 	if(slice && atomic_load(&slice->object.lifecycle, ATOMIC_ACQUIRE)
 			!= KOBJECT_LIVE)
-		return -EPIPE;
+		return -EOBJCLOSED;
 	if(slice && protections & ~slice->maximum_protections) return -EPERM;
 	if(memory_object_mapping_conflicts_unlocked(object, slice, address_space))
 		return -EBUSY;

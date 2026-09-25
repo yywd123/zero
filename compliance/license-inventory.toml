@@ -3,8 +3,8 @@ snapshot_semantics = "index-post-cutover"
 annotation_kind = "inventory-projection"
 historical_mit_through_commit = "0d81eb6912a96b611e6366bb129ac41108d2c193"
 license_cutover_commit = "528011d6330baa57b14ccb8fcaecc9700573d8b4"
-expected_path_count = 605
-expected_path_digest = "c85ec33635296d5c75f783286344067568b0833d0c4f1478f559aeaddc32f061"
+expected_path_count = 612
+expected_path_digest = "3642ecba75473aae7eff1910da51bd6334c8f78d9607735c05724dda8a19cfca"
 
 [evidence.zero-project]
 git_origin = "Zero repository history through the atomic license cutover"
@@ -17,20 +17,20 @@ build_distribution_role = "project source, documentation, configuration, tests, 
 relicense_authority = "maintainer declaration recorded on 2026-08-26"
 evidence = "LICENSE and doc/engineering/license-migration.md"
 supporting_paths = ["LICENSE", "doc/engineering/license-migration.md"]
-supporting_digest = "3f895572ef629ac9221a0a8e4393e2123a973e1916c9ad87315f57b0b4dc1911"
+supporting_digest = "019ad76cadafddb8960ee21cd1233843ce6f7680632c3ec8afcb090f3385d779"
 
 [evidence.zero-public]
 git_origin = "Zero repository history through the atomic license cutover"
 copyright_holder = "Copyright (c) 2023- yywd_123"
 current_license_expression = "MIT"
 target_license_expression = "MIT"
-source_identity = "confirmed exact eight-file public-header allowlist"
+source_identity = "confirmed exact thirteen-file public-header allowlist"
 local_modification = "maintained by Zero"
 build_distribution_role = "Kernel ABI public contract"
 relicense_authority = "not applicable; remains MIT"
 evidence = "LICENSE exact allowlist and doc/engineering/license-migration.md L0 confirmation"
 supporting_paths = ["LICENSE", "LICENSES/MIT.txt", "doc/engineering/license-migration.md"]
-supporting_digest = "c5c9298101f24bcce863da337a752866bc65bee62b28eb555de67e3e616bd022"
+supporting_digest = "e0e8a9d35ca9db83fa70c73a95fad7c1381eabe550963254a09826e8306338ba"
 
 [evidence.compliance-project]
 git_origin = "Zero repository atomic license cutover"
@@ -43,7 +43,7 @@ build_distribution_role = "repository licensing notice, attributes, submodule me
 relicense_authority = "maintainer declaration recorded on 2026-08-26"
 evidence = "LICENSE and doc/engineering/license-migration.md"
 supporting_paths = ["LICENSE", "doc/engineering/license-migration.md"]
-supporting_digest = "3f895572ef629ac9221a0a8e4393e2123a973e1916c9ad87315f57b0b4dc1911"
+supporting_digest = "019ad76cadafddb8960ee21cd1233843ce6f7680632c3ec8afcb090f3385d779"
 
 [evidence.standard-license-texts]
 git_origin = "verbatim standard license texts"
@@ -56,7 +56,7 @@ build_distribution_role = "standard license terms referenced by the root notice"
 relicense_authority = "not applicable; verbatim license documents"
 evidence = "root LICENSE references both exact paths"
 supporting_paths = ["LICENSE", "LICENSES/GPL-3.0-only.txt", "LICENSES/MIT.txt"]
-supporting_digest = "5f5cc45d0ebc2bfe007b91749b8815abbbc47ad5919f7e71e1640416971a6195"
+supporting_digest = "93556c5b8d0c098694e223f2a1e24e6b07a5ca4e99b6b395d82bc66346b6b22e"
 
 [evidence.musl]
 git_origin = "musl upstream commit f21a96538f78fa8e2040831b4209b35f2fb581da"
@@ -110,9 +110,14 @@ paths = [
   "include/zero/experimental/endpoint.h",
   "include/zero/experimental/call.h",
   "include/zero/experimental/device.h",
+  "include/zero/experimental/capability.h",
+  "include/zero/experimental/memory_object.h",
+  "include/zero/experimental/execution.h",
+  "include/zero/experimental/clock.h",
+  "include/zero/experimental/debug.h",
 ]
-expected_path_count = 8
-expected_path_digest = "7d7d817f257cda0146a9470b904087466a93ee9d0a8a1583ba13912fec34fa2b"
+expected_path_count = 13
+expected_path_digest = "5a2c3e607ec0e678309c9658a7fbe37e897e77389a94a1cf3b1a453a43afd470"
 
 [[rules]]
 id = "musl-upstream"
@@ -162,5 +167,5 @@ id = "zero-gpl-owned"
 class = "ZERO_GPL_OWNED"
 evidence = "zero-project"
 fallback = true
-expected_path_count = 587
-expected_path_digest = "ca04b2bfec2aadea34836fd1d9ac2667949d395c72995cb1b228d8deb9c33f24"
+expected_path_count = 589
+expected_path_digest = "b02b60bb9749e146ea13339a0c24884184fc862ce36f1415d533640d4a989544"

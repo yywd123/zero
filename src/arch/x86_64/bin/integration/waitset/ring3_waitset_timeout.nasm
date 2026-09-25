@@ -1,9 +1,8 @@
 BITS 64
+
+%include "zero_syscall_numbers.inc"
 ORG 0x400000
 
-%define LOCAL_SYSCALL_PROCESS_EXIT 3
-%define LOCAL_SYSCALL_CAP_CLOSE 4
-%define LOCAL_SYSCALL_CLOCK_MONOTONIC 38
 %define WAITSET_CREATE 0x7f000305
 %define WAITSET_ADD 0x7f000306
 %define WAITSET_WAIT 0x7f000308
@@ -60,7 +59,7 @@ start:
 	jnz failed
 
 	; absolute deadline 20ms in the future
-	mov rax, LOCAL_SYSCALL_CLOCK_MONOTONIC
+	mov rax, SYSCALL_CLOCK_MONOTONIC
 	int 0x80
 	add rax, 20000000
 	lea r14, [rsp + 128]
@@ -81,10 +80,10 @@ start:
 	mov rdi, r13
 	mov rsi, r14
 	int 0x80
-	cmp rax, -110
+	cmp rax, -SYSCALL_ETIMEDOUT
 	jne failed
 
-	mov rax, LOCAL_SYSCALL_CAP_CLOSE
+	mov rax, SYSCALL_CAP_CLOSE
 	mov rdi, r13
 	int 0x80
 	test rax, rax
@@ -95,6 +94,6 @@ start:
 failed:
 	mov edi, 108
 exit:
-	mov rax, LOCAL_SYSCALL_PROCESS_EXIT
+	mov rax, SYSCALL_PROCESS_EXIT
 	int 0x80
 	hlt

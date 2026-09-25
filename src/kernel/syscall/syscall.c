@@ -11,6 +11,7 @@
 #include <kernel/io.h>
 #include <kernel/futex.h>
 #include <kernel/log.h>
+#include <kernel/panic.h>
 #include <kernel/process.h>
 #include <kernel/process_wait.h>
 #include <kernel/resource_domain.h>
@@ -239,7 +240,7 @@ static int64_t syscall_process_inspect(process_t *caller,
 		return -EINVAL;
 	if(descriptor.size > SYSCALL_DESCRIPTOR_MAX_SIZE) return -E2BIG;
 	if(descriptor.version != ZERO_EXPERIMENTAL_CONSTRUCTION_ABI_EPOCH)
-		return -EPROTONOSUPPORT;
+		return -EABIEPOCH;
 	if(descriptor.flags != 0 || descriptor.reserved0 != 0
 			|| descriptor.reserved1 != 0 || descriptor.reserved2[0] != 0
 			|| descriptor.reserved2[1] != 0 || descriptor.reserved2[2] != 0)
@@ -314,10 +315,12 @@ static struct intr_regs_frame *syscall_handler(
 		return frame;
 	}
 	process_t *process = syscall_current_process();
-	if(!process) {
-		frame->regs.rax = (uint64_t)-ESRCH;
-		return frame;
-	}
+	/* 从用户态进入的 syscall 必然属于某个进程。current_process 为 NULL 时该 frame 也无法
+	 * 合法返回用户态（intr.c 的 user-return 校验会判 USER_RETURN_INVALID），所以这里直接
+	 * fail-stop，而不是把它伪装成可以恢复的错误传回用户态。
+	 * 用 panic() 而不是 assert()：后者在非 DEBUG 构建被展开为空，会让 rax 保留 syscall 号
+	 * 并当成功值返回。本终止不属于 KARCH-010 的 system terminal 语义。 */
+	if(!process) panic("syscall: user frame without a current process");
 	if(INTEGRATION_HOOK_SYSCALL_OVERRIDE(frame)) return frame;
 
 	switch(frame->regs.rax) {

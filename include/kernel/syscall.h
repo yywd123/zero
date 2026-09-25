@@ -1,7 +1,12 @@
 #pragma once
 
 #include <zero/abi.h>
+#include <zero/experimental/capability.h>
+#include <zero/experimental/clock.h>
 #include <zero/experimental/construction.h>
+#include <zero/experimental/debug.h>
+#include <zero/experimental/execution.h>
+#include <zero/experimental/memory_object.h>
 #include <zero/experimental/call.h>
 #include <zero/experimental/endpoint.h>
 #include <zero/experimental/memory_slice.h>

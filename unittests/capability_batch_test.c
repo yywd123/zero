@@ -432,7 +432,7 @@ static bool capability_batch_source_stop_test(uint64_t source_rights,
 	capability_table_stop_accepting(&source);
 	bool published = false;
 	TEST_CHECK(escrow_publish(escrow, publish_flag,
-		&published) == -EPIPE && !published);
+		&published) == -EOBJCLOSED && !published);
 	TEST_CHECK(lookup_slice(&source, handle));
 	escrow_abort_put(&escrow);
 	capability_table_destroy(&source);
@@ -570,10 +570,10 @@ static bool capability_publication_phased_test(uint64_t rights) {
 	capability_table_stop_accepting(&stopped);
 	TEST_CHECK(capability_publication_commit_phased(&stopped_publication,
 		phased_publication_precommit, &stopped_record,
-		phased_publication_postcommit, &stopped_record) == -EPIPE);
+		phased_publication_postcommit, &stopped_record) == -EOBJCLOSED);
 	TEST_CHECK(stopped_record.precommit_calls == 0
 		&& stopped_record.postcommit_calls == 0);
-	capability_publication_abort(&stopped_publication, -EPIPE);
+	capability_publication_abort(&stopped_publication, -EOBJCLOSED);
 	capability_table_destroy(&stopped);
 	kobject_put(&stopped_slice.object);
 	TEST_CHECK(stopped_slice.releases == 1);
@@ -1622,7 +1622,7 @@ bool capability_batch_test(void) {
 	capability_table_stop_accepting(&target);
 	published = false;
 	TEST_CHECK(escrow_install(escrow, cookie, NULL, NULL, publish_flag,
-		&published) == -EPIPE && !published);
+		&published) == -EOBJCLOSED && !published);
 	TEST_CHECK(capability_lookup(&target, future[0], KOBJECT_TYPE_MEMORY_SLICE,
 		CAP_RIGHT_MEMORY_MAP, &object) == -EAGAIN);
 	TEST_CHECK(escrow_abort_receive(escrow, cookie) == 0);

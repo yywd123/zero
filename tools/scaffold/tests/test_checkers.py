@@ -744,6 +744,11 @@ class PublicHeaderMutationTests(unittest.TestCase):
             "include/zero/experimental/endpoint.h",
             "include/zero/experimental/call.h",
             "include/zero/experimental/device.h",
+            "include/zero/experimental/capability.h",
+            "include/zero/experimental/memory_object.h",
+            "include/zero/experimental/execution.h",
+            "include/zero/experimental/clock.h",
+            "include/zero/experimental/debug.h",
         ))
 
     def test_gpl_header_may_include_project_internal_header(self) -> None:

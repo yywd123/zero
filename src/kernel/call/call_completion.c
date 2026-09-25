@@ -92,7 +92,7 @@ static lifetime_death_result_t call_server_death(kobject_t *subscriber,
 		break;
 	case CALL_SERVER_BINDING_COMMITTED:
 		(void)call_complete_locked(completion, CALL_COMPLETION_SERVER_DEAD,
-			-EPIPE, 0, NULL, 0);
+			-EPEERDEAD, 0, NULL, 0);
 		break;
 	case CALL_SERVER_BINDING_UNBOUND:
 		break;
@@ -196,12 +196,12 @@ bool call_completion_timeout(call_completion_t *completion) {
 }
 
 bool call_completion_server_dead(call_completion_t *completion) {
-	return call_complete(completion, CALL_COMPLETION_SERVER_DEAD, -EPIPE, 0,
+	return call_complete(completion, CALL_COMPLETION_SERVER_DEAD, -EPEERDEAD, 0,
 		NULL, 0);
 }
 
 bool call_completion_server_dropped(call_completion_t *completion) {
-	return call_complete(completion, CALL_COMPLETION_SERVER_DROPPED, -EPIPE, 0,
+	return call_complete(completion, CALL_COMPLETION_SERVER_DROPPED, -EPEERDEAD, 0,
 		NULL, 0);
 }
 
@@ -342,7 +342,7 @@ int call_completion_server_binding_precommit(call_completion_t *completion) {
 	int ret = completion->server_binding_state != CALL_SERVER_BINDING_PREPARED
 		? -ESTALE : wait_operation_result(&completion->operation, NULL)
 			!= WAIT_RESULT_NONE ? -EALREADY
-		: completion->server_death_pending ? -EPIPE : 0;
+		: completion->server_death_pending ? -EPEERDEAD : 0;
 	if(ret == 0)
 		ret = wait_operation_participant_attach(&completion->operation,
 			&completion->server_participant, call_server_detach);
@@ -362,7 +362,7 @@ void call_completion_server_binding_postcommit(call_completion_t *completion) {
 	completion->server_death_pending = false;
 	if(death_pending)
 		(void)call_complete_locked(completion, CALL_COMPLETION_SERVER_DEAD,
-			-EPIPE, 0, NULL, 0);
+			-EPEERDEAD, 0, NULL, 0);
 	call_unlock(completion, flags);
 }
 

@@ -75,7 +75,7 @@ bool kobject_try_get(kobject_t *object);
  */
 bool kobject_try_get_live(kobject_t *object);
 /*
- * 原子发布 LIVE -> CLOSING。成功返回 0；已经 closing/dead 返回 -EPIPE。
+ * 原子发布 LIVE -> CLOSING。成功返回 0；已经 closing/dead 返回 -EOBJCLOSED。
  * 发布后，新 kobject_try_get_live() 不得成功，已有引用仍可安全完成。
  */
 int kobject_begin_close(kobject_t *object);

@@ -1,11 +1,8 @@
 bits 64
+
+%include "zero_syscall_numbers.inc"
 org 0x400000
 
-%define LOCAL_SYSCALL_PROCESS_EXIT 3
-%define LOCAL_ZERO_EXPERIMENTAL_WAIT_SYSCALL_TOKEN_CREATE 0x7f000300
-%define LOCAL_ZERO_EXPERIMENTAL_WAIT_SYSCALL_CANCEL 0x7f000301
-%define LOCAL_ZERO_EXPERIMENTAL_WAIT_SYSCALL_FUTEX_WAIT 0x7f000302
-%define LOCAL_ZERO_EXPERIMENTAL_WAIT_SYSCALL_FUTEX_WAKE 0x7f000303
 %define LOCAL_CAP_RIGHT_WAIT_BIND (1 << 36)
 %define LOCAL_CAP_RIGHT_WAIT_CANCEL (1 << 37)
 %define LOCAL_CAP_RIGHT_CLOSE (1 << 5)
@@ -15,7 +12,7 @@ start:
 	mov dword [rbp], 7
 
 	; Full-width expected, flags, reserved, alignment, and mismatch.
-	mov rax, LOCAL_ZERO_EXPERIMENTAL_WAIT_SYSCALL_FUTEX_WAIT
+	mov rax, ZERO_EXPERIMENTAL_WAIT_SYSCALL_FUTEX_WAIT
 	mov rdi, rbp
 	mov rsi, 0x100000007
 	xor rdx, rdx
@@ -23,60 +20,60 @@ start:
 	xor r8, r8
 	xor r9, r9
 	int 0x80
-	cmp rax, -22
+	cmp rax, -SYSCALL_EINVAL
 	jne failed_1
-	mov rax, LOCAL_ZERO_EXPERIMENTAL_WAIT_SYSCALL_FUTEX_WAIT
+	mov rax, ZERO_EXPERIMENTAL_WAIT_SYSCALL_FUTEX_WAIT
 	mov rdi, rbp
 	mov rsi, 7
 	mov rdx, 1
 	int 0x80
-	cmp rax, -22
+	cmp rax, -SYSCALL_EINVAL
 	jne failed_2
-	mov rax, LOCAL_ZERO_EXPERIMENTAL_WAIT_SYSCALL_FUTEX_WAIT
+	mov rax, ZERO_EXPERIMENTAL_WAIT_SYSCALL_FUTEX_WAIT
 	mov rdx, 0
 	mov r9, 1
 	int 0x80
-	cmp rax, -22
+	cmp rax, -SYSCALL_EINVAL
 	jne failed_3
-	mov rax, LOCAL_ZERO_EXPERIMENTAL_WAIT_SYSCALL_FUTEX_WAIT
+	mov rax, ZERO_EXPERIMENTAL_WAIT_SYSCALL_FUTEX_WAIT
 	mov r9, 0
 	inc rdi
 	int 0x80
-	cmp rax, -22
+	cmp rax, -SYSCALL_EINVAL
 	jne failed_4
-	mov rax, LOCAL_ZERO_EXPERIMENTAL_WAIT_SYSCALL_FUTEX_WAIT
+	mov rax, ZERO_EXPERIMENTAL_WAIT_SYSCALL_FUTEX_WAIT
 	dec rdi
 	mov rsi, 8
 	int 0x80
-	cmp rax, -11
+	cmp rax, -SYSCALL_EAGAIN
 	jne failed_5
 
 	; A matching value with an already expired absolute deadline times out.
-	mov rax, LOCAL_ZERO_EXPERIMENTAL_WAIT_SYSCALL_FUTEX_WAIT
+	mov rax, ZERO_EXPERIMENTAL_WAIT_SYSCALL_FUTEX_WAIT
 	mov rsi, 7
 	xor r10, r10
 	int 0x80
-	cmp rax, -110
+	cmp rax, -SYSCALL_ETIMEDOUT
 	jne failed_6
 
 	; Wake validates full width and readable mapping even for count zero.
-	mov rax, LOCAL_ZERO_EXPERIMENTAL_WAIT_SYSCALL_FUTEX_WAKE
+	mov rax, ZERO_EXPERIMENTAL_WAIT_SYSCALL_FUTEX_WAKE
 	mov rdi, rbp
 	xor rsi, rsi
 	xor rdx, rdx
 	int 0x80
 	test rax, rax
 	jnz failed_7
-	mov rax, LOCAL_ZERO_EXPERIMENTAL_WAIT_SYSCALL_FUTEX_WAKE
+	mov rax, ZERO_EXPERIMENTAL_WAIT_SYSCALL_FUTEX_WAKE
 	mov rsi, 0x100000000
 	int 0x80
-	cmp rax, -22
+	cmp rax, -SYSCALL_EINVAL
 	jne failed_8
-	mov rax, LOCAL_ZERO_EXPERIMENTAL_WAIT_SYSCALL_FUTEX_WAKE
+	mov rax, ZERO_EXPERIMENTAL_WAIT_SYSCALL_FUTEX_WAKE
 	mov rsi, 0
 	mov rdi, 0x10000
 	int 0x80
-	cmp rax, -14
+	cmp rax, -SYSCALL_EFAULT
 	jne failed_9
 
 	; Mismatch performs capability lookup but must not bind the token.
@@ -88,30 +85,30 @@ start:
 	mov rax, LOCAL_CAP_RIGHT_WAIT_BIND | LOCAL_CAP_RIGHT_WAIT_CANCEL | LOCAL_CAP_RIGHT_CLOSE
 	mov [rdi + 16], rax
 	mov qword [rdi + 24], 0
-	mov rax, LOCAL_ZERO_EXPERIMENTAL_WAIT_SYSCALL_TOKEN_CREATE
+	mov rax, ZERO_EXPERIMENTAL_WAIT_SYSCALL_TOKEN_CREATE
 	int 0x80
 	test rax, rax
 	js failed_10
 	mov r8, rax
-	mov rax, LOCAL_ZERO_EXPERIMENTAL_WAIT_SYSCALL_FUTEX_WAIT
+	mov rax, ZERO_EXPERIMENTAL_WAIT_SYSCALL_FUTEX_WAIT
 	mov rdi, rbp
 	mov rsi, 8
 	xor rdx, rdx
 	mov r10, -1
 	xor r9, r9
 	int 0x80
-	cmp rax, -11
+	cmp rax, -SYSCALL_EAGAIN
 	jne failed_11
 	mov rdi, r8
-	mov rax, LOCAL_ZERO_EXPERIMENTAL_WAIT_SYSCALL_CANCEL
+	mov rax, ZERO_EXPERIMENTAL_WAIT_SYSCALL_CANCEL
 	int 0x80
 	test rax, rax
 	jnz failed_12
-	mov rax, LOCAL_ZERO_EXPERIMENTAL_WAIT_SYSCALL_FUTEX_WAIT
+	mov rax, ZERO_EXPERIMENTAL_WAIT_SYSCALL_FUTEX_WAIT
 	mov rdi, rbp
 	mov rsi, 7
 	int 0x80
-	cmp rax, -125
+	cmp rax, -SYSCALL_ECANCELED
 	jne failed_13
 
 	xor rdi, rdi
@@ -142,6 +139,6 @@ failed_12: mov rdi, 12
 	jmp exit
 failed_13: mov rdi, 13
 exit:
-	mov rax, LOCAL_SYSCALL_PROCESS_EXIT
+	mov rax, SYSCALL_PROCESS_EXIT
 	int 0x80
 	ud2

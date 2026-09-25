@@ -57,7 +57,7 @@ int memory_object_create(size_t size, memory_object_t **out_object);
  * 为 object 的每个页分配 buddy 物理 frame 并清零
  * 已 commit 的 object 不可重复 commit
  * 返回: 0 成功,-EINVAL 参数无效或已 commit,-EBUSY 正在 commit,
- *       -EPIPE object 已开始销毁,
+ *       -EOBJCLOSED object 已开始销毁,
  *       -ENOMEM 物理内存不足
  */
 int memory_object_commit(memory_object_t *object);
@@ -79,7 +79,7 @@ int memory_object_range_validate_locked(memory_object_t *object, size_t offset,
  * 函数内部保留 address-space operation reference，直至所有 TLB flush 完成
  * 返回: 0 成功,-EINVAL 参数或保护位无效,-EPERM 地址空间正在退出或权限不允许,
  *       -EFAULT 地址或状态不合法,-EBUSY 该地址空间已映射,-EEXIST 地址已占用,
- *       -EPIPE object 已开始销毁,-ENOMEM mapping metadata 或页表分配失败
+ *       -EOBJCLOSED object 已开始销毁,-ENOMEM mapping metadata 或页表分配失败
  */
 int memory_object_map_fixed(address_space_t *address_space,
 	memory_object_t *object, uintptr_t vaddr, uint32_t protections);
@@ -92,7 +92,7 @@ int memory_object_map_range_fixed(address_space_t *address_space,
  * 修改已映射 object 的权限会检查 seal 约束
  * 普通入口内部保留 address-space operation reference
  * 返回: 0 成功,-EINVAL 参数、保护位无效或未映射,-EPERM 权限或 seal 不允许,
- *       -EPIPE object 已开始销毁
+ *       -EOBJCLOSED object 已开始销毁
  */
 int memory_object_protect_in(memory_object_t *object,
 	address_space_t *address_space, uint32_t protections);
@@ -107,7 +107,7 @@ int memory_object_protect(memory_object_t *object, uint32_t protections);
  * 见 process_finalize_if_quiescent），不经过本文件的 object 视角入口 —— 不要再为本文件添加
  * "仅供 finalizer"的 object 视角 quiescent 入口，那个职责已由地址空间侧承担
  * 返回: 0 成功,-EINVAL 参数无效或未映射,-EPERM 地址空间正在退出,
- *       -EPIPE object 已开始销毁
+ *       -EOBJCLOSED object 已开始销毁
  */
 int memory_object_unmap_in(memory_object_t *object,
 	address_space_t *address_space);
@@ -117,7 +117,7 @@ int memory_object_unmap(memory_object_t *object);
 /*
  * 为页范围设置 seal 标志seal 只能增加不能撤销
  * 返回: 0 成功,-EINVAL 参数或 seal 无效,-ERANGE 范围越界,-EBUSY 当前为 writable mapping,
- *       -EPIPE object 已开始销毁
+ *       -EOBJCLOSED object 已开始销毁
  */
 int memory_object_seal_range(memory_object_t *object, size_t offset,
 	size_t length, uint8_t seals);

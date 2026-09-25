@@ -45,7 +45,7 @@ int wait_token_capability_create_descriptor(process_t *process,
 		return -EINVAL;
 	if(descriptor->size > SYSCALL_DESCRIPTOR_MAX_SIZE) return -E2BIG;
 	if(descriptor->version != ZERO_EXPERIMENTAL_WAIT_ABI_EPOCH)
-		return -EPROTONOSUPPORT;
+		return -EABIEPOCH;
 	if(descriptor->flags != 0 || descriptor->reserved0 != 0
 			|| descriptor->reserved1 != 0)
 		return -EINVAL;

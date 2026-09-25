@@ -181,8 +181,8 @@ static bool test_terminal_matrix(resource_account_t *account) {
 	} cases[] = {
 		{call_completion_cancel, CALL_COMPLETION_CANCELED, -ECANCELED},
 		{call_completion_timeout, CALL_COMPLETION_TIMED_OUT, -ETIMEDOUT},
-		{call_completion_server_dead, CALL_COMPLETION_SERVER_DEAD, -EPIPE},
-		{call_completion_server_dropped, CALL_COMPLETION_SERVER_DROPPED, -EPIPE},
+		{call_completion_server_dead, CALL_COMPLETION_SERVER_DEAD, -EPEERDEAD},
+		{call_completion_server_dropped, CALL_COMPLETION_SERVER_DROPPED, -EPEERDEAD},
 	};
 	for(size_t i = 0; i < TEST_ARRAY_SIZE(cases); i++) {
 		call_completion_t *completion = NULL;
@@ -304,7 +304,7 @@ static bool test_duplicate_registrations(resource_account_t *account) {
 	TEST_CHECK(lifetime_anchor_seal(&first.lifetime_anchor));
 	TEST_CHECK(lifetime_anchor_publish_death(&first.lifetime_anchor) == 0);
 	TEST_CHECK(call_completion_pending(server));
-	TEST_CHECK(call_completion_server_binding_precommit(server) == -EPIPE);
+	TEST_CHECK(call_completion_server_binding_precommit(server) == -EPEERDEAD);
 	call_completion_server_binding_abort(server);
 	TEST_CHECK(call_completion_server_binding_prepare(server, &second) == 0);
 	TEST_CHECK(call_completion_server_binding_precommit(server) == 0);
@@ -378,7 +378,7 @@ static bool test_reply_authority_death(resource_account_t *account) {
 	call_completion_record_t record;
 	TEST_CHECK(call_completion_read(completion, &record) == 0
 		&& record.terminal == CALL_COMPLETION_SERVER_DROPPED
-		&& record.error == -EPIPE);
+		&& record.error == -EPEERDEAD);
 
 	capability_table_destroy(&server);
 	capability_table_destroy(&caller);
@@ -450,7 +450,7 @@ static bool test_committing_server_death(resource_account_t *account) {
 	call_completion_record_t record;
 	TEST_CHECK(call_completion_read(completion, &record) == 0
 		&& record.terminal == CALL_COMPLETION_SERVER_DEAD
-		&& record.error == -EPIPE);
+		&& record.error == -EPEERDEAD);
 	endpoint_inspect_t inspect;
 	TEST_CHECK(endpoint_inspect(endpoint, &inspect) == 0
 		&& inspect.queue_count == 0);
@@ -525,7 +525,7 @@ static bool test_public_receive_publication_rollback(
 		&& inspect.queue_count == 1 && inspect.queued_inline_bytes == 4);
 	int receive_ret = call_capability_receive_syscall(&server, endpoint_handle,
 		(uintptr_t)receive);
-	TEST_CHECK(receive_ret == -EPIPE);
+	TEST_CHECK(receive_ret == -EOBJCLOSED);
 	TEST_CHECK(memcmp(receive_storage, original_storage,
 		sizeof(receive_storage)) == 0);
 	TEST_CHECK(usage(account, RESOURCE_CAP_ENTRIES) == capability_baseline);
@@ -537,7 +537,68 @@ static bool test_public_receive_publication_rollback(
 	call_completion_record_t record;
 	TEST_CHECK(call_completion_read(completion, &record) == 0
 		&& record.terminal == CALL_COMPLETION_SERVER_DEAD
-		&& record.error == -EPIPE);
+		&& record.error == -EPEERDEAD);
+	capability_table_destroy(&server.capabilities);
+	call_completion_put(completion);
+	endpoint_put(endpoint);
+	kobject_put(&server.object);
+	drain();
+	return true;
+}
+
+/*
+ * DATAGRAM 接收路径遇到 CALL kind 的消息必须按 kind 拒绝（EBADKIND），
+ * 而不是把它当普通 datagram 交付。
+ */
+static bool test_datagram_receive_rejects_call_message(
+		resource_account_t *account) {
+	process_t server = {0};
+	kobject_init(&server.object, KOBJECT_TYPE_PROCESS, process_release);
+	lifetime_anchor_init(&server.lifetime_anchor, &server.object);
+	process_state_store(&server, PROCESS_ACTIVE);
+	server.resource_account = account;
+	capability_table_init(&server.capabilities, 8);
+	capability_table_bind_resource_account(&server.capabilities, account,
+		RESOURCE_CAP_ENTRIES);
+
+	endpoint_t *endpoint = NULL;
+	TEST_CHECK(endpoint_create(account, RESOURCE_ENDPOINT_FIXED_BYTES,
+		RESOURCE_QUEUED_MESSAGE_BYTES, &(endpoint_limits_t) {
+			.queue_depth = 1,
+			.maximum_inline_bytes = 8,
+			.maximum_queued_inline_bytes = 8,
+		}, &endpoint) == 0);
+	cap_handle_t endpoint_handle = CAP_HANDLE_INVALID;
+	TEST_CHECK(capability_install(&server.capabilities,
+		endpoint_kobject(endpoint),
+		ZERO_EXPERIMENTAL_ENDPOINT_RIGHT_CALL_RECEIVE | CAP_RIGHT_CLOSE,
+		0, &endpoint_handle) == 0);
+
+	call_completion_t *completion = NULL;
+	TEST_CHECK(call_completion_create(account, &completion) == 0);
+	capability_publication_transaction_t submit;
+	capability_publication_init(&submit);
+	TEST_CHECK(capability_publication_add_install(&submit,
+		&server.capabilities, call_completion_kobject(completion),
+		ZERO_EXPERIMENTAL_CALL_COMPLETION_RIGHT_MASK, 0) == 0);
+	cap_handle_t installs[CAP_PUBLICATION_MAX_INSTALLS];
+	cap_handle_t futures[CAP_PUBLICATION_MAX_RESERVATIONS];
+	TEST_CHECK(capability_publication_prepare(&submit, installs,
+		futures) == 0);
+	TEST_CHECK(endpoint_call_submit_prepared(endpoint, account,
+		RESOURCE_QUEUED_MESSAGE_BYTES, &(endpoint_message_header_t) {
+			.user_cookie = 31,
+			.opcode = 32,
+		}, "call", 4, completion, &submit) == 0);
+
+	/* ring 里现在是一条 CALL 消息；datagram 接收必须按 kind 拒绝它。 */
+	char payload[8];
+	uint32_t length = 0;
+	endpoint_message_header_t header;
+	TEST_CHECK(endpoint_receive(endpoint, payload, sizeof(payload), &header,
+		&length) == -EBADKIND);
+
+	TEST_CHECK(endpoint_shutdown(endpoint, ENDPOINT_SHUTDOWN_RECEIVE) == 0);
 	capability_table_destroy(&server.capabilities);
 	call_completion_put(completion);
 	endpoint_put(endpoint);
@@ -602,6 +663,7 @@ bool call_completion_test(void) {
 	TEST_CHECK(test_reply_authority_death(&account));
 	TEST_CHECK(test_committing_server_death(&account));
 	TEST_CHECK(test_public_receive_publication_rollback(&account));
+	TEST_CHECK(test_datagram_receive_rejects_call_message(&account));
 	drain();
 	TEST_CHECK(wait_operation_pending() == 0 && allocations == frees);
 	resource_account_release(&account);

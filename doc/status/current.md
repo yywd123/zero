@@ -11,7 +11,7 @@
   envelope、首验证器、verified launch和Kernel closure identity链路尚未完成，不能写成Gate PASS或clean milestone。
 - Construction、Wait、Memory Slice、Endpoint、Call/Completion、Device、Native Image、Spawn和Registry使用各自实验身份或纪元。
   Registry Wire V1、Native Image Wire V1和Serial TX V1只是当前实验字节格式，不构成稳定承诺。
-- 已退役的低编号系统调用和Device V1对象保持生命周期清单规定的墓碑状态；当前分派器不实现或复用这些编号。
+- 低端系统调用编号不再分配给任何入口，调用未分配编号由dispatcher返回`-ENOSYS`；`include/zero/abi.h`不再拥有系统调用编号，编号owner是`include/zero/experimental/`下按职责划分的区域头文件。Device V1对象保持生命周期清单规定的状态。
 - 精确成熟度、编号分配、破坏性换代和稳定分叉规则只由`doc/abi/lifecycle.md`维护。
 
 ## 当前实现

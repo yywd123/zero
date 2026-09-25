@@ -190,7 +190,7 @@ int waitset_private_create(resource_account_t *account, uint32_t capacity,
 			|| __builtin_add_overflow(sizeof(waitset_private_t), slot_bytes,
 				&allocation_size))
 		return -EOVERFLOW;
-	if(!resource_account_try_get(account)) return -EPIPE;
+	if(!resource_account_try_get(account)) return -EOBJCLOSED;
 	waitset_private_t *waitset = waitset_allocate(allocation_size);
 	if(!waitset) {
 		resource_account_release(account);
@@ -272,7 +272,7 @@ static int registration_authorize(waitset_private_registration_t *registration,
 	capability_dependency_init(&registration->dependency);
 	if(!table && !authority) return 0;
 	if(!table || !authority || !authority->object) return -EINVAL;
-	if(!kobject_try_get(authority->object)) return -EPIPE;
+	if(!kobject_try_get(authority->object)) return -EOBJCLOSED;
 	registration->authority = *authority;
 	int ret = capability_dependency_attach_mode(table, handle,
 		&registration->authority, CAPABILITY_DEPENDENCY_REVOKE_ONLY,
@@ -296,7 +296,7 @@ int waitset_private_add_endpoint_authorized(waitset_private_t *waitset,
 			&& kind != ENDPOINT_WAIT_RECEIVE)
 			|| (kind == ENDPOINT_WAIT_SEND && !shape))
 		return -EINVAL;
-	if(!endpoint_try_get(endpoint)) return -EPIPE;
+	if(!endpoint_try_get(endpoint)) return -EOBJCLOSED;
 	if(kind == ENDPOINT_WAIT_SEND) {
 		int ret = endpoint_send_shape_validate(endpoint, shape);
 		if(ret != 0) {
@@ -345,7 +345,7 @@ int waitset_private_add_process_authorized(waitset_private_t *waitset,
 		uint64_t id, process_t *process, capability_table_t *table,
 		cap_handle_t handle, const capability_authority_ref_t *authority) {
 	if(!waitset || !process || id == 0) return -EINVAL;
-	if(!kobject_try_get(&process->object)) return -EPIPE;
+	if(!kobject_try_get(&process->object)) return -EOBJCLOSED;
 	waitset_private_registration_t *registration
 		= waitset_allocate(sizeof(*registration));
 	if(!registration) {
@@ -398,7 +398,7 @@ int waitset_private_wait_begin(waitset_private_t *waitset,
 int waitset_private_wait_prepare(waitset_private_t *waitset,
 		waitset_core_wait_t **out_wait) {
 	if(!waitset || !out_wait) return -EINVAL;
-	if(!waitset_private_try_get(waitset)) return -EPIPE;
+	if(!waitset_private_try_get(waitset)) return -EOBJCLOSED;
 	int ret = waitset_core_wait_prepare_owned(&waitset->core, waitset->account,
 		waitset, active_owner_release, out_wait);
 	if(ret != 0) waitset_private_put(waitset);

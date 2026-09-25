@@ -97,7 +97,7 @@ int memory_slice_create(memory_object_t *parent, size_t offset, size_t length,
 	if(!kobject_try_get(&parent->object)) {
 		memory_slice_parent_range_release(parent);
 		memory_slice_free(slice);
-		return -EPIPE;
+		return -EOBJCLOSED;
 	}
 	memory_slice_parent_range_release(parent);
 
@@ -115,7 +115,7 @@ int memory_slice_create(memory_object_t *parent, size_t offset, size_t length,
 int memory_slice_get_metadata(memory_slice_t *slice,
 		memory_slice_metadata_t *out_metadata) {
 	if(!slice || !out_metadata) return -EINVAL;
-	if(!kobject_try_get_live(&slice->object)) return -EPIPE;
+	if(!kobject_try_get_live(&slice->object)) return -EOBJCLOSED;
 	out_metadata->offset = slice->offset;
 	out_metadata->length = slice->length;
 	out_metadata->maximum_protections = slice->maximum_protections;
@@ -127,10 +127,10 @@ int memory_slice_get_parent(memory_slice_t *slice,
 		memory_object_t **out_parent) {
 	if(!slice || !out_parent) return -EINVAL;
 	*out_parent = NULL;
-	if(!kobject_try_get_live(&slice->object)) return -EPIPE;
+	if(!kobject_try_get_live(&slice->object)) return -EOBJCLOSED;
 	if(!kobject_try_get(&slice->parent->object)) {
 		kobject_put(&slice->object);
-		return -EPIPE;
+		return -EOBJCLOSED;
 	}
 	*out_parent = slice->parent;
 	kobject_put(&slice->object);
@@ -141,7 +141,7 @@ int memory_slice_mapping_range_acquire(memory_slice_t *slice,
 		uint32_t protections, memory_slice_mapping_range_t *out_range) {
 	if(!slice || !out_range) return -EINVAL;
 	memset(out_range, 0, sizeof(*out_range));
-	if(!kobject_try_get_live(&slice->object)) return -EPIPE;
+	if(!kobject_try_get_live(&slice->object)) return -EOBJCLOSED;
 	if(protections & ~(MEMORY_PROT_READ | MEMORY_PROT_WRITE
 			| MEMORY_PROT_EXEC) || !(protections & MEMORY_PROT_READ)) {
 		kobject_put(&slice->object);
@@ -182,7 +182,7 @@ void memory_slice_mapping_range_release(memory_slice_mapping_range_t *range) {
 int memory_slice_map_fixed(address_space_t *address_space,
 		memory_slice_t *slice, uintptr_t vaddr, uint32_t protections) {
 	if(!slice) return -EINVAL;
-	if(!kobject_try_get_live(&slice->object)) return -EPIPE;
+	if(!kobject_try_get_live(&slice->object)) return -EOBJCLOSED;
 	int ret;
 	if(protections & ~slice->maximum_protections) {
 		ret = -EPERM;
@@ -198,7 +198,7 @@ int memory_slice_map_fixed(address_space_t *address_space,
 int memory_slice_protect_in(memory_slice_t *slice,
 		address_space_t *address_space, uint32_t protections) {
 	if(!slice) return -EINVAL;
-	if(!kobject_try_get_live(&slice->object)) return -EPIPE;
+	if(!kobject_try_get_live(&slice->object)) return -EOBJCLOSED;
 	int ret;
 	if(protections & ~slice->maximum_protections) {
 		ret = -EPERM;
@@ -213,7 +213,7 @@ int memory_slice_protect_in(memory_slice_t *slice,
 int memory_slice_unmap_in(memory_slice_t *slice,
 		address_space_t *address_space) {
 	if(!slice) return -EINVAL;
-	if(!kobject_try_get_live(&slice->object)) return -EPIPE;
+	if(!kobject_try_get_live(&slice->object)) return -EOBJCLOSED;
 	int ret = memory_object_unmap_range_in(slice->parent, slice,
 		address_space);
 	kobject_put(&slice->object);

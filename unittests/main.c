@@ -9,6 +9,7 @@ bool buddy_test(void);
 bool atomic_test(void);
 bool capability_handle_test(void);
 bool capability_batch_test(void);
+bool capability_derivation_test(void);
 bool sort_test(void);
 bool acpi_test(void);
 bool firmware_fact_test(void);
@@ -72,6 +73,7 @@ int main(int argc, char **argv) {
 		{"atomic", atomic_test},
 		{"capability handle", capability_handle_test},
 		{"capability batch escrow", capability_batch_test},
+		{"capability derivation depth", capability_derivation_test},
 		{"sort", sort_test},
 		{"ACPI bounds", acpi_test},
 		{"firmware typed facts", firmware_fact_test},

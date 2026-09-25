@@ -90,7 +90,7 @@ static void queue_reap(device_claim_authority_t *claim) {
 static int catalog_register(device_claim_authority_t *claim) {
 	device_discovery_catalog_object_t *catalog = claim->transaction->catalog;
 	irq_flags_t flags = device_claim_lock_acquire();
-	int ret = catalog->claims_live ? -ENOSPC : -EPIPE;
+	int ret = catalog->claims_live ? -ENOSPC : -EOBJCLOSED;
 	bool singleton = claim->private_binding.flags
 		& DEVICE_DISCOVERY_PRIVATE_VERIFIED_SINGLETON;
 	for(uint32_t i = 0; singleton && catalog->claims_live
@@ -113,7 +113,7 @@ static int catalog_register(device_claim_authority_t *claim) {
 	}
 	for(uint32_t i = 0; i < DEVICE_CLAIM_MAX_TRANSACTIONS; i++)
 		if(catalog->claims_live && !catalog->committed_claims[i]) {
-			if(!kobject_try_get(&claim->object)) { ret = -EPIPE; break; }
+			if(!kobject_try_get(&claim->object)) { ret = -EOBJCLOSED; break; }
 			atomic_store(&claim->publication_gate, 1, ATOMIC_RELEASE);
 			catalog->committed_claims[i] = claim;
 			claim->catalog_registered = true;
@@ -268,7 +268,7 @@ int device_claim_authority_stage(device_claim_transaction_t *transaction,
 	if(!transaction->target_process) {
 		device_claim_transaction_put(transaction);
 		pool_release(claim_used, claim_slot);
-		return -EPIPE;
+		return -EOBJCLOSED;
 	}
 	claim->owner_identity = transaction->target_process_identity;
 	kobject_init(&claim->object, KOBJECT_TYPE_DEVICE_CLAIM_CONTROL, claim_release);

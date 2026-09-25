@@ -437,8 +437,7 @@ static void supervisor_orphan(void *opaque,
 			int error = (int)zero_experimental_construction_process_terminate(
 				result->process_handle, 66);
 			terminate_terminal = error == 0 || error == -SYSCALL_EALREADY
-				|| error == -SYSCALL_ESRCH || error == -SYSCALL_EPIPE
-				|| error == -SYSCALL_EKEYREVOKED;
+				|| (error == -SYSCALL_EOBJCLOSED || error == -SYSCALL_EPEERDEAD) || error == -SYSCALL_EKEYREVOKED;
 		}
 		zero_experimental_wait_process_wait_descriptor_t wait = {
 			.size = sizeof(wait),
@@ -448,7 +447,7 @@ static void supervisor_orphan(void *opaque,
 		};
 		int error = (int)zero_experimental_wait_process_wait(
 			result->process_handle, &wait);
-		if(error == 0 || error == -SYSCALL_ESRCH || error == -SYSCALL_EPIPE
+		if(error == 0 || (error == -SYSCALL_EOBJCLOSED || error == -SYSCALL_EPEERDEAD)
 				|| error == -SYSCALL_EKEYREVOKED) break;
 		(void)zero_syscall6(SYSCALL_THREAD_YIELD, 0, 0, 0, 0, 0, 0);
 	}

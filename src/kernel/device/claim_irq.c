@@ -372,7 +372,7 @@ int device_claim_irq_test_attach_wait_operation(
 		claim_irq_wait_operation_t, operation);
 	deadline_node_init(&wait->deadline);
 	capability_dependency_init(&wait->dependency);
-	if(!kobject_try_get(&resource->object)) { ret = -EPIPE; goto fail; }
+	if(!kobject_try_get(&resource->object)) { ret = -EOBJCLOSED; goto fail; }
 	wait->resource = resource;
 	ret = wait_operation_participant_attach(&wait->operation,
 		&wait->source_participant, claim_irq_source_detach);
@@ -403,7 +403,7 @@ static int claim_irq_wait_result(wait_result_t result, int32_t detail) {
 	switch(result) {
 		case WAIT_RESULT_CONDITION: return 0;
 		case WAIT_RESULT_TIMEOUT: return -ETIMEDOUT;
-		case WAIT_RESULT_CLOSED: return -EPIPE;
+		case WAIT_RESULT_CLOSED: return -EOBJCLOSED;
 		case WAIT_RESULT_REVOKED: return detail ? detail : -EKEYREVOKED;
 		case WAIT_RESULT_CANCELED:
 		case WAIT_RESULT_THREAD_DEATH:
@@ -423,11 +423,11 @@ static int claim_irq_wait_once(process_t *process, cap_handle_t handle,
 		claim_irq_wait_operation_t, operation);
 	deadline_node_init(&wait->deadline);
 	capability_dependency_init(&wait->dependency);
-	if(!kobject_try_get(&resource->object)) { ret = -EPIPE; goto fail; }
+	if(!kobject_try_get(&resource->object)) { ret = -EOBJCLOSED; goto fail; }
 	wait->resource = resource;
-	if(!kobject_try_get(authority->object)) { ret = -EPIPE; goto fail; }
+	if(!kobject_try_get(authority->object)) { ret = -EOBJCLOSED; goto fail; }
 	wait->authority = *authority;
-	if(token && !kobject_try_get(&token->object)) { ret = -EPIPE; goto fail; }
+	if(token && !kobject_try_get(&token->object)) { ret = -EOBJCLOSED; goto fail; }
 	wait->token = token;
 	if(deadline_ns != UINT64_MAX) {
 		ret = resource_account_charge(process->resource_account,

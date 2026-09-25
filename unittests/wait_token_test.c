@@ -33,9 +33,9 @@ static bool test_wait_token_lifecycle(void) {
 	TEST_CHECK(wait_token_object_close(object) == 0);
 	TEST_CHECK(object->object.lifecycle == KOBJECT_CLOSING);
 	TEST_CHECK(wait_token_state(&object->token) == WAIT_TOKEN_IDLE);
-	TEST_CHECK(wait_token_object_cancel(object) == -EPIPE);
-	TEST_CHECK(wait_token_object_bind(object) == -EPIPE);
-	TEST_CHECK(wait_token_object_close(object) == -EPIPE);
+	TEST_CHECK(wait_token_object_cancel(object) == -EOBJCLOSED);
+	TEST_CHECK(wait_token_object_bind(object) == -EOBJCLOSED);
+	TEST_CHECK(wait_token_object_close(object) == -EOBJCLOSED);
 	wait_token_object_put(object);
 	return true;
 }

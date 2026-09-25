@@ -215,7 +215,7 @@ bool lifetime_anchor_test(void) {
 	lifetime_subscription_t rejected;
 	lifetime_subscription_init(&rejected);
 	TEST_CHECK(lifetime_anchor_bind(&anchor, &rejected, &first.object,
-		lifetime_test_death, &first_callback) == -EPIPE);
+		lifetime_test_death, &first_callback) == -EOBJCLOSED);
 	TEST_CHECK(lifetime_anchor_publish_death(&anchor) == 1);
 	TEST_CHECK(first_callback.calls == 1 && second_callback.calls == 1);
 	TEST_CHECK(!lifetime_anchor_is_drained(&anchor));

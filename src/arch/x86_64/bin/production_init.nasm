@@ -1,5 +1,7 @@
 bits 64
 
+%include "zero_syscall_numbers.inc"
+
 section .text.production_init_start
 global _start
 global production_debug_child_start
@@ -19,18 +21,18 @@ _start:
 	ud2
 
 production_debug_child_start:
-	mov eax, 0
+	mov eax, SYSCALL_DEBUG_WRITE
 	lea rdi, [rel .marker]
 	mov esi, .marker_end - .marker
 	int 0x80
-	cmp rax, -1
+	cmp rax, -SYSCALL_EPERM
 	jne .failed
 	xor edi, edi
 	jmp .exit
 .failed:
 	mov edi, 1
 .exit:
-	mov eax, 3
+	mov eax, SYSCALL_PROCESS_EXIT
 	int 0x80
 	ud2
 .marker:
@@ -39,10 +41,6 @@ production_debug_child_start:
 production_debug_child_end:
 
 production_registry_child_start:
-	%define CHILD_SYSCALL_YIELD 1
-	%define CHILD_SYSCALL_EXIT 3
-	%define CHILD_SYSCALL_SEND 0x7f000501
-	%define CHILD_SYSCALL_RECEIVE 0x7f000502
 	%define CHILD_WAIT 1
 	%define CHILD_MAGIC 0x5a524342
 	%define CHILD_REGISTRY_MAGIC 0x5a524547
@@ -85,7 +83,7 @@ production_registry_child_start:
 	jz .registry_bad
 	test r11, r11
 	jz .registry_bad
-	mov eax, 8
+	mov eax, SYSCALL_MEMORY_MAP
 	mov rdi, r11
 	mov rsi, r10
 	mov edx, 1
@@ -126,7 +124,7 @@ production_registry_child_start:
 .registry_provider_restart_mark:
 .registry_provider_wait:
 	call .registry_receive_init
-	mov eax, CHILD_SYSCALL_RECEIVE
+	mov eax, ZERO_EXPERIMENTAL_ENDPOINT_SYSCALL_RECEIVE
 	mov rdi, r11
 	mov rsi, rbp
 	int 0x80
@@ -162,20 +160,22 @@ production_registry_child_start:
 	call .registry_ping
 	test rax, rax
 	jz .registry_yield_closed
-	cmp rax, -11
+	cmp rax, -SYSCALL_EAGAIN
 	je .registry_yield_closed
-	cmp rax, -32
+	cmp rax, -SYSCALL_EOBJCLOSED
 	je .registry_closed
-	cmp rax, -128
+	cmp rax, -SYSCALL_EPEERDEAD
 	je .registry_closed
-	cmp rax, -9
+	cmp rax, -SYSCALL_EKEYREVOKED
+	je .registry_closed
+	cmp rax, -SYSCALL_EBADF
 	jne .registry_bad
 .registry_closed:
 .registry_exit_ok:
 	xor edi, edi
 	jmp .registry_exit
 .registry_yield_closed:
-	mov eax, CHILD_SYSCALL_YIELD
+	mov eax, SYSCALL_THREAD_YIELD
 	int 0x80
 	jmp .registry_wait_closed
 .registry_serial_client:
@@ -188,17 +188,19 @@ production_registry_child_start:
 	call .registry_serial_probe
 	test rax, rax
 	jz .registry_serial_yield_closed
-	cmp rax, -11
+	cmp rax, -SYSCALL_EAGAIN
 	je .registry_serial_yield_closed
-	cmp rax, -32
+	cmp rax, -SYSCALL_EOBJCLOSED
 	je .registry_exit_ok
-	cmp rax, -128
+	cmp rax, -SYSCALL_EPEERDEAD
 	je .registry_exit_ok
-	cmp rax, -9
+	cmp rax, -SYSCALL_EKEYREVOKED
+	je .registry_exit_ok
+	cmp rax, -SYSCALL_EBADF
 	je .registry_exit_ok
 	jmp .registry_bad
 .registry_serial_yield_closed:
-	mov eax, CHILD_SYSCALL_YIELD
+	mov eax, SYSCALL_THREAD_YIELD
 	int 0x80
 	jmp .registry_serial_wait_closed
 
@@ -225,14 +227,14 @@ production_registry_child_start:
 	mov word [rbp + 80 + SERIAL_TX_FLAGS_OFFSET], 0
 	mov dword [rbp + 80 + SERIAL_TX_PAYLOAD_LENGTH_OFFSET], 0
 	mov dword [rbp + 80 + SERIAL_TX_RESERVED_OFFSET], 0
-	mov eax, CHILD_SYSCALL_SEND
+	mov eax, ZERO_EXPERIMENTAL_ENDPOINT_SYSCALL_SEND
 	mov rdi, r11
 	mov rsi, rbp
 	int 0x80
 	ret
 
 .registry_wait_terminate:
-	mov eax, CHILD_SYSCALL_YIELD
+	mov eax, SYSCALL_THREAD_YIELD
 	int 0x80
 	jmp .registry_wait_terminate
 
@@ -272,25 +274,25 @@ production_registry_child_start:
 	mov [rbp + 96], rax
 	mov [rbp + 104], r15
 .registry_request_send:
-	mov eax, CHILD_SYSCALL_SEND
+	mov eax, ZERO_EXPERIMENTAL_ENDPOINT_SYSCALL_SEND
 	mov rdi, r13
 	mov rsi, rbp
 	int 0x80
-	cmp rax, -9
+	cmp rax, -SYSCALL_EBADF
 	je .registry_request_retry
-	cmp rax, -11
+	cmp rax, -SYSCALL_EAGAIN
 	je .registry_request_retry
 	test rax, rax
 	jnz .registry_bad
 	ret
 .registry_request_retry:
-	mov eax, CHILD_SYSCALL_YIELD
+	mov eax, SYSCALL_THREAD_YIELD
 	int 0x80
 	jmp .registry_request_send
 
 .registry_reply:
 	call .registry_receive_init
-	mov eax, CHILD_SYSCALL_RECEIVE
+	mov eax, ZERO_EXPERIMENTAL_ENDPOINT_SYSCALL_RECEIVE
 	mov rdi, r14
 	mov rsi, rbp
 	int 0x80
@@ -337,7 +339,7 @@ production_registry_child_start:
 	mov dword [rbp + 68], 80
 	mov qword [rbp + 72], 0
 	mov dword [rbp + 80], 0x676e6970
-	mov eax, CHILD_SYSCALL_SEND
+	mov eax, ZERO_EXPERIMENTAL_ENDPOINT_SYSCALL_SEND
 	mov rdi, r11
 	mov rsi, rbp
 	int 0x80
@@ -392,18 +394,18 @@ production_registry_child_start:
 	je .registry_serial_send
 	mov byte [rbp + 108], 10
 .registry_serial_send:
-	mov eax, CHILD_SYSCALL_SEND
+	mov eax, ZERO_EXPERIMENTAL_ENDPOINT_SYSCALL_SEND
 	mov rdi, r11
 	mov rsi, rbp
 	int 0x80
 	ret
 
 .registry_client_ready:
-	mov eax, CHILD_SYSCALL_SEND
+	mov eax, ZERO_EXPERIMENTAL_ENDPOINT_SYSCALL_SEND
 	mov rdi, r13
 	mov rsi, rbp
 	int 0x80
-	cmp rax, -11
+	cmp rax, -SYSCALL_EAGAIN
 	je .registry_client_ready
 	test rax, rax
 	jnz .registry_bad
@@ -412,7 +414,7 @@ production_registry_child_start:
 .registry_bad:
 	mov edi, 91
 .registry_exit:
-	mov eax, CHILD_SYSCALL_EXIT
+	mov eax, SYSCALL_PROCESS_EXIT
 	int 0x80
 	ud2
 production_registry_child_end:
@@ -431,12 +433,9 @@ production_experimental_com2_child_start:
 	%define DEVICE_BOOTSTRAP_COM2 1
 	%define DEVICE_DRIVER_READY 1
 	%define DEVICE_STATUS_ADDRESS 0x0000000000920000
-	%define DEVICE_ENDPOINT_RECEIVE 0x7f000502
-	%define DEVICE_ENDPOINT_SEND 0x7f000501
 	%define DEVICE_REGISTRY_MAGIC 0x5a524547
 	%define DEVICE_DRIVER_READY_ACCEPTED 1
 	%define DEVICE_REGISTRY_TRANSACTION_TAG 0x53455249414c0001
-	%define DEVICE_CLOCK_MONOTONIC 38
 	%define DEVICE_UART_TX_WAIT_NS 1000000000
 
 	cmp dword [rdi], DEVICE_BOOTSTRAP_MAGIC
@@ -609,7 +608,7 @@ production_experimental_com2_child_start:
 .com2_wait_ready_accepted:
 	cmp qword [DEVICE_STATUS_ADDRESS + 56], DEVICE_DRIVER_READY_ACCEPTED
 	je .com2_ready_accepted
-	mov eax, 1
+	mov eax, SYSCALL_THREAD_YIELD
 	int 0x80
 	jmp .com2_wait_ready_accepted
 .com2_ready_accepted:
@@ -618,7 +617,7 @@ production_experimental_com2_child_start:
 	jnz .com2_fail_registry
 .com2_receive_next:
 	call .com2_receive_init
-	mov eax, DEVICE_ENDPOINT_RECEIVE
+	mov eax, ZERO_EXPERIMENTAL_ENDPOINT_SYSCALL_RECEIVE
 	mov rdi, [rbp + 168]
 	mov rsi, rbp
 	int 0x80
@@ -645,7 +644,7 @@ production_experimental_com2_child_start:
 	test r9d, r9d
 	jz .com2_tx_complete
 .com2_tx_next:
-	mov eax, DEVICE_CLOCK_MONOTONIC
+	mov eax, SYSCALL_CLOCK_MONOTONIC
 	int 0x80
 	test rax, rax
 	js .com2_fail_transmit
@@ -659,9 +658,9 @@ production_experimental_com2_child_start:
 	js .com2_fail_transmit
 	test al, 0x20
 	jnz .com2_tx_write
-	mov eax, 1
+	mov eax, SYSCALL_THREAD_YIELD
 	int 0x80
-	mov eax, DEVICE_CLOCK_MONOTONIC
+	mov eax, SYSCALL_CLOCK_MONOTONIC
 	int 0x80
 	test rax, rax
 	js .com2_fail_transmit
@@ -677,7 +676,7 @@ production_experimental_com2_child_start:
 	inc r8
 	dec r9d
 	jnz .com2_tx_next
-	mov eax, DEVICE_CLOCK_MONOTONIC
+	mov eax, SYSCALL_CLOCK_MONOTONIC
 	int 0x80
 	test rax, rax
 	js .com2_fail_transmit
@@ -691,9 +690,9 @@ production_experimental_com2_child_start:
 	js .com2_fail_transmit
 	test al, 0x40
 	jnz .com2_tx_complete
-	mov eax, 1
+	mov eax, SYSCALL_THREAD_YIELD
 	int 0x80
-	mov eax, DEVICE_CLOCK_MONOTONIC
+	mov eax, SYSCALL_CLOCK_MONOTONIC
 	int 0x80
 	test rax, rax
 	js .com2_fail_transmit
@@ -786,18 +785,18 @@ production_experimental_com2_child_start:
 	mov [DEVICE_STATUS_ADDRESS + 48], rax
 	mov dword [DEVICE_STATUS_ADDRESS + 12], 0x100
 .com2_close_handles:
-	mov eax, 4
+	mov eax, SYSCALL_CAP_CLOSE
 	mov rdi, r14
 	int 0x80
-	mov eax, 4
+	mov eax, SYSCALL_CAP_CLOSE
 	mov rdi, r13
 	int 0x80
-	mov eax, 4
+	mov eax, SYSCALL_CAP_CLOSE
 	mov rdi, r12
 	int 0x80
 .com2_exit:
 	mov edi, ebx
-	mov eax, 3
+	mov eax, SYSCALL_PROCESS_EXIT
 	int 0x80
 	ud2
 
@@ -841,20 +840,20 @@ production_experimental_com2_child_start:
 	mov rax, [rbp + 480]
 	mov [rbp + 104], rax
 .com2_registry_send_retry:
-	mov eax, DEVICE_ENDPOINT_SEND
+	mov eax, ZERO_EXPERIMENTAL_ENDPOINT_SYSCALL_SEND
 	mov rdi, [rbp + 456]
 	mov rsi, rbp
 	int 0x80
-	cmp rax, -11
+	cmp rax, -SYSCALL_EAGAIN
 	jne .com2_registry_sent
-	mov eax, 1
+	mov eax, SYSCALL_THREAD_YIELD
 	int 0x80
 	jmp .com2_registry_send_retry
 .com2_registry_sent:
 	test rax, rax
 	jnz .com2_registry_send_failed
 	call .com2_receive_init
-	mov eax, DEVICE_ENDPOINT_RECEIVE
+	mov eax, ZERO_EXPERIMENTAL_ENDPOINT_SYSCALL_RECEIVE
 	mov rdi, [rbp + 464]
 	mov rsi, rbp
 	int 0x80
@@ -1030,7 +1029,7 @@ production_experimental_vga_child_start:
 .vga_wait_release:
 	cmp qword [VGA_STATUS_ADDRESS + 8], 1
 	je .vga_released
-	mov eax, 1
+	mov eax, SYSCALL_THREAD_YIELD
 	int 0x80
 	jmp .vga_wait_release
 .vga_released:
@@ -1059,15 +1058,15 @@ production_experimental_vga_child_start:
 .vga_fail_unmap:
 	mov ebx, 5
 .vga_close:
-	mov eax, 4
+	mov eax, SYSCALL_CAP_CLOSE
 	mov rdi, r13
 	int 0x80
-	mov eax, 4
+	mov eax, SYSCALL_CAP_CLOSE
 	mov rdi, r12
 	int 0x80
 .vga_exit:
 	mov edi, ebx
-	mov eax, 3
+	mov eax, SYSCALL_PROCESS_EXIT
 	int 0x80
 	ud2
 production_experimental_vga_child_end:

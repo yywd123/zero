@@ -1,19 +1,9 @@
 bits 64
+
+%include "zero_syscall_numbers.inc"
 org 0x400000
 
-%define LOCAL_SYSCALL_PROCESS_EXIT 3
-%define LOCAL_SYSCALL_CAP_CLOSE 4
-%define LOCAL_SYSCALL_MEMORY_CREATE 7
-%define LOCAL_ZERO_EXPERIMENTAL_MEMORY_SLICE_SYSCALL_CREATE 0x7f000400
-%define LOCAL_ZERO_EXPERIMENTAL_ENDPOINT_SYSCALL_CREATE 0x7f000500
-%define LOCAL_ZERO_EXPERIMENTAL_ENDPOINT_SYSCALL_SEND 0x7f000501
-%define LOCAL_ZERO_EXPERIMENTAL_ENDPOINT_SYSCALL_RECEIVE 0x7f000502
-%define LOCAL_ZERO_EXPERIMENTAL_ENDPOINT_SYSCALL_SHUTDOWN 0x7f000503
-%define LOCAL_ZERO_EXPERIMENTAL_ENDPOINT_SYSCALL_INSPECT 0x7f000504
-%define LOCAL_ZERO_EXPERIMENTAL_WAIT_SYSCALL_TOKEN_CREATE 0x7f000300
-%define LOCAL_ZERO_EXPERIMENTAL_WAIT_SYSCALL_CANCEL 0x7f000301
 
-%define LOCAL_SYSCALL_EFAULT 14
 
 %define LOCAL_CAP_RIGHT_TRANSFER (1 << 4)
 %define LOCAL_CAP_RIGHT_CLOSE (1 << 5)
@@ -137,7 +127,7 @@ start:
 	mov dword [rbp + 328], 0
 .descriptors_ready:
 
-	mov rax, LOCAL_SYSCALL_MEMORY_CREATE
+	mov rax, SYSCALL_MEMORY_CREATE
 	mov rdi, 0x1000
 	mov rsi, LOCAL_ZERO_EXPERIMENTAL_MEMORY_SLICE_MEMORY_RIGHT_CREATE_SLICE | LOCAL_CAP_RIGHT_TRANSFER | LOCAL_CAP_RIGHT_CLOSE
 	mov rdx, CAP_ENTRY_TRANSFERABLE | CAP_ENTRY_DELEGATABLE
@@ -147,7 +137,7 @@ start:
 	mov r12, rax
 	mov [rbp + 16], rax
 
-	mov rax, LOCAL_ZERO_EXPERIMENTAL_MEMORY_SLICE_SYSCALL_CREATE
+	mov rax, ZERO_EXPERIMENTAL_MEMORY_SLICE_SYSCALL_CREATE
 	mov rdi, rbp
 	int 0x80
 	test rax, rax
@@ -158,13 +148,13 @@ start:
 	mov [rbp + 240], rax
 .slice_ready:
 
-	mov rax, LOCAL_ZERO_EXPERIMENTAL_MEMORY_SLICE_SYSCALL_CREATE
+	mov rax, ZERO_EXPERIMENTAL_MEMORY_SLICE_SYSCALL_CREATE
 	lea rdi, [rbp + 1]
 	int 0x80
-	cmp rax, -22
+	cmp rax, -SYSCALL_EINVAL
 	jne failed_3
 
-	mov rax, LOCAL_ZERO_EXPERIMENTAL_WAIT_SYSCALL_TOKEN_CREATE
+	mov rax, ZERO_EXPERIMENTAL_WAIT_SYSCALL_TOKEN_CREATE
 	lea rdi, [rbp + 64]
 	int 0x80
 	test rax, rax
@@ -172,28 +162,28 @@ start:
 	mov r14, rax
 
 	mov rdi, rax
-	mov rax, LOCAL_ZERO_EXPERIMENTAL_WAIT_SYSCALL_CANCEL
+	mov rax, ZERO_EXPERIMENTAL_WAIT_SYSCALL_CANCEL
 	int 0x80
 	test rax, rax
 	jnz failed_5
 
 	mov rdi, r14
-	mov rax, LOCAL_ZERO_EXPERIMENTAL_WAIT_SYSCALL_CANCEL
+	mov rax, ZERO_EXPERIMENTAL_WAIT_SYSCALL_CANCEL
 	int 0x80
-	cmp rax, -114
+	cmp rax, -SYSCALL_EALREADY
 	jne failed_6
 
 	mov rdi, r14
 	call close_cap
 
-	mov rax, LOCAL_ZERO_EXPERIMENTAL_ENDPOINT_SYSCALL_CREATE
+	mov rax, ZERO_EXPERIMENTAL_ENDPOINT_SYSCALL_CREATE
 	lea rdi, [rbp + 416]
 	int 0x80
 	test rax, rax
 	js failed_7
 	mov r15, rax
 
-	mov rax, LOCAL_ZERO_EXPERIMENTAL_ENDPOINT_SYSCALL_SEND
+	mov rax, ZERO_EXPERIMENTAL_ENDPOINT_SYSCALL_SEND
 	mov rdi, r15
 	lea rsi, [rbp + 160]
 	int 0x80
@@ -202,11 +192,11 @@ start:
 
 	mov word [rbp + 220], 0
 	mov dword [rbp + 224], 0
-	mov rax, LOCAL_ZERO_EXPERIMENTAL_ENDPOINT_SYSCALL_SEND
+	mov rax, ZERO_EXPERIMENTAL_ENDPOINT_SYSCALL_SEND
 	mov rdi, r15
 	lea rsi, [rbp + 160]
 	int 0x80
-	cmp rax, -11
+	cmp rax, -SYSCALL_EAGAIN
 	jne failed_9
 	test rbx, rbx
 	jz .queue_full_checked
@@ -214,7 +204,7 @@ start:
 	mov dword [rbp + 224], 80
 .queue_full_checked:
 
-	mov rax, LOCAL_ZERO_EXPERIMENTAL_ENDPOINT_SYSCALL_INSPECT
+	mov rax, ZERO_EXPERIMENTAL_ENDPOINT_SYSCALL_INSPECT
 	mov rdi, r15
 	lea rsi, [rbp + 96]
 	int 0x80
@@ -232,15 +222,15 @@ start:
 	test rbx, rbx
 	jz .receive_writable
 	; A fitting copyout fault must leave the message and attachment queued.
-	mov rax, LOCAL_ZERO_EXPERIMENTAL_ENDPOINT_SYSCALL_RECEIVE
+	mov rax, ZERO_EXPERIMENTAL_ENDPOINT_SYSCALL_RECEIVE
 	mov rdi, r15
 	mov rsi, receive_read_only
 	int 0x80
-	cmp rax, -LOCAL_SYSCALL_EFAULT
+	cmp rax, -SYSCALL_EFAULT
 	jne failed_19
 
 .receive_writable:
-	mov rax, LOCAL_ZERO_EXPERIMENTAL_ENDPOINT_SYSCALL_RECEIVE
+	mov rax, ZERO_EXPERIMENTAL_ENDPOINT_SYSCALL_RECEIVE
 	mov rdi, r15
 	lea rsi, [rbp + 288]
 	int 0x80
@@ -266,20 +256,20 @@ start:
 	cmp dword [rbp + 400], 0x61746164
 	jne failed_18
 
-	mov rax, LOCAL_ZERO_EXPERIMENTAL_ENDPOINT_SYSCALL_SHUTDOWN
+	mov rax, ZERO_EXPERIMENTAL_ENDPOINT_SYSCALL_SHUTDOWN
 	mov rdi, r15
 	mov rsi, ENDPOINT_SHUTDOWN_SEND
 	int 0x80
 	test rax, rax
 	jnz failed_11
-	mov rax, LOCAL_ZERO_EXPERIMENTAL_ENDPOINT_SYSCALL_SHUTDOWN
+	mov rax, ZERO_EXPERIMENTAL_ENDPOINT_SYSCALL_SHUTDOWN
 	mov rdi, r15
 	mov rsi, ENDPOINT_SHUTDOWN_SEND
 	int 0x80
 	test rax, rax
 	jnz failed_11
 
-	mov rax, LOCAL_ZERO_EXPERIMENTAL_ENDPOINT_SYSCALL_INSPECT
+	mov rax, ZERO_EXPERIMENTAL_ENDPOINT_SYSCALL_INSPECT
 	mov rdi, r15
 	lea rsi, [rbp + 96]
 	int 0x80
@@ -302,7 +292,7 @@ start:
 	jmp exit
 
 close_cap:
-	mov rax, LOCAL_SYSCALL_CAP_CLOSE
+	mov rax, SYSCALL_CAP_CLOSE
 	int 0x80
 	test rax, rax
 	jnz failed_7
@@ -352,7 +342,7 @@ failed_20: mov rdi, 20
 failed_21: mov rdi, 21
 
 exit:
-	mov rax, LOCAL_SYSCALL_PROCESS_EXIT
+	mov rax, SYSCALL_PROCESS_EXIT
 	int 0x80
 	ud2
 

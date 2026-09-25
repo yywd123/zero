@@ -162,7 +162,7 @@
 <dd>在 scheduler/idle 安全点执行物理析构的机制。与"deferred reaper"词条互补：这里强调它必须运行在无 ranked lock 上下文，且按预算分批执行，不能在中断/锁路径内做完整析构。</dd>
 
 <dt>lifecycle（对象生命周期）</dt>
-<dd>kobject 的 <code>KOBJECT_LIVE</code> / <code>KOBJECT_CLOSING</code> / <code>KOBJECT_DEAD</code> 状态。<code>kobject_try_get_live()</code> 只允许在 LIVE 阶段开始的 operation 取得引用；<code>kobject_begin_close()</code> 原子发布 LIVE→CLOSING，之后新操作返回 <code>-EPIPE</code>，已有引用仍可安全完成。</dd>
+<dd>kobject 的 <code>KOBJECT_LIVE</code> / <code>KOBJECT_CLOSING</code> / <code>KOBJECT_DEAD</code> 状态。<code>kobject_try_get_live()</code> 只允许在 LIVE 阶段开始的 operation 取得引用；<code>kobject_begin_close()</code> 原子发布 LIVE→CLOSING，之后新操作返回 <code>-EOBJCLOSED</code>，已有引用仍可安全完成。</dd>
 
 <dt>ownership（所有权，注意三义）</dt>
 <dd>(1) CPU ownership：<code>running_cpu</code> 占有该 thread 的内核栈，见 <code>include/kernel/sched.h:7</code> 的不变量注释；(2) capability ownership：<code>capability_detach</code> 携带的 operation reference 和已脱离的 derivation 在 <code>capability_detach_release()</code> 之前一直有效；(3) 引用交接：last-put 把对象所有权交给 process/typed reaper。看到"ownership"时先确认是哪一层。</dd>

@@ -133,8 +133,8 @@ static bool actor_cleanup_reserve(zero_experimental_registry_actor_t *actor,
 
 static bool actor_source_terminal(int64_t result) {
 	return result == 0 || result == -SYSCALL_EALREADY
-		|| result == -SYSCALL_ESRCH || result == -SYSCALL_EBADF
-		|| result == -SYSCALL_EPIPE || result == -SYSCALL_EKEYREVOKED;
+		|| result == -SYSCALL_EBADF || (result == -SYSCALL_EOBJCLOSED || result == -SYSCALL_EPEERDEAD)
+		|| result == -SYSCALL_EKEYREVOKED;
 }
 
 static void actor_cleanup_debt_add(zero_experimental_registry_actor_t *actor,

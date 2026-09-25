@@ -348,7 +348,7 @@ static int thread_create_internal(process_t *process,
 	list_init(&thread->process_node);
 
 	if(!kobject_try_get(&process->object)) {
-		ret = -EPIPE;
+		ret = -EOBJCLOSED;
 		goto unwind;
 	}
 	process_ref_held = true;
@@ -461,7 +461,7 @@ int thread_start(thread_t *thread) {
 	if(!address_space_try_reserve_operation(address_space)) {
 		ranked_spinlock_release(&thread->process->state_lock, process_irq_flags);
 		ranked_spinlock_release(&sched_lock, sched_irq_flags);
-		return -EPIPE;
+		return -EOBJCLOSED;
 	}
 	irq_flags_t page_irq_flags = ranked_spinlock_acquire(
 		&address_space->page_table_lock);
@@ -487,7 +487,7 @@ int thread_start(thread_t *thread) {
 		ranked_spinlock_release(&thread->process->state_lock, process_irq_flags);
 		ranked_spinlock_release(&sched_lock, sched_irq_flags);
 		address_space_release_active(address_space);
-		return -EPIPE;
+		return -EPEERDEAD;
 	}
 	if(thread->scheduler_ref_held || !kobject_try_get(&thread->object)) {
 		ranked_spinlock_release(&thread->process->state_lock, process_irq_flags);
@@ -529,7 +529,7 @@ int thread_suspend(thread_t *thread, thread_suspend_token_t *out_token) {
 	irq_flags_t irq_flags = ranked_spinlock_acquire(&sched_lock);
 	if(thread->state == THREAD_EXITED || thread->state == THREAD_DEAD) {
 		ranked_spinlock_release(&sched_lock, irq_flags);
-		return -EPIPE;
+		return -EOBJCLOSED;
 	}
 
 	uint32_t slot;
@@ -651,7 +651,7 @@ int thread_terminate(thread_t *thread) {
 	irq_flags_t irq_flags = ranked_spinlock_acquire(&sched_lock);
 	if(thread->state == THREAD_EXITED || thread->state == THREAD_DEAD) {
 		ranked_spinlock_release(&sched_lock, irq_flags);
-		return -EPIPE;
+		return -EOBJCLOSED;
 	}
 	if(thread->state == THREAD_INERT) {
 		if(thread->scheduler_ref_held || !kobject_try_get(&thread->object)) {
@@ -725,7 +725,7 @@ void sched_terminate_process_threads(process_t *process) {
 		if(!target) break;
 		int ret = thread_terminate(target);
 		kobject_put(&target->object);
-		if(ret != 0 && ret != -EPIPE)
+		if(ret != 0 && ret != -EOBJCLOSED && ret != -EPEERDEAD)
 			panic("sched: failed to terminate process thread ret=%d", ret);
 	}
 }
@@ -760,7 +760,7 @@ void sched_reschedule_all(void) {
 int integration_test_sched_dispatch_arm(thread_t *thread, uint32_t origin_cpu,
 		uint32_t *out_target_cpu, uint64_t *out_initial_generation) {
 	if(!thread || !out_target_cpu || !out_initial_generation) return -EINVAL;
-	if(!kobject_try_get(&thread->object)) return -EPIPE;
+	if(!kobject_try_get(&thread->object)) return -EOBJCLOSED;
 	cpu_t *target = NULL;
 	cpu_t *cpu = NULL;
 	list_for_each_entry(cpu, &cpu_list, node) {
@@ -927,7 +927,7 @@ int sched_wait_operation_install_current(wait_operation_t *operation) {
 	if(!available) return -EBUSY;
 	int ret = wait_operation_bind_thread(operation, current);
 	if(ret != 0) return ret;
-	if(!wait_operation_get(operation)) return -EPIPE;
+	if(!wait_operation_get(operation)) return -EOBJCLOSED;
 	flags = ranked_spinlock_acquire(&sched_lock);
 	if(current != per_cpu->current_thread || current->state != THREAD_RUNNING
 			|| current->running_cpu != per_cpu->apic_id

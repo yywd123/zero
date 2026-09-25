@@ -675,7 +675,7 @@ int device_discovery_scan_commit_acquire(device_discovery_scan_t *scan,
 		return -EBADF;
 	}
 	irq_flags_t flags = ranked_spinlock_acquire(&domain->lock);
-	int ret = !domain->live ? -EPIPE
+	int ret = !domain->live ? -EOBJCLOSED
 		: !scan->open || !scan->next_pending ? -ESTALE : 0;
 	if(ret != 0) {
 		ranked_spinlock_release(&domain->lock, flags);

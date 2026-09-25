@@ -1299,7 +1299,7 @@ static bool registry_reply_failure_transaction_test(void) {
 
 static int reply_epipe(const registry_dispatch_output_t *output) {
 	(void)output;
-	return -SYSCALL_EPIPE;
+	return -SYSCALL_EOBJCLOSED;
 }
 
 static bool registry_wire_reply_epipe_test(void) {
@@ -1328,7 +1328,7 @@ static bool registry_wire_reply_epipe_test(void) {
 		&& dispatch.disposition == REGISTRY_DISPATCH_COMMIT_AFTER_REPLY
 		&& registry.publications[0].state == REGISTRY_PUBLICATION_PREPARED
 		&& registry.generation_floor[0] == 0 && registry.sequence == sequence);
-	TEST_CHECK(reply_epipe(&output) == -SYSCALL_EPIPE);
+	TEST_CHECK(reply_epipe(&output) == -SYSCALL_EOBJCLOSED);
 	zero_experimental_registry_wire_v1_dispatch_abort(&registry, &dispatch);
 	TEST_CHECK(registry.publications[0].state == REGISTRY_PUBLICATION_FREE
 		&& registry.generation_floor[0] == 0 && registry.sequence == sequence
@@ -1365,7 +1365,7 @@ static bool registry_wire_reply_epipe_test(void) {
 		sizeof(unpublish), NULL, 0, NULL, &dispatch, &output) == REGISTRY_OK
 		&& registry.publications[0].state == REGISTRY_PUBLICATION_LIVE
 		&& registry.sequence == sequence);
-	TEST_CHECK(reply_epipe(&output) == -SYSCALL_EPIPE);
+	TEST_CHECK(reply_epipe(&output) == -SYSCALL_EOBJCLOSED);
 	zero_experimental_registry_wire_v1_dispatch_abort(&registry, &dispatch);
 	TEST_CHECK(registry.publications[0].state == REGISTRY_PUBLICATION_LIVE
 		&& registry.sequence == sequence
@@ -1384,7 +1384,7 @@ static bool registry_wire_reply_epipe_test(void) {
 		&dispatch, &output) == REGISTRY_OK
 		&& dispatch.disposition == REGISTRY_DISPATCH_COMMIT_AFTER_REPLY
 		&& output.rollback_required && output.rollback_branch == 201);
-	TEST_CHECK(reply_epipe(&output) == -SYSCALL_EPIPE);
+	TEST_CHECK(reply_epipe(&output) == -SYSCALL_EOBJCLOSED);
 	zero_experimental_registry_wire_v1_dispatch_abort(&registry, &dispatch);
 	for(size_t i = 0; i < REGISTRY_MAX_PUBLICATIONS; i++)
 		TEST_CHECK(registry.connect_incarnations[i] == 0);
@@ -1408,7 +1408,7 @@ static bool registry_wire_reply_epipe_test(void) {
 		&& !registry.watches[0].occupied
 		&& registry.next_watch_identity == next_watch
 		&& output.rollback_required && output.rollback_handle == 300);
-	TEST_CHECK(reply_epipe(&output) == -SYSCALL_EPIPE);
+	TEST_CHECK(reply_epipe(&output) == -SYSCALL_EOBJCLOSED);
 	zero_experimental_registry_wire_v1_dispatch_abort(&registry, &dispatch);
 	TEST_CHECK(!registry.watches[0].occupied
 		&& registry.next_watch_identity == next_watch);
@@ -1455,7 +1455,7 @@ static bool registry_wire_reply_epipe_test(void) {
 		&dispatch, &output) == REGISTRY_OK
 		&& registry.cursors[cursor_slot].next == cursor_next
 		&& output.rollback_required && output.rollback_branch == 601);
-	TEST_CHECK(reply_epipe(&output) == -SYSCALL_EPIPE);
+	TEST_CHECK(reply_epipe(&output) == -SYSCALL_EOBJCLOSED);
 	zero_experimental_registry_wire_v1_dispatch_abort(&registry, &dispatch);
 	TEST_CHECK(registry.cursors[cursor_slot].next == cursor_next);
 	return true;

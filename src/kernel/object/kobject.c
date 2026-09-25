@@ -73,7 +73,7 @@ int kobject_begin_close(kobject_t *object) {
 				KOBJECT_CLOSING, ATOMIC_ACQ_REL, ATOMIC_ACQUIRE))
 			return 0;
 	}
-	return -EPIPE;
+	return -EOBJCLOSED;
 }
 
 void kobject_put(kobject_t *object) {

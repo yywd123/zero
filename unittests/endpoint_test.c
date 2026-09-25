@@ -502,7 +502,7 @@ static bool endpoint_shutdown_and_inspect_test(void) {
 	TEST_CHECK(endpoint_inspect(endpoint, &inspect) == 0);
 	TEST_CHECK(inspect.state_sequence == sequence);
 	TEST_CHECK(endpoint_send(endpoint, &sender.account, TEST_QUEUED, &header,
-		NULL, 0) == -EPIPE);
+		NULL, 0) == -EOBJCLOSED);
 
 	char payload[8];
 	uint32_t length;
@@ -513,7 +513,7 @@ static bool endpoint_shutdown_and_inspect_test(void) {
 	TEST_CHECK(endpoint_inspect(endpoint, &inspect) == 0);
 	TEST_CHECK(inspect.state_flags == ENDPOINT_STATE_SEND_CLOSED);
 	TEST_CHECK(endpoint_receive(endpoint, payload, sizeof(payload), &header,
-		&length) == -EPIPE);
+		&length) == -EOBJCLOSED);
 
 	endpoint_put(endpoint);
 	resource_account_release(&owner.account);
@@ -564,7 +564,7 @@ static bool endpoint_shutdown_and_inspect_test(void) {
 	TEST_CHECK(endpoint_inspect(endpoint, &inspect) == 0);
 	TEST_CHECK(inspect.state_sequence == sequence);
 	TEST_CHECK(endpoint_receive(endpoint, payload, sizeof(payload), &header,
-		&length) == -EPIPE);
+		&length) == -EOBJCLOSED);
 	endpoint_put(endpoint);
 	resource_account_release(&owner.account);
 	resource_account_release(&sender.account);

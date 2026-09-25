@@ -94,7 +94,7 @@ static int64_t test_inert_process_terminate(void) {
 	if(capability_lookup(&process->capabilities, process_handle,
 			KOBJECT_TYPE_PROCESS,
 			ZERO_EXPERIMENTAL_CONSTRUCTION_PROCESS_RIGHT_INSPECT,
-			&lookup) != -EPIPE || lookup
+			&lookup) != -EOBJCLOSED || lookup
 			|| capability_lookup_inspect(&process->capabilities, process_handle,
 				KOBJECT_TYPE_PROCESS,
 				ZERO_EXPERIMENTAL_CONSTRUCTION_PROCESS_RIGHT_INSPECT,
@@ -106,7 +106,7 @@ static int64_t test_inert_process_terminate(void) {
 	if(capability_lookup(&process->capabilities, thread_handle,
 			KOBJECT_TYPE_THREAD,
 			ZERO_EXPERIMENTAL_CONSTRUCTION_THREAD_RIGHT_INSPECT,
-			&lookup) != -EPIPE || lookup
+			&lookup) != -EOBJCLOSED || lookup
 			|| capability_lookup_inspect(&process->capabilities, thread_handle,
 				KOBJECT_TYPE_THREAD,
 				ZERO_EXPERIMENTAL_CONSTRUCTION_THREAD_RIGHT_INSPECT,
@@ -147,7 +147,7 @@ static int64_t test_dead_process_inspect_and_operation_gate(void) {
 	process_t *inspected = NULL;
 	if(process_capability_lookup(observer, handle,
 			ZERO_EXPERIMENTAL_CONSTRUCTION_PROCESS_RIGHT_INSPECT,
-			&inspected) != -EPIPE || inspected)
+			&inspected) != -EOBJCLOSED || inspected)
 		panic("test: live lookup accepted DEAD process");
 	if(process_capability_lookup_inspect(observer, handle,
 			ZERO_EXPERIMENTAL_CONSTRUCTION_PROCESS_RIGHT_INSPECT,

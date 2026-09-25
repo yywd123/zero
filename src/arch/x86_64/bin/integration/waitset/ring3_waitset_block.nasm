@@ -1,8 +1,8 @@
 BITS 64
+
+%include "zero_syscall_numbers.inc"
 ORG 0x400000
 
-%define LOCAL_SYSCALL_PROCESS_EXIT 3
-%define LOCAL_SYSCALL_CAP_CLOSE 4
 %define WAITSET_ADD 0x7f000306
 %define WAITSET_DELETE 0x7f000307
 %define WAITSET_WAIT 0x7f000308
@@ -71,7 +71,7 @@ start:
 	test rax, rax
 	jnz failed_close
 
-	mov rax, LOCAL_SYSCALL_CAP_CLOSE
+	mov rax, SYSCALL_CAP_CLOSE
 	mov rdi, r15
 	int 0x80
 	test rax, rax
@@ -80,12 +80,12 @@ start:
 	jmp exit
 
 failed_close:
-	mov rax, LOCAL_SYSCALL_CAP_CLOSE
+	mov rax, SYSCALL_CAP_CLOSE
 	mov rdi, r15
 	int 0x80
 failed:
 	mov edi, 109
 exit:
-	mov rax, LOCAL_SYSCALL_PROCESS_EXIT
+	mov rax, SYSCALL_PROCESS_EXIT
 	int 0x80
 	hlt

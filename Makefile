@@ -336,10 +336,21 @@ $(OBJ_DIR)/%.c.o: %.c $(CONFIG_STAMP)
 	$(shell mkdir -p $(dir $@))
 	@$(CC) $(CFLAGS) -o $@ $<
 
-$(OBJ_DIR)/%.bin: %.nasm
+# NASM 侧的系统调用编号由实验区域头文件生成，nasm 文件只 %include 它，不再各自
+# 手工维护第二份编号副本。派生产物写在 output 树，不进入源码树；编号的唯一 owner
+# 仍是 include/zero/experimental/ 下的契约头文件。
+NASM_SYSCALL_INC := $(OUTPUT_DIR)/generated/zero_syscall_numbers.inc
+NASM_SYSCALL_INC_SOURCES := $(wildcard include/zero/experimental/*.h) \
+	include/zero/abi.h tools/dev/gen_nasm_syscall_inc.py
+
+$(NASM_SYSCALL_INC): $(NASM_SYSCALL_INC_SOURCES)
+	@mkdir -p $(dir $@)
+	@python3 tools/dev/gen_nasm_syscall_inc.py -o $@
+
+$(OBJ_DIR)/%.bin: %.nasm $(NASM_SYSCALL_INC)
 	@echo "  NASM $@"
 	@mkdir -p $(dir $@)
-	@$(NASM) -o $@ $<
+	@$(NASM) -I $(dir $(NASM_SYSCALL_INC)) -o $@ $<
 
 include mk/userspace.mk
 

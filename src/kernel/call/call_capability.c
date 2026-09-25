@@ -68,7 +68,7 @@ static int call_descriptor_snapshot(uintptr_t user_descriptor,
 	if(header.size < minimum_size) return -EINVAL;
 	if(header.size > SYSCALL_DESCRIPTOR_MAX_SIZE) return -E2BIG;
 	if(header.version != ZERO_EXPERIMENTAL_CALL_ABI_EPOCH)
-		return -EPROTONOSUPPORT;
+		return -EABIEPOCH;
 	if(header.flags != 0) return -EINVAL;
 	uint8_t *snapshot = call_allocate(header.size);
 	if(!snapshot) return -ENOMEM;

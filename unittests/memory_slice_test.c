@@ -17,7 +17,7 @@ void memory_slice_host_free(void *allocation) {
 
 int memory_slice_host_range_acquire(memory_object_t *object, size_t offset,
 		size_t length, uint32_t protections) {
-	if(!object || !kobject_try_get_live(&object->object)) return -EPIPE;
+	if(!object || !kobject_try_get_live(&object->object)) return -EOBJCLOSED;
 	int ret = memory_object_range_validate_locked(object, offset, length,
 		protections);
 	if(ret != 0) {
@@ -154,8 +154,8 @@ bool memory_slice_test(void) {
 
 	TEST_CHECK(kobject_try_get(&slice->object));
 	TEST_CHECK(memory_slice_destroy(slice) == 0);
-	TEST_CHECK(memory_slice_get_metadata(slice, &metadata) == -EPIPE);
-	TEST_CHECK(memory_slice_destroy(slice) == -EPIPE);
+	TEST_CHECK(memory_slice_get_metadata(slice, &metadata) == -EOBJCLOSED);
+	TEST_CHECK(memory_slice_destroy(slice) == -EOBJCLOSED);
 	TEST_CHECK(released_parents == 0);
 	memory_slice_put(slice);
 	TEST_CHECK(released_parents == 1);

@@ -4,10 +4,11 @@
 # shared with the kernel build and the Scaffold-generated build.mk.
 #
 $(PRODUCTION_INIT_START_OBJ): src/arch/$(ARCH)/bin/production_init.nasm \
-		$(CONFIG_STAMP)
+		$(CONFIG_STAMP) $(NASM_SYSCALL_INC)
 	@echo "  USER-NASM $@"
 	@mkdir -p $(dir $@)
-	@$(NASM) $(PRODUCTION_INIT_NASM_FLAGS) -f elf64 -o $@ $<
+	@$(NASM) $(PRODUCTION_INIT_NASM_FLAGS) \
+		-I $(dir $(NASM_SYSCALL_INC)) -f elf64 -o $@ $<
 
 # User-space image objects are compiled with PRODUCTION_INIT_CFLAGS (freestanding,
 # no-pic, small model) rather than the kernel CFLAGS.  The source path is embedded
@@ -47,10 +48,10 @@ $(PRODUCTION_INIT_BIN): $(PRODUCTION_INIT_ELF)
 
 $(REGISTRY_BROKER_START_OBJ): \
 		src/arch/$(ARCH)/bin/integration/registry/ring3_registry_broker.nasm \
-		$(CONFIG_STAMP)
+		$(CONFIG_STAMP) $(NASM_SYSCALL_INC)
 	@echo "  USER-NASM $@"
 	@mkdir -p $(dir $@)
-	@$(NASM) -f elf64 -o $@ $<
+	@$(NASM) -I $(dir $(NASM_SYSCALL_INC)) -f elf64 -o $@ $<
 
 $(REGISTRY_BROKER_ELF): $(REGISTRY_BROKER_START_OBJ) \
 		$(REGISTRY_BROKER_C_OBJ) $(PRODUCTION_INIT_RUNTIME_OBJ) \
@@ -74,10 +75,10 @@ $(REGISTRY_BROKER_BIN): $(REGISTRY_BROKER_ELF)
 
 $(RING3_SMOKE_SUPERVISOR_START_OBJ): \
 		src/arch/$(ARCH)/bin/integration/common/ring3_smoke_supervisor.nasm \
-		$(CONFIG_STAMP)
+		$(CONFIG_STAMP) $(NASM_SYSCALL_INC)
 	@echo "  USER-NASM $@"
 	@mkdir -p $(dir $@)
-	@$(NASM) -f elf64 -o $@ $<
+	@$(NASM) -I $(dir $(NASM_SYSCALL_INC)) -f elf64 -o $@ $<
 
 $(RING3_SMOKE_SUPERVISOR_ELF): $(RING3_SMOKE_SUPERVISOR_START_OBJ) \
 		$(RING3_SMOKE_SUPERVISOR_C_OBJ) $(RING3_SMOKE_SUPERVISOR_PLAN_OBJ) \

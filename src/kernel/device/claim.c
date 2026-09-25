@@ -448,7 +448,7 @@ int device_claim_transaction_create(device_discovery_catalog_object_t *catalog,
 			|| expiry_ns == 0)
 		return -EINVAL;
 	*out_transaction = NULL;
-	if(!kobject_try_get(&catalog->object)) return -EPIPE;
+	if(!kobject_try_get(&catalog->object)) return -EOBJCLOSED;
 	uint8_t slot = 0;
 	device_claim_transaction_t *transaction = pool_take(transaction_pool,
 		sizeof(*transaction), transaction_used, DEVICE_CLAIM_MAX_TRANSACTIONS,
@@ -866,7 +866,7 @@ static int claim_state_wait_result(wait_result_t result, int32_t detail) {
 	switch(result) {
 		case WAIT_RESULT_CONDITION: return 0;
 		case WAIT_RESULT_TIMEOUT: return -ETIMEDOUT;
-		case WAIT_RESULT_CLOSED: return -EPIPE;
+		case WAIT_RESULT_CLOSED: return -EOBJCLOSED;
 		case WAIT_RESULT_REVOKED: return detail ? detail : -EKEYREVOKED;
 		case WAIT_RESULT_CANCELED:
 		case WAIT_RESULT_THREAD_DEATH:
@@ -890,11 +890,11 @@ static int claim_state_wait_once(process_t *process, cap_handle_t handle,
 	capability_dependency_init(&wait->dependency);
 	wait->transaction = transaction;
 	device_claim_transaction_get(transaction);
-	if(!kobject_try_get(waited_object)) { ret = -EPIPE; goto fail; }
+	if(!kobject_try_get(waited_object)) { ret = -EOBJCLOSED; goto fail; }
 	wait->waited_object = waited_object;
-	if(!kobject_try_get(authority->object)) { ret = -EPIPE; goto fail; }
+	if(!kobject_try_get(authority->object)) { ret = -EOBJCLOSED; goto fail; }
 	wait->authority = *authority;
-	if(token && !kobject_try_get(&token->object)) { ret = -EPIPE; goto fail; }
+	if(token && !kobject_try_get(&token->object)) { ret = -EOBJCLOSED; goto fail; }
 	wait->token = token;
 	wait->observed_sequence = observed_sequence;
 	if(deadline_ns != UINT64_MAX) {
@@ -1133,7 +1133,7 @@ int device_claim_capability_propose(process_t *manager,
 		target->address_space.identity, expiry_ns, manifest);
 	if(ret == 0) transaction->manifest = *manifest;
 	if(ret == 0) {
-		if(!kobject_try_get(&target->object)) ret = -EPIPE;
+		if(!kobject_try_get(&target->object)) ret = -EOBJCLOSED;
 		else transaction->target_process = target;
 	}
 	cap_handle_t receipt_handle = CAP_HANDLE_INVALID;

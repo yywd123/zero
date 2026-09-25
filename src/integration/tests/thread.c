@@ -150,7 +150,7 @@ static int64_t test_thread_reap_while_address_space_resident(void) {
 	if(thread_state_load(resident) != THREAD_RUNNING)
 		panic("test: resident thread did not run");
 	int terminate = thread_terminate(exiting);
-	if(terminate != 0 && terminate != -EPIPE)
+	if(terminate != 0 && terminate != -EOBJCLOSED)
 		panic("test: exiting thread terminate failed");
 
 	deadline = clocksource_ns() + INTEGRATION_TEST_WATCHDOG_TIMEOUT;

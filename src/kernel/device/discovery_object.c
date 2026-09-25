@@ -100,7 +100,7 @@ void device_discovery_catalog_object_put(
 int device_discovery_catalog_object_publish(
 		device_discovery_catalog_object_t *catalog,
 		const device_discovery_publication_t *publication) {
-	if(!catalog || !kobject_try_get_live(&catalog->object)) return -EPIPE;
+	if(!catalog || !kobject_try_get_live(&catalog->object)) return -EOBJCLOSED;
 	int ret = device_discovery_publish(&catalog->domain, publication);
 	device_discovery_catalog_object_put(catalog);
 	return ret;
@@ -111,7 +111,7 @@ int device_discovery_scan_object_create(
 		device_discovery_scan_object_t **out_scan) {
 	if(!catalog || !out_scan) return -EINVAL;
 	*out_scan = NULL;
-	if(!kobject_try_get(&catalog->object)) return -EPIPE;
+	if(!kobject_try_get(&catalog->object)) return -EOBJCLOSED;
 	uint8_t pool_slot = 0;
 	device_discovery_scan_object_t *scan = pool_take(scan_pool, sizeof(*scan),
 		scan_pool_used, DISCOVERY_SCAN_POOL_CAPACITY, &pool_slot);
@@ -151,7 +151,7 @@ int device_discovery_view_object_create_empty(
 	if(!kobject_try_get(&scan->catalog->object)) {
 		pool_release(view_pool_used, view->pool_slot,
 			DISCOVERY_VIEW_POOL_CAPACITY);
-		return -EPIPE;
+		return -EOBJCLOSED;
 	}
 	view->catalog = scan->catalog;
 	kobject_init(&view->object, KOBJECT_TYPE_DEVICE_DISCOVERY_VIEW, view_release);

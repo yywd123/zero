@@ -15,7 +15,7 @@ int syscall_descriptor_copy_fixed_version(uintptr_t user_descriptor,
 	if(ret != 0) return ret;
 	if(header.size < fixed_size) return -EINVAL;
 	if(header.size > SYSCALL_DESCRIPTOR_MAX_SIZE) return -E2BIG;
-	if(header.version != expected_version) return -EPROTONOSUPPORT;
+	if(header.version != expected_version) return -EABIEPOCH;
 	if(header.flags & ~allowed_flags) return -EINVAL;
 
 	ret = copy_from_user(out_descriptor, (const void *)user_descriptor,

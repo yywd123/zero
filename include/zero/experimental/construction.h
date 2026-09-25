@@ -4,6 +4,7 @@
 #include <stdint.h>
 
 #include <zero/abi.h>
+#include <zero/experimental/memory_object.h>
 
 #define ZERO_EXPERIMENTAL_CONSTRUCTION_ABI_EPOCH 1U
 

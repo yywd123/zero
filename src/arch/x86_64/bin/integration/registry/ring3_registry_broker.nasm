@@ -1,5 +1,7 @@
 bits 64
 
+%include "zero_syscall_numbers.inc"
+
 %define BROKER_CHILD_ROLE_PROVIDER 0x101
 %define BROKER_CHILD_ROLE_CLIENT 0x102
 %define BROKER_CHILD_ROLE_ROLLBACK 0x103
@@ -16,7 +18,7 @@ _start:
 
 registry_broker_child_start:
 	mov r12, rdi
-	mov eax, 8
+	mov eax, SYSCALL_MEMORY_MAP
 	mov rdi, 0x100000001
 	mov rsi, 0x600000
 	mov rdx, 3
@@ -39,7 +41,7 @@ registry_broker_child_start:
 	mov rsi, [0x600000 + 40]
 	test rsi, rsi
 	jnz .provider_receive
-	mov eax, 1
+	mov eax, SYSCALL_THREAD_YIELD
 	int 0x80
 	jmp .wait_provider_endpoint
 .provider_receive:
@@ -97,7 +99,7 @@ registry_broker_child_start:
 	mov rsi, [0x600000 + 32]
 	test rsi, rsi
 	jnz .send
-	mov eax, 1
+	mov eax, SYSCALL_THREAD_YIELD
 	int 0x80
 	jmp .wait_connect
 .send:
@@ -124,7 +126,7 @@ registry_broker_child_start:
 .wait_overflow:
 	cmp qword [0x600000 + 200], 1
 	je .receive_overflow
-	mov eax, 1
+	mov eax, SYSCALL_THREAD_YIELD
 	int 0x80
 	jmp .wait_overflow
 .receive_overflow:
@@ -141,7 +143,7 @@ registry_broker_child_start:
 .wait_overflow_retry:
 	cmp qword [0x600000 + 288], 1
 	je .receive_overflow
-	mov eax, 1
+	mov eax, SYSCALL_THREAD_YIELD
 	int 0x80
 	jmp .wait_overflow_retry
 .got_overflow:
@@ -149,18 +151,18 @@ registry_broker_child_start:
 .wait_rescan1:
 	cmp qword [0x600000 + 232], 1
 	je .map_rescan1
-	mov eax, 1
+	mov eax, SYSCALL_THREAD_YIELD
 	int 0x80
 	jmp .wait_rescan1
 .map_rescan1:
-	mov eax, 8
+	mov eax, SYSCALL_MEMORY_MAP
 	mov rdi, [0x600000 + 216]
 	mov rsi, 0x720000
 	mov rdx, 3
 	int 0x80
 	test rax, rax
 	jns .bad
-	mov eax, 8
+	mov eax, SYSCALL_MEMORY_MAP
 	mov rsi, 0x720000
 	mov rdx, 1
 	int 0x80
@@ -192,11 +194,11 @@ registry_broker_child_start:
 .wait_rescan2:
 	cmp qword [0x600000 + 264], 1
 	je .map_rescan2
-	mov eax, 1
+	mov eax, SYSCALL_THREAD_YIELD
 	int 0x80
 	jmp .wait_rescan2
 .map_rescan2:
-	mov eax, 8
+	mov eax, SYSCALL_MEMORY_MAP
 	mov rdi, [0x600000 + 248]
 	mov rsi, 0x740000
 	mov rdx, 1
@@ -238,7 +240,7 @@ registry_broker_child_start:
 .bad:
 	mov edi, 91
 .exit:
-	mov eax, 3
+	mov eax, SYSCALL_PROCESS_EXIT
 	int 0x80
 	ud2
 registry_broker_child_end:

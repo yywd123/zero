@@ -91,8 +91,8 @@ static void reconcile_orphan(supervisor_runtime_t *runtime,
 }
 
 static bool terminal_process_error(int error) {
-	return error == -SYSCALL_EALREADY || error == -SYSCALL_ESRCH
-		|| error == -SYSCALL_EPIPE || error == -SYSCALL_EKEYREVOKED;
+	return error == -SYSCALL_EALREADY || (error == -SYSCALL_EOBJCLOSED || error == -SYSCALL_EPEERDEAD)
+		|| error == -SYSCALL_EKEYREVOKED;
 }
 
 static void accept_spawn(supervisor_runtime_slot_t *slot,

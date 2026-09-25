@@ -14,8 +14,8 @@
   SHUTDOWN 和 INSPECT。
 - 普通 capability `close` 只关闭当前 entry，不等于 peer-visible endpoint shutdown。
 - send shutdown 禁止新 send，但允许 receiver drain 已排队 message；队列清空后 receive 返回
-  `-EPIPE`。
-- receive shutdown 禁止新 send/receive，丢弃 queued messages、释放 escrow，并以 `-EPIPE`
+  `-EOBJCLOSED`。
+- receive shutdown 禁止新 send/receive，丢弃 queued messages、释放 escrow，并以 `-EOBJCLOSED`
   完成相关 waiter。
 - message attachment 使用 COPY/MOVE，并与 enqueue/dequeue 组成单一 capability transaction。
 - queued attachment 位于 message escrow，持有稳定 authority 和 object reference。

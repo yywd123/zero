@@ -242,7 +242,7 @@ int address_space_user_ranges_stabilize(address_space_t *address_space,
 		if(!address_space_user_range_allowed(ranges[i].vaddr, ranges[i].size))
 			return -EINVAL;
 	memset(reservation, 0, sizeof(*reservation));
-	if(!address_space_try_reserve_operation(address_space)) return -EPIPE;
+	if(!address_space_try_reserve_operation(address_space)) return -EOBJCLOSED;
 	address_space_exclude_user_return(address_space);
 	irq_flags_t flags = ranked_spinlock_acquire(&address_space->page_table_lock);
 	bool valid = true;
@@ -292,7 +292,7 @@ int address_space_translate(address_space_t *address_space, uintptr_t vaddr,
 		uintptr_t *out_paddr) {
 	if(!address_space || !out_paddr) return -EINVAL;
 	*out_paddr = 0;
-	if(!address_space_try_reserve_operation(address_space)) return -EPIPE;
+	if(!address_space_try_reserve_operation(address_space)) return -EOBJCLOSED;
 	irq_flags_t irq_flags = ranked_spinlock_acquire(
 		&address_space->page_table_lock);
 	int ret = paging_translate(address_space->pgd, vaddr, out_paddr);

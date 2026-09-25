@@ -88,12 +88,12 @@ static int64_t test_capability_probe(void) {
 	capability_table_stop_accepting(&target);
 	cap_handle_t gated_result = CAP_HANDLE_INVALID;
 	if(capability_install(&target, &blocker->object, CAP_RIGHT_CLOSE, 0,
-			&gated_result) != -EPIPE || gated_result != CAP_HANDLE_INVALID
+			&gated_result) != -EOBJCLOSED || gated_result != CAP_HANDLE_INVALID
 			|| capability_derive(&source, gated_source, &target,
-				full_rights, full_flags, &gated_result) != -EPIPE
+				full_rights, full_flags, &gated_result) != -EOBJCLOSED
 			|| gated_result != CAP_HANDLE_INVALID
 			|| capability_move(&source, gated_source, &target,
-				full_rights, full_flags, &gated_result) != -EPIPE
+				full_rights, full_flags, &gated_result) != -EOBJCLOSED
 			|| gated_result != CAP_HANDLE_INVALID)
 		panic("test: stopped capability table accepted an install");
 	if(capability_lookup(&source, gated_source, KOBJECT_TYPE_MEMORY_OBJECT,
@@ -185,7 +185,7 @@ static int64_t test_capability_probe(void) {
 	/* Destroying the parent table detaches entries without revoking children. */
 	capability_table_destroy(&lineage);
 	if(capability_install(&lineage, &object->object,
-			CAP_RIGHT_CLOSE, 0, &reused) != -EPIPE
+			CAP_RIGHT_CLOSE, 0, &reused) != -EOBJCLOSED
 			|| capability_lookup(&lineage, lineage_root,
 				KOBJECT_TYPE_MEMORY_OBJECT, CAP_RIGHT_CLOSE, &lookup) != -EBADF
 			|| lookup
@@ -217,24 +217,24 @@ static int64_t test_capability_probe(void) {
 				| CAP_RIGHT_CLOSE,
 			CAP_ENTRY_TRANSFERABLE, &closing_handle) != 0
 			|| kobject_begin_close(&closing_object->object) != 0
-			|| kobject_begin_close(&closing_object->object) != -EPIPE)
+			|| kobject_begin_close(&closing_object->object) != -EOBJCLOSED)
 		panic("test: closing gate publication failed");
 	cap_handle_t closing_result = CAP_HANDLE_INVALID;
 	capability_table_t closing_target;
 	capability_table_init(&closing_target, 1);
 	if(capability_install(&closing_target, &closing_object->object,
-			CAP_RIGHT_CLOSE, 0, &closing_result) != -EPIPE
+			CAP_RIGHT_CLOSE, 0, &closing_result) != -EOBJCLOSED
 			|| closing_result != CAP_HANDLE_INVALID
 			|| capability_duplicate(&closing_table, closing_handle,
-				CAP_RIGHT_MEMORY_MAP, 0, &closing_result) != -EPIPE
+				CAP_RIGHT_MEMORY_MAP, 0, &closing_result) != -EOBJCLOSED
 			|| closing_result != CAP_HANDLE_INVALID
 			|| capability_move(&closing_table, closing_handle, &closing_target,
 				CAP_RIGHT_MEMORY_MAP | CAP_RIGHT_CLOSE, 0,
-				&closing_result) != -EPIPE
+				&closing_result) != -EOBJCLOSED
 			|| closing_result != CAP_HANDLE_INVALID)
 		panic("test: closing object published new capability authority");
 	if(capability_lookup(&closing_table, closing_handle,
-			KOBJECT_TYPE_MEMORY_OBJECT, CAP_RIGHT_MEMORY_MAP, &lookup) != -EPIPE
+			KOBJECT_TYPE_MEMORY_OBJECT, CAP_RIGHT_MEMORY_MAP, &lookup) != -EOBJCLOSED
 			|| lookup)
 		panic("test: ordinary lookup crossed closing gate");
 	if(capability_lookup_inspect(&closing_table, closing_handle,

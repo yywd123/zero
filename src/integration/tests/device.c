@@ -646,7 +646,7 @@ static int64_t test_active_device_vga_resident_revoke(void) {
 	int stale_mapping = (int)device_claim_mmio_unmap_syscall(target,
 		(cap_handle_t)mapping);
 	if(stale_mapping != -EKEYREVOKED && stale_mapping != -ESTALE
-			&& stale_mapping != -EBADF && stale_mapping != -EPIPE)
+			&& stale_mapping != -EBADF && stale_mapping != -EOBJCLOSED)
 		panic("test: active VGA stale mapping remained usable status=%d",
 			stale_mapping);
 	if(thread_terminate(thread) != 0

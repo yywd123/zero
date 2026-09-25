@@ -1,6 +1,11 @@
 #pragma once
 
 #include <zero/abi.h>
+#include <zero/experimental/capability.h>
+#include <zero/experimental/clock.h>
+#include <zero/experimental/debug.h>
+#include <zero/experimental/execution.h>
+#include <zero/experimental/memory_object.h>
 
 int64_t zero_syscall6(uint64_t number, uint64_t argument0,
 	uint64_t argument1, uint64_t argument2, uint64_t argument3,

@@ -67,28 +67,19 @@
 /* Descriptors are independent from the syscall number namespace. */
 #define SYSCALL_DESCRIPTOR_MAX_SIZE 4096U
 
-enum syscall_number {
-	SYSCALL_DEBUG_WRITE = 0,
-	SYSCALL_THREAD_YIELD = 1,
-	SYSCALL_THREAD_EXIT = 2,
-	SYSCALL_PROCESS_EXIT = 3,
-	SYSCALL_CAP_CLOSE = 4,
-	SYSCALL_CAP_DUPLICATE = 5,
-	SYSCALL_CAP_REVOKE = 6,
-	SYSCALL_MEMORY_CREATE = 7,
-	SYSCALL_MEMORY_MAP = 8,
-	SYSCALL_MEMORY_UNMAP = 15,
-	SYSCALL_MEMORY_PROTECT = 16,
-	SYSCALL_MEMORY_SEAL = 17,
-	SYSCALL_CAP_DERIVE = 18,
-	SYSCALL_CAP_MOVE = 19,
-	SYSCALL_CLOCK_MONOTONIC = 38,
-};
+/*
+ * 系统调用编号不在本头文件中定义。
+ *
+ * 低端段原先承载的已实现分配已按 `doc/roadmap/entry-abi.md` 的 area 编码迁入
+ * 实验编号段，逐个区域的 owner 是 `include/zero/experimental/` 下按职责划分的
+ * 头文件（`capability.h`、`memory_object.h`、`execution.h`、`clock.h`、
+ * `debug.h`）。低端编号不再分配给任何系统调用；未分配编号由 dispatcher 的
+ * unknown-syscall 路径返回 `-ENOSYS`，不需要逐段声明历史用途。
+ */
 
 enum syscall_error_number {
 	SYSCALL_EPERM = 1,
 	SYSCALL_ENOENT = 2,
-	SYSCALL_ESRCH = 3,
 	SYSCALL_EIO = 5,
 	SYSCALL_E2BIG = 7,
 	SYSCALL_EBADF = 9,
@@ -100,17 +91,14 @@ enum syscall_error_number {
 	SYSCALL_ENODEV = 19,
 	SYSCALL_EINVAL = 22,
 	SYSCALL_ENOSPC = 28,
-	SYSCALL_EPIPE = 32,
 	SYSCALL_ERANGE = 34,
 	SYSCALL_EDEADLK = 35,
 	SYSCALL_ENOSYS = 38,
 	SYSCALL_ELOOP = 40,
 	SYSCALL_ENOTSUP = 95,
 	SYSCALL_EADDRINUSE = 98,
-	SYSCALL_EPROTONOSUPPORT = 93,
 	SYSCALL_EOVERFLOW = 75,
 	SYSCALL_EMSGSIZE = 90,
-	SYSCALL_EPROTOTYPE = 91,
 	SYSCALL_EALREADY = 114,
 	SYSCALL_EINPROGRESS = 115,
 	SYSCALL_ESTALE = 116,
@@ -118,4 +106,17 @@ enum syscall_error_number {
 	SYSCALL_ECANCELED = 125,
 	SYSCALL_EKEYREVOKED = 128,
 	SYSCALL_ETIMEDOUT = 110,
+
+	/* Zero 自有错误码段。
+	 *
+	 * 下面这些失败态由 Zero 的对象与消息模型产生，外部没有对应概念，因此不能借用外部
+	 * errno 的语义；段内的数值也不对外部 ABI 做避让——与外部系统取值重合既不是兼容承诺，
+	 * 也不是需要回避的缺陷，分配依据只有"这段属于 Zero 自有语义"这一条（见
+	 * doc/abi/lifecycle.md 第10.7节）。与上面共用 E 前缀的通用类别不同，本段的数值本身
+	 * 承载"通用错误类别还是 Zero 独有语义"这一信息。语义归属、迁移进展和待分配项同见第10节。 */
+	SYSCALL_EABIEPOCH = 0x2000,
+	SYSCALL_EBADKIND = 0x2001,
+	SYSCALL_EDEPTH = 0x2002,
+	SYSCALL_EOBJCLOSED = 0x2003,
+	SYSCALL_EPEERDEAD = 0x2004,
 };

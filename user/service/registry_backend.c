@@ -64,7 +64,8 @@ static int backend_endpoint_send(void *opaque, uint64_t endpoint_handle,
 		endpoint_handle, (uintptr_t)&request.descriptor, 0, 0, 0, 0);
 	if(result == 0) return REGISTRY_WORKER_OK;
 	if(result == -SYSCALL_EAGAIN) return REGISTRY_WORKER_AGAIN;
-	if(result == -SYSCALL_EPIPE || result == -SYSCALL_EKEYREVOKED
+	if((result == -SYSCALL_EOBJCLOSED || result == -SYSCALL_EPEERDEAD)
+			|| result == -SYSCALL_EKEYREVOKED
 			|| result == -SYSCALL_EBADF)
 		return REGISTRY_WORKER_CLOSED;
 	return REGISTRY_WORKER_FAILED;

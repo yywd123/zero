@@ -1,9 +1,8 @@
 BITS 64
+
+%include "zero_syscall_numbers.inc"
 ORG 0x400000
 
-%define LOCAL_SYSCALL_PROCESS_EXIT 3
-%define LOCAL_SYSCALL_CAP_CLOSE 4
-%define LOCAL_SYSCALL_CLOCK_MONOTONIC 38
 %define CALL_SUBMIT 0x7f000600
 %define CALL_RECEIVE 0x7f000601
 %define CALL_REPLY 0x7f000602
@@ -51,7 +50,7 @@ start:
 	mov rdi, r13
 	mov rsi, r14
 	int 0x80
-	cmp rax, -11
+	cmp rax, -SYSCALL_EAGAIN
 	jne failed
 
 	; a fitting receive into read-only image memory must not dequeue the request
@@ -59,7 +58,7 @@ start:
 	mov rdi, r12
 	mov rsi, receive_read_only
 	int 0x80
-	cmp rax, -14
+	cmp rax, -SYSCALL_EFAULT
 	jne failed
 
 	; receive through a descriptor spanning two writable stack pages
@@ -106,7 +105,7 @@ start:
 	mov rdi, rbx
 	xor esi, esi
 	int 0x80
-	cmp rax, -14
+	cmp rax, -SYSCALL_EFAULT
 	jne failed
 	mov rax, CALL_REPLY
 	mov rdi, rbx
@@ -130,7 +129,7 @@ start:
 	mov rdi, r13
 	mov rsi, completion_readonly
 	int 0x80
-	cmp rax, -14
+	cmp rax, -SYSCALL_EFAULT
 	jne failed
 	mov rax, COMPLETION_READ
 	mov rdi, r13
@@ -159,16 +158,16 @@ start:
 	mov rax, CALL_CANCEL
 	mov rdi, r13
 	int 0x80
-	cmp rax, -114
+	cmp rax, -SYSCALL_EALREADY
 	jne failed
-	mov rax, LOCAL_SYSCALL_CAP_CLOSE
+	mov rax, SYSCALL_CAP_CLOSE
 	mov rdi, r13
 	int 0x80
 	test rax, rax
 	jnz failed
 
 	; finite deadline produces TIMED_OUT through the public completion record
-	mov rax, LOCAL_SYSCALL_CLOCK_MONOTONIC
+	mov rax, SYSCALL_CLOCK_MONOTONIC
 	int 0x80
 	add rax, 20000000
 	mov [rsp + 16], rax
@@ -186,15 +185,15 @@ start:
 	mov rdi, r13
 	mov rsi, r14
 	int 0x80
-	cmp rax, -11
+	cmp rax, -SYSCALL_EAGAIN
 	je .wait_timeout
 	test rax, rax
 	jnz failed
 	cmp dword [r14 + 24], 3
 	jne failed
-	cmp dword [r14 + 28], -110
+	cmp dword [r14 + 28], -SYSCALL_ETIMEDOUT
 	jne failed
-	mov rax, LOCAL_SYSCALL_CAP_CLOSE
+	mov rax, SYSCALL_CAP_CLOSE
 	mov rdi, r13
 	int 0x80
 	test rax, rax
@@ -224,9 +223,9 @@ start:
 	jnz failed
 	cmp dword [r14 + 24], 2
 	jne failed
-	cmp dword [r14 + 28], -125
+	cmp dword [r14 + 28], -SYSCALL_ECANCELED
 	jne failed
-	mov rax, LOCAL_SYSCALL_CAP_CLOSE
+	mov rax, SYSCALL_CAP_CLOSE
 	mov rdi, r13
 	int 0x80
 	test rax, rax
@@ -237,7 +236,7 @@ start:
 failed:
 	mov edi, 107
 exit:
-	mov rax, LOCAL_SYSCALL_PROCESS_EXIT
+	mov rax, SYSCALL_PROCESS_EXIT
 	int 0x80
 	hlt
 

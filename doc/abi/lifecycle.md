@@ -49,8 +49,10 @@ Zero当前处于正式生产前的基础建设阶段，尚未承诺正式生产�
 include/zero/experimental/
 ```
 
-当前`include/zero/abi.h`中的low-core是实验命名空间建立前遗留的已实现分配例外；它已在第9节逐项登记为实验主线且禁止复用或重解释，
-不会因路径成为稳定基线。下一次相关破坏性换代必须迁入实验目录或从精确修订建立独立稳定分叉，不能继续扩大该例外。
+`include/zero/abi.h`中的low-core原本是实验命名空间建立前遗留的已实现分配例外。该例外已按本节要求处置：低端段承载的全部已实现系统调用编号迁入
+`include/zero/experimental/`下按职责划分的区域头文件（`capability.h`、`memory_object.h`、`execution.h`、`clock.h`、`debug.h`），
+低端编号不再分配给任何系统调用。`abi.h`现在只保留通用错误码、对象描述符上限、对象类型与对象局部权限位，不再拥有任何系统调用编号。
+对象类型和权限位的路径归位仍登记在`doc/status/current_todo.md`。
 
 规则：
 
@@ -202,8 +204,281 @@ authority数据库。连续范围仅用于紧凑展示，不能代替owner来源
 | `service.serial-tx-wire` | 实验Wire V1 | `ZERO_EXPERIMENTAL_SERIAL_TX_V1_*` | 魔数`0x5854535a`、版本`1`、操作码`1`、最大载荷`16`字节 | 无稳定基线；修改前仍须审计 | `include/service/experimental/serial.h` |
 | `schema.native-image-wire` | 实验Wire V1 | `ZERO_EXPERIMENTAL_NATIVE_IMAGE_WIRE_V1_*` | 魔数`0x56494e5a`、版本`1`、头/段记录大小`40/40`、最大段数`8`、保护值`1/3/5`及字段布局；解析器显式映射到API值 | 无稳定基线；修改前仍须审计 | `experimental/native-image.md`、`include/zero/experimental/native_image.h` |
 | `schema.registry-wire` | 实验Wire V1 | `ZERO_EXPERIMENTAL_REGISTRY_WIRE_V1_*` | 魔数`0x5a524547`；协议/描述符版本`1`；操作码`1..11`；状态`0..10`；事件类型`1..3`；监视标志`1`；名称/属性/内联/描述符/结果上限`96/8/24/32/256/4096/5632`；快照记录步长`192`及公开布局 | 无稳定基线；修改前仍须审计 | `experimental/registry.md`、`include/zero/experimental/registry_wire.h` |
-| `native.low-core-current` | 当前实验分配 | `SYSCALL_DESCRIPTOR_MAX_SIZE`、`SYSCALL_*`、`SYSCALL_E*`、`ZERO_ABI_OBJECT_MEMORY_OBJECT`、`CAP_RIGHT_*` | descriptor上限`4096`；系统调用`0 DEBUG_WRITE`、`1 THREAD_YIELD`、`2 THREAD_EXIT`、`3 PROCESS_EXIT`、`4 CAP_CLOSE`、`5 CAP_DUPLICATE`、`6 CAP_REVOKE`、`7 MEMORY_CREATE`、`8 MEMORY_MAP`、`15 MEMORY_UNMAP`、`16 MEMORY_PROTECT`、`17 MEMORY_SEAL`、`18 CAP_DERIVE`、`19 CAP_MOVE`、`38 CLOCK_MONOTONIC`；errno `EPERM=1`、`ENOENT=2`、`ESRCH=3`、`EIO=5`、`E2BIG=7`、`EBADF=9`、`EAGAIN=11`、`ENOMEM=12`、`EFAULT=14`、`EBUSY=16`、`EEXIST=17`、`ENODEV=19`、`EINVAL=22`、`ENOSPC=28`、`EPIPE=32`、`ERANGE=34`、`EDEADLK=35`、`ENOSYS=38`、`ELOOP=40`、`EOVERFLOW=75`、`EMSGSIZE=90`、`EPROTOTYPE=91`、`EPROTONOSUPPORT=93`、`ENOTSUP=95`、`EADDRINUSE=98`、`ETIMEDOUT=110`、`EALREADY=114`、`EINPROGRESS=115`、`ESTALE=116`、`EDQUOT=122`、`ECANCELED=125`、`EKEYREVOKED=128`；对象`1 MEMORY_OBJECT`；对象局部权限位`0..6` | 当前有效但没有稳定分叉；改变、复用或重解释前必须按当前生命周期审计 | `include/zero/abi.h`、`include/zero/errno.h`（内核侧别名，不定义数值）、分派器 |
-| `native.low-core-history` | 历史实验分配 | 历史`SYSCALL_*` | 系统调用`9..14`、`20..37`、`39` | 永久占位；当前分派器不得实现或复用 | `checkpoints/phase3-v1.md`、`phase4-v1.md` |
+| `native.core-abi` | 当前实验分配 | `SYSCALL_DESCRIPTOR_MAX_SIZE`、`SYSCALL_E*`、`ZERO_ABI_OBJECT_*`、`CAP_RIGHT_*`、`MEMORY_PROT_*`、`MEMORY_SEAL_*` | descriptor上限`4096`；errno见`include/zero/abi.h`的`syscall_error_number`，本表不重复列举（唯一owner是该enum，语义归属见第10节）；对象`1..28`；对象局部权限位`0..6`及`36/37`；内存保护与封装标志 | 当前有效但没有稳定分叉；改变、复用或重解释前必须按当前生命周期审计 | `include/zero/abi.h`、`include/zero/errno.h`（内核侧别名，不定义数值） |
+| `native.capability` | 实验纪元1 | `SYSCALL_CAP_*` | 系统调用`0x7f000700..704` | 换代前不可复用 | `include/zero/experimental/capability.h` |
+| `native.memory-object` | 实验纪元1 | `SYSCALL_MEMORY_*` | 系统调用`0x7f000800..804` | 换代前不可复用 | `include/zero/experimental/memory_object.h` |
+| `native.execution` | 实验纪元1 | `SYSCALL_THREAD_*`、`SYSCALL_PROCESS_EXIT` | 系统调用`0x7f000900..902` | 换代前不可复用 | `include/zero/experimental/execution.h` |
+| `native.clock` | 实验纪元1 | `SYSCALL_CLOCK_MONOTONIC` | 系统调用`0x7f000a00` | 换代前不可复用 | `include/zero/experimental/clock.h` |
+| `native.debug` | 实验纪元1 | `SYSCALL_DEBUG_WRITE` | 系统调用`0x7f000b00` | 换代前不可复用；入口删除时整区回收（见`doc/status/current_todo.md`） | `include/zero/experimental/debug.h` |
+| `native.low-core-history` | 历史实验分配（仅追溯） | 历史`SYSCALL_*` | 系统调用`9..14`、`20..37`、`39` | 不再构成占位、墓碑或复用限制 | `checkpoints/phase3-v1.md`、`phase4-v1.md` |
+
+低端编号段（`0x00000000..0x7effffff`）当前不分配给任何系统调用：已实现的原生入口全部位于`0x7f...`实验bands。低端的历史分配只作为
+checkpoint追溯事实保留，不再约束编号复用；调用低端任何编号都由dispatcher的unknown-syscall路径返回`-ENOSYS`。
 
 当前没有stable identity，因此没有deprecation或withdrawal状态。未来出现真实stable fork、弃用或撤回需求时，按其精确identity、现实consumer、
 已分发工件、持久数据和安全作用单独确认契约与证据；本文不预建常驻运行治理状态机。
+
+## 10. errno 分配与语义审计
+
+状态：`PROPOSED`
+
+errno的名字和数值由`include/zero/abi.h`的`syscall_error_number`唯一拥有，内核侧别名由`include/zero/errno.h`提供。
+本节记录当前32个分配在实现中的实际语义、语义借用和缺口；它不改变任何数值或名字，只把"每个码在Zero里表示什么"变成可查事实。
+
+每个分配都有真实使用点，无死码。本节按码声明不可从代码直接读出的判断——语义归属、语义借用、决策依据和迁移候选——
+不重复记录数值与用点计数：数值的唯一owner是`include/zero/abi.h`的`syscall_error_number`，用点可从源码检索，
+重复记录只会制造需要反复同步的第二份事实。
+
+`-E<NAME>`与`-SYSCALL_E<NAME>`是同一套符号的两种拼写（`include/zero/errno.h`提供无前缀别名），迁移按符号进行、不区分拼写；
+只检索无前缀拼写会漏掉userspace侧的大部分用点。
+
+### 10.1 语义对齐
+
+名字与POSIX语义一致，实现用法与之一致。
+
+| 错误码 | 实际语义 |
+|---|---|
+| `EPERM` | 权限不足 |
+| `ENOENT` | 目标不存在 |
+| `EIO` | 底层I/O失败 |
+| `EBADF` | 空/非法slot或handle |
+| `EAGAIN` | 暂时无法满足，可重试 |
+| `ENOMEM` | 内存不足 |
+| `EFAULT` | 用户地址无效 |
+| `EBUSY` | 对象被占用 |
+| `EEXIST` | 已存在 |
+| `ENODEV` | 无此设备 |
+| `EINVAL` | 参数或对象状态非法（用量最大，形态见10.8.9） |
+| `ENOSPC` | 容量/空间耗尽 |
+| `ERANGE` | 结果超出范围 |
+| `EDEADLK` | 检测到死锁 |
+| `ENOSYS` | 未实现的系统调用 |
+| `EOVERFLOW` | 计数/偏移溢出 |
+| `EMSGSIZE` | 消息超出上限 |
+| `ENOTSUP` | 操作不支持 |
+| `ETIMEDOUT` | 等待超时 |
+| `EALREADY` | 已在目标状态 |
+| `EINPROGRESS` | 操作进行中 |
+| `ECANCELED` | 操作被取消 |
+
+### 10.2 受控借用（`defaults.md`第175行已规定，概念同构）
+
+| 错误码 | 借用来源 | Zero语义 |
+|---|---|---|
+| `ESTALE` | POSIX NFS文件句柄过期 | handle的generation已落后 |
+| `EKEYREVOKED` | Linux keyring密钥被撤销（POSIX无此码） | authority/receipt已被revoke |
+
+两者的借用是语义同构而非编号复用：共同概念是"持有的引用已失效"。`defaults.md`第175行把它们写作capability lookup的默认结果。
+
+### 10.3 借用但域不同
+
+| 错误码 | POSIX语义 | Zero语义 |
+|---|---|---|
+| `EDQUOT` | 磁盘配额超限 | 资源域/发现配额超限 |
+| `E2BIG` | 参数列表过长 | descriptor/记录超出静态上限 |
+| `EADDRINUSE` | 地址已被占用 | 物理地址区间已被占用，与实现语义一致 |
+
+`E2BIG`的Zero语义是"输入超出静态上限"，与POSIX方向一致但不指exec参数列表。触发点是`SYSCALL_DESCRIPTOR_MAX_SIZE`、
+claim profile/manifest记录上限和buddy最大block；EFI `EFI_BUFFER_TOO_SMALL`是唯一的boot域转换点。
+
+### 10.4 语义错配
+
+| 错误码 | POSIX语义 | Zero实际语义 |
+|---|---|---|
+| `EPIPE` | 向读端已关闭的管道写入 | 三类语义混合，见10.5 |
+| `ELOOP` | 符号链接循环 | 两种失败态共用 |
+| `EPROTOTYPE` | 套接字协议类型错误 | 消息kind与期望不符 |
+| `EPROTONOSUPPORT` | 协议族不支持 | descriptor的`version`与内核期望的ABI epoch不符 |
+
+本表记录的是迁移前的借用状态。10.8实施后：`EPIPE`拆为`EOBJCLOSED`/`EPEERDEAD`后删除，`EPROTOTYPE`与
+`EPROTONOSUPPORT`连同等别名一起删除，`ELOOP`保留但收窄为只表示遍历中的重复访问。
+
+`EPROTONOSUPPORT`的全部生产用点都是同一个检查`header.version != expected_version`
+（`syscall_descriptor.c`、`syscall.c`、`call_capability.c`、`endpoint_capability.c`、`memory_slice_capability.c`、
+`wait_token_capability.c`）。这是`ZERO_EXPERIMENTAL_*_ABI_EPOCH`机制产生的失败态，与POSIX的套接字协议族没有共同概念。
+
+`ELOOP`的两个语义是：遍历中重复访问同一节点（`src/drv/bus/pci.c`的枚举路径，同一bus被到达两次）与派生/嵌套深度超限
+（`capability.c`、`resource_account.c`）。`pci_topology_validate`里的两处`ELOOP`在当前路由规则下不可达：
+`pci_function_bridge_routing_valid`要求bridge的`secondary > primary == location.bus`，祖先链的bus严格递增，
+既不会回到起点也不会超过view内的function数，因此它们目前是防御分支。
+
+### 10.5 `EPIPE`不是单一失败态
+
+`EPIPE`承载三类不同语义，这是它必须拆分而不是换名的理由：
+
+| 类别 | 触发条件 | 代表位置 | 相对规模 |
+|---|---|---|---|
+| 目标对象/入口已不可用 | kobject已离开`LIVE`；capability table `accepting`已关闭；address space非`ACTIVE`；记账对象已释放；wait token/operation已关闭；bootstrap已交付；endpoint方向已关闭 | `capability.c`、`sched.c`、`address_space.c`、`wait_operation.c`、`wait.c`、`waitset_private.c`、`catalog_bootstrap.c`、`endpoint.c`、`memory_object.h`契约注释 | 绝大多数 |
+| 对端或持有者已死亡 | call completion的`SERVER_DEAD`/`SERVER_DROPPED`；endpoint owner死亡；被start的process的creator已死亡 | `call_completion.c`、`endpoint.c`、`sched.c` | 少数 |
+| 内部不变量哨兵 | `!transaction->target_process`等"按设计不该发生"的路径 | `claim_authority.c`、`claim.c` | 个别 |
+
+第三类按10.8.3对`syscall.c`的同一逻辑应改为fail-stop，不应换成新码。前两类必须分为两个码：
+`defaults.md`第175行已经预留了这个出口（"peer/object dead使用`-EPIPE`或专用peer-dead error"）。
+
+endpoint方向关闭算第一类而不是第二类：SEND shutdown只置`ENDPOINT_STATE_SEND_CLOSED`且对象保持`LIVE`，
+失败的是"这个入口不再接受提交"，不是"对端死了"。
+
+同一失败条件还存在两个码的冲突，本次未裁决：进程状态非`INERT`/`ACTIVE`时`sched.c`返回`-EPERM`、
+`endpoint.c`返回`-EPIPE`。
+
+### 10.6 Zero独有失败态与专用码
+
+这些失败态由Zero的对象与消息模型产生，POSIX没有对应概念；10.8已为它们分配专用码：
+
+| 失败态 | 迁移前的借用 | 专用码 |
+|---|---|---|
+| 目标对象或操作入口已不可用 | `EPIPE` | `EOBJCLOSED` |
+| 对端或持有者已死亡 | `EPIPE` | `EPEERDEAD` |
+| 派生或嵌套深度超限 | `ELOOP` | `EDEPTH` |
+| 消息kind不匹配 | `EPROTOTYPE` | `EBADKIND` |
+| descriptor ABI epoch不匹配 | `EPROTONOSUPPORT` | `EABIEPOCH` |
+
+迁移前这族语义已有公开契约文字（`include/kernel/kobject.h`、`include/mm/memory_object.h`、
+`include/kernel/capability.h`都写着"object已开始销毁/closing返回`-EPIPE`"），迁移时已同步改为`-EOBJCLOSED`。
+
+### 10.7 数值分配原则（维护者已确认）
+
+- Zero不对任何外部ABI的errno数值空间做避让。查询"某个值是否被POSIX、Linux或其他系统占用"不作为分配依据；
+  与外部系统数值重合既不是兼容承诺，也不是需要修正的缺陷。
+- 不追求与任何外部errno表逐项对齐。外部表服务于POSIX的文件/进程/网络对象模型，Zero是capability与消息模型，
+  逐项兼顾必然引入语义错位，而Zero不需要这类互操作。
+- 数值按Zero自己的语义分区组织：与POSIX概念同构的通用错误类别占低位连续区；Zero对象模型独有、外部无对应概念的
+  失败态使用独立的高位段，使数值本身承载"通用类别还是Zero独有语义"这一信息。分区的理由是Zero自己的可读性与
+  扩展空间，不是因为该段未被外部占用。具体数值以`include/zero/abi.h`为准，本节不重复记录。
+- 名字沿用Unix惯例的`E`前缀。这是通用命名惯例，不是对某个具体内核的复制。
+- 现有分配不因"与POSIX/Linux重合"而修改。它们保留原值是历史选择的延续，不构成稳定承诺。
+
+### 10.8 迁移方案
+
+状态：`PROPOSED`；两批均已实施并验证（已经一轮独立复审，findings处置见10.8.8）
+
+目标：把10.4/10.6中"POSIX无对应概念"的失败态从借用改为Zero自有码，并修正一处内部不可达状态被当作errno返回的缺陷。
+
+#### 10.8.1 新增错误码
+
+| 新码 | 替换 | Zero语义 |
+|---|---|---|
+| `EOBJCLOSED` | `EPIPE`第一类 | 目标对象或操作入口已离开可用状态，不再接受新的提交：kobject离开`LIVE`、capability table `accepting`关闭、address space非`ACTIVE`、记账对象已释放、wait token/operation已关闭、bootstrap已交付、endpoint方向已关闭 |
+| `EPEERDEAD` | `EPIPE`第二类 | 操作的对端或持有者已死亡，结果不会到达：call server死亡或绑定被丢弃、endpoint owner死亡、process creator死亡 |
+| `EABIEPOCH` | `EPROTONOSUPPORT` | descriptor的`version`与内核期望的ABI epoch不符 |
+| `EBADKIND` | `EPROTOTYPE` | 消息kind与操作期望不符 |
+| `EDEPTH` | `ELOOP`的深度部分 | 派生或嵌套深度达到实现推进上限 |
+
+命名说明：`EOBJCLOSED`取全条件的含义（多数触发是"离开LIVE"或"入口关闭"，含`CLOSING`，故不用`DEAD`）；
+`EPEERDEAD`沿用`defaults.md`第175行已有的"专用peer-dead error"措辞；`EABIEPOCH`与常量名`*_ABI_EPOCH`对齐。
+
+实施分两批，数值取10.7所述独立段内的连续区间、按实施顺序分配（具体数值的唯一owner是`include/zero/abi.h`，
+本节不记录）：
+
+- 第一批（已实施）：分配并迁移`EABIEPOCH`/`EBADKIND`/`EDEPTH`，以及10.8.3的fail-stop和随之失去消费者的`ESRCH`。
+- 第二批（已实施）：分配并迁移`EOBJCLOSED`/`EPEERDEAD`。实施前对全部`EPIPE`用点做了逐点归类：**产生点**按语义择一，
+  **判别点**（读该值做分类的地方，如`sched.c`的panic条件、`endpoint_capability.c`的wait-result映射、userspace的
+  terminal错误集合）同时接受两个码，以保持行为等价。
+
+#### 10.8.2 `ELOOP`收窄
+
+`ELOOP`保留，但只表示遍历中重复访问同一节点（`src/drv/bus/pci.c`的PCI bridge父子链）。深度超限改用`EDEPTH`，
+`ELOOP`因此从"两个失败态共用一个码"恢复为单一语义。`resource_account.c`的一行两义需要拆开。
+
+#### 10.8.3 内部不可达状态改 fail-stop
+
+`src/kernel/syscall/syscall.c`中`syscall_current_process()`返回`NULL`表示"进入syscall的线程不属于任何进程"。
+这与返回路径的user-return校验（`src/arch/x86_64/kernel/intr.c`判`USER_RETURN_INVALID`并要求`thread && thread->process`，
+否则panic）重复；该条件下的frame本来就不能合法返回用户态，所以`-ESRCH`不会真的到达userspace。
+
+改为fail-stop时必须用`panic()`或`always_assert()`（`include/kernel/panic.h`）：`assert()`在非`DEBUG`构建被展开为
+`((void)0)`，用它会让`rax`保留syscall号当正整数结果返回。该panic不是KARCH-010的system terminal语义，需在注释中写明。
+
+同一"无current process"条件在内核里还有三种处置（走正常退出、返回`-EFAULT`、判无效），本次只处理这一处，
+其余作为独立登记项。
+
+#### 10.8.4 删除项与数值占位
+
+`EPROTOTYPE`、`EPROTONOSUPPORT`、`ESRCH`已在第一批连同`include/zero/errno.h`的别名一起迁空，并从
+`syscall_error_number`删除；`EPIPE`已在第二批迁空并删除（它被拆成两个码，没有直接继任者）。
+一律不保留别名、数值占位或双版本分派。
+
+这些码腾出的数值记为**未分配、可复用**，复用前必须在本节登记。这条裁定补上§9"表中未明确允许复用的分配
+一律不得复用"对这些数值的空缺；依据是Zero没有已发布二进制、持久数据或第三方消费者引用它们，与§9对历史
+syscall编号的处理原则一致。
+
+`ESRCH`的处置（已实施）：supervisor/registry/init把`-ESRCH`作为"terminal process error"接受集合的成员之一
+（`src/service/supervisor/supervisor_runtime.c`、`user/service/registry_actor.c`、
+`src/integration/user/registry_broker.c`、`src/integration/user/smoke_supervisor.c`、
+`user/init/production_init.c`，以及`unittests/supervisor_runtime_test.c`）。核算确认kernel侧不再有任何`ESRCH`
+生产者（`syscall_process_terminate()`只返回`-EALREADY`、`0`或capability lookup错误；`wait_process_wait`只返回
+`0`/`-ETIMEDOUT`/`-ECANCELED`或wait结果错误），这些分支均不可达，因此按不可达分支删除，没有用别的值顶替。
+
+#### 10.8.5 明确不迁移的分配
+
+`ESTALE`、`EKEYREVOKED`、`EDQUOT`（概念同构，且`defaults.md`第175行的capability lookup默认值依赖它们）、
+`E2BIG`（Zero语义是descriptor/记录超出静态上限）、`EADDRINUSE`（表示物理地址区间被占用，语义准确），
+以及10.1中其余通用类别。
+
+#### 10.8.6 迁移面清单
+
+源码（除用点本身）：`include/kernel/kobject.h`、`include/mm/memory_object.h`、`include/kernel/capability.h`的契约注释，
+`include/zero/experimental/device.h`的receipt字段注释，`include/zero/experimental/call.h`的`error`字段。
+userspace消费点：`user/service/registry_backend.c`（用`-SYSCALL_EPIPE`判别`CLOSED`）、10.8.4列出的supervisor/registry/init
+各文件，以及`user/init/production_init.c`中少数用无前缀`-EAGAIN`的位置（同一文件其余处用带前缀拼写，顺手统一；
+`include/zero/errno.h`自称"只提供内核代码使用的无前缀别名"却被`-include include/base.h`带进userspace的泄漏问题
+另立登记项，不在本次范围）。
+
+文档：`doc/roadmap/defaults.md`第175行的lookup默认值、`doc/roadmap/entry-abi.md`（其"Linux-compatible数值子集"
+表述与10.7的分区原则冲突，必须改写）、`doc/roadmap/ipc.md`、`doc/abi/experimental/`中列出这些错误码的各文件、
+`doc/learning/glossary.md`、`doc/implementation/user-output-transaction.md`。`doc/abi/checkpoints/`下的历史checkpoint
+不重写，在10.8中标注这四个码已从当前集合删除。新码还需要按`doc/roadmap/entry-abi.md`的规则登记进
+"当前实验错误号精确集合"。
+
+数值载体：`device` receipt的`commit_errno`/`cleanup_errno`是`uint32_t`**正数**errno，与syscall出口的负数表示方向相反，
+需要在文档中写明其编码是errno magnitude。
+
+#### 10.8.7 测试补充
+
+本轮补上的定向测试：
+
+- `EBADKIND`：`unittests/call_completion_test.c`的`test_datagram_receive_rejects_call_message`——先用
+  `endpoint_call_submit_prepared`放一条CALL消息进ring，再用DATAGRAM接收路径（`endpoint_receive`）去取，
+  断言返回`-EBADKIND`而不是把call消息当datagram交付。
+- `EDEPTH`：`unittests/capability_derivation_test.c`——每层derive用一个独立table（derive要求
+  `source_table != target_table`），逐层派到`CAP_DERIVATION_MAX_DEPTH`，再深一层断言`-EDEPTH`。
+
+两处都做过反向验证：把期望值改成`-EINVAL`确认测试确实会失败，排除"跑绿只因为没测到"。
+
+仍未覆盖：
+
+- `ELOOP`：`pci_topology_validate`的两处在当前路由规则下不可达（见10.4），写不出回归断言；可达的是
+  `pci_enumerate_bus_inner`的"同一bus被到达两次"，需要PCI拓扑fixture。`ELOOP`本次没有改变语义归属
+  （只有`capability`/`resource_account`的深度部分改用`EDEPTH`），所以这一项属于加固而非回归防线。
+
+验证入口：`make`（`-Werror`覆盖遗漏）、`./scaffold debug-matrix host-unittest`（`unittests/`含errno断言）、
+`./scaffold check repository`、`make all QEMU_INTEGRATION_TEST=1`（覆盖`src/integration/user/`，它不在host测试里），
+以及`capability_batch_test`、`call_completion_test`、`device_discovery_test`、`physical_resource_registry_test`、
+`endpoint_test`、`resource_account_test`定向。
+
+#### 10.8.8 复审处置
+
+一轮fresh-context独立复审的findings处置：
+
+| 复审发现 | 处置 |
+|---|---|
+| `EPIPE`语义不单一（对象终态/对端死亡/内部哨兵），且与`EPERM`存在同条件两码 | `ACCEPTED`，改为拆两个码，见10.5/10.8.1 |
+| `ESRCH`在userspace有多个消费者，"失去唯一消费者"的论断错误 | `ACCEPTED`，见10.8.4 |
+| 统计口径漏掉`-SYSCALL_E*`拼写，"userspace service不使用errno"失真 | `ACCEPTED`，见本节开头 |
+| `-ESRCH`不会到达userspace（user-return校验会panic），原理由错误 | `ACCEPTED`，见10.8.3 |
+| fail-stop形式未定义，`assert()`在Release被编译掉 | `ACCEPTED`，见10.8.3 |
+| 未裁决被替换码的数值占位与复用 | `ACCEPTED`，见10.8.4 |
+| 文档更新面漏device receipt、`call.h`、`entry-abi.md`等 | `ACCEPTED`，见10.8.6 |
+| 新码未登记进`entry-abi.md`显式集合 | `ACCEPTED`，见10.8.6 |
+| `EBADKIND`/`EDEPTH`/`ELOOP`收窄零测试覆盖 | `ACCEPTED`，`EBADKIND`/`EDEPTH`已补测试并做反向验证，`ELOOP`见10.8.7 |
+| `EOBJECTDEAD`比实际条件窄、`EABIVERSION`与`*_ABI_EPOCH`不统一 | `ACCEPTED`，已定为`EOBJCLOSED`/`EABIEPOCH` |
+| `resource_account.c`一行两义 | `ACCEPTED`，见10.8.2 |
+| `pci.c`的成环判据是鸽笼上界而非深度上限 | `ACCEPTED`，措辞已改 |
+
+#### 10.8.9 尚未覆盖
+
+`EINVAL`的用点形态（null-check、状态/类型、内部解析失败混在一起）说明内核内部错误域与ABI错误域共用了一个
+`int`命名空间。把这层分开是独立的内核内部改动，不改变userspace观察到的任何值，不在本次迁移范围。
+
+本节只记录事实与候选方案。10.8处于`PROPOSED`，在维护者确认前，10.4的错配保持现状，
+不得据本节把任何错误码描述为已冻结、已弃用或已迁移。

@@ -516,9 +516,10 @@ RAX    return value
 
 Phase 1 的 DPL3 interrupt-gate syscall 入口也使用该寄存器布局。未来切换或增加 `SYSCALL` fast path 时，不改变用户可见 ABI。
 
-系统调用编号位于单一32位命名空间，版本不编码进编号。当前低编号核心是稀疏的实验主线分配集合；未分配编号统一
-由dispatcher的unknown-syscall路径返回`-ENOSYS`，不在公共enum或switch中逐段声明历史用途。当前native扩展
-使用按职责划分的`0x7f...` experimental bands。
+系统调用编号位于单一32位命名空间，版本不编码进编号。编号分两段：低端段`0x00000000..0x7effffff`当前不分配给任何系统调用，
+调用其中的任何编号都由dispatcher的unknown-syscall路径返回`-ENOSYS`；已实现的原生扩展一律使用按职责划分的`0x7f...` experimental bands。
+低端不再保留历史分配或占位规则：编号不复用的正当性只来自真实引用渠道（已发布二进制、持久数据、第三方消费者），这些前提在当前阶段都不成立。
+`include/zero/abi.h`因而不再拥有任何系统调用编号。
 
 Experimental编号使用固定编码：
 
@@ -550,6 +551,17 @@ number = 0x7f000000 | (area_id << 8) | operation_id
 | `0x04` | `0x7f000400..0x7f0004ff` | Memory Slice | `0x00` |
 | `0x05` | `0x7f000500..0x7f0005ff` | Endpoint | `0x00..0x04` |
 | `0x06` | `0x7f000600..0x7f0006ff` | Call/Completion | `0x00..0x04` |
+| `0x07` | `0x7f000700..0x7f0007ff` | Capability | `0x00..0x04` |
+| `0x08` | `0x7f000800..0x7f0008ff` | Memory Object | `0x00..0x04` |
+| `0x09` | `0x7f000900..0x7f0009ff` | Execution | `0x00..0x02` |
+| `0x0a` | `0x7f000a00..0x7f000aff` | Clock | `0x00` |
+| `0x0b` | `0x7f000b00..0x7f000bff` | Debug | `0x00` |
+
+`0x07..0x0b`这五个区域承载从低端段迁入的已实现编号：Capability（`cap_close`/`cap_duplicate`/`cap_revoke`/`cap_derive`/`cap_move`）、
+Memory Object（`memory_create`/`memory_map`/`memory_unmap`/`memory_protect`/`memory_seal`）、Execution（`thread_yield`/`thread_exit`/`process_exit`）、
+Clock（`clock_monotonic`）和Debug（`debug_write`）。它们的owner头文件与宏名保持各自职责的命名，不引入额外的聚合前缀。
+这些操作都不带descriptor，没有版本字段需要协商，因此不定义ABI epoch。Debug区域的唯一入口已在`doc/status/current_todo.md`登记为待删除，
+删除时该区域整体回收。
 
 当前artifact模型不会把旧用户程序与新内核组合：测试guest、production init和service image都随kernel一起构建。因此
 历史experimental编号不需要生产dispatcher维护显式tombstone。未来一旦支持外置程序或独立升级，编号误复用会使旧调用
@@ -584,7 +596,7 @@ syscall ABI 是独立的 kernel entry ABI，不等同于用户态 C 函数调用
 pointer、`size_t`、内部 enum 或 compiler-dependent bitfield。已知 version 的 `size` 可以大于
 内核已知最小尺寸，旧内核只复制并解释已知前缀，从而允许兼容尾部扩展；小于最小尺寸返回
 `-EINVAL`，超过 4096 bytes 返回 `-E2BIG`，未知 version 返回
-`-EPROTONOSUPPORT`，未知 flags 或非零 reserved 返回 `-EINVAL`。当前
+`-EABIEPOCH`，未知 flags 或非零 reserved 返回 `-EINVAL`。当前
 当前Experimental Construction epoch 1的`THREAD_CREATE` request是96 bytes，精确layout以
 `include/zero/experimental/construction.h`为事实源。历史72-byte V1只存在于Phase 4 checkpoint，
 active dispatcher不接受双layout。
@@ -597,7 +609,7 @@ process 编码为 `INERT=1, ACTIVE=2, TERMINATING=3, EXITED=4`，其中内部
 `EXITED/DEAD` 合并为 `EXITED`。在当前实验纪元内增加 exit/fault record 使用新versioned output descriptor或新syscall，不静默改变这些
 scalar；跨实验纪元变化按当时有效的生命周期规则处理。
 
-当前实验接口的错误号精确集合为 `include/zero/abi.h` 的 `syscall_error_number` 中列出的 Linux-compatible 数值子集；
+当前实验接口的错误号精确集合为 `include/zero/abi.h` 的 `syscall_error_number` 中列出的全部符号，不按是否与外部 ABI 的取值重合来划分（分区原则见 `doc/abi/lifecycle.md` 第10.7节）；
 `include/zero/errno.h` 只提供内核代码使用的无前缀别名，不重复定义数值，因此内核返回的负值与 userspace 观察到的
 `-SYSCALL_E*` 是同一组符号，不需要任何转换。这项精确性用于阻止实现漂移，不构成稳定基线或跨纪元兼容承诺；
 新增错误码不会自动成为当前用户ABI，必须先加入该显式集合并按实验纪元规则审查。

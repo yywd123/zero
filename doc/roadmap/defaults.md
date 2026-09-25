@@ -106,7 +106,7 @@ THREAD_TERMINATE
   interceptor失败后落入 Zero dispatcher。
 - 公共 descriptor 头统一为 `size/version/flags/reserved`；未知 critical flags 拒绝，已知版本的较大尾部可忽略。
 - 单 scalar/handle 用 `RAX` 返回；多结果使用 versioned output descriptor 或 completion object。
-- Zero 为当前实验主线定义显式errno表，唯一数值来源是 `include/zero/abi.h` 的 `syscall_error_number`（`include/zero/errno.h` 只提供内核侧无前缀别名），常见错误尽量采用POSIX/Linux通行数值；该表的当前精确性不自动建立稳定基线。
+- Zero 为当前实验主线定义显式errno表，唯一数值来源是 `include/zero/abi.h` 的 `syscall_error_number`（`include/zero/errno.h` 只提供内核侧无前缀别名）。errno数值不对任何外部ABI的数值空间做避让：与外部系统的数值重合既不是兼容承诺，也不是禁止项，查询外部占用不作为分配依据；数值按Zero自己的语义分区组织（与POSIX概念同构的通用类别占低位连续区，Zero独有失败态使用独立段），名字沿用Unix惯例的`E`前缀。选择原则见`doc/abi/lifecycle.md`第10.7节；该表的当前精确性不自动建立稳定基线。
 
 ## FPU 与 SIMD
 
@@ -172,7 +172,7 @@ THREAD_TERMINATE
 ## Capability 默认值
 
 - cap table 使用按需分配的两级稀疏表。
-- lookup 错误默认：空/非法 slot `-EBADF`，generation mismatch `-ESTALE`，wrong type `-EINVAL`，rights 不足 `-EPERM`，revoked/expired `-EKEYREVOKED`，peer/object dead 使用 `-EPIPE` 或专用 peer-dead error。
+- lookup 错误默认：空/非法 slot `-EBADF`，generation mismatch `-ESTALE`，wrong type `-EINVAL`，rights 不足 `-EPERM`，revoked/expired `-EKEYREVOKED`，目标对象或操作入口已关闭 `-EOBJCLOSED`，操作的对端或持有者已死亡 `-EPEERDEAD`。
 - entry flags 为内核 typed flags，至少包括 transferable、delegatable、revocable、owner-bound、lease-bound；默认 deny。
 - 长期默认要求 retired slot metadata 纳入 process abuse accounting；当前 Phase 2 table 只对
   OCCUPIED entry 执行 quota，RETIRED slot 永不复用但尚无独立计数/告警。

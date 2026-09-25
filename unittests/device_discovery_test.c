@@ -655,7 +655,7 @@ static bool discovery_capability_adapter_test(void) {
 	zero_experimental_device_scan_next_descriptor_t invalid = descriptor;
 	invalid.epoch++;
 	TEST_CHECK(device_discovery_scan_next_syscall(&process, privileged_scan,
-		(uintptr_t)&invalid) == -EPROTONOSUPPORT);
+		(uintptr_t)&invalid) == -EABIEPOCH);
 	invalid = descriptor;
 	invalid.flags = 1;
 	TEST_CHECK(device_discovery_scan_next_syscall(&process, privileged_scan,
@@ -726,7 +726,7 @@ static bool discovery_capability_adapter_test(void) {
 	occupied_before = process.capabilities.occupied;
 	discovery_stop_capability_installs_on_output_prepare = true;
 	TEST_CHECK(device_discovery_scan_next_syscall(&process, privileged_scan,
-		(uintptr_t)&descriptor) == -EPIPE);
+		(uintptr_t)&descriptor) == -EOBJCLOSED);
 	TEST_CHECK(memcmp(&descriptor, &descriptor_before, sizeof(descriptor)) == 0
 		&& process.capabilities.occupied == occupied_before
 		&& !discovery_user_range_active);
@@ -1788,7 +1788,7 @@ static bool active_device_mmio_publish_revoke_test(void) {
 	kobject_t *mapping = NULL;
 	TEST_CHECK(capability_lookup(&fixture.target.capabilities, mapping_handle,
 		KOBJECT_TYPE_DEVICE_CLAIM_MMIO_MAPPING,
-		ZERO_EXPERIMENTAL_DEVICE_MMIO_MAPPING_RIGHT_UNMAP, &mapping) == -EPIPE
+		ZERO_EXPERIMENTAL_DEVICE_MMIO_MAPPING_RIGHT_UNMAP, &mapping) == -EOBJCLOSED
 		&& mapping == NULL);
 	zero_experimental_device_receipt_status_record_t status;
 	TEST_CHECK(active_claim_status(&fixture, &status)
@@ -1875,7 +1875,7 @@ static bool active_device_mmio_publication_failure_test(void) {
 		device_claim_mmio_resource_object_t, object)->claim;
 	discovery_mmio_interleave = active_mmio_stop_installs_interleave;
 	TEST_CHECK(device_claim_mmio_map_syscall(&fixture.target, fixture.futures[2],
-		(uintptr_t)&request) == -EPIPE);
+		(uintptr_t)&request) == -EOBJCLOSED);
 	TEST_CHECK(discovery_mmio_maps == 3 && discovery_mmio_unmaps == 2
 		&& list_empty(&fixture.target.address_space.mappings)
 		&& claim->mapping_count == 0 && list_empty(&claim->mappings));
@@ -2177,7 +2177,7 @@ static bool device_catalog_bootstrap_test(void) {
 	int64_t handle = device_catalog_bootstrap_open(&authorized);
 	TEST_CHECK(handle > 0);
 	TEST_CHECK(device_catalog_bootstrap_open(&authorized) == -EPERM);
-	TEST_CHECK(device_catalog_bootstrap_publish(&publication) == -EPIPE);
+	TEST_CHECK(device_catalog_bootstrap_publish(&publication) == -EOBJCLOSED);
 	TEST_CHECK(device_catalog_bootstrap_init(&authorized) == -EALREADY);
 	kobject_t *base = NULL;
 	TEST_CHECK(capability_lookup(&authorized.capabilities, (cap_handle_t)handle,

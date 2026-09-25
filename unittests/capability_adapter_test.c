@@ -47,7 +47,7 @@ static void adapter_token_free(void *allocation) {
 
 static int adapter_range_acquire(memory_object_t *parent, size_t offset,
 		size_t length, uint32_t protections) {
-	if(!parent || !kobject_try_get_live(&parent->object)) return -EPIPE;
+	if(!parent || !kobject_try_get_live(&parent->object)) return -EOBJCLOSED;
 	int ret = memory_object_range_validate_locked(parent, offset, length,
 		protections);
 	if(ret != 0) {
@@ -241,7 +241,7 @@ static bool memory_slice_capability_adapter_test(process_t *process) {
 	descriptor.flags = 0;
 	descriptor.version++;
 	TEST_CHECK(memory_slice_capability_create_descriptor(process, &descriptor,
-		&slice_handle) == -EPROTONOSUPPORT);
+		&slice_handle) == -EABIEPOCH);
 	descriptor.version = ZERO_EXPERIMENTAL_MEMORY_SLICE_ABI_EPOCH;
 	descriptor.size = SYSCALL_DESCRIPTOR_MAX_SIZE + 1;
 	TEST_CHECK(memory_slice_capability_create_descriptor(process, &descriptor,

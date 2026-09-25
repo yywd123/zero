@@ -3,8 +3,8 @@
 状态：`IMPLEMENTED EXPERIMENTAL EPOCH 1`
 
 Memory Slice与Endpoint原生ABI已从stable `zero/abi.h`和`zero/runtime.h`迁入experimental namespace。
-迁移不保留旧typedef、macro、runtime wrapper或低位syscall入口。Historical Phase 3 V1只由checkpoint描述；
-当前低编号空洞没有active定义，按unknown syscall返回`-ENOSYS`。
+迁移不保留旧typedef、macro、runtime wrapper或低位syscall入口；低端段此后不再分配给任何入口（迁移见
+`doc/abi/lifecycle.md`第3.1节）。Historical Phase 3 V1只由checkpoint描述；其中的编号没有active定义，按unknown syscall返回`-ENOSYS`。
 
 ## Memory Slice Epoch 1
 
@@ -27,7 +27,7 @@ Create在parent authority/range、slice allocation和target capability installat
 close/revoke不追溯撤销已经提交、由address space拥有的mapping。Mapping只能覆盖固定slice range且protections
 只能衰减。
 
-主要错误：malformed`-EINVAL`、epoch`-EPROTONOSUPPORT`、overflow/range`-ERANGE`、rights`-EPERM`、
+主要错误：malformed`-EINVAL`、epoch`-EABIEPOCH`、overflow/range`-ERANGE`、rights`-EPERM`、
 uncommitted/bad mapping state的具体memory error、quota/slot/allocation错误以及`-EFAULT` user copy。
 
 ## Endpoint Epoch 1 Allocation
@@ -59,7 +59,7 @@ generic duplicate/transfer/close/revoke. A capability close drops one entry; it 
 Descriptors are 8-byte aligned and bounded by`SYSCALL_DESCRIPTOR_MAX_SIZE`. Variable sections use 8-byte aligned
 offsets at or after the fixed prefix, must fit the supplied descriptor size and must not overlap. Unknown flags,
 message flags, reserved fields, attachment operations or object types return`-EINVAL`. Epoch mismatch returns
-`-EPROTONOSUPPORT`.
+`-EABIEPOCH`.
 
 Epoch 1 attachments accept only memory-slice object type 4. The expected type may be zero or 4; successful receive always
 reports 4. COPY creates attenuated child authority; MOVE transfers the existing lineage location. Requested rights and
@@ -121,7 +121,7 @@ precommit、capability install和FIFO dequeue；MOVE accounting通过escrow持�
 
 ## Close, Shutdown, Revoke And Death
 
-- `SHUTDOWN_SEND` forbids new send. Queued messages remain drainable; empty receive then returns`-EPIPE`.
+- `SHUTDOWN_SEND` forbids new send. Queued messages remain drainable; empty receive then returns`-EOBJCLOSED`.
 - `SHUTDOWN_RECEIVE` forbids new send/receive, discards the queue and closes all escrow authority. It wakes blocked
   senders/receivers with closed semantics.
 - Owner death is implemented through the generic lifetime anchor/death subscription. It triggers receive-side shutdown,
@@ -136,12 +136,12 @@ precommit、capability install和FIFO dequeue；MOVE accounting通过escrow持�
 | Condition | Result |
 |---|---|
 | malformed descriptor/section/flag/type | `-EINVAL` |
-| wrong epoch | `-EPROTONOSUPPORT` |
+| wrong epoch | `-EABIEPOCH` |
 | bad user range/copy | `-EFAULT` |
 | message exceeds endpoint per-message limit | `-EMSGSIZE` |
 | queue or aggregate byte capacity unavailable | `-EAGAIN` |
 | timeout / token cancel | `-ETIMEDOUT` / `-ECANCELED` |
-| shutdown/dead endpoint | `-EPIPE` |
+| shutdown/dead endpoint | `-EOBJCLOSED` |
 | source authority revoked while waiting | capability error, normally `-EKEYREVOKED` |
 | target/source quota, slot or allocation | `-EDQUOT`, `-ENOSPC`, `-ENOMEM` |
 

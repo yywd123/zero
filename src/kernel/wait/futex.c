@@ -207,7 +207,7 @@ static int futex_operation_create(process_t *process, uintptr_t address,
 	wait->token = token;
 	wait->bucket = &futex_buckets[futex_hash(wait->identity, address)];
 	if(!address_space_try_reserve_operation(wait->address_space)) {
-		ret = -EPIPE;
+		ret = -EOBJCLOSED;
 		goto fail;
 	}
 	wait->address_space_reserved = true;
@@ -303,7 +303,7 @@ static int futex_wait_result_error(wait_result_t result) {
 		case WAIT_RESULT_CANCELED:
 		case WAIT_RESULT_THREAD_DEATH: return -ECANCELED;
 		case WAIT_RESULT_UNMAPPED: return -EFAULT;
-		case WAIT_RESULT_CLOSED: return -EPIPE;
+		case WAIT_RESULT_CLOSED: return -EOBJCLOSED;
 		case WAIT_RESULT_REVOKED: return -EKEYREVOKED;
 		default: return -ECANCELED;
 	}

@@ -3,8 +3,8 @@
 状态：`IMPLEMENTED EXPERIMENTAL EPOCH 1`
 
 事实源是`include/zero/experimental/construction.h`、`construction_syscall.h`和`src/kernel/syscall/syscall.c`。
-本接口未promotion；历史Phase 4 V1编号和layout只存在于checkpoint。当前低编号空洞没有active定义，按unknown
-syscall返回`-ENOSYS`。
+本接口未promotion；历史Phase 4 V1编号和layout只存在于checkpoint。低端段不再分配给任何入口（迁移见
+`doc/abi/lifecycle.md`第3.1节），其中的编号没有active定义，按unknown syscall返回`-ENOSYS`。
 
 ## Allocation
 
@@ -28,7 +28,7 @@ Kobject types are process 2, thread 3 and resource domain 7. Construction does n
 
 All descriptors are 8-byte aligned fixed-width little-endian C layouts. `size` must be at least the epoch 1 size and no
 larger than `SYSCALL_DESCRIPTOR_MAX_SIZE`; `version == 1`; flags and reserved fields are zero. Wrong epoch returns
-`-EPROTONOSUPPORT`, malformed framing returns`-EINVAL`, oversized descriptors return`-E2BIG`, and user-copy failure
+`-EABIEPOCH`, malformed framing returns`-EINVAL`, oversized descriptors return`-E2BIG`, and user-copy failure
 returns`-EFAULT`.
 
 | Descriptor | Size | Key offsets |
@@ -66,7 +66,7 @@ returns`-EFAULT`.
 ## Errors And Non-Goals
 
 Capability lookup preserves the common distinctions `-EBADF`, `-ESTALE`, `-EINVAL` wrong type, `-EPERM` rights and
-`-EKEYREVOKED`. Lifecycle conflicts use `-EPIPE`, `-EALREADY` or `-EBUSY` as selected by the concrete operation;
+`-EKEYREVOKED`. Lifecycle conflicts use `-EOBJCLOSED`, `-EALREADY` or `-EBUSY` as selected by the concrete operation;
 range/context failures use `-EINVAL`, `-ERANGE`, `-EFAULT` or `-EPERM`; quota/allocation use `-EDQUOT`, `-ENOSPC` or
 `-ENOMEM`.
 

@@ -274,11 +274,11 @@ static int endpoint_syscall_wait_once(endpoint_t **endpoint_owner,
 	switch(result) {
 		case WAIT_RESULT_CONDITION:
 			ret = endpoint_wait_restore_retry_owners(wait, endpoint_owner,
-				token_owner, snapshot_owner, authorities) ? 0 : -EPIPE;
+				token_owner, snapshot_owner, authorities) ? 0 : -EOBJCLOSED;
 			break;
 		case WAIT_RESULT_TIMEOUT: ret = -ETIMEDOUT; break;
 		case WAIT_RESULT_CANCELED: ret = -ECANCELED; break;
-		case WAIT_RESULT_CLOSED: ret = -EPIPE; break;
+		case WAIT_RESULT_CLOSED: ret = -EOBJCLOSED; break;
 		case WAIT_RESULT_REVOKED:
 			ret = detail ? detail : -EKEYREVOKED;
 			break;
@@ -293,7 +293,7 @@ abandon:
 	if(ret == 1) {
 		if(!endpoint_wait_restore_retry_owners(wait, endpoint_owner, token_owner,
 				snapshot_owner, authorities))
-			ret = -EPIPE;
+			ret = -EOBJCLOSED;
 	} else {
 		endpoint_syscall_finish_token(wait->token, ret);
 	}
@@ -324,7 +324,7 @@ static void endpoint_syscall_finish_token(wait_token_object_t *token, int ret) {
 	wait_result_t result = ret == 0 ? WAIT_RESULT_CONDITION
 		: ret == -ETIMEDOUT ? WAIT_RESULT_TIMEOUT
 		: ret == -ECANCELED ? WAIT_RESULT_CANCELED
-		: ret == -EPIPE ? WAIT_RESULT_CLOSED
+		: (ret == -EOBJCLOSED || ret == -EPEERDEAD) ? WAIT_RESULT_CLOSED
 		: (ret == -EBADF || ret == -ESTALE || ret == -EKEYREVOKED)
 			? WAIT_RESULT_REVOKED : WAIT_RESULT_CANCELED;
 	(void)wait_token_object_finish(token, result);
@@ -351,7 +351,7 @@ static int endpoint_syscall_freeze_authorities(
 		if(cap_escrow_item_authority_acquire(escrow, i, &frozen[i]) != 0) {
 			for(uint32_t prior = 0; prior < i; prior++)
 				capability_authority_ref_release(&frozen[prior]);
-			return -EPIPE;
+			return -EOBJCLOSED;
 		}
 	}
 	return 0;
@@ -496,7 +496,7 @@ int64_t endpoint_capability_send_syscall(process_t *process,
 		return -EINVAL;
 	if(header.size > SYSCALL_DESCRIPTOR_MAX_SIZE) return -E2BIG;
 	if(header.version != ZERO_EXPERIMENTAL_ENDPOINT_ABI_EPOCH)
-		return -EPROTONOSUPPORT;
+		return -EABIEPOCH;
 	if(header.flags & ~ZERO_EXPERIMENTAL_ENDPOINT_OP_WAIT) return -EINVAL;
 
 	uint8_t *snapshot = kmalloc(header.size, 0);
@@ -671,7 +671,7 @@ int endpoint_capability_receive_syscall(process_t *process,
 		return -EINVAL;
 	if(header.size > SYSCALL_DESCRIPTOR_MAX_SIZE) return -E2BIG;
 	if(header.version != ZERO_EXPERIMENTAL_ENDPOINT_ABI_EPOCH)
-		return -EPROTONOSUPPORT;
+		return -EABIEPOCH;
 	if(header.flags & ~ZERO_EXPERIMENTAL_ENDPOINT_OP_WAIT) return -EINVAL;
 	uint8_t *snapshot = kmalloc(header.size, 0);
 	if(!snapshot) return -ENOMEM;

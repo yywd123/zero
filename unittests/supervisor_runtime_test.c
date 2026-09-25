@@ -455,8 +455,8 @@ static bool post_start_cleanup_debt_test(void) {
 }
 
 static bool terminate_error_does_not_block_wait_test(void) {
-	const int terminal_errors[] = { -SYSCALL_EALREADY, -SYSCALL_ESRCH,
-		-SYSCALL_EPIPE, -SYSCALL_EKEYREVOKED };
+	const int terminal_errors[] = { -SYSCALL_EALREADY, -SYSCALL_EOBJCLOSED,
+		-SYSCALL_EPEERDEAD, -SYSCALL_EKEYREVOKED };
 	for(size_t i = 0; i < sizeof(terminal_errors) / sizeof(terminal_errors[0]); i++) {
 		runtime_fake_t fake = { .next_process_identity = 9000,
 			.terminate_error = terminal_errors[i], .dead = true };

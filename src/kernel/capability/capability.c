@@ -236,7 +236,7 @@ static int capability_prepare_slots(capability_table_t *table, uint32_t count) {
 		if(!table->accepting) {
 			ranked_spinlock_release(&table->lock, irq_flags);
 			if(candidate) kfree(candidate);
-			return -EPIPE;
+			return -EOBJCLOSED;
 		}
 		if(count > table->quota - table->occupied) {
 			ranked_spinlock_release(&table->lock, irq_flags);
@@ -283,7 +283,7 @@ static int capability_prepare_slots(capability_table_t *table, uint32_t count) {
 		if(!table->accepting) {
 			ranked_spinlock_release(&table->lock, irq_flags);
 			kfree(candidate);
-			return -EPIPE;
+			return -EOBJCLOSED;
 		}
 		if(!table->leaves[missing_root]) {
 			table->leaves[missing_root] = candidate;
@@ -325,7 +325,7 @@ static int capability_entry_validate(capability_entry_t *entry,
 static int capability_reserve_slot_locked(capability_table_t *table,
 		cap_slot_state_t state, bool charge_account,
 		capability_entry_t **out_entry, uint32_t *out_slot) {
-	if(!table->accepting) return -EPIPE;
+	if(!table->accepting) return -EOBJCLOSED;
 	if(table->occupied >= table->quota) return -EDQUOT;
 
 	for(uint32_t scanned = 0; scanned < CAP_TABLE_MAX_SLOTS - 1; scanned++) {
@@ -408,7 +408,7 @@ static int capability_copy_validate_locked(capability_table_t *source_table,
 		cap_handle_generation(source));
 	if(ret == 0 && atomic_load(&source_entry->object->lifecycle,
 			ATOMIC_ACQUIRE) != KOBJECT_LIVE)
-		ret = -EPIPE;
+		ret = -EOBJCLOSED;
 	if(ret == 0 && !(source_entry->rights & CAP_RIGHT_DUPLICATE)) ret = -EPERM;
 	if(ret == 0 && require_delegatable
 			&& !(source_entry->flags & CAP_ENTRY_DELEGATABLE))
@@ -426,7 +426,7 @@ static int capability_move_validate_locked(capability_table_t *source_table,
 		cap_handle_generation(source));
 	if(ret == 0 && atomic_load(&source_entry->object->lifecycle,
 			ATOMIC_ACQUIRE) != KOBJECT_LIVE)
-		ret = -EPIPE;
+		ret = -EOBJCLOSED;
 	if(ret == 0 && (!(source_entry->rights & CAP_RIGHT_TRANSFER)
 			|| !(source_entry->flags & CAP_ENTRY_TRANSFERABLE)))
 		ret = -EPERM;
@@ -438,7 +438,7 @@ static int capability_move_validate_locked(capability_table_t *source_table,
 static int capability_node_create(kobject_t *object,
 	capability_node_t *parent, capability_node_t **out_node) {
 	*out_node = NULL;
-	if(parent && parent->depth >= CAP_DERIVATION_MAX_DEPTH) return -ELOOP;
+	if(parent && parent->depth >= CAP_DERIVATION_MAX_DEPTH) return -EDEPTH;
 
 	capability_node_t *node = kmalloc(sizeof(*node), 0);
 	if(!node) return -ENOMEM;
@@ -446,7 +446,7 @@ static int capability_node_create(kobject_t *object,
 	memset(node, 0, sizeof(*node));
 	if(!kobject_try_get_live(object)) {
 		kfree(node);
-		return -EPIPE;
+		return -EOBJCLOSED;
 	}
 
 	node->object = object;
@@ -488,11 +488,11 @@ static capability_node_t *capability_node_allocate(void) {
 /* 调用者持有 derivation lock；node 的内存已在锁外分配。 */
 static int capability_node_initialize(capability_node_t *node,
 		kobject_t *object, capability_node_t *parent) {
-	if(parent && parent->depth >= CAP_DERIVATION_MAX_DEPTH) return -ELOOP;
+	if(parent && parent->depth >= CAP_DERIVATION_MAX_DEPTH) return -EDEPTH;
 	capability_node_t *root = parent ? parent->authority_root : node;
 	if(parent && root->authority_nodes >= CAP_AUTHORITY_MAX_NODES)
 		return -EDQUOT;
-	if(!kobject_try_get_live(object)) return -EPIPE;
+	if(!kobject_try_get_live(object)) return -EOBJCLOSED;
 
 	node->object = object;
 	node->parent = parent;
@@ -840,9 +840,9 @@ static int capability_lookup_mode(capability_table_t *table, cap_handle_t handle
 	if(ret == 0 && validate_flags && (requested_flags & ~entry->flags))
 		ret = -EPERM;
 	if(ret == 0 && require_live) {
-		if(!kobject_try_get_live(entry->object)) ret = -EPIPE;
+		if(!kobject_try_get_live(entry->object)) ret = -EOBJCLOSED;
 	} else if(ret == 0 && !kobject_try_get(entry->object)) {
-		ret = -EPIPE;
+		ret = -EOBJCLOSED;
 	}
 	if(ret == 0) {
 		*out_object = entry->object;
@@ -906,7 +906,7 @@ int capability_consume(capability_table_t *table, cap_handle_t handle,
 			|| entry->object != authority->object
 			|| entry->derivation->authority_incarnation
 				!= authority->incarnation)) ret = -EKEYREVOKED;
-	if(ret == 0 && !kobject_try_get_live(entry->object)) ret = -EPIPE;
+	if(ret == 0 && !kobject_try_get_live(entry->object)) ret = -EOBJCLOSED;
 	if(ret == 0) {
 		capability_node_t *node = entry->derivation;
 		capability_dependency_complete_locked(node, -EBADF,
@@ -1235,7 +1235,7 @@ int capability_authority_ref_acquire(capability_table_t *table,
 	capability_entry_t *entry = capability_entry_at(table,
 		cap_handle_slot(handle));
 	int ret = capability_entry_validate(entry, cap_handle_generation(handle));
-	if(ret == 0 && !kobject_try_get(entry->object)) ret = -EPIPE;
+	if(ret == 0 && !kobject_try_get(entry->object)) ret = -EOBJCLOSED;
 	if(ret == 0) {
 		out_ref->object = entry->object;
 		out_ref->incarnation = entry->derivation->authority_incarnation;
@@ -1502,7 +1502,7 @@ int cap_escrow_item_authority_acquire(const cap_escrow_t *escrow,
 	if(!escrow || !out_ref || index >= escrow->count) return -EINVAL;
 	memset(out_ref, 0, sizeof(*out_ref));
 	kobject_t *object = escrow->records[index].authority.object;
-	if(!object || !kobject_try_get(object)) return -EPIPE;
+	if(!object || !kobject_try_get(object)) return -EOBJCLOSED;
 	*out_ref = escrow->records[index].authority;
 	return 0;
 }
@@ -1544,7 +1544,7 @@ int cap_escrow_prepare(capability_table_t *source_table,
 	irq_flags_t derivation_flags = ranked_spinlock_acquire(
 		&capability_derivation_lock);
 	irq_flags_t table_flags = ranked_spinlock_acquire(&source_table->lock);
-	int ret = source_table->accepting ? 0 : -EPIPE;
+	int ret = source_table->accepting ? 0 : -EOBJCLOSED;
 	for(uint32_t i = 0; i < count && ret == 0; i++) {
 		cap_escrow_record_t *record = &escrow->records[i];
 		ret = record->item.mode == CAP_BATCH_COPY
@@ -1565,7 +1565,7 @@ int cap_escrow_prepare(capability_table_t *source_table,
 					|| capability_node_is_ancestor(other, record->source_node))
 				ret = -EINVAL;
 		}
-		if(ret == 0 && !kobject_try_get(entry->object)) ret = -EPIPE;
+		if(ret == 0 && !kobject_try_get(entry->object)) ret = -EOBJCLOSED;
 		if(ret == 0) record->authority = (capability_authority_ref_t) {
 			.object = entry->object,
 			.incarnation = entry->derivation->authority_incarnation,
@@ -1614,7 +1614,7 @@ int cap_escrow_publish(cap_escrow_t *escrow,
 	irq_flags_t table_flags = ranked_spinlock_acquire(&source->lock);
 	list_node_t completed;
 	list_init(&completed);
-	int ret = source->accepting ? 0 : -EPIPE;
+	int ret = source->accepting ? 0 : -EOBJCLOSED;
 	uint32_t initialized = 0;
 	for(uint32_t i = 0; i < escrow->count && ret == 0; i++) {
 		cap_escrow_record_t *record = &escrow->records[i];
@@ -1855,7 +1855,7 @@ int cap_escrow_install_receive(cap_escrow_t *escrow,
 	}
 	capability_table_t *table = escrow->target_table;
 	irq_flags_t table_flags = ranked_spinlock_acquire(&table->lock);
-	int ret = !table->accepting ? -EPIPE
+	int ret = !table->accepting ? -EOBJCLOSED
 		: cap_escrow_reservation_matches_locked(escrow) ? 0 : -ESTALE;
 	for(uint32_t i = 0; i < escrow->count && ret == 0; i++) {
 		capability_node_t *node = escrow->records[i].node;
@@ -2362,7 +2362,7 @@ int capability_publication_prepare(
 			if(node) kfree(node);
 			capability_publication_release_roots(transaction);
 			capability_publication_reset_building_set(transaction);
-			return node ? -EPIPE : -ENOMEM;
+			return node ? -EOBJCLOSED : -ENOMEM;
 		}
 		node->object = transaction->installs[i].object;
 		node->authority_root = node;
@@ -2390,7 +2390,7 @@ int capability_publication_prepare(
 					|| entry->derivation->authority_incarnation
 						!= consume->authority.incarnation))
 			ret = -EKEYREVOKED;
-		if(ret == 0 && !kobject_try_get(entry->object)) ret = -EPIPE;
+		if(ret == 0 && !kobject_try_get(entry->object)) ret = -EOBJCLOSED;
 		if(ret == 0) {
 			consume->authority.object = entry->object;
 			consume->authority.incarnation
@@ -2532,7 +2532,7 @@ int capability_publication_commit_phased(
 	capability_publication_lock_tables(tables, table_count, table_irq_flags);
 	int ret = 0;
 	for(uint32_t i = 0; i < table_count; i++)
-		if(!tables[i]->accepting) ret = -EPIPE;
+		if(!tables[i]->accepting) ret = -EOBJCLOSED;
 	if(ret == 0 && transaction->consume.present
 			&& !transaction->consume.admitted_node) {
 		capability_publication_consume_t *consume = &transaction->consume;
@@ -2696,7 +2696,7 @@ int capability_publication_admit(
 	capability_publication_lock_tables(tables, table_count, table_irq_flags);
 	int ret = 0;
 	for(uint32_t i = 0; i < table_count; i++)
-		if(!tables[i]->accepting) ret = -EPIPE;
+		if(!tables[i]->accepting) ret = -EOBJCLOSED;
 	capability_publication_consume_t *consume = &transaction->consume;
 	capability_entry_t *entry = capability_entry_at(consume->table,
 		cap_handle_slot(consume->handle));
