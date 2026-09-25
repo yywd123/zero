@@ -248,6 +248,13 @@
 - **登记：`device_discovery_remove` 零引用，属 DEV-004 范围**。discovery 一族里只有它没有使用者；
   `device_discovery_publish` 允许 generation 递增的 re-publish，所以"更新"另有路径。
   它是**设备下线的唯一入口**，缺的是热插拔场景 —— 等 `DEV-004` 冻结 claim ABI 时一起看。
+- **待裁决：`resource`/`time` 两个模块没有架构层归属**。`kernel-architecture.md` 的 11 个领域里
+  没有一节覆盖"逻辑配额/记账"或"时钟与 deadline"（`resource_account`/`resource_domain`/
+  `clocksource`/`deadline` 在该文档零匹配；唯一沾边的 `accounting owner` 出现在 effect admission
+  一节，指的是单个硬件 effect 的元数据，不是逻辑配额模块）。
+  而它们有大量真实消费者：`resource_account` 被 16 个生产 `.c` 使用、`resource_domain` 被 6 个。
+  这不是"实现偏离已确认架构"（那才是 DEV 条目的定义），而是**架构空缺** ——
+  因此不进 DEV 表，在此登记待裁决：是补一节架构裁决，还是明确它们归入现有领域。
 - 关闭条件：每个候选函数都有明确桶归属和理由；删除项通过`make`、`./scaffold check repository`和
   `./scaffold debug-matrix host-unittest`。
 
