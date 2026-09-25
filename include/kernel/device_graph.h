@@ -19,7 +19,7 @@ typedef struct firmware_attachment {
 } firmware_attachment_t;
 
 /* provider-private数据块。core只搬运与清零，不解释bytes的内容：kind与size由定义该kind的adapter写入，
- * 也只有它校验后解释。这里的不透明是**语义不透明**（core不解释），不是**访问保护**
+ * 也只有它校验后解释。这里的不透明是语义不透明（core 不解释），不是访问保护
  * （facet就在结构体里，任何持有entity指针的代码都可读）。不得据此宣称provider数据受保护。 */
 typedef struct device_graph_facet {
 	uint16_t kind;

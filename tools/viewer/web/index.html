@@ -93,8 +93,8 @@
 <header>
   <b>Zero 代码浏览器</b>
   <span class="hint">
-    <kbd>点击</kbd>左侧文件 · <kbd>点击</kbd>代码里的标识符看来源与去路 ·
-    <kbd>右键</kbd>跳转到定义
+    <kbd>点击</kbd>左侧文件 · <kbd>点击</kbd>标识符看来源与去路 ·
+    <kbd>Ctrl</kbd>+<kbd>点击</kbd>跳转定义 · <kbd>点击</kbd><code>#include</code> 打开被包含文件
   </span>
 </header>
 
@@ -124,6 +124,7 @@ let TREE = [];
 let CUR = null;          // 当前文件路径
 let CUR_LINES = [];      // 当前文件按行拆开
 let SEL = null;          // 当前选中的符号元素
+let INCLUDES = {};       // 行号 -> 被包含文件的仓库内路径（解析不出为 null）
 
 // ── 模块导航树 ────────────────────────────────────────────
 async function loadTree() {
@@ -169,6 +170,7 @@ async function openFile(path) {
   if (data.error) { $("#status").textContent = "打开失败: " + data.error; return; }
   CUR = path;
   CUR_LINES = data.text.split("\n");
+  INCLUDES = data.includes || {};
   document.querySelectorAll("#nav a.f").forEach(a => a.classList.toggle("on", a.dataset.path === path));
   $("#codepath").innerHTML = `<span>${path}</span><span class="p">${data.lines} 行</span>`;
   renderCode();
@@ -248,10 +250,29 @@ function renderCode() {
     const tx = document.createElement("span");
     tx.className = "tx";
     tx.innerHTML = highlight(line) || "&nbsp;";
+
+    // #include 行：整行可点，打开被包含文件（解析不出时给出提示样式）
+    const incTarget = INCLUDES[String(i + 1)];
+    if (incTarget !== undefined) {
+      tx.querySelectorAll(".sym").forEach(el => el.classList.remove("sym"));
+      if (incTarget) {
+        tx.style.cursor = "pointer";
+        tx.title = "打开 " + incTarget;
+        tx.addEventListener("click", () => openFile(incTarget));
+      } else {
+        tx.style.cursor = "not-allowed";
+        tx.title = "无法在仓库内定位这个头文件";
+      }
+    }
+
     tx.querySelectorAll(".sym").forEach(el => {
       const col = Number(el.dataset.col);   // 由扫描器给出，不再用 indexOf（同行同名会取错）
       el.dataset.line = i + 1;
-      el.addEventListener("click", (ev) => { ev.stopPropagation(); trace(el.dataset.name, i + 1, col, el); });
+      el.addEventListener("click", (ev) => {
+        ev.stopPropagation();
+        if (ev.ctrlKey || ev.metaKey) gotoDef(i + 1, col);   // Ctrl+点击 跳转定义
+        else trace(el.dataset.name, i + 1, col, el);
+      });
       el.addEventListener("contextmenu", (ev) => { ev.preventDefault(); gotoDef(i + 1, col); });
     });
     row.appendChild(no); row.appendChild(tx);
@@ -276,10 +297,16 @@ async function trace(name, line, col, el) {
 
 function renderTrace(d, line, col) {
   $("#status").textContent = d.symbol.raw ? `符号: ${d.symbol.raw}` : "未识别出符号（可能不是函数名）";
+  // 索引没建好时只能给出头文件里的声明，明确说出来，免得被当成"找不到真实定义"
+  if (d.index_ready === false && !d.definition.some(x => x.is_definition)) {
+    $("#status").textContent += "　·　clangd 索引仍在建立，此时可能只显示声明（稍后重试即可）";
+  }
   const groups = [
     ["来源 · 谁调用它", d.incoming, "in", (x) => `${x.name}  <span class="p">${short(x.path)}:${x.line}</span>`],
     ["去路 · 它调用谁", d.outgoing, "out", (x) => `${x.name}  <span class="p">${short(x.path)}:${x.line}</span>`],
-    ["定义", d.definition, "def", (x) => `<span class="p">${x.path}:${x.line}:${x.col}</span>`],
+    ["定义 / 声明", d.definition, "def",
+     (x) => `${x.is_definition ? '<span class="t">定义</span>' : '<span class="p">声明</span>'} `
+          + `<span class="p">${x.path}:${x.line}:${x.col}</span>`],
     ["引用点", d.references, "", (x) => `<span class="p">${x.path}:${x.line}:${x.col}</span>`],
   ];
   const host = $("#panels");

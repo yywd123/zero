@@ -85,7 +85,7 @@ typedef bool (*wait_token_retain_t)(void *context);
 typedef void (*wait_token_release_t)(void *context);
 
 #ifdef ZERO_HOST_TEST
-/* wait模块内部状态机的迁移入口。**这条路径在生产上不可达**：进入状态机需要
+/* wait 模块内部状态机的迁移入口。这条路径在生产上不可达：进入状态机需要
  * `wait_registration_prepare`/`arm`，两者在生产代码中零调用；`token->registration`
  * 只由`wait_token_link_registration`写入，该函数同样零生产调用（它唯一的非测试调用者是
  * `wait_token_object_link_registration`，而那个函数也没有消费者）。所以这些函数今天只被host测试驱动。

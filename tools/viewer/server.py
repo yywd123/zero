@@ -27,6 +27,7 @@ import re
 import subprocess
 import sys
 import threading
+import time
 import urllib.parse
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 
@@ -59,13 +60,14 @@ class LspClient:
     def __init__(self, clangd: str, root: str):
         self.root = root
         self.proc = subprocess.Popen(
-            [clangd, f"--compile-commands-dir={root}", f"--background-index=0", "--log=error"],
+            [clangd, f"--compile-commands-dir={root}", "--background-index", "--log=error"],
             stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=subprocess.DEVNULL,
             cwd=root,
         )
         self.lock = threading.Lock()
         self._next_id = 0
         self.opened: dict[str, int] = {}
+        self.index_ready = False
         self._initialize()
 
     # ── 传输层 ────────────────────────────────────────────────
@@ -124,6 +126,65 @@ class LspClient:
             self.opened[uri] = 1
         return uri
 
+    def warm_index(self, timeout: float = 600.0) -> None:
+        """后台预热：打开几个真实 TU，让 clangd 建索引。
+
+        为什么需要：背景索引是异步的，未就绪时 textDocument/definition 只返回头文件
+        里的声明，看起来像"找不到真实定义"。而且 clangd 要先 didOpen 才会索引对应 TU，
+        光等是不够的（实测：只 didOpen 一个文件后 40 秒即可查询）。
+        这个函数跑在后台线程，不阻塞服务启动。
+        """
+        files, probe = self._probe_files()
+        print(f"[预热] 样本 {len(files)} 个文件，探针符号 = {probe!r}", flush=True)
+        for rel in files:
+            try:
+                self.open(rel)
+            except Exception:
+                pass
+        if not probe:
+            self.index_ready = True
+            return
+        deadline = time.time() + timeout
+        while time.time() < deadline:
+            try:
+                syms = self._request("workspace/symbol", {"query": probe}) or []
+            except Exception:
+                syms = []
+            if any(s.get("name") == probe for s in syms):
+                self.index_ready = True
+                print("[预热] 索引就绪", flush=True)
+                return
+            time.sleep(5)
+
+    def _probe_files(self, limit: int = 4) -> tuple[list[str], str | None]:
+        """挑几个 .c 当预热样本，并给出其中一个函数名做探针。"""
+        try:
+            with open(os.path.join(self.root, "compile_commands.json"), encoding="utf-8") as f:
+                db = json.load(f)
+        except (OSError, ValueError):
+            return [], None
+        picked, probe = [], None
+        for entry in db:
+            path = entry.get("file", "")
+            if not path.endswith(".c"):
+                continue
+            rel = os.path.relpath(path, self.root)
+            try:
+                text = open(path, encoding="utf-8").read()
+            except OSError:
+                continue
+            m = re.search(r"^[A-Za-z][\w \t*]*?\b([a-z][a-z0-9_]{5,})\s*\([^;{}]*\)\s*\{", text, re.M)
+            # 排除 __attribute__ / __asm__ 这类编译器关键字：它们不是函数，
+            # workspace/symbol 永远查不到，会把预热卡死（实际踩过）。
+            if m and not m.group(1).startswith("_") and not probe:
+                probe = m.group(1)
+                picked.append(rel)
+            elif len(picked) < limit:
+                picked.append(rel)
+            if len(picked) >= limit and probe:
+                break
+        return picked, probe
+
     # ── 真正的查询 ────────────────────────────────────────────
     def trace(self, rel_path: str, line_1based: int, col_1based: int) -> dict:
         """给定位置，返回定义 / 引用 / 调用层次。行列对外都是 1-based。"""
@@ -146,20 +207,88 @@ class LspClient:
                 incoming = self._request("callHierarchy/incomingCalls", {"item": item}) or []
                 outgoing = self._request("callHierarchy/outgoingCalls", {"item": item}) or []
 
+            symbol_name = self._symbol_name(rel_path, line_1based, col_1based, item, raw_def)
+            visible = [self._loc(d, "visible") for d in raw_def]
+            defs = self._find_definitions(symbol_name, visible)
+
             return {
+                "index_ready": self.index_ready,
                 "symbol": {
-                    "name": re.sub(r"^.*?\b([A-Za-z_]\w*)\s*\(.*$", r"\1", item.get("name", "")) if item else None,
+                    "name": symbol_name,
                     "detail": item.get("detail") if item else None,
                     "kind": item.get("kind") if item else None,
                     "raw": item.get("name") if item else None,
                 },
-                "definition": [self._loc(d) for d in raw_def],
+                # 定义：跨 TU 搜索的结果，标注哪一条是真定义（带函数体）
+                "definition": defs,
+                "visible_declaration": visible,
                 "references": [self._loc(r) for r in raw_ref],
                 "incoming": [self._call(c, "from") for c in incoming],
                 "outgoing": [self._call(c, "to") for c in outgoing],
             }
 
-    def _loc(self, loc: dict) -> dict:
+    def _symbol_name(self, rel_path, line, col, item, raw_def) -> str | None:
+        """取到我们要查的标识符名。优先用光标处的词，其次 call hierarchy。"""
+        try:
+            text = open(os.path.join(self.root, rel_path), encoding="utf-8").read().split("\n")[line - 1]
+        except (OSError, IndexError):
+            text = ""
+        c = col - 1
+        if 0 <= c < len(text):
+            i = c
+            while i > 0 and (text[i - 1].isalnum() or text[i - 1] == "_"):
+                i -= 1
+            j = c
+            while j < len(text) and (text[j].isalnum() or text[j] == "_"):
+                j += 1
+            if j > i:
+                return text[i:j]
+        if item and item.get("name"):
+            return re.sub(r"^.*?\b([A-Za-z_]\w*)\s*\(.*$", r"\1", item["name"])
+        return None
+
+    def _find_definitions(self, name: str | None, visible: list[dict]) -> list[dict]:
+        """跨 TU 找定义：workspace/symbol 按名字搜全库，再用目标行内容区分声明与定义。"""
+        out = list(visible)
+        if not name or len(name) < 2:
+            for d in out:
+                d["is_definition"] = False
+            return out
+        try:
+            syms = self._request("workspace/symbol", {"query": name}) or []
+        except Exception:
+            syms = []
+        seen = {(d["path"], d["line"]) for d in out}
+        for s in syms:
+            if s.get("name") != name:
+                continue
+            loc = s.get("location") or {}
+            d = self._loc(loc, "index")
+            if (d["path"], d["line"]) in seen:
+                continue
+            seen.add((d["path"], d["line"]))
+            out.append(d)
+        for d in out:
+            d["is_definition"] = self._has_body(d)
+        # 有函数体的排前面
+        out.sort(key=lambda d: (not d["is_definition"], d["path"]))
+        return out
+
+    def _has_body(self, loc: dict) -> bool:
+        """读符号所在行，判断这是声明（以 ; 收尾）还是定义（有 { 或下一行有 {）。"""
+        try:
+            lines = open(os.path.join(self.root, loc["path"]), encoding="utf-8").read().split("\n")
+        except OSError:
+            return False
+        for k in range(loc["line"] - 1, min(loc["line"] + 2, len(lines))):
+            line = lines[k]
+            if "{" in line and "}" not in line:
+                return True
+            if line.rstrip().endswith(";"):
+                return False
+        return False
+
+    def _loc(self, loc: dict, source: str = "lsp") -> dict:
         uri = loc.get("uri") or (loc.get("targetUri") or "")
         rng = loc.get("range") or loc.get("targetRange") or {}
         start = rng.get("start", {})
@@ -167,6 +296,7 @@ class LspClient:
             "path": self._rel(uri),
             "line": start.get("line", 0) + 1,
             "col": start.get("character", 0) + 1,
+            "source": source,
         }
 
     def _call(self, call: dict, key: str) -> dict:
@@ -183,6 +313,25 @@ class LspClient:
     def _rel(self, uri: str) -> str:
         p = urllib.parse.unquote(uri.replace("file://", ""))
         return os.path.relpath(p, self.root) if p else ""
+
+
+def resolve_include(current_rel: str, target: str, quoted: bool) -> str | None:
+    """把一个 #include 目标解析成仓库内的相对路径。按 C 的搜索顺序近似。"""
+    here = os.path.dirname(current_rel)
+    candidates = []
+    if quoted:
+        candidates.append(os.path.join(here, target))          # 引号：先当前目录
+    candidates.append(os.path.join("include", target))         # 再 include/
+    candidates.append(os.path.join("include", "arch", "x86_64", target))
+    candidates.append(os.path.join("include", "zero", target))
+    candidates.append(os.path.join("src", target))
+    if not quoted:
+        candidates.insert(0, os.path.join("include", target))
+    for c in candidates:
+        norm = os.path.normpath(c)
+        if os.path.isfile(os.path.join(REPO_ROOT, norm)):
+            return norm
+    return None
 
 
 # ── 模块导航树 ────────────────────────────────────────────────
@@ -261,7 +410,15 @@ class Handler(BaseHTTPRequestHandler):
                     text = f.read()
             except OSError as e:
                 return self._json({"error": str(e)}, 404)
-            return self._json({"path": rel, "text": text, "lines": text.count("\n") + 1})
+            # 附带 #include 解析结果：行号 → 仓库内目标路径（解不出来的为 null）
+            includes = {}
+            for idx, line in enumerate(text.split("\n"), start=1):
+                m = re.match(r'\s*#\s*include\s*([<"])([^>"]+)[>"]', line)
+                if m:
+                    resolved = resolve_include(rel, m.group(2), quoted=(m.group(1) == '"'))
+                    includes[str(idx)] = resolved
+            return self._json({"path": rel, "text": text, "lines": text.count("\n") + 1,
+                               "includes": includes})
 
         if parsed.path == "/api/trace":
             rel = (q.get("path") or [""])[0]
@@ -288,6 +445,7 @@ def main() -> int:
         return 1
 
     Handler.client = LspClient(clangd, REPO_ROOT)
+    threading.Thread(target=Handler.client.warm_index, daemon=True).start()
     srv = ThreadingHTTPServer((ns.host, ns.port), Handler)
     print(f"代码浏览器: http://{ns.host}:{ns.port}/")
     try:
