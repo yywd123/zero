@@ -53,21 +53,13 @@
 - 已确认的计划中未接线：`zero_experimental_registry_wire_v1_parse_watch_descriptor`与
   `zero_experimental_registry_wire_v1_parse_rescan_descriptor`，对应`current.md`已登记的
   "production ready smoke尚未实际发送`WATCH_CREATE`/`RESCAN`"。
-- **已定案（含一处修正）**：`src/kernel/wait/wait.c`的`wait_registration_*`系列（12个）不属于任何删除桶，
-  但本条目上一版给出的理由**是错的**。上一版写"生产路径经同文件`wait_token_propagate`等调用它们" ——
+- **已退役（74fe586）**：`src/kernel/wait/wait.c`的`wait_registration_*`系列整条路径**已删除**，处置是退役而非接线。
+  判定依据是**语义位置被`wait_operation`覆盖**（详见本节后文的`已处置（74fe586）`一条）。
+  这里保留的教训是：本条目上一版给出的理由是**错的** —— 上一版写"生产路径经同文件`wait_token_propagate`等调用它们"，
   那是**静态调用点，不是运行时可达**：进入这条状态机需要`wait_registration_prepare`/`arm`，两者在生产
-  代码中零调用；`token->registration`只由`wait_token_link_registration`写入（`wait.c:440`），而它唯一的
-  非测试调用者是`wait_token_object_link_registration`，那个函数自身也没有消费者（它在`wait_token.c`内
-  连一处调用都没有）。
-  因此registration侧整条路径（12个状态机函数 + `wait_token_link/unlink_registration` +
-  `wait_token_object_{link_registration,unlink_registration,get_state,consume,close}`）在生产上**不可达**，
-  只被host测试驱动；`wait.c`内那些调用点位于`wait_token_propagate`的"registration非空"分支，
-  而该分支的进入条件never成立。教训：**静态被调用 ≠ 运行时可达**，可达性要追到"设置关联字段的那一步是谁调的"。
-  处置保持为把状态机声明收进`ZERO_HOST_TEST`边界；类型`wait_registration_t`按跨TU需要在头里保留。
-  **待维护者判断**：这条路径是接线还是退役 —— 当前所有生产等待（futex、endpoint、device claim、
-  process_wait、waitset）都经`wait_token_object_finish`走`wait_operation`侧，registration侧没有已知消费者。
-  上面那条"过度暴露"的桶修正仍然成立（判据是"owner之外是否有调用者"），但它只适用于`wait_registration_*`
-  的声明作用域问题，不适用于本条的运行时可达性结论。
+  代码中零调用；`token->registration`只由`wait_token_link_registration`写入，而它唯一的
+  非测试调用者是`wait_token_object_link_registration`，那个函数自身也没有消费者。
+  教训：**静态被调用 ≠ 运行时可达**，可达性要追到"设置关联字段的那一步是谁调的"。
 - **已定案**：`memory_capability_{duplicate,derive,move,close,revoke}`（5个）属**真死代码**，已删除。
   它们是`capability_{duplicate,derive,move,close,revoke}`的薄转发（仅加`process`非空与
   `accepts_install`检查），生产与测试均零调用；真实的通用capability操作走`capability`层
@@ -225,6 +217,15 @@
 - 已知的测试/integration设施不算候选：`*_test_backend`/`*_test_reset`、`integration_test_case_*`、
   `integration_test_platform_*`等由host测试或`src/integration/manifest.c`的表驱动调用，
   它们在"非测试代码里零调用者"是**预期**的。
+- **登记：BAR 探测路径属 DEV-004 迁移范围，保留而非删除**（`pci_function_query_bar_info`、
+  `pci_function_bar_is_high_half`）。零引用反查显示它们的唯一消费者是`unittests/pci_test.c`，
+  生产代码无调用者。但它们是**唯一会写 PCI 配置空间**的路径，而 BAR 信息是 device claim / AHCI
+  attach 的前置 —— 那两条路都被 VT-d Stage 1B 挡着。等 DEV-004 冻结 claim ABI 时一起接线。
+- **登记：`src/drv/bus/pci.c` 零同步原语，等 rescan 设计一起做**。
+  `grep -cE 'spinlock|atomic|mutex' src/drv/bus/pci.c` = 0；`g_pci_functions`链、
+  `runtime->bar_probed_mask`/`cached_bar_info`、BAR探测期间对 command/BAR 的配置空间写全部无保护。
+  当前只有 boot 单次枚举，没有第二个竞争者需要保护，因此**不预先加锁**；但 rescan / hotplug /
+  generation发布锁落地时必须成组设计，不能留到那时才发现链本身不可并发访问。
 - 关闭条件：每个候选函数都有明确桶归属和理由；删除项通过`make`、`./scaffold check repository`和
   `./scaffold debug-matrix host-unittest`。
 
