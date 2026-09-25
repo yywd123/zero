@@ -1,6 +1,7 @@
 #pragma once
 
 #include <kernel/firmware/fact.h>
+#include <drv/pci.h>
 
 typedef enum firmware_relation_state {
 	FIRMWARE_RELATION_RESOLVED = 0,

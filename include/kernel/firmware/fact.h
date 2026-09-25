@@ -1,7 +1,6 @@
 #pragma once
 
 #include <kernel/firmware/observation.h>
-#include <drv/pci.h>
 
 typedef enum firmware_fact_state {
 	FIRMWARE_FACT_VALID = 0,
@@ -22,4 +21,3 @@ typedef struct acpi_pci_fact {
 
 int acpi_pci_fact_from_observation(const acpi_pci_observation_t *observation,
 	acpi_pci_fact_t *fact);
-int pci_function_fact_validate(const pci_function_fact_t *fact);

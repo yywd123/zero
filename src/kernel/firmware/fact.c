@@ -24,15 +24,3 @@ int acpi_pci_fact_from_observation(const acpi_pci_observation_t *observation,
 	};
 	return 0;
 }
-
-int pci_function_fact_validate(const pci_function_fact_t *fact) {
-	if(!fact || fact->location.device > 31 || fact->location.function > 7
-			|| fact->generation == 0 || fact->incarnation == 0
-			|| fact->vendor_id == PCI_VENDOR_INVALID
-			|| !pci_function_bridge_routing_valid(fact)
-			|| (fact->has_parent_bridge
-				&& (fact->parent_bridge_location.device > 31
-					|| fact->parent_bridge_location.function > 7)))
-		return -EINVAL;
-	return 0;
-}

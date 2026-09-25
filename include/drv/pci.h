@@ -162,6 +162,22 @@ static inline bool pci_function_bridge_routing_valid(
 		&& fact->bridge_secondary_bus <= fact->bridge_subordinate_bus;
 }
 
+/* PCI事实的形状校验：只检查字段是否自洽，不判断设备是否存在、是否已授权。
+ * 与`pci_function_bridge_routing_valid`同族，因此与它同住PCI侧：
+ * firmware只*消费*PCI fact，不定义它的校验（此前它住在`kernel/firmware/fact.h`，
+ * 导致device_graph的私有头必须include firmware头才能校验PCI facet）。 */
+static inline int pci_function_fact_validate(const pci_function_fact_t *fact) {
+	if(!fact || fact->location.device > 31 || fact->location.function > 7
+			|| fact->generation == 0 || fact->incarnation == 0
+			|| fact->vendor_id == PCI_VENDOR_INVALID
+			|| !pci_function_bridge_routing_valid(fact)
+			|| (fact->has_parent_bridge
+				&& (fact->parent_bridge_location.device > 31
+					|| fact->parent_bridge_location.function > 7)))
+		return -EINVAL;
+	return 0;
+}
+
 bool pci_requester_id_checked(uint8_t bus, uint8_t dev, uint8_t func,
 	uint16_t *out_requester_id);
 

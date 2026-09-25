@@ -5,9 +5,6 @@
  * 本头只被需要读PCI字段的模块内TU包含，它们要`pci->location`/`sizeof(pci_function_fact_t)`。
  * 公共头`device_graph_pci.h`保持只暴露前置声明。 */
 #include <drv/pci.h>
-/* `pci_function_fact_validate`声明在`kernel/firmware/fact.h`。这是既有布局
- * （PCI事实的校验函数住在firmware侧），不是本次解耦引入的依赖；其归属本身值得单独处理。 */
-#include <kernel/firmware/fact.h>
 
 /* PCI facet的模块私有契约。
  *
