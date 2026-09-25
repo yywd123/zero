@@ -1,0 +1,376 @@
+<!doctype html>
+<html lang="zh">
+<head>
+<meta charset="utf-8">
+<title>Zero 代码浏览器</title>
+<style>
+  :root {
+    --bg:#020617; --panel:#0b1220; --panel2:#0f172a; --line:#1e293b;
+    --ink:#e2e8f0; --dim:#94a3b8; --dimmer:#64748b;
+    --cyan:#22d3ee; --emerald:#34d399; --violet:#a78bfa; --amber:#fbbf24; --rose:#fb7185;
+  }
+  * { box-sizing:border-box; }
+  html, body { height:100%; margin:0; }
+  body {
+    background:var(--bg); color:var(--ink);
+    font:12.5px/1.55 "JetBrains Mono", ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+    display:flex; flex-direction:column;
+  }
+  header {
+    padding:9px 14px; border-bottom:1px solid var(--line); display:flex; gap:14px;
+    align-items:baseline; flex:0 0 auto; background:rgba(2,6,23,.9);
+  }
+  header b { font-size:13px; }
+  header .hint { color:var(--dimmer); font-size:11px; }
+  header .hint kbd {
+    background:var(--panel2); border:1px solid var(--line); border-radius:3px;
+    padding:0 4px; color:var(--dim);
+  }
+  .cols { flex:1 1 auto; display:flex; min-height:0; }
+  #nav {
+    width:270px; flex:0 0 270px; border-right:1px solid var(--line);
+    overflow:auto; padding:8px 0 40px;
+  }
+  #nav .mod { padding:7px 12px 3px; color:var(--cyan); font-size:11px;
+    letter-spacing:.04em; cursor:pointer; user-select:none; }
+  #nav .mod:hover { background:var(--panel); }
+  #nav .mod .n { color:var(--dimmer); }
+  #nav a.f {
+    display:block; padding:2px 12px 2px 24px; color:var(--dim); font-size:11.5px;
+    white-space:nowrap; overflow:hidden; text-overflow:ellipsis; cursor:pointer;
+  }
+  #nav a.f:hover { background:var(--panel); color:var(--ink); }
+  #nav a.f.on { background:rgba(34,211,238,.12); color:var(--cyan); }
+  #nav .filters { padding:6px 10px; }
+  #nav input {
+    width:100%; background:var(--panel2); border:1px solid var(--line); border-radius:4px;
+    color:var(--ink); padding:4px 7px; font:inherit; font-size:11.5px;
+  }
+  #center { flex:1 1 auto; min-width:0; display:flex; flex-direction:column; }
+  #codepath { padding:6px 14px; border-bottom:1px solid var(--line); color:var(--dim);
+    font-size:11.5px; flex:0 0 auto; display:flex; gap:12px; }
+  #code { flex:1 1 auto; overflow:auto; padding:8px 0 60px; }
+  .ln { display:flex; }
+  .ln:hover { background:rgba(30,41,59,.5); }
+  .ln .no {
+    flex:0 0 58px; text-align:right; padding-right:14px; color:#334155; user-select:none;
+  }
+  .ln .tx { white-space:pre; flex:1 1 auto; }
+  .sym { cursor:pointer; }
+  .sym:hover { background:rgba(34,211,238,.22); border-radius:2px; }
+  .sym.sel { background:rgba(167,139,250,.3); border-radius:2px; }
+  .k  { color:#c084fc; }   /* keyword */
+  .t  { color:#22d3ee; }   /* type-ish */
+  .s  { color:#86efac; }   /* string */
+  .c  { color:#475569; font-style:italic; }  /* comment */
+  .n  { color:#fbbf24; }   /* number */
+  .pp { color:#fb7185; }   /* preprocessor */
+  #side {
+    width:420px; flex:0 0 420px; border-left:1px solid var(--line);
+    overflow:auto; padding:10px 12px 40px;
+  }
+  #side h3 { margin:0 0 6px; font-size:11px; color:var(--cyan);
+    letter-spacing:.06em; text-transform:uppercase; }
+  #side .grp { margin-bottom:14px; }
+  .row {
+    display:block; padding:3px 7px; border-radius:4px; color:var(--dim);
+    font-size:11.5px; cursor:pointer; white-space:nowrap; overflow:hidden;
+    text-overflow:ellipsis; border-left:2px solid transparent;
+  }
+  .row:hover { background:var(--panel); color:var(--ink); }
+  .row .p { color:var(--dimmer); }
+  .row.in  { border-left-color:var(--rose); }
+  .row.out { border-left-color:var(--emerald); }
+  .row.def { border-left-color:var(--violet); }
+  .empty { color:var(--dimmer); font-size:11px; padding:2px 7px; }
+  #graph { width:100%; background:var(--panel2); border:1px solid var(--line);
+    border-radius:8px; margin-top:2px; }
+  #status { color:var(--dimmer); font-size:11px; padding:4px 7px; }
+</style>
+</head>
+<body>
+
+<header>
+  <b>Zero 代码浏览器</b>
+  <span class="hint">
+    <kbd>点击</kbd>左侧文件 · <kbd>点击</kbd>代码里的标识符看来源与去路 ·
+    <kbd>右键</kbd>跳转到定义
+  </span>
+</header>
+
+<div class="cols">
+  <nav id="nav">
+    <div class="filters"><input id="filter" placeholder="过滤文件 / 模块…"></div>
+    <div id="tree"></div>
+  </nav>
+
+  <div id="center">
+    <div id="codepath">未选择文件</div>
+    <div id="code"></div>
+  </div>
+
+  <aside id="side">
+    <div id="status">选择一个文件，然后点击代码里的符号。</div>
+    <svg id="graph" viewBox="0 0 400 0" height="0"></svg>
+    <div id="panels"></div>
+  </aside>
+</div>
+
+<script>
+"use strict";
+const $ = (s) => document.querySelector(s);
+
+let TREE = [];
+let CUR = null;          // 当前文件路径
+let CUR_LINES = [];      // 当前文件按行拆开
+let SEL = null;          // 当前选中的符号元素
+
+// ── 模块导航树 ────────────────────────────────────────────
+async function loadTree() {
+  TREE = await (await fetch("/api/tree")).json();
+  renderTree("");
+  $("#filter").addEventListener("input", (e) => renderTree(e.target.value.trim()));
+}
+
+function renderTree(q) {
+  const host = $("#tree");
+  host.innerHTML = "";
+  let shown = 0;
+  for (const m of TREE) {
+    const files = q ? m.files.filter(f => f.path.toLowerCase().includes(q.toLowerCase())) : m.files;
+    if (!files.length) continue;
+    shown += files.length;
+    const h = document.createElement("div");
+    h.className = "mod";
+    h.innerHTML = `${m.module} <span class="n">${files.length}</span>`;
+    h.addEventListener("click", () => {
+      const sec = h.nextElementSibling;
+      sec.style.display = sec.style.display === "none" ? "" : "none";
+    });
+    host.appendChild(h);
+    const sec = document.createElement("div");
+    for (const f of files) {
+      const a = document.createElement("a");
+      a.className = "f";
+      a.textContent = f.path.split("/").pop();
+      a.title = f.path;
+      a.dataset.path = f.path;
+      a.addEventListener("click", () => openFile(f.path));
+      sec.appendChild(a);
+    }
+    host.appendChild(sec);
+  }
+  if (!shown) host.innerHTML = '<div class="empty">没有匹配的文件</div>';
+}
+
+// ── 代码渲染 ─────────────────────────────────────────────
+async function openFile(path) {
+  const data = await (await fetch("/api/file?path=" + encodeURIComponent(path))).json();
+  if (data.error) { $("#status").textContent = "打开失败: " + data.error; return; }
+  CUR = path;
+  CUR_LINES = data.text.split("\n");
+  document.querySelectorAll("#nav a.f").forEach(a => a.classList.toggle("on", a.dataset.path === path));
+  $("#codepath").innerHTML = `<span>${path}</span><span class="p">${data.lines} 行</span>`;
+  renderCode();
+}
+
+const KW = new Set(("if else for while do switch case default break continue return goto sizeof "
+  + "typedef struct union enum static const volatile extern inline register restrict "
+  + "void char short int long float double signed unsigned _Bool bool true false NULL auto "
+  + "sizeof").split(" "));
+
+function esc(s) {
+  return s.replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;");
+}
+
+// 逐字符词法扫描。不要"先拼 HTML 再替换"：那样会把已插入标签里的单词
+// （span、class…）再包一层，破坏结构 —— 这是第一版踩过的坑。
+function scan(line) {
+  const toks = [];
+  let i = 0;
+  while (i < line.length) {
+    const ch = line[i], nx = line[i + 1];
+    if (ch === "/" && nx === "/") { toks.push(["c", line.slice(i), i]); break; }
+    if (ch === "/" && nx === "*") {
+      const e = line.indexOf("*/", i + 2);
+      const t = e < 0 ? line.slice(i) : line.slice(i, e + 2);
+      toks.push(["c", t, i]); i += t.length; continue;
+    }
+    if (ch === '"' || ch === "'") {
+      let j = i + 1;
+      while (j < line.length && line[j] !== ch) { if (line[j] === "\\") j++; j++; }
+      j = Math.min(j + 1, line.length);
+      toks.push(["s", line.slice(i, j), i]); i = j; continue;
+    }
+    if (/[A-Za-z_]/.test(ch)) {
+      let j = i; while (j < line.length && /[A-Za-z0-9_]/.test(line[j])) j++;
+      toks.push(["w", line.slice(i, j), i]); i = j; continue;
+    }
+    if (/[0-9]/.test(ch)) {
+      let j = i; while (j < line.length && /[0-9a-fA-FxX.]/.test(line[j])) j++;
+      toks.push(["n", line.slice(i, j), i]); i = j; continue;
+    }
+    if (ch === "#" && toks.every(t => t[0] === "p" && /\s/.test(t[1]))) {
+      // 行首预处理：只标 `#指令名`，其余（参数、标识符）继续走常规扫描
+      let j = i + 1;
+      while (j < line.length && /[A-Za-z_]/.test(line[j])) j++;
+      toks.push(["pp", line.slice(i, j), i]);
+      if (line[j] === " ") { toks.push(["p", " ", j]); j++; }
+      i = j; continue;
+    }
+    toks.push(["p", ch, i]); i++;
+  }
+  return toks;
+}
+
+function highlight(line) {
+  return scan(line).map(([k, t, col]) => {
+    const e = esc(t);
+    if (k === "c")  return `<span class="c">${e}</span>`;
+    if (k === "s")  return `<span class="s">${e}</span>`;
+    if (k === "n")  return `<span class="n">${e}</span>`;
+    if (k === "pp") return `<span class="pp">${e}</span>`;
+    if (k === "p")  return e;
+    if (KW.has(t))  return `<span class="k">${e}</span>`;
+    if (/_t$/.test(t)) return `<span class="sym t" data-name="${t}" data-col="${col + 1}">${e}</span>`;
+    return `<span class="sym" data-name="${t}" data-col="${col + 1}">${e}</span>`;
+  }).join("");
+}
+
+function renderCode() {
+  const host = $("#code");
+  const frag = document.createDocumentFragment();
+  CUR_LINES.forEach((line, i) => {
+    const row = document.createElement("div");
+    row.className = "ln";
+    const no = document.createElement("span");
+    no.className = "no"; no.textContent = String(i + 1);
+    const tx = document.createElement("span");
+    tx.className = "tx";
+    tx.innerHTML = highlight(line) || "&nbsp;";
+    tx.querySelectorAll(".sym").forEach(el => {
+      const col = Number(el.dataset.col);   // 由扫描器给出，不再用 indexOf（同行同名会取错）
+      el.dataset.line = i + 1;
+      el.addEventListener("click", (ev) => { ev.stopPropagation(); trace(el.dataset.name, i + 1, col, el); });
+      el.addEventListener("contextmenu", (ev) => { ev.preventDefault(); gotoDef(i + 1, col); });
+    });
+    row.appendChild(no); row.appendChild(tx);
+    frag.appendChild(row);
+  });
+  host.innerHTML = "";
+  host.appendChild(frag);
+}
+
+// ── trace ────────────────────────────────────────────────
+async function trace(name, line, col, el) {
+  if (SEL) SEL.classList.remove("sel");
+  SEL = el; el.classList.add("sel");
+  $("#status").textContent = `查询 ${name} …（clangd 首次索引可能稍慢）`;
+  const url = `/api/trace?path=${encodeURIComponent(CUR)}&line=${line}&col=${col}`;
+  let d;
+  try { d = await (await fetch(url)).json(); }
+  catch (e) { $("#status").textContent = "查询失败: " + e; return; }
+  if (d.error) { $("#status").textContent = "查询失败: " + d.error; return; }
+  renderTrace(d, line, col);
+}
+
+function renderTrace(d, line, col) {
+  $("#status").textContent = d.symbol.raw ? `符号: ${d.symbol.raw}` : "未识别出符号（可能不是函数名）";
+  const groups = [
+    ["来源 · 谁调用它", d.incoming, "in", (x) => `${x.name}  <span class="p">${short(x.path)}:${x.line}</span>`],
+    ["去路 · 它调用谁", d.outgoing, "out", (x) => `${x.name}  <span class="p">${short(x.path)}:${x.line}</span>`],
+    ["定义", d.definition, "def", (x) => `<span class="p">${x.path}:${x.line}:${x.col}</span>`],
+    ["引用点", d.references, "", (x) => `<span class="p">${x.path}:${x.line}:${x.col}</span>`],
+  ];
+  const host = $("#panels");
+  host.innerHTML = "";
+  for (const [title, items, cls, fmt] of groups) {
+    const g = document.createElement("div");
+    g.className = "grp";
+    g.innerHTML = `<h3>${title} <span class="p">${items.length}</span></h3>`;
+    if (!items.length) {
+      g.innerHTML += '<div class="empty">（无）</div>';
+    } else {
+      for (const it of items) {
+        const r = document.createElement("span");
+        r.className = "row " + cls;
+        r.innerHTML = fmt(it);
+        if (it.path) r.addEventListener("click", async () => {
+          if (it.path !== CUR) await openFile(it.path);
+          focusLine(it.line, it.col);
+        });
+        g.appendChild(r);
+      }
+    }
+    host.appendChild(g);
+  }
+  drawGraph(d, line, col);
+}
+
+function short(p) { return p ? p.split("/").slice(-2).join("/") : "?"; }
+
+async function gotoDef(line, col) {
+  const d = await (await fetch(`/api/trace?path=${encodeURIComponent(CUR)}&line=${line}&col=${col}`)).json();
+  if (d.error || !d.definition.length) { $("#status").textContent = "没有找到定义"; return; }
+  const t = d.definition[0];
+  if (t.path !== CUR) await openFile(t.path);
+  focusLine(t.line, t.col);
+}
+
+function focusLine(line, col) {
+  const rows = document.querySelectorAll("#code .ln");
+  const row = rows[line - 1];
+  if (!row) return;
+  row.scrollIntoView({ block: "center" });
+  row.style.background = "rgba(34,211,238,.16)";
+  setTimeout(() => { row.style.background = ""; }, 1400);
+}
+
+// ── 图：当前符号 ↔ 来源 / 去路 ────────────────────────────
+function drawGraph(d, line, col) {
+  const inc = d.incoming.slice(0, 5), out = d.outgoing.slice(0, 5);
+  const H = 60 + Math.max(inc.length, out.length, 1) * 30;
+  const svg = $("#graph");
+  svg.setAttribute("viewBox", `0 0 400 ${H}`);
+  svg.setAttribute("height", H);
+
+  const box = (x, y, w, h, label, sub, color, op) =>
+    `<rect x="${x}" y="${y}" width="${w}" height="${h}" rx="6" fill="#0f172a"/>` +
+    `<rect x="${x}" y="${y}" width="${w}" height="${h}" rx="6" fill="rgba(76,29,149,${op})" stroke="${color}" stroke-width="1.4"/>` +
+    `<text x="${x + 10}" y="${y + 17}" fill="#e2e8f0" font-size="12">${label}</text>` +
+    (sub ? `<text x="${x + 10}" y="${y + 32}" fill="#64748b" font-size="10.5">${sub}</text>` : "");
+
+  let s = `<defs>
+    <marker id="gi" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="6" markerHeight="6" orient="auto">
+      <path d="M 0 0 L 10 5 L 0 10 z" fill="#fb7185"/></marker>
+    <marker id="go" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="6" markerHeight="6" orient="auto">
+      <path d="M 0 0 L 10 5 L 0 10 z" fill="#34d399"/></marker>
+  </defs>`;
+
+  const cy = H / 2 - 15;
+  const LX = 8, CX = 145, RX = 282;
+  const name = d.symbol.raw || "?";
+  s += box(CX, cy, 110, 30, name.length > 14 ? name.slice(0, 13) + "…" : name, "", "#a78bfa", .42);
+
+  inc.forEach((x, i) => {
+    const y = 8 + i * 30;
+    s += `<path d="M ${LX + 104} ${y + 15} C ${LX + 120} ${y + 15} ${CX - 12} ${cy + 15} ${CX - 2} ${cy + 15}"
+            fill="none" stroke="#fb7185" stroke-width="1.3" marker-end="url(#gi)"/>`;
+    s += box(LX, y, 104, 28, x.name.length > 12 ? x.name.slice(0, 11) + "…" : x.name, short(x.path) + ":" + x.line, "#fb7185", .22);
+  });
+  out.forEach((x, i) => {
+    const y = 8 + i * 30;
+    s += `<path d="M ${CX + 112} ${cy + 15} C ${CX + 128} ${cy + 15} ${RX - 12} ${y + 14} ${RX - 2} ${y + 14}"
+            fill="none" stroke="#34d399" stroke-width="1.3" marker-end="url(#go)"/>`;
+    s += box(RX, y, 110, 28, x.name.length > 12 ? x.name.slice(0, 11) + "…" : x.name, short(x.path) + ":" + x.line, "#34d399", .22);
+  });
+  if (!inc.length) s += `<text x="${LX + 8}" y="${cy + 20}" fill="#475569" font-size="10">无调用者</text>`;
+  if (!out.length) s += `<text x="${RX + 8}" y="${cy + 16}" fill="#475569" font-size="10">无出边</text>`, s += `<text x="${RX + 8}" y="${cy + 29}" fill="#334155" font-size="9">声明处无函数体</text>`;
+
+  svg.innerHTML = s;
+}
+
+loadTree();
+</script>
+</body>
+</html>
