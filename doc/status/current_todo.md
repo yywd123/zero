@@ -153,8 +153,9 @@
   `wait_registration_t` + 两个枚举 + 13 个公开面、`wait_token_t` 的
   `registration`/`registration_generation` 字段、`wait_token.c` 的两个对象层包装、
   以及 4 个测试文件里的驱动（共 -1347 行）。
-  **遗留项**：`unittests/deadline_test.c` 原以 registration 作 fixture，随之一并删除，
-  因此 **deadline 的 host 测试覆盖暂时缺失**，需后续用 operation 侧重建。
+  **遗留项已解决**：`unittests/deadline_test.c` 原以 registration 作 fixture，随退役一并删除；
+  现已按 deadline 自己的契约重写（reserve → accept → try_activate 三段 + 到期处理 +
+  detach 边界 + budget 语义），不再依赖任何 registration 面。
 - **调研结论：属DEV-004范围，保留而非删除**（`device_discovery_remove`）。
   证据链：(a)零引用——这一族里只有它没有使用者，`device_discovery_publish`/`scan_open`/`domain_*`
   都经`discovery_object.c`使用；(b)它不是"被取代的旧变体"：`publish`允许re-publish
