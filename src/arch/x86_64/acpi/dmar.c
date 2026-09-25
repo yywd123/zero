@@ -504,7 +504,3 @@ const dmar_register_windows_t *dmar_runtime_register_windows(void) {
 		? &runtime_register_windows : NULL;
 #endif
 }
-
-const pci_topology_snapshot_t *dmar_runtime_pci(void) {
-	return runtime_pci_valid ? &runtime_pci : NULL;
-}

@@ -71,11 +71,16 @@ def main():
 
     # 汇编里定义的函数（如 `user_copy.S` 的 `arch_copy_from_user_unchecked`）在 .c 里只有调用、
     # 没有定义；不排除它们会把"完全零引用"这一组灌满假阳性。
+    # 反向同样要处理：汇编**调用** C 函数（如 `intr.S` 的 `call arch_fatal_ist_entry`）不会出现在
+    # 任何 .c 里，只扫 .c 就会把一个中断入口函数当成零引用。
     asm_defined = set()
+    asm_calls = set()
     for path in sorted(glob.glob("src/**/*.S", recursive=True)):
-        for m in re.finditer(r"^\s*\.global\s+([a-zA-Z_][a-zA-Z_0-9]*)",
-                             open(path, errors="replace").read(), re.M):
+        text = open(path, errors="replace").read()
+        for m in re.finditer(r"^\s*\.global\s+([a-zA-Z_][a-zA-Z_0-9]*)", text, re.M):
             asm_defined.add(m.group(1))
+        for m in re.finditer(r"^\s*(?:call|jmp|j[a-z]+)\s+([a-zA-Z_][a-zA-Z_0-9]*)", text, re.M):
+            asm_calls.add(m.group(1))
 
     # 必须包含 unittests/ 与 hosttests/：漏掉它们会把"只在 host 测试里被调用"的函数
     # 误报成"零引用"。TEST_PREFIX 负责在分类时把它们与生产调用者区分开。
@@ -104,6 +109,8 @@ def main():
         # 而真正的"零引用"永远不可能出现 —— 有定义就一定有定义行。
         rest = {(p, f) for (p, f) in callers.get(name, set())
                 if not (p == owner and (f is None or f == name))}
+        if name in asm_calls:
+            rest.add(("(汇编调用)", "asm"))          # 汇编里的 call 也是生产消费者
         if not rest:
             (unreferenced if (name in defined or name in asm_defined) else no_owner).append(name)
             continue
