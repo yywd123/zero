@@ -20,9 +20,9 @@ TESTS: dict[str, tuple[str, ...]] = {
     "registry-actor": (
         "user/service/registry_backend.c",
         "user/service/registry_actor.c",
-        "src/service/registry/registry.c",
-        "src/service/registry/registry_wire.c",
-        "src/service/registry/registry_worker.c",
+        "user/service/core/registry/registry.c",
+        "user/service/core/registry/registry_wire.c",
+        "user/service/core/registry/registry_worker.c",
         "hosttests/registry_actor_test.c",
     ),
     "supervisor-backend": (

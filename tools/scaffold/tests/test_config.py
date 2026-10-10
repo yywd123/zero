@@ -11,17 +11,59 @@ import checkers
 
 
 class ConfigTests(unittest.TestCase):
-    def test_release_rejects_missing_production_smoke_prerequisite(self) -> None:
-        loaded = copy.deepcopy(config.load())
-        smoke = next(
-            step for step in loaded["release"]["milestone"]["steps"]
-            if step["id"] == "production-ready-smoke"
-        )
-        smoke.pop("prerequisites")
-        with mock.patch("config.load", return_value=loaded), self.assertRaisesRegex(
-            config.ConfigError, "corresponding production-artifacts prerequisite",
+    def test_external_quota_target_smp2_preserves_bundle_and_oracle(self) -> None:
+        for parent in (
+            "root-cap-quota-move", "root-cap-quota-target-bad",
+            "root-cap-quota-target-bad-witness",
         ):
-            config.release_profile("milestone")
+            original = config.debug_profile(parent)
+            parallel = config.debug_profile(parent + "-smp2")
+            original_environment = original["environment"]
+            assert isinstance(original_environment, dict)
+            self.assertEqual(parallel["environment"], dict(original_environment, ZERO_QEMU_SMP="2"))
+            self.assertEqual(parallel["conditions"], original["conditions"])
+            self.assertEqual(parallel["build"], original["build"])
+
+    def test_external_endpoint_owner_exit_smp2_preserves_bundle_and_oracle(self) -> None:
+        for parent in (
+            "root-endpoint-owner-exit", "root-endpoint-owner-exit-bad",
+            "root-endpoint-owner-exit-bad-witness",
+        ):
+            original = config.debug_profile(parent)
+            parallel = config.debug_profile(parent + "-smp2")
+            original_environment = original["environment"]
+            assert isinstance(original_environment, dict)
+            self.assertEqual(parallel["environment"], dict(original_environment, ZERO_QEMU_SMP="2"))
+            self.assertEqual(parallel["conditions"], original["conditions"])
+            self.assertEqual(parallel["build"], original["build"])
+
+    def test_external_endpoint_wake_smp2_preserves_bundle_and_oracle(self) -> None:
+        for parent in (
+            "root-endpoint-wake", "root-endpoint-wake-bad", "root-endpoint-wake-bad-witness",
+            "root-endpoint-cancel-bad", "root-endpoint-cancel-bad-witness",
+        ):
+            original = config.debug_profile(parent)
+            parallel = config.debug_profile(parent + "-smp2")
+            original_environment = original["environment"]
+            assert isinstance(original_environment, dict)
+            self.assertEqual(parallel["environment"], dict(original_environment, ZERO_QEMU_SMP="2"))
+            self.assertEqual(parallel["conditions"], original["conditions"])
+            self.assertEqual(parallel["build"], original["build"])
+
+    def test_external_thread_context_smp2_preserves_bundle_and_oracle(self) -> None:
+        for parent, child in (
+            ("root-thread-context", "root-thread-context-smp2"),
+            ("root-thread-context-bad", "root-thread-context-bad-smp2"),
+            ("root-thread-context-bad-witness", "root-thread-context-bad-witness-smp2"),
+        ):
+            original = config.debug_profile(parent)
+            parallel = config.debug_profile(child)
+            original_environment = original["environment"]
+            assert isinstance(original_environment, dict)
+            expected_environment = dict(original_environment, ZERO_QEMU_SMP="2")
+            self.assertEqual(parallel["environment"], expected_environment)
+            self.assertEqual(parallel["conditions"], original["conditions"])
+            self.assertEqual(parallel["build"], original["build"])
 
     def test_release_rejects_unknown_prerequisite(self) -> None:
         loaded = copy.deepcopy(config.load())
@@ -96,6 +138,16 @@ class ConfigTests(unittest.TestCase):
         })
         self.assertEqual(conditions["ready"]["section"], "zero.dump.ring.v1")
         self.assertEqual(conditions["ready"]["record"], "zero: production init ready")
+
+    def test_dump_text_record_match_policy_is_closed_and_typed(self) -> None:
+        spec = {"source": "terminal.dump", "parser": "dump-text.v1",
+                "section": "zero.dump.panic.v1", "record": "panic: example",
+                "match_policy": "equals", "match_data": 1}
+        for policy in ("exact", "contains"):
+            config._validate_conditions("example", {"panic": dict(spec, record_match_policy=policy)})
+        for policy in ("prefix", True, 1, None):
+            with self.subTest(policy=policy), self.assertRaises(config.ConfigError):
+                config._validate_conditions("example", {"panic": dict(spec, record_match_policy=policy)})
 
     def test_dump_text_condition_rejects_missing_fields(self) -> None:
         with self.assertRaises(config.ConfigError):
@@ -255,7 +307,9 @@ class ConfigTests(unittest.TestCase):
         generic = config.build_profile("production-generic")
         device = config.build_profile("production-device-acceptance")
         self.assertEqual(device["make_vars"]["PRODUCTION_INIT_PROFILE"], "device-acceptance")
-        self.assertTrue(all(item["path"].startswith("{object_dir}/") for item in device["artifacts"]))
+        roles = {item["role"] for item in device["artifacts"]}
+        self.assertEqual(roles, {"symbols", "efi", "root-bundle"})
+        self.assertNotIn("production-init", roles)
         self.assertNotEqual(
             config.profile_identity("build", "production-generic"),
             config.profile_identity("build", "production-device-acceptance"),
@@ -265,9 +319,9 @@ class ConfigTests(unittest.TestCase):
     def test_acceptance_completion_profiles_are_artifact_isolated(self) -> None:
         generic = config.build_profile("production-generic-acceptance")
         device = config.build_profile("production-device-acceptance-completion")
-        self.assertEqual(generic["personality"], "production-acceptance-completion")
-        self.assertEqual(generic["make_vars"]["PRODUCTION_ACCEPTANCE_COMPLETION"], "1")
-        self.assertEqual(device["make_vars"]["PRODUCTION_ACCEPTANCE_COMPLETION"], "1")
+        self.assertEqual(generic["personality"], "production")
+        self.assertEqual(generic["make_vars"]["ROOT_FIXTURE_EXIT_AFTER_READY"], "1")
+        self.assertEqual(device["make_vars"]["ROOT_FIXTURE_EXIT_AFTER_READY"], "1")
         self.assertEqual(device["make_vars"]["PRODUCTION_INIT_PROFILE"], "device-acceptance")
         self.assertNotEqual(
             config.profile_identity("build", "production-generic"),
@@ -316,12 +370,29 @@ class ConfigTests(unittest.TestCase):
         self.assertEqual(condition["parser"], "diagnostic-record.v1")
         self.assertEqual(condition["event"], "VTD_ACTIVE")
 
-        generic = config.debug_profile("production-efi-ready-smoke")
-        topology = generic["conditions"]["structured_topology_summary"]
-        self.assertEqual(topology["parser"], "message-record.v1")
-        self.assertEqual(topology["message"], "BOOT_TOPOLOGY_SUMMARY")
+        reject = config.debug_profile("production-isolation-reject-smoke")
+        self.assertEqual(reject["build"], "production-generic-acceptance")
+        self.assertEqual(reject["environment"]["ZERO_PRODUCTION_EXPECT"], "isolation-reject")
+        self.assertEqual(
+            reject["conditions"]["rejection"]["record"],
+            "panic: production init: stage=source-isolation errno=-95",
+        )
+        missing = config.debug_profile("production-isolation-reject-bundle-missing")
+        self.assertEqual(
+            missing["environment"]["ZERO_PRODUCTION_ROOT_BUNDLE_FIXTURE"], "missing",
+        )
         with self.assertRaises(config.ConfigError):
-            config.debug_profile("production-efi-ready-smoke-forward-ovmf")
+            config.debug_profile("production-isolation-reject-smoke-forward-ovmf")
+
+    def test_legacy_vtd_diagnostic_gate_is_suspended_not_weakened(self) -> None:
+        release = config.release_profile("milestone")
+        self.assertNotIn("production-release-vtd-deny-all-smoke",
+                         [step.get("target_profile") for step in release["steps"]])
+        self.assertTrue(any(item["id"] == "production-vtd-deny-all-release"
+                            for item in release["excluded"]))
+        debug = config.debug_profile("production-vtd-deny-all-smoke")
+        self.assertIn("structured_vtd_active", debug["conditions"])
+        self.assertIn("root_bundle_source_verified", debug["conditions"])
 
     def test_release_has_no_raw_command_steps(self) -> None:
         release = config.release_profile("milestone")
@@ -351,7 +422,7 @@ class ConfigTests(unittest.TestCase):
             )
 
     def test_production_debug_profiles_use_typed_backend(self) -> None:
-        profile = config.debug_profile("production-efi-ready-smoke")
+        profile = config.debug_profile("production-isolation-reject-smoke")
         self.assertEqual(profile["backend"], "production-efi-ready")
         self.assertEqual(profile["build"], "production-generic-acceptance")
 

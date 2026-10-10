@@ -182,13 +182,14 @@ static int64_t syscall_process_terminate(process_t *caller,
 		ZERO_EXPERIMENTAL_CONSTRUCTION_PROCESS_RIGHT_TERMINATE, &target);
 	if(ret == 0 && terminating_current)
 		*terminating_current = target == caller;
-	if(ret == 0 && !process_begin_exit_info(target, &(process_exit_info_t) {
+	if(ret == 0 && !sched_process_exit_info(target, &(process_exit_info_t) {
 		.reason = ZERO_EXPERIMENTAL_WAIT_PROCESS_EXIT_REASON_TERMINATED,
 		.flags = ZERO_EXPERIMENTAL_WAIT_PROCESS_EXIT_FLAG_SECONDARY_TERMINATE,
 		.status = exit_status,
 		.winning_thread_identity = per_cpu->current_thread
 			? per_cpu->current_thread->object.debug_id : 0,
-	})) ret = -EALREADY;
+	}, (root_main_event_t){ .source = ROOT_MAIN_PROCESS_TERMINATE,
+		.status_known = true, .status = exit_status })) ret = -EALREADY;
 	if(ret == 0) sched_terminate_process_threads(target);
 	if(ret == 0 && atomic_load(&target->thread_count, ATOMIC_ACQUIRE) == 0) {
 		ret = process_finalize_if_quiescent(target);
@@ -268,7 +269,8 @@ static int64_t syscall_thread_terminate(process_t *caller,
 		ZERO_EXPERIMENTAL_CONSTRUCTION_THREAD_RIGHT_TERMINATE, &thread);
 	if(ret == 0 && terminating_current)
 		*terminating_current = thread == per_cpu->current_thread;
-	if(ret == 0) ret = thread_terminate(thread);
+	if(ret == 0) ret = thread_terminate_event(thread,
+		(root_main_event_t){ .source = ROOT_MAIN_THREAD_TERMINATE });
 	if(thread) kobject_put(&thread->object);
 	return ret;
 }
@@ -333,18 +335,20 @@ static struct intr_regs_frame *syscall_handler(
 			sched_yield();
 			break;
 		case SYSCALL_THREAD_EXIT:
-			return thread_exit_current_from_interrupt(frame);
+			return thread_exit_current_from_interrupt(frame,
+				(root_main_event_t){ .source = ROOT_MAIN_THREAD_EXIT });
 		case SYSCALL_PROCESS_EXIT: {
 			thread_t *thread = per_cpu->current_thread;
 			if(!thread || !thread->process)
-				return thread_exit_current_from_interrupt(frame);
-			process_begin_exit_info(thread->process, &(process_exit_info_t) {
+				return thread_exit_current_from_interrupt(frame, (root_main_event_t){0});
+			sched_process_exit_info(thread->process, &(process_exit_info_t) {
 				.reason = ZERO_EXPERIMENTAL_WAIT_PROCESS_EXIT_REASON_NORMAL,
 				.status = (int64_t)frame->regs.rdi,
 				.winning_thread_identity = thread->object.debug_id,
-			});
+			}, (root_main_event_t){ .source = ROOT_MAIN_PROCESS_EXIT,
+				.status_known = true, .status = (int64_t)frame->regs.rdi });
 			sched_terminate_process_threads(thread->process);
-			return thread_exit_current_from_interrupt(frame);
+			return thread_exit_current_from_interrupt(frame, (root_main_event_t){0});
 			}
 		case SYSCALL_CAP_CLOSE:
 			frame->regs.rax = capability_close(&process->capabilities,
@@ -409,7 +413,7 @@ static struct intr_regs_frame *syscall_handler(
 			frame->regs.rax = syscall_process_terminate(process, frame->regs.rdi,
 				frame->regs.rsi, &terminating_current);
 			if((int64_t)frame->regs.rax == 0 && terminating_current)
-				return thread_exit_current_from_interrupt(frame);
+				return thread_exit_current_from_interrupt(frame, (root_main_event_t){0});
 			break;
 		}
 		case ZERO_EXPERIMENTAL_CONSTRUCTION_SYSCALL_THREAD_TERMINATE: {
@@ -417,7 +421,8 @@ static struct intr_regs_frame *syscall_handler(
 			frame->regs.rax = syscall_thread_terminate(process, frame->regs.rdi,
 				&terminating_current);
 			if((int64_t)frame->regs.rax == 0 && terminating_current)
-				return thread_exit_current_from_interrupt(frame);
+				return thread_exit_current_from_interrupt(frame,
+					(root_main_event_t){ .source = ROOT_MAIN_THREAD_TERMINATE });
 			break;
 		}
 		case ZERO_EXPERIMENTAL_CONSTRUCTION_SYSCALL_THREAD_INSPECT:

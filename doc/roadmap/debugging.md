@@ -323,19 +323,18 @@ mark authorization inactive
 - safe detach 失败时是保持 target suspended、终止 target process，还是升级给 supervisor。
 - 多个 debugger session 对同一 target 的 suspend token 和 overlay 合并规则。
 
-## 认证调试启动
+## 调试启动authority
 
-- “显式debug boot mode”必须由外部认证链绑定的根策略描述选择；普通命令行、测试清单、包profile或运行时服务不能启用调试或
-  创建`DEBUG_ROOT`。Production始终建立普通根策略域，但不创建调试根授权。
-- 若debug manager是首验证器，`DEBUG_ROOT`在其首线程前直接绑定；若为后续独立进程，根提交只建立绑定精确debug-manager身份和
-  能力计划的一次性启动授权，内核在该进程首线程前直接安装实际调试根。
-- 普通init、module manager和service registry不临时持有可转移的`DEBUG_ROOT`。身份不符、启动授权消费失败或能力安装失败时
-  关闭式失败，不回退给其他进程。
+- 启动执行配置必须来源明确、权限有界；Kernel独立验证调试authority的来源、范围与实际接收者。bundle、测试清单、包profile或
+  运行时服务的自述不能创建`DEBUG_ROOT`，不要求外部认证链或固定首验证器。
+- 如本次启动允许debug root，其安装与委托只能消费已建立的authority并绑定实际Process及rights；后继debug manager通过普通
+  capability机制取得权限，不要求专用一次性launch签发链。启动配置未授予调试authority时，不得因选择测试bundle而补造权限。
+- 身份、范围或能力安装无法证明时关闭式失败，不回退给其他进程；不因init或manager名称自动授予调试根。
 - Debug和integration模式都不能关闭NX、W^X、能力验证、处理器隔离或IOMMU安全；测试配置不授予调试根或故障注入根。
 
 ## 调试会话提交与安全脱离
 
-- 认证启动策略决定模式和`DEBUG_ROOT`安装；调试职责从该根开始分为ring 3 manager policy、目标实例绑定、rights衰减和内核数据面。
+- 启动时有界执行配置决定`DEBUG_ROOT`可授予边界；调试职责从该根开始分为ring 3 manager policy、目标实例绑定、rights衰减和内核数据面。
   PID/TID/debug ID仅用于发现，授权绑定精确Process/Thread及parent lease。
 - Grant/delegate/renew/revoke在提交前建立operation identity、规范请求、查询授权和结果/墓碑；kernel lease commit sink发布唯一结果。
   Revoke结果原子关闭lease/descendant准入，audit不是授权操作的查询锚。Grant/delegate为每个新lease预留最终revoke/expire、descendant

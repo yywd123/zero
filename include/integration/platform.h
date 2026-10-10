@@ -19,9 +19,9 @@ struct thread *integration_test_platform_create_additional_thread(
 	struct process *process, uintptr_t stack_base);
 struct memory_object *integration_test_platform_map_control_page(
 	struct process *process, volatile uint64_t **out_words);
-int64_t integration_test_platform_run_guest(const void *image,
-	size_t image_size, int64_t expected_exit);
-int64_t integration_test_platform_run_supervised_smoke(const void *payload,
+
+/* 返回已启动的普通supervisor及其creator引用；consumer负责等待、观察并最后put。 */
+struct process *integration_test_platform_start_supervised_smoke(const void *payload,
 	size_t payload_length);
 bool integration_test_platform_drain_reclaim(uint64_t baseline);
 bool integration_test_platform_drain_reclaim_quiescent(uint64_t baseline);

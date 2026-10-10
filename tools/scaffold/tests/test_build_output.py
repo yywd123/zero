@@ -2,6 +2,7 @@ from __future__ import annotations
 
 import json
 import os
+import subprocess
 import tempfile
 import unittest
 from pathlib import Path
@@ -16,7 +17,7 @@ def make_variables(**overrides: str) -> dict[str, str]:
         "ARCH": "x86_64",
         "BUILD_MODE": "debug",
         "PRODUCTION_INIT_PROFILE": "generic",
-        "PRODUCTION_ACCEPTANCE_COMPLETION": "0",
+        "ROOT_FIXTURE_EXIT_AFTER_READY": "0",
         "PRODUCTION_SMOKE_INJECT_MASK": "0",
         "PRODUCTION_ADAPTER_INJECT_MASK": "0",
         "QEMU_INTEGRATION_TEST": "0",
@@ -27,6 +28,26 @@ def make_variables(**overrides: str) -> dict[str, str]:
 
 
 class BuildOutputTests(unittest.TestCase):
+    def test_make_source_enumeration_ignores_directory_entry_order(self) -> None:
+        source = (common.REPO_ROOT / "mk/kernel.mk").read_text(encoding="utf-8")
+        start = source.index("FIND_REGEX_TEMPLATE :=")
+        end = source.index("endef\n", start) + len("endef\n")
+        # 使用真实Make helper；仅替换目录枚举，让证人不依赖host filesystem的碰巧顺序。
+        makefile = source[start:end] + "\nprobe:\n\t@printf '%s\\n' $(call find_files,fixture,,\".*\\.c$$\")\n"
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            finder = root / "find"
+            finder.write_text("#!/bin/sh\nprintf '%s\\n' z.c a.c\n", encoding="utf-8")
+            finder.chmod(0o755)
+            result = subprocess.run(
+                ["make", "--no-print-directory", "-s", "-f", "-", "probe"],
+                input=makefile, text=True, capture_output=True, cwd=root,
+                env={**os.environ, "PATH": str(root) + os.pathsep + os.environ.get("PATH", "")},
+                timeout=10,
+            )
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertEqual(result.stdout.splitlines(), ["a.c", "z.c"])
+
     def test_namespace_tracks_physical_object_directory(self) -> None:
         production = build_output.resolve_namespace(make_variables(), "gcc")
         integration = build_output.resolve_namespace(

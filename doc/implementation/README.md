@@ -15,6 +15,7 @@
 - `lifetime-anchor.md`：当前owner-death anchor/subscription与cleanup debt协议。
 - `integration-runtime-payload.md`：当前integration runtime payload artifact与guest handoff契约。
 - `integration-supervisor-manifest-spawn.md`：当前Supervisor manifest parse与Spawn transaction纵切。
+- `root-bundle-index.md`：Root Bundle索引/外置source的Kernel侧实现契约（generic/device无隔离时bootstrap入口fail closed；embedded ELF过渡实现已删除）。
 
 当前机制与验证入口：
 

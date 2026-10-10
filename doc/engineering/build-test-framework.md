@@ -79,7 +79,11 @@ serial log中已经存在`zero.dump.envelope.v1`时，直接离线解码：
 ./scaffold debug qemu-integration --output on-failure
 ```
 
-失败证据位于`output/scaffold-runs/<run-id>/`，DebugResult位于`output/scaffold-results/debug/<run-id>/manifest.json`。
+完整现场（若已保留）位于`output/scaffold-runs/<run-id>/`，DebugResult及独立runner receipt位于`output/scaffold-results/debug/<run-id>/`。
+`manifest.json`的`receipt_preserved`与`evidence_preserved`分别记录receipt和bulk现场，不互相代替。
+Runner正常退出而condition不匹配时，DebugResult仍为FAIL，`initial_signal`记为`condition-failure`；
+非零runner退出仍记为`runner-failure`，超时和protocol error优先。Receipt已保留但没有bulk现场时，
+CLI如实显示receipt留存，不推断runner是否曾创建临时目录，也不改变retention或Gate规则。
 `-P/--build-policy ensure|reuse|never`控制artifact策略；通常保持默认`ensure`。
 
 ### 大规模自动测试：matrix
@@ -184,17 +188,15 @@ override；oracle expected count、skip policy和PASS合同不允许从CLI修改
 状态：`CONFIRMED`
 
 本节的本地构建、CAS、平台观测、发行manifest和oracle机制用于实现或验证KARCH-012的Kernel closure隔离、opaque Root Bundle
-candidate、mode-bound verified launch以及authority/identity分离高层边界；这些机制的格式、字段、事务和失败语义由本文及对应engineering、Gate和distribution
+输入、指定bundle的root安全启动以及authority/identity分离高层边界；这些机制的格式、字段、事务和失败语义由本文及对应engineering、Gate和distribution
 文档拥有，不由KARCH-012冻结。
 
 - Build分别产生Kernel closure manifest、typed Kernel build record/artifact、Root Bundle Manifest/bundle及最终System ArtifactSet。Build record和
   bundle manifest分别验证closure->artifact及member projection->sealed bytes派生边；Whole-repository、Kernel closure、bundle和system identity
   不能合并成一个“image identity”。当前Production ArtifactSet是登记的实现偏差；实现原子cutover时System ArtifactSet唯一取代
   该owner，不允许并行过渡。
-- Production和integration共用Root Bundle generator/envelope/transport及首验证器后launch transaction；Root Bundle Manifest与独立
-  mode-applicability source record/root-policy binding共同进入System ArtifactSet，不把runtime authority归入bundle或release artifact。不同mode使用不同root policy、member
-  set和capability plan；认证root policy与首验证器拒绝production中的test-only role/authority，Kernel只执行同一mode-bound launch authorization
-  验证和消费算法，不解析member业务角色。
+- Production与userspace integration共用Root Bundle envelope/transport与root启动路径，不要求强制认证、首验证器或后续签发链。
+  System ArtifactSet绑定exact Kernel、bundle与执行配置，不把runtime authority归入bundle或release artifact；Kernel不解释member业务角色。
 - Scaffold可以在private staging中组合test Root Bundle，但不能因此修改Kernel source selection、generated input、configuration或link；外部member
   mutation测试必须证明Kernel closure manifest和Kernel-owned artifact语义不变。
 - Kernel build使用内容寻址、只读、无ambient fallback的hermetic execution root和唯一初始为空的private output root；复用仅来自完整action identity
@@ -225,39 +227,20 @@ candidate、mode-bound verified launch以及authority/identity分离高层边界
 - Manifest member closure不包含manifest自身或release receipt；manifest由独立构造record证明，闭包外receipt作为terminal attestation root绑定manifest/
   构造record/签发authority，且不进入自身证明的provenance集合。
 - 当前integration manifest、runtime payload和embedded supervisor仍是过渡实现，不能改名冒充Root Bundle已经落地。
-- Root-policy recovery domain是versioned launch-attempt record/retention/query的唯一canonical owner；固定launch surface只提交semantic result。
-  Attempt创建按KARCH-003预留query/terminal/replay/completion/fence容量并具备幂等operation identity。Scaffold拥有独立parser/verdict，unknown/missing
-  字段为`INCOMPLETE/ERROR`，不得从dump/log/completion补造。
-- Required oracle覆盖attempt同identity异请求、容量不足确定未开始、detail/tombstone/ACK/expiry replay及identity retirement；completion覆盖deadline与
-  publication/death/唯一结果选择竞态。Schema按stage拒绝错误target union variant。
-- Parser/oracle完整覆盖candidate/envelope validation、member/policy rejection、image construct/seal、authorization issuance、atomic consume/first-thread
-  launch commit和target running stage；attempt outcome `definitely-not-issued | issuance-unknown | definitely-not-consumed | atomic-commit-unknown |
-  launch-committed`不可改写。Completion和Process lifecycle各自拥有独立terminal；attempt projection只关联immutable引用。
-- Issuance negative oracle使用有效runtime fact替换member/package revision、capability plan、terminal policy及delegation issuer/revision，验证source
-  record或其授权selector/proof的逐字段派生边。
-- Authorization必须绑定同一attempt、terminal policy和retry contract；attempt admission先冻结participant slots/classes和全部settlement credit，issuance
-  只能认领不可放大预留，consume拒绝跨attempt authorization。Source record未授权retry contract identity/selector时，即使reservation有效也必须拒绝。
-- Atomic launch commit区分sealed pre-state、无authority staged reservations、plan delta和post-state，冻结全部入口并证明
-  `post = authorized base union exact plan`；completion authority必须显式枚举。唯一commit同时消费MOVE、激活entry、提交thread/identity。失败逐位恢复
-  pre-state，不得发布thread、消费authorization/MOVE source或留下
-  部分plan/effect。
-- Completion及故障域外canonical query绑定同一boot/root-policy、attempt、immutable launch-commit identity和exact Process incarnation；同operation/
-  payload重放幂等、异payload冲突，Process death或transport丢失后仍可query，host不信任userspace自述identity。Launch committed后默认
-  `INCOMPLETE_NO_RETRY`；只有authorization预声明、收费且全部participant quiesced的封闭retry effect set允许新attempt。
-- Atomic commit unknown oracle只接受`definitely-not-committed`，或`committed + exact Process fenced/terminated`；后者默认`INCOMPLETE_NO_RETRY`，只有
-  预声明retry effect set全部participant经query证明contained/quiesced时可重试。仅“已查询”或timeout不得推导未提交。Initial capability plan检查entry/bytes上限、source authority/incarnation或封闭bootstrap类别、
-  object/type、rights、scope/range、target Process、transfer/delegate flags、expiry/generation、revoke lineage、quota/accounting，以及unknown/overlap entry和
-  `CAP_ALL`/global install拒绝。四类process使用同一Kernel机制且名称/PID不产生authority；后续capability只允许attenuated delegation、service session
-  或独立typed Kernel transaction。Capability/effect分别结算；`init`死亡只产生Process terminal，system terminal要求预授权独立fail-stop transaction。
+- Root启动失败与运行结果分别由各自contract记录，Scaffold拥有parser/verdict；unknown/missing必要证据不能由dump/log补造。
+- Required启动oracle覆盖有界索引、实际source extent、不可变性、映射保护、保留区间、entry及初始authority预算；
+  失败不产生可运行partial root。同一Kernel必须能启动不同布局root，且无embedded fallback。
+- Root main thread终止进入唯一system terminal；Kernel提交事实与有界报告，不推导业务PASS，不证明DMA/effect已回收。
+  后续程序使用普通public ABI，不建立旧的authorization issuance/retry协议；timeout或未知提交结果不能作为盲目重放依据。
 - Userspace Kernel ABI result与Kernel internal dump分别拥有schema、condition和verdict。Scaffold可以在同一run中捕获两者，但不得把dump marker、
   private symbol/source line、stack、layout或日志作为ABI oracle，也不得因缺少可选dump改变已验证completion。
 - 这里的分离是schema owner、semantic-result owner、parser condition和verdict owner分离；共享terminal transport时，停止CPU、reason/profile
   仲裁和sink写入仍由KARCH-010唯一terminal owner负责。
 - 只有durable diagnostic intent前完整接收、绑定当前attempt并验证canonical completion commit proof的completion可形成PASS；该proof表明Kernel已验证并
   消费publication authority，host不取得或解释authority。Intent后、dump引用或顺序不明的completion永久tainted。
-- Required Root Bundle matrix覆盖mode混淆、sealed candidate mutation、member substitution、错配descriptor/首验证器、production test-member、未授权plan和
-  external component mutation；pre-launch拒绝不得产生canonical target/launch/completion PASS，external mutation不得改变Kernel closure/artifact。
-- BuildResult记录compiler、Debug/Release和artifact identity用于复现；同一ABI identity的测试预期不得按构建类型分叉。只有启动时认证的
+- Required Root Bundle matrix覆盖非法索引/source/映射/authority、不可变输入替换、不同root布局、main/nonmain终止和external component mutation；
+  启动拒绝不能产生业务PASS，external mutation不得改变Kernel closure/artifact。不要求Kernel拒绝test member或验证包签名。
+- BuildResult记录compiler、Debug/Release和artifact identity用于复现；同一ABI identity的测试预期不得按构建类型分叉。只有启动时来源明确、权限有界的
   diagnostic profile控制字段allowlist和披露authority；构建差异只能影响已允许optional诊断的可用性、完整性或可符号化程度，不能改变
   public ABI结果。
 

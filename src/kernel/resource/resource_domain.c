@@ -1,6 +1,7 @@
 #include <kernel/resource_domain.h>
 
 #include <kernel/process.h>
+#include <kernel/integration_test.h>
 #include <kernel/syscall.h>
 #include <kernel/syscall_descriptor.h>
 #include <mm/kmalloc.h>
@@ -98,6 +99,7 @@ int resource_domain_create_root(resource_domain_t **out_domain) {
 	uint64_t quotas[RESOURCE_CATEGORY_COUNT];
 	for(size_t category = 0; category < RESOURCE_CATEGORY_COUNT; category++)
 		quotas[category] = RESOURCE_DOMAIN_IMPLEMENTATION_MAX_QUOTA;
+	INTEGRATION_HOOK_ROOT_BOOTSTRAP_STAGE(ROOT_BOOTSTRAP_QUOTAS, quotas);
 	return resource_domain_allocate(NULL, quotas, 0, out_domain);
 }
 

@@ -17,6 +17,7 @@
 #include <kernel/diagnostic_record.h>
 #ifndef QEMU_INTEGRATION_TEST
 #include <kernel/production_init.h>
+#include <kernel/root_bundle_import.h>
 #endif
 
 #include <mm/kmalloc.h>
@@ -133,6 +134,11 @@ restore_interrupts:
 	if(integration_test_manifest_import_boot_payload() != 0)
 		panic("kernel: integration manifest is unavailable or invalid");
 #endif
+	/* BUILDING 只取得 ledger 描述；首次 memory-object commit 留到 CPU/隔离 ready。 */
+#if defined(VTD_DENY_ALL_ACTIVATION) && !defined(QEMU_INTEGRATION_TEST)
+	if(root_bundle_capture_boot_source() != 0)
+		panic("kernel: root bundle physical source invalid");
+#endif
 	if(paging_thread_kernel_stack_alloc(&bsp_bootstrap_stack) != 0)
 		panic("kernel: failed to allocate guarded BSP stack");
 	arch_switch_stack_and_call(kernel_main_guarded, load_options,
@@ -192,6 +198,11 @@ restore_interrupts:
 			vtd_plan, &current_pci, vtd_windows);
 	if(vtd_activation_ret != 0)
 		panic("kernel: VT-d deny-all activation failed error=%d", vtd_activation_ret);
+#ifndef QEMU_INTEGRATION_TEST
+	int root_bundle_ret = root_bundle_import_isolated_source();
+	if(root_bundle_ret != 0)
+		panic("kernel: root bundle import failed error=%d", root_bundle_ret);
+#endif
 #endif
 	device_discovery_publication_t com2_publication;
 	device_claim_profile_com2_publication(&com2_publication);

@@ -25,6 +25,7 @@
 #include <kernel/paging.h>
 #include <kernel/process.h>
 #include <kernel/wait.h>
+#include <kernel/root_terminal.h>
 
 #define PRIORITY_LEVELS 32
 #define PRIORITY_HIGH    0    /* 最高优先级 */
@@ -126,6 +127,11 @@ int thread_create(process_t *process, const thread_start_context_t *start_contex
  * page_table_lock 下最终重验，映射变更与启动提交具有明确先后关系。
  */
 int thread_start(thread_t *thread);
+/* boot唯一main：arm及首次READY提交在同一scheduler锁域；失败撤引用。 */
+int root_main_start(thread_t *thread);
+bool sched_process_exit_info(process_t *process,
+	const process_exit_info_t *info, root_main_event_t event);
+int thread_terminate_event(thread_t *thread, root_main_event_t event);
 
 /*
  * 每次 suspend 返回独立 token。只有释放最后一个有效 token 后 thread 才恢复。
@@ -171,7 +177,7 @@ void integration_test_sched_dispatch_disarm(thread_t *thread, uint32_t target_cp
  * software interrupt.
  */
 struct intr_regs_frame *thread_exit_current_from_interrupt(
-		struct intr_regs_frame *frame);
+		struct intr_regs_frame *frame, root_main_event_t event);
 /* 撤销尚未由汇编提交的 next selection，并改为提交 idle context。 */
 struct intr_regs_frame *sched_abort_user_commit(
 	struct intr_regs_frame *rejected_frame);

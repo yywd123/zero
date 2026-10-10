@@ -95,14 +95,14 @@ struct process {
 	uint64_t audit_cookie;
 	/* Set only while an unpublished kernel bootstrap process is constructed. */
 	bool bootstrap_debug_write_authorized;
-	/* Production bootstrap init death is a terminal kernel failure. */
+	/* boot root标识；只有scheduler绑定的main实际EXITED触发终态。 */
 	bool production_init_root;
-	/* Armed only in the isolated acceptance-completion artifact. */
-	bool production_acceptance_completion_armed;
 	/* Integration-only authority; process creation never inherits it. */
 	bool integration_smoke_child_factory_authorized;
 	bool process_charge_held;
 	list_node_t exit_completion_node;
+	/* 成功 exit claim 转交的现有 token 引用；仅对应 completion 消费。 */
+	kobject_t *exit_completion_construction_token;
 	list_node_t reap_node;
 	bool exit_completion_pending;
 	bool reap_queued;
@@ -147,9 +147,9 @@ bool process_begin_exit_info(process_t *process,
 	const process_exit_info_t *exit_info);
 
 /*
- * Scheduler paths may claim exit while holding sched_lock, but must defer all
- * wake-producing completion work until after dropping it. The completion list
- * owns one strong process reference per successful claim.
+ * Scheduler 可持 sched_lock claim；completion 必须在所有 ranked lock 外消费。
+ * 每个成功 claim 的 list node 持有一个 process 引用，并接管 construction
+ * commit 交出的现有 token 引用；失败 claim 不得覆盖或消费该槽。
  */
 bool process_begin_exit_info_deferred(process_t *process,
 	const process_exit_info_t *exit_info, list_node_t *completions);
@@ -176,7 +176,7 @@ int process_capability_lookup(process_t *caller, cap_handle_t handle,
 	uint64_t rights, process_t **out_process);
 int process_capability_lookup_inspect(process_t *caller, cap_handle_t handle,
 	uint64_t rights, process_t **out_process);
-/* Caller holds process->state_lock and releases *out_token after dropping it. */
+/* 调用者持 state_lock；交出的现有引用必须在所有 ranked lock 外 put。 */
 bool process_construction_commit_locked(process_t *process,
 	kobject_t **out_token);
 

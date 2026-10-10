@@ -269,7 +269,7 @@ class ReceiptTests(unittest.TestCase):
                 encoding="utf-8",
             )
             (root / "runner-terminal.txt").write_text(
-                "qemu_status=0\nexit_reason=production-acceptance\nrunner_exit_status=0\n",
+                "qemu_status=0\nexit_reason=root-main-thread-exit\nrunner_exit_status=0\n",
                 encoding="ascii",
             )
             parsed = read_runner_receipt(root)["receipt"]

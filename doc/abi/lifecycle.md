@@ -190,7 +190,7 @@ authority数据库。连续范围仅用于紧凑展示，不能代替owner来源
 | 类型化区域/数据格式身份 | 接口纪元/版本 | 唯一owner符号 | 当前分配 | 永久占位与复用规则 | 契约来源 |
 |---|---|---|---|---|---|
 | `native.device` | 实验纪元1 | `ZERO_EXPERIMENTAL_DEVICE_*`、`ZERO_ABI_OBJECT_DEVICE_*` | 系统调用`0x7f000100..117`；对象`15..26`；记录`1..18`；属性命名空间`1/2`及属性键`1..5`；平台实例`2`；类身份`LEGACY_UART_16550`/`QEMU_BOCHS_VGA`；Catalog权限`0..3`、Scan权限`0`、View权限`0/1`、Proposal权限`0/1`、Receipt权限`0..2`、Control权限`0..2`、Bundle权限`0`、PIO权限`0/1`、MMIO及其Mapping权限`0`、IRQ权限`0..4` | 对象`8..14`永久占位。其余换代前不可复用 | `experimental/device.md`、`device-schema.md`、`include/zero/experimental/device.h`、`include/zero/abi.h` |
-| `native.construction` | 实验纪元1；原生ABI身份`1` | `ZERO_EXPERIMENTAL_CONSTRUCTION_*`、`ZERO_ABI_OBJECT_PROCESS/THREAD/RESOURCE_DOMAIN` | 系统调用`0x7f000200..20a`；既有对象`2/3/7`；启动块魔数`0x5a425354`；`Process`权限`16/17/19..21/38/42`、`Thread`权限`24..27`、资源域权限`18/39..41` | `Process`权限位18及历史启动操作永久占位 | `experimental/construction.md`、`include/zero/experimental/construction.h`、`include/zero/abi.h` |
+| `native.construction` | 实验纪元1；原生ABI身份`1` | `ZERO_EXPERIMENTAL_CONSTRUCTION_*`、`ZERO_ABI_OBJECT_PROCESS/THREAD/RESOURCE_DOMAIN` | 系统调用`0x7f000200..20a`；既有对象`2/3/7`；启动块魔数`0x5a424e44`（144 bytes，bundle字段96/104；旧128-byte布局删除）；`Process`权限`16/17/19..21/38/42`、`Thread`权限`24..27`、资源域权限`18/39..41` | `Process`权限位18及历史启动操作永久占位 | `experimental/construction.md`、`include/zero/experimental/construction.h`、`include/zero/abi.h` |
 | `native.wait`/`native.waitset` | 实验纪元1 | `ZERO_EXPERIMENTAL_WAIT_*`、`ZERO_ABI_OBJECT_WAIT_TOKEN/WAITSET` | 系统调用`0x7f000300..308`；对象`6/27`；等待令牌权限`36/37`；等待集权限`7/8`；`Process`等待权限`38`；资源域创建等待集权限`18` | 换代前不可复用 | `experimental/wait.md`、`waitset-design.md`、`include/zero/abi.h` |
 | `native.memory-slice` | 实验纪元1 | `ZERO_EXPERIMENTAL_MEMORY_SLICE_*`、`ZERO_ABI_OBJECT_MEMORY_SLICE` | 系统调用`0x7f000400`；对象`4`；内存对象创建切片权限`7`；切片使用权限`0/1/3..6` | 换代前不可复用 | `experimental/ipc.md`、`include/zero/abi.h` |
 | `native.endpoint` | 实验纪元1 | `ZERO_EXPERIMENTAL_ENDPOINT_*`、`ZERO_ABI_OBJECT_ENDPOINT` | 系统调用`0x7f000500..504`；对象`5`；权限`9/10`及`32..35` | 换代前不可复用 | `experimental/ipc.md`、`include/zero/abi.h` |
@@ -403,8 +403,8 @@ endpoint方向关闭算第一类而不是第二类：SEND shutdown只置`ENDPOIN
 syscall编号的处理原则一致。
 
 `ESRCH`的处置（已实施）：supervisor/registry/init把`-ESRCH`作为"terminal process error"接受集合的成员之一
-（`src/service/supervisor/supervisor_runtime.c`、`user/service/registry_actor.c`、
-`src/integration/user/registry_broker.c`、`src/integration/user/smoke_supervisor.c`、
+（`user/service/core/supervisor/supervisor_runtime.c`、`user/service/registry_actor.c`、
+`user/integration/registry_broker.c`、`user/integration/smoke_supervisor.c`、
 `user/init/production_init.c`，以及`unittests/supervisor_runtime_test.c`）。核算确认kernel侧不再有任何`ESRCH`
 生产者（`syscall_process_terminate()`只返回`-EALREADY`、`0`或capability lookup错误；`wait_process_wait`只返回
 `0`/`-ETIMEDOUT`/`-ECANCELED`或wait结果错误），这些分支均不可达，因此按不可达分支删除，没有用别的值顶替。
@@ -452,7 +452,7 @@ userspace消费点：`user/service/registry_backend.c`（用`-SYSCALL_EPIPE`判�
   （只有`capability`/`resource_account`的深度部分改用`EDEPTH`），所以这一项属于加固而非回归防线。
 
 验证入口：`make`（`-Werror`覆盖遗漏）、`./scaffold debug-matrix host-unittest`（`unittests/`含errno断言）、
-`./scaffold check repository`、`make all QEMU_INTEGRATION_TEST=1`（覆盖`src/integration/user/`，它不在host测试里），
+`./scaffold check repository`、`make all QEMU_INTEGRATION_TEST=1`（覆盖`user/integration/`，它不在host测试里），
 以及`capability_batch_test`、`call_completion_test`、`device_discovery_test`、`physical_resource_registry_test`、
 `endpoint_test`、`resource_account_test`定向。
 

@@ -14,6 +14,10 @@ SECTIONS
 	.text :
 	{
 		KEEP(*(.text.production_init_start))
+		KEEP(*(.text.production_member_registry_child))
+		KEEP(*(.text.production_member_debug_child))
+		KEEP(*(.text.production_member_com2_child))
+		KEEP(*(.text.production_member_vga_child))
 		*(.text .text.*)
 	} :text
 	.rodata : { *(.rodata .rodata.*) } :text

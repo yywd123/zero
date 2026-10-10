@@ -8,13 +8,16 @@ def fail(message: str) -> None:
     raise SystemExit(f"production init artifact gate: {message}")
 
 
-if len(sys.argv) not in (4, 5):
+if len(sys.argv) not in (4, 5, 6):
     fail("usage: check-production-init.py ELF BIN PROFILE [ADAPTER_INJECT_MASK]")
 
 elf = pathlib.Path(sys.argv[1])
 binary = pathlib.Path(sys.argv[2])
 profile = sys.argv[3]
-adapter_inject_mask = int(sys.argv[4], 0) if len(sys.argv) == 5 else 0
+adapter_inject_mask = int(sys.argv[4], 0) if len(sys.argv) >= 5 else 0
+external_root = len(sys.argv) == 6 and sys.argv[5] == "external-root"
+if len(sys.argv) == 6 and not external_root:
+    fail("unknown root delivery contract")
 if profile not in ("generic", "device-acceptance"):
     fail(f"unknown profile {profile}")
 program_headers = subprocess.check_output(
@@ -27,7 +30,7 @@ load_lines = [
 if len(load_lines) != 1:
     fail("ELF must contain exactly one LOAD segment")
 load = load_lines[0]
-if int(load[2], 16) != 0x400000 or int(load[3], 16) != 0x400000:
+if not external_root and (int(load[2], 16) != 0x400000 or int(load[3], 16) != 0x400000):
     fail("ELF LOAD segment is not fixed at 0x400000")
 if "R" not in load or "E" not in load or "W" in load:
     fail("ELF LOAD segment must be RX")
@@ -92,7 +95,7 @@ entry_line = next(
     ).splitlines() if "Entry point address:" in line),
     "",
 )
-if entry_line.split()[-1:] != ["0x400000"]:
+if not external_root and entry_line.split()[-1:] != ["0x400000"]:
     fail("ELF entry point is not 0x400000")
 
 flat = binary.read_bytes()

@@ -7,6 +7,7 @@ import os
 import re
 import shutil
 import signal
+import struct
 import subprocess
 import tempfile
 import time
@@ -16,6 +17,7 @@ from typing import TYPE_CHECKING
 
 import common
 import prepare_model
+import supervisor_fixture
 from attempt_journal import ATTEMPT_JOURNAL_SCHEMA, AttemptJournal, process_start_identity, stream_identity
 from dump_decode import decode_dump
 from qmp import QMP_JOURNAL_SCHEMA, CommandOutcome, QmpError, QmpSession, quit_qemu
@@ -35,11 +37,234 @@ MARKERS = {
 }
 COM2_PAYLOAD = b"uart-u2-pass\nuart-u3-pass\nuart-u4\n"
 EXPECTED_OUTCOMES = {
-    "pass", "init-fail", "kernel-fatal", "com2-mismatch", "qmp-unknown", "timeout",
-    "deadline-nmi",
+    "pass", "init-fail", "isolation-reject", "kernel-fatal", "com2-mismatch", "qmp-unknown", "timeout",
+    "deadline-nmi", "root-layout", "root-terminal-facts",
 }
 DIAGNOSTIC_EXPECTED_OUTCOME = "deadline-nmi"
 HELPER_TERMINATION_WAIT_SECONDS = 15
+
+
+def prepare_root_bundle_fixture(kind: str, source: Path, destination: Path,
+                                compiler: str = "gcc") -> Path | None:
+    """外部 integration 输入；不修改 BuildResult 或 Kernel build 选择。"""
+    supervisor_domain_bad = kind == "supervisor-launch-domain-bad"
+    supervisor_launch = kind in ("supervisor-launch", "supervisor-launch-bad") or supervisor_domain_bad
+    bundle_tail_launch = kind in ("bundle-tail-launch", "bundle-tail-launch-bad") or supervisor_launch
+    bundle_tail_launch_bad = kind in ("bundle-tail-launch-bad", "supervisor-launch-bad")
+    bundle_tail = kind in ("bundle-tail", "bundle-tail-bad") or bundle_tail_launch
+    bundle_tail_bad = kind == "bundle-tail-bad"
+    if bundle_tail:
+        kind = "layout"
+    cap_use_bad = kind == "cap-transfer-use-bad"
+    futex_token_rights_bad = kind == "futex-token-rights-bad"
+    if futex_token_rights_bad:
+        kind = "futex-abi"
+    futex_argument_width_bad = kind == "futex-argument-width-bad"
+    if futex_argument_width_bad:
+        kind = "futex-abi"
+    common_register_bad = kind == "common-register-bad"
+    common_unallocated_bad = kind == "common-unallocated-bad"
+    if common_register_bad or common_unallocated_bad:
+        kind = "common-abi"
+    sealed_write_bad = kind == "user-sealed-write-bad"
+    seal_protect_bad = kind == "user-seal-protect-bad"
+    nx_stack_bad = kind == "user-nx-stack-bad"
+    self_unmap_bad = kind == "user-self-unmap-bad"
+    self_protect_stack_bad = kind == "user-self-protect-stack-bad"
+    if sealed_write_bad or seal_protect_bad or nx_stack_bad or self_unmap_bad or self_protect_stack_bad:
+        kind = "user-fault"
+    inspect_copyout_bad = kind == "process-inspect-copyout-bad"
+    inspect_rx_copyout_bad = kind == "process-inspect-rx-copyout-bad"
+    if inspect_copyout_bad or inspect_rx_copyout_bad:
+        kind = "process-inspect"
+    quota_target_bad = kind == "cap-quota-target-bad"
+    if quota_target_bad:
+        kind = "cap-quota-move"
+    cap_content_bad = kind == "cap-transfer-content-bad"
+    if cap_use_bad or cap_content_bad:
+        kind = "cap-transfer"
+    owner_last_thread = kind in ("endpoint-owner-exit", "endpoint-owner-exit-bad")
+    if owner_last_thread:
+        kind = "endpoint-owner-bad" if kind == "endpoint-owner-exit-bad" else "endpoint-owner"
+    if kind not in ("user-copy", "user-copy-bad", "thread-lifecycle-pointer-bad", "memory-object-validation-bad", "user-fault", "user-fault-bad", "cap-quota-move-close-bad", "thread-lifecycle-request-bad", "cap-quota-move", "cap-quota-move-bad", "thread-lifecycle", "thread-lifecycle-bad", "cap-transfer", "cap-transfer-bad", "memory-object", "memory-object-bad", "process-inspect-cookie-bad", "process-inspect-operation-bad", "process-inspect", "process-inspect-bad", "missing", "invalid", "oversize", "layout", "layout-bad", "layout-alternate", "main-exit", "nonmain-process-exit", "process-wait", "process-wait-bad", "futex-abi", "futex-abi-bad", "thread-context", "thread-context-bad", "common-abi", "common-abi-bad", "waitset-timeout", "waitset-timeout-bad", "waitset-abi", "waitset-abi-bad", "call-completion", "call-completion-bad", "endpoint-nonblocking", "endpoint-nonblocking-bad", "endpoint-wait", "endpoint-wait-bad", "endpoint-wake", "endpoint-wake-bad", "endpoint-wake-cancel-bad", "endpoint-owner", "endpoint-owner-bad", "endpoint-wake-shutdown-bad"):
+        raise ValueError(f"unknown root bundle fixture: {kind}")
+    if kind == "missing":
+        return None
+    destination.mkdir(parents=True, exist_ok=True)
+    target = destination / "root.bnd"
+    if kind in ("user-copy", "user-copy-bad", "thread-lifecycle-pointer-bad", "memory-object-validation-bad", "user-fault", "user-fault-bad", "cap-quota-move-close-bad", "thread-lifecycle-request-bad", "cap-quota-move", "cap-quota-move-bad", "thread-lifecycle", "thread-lifecycle-bad", "cap-transfer", "cap-transfer-bad", "memory-object", "memory-object-bad", "process-inspect-cookie-bad", "process-inspect-operation-bad", "process-inspect", "process-inspect-bad", "layout", "layout-bad", "layout-alternate", "main-exit", "nonmain-process-exit", "process-wait", "process-wait-bad", "futex-abi", "futex-abi-bad", "thread-context", "thread-context-bad", "common-abi", "common-abi-bad", "waitset-timeout", "waitset-timeout-bad", "waitset-abi", "waitset-abi-bad", "call-completion", "call-completion-bad", "endpoint-nonblocking", "endpoint-nonblocking-bad", "endpoint-wait", "endpoint-wait-bad", "endpoint-wake", "endpoint-wake-bad", "endpoint-wake-cancel-bad", "endpoint-owner", "endpoint-owner-bad", "endpoint-wake-shutdown-bad"):
+        owner = common.REPO_ROOT / "user/integration/root_bundle"
+        obj, elf = destination / "layout.o", destination / "layout.elf"
+        tail = destination / "ring3.bin"
+        member = "process_inspect.c" if kind.startswith("process-inspect") else "endpoint_owner.c" if kind.startswith("endpoint-owner") else "endpoint_wake.c" if kind.startswith("endpoint-wake") else "endpoint_wait.c" if kind.startswith("endpoint-wait") else "endpoint_nonblocking.c" if kind.startswith("endpoint-nonblocking") else "call_completion.c" if kind.startswith("call-completion") else "waitset_abi.c" if kind.startswith("waitset-abi") else "waitset_timeout.c" if kind.startswith("waitset-timeout") else "common_abi.c" if kind.startswith("common-abi") else "thread_context.c" if kind.startswith("thread-context") else "futex_abi.c" if kind.startswith("futex-abi") else "process_wait.c" if kind.startswith("process-wait") else "layout.c"
+        if kind.startswith("memory-object"):
+            member = "memory_object.c"
+        if kind.startswith("cap-transfer"):
+            member = "cap_transfer.c"
+        if kind.startswith("thread-lifecycle"):
+            member = "thread_lifecycle.c"
+        if kind.startswith("cap-quota-move"):
+            member = "cap_quota_move.c"
+        if kind.startswith("user-fault"):
+            member = "user_fault.c"
+        if kind.startswith("user-copy"):
+            member = "user_copy.c"
+        argv = [compiler, "-std=gnu2x", "-I", str(common.REPO_ROOT / "include"), "-ffreestanding",
+                "-fno-pic", "-fno-pie", "-fno-stack-protector", "-mno-red-zone",
+                "-O2", "-c", str(owner / member), "-o", str(obj)]
+        if bundle_tail:
+            generate = [sys.executable, str(common.REPO_ROOT / "tools/dev/gen_nasm_syscall_inc.py"),
+                        "-o", str(destination / "zero_syscall_numbers.inc")]
+            assemble = ["nasm", "-f", "bin", "-I", str(destination) + "/",
+                        str(common.REPO_ROOT / "src/arch/x86_64/bin/integration/common/ring3_smoke.nasm"),
+                        "-o", str(tail)]
+            with (destination / "tail-build.log").open("wb") as log:
+                for command in (generate, assemble):
+                    subprocess.run(command, cwd=common.REPO_ROOT, stdout=log,
+                                   stderr=subprocess.STDOUT, check=True, timeout=60)
+            payload = tail.read_bytes()
+            if not payload or len(payload) > 64 * 1024:
+                raise ValueError("bundle tail fixture payload size is invalid")
+            if supervisor_launch:
+                (destination / "payload.bin").write_bytes(payload)
+                supervisor = supervisor_fixture.build(destination / "supervisor", compiler)
+                payload = struct.pack("<QQ", len(supervisor), len(payload)) + supervisor + payload
+                tail.write_bytes(payload)
+            checksum = 0xcbf29ce484222325
+            for byte in payload:
+                checksum = ((checksum ^ byte) * 0x100000001b3) & ((1 << 64) - 1)
+            argv[1:1] = [f"-DZERO_ROOT_TAIL_BYTES={len(payload)}",
+                         f"-DZERO_ROOT_TAIL_CHECKSUM={checksum}ULL"]
+            if bundle_tail_bad:
+                altered = bytearray(payload)
+                altered[-1] ^= 1
+                tail.write_bytes(altered)
+        if bundle_tail_launch:
+            argv.insert(1, "-DZERO_ROOT_TAIL_LAUNCH=1")
+        if owner_last_thread:
+            argv.insert(1, "-DZERO_ENDPOINT_OWNER_LAST_THREAD=1")
+        if kind == "user-copy-bad":
+            argv.insert(1, "-DZERO_USER_COPY_BAD_EXPECTATION=1")
+        if futex_argument_width_bad:
+            argv.insert(1, "-DZERO_FUTEX_ARGUMENT_WIDTH_BAD_EXPECTATION=1")
+        if futex_token_rights_bad:
+            argv.insert(1, "-DZERO_FUTEX_TOKEN_RIGHTS_BAD_EXPECTATION=1")
+        if common_register_bad:
+            argv.insert(1, "-DZERO_COMMON_REGISTER_BAD_EXPECTATION=1")
+        if common_unallocated_bad:
+            argv.insert(1, "-DZERO_COMMON_UNALLOCATED_BAD_EXPECTATION=1")
+        if cap_use_bad:
+            argv.insert(1, "-DZERO_CAP_TRANSFER_USE_BAD_EXPECTATION=1")
+        if inspect_copyout_bad:
+            argv.insert(1, "-DZERO_PROCESS_INSPECT_COPYOUT_BAD_EXPECTATION=1")
+        if inspect_rx_copyout_bad:
+            argv.insert(1, "-DZERO_PROCESS_INSPECT_RX_COPYOUT_BAD_EXPECTATION=1")
+        if quota_target_bad:
+            argv.insert(1, "-DZERO_CAP_QUOTA_TARGET_BAD_EXPECTATION=1")
+        if cap_content_bad:
+            argv.insert(1, "-DZERO_CAP_TRANSFER_CONTENT_BAD_EXPECTATION=1")
+        if kind == "memory-object-bad":
+            argv.insert(1, "-DZERO_MEMORY_OBJECT_BAD_EXPECTATION=1")
+        if kind == "memory-object-validation-bad":
+            argv.insert(1, "-DZERO_MEMORY_VALIDATION_BAD_EXPECTATION=1")
+        if kind == "cap-transfer-bad":
+            argv.insert(1, "-DZERO_CAP_TRANSFER_BAD_EXPECTATION=1")
+        if kind == "thread-lifecycle-bad":
+            argv.insert(1, "-DZERO_THREAD_LIFECYCLE_BAD_EXPECTATION=1")
+        if kind == "thread-lifecycle-request-bad":
+            argv.insert(1, "-DZERO_THREAD_REQUEST_BAD_EXPECTATION=1")
+        if kind == "thread-lifecycle-pointer-bad":
+            argv.insert(1, "-DZERO_THREAD_POINTER_BAD_EXPECTATION=1")
+        if kind == "cap-quota-move-bad":
+            argv.insert(1, "-DZERO_CAP_QUOTA_MOVE_BAD_EXPECTATION=1")
+        if kind == "cap-quota-move-close-bad":
+            argv.insert(1, "-DZERO_CAP_QUOTA_CLOSE_BAD_EXPECTATION=1")
+        if kind == "user-fault-bad":
+            argv.insert(1, "-DZERO_USER_FAULT_BAD_EXPECTATION=1")
+        if sealed_write_bad:
+            argv.insert(1, "-DZERO_USER_SEALED_WRITE_BAD_EXPECTATION=1")
+        if seal_protect_bad:
+            argv.insert(1, "-DZERO_USER_SEAL_PROTECT_BAD_EXPECTATION=1")
+        if nx_stack_bad:
+            argv.insert(1, "-DZERO_USER_NX_STACK_BAD_EXPECTATION=1")
+        if self_unmap_bad:
+            argv.insert(1, "-DZERO_USER_SELF_UNMAP_BAD_EXPECTATION=1")
+        if self_protect_stack_bad:
+            argv.insert(1, "-DZERO_USER_SELF_PROTECT_STACK_BAD_EXPECTATION=1")
+        if kind == "process-inspect-bad":
+            argv.insert(1, "-DZERO_PROCESS_INSPECT_BAD_EXPECTATION=1")
+        if kind == "process-inspect-operation-bad":
+            argv.insert(1, "-DZERO_PROCESS_INSPECT_OPERATION_BAD_EXPECTATION=1")
+        if kind == "process-inspect-cookie-bad":
+            argv.insert(1, "-DZERO_PROCESS_INSPECT_COOKIE_BAD_EXPECTATION=1")
+        if kind == "waitset-timeout-bad":
+            argv.insert(1, "-DZERO_WAITSET_TIMEOUT_BAD_EXPECTATION=1")
+        if kind == "waitset-abi-bad":
+            argv.insert(1, "-DZERO_WAITSET_ABI_BAD_EXPECTATION=1")
+        if kind == "call-completion-bad":
+            argv.insert(1, "-DZERO_CALL_COMPLETION_BAD_EXPECTATION=1")
+        if kind == "endpoint-nonblocking-bad":
+            argv.insert(1, "-DZERO_ENDPOINT_NONBLOCKING_BAD_EXPECTATION=1")
+        if kind == "endpoint-wait-bad":
+            argv.insert(1, "-DZERO_ENDPOINT_WAIT_BAD_EXPECTATION=1")
+        if kind == "endpoint-wake-bad":
+            argv.insert(1, "-DZERO_ENDPOINT_WAKE_BAD_EXPECTATION=1")
+        if kind == "endpoint-wake-cancel-bad":
+            argv.insert(1, "-DZERO_ENDPOINT_WAKE_CANCEL_BAD_EXPECTATION=1")
+        if kind == "endpoint-wake-shutdown-bad":
+            argv.insert(1, "-DZERO_ENDPOINT_WAKE_SHUTDOWN_BAD_EXPECTATION=1")
+        if kind == "endpoint-owner-bad":
+            argv.insert(1, "-DZERO_ENDPOINT_OWNER_BAD_EXPECTATION=1")
+        if kind == "common-abi-bad":
+            argv.insert(1, "-DZERO_COMMON_ABI_BAD_EXPECTATION=1")
+        if kind == "thread-context-bad":
+            argv.insert(1, "-DZERO_THREAD_CONTEXT_BAD_EXPECTATION=1")
+        if kind == "futex-abi-bad":
+            argv.insert(1, "-DZERO_FUTEX_ABI_BAD_EXPECTATION=1")
+        if kind == "process-wait-bad":
+            argv.insert(1, "-DZERO_PROCESS_WAIT_BAD_EXPECTATION=1")
+        if kind == "layout-bad":
+            argv.insert(1, "-DZERO_ROOT_LAYOUT_BAD_EXPECTATION=1")
+        if kind == "main-exit":
+            argv.insert(1, "-DZERO_ROOT_MAIN_BARE_EXIT=1")
+        if kind == "nonmain-process-exit":
+            argv.insert(1, "-DZERO_ROOT_NONMAIN_PROCESS_EXIT=1")
+        link = ["ld", "-T", str(owner / "layout.ld"), "-o", str(elf), str(obj)]
+        if kind == "layout-alternate":
+            link[1:1] = ["--defsym", "ROOT_TEXT_BASE=0x2400000",
+                         "--defsym", "ROOT_DATA_BASE=0x2800000"]
+        commands = [argv, link,
+                    [sys.executable, str(common.REPO_ROOT / "scripts/pack-root-bundle.py"),
+                     str(elf), str(target), "--bootstrap-address", "0x1a00000",
+                     "--bundle-address", "0x2000000"]]
+        if bundle_tail_launch:
+            launch_object = destination / "tail_launch.o"
+            launch_compile = [compiler, "-std=gnu2x", "-I", str(common.REPO_ROOT / "include"),
+                              "-ffreestanding", "-fno-pic", "-fno-pie", "-fno-stack-protector",
+                              "-mno-red-zone", "-O2", "-c", str(owner / "tail_launch.c"),
+                              "-o", str(launch_object)]
+            if bundle_tail_launch_bad:
+                launch_compile.insert(1, "-DZERO_TAIL_CHILD_STATUS_BAD_EXPECTATION=1")
+            if supervisor_launch:
+                launch_compile.insert(1, "-DZERO_TAIL_SUPERVISOR=1")
+            if supervisor_domain_bad:
+                launch_compile.insert(1, "-DZERO_TAIL_SUPERVISOR_DOMAIN_BAD=1")
+            commands.insert(1, launch_compile)
+            link.append(str(launch_object))
+        if bundle_tail:
+            commands[-1].extend(["--opaque-tail", str(tail)])
+        with (destination / "build.log").open("wb") as log:
+            for command in commands:
+                subprocess.run(command, cwd=common.REPO_ROOT, stdout=log,
+                               stderr=subprocess.STDOUT, check=True, timeout=60)
+    else:
+        data = bytearray(source.read_bytes())
+        if kind == "invalid":
+            data[0] ^= 1
+        else:
+            data.extend(bytes(512 * 1024 + 1 - len(data)))
+        target.write_bytes(data)
+    return target
 
 
 def _unavailable_live_capture() -> dict[str, str]:
@@ -223,14 +448,27 @@ def _validate_completion(dump: dict[str, object], profile: str) -> str:
     observed = (
         envelope.get("kind"), envelope.get("reason")
     ) if isinstance(envelope, dict) else ("malformed", "malformed")
-    if observed != ("completion", "production-acceptance"):
+    if observed != ("termination", "root-main-thread-exit"):
         raise RuntimeError(
             f"production EFI terminal failure: {observed[0]}/{observed[1]}"
         )
-    fields = _section(dump, "zero.dump.production.v1").get("fields")
-    if not isinstance(fields, dict) or fields.get("profile") != profile:
-        raise RuntimeError("production completion profile mismatch")
-    return _ring_text(dump)
+    fields = _section(dump, "zero.dump.root-terminal.experimental").get("fields")
+    if not isinstance(fields, dict):
+        raise RuntimeError("root terminal facts missing")
+    if fields.get("started_cpu_coverage") == "unknown":
+        raise RuntimeError("root terminal coverage unknown (ERROR)")
+    if fields.get("stop_status") != "complete":
+        raise RuntimeError("root terminal stop incomplete (INCOMPLETE)")
+    if fields.get("main_source") != "process-exit" \
+            or fields.get("main_status_state") != "known" \
+            or fields.get("main_status") != "0000000000000000":
+        raise RuntimeError("root terminal expected process-exit status zero")
+    return ""
+
+
+def _validate_root_layout_completion(dump: dict[str, object], profile: str) -> None:
+    # public ABI fixture自行决定status；Kernel日志、ring和profile字面量不作oracle。
+    _validate_completion(dump, profile)
 
 
 def _validate_failure_dump(dump: dict[str, object], expected: str) -> None:
@@ -253,10 +491,17 @@ def _validate_failure_dump(dump: dict[str, object], expected: str) -> None:
     sections = dump.get("sections")
     if not isinstance(sections, list) or any(
             isinstance(section, dict)
-            and section.get("schema") == "zero.dump.production.v1"
+            and section.get("schema") == "zero.dump.root-terminal.experimental"
             for section in sections):
         raise RuntimeError("production failure unexpectedly carried completion evidence")
-    if expected not in ("init-fail", "kernel-fatal"):
+    if expected == "isolation-reject":
+        panic = _section(dump, "zero.dump.panic.v1")
+        records = panic.get("records")
+        if not isinstance(records, list) or records.count(
+                "panic: production init: stage=source-isolation errno=-95") != 1 \
+                or sum(str(record).startswith("panic:") for record in records) != 1:
+            raise RuntimeError("bootstrap isolation rejection mismatch")
+    elif expected not in ("init-fail", "kernel-fatal"):
         raise RuntimeError(f"unsupported production failure expectation: {expected}")
 
 
@@ -279,7 +524,7 @@ def _validate_diagnostic_dump(dump: dict[str, object]) -> str:
     sections = dump.get("sections")
     if not isinstance(sections, list) or any(
             isinstance(section, dict)
-            and section.get("schema") == "zero.dump.production.v1"
+            and section.get("schema") == "zero.dump.root-terminal.experimental"
             for section in sections):
         raise RuntimeError("production deadline NMI carried completion evidence")
     return _ring_text(dump)
@@ -600,6 +845,17 @@ def run(
         shutil.copyfile(efi, esp_efi)
         if common.sha256_file(esp_efi) != expected_hash:
             raise RuntimeError("production EFI private ESP hash mismatch")
+        bundle_input = os.environ.get("ZERO_PRODUCTION_ROOT_BUNDLE")
+        if bundle_input:
+            bundle = Path(bundle_input)
+            bundle_hash = os.environ.get("ZERO_PRODUCTION_ROOT_BUNDLE_SHA256")
+            if not bundle_hash or common.sha256_file(bundle) != bundle_hash:
+                raise RuntimeError("production root bundle input identity mismatch")
+            bundle_target = run_dir / "esp/efi/zero/root.bnd"
+            bundle_target.parent.mkdir(parents=True)
+            shutil.copyfile(bundle, bundle_target)
+            if common.sha256_file(bundle_target) != bundle_hash:
+                raise RuntimeError("production root bundle private ESP identity mismatch")
         com2 = run_dir / "com2.log"
         if ovmf is not None:
             ovmf_sha256 = common.sha256_file(ovmf)
@@ -709,7 +965,21 @@ def run(
         assert completion is not None
         if expected_outcome == "timeout":
             raise RuntimeError("production timeout expectation observed a terminal dump")
-        if expected_outcome in ("init-fail", "kernel-fatal"):
+        if expected_outcome == "init-fail":
+            envelope = completion["envelope"]
+            fields = _section(completion, "zero.dump.root-terminal.experimental")["fields"]
+            if not isinstance(envelope, dict) or not isinstance(fields, dict) \
+                    or envelope.get("reason") != "root-main-thread-exit" \
+                    or fields.get("main_source") != "process-exit" \
+                    or fields.get("main_status_state") != "known" \
+                    or fields.get("main_status") != "0000000000000001":
+                raise RuntimeError("production init failure typed status mismatch")
+            _quit_and_wait(process, qmp, qmp_journal, attempt, attempt_journal_path)
+            (run_dir / "runner-terminal.txt").write_text(
+                "qemu_status=0\nexit_reason=expected-init-fail\nrunner_exit_status=0\n", encoding="ascii")
+            status = 0
+            return status
+        if expected_outcome in ("kernel-fatal", "isolation-reject"):
             _validate_failure_dump(completion, expected_outcome)
             _quit_and_wait(process, qmp, qmp_journal, attempt,
                            attempt_journal_path)
@@ -718,17 +988,51 @@ def run(
                 "runner_exit_status=0\n", encoding="ascii")
             status = 0
             return status
-        ring_text = _validate_completion(completion, profile)
+        if expected_outcome == "root-layout":
+            _validate_root_layout_completion(completion, profile)
+            _validate_com2(com2.read_bytes(), profile)
+            _quit_and_wait(process, qmp, qmp_journal, attempt, attempt_journal_path)
+            (run_dir / "runner-terminal.txt").write_text(
+                "qemu_status=0\nexit_reason=root-main-thread-exit\nrunner_exit_status=0\n",
+                encoding="ascii")
+            status = 0
+            return status
+        if expected_outcome == "root-terminal-facts":
+            envelope = completion["envelope"]
+            fields = _section(completion, "zero.dump.root-terminal.experimental")["fields"]
+            nonmain = os.environ.get("ZERO_PRODUCTION_ROOT_BUNDLE_FIXTURE") == "nonmain-process-exit"
+            external_abi = os.environ.get("ZERO_PRODUCTION_ROOT_BUNDLE_FIXTURE") in ("process-inspect-cookie-bad", "process-inspect-operation-bad", "process-inspect", "process-inspect-bad", "process-wait", "process-wait-bad", "futex-abi", "futex-abi-bad", "thread-context", "thread-context-bad", "common-abi", "common-abi-bad", "waitset-timeout", "waitset-timeout-bad", "waitset-abi", "waitset-abi-bad", "call-completion", "call-completion-bad", "endpoint-nonblocking", "endpoint-nonblocking-bad", "endpoint-wait", "endpoint-wait-bad", "endpoint-wake", "endpoint-wake-bad", "endpoint-wake-cancel-bad", "endpoint-owner", "endpoint-owner-bad", "endpoint-wake-shutdown-bad")
+            external_abi = external_abi or os.environ.get("ZERO_PRODUCTION_ROOT_BUNDLE_FIXTURE") in ("common-register-bad", "thread-lifecycle-pointer-bad", "memory-object-validation-bad", "user-fault", "user-fault-bad", "cap-quota-move-close-bad", "thread-lifecycle-request-bad", "memory-object", "memory-object-bad", "cap-transfer", "cap-transfer-bad", "thread-lifecycle", "thread-lifecycle-bad", "cap-quota-move", "cap-quota-move-bad")
+            external_abi = external_abi or os.environ.get("ZERO_PRODUCTION_ROOT_BUNDLE_FIXTURE") in ("futex-argument-width-bad", "futex-token-rights-bad")
+            external_abi = external_abi or os.environ.get("ZERO_PRODUCTION_ROOT_BUNDLE_FIXTURE") in ("user-copy", "user-copy-bad", "common-unallocated-bad")
+            external_abi = external_abi or os.environ.get("ZERO_PRODUCTION_ROOT_BUNDLE_FIXTURE") in ("bundle-tail", "bundle-tail-bad", "bundle-tail-launch", "bundle-tail-launch-bad")
+            external_abi = external_abi or os.environ.get("ZERO_PRODUCTION_ROOT_BUNDLE_FIXTURE") in ("supervisor-launch", "supervisor-launch-bad", "supervisor-launch-domain-bad")
+            expected_fields = ({"main_source": "process-exit", "main_status_state": "known",
+                                "main_status": "000000000000002a", "primary_state": "present",
+                                "primary_reason": "normal", "primary_status_state": "known",
+                                "primary_status": "000000000000002a"} if nonmain else
+                               {"main_source": "thread-exit", "main_status_state": "not-applicable",
+                                "primary_state": "absent"})
+            external_abi = external_abi or os.environ.get("ZERO_PRODUCTION_ROOT_BUNDLE_FIXTURE") in (
+                "endpoint-owner-exit", "endpoint-owner-exit-bad")
+            external_abi = external_abi or os.environ.get("ZERO_PRODUCTION_ROOT_BUNDLE_FIXTURE") in ("cap-transfer-use-bad", "cap-transfer-content-bad", "cap-quota-target-bad", "process-inspect-copyout-bad", "process-inspect-rx-copyout-bad", "user-sealed-write-bad", "user-seal-protect-bad", "user-nx-stack-bad", "user-self-unmap-bad", "user-self-protect-stack-bad")
+            if external_abi:
+                expected_fields = {"main_source": "process-exit", "main_status_state": "known"}
+            if not isinstance(envelope, dict) or not isinstance(fields, dict) \
+                    or (envelope.get("kind"), envelope.get("reason")) != ("termination", "root-main-thread-exit") \
+                    or any(fields.get(key) != value for key, value in expected_fields.items()):
+                raise RuntimeError("root main terminal facts mismatch")
+            # 外置 ABI case 的 status 预期由 host profile 消费；这里只验完成类别，不把任意失败当红证人。
+            # 只验证收到的最小事实，不声称全机停止或业务PASS。
+            _quit_and_wait(process, qmp, qmp_journal, attempt, attempt_journal_path)
+            (run_dir / "runner-terminal.txt").write_text(
+                "qemu_status=0\nexit_reason=root-main-thread-exit\nrunner_exit_status=0\n", encoding="ascii")
+            status = 0
+            return status
+        _validate_completion(completion, profile)
         if expected_outcome not in ("pass", "com2-mismatch", "qmp-unknown"):
             raise RuntimeError("production failure expectation observed acceptance completion")
-        required = ("catalog", "com2", "com2-ready", "com2-service")
-        if _count_text(ring_text, MARKERS["ready"]) != 1 \
-                or _count_text(ring_text, MARKERS["lifecycle"]) != 1:
-            raise RuntimeError("production completion lacks exact final assertions")
-        if any(_count_text(ring_text, MARKERS[key]) != expected_devices for key in required):
-            raise RuntimeError("production EFI device marker mismatch")
-        if _count_text(ring_text, "zero: unauthorized child debug marker") != 0:
-            raise RuntimeError("production EFI unauthorized child marker appeared")
+
         if expected_outcome == "com2-mismatch":
             try:
                 _validate_com2(com2.read_bytes(), profile)
@@ -739,8 +1043,6 @@ def run(
                 raise RuntimeError("production COM2 mismatch expectation unexpectedly matched")
         else:
             _validate_com2(com2.read_bytes(), profile)
-        if dmar:
-            _validate_vtd_messages(completion, deny_all)
         if expected_outcome == "qmp-unknown":
             try:
                 quit_qemu(
@@ -767,7 +1069,7 @@ def run(
         _quit_and_wait(process, qmp, qmp_journal, attempt,
                        attempt_journal_path)
         (run_dir / "runner-terminal.txt").write_text(
-            f"qemu_status=0\nexit_reason={'expected-com2-mismatch' if expected_outcome == 'com2-mismatch' else 'production-acceptance'}\n"
+            f"qemu_status=0\nexit_reason={'expected-com2-mismatch' if expected_outcome == 'com2-mismatch' else 'root-main-thread-exit'}\n"
             "runner_exit_status=0\n",
             encoding="ascii")
         status = 0

@@ -1,6 +1,6 @@
 #include <kernel/kobject.h>
 
-static bool kobject_host_retire(kobject_t *object) {
+bool kobject_host_retire(kobject_t *object) {
 	object->release(object);
 	return true;
 }

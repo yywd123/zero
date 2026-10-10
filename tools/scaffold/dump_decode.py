@@ -18,11 +18,12 @@ class DumpDecodeError(ValueError):
 
 ENVELOPE_BEGIN = "zero.dump.envelope.v1 begin "
 ENVELOPE_END = "zero.dump.envelope.v1 end"
-SECTION_BEGIN = re.compile(r"^(zero\.dump\.[a-z]+\.v1) begin(?: (.*))?$")
-SECTION_END = re.compile(r"^(zero\.dump\.[a-z]+\.v1) end(?: (.*))?$")
+SECTION_BEGIN = re.compile(r"^(zero\.dump\.(?:[a-z]+\.v1|root-terminal\.experimental)) begin(?: (.*))?$")
+SECTION_END = re.compile(r"^(zero\.dump\.(?:[a-z]+\.v1|root-terminal\.experimental)) end(?: (.*))?$")
 
 TERMINAL_CLASSIFICATIONS = {
-    "completion": {"test-pass", "test-fail", "production-acceptance"},
+    "termination": {"root-main-thread-exit"},
+    "completion": {"test-pass", "test-fail"},
     "fatal": {"panic", "kernel-exception", "ist"},
     "diagnostic": {"nmi-snapshot"},
 }
@@ -67,7 +68,13 @@ def _validate_envelope(fields: dict[str, str]) -> tuple[str, str]:
     reason = fields.get("reason")
     if kind not in TERMINAL_CLASSIFICATIONS or reason not in TERMINAL_CLASSIFICATIONS[kind]:
         raise DumpDecodeError("terminal envelope has missing, unknown, or mismatched kind/reason")
-    if kind in ("completion", "fatal"):
+    if kind == "termination":
+        if set(fields) != {"kind", "reason", "trigger", "build_id"} \
+                or fields["trigger"] != "guest" \
+                or (fields["build_id"] != "unknown" and re.fullmatch(
+                    r"(?:[0-9a-f]{2}){1,64}", fields["build_id"]) is None):
+            raise DumpDecodeError("root terminal envelope fields are not canonical")
+    elif kind in ("completion", "fatal"):
         if fields.get("trigger") != "guest" or "entry" in fields or "origin" in fields:
             raise DumpDecodeError(
                 f"{kind} terminal envelope requires trigger=guest without diagnostic fields"
@@ -92,6 +99,18 @@ def decode_dump(data: bytes) -> dict[str, object]:
 
     envelope_fields = _scalar_fields(begins[0][len(ENVELOPE_BEGIN):].split())
     kind, reason = _validate_envelope(envelope_fields)
+    if kind == "termination":
+        # 仅新kind校验原始物理行；splitlines会吞掉VT等非法分隔符。
+        raw_lines = [_strip_prefix(line.removesuffix("\r"))
+                     for line in data.decode("ascii", errors="replace").split("\n")]
+        raw_begin = next((i for i, line in enumerate(raw_lines)
+                          if line == begins[0]), None)
+        raw_end = next((i for i, line in enumerate(raw_lines)
+                        if line == ENVELOPE_END), None)
+        if raw_begin is None or raw_end is None or any(
+                re.fullmatch(r"[!-~]+(?: [!-~]+)*", line) is None
+                for line in raw_lines[raw_begin:raw_end + 1]):
+            raise DumpDecodeError("root terminal requires canonical ASCII spaces")
     sections: list[dict[str, object]] = []
     envelope_records: list[str] = []
     active: dict[str, object] | None = None
@@ -112,6 +131,8 @@ def decode_dump(data: bytes) -> dict[str, object]:
             continue
         match = SECTION_BEGIN.match(line)
         if match:
+            if match.group(1) == "zero.dump.production.v1":
+                raise DumpDecodeError("deleted production primary section is not supported")
             if active is not None:
                 raise DumpDecodeError("nested terminal dump sections are not valid")
             active = {
@@ -142,6 +163,8 @@ def decode_dump(data: bytes) -> dict[str, object]:
         raise DumpDecodeError("terminal dump section is missing its end marker")
     if not sections:
         raise DumpDecodeError("terminal envelope contains no sections")
+    if kind == "termination" and envelope_records:
+        raise DumpDecodeError("root terminal envelope contains undeclared records")
 
     for section in sections:
         try:

@@ -53,6 +53,152 @@ Host一旦持久化`diagnostic_intent`，本次attempt永久禁止PASS。随后�
 短期production自动验收使用独立acceptance artifact/profile，在精确ready transaction后由guest主动进入terminal completion。
 普通shipping production artifact不主动结束；长期由userspace observability/UART challenge-response验证exact artifact。
 
+## Root终态最小事实schema候选
+
+状态：`PROPOSED; MAINTAINER CONFIRMATION REQUIRED BEFORE IMPLEMENTATION`
+
+下一片只提交Kernel能够冻结的root main终止事实及独立stop结果，不提交业务判断，不实现Termination Report object。
+生命周期职责已确认；本节的字段、分类与同步consumer迁移尚未确认，下面均未实测，不替换上文当前实现事实。
+并发提交、IF=0直接fail-stop与债务边界由`concurrency.md`的root终态候选唯一拥有。
+输出只消费冻结scalar、固定Kernel metadata与本地stop result，不跟随可变对象，不先做普通cleanup以准备报告。
+
+### 当前producer与consumer，以及identity审计
+
+- `src/kernel/process/process.c:97-120/:516-541`仅在acceptance编译条件与NORMAL/0匹配时输出
+  `assertion=ready authority=committed status=pass`，否则root退出panic；不是中性退出事实。
+- `tools/scaffold/dump_schemas.py:131-150`严格要求这些字面量；`tools/scaffold/production_runner.py:260-284`又要求
+  `completion/production-acceptance`与`zero.dump.production.v1`。不能只改producer保留旧oracle。
+- 已查`../abi/lifecycle.md`第9节登记：原生/协议与线格式稳定基线均NONE，未登记root terminal稳定身份。
+  现有`.v1`名称不建立兼容承诺。候选中性section名为`zero.dump.root-terminal.experimental`，仅作复审标识；
+  下文给出唯一精确编码推荐；identity复用真实host绑定，不新增guest digest，不滚动`.v2`，不原地重解释旧production身份。
+
+### 最小事实与拒绝语义
+
+- Main事实只表述本boot Kernel创建的root main已经进入EXITED（语义标签`main-thread-exit`），不对外输出debug_id、
+  private identity、capability/handle、fault IP或address。Attempt/build/bundle关联沿用既有证据绑定，不从私有指针建立业务authority。
+- Bare `SYSCALL_THREAD_EXIT`不接收status（`src/kernel/syscall/syscall.c:335-347`），故main trigger的status不适用；
+  编码必须显式表达not-applicable而非零/成功；下文`main_status_state`给出待确认的精确推荐。
+  其他退出只从相应已冻结事实取得reason/status，不沿用可变flags或当前process默认值。
+- Process primary与main trigger是两种事实：若非main先NORMAL/status提交process退出，后续main因terminate请求进入EXITED，
+  primary仍是前者，main trigger仍是后者；不得把winner冒称main，也不得伪造LAST_THREAD。
+  候选分别表达primary是否存在、reason/status的适用性以及main trigger类别；下文给出单一字段集合，不能仅给含混的reason/status。
+- Stop事实独立保留availability、delivery failure、target/ACK与coverage是否可证明；不由`main-thread-exit`推导全机冻结。
+  `apic_fatal_stop_others()`仅有界停止CPU_DIAG_READY快照，ACK不足、delivery失败、stop不可用或started CPU coverage不明时，
+  消费者为ERROR/INCOMPLETE，不能给完整PASS。继续有界输出并停止本地，不无界等待，不在本轮重造stop协议。
+- 唯一terminal owner只尝试一次有界事实信封；sink failure仍继续停止。Required事实/信封缺失、重复、截断、未知identity、
+  reason/status适用性错配或stop证明不足均拒绝完整结果；不得从debug-exit、日志、无failure或旧acceptance字段补造PASS。
+- 本片不创建root自述报告object；`../roadmap/observability.md`的Termination Report buffer仍独立PROPOSED。
+  Host profile仅匹配预先声明的退出类别与适用status，不证明ready、authority、业务成功或reap/DMA/effect回收。
+  将来profile若要求root自述报告，缺失必须ERROR/INCOMPLETE；本片不能假装已经满足该报告义务。
+
+### 唯一精确编码（CONFIRMED；本片已接线）
+
+推荐复用现`zero.dump.envelope.v1` begin/end、ASCII `key=value`词法、section begin/end及dump-wide UART预算。
+只新增一个root primary：`zero.dump.root-terminal.experimental`。Main、process primary和stop全部放在这唯一primary的一条scalar记录中；
+不另输出`zero.dump.stop.v1`，不重解释其旧“complete”语义，不增加第二primary、第二transport或顺序版本。
+`dump_decode.py:21-22`现regex只认`[a-z]+.v1`，因此须在同一parser中显式注册此实验section，而非假称现parser已能读它。
+保留envelope名称仅复用framing；对新`termination` kind采用下述封闭字段集合，其他kind沿原合同。
+
+以下是**示例，非执行结果**：bare main THREAD_EXIT、此刻process primary不存在、一个remote target已ACK，但started覆盖仍unknown。
+完整接收此例只证明main EXITED与这次stop观测；要求全机停止的profile为ERROR，不是业务FAIL/PASS。
+
+```text
+zero.dump.envelope.v1 begin kind=termination reason=root-main-thread-exit trigger=guest build_id=unknown
+zero.dump.boot.v1 status=unavailable source=none nonce=unavailable
+zero.dump.root-terminal.experimental begin
+main_state=exited main_source=thread-exit main_status_state=not-applicable primary_state=absent stop_available=0000000000000001 delivery_failed=0000000000000000 targets=0000000000000001 acknowledgements=0000000000000001 started_cpu_coverage=unknown stop_status=unknown
+zero.dump.root-terminal.experimental end
+zero.dump.envelope.v1 end
+```
+
+#### 字段、条件缺失与拒绝边界
+
+- Producer按例子顺序输出，字段以单个ASCII空格分隔，行尾LF（sink可转换CRLF）；consumer按字段名解析，不靠位置推语义。
+  字符串是下列封闭token，不接受引号、自由文本、重复/未知key或空值。所有整数统一为恰好16位小写hex、无`0x`；
+  status是实际`int64_t`的二补码bit pattern，不接收十进制、负号或缩短hex；不新增status转换协议。
+- Envelope字段**恰好**为`kind/reason/trigger/build_id`，前三者固定为例中值；build_id沿
+  `src/kernel/debug/meta.c:kmeta_get_gnu_build_id()`，available为GNU note原始bytes的小写hex，长度1..64 bytes；
+  无效、不可用或超此有界上限时为`unknown`，不是零值。它不是boot nonce，也不是host输入artifact identity。
+- Boot记录恰好一条，复用`zero.dump.boot.v1`现字段/校验（`dump_schemas.py:115-128`）：
+  available时source=`rdseed|rdrand`、nonce=32位小写hex；unavailable时source=`none`、nonce=`unavailable`。
+  不增设guest attempt ID；host attempt、artifact、source/contract内容identity沿现Scaffold receipt绑定。
+- Primary begin/end不带字段，内部恰好一条记录；required keys为例子全部keys。
+  `main_state`只能`exited`；`main_source`只能`thread-exit|process-exit|process-terminate|thread-terminate|user-fault|process-dying|address-space-unavailable|unknown`。
+  `main_status_state`只能`known|not-applicable|unknown`；仅known时**必须**再有`main_status`，否则**禁止**该key。
+  thread-exit/thread-terminate必须not-applicable；process-exit/process-terminate/user-fault允许known或unknown，只能known于实际冻结的typed输入；
+  process-dying/address-space-unavailable/unknown必须unknown。没有entry-return producer就不新增该token、不造normal/0。
+- `primary_state`只能`absent|present`。Absent时禁止`primary_reason/primary_status_state/primary_status`。
+  Present时required `primary_reason/primary_status_state`；reason只能`normal|terminated|user-fault|last-thread|construction`，
+  对应`include/zero/experimental/wait.h`的现有reason（不是第二套process事实）。normal/terminated/user-fault/construction
+  只在真实immutable primary输入存在时known，否则unknown；last-thread必须unknown，默认status不构成来源证明。
+  `primary_status_state`此片只允许known或unknown，仅known时required `primary_status`，unknown时禁止该key。
+  Main来源不反推primary；secondary flags不读、不披露。非main抢process winner不抢main latch；其他fatal抢terminal owner可能没有本信封。
+- `stop_available/delivery_failed`只能16位hex的0或1；`targets/acknowledgements`为零扩展uint32，ACK不得大于targets。
+  unavailable时targets/ACK/delivery_failed必须零（表示未attempt，不表示delivery成功）；delivery_failed=0只表示未观测到现ICR失败。
+  `started_cpu_coverage`只能`proven|unknown|incomplete`；proven须在现CPU-list/flags owner的只读观测中证明全部started CPU为local或此次target，
+  不能由计数相等、host `-smp`或capture导出推断。现APIC返回值没有该证明，接线未能证明即unknown，不新建stop/freeze协议。
+- `stop_status`只能`complete|incomplete|unknown`，按优先级唯一派生：不可用、delivery failed、ACK不足或coverage=incomplete → incomplete；
+  其余coverage=unknown → unknown；仅available、无delivery failure、ACK=targets且coverage=proven → complete。
+  单CPU targets=ACK=0仅在同样的availability/coverage前提成立时complete；不能沿旧0==0推论。
+- 缺required字段/boot/primary/end、重复信封/section、未知schema identity、unknown key/token、非canonical scalar、
+  status适用性错配或stop矛盾均拒绝完整事实（ERROR）；截断可保留诊断，不补造缺项。显式unknown/absent不是parser拒绝，
+  但不能匹配需要对应原因/status/identity的profile。Known stop不足为INCOMPLETE，coverage unknown且要求全机stop为ERROR。
+  完整事实与全机stop证明是分开的；缺报告不变成业务FAIL，收到报告也不自动变成业务PASS。
+
+#### 整个envelope的最小披露与identity
+
+此候选只允许例中envelope、boot与唯一root primary；不输出`version/build_triple/image_base`、capture/cpus/stack/ring/sidecar/messages、
+地址、fault IP/vector、private identity、capability/handle、secondary flags、自由文本或其他optional section。
+现`terminal_dump.c:192-210`自动meta/image_base与boot输出须对root分类显式收窄；APIC内部capture-before-ACK仍执行，内部capture不授权导出。
+过滤由现terminal transport/schema owner执行，未有可证明披露授权就保持这个固定最小集合，不新增profile数据库、report object或builder框架。
+增加诊断section属于未来单独确认，不在本片留宽泛optional口子；parser须在**原始transport无ring**时接受本合同。
+
+当前源码没有guest terminal contract-digest producer，`kmeta_get_version_id()`仅`dev`，不能当内容identity；不造一套wire hash协议。
+Schema token识别实验合同类别；精确快照依赖现host retained serial、source/artifact/receipt内容绑定，producer/parser随同一source快照整体迁移。
+未知schema拒绝；host source/artifact identity缺失或错配拒绝其exact-snapshot声明，不把固定schema token说成content digest或guest自证。
+Guest nonce unavailable只支持收到的事实，不能证明独立boot incarnation/抗重放；guest build_id unknown不能证明guest自报exact build。
+Host artifact绑定仅声明本attempt使用该输入，不替代guest执行身份。Profile要求这些身份时unknown为ERROR，不能通过host值回填guest字段。
+
+### 本片实现与验证边界
+
+唯一main由`root_main_start()`在同一`sched_lock`域arm并于首次READY提交；
+`thread_mark_exited_unlocked()`在普通wait/accounting/close/reap之前进入root短路。
+本入口冻结main与process immutable primary，保留IF=0并按ranked锁释放入口锁；
+随后只将scalar副本交给现唯一terminal owner和有界NMI stop attempt。
+外层callback债务不unwind；不是thread walker、drain或DMA/effect回收。
+
+`root-main-terminal-facts`与其SMP变体只验证新终态事实；userspace fixture经public
+thread create/start/inspect确认另一线程仍RUNNABLE/RUNNING，再执行bare `SYSCALL_THREAD_EXIT`。
+它不依赖Kernel日志作为ABI oracle。现APIC未提供started CPU覆盖证明，producer固定报告
+`started_cpu_coverage=unknown`；需要全机停止的旧acceptance profile必须ERROR，不能从0==0升级PASS。
+Root自述memory_object、业务ready/authority/PASS、DMA终止与其他未实现项不在本片。
+Dirty工作树证据不是clean milestone；fresh独立review仍为交付前置。
+
+### 同步迁移范围（本片；不做全仓文档收口）
+
+删除Kernel hardcoded ready/authority/pass、旧production-acceptance输出及其parser/oracle；producer、`terminal_dump.c`分类、
+`dump_decode.py`/`dump_schemas.py`、capture、production runner、release、repository checker、profile/Gate与相应单测同步迁移。
+不保留双格式、旧缓存或compatibility分派。Kernel/architecture integration的内部`zero.dump.test.v1` completion不在本片变更范围。
+建议同时取消`ZERO_PRODUCTION_ACCEPTANCE_COMPLETION`所选择的Kernel acceptance build personality，让同一KernelArtifact由host profile
+匹配中性退出事实；root是否继续运行或退出由外部root内容决定，不新增Kernel runtime test_mode。
+Device fixture/payload等其他已隔离测试边界不借此合并。以下真实入口须作为一次producer/parser Gate迁移，不做全仓文档收口前置：
+
+- Kernel producer/分类：`src/kernel/process/process.c:production_acceptance_complete/process_begin_exit_info_deferred`、
+  `src/arch/x86_64/kernel/terminal_dump.c`、`include/arch/x86_64/kernel/terminal_dump.h`；binding/actual EXITED接线在
+  `src/kernel/production_init.c`、`src/arch/x86_64/kernel/sched.c`及typed syscall/fault调用者。
+- Strict parser/primary validation：`tools/scaffold/dump_decode.py`、`tools/scaffold/dump_schemas.py`；
+  receipt/classification消费者：`tools/scaffold/capture.py`、`tools/scaffold/production_runner.py`、`tools/scaffold/release.py`。
+  `tools/scaffold/checkers.py:_ap_fatal_entry`仍要求旧kind/production decoder，必须同步替换而非旁路Gate。
+- Build/profile：`mk/kernel.mk`取消Kernel `ZERO_PRODUCTION_ACCEPTANCE_COMPLETION`分支，`mk/bundle-config.mk`与
+  `user/init/production_init.c`保留外部root内容选择退出/常驻的职责；`scaffold.toml`迁移terminal predicates与expected outcome。
+  `tools/scaffold/config.py/conditions.py`按现typed通用配置/condition入口接线，不新增第二parser。
+- 现有回归消费者：`tools/scaffold/tests/test_dump_decode.py`、`test_capture.py`、`test_production_runner.py`、
+  `test_config.py`、`test_conditions.py`、`test_qemu_process.py`、`test_release.py`；以及现terminal相关profile/Gate文档。
+  实现时删除这些owner的旧production输出/parser/缓存引用；非root fatal/diagnostic/internal test仍由同一parser处理。
+
+唯一待维护者确认项：上面的精确wire例子、条件字段/最小披露及配对迁移作为一个实验合同整体接受。
+确认后直接建立testing owner的红证人并实现最小片，fresh-context review实际diff后做定向验证；不再以无限文档复审替代红证人。
+
 ## Structured Record
 
 第一阶段增加全局early-BSP sidecar；后续迁移为early-BSP ring加per-CPU rings。Record使用固定slot，不使用variable-length
@@ -341,7 +487,8 @@ Silent-boot diagnostics已达到支持内核主线开发的稳定边界，不再
 - Dump优先级以terminal ownership及CPU capture/ACK证明先于sidecar/message/ring；完整ring不得提前到CPU证明之前。
 - 在sidecar/message/ring前增加outstanding mandatory-audit摘要，至少携带未持久化sequence/range/chain、collector ACK边界和
   complete/truncated状态；预算不足可省略具体audit record，但不能冒充全部已持久化。
-- 现有raw register/address输出须映射到启动时认证的披露profile；production-minimal优先image-relative位置，禁止字段不能因fatal绕过。
+- 现有raw register/address输出须映射到启动时来源明确、权限有界的披露profile；不要求外部认证，bundle自述不能扩大披露authority。
+  production-minimal优先image-relative位置，禁止字段不能因fatal绕过。
 - Guest PASS只在host于durable intent前已完整收到并验证receipt-bound completion时成立；未观测的内部commit先后不作推断。
 - Attempt receipt分别保留host intent/QMP outcome、guest evidence、transport和parser verdict；required schema未知、section截断或
   ownership unproven稳定降级，unknown optional只限制对应附加声明。Guest end marker在transport耗尽时允许缺失，由host receipt表达。

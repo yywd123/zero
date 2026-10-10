@@ -10,6 +10,14 @@ backend已经落地。普通suite仍有少量x86-64 observation/transport直接�
 
 ## 适用范围
 
+当前外置迁移首片为 `process.process_wait`：`user/integration/root_bundle/process_wait.c`
+只消费 public construction/wait/clock/execution ABI，原 NASM 的 EAGAIN、deadline
+ETIMEDOUT、pre-cancel ECANCELED、terminate73、reason/status、重复identity断言迁入 C。
+`root-process-wait` 与 `root-process-wait-bad` 在同一 EFI 上换 bundle；坏例只把 status
+期望73改74并以 PROCESS_EXIT(107)失败。host 检查 typed main status，不读 private panic。
+旧公共消费者分支已退役；inert/dead inspect、wait-operation 与其他内部事务仍有独立价值而保留。
+该受限切片不证明现有 kernel integration dispatcher 已整体退出 Kernel closure。
+
 使用本模板的测试必须执行 production kernel transaction、真实 syscall/entry 路径或真实跨 CPU
 publication/teardown 路径。纯 parser、overflow、状态 helper 和不需要 guest/target 环境的 transaction
 测试优先留在 host unit 层。
@@ -70,15 +78,14 @@ include/integration/
 复制第二份测试表或把模块逻辑重新放回架构入口。`check-integration-layout`只保护architecture目录边界；
 suite ownership仍需source review和catalog检查共同保证。
 
-`src/integration/user/`中的文件属于userspace executable composition，不得进入kernel `C_SRCS`；它们通过
-独立USER build规则链接`user/runtime/`、`user/service/`和`src/service/`组件。kernel integration、arch
+`user/integration/`中的文件属于userspace executable composition，不得进入kernel `C_SRCS`；它们通过
+独立USER build规则链接`user/runtime/`和`user/service/`组件。kernel integration、arch
 integration和userspace guest必须由正向source groups分别拥有，禁止先递归收进production再按路径排除。
 
-KARCH-012进一步要求target userspace test dispatcher、fixture和被测外部component作为integration-mode Root Bundle member，经固定首验证器、
-verified launch和正常userspace loader路径运行。它们的内容、profile和member identity不得成为Kernel source/include/generated/config/link输入；
+KARCH-012要求target userspace test dispatcher、fixture和被测外部component由指定bundle的root通过普通public Kernel ABI运行，
+不要求固定首验证器、认证链或专用verified launch。它们的内容、profile和member identity不得成为Kernel source/include/generated/config/link输入；
 当前embedded integration supervisor和runtime manifest/payload链路在实现迁移前继续作为已登记过渡事实，不能静默改名。
-认证root policy与userspace verifier负责拒绝不适用于当前mode的member和能力计划；Kernel不读取test role，也不为test dispatcher建立另一套launch
-入口，而是对全部后继component执行相同的typed authorization验证与消费顺序。
+成员选择与包适用性由root或消费方负责；Kernel不读取test role，不为test dispatcher建立另一套特权入口。
 
 ## 分层契约
 
@@ -112,32 +119,14 @@ architecture依赖，新增代码不得无理由扩大。边界分为：
 - Typed completion与Kernel internal dump可以被host从同一物理transport捕获，但必须由独立schema owner、semantic-result owner、parser
   condition和verdict owner消费；停止CPU、terminal仲裁和sink写入仍由KARCH-010唯一terminal owner负责，复用基础`key=value`词法不建立
   schema或authority共享。
-- 只有durable diagnostic intent前已完整接收、绑定同一boot/root-policy、attempt、immutable launch-commit identity和exact Process incarnation并验证
-  canonical completion commit proof的completion可以形成PASS；该proof表明Kernel已验证并消费publication authority，host不取得authority。Intent后取得、仅由dump引用或
-  接收顺序无法证明的completion永久tainted，最多形成`INCOMPLETE/ERROR`。
-- KARCH-012 launch case必须包含有效runtime fact配错member/package revision、capability plan、terminal policy或delegation issuer/revision的negative
-  oracle；attempt覆盖同identity异请求、容量不足确定未开始、detail/tombstone/ACK/expiry的窗口内外replay和retirement，completion覆盖
-  publication/death/deadline与唯一结果选择竞态。
-- Case还必须覆盖authorization跨attempt、terminal/retry contract错配、participant reservation扩大，以及mode混淆、sealed candidate mutation、member
-  substitution、错配descriptor/首验证器、production test-member和未授权plan；这些只能产生pre-launch rejection，不得发布canonical target、launch
-  commit或completion PASS。有效reservation但source record未授权retry contract也必须拒绝。External component mutation必须保持Kernel closure/artifact不变。
-- Launch result parser按stage验证`candidate-only | untrusted selector/digest | canonical member/component`；不得在envelope前接受canonical member，
-  也不得把未验证selector提升为canonical identity。
-- Parser/oracle覆盖candidate/envelope validation、member/policy rejection、image construct/seal、authorization issuance、atomic consume/first-thread launch
-  commit和target running；attempt outcome `definitely-not-issued | issuance-unknown | definitely-not-consumed | atomic-commit-unknown | launch-committed`
-  不可改写。Completion和Process lifecycle各自提交独立terminal，attempt projection只关联immutable引用。
-- Atomic launch commit区分sealed pre-state、无authority staged reservations、plan delta和post-state，冻结全部入口并证明
-  `post = authorized base union exact plan`；completion authority必须显式枚举，唯一commit消费MOVE、激活entry、提交thread/identity，并预装故障域外
-  completion canonical record/query和Process-bound one-shot publication authority；两者都绑定同一boot/root-policy、attempt、launch-commit identity和
-  exact Process incarnation。任一步失败不得出现partial plan/runnable thread、MOVE source消费或direct effect；Process death或transport loss后仍可query。
-- Commit unknown case只接受`definitely-not-committed`，或`committed + exact Process fenced/terminated`；后者默认`INCOMPLETE_NO_RETRY`，只有预声明retry
-  effect set全部participant经query证明contained/quiesced时可重试。仅“已查询”或timeout不能推导未提交。Initial plan case覆盖entry/bytes上限、source authority/incarnation或封闭bootstrap类别、object/type、rights、scope/range、
-  target Process、transfer/delegate flags、expiry/generation、revoke lineage、quota/accounting、unknown/overlap entry及拒绝`CAP_ALL`/global install。
-- 首验证器、`init`/`system_manager`、system和ordinary process矩阵必须证明使用同一Kernel机制且名称/PID/类别不产生authority；后续capability只允许
-  attenuated derive/move、正式service session或独立typed Kernel transaction。Capability与mapping/IRQ/DMA/device effect分别结算；`init`死亡只产生
-  Process terminal，只有预授权独立fail-stop transaction可以提交KARCH-010 system terminal。
-- Launch committed后默认`INCOMPLETE_NO_RETRY`。Retry case只对authorization预声明并收费的封闭participant set成立，覆盖预装额外capability/effect、
-  concurrent install、multi-hop derive/move、service transfer、child launch、claim/DMA、participant超限和detach/adopt；全部participant未证明quiesced时禁止重试。
+- Completion按自身public contract绑定真实run/source/target，只有完整有效结果可以形成PASS；不得从dump引用、退出或缺失错误补造成功。
+  精确字段由对应结果owner拥有，不预建旧的authorization issuance、launch-commit proof或retry effect-set协议。
+- Root启动case覆盖索引缺失/截断/溢出、source越界或替换、entry/保护/页级重叠、保留区间、预算和authority扩大；
+  失败不得出现可运行partial root或embedded fallback。External root/member mutation须保持Kernel closure/artifact不变。
+- 同一Kernel运行不同布局的root；main thread终止触发唯一全局terminal，非main线程单独退出不触发。
+  异常退出、显式process退出、活跃后代、报告缺失/损坏与输出失败须有反例；报告格式先由真实退出实验确定。
+- 后续程序复用ordinary public ABI及其capability、construction、mapping与effect测试。未知提交结果、timeout或process死亡
+  不能证明未启动或effect已回收，也不能据此盲目重放。
 - 当前runner只实现`min_cpus` topology skip并打印原因。新增非拓扑backend capability前，必须先扩展case/result
   contract以携带显式skip reason；backend不得静默删除case或把不适用计为PASS。
 

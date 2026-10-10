@@ -13,9 +13,9 @@
 ### 长期Driver Authority边界
 
 - 任何driver image、provider或profile均是外部数据；文件来源、ESP路径或manifest存在本身不授予执行权或设备权。
-- `device_manager`是每个受权管理域中的userspace driver-orchestrator role：读取graph projection、选择候选，并消费“首验证器完成验证后请求、
-  由kernel签发且绑定精确driver bytes/identity/capability plan”的已验证启动授权，随后创建INERT child、申请claim、验证READY并发布service。它不解释签名、
-  key epoch或依赖真实性，不要求全系统只有一个固定process，kernel graph也不依赖其存活。
+- `device_manager`是每个受权管理域中的userspace driver-orchestrator role：读取graph projection、按本系统policy选择候选，
+  通过普通construction/capability机制创建INERT child、申请claim、验证READY并发布service。成员验证由userspace自行组织，
+  不要求首验证器或专用启动授权，不要求全系统只有一个固定process，kernel graph也不依赖其存活。
 - manager只有不可转授的manager authority；kernel将manager authority、operational-graph source/entity incarnation、精确有界
   resource/relation dependency或owner-issued validation token、resource bounds和claim/effect incarnation一并验证后才创建具体
   device authority。Userspace profile只能缩减请求，不能铸造authority；driver不能直接以普通用户态请求
@@ -825,11 +825,10 @@ driver death / revoke / remove / reset
 
 ## 驱动验证边界
 
-- Driver包、manifest、签名域、世代、依赖和profile由首验证器建立的统一用户态验证路径解释；`device_manager`只根据设备事实选择
-  候选，并消费绑定精确驱动字节、组件身份和能力计划的已验证启动授权。
-- 设备描述、驱动匹配、签名有效或claim成功都不直接授予进程执行权。内核仍独立验证已验证启动授权、目标实例、声明/资源授权、
-  权限、配额和KARCH-006硬件作用提交。
-- 引导执行闭包不因首个设备或storage consumer需要驱动而扩张到完整driver依赖图；这些组件在首验证器交接后启动。
+- Driver包、manifest、签名域、世代、依赖和profile由本系统userspace policy解释；是否要求成员认证由root决定。
+- 设备描述、驱动匹配、签名有效或claim成功都不直接授予进程执行权。内核仍独立验证construction authority、目标实例、声明/资源授权、
+  权限、配额和KARCH-006硬件作用提交，不要求专用verified launch链。
+- Kernel构建闭包不因首个设备或storage consumer需要驱动而包含root或driver依赖图；这些组件由root自行组织。
 
 ## 声明与驱动生命周期
 

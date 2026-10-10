@@ -36,10 +36,9 @@ observability         事件、日志、receipt和诊断数据收集
 ordinary application  普通用户程序
 ```
 
-`module_manager`负责从内核签发的已验证启动授权中选择system component，并在验证器给出的dependency/configuration result上编排版本、启用与
-恢复策略，而不是通用应用包管理。首验证器只验证并请求授权，不自行签发。
-Signature、key domain、generation floor及candidate真实性由受权验证器解释；manager不得成为第二信任根。其内部可以包含负责staging、
-current/previous generation、atomic activation和rollback policy的`ver_controller`，但anti-rollback事实仍来自认证policy owner。
+`module_manager`按root选择的userspace policy编排system component、依赖、启用与恢复，而不是通用应用包管理。
+若该系统要求Signature、key domain、generation floor及candidate真实性，其解释属于该系统指定的userspace policy owner；
+Kernel不要求验证器或专用启动授权。可选`ver_controller`负责staging、atomic activation和rollback policy，但不能自报硬件authority。
 `module_manager`不直接持有hardware authority，driver匹配和claim仍由`device_manager`完成。
 
 `observability service`负责日志、事件、receipt、metrics和crash evidence收集，不决定restart、不持有driver authority，也不能
@@ -49,7 +48,7 @@ current/previous generation、atomic activation和rollback policy的`ver_control
 故障隔离需求前，可以先作为受限模块或普通service实现，不预先扩大manager数量。普通应用包不自动进入system module namespace，
 除非被明确纳入system component policy。
 
-`firmware_service`是独立受root policy认证的system component，不并入`device_manager`。完整uACPI/AML、
+`firmware_service`是由root或其委托服务启动的独立system component，不并入`device_manager`。完整uACPI/AML、
 namespace、GPE/Notify worker和firmware语义事件在该服务运行；kernel只提供immutable table snapshots、
 boot-critical typed facts、scoped OpRegion broker、SCI/interrupt-event和最终power transition authority。
 Firmware service可以提出device graph attachment、relation和resource candidate，但不能自报裸physical、PIO、
@@ -124,19 +123,12 @@ Call completion、driver/provider restart和service-local cleanup；不得用无
 
 Production与测试均把`init`/`system_manager`、Registry、
 Supervisor、driver/provider和test dispatcher作为Root Bundle中的userspace component；它们不得embedded进Kernel或反向成为Kernel build/link输入。
-Root Bundle只统一封装、transport和首验证器后launch路径，不统一production/test authority或artifact identity。
-首验证器固定映像可以包含由已认证launch description精确绑定的small、typed、bounded bootstrap loader surface；普通loader、Registry、
-Supervisor、manager、driver或provider不得进入首映像。启动顺序为：验证member后由该固定surface构造并seal首批最终映像，验证器再请求绑定
-source member/最终映像的Kernel授权，最后授权consumer向精确target
-process消费授权。普通后继loader必须先取得自身authorization，不能参与首次自举；固定surface不解释dependency、mode、capability或service policy。
-首验证器与该surface可以同进程或由外层固定描述拆分，拆分进程也必须由该description预先授权。
-
-首个可执行映像只包含首验证器及其固定launch surface，不得链接Registry、loader/supervisor、firmware/device manager、driver或storage
-provider代码。首验证器完成candidate verification并取得已验证启动授权后，后继system component可以按故障域和部署需求暂时合并为一个
-普通userspace process，但每项code range仍须来自授权绑定的sealed executable image，协议和capability边界不因合并而消失：
+Root Bundle统一基本索引和transport，不统一production/test authority或artifact identity。Kernel只安全启动指定root；
+root内部可以包含loader、Registry或Supervisor，也可以将其拆为后继普通进程，不要求固定首验证器或成员认证。
+首映像组成属于userspace选择，不能进入Kernel build/link闭包；映射、capability和硬件安全边界不因进程合并而消失：
 
 ```text
-post-verification system process
+root-selected system process
     supervisor
     loader/spawn manager
     service registry
@@ -144,8 +136,8 @@ post-verification system process
 ```
 
 该合并不属于kernel引导执行闭包。协议和capability边界仍按独立服务设计，稳定后可以拆成多个process，而不修改内核ABI。
-`system_manager`只在已验证dependency result上决定service启动顺序、restart和degraded mode；`device_manager`负责选择已验证driver、匹配、
-claim编排和READY，不负责签名解释或普通service策略。
+`system_manager`按本系统dependency policy决定service启动顺序、restart和degraded mode；`device_manager`负责driver选择、匹配、
+claim编排和READY，具体成员验证是可选userspace policy，不是Kernel启动前置。
 
 debug manager 只在 debug boot mode 启动并单独接收 `DEBUG_ROOT`。observability service 可以独立启动；其死亡不得阻塞 kernel logging。
 
@@ -154,17 +146,13 @@ debug manager 只在 debug boot mode 启动并单独接收 `DEBUG_ROOT`。observ
 ```text
 kernel initializes CPU/memory/interrupt and activates VT-d deny-all
     -> starts scheduler only after isolation foundation is ready
-    -> constructs first-verifier process from fixed launch description
-    -> installs enumerated minimal verifier capabilities and sealed candidate views
-    -> starts first-verifier thread
+    -> validates bounded root index, mappings and actual initial authority
+    -> constructs selected root process and initial main thread
+    -> exposes immutable bundle source to root
 
-first verifier
-    -> validates candidate envelope/member/signature/key domain/generation/dependency/configuration
-    -> requests kernel-issued verified launch authorizations
-    -> starts authorized system_manager/loader path
-
-authorized system_manager
-    -> starts registry module/service from verified authorization
+root-selected system_manager (one possible userspace organization)
+    -> optionally validates members according to its own policy
+    -> starts registry module/service through ordinary construction capabilities
     -> starts firmware_service with immutable firmware snapshots and attenuated controller authority
     -> waits for required reconciliation-domain snapshot/barrier and boot-critical reconciliation
     -> starts device_manager
@@ -176,14 +164,14 @@ authorized system_manager
     -> starts ordinary services/applications
 ```
 
-- Manager只在verifier-authenticated candidate集合及已验证dependency/configuration result上执行选择、启动顺序和恢复策略，不解析raw
-  member dependency、profile或configuration字段。Dependency readiness使用显式session capability和ready event，不使用fixed sleep。
-- 首验证器只获得boot root policy明确派生的、逐项可审计的bootstrap capabilities；不定义可携带任意创建/硬件权力的
-  general-purpose root domain，也不会因为普通 boot 自动获得`DEBUG_ROOT`。
+- Manager负责userspace candidate、dependency/configuration解释及选择、启动顺序和恢复策略；Kernel不解释这些policy。
+  Dependency readiness使用显式session capability和ready event，不使用fixed sleep。
+- 初始root只获得本次启动实际可授予、逐项可审计的bootstrap capabilities；bundle自述不创造任意硬件权力，
+  也不会因为普通boot或测试role自动获得`DEBUG_ROOT`。
 - bootstrap capabilities应尽早派生最小权限并关闭不再需要的临时entry；签名、manager identity或boot来源不能单独
   产生硬件authority。
-- 启动期与运行期candidate必须进入同一受权验证接口，再由manager消费已验证启动授权并进入claim路径；不得用ESP路径或boot来源绕过
-  package、driver或profile policy。
+- 启动期与运行期component通过普通capability与claim路径取得资源；ESP路径、boot来源或成员签名不能绕过Kernel安全约束。
+  package、driver和profile验证是否要求及如何组织，由本系统userspace policy决定。
 - observability service或UART driver死亡时，kernel继续写bounded ring；服务重启后通过sequence
   gap/overwrite信息恢复，不能要求kernel等待publisher。
 - ACPI runtime GPE在firmware worker、SCI exact ACK/drain、EC/controller dependencies和service death policy
@@ -267,8 +255,8 @@ namespace不可发现/不可连接，不改变kernel object或provider authority
 
 ```text
 read graph Catalog projection with operational-graph source identity/incarnation and snapshot anchor
-    -> select verifier-authenticated driver candidate and policy result
-    -> consume verified launch authorization bound to exact bytes/dependency/configuration result
+    -> select driver candidate according to userspace policy
+    -> prepare exact image and bounded construction capabilities
     -> build bounded claim request with exact dependencies or owner-issued validation token
     -> kernel validates graph source/entity/resource/relation incarnations and safety group
     -> create driver process and install typed resource authority
@@ -302,21 +290,17 @@ read graph Catalog projection with operational-graph source identity/incarnation
 
 ## 可信启动与管理
 
-- 首验证器解释component/driver信任策略并请求内核签发不可扩权启动授权；manager只在已验证candidate和dependency/configuration result上
-  处理版本选择、匹配、启动顺序、启用和恢复策略。
-- 首验证器负责丰富信任判断并请求内核签发不可扩权的已验证启动授权；`module_manager`负责选择已验证系统构件，`device_manager`
-  负责选择已验证驱动，二者不再各自成为签名/世代策略的独立准入根。
-- 首线程提交前的闭包只包含首验证器及其固定启动描述、根策略描述、候选只读视图和枚举能力。Registry、firmware/device manager、
-  普通服务、驱动和storage依赖均在交接后通过正式服务协议启动。
-- 根验证器/管理器自动恢复需要故障前委托给独立故障域的受限监督者。若init模块合并在一个进程且无外部恢复主体，根进程死亡后
-  自动恢复不受支持，系统进入安全不可用或终态。
+- Component/driver验证及dependency/configuration解释由root选择的userspace policy组织，Kernel不要求首验证器或专用授权链。
+- `module_manager`与`device_manager`按本系统policy选择构件与驱动，不得把验证结论当作硬件authority。
+- Kernel构建闭包不包含root或其任何服务代码；root内部组合自由，后继组件通过普通construction/capability机制启动。
+- 普通manager恢复需要故障前委托给独立故障域的受限监督者；初始root main thread终止则进入全局终态，不尝试替换root继续执行。
 - 管理器替换必须原子关闭旧管理租约和提交入口，再发布新实例；旧发布、会话、作用和未声明跨管理器存活的委托不能透明继承。
 
-Atomic launch commit对首验证器、`init`/`system_manager`、system
+Atomic launch commit对初始root、`init`/`system_manager`、system
 process和ordinary process使用同一Kernel机制；差异只来自逐项typed、bounded、attenuated initial capability plan，不来自名称、PID或隐式process类别。
 `init`不持有`CAP_ALL`或任意target install authority；后续capability只能通过正式derive/move、service session/broker或独立typed Kernel transaction
-取得。`init`死亡首先形成Process terminal并分别结算descendant/session/claim/effect；只有root policy预授权的独立fail-stop transaction才能提交
-KARCH-010 system terminal，不能由“根进程死亡”自动推导全部effect已结束。
+取得。普通process死亡形成Process terminal并分别结算descendant/session/claim/effect；初始root main thread终止触发
+KARCH-010 system terminal与有界事实报告，但停止CPU不能证明全部effect已结束。
 
 ## 驱动生命周期
 

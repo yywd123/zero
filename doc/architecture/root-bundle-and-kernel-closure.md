@@ -1,6 +1,6 @@
 # KARCH-012 Root Bundle与Kernel Production Closure
 状态：`CONFIRMED`
-上次语义基线：`b5ced33bca8e`
+上次语义基线：`db75f95`
 
 本文是Root Bundle与Kernel production closure的唯一精确高层owner。
 本文只规定职责、信任边界、identity、authority、launch提交和失败语义，不复制KARCH-007的完整启动模型。
@@ -14,14 +14,14 @@
 **外部component**是Kernel production closure之外的普通userspace、service、driver、provider、test dispatcher和第三方component。
 外部component可以与Kernel同仓、共同发布或共享工程设施，但不因此进入Kernel trust closure。
 
-**Root Bundle**是向启动链交付的sealed opaque candidate transport。
-它可以承载待验证component和数据，但不是authority、policy owner、member权限表或可信执行决定。
+**Root Bundle**是启动者为本次启动指定的有界输入，至少包含基本启动索引和root可执行映像。
+它可以承载其他component和数据，但不因内容自述成为authority或policy owner。
 
-**首验证器**是由外层authenticated root policy固定的第一个userspace verifier。
-它解释Root Bundle中的rich package policy、member policy和test policy，并请求后续受约束launch。
+**Root**是Kernel从指定bundle拉起的唯一初始userspace process，本文也称`init`。它不必承担验证器职责；
+其余内容、成员格式、依赖、签名验证和服务选择均由它自行处理。
 
-**Verified launch mechanism**是Kernel验证并原子提交目标执行和初始authority的small、typed、bounded机制。
-它不解释package依赖、service policy、test含义或business result。
+**Root启动交接**是Kernel验证有界启动描述、建立精确process/thread及初始authority、随后提交首次执行的机制。
+它不是包认证或后续component专用的verified launch authorization协议。
 
 ## Kernel Production Closure
 
@@ -45,73 +45,65 @@ Kernel production closure不是全仓source closure、完整system closure或dis
 
 ## Root Bundle边界
 
-Root Bundle只提供sealed opaque candidate及其有界transport，不提供可信member解释。
-Bundle内名称、路径、顺序、role、标签或自述权限不能选择首验证器、启动mode或initial authority。
-Root Bundle也不能声明自己已经通过验证，不能把其内容identity提升为runtime authority。
+任何人可以为同一Kernel自行打包bundle。Kernel不要求bundle经过签名、外层认证、首验证器或member准入验证；
+选择本次启动的bundle是启动输入选择，不是对其善意、完整系统功能或安全软件供应链的证明。
 
-Candidate在首验证器完成验证前不得被当作可信可执行member或可信policy来源。
-Seal只证明candidate在适用边界内保持所验证的不变性，不证明其内容安全、适用或有权执行。
-Transport成功只证明candidate被交付，不证明任何member被接受、launch提交或service可用。
+Kernel只读取启动root所需的small、typed、bounded基本信息，并映射该输入中被明确描述的root字节。
+Kernel不枚举、验证或启动其余成员，不解释依赖、role、test plan、member policy或服务拓扑。
+索引和映像均按不可信数据处理；长度、算术、范围、保护、entry、保留区间和资源预算必须独立验证。
 
-Root Bundle format identity、candidate content identity和其中component identity必须可区分。
+Seal只证明适用边界内的不可变性，不证明认证、安全或执行许可。Transport成功只证明输入已交付，
+不证明root已启动、member被接受或service可用。映射时必须使用已校验且不能被并发替换的同一source与extent。
+Root Bundle format identity、bundle content identity和其中component identity必须可区分。
 
-## 外层Root Policy与首验证器
+## Root与authority边界
 
-外层authenticated root policy固定本次启动的mode、首验证器identity和candidate applicability。
-Root Bundle不能自选verifier、覆盖mode、扩大applicability或为member授予authority。
-首验证器的执行资格来自外层root policy建立的受约束启动事实，不来自bundle membership。
+Kernel为本次boot建立唯一初始authority根，并把明确可授予且经过验证的有界authority安装给root。
+Root identity由实际创建的process/thread及本次boot绑定，不由`init`名称、PID、路径或bundle自述代替。
+Bundle启动描述可以请求初始authority，但不能铸造capability、突破启动时可授予的资源上限或省略hardware安全前置条件。
 
-首验证器位于userspace，拥有解释rich package policy、member选择、依赖关系和test policy的职责。
-Kernel不解析这些rich policy，也不按component名称或role决定谁应启动。
-Kernel只接受并验证由适用policy链导出的small、typed、bounded launch fact或authorization。
-
-Launch fact必须绑定当前boot与mode、精确verifier、精确target、已验证source、执行映像和initial authority plan。
-这些绑定必须足以拒绝跨boot、跨mode、跨verifier、跨candidate或跨target复用。
-无法证明launch fact适用于当前runtime identity时，Kernel必须拒绝launch。
-
-`init`、manager、service、driver、provider和test dispatcher都是首验证器后的普通userspace member。
-它们不因名称、启动顺序、PID、package role、production用途或test用途获得隐式权限。
-每个member只能取得为其精确target与职责显式安装的initial authority。
+Root自行决定是否验证其他component，以及如何创建、装载、授权和启动它们。后续操作使用普通public Kernel ABI，
+受现有capability、construction、mapping、quota、IRQ/DMA及effect生命周期约束；不要求另建首验证器或专用签发链。
+组件名称、production/test用途、同bundle或同owner关系都不产生额外权限。
 
 ## Production与Test统一边界
 
-Production与test共用Root Bundle envelope、candidate transport、首验证器路径和verified launch mechanism。
-共同机制确保两种mode经过相同信任边界和Kernel launch提交规则，而不是建立test-only Kernel启动入口。
+Production与userspace test共用Root Bundle envelope、transport和root启动机制，不建立test-only Kernel启动入口。
+不同bundle可运行不同的root与成员；Kernel不按member role拒绝测试程序，也不解释production/test业务含义。
+包适用性和成员选择属于root或外部消费方，不构成强制认证链。
 
-共同机制不表示共同authority。
-Production与test的mode、authenticated root policy、适用member、initial authority、semantic result和terminal policy必须分别绑定。
-Test member不能因使用共同envelope进入production，production member也不能继承test policy或test authority。
+共同机制不表示共同authority或共同结果。任何Kernel可识别的执行/诊断配置都必须保持明确来源与有界权限，
+不得通过bundle标签、test名称或运行时flag关闭基础隔离、扩大披露或建立测试特权旁路。
+Test dispatcher是只持有显式capability的普通userspace程序，不能替换Kernel算法或取得Kernel内部控制入口。
 
-Mode必须由外层authenticated root policy确定，不能由bundle内容、host选择、member名称或运行中请求改写。
-首验证器只能接受适用于当前mode的member和authority plan。
-Kernel只验证mode-bound launch fact，不解释production或test的业务含义。
+## Root启动提交
 
-Test dispatcher是普通userspace member，只持有test root policy明确授予且经过衰减的authority。
-它不能注册Kernel内部控制入口、替换production算法、读取Kernel private state或绕过production isolation。
+Root首次执行前必须完成启动描述校验、映射、初始上下文及完整有界authority安装。
+首次可运行状态是交接提交边界；提交前不得发布可运行thread或对其他执行主体可用的partial authority/effect。
+失败必须回滚未提交状态，或进入明确全局fail-stop终态；不得启动部分root、回退embedded映像或重试建立第二authority根。
+无法证明是否提交时不得盲目重放。Initial capability不得包含ambient `CAP_ALL`、按名称取得的特权或安装authority的后门。
 
-## Verified Launch
+启动提交只证明精确root已开始执行，不证明其善意、初始化完成、service `READY`或业务成功。
+后续readiness、业务结果和生命周期终态分别由实际producer与对应canonical owner提交。
 
-Launch必须在目标开始执行前原子安装exact、bounded initial authority plan并提交精确target。
-Initial plan必须绑定target identity与incarnation，并枚举允许安装的capability、范围、rights和必要资源作用。
-名称、role、同owner关系或“system component”标签都不能替代plan中的显式authority。
+## Root结束与Kernel终结
 
-Kernel必须在唯一launch commit验证target仍处于未执行状态、authorization仍有效、source authority仍可用，
-并验证全部initial authority均由当前root policy domain通过exact initial plan完整授权、枚举并按允许关系单调衰减。
-Initial plan不能建立第二root或plan外authority；任何未枚举authority、ambient privilege、额外effect或并发target mutation都必须使launch失败。
+Root的main thread是Kernel在该次启动中为root创建的初始线程，其终结资格不随capability转交。
+Main thread实际进入EXITED后，claimant保持本地IF=0直接进入fail-stop；唯一terminal owner复用现NMI IPI有界尝试停止远端CPU，
+有界尝试最小事实输出后本地halt、不再返回用户态。停止传播期间允许远端继续操作，不增加admission封口。
+不要求逐线程EXITED、普通cleanup或reap；不保证所有CPU响应，只有availability、delivery、ACK与started coverage证明充分时才能声明全机停止。
+非main线程单独退出不触发全局终结；显式process退出或终止若结束main thread，同样触发该终态。
+Kernel不等待后代级联回收，不重启root、不寻找替代程序，也不保留空转系统。
 
-Launch成功时，initial authority安装与target首次可执行状态在同一提交边界生效。
-Launch失败时不得留下partial thread、partial authority、partial mapping、partial effect或可被后续误认为已启动的target状态。
-结果未知时不得盲目重放launch；target与相关authority必须保持不可混淆且fail closed。
+Kernel输出root终止事实及有界终止报告，不判断root退出是否意味着业务成功。Root自述内容是evidence，不是authority；
+未提交、损坏或缺失的自述不能被补造成PASS。报告内容与编码由observability契约拥有，不在本层预建格式。
+输出必须有界，输出通道失败不能阻止最终停止；消费方未取得完整必要证据时不能声称完成。
 
-Launch commit只证明精确target已按精确plan开始执行。
-它不证明component完成初始化，不证明service `READY`，不证明business operation成功，也不证明system terminal。
-后续readiness、业务结果和生命周期终态由各自canonical owner独立提交。
-
-Initial capability不得包含ambient `CAP_ALL`、按名称取得的特权或可任意安装authority的manager后门。
+Kernel终结不是关机。关机由持有相应硬件资源的userspace发起；停CPU不证明DMA停止、effect已回收、内存不再变化或已经断电。
 
 ## Authority、Effect与死亡语义
 
-共同Root Bundle或transport不得合并、转换或扩大launch、component、service、test或effect authority。
+共同Root Bundle或transport不得合并、转换或扩大component、service、test或effect authority。
 Capability与effect的关系服从KARCH-003，process死亡与关联关系结算服从KARCH-005，terminal及其evidence服从KARCH-010；
 KARCH-012只要求bundle membership、member名称、启动顺序和共同transport都不能旁路这些owner与binding。
 
@@ -143,9 +135,9 @@ KARCH-012不规定具体工具、记录编码、构建拓扑、验证流程或�
 
 ## Fail Closed
 
-无法证明candidate seal、mode applicability、首验证器identity、target identity或launch authorization时，不得启动target。
-无法证明initial authority plan完整、有界且只包含允许authority时，不得安装其任何部分。
-无法证明launch是否提交时，不得创建可能重复执行或重复建立effect的新target。
+无法证明启动source不可变、范围与ownership、target identity、映射安全或初始authority预算时，不得启动root。
+无法证明初始authority完整、有界且只包含允许authority时，不得交接给可执行target。
+无法证明启动是否提交时，不得创建可能重复执行或重复建立effect的新target。
 
 无法证明外部component变化不会反向影响Kernel closure时，不得把所得Kernel artifact视为有效production artifact。
 无法证明production与test result authority分离时，不得从共同transport产生语义结果。
@@ -156,9 +148,9 @@ Fail closed不得扩大Kernel职责、恢复embedded userspace policy或建立te
 
 ## 重评条件
 
-只有真实平台无法在不让Kernel解释rich package policy的前提下固定首验证器时，才重评首验证器边界。
-只有不可绕过安全机制无法通过public Kernel ABI和bounded launch fact供userspace安全使用时，才重评Kernel closure职责。
-只有production与test无法在共同机制上保持mode、authority和result identity隔离时，才重评统一Root Bundle模型。
-只有真实runtime需求无法用atomic initial authority安装和独立effect settlement形成安全后置条件时，才重评launch模型。
+只有真实平台无法通过有界启动描述建立root安全执行时，才重评启动边界。
+只有不可绕过安全机制无法通过public Kernel ABI供userspace安全使用时，才重评Kernel closure职责。
+只有production与test无法在共同机制上保持authority和result identity隔离时，才重评统一Root Bundle模型。
+只有真实runtime需求无法用完整初始authority交接和独立effect settlement形成安全后置条件时，才重评启动模型。
 只有现有identity分离无法阻止外部component反向影响Kernel semantics或产生组合歧义时，才重评closure identity边界。
 构建便利、同仓开发、减少userspace步骤、测试注入便利或统一发布名称都不是扩大Kernel closure或Root Bundle authority的理由。

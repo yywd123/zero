@@ -21,8 +21,103 @@
 #include <mm/vmem.h>
 
 #include <kernel/panic.h>
+#include <kernel/integration_test.h>
 #include <utils/atomic.h>
 #include <utils/memutils.h>
+
+#ifdef ZERO_HOST_TEST
+/* host allocator owner 位于 unittests；production closure 不 include libc。 */
+extern void *memory_object_host_allocate(size_t size);
+extern void memory_object_host_free(void *p);
+static struct {
+ bool enabled, seal_failure;
+ memory_object_t *last_object;
+ int metadata_failure, page_failure;
+ memory_object_host_test_stats_t stats;
+ /* 记录实际 page identity；不是对 free 调用次数的推断。 */
+ page_t *allocated[MEMORY_OBJECT_MAX_PAGES];
+ bool live[MEMORY_OBJECT_MAX_PAGES];
+} host_fixture;
+int memory_object_host_test_begin(int metadata_failure, int page_failure, bool seal_failure) {
+ if(host_fixture.last_object || host_fixture.stats.metadata_live
+     || host_fixture.stats.pages_live) return -EBUSY;
+ for(size_t i = 0; i < MEMORY_OBJECT_MAX_PAGES; ++i)
+  if(host_fixture.live[i]) return -EBUSY;
+ host_fixture = (typeof(host_fixture)){
+  .enabled = true, .metadata_failure = metadata_failure,
+  .page_failure = page_failure, .seal_failure = seal_failure};
+ return 0;
+}
+void memory_object_host_test_end(void) { host_fixture.enabled = false; }
+memory_object_t *memory_object_host_test_last_object(void) { return host_fixture.last_object; }
+memory_object_host_test_stats_t memory_object_host_test_stats(void) {
+ memory_object_host_test_stats_t stats = host_fixture.stats;
+ stats.enabled = host_fixture.enabled;
+ return stats;
+}
+static bool host_fail(int *remaining) {
+ if(*remaining < 0) return false;
+ if(*remaining == 0) { *remaining = -1; return true; }
+ --*remaining;
+ return false;
+}
+#endif
+
+static void *object_allocate(size_t size, uint8_t flags) {
+#ifdef ZERO_HOST_TEST
+ if(host_fixture.enabled) {
+  if(host_fail(&host_fixture.metadata_failure)) return NULL;
+  void *p = memory_object_host_allocate(size);
+  if(p) ++host_fixture.stats.metadata_live;
+  return p;
+ }
+#endif
+ return kmalloc(size, flags);
+}
+static void object_free(void *p) {
+#ifdef ZERO_HOST_TEST
+ if(host_fixture.enabled) {
+  if(p) --host_fixture.stats.metadata_live;
+  memory_object_host_free(p);
+  return;
+ }
+#endif
+ kfree(p);
+}
+static page_t *object_page_allocate(uint8_t zone, uint8_t order) {
+#ifdef ZERO_HOST_TEST
+ if(host_fixture.enabled) {
+  if(host_fail(&host_fixture.page_failure)) return NULL;
+  size_t i = host_fixture.stats.page_allocations;
+  if(i >= MEMORY_OBJECT_MAX_PAGES
+      || 2 * (MEMORY_OBJECT_MAX_PAGES - i) >= g_pages_nr_entries) return NULL;
+  page_t *page = &g_pages[2 * (MEMORY_OBJECT_MAX_PAGES - i)];
+  host_fixture.allocated[i] = page;
+  host_fixture.live[i] = true;
+  ++host_fixture.stats.page_allocations;
+  ++host_fixture.stats.pages_live;
+  return page;
+ }
+#endif
+ return buddy_alloc(zone, order);
+}
+static void object_page_free(page_t *page) {
+#ifdef ZERO_HOST_TEST
+ if(host_fixture.enabled) {
+  for(size_t i = 0; i < host_fixture.stats.page_allocations; ++i) {
+   if(host_fixture.allocated[i] != page) continue;
+   if(!host_fixture.live[i]) break;
+   host_fixture.live[i] = false;
+   --host_fixture.stats.pages_live;
+   ++host_fixture.stats.page_frees;
+   return;
+  }
+  ++host_fixture.stats.invalid_page_frees;
+  return;
+ }
+#endif
+ buddy_free(page);
+}
 
 typedef struct memory_mapping {
 	address_space_mapping_t common;
@@ -130,6 +225,14 @@ static int memory_object_reserve_address_space(address_space_t *address_space) {
 
 static void memory_object_release(kobject_t *base) {
 	memory_object_t *object = container_of(base, memory_object_t, object);
+#ifdef ZERO_HOST_TEST
+ if(host_fixture.enabled) {
+  if(host_fixture.last_object == object) host_fixture.last_object = NULL;
+  ++host_fixture.stats.releases;
+  host_fixture.stats.released_refs = object->object.strong_refs;
+  host_fixture.stats.released_closing = object->object.lifecycle == KOBJECT_CLOSING;
+ }
+#endif
 	if(!list_empty(&object->mappings))
 		panic("memory_object: releasing an object with live mappings");
 	if(object->committing)
@@ -138,11 +241,11 @@ static void memory_object_release(kobject_t *base) {
 		panic("memory_object: releasing an object with active operations");
 	if(object->committed) {
 		for(size_t i = 0; i < object->nr_pages; i++)
-			buddy_free(object->pages[i]);
+			object_page_free(object->pages[i]);
 	}
-	kfree(object->page_seals);
-	kfree(object->pages);
-	kfree(object);
+	object_free(object->page_seals);
+	object_free(object->pages);
+	object_free(object);
 }
 
 static int memory_object_validate_range_protections(memory_object_t *object,
@@ -230,7 +333,7 @@ int memory_object_create(size_t size, memory_object_t **out_object) {
 		return -EINVAL;
 	*out_object = NULL;
 
-	memory_object_t *object = kmalloc(sizeof(*object), 0);
+	memory_object_t *object = object_allocate(sizeof(*object), 0);
 	if(!object) return -ENOMEM;
 
 	memset(object, 0, sizeof(*object));
@@ -243,23 +346,26 @@ int memory_object_create(size_t size, memory_object_t **out_object) {
 	object->nr_pages = (size + MEM_4KMASK) >> MEM_4KSHIFT;
 	if(object->nr_pages > MEMORY_OBJECT_MAX_PAGES
 			|| object->nr_pages > MEMORY_OBJECT_METADATA_MAX_BYTES) {
-		kfree(object);
+		object_free(object);
 		return -E2BIG;
 	}
-	object->pages = kmalloc(object->nr_pages * sizeof(*object->pages), 0);
+	object->pages = object_allocate(object->nr_pages * sizeof(*object->pages), 0);
 	if(!object->pages) {
-		kfree(object);
+		object_free(object);
 		return -ENOMEM;
 	}
 	memset(object->pages, 0, object->nr_pages * sizeof(*object->pages));
-	object->page_seals = kmalloc(object->nr_pages, 0);
+	object->page_seals = object_allocate(object->nr_pages, 0);
 	if(!object->page_seals) {
-		kfree(object->pages);
-		kfree(object);
+		object_free(object->pages);
+		object_free(object);
 		return -ENOMEM;
 	}
 	memset(object->page_seals, 0, object->nr_pages);
 	*out_object = object;
+#ifdef ZERO_HOST_TEST
+ if(host_fixture.enabled) host_fixture.last_object = object;
+#endif
 	return 0;
 }
 
@@ -281,7 +387,7 @@ int memory_object_commit(memory_object_t *object) {
 	object->committing = true;
 	ranked_spinlock_release(&object->lock, irq_flags);
 
-	page_t **pages = kmalloc(object->nr_pages * sizeof(*pages), 0);
+	page_t **pages = object_allocate(object->nr_pages * sizeof(*pages), 0);
 	if(!pages) {
 		irq_flags = ranked_spinlock_acquire(&object->lock);
 		object->committing = false;
@@ -292,10 +398,10 @@ int memory_object_commit(memory_object_t *object) {
 
 	size_t nr_allocated = 0;
 	for(; nr_allocated < object->nr_pages; nr_allocated++) {
-		pages[nr_allocated] = buddy_alloc(ZONE_NORMAL, 0);
+		pages[nr_allocated] = object_page_allocate(ZONE_NORMAL, 0);
 		if(!pages[nr_allocated]) {
-			while(nr_allocated > 0) buddy_free(pages[--nr_allocated]);
-			kfree(pages);
+			while(nr_allocated > 0) object_page_free(pages[--nr_allocated]);
+			object_free(pages);
 			irq_flags = ranked_spinlock_acquire(&object->lock);
 			object->committing = false;
 			ranked_spinlock_release(&object->lock, irq_flags);
@@ -311,7 +417,7 @@ int memory_object_commit(memory_object_t *object) {
 	object->committed = true;
 	object->committing = false;
 	ranked_spinlock_release(&object->lock, irq_flags);
-	kfree(pages);
+	object_free(pages);
 	memory_object_end_operation(object);
 	return 0;
 }
@@ -370,7 +476,8 @@ int memory_object_map_range_fixed(address_space_t *address_space,
 		memory_object_end_operation(object);
 		return ret;
 	}
-	memory_mapping_t *mapping = kmalloc(sizeof(*mapping), 0);
+	memory_mapping_t *mapping = INTEGRATION_HOOK_ROOT_MAPPING_METADATA_FAULT()
+		? NULL : kmalloc(sizeof(*mapping), 0);
 	if(!mapping) {
 		address_space_release_active(address_space);
 		memory_object_end_operation(object);
@@ -446,6 +553,7 @@ int memory_object_map_range_fixed(address_space_t *address_space,
 			memory_object_end_operation(object);
 			return ret;
 		}
+		INTEGRATION_HOOK_ROOT_BOOTSTRAP_STAGE(ROOT_BOOTSTRAP_PTE_INSTALLED, page_vaddr);
 	}
 
 	mapping->object = object;
@@ -737,6 +845,13 @@ int memory_object_seal_range(memory_object_t *object, size_t offset,
 	if(operation_ret != 0) return operation_ret;
 	irq_flags_t irq_flags = ranked_spinlock_acquire(&object->lock);
 	int ret = memory_object_seal_validate(object, offset, length, seals);
+#ifdef ZERO_HOST_TEST
+ /* 私有、未映射对象的 seal 正常不会失败；显式单次故障只模拟设施错误出口。 */
+ if(ret == 0 && host_fixture.enabled && host_fixture.seal_failure) {
+  host_fixture.seal_failure = false;
+  ret = -EIO;
+ }
+#endif
 	if(ret != 0) {
 		ranked_spinlock_release(&object->lock, irq_flags);
 		memory_object_end_operation(object);

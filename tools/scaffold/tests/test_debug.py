@@ -4,6 +4,7 @@ import argparse
 import builtins
 import contextlib
 import dataclasses
+import io
 import json
 import os
 import tempfile
@@ -73,10 +74,301 @@ class DebugRunSpecTests(unittest.TestCase):
         assert isinstance(resolved, dict)
         self.assertEqual(resolved["seed"], 1234)
 
+    def test_fault_reclaim_has_independent_process_consumer(self) -> None:
+        active = catalog.discover(common.REPO_ROOT, "active")
+        self.assertIn("fault_dead_reclaim", active.tests)
+        self.assertNotIn("kernel_half_fault", active.tests)
+        source = (common.REPO_ROOT / "src/integration/tests/process.c").read_text()
+        self.assertIn('{ "fault_dead_reclaim", test_fault_dead_reclaim, 1 }', source)
+
+    def test_mapped_exit_retains_unobserved_last_reference_path(self) -> None:
+        active = catalog.discover(common.REPO_ROOT, "active")
+        self.assertIn("mapped_cap_exit", active.tests)
+        source = (common.REPO_ROOT / "src/integration/tests/memory.c").read_text()
+        self.assertIn("retain_probe < 2", source)
+        self.assertIn("retained_refs == 1", source)
+        self.assertIn("integration_test_platform_drain_reclaim(baseline)", source)
+
+    def test_sealed_fault_has_independent_reclaim_consumer(self) -> None:
+        active = catalog.discover(common.REPO_ROOT, "active")
+        self.assertIn("sealed_fault_reclaim", active.tests)
+        self.assertNotIn("sealed_write", active.tests)
+        source = (common.REPO_ROOT / "src/integration/tests/memory.c").read_text()
+        self.assertIn('{ "sealed_fault_reclaim", test_sealed_fault_reclaim, 1 }', source)
+        self.assertNotIn("static int64_t test_sealed_write(", source)
+
+    def test_nx_fault_has_independent_reclaim_consumer(self) -> None:
+        active = catalog.discover(common.REPO_ROOT, "active")
+        self.assertIn("nx_fault_reclaim", active.tests)
+        self.assertNotIn("nx_stack_exec", active.tests)
+        source = (common.REPO_ROOT / "src/integration/tests/memory.c").read_text()
+        self.assertIn('{ "nx_fault_reclaim", test_nx_fault_reclaim, 1 }', source)
+        self.assertNotIn("static int64_t test_nx_stack_exec(", source)
+
+    def test_self_return_has_independent_reclaim_consumers(self) -> None:
+        active = catalog.discover(common.REPO_ROOT, "active")
+        for name in ("self_unmap_reclaim", "self_stack_reclaim"):
+            self.assertIn(name, active.tests)
+        for name in ("self_unmap_return", "self_stack_return"):
+            self.assertNotIn(name, active.tests)
+        source = (common.REPO_ROOT / "src/integration/tests/memory.c").read_text()
+        self.assertNotIn("static int64_t run_self_caps(", source)
+        self.assertIn("static int64_t run_self_return_reclaim(", source)
+
+    def test_copyout_has_independent_reclaim_consumer(self) -> None:
+        active = catalog.discover(common.REPO_ROOT, "active")
+        self.assertIn("copyout_reclaim", active.tests)
+        self.assertNotIn("copy_to_user", active.tests)
+        source = (common.REPO_ROOT / "src/integration/tests/memory.c").read_text()
+        self.assertNotIn("static int64_t test_copy_to_user(", source)
+        self.assertIn("static int64_t test_copyout_reclaim(", source)
+
+    def test_instruction_faults_have_independent_reclaim_consumers(self) -> None:
+        active = catalog.discover(common.REPO_ROOT, "active")
+        for name in ("ud_fault_reclaim", "gp_fault_reclaim"):
+            self.assertIn(name, active.tests)
+        for name in ("ud", "gp"):
+            self.assertNotIn(name, active.tests)
+        source = (common.REPO_ROOT / "src/integration/tests/common.c").read_text()
+        self.assertNotIn("integration_test_platform_run_guest(", source)
+        self.assertIn("static int64_t run_instruction_fault_reclaim(", source)
+
+    def test_early_wake_retires_generic_guest_runner(self) -> None:
+        active = catalog.discover(common.REPO_ROOT, "active")
+        self.assertIn("wait_early_wake", active.tests)
+        paths = ("src/integration/tests/wait_operation.c",
+                 "src/integration/tests/common_arch.c", "include/integration/platform.h")
+        for path in paths:
+            source = (common.REPO_ROOT / path).read_text()
+            self.assertNotIn("integration_test_platform_run_guest(", source)
+            self.assertNotIn("do_test_ring3(", source)
+        source = (common.REPO_ROOT / paths[0]).read_text()
+        self.assertIn("integration_test_platform_drain_reclaim_quiescent(baseline)", source)
+
+    def test_syscall_frame_has_private_consumer_outside_smoke(self) -> None:
+        active = catalog.discover(common.REPO_ROOT, "active")
+        self.assertIn("syscall_frame_reclaim", active.tests)
+        smoke = (common.REPO_ROOT / "src/arch/x86_64/bin/integration/common/ring3_smoke.nasm").read_text()
+        self.assertNotIn("QEMU_SYSCALL_ABI_PROBE", smoke)
+        frame = (common.REPO_ROOT / "src/arch/x86_64/bin/integration/common/ring3_syscall_frame.nasm").read_text()
+        for value in ("0x1111111111111111", "0x2222222222222222", "0x3333333333333333",
+                      "0x4444444444444444", "0x5555555555555555", "0x6666666666666666"):
+            self.assertIn(value, frame)
+
+    def test_ownership_reclaim_has_independent_guest(self) -> None:
+        active = catalog.discover(common.REPO_ROOT, "active")
+        self.assertIn("ownership_reclaim", active.tests)
+        smoke = (common.REPO_ROOT / "src/arch/x86_64/bin/integration/common/ring3_smoke.nasm").read_text()
+        self.assertNotIn("SYSCALL_CAP_DERIVE", smoke)
+        self.assertNotIn("SYSCALL_CAP_MOVE", smoke)
+        source = (common.REPO_ROOT / "src/integration/tests/common.c").read_text()
+        self.assertIn("incbin_extern(ring3_ownership);", source)
+        ownership = source.split("static int64_t test_ownership_reclaim(void) {", 1)[1].split("static int64_t test_syscall_frame_reclaim", 1)[0]
+        self.assertIn("run_supervisor_reclaim", ownership)
+        self.assertIn("integration_test_platform_drain_reclaim(baseline)", ownership)
+
+    def test_thread_control_and_debug_write_have_separate_consumers(self) -> None:
+        active = catalog.discover(common.REPO_ROOT, "active")
+        self.assertNotIn("smoke", active.tests)
+        for name in ("thread_control_reclaim", "debug_write_reclaim"):
+            self.assertIn(name, active.tests)
+        guest = (common.REPO_ROOT / "src/arch/x86_64/bin/integration/common/ring3_smoke.nasm").read_text()
+        self.assertNotIn("SYSCALL_DEBUG_WRITE", guest)
+        source = (common.REPO_ROOT / "src/integration/tests/common.c").read_text()
+        self.assertIn("incbin_extern(ring3_debug_write);", source)
+        for name in ("thread_control", "debug_write"):
+            consumer = source.split("static int64_t test_" + name + "_reclaim(void) {", 1)[1].split("\n}", 1)[0]
+            self.assertIn("run_supervisor_reclaim", consumer)
+            self.assertIn("integration_test_platform_drain_reclaim(baseline)", consumer)
+
+    def test_smoke_runnable_state_check_is_external(self) -> None:
+        smoke = (common.REPO_ROOT / "src/arch/x86_64/bin/integration/common/ring3_smoke.nasm").read_text()
+        self.assertNotIn("ZERO_EXPERIMENTAL_CONSTRUCTION_SYSCALL_THREAD_INSPECT", smoke)
+        self.assertNotIn("%define THREAD_READY", smoke)
+        self.assertNotIn("%define THREAD_RUNNING", smoke)
+        self.assertIn("mov qword [rsi], CHILD_PROGRESS_VALUE", smoke)
+        for operation in ("THREAD_SUSPEND", "THREAD_RESUME", "THREAD_TERMINATE"):
+            self.assertIn("ZERO_EXPERIMENTAL_CONSTRUCTION_SYSCALL_" + operation, smoke)
+        fixture = (common.REPO_ROOT / "user/integration/root_bundle/thread_lifecycle.c").read_text()
+        self.assertIn("state != ZERO_EXPERIMENTAL_CONSTRUCTION_THREAD_STATE_RUNNABLE", fixture)
+        self.assertIn("&& state != ZERO_EXPERIMENTAL_CONSTRUCTION_THREAD_STATE_RUNNING) finish(153)", fixture)
+
+    def test_cross_process_thread_control_has_public_consumer(self) -> None:
+        fixture = (common.REPO_ROOT / "user/integration/root_bundle/thread_lifecycle.c").read_text()
+        self.assertIn("cross_process_thread_control(b->root_resource_domain);", fixture)
+        self.assertIn(".process = child_process", fixture)
+        self.assertIn(".initial_argument1 = CHILD_STACK", fixture)
+        self.assertIn("ZERO_EXPERIMENTAL_WAIT_SYSCALL_PROCESS_WAIT", fixture)
+        self.assertIn("ZERO_EXPERIMENTAL_WAIT_PROCESS_EXIT_REASON_LAST_THREAD", fixture)
+        self.assertIn("__atomic_load_n(progress, __ATOMIC_ACQUIRE)", fixture)
+        private = (common.REPO_ROOT / "src/integration/tests/common.c").read_text()
+        self.assertIn("test_thread_control_reclaim", private)
+        self.assertIn("integration_test_platform_drain_reclaim(baseline)", private)
+
+    def test_cross_process_thread_control_smp2_keeps_public_oracle(self) -> None:
+        single = config.debug_profile("root-thread-lifecycle")
+        dual = config.debug_profile("root-thread-lifecycle-smp2")
+        self.assertEqual(single["conditions"], dual["conditions"])
+        single_environment = single["environment"]
+        dual_environment = dual["environment"]
+        assert isinstance(single_environment, dict) and isinstance(dual_environment, dict)
+        single_environment, dual_environment = dict(single_environment), dict(dual_environment)
+        self.assertEqual(single_environment.pop("ZERO_QEMU_SMP"), "1")
+        self.assertEqual(dual_environment.pop("ZERO_QEMU_SMP"), "2")
+        self.assertEqual(single_environment, dual_environment)
+
+    def test_smoke_observes_cross_process_worker_execution(self) -> None:
+        smoke = (common.REPO_ROOT / "src/arch/x86_64/bin/integration/common/ring3_smoke.nasm").read_text()
+        self.assertIn("mov qword [rsi], CHILD_PROGRESS_VALUE", smoke)
+        self.assertRegex(smoke, r"mov rax, \[CHILD_PROGRESS_PARENT\]\s+cmp rax, CHILD_PROGRESS_VALUE\s+je .child_progress_observed\s+test rax, rax")
+        self.assertIn("mov [rsp + 80], rax", smoke)
+        self.assertIn("SYSCALL_CLOCK_MONOTONIC", smoke)
+        self.assertIn("jae child_progress_failed", smoke)
+        failure = smoke.split("child_progress_failed:", 1)[1].split("failed:", 1)[0]
+        self.assertIn("ZERO_EXPERIMENTAL_CONSTRUCTION_SYSCALL_THREAD_TERMINATE", failure)
+        self.assertRegex(smoke, r"SYSCALL_MEMORY_MAP\s+mov rdi, r14\s+mov rsi, CHILD_PROGRESS_PARENT\s+mov rdx, MEMORY_PROT_READ\s+int 0x80")
+        self.assertRegex(smoke, r"SYSCALL_MEMORY_UNMAP\s+mov rdi, r14\s+int 0x80")
+        teardown = smoke.split(".child_ran:", 1)[1]
+        self.assertLess(teardown.index("SYSCALL_MEMORY_UNMAP"), teardown.index("ZERO_EXPERIMENTAL_CONSTRUCTION_SYSCALL_THREAD_TERMINATE"))
+
+    def test_thread_control_has_case_local_reclaim_consumer(self) -> None:
+        source = (common.REPO_ROOT / "src/integration/tests/common.c").read_text()
+        smoke = source.split("static int64_t test_thread_control_reclaim(void) {", 1)[1].split("static int64_t test_debug_write_reclaim", 1)[0]
+        self.assertIn("uint64_t baseline = buddy_allocated_pages();", smoke)
+        self.assertIn("integration_test_platform_drain_reclaim(baseline)", smoke)
+        self.assertIn("return status;", smoke)
+        supervisor = source.split("static int64_t run_supervisor_reclaim", 1)[1].split("static int64_t test_thread_control_reclaim", 1)[0]
+        self.assertIn("bool dead_valid = process_state_load(process) == PROCESS_DEAD", supervisor)
+        self.assertIn("!process->address_space.pgd && !process->resource_account", supervisor)
+        self.assertIn("status == 0 && dead_valid", supervisor)
+
+    def test_supervisor_reclaim_is_owned_by_common_consumer(self) -> None:
+        source = (common.REPO_ROOT / "src/integration/tests/common.c").read_text()
+        self.assertIn("static int64_t run_supervisor_reclaim(", source)
+        observer = source.split("static int64_t run_supervisor_reclaim(", 1)[1].split("static int64_t test_thread_control_reclaim", 1)[0]
+        self.assertIn("integration_test_platform_start_supervised_smoke(payload,", observer)
+        self.assertIn("integration_test_platform_wait_process_death(process)", observer)
+        for assertion in ("PROCESS_DEAD", "ADDRESS_SPACE_DEAD", "process->thread_count",
+                          "process->address_space.active_refs", "!process->address_space.pgd",
+                          "!process->resource_account", "list_empty(&process->address_space.mappings)"):
+            self.assertIn(assertion, observer)
+        self.assertLess(observer.index("bool dead_valid"), observer.index("kobject_put(&process->object)"))
+        for name in ("thread_control", "debug_write", "ownership"):
+            consumer = source.split("static int64_t test_" + name + "_reclaim(void) {", 1)[1].split("\n}", 1)[0]
+            self.assertIn("run_supervisor_reclaim(", consumer)
+            self.assertLess(consumer.index("run_supervisor_reclaim("), consumer.index("integration_test_platform_drain_reclaim(baseline)"))
+        arch = (common.REPO_ROOT / "src/integration/tests/common_arch.c").read_text()
+        launcher = arch.split("process_t *integration_test_platform_start_supervised_smoke(", 1)[1].split("static memory_object_t *test_map_control_page", 1)[0]
+        self.assertIn("return process;", launcher)
+        self.assertNotIn("dead_valid", launcher)
+        self.assertNotIn("kobject_put(&process->object)", launcher)
+
+    def test_supervisor_child_fault_has_private_reclaim_consumer(self) -> None:
+        source = (common.REPO_ROOT / "src/integration/tests/common.c").read_text()
+        self.assertIn("static int64_t test_supervisor_child_fault_reclaim(void)", source)
+        consumer = source.split("static int64_t test_supervisor_child_fault_reclaim(void)", 1)[1].split("static int64_t test_syscall_frame_reclaim", 1)[0]
+        self.assertIn("&__ring3_ud, incbin_sizeof(ring3_ud)", consumer)
+        self.assertIn("status == 121", consumer)
+        self.assertIn("PROCESS_DEAD", consumer)
+        self.assertIn("ZERO_EXPERIMENTAL_WAIT_PROCESS_EXIT_REASON_NORMAL", consumer)
+        self.assertLess(consumer.index("bool dead_valid"), consumer.index("kobject_put(&process->object)"))
+        self.assertLess(consumer.index("kobject_put(&process->object)"), consumer.index("integration_test_platform_drain_reclaim(baseline)"))
+        self.assertIn("supervisor_child_fault_reclaim", catalog.discover(common.REPO_ROOT, "active").tests)
+
+    def test_debug_write_uses_production_authorization(self) -> None:
+        transport = (common.REPO_ROOT / "src/arch/x86_64/integration/syscall_transport.c").read_text()
+        self.assertNotIn("SYSCALL_DEBUG_WRITE", transport)
+        self.assertNotIn("integration_test_debug_write", transport)
+        for probe in ("QEMU_COPY_TO_USER_PROBE", "QEMU_SYSCALL_ABI_PROBE"):
+            self.assertIn(probe, transport)
+        worker = (common.REPO_ROOT / "src/arch/x86_64/bin/integration/thread/ring3_thread_exit.nasm").read_text()
+        self.assertIn("cmp rax, -SYSCALL_EPERM", worker)
+        self.assertIn("jne debug_authorization_failed", worker)
+
+    def test_remote_stop_has_private_last_thread_reclaim_consumer(self) -> None:
+        source = (common.REPO_ROOT / "src/integration/tests/thread.c").read_text()
+        consumer = source.split("static int64_t test_remote_stop(void)", 1)[1].split("static int64_t test_thread_reap_while_address_space_resident", 1)[0]
+        self.assertIn("bool dead_valid", consumer)
+        for value in ("PROCESS_DEAD", "ADDRESS_SPACE_DEAD", "process->thread_count",
+                      "process->address_space.active_refs", "!process->address_space.pgd",
+                      "!process->resource_account", "list_empty(&process->address_space.mappings)",
+                      "thread_resume(thread, token_a) != -ESTALE", "thread_resume(thread, token_b)"):
+            self.assertIn(value, consumer)
+        self.assertLess(consumer.index("bool dead_valid"), consumer.index("kobject_put(&process->object)"))
+        self.assertLess(consumer.index("kobject_put(&process->object)"), consumer.index("integration_test_platform_drain_reclaim(baseline)"))
+
+    def test_thread_create_rejections_are_external_to_smoke(self) -> None:
+        smoke = (common.REPO_ROOT / "src/arch/x86_64/bin/integration/common/ring3_smoke.nasm").read_text()
+        self.assertNotIn("mov dword [rsp + 0], 95", smoke)
+        self.assertNotIn("mov word [rsp + 4], 3", smoke)
+        self.assertNotIn("mov word [rsp + 6], 1", smoke)
+        self.assertNotRegex(smoke, r"mov rax, ZERO_EXPERIMENTAL_CONSTRUCTION_SYSCALL_THREAD_CREATE\s+mov rdi, 0x500000")
+        fixture = (common.REPO_ROOT / "user/integration/root_bundle/thread_lifecycle.c").read_text()
+        for check in ("0x500000, 0) != pointer_error", "request.size = sizeof(request) - 1;",
+                      "request.version = UINT16_MAX;", "request.flags = 1;"):
+            self.assertIn(check, fixture)
+        self.assertIn("ZERO_EXPERIMENTAL_CONSTRUCTION_SYSCALL_THREAD_SUSPEND", smoke)
+        self.assertIn("ZERO_EXPERIMENTAL_CONSTRUCTION_SYSCALL_THREAD_TERMINATE", smoke)
+
+    def test_smoke_keeps_dual_tokens_without_public_suspended_assertions(self) -> None:
+        smoke = (common.REPO_ROOT / "src/arch/x86_64/bin/integration/common/ring3_smoke.nasm").read_text()
+        control = smoke.split("\tmov r15, 34\n", 1)[1].split("\tmov r15, 35\n", 1)[0]
+        self.assertNotIn("ZERO_EXPERIMENTAL_CONSTRUCTION_SYSCALL_THREAD_INSPECT", control)
+        self.assertEqual(control.count("mov rax, ZERO_EXPERIMENTAL_CONSTRUCTION_SYSCALL_THREAD_SUSPEND"), 2)
+        self.assertEqual(control.count("mov rax, ZERO_EXPERIMENTAL_CONSTRUCTION_SYSCALL_THREAD_RESUME"), 2)
+        for operation in ("mov rbp, rax", "mov r10, rax", "mov rsi, rbp", "mov rsi, r10"):
+            self.assertIn(operation, control)
+        fixture = (common.REPO_ROOT / "user/integration/root_bundle/thread_lifecycle.c").read_text()
+        self.assertIn("ZERO_THREAD_LIFECYCLE_BAD_EXPECTATION", fixture)
+        self.assertIn("!= expected) finish(151)", fixture)
+        self.assertIn("first == second", fixture)
+        self.assertIn("__atomic_load_n(&ran, __ATOMIC_ACQUIRE) != 0", fixture)
+
+    def test_smoke_memory_prefix_only_prepares_its_readonly_source(self) -> None:
+        smoke = (common.REPO_ROOT / "src/arch/x86_64/bin/integration/common/ring3_ownership.nasm").read_text()
+        prefix = smoke.split("\tmov r15, 20\n", 1)[0]
+        self.assertNotIn("SYSCALL_MEMORY_PROTECT", prefix)
+        self.assertIn("SYSCALL_MEMORY_SEAL", prefix)
+        self.assertIn("mov r10, MEMORY_SEAL_NO_WRITE", prefix)
+        self.assertRegex(prefix, r"mov rax, SYSCALL_MEMORY_MAP\s+mov rdi, r12\s+mov rsi, 0x700000\s+mov rdx, MEMORY_PROT_READ\s+int 0x80")
+        fixture = (common.REPO_ROOT / "user/integration/root_bundle/memory_object.c").read_text()
+        self.assertIn("ZERO_MEMORY_OBJECT_BAD_EXPECTATION", fixture)
+        self.assertIn("MEMORY_SEAL_NO_WRITE", fixture)
+        self.assertIn("!= expected) finish(137)", fixture)
+        self.assertIn("SYSCALL_CAP_DERIVE", smoke)
+        self.assertIn("SYSCALL_CAP_MOVE", smoke)
+
+    def test_smoke_does_not_exhaust_the_shared_domain_quota(self) -> None:
+        smoke = (common.REPO_ROOT / "src/arch/x86_64/bin/integration/common/ring3_ownership.nasm").read_text()
+        self.assertNotIn(".fill_cap_quota:", smoke)
+        self.assertNotIn(".close_cap_fillers:", smoke)
+        self.assertIn("SYSCALL_CAP_MOVE", smoke)
+        transfer = smoke.split("\tmov r15, 25\n", 1)[1].split("\tmov r15, 26\n", 1)[0]
+        for operation in ("mov rax, SYSCALL_CAP_DUPLICATE", "mov rbx, rax",
+                          "mov rax, SYSCALL_CAP_MOVE", "mov rax, SYSCALL_CAP_CLOSE", "mov rdi, rbx"):
+            self.assertIn(operation, transfer)
+        self.assertIn("ZERO_EXPERIMENTAL_CONSTRUCTION_SYSCALL_PROCESS_TERMINATE", smoke)
+        fixture = (common.REPO_ROOT / "user/integration/root_bundle/cap_quota_move.c").read_text()
+        for check in (".cap_entry_quota = 8", "ZERO_CAP_QUOTA_MOVE_BAD_EXPECTATION",
+                      "ZERO_CAP_QUOTA_CLOSE_BAD_EXPECTATION", "RESTORED_ACCEPT"):
+            self.assertIn(check, fixture)
+
+    def test_wait_fixture_is_independent_of_syscall_transport(self) -> None:
+        wait = (common.REPO_ROOT / "src/integration/tests/wait_operation.c").read_text()
+        self.assertNotIn("syscall_transport", wait)
+        self.assertNotIn("integration_test_wait_syscall_override", wait)
+        for path in ("src/arch/x86_64/integration/syscall_transport.c",
+                     "src/arch/x86_64/integration/syscall_transport.h"):
+            self.assertNotIn("yield_override", (common.REPO_ROOT / path).read_text())
+        hooks = (common.REPO_ROOT / "src/integration/hooks.c").read_text()
+        self.assertIn("integration_test_wait_yield_override", hooks)
+        self.assertIn("integration_test_syscall_transport_dispatch", hooks)
+
     def test_catalog_discovers_profile_specific_counts(self) -> None:
         active = catalog.discover(common.REPO_ROOT, "active")
         endpoint = catalog.discover(common.REPO_ROOT, "endpoint-only")
-        self.assertEqual(active.discovered_count, 51)
+        # 公共ABI case逐片转为外置bundle consumer；此处核对剩余内部active集合。
+        self.assertEqual(active.discovered_count, 50)
         self.assertEqual(endpoint.discovered_count, 2)
         self.assertNotEqual(active.identity, endpoint.identity)
 
@@ -115,10 +407,10 @@ class DebugRunSpecTests(unittest.TestCase):
         self.assertEqual(resolved["expected_fatal_targets"], 7)
 
     def test_rejects_overrides_for_non_integration_profile(self) -> None:
-        profile = config.debug_profile("production-efi-ready-smoke")
+        profile = config.debug_profile("production-isolation-reject-smoke")
         with self.assertRaisesRegex(config.ConfigError, "does not accept"):
             debug.resolve_run_spec(
-                "production-efi-ready-smoke", profile, arguments(smp=8),
+                "production-isolation-reject-smoke", profile, arguments(smp=8),
             )
 
     def test_rejects_invalid_override_after_resolution(self) -> None:
@@ -209,6 +501,50 @@ class DebugRunSpecTests(unittest.TestCase):
 
 
 class DebugAutoPrepareTests(unittest.TestCase):
+    def test_condition_failure_keeps_runner_receipt_classification(self) -> None:
+        receipt = {"runner_timed_out": False, "runner_receipt": {}}
+        cases = (
+            (0, False, "FAIL", receipt, "FAIL", "condition-failure"),
+            (3, False, "FAIL", receipt, "FAIL", "runner-failure"),
+            (3, False, "PASS", None, "FAIL", "runner-failure"),
+            (0, True, "PASS", receipt, "TIMEOUT", "timeout"),
+            (0, False, "ERROR", receipt, "ERROR", "protocol-error"),
+            (0, False, "PASS", receipt, "PASS", None),
+        )
+        for exit_code, timed_out, condition_status, capture, expected_status, signal in cases:
+            with self.subTest(exit_code=exit_code, condition=condition_status,
+                              timed_out=timed_out, receipt=capture is not None), \
+                    tempfile.TemporaryDirectory(dir=common.REPO_ROOT / "output") as directory:
+                result_dir = Path(directory) / "result"
+                result_dir.mkdir()
+                output = io.StringIO()
+                command_result = common.CommandResult(["runner"], exit_code, 0.1, timed_out)
+                with mock.patch("debug.config.debug_profile",
+                                return_value=self._minimal_auto_profile()), \
+                        mock.patch("debug.common.make_result_dir", return_value=result_dir), \
+                        mock.patch("debug.common.new_run_id", return_value="terminal-reporting"), \
+                        mock.patch("debug.common.git_identity", return_value={}), \
+                        mock.patch("debug.common.print_result_path"), \
+                        mock.patch("debug._run_backend", return_value=command_result), \
+                        mock.patch("debug._finalize_evidence", return_value=capture), \
+                        mock.patch("debug.conditions.evaluate", return_value=[{
+                            "condition_id": "main_status", "status": condition_status,
+                            "required": True,
+                        }]), contextlib.redirect_stdout(output):
+                    status = debug.run(arguments(profile="host-unittest", output="quiet"))
+                manifest = json.loads((result_dir / "manifest.json").read_text())
+                self.assertEqual(status, 0 if expected_status == "PASS" else 1)
+                self.assertEqual(manifest["status"], expected_status)
+                self.assertEqual(manifest["initial_signal"], signal)
+                self.assertEqual(manifest["receipt_preserved"], capture is not None)
+                self.assertFalse(manifest["evidence_preserved"])
+                if capture is not None:
+                    self.assertIn("runner receipt retained", output.getvalue())
+                    self.assertNotIn("evidence: unavailable", output.getvalue())
+                else:
+                    self.assertIn("no preserved runner receipt or bulk evidence", output.getvalue())
+                self.assertNotIn("runner failed before creating", output.getvalue())
+
     @staticmethod
     def _minimal_auto_profile() -> dict[str, object]:
         return {
@@ -1002,7 +1338,7 @@ class DebugAutoPrepareTests(unittest.TestCase):
         self.assertIs(runner.call_args.kwargs["prepared_firmware"], typed)
 
     def test_production_backend_receives_typed_input_without_manual_path(self) -> None:
-        profile = config.debug_profile("production-efi-ready-smoke")
+        profile = config.debug_profile("production-isolation-reject-smoke")
         typed = object.__new__(prepared_input.PreparedInput)
         command_result = common.CommandResult(["runner"], 0, 0.1, False)
         with mock.patch("debug.common.sha256_file", return_value="a" * 64), \

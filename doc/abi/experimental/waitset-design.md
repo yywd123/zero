@@ -101,4 +101,5 @@ coalesce。
 验收覆盖lost wake、source-ready-before-arm、timeout/token/revoke/thread-death终止路径、基础ADD allocation/quota rollback、
 `MORE`公平扫描、single-active-wait、strict deferred quiescence和page/quota baseline。Handle slot reuse、public copyout
 fault后的cursor重试及完整pairwise terminal race仍需单独确定性Gate，不能由现有focused profile外推。
-当前focused profile每轮6项；Release 10轮`60/60`、pages`133/133`。
+当前focused profile每轮5项内部测试；公共就绪结果已迁外置bundle。迁移后的Debug SMP2证据为5项执行、0跳过、pages`92/92`。
+迁移前的Release 10轮`60/60`、pages`133/133`仅为历史证据，不代表当前catalog的Release验证。

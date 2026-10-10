@@ -497,7 +497,7 @@ def build_source_license_closure(
                for path, value in ((Path(object_path), object_path),
                                    (Path(primary_source), primary_source))):
             raise ValueError(f"build dependency record has a noncanonical path: {record}")
-        if object_path in seen_objects or dependency_file in seen_depfiles:
+        if dependency_file in seen_depfiles:
             raise ValueError(f"duplicate build dependency record: {record}")
         seen_objects.add(object_path)
         seen_depfiles.add(dependency_file)
@@ -508,10 +508,10 @@ def build_source_license_closure(
         if not object_path.endswith(object_suffix):
             raise ValueError(f"build object does not match source path: {record}")
         object_root = object_path[:-len(object_suffix)]
-        expected_depfile = (f"{object_root}/{primary_source}.o.d"
-                            if Path(primary_source).suffix == ".S"
-                            else f"{object_root}/{primary_source}.d")
-        if dependency_file != expected_depfile:
+        expected_depfiles = {f"{object_root}/{primary_source}.d"}
+        if Path(primary_source).suffix == ".S":
+            expected_depfiles.add(f"{object_root}/{primary_source}.o.d")
+        if dependency_file not in expected_depfiles:
             raise ValueError(f"build depfile does not match source path: {record}")
         _validated_regular_file(root, object_path, "build object")
         absolute = _validated_regular_file(

@@ -2,12 +2,11 @@
 #include <integration/hooks.h>
 #include <integration/platform.h>
 
-#include "../../arch/x86_64/integration/syscall_transport.h"
-
 #include <kernel/capability.h>
 #include <kernel/clocksource.h>
 #include <kernel/cpu.h>
 #include <kernel/integration_test.h>
+#include <kernel/log.h>
 #include <kernel/process.h>
 #include <kernel/sched.h>
 #include <kernel/wait_operation.h>
@@ -96,7 +95,7 @@ fail:
 	return ret;
 }
 
-static bool integration_test_wait_yield_override(int64_t *result) {
+bool integration_test_wait_yield_override(int64_t *result) {
 	wait_hook_action_t action = atomic_load(&g_wait_hook_action,
 		ATOMIC_ACQUIRE);
 	if(action == WAIT_HOOK_NONE) return false;
@@ -148,11 +147,6 @@ static bool integration_test_wait_yield_override(int64_t *result) {
 	}
 	*result = -EINVAL;
 	return true;
-}
-
-bool integration_test_wait_syscall_override(struct intr_regs_frame *frame) {
-	return integration_test_syscall_transport_dispatch(frame,
-		integration_test_wait_yield_override);
 }
 
 static void wait_until_thread_blocked(thread_t *thread) {
@@ -225,12 +219,38 @@ static int64_t test_process_wait_callback_termination(bool dependency) {
 }
 
 static int64_t test_registration_wake_before_switch(void) {
+	uint64_t baseline = buddy_allocated_pages();
+	process_t *process;
+	thread_t *thread = integration_test_platform_create_guest_process_full(
+		&__ring3_wait_hook, incbin_sizeof(ring3_wait_hook), &process,
+		false, NULL, false);
 	atomic_store(&g_wait_hook_action, WAIT_HOOK_REGISTRATION_EARLY_WAKE,
 		ATOMIC_RELEASE);
-	int64_t result = integration_test_platform_run_guest(&__ring3_wait_hook,
-		incbin_sizeof(ring3_wait_hook), WAIT_RESULT_CONDITION);
+	if(thread_start(thread) != 0) panic("test: early-wake thread start failed");
+	kobject_put(&thread->object);
+	int64_t status = integration_test_platform_wait_process_death(process);
 	atomic_store(&g_wait_hook_action, WAIT_HOOK_NONE, ATOMIC_RELEASE);
-	return result;
+	/* guest将hook的真实等待结果作为exit status，不能以普通yield的0替代。 */
+	bool early_valid = status == WAIT_RESULT_CONDITION
+		&& process->exit_record.reason == ZERO_EXPERIMENTAL_WAIT_PROCESS_EXIT_REASON_NORMAL
+		&& process->exit_record.status == WAIT_RESULT_CONDITION
+		&& process->exit_record.fault_vector == 0
+		&& process->exit_record.fault_address == 0;
+	bool dead_valid = process_state_load(process) == PROCESS_DEAD
+		&& address_space_state_load(&process->address_space) == ADDRESS_SPACE_DEAD
+		&& atomic_load(&process->thread_count, ATOMIC_ACQUIRE) == 0
+		&& atomic_load(&process->address_space.active_refs, ATOMIC_ACQUIRE) == 0
+		&& !process->address_space.pgd && !process->resource_account
+		&& list_empty(&process->address_space.mappings);
+	printk("test: early-wake early=%u dead=%u status=%ld\n",
+		early_valid, dead_valid, status);
+	kobject_put(&process->object);
+	/* 页数相等不单证terminal/association-put/retire队列已清空。 */
+	if(!integration_test_platform_drain_reclaim_quiescent(baseline)) return -ENOMEM;
+	if(!early_valid || !dead_valid) return -EINVAL;
+	printk("test: early-wake DEAD/page-baseline PASS pending=%lu\n",
+		wait_operation_pending());
+	return 0;
 }
 
 static int64_t test_registration_token_cancel(void) {

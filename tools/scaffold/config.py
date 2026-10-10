@@ -80,6 +80,10 @@ def _validate_conditions(profile: str, conditions: object) -> dict[str, object]:
                     f"debug.{profile}.conditions.{condition_id}.match_policy is unsupported"
                 )
         elif parser == "dump-text.v1":
+            record_policy = condition.get("record_match_policy", "contains")
+            if not isinstance(record_policy, str) or record_policy not in {"contains", "exact"}:
+                raise ConfigError(
+                    f"debug.{profile}.conditions.{condition_id}.record_match_policy is unsupported")
             for key in ("section", "record", "match_policy"):
                 if not isinstance(condition.get(key), str) or not condition[key]:
                     raise ConfigError(
@@ -298,7 +302,9 @@ def build_profile(name: str) -> dict[str, object]:
             raise ConfigError(f"build.{name}.artifacts contains an empty or duplicate role")
         if not re.fullmatch(r"[a-z0-9-]+", item["role"]):
             raise ConfigError(f"build.{name}.artifacts contains an invalid role")
-        if not re.fullmatch(r"\{object_dir\}/[A-Za-z0-9_./-]+", item["path"]):
+        if not re.fullmatch(r"\{object_dir\}/[A-Za-z0-9_./-]+", item["path"]) and not (
+                item["role"] == "root-bundle" and
+                re.fullmatch(r"\{bundle_object_dir\}/[A-Za-z0-9_./-]+", item["path"])):
             raise ConfigError(
                 f"build.{name}.artifacts paths must be relative to {{object_dir}}"
             )

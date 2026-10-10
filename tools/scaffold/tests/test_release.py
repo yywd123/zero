@@ -83,7 +83,7 @@ class ReleaseTests(unittest.TestCase):
         self.assertIn("available steps:", output.getvalue())
         self.assertIn("repository", output.getvalue())
 
-    def test_production_ready_only_expands_before_firmware_preflight(self) -> None:
+    def test_production_isolation_reject_only_expands_before_firmware_preflight(self) -> None:
         profile = config.release_profile("milestone")
         with tempfile.TemporaryDirectory() as directory:
             result_dir = Path(directory) / "result"
@@ -98,17 +98,15 @@ class ReleaseTests(unittest.TestCase):
                     ), \
                     mock.patch("release.common.print_result_path"):
                 status = release.run(argparse.Namespace(
-                    profile="milestone", only=["production-ready-smoke"], output="quiet",
+                    profile="milestone", only=["production-isolation-reject-smoke"], output="quiet",
                 ))
             manifest = json.loads((result_dir / "manifest.json").read_text())
         self.assertEqual(status, 1)
-        self.assertEqual(manifest["requested_steps"], ["production-ready-smoke"])
-        self.assertEqual(manifest["expanded_steps"], [
-            "production-acceptance-artifacts", "production-ready-smoke",
-        ])
+        self.assertEqual(manifest["requested_steps"], ["production-isolation-reject-smoke"])
+        self.assertEqual(manifest["expanded_steps"], ["production-isolation-reject-smoke"])
         self.assertEqual(
             [edge["consumer_key"] for edge in manifest["firmware_edges"]],
-            ["production-ready-smoke"],
+            ["production-isolation-reject-smoke"],
         )
 
     def test_debug_step_uses_scaffold(self) -> None:
@@ -182,7 +180,7 @@ class ReleaseTests(unittest.TestCase):
                 for role, filename, content in (
                         ("symbols", "libzero.so", b"symbols"),
                         ("efi", "zero.efi", b"efi"),
-                        ("production-init", "production_init.bin", b"init")):
+                        ("root-bundle", "root.bnd", b"bundle")):
                     path = archive / filename
                     path.write_bytes(content)
                     identity = release.common.file_identity(path)
@@ -190,7 +188,7 @@ class ReleaseTests(unittest.TestCase):
                 artifacts[1] = dict(release.common.file_identity(external), role="efi")
                 roles = {item["role"]: {
                     "filename": {"symbols": "libzero.so", "efi": "zero.efi",
-                                 "production-init": "production_init.bin"}[item["role"]],
+                                 "root-bundle": "root.bnd"}[item["role"]],
                     "bytes": item["bytes"], "sha256": item["sha256"],
                 } for item in artifacts}
                 projection = {

@@ -126,12 +126,16 @@ ownership。
 
 ```text
 integration_test_runtime_payload()
-    -> integration_test_platform_run_supervised_smoke()
+    -> common.c: run_supervisor_reclaim()
+    -> integration_test_platform_start_supervised_smoke()
     -> payload R-only data mapping
     -> Ring 3 smoke supervisor
     -> shared spawn_transaction/supervisor_runtime
     -> sealed RX smoke child
 ```
+
+Launcher交付已有supervisor process creator引用，`common.c` consumer等待其DEAD并检查私有teardown；最后put后由各case
+有界drain页基线。这里观察普通非root supervisor，不能用root main终态或公开WAIT替代。交付输入仍是原runtime payload。
 
 Kernel只加载固定`ring3_smoke_supervisor` bootstrap artifact；payload memory object按页清零、完整范围seal `NO_WRITE`，只以R
 映射且不向supervisor安装memory capability。Supervisor和smoke child使用独立resource domain，child继续保持32-entry

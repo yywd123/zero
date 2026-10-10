@@ -341,13 +341,14 @@ retry:
 	if(stage == CPU_SCHED_OUTSIDE && thread && thread->process
 			&& thread->running_cpu == per_cpu->apic_id) {
 		if(validation == USER_RETURN_INVALID) {
-			process_begin_exit_info(thread->process, &(process_exit_info_t) {
+			sched_process_exit_info(thread->process, &(process_exit_info_t) {
 				.reason = ZERO_EXPERIMENTAL_WAIT_PROCESS_EXIT_REASON_USER_FAULT,
 				.flags = ZERO_EXPERIMENTAL_WAIT_PROCESS_EXIT_FLAG_SECONDARY_FAULT,
 				.status = -EFAULT,
 				.fault_instruction_pointer = frame->rip,
 				.winning_thread_identity = thread->object.debug_id,
-			});
+			}, (root_main_event_t){ .source = ROOT_MAIN_USER_FAULT,
+				.status_known = true, .status = -EFAULT });
 			sched_terminate_process_threads(thread->process);
 		}
 		if(validation == USER_RETURN_RETRY) {
@@ -355,18 +356,20 @@ retry:
 			if(!interrupt_frame_from_user(frame)) return frame;
 			goto retry;
 		}
-		return thread_exit_current_from_interrupt(frame);
+		return thread_exit_current_from_interrupt(frame,
+			(root_main_event_t){ .source = ROOT_MAIN_PROCESS_DYING });
 	}
 	if(stage == CPU_SCHED_COMMIT) {
 		thread = per_cpu->sched_next_thread;
 		if(validation == USER_RETURN_INVALID && thread && thread->process) {
-			process_begin_exit_info(thread->process, &(process_exit_info_t) {
+			sched_process_exit_info(thread->process, &(process_exit_info_t) {
 				.reason = ZERO_EXPERIMENTAL_WAIT_PROCESS_EXIT_REASON_USER_FAULT,
 				.flags = ZERO_EXPERIMENTAL_WAIT_PROCESS_EXIT_FLAG_SECONDARY_FAULT,
 				.status = -EFAULT,
 				.fault_instruction_pointer = frame->rip,
 				.winning_thread_identity = thread->object.debug_id,
-			});
+			}, (root_main_event_t){ .source = ROOT_MAIN_USER_FAULT,
+				.status_known = true, .status = -EFAULT });
 			sched_terminate_process_threads(thread->process);
 		}
 		return sched_abort_user_commit(frame);
@@ -575,7 +578,7 @@ struct intr_regs_frame *intr_handler(struct intr_regs_frame *frame) {
 		uintptr_t fault_address = 0;
 		if(vector == INTERRUPT_VECTOR_PAGE_FAULT)
 			asm volatile("mov %%cr2, %0" : "=r"(fault_address));
-		process_begin_exit_info(thread->process, &(process_exit_info_t) {
+		sched_process_exit_info(thread->process, &(process_exit_info_t) {
 			.reason = ZERO_EXPERIMENTAL_WAIT_PROCESS_EXIT_REASON_USER_FAULT,
 			.flags = ZERO_EXPERIMENTAL_WAIT_PROCESS_EXIT_FLAG_SECONDARY_FAULT,
 			.fault_vector = vector,
@@ -583,10 +586,13 @@ struct intr_regs_frame *intr_handler(struct intr_regs_frame *frame) {
 			.winning_thread_identity = thread->object.debug_id,
 			.fault_address = fault_address,
 			.fault_instruction_pointer = frame->rip,
-		});
+		}, (root_main_event_t){ .source = ROOT_MAIN_USER_FAULT,
+			.status_known = true, .status = -(int64_t)vector });
 		sched_terminate_process_threads(thread->process);
 		atomic_store(&per_cpu->exception_active, 0, ATOMIC_RELEASE);
-		return thread_exit_current_from_interrupt(frame);
+		return thread_exit_current_from_interrupt(frame,
+			(root_main_event_t){ .source = ROOT_MAIN_USER_FAULT,
+				.status_known = true, .status = -(int64_t)vector });
 	}
 
 	fatal_kernel_exception(frame);

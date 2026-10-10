@@ -29,65 +29,64 @@ Scaffold transaction profile声明；guest profile/suite membership最终必须�
 
 状态：`CONFIRMED`
 
-本节测试机制用于验证KARCH-012的Kernel closure隔离、opaque Root Bundle candidate、mode-bound verified launch以及authority/identity分离高层边界；
+本节测试机制用于验证KARCH-012的Kernel closure隔离、指定bundle的root安全启动以及authority/identity分离高层边界；
 具体matrix、attempt schema、parser、oracle、Result和ArtifactSet绑定由本文及对应engineering/Gate契约拥有，不由KARCH-012冻结格式。
 
-- Production与test共用Root Bundle format、transport、固定首验证器、verified launch和userspace loader路径；模式、member、capability plan和
-  artifact identity分别绑定。认证root policy与首验证器拒绝production中的test-only member/authority；Kernel不解析member role，而是对全部
-  由首验证器选择并请求启动的后继component使用同一mode/source/image/target-bound verified launch transaction；Kernel不枚举或盲目启动
-  Root Bundle member。
+- Production与userspace test共用Root Bundle format、transport与root启动路径。Kernel不要求首验证器、包认证或专用签发链，
+  只启动索引描述的root；其余内容由root处理，不枚举或盲目启动member。
 - Test dispatcher、fixture和被测外部component只作为integration-mode Root Bundle member，不得embedded进Kernel或通过运行时`test_mode`、
   weak replacement、callback registry替换production算法。
 - Kernel production closure不仅不得包含test代码，也不得依赖Root Bundle/test内容来选择TU、generated input、configuration、tool/environment、
   link order或Kernel artifact identity。Result绑定typed Kernel build record、Root Bundle Manifest/bundle、mode applicability source/runtime fact和
   最终System ArtifactSet。
-- Dispatcher启动前的bundle/policy/image/authorization失败使用独立versioned launch-attempt schema。Root-policy recovery domain预装record/query
-  authority；attempt admission按KARCH-003预留terminal/replay/completion/fence容量并具备幂等operation identity。固定launch surface只产生semantic result，
-  Scaffold拥有独立parser/verdict；unknown/missing字段稳定成为`INCOMPLETE/ERROR`，不能由dump、
-  log或dispatcher completion补造。
-- Result target在envelope前使用candidate、member验证中允许untrusted selector、验证后才允许canonical member；authorization issuance与atomic launch
-  commit分别使用独立
-  operation identity和query。Host timeout不证明guest未提交，新attempt必须先query或fence旧attempt。
-- Parser/oracle必须覆盖attempt stage：candidate/envelope validation、member/policy rejection、image construct/seal、authorization issuance、atomic
-  consume/first-thread launch commit和target running；attempt outcome保持`definitely-not-issued | issuance-unknown | definitely-not-consumed |
-  atomic-commit-unknown | launch-committed`不可改写。Completion和Process lifecycle各自拥有独立terminal，attempt projection只能关联immutable引用，
-  不得把completion/target termination折叠为attempt terminal。
-- Required issuance反例使用有效runtime fact但替换member/package revision、capability plan、terminal policy或delegation issuer/revision，必须证明Kernel
-  逐字段验证source record或其授权的small typed selector/proof，而不是只比较共同identity。
-- Issuance还必须拒绝跨launch-attempt authorization、terminal/retry contract错配、issuance后扩大participant slots/classes/credit及runtime participant登记到
-  未预留slot。Attempt admission先冻结retry contract并预留全部fence/query/quarantine/cleanup credit，issuance只能认领同一attempt的不可放大预留。
-  即使terminal policy和attempt reservation有效，source record未授权retry contract identity/selector也必须拒绝。
-- Atomic launch commit必须绑定从未启动thread的sealed INERT construction state，冻结并发thread/capability/mapping/effect/construction入口，验证当前完整
-  pre-state、无authority staged reservations、plan delta和expected post-state，再证明`post = authorized base union exact plan`并提交runnable state、
-  发布immutable launch-commit identity。Completion authority必须是显式plan entry，封闭bootstrap类别只能作为该entry的source；按
-  component contract预装Process-bound completion authority和故障域外canonical record/query；任一步失败不得发布thread、部分plan或消费authorization。
-- Completion必须引用同一boot/root-policy、attempt、launch-commit identity和process incarnation，host拒绝缺失、重复、跨attempt/process或顺序不可
-  证明的组合。同operation/payload重放幂等、异payload冲突，Process死亡或transport丢失后
-  仍可query。Host只验证canonical completion commit proof，该proof表明Kernel已验证并消费publication authority；durable diagnostic intent后、dump
-  引用或顺序不明结果永久tainted。
-- Required attempt/completion反例覆盖attempt同identity异请求冲突、容量不足确定未开始、detail/tombstone/ACK/expiry后的窗口内外重放和identity
-  retirement、预装额外capability/PIO/MMIO/mapping/effect、并发install-vs-consume、MOVE source回滚、launch commit任一步失败无部分可见状态，以及
-  completion deadline与publication/death/唯一结果选择竞态。Launch committed后默认`INCOMPLETE_NO_RETRY`；只有authorization预声明并收费的封闭retry
-  effect set在全部participant quiesce后可重试。
-- Atomic launch commit unknown只能恢复为`definitely-not-committed`，或`committed + exact Process fenced/terminated`；后者只恢复commit事实，默认
-  `INCOMPLETE_NO_RETRY`，只有预声明retry effect set全部participant经query证明contained/quiesced时可新建attempt。Host timeout不得折叠为未提交。
-- Initial capability plan反例覆盖entry/bytes超限、unknown source/bootstrap类别或object/type、stale source authority/incarnation、rights/scope扩大、错误target、
-  非法transfer/delegate、过期expiry/generation、断裂revoke lineage、quota/accounting不足、unknown/overlap entry和通用root/install入口。首验证器、
-  `init`/`system_manager`、system、ordinary四类矩阵必须证明使用同一Kernel机制且名称/PID/类别不产生authority；后续capability只允许attenuated
-  derive/move、正式service session或独立typed Kernel transaction。Capability与mapping/IRQ/DMA/device effect分别结算；`init`死亡只提交Process
-  terminal，只有预授权独立fail-stop transaction可提交system terminal。
-- Retry effect set反例覆盖未登记effect、多跳derive/move、service broker转移、child launch、claim/DMA commit、participant超限及detach/adopt竞态；任一
-  participant identity/incarnation、gate ordering、settlement容量或quiesce结果不明都必须保持`INCOMPLETE_NO_RETRY`。
-- Root Bundle required matrix覆盖完整mode混淆、sealed candidate mutation、member substitution、错配认证descriptor/首验证器、test member进入production、
-  未授权launch plan和外部component mutation。前六类只能形成对应pre-launch rejection stage，不得发布canonical target、launch commit或completion PASS；
-  外部component mutation必须保持Kernel closure/artifact不变。
-- Parser必须按stage拒绝错误target variant：envelope前只能`candidate-only`，member验证中只能`candidate-only`或`untrusted selector/digest`，验证完成后
-  才允许`canonical member/component`。
+- Root启动拒绝反例覆盖索引缺失/截断、算术溢出、越界source、source替换、非法保护、entry、页级重叠、保留区间冲突、
+  容量不足与初始authority扩大。失败不能发布可运行root，也不能回退embedded映像。
+- 同一Kernel必须运行布局不同的合法root；修改root、production member、acceptance member须保持Kernel closure与字节不变。
+- Root初始main thread终止必须进入唯一全局terminal；非main线程单独退出不能触发。显式process退出、异常退出及存在活跃后代的情况
+  均须覆盖；停止CPU不得被当作DMA/effect回收证明。
+- Kernel只提交退出事实与有界报告，不把退出码或自述解释成业务PASS。报告缺失/损坏、输出失败与并发writer必须有反例；
+  精确格式及提交协议待首个真实root退出实验确定，不在本节预建。
+- 后续程序使用普通public ABI，按各自capability、construction、mapping与effect契约测试，不恢复旧authorization issuance/retry协议。
+- Host timeout不证明guest未提交或effect已回收；未知结果不得补造PASS或盲目重放。
 - Userspace Kernel ABI case只调用public ABI并消费public typed result；Kernel internal dump、private symbol/source line、stack、layout和内部日志
   只用于诊断，不能成为ABI oracle。Typed completion与dump即使共用terminal transport或基础词法也必须分离schema owner、semantic-result
   owner、parser condition和verdict；共享transport仍只有一个terminal owner。
-- 同一ABI identity的预期不得按Debug/Release或其他Kernel构建类型分叉。Result记录exact variant用于复现；构建差异只能影响认证diagnostic
-  profile已允许的optional诊断是否可用、完整或可符号化，不得扩大披露authority或改变ABI PASS/FAIL。
+- 同一ABI identity的预期不得按Debug/Release或其他Kernel构建类型分叉。Result记录exact variant用于复现；构建差异只能影响启动时来源明确、
+  权限有界的diagnostic profile已允许的optional诊断是否可用、完整或可符号化，不得扩大披露authority或改变ABI PASS/FAIL。
+
+### Root main-thread最小切片红证人候选
+
+状态：`PROPOSED; MAINTAINER CONFIRMATION REQUIRED BEFORE IMPLEMENTATION`
+
+以下是实现前必须先建立的红证人计划，不是已有Gate或已测结果；本轮仅文档准备，全部未运行。
+机制owner为`../implementation/concurrency.md`的root终态候选，事实schema owner为
+`../implementation/silent-boot-diagnostics.md`的root schema候选。Fixture须复用真实production转换，不能平行模拟代替。
+
+| 必须先红的反例 | 替换后最低判据 |
+|---|---|
+| main直接THREAD_EXIT，root另一线程及已发布child仍活 | actual main EXITED产生一次中性终态；status不适用；不等待child/reap，不声称DMA回收 |
+| 非main单独退出而main继续 | 不claim main latch、不产生root terminal；不能把非main的退出当验收完成 |
+| start pre-commit失败/回滚；远端在start返回前退出 | 失败disarm无root终态；成功绑定在首次READY已生效，不漏早退 |
+| CPU A非main先process exit winner，CPU B main EXITED；重复terminate重入 | B仍提交唯一main待办，process primary与main trigger各自正确；无completion node双挂、锁内stop或递归取锁 |
+| 篡改reason/status、bare THREAD_EXIT伪零status、旧acceptance字面量或未知schema | host拒绝；profile只判退出匹配，不推业务ready/authority/PASS |
+| sink busy/预算耗尽或required报告/信封缺失 | guest仍有界停止；consumer ERROR/INCOMPLETE，不能从退出或无failure补PASS |
+| claim后解锁恢复IF，嵌套IRQ/wake或callback仍持reader/settle ownership | 本入口明确持锁按LIFO释放且全程IF=0，立即noreturn terminal；不返回外层解锁/settle、不传播scope/token；唯一claim，无yield/completion/普通cleanup，terminal不取普通锁 |
+| actual main EXITED走wait completion/accounting/INERT walk/put；THREAD_EXIT与terminate/fault竞争 | 专用短路在这些普通工作前分流；同sched_lock冻结输入与唯一claim，显式reason/status适用性；primary缺失真实absent，不合成LAST_THREAD或零status |
+| 非main栈claim main终态；stop不足且其他CPU继续清理 | 不借读main stack/thread指针；claimant栈由现running/current/previous/next quiescent保护；对象binding refs独立记账，不要求新增stackref或声称全部债务永久保留 |
+| AS reservation失败、内部未知来源或process-dying触发main EXITED | 明确实际reason/status为unknown或not-applicable，不猜fault、正常返回或成功；同锁仲裁且不覆盖首个有效输入 |
+| root envelope夹带image_base、capture/stack/ring/secondary私有字段；原始输入完全无ring | 默认披露拒绝越权附加字段；无ring独立解析事实，本片root不接收附加ring，其他kind/internal test原契约不变 |
+| guest nonce/build unknown与host attempt/artifact binding混用；source/artifact/receipt精确快照错配 | 不伪称guest nonce/build；unknown只支持声明范围内事实；需要guest incarnation/exact build的profile为ERROR；不支持的schema或错配的host内容identity拒绝对应声明 |
+| stop unavailable、delivery failed、ACK不足、0==0或started CPU coverage未知 | availability/delivery/ACK/coverage分别required；unknown coverage ERROR、已知不足INCOMPLETE；不得声称全机冻结/完整PASS，有界退出 |
+
+先用production seam的host反例验证latch/冻结scalar与parser拒绝，再在隔离target真实scheduler路径验证危险窗口。
+最小后续矩阵为GCC/Clang × Debug/Release的host/focused构建；focused QEMU分别singleCPU与SMP（至少双CPU），
+覆盖main non-last、bare THREAD_EXIT、process exit/terminate及user fault，不以process winner替代actual main EXITED。
+新增红例：传播期间remote构造/安装/AS reservation仍允许，不因本片引入admission拒绝；other fatal先占owner时不产生第二信封，缺root报告非业务FAIL/PASS。
+Stop unavailable/delivery failure/少ACK/coverage unknown/incomplete沿`src/integration/hooks.c`、`include/integration/hooks.h`与
+`src/integration/tests/common_arch.c`既有integration-only注入/entry边界建立negative证人，复用真实stop预算，
+无runtime test_mode、weak替换、可变callback或production注入分支。无法在该合法边界演练的项保持未覆盖，不伪造QEMU结果。
+Host证明不了CPU停止或跨CPU执行顺序；target也不证明真机、DMA、effect回收或关机。精确命令/profile留待确认后的测试接线，
+不重跑已拒绝的正常root归档，不将现有R5b ready/layout证据转称本片终态验证。
 
 ## 测试层级
 
@@ -135,3 +134,25 @@ Scaffold transaction profile声明；guest profile/suite membership最终必须�
   optional unknown只限制对应附加声明。
 - Debug grant/delegate/renew/revoke、attach/detach、audit exhaustion、descendant invalidation、overlay conflict和safe-detach quarantine必须覆盖
   lost reply、owner death、revoke race及唯一settlement root。
+
+## Consumer与Verdict Owner
+
+状态：`PROPOSED; MAINTAINER CONFIRMATION REQUIRED BEFORE IMPLEMENTATION`
+
+正式test的consumer共享同一个entry分叉：`main.c`的`QEMU_INTEGRATION_TEST`分支选择integration runner或production bootstrap。
+非正式消费者（开发期夹具）不属于该契约：它只允许人读，不产生可被Gate接受的结果。
+
+| Consumer | 入口 | Verdict producer | Primary evidence |
+|---|---|---|---|
+| Production root | Kernel bootstrap固定启动描述 | Kernel，代表root干净退出 | `zero.dump.production.v1` |
+| Integration runner | 同一entry的integration分支 | Integration runner | `zero.dump.test.v1` + debug-exit status |
+
+- **非正式消费者不得冒充正式consumer**：开发期夹具既不声明正式identity，也不得产生任何Gate会接受为正式结果的PASS。判据必须是
+  artifact与行为；"当前profile没有把它接进Gate"不构成证明，配置正确性不进入该判据。
+- **Root终止不等于验收完成**：当前任何terminating root都必然产生acceptance record（terminating root与非armed completion共用同一
+  提交点），因此"仅开发用"的root今天无法在不冒充验收的情况下终止。该缺口关闭前，非验收root不得接入任何自动流程。
+- **Entry唯一**：entry分叉只有一个。新consumer必须复用现有entry（占用root image槽，或作为Root Bundle member），不得新增第三个
+  `QEMU_INTEGRATION_TEST`式条件分支。
+- **Owner分离**：Kernel拥有terminal transport、envelope和kernel-owned capture；consumer的协议判定属于该consumer的verdict owner，
+  同一consumer不得由两个owner分别声明结果。
+- **Closure不变**：新增consumer不得改变Kernel production closure，也不得为它在production source中增加条件编译分支或injection call site。

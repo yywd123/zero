@@ -20,6 +20,7 @@
 #include <kernel/paging.h>
 #include <kernel/clocksource.h>
 #include <kernel/deadline.h>
+#include <kernel/terminal_dump.h>
 
 #include <mm/kmalloc.h>
 #include <mm/buddy.h>
@@ -40,6 +41,55 @@ static ranked_spinlock_t sched_lock = RANKED_SPINLOCK_INITIALIZER(
 static list_node_t reaper_queue;
 static irq_spinlock_t reaper_lock = {0};
 static size_t reaper_queue_length;
+/* sched_lock唯一修改者。binding引用commit后保留到boot fail-stop。 */
+static struct {
+	thread_t *thread;
+	process_t *process;
+	bool committed;
+	bool claimed;
+	bool event_frozen;
+	root_main_event_t event;
+} root_main;
+
+static void root_main_event_unlocked(thread_t *thread, root_main_event_t event) {
+	if(thread == root_main.thread && !root_main.claimed
+			&& !root_main.event_frozen && event.source != ROOT_MAIN_UNKNOWN) {
+		root_main.event = event;
+		root_main.event_frozen = true;
+	}
+}
+
+/* 本入口仅持sched_lock；外层callback债务不unwind，且绝不恢复IF。 */
+static void root_main_exit_unlocked(thread_t *thread) {
+	if(thread != root_main.thread || !root_main.committed || root_main.claimed)
+		return;
+	thread->state = THREAD_EXITED;
+	root_terminal_facts_t facts = {
+		.main = root_main.event_frozen ? root_main.event : (root_main_event_t) {
+			.source = process_state_load(thread->process) >= PROCESS_DYING
+				? ROOT_MAIN_PROCESS_DYING : ROOT_MAIN_UNKNOWN,
+		},
+		.claimant_cpu = per_cpu->apic_id,
+	};
+	irq_flags_t flags = ranked_spinlock_acquire(&thread->process->state_lock);
+	if(thread->process->exit_record_frozen) {
+		facts.primary_present = true;
+		facts.primary_reason = thread->process->exit_record.reason;
+		facts.primary_status_known = facts.primary_reason
+			!= ZERO_EXPERIMENTAL_WAIT_PROCESS_EXIT_REASON_LAST_THREAD;
+		facts.primary_status = thread->process->exit_record.status;
+	}
+	root_main.claimed = true;
+	ranked_spinlock_release(&thread->process->state_lock, flags & ~BIT(9));
+	ranked_spinlock_release(&sched_lock, 0);
+#ifdef ZERO_HOST_TEST
+	extern void root_main_host_terminal_stop(const void *facts);
+	root_main_host_terminal_stop(&facts);
+	__builtin_trap();
+#else
+	x86_terminal_root_main_exit(&facts);
+#endif
+}
 #ifdef QEMU_INTEGRATION_TEST
 static thread_t *volatile g_test_dispatch_thread;
 static volatile uint32_t g_test_dispatch_cpu = THREAD_CPU_NONE;
@@ -172,6 +222,7 @@ static void thread_account_exit_unlocked(thread_t *thread,
 static void thread_mark_exited_unlocked(thread_t *thread,
 		list_node_t *exit_completions) {
 	if(thread->state == THREAD_EXITED || thread->state == THREAD_DEAD) return;
+	root_main_exit_unlocked(thread);
 	if(thread->wait_operation) {
 		wait_operation_t *operation = thread->wait_operation;
 		thread->wait_operation = NULL;
@@ -440,12 +491,48 @@ int thread_create(process_t *process,
 		out_thread);
 }
 
-int thread_start(thread_t *thread) {
+static int root_main_arm_unlocked(thread_t *thread) {
+	if(root_main.thread || !thread->process->production_init_root
+			|| thread->state != THREAD_INERT || thread->suspend_token_mask) return -EPERM;
+	if(!kobject_try_get(&thread->process->object)) return -EOBJCLOSED;
+	if(!kobject_try_get(&thread->object)) {
+		kobject_put(&thread->process->object);
+		return -EOBJCLOSED;
+	}
+	root_main.thread = thread;
+	root_main.process = thread->process;
+	return 0;
+}
+
+#ifdef ZERO_HOST_TEST
+int root_main_host_bind(thread_t *thread) {
+	irq_flags_t flags = ranked_spinlock_acquire(&sched_lock);
+	int ret = root_main_arm_unlocked(thread);
+	if(ret == 0) root_main.committed = true;
+	ranked_spinlock_release(&sched_lock, flags);
+	return ret;
+}
+void root_main_host_reset(void) {
+	/* 仅host halt替身返回后结束fixture；target终态从不回收binding。 */
+	thread_t *thread = root_main.thread;
+	process_t *process = root_main.process;
+	root_main = (typeof(root_main)){0};
+	if(thread) kobject_put(&thread->object);
+	if(process) kobject_put(&process->object);
+}
+#endif
+
+static int thread_start_internal(thread_t *thread, bool bind_root) {
 	if(!thread) return -EINVAL;
 
 	irq_flags_t sched_irq_flags = ranked_spinlock_acquire(&sched_lock);
 	if(thread->state != THREAD_INERT || thread->running_cpu != THREAD_CPU_NONE
 		 || !list_empty(&thread->run_queue_node)) {
+		ranked_spinlock_release(&sched_lock, sched_irq_flags);
+		return -EPERM;
+	}
+	if(bind_root && (root_main.thread || !thread->process->production_init_root
+			|| thread->suspend_token_mask)) {
 		ranked_spinlock_release(&sched_lock, sched_irq_flags);
 		return -EPERM;
 	}
@@ -496,6 +583,17 @@ int thread_start(thread_t *thread) {
 		if(construction_token) kobject_put(construction_token);
 		panic("sched: failed to acquire scheduler thread reference");
 	}
+	if(bind_root) {
+		int ret = root_main_arm_unlocked(thread);
+		if(ret != 0) {
+			ranked_spinlock_release(&thread->process->state_lock, process_irq_flags);
+			ranked_spinlock_release(&sched_lock, sched_irq_flags);
+			kobject_put(&thread->object);
+			address_space_release_active(address_space);
+			if(construction_token) kobject_put(construction_token);
+			return ret;
+		}
+	}
 	thread->scheduler_ref_held = true;
 	atomic_add_fetch(&thread->process->live_thread_count, 1, ATOMIC_RELAXED);
 	if(process_state == PROCESS_INERT)
@@ -505,6 +603,7 @@ int thread_start(thread_t *thread) {
 		thread->state = THREAD_SUSPENDED;
 	} else {
 		thread->state = THREAD_READY;
+		if(bind_root) root_main.committed = true;
 		sched_enqueue_unlocked(thread);
 	}
 	ranked_spinlock_release(&thread->process->state_lock, process_irq_flags);
@@ -514,6 +613,35 @@ int thread_start(thread_t *thread) {
 	apic_ipi_broadcast_excluding_self(INTERRUPT_VECTOR_SCHED_RESCHEDULE);
 
 	return 0;
+}
+
+int thread_start(thread_t *thread) {
+	return thread_start_internal(thread, false);
+}
+
+int root_main_start(thread_t *thread) {
+	return thread_start_internal(thread, true);
+}
+
+bool sched_process_exit_info(process_t *process,
+		const process_exit_info_t *info, root_main_event_t event) {
+	list_node_t completions;
+	list_init(&completions);
+	irq_flags_t flags = ranked_spinlock_acquire(&sched_lock);
+	/* Process-wide来源独立于发起线程；只冻结请求，RUNNING main仍由实际
+	 * EXITED入口claim。普通非main THREAD_EXIT不经过此入口。 */
+	if(process == root_main.process && (event.source == ROOT_MAIN_PROCESS_EXIT
+			|| event.source == ROOT_MAIN_PROCESS_TERMINATE
+			|| event.source == ROOT_MAIN_USER_FAULT))
+		root_main_event_unlocked(root_main.thread, event);
+	/* 当前main的明确退出不先执行普通process封口/drain/completion。 */
+	if(process == root_main.process && per_cpu->current_thread == root_main.thread
+			&& event.source != ROOT_MAIN_UNKNOWN)
+		root_main_exit_unlocked(root_main.thread);
+	bool won = process_begin_exit_info_deferred(process, info, &completions);
+	ranked_spinlock_release(&sched_lock, flags);
+	process_complete_exit_deferred(&completions);
+	return won;
 }
 
 static thread_suspend_token_t thread_suspend_token_make(uint32_t slot,
@@ -641,7 +769,7 @@ int thread_resume(thread_t *thread, thread_suspend_token_t token) {
 	return 0;
 }
 
-int thread_terminate(thread_t *thread) {
+int thread_terminate_event(thread_t *thread, root_main_event_t event) {
 	if(!thread) return -EINVAL;
 
 	list_node_t exit_completions;
@@ -654,6 +782,7 @@ int thread_terminate(thread_t *thread) {
 		return -EOBJCLOSED;
 	}
 	if(thread->state == THREAD_INERT) {
+		root_main_event_unlocked(thread, event);
 		if(thread->scheduler_ref_held || !kobject_try_get(&thread->object)) {
 			ranked_spinlock_release(&sched_lock, irq_flags);
 			panic("sched: failed to retain terminated inert thread");
@@ -669,7 +798,12 @@ int thread_terminate(thread_t *thread) {
 		return 0;
 	}
 
+	root_main_event_unlocked(thread, event);
 	thread->terminate_requested = true;
+	if(thread == root_main.thread && (thread->state == THREAD_BLOCKED
+			|| (thread->state == THREAD_RUNNING
+				&& thread == per_cpu->current_thread)))
+		root_main_exit_unlocked(thread);
 	if(thread->state == THREAD_READY) {
 		sched_remove_ready_unlocked(thread);
 		thread_mark_exited_unlocked(thread, &exit_completions);
@@ -699,6 +833,10 @@ int thread_terminate(thread_t *thread) {
 	}
 
 	return 0;
+}
+
+int thread_terminate(thread_t *thread) {
+	return thread_terminate_event(thread, (root_main_event_t){0});
 }
 
 void sched_terminate_process_threads(process_t *process) {
@@ -1195,6 +1333,9 @@ static struct intr_regs_frame *sched_irq_handler(struct intr_regs_frame *frame,
 		if(next_as == cpu->active_address_space
 				|| address_space_try_reserve_active(next_as))
 			break;
+		root_main_event_unlocked(next, (root_main_event_t) {
+			.source = ROOT_MAIN_ADDRESS_SPACE_UNAVAILABLE,
+		});
 		thread_mark_exited_unlocked(next, &exit_completions);
 		sched_reaper_enqueue_unlocked(next);
 	}
@@ -1426,7 +1567,7 @@ void sched_reap_threads(size_t budget) {
 }
 
 struct intr_regs_frame *thread_exit_current_from_interrupt(
-		struct intr_regs_frame *frame) {
+		struct intr_regs_frame *frame, root_main_event_t event) {
 	thread_t *current = per_cpu->current_thread;
 	if(!frame || !current || current->running_cpu != per_cpu->apic_id)
 		panic("sched: invalid interrupt thread exit frame=%p thread=%p owner=%u cpu=%u",
@@ -1444,6 +1585,7 @@ struct intr_regs_frame *thread_exit_current_from_interrupt(
 	list_node_t exit_completions;
 	list_init(&exit_completions);
 	irq_flags_t irq_flags = ranked_spinlock_acquire(&sched_lock);
+	root_main_event_unlocked(current, event);
 	thread_mark_exited_unlocked(current, &exit_completions);
 	ranked_spinlock_release(&sched_lock, irq_flags);
 	process_complete_exit_deferred(&exit_completions);

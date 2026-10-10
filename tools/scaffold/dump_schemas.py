@@ -128,25 +128,71 @@ def decode_boot(section: dict[str, object]) -> None:
         raise DumpSchemaError("boot nonce status is invalid")
 
 
-def decode_production(section: dict[str, object]) -> None:
+
+def decode_root_terminal(section: dict[str, object]) -> None:
     records = section["records"]
-    assert isinstance(records, list)
     if section.get("begin_fields") != {} or section.get("end_fields") != {} \
-            or len(records) != 1:
-        raise DumpSchemaError("production section does not match production.v1")
-    fields = scalar_fields(str(records[0]).split())
-    if set(fields) != {
-        "personality", "profile", "device_profile", "assertion", "authority", "status",
-    } or fields["personality"] != "acceptance-completion" \
-            or fields["assertion"] != "ready" or fields["authority"] != "committed" \
-            or fields["status"] != "pass":
-        raise DumpSchemaError("production fields do not match production.v1")
-    expected_device = {
-        "generic": "none",
-        "device-acceptance": "q35-com2",
-    }.get(fields["profile"])
-    if expected_device is None or fields["device_profile"] != expected_device:
-        raise DumpSchemaError("production profile contradicts its device profile")
+            or not isinstance(records, list) or len(records) != 1:
+        raise DumpSchemaError("root terminal requires exactly one scalar record")
+    record = str(records[0])
+    if re.fullmatch(r"[!-~]+(?: [!-~]+)*", record) is None:
+        raise DumpSchemaError("root terminal requires canonical ASCII spaces")
+    fields = scalar_fields(record.split(" "))
+    expected = {
+        "main_state", "main_source", "main_status_state", "primary_state",
+        "stop_available", "delivery_failed", "targets", "acknowledgements",
+        "started_cpu_coverage", "stop_status",
+    }
+    source = fields.get("main_source")
+    state = fields.get("main_status_state")
+    if fields.get("main_state") != "exited" or source not in {
+        "thread-exit", "process-exit", "process-terminate", "thread-terminate",
+        "user-fault", "process-dying", "address-space-unavailable", "unknown",
+    } or state not in {"known", "not-applicable", "unknown"}:
+        raise DumpSchemaError("root terminal main fact is invalid")
+    if source in {"thread-exit", "thread-terminate"}:
+        allowed = {"not-applicable"}
+    elif source in {"process-exit", "process-terminate", "user-fault"}:
+        allowed = {"known", "unknown"}
+    else:
+        allowed = {"unknown"}
+    if state not in allowed:
+        raise DumpSchemaError("root terminal main status is not applicable")
+    if state == "known":
+        expected.add("main_status")
+    primary = fields.get("primary_state")
+    if primary == "present":
+        expected.update({"primary_reason", "primary_status_state"})
+        reason = fields.get("primary_reason")
+        primary_status = fields.get("primary_status_state")
+        if reason not in {"normal", "terminated", "user-fault", "last-thread", "construction"} \
+                or primary_status not in {"known", "unknown"} \
+                or (reason == "last-thread" and primary_status != "unknown"):
+            raise DumpSchemaError("root terminal process primary is invalid")
+        if primary_status == "known":
+            expected.add("primary_status")
+    elif primary != "absent":
+        raise DumpSchemaError("root terminal primary presence is invalid")
+    if set(fields) != expected:
+        raise DumpSchemaError("root terminal fields are missing or undeclared")
+    for name in ("main_status", "primary_status"):
+        if name in fields:
+            _hex64(fields[name], name)
+    available = _hex64(fields["stop_available"], "stop availability")
+    failed = _hex64(fields["delivery_failed"], "stop delivery")
+    targets = _hex64(fields["targets"], "stop targets")
+    acknowledgements = _hex64(fields["acknowledgements"], "stop acknowledgements")
+    coverage = fields["started_cpu_coverage"]
+    if available not in {0, 1} or failed not in {0, 1} \
+            or acknowledgements > targets or targets > 0xffffffff \
+            or (not available and (failed or targets or acknowledgements)) \
+            or coverage not in {"proven", "unknown", "incomplete"}:
+        raise DumpSchemaError("root terminal stop observations are invalid")
+    status = "incomplete" if (not available or failed or acknowledgements < targets
+                              or coverage == "incomplete") else (
+                                  "unknown" if coverage == "unknown" else "complete")
+    if fields["stop_status"] != status:
+        raise DumpSchemaError("root terminal stop status contradicts observations")
     section["fields"] = fields
     section["records"] = []
 
@@ -324,15 +370,21 @@ def validate_sections(
             if section.get("schema") == "zero.dump.boot.v1"]
     if len(boot) != 1 or not isinstance(boot[0].get("fields"), dict):
         raise DumpSchemaError("expected exactly one boot.v1 record")
+    if kind == "termination":
+        roots = [section for section in sections
+                 if section.get("schema") == "zero.dump.root-terminal.experimental"]
+        if len(sections) != 2 or len(roots) != 1:
+            raise DumpSchemaError("root terminal permits only boot and unique root primary")
+        return
 
     primary_schemas = {
-        "zero.dump.test.v1", "zero.dump.production.v1", "zero.dump.panic.v1",
+        "zero.dump.test.v1", "zero.dump.root-terminal.experimental", "zero.dump.panic.v1",
         "zero.dump.exception.v1", "zero.dump.ist.v1", "zero.dump.diagnostic.v1",
     }
     expected_primary = {
         ("completion", "test-pass"): "zero.dump.test.v1",
         ("completion", "test-fail"): "zero.dump.test.v1",
-        ("completion", "production-acceptance"): "zero.dump.production.v1",
+
         ("fatal", "panic"): "zero.dump.panic.v1",
         ("fatal", "kernel-exception"): "zero.dump.exception.v1",
         ("fatal", "ist"): "zero.dump.ist.v1",
@@ -350,16 +402,7 @@ def validate_sections(
         expected_result = "pass" if reason == "test-pass" else "fail"
         if not isinstance(fields, dict) or fields.get("test_result") != expected_result:
             raise DumpSchemaError("test.v1 result contradicts terminal reason")
-    if reason == "production-acceptance":
-        stops = [section for section in sections
-                 if section.get("schema") == "zero.dump.stop.v1"]
-        rings = [section for section in sections
-                 if section.get("schema") == "zero.dump.ring.v1"]
-        if len(stops) != 1 or stops[0].get("fields", {}).get("status") != "complete":
-            raise DumpSchemaError("production acceptance requires complete stop.v1")
-        if len(rings) != 1 or rings[0].get("begin_fields", {}).get("status") != "ok" \
-                or not isinstance(rings[0].get("payload"), bytes):
-            raise DumpSchemaError("production acceptance requires readable ring.v1")
+
     if reason == "nmi-snapshot":
         stops = [section for section in sections
                  if section.get("schema") == "zero.dump.stop.v1"]
@@ -760,7 +803,8 @@ SECTION_DECODERS: dict[str, SectionDecoder] = {
     "zero.dump.cpus.v1": decode_cpus,
     "zero.dump.diagnostic.v1": decode_diagnostic,
     "zero.dump.messages.v1": decode_messages,
-    "zero.dump.production.v1": decode_production,
+
+    "zero.dump.root-terminal.experimental": decode_root_terminal,
     "zero.dump.ring.v1": decode_ring,
     "zero.dump.sidecar.v1": decode_sidecar,
     "zero.dump.stack.v1": decode_stack,

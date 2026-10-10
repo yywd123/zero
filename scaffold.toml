@@ -68,124 +68,122 @@ steps = [
   { id = "topology", kind = "matrix", target_profile = "topology", execution_inputs = { firmware = { input_owner = "release-readonly-prepared-resource", resource = "ovmf", consumer_role = "qemu-pflash-code" } }, filters = ["qemu_accel=tcg"], timeout_seconds = 1800 },
   { id = "production-init-fail", kind = "debug", target_profile = "production-release-init-fail-smoke", execution_inputs = { firmware = { input_owner = "release-readonly-prepared-resource", resource = "ovmf", consumer_role = "qemu-pflash-code" } }, timeout_seconds = 300 },
   { id = "production-kernel-fatal", kind = "debug", target_profile = "production-release-kernel-fatal-smoke", execution_inputs = { firmware = { input_owner = "release-readonly-prepared-resource", resource = "ovmf", consumer_role = "qemu-pflash-code" } }, timeout_seconds = 300 },
-  { id = "production-com2-mismatch", kind = "debug", target_profile = "production-release-com2-mismatch-smoke", execution_inputs = { firmware = { input_owner = "release-readonly-prepared-resource", resource = "ovmf", consumer_role = "qemu-pflash-code" } }, timeout_seconds = 300 },
-  { id = "production-qmp-unknown", kind = "debug", target_profile = "production-release-qmp-unknown-smoke", execution_inputs = { firmware = { input_owner = "release-readonly-prepared-resource", resource = "ovmf", consumer_role = "qemu-pflash-code" } }, timeout_seconds = 300 },
-  { id = "production-shipping-timeout", kind = "debug", target_profile = "production-release-shipping-timeout", execution_inputs = { firmware = { input_owner = "release-readonly-prepared-resource", resource = "ovmf", consumer_role = "qemu-pflash-code" } }, timeout_seconds = 300 },
-  { id = "production-deadline-nmi", kind = "debug", target_profile = "production-deadline-nmi-smoke", execution_inputs = { firmware = { input_owner = "release-readonly-prepared-resource", resource = "ovmf", consumer_role = "qemu-pflash-code" } }, timeout_seconds = 300 },
-  { id = "production-deadline-nmi-release", kind = "debug", target_profile = "production-release-deadline-nmi-smoke", execution_inputs = { firmware = { input_owner = "release-readonly-prepared-resource", resource = "ovmf", consumer_role = "qemu-pflash-code" } }, timeout_seconds = 300 },
-  { id = "production-vtd-deny-all-release", kind = "debug", target_profile = "production-release-vtd-deny-all-smoke", execution_inputs = { firmware = { input_owner = "release-readonly-prepared-resource", resource = "ovmf", consumer_role = "qemu-pflash-code" } }, timeout_seconds = 300 },
   { id = "production-release-artifacts", kind = "production-artifacts", target_profile = "production-generic", timeout_seconds = 1800 },
   { id = "production-acceptance-artifacts", kind = "production-artifacts", target_profile = "production-generic-acceptance", timeout_seconds = 1800 },
-  { id = "production-ready-smoke", kind = "production-smoke", target_profile = "generic", prerequisites = ["production-acceptance-artifacts"], execution_inputs = { firmware = { input_owner = "release-readonly-prepared-resource", resource = "ovmf", consumer_role = "qemu-pflash-code" } }, timeout_seconds = 300 },
+  # generic/device 无已证明 source 隔离时在 bootstrap 入口 fail closed；步骤名必须显式写 isolation-reject，
+  # 该 PASS 表示“按隔离拒绝合同拒绝”，不能被读成“生产 ready 并启动 root”。
+  { id = "production-isolation-reject-smoke", kind = "debug", target_profile = "production-isolation-reject-smoke", execution_inputs = { firmware = { input_owner = "release-readonly-prepared-resource", resource = "ovmf", consumer_role = "qemu-pflash-code" } }, timeout_seconds = 300 },
   { id = "production-device-artifacts", kind = "production-artifacts", target_profile = "production-device-acceptance", timeout_seconds = 1800 },
   { id = "production-device-completion-artifacts", kind = "production-artifacts", target_profile = "production-device-acceptance-completion", timeout_seconds = 1800 },
-  { id = "production-device-smoke", kind = "production-smoke", target_profile = "device-acceptance", prerequisites = ["production-device-completion-artifacts"], execution_inputs = { firmware = { input_owner = "release-readonly-prepared-resource", resource = "ovmf", consumer_role = "qemu-pflash-code" } }, timeout_seconds = 300 },
+  # 同 generic lane：device 无隔离时同样在入口 fail closed，步骤名显式写 isolation-reject。
+  { id = "production-isolation-reject-device-smoke", kind = "debug", target_profile = "production-isolation-reject-device-smoke", execution_inputs = { firmware = { input_owner = "release-readonly-prepared-resource", resource = "ovmf", consumer_role = "qemu-pflash-code" } }, timeout_seconds = 300 },
   { id = "production-vtd-deny-all-artifacts", kind = "production-artifacts", target_profile = "production-vtd-deny-all", timeout_seconds = 1800 },
 ]
 excluded = [
+  { id = "production-vtd-deny-all-release", reason = "挂起：原VT-d运行态诊断命题依赖ring/sidecar/messages，与root最小termination envelope不兼容；保留原conditions，不作为active milestone，不扩大披露authority" },
   { id = "efi-relocation-gcc-clang", reason = "legacy gate does not provide the required integration manifest and runtime payload" },
 ]
 
 [build.production-generic]
 personality = "production"
-make_target = "all"
+make_target = "all root-bundle kernel-closure"
 make_vars = { PRODUCTION_INIT_PROFILE = "generic" }
 validation = ["lto", "efi-reproducible"]
 release_validation = ["release-artifacts"]
 artifacts = [
   { role = "symbols", path = "{object_dir}/libzero.so" },
   { role = "efi", path = "{object_dir}/zero.efi" },
-  { role = "production-init", path = "{object_dir}/src/arch/x86_64/bin/production_init.bin" },
+  { role = "root-bundle", path = "{bundle_object_dir}/root.bnd" },
 ]
 
 [build.production-device-acceptance]
 personality = "production"
-make_target = "all"
+make_target = "all root-bundle kernel-closure"
 make_vars = { PRODUCTION_INIT_PROFILE = "device-acceptance" }
 validation = ["lto", "efi-reproducible"]
 release_validation = ["release-artifacts"]
 artifacts = [
   { role = "symbols", path = "{object_dir}/libzero.so" },
   { role = "efi", path = "{object_dir}/zero.efi" },
-  { role = "production-init", path = "{object_dir}/src/arch/x86_64/bin/production_init.bin" },
+  { role = "root-bundle", path = "{bundle_object_dir}/root.bnd" },
 ]
 
 [build.production-generic-acceptance]
-personality = "production-acceptance-completion"
-make_target = "all"
-make_vars = { PRODUCTION_INIT_PROFILE = "generic", PRODUCTION_ACCEPTANCE_COMPLETION = "1" }
+personality = "production"
+make_target = "all root-bundle kernel-closure"
+make_vars = { PRODUCTION_INIT_PROFILE = "generic", ROOT_FIXTURE_EXIT_AFTER_READY = "1" }
 validation = ["lto", "efi-reproducible"]
 artifacts = [
   { role = "symbols", path = "{object_dir}/libzero.so" },
   { role = "efi", path = "{object_dir}/zero.efi" },
-  { role = "production-init", path = "{object_dir}/src/arch/x86_64/bin/production_init.bin" },
+  { role = "root-bundle", path = "{bundle_object_dir}/root.bnd" },
 ]
 
 [build.production-device-acceptance-completion]
-personality = "production-acceptance-completion"
-make_target = "all"
-make_vars = { PRODUCTION_INIT_PROFILE = "device-acceptance", PRODUCTION_ACCEPTANCE_COMPLETION = "1" }
+personality = "production"
+make_target = "all root-bundle kernel-closure"
+make_vars = { PRODUCTION_INIT_PROFILE = "device-acceptance", ROOT_FIXTURE_EXIT_AFTER_READY = "1" }
 validation = ["lto", "efi-reproducible"]
 artifacts = [
   { role = "symbols", path = "{object_dir}/libzero.so" },
   { role = "efi", path = "{object_dir}/zero.efi" },
-  { role = "production-init", path = "{object_dir}/src/arch/x86_64/bin/production_init.bin" },
+  { role = "root-bundle", path = "{bundle_object_dir}/root.bnd" },
 ]
 
 [build.production-generic-acceptance-init-fail]
-personality = "production-acceptance-completion"
-make_target = "all"
-make_vars = { PRODUCTION_INIT_PROFILE = "generic", PRODUCTION_ACCEPTANCE_COMPLETION = "1", PRODUCTION_SMOKE_INJECT_MASK = "1" }
+personality = "production"
+make_target = "all root-bundle kernel-closure"
+make_vars = { PRODUCTION_INIT_PROFILE = "generic", ROOT_FIXTURE_EXIT_AFTER_READY = "1", PRODUCTION_SMOKE_INJECT_MASK = "1", VTD_DENY_ALL_ACTIVATION = "1" }
 validation = ["lto", "efi-reproducible"]
 artifacts = [
   { role = "symbols", path = "{object_dir}/libzero.so" },
   { role = "efi", path = "{object_dir}/zero.efi" },
-  { role = "production-init", path = "{object_dir}/src/arch/x86_64/bin/production_init.bin" },
+  { role = "root-bundle", path = "{bundle_object_dir}/root.bnd" },
 ]
 
 [build.production-generic-acceptance-kernel-fatal]
-personality = "production-acceptance-completion"
-make_target = "all"
-make_vars = { PRODUCTION_INIT_PROFILE = "generic", PRODUCTION_ACCEPTANCE_COMPLETION = "1", PRODUCTION_SMOKE_INJECT_MASK = "2" }
+personality = "production"
+make_target = "all root-bundle kernel-closure"
+make_vars = { PRODUCTION_INIT_PROFILE = "generic", ROOT_FIXTURE_EXIT_AFTER_READY = "1", PRODUCTION_SMOKE_INJECT_MASK = "2", VTD_DENY_ALL_ACTIVATION = "1" }
 validation = ["lto", "efi-reproducible"]
 artifacts = [
   { role = "symbols", path = "{object_dir}/libzero.so" },
   { role = "efi", path = "{object_dir}/zero.efi" },
-  { role = "production-init", path = "{object_dir}/src/arch/x86_64/bin/production_init.bin" },
+  { role = "root-bundle", path = "{bundle_object_dir}/root.bnd" },
 ]
 
 [build.production-device-acceptance-com2-mismatch]
-personality = "production-acceptance-completion"
-make_target = "all"
-make_vars = { PRODUCTION_INIT_PROFILE = "device-acceptance", PRODUCTION_ACCEPTANCE_COMPLETION = "1", PRODUCTION_SMOKE_INJECT_MASK = "4" }
+personality = "production"
+make_target = "all root-bundle kernel-closure"
+make_vars = { PRODUCTION_INIT_PROFILE = "device-acceptance", ROOT_FIXTURE_EXIT_AFTER_READY = "1", PRODUCTION_SMOKE_INJECT_MASK = "4", VTD_DENY_ALL_ACTIVATION = "1" }
 validation = ["lto", "efi-reproducible"]
 artifacts = [
   { role = "symbols", path = "{object_dir}/libzero.so" },
   { role = "efi", path = "{object_dir}/zero.efi" },
-  { role = "production-init", path = "{object_dir}/src/arch/x86_64/bin/production_init.bin" },
+  { role = "root-bundle", path = "{bundle_object_dir}/root.bnd" },
 ]
 
 [build.production-vtd-deny-all]
 personality = "production"
-make_target = "all"
+make_target = "all root-bundle kernel-closure"
 make_vars = { PRODUCTION_INIT_PROFILE = "generic", VTD_DENY_ALL_ACTIVATION = "1" }
 validation = ["lto", "efi-reproducible"]
 release_validation = ["release-artifacts"]
 artifacts = [
   { role = "symbols", path = "{object_dir}/libzero.so" },
   { role = "efi", path = "{object_dir}/zero.efi" },
-  { role = "production-init", path = "{object_dir}/src/arch/x86_64/bin/production_init.bin" },
+  { role = "root-bundle", path = "{bundle_object_dir}/root.bnd" },
 ]
 
 [build.production-vtd-deny-all-acceptance]
-personality = "production-acceptance-completion"
-make_target = "all"
-make_vars = { PRODUCTION_INIT_PROFILE = "generic", PRODUCTION_ACCEPTANCE_COMPLETION = "1", VTD_DENY_ALL_ACTIVATION = "1" }
+personality = "production"
+make_target = "all root-bundle kernel-closure"
+make_vars = { PRODUCTION_INIT_PROFILE = "generic", ROOT_FIXTURE_EXIT_AFTER_READY = "1", VTD_DENY_ALL_ACTIVATION = "1" }
 validation = ["lto", "efi-reproducible"]
 artifacts = [
   { role = "symbols", path = "{object_dir}/libzero.so" },
   { role = "efi", path = "{object_dir}/zero.efi" },
-  { role = "production-init", path = "{object_dir}/src/arch/x86_64/bin/production_init.bin" },
+  { role = "root-bundle", path = "{bundle_object_dir}/root.bnd" },
 ]
 
 [build.integration]
@@ -267,6 +265,19 @@ extends = "qemu-integration"
 [debug.qemu-active-device.run]
 test_profile = "active-device-only"
 iterations = 1
+
+[debug.qemu-root-bootstrap]
+extends = "qemu-integration"
+
+[debug.qemu-root-bootstrap.run]
+test_profile = "root-bootstrap-only"
+iterations = 1
+qemu_smp = 1
+
+[debug.qemu-root-bootstrap-clang-release]
+extends = "qemu-root-bootstrap"
+build_mode = "release"
+compiler = "clang"
 
 [debug.qemu-endpoint]
 extends = "qemu-integration"
@@ -472,46 +483,44 @@ extends = "qemu-release-partial-ap-fatal-stop"
 [debug.qemu-release-partial-ap-fatal-stop-xapic.run]
 qemu_cpu = "max,-x2apic"
 
-[debug.production-efi-ready-smoke]
+# Generic/device production lane 没有已证明的 source 隔离：Kernel 在 bootstrap 入口
+# fail closed（stage=source-isolation, errno=-95），早于 create_root，不启动 root。
+# 本 Gate 断言精确拒绝位置、runtime diagnostics 可读，且合法/缺失 bundle 都不改变拒绝
+# 位置（generic EFI 不读 ROOT.BND，不存在"缺文件 panic 遮蔽 Kernel 诊断"）。
+[debug.production-isolation-reject-smoke]
 kind = "production-smoke"
 backend = "production-efi-ready"
 build = "production-generic-acceptance"
 build_policy = "ensure"
 timeout_seconds = 1800
-environment = { ZERO_PRODUCTION_REQUIRE_DMAR_TOPOLOGY = "1" }
+environment = { ZERO_PRODUCTION_EXPECT = "isolation-reject" }
 
-[debug.production-efi-ready-smoke.conditions.terminal_reason]
+[debug.production-isolation-reject-smoke.conditions.terminal_reason]
 source = "terminal.dump"
 parser = "terminal-dump.v1"
 field = "envelope.reason"
 match_policy = "equals"
-match_data = "production-acceptance"
+match_data = "panic"
 
-[debug.production-efi-ready-smoke.conditions.profile]
+[debug.production-isolation-reject-smoke.conditions.rejection]
 source = "terminal.dump"
 parser = "dump-text.v1"
-section = "zero.dump.production.v1"
-record = "profile=generic"
-match_policy = "greater-than"
-match_data = 0
+section = "zero.dump.panic.v1"
+record = "panic: production init: stage=source-isolation errno=-95"
+record_match_policy = "exact"
+match_policy = "equals"
+match_data = 1
 
-[debug.production-efi-ready-smoke.conditions.ready_marker]
+# 无 root completion：ring 中不得出现 production ready 标记（section 存在但计数为 0）。
+[debug.production-isolation-reject-smoke.conditions.no_root_completion]
 source = "terminal.dump"
 parser = "dump-text.v1"
 section = "zero.dump.ring.v1"
 record = "zero: production init ready"
 match_policy = "equals"
-match_data = 1
+match_data = 0
 
-[debug.production-efi-ready-smoke.conditions.lifecycle_marker]
-source = "terminal.dump"
-parser = "dump-text.v1"
-section = "zero.dump.ring.v1"
-record = "zero: production lifecycle verified"
-match_policy = "equals"
-match_data = 1
-
-[debug.production-efi-ready-smoke.conditions.structured_kernel_enter]
+[debug.production-isolation-reject-smoke.conditions.kernel_enter]
 source = "terminal.dump"
 parser = "diagnostic-record.v1"
 event = "BOOT_KERNEL_ENTER"
@@ -519,7 +528,15 @@ status = 0
 match_policy = "equals"
 match_data = 1
 
-[debug.production-efi-ready-smoke.conditions.structured_init_begin]
+[debug.production-isolation-reject-smoke.conditions.runtime_ready]
+source = "terminal.dump"
+parser = "diagnostic-record.v1"
+event = "BOOT_RUNTIME_READY"
+status = 0
+match_policy = "equals"
+match_data = 1
+
+[debug.production-isolation-reject-smoke.conditions.init_begin]
 source = "terminal.dump"
 parser = "diagnostic-record.v1"
 event = "PRODUCTION_INIT_BEGIN"
@@ -527,186 +544,68 @@ status = 0
 match_policy = "equals"
 match_data = 1
 
-[debug.production-efi-ready-smoke.conditions.structured_ready]
-source = "terminal.dump"
-parser = "diagnostic-record.v1"
-event = "PRODUCTION_READY"
-status = 0
-match_policy = "equals"
-match_data = 1
-
-[debug.production-efi-ready-smoke.conditions.structured_memory_summary]
-source = "terminal.dump"
-parser = "message-record.v1"
-message = "BOOT_MEMORY_SUMMARY"
-source_id = 1
-arg1 = 4096
-arg3 = 0
-match_policy = "equals"
-match_data = 1
-
-[debug.production-efi-ready-smoke.conditions.structured_topology_summary]
-source = "terminal.dump"
-parser = "message-record.v1"
-message = "BOOT_TOPOLOGY_SUMMARY"
-source_id = 1
-flags_none = 4294967295
-match_policy = "equals"
-match_data = 1
-
-[debug.production-efi-ready-smoke.conditions.structured_cache_summary]
-source = "terminal.dump"
-parser = "message-record.v1"
-message = "BOOT_CACHE_SUMMARY"
-source_id = 1
-flags_none = 4294967295
-arg2 = 1
-arg3 = 0
-match_policy = "equals"
-match_data = 1
-
-[debug.production-efi-ready-smoke.conditions.structured_pci_summary]
-source = "terminal.dump"
-parser = "message-record.v1"
-message = "BOOT_PCI_SUMMARY"
-source_id = 1
-flags_none = 4294967295
-arg2 = 32
-match_policy = "equals"
-match_data = 1
-
-[debug.production-efi-ready-smoke.conditions.structured_acpi_summary]
-source = "terminal.dump"
-parser = "message-record.v1"
-message = "BOOT_ACPI_TABLE_SUMMARY"
-source_id = 1
-flags_none = 4294967295
-arg2 = 31
-arg3 = 0
-match_policy = "equals"
-match_data = 1
-
-[debug.production-efi-ready-smoke.conditions.structured_platform_summary]
-source = "terminal.dump"
-parser = "message-record.v1"
-message = "BOOT_PLATFORM_SUMMARY"
-source_id = 1
-flags_none = 4294967295
-arg0 = 1
-arg1 = 1
-arg2 = 4
-match_policy = "equals"
-match_data = 1
-
-[debug.production-efi-ready-smoke.conditions.structured_dmar_summary]
-source = "terminal.dump"
-parser = "message-record.v1"
-message = "BOOT_DMAR_SUMMARY"
-source_id = 1
-arg2 = 1
-match_policy = "equals"
-match_data = 1
-
-[debug.production-efi-ready-smoke.conditions.structured_iommu_capability]
-source = "terminal.dump"
-parser = "message-record.v1"
-message = "BOOT_IOMMU_SUMMARY"
-arg0 = 3
-arg2 = 1
-arg3 = 1
-match_policy = "equals"
-match_data = 1
-
-[debug.production-efi-ready-smoke.conditions.structured_vtd_plan]
-source = "terminal.dump"
-parser = "message-record.v1"
-message = "BOOT_VTD_PLAN_SUMMARY"
-arg0 = 1
-arg1 = 1
-arg3 = 258
-match_policy = "equals"
-match_data = 1
-
-[debug.production-efi-ready-smoke.conditions.structured_vtd_unit]
-source = "terminal.dump"
-parser = "message-record.v1"
-message = "BOOT_VTD_UNIT_CAPABILITIES"
-arg0 = 0
-arg3 = 0
-match_policy = "equals"
-match_data = 1
-
-[debug.production-device-efi-ready-smoke]
+# 合法/缺失 bundle 都不改变拒绝位置：generic EFI 不读 ROOT.BND。
+[debug.production-isolation-reject-bundle-missing]
+extends = "production-isolation-reject-smoke"
+environment = { ZERO_PRODUCTION_EXPECT = "isolation-reject", ZERO_PRODUCTION_ROOT_BUNDLE_FIXTURE = "missing" }
+[debug.production-isolation-reject-device-smoke]
 kind = "production-smoke"
 backend = "production-efi-ready"
 build = "production-device-acceptance-completion"
 build_policy = "ensure"
 timeout_seconds = 1800
-environment = { PRODUCTION_INIT_PROFILE = "device-acceptance", ZERO_PRODUCTION_REQUIRE_DMAR_TOPOLOGY = "1" }
+environment = { PRODUCTION_INIT_PROFILE = "device-acceptance", ZERO_PRODUCTION_EXPECT = "isolation-reject" }
 
-[debug.production-device-efi-ready-smoke.conditions.terminal_reason]
+[debug.production-isolation-reject-device-smoke.conditions.terminal_reason]
 source = "terminal.dump"
 parser = "terminal-dump.v1"
 field = "envelope.reason"
 match_policy = "equals"
-match_data = "production-acceptance"
+match_data = "panic"
 
-[debug.production-device-efi-ready-smoke.conditions.profile]
+[debug.production-isolation-reject-device-smoke.conditions.rejection]
 source = "terminal.dump"
 parser = "dump-text.v1"
-section = "zero.dump.production.v1"
-record = "profile=device-acceptance"
-match_policy = "greater-than"
-match_data = 0
+section = "zero.dump.panic.v1"
+record = "panic: production init: stage=source-isolation errno=-95"
+record_match_policy = "exact"
+match_policy = "equals"
+match_data = 1
 
-[debug.production-device-efi-ready-smoke.conditions.ready_marker]
+# 无 root completion：ring 中不得出现 production ready 标记（section 存在但计数为 0）。
+[debug.production-isolation-reject-device-smoke.conditions.no_root_completion]
 source = "terminal.dump"
 parser = "dump-text.v1"
 section = "zero.dump.ring.v1"
 record = "zero: production init ready"
 match_policy = "equals"
-match_data = 1
+match_data = 0
 
-[debug.production-device-efi-ready-smoke.conditions.com2_claim]
+[debug.production-isolation-reject-device-smoke.conditions.kernel_enter]
 source = "terminal.dump"
-parser = "dump-text.v1"
-section = "zero.dump.ring.v1"
-record = "zero: production experimental COM2 claim verified"
+parser = "diagnostic-record.v1"
+event = "BOOT_KERNEL_ENTER"
+status = 0
 match_policy = "equals"
 match_data = 1
 
-[debug.production-device-efi-ready-smoke.conditions.com2_driver_ready]
+[debug.production-isolation-reject-device-smoke.conditions.runtime_ready]
 source = "terminal.dump"
-parser = "dump-text.v1"
-section = "zero.dump.ring.v1"
-record = "zero: production experimental COM2 driver READY verified"
+parser = "diagnostic-record.v1"
+event = "BOOT_RUNTIME_READY"
+status = 0
 match_policy = "equals"
 match_data = 1
 
-[debug.production-device-efi-ready-smoke.conditions.com2_service]
+[debug.production-isolation-reject-device-smoke.conditions.init_begin]
 source = "terminal.dump"
-parser = "dump-text.v1"
-section = "zero.dump.ring.v1"
-record = "zero: production experimental COM2 serial service verified"
+parser = "diagnostic-record.v1"
+event = "PRODUCTION_INIT_BEGIN"
+status = 0
 match_policy = "equals"
 match_data = 1
-
-[debug.production-device-efi-ready-smoke.conditions.com2_owner_death_recovery]
-source = "terminal.dump"
-parser = "dump-text.v1"
-section = "zero.dump.ring.v1"
-record = "zero: production experimental COM2 owner-death recovery verified"
-match_policy = "equals"
-match_data = 1
-
-[debug.production-device-efi-ready-smoke.conditions.device_catalog]
-source = "terminal.dump"
-parser = "dump-text.v1"
-section = "zero.dump.ring.v1"
-record = "zero: production experimental device catalog opened"
-match_policy = "equals"
-match_data = 1
-
+# 挂起登记：保留原VT-d诊断命题与全部conditions；最小termination不得加入ring。
+# 此profile及release派生不在active milestone；手动运行仍不得得到削弱后的同名PASS。
 [debug.production-vtd-deny-all-smoke]
 kind = "production-smoke"
 backend = "production-efi-ready"
@@ -715,12 +614,20 @@ build_policy = "ensure"
 timeout_seconds = 1800
 environment = { ZERO_PRODUCTION_REQUIRE_VTD_DENY_ALL = "1" }
 
+[debug.production-vtd-deny-all-smoke.conditions.root_bundle_source_verified]
+source = "terminal.dump"
+parser = "dump-text.v1"
+section = "zero.dump.ring.v1"
+record = "root bundle: external mappings installed creator-released=1"
+match_policy = "equals"
+match_data = 1
+
 [debug.production-vtd-deny-all-smoke.conditions.terminal_reason]
 source = "terminal.dump"
 parser = "terminal-dump.v1"
 field = "envelope.reason"
 match_policy = "equals"
-match_data = "production-acceptance"
+match_data = "root-main-thread-exit"
 
 [debug.production-vtd-deny-all-smoke.conditions.structured_vtd_active]
 source = "terminal.dump"
@@ -836,30 +743,23 @@ backend = "production-efi-ready"
 build = "production-generic-acceptance-init-fail"
 build_policy = "ensure"
 timeout_seconds = 1800
-environment = { ZERO_PRODUCTION_EXPECT = "init-fail" }
+# 注入只在已证明隔离的 VT-d lane 运行（generic 无隔离时不 launch root）。
+environment = { ZERO_PRODUCTION_REQUIRE_VTD_DENY_ALL = "1", ZERO_PRODUCTION_EXPECT = "init-fail" }
 
 [debug.production-init-fail-smoke.conditions.terminal_reason]
 source = "terminal.dump"
 parser = "terminal-dump.v1"
 field = "envelope.reason"
 match_policy = "equals"
-match_data = "panic"
+match_data = "root-main-thread-exit"
 
-[debug.production-init-fail-smoke.conditions.panic_text]
+[debug.production-init-fail-smoke.conditions.main_status]
 source = "terminal.dump"
-parser = "dump-text.v1"
-section = "zero.dump.panic.v1"
-record = "panic: production init exited: status=1 reason=1"
-match_policy = "greater-than"
-match_data = 0
-
-[debug.production-init-fail-smoke.conditions.fail_marker]
-source = "terminal.dump"
-parser = "dump-text.v1"
-section = "zero.dump.ring.v1"
-record = "zero: production init fail 01"
+parser = "terminal-dump.v1"
+section = "zero.dump.root-terminal.experimental"
+field = "fields.main_status"
 match_policy = "equals"
-match_data = 1
+match_data = "0000000000000001"
 
 [debug.production-kernel-fatal-smoke]
 kind = "production-smoke"
@@ -867,7 +767,7 @@ backend = "production-efi-ready"
 build = "production-generic-acceptance-kernel-fatal"
 build_policy = "ensure"
 timeout_seconds = 1800
-environment = { ZERO_PRODUCTION_EXPECT = "kernel-fatal" }
+environment = { ZERO_PRODUCTION_REQUIRE_VTD_DENY_ALL = "1", ZERO_PRODUCTION_EXPECT = "kernel-fatal" }
 
 [debug.production-kernel-fatal-smoke.conditions.terminal_reason]
 source = "terminal.dump"
@@ -884,20 +784,25 @@ record = "panic: production init: stage=smoke-injected-kernel-fatal errno=-5"
 match_policy = "greater-than"
 match_data = 0
 
+# 【就地挂起，勿按名读作“支持”】以下 production-com2-mismatch-smoke 及其 release 变体已从
+# [release.milestone] 活跃清单移除：原场景要求 device-acceptance lane 走到 completion 后校验 com2 mismatch，
+# 而 device lane 无已证明 source 隔离时在 bootstrap 入口即 fail closed（早于 create_root），该 completion
+# 路径当前不可达，且未能在 VT-d device lane 复验。此处保留原 expectation，不把场景改写成 fatal。
+# 重新启用前须先建立 device 隔离 lane 与 completion owner（对应登记见 doc/status/current_todo.md）。
 [debug.production-com2-mismatch-smoke]
 kind = "production-smoke"
 backend = "production-efi-ready"
 build = "production-device-acceptance-com2-mismatch"
 build_policy = "ensure"
 timeout_seconds = 1800
-environment = { PRODUCTION_INIT_PROFILE = "device-acceptance", ZERO_PRODUCTION_EXPECT = "com2-mismatch" }
+environment = { PRODUCTION_INIT_PROFILE = "device-acceptance", ZERO_PRODUCTION_REQUIRE_VTD_DENY_ALL = "1", ZERO_PRODUCTION_EXPECT = "com2-mismatch" }
 
 [debug.production-com2-mismatch-smoke.conditions.terminal_reason]
 source = "terminal.dump"
 parser = "terminal-dump.v1"
 field = "envelope.reason"
 match_policy = "equals"
-match_data = "production-acceptance"
+match_data = "root-main-thread-exit"
 
 [debug.production-com2-mismatch-smoke.conditions.profile]
 source = "terminal.dump"
@@ -907,6 +812,11 @@ record = "profile=device-acceptance"
 match_policy = "greater-than"
 match_data = 0
 
+# 【就地挂起，勿按名读作“支持”】production-qmp-unknown-smoke / production-shipping-timeout /
+# production-deadline-nmi-smoke 及其 release 变体已从 [release.milestone] 活跃清单移除：原场景要求
+# generic/device lane 完成 completion 或运行到 timeout/NMI 快照，而无隔离的 generic/device 在 bootstrap
+# 入口即 fail closed，这些终态当前不可达。保留原 expectation，不把场景改写成 fatal。
+# 重新启用前须先有满足前提的隔离 lane（对应登记见 doc/status/current_todo.md）。
 [debug.production-qmp-unknown-smoke]
 kind = "production-smoke"
 backend = "production-efi-ready"
@@ -967,6 +877,8 @@ build_mode = "release"
 extends = "production-kernel-fatal-smoke"
 build_mode = "release"
 
+# 【就地挂起，同上】以下 release 变体继承上面已挂起的 profile，同样不在活跃 milestone 内；
+# build_mode=release 不改变其运行阻断状态，profile 名不代表该场景当前受支持。
 [debug.production-release-com2-mismatch-smoke]
 extends = "production-com2-mismatch-smoke"
 build_mode = "release"
@@ -1004,6 +916,956 @@ kind = "host"
 backend = "host-supervisor-backend"
 build_policy = "never"
 timeout_seconds = 300
+
+[debug.root-bundle-missing]
+kind = "production-smoke"
+backend = "production-efi-ready"
+build = "production-vtd-deny-all-acceptance"
+build_policy = "reuse"
+timeout_seconds = 180
+# 仅 transport 拒绝，不是 userspace ABI/业务结果。
+environment = { ZERO_PRODUCTION_REQUIRE_VTD_DENY_ALL = "1", ZERO_PRODUCTION_EXPECT = "kernel-fatal", ZERO_PRODUCTION_ROOT_BUNDLE_FIXTURE = "missing" }
+
+[debug.root-bundle-missing.conditions.rejection]
+source = "terminal.dump"
+parser = "dump-text.v1"
+section = "zero.dump.panic.v1"
+record = "panic: efi: boot environment begin failed: -2"
+record_match_policy = "exact"
+match_policy = "equals"
+match_data = 1
+
+[debug.root-bundle-invalid]
+extends = "root-bundle-missing"
+environment = { ZERO_PRODUCTION_REQUIRE_VTD_DENY_ALL = "1", ZERO_PRODUCTION_EXPECT = "kernel-fatal", ZERO_PRODUCTION_ROOT_BUNDLE_FIXTURE = "invalid" }
+
+[debug.root-bundle-invalid.conditions.rejection]
+source = "terminal.dump"
+parser = "dump-text.v1"
+section = "zero.dump.panic.v1"
+record = "panic: kernel: root bundle import failed error=-22"
+record_match_policy = "exact"
+match_policy = "equals"
+match_data = 1
+
+[debug.root-bundle-oversize]
+extends = "root-bundle-missing"
+environment = { ZERO_PRODUCTION_REQUIRE_VTD_DENY_ALL = "1", ZERO_PRODUCTION_EXPECT = "kernel-fatal", ZERO_PRODUCTION_ROOT_BUNDLE_FIXTURE = "oversize" }
+
+[debug.root-bundle-oversize.conditions.rejection]
+source = "terminal.dump"
+parser = "dump-text.v1"
+section = "zero.dump.panic.v1"
+record = "panic: efi: boot environment begin failed: -22"
+record_match_policy = "exact"
+match_policy = "equals"
+match_data = 1
+
+[debug.root-bundle-layout]
+kind = "production-smoke"
+backend = "production-efi-ready"
+build = "production-vtd-deny-all-acceptance"
+build_policy = "reuse"
+timeout_seconds = 180
+environment = { ZERO_PRODUCTION_REQUIRE_VTD_DENY_ALL = "1", ZERO_PRODUCTION_EXPECT = "root-layout", ZERO_PRODUCTION_ROOT_BUNDLE_FIXTURE = "layout" }
+
+[debug.root-bundle-layout.conditions.completion]
+source = "terminal.dump"
+parser = "terminal-dump.v1"
+field = "envelope.reason"
+match_policy = "equals"
+match_data = "root-main-thread-exit"
+
+[debug.root-bundle-layout-alternate]
+extends = "root-bundle-layout"
+environment = { ZERO_PRODUCTION_REQUIRE_VTD_DENY_ALL = "1", ZERO_PRODUCTION_EXPECT = "root-layout", ZERO_PRODUCTION_ROOT_BUNDLE_FIXTURE = "layout-alternate" }
+
+[debug.root-bundle-layout-bad]
+extends = "root-bundle-layout"
+environment = { ZERO_PRODUCTION_REQUIRE_VTD_DENY_ALL = "1", ZERO_PRODUCTION_EXPECT = "root-layout", ZERO_PRODUCTION_ROOT_BUNDLE_FIXTURE = "layout-bad" }
+
+# 受限外置 production 的 Clang 定向证人，不扩大 generic 启动政策。
+[debug.root-bundle-layout-clang-release]
+extends = "root-bundle-layout"
+compiler = "clang"
+build_mode = "release"
+
+[debug.root-bundle-layout-bad-clang-release]
+extends = "root-bundle-layout-bad"
+compiler = "clang"
+build_mode = "release"
+
+[debug.root-bundle-invalid-clang-release]
+extends = "root-bundle-invalid"
+compiler = "clang"
+build_mode = "release"
+
+[debug.root-main-terminal-facts]
+kind = "production-smoke"
+backend = "production-efi-ready"
+build = "production-vtd-deny-all-acceptance"
+build_policy = "ensure"
+timeout_seconds = 600
+environment = { ZERO_PRODUCTION_REQUIRE_VTD_DENY_ALL = "1", ZERO_PRODUCTION_EXPECT = "root-terminal-facts", ZERO_PRODUCTION_ROOT_BUNDLE_FIXTURE = "main-exit", ZERO_QEMU_SMP = "1" }
+
+[debug.root-main-terminal-facts.conditions.terminal_reason]
+source = "terminal.dump"
+parser = "terminal-dump.v1"
+field = "envelope.reason"
+match_policy = "equals"
+match_data = "root-main-thread-exit"
+
+[debug.root-main-terminal-facts-smp]
+extends = "root-main-terminal-facts"
+environment = { ZERO_PRODUCTION_REQUIRE_VTD_DENY_ALL = "1", ZERO_PRODUCTION_EXPECT = "root-terminal-facts", ZERO_PRODUCTION_ROOT_BUNDLE_FIXTURE = "main-exit", ZERO_QEMU_SMP = "2" }
+
+[debug.root-nonmain-process-exit-facts]
+extends = "root-main-terminal-facts"
+environment = { ZERO_PRODUCTION_REQUIRE_VTD_DENY_ALL = "1", ZERO_PRODUCTION_EXPECT = "root-terminal-facts", ZERO_PRODUCTION_ROOT_BUNDLE_FIXTURE = "nonmain-process-exit", ZERO_QEMU_SMP = "1" }
+
+[debug.root-nonmain-process-exit-facts-smp]
+extends = "root-nonmain-process-exit-facts"
+environment = { ZERO_PRODUCTION_REQUIRE_VTD_DENY_ALL = "1", ZERO_PRODUCTION_EXPECT = "root-terminal-facts", ZERO_PRODUCTION_ROOT_BUNDLE_FIXTURE = "nonmain-process-exit", ZERO_QEMU_SMP = "2" }
+
+# 外置 public ABI case 的成功判据在 guest；host 只消费其 PROCESS_EXIT status。
+[debug.root-process-wait]
+extends = "root-main-terminal-facts"
+environment = { ZERO_PRODUCTION_REQUIRE_VTD_DENY_ALL = "1", ZERO_PRODUCTION_EXPECT = "root-terminal-facts", ZERO_PRODUCTION_ROOT_BUNDLE_FIXTURE = "process-wait", ZERO_QEMU_SMP = "1" }
+
+[debug.root-process-wait.conditions.main_status]
+source = "terminal.dump"
+parser = "terminal-dump.v1"
+section = "zero.dump.root-terminal.experimental"
+field = "fields.main_status"
+match_policy = "equals"
+match_data = "0000000000000000"
+
+[debug.root-process-wait-bad]
+extends = "root-process-wait"
+environment = { ZERO_PRODUCTION_REQUIRE_VTD_DENY_ALL = "1", ZERO_PRODUCTION_EXPECT = "root-terminal-facts", ZERO_PRODUCTION_ROOT_BUNDLE_FIXTURE = "process-wait-bad", ZERO_QEMU_SMP = "1" }
+
+[debug.root-process-wait-bad-witness]
+extends = "root-process-wait-bad"
+
+[debug.root-process-wait-bad-witness.conditions.main_status]
+source = "terminal.dump"
+parser = "terminal-dump.v1"
+section = "zero.dump.root-terminal.experimental"
+field = "fields.main_status"
+match_policy = "equals"
+match_data = "000000000000006b"
+
+[debug.root-futex-abi]
+extends = "root-process-wait"
+environment = { ZERO_PRODUCTION_REQUIRE_VTD_DENY_ALL = "1", ZERO_PRODUCTION_EXPECT = "root-terminal-facts", ZERO_PRODUCTION_ROOT_BUNDLE_FIXTURE = "futex-abi", ZERO_QEMU_SMP = "1" }
+
+[debug.root-futex-abi-bad]
+extends = "root-futex-abi"
+environment = { ZERO_PRODUCTION_REQUIRE_VTD_DENY_ALL = "1", ZERO_PRODUCTION_EXPECT = "root-terminal-facts", ZERO_PRODUCTION_ROOT_BUNDLE_FIXTURE = "futex-abi-bad", ZERO_QEMU_SMP = "1" }
+
+[debug.root-futex-abi-bad-witness]
+extends = "root-futex-abi-bad"
+
+[debug.root-futex-abi-bad-witness.conditions.main_status]
+source = "terminal.dump"
+parser = "terminal-dump.v1"
+section = "zero.dump.root-terminal.experimental"
+field = "fields.main_status"
+match_policy = "equals"
+match_data = "0000000000000005"
+
+[debug.root-thread-context]
+extends = "root-process-wait"
+environment = { ZERO_PRODUCTION_REQUIRE_VTD_DENY_ALL = "1", ZERO_PRODUCTION_EXPECT = "root-terminal-facts", ZERO_PRODUCTION_ROOT_BUNDLE_FIXTURE = "thread-context", ZERO_QEMU_SMP = "1" }
+
+[debug.root-thread-context-bad]
+extends = "root-thread-context"
+environment = { ZERO_PRODUCTION_REQUIRE_VTD_DENY_ALL = "1", ZERO_PRODUCTION_EXPECT = "root-terminal-facts", ZERO_PRODUCTION_ROOT_BUNDLE_FIXTURE = "thread-context-bad", ZERO_QEMU_SMP = "1" }
+
+[debug.root-thread-context-bad-witness]
+extends = "root-thread-context-bad"
+
+[debug.root-thread-context-bad-witness.conditions.main_status]
+source = "terminal.dump"
+parser = "terminal-dump.v1"
+section = "zero.dump.root-terminal.experimental"
+field = "fields.main_status"
+match_policy = "equals"
+match_data = "000000000000005b"
+
+[debug.root-endpoint-wait]
+extends = "root-process-wait"
+environment = { ZERO_PRODUCTION_REQUIRE_VTD_DENY_ALL = "1", ZERO_PRODUCTION_EXPECT = "root-terminal-facts", ZERO_PRODUCTION_ROOT_BUNDLE_FIXTURE = "endpoint-wait", ZERO_QEMU_SMP = "1" }
+
+[debug.root-endpoint-wait-bad]
+extends = "root-endpoint-wait"
+environment = { ZERO_PRODUCTION_REQUIRE_VTD_DENY_ALL = "1", ZERO_PRODUCTION_EXPECT = "root-terminal-facts", ZERO_PRODUCTION_ROOT_BUNDLE_FIXTURE = "endpoint-wait-bad", ZERO_QEMU_SMP = "1" }
+
+[debug.root-endpoint-wait-bad-witness]
+extends = "root-endpoint-wait-bad"
+
+[debug.root-endpoint-wait-bad-witness.conditions.main_status]
+source = "terminal.dump"
+parser = "terminal-dump.v1"
+section = "zero.dump.root-terminal.experimental"
+field = "fields.main_status"
+match_policy = "equals"
+match_data = "0000000000000071"
+
+[debug.root-endpoint-wake]
+extends = "root-process-wait"
+environment = { ZERO_PRODUCTION_REQUIRE_VTD_DENY_ALL = "1", ZERO_PRODUCTION_EXPECT = "root-terminal-facts", ZERO_PRODUCTION_ROOT_BUNDLE_FIXTURE = "endpoint-wake", ZERO_QEMU_SMP = "1" }
+
+[debug.root-endpoint-wake-bad]
+extends = "root-endpoint-wake"
+environment = { ZERO_PRODUCTION_REQUIRE_VTD_DENY_ALL = "1", ZERO_PRODUCTION_EXPECT = "root-terminal-facts", ZERO_PRODUCTION_ROOT_BUNDLE_FIXTURE = "endpoint-wake-bad", ZERO_QEMU_SMP = "1" }
+
+[debug.root-endpoint-wake-bad-witness]
+extends = "root-endpoint-wake-bad"
+
+[debug.root-endpoint-wake-bad-witness.conditions.main_status]
+source = "terminal.dump"
+parser = "terminal-dump.v1"
+section = "zero.dump.root-terminal.experimental"
+field = "fields.main_status"
+match_policy = "equals"
+match_data = "0000000000000079"
+
+[debug.root-endpoint-cancel-bad]
+extends = "root-endpoint-wake"
+environment = { ZERO_PRODUCTION_REQUIRE_VTD_DENY_ALL = "1", ZERO_PRODUCTION_EXPECT = "root-terminal-facts", ZERO_PRODUCTION_ROOT_BUNDLE_FIXTURE = "endpoint-wake-cancel-bad", ZERO_QEMU_SMP = "1" }
+
+[debug.root-endpoint-cancel-bad-witness]
+extends = "root-endpoint-cancel-bad"
+
+[debug.root-endpoint-cancel-bad-witness.conditions.main_status]
+source = "terminal.dump"
+parser = "terminal-dump.v1"
+section = "zero.dump.root-terminal.experimental"
+field = "fields.main_status"
+match_policy = "equals"
+match_data = "000000000000007d"
+
+[debug.root-endpoint-shutdown-bad]
+extends = "root-endpoint-wake"
+environment = { ZERO_PRODUCTION_REQUIRE_VTD_DENY_ALL = "1", ZERO_PRODUCTION_EXPECT = "root-terminal-facts", ZERO_PRODUCTION_ROOT_BUNDLE_FIXTURE = "endpoint-wake-shutdown-bad", ZERO_QEMU_SMP = "1" }
+
+[debug.root-endpoint-shutdown-bad-witness]
+extends = "root-endpoint-shutdown-bad"
+
+[debug.root-endpoint-shutdown-bad-witness.conditions.main_status]
+source = "terminal.dump"
+parser = "terminal-dump.v1"
+section = "zero.dump.root-terminal.experimental"
+field = "fields.main_status"
+match_policy = "equals"
+match_data = "000000000000007e"
+
+[debug.root-process-inspect]
+extends = "root-process-wait"
+environment = { ZERO_PRODUCTION_REQUIRE_VTD_DENY_ALL = "1", ZERO_PRODUCTION_EXPECT = "root-terminal-facts", ZERO_PRODUCTION_ROOT_BUNDLE_FIXTURE = "process-inspect", ZERO_QEMU_SMP = "1" }
+
+[debug.root-process-inspect-bad]
+extends = "root-process-inspect"
+environment = { ZERO_PRODUCTION_REQUIRE_VTD_DENY_ALL = "1", ZERO_PRODUCTION_EXPECT = "root-terminal-facts", ZERO_PRODUCTION_ROOT_BUNDLE_FIXTURE = "process-inspect-bad", ZERO_QEMU_SMP = "1" }
+
+[debug.root-process-inspect-bad-witness]
+extends = "root-process-inspect-bad"
+
+[debug.root-process-inspect-bad-witness.conditions.main_status]
+source = "terminal.dump"
+parser = "terminal-dump.v1"
+section = "zero.dump.root-terminal.experimental"
+field = "fields.main_status"
+match_policy = "equals"
+match_data = "0000000000000086"
+
+[debug.root-process-inspect-operation-bad]
+extends = "root-process-inspect"
+environment = { ZERO_PRODUCTION_REQUIRE_VTD_DENY_ALL = "1", ZERO_PRODUCTION_EXPECT = "root-terminal-facts", ZERO_PRODUCTION_ROOT_BUNDLE_FIXTURE = "process-inspect-operation-bad", ZERO_QEMU_SMP = "1" }
+
+[debug.root-process-inspect-operation-bad-witness]
+extends = "root-process-inspect-operation-bad"
+
+[debug.root-process-inspect-operation-bad-witness.conditions.main_status]
+source = "terminal.dump"
+parser = "terminal-dump.v1"
+section = "zero.dump.root-terminal.experimental"
+field = "fields.main_status"
+match_policy = "equals"
+match_data = "0000000000000087"
+
+[debug.root-process-inspect-cookie-bad]
+extends = "root-process-inspect"
+environment = { ZERO_PRODUCTION_REQUIRE_VTD_DENY_ALL = "1", ZERO_PRODUCTION_EXPECT = "root-terminal-facts", ZERO_PRODUCTION_ROOT_BUNDLE_FIXTURE = "process-inspect-cookie-bad", ZERO_QEMU_SMP = "1" }
+
+[debug.root-process-inspect-cookie-bad-witness]
+extends = "root-process-inspect-cookie-bad"
+
+[debug.root-process-inspect-cookie-bad-witness.conditions.main_status]
+source = "terminal.dump"
+parser = "terminal-dump.v1"
+section = "zero.dump.root-terminal.experimental"
+field = "fields.main_status"
+match_policy = "equals"
+match_data = "0000000000000064"
+
+[debug.root-bundle-tail]
+extends = "root-process-wait"
+environment = { ZERO_PRODUCTION_REQUIRE_VTD_DENY_ALL = "1", ZERO_PRODUCTION_EXPECT = "root-terminal-facts", ZERO_PRODUCTION_ROOT_BUNDLE_FIXTURE = "bundle-tail", ZERO_QEMU_SMP = "1" }
+
+[debug.root-bundle-tail-bad]
+extends = "root-bundle-tail"
+environment = { ZERO_PRODUCTION_REQUIRE_VTD_DENY_ALL = "1", ZERO_PRODUCTION_EXPECT = "root-terminal-facts", ZERO_PRODUCTION_ROOT_BUNDLE_FIXTURE = "bundle-tail-bad", ZERO_QEMU_SMP = "1" }
+
+[debug.root-bundle-tail-bad-witness]
+extends = "root-bundle-tail-bad"
+
+[debug.root-bundle-tail-bad-witness.conditions.main_status]
+source = "terminal.dump"
+parser = "terminal-dump.v1"
+section = "zero.dump.root-terminal.experimental"
+field = "fields.main_status"
+match_policy = "equals"
+match_data = "000000000000011f"
+
+[debug.root-bundle-tail-launch]
+extends = "root-process-wait"
+environment = { ZERO_PRODUCTION_REQUIRE_VTD_DENY_ALL = "1", ZERO_PRODUCTION_EXPECT = "root-terminal-facts", ZERO_PRODUCTION_ROOT_BUNDLE_FIXTURE = "bundle-tail-launch", ZERO_QEMU_SMP = "1" }
+
+[debug.root-bundle-tail-launch-smp2]
+extends = "root-bundle-tail-launch"
+environment = { ZERO_PRODUCTION_REQUIRE_VTD_DENY_ALL = "1", ZERO_PRODUCTION_EXPECT = "root-terminal-facts", ZERO_PRODUCTION_ROOT_BUNDLE_FIXTURE = "bundle-tail-launch", ZERO_QEMU_SMP = "2" }
+
+[debug.root-bundle-tail-launch-bad]
+extends = "root-bundle-tail-launch"
+environment = { ZERO_PRODUCTION_REQUIRE_VTD_DENY_ALL = "1", ZERO_PRODUCTION_EXPECT = "root-terminal-facts", ZERO_PRODUCTION_ROOT_BUNDLE_FIXTURE = "bundle-tail-launch-bad", ZERO_QEMU_SMP = "1" }
+
+[debug.root-bundle-tail-launch-bad-witness]
+extends = "root-bundle-tail-launch-bad"
+
+[debug.root-bundle-tail-launch-bad-witness.conditions.main_status]
+source = "terminal.dump"
+parser = "terminal-dump.v1"
+section = "zero.dump.root-terminal.experimental"
+field = "fields.main_status"
+match_policy = "equals"
+match_data = "0000000000000125"
+
+[debug.root-supervisor-launch]
+extends = "root-process-wait"
+environment = { ZERO_PRODUCTION_REQUIRE_VTD_DENY_ALL = "1", ZERO_PRODUCTION_EXPECT = "root-terminal-facts", ZERO_PRODUCTION_ROOT_BUNDLE_FIXTURE = "supervisor-launch", ZERO_QEMU_SMP = "1" }
+
+[debug.root-supervisor-launch-smp2]
+extends = "root-supervisor-launch"
+environment = { ZERO_PRODUCTION_REQUIRE_VTD_DENY_ALL = "1", ZERO_PRODUCTION_EXPECT = "root-terminal-facts", ZERO_PRODUCTION_ROOT_BUNDLE_FIXTURE = "supervisor-launch", ZERO_QEMU_SMP = "2" }
+
+[debug.root-supervisor-launch-bad]
+extends = "root-supervisor-launch"
+environment = { ZERO_PRODUCTION_REQUIRE_VTD_DENY_ALL = "1", ZERO_PRODUCTION_EXPECT = "root-terminal-facts", ZERO_PRODUCTION_ROOT_BUNDLE_FIXTURE = "supervisor-launch-bad", ZERO_QEMU_SMP = "1" }
+
+[debug.root-supervisor-launch-domain-bad]
+extends = "root-supervisor-launch"
+environment = { ZERO_PRODUCTION_REQUIRE_VTD_DENY_ALL = "1", ZERO_PRODUCTION_EXPECT = "root-terminal-facts", ZERO_PRODUCTION_ROOT_BUNDLE_FIXTURE = "supervisor-launch-domain-bad", ZERO_QEMU_SMP = "1" }
+
+[debug.root-supervisor-launch-domain-bad-witness]
+extends = "root-supervisor-launch-domain-bad"
+
+[debug.root-supervisor-launch-domain-bad-witness.conditions.main_status]
+source = "terminal.dump"
+parser = "terminal-dump.v1"
+section = "zero.dump.root-terminal.experimental"
+field = "fields.main_status"
+match_policy = "equals"
+match_data = "0000000000000125"
+
+[debug.root-supervisor-launch-bad-witness]
+extends = "root-supervisor-launch-bad"
+
+[debug.root-supervisor-launch-bad-witness.conditions.main_status]
+source = "terminal.dump"
+parser = "terminal-dump.v1"
+section = "zero.dump.root-terminal.experimental"
+field = "fields.main_status"
+match_policy = "equals"
+match_data = "0000000000000125"
+
+[debug.root-thread-lifecycle]
+extends = "root-process-wait"
+environment = { ZERO_PRODUCTION_REQUIRE_VTD_DENY_ALL = "1", ZERO_PRODUCTION_EXPECT = "root-terminal-facts", ZERO_PRODUCTION_ROOT_BUNDLE_FIXTURE = "thread-lifecycle", ZERO_QEMU_SMP = "1" }
+
+[debug.root-thread-lifecycle-smp2]
+extends = "root-thread-lifecycle"
+environment = { ZERO_PRODUCTION_REQUIRE_VTD_DENY_ALL = "1", ZERO_PRODUCTION_EXPECT = "root-terminal-facts", ZERO_PRODUCTION_ROOT_BUNDLE_FIXTURE = "thread-lifecycle", ZERO_QEMU_SMP = "2" }
+
+[debug.root-thread-lifecycle-bad]
+extends = "root-thread-lifecycle"
+environment = { ZERO_PRODUCTION_REQUIRE_VTD_DENY_ALL = "1", ZERO_PRODUCTION_EXPECT = "root-terminal-facts", ZERO_PRODUCTION_ROOT_BUNDLE_FIXTURE = "thread-lifecycle-bad", ZERO_QEMU_SMP = "1" }
+
+[debug.root-thread-lifecycle-bad-witness]
+extends = "root-thread-lifecycle-bad"
+
+[debug.root-thread-lifecycle-bad-witness.conditions.main_status]
+source = "terminal.dump"
+parser = "terminal-dump.v1"
+section = "zero.dump.root-terminal.experimental"
+field = "fields.main_status"
+match_policy = "equals"
+match_data = "0000000000000097"
+
+[debug.root-thread-pointer-bad]
+extends = "root-thread-lifecycle"
+environment = { ZERO_PRODUCTION_REQUIRE_VTD_DENY_ALL = "1", ZERO_PRODUCTION_EXPECT = "root-terminal-facts", ZERO_PRODUCTION_ROOT_BUNDLE_FIXTURE = "thread-lifecycle-pointer-bad", ZERO_QEMU_SMP = "1" }
+
+[debug.root-thread-pointer-bad-witness]
+extends = "root-thread-pointer-bad"
+
+[debug.root-thread-pointer-bad-witness.conditions.main_status]
+source = "terminal.dump"
+parser = "terminal-dump.v1"
+section = "zero.dump.root-terminal.experimental"
+field = "fields.main_status"
+match_policy = "equals"
+match_data = "00000000000000d5"
+
+[debug.root-thread-request-bad]
+extends = "root-thread-lifecycle"
+environment = { ZERO_PRODUCTION_REQUIRE_VTD_DENY_ALL = "1", ZERO_PRODUCTION_EXPECT = "root-terminal-facts", ZERO_PRODUCTION_ROOT_BUNDLE_FIXTURE = "thread-lifecycle-request-bad", ZERO_QEMU_SMP = "1" }
+
+[debug.root-thread-request-bad-witness]
+extends = "root-thread-request-bad"
+
+[debug.root-thread-request-bad-witness.conditions.main_status]
+source = "terminal.dump"
+parser = "terminal-dump.v1"
+section = "zero.dump.root-terminal.experimental"
+field = "fields.main_status"
+match_policy = "equals"
+match_data = "00000000000000c5"
+
+[debug.root-cap-quota-move]
+extends = "root-process-wait"
+environment = { ZERO_PRODUCTION_REQUIRE_VTD_DENY_ALL = "1", ZERO_PRODUCTION_EXPECT = "root-terminal-facts", ZERO_PRODUCTION_ROOT_BUNDLE_FIXTURE = "cap-quota-move", ZERO_QEMU_SMP = "1" }
+
+[debug.root-cap-quota-move-bad]
+extends = "root-cap-quota-move"
+environment = { ZERO_PRODUCTION_REQUIRE_VTD_DENY_ALL = "1", ZERO_PRODUCTION_EXPECT = "root-terminal-facts", ZERO_PRODUCTION_ROOT_BUNDLE_FIXTURE = "cap-quota-move-bad", ZERO_QEMU_SMP = "1" }
+
+[debug.root-cap-quota-move-bad-witness]
+extends = "root-cap-quota-move-bad"
+
+[debug.root-cap-quota-move-bad-witness.conditions.main_status]
+source = "terminal.dump"
+parser = "terminal-dump.v1"
+section = "zero.dump.root-terminal.experimental"
+field = "fields.main_status"
+match_policy = "equals"
+match_data = "00000000000000a7"
+
+[debug.root-process-inspect-rx-copyout-bad]
+extends = "root-process-inspect"
+environment = { ZERO_PRODUCTION_REQUIRE_VTD_DENY_ALL = "1", ZERO_PRODUCTION_EXPECT = "root-terminal-facts", ZERO_PRODUCTION_ROOT_BUNDLE_FIXTURE = "process-inspect-rx-copyout-bad", ZERO_QEMU_SMP = "1" }
+
+[debug.root-process-inspect-rx-copyout-bad-witness]
+extends = "root-process-inspect-rx-copyout-bad"
+
+[debug.root-process-inspect-rx-copyout-bad-witness.conditions.main_status]
+source = "terminal.dump"
+parser = "terminal-dump.v1"
+section = "zero.dump.root-terminal.experimental"
+field = "fields.main_status"
+match_policy = "equals"
+match_data = "0000000000000103"
+
+[debug.root-process-inspect-copyout-bad]
+extends = "root-process-inspect"
+environment = { ZERO_PRODUCTION_REQUIRE_VTD_DENY_ALL = "1", ZERO_PRODUCTION_EXPECT = "root-terminal-facts", ZERO_PRODUCTION_ROOT_BUNDLE_FIXTURE = "process-inspect-copyout-bad", ZERO_QEMU_SMP = "1" }
+
+[debug.root-process-inspect-copyout-bad-witness]
+extends = "root-process-inspect-copyout-bad"
+
+[debug.root-process-inspect-copyout-bad-witness.conditions.main_status]
+source = "terminal.dump"
+parser = "terminal-dump.v1"
+section = "zero.dump.root-terminal.experimental"
+field = "fields.main_status"
+match_policy = "equals"
+match_data = "00000000000000e7"
+
+[debug.root-cap-quota-target-bad]
+extends = "root-cap-quota-move"
+environment = { ZERO_PRODUCTION_REQUIRE_VTD_DENY_ALL = "1", ZERO_PRODUCTION_EXPECT = "root-terminal-facts", ZERO_PRODUCTION_ROOT_BUNDLE_FIXTURE = "cap-quota-target-bad", ZERO_QEMU_SMP = "1" }
+
+[debug.root-cap-quota-target-bad-witness]
+extends = "root-cap-quota-target-bad"
+
+[debug.root-cap-quota-target-bad-witness.conditions.main_status]
+source = "terminal.dump"
+parser = "terminal-dump.v1"
+section = "zero.dump.root-terminal.experimental"
+field = "fields.main_status"
+match_policy = "equals"
+match_data = "00000000000000e1"
+
+[debug.root-cap-quota-move-smp2]
+extends = "root-cap-quota-move"
+environment = { ZERO_PRODUCTION_REQUIRE_VTD_DENY_ALL = "1", ZERO_PRODUCTION_EXPECT = "root-terminal-facts", ZERO_PRODUCTION_ROOT_BUNDLE_FIXTURE = "cap-quota-move", ZERO_QEMU_SMP = "2" }
+
+[debug.root-cap-quota-target-bad-smp2]
+extends = "root-cap-quota-target-bad"
+environment = { ZERO_PRODUCTION_REQUIRE_VTD_DENY_ALL = "1", ZERO_PRODUCTION_EXPECT = "root-terminal-facts", ZERO_PRODUCTION_ROOT_BUNDLE_FIXTURE = "cap-quota-target-bad", ZERO_QEMU_SMP = "2" }
+
+[debug.root-cap-quota-target-bad-witness-smp2]
+extends = "root-cap-quota-target-bad-witness"
+environment = { ZERO_PRODUCTION_REQUIRE_VTD_DENY_ALL = "1", ZERO_PRODUCTION_EXPECT = "root-terminal-facts", ZERO_PRODUCTION_ROOT_BUNDLE_FIXTURE = "cap-quota-target-bad", ZERO_QEMU_SMP = "2" }
+
+[debug.root-user-fault]
+extends = "root-process-wait"
+environment = { ZERO_PRODUCTION_REQUIRE_VTD_DENY_ALL = "1", ZERO_PRODUCTION_EXPECT = "root-terminal-facts", ZERO_PRODUCTION_ROOT_BUNDLE_FIXTURE = "user-fault", ZERO_QEMU_SMP = "1" }
+
+[debug.root-user-fault-bad]
+extends = "root-user-fault"
+environment = { ZERO_PRODUCTION_REQUIRE_VTD_DENY_ALL = "1", ZERO_PRODUCTION_EXPECT = "root-terminal-facts", ZERO_PRODUCTION_ROOT_BUNDLE_FIXTURE = "user-fault-bad", ZERO_QEMU_SMP = "1" }
+
+[debug.root-user-fault-bad-witness]
+extends = "root-user-fault-bad"
+
+[debug.root-user-fault-bad-witness.conditions.main_status]
+source = "terminal.dump"
+parser = "terminal-dump.v1"
+section = "zero.dump.root-terminal.experimental"
+field = "fields.main_status"
+match_policy = "equals"
+match_data = "00000000000000cb"
+
+[debug.root-user-self-protect-stack-bad]
+extends = "root-user-fault"
+environment = { ZERO_PRODUCTION_REQUIRE_VTD_DENY_ALL = "1", ZERO_PRODUCTION_EXPECT = "root-terminal-facts", ZERO_PRODUCTION_ROOT_BUNDLE_FIXTURE = "user-self-protect-stack-bad", ZERO_QEMU_SMP = "1" }
+
+[debug.root-user-self-protect-stack-bad-witness]
+extends = "root-user-self-protect-stack-bad"
+
+[debug.root-user-self-protect-stack-bad-witness.conditions.main_status]
+source = "terminal.dump"
+parser = "terminal-dump.v1"
+section = "zero.dump.root-terminal.experimental"
+field = "fields.main_status"
+match_policy = "equals"
+match_data = "00000000000000fb"
+
+[debug.root-user-self-unmap-bad]
+extends = "root-user-fault"
+environment = { ZERO_PRODUCTION_REQUIRE_VTD_DENY_ALL = "1", ZERO_PRODUCTION_EXPECT = "root-terminal-facts", ZERO_PRODUCTION_ROOT_BUNDLE_FIXTURE = "user-self-unmap-bad", ZERO_QEMU_SMP = "1" }
+
+[debug.root-user-self-unmap-bad-witness]
+extends = "root-user-self-unmap-bad"
+
+[debug.root-user-self-unmap-bad-witness.conditions.main_status]
+source = "terminal.dump"
+parser = "terminal-dump.v1"
+section = "zero.dump.root-terminal.experimental"
+field = "fields.main_status"
+match_policy = "equals"
+match_data = "00000000000000f7"
+
+[debug.root-user-nx-stack-bad]
+extends = "root-user-fault"
+environment = { ZERO_PRODUCTION_REQUIRE_VTD_DENY_ALL = "1", ZERO_PRODUCTION_EXPECT = "root-terminal-facts", ZERO_PRODUCTION_ROOT_BUNDLE_FIXTURE = "user-nx-stack-bad", ZERO_QEMU_SMP = "1" }
+
+[debug.root-user-nx-stack-bad-witness]
+extends = "root-user-nx-stack-bad"
+
+[debug.root-user-nx-stack-bad-witness.conditions.main_status]
+source = "terminal.dump"
+parser = "terminal-dump.v1"
+section = "zero.dump.root-terminal.experimental"
+field = "fields.main_status"
+match_policy = "equals"
+match_data = "00000000000000f3"
+
+[debug.root-user-seal-protect-bad]
+extends = "root-user-fault"
+environment = { ZERO_PRODUCTION_REQUIRE_VTD_DENY_ALL = "1", ZERO_PRODUCTION_EXPECT = "root-terminal-facts", ZERO_PRODUCTION_ROOT_BUNDLE_FIXTURE = "user-seal-protect-bad", ZERO_QEMU_SMP = "1" }
+
+[debug.root-user-seal-protect-bad-witness]
+extends = "root-user-seal-protect-bad"
+
+[debug.root-user-seal-protect-bad-witness.conditions.main_status]
+source = "terminal.dump"
+parser = "terminal-dump.v1"
+section = "zero.dump.root-terminal.experimental"
+field = "fields.main_status"
+match_policy = "equals"
+match_data = "00000000000000ef"
+
+[debug.root-user-sealed-write-bad]
+extends = "root-user-fault"
+environment = { ZERO_PRODUCTION_REQUIRE_VTD_DENY_ALL = "1", ZERO_PRODUCTION_EXPECT = "root-terminal-facts", ZERO_PRODUCTION_ROOT_BUNDLE_FIXTURE = "user-sealed-write-bad", ZERO_QEMU_SMP = "1" }
+
+[debug.root-user-sealed-write-bad-witness]
+extends = "root-user-sealed-write-bad"
+
+[debug.root-user-sealed-write-bad-witness.conditions.main_status]
+source = "terminal.dump"
+parser = "terminal-dump.v1"
+section = "zero.dump.root-terminal.experimental"
+field = "fields.main_status"
+match_policy = "equals"
+match_data = "00000000000000eb"
+
+[debug.root-cap-quota-close-bad]
+extends = "root-cap-quota-move"
+environment = { ZERO_PRODUCTION_REQUIRE_VTD_DENY_ALL = "1", ZERO_PRODUCTION_EXPECT = "root-terminal-facts", ZERO_PRODUCTION_ROOT_BUNDLE_FIXTURE = "cap-quota-move-close-bad", ZERO_QEMU_SMP = "1" }
+
+[debug.root-cap-quota-close-bad-witness]
+extends = "root-cap-quota-close-bad"
+
+[debug.root-cap-quota-close-bad-witness.conditions.main_status]
+source = "terminal.dump"
+parser = "terminal-dump.v1"
+section = "zero.dump.root-terminal.experimental"
+field = "fields.main_status"
+match_policy = "equals"
+match_data = "00000000000000b5"
+
+[debug.root-cap-transfer]
+extends = "root-process-wait"
+environment = { ZERO_PRODUCTION_REQUIRE_VTD_DENY_ALL = "1", ZERO_PRODUCTION_EXPECT = "root-terminal-facts", ZERO_PRODUCTION_ROOT_BUNDLE_FIXTURE = "cap-transfer", ZERO_QEMU_SMP = "1" }
+
+[debug.root-cap-transfer-bad]
+extends = "root-cap-transfer"
+environment = { ZERO_PRODUCTION_REQUIRE_VTD_DENY_ALL = "1", ZERO_PRODUCTION_EXPECT = "root-terminal-facts", ZERO_PRODUCTION_ROOT_BUNDLE_FIXTURE = "cap-transfer-bad", ZERO_QEMU_SMP = "1" }
+
+[debug.root-cap-transfer-bad-witness]
+extends = "root-cap-transfer-bad"
+
+[debug.root-cap-transfer-bad-witness.conditions.main_status]
+source = "terminal.dump"
+parser = "terminal-dump.v1"
+section = "zero.dump.root-terminal.experimental"
+field = "fields.main_status"
+match_policy = "equals"
+match_data = "0000000000000093"
+
+[debug.root-cap-transfer-use-bad]
+extends = "root-cap-transfer"
+environment = { ZERO_PRODUCTION_REQUIRE_VTD_DENY_ALL = "1", ZERO_PRODUCTION_EXPECT = "root-terminal-facts", ZERO_PRODUCTION_ROOT_BUNDLE_FIXTURE = "cap-transfer-use-bad", ZERO_QEMU_SMP = "1" }
+
+[debug.root-cap-transfer-use-bad-witness]
+extends = "root-cap-transfer-use-bad"
+
+[debug.root-cap-transfer-use-bad-witness.conditions.main_status]
+source = "terminal.dump"
+parser = "terminal-dump.v1"
+section = "zero.dump.root-terminal.experimental"
+field = "fields.main_status"
+match_policy = "equals"
+match_data = "00000000000000da"
+
+[debug.root-cap-transfer-content-bad]
+extends = "root-cap-transfer"
+environment = { ZERO_PRODUCTION_REQUIRE_VTD_DENY_ALL = "1", ZERO_PRODUCTION_EXPECT = "root-terminal-facts", ZERO_PRODUCTION_ROOT_BUNDLE_FIXTURE = "cap-transfer-content-bad", ZERO_QEMU_SMP = "1" }
+
+[debug.root-cap-transfer-content-bad-witness]
+extends = "root-cap-transfer-content-bad"
+
+[debug.root-cap-transfer-content-bad-witness.conditions.main_status]
+source = "terminal.dump"
+parser = "terminal-dump.v1"
+section = "zero.dump.root-terminal.experimental"
+field = "fields.main_status"
+match_policy = "equals"
+match_data = "00000000000000db"
+
+[debug.root-memory-object]
+extends = "root-process-wait"
+environment = { ZERO_PRODUCTION_REQUIRE_VTD_DENY_ALL = "1", ZERO_PRODUCTION_EXPECT = "root-terminal-facts", ZERO_PRODUCTION_ROOT_BUNDLE_FIXTURE = "memory-object", ZERO_QEMU_SMP = "1" }
+
+[debug.root-memory-validation-bad]
+extends = "root-memory-object"
+environment = { ZERO_PRODUCTION_REQUIRE_VTD_DENY_ALL = "1", ZERO_PRODUCTION_EXPECT = "root-terminal-facts", ZERO_PRODUCTION_ROOT_BUNDLE_FIXTURE = "memory-object-validation-bad", ZERO_QEMU_SMP = "1" }
+
+[debug.root-memory-validation-bad-witness]
+extends = "root-memory-validation-bad"
+
+[debug.root-memory-validation-bad-witness.conditions.main_status]
+source = "terminal.dump"
+parser = "terminal-dump.v1"
+section = "zero.dump.root-terminal.experimental"
+field = "fields.main_status"
+match_policy = "equals"
+match_data = "00000000000000d3"
+
+[debug.root-memory-object-bad]
+extends = "root-memory-object"
+environment = { ZERO_PRODUCTION_REQUIRE_VTD_DENY_ALL = "1", ZERO_PRODUCTION_EXPECT = "root-terminal-facts", ZERO_PRODUCTION_ROOT_BUNDLE_FIXTURE = "memory-object-bad", ZERO_QEMU_SMP = "1" }
+
+[debug.root-memory-object-bad-witness]
+extends = "root-memory-object-bad"
+
+[debug.root-memory-object-bad-witness.conditions.main_status]
+source = "terminal.dump"
+parser = "terminal-dump.v1"
+section = "zero.dump.root-terminal.experimental"
+field = "fields.main_status"
+match_policy = "equals"
+match_data = "0000000000000089"
+
+[debug.root-endpoint-owner]
+extends = "root-process-wait"
+environment = { ZERO_PRODUCTION_REQUIRE_VTD_DENY_ALL = "1", ZERO_PRODUCTION_EXPECT = "root-terminal-facts", ZERO_PRODUCTION_ROOT_BUNDLE_FIXTURE = "endpoint-owner", ZERO_QEMU_SMP = "1" }
+
+[debug.root-endpoint-owner-bad]
+extends = "root-endpoint-owner"
+environment = { ZERO_PRODUCTION_REQUIRE_VTD_DENY_ALL = "1", ZERO_PRODUCTION_EXPECT = "root-terminal-facts", ZERO_PRODUCTION_ROOT_BUNDLE_FIXTURE = "endpoint-owner-bad", ZERO_QEMU_SMP = "1" }
+
+[debug.root-endpoint-owner-bad-witness]
+extends = "root-endpoint-owner-bad"
+
+[debug.root-endpoint-owner-bad-witness.conditions.main_status]
+source = "terminal.dump"
+parser = "terminal-dump.v1"
+section = "zero.dump.root-terminal.experimental"
+field = "fields.main_status"
+match_policy = "equals"
+match_data = "000000000000007f"
+
+[debug.root-endpoint-owner-exit]
+extends = "root-endpoint-owner"
+environment = { ZERO_PRODUCTION_REQUIRE_VTD_DENY_ALL = "1", ZERO_PRODUCTION_EXPECT = "root-terminal-facts", ZERO_PRODUCTION_ROOT_BUNDLE_FIXTURE = "endpoint-owner-exit", ZERO_QEMU_SMP = "1" }
+
+[debug.root-endpoint-owner-exit-bad]
+extends = "root-endpoint-owner-exit"
+environment = { ZERO_PRODUCTION_REQUIRE_VTD_DENY_ALL = "1", ZERO_PRODUCTION_EXPECT = "root-terminal-facts", ZERO_PRODUCTION_ROOT_BUNDLE_FIXTURE = "endpoint-owner-exit-bad", ZERO_QEMU_SMP = "1" }
+
+[debug.root-endpoint-owner-exit-bad-witness]
+extends = "root-endpoint-owner-exit-bad"
+
+[debug.root-endpoint-owner-exit-bad-witness.conditions.main_status]
+source = "terminal.dump"
+parser = "terminal-dump.v1"
+section = "zero.dump.root-terminal.experimental"
+field = "fields.main_status"
+match_policy = "equals"
+match_data = "00000000000000d6"
+
+[debug.root-endpoint-owner-exit-smp2]
+extends = "root-endpoint-owner-exit"
+environment = { ZERO_PRODUCTION_REQUIRE_VTD_DENY_ALL = "1", ZERO_PRODUCTION_EXPECT = "root-terminal-facts", ZERO_PRODUCTION_ROOT_BUNDLE_FIXTURE = "endpoint-owner-exit", ZERO_QEMU_SMP = "2" }
+
+[debug.root-endpoint-owner-exit-bad-smp2]
+extends = "root-endpoint-owner-exit-bad"
+environment = { ZERO_PRODUCTION_REQUIRE_VTD_DENY_ALL = "1", ZERO_PRODUCTION_EXPECT = "root-terminal-facts", ZERO_PRODUCTION_ROOT_BUNDLE_FIXTURE = "endpoint-owner-exit-bad", ZERO_QEMU_SMP = "2" }
+
+[debug.root-endpoint-owner-exit-bad-witness-smp2]
+extends = "root-endpoint-owner-exit-bad-witness"
+environment = { ZERO_PRODUCTION_REQUIRE_VTD_DENY_ALL = "1", ZERO_PRODUCTION_EXPECT = "root-terminal-facts", ZERO_PRODUCTION_ROOT_BUNDLE_FIXTURE = "endpoint-owner-exit-bad", ZERO_QEMU_SMP = "2" }
+
+[debug.root-endpoint-wake-smp2]
+extends = "root-endpoint-wake"
+environment = { ZERO_PRODUCTION_REQUIRE_VTD_DENY_ALL = "1", ZERO_PRODUCTION_EXPECT = "root-terminal-facts", ZERO_PRODUCTION_ROOT_BUNDLE_FIXTURE = "endpoint-wake", ZERO_QEMU_SMP = "2" }
+
+[debug.root-endpoint-wake-bad-smp2]
+extends = "root-endpoint-wake-bad"
+environment = { ZERO_PRODUCTION_REQUIRE_VTD_DENY_ALL = "1", ZERO_PRODUCTION_EXPECT = "root-terminal-facts", ZERO_PRODUCTION_ROOT_BUNDLE_FIXTURE = "endpoint-wake-bad", ZERO_QEMU_SMP = "2" }
+
+[debug.root-endpoint-wake-bad-witness-smp2]
+extends = "root-endpoint-wake-bad-witness"
+environment = { ZERO_PRODUCTION_REQUIRE_VTD_DENY_ALL = "1", ZERO_PRODUCTION_EXPECT = "root-terminal-facts", ZERO_PRODUCTION_ROOT_BUNDLE_FIXTURE = "endpoint-wake-bad", ZERO_QEMU_SMP = "2" }
+
+[debug.root-endpoint-cancel-bad-smp2]
+extends = "root-endpoint-cancel-bad"
+environment = { ZERO_PRODUCTION_REQUIRE_VTD_DENY_ALL = "1", ZERO_PRODUCTION_EXPECT = "root-terminal-facts", ZERO_PRODUCTION_ROOT_BUNDLE_FIXTURE = "endpoint-wake-cancel-bad", ZERO_QEMU_SMP = "2" }
+
+[debug.root-endpoint-cancel-bad-witness-smp2]
+extends = "root-endpoint-cancel-bad-witness"
+environment = { ZERO_PRODUCTION_REQUIRE_VTD_DENY_ALL = "1", ZERO_PRODUCTION_EXPECT = "root-terminal-facts", ZERO_PRODUCTION_ROOT_BUNDLE_FIXTURE = "endpoint-wake-cancel-bad", ZERO_QEMU_SMP = "2" }
+
+[debug.root-thread-context-smp2]
+extends = "root-thread-context"
+environment = { ZERO_PRODUCTION_REQUIRE_VTD_DENY_ALL = "1", ZERO_PRODUCTION_EXPECT = "root-terminal-facts", ZERO_PRODUCTION_ROOT_BUNDLE_FIXTURE = "thread-context", ZERO_QEMU_SMP = "2" }
+
+[debug.root-thread-context-bad-smp2]
+extends = "root-thread-context-bad"
+environment = { ZERO_PRODUCTION_REQUIRE_VTD_DENY_ALL = "1", ZERO_PRODUCTION_EXPECT = "root-terminal-facts", ZERO_PRODUCTION_ROOT_BUNDLE_FIXTURE = "thread-context-bad", ZERO_QEMU_SMP = "2" }
+
+[debug.root-thread-context-bad-witness-smp2]
+extends = "root-thread-context-bad-witness"
+environment = { ZERO_PRODUCTION_REQUIRE_VTD_DENY_ALL = "1", ZERO_PRODUCTION_EXPECT = "root-terminal-facts", ZERO_PRODUCTION_ROOT_BUNDLE_FIXTURE = "thread-context-bad", ZERO_QEMU_SMP = "2" }
+
+[debug.root-common-abi]
+extends = "root-process-wait"
+environment = { ZERO_PRODUCTION_REQUIRE_VTD_DENY_ALL = "1", ZERO_PRODUCTION_EXPECT = "root-terminal-facts", ZERO_PRODUCTION_ROOT_BUNDLE_FIXTURE = "common-abi", ZERO_QEMU_SMP = "1" }
+
+[debug.root-common-abi-bad]
+extends = "root-common-abi"
+environment = { ZERO_PRODUCTION_REQUIRE_VTD_DENY_ALL = "1", ZERO_PRODUCTION_EXPECT = "root-terminal-facts", ZERO_PRODUCTION_ROOT_BUNDLE_FIXTURE = "common-abi-bad", ZERO_QEMU_SMP = "1" }
+
+[debug.root-common-abi-bad-witness]
+extends = "root-common-abi-bad"
+
+[debug.root-common-unallocated-bad]
+extends = "root-common-abi"
+environment = { ZERO_PRODUCTION_REQUIRE_VTD_DENY_ALL = "1", ZERO_PRODUCTION_EXPECT = "root-terminal-facts", ZERO_PRODUCTION_ROOT_BUNDLE_FIXTURE = "common-unallocated-bad", ZERO_QEMU_SMP = "1" }
+
+[debug.root-common-unallocated-bad-witness]
+extends = "root-common-unallocated-bad"
+
+[debug.root-common-unallocated-bad-witness.conditions.main_status]
+source = "terminal.dump"
+parser = "terminal-dump.v1"
+section = "zero.dump.root-terminal.experimental"
+field = "fields.main_status"
+match_policy = "equals"
+match_data = "0000000000000117"
+
+[debug.root-common-register-bad]
+extends = "root-common-abi"
+environment = { ZERO_PRODUCTION_REQUIRE_VTD_DENY_ALL = "1", ZERO_PRODUCTION_EXPECT = "root-terminal-facts", ZERO_PRODUCTION_ROOT_BUNDLE_FIXTURE = "common-register-bad", ZERO_QEMU_SMP = "1" }
+
+[debug.root-common-register-bad-witness]
+extends = "root-common-register-bad"
+
+[debug.root-common-register-bad-witness.conditions.main_status]
+source = "terminal.dump"
+parser = "terminal-dump.v1"
+section = "zero.dump.root-terminal.experimental"
+field = "fields.main_status"
+match_policy = "equals"
+match_data = "0000000000000107"
+
+[debug.root-futex-argument-width-bad]
+extends = "root-futex-abi"
+environment = { ZERO_PRODUCTION_REQUIRE_VTD_DENY_ALL = "1", ZERO_PRODUCTION_EXPECT = "root-terminal-facts", ZERO_PRODUCTION_ROOT_BUNDLE_FIXTURE = "futex-argument-width-bad", ZERO_QEMU_SMP = "1" }
+
+[debug.root-futex-argument-width-bad-witness]
+extends = "root-futex-argument-width-bad"
+
+[debug.root-futex-argument-width-bad-witness.conditions.main_status]
+source = "terminal.dump"
+parser = "terminal-dump.v1"
+section = "zero.dump.root-terminal.experimental"
+field = "fields.main_status"
+match_policy = "equals"
+match_data = "000000000000010b"
+
+[debug.root-futex-token-rights-bad]
+extends = "root-futex-abi"
+environment = { ZERO_PRODUCTION_REQUIRE_VTD_DENY_ALL = "1", ZERO_PRODUCTION_EXPECT = "root-terminal-facts", ZERO_PRODUCTION_ROOT_BUNDLE_FIXTURE = "futex-token-rights-bad", ZERO_QEMU_SMP = "1" }
+
+[debug.root-futex-token-rights-bad-witness]
+extends = "root-futex-token-rights-bad"
+
+[debug.root-futex-token-rights-bad-witness.conditions.main_status]
+source = "terminal.dump"
+parser = "terminal-dump.v1"
+section = "zero.dump.root-terminal.experimental"
+field = "fields.main_status"
+match_policy = "equals"
+match_data = "0000000000000113"
+
+[debug.root-user-copy]
+extends = "root-process-wait"
+environment = { ZERO_PRODUCTION_REQUIRE_VTD_DENY_ALL = "1", ZERO_PRODUCTION_EXPECT = "root-terminal-facts", ZERO_PRODUCTION_ROOT_BUNDLE_FIXTURE = "user-copy", ZERO_QEMU_SMP = "1" }
+
+[debug.root-user-copy-bad]
+extends = "root-user-copy"
+environment = { ZERO_PRODUCTION_REQUIRE_VTD_DENY_ALL = "1", ZERO_PRODUCTION_EXPECT = "root-terminal-facts", ZERO_PRODUCTION_ROOT_BUNDLE_FIXTURE = "user-copy-bad", ZERO_QEMU_SMP = "1" }
+
+[debug.root-user-copy-bad-witness]
+extends = "root-user-copy-bad"
+
+[debug.root-user-copy-bad-witness.conditions.main_status]
+source = "terminal.dump"
+parser = "terminal-dump.v1"
+section = "zero.dump.root-terminal.experimental"
+field = "fields.main_status"
+match_policy = "equals"
+match_data = "000000000000010f"
+
+[debug.root-common-abi-bad-witness.conditions.main_status]
+source = "terminal.dump"
+parser = "terminal-dump.v1"
+section = "zero.dump.root-terminal.experimental"
+field = "fields.main_status"
+match_policy = "equals"
+match_data = "0000000000000062"
+
+[debug.root-waitset-timeout]
+extends = "root-process-wait"
+environment = { ZERO_PRODUCTION_REQUIRE_VTD_DENY_ALL = "1", ZERO_PRODUCTION_EXPECT = "root-terminal-facts", ZERO_PRODUCTION_ROOT_BUNDLE_FIXTURE = "waitset-timeout", ZERO_QEMU_SMP = "1" }
+
+[debug.root-waitset-timeout-bad]
+extends = "root-waitset-timeout"
+environment = { ZERO_PRODUCTION_REQUIRE_VTD_DENY_ALL = "1", ZERO_PRODUCTION_EXPECT = "root-terminal-facts", ZERO_PRODUCTION_ROOT_BUNDLE_FIXTURE = "waitset-timeout-bad", ZERO_QEMU_SMP = "1" }
+
+[debug.root-waitset-timeout-bad-witness]
+extends = "root-waitset-timeout-bad"
+
+[debug.root-waitset-timeout-bad-witness.conditions.main_status]
+source = "terminal.dump"
+parser = "terminal-dump.v1"
+section = "zero.dump.root-terminal.experimental"
+field = "fields.main_status"
+match_policy = "equals"
+match_data = "000000000000006c"
+
+[debug.root-waitset-abi]
+extends = "root-process-wait"
+environment = { ZERO_PRODUCTION_REQUIRE_VTD_DENY_ALL = "1", ZERO_PRODUCTION_EXPECT = "root-terminal-facts", ZERO_PRODUCTION_ROOT_BUNDLE_FIXTURE = "waitset-abi", ZERO_QEMU_SMP = "1" }
+
+[debug.root-waitset-abi-bad]
+extends = "root-waitset-abi"
+environment = { ZERO_PRODUCTION_REQUIRE_VTD_DENY_ALL = "1", ZERO_PRODUCTION_EXPECT = "root-terminal-facts", ZERO_PRODUCTION_ROOT_BUNDLE_FIXTURE = "waitset-abi-bad", ZERO_QEMU_SMP = "1" }
+
+[debug.root-waitset-abi-bad-witness]
+extends = "root-waitset-abi-bad"
+
+[debug.root-waitset-abi-bad-witness.conditions.main_status]
+source = "terminal.dump"
+parser = "terminal-dump.v1"
+section = "zero.dump.root-terminal.experimental"
+field = "fields.main_status"
+match_policy = "equals"
+match_data = "000000000000006a"
+
+[debug.root-call-completion]
+extends = "root-process-wait"
+environment = { ZERO_PRODUCTION_REQUIRE_VTD_DENY_ALL = "1", ZERO_PRODUCTION_EXPECT = "root-terminal-facts", ZERO_PRODUCTION_ROOT_BUNDLE_FIXTURE = "call-completion", ZERO_QEMU_SMP = "1" }
+
+[debug.root-call-completion-bad]
+extends = "root-call-completion"
+environment = { ZERO_PRODUCTION_REQUIRE_VTD_DENY_ALL = "1", ZERO_PRODUCTION_EXPECT = "root-terminal-facts", ZERO_PRODUCTION_ROOT_BUNDLE_FIXTURE = "call-completion-bad", ZERO_QEMU_SMP = "1" }
+
+[debug.root-call-completion-bad-witness]
+extends = "root-call-completion-bad"
+
+[debug.root-call-completion-bad-witness.conditions.main_status]
+source = "terminal.dump"
+parser = "terminal-dump.v1"
+section = "zero.dump.root-terminal.experimental"
+field = "fields.main_status"
+match_policy = "equals"
+match_data = "000000000000006b"
+
+[debug.root-endpoint-nonblocking]
+extends = "root-process-wait"
+environment = { ZERO_PRODUCTION_REQUIRE_VTD_DENY_ALL = "1", ZERO_PRODUCTION_EXPECT = "root-terminal-facts", ZERO_PRODUCTION_ROOT_BUNDLE_FIXTURE = "endpoint-nonblocking", ZERO_QEMU_SMP = "1" }
+
+[debug.root-endpoint-nonblocking-bad]
+extends = "root-endpoint-nonblocking"
+environment = { ZERO_PRODUCTION_REQUIRE_VTD_DENY_ALL = "1", ZERO_PRODUCTION_EXPECT = "root-terminal-facts", ZERO_PRODUCTION_ROOT_BUNDLE_FIXTURE = "endpoint-nonblocking-bad", ZERO_QEMU_SMP = "1" }
+
+[debug.root-endpoint-nonblocking-bad-witness]
+extends = "root-endpoint-nonblocking-bad"
+
+[debug.root-endpoint-nonblocking-bad-witness.conditions.main_status]
+source = "terminal.dump"
+parser = "terminal-dump.v1"
+section = "zero.dump.root-terminal.experimental"
+field = "fields.main_status"
+match_policy = "equals"
+match_data = "0000000000000009"
 
 [debug.host-unittest]
 kind = "host"

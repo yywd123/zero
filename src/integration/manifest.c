@@ -120,7 +120,7 @@ static int manifest_parse_profile(const boot_cmdline_kv_t *record,
 	integration_test_profile_id_t *profile) {
 	static const char *const names[] = {
 		"active", "active-device-only", "endpoint-only", "wait-operation-only",
-		"phase6-waitset", "phase6-call-completion",
+		"phase6-waitset", "phase6-call-completion", "root-bootstrap-only",
 	};
 	for(uint32_t index = 0; index < INTEGRATION_TEST_PROFILE_COUNT; ++index) {
 		if(manifest_value_is(record, names[index])) {

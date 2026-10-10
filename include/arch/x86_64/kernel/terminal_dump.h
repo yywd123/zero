@@ -1,13 +1,15 @@
 #pragma once
 
 #include <kernel/apic.h>
+#include <kernel/root_terminal.h>
 
 typedef enum x86_terminal_dump_kind {
 #ifdef QEMU_INTEGRATION_TEST
 	X86_TERMINAL_DUMP_COMPLETION_TEST_PASS,
 	X86_TERMINAL_DUMP_COMPLETION_TEST_FAIL,
 #endif
-	X86_TERMINAL_DUMP_COMPLETION_PRODUCTION_ACCEPTANCE,
+
+	X86_TERMINAL_DUMP_ROOT_MAIN_EXIT,
 	X86_TERMINAL_DUMP_FATAL_PANIC,
 	X86_TERMINAL_DUMP_FATAL_KERNEL_EXCEPTION,
 	X86_TERMINAL_DUMP_FATAL_IST,
@@ -23,3 +25,4 @@ void x86_terminal_dump_stop(const apic_fatal_stop_result_t *result);
 void x86_terminal_dump_capture(void);
 void x86_terminal_dump_ring(void);
 void x86_terminal_dump_end(void);
+[[noreturn]] void x86_terminal_root_main_exit(const root_terminal_facts_t *facts);

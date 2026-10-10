@@ -26,7 +26,9 @@ raw_spinlock_release:
 // irq_flags_t irq_spinlock_acquire(irq_spinlock_t *lock);
 irq_spinlock_acquire:
   pushfq
+#ifndef ZERO_HOST_TEST
   cli
+#endif
 
   popq %rax
 
@@ -45,7 +47,9 @@ _spin:
 // int irq_spinlock_try_acquire(irq_spinlock_t *lock, irq_flags_t *flags);
 irq_spinlock_try_acquire:
   pushfq
+#ifndef ZERO_HOST_TEST
   cli
+#endif
 
   popq %rdx
 
@@ -67,8 +71,10 @@ _try_fail:
 irq_spinlock_release:
   movl $0, (%rdi)
 
+#ifndef ZERO_HOST_TEST
   pushq %rsi
   popfq
+#endif
 
   ret
 

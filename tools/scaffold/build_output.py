@@ -15,6 +15,7 @@ from pathlib import Path
 from typing import Iterator
 
 import common
+import kernel_closure
 
 
 LOCK_TIMEOUT_SECONDS = 10.0
@@ -37,7 +38,7 @@ class BuildOutputNamespace:
     def lock_path(self) -> Path:
         return (
             common.REPO_ROOT / "output" / "scaffold-workspace" / "build"
-            / "locks" / f"{self.identity}.lock"
+            / "locks" / f"{common.value_identity(self.relative_object_dir)}.lock"
         )
 
 
@@ -50,22 +51,40 @@ def resolve_namespace(make_variables: dict[str, str], toolchain: str) -> BuildOu
     if make_variables["QEMU_INTEGRATION_TEST"] == "1":
         suffix += "-qemu-integration"
     else:
-        suffix += f"-production-{make_variables['PRODUCTION_INIT_PROFILE']}"
-        if make_variables["PRODUCTION_ACCEPTANCE_COMPLETION"] == "1":
+        external = make_variables["VTD_DENY_ALL_ACTIVATION"] == "1"
+        terminal_profile = make_variables['PRODUCTION_INIT_PROFILE'] if not external else "generic"
+        suffix += f"-production-{terminal_profile}"
+        if not external and make_variables["ROOT_FIXTURE_EXIT_AFTER_READY"] == "1":
             suffix += "-acceptance-completion"
-        if make_variables["PRODUCTION_SMOKE_INJECT_MASK"] != "0":
-            suffix += f"-smoke-i{make_variables['PRODUCTION_SMOKE_INJECT_MASK']}"
+        smoke = int(make_variables["PRODUCTION_SMOKE_INJECT_MASK"])
+        if external:
+            smoke &= 3
+        if smoke:
+            suffix += f"-smoke-i{smoke}"
         if make_variables["VTD_DENY_ALL_ACTIVATION"] == "1":
             suffix += "-vtd-deny-all"
         adapter_mask = make_variables.get("PRODUCTION_ADAPTER_INJECT_MASK", "0")
-        if adapter_mask != "0":
+        if adapter_mask != "0" and not external:
             suffix += f"-adapter-i{adapter_mask}"
     relative = Path("output") / "obj" / mode / suffix
     _validate_relative_path(relative)
+    bundle_suffix = f"{architecture}-{toolchain}-production-{make_variables['PRODUCTION_INIT_PROFILE']}"
+    if make_variables["ROOT_FIXTURE_EXIT_AFTER_READY"] == "1":
+        bundle_suffix += "-acceptance-completion"
+    if make_variables["PRODUCTION_SMOKE_INJECT_MASK"] != "0":
+        bundle_suffix += f"-smoke-i{make_variables['PRODUCTION_SMOKE_INJECT_MASK']}"
+    if make_variables["VTD_DENY_ALL_ACTIVATION"] == "1":
+        bundle_suffix += "-vtd-deny-all"
+    if make_variables.get("PRODUCTION_ADAPTER_INJECT_MASK", "0") != "0":
+        bundle_suffix += f"-adapter-i{make_variables['PRODUCTION_ADAPTER_INJECT_MASK']}"
+    bundle_relative = (Path("output") / "bundle" / mode / bundle_suffix
+                       if make_variables["VTD_DENY_ALL_ACTIVATION"] == "1"
+                       and make_variables["QEMU_INTEGRATION_TEST"] != "1" else relative)
     record: dict[str, object] = {
         "schema": "scaffold.build-output-namespace.v1",
         "scope": "anchored-repository-root",
         "object_dir": relative.as_posix(),
+        "bundle_object_dir": bundle_relative.as_posix(),
     }
     return BuildOutputNamespace(
         identity=common.value_identity(record),
@@ -169,6 +188,12 @@ def snapshot_build_result(
             raise BuildOutputError(
                 f"BuildResult lacks required artifact roles: {', '.join(missing)}"
             )
+        closure = None
+        if "root-bundle" in by_role:
+            try:
+                closure = kernel_closure.validate(result.get("kernel_closure"), artifacts)
+            except ValueError as error:
+                raise BuildOutputError(str(error)) from error
         snapshot_root.mkdir(parents=True, exist_ok=False)
         copied: list[dict[str, object]] = []
         try:
@@ -191,6 +216,7 @@ def snapshot_build_result(
                 "build_output_namespace_identity": namespace.identity,
                 "repository": result["repository"],
                 "artifacts": copied,
+                "kernel_closure": closure,
             }
             manifest["identity"] = common.value_identity(manifest)
             common.write_json(snapshot_root / "manifest.json", manifest)
@@ -362,9 +388,12 @@ def _artifact_source_path(
         relative = path.relative_to(common.REPO_ROOT)
     except ValueError as error:
         raise BuildOutputError("BuildResult artifact escapes repository") from error
+    owner_dir = namespace.object_dir
+    if record.get("role") == "root-bundle":
+        owner_dir = common.REPO_ROOT / str(namespace.record["bundle_object_dir"])
     try:
         namespace_relative = canonical_path.relative_to(
-            Path(os.path.abspath(namespace.object_dir)),
+            Path(os.path.abspath(owner_dir)),
         )
     except ValueError as error:
         raise BuildOutputError(

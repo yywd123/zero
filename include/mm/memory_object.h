@@ -132,3 +132,18 @@ int memory_object_seal_executable(memory_object_t *object);
  * 返回: 0 成功,-EINVAL 参数无效,-EBUSY 仍有 mapping 或 operation
  */
 int memory_object_destroy(memory_object_t *object);
+
+#ifdef ZERO_HOST_TEST
+/* 单线程 host 底层分配设施；不替换 transaction 或 refcount 算法。 */
+typedef struct {
+ size_t metadata_live, pages_live, page_allocations, page_frees, releases;
+ size_t invalid_page_frees;
+ uint32_t released_refs;
+ bool released_closing, enabled;
+} memory_object_host_test_stats_t;
+/* 存活对象、metadata 或页集合非空时拒绝且保持设施状态。 */
+int memory_object_host_test_begin(int metadata_failure, int page_failure, bool seal_failure);
+void memory_object_host_test_end(void);
+memory_object_host_test_stats_t memory_object_host_test_stats(void);
+memory_object_t *memory_object_host_test_last_object(void);
+#endif

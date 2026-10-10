@@ -14,7 +14,6 @@
 #include <mm/buddy.h>
 #include <kernel/panic.h>
 
-incbin_extern(ring3_waitset);
 incbin_extern(ring3_waitset_timeout);
 incbin_extern(ring3_waitset_block);
 
@@ -289,56 +288,6 @@ static int64_t test_waitset_endpoint_process_sources(void) {
 	return buddy_allocated_pages() == page_baseline ? 0 : -ENOMEM;
 }
 
-static int64_t test_waitset_userspace_abi(void) {
-	uint64_t page_baseline = buddy_allocated_pages();
-	process_t *caller = NULL;
-	thread_t *thread = integration_test_platform_create_guest_process(
-		&__ring3_waitset, incbin_sizeof(ring3_waitset), &caller);
-	endpoint_t *endpoint = NULL;
-	if(endpoint_create(caller->resource_account, RESOURCE_ENDPOINT_FIXED_BYTES,
-			RESOURCE_QUEUED_MESSAGE_BYTES, &(endpoint_limits_t) {
-				.queue_depth = 1,
-				.maximum_inline_bytes = 1,
-				.maximum_queued_inline_bytes = 1,
-			}, &endpoint) != 0)
-		panic("test: userspace waitset endpoint create failed");
-	process_t *target = NULL;
-	if(process_create(&target) != 0)
-		panic("test: userspace waitset target prepare failed");
-	cap_handle_t endpoint_handle = CAP_HANDLE_INVALID;
-	cap_handle_t process_handle = CAP_HANDLE_INVALID;
-	if(capability_install(&caller->capabilities, endpoint_kobject(endpoint),
-			ZERO_EXPERIMENTAL_ENDPOINT_RIGHT_RECEIVE | CAP_RIGHT_CLOSE,
-			0, &endpoint_handle) != 0
-			|| capability_install(&caller->capabilities, &target->object,
-				ZERO_EXPERIMENTAL_CONSTRUCTION_PROCESS_RIGHT_WAIT
-					| CAP_RIGHT_CLOSE,
-				0, &process_handle) != 0)
-		panic("test: userspace waitset source capability install failed");
-	if(!process_begin_exit(target, 23)
-			|| process_finalize_if_quiescent(target) != 0)
-		panic("test: userspace waitset target finalization failed");
-	if(endpoint_send(endpoint, caller->resource_account,
-			RESOURCE_QUEUED_MESSAGE_BYTES, &(endpoint_message_header_t){0},
-			"x", 1) != 0)
-		panic("test: userspace waitset endpoint prefill failed");
-	thread->saved_context->regs.rdi = endpoint_handle;
-	thread->saved_context->regs.rsi = process_handle;
-	if(thread_start(thread) != 0)
-		panic("test: userspace waitset thread start failed");
-	kobject_put(&thread->object);
-	int64_t status = integration_test_platform_wait_process_death(caller);
-	(void)capability_close(&caller->capabilities, endpoint_handle);
-	(void)capability_close(&caller->capabilities, process_handle);
-	kobject_put(&caller->object);
-	kobject_put(&target->object);
-	endpoint_put(endpoint);
-	kernel_reap_deferred(CAP_TABLE_DEFAULT_QUOTA * 2);
-	if(status != 0) return -EINVAL;
-	printk("test: phase6 public waitset ABI verified\n");
-	return buddy_allocated_pages() == page_baseline ? 0 : -ENOMEM;
-}
-
 static int64_t test_waitset_userspace_timeout(void) {
 	uint64_t page_baseline = buddy_allocated_pages();
 	process_t *caller = NULL;
@@ -373,7 +322,7 @@ static int64_t test_waitset_userspace_timeout(void) {
 
 static const integration_test_case_t g_waitset_tests[] = {
 	{ "waitset_endpoint_process", test_waitset_endpoint_process_sources, 1 },
-	{ "waitset_userspace_abi", test_waitset_userspace_abi, 1 },
+
 	{ "waitset_userspace_timeout", test_waitset_userspace_timeout, 1 },
 	{ "waitset_token_cancel", test_waitset_token_cancel, 1 },
 	{ "waitset_source_capability", test_waitset_source_capability_lifecycle, 1 },

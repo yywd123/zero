@@ -2,9 +2,10 @@
 
 ## 状态
 
-本文冻结runtime payload加载之后的下一纵切：由真实Ring 3 supervisor复用production-shared `spawn_transaction`和
-`supervisor_runtime`启动固定`ring3-smoke-flat-v1`。本增量不新增public ABI、syscall、Native Image Wire版本、
-Registry协议或通用文件loader。
+本文记录现有integration-only Ring 3 supervisor复用production-shared `spawn_transaction`和
+`supervisor_runtime`启动flat payload的机制。当前`common.thread_control_reclaim`消费runtime文件，
+`common.ownership_reclaim`和`common.debug_write_reclaim`用各自guest复用同一机制。
+交付链与production transport的共用边界见`integration-runtime-payload-audit.md`；本机制不是统一Root Bundle启动入口。
 
 ## 当前实现切片
 
@@ -17,8 +18,7 @@ orphan reconcile并使当前spawn失败。该字段只属于包内C辅助面，�
 
 ## 目标
 
-当前`common::smoke`仍由kernel integration harness直接把runtime payload作为可执行image创建process/thread。本增量
-把边界改为：
+该机制把kernel harness直接创建payload process/thread的旧路径改为：
 
 ```text
 validated manifest + runtime payload boot view
@@ -51,9 +51,9 @@ payload child调用`thread_create()`或`thread_start()`。
 ```text
 user/runtime/runtime.c
 user/service/supervisor_backend.c
-src/service/supervisor/supervisor.c
-src/service/supervisor/supervisor_runtime.c
-src/service/spawn.c
+user/service/core/supervisor/supervisor.c
+user/service/core/supervisor/supervisor_runtime.c
+user/service/core/spawn.c
 ```
 
 Supervisor artifact可以由kernel `container.S`内嵌，因为它是固定可信bootstrap manager；runtime `ring3_smoke.bin`继续
@@ -132,9 +132,11 @@ source               = HANDLE
 operation            = DERIVE
 expected_object_type = RESOURCE_DOMAIN
 rights               = CREATE_PROCESS | CLOSE
+bootstrap_tag        = 8
 ```
 
-该install必须是child capability table的第一个安装，使child继续看到handle `0x100000001`。Spawn core现有MOVE拒绝保持不变。
+Child bootstrap为16字节，offset 8由spawn transaction写入实际child-table handle；runtime payload从入口参数指向的该字段读取domain，
+不要求child slot编号等于supervisor source handle。Spawn core现有MOVE拒绝保持不变。
 Branch在start前失败时revoke+close，start成功后commit close；不得把supervisor raw handle数值误当成child-table handle。
 Source capability必须保留到branch commit/rollback结束；child获得的是衰减后的`CREATE_PROCESS | CLOSE`，不是source的
 duplicate/revoke authority。

@@ -33,18 +33,17 @@
 
 状态：`REQUIRED CONTRACT`
 
-本节Gate用于验证KARCH-012的Kernel closure隔离、opaque Root Bundle candidate、mode-bound verified launch以及authority/identity分离高层边界；
+本节Gate用于验证KARCH-012的Kernel closure隔离、指定bundle的root安全启动以及authority/identity分离高层边界；
 下述证据字段、CAS事务、ArtifactSet、平台challenge/observation、release manifest和oracle均由本Gate及其引用的engineering/distribution契约拥有，
 不由KARCH-012冻结格式。
 
 - Typed Kernel build record证明exact Kernel artifact由所引用closure/recipe产生；Root Bundle Manifest绑定member runtime package/artifact投影及exact sealed
-  bundle bytes。最终System ArtifactSet以role/schema-labeled canonical graph引用这些派生边、root-policy/mode-applicability source record、启动模式、首验证器
-  构件/launch description及外层启动artifact，原子取代`ProductionArtifactSet`且不得合并或替代子identity。
-- Production/test Root Bundle共用format和transport；认证root policy与首验证器必须拒绝production中的test-only member、role、capability plan和
-  terminal policy。Kernel artifact不得包含role parser或test-only launch分支，只通过同一mode-bound authorization算法处理后继component。
-- Required Root Bundle negative matrix还覆盖mode confusion、sealed candidate mutation、member substitution、错配认证descriptor/首验证器和未授权
-  capability/terminal/retry plan。每项只能形成对应pre-launch rejection，不得发布canonical target、launch commit或completion PASS；缺少任一反例
-  证据时本Gate不完整。
+  bundle bytes。最终System ArtifactSet以role/schema-labeled canonical graph引用这些派生边、执行配置来源record、实际root索引及外层启动artifact，
+  原子取代`ProductionArtifactSet`且不得合并或替代子identity；不要求首验证器构件或认证descriptor。
+- Production/test Root Bundle共用基本索引和transport；Kernel不解析role或按test-only成员拒绝启动，也不提供test-only launch分支。
+  成员policy由root决定，后继component通过普通capability机制启动，测试内容不得改变Kernel closure。
+- Required Root Bundle negative matrix覆盖索引缺失/冲突/超限、source mutation或错配、映射越界/重叠/保护错误和自述扩权。
+  每项只能形成对应安全拒绝，不得发布launch commit或completion PASS；缺少任一必要反例证据时本Gate不完整。
 - 只改变外部component/member内容的双构建必须证明Kernel source/include/generated/config/link closure和Kernel-owned artifact语义不变；whole-tree
   metadata变化单独记录，不能算作Kernel closure变化或掩盖真实反向依赖。
 - Kernel build在内容寻址、只读、无ambient fallback的hermetic execution root和唯一初始为空的private output root中运行；复用只允许完整action

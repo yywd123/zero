@@ -130,7 +130,15 @@ def evaluate(
                 field = str(spec.get("field", ""))
                 policy = str(spec["match_policy"])
                 expected = spec["match_data"]
-                observed_value = _lookup(decoded_dump, field)
+                target = decoded_dump
+                if "section" in spec:
+                    sections = decoded_dump.get("sections")
+                    matches = [section for section in sections if isinstance(section, dict)
+                               and section.get("schema") == spec["section"]] if isinstance(sections, list) else []
+                    if len(matches) != 1:
+                        raise ConditionError(f"decoded dump requires exactly one {spec['section']} section")
+                    target = matches[0]
+                observed_value = _lookup(target, field)
                 result["observed"] = {
                     "field": field, "value": observed_value,
                     "match_policy": policy, "match_data": expected,
@@ -154,7 +162,12 @@ def evaluate(
                     raise ConditionError(
                         f"decoded dump requires exactly one {section_schema} section")
                 text = _section_text(matches[0])
-                count = sum(1 for line in text.splitlines() if record and record in line)
+                # 记录匹配和数量匹配是两层策略；旧调用者保持 contains。
+                record_policy = spec.get("record_match_policy", "contains")
+                if record_policy not in ("contains", "exact"):
+                    raise ConditionError("unsupported record_match_policy")
+                count = sum(1 for line in text.splitlines() if record and (
+                    line == record if record_policy == "exact" else record in line))
                 policy = str(spec["match_policy"])
                 expected = spec["match_data"]
                 result["observed"] = {

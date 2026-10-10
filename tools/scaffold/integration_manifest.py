@@ -9,7 +9,7 @@ from structured_kv import StructuredKVError, format_value, parse_fields
 
 PROFILES = (
     "active", "active-device-only", "endpoint-only", "wait-operation-only",
-    "phase6-waitset", "phase6-call-completion",
+    "phase6-waitset", "phase6-call-completion", "root-bootstrap-only",
 )
 INJECTIONS = (
     "boundary",

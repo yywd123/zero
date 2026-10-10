@@ -28,7 +28,7 @@ class PlanTests(unittest.TestCase):
         self.assertEqual(value["nodes"][1]["depends_on"], ["build:integration"])
 
     def test_plan_does_not_execute_debug(self) -> None:
-        argument = argparse.Namespace(transaction="debug", profile="production-efi-ready-smoke")
+        argument = argparse.Namespace(transaction="debug", profile="production-isolation-reject-smoke")
         self.run_plan(argument)
 
     def test_image_plan_has_build_dependency(self) -> None:

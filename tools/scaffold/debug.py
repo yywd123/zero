@@ -3,6 +3,7 @@ from __future__ import annotations
 import os
 import secrets
 import shutil
+import subprocess
 import argparse
 import uuid
 import json
@@ -671,7 +672,10 @@ def _run(
         required_roles = (
             ("runtime-payload", "efi", "symbols")
             if debug_profile.get("kind") == "integration"
-            else ("efi", "symbols")
+            else (("efi", "symbols", "root-bundle")
+                  if any(item.get("role") == "root-bundle"
+                         for item in config.build_profile(build_name).get("artifacts", []))
+                  else ("efi", "symbols"))
         )
         try:
             build_result = build_output.snapshot_build_result(
@@ -833,11 +837,38 @@ def _run(
                 print(f"debug: OVMF artifact is missing: {ovmf_path}")
                 return 1
         command = ["internal", backend]
+        bundle = _artifact_path(build_result, "root-bundle")
+        fixture = environment.get("ZERO_PRODUCTION_ROOT_BUNDLE_FIXTURE")
+        fixture_identity = None
+        if fixture:
+            try:
+                if bundle is None:
+                    raise ValueError("root bundle fixture requires a snapshotted source artifact")
+                bundle = production_runner.prepare_root_bundle_fixture(
+                    fixture, bundle, result_dir / "root-bundle-fixture", compiler)
+            except (OSError, ValueError, subprocess.SubprocessError) as error:
+                manifest.update(status="ERROR", finished_at=common.utc_now(), fixture_error=str(error))
+                common.write_json(result_dir / "manifest.json", manifest)
+                print(f"debug: root bundle fixture failed: {error}")
+                return 1
+            fixture_identity = {"kind": fixture, "present": bundle is not None,
+                                "path": str(bundle.relative_to(common.REPO_ROOT)) if bundle else None,
+                                "sha256": common.sha256_file(bundle) if bundle else None,
+                                "bytes": bundle.stat().st_size if bundle else 0}
+            manifest["root_bundle_input"] = fixture_identity
+        if bundle is not None:
+            environment["ZERO_PRODUCTION_ROOT_BUNDLE"] = str(bundle)
+            environment["ZERO_PRODUCTION_ROOT_BUNDLE_SHA256"] = common.sha256_file(bundle)
         environment["ZERO_SYMBOL_PATH"] = str(symbols)
         artifact_set = [
             {"role": item["role"], "sha256": item["sha256"], "bytes": item["bytes"]}
             for item in build_result["artifacts"]
         ]
+        if fixture:
+            artifact_set = [item for item in artifact_set if item["role"] != "root-bundle"]
+            if bundle is not None:
+                artifact_set.append({"role": "root-bundle", "sha256": common.sha256_file(bundle),
+                                     "bytes": bundle.stat().st_size})
         environment["SCAFFOLD_ARTIFACT_SET_IDENTITY"] = common.value_identity(
             sorted(artifact_set, key=lambda item: str(item["role"])))
     firmware_input = release_firmware
@@ -1169,6 +1200,7 @@ def _run(
             "timeout" if status == "TIMEOUT"
             else "protocol-error" if status == "ERROR"
             else None if status == "PASS"
+            else "condition-failure" if command_result.exit_code == 0 and condition_failure
             else "runner-failure"
         ),
     )
@@ -1183,10 +1215,12 @@ def _run(
     print(f"debug {profile}: {status}")
     if preserved:
         print(f"evidence: {evidence_dir.relative_to(common.REPO_ROOT)}")
+    elif capture is not None:
+        print("evidence: runner receipt retained; bulk evidence not preserved")
     elif status == "PASS":
         print("evidence: successful temporary run cleaned by retention policy")
     else:
-        print("evidence: unavailable (runner failed before creating a run directory)")
+        print("evidence: unavailable (no preserved runner receipt or bulk evidence)")
     if status != "PASS" and preserved:
         print(f"decode: ./scaffold decode-dump {evidence_dir.relative_to(common.REPO_ROOT)}/serial.log")
     common.print_result_path(result_dir)

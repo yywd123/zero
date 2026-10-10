@@ -76,11 +76,11 @@ integration completion/trigger协议。`ring.v1`仍是内部过渡格式，不�
 - Completion与dump即使共用COM1、debug-exit收尾或基础`key=value`词法，也必须由独立schema owner、semantic-result owner、parser condition、
   identity和verdict owner消费；停止CPU、terminal仲裁和sink写入仍只有一个terminal owner。Dump parser failure只能降级对应诊断
   声明，不能从文本fallback制造ABI PASS/FAIL。
-- GCC/Clang及Debug/Release矩阵必须对同一ABI identity应用同一语义预期。Build identity仍进入result；只有启动时认证的diagnostic profile控制
+- GCC/Clang及Debug/Release矩阵必须对同一ABI identity应用同一语义预期。Build identity仍进入result；只有启动时来源明确、权限有界的diagnostic profile控制
   字段allowlist和披露authority，构建差异只能影响已允许optional诊断的可用性、完整性或可符号化程度，不能改变public字段含义、成功提交点、
   错误或终止结果。
-- Root Bundle反例证明Kernel不解析test role且不选择test-only launch入口；production拒绝test member/authority的证据来自认证root policy、首验证器
-  结果和通用mode-bound launch authorization验证。
+- Root Bundle反例证明Kernel不解析test role且不选择test-only launch入口；测试bundle自述不能扩大authority，
+  索引/source/映射安全和实际authority边界使用同一Kernel验证路径，不要求拒绝test member或认证链。
 
 ## Terminal与Audit Oracle
 
@@ -90,6 +90,7 @@ integration completion/trigger协议。`ring.v1`仍是内部过渡格式，不�
   complete/truncated/corrupt状态，UART budget耗尽时guest end marker可缺失但host receipt必须记录，系统仍进入halt。
 - Gate覆盖capture-before-arbitration、targeted stop不参与owner election、fatal优先未冻结diagnostic、existing-owner reentry和一次性
   diagnostic授权消费竞态。
-- Production-minimal与authenticated debug/integration披露profile分别验证，terminal时不得升级profile；默认production不泄漏禁止字段。
+- Production-minimal与debug/integration披露profile分别验证启动时来源及权限边界，不要求外部认证；terminal时不得升级profile，
+  默认production不泄漏禁止字段。
 - 只有host在durable diagnostic intent前已完整收到并验证typed completion才允许guest PASS；host action、guest evidence、transport和
   parser verdict必须在receipt中分层，fallback不能制造PASS。Unknown optional module只限制其附加声明，required未知才降级整体verdict。

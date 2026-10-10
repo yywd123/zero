@@ -7,6 +7,7 @@
 #include <kernel/io.h>
 #include <kernel/machine_conf.h>
 #include <kernel/paging.h>
+#include <kernel/root_bundle_index.h>
 
 #include <mm/pmem.h>
 #include <mm/vmem.h>
@@ -35,6 +36,12 @@ static const char16_t integration_manifest_path[] = {
 static const char16_t integration_runtime_payload_path[] = {
 	'\\', 'E', 'F', 'I', '\\', 'Z', 'E', 'R', 'O', '\\',
 	'R', 'I', 'N', 'G', '3', '.', 'B', 'I', 'N', 0,
+};
+#endif
+#if defined(VTD_DENY_ALL_ACTIVATION) && !defined(QEMU_INTEGRATION_TEST)
+static const char16_t production_root_bundle_path[] = {
+	'\\', 'E', 'F', 'I', '\\', 'Z', 'E', 'R', 'O', '\\',
+	'R', 'O', 'O', 'T', '.', 'B', 'N', 'D', 0,
 };
 #endif
 typedef struct efi_boot_memory_snapshot {
@@ -411,7 +418,7 @@ static int efi_capture_command_line(efi_boot_context_t *context,
 	return 0;
 }
 
-#ifdef QEMU_INTEGRATION_TEST
+#if defined(QEMU_INTEGRATION_TEST) || defined(VTD_DENY_ALL_ACTIVATION)
 static int efi_file_size(efi_boot_context_t *context,
 		efi_file_protocol_t *file, size_t maximum_bytes, size_t *out_size) {
 	if(!context || !file || !file->get_info || maximum_bytes == 0 || !out_size)
@@ -516,6 +523,7 @@ static int efi_capture_fixed_file(efi_boot_context_t *context,
 	return 0;
 }
 
+#ifdef QEMU_INTEGRATION_TEST
 static int efi_capture_boot_payload(efi_boot_context_t *context,
 		const void **out_bytes, size_t *out_length, uintptr_t *out_physical,
 		uint64_t *out_page_count) {
@@ -532,6 +540,7 @@ static int efi_capture_integration_runtime_payload(
 		RUNTIME_PAYLOAD_MAX_BYTES, out_bytes, out_length, out_physical,
 		out_page_count);
 }
+#endif
 #endif
 
 static int efi_find_rsdp(efi_boot_context_t *context,
@@ -644,6 +653,12 @@ int efi_boot_env_begin(efi_handle_t image_handle,
 	ret = efi_capture_integration_runtime_payload(&context, &runtime_payload,
 		&runtime_payload_length, &runtime_payload_physical,
 		&runtime_payload_page_count);
+	if(ret != 0) goto fail;
+#endif
+#if defined(VTD_DENY_ALL_ACTIVATION) && !defined(QEMU_INTEGRATION_TEST)
+	ret = efi_capture_fixed_file(&context, production_root_bundle_path,
+		ROOT_BUNDLE_MAX_BYTES, &runtime_payload, &runtime_payload_length,
+		&runtime_payload_physical, &runtime_payload_page_count);
 	if(ret != 0) goto fail;
 #endif
 

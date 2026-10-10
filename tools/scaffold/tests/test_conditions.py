@@ -55,6 +55,19 @@ class ConditionTests(unittest.TestCase):
         self.assertEqual(result[0]["status"], "ERROR")
         self.assertIn("unsupported parser", result[0]["failure_reason"])
 
+    def test_root_terminal_field_selects_unique_schema(self) -> None:
+        from test_root_terminal import root_terminal
+        from dump_decode import decode_dump
+        raw = root_terminal().replace(b"main_source=thread-exit main_status_state=not-applicable",
+            b"main_source=process-exit main_status_state=known main_status=0000000000000001")
+        with tempfile.TemporaryDirectory() as directory:
+            result = conditions.evaluate({"status": {
+                "source": "terminal.dump", "parser": "terminal-dump.v1",
+                "section": "zero.dump.root-terminal.experimental", "field": "fields.main_status",
+                "match_policy": "equals", "match_data": "0000000000000001"}},
+                log_path=Path(directory) / "missing", run_spec=None, decoded_dump=decode_dump(raw))
+        self.assertEqual(result[0]["status"], "PASS")
+
     def test_terminal_dump_condition_uses_decoded_schema_data(self) -> None:
         with tempfile.TemporaryDirectory() as directory:
             result = conditions.evaluate(
@@ -111,6 +124,22 @@ class ConditionTests(unittest.TestCase):
             )
         self.assertEqual(result[0]["status"], "PASS")
         self.assertEqual(result[0]["observed"]["count"], 1)
+
+    def test_dump_text_exact_record_rejects_errno_prefix_and_extra_text(self) -> None:
+        record = "panic: efi: boot environment begin failed: -2"
+        for actual, status, count in ((record, "PASS", 1),
+                                      (record + "2", "FAIL", 0),
+                                      (record + " trailing", "FAIL", 0)):
+            with self.subTest(actual=actual), tempfile.TemporaryDirectory() as directory:
+                result = conditions.evaluate({"rejection": {
+                    "source": "terminal.dump", "parser": "dump-text.v1",
+                    "section": "zero.dump.panic.v1", "record": record,
+                    "record_match_policy": "exact", "match_policy": "equals", "match_data": 1,
+                }}, log_path=Path(directory) / "absent", run_spec=None,
+                    decoded_dump={"sections": [{"schema": "zero.dump.panic.v1",
+                                                "records": [actual]}]})
+                self.assertEqual(result[0]["status"], status)
+                self.assertEqual(result[0]["observed"]["count"], count)
 
     def test_dump_text_condition_counts_panic_records(self) -> None:
         with tempfile.TemporaryDirectory() as directory:

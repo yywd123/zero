@@ -13,12 +13,12 @@
 | KARCH-004 | 权威状态、身份与世代 | CONFIRMED | `fffc78db39b4` | `kernel-architecture.md`第4节 |
 | KARCH-005 | 生命周期、等待、取消、死亡与清理 | CONFIRMED | `fffc78db39b4` | `kernel-architecture.md`第5节 |
 | KARCH-006 | 内存、映射、DMA、中断与资源所有权 | CONFIRMED | `fffc78db39b4` | `kernel-architecture.md`第6节 |
-| KARCH-007 | 信任、启动与系统交接 | CONFIRMED | `b5ced33bca8e` | `kernel-architecture.md`第7节 |
+| KARCH-007 | Root启动与系统交接 | CONFIRMED | `3d48df6` | `kernel-architecture.md`第7节 |
 | KARCH-008 | 设备、固件、声明与驱动边界 | CONFIRMED | `fffc78db39b4` | `kernel-architecture.md`第8节 |
 | KARCH-009 | IPC、服务、监督与恢复 | CONFIRMED | `fffc78db39b4` | `kernel-architecture.md`第9节 |
 | KARCH-010 | 可观测性、调试与终态证据 | CONFIRMED | `fffc78db39b4` | `kernel-architecture.md`第10节 |
 | KARCH-011 | 架构演进与兼容边界 | CONFIRMED | `b5ced33bca8e` | `kernel-architecture.md`第11节 |
-| KARCH-012 | Root Bundle与Kernel Production Closure | CONFIRMED | `b5ced33bca8e` | `root-bundle-and-kernel-closure.md` |
+| KARCH-012 | Root Bundle与Kernel Production Closure | CONFIRMED | `db75f95` | `root-bundle-and-kernel-closure.md` |
 | KARCH-013 | 资源配额与授权边界 | CONFIRMED | `6128587` | `kernel-architecture.md`第12节 |
 | KARCH-014 | 时间基的Owner与形态边界 | CONFIRMED | `1d2026b` | `kernel-architecture.md`第13节 |
 

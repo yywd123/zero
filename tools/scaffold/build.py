@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import json
 import os
 import argparse
 from pathlib import Path
@@ -25,7 +26,7 @@ def _write_makefile(
         artifacts: list[dict[str, object]], validation_ids: list[str],
         ) -> None:
     entries = [
-        (str(item["role"]), str(item["path"]).replace("{object_dir}", "$(OBJ_DIR)", 1))
+        (str(item["role"]), str(item["path"]).replace("{object_dir}", "$(OBJ_DIR)", 1).replace("{bundle_object_dir}", "$(BUNDLE_OBJ_DIR)", 1))
         for item in artifacts
     ]
     prerequisites = " \\\n\t".join([
@@ -39,12 +40,14 @@ def _write_makefile(
     metadata = " \\\n\t\t".join(shlex.quote(item) for item in (
         "object_dir=$(OBJ_DIR)",
         "config_stamp=$(CONFIG_STAMP)",
+        "external_root=$(EXTERNAL_ROOT)",
+        "kernel_closure=$(OBJ_DIR)/kernel-closure.json",
         "lto_object=$(firstword $(C_OBJS))",
         "source_date_epoch=$(SOURCE_DATE_EPOCH)",
         "objcopy=$(OBJCOPY)",
         "production_init=$(PRODUCTION_INIT_BIN)",
         "production_init_profile=$(PRODUCTION_INIT_PROFILE)",
-        "production_acceptance_completion=$(PRODUCTION_ACCEPTANCE_COMPLETION)",
+        "root_fixture_exit_after_ready=$(ROOT_FIXTURE_EXIT_AFTER_READY)",
         "production_smoke_inject_mask=$(PRODUCTION_SMOKE_INJECT_MASK)",
         "vtd_deny_all_activation=$(VTD_DENY_ALL_ACTIVATION)",
         "registry_broker_elf=$(REGISTRY_BROKER_ELF)",
@@ -116,7 +119,7 @@ def _resolved_build(
         "CC": cc,
         "CXX": "clang++" if toolchain == "clang" else "g++",
         "PRODUCTION_INIT_PROFILE": "generic",
-        "PRODUCTION_ACCEPTANCE_COMPLETION": "0",
+        "ROOT_FIXTURE_EXIT_AFTER_READY": "0",
         "PRODUCTION_SMOKE_INJECT_MASK": "0",
         "PRODUCTION_ADAPTER_INJECT_MASK": "0",
         "QEMU_INTEGRATION_TEST": "0",
@@ -216,7 +219,7 @@ def _run_locked(
     argv.extend(f"{key}={value}" for key, value in make_variables.items())
     if forced_rebuild is True:
         argv.append("-B")
-    argv.extend(("-j", str(os.cpu_count() or 1), "scaffold-profile-artifacts"))
+    argv.extend(("-j", "2", "scaffold-profile-artifacts"))
     print(f"build {profile}: mode={mode} compiler={toolchain}", flush=True)
     try:
         command_result = common.run_command(
@@ -332,6 +335,10 @@ def _run_locked(
         except catalog.CatalogError as error:
             print(f"build: test catalog discovery failed: {error}")
             return 1
+    kernel_closure_path = metadata.get("kernel_closure")
+    kernel_closure = None
+    if kernel_closure_path and (common.REPO_ROOT / kernel_closure_path).is_file():
+        kernel_closure = json.loads((common.REPO_ROOT / kernel_closure_path).read_text())
     result = {
         "schema": "scaffold.build-result.v1",
         "transaction": "build",
@@ -357,6 +364,7 @@ def _run_locked(
         },
         "artifacts": artifacts,
         "source_license_closure": source_license_closure,
+        "kernel_closure": kernel_closure,
         "source_license_error": source_license_error,
         "validations": validation_results,
         "test_catalog": test_catalog,

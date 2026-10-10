@@ -86,8 +86,8 @@
 		| CAP_RIGHT_DUPLICATE | CAP_RIGHT_TRANSFER | CAP_RIGHT_CLOSE \
 		| CAP_RIGHT_REVOKE)
 
-#define ZERO_EXPERIMENTAL_CONSTRUCTION_PRODUCTION_BOOTSTRAP_MAGIC 0x5a425354U
-#define ZERO_EXPERIMENTAL_CONSTRUCTION_PRODUCTION_BOOTSTRAP_SIZE 128U
+#define ZERO_EXPERIMENTAL_CONSTRUCTION_PRODUCTION_BOOTSTRAP_MAGIC 0x5a424e44U
+#define ZERO_EXPERIMENTAL_CONSTRUCTION_PRODUCTION_BOOTSTRAP_SIZE 144U
 #define ZERO_EXPERIMENTAL_CONSTRUCTION_ABI_IDENTITY_ZERO_NATIVE UINT64_C(1)
 
 enum zero_experimental_construction_process_state {
@@ -198,6 +198,8 @@ typedef struct zero_experimental_construction_production_bootstrap {
 	uint64_t user_vaddr_min;
 	uint64_t user_vaddr_max;
 	uint64_t audit_cookie;
+	uint64_t bundle_address;
+	uint64_t bundle_bytes;
 	uint64_t reserved1[4];
 } zero_experimental_construction_production_bootstrap_t;
 
@@ -240,3 +242,7 @@ static_assert(offsetof(zero_experimental_construction_production_bootstrap_t,
 	root_resource_domain) == 32);
 static_assert(offsetof(zero_experimental_construction_production_bootstrap_t,
 	audit_cookie) == 88);
+static_assert(offsetof(zero_experimental_construction_production_bootstrap_t,
+	bundle_address) == 96);
+static_assert(offsetof(zero_experimental_construction_production_bootstrap_t,
+	bundle_bytes) == 104);

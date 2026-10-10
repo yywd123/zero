@@ -68,13 +68,16 @@ TERMINAL_TRANSPORT = {
 }
 TERMINAL_ALLOWED = {"qemu_status", "exit_reason", "runner_exit_status"} | TERMINAL_TRANSPORT
 PRODUCTION_TERMINAL_REASONS = {
-    "pass": "production-acceptance",
+    "pass": "root-main-thread-exit",
     "init-fail": "expected-init-fail",
+    "isolation-reject": "expected-isolation-reject",
     "kernel-fatal": "expected-kernel-fatal",
     "com2-mismatch": "expected-com2-mismatch",
     "qmp-unknown": "expected-qmp-unknown",
     "timeout": "expected-timeout",
     "deadline-nmi": "expected-deadline-nmi",
+    "root-layout": "root-main-thread-exit",
+    "root-terminal-facts": "root-main-thread-exit",
 }
 DIAGNOSTIC_NO_PASS_OUTCOMES = {"deadline-nmi"}
 

@@ -58,6 +58,11 @@ typedef struct terminal_dump_descriptor {
 static terminal_dump_descriptor_t terminal_dump_descriptor(
 		x86_terminal_dump_kind_t kind) {
 	switch(kind) {
+		case X86_TERMINAL_DUMP_ROOT_MAIN_EXIT:
+			return (terminal_dump_descriptor_t) {
+				.kind = "termination", .reason = "root-main-thread-exit",
+				.trigger = "guest",
+			};
 #ifdef QEMU_INTEGRATION_TEST
 		case X86_TERMINAL_DUMP_COMPLETION_TEST_PASS:
 			return (terminal_dump_descriptor_t) {
@@ -68,11 +73,7 @@ static terminal_dump_descriptor_t terminal_dump_descriptor(
 				.kind = "completion", .reason = "test-fail", .trigger = "guest",
 			};
 #endif
-		case X86_TERMINAL_DUMP_COMPLETION_PRODUCTION_ACCEPTANCE:
-			return (terminal_dump_descriptor_t) {
-				.kind = "completion", .reason = "production-acceptance",
-				.trigger = "guest",
-			};
+
 		case X86_TERMINAL_DUMP_FATAL_PANIC:
 			return (terminal_dump_descriptor_t) {
 				.kind = "fatal", .reason = "panic", .trigger = "guest",
@@ -189,14 +190,17 @@ void x86_terminal_dump_begin(x86_terminal_dump_kind_t kind) {
 		length = append_text(line, length, sizeof(line), " origin=");
 		length = append_text(line, length, sizeof(line), descriptor.origin);
 	}
-	length = append_text(line, length, sizeof(line), " version_id=");
-	length = append_text(line, length, sizeof(line), kmeta_get_version_id());
-	length = append_text(line, length, sizeof(line), " build_triple=");
-	length = append_text(line, length, sizeof(line), kmeta_get_build_triple());
-	length = append_text(line, length, sizeof(line), " image_base=");
-	length = append_hex(line, length, sizeof(line), kmeta_get_image_base());
+	if(kind != X86_TERMINAL_DUMP_ROOT_MAIN_EXIT) {
+		length = append_text(line, length, sizeof(line), " version_id=");
+		length = append_text(line, length, sizeof(line), kmeta_get_version_id());
+		length = append_text(line, length, sizeof(line), " build_triple=");
+		length = append_text(line, length, sizeof(line), kmeta_get_build_triple());
+		length = append_text(line, length, sizeof(line), " image_base=");
+		length = append_hex(line, length, sizeof(line), kmeta_get_image_base());
+	}
 	length = append_text(line, length, sizeof(line), " build_id=");
-	if(kmeta_get_gnu_build_id(&build_id, &build_id_size)) {
+	if(kmeta_get_gnu_build_id(&build_id, &build_id_size)
+			&& build_id_size > 0 && build_id_size <= 64) {
 		static const char digits[] = "0123456789abcdef";
 		for(size_t index = 0; index < build_id_size && length + 2 <= sizeof(line); ++index) {
 			line[length++] = digits[build_id[index] >> 4];
@@ -219,6 +223,62 @@ void x86_terminal_dump_section(const char *schema, const char *data,
 			early_serial_emergency_write("\n", 1);
 	}
 	write_line(schema, " end");
+}
+
+[[noreturn]] void x86_terminal_root_main_exit(const root_terminal_facts_t *facts) {
+	asm volatile("cli" : : : "memory");
+	apic_fatal_stop_result_t stop = apic_fatal_stop_others();
+	if(stop.owner) {
+		early_serial_terminal_seize();
+		x86_terminal_dump_begin(X86_TERMINAL_DUMP_ROOT_MAIN_EXIT);
+		static const char *const sources[] = {
+			"unknown", "thread-exit", "process-exit", "process-terminate",
+			"thread-terminate", "user-fault", "process-dying", "address-space-unavailable",
+		};
+		static const char *const reasons[] = {
+			"unknown", "normal", "terminated", "user-fault", "last-thread", "construction",
+		};
+		char line[768];
+		size_t n = append_text(line, 0, sizeof(line), "main_state=exited main_source=");
+		n = append_text(line, n, sizeof(line), sources[facts->main.source]);
+		n = append_text(line, n, sizeof(line), " main_status_state=");
+		bool na = facts->main.source == ROOT_MAIN_THREAD_EXIT
+			|| facts->main.source == ROOT_MAIN_THREAD_TERMINATE;
+		n = append_text(line, n, sizeof(line), na ? "not-applicable"
+			: facts->main.status_known ? "known" : "unknown");
+		if(!na && facts->main.status_known) {
+			n = append_text(line, n, sizeof(line), " main_status=");
+			n = append_hex(line, n, sizeof(line), (uint64_t)facts->main.status);
+		}
+		n = append_text(line, n, sizeof(line), " primary_state=");
+		n = append_text(line, n, sizeof(line), facts->primary_present ? "present" : "absent");
+		if(facts->primary_present) {
+			n = append_text(line, n, sizeof(line), " primary_reason=");
+			n = append_text(line, n, sizeof(line), reasons[facts->primary_reason]);
+			n = append_text(line, n, sizeof(line), " primary_status_state=");
+			n = append_text(line, n, sizeof(line), facts->primary_status_known ? "known" : "unknown");
+			if(facts->primary_status_known) {
+				n = append_text(line, n, sizeof(line), " primary_status=");
+				n = append_hex(line, n, sizeof(line), (uint64_t)facts->primary_status);
+			}
+		}
+		n = append_text(line, n, sizeof(line), " stop_available=");
+		n = append_hex(line, n, sizeof(line), stop.stop_available);
+		n = append_text(line, n, sizeof(line), " delivery_failed=");
+		n = append_hex(line, n, sizeof(line), stop.delivery_failed);
+		n = append_text(line, n, sizeof(line), " targets=");
+		n = append_hex(line, n, sizeof(line), stop.targets);
+		n = append_text(line, n, sizeof(line), " acknowledgements=");
+		n = append_hex(line, n, sizeof(line), stop.acknowledgements);
+		/* 现APIC返回值不证明全部started CPU覆盖，不能用0==0补造complete。 */
+		n = append_text(line, n, sizeof(line), " started_cpu_coverage=unknown stop_status=");
+		n = append_text(line, n, sizeof(line), !stop.stop_available || stop.delivery_failed
+			|| stop.acknowledgements < stop.targets ? "incomplete" : "unknown");
+		line[n++] = '\n';
+		x86_terminal_dump_section("zero.dump.root-terminal.experimental", line, n);
+		x86_terminal_dump_end();
+	}
+	while(1) asm volatile("hlt");
 }
 
 static bool stack_contains(uintptr_t bottom, uintptr_t top, uintptr_t address,

@@ -77,12 +77,8 @@ SECTIONS
   . = ALIGN(4096);
   .rodata : { *(.rodata*) }
   . = ALIGN(4096);
-  .production_init :
-  {
-    PROVIDE(__production_init_section_start = .);
-    KEEP(*(.production_init))
-    PROVIDE(__production_init_section_end = .);
-  }
+  /* Kernel 不再嵌入 root 映像：没有 .production_init section，root/成员字节只存在于
+   * 外部 root.bnd（Kernel 独立校验 sealed source）。 */
   
   /* Keep the PE relocation directory outside the preceding image section. */
   . = ALIGN(4096);

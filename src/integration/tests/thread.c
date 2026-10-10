@@ -6,6 +6,7 @@
 #include <kernel/clocksource.h>
 #include <kernel/deferred_cleanup.h>
 #include <kernel/integration_test.h>
+#include <kernel/log.h>
 #include <kernel/process.h>
 #include <kernel/resource_account.h>
 #include <kernel/sched.h>
@@ -14,7 +15,7 @@
 #include <mm/vmem.h>
 #include <kernel/panic.h>
 
-incbin_extern(ring3_thread_context);
+
 incbin_extern(ring3_thread_exit);
 incbin_extern(ring3_spin);
 
@@ -43,29 +44,6 @@ bool integration_test_thread_fault(uint32_t point, process_t *process) {
 	return true;
 }
 
-static int64_t test_thread_context(void) {
-	process_t *process;
-	thread_t *thread = create_thread_guest(
-		&__ring3_thread_context, incbin_sizeof(ring3_thread_context), &process);
-	thread->saved_context->regs.rdi = UINT64_C(0x1122334455667788);
-	thread->saved_context->regs.rsi = UINT64_C(0x8877665544332211);
-	thread->user_fs_base = INTEGRATION_TEST_STACK_BASE;
-	uintptr_t stack_phys;
-	if(address_space_translate(&process->address_space,
-			INTEGRATION_TEST_STACK_BASE, &stack_phys) != 0)
-		panic("test: thread construction TLS stack translation failed");
-	*(uint64_t *)vmem_higher_half(stack_phys) = UINT64_C(0xa5a55a5adeadbeef);
-	if(thread_start(thread) != 0)
-		panic("test: thread construction TLS start failed");
-	kobject_put(&thread->object);
-	int64_t status = integration_test_platform_wait_process_death(process);
-	if(status == 0 && (process->exit_record.reason
-			!= ZERO_EXPERIMENTAL_WAIT_PROCESS_EXIT_REASON_NORMAL
-			|| process->exit_record.status != 0))
-		status = -EINVAL;
-	kobject_put(&process->object);
-	return status == 0 ? 0 : -EINVAL;
-}
 
 static int64_t test_multithread(void) {
 	uint64_t baseline = buddy_allocated_pages();
@@ -112,18 +90,29 @@ static int64_t test_remote_stop(void) {
 	if(thread_state_load(thread) != THREAD_RUNNING)
 		panic("test: remote_stop thread never ran");
 
-	thread_suspend_token_t token;
-	if(thread_suspend(thread, &token) != 0
+	thread_suspend_token_t token_a, token_b;
+	if(thread_suspend(thread, &token_a) != 0
+			|| thread_suspend(thread, &token_b) != 0
 			|| thread_state_load(thread) != THREAD_SUSPENDED
 			|| thread->running_cpu != THREAD_CPU_NONE
-			|| thread_resume(thread, token) != 0
+			|| thread_resume(thread, token_a) != 0
+			|| thread_state_load(thread) != THREAD_SUSPENDED
+			|| thread_resume(thread, token_a) != -ESTALE
+			|| thread_resume(thread, token_b) != 0
 			|| thread_terminate(thread) != 0)
 		panic("test: remote_stop suspend/resume/terminate failed");
 
 	int64_t status = integration_test_platform_wait_process_death(process);
+	bool dead_valid = process_state_load(process) == PROCESS_DEAD
+		&& address_space_state_load(&process->address_space) == ADDRESS_SPACE_DEAD
+		&& atomic_load(&process->thread_count, ATOMIC_ACQUIRE) == 0
+		&& atomic_load(&process->address_space.active_refs, ATOMIC_ACQUIRE) == 0
+		&& !process->address_space.pgd && !process->resource_account
+		&& list_empty(&process->address_space.mappings);
+	printk("test: remote-stop dead=%u status=%ld\n", dead_valid, status);
 	kobject_put(&process->object);
 	if(status == -EAGAIN) return -EAGAIN;
-	if(status != 0) return -EINVAL;
+	if(status != 0 || !dead_valid) return -EINVAL;
 	return integration_test_platform_drain_reclaim(baseline) ? 0 : -ENOMEM;
 }
 
@@ -361,7 +350,7 @@ static int64_t test_thread_create_failure_unwind(void) {
 }
 
 static const integration_test_case_t tests[] = {
-	{ "thread_context", test_thread_context, 1 },
+
 	{ "multithread", test_multithread, 1 },
 	{ "remote_stop", test_remote_stop, 2 },
 	{ "thread_reap_resident", test_thread_reap_while_address_space_resident, 2 },

@@ -55,6 +55,10 @@ bool diagnostic_record_test(void);
 bool formatted_message_record_test(void);
 bool fatal_capture_test(void);
 bool boot_nonce_test(void);
+bool root_bundle_index_test(void);
+bool root_bundle_import_test(void);
+bool root_bundle_import_transaction_test(void);
+bool root_main_terminal_test(void);
 
 typedef bool (*test_function_t)(void);
 
@@ -69,6 +73,7 @@ int main(int argc, char **argv) {
 
 	const test_suite_t suites[] = {
 		{"memutils", memutils_test},
+		{"root main actual terminal", root_main_terminal_test},
 		{"buddy", buddy_test},
 		{"atomic", atomic_test},
 		{"capability handle", capability_handle_test},
@@ -97,6 +102,9 @@ int main(int argc, char **argv) {
 		{"formatted message record", formatted_message_record_test},
 		{"per-CPU fatal capture", fatal_capture_test},
 		{"guest boot nonce", boot_nonce_test},
+		{"root bundle index", root_bundle_index_test},
+		{"root bundle sealed source", root_bundle_import_test},
+		{"root bundle import transaction", root_bundle_import_transaction_test},
 		{"syscall ABI", syscall_abi_test},
 		{"lifetime anchor", lifetime_anchor_test},
 		{"clocksource monotonic", clocksource_test},

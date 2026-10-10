@@ -202,7 +202,7 @@
 <dd>experimental epoch 1 服务接口（<code>doc/abi/experimental/registry.md</code>），提供 backend/actor 的 publish、resolve、plan 和 lease 语义，Wire V1 字节格式。backend 与 actor 是分离的 host 单元。</dd>
 
 <dt>spawn（派生）</dt>
-<dd>构造进程/线程的 userspace 服务层（<code>src/service/spawn.c</code>），校验 cap_install 的 object type 与 source，禁止普通进程安装越界类型。</dd>
+<dd>构造进程/线程的 userspace 服务层（<code>user/service/core/spawn.c</code>），校验 cap_install 的 object type 与 source，禁止普通进程安装越界类型。</dd>
 </dl>
 
 ## 验证与构建（Scaffold）

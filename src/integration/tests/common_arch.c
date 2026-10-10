@@ -9,7 +9,7 @@
 #include <integration/manifest.h>
 #include <integration/platform.h>
 #include <integration/catalog.h>
-#include <integration/smoke_supervisor.h>
+#include <integration/smoke_layout.h>
 
 #include <kernel/clocksource.h>
 #include <kernel/address_space_mapping.h>
@@ -49,10 +49,9 @@ typedef struct bootstrap_descriptor {
 	size_t stack_size;
 } bootstrap_descriptor_t;
 
-incbin_extern(ring3_phase3_nonblocking);
 incbin_extern(ring3_registry_broker);
-incbin_extern(ring3_process_wait);
-incbin_extern(ring3_common_abi);
+
+
 incbin_extern(ring3_smoke_supervisor);
 
 static memory_object_t *test_map_control_page(process_t *process,
@@ -100,13 +99,9 @@ static thread_t *create_test_process_internal(const void *image,
 				0x54455354, &test_domain) != 0)
 		panic("test: failed to create resource domain");
 	process_t *process;
-	uint64_t audit_cookie = image == &__ring3_common_abi
-		? 0x434f4d4d4f4e4142ULL : 0;
-	if(process_create_in_domain(test_domain, audit_cookie, &process) != 0)
+	if(process_create_in_domain(test_domain, 0, &process) != 0)
 		panic("test: failed to create process");
-	needs_domain = needs_domain || image == &__ring3_process_wait
-		|| image == &__ring3_phase3_nonblocking
-		|| image == &__ring3_registry_broker;
+	needs_domain = needs_domain || image == &__ring3_registry_broker;
 	if(needs_domain) {
 		cap_handle_t domain_handle;
 		if(capability_install(&process->capabilities, &test_domain->object,
@@ -198,11 +193,6 @@ static thread_t *create_test_process_internal(const void *image,
 	return thread;
 }
 
-static thread_t *create_test_process(const void *image, size_t image_size,
-		process_t **process_out) {
-	return create_test_process_internal(image, image_size, process_out, false,
-		NULL, false);
-}
 
 thread_t *integration_test_platform_create_guest_process_full(const void *image,
 		size_t image_size, process_t **process_out, bool install_self_caps,
@@ -350,28 +340,8 @@ bool integration_test_platform_drain_reclaim_quiescent(uint64_t baseline) {
 	return test_drain_deferred_reclaim_quiescent(baseline);
 }
 
-static int64_t do_test_ring3(const void *image, size_t image_size,
-		int64_t expected_exit) {
-	process_t *process;
-	thread_t *thread = create_test_process(image, image_size, &process);
-	if(thread_start(thread) != 0) panic("test: thread_start failed");
-	kobject_put(&thread->object);
-	int64_t status = wait_for_process_dead(process);
-	if(status != expected_exit)
-		printk("test: ring3 exit status=%ld expected=%ld reason=%u flags=%x\n",
-			status, expected_exit, process->exit_record.reason,
-			process->exit_record.flags);
-	kobject_put(&process->object);
-	if(status == -EAGAIN) return -EAGAIN;
-	return status == expected_exit ? 0 : -EINVAL;
-}
 
-int64_t integration_test_platform_run_guest(const void *image,
-		size_t image_size, int64_t expected_exit) {
-	return do_test_ring3(image, image_size, expected_exit);
-}
-
-int64_t integration_test_platform_run_supervised_smoke(const void *payload,
+process_t *integration_test_platform_start_supervised_smoke(const void *payload,
 		size_t payload_length) {
 	if(!payload || payload_length == 0
 			|| payload_length > INTEGRATION_SMOKE_PAYLOAD_MAX_SIZE)
@@ -453,15 +423,7 @@ int64_t integration_test_platform_run_supervised_smoke(const void *payload,
 	if(thread_start(thread) != 0)
 		panic("test: smoke supervisor thread_start failed");
 	kobject_put(&thread->object);
-	int64_t status = wait_for_process_dead(process);
-	if(status == 0)
-		printk("test: supervisor spawned runtime smoke verified\n");
-	else
-		printk("test: smoke supervisor exit status=%ld reason=%u flags=%x\n",
-			status, process->exit_record.reason, process->exit_record.flags);
-	kobject_put(&process->object);
-	if(status == -EAGAIN) return -EAGAIN;
-	return status == 0 ? 0 : -EINVAL;
+	return process;
 }
 
 static memory_object_t *test_map_control_page(process_t *process,
@@ -511,7 +473,8 @@ static void integration_test_inject_boundary(void) {
 }
 
 [[noreturn]] void integration_test_common_arch_run(void) {
-	integration_test_device_init();
+	if(integration_test_runtime_config()->profile_id != INTEGRATION_TEST_PROFILE_ROOT_BOOTSTRAP)
+		integration_test_device_init();
 	if(slub_create_cache(16, 0, ZONE_NORMAL, NULL, NULL) != NULL
 			|| slub_create_cache(16, 8, ZONE_MAX + 1, NULL, NULL) != NULL)
 		panic("test: SLUB accepted an invalid cache contract");

@@ -13,9 +13,9 @@ hardware sequence必须在进入实现前由独立`CONFIRMED` ABI/implementation
 
 - 首个block backend是隔离的独立次级ICH9 AHCI readonly consumer；第二个backend在Storage/VFS和native runtime MVP后使用modern
   virtio-blk readonly consumer。
-- Production artifact不包含builtin driver image。EFI只交接由外层policy绑定的sealed candidate；首验证器是丰富信任判断的唯一初始入口。
-- Kernel引导执行闭包只包含首验证器精确code、fixed launch description、root-policy description、sealed candidate views和enumerated
-  minimal capability plan。Firmware service、manager、driver、block/filesystem provider及其依赖图不在该闭包。
+- Production Kernel artifact不包含builtin driver image。EFI交接指定bundle的不可变source；Kernel只安全启动其root，不要求认证链。
+- Root及Firmware service、manager、driver、block/filesystem provider均在Kernel构建闭包之外。Kernel只消费有界root索引和必要启动上下文，
+  成员验证及依赖图由root自行处理。
 - 第一版disk layout是GPT加单个readonly FAT32 partition；production manifest验证成功后才能启动storage-backed Native Image。
 - Kernel只拥有不可绕过的process/memory/capability/IPC、device resource、DMA/IOMMU、interrupt和revoke safety mechanism；block、partition、
   filesystem、VFS、fd和service policy均在Ring 3。
@@ -27,7 +27,7 @@ hardware sequence必须在进入实现前由独立`CONFIRMED` ABI/implementation
 EFI-accessible sealed candidate set
     -> kernel handoff validation
     -> VT-d deny-all and boot-required fault readiness
-    -> first verifier and verified launch authorizations
+    -> selected root through bounded index and actual authority validation
     -> firmware/device/service managers after first-thread commit
     -> claim-bound Ring 3 AHCI driver
     -> readonly block service
@@ -41,7 +41,7 @@ EFI-accessible sealed candidate set
     -> ordinary storage-backed service/application
 ```
 
-阶段编号描述开发依赖，不改变上述runtime ordering：scheduler和首验证器首线程只在boot-required isolation foundation已ready后启动。
+阶段编号描述开发依赖，不改变上述runtime ordering：scheduler和初始root线程只在boot-required isolation foundation已ready后启动。
 
 ## 工作纪律
 
@@ -51,17 +51,16 @@ EFI-accessible sealed candidate set
 - 无法证明requester deny-all、IOTLB completion、bus-master disable、source quiesce、signature validity或resource ownership时fail closed。
 - Production/integration artifact、disk、manifest、payload、key和repository identity独立绑定，不得混称或隐式耦合。
 
-## 阶段0：首验证器与Candidate Transport
+## 阶段0：指定Root与Bundle Transport
 
-目标：建立外层认证的首验证器fixed launch、root policy、sealed candidate handoff和verified launch authorization；不把manager、driver或storage
-provider放入kernel引导执行闭包。
+目标：建立指定bundle的有界索引、不可变source交付和root安全启动；不把root、manager、driver或storage provider放入Kernel构建闭包。
 
 退出Gate：
 
-- Kernel只验证candidate extent、page ownership、immutability、首验证器identity、launch range和enumerated initial capability plan。
-- 首验证器独占envelope/member/signature/key domain/system identity/generation/dependency/configuration解释，并请求kernel签发不可扩权授权。
-- Manager只选择candidate、决定顺序并消费授权；来源路径、签名有效或manifest存在不直接授予execution/hardware authority。
-- 缺失、冲突、超限、未认证或stale generation均fail closed，不回退为任意ESP file execution或宽embedded closure。
+- Kernel验证source extent、page ownership、immutability、root映射及实际initial capability边界。
+- Root自行决定成员、signature、dependency/configuration验证与组织，不要求认证或专用launch签发链。
+- Manager经普通construction/capability机制启动成员；来源路径、签名有效或manifest存在不直接授予硬件authority。
+- 输入缺失、冲突、超限或无法证明映射/authority安全时fail closed，不回退embedded root；缺失认证本身不是拒绝条件。
 
 ## 阶段1：VT-d Deny-All Activation
 

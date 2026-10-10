@@ -11,6 +11,7 @@ from unittest import mock
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 
 from dump_decode import DumpDecodeError, decode_dump
+import common
 import prepared_input
 import production_runner
 from prepare_model import ResourceIdentity
@@ -23,6 +24,7 @@ from qmp import CommandOutcome, CommandResult, QmpError
 from tools.scaffold.tests.test_dump_decode import (
     catalog_messages_dump, diagnostic_dump, dump, production_dump,
 )
+from tools.scaffold.tests.test_root_terminal import root_terminal
 
 
 class ProductionRunnerTests(unittest.TestCase):
@@ -254,13 +256,12 @@ class ProductionRunnerTests(unittest.TestCase):
         self.assertEqual(evidence["qmp_status_command_id"], "unavailable")
 
     def test_completion_oracle_uses_typed_envelope_and_retained_ring(self) -> None:
-        ring = _validate_completion(decode_dump(production_dump()), "generic")
-        self.assertEqual(_count_text(ring, MARKERS["ready"]), 1)
-        self.assertEqual(_count_text(ring, MARKERS["lifecycle"]), 1)
+        with self.assertRaisesRegex(RuntimeError, "coverage unknown"):
+            _validate_completion(decode_dump(root_terminal()), "generic")
 
     def test_completion_oracle_rejects_wrong_profile(self) -> None:
-        with self.assertRaisesRegex(RuntimeError, "profile mismatch"):
-            _validate_completion(decode_dump(production_dump()), "device-acceptance")
+        with self.assertRaisesRegex(RuntimeError, "coverage unknown"):
+            _validate_completion(decode_dump(root_terminal()), "device-acceptance")
 
     def test_vtd_oracle_uses_capability_only_message_records(self) -> None:
         records = [
@@ -299,6 +300,595 @@ class ProductionRunnerTests(unittest.TestCase):
             _validate_com2(COM2_PAYLOAD.replace(b"uart-u4", b"uart-x4"),
                            "device-acceptance")
 
+    def test_root_bundle_fixture_selection_is_closed(self) -> None:
+        self.assertTrue(hasattr(production_runner, "prepare_root_bundle_fixture"))
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            source = root / "source.bnd"
+            source.write_bytes(b"ZEROBOOTINDEXEXP" + bytes(144))
+            self.assertIsNone(production_runner.prepare_root_bundle_fixture(
+                "missing", source, root / "fixtures"))
+            bad = production_runner.prepare_root_bundle_fixture("invalid", source, root / "fixtures")
+            self.assertEqual(bad.read_bytes()[1:], source.read_bytes()[1:])
+            self.assertNotEqual(bad.read_bytes()[0], source.read_bytes()[0])
+            oversized = production_runner.prepare_root_bundle_fixture("oversize", source, root / "fixtures")
+            self.assertEqual(oversized.stat().st_size, 512 * 1024 + 1)
+            with self.assertRaisesRegex(ValueError, "unknown root bundle fixture"):
+                production_runner.prepare_root_bundle_fixture("anything", source, root)
+
+    def test_bundle_tail_fixture_changes_only_one_opaque_byte(self) -> None:
+        import struct
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            good = production_runner.prepare_root_bundle_fixture("bundle-tail", root / "unused", root / "good")
+            bad = production_runner.prepare_root_bundle_fixture("bundle-tail-bad", root / "unused", root / "bad")
+            assert good is not None and bad is not None
+            a, b = good.read_bytes(), bad.read_bytes()
+            self.assertEqual(len(a), len(b))
+            self.assertEqual([i for i in range(len(a)) if a[i] != b[i]], [len(a) - 1])
+            self.assertEqual((root / "good/layout.elf").read_bytes(), (root / "bad/layout.elf").read_bytes())
+            payload = (root / "good/ring3.bin").read_bytes()
+            self.assertTrue(a.endswith(payload))
+            self.assertGreater(len(a), 4096)
+            self.assertEqual(struct.unpack_from("<Q", a, 24)[0], len(a))
+
+    def test_bundle_tail_launch_preserves_real_payload(self) -> None:
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            good = production_runner.prepare_root_bundle_fixture("bundle-tail-launch", root / "unused", root / "good")
+            bad = production_runner.prepare_root_bundle_fixture("bundle-tail-launch-bad", root / "unused", root / "bad")
+            assert good is not None and bad is not None
+            payload = (root / "good/ring3.bin").read_bytes()
+            self.assertEqual(payload, (root / "bad/ring3.bin").read_bytes())
+            self.assertTrue(good.read_bytes().endswith(payload))
+            self.assertTrue(bad.read_bytes().endswith(payload))
+            self.assertNotEqual((root / "good/layout.elf").read_bytes(), (root / "bad/layout.elf").read_bytes())
+            self.assertTrue((root / "good/tail_launch.o").is_file())
+
+    def test_external_supervisor_fixture_preserves_payload_and_supervisor(self) -> None:
+        import struct
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            good = production_runner.prepare_root_bundle_fixture("supervisor-launch", root / "unused", root / "good")
+            bad = production_runner.prepare_root_bundle_fixture("supervisor-launch-bad", root / "unused", root / "bad")
+            assert good is not None and bad is not None
+            tail = (root / "good/ring3.bin").read_bytes()
+            self.assertEqual(tail, (root / "bad/ring3.bin").read_bytes())
+            code_size, payload_size = struct.unpack_from("<QQ", tail)
+            self.assertEqual(len(tail), 16 + code_size + payload_size)
+            self.assertEqual(tail[16:16 + code_size], (root / "good/supervisor/supervisor.bin").read_bytes())
+            self.assertEqual(tail[16 + code_size:], (root / "good/payload.bin").read_bytes())
+            self.assertTrue(good.read_bytes().endswith(tail))
+            self.assertTrue(bad.read_bytes().endswith(tail))
+            self.assertNotEqual((root / "good/layout.elf").read_bytes(), (root / "bad/layout.elf").read_bytes())
+            domain_bad = production_runner.prepare_root_bundle_fixture("supervisor-launch-domain-bad", root / "unused", root / "domain-bad")
+            assert domain_bad is not None
+            self.assertEqual(tail, (root / "domain-bad/ring3.bin").read_bytes())
+            self.assertTrue(domain_bad.read_bytes().endswith(tail))
+            self.assertNotEqual((root / "good/layout.elf").read_bytes(), (root / "domain-bad/layout.elf").read_bytes())
+
+    def test_external_supervisor_topology_preserves_environment(self) -> None:
+        import tomllib
+        config = tomllib.loads((production_runner.common.REPO_ROOT / "scaffold.toml").read_text())
+        one = dict(config["debug"]["root-supervisor-launch"]["environment"])
+        two = dict(config["debug"]["root-supervisor-launch-smp2"]["environment"])
+        self.assertEqual(one.pop("ZERO_QEMU_SMP"), "1")
+        self.assertEqual(two.pop("ZERO_QEMU_SMP"), "2")
+        self.assertEqual(one, two)
+
+    def test_process_wait_fixtures_only_change_external_member(self) -> None:
+        import struct
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            good = production_runner.prepare_root_bundle_fixture("process-wait", root / "unused", root / "good")
+            bad = production_runner.prepare_root_bundle_fixture("process-wait-bad", root / "unused", root / "bad")
+            assert good is not None and bad is not None
+            self.assertNotEqual(good.read_bytes(), bad.read_bytes())
+            self.assertEqual(struct.unpack_from("<Q", good.read_bytes(), 32)[0],
+                             struct.unpack_from("<Q", bad.read_bytes(), 32)[0])
+
+    def test_futex_abi_fixtures_only_change_external_member(self) -> None:
+        import struct
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            good = production_runner.prepare_root_bundle_fixture("futex-abi", root / "unused", root / "good")
+            bad = production_runner.prepare_root_bundle_fixture("futex-abi-bad", root / "unused", root / "bad")
+            self.assertIsNotNone(good)
+            self.assertIsNotNone(bad)
+            assert good is not None and bad is not None
+            self.assertNotEqual(good.read_bytes(), bad.read_bytes())
+            self.assertEqual(struct.unpack_from("<Q", good.read_bytes(), 32)[0],
+                             struct.unpack_from("<Q", bad.read_bytes(), 32)[0])
+
+    def test_futex_argument_width_fixture_only_changes_external_member(self) -> None:
+        import struct
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            good = production_runner.prepare_root_bundle_fixture("futex-abi", root / "unused", root / "good")
+            bad = production_runner.prepare_root_bundle_fixture("futex-argument-width-bad", root / "unused", root / "bad")
+            assert good is not None and bad is not None
+            self.assertNotEqual(good.read_bytes(), bad.read_bytes())
+            self.assertEqual(struct.unpack_from("<Q", good.read_bytes(), 32)[0],
+                             struct.unpack_from("<Q", bad.read_bytes(), 32)[0])
+            good_elf = (root / "good/layout.elf").read_bytes()
+            bad_elf = (root / "bad/layout.elf").read_bytes()
+            self.assertEqual(len(good_elf), len(bad_elf))
+            self.assertEqual([(a, b) for a, b in zip(good_elf, bad_elf) if a != b], [(0x95, 0x94)])
+
+    def test_futex_token_rights_fixture_only_changes_external_member(self) -> None:
+        import struct
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            good = production_runner.prepare_root_bundle_fixture("futex-abi", root / "unused", root / "good")
+            bad = production_runner.prepare_root_bundle_fixture("futex-token-rights-bad", root / "unused", root / "bad")
+            assert good is not None and bad is not None
+            self.assertNotEqual(good.read_bytes(), bad.read_bytes())
+            self.assertEqual(struct.unpack_from("<Q", good.read_bytes(), 32)[0],
+                             struct.unpack_from("<Q", bad.read_bytes(), 32)[0])
+            good_elf = (root / "good/layout.elf").read_bytes()
+            bad_elf = (root / "bad/layout.elf").read_bytes()
+            self.assertEqual(len(good_elf), len(bad_elf))
+            self.assertEqual([(a, b) for a, b in zip(good_elf, bad_elf) if a != b], [(0x95, 0x94)])
+
+    def test_user_copy_fixtures_only_change_external_member(self) -> None:
+        import struct
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            good = production_runner.prepare_root_bundle_fixture("user-copy", root / "unused", root / "good")
+            bad = production_runner.prepare_root_bundle_fixture("user-copy-bad", root / "unused", root / "bad")
+            assert good is not None and bad is not None
+            self.assertNotEqual(good.read_bytes(), bad.read_bytes())
+            self.assertEqual(struct.unpack_from("<Q", good.read_bytes(), 32)[0],
+                             struct.unpack_from("<Q", bad.read_bytes(), 32)[0])
+            good_elf = (root / "good/layout.elf").read_bytes()
+            bad_elf = (root / "bad/layout.elf").read_bytes()
+            self.assertEqual(len(good_elf), len(bad_elf))
+            self.assertEqual([(a, b) for a, b in zip(good_elf, bad_elf) if a != b], [(0x95, 0x94)])
+
+    def test_thread_context_fixtures_only_change_external_member(self) -> None:
+        import struct
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            good = production_runner.prepare_root_bundle_fixture("thread-context", root / "unused", root / "good")
+            bad = production_runner.prepare_root_bundle_fixture("thread-context-bad", root / "unused", root / "bad")
+            assert good is not None and bad is not None
+            self.assertNotEqual(good.read_bytes(), bad.read_bytes())
+            self.assertEqual(struct.unpack_from("<Q", good.read_bytes(), 32)[0],
+                             struct.unpack_from("<Q", bad.read_bytes(), 32)[0])
+
+    def test_common_abi_fixtures_only_change_external_member(self) -> None:
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            good = production_runner.prepare_root_bundle_fixture("common-abi", root / "unused", root / "good")
+            bad = production_runner.prepare_root_bundle_fixture("common-abi-bad", root / "unused", root / "bad")
+            assert good is not None and bad is not None
+            self.assertNotEqual(good.read_bytes(), bad.read_bytes())
+
+    def test_unallocated_syscalls_fixture_has_single_bad_comparison(self) -> None:
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            good = production_runner.prepare_root_bundle_fixture("common-abi", root / "unused", root / "good")
+            try:
+                bad = production_runner.prepare_root_bundle_fixture("common-unallocated-bad", root / "unused", root / "bad")
+            except ValueError as error:
+                self.fail(str(error))
+            assert good is not None and bad is not None
+            good_elf = (good.parent / "layout.elf").read_bytes()
+            bad_elf = (bad.parent / "layout.elf").read_bytes()
+            self.assertEqual(len(good_elf), len(bad_elf))
+            differences = [(a, b) for a, b in zip(good_elf, bad_elf) if a != b]
+            self.assertEqual(differences, [(0x95, 0x94)])
+            smoke = (common.REPO_ROOT / "src/arch/x86_64/bin/integration/common/ring3_smoke.nasm").read_text()
+            self.assertNotIn("LOCAL_SYSCALL_", smoke)
+            self.assertNotIn("0x7fffffff", smoke)
+
+    def test_common_register_fixtures_only_change_external_member(self) -> None:
+        import struct
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            good = production_runner.prepare_root_bundle_fixture("common-abi", root / "unused", root / "good")
+            bad = production_runner.prepare_root_bundle_fixture("common-register-bad", root / "unused", root / "bad")
+            assert good is not None and bad is not None
+            self.assertNotEqual(good.read_bytes(), bad.read_bytes())
+            self.assertEqual(struct.unpack_from("<Q", good.read_bytes(), 32)[0],
+                             struct.unpack_from("<Q", bad.read_bytes(), 32)[0])
+
+    def test_waitset_timeout_fixtures_only_change_external_member(self) -> None:
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            good = production_runner.prepare_root_bundle_fixture("waitset-timeout", root / "unused", root / "good")
+            bad = production_runner.prepare_root_bundle_fixture("waitset-timeout-bad", root / "unused", root / "bad")
+            assert good is not None and bad is not None
+            self.assertNotEqual(good.read_bytes(), bad.read_bytes())
+
+    def test_waitset_abi_fixtures_only_change_external_member(self) -> None:
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            good = production_runner.prepare_root_bundle_fixture("waitset-abi", root / "unused", root / "good")
+            bad = production_runner.prepare_root_bundle_fixture("waitset-abi-bad", root / "unused", root / "bad")
+            assert good is not None and bad is not None
+            self.assertNotEqual(good.read_bytes(), bad.read_bytes())
+
+    def test_call_completion_fixtures_only_change_external_member(self) -> None:
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            with self.assertRaises(ValueError):
+                production_runner.prepare_root_bundle_fixture("unknown-call-fixture", root / "unused", root / "unknown")
+            good = production_runner.prepare_root_bundle_fixture("call-completion", root / "unused", root / "good")
+            bad = production_runner.prepare_root_bundle_fixture("call-completion-bad", root / "unused", root / "bad")
+            assert good is not None and bad is not None
+            self.assertNotEqual(good.read_bytes(), bad.read_bytes())
+
+    def test_endpoint_nonblocking_fixtures_only_change_external_member(self) -> None:
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            good = production_runner.prepare_root_bundle_fixture("endpoint-nonblocking", root / "unused", root / "good")
+            bad = production_runner.prepare_root_bundle_fixture("endpoint-nonblocking-bad", root / "unused", root / "bad")
+            assert good is not None and bad is not None
+            self.assertNotEqual(good.read_bytes(), bad.read_bytes())
+
+    def test_endpoint_wake_fixtures_only_change_external_member(self) -> None:
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            good = production_runner.prepare_root_bundle_fixture("endpoint-wake", root / "unused", root / "good")
+            bad = production_runner.prepare_root_bundle_fixture("endpoint-wake-bad", root / "unused", root / "bad")
+            assert good is not None and bad is not None
+            self.assertNotEqual(good.read_bytes(), bad.read_bytes())
+
+    def test_endpoint_cancel_fixtures_only_change_external_member(self) -> None:
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            good = production_runner.prepare_root_bundle_fixture("endpoint-wake", root / "unused", root / "good")
+            bad = production_runner.prepare_root_bundle_fixture("endpoint-wake-cancel-bad", root / "unused", root / "bad")
+            assert good is not None and bad is not None
+            self.assertNotEqual(good.read_bytes(), bad.read_bytes())
+
+    def test_endpoint_shutdown_fixtures_only_change_external_member(self) -> None:
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            good = production_runner.prepare_root_bundle_fixture("endpoint-wake", root / "unused", root / "good")
+            bad = production_runner.prepare_root_bundle_fixture("endpoint-wake-shutdown-bad", root / "unused", root / "bad")
+            assert good is not None and bad is not None
+            self.assertNotEqual(good.read_bytes(), bad.read_bytes())
+
+    def test_endpoint_owner_exit_fixtures_only_change_external_member(self) -> None:
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            good = production_runner.prepare_root_bundle_fixture("endpoint-owner-exit", root / "unused", root / "good")
+            bad = production_runner.prepare_root_bundle_fixture("endpoint-owner-exit-bad", root / "unused", root / "bad")
+            assert good is not None and bad is not None
+            self.assertNotEqual(good.read_bytes(), bad.read_bytes())
+
+    def test_endpoint_owner_fixtures_only_change_external_member(self) -> None:
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            good = production_runner.prepare_root_bundle_fixture("endpoint-owner", root / "unused", root / "good")
+            bad = production_runner.prepare_root_bundle_fixture("endpoint-owner-bad", root / "unused", root / "bad")
+            assert good is not None and bad is not None
+            self.assertNotEqual(good.read_bytes(), bad.read_bytes())
+
+    def test_endpoint_wait_fixtures_only_change_external_member(self) -> None:
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            good = production_runner.prepare_root_bundle_fixture("endpoint-wait", root / "unused", root / "good")
+            bad = production_runner.prepare_root_bundle_fixture("endpoint-wait-bad", root / "unused", root / "bad")
+            assert good is not None and bad is not None
+            self.assertNotEqual(good.read_bytes(), bad.read_bytes())
+
+    def test_process_inspect_fixtures_only_change_external_member(self) -> None:
+        import struct
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            good = production_runner.prepare_root_bundle_fixture("process-inspect", root / "unused", root / "good")
+            bad = production_runner.prepare_root_bundle_fixture("process-inspect-bad", root / "unused", root / "bad")
+            assert good is not None and bad is not None
+            self.assertNotEqual(good.read_bytes(), bad.read_bytes())
+            self.assertEqual(struct.unpack_from("<Q", good.read_bytes(), 32)[0],
+                             struct.unpack_from("<Q", bad.read_bytes(), 32)[0])
+
+    def test_process_inspect_operation_fixtures_only_change_external_member(self) -> None:
+        import struct
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            good = production_runner.prepare_root_bundle_fixture("process-inspect", root / "unused", root / "good")
+            bad = production_runner.prepare_root_bundle_fixture("process-inspect-operation-bad", root / "unused", root / "bad")
+            assert good is not None and bad is not None
+            self.assertNotEqual(good.read_bytes(), bad.read_bytes())
+            self.assertEqual(struct.unpack_from("<Q", good.read_bytes(), 32)[0],
+                             struct.unpack_from("<Q", bad.read_bytes(), 32)[0])
+
+    def test_process_inspect_cookie_fixtures_only_change_external_member(self) -> None:
+        import struct
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            good = production_runner.prepare_root_bundle_fixture("process-inspect", root / "unused", root / "good")
+            bad = production_runner.prepare_root_bundle_fixture("process-inspect-cookie-bad", root / "unused", root / "bad")
+            assert good is not None and bad is not None
+            self.assertNotEqual(good.read_bytes(), bad.read_bytes())
+            self.assertEqual(struct.unpack_from("<Q", good.read_bytes(), 32)[0],
+                             struct.unpack_from("<Q", bad.read_bytes(), 32)[0])
+
+    def test_thread_lifecycle_fixtures_only_change_external_member(self) -> None:
+        import struct
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            good = production_runner.prepare_root_bundle_fixture("thread-lifecycle", root / "unused", root / "good")
+            bad = production_runner.prepare_root_bundle_fixture("thread-lifecycle-bad", root / "unused", root / "bad")
+            assert good is not None and bad is not None
+            self.assertNotEqual(good.read_bytes(), bad.read_bytes())
+            self.assertEqual(struct.unpack_from("<Q", good.read_bytes(), 32)[0],
+                             struct.unpack_from("<Q", bad.read_bytes(), 32)[0])
+
+    def test_thread_pointer_fixture_only_changes_external_member(self) -> None:
+        import struct
+        with tempfile.TemporaryDirectory() as temporary:
+            root = Path(temporary)
+            artifacts = []
+            for kind, bad in (("thread-lifecycle", False), ("thread-lifecycle-pointer-bad", True)):
+                with mock.patch.object(production_runner.subprocess, "run", wraps=subprocess.run) as run:
+                    target = production_runner.prepare_root_bundle_fixture(kind, root / "unused", root / kind)
+                self.assertEqual(target, root / kind / "root.bnd")
+                commands = [call.args[0] for call in run.call_args_list]
+                self.assertIn(str(production_runner.common.REPO_ROOT / "user/integration/root_bundle/thread_lifecycle.c"), commands[0])
+                self.assertEqual("-DZERO_THREAD_POINTER_BAD_EXPECTATION=1" in commands[0], bad)
+                self.assertNotIn("-DZERO_THREAD_REQUEST_BAD_EXPECTATION=1", commands[0])
+                self.assertFalse(any("make" in argv or any("QEMU_" in word for word in argv)
+                                     for argv in commands))
+                assert target is not None
+                artifacts.append(target.read_bytes())
+            self.assertNotEqual(artifacts[0], artifacts[1])
+            self.assertEqual(struct.unpack_from("<Q", artifacts[0], 32)[0],
+                             struct.unpack_from("<Q", artifacts[1], 32)[0])
+
+    def test_thread_request_fixture_only_changes_external_member(self) -> None:
+        import struct
+        with tempfile.TemporaryDirectory() as temporary:
+            root = Path(temporary)
+            artifacts = []
+            for kind, bad in (("thread-lifecycle", False), ("thread-lifecycle-request-bad", True)):
+                with mock.patch.object(production_runner.subprocess, "run", wraps=subprocess.run) as run:
+                    target = production_runner.prepare_root_bundle_fixture(kind, root / "unused", root / kind)
+                self.assertEqual(target, root / kind / "root.bnd")
+                commands = [call.args[0] for call in run.call_args_list]
+                self.assertIn(str(production_runner.common.REPO_ROOT / "user/integration/root_bundle/thread_lifecycle.c"), commands[0])
+                self.assertEqual("-DZERO_THREAD_REQUEST_BAD_EXPECTATION=1" in commands[0], bad)
+                self.assertNotIn("-DZERO_THREAD_LIFECYCLE_BAD_EXPECTATION=1", commands[0])
+                self.assertFalse(any("make" in argv or any("QEMU_" in word for word in argv)
+                                     for argv in commands))
+                assert target is not None
+                artifacts.append(target.read_bytes())
+            self.assertNotEqual(artifacts[0], artifacts[1])
+            self.assertEqual(struct.unpack_from("<Q", artifacts[0], 32)[0],
+                             struct.unpack_from("<Q", artifacts[1], 32)[0])
+
+    def test_cap_quota_move_fixtures_only_change_external_member(self) -> None:
+        import struct
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            good = production_runner.prepare_root_bundle_fixture("cap-quota-move", root / "unused", root / "good")
+            bad = production_runner.prepare_root_bundle_fixture("cap-quota-move-bad", root / "unused", root / "bad")
+            assert good is not None and bad is not None
+            self.assertNotEqual(good.read_bytes(), bad.read_bytes())
+            self.assertEqual(struct.unpack_from("<Q", good.read_bytes(), 32)[0],
+                             struct.unpack_from("<Q", bad.read_bytes(), 32)[0])
+
+    def test_user_fault_fixtures_only_change_external_member(self) -> None:
+        import struct
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            good = production_runner.prepare_root_bundle_fixture("user-fault", root / "unused", root / "good")
+            bad = production_runner.prepare_root_bundle_fixture("user-fault-bad", root / "unused", root / "bad")
+            assert good is not None and bad is not None
+            self.assertNotEqual(good.read_bytes(), bad.read_bytes())
+            self.assertEqual(struct.unpack_from("<Q", good.read_bytes(), 32)[0],
+                             struct.unpack_from("<Q", bad.read_bytes(), 32)[0])
+
+    def test_process_inspect_rx_copyout_fixture_only_changes_external_member(self) -> None:
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            good = production_runner.prepare_root_bundle_fixture("process-inspect", root / "unused", root / "good")
+            bad = production_runner.prepare_root_bundle_fixture("process-inspect-rx-copyout-bad", root / "unused", root / "bad")
+            assert good is not None and bad is not None
+            self.assertNotEqual(good.read_bytes(), bad.read_bytes())
+            a = (root / "good/layout.elf").read_bytes()
+            b = (root / "bad/layout.elf").read_bytes()
+            self.assertEqual(len(a), len(b))
+            self.assertEqual([(x, y) for x, y in zip(a, b) if x != y], [(0x95, 0x94)])
+
+    def test_user_self_protect_stack_fixture_only_changes_external_member(self) -> None:
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            good = production_runner.prepare_root_bundle_fixture("user-fault", root / "unused", root / "good")
+            bad = production_runner.prepare_root_bundle_fixture("user-self-protect-stack-bad", root / "unused", root / "bad")
+            assert good is not None and bad is not None
+            self.assertNotEqual(good.read_bytes(), bad.read_bytes())
+            a = (root / "good/layout.elf").read_bytes()
+            b = (root / "bad/layout.elf").read_bytes()
+            self.assertEqual(len(a), len(b))
+            self.assertEqual([(x, y) for x, y in zip(a, b) if x != y], [(0x95, 0x94)])
+
+    def test_user_self_unmap_fixture_only_changes_external_member(self) -> None:
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            good = production_runner.prepare_root_bundle_fixture("user-fault", root / "unused", root / "good")
+            bad = production_runner.prepare_root_bundle_fixture("user-self-unmap-bad", root / "unused", root / "bad")
+            assert good is not None and bad is not None
+            self.assertNotEqual(good.read_bytes(), bad.read_bytes())
+            a = (root / "good/layout.elf").read_bytes()
+            b = (root / "bad/layout.elf").read_bytes()
+            self.assertEqual(len(a), len(b))
+            self.assertEqual([(x, y) for x, y in zip(a, b) if x != y], [(0x95, 0x94)])
+
+    def test_user_nx_stack_fixture_only_changes_external_member(self) -> None:
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            good = production_runner.prepare_root_bundle_fixture("user-fault", root / "unused", root / "good")
+            bad = production_runner.prepare_root_bundle_fixture("user-nx-stack-bad", root / "unused", root / "bad")
+            assert good is not None and bad is not None
+            self.assertNotEqual(good.read_bytes(), bad.read_bytes())
+            a = (root / "good/layout.elf").read_bytes()
+            b = (root / "bad/layout.elf").read_bytes()
+            self.assertEqual(len(a), len(b))
+            self.assertEqual([(x, y) for x, y in zip(a, b) if x != y], [(0x95, 0x94)])
+
+    def test_user_seal_protect_fixture_only_changes_external_member(self) -> None:
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            good = production_runner.prepare_root_bundle_fixture("user-fault", root / "unused", root / "good")
+            bad = production_runner.prepare_root_bundle_fixture("user-seal-protect-bad", root / "unused", root / "bad")
+            assert good is not None and bad is not None
+            self.assertNotEqual(good.read_bytes(), bad.read_bytes())
+            a = (root / "good/layout.elf").read_bytes()
+            b = (root / "bad/layout.elf").read_bytes()
+            self.assertEqual(len(a), len(b))
+            self.assertEqual([(x, y) for x, y in zip(a, b) if x != y], [(0x95, 0x94)])
+
+    def test_user_sealed_write_fixture_only_changes_external_member(self) -> None:
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            good = production_runner.prepare_root_bundle_fixture("user-fault", root / "unused", root / "good")
+            bad = production_runner.prepare_root_bundle_fixture("user-sealed-write-bad", root / "unused", root / "bad")
+            assert good is not None and bad is not None
+            self.assertNotEqual(good.read_bytes(), bad.read_bytes())
+            a = (root / "good/layout.elf").read_bytes()
+            b = (root / "bad/layout.elf").read_bytes()
+            self.assertEqual(len(a), len(b))
+            self.assertEqual([(x, y) for x, y in zip(a, b) if x != y], [(0x95, 0x94)])
+
+    def test_process_inspect_copyout_fixture_only_changes_external_member(self) -> None:
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            good = production_runner.prepare_root_bundle_fixture("process-inspect", root / "unused", root / "good")
+            bad = production_runner.prepare_root_bundle_fixture("process-inspect-copyout-bad", root / "unused", root / "bad")
+            assert good is not None and bad is not None
+            self.assertNotEqual(good.read_bytes(), bad.read_bytes())
+
+    def test_cap_quota_target_fixture_only_changes_external_member(self) -> None:
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            good = production_runner.prepare_root_bundle_fixture("cap-quota-move", root / "unused", root / "good")
+            bad = production_runner.prepare_root_bundle_fixture("cap-quota-target-bad", root / "unused", root / "bad")
+            assert good is not None and bad is not None
+            a = (root / "good/layout.elf").read_bytes()
+            b = (root / "bad/layout.elf").read_bytes()
+            self.assertEqual(len(a), len(b))
+            self.assertEqual([(x, y) for x, y in zip(a, b) if x != y], [(0x75, 0x74)])
+            self.assertNotEqual(good.read_bytes(), bad.read_bytes())
+
+    def test_cap_quota_close_fixture_only_changes_external_member(self) -> None:
+        import struct
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            good = production_runner.prepare_root_bundle_fixture("cap-quota-move", root / "unused", root / "good")
+            bad = production_runner.prepare_root_bundle_fixture("cap-quota-move-close-bad", root / "unused", root / "bad")
+            assert good is not None and bad is not None
+            self.assertNotEqual(good.read_bytes(), bad.read_bytes())
+            self.assertEqual(struct.unpack_from("<Q", good.read_bytes(), 32)[0],
+                             struct.unpack_from("<Q", bad.read_bytes(), 32)[0])
+
+    def test_cap_transfer_use_fixture_only_changes_external_member(self) -> None:
+        import struct
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            good = production_runner.prepare_root_bundle_fixture("cap-transfer", root / "unused", root / "good")
+            bad = production_runner.prepare_root_bundle_fixture("cap-transfer-use-bad", root / "unused", root / "bad")
+            assert good is not None and bad is not None
+            self.assertNotEqual(good.read_bytes(), bad.read_bytes())
+            self.assertEqual(struct.unpack_from("<Q", good.read_bytes(), 32)[0],
+                             struct.unpack_from("<Q", bad.read_bytes(), 32)[0])
+
+    def test_cap_transfer_content_fixture_only_changes_external_member(self) -> None:
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            good = production_runner.prepare_root_bundle_fixture("cap-transfer", root / "unused", root / "good")
+            bad = production_runner.prepare_root_bundle_fixture("cap-transfer-content-bad", root / "unused", root / "bad")
+            assert good is not None and bad is not None
+            a = (root / "good/layout.elf").read_bytes()
+            b = (root / "bad/layout.elf").read_bytes()
+            self.assertEqual(len(a), len(b))
+            self.assertEqual([(x, y) for x, y in zip(a, b) if x != y], [(0x75, 0x74)])
+            self.assertNotEqual(good.read_bytes(), bad.read_bytes())
+
+    def test_cap_transfer_fixtures_only_change_external_member(self) -> None:
+        import struct
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            good = production_runner.prepare_root_bundle_fixture("cap-transfer", root / "unused", root / "good")
+            bad = production_runner.prepare_root_bundle_fixture("cap-transfer-bad", root / "unused", root / "bad")
+            assert good is not None and bad is not None
+            self.assertNotEqual(good.read_bytes(), bad.read_bytes())
+            self.assertEqual(struct.unpack_from("<Q", good.read_bytes(), 32)[0],
+                             struct.unpack_from("<Q", bad.read_bytes(), 32)[0])
+
+    def test_memory_object_fixtures_only_change_external_member(self) -> None:
+        import struct
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            good = production_runner.prepare_root_bundle_fixture("memory-object", root / "unused", root / "good")
+            bad = production_runner.prepare_root_bundle_fixture("memory-object-bad", root / "unused", root / "bad")
+            assert good is not None and bad is not None
+            self.assertNotEqual(good.read_bytes(), bad.read_bytes())
+            self.assertEqual(struct.unpack_from("<Q", good.read_bytes(), 32)[0],
+                             struct.unpack_from("<Q", bad.read_bytes(), 32)[0])
+
+    def test_memory_validation_fixture_only_changes_external_member(self) -> None:
+        import struct
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            good = production_runner.prepare_root_bundle_fixture("memory-object", root / "unused", root / "good")
+            bad = production_runner.prepare_root_bundle_fixture("memory-object-validation-bad", root / "unused", root / "bad")
+            assert good is not None and bad is not None
+            self.assertNotEqual(good.read_bytes(), bad.read_bytes())
+            self.assertEqual(struct.unpack_from("<Q", good.read_bytes(), 32)[0],
+                             struct.unpack_from("<Q", bad.read_bytes(), 32)[0])
+
+    def test_root_layout_fixtures_have_distinct_verified_va(self) -> None:
+        import struct
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            for kind, entry, data in (("layout", 0x1000000, 0x1800000),
+                                      ("layout-alternate", 0x2400000, 0x2800000)):
+                artifact = production_runner.prepare_root_bundle_fixture(kind, root / "unused", root / kind)
+                self.assertIsNotNone(artifact)
+                wire = artifact.read_bytes()
+                self.assertEqual(struct.unpack_from("<Q", wire, 32)[0], entry)
+                self.assertEqual(struct.unpack_from("<Q", wire, 136)[0], data)
+                self.assertEqual(struct.unpack_from("<Q", wire, 24)[0], len(wire))
+
+    def test_root_layout_verdict_after_decode_does_not_use_ring_markers(self) -> None:
+        completion = decode_dump(root_terminal())
+        self.assertIn("root-layout", production_runner.EXPECTED_OUTCOMES)
+        with self.assertRaisesRegex(RuntimeError, "coverage unknown"):
+            production_runner._validate_root_layout_completion(completion, "generic")
+        with self.assertRaisesRegex(RuntimeError, "terminal failure"):
+            production_runner._validate_root_layout_completion(decode_dump(dump()), "generic")
+        with self.assertRaisesRegex(RuntimeError, "coverage unknown"):
+            production_runner._validate_root_layout_completion(completion, "device-acceptance")
+
+    def test_root_layout_raw_decode_still_requires_readable_ring(self) -> None:
+        import re
+        raw = re.sub(rb"zero\.dump\.ring\.v1 begin[^\n]*\n.*?zero\.dump\.ring\.v1 end[^\n]*\n?",
+                     b"", production_dump(), flags=re.S)
+        self.assertNotEqual(raw, production_dump())
+        with self.assertRaises(DumpDecodeError):
+            decode_dump(raw)
+
+    def test_isolation_reject_is_exact_and_distinct_from_root_exit(self) -> None:
+        rejection = decode_dump(dump().replace(
+            b"kernel: example", b"panic: production init: stage=source-isolation errno=-95"))
+        try:
+            _validate_failure_dump(rejection, "isolation-reject")
+        except RuntimeError as error:
+            self.fail(f"exact bootstrap isolation rejection must be accepted: {error}")
+        for record in (b"panic: production init: stage=source-isolation errno=-9",
+                       b"panic: production init: stage=source-isolation errno=-950",
+                       b"panic: production init: stage=other errno=-95"):
+            with self.subTest(record=record), self.assertRaises(RuntimeError):
+                _validate_failure_dump(decode_dump(dump().replace(b"kernel: example", record)),
+                                       "isolation-reject")
+        with self.assertRaises(RuntimeError):
+            _validate_failure_dump(decode_dump(root_terminal()), "isolation-reject")
+
     def test_failure_oracle_identifies_organic_fatal_type(self) -> None:
         init_failure = decode_dump(dump().replace(
             b"kernel: example",
@@ -314,7 +904,7 @@ class ProductionRunnerTests(unittest.TestCase):
         # panic-text assertions are declared in toml conditions
         _validate_failure_dump(kernel_failure, "init-fail")
         with self.assertRaisesRegex(RuntimeError, "expected fatal/panic"):
-            _validate_failure_dump(decode_dump(production_dump()), "init-fail")
+            _validate_failure_dump(decode_dump(root_terminal()), "init-fail")
         with self.assertRaisesRegex(RuntimeError, "unsupported production failure"):
             _validate_failure_dump(kernel_failure, "completion")
 
@@ -327,11 +917,11 @@ class ProductionRunnerTests(unittest.TestCase):
             _validate_diagnostic_dump(decode_dump(dump()))
 
     def test_diagnostic_oracle_rejects_completion_evidence(self) -> None:
-        with self.assertRaisesRegex(RuntimeError, "observed completion/production-acceptance"):
-            _validate_diagnostic_dump(decode_dump(production_dump()))
+        with self.assertRaisesRegex(RuntimeError, "observed termination/root-main-thread-exit"):
+            _validate_diagnostic_dump(decode_dump(root_terminal()))
         completion_like = decode_dump(diagnostic_dump())
         completion_like["sections"] = completion_like["sections"] + [{
-            "schema": "zero.dump.production.v1", "fields": {"profile": "generic"},
+            "schema": "zero.dump.root-terminal.experimental", "fields": {},
         }]
         with self.assertRaisesRegex(RuntimeError, "completion evidence"):
             _validate_diagnostic_dump(completion_like)
@@ -344,7 +934,7 @@ class ProductionRunnerTests(unittest.TestCase):
         with self.assertRaisesRegex(DumpDecodeError, "origin=unknown"):
             decode_dump(snapshot)
         with self.assertRaisesRegex(RuntimeError, "diagnostic/nmi-snapshot"):
-            _validate_diagnostic_dump(decode_dump(production_dump()))
+            _validate_diagnostic_dump(decode_dump(root_terminal()))
 
 
 if __name__ == "__main__":

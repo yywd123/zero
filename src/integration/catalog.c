@@ -18,6 +18,7 @@ extern const integration_test_suite_t integration_test_registry_suite;
 extern const integration_test_suite_t integration_test_device_suite;
 extern const integration_test_suite_t integration_test_waitset_suite;
 extern const integration_test_suite_t integration_test_call_completion_suite;
+extern const integration_test_suite_t integration_test_root_bootstrap_suite;
 
 __maybe_unused static const integration_test_suite_t *const active_suites[] = {
 	&integration_test_common_suite,
@@ -35,15 +36,18 @@ __maybe_unused static const integration_test_suite_t *const active_suites[] = {
 };
 
 __maybe_unused static const char *const active_order[] = {
-	"smoke", "thread_context", "process_wait", "common_abi",
+	"thread_control_reclaim", "debug_write_reclaim",
+	"ownership_reclaim", "supervisor_child_fault_reclaim",
+	"syscall_frame_reclaim",
 	"process_wait_dead_terminate", "process_wait_revoke_terminate",
-	"phase4_registry", "phase4_faults", "copy_to_user",
-	"phase3_nonblocking", "futex_abi", "futex_fifo_count",
+	"phase4_registry", "phase4_faults", "copyout_reclaim",
+	"futex_fifo_count",
 	"futex_unmap_remap", "futex_as_isolation", "futex_death_cleanup",
 	"endpoint_blocking", "endpoint_owner_exit",
 	"active_epoch1_com2_irq_revoke", "active_epoch1_owner_death",
-	"lifetime_debt_finalizer", "kernel_half_fault", "sealed_write",
-	"nx_stack_exec", "self_unmap_return", "self_stack_return", "ud", "gp",
+	"lifetime_debt_finalizer", "fault_dead_reclaim", "sealed_fault_reclaim",
+	"nx_fault_reclaim", "self_unmap_reclaim", "self_stack_reclaim",
+	"ud_fault_reclaim", "gp_fault_reclaim",
 	"multithread", "remote_stop", "thread_reap_resident", "remote_tlb",
 	"cooperative_tlb", "capability_probe", "mapped_cap_exit",
 	"remote_map_gate", "protect_rollback", "memory_op_gate",
@@ -111,6 +115,14 @@ static const integration_test_profile_t waitset_profile = {
 	.suites = waitset_suites,
 	.suite_count = sizeof(waitset_suites) / sizeof(waitset_suites[0]),
 };
+static const integration_test_suite_t *const root_bootstrap_suites[] = {
+	&integration_test_root_bootstrap_suite,
+};
+static const integration_test_profile_t root_bootstrap_profile = {
+	.name = "root-bootstrap-only", .suites = root_bootstrap_suites,
+	.suite_count = sizeof(root_bootstrap_suites) / sizeof(root_bootstrap_suites[0]),
+};
+
 static const integration_test_profile_t call_completion_profile = {
 	.name = "phase6-call-completion",
 	.suites = call_completion_suites,
@@ -122,6 +134,8 @@ const integration_test_profile_t *integration_test_catalog_selected_profile(void
 		integration_test_runtime_config();
 	if(!config) return NULL;
 	switch(config->profile_id) {
+		case INTEGRATION_TEST_PROFILE_ROOT_BOOTSTRAP:
+			return &root_bootstrap_profile;
 		case INTEGRATION_TEST_PROFILE_ACTIVE:
 			return &active_profile;
 		case INTEGRATION_TEST_PROFILE_ACTIVE_DEVICE:

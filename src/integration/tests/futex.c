@@ -12,22 +12,11 @@
 #include <kernel/panic.h>
 #include <utils/memutils.h>
 
-incbin_extern(ring3_futex_abi);
+
 incbin_extern(ring3_futex_wait);
 incbin_extern(ring3_futex_result);
 incbin_extern(ring3_futex_remap);
 
-static int64_t test_futex_abi(void) {
-	process_t *process;
-	thread_t *thread = integration_test_platform_create_guest_process(
-		&__ring3_futex_abi, incbin_sizeof(ring3_futex_abi), &process);
-	if(thread_start(thread) != 0) panic("test: futex ABI start failed");
-	kobject_put(&thread->object);
-	int64_t status = integration_test_platform_wait_process_death(process);
-	kobject_put(&process->object);
-	if(status != 0) printk("test: futex ABI ring3 status=%ld\n", status);
-	return status == 0 ? 0 : -EINVAL;
-}
 
 static void wait_for_futex_count(process_t *process, uint32_t count) {
 	uint64_t deadline = clocksource_ns() + INTEGRATION_TEST_WATCHDOG_TIMEOUT;
@@ -223,7 +212,7 @@ static int64_t test_futex_death_cleanup(void) {
 }
 
 static const integration_test_case_t tests[] = {
-	{ "futex_abi", test_futex_abi, 1 },
+
 	{ "futex_fifo_count", test_futex_fifo_count, 2 },
 	{ "futex_unmap_remap", test_futex_unmap_remap, 2 },
 	{ "futex_as_isolation", test_futex_address_space_isolation, 2 },

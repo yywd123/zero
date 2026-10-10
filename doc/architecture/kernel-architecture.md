@@ -44,8 +44,8 @@ Kernel可以提供完成上述安全机制所需的窄接口和有界事实，�
 
 - **Kernel强制执行TCB**：一旦被攻破即可绕过CPU、内存、capability、中断、DMA/IOMMU或硬件所有权隔离的
   特权代码与强制执行状态。
-- **Boot-established受信userspace**：由启动链建立的root policy、首验证器以及获得明确委托的早期组件。
-  它们可以认证系统输入、解释policy并分配初始authority，但仍受Kernel机制约束。
+- **Boot-established root与受委托userspace**：由指定bundle启动的root及获得明确委托的组件。
+  它们可以自行验证系统输入、解释policy和委托authority；Kernel不保证其善意，且它们仍受Kernel机制约束。
 - **普通隔离userspace**：driver、service、manager、应用及其他只持有显式capability的组件。组件之间默认互不信任，
   其失效不得绕过Kernel隔离。
 - **外部输入与外部主体**：firmware资料、设备输入、持久介质、网络对端、包内容、manifest及其他尚未由相应
@@ -719,80 +719,39 @@ Cannot prove means do not reuse。无法证明完整安全后置条件时，Kern
 全局串行时，才重评本模型。一般性能便利、兼容格式、减少失效操作或已有driver行为都不足以用单一ack、reference或timeout替代
 完整安全证明。
 
-### 7. 启动信任链与引导闭包
+### 7. Root启动与系统交接
 状态：`CONFIRMED`
-上次语义基线：`b5ced33bca8e`
+上次语义基线：`3d48df6`
 
-#### 信任边界
-Secure Boot、firmware measurement、平台密钥、硬件measurement和介质认证只建立外部来源、完整性或平台状态事实。
-这些事实不能直接铸造Zero capability、选择Zero policy、授予hardware authority或证明某个userspace component可执行。
-Kernel是Zero authority的强制发行者。外部认证事实只能作为建立boot root policy domain和受限启动关系的输入；Kernel仍须独立
-验证identity、target、scope、rights、resource、lifetime和委托边界。签名有效、由firmware加载或位于可信介质都不产生ambient authority。
-
-每个boot instance只能建立一个root policy domain。Root policy domain是该boot内所有Zero authority委托的唯一根；首验证器、
-loader、supervisor、manager、driver和service只能获得从该根单调衰减的显式authority，不能形成平行root或自行扩权。
-
-Root policy domain默认boot-scoped。不同boot中的同名component、相同path、相同hash或相同外部measurement不自动表示同一Zero
-identity，也不能恢复旧capability、session、effect或operation。
+#### Authority边界
+Kernel是Zero authority的强制发行者。每次boot只能建立一个初始authority根；root及其委托的loader、supervisor、manager、
+driver和service只能使用从该根显式授予并单调衰减的authority，不能自行铸造capability或建立平行root。
+签名、路径、PID、名称、bundle membership和firmware加载均不产生ambient authority。
+不同boot中的同名component、相同path或hash不恢复旧capability、session、effect或operation。
 
 #### Kernel启动职责
-Kernel只验证建立不可绕过隔离与首个可信userspace execution所必需的small、typed、bounded启动事实。这些事实必须具有明确issuer、
-boot incarnation、identity、范围、owner、容量和fail-closed语义，且验证工作不由外部输入驱动为无界解析。
+Kernel运行启动者指定bundle中的root，不要求强制认证链、固定首验证器或后续verified launch authorization。
+Kernel只解析建立root执行所必需的small、typed、bounded启动描述，并独立验证source、ownership、immutability、范围、
+保护、entry、初始上下文、资源预算和CPU/memory/hardware隔离前置条件。其余bundle字节交给root解释。
+Rich package policy、成员格式、签名与密钥policy、依赖、driver选择、服务组合、更新与恢复策略均属于userspace。
+Root可以自行承担验证职责，也可以不验证；Kernel不保证所选系统善意或可用。
 
-Kernel可以验证启动输入的不可变性、内存所有权、可执行范围、target identity、mode binding、初始authority上限及启动前必须成立的
-CPU、memory和hardware isolation。它不得解释完整package policy、依赖图、driver选择、service组合、更新策略或恢复策略。
+#### 启动交接与失败
+首次可运行状态提交前必须建立实际boot/process/thread identity、全部安全映射和完整有界初始authority。
+校验失败不得发布可运行thread或对其他执行主体可用的partial authority/effect；失败须回滚未提交状态或全局fail-stop。
+不得回退embedded root、猜测启动事实、创建第二authority根或把未知提交结果当作未提交重试。
+启动交接不证明driver已绑定、service已ready或业务成功。后续创建与启动复用public Kernel ABI及其普通安全机制。
 
-Rich policy、package format、签名与密钥policy、dependency resolution、image loading、component selection和service orchestration由
-受信userspace首验证器及其后继组件解释。把这些职责留在userspace不降低Kernel对最终authority、mapping和effect的独立验证义务。
-
-#### 首验证器
-首验证器必须由已经可信的外层不可歧义地固定其typed identity及执行边界。被验证的candidate、candidate内部内容、普通路径、
-component name、PID或`init`名称都不能选择验证自己的首验证器。
-
-首验证器可以由可信boot closure直接携带，或由外层认证事实精确绑定后作为独立component交付。无论来源如何，Kernel必须在其
-首次执行前验证实际sealed executable与外层固定identity一致，且不存在额外可执行内容或未经授权入口。
-
-若首验证器identity、执行范围、初始上下文或最小authority无法无歧义验证，Kernel不得尝试从同一未可信candidate中寻找替代者，
-也不得退回普通component、恢复component或内建rich parser；该boot保持未启动或进入明确fail-closed终态。
-
-#### Sealed candidate
-启动candidate只是opaque、sealed、bounded input。它可以被首验证器读取和验证，但本身不是authority、component identity、
-执行许可、resource claim或service publication。
-
-Kernel只保证candidate的边界、immutability、ownership和与当前boot source的typed binding，不解释其完整内容。Candidate不能携带
-可直接安装的capability、任意rights、裸hardware selector或可由内容自行扩大的启动特权。
-
-验证成功也只允许有权主体请求建立后续execution。Kernel仍须验证target process、executable identity、mapping、least-authority
-handoff、resource limits和全部effect commit gate；userspace verdict不能替代Kernel authority validation。
-
-#### Atomic least-authority handoff
-首个目标开始执行前，Kernel必须原子完成least-authority handoff：固定boot/root policy instance和target process/thread identity，
-验证全部初始mapping与执行范围，安装完整且最小的authority集合，并建立失败结果与安全settlement所需的有界容量。
-
-Handoff只能全成功或完全不提交。提交前失败不得留下可运行thread、部分capability、额外executable mapping、半建立effect或第二root
-policy domain。提交后故障按普通process death、authority cutover和effect settlement处理，不能回滚成“从未启动”后再次创建平行root。
-
-首个target只获得完成自身验证职责、构造受限后继component及访问sealed input所必需的authority。缺失必要authority时稳定失败；
-不得退回self-root、PID privilege、path privilege、`init` privilege或隐藏Kernel service作为补偿。
-
-启动交接只证明精确target已经在完整least-authority边界内开始执行，不证明driver已绑定、service已发布、system已ready或policy
-workflow已完成。这些userspace事实由各自canonical owner后续发布。
-
-#### Mode binding
-Production、debug、test、integration和recovery mode必须由可信外层及root policy domain认证并绑定到当前boot与launch authority。
-普通component、candidate内容、运行时flag、环境值或名称不能自行改变mode或获得另一mode的authority。
-
-不同mode可以选择不同userspace policy、component集合和有界authority计划，但都不能关闭capability validation、NX/W^X、address-space
-isolation、CPU ownership、IOMMU/DMA safety、effect settlement或其他基础Kernel隔离。Debug和test mode也不产生通用安全旁路。
-
-Mode不匹配、来源不可信或authority超出该mode允许范围时必须拒绝launch。Kernel不在失败时自动降级到权限更宽、验证更少或隔离
-更弱的mode。
+#### 配置与隔离
+Production、test、debug或recovery用途不要求外层认证，也不能关闭capability validation、NX/W^X、address-space isolation、
+CPU ownership、IOMMU/DMA safety和effect settlement。Kernel可识别的权限或诊断配置必须有明确来源与边界，
+不能从bundle自述、名称或运行时flag取得额外特权。
 
 #### Cross-boot rollback protection
 跨boot rollback protection必须由位于易失启动component故障域之外的durable canonical owner证明。该owner必须能够区分boot lineage、
 拒绝旧state回退，并在并发、掉电和恢复后维持唯一有效的安全下限。
 
-没有durable owner时，Kernel只能建立新的boot-scoped root policy domain，不能声称prior-boot software generation、authority或security
+没有durable owner时，Kernel只能建立新的boot-scoped authority根，不能声称prior-boot software generation、authority或security
 state具有连续性。随机freshness、相同measurement、signed candidate或本地counter都不能替代durable rollback证明。
 
 Durable continuity无法验证时，依赖旧安全下限的launch必须拒绝或进入明确fail-closed状态；不能先启动后补写持久事实，也不能由
@@ -805,28 +764,24 @@ Recovery、restart、replacement和跨Kernel handoff不得透明继承旧capabil
 旧effect只有在原canonical owner完成containment、settlement和resource disposition后，其资源才能供新实例使用。Measurement log、
 crash record、Catalog、Registry或supervisor state只能作为evidence，不能把旧authority重定向到replacement。
 
-Kernel在owner failure时只关闭显式绑定入口、撤销相应authority并推进effect安全结算。选择替代component、旧版本、repair、degraded
-service或system stop属于仍有权的userspace root policy或外部平台；Kernel不得启动未经验证的fallback以恢复availability。
+Kernel在普通owner failure时只关闭显式绑定入口、撤销相应authority并推进effect安全结算。选择替代component、旧版本、repair或
+degraded service属于仍有权的userspace或外部平台。Root main thread终止时执行KARCH-012规定的全局终态，不尝试fallback。
 
 #### KARCH-012边界
-KARCH-012拥有统一Root Bundle、production/test共同transport、mode-bound verified launch和Kernel closure的精确高层契约。
-本节只固定启动信任、Zero authority发行和least-authority handoff不变量，不复制Root Bundle成员、launch内容或closure协议。
-
-共同transport不表示共同authority。Kernel不解析test role，不提供test-only launch入口，也不允许userspace component内容选择或改变
-Kernel production closure。所有mode经同一受认证、typed且mode-bound的launch边界进入userspace。
+KARCH-012拥有统一Root Bundle、production/test共同transport、root启动与终结、Kernel closure的精确高层契约。
+本节只固定Zero authority发行和启动安全不变量，不复制bundle、启动描述或closure协议。
+共同transport不表示共同authority；Kernel不解析test role，不提供test-only launch入口，也不允许外部component反向改变Kernel closure。
 
 #### Failure与容量
-启动输入、首验证器、root policy domain、target identity、mapping、initial authority、result和settlement必须在提交前满足有界容量。
-任一identity、范围、ownership、mode、isolation prerequisite或容量无法证明时，不建立root authority，也不执行首个target。
-
-启动失败不得扩大解析范围、信任candidate自述、选择未认证替代component、放宽基础隔离或创建第二root。安全但不可用是允许结果；
+启动输入、authority根、target identity、mapping、initial authority、result和settlement必须在提交前满足有界容量。
+任一必要identity、范围、ownership、isolation prerequisite或容量无法证明时，不执行root。
+启动失败不得扩大解析范围、把输入自述当安全证明、寻找替代root、放宽基础隔离或创建第二root。安全但不可用是允许结果；
 无法证明安全时继续启动不是允许的恢复方式。
 
 #### 重评条件
-只有新平台无法在不扩大Kernel rich parser的前提下固定首验证器，必要启动前安全事实无法用small typed bounded输入表达，真实跨boot
-security continuity无法由durable owner建立，或新的执行环境无法实现atomic least-authority handoff时，才重评本模型。
-
-多个独立root policy domain、跨Kernel authority继承、启动前必须使用复杂userspace不可用服务，或新的外部attestation模型也需要重评。
+只有必要启动前安全事实无法用small typed bounded输入表达、真实跨boot security continuity无法由durable owner建立，
+或新的执行环境无法实现完整安全启动交接时，才重评本模型。
+多个独立authority根、跨Kernel authority继承或新的外部attestation需求也需要重评；当前不要求认证或跨boot连续性。
 一般启动速度、包格式便利、减少userspace步骤、兼容旧`init`行为或已有bootloader能力都不足以扩大Kernel启动职责。
 
 ### 8. 固件、设备、中断与驱动
@@ -1084,7 +1039,7 @@ Evidence retention不得延长已撤销authority、保持target存活、阻止�
 
 #### Debug authority与隔离
 
-Debug root只能由KARCH-007定义的boot trust建立，并受启动时认证的最大权限边界约束。
+Debug root只能由KARCH-007定义的启动authority建立，并受启动时来源明确、权限有界的最大权限边界约束；不要求外部认证链。
 运行中的日志内容、故障状态、进程名称、外部动作或已有debug evidence都不能临时创建debug root。
 Userspace debug manager决定caller准入、target选择、debug policy和rights attenuation；这些policy不进入Kernel。
 

@@ -147,14 +147,14 @@ def _integration_layout(context: CheckContext) -> CheckResult:
     present = {path.name for path in integration.iterdir() if path.is_file()}
     missing = sorted(required - present)
     extra = sorted(present - required)
-    makefile = (root / "Makefile").read_text()
+    makefile = (root / "mk/kernel.mk").read_text()
     errors = list(misplaced)
     if missing or extra:
         errors.append(f"adapter mismatch missing={missing} extra={extra}")
     if "src/arch/$(ARCH)/integration" not in makefile:
         errors.append("Makefile does not own arch integration directory")
-    if '! -path "src/integration/user/*"' not in makefile:
-        errors.append("userspace guests are not isolated from kernel sources")
+    if (root / "src/service").exists() or (root / "src/integration/user").exists():
+        errors.append("userspace sources live under src/: guests must be isolated from kernel sources")
     if "src/arch/$(ARCH)/kernel/integration_test" in makefile:
         errors.append("obsolete architecture kernel paths remain")
     for path in root.glob("src/integration/**/*.c"):
@@ -169,7 +169,7 @@ def _integration_vector_budget(context: CheckContext) -> CheckResult:
     try:
         header = (root / "include/kernel/external_vector.h").read_text()
         device = (root / "src/integration/tests/device.c").read_text()
-        makefile = (root / "Makefile").read_text()
+        makefile = (root / "mk/kernel.mk").read_text()
         scaffold = tomllib.loads((root / "scaffold.toml").read_text())
         first = int(re.search(r"^#define EXTERNAL_VECTOR_DYNAMIC_FIRST UINT8_C\((0x[0-9a-fA-F]+)\)$", header, re.M).group(1), 16)
         last = int(re.search(r"^#define EXTERNAL_VECTOR_DYNAMIC_LAST UINT8_C\((0x[0-9a-fA-F]+)\)$", header, re.M).group(1), 16)
@@ -301,7 +301,7 @@ def _efi_relocator_source(context: CheckContext) -> CheckResult:
         relocation = (root / "src/arch/x86_64/boot/relocation.c").read_text()
         provider = (root / "src/arch/x86_64/boot/efi/environment.c").read_text()
         linker = (root / "src/arch/x86_64/linker.ld").read_text()
-        makefile = (root / "Makefile").read_text()
+        makefile = (root / "mk/kernel.mk").read_text()
     except OSError as error:
         return CheckResult("check-efi-relocator-source", "ERROR", {}, str(error))
     errors = [f"missing bounded symbol {symbol}" for symbol in ("__dynamic_end", "__image_link_end")
@@ -632,7 +632,7 @@ def _ap_fatal_entry(context: CheckContext) -> CheckResult:
         "fatal_capture": root / "src/arch/x86_64/kernel/fatal_capture.c",
         "boot_nonce": root / "src/arch/x86_64/kernel/boot_nonce.c",
         "panic": root / "src/kernel/debug/panic.c", "log": root / "src/kernel/debug/log.c",
-        "serial": root / "src/arch/x86_64/drv/early_serial.c", "makefile": root / "Makefile",
+        "serial": root / "src/arch/x86_64/drv/early_serial.c", "makefile": root / "mk/kernel.mk",
         "diagnostic": root / "src/kernel/debug/diagnostic_record.c",
         "diagnostic_header": root / "include/kernel/diagnostic_record.h",
         "messages": root / "src/kernel/debug/formatted_message_record.c",
@@ -723,7 +723,7 @@ def _ap_fatal_entry(context: CheckContext) -> CheckResult:
                   if schema not in text["terminal_dump"])
     terminal_header = text["terminal_dump_header"]
     required_terminal_kinds = (
-        "X86_TERMINAL_DUMP_COMPLETION_PRODUCTION_ACCEPTANCE",
+        "X86_TERMINAL_DUMP_ROOT_MAIN_EXIT",
         "X86_TERMINAL_DUMP_FATAL_PANIC",
         "X86_TERMINAL_DUMP_FATAL_KERNEL_EXCEPTION",
         "X86_TERMINAL_DUMP_FATAL_IST",
@@ -738,7 +738,7 @@ def _ap_fatal_entry(context: CheckContext) -> CheckResult:
         if kind not in integration_kinds:
             errors.append(f"integration-only terminal kind is not build-bounded: {kind}")
     terminal_classifications = (
-        '.reason = "production-acceptance",\n\t\t\t\t.trigger = "guest"',
+        '.kind = "termination", .reason = "root-main-thread-exit"',
         '.kind = "fatal", .reason = "panic", .trigger = "guest"',
         '.reason = "kernel-exception",\n\t\t\t\t.trigger = "guest"',
         '.kind = "fatal", .reason = "ist", .trigger = "guest"',
@@ -785,8 +785,8 @@ def _ap_fatal_entry(context: CheckContext) -> CheckResult:
         errors.append("strict per-CPU decoder is not registered")
     if '"zero.dump.boot.v1": decode_boot' not in text["dump_schemas"]:
         errors.append("strict boot nonce decoder is not registered")
-    if '"zero.dump.production.v1": decode_production' not in text["dump_schemas"]:
-        errors.append("strict production completion decoder is not registered")
+    if '"zero.dump.root-terminal.experimental": decode_root_terminal' not in text["dump_schemas"]:
+        errors.append("strict root terminal decoder is not registered")
     errors.extend(f"boot nonce contract missing {token}" for token in
                   ("BOOT_NONCE_ATTEMPTS_PER_WORD 16", "rdseed", "rdrand",
                    "BOOT_NONCE_COMMITTED_AVAILABLE", "__ATOMIC_RELEASE")
@@ -939,8 +939,11 @@ def _production_includes(context: CheckContext) -> CheckResult:
     def integration_owned(path: Path) -> bool:
         relative = path.relative_to(root)
         parts = relative.parts
-        return relative.is_relative_to(Path("include/integration")) or relative.is_relative_to(Path("src/integration")) or (
-            len(parts) >= 4 and parts[0] == "src" and parts[1] == "arch" and parts[3] == "integration")
+        return (relative.is_relative_to(Path("include/integration"))
+                or relative.is_relative_to(Path("src/integration"))
+                or relative.is_relative_to(Path("user/integration"))
+                or (len(parts) >= 4 and parts[0] == "src" and parts[1] == "arch"
+                    and parts[3] == "integration"))
     for base in source_roots:
         if not base.exists():
             continue
@@ -1904,7 +1907,7 @@ def _test_manifest_source(context: CheckContext) -> CheckResult:
     root = context.root
     files = {
         "header": root / "include/integration/manifest.h", "efi": root / "src/arch/x86_64/boot/efi/environment.c",
-        "makefile": root / "Makefile", "runner": root / "tools/scaffold/integration_runner.py",
+        "makefile": root / "mk/kernel.mk", "runner": root / "tools/scaffold/integration_runner.py",
         "image": root / "tools/scaffold/image.py", "manifest": root / "src/integration/manifest.c",
         "writer": root / "tools/scaffold/integration_manifest.py", "parser_header": root / "include/utils/boot_cmdline.h",
         "parser_source": root / "src/utils/boot_cmdline.c", "common": root / "src/integration/tests/common_arch.c",
@@ -1965,7 +1968,7 @@ def _test_manifest_source(context: CheckContext) -> CheckResult:
         require(source, token, f"runtime configuration owner missing {token}")
     if re.search(r"\bring3_smoke(?!_supervisor)\b", text["container"]):
         errors.append("runtime smoke payload returned to kernel container")
-    for source, token in ((text["suite"], "integration_test_runtime_payload"), (text["suite"], "integration_test_platform_run_supervised_smoke"), (text["common"], "integration_test_platform_run_supervised_smoke"), (text["common"], "&__ring3_smoke_supervisor")):
+    for source, token in ((text["suite"], "integration_test_runtime_payload"), (text["suite"], "integration_test_platform_start_supervised_smoke"), (text["common"], "integration_test_platform_start_supervised_smoke"), (text["common"], "&__ring3_smoke_supervisor")):
         require(source, token, f"runtime smoke supervisor contract missing {token}")
     if "integration_test_platform_run_smoke_guest" in text["common"] or "integration_test_runtime_payload" in text["common"]:
         errors.append("kernel direct runtime smoke helper remains")

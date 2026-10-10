@@ -3,34 +3,27 @@ import pathlib
 import struct
 import subprocess
 import sys
-import tempfile
 
 
 def fail(message: str) -> None:
     raise SystemExit(f"release artifact gate: {message}")
 
 
-if len(sys.argv) not in (5, 6, 8):
+if len(sys.argv) not in (5, 6):
     fail(
         "usage: check-release-artifacts.py ARTIFACT_KIND ELF EFI "
-        "SOURCE_DATE_EPOCH [IMAGE_BASE] [PRODUCTION_INIT_BIN PROFILE]"
+        "SOURCE_DATE_EPOCH [IMAGE_BASE]"
     )
 
 artifact_kind = sys.argv[1]
-if artifact_kind not in ("production", "integration"):
+if artifact_kind not in ("production", "production-external", "integration"):
     fail("ARTIFACT_KIND must be production or integration")
 elf = pathlib.Path(sys.argv[2])
 efi = pathlib.Path(sys.argv[3])
 epoch = int(sys.argv[4])
 expected_image_base = int(sys.argv[5], 0) if len(sys.argv) == 6 else 0x1000000
-if len(sys.argv) == 8:
-    expected_image_base = int(sys.argv[5], 0)
-production_init_bin = pathlib.Path(sys.argv[6]) if len(sys.argv) == 8 else None
-production_init_profile = sys.argv[7] if len(sys.argv) == 8 else None
-if artifact_kind == "production" and production_init_bin is None:
-    fail("production checks require the generated PRODUCTION_INIT_BIN")
-if artifact_kind == "integration" and production_init_bin is not None:
-    fail("integration checks do not accept PRODUCTION_INIT_BIN")
+# production-init flat image 不是 Kernel 输入；它由外部 bundle 生产者拥有，
+# 单独由 scripts/check-production-init.py / pack-root-bundle.py 校验。
 data = efi.read_bytes()
 if len(data) < 0x40 or data[:2] != b"MZ":
     fail(f"{efi} is not a DOS/PE image")
@@ -115,7 +108,7 @@ test_symbol_markers = (
     "sched_test_",
     "ring3_",
 )
-if artifact_kind == "production":
+if artifact_kind.startswith("production"):
     for marker in test_symbol_markers:
         if marker in symbols:
             fail(f"production ELF contains test symbol marker {marker!r}")
@@ -181,58 +174,11 @@ production_symbols = (
     "__production_init_start",
     "__production_init_end",
 )
-if artifact_kind == "production":
-    if len(production_section_lines) != 1:
-        fail("production ELF must contain exactly one .production_init section")
-    fields = production_section_lines[0].split()
-    name_index = fields.index(".production_init")
-    if len(fields) <= name_index + 7 or fields[name_index + 1] != "PROGBITS":
-        fail("production init section is not PROGBITS")
-    section_address = int(fields[name_index + 2], 16)
-    section_size = int(fields[name_index + 4], 16)
-    flags = fields[name_index + 6]
-    if "A" not in flags or "W" in flags or "X" in flags:
-        fail("production init section must be alloc, read-only, and non-executable")
-    for symbol in production_symbols:
-        values = {
-            int(line.split()[1], 16)
-            for line in symbols.splitlines()
-            if len(line.split()) >= 8 and line.split()[7] == symbol
-        }
-        if not values:
-            fail(f"production ELF is missing symbol {symbol}")
-        expected = section_address + (
-            section_size if symbol == "__production_init_end" else 0
-        )
-        if values != {expected}:
-            fail(
-                f"{symbol} does not exactly bound .production_init "
-                f"(expected 0x{expected:x}, found {sorted(hex(value) for value in values)})"
-            )
-    generated_blob = production_init_bin.read_bytes()
-    production_init_elf = production_init_bin.with_suffix(".elf")
-    production_init_checker = pathlib.Path(__file__).with_name(
-        "check-production-init.py"
-    )
-    subprocess.check_call(
-         [sys.executable, str(production_init_checker),
-         str(production_init_elf), str(production_init_bin),
-         production_init_profile]
-    )
-    if len(generated_blob) != section_size:
-        fail("production init section size does not match the generated NASM artifact")
-    with tempfile.TemporaryDirectory(prefix="zero-production-init-") as tmp:
-        extracted = pathlib.Path(tmp) / "production-init.bin"
-        subprocess.check_call(
-            [
-                "objcopy",
-                "--dump-section",
-                f".production_init={extracted}",
-                str(elf),
-            ]
-        )
-        if extracted.read_bytes() != generated_blob:
-            fail("production init section does not exactly match the NASM artifact")
+if artifact_kind.startswith("production"):
+    # Kernel 不再嵌入 root 映像：production ELF 必须既无 .production_init section
+    # 也无 __production_init_start/end。root/成员字节只存在于外部 root.bnd。
+    if production_section_lines or any(symbol in symbols for symbol in production_symbols):
+        fail("production ELF embeds root section/symbols")
 else:
     if production_section_lines:
         fail("integration ELF contains the production init section")
@@ -259,7 +205,7 @@ test_text_markers = (
     b"test: running",
     b"integration-probe",
 )
-if artifact_kind == "production":
+if artifact_kind.startswith("production"):
     for marker in test_text_markers:
         if marker in elf_data:
             fail(f"production ELF contains test text marker {marker!r}")
@@ -281,5 +227,5 @@ if "Build ID:" not in notes:
 
 print(
     "release artifact gate: PE timestamp/base reloc, ELF W^X/stack/"
-    "relocations/symbols/build-id/test/experimental-isolation/production-init PASS"
+    "relocations/symbols/build-id/test/experimental-isolation/no-embedded-root PASS"
 )

@@ -248,6 +248,11 @@ static void apic_icr_send(uint32_t target, uint64_t value,
 }
 
 void apic_ipi_send(uint32_t apic_id, uint32_t ipi_type, uint8_t vector) {
+#ifdef ZERO_HOST_TEST
+	/* Host不具备APIC寄存器；只省略最底层IPI写入，不替换调度事务。 */
+	(void)apic_id; (void)ipi_type; (void)vector;
+	return;
+#endif
 	uint32_t destination = mmio_base ? apic_id << 24 : apic_id;
 	apic_icr_send(apic_id,
 		((uint64_t)destination << 32) | (ipi_type << 8) | vector,

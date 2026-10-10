@@ -37,7 +37,16 @@ returns`-EFAULT`.
 | process inspect | 64 | state 16, process identity 24, audit 32 |
 | thread create | 96 | process 16, RIP 24, RSP 32, stack base/size 40/48, rights 56, args 72/80, FS 88 |
 | resource-domain create | 136 | parent 16, quotas 24..96, rights 104, audit 120 |
-| production bootstrap | 128 | process self 16, thread self 24, root domain 32, audit 88 |
+| production bootstrap | 144 | process self 16, thread self 24, root domain 32, audit 88, bundle address 96, actual bundle bytes 104 |
+
+## Production bootstrap identity
+
+当前唯一experimental布局是`magic=0x5a424e44`、`size=144`，非顺序版本换代。
+`bundle_address`（offset 96）与`bundle_bytes`（offset 104）同时非零，表示完整R/NX sealed bundle用户映射
+及provider实际交付长度（不含页尾padding）；root段仍是独立copy。仅尚未迁移的generic embedded lane同时填0，
+不是双布局分派或外置启动fallback。`reserved1[4]`从offset 112开始，必须全零。
+启动参数仍为argument0=bootstrap地址、argument1=144。旧magic与128-byte parser删除，所有消费者同步重建。
+本迁移不改变initial capability rights、DEV-005 DEBUG_WRITE、VT-d或终止报告。
 
 ## Rights
 

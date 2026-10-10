@@ -27,6 +27,7 @@ typedef struct smoke_supervisor_context {
 	zero_experimental_native_image_t image;
 	const void *payload;
 	size_t payload_length;
+	uint64_t child_domain;
 	uint64_t now;
 	bool spawn_begun;
 } smoke_supervisor_context_t;
@@ -54,7 +55,7 @@ static int smoke_spawn(void *opaque,
 		return -SYSCALL_EINVAL;
 
 	context->spawn_context = (zero_spawn_context_t) {
-		.resource_domain = INTEGRATION_SMOKE_DOMAIN_HANDLE,
+		.resource_domain = context->child_domain,
 		.process_rights
 			= ZERO_EXPERIMENTAL_CONSTRUCTION_PROCESS_RIGHT_CREATE_THREAD
 			| ZERO_EXPERIMENTAL_CONSTRUCTION_PROCESS_RIGHT_MAP_MEMORY
@@ -76,15 +77,17 @@ static int smoke_spawn(void *opaque,
 		.loader_staging_address = INTEGRATION_SMOKE_LOADER_STAGING_VADDR,
 	};
 	spawn_cap_install_t domain_install = {
-		.source_handle = INTEGRATION_SMOKE_DOMAIN_HANDLE,
+		.source_handle = context->child_domain,
 		.rights
 			= ZERO_EXPERIMENTAL_CONSTRUCTION_RESOURCE_DOMAIN_RIGHT_CREATE_PROCESS
 			| CAP_RIGHT_CLOSE,
 		.operation = SPAWN_CAP_DERIVE,
 		.expected_object_type = SPAWN_OBJECT_RESOURCE_DOMAIN,
 		.source = SPAWN_CAP_SOURCE_HANDLE,
+		.bootstrap_tag = sizeof(uint64_t),
 	};
-	uint64_t bootstrap = 0;
+	/* offset 8由spawn transaction填写child本地domain handle，payload不猜slot编号。 */
+	uint64_t bootstrap[2] = {0};
 	spawn_request_t request = {
 		.contract_identity = {
 			.api_epoch = ZERO_EXPERIMENTAL_CONTRACT_API_EPOCH,
@@ -220,8 +223,19 @@ __attribute__((noreturn)) void ring3_smoke_supervisor_main(
 		const void *payload, size_t payload_length) {
 	smoke_supervisor_context_t context;
 	memset(&context, 0, sizeof(context));
+#ifdef ZERO_EXTERNAL_SMOKE_SUPERVISOR
+	/* 外部fixture的三个word：payload地址、长度、当前namespace的domain handle。 */
+	if(!payload || payload_length != 3 * sizeof(uint64_t))
+		process_exit(SMOKE_SUPERVISOR_ERROR_STATUS);
+	const uint64_t *bootstrap = payload;
+	context.payload = (const void *)bootstrap[0];
+	context.payload_length = bootstrap[1];
+	context.child_domain = bootstrap[2];
+#else
 	context.payload = payload;
 	context.payload_length = payload_length;
+	context.child_domain = INTEGRATION_SMOKE_DOMAIN_HANDLE;
+#endif
 	zero_experimental_supervisor_backend_init(&context.backend, NULL, NULL);
 	supervisor_runtime_ops_t ops = {
 		.spawn = smoke_spawn,

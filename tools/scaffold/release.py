@@ -644,7 +644,7 @@ def _production_artifact_set(
             build_path,
             profile=build_profile,
             build_identity=identity,
-            required_roles=("symbols", "efi", "production-init"),
+            required_roles=("symbols", "efi", "root-bundle"),
             snapshot_root=log_path.parent / f"build-inputs-{uuid.uuid4().hex}",
         )
     except build_output.BuildOutputError as error:
@@ -663,11 +663,11 @@ def _production_artifact_set(
     roles = {item.get("role"): item for item in artifacts if isinstance(item, dict)}
     if len(roles) != len(artifacts):
         raise ValueError("Production BuildResult has duplicate or invalid artifact roles")
-    required = ("symbols", "efi", "production-init")
+    required = ("symbols", "efi", "root-bundle")
     filenames = {
         "symbols": "libzero.so",
         "efi": "zero.efi",
-        "production-init": "production_init.bin",
+        "root-bundle": "root.bnd",
     }
     if any(role not in roles for role in required):
         raise ValueError("Production BuildResult lacks required artifact roles")
@@ -684,6 +684,10 @@ def _production_artifact_set(
                 or observed["sha256"] != item.get("sha256"):
             raise ValueError(f"Production BuildResult artifact hash mismatch: {role}")
     execution_inputs = _production_execution_inputs()
+    closure = None
+    if "root-bundle" in roles:
+        import kernel_closure
+        closure = kernel_closure.validate(value.get("kernel_closure"), artifacts)
     archive_identity = common.value_identity({
         "schema": "scaffold.production-artifact-set.v1",
         "build_identity": identity,
@@ -695,6 +699,7 @@ def _production_artifact_set(
             "sha256": roles[role]["sha256"],
         } for role in required},
         "execution_inputs": execution_inputs,
+        "kernel_closure": closure,
     })
     archive_parent = common.REPO_ROOT / "output/scaffold-releases"
     if _has_symlink_component(archive_parent):
@@ -731,14 +736,18 @@ def _production_artifact_set(
             "repository": repository,
             "artifacts": copied,
             "execution_inputs": execution_inputs,
+            "kernel_closure": closure,
             "purpose": "validated-software-qemu-artifact",
         }
         common.write_json(staging_dir / "production-artifact-set.json", result)
+        if closure is not None:
+            common.write_json(staging_dir / "kernel-closure.json", closure)
         staging_dir.rename(archive_dir)
     except BaseException:
         shutil.rmtree(staging_dir, ignore_errors=True)
         raise
     result["manifest"] = str((archive_dir / "production-artifact-set.json").relative_to(common.REPO_ROOT))
+    _load_production_artifact_set(archive_dir, archive_identity)
     return command, result
 
 
@@ -761,14 +770,14 @@ def _load_production_artifact_set(archive_dir: Path, identity: str) -> dict[str,
     filenames = {
         "symbols": "libzero.so",
         "efi": "zero.efi",
-        "production-init": "production_init.bin",
+        "root-bundle": "root.bnd",
     }
     roles: dict[str, dict[str, object]] = {}
     for item in artifacts:
         if not isinstance(item, dict) or not isinstance(item.get("path"), str):
             raise ValueError("existing ProductionArtifactSet artifact entry is invalid")
         role = item.get("role")
-        if role not in {"symbols", "efi", "production-init"} or role in roles:
+        if role not in {"symbols", "efi", "root-bundle"} or role in roles:
             raise ValueError("existing ProductionArtifactSet artifact roles are invalid")
         if type(item.get("bytes")) is not int or not isinstance(item.get("sha256"), str) \
                 or re.fullmatch(r"[0-9a-f]{64}", str(item["sha256"])) is None:
@@ -787,6 +796,17 @@ def _load_production_artifact_set(archive_dir: Path, identity: str) -> dict[str,
             "bytes": item.get("bytes"),
             "sha256": item.get("sha256"),
         }
+    if set(roles) != {"symbols", "efi", "root-bundle"}:
+        raise ValueError("existing ProductionArtifactSet role combination is invalid")
+    closure = value.get("kernel_closure")
+    import kernel_closure
+    closure = kernel_closure.validate(closure, artifacts)
+    try:
+        archived_closure = json.loads((archive_dir / "kernel-closure.json").read_text())
+    except (OSError, json.JSONDecodeError) as error:
+        raise ValueError("archived Kernel closure missing or malformed") from error
+    if archived_closure != closure:
+        raise ValueError("archived Kernel closure mismatch")
     projection = {
         "schema": value["schema"],
         "build_identity": value.get("build_identity"),
@@ -795,6 +815,8 @@ def _load_production_artifact_set(archive_dir: Path, identity: str) -> dict[str,
         "roles": roles,
         "execution_inputs": value.get("execution_inputs"),
     }
+    if "kernel_closure" in value:
+        projection["kernel_closure"] = closure
     if common.value_identity(projection) != identity:
         raise ValueError("existing ProductionArtifactSet content identity mismatch")
     return value
@@ -884,7 +906,7 @@ def _validate_production_receipt(
             ):
         raise ReceiptError("production runner prepared firmware receipt is invalid")
     if terminal.get("runner_exit_status") != "0" or terminal.get("qemu_status") != "0" \
-            or terminal.get("exit_reason") != "production-acceptance":
+            or terminal.get("exit_reason") != "root-main-thread-exit":
         raise ReceiptError("production runner terminal status is not PASS")
     return runner
 

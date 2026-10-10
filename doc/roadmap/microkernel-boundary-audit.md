@@ -20,20 +20,21 @@ roadmap/ABI contract中冻结；本文不为尚未review的syscall、object或wi
 文档中的`policy`默认属于ring 3。Kernel职责必须使用更精确的词：`safety invariant`、`hardware fact`、
 `authority validation`、`ownership arbitration`、`generation check`或`revoke postcondition`。
 
-## 唯一信任链
+## 唯一初始authority根与显式委托
 
-Zero只允许一个boot-established root policy domain：
+每次启动由Kernel建立唯一初始authority根；组件认证不是必经前置：
 
 ```text
-boot root policy
-    -> authenticated system-component identity
+initial authority root
+    -> actual component instance and explicit delegation
         -> bounded manager/service authority
             -> userspace policy decision
                 -> kernel safety/fact/authority validation
                     -> kernel-issued capability or hardware authority
 ```
 
-- 签名、manifest、profile、firmware evidence或package来源只证明identity/provenance，不授予硬件authority。
+- 组件认证可以作为root选择的userspace policy，但不由Kernel强制。签名、manifest、profile、firmware evidence或package来源
+  不能替代实际组件实例与委托证明，也不授予硬件authority。
 - `firmware_service`、`module_manager`、`device_manager`和compatibility server都是受限委托，不是新的root。
 - Kernel不解释system-component业务策略；只验证root绑定、generation、rights、resource bounds和不可绕过的
   safety predicate。
@@ -249,9 +250,7 @@ userspace round trip”为理由扩大kernel policy surface。
 
 状态：`CONFIRMED`
 
-- Kernel bootstrap authentication收窄为根策略描述、首验证器精确字节和固定启动描述、封印候选范围及初始能力计划身份；kernel不解析
-  包清单、签名策略、依赖、镜像格式或恢复工作流。
-- 首验证器运行后，由其受限授权请求内核签发绑定精确候选和能力计划的已验证启动授权；module/device/service manager只能选择并
-  消费该授权，不能形成第二信任解释入口或自行铸造能力。
-- 引导执行闭包只覆盖首验证器开始自管理所需代码、只读根描述、候选视图和枚举能力；固件服务、设备管理器、驱动、存储/VFS和
-  普通服务依赖图均在交接后由用户态组合。
+- Kernel只验证指定bundle的有界root索引、source所有权与不可变性、映射安全及实际初始authority；不要求外部认证或固定首验证器，
+  不解析包清单、签名策略、依赖、镜像格式或恢复工作流。
+- 后继component通过普通construction/capability机制启动；module/device/service manager可以处理userspace policy，但不能自行铸造能力。
+- Root、固件服务、设备管理器、驱动、存储/VFS和普通服务均不进入Kernel构建闭包，其组合由root自行决定。

@@ -24,11 +24,7 @@
 #include <kernel/wait_operation.h>
 #include <kernel/address_space_mapping.h>
 #include <kernel/panic.h>
-#if ZERO_PRODUCTION_ACCEPTANCE_COMPLETION && !defined(ZERO_HOST_TEST)
-#include <drv/early_serial.h>
-#include <kernel/apic.h>
-#include <kernel/terminal_dump.h>
-#endif
+
 #if !__STDC_HOSTED__
 #include <kernel/cpu.h>
 #endif
@@ -94,31 +90,7 @@ static volatile uintptr_t process_reaper_owner;
 
 static void process_retire_unreferenced(process_t *process);
 
-#if ZERO_PRODUCTION_ACCEPTANCE_COMPLETION && !defined(ZERO_HOST_TEST)
-[[noreturn]] static void production_acceptance_complete(void) {
-	asm volatile("cli");
-	apic_fatal_stop_result_t stop = apic_fatal_stop_others();
-	if(!stop.owner) while(1) asm volatile("hlt");
-	early_serial_terminal_seize();
-	x86_terminal_dump_begin(
-		X86_TERMINAL_DUMP_COMPLETION_PRODUCTION_ACCEPTANCE);
-#if ZERO_PRODUCTION_DEVICE_ACCEPTANCE
-	static const char record[] =
-		"personality=acceptance-completion profile=device-acceptance "
-		"device_profile=q35-com2 assertion=ready authority=committed status=pass\n";
-#else
-	static const char record[] =
-		"personality=acceptance-completion profile=generic "
-		"device_profile=none assertion=ready authority=committed status=pass\n";
-#endif
-	x86_terminal_dump_section("zero.dump.production.v1", record,
-		sizeof(record) - 1);
-	x86_terminal_dump_stop(&stop);
-	x86_terminal_dump_ring();
-	x86_terminal_dump_end();
-	while(1) asm volatile("hlt");
-}
-#endif
+
 
 typedef struct process_wait_wake_batch {
 	process_waiter_t *waiters[PROCESS_MAX_WAITERS];
@@ -326,7 +298,6 @@ static int process_create_in_domain_internal(resource_domain_t *domain,
 	process->bootstrap_debug_write_authorized
 		= bootstrap_debug_write_authorized;
 	process->production_init_root = false;
-	process->production_acceptance_completion_armed = false;
 	process->process_charge_held = true;
 	capability_table_bind_resource_account(&process->capabilities,
 		process->resource_account, RESOURCE_CAP_ENTRIES);
@@ -375,9 +346,7 @@ int process_create_production_bootstrap(resource_domain_t *domain,
 		out_process);
 	if(ret == 0) {
 		(*out_process)->production_init_root = true;
-#if ZERO_PRODUCTION_ACCEPTANCE_COMPLETION
-		(*out_process)->production_acceptance_completion_armed = true;
-#endif
+
 	}
 	return ret;
 }
@@ -513,32 +482,17 @@ bool process_begin_exit_info_deferred(process_t *process,
 	if(kobject_begin_close(&process->object) != 0)
 		panic("process: LIVE state without live kobject lifecycle");
 	process_exit_record_freeze_locked(process, exit_info);
-	bool production_acceptance_completion = process->production_init_root
-		&& process->production_acceptance_completion_armed
-		&& exit_info->reason
-			== ZERO_EXPERIMENTAL_WAIT_PROCESS_EXIT_REASON_NORMAL
-		&& exit_info->status == 0;
-	if(production_acceptance_completion)
-		process->production_acceptance_completion_armed = false;
+
 	process->exit_completion_pending = true;
+	process->exit_completion_construction_token = construction_token;
 	process_state_store(process, PROCESS_DYING);
 	if(!lifetime_anchor_seal(&process->lifetime_anchor))
 		panic("process: live exit found sealed lifetime anchor");
 	address_space_begin_drain(&process->address_space,
 		state == PROCESS_ACTIVE);
 	ranked_spinlock_release(&process->state_lock, irq_flags);
-	if(construction_token) kobject_put(construction_token);
 	list_append(completions, &process->exit_completion_node);
-	if(production_acceptance_completion) {
-#if ZERO_PRODUCTION_ACCEPTANCE_COMPLETION && !defined(ZERO_HOST_TEST)
-		production_acceptance_complete();
-#else
-		panic("production acceptance completion reached unavailable backend");
-#endif
-	}
-	if(process->production_init_root)
-		panic("production init exited: status=%ld reason=%u",
-			exit_info->status, exit_info->reason);
+
 	return true;
 }
 
@@ -550,6 +504,10 @@ void process_complete_exit_deferred(list_node_t *completions) {
 	while((node = list_pop(completions)) != NULL) {
 		process_t *process = container_of(node, process_t, exit_completion_node);
 		list_init(&process->exit_completion_node);
+		/* 先清槽再 put：析构和后续 death callback 可重入其他退出路径。 */
+		kobject_t *construction_token = process->exit_completion_construction_token;
+		process->exit_completion_construction_token = NULL;
+		if(construction_token) kobject_put(construction_token);
 		address_space_terminate_futex_waiters(&process->address_space);
 		(void)lifetime_anchor_publish_death(&process->lifetime_anchor);
 		sched_reschedule_all();

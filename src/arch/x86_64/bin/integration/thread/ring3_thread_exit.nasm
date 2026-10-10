@@ -14,10 +14,13 @@ start:
 .xstate_ready:
 	movq xmm0, rbx
 
+    ; 普通guest没有bootstrap日志授权，合法用户输入也必须被拒绝。
     mov rax, SYSCALL_DEBUG_WRITE
     lea rdi, [rel message]
     mov rsi, message_end - message
     int 0x80
+    cmp rax, -SYSCALL_EPERM
+    jne debug_authorization_failed
 
     mov rax, SYSCALL_THREAD_YIELD
     int 0x80
@@ -37,6 +40,12 @@ xstate_failed:
 	mov rdi, 77
 	int 0x80
 	jmp hang
+
+debug_authorization_failed:
+    mov rax, SYSCALL_PROCESS_EXIT
+    mov rdi, 78
+    int 0x80
+    jmp hang
 
 message: db "ring3: multithread worker running", 10
 message_end:

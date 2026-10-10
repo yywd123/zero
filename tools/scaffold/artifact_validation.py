@@ -9,7 +9,7 @@ import common
 VALIDATION_PREREQUISITES = {
     "lto": ("$(CONFIG_STAMP)", "$(firstword $(C_OBJS))"),
     "efi-reproducible": (),
-    "release-artifacts": ("$(PRODUCTION_INIT_BIN)",),
+    "release-artifacts": ("$(ROOT_BUNDLE)",),
     "integration-artifacts": (
         "$(REGISTRY_BROKER_ELF)",
         "$(RING3_SMOKE_SUPERVISOR_ELF)",
@@ -102,13 +102,14 @@ def run(validation_id: str, metadata: dict[str, str], *, result_dir: Path,
         argv = ["sh", "scripts/check-lto.sh", metadata["cc"],
                 str(_path(metadata, "config_stamp")), str(_path(metadata, "lto_object"))]
     elif validation_id == "efi-reproducible":
+        # check-efi-reproducible.sh 只消费 objcopy/elf/efi/epoch 四个参数；embedded root 删除后
+        # 已无 external_root 分支，故不再传第 5 个（无消费者）实参。
         argv = ["sh", "scripts/check-efi-reproducible.sh", metadata["objcopy"], elf, efi, epoch]
     elif validation_id == "release-artifacts":
         for index, checker in enumerate((
                 ["python3", "scripts/check-kernel-service-isolation.py", elf],
-                ["python3", "scripts/check-release-artifacts.py", "production", elf, efi,
-                 epoch, "0x1000000", str(_path(metadata, "production_init")),
-                 metadata["production_init_profile"]],
+                ["python3", "scripts/check-release-artifacts.py", "production-external",
+                 elf, efi, epoch, "0x1000000"],
                 ), 1):
             result = _run(checker, f"{validation_id}-{index}", result_dir, output_mode)
             if result.exit_code != 0 or result.timed_out:

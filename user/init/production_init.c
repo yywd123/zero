@@ -226,6 +226,22 @@ static_assert(ACTOR_DESCRIPTOR_BUILD + ZERO_PAGE_SIZE
 
 static bool actor_cleanup_pending(const zero_experimental_registry_actor_t *actor);
 
+/* 本进程与其子进程共用的 contract identity。
+ *
+ * 它必须**只有一个定义**：原先它被写成两份字面量（supervisor config 与 registry
+ * child 的 request），而 COM2 设备 child 的 request 漏了它 —— 整体赋值会把该字段
+ * 清零，零值身份会被 zero_contract_identity_valid() 拒绝，使
+ * spawn_transaction_begin() 直接返回 SPAWN_INVALID_ARGUMENT。
+ * 见 doc/status/current_todo.md 的"已知红 Gate"。 */
+static const zero_experimental_contract_identity_t production_contract_identity = {
+	.api_epoch = ZERO_EXPERIMENTAL_CONTRACT_API_EPOCH,
+	.registry_api_epoch = ZERO_EXPERIMENTAL_REGISTRY_API_EPOCH,
+	.registry_protocol_epoch = ZERO_EXPERIMENTAL_REGISTRY_PROTOCOL_EPOCH,
+	.supervisor_incarnation = 1,
+	.issuer_identity = 0x3301,
+	.package_digest = { 0x81, 0x82, 0x83, 0x84 },
+};
+
 static __attribute__((noreturn)) void fail(uint64_t status) {
 	char message[] = "zero: production init fail 00\n";
 	static const char digits[] = "0123456789abcdef";
@@ -255,6 +271,12 @@ static bool bootstrap_valid(
 			|| block->user_vaddr_min != ZERO_USER_VADDR_MIN
 			|| block->user_vaddr_max != ZERO_USER_VADDR_MAX
 			|| block->audit_cookie != BOOTSTRAP_AUDIT_COOKIE)
+		return false;
+	if((block->bundle_address == 0) != (block->bundle_bytes == 0)
+			|| (block->bundle_address && ((block->bundle_address & (ZERO_PAGE_SIZE - 1))
+				|| block->bundle_address < ZERO_USER_VADDR_MIN
+				|| block->bundle_address >= ZERO_USER_VADDR_MAX
+				|| block->bundle_bytes > ZERO_USER_VADDR_MAX - block->bundle_address)))
 		return false;
 	for(size_t i = 0; i < 4; i++) if(block->reserved1[i] != 0) return false;
 	return true;
@@ -445,14 +467,7 @@ static int child_spawn(production_state_t *state, production_child_t *child,
 	};
 	state->active_child = child;
 	spawn_request_t request = {
-		.contract_identity = {
-			.api_epoch = ZERO_EXPERIMENTAL_CONTRACT_API_EPOCH,
-			.registry_api_epoch = ZERO_EXPERIMENTAL_REGISTRY_API_EPOCH,
-			.registry_protocol_epoch = ZERO_EXPERIMENTAL_REGISTRY_PROTOCOL_EPOCH,
-			.supervisor_incarnation = 1,
-			.issuer_identity = 0x3301,
-			.package_digest = { 0x81, 0x82, 0x83, 0x84 },
-		},
+		.contract_identity = production_contract_identity,
 		.image_bytes = state->child_wire,
 		.image_size = state->child_wire_size,
 		.image = &state->child_image,
@@ -1845,6 +1860,7 @@ static int production_com2_spawn(production_state_t *state,
 			.generation = generation,
 		};
 		service->spawn_request = (spawn_request_t) {
+			.contract_identity = production_contract_identity,
 			.image_bytes = production_experimental_com2_child_start,
 			.image_size = code_size,
 			.image = &service->spawn_image,
@@ -2166,14 +2182,7 @@ __attribute__((noreturn)) void init_main(
 		.monotonic_now_ns = monotonic_now,
 	};
 	supervisor_runtime_config_t config = {
-		.contract_identity = {
-			.api_epoch = ZERO_EXPERIMENTAL_CONTRACT_API_EPOCH,
-			.registry_api_epoch = ZERO_EXPERIMENTAL_REGISTRY_API_EPOCH,
-			.registry_protocol_epoch = ZERO_EXPERIMENTAL_REGISTRY_PROTOCOL_EPOCH,
-			.supervisor_incarnation = 1,
-			.issuer_identity = 0x3301,
-			.package_digest = { 0x81, 0x82, 0x83, 0x84 },
-		},
+		.contract_identity = production_contract_identity,
 		.slot_count = ZERO_PRODUCTION_DEVICE_ACCEPTANCE ? 2 : 1,
 		.restart_budget = 2,
 		.base_backoff_ns = 0,
@@ -2267,7 +2276,7 @@ __attribute__((noreturn)) void init_main(
 	static const char ready[] = "zero: production init ready\n";
 	if(zero_syscall6(SYSCALL_DEBUG_WRITE, (uintptr_t)ready, sizeof(ready) - 1,
 			0, 0, 0, 0) != (int64_t)(sizeof(ready) - 1)) fail(50);
-#if ZERO_PRODUCTION_ACCEPTANCE_COMPLETION
+#if ZERO_ROOT_FIXTURE_EXIT_AFTER_READY
 	process_exit(0);
 #endif
 	for(;;) {

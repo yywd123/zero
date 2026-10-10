@@ -78,21 +78,18 @@ block device -> VFS/file object -> read-only memory object -> memory slice -> us
 ```
 
 它在首个DMA block consumer闭环后推进，不能由EFI启动期文件读取替代。EFI读取只可作为启动循环的bootstrap bundle transport：EFI把ESP上的
-有界bundle作为opaque boot resource交给kernel；kernel只验证handoff范围、所有权、不可变shape和外层绑定的首验证器/root policy，再包装为
-sealed `memory_object`。Bundle/member的签名、密钥域、generation、依赖和profile只由首验证器及其后继受权验证器解释；
-`device_manager`只选择candidate并消费已验证启动授权。该transport不构成通用filesystem、block service或运行期文件读取接口。
+有界bundle作为opaque boot resource交给kernel；kernel验证handoff范围、所有权和不可变shape，并按基本索引安全启动root。
+Seal不表示认证，不要求首验证器。Bundle/member的格式、签名、密钥域、依赖和profile由root及其后继组件自行解释；
+后续启动使用普通public Kernel ABI。该transport不构成通用filesystem、block service或运行期文件读取接口。
 
 ## 验证职责
 
 状态：`CONFIRMED`
 
-- EFI和storage只提供sealed candidate transport；首验证器是system component信任判断的唯一初始入口，设备管理器只选择driver candidate并
-  消费已验证启动授权。
-- 内核引导执行闭包不包含设备管理器、驱动、block/VFS或完整storage依赖图；只包含首验证器、固定启动描述、根策略描述、候选
-  只读视图和使验证器能请求内核签发有界启动授权的最小能力。
-- EFI候选和storage候选最终复用同一用户态验证接口。包来源、路径或介质不授予执行权；验证成功也只产生绑定精确字节和能力计划
-  的一次性启动授权。
+- EFI和storage只提供有界不可变输入及ownership；Kernel不以transport成功推导认证成功。
+- Kernel闭包不包含root、设备管理器、驱动、block/VFS或完整storage依赖图，也不依赖root派生布局。
+- 是否验证成员属于root策略；来源、路径、介质、签名或bundle membership均不能铸造capability或绕过平台隔离。
 
-该bundle transport的后续contract必须冻结locator、envelope/member wire、最大长度、物理页所有权、signature/keyring/generation
-policy、candidate到memory_object的转换和失败处理。当前实现若仍包含更宽embedded closure，只能作为`doc/status/current.md`登记的架构偏差，
+该bundle transport的后续contract必须冻结locator、基本索引、最大长度、物理页所有权、输入到memory_object的转换和失败处理。
+不以signature/keyring/generation policy冻结作为启动前置。当前实现若仍包含embedded closure，只能作为`doc/status/current.md`登记的架构偏差，
 不得作为后续contract前的认可fallback或继续扩张。

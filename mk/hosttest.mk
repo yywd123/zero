@@ -19,7 +19,8 @@ $(HOST_TEST_LIB): $(BIN_OBJS) $(HOST_TEST_OBJS)
 -include $(HOST_TEST_DEPS)
 
 $(OBJ_DIR)/unittest: $(HOST_TEST_LIB) $(CONFIG_STAMP) $(UNITTEST_SRCS) \
-		include/zero/experimental/device.h include/integration/smoke_supervisor.h
+		include/zero/experimental/device.h include/integration/smoke_supervisor.h \
+		include/integration/smoke_layout.h
 	@echo "  MAKE-UNITTEST $@"
 	@$(CC) $(UNITTEST_CFLAGS) -o $@ $(UNITTEST_SRCS) $(UNITTEST_LDFLAGS)
 
