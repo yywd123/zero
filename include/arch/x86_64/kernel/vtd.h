@@ -73,6 +73,7 @@ typedef struct vtd_activation_plan {
 	bool rmrr_absent;
 	bool fault_handling_required;
 	bool invalidation_required;
+	bool requester_audit_deferred;
 	vtd_unit_profile_t units[DMAR_MAX_DRHDS];
 	vtd_unit_table_plan_t tables[DMAR_MAX_DRHDS];
 	vtd_requester_plan_t requesters[PCI_TOPOLOGY_MAX_FUNCTIONS];
@@ -336,6 +337,28 @@ int vtd_build_activation_plan(const dmar_topology_t *topology,
 	const pci_topology_snapshot_t *pci, vtd_activation_plan_t *plan);
 int vtd_activation_plan_validate_pci(const vtd_activation_plan_t *plan,
 	const pci_topology_snapshot_t *pci);
+typedef struct vtd_requester_audit {
+	uint64_t topology_generation;
+	pci_function_identity_t function;
+	uint16_t requester_id;
+	uint8_t unit_index;
+	bool explicit_scope;
+	bool direct_root_endpoint;
+} vtd_requester_audit_t;
+
+/*
+ * 纯解析：只为目标 function 证明唯一 DRHD 归属，不读硬件、不改状态。
+ * 认领路径用它；activation 不再调用（A2）。
+ */
+int vtd_requester_audit_resolve(const dmar_topology_t *topology,
+	const pci_topology_snapshot_t *pci, const pci_function_fact_t *target,
+	vtd_requester_audit_t *audit);
+#ifndef ZERO_HOST_TEST
+/* 认领期入口：读取目标配置空间并在需要时做一次有界 MCFG 枚举。 */
+int vtd_requester_audit(uint16_t segment, uint8_t bus, uint8_t device,
+	uint8_t function, vtd_requester_audit_t *audit);
+#endif
+
 int vtd_table_storage_allocate(const vtd_activation_plan_t *plan,
 	const vtd_table_page_allocator_t *allocator,
 	vtd_table_storage_t *storage);

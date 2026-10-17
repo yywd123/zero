@@ -116,7 +116,8 @@ int dmar_read_register_windows(void *context, uint64_t register_base,
 	uint32_t offset, uint8_t width, uint64_t *value);
 
 void dmar_runtime_capture(void);
-void dmar_runtime_pci_ready(void);
+/* 建立能力快照与 activation plan；不消费 PCI 拓扑（requester 审计在认领时）。 */
+void dmar_runtime_prepare(void);
 dmar_runtime_state_t dmar_runtime_state(void);
 const dmar_topology_t *dmar_runtime_topology(void);
 const dmar_capability_snapshot_t *dmar_runtime_capabilities(void);

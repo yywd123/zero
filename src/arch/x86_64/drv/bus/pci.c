@@ -3,30 +3,25 @@
 #include <kernel/io.h>
 #include <kernel/paging.h>
 
-#include <acpi/acpi.h>
+#include <acpi/table.h>
 
 #include <mm/vmem.h>
 
 #include <kernel/panic.h>
 
-#include <uacpi/tables.h>
-#include <uacpi/acpi.h>
-
-static struct acpi_mcfg_allocation *ecam_allocations;
+static const struct acpi_mcfg_allocation *ecam_allocations;
 static size_t nr_ecam_allocations;
 static irq_spinlock_t pci_legacy_config_lock;
 
-/* 有意不调 uacpi_table_unref 的说明：`ecam_allocations` 指向 MCFG 表内部的
- * allocation 数组，而 `pci_find_ecam()` 在运行期每次配置空间访问都要遍历它
- * （见 pci_read/write_config_segment）。`uacpi_table_find_by_signature()` 的隐式
- * +1 引用正是保持这份表映射存活的手段，解引用会让 ecam 指针悬空。
- * 对照 hpet.c：那里读完字段就 unref，因为它没有保留任何指向表内的指针。
- * 若将来要把这份依赖显式化，应改调 `uacpi_table_ref()` 并在此写明释放点。 */
+/* `ecam_allocations` 指向 MCFG 表内部的 allocation 数组，而 `pci_find_ecam()`
+ * 在运行期每次配置空间访问都要遍历它（见 pci_read/write_config_segment）。
+ * 窄表读取器返回 direct map 中的只读视图，其生命周期与内核相同，因此这里
+ * 不需要引用计数；这也意味着 MCFG 表位置在启动后不得被复用。 */
 
-static struct acpi_mcfg_allocation *pci_find_ecam(
+static const struct acpi_mcfg_allocation *pci_find_ecam(
 		uint16_t segment, uint8_t bus) {
 	for(size_t i = 0; i < nr_ecam_allocations; i++) {
-		struct acpi_mcfg_allocation *entry = &ecam_allocations[i];
+		const struct acpi_mcfg_allocation *entry = &ecam_allocations[i];
 		if(entry->segment == segment && bus >= entry->start_bus
 				&& bus <= entry->end_bus)
 			return entry;
@@ -34,13 +29,34 @@ static struct acpi_mcfg_allocation *pci_find_ecam(
 	return NULL;
 }
 
+/*
+ * 认领期的有界枚举：只覆盖 MCFG 声明的 config 访问范围。
+ * 这不是 root 发现，也不推断 topology；调用方只应把它当作
+ * “让 DMAR scope 解析所需的 PCI 事实可用”的一次性准备。
+ */
+int pci_enumerate_mcfg(void) {
+	int total = 0;
+	for(size_t i = 0; i < nr_ecam_allocations; i++) {
+		const struct acpi_mcfg_allocation *entry = &ecam_allocations[i];
+		for(unsigned int bus = entry->start_bus; bus <= entry->end_bus; bus++) {
+			int count = pci_enumerate_segment(NULL, entry->segment,
+				(uint8_t)bus);
+			if(count == -EEXIST) continue;
+			if(count < 0) return count;
+			total += count;
+		}
+	}
+	return total;
+}
+
 static void pci_init_ecam(void) {
-	uacpi_table tbl;
-	if(uacpi_unlikely_error(uacpi_table_find_by_signature("MCFG", &tbl)))
+	const void *table;
+	size_t table_length;
+	if(acpi_table_find("MCFG", &table, &table_length) != 0)
 		return;
 
-	struct acpi_mcfg *mcfg = tbl.ptr;
-	if(!mcfg || mcfg->hdr.length < sizeof(*mcfg)
+	const struct acpi_mcfg *mcfg = table;
+	if(table_length < sizeof(*mcfg) || mcfg->hdr.length < sizeof(*mcfg)
 			|| (mcfg->hdr.length - sizeof(*mcfg)) % sizeof(*mcfg->entries) != 0)
 		panic("pci: malformed MCFG length");
 
@@ -51,7 +67,7 @@ static void pci_init_ecam(void) {
 	ecam_allocations = mcfg->entries;
 
 	for(size_t i = 0; i < nr_ecam_allocations; i++) {
-		struct acpi_mcfg_allocation *entry = &ecam_allocations[i];
+		const struct acpi_mcfg_allocation *entry = &ecam_allocations[i];
 		if(entry->address == 0 || (entry->address & (MEM_1M - 1))
 				|| entry->start_bus > entry->end_bus)
 			panic("pci: invalid MCFG allocation %lu", i);
@@ -64,7 +80,7 @@ static void pci_init_ecam(void) {
 				window_size, &ecam_vaddr) != 0)
 			panic("pci: failed to map ECAM allocation %lu", i);
 		for(size_t j = 0; j < i; j++) {
-			struct acpi_mcfg_allocation *other = &ecam_allocations[j];
+			const struct acpi_mcfg_allocation *other = &ecam_allocations[j];
 			if(entry->segment == other->segment
 					&& entry->start_bus <= other->end_bus
 					&& other->start_bus <= entry->end_bus)
@@ -95,7 +111,7 @@ uint32_t pci_read_config_segment(uint16_t segment, uint8_t bus, uint8_t dev,
 			|| dev >= 32 || func >= 8 || (offset & (width - 1)) != 0
 			|| offset > config_size - (size_t)width)
 		return UINT32_MAX;
-	struct acpi_mcfg_allocation *ecam = pci_find_ecam(segment, bus);
+	const struct acpi_mcfg_allocation *ecam = pci_find_ecam(segment, bus);
 	if(ecam) {
 		uintptr_t addr = vmem_higher_half((uintptr_t)ecam->address)
 				+ ((uintptr_t)(bus - ecam->start_bus) << 20)
@@ -135,7 +151,7 @@ void pci_write_config_segment(uint16_t segment, uint8_t bus, uint8_t dev,
 			|| dev >= 32 || func >= 8 || (offset & (width - 1)) != 0
 			|| offset > config_size - (size_t)width)
 		return;
-	struct acpi_mcfg_allocation *ecam = pci_find_ecam(segment, bus);
+	const struct acpi_mcfg_allocation *ecam = pci_find_ecam(segment, bus);
 	if(ecam) {
 		uintptr_t addr = vmem_higher_half((uintptr_t)ecam->address)
 				+ ((uintptr_t)(bus - ecam->start_bus) << 20)

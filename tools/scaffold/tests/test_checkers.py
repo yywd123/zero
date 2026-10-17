@@ -80,9 +80,9 @@ class CheckerHelperTests(unittest.TestCase):
                  for path in expected["paths"]]
         self.assertEqual(
             _confirmed_third_party_rule_violations(rules, paths, evidence), [])
-        evidence["uacpi"]["current_license_expression"] = "GPL-3.0-only"
+        evidence["nanoprintf"]["current_license_expression"] = "GPL-3.0-only"
         self.assertIn(
-            "confirmed third-party evidence changed: uacpi",
+            "confirmed third-party evidence changed: nanoprintf",
             _confirmed_third_party_rule_violations(rules, paths, evidence),
         )
 

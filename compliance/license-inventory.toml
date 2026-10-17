@@ -4,7 +4,7 @@ annotation_kind = "inventory-projection"
 historical_mit_through_commit = "0d81eb6912a96b611e6366bb129ac41108d2c193"
 license_cutover_commit = "528011d6330baa57b14ccb8fcaecc9700573d8b4"
 expected_path_count = 665
-expected_path_digest = "e0cdf663f3fcd3069c0690ff3c1fd79a28a78bfb851ad7ae1f31e7e2a71a969a"
+expected_path_digest = "fa8aac5ad4e6c782b3ae6291b88e54e65370be1d156b7cc11b5669f248492ec3"
 
 [evidence.zero-project]
 git_origin = "Zero repository history through the atomic license cutover"
@@ -84,19 +84,6 @@ evidence = "embedded Zero-Clause BSD text and license migration record"
 supporting_paths = ["include/third-party/nanoprintf.h", "doc/engineering/license-migration.md"]
 supporting_digest = "d7bbab64a229b85e830bbf876eabf8e83793ae321256eeac1d03f47d4e3f0d24"
 
-[evidence.uacpi]
-git_origin = "uACPI submodule commit 9c9b26d6291a1cdd9014cc5bb6b03e596697cbfd"
-copyright_holder = "uACPI upstream copyright holders"
-current_license_expression = "MIT"
-target_license_expression = "MIT"
-source_identity = "src/third-party/uacpi exact gitlink"
-local_modification = "clean upstream submodule; parent inventory does not recursively relicense members"
-build_distribution_role = "third-party ACPI production implementation"
-relicense_authority = "not applicable; upstream license preserved"
-evidence = "src/third-party/uacpi/LICENSE"
-supporting_paths = ["src/third-party/uacpi/LICENSE", ".gitmodules", "doc/engineering/license-migration.md"]
-supporting_digest = "375780799ff481e221ab567046c2f36371fd12d27ecf4fbb179921eeb2f6ab5e"
-
 [[rules]]
 id = "zero-mit-public"
 class = "ZERO_MIT_PUBLIC"
@@ -138,21 +125,12 @@ expected_path_digest = "d35e4a8e590cebbabacbf36e3844a65250eab492c31a56924fb830d6
 expected_identity_digest = "098da197412aaca96bcfd09664ac5bd1ecfd28d8b5a947e291640ce0d8cfbc12"
 
 [[rules]]
-id = "uacpi-upstream"
-class = "THIRD_PARTY_UPSTREAM"
-evidence = "uacpi"
-paths = ["src/third-party/uacpi"]
-expected_path_count = 1
-expected_path_digest = "f693f9a4547c0e38bab64372cc412a1db66dd54ae80b76582768a9cd9b4fdeae"
-expected_identity_digest = "fd6967cfd160698a8fd27ac63b423db1a96f6b529bd2e2dcd1d4842028d1c7da"
-
-[[rules]]
 id = "project-compliance-metadata"
 class = "COMPLIANCE_METADATA"
 evidence = "compliance-project"
-paths = [".gitattributes", ".gitmodules", "LICENSE", "compliance/license-inventory.toml"]
-expected_path_count = 4
-expected_path_digest = "c88ab39ffe27b5c02341ccccf6d2cdfe125a1ac9ab75555874736adb3638137e"
+paths = [".gitattributes", "LICENSE", "compliance/license-inventory.toml"]
+expected_path_count = 3
+expected_path_digest = "a5612357e8881264105009b0ac56fff467cd54f52ad07e81e2368189fd3dd765"
 
 [[rules]]
 id = "standard-license-texts"
@@ -167,5 +145,5 @@ id = "zero-gpl-owned"
 class = "ZERO_GPL_OWNED"
 evidence = "zero-project"
 fallback = true
-expected_path_count = 642
-expected_path_digest = "a93d0720cc53df84ce414f5cb7d0af0c45e3a8ae1d24bf950d8cfd4848c5bde9"
+expected_path_count = 644
+expected_path_digest = "e15244d71775b2bf538bb4844006e9331941adce634ff5ca3e710a8fef1c5e39"

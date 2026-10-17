@@ -15,7 +15,7 @@
 
 #include <mm/buddy.h>
 
-#include <uacpi/tables.h>
+#include <acpi/table.h>
 
 #include <utils/memutils.h>
 
@@ -28,11 +28,9 @@
 #define BOOT_ACPI_TABLE_MASK UINT64_C(0x1f)
 
 static bool boot_dump_acpi_table_present(const char *signature) {
-	uacpi_table table;
-	if(uacpi_unlikely_error(uacpi_table_find_by_signature(signature, &table)))
-		return false;
-	uacpi_table_unref(&table);
-	return true;
+	const void *table;
+	size_t length;
+	return acpi_table_find(signature, &table, &length) == 0;
 }
 
 static void boot_dump_publish_dmar(const dmar_topology_t *dmar) {
@@ -203,7 +201,7 @@ void boot_dump_print(void) {
 	printk("boot_dump.v1 guest.cache line_bytes=%u writeback=%s\n",
 		g_machine_conf.cache_line_bytes, x86_cache_writeback_method_name());
 	printk("  Firmware tables\n");
-	uint64_t acpi_table_count = uacpi_table_count();
+	uint64_t table_count = acpi_table_count();
 	uint64_t acpi_table_mask =
 		(boot_dump_acpi_table_present("APIC") ? BOOT_ACPI_TABLE_APIC : 0)
 		| (boot_dump_acpi_table_present("FACP") ? BOOT_ACPI_TABLE_FADT : 0)
@@ -211,10 +209,10 @@ void boot_dump_print(void) {
 		| (boot_dump_acpi_table_present("DMAR") ? BOOT_ACPI_TABLE_DMAR : 0)
 		| (boot_dump_acpi_table_present("IVRS") ? BOOT_ACPI_TABLE_IVRS : 0);
 	formatted_message_record_publish(FORMATTED_MESSAGE_BOOT_ACPI_TABLE_SUMMARY,
-		FORMATTED_MESSAGE_SOURCE_BOOT, 0, acpi_table_count, acpi_table_mask,
+		FORMATTED_MESSAGE_SOURCE_BOOT, 0, table_count, acpi_table_mask,
 		BOOT_ACPI_TABLE_MASK, 0);
 	printk("boot_dump.v1 guest.acpi tables=%zu apic=%u fadt=%u mcfg=%u "
-		"dmar=%u ivrs=%u\n", (size_t)acpi_table_count,
+		"dmar=%u ivrs=%u\n", (size_t)table_count,
 		!!(acpi_table_mask & BOOT_ACPI_TABLE_APIC),
 		!!(acpi_table_mask & BOOT_ACPI_TABLE_FADT),
 		!!(acpi_table_mask & BOOT_ACPI_TABLE_MCFG),

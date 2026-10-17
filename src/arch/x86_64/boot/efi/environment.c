@@ -2,7 +2,7 @@
 
 #include <efi/protocols.h>
 
-#include <acpi/acpi.h>
+#include <acpi/table.h>
 #include <boot/environment.h>
 #include <kernel/io.h>
 #include <kernel/machine_conf.h>

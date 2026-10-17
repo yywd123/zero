@@ -160,6 +160,23 @@
   已裁定（2026-10-17）：AMD-Vi作为受支持实现保留登记，暂缓实现（无AMD设备），先做VT-d；不划到界外。
   `PROPOSED`仅指要求清单本身尚待确认。
 
+- `DSN-004` uACPI 移除（2026-10-18，未提交）：
+  已删除`src/third-party/uacpi`子模块、`acpi/uacpi_binding.c`、`mk/kernel.mk`的uACPI收集、`.gitmodules`与许可证清单中的
+  uACPI条目；`acpi.c`只剩`acpi_tables_init()`+`dmar_runtime_capture()`。
+  新增`acpi/table.c`（RSDP校验、RSDT/XSDT遍历、按签名查找）与`acpi/madt.c`（MADT遍历与中断拓扑）；
+  HPET/MCFG/DMAR/MADT/boot_dump全部改为`acpi_table_find()`。
+  验证：`make -j4`通过；q35+OVMF真实启动到达`stage=source-isolation`；`check repository`18/18；checker单测42项通过。
+  缺口（已登记，非静默降级）：Kernel不再有PCI root发现，也不发布device graph；通用lane无VT-d，仍在隔离检查处fail closed；
+  VT-d lane由`dmar_runtime_prepare()`建立plan，并在无PCI拓扑下完成activation。
+  已裁定（2026-10-18）：A2——requester审计移到设备认领时刻；activation只证明结构全量覆盖，
+  plan以`requester_audit_deferred`标记；B保持——Kernel自行初始化IOMMU，root发布仍要求deny-all ACTIVE。
+  验证（q35+OVMF，`-device intel-iommu`，`VTD_DENY_ALL_ACTIVATION=1 ROOT_FIXTURE_EXIT_AFTER_READY=1`）：
+  deny-all在无PCI拓扑下激活成功，root启动并以`reason=root-main-thread-exit`终止。
+  待做：claim时刻的requester审计接口已落地（`vtd_requester_audit_resolve`纯解析 + `vtd_requester_audit`认领期入口，
+  后者首次调用做一次有界MCFG枚举）；尚未接入claim路径——当前claim只持有catalog域身份，没有BDF，
+  需要device identity携带`segment/bus/device/function`后才能调用。
+  TE时刻bus-master证据登记为未覆盖。
+
 - `DSN-002`：可控执行环境的职责与首个消费者。
   状态：暂放，不激活完整控制协议设计。矛盾：兼容层、分析/逆向、隔离都需要接管部分执行行为，但“控制一切且不可检测”不能由硬件虚拟化自动保证。
   本轮保留候选：确认目标所有可调度实体暂停后，按显式授权重绑定目标地址空间中指定映射；不重解释旧object身份或替换其全局用途。

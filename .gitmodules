@@ -1,3 +1,0 @@
-[submodule "src/third-party/uacpi"]
-	path = src/third-party/uacpi
-	url = https://github.com/uACPI/uACPI

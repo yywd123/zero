@@ -152,29 +152,22 @@ void show_mem_usage(const char *msg) {
 
 	pci_topology_init();
 
-	uacpi_status acpi_status = acpi_load_namespace();
-	if(uacpi_unlikely_error(acpi_status))
-		panic("kernel: ACPI namespace setup failed: %s",
-			uacpi_status_to_string(acpi_status));
+	/* 只建立 DMAR 能力快照与 activation plan；不需要 PCI 拓扑。 */
+	dmar_runtime_prepare();
+
+	/*
+	 * 设备发现已交给用户态服务：Kernel 不再加载 AML、不再遍历 namespace。
+	 * 因此这里没有 PCI root 发现，也不发布 device graph——这是已登记的缺口，
+	 * 不是静默降级。requester 审计移到设备认领时刻（A2）。
+	 */
 	diagnostic_record_publish(DIAGNOSTIC_EVENT_BOOT_ACPI_READY, 0,
 		DIAGNOSTIC_RECORD_FLAG_TIMESTAMP_UNAVAILABLE,
 		per_cpu->apic_id, 0, 0, 0);
-
-	show_mem_usage("post acpi_load_namespace");
-
-	acpi_discover_pci_topology();
-	const device_graph_t *device_graph = acpi_runtime_device_graph();
-	if(device_catalog_bootstrap_publish_graph(device_graph, 1) != 0)
-		panic("kernel: failed to stage PCI graph catalog summaries");
 #if defined(VTD_DENY_ALL_ACTIVATION) && !defined(ZERO_HOST_TEST)
 	const vtd_activation_plan_t *vtd_plan = vtd_runtime_activation_plan();
 	const dmar_register_windows_t *vtd_windows = dmar_runtime_register_windows();
-	static pci_topology_snapshot_t current_pci;
 	int vtd_activation_ret = (!vtd_plan || !vtd_windows) ? -EINVAL
-		: pci_topology_snapshot_capture(&current_pci);
-	if(vtd_activation_ret == 0)
-		vtd_activation_ret = vtd_runtime_activate_deny_all(
-			vtd_plan, &current_pci, vtd_windows);
+		: vtd_runtime_activate_deny_all(vtd_plan, NULL, vtd_windows);
 	if(vtd_activation_ret != 0)
 		panic("kernel: VT-d deny-all activation failed error=%d", vtd_activation_ret);
 #ifndef QEMU_INTEGRATION_TEST

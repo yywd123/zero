@@ -14,6 +14,7 @@
 #include <mm/vmem.h>
 
 #include <utils/memutils.h>
+#include <utils/lock.h>
 #include <kernel/panic.h>
 
 #define VTD_CAP_ND_MASK UINT64_C(0x7)
@@ -584,7 +585,7 @@ static bool vtd_pci_function_is_requester_candidate(
 int vtd_build_activation_plan(const dmar_topology_t *topology,
 		const dmar_capability_snapshot_t *capabilities,
 		const pci_topology_snapshot_t *pci, vtd_activation_plan_t *plan) {
-	if(!topology || !capabilities || !pci || !plan
+	if(!topology || !capabilities || !plan
 			|| !topology->proof_supported || topology->proof_generation == 0
 			|| topology->drhd_count == 0
 			|| topology->drhd_count > DMAR_MAX_DRHDS
@@ -593,15 +594,19 @@ int vtd_build_activation_plan(const dmar_topology_t *topology,
 			|| capabilities->drhd_count != topology->drhd_count
 			|| topology->rmrr_count != 0)
 		return -EINVAL;
-	int ret = pci_topology_validate(pci);
-	if(ret != 0) return ret;
+	int ret = 0;
+	if(pci) {
+		ret = pci_topology_validate(pci);
+		if(ret != 0) return ret;
+	}
 	vtd_activation_plan_t built = {
 		.topology_generation = topology->proof_generation,
-		.pci_generation = pci->generation,
+		.pci_generation = pci ? pci->generation : 0,
 		.unit_count = topology->drhd_count,
 		.legacy_mode = true,
 		.all_units_translation_disabled = true,
-		.all_requesters_uniquely_owned = true,
+		.all_requesters_uniquely_owned = pci != NULL,
+		.requester_audit_deferred = pci == NULL,
 		.rmrr_absent = true,
 		.fault_handling_required = true,
 		.invalidation_required = true,
@@ -627,7 +632,7 @@ int vtd_build_activation_plan(const dmar_topology_t *topology,
 			.require_dma32_table_pages = true,
 		};
 	}
-	for(size_t i = 0; i < pci->count; i++) {
+	for(size_t i = 0; pci && i < pci->count; i++) {
 		const pci_function_fact_t *function = &pci->functions[i];
 		if(!vtd_pci_function_is_requester_candidate(function)) continue;
 		dmar_requester_proof_t proof;
@@ -796,6 +801,79 @@ static int vtd_table_storage_validate(const vtd_activation_plan_t *plan,
 	}
 	return 0;
 }
+
+int vtd_requester_audit_resolve(const dmar_topology_t *topology,
+		const pci_topology_snapshot_t *pci,
+		const pci_function_fact_t *target, vtd_requester_audit_t *audit) {
+	if(!audit) return -EINVAL;
+	dmar_requester_proof_t proof;
+	int ret = dmar_resolve_requester(topology, pci, target, &proof);
+	if(ret != 0) return ret;
+	size_t unit_index;
+	for(unit_index = 0; unit_index < topology->drhd_count; unit_index++) {
+		if(topology->drhds[unit_index].register_base
+				== proof.drhd_register_base
+				&& topology->drhds[unit_index].segment
+				== proof.function.location.segment)
+			break;
+	}
+	if(unit_index == topology->drhd_count) return -ENODEV;
+	*audit = (vtd_requester_audit_t) {
+		.topology_generation = proof.dmar_generation,
+		.function = proof.function,
+		.requester_id = proof.requester_id,
+		.unit_index = (uint8_t)unit_index,
+		.explicit_scope = proof.explicit_scope,
+		.direct_root_endpoint = proof.direct_root_endpoint,
+	};
+	return 0;
+}
+
+#ifndef ZERO_HOST_TEST
+static irq_spinlock_t requester_audit_lock;
+static pci_topology_snapshot_t requester_audit_snapshot;
+
+int vtd_requester_audit(uint16_t segment, uint8_t bus, uint8_t device,
+		uint8_t function, vtd_requester_audit_t *audit) {
+	if(!audit) return -EINVAL;
+	const dmar_topology_t *topology = dmar_runtime_topology();
+	if(!topology) return -ENODEV;
+
+	pci_function_location_t location = {
+		.segment = segment,
+		.bus = bus,
+		.device = device,
+		.function = function,
+	};
+	pci_function_fact_t target;
+	int ret = pci_function_current_fact(&location, &target);
+	if(ret != 0) return ret;
+
+	/*
+	 * 审计需要 target 的 bridge 链事实。启动期不再枚举，所以第一次认领时
+	 * 做一次有界 MCFG 枚举，并在锁内复用同一份快照。
+	 */
+	irq_flags_t irq_flags = irq_spinlock_acquire(&requester_audit_lock);
+	ret = pci_topology_snapshot_capture(&requester_audit_snapshot);
+	if(ret == 0) {
+		pci_function_identity_t identity =
+			pci_function_identity_from_fact(&target);
+		const pci_function_fact_t *resolved = NULL;
+		if(pci_topology_resolve_identity(&requester_audit_snapshot,
+				&identity, &resolved) != 0) {
+			int count = pci_enumerate_mcfg();
+			ret = count < 0 ? count
+				: pci_topology_snapshot_capture(
+					&requester_audit_snapshot);
+		}
+	}
+	if(ret == 0)
+		ret = vtd_requester_audit_resolve(topology,
+			&requester_audit_snapshot, &target, audit);
+	irq_spinlock_release(&requester_audit_lock, irq_flags);
+	return ret;
+}
+#endif
 
 int vtd_table_image_build(const vtd_activation_plan_t *plan,
 		vtd_table_storage_t *storage) {
@@ -1797,6 +1875,7 @@ static int vtd_activation_enable_translation(void *private, size_t unit) {
 
 static int vtd_activation_requesters_ready(void *private) {
 	vtd_production_activation_context_t *context = private;
+	if(context->plan->requester_audit_deferred) return 0;
 	vtd_pci_command_reader_t reader = { .read = vtd_pci_read_command };
 	vtd_preflight_receipt_t receipt;
 	return vtd_preflight_requesters(context->plan, &reader, &receipt);
@@ -1835,12 +1914,14 @@ static int vtd_production_precommit_fail(int error) {
 int vtd_runtime_activate_deny_all(const vtd_activation_plan_t *plan,
 		const pci_topology_snapshot_t *pci,
 		const dmar_register_windows_t *windows) {
-	if(!plan || !pci || !windows)
+	if(!plan || !windows)
 		return -EINVAL;
 	int ret = vtd_register_windows_validate(plan, windows);
 	if(ret != 0) return ret;
-	ret = vtd_activation_plan_validate_pci(plan, pci);
-	if(ret != 0) return ret;
+	if(pci) {
+		ret = vtd_activation_plan_validate_pci(plan, pci);
+		if(ret != 0) return ret;
+	}
 	ret = vtd_activation_authority_begin(&runtime_authority);
 	if(ret != 0) return ret;
 	diagnostic_record_publish(DIAGNOSTIC_EVENT_VTD_ACTIVATION_BEGIN, 0,
@@ -1864,9 +1945,12 @@ int vtd_runtime_activate_deny_all(const vtd_activation_plan_t *plan,
 	vtd_pci_command_reader_t pci_reader = {
 		.read = vtd_pci_read_command,
 	};
-	vtd_preflight_receipt_t requester_preflight;
-	ret = vtd_preflight_requesters(plan, &pci_reader, &requester_preflight);
-	if(ret != 0) return vtd_production_precommit_fail(ret);
+	vtd_preflight_receipt_t requester_preflight = {0};
+	if(!plan->requester_audit_deferred) {
+		ret = vtd_preflight_requesters(plan, &pci_reader,
+			&requester_preflight);
+		if(ret != 0) return vtd_production_precommit_fail(ret);
+	}
 	vtd_preflight_receipt_t preflight;
 	ret = vtd_preflight_registers(plan, &production_activation.register32,
 		&production_activation.register64, &preflight);
@@ -1916,10 +2000,13 @@ int vtd_runtime_activate_deny_all(const vtd_activation_plan_t *plan,
 	diagnostic_record_publish(DIAGNOSTIC_EVENT_VTD_TABLES_PUBLISHED, 0,
 		VTD_DIAGNOSTIC_FLAGS, production_activation.publication.unit_count,
 		plan->unit_count, VTD_BLOCKED_TABLE_PAGES, 0);
-	ret = vtd_preflight_requesters(plan, &pci_reader, &preflight);
-	if(ret != 0) {
-		vtd_table_storage_release(&allocator, &production_activation.storage);
-		return vtd_production_precommit_fail(ret);
+	if(!plan->requester_audit_deferred) {
+		ret = vtd_preflight_requesters(plan, &pci_reader, &preflight);
+		if(ret != 0) {
+			vtd_table_storage_release(&allocator,
+				&production_activation.storage);
+			return vtd_production_precommit_fail(ret);
+		}
 	}
 	ret = vtd_production_fault_backend_init(&production_activation.fault,
 		plan, windows, &production_activation.fault_backend);

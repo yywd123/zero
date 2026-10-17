@@ -1,7 +1,6 @@
 #include <acpi/dmar.h>
 
-#include <uacpi/acpi.h>
-#include <uacpi/tables.h>
+#include <acpi/table.h>
 
 #include <kernel/io.h>
 #include <kernel/paging.h>
@@ -30,8 +29,6 @@
 static dmar_topology_t runtime_topology;
 static dmar_capability_snapshot_t runtime_capabilities;
 static dmar_runtime_state_t runtime_state = DMAR_RUNTIME_ABSENT;
-static pci_topology_snapshot_t runtime_pci;
-static bool runtime_pci_valid;
 static uint64_t next_proof_generation;
 
 static uint16_t read_le16(const uint8_t *p) {
@@ -427,29 +424,26 @@ void dmar_runtime_capture(void) {
 	memset(&runtime_topology, 0, sizeof(runtime_topology));
 	memset(&runtime_capabilities, 0, sizeof(runtime_capabilities));
 	runtime_state = DMAR_RUNTIME_ABSENT;
-	runtime_pci_valid = false;
-	uacpi_table table;
-	if(uacpi_unlikely_error(uacpi_table_find_by_signature("DMAR", &table)))
+	const void *table;
+	size_t table_length;
+	if(acpi_table_find("DMAR", &table, &table_length) != 0)
 		return;
-	const uint8_t *bytes = table.ptr;
-	size_t mapped_size = table.hdr ? table.hdr->length : 0;
+	const uint8_t *bytes = table;
+	size_t mapped_size = table_length;
 	if(!bytes || mapped_size < DMAR_HEADER_SIZE
 			|| dmar_parse(bytes, mapped_size, &runtime_topology) != 0
 			|| !runtime_topology.proof_supported)
 		runtime_state = DMAR_RUNTIME_TOPOLOGY_REJECTED;
 	else
 		runtime_state = DMAR_RUNTIME_TOPOLOGY_ONLY;
-	uacpi_table_unref(&table);
 }
 
-void dmar_runtime_pci_ready(void) {
-	runtime_pci_valid = pci_topology_snapshot_capture(&runtime_pci) == 0;
+/*
+ * 在启动期建立 capability snapshot 与 activation plan。
+ * 不消费 PCI 拓扑：requester 审计已移到设备认领时刻（A2）。
+ */
+void dmar_runtime_prepare(void) {
 	if(runtime_state != DMAR_RUNTIME_TOPOLOGY_ONLY) return;
-	if(!runtime_pci_valid) {
-		vtd_runtime_plan_invalidate();
-		runtime_state = DMAR_RUNTIME_TOPOLOGY_REJECTED;
-		return;
-	}
 #ifndef ZERO_HOST_TEST
 	memset(&runtime_register_windows, 0, sizeof(runtime_register_windows));
 	if(dmar_map_register_windows(&runtime_topology, NULL, runtime_map_register,
@@ -464,7 +458,7 @@ void dmar_runtime_pci_ready(void) {
 		return;
 	}
 	runtime_state = DMAR_RUNTIME_CAPABILITY_ONLY;
-	vtd_runtime_plan(&runtime_topology, &runtime_capabilities, &runtime_pci);
+	vtd_runtime_plan(&runtime_topology, &runtime_capabilities, NULL);
 	const vtd_activation_plan_t *plan = vtd_runtime_activation_plan();
 	if(plan) {
 		uint32_t lengths[DMAR_MAX_DRHDS] = {0};

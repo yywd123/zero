@@ -929,5 +929,32 @@ bool vtd_test(void) {
 	TEST_CHECK(vtd_build_activation_plan(&topology, &capabilities, &pci,
 		&unchanged) == -ENOTSUP
 		&& memcmp(&unchanged, &expected, sizeof(unchanged)) == 0);
+
+	/* A2：认领期 requester 审计（纯解析，不读硬件） */
+	{
+		pci_function_fact_t target = second;
+		pci_topology_snapshot_t snap = {
+			.functions = {second},
+			.count = 1,
+			.generation = 1,
+		};
+		vtd_requester_audit_t audit;
+		TEST_CHECK(vtd_requester_audit_resolve(&topology, &snap, &target,
+			&audit) == 0);
+		TEST_CHECK(audit.unit_index == 1
+			&& audit.requester_id == 16
+			&& audit.topology_generation == topology.proof_generation
+			&& !audit.explicit_scope);
+
+		pci_function_fact_t stale = second;
+		stale.incarnation++;
+		TEST_CHECK(vtd_requester_audit_resolve(&topology, &snap, &stale,
+			&audit) == -ESTALE);
+
+		topology.drhds[1].include_all = false;
+		TEST_CHECK(vtd_requester_audit_resolve(&topology, &snap, &target,
+			&audit) == -ENODEV);
+		topology.drhds[1].include_all = true;
+	}
 	return true;
 }

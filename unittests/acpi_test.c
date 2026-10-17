@@ -1,6 +1,7 @@
 #include <stdint.h>
 
 #include <acpi/acpi.h>
+#include <acpi/table.h>
 
 #include "test.h"
 
@@ -64,23 +65,6 @@ bool acpi_test(void) {
 	TEST_CHECK(acpi_madt_for_each(madt, count_madt_entry, &count) == -EINVAL);
 	first->length = sizeof(*first) + 1;
 	TEST_CHECK(acpi_madt_for_each(madt, count_madt_entry, &count) == -EINVAL);
-
-	TEST_CHECK(acpi_device_sta_enabled(0x0f));
-	TEST_CHECK(acpi_device_sta_enabled(0x0b));
-	TEST_CHECK(!acpi_device_sta_enabled(0x09));
-	TEST_CHECK(!acpi_device_sta_enabled(0x0a));
-	uint8_t pci_device;
-	uint8_t pci_function;
-	TEST_CHECK(acpi_pci_adr_decode(0x001f0007, &pci_device, &pci_function));
-	TEST_CHECK(pci_device == 31 && pci_function == 7);
-	TEST_CHECK(!acpi_pci_adr_decode(0x00200000, &pci_device, &pci_function));
-	TEST_CHECK(!acpi_pci_adr_decode(0x00000008, &pci_device, &pci_function));
-	TEST_CHECK(!acpi_pci_adr_decode(1ULL << 32, &pci_device, &pci_function));
-	TEST_CHECK(!acpi_pci_adr_decode(0, NULL, &pci_function));
-	TEST_CHECK(acpi_pci_adr_context_valid(true, true, true));
-	TEST_CHECK(!acpi_pci_adr_context_valid(false, true, true));
-	TEST_CHECK(!acpi_pci_adr_context_valid(true, false, true));
-	TEST_CHECK(!acpi_pci_adr_context_valid(true, true, false));
 
 	uint8_t topology_storage[sizeof(struct acpi_madt)
 		+ 2 * sizeof(struct acpi_madt_ioapic)

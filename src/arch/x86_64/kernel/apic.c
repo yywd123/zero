@@ -5,15 +5,12 @@
 #include <kernel/log.h>
 #include <kernel/paging.h>
 
-#include <acpi/acpi.h>
+#include <acpi/table.h>
 
 #include <mm/vmem.h>
 
 #include <utils/memutils.h>
 #include <kernel/panic.h>
-
-#include <uacpi/tables.h>
-#include <uacpi/acpi.h>
 
 #define LEGACY_PIC_MASTER_DATA_PORT 0x21
 #define LEGACY_PIC_SLAVE_DATA_PORT 0xa1
@@ -118,17 +115,18 @@ static int apic_madt_entry(const struct acpi_entry_hdr *entry, void *context) {
 }
 
 void apic_init() {
-	uacpi_table tbl;
-	if(uacpi_unlikely_error(uacpi_table_find_by_signature("APIC", &tbl)))
+	const void *table;
+	size_t table_length;
+	if(acpi_table_find("APIC", &table, &table_length) != 0)
 		panic("apic: can't get MADT table from acpi");
 
-	struct acpi_madt *madt = tbl.ptr;
+	const struct acpi_madt *madt = table;
 	struct apic_madt_context context = {
 		.physical_base = madt->local_interrupt_controller_address,
 	};
-	if(acpi_madt_for_each(madt, apic_madt_entry, &context) != 0)
+	if(table_length < sizeof(*madt)
+			|| acpi_madt_for_each(madt, apic_madt_entry, &context) != 0)
 		panic("apic: malformed MADT");
-	uacpi_table_unref(&tbl);
 
 	apic_physical_base = context.physical_base;
 	bool use_x2apic = apic_cpu_has_x2apic();

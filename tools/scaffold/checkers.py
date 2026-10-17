@@ -378,11 +378,6 @@ CONFIRMED_THIRD_PARTY_RULES = {
         "evidence": "nanoprintf",
         "paths": ("include/third-party/nanoprintf.h",),
     },
-    "uacpi-upstream": {
-        "class": "THIRD_PARTY_UPSTREAM",
-        "evidence": "uacpi",
-        "paths": ("src/third-party/uacpi",),
-    },
 }
 
 CONFIRMED_THIRD_PARTY_EVIDENCE = {
@@ -401,14 +396,6 @@ CONFIRMED_THIRD_PARTY_EVIDENCE = {
         "source_identity": "include/third-party/nanoprintf.h",
         "local_modification": "NPF_FORCE_INLINE to NPF_NOINLINE local patch recorded separately",
         "relicense_authority": "not applicable; selected upstream 0BSD option preserved",
-    },
-    "uacpi": {
-        "copyright_holder": "uACPI upstream copyright holders",
-        "current_license_expression": "MIT",
-        "target_license_expression": "MIT",
-        "source_identity": "src/third-party/uacpi exact gitlink",
-        "local_modification": "clean upstream submodule; parent inventory does not recursively relicense members",
-        "relicense_authority": "not applicable; upstream license preserved",
     },
 }
 
@@ -922,10 +909,10 @@ def _production_includes(context: CheckContext) -> CheckResult:
     suffixes = {".c", ".h", ".S"}
     include_re = re.compile(r"^\s*#\s*include\s*<([^>]+)>", re.M)
     compiler_headers = {"float.h", "limits.h", "stdarg.h", "stdbool.h", "stddef.h", "stdint.h"}
-    project_prefixes = ("arch/", "acpi/", "boot/", "drv/", "efi/", "kernel/", "mm/", "service/", "third-party/", "uacpi/", "utils/", "zero/")
+    project_prefixes = ("arch/", "acpi/", "boot/", "drv/", "efi/", "kernel/", "mm/", "service/", "third-party/", "utils/", "zero/")
     denied_headers = {"cpuid.h", "elf.h", "errno.h", "immintrin.h", "intrin.h", "pthread.h", "stdio.h", "stdlib.h", "stdatomic.h", "string.h", "unistd.h", "x86intrin.h"}
     denied_prefixes = ("asm/", "linux/", "sys/", "Library/")
-    licenses = (root / "include/third-party/musl/COPYRIGHT", root / "src/third-party/uacpi/LICENSE")
+    licenses = (root / "include/third-party/musl/COPYRIGHT",)
     violations: list[dict[str, str]] = []
     checked = 0
     for path in licenses:

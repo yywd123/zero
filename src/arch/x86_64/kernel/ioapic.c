@@ -3,15 +3,12 @@
 #include <kernel/io.h>
 #include <kernel/paging.h>
 
-#include <acpi/acpi.h>
+#include <acpi/table.h>
 
 #include <mm/vmem.h>
 
 #include <kernel/panic.h>
 #include <utils/memutils.h>
-
-#include <uacpi/tables.h>
-#include <uacpi/acpi.h>
 
 #define IOAPIC_CTRL_GSI_MASK UINT32_MAX
 #define IOAPIC_CTRL_ACTIVE_LOW BIT(32)
@@ -166,11 +163,13 @@ int ioapic_sci_irq_route(uint32_t irq, uintptr_t *ctrl_data, uint32_t *gsi) {
 }
 
 void ioapic_init() {
-	uacpi_table tbl;
-	if(uacpi_unlikely_error(uacpi_table_find_by_signature("APIC", &tbl)))
+	const void *table;
+	size_t table_length;
+	if(acpi_table_find("APIC", &table, &table_length) != 0)
 		panic("ioapic: can't get MADT table from acpi");
-	if(acpi_madt_parse_interrupt_topology(tbl.ptr,
-			&interrupt_topology) != 0)
+	if(table_length < sizeof(struct acpi_madt)
+			|| acpi_madt_parse_interrupt_topology(table,
+				&interrupt_topology) != 0)
 		panic("ioapic: malformed or unsupported MADT interrupt topology");
 
 	uint32_t destination = apic_get_self_id();
@@ -225,5 +224,4 @@ void ioapic_init() {
 				interrupt_topology.overrides[i].source,
 				interrupt_topology.overrides[i].gsi);
 	}
-	uacpi_table_unref(&tbl);
 }

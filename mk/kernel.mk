@@ -209,9 +209,7 @@ endif
 AS_SRCS := $(call find_files,src,! -path "src/arch/*",".*\.S$$")
 AS_SRCS += $(call find_files,src/arch/$(ARCH),,".*\.S$$")
 # third-party
-CFLAGS += -Isrc/third-party/uacpi/include
-C_SRCS += $(call find_files,src/third-party/,,".*-impl\.c$$")
-C_SRCS += $(call find_files,src/third-party/uacpi/source,,".*\.c$$")
+C_SRCS += $(call find_files,src/third-party/,,".*-impl\\.c$$")
 
 C_OBJS := $(patsubst %.c,$(OBJ_DIR)/%.c.o,$(C_SRCS))
 AS_OBJS := $(patsubst src/%.S,$(OBJ_DIR)/src/%.S.o,$(AS_SRCS))
@@ -253,7 +251,6 @@ UNITTEST_SRCS += user/integration/smoke_supervisor_plan.c
 UNITTEST_CFLAGS := -std=c23 -g -Wall -Wextra -Werror -pthread
 UNITTEST_CFLAGS += -DZERO_HOST_TEST -DARCH=\"$(ARCH)\" -DBUILD_TRIPLE=\"$(BUILD_TRIPLE)\"
 UNITTEST_CFLAGS += -Iinclude -Iinclude/arch/$(ARCH) -include include/base.h
-UNITTEST_CFLAGS += -Isrc/third-party/uacpi/include
 HOST_TEST_OBJ_DIR := $(OBJ_DIR)/host-test
 HOST_TEST_C_SRCS := $(sort $(C_SRCS) $(SERVICE_SRCS))
 HOST_TEST_C_OBJS := $(patsubst %.c,$(HOST_TEST_OBJ_DIR)/%.c.o,\

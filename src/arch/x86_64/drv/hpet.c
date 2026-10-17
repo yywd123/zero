@@ -1,6 +1,6 @@
 #include <drv/hpet.h>
 
-#include <acpi/acpi.h>
+#include <acpi/table.h>
 
 #include <mm/vmem.h>
 
@@ -10,9 +10,6 @@
 #include <kernel/paging.h>
 
 #include <kernel/panic.h>
-#include <uacpi/tables.h>
-#include <uacpi/acpi.h>
-#include <uacpi/utilities.h>
 
 #define HPET_CAPABILITY 0x00
 #define HPET_CONFIG 0x10
@@ -36,14 +33,15 @@ bool arch_time_source_read(uint64_t *out_counter, uint64_t *out_period_fs) {
 }
 
 void hpet_time_source_init(void) {
-	uacpi_table tbl;
-	if(uacpi_unlikely_error(uacpi_table_find_by_signature("HPET", &tbl)))
+	const void *table;
+	size_t table_length;
+	if(acpi_table_find("HPET", &table, &table_length) != 0)
 		panic("hpet: ACPI HPET table is required for the bootstrap clocksource");
 
-	struct acpi_hpet *hpet = tbl.ptr;
-	if(!hpet || hpet->hdr.length < sizeof(*hpet))
+	const struct acpi_hpet *hpet = table;
+	if(table_length < sizeof(*hpet) || hpet->hdr.length < sizeof(*hpet))
 		panic("hpet: malformed ACPI HPET table");
-	if(hpet->address.address_space_id != UACPI_ADDRESS_SPACE_SYSTEM_MEMORY
+	if(hpet->address.address_space_id != ACPI_ADDRESS_SPACE_SYSTEM_MEMORY
 			|| hpet->address.address == 0)
 		panic("hpet: unsupported ACPI address space=%u address=0x%lx",
 			hpet->address.address_space_id, hpet->address.address);
@@ -56,7 +54,6 @@ void hpet_time_source_init(void) {
 	if(paging_direct_map_set_uc(hpet_paddr,
 			HPET_COUNTER + sizeof(uint64_t), &hpet_base) != 0)
 		panic("hpet: failed to map MMIO window at 0x%lx", hpet_paddr);
-	uacpi_table_unref(&tbl);
 
 	uint64_t capability = mmio_read64(hpet_base, HPET_CAPABILITY);
 	if(!(capability & HPET_CAP_COUNTER_64BIT))

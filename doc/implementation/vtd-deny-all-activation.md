@@ -67,15 +67,25 @@ Linux不审计“每个requester唯一DRHD归属”，本阶段审计并拒绝�
 - `ECAP.C=0`时BSP已验证并发布cache writeback primitive，activation期间只有BSP执行writeback；每个AP在启动并可能使用
   该primitive前必须通过既有per-CPU兼容验证，不一致立即fail-stop；
 - BSP APIC、IDT和dynamic external vector allocator可用，AP尚未启动，普通timer interrupt尚未开放；
-- 全部DMAR requester在任何table allocation前由新鲜capture并验证的`pci_topology_snapshot_t`及其`pci_function_identity_t`
-  readback PCI Command，确认配置空间可读并且requester
-  已被deny-all table覆盖；本阶段不尝试接管、清除或猜测已经active的Bus Master。
+- Activation 不消费 PCI 拓扑：requester 审计已移到设备认领时刻（见下节）。本阶段只要求 DMAR 拓扑证明、
+  unit 寄存器 readback 与结构全量的 deny-all 表；不尝试接管、清除或猜测已经 active 的 Bus Master。
 
 任一条件不满足时不得写VT-d寄存器。Capability-only evidence lane保持原样，不由本阶段静默接管已启用translation的机器。
 首个QEMU production lane冻结QEMU `9.2.1`及reset tuple：`FECTL=0x80000000`、`FEUADDR=0`、`FEADDR=0`、`FEDATA=0`。
 Fault-event preflight必须读取这些原始寄存器并exact匹配；否则在任何fault register改写前拒绝activation。后续QEMU版本或其他
 硬件的accepted reset tuple必须另立review，不能由实现自行扩大。该限制防止
 固件旧MSI已投递到未知CPU/vector后被新handler错误接管。
+
+## Requester 审计（认领时刻）
+
+deny-all 表对每个 unit 的 256 个 root entry、每个 256 个 context entry 全部 present，任何 RID 都被拦；
+因此**阻挡范围不依赖启动期枚举**。requester 相关证据分两类，归属不同时刻：
+
+- 唯一 DRHD 归属：在设备被认领时用 DMAR scope 与 PCI readback 验证，不满足则拒绝认领。
+- TE 时刻 bus master 状态：不再采集，登记为未覆盖（属于 pre-TE 窗口，本阶段从未声称覆盖）。
+
+plan 中的 `requester_audit_deferred` 标记该状态；activation receipt 的 requester 字段为 0。
+启动期不再调用 `dmar_runtime_pci_ready()`，`dmar_runtime_prepare()` 只建立 capability snapshot 与 plan。
 
 ## Boot插槽
 
