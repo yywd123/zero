@@ -70,7 +70,7 @@ steps = [
   { id = "production-kernel-fatal", kind = "debug", target_profile = "production-release-kernel-fatal-smoke", execution_inputs = { firmware = { input_owner = "release-readonly-prepared-resource", resource = "ovmf", consumer_role = "qemu-pflash-code" } }, timeout_seconds = 300 },
   { id = "production-release-artifacts", kind = "production-artifacts", target_profile = "production-generic", timeout_seconds = 1800 },
   { id = "production-acceptance-artifacts", kind = "production-artifacts", target_profile = "production-generic-acceptance", timeout_seconds = 1800 },
-  # generic/device 无已证明 source 隔离时在 bootstrap 入口 fail closed；步骤名必须显式写 isolation-reject，
+  # generic/device 不建立 VT-d deny-all 时在 bootstrap 入口 fail closed；步骤名必须显式写 isolation-reject，
   # 该 PASS 表示“按隔离拒绝合同拒绝”，不能被读成“生产 ready 并启动 root”。
   { id = "production-isolation-reject-smoke", kind = "debug", target_profile = "production-isolation-reject-smoke", execution_inputs = { firmware = { input_owner = "release-readonly-prepared-resource", resource = "ovmf", consumer_role = "qemu-pflash-code" } }, timeout_seconds = 300 },
   { id = "production-device-artifacts", kind = "production-artifacts", target_profile = "production-device-acceptance", timeout_seconds = 1800 },
@@ -709,6 +709,8 @@ arg3 = 0
 match_policy = "equals"
 match_data = 1
 
+# 【1B·观测层】fault readiness/drain 不构成 1A 保护效果的证据；本 profile 已整体挂起，
+# 该 condition 随 1B 一起在第一个 allowing domain 出现时重新激活。
 [debug.production-vtd-deny-all-smoke.conditions.structured_vtd_fault_ready]
 source = "terminal.dump"
 parser = "diagnostic-record.v1"
@@ -743,7 +745,7 @@ backend = "production-efi-ready"
 build = "production-generic-acceptance-init-fail"
 build_policy = "ensure"
 timeout_seconds = 1800
-# 注入只在已证明隔离的 VT-d lane 运行（generic 无隔离时不 launch root）。
+# 注入只在 VT-d deny-all 已 ACTIVE 的 lane 运行（generic 不建立该前提时不 launch root；前提范围见 `vtd-deny-all-activation.md`）。
 environment = { ZERO_PRODUCTION_REQUIRE_VTD_DENY_ALL = "1", ZERO_PRODUCTION_EXPECT = "init-fail" }
 
 [debug.production-init-fail-smoke.conditions.terminal_reason]
@@ -786,7 +788,7 @@ match_data = 0
 
 # 【就地挂起，勿按名读作“支持”】以下 production-com2-mismatch-smoke 及其 release 变体已从
 # [release.milestone] 活跃清单移除：原场景要求 device-acceptance lane 走到 completion 后校验 com2 mismatch，
-# 而 device lane 无已证明 source 隔离时在 bootstrap 入口即 fail closed（早于 create_root），该 completion
+# 而 device lane 不建立 VT-d deny-all 时在 bootstrap 入口即 fail closed（早于 create_root），该 completion
 # 路径当前不可达，且未能在 VT-d device lane 复验。此处保留原 expectation，不把场景改写成 fatal。
 # 重新启用前须先建立 device 隔离 lane 与 completion owner（对应登记见 doc/status/current_todo.md）。
 [debug.production-com2-mismatch-smoke]

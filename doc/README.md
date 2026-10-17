@@ -37,6 +37,7 @@
 - 整体内核架构与裁决层：`architecture/README.md`
 - Root Bundle与Kernel closure决策：`architecture/root-bundle-and-kernel-closure.md`
 - 专题设计与阶段路线：`roadmap/README.md`
+- 平台基线（按架构组织的支持范围）：`implementation/platforms/`
 - ABI 生命周期：`abi/lifecycle.md`
 - 历史 ABI checkpoint：`abi/checkpoints/`
 - Phase 推进流程：`engineering/phase-workflow.md`

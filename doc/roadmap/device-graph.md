@@ -249,12 +249,93 @@ method，不能遍历全namespace或执行任意AML path。
 
 ## Power与Shutdown
 
+当前收口范围见`../status/current_todo.md`的`DSN-004`：Kernel不再执行ACPI电源管理或初始化AML。
+下述长期受限transition机制不构成本轮实现授权。
+
 `system_manager`/power policy service先请求service和driver quiesce，kernel随后完成device claim revoke、DMA/
 BME stop和interrupt-event drain。`firmware_service`在中断及OpRegion依赖仍可用时执行`_PTS/_SST`等AML；只有
 最终PM1/sleep-control write和CPU terminal stop进入kernel narrow transition。超时或firmware failure进入明确的
 forced reset/poweroff fallback及evidence，不在`cli`后busy-wait AML。
 
 ## 迁移顺序
+
+### Kernel table-only中间切片
+
+状态：`PROPOSED; MAINTAINER CONFIRMATION REQUIRED BEFORE IMPLEMENTATION`
+
+矛盾是静态表消费者尚依赖uACPI table manager，而PCI扫描入口和firmware attachment仍由AML namespace驱动。
+删除解释器不等于删除MADT/HPET/MCFG/DMAR事实；但MCFG的config可访问bus范围也不自动证明PCI root、parent关系或完整requester覆盖。
+
+候选先复用本地uACPI的`UACPI_BAREBONES_MODE`，以`uacpi_setup_early_table_access()`建立有界表目录，保留当前table reference
+存活规则；不调用`uacpi_initialize()`或namespace入口。其思想是复用第三方已有的纯表模式，先移出解释器和OSL硬件callback，
+而不是同时重写ACPI parser、迁snapshot ABI及修PCI发现。代价是暂留第三方表库、固件物理backing和MCFG借用；不关闭完整`DEV-001`。
+另一条路是立即自写窄表目录并抽取全部typed事实，可更早去掉table manager，但同时改变输入范围、checksum、表选择及存活，
+扩大首切片的验证面。本轮建议前者，不把中间切片包装成最终snapshot交付。
+
+实际依赖分岔：
+
+```text
+RSDP -> table-only目录 -> APIC/IOAPIC(MADT)、HPET、PCI config(MCFG)、DMAR、boot_dump
+                      -> MCFG借用必须持续存活，不在初始化结束时reset目录
+AML namespace -> _SEG/_BBN -> pci_enumerate_segment -> PCI snapshot -> graph -> VT-d
+              -> _STA/_ADR -> firmware attachment（移出Kernel，不伪造替代ACPI事实）
+```
+
+隔离编译已验证库本身的裁剪可行性：以`gcc -std=c11 -ffreestanding -DUACPI_BAREBONES_MODE`编译本地source目录，
+`ld -r`合并后，`nm -u`只有`memcmp`、`memcpy`及get_rsdp/log/map/unmap四个OSL callback；无allocator、IO、PCI、IRQ或worker依赖。
+产物在`/tmp/zero-uacpi-barebones-probe/combined.o`，这不是Kernel构建或guest执行。
+
+实施前仍须确认PCI root事实来源及firmware attachment缺席语义：优先寻找已有typed root事实；若没有，MCFG范围扫描只能作为
+显式受限新方案，必须处理多root、同segment分离范围和bridge parent，不能把每个range起始bus猜成root或静默恢复segment0/bus0。
+保留trusted scanner的BME与requester验证，不以删AML为理由扩大claim或降低VT-d覆盖要求。
+
+PCI入口核查结果与待裁矛盾：当前`src/drv/bus/pci.c:pci_topology_init()`只建立registry及config访问，不扫描function；
+唯一production扫描调用是`src/arch/x86_64/acpi/acpi.c:discover_cb_descending()`在识别ACPI root后调用
+`pci_enumerate_segment(NULL, segment, bus)`。`include/boot/environment.h`只交付RSDP等已有领域，没有PCI root记录；
+`include/efi/protocols.h`和EFI provider也未接PCI root bridge协议。不能把“已有PCI scanner”误当作“已有独立root来源”。
+
+具体反例：MCFG描述同一segment的bus 0..255，其中有两个独立root bus 0和128；只扫描range起始bus会遗漏第二个root。
+反过来逐bus调用现有递归扫描器，会把bridge子bus重复登记并在已有function处返回`-EEXIST`；跳过该错误又可能把子bus当root，
+破坏DMAR逐step解析使用的parent事实。MCFG存在本身既不解决漏扫，也不解决parent归属。
+
+范围裁定（维护者，2026-10-17）：绑定范围是x86_64 + UEFI + Intel VT-d（当前实现只用legacy模式：39-bit AGAW，不启用interrupt remapping、
+scalable/PASID/ATS与queued invalidation），即该平台的root来源允许直接依赖UEFI root bridge协议。其他架构、非UEFI固件、
+AMD-Vi(IVRS)与其他IOMMU实现，以及上述VT-d能力均不在绑定内；平台中立性与provider对称性推迟，不阻塞本切片，也不据此声称该方案跨平台成立。
+三种不满足的失败点不同：无UEFI在EFI阶段取不到root来源；有UEFI但无DMAR（如AMD-Vi）使activation plan不可用；二者都不等于“已支持其他平台”。
+在该绑定范围内采用UEFI阶段捕获root bridge证据、复制为bounded boot facts并由Kernel scanner独立验证config与bridge关系。
+思想是让固件在尚可查询时交付显式入口，而非Kernel执行AML求入口；代价是新增boot领域、EFI协议适配和失败契约，
+必须先核UEFI规范及OVMF实际输出，不能用协议名代替完成证据。已读取本地`UEFI_Spec_Final_2.11.pdf`：
+UEFI 2.11 §14.2.1（印刷页591–593）提供每个root bridge的`SegmentNumber`，§14.2.18（613–614）提供
+`Configuration()`返回的QWORD Address Space Descriptor与End Tag，Resource Type 2表示bus number range；
+§14.2.19（615起）要求每个root bridge对应协议handle与device path。这验证了候选的标准输入来源，不证明OVMF实际输出或Kernel接线。
+`Configuration()`允许`EFI_UNSUPPORTED`；返回buffer只读、由provider持有，caller不得free，必须在EFI阶段有界复制。
+该API没有返回buffer长度，parser需限制descriptor数与读取范围；损坏、缺失或歧义不能降级为猜root。规范此节提供root关联的bus range，
+并未独立定义`_BBN`等价字段；把range minimum直接作为scanner入口的条件仍须核实际producer与相应PCI/ACPI规则，不能提前冻结。
+OVMF实测（默认debug构建，QEMU q35，`OVMF_CODE_4M.fd`）：`locate_handle_buffer`得到1个handle，`SegmentNumber=0`，
+`Configuration()`返回3条descriptor——IO `0x6000-0x6fff`、MMIO32 `0x80000000-0x810fffff`、BUS `min=0 max=0 range_len=1`；
+descriptor `len=43`与ACPI QWORD布局一致，min/max/len三组互相自洽。
+关键限制：bus descriptor报告的是固件**已分配**范围（edk2侧由`PciHostBridge`的`SetBusNumbers`写入），不是能力上界，
+也不等于MCFG的`bus 0-255`访问口径。本机只有总线0故长度为1；把它读成"总线数量"会漏掉桥后设备，
+scanner仍须自行递归bridge。协议布局陷阱：`Mem`/`Io`/`Pci`各是`{Read,Write}`两个函数指针，`Configuration`位于offset 136、
+`SegmentNumber`位于144；按单指针理解会读到指针碎片（首版探针实测`segment=113762454`）。
+备选（推迟，不在本切片）：对允许的MCFG范围做有界两阶段hardware扫描，先收集bridge边再确定扫描拓扑；思想是尽量不依赖固件root描述、
+在非UEFI或跨平台时仍可用，代价是更多config读、独立root识别/冲突校验和新的扫描事务，不能直接循环旧递归API实现。
+既然x86已绑定UEFI，本条不作为主路径，但仍保留登记，避免以后重推。
+绑定UEFI意味着必须显式声明前提：无UEFI root bridge协议或`Configuration()`返回`EFI_UNSUPPORTED`时fail closed拒绝进入扫描，
+不得回退到猜segment/bus；本机QEMU无IOMMU时（`implementation=absent`）当前`src/kernel/production_init.c:41–46`已是该形状。
+Firmware attachment在AML退出后不伪造`_STA/_ADR`或provider identity；只发布PCI bus事实是否足以支持当前消费者、缺少attachment时
+claim与诊断如何表现须检查graph/claim实际路径后确认。不得把表库裁剪当成取消所有firmware evidence职责的授权。
+现有实现另有独立失败语义欠账：`acpi.c:314–321`对`_SEG/_BBN`的任意非OK结果都保留零值，不只对方法不存在采用默认；
+这不是经审计已完整可靠的root来源，迁移时应区分缺省与求值失败，不机械延续错误fallback。
+
+Table-only目录容量、超限拒绝、checksum策略和只读使用阶段也须核源码后明确；barebones内部锁为空，不承诺并发运行期安装/卸载。
+现有map failure必须返回`UACPI_MAP_FAILED`，不能继承`NULL`；移除AML后table mapping不再需要为OpRegion统一改UC，
+但cache属性与来源准入仍需独立确认，不在本候选里假称已经解决。
+
+完成门禁：真实production与integration闭包不含AML初始化/执行和电源管理消费者；保留静态事实与PCI安全路径有target证据；
+容量、输入损坏与越界各有对应拒绝，重新引入AML消费者产生编译/link负证。实验不修改第三方源码，也不提前接ones公共ABI。
+
+### 长期迁移顺序
 
 1. 修复当前uACPI map failure sentinel、mapping类型混用和SCI半启用等正确性缺陷。
 2. 删除空`stage_hook`、不可用AHCI D2 backend及其他无consumer负资产。

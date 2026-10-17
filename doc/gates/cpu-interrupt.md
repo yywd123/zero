@@ -18,8 +18,9 @@ x86-64的`#CP`（vector `0x15`）、AMD `#VC`（`0x1d`）和`#SX`（`0x1e`）由
 
 ### Local APIC mode 与 CPU baseline
 
-- BSP和每个AP必须检查TSC、APIC、PAT、FXSAVE/FXRSTOR、SSE、NX；可选x2APIC
-  不属于最低基线。
+- BSP和每个AP必须通过`cpu_validate_required_features()`；要求清单与缺失后果见
+  `doc/implementation/platforms/x86_64/baseline.md`的CPU节。
+  可选x2APIC不属于基线。
 - disabled local APIC 先进入 xAPIC，随后才允许进入 x2APIC；x2APIC fallback
   使用 `x2APIC -> disabled -> xAPIC` 的合法 transition。
 - xAPIC mode 将 MSR APIC base 与 MADT 地址统一，并拒绝不可表示的物理地址和

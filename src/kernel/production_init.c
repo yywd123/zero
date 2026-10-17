@@ -30,8 +30,8 @@ static void production_init_fail(const char *stage, int error) {
 #ifndef QEMU_INTEGRATION_TEST
 void production_init_bootstrap(void) {
 #if defined(VTD_DENY_ALL_ACTIVATION)
-	/* 已证明隔离：VT-d deny-all 已建立，root source 所在 DMA 不可写。
-	 * 交付的是 BSP 独占取回的 sealed source 与 verified plan。 */
+	/* 隔离前提：VT-d deny-all 已 ACTIVE。从 TE 起，DMAR scope 内的 requester 不能 DMA 写 root source；
+	 * TE 之前的窗口以及此前建立的 Kernel 状态不在该前提覆盖内，见 vtd-deny-all-activation.md 的“覆盖范围”。 */
 	root_bundle_launch_source_t launch = {0};
 	int source_ret = root_bundle_take_launch_source(&launch);
 	if(source_ret != 0) production_init_fail("bundle-owner-transfer", source_ret);
@@ -39,7 +39,7 @@ void production_init_bootstrap(void) {
 	int ret = production_init_launch(&launch, &stage);
 	if(ret != 0) production_init_fail(stage, ret);
 #else
-	/* 无已证明隔离：没有 source 不可写（DMA 隔离）的前提时不得交付 root。
+	/* 无隔离前提：没有“TE 之后设备不能 DMA 写 source”这一事实时，不得交付 root。
 	 * 拒绝发生在 create_root 之前，不留下半成品 root/process/thread。
 	 * embedded root 便利路径已删除：缺隔离就是明确不可用，不静默回退。 */
 	production_init_fail("source-isolation", -ENOTSUP);

@@ -7,7 +7,7 @@
 ## 本轮设计任务（仅讨论，不激活实现）
 
 维护者本轮只登记并推敲设计，不要求在本次短暂工作窗口内完成大机制实现。以下ID固定，可重排、不可重编号；
-当前只收紧`DSN-001`；`DSN-002/003`暂放，不因讨论顺序自动恢复，不替代下方工程顺序。共同进入条件是核真实源码/消费者；
+当前收紧`DSN-001`与`DSN-004`；`DSN-002/003`暂放，不因讨论顺序自动恢复，不替代下方工程顺序。共同进入条件是核真实源码/消费者；
 涉及公共契约、ownership、并发或硬件安全的候选仍须适用独立复审及维护者确认，登记不构成实现授权。
 
 - `DSN-001`：区分执行许可、W^X与永久不可变性。
@@ -26,6 +26,139 @@
   给出最小可落地切片及尚未证明项；测试或实现通过不能替代策略确认。
   必须先红的证人：后续实现前，构造当前seal规则明确拒绝的同backing执行后重新写入；若保留全局W^X，
   另构造一处RW、另一处RX及权限转换并发反例，证明不能只靠单mapping拒绝RWX。设计完成本身不冒称取得执行证人。
+
+- `DSN-004`：收拢Kernel侧ACPI/uACPI职责，移除ACPI电源管理与AML初始化。
+  状态：本轮激活，先做真实消费者审计再实施；与ones的`ONS-007-A1`snapshot交付保持依赖关系，不在本项提前接入userspace handoff。
+  矛盾：Kernel当前仍编译并初始化完整uACPI路径，而长期边界只需要少量boot-critical静态硬件事实；同时历史调试/关机路径可能通过
+  uACPI执行ACPI power management。保留AML初始化会让Kernel继续拥有完整解释器及其IO/PCI/IRQ/runtime callback表面，直接删除又可能断掉
+  当前PCI discovery、DMAR或启动路径，因此必须按真实消费者逐项切断，不能按文件名整块删除。
+  本轮明确方向：Kernel不再调用ACPI执行poweroff、reboot或sleep等电源管理；删除或迁出所有`uacpi_prepare_for_sleep_state()`、
+  `uacpi_enter_sleep_state()`及同类调试/生产调用，不以“当前没人调用”作为保留理由。Kernel也不再初始化AML interpreter/namespace：不再把
+  `uacpi_initialize()`、`uacpi_namespace_load()`、`uacpi_namespace_initialize()`或`uacpi_set_interrupt_model()`作为Kernel启动前置。
+  MADT、DMAR及其他仍属Kernel安全机制所需的静态事实改由有界、typed的表输入/解析路径承担；这不等于保留完整uACPI，也不允许通过
+  `uacpi_kernel_map()`把SystemMemory、OpRegion、PCI config或FACS authority留在Kernel里。
+  先分类三类消费者：不可替代的boot-critical静态事实；暂时仍被启动链消费、但必须冻结不扩张的过渡代码；应移出Kernel的AML/runtime
+  event、GPE/Notify、OpRegion、ACPI driver policy和power policy。过渡代码只有在替代事实路径和负证完成后才能删除。
+  依据入口：`src/arch/x86_64/main.c`、`src/arch/x86_64/acpi/acpi.c`、`src/arch/x86_64/acpi/uacpi_binding.c`、
+  `src/arch/x86_64/kernel/ioapic.c`、`src/arch/x86_64/acpi/dmar.c`、`src/third-party/uacpi/`以及`doc/roadmap/device-graph.md`。
+  依赖与风险：需要先列全uACPI API消费者和启动顺序；静态表输入、PCI firmware fact及VT-d安全事实不能因删除AML而静默丢失；
+  `DSN-001`只约束memory/execute authority，不替代本项的ACPI职责裁定。
+  门禁：源码中不存在Kernel对ACPI power management的调用；正常启动不初始化AML namespace；保留的静态事实各有唯一owner、长度/checksum/
+  范围校验和失败语义；uACPI production source closure按真实剩余消费者收窄；旧调用被破坏时必须有明确编译或target负证，而不是靠未执行分支。
+  必须先红的证人：对无调用者的电源管理入口，以删除前的源码调用检查明确失败、删除后通过及真实构建验证退役，不人为接线执行关机。
+  AML替换先记录当前启动对namespace和静态表的真实依赖；替换后重新引入AML初始化须使闭包/调用边界检查红，破坏静态事实输入须命中
+  对应拒绝而非外层timeout。正常guest启动另证MADT/HPET/MCFG/DMAR及PCI安全事实，不以host解析成功冒充guest证明。
+  当前审计底盘：`system_shutdown`全仓只有定义，未发现Kernel调用者；静态表消费者包括`kernel/apic.c`和`kernel/ioapic.c`的MADT、
+  `drv/hpet.c`的HPET、`drv/bus/pci.c`的MCFG、`acpi/dmar.c`的DMAR及`kernel/boot_dump.c`的表存在性诊断（均为x86_64路径）。
+  MCFG allocation指针被PCI运行期长期借用，不得先unref或退table manager。AML discovery还驱动PCI root扫描与firmware attachment；
+  不能简单删除`acpi_load_namespace`后继续声称原发现语义完整。以上为源码核查，尚无新的guest验证。
+  已完成首个独立切片：删除无调用者的`main.c:system_shutdown()`及sleep头依赖。Zero-owned `src/`的sleep/reboot调用检查在HEAD
+  命中两个旧调用，在当前工作树为零；第三方库自身API与测试保留，不把它们计作Kernel调用。`env -u CONDA_PREFIX make -j2`和
+  `env -u CONDA_PREFIX make all QEMU_INTEGRATION_TEST=1 -j2`均退出0，日志分别为`/tmp/zero-dsn004-power-build.log`和
+  `/tmp/zero-dsn004-power-integration-build.log`。仅GCC默认构建及integration构建，无QEMU执行；不代表AML或uACPI link closure已退役。
+  下一切片：审计table-only路径及PCI root扫描如何脱离AML，先说明MCFG存活、segment/root来源和firmware attachment缺席语义，
+  再确认最小替代契约；不先删除namespace后用默认segment/bus猜测补洞。每个切片独立构建/归档，不跨未完成事务继续扩大改动。
+  table-only隔离编译探针已通过：本地`UACPI_BAREBONES_MODE`只依赖get_rsdp/log/map/unmap及memcpy/memcmp；无AML/IO/PCI/IRQ
+  callback依赖，不证明Kernel启动。候选及剩余PCI root/source、目录容量、无锁阶段问题归`doc/roadmap/device-graph.md`的
+  “Kernel table-only中间切片”；本轮建议复用纯表模式，避免同时重写parser。该中间切片不创建memory object，故不以`DSN-001`完成为硬前置。
+  PCI入口审计已完成：现有boot handoff没有typed PCI root来源，production唯一扫描调用仍由ACPI root识别触发；
+  MCFG范围起点不能作为root证明，逐bus调用旧递归scanner会重复登记。下一确认点是root来源路线：建议先调查UEFI root bridge
+  handoff，备选为有界两阶段hardware扫描；具体矛盾、反例和代价见上述候选。尚未批准新增boot领域或改变scanner算法，AML启动链保持不动。
+  本地UEFI 2.11 §14.2.1/18/19已核：root bridge协议提供segment、root关联的bus range及device path；Configuration允许UNSUPPORTED，
+  返回provider-owned只读buffer且不带长度。标准来源可用，但range minimum作为扫描入口的适用条件及OVMF输出尚待验证，不冒称handoff已可运行。
+  deny-all输入边界（本轮裁定，作为①③的前提）：**需要**平台描述给出每个unit的寄存器基址与scope（今日=DMAR静态表）、
+  PCI配置空间访问（今日=MCFG静态表）与一份完整requester枚举、以及Kernel自有资源（UC直接映射、DMA32页分配、fault vector/handler、
+  BSP APIC/IDT、noncoherent writeback）；**不需要**AML namespace解释、device graph、firmware attachment、任何驱动或firmware_service。
+  AML当前只贡献一处——“扫哪些root bus”。因此“deny-all不依赖ACPI”为假，“deny-all不依赖AML”为真且可分离。
+  去不掉的只有“IOMMU在哪些地址、覆盖哪些requester”这条平台描述：缺失时正确行为是fail closed不发布root
+  （`src/kernel/production_init.c:41–46`已是该形状），不猜segment/bus。
+  ② 状态：table-only仅隔离编译验证，未接生产。③ 状态：fail-closed已是代码形状，未写成契约；另注意`acpi.c:314–321`对`_SEG/_BBN`
+  的任意非OK结果都退零值，属独立失败语义欠账，须区分“方法不存在”与“求值失败”。
+  路线①首个实测（只读探针，非契约）：在`src/arch/x86_64/boot/efi/environment.c`加探针（`locate_handle_buffer`+`open_protocol`+
+  `Configuration()`），默认debug构建在QEMU q35+`OVMF_CODE_4M.fd`实测`handles=1`、`segment=0`、3条descriptor
+  （IO `0x6000-0x6fff`、MMIO32 `0x80000000-0x810fffff`、BUS `min=0 max=0 range_len=1`），`len=43`与ACPI QWORD布局一致且
+  min/max/len自洽。两点被实测修正：`Mem/Io/Pci`各是`{Read,Write}`两个函数指针，`Configuration`在offset 136、`SegmentNumber`在144
+  （首版按单指针读到`segment=113762454`指针碎片，现以`static_assert`作布局证人）；bus descriptor是固件**已分配**范围
+  （edk2 `PciHostBridge.SetBusNumbers`写回）而非能力上界，不等于MCFG的`bus 0-255`口径，不可当“总线数量”使用，scanner仍须递归bridge。
+  裁定（维护者，2026-10-17）：①走UEFI handoff。绑定范围=x86_64 + UEFI + Intel VT-d（legacy模式；不含interrupt remapping、
+  scalable/PASID/ATS与queued invalidation）；其他架构、非UEFI固件、AMD-Vi(IVRS)与其他IOMMU实现不在绑定内。
+  平台中立性与provider对称性推迟，不阻塞本切片，也不据此声称跨平台成立。有界两阶段hardware扫描保留登记、不作主路径。
+  探针已删除（见下方删除记录）；接线时按本段重写capture，产出bounded boot fact（segment + bus范围 + bridge入口），
+  保持只读前提；无协议或`EFI_UNSUPPORTED`时fail closed，不回退猜segment/bus。
+  deny-all的时间语义（本轮明确，防止误读其作用范围）：它是**向前生效**的闸门，不是撤回机制。
+  能拦：`GCMD.TE`已写且逐unit readback `GSTS.TES=1`之后，被DRHD覆盖的requester的**后续**翻译；
+  表为总覆盖（全部65536个context entries指向blocked域），故连从未被枚举过的设备也一并被拦。
+  不能拦/不能证明：已完成的DMA、已取得翻译而在途的请求、以及`TE`之前是否已经发生过写入。
+  契约明确不以BME清零充当producer quiescence、也不接管已active的Bus Master，见
+  `doc/implementation/vtd-deny-all-activation.md:25,146,154`；因此deny-all保证的是“此后的完整性”，不是“之前没被碰过”。
+  该结论取自项目自身契约与源码，未逐条复核Intel VT-d规范。
+  deny-all的声明范围缺口（本轮识别，待裁；不扩大任务）：deny-all只拦TE之后的翻译，所以“已证明隔离”的覆盖范围只包含隔离之后交付或建立的东西。
+  TE之前建立、之后继续被依赖的内核状态——映像代码与数据、页表（EFI阶段`pagetable_prepare`、`main.c:151`）、内核堆（`main.c:107–108`）、
+  per-CPU/IDT、DMAR拓扑、PCI快照、activation plan——没有任何一步在TE之后重建或校验，而activation本身就消费这些pre-TE输入。
+  也就是说：同一威胁模型下我们保护了“交给root的那份输入”，没有保护“解读并执行它的那个内核”。
+  `doc/implementation/vtd-deny-all-activation.md`只声明“不证明TE之前没发生过写入”，缺的是更宽的这一句。
+  三个方向：(a)压缩窗口（窗口内东西越少越不用重建，但不解决进入时固件已留下的状态）；(b)TE后重建关键结构（需要可信基线，
+  基线只能来自ROM/常量，可能构成循环）；(c)显式声明该窗口不可验证、把这段信任归给固件交接契约（要动“已证明隔离”的措辞与
+  KARCH-012 `:138` 的解释边界）。未实测任何pre-TE设备写入；也没有机制能撤销已经发生的DMA。
+  deny-all的目标与成本再评估（维护者质疑，2026-10-17）：当前系统里没有设备由我们启动、没有driver持有设备，
+  因此开启前后可观测行为差别为零——在这个时间尺度上“没解决实际问题”是可验证为真的，不是抱怨。
+  它实际换到的只是“此后不可写”这一个事实，现实价值集中在两处：root bundle的copy→verify→seal→launch只有在“之后不能变”时才有意义；
+  以及“ring 3 driver不能伤害无关路径”这句话的前提（设备DMA不走CPU页表，ring 3放driver本身约束不了设备）。
+  裁剪候选：把Stage 1拆成(i)最小核＝总覆盖表＋`RTADDR`/`SRTP`/`WBF`/context+IOTLB失效/`TE`＋`TES` readback，产生“此后不可写”；
+  (ii)观测层＝fault event使能、MSI vector、handler、FRCD drain、receipt、fatal-stop，产生“发生了什么”的证据。(ii)不产生保护、只产生可观测性，
+  却占据契约与失败路径的大头，可能可以整体推迟。裁剪前必须核规范确认blocking是否独立于fault reporting——
+  项目契约把两者绑在同一阶段，但项目自身的写法不能当作硬件的必然。
+  本轮验证范围：默认debug构建+一次真实QEMU/TCG启动（panic ring解码）；`./scaffold check repository`为17/18，
+  唯一FAIL是dirty tree的`check-license-inventory`（已知形状），未跑其他profile，未在带bridge的拓扑上复验bus范围扩展。
+  声明收口（2026-10-17，只改措辞、不动实现语义）：`vtd-deny-all-activation.md`新增“覆盖范围”小节——default-deny、
+  从`TE`起、只对DRHD覆盖的requester；并明确列出不在范围的项（`TE`前的DMA、此前的Kernel状态、CPU侧访问、中断重映射），
+  以及“source不可写”不表示此前未被写过。`production_init.c`两处注释由“已证明隔离”改为“隔离前提”；
+  `current.md`、`root-bundle-index.md`、`scaffold.toml`的“已证明隔离”改为“不建立VT-d deny-all”；
+  `AGENTS.md`新增两条判据：写“已证明X”须指出起点与覆盖对象；窗口一次性关闭的机制不按“无消费者即删除”处理。
+  仍未改：KARCH-012 `:138` 的解释边界（见下方PROPOSED，未确认前不动CONFIRMED文本）。
+  Stage 1分层已登记（2026-10-17，A1方案，只拆契约与gate、不动代码）：`vtd-deny-all-activation.md`新增“1A/1B分层”小节，
+  逐项写明1A产生“从TE起设备不可写”、1B只产生“哪个requester在什么地址被拦”；线性化第4/5步、`FAULT_COMMITTED`、
+  Register Backend的fault白名单均标注【1B】；`scaffold.toml`的`structured_vtd_fault_ready`标为1B并注明随第一个allowing domain重新激活。
+  1B的触发条件=第一个真实设备经claim获得DMA授权；在那之前实现与host测试保持不动，不把1B失败路径当作1A证据。
+  UEFI root bridge探针已删除（2026-10-17）：`include/efi/base.h`、`include/efi/protocols.h`、
+  `src/arch/x86_64/boot/efi/environment.c`回到HEAD；结论与布局陷阱保留在`device-graph.md`，原始文件备份于
+  `/tmp/zero-probe-backup/`（非仓库内容）。删除理由：无消费者、每次启动都打印；将来做handoff时按文档重写capture。
+  KARCH-012 `:138` 解释边界（PROPOSED v2；已过一轮fresh review，未确认前不改CONFIRMED文本）：
+  现文“无法证明启动source不可变……不得启动root”中的“不可变”有两种读法，当前实现满足甲、不满足乙——
+  甲（有界不可变）：从某个机制提交点起不存在可写路径；乙（从未被写过）：包含提交点之前的窗口，当前无机制可证明。
+  复审`deleg_779c99b5`判定v1不可提交，两条BLOCKER已采纳：
+    F1 原句“信任来源由对应交接契约显式声明”把“证明”降级为“自述”，违反`kernel-architecture.md:778`
+       “不得把输入自述当安全证明”与`boot-environment.md:315`；且按字面执行会让已验收的VT-d lane不合规。
+    F2 提交点可被声明成任意晚的时刻（例如root首次执行），规则空转；句2只罚“未声明”，不罚“声明一个无约束的时刻”。
+    另采纳F3（未限定写入者类别）、F4（仓库不存在该“交接契约”，缺的是CONFIRMED owner而不是一份声明）、
+    F5（“不得按本条通过”有歧义）、F6（与KARCH-007 `:734` 的`immutability`同义漂移）。
+  已落地（2026-10-17，v2.3）：`doc/architecture/root-bundle-and-kernel-closure.md` 的Fail Closed节在原句后追加了分解条款，
+  维护者已接受方向。v2.3相对v2.2的改动：按第二轮窄复审意见，设备DMA的提交点不再写成“TE+`GSTS.TES=1`”，
+  改为引用`root-bundle-index.md:112-118`已核对的Intel VT-d Rev.5.0 §6.5.4 disabled→enabled转换与AT=00b排空前提，
+  并明确TES readback、单独WBF、无DR/DW的IOTLB命令均不得替代该转换。
+  复审记录：第一轮`deleg_779c99b5`判v1不可提交（F1/F2）；第二轮`deleg_c7280ae0`中断无产出，窄范围重跑`deleg_4b0be272`
+  指出DMA判据过弱（已修正）；v2.3最终措辞未再做第三轮复审。
+  提交后待办：`decision-register.md`的KARCH-012“上次语义基线”需指向本次提交（不能自引用，须提交后补一行）。
+  可满足性已核：`root-bundle-index.md:100`（清零→复制→seal→一次发布，seal早于任何Kernel读取）。
+  跨文档口径不一致（复审列出；本次只落`:138`附近，其余仍待各自按CONFIRMED流程处理）：
+    `kernel-architecture.md:734`把`immutability`列为独立验证项但无边界定义；
+    `root-bundle-and-kernel-closure.md:55`“Seal只证明适用边界内的不可变性”（两个“边界”未互引）；
+    `storage-runtime-mainline.md:16`“EFI交接指定bundle的不可变source”（仓库无此机制，最易被读成已闭合）；
+    `boot-environment.md:127,136`“索引位于不可变bundle中”为绝对表述，与同文`:177`“不可变性仍必须独立验证”并列；
+    `doc/gates/d2-ahci-dma-isolation.md:76`“deny-all已证明”未给起点。
+  与Linux对照已落（2026-10-17，`vtd-deny-all-activation.md`“与Linux对照”小节，按v6.14源码）：Linux以`rootfs_initcall`
+  在所有驱动probe前调用`intel_iommu_init`；固件已开`GSTS.TES`时非kdump情形会关掉、重建root table、再开；TE开启后未attach
+  设备因context entry不存在而被拒，故其“deny-all”是“TE已开但还没有domain”的自然中间态而非独立阶段；Linux不审计requester
+  唯一DRHD归属，也不声称启动source不可变。结论：TE前的窗口是平台交接性质，Linux同样不覆盖、只是不声明。
+  遗留候选（未定）：固件已开TE时是否从“拒绝激活”改为“接管（关→重建→重开）”；采用会引入一段目前不存在的未翻译窗口。
+  平台基线已集中（2026-10-17）：`doc/implementation/platforms/<arch>/baseline.md`为平台主干，
+  能力生态用子目录（`x86_64/iommu/{vtd,amdvi}.md`）；目录名只与架构有关，特性组合不进路径。
+  `baseline.md`只对能力提要求（如“存在受支持的IOMMU实现”），实现条目对具体特性提要求，机制归`implementation/`；
+  依赖链单向：baseline → iommu/vtd|amdvi → vtd-deny-all-activation。
+  CPU要求清单迁入`x86_64/baseline.md`，`x86-64-cpu-baseline.md`只保留PAT layout、xstate、AVX检测与构建参数；
+  `doc/gates/cpu-interrupt.md`引用该CPU节；`doc/README.md`与`doc/implementation/README.md`已加入口。
+  已裁定（2026-10-17）：AMD-Vi作为受支持实现保留登记，暂缓实现（无AMD设备），先做VT-d；不划到界外。
+  `PROPOSED`仅指要求清单本身尚待确认。
 
 - `DSN-002`：可控执行环境的职责与首个消费者。
   状态：暂放，不激活完整控制协议设计。矛盾：兼容层、分析/逆向、隔离都需要接管部分执行行为，但“控制一切且不可检测”不能由硬件虚拟化自动保证。
@@ -62,10 +195,17 @@ Root自述fallback及bounded memory-object提案仍不激活；恢复讨论须�
 
 ### 当前激活：仅设计
 
-当前仅收紧`DSN-001`，门禁与边界见上文；`DSN-002/003`暂放。当前没有新激活的工程实现任务。
+当前收紧`DSN-001`与`DSN-004`，门禁与边界见上文；`DSN-002/003`暂放。当前没有新激活的工程实现任务；`DSN-004`的第一步是源码/消费者审计，
+不等于已批准直接删除uACPI或修改启动顺序。
 
 官方用户态项目：已预选并建立平级`../ones`仓库，拥有init、runtime/SDK、用户态服务与driver，应用通过明确Kernel ABI运行；
 Doom是拟议应用目标，不是项目全部职责。首个`ONS-001`窄切片已在ones的`PLAN.md`登记并完成；现有`user/`不自动整树迁移。
+
+ones迁移欠账扫描与确认顺序由`../ones/PLAN.md`拥有；第一候选`ONS-007-A-MCFG`仅进入设计讨论，拟切断PCI运行期对uACPI MCFG表内存的借用，候选说明见ones `doc/firmware-service-audit.md`。
+尚未确认存储、预算、发布与失败语义，不激活Kernel实现，不改变本仓当前`DSN-001`及暂停项处置。`DEV-001/004/007`不因扫描而关闭，`RT-003`不自动恢复。
+
+维护者曾授权ones `ONS-007-A1`的真实ACPI snapshot交付设计；该设计现暂停，等待本仓`DSN-001`及`DSN-004`收拢执行许可、snapshot/memory rights和
+Kernel ACPI职责边界。候选仍见ones `doc/firmware-service-audit.md`对应PROPOSED段；不分配ABI、不激活本仓实现，具体顺序仍归ones `PLAN.md`，不恢复上述暂停项。
 
 ### 暂停，不自动恢复
 

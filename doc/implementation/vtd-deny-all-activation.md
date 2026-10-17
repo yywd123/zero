@@ -12,6 +12,53 @@
 本阶段不创建可用DMA domain，不attach AHCI到allowing domain，不发布AHCI、不开放DMA/pin/IOVA ABI。未知设备可以继续保持
 PCI Bus Master，但只能命中VT-d deny-all上下文。
 
+### 覆盖范围（澄清，不放宽实现）
+
+本阶段建立的是**初始default-deny**：`GCMD.TE`写入并逐unit readback `GSTS.TES=1`之后，被DMAR scope覆盖的requester的
+后续DMA翻译一律被拒绝（全部context entries指向blocked域，故从未被枚举过的设备同样被拦）。
+
+下列各项不在本阶段覆盖范围，不得据此推断：
+
+- `TE`之前发生的DMA：已完成的访问不会被撤销，已取得翻译而在途的请求不保证被拦；本阶段不以BME清零充当producer
+  quiescence，也不接管已active的Bus Master（见“Bus Master进入条件”）；
+- `TE`之前建立、之后继续被使用的Kernel状态：映像、页表、内核堆、per-CPU/IDT、DMAR拓扑、PCI快照与activation plan
+  均不在`TE`之后重建或校验，而activation本身消费这些输入；
+- CPU侧访问：驱动写BAR、写PCI config、修改CPU页表都不经过本机制；
+- 中断重映射：本阶段未启用；
+- 因此“source不可写”只表示“从`TE`起设备不能再写这些页”，**不表示这些页在此之前未被写过**。
+
+### 与Linux对照（为何不宣称整个启动）
+
+Linux v6.14的做法可核对：`drivers/iommu/intel/dmar.c:940`只登记`x86_init.iommu.iommu_init`；
+`arch/x86/kernel/pci-dma.c:172-189`以`rootfs_initcall`调用它——在所有驱动probe之前、用户态之前；
+`init_dmars()`（`iommu.c:2111`起）读`GSTS.TES`，非kdump情形下若固件已开启则**关掉、重建root table、再开**（`:2143-2180`）；
+`intel_iommu_init()`末尾统一`iommu_enable_translation()`（`:3164-3169`）。
+`TE`开启后，未attach的设备因context entry不存在而被翻译拒绝——Linux的“deny-all”是“TE已开但还没有domain”的自然中间态，不是独立阶段。
+
+三处差异：固件已开`TE`时Linux选择接管（代价是关→重建→重开之间有一段未翻译窗口），本阶段要求`GSTS.TES=0`否则拒绝；
+Linux不审计“每个requester唯一DRHD归属”，本阶段审计并拒绝；Linux从不声称启动source不可变。
+
+结论：`TE`之前的窗口是平台交接的性质，不是IOMMU驱动的性质；Linux同样不覆盖它，只是不做相应声明。
+本阶段因此选择更保守的一侧：用拒绝代替接管，用显式覆盖范围代替宣称。
+“固件已开`TE`时改为接管”是候选、未定；采用它会引入一段本阶段目前不存在的未翻译窗口。
+上述对照为源码阅读记录，未逐条核对Intel VT-d规范。
+
+
+### 1A/1B 分层（登记，不改变语义）
+
+本阶段按“产生什么”分两层。分层只说明各部分的消费者与推迟次序，不放宽任何现有门禁：
+
+- **1A·保护核**：产生“从`TE`起设备不可写”这一事实。包含进入条件、Table Backing、Register Backend的activation白名单、
+  Bus Master进入条件、Runtime状态机的`UNAVAILABLE -> PLAN_READY -> PREPARING -> ROOT_COMMITTED -> ACTIVE`、
+  Activation线性化第1、2、3、6–13步、Receipt中的拓扑/命令/readback字段、失败分类中的pre-commit可逆项以及
+  SRTP/WBF/context/IOTLB/TE/TES失败。
+- **1B·观测层**：产生“哪个requester在什么地址被拦”的证据，不改变1A的保护效果。包含Fault MSI Readiness、Handler约束、
+  FSTS/FRCD Drain、`FAULT_COMMITTED`与线性化第4、5步、fault相关的fatal-stop、Receipt中的fault mask/drain字段，
+  以及为接管fault-event所需的QEMU reset tuple前置核对。
+
+1B当前的消费者是“设备越界记账”，触发条件是第一个allowing domain（第一个真实设备经claim获得DMA授权）。
+在那之前1B的实现与host测试保持不变；但1B的失败路径不能当作1A保护效果的证据，1B尚未接线也不能否定1A已成立的事实。
+
 ## 进入条件
 
 - DMAR topology proof、全部requester唯一DRHD归属、RMRR拒绝和capability snapshot成功；
@@ -55,7 +102,7 @@ DMAR discovery state继续只表达topology/capability事实。新增独立VT-d 
 UNAVAILABLE
     -> PLAN_READY
     -> PREPARING
-    -> FAULT_COMMITTED
+    -> FAULT_COMMITTED            [1B]
     -> ROOT_COMMITTED
     -> ACTIVE
 
@@ -136,7 +183,8 @@ Capability discovery translation unit继续只读。Production写backend放在�
 全局preflight还必须在任何VT-d写入前readback legacy command engines idle：全部unit `CCMD.ICC=0`，以及各unit
 `ECAP.IRO + 8` IOTLB command的`IVT=0`。任一busy、不可读或不稳定时拒绝activation，不覆盖或合并固件遗留command。
 
-Activation白名单仅含`RTADDR`、`GCMD`、`GSTS` read、`CCMD`和legacy IOTLB register。Fault read白名单含`FSTS`、
+Activation白名单仅含`RTADDR`、`GCMD`、`GSTS` read、`CCMD`和legacy IOTLB register。
+【1B】Fault read白名单含`FSTS`、
 `FECTL`、`FEDATA`、`FEADDR`、`FEUADDR`及由validated `CAP.FRO/NFR`计算出的全部FRCD low/high。Fault write白名单只含
 `FSTS.PFO` exact-bit W1C、`FECTL.IM`、`FEDATA/FEADDR/FEUADDR`和FRCD high的`F` exact-bit W1C；禁止回写raw FRCD high。
 IQA/IQH/IQT、IRTA、PMEN、queued invalidation和interrupt remapping不进入本阶段。
@@ -243,8 +291,8 @@ Drain不得只信任FRI。Log容量、repeat次数和每handler最大records在�
 1. 重新完成全部requester readable/covered和command-engine idle preflight；失败进入`FAILED_PRE_ROOT`；
 2. 对全部unit/root执行不写硬件的preflight，构造并发布table image；
 3. table publication后再次readback全部requester readable/covered；失败进入`FAILED_PRE_ROOT`；
-4. 完成所有masked fault runtime setup、initial drain和readback；
-5. 在首次fault-event unmask前进入`FAULT_COMMITTED`，然后统一完成fault readiness；
+4. 【1B】完成所有masked fault runtime setup、initial drain和readback；
+5. 【1B】在首次fault-event unmask前进入`FAULT_COMMITTED`，然后统一完成fault readiness；
 6. 对每个unit N，在调用其root backend前先原子设置root commit bit；首个bit同时把runtime推进到`ROOT_COMMITTED`；
 7. 随后为该unit写`RTADDR`，exact readback，发`GCMD.SRTP`，bounded poll `GSTS.RTPS`，再次核对`RTADDR`；
 8. `CAP.RWBF=1`时发WBF并等待`GSTS.WBFS=0`；

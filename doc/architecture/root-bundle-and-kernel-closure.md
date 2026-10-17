@@ -136,6 +136,21 @@ KARCH-012不规定具体工具、记录编码、构建拓扑、验证流程或�
 ## Fail Closed
 
 无法证明启动source不可变、范围与ownership、target identity、映射安全或初始authority预算时，不得启动root。
+
+本条的“不可变”与KARCH-007 §7的`immutability`同义，按写入者类别与提交点分解，不表示“从未被写过”：
+
+- 每一类可到达该source的不受信写入者，都必须有由已存在机制完成的提交点：受管映射上的CPU写由`seal(NO_WRITE)`消除；
+  设备DMA由`GCMD.TE`的disabled→enabled转换完成消除，其排空与环境前提见`doc/implementation/root-bundle-index.md:112-118`
+  （Intel VT-d Rev.5.0 §6.5.4；全部相关DMA经已覆盖DRHD；deny-all tables有效；无AT=10b、ATS或绕过DMA）。
+  仅`GSTS.TES=1` readback、单独WBF或无DR/DW的IOTLB命令不得替代该转换。平台不具备某类机制时，该类写入者视为仍可达。
+- 提交点不得晚于该source的首次映射与首次读取；仅声明一个时刻不构成该事实。
+- 必须逐项列出全部可到达类别，并区分不受信写入者与TCB自身持有的路径：前者必须全部消除，仍有可达类别时本条不成立；
+  后者（内核直连映射与内核自建alias）必须显式列出其authority归属，不因本条被消除，且不得被表述为“不可写”。
+- 提交点之前的窗口不因任何声明而成为可信来源；在途translated请求（AT=10b）、peer destinations、TE前对table backing的篡改，
+  以及上述环境前提之外的情形，均按未覆盖项登记于implementation层与`doc/status/current_todo.md`，
+  不得据此推断窗口内未发生过写入。
+
+不满足以上任一项时，不得据本条视为已证明不可变，因而不得启动root。
 无法证明初始authority完整、有界且只包含允许authority时，不得交接给可执行target。
 无法证明启动是否提交时，不得创建可能重复执行或重复建立effect的新target。
 

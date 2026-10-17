@@ -581,7 +581,7 @@
 - Registry watch/overflow/rescan core已存在，但production ready smoke尚未实际发送`WATCH_CREATE`/`RESCAN`；Supervisor仍以nonblocking
   `PROCESS_WAIT` poll推进部分lifecycle并管理有界cleanup debt。
 - 受限`VTD_DENY_ALL_ACTIVATION=1` production bootstrap已消费外置sealed bundle索引并实际启动root；
-  generic/device-acceptance没有已证明的source隔离，Kernel在bootstrap入口fail closed（`stage=source-isolation`、`-ENOTSUP`），
+  generic/device-acceptance不建立VT-d deny-all（即没有“TE之后设备不能DMA写source”这一前提），Kernel在bootstrap入口fail closed（`stage=source-isolation`、`-ENOTSUP`），
   早于create_root，不建立半成品root/process/thread。embedded root便利路径与root派生generated布局输入已从Kernel构建删除，
   `container.S`只保留Kernel-owned AP trampoline（integration fixture保留）；全部production lane的bundle（root.bnd）作为独立artifact交付。
   GCC Debug实际重建root布局、普通member及bundle-only config均保持Kernel ELF/EFI与closure identity不变、bundle摘要变化；定向fresh复审`deleg_045bd0a8`确认P2-1/2/4/5在受限scope闭合。

@@ -33,7 +33,6 @@
 #include <acpi/acpi.h>
 #include <acpi/dmar.h>
 #include <kernel/vtd.h>
-#include <uacpi/sleep.h>
 
 #define IDLE_REAPER_BUDGET 16
 
@@ -76,26 +75,6 @@ void show_mem_usage(const char *msg) {
 				 allocated,
 				 total,
 				 total ? 100. * allocated / total : 0.);
-}
-
-int system_shutdown(void) {
-	printk("shutting down...\n");
-
-	irq_flags_t irq_flags;
-	asm volatile("pushfq; popq %0; cli" : "=r"(irq_flags) : : "memory");
-
-	uacpi_status ret = uacpi_prepare_for_sleep_state(UACPI_SLEEP_STATE_S5);
-	if(uacpi_unlikely_error(ret)) goto restore_interrupts;
-
-	ret = uacpi_enter_sleep_state(UACPI_SLEEP_STATE_S5);
-	if(uacpi_unlikely_error(ret)) goto restore_interrupts;
-
-	asm volatile("pushq %0; popfq" : : "r"(irq_flags) : "memory");
-	return 0;
-
-restore_interrupts:
-	asm volatile("pushq %0; popfq" : : "r"(irq_flags) : "memory");
-	return -EIO;
 }
 
 [[noreturn]] void kernel_main(void) {
