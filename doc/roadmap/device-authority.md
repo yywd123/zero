@@ -40,9 +40,9 @@
 ## 不变量
 
 D1 catalog 只有一个发布 authority、一个 catalog generation。不存在"每个 provider 一个 catalog"。
-   另有三个互不覆盖的 generation owner：catalog generation（domain 计数器）、device generation
-   （单条描述）、`dmar_generation`（DMAR 拓扑，属 VT-d）。记录可以携带后两者作为快照时间戳；
-   catalog 不合并、不重编号它们。`device-graph.md` 的 reconciliation shard revision 与本条无关。
+   另有三个互不覆盖的 generation owner：catalog generation（domain 计数器与每条记录的
+   topology_generation）、device generation（单条记录的 revision，按 locator 单调）、
+   `dmar_generation`（DMAR 拓扑，属 VT-d）。`device-graph.md` 的 reconciliation shard revision 与本条无关。
 
 D2 发现 authority 在 bootstrap 时直接安装给 production process，由它作为最终 holder。
    rights 不含 `CAP_RIGHT_DUPLICATE` / `CAP_RIGHT_TRANSFER`，flags 不含 `CAP_ENTRY_DELEGATABLE` /
@@ -55,8 +55,8 @@ D3 平台基线内的总线，其拓扑应由发现 authority 在不认领任何
    只能由 driver 发现的总线（USB 下游、Thunderbolt 链等）不进入 Kernel catalog，走派生设备路径。
    落地前置见 P2。在 P2 落地前不存在 userspace 发布方（COM2 由 Kernel 在 `main.c` 发布，
    graph 路径只被单测使用），本条的 evidence 尚无生产触发者。
-   Kernel 保留两项**非发布用途**的配置空间访问：DMAR requester 解析所需的有界枚举，
-   与 locator 复核（单条 BDF）。二者不是 discovery，不得扩展为全平台扫描，也不得作为发布证据来源。
+   Kernel 保留两项配置空间访问，不属于全平台 discovery：DMAR requester 解析所需的有界枚举，
+   与 locator 复核（单条 BDF）。二者不得扩展为全平台扫描；有界枚举不得作为发布证据来源。
    本条提议取代 `device-graph.md` 的"PCI 发现保留一个 kernel trusted scanner"；确认前该条仍有效。
 
 D4 派生设备不进入 Kernel catalog，也不产生新的 Kernel 资源 authority。
@@ -79,11 +79,13 @@ D7 locator 是标识符，不是验证结论。每条 locator 带 kind；evidenc
        evidence = PROVIDER_ATTESTED    没有可独立复核的对象，由 authority 担保
 
    `PCI_FUNCTION` 的复核是 Kernel **内部直读**配置空间（`pci_read_config_segment`，不经 cached fact、
-   不经 CF8 fallback），要求该 BDF 落在某个 MCFG allocation 内，比对 vendor/device/revision/class/
-   subclass/prog_if；不匹配或不在 allocation 内即拒绝发布。
+   不经 CF8 fallback）：要求该 BDF 落在某个 MCFG allocation 内且应答有效；读到的 vendor/device/
+   revision/class/subclass/prog_if 由 Kernel 记入 evidence。发布方不提供这些字段，所以没有"与声明比对"
+   这一步；与已有记录比较只用于分类 update/replacement（不同即换代）。
    evidence 是**发布时刻的观测**，不是持续事实，不因 revalidate 刷新。
    `LEGACY_IO` 只能是 `PROVIDER_ATTESTED`；其区间必须恰好等于该记录中某一个 PIO resource 的
-   `[base, base+length)`，否则拒绝（PIO resource 是 authority owner，locator 是 identity owner）。
+   `[base, base+length)`，否则拒绝（PIO resource 是 authority owner，locator 是位置 owner；
+   identity 由 Kernel 从 locator 派生，发布方不提供）。
    不存在 "NONE" 这种 locator；没有地址的设备不应被发布。
    DMA 事实（requester_id、unit_index、explicit_scope、direct_root_endpoint、`dmar_generation`）的 owner
    是 DMAR/VT-d；provider 不得提交，catalog 只保存 Kernel 派生的快照。claim 期只验证该快照与当前
@@ -99,17 +101,32 @@ D8 VT-d 自 `TE` 起、在 deny-all 覆盖下拒绝该 requester 的 DMA。它�
    未被任何 DRHD scope 覆盖的 requester 不在 deny-all 覆盖内：其 DMA 不经过 IOMMU，必须拒绝其 claim，
    不得当作已隔离。"平台无 DMAR"与"无唯一 owner"必须用可区分错误码表达。
 
-D9 locator 与 identity 的绑定在同一 catalog generation 内不可原地改变；改变只能先 remove 再重新发布。
-   同一 identity、locator 不变、generation 递增的发布是**更新**，不是冲突。
-   冲突判定：同 locator、不同 identity → `-EEXIST`；同 identity、locator 变化 → `-EEXIST`。
-   `PCI_FUNCTION` 按 segment + BDF 相等；`LEGACY_IO` 按区间重叠，范围是全平台 64K PIO 空间。
-   跨 kind 的同一物理设备重复描述（PCI 功能 + ISA 兼容解码）是非目标，不承诺检出。
-   落地方式是**保留 identity 作为记录键**，在 publish 追加上述 locator 冲突拒绝；不得把记录键替换为
-   locator。catalog 不做跨记录资源区间排他：MMIO 由 physical_resource_registry 租约保证，
-   `LEGACY_IO` 的独占由 locator 唯一性保证，PIO 目前没有区间仲裁——不得写成已有。
+D9 locator 表示位置，是槽位键；identity 由 Kernel 从 locator 派生，发布方不提供。
+   generation 与 incarnation 都由 Kernel 分配，均 per-locator 单调、永不回退/重置：
+   - generation  记录 revision：任何被接受的 publish 递增；用于 view/scan 快照与 remove 的乐观并发。
+   - incarnation 住户 epoch：每个 locator 首次进入 LIVE 时为 1；此后每次从无 LIVE 变为 LIVE
+     （含从 RETIRED 装入新住户）都必须递增，永不复用。本 epoch 只发生一次，因此恒为 1；claim 绑定它。
+   记录读取用 `(locator, generation)`；claim 绑定 `(locator, incarnation)`，提交时再校验 generation。
+   claim 的排他与撤销都以 `(locator, incarnation)` 为键，generation 不参与排他（否则一次 update
+   就会让同一设备出现两个 claim owner）。
+   更新 = 无 replacement 声明、evidence 不变、resources 不变，只改描述属性；generation 递增，
+   incarnation 不变，不撤销 claim。resources 变化必须换代，不得借"更新"换资源。
+   换代 = 发布方显式声明 replacement（任何 kind），或 Kernel 发现 evidence 与当前记录不同；
+   incarnation 与 generation 都递增，旧记录进入 RETIRING，按 D12 撤销旧 incarnation 的全部 claim
+   后才 LIVE。
+   evidence 相等不证明同一住户（同型号换卡不可检出）；Kernel 只保证"声明换代就撤旧 effect"，
+   不保证"没声明就没换"。LEGACY_IO 只能靠显式声明。
+   换代与 remove 本 epoch 不实现，一律 `-ENOTSUP`；协议见 D12 与 P7。P3+P4 只做首次 publish 与
+   update，不实现 remove——现状没有 publish syscall，remove 返回 0 且不撤销任何 effect。
+   唯一性：同一 locator 只允许一个 LIVE/RETIRING/QUARANTINED 记录；PCI 按 segment+BDF 相等，
+   LEGACY_IO 按区间重叠（全平台 64K PIO）。跨 kind 的同一物理设备（PCI + ISA 兼容解码）是非目标。
+   实现：槽位键改 locator；墓碑保留 generation/incarnation floor，永不重置；scan 只返回 LIVE；
+   replacement 递增 topology_generation 并发新 `publication_ticket`，否则已打开的 scan 看不到状态变化。
+   catalog 不做跨记录资源区间排他：MMIO 由 physical_resource_registry 租约保证，`LEGACY_IO`
+   的独占由 locator 唯一性保证，PIO 目前没有区间仲裁——不得写成已有。
 
 D10 发现 authority 不可用时，平台没有描述：catalog 被吊销，配置空间窗口一并拆除，所有 claim 失败。
-    不得留下"能读配置空间但无发布权"的状态。当前只有吊销路径，没有"冻结"状态。
+    不得留下"能读配置空间但无发布权"的状态。当前只有 catalog 整体吊销，没有"冻结"状态。
 
 D11 配置空间窗口是独立对象，不由 catalog 持有；生命周期与 discovery authority 绑定：
     authority 吊销或 holder 终止时一并拆除，close 立即拆除映射。
@@ -125,6 +142,24 @@ D11 配置空间窗口是独立对象，不由 catalog 持有；生命周期与 
     Kernel 使用，不是 evidence 来源。
     BAR 编程与 bus master 所需的配置写不在窗口内，另立裁决。
 
+D12 退休/换代的安全要求（协议未裁决，本 epoch 不实现）：
+    1. 退休开始后该 locator 不再接受新 claim；已在途的 claim（含已注册未发布）必须被 gate 住，
+       不能出现"effect 已撤、cap 后装"。
+    2. 撤 effect 顺序：DMA block（若已引入 per-requester 授权）→ IRQ mask/retire → quiesce →
+       拆 MMIO → 停 PIO → 释放 lease；同一 locator 只做一次设备级 teardown。
+    3. 旧 effect 全部撤完前不得安装新住户；新记录 LIVE 前 incarnation 必须递增。
+    4. 永久失败进入 QUARANTINED，该 locator 拒绝新 publish/claim；只有 catalog kill 能清除。
+    未裁决：publication_gate 与 STAGED claim 的线性化点、domain->lock 与 claim_lock 的顺序、
+    remove/replacement 的期望 generation 检查点、transient（`-EBUSY`/`-EINPROGRESS`）的重试入口。
+    在这些裁决前不得实现退休：remove/replacement 一律返回 `-ENOTSUP`。
+    当前能力：IRQ mask/retire、MMIO unmap、lease release、单 claim control revoke 已有；quiesce 只有
+    COM2 backend；per-RID VT-d block 没有；没有按 locator 索引的自动 revoke；claim 注册点没有状态检查。
+    cap 语义：resource cap 不吊销，操作返回 `-EKEYREVOKED`；manager 的 control/receipt cap 必须保留到
+    terminal state 被读走。不得把"cap 被吊销"写成现状。
+    revalidate 的完整谓词：state==LIVE、locator、generation、incarnation、private_binding；
+    当前只有 present/generation/topology_generation/private_binding。
+    锁序目标：domain->lock → claim_lock；注册点必须在 claim_lock 内复查 LIVE+incarnation+gate。
+
 ## 落地前置
 
 | ID | 缺什么 | 证据 | 解锁 |
@@ -132,7 +167,8 @@ D11 配置空间窗口是独立对象，不由 catalog 持有；生命周期与 
 | P1 | 已消解：拓扑 A，production process 即最终 holder，现有安装已满足 D2 | — | — |
 | P2a | 导出 MCFG allocation 事实；把每个 allocation 登记为 protected interval | ecam_allocations 为 static；MCFG 从未 `physical_resource_registry_protect` | D11 |
 | P2b | 窗口对象与 OPEN/DESCRIBE/MAP；分块安装；close/吊销即拆 | 无对象、无 syscall；新 kobject 类型须避开内部编号 29 | D11 |
-| P3+P4 | locator 记录（新 epoch）+ identity 保留为记录键 + publish 追加 locator 冲突拒绝 | `discovery.c` 无 locator 字段；`find_slot` 按 identity | D7、D9 |
+| P3+P4 | publish syscall（首次发布与 update）+ locator 记录（新 epoch）+ 槽位键改 locator + identity 内核派生 + generation/incarnation 双计数 + view/snapshot/manifest 带 locator+generation+incarnation | 无 publish syscall；`find_slot` 按 identity；view/manifest 无 locator | D7、D9 |
+| P7 | 退休/换代协议设计（未裁决）：publication_gate + STAGED claim 线性化点 + 锁序 + 期望 generation 检查 + 重试入口 | 四轮复审未闭合；无 rescan 消费者 | D12 实现前置，不是排期项 |
 | P5 | authority 绑定 bundle 的 main process，不是 bundle policy 选择 | `production_init.c` → `catalog_bootstrap.c` | 记录性，不阻塞 |
 | P6-0 | arch adapter + host stub（core 不直接依赖 vtd） | `vtd_requester_audit()` 无调用者且被 host 构建排除 | P6 |
 | P6-1 | commit 期审计：PCI_FUNCTION 必须通过、LEGACY_IO 显式 N/A、transient/permanent 分开 | claim 无地址入参；审计入口不查 runtime ACTIVE | D5 |
@@ -142,11 +178,16 @@ D11 配置空间窗口是独立对象，不由 catalog 持有；生命周期与 
 P3 与 P4 必须合成一个变更：单独落 P3 则 D9 不成立，单独落 P4 则要造影子 locator。
 P2a 与 P6-0 可以并行且零行为变化；P2b 不阻塞 P3 的代码，但阻塞其生产证明（没有窗口就没有发布方）。
 P6-1/P6-2 依赖 locator kind 与 Kernel 派生 binding；P6-3 依赖 epoch。
+P3+P4 只实现首次 publish 与 update；remove/replacement 返回 `-ENOTSUP`，退休协议见 P7。
+P3+P4 还必须迁移 producer：publication 由发布方给 locator，evidence 是 Kernel 输出；
+COM2 常量、graph 路径、claim manifest 按 locator+generation+incarnation 改；
+claim registry 的唯一键是 `(locator, incarnation)`，generation 不进入键。remove/replacement 不在 P3+P4。
 
 ## 独立缺陷（不属于本专题，不得并入）
 
-- `g_pci_topology_generation` 恒为 1、`pci_function_fact.incarnation` 恒为 1
-  （`pci.c` 只在初始化时置值）。所有基于 generation/incarnation 的 STALE 检测目前是空转。
+- `g_pci_topology_generation` 只在 `pci.c:821` 初始化置 1；`pci_function_fact` 的 generation/
+  incarnation 在枚举时逐设备赋常量（`pci.c:684-685`）。PCI fact 的 STALE 检测因此空转；
+  DMAR 的 `proof_generation` 是递增计数器，不在这一条里。
 - `vtd_requester_audit()` 在 IRQ-off 自旋锁内做全量快照捕获，目标缺失时还会整机 MCFG 枚举。
 - `device_discovery_remove()` 没有调用者；16 个 slot 用尽后 publish 永久 `-ENOSPC`。
 - `dmar_ahci_d2_binding()` 没有生产调用者，硬编码 QEMU AHCI。
@@ -181,9 +222,13 @@ P6-1/P6-2 依赖 locator kind 与 Kernel 派生 binding；P6-3 依赖 epoch。
 ## 失败语义
 
 - 发布被拒：locator 无法复核、BDF 不在 MCFG allocation 内、`LEGACY_IO` 与 PIO resource 区间不等、
-  同 locator 冲突、locator↔identity 绑定被改变、authority 不匹配 → 拒绝该条，不静默降级。
-- 授予被拒：manager authority 不足、目标不是 INERT、资源不匹配、requester 未被任何 DRHD 覆盖
-  （永久拒绝）、VT-d 拓扑 generation 与记录不符（拒绝，不重试）→ claim 失败。
+  发布方自带 identity/generation、update 中 resources 变化、remove/replacement（本 epoch 未实现，
+  `-ENOTSUP`）、authority 不匹配 → 拒绝该条，不静默降级。本 epoch 不存在 RETIRING/QUARANTINED；
+  它们只在退休协议落地后出现。
+- 发布成功返回 Kernel 分配的 `(generation, incarnation)`；退休协议落地后，remove 必须携带期望的
+  generation，不匹配返回 `-ESTALE`。
+- 授予被拒：manager authority 不足、目标不是 INERT、记录不是 LIVE 或 incarnation 不匹配（`-ESTALE`）、
+  资源不匹配、requester 未被任何 DRHD 覆盖（永久拒绝）、VT-d 拓扑 generation 与记录不符（拒绝，不重试）→ claim 失败。
 - authority 失效：见 D10（吊销，不冻结）。
 
 ## 对用户态的期望（guideline，非契约）
@@ -207,11 +252,16 @@ P6-1/P6-2 依赖 locator kind 与 Kernel 派生 binding；P6-3 依赖 epoch。
 6. `LEGACY_IO` 本 epoch 只允许恰好一个 PIO resource，且与 locator 区间相等；多窗口设备不表达。
 7. `REQUESTER_EVIDENCE` 记录暂不进入 proposal 流，列为 P6-3 / 下个 epoch 的候选。
 8. "requester 未被覆盖"本阶段用 `-ENOTSUP`，与"平台无 DMAR"的 `-ENODEV` 区分；此取值是临时的。
+9. locator 是位置与槽位键；identity 由内核从 locator 派生；generation/incarnation 均由内核分配，
+   分别是记录 revision 与住户 epoch；claim 绑定 `(locator, incarnation)`。
+10. 换代/remove 本 epoch 一律 `-ENOTSUP`；P3+P4 只做首次 publish 与 update；退休协议见 D12/P7。
 
 ## 未定项
 
 - 派生设备的对外标识与匹配属性格式；它不进入 Kernel ABI。
 - 窗口在第二个 policy domain 出现时如何按域切分（当前等于全平台只读）。
 - catalog 是否需要资源区间排他（D9 已明确当前不做）。
+- R1：退役/换代的线性化点（publication_gate、STAGED claim、锁序）——裁决前不得实现 remove/replacement。
+- rescan/hotplug 的触发源与 generation 构建者：没有它，D9 的换代与 D12 的撤销只有契约、没有生产路径。
 - 若将来按解除条件引入 move：旧 holder 的 scan/view 与窗口是否失效、吊销权归谁，
   都需要随 move 一起重新裁决。

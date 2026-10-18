@@ -185,9 +185,10 @@
   已选定拓扑 A（2026-10-18）：production process 即最终 holder，authority 在 bootstrap 时安装一次，
   不可复制/委派/转交，P1（move 前置）随之消解。代价是单点与同失败域，与 D10 的 fail closed 一致。
   D11：配置空间为独立只读窗口，生命周期绑 authority。
-  四份分项复审加一份全局复审后收敛：P4 保留 identity 记录键、只追加 locator 冲突拒绝；
-  P3 与 P4 合成一个变更；P6 拆 P6-0..P6-3；D9/D11 按复审修正。
-  八项取值写入文档末尾，待确认。
+  四份分项复审加一份全局复审后，又经四轮窄复审：D9 改为 locator 槽位键 + 内核派生 identity +
+  generation(记录 revision)/incarnation(住户 epoch) 双计数器；claim 排他键为 (locator, incarnation)。
+  退役/换代的并发协议四轮未闭合，本 epoch 一律 -ENOTSUP，协议登记为 R1（原 P7）。
+  取值表共 10 项，待确认。
 
 - `DSN-002`：可控执行环境的职责与首个消费者。
   状态：暂放，不激活完整控制协议设计。矛盾：兼容层、分析/逆向、隔离都需要接管部分执行行为，但“控制一切且不可检测”不能由硬件虚拟化自动保证。
