@@ -177,6 +177,14 @@
   需要device identity携带`segment/bus/device/function`后才能调用。
   TE时刻bus-master证据登记为未覆盖。
 
+- `DSN-004` 设备 authority 规范（2026-10-18，PROPOSED，已过一轮独立复审）：
+  新增`doc/roadmap/device-authority.md`。复审结论：三条 BLOCKER（move 前置不存在、与 CONFIRMED
+  `device-graph.md` 的 trusted scanner 冲突、去重键不是 locator）已核实并改写为"不变量 + 落地前置"。
+  现在文档区分四个角色：firmware provider（可多）、discovery authority（唯一）、device_manager、driver；
+  D2/D3/D7/D9 各自挂了 P1-P6 前置，未实现的不当现状引用。
+  待确认后需同步：locator/evidence 记录格式（新 epoch）、P2 的配置空间访问路径（只读 ECAM vs syscall）、
+  P1 的三处 move 前置（同一提交）、P5 的 root bundle 派生链。
+
 - `DSN-002`：可控执行环境的职责与首个消费者。
   状态：暂放，不激活完整控制协议设计。矛盾：兼容层、分析/逆向、隔离都需要接管部分执行行为，但“控制一切且不可检测”不能由硬件虚拟化自动保证。
   本轮保留候选：确认目标所有可调度实体暂停后，按显式授权重绑定目标地址空间中指定映射；不重解释旧object身份或替换其全局用途。
