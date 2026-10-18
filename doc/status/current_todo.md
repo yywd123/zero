@@ -182,8 +182,12 @@
   `device-graph.md` 的 trusted scanner 冲突、去重键不是 locator）已核实并改写为"不变量 + 落地前置"。
   现在文档区分四个角色：firmware provider（可多）、discovery authority（唯一）、device_manager、driver；
   D2/D3/D7/D9 各自挂了 P1-P6 前置，未实现的不当现状引用。
-  待确认后需同步：locator/evidence 记录格式（新 epoch）、P2 的配置空间访问路径（只读 ECAM vs syscall）、
-  P1 的三处 move 前置（同一提交）、P5 的 root bundle 派生链。
+  已选定拓扑 A（2026-10-18）：production process 即最终 holder，authority 在 bootstrap 时安装一次，
+  不可复制/委派/转交，P1（move 前置）随之消解。代价是单点与同失败域，与 D10 的 fail closed 一致。
+  D11：配置空间为独立只读窗口，生命周期绑 authority。
+  四份分项复审加一份全局复审后收敛：P4 保留 identity 记录键、只追加 locator 冲突拒绝；
+  P3 与 P4 合成一个变更；P6 拆 P6-0..P6-3；D9/D11 按复审修正。
+  八项取值写入文档末尾，待确认。
 
 - `DSN-002`：可控执行环境的职责与首个消费者。
   状态：暂放，不激活完整控制协议设计。矛盾：兼容层、分析/逆向、隔离都需要接管部分执行行为，但“控制一切且不可检测”不能由硬件虚拟化自动保证。
