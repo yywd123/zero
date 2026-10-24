@@ -14,8 +14,9 @@
   P3b（publish syscall、PCI 复核、`private_binding` 内核派生）或 P2b。退休/换代（P7）不激活。
 - root 组成已登记（`device-authority.md`“Root 组成”，PROPOSED）：firmware discovery（uACPI）与
   device_manager 都在 root 内，root 自己 publish；独立 firmware_service 延后。
-- 激活 S1（ones，host）：uACPI 枚举 PNP0501/COM2，产出 epoch 2 publication 记录草案；
-  golden 对比 + 坏 `_CRS` 负例。不引入 publish syscall 或 proposal 协议。
+- S1 已完成（ones `21fba18`，host）：uACPI 枚举 PNP0501/COM2，GCC/Clang 均通过，
+  坏 `_CRS` 返回 -7。下一步 S2：root 内 immutable ACPI 快照交付 + publish syscall 设计，
+  先定 snapshot 形状、authority 检查点与失败语义。
 - `DSN-001` 执行许可与不可变性：设计见 `doc/roadmap/dsn-001-execution-permit.md`；
   等维护者裁决，不激活实现。
 - 下一个 gate：P3a 已用 COM2 与 host 单测验证；P2a 的 protect 由 guest isolation lane 验证
