@@ -200,6 +200,23 @@ claim registry 的唯一键是 `(locator, incarnation)`，generation 不进入�
 一个失败域，没有互相制衡。但 Kernel 本来就无法验证描述完整性，制衡只存在于 userspace 进程之间。
 解除条件：出现第二个真实 policy domain 时重新裁决 D2 与 holder 拓扑。
 
+## Root 组成（拓扑 A）
+
+状态：`PROPOSED`（维护者 2026-10-24 确认方向；落成独立条目后再 supersede `services.md`
+的独立 firmware_service 描述）
+
+- root 是一个进程、一个失败域：firmware discovery（uACPI）与 device_manager 都在 root 内。
+  前者消费 boot environment 交付的 immutable ACPI 表快照，产出设备记录草案；后者创建 INERT
+  driver、代 claim、装 caps 并启动。
+- discovery authority 与 manager authority 都归 root，且都不可复制、委派或转交。firmware discovery
+  不经过独立进程或 proposal IPC：root 自己就是发布者，这是 D2 的直接推论，不是新增例外。
+- 独立 firmware_service 是后续形态：只有出现第二个 policy domain，或需要独立重启、故障隔离时才拆。
+  在此之前不引入第二个发布者，也不定义候选提交协议。
+- common userspace 的 driver/service 仍是独立进程，只通过 claim 后的 cap/endpoint 使用资源；
+  它们不持有 discovery 或 manager authority。
+- 代价：root 变大，uACPI 或 discovery 的缺陷会拖垮整个 root；收益是没有跨进程 authority 协调，
+  描述、发布与授予在同一处，责任边界清晰。这与 D2 的单点代价是同一笔账。
+
 ## 为什么禁止多个发现 authority
 
 多个 authority 会引入 generation 协调、重复描述、资源域重叠与仲裁者，成本全落在 Kernel 上。
