@@ -8,3 +8,4 @@ output
 .cache
 compile_commands.json
 __pycache__/
+.scratch/

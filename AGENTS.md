@@ -80,6 +80,12 @@
 - `doc/learning/`和`doc/archive/`用于理解与追溯，不覆盖当前权威文档。
 - 文档层次和冲突处理的完整规则见`doc/README.md`和`doc/architecture/document-authority.md`。
 
+## 草稿与临时产物
+
+- 调查草稿、一次性分析、待整理的笔记放 `.scratch/`（已 gitignore），不写入 `doc/`。
+- 结论稳定后按层次落到 `creed/`、`architecture/`、`roadmap/`、`implementation/`，并删除草稿。
+- 不把会话日志、review 流水或命令输出粘进 `doc/`；需要时放 `.scratch/` 或引用 artifact 路径。
+
 ## 工作要求
 
 - 修改前先阅读目标文件、公共header、直接调用者、被调用者、相关测试和专题文档，不依据命名猜测行为。
