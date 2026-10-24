@@ -10,12 +10,12 @@
 - `DSN-004` 已收口：uACPI 整体移除，Kernel 只消费 RSDP/RSDT/XSDT/MADT/HPET/MCFG/DMAR。
   平台基线与 VT-d 现状见 `doc/implementation/platforms/` 与
   `doc/implementation/vtd-deny-all-activation.md`。设备 authority 的 P3a（epoch 2 locator、
-  双计数器、claim 键）已落地；下一步是 P3b（publish syscall、PCI 复核、`private_binding`
-  内核派生）或 P2a/P2b。退休/换代（P7）不激活。
+  双计数器、claim 键）与 P2a（ECAM allocation 逐条登记 protected interval）已落地；下一步是
+  P3b（publish syscall、PCI 复核、`private_binding` 内核派生）或 P2b。退休/换代（P7）不激活。
 - `DSN-001` 执行许可与不可变性：设计见 `doc/roadmap/dsn-001-execution-permit.md`；
   等维护者裁决，不激活实现。
-- 下一个 gate：P3a 已用 COM2 与 host 单测验证；P3b 的 publish syscall 要先有 userspace
-  发布方（P2b），因此下一步优先 P2a（ECAM protected interval）的 host 负证。
+- 下一个 gate：P3a 已用 COM2 与 host 单测验证；P2a 的 protect 由 guest isolation lane 验证
+  （host 无 MCFG fixture，未做直连单测）；P3b 的 publish syscall 要先有 userspace 发布方（P2b）。
 
 ## 待裁决
 
@@ -23,7 +23,7 @@
   `class_identity`、claim 回读、`LEGACY_IO`、`REQUESTER_EVIDENCE`、错误码等）。
 - P7（退休协议）：退役/换代的线性化点（`publication_gate`、STAGED claim、锁序）。未裁决前
   remove/replacement 一律 `-ENOTSUP`。
-- P2a（ECAM protected interval）与 P2b（窗口对象）的拆分顺序：P2a 可先做，零行为变化。
+- P2b（窗口对象）的 ABI 形状与 2MB 分块映射、回滚仍未定；P2a 已完成。
 - catalog 是否需要跨记录资源区间排他（当前不做）。
 
 ## 暂停 / 未激活候选

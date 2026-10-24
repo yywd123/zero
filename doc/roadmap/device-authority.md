@@ -165,7 +165,7 @@ D12 退休/换代的安全要求（协议未裁决，本 epoch 不实现）：
 | ID | 缺什么 | 证据 | 解锁 |
 |---|---|---|---|
 | P1 | 已消解：拓扑 A，production process 即最终 holder，现有安装已满足 D2 | — | — |
-| P2a | 导出 MCFG allocation 事实；把每个 allocation 登记为 protected interval | ecam_allocations 为 static；MCFG 从未 `physical_resource_registry_protect` | D11 |
+| P2a | 把每个 MCFG allocation 登记为 protected interval（allocation 事实导出留给 P2b 的消费者） | 已完成（2026-10-24）：`pci_init_ecam` 在 UC direct-map 后逐条 protect，失败即 panic；host 无 MCFG fixture，guest isolation lane 证明启动不受影响 | D11 |
 | P2b | 窗口对象与 OPEN/DESCRIBE/MAP；分块安装；close/吊销即拆 | 无对象、无 syscall；新 kobject 类型须避开内部编号 29 | D11 |
 | P3a | locator 记录（epoch 2）+ 槽位键改 locator + identity 内核派生 + generation/incarnation + view/snapshot/manifest 带 locator+incarnation + claim 键改 `(locator, incarnation)` | 已完成（2026-10-24）；PCI 发布仍 `-ENOTSUP`，`private_binding` 仍为输入 | D7、D9 |
 | P3b | publish syscall + PCI 配置空间复核 + `private_binding` 改为内核派生 | 无 publish syscall；无复核适配器 | D7、P6 |

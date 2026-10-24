@@ -2,6 +2,7 @@
 
 #include <kernel/io.h>
 #include <kernel/paging.h>
+#include <kernel/physical_resource_registry.h>
 
 #include <acpi/table.h>
 
@@ -79,6 +80,10 @@ static void pci_init_ecam(void) {
 		if(paging_direct_map_set_uc((uintptr_t)entry->address,
 				window_size, &ecam_vaddr) != 0)
 			panic("pci: failed to map ECAM allocation %lu", i);
+		/* ECAM 是 Kernel 独占窗口：claim 不得把它当作普通 MMIO 发布/映射。 */
+		if(physical_resource_registry_protect(entry->address, window_size,
+				PHYSICAL_RESOURCE_PROTECTED_KERNEL) != 0)
+			panic("pci: failed to protect ECAM allocation %lu", i);
 		for(size_t j = 0; j < i; j++) {
 			const struct acpi_mcfg_allocation *other = &ecam_allocations[j];
 			if(entry->segment == other->segment
