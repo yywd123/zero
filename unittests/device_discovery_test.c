@@ -302,6 +302,11 @@ static int discovery_positive_publish(void *context, int status,
 static device_discovery_publication_t com2_publication(uint64_t generation) {
 	device_discovery_publication_t publication = {
 		.identity = discovery_identity(1),
+		.locator = {
+			.kind = DEVICE_DISCOVERY_LOCATOR_LEGACY_IO,
+			.legacy_base = 0x2f8,
+			.legacy_length = 8,
+		},
 		.class_identity = {
 			.low = ZERO_EXPERIMENTAL_DEVICE_CLASS_LEGACY_UART_16550_LOW,
 			.high = ZERO_EXPERIMENTAL_DEVICE_CLASS_LEGACY_UART_16550_HIGH,
@@ -382,6 +387,9 @@ static bool discovery_privileged_details_test(void) {
 		== ZERO_EXPERIMENTAL_DEVICE_RECORD_DEVICE_SUMMARY);
 	header = record_at(&ordinary_com2, 1);
 	TEST_CHECK(header && header->type
+		== ZERO_EXPERIMENTAL_DEVICE_RECORD_DEVICE_LOCATOR);
+	header = record_at(&ordinary_com2, 2);
+	TEST_CHECK(header && header->type
 		== ZERO_EXPERIMENTAL_DEVICE_RECORD_DEVICE_PROPERTY && header->size == 36);
 	const zero_experimental_device_property_u32_record_t *property
 		= (const void *)header;
@@ -391,16 +399,16 @@ static bool discovery_privileged_details_test(void) {
 		== ZERO_EXPERIMENTAL_DEVICE_PROPERTY_PLATFORM_INSTANCE);
 	TEST_CHECK(property->value == ZERO_EXPERIMENTAL_DEVICE_PLATFORM_INSTANCE_COM2
 		&& property->stream_padding == 0);
-	header = record_at(&ordinary_com2, 2);
-	TEST_CHECK(header && header->type
-		== ZERO_EXPERIMENTAL_DEVICE_RECORD_VIEW_RESOURCE);
 	header = record_at(&ordinary_com2, 3);
 	TEST_CHECK(header && header->type
 		== ZERO_EXPERIMENTAL_DEVICE_RECORD_VIEW_RESOURCE);
-	TEST_CHECK(record_at(&ordinary_com2, 4) == NULL);
+	header = record_at(&ordinary_com2, 4);
+	TEST_CHECK(header && header->type
+		== ZERO_EXPERIMENTAL_DEVICE_RECORD_VIEW_RESOURCE);
+	TEST_CHECK(record_at(&ordinary_com2, 5) == NULL);
 	TEST_CHECK(device_discovery_scan_next(&ordinary_scan, &ordinary_com2) == 0);
 
-	header = record_at(&privileged_com2, 3);
+	header = record_at(&privileged_com2, 4);
 	TEST_CHECK(header && header->type
 		== ZERO_EXPERIMENTAL_DEVICE_RECORD_PIO_DETAIL);
 	TEST_CHECK(header->flags == (ZERO_EXPERIMENTAL_DEVICE_RECORD_CRITICAL
@@ -410,7 +418,7 @@ static bool discovery_privileged_details_test(void) {
 	TEST_CHECK(pio->resource_key == 11 && pio->base == 0x2f8
 		&& pio->length == 8
 		&& pio->width_mask == ZERO_EXPERIMENTAL_DEVICE_PIO_WIDTH_MASK);
-	header = record_at(&privileged_com2, 5);
+	header = record_at(&privileged_com2, 6);
 	TEST_CHECK(header && header->type
 		== ZERO_EXPERIMENTAL_DEVICE_RECORD_IRQ_DETAIL);
 	const zero_experimental_device_irq_detail_record_t *irq
@@ -420,7 +428,7 @@ static bool discovery_privileged_details_test(void) {
 		&& irq->source == 3
 		&& irq->trigger == ZERO_EXPERIMENTAL_DEVICE_IRQ_TRIGGER_LEVEL
 		&& irq->polarity == ZERO_EXPERIMENTAL_DEVICE_IRQ_POLARITY_HIGH);
-	TEST_CHECK(record_at(&privileged_com2, 6) == NULL);
+	TEST_CHECK(record_at(&privileged_com2, 7) == NULL);
 	device_discovery_domain_kill(&domain);
 	TEST_CHECK(!device_discovery_domain_release(&domain));
 	TEST_CHECK(!device_discovery_domain_release(&domain));
@@ -2159,17 +2167,10 @@ static bool device_catalog_bootstrap_test(void) {
 			&& entity != NULL);
 	}
 	TEST_CHECK(device_catalog_bootstrap_publish_graph(&graph, 1) == -ENOSPC);
-	device_graph_t small_graph;
-	device_graph_init(&small_graph, 2);
-	device_graph_entity_t *small_entity = NULL;
-	pci_function_fact_t small_pci = {
-		.location = {.segment = 0, .bus = 0, .device = 7, .function = 0},
-		.generation = 2, .incarnation = 1,
-		.vendor_id = 0x8086, .device_id = 0x1234,
-	};
-	TEST_CHECK(device_graph_add_pci(&small_graph, &small_pci, &small_entity) == 0
-		&& small_entity != NULL);
-	TEST_CHECK(device_catalog_bootstrap_publish_graph(&small_graph, 1) == 0);
+	device_discovery_publication_t legacy = com2_publication(1);
+	legacy.locator.legacy_base = 0x3f8;
+	legacy.resources[0].detail.pio.base = 0x3f8;
+	TEST_CHECK(device_catalog_bootstrap_publish(&legacy) == 0);
 	device_discovery_publication_t publication = com2_publication(1);
 	TEST_CHECK(device_catalog_bootstrap_publish(&publication) == 0);
 	TEST_CHECK(device_catalog_bootstrap_init(&authorized) == 0);
@@ -2189,10 +2190,12 @@ static bool device_catalog_bootstrap_test(void) {
 	device_discovery_view_t view;
 	TEST_CHECK(device_discovery_scan_open(&opened->domain, true, &scan) == 0);
 	TEST_CHECK(device_discovery_scan_next(&scan, &view) == 1);
-	TEST_CHECK(view.identity.low == small_entity->entity_id);
+	TEST_CHECK(view.identity.low == (((uint64_t)0x3f8 << 17) | 8)
+		&& view.identity.high == 2);
 	device_discovery_view_close(&view);
 	TEST_CHECK(device_discovery_scan_next(&scan, &view) == 1);
-	TEST_CHECK(view.identity.low == publication.identity.low);
+	TEST_CHECK(view.identity.low == (((uint64_t)0x2f8 << 17) | 8)
+		&& view.identity.high == 2);
 	device_discovery_view_close(&view);
 	TEST_CHECK(device_discovery_scan_next(&scan, &view) == 0);
 	device_discovery_scan_close(&scan);

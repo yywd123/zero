@@ -85,8 +85,46 @@ typedef struct device_discovery_resource {
 	device_discovery_detail_t detail;
 } device_discovery_resource_t;
 
+typedef enum {
+	DEVICE_DISCOVERY_LOCATOR_PCI_FUNCTION = 1,
+	DEVICE_DISCOVERY_LOCATOR_LEGACY_IO = 2,
+} device_discovery_locator_kind_t;
+
+typedef struct device_discovery_locator {
+	uint16_t kind;
+	uint16_t reserved0;
+	uint32_t reserved1;
+	uint16_t segment;
+	uint8_t bus;
+	uint8_t device;
+	uint8_t function;
+	uint8_t pci_reserved;
+	uint16_t vendor_id;
+	uint16_t device_id;
+	uint8_t revision;
+	uint8_t class_code;
+	uint8_t subclass;
+	uint8_t prog_if;
+	uint16_t reserved2;
+	uint64_t legacy_base;
+	uint64_t legacy_length;
+} device_discovery_locator_t;
+
+static inline bool device_discovery_locator_equal(
+		const device_discovery_locator_t *left,
+		const device_discovery_locator_t *right) {
+	return left && right && left->kind == right->kind
+		&& left->segment == right->segment
+		&& left->bus == right->bus
+		&& left->device == right->device
+		&& left->function == right->function
+		&& left->legacy_base == right->legacy_base
+		&& left->legacy_length == right->legacy_length;
+}
+
 typedef struct device_discovery_publication {
 	zero_experimental_device_identity_t identity;
+	device_discovery_locator_t locator;
 	zero_experimental_device_identity_t class_identity;
 	uint64_t generation;
 	uint64_t topology_generation;
@@ -100,6 +138,7 @@ typedef struct device_discovery_publication {
 
 typedef struct device_discovery_slot {
 	device_discovery_publication_t publication;
+	uint64_t incarnation;
 	uint64_t generation_floor;
 	uint64_t publication_ticket;
 	bool used;
@@ -139,7 +178,9 @@ typedef struct device_discovery_scan_commit_guard {
 typedef struct device_discovery_view {
 	device_discovery_domain_t *domain;
 	zero_experimental_device_identity_t identity;
+	device_discovery_locator_t locator;
 	uint64_t generation;
+	uint64_t incarnation;
 	uint64_t topology_generation;
 	device_discovery_private_binding_t private_binding;
 	uint32_t record_bytes;
@@ -158,7 +199,7 @@ bool device_discovery_domain_release(device_discovery_domain_t *domain);
 int device_discovery_publish(device_discovery_domain_t *domain,
 	const device_discovery_publication_t *publication);
 int device_discovery_remove(device_discovery_domain_t *domain,
-	const zero_experimental_device_identity_t *identity);
+	const device_discovery_locator_t *locator);
 /* include_hardware_details must be derived from validated catalog authority. */
 int device_discovery_scan_open(device_discovery_domain_t *domain,
 	bool include_hardware_details, device_discovery_scan_t *scan);
@@ -184,6 +225,6 @@ int device_discovery_view_describe(device_discovery_view_t *view,
 	uint32_t cursor, void *buffer, uint32_t capacity, uint32_t flags);
 int device_discovery_view_revalidate(device_discovery_view_t *view);
 int device_discovery_snapshot_revalidate(device_discovery_domain_t *domain,
-	const zero_experimental_device_identity_t *identity, uint64_t generation,
-	uint64_t topology_generation,
+	const device_discovery_locator_t *locator, uint64_t generation,
+	uint64_t incarnation, uint64_t topology_generation,
 	const device_discovery_private_binding_t *private_binding);

@@ -15,6 +15,8 @@ typedef struct parsed_resource {
 
 typedef struct parsed_view {
 	zero_experimental_device_summary_record_t summary;
+	device_discovery_locator_t locator;
+	bool has_locator;
 	device_discovery_property_t properties[DEVICE_DISCOVERY_MAX_PROPERTIES];
 	parsed_resource_t resources[DEVICE_DISCOVERY_MAX_RESOURCES];
 	uint16_t property_count;
@@ -63,6 +65,53 @@ static int parse_view(device_discovery_view_t *view, parsed_view_t *parsed) {
 						!= (ZERO_EXPERIMENTAL_DEVICE_FLAG_PRESENT
 							| ZERO_EXPERIMENTAL_DEVICE_FLAG_CLAIMABLE))
 				return -EINVAL;
+		} else if(header.type == ZERO_EXPERIMENTAL_DEVICE_RECORD_DEVICE_LOCATOR) {
+			if(parsed->has_locator || cursor != sizeof(parsed->summary)
+					|| parsed->property_count != 0 || parsed->resource_count != 0
+					|| header.flags != ZERO_EXPERIMENTAL_DEVICE_RECORD_CRITICAL
+					|| header.size
+						!= sizeof(zero_experimental_device_locator_record_t))
+				return -EINVAL;
+			const zero_experimental_device_locator_record_t *locator = record;
+			if(locator->reserved != 0 || locator->reserved2 != 0
+					|| locator->pci_reserved != 0) return -EINVAL;
+			device_discovery_locator_t parsed_locator = {
+				.kind = locator->kind,
+				.segment = locator->segment,
+				.bus = locator->bus,
+				.device = locator->device,
+				.function = locator->function,
+				.vendor_id = locator->vendor_id,
+				.device_id = locator->device_id,
+				.revision = locator->revision,
+				.class_code = locator->class_code,
+				.subclass = locator->subclass,
+				.prog_if = locator->prog_if,
+				.legacy_base = locator->legacy_base,
+				.legacy_length = locator->legacy_length,
+			};
+			if(locator->kind == ZERO_EXPERIMENTAL_DEVICE_LOCATOR_KIND_PCI_FUNCTION) {
+				if(locator->evidence
+						!= ZERO_EXPERIMENTAL_DEVICE_LOCATOR_EVIDENCE_KERNEL_VERIFIED
+						|| locator->segment != 0 || locator->device > 31
+						|| locator->function > 7
+						|| locator->legacy_base != 0 || locator->legacy_length != 0)
+					return -EINVAL;
+			} else if(locator->kind
+					== ZERO_EXPERIMENTAL_DEVICE_LOCATOR_KIND_LEGACY_IO) {
+				if(locator->evidence
+						!= ZERO_EXPERIMENTAL_DEVICE_LOCATOR_EVIDENCE_PROVIDER_ATTESTED
+						|| locator->legacy_length == 0
+						|| locator->legacy_base > UINT16_MAX
+						|| locator->legacy_length > UINT32_C(0x10000)
+						|| locator->legacy_base + locator->legacy_length
+							> UINT32_C(0x10000))
+					return -EINVAL;
+			} else return -EINVAL;
+			if(!device_discovery_locator_equal(&parsed_locator, &view->locator))
+				return -EINVAL;
+			parsed->locator = parsed_locator;
+			parsed->has_locator = true;
 		} else if(header.type == ZERO_EXPERIMENTAL_DEVICE_RECORD_DEVICE_PROPERTY) {
 			if(parsed->resource_count != 0
 					|| parsed->property_count >= DEVICE_DISCOVERY_MAX_PROPERTIES
@@ -164,7 +213,8 @@ static int parse_view(device_discovery_view_t *view, parsed_view_t *parsed) {
 		cursor += span;
 	}
 	if(parsed->summary.property_count != parsed->property_count
-			|| parsed->summary.resource_count != parsed->resource_count)
+			|| parsed->summary.resource_count != parsed->resource_count
+			|| !parsed->has_locator)
 		return -EINVAL;
 	for(uint16_t i = 0; i < parsed->resource_count; i++)
 		if(!parsed->resources[i].has_detail) return -EPERM;
@@ -192,12 +242,13 @@ int device_claim_manifest_build(device_discovery_view_t *view,
 	if(ret != 0) return ret;
 	if(parsed.summary.topology_generation != view->topology_generation)
 		return -EINVAL;
-	ret = device_discovery_snapshot_revalidate(view->domain, &parsed.summary.identity,
-		parsed.summary.generation, parsed.summary.topology_generation,
-		&view->private_binding);
+	ret = device_discovery_snapshot_revalidate(view->domain, &parsed.locator,
+		parsed.summary.generation, view->incarnation,
+		parsed.summary.topology_generation, &view->private_binding);
 	if(ret != 0) return ret;
 	device_discovery_publication_t publication = {
 		.identity = parsed.summary.identity,
+		.locator = parsed.locator,
 		.class_identity = parsed.summary.class_identity,
 		.generation = parsed.summary.generation,
 		.topology_generation = parsed.summary.topology_generation,
@@ -249,6 +300,8 @@ int device_claim_manifest_build(device_discovery_view_t *view,
 	memset(out_plan, 0, sizeof(*out_plan));
 	out_plan->backend_kind = backend_kind;
 	out_plan->device_identity = parsed.summary.identity;
+	out_plan->device_locator = parsed.locator;
+	out_plan->device_incarnation = view->incarnation;
 	out_plan->class_identity = parsed.summary.class_identity;
 	out_plan->device_generation = parsed.summary.generation;
 	out_plan->topology_generation = parsed.summary.topology_generation;

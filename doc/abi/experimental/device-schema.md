@@ -1,6 +1,12 @@
-# Experimental Device ABI epoch 1 schema
+# Experimental Device ABI epoch 2 schema
 
-状态：`IMPLEMENTED EXPERIMENTAL EPOCH 1; INCOMPATIBLE RESET APPROVED`
+状态：`IMPLEMENTED EXPERIMENTAL EPOCH 2; EPOCH 1 SUPERSEDED`
+
+Epoch 2 在记录流中新增 `DEVICE_LOCATOR`（type 19，48 bytes，CRITICAL，紧随 summary）。
+locator 是记录的位置键；`identity` 由内核从 locator 派生，发布方不再提供；`generation`
+是记录 revision，`incarnation` 是住户 epoch，均由内核分配。claim 绑定并排他于
+`(locator, incarnation)`。本 epoch 只启用 `LEGACY_IO` 发布；`PCI_FUNCTION` 需要的配置空间
+复核适配器尚未接入，发布返回 `-ENOTSUP`。
 
 本文记录 `device.md` 对象模型的当前字段级契约。本文中的record size、字段宽度、operation shape、numeric
 allocation和hard limit是experimental epoch 1事实；实现与header不支持的设计项明确标为epoch 2候选。
@@ -67,8 +73,9 @@ Object type `8..14` are retired Device V1 allocations and are permanent tombston
 | 8..9 | `PROFILE_HEADER`, `PROFILE_RESOURCE_REQUEST` |
 | 10..17 | proposal summary, group member, resource, typed detail, risk, install |
 | 18 | `RECEIPT_STATUS` |
+| 19 | `DEVICE_LOCATOR` |
 
-No other record type is allocated in epoch 1. In particular, there is no allocated `CLAIM_STATUS`, `BUNDLE_SUMMARY`
+No other record type is allocated in epoch 2. In particular, there is no allocated `CLAIM_STATUS`, `BUNDLE_SUMMARY`
 or bundle-specific resource type.
 
 ## 1. 基础类型与安全边界
@@ -190,7 +197,36 @@ CLAIMABLE
 TRUSTED_UNISOLATED
 ```
 
-### 4.2 `DEVICE_PROPERTY`, variable, repeated noncritical by default
+### 4.2 `DEVICE_LOCATOR`, 48 bytes, singleton critical
+
+Must immediately follow `DEVICE_SUMMARY`; exactly one per view.
+
+| Offset | Size | Field |
+|---:|---:|---|
+| 0 | 8 | common header |
+| 8 | 2 | locator kind (1 PCI function, 2 legacy I/O) |
+| 10 | 2 | evidence (1 kernel verified, 2 provider attested) |
+| 12 | 4 | reserved |
+| 16 | 2 | PCI segment |
+| 18 | 1 | PCI bus |
+| 19 | 1 | PCI device |
+| 20 | 1 | PCI function |
+| 21 | 1 | reserved |
+| 22 | 2 | PCI vendor id |
+| 24 | 2 | PCI device id |
+| 26 | 1 | PCI revision |
+| 27 | 1 | PCI class |
+| 28 | 1 | PCI subclass |
+| 29 | 1 | PCI prog_if |
+| 30 | 2 | reserved |
+| 32 | 8 | legacy I/O base |
+| 40 | 8 | legacy I/O length |
+
+Epoch 2 只发布 `LEGACY_IO`；`PCI_FUNCTION` 的配置空间复核适配器接入前，发布返回 `-ENOTSUP`。
+summary 中的 `identity` 由内核从该 locator 派生，发布方不提供；claim 绑定并排他于
+`(locator, incarnation)`，`incarnation` 由内核分配，本 epoch 恒为 1。
+
+### 4.3 `DEVICE_PROPERTY`, variable, repeated noncritical by default
 
 Fixed prefix 32 bytes：
 
@@ -228,7 +264,7 @@ receipt allocation为`8..18`，完整表见第0节。
 Encoding规则：`record size == 32 + value length`；当前U32长度恰为4并使用little-endian，随后4-byte
 stream padding必须为零，使下一record保持8-byte aligned。后续value type必须通过新epoch或显式扩展分配后才能接受。
 
-### 4.3 `VIEW_RESOURCE`, 96 bytes, repeated critical
+### 4.4 `VIEW_RESOURCE`, 96 bytes, repeated critical
 
 | Offset | Size | Field |
 |---:|---:|---|
@@ -252,7 +288,7 @@ resource key严格递增；detail record如存在，必须紧随对应`VIEW_RESO
 普通record不公开raw base/GSI。type policy示例：PIO width mask、MMIO allowed protection/cache、IRQ trigger
 class。manager需要审计raw hardware detail时使用catalog privileged describe right取得detail record。
 
-### 4.4 Privileged Detail Records
+### 4.5 Privileged Detail Records
 
 `PIO_DETAIL`, 40 bytes：
 

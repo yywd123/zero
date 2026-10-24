@@ -98,9 +98,9 @@ static int catalog_register(device_claim_authority_t *claim) {
 		device_claim_authority_t *existing = catalog->committed_claims[i];
 		if(existing && existing->private_binding.flags
 				& DEVICE_DISCOVERY_PRIVATE_VERIFIED_SINGLETON
-				&& existing->device_identity.low == claim->device_identity.low
-				&& existing->device_identity.high == claim->device_identity.high
-				&& existing->device_generation == claim->device_generation
+				&& device_discovery_locator_equal(&existing->device_locator,
+					&claim->device_locator)
+				&& existing->device_incarnation == claim->device_incarnation
 				&& existing->private_binding.group_generation
 					== claim->private_binding.group_generation) {
 			ret = -EBUSY;
@@ -259,8 +259,10 @@ int device_claim_authority_stage(device_claim_transaction_t *transaction,
 	claim->backend = backend;
 	claim->claim_identity = *claim_identity;
 	claim->device_identity = transaction->manifest.device_identity;
+	claim->device_locator = transaction->manifest.device_locator;
 	claim->class_identity = transaction->manifest.class_identity;
 	claim->device_generation = transaction->manifest.device_generation;
+	claim->device_incarnation = transaction->manifest.device_incarnation;
 	claim->topology_generation = transaction->manifest.topology_generation;
 	claim->private_binding = transaction->manifest.private_binding;
 	device_claim_transaction_get(transaction);

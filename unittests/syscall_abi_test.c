@@ -9,7 +9,7 @@
 #include "test.h"
 
 bool syscall_abi_test(void) {
-	TEST_CHECK(ZERO_EXPERIMENTAL_DEVICE_ABI_EPOCH == 1);
+	TEST_CHECK(ZERO_EXPERIMENTAL_DEVICE_ABI_EPOCH == 2);
 	TEST_CHECK(sizeof(zero_experimental_device_identity_t) == 16);
 	TEST_CHECK(alignof(zero_experimental_device_identity_t) == 8);
 	TEST_CHECK(sizeof(zero_experimental_device_record_header_t) == 8);

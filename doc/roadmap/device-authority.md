@@ -167,7 +167,8 @@ D12 退休/换代的安全要求（协议未裁决，本 epoch 不实现）：
 | P1 | 已消解：拓扑 A，production process 即最终 holder，现有安装已满足 D2 | — | — |
 | P2a | 导出 MCFG allocation 事实；把每个 allocation 登记为 protected interval | ecam_allocations 为 static；MCFG 从未 `physical_resource_registry_protect` | D11 |
 | P2b | 窗口对象与 OPEN/DESCRIBE/MAP；分块安装；close/吊销即拆 | 无对象、无 syscall；新 kobject 类型须避开内部编号 29 | D11 |
-| P3+P4 | publish syscall（首次发布与 update）+ locator 记录（新 epoch）+ 槽位键改 locator + identity 内核派生 + generation/incarnation 双计数 + view/snapshot/manifest 带 locator+generation+incarnation | 无 publish syscall；`find_slot` 按 identity；view/manifest 无 locator | D7、D9 |
+| P3a | locator 记录（epoch 2）+ 槽位键改 locator + identity 内核派生 + generation/incarnation + view/snapshot/manifest 带 locator+incarnation + claim 键改 `(locator, incarnation)` | 已完成（2026-10-24）；PCI 发布仍 `-ENOTSUP`，`private_binding` 仍为输入 | D7、D9 |
+| P3b | publish syscall + PCI 配置空间复核 + `private_binding` 改为内核派生 | 无 publish syscall；无复核适配器 | D7、P6 |
 | P7 | 退休/换代协议设计（未裁决）：publication_gate + STAGED claim 线性化点 + 锁序 + 期望 generation 检查 + 重试入口 | 四轮复审未闭合；无 rescan 消费者 | D12 实现前置，不是排期项 |
 | P5 | authority 绑定 bundle 的 main process，不是 bundle policy 选择 | `production_init.c` → `catalog_bootstrap.c` | 记录性，不阻塞 |
 | P6-0 | arch adapter + host stub（core 不直接依赖 vtd） | `vtd_requester_audit()` 无调用者且被 host 构建排除 | P6 |
@@ -175,13 +176,13 @@ D12 退休/换代的安全要求（协议未裁决，本 epoch 不实现）：
 | P6-2 | 记录 binding 与审计结果交叉校验；singleton 改用内核组键 | 组键当前取自 provider 字段 | D7、D8 |
 | P6-3 | proposal 流新增 REQUESTER_EVIDENCE 记录（需 P3 epoch） | proposal 在 propose 期封存 | 可观测性 |
 
-P3 与 P4 必须合成一个变更：单独落 P3 则 D9 不成立，单独落 P4 则要造影子 locator。
-P2a 与 P6-0 可以并行且零行为变化；P2b 不阻塞 P3 的代码，但阻塞其生产证明（没有窗口就没有发布方）。
+P3a 已完成；P3b 才加 publish syscall 与 PCI 复核。P3 与 P4 合成一个变更的约束已由 P3a 满足。
+P2a 与 P6-0 可以并行且零行为变化；P2b 不阻塞 P3a 的代码，但阻塞其生产证明（没有窗口就没有发布方）。
 P6-1/P6-2 依赖 locator kind 与 Kernel 派生 binding；P6-3 依赖 epoch。
-P3+P4 只实现首次 publish 与 update；remove/replacement 返回 `-ENOTSUP`，退休协议见 P7。
-P3+P4 还必须迁移 producer：publication 由发布方给 locator，evidence 是 Kernel 输出；
+P3a 只实现首次 publish 与 update；remove/replacement 返回 `-ENOTSUP`，退休协议见 P7。
+P3b 迁移 producer：publication 由发布方给 locator，evidence 是 Kernel 输出；
 COM2 常量、graph 路径、claim manifest 按 locator+generation+incarnation 改；
-claim registry 的唯一键是 `(locator, incarnation)`，generation 不进入键。remove/replacement 不在 P3+P4。
+claim registry 的唯一键是 `(locator, incarnation)`，generation 不进入键。
 
 ## 独立缺陷（不属于本专题，不得并入）
 
@@ -244,8 +245,8 @@ claim registry 的唯一键是 `(locator, incarnation)`，generation 不进入�
 
 1. 窗口生命周期绑 authority：close 或 holder 终止即拆除，不留下"能读配置但无发布权"的状态。
 2. `private_binding` 退出 publication 输入，改为 Kernel 派生 binding（`dmar_generation`、requester、
-   unit、scope、singleton）；provider 不再提交 DMA 事实。
-3. PCI 身份 property 在新 epoch 删除，统一由 locator payload 承载，避免同一事实两个来源。
+   unit、scope、singleton）；provider 不再提交 DMA 事实。随 P3b/P6 落地。
+3. PCI 身份 property 随 P3b 删除，统一由 locator payload 承载，避免同一事实两个来源。
 4. `class_identity` 本 epoch 不作内核派生，只作匹配提示；`KERNEL_VERIFIED` 只覆盖配置空间读回比对，
    不覆盖"这台是 UART"这类语义。
 5. claim 期不做当前硬件回读，接受"发布时刻观测 + generation 等值"；TOCTOU 限制在 D7 写明。

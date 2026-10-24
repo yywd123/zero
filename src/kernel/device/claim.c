@@ -1297,8 +1297,9 @@ int device_claim_commit_at(process_t *manager, cap_handle_t proposal_handle,
 		= device_claim_profile_backend_get(transaction->manifest.backend_kind);
 	if(!backend) { ret = -ENOTSUP; goto out; }
 	ret = device_discovery_snapshot_revalidate(&transaction->catalog->domain,
-		&transaction->manifest.device_identity,
+		&transaction->manifest.device_locator,
 		transaction->manifest.device_generation,
+		transaction->manifest.device_incarnation,
 		transaction->manifest.topology_generation,
 		&transaction->manifest.private_binding);
 	if(ret != 0) goto out;

@@ -1043,6 +1043,11 @@ static void device_view_read(uint64_t view, production_device_view_t *out) {
 						|| out->summary.header.size != 0) fail(0xd5);
 				memcpy(&out->summary, record, sizeof(out->summary));
 				break;
+			case ZERO_EXPERIMENTAL_DEVICE_RECORD_DEVICE_LOCATOR:
+				if(header->size
+						!= sizeof(zero_experimental_device_locator_record_t))
+					fail(0xdd);
+				break;
 			case ZERO_EXPERIMENTAL_DEVICE_RECORD_DEVICE_PROPERTY: {
 				if(header->size
 						< offsetof(zero_experimental_device_property_u32_record_t,

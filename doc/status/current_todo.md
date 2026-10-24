@@ -9,13 +9,13 @@
 
 - `DSN-004` 已收口：uACPI 整体移除，Kernel 只消费 RSDP/RSDT/XSDT/MADT/HPET/MCFG/DMAR。
   平台基线与 VT-d 现状见 `doc/implementation/platforms/` 与
-  `doc/implementation/vtd-deny-all-activation.md`。剩余主线是设备 authority：
-  `doc/roadmap/device-authority.md` 的 P3+P4（locator 记录、generation/incarnation 双计数、
-  claim 键）。退休/换代（P7/R1）不激活。
+  `doc/implementation/vtd-deny-all-activation.md`。设备 authority 的 P3a（epoch 2 locator、
+  双计数器、claim 键）已落地；下一步是 P3b（publish syscall、PCI 复核、`private_binding`
+  内核派生）或 P2a/P2b。退休/换代（P7）不激活。
 - `DSN-001` 执行许可与不可变性：设计见 `doc/roadmap/dsn-001-execution-permit.md`；
   等维护者裁决，不激活实现。
-- 下一个 gate：P3+P4 第一刀以 COM2 为唯一发布方，先做 host 单测与 generic 构建；
-  真实 guest 证明要等 P2b 窗口与 userspace 发布方。
+- 下一个 gate：P3a 已用 COM2 与 host 单测验证；P3b 的 publish syscall 要先有 userspace
+  发布方（P2b），因此下一步优先 P2a（ECAM protected interval）的 host 负证。
 
 ## 待裁决
 

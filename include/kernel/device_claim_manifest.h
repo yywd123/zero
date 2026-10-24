@@ -34,8 +34,10 @@ typedef struct device_claim_manifest_resource {
 typedef struct device_claim_manifest_plan {
 	device_claim_backend_kind_t backend_kind;
 	zero_experimental_device_identity_t device_identity;
+	device_discovery_locator_t device_locator;
 	zero_experimental_device_identity_t class_identity;
 	uint64_t device_generation;
+	uint64_t device_incarnation;
 	uint64_t topology_generation;
 	device_discovery_private_binding_t private_binding;
 	uint16_t resource_count;

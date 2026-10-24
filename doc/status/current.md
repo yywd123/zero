@@ -595,7 +595,7 @@
 
 ### Device、PCI与VT-d
 
-- Experimental Device epoch 1实现Catalog/Scan/View、Proposal/Receipt、atomic claim commit及typed PIO/MMIO/IRQ authority；Device V1实现、
+- Experimental Device epoch 2在epoch 1基础上增加`DEVICE_LOCATOR`（type 19）与内核派生的identity/generation/incarnation；claim绑定`(locator, incarnation)`。当前只启用`LEGACY_IO`发布，PCI locator发布的配置空间复核适配器尚未接入。实现Catalog/Scan/View、Proposal/Receipt、atomic claim commit及typed PIO/MMIO/IRQ authority；Device V1实现、
   synthetic payload和专属回归lane已退役。
 - PCI当前只执行一次boot枚举。Topology使用`location + generation + incarnation` occupant identity、owned snapshot和值身份关系；并发rescan、
   hotplug、generation发布锁和runtime resource generation尚未实现。

@@ -17,8 +17,10 @@ typedef struct device_claim_authority {
 	device_claim_transaction_t *transaction;
 	zero_experimental_device_identity_t claim_identity;
 	zero_experimental_device_identity_t device_identity;
+	device_discovery_locator_t device_locator;
 	zero_experimental_device_identity_t class_identity;
 	uint64_t device_generation;
+	uint64_t device_incarnation;
 	uint64_t topology_generation;
 	device_discovery_private_binding_t private_binding;
 	uint64_t owner_identity;

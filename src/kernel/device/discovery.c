@@ -80,22 +80,57 @@ static bool operation_claim_close(uint32_t *state) {
 		ATOMIC_ACQ_REL, ATOMIC_ACQUIRE);
 }
 
-static bool identity_equal(const zero_experimental_device_identity_t *a,
-		const zero_experimental_device_identity_t *b) {
-	return a->low == b->low && a->high == b->high;
-}
-
 static bool identity_valid(const zero_experimental_device_identity_t *identity) {
 	return identity && (identity->low != 0 || identity->high != 0);
 }
 
 static device_discovery_slot_t *find_slot(device_discovery_domain_t *domain,
-		const zero_experimental_device_identity_t *identity) {
+		const device_discovery_locator_t *locator) {
 	for(uint32_t i = 0; i < DEVICE_DISCOVERY_MAX_DEVICES; i++)
 		if(domain->slots[i].used
-				&& identity_equal(&domain->slots[i].publication.identity, identity))
+				&& device_discovery_locator_equal(
+					&domain->slots[i].publication.locator, locator))
 			return &domain->slots[i];
 	return NULL;
+}
+
+static int locator_validate(const device_discovery_locator_t *locator) {
+	if(!locator || locator->reserved0 || locator->reserved1
+			|| locator->reserved2 || locator->pci_reserved)
+		return -EINVAL;
+	if(locator->kind == DEVICE_DISCOVERY_LOCATOR_PCI_FUNCTION) {
+		if(locator->segment != 0 || locator->device > 31
+				|| locator->function > 7)
+			return -EINVAL;
+		/* 配置空间复核适配器尚未接入；不得凭 provider 声明发布 PCI locator。 */
+		return -ENOTSUP;
+	}
+	if(locator->kind == DEVICE_DISCOVERY_LOCATOR_LEGACY_IO) {
+		if(locator->legacy_length == 0
+				|| locator->legacy_base > UINT16_MAX
+				|| locator->legacy_length > UINT32_C(0x10000)
+				|| locator->legacy_base + locator->legacy_length
+					> UINT32_C(0x10000))
+			return -EINVAL;
+		return 0;
+	}
+	return -EINVAL;
+}
+
+static zero_experimental_device_identity_t locator_identity(
+		const device_discovery_locator_t *locator) {
+	if(locator->kind == DEVICE_DISCOVERY_LOCATOR_PCI_FUNCTION)
+		return (zero_experimental_device_identity_t) {
+			.low = ((uint64_t)locator->segment << 32)
+				| ((uint64_t)locator->bus << 24)
+				| ((uint64_t)locator->device << 8)
+				| locator->function,
+			.high = DEVICE_DISCOVERY_LOCATOR_PCI_FUNCTION,
+		};
+	return (zero_experimental_device_identity_t) {
+		.low = (locator->legacy_base << 17) | locator->legacy_length,
+		.high = DEVICE_DISCOVERY_LOCATOR_LEGACY_IO,
+	};
 }
 
 void device_discovery_domain_init(device_discovery_domain_t *domain) {
@@ -217,13 +252,14 @@ static int validate_private_binding(
 
 int device_discovery_publish(device_discovery_domain_t *domain,
 		const device_discovery_publication_t *publication) {
-	if(!domain || !publication || !identity_valid(&publication->identity)
+	if(!domain || !publication
 			|| !identity_valid(&publication->class_identity)
-			|| publication->generation == 0
 			|| publication->resource_count > DEVICE_DISCOVERY_MAX_RESOURCES
 			|| publication->property_count > DEVICE_DISCOVERY_MAX_PROPERTIES
 			|| (publication->flags & ~ZERO_EXPERIMENTAL_DEVICE_FLAG_MASK))
 		return -EINVAL;
+	int locator_ret = locator_validate(&publication->locator);
+	if(locator_ret != 0) return locator_ret;
 	int private_ret = validate_private_binding(&publication->private_binding);
 	if(private_ret != 0) return private_ret;
 	irq_flags_t flags = ranked_spinlock_acquire(&domain->lock);
@@ -231,10 +267,10 @@ int device_discovery_publish(device_discovery_domain_t *domain,
 		ranked_spinlock_release(&domain->lock, flags);
 		return -EPERM;
 	}
-	device_discovery_slot_t *slot = find_slot(domain, &publication->identity);
-	if(slot && publication->generation <= slot->generation_floor) {
+	device_discovery_slot_t *slot = find_slot(domain, &publication->locator);
+	if(slot && !slot->present) {
 		ranked_spinlock_release(&domain->lock, flags);
-		return -ESTALE;
+		return -ENOTSUP;
 	}
 	if(!slot) {
 		for(uint32_t i = 0; i < DEVICE_DISCOVERY_MAX_DEVICES; i++)
@@ -285,16 +321,23 @@ int device_discovery_publish(device_discovery_domain_t *domain,
 		}
 	}
 	if(domain->next_publication_ticket == UINT64_MAX
-			|| domain->topology_generation == UINT64_MAX) {
+			|| domain->topology_generation == UINT64_MAX
+			|| (slot && (slot->publication.generation == UINT64_MAX
+				|| slot->incarnation == UINT64_MAX))) {
 		ranked_spinlock_release(&domain->lock, flags);
 		return -EOVERFLOW;
 	}
+	uint64_t generation = slot ? slot->publication.generation + 1 : 1;
+	uint64_t incarnation = slot ? slot->incarnation : 1;
 	uint64_t ticket = domain->next_publication_ticket + 1;
 	domain->next_publication_ticket = ticket;
 	domain->topology_generation++;
 	slot->publication = *publication;
+	slot->publication.identity = locator_identity(&publication->locator);
+	slot->publication.generation = generation;
 	slot->publication.topology_generation = domain->topology_generation;
-	slot->generation_floor = publication->generation;
+	slot->incarnation = incarnation;
+	slot->generation_floor = generation;
 	slot->publication_ticket = ticket;
 	slot->used = true;
 	slot->present = true;
@@ -303,30 +346,10 @@ int device_discovery_publish(device_discovery_domain_t *domain,
 }
 
 int device_discovery_remove(device_discovery_domain_t *domain,
-		const zero_experimental_device_identity_t *identity) {
-	if(!domain || !identity_valid(identity)) return -EINVAL;
-	irq_flags_t flags = ranked_spinlock_acquire(&domain->lock);
-	if(!domain->live) {
-		ranked_spinlock_release(&domain->lock, flags);
-		return -EPERM;
-	}
-	device_discovery_slot_t *slot = find_slot(domain, identity);
-	if(!slot || !slot->present) {
-		ranked_spinlock_release(&domain->lock, flags);
-		return -ENODEV;
-	}
-	if(domain->next_publication_ticket == UINT64_MAX
-			|| domain->topology_generation == UINT64_MAX) {
-		ranked_spinlock_release(&domain->lock, flags);
-		return -EOVERFLOW;
-	}
-	uint64_t ticket = domain->next_publication_ticket + 1;
-	domain->next_publication_ticket = ticket;
-	domain->topology_generation++;
-	slot->present = false;
-	slot->publication_ticket = ticket;
-	ranked_spinlock_release(&domain->lock, flags);
-	return 0;
+		const device_discovery_locator_t *locator) {
+	if(!domain || !locator) return -EINVAL;
+	/* 退休/换代协议（P7）未裁决；本 epoch 不实现。 */
+	return -ENOTSUP;
 }
 
 int device_discovery_scan_open(device_discovery_domain_t *domain,
@@ -415,6 +438,32 @@ static int build_view(device_discovery_domain_t *domain,
 		.property_count = slot->publication.property_count,
 	};
 	int ret = append_record(view, &summary, sizeof(summary));
+	if(ret != 0) return ret;
+	zero_experimental_device_locator_record_t locator_record = {
+		.header = {
+			.type = ZERO_EXPERIMENTAL_DEVICE_RECORD_DEVICE_LOCATOR,
+			.flags = ZERO_EXPERIMENTAL_DEVICE_RECORD_CRITICAL,
+			.size = sizeof(locator_record),
+		},
+		.kind = slot->publication.locator.kind,
+		.evidence = slot->publication.locator.kind
+			== DEVICE_DISCOVERY_LOCATOR_PCI_FUNCTION
+			? ZERO_EXPERIMENTAL_DEVICE_LOCATOR_EVIDENCE_KERNEL_VERIFIED
+			: ZERO_EXPERIMENTAL_DEVICE_LOCATOR_EVIDENCE_PROVIDER_ATTESTED,
+		.segment = slot->publication.locator.segment,
+		.bus = slot->publication.locator.bus,
+		.device = slot->publication.locator.device,
+		.function = slot->publication.locator.function,
+		.vendor_id = slot->publication.locator.vendor_id,
+		.device_id = slot->publication.locator.device_id,
+		.revision = slot->publication.locator.revision,
+		.class_code = slot->publication.locator.class_code,
+		.subclass = slot->publication.locator.subclass,
+		.prog_if = slot->publication.locator.prog_if,
+		.legacy_base = slot->publication.locator.legacy_base,
+		.legacy_length = slot->publication.locator.legacy_length,
+	};
+	ret = append_record(view, &locator_record, sizeof(locator_record));
 	if(ret != 0) return ret;
 	for(uint16_t i = 0; i < slot->publication.property_count; i++) {
 		const device_discovery_property_t *property
@@ -507,7 +556,9 @@ static int build_view(device_discovery_domain_t *domain,
 	}
 	view->domain = domain;
 	view->identity = slot->publication.identity;
+	view->locator = slot->publication.locator;
 	view->generation = slot->publication.generation;
+	view->incarnation = slot->incarnation;
 	view->topology_generation = slot->publication.topology_generation;
 	view->private_binding = slot->publication.private_binding;
 	view->open = true;
@@ -821,25 +872,27 @@ int device_discovery_view_revalidate(device_discovery_view_t *view) {
 		operation_leave(&view->operation_state);
 		return -EPERM;
 	}
-	device_discovery_slot_t *slot = find_slot(domain, &view->identity);
+	device_discovery_slot_t *slot = find_slot(domain, &view->locator);
 	int ret = !slot || !slot->present ? -ENODEV
-		: slot->publication.generation != view->generation ? -ESTALE : 0;
+		: slot->publication.generation != view->generation
+			|| slot->incarnation != view->incarnation ? -ESTALE : 0;
 	ranked_spinlock_release(&domain->lock, flags);
 	operation_leave(&view->operation_state);
 	return ret;
 }
 
 int device_discovery_snapshot_revalidate(device_discovery_domain_t *domain,
-		const zero_experimental_device_identity_t *identity, uint64_t generation,
-		uint64_t topology_generation,
+		const device_discovery_locator_t *locator, uint64_t generation,
+		uint64_t incarnation, uint64_t topology_generation,
 		const device_discovery_private_binding_t *private_binding) {
-	if(!domain || !identity || !private_binding) return -EINVAL;
+	if(!domain || !locator || !private_binding) return -EINVAL;
 	irq_flags_t flags = ranked_spinlock_acquire(&domain->lock);
-	device_discovery_slot_t *slot = find_slot(domain, identity);
+	device_discovery_slot_t *slot = find_slot(domain, locator);
 	int ret;
 	if(!domain->live) ret = -EPERM;
 	else if(!slot || !slot->present) ret = -ENODEV;
 	else if(slot->publication.generation != generation
+			|| slot->incarnation != incarnation
 			|| slot->publication.topology_generation != topology_generation
 			|| memcmp(&slot->publication.private_binding, private_binding,
 				sizeof(*private_binding)) != 0)

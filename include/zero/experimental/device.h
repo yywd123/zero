@@ -5,7 +5,7 @@
 
 #include <zero/abi.h>
 
-#define ZERO_EXPERIMENTAL_DEVICE_ABI_EPOCH 1U
+#define ZERO_EXPERIMENTAL_DEVICE_ABI_EPOCH 2U
 
 #define ZERO_EXPERIMENTAL_DEVICE_RECORD_HEADER_SIZE 8U
 #define ZERO_EXPERIMENTAL_DEVICE_MMIO_MAP_REQUEST_SIZE 64U
@@ -80,6 +80,13 @@
 #define ZERO_EXPERIMENTAL_DEVICE_RECORD_PROPOSAL_RISK UINT16_C(16)
 #define ZERO_EXPERIMENTAL_DEVICE_RECORD_PROPOSAL_INSTALL UINT16_C(17)
 #define ZERO_EXPERIMENTAL_DEVICE_RECORD_RECEIPT_STATUS UINT16_C(18)
+#define ZERO_EXPERIMENTAL_DEVICE_RECORD_DEVICE_LOCATOR UINT16_C(19)
+
+#define ZERO_EXPERIMENTAL_DEVICE_LOCATOR_KIND_PCI_FUNCTION UINT16_C(1)
+#define ZERO_EXPERIMENTAL_DEVICE_LOCATOR_KIND_LEGACY_IO UINT16_C(2)
+
+#define ZERO_EXPERIMENTAL_DEVICE_LOCATOR_EVIDENCE_KERNEL_VERIFIED UINT16_C(1)
+#define ZERO_EXPERIMENTAL_DEVICE_LOCATOR_EVIDENCE_PROVIDER_ATTESTED UINT16_C(2)
 
 #define ZERO_EXPERIMENTAL_DEVICE_REQUIREMENT_REQUIRED UINT16_C(1)
 #define ZERO_EXPERIMENTAL_DEVICE_REQUIREMENT_OPTIONAL UINT16_C(2)
@@ -366,6 +373,27 @@ typedef struct zero_experimental_device_summary_record {
 	uint64_t reserved;
 } zero_experimental_device_summary_record_t;
 
+typedef struct zero_experimental_device_locator_record {
+	zero_experimental_device_record_header_t header;
+	uint16_t kind;
+	uint16_t evidence;
+	uint32_t reserved;
+	uint16_t segment;
+	uint8_t bus;
+	uint8_t device;
+	uint8_t function;
+	uint8_t pci_reserved;
+	uint16_t vendor_id;
+	uint16_t device_id;
+	uint8_t revision;
+	uint8_t class_code;
+	uint8_t subclass;
+	uint8_t prog_if;
+	uint16_t reserved2;
+	uint64_t legacy_base;
+	uint64_t legacy_length;
+} zero_experimental_device_locator_record_t;
+
 typedef struct zero_experimental_device_property_u32_record {
 	zero_experimental_device_record_header_t header;
 	uint32_t namespace_id;
@@ -485,6 +513,8 @@ static_assert(offsetof(zero_experimental_device_proposal_resource_record_t,
 static_assert(offsetof(zero_experimental_device_receipt_status_record_t,
 	state) == 88);
 static_assert(sizeof(zero_experimental_device_summary_record_t) == 72);
+static_assert(sizeof(zero_experimental_device_locator_record_t) == 48);
+static_assert(offsetof(zero_experimental_device_locator_record_t, legacy_base) == 32);
 static_assert(sizeof(zero_experimental_device_property_u32_record_t) == 40);
 static_assert(offsetof(zero_experimental_device_property_u32_record_t, value)
 	== 32);
