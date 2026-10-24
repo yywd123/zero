@@ -80,11 +80,25 @@
 - `doc/learning/`和`doc/archive/`用于理解与追溯，不覆盖当前权威文档。
 - 文档层次和冲突处理的完整规则见`doc/README.md`和`doc/architecture/document-authority.md`。
 
-## 草稿与临时产物
+## 文档处置
 
-- 调查草稿、一次性分析、待整理的笔记放 `.scratch/`（已 gitignore），不写入 `doc/`。
-- 结论稳定后按层次落到 `creed/`、`architecture/`、`roadmap/`、`implementation/`，并删除草稿。
-- 不把会话日志、review 流水或命令输出粘进 `doc/`；需要时放 `.scratch/` 或引用 artifact 路径。
+写文档前先选层：方向与不做什么进 `creed/`；跨模块裁决进 `architecture/`（`CONFIRMED`）；
+专题设计与阶段依赖进 `roadmap/`（未确认标 `PROPOSED`）；当前机制与锁序进 `implementation/`；
+验证规则进 `gates/`；当前事实进 `status/current.md`；执行队列进 `status/current_todo.md`；
+一次性调查进 `.scratch/`；历史证据进 `archive/` 或交给 git。
+
+- `status/current_todo.md` 是快照，不是日志：完成项直接删除，变更写 commit message，
+  不追加“已完成”段落。
+- 已 `CONFIRMED` 的条目不可改写；新裁决用新条目，旧条目标 `SUPERSEDED` 并写 `替代：<path>`。
+- 新增或修改的文档头部必须写状态：契约类用 `CONFIRMED|PROPOSED|SUPERSEDED`，`status/` 用
+  `CURRENT`，`archive/` 用 `ARCHIVE`；存量文档在处置时补齐，没有状态的不得被当作契约引用。
+- 同一事实只允许一个 owner；文档之间用链接，不复制。发现两处写同一事实，先合并再继续。
+- 没有 gate 或测试支撑的实现描述就是日记：补 gate，或移出 `doc/`。
+- 新建文件的门槛：内容不到一屏且属于现有文档职责时，追加到现有文件；只有出现新的
+  owner、生命周期或消费者时才新建。
+- 不把会话日志、review 全文或命令输出粘进 `doc/`；需要时放 `.scratch/` 或引用 artifact 路径。
+- 改完文档后：grep 路径与 ID 引用，跑 `./scaffold check repository`；新增文件同步
+  `compliance/license-inventory.toml`。
 
 ## 工作要求
 

@@ -1,0 +1,253 @@
+# 未接线实现清理
+
+状态：PROPOSED（清理登记，不是执行队列）
+
+执行顺序只由 `doc/status/current_todo.md` 决定；本文件只保存分类与证据。
+从 `doc/status/current_todo.md` 迁出，内容原文保留。
+
+
+- 生产代码中存在一批"已实现、有公共头声明、但生产代码从不调用"的函数。它们必须逐个分类处置，不能一律当死代码删除，
+  也不能继续无登记地存在。分类规则：
+  - 真死代码（无变体取代、无既定计划、连测试也不调用）：删除函数体与头声明。
+  - 被变体取代的legacy：给出一条真实消费路径，或按"不为被替换的实验API保留旧名称"删除。两者必须选一个。
+  - 计划中未接线：保留，但必须有对应登记说明它等哪个前置。
+- 已确认的legacy取代关系：`registry_enroll`、`registry_publish_prepare`、`registry_connect_prepare`分别有
+  `registry_enroll_with_contract`、`registry_publish_prepare_properties`、`registry_connect_prepare_properties`变体，
+  且生产调用的是变体。`registry.c`的`legacy_contract`分支说明无契约路径仍被支持，因此这三个的处置取决于
+  "是否保留无契约provider"这个决定，不能单独删除。
+- 已确认的计划中未接线：`zero_experimental_registry_wire_v1_parse_watch_descriptor`与
+  `zero_experimental_registry_wire_v1_parse_rescan_descriptor`，对应`current.md`已登记的
+  "production ready smoke尚未实际发送`WATCH_CREATE`/`RESCAN`"。
+- **已接线（2026-10-01，R1b+R2）**：`elf_image_verify()`（`include/kernel/elf_image.h`、
+  `src/kernel/elf_image/elf_image.c`）的生产消费者已建立：`src/kernel/production_init.c` 的启动路径
+  改成"构造外层绑定 → 符合性验证 → 按绑定段表映射 → 跳绑定入口"，`container.S` 也改为嵌 ELF。
+  原登记的前置（接线步骤）已满足，本条不再挂在"未接线"下；契约 owner 见
+  `doc/implementation/elf-image-loading.md`。
+- **已退役（74fe586）**：`src/kernel/wait/wait.c`的`wait_registration_*`系列整条路径**已删除**，处置是退役而非接线。
+  判定依据是**语义位置被`wait_operation`覆盖**（详见本节后文的`已处置（74fe586）`一条）。
+  这里保留的教训是：本条目上一版给出的理由是**错的** —— 上一版写"生产路径经同文件`wait_token_propagate`等调用它们"，
+  那是**静态调用点，不是运行时可达**：进入这条状态机需要`wait_registration_prepare`/`arm`，两者在生产
+  代码中零调用；`token->registration`只由`wait_token_link_registration`写入，而它唯一的
+  非测试调用者是`wait_token_object_link_registration`，那个函数自身也没有消费者。
+  教训：**静态被调用 ≠ 运行时可达**，可达性要追到"设置关联字段的那一步是谁调的"。
+- **已定案**：`memory_capability_{duplicate,derive,move,close,revoke}`（5个）属**真死代码**，已删除。
+  它们是`capability_{duplicate,derive,move,close,revoke}`的薄转发（仅加`process`非空与
+  `accepts_install`检查），生产与测试均零调用；真实的通用capability操作走`capability`层
+  （`syscall.c:62/155/157/347/355`直接调用），因为duplicate/move/revoke不需要memory语义。
+  留着它们会让人以为memory capability有自己的一套duplicate/move语义。
+  同文件的`memory_capability_{create,map,map_process,unmap,protect,seal}`有生产消费者（经`syscall.c`），保留。
+- **调研结论：MMIO安全授权链未接线，保留并合并登记**（`paging_direct_map_quarantine_mmio`
+  与先前登记的`physical_resource_registry_publish`）。
+  证据链：(a)`paging_direct_map_quarantine_mmio`（`paging.c:883`）零引用，而它的**查询侧**
+  `paging_direct_map_range_quarantined`（`:866`）**被`physical_resource_registry.c:136`使用** ——
+  即registry的publish路径在检查quarantine状态；(b)`physical_resource_registry_publish`（零引用）正是
+  带`PHYSICAL_RESOURCE_FLAG_DIRECT_MAP_QUARANTINED`的登记入口，它在`:136`要求"若声明已quarantine则必须
+  查询为真"；所以**执行侧与登记侧的消费者是同一个缺失的流程**——"发布一个已移除direct-map alias的
+  MMIO authority"；(c)phase5 checkpoint描述过这条流程（"永久移除direct-map alias，再发布单页UC MMIO
+  authority"），但那是`SUPERSEDED`的设计。
+  结论：这不是"职责被接管的退役项"，而是**一条完整但未接线的安全链**（执行+登记两侧齐全、只缺召唤者），
+  且牵动direct-map alias与VT-d quarantine语义 → 按准则第二句不成立，保留并挂到DEV-004一并重审。
+- **待维护者判断（不属删除桶，但不能继续无登记地挂着）**：
+  - `physical_resource_registry_publish`：owner之外零生产调用者，测试13处覆盖它的`-EPERM`语义。
+    它是带flags（`DIRECT_MAP_QUARANTINED`、`TEST_ONLY|NON_DEREFERENCEABLE`）与publication校验的
+    物理范围登记入口。当前生产的登记走`physical_resource_registry_protect`（`mm/pmem.c`两处）与
+    `claim_mmio_*`（`device/claim_authority.c:383`），两者都不经它。
+    它的语义只在`doc/abi/checkpoints/phase5-device-v1-superseded.md`（`SUPERSEDED`）里描述过，
+    现行文档没有写它等哪个前置。注意`physical_resource_publication_t`**类型**仍是活的
+    （`claim_authority.c:176`在生产使用），死的是这个函数入口。
+    因它牵动VT-d quarantine与direct-map alias语义（安全面），接入还是删除需维护者判断。
+  - `device_claim_spawn_{init,prepare,abort,owner_dead_cleanup}`：生产与userspace均零调用，
+    测试4~10处。`doc/abi/lifecycle.md:198`已给它身份（精确运行时/服务软件包内部的C组合辅助面，
+    不是独立进程协议、不能独立分发），但没写它等哪个接入点。同属待判。
+- **候选池已固化为可重跑的工具**：`python3 tools/audit/unwired_candidates.py`。
+  基线（2026-09-25）：零引用（有`.c/.S`定义，src/user/integration/unittests全都不调）**19 个**；
+  无生产调用者（只有测试/integration调用）**86 个**；
+  无`.c/.S`定义（头内联/类型名，误报）56 个；有非测试调用者 867 个。
+  工具头部记录了三类判据与三个局限，重跑前先读它：owner文件内的调用要单独看、静态调用≠运行时可达、
+  汇编定义的函数与表驱动/函数指针引用抓不到。
+  **这个基线的前两版都是错的**，错因值得留档 —— 三次都是靠"数字反常"才发现过滤条件有洞：
+  (a) 把owner文件的整行都当调用者排除，使"被同文件生产函数调用"与"真没人调"混为一类；
+  (b) 没先剔除定义行自身，于是"只有定义行"被算成"有调用者"，零引用组恒为0；
+  (c) 没把`unittests/`与`hosttests/`纳入扫描，使"只在host测试里被调用"被误报成零引用。
+  教训：批量审计的每个过滤条件都要用一个"这组数字合理吗"的自检来验；反常的0或过大的数都是bug信号。
+  建议处置顺序：先做语义已查明的（wait族、registry族），再做牵动安全面的（device claim、vtd）。
+  本节关闭条件不变：每个候选有明确桶归属和理由。
+- **已处置（零引用批第一批）**：删除了`beep`/`beep_short`/`beep_ok`/`beep_error`/`beep_trace`/
+  `beep_trace_reset`/`beep_trace_set`及整个`src/arch/x86_64/drv/pc_speaker.c`与`include/arch/x86_64/drv/pc_speaker.h`、
+  `buddy_dump_zone`、`sched_dump`（连带其唯一调用者`sched_dump_thread`）、`pci_print_function`。
+  判据：全仓引用数=2（定义+头声明）、取地址=0、字符串=0、文档零记载。删除后零引用组从38降到28。
+  删`pc_speaker`是摘掉一个未接线的内核侧调试驱动：按项目方向，PC speaker 这类设备若要有用，
+  应由 userspace device service 驱动，而不是留在 kernel drv 层。
+  注意级联：删除会让"只被被删者调用"的函数变成新的零引用（`sched_dump_thread`就是这样），
+  删完要重跑审计脚本再决定下一批。
+- **已处置（零引用批第二批）**：删除了`address_space_user_stack_range_ok`、`apic_read64`、
+  `apic_mask_lvt`、`boot_cmdline_consume_prefix`、`boot_cmdline_peek`、`ranked_spinlock_try_acquire`、
+  `pci_read_config`、`pci_write_config`。零引用组从28降到21。
+  这一批的共同形态是**便捷包装**：完整版在用、便捷版没人用。对照证据——`apic_read32`/`apic_write32`
+  有8/10个调用点而`apic_read64`零调用；`pci_read_config_segment`被`uacpi_binding.c`与`vtd.c`调用
+  而`pci_read_config`（不带segment的版本）零调用；`address_space_user_stack_range_ok_under_active_ref`
+  被`sched.c:261`调用而同族的`..._range_ok`零调用。按"不为假想消费者预建立"删除。
+  **误报修正**：`__pmem_validate_pfn`不是零引用——它在`include/mm/pmem.h`里经`#ifndef NDEBUG`
+  的宏分支`pmem_validate_pfn`在Debug构建中可达，Release下才被`(pfn)`取代。脚本看不到宏展开，
+  已把这条局限写进工具头部（第4条）。
+- **已处置（零引用批第三批）**：删除`apic_read_lvt`（与已删的`apic_mask_lvt`成对）、
+  `paging_protect`（同族的`paging_map`/`paging_unmap`仍在用）。零引用组从21降到19。
+  **误报修正（本批又两类）**：`vtd_production_register_{read,write}{32,64}`4个**不是**零引用——
+  它们经`.read32 = vtd_production_register_read32`赋值进backend函数指针表（`vtd.c:1589/1860`）；
+  `integration_hook_emit`/`integration_hook_query`也不是——它们经`INTEGRATION_HOOK_*`宏在
+  生产代码`intr.c`/`sched.c`/`early_serial.c`被使用。
+  由此确立一条操作纪律：**零引用结论必须再过一遍引用数反查**（引用数>2即"定义+声明"之外还有引用形式），
+  已写进工具头部。
+- **"仅测试驱动"那一组（86个）不是待清理项**：项目的测试策略是直接驱动 production 状态机
+  （AGENTS.md：test adapter 只替换 host 无法执行的最小底层设施，必须复用 production 状态机），
+  所以"有测试消费者、无生产调用者"是**正常形态**。它们与零引用组的区别是**有没有消费者**：
+  零引用组没有消费者才可能是死代码；这一组有。只有当一个函数与某个**在用**流程成对
+  （另一半在生产用）时，才可能是断口 —— 而这类配对项多数落在零引用组（如
+  `process_waiter_attach`/`detach` 两侧都零调用）。
+  引用数反查显示 86 个里只有 11 个是"单点测试调用"（引用数=3），其余 75 个被测试多处覆盖。
+  结论：这一组不需要逐个处置，工具里的组名已改为"仅测试驱动"并注明它不是候选池。
+- **已处置（74fe586）**：`wait_registration` 后端整体退役。
+  判定依据不是"没有消费者"，而是**语义位置被 operation 覆盖**：`wait.h` 原注释写明
+  `CONDITION here means operation commit, not a condition-only registration wake`；
+  而 token 的 operation 后端被 5 个模块真实使用（claim / claim_irq / endpoint /
+  process_wait / waitset_capability 经 `wait_token_link_operation`）。
+  删除范围：`wait.c` 的 registration 状态机与专属 helper、`wait.h` 的
+  `wait_registration_t` + 两个枚举 + 13 个公开面、`wait_token_t` 的
+  `registration`/`registration_generation` 字段、`wait_token.c` 的两个对象层包装、
+  以及 4 个测试文件里的驱动（共 -1347 行）。
+  **遗留项已解决**：`unittests/deadline_test.c` 原以 registration 作 fixture，随退役一并删除；
+  现已按 deadline 自己的契约重写（reserve → accept → try_activate 三段 + 到期处理 +
+  detach 边界 + budget 语义），不再依赖任何 registration 面。
+- **调研结论：属DEV-004范围，保留而非删除**（`device_discovery_remove`）。
+  证据链：(a)零引用——这一族里只有它没有使用者，`device_discovery_publish`/`scan_open`/`domain_*`
+  都经`discovery_object.c`使用；(b)它不是"被取代的旧变体"：`publish`允许re-publish
+  （`discovery.c:235` 只要generation更大就更新slot），所以"设备更新"有路径，而`remove`
+  （`:326` `slot->present = false` + 发新ticket）是**设备下线的唯一入口**，
+  当前没有设备消失的场景（无热插拔）；(c)它属于discovery（Scan/View）面，而`DEV-004`明写
+  "Experimental Device仍公开Catalog/Scan/View、Proposal/Receipt等旧workflow object，
+  替代graph projection/claim ABI尚未冻结和迁移"。
+  结论：设计位置是"待迁移的discovery面"，不是"职责被接管"→ 按准则第二句不成立，保留并挂DEV-004。
+- **已处置（第四份完整调研结论）**：`process_begin_exit_deferred`已删除。
+  证据链：(a)零引用（只有定义+声明）；(b)它是`process_begin_exit_info_deferred`的薄包装，
+  固定传入`REASON_TERMINATED`+`FLAG_SECONDARY_TERMINATE`；(c)这四个组合（info × deferred）里
+  `process_begin_exit_info`与`process_begin_exit_info_deferred`都在生产用，`process_begin_exit`
+  有integration测试用，**只有"deferred但不带info"这一格没有召唤者**；
+  而且那个预设语义本身在生产是有使用者的（`syscall.c:185-186`自己构造同样的info），
+  所以删掉的只是"预设值的便捷包装"，不是语义。
+- **调研结论：属于DEV-004范围，保留而非删除**（`device_claim_authority_prepare_mmio`、
+  `physical_resource_registry_claim_mmio_subscribe`、`physical_resource_registry_claim_mmio_range_subscribe`）。
+  这一组和前面三项**性质相反**，正好落在AGENTS.md反向准则的第二句上：
+  - 实现意义确实缩小了：`prepare_mmio`零引用；`claim_mmio_subscribe`零引用（连测试都不调）；
+    registry侧真正在用/被测的是`claim_mmio`（测试）与`claim_mmio_range_subscribe_pinned`（经`prepare_mmio`）。
+  - 但**设计意义没有缩小**：它们是MMIO资源授权的kernel侧支撑，而`DEV-004`明写
+    "替代graph projection/claim ABI尚未冻结和迁移"。当前唯一有backend的profile是COM2
+    （`claim_profile_backend.c`检查`COM2_PIO_BASE`/`COM2_ISA_IRQ`，即用PIO+IRQ、不用MMIO），
+    所以MMIO侧没有消费者是**"还没有用MMIO的claim流程"**，不是"职责被接管"。
+  - 因此按准则"两句话同时成立才移除"，这里不成立 → 保留，并挂到DEV-004：
+    冻结claim ABI时连同这批kernel侧支撑一起重审，而不是现在单独删掉其中一个变体。
+- **已处置（第三份完整调研结论）**：`physical_resource_registry_lease_pin`已删除。
+  证据链：(a)零引用（引用数=2）；(b)`pins`不是"引用计数"而是**防更新的保护**——
+  `physical_resource_registry.c:187`在publication更新时检查任何subscriber的`pins != 0`并返回`-EBUSY`，
+  `:472`在release时对pinned lease直接panic；`release`/`unpin`在生产用
+  （`claim_authority.c:195/513`、`claim.c:1379`）；(c)`pins`的**初值来自`subscribe_pinned`**
+  （`:432` `.pins = pinned ? 1 : 0`），所以删掉"主动增加pins"的`pin`不改变任何现有保护，
+  unpin仍有配对来源。
+  结论：它是"没有消费者的额外能力"（没有任何流程需要跨步骤持有lease），按反向准则移除；
+  与它对称的`unpin`保留，因为它在配对`subscribe_pinned`的初始pin。
+- **已处置（第二份完整调研结论）**：`memory_object_unmap_in_quiescent`已删除，并修正
+  `include/mm/memory_object.h`两处声称"quiescent 入口仅供 finalizer"的注释。
+  证据链：(a)零引用（引用数=2）；(b)finalizer **是活的** —— `process_finalize_if_quiescent`
+  （`process.c:601`）存在且被调用，但它走的是`address_space_unmap_first_quiescent`（`process.c:624`），
+  即**按地址空间逐个拆 mapping** 的视角，而不是 memory object 视角；(c)所以该函数的"仅供 finalizer"
+  设计位置已由地址空间侧接管 —— 接上它反而要改 finalizer 的循环逻辑，不是接线问题。
+  结论：实现意义与设计意义同时缩小，且注释在描述一个不成立的消费者关系，按 AGENTS.md 反向准则移除。
+- **已处置（第一份完整调研结论）**：`process_waiter_attach`/`process_waiter_detach`已删除，
+  连带`process_wait_wake_t`类型、`process_waiter_t`的`wake`/`wake_context`字段，
+  以及`process_waiters_collect`/`process_waiters_wake`两处不可达的`else`分支。
+  证据链：(a)两个函数零引用（引用数=2，反查排除宏/指针）；(b)它们的语义是**上一代回调式等待**
+  （参数`wake`/`wake_context`），而生产用的是operation式的`process_waiter_attach_operation`/
+  `try_detach_operation`（`process_wait.c:138`、`waitset_private.c:158`，两个生产创建点都走它）；
+  (c)`waiter->wake`的唯一写入点是`process_waiter_attach`，所以两处`else`分支运行时不可达。
+  结论：实现意义（零消费者）与设计意义（职责已被operation式完整接管，它不提供operation版没有的能力）
+  同时成立，按AGENTS.md新增的反向准则移除。
+- **剩余11个的真候选（已做引用数反查，引用数=2）**：`arch_fatal_ist_entry`、
+  `device_claim_authority_prepare_mmio`（断口，见下）、`device_discovery_remove`、`dmar_runtime_pci`、
+  `memory_object_unmap_in_quiescent`、`paging_direct_map_quarantine_mmio`、
+  `physical_resource_registry_claim_mmio_subscribe`、`physical_resource_registry_claim_mmio_range_subscribe`、
+  `physical_resource_registry_lease_pin`、`process_begin_exit_deferred`、`process_waiter_attach`、
+  `process_waiter_detach`。
+  这些的形态和"便捷包装"不同：它们看起来是**某个在用流程里的一个步骤**（如`process_waiter_attach/detach`
+  一对待用、`memory_object_unmap_in_quiescent`与在用的`memory_object_unmap`配对、
+  `physical_resource_registry_lease_pin`与在用的`lease_release/unpin`配对）。
+  删掉不会报错，但"该接线还是该退役"属设计意图，逐项登记在此，等维护者判断。
+- **登记：`wait_token_object_consume` 是对象层唯一没有消费者的操作**（2026-09-25 用跨模块引用查询发现，
+  此前未登记）。证据：`wait_token.h` 的 9 个公开入口里，`finish`/`put`/`cancel`/`bind`/`create`/`revoke`/
+  `get_state`/`close` 分别出现在 2~13 个文件（含测试），只有它只出现在「声明 + 实现」两个文件里，**连测试都不碰**；
+  它唯一支撑的 `wait_token_consume`（`wait.c:129`）也只被它调用 —— 即整条链没有入口。
+  语义不是退役残留：`wait_token_finish` 提交终结（8 个生产消费者），`wait_token_consume` 是在终结后
+  用 CAS 把状态置为 `WAIT_TOKEN_CONSUMED`（要求所有 link/operation 引用计数归零），两者是配对的
+  两步；缺的是"谁来确认已消费"这一步。按反向准则"实现与设计两方面意义都变小"不成立 → 保留待判断，
+  与 `process_waiter_attach/detach` 同属断口形态。
+- **基线更新（2026-09-25）**：`tools/audit/unwired_candidates.py` 三次运行结果一致 ——
+  零引用从本节早先记录的 19 个降到 **13 个**（本会话已删除 `memory_object_unmap_in_quiescent`、
+  `physical_resource_registry_lease_pin`、`process_begin_exit_deferred`、`process_waiter_attach`、
+  `process_waiter_detach`，另有 `dmar_runtime_pci` 的 getter 已删、`arch_fatal_ist_entry` 属汇编误报）。
+  13 个里 7 个是脚本头部已登记的误报（`__pmem_validate_pfn` 宏、`integration_hook_*` 宏、
+  `vtd_production_register_*` 函数指针表），**真候选 6 个**：本节已登记的 5 个（`prepare_mmio`、
+  `device_discovery_remove`、`paging_direct_map_quarantine_mmio`、`claim_mmio_subscribe` 及其
+  `_range_` 变体）加上本节新增的 `wait_token_object_consume`。
+- **交叉验证结论：两个工具的候选池不该合并**。`tools/audit/unwired_candidates.py` 要求
+  「有 `.c/.S` 定义」并显式剔除宏展开与函数指针表，是权威口径；`tools/viewer/query.py unused`
+  按「对外头里声明、但除声明文件外无人提及」判定，会把 `static inline`（`paging_pte_index`、
+  `list_first` 等，真正在用它们的内联也在同一个头里）和 userspace syscall wrapper
+  （`zero_experimental_*` 那一族，缺的是 userspace 调用方而非实现）一并报出来。
+  后者适合看「模块的对外界面比实际宽多少」，不适合判死；前者才用于清理决策。
+
+- **已定位的断口候选**：`device_claim_authority_prepare_mmio`（`claim_authority.c:372`）零调用者，
+  而它的同族`device_claim_authority_prepare_isa_irq`被`claim_profile_backend.c:106`调用。
+  IRQ侧已接入、MMIO侧没有：要么claim流程本就该经两条`prepare_*`而MMIO那条漏接，
+  要么MMIO走的是另一条路径（`claim_mmio_*`）。属设计判断，需维护者确认哪一种是意图。
+- 已知的测试/integration设施不算候选：`*_test_backend`/`*_test_reset`、`integration_test_case_*`、
+  `integration_test_platform_*`等由host测试或`src/integration/manifest.c`的表驱动调用，
+  它们在"非测试代码里零调用者"是**预期**的。
+- **登记：BAR 探测路径属 DEV-004 迁移范围，保留而非删除**（`pci_function_query_bar_info`、
+  `pci_function_bar_is_high_half`）。零引用反查显示它们的唯一消费者是`unittests/pci_test.c`，
+  生产代码无调用者。但它们是**唯一会写 PCI 配置空间**的路径，而 BAR 信息是 device claim / AHCI
+  attach 的前置 —— 那两条路都被 VT-d Stage 1B 挡着。等 DEV-004 冻结 claim ABI 时一起接线。
+- **登记：`src/drv/bus/pci.c` 零同步原语，等 rescan 设计一起做**。
+  `grep -cE 'spinlock|atomic|mutex' src/drv/bus/pci.c` = 0；`g_pci_functions`链、
+  `runtime->bar_probed_mask`/`cached_bar_info`、BAR探测期间对 command/BAR 的配置空间写全部无保护。
+  当前只有 boot 单次枚举，没有第二个竞争者需要保护，因此**不预先加锁**；但 rescan / hotplug /
+  generation发布锁落地时必须成组设计，不能留到那时才发现链本身不可并发访问。
+- **登记：`registry_worker.c` 不在 production/integration 链接行**。`Makefile:94` 的
+  `USERSPACE_SERVICE_OBJS` 没有它，因此它只经 `SERVICE_SRCS → HOST_TEST_C_SRCS` 进 host 测试库。
+  它不是死代码：它是 connect/rescan 落地路径的实现，而 watch/rescan 恰好是 production 尚未实发的部分。
+  等 `DEV-004` 冻结 claim ABI、userspace 服务实际接线时一起看。
+- **登记：`call_syscall.h` 的 userspace 入口零消费者**。kernel 侧实现完整（5 个编号只被分派器的
+  `case` 引用），缺的是 userspace 调用方 —— 与 endpoint 面（3 个真实消费者）的落差是明确事实，
+  应当保留并写清，不能静默挂着。
+- **登记：`firmware` 的 4 态枚举只有 2 态有生产者**。`FIRMWARE_FACT_{VALID,UNRESOLVED,REJECTED,STALE}`
+  里 `src/` 只产出 `VALID`；relation 侧同理只产 `RESOLVED`/`UNRESOLVED`，`REJECTED`/`STALE`
+  只出现在 `validate` 的上界比较和头文件里。这两个是 fail-closed 语义的预留位 ——
+  删掉要重审 validate 的上界比较，而 `DEV-001`/`DEV-002` 迁移时大概率还要用。保留，待迁移时确认。
+- **登记：`_CRS`/`_PRT`/`_SUN`/`_DSM` 未解析**，因此 PCI function 的 ACPI IRQ 路由与物理插槽身份
+  没有建模（`acpi_pci_observation_t` 只存 `irq_line`/`irq_pin`，唯一消费者是 `boot_dump.c` 的打印）。
+  `src/drv/bus/pci.md:59` 已指出 `_SUN` 应作为另一类实体建模。归属为 `DEV-001`/`DEV-004` 范围，
+  不单独立项。
+- **登记：MMIO 资源授权的"已移除 alias"没有发布流程，属 DEV-004 范围**。执行侧与登记侧都已齐备
+  （`paging_direct_map_quarantine_mmio` 与 `physical_resource_registry_publish`），但没有任何流程
+  发布过"已移除 alias 的 MMIO authority"。当前唯一 profile 是 COM2（PIO + IRQ），没有 MMIO 需求，
+  因此不单独接线。
+- **登记：`device_discovery_remove` 零引用，属 DEV-004 范围**。discovery 一族里只有它没有使用者；
+  `device_discovery_publish` 允许 generation 递增的 re-publish，所以"更新"另有路径。
+  它是**设备下线的唯一入口**，缺的是热插拔场景 —— 等 `DEV-004` 冻结 claim ABI 时一起看。
+- **已闭合：`resource`/`time` 的架构层归属已由 KARCH-013/014 补齐**。
+  原登记指出 `kernel-architecture.md` 的 11 个领域没有覆盖"逻辑配额/记账"或"时钟与 deadline"，
+  是架构空缺而非实现偏差（因此不进 DEV 表）。现已补第 12/13 节并转 CONFIRMED：
+  KARCH-013（资源配额与授权边界，owner 为 `resource_account` 记账与 `resource_domain` 授权，
+  含层级守恒、子域只收紧、净零迁移不被祖先否决、用量不回绕四条硬不变量）、
+  KARCH-014（时间基 owner 为 `clocksource`，任何模块不得直接读硬件计数器或自建时间线；
+  当前单源、无升级驱动，per-CPU 与运行时校准属接口换代而非新增源）。
+  见提交 `6128587`/`1d2026b`/`3d48df6`。
+- 关闭条件：每个候选函数都有明确桶归属和理由；删除项通过`make`、`./scaffold check repository`和
+  `./scaffold debug-matrix host-unittest`。

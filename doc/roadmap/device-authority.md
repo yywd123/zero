@@ -261,7 +261,7 @@ claim registry 的唯一键是 `(locator, incarnation)`，generation 不进入�
 - 派生设备的对外标识与匹配属性格式；它不进入 Kernel ABI。
 - 窗口在第二个 policy domain 出现时如何按域切分（当前等于全平台只读）。
 - catalog 是否需要资源区间排他（D9 已明确当前不做）。
-- R1：退役/换代的线性化点（publication_gate、STAGED claim、锁序）——裁决前不得实现 remove/replacement。
+- P7（退休协议）：退役/换代的线性化点（publication_gate、STAGED claim、锁序）——裁决前不得实现 remove/replacement。
 - rescan/hotplug 的触发源与 generation 构建者：没有它，D9 的换代与 D12 的撤销只有契约、没有生产路径。
 - 若将来按解除条件引入 move：旧 holder 的 scan/view 与窗口是否失效、吊销权归谁，
   都需要随 move 一起重新裁决。
