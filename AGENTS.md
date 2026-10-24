@@ -186,6 +186,7 @@ make
 ## 按专题深入阅读
 
 - 项目和构建入口：`README.md`
+- 项目方针（短篇，非规范）：`doc/creed/README.md`
 - 文档导航与权威：`doc/README.md`
 - 整体架构：`doc/architecture/README.md`
 - 总体微内核原则：`doc/roadmap/principles.md`

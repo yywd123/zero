@@ -10,6 +10,7 @@
 | `status/` | 当前代码、验证和下一步是什么 | 只保留当前事实，不保存完整 review 流水 |
 | `architecture/` | 整体内核架构和最高层裁决是什么 | 不包含ABI编码、实现算法、当前进度或Gate结果 |
 | `roadmap/` | 专题长期设计和阶段依赖是什么 | 服从已确认整体架构；未确认内容明确标记 |
+| `creed/` | 我们想做成什么、保持什么、不做什么 | 非规范；不写实现细节和当前状态；冲突时以 architecture/roadmap 为准 |
 | `abi/` | 原生 ABI 处于什么成熟度，精确 checkpoint 契约是什么 | lifecycle 是成熟度事实源；checkpoint 不等于 stable promotion |
 | `engineering/` | 代码、接口、文档和 Phase 如何开发与 review | 集中项目通用规范，不混入子系统实现细节 |
 | `implementation/` | 当前内核子系统具体依赖哪些不变量 | 描述当前实现契约，不承担长期路线规划 |
@@ -25,6 +26,7 @@
 4. ABI成熟度、实验接口的破坏性换代和稳定分叉以`abi/lifecycle.md`为准，但精确ABI不能自行创造整体架构未允许的职责。
 5. 当前实现锁序和机制不变量以`implementation/`为准；与目标架构不同应记录为偏差。
 6. `learning/`和`archive/`不覆盖上述事实源。
+7. `creed/` 只是方针投影，不参与裁决；与 `CONFIRMED` 冲突时以对应层为准。
 
 当前全部接口和实现属于实验主线；验证关卡、干净里程碑、公开头文件、`V1`名称或生产环境
 使用都不会自动建立稳定分叉。稳定分叉只从精确实验契约修订创建新的稳定身份和带不可变目录版本标签的基线目录；新增可观察语义创建
@@ -32,6 +34,7 @@
 
 ## 当前入口
 
+- 项目方针（短篇，非规范）：`creed/README.md`
 - 当前实现、限制与偏差：`status/current.md`
 - 当前未完成工作与阻塞：`status/current_todo.md`
 - 整体内核架构与裁决层：`architecture/README.md`
