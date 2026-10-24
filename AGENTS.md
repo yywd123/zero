@@ -101,6 +101,16 @@
 - 改完文档后：grep 路径与 ID 引用，跑 `./scaffold check repository`；新增文件同步
   `compliance/license-inventory.toml`。
 
+## 接口纪元
+
+- `ZERO_EXPERIMENTAL_<AREA>_ABI_EPOCH`、`API_EPOCH`、`PROTOCOL_EPOCH` 是契约身份，不是发布版本号。
+  只在旧、新消费方可能混跑且语义不兼容时递增；内部重构、改名、加注释、可安全忽略的
+  可选字段不递增。
+- 递增前必须获得维护者确认，并在同一变更里写明具体不兼容点、迁移全部仓库内消费者、
+  更新 `doc/abi/lifecycle.md` 的对应行与 schema/checkpoint 文档；不保留旧纪元兼容层。
+- 禁止把 epoch 当作“这次改了不少”的记号。每次递增都必须能回答：
+  “epoch N 的消费者会在哪一步失败？”
+
 ## 工作要求
 
 - 修改前先阅读目标文件、公共header、直接调用者、被调用者、相关测试和专题文档，不依据命名猜测行为。
