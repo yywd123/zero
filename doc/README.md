@@ -42,6 +42,7 @@
 - 专题设计与阶段路线：`roadmap/README.md`
 - 平台基线（按架构组织的支持范围）：`implementation/platforms/`
 - 设备 authority 与派生设备：`roadmap/device-authority.md`
+- 设备发布与 ACPI 快照（S2 候选）：`roadmap/device-publication.md`
 - ABI 生命周期：`abi/lifecycle.md`
 - 历史 ABI checkpoint：`abi/checkpoints/`
 - Phase 推进流程：`engineering/phase-workflow.md`
