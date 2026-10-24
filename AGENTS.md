@@ -90,8 +90,9 @@
 - `status/current_todo.md` 是快照，不是日志：完成项直接删除，变更写 commit message，
   不追加“已完成”段落。
 - 已 `CONFIRMED` 的条目不可改写；新裁决用新条目，旧条目标 `SUPERSEDED` 并写 `替代：<path>`。
-- 新增或修改的文档头部必须写状态：契约类用 `CONFIRMED|PROPOSED|SUPERSEDED`，`status/` 用
-  `CURRENT`，`archive/` 用 `ARCHIVE`；存量文档在处置时补齐，没有状态的不得被当作契约引用。
+- 新增或修改的文档头部必须写状态：契约类（`architecture/`、`roadmap/`、`implementation/`、
+  `gates/`、`abi/`）用 `CONFIRMED|PROPOSED|SUPERSEDED`；`status/` 用 `CURRENT`，`archive/` 用
+  `ARCHIVE`。`learning/` 只解释当前实现，不建立契约，不要求状态行。
 - 同一事实只允许一个 owner；文档之间用链接，不复制。发现两处写同一事实，先合并再继续。
 - 没有 gate 或测试支撑的实现描述就是日记：补 gate，或移出 `doc/`。
 - 新建文件的门槛：内容不到一屏且属于现有文档职责时，追加到现有文件；只有出现新的
