@@ -56,7 +56,7 @@ __maybe_unused static const char *const active_order[] = {
 	"as_last_release", "sched_commit_exit", "wait_early_wake",
 	"wait_token_cancel", "wait_token_terminate",
 	"sparse_pt_reclaim", "pt_alloc_rollback",
-	"large_pt_translate",
+	"large_pt_translate", "2m_leaf_map_unmap",
 };
 
 __maybe_unused static bool active_profile_pass(void) {

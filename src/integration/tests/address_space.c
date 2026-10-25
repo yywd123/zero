@@ -295,6 +295,45 @@ static int64_t test_page_table_allocation_rollback(void) {
 	return buddy_allocated_pages() == baseline ? 0 : -ENOMEM;
 }
 
+static int64_t test_2m_leaf_map_unmap(void) {
+	uint64_t baseline = buddy_allocated_pages();
+	pgd_t *pgd = paging_create_pgd();
+	if(!pgd) return -ENOMEM;
+	page_t *data = buddy_alloc(ZONE_NORMAL, 9);
+	if(!data) {
+		paging_destroy_user_root(pgd);
+		return -ENOMEM;
+	}
+	uintptr_t vaddr = 0x40000000ULL;
+	uintptr_t paddr = pmem_paddr_from_page(data);
+	uintptr_t translated = 0;
+	page_entry_t flags = PAGE_US | PAGE_RW | PAGE_NX;
+
+	if(paging_map_2m_noreplace(pgd, vaddr, paddr, flags) != 0
+			|| paging_translate(pgd, vaddr + 0x1234, &translated) != 0
+			|| translated != paddr + 0x1234
+			|| paging_map_2m_noreplace(pgd, vaddr, paddr, flags) != -EEXIST)
+		panic("test: 2m leaf map/translate failed");
+	if(paging_unmap_2m(pgd, vaddr) != 0
+			|| paging_translate(pgd, vaddr, &translated) == 0)
+		panic("test: 2m leaf unmap failed");
+
+	if(paging_map_2m_noreplace(pgd, vaddr, paddr, flags) != 0)
+		panic("test: 2m leaf remap failed");
+	/* Partial protect 必须 split 2 MiB leaf，而不是返回 -ENOENT。 */
+	if(paging_protect_unlocked(pgd, vaddr + MEM_4K, PAGE_US | PAGE_NX) != 0
+			|| paging_translate(pgd, vaddr + MEM_4K, &translated) != 0)
+		panic("test: 2m partial protect failed");
+	if(paging_unmap(pgd, vaddr + MEM_4K) != 0
+			|| paging_translate(pgd, vaddr + 2 * MEM_4K, &translated) != 0
+			|| translated != paddr + 2 * MEM_4K)
+		panic("test: 2m partial unmap failed");
+
+	paging_destroy_user_root(pgd);
+	buddy_free(data);
+	return buddy_allocated_pages() == baseline ? 0 : -ENOMEM;
+}
+
 static int64_t test_large_page_translate(void) {
 	pgd_t *kernel_pgd = (pgd_t *)vmem_higher_half(g_kernel_pgd_paddr);
 	uintptr_t offset = 0x1234;
@@ -320,6 +359,7 @@ static const integration_test_case_t tests[] = {
 	{ "sparse_pt_reclaim", test_sparse_page_table_reclaim, 1 },
 	{ "pt_alloc_rollback", test_page_table_allocation_rollback, 1 },
 	{ "large_pt_translate", test_large_page_translate, 1 },
+	{ "2m_leaf_map_unmap", test_2m_leaf_map_unmap, 1 },
 };
 
 const integration_test_suite_t integration_test_address_space_suite = {

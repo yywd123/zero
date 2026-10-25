@@ -554,6 +554,57 @@ static pte_t *paging_ensure_pte(pgd_t *pgd, uintptr_t vaddr) {
 		vaddr < USER_CANONICAL_TOP);
 }
 
+/*
+ * 确保 PMD table 存在但不分配 PTE table。2 MiB leaf 直接写 PMD entry；
+ * 已有的 4 KiB/1 GiB 映射不在这里拆分，由 caller 返回 -EEXIST。
+ */
+static int paging_ensure_pmd_table(pgd_t *pgd, uintptr_t vaddr,
+		pmd_t **out_table, pmd_t **out_entry) {
+	page_entry_t table_flags = PAGE_P | PAGE_RW
+		| (vaddr < USER_CANONICAL_TOP ? PAGE_US : 0);
+	pgd_t *pgd_e = paging_pgd_offset(pgd, vaddr);
+	p4d_t *p4d = paging_pgde_to_p4d(pgd_e);
+	p4d_t *p4d_e = paging_p4d_offset(p4d, vaddr);
+
+	if(!(*p4d_e & PAGE_P)) {
+		page_t *pud_page = alloc_page_table();
+		if(!pud_page) return -ENOMEM;
+		page_t *pmd_page = alloc_page_table();
+		if(!pmd_page) {
+			pud_page->flags &= ~PG_PAGETABLE;
+			buddy_free(pud_page);
+			return -ENOMEM;
+		}
+		pud_t *pud = (pud_t *)vmem_higher_half_from_page(pud_page);
+		pmd_t *pmd = (pmd_t *)vmem_higher_half_from_page(pmd_page);
+		*paging_pud_offset(pud, vaddr) = pmem_paddr_from_page(pmd_page)
+			| table_flags;
+		*p4d_e = pmem_paddr_from_page(pud_page) | table_flags;
+		*out_table = pmd;
+		*out_entry = paging_pmd_offset(pmd, vaddr);
+		return 0;
+	}
+	if(*p4d_e & PAGE_PS) return -EEXIST;
+
+	pud_t *pud = paging_p4de_to_pud(p4d_e);
+	pud_t *pud_e = paging_pud_offset(pud, vaddr);
+	if(!(*pud_e & PAGE_P)) {
+		page_t *pmd_page = alloc_page_table();
+		if(!pmd_page) return -ENOMEM;
+		*pud_e = pmem_paddr_from_page(pmd_page) | table_flags;
+		pmd_t *pmd = (pmd_t *)vmem_higher_half_from_page(pmd_page);
+		*out_table = pmd;
+		*out_entry = paging_pmd_offset(pmd, vaddr);
+		return 0;
+	}
+	if(*pud_e & PAGE_PS) return -EEXIST;
+
+	pmd_t *pmd = paging_pude_to_pmd(pud_e);
+	*out_table = pmd;
+	*out_entry = paging_pmd_offset(pmd, vaddr);
+	return 0;
+}
+
 pte_t *paging_lookup_pte(pgd_t *pgd, uintptr_t vaddr) {
 	if(!pgd || !paging_vaddr_canonical(vaddr)) return NULL;
 	return paging_walk_pte_domain(pgd, vaddr, false,
@@ -592,6 +643,26 @@ int paging_map_noreplace_unlocked(pgd_t *pgd, uintptr_t vaddr, uintptr_t phys,
 	return 0;
 }
 
+int paging_map_2m_noreplace_unlocked(pgd_t *pgd, uintptr_t vaddr,
+		uintptr_t phys, page_entry_t flags) {
+	if(!pgd || !paging_vaddr_canonical(vaddr)
+			|| !paging_phys_addr_valid(phys)
+			|| (vaddr & MEM_2MMASK) || (phys & MEM_2MMASK)
+			|| (phys & PAGE_NX) || (flags & ~PAGE_2M_CALLER_FLAGS))
+		return -EINVAL;
+
+	pmd_t *table;
+	pmd_t *entry;
+	int ret = paging_ensure_pmd_table(pgd, vaddr, &table, &entry);
+	if(ret != 0) return ret;
+	for(size_t i = 0; i < PAGE_TABLE_ENTRIES; i++)
+		if(table[i] & PAGE_P) return -EEXIST;
+
+	*entry = (phys & ~(MEM_2M - 1)) | flags | PAGE_P | PAGE_PS;
+	paging_invlpg(vaddr);
+	return 0;
+}
+
 int paging_map_user_physical_uc_nx_unlocked(pgd_t *pgd, uintptr_t vaddr,
 		uintptr_t phys, bool writable) {
 	page_entry_t flags = PAGE_US | PAGE_NX | PAGE_CD | PAGE_WT;
@@ -602,8 +673,16 @@ int paging_map_user_physical_uc_nx_unlocked(pgd_t *pgd, uintptr_t vaddr,
 int paging_protect_unlocked(pgd_t *pgd, uintptr_t vaddr, page_entry_t flags) {
 	if(!pgd || !paging_vaddr_canonical(vaddr) || (vaddr & MEM_4KMASK)
 			|| (flags & ~PAGE_4K_CALLER_FLAGS)) return -EINVAL;
-	pte_t *pte = paging_lookup_pte(pgd, vaddr);
-	if(!pte || !(*pte & PAGE_P)) return -ENOENT;
+	uintptr_t existing;
+	if(paging_translate(pgd, vaddr, &existing) != 0) return -ENOENT;
+	/*
+	 * lookup(alloc=false) 遇到 PMD.PS 会返回 NULL；这里先确认 present，
+	 * 再允许 ensure 为 partial protect 拆分 2 MiB/1 GiB leaf。拆分失败是
+	 * -ENOMEM，不能伪装成 not mapped。
+	 */
+	pte_t *pte = paging_walk_pte_domain(pgd, vaddr, true,
+		vaddr < USER_CANONICAL_TOP);
+	if(!pte) return -ENOMEM;
 
 	uintptr_t phys = *pte & ~PAGE_FLAGMASK;
 	*pte = phys | flags | PAGE_P;
@@ -638,6 +717,34 @@ static void paging_reclaim_table(page_entry_t *parent_entry,
 	list_append(&reclaim->pages, &page->buddy_priv.node);
 }
 
+int paging_unmap_2m_unlocked(pgd_t *pgd, uintptr_t vaddr,
+		paging_reclaim_batch_t *reclaim) {
+	if(!pgd || !reclaim || !paging_vaddr_canonical(vaddr)
+			|| (vaddr & MEM_2MMASK)) return -EINVAL;
+	pgd_t *pgd_e = paging_pgd_offset(pgd, vaddr);
+	p4d_t *p4d = paging_pgde_to_p4d(pgd_e);
+	p4d_t *p4d_e = paging_p4d_offset(p4d, vaddr);
+	if(!(*p4d_e & PAGE_P) || (*p4d_e & PAGE_PS)) return -ENOENT;
+
+	pud_t *pud = paging_p4de_to_pud(p4d_e);
+	pud_t *pud_e = paging_pud_offset(pud, vaddr);
+	if(!(*pud_e & PAGE_P) || (*pud_e & PAGE_PS)) return -ENOENT;
+
+	pmd_t *pmd = paging_pude_to_pmd(pud_e);
+	pmd_t *pmd_e = paging_pmd_offset(pmd, vaddr);
+	if(!(*pmd_e & PAGE_P)) return -ENOENT;
+	if(!(*pmd_e & PAGE_PS)) return -EINVAL;
+
+	*pmd_e = 0;
+	paging_invlpg(vaddr);
+	if(paging_table_empty(pmd)) {
+		paging_reclaim_table(pud_e, pmd, reclaim);
+		if(paging_table_empty(pud))
+			paging_reclaim_table(p4d_e, pud, reclaim);
+	}
+	return 0;
+}
+
 int paging_unmap_unlocked(pgd_t *pgd, uintptr_t vaddr,
 	paging_reclaim_batch_t *reclaim) {
 	if(!pgd || !reclaim || !paging_vaddr_canonical(vaddr)
@@ -656,7 +763,9 @@ int paging_unmap_unlocked(pgd_t *pgd, uintptr_t vaddr,
 	pmd_t *pmd = paging_pude_to_pmd(pud_e);
 	pmd_t *pmd_e = paging_pmd_offset(pmd, vaddr);
 	if(!(*pmd_e & PAGE_P)) goto not_mapped;
-	if(*pmd_e & PAGE_PS) goto not_mapped;
+	if(*pmd_e & PAGE_PS) {
+		if(split_2mb_page(pmd_e, vaddr, NULL) != 0) return -ENOMEM;
+	}
 
 	pte_t *pte = paging_pmde_to_pte(pmd_e);
 	pte_t *pte_e = paging_pte_offset(pte, vaddr);
@@ -711,6 +820,15 @@ int paging_map_noreplace(pgd_t *pgd, uintptr_t vaddr, uintptr_t phys,
 	return ret;
 }
 
+int paging_map_2m_noreplace(pgd_t *pgd, uintptr_t vaddr, uintptr_t phys,
+	page_entry_t flags) {
+	irq_flags_t irq_flags = irq_spinlock_acquire(&paging_lock);
+	int ret = paging_map_2m_noreplace_unlocked(pgd, vaddr, phys, flags);
+	irq_spinlock_release(&paging_lock, irq_flags);
+	paging_shootdown_after_mutation(pgd, vaddr, ret);
+	return ret;
+}
+
 
 
 int paging_unmap(pgd_t *pgd, uintptr_t vaddr) {
@@ -718,6 +836,17 @@ int paging_unmap(pgd_t *pgd, uintptr_t vaddr) {
 	paging_reclaim_batch_init(&reclaim);
 	irq_flags_t irq_flags = irq_spinlock_acquire(&paging_lock);
 	int ret = paging_unmap_unlocked(pgd, vaddr, &reclaim);
+	irq_spinlock_release(&paging_lock, irq_flags);
+	paging_shootdown_after_mutation(pgd, vaddr, ret);
+	paging_reclaim_batch_release(&reclaim);
+	return ret;
+}
+
+int paging_unmap_2m(pgd_t *pgd, uintptr_t vaddr) {
+	paging_reclaim_batch_t reclaim;
+	paging_reclaim_batch_init(&reclaim);
+	irq_flags_t irq_flags = irq_spinlock_acquire(&paging_lock);
+	int ret = paging_unmap_2m_unlocked(pgd, vaddr, &reclaim);
 	irq_spinlock_release(&paging_lock, irq_flags);
 	paging_shootdown_after_mutation(pgd, vaddr, ret);
 	paging_reclaim_batch_release(&reclaim);

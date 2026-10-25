@@ -14,6 +14,7 @@
 #define PAGE_PAT_LARGE BIT(12)
 #define PAGE_NX BIT(63)
 #define PAGE_FLAGMASK (MEM_4KMASK | PAGE_NX)
+#define PAGE_2M_CALLER_FLAGS (PAGE_US | PAGE_RW | PAGE_NX | PAGE_WT | PAGE_CD)
 #define X86_PAT_STANDARD 0x0007040600070406ULL
 
 #define PAGE_TABLE_INDEX_BITS 9
@@ -215,9 +216,22 @@ int paging_map_unlocked(pgd_t *pgd,
 												uintptr_t phys,
 												page_entry_t flags);
 int paging_map_noreplace_unlocked(pgd_t *pgd,
-															uintptr_t vaddr,
-															uintptr_t phys,
-															page_entry_t flags);
+														uintptr_t vaddr,
+														uintptr_t phys,
+														page_entry_t flags);
+/*
+ * 2 MiB leaf（PMD.PS）路径。vaddr/phys 必须按 2 MiB 对齐，flags 只接受
+ * PAGE_2M_CALLER_FLAGS；整个 2 MiB 必须为空。unlocked 版本由调用者持有
+ * page-table domain 锁并自行 shootdown。
+ */
+int paging_map_2m_noreplace(pgd_t *pgd, uintptr_t vaddr, uintptr_t phys,
+	page_entry_t flags);
+int paging_map_2m_noreplace_unlocked(pgd_t *pgd, uintptr_t vaddr,
+	uintptr_t phys, page_entry_t flags);
+/* 清除一个完整的 PMD.PS leaf；4 KiB table 映射返回 -EINVAL。 */
+int paging_unmap_2m(pgd_t *pgd, uintptr_t vaddr);
+int paging_unmap_2m_unlocked(pgd_t *pgd, uintptr_t vaddr,
+	paging_reclaim_batch_t *reclaim);
 /* Dedicated device path: user, NX, UC; writable is the only selectable bit. */
 int paging_map_user_physical_uc_nx_unlocked(pgd_t *pgd, uintptr_t vaddr,
 	uintptr_t phys, bool writable);

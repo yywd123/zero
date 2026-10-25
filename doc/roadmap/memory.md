@@ -1114,8 +1114,12 @@ extent 只承诺“逻辑 VA 连续、物理按 run 机会性连续”，不承�
 分配从大 order 往小尝试，碎片化时退化到更小 extent 或 order 0；这保留了当前
 “有空闲页就能成功”的语义，同时让连续大块自然合并。
 
-第一阶段仍逐 4K 映射，不改变 PTE 语义。第二阶段（P6）在以下条件全部成立时才**允许考虑**
-2 MiB 映射；这些是必要条件，不是充分条件：
+大页是核心路径，不是可选优化：页表层先支持 PMD leaf，`memory_object` 对
+`order >= 9` 且满足条件的完整 extent 优先安装 2 MiB 映射；4 KiB 只用于小对象、
+碎片 extent、未对齐、权限/seal 不一致或 partial range 的显式回退。不能把整条内存路径
+默认写成“先 4K，以后再说大页”。
+
+2 MiB 映射的必要条件（不是充分条件）：
 
 ```text
 extent.order >= 9
@@ -1135,8 +1139,9 @@ head 的物理地址和目标 VA 都按 2 MiB 对齐
 - 明确混粒度映射的 split 规则，或禁止在未 split 的 2 MiB range 上做 4K 操作。
 
 1 GiB 页需要 order 18，超过当前 `BUDDY_MAX_ORDER=10`，不在本候选范围。
-seal 是 4K 粒度；不能为了大页把不同 seal 的页合并成一个 PTE。D8 因此保持 `OPEN`，
-P6 不与 P1-P5 同批落地。
+seal 是 4K 粒度；不能为了大页把不同 seal 的页合并成一个 PTE。D8 在页表层 PMD
+支持落地前保持 `OPEN`，但 P0a/P6 是 P1 之前或同批的核心前置，不再延后。
+页表层拆分/部分 unmap 失败必须保留原 mapping 并返回错误，不能静默摘除。
 
 ### 不变量
 
@@ -1149,7 +1154,7 @@ P6 不与 P1-P5 同批落地。
 | D5 | 不存在固定 per-object 字节上限；失败来自算术溢出、物理内存/元数据不足或 domain quota | `ASPIRATIONAL`（P3/P5） |
 | D6 | committed pages 的 charge 点在 commit、按对象一次，map/unmap 不再 charge/debit；account 归属和可变配额由 `doc/roadmap/resource-account.md` 唯一拥有 | `ASPIRATIONAL`（P5） |
 | D7 | seal 仍是每页/范围语义；seal 操作不在对象 spinlock 内分配内存 | `ASPIRATIONAL`（P4） |
-| D8 | 上述条件是 2 MiB 映射的必要条件；页表层 PMD 支持落地前禁止启用，D8 保持 `OPEN` | `OPEN`（P6） |
+| D8 | 大页是核心路径：完整 2 MiB extent 必须优先 2 MiB；4 KiB 仅在小对象、碎片、未对齐、权限/seal 不一致或 partial range 时回退；页表层 PMD 支持是 P0a | `OPEN`（P0a/P6） |
 | D9 | create/map syscall 的公开语义和 construction/device ABI 不变；删除 `-E2BIG` 是放宽失败集合，但集成测试 `src/integration/tests/memory.c:207` 和旧文档仍断言它，需 P8 迁移 | `OPEN`（P8） |
 | D10 | 单对象容量策略由 resource domain quota 表达，不由 memory_object 常量表达 | `ASPIRATIONAL`（P5、resource-account 候选） |
 
@@ -1169,12 +1174,13 @@ P6 不与 P1-P5 同批落地。
 | ID | 缺什么 | 当前证据 | 解锁 |
 | --- | --- | --- | --- |
 | P0 | range commit / per-extent presence：CONFIRMED 要求 commit 指定 page-aligned range，当前只有 whole-object `bool committed`；本候选先用 whole-object，但 extent 表示已允许空洞 | `memory.md:605-632`；`memory_object.c:372-417` | D2/D9 |
+| P0a | 页表层 PMD leaf 支持：map/unmap/protect/translate/split；partial unmap/protect 失败保留 mapping；1 GiB 路径明确拒绝或拆分 | `paging.c:400-552`、`:640-665`、`:747-752` | D8 |
 | P1 | extent 数据结构与 create/commit/free 的页遍历替换；先只用 order 0，行为保持 | `memory_object.c:331-417`、`:225-250` | D1/D2 |
 | P2 | 大 order 分配、逐级 fallback、zero-fill、失败回滚；碎片化测试 | `buddy.h:20`、`buddy.c:279-286` | D2/D3/D4 |
 | P3 | extent 元数据 inline/kmalloc/chunk 分层；删除 `MEMORY_OBJECT_MAX_PAGES`/`METADATA_MAX_BYTES`，同时替换 host fixture 对该宏的数组长度依赖 | `memory_object.h:31-32`；`memory_object.c:92-94` | D1/D5 |
 | P4 | seal 元数据 kmalloc/chunk 分层与 `seal_at`；seal_range 不分配 | `memory_object.c:301-322`、`:847-864` | D7 |
 | P5 | `memory_object_create_accounted` / boot account 绑定；对象保存 `charged_pages`；commit 先 charge、release 精确 debit；移除 map/unmap 的 committed-page charge | `memory_object.c:494`、`:781`；`memory_capability.c:47-49`；`resource_account.c:73-100` | D6/D10 |
-| P6 | 页表层 PMD leaf map/unmap/protect/translate/split；unmap 失败不得丢弃；2 MiB 条件校验 | `paging.c:640-665`、`:747-752`；`memory_object.c:756-758` | D8 |
+| P6 | memory_object 对合格 extent 优先 2 MiB、条件不满足回退 4 KiB；map/unmap/protect 使用 P0a 的 PMD 路径 | P0a；`memory_object.c:534-535`、`:756-758` | D8 |
 | P7 | 导出 `page_at`/`seal_at`/extent cursor；迁移 guest_loader、root_bundle_import、production_init、integration tests 与 4 个按值构造的 host fixture；fixture 增加 order 建模 | `guest_loader.c:16,27`；`root_bundle_import.c:105-111`；`unittests/*_test.c` 的 `.pages/.page_seals` | 全部 |
 | P8 | 迁移 `src/integration/tests/memory.c:207` 的 -E2BIG 断言；同步 `doc/status/current.md:690`、`doc/learning/virtual-memory.md:140,218`、`doc/implementation/root-bundle-index.md:72`；错误码矩阵补 -EDQUOT | 同上 | D9 |
 
