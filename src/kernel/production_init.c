@@ -16,6 +16,39 @@
 #include <kernel/log.h>
 #include <utils/memutils.h>
 #include <kernel/integration_test.h>
+#include <acpi/table.h>
+#include <kernel/acpi_snapshot.h>
+
+#define ACPI_SNAPSHOT_OBJECT_BYTES MEM_2M
+#define ACPI_SNAPSHOT_VADDR UINT64_C(0x20000000)
+
+#if defined(VTD_DENY_ALL_ACTIVATION) || defined(QEMU_INTEGRATION_TEST)
+static bool production_range_overlaps(uint64_t address, uint64_t bytes,
+		uint64_t other_address, uint64_t other_bytes) {
+	if(bytes == 0 || other_bytes == 0) return false;
+	return address < other_address + other_bytes
+		&& other_address < address + bytes;
+}
+
+/* 快照使用固定 root VA；只有与 plan 已声明的映射区间不重叠时才建立。 */
+static bool production_snapshot_range_free(const root_bundle_plan_t *plan) {
+	if(production_range_overlaps(ACPI_SNAPSHOT_VADDR, ACPI_SNAPSHOT_OBJECT_BYTES,
+			plan->bootstrap_address, MEM_4K)
+			|| production_range_overlaps(ACPI_SNAPSHOT_VADDR,
+				ACPI_SNAPSHOT_OBJECT_BYTES, plan->stack_base, plan->stack_bytes)
+			|| production_range_overlaps(ACPI_SNAPSHOT_VADDR,
+				ACPI_SNAPSHOT_OBJECT_BYTES, plan->bundle_address,
+				plan->bundle_mapping_bytes))
+		return false;
+	for(uint32_t i = 0; i < plan->segment_count; i++)
+		if(production_range_overlaps(ACPI_SNAPSHOT_VADDR,
+				ACPI_SNAPSHOT_OBJECT_BYTES, plan->segments[i].virtual_address,
+				plan->segments[i].mapping_bytes))
+			return false;
+	return ACPI_SNAPSHOT_VADDR >= USER_VADDR_MIN
+		&& ACPI_SNAPSHOT_VADDR + ACPI_SNAPSHOT_OBJECT_BYTES <= USER_VADDR_MAX;
+}
+#endif
 
 #if defined(VTD_DENY_ALL_ACTIVATION) || defined(QEMU_INTEGRATION_TEST)
 static int production_init_launch(root_bundle_launch_source_t *input, const char **failure_stage);
@@ -55,11 +88,12 @@ static int production_init_launch(root_bundle_launch_source_t *input, const char
 	resource_domain_t *root_domain = NULL;
 	process_t *process = NULL;
 	thread_t *thread = NULL;
-	memory_object_t *objects[ROOT_BUNDLE_INDEX_MAX_SEGMENTS + 3] = {0};
-	bool mapped[ROOT_BUNDLE_INDEX_MAX_SEGMENTS + 3] = {0};
+	memory_object_t *objects[ROOT_BUNDLE_INDEX_MAX_SEGMENTS + 4] = {0};
+	bool mapped[ROOT_BUNDLE_INDEX_MAX_SEGMENTS + 4] = {0};
 	const size_t stack_slot = plan->segment_count;
 	const size_t bootstrap_slot = stack_slot + 1;
 	const size_t source_slot = stack_slot + 2;
+	const size_t snapshot_slot = stack_slot + 3;
 	objects[source_slot] = launch.source;
 	const char *stage = "root-domain";
 	int ret = resource_domain_create_root(&root_domain);
@@ -103,11 +137,65 @@ static int production_init_launch(root_bundle_launch_source_t *input, const char
 		mapped[source_slot] = true;
 		INTEGRATION_HOOK_ROOT_BOOTSTRAP_STAGE(ROOT_BOOTSTRAP_MAPPING_INSTALLED, launch.source);
 	}
+	/*
+	 * 快照是 root 的只读事实输入，不是第二份 authority。建立失败只让 FWTB
+	 * 标 ABSENT，不能把没有 ACPI 的 root 变成不可启动；但发布方必须看到
+	 * ABSENT 并拒绝发布设备记录。
+	 */
+	bool fwtb_present = false;
+	size_t fwtb_bytes = 0;
+	uint32_t fwtb_tables = 0;
+	memory_object_t *snapshot = NULL;
+	if(production_snapshot_range_free(plan)) {
+		stage = "snapshot-create";
+		int snapshot_ret = memory_object_create(ACPI_SNAPSHOT_OBJECT_BYTES, &snapshot);
+		if(snapshot_ret == 0) snapshot_ret = memory_object_commit(snapshot);
+		if(snapshot_ret == 0) {
+			page_t *first = memory_object_page_at(snapshot, 0);
+			bool contiguous = first != NULL;
+			for(size_t i = 1; contiguous
+					&& i < ACPI_SNAPSHOT_OBJECT_BYTES / MEM_4K; i++)
+				if(memory_object_page_at(snapshot, i) != first + i)
+					contiguous = false;
+			if(contiguous) {
+				uint8_t *buffer = (uint8_t *)vmem_higher_half_from_page(first);
+				size_t bytes = 0;
+				int built = acpi_snapshot_from_tables(buffer,
+					ACPI_SNAPSHOT_MAX_BYTES, &bytes);
+				const struct acpi_snapshot_header *header
+					= (const struct acpi_snapshot_header *)buffer;
+				if(built == 0 && bytes >= sizeof(*header)
+						&& header->magic == ACPI_SNAPSHOT_MAGIC
+						&& header->version == ACPI_SNAPSHOT_VERSION
+						&& header->table_count > 0
+						&& header->total_bytes <= bytes
+						&& memory_object_seal_range(snapshot, 0,
+							ACPI_SNAPSHOT_OBJECT_BYTES,
+							MEMORY_SEAL_NO_WRITE) == 0
+						&& memory_object_map_fixed(&process->address_space,
+							snapshot, ACPI_SNAPSHOT_VADDR,
+							MEMORY_PROT_READ) == 0) {
+					fwtb_present = true;
+					fwtb_bytes = bytes;
+					fwtb_tables = header->table_count;
+					objects[snapshot_slot] = snapshot;
+					mapped[snapshot_slot] = true;
+					INTEGRATION_HOOK_ROOT_BOOTSTRAP_STAGE(
+						ROOT_BOOTSTRAP_MAPPING_INSTALLED, snapshot);
+				}
+			}
+		}
+		if(!fwtb_present) {
+			if(snapshot) (void)memory_object_destroy(snapshot);
+			snapshot = NULL;
+			printk("acpi: FWTB ABSENT\n");
+		}
+	}
 	thread_start_context_t context = {
 		.instruction_pointer = plan->entry, .stack_pointer = plan->stack_pointer,
 		.stack_base = plan->stack_base, .stack_size = plan->stack_bytes,
 		.initial_argument0 = plan->bootstrap_address,
-		.initial_argument1 = boot_attachment_size(false),
+		.initial_argument1 = boot_attachment_size(fwtb_present),
 		.fs_base = 0,
 	};
 	stage = "thread-create";
@@ -146,11 +234,18 @@ static int production_init_launch(root_bundle_launch_source_t *input, const char
 		.user_vaddr_max = USER_VADDR_MAX, .audit_cookie = ROOT_IMAGE_AUDIT_COOKIE,
 		.bundle_address = plan->bundle_address, .bundle_bytes = plan->bundle_bytes,
 	};
+	boot_attachment_fwtb_t fwtb = {
+		.address = ACPI_SNAPSHOT_VADDR,
+		.bytes = fwtb_bytes,
+		.generation = 1,
+		.table_count = fwtb_tables,
+		.flags = 0,
+	};
 	size_t bootstrap_bytes = 0;
 	stage = "bootstrap-list";
-	if(boot_attachment_build(&bootstrap_base, NULL, bootstrap_page, MEM_4K,
-			&bootstrap_bytes) != 0
-			|| bootstrap_bytes != boot_attachment_size(false)) {
+	if(boot_attachment_build(&bootstrap_base, fwtb_present ? &fwtb : NULL,
+			bootstrap_page, MEM_4K, &bootstrap_bytes) != 0
+			|| bootstrap_bytes != boot_attachment_size(fwtb_present)) {
 		ret = -EIO;
 		goto fail;
 	}
@@ -171,14 +266,14 @@ static int production_init_launch(root_bundle_launch_source_t *input, const char
 		stage = "smoke-injected-kernel-fatal"; ret = -EIO; goto fail;
 	}
 	/* mapping 已持有引用，先释放 creator，避免首次运行的退出终态截断交接。 */
-	for(size_t i = 0; i <= source_slot; ++i)
+	for(size_t i = 0; i <= snapshot_slot; ++i)
 		if(objects[i]) kobject_put(&objects[i]->object);
 	if(launch.source) printk("root bundle: external mappings installed creator-released=1\n");
 	INTEGRATION_HOOK_ROOT_BOOTSTRAP_STAGE(ROOT_BOOTSTRAP_BEFORE_START, thread);
 	if((ret = root_main_start(thread)) != 0) {
 		int start_error = ret;
 		/* INERT 且 mapping 引用仍存活。unmap 后指针不再可用，不 destroy。 */
-		for(size_t i = 0; i <= source_slot; ++i)
+		for(size_t i = 0; i <= snapshot_slot; ++i)
 			if(mapped[i] && memory_object_unmap_in(objects[i], &process->address_space) != 0)
 				production_init_fail("thread-start-unmap", -EIO);
 		INTEGRATION_HOOK_ROOT_BOOTSTRAP_STAGE(ROOT_BOOTSTRAP_BEFORE_CAP_CLEANUP, process);
@@ -197,7 +292,7 @@ static int production_init_launch(root_bundle_launch_source_t *input, const char
 fail:
 	/* 尚未 thread_start；按成功 map 的账先撤映射，再 destroy creator。
 	 * terminal 前不执行 deferred reap，不能据此声称 target buddy 基线。 */
-	for(size_t i = 0; i <= source_slot; ++i) {
+	for(size_t i = 0; i <= snapshot_slot; ++i) {
 		if(mapped[i] && memory_object_unmap_in(objects[i], &process->address_space) != 0)
 			production_init_fail("rollback-unmap", -EIO);
 		if(objects[i] && memory_object_destroy(objects[i]) != 0)

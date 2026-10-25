@@ -54,6 +54,11 @@ kmalloc（内核堆分配入口）
 上层即使复用 union，也必须把它保留到 `buddy_free` 的线性化点。free 在 zone lock 内消费
 该标志，因此已经合并成内部页的旧 head 不能再次释放。
 
+`memory_object` 的数据页（包括高阶 block 的 tail page）另设 `PG_MEMORY_OBJECT`；
+`user_output_transaction` 接受该标志，因为 tail page 不能靠 block-head-only 的
+`PG_BUDDY_ALLOCATED` 证明自己是普通 RAM。extent 释放前必须逐页清除
+`PG_MEMORY_OBJECT`，否则 buddy 复用后会把旧页误认成对象页。
+
 ## 第二层：buddy allocator
 
 **文件**: `src/mm/buddy.c`, `include/mm/buddy.h`

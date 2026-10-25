@@ -21,7 +21,7 @@ static process_t *observed_process;
 static resource_account_t *observed_account;
 static unsigned maps, fault_hits;
 static bool rollback_seen, start_seen;
-static memory_object_t *mapped_objects[4];
+static memory_object_t *mapped_objects[8];
 static memory_object_t *source_object;
 static unsigned pte_installs;
 
@@ -123,7 +123,7 @@ static int64_t test_root_bootstrap_rollback(void) {
 		paging_test_fail_page_table_alloc_after(-1);
 		int expected = window == 1 || window == 3 ? -ENOMEM
 			: window == 7 ? -EFAULT : -EDQUOT;
-		unsigned expected_maps = window <= 2 ? 1 : window == 3 ? 0 : window == 7 ? 4 : 3;
+		unsigned expected_maps = window <= 2 ? 1 : window == 3 ? 0 : window == 7 ? 5 : 4;
 		if(ret != expected || !rollback_seen || !observed_process
 				|| start_seen != (window == 7) || (window == 1 && fault_hits != 1)
 				|| maps != expected_maps || (window == 7 && fault_hits != 1)

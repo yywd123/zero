@@ -181,7 +181,12 @@ static void memory_object_free_extents(memory_object_t *object) {
 	for(size_t i = 0; i < object->nr_extents; i++) {
 		const memory_object_extent_t *extent
 			= memory_object_extent_slot(object, i);
-		if(extent && extent->head) object_page_free(extent->head);
+		if(extent && extent->head) {
+			size_t count = (size_t)1 << extent->order;
+			for(size_t page = 0; page < count; page++)
+				extent->head[page].flags &= ~PG_MEMORY_OBJECT;
+			object_page_free(extent->head);
+		}
 	}
 	memory_object_extent_chunk_t *chunk = object->extent_chunks;
 	while(chunk) {
@@ -587,6 +592,8 @@ int memory_object_commit(memory_object_t *object) {
 		}
 		size_t count = (size_t)1 << order;
 		memset((void *)vmem_higher_half_from_page(head), 0, count * MEM_4K);
+		for(size_t page = 0; page < count; page++)
+			head[page].flags |= PG_MEMORY_OBJECT;
 		next_page += count;
 	}
 

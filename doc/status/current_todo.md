@@ -40,7 +40,8 @@
   domain 配额受权 resize、2 MiB 映射。确认后再改实现。
   页表层 2 MiB leaf 的 map/unmap/protect/split 已落地（`52ceb76`，集成用例
   `2m_leaf_map_unmap` 通过）；memory_object 的完整对齐 2 MiB extent 已接入 PMD leaf，
-  其余回退 4K。
+  其余回退 4K。ACPI 快照已作为 2 MiB sealed object 预映射到 root `0x20000000`，
+  `FWTB` attachment 与 root magic 校验已接通；设备发布仍待 P3b。
 - `device-authority.md` 末尾 10 项取值（窗口生命周期、`private_binding`、identity、
   `class_identity`、claim 回读、`LEGACY_IO`、`REQUESTER_EVIDENCE`、错误码等）。
 - P7（退休协议）实现排期：协议已裁决（`device-authority.md` D12），落地前 remove/replacement 一律

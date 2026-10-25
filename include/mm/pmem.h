@@ -18,6 +18,8 @@ size_t __pmem_validate_pfn(size_t pfn);
 #define PG_PAGETABLE BIT(3)
 /* 仅 block head 设置；buddy_free 的单次所有权凭据。 */
 #define PG_BUDDY_ALLOCATED BIT(4)
+/* memory_object 的数据页（含高阶 block 的 tail page）；不是 block ownership。 */
+#define PG_MEMORY_OBJECT BIT(5)
 
 typedef struct page {
 	uint32_t flags;

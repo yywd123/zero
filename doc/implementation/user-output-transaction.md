@@ -44,7 +44,9 @@ EMPTY
 ```
 
 - `prepare`取得address-space active reference和完整可写range stabilization，解析每段
-  physical backing，并保存对应direct-map地址。
+  physical backing，并保存对应direct-map地址。RAM筛选接受 buddy block head 的
+  `PG_BUDDY_ALLOCATED`，或 `memory_object` 数据页的 `PG_MEMORY_OBJECT`；后者覆盖高阶
+  block 的 tail page，不能用 block-head-only 标志代替。
 - transaction独占其reservation；成功prepare后每条退出路径都必须恰好一次release。
 - `publish`是一次性逻辑阶段，可以由一个或多个不重叠output span组成。每个source必须来自完整、稳定、
   kernel-owned snapshot；全部span必须位于prepare覆盖的range内。

@@ -92,7 +92,8 @@ int user_output_transaction_prepare(user_output_transaction_t *transaction,
 		if(ret != 0) break;
 		uint64_t pfn = physical >> MEM_4KSHIFT;
 		if(pfn >= g_pages_nr_entries
-				|| !(pmem_pfn_to_page(pfn)->flags & PG_BUDDY_ALLOCATED)) {
+				|| !(pmem_pfn_to_page(pfn)->flags
+					& (PG_BUDDY_ALLOCATED | PG_MEMORY_OBJECT))) {
 			ret = -EPERM;
 			break;
 		}

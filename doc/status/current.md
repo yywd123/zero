@@ -690,6 +690,9 @@
 - Memory object 不再是 128 页/512 KiB 硬上限：create 只分配对象结构，commit 按 extent
   分配数据页和 4 KiB metadata chunk；`MEMORY_OBJECT_MAX_PAGES` 只是 host fixture 容量。
   完整且对齐的 2 MiB extent 已映射为 PMD leaf，其余（小对象、碎片、partial range）回退 4K。
+- ACPI 表闭包已由 Kernel 建为 2 MiB sealed memory object，预映射到 root `0x20000000`；
+  `FWTB` attachment 携带地址/长度/代次/表数，root 打开 bootstrap 时校验快照 magic。
+  快照失败时 FWTB 为 `ABSENT`，root 仍启动但不具备设备发布输入。
 - TLB shootdown仍逐页、逐target同步；`paging_lock`使用保存并关闭本地中断的`irq_spinlock_t`，尚未进入ranked lockdep。
 - `address_space_t`仍暴露PGD；resident mask、per-AS generation、range batching、PCID、CPU hotplug和动态kernel顶层传播尚未实现。
 - 只支持四级分页并在boot早期拒绝`CR4.LA57`；未来LA57需要重新设计user/kernel root边界。
