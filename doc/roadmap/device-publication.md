@@ -136,13 +136,14 @@ resource 在认领时才授予，才适合 memory object cap + 受限 map。快�
 发布设备，也不得回退到 raw physical 或 Kernel AML。是否在 `production_init_launch` 里直接拒绝
 root 属于未裁决项。
 
-#### 保留 VA 与连续前提
+#### FWTB 指向的快照映射窗口与连续前提
 
-当前实现把 FWTB 放在 root 的 `[0x20000000, 0x20200000)`，大小 2 MiB，使用 NOREPLACE 映射。
-这个窗口不属于 root bundle plan 的任意段；如果 plan 的 bootstrap、bundle、stack 或段范围与它
-重叠，Kernel 不建立快照并写 `FWTB ABSENT`，不会覆盖已有映射。窗口是 Kernel 当前实现的保留值，
-不是 construction ABI 的固定地址：root 只消费 payload 的 `address`，不得硬编码 `0x20000000`。
-将来移动窗口必须同时审计 root 消费方、VA 分配器和本文。
+`FWTB` 是 attachment_list 里的一个 key，不是第二份表。它的 payload 携带 `address/bytes`；
+Kernel 当前把该 `address` 指向的快照映射放在 root 的 `[0x20000000, 0x20200000)`，大小 2 MiB，
+使用 NOREPLACE 映射。这个窗口不属于 root bundle plan 的任意段；如果 plan 的 bootstrap、bundle、
+stack 或段范围与它重叠，Kernel 不建立快照并写 `FWTB ABSENT`，不会覆盖已有映射。窗口是 Kernel
+当前实现的保留值，不是 construction ABI 的固定地址：root 只消费 payload 的 `address`，不得硬编码
+`0x20000000`。将来移动窗口必须同时审计 root 消费方、VA 分配器和本文。
 
 快照当前要求一个 2 MiB extent 覆盖物理连续内存；`memory_object_commit` 不能保证连续时，
 本次启动标 `ABSENT`，不回退到 scatter 缓冲。原因不是 uACPI 接口要求某个固定 VA，而是当前

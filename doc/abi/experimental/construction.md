@@ -48,7 +48,7 @@ boot generation 40、page size 48、vaddr min/max 56/64、audit 72、bundle addr
 `FWTB` payload 56 bytes：address 8、bytes 16、generation 24、table count 32、flags 36。
 `address` 是 Kernel 预映射的选择，由 payload 交付，不是固定 ABI；root 必须使用该字段，
 不得硬编码 VA。当前实现保留的具体窗口和连续前提由 `doc/roadmap/device-publication.md`
-的“保留 VA 与连续前提”维护。
+的“FWTB 指向的快照映射窗口与连续前提”维护。
 启动参数为argument0=list地址、argument1=list逻辑字节数（BASE-only 152）。旧144-byte布局与parser删除，
 所有消费者同步重建。CRC32覆盖header（crc字段置0）+entries+内联payloads，只作完整性，不是认证或authority。
 本迁移不改变initial capability rights、DEV-005 DEBUG_WRITE、VT-d或终止报告。
