@@ -136,6 +136,19 @@ resource 在认领时才授予，才适合 memory object cap + 受限 map。快�
 发布设备，也不得回退到 raw physical 或 Kernel AML。是否在 `production_init_launch` 里直接拒绝
 root 属于未裁决项。
 
+#### 保留 VA 与连续前提
+
+当前实现把 FWTB 放在 root 的 `[0x20000000, 0x20200000)`，大小 2 MiB，使用 NOREPLACE 映射。
+这个窗口不属于 root bundle plan 的任意段；如果 plan 的 bootstrap、bundle、stack 或段范围与它
+重叠，Kernel 不建立快照并写 `FWTB ABSENT`，不会覆盖已有映射。窗口是 Kernel 当前实现的保留值，
+不是 construction ABI 的固定地址：root 只消费 payload 的 `address`，不得硬编码 `0x20000000`。
+将来移动窗口必须同时审计 root 消费方、VA 分配器和本文。
+
+快照当前要求一个 2 MiB extent 覆盖物理连续内存；`memory_object_commit` 不能保证连续时，
+本次启动标 `ABSENT`，不回退到 scatter 缓冲。原因不是 uACPI 接口要求某个固定 VA，而是当前
+快照 builder 直接以 `vmem_higher_half_from_page(page_at(0))` 作为连续写缓冲；scatter builder
+需要新的快照写入/读取契约，不能在这个前提下静默改变语义。
+
 迁移代价：旧 root 严格检查 `size == 144` 且 `reserved1[0..3] == 0`
 （`user/init/production_init.c:255`、`user/playground/playground.c:44`），所以 attachment_list
 是**不兼容构造 ABI 变化**：递增 construction ABI epoch，迁移 `user/init`、`user/playground`、
@@ -260,11 +273,13 @@ struct zero_experimental_device_publish_request {
 4. **PUBLISH right**：单独分配 `CATALOG_RIGHT_PUBLISH`（下一个空闲 bit），不复用 `PROPOSE`；
    additive，不递增 epoch。若旧消费者拒绝未知 right，按接口纪元规则处理，不静默剥离。
 5. **快照映射**：不新增 syscall。Kernel 在 `production_init_launch` 里把 sealed memory object
-   预映射到 root 的保留 VA（NOREPLACE、WB/RO/NX），attachment_list 的 `FWTB` attachment 携带
-   `{address, bytes, generation, table_count, flags}`；映射随地址空间拆除。快照缓冲必须是独立整页
-   分配且清零，`header.total_bytes` 是逻辑长度；公共 wire header 定稿时放
-   `include/zero/experimental/acpi_snapshot.h`，同步 MIT allowlist。bootstrap block 改为
-   attachment_list 属于 construction ABI 不兼容变化，已确认（2026-10-25）并迁移全部 root 消费者。
+   预映射到 root 的保留 VA（NOREPLACE、WB/RO/NX）；当前窗口是
+   `[0x20000000, 0x20200000)`，见“保留 VA 与连续前提”。attachment_list 的 `FWTB` attachment
+   携带 `{address, bytes, generation, table_count, flags}`；映射随地址空间拆除。快照缓冲必须是
+   独立的 2 MiB 连续 extent 且清零，`header.total_bytes` 是逻辑长度；不连续时标 `ABSENT`，
+   不回退到 scatter。公共 wire header 定稿时放 `include/zero/experimental/acpi_snapshot.h`，
+   同步 MIT allowlist。bootstrap block 改为 attachment_list 属于 construction ABI 不兼容变化，
+   已确认（2026-10-25）并迁移全部 root 消费者。
 6. **快照失败**：只禁用设备发布，不 panic；root 得不到表输入，平台基线决定“无设备”，不回退到
    Kernel AML。
 7. **PCI 适配器顺序**：P3b 的 PCI 复核使用 Kernel 内部 `pci_read_config_segment`/MCFG 直读，
