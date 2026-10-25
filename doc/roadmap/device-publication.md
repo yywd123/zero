@@ -144,6 +144,11 @@ ones root 等全部消费者，删除旧固定布局。维护者已于 2026-10-2
 替代（未选）：EFI 阶段直接构造快照并作为 root bundle 成员；或新增 `ACPI_SNAPSHOT_MAP` syscall。
 前者需要 EFI 侧解析完整表闭包，后者把启动前提变成运行期服务，二者都比预映射多一层状态。
 
+实现状态（2026-10-25）：candidate 类型、CRC32、builder 与 host 单测已落地
+（`include/zero/experimental/construction.h`、`include/kernel/boot_attachment.h`、
+`src/kernel/boot_attachment.c`、`unittests/bootstrap_attachment_test.c`）；`production_init` 仍写
+epoch 1 旧布局，下一步切换内核与 root 消费者并递增 construction epoch。
+
 ## 发布：syscall
 
 ### 调用者与权限

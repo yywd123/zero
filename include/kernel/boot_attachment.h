@@ -1,0 +1,41 @@
+#pragma once
+
+#include <stddef.h>
+#include <stdint.h>
+
+/*
+ * Kernel-side builder for the construction ABI epoch 2 bootstrap
+ * attachment_list. The layout itself is owned by
+ * include/zero/experimental/construction.h; this header only carries the
+ * inputs production_init needs.
+ */
+
+typedef struct boot_attachment_base {
+	uint64_t process_self;
+	uint64_t thread_self;
+	uint64_t root_resource_domain;
+	uint64_t boot_timestamp_ns;
+	uint64_t boot_generation;
+	uint64_t page_size;
+	uint64_t user_vaddr_min;
+	uint64_t user_vaddr_max;
+	uint64_t audit_cookie;
+	uint64_t bundle_address;
+	uint64_t bundle_bytes;
+} boot_attachment_base_t;
+
+typedef struct boot_attachment_fwtb {
+	uint64_t address;
+	uint64_t bytes;
+	uint64_t generation;
+	uint32_t table_count;
+	uint32_t flags;
+} boot_attachment_fwtb_t;
+
+/*
+ * 成功返回 0，并把完整 list 字节数写入 *out_size。fwtb 为 NULL 时只写 BASE。
+ * capacity 不足或输入非法时返回 -EINVAL/-ENOSPC，不写部分输出。
+ */
+int boot_attachment_build(const boot_attachment_base_t *base,
+		const boot_attachment_fwtb_t *fwtb, void *buffer, size_t capacity,
+		size_t *out_size);
