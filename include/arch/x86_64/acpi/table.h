@@ -173,6 +173,22 @@ int acpi_tables_init(void);
 /* 按 4 字节签名查找表；返回 direct map 中的只读指针与长度。 */
 int acpi_table_find(const char signature[4], const void **table, size_t *length);
 size_t acpi_table_count(void);
+
+/*
+ * 从已接纳的 RSDP + 表闭包（含根表与 FADT 引用的 DSDT）建立 immutable snapshot 目录。
+ * buffer 由调用者拥有；失败在写入前返回，不产生部分快照。
+ * 无有效闭包/缺 FADT/DSDT 返回 -ENODEV/-ENOENT；预算不足返回 -ENOSPC。
+ */
+int acpi_snapshot_from_tables(void *buffer, size_t capacity, size_t *out_bytes);
+
+/*
+ * 从 FADT 的 x_dsdt/dsdt 字段解析 DSDT 物理地址。
+ * acpi_fadt_dsdt_extract 只做字段读取，供 host 测试与内部复用；
+ * acpi_fadt_dsdt_physical 从已索引表中查 FACP。
+ */
+int acpi_fadt_dsdt_extract(const void *fadt, size_t length,
+		uint64_t *out_physical);
+int acpi_fadt_dsdt_physical(uint64_t *out_physical);
 uint64_t acpi_rsdp_physical(void);
 /* 校验 RSDP 签名、长度与校验和（含 v2 扩展校验和）。 */
 int acpi_validate_rsdp(const struct acpi_rsdp *rsdp, size_t mapped_size);

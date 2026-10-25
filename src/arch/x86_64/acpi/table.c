@@ -1,4 +1,5 @@
 #include <acpi/table.h>
+#include <kernel/acpi_snapshot.h>
 
 #include <boot/environment.h>
 #include <kernel/log.h>
@@ -11,10 +12,15 @@
 struct acpi_table_ref {
 	const void *ptr;
 	size_t length;
+	uint64_t physical;
 };
 
 static uint64_t g_rsdp_physical;
+static const void *g_rsdp;
+static size_t g_rsdp_length;
 static const void *g_root;
+static uint64_t g_root_physical;
+static size_t g_root_length;
 static size_t g_root_entries;
 static size_t g_root_entry_size;
 static struct acpi_table_ref g_tables[ACPI_MAX_TABLES];
@@ -93,6 +99,7 @@ static int acpi_index_tables(void) {
 		}
 		g_tables[g_table_count].ptr = table;
 		g_tables[g_table_count].length = length;
+		g_tables[g_table_count].physical = physical;
 		g_table_count++;
 	}
 	return g_table_count ? 0 : -ENODEV;
@@ -126,6 +133,11 @@ int acpi_tables_init(void) {
 	g_root_entries = 0;
 	g_root_entry_size = 0;
 	g_table_count = 0;
+	g_rsdp = NULL;
+	g_rsdp_length = 0;
+	g_rsdp_physical = 0;
+	g_root_physical = 0;
+	g_root_length = 0;
 
 	struct acpi_boot_context context = {0};
 	int ret = boot_env_with_firmware_tables(acpi_import_firmware_tables,
@@ -135,6 +147,8 @@ int acpi_tables_init(void) {
 
 	const struct acpi_rsdp *rsdp = context.rsdp;
 	g_rsdp_physical = context.physical;
+	g_rsdp = context.rsdp;
+	g_rsdp_length = rsdp->revision >= 2 ? rsdp->length : ACPI_RSDP_V1_SIZE;
 
 	uint64_t root_physical;
 	if(rsdp->revision >= 2 && rsdp->xsdt_addr != 0) {
@@ -158,6 +172,8 @@ int acpi_tables_init(void) {
 	if(memcmp(header->signature, expected, 4) != 0) return -EINVAL;
 
 	g_root = root;
+	g_root_physical = root_physical;
+	g_root_length = root_length;
 	g_root_entries = (root_length - ACPI_SDT_HEADER_SIZE) / g_root_entry_size;
 
 	ret = acpi_index_tables();
@@ -183,4 +199,98 @@ int acpi_table_find(const char signature[4], const void **table,
 
 size_t acpi_table_count(void) {
 	return g_table_count;
+}
+
+int acpi_fadt_dsdt_extract(const void *fadt, size_t length,
+		uint64_t *out_physical) {
+	if(!fadt || !out_physical || length < 44)
+		return -EINVAL;
+	*out_physical = 0;
+	const uint8_t *bytes = fadt;
+	const struct acpi_sdt_hdr *header = fadt;
+	uint64_t x_dsdt = 0;
+	if(header->revision >= 2 && length >= 148)
+		memcpy(&x_dsdt, bytes + 140, sizeof(x_dsdt));
+	if(x_dsdt != 0) {
+		*out_physical = x_dsdt;
+		return 0;
+	}
+	uint32_t dsdt = 0;
+	memcpy(&dsdt, bytes + 40, sizeof(dsdt));
+	if(dsdt == 0)
+		return -ENODEV;
+	*out_physical = dsdt;
+	return 0;
+}
+
+int acpi_fadt_dsdt_physical(uint64_t *out_physical) {
+	if(!out_physical)
+		return -EINVAL;
+	*out_physical = 0;
+	const void *fadt;
+	size_t length;
+	int ret = acpi_table_find("FACP", &fadt, &length);
+	if(ret != 0) return ret;
+	return acpi_fadt_dsdt_extract(fadt, length, out_physical);
+}
+
+int acpi_snapshot_from_tables(void *buffer, size_t capacity, size_t *out_bytes) {
+	if(!g_ready || !g_rsdp || !g_rsdp_length || !g_root || !g_root_length
+			|| !g_root_physical)
+		return -ENODEV;
+	if(!buffer || !out_bytes)
+		return -EINVAL;
+
+	struct acpi_snapshot_source sources[ACPI_MAX_TABLES + 3];
+	size_t count = 0;
+	sources[count++] = (struct acpi_snapshot_source) {
+		.bytes = g_rsdp,
+		.length = g_rsdp_length,
+		.orig_base = g_rsdp_physical,
+		.rsdp = true,
+	};
+	/* RSDP 的根指针必须先能在目录里命中，否则 OSL 第一步就走出快照。 */
+	sources[count++] = (struct acpi_snapshot_source) {
+		.bytes = g_root,
+		.length = g_root_length,
+		.orig_base = g_root_physical,
+		.rsdp = false,
+	};
+	for(size_t i = 0; i < g_table_count; i++) {
+		sources[count++] = (struct acpi_snapshot_source) {
+			.bytes = g_tables[i].ptr,
+			.length = g_tables[i].length,
+			.orig_base = g_tables[i].physical,
+			.rsdp = false,
+		};
+	}
+
+	/* FADT 引用的 DSDT 不在 XSDT 里；uACPI 命名空间需要它。 */
+	uint64_t dsdt_physical = 0;
+	int ret = acpi_fadt_dsdt_physical(&dsdt_physical);
+	if(ret != 0) return ret;
+	bool dsdt_present = false;
+	for(size_t i = 0; i < count; i++)
+		if(sources[i].orig_base == dsdt_physical) {
+			dsdt_present = true;
+			break;
+		}
+	if(!dsdt_present) {
+		const void *dsdt;
+		size_t dsdt_length;
+		ret = acpi_map_table(dsdt_physical, &dsdt, &dsdt_length);
+		if(ret != 0) return ret;
+		sources[count++] = (struct acpi_snapshot_source) {
+			.bytes = dsdt,
+			.length = dsdt_length,
+			.orig_base = dsdt_physical,
+			.rsdp = false,
+		};
+	}
+	if(count > ACPI_SNAPSHOT_MAX_TABLES) {
+		printk("acpi: snapshot skipped: %lu records > %u\n",
+			(unsigned long)count, ACPI_SNAPSHOT_MAX_TABLES);
+		return -ENOSPC;
+	}
+	return acpi_snapshot_build(sources, count, buffer, capacity, out_bytes);
 }
