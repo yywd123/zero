@@ -972,3 +972,185 @@ kernel不承诺user bytes与kernel state形成单一全局原子瞬间，只保�
 - Debug code patch只能建立目标私有RX overlay或等价作用，不修改共享sealed backing、不授予目标writable executable/RWX映射。
 - Patch提交前停止所有可能执行目标页的Thread并验证expected bytes；提交/移除完成页表转换、TLB及架构指令同步后才能恢复执行。
 - Revoke/detach无法证明overlay安全移除时保持目标暂停并保留/隔离作用；时间和日志不能把该状态改写为已恢复。
+
+## Memory Object Extent Metadata 与容量边界
+
+状态：`PROPOSED`
+
+本文提出把 `memory_object` 的 per-4K 页指针数组替换为连续段（extent）列表，并让页元数据按
+commit 的实际页数增长。它不改变 `Memory Object Size 与 Commitment 分离` 的已确认决策：
+create 仍只定义逻辑大小，commit 仍负责物理页分配和 zero-fill。
+动态配额/运行时扩容见 `doc/roadmap/resource-account.md`；本文只定义 memory object 侧的
+元数据形状、分配顺序和 charge 点。
+
+本文为候选，尚未经独立复审；未实现的条目不得当作现状引用。
+
+### 要解决的问题
+
+当前实现把“逻辑大小”直接变成“每页元数据”：
+
+```text
+memory_object_create
+    object->pages      = nr_pages * sizeof(page_t *)   8 B/页
+    object->page_seals = nr_pages * 1 B
+
+memory_object_commit
+    临时 pages[]       = nr_pages * sizeof(page_t *)   8 B/页
+    每页 buddy_alloc(order 0)
+```
+
+因此 `MEMORY_OBJECT_METADATA_MAX_BYTES=1024` 把对象硬限制在 128 页（512 KiB），
+超过返回 `-E2BIG`（`include/mm/memory_object.h:31-32`、`src/mm/memory/memory_object.c:346-358`）。
+即使删掉这个常量，commit 的临时 `pages[]` 仍受 `kmalloc` 2048 字节上限约束，
+最多只能到 256 页（`src/mm/memory/memory_object.c:390`）；而且每页单独 `order 0` 分配，
+虽然 buddy 支持到 order 10（`include/mm/buddy.h:20`），对象层完全没有利用
+（`src/mm/memory/memory_object.c:400-401`）。
+
+这不是资源隔离应有的形状：512 KiB 是 1 KiB 内部元数据预算的副作用，不是用户可预期的
+对象上限。真实业务无法预知峰值，AI/大缓冲/共享内存都会撞上它。
+
+### 提议模型
+
+#### Extent
+
+```c
+typedef struct memory_object_extent {
+    page_t *head;       /* buddy block 首项 */
+    uint8_t order;      /* 2^order 个连续物理页 */
+    uint16_t used_pages;/* 最后一段可能只用一部分 */
+} memory_object_extent_t;
+
+static_assert(sizeof(memory_object_extent_t) == 16);
+```
+
+`head` 是该 buddy block 的对齐首项；`order` 用于 `buddy_free(head)`；`used_pages` 是对象
+实际覆盖的页数。extent 的逻辑页范围由对象内的累计 `first_page` 决定，物理上可以互不连续。
+buddy 返回的块天然是 2^order 对齐，因此不需要额外记录物理起始地址。
+
+#### 元数据分块
+
+extent 数组本身不能固定在一个 inline 数组里，否则只是把 128 页悬崖换成 MAX_RUNS 悬崖。
+用 4 KiB metadata chunk 按需增长：
+
+```c
+typedef struct memory_object_extent_chunk {
+    size_t first_page;   /* 本 chunk 第一个 extent 覆盖的逻辑页号 */
+    uint16_t count;
+    uint16_t capacity;
+    memory_object_extent_t extents[];
+} memory_object_extent_chunk_t;
+```
+
+chunk 由 `buddy_alloc(ZONE_NORMAL, 0)` 直接分配，不使用 memory_object（避免递归），
+不进入对象的可映射页集合，也不参与 seal。commit 期间按实际 extent 追加；chunk 满了再拉一页。
+对象持有一个按 `first_page` 排序的 chunk 指针目录，`page_at` 先二分目录再在 chunk 内线性扫
+（单 chunk 最多约 254 个 extent）。目录本身按页增长，不固定 inline 容量；commit 完成后
+extent 链和目录只读，map/seal/free 不再修改它。
+
+seal 仍保持每页 1 byte 语义（`memory_object_seal_range` 是范围操作），但同样改为 commit 时
+按页数分配的 4 KiB chunk。对象持有 `uint8_t **seal_chunks` 目录，按
+`page_index / 4096` 直接索引，目录和 chunk 都在 commit 时分配；`seal_at` 不遍历链表。
+第一阶段不引入 sealed-range list；如果以后证明 seal 元数据成为主要开销，再单独评估范围表示。
+
+#### create / commit / map / free
+
+```text
+create(size)
+    校验 size 非零、页对齐取整、size + 4095 不溢出、nr_pages 计算不溢出
+    只分配 memory_object 结构体，不按 size 分配 pages/page_seals/extent
+    返回 0、-EINVAL 或 -ENOMEM
+
+commit(object)
+    1. 分配 seal chunks（覆盖 nr_pages）和 extent chunks（按需）
+    2. remaining = nr_pages
+       while remaining:
+         order = min(BUDDY_MAX_ORDER, floor_log2(remaining))
+         while order >= 0:
+             head = buddy_alloc(ZONE_NORMAL, order)
+             if head: break
+             order--
+         失败 -> 释放已分配 extents/chunks/seals，返回 -ENOMEM
+         used = min(1 << order, remaining)
+         追 {head, order, used}
+         zero-fill used 页
+         remaining -= used
+    3. 向对象所属 resource account charge RESOURCE_COMMITTED_PAGES（一次）
+    4. 在 object->lock 内发布 committed=true；之后 extents 只读
+    5. 任何一步失败都回滚页、元数据和 quota charge
+
+map(range)
+    按 extent 迭代，逐 4K 安装 PTE（第一阶段）
+    parent_offset/page_count 通过 extent 的 first_page 定位，不保存 per-page 指针数组
+
+free
+    按 extent 调用 buddy_free(head)，释放 extent chunks 和 seal chunks
+```
+
+`create` 不再返回 `-E2BIG`；唯一的大小失败来自算术溢出、物理内存不足或 domain quota。
+单对象不再有固定字节上限。
+
+#### 物理连续性与 2 MiB 映射
+
+extent 只承诺“逻辑 VA 连续、物理按 run 机会性连续”，不承诺整个对象物理连续。
+分配从大 order 往小尝试，碎片化时退化到更小 extent 或 order 0；这保留了当前
+“有空闲页就能成功”的语义，同时让连续大块自然合并。
+
+第一阶段仍逐 4K 映射，不改变 PTE 语义。第二阶段（P6）在以下条件全部成立时允许
+2 MiB 映射：
+
+```text
+extent.order >= 9
+head 的物理地址和目标 VA 都按 2 MiB 对齐
+extent.used_pages == 2^order，且映射范围完整覆盖该 extent
+整个 2 MiB 范围的 protections 和 seal 一致
+没有与已有 mapping/reservation 重叠
+```
+
+任一条件不成立就退回 4K。1 GiB 页需要 order 18，超过当前 `BUDDY_MAX_ORDER=10`，
+不在本候选范围。seal 是 4K 粒度；不能为了大页把不同 seal 的页合并成一个 PTE。
+
+### 不变量
+
+| ID | 不变量 | 状态 |
+| --- | --- | --- |
+| D1 | `create` 只构造对象，不按逻辑 size 分配 per-page 元数据；复杂度 O(1) | `ASPIRATIONAL`（P1/P3） |
+| D2 | committed 页集合由 extents 精确覆盖 `[0, nr_pages)`，无重叠、无空洞 | `ASPIRATIONAL`（P1/P2） |
+| D3 | 物理连续性只是分配结果，不是用户可依赖的对象属性 | `ASPIRATIONAL`（P2） |
+| D4 | commit 全有或全无；失败回滚所有新页、extent/seal chunks 和 quota charge | `HELD`（当前 per-page commit；extent 路径由 P2 复核） |
+| D5 | 不存在固定 per-object 字节上限；失败只来自溢出、物理内存或 domain quota | `ASPIRATIONAL`（P3/P5） |
+| D6 | `RESOURCE_COMMITTED_PAGES` 在 commit 时按对象 charge 一次，map/unmap 不再 charge/debit | `ASPIRATIONAL`（P5） |
+| D7 | seal 仍是每页/范围语义；seal 操作不在对象 spinlock 内分配内存 | `ASPIRATIONAL`（P4） |
+| D8 | 2 MiB 映射只在上述条件全部成立时使用，否则 4K | `OPEN`（P6） |
+| D9 | create/map syscall 的公开语义和 construction/device ABI 不变；删除 `-E2BIG` 是放宽失败集合，不构成不兼容 | `OPEN`（P8） |
+| D10 | 单对象容量策略由 resource domain quota 表达，不由 memory_object 常量表达 | `ASPIRATIONAL`（P5、resource-account 候选） |
+
+### 不采用的方案
+
+| 方案 | 不采用原因 |
+| --- | --- |
+| 保持 128 页，或把 1024 改成 2048 | 只是把悬崖从 512 KiB 移到 1 MiB；`pages[]` 仍 O(页数)，kmalloc 上限仍在 |
+| 整个对象一个 `{start, count}` 连续段 | 碎片化时成功语义变成“必须有足够大的连续块”；buddy order 10 也无法表达更大对象 |
+| 完整 folio/compound page（head/tail、refcount、split/merge） | 当前没有 page cache/大匿名页消费者；会把 mapping、seal、teardown 全部卷入，超出本切片 |
+| commit 时按最坏情况预分配 per-page 数组 | 连续对象也要付 O(页数) 元数据；与“集合”定位不符 |
+| 把 extent 数组固定在对象结构体里 | 小对象为 MAX_RUNS 付固定内存，大对象仍撞新上限 |
+
+### 落地前置
+
+| ID | 缺什么 | 当前证据 | 解锁 |
+| --- | --- | --- | --- |
+| P1 | extent 数据结构与 create/commit/free 的页遍历替换；先只用 order 0，行为保持 | `memory_object.c:331-417`、`:225-250` | D1/D2 |
+| P2 | 大 order 分配、逐级 fallback、zero-fill、失败回滚；碎片化测试 | `buddy.h:20`、`buddy.c:279-286` | D2/D3/D4 |
+| P3 | 4 KiB extent chunk 按需增长；删除 `MEMORY_OBJECT_MAX_PAGES`/`METADATA_MAX_BYTES` | `memory_object.h:31-32` | D1/D5 |
+| P4 | seal chunk 分配与 `seal_at`；seal_range 不分配 | `memory_object.c:301-322`、`:847-864` | D7 |
+| P5 | 对象持有 resource account 引用；commit 时 charge、release 时 debit；移除 map/unmap 的 committed-page charge | `memory_object.c:494`、`:781`；`resource_account.c:73-100` | D6/D10 |
+| P6 | 2 MiB user mapping helper，及对齐/权限/seal 一致性和拆分规则 | 当前 `paging.c:595-600` 只有 4K user helper | D8 |
+| P7 | host fixture 和全部 `object->pages` 消费者迁移；碎片化/回滚/大对象用例 | `memory_object.c:92-94`、`:534-535` | 全部 |
+| P8 | 确认删除 `-E2BIG` 不影响既有调用者；文档与错误码矩阵同步 | `memory_object.h:52-53` | D9 |
+
+### 未决问题
+
+- seal 元数据用 per-page chunk，还是改成 sealed-range list；如果对象达到 GiB 级，1 B/页是否仍是可接受的上界。
+- 对象在 capability transfer 后的 account 归属：charge 一次跟对象走，还是每个 consumer 的 domain 分别计量。
+- extent 数量超过什么程度算碎片化失败；是否要单独的 extent count 上限，而不是静默退化成 order 0。
+- 2 MiB mapping 的 helper、TLB shootdown、split/merge 和与 seal 边界的组合规则。
+- `memory.md` 的 CONFIRMED 条目写“commit 指定 page-aligned range”，当前实现只有 whole-object commit；range commit 是独立缺口，不应由本候选顺手改变语义。

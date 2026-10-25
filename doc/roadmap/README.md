@@ -65,6 +65,9 @@ entry-abi.md
 memory.md
     address space、mapping、memory object、用户内存访问和 TLB
 
+resource-account.md
+    resource account/domain 配额、committed pages charge 点与受权动态 resize
+
 capability.md
     kernel object、capability space、rights、transfer 和 revocation
 

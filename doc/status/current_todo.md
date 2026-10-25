@@ -34,6 +34,10 @@
 
 ## 待裁决
 
+- Memory object extent metadata/容量边界（`doc/roadmap/memory.md` 的 `PROPOSED` 段）与
+  resource account 动态配额（`doc/roadmap/resource-account.md`）仍是候选：
+  create 不再按逻辑 size 预分配元数据、commit 按 extent 分配、charge 移到 commit、
+  domain 配额受权 resize、2 MiB 映射。确认后再改实现。
 - `device-authority.md` 末尾 10 项取值（窗口生命周期、`private_binding`、identity、
   `class_identity`、claim 回读、`LEGACY_IO`、`REQUESTER_EVIDENCE`、错误码等）。
 - P7（退休协议）实现排期：协议已裁决（`device-authority.md` D12），落地前 remove/replacement 一律
