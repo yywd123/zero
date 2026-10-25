@@ -129,12 +129,12 @@ bool bootstrap_attachment_test(void) {
 
 	/* 旧 144 字节布局不能通过。 */
 	memset(buffer, 0, sizeof(buffer));
-	((zero_experimental_construction_production_bootstrap_t *)buffer)->magic
-		= ZERO_EXPERIMENTAL_CONSTRUCTION_PRODUCTION_BOOTSTRAP_MAGIC;
-	((zero_experimental_construction_production_bootstrap_t *)buffer)->size
-		= ZERO_EXPERIMENTAL_CONSTRUCTION_PRODUCTION_BOOTSTRAP_SIZE;
+	uint32_t old_magic = UINT32_C(0x5a424e44);
+	uint32_t old_size = 144;
+	memcpy(buffer, &old_magic, sizeof(old_magic));
+	memcpy(buffer + 8, &old_size, sizeof(old_size));
 	TEST_CHECK(zero_experimental_construction_bootstrap_validate(buffer,
-		ZERO_EXPERIMENTAL_CONSTRUCTION_PRODUCTION_BOOTSTRAP_SIZE) != 0);
+		old_size) != 0);
 
 	return true;
 }

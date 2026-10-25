@@ -41,42 +41,17 @@ static void report(const char *message, size_t length) {
  * helper：两个 occupant 必须各自独立地对契约 fail closed，任何一方放宽都不能
  * 让另一方静默接受坏描述。
  */
-static bool bootstrap_valid(
-		const zero_experimental_construction_production_bootstrap_t *block,
-		size_t size) {
-	if(!block || ((uintptr_t)block & 7)
-			|| size
-				!= ZERO_EXPERIMENTAL_CONSTRUCTION_PRODUCTION_BOOTSTRAP_SIZE)
-		return false;
-	if(block->magic != ZERO_EXPERIMENTAL_CONSTRUCTION_PRODUCTION_BOOTSTRAP_MAGIC
-			|| block->version != ZERO_EXPERIMENTAL_CONSTRUCTION_ABI_EPOCH
-			|| block->flags != 0
-			|| block->size
-				!= ZERO_EXPERIMENTAL_CONSTRUCTION_PRODUCTION_BOOTSTRAP_SIZE
-			|| block->reserved0 != 0 || block->process_self == 0
-			|| block->thread_self == 0 || block->root_resource_domain == 0
-			|| block->reserved_authority0 != 0
-			|| block->page_size != ZERO_PAGE_SIZE
-			|| block->user_vaddr_min != ZERO_USER_VADDR_MIN
-			|| block->user_vaddr_max != ZERO_USER_VADDR_MAX)
-		return false;
-	if((block->bundle_address == 0) != (block->bundle_bytes == 0)
-			|| (block->bundle_address && ((block->bundle_address & (ZERO_PAGE_SIZE - 1))
-				|| block->bundle_address < ZERO_USER_VADDR_MIN
-				|| block->bundle_address >= ZERO_USER_VADDR_MAX
-				|| block->bundle_bytes > ZERO_USER_VADDR_MAX - block->bundle_address)))
-		return false;
-	for(size_t i = 0; i < 4; i++) if(block->reserved1[i] != 0) return false;
-	return true;
-}
-
 void playground_main(
-		const zero_experimental_construction_production_bootstrap_t *block,
-		size_t size) {
+		const void *block, size_t size) {
 	static const char banner[] = "zero: playground up\n";
 	report(banner, sizeof(banner) - 1);
 
-	if(!bootstrap_valid(block, size)) fail(0x01);
+	zero_experimental_construction_bootstrap_facts_t facts;
+	if(zero_experimental_construction_bootstrap_open(block, size, &facts, NULL)
+			!= 0 || facts.page_size != ZERO_PAGE_SIZE
+			|| facts.user_vaddr_min != ZERO_USER_VADDR_MIN
+			|| facts.user_vaddr_max != ZERO_USER_VADDR_MAX)
+		fail(0x01);
 
 	/*
 	 * 不校验 audit cookie 的具体数值。当前固定启动描述里的 cookie 是内核侧写死的
@@ -85,7 +60,7 @@ void playground_main(
 	 * production init。这里只要求它非零，并把"cookie 应由 launch authorization
 	 * 提供而非编译期常量"记为 DEV-007/KARCH-012 范围的 finding。
 	 */
-	if(block->audit_cookie == 0) fail(0x02);
+	if(facts.audit_cookie == 0) fail(0x02);
 
 	static const char ready[] = "zero: playground ready\n";
 	report(ready, sizeof(ready) - 1);

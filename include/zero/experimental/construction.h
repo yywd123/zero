@@ -6,7 +6,7 @@
 #include <zero/abi.h>
 #include <zero/experimental/memory_object.h>
 
-#define ZERO_EXPERIMENTAL_CONSTRUCTION_ABI_EPOCH 1U
+#define ZERO_EXPERIMENTAL_CONSTRUCTION_ABI_EPOCH 2U
 
 #define ZERO_EXPERIMENTAL_CONSTRUCTION_SYSCALL_PROCESS_CREATE \
 	UINT64_C(0x7f000200)
@@ -86,8 +86,6 @@
 		| CAP_RIGHT_DUPLICATE | CAP_RIGHT_TRANSFER | CAP_RIGHT_CLOSE \
 		| CAP_RIGHT_REVOKE)
 
-#define ZERO_EXPERIMENTAL_CONSTRUCTION_PRODUCTION_BOOTSTRAP_MAGIC 0x5a424e44U
-#define ZERO_EXPERIMENTAL_CONSTRUCTION_PRODUCTION_BOOTSTRAP_SIZE 144U
 #define ZERO_EXPERIMENTAL_CONSTRUCTION_ABI_IDENTITY_ZERO_NATIVE UINT64_C(1)
 
 enum zero_experimental_construction_process_state {
@@ -182,33 +180,12 @@ typedef struct zero_experimental_construction_resource_domain_create_descriptor 
 #define ZERO_EXPERIMENTAL_CONSTRUCTION_RESOURCE_DOMAIN_CREATE_DESCRIPTOR_SIZE \
 	136U
 
-typedef struct zero_experimental_construction_production_bootstrap {
-	uint32_t magic;
-	uint16_t version;
-	uint16_t flags;
-	uint32_t size;
-	uint32_t reserved0;
-	uint64_t process_self;
-	uint64_t thread_self;
-	uint64_t root_resource_domain;
-	uint64_t reserved_authority0;
-	uint64_t boot_timestamp_ns;
-	uint64_t boot_generation;
-	uint64_t page_size;
-	uint64_t user_vaddr_min;
-	uint64_t user_vaddr_max;
-	uint64_t audit_cookie;
-	uint64_t bundle_address;
-	uint64_t bundle_bytes;
-	uint64_t reserved1[4];
-} zero_experimental_construction_production_bootstrap_t;
-
 /*
- * Construction ABI epoch 2 candidate：bootstrap attachment_list。
+ * Construction ABI epoch 2：bootstrap attachment_list。
  *
- * 旧 production_bootstrap 仍是 epoch 1 的生产布局；本段先给出 epoch 2 的
- * 类型、CRC 与解析 helper，kernel/user 切换与 epoch 递增在下一步完成。
- * 布局契约 owner 是 doc/roadmap/device-publication.md 的 attachment_list 一节。
+ * 旧 144B production_bootstrap 已在同一变更删除；生产布局、root 消费者与
+ * epoch 一起切换。布局契约 owner 是 doc/roadmap/device-publication.md 的
+ * attachment_list 一节。
  */
 #define ZERO_EXPERIMENTAL_CONSTRUCTION_BOOTSTRAP_MAGIC UINT32_C(0x5a414c54) /* 'ZALT' */
 #define ZERO_EXPERIMENTAL_CONSTRUCTION_BOOTSTRAP_VERSION 1U
@@ -507,19 +484,6 @@ static_assert(offsetof(
 static_assert(offsetof(
 	zero_experimental_construction_resource_domain_create_descriptor_t,
 	rights) == 104);
-static_assert(sizeof(zero_experimental_construction_production_bootstrap_t)
-	== ZERO_EXPERIMENTAL_CONSTRUCTION_PRODUCTION_BOOTSTRAP_SIZE);
-static_assert(offsetof(zero_experimental_construction_production_bootstrap_t,
-	process_self) == 16);
-static_assert(offsetof(zero_experimental_construction_production_bootstrap_t,
-	root_resource_domain) == 32);
-static_assert(offsetof(zero_experimental_construction_production_bootstrap_t,
-	audit_cookie) == 88);
-static_assert(offsetof(zero_experimental_construction_production_bootstrap_t,
-	bundle_address) == 96);
-static_assert(offsetof(zero_experimental_construction_production_bootstrap_t,
-	bundle_bytes) == 104);
-
 static_assert(sizeof(zero_experimental_construction_bootstrap_attachment_list_t)
 	== 24);
 static_assert(offsetof(zero_experimental_construction_bootstrap_attachment_list_t,

@@ -159,12 +159,11 @@ static void cross_process_thread_control(unsigned long domain) {
         || invoke(SYSCALL_CAP_CLOSE, child_process, 0) != 0) child_fail(286);
     child_process = 0;
 }
-void thread_lifecycle_main(const zero_experimental_construction_production_bootstrap_t *b,
+void thread_lifecycle_main(const void *b,
                            unsigned long size) {
-    if (!b || size != sizeof(*b) || b->size != sizeof(*b)
-        || b->magic != ZERO_EXPERIMENTAL_CONSTRUCTION_PRODUCTION_BOOTSTRAP_MAGIC
-        || b->version != ZERO_EXPERIMENTAL_CONSTRUCTION_ABI_EPOCH
-        || !b->process_self || !b->root_resource_domain) finish(96);
+    zero_experimental_construction_bootstrap_facts_t facts;
+    if (zero_experimental_construction_bootstrap_open(b, size, &facts, NULL) != 0)
+        finish(96);
     /* 此地址不在fixture的用户映射中；只检查descriptor输入拒绝，不充当copyout fixup probe。 */
     long pointer_error = -SYSCALL_EFAULT;
 #ifdef ZERO_THREAD_POINTER_BAD_EXPECTATION
@@ -174,7 +173,7 @@ void thread_lifecycle_main(const zero_experimental_construction_production_boots
                0x500000, 0) != pointer_error) finish(213);
     zero_experimental_construction_thread_create_request_t request = {
         .size = sizeof(request), .version = ZERO_EXPERIMENTAL_CONSTRUCTION_ABI_EPOCH,
-        .process = b->process_self, .instruction_pointer = (unsigned long)lifecycle_worker_entry,
+        .process = facts.process_self, .instruction_pointer = (unsigned long)lifecycle_worker_entry,
         .stack_base = (unsigned long)worker_stack, .stack_size = sizeof(worker_stack),
         .stack_pointer = (unsigned long)worker_stack + sizeof(worker_stack) - 16,
         .initial_argument0 = (unsigned long)&ran,
@@ -235,6 +234,6 @@ void thread_lifecycle_main(const zero_experimental_construction_production_boots
         yield_before(deadline);
     }
     if (invoke(SYSCALL_CAP_CLOSE, thread, 0) != 0) finish(154);
-    cross_process_thread_control(b->root_resource_domain);
+    cross_process_thread_control(facts.root_resource_domain);
     finish(0);
 }

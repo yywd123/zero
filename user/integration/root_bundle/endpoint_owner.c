@@ -61,14 +61,13 @@ void owner_worker(unsigned long endpoint, unsigned long unused) {
     invoke(SYSCALL_THREAD_EXIT, 0, 0);
     __builtin_trap();
 }
-void endpoint_owner_main(const zero_experimental_construction_production_bootstrap_t *b, unsigned long size) {
-    if (!b || size != sizeof(*b) || b->size != sizeof(*b)
-        || b->magic != ZERO_EXPERIMENTAL_CONSTRUCTION_PRODUCTION_BOOTSTRAP_MAGIC
-        || b->version != ZERO_EXPERIMENTAL_CONSTRUCTION_ABI_EPOCH
-        || !b->process_self || !b->root_resource_domain) finish(96);
+void endpoint_owner_main(const void *b, unsigned long size) {
+    zero_experimental_construction_bootstrap_facts_t facts;
+    if (zero_experimental_construction_bootstrap_open(b, size, &facts, NULL) != 0)
+        finish(96);
     zero_experimental_construction_process_create_descriptor_t process = {
         .size = sizeof(process), .version = ZERO_EXPERIMENTAL_CONSTRUCTION_ABI_EPOCH,
-        .resource_domain = b->root_resource_domain,
+        .resource_domain = facts.root_resource_domain,
         .rights =
 #ifdef ZERO_ENDPOINT_OWNER_LAST_THREAD
             ZERO_EXPERIMENTAL_CONSTRUCTION_PROCESS_RIGHT_CREATE_THREAD
@@ -114,14 +113,14 @@ void endpoint_owner_main(const zero_experimental_construction_production_bootstr
         .queue_depth = 1, .maximum_inline_bytes = 8, .maximum_queued_inline_bytes = 8,
         .rights = ZERO_EXPERIMENTAL_ENDPOINT_RIGHT_RECEIVE
             | ZERO_EXPERIMENTAL_ENDPOINT_RIGHT_INSPECT | CAP_RIGHT_CLOSE,
-        .resource_domain = b->root_resource_domain, .lifetime_owner_process = owner,
+        .resource_domain = facts.root_resource_domain, .lifetime_owner_process = owner,
     };
     long endpoint = invoke(ZERO_EXPERIMENTAL_ENDPOINT_SYSCALL_CREATE, (unsigned long)&create, 0);
     if (endpoint < 0) finish(128);
     __atomic_store_n(&worker_result, -SYSCALL_EAGAIN, __ATOMIC_RELAXED);
     zero_experimental_construction_thread_create_request_t request = {
         .size = sizeof(request), .version = ZERO_EXPERIMENTAL_CONSTRUCTION_ABI_EPOCH,
-        .process = b->process_self, .instruction_pointer = (unsigned long)owner_worker_entry,
+        .process = facts.process_self, .instruction_pointer = (unsigned long)owner_worker_entry,
         .stack_base = (unsigned long)worker_stack, .stack_size = sizeof(worker_stack),
         .stack_pointer = (unsigned long)worker_stack + sizeof(worker_stack) - 16,
         .rights = ZERO_EXPERIMENTAL_CONSTRUCTION_THREAD_RIGHT_START

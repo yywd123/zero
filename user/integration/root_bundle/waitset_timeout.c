@@ -17,18 +17,17 @@ static __attribute__((noreturn)) void finish(unsigned long status) {
     invoke(SYSCALL_PROCESS_EXIT, status, 0);
     __builtin_trap();
 }
-void waitset_timeout_main(const zero_experimental_construction_production_bootstrap_t *b,
+void waitset_timeout_main(const void *b,
                           unsigned long size) {
-    if (!b || size != sizeof(*b) || b->size != sizeof(*b)
-        || b->magic != ZERO_EXPERIMENTAL_CONSTRUCTION_PRODUCTION_BOOTSTRAP_MAGIC
-        || b->version != ZERO_EXPERIMENTAL_CONSTRUCTION_ABI_EPOCH
-        || !b->root_resource_domain) finish(96);
+    zero_experimental_construction_bootstrap_facts_t facts;
+    if (zero_experimental_construction_bootstrap_open(b, size, &facts, NULL) != 0)
+        finish(96);
     entered = 1;
     zero_experimental_endpoint_create_descriptor_t endpoint = {
         .size = sizeof(endpoint), .version = ZERO_EXPERIMENTAL_ENDPOINT_ABI_EPOCH,
         .queue_depth = 1, .maximum_inline_bytes = 1, .maximum_queued_inline_bytes = 1,
         .rights = ZERO_EXPERIMENTAL_ENDPOINT_RIGHT_RECEIVE | CAP_RIGHT_CLOSE,
-        .resource_domain = b->root_resource_domain,
+        .resource_domain = facts.root_resource_domain,
     };
     long source = invoke(ZERO_EXPERIMENTAL_ENDPOINT_SYSCALL_CREATE, (unsigned long)&endpoint, 0);
     if (source < 0) finish(97);
@@ -36,7 +35,7 @@ void waitset_timeout_main(const zero_experimental_construction_production_bootst
         .size = sizeof(create), .version = ZERO_EXPERIMENTAL_WAIT_ABI_EPOCH, .capacity = 1,
         .rights = ZERO_EXPERIMENTAL_WAIT_WAITSET_RIGHT_CONTROL
             | ZERO_EXPERIMENTAL_WAIT_WAITSET_RIGHT_WAIT | CAP_RIGHT_CLOSE,
-        .resource_domain = b->root_resource_domain,
+        .resource_domain = facts.root_resource_domain,
     };
     long waitset = invoke(ZERO_EXPERIMENTAL_WAIT_SYSCALL_WAITSET_CREATE, (unsigned long)&create, 0);
     if (waitset < 0) finish(108);

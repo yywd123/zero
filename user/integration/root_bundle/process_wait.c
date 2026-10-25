@@ -20,18 +20,15 @@ static __attribute__((noreturn)) void finish(unsigned long status) {
     __builtin_trap();
 }
 
-void process_wait_main(const zero_experimental_construction_production_bootstrap_t *b,
+void process_wait_main(const void *b,
                        unsigned long size) {
-    if (!b || size != sizeof(*b) || b->size != sizeof(*b)
-        || b->magic != ZERO_EXPERIMENTAL_CONSTRUCTION_PRODUCTION_BOOTSTRAP_MAGIC
-        || b->version != ZERO_EXPERIMENTAL_CONSTRUCTION_ABI_EPOCH
-        || b->flags || b->reserved0 || b->reserved_authority0
-        || !b->process_self || !b->thread_self || !b->root_resource_domain)
+    zero_experimental_construction_bootstrap_facts_t facts;
+    if (zero_experimental_construction_bootstrap_open(b, size, &facts, NULL) != 0)
         finish(96);
     entered = 1;
     zero_experimental_construction_process_create_descriptor_t create = {
         .size = sizeof(create), .version = ZERO_EXPERIMENTAL_CONSTRUCTION_ABI_EPOCH,
-        .resource_domain = b->root_resource_domain,
+        .resource_domain = facts.root_resource_domain,
         .rights = ZERO_EXPERIMENTAL_CONSTRUCTION_PROCESS_RIGHT_TERMINATE
             | ZERO_EXPERIMENTAL_CONSTRUCTION_PROCESS_RIGHT_WAIT | CAP_RIGHT_CLOSE,
         .audit_cookie = 0x5754494154,

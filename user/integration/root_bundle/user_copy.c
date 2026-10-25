@@ -21,11 +21,11 @@ static __attribute__((noreturn)) void finish(unsigned long status) {
     invoke(SYSCALL_PROCESS_EXIT, status, 0, 0, 0, 0);
     __builtin_trap();
 }
-void user_copy_main(const zero_experimental_construction_production_bootstrap_t *b,
+void user_copy_main(const void *b,
                     unsigned long size) {
-    if (!b || size != sizeof(*b) || b->size != sizeof(*b)
-        || b->magic != ZERO_EXPERIMENTAL_CONSTRUCTION_PRODUCTION_BOOTSTRAP_MAGIC
-        || b->version != ZERO_EXPERIMENTAL_CONSTRUCTION_ABI_EPOCH) finish(96);
+    zero_experimental_construction_bootstrap_facts_t facts;
+    if (zero_experimental_construction_bootstrap_open(b, size, &facts, NULL) != 0)
+        finish(96);
     long catalog = invoke(ZERO_EXPERIMENTAL_DEVICE_SYSCALL_CATALOG_OPEN, 0, 0, 0, 0, 0);
     if (catalog < 0) finish(268);
     long scan = invoke(ZERO_EXPERIMENTAL_DEVICE_SYSCALL_CATALOG_SCAN, catalog, 0, 0, 0, 0);

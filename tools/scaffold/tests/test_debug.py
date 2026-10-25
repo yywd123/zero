@@ -195,7 +195,7 @@ class DebugRunSpecTests(unittest.TestCase):
 
     def test_cross_process_thread_control_has_public_consumer(self) -> None:
         fixture = (common.REPO_ROOT / "user/integration/root_bundle/thread_lifecycle.c").read_text()
-        self.assertIn("cross_process_thread_control(b->root_resource_domain);", fixture)
+        self.assertIn("cross_process_thread_control(facts.root_resource_domain);", fixture)
         self.assertIn(".process = child_process", fixture)
         self.assertIn(".initial_argument1 = CHILD_STACK", fixture)
         self.assertIn("ZERO_EXPERIMENTAL_WAIT_SYSCALL_PROCESS_WAIT", fixture)

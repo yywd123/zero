@@ -73,14 +73,14 @@ static void check_payload(const receive_packet_t *packet) {
     if (packet->descriptor.inline_length != 4 || packet->bytes[0] != 'w'
         || packet->bytes[1] != 'a' || packet->bytes[2] != 'k' || packet->bytes[3] != 'e') finish(122);
 }
-static void run(const zero_experimental_construction_production_bootstrap_t *b, unsigned long mode) {
+static void run(const zero_experimental_construction_bootstrap_facts_t *facts, unsigned long mode) {
     int sender = mode == WAKE_SEND;
     zero_experimental_endpoint_create_descriptor_t create = {
         .size = sizeof(create), .version = ZERO_EXPERIMENTAL_ENDPOINT_ABI_EPOCH,
         .queue_depth = 1, .maximum_inline_bytes = 8, .maximum_queued_inline_bytes = 8,
         .rights = ZERO_EXPERIMENTAL_ENDPOINT_RIGHT_SEND | ZERO_EXPERIMENTAL_ENDPOINT_RIGHT_RECEIVE
             | ZERO_EXPERIMENTAL_ENDPOINT_RIGHT_INSPECT | ZERO_EXPERIMENTAL_ENDPOINT_RIGHT_SHUTDOWN | CAP_RIGHT_CLOSE,
-        .resource_domain = b->root_resource_domain,
+        .resource_domain = facts->root_resource_domain,
     };
     long endpoint = invoke(ZERO_EXPERIMENTAL_ENDPOINT_SYSCALL_CREATE, (unsigned long)&create, 0);
     if (endpoint < 0) finish(120);
@@ -101,7 +101,7 @@ static void run(const zero_experimental_construction_production_bootstrap_t *b, 
     __atomic_store_n(&worker_result[mode], -SYSCALL_EAGAIN, __ATOMIC_RELAXED);
     zero_experimental_construction_thread_create_request_t request = {
         .size = sizeof(request), .version = ZERO_EXPERIMENTAL_CONSTRUCTION_ABI_EPOCH,
-        .process = b->process_self, .instruction_pointer = (unsigned long)wake_worker_entry,
+        .process = facts->process_self, .instruction_pointer = (unsigned long)wake_worker_entry,
         .stack_base = (unsigned long)worker_stacks[mode], .stack_size = sizeof(worker_stacks[mode]),
         .stack_pointer = (unsigned long)worker_stacks[mode] + sizeof(worker_stacks[mode]) - 16,
         .rights = ZERO_EXPERIMENTAL_CONSTRUCTION_THREAD_RIGHT_START
@@ -176,15 +176,14 @@ static void run(const zero_experimental_construction_production_bootstrap_t *b, 
     if (invoke(SYSCALL_CAP_CLOSE, thread, 0) != 0 || invoke(SYSCALL_CAP_CLOSE, endpoint, 0) != 0) finish(124);
     if (mode == WAKE_CANCEL && invoke(SYSCALL_CAP_CLOSE, token, 0) != 0) finish(124);
 }
-void endpoint_wake_main(const zero_experimental_construction_production_bootstrap_t *b, unsigned long size) {
-    if (!b || size != sizeof(*b) || b->size != sizeof(*b)
-        || b->magic != ZERO_EXPERIMENTAL_CONSTRUCTION_PRODUCTION_BOOTSTRAP_MAGIC
-        || b->version != ZERO_EXPERIMENTAL_CONSTRUCTION_ABI_EPOCH
-        || !b->process_self || !b->root_resource_domain) finish(96);
+void endpoint_wake_main(const void *b, unsigned long size) {
+    zero_experimental_construction_bootstrap_facts_t facts;
+    if (zero_experimental_construction_bootstrap_open(b, size, &facts, NULL) != 0)
+        finish(96);
     /* 每个worker使用独立栈；EXITED快照不作为可以复用旧栈的证明。 */
-    run(b, WAKE_RECEIVE);
-    run(b, WAKE_SEND);
-    run(b, WAKE_CANCEL);
-    run(b, WAKE_SHUTDOWN);
+    run(&facts, WAKE_RECEIVE);
+    run(&facts, WAKE_SEND);
+    run(&facts, WAKE_CANCEL);
+    run(&facts, WAKE_SHUTDOWN);
     finish(0);
 }

@@ -252,36 +252,6 @@ static __attribute__((noreturn)) void fail(uint64_t status) {
 	process_exit(status);
 }
 
-static bool bootstrap_valid(
-		const zero_experimental_construction_production_bootstrap_t *block,
-		size_t size) {
-	if(!block || ((uintptr_t)block & 7)
-			|| size
-				!= ZERO_EXPERIMENTAL_CONSTRUCTION_PRODUCTION_BOOTSTRAP_SIZE)
-		return false;
-	if(block->magic != ZERO_EXPERIMENTAL_CONSTRUCTION_PRODUCTION_BOOTSTRAP_MAGIC
-			|| block->version != ZERO_EXPERIMENTAL_CONSTRUCTION_ABI_EPOCH
-			|| block->flags != 0
-			|| block->size
-				!= ZERO_EXPERIMENTAL_CONSTRUCTION_PRODUCTION_BOOTSTRAP_SIZE
-			|| block->reserved0 != 0 || block->process_self == 0
-			|| block->thread_self == 0 || block->root_resource_domain == 0
-			|| block->reserved_authority0 != 0
-			|| block->page_size != ZERO_PAGE_SIZE
-			|| block->user_vaddr_min != ZERO_USER_VADDR_MIN
-			|| block->user_vaddr_max != ZERO_USER_VADDR_MAX
-			|| block->audit_cookie != BOOTSTRAP_AUDIT_COOKIE)
-		return false;
-	if((block->bundle_address == 0) != (block->bundle_bytes == 0)
-			|| (block->bundle_address && ((block->bundle_address & (ZERO_PAGE_SIZE - 1))
-				|| block->bundle_address < ZERO_USER_VADDR_MIN
-				|| block->bundle_address >= ZERO_USER_VADDR_MAX
-				|| block->bundle_bytes > ZERO_USER_VADDR_MAX - block->bundle_address)))
-		return false;
-	for(size_t i = 0; i < 4; i++) if(block->reserved1[i] != 0) return false;
-	return true;
-}
-
 static uint64_t monotonic_now(void *opaque) {
 	production_state_t *state = opaque;
 	int64_t now = zero_syscall6(SYSCALL_CLOCK_MONOTONIC, 0, 0, 0, 0, 0, 0);
@@ -2154,9 +2124,14 @@ static void production_experimental_com2_supervised(production_state_t *state) {
 #endif
 
 __attribute__((noreturn)) void init_main(
-		const zero_experimental_construction_production_bootstrap_t *block,
-		size_t size) {
-	if(!bootstrap_valid(block, size)) fail(1);
+		const void *block, size_t size) {
+	zero_experimental_construction_bootstrap_facts_t facts;
+	if(zero_experimental_construction_bootstrap_open(block, size, &facts, NULL)
+			!= 0 || facts.audit_cookie != BOOTSTRAP_AUDIT_COOKIE
+			|| facts.page_size != ZERO_PAGE_SIZE
+			|| facts.user_vaddr_min != ZERO_USER_VADDR_MIN
+			|| facts.user_vaddr_max != ZERO_USER_VADDR_MAX)
+		fail(1);
 	uint64_t arena_size = PRODUCTION_REGISTRY_ARENA_PAGES * ZERO_PAGE_SIZE;
 	int64_t arena = zero_memory_create(arena_size,
 		CAP_RIGHT_MEMORY_MAP | CAP_RIGHT_CLOSE, 0);
@@ -2165,13 +2140,13 @@ __attribute__((noreturn)) void init_main(
 	if(zero_cap_close((uint64_t)arena) != 0) fail(3);
 	production_state_t *state = (void *)PRODUCTION_REGISTRY_ARENA_VADDR;
 	memset(state, 0, sizeof(*state));
-	state->root_resource_domain = block->root_resource_domain;
-	state->boot_timestamp_ns = block->boot_timestamp_ns;
+	state->root_resource_domain = facts.root_resource_domain;
+	state->boot_timestamp_ns = facts.boot_timestamp_ns;
 	state->next_client_identity = 0x2000;
 	state->next_descriptor_token = 0x9000;
 	state->actor_loop = zero_experimental_registry_actor_loop;
-	zero_experimental_registry_actor_init(&state->actor, block->boot_generation,
-		block->root_resource_domain);
+	zero_experimental_registry_actor_init(&state->actor, facts.boot_generation,
+		facts.root_resource_domain);
 	build_child_image(state);
 	zero_experimental_supervisor_backend_init(&state->supervisor_backend, NULL,
 		NULL);

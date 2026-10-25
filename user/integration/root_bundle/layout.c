@@ -38,28 +38,25 @@ static __attribute__((noreturn)) void finish(unsigned long status) {
     __builtin_trap();
 }
 
-void layout_main(const zero_experimental_construction_production_bootstrap_t *b,
+void layout_main(const void *b,
                  unsigned long size) {
     /* 外部 fixture 固定的预期地址，不是 Kernel 布局事实；先比较再解引用。 */
     if ((unsigned long)b != 0x1a00000) finish(9);
-    if (!b || size != sizeof(*b) || b->size != sizeof(*b)
-        || b->magic != ZERO_EXPERIMENTAL_CONSTRUCTION_PRODUCTION_BOOTSTRAP_MAGIC
-        || b->version != ZERO_EXPERIMENTAL_CONSTRUCTION_ABI_EPOCH
-        || b->flags || b->reserved0 || b->reserved_authority0
-        || !b->process_self || !b->thread_self || !b->root_resource_domain
-        || b->page_size != ZERO_PAGE_SIZE
-        || b->user_vaddr_min != ZERO_USER_VADDR_MIN
-        || b->user_vaddr_max != ZERO_USER_VADDR_MAX
-        || b->bundle_address != 0x2000000 || b->bundle_bytes < 160
-        || b->bundle_bytes > 512 * 1024) finish(1);
-    for (unsigned i = 0; i < 4; ++i) if (b->reserved1[i]) finish(2);
-    const volatile unsigned char *bundle = (const void *)b->bundle_address;
+    zero_experimental_construction_bootstrap_facts_t facts;
+    if (zero_experimental_construction_bootstrap_open(b, size, &facts, NULL) != 0)
+        finish(1);
+    if (facts.page_size != ZERO_PAGE_SIZE
+        || facts.user_vaddr_min != ZERO_USER_VADDR_MIN
+        || facts.user_vaddr_max != ZERO_USER_VADDR_MAX
+        || facts.bundle_address != 0x2000000 || facts.bundle_bytes < 160
+        || facts.bundle_bytes > 512 * 1024) finish(1);
+    const volatile unsigned char *bundle = (const void *)facts.bundle_address;
     /* fixture wire 属于外部 producer，不 include Kernel 私有索引头。 */
     const char magic[] = "ZEROBOOTINDEXEXP";
     for (unsigned i = 0; i < 16; ++i) if (bundle[i] != magic[i]) finish(3);
     unsigned long actual = 0;
     for (unsigned i = 0; i < 8; ++i) actual |= (unsigned long)bundle[24+i] << (i*8);
-    if (actual != b->bundle_bytes) finish(4);
+    if (actual != facts.bundle_bytes) finish(4);
 #ifdef ZERO_ROOT_TAIL_BYTES
     /* 外部producer紧排root段后追加opaque字节；只在这个init fixture内解释位置和内容。 */
     unsigned long segments = 0, index_bytes = 0;
@@ -108,7 +105,7 @@ void layout_main(const zero_experimental_construction_production_bootstrap_t *b,
     storage[0] = 0x42;
     if (storage[0] != 0x42) finish(7);
 #ifdef ZERO_ROOT_TAIL_LAUNCH
-    tail_launch(b->root_resource_domain, bundle + tail_offset, actual - tail_offset);
+    tail_launch(facts.root_resource_domain, bundle + tail_offset, actual - tail_offset);
 #endif
 #ifdef ZERO_ROOT_LAYOUT_BAD_EXPECTATION
     /* 反向证人只改变 guest 断言；不改变 Kernel/terminal 或合法输入结构。 */
@@ -117,7 +114,7 @@ void layout_main(const zero_experimental_construction_production_bootstrap_t *b,
 #if defined(ZERO_ROOT_MAIN_BARE_EXIT) || defined(ZERO_ROOT_NONMAIN_PROCESS_EXIT)
     zero_experimental_construction_thread_create_request_t request = {
         .size = sizeof(request), .version = ZERO_EXPERIMENTAL_CONSTRUCTION_ABI_EPOCH,
-        .process = b->process_self, .instruction_pointer = (unsigned long)other_main,
+        .process = facts.process_self, .instruction_pointer = (unsigned long)other_main,
         .stack_base = (unsigned long)other_stack, .stack_size = sizeof(other_stack),
         .stack_pointer = (unsigned long)other_stack + sizeof(other_stack) - 16,
         .rights = ZERO_EXPERIMENTAL_CONSTRUCTION_THREAD_RIGHT_START

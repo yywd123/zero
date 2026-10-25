@@ -39,6 +39,22 @@ static bool fwtb_valid(const boot_attachment_fwtb_t *fwtb,
 			<= ZERO_EXPERIMENTAL_CONSTRUCTION_BOOTSTRAP_MAX_FIRMWARE_TABLE_BYTES;
 }
 
+size_t boot_attachment_size(bool with_fwtb) {
+	size_t count = with_fwtb ? 2 : 1;
+	size_t header_end = sizeof(
+		zero_experimental_construction_bootstrap_attachment_list_t)
+		+ count * sizeof(
+			zero_experimental_construction_bootstrap_attachment_t);
+	size_t base_offset = align8(header_end);
+	size_t base_length = sizeof(
+		zero_experimental_construction_bootstrap_base_payload_t);
+	if(!with_fwtb)
+		return base_offset + base_length;
+	size_t fwtb_offset = align8(base_offset + base_length);
+	return fwtb_offset + sizeof(
+		zero_experimental_construction_bootstrap_firmware_tables_payload_t);
+}
+
 int boot_attachment_build(const boot_attachment_base_t *base,
 		const boot_attachment_fwtb_t *fwtb, void *buffer, size_t capacity,
 		size_t *out_size) {
@@ -58,7 +74,7 @@ int boot_attachment_build(const boot_attachment_base_t *base,
 	size_t fwtb_length = fwtb ? sizeof(
 		zero_experimental_construction_bootstrap_firmware_tables_payload_t)
 		: 0;
-	size_t total = fwtb ? fwtb_offset + fwtb_length : base_offset + base_length;
+	size_t total = boot_attachment_size(fwtb != NULL);
 	if(total > ZERO_EXPERIMENTAL_CONSTRUCTION_BOOTSTRAP_MAX_BYTES
 			|| capacity < total)
 		return -ENOSPC;

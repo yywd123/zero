@@ -1,6 +1,6 @@
-# Experimental Construction ABI epoch 1
+# Experimental Construction ABI epoch 2
 
-状态：`IMPLEMENTED EXPERIMENTAL EPOCH 1`
+状态：`IMPLEMENTED EXPERIMENTAL EPOCH 2`
 
 事实源是`include/zero/experimental/construction.h`、`construction_syscall.h`和`src/kernel/syscall/syscall.c`。
 本接口未promotion；历史Phase 4 V1编号和layout只存在于checkpoint。低端段不再分配给任何入口（迁移见
@@ -26,8 +26,8 @@ Kobject types are process 2, thread 3 and resource domain 7. Construction does n
 
 ## Descriptor Framing
 
-All descriptors are 8-byte aligned fixed-width little-endian C layouts. `size` must be at least the epoch 1 size and no
-larger than `SYSCALL_DESCRIPTOR_MAX_SIZE`; `version == 1`; flags and reserved fields are zero. Wrong epoch returns
+All descriptors are 8-byte aligned fixed-width little-endian C layouts. `size` must be at least the epoch 2 size and no
+larger than `SYSCALL_DESCRIPTOR_MAX_SIZE`; `version == 2`; flags and reserved fields are zero. Wrong epoch returns
 `-EABIEPOCH`, malformed framing returns`-EINVAL`, oversized descriptors return`-E2BIG`, and user-copy failure
 returns`-EFAULT`.
 
@@ -37,15 +37,17 @@ returns`-EFAULT`.
 | process inspect | 64 | state 16, process identity 24, audit 32 |
 | thread create | 96 | process 16, RIP 24, RSP 32, stack base/size 40/48, rights 56, args 72/80, FS 88 |
 | resource-domain create | 136 | parent 16, quotas 24..96, rights 104, audit 120 |
-| production bootstrap | 144 | process self 16, thread self 24, root domain 32, audit 88, bundle address 96, actual bundle bytes 104 |
+| production bootstrap | 24 + entries | attachment_list header 24, entry 16, BASE payload 112, FWTB payload 56; CRC32 |
 
 ## Production bootstrap identity
 
-当前唯一experimental布局是`magic=0x5a424e44`、`size=144`，非顺序版本换代。
-`bundle_address`（offset 96）与`bundle_bytes`（offset 104）同时非零，表示完整R/NX sealed bundle用户映射
-及provider实际交付长度（不含页尾padding）；root段仍是独立copy。仅尚未迁移的generic embedded lane同时填0，
-不是双布局分派或外置启动fallback。`reserved1[4]`从offset 112开始，必须全零。
-启动参数仍为argument0=bootstrap地址、argument1=144。旧magic与128-byte parser删除，所有消费者同步重建。
+当前唯一experimental布局是 attachment_list：header 24 bytes（magic `'ZALT'`=`0x5a414c54`、version 1、
+entry_count<=8、crc32），entry 16 bytes（4CC key、offset、length），payload 公共前缀 8 bytes。
+`BASE` payload 112 bytes：process self 8、thread self 16、root domain 24、boot timestamp 32、
+boot generation 40、page size 48、vaddr min/max 56/64、audit 72、bundle address 80、bundle bytes 88。
+`FWTB` payload 56 bytes：address 8、bytes 16、generation 24、table count 32、flags 36。
+启动参数为argument0=list地址、argument1=list逻辑字节数（BASE-only 152）。旧144-byte布局与parser删除，
+所有消费者同步重建。CRC32覆盖header（crc字段置0）+entries+内联payloads，只作完整性，不是认证或authority。
 本迁移不改变initial capability rights、DEV-005 DEBUG_WRITE、VT-d或终止报告。
 
 ## Rights

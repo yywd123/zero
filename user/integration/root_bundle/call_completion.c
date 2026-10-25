@@ -42,18 +42,17 @@ static __attribute__((noreturn)) void finish(unsigned long status) {
     invoke(SYSCALL_PROCESS_EXIT, status, 0);
     __builtin_trap();
 }
-void call_completion_main(const zero_experimental_construction_production_bootstrap_t *b,
+void call_completion_main(const void *b,
                           unsigned long size) {
-    if (!b || size != sizeof(*b) || b->size != sizeof(*b)
-        || b->magic != ZERO_EXPERIMENTAL_CONSTRUCTION_PRODUCTION_BOOTSTRAP_MAGIC
-        || b->version != ZERO_EXPERIMENTAL_CONSTRUCTION_ABI_EPOCH
-        || !b->root_resource_domain) finish(96);
+    zero_experimental_construction_bootstrap_facts_t facts;
+    if (zero_experimental_construction_bootstrap_open(b, size, &facts, NULL) != 0)
+        finish(96);
     zero_experimental_endpoint_create_descriptor_t endpoint = {
         .size = sizeof(endpoint), .version = ZERO_EXPERIMENTAL_ENDPOINT_ABI_EPOCH,
         .queue_depth = 2, .maximum_inline_bytes = 8, .maximum_queued_inline_bytes = 16,
         .rights = ZERO_EXPERIMENTAL_ENDPOINT_RIGHT_CALL_SUBMIT
             | ZERO_EXPERIMENTAL_ENDPOINT_RIGHT_CALL_RECEIVE | CAP_RIGHT_CLOSE,
-        .resource_domain = b->root_resource_domain,
+        .resource_domain = facts.root_resource_domain,
     };
     long source = invoke(ZERO_EXPERIMENTAL_ENDPOINT_SYSCALL_CREATE, (unsigned long)&endpoint, 0);
     if (source < 0) finish(97);

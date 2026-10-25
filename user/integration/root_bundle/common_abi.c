@@ -63,12 +63,11 @@ static zero_experimental_construction_process_inspect_descriptor_t descriptor(vo
 static long inspect(unsigned long handle, const void *d) {
     return invoke(ZERO_EXPERIMENTAL_CONSTRUCTION_SYSCALL_PROCESS_INSPECT, handle, (unsigned long)d, 0);
 }
-void common_abi_main(const zero_experimental_construction_production_bootstrap_t *b,
+void common_abi_main(const void *b,
                      unsigned long size) {
-    if (!b || size != sizeof(*b) || b->size != sizeof(*b)
-        || b->magic != ZERO_EXPERIMENTAL_CONSTRUCTION_PRODUCTION_BOOTSTRAP_MAGIC
-        || b->version != ZERO_EXPERIMENTAL_CONSTRUCTION_ABI_EPOCH
-        || !b->process_self || !b->root_resource_domain) finish(96);
+    zero_experimental_construction_bootstrap_facts_t facts;
+    if (zero_experimental_construction_bootstrap_open(b, size, &facts, NULL) != 0)
+        finish(96);
     entered = 1;
     if (common_registers_ok(22, -SYSCALL_ENOSYS) != 0
         || common_registers_ok(SYSCALL_THREAD_YIELD, 0) != 0) finish(263);
@@ -77,29 +76,29 @@ void common_abi_main(const zero_experimental_construction_production_bootstrap_t
     /* 这些编号只代表当前未分配集合，重新分配时同步迁移测试。 */
     static const unsigned long unallocated[] = {9, 10, 22, 0x7fffffff};
     for (unsigned long i = 0; i < sizeof(unallocated) / sizeof(unallocated[0]); ++i)
-        if (unallocated_result_bad(invoke(unallocated[i], b->process_self, 0, 0))) finish(279);
+        if (unallocated_result_bad(invoke(unallocated[i], facts.process_self, 0, 0))) finish(279);
     zero_experimental_construction_process_inspect_descriptor_t d = descriptor();
-    if (inspect(b->process_self, &d) != 0
+    if (inspect(facts.process_self, &d) != 0
         || d.state != ZERO_EXPERIMENTAL_CONSTRUCTION_PROCESS_STATE_ACTIVE
         || !d.process_identity) finish(98);
     unsigned long identity = d.process_identity;
-    if (inspect(b->process_self, &readonly_descriptor) != -SYSCALL_EFAULT) finish(98);
+    if (inspect(facts.process_self, &readonly_descriptor) != -SYSCALL_EFAULT) finish(98);
     d = descriptor();
-    if (inspect(b->process_self, &d) != 0 || d.process_identity != identity) finish(98);
-    if (inspect(b->process_self, (const unsigned char *)&d + 1) != -SYSCALL_EINVAL) finish(98);
+    if (inspect(facts.process_self, &d) != 0 || d.process_identity != identity) finish(98);
+    if (inspect(facts.process_self, (const unsigned char *)&d + 1) != -SYSCALL_EINVAL) finish(98);
     d = descriptor();
     d.version = ZERO_EXPERIMENTAL_CONSTRUCTION_ABI_EPOCH + 1;
-    if (inspect(b->process_self, &d) != -SYSCALL_EABIEPOCH) finish(98);
+    if (inspect(facts.process_self, &d) != -SYSCALL_EABIEPOCH) finish(98);
     d = descriptor();
     d.reserved2[0] = 1;
-    if (inspect(b->process_self, &d) != -SYSCALL_EINVAL) finish(98);
-    long limited = invoke(SYSCALL_CAP_DUPLICATE, b->process_self, CAP_RIGHT_CLOSE, 0);
+    if (inspect(facts.process_self, &d) != -SYSCALL_EINVAL) finish(98);
+    long limited = invoke(SYSCALL_CAP_DUPLICATE, facts.process_self, CAP_RIGHT_CLOSE, 0);
     if (limited < 0) finish(97);
     d = descriptor();
     if (inspect(limited, &d) != -SYSCALL_EPERM) finish(98);
     zero_experimental_construction_process_create_descriptor_t create = {
         .size = sizeof(create), .version = ZERO_EXPERIMENTAL_CONSTRUCTION_ABI_EPOCH,
-        .resource_domain = b->root_resource_domain,
+        .resource_domain = facts.root_resource_domain,
         .rights = ZERO_EXPERIMENTAL_CONSTRUCTION_PROCESS_RIGHT_INSPECT | CAP_RIGHT_CLOSE,
         .audit_cookie = UINT64_C(0x434f4d4d4f4e4142),
         .abi_identity = ZERO_EXPERIMENTAL_CONSTRUCTION_ABI_IDENTITY_ZERO_NATIVE,

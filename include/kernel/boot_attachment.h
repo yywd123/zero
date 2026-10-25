@@ -39,3 +39,6 @@ typedef struct boot_attachment_fwtb {
 int boot_attachment_build(const boot_attachment_base_t *base,
 		const boot_attachment_fwtb_t *fwtb, void *buffer, size_t capacity,
 		size_t *out_size);
+
+/* list 的逻辑字节数；与 build 的布局计算保持同一来源。 */
+size_t boot_attachment_size(bool with_fwtb);

@@ -259,8 +259,8 @@ production符号检查见 `output/r5b-transaction-evidence/review-*`。本轮不
 
 受限production `VTD_DENY_ALL_ACTIVATION=1`、非integration分支消费同一个verified plan；无隔离的非integration分支在bootstrap入口fail closed，不再有embedded分支。`root_bundle_take_launch_source()`以typed一次性move交付唯一creator引用，清空原owner且禁止重导入。
 段构造调用真实create/commit，经sealed source逐页read复制file bytes，commit零填充保留BSS/tail；RX执行既有seal，
-其余段保持R或RW/NX。stack为RW/NX，bootstrap与完整source为R/NX。bootstrap唯一experimental布局为
-`magic=0x5a424e44,size=144,bundle_address@96,bundle_bytes@104`；公共契约及init/playground消费者同步迁移。
+其余段保持R或RW/NX。stack为RW/NX，bootstrap与完整source为R/NX。bootstrap唯一experimental布局为 attachment_list（magic `0x5a414c54`、header 24、entry 16、BASE 112、FWTB 56、CRC32）；
+`bundle_address`/`bundle_bytes` 在 BASE payload 的 offset 80/88；公共契约及 init/playground/integration 消费者同步迁移。
 映射持有引用后、首次thread_start前释放全部memory object creator；source无公开可重映射capability。
 首次可运行提交点、initial rights、DEBUG_WRITE偏差、VT-d与终止报告均未改变。
 

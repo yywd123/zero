@@ -32,16 +32,14 @@ void context_worker(unsigned long a, unsigned long b) {
     if (after != UINT64_C(0xa5a55a5adeadbeef)) finish(91);
     finish(0);
 }
-void thread_context_main(const zero_experimental_construction_production_bootstrap_t *b,
+void thread_context_main(const void *b,
                          unsigned long size) {
-    if (!b || size != sizeof(*b) || b->size != sizeof(*b)
-        || b->magic != ZERO_EXPERIMENTAL_CONSTRUCTION_PRODUCTION_BOOTSTRAP_MAGIC
-        || b->version != ZERO_EXPERIMENTAL_CONSTRUCTION_ABI_EPOCH
-        || b->flags || b->reserved0 || b->reserved_authority0
-        || !b->process_self) finish(96);
+    zero_experimental_construction_bootstrap_facts_t facts;
+    if (zero_experimental_construction_bootstrap_open(b, size, &facts, NULL) != 0)
+        finish(96);
     zero_experimental_construction_thread_create_request_t request = {
         .size = sizeof(request), .version = ZERO_EXPERIMENTAL_CONSTRUCTION_ABI_EPOCH,
-        .process = b->process_self, .instruction_pointer = (unsigned long)context_worker_entry,
+        .process = facts.process_self, .instruction_pointer = (unsigned long)context_worker_entry,
         .stack_base = (unsigned long)worker_stack, .stack_size = sizeof(worker_stack),
         .stack_pointer = (unsigned long)worker_stack + sizeof(worker_stack) - 16,
         .rights = ZERO_EXPERIMENTAL_CONSTRUCTION_THREAD_RIGHT_START,

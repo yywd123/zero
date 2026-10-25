@@ -132,13 +132,12 @@ static void run(unsigned long domain, int attachment) {
     if (!attachment) close_cap(slice_handle);
     close_cap(memory);
 }
-void endpoint_nonblocking_main(const zero_experimental_construction_production_bootstrap_t *b,
+void endpoint_nonblocking_main(const void *b,
                                unsigned long size) {
-    if (!b || size != sizeof(*b) || b->size != sizeof(*b)
-        || b->magic != ZERO_EXPERIMENTAL_CONSTRUCTION_PRODUCTION_BOOTSTRAP_MAGIC
-        || b->version != ZERO_EXPERIMENTAL_CONSTRUCTION_ABI_EPOCH
-        || !b->root_resource_domain) finish(96);
-    run(b->root_resource_domain, 1);
-    run(b->root_resource_domain, 0);
+    zero_experimental_construction_bootstrap_facts_t facts;
+    if (zero_experimental_construction_bootstrap_open(b, size, &facts, NULL) != 0)
+        finish(96);
+    run(facts.root_resource_domain, 1);
+    run(facts.root_resource_domain, 0);
     finish(0);
 }

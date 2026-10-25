@@ -24,12 +24,10 @@ static __attribute__((noreturn)) void finish(unsigned long status) {
     __builtin_trap();
 }
 
-void futex_abi_main(const zero_experimental_construction_production_bootstrap_t *b,
+void futex_abi_main(const void *b,
                     unsigned long size) {
-    if (!b || size != sizeof(*b) || b->size != sizeof(*b)
-        || b->magic != ZERO_EXPERIMENTAL_CONSTRUCTION_PRODUCTION_BOOTSTRAP_MAGIC
-        || b->version != ZERO_EXPERIMENTAL_CONSTRUCTION_ABI_EPOCH
-        || b->flags || b->reserved0 || b->reserved_authority0)
+    zero_experimental_construction_bootstrap_facts_t facts;
+    if (zero_experimental_construction_bootstrap_open(b, size, &facts, NULL) != 0)
         finish(96);
     entered = 1;
     volatile uint32_t word = 7;

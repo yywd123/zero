@@ -1,6 +1,7 @@
 #include <kernel/production_init.h>
 #include <zero/abi.h>
 #include <zero/experimental/construction.h>
+#include <kernel/boot_attachment.h>
 #include <kernel/capability.h>
 #include <kernel/clocksource.h>
 #include <kernel/process.h>
@@ -106,7 +107,7 @@ static int production_init_launch(root_bundle_launch_source_t *input, const char
 		.instruction_pointer = plan->entry, .stack_pointer = plan->stack_pointer,
 		.stack_base = plan->stack_base, .stack_size = plan->stack_bytes,
 		.initial_argument0 = plan->bootstrap_address,
-		.initial_argument1 = ZERO_EXPERIMENTAL_CONSTRUCTION_PRODUCTION_BOOTSTRAP_SIZE,
+		.initial_argument1 = boot_attachment_size(false),
 		.fs_base = 0,
 	};
 	stage = "thread-create";
@@ -133,20 +134,28 @@ static int production_init_launch(root_bundle_launch_source_t *input, const char
 		|| (ret = capability_install(&process->capabilities, &root_domain->object,
 			ZERO_EXPERIMENTAL_CONSTRUCTION_RESOURCE_DOMAIN_RIGHT_MASK,
 			CAP_ENTRY_DELEGATABLE | CAP_ENTRY_REVOCABLE, &root_handle)) != 0) goto fail;
-	zero_experimental_construction_production_bootstrap_t block = {
-		.magic = ZERO_EXPERIMENTAL_CONSTRUCTION_PRODUCTION_BOOTSTRAP_MAGIC,
-		.version = ZERO_EXPERIMENTAL_CONSTRUCTION_ABI_EPOCH,
-		.size = ZERO_EXPERIMENTAL_CONSTRUCTION_PRODUCTION_BOOTSTRAP_SIZE,
+	uint8_t *bootstrap_page
+		= (uint8_t *)vmem_higher_half_from_page(bootstrap->pages[0]);
+	memset(bootstrap_page, 0, MEM_4K);
+	boot_attachment_base_t bootstrap_base = {
 		.process_self = process_self, .thread_self = thread_self,
-		.root_resource_domain = root_handle, .reserved_authority0 = 0,
+		.root_resource_domain = root_handle,
 		.boot_timestamp_ns = clocksource_ns(), .boot_generation = 1,
 		.page_size = MEM_4K, .user_vaddr_min = USER_VADDR_MIN,
 		.user_vaddr_max = USER_VADDR_MAX, .audit_cookie = ROOT_IMAGE_AUDIT_COOKIE,
 		.bundle_address = plan->bundle_address, .bundle_bytes = plan->bundle_bytes,
 	};
+	size_t bootstrap_bytes = 0;
+	stage = "bootstrap-list";
+	if(boot_attachment_build(&bootstrap_base, NULL, bootstrap_page, MEM_4K,
+			&bootstrap_bytes) != 0
+			|| bootstrap_bytes != boot_attachment_size(false)) {
+		ret = -EIO;
+		goto fail;
+	}
 	if(ZERO_PRODUCTION_SMOKE_INJECT_MASK & PRODUCTION_SMOKE_INJECT_INVALID_BOOTSTRAP)
-		block.magic ^= 1;
-	memcpy((void *)vmem_higher_half_from_page(bootstrap->pages[0]), &block, sizeof(block));
+		((zero_experimental_construction_bootstrap_attachment_list_t *)
+			bootstrap_page)->magic ^= 1;
 	stage = "bootstrap-ro-nx";
 	ret = memory_object_seal_range(bootstrap, 0, MEM_4K, MEMORY_SEAL_NO_WRITE);
 	if(ret == 0) ret = memory_object_map_fixed(&process->address_space, bootstrap,

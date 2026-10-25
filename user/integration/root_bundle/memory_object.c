@@ -18,11 +18,11 @@ static __attribute__((noreturn)) void finish(unsigned long status) {
     invoke(SYSCALL_PROCESS_EXIT, status, 0, 0, 0);
     __builtin_trap();
 }
-void memory_object_main(const zero_experimental_construction_production_bootstrap_t *b,
+void memory_object_main(const void *b,
                         unsigned long size) {
-    if (!b || size != sizeof(*b) || b->size != sizeof(*b)
-        || b->magic != ZERO_EXPERIMENTAL_CONSTRUCTION_PRODUCTION_BOOTSTRAP_MAGIC
-        || b->version != ZERO_EXPERIMENTAL_CONSTRUCTION_ABI_EPOCH) finish(96);
+    zero_experimental_construction_bootstrap_facts_t facts;
+    if (zero_experimental_construction_bootstrap_open(b, size, &facts, NULL) != 0)
+        finish(96);
     const unsigned long address = 0x3000000;
     volatile unsigned long *data = (volatile unsigned long *)address;
     object = invoke(SYSCALL_MEMORY_CREATE, ZERO_PAGE_SIZE,

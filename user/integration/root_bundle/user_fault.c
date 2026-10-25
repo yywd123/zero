@@ -72,19 +72,18 @@ static __attribute__((noreturn)) void finish(unsigned long status) {
     invoke(SYSCALL_PROCESS_EXIT, status, 0, 0, 0, 0);
     __builtin_trap();
 }
-void user_fault_main(const zero_experimental_construction_production_bootstrap_t *b,
+void user_fault_main(const void *b,
                      unsigned long size) {
-    if (!b || size != sizeof(*b) || b->size != sizeof(*b)
-        || b->magic != ZERO_EXPERIMENTAL_CONSTRUCTION_PRODUCTION_BOOTSTRAP_MAGIC
-        || b->version != ZERO_EXPERIMENTAL_CONSTRUCTION_ABI_EPOCH
-        || !b->root_resource_domain) finish(96);
+    zero_experimental_construction_bootstrap_facts_t facts;
+    if (zero_experimental_construction_bootstrap_open(b, size, &facts, NULL) != 0)
+        finish(96);
     for (unsigned long i = 0; i < sizeof(cases) / sizeof(cases[0]); ++i) {
         const int self_unmap = cases[i].begin == (const unsigned char *)self_unmap_payload;
         const int self_protect = cases[i].begin == (const unsigned char *)self_protect_payload;
         const int self_return = self_unmap || self_protect;
         zero_experimental_construction_process_create_descriptor_t create = {
             .size = sizeof(create), .version = ZERO_EXPERIMENTAL_CONSTRUCTION_ABI_EPOCH,
-            .resource_domain = b->root_resource_domain,
+            .resource_domain = facts.root_resource_domain,
             .rights = ZERO_EXPERIMENTAL_CONSTRUCTION_PROCESS_RIGHT_CREATE_THREAD
                 | ZERO_EXPERIMENTAL_CONSTRUCTION_PROCESS_RIGHT_MAP_MEMORY
                 | ZERO_EXPERIMENTAL_CONSTRUCTION_PROCESS_RIGHT_WAIT | CAP_RIGHT_CLOSE
