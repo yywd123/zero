@@ -73,7 +73,7 @@ static int64_t test_sealed_fault_reclaim(void) {
 		if(code) {
 			irq_flags_t flags = ranked_spinlock_acquire(&code->lock);
 			bool prepared = code->committed && code->nr_pages == 1
-				&& (code->page_seals[0] & seals) == seals
+				&& (memory_object_seal_at(code, 0) & seals) == seals
 				&& !list_empty(&code->mappings)
 				&& atomic_load(&code->object.strong_refs, ATOMIC_ACQUIRE) == 2;
 			ranked_spinlock_release(&code->lock, flags);
@@ -99,9 +99,9 @@ static int64_t test_sealed_fault_reclaim(void) {
 			uint32_t code_refs = atomic_load(&code->object.strong_refs, ATOMIC_ACQUIRE);
 			bool mappings_empty = list_empty(&code->mappings);
 			bool idle = !code->committing && !code->active_operations;
-			bool sealed = (code->page_seals[0] & seals) == seals;
+			bool sealed = (memory_object_seal_at(code, 0) & seals) == seals;
 			const volatile uint8_t *bytes = (const volatile uint8_t *)
-				vmem_higher_half_from_page(code->pages[0]);
+				vmem_higher_half_from_page(memory_object_page_at(code, 0));
 			bool unchanged = bytes[0] == *(const uint8_t *)&__ring3_write_code;
 			code_valid = code_refs == 1 && mappings_empty && idle && sealed && unchanged;
 			ranked_spinlock_release(&code->lock, flags);
@@ -204,9 +204,11 @@ static int64_t test_self_stack_reclaim(void) {
 static int64_t test_mapped_cap_exit(void) {
 	uint64_t baseline = buddy_allocated_pages();
 	memory_object_t *too_large = NULL;
-	if(memory_object_create((MEMORY_OBJECT_MAX_PAGES + 1)
-			* MEM_4K, &too_large) != -E2BIG || too_large)
-		panic("test: oversized memory metadata accepted");
+	if(memory_object_create((MEMORY_OBJECT_MAX_PAGES + 1) * MEM_4K,
+			&too_large) != 0 || !too_large)
+		panic("test: large logical memory object rejected");
+	if(memory_object_destroy(too_large) != 0)
+		panic("test: large empty memory object destroy failed");
 	/* 先保留无检查引用的last-reference路径，再独立观察detach结果。 */
 	for(unsigned retain_probe = 0; retain_probe < 2; retain_probe++) {
 		process_t *process;

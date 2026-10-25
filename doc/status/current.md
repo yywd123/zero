@@ -687,7 +687,9 @@
 
 ## 当前限制
 
-- Memory object metadata当前最多覆盖128页，即512 KiB；超限返回`-E2BIG`。
+- Memory object 不再是 128 页/512 KiB 硬上限：create 只分配对象结构，commit 按 extent
+  分配数据页和 4 KiB metadata chunk；`MEMORY_OBJECT_MAX_PAGES` 只是 host fixture 容量。
+  memory_object 映射当前仍逐 4K；页表层 2 MiB leaf 已具备，接入尚未完成。
 - TLB shootdown仍逐页、逐target同步；`paging_lock`使用保存并关闭本地中断的`irq_spinlock_t`，尚未进入ranked lockdep。
 - `address_space_t`仍暴露PGD；resident mask、per-AS generation、range batching、PCID、CPU hotplug和动态kernel顶层传播尚未实现。
 - 只支持四级分页并在boot早期拒绝`CR4.LA57`；未来LA57需要重新设计user/kernel root边界。

@@ -7,6 +7,7 @@
 #include <kernel/memory_slice_capability.h>
 
 #include "test.h"
+#include "memory_object_fixture.h"
 
 static void *adapter_allocate(size_t size) {
 	return calloc(1, size);
@@ -84,9 +85,7 @@ static void adapter_parent_init(memory_object_t *parent, uint8_t *seals) {
 		adapter_parent_release);
 	list_init(&parent->mappings);
 	parent->size = 2 * MEM_4K;
-	parent->nr_pages = 2;
-	parent->page_seals = seals;
-	parent->committed = true;
+	memory_object_test_seed_flat(parent, NULL, seals, 2);
 }
 
 static bool adapter_capability_accounting_test(void) {

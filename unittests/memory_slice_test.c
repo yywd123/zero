@@ -4,6 +4,7 @@
 #include <mm/memory_slice.h>
 
 #include "test.h"
+#include "memory_object_fixture.h"
 
 static size_t released_parents;
 
@@ -59,9 +60,12 @@ static void init_parent(memory_object_t *parent, size_t size,
 		"memory_slice_test_parent");
 	list_init(&parent->mappings);
 	parent->size = size;
-	parent->nr_pages = (size + MEM_4KMASK) >> MEM_4KSHIFT;
-	parent->page_seals = page_seals;
-	parent->committed = committed;
+	memory_object_test_seed_flat(parent, NULL, page_seals,
+		(size + MEM_4KMASK) >> MEM_4KSHIFT);
+	if(!committed) {
+		parent->committed = false;
+		parent->nr_extents = 0;
+	}
 }
 
 bool memory_slice_test(void) {
@@ -99,6 +103,7 @@ bool memory_slice_test(void) {
 		&slice) == -EFAULT);
 	parent.committed = true;
 	seals[1] = MEMORY_SEAL_NO_WRITE;
+	parent.inline_seals[1] = MEMORY_SEAL_NO_WRITE;
 	TEST_CHECK(memory_slice_create(&parent, MEM_4K, MEM_4K,
 		MEMORY_PROT_READ | MEMORY_PROT_WRITE, &slice) == -EPERM);
 	TEST_CHECK(memory_slice_create(&parent, 0, MEM_4K,

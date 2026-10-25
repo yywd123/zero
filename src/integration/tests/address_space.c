@@ -128,7 +128,7 @@ static int64_t test_memory_protect_rollback(void) {
 	irq_flags = ranked_spinlock_acquire(&process->address_space.page_table_lock);
 	int ret = paging_map_noreplace_unlocked(process->address_space.pgd,
 		INTEGRATION_TEST_REMAP_PROBE_VADDR + MEM_4K,
-		pmem_paddr_from_page(object->pages[1]), PAGE_RW | PAGE_US | PAGE_NX);
+		pmem_paddr_from_page(memory_object_page_at(object, 1)), PAGE_RW | PAGE_US | PAGE_NX);
 	ranked_spinlock_release(&process->address_space.page_table_lock, irq_flags);
 	if(ret != 0) panic("test: protect rollback mapping repair failed");
 	paging_flush_tlb(process->address_space.pgd,

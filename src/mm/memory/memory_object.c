@@ -37,6 +37,7 @@ static struct {
  /* 记录实际 page identity；不是对 free 调用次数的推断。 */
  page_t *allocated[MEMORY_OBJECT_MAX_PAGES];
  bool live[MEMORY_OBJECT_MAX_PAGES];
+ size_t next_slot;
 } host_fixture;
 int memory_object_host_test_begin(int metadata_failure, int page_failure, bool seal_failure) {
  if(host_fixture.last_object || host_fixture.stats.metadata_live
@@ -88,14 +89,21 @@ static page_t *object_page_allocate(uint8_t zone, uint8_t order) {
 #ifdef ZERO_HOST_TEST
  if(host_fixture.enabled) {
   if(host_fail(&host_fixture.page_failure)) return NULL;
-  size_t i = host_fixture.stats.page_allocations;
-  if(i >= MEMORY_OBJECT_MAX_PAGES
-      || 2 * (MEMORY_OBJECT_MAX_PAGES - i) >= g_pages_nr_entries) return NULL;
-  page_t *page = &g_pages[2 * (MEMORY_OBJECT_MAX_PAGES - i)];
-  host_fixture.allocated[i] = page;
-  host_fixture.live[i] = true;
-  ++host_fixture.stats.page_allocations;
-  ++host_fixture.stats.pages_live;
+  size_t block = (size_t)1 << order;
+  size_t i = host_fixture.next_slot;
+  size_t first = 0;
+  for(size_t j = 0; j < MEMORY_OBJECT_MAX_PAGES; ++j)
+   if(!host_fixture.live[j]) { first = j; break; }
+  if(i >= MEMORY_OBJECT_MAX_PAGES || first + block > MEMORY_OBJECT_MAX_PAGES
+       || first + block > g_pages_nr_entries) return NULL;
+  page_t *page = &g_pages[first];
+  for(size_t j = 0; j < block; ++j) {
+   host_fixture.allocated[i + j] = page + j;
+   host_fixture.live[i + j] = true;
+  }
+  host_fixture.next_slot += block;
+  host_fixture.stats.page_allocations += block;
+  host_fixture.stats.pages_live += block;
   return page;
  }
 #endif
@@ -117,6 +125,157 @@ static void object_page_free(page_t *page) {
  }
 #endif
  buddy_free(page);
+}
+
+static const memory_object_extent_t *memory_object_extent_slot(
+		const memory_object_t *object, size_t index) {
+	if(index < MEMORY_OBJECT_INLINE_EXTENTS)
+		return &object->inline_extents[index];
+	size_t chunk_index = index - MEMORY_OBJECT_INLINE_EXTENTS;
+	memory_object_extent_chunk_t *chunk = object->extent_chunks;
+	while(chunk && chunk_index >= chunk->count) {
+		chunk_index -= chunk->count;
+		chunk = chunk->next;
+	}
+	if(!chunk) return NULL;
+	return &chunk->extents[chunk_index];
+}
+
+static int memory_object_append_extent(memory_object_t *object, page_t *head,
+		size_t first_page, uint8_t order) {
+	size_t index = object->nr_extents;
+	memory_object_extent_t *slot = NULL;
+	if(index < MEMORY_OBJECT_INLINE_EXTENTS) {
+		slot = &object->inline_extents[index];
+	} else {
+		memory_object_extent_chunk_t *chunk = object->extent_chunks;
+		memory_object_extent_chunk_t *tail = NULL;
+		while(chunk) {
+			tail = chunk;
+			chunk = chunk->next;
+		}
+		if(!tail || tail->count == tail->capacity) {
+			page_t *page = object_page_allocate(ZONE_NORMAL, 0);
+			if(!page) return -ENOMEM;
+			memset((void *)vmem_higher_half_from_page(page), 0, MEM_4K);
+			chunk = (memory_object_extent_chunk_t *)
+				vmem_higher_half_from_page(page);
+			chunk->capacity = (MEM_4K - sizeof(*chunk))
+				/ sizeof(memory_object_extent_t);
+			chunk->first_page = first_page;
+			if(tail) tail->next = chunk;
+			else object->extent_chunks = chunk;
+		} else {
+			chunk = tail;
+		}
+		slot = &chunk->extents[chunk->count++];
+	}
+	slot->head = head;
+	slot->first_page = first_page;
+	slot->order = order;
+	object->nr_extents++;
+	return 0;
+}
+
+static void memory_object_free_extents(memory_object_t *object) {
+	for(size_t i = 0; i < object->nr_extents; i++) {
+		const memory_object_extent_t *extent
+			= memory_object_extent_slot(object, i);
+		if(extent && extent->head) object_page_free(extent->head);
+	}
+	memory_object_extent_chunk_t *chunk = object->extent_chunks;
+	while(chunk) {
+		memory_object_extent_chunk_t *next = chunk->next;
+		page_t *page = vmem_higher_half_to_page(chunk);
+		object_page_free(page);
+		chunk = next;
+	}
+	object->extent_chunks = NULL;
+	object->nr_extents = 0;
+	memset(object->inline_extents, 0, sizeof(object->inline_extents));
+}
+
+static int memory_object_prepare_seals(memory_object_t *object) {
+	memset(object->inline_seals, 0, sizeof(object->inline_seals));
+	if(object->nr_pages <= MEMORY_OBJECT_INLINE_SEALS) return 0;
+	size_t remaining = object->nr_pages - MEMORY_OBJECT_INLINE_SEALS;
+	size_t first_page = MEMORY_OBJECT_INLINE_SEALS;
+	memory_object_seal_chunk_t *tail = NULL;
+	while(remaining) {
+		page_t *page = object_page_allocate(ZONE_NORMAL, 0);
+		if(!page) return -ENOMEM;
+		memset((void *)vmem_higher_half_from_page(page), 0, MEM_4K);
+		memory_object_seal_chunk_t *chunk =
+			(memory_object_seal_chunk_t *)vmem_higher_half_from_page(page);
+		chunk->first_page = first_page;
+		if(tail) tail->next = chunk;
+		else object->seal_chunks = chunk;
+		tail = chunk;
+		size_t page_count = remaining < sizeof(chunk->seals)
+			? remaining : sizeof(chunk->seals);
+		first_page += page_count;
+		remaining -= page_count;
+	}
+	return 0;
+}
+
+static void memory_object_free_seals(memory_object_t *object) {
+	memory_object_seal_chunk_t *chunk = object->seal_chunks;
+	while(chunk) {
+		memory_object_seal_chunk_t *next = chunk->next;
+		page_t *page = vmem_higher_half_to_page(chunk);
+		object_page_free(page);
+		chunk = next;
+	}
+	object->seal_chunks = NULL;
+	memset(object->inline_seals, 0, sizeof(object->inline_seals));
+}
+
+page_t *memory_object_page_at(const memory_object_t *object, size_t page_index) {
+	if(!object || !object->committed || page_index >= object->nr_pages)
+		return NULL;
+	for(size_t i = 0; i < object->nr_extents; i++) {
+		const memory_object_extent_t *extent
+			= memory_object_extent_slot(object, i);
+		if(!extent) return NULL;
+		size_t count = (size_t)1 << extent->order;
+		if(page_index < extent->first_page) return NULL;
+		if(page_index < extent->first_page + count)
+			return extent->head + (page_index - extent->first_page);
+	}
+	return NULL;
+}
+
+uint8_t memory_object_seal_at(const memory_object_t *object, size_t page_index) {
+	if(!object || page_index >= object->nr_pages) return 0;
+	if(page_index < MEMORY_OBJECT_INLINE_SEALS)
+		return object->inline_seals[page_index];
+	memory_object_seal_chunk_t *chunk = object->seal_chunks;
+	while(chunk) {
+		if(page_index >= chunk->first_page
+				&& page_index < chunk->first_page + sizeof(chunk->seals))
+			return chunk->seals[page_index - chunk->first_page];
+		chunk = chunk->next;
+	}
+	return 0;
+}
+
+static int memory_object_seal_set(memory_object_t *object, size_t page_index,
+		uint8_t seals) {
+	if(page_index < MEMORY_OBJECT_INLINE_SEALS) {
+		object->inline_seals[page_index] |= seals;
+		return 0;
+	}
+	memory_object_seal_chunk_t *chunk = object->seal_chunks;
+	while(chunk) {
+		if(page_index >= chunk->first_page
+				&& page_index < chunk->first_page + sizeof(chunk->seals)) {
+			chunk->seals[page_index - chunk->first_page] |= seals;
+			return 0;
+		}
+		chunk = chunk->next;
+	}
+	return -EINVAL;
 }
 
 typedef struct memory_mapping {
@@ -240,11 +399,9 @@ static void memory_object_release(kobject_t *base) {
 	if(object->active_operations)
 		panic("memory_object: releasing an object with active operations");
 	if(object->committed) {
-		for(size_t i = 0; i < object->nr_pages; i++)
-			object_page_free(object->pages[i]);
+		memory_object_free_extents(object);
+		memory_object_free_seals(object);
 	}
-	object_free(object->page_seals);
-	object_free(object->pages);
 	object_free(object);
 }
 
@@ -261,10 +418,10 @@ static int memory_object_validate_range_protections(memory_object_t *object,
 	size_t end_page = (offset + length) >> MEM_4KSHIFT;
 	for(size_t i = first_page; i < end_page; i++) {
 		if((protections & MEMORY_PROT_EXEC)
-				&& !(object->page_seals[i] & MEMORY_SEAL_EXEC_FINAL))
+				&& !(memory_object_seal_at(object, i) & MEMORY_SEAL_EXEC_FINAL))
 			return -EPERM;
 		if((protections & MEMORY_PROT_WRITE)
-				&& (object->page_seals[i] & MEMORY_SEAL_NO_WRITE))
+				&& (memory_object_seal_at(object, i) & MEMORY_SEAL_NO_WRITE))
 			return -EPERM;
 	}
 	return 0;
@@ -344,24 +501,6 @@ int memory_object_create(size_t size, memory_object_t **out_object) {
 	list_init(&object->mappings);
 	object->size = size;
 	object->nr_pages = (size + MEM_4KMASK) >> MEM_4KSHIFT;
-	if(object->nr_pages > MEMORY_OBJECT_MAX_PAGES
-			|| object->nr_pages > MEMORY_OBJECT_METADATA_MAX_BYTES) {
-		object_free(object);
-		return -E2BIG;
-	}
-	object->pages = object_allocate(object->nr_pages * sizeof(*object->pages), 0);
-	if(!object->pages) {
-		object_free(object);
-		return -ENOMEM;
-	}
-	memset(object->pages, 0, object->nr_pages * sizeof(*object->pages));
-	object->page_seals = object_allocate(object->nr_pages, 0);
-	if(!object->page_seals) {
-		object_free(object->pages);
-		object_free(object);
-		return -ENOMEM;
-	}
-	memset(object->page_seals, 0, object->nr_pages);
 	*out_object = object;
 #ifdef ZERO_HOST_TEST
  if(host_fixture.enabled) host_fixture.last_object = object;
@@ -387,8 +526,8 @@ int memory_object_commit(memory_object_t *object) {
 	object->committing = true;
 	ranked_spinlock_release(&object->lock, irq_flags);
 
-	page_t **pages = object_allocate(object->nr_pages * sizeof(*pages), 0);
-	if(!pages) {
+	if(memory_object_prepare_seals(object) != 0) {
+		memory_object_free_seals(object);
 		irq_flags = ranked_spinlock_acquire(&object->lock);
 		object->committing = false;
 		ranked_spinlock_release(&object->lock, irq_flags);
@@ -396,28 +535,43 @@ int memory_object_commit(memory_object_t *object) {
 		return -ENOMEM;
 	}
 
-	size_t nr_allocated = 0;
-	for(; nr_allocated < object->nr_pages; nr_allocated++) {
-		pages[nr_allocated] = object_page_allocate(ZONE_NORMAL, 0);
-		if(!pages[nr_allocated]) {
-			while(nr_allocated > 0) object_page_free(pages[--nr_allocated]);
-			object_free(pages);
+	size_t next_page = 0;
+	while(next_page < object->nr_pages) {
+		size_t remaining = object->nr_pages - next_page;
+		(void)remaining;
+		uint8_t order = 0;
+#ifndef ZERO_HOST_TEST
+		while(order < BUDDY_MAX_ORDER
+				&& ((size_t)1 << (order + 1)) <= remaining)
+			order++;
+#endif
+		page_t *head = NULL;
+		while(1) {
+			head = object_page_allocate(ZONE_NORMAL, order);
+			if(head) break;
+			if(order == 0) break;
+			order--;
+		}
+		if(!head || memory_object_append_extent(object, head, next_page,
+					order) != 0) {
+			if(head) object_page_free(head);
+			memory_object_free_extents(object);
+			memory_object_free_seals(object);
 			irq_flags = ranked_spinlock_acquire(&object->lock);
 			object->committing = false;
 			ranked_spinlock_release(&object->lock, irq_flags);
 			memory_object_end_operation(object);
 			return -ENOMEM;
 		}
-		memset((void *)vmem_higher_half_from_page(pages[nr_allocated]), 0,
-			MEM_4K);
+		size_t count = (size_t)1 << order;
+		memset((void *)vmem_higher_half_from_page(head), 0, count * MEM_4K);
+		next_page += count;
 	}
 
 	irq_flags = ranked_spinlock_acquire(&object->lock);
-	memcpy(object->pages, pages, object->nr_pages * sizeof(*pages));
 	object->committed = true;
 	object->committing = false;
 	ranked_spinlock_release(&object->lock, irq_flags);
-	object_free(pages);
 	memory_object_end_operation(object);
 	return 0;
 }
@@ -532,7 +686,8 @@ int memory_object_map_range_fixed(address_space_t *address_space,
 	for(size_t i = 0; i < page_count; i++) {
 		uintptr_t page_vaddr = vaddr + i * MEM_4K;
 		ret = paging_map_noreplace_unlocked(address_space->pgd, page_vaddr,
-			pmem_paddr_from_page(object->pages[first_page + i]), flags);
+			pmem_paddr_from_page(memory_object_page_at(object,
+				first_page + i)), flags);
 		if(ret != 0) {
 			size_t mapped_pages = i;
 			paging_reclaim_batch_t reclaim;
@@ -733,7 +888,7 @@ static int memory_object_unmap_in_mode(memory_object_t *object,
 	for(size_t i = 0; i < mapping->page_count; i++) {
 		uintptr_t vaddr = mapping->vaddr + i * MEM_4K;
 		uintptr_t expected = pmem_paddr_from_page(
-			object->pages[first_page + i]);
+			memory_object_page_at(object, first_page + i));
 		uintptr_t actual;
 		if(paging_translate(address_space->pgd, vaddr, &actual) != 0
 				|| (actual & ~MEM_4KMASK) != expected) {
@@ -859,8 +1014,10 @@ int memory_object_seal_range(memory_object_t *object, size_t offset,
 	}
 	if(seals & MEMORY_SEAL_EXEC_FINAL) seals |= MEMORY_SEAL_NO_WRITE;
 	for(size_t i = offset >> MEM_4KSHIFT;
-			i < (offset + length) >> MEM_4KSHIFT; i++)
-		object->page_seals[i] |= seals;
+			i < (offset + length) >> MEM_4KSHIFT; i++) {
+		if(memory_object_seal_set(object, i, seals) != 0)
+			panic("memory_object: seal metadata missing for page %lu", i);
+	}
 	ranked_spinlock_release(&object->lock, irq_flags);
 	memory_object_end_operation(object);
 	return 0;

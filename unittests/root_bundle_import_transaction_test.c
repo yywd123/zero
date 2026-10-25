@@ -12,6 +12,7 @@
 extern long syscall(long number, ...);
 extern bool kobject_host_retire(kobject_t *object);
 #include "test.h"
+#include "memory_object_fixture.h"
 
 void *memory_object_host_allocate(size_t size) { return malloc(size); }
 void memory_object_host_free(void *p) { free(p); }
@@ -78,30 +79,35 @@ static bool transaction_fixture(unsigned fail_stage) {
     /* 段消费者独立 creator：只替换页/metadata设施，执行真实 create/commit/read/seal/destroy。 */
     page_t *source_pages[] = { &metadata[384], &metadata[385], &metadata[386] };
     uint8_t source_seals[] = { MEMORY_SEAL_NO_WRITE, MEMORY_SEAL_NO_WRITE, MEMORY_SEAL_NO_WRITE };
-    memory_object_t private_source = { .size = 3 * MEM_4K, .nr_pages = 3,
-        .pages = source_pages, .page_seals = source_seals, .committed = true };
+    memory_object_t private_source = { .size = 3 * MEM_4K };
+    memory_object_test_seed_flat(&private_source, source_pages, source_seals, 3);
     root_bundle_launch_source_t private_launch = { .source = &private_source,
         .plan = { .bundle_bytes = bytes, .segment_count = 1,
             .segments = {{ .source_offset = MEM_4K - 2, .file_bytes = MEM_4K + 9,
                 .memory_bytes = 2 * MEM_4K + 11, .mapping_bytes = 3 * MEM_4K,
                 .protection = ROOT_BUNDLE_PROTECTION_RX }} } };
-    for(unsigned failure = 0; failure < 9; ++failure) {
-        CHECK(memory_object_host_test_begin(failure < 4 ? (int)failure : -1,
-            failure >= 4 && failure < 7 ? (int)failure - 4 : -1, failure == 7) == 0);
+    for(unsigned failure = 0; failure < 6; ++failure) {
+        CHECK(memory_object_host_test_begin(failure == 0 ? 0 : -1,
+            failure >= 1 && failure <= 3 ? (int)failure - 1 : -1,
+            failure == 4) == 0);
         allocator_installed = true;
-        if(failure == 8) source_seals[2] = 0;
+        if(failure == 5) {
+            source_seals[2] = 0;
+            private_source.inline_seals[2] = 0;
+        }
         memory_object_t *out = (void *)(uintptr_t)0x1234;
         CHECK(root_bundle_create_segment(&private_launch, 0, &out)
-            == (failure < 7 ? -ENOMEM : failure == 7 ? -EIO : -EPERM));
+            == (failure <= 3 ? -ENOMEM : failure == 4 ? -EIO : -EPERM));
         CHECK(out == (void *)(uintptr_t)0x1234);
         source_seals[2] = MEMORY_SEAL_NO_WRITE;
+        private_source.inline_seals[2] = MEMORY_SEAL_NO_WRITE;
         kobject_reap(128);
         memory_object_host_test_stats_t stats = memory_object_host_test_stats();
         CHECK(stats.metadata_live == 0 && stats.pages_live == 0 && stats.invalid_page_frees == 0);
         CHECK(stats.page_allocations == stats.page_frees);
     }
-	/* create 的三次 metadata 分配和 commit 临时数组均逐项故障。 */
-	for(int failure = 0; failure < 4; ++failure) {
+	/* create 只分配对象 metadata；后续页/seal 失败由上一循环覆盖。 */
+	for(int failure = 0; failure < 1; ++failure) {
 		CHECK(memory_object_host_test_begin(failure, -1, false) == 0);
         allocator_installed = true;
 		CHECK(root_bundle_import_host_test_reset(3 * ROOT_BUNDLE_MAX_BYTES, bytes) == 0);
@@ -149,7 +155,7 @@ static bool transaction_fixture(unsigned fail_stage) {
 		CHECK(root_bundle_import_host_test_reset(3 * ROOT_BUNDLE_MAX_BYTES, bytes) == 0);
 		CHECK(root_bundle_import_host_test_run() == (failure ? -EINVAL : -EIO));
         CHECK(memory_object_host_test_stats().pages_live == 3);
-        CHECK(memory_object_host_test_stats().metadata_live == 3);
+        CHECK(memory_object_host_test_stats().metadata_live == 1);
         CHECK(fail_stage != 4);
 		CHECK(root_bundle_import_host_test_source() == NULL);
 		memory_object_t *retired = memory_object_host_test_last_object();
@@ -194,12 +200,17 @@ static bool transaction_fixture(unsigned fail_stage) {
 		CHECK(root_bundle_source_read(source, sizes[n], MEM_4K - 2, copy, sizeof(copy)) == 0);
 		CHECK(!memcmp(copy, provider + MEM_4K - 2, sizeof(copy)));
 		for(size_t i = 0; i < source->nr_pages; ++i)
-			CHECK(source->page_seals[i] == MEMORY_SEAL_NO_WRITE);
+			CHECK(memory_object_seal_at(source, i) == MEMORY_SEAL_NO_WRITE);
 		if(n == 0) {
-			const uint8_t *tail = (void *)vmem_higher_half_from_page(source->pages[2]);
+			const uint8_t *tail = (void *)vmem_higher_half_from_page(
+				memory_object_page_at(source, 2));
 			for(size_t i = 7; i < MEM_4K; ++i) CHECK(tail[i] == 0);
 		}
-		CHECK(memory_object_host_test_stats().pages_live == source->nr_pages);
+		size_t metadata_pages =
+			(source->nr_pages > MEMORY_OBJECT_INLINE_EXTENTS ? 1 : 0)
+			+ (source->nr_pages > MEMORY_OBJECT_INLINE_SEALS ? 1 : 0);
+		CHECK(memory_object_host_test_stats().pages_live
+			== source->nr_pages + metadata_pages);
         if(n == 0) {
             root_bundle_launch_source_t launch = { .source = source };
             uint8_t prefix[120];
@@ -215,13 +226,19 @@ static bool transaction_fixture(unsigned fail_stage) {
             CHECK(root_bundle_create_segment(&launch, 0, &segment) == 0);
             CHECK(segment && segment->object.strong_refs == 1);
             for(size_t i = 0; i < 3 * MEM_4K; ++i) {
-                const uint8_t *page = (void *)vmem_higher_half_from_page(segment->pages[i / MEM_4K]);
+                const uint8_t *page = (void *)vmem_higher_half_from_page(
+                    memory_object_page_at(segment, i / MEM_4K));
                 CHECK(page[i & MEM_4KMASK] == (i < MEM_4K + 9 ? provider[MEM_4K - 2 + i] : 0));
-                CHECK(segment->page_seals[i / MEM_4K] == (MEMORY_SEAL_NO_WRITE | MEMORY_SEAL_EXEC_FINAL));
+                CHECK(memory_object_seal_at(segment, i / MEM_4K)
+                    == (MEMORY_SEAL_NO_WRITE | MEMORY_SEAL_EXEC_FINAL));
             }
             CHECK(memory_object_destroy(segment) == 0);
             kobject_reap(128);
-            CHECK(memory_object_host_test_stats().pages_live == source->nr_pages);
+            size_t metadata_pages =
+                (source->nr_pages > MEMORY_OBJECT_INLINE_EXTENTS ? 1 : 0)
+                + (source->nr_pages > MEMORY_OBJECT_INLINE_SEALS ? 1 : 0);
+            CHECK(memory_object_host_test_stats().pages_live
+                == source->nr_pages + metadata_pages);
         }
 		if(n == 0) {
             root_bundle_launch_source_t transferred = {0};
@@ -235,7 +252,10 @@ static bool transaction_fixture(unsigned fail_stage) {
         } else {
             CHECK(root_bundle_import_host_test_release() == 0);
         }
-        CHECK(memory_object_host_test_stats().pages_live == (sizes[n] + MEM_4KMASK) / MEM_4K);
+        size_t expected_pages = (sizes[n] + MEM_4KMASK) / MEM_4K;
+        expected_pages += (expected_pages > MEMORY_OBJECT_INLINE_EXTENTS ? 1 : 0)
+            + (expected_pages > MEMORY_OBJECT_INLINE_SEALS ? 1 : 0);
+        CHECK(memory_object_host_test_stats().pages_live == expected_pages);
         CHECK(root_bundle_import_host_test_source() == NULL);
 		memory_object_t *retired = memory_object_host_test_last_object();
         if(retired) {

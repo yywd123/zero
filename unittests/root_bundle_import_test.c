@@ -5,6 +5,7 @@
 #include <string.h>
 #include <dlfcn.h>
 #include "test.h"
+#include "memory_object_fixture.h"
 
 bool root_bundle_import_test(void) {
 	/* libzero 使用 -Bsymbolic；避免 executable 的 copy relocation 形成另一份全局。 */
@@ -31,8 +32,8 @@ bool root_bundle_import_test(void) {
 	page_t *pages[] = {&metadata[9], &metadata[2], &metadata[13]};
 	uint8_t seals[] = {MEMORY_SEAL_NO_WRITE, MEMORY_SEAL_NO_WRITE,
 		MEMORY_SEAL_NO_WRITE};
-	memory_object_t source = {.size = 3 * MEM_4K, .nr_pages = 3,
-		.pages = pages, .page_seals = seals, .committed = true};
+	memory_object_t source = {.size = 3 * MEM_4K};
+	memory_object_test_seed_flat(&source, pages, seals, 3);
 	for(size_t i = 0; i < 3; ++i)
 		memset((void *)vmem_higher_half_from_page(pages[i]), 0x30 + i, MEM_4K);
 	uint8_t output[MEM_4K + 9];
@@ -47,10 +48,12 @@ bool root_bundle_import_test(void) {
 		MEM_4K - 2, output, sizeof(output) + 1) != 0);
 	TEST_CHECK(output[0] == 0xa5);
 	seals[2] = 0;
+	source.inline_seals[2] = 0;
 	TEST_CHECK(root_bundle_source_read(&source, 2 * MEM_4K + 7,
 		0, output, 1) != 0);
 	TEST_CHECK(output[0] == 0xa5);
 	seals[2] = MEMORY_SEAL_NO_WRITE;
+	source.inline_seals[2] = MEMORY_SEAL_NO_WRITE;
 	TEST_CHECK(root_bundle_source_read(&source, 3 * MEM_4K + 1,
 		0, output, 1) != 0);
 	TEST_CHECK(root_bundle_source_read(&source, 0, 0, output, 1) != 0);

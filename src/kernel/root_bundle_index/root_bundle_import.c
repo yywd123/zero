@@ -70,7 +70,8 @@ int root_bundle_create_segment(const root_bundle_launch_source_t *launch,
 		if(chunk > MEM_4K) chunk = MEM_4K;
 		ret = root_bundle_source_read(launch->source, launch->plan.bundle_bytes,
 			s->source_offset + offset,
-			(void *)vmem_higher_half_from_page(target->pages[offset / MEM_4K]), chunk);
+			(void *)vmem_higher_half_from_page(memory_object_page_at(
+				target, offset / MEM_4K)), chunk);
 		if(ret != 0) goto fail;
 	}
 	if(s->protection == ROOT_BUNDLE_PROTECTION_RX) {
@@ -102,20 +103,22 @@ int root_bundle_source_read(const memory_object_t *source, size_t actual_bytes,
 	if(!source || !destination || !actual_bytes
 			|| actual_bytes > ROOT_BUNDLE_MAX_BYTES || actual_bytes > source->size
 			|| offset > actual_bytes || length > actual_bytes - offset
-			|| !source->committed || !source->pages || !source->page_seals
+			|| !source->committed
 			|| source->nr_pages != (actual_bytes + MEM_4KMASK) / MEM_4K)
 		return -EINVAL;
 	/* 私有 creator 引用使 backing 与 seals 在此只读阶段不再变化。
 	 * 先核对全对象，拒绝不能留下部分 destination 写入。 */
 	for(size_t i = 0; i < source->nr_pages; ++i)
-		if(!source->pages[i] || !(source->page_seals[i] & MEMORY_SEAL_NO_WRITE))
+		if(!memory_object_page_at(source, i)
+				|| !(memory_object_seal_at(source, i)
+					& MEMORY_SEAL_NO_WRITE))
 			return -EPERM;
 	while(length) {
 		size_t within = offset & MEM_4KMASK;
 		size_t chunk = MEM_4K - within;
 		if(chunk > length) chunk = length;
 		const uint8_t *page = (const uint8_t *)vmem_higher_half_from_page(
-			source->pages[offset >> MEM_4KSHIFT]);
+			memory_object_page_at(source, offset >> MEM_4KSHIFT));
 		memcpy(destination, page + within, chunk);
 		destination += chunk;
 		offset += chunk;
@@ -156,7 +159,8 @@ static int import_source_transaction(void) {
 	for(size_t offset = 0; offset < bytes; offset += MEM_4K) {
 		size_t chunk = bytes - offset;
 		if(chunk > MEM_4K) chunk = MEM_4K;
-		memcpy((void *)vmem_higher_half_from_page(source->pages[offset / MEM_4K]),
+		memcpy((void *)vmem_higher_half_from_page(
+			memory_object_page_at(source, offset / MEM_4K)),
 			(const void *)vmem_higher_half(bootstrap_owner.provider.physical_start
 				+ offset), chunk);
 	}

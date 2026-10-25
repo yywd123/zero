@@ -69,8 +69,8 @@ Schema发生破坏性变化时同步替换所有生产者/消费者与缓存，�
 Bundle上限限制opaque数据的读取与映射，不限制root内部member数量。更大bundle需求必须显式调预算，不猜测扩容。
 
 当前已存在artifact的支持性观察：GCC Debug generic root ELF为76384 bytes，唯一RX段文件/内存长度均为`0xefb8`；
-这是已有output产物，不冒充本轮重建或全部variant预算验证。128 KiB继承当前root上限；512 KiB取自当前单个memory object
-硬上限（`include/mm/memory_object.h`），不为兑现假想大bundle引入分块集合或扩大metadata数组。
+这是已有output产物，不冒充本轮重建或全部variant预算验证。128 KiB继承当前root上限；512 KiB是root
+bundle策略值，不再是单个memory object的硬上限（memory object已改为extent+metadata chunk）。
 
 Kernel先在局部plan验证全部内容，再分配root执行映像：
 

@@ -28,16 +28,43 @@
 #include <utils/list.h>
 #include <utils/lock.h>
 
-#define MEMORY_OBJECT_METADATA_MAX_BYTES 1024U
-#define MEMORY_OBJECT_MAX_PAGES \
-	(MEMORY_OBJECT_METADATA_MAX_BYTES / sizeof(page_t *))
+/*
+ * Host fixture capacity only; production object size is not capped by this.
+ * Extents and seals use inline storage plus 4 KiB metadata chunks.
+ */
+#define MEMORY_OBJECT_MAX_PAGES 1024U
+#define MEMORY_OBJECT_INLINE_EXTENTS 8U
+#define MEMORY_OBJECT_INLINE_SEALS 64U
+
+typedef struct memory_object_extent {
+	page_t *head;
+	size_t first_page;
+	uint8_t order;
+} memory_object_extent_t;
+
+typedef struct memory_object_extent_chunk {
+	struct memory_object_extent_chunk *next;
+	size_t first_page;
+	uint16_t count;
+	uint16_t capacity;
+	memory_object_extent_t extents[];
+} memory_object_extent_chunk_t;
+
+typedef struct memory_object_seal_chunk {
+	struct memory_object_seal_chunk *next;
+	size_t first_page;
+	uint8_t seals[4096];
+} memory_object_seal_chunk_t;
 
 typedef struct memory_object {
 	kobject_t object;                /* capability 强引用和公共类型 */
 	size_t size;                    /* 逻辑大小 */
-	size_t nr_pages;               /* 物理页数量 */
-	page_t **pages;                /* 物理页列表（commit 后有效） */
-	uint8_t *page_seals;           /* 每页 seal 标志（只能增加） */
+	size_t nr_pages;               /* 逻辑页数量 */
+	memory_object_extent_t inline_extents[MEMORY_OBJECT_INLINE_EXTENTS];
+	memory_object_extent_chunk_t *extent_chunks;
+	size_t nr_extents;
+	uint8_t inline_seals[MEMORY_OBJECT_INLINE_SEALS];
+	memory_object_seal_chunk_t *seal_chunks;
 	bool committed;                /* 是否已分配物理页 */
 	bool committing;               /* 某个调用者正在锁外准备全部物理页 */
 	size_t active_operations;      /* 已在线性化到 destroy 之前的公开操作 */
@@ -48,9 +75,9 @@ typedef struct memory_object {
 struct memory_slice;
 
 /*
- * 创建 memory object,分配 metadata 但不分配物理页
- * 当前 metadata 固定为最多 1024 bytes，64-bit 构建最多 128 页（512 KiB）。
- * 返回: 0 成功,-EINVAL 参数无效,-E2BIG 超过当前 metadata 上限,-ENOMEM 内存不足
+ * 创建 memory object：只分配对象结构和逻辑大小，不按 size 分配数据页或
+ * per-page 元数据；数据页与 extent/seal 元数据在 commit 时按实际页数准备。
+ * 返回: 0 成功,-EINVAL 参数无效,-ENOMEM 内存不足
  */
 int memory_object_create(size_t size, memory_object_t **out_object);
 /*
@@ -61,6 +88,9 @@ int memory_object_create(size_t size, memory_object_t **out_object);
  *       -ENOMEM 物理内存不足
  */
 int memory_object_commit(memory_object_t *object);
+/* 已 committed 对象按逻辑页号取物理页/seal；越界返回 NULL/0。 */
+page_t *memory_object_page_at(const memory_object_t *object, size_t page_index);
+uint8_t memory_object_seal_at(const memory_object_t *object, size_t page_index);
 /*
  * 取得一个已 committed 页范围的只读 operation guard。
  * offset/length 必须页对齐且 length 非零，范围按 logical size 检查；

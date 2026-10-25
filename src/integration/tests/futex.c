@@ -45,7 +45,8 @@ static int64_t test_futex_fifo_count(void) {
 				INTEGRATION_TEST_REMAP_PROBE_VADDR,
 				MEMORY_PROT_READ | MEMORY_PROT_WRITE) != 0)
 		panic("test: futex shared page setup failed");
-	volatile uint32_t *words = (void *)vmem_higher_half_from_page(shared->pages[0]);
+	volatile uint32_t *words = (void *)vmem_higher_half_from_page(
+		memory_object_page_at(shared, 0));
 	words[0] = 1;
 	words[4] = UINT32_MAX;
 	words[5] = UINT32_MAX;
@@ -90,7 +91,7 @@ static int64_t test_futex_unmap_remap(void) {
 				MEMORY_PROT_READ | MEMORY_PROT_WRITE) != 0)
 		panic("test: futex remap result page setup failed");
 	volatile uint64_t *result_words = (void *)vmem_higher_half_from_page(
-		result->pages[0]);
+		memory_object_page_at(result, 0));
 	memset((void *)result_words, 0, MEM_4K);
 	*(volatile uint32_t *)words = 1;
 	if(thread_start(thread) != 0) panic("test: futex unmap start failed");
@@ -111,7 +112,8 @@ static int64_t test_futex_unmap_remap(void) {
 				INTEGRATION_TEST_REMAP_PROBE_VADDR,
 				MEMORY_PROT_READ | MEMORY_PROT_WRITE) != 0)
 		panic("test: futex same-VA remap failed");
-	*(volatile uint32_t *)vmem_higher_half_from_page(replacement->pages[0]) = 1;
+	*(volatile uint32_t *)vmem_higher_half_from_page(
+		memory_object_page_at(replacement, 0)) = 1;
 	if(process->address_space.futex_waiter_count != 0
 			|| futex_wake_syscall(process,
 				INTEGRATION_TEST_REMAP_PROBE_VADDR, 1, 0) != 0)

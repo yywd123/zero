@@ -61,13 +61,13 @@ void integration_test_root_bootstrap_stage(root_bootstrap_observation_t point, u
 		/* 在同一 CPU 尚未 reap 的回滚出口直接读对象，不以 creator marker 推断析构。 */
 		if(source_object->object.strong_refs != 0
 				|| source_object->object.lifecycle != (fault == 7 ? KOBJECT_LIVE : KOBJECT_CLOSING)
-				|| !source_object->object.retire_queued || !source_object->pages[0])
+								|| !source_object->object.retire_queued || !memory_object_page_at(source_object, 0))
 			panic("test: root source deferred ownership missing");
 		for(unsigned i = 0; i < maps; ++i) {
 			memory_object_t *object = mapped_objects[i];
 			if(object->object.strong_refs || object->object.lifecycle != (fault == 7 ? KOBJECT_LIVE : KOBJECT_CLOSING)
 					|| !object->object.retire_queued || object->active_operations
-					|| !list_empty(&object->mappings) || !object->pages[0])
+										|| !list_empty(&object->mappings) || !memory_object_page_at(object, 0))
 				panic("test: root mapping creator/deferred debt mismatch");
 		}
 		uintptr_t translated;
@@ -104,7 +104,7 @@ static int64_t test_root_bootstrap_rollback(void) {
 		memory_object_t *source = NULL;
 		if(memory_object_create(3 * MEM_4K, &source) || memory_object_commit(source))
 			panic("test: root source create failed");
-		memset((void *)vmem_higher_half_from_page(source->pages[0]), 0x90, MEM_4K);
+				memset((void *)vmem_higher_half_from_page(memory_object_page_at(source, 0)), 0x90, MEM_4K);
 		if(memory_object_seal_range(source, 0, 3 * MEM_4K, MEMORY_SEAL_NO_WRITE))
 			panic("test: root source seal failed");
 		source_object = source;

@@ -435,7 +435,7 @@ static memory_object_t *test_map_control_page(process_t *process,
 				TEST_REMAP_PROBE_VADDR,
 				MEMORY_PROT_READ | MEMORY_PROT_WRITE) != 0)
 		panic("test: control page setup failed");
-	*out_words = (void *)vmem_higher_half_from_page(object->pages[0]);
+	*out_words = (void *)vmem_higher_half_from_page(memory_object_page_at(object, 0));
 	memset((void *)*out_words, 0, MEM_4K);
 	return object;
 }

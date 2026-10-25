@@ -136,11 +136,11 @@ memory object 是用户态可操作的连续内存抽象。它把物理页的分
 
 ```text
 memory_object_create(size, &object)
-    分配 metadata（pages 数组、page_seals 数组）
-    当前 64-bit 构建受 kmalloc metadata 上限约束，最多 128 页（512 KiB）
+    只分配对象结构和逻辑大小，不按 size 分配 pages/seals 数组
+    extent 和 seal 元数据在 commit 时按实际页数准备
 
 memory_object_commit(object)
-    锁内取得唯一 commit 权，锁外为全部 page 调用 buddy_alloc 并填写 0
+    锁内取得唯一 commit 权，锁外按 order 分配 extent 并 zero-fill
     全部成功后重新加锁原子发布；失败时锁外回滚，不留下部分 commitment
 
 memory_object_map_fixed(address_space, object, vaddr, protections)
@@ -214,8 +214,8 @@ process 全量回滚。未来若需独立撤销单个远程 mapping，必须引�
 2. unmap 会在页表锁内摘除空的中继表，完成 TLB shootdown 后再归还页表物理页。
 3. 旧`ipcbuf`全局handle原型已删除。共享内存必须使用process-local capability-backed memory object，
    Endpoint attachment只接受受约束的immutable memory slice。
-4. memory object metadata 当前使用最大 1024-byte 的 `kmalloc` object；64-bit 构建最多
-   128 个 page pointer，即 logical size 最多 512 KiB，超限返回 `-E2BIG`。
+4. memory object 使用 inline extent/seal 槽加 4 KiB metadata chunk；create 不再受
+   1024-byte `kmalloc` 数组上限约束，logical size 不因 metadata 被拒绝。
 
 ## 继续阅读
 

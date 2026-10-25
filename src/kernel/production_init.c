@@ -135,7 +135,8 @@ static int production_init_launch(root_bundle_launch_source_t *input, const char
 			ZERO_EXPERIMENTAL_CONSTRUCTION_RESOURCE_DOMAIN_RIGHT_MASK,
 			CAP_ENTRY_DELEGATABLE | CAP_ENTRY_REVOCABLE, &root_handle)) != 0) goto fail;
 	uint8_t *bootstrap_page
-		= (uint8_t *)vmem_higher_half_from_page(bootstrap->pages[0]);
+		= (uint8_t *)vmem_higher_half_from_page(
+			memory_object_page_at(bootstrap, 0));
 	memset(bootstrap_page, 0, MEM_4K);
 	boot_attachment_base_t bootstrap_base = {
 		.process_self = process_self, .thread_self = thread_self,

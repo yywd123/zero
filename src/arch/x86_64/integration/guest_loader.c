@@ -13,7 +13,8 @@ static void copy_image(memory_object_t *object, const void *source,
 		size_t chunk = size - offset;
 		if(chunk > MEM_4K) chunk = MEM_4K;
 		memcpy((void *)vmem_higher_half_from_page(
-			object->pages[offset >> MEM_4KSHIFT]), source_bytes + offset, chunk);
+			memory_object_page_at(object, offset >> MEM_4KSHIFT)),
+			source_bytes + offset, chunk);
 	}
 }
 
@@ -24,7 +25,8 @@ static void clear_image_tail(memory_object_t *object, size_t size) {
 		size_t chunk = MEM_4K - page_offset;
 		if(chunk > rounded_size - offset) chunk = rounded_size - offset;
 		memset((uint8_t *)vmem_higher_half_from_page(
-			object->pages[offset >> MEM_4KSHIFT]) + page_offset, 0, chunk);
+			memory_object_page_at(object, offset >> MEM_4KSHIFT))
+			+ page_offset, 0, chunk);
 		offset += chunk;
 	}
 }
