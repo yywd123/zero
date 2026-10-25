@@ -655,8 +655,8 @@ int paging_map_2m_noreplace_unlocked(pgd_t *pgd, uintptr_t vaddr,
 	pmd_t *entry;
 	int ret = paging_ensure_pmd_table(pgd, vaddr, &table, &entry);
 	if(ret != 0) return ret;
-	for(size_t i = 0; i < PAGE_TABLE_ENTRIES; i++)
-		if(table[i] & PAGE_P) return -EEXIST;
+	(void)table;
+	if(*entry & PAGE_P) return -EEXIST;
 
 	*entry = (phys & ~(MEM_2M - 1)) | flags | PAGE_P | PAGE_PS;
 	paging_invlpg(vaddr);

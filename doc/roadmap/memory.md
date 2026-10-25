@@ -1154,8 +1154,8 @@ seal 是 4K 粒度；不能为了大页把不同 seal 的页合并成一个 PTE�
 | D5 | 不存在固定 per-object 字节上限；失败来自算术溢出、物理内存/元数据不足或 domain quota | `ASPIRATIONAL`（P3/P5） |
 | D6 | committed pages 的 charge 点在 commit、按对象一次，map/unmap 不再 charge/debit；account 归属和可变配额由 `doc/roadmap/resource-account.md` 唯一拥有 | `ASPIRATIONAL`（P5） |
 | D7 | seal 仍是每页/范围语义；seal 操作不在对象 spinlock 内分配内存 | `ASPIRATIONAL`（P4） |
-| D8 | 大页是核心路径：完整 2 MiB extent 必须优先 2 MiB；4 KiB 仅在小对象、碎片、未对齐、权限/seal 不一致或 partial range 时回退；页表层 PMD 支持是 P0a | `OPEN`（P0a/P6） |
-| D9 | create/map syscall 的公开语义和 construction/device ABI 不变；删除 `-E2BIG` 是放宽失败集合，但集成测试 `src/integration/tests/memory.c:207` 和旧文档仍断言它，需 P8 迁移 | `OPEN`（P8） |
+| D8 | 完整、对齐、权限/seal 一致的 2 MiB extent 使用 PMD leaf；其余回退 4K；页表层 PMD 支持为 P0a | `HELD`（P0a/P6，集成用例 `2m_leaf_map_unmap`） |
+| D9 | create/map syscall 的公开语义和 construction/device ABI 不变；删除 `-E2BIG` 是放宽失败集合；集成测试已改为大对象 create 成功 | `HELD`（P8） |
 | D10 | 单对象容量策略由 resource domain quota 表达，不由 memory_object 常量表达 | `ASPIRATIONAL`（P5、resource-account 候选） |
 
 ### 不采用的方案
@@ -1182,7 +1182,7 @@ seal 是 4K 粒度；不能为了大页把不同 seal 的页合并成一个 PTE�
 | P5 | `memory_object_create_accounted` / boot account 绑定；对象保存 `charged_pages`；commit 先 charge、release 精确 debit；移除 map/unmap 的 committed-page charge | `memory_object.c:494`、`:781`；`memory_capability.c:47-49`；`resource_account.c:73-100` | D6/D10 |
 | P6 | memory_object 对合格 extent 优先 2 MiB、条件不满足回退 4 KiB；map/unmap/protect 使用 P0a 的 PMD 路径 | P0a；`memory_object.c:534-535`、`:756-758` | D8 |
 | P7 | 导出 `page_at`/`seal_at`/extent cursor；迁移 guest_loader、root_bundle_import、production_init、integration tests 与 4 个按值构造的 host fixture；fixture 增加 order 建模 | `guest_loader.c:16,27`；`root_bundle_import.c:105-111`；`unittests/*_test.c` 的 `.pages/.page_seals` | 全部 |
-| P8 | 迁移 `src/integration/tests/memory.c:207` 的 -E2BIG 断言；同步 `doc/status/current.md:690`、`doc/learning/virtual-memory.md:140,218`、`doc/implementation/root-bundle-index.md:72`；错误码矩阵补 -EDQUOT | 同上 | D9 |
+| P8 | 已迁移 `src/integration/tests/memory.c:207` 的 -E2BIG 断言；同步 `doc/status/current.md`、`doc/learning/virtual-memory.md`、`doc/implementation/root-bundle-index.md`；错误码矩阵仍待补 -EDQUOT | 上述文件 | D9 |
 
 ### 复审处置（2026-10-25）
 
@@ -1190,7 +1190,7 @@ seal 是 4K 粒度；不能为了大页把不同 seal 的页合并成一个 PTE�
 | --- | --- |
 | BLOCKER：累计 first_page + 只读 extent 把 whole-object commit 固化，与 CONFIRMED range commit 冲突 | `ACCEPTED`：extent 改为显式 `first_page`，允许空洞；P0 单列 range commit/per-extent presence，本切片仍只做 whole-object |
 | BLOCKER：quota charge 在分配和 zero-fill 之后，quota 不是 admission control | `ACCEPTED`：commit 先 charge delta，再分配；对象保存 `charged_pages`，失败回滚 charge |
-| BLOCKER：2 MiB 映射条件缺页表层 PMD 支持，unmap 丢弃 -ENOENT 会留下 present PMD | `ACCEPTED`：D8 保持 OPEN；P6 扩为 PMD map/unmap/protect/translate/split，禁止忽略 unmap 失败 |
+| BLOCKER：2 MiB 映射条件缺页表层 PMD 支持，unmap 丢弃 -ENOENT 会留下 present PMD | `ACCEPTED`：P0a 已落地 PMD map/unmap/protect/split；D8 对完整对齐 extent 为 HELD，partial/碎片回退 4K |
 | MAJOR：chunk 直接调 buddy 会击穿 host fixture；小对象 3 页放大 | `ACCEPTED`：统一走 `object_page_allocate`；小对象 inline/kmalloc，大对象 chunk |
 | MAJOR：extent 最坏 24 B/页，可能比 pages[] 更贵 | `ACCEPTED`：删除“worst-case 更省”的错误论据；metadata 单独记账/受限，优化目标改为常见连续段和去悬崖 |
 | MAJOR：目录“按页增长 + 二分”不可同时实现 | `ACCEPTED`：commit 单写者窗口内链式追加，末尾一次性展平为连续目录 |

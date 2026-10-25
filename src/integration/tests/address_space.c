@@ -329,6 +329,29 @@ static int64_t test_2m_leaf_map_unmap(void) {
 			|| translated != paddr + 2 * MEM_4K)
 		panic("test: 2m partial unmap failed");
 
+	/* memory_object 的 2 MiB extent 必须能落到 PMD leaf。 */
+	memory_object_t *object = NULL;
+	if(memory_object_create(MEM_2M, &object) != 0
+			|| memory_object_commit(object) != 0)
+		panic("test: 2m memory object commit failed");
+	page_t *object_page = memory_object_page_at(object, 0);
+	int map_ret = object_page ? paging_map_2m_noreplace(pgd, 0x40400000ULL,
+		pmem_paddr_from_page(object_page), flags) : -EINVAL;
+	int tr_ret = paging_translate(pgd, 0x40400000ULL + 0x1000, &translated);
+	if(!object_page || (pmem_paddr_from_page(object_page) & MEM_2MMASK)
+			|| map_ret != 0 || tr_ret != 0
+			|| translated != pmem_paddr_from_page(object_page) + 0x1000) {
+		printk("test: mo2m page=%p pa=%lx map=%d tr=%d got=%lx want=%lx\n",
+			object_page, object_page ? pmem_paddr_from_page(object_page) : 0,
+			map_ret, tr_ret, translated,
+			object_page ? pmem_paddr_from_page(object_page) + 0x1000 : 0);
+		panic("test: memory_object 2m mapping failed");
+	}
+	if(paging_unmap_2m(pgd, 0x40400000ULL) != 0
+			|| memory_object_destroy(object) != 0)
+		panic("test: memory_object 2m teardown failed");
+	kobject_reap(128);
+
 	paging_destroy_user_root(pgd);
 	buddy_free(data);
 	return buddy_allocated_pages() == baseline ? 0 : -ENOMEM;

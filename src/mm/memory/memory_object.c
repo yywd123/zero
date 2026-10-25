@@ -231,19 +231,41 @@ static void memory_object_free_seals(memory_object_t *object) {
 	memset(object->inline_seals, 0, sizeof(object->inline_seals));
 }
 
-page_t *memory_object_page_at(const memory_object_t *object, size_t page_index) {
-	if(!object || !object->committed || page_index >= object->nr_pages)
-		return NULL;
+static const memory_object_extent_t *memory_object_extent_for_page(
+		const memory_object_t *object, size_t page_index) {
 	for(size_t i = 0; i < object->nr_extents; i++) {
 		const memory_object_extent_t *extent
 			= memory_object_extent_slot(object, i);
 		if(!extent) return NULL;
 		size_t count = (size_t)1 << extent->order;
-		if(page_index < extent->first_page) return NULL;
-		if(page_index < extent->first_page + count)
-			return extent->head + (page_index - extent->first_page);
+		if(page_index >= extent->first_page
+				&& page_index < extent->first_page + count)
+			return extent;
 	}
 	return NULL;
+}
+
+static bool memory_object_extent_2m_at(const memory_object_extent_t *extent,
+		size_t page_index, size_t end_page, uintptr_t vaddr,
+		size_t first_page) {
+	if(extent->order < 9) return false;
+	size_t within = page_index - extent->first_page;
+	size_t count = (size_t)1 << extent->order;
+	if((within & 511) != 0 || within + 512 > count
+			|| page_index + 512 > end_page)
+		return false;
+	uintptr_t page_vaddr = vaddr + (page_index - first_page) * MEM_4K;
+	uintptr_t paddr = pmem_paddr_from_page(extent->head + within);
+	return (page_vaddr & MEM_2MMASK) == 0 && (paddr & MEM_2MMASK) == 0;
+}
+
+page_t *memory_object_page_at(const memory_object_t *object, size_t page_index) {
+	if(!object || !object->committed || page_index >= object->nr_pages)
+		return NULL;
+	const memory_object_extent_t *extent
+		= memory_object_extent_for_page(object, page_index);
+	if(!extent) return NULL;
+	return extent->head + (page_index - extent->first_page);
 }
 
 uint8_t memory_object_seal_at(const memory_object_t *object, size_t page_index) {
@@ -683,17 +705,44 @@ int memory_object_map_range_fixed(address_space_t *address_space,
 	page_entry_t flags = memory_object_page_flags(protections);
 
 	size_t first_page = parent_offset >> MEM_4KSHIFT;
-	for(size_t i = 0; i < page_count; i++) {
-		uintptr_t page_vaddr = vaddr + i * MEM_4K;
+	size_t end_page = first_page + page_count;
+	for(size_t page = first_page; page < end_page; ) {
+		const memory_object_extent_t *extent
+			= memory_object_extent_for_page(object, page);
+		if(!extent) {
+			ret = -EFAULT;
+			goto map_fail;
+		}
+		uintptr_t page_vaddr = vaddr + (page - first_page) * MEM_4K;
+		if(memory_object_extent_2m_at(extent, page, end_page, vaddr,
+				first_page)) {
+			ret = paging_map_2m_noreplace_unlocked(address_space->pgd,
+				page_vaddr, pmem_paddr_from_page(extent->head
+					+ (page - extent->first_page)), flags);
+			if(ret != 0) goto map_fail;
+			INTEGRATION_HOOK_ROOT_BOOTSTRAP_STAGE(
+				ROOT_BOOTSTRAP_PTE_INSTALLED, page_vaddr);
+			page += 512;
+			continue;
+		}
 		ret = paging_map_noreplace_unlocked(address_space->pgd, page_vaddr,
-			pmem_paddr_from_page(memory_object_page_at(object,
-				first_page + i)), flags);
-		if(ret != 0) {
-			size_t mapped_pages = i;
+			pmem_paddr_from_page(memory_object_page_at(object, page)), flags);
+		if(ret != 0) goto map_fail;
+		INTEGRATION_HOOK_ROOT_BOOTSTRAP_STAGE(ROOT_BOOTSTRAP_PTE_INSTALLED,
+			page_vaddr);
+		page++;
+		continue;
+
+map_fail:
+		{
+			size_t mapped_pages = page - first_page;
 			paging_reclaim_batch_t reclaim;
 			paging_reclaim_batch_init(&reclaim);
-			while(i > 0) paging_unmap_unlocked(address_space->pgd,
-				vaddr + (--i) * MEM_4K, &reclaim);
+			while(mapped_pages > 0) {
+				mapped_pages--;
+				paging_unmap_unlocked(address_space->pgd,
+					vaddr + mapped_pages * MEM_4K, &reclaim);
+			}
 			ranked_spinlock_release(&address_space->page_table_lock,
 				page_table_irq_flags);
 			ranked_spinlock_release(&object->lock, object_irq_flags);
@@ -701,14 +750,13 @@ int memory_object_map_range_fixed(address_space_t *address_space,
 			kfree(mapping);
 			resource_account_debit(process->resource_account,
 				RESOURCE_COMMITTED_PAGES, page_count);
-			for(size_t j = 0; j < mapped_pages; j++)
+			for(size_t j = 0; j < page - first_page; j++)
 				paging_flush_tlb(address_space->pgd, vaddr + j * MEM_4K);
 			paging_reclaim_batch_release(&reclaim);
 			address_space_release_active(address_space);
 			memory_object_end_operation(object);
 			return ret;
 		}
-		INTEGRATION_HOOK_ROOT_BOOTSTRAP_STAGE(ROOT_BOOTSTRAP_PTE_INSTALLED, page_vaddr);
 	}
 
 	mapping->object = object;
