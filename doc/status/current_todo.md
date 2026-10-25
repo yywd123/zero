@@ -12,21 +12,30 @@
   `doc/implementation/vtd-deny-all-activation.md`。设备 authority 的 P3a（epoch 2 locator、
   双计数器、claim 键）与 P2a（ECAM allocation 逐条登记 protected interval）已落地；下一步是
   P3b（publish syscall、PCI 复核、`private_binding` 内核派生）或 P2b。退休/换代（P7）不激活。
+- ones 已用公开 ABI 完成 COM2 claim 窄切片（G1）：root 为 INERT child 认领 COM2，child 写 0x2f8
+  并由 QEMU COM2 捕获到字节；缺 `INSTALL_CAPABILITY`、错 resource key 两个负例分别命中 201/202，
+  stale generation 由 host 单测覆盖。证据归 ones `doc/progress.md`；publish/PCI/IRQ 投递/退休仍未覆盖。
 - root 组成已登记（`device-authority.md`“Root 组成”，PROPOSED）：firmware discovery（uACPI）与
   device_manager 都在 root 内，root 自己 publish；独立 firmware_service 延后。
-- S2 候选已写：`doc/roadmap/device-publication.md`（快照头、PUBLISH、COM2 链路、负例、未裁决）；
-  等维护者裁决，不先改 syscall 或 kobject。
+- S2/P3b 实现基线已在 `doc/roadmap/device-publication.md` 收口（快照 owner/预算、固定请求布局、
+  PUBLISH right、映射、失败、PCI 顺序、`private_binding` 与负例矩阵）。snapshot 内部 builder
+  （`include/kernel/acpi_snapshot.h`、`src/arch/x86_64/acpi/snapshot.c`）已覆盖 RSDP、XSDT/RSDT
+  根表、FADT DSDT、32 记录/1 MiB、页尾清零与签名/对齐/别名检查；host 单测补齐根表、DSDT 字段、
+  rev0、32/33 记录边界与溢出守卫。首轮 fresh review 的 2 个 BLOCKER 已修；snapshot 交付改为
+  bootstrap attachment_list + Kernel 预映射（construction ABI epoch 已获准递增），PUBLISH syscall 与公共
+  header 仍待实现/确认。
 - `DSN-001` 执行许可与不可变性：设计见 `doc/roadmap/dsn-001-execution-permit.md`；
   等维护者裁决，不激活实现。
 - 下一个 gate：P3a 已用 COM2 与 host 单测验证；P2a 的 protect 由 guest isolation lane 验证
-  （host 无 MCFG fixture，未做直连单测）；P3b 的 publish syscall 要先有 userspace 发布方（P2b）。
+  （host 无 MCFG fixture，未做直连单测）；P3b 的 LEGACY_IO 发布由 ACPI snapshot 解锁，
+  PCI_FUNCTION 发布仍需 P2b ECAM window。
 
 ## 待裁决
 
 - `device-authority.md` 末尾 10 项取值（窗口生命周期、`private_binding`、identity、
   `class_identity`、claim 回读、`LEGACY_IO`、`REQUESTER_EVIDENCE`、错误码等）。
-- P7（退休协议）：退役/换代的线性化点（`publication_gate`、STAGED claim、锁序）。未裁决前
-  remove/replacement 一律 `-ENOTSUP`。
+- P7（退休协议）实现排期：协议已裁决（`device-authority.md` D12），落地前 remove/replacement 一律
+  `-ENOTSUP`。
 - P2b（窗口对象）的 ABI 形状与 2MB 分块映射、回滚仍未定；P2a 已完成。
 - catalog 是否需要跨记录资源区间排他（当前不做）。
 
@@ -125,4 +134,4 @@
 | RT-003 | 暂停 | archive |
 | R1..R5 | 历史 | archive |
 | DEV-001..008 | 候选 | 各自 owner 或 archive |
-| P7（退休协议） | 未裁决 | `doc/roadmap/device-authority.md` |
+| P7（退休协议） | 协议已裁决，未实现 | `doc/roadmap/device-authority.md` |

@@ -2246,6 +2246,19 @@ static bool discovery_describe_and_stale_test(void) {
 	com2.generation = 2;
 	TEST_CHECK(device_discovery_publish(&domain, &com2) == 0);
 	TEST_CHECK(device_discovery_view_revalidate(&com2_view) == -ESTALE);
+	/* claim 提交使用的同一 predicate：旧 view 的值必须 -ESTALE，新 view 的值通过。 */
+	TEST_CHECK(device_discovery_snapshot_revalidate(&domain, &com2_view.locator,
+		com2_view.generation, com2_view.incarnation,
+		com2_view.topology_generation, &com2_view.private_binding) == -ESTALE);
+	device_discovery_scan_t fresh_scan;
+	device_discovery_view_t fresh_view;
+	TEST_CHECK(device_discovery_scan_open(&domain, false, &fresh_scan) == 0);
+	TEST_CHECK(device_discovery_scan_next(&fresh_scan, &fresh_view) == 1);
+	TEST_CHECK(device_discovery_snapshot_revalidate(&domain, &fresh_view.locator,
+		fresh_view.generation, fresh_view.incarnation,
+		fresh_view.topology_generation, &fresh_view.private_binding) == 0);
+	device_discovery_scan_close(&fresh_scan);
+	device_discovery_view_close(&fresh_view);
 	TEST_CHECK(com2_view.record_bytes == saved_size
 		&& memcmp(com2_view.records, saved, saved_size) == 0);
 	device_discovery_domain_kill(&domain);

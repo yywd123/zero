@@ -793,6 +793,7 @@ def run(
     receipt_dir = os.environ.get("ZERO_QEMU_RECEIPT_DIR")
     run_dir = Path(tempfile.mkdtemp(prefix="zero-production-ready."))
     serial = run_dir / "serial.log"
+    com2 = run_dir / "com2.log"
     qmp = run_dir / "qmp.sock"
     gdb_endpoint = run_dir / "gdb.sock"
     qmp_journal = run_dir / "qmp.jsonl"
@@ -856,7 +857,6 @@ def run(
             shutil.copyfile(bundle, bundle_target)
             if common.sha256_file(bundle_target) != bundle_hash:
                 raise RuntimeError("production root bundle private ESP identity mismatch")
-        com2 = run_dir / "com2.log"
         if ovmf is not None:
             ovmf_sha256 = common.sha256_file(ovmf)
             firmware_path = str(ovmf)
@@ -1178,6 +1178,8 @@ def run(
                         common.durable_copy(source, destination / name)
                 if serial.is_file():
                     common.durable_copy(serial, destination / serial.name)
+                if com2.is_file():
+                    common.durable_copy(com2, destination / com2.name)
                 common.durable_marker(destination / "receipt-complete")
         except (OSError, TypeError, ValueError, RuntimeError) as error:
             print(f"production EFI: could not publish receipt: {error}",

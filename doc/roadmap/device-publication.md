@@ -52,61 +52,94 @@ struct zero_acpi_snapshot_header {
 physical-map 权限。OSL 的 `map(addr, len)` 必须命中某个记录且范围完整，否则返回失败；不允许 raw
 physical fallback。`unmap` 是 no-op，快照生命周期与 root 相同。
 
-### 交付：bootstrap envelope + sealed memory object
+### 交付：bootstrap attachment_list + sealed memory object
 
-bootstrap block 从固定 144 字节结构改为 UEFI configuration-table 风格的**有界、无指针、按 kind 扩展**的
-envelope。一次构造 ABI 换代，之后新增启动事实只加 entry，不再动 envelope 尺寸。
+bootstrap block 从固定 144 字节结构改为有界的 **attachment_list**（形状借鉴 UEFI configuration
+table，但不用绝对指针、不用 GUID key、不做通用 registry）。一次构造 ABI 换代，之后新增启动事实
+只加 attachment，不再动 list header 或已有 payload 的 layout。
 
 ```text
-struct zero_bootstrap_header {
-    uint32_t magic;
-    uint16_t version;
+struct zero_bootstrap_attachment_list {
+    uint32_t magic;        // 'ZALT'
+    uint16_t version;      // 1
     uint16_t flags;
-    uint32_t size;         // 整个 envelope 的字节数
-    uint32_t entry_count;  // <= 8
-    uint32_t reserved;
-};
+    uint32_t size;         // 整个 list 的字节数
+    uint16_t entry_count;  // <= 8
+    uint16_t reserved0;
+    uint32_t crc32;        // IEEE 802.3；计算时本字段置 0
+    uint32_t reserved1;
+};                         // 24 bytes
 
-struct zero_bootstrap_entry {
-    uint16_t kind;         // BASE=1, FIRMWARE_TABLES=2, ...
-    uint16_t flags;        // 例如 ABSENT
-    uint32_t offset;       // 相对 envelope 起点，不是绝对指针
+struct zero_bootstrap_attachment {
+    uint8_t  key[4];       // 4CC，例如 'BASE'、'FWTB'
+    uint8_t  flags;
+    uint8_t  reserved0;
+    uint16_t reserved1;
+    uint32_t offset;       // 相对 list 起点，不是绝对指针
     uint32_t length;
-};
+};                         // 16 bytes
+
+struct zero_bootstrap_payload {
+    uint16_t version;      // 每个 attachment 自己的版本
+    uint16_t size;
+    uint32_t flags;
+};                         // 8 bytes，payload 的公共前缀
 ```
 
-- entry 只带相对 offset；不允许绝对指针、函数指针、循环引用。Kernel 在启动 root 前校验
-  offset/length 在 envelope 内、对齐、互不重叠、count 有界；root 按不可信输入再校验一次。
-- `kind` 是固定小枚举，不是通用 plugin registry；新增事实增加 kind，未知 kind 由旧 root 忽略。
-- `BASE=1` 承载现有 process/thread/domain、page size、vaddr 边界、bundle address；
-  `FIRMWARE_TABLES=2` 的 payload 候选：
+- payload 内联在 list 中（不指向外部 buffer），offset/length 覆盖公共前缀与内容；Kernel 在启动
+  root 前校验 magic/version/size/crc、offset/length 在 list 内、8 字节对齐、互不重叠、
+  `entry_count <= 8`、key 不重复；root 按不可信输入再校验一次。
+- 新增 attachment 只增加一个 key + payload；不重排、不改变已有 entry/payload layout。payload
+  不兼容变化时递增该 payload 的 `version`，或换一个新 key；同一个 key 不得重解释。
 
-```text
-struct zero_bootstrap_firmware_tables {
-    uint64_t address;      // Kernel 预映射的只读 VA
-    uint64_t bytes;
-    uint64_t generation;   // boot generation 或快照内容摘要
-    uint32_t table_count;
-    uint32_t flags;        // PRESENT | ABSENT
-};
-```
+#### key 与查询
 
-快照本体由 Kernel 建为 memory object：表数据复制进页面、`MEMORY_SEAL_NO_WRITE` 封存、RO/NX。
+候选 key（固定表，放在本文；实现时同步到公共 header）：
+
+| key | payload | 说明 |
+|---|---|---|
+| `BASE` | 旧固定块的事实：process/thread/domain、boot timestamp、generation、page size、vaddr 边界、audit cookie、bundle address/bytes | 每个 list 恰好一条 |
+| `FWTB` | `{address, bytes, generation, table_count, flags}` | firmware table snapshot；可 `ABSENT` |
+| `TIME` 等 | 后续按真实消费者增加 | 现在不预留空项 |
+
+- 查询用 key 线性扫描（最多 8 条），不需要 hash 或固定序号。固定序号的问题不是性能，而是
+  “插入/重排会静默改变旧消费者的绑定”；key 查询让顺序不进入契约。
+- 为什么用 4CC 而不是 GUID：这些 attachment 是 Kernel 自己写的启动事实，不是第三方可扩展的
+  配置表；GUID 的 vendor 唯一性在这里没有收益，16 字节不透明 key 反而更难审阅、容易写错，
+  也会诱导出 registry/plugin 模型。4CC（ACPI 风格）可读、可 grep、4 字节比较，代价是需要一张
+  很小的中央 key 表；这正是我们愿意接受的治理成本。
+- 如果将来真的出现第三方扩展，增加一个 `VNDR` attachment，在其 payload 内放 GUID；不要现在
+  把整个容器做成 GUID keyed。
+
+#### CRC32
+
+- `crc32` 覆盖 header（本字段置 0）+ 全部 entries + 内联 payloads；算法是 IEEE 802.3
+  （poly 0x04C11DB7，init/final 0xFFFFFFFF，reflected），与 UEFI config table 的常见实现一致。
+  firmware table 本体是独立 memory object（1 MiB 上限），由每张表自己的 checksum 覆盖，
+  不再整块 CRC。
+- CRC 只证明“这份 list 没有被截断/错位/部分复制”，**不是认证，也不是 authority**：Kernel 是
+  作者，映射是 RO。root 校验失败按 `ABSENT`/拒绝启动事实处理，不能因为 CRC 通过就相信内容。
+- Kernel 在封存前计算并写入 CRC；root 在消费前重算。任何一边发现 magic/version/size/CRC/
+  边界不符都 fail closed，不做部分解释。
+
+#### 快照本体
+
+快照由 Kernel 建为 memory object：表数据复制进页面、`MEMORY_SEAL_NO_WRITE` 封存、RO/NX。
 Kernel 在 `production_init_launch` 里把它映射到 root 的保留 VA，和 bundle source、stack、
-bootstrap block 同一批 mapping 安装；映射建立后才释放 creator 引用，映射生命周期与 root 相同。
+attachment_list 同一批 mapping 安装；映射建立后才释放 creator 引用，映射生命周期与 root 相同。
 
 不把 snapshot 的 map cap 交给 root：root 不需要选 VA、重映射或 unmap，一个 cap 只会引入
 right、duplicate/transfer、alias 和生命周期问题。需要“受限映射”的是 claim 期的 MMIO：那里
 resource 在认领时才授予，才适合 memory object cap + 受限 map。快照是启动输入，预映射更直接。
 
-失败语义：封存或映射失败时，`FIRMWARE_TABLES` entry 标 `ABSENT`、`bytes=0`；root 仍可启动，
-但不得发布设备，也不得回退到 raw physical 或 Kernel AML。是否在 `production_init_launch`
-里直接拒绝 root 属于未裁决项。
+失败语义：封存或映射失败时，`FWTB` attachment 标 `ABSENT`、`bytes=0`；root 仍可启动，但不得
+发布设备，也不得回退到 raw physical 或 Kernel AML。是否在 `production_init_launch` 里直接拒绝
+root 属于未裁决项。
 
 迁移代价：旧 root 严格检查 `size == 144` 且 `reserved1[0..3] == 0`
-（`user/init/production_init.c:255`、`user/playground/playground.c:44`），所以 envelope 是
-**不兼容构造 ABI 变化**：递增 construction ABI epoch，迁移 `user/init`、`user/playground`、
-ones root 等全部消费者，删除旧固定布局。按接口纪元规则，递增前需维护者确认。
+（`user/init/production_init.c:255`、`user/playground/playground.c:44`），所以 attachment_list
+是**不兼容构造 ABI 变化**：递增 construction ABI epoch，迁移 `user/init`、`user/playground`、
+ones root 等全部消费者，删除旧固定布局。维护者已于 2026-10-25 确认这次换代。
 
 替代（未选）：EFI 阶段直接构造快照并作为 root bundle 成员；或新增 `ACPI_SNAPSHOT_MAP` syscall。
 前者需要 EFI 侧解析完整表闭包，后者把启动前提变成运行期服务，二者都比预映射多一层状态。
@@ -184,7 +217,7 @@ struct zero_experimental_device_publish_request {
 
 1. Kernel 启动：建立快照，`main.c` 不再调用 `device_catalog_bootstrap_publish(&com2)`；
    catalog 初始为空。
-2. root 从 bootstrap envelope 的 `FIRMWARE_TABLES` entry 取预映射快照，uACPI OSL 只从快照读表；
+2. root 从 bootstrap attachment_list 的 `FWTB` attachment 取预映射快照，uACPI OSL 只从快照读表；
    S1 的 PNP0501 发现逻辑在 root 内复用，产出发布请求。
 3. root 调 `PUBLISH` 发布 COM2：locator `LEGACY_IO 0x2f8/8`、class 16550、PIO `0x2f8/8`、
    IRQ 3 level/high。Kernel 记 `PROVIDER_ATTESTED`，identity 由 locator 派生。
@@ -220,11 +253,11 @@ struct zero_experimental_device_publish_request {
 4. **PUBLISH right**：单独分配 `CATALOG_RIGHT_PUBLISH`（下一个空闲 bit），不复用 `PROPOSE`；
    additive，不递增 epoch。若旧消费者拒绝未知 right，按接口纪元规则处理，不静默剥离。
 5. **快照映射**：不新增 syscall。Kernel 在 `production_init_launch` 里把 sealed memory object
-   预映射到 root 的保留 VA（NOREPLACE、WB/RO/NX），envelope 的 `FIRMWARE_TABLES` entry 携带
+   预映射到 root 的保留 VA（NOREPLACE、WB/RO/NX），attachment_list 的 `FWTB` attachment 携带
    `{address, bytes, generation, table_count, flags}`；映射随地址空间拆除。快照缓冲必须是独立整页
    分配且清零，`header.total_bytes` 是逻辑长度；公共 wire header 定稿时放
    `include/zero/experimental/acpi_snapshot.h`，同步 MIT allowlist。bootstrap block 改为
-   envelope 属于 construction ABI 不兼容变化，递增前需维护者确认并迁移全部 root 消费者。
+   attachment_list 属于 construction ABI 不兼容变化，已确认（2026-10-25）并迁移全部 root 消费者。
 6. **快照失败**：只禁用设备发布，不 panic；root 得不到表输入，平台基线决定“无设备”，不回退到
    Kernel AML。
 7. **PCI 适配器顺序**：P3b 的 PCI 复核使用 Kernel 内部 `pci_read_config_segment`/MCFG 直读，
@@ -235,11 +268,11 @@ struct zero_experimental_device_publish_request {
 
 ## 未裁决
 
-1. **construction ABI 换代**：bootstrap block 改为 envelope，旧 root 的 `size == 144` 检查会拒绝；
-   是否接受这次不兼容换代、以及 construction epoch 的编号与迁移范围（`user/init`、`user/playground`、
-   ones root）需要维护者确认。
-2. **envelope entry 集合**：BASE 与 FIRMWARE_TABLES 之外是否立刻增加 BOOT_TIME/CONSOLE 等 kind；
-   本候选只要求固定小枚举，不建通用 registry。
+1. **construction ABI 换代**：已确认（2026-10-25）接受这次不兼容换代并递增 construction epoch。
+   bootstrap block 改为 attachment_list，迁移 `user/init`、`user/playground`、ones root；具体编号
+   在实现时按接口纪元规则分配。
+2. **attachment key 集合**：BASE 与 FWTB 之外是否立刻增加 TIME/CONSOLE 等 key；key 表与 4CC
+   中央登记规则需要维护者确认，本候选只要求固定小表，不建通用 registry。
 3. **快照失败策略**：root 以 `ABSENT` 启动但禁止发布（当前基线），还是在 `production_init_launch`
    直接拒绝 root。
 4. **publish 请求编码**：固定布局的精确偏移与 `properties`/`resources` 上限；定稿前进公共 header。
@@ -264,8 +297,8 @@ struct zero_experimental_device_publish_request {
 | 槽位耗尽 | `-ENOSPC`，不覆盖 |
 | 快照坏 checksum / 超预算 / 重复 orig_base / 重叠 / 未登记表 | 快照不发布，无部分 |
 | 非 holder map / 二次 map | 已删除：快照在启动前预映射，无 map syscall |
-| envelope entry 越界 / 重叠 / 未知 kind / 计数超限 | Kernel 拒绝构造；root 侧再校验并拒绝 |
-| 旧 root 收到 envelope | 拒绝启动（construction epoch 不匹配），不得静默按旧布局解释 |
+| attachment_list entry 越界 / 重叠 / 未知 key / 计数超限 / CRC 不符 | Kernel 拒绝构造；root 侧再校验并拒绝 |
+| 旧 root 收到 attachment_list | 拒绝启动（construction epoch 不匹配），不得静默按旧布局解释 |
 | update 后旧 view claim commit | `-ESTALE`，已成立 claim 不被 update 撤销 |
 
 每个负例必须命中具体断言；timeout/panic 不算证人。S5 依赖 P2b ECAM window，S6 依赖 QMP
