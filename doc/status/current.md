@@ -690,15 +690,14 @@
 - Memory object 不再是 128 页/512 KiB 硬上限：create 只分配对象结构，commit 按 extent
   分配数据页和 4 KiB metadata chunk；`MEMORY_OBJECT_MAX_PAGES` 只是 host fixture 容量。
   完整且对齐的 2 MiB extent 已映射为 PMD leaf，其余（小对象、碎片、partial range）回退 4K。
-- ACPI 表闭包已由 Kernel 建为 2 MiB sealed memory object，预映射到 root `0x20000000`；
-  `FWTB` attachment 携带地址/长度/代次/表数，root 打开 bootstrap 时校验快照 magic。
-  同时 Kernel 从 firmware ledger 建立 `FIRMWARE_WINDOW`（type 29），以 non-delegatable
-  capability 安装到 root，并通过 `FWMW` attachment 交付 handle/region_count/RSDP physical；
+- Kernel 不再生成 ACPI snapshot：`acpi_snapshot` builder、2 MiB snapshot 对象和
+  FWTB 生产路径已删除。`FWTB` attachment 只保留为 `ABSENT` 的 epoch 3 兼容 key；
+  root 的实际输入是 firmware ledger 建立的 `FIRMWARE_WINDOW`（type 29），以
+  non-delegatable capability 安装，并经 `FWMW` 交付 handle/region_count/RSDP physical。
   window `DESCRIBE/MAP/UNMAP` syscall 已实现。ones root 已在 guest 中完成
   RSDP window 消费（T-FW-4a）和 uACPI OSL 接线（T-FW-4b）；uACPI
   `initialize/namespace_load` 在 QEMU 返回 0 并找到 `\_SB`，但 PCI/IO/IRQ
   均为无 effect 的 stub。
-  快照失败时 FWTB 为 `ABSENT`，root 仍启动但不具备设备发布输入。
 - TLB shootdown仍逐页、逐target同步；`paging_lock`使用保存并关闭本地中断的`irq_spinlock_t`，尚未进入ranked lockdep。
 - `address_space_t`仍暴露PGD；resident mask、per-AS generation、range batching、PCID、CPU hotplug和动态kernel顶层传播尚未实现。
 - 只支持四级分页并在boot早期拒绝`CR4.LA57`；未来LA57需要重新设计user/kernel root边界。

@@ -17,22 +17,16 @@
   stale generation 由 host 单测覆盖。证据归 ones `doc/progress.md`；publish/PCI/IRQ 投递/退休仍未覆盖。
 - root 组成已登记（`device-authority.md`“Root 组成”，PROPOSED）：firmware discovery（uACPI）与
   device_manager 都在 root 内，root 自己 publish；独立 firmware_service 延后。
-- S2/P3b 实现基线已在 `doc/roadmap/device-publication.md` 收口（快照 owner/预算、固定请求布局、
-  PUBLISH right、映射、失败、PCI 顺序、`private_binding` 与负例矩阵）。snapshot 内部 builder
-  （`include/kernel/acpi_snapshot.h`、`src/arch/x86_64/acpi/snapshot.c`）已覆盖 RSDP、XSDT/RSDT
-  根表、FADT DSDT、32 记录/1 MiB、页尾清零与签名/对齐/别名检查；host 单测补齐根表、DSDT 字段、
-  rev0、32/33 记录边界与溢出守卫。首轮 fresh review 的 2 个 BLOCKER 已修；snapshot 交付改为
-  bootstrap attachment_list + Kernel 预映射（construction ABI epoch 已递增到 3），PUBLISH syscall 与公共
-  header 仍待实现/确认。attachment_list 的类型、CRC32、builder（`include/kernel/boot_attachment.h`、
-  `src/kernel/boot_attachment.c`）与 host 单测已完成；`production_init`、`user/init`、`user/playground`
-  与 19 个 integration root 消费者已迁移到 epoch 3，FWTB 预映射已接入，FWMW 已交付
-  non-delegatable `FIRMWARE_WINDOW` capability；ones root 已完成 T-FW-4a 的 RSDP
-  window 消费和 T-FW-4b 的 uACPI `initialize/namespace_load`；剩余 T-FW-5
-  删除 snapshot 路径。
+- S2/P3b 实现基线保留在 `doc/roadmap/device-publication.md`。Kernel 的 ACPI snapshot
+  builder、2 MiB snapshot object 和 FWTB 生产路径已删除（T-FW-5a）；FWTB 只保留
+  `ABSENT` 兼容 key。production root 的实际输入是 `FIRMWARE_WINDOW` + `FWMW`
+  （construction epoch 3）；ones root 已完成 T-FW-4a/T-FW-4b，uACPI
+  `initialize/namespace_load` 在 QEMU 返回 0 并找到 `\_SB`。PUBLISH syscall 与公共
+  header 仍待实现/确认。
 - `DSN-001` 执行许可与不可变性：设计见 `doc/roadmap/dsn-001-execution-permit.md`；
   等维护者裁决，不激活实现。
 - 下一个 gate：P3a 已用 COM2 与 host 单测验证；P2a 的 protect 由 guest isolation lane 验证
-  （host 无 MCFG fixture，未做直连单测）；P3b 的 LEGACY_IO 发布由 ACPI snapshot 解锁，
+  （host 无 MCFG fixture，未做直连单测）；P3b 的 LEGACY_IO 发布由 firmware window 解锁，
   PCI_FUNCTION 发布仍需 P2b ECAM window。
 
 ## 待裁决
@@ -43,8 +37,7 @@
   domain 配额受权 resize、2 MiB 映射。确认后再改实现。
   页表层 2 MiB leaf 的 map/unmap/protect/split 已落地（`52ceb76`，集成用例
   `2m_leaf_map_unmap` 通过）；memory_object 的完整对齐 2 MiB extent 已接入 PMD leaf，
-  其余回退 4K。ACPI 快照已作为 2 MiB sealed object 预映射到 root `0x20000000`，
-  `FWTB` attachment 与 root magic 校验已接通；设备发布仍待 P3b。
+  其余回退 4K。Firmware window 已交付 root 并可读 ACPI 表；设备发布仍待 P3b。
 - `device-authority.md` 末尾 10 项取值（窗口生命周期、`private_binding`、identity、
   `class_identity`、claim 回读、`LEGACY_IO`、`REQUESTER_EVIDENCE`、错误码等）。
 - P7（退休协议）实现排期：协议已裁决（`device-authority.md` D12），落地前 remove/replacement 一律
@@ -62,7 +55,8 @@
 - `DEV-005/006/007/008`：kernel-log-read、Scaffold 生命周期、root/transport 迁移、
   guest catalog；见 `doc/engineering/` 与 `doc/roadmap/boot-environment.md`。
 - `DSN-002` 可控执行环境、`DSN-003` 慢/坏设备 IO 边界：暂停，细节见 archive。
-- ones `ONS-007-A1`：真实 ACPI snapshot 交付暂停，等 DSN-001/DSN-004 收拢；
+- ones `ONS-007-A1`：真实 ACPI 输入已由 `FWMW` window 交付；userspace table directory、
+  private copy 和动态表身份仍未完成；
   顺序归 ones `PLAN.md`。
 - Storage / partition、VFS、完整 Native Runtime：未激活，顺序见
   `doc/roadmap/storage-runtime-mainline.md`；本文件不复制远期阶段。

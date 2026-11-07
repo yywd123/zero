@@ -174,12 +174,6 @@ int acpi_tables_init(void);
 int acpi_table_find(const char signature[4], const void **table, size_t *length);
 size_t acpi_table_count(void);
 
-/*
- * 从已接纳的 RSDP + 表闭包（含根表与 FADT 引用的 DSDT）建立 immutable snapshot 目录。
- * buffer 由调用者拥有；失败在写入前返回，不产生部分快照。
- * 无有效闭包/缺 FADT/DSDT 返回 -ENODEV/-ENOENT；预算不足返回 -ENOSPC。
- */
-int acpi_snapshot_from_tables(void *buffer, size_t capacity, size_t *out_bytes);
 
 /*
  * 从 FADT 的 x_dsdt/dsdt 字段解析 DSDT 物理地址。

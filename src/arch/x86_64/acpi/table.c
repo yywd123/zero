@@ -1,5 +1,4 @@
 #include <acpi/table.h>
-#include <kernel/acpi_snapshot.h>
 
 #include <boot/environment.h>
 #include <kernel/log.h>
@@ -232,65 +231,4 @@ int acpi_fadt_dsdt_physical(uint64_t *out_physical) {
 	int ret = acpi_table_find("FACP", &fadt, &length);
 	if(ret != 0) return ret;
 	return acpi_fadt_dsdt_extract(fadt, length, out_physical);
-}
-
-int acpi_snapshot_from_tables(void *buffer, size_t capacity, size_t *out_bytes) {
-	if(!g_ready || !g_rsdp || !g_rsdp_length || !g_root || !g_root_length
-			|| !g_root_physical)
-		return -ENODEV;
-	if(!buffer || !out_bytes)
-		return -EINVAL;
-
-	struct acpi_snapshot_source sources[ACPI_MAX_TABLES + 3];
-	size_t count = 0;
-	sources[count++] = (struct acpi_snapshot_source) {
-		.bytes = g_rsdp,
-		.length = g_rsdp_length,
-		.orig_base = g_rsdp_physical,
-		.rsdp = true,
-	};
-	/* RSDP 的根指针必须先能在目录里命中，否则 OSL 第一步就走出快照。 */
-	sources[count++] = (struct acpi_snapshot_source) {
-		.bytes = g_root,
-		.length = g_root_length,
-		.orig_base = g_root_physical,
-		.rsdp = false,
-	};
-	for(size_t i = 0; i < g_table_count; i++) {
-		sources[count++] = (struct acpi_snapshot_source) {
-			.bytes = g_tables[i].ptr,
-			.length = g_tables[i].length,
-			.orig_base = g_tables[i].physical,
-			.rsdp = false,
-		};
-	}
-
-	/* FADT 引用的 DSDT 不在 XSDT 里；uACPI 命名空间需要它。 */
-	uint64_t dsdt_physical = 0;
-	int ret = acpi_fadt_dsdt_physical(&dsdt_physical);
-	if(ret != 0) return ret;
-	bool dsdt_present = false;
-	for(size_t i = 0; i < count; i++)
-		if(sources[i].orig_base == dsdt_physical) {
-			dsdt_present = true;
-			break;
-		}
-	if(!dsdt_present) {
-		const void *dsdt;
-		size_t dsdt_length;
-		ret = acpi_map_table(dsdt_physical, &dsdt, &dsdt_length);
-		if(ret != 0) return ret;
-		sources[count++] = (struct acpi_snapshot_source) {
-			.bytes = dsdt,
-			.length = dsdt_length,
-			.orig_base = dsdt_physical,
-			.rsdp = false,
-		};
-	}
-	if(count > ACPI_SNAPSHOT_MAX_TABLES) {
-		printk("acpi: snapshot skipped: %lu records > %u\n",
-			(unsigned long)count, ACPI_SNAPSHOT_MAX_TABLES);
-		return -ENOSPC;
-	}
-	return acpi_snapshot_build(sources, count, buffer, capacity, out_bytes);
 }

@@ -251,8 +251,16 @@ T-FW-5 删除 snapshot 路径
   并找到 `\_SB`；flags 打开 bad-checksum/bad-signature/proactive checksum；
 - root 以 `thread-exit` 结束。
 
-尚未实现：删除 snapshot 路径（T-FW-5）。
-当前 snapshot 仍是 Kernel 生成 FWTB 的过渡路径，但 ones root 已不再依赖它。
+`T-FW-5a`（删除 snapshot producer）已落地：
+
+- 删除 `include/kernel/acpi_snapshot.h`、`src/arch/x86_64/acpi/snapshot.c`、
+  `acpi_snapshot_from_tables` 及其 host suite；
+- `production_init` 不再创建 2 MiB snapshot object、不建立 FWTB mapping；
+- FWTB attachment 仅作为 `ABSENT` 的 epoch 3 兼容 key 保留，没有生产者；
+- QEMU root-bootstrap 与 ones uACPI smoke 在无 snapshot 下通过。
+
+剩余 T-FW-5b：删除 FWTB key/payload 本身。它会改变 construction epoch 3 的
+公共 attachment 集合，需要单独确认后再做；当前不把它伪装成已完成。
 
 ## 暴露边界与可移植性
 

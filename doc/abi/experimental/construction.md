@@ -47,6 +47,8 @@ entry_count<=8、crc32），entry 16 bytes（4CC key、offset、length），payl
 `BASE` payload 112 bytes：process self 8、thread self 16、root domain 24、boot timestamp 32、
 boot generation 40、page size 48、vaddr min/max 56/64、audit 72、bundle address 80、bundle bytes 88。
 `FWTB` payload 56 bytes：address 8、bytes 16、generation 24、table count 32、flags 36。
+T-FW-5a 起 Kernel 不再生产 FWTB；该 key/payload 只保留为 epoch 3 的 `ABSENT` 兼容
+解析面，当前没有 live consumer。删除 key 本身需要改变公共 attachment 集合，另行裁决。
 `FWMW` payload 40 bytes：handle 8、region count 16、flags 20、RSDP physical 24、
 reserved 32；它交付 `FIRMWARE_WINDOW` capability 的 handle 和 RSDP 物理地址，不交付
 EFI 类型或其它 physical authority。`handle` 只在该 root process 的 capability namespace

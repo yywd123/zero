@@ -12,7 +12,6 @@ bool capability_batch_test(void);
 bool capability_derivation_test(void);
 bool sort_test(void);
 bool acpi_test(void);
-bool acpi_snapshot_test(void);
 bool bootstrap_attachment_test(void);
 bool firmware_fact_test(void);
 bool device_graph_test(void);
@@ -85,7 +84,6 @@ int main(int argc, char **argv) {
 		{"capability derivation depth", capability_derivation_test},
 		{"sort", sort_test},
 		{"ACPI bounds", acpi_test},
-		{"ACPI snapshot directory", acpi_snapshot_test},
 		{"bootstrap attachment list", bootstrap_attachment_test},
 		{"firmware typed facts", firmware_fact_test},
 		{"device graph", device_graph_test},

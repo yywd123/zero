@@ -16,7 +16,10 @@ userspace 既没有表输入，也没有 publish 入口。root all-in-one 后，
 1. 一份 Kernel 校验并封存的 immutable ACPI 快照，只读交给 root；
 2. 一个只有 root 能调用的 publish syscall，把 uACPI 得到的 locator/class/resource 写入 catalog。
 
-## 输入：immutable ACPI 快照
+## 输入：immutable ACPI 快照（SUPERSEDED，仅历史）
+
+T-FW-5a 已删除 Kernel snapshot 生产和 FWTB 映射；本节保留为设计历史。当前输入是
+`FIRMWARE_WINDOW` + `FWMW`，见 `firmware-delivery.md`。
 
 ### 内容与封存
 
@@ -162,15 +165,13 @@ ones root 等全部消费者，删除旧固定布局。维护者已于 2026-10-2
 替代（未选）：EFI 阶段直接构造快照并作为 root bundle 成员；或新增 `ACPI_SNAPSHOT_MAP` syscall。
 前者需要 EFI 侧解析完整表闭包，后者把启动前提变成运行期服务，二者都比预映射多一层状态。
 
-实现状态（2026-11-07）：attachment_list 类型、CRC32、builder 与 host 单测已落地；
-`production_init` 已改写为 attachment_list（BASE + FWTB + FWMW）：Kernel 把 ACPI 快照建为 2 MiB
-memory object，封存 NO_WRITE 后预映射到 root 保留 VA `0x20000000`，root 打开 bootstrap
-时校验 FWTB 地址与快照 magic。同时 Kernel 从 firmware ledger 建立
-`FIRMWARE_WINDOW` 对象、以 non-delegatable capability 安装到 root，并把 handle 经
-`FWMW` 交付；window 的 `MAP/DESCRIBE/UNMAP` syscall 已实现。ones root 已在 guest
-中完成 T-FW-4a 的 RSDP window 消费和 T-FW-4b 的 uACPI OSL 接线；uACPI
-`initialize/namespace_load` 在 QEMU 返回 0 并找到 `\_SB`，但不产生 PCI/IO/IRQ effect。
-快照建立失败只写 `FWTB ABSENT`，不阻塞 root 启动。`user/init`、`user/playground` 与 19 个
+实现状态（2026-11-07，T-FW-5a）：attachment_list 类型、CRC32、builder 与 host 单测仍在；
+Kernel 已删除 ACPI snapshot builder、2 MiB snapshot object 和 FWTB 生产路径，FWTB
+只保留为 `ABSENT` 的 epoch 3 兼容 key。root 的实际输入是 firmware ledger 建立的
+`FIRMWARE_WINDOW` 对象，以 non-delegatable capability 安装，并经 `FWMW` 交付
+handle/RSDP physical；window 的 `MAP/DESCRIBE/UNMAP` syscall 已实现。ones root 已在
+guest 中完成 T-FW-4a/T-FW-4b，uACPI `initialize/namespace_load` 返回 0 并找到
+`\_SB`，但不产生 PCI/IO/IRQ effect。`user/init`、`user/playground` 与 19 个
 `user/integration/root_bundle/*` 消费者已同步迁移，construction ABI epoch 为 3；
 设备发布 syscall 仍未接线。
 
