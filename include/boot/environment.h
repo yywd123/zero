@@ -59,6 +59,15 @@ typedef enum boot_memory_owner {
 	BOOT_MEMORY_OWNER_PLATFORM,
 } boot_memory_owner_t;
 
+/* firmware 内存的启动期分类；不是 device/authority 分类。 */
+typedef enum boot_memory_firmware_class {
+	BOOT_MEMORY_FIRMWARE_NONE = 0,
+	BOOT_MEMORY_FIRMWARE_ACPI_RECLAIM,
+	BOOT_MEMORY_FIRMWARE_ACPI_NVS,
+	BOOT_MEMORY_FIRMWARE_RUNTIME_SERVICES,
+	BOOT_MEMORY_FIRMWARE_RESERVED,
+} boot_memory_firmware_class_t;
+
 #define BOOT_MEMORY_MANAGEABLE BIT(0)
 #define BOOT_MEMORY_RUNTIME BIT(1)
 #define BOOT_MEMORY_BOOTSTRAP_MAPPED BIT(2)
@@ -68,6 +77,7 @@ typedef struct boot_memory_entry {
 	uint64_t page_count;
 	boot_memory_kind_t kind;
 	boot_memory_owner_t owner;
+	boot_memory_firmware_class_t firmware_class;
 	uint32_t attributes;
 } boot_memory_entry_t;
 

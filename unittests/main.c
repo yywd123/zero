@@ -52,6 +52,7 @@ bool lifetime_anchor_test(void);
 bool external_vector_test(void);
 bool address_space_mapping_test(void);
 bool physical_resource_registry_test(void);
+bool firmware_memory_test(void);
 bool user_output_transaction_test(void);
 bool diagnostic_record_test(void);
 bool formatted_message_record_test(void);
@@ -93,6 +94,7 @@ int main(int argc, char **argv) {
 		{"external IRQ vector allocator", external_vector_test},
 		{"address-space mapping lifetime", address_space_mapping_test},
 		{"physical resource registry", physical_resource_registry_test},
+		{"firmware memory ledger", firmware_memory_test},
 		{"bounded user output transaction", user_output_transaction_test},
 		{"boot command line", boot_cmdline_test},
 		{"boot environment", boot_env_test},

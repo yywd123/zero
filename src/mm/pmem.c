@@ -12,6 +12,7 @@
 #include <mm/pmem.h>
 #include <mm/vmem.h>
 #include <mm/buddy.h>
+#include <mm/firmware_memory.h>
 
 #include <kernel/log.h>
 #include <kernel/paging.h>
@@ -54,6 +55,7 @@ static int pmem_analyze_entry(void *callback_private,
 			|| (entry->kind == BOOT_MEMORY_MMIO && !runtime_mmio))
 		return 0;
 	uint32_t kinds = PHYSICAL_RESOURCE_PROTECTED_FIRMWARE;
+	(void)firmware_memory_capture(entry);
 	if(entry->attributes & BOOT_MEMORY_MANAGEABLE)
 		kinds = PHYSICAL_RESOURCE_PROTECTED_RAM
 			| PHYSICAL_RESOURCE_PROTECTED_BUDDY;
@@ -79,8 +81,12 @@ static int pmem_import_memory(void *consumer_private,
 
 void pmem_init() {
 	pmem_import_context_t context = {0};
+	firmware_memory_reset();
 	int ret = boot_env_with_memory_entries(pmem_import_memory, &context);
 	if(ret != 0) panic("pmem: boot memory import failed: %d", ret);
+	printk("firmware: ledger regions=%lu complete=%u\n",
+		(unsigned long)firmware_memory_region_count(),
+		firmware_memory_ledger_complete() ? 1U : 0U);
 	buddy_zone_init();
 }
 

@@ -58,8 +58,16 @@ typedef struct pmem_withheld_range {
 	uint64_t page_count;
 } pmem_withheld_range_t;
 
+/* 启动期 firmware 内存账本；只记录 ACPI reclaim/NVS，不表示 device authority。 */
+#define PMEM_FIRMWARE_REGION_CAPACITY 64U
+typedef struct pmem_firmware_region {
+	uintptr_t physical_start;
+	uint64_t page_count;
+	boot_memory_firmware_class_t firmware_class;
+} pmem_firmware_region_t;
+
 typedef int (*pmem_withheld_range_callback_t)(void *callback_private,
-	const pmem_withheld_range_t *range);
+		const pmem_withheld_range_t *range);
 
 #define pmem_page_to_pfn(page) (pmem_validate_pfn((size_t)((page) - g_pages)))
 #define pmem_pfn_to_page(pfn) (&g_pages[pmem_validate_pfn(pfn)])
@@ -76,6 +84,9 @@ int pmem_for_each_withheld_range(pmem_withheld_range_callback_t callback,
 int pmem_close_withheld_iteration(void);
 int pmem_publish_withheld_memory(void);
 size_t pmem_withheld_range_count(void);
+size_t pmem_firmware_region_count(void);
+const pmem_firmware_region_t *pmem_firmware_region_at(size_t index);
+bool pmem_firmware_ledger_complete(void);
 
 #ifdef ZERO_HOST_TEST
 void pmem_test_reset_withheld(void);

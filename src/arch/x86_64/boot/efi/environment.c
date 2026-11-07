@@ -855,10 +855,18 @@ efi_translate_memory_entry(const efi_memory_descriptor_t *descriptor) {
 						|| descriptor->type == EfiACPIMemoryNVS) {
 		entry.kind = BOOT_MEMORY_RAM;
 		entry.owner = BOOT_MEMORY_OWNER_PLATFORM;
+		entry.firmware_class = descriptor->type == EfiACPIReclaimMemory
+			? BOOT_MEMORY_FIRMWARE_ACPI_RECLAIM
+			: BOOT_MEMORY_FIRMWARE_ACPI_NVS;
 	} else if(descriptor->type == EfiMemoryMappedIO) {
 		entry.kind = BOOT_MEMORY_MMIO;
 	} else if(descriptor->type == EfiMemoryMappedIOPortSpace) {
 		entry.kind = BOOT_MEMORY_IO_PORT;
+	} else if(descriptor->type == EfiRuntimeServicesCode
+			|| descriptor->type == EfiRuntimeServicesData) {
+		entry.firmware_class = BOOT_MEMORY_FIRMWARE_RUNTIME_SERVICES;
+	} else if(descriptor->type == EfiReservedMemoryType) {
+		entry.firmware_class = BOOT_MEMORY_FIRMWARE_RESERVED;
 	} else if(descriptor->type == EfiPersistentMemory) {
 		entry.kind = BOOT_MEMORY_PERSISTENT;
 	}

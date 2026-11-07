@@ -192,6 +192,21 @@ T-FW-5 删除 snapshot 路径
 | R-FW-6 | 无 ACPI/窗口失败时 root 不伪造设备 | 设备发布接口尚未接线 |
 | R-FW-7 | root OSL 只做窗口换算，无 snapshot 目录 | 表闭包外的 live 数据另行处理 |
 
+## 实现进度
+
+`T-FW-1` 已落地：
+
+- `boot_memory_entry_t` 增加 `firmware_class`，EFI 将 ACPIReclaimMemory、
+  ACPIMemoryNVS、RuntimeServices 和 Reserved 分类；
+- `firmware_memory` ledger 只接收 ACPI reclaim/NVS，校验对齐、溢出、重叠和容量，
+  失败时永久标 incomplete；
+- `pmem_init` 在 boot memory 导入时填充 ledger；
+- host suite `firmware memory ledger` 覆盖分类、合并、重叠、未对齐和 incomplete；
+- QEMU root-bootstrap 启动日志为 `firmware: ledger regions=5 complete=1`。
+
+尚未实现：`firmware_window` 对象、只读映射、construction 交付和 root uACPI OSL；
+当前 snapshot 仍是运行基线。
+
 ## 重开条件
 
 - A-FW-2 失效：root 不再需要 ACPI，则 R-FW-1 删除，window 不实现。
