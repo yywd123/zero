@@ -124,6 +124,9 @@ struct zero_bootstrap_payload {
 
 #### 快照本体
 
+表交付机制的需求树、候选与上游/下游由 `firmware-delivery.md` 拥有；本节保留当前 snapshot
+实现和发布接口的细节，不把该候选写成已确认方案。
+
 快照由 Kernel 建为 memory object：表数据复制进页面、`MEMORY_SEAL_NO_WRITE` 封存、RO/NX。
 Kernel 在 `production_init_launch` 里把它映射到 root 的保留 VA，和 bundle source、stack、
 attachment_list 同一批 mapping 安装；映射建立后才释放 creator 引用，映射生命周期与 root 相同。

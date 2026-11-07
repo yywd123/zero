@@ -80,6 +80,9 @@ device.md
 device-graph.md
     firmware provider、operational device graph、Catalog重置、userspace uACPI与通用interrupt event
 
+firmware-delivery.md
+    ACPI/firmware 表交付的需求树、候选和 firmware window 方向（PROPOSED）
+
 services.md
     init、service registry、driver manager、服务生命周期和启动关系
 
