@@ -47,6 +47,7 @@
 - 历史 ABI checkpoint：`abi/checkpoints/`
 - Phase 推进流程：`engineering/phase-workflow.md`
 - 需求树与方案决策流程：`engineering/requirement-tree-workflow.md`
+- 全局 G 级需求索引：`engineering/requirement-index.md`
 - 文档与实现双向约束：`engineering/document-centered-development.md`
 - Scaffold构建与调试框架：`engineering/build-test-framework.md`
 - Scaffold工作区准备事务契约：`engineering/workspace-preparation.md`
