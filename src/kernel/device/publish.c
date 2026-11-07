@@ -116,9 +116,6 @@ int64_t device_publish_syscall(process_t *process, cap_handle_t catalog_handle,
 	device_discovery_publication_t publication;
 	ret = device_publish_request_decode(&request, &publication);
 	if(ret != 0) return ret;
-	/* Update/replacement semantics are P3b's next slice, not this one. */
-	if(request.expected_generation != 0) return -ENOTSUP;
-
 	kobject_t *catalog_object = NULL;
 	ret = capability_lookup(&process->capabilities, catalog_handle,
 		KOBJECT_TYPE_DEVICE_DISCOVERY_CATALOG,
@@ -126,8 +123,8 @@ int64_t device_publish_syscall(process_t *process, cap_handle_t catalog_handle,
 	if(ret != 0) return ret;
 	device_discovery_catalog_object_t *catalog = container_of(catalog_object,
 		device_discovery_catalog_object_t, object);
-	ret = device_discovery_catalog_object_publish_initial(catalog,
-		&publication);
+	ret = device_discovery_catalog_object_publish_checked(catalog,
+		&publication, request.expected_generation);
 	kobject_put(catalog_object);
 	return ret;
 }

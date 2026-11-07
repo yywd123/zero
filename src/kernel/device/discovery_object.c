@@ -116,6 +116,18 @@ int device_discovery_catalog_object_publish_initial(
 	return ret;
 }
 
+int device_discovery_catalog_object_publish_checked(
+		device_discovery_catalog_object_t *catalog,
+		const device_discovery_publication_t *publication,
+		uint64_t expected_generation) {
+	if(!catalog || !kobject_try_get_live(&catalog->object))
+		return -EOBJCLOSED;
+	int ret = device_discovery_publish_checked(&catalog->domain, publication,
+		expected_generation);
+	device_discovery_catalog_object_put(catalog);
+	return ret;
+}
+
 int device_discovery_scan_object_create(
 		device_discovery_catalog_object_t *catalog, bool include_hardware_details,
 		device_discovery_scan_object_t **out_scan) {

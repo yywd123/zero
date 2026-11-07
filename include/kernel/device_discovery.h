@@ -201,6 +201,9 @@ int device_discovery_publish(device_discovery_domain_t *domain,
 	const device_discovery_publication_t *publication);
 int device_discovery_publish_initial(device_discovery_domain_t *domain,
 	const device_discovery_publication_t *publication);
+int device_discovery_publish_checked(device_discovery_domain_t *domain,
+	const device_discovery_publication_t *publication,
+	uint64_t expected_generation);
 int device_discovery_remove(device_discovery_domain_t *domain,
 	const device_discovery_locator_t *locator);
 /* include_hardware_details must be derived from validated catalog authority. */

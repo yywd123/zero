@@ -41,6 +41,10 @@ int device_discovery_catalog_object_publish(
 int device_discovery_catalog_object_publish_initial(
 	device_discovery_catalog_object_t *catalog,
 	const device_discovery_publication_t *publication);
+int device_discovery_catalog_object_publish_checked(
+	device_discovery_catalog_object_t *catalog,
+	const device_discovery_publication_t *publication,
+	uint64_t expected_generation);
 int device_discovery_scan_object_create(
 	device_discovery_catalog_object_t *catalog, bool include_hardware_details,
 	device_discovery_scan_object_t **out_scan);

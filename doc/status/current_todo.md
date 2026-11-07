@@ -12,8 +12,9 @@
   `doc/implementation/vtd-deny-all-activation.md`。设备 authority 的 P3a（epoch 2 locator、
   双计数器、claim 键）与 P2a（ECAM allocation 逐条登记 protected interval）已落地；P3b 的
   公共 `PUBLISH` request/syscall（`0x7f000118`、Catalog `PUBLISH=bit4`）和首次 LEGACY_IO
-  Kernel 路径已落，ones `publish-probe` 已验证首次成功/重复 `-EEXIST`。下一步是静态 COM2
-  profile 的动态目录迁移与 claim 端到端，或 P2b；退休/换代（P7）不激活。
+  Kernel 路径已落；首次发布、重复 `-EEXIST`、expected_generation update/ESTALE/
+  evidence 变化的 `-ENOTSUP` 已有 host 覆盖，ones `publish-probe` 已验证首次成功/重复。
+  下一步是静态 COM2 profile 的动态目录迁移与 claim 端到端，或 P2b；P7 不激活。
 - ones 已用公开 ABI 完成 COM2 claim 窄切片（G1）：root 为 INERT child 认领 COM2，child 写 0x2f8
   并由 QEMU COM2 捕获到字节；缺 `INSTALL_CAPABILITY`、错 resource key 两个负例分别命中 201/202，
   stale generation 由 host 单测覆盖。证据归 ones `doc/progress.md`；publish/PCI/IRQ 投递/退休仍未覆盖。

@@ -345,8 +345,75 @@ int device_discovery_publish(device_discovery_domain_t *domain,
 	return 0;
 }
 
-int device_discovery_publish_initial(device_discovery_domain_t *domain,
-		const device_discovery_publication_t *publication) {
+static bool device_identity_equal(zero_experimental_device_identity_t a,
+		zero_experimental_device_identity_t b) {
+	return a.low == b.low && a.high == b.high;
+}
+
+static bool resource_equal(const device_discovery_resource_t *a,
+		const device_discovery_resource_t *b) {
+	if(a->key != b->key || a->length != b->length
+			|| a->operation_rights != b->operation_rights
+			|| a->minimum_granularity != b->minimum_granularity
+			|| a->resource_epoch != b->resource_epoch
+			|| a->policy0 != b->policy0 || a->policy1 != b->policy1
+			|| a->type != b->type || a->flags != b->flags
+			|| a->policy_flags != b->policy_flags)
+		return false;
+	switch(a->type) {
+	case DEVICE_DISCOVERY_RESOURCE_PIO:
+		return a->detail.pio.base == b->detail.pio.base
+			&& a->detail.pio.length == b->detail.pio.length
+			&& a->detail.pio.width_mask == b->detail.pio.width_mask;
+	case DEVICE_DISCOVERY_RESOURCE_MMIO:
+		return a->detail.mmio.physical_base == b->detail.mmio.physical_base
+			&& a->detail.mmio.length == b->detail.mmio.length
+			&& a->detail.mmio.page_granularity
+				== b->detail.mmio.page_granularity
+			&& a->detail.mmio.cache_policy == b->detail.mmio.cache_policy;
+	case DEVICE_DISCOVERY_RESOURCE_IRQ:
+		return a->detail.irq.route_kind == b->detail.irq.route_kind
+			&& a->detail.irq.source == b->detail.irq.source
+			&& a->detail.irq.trigger == b->detail.irq.trigger
+			&& a->detail.irq.polarity == b->detail.irq.polarity;
+	default:
+		return false;
+	}
+}
+
+static bool binding_equal(const device_discovery_private_binding_t *a,
+		const device_discovery_private_binding_t *b) {
+	return a->group_generation == b->group_generation
+		&& a->flags == b->flags && a->segment == b->segment
+		&& a->requester_id == b->requester_id
+		&& a->group_member_count == b->group_member_count
+		&& a->bus == b->bus && a->device == b->device
+		&& a->function == b->function && a->reserved8 == b->reserved8
+		&& a->reserved32 == b->reserved32;
+}
+
+static bool publication_same(const device_discovery_publication_t *a,
+		const device_discovery_publication_t *b) {
+	if(!device_discovery_locator_equal(&a->locator, &b->locator)
+			|| !device_identity_equal(a->class_identity, b->class_identity)
+			|| a->flags != b->flags || a->resource_count != b->resource_count
+			|| a->property_count != b->property_count
+			|| !binding_equal(&a->private_binding, &b->private_binding))
+		return false;
+	for(uint16_t i = 0; i < a->property_count; i++)
+		if(a->properties[i].namespace_id != b->properties[i].namespace_id
+				|| a->properties[i].key != b->properties[i].key
+				|| a->properties[i].value != b->properties[i].value)
+			return false;
+	for(uint16_t i = 0; i < a->resource_count; i++)
+		if(!resource_equal(&a->resources[i], &b->resources[i]))
+			return false;
+	return true;
+}
+
+int device_discovery_publish_checked(device_discovery_domain_t *domain,
+		const device_discovery_publication_t *publication,
+		uint64_t expected_generation) {
 	if(!domain || !publication) return -EINVAL;
 	irq_flags_t flags = ranked_spinlock_acquire(&domain->lock);
 	if(!domain->live) {
@@ -358,13 +425,25 @@ int device_discovery_publish_initial(device_discovery_domain_t *domain,
 		return -EBUSY;
 	}
 	device_discovery_slot_t *slot = find_slot(domain, &publication->locator);
-	if(slot && slot->present) {
-		ranked_spinlock_release(&domain->lock, flags);
-		return -EEXIST;
-	}
-	if(slot) {
-		ranked_spinlock_release(&domain->lock, flags);
-		return -ENOTSUP;
+	if(expected_generation == 0) {
+		if(slot && slot->present) {
+			ranked_spinlock_release(&domain->lock, flags);
+			return -EEXIST;
+		}
+		if(slot) {
+			ranked_spinlock_release(&domain->lock, flags);
+			return -ENOTSUP;
+		}
+	} else {
+		if(!slot || !slot->present
+				|| slot->publication.generation != expected_generation) {
+			ranked_spinlock_release(&domain->lock, flags);
+			return -ESTALE;
+		}
+		if(!publication_same(&slot->publication, publication)) {
+			ranked_spinlock_release(&domain->lock, flags);
+			return -ENOTSUP;
+		}
 	}
 	domain->publish_in_progress = true;
 	ranked_spinlock_release(&domain->lock, flags);
@@ -373,6 +452,11 @@ int device_discovery_publish_initial(device_discovery_domain_t *domain,
 	domain->publish_in_progress = false;
 	ranked_spinlock_release(&domain->lock, flags);
 	return ret;
+}
+
+int device_discovery_publish_initial(device_discovery_domain_t *domain,
+		const device_discovery_publication_t *publication) {
+	return device_discovery_publish_checked(domain, publication, 0);
 }
 
 int device_discovery_remove(device_discovery_domain_t *domain,

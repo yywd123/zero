@@ -22,7 +22,7 @@ PCI_FUNCTION、P2b ECAM window、替换/退休（P7）不在本树内；它们�
 
     Kernel 静态 COM2 profile 的动态目录迁移
     发布后的 COM2 claim 端到端
-    expected_generation/update 语义（当前非 0 返回 -ENOTSUP）
+    expected_generation 的 update 路径已实现；replacement/remove 仍 -ENOTSUP
     P2b/P7/PCI_FUNCTION
 
 ## 当前缺口

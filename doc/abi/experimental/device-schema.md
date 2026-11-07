@@ -110,8 +110,11 @@ locator 使用 public `publish_locator` 形状；当前只接受 `LEGACY_IO`，`
 - IRQ：`detail0=route_kind`、`detail1=source`、`detail2=trigger`、`detail3=polarity`；
   `detail4=0`。
 - `resource_epoch` 不由调用者提供；Kernel 在首次发布时为 1。
-- `expected_generation=0` 表示首次发布；当前实现只接受首次发布。非 0 的 update/
-  replacement 返回 `-ENOTSUP`，直到 P3b 下一片实现。重复 locator 返回 `-EEXIST`。
+- `expected_generation=0` 表示首次发布；同一 locator 已有 LIVE 记录时返回 `-EEXIST`。
+- `expected_generation!=0` 只接受与该 generation 匹配、且 locator/class/flags/properties/
+  resources/private_binding 均未变化的 update；成功时 generation 递增、incarnation 不变。
+  generation 不匹配返回 `-ESTALE`；evidence/resources 变化返回 `-ENOTSUP`。replacement/remove
+  仍由 P7 拥有，未实现。
 - identity/generation/incarnation/topology_generation/evidence 不由调用者提供；Kernel
   从 locator 和已校验事实派生。
 

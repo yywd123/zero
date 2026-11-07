@@ -4,8 +4,10 @@
 
 当前实现事实：`include/zero/experimental/device.h` 已增加 `PUBLISH` request（920 bytes）、
 syscall `0x7f000118` 和 Catalog `PUBLISH=bit4`；Kernel 已有 `device_publish_syscall` 与
-首次 `LEGACY_IO` 发布路径。ones `publish-probe` 已在 QEMU 验证首次发布成功、重复发布
-`-EEXIST`。静态 COM2 profile 的动态目录迁移、claim 端到端、`PCI_FUNCTION` 和 P7 仍未完成。
+首次 `LEGACY_IO` 发布路径；Host 已覆盖首次发布、重复 `-EEXIST`、generation 匹配 update、
+`-ESTALE` 和 evidence/resources 变化的 `-ENOTSUP`。ones `publish-probe` 已在 QEMU 验证
+首次发布成功、重复发布 `-EEXIST`。静态 COM2 profile 的动态目录迁移、claim 端到端、
+`PCI_FUNCTION` 和 P7 仍未完成。
 
 范围：root 如何取得 immutable ACPI 表快照、如何把 firmware discovery 的结果发布进 Kernel catalog，
 以及第一个真实设备（COM2）的发布与认领链路。本文只定义 root 与 Kernel 之间的新接口候选；

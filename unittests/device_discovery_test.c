@@ -2385,6 +2385,11 @@ static bool discovery_publish_request_test(void) {
 	device_discovery_publication_t publication = com2_publication(1);
 	TEST_CHECK(device_discovery_publish_initial(&domain, &publication) == 0);
 	TEST_CHECK(device_discovery_publish_initial(&domain, &publication) == -EEXIST);
+	TEST_CHECK(device_discovery_publish_checked(&domain, &publication, 1) == 0);
+	TEST_CHECK(device_discovery_publish_checked(&domain, &publication, 1) == -ESTALE);
+	TEST_CHECK(device_discovery_publish_checked(&domain, &publication, 2) == 0);
+	publication.resources[0].detail.pio.base++;
+	TEST_CHECK(device_discovery_publish_checked(&domain, &publication, 3) == -ENOTSUP);
 	device_discovery_domain_kill(&domain);
 	TEST_CHECK(device_discovery_domain_release(&domain));
 	return true;
