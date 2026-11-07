@@ -13,6 +13,8 @@
 - 若干领域还没有正式需求树，标为 `tree 未建立`，只登记 G 和现有 owner；不为凑树预建空 R。
 - 现有文档不搬家。需要 R/T 时，先在 owner 文档内抽出树，再在这里增加叶子链接。
 - `status/current_todo.md` 是执行队列，不是需求树；完成项从这里不产生“已完成目标”的历史日志。
+- G 的 `ACTIVE` 只表示当前在推进，不把 owner 文档提升为 `CONFIRMED`；例如
+  `G-FW-1` 的 owner `firmware-delivery.md` 仍是 `PROPOSED`。
 - G ID 只增不改；允许重排，不允许重编号。目标被替代时保留行并标 `SUPERSEDED`，写替代链接。
 
 ## 当前全局目标
