@@ -248,6 +248,18 @@ PCI_FUNCTION 的 publish、claim、VT-d requester 审计和 P7 退休不在本�
       - guest probe：close-with-mapping 后重开同 VA 可再 MAP；
         catalog close 后旧 window MAP 返回错误。
 
+### T-WIN-3 root ECAM 枚举事实（完成）
+
+    内容：
+      - root 在已映射的 256 MiB 窗口内枚举 bus0 dev0..31；
+      - 读取 vendor/device/class；
+      - 找到 QEMU `-vga std` 的 Bochs VGA：`1234:1111`、class `0x030000`；
+      - 该结果仅作为 PCI evidence 输入，不发布、不 claim、不建立 resource authority。
+
+    证据：
+      ones production EFI/QEMU `pci-window-probe`，runner exit 0，
+      `main_source=thread-exit`。
+
 ### T-WIN-2d 全窗口与部分 2 MiB 回滚（完成）
 
     内容：

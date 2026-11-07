@@ -134,7 +134,8 @@ FWMW + uACPI namespace 的已交付路径。`ONS-007-A1` 的暂停状态不变�
     以及 2 MiB 分块/分配失败的回滚语义。
 
 需求树：`pci-window-tree.md`（R-WIN-1..6）；公共 window ABI 已按
-`DEC-RM-002-1` 落地，RM-002 的下一步是 root 读取 ECAM/核对 PCI function 事实。
+`DEC-RM-002-1` 落地，root 已在 guest 内枚举 bus0 并核对 Bochs VGA
+`1234:1111/0x030000`；下一步是 PCI_FUNCTION publish/claim。
 
 ### RM-003 ones 第一个 PCI/输入设备服务
 
