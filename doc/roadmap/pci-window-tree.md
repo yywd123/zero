@@ -98,6 +98,24 @@ PCI_FUNCTION 的 publish、claim、VT-d requester 审计和 P7 退休不在本�
   partial mapping。
 - `C-WIN-5` close/吊销必须拆映射；不能只释放对象而留下可读 PTE。
 
+## 泛化边界
+
+这里要区分“机制”与“authority”：
+
+- **PCI 专有的是选择和语义**：MCFG allocation、segment/start_bus/end_bus、
+  config space、BAR/locator、UC 访问。这些不能伪装成通用物理窗口。
+- **可以复用/内部泛化的是映射机制**：有界范围校验、RO/NX、UC 的页表安装、
+  2 MiB 分块、失败回滚、close/revoke 拆映射。它们不应复制三份实现。
+- **不能泛化的是权限**：不新增一个可对任意 physical range 建立只读窗口的
+  用户可见 capability。那会把“PCI ECAM 读取”扩大成任意物理内存读取。
+- 当前已有 `firmware_window`（firmware ledger 区域、WB、4K）作为第二个真实
+  窗口消费者；它证明可以抽出 Kernel-internal 的 bounded-window mapping helper，
+  但不证明应把 firmware 与 PCI 合成同一个公共对象。两者的 identity、cache policy、
+  分块粒度和吊销来源都不同。
+- 只有当第三个真实消费者出现，且它的 identity/policy 能由同一个 typed selector
+  表达时，才考虑抽出公共 window 对象；在此之前保持 `pci_ecam_window` 专有，
+  共享只能发生在 Kernel 内部映射 helper。
+
 ## 假设与失效条件
 
 - `A-WIN-1` 每个 MCFG allocation 能由 (segment, start_bus, end_bus) 唯一区分；
@@ -115,6 +133,8 @@ PCI_FUNCTION 的 publish、claim、VT-d requester 审计和 P7 退休不在本�
 - `N-WIN-3` 不建立通用 PCI driver、MMIO broker 或第二份 PCI topology。
 - `N-WIN-4` 不把窗口范围当 BAR 或 resource authority；BAR 仍需 claim/复核。
 - `N-WIN-5` 不在本树决定 userspace PCI 扫描器的服务拆分。
+- `N-WIN-6` 不新增“任意 physical range 只读窗口”的通用用户 ABI；不把
+  `firmware_window` 直接当成 PCI ECAM 对象，也不把 PCI 权限塞进 firmware ledger。
 
 ## 依赖
 
