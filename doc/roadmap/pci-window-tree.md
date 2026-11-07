@@ -260,6 +260,19 @@ PCI_FUNCTION 的 publish、claim、VT-d requester 审计和 P7 退休不在本�
       ones production EFI/QEMU `pci-window-probe`，runner exit 0，
       `main_source=thread-exit`。
 
+### T-WIN-4 root 发布经过复核的 PCI_FUNCTION（完成）
+
+    内容：
+      - root 从 window 枚举 bus0，找到 Bochs VGA `1234:1111/0x030000`；
+      - 构造 PUBLISH request（locator kind PCI_FUNCTION、无 resource）；
+      - Kernel 用自身 config 读取复核 BDF/vendor/device/revision/class；
+      - 发布成功，不 claim；
+      - 该切片不建立 BAR/resource authority。
+
+    证据：
+      ones production EFI/QEMU `pci-window-probe`，runner exit 0，
+      `main_source=thread-exit`。
+
 ### T-WIN-2d 全窗口与部分 2 MiB 回滚（完成）
 
     内容：

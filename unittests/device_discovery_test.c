@@ -2375,8 +2375,15 @@ static bool discovery_publish_request_test(void) {
 	TEST_CHECK(device_publish_request_decode(&request, &decoded) == -EINVAL);
 	request.size++;
 	request.locator.kind = ZERO_EXPERIMENTAL_DEVICE_LOCATOR_KIND_PCI_FUNCTION;
-	TEST_CHECK(device_publish_request_decode(&request, &decoded) == -ENOTSUP);
+	request.locator.legacy_base = 0;
+	request.locator.legacy_length = 0;
+	TEST_CHECK(device_publish_request_decode(&request, &decoded) == 0);
+	request.locator.device = 32;
+	TEST_CHECK(device_publish_request_decode(&request, &decoded) == -EINVAL);
+	request.locator.device = 0;
 	request.locator.kind = ZERO_EXPERIMENTAL_DEVICE_LOCATOR_KIND_LEGACY_IO;
+	request.locator.legacy_base = 0x2f8;
+	request.locator.legacy_length = 8;
 	request.resources[1].detail4 = 1;
 	TEST_CHECK(device_publish_request_decode(&request, &decoded) == -EINVAL);
 

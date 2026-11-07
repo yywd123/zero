@@ -1,4 +1,6 @@
 #include <kernel/device_discovery.h>
+
+#include <drv/pci.h>
 #include <drv/pci.h>
 
 #include <kernel/panic.h>
@@ -100,10 +102,25 @@ static int locator_validate(const device_discovery_locator_t *locator) {
 		return -EINVAL;
 	if(locator->kind == DEVICE_DISCOVERY_LOCATOR_PCI_FUNCTION) {
 		if(locator->segment != 0 || locator->device > 31
-				|| locator->function > 7)
+				|| locator->function > 7
+				|| locator->legacy_base != 0 || locator->legacy_length != 0)
 			return -EINVAL;
-		/* 配置空间复核适配器尚未接入；不得凭 provider 声明发布 PCI locator。 */
-		return -ENOTSUP;
+		uint32_t id = pci_read_config_segment(locator->segment, locator->bus,
+			locator->device, locator->function, 0, 4);
+		if(id == UINT32_MAX || (id & UINT32_C(0xffff)) == UINT32_C(0xffff))
+			return -ENOENT;
+		if(locator->vendor_id != (uint16_t)(id & UINT32_C(0xffff))
+				|| locator->device_id != (uint16_t)(id >> 16))
+			return -EINVAL;
+		uint32_t class = pci_read_config_segment(locator->segment,
+			locator->bus, locator->device, locator->function, 8, 4);
+		if(class == UINT32_MAX
+				|| locator->revision != (uint8_t)(class & UINT32_C(0xff))
+				|| locator->prog_if != (uint8_t)((class >> 8) & UINT32_C(0xff))
+				|| locator->subclass != (uint8_t)((class >> 16) & UINT32_C(0xff))
+				|| locator->class_code != (uint8_t)(class >> 24))
+			return -EINVAL;
+		return 0;
 	}
 	if(locator->kind == DEVICE_DISCOVERY_LOCATOR_LEGACY_IO) {
 		if(locator->legacy_length == 0

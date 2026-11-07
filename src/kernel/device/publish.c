@@ -70,9 +70,16 @@ int device_publish_request_decode(
 			|| request->locator.reserved3 != 0
 			|| request->locator.pci_reserved != 0)
 		return -EINVAL;
-	/* P3b opens LEGACY_IO first; PCI_FUNCTION is rejected until ECAM review. */
-	if(request->locator.kind != DEVICE_DISCOVERY_LOCATOR_LEGACY_IO)
+	if(request->locator.kind != DEVICE_DISCOVERY_LOCATOR_LEGACY_IO
+			&& request->locator.kind
+				!= DEVICE_DISCOVERY_LOCATOR_PCI_FUNCTION)
 		return -ENOTSUP;
+	if(request->locator.kind == DEVICE_DISCOVERY_LOCATOR_PCI_FUNCTION
+			&& (request->locator.legacy_base != 0
+				|| request->locator.legacy_length != 0
+				|| request->locator.device > 31
+				|| request->locator.function > 7))
+		return -EINVAL;
 	if(request->class_identity.low == 0 && request->class_identity.high == 0)
 		return -EINVAL;
 

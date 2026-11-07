@@ -5,8 +5,9 @@
 Epoch 2 在记录流中新增 `DEVICE_LOCATOR`（type 19，48 bytes，CRITICAL，紧随 summary）。
 locator 是记录的位置键；`identity` 由内核从 locator 派生，发布方不再提供；`generation`
 是记录 revision，`incarnation` 是住户 epoch，均由内核分配。claim 绑定并排他于
-`(locator, incarnation)`。本 epoch 只启用 `LEGACY_IO` 发布；`PCI_FUNCTION` 需要的配置空间
-复核适配器尚未接入，发布返回 `-ENOTSUP`。
+`(locator, incarnation)`。本 epoch 已启用 `LEGACY_IO` 和 `PCI_FUNCTION` 发布；
+`PCI_FUNCTION` 由 Kernel 通过自身 config 读取复核 segment/BDF、vendor/device、revision/class，
+不凭 provider 声明直接建立 locator。
 
 本文记录 `device.md` 对象模型的当前字段级契约。本文中的record size、字段宽度、operation shape、numeric
 allocation和hard limit是experimental epoch 1事实；实现与header不支持的设计项明确标为epoch 2候选。
@@ -99,8 +100,10 @@ offset  size  field
 216     88*8  resources
 ```
 
-locator 使用 public `publish_locator` 形状；当前只接受 `LEGACY_IO`，`PCI_FUNCTION`
-返回 `-ENOTSUP`。resource 是 tagged record，不使用 union：
+locator 使用 public `publish_locator` 形状；当前接受 `LEGACY_IO` 和
+`PCI_FUNCTION`。`PCI_FUNCTION` 的 `legacy_base/legacy_length` 必须为 0，BDF 与
+vendor/device/revision/class 必须与 Kernel config 读取一致。resource 是 tagged record，
+不使用 union：
 
 - `key/length/operation_rights/minimum_granularity/policy0/policy1/type/flags/policy_flags`
   与现有 Device resource 语义一致；`flags` 和 `policy_flags` 必须为 0。
@@ -262,7 +265,8 @@ Must immediately follow `DEVICE_SUMMARY`; exactly one per view.
 | 32 | 8 | legacy I/O base |
 | 40 | 8 | legacy I/O length |
 
-Epoch 2 只发布 `LEGACY_IO`；`PCI_FUNCTION` 的配置空间复核适配器接入前，发布返回 `-ENOTSUP`。
+Epoch 2 发布 `LEGACY_IO` 和经过 Kernel config 复核的 `PCI_FUNCTION`。
+`PCI_FUNCTION` 的 resource/BAR 仍由发布方提供，本切片只验证 locator fact。
 summary 中的 `identity` 由内核从该 locator 派生，发布方不提供；claim 绑定并排他于
 `(locator, incarnation)`，`incarnation` 由内核分配，本 epoch 恒为 1。
 
