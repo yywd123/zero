@@ -240,7 +240,18 @@ T-FW-5 删除 snapshot 路径
 - QEMU TCG SMP1 联合 smoke 通过，root 以 `thread-exit` 结束；
 - 这证明 guest 消费了真实 window，不证明 uACPI namespace 已加载。
 
-尚未实现：uACPI OSL 接线（T-FW-4b）和删除 snapshot 路径（T-FW-5）。
+`T-FW-4b`（uACPI OSL）已落地：
+
+- ones root 预映射全部 window region 为 root VA 的只读视图；`uacpi_kernel_map`
+  只在该视图内换算地址，不调用 raw physical map；
+- 8 MiB uACPI heap 来自 `memory_object`；
+- OSL 的 PCI/IO read 返回 `0xFF`（设备视为不存在），write 为 no-op，IRQ handler
+  只登记软件 token；没有实际 PCI/IO/IRQ 访问或硬件 effect；
+- `uacpi_initialize` 与 `uacpi_namespace_load` 在 QEMU TCG SMP1 返回 0，
+  并找到 `\_SB`；flags 打开 bad-checksum/bad-signature/proactive checksum；
+- root 以 `thread-exit` 结束。
+
+尚未实现：删除 snapshot 路径（T-FW-5）。
 当前 snapshot 仍是 Kernel 生成 FWTB 的过渡路径，但 ones root 已不再依赖它。
 
 ## 暴露边界与可移植性

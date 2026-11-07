@@ -168,7 +168,8 @@ memory object，封存 NO_WRITE 后预映射到 root 保留 VA `0x20000000`，ro
 时校验 FWTB 地址与快照 magic。同时 Kernel 从 firmware ledger 建立
 `FIRMWARE_WINDOW` 对象、以 non-delegatable capability 安装到 root，并把 handle 经
 `FWMW` 交付；window 的 `MAP/DESCRIBE/UNMAP` syscall 已实现。ones root 已在 guest
-中用 FWMW 的 RSDP 物理键映射并校验 RSDP（T-FW-4a）；uACPI OSL 尚未接入。
+中完成 T-FW-4a 的 RSDP window 消费和 T-FW-4b 的 uACPI OSL 接线；uACPI
+`initialize/namespace_load` 在 QEMU 返回 0 并找到 `\_SB`，但不产生 PCI/IO/IRQ effect。
 快照建立失败只写 `FWTB ABSENT`，不阻塞 root 启动。`user/init`、`user/playground` 与 19 个
 `user/integration/root_bundle/*` 消费者已同步迁移，construction ABI epoch 为 3；
 设备发布 syscall 仍未接线。
