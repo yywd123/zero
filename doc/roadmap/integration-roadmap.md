@@ -136,7 +136,8 @@ FWMW + uACPI namespace 的已交付路径。`ONS-007-A1` 的暂停状态不变�
 需求树：`pci-window-tree.md`（R-WIN-1..6）；公共 window ABI 已按
 `DEC-RM-002-1` 落地，root 已在 guest 内枚举 bus0 并核对 Bochs VGA
 `1234:1111/0x030000`，通过 PUBLISH 让 Kernel 复核后发布；Kernel 已用
-`pci_function_query_bar_info` 生成 BAR MMIO resource。下一步是 PCI claim。
+`pci_function_query_bar_info` 生成 BAR MMIO resource，PCI MMIO claim backend
+的 prepare 已落地。下一步是 ones VGA claim 与 framebuffer。
 
 ### RM-003 ones 第一个 PCI/输入设备服务
 

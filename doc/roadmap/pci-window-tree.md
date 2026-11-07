@@ -261,6 +261,19 @@ PCI_FUNCTION 的 publish、claim、VT-d requester 审计和 P7 退休不在本�
       `main_source=thread-exit`；错误 vendor 的 update 返回 `-EINVAL`，
       正确记录可从 catalog scan 取得。
 
+### T-WIN-7 PCI MMIO claim backend（完成）
+
+    内容：
+      - 新 `DEVICE_CLAIM_BACKEND_PCI_MMIO`；
+      - 接受单 MMIO resource 的 PCI publication；
+      - `prepare` 调用 `device_claim_authority_prepare_mmio` 建立 physical lease；
+      - quiesce 为 no-op，尚未接 VGA 模式/显示；
+      - host 覆盖 profile select。
+
+    未完成：
+      - ones root 上的 VGA claim/commit 与 MMIO map；
+      - framebuffer 绘制和 QEMU screendump。
+
 ### T-WIN-6 Kernel 生成 BAR 资源（完成）
 
     内容：

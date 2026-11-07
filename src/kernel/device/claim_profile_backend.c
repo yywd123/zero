@@ -1,6 +1,7 @@
 #include <kernel/device_claim_profile_backend.h>
 
 #include <kernel/device_claim_authority.h>
+#include <kernel/device_claim_manifest.h>
 #include <kernel/io.h>
 #ifdef ZERO_HOST_TEST
 #include <kernel/device_test_backend.h>
@@ -75,11 +76,29 @@ static bool com2_publication_valid(
 	return pio && irq;
 }
 
+static bool pci_mmio_publication_valid(
+		const device_discovery_publication_t *publication) {
+	if(publication->locator.kind
+			!= DEVICE_DISCOVERY_LOCATOR_PCI_FUNCTION
+			|| publication->resource_count != 1)
+		return false;
+	const device_discovery_resource_t *resource = &publication->resources[0];
+	return resource->type == DEVICE_DISCOVERY_RESOURCE_MMIO
+		&& resource->operation_rights == ZERO_EXPERIMENTAL_DEVICE_MMIO_RIGHT_MAP
+		&& resource->length != 0
+		&& resource->detail.mmio.length == resource->length
+		&& resource->detail.mmio.page_granularity == resource->minimum_granularity;
+}
+
 int device_claim_profile_select(
 		const device_discovery_publication_t *publication,
 		device_claim_backend_kind_t *out_kind) {
 	if(!publication || !out_kind) return -EINVAL;
 	*out_kind = DEVICE_CLAIM_BACKEND_NONE;
+	if(pci_mmio_publication_valid(publication)) {
+		*out_kind = DEVICE_CLAIM_BACKEND_PCI_MMIO;
+		return 0;
+	}
 	if(!com2_publication_valid(publication)) return -ENOTSUP;
 	*out_kind = DEVICE_CLAIM_BACKEND_COM2_UART;
 	return 0;
@@ -105,6 +124,17 @@ static int prepare_com2(device_claim_authority_t *claim,
 		return -EPERM;
 	return device_claim_authority_prepare_isa_irq(claim, resources->irq,
 		COM2_ISA_IRQ);
+}
+
+static int prepare_pci_mmio(device_claim_authority_t *claim,
+		const device_claim_staged_resources_t *resources) {
+	if(!claim || !resources || !resources->mmio) return -EPERM;
+	return device_claim_authority_prepare_mmio(claim, resources->mmio);
+}
+
+static int quiesce_pci_mmio(device_claim_authority_t *claim) {
+	(void)claim;
+	return 0;
 }
 
 static int quiesce_com2(device_claim_authority_t *claim) {
@@ -138,6 +168,11 @@ static const device_claim_profile_backend_t backends[] = {
 		.kind = DEVICE_CLAIM_BACKEND_COM2_UART,
 		.prepare = prepare_com2,
 		.quiesce = quiesce_com2,
+	},
+	[DEVICE_CLAIM_BACKEND_PCI_MMIO] = {
+		.kind = DEVICE_CLAIM_BACKEND_PCI_MMIO,
+		.prepare = prepare_pci_mmio,
+		.quiesce = quiesce_pci_mmio,
 	},
 };
 

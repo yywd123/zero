@@ -2404,7 +2404,46 @@ static bool discovery_publish_request_test(void) {
 	return true;
 }
 
+static bool pci_mmio_backend_select_test(void) {
+	device_discovery_publication_t publication = {
+		.locator = {
+			.kind = DEVICE_DISCOVERY_LOCATOR_PCI_FUNCTION,
+			.bus = 0, .device = 1, .function = 0,
+			.vendor_id = 0x1234, .device_id = 0x1111,
+			.class_code = 0x03, .subclass = 0, .prog_if = 0,
+		},
+		.class_identity = { .low = 0x030000, .high = 1 },
+		.flags = ZERO_EXPERIMENTAL_DEVICE_FLAG_PRESENT,
+		.resource_count = 1,
+	};
+	publication.resources[0] = (device_discovery_resource_t) {
+		.key = 0x100,
+		.length = 0x100000,
+		.operation_rights = ZERO_EXPERIMENTAL_DEVICE_MMIO_RIGHT_MAP,
+		.minimum_granularity = 4096,
+		.resource_epoch = 1,
+		.policy0 = 4096,
+		.policy1 = ZERO_EXPERIMENTAL_DEVICE_MMIO_CACHE_UC,
+		.type = DEVICE_DISCOVERY_RESOURCE_MMIO,
+		.detail.mmio = {
+			.physical_base = 0xfd000000,
+			.length = 0x100000,
+			.page_granularity = 4096,
+			.cache_policy = ZERO_EXPERIMENTAL_DEVICE_MMIO_CACHE_UC,
+		},
+	};
+	device_claim_backend_kind_t kind = DEVICE_CLAIM_BACKEND_NONE;
+	if(device_claim_profile_select(&publication, &kind) != 0
+			|| kind != DEVICE_CLAIM_BACKEND_PCI_MMIO)
+		return false;
+	publication.resources[0].type = DEVICE_DISCOVERY_RESOURCE_PIO;
+	if(device_claim_profile_select(&publication, &kind) == 0)
+		return false;
+	return true;
+}
+
 bool device_discovery_test(void) {
+	TEST_CHECK(pci_mmio_backend_select_test());
 	return discovery_describe_and_stale_test()
 		&& discovery_quota_and_retry_test()
 		&& discovery_privileged_details_test()

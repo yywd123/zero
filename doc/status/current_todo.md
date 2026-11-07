@@ -65,7 +65,8 @@
   bus0 并核对 Bochs VGA `1234:1111/0x030000`；PCI_FUNCTION 已由 Kernel
   config 复核后 PUBLISH，错误 vendor 被拒绝且记录可 scan；Kernel 用
   `pci_function_query_bar_info` 生成 BAR 的 MMIO resource，sizing 失败按 0。
-  P2a 已完成；下一步是 PCI claim backend。
+  P2a 已完成；PCI MMIO claim backend 的 prepare 已实现，ones VGA claim
+  和 framebuffer 尚未接线。
 - catalog 是否需要跨记录资源区间排他（当前不做）。
 
 ## 暂停 / 未激活候选
