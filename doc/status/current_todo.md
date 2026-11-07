@@ -10,8 +10,10 @@
 - `DSN-004` 已收口：uACPI 整体移除，Kernel 只消费 RSDP/RSDT/XSDT/MADT/HPET/MCFG/DMAR。
   平台基线与 VT-d 现状见 `doc/implementation/platforms/` 与
   `doc/implementation/vtd-deny-all-activation.md`。设备 authority 的 P3a（epoch 2 locator、
-  双计数器、claim 键）与 P2a（ECAM allocation 逐条登记 protected interval）已落地；下一步是
-  P3b（publish syscall、PCI 复核、`private_binding` 内核派生）或 P2b。退休/换代（P7）不激活。
+  双计数器、claim 键）与 P2a（ECAM allocation 逐条登记 protected interval）已落地；P3b 的
+  公共 `PUBLISH` request/syscall（`0x7f000118`、Catalog `PUBLISH=bit4`）和首次 LEGACY_IO
+  Kernel 路径已落，ones `publish-probe` 已验证首次成功/重复 `-EEXIST`。下一步是静态 COM2
+  profile 的动态目录迁移与 claim 端到端，或 P2b；退休/换代（P7）不激活。
 - ones 已用公开 ABI 完成 COM2 claim 窄切片（G1）：root 为 INERT child 认领 COM2，child 写 0x2f8
   并由 QEMU COM2 捕获到字节；缺 `INSTALL_CAPABILITY`、错 resource key 两个负例分别命中 201/202，
   stale generation 由 host 单测覆盖。证据归 ones `doc/progress.md`；publish/PCI/IRQ 投递/退休仍未覆盖。
@@ -20,8 +22,9 @@
 - S2/P3b 实现基线保留在 `doc/roadmap/device-publication.md`。Kernel 的 ACPI snapshot
   builder、2 MiB snapshot object 和 FWTB key/payload 已删除（T-FW-5a/T-FW-5b）；
   production root 的实际输入是 `FIRMWARE_WINDOW` + `FWMW`（construction epoch 4）；ones root 已完成 T-FW-4a/T-FW-4b，uACPI
-  `initialize/namespace_load` 在 QEMU 返回 0 并找到 `\_SB`。PUBLISH syscall 与公共
-  header 仍待实现/确认。
+  `initialize/namespace_load` 在 QEMU 返回 0 并找到 `\_SB`。PUBLISH 的公共 request/syscall
+  已实现首次 LEGACY_IO 路径；COM2 仍由 Kernel 静态 profile 发布，动态目录迁移和 claim
+  端到端尚未完成。
 - `DSN-001` 执行许可与不可变性：设计见 `doc/roadmap/dsn-001-execution-permit.md`；
   等维护者裁决，不激活实现。
 - 下一个 gate：P3a 已用 COM2 与 host 单测验证；P2a 的 protect 由 guest isolation lane 验证
@@ -29,9 +32,11 @@
   PCI_FUNCTION 发布仍需 P2b ECAM window。
 - `REPO-001`（过程目标）：以依赖树形式重新审视仓库目前内容。入口是
   `doc/engineering/requirement-index.md`；已有 CONFIRMED/owner 正文只链接，不搬家。
-  每个已登记 G 要么有树，要么明确 `tree 未建立` + owner；每个 R 必须有验收，不能为
-  没有消费者的机制预建树。首个切片是 `doc/roadmap/observability-tree.md`（`G-OBS-1`
-  root 终止证据）；之后按 device/memory/boot/capability/ipc/ABI 的真实消费者出现顺序补树。
+  唯一执行顺序见 `doc/roadmap/integration-roadmap.md`；`current_todo` 只保留当前
+  激活快照，不复制路线图正文。每个已登记 G 要么有树，要么明确 `tree 未建立` + owner；
+  每个 R 必须有验收，不能为没有消费者的机制预建树。首个 mainline 是 `RM-001`
+  （LEGACY_IO/COM2 发布闭环，树：`doc/roadmap/device-publication-tree.md`）；
+  `doc/roadmap/observability-tree.md` 保持独立 side lane，不与 device 主路径并行。
   验收：全局索引没有第二份正文；每个新树能指出上游、下游、验收入口和明确非目标。
 
 ## 待裁决

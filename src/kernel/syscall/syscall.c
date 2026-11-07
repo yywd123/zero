@@ -4,6 +4,7 @@
 #include <kernel/clocksource.h>
 #include <kernel/call_capability.h>
 #include <kernel/device_discovery_capability.h>
+#include <kernel/device_publish.h>
 #include <kernel/device_claim.h>
 #include <kernel/device_catalog_bootstrap.h>
 #include <kernel/endpoint_capability.h>
@@ -524,6 +525,10 @@ static struct intr_regs_frame *syscall_handler(
 		case ZERO_EXPERIMENTAL_CONSTRUCTION_SYSCALL_PROCESS_INSPECT:
 			frame->regs.rax = syscall_process_inspect(process, frame->regs.rdi,
 				frame->regs.rsi);
+			break;
+		case ZERO_EXPERIMENTAL_DEVICE_SYSCALL_PUBLISH:
+			frame->regs.rax = device_publish_syscall(process,
+				(cap_handle_t)frame->regs.rdi, frame->regs.rsi);
 			break;
 		case ZERO_EXPERIMENTAL_DEVICE_SYSCALL_CATALOG_SCAN:
 			frame->regs.rax = device_discovery_catalog_scan_syscall(process,

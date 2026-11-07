@@ -154,6 +154,7 @@ typedef struct device_discovery_domain {
 	uint16_t live_views;
 	uint32_t implementation_refs;
 	bool live;
+	bool publish_in_progress;
 } device_discovery_domain_t;
 
 typedef struct device_discovery_scan {
@@ -197,6 +198,8 @@ void device_discovery_domain_kill(device_discovery_domain_t *domain);
  */
 bool device_discovery_domain_release(device_discovery_domain_t *domain);
 int device_discovery_publish(device_discovery_domain_t *domain,
+	const device_discovery_publication_t *publication);
+int device_discovery_publish_initial(device_discovery_domain_t *domain,
 	const device_discovery_publication_t *publication);
 int device_discovery_remove(device_discovery_domain_t *domain,
 	const device_discovery_locator_t *locator);

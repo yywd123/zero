@@ -345,6 +345,36 @@ int device_discovery_publish(device_discovery_domain_t *domain,
 	return 0;
 }
 
+int device_discovery_publish_initial(device_discovery_domain_t *domain,
+		const device_discovery_publication_t *publication) {
+	if(!domain || !publication) return -EINVAL;
+	irq_flags_t flags = ranked_spinlock_acquire(&domain->lock);
+	if(!domain->live) {
+		ranked_spinlock_release(&domain->lock, flags);
+		return -EPERM;
+	}
+	if(domain->publish_in_progress) {
+		ranked_spinlock_release(&domain->lock, flags);
+		return -EBUSY;
+	}
+	device_discovery_slot_t *slot = find_slot(domain, &publication->locator);
+	if(slot && slot->present) {
+		ranked_spinlock_release(&domain->lock, flags);
+		return -EEXIST;
+	}
+	if(slot) {
+		ranked_spinlock_release(&domain->lock, flags);
+		return -ENOTSUP;
+	}
+	domain->publish_in_progress = true;
+	ranked_spinlock_release(&domain->lock, flags);
+	int ret = device_discovery_publish(domain, publication);
+	flags = ranked_spinlock_acquire(&domain->lock);
+	domain->publish_in_progress = false;
+	ranked_spinlock_release(&domain->lock, flags);
+	return ret;
+}
+
 int device_discovery_remove(device_discovery_domain_t *domain,
 		const device_discovery_locator_t *locator) {
 	if(!domain || !locator) return -EINVAL;

@@ -1,10 +1,13 @@
-# Experimental Device ABI epoch 1
+# Experimental Device ABI epoch 2
 
-状态：`IMPLEMENTED EXPERIMENTAL EPOCH 1; INCOMPATIBLE RESET APPROVED`
+状态：`IMPLEMENTED EXPERIMENTAL EPOCH 2; EPOCH 1 SUPERSEDED`
+
+> 正文中的“第一epoch”保留 epoch 1 历史设计语境；当前 numeric allocation、record schema 和
+> `PUBLISH` 以 `device-schema.md` 与 `include/zero/experimental/device.h` 为准。
 
 本文定义 Device V1 被取代后的当前对象、事务和 record 模型。字段级 layout 和全部当前 numeric allocation 由
 `device-schema.md`、`include/zero/experimental/device.h`、`include/kernel/kobject.h` 固化。Epoch 1 已分配
-`0x7f000100..0x7f000117` 全部24个syscall、object type `15..26`、record type `1..18`及当前
+`0x7f000100..0x7f000118` 全部25个syscall、object type `15..26`、record type `1..19`及当前
 object-local rights；不兼容修改必须推进 `ZERO_EXPERIMENTAL_DEVICE_ABI_EPOCH`，不得重解释现有值。
 
 成熟度和命名规则见 `../lifecycle.md`；长期安全语义见 `../../roadmap/device.md`。

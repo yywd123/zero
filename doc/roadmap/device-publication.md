@@ -2,6 +2,11 @@
 
 状态：`PROPOSED`（P3b 实现基线已收口；首轮 fresh review 已处理根表/DSDT 两个 BLOCKER；公共 syscall/header 与映射实现仍需维护者确认）
 
+当前实现事实：`include/zero/experimental/device.h` 已增加 `PUBLISH` request（920 bytes）、
+syscall `0x7f000118` 和 Catalog `PUBLISH=bit4`；Kernel 已有 `device_publish_syscall` 与
+首次 `LEGACY_IO` 发布路径。ones `publish-probe` 已在 QEMU 验证首次发布成功、重复发布
+`-EEXIST`。静态 COM2 profile 的动态目录迁移、claim 端到端、`PCI_FUNCTION` 和 P7 仍未完成。
+
 范围：root 如何取得 immutable ACPI 表快照、如何把 firmware discovery 的结果发布进 Kernel catalog，
 以及第一个真实设备（COM2）的发布与认领链路。本文只定义 root 与 Kernel 之间的新接口候选；
 ACPI 表来源与 boot environment 的既有裁决仍由 `doc/roadmap/boot-environment.md` 拥有。

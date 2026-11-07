@@ -19,6 +19,7 @@
 #include <kernel/device_claim_manifest.h>
 #include <kernel/device_claim_profile_backend.h>
 #include <kernel/device_discovery.h>
+#include <kernel/device_publish.h>
 
 #include "test.h"
 
@@ -2312,6 +2313,83 @@ static bool discovery_quota_and_retry_test(void) {
 	return true;
 }
 
+static bool discovery_publish_request_test(void) {
+	device_discovery_publication_t basis = com2_publication(1);
+	zero_experimental_device_publish_request_t request = {0};
+	request.size = sizeof(request);
+	request.epoch = ZERO_EXPERIMENTAL_DEVICE_ABI_EPOCH;
+	request.class_identity = basis.class_identity;
+	request.locator.kind = basis.locator.kind;
+	request.locator.vendor_id = basis.locator.vendor_id;
+	request.locator.device_id = basis.locator.device_id;
+	request.locator.revision = basis.locator.revision;
+	request.locator.class_code = basis.locator.class_code;
+	request.locator.subclass = basis.locator.subclass;
+	request.locator.prog_if = basis.locator.prog_if;
+	request.locator.legacy_base = basis.locator.legacy_base;
+	request.locator.legacy_length = basis.locator.legacy_length;
+	request.property_count = 1;
+	request.properties[0] = (zero_experimental_device_publish_property_t) {
+		.namespace_id = ZERO_EXPERIMENTAL_DEVICE_PROPERTY_NAMESPACE_PLATFORM,
+		.key = ZERO_EXPERIMENTAL_DEVICE_PROPERTY_PLATFORM_INSTANCE,
+		.value = ZERO_EXPERIMENTAL_DEVICE_PLATFORM_INSTANCE_COM2,
+	};
+	request.resource_count = 2;
+	request.resources[0] = (zero_experimental_device_publish_resource_t) {
+		.key = basis.resources[0].key,
+		.length = basis.resources[0].length,
+		.operation_rights = basis.resources[0].operation_rights,
+		.minimum_granularity = basis.resources[0].minimum_granularity,
+		.policy0 = basis.resources[0].policy0,
+		.policy1 = basis.resources[0].policy1,
+		.type = basis.resources[0].type,
+		.detail0 = basis.resources[0].detail.pio.base,
+		.detail1 = basis.resources[0].detail.pio.length,
+		.detail2 = basis.resources[0].detail.pio.width_mask,
+	};
+	request.resources[1] = (zero_experimental_device_publish_resource_t) {
+		.key = basis.resources[1].key,
+		.length = basis.resources[1].length,
+		.operation_rights = basis.resources[1].operation_rights,
+		.minimum_granularity = basis.resources[1].minimum_granularity,
+		.policy0 = basis.resources[1].policy0,
+		.policy1 = basis.resources[1].policy1,
+		.type = basis.resources[1].type,
+		.detail0 = basis.resources[1].detail.irq.route_kind,
+		.detail1 = basis.resources[1].detail.irq.source,
+		.detail2 = basis.resources[1].detail.irq.trigger,
+		.detail3 = basis.resources[1].detail.irq.polarity,
+	};
+	device_discovery_publication_t decoded;
+	TEST_CHECK(device_publish_request_decode(&request, &decoded) == 0);
+	TEST_CHECK(decoded.resource_count == 2 && decoded.property_count == 1);
+	TEST_CHECK(decoded.locator.legacy_base == 0x2f8
+		&& decoded.locator.legacy_length == 8);
+	TEST_CHECK(decoded.resources[0].detail.pio.base == 0x2f8
+		&& decoded.resources[0].detail.pio.length == 8);
+	TEST_CHECK(decoded.resources[1].detail.irq.source == 3
+		&& decoded.resources[1].detail.irq.trigger
+			== ZERO_EXPERIMENTAL_DEVICE_IRQ_TRIGGER_LEVEL);
+
+	request.size--;
+	TEST_CHECK(device_publish_request_decode(&request, &decoded) == -EINVAL);
+	request.size++;
+	request.locator.kind = ZERO_EXPERIMENTAL_DEVICE_LOCATOR_KIND_PCI_FUNCTION;
+	TEST_CHECK(device_publish_request_decode(&request, &decoded) == -ENOTSUP);
+	request.locator.kind = ZERO_EXPERIMENTAL_DEVICE_LOCATOR_KIND_LEGACY_IO;
+	request.resources[1].detail4 = 1;
+	TEST_CHECK(device_publish_request_decode(&request, &decoded) == -EINVAL);
+
+	device_discovery_domain_t domain;
+	device_discovery_domain_init(&domain);
+	device_discovery_publication_t publication = com2_publication(1);
+	TEST_CHECK(device_discovery_publish_initial(&domain, &publication) == 0);
+	TEST_CHECK(device_discovery_publish_initial(&domain, &publication) == -EEXIST);
+	device_discovery_domain_kill(&domain);
+	TEST_CHECK(device_discovery_domain_release(&domain));
+	return true;
+}
+
 bool device_discovery_test(void) {
 	return discovery_describe_and_stale_test()
 		&& discovery_quota_and_retry_test()
@@ -2332,5 +2410,6 @@ bool device_discovery_test(void) {
 		&& active_device_irq_revoke_races_test()
 		&& active_device_irq_cleanup_retry_test()
 		&& active_device_authority_and_wait_winners_test()
-		&& device_catalog_bootstrap_test();
+		&& device_catalog_bootstrap_test()
+		&& discovery_publish_request_test();
 }

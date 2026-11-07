@@ -83,6 +83,15 @@ device-graph.md
 firmware-delivery.md
     ACPI/firmware 表交付的需求树、候选和 firmware window 方向（PROPOSED）
 
+device-publication-tree.md
+    LEGACY_IO/COM2 发布闭环的需求树（PROPOSED）
+
+observability-tree.md
+    root 终止证据子树（PROPOSED）
+
+integration-roadmap.md
+    Zero/ones 联调主线和内部修复的唯一顺序来源（PROPOSED）
+
 services.md
     init、service registry、driver manager、服务生命周期和启动关系
 

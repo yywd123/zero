@@ -45,6 +45,7 @@ allocation和hard limit是experimental epoch 1事实；实现与header不支持�
 | `0x7f000115` | IRQ delivery read |
 | `0x7f000116` | IRQ ACK |
 | `0x7f000117` | IRQ mask |
+| `0x7f000118` | publish |
 
 ### 0.2 Kobject Type
 
@@ -77,6 +78,42 @@ Object type `8..14` are retired Device V1 allocations and are permanent tombston
 
 No other record type is allocated in epoch 2. In particular, there is no allocated `CLAIM_STATUS`, `BUNDLE_SUMMARY`
 or bundle-specific resource type.
+
+### 0.4 Publish request（epoch 2 additive）
+
+`0x7f000118` 接受一个固定 920-byte 请求。它是 additive 入口，不改变已有对象/记录形状；
+`PUBLISH` right 是 Catalog 的 bit4，生产 root 的 bootstrap catalog capability 取得它。
+
+```text
+offset  size  field
+0       4     size = 920
+4       2     epoch = ZERO_EXPERIMENTAL_DEVICE_ABI_EPOCH
+6       2     flags = 0
+8       8     expected_generation
+16      2     property_count (<=8)
+18      2     resource_count (<=8)
+20      4     reserved0 = 0
+24      16    class_identity
+40      48    locator
+88      16*8  properties
+216     88*8  resources
+```
+
+locator 使用 public `publish_locator` 形状；当前只接受 `LEGACY_IO`，`PCI_FUNCTION`
+返回 `-ENOTSUP`。resource 是 tagged record，不使用 union：
+
+- `key/length/operation_rights/minimum_granularity/policy0/policy1/type/flags/policy_flags`
+  与现有 Device resource 语义一致；`flags` 和 `policy_flags` 必须为 0。
+- PIO：`detail0=base`、`detail1=length`、`detail2=width_mask`；`detail3/detail4=0`。
+- MMIO：`detail0=physical_base`、`detail1=length`、`detail2=page_granularity`、
+  `detail3=cache_policy`；`detail4=0`。
+- IRQ：`detail0=route_kind`、`detail1=source`、`detail2=trigger`、`detail3=polarity`；
+  `detail4=0`。
+- `resource_epoch` 不由调用者提供；Kernel 在首次发布时为 1。
+- `expected_generation=0` 表示首次发布；当前实现只接受首次发布。非 0 的 update/
+  replacement 返回 `-ENOTSUP`，直到 P3b 下一片实现。重复 locator 返回 `-EEXIST`。
+- identity/generation/incarnation/topology_generation/evidence 不由调用者提供；Kernel
+  从 locator 和已校验事实派生。
 
 ## 1. 基础类型与安全边界
 
@@ -710,7 +747,7 @@ irq_mask(irq) -> 0 | -errno
 
 | Object | Object-local numeric allocation |
 |---|---|
-| Catalog | `SCAN=bit0`, `DESCRIBE_HARDWARE=bit1`, `PROPOSE=bit2`, `RECEIPT_OPEN=bit3` |
+| Catalog | `SCAN=bit0`, `DESCRIBE_HARDWARE=bit1`, `PROPOSE=bit2`, `RECEIPT_OPEN=bit3`, `PUBLISH=bit4` |
 | Scan | `NEXT=bit0` |
 | View | `DESCRIBE=bit0`, `PROPOSE=bit1` |
 | Proposal | `DESCRIBE=bit0`, `COMMIT=bit1` |

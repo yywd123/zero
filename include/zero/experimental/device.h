@@ -38,6 +38,11 @@
 #define ZERO_EXPERIMENTAL_DEVICE_SYSCALL_IRQ_DELIVERY_READ UINT64_C(0x7f000115)
 #define ZERO_EXPERIMENTAL_DEVICE_SYSCALL_IRQ_ACK UINT64_C(0x7f000116)
 #define ZERO_EXPERIMENTAL_DEVICE_SYSCALL_IRQ_MASK UINT64_C(0x7f000117)
+#define ZERO_EXPERIMENTAL_DEVICE_SYSCALL_PUBLISH UINT64_C(0x7f000118)
+
+#define ZERO_EXPERIMENTAL_DEVICE_PUBLISH_MAX_PROPERTIES 8U
+#define ZERO_EXPERIMENTAL_DEVICE_PUBLISH_MAX_RESOURCES 8U
+#define ZERO_EXPERIMENTAL_DEVICE_PUBLISH_REQUEST_SIZE 920U
 
 #define ZERO_EXPERIMENTAL_DEVICE_SCAN_END 0
 #define ZERO_EXPERIMENTAL_DEVICE_SCAN_ITEM 1
@@ -202,11 +207,13 @@
 #define ZERO_EXPERIMENTAL_DEVICE_CATALOG_RIGHT_PROPOSE (UINT64_C(1) << 2)
 #define ZERO_EXPERIMENTAL_DEVICE_CATALOG_RIGHT_RECEIPT_OPEN \
 	(UINT64_C(1) << 3)
+#define ZERO_EXPERIMENTAL_DEVICE_CATALOG_RIGHT_PUBLISH (UINT64_C(1) << 4)
 #define ZERO_EXPERIMENTAL_DEVICE_CATALOG_RIGHT_MASK \
 	(ZERO_EXPERIMENTAL_DEVICE_CATALOG_RIGHT_SCAN \
 		| ZERO_EXPERIMENTAL_DEVICE_CATALOG_RIGHT_DESCRIBE_HARDWARE \
 		| ZERO_EXPERIMENTAL_DEVICE_CATALOG_RIGHT_PROPOSE \
 		| ZERO_EXPERIMENTAL_DEVICE_CATALOG_RIGHT_RECEIPT_OPEN \
+		| ZERO_EXPERIMENTAL_DEVICE_CATALOG_RIGHT_PUBLISH \
 		| CAP_RIGHT_CLOSE)
 #define ZERO_EXPERIMENTAL_DEVICE_SCAN_RIGHT_NEXT (UINT64_C(1) << 0)
 #define ZERO_EXPERIMENTAL_DEVICE_SCAN_RIGHT_MASK \
@@ -243,6 +250,68 @@ typedef struct zero_experimental_device_record_header {
 	uint16_t flags;
 	uint32_t size;
 } zero_experimental_device_record_header_t;
+
+typedef struct zero_experimental_device_publish_property {
+	uint32_t namespace_id;
+	uint32_t key;
+	uint32_t value;
+	uint32_t reserved;
+} zero_experimental_device_publish_property_t;
+
+/* Tagged resource: detail fields are interpreted by `type`, no union. */
+typedef struct zero_experimental_device_publish_resource {
+	uint64_t key;
+	uint64_t length;
+	uint64_t operation_rights;
+	uint64_t minimum_granularity;
+	uint64_t policy0;
+	uint64_t policy1;
+	uint16_t type;
+	uint16_t flags;
+	uint32_t policy_flags;
+	uint64_t detail0;
+	uint64_t detail1;
+	uint64_t detail2;
+	uint32_t detail3;
+	uint32_t detail4;
+} zero_experimental_device_publish_resource_t;
+
+typedef struct zero_experimental_device_publish_locator {
+	uint16_t kind;
+	uint16_t reserved0;
+	uint32_t reserved1;
+	uint16_t segment;
+	uint8_t bus;
+	uint8_t device;
+	uint8_t function;
+	uint8_t pci_reserved;
+	uint16_t vendor_id;
+	uint16_t device_id;
+	uint8_t revision;
+	uint8_t class_code;
+	uint8_t subclass;
+	uint8_t prog_if;
+	uint16_t reserved2;
+	uint64_t legacy_base;
+	uint64_t legacy_length;
+	uint64_t reserved3;
+} zero_experimental_device_publish_locator_t;
+
+typedef struct zero_experimental_device_publish_request {
+	uint32_t size;
+	uint16_t epoch;
+	uint16_t flags;
+	uint64_t expected_generation;
+	uint16_t property_count;
+	uint16_t resource_count;
+	uint32_t reserved0;
+	zero_experimental_device_identity_t class_identity;
+	zero_experimental_device_publish_locator_t locator;
+	zero_experimental_device_publish_property_t
+		properties[ZERO_EXPERIMENTAL_DEVICE_PUBLISH_MAX_PROPERTIES];
+	zero_experimental_device_publish_resource_t
+		resources[ZERO_EXPERIMENTAL_DEVICE_PUBLISH_MAX_RESOURCES];
+} zero_experimental_device_publish_request_t;
 
 typedef struct zero_experimental_device_scan_next_descriptor {
 	uint32_t size;
@@ -563,3 +632,18 @@ static_assert(offsetof(zero_experimental_device_irq_wait_request_t,
 	reserved0) == 24);
 static_assert(offsetof(zero_experimental_device_irq_wait_request_t,
 	reserved1) == 32);
+
+static_assert(sizeof(zero_experimental_device_publish_property_t) == 16);
+static_assert(sizeof(zero_experimental_device_publish_resource_t) == 88);
+static_assert(sizeof(zero_experimental_device_publish_locator_t) == 48);
+static_assert(sizeof(zero_experimental_device_publish_request_t)
+	== ZERO_EXPERIMENTAL_DEVICE_PUBLISH_REQUEST_SIZE);
+static_assert(alignof(zero_experimental_device_publish_request_t) == 8);
+static_assert(offsetof(zero_experimental_device_publish_request_t, epoch) == 4);
+static_assert(offsetof(zero_experimental_device_publish_request_t,
+	expected_generation) == 8);
+static_assert(offsetof(zero_experimental_device_publish_request_t,
+	class_identity) == 24);
+static_assert(offsetof(zero_experimental_device_publish_request_t, locator) == 40);
+static_assert(offsetof(zero_experimental_device_publish_request_t, properties) == 88);
+static_assert(offsetof(zero_experimental_device_publish_request_t, resources) == 216);
