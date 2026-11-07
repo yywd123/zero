@@ -207,6 +207,40 @@ T-FW-5 删除 snapshot 路径
 尚未实现：`firmware_window` 对象、只读映射、construction 交付和 root uACPI OSL；
 当前 snapshot 仍是运行基线。
 
+## 暴露边界与可移植性
+
+`firmware_memory` ledger 是 Kernel 内部 boot 状态：
+
+- 没有 syscall、capability、`include/zero/experimental` 公共 header；
+- root 看不到 EFI memory type、EFI descriptor 或 Kernel 的 `boot_memory_entry_t`；
+- ledger 只作为未来 `firmware_window` 的输入，不是可直接查询的用户对象。
+
+如果未来暴露 `firmware_window`，暴露的也只是 window 和区域描述，不是 ledger 本身。ABI
+必须使用语义化字段，而不是当前 provider 的编码：
+
+```text
+uint64_t physical_start;
+uint64_t bytes;
+uint32_t region_kind;   // 语义类，例如 ACPI_RECLAIM / ACPI_NVS / PLATFORM_FIRMWARE
+uint32_t flags;
+```
+
+禁止进入公共 ABI：
+
+- EFI memory type 数值或 EFI memory descriptor 布局；
+- `uintptr_t`、`Efi*` 名称、x86 segment/BDF 字段；
+- “必须有 ACPI”这一前提；
+- UEFI 专属的 descriptor 顺序或 GUID。
+
+当前 EFI provider 只是 boot memory entry 的一个 provider。非 UEFI 固件可以实现同一个
+boot provider 接口并填入自己的 firmware region；没有 ACPI 的平台得到 0 个 region，
+window 不建立，root 按“无 ACPI 输入”启动。`ACPI_RECLAIM/ACPI_NVS` 是 ACPI 语义，
+不是 x86/UEFI 专属；非 ACPI 平台不需要伪造它们。
+
+未来的 `firmware_window` 对象应放在 architecture-neutral 的 Kernel 对象层，区域描述
+只依赖 64 位物理地址和语义 kind；不要把它命名为 `x86_firmware_window` 或让 root
+include 任何 EFI header。
+
 ## 重开条件
 
 - A-FW-2 失效：root 不再需要 ACPI，则 R-FW-1 删除，window 不实现。

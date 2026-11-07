@@ -9,6 +9,10 @@
 /*
  * Boot firmware memory ledger。
  *
+ * 这是 Kernel 内部 boot 状态，不是用户 ABI：没有 syscall、capability 或
+ * include/zero 公共导出。root 不能直接查询它；未来只通过独立的
+ * firmware_window 对象消费，且该 ABI 不得暴露 EFI 类型或 provider 编码。
+ *
  * 只保存 boot memory map 中已分类的 ACPI reclaim/NVS 区域；它记录的是
  * firmware-owned 物理页，不是 buddy 页，也不是 device authority。
  * 当前实现不映射、不复制、不释放，只提供后续 firmware window 的输入。
