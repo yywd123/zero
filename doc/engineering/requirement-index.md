@@ -28,7 +28,7 @@
 | `G-DEV-1` | 设备 identity、资源和 claim 由可验证 evidence 派生；发布、使用和退休不建立第二份 authority | ACTIVE | `roadmap/device-authority.md`、`roadmap/device-publication.md`、`roadmap/device-graph.md`；tree 未建立 | PCI/firmware evidence、capability、VT-d | device host suites；COM2 claim guest slice；P3a/P2a |
 | `G-FW-1` | root 能完成固件设备发现，同时 Kernel 不成为 ACPI/AML 解释器，也不把任意 physical 变成用户 authority | ACTIVE | `roadmap/firmware-delivery.md`，已有 `G-FW-1` tree | boot ledger、firmware window、root uACPI OSL | production smoke；ones uACPI smoke（`initialize/namespace_load=0`，`\_SB` 可定位） |
 | `G-USER-1` | ones 能独立构建、独立启动，并只通过公开 ABI 消费 Kernel 能力 | ACTIVE | ones `PLAN.md` / `doc/progress.md`（外部仓库）；tree 未建立 | construction ABI、capability、device/firmware 输入 | ones unittest；ones + Zero production smoke |
-| `G-OBS-1` | 启动、panic、termination 和测试结果可被稳定解码；诊断披露不得变成 ABI 判定依据 | ACTIVE | `roadmap/observability.md`、`roadmap/debugging.md`、`status/current.md`；tree 未建立 | terminal dump、diagnostic record、Scaffold receipts | `scaffold decode-dump`；Scaffold profiles；repository checks |
+| `G-OBS-1` | 启动、panic、termination 和测试结果可被稳定解码；诊断披露不得变成 ABI 判定依据 | ACTIVE | `roadmap/observability-tree.md`（仅 root 终止子支；G-OBS-1 其余启动/panic 仍归 `observability.md`/`debugging.md`，未建树） | terminal dump、diagnostic record、Scaffold receipts | `scaffold decode-dump`；Scaffold profiles；repository checks |
 | `G-ABI-1` | 实验 ABI 的身份、epoch、消费者和迁移边界显式可追踪，不把测试通过或命名误当稳定承诺 | ACTIVE | `abi/lifecycle.md`；tree 未建立 | construction/device/memory public headers | `check-public-headers`；ABI epoch 测试；跨仓 ABI snapshot |
 
 ## 现有文档的并入方式
@@ -42,6 +42,7 @@
 | `roadmap/memory.md`、`resource-account.md` | 先作为 `G-MEM-1` owner；已有 D/P 条目继续归原文 |
 | `roadmap/capability.md`、`ipc.md` | 先作为 `G-CAP-1`/`G-IPC-1` owner；tree 未建立 |
 | `roadmap/boot-environment.md`、`architecture/root-bundle-and-kernel-closure.md` | `G-BOOT-1` owner；启动顺序与 closure 仍归原文 |
+| `roadmap/observability-tree.md` | `G-OBS-1` 的 root 终止证据子树；只登记 R/C/A/N，不复制 terminal schema |
 | `status/current.md`、`status/current_todo.md` | 当前事实与执行队列，不并入需求树；只从 G 行链接入口 |
 | `creed/` | 方针投影，不产生 G/R 裁决；冲突时以 architecture/roadmap 为准 |
 

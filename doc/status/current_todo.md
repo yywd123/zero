@@ -27,6 +27,12 @@
 - 下一个 gate：P3a 已用 COM2 与 host 单测验证；P2a 的 protect 由 guest isolation lane 验证
   （host 无 MCFG fixture，未做直连单测）；P3b 的 LEGACY_IO 发布由 firmware window 解锁，
   PCI_FUNCTION 发布仍需 P2b ECAM window。
+- `REPO-001`（过程目标）：以依赖树形式重新审视仓库目前内容。入口是
+  `doc/engineering/requirement-index.md`；已有 CONFIRMED/owner 正文只链接，不搬家。
+  每个已登记 G 要么有树，要么明确 `tree 未建立` + owner；每个 R 必须有验收，不能为
+  没有消费者的机制预建树。首个切片是 `doc/roadmap/observability-tree.md`（`G-OBS-1`
+  root 终止证据）；之后按 device/memory/boot/capability/ipc/ABI 的真实消费者出现顺序补树。
+  验收：全局索引没有第二份正文；每个新树能指出上游、下游、验收入口和明确非目标。
 
 ## 待裁决
 
