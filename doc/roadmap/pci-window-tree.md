@@ -189,10 +189,31 @@ PCI_FUNCTION 的 publish、claim、VT-d requester 审计和 P7 退休不在本�
       host-unittest PASS（“PCI config window model”）
       不含公共 header、syscall 或 capability
 
-### T-WIN-1 公共 OPEN/DESCRIBE/MAP（下一步）
+### T-WIN-1 公共 OPEN/DESCRIBE（完成）
 
-    目标：把 T-WIN-0 接到 MCFG/catalog authority，建立非委派 capability；
-    在 R-WIN-3 的分块/回滚和 R-WIN-4 的吊销语义通过负例后再冻结 syscall 编号。
+    文件：
+      include/zero/experimental/pci_window.h
+      src/kernel/device/pci_window_syscall.c
+
+    内容：
+      - object 30 PCI_WINDOW
+      - OPEN(catalog, index) 要求 catalog DESCRIBE_HARDWARE
+      - 从当前启动 MCFG allocation 建立单窗口对象
+      - DESCRIBE 返回 segment/start_bus/end_bus/length/window_index
+      - 不返回 physical base
+      - capability 只给 root，非 delegatable，revocable
+      - 当前无 MAP；避免在 close/PTE 生命周期未完成前冻结映射 ABI
+
+    证据：
+      ones `pci-window-probe` 通过真实 production EFI 启动；
+      OPEN 使用 catalog DESCRIBE_HARDWARE，DESCRIBE 返回 identity；
+      `main_source=thread-exit`、runner exit 0。
+      该证据只覆盖 OPEN/DESCRIBE，不覆盖 ECAM 读取。
+
+### T-WIN-2 公共 MAP/UNMAP（下一步）
+
+    目标：接入 4K/2 MiB 分块、UC/RO/NX、失败回滚、close/authority 吊销拆 PTE；
+    在负例通过前不把 MAP 加入公共 epoch。
 
 ## 与全局索引的关系
 

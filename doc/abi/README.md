@@ -5,6 +5,7 @@
 
 - `lifecycle.md`：原生ABI、服务协议、线格式/持久数据格式和外部兼容配置档的全局兼容承诺索引、编号分配清单、实验主线、稳定分叉、
   破坏性换代和持久迁移规则。
+- `experimental/pci-window.md`：PCI ECAM window 实验纪元1对象、OPEN/DESCRIBE 和 authority 边界。
 - `experimental/device.md`：实验Device纪元1对象、事务、记录和撤销契约。
 - `experimental/device-schema.md`：Device编号登记、配置、记录、操作、错误、上限和内部发布事务的字段级契约。
 - `experimental/construction.md`：Construction实验纪元1系统调用、描述符、权限、状态和线性化契约。

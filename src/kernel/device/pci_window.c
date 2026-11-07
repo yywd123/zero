@@ -1,5 +1,7 @@
 #include <kernel/pci_window.h>
 
+#include <acpi/table.h>
+
 #include <zero/errno.h>
 
 #include <kernel/panic.h>
@@ -77,7 +79,7 @@ int pci_window_create(const pci_window_region_t *regions, size_t count,
 	}
 	pci_window_t *window = window_pool_take();
 	if(!window) return -ENOSPC;
-	kobject_init(&window->object, KOBJECT_TYPE_INTERNAL_PCI_WINDOW,
+	kobject_init(&window->object, KOBJECT_TYPE_PCI_WINDOW,
 		pci_window_release);
 	window->region_count = count;
 	for(size_t i = 0; i < count; i++) window->regions[i] = regions[i];
@@ -87,6 +89,37 @@ int pci_window_create(const pci_window_region_t *regions, size_t count,
 
 void pci_window_put(pci_window_t *window) {
 	if(window) kobject_put(&window->object);
+}
+
+int pci_window_create_from_mcfg(uint32_t index, pci_window_t **out_window) {
+	if(!out_window) return -EINVAL;
+	*out_window = NULL;
+	const void *table = NULL;
+	size_t table_length = 0;
+	if(acpi_table_find("MCFG", &table, &table_length) != 0)
+		return -ENODEV;
+	const struct acpi_mcfg *mcfg = table;
+	if(!mcfg || table_length < sizeof(*mcfg)
+			|| mcfg->hdr.length < sizeof(*mcfg)
+			|| mcfg->hdr.length > table_length
+			|| (mcfg->hdr.length - sizeof(*mcfg))
+				% sizeof(*mcfg->entries) != 0)
+		return -ENODEV;
+	size_t count = (mcfg->hdr.length - sizeof(*mcfg))
+		/ sizeof(*mcfg->entries);
+	if(index >= count) return -ENOENT;
+	const struct acpi_mcfg_allocation *entry = &mcfg->entries[index];
+	if(entry->end_bus < entry->start_bus) return -ENODEV;
+	pci_window_region_t region = {
+		.segment = entry->segment,
+		.start_bus = entry->start_bus,
+		.end_bus = entry->end_bus,
+		.physical_start = entry->address,
+		.length = (uint64_t)(entry->end_bus - entry->start_bus + 1)
+			* PCI_WINDOW_BUS_BYTES,
+	};
+	int ret = pci_window_create(&region, 1, out_window);
+	return ret;
 }
 
 int pci_window_describe(const pci_window_t *window, size_t index,

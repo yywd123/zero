@@ -4,6 +4,7 @@
 #include <zero/experimental/endpoint.h>
 #include <service/experimental/serial.h>
 #include <zero/experimental/memory_slice.h>
+#include <zero/experimental/pci_window.h>
 #include <zero/experimental/wait.h>
 
 #include "test.h"
@@ -135,7 +136,12 @@ bool syscall_abi_test(void) {
 	TEST_CHECK(KOBJECT_TYPE_WAITSET == 27);
 	TEST_CHECK(KOBJECT_TYPE_CALL_COMPLETION == 28);
 	TEST_CHECK(KOBJECT_TYPE_FIRMWARE_WINDOW == 29);
-	TEST_CHECK(KOBJECT_TYPE_LAST == 29);
+	TEST_CHECK(KOBJECT_TYPE_PCI_WINDOW == 30);
+	TEST_CHECK(KOBJECT_TYPE_LAST == 30);
+	TEST_CHECK(ZERO_EXPERIMENTAL_PCI_WINDOW_ABI_EPOCH == 1);
+	TEST_CHECK(sizeof(zero_experimental_pci_window_descriptor_t) == 32);
+	TEST_CHECK(ZERO_EXPERIMENTAL_PCI_WINDOW_SYSCALL_OPEN == 0x7f000d00);
+	TEST_CHECK(ZERO_EXPERIMENTAL_PCI_WINDOW_SYSCALL_DESCRIBE == 0x7f000d01);
 	TEST_CHECK(ZERO_EXPERIMENTAL_CALL_ABI_EPOCH == 1);
 	TEST_CHECK(ZERO_EXPERIMENTAL_ENDPOINT_RIGHT_CALL_SUBMIT == ZERO_ABI_BIT(9));
 	TEST_CHECK(ZERO_EXPERIMENTAL_ENDPOINT_RIGHT_CALL_RECEIVE == ZERO_ABI_BIT(10));

@@ -12,6 +12,7 @@
 #include <kernel/io.h>
 #include <kernel/futex.h>
 #include <kernel/firmware_window.h>
+#include <kernel/pci_window.h>
 #include <kernel/log.h>
 #include <kernel/panic.h>
 #include <kernel/process.h>
@@ -32,6 +33,7 @@
 #include <kernel/panic.h>
 
 #include <zero/experimental/device.h>
+#include <zero/experimental/pci_window.h>
 
 static process_t *syscall_current_process(void) {
 	thread_t *thread = per_cpu->current_thread;
@@ -648,6 +650,15 @@ static struct intr_regs_frame *syscall_handler(
 		case ZERO_EXPERIMENTAL_FIRMWARE_WINDOW_SYSCALL_UNMAP:
 			frame->regs.rax = firmware_window_unmap_syscall(process,
 				frame->regs.rdi, frame->regs.rsi, frame->regs.rdx);
+			break;
+		case ZERO_EXPERIMENTAL_PCI_WINDOW_SYSCALL_OPEN:
+			frame->regs.rax = pci_window_open_syscall(process,
+				frame->regs.rdi, frame->regs.rsi, frame->regs.rdx);
+			break;
+		case ZERO_EXPERIMENTAL_PCI_WINDOW_SYSCALL_DESCRIBE:
+			frame->regs.rax = pci_window_describe_syscall(process,
+				frame->regs.rdi, frame->regs.rsi, frame->regs.rdx,
+				frame->regs.r10);
 			break;
 		default:
 			frame->regs.rax = (uint64_t)-ENOSYS;

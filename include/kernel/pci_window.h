@@ -1,5 +1,7 @@
 #pragma once
 
+#include <kernel/address_space.h>
+#include <kernel/capability.h>
 #include <kernel/kobject.h>
 
 #include <stddef.h>
@@ -29,6 +31,7 @@ typedef struct pci_window_region {
 
 typedef struct pci_window {
 	kobject_t object;
+	uint32_t window_index;
 	size_t region_count;
 	pci_window_region_t regions[PCI_WINDOW_MAX_REGIONS];
 } pci_window_t;
@@ -48,6 +51,12 @@ typedef struct pci_window_descriptor {
  */
 int pci_window_create(const pci_window_region_t *regions, size_t count,
 		pci_window_t **out_window);
+
+/*
+ * 从当前启动的 MCFG allocation 建立单窗口对象。index 只是本次启动的选择器；
+ * 不读取调用者提供的物理地址，也不把 index 当作设备 locator。
+ */
+int pci_window_create_from_mcfg(uint32_t index, pci_window_t **out_window);
 void pci_window_put(pci_window_t *window);
 
 /* 只返回 identity 和长度，不返回物理基址。 */
@@ -64,6 +73,13 @@ int pci_window_describe(const pci_window_t *window, size_t index,
  */
 int pci_window_validate_map(const pci_window_t *window, size_t index,
 		uint64_t offset, uint64_t length, uintptr_t vaddr);
+
+int64_t pci_window_open_syscall(process_t *process,
+		cap_handle_t catalog_handle, uint64_t window_index,
+		uintptr_t user_handle);
+int64_t pci_window_describe_syscall(process_t *process,
+		cap_handle_t window_handle, uintptr_t user_descriptor,
+		uint64_t capacity, uint64_t flags);
 
 #ifdef ZERO_HOST_TEST
 int pci_window_create_for_test(const pci_window_region_t *regions,
