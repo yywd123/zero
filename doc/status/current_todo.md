@@ -59,8 +59,9 @@
   `-ENOTSUP`。
 - P2b T-WIN-0/T-WIN-1/T-WIN-2a 已完成：内部 window 范围模型、公共
   PCI_WINDOW OPEN/DESCRIBE/MAP/UNMAP（4K、UC/RO/NX、close 拆 PTE）、catalog
-  authority 和 ones ECAM probe 已通过；T-WIN-2c 已覆盖 misaligned/重复 VA
-  和 close-with-mapping，catalog authority 吊销联调仍未实现。P2a 已完成。
+  authority 和 ones ECAM probe 已通过；T-WIN-2c 已覆盖 misaligned/重复 VA、
+  close-with-mapping 和 catalog close 吊销；T-WIN-2d 的部分 2M 失败和压力
+  仍未实现。P2a 已完成。
 - catalog 是否需要跨记录资源区间排他（当前不做）。
 
 ## 暂停 / 未激活候选

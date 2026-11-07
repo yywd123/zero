@@ -236,20 +236,21 @@ PCI_FUNCTION 的 publish、claim、VT-d requester 审计和 P7 退休不在本�
       ones production EFI/QEMU `pci-window-probe` 映射 2 MiB ECAM、
       读取 vendor、UNMAP/CLOSE，runner exit 0。
 
-### T-WIN-2c close 与 MAP 负例（部分完成）
+### T-WIN-2c close、catalog authority 与 MAP 负例（完成）
 
     已完成：
       - misaligned MAP 返回 `-EINVAL`；
       - 同一窗口同一 VA 的第二次 MAP 返回 `-EEXIST`，第一次映射保留；
       - window capability close 绑定 `capability_dependency`；
         close 时在 retire 前拆除该窗口映射；
-      - guest probe 先 map 后 close（不 UNMAP），重新 OPEN 后同一 VA 可再次 MAP，
-        证明 close-wake 已经拆掉旧 PTE。
+      - catalog capability 也绑定 dependency；catalog close 关闭 window cap，
+        再由 window close-wake 拆 PTE；
+      - guest probe：close-with-mapping 后重开同 VA 可再 MAP；
+        catalog close 后旧 window MAP 返回错误。
 
     未完成：
-      - catalog authority 吊销后 window 生命周期；
-      - 部分 2 MiB 安装失败的 guest/host 证据。
-    当前不得声称 R-WIN-4 已完成。
+      - 部分 2 MiB 安装失败的 guest/host 证据；
+      - 256 MiB 全窗口压力。
 
 ## 与全局索引的关系
 

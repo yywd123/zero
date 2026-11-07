@@ -196,7 +196,7 @@ D12 退休/换代协议（已确认 2026-10-25；本 epoch 不实现，remove/re
 |---|---|---|---|
 | P1 | 已消解：拓扑 A，production process 即最终 holder，现有安装已满足 D2 | — | — |
 | P2a | 把每个 MCFG allocation 登记为 protected interval（allocation 事实导出留给 P2b 的消费者） | 已完成（2026-10-24）：`pci_init_ecam` 在 UC direct-map 后逐条 protect，失败即 panic；host 无 MCFG fixture，guest isolation lane 证明启动不受影响 | D11 |
-| P2b | 窗口对象与 OPEN/DESCRIBE/MAP；分块安装；close/吊销即拆 | OPEN/DESCRIBE/MAP/UNMAP 4K/2M 已实现，close-wake 拆 PTE；catalog authority 吊销和部分 2M 失败待 T-WIN-2c | D11 |
+| P2b | 窗口对象与 OPEN/DESCRIBE/MAP；分块安装；close/吊销即拆 | OPEN/DESCRIBE/MAP/UNMAP 4K/2M 已实现，close-wake 拆 PTE；catalog authority close 已联调，部分 2M 失败/压力待 T-WIN-2d | D11 |
 | P3a | locator 记录（epoch 2）+ 槽位键改 locator + identity 内核派生 + generation/incarnation + view/snapshot/manifest 带 locator+incarnation + claim 键改 `(locator, incarnation)` | 已完成（2026-10-24）；PCI 发布仍 `-ENOTSUP`，`private_binding` 仍为输入 | D7、D9 |
 | P3b | publish syscall + update 分类（evidence/resources 相等校验，变化即 `-ENOTSUP`）+ PCI 配置空间复核 + `private_binding` 改为内核派生 | 无 publish syscall；`device_discovery_publish` 未比较 evidence/resources；无复核适配器；S2 候选见 `doc/roadmap/device-publication.md` | D7、P6 |
 | P7 | 退休/换代协议实现：publication_gate + STAGED claim 线性化点 + 锁序 + 期望 generation 检查 + 重试入口（协议已裁决，见 D12） | 本 epoch 未实现；remove/replacement 返回 `-ENOTSUP`；无 rescan 消费者 | D12 实现前置，不是排期项 |
