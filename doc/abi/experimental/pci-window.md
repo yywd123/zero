@@ -22,15 +22,19 @@ capability 安装给请求打开它的 root；当前切片使用 `CAP_ENTRY_REVO
 权限：
 
     RIGHT_DESCRIBE = bit 0
+    RIGHT_MAP      = bit 1
+    RIGHT_UNMAP    = bit 2
     CAP_RIGHT_CLOSE = 公共 close 权限
 
-当前 epoch 没有 `MAP/UNMAP`；映射、PTE 拆除和 close/authority 吊销在
-T-WIN-2 单独冻结，不能根据本 epoch 推断已经存在。
+`MAP` 当前只走 4 KiB 页，固定 UC、只读、NX；2 MiB 分块仍待 T-WIN-2b。
+窗口 close 会拆除该窗口仍存在的映射。
 
 ## 2. 系统调用
 
     PCI_WINDOW_OPEN     0x7f000d00
     PCI_WINDOW_DESCRIBE 0x7f000d01
+    PCI_WINDOW_MAP      0x7f000d02
+    PCI_WINDOW_UNMAP    0x7f000d03
 
 `OPEN(catalog_handle, window_index)`：
 
@@ -49,6 +53,22 @@ T-WIN-2 单独冻结，不能根据本 epoch 推断已经存在。
 - `capacity >= sizeof(zero_experimental_pci_window_descriptor_t)`，`flags == 0`；
 - 只返回 `segment`、`start_bus`、`end_bus`、`length` 和 `window_index`；
 - 不返回 physical base、PCI BDF、BAR 或 device identity。
+
+`MAP(window_handle, offset, length, vaddr)`：
+
+- 需要 `RIGHT_MAP`；
+- `offset/length/vaddr` 均按 4 KiB 对齐，范围必须完全落在该 allocation 内；
+- 把调用者提供的 VA 映射为 UC、只读、NX 的 4 KiB 页；
+- 不使用调用者提供的物理地址；physical 由 Kernel 的 MCFG allocation 计算；
+- 任一页失败时回滚已安装页并返回错误；不留下成功返回的部分映射；
+- 当前 mapping pool 上限为 8；同一窗口可建立多个不相交映射，但本 epoch
+  不承诺 alias 策略。
+
+`UNMAP(window_handle, vaddr, length)`：
+
+- 需要 `RIGHT_UNMAP`；
+- 必须精确匹配已有映射的 `(vaddr, length)`，否则 `-ENOENT`；
+- 清除 PTE、registry entry 和 operation reference；close 窗口时也会拆除剩余映射。
 
 ## 3. 描述符布局
 
@@ -70,7 +90,8 @@ typedef struct zero_experimental_pci_window_descriptor {
 
 ## 4. 安全边界
 
-- 窗口只提供只读 config-space 访问的候选；没有写、BAR 编程或 bus master 权限。
+- 窗口只提供只读 config-space 访问；没有写、BAR 编程或 bus master 权限。
+- MAP 固定 UC/RO/NX；没有可写、可执行或 caller-selected cache policy。
 - 窗口不创建 device record、claim、IRQ/DMA authority，也不能代替 PCI evidence
   的复核和 publish。
 - MCFG allocation 必须已经登记为 protected interval；窗口不把 allocation
@@ -82,6 +103,8 @@ typedef struct zero_experimental_pci_window_descriptor {
 ## 5. 当前验证
 
 - host 负例：`unittests/pci_window_test.c` 覆盖 identity/长度/重叠/范围校验。
-- 公共 OPEN/DESCRIBE 已由 ones `pci-window-probe` 在 production EFI/QEMU 中调用；
-  probe 通过 catalog DESCRIBE_HARDWARE 打开 index 0，校验 identity 后退出。
-- T-WIN-2 未完成，因此不得把本 epoch 描述为“root 已能读 ECAM”。
+- 公共 OPEN/DESCRIBE/MAP/UNMAP 已由 ones `pci-window-probe` 在 production
+  EFI/QEMU 中调用；probe 打开 index 0，映射 4 KiB ECAM，读取 bus0/dev0
+  vendor ID（非 `0xffff`），再 UNMAP/CLOSE，runner exit 0。
+- 2 MiB 分块、authority 吊销联调和 alias 负例尚未完成；不得把本 epoch
+  描述为完整 P2b 或完整 256 MiB 性能路径。

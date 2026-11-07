@@ -47,6 +47,35 @@ int64_t pci_window_open_syscall(process_t *process, cap_handle_t catalog_handle,
 	return ret;
 }
 
+int64_t pci_window_map_syscall(process_t *process,
+		cap_handle_t window_handle, uint64_t offset, uint64_t length,
+		uint64_t vaddr, uint64_t flags) {
+	if(!process || flags != 0) return -EINVAL;
+	pci_window_t *window = NULL;
+	kobject_t *base = NULL;
+	int ret = pci_window_lookup(process, window_handle,
+		ZERO_EXPERIMENTAL_PCI_WINDOW_RIGHT_MAP, &window, &base);
+	if(ret == 0) ret = pci_window_map(window, &process->address_space,
+		offset, length, (uintptr_t)vaddr);
+	kobject_put(base);
+	if(ret == 0) kobject_reap(8);
+	return ret;
+}
+
+int64_t pci_window_unmap_syscall(process_t *process,
+		cap_handle_t window_handle, uint64_t vaddr, uint64_t length) {
+	if(!process) return -EINVAL;
+	pci_window_t *window = NULL;
+	kobject_t *base = NULL;
+	int ret = pci_window_lookup(process, window_handle,
+		ZERO_EXPERIMENTAL_PCI_WINDOW_RIGHT_UNMAP, &window, &base);
+	if(ret == 0) ret = pci_window_unmap(window, &process->address_space,
+		(uintptr_t)vaddr, length);
+	kobject_put(base);
+	if(ret == 0) kobject_reap(8);
+	return ret;
+}
+
 int64_t pci_window_describe_syscall(process_t *process,
 		cap_handle_t window_handle, uintptr_t user_descriptor,
 		uint64_t capacity, uint64_t flags) {

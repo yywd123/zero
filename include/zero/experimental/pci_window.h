@@ -15,11 +15,17 @@
 #define ZERO_EXPERIMENTAL_PCI_WINDOW_ABI_EPOCH 1U
 
 #define ZERO_EXPERIMENTAL_PCI_WINDOW_RIGHT_DESCRIBE (UINT64_C(1) << 0)
+#define ZERO_EXPERIMENTAL_PCI_WINDOW_RIGHT_MAP (UINT64_C(1) << 1)
+#define ZERO_EXPERIMENTAL_PCI_WINDOW_RIGHT_UNMAP (UINT64_C(1) << 2)
 #define ZERO_EXPERIMENTAL_PCI_WINDOW_RIGHT_MASK \
-	(ZERO_EXPERIMENTAL_PCI_WINDOW_RIGHT_DESCRIBE | CAP_RIGHT_CLOSE)
+	(ZERO_EXPERIMENTAL_PCI_WINDOW_RIGHT_DESCRIBE \
+		| ZERO_EXPERIMENTAL_PCI_WINDOW_RIGHT_MAP \
+		| ZERO_EXPERIMENTAL_PCI_WINDOW_RIGHT_UNMAP | CAP_RIGHT_CLOSE)
 
 #define ZERO_EXPERIMENTAL_PCI_WINDOW_SYSCALL_OPEN UINT64_C(0x7f000d00)
 #define ZERO_EXPERIMENTAL_PCI_WINDOW_SYSCALL_DESCRIBE UINT64_C(0x7f000d01)
+#define ZERO_EXPERIMENTAL_PCI_WINDOW_SYSCALL_MAP UINT64_C(0x7f000d02)
+#define ZERO_EXPERIMENTAL_PCI_WINDOW_SYSCALL_UNMAP UINT64_C(0x7f000d03)
 
 typedef struct zero_experimental_pci_window_descriptor {
 	uint32_t size;
@@ -42,4 +48,16 @@ static inline int64_t zero_experimental_pci_window_describe(uint64_t window,
 		zero_experimental_pci_window_descriptor_t *descriptor) {
 	return zero_syscall6(ZERO_EXPERIMENTAL_PCI_WINDOW_SYSCALL_DESCRIBE,
 		window, (uintptr_t)descriptor, sizeof(*descriptor), 0, 0, 0);
+}
+
+static inline int64_t zero_experimental_pci_window_map(uint64_t window,
+		uint64_t offset, uint64_t length, uintptr_t vaddr) {
+	return zero_syscall6(ZERO_EXPERIMENTAL_PCI_WINDOW_SYSCALL_MAP,
+		window, offset, length, vaddr, 0, 0);
+}
+
+static inline int64_t zero_experimental_pci_window_unmap(uint64_t window,
+		uintptr_t vaddr, uint64_t length) {
+	return zero_syscall6(ZERO_EXPERIMENTAL_PCI_WINDOW_SYSCALL_UNMAP,
+		window, vaddr, length, 0, 0, 0);
 }

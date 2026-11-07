@@ -15,8 +15,8 @@
   Kernel 路径已落；首次发布、重复 `-EEXIST`、expected_generation update/ESTALE/
   evidence 变化的 `-ENOTSUP` 已有 host 覆盖。Kernel 静态 COM2 发布已删除；
   ones 已跑通 uACPI discovery -> PUBLISH -> claim -> 0x2f8（"G"）。production root
-  仍使用显式 bootstrap COM2 candidate；P2b T-WIN-1 已提供 PCI_WINDOW
-  OPEN/DESCRIBE，但 T-WIN-2 MAP/UNMAP 和 production root 的发现输入仍未收口，
+  仍使用显式 bootstrap COM2 candidate；P2b T-WIN-2a 已提供 PCI_WINDOW
+  OPEN/DESCRIBE/MAP/UNMAP 4K，但 2 MiB 分块和 production root 的发现输入仍未收口，
   P7 不激活。
 - ones 已用公开 ABI 完成 COM2 动态链路：uACPI discovery -> PUBLISH -> catalog -> claim，
   INERT child 写 0x2f8 并由 QEMU COM2 捕获到字节；缺 `INSTALL_CAPABILITY`、错 resource key
@@ -34,7 +34,7 @@
   等维护者裁决，不激活实现。
 - 下一个 gate：P3a 已用 COM2 与 host 单测验证；P2a 的 protect 由 guest isolation lane 验证
   （host 无 MCFG fixture，未做直连单测）；P3b 的 LEGACY_IO 发布由 firmware window 解锁，
-  PCI_FUNCTION 发布仍需 T-WIN-2 的 ECAM MAP/UNMAP 和 PCI facts。
+  PCI_FUNCTION 发布仍需 T-WIN-2b 的 ECAM 2 MiB/吊销语义和 PCI facts。
 - `REPO-001`（过程目标）：以依赖树形式重新审视仓库目前内容。入口是
   `doc/engineering/requirement-index.md`；已有 CONFIRMED/owner 正文只链接，不搬家。
   唯一执行顺序见 `doc/roadmap/integration-roadmap.md`；`current_todo` 只保留当前
@@ -57,9 +57,10 @@
   `class_identity`、claim 回读、`LEGACY_IO`、`REQUESTER_EVIDENCE`、错误码等）。
 - P7（退休协议）实现排期：协议已裁决（`device-authority.md` D12），落地前 remove/replacement 一律
   `-ENOTSUP`。
-- P2b T-WIN-0/T-WIN-1 已完成：内部 window 范围模型、公共 PCI_WINDOW
-  OPEN/DESCRIBE、catalog authority 和 ones probe 已通过；T-WIN-2 的 MAP/UNMAP、
-  2 MiB 分块、回滚和 close/authority 吊销拆 PTE 仍未实现。P2a 已完成。
+- P2b T-WIN-0/T-WIN-1/T-WIN-2a 已完成：内部 window 范围模型、公共
+  PCI_WINDOW OPEN/DESCRIBE/MAP/UNMAP（4K、UC/RO/NX、close 拆 PTE）、catalog
+  authority 和 ones ECAM probe 已通过；T-WIN-2b 的 2 MiB 分块、authority
+  吊销联调和 alias/close 负例仍未实现。P2a 已完成。
 - catalog 是否需要跨记录资源区间排他（当前不做）。
 
 ## 暂停 / 未激活候选

@@ -29,6 +29,8 @@ typedef struct pci_window_region {
 	uint64_t length;
 } pci_window_region_t;
 
+typedef struct pci_window_mapping pci_window_mapping_t;
+
 typedef struct pci_window {
 	kobject_t object;
 	uint32_t window_index;
@@ -58,6 +60,10 @@ int pci_window_create(const pci_window_region_t *regions, size_t count,
  */
 int pci_window_create_from_mcfg(uint32_t index, pci_window_t **out_window);
 void pci_window_put(pci_window_t *window);
+int pci_window_map(pci_window_t *window, address_space_t *address_space,
+		uint64_t offset, uint64_t length, uintptr_t vaddr);
+int pci_window_unmap(pci_window_t *window, address_space_t *address_space,
+		uintptr_t vaddr, uint64_t length);
 
 /* 只返回 identity 和长度，不返回物理基址。 */
 int pci_window_describe(const pci_window_t *window, size_t index,
@@ -80,6 +86,11 @@ int64_t pci_window_open_syscall(process_t *process,
 int64_t pci_window_describe_syscall(process_t *process,
 		cap_handle_t window_handle, uintptr_t user_descriptor,
 		uint64_t capacity, uint64_t flags);
+int64_t pci_window_map_syscall(process_t *process,
+		cap_handle_t window_handle, uint64_t offset, uint64_t length,
+		uint64_t vaddr, uint64_t flags);
+int64_t pci_window_unmap_syscall(process_t *process,
+		cap_handle_t window_handle, uint64_t vaddr, uint64_t length);
 
 #ifdef ZERO_HOST_TEST
 int pci_window_create_for_test(const pci_window_region_t *regions,

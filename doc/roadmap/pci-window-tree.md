@@ -202,18 +202,33 @@ PCI_FUNCTION 的 publish、claim、VT-d requester 审计和 P7 退休不在本�
       - DESCRIBE 返回 segment/start_bus/end_bus/length/window_index
       - 不返回 physical base
       - capability 只给 root，非 delegatable，revocable
-      - 当前无 MAP；避免在 close/PTE 生命周期未完成前冻结映射 ABI
+      - T-WIN-2a 已增加 4K MAP/UNMAP；2 MiB 仍未做
 
     证据：
       ones `pci-window-probe` 通过真实 production EFI 启动；
       OPEN 使用 catalog DESCRIBE_HARDWARE，DESCRIBE 返回 identity；
+      MAP 一页 ECAM 并读取 vendor ID，UNMAP/CLOSE 后；
       `main_source=thread-exit`、runner exit 0。
-      该证据只覆盖 OPEN/DESCRIBE，不覆盖 ECAM 读取。
 
-### T-WIN-2 公共 MAP/UNMAP（下一步）
+### T-WIN-2a 公共 MAP/UNMAP 的 4K 路径（完成）
 
-    目标：接入 4K/2 MiB 分块、UC/RO/NX、失败回滚、close/authority 吊销拆 PTE；
-    在负例通过前不把 MAP 加入公共 epoch。
+    内容：
+      - MAP 固定 UC/RO/NX，4 KiB 页；
+      - 范围校验复用 T-WIN-0；
+      - 每页安装失败回滚；mapping pool 8；
+      - UNMAP 精确匹配 `(vaddr,length)`；
+      - window close 扫描并拆除该窗口剩余映射。
+
+    证据：
+      ones production EFI/QEMU `pci-window-probe`：
+      MAP 4K -> read vendor != 0xffff -> UNMAP -> CLOSE；
+      runner exit 0，`main_source=thread-exit`。
+
+### T-WIN-2b 2 MiB 分块、authority 吊销和负例（下一步）
+
+    目标：256 MiB 级 allocation 按 2 MiB 叶子/分块安装，避免一次装 64K PTE；
+    补齐部分失败回滚、catalog authority 吊销后 MAP、close-with-mapping 和
+    alias 负例。当前不得声称 R-WIN-3/R-WIN-4 已完成。
 
 ## 与全局索引的关系
 

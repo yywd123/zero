@@ -660,6 +660,15 @@ static struct intr_regs_frame *syscall_handler(
 				frame->regs.rdi, frame->regs.rsi, frame->regs.rdx,
 				frame->regs.r10);
 			break;
+		case ZERO_EXPERIMENTAL_PCI_WINDOW_SYSCALL_MAP:
+			frame->regs.rax = pci_window_map_syscall(process,
+				frame->regs.rdi, frame->regs.rsi, frame->regs.rdx,
+				frame->regs.r10, frame->regs.r8);
+			break;
+		case ZERO_EXPERIMENTAL_PCI_WINDOW_SYSCALL_UNMAP:
+			frame->regs.rax = pci_window_unmap_syscall(process,
+				frame->regs.rdi, frame->regs.rsi, frame->regs.rdx);
+			break;
 		default:
 			frame->regs.rax = (uint64_t)-ENOSYS;
 			break;
