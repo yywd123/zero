@@ -202,7 +202,7 @@ PCI_FUNCTION 的 publish、claim、VT-d requester 审计和 P7 退休不在本�
       - DESCRIBE 返回 segment/start_bus/end_bus/length/window_index
       - 不返回 physical base
       - capability 只给 root，非 delegatable，revocable
-      - T-WIN-2a 已增加 4K MAP/UNMAP；2 MiB 仍未做
+      - T-WIN-2a/2b 已增加 4K 与 2 MiB MAP/UNMAP；close/authority 见 2c
 
     证据：
       ones `pci-window-probe` 通过真实 production EFI 启动；
@@ -248,9 +248,18 @@ PCI_FUNCTION 的 publish、claim、VT-d requester 审计和 P7 退休不在本�
       - guest probe：close-with-mapping 后重开同 VA 可再 MAP；
         catalog close 后旧 window MAP 返回错误。
 
-    未完成：
-      - 部分 2 MiB 安装失败的 guest/host 证据；
-      - 256 MiB 全窗口压力。
+### T-WIN-2d 全窗口与部分 2 MiB 回滚（完成）
+
+    内容：
+      - guest probe 直接映射整个 descriptor.length（QEMU 为 256 MiB）；
+      - 128 个 2 MiB leaf，不使用 64K 个 4 KiB PTE；
+      - 先占住第二个 2 MiB 块，再请求 4 MiB；
+        第二个块 EEXIST，首个块被回滚；
+      - 回滚后首个 2 MiB 可重新 MAP，证明没有留下 present 的半成品。
+
+    证据：
+      ones production EFI/QEMU `pci-window-probe`，runner exit 0，
+      `main_source=thread-exit`。
 
 ## 与全局索引的关系
 
