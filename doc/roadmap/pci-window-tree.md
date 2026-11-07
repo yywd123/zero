@@ -265,14 +265,49 @@ PCI_FUNCTION 的 publish、claim、VT-d requester 审计和 P7 退休不在本�
 
     内容：
       - 新 `DEVICE_CLAIM_BACKEND_PCI_MMIO`；
-      - 接受单 MMIO resource 的 PCI publication；
-      - `prepare` 调用 `device_claim_authority_prepare_mmio` 建立 physical lease；
-      - quiesce 为 no-op，尚未接 VGA 模式/显示；
-      - host 覆盖 profile select。
+      - 接受一个 PCI function 的多个 MMIO aperture，每个 aperture 独立建立
+        physical lease，map 时按资源自己的 `lease_slot` 验证；
+      - `prepare` 先从 Kernel 自己的 PCI fact 派生范围、登记
+        `physical_resource_registry` publication，再建立 lease；
+      - 位于 bootstrap direct-map 窗口内的 aperture 必须先逐页拆除 alias
+        （`paging_direct_map_quarantine_mmio`），登记为
+        `DIRECT_MAP_QUARANTINED`；跨窗口边界的 aperture 本纪元直接
+        `-ENOTSUP`，不猜拆分语义；
+      - quiesce 仍为 no-op；VGA 模式设置不在 Kernel 侧；
+      - host 覆盖 profile select，host 路径用 TEST_ONLY fixture publication。
 
-    未完成：
-      - ones root 上的 VGA claim/commit 与 MMIO map；
-      - framebuffer 绘制和 QEMU screendump。
+    证据：
+      ones production EFI/QEMU `pci-window-probe`：root 经 catalog scan 取到
+      Bochs VGA view，propose/commit 一个含 3 个 MMIO aperture 的 profile，
+      receipt 到 COMMITTED；child 用安装到它表里的 MMIO cap 映射 LFB，
+      从 BAR2 的 Bochs dispi 寄存器读出当前 `1280x800x32`，按真实
+      pitch/bpp 填满整屏渐变后显式 UNMAP 退出；runner exit 0，
+      `main_source=thread-exit`；QMP `screendump` 截帧经采样验证
+      全屏无未填充区域。
+
+    该证据同时确认：
+      - Kernel 侧 MMIO publication 是 claim 的前置条件；缺失时 commit
+        返回 `-ENOENT`（已作为红证人固定过）；
+      - child 若在退出前不拆除 MMIO 映射，退出等待会超时；显式 UNMAP
+        后正常。
+
+    未覆盖：
+      - 显示模式切换（VBE 模式设置）仍由 firmware/guest 既有模式决定；
+      - 未接 VT-d per-RID 阻断，本切片不声称 DMA 隔离；
+      - aperture 跨 direct-map 窗口边界。
+
+### T-WIN-8 framebuffer 可见内容（完成）
+
+    内容：
+      - child 通过公开 `MMIO_MAP` 拿到 LFB，按 dispi 报告的真实分辨率与
+        bpp 绘制全屏渐变；
+      - 绘制前不假设模式，读不到 dispi 就失败；
+      - 绘制后显式 UNMAP，再退出。
+
+    证据：
+      `scaffold` QMP `screendump`（`ZERO_QEMU_SCREENDUMP`）在 root 终止
+      事实到达后截一帧 PPM；像素采样显示从 `(0,0,64)` 到 `(255,255,224)`
+      的连续渐变，抽样黑像素比例为 0。
 
 ### T-WIN-6 Kernel 生成 BAR 资源（完成）
 

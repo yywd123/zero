@@ -414,20 +414,125 @@ int device_claim_authority_stage(device_claim_transaction_t *transaction,
 	return 0;
 }
 
+#ifndef ZERO_HOST_TEST
+/*
+ * 判断 aperture 与 bootstrap direct-map 窗口的关系。窗口内页必须先移除
+ * alias 才能登记为 userspace MMIO authority；窗口外本来没有 alias，直接按
+ * 无隔离标志登记。跨窗口边界的 aperture 需要拆分登记语义，本纪元不猜，
+ * 直接 fail closed。flags 必须与后续 lease 请求完全一致。
+ */
+typedef enum {
+	MMIO_ALIAS_NONE,
+	MMIO_ALIAS_FULL,
+	MMIO_ALIAS_PARTIAL,
+} mmio_alias_t;
+
+static mmio_alias_t mmio_range_direct_map_alias(uint64_t base,
+		uint64_t length) {
+	uint64_t inside = 0;
+	for(uint64_t offset = 0; offset < length; offset += MEM_4K)
+		if(paging_physical_range_in_direct_map_window(
+				(uintptr_t)(base + offset), MEM_4K))
+			inside++;
+	uint64_t pages = length / MEM_4K;
+	if(inside == 0) return MMIO_ALIAS_NONE;
+	return inside == pages ? MMIO_ALIAS_FULL : MMIO_ALIAS_PARTIAL;
+}
+
+/*
+ * Kernel 是 BAR 长度的 authority，因此 MMIO 物理范围的 publication 也在
+ * Kernel 侧、按自己的 PCI fact 派生结果建立；userspace 只提交 claim 请求，
+ * 不能自证某段物理范围属于某设备。
+ *
+ * 顺序有意固定：若 aperture 落在 bootstrap direct-map 窗口内，先逐页移除
+ * alias，再登记 `DIRECT_MAP_QUARANTINED` publication；否则按无隔离标志登记。
+ * alias 一旦移除不可恢复，所以任何一步失败都 fail closed，不尝试回滚成
+ * “仍可直写”。返回的 flags 必须原样用于随后的 lease，否则 registry 找不到
+ * 对应 publication。
+ */
+static int publish_mmio_range(device_claim_authority_t *claim,
+		device_claim_mmio_resource_object_t *mmio, uint32_t *out_flags) {
+	uint64_t base = mmio->detail.physical_base;
+	uint64_t length = mmio->detail.length;
+	uint64_t granularity = mmio->detail.page_granularity;
+	if(length == 0 || granularity == 0 || (granularity & (granularity - 1))
+			|| base > UINT64_MAX - (length - 1)
+			|| (base & (granularity - 1)))
+		return -EINVAL;
+	if((length & (granularity - 1))
+			|| !paging_phys_addr_valid(base)
+			|| !paging_phys_addr_valid(base + length - 1))
+		return -EINVAL;
+	mmio_alias_t alias = mmio_range_direct_map_alias(base, length);
+	if(alias == MMIO_ALIAS_PARTIAL) return -ENOTSUP;
+	if(alias == MMIO_ALIAS_FULL) {
+		int ret = paging_direct_map_quarantine_mmio((uintptr_t)base,
+			(size_t)length);
+		if(ret != 0) return ret;
+	}
+	uint32_t flags = alias == MMIO_ALIAS_FULL
+		? PHYSICAL_RESOURCE_FLAG_DIRECT_MAP_QUARANTINED : 0;
+	physical_resource_publication_t publication = {
+		.device_generation = claim->device_generation,
+		.resource_identity = mmio->resource.resource_key,
+		.physical_base = base,
+		.length = length,
+		.page_granularity = granularity,
+		.cache_policy = mmio->detail.cache_policy,
+		.flags = flags,
+	};
+	void *identity = publication.device_identity.bytes;
+	memcpy(identity, &claim->device_identity.low, sizeof(uint64_t));
+	memcpy((uint8_t *)identity + sizeof(uint64_t), &claim->device_identity.high,
+		sizeof(uint64_t));
+	int ret = physical_resource_registry_publish(&publication);
+	if(ret == 0) {
+		*out_flags = flags;
+		return 0;
+	}
+	/*
+	 * 同一 device generation 上重复 claim 同一 aperture 是合法的：publication
+	 * 已存在且内容一致，registry 以 `-ESTALE` 拒绝“不递增 generation 的重复
+	 * 发布”。这里用只读 claim 做精确比对（含 flags/长度/粒度）后按幂等成功
+	 * 处理；内容不一致仍然失败，不让调用者把一个旧 publication 当成自己的。
+	 */
+	if(ret != -ESTALE) return ret;
+	physical_resource_mmio_request_t request = {
+		.resource_identity = mmio->resource.resource_key,
+		.physical_base = base,
+		.length = length,
+		.page_granularity = granularity,
+		.cache_policy = mmio->detail.cache_policy,
+		.flags = flags,
+	};
+	physical_resource_claim_t existing;
+	ret = physical_resource_registry_claim_mmio(&publication.device_identity,
+		publication.device_generation, &request, &existing);
+	if(ret != 0) return ret;
+	*out_flags = flags;
+	return 0;
+}
+
+#endif /* !ZERO_HOST_TEST */
+
 int device_claim_authority_prepare_mmio(device_claim_authority_t *claim,
 		device_claim_mmio_resource_object_t *mmio) {
 	if(!claim || !mmio || mmio->claim != claim
 			|| atomic_load(&claim->state, ATOMIC_ACQUIRE)
 				!= DEVICE_CLAIM_AUTHORITY_STAGED)
 		return -EINVAL;
-	uint32_t flags = PHYSICAL_RESOURCE_FLAG_DIRECT_MAP_QUARANTINED;
-#ifdef ZERO_HOST_TEST
-	flags = PHYSICAL_RESOURCE_FLAG_TEST_ONLY
-		| PHYSICAL_RESOURCE_FLAG_NON_DEREFERENCEABLE;
-#endif
 	if(mmio->lease_slot >= 0 || claim->mmio_lease_count
 			>= DEVICE_CLAIM_PROFILE_MAX_RESOURCES)
 		return -EINVAL;
+	uint32_t flags = PHYSICAL_RESOURCE_FLAG_DIRECT_MAP_QUARANTINED;
+#ifdef ZERO_HOST_TEST
+	/* host 侧没有真实页表；fixture 自己登记 TEST_ONLY publication。 */
+	flags = PHYSICAL_RESOURCE_FLAG_TEST_ONLY
+		| PHYSICAL_RESOURCE_FLAG_NON_DEREFERENCEABLE;
+#else
+	int published = publish_mmio_range(claim, mmio, &flags);
+	if(published != 0) return published;
+#endif
 	device_claim_mmio_lease_t *slot
 		= &claim->mmio_leases[claim->mmio_lease_count];
 	slot->owner = claim;

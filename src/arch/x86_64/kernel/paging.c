@@ -1010,8 +1010,9 @@ bool paging_direct_map_range_quarantined(uintptr_t paddr, size_t size) {
 }
 
 int paging_direct_map_quarantine_mmio(uintptr_t paddr, size_t size) {
-	if(size != MEM_4K || (paddr & MEM_4KMASK)
+	if(size == 0 || (paddr & MEM_4KMASK) || (size & MEM_4KMASK)
 			|| !paging_phys_addr_valid(paddr)
+			|| !paging_phys_addr_valid(paddr + size - 1)
 			|| paddr >= g_direct_map_phys_limit
 			|| size > g_direct_map_phys_limit - paddr)
 		return -EINVAL;
