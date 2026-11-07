@@ -6,9 +6,9 @@
 syscall `0x7f000118` 和 Catalog `PUBLISH=bit4`；Kernel 已有 `device_publish_syscall` 与
 首次 `LEGACY_IO` 发布路径；Host 已覆盖首次发布、重复 `-EEXIST`、generation 匹配 update、
 `-ESTALE` 和 evidence/resources 变化的 `-ENOTSUP`。Kernel 的 COM2 静态发布已删除；
-device-acceptance root 和 ones claim probe 都通过公开 PUBLISH 提交 COM2，ones 已跑通
-PUBLISH -> claim -> 0x2f8 字节。uACPI discovery 与 publish 尚未拼成同一条 guest 链，
-`PCI_FUNCTION` 和 P7 仍未完成。
+device-acceptance root 和 ones claim probe 都通过公开 PUBLISH 提交 COM2。ones 已跑通
+uACPI discovery -> PUBLISH -> claim -> 0x2f8 字节；production root 的 COM2 输入仍是
+显式 bootstrap candidate。`PCI_FUNCTION` 和 P7 仍未完成。
 
 范围：root 如何取得 immutable ACPI 表快照、如何把 firmware discovery 的结果发布进 Kernel catalog，
 以及第一个真实设备（COM2）的发布与认领链路。本文只定义 root 与 Kernel 之间的新接口候选；

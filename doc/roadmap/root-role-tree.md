@@ -31,6 +31,9 @@ manager 等越来越多的业务逻辑。正确做法是：
   这些能力与 production root 有重叠。
 - `production_init.c` 的具体代码不定义 Kernel authority；Kernel 只验证 root 启动输入、
   初始 capability 和 terminal 事实。
+- 2026-11-07：Kernel 已删除静态 COM2 发布；device-acceptance production root 改用
+  公开 PUBLISH 提交显式 COM2 candidate，ones 则跑通 uACPI discovery -> PUBLISH ->
+  claim -> 0x2f8。
 
 ## 需求
 

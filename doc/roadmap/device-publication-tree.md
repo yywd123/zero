@@ -20,17 +20,18 @@ PCI_FUNCTION、P2b ECAM window、替换/退休（P7）不在本树内；它们�
 
 仍未完成：
 
-    Kernel 静态 COM2 profile 的动态目录迁移
-    发布后的 COM2 claim 端到端
+    Kernel 静态 COM2 profile 已删除
+    ones uACPI discovery -> PUBLISH -> claim 端到端已跑通（0x2f8 "G"）
     expected_generation 的 update 路径已实现；replacement/remove 仍 -ENOTSUP
+    production root 的 COM2 输入仍是显式 bootstrap candidate
     P2b/P7/PCI_FUNCTION
 
 ## 当前缺口
 
-    Kernel 仍有静态设备目录/COM2 profile 的过渡路径
-    root 没有 PUBLISH syscall 和 public header
-    ones 能用公开 ABI claim COM2，但没有从 uACPI discovery 自己发布
-    因此“发现 → 发布 → claim → effect”还没有形成同一条生产链
+    Kernel 静态 COM2 profile 已删除
+    ones 已有公开 PUBLISH + uACPI discovery，并跑通 claim/effect
+    production root 仍使用显式 COM2 bootstrap candidate，不是 uACPI discovery
+    因此完整生产发现链仍未覆盖 production root
 
 当前 `com2 claim` 只证明 claim 路径可用，不证明发布者、identity 派生和 catalog
 准入已经闭合。

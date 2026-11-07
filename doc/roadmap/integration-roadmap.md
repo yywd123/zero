@@ -89,9 +89,9 @@ claim 并产生可观测的 PIO effect。
 
 当前实现（2026-11-07）：公共 `PUBLISH` request（920 B）、syscall `0x7f000118`、
 Catalog `PUBLISH=bit4`、首次 `LEGACY_IO` 以及 expected_generation update 已落。
-Kernel 静态 COM2 发布已删除；device-acceptance root 和 ones claim probe 通过
-PUBLISH 提交 COM2，ones 的 PUBLISH -> claim -> 0x2f8 已跑通。uACPI discovery
-与 publish 的同一 guest 链、PCI_FUNCTION 和 P7 仍未完成。
+Kernel 静态 COM2 发布已删除；ones 已跑通 uACPI discovery -> PUBLISH -> claim ->
+0x2f8（"G"）；device-acceptance root 使用显式 bootstrap COM2 candidate。
+PCI_FUNCTION 和 P7 仍未完成。
 
 本里程碑不重新打开 `ONS-007-A1` 的 table directory/private copy；只使用当前
 FWMW + uACPI namespace 的已交付路径。`ONS-007-A1` 的暂停状态不变。

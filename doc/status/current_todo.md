@@ -14,9 +14,9 @@
   公共 `PUBLISH` request/syscall（`0x7f000118`、Catalog `PUBLISH=bit4`）和首次 LEGACY_IO
   Kernel 路径已落；首次发布、重复 `-EEXIST`、expected_generation update/ESTALE/
   evidence 变化的 `-ENOTSUP` 已有 host 覆盖。Kernel 静态 COM2 发布已删除；
-  device-acceptance root 与 ones claim probe 已通过公开 PUBLISH 发布 COM2，
-  ones claim -> 0x2f8 字节已跑通。下一步是把 uACPI discovery 与 publish 拼成同一
-  guest 链，或 P2b；P7 不激活。
+  ones 已跑通 uACPI discovery -> PUBLISH -> claim -> 0x2f8（"G"）。production root
+  仍使用显式 bootstrap COM2 candidate；下一步是 P2b 或替换 production root 的
+  发现输入，P7 不激活。
 - ones 已用公开 ABI 完成 COM2 claim 窄切片（G1）：root 为 INERT child 认领 COM2，child 写 0x2f8
   并由 QEMU COM2 捕获到字节；缺 `INSTALL_CAPABILITY`、错 resource key 两个负例分别命中 201/202，
   stale generation 由 host 单测覆盖。证据归 ones `doc/progress.md`；publish/PCI/IRQ 投递/退休仍未覆盖。
