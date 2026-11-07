@@ -49,7 +49,7 @@ static int firmware_window_alloc(const firmware_memory_region_t *regions,
 	*out_window = NULL;
 	firmware_window_t *window = firmware_window_pool_take();
 	if(!window) return -ENOSPC;
-	kobject_init(&window->object, KOBJECT_TYPE_INTERNAL_FIRMWARE_WINDOW,
+	kobject_init(&window->object, KOBJECT_TYPE_FIRMWARE_WINDOW,
 		firmware_window_release);
 	memcpy(window->regions, regions, count * sizeof(*regions));
 	window->region_count = count;

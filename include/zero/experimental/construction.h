@@ -6,7 +6,7 @@
 #include <zero/abi.h>
 #include <zero/experimental/memory_object.h>
 
-#define ZERO_EXPERIMENTAL_CONSTRUCTION_ABI_EPOCH 2U
+#define ZERO_EXPERIMENTAL_CONSTRUCTION_ABI_EPOCH 3U
 
 #define ZERO_EXPERIMENTAL_CONSTRUCTION_SYSCALL_PROCESS_CREATE \
 	UINT64_C(0x7f000200)
@@ -181,11 +181,11 @@ typedef struct zero_experimental_construction_resource_domain_create_descriptor 
 	136U
 
 /*
- * Construction ABI epoch 2：bootstrap attachment_list。
+ * Construction ABI epoch 3：bootstrap attachment_list。
  *
- * 旧 144B production_bootstrap 已在同一变更删除；生产布局、root 消费者与
- * epoch 一起切换。布局契约 owner 是 doc/roadmap/device-publication.md 的
- * attachment_list 一节。
+ * epoch 3 在 epoch 2 的 attachment_list 上新增 FWMEM（firmware window
+ * capability）。旧 FWTB snapshot attachment 在 cutover 期间仍可存在；
+ * root 必须按 key 查询，不假设 entry 数量或顺序。
  */
 #define ZERO_EXPERIMENTAL_CONSTRUCTION_BOOTSTRAP_MAGIC UINT32_C(0x5a414c54) /* 'ZALT' */
 #define ZERO_EXPERIMENTAL_CONSTRUCTION_BOOTSTRAP_VERSION 1U
@@ -195,6 +195,7 @@ typedef struct zero_experimental_construction_resource_domain_create_descriptor 
 	(1024U * 1024U)
 #define ZERO_EXPERIMENTAL_CONSTRUCTION_BOOTSTRAP_ATTACHMENT_BASE UINT32_C(0x45534142) /* 'BASE' */
 #define ZERO_EXPERIMENTAL_CONSTRUCTION_BOOTSTRAP_ATTACHMENT_FWTB UINT32_C(0x42545746) /* 'FWTB' */
+#define ZERO_EXPERIMENTAL_CONSTRUCTION_BOOTSTRAP_ATTACHMENT_FWMW UINT32_C(0x574d5746) /* 'FWMW' */
 #define ZERO_EXPERIMENTAL_CONSTRUCTION_BOOTSTRAP_FLAG_ABSENT (UINT32_C(1) << 0)
 
 typedef struct zero_experimental_construction_bootstrap_attachment_list {
@@ -248,6 +249,14 @@ typedef struct zero_experimental_construction_bootstrap_firmware_tables_payload 
 	uint32_t flags;
 	uint64_t reserved[2];
 } zero_experimental_construction_bootstrap_firmware_tables_payload_t;
+
+typedef struct zero_experimental_construction_bootstrap_firmware_window_payload {
+	zero_experimental_construction_bootstrap_attachment_payload_t header;
+	uint64_t handle;
+	uint32_t region_count;
+	uint32_t flags;
+	uint64_t reserved[2];
+} zero_experimental_construction_bootstrap_firmware_window_payload_t;
 
 typedef struct zero_experimental_construction_bootstrap_facts {
 	uint64_t process_self;
@@ -415,6 +424,21 @@ static inline int zero_experimental_construction_bootstrap_validate(
 	if(fwtb && !(fwtb->flags & ZERO_EXPERIMENTAL_CONSTRUCTION_BOOTSTRAP_FLAG_ABSENT)
 			&& (!fwtb->address || !fwtb->bytes
 				|| (fwtb->address & (base->page_size - 1))))
+		return -1;
+	const zero_experimental_construction_bootstrap_firmware_window_payload_t *fw
+		= NULL;
+	for(uint16_t i = 0; i < list->entry_count; i++) {
+		if(entries[i].key
+				!= ZERO_EXPERIMENTAL_CONSTRUCTION_BOOTSTRAP_ATTACHMENT_FWMW)
+			continue;
+		if(fw) return -1;
+		fw = (const zero_experimental_construction_bootstrap_firmware_window_payload_t *)
+			(bytes + entries[i].offset);
+		if(entries[i].length < sizeof(*fw) || fw->header.size < sizeof(*fw))
+			return -1;
+	}
+	if(fw && !(fw->flags & ZERO_EXPERIMENTAL_CONSTRUCTION_BOOTSTRAP_FLAG_ABSENT)
+			&& (!fw->handle || !fw->region_count))
 		return -1;
 	return 0;
 }

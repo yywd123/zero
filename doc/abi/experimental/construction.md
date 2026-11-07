@@ -1,6 +1,6 @@
-# Experimental Construction ABI epoch 2
+# Experimental Construction ABI epoch 3
 
-状态：`IMPLEMENTED EXPERIMENTAL EPOCH 2`
+状态：`IMPLEMENTED EXPERIMENTAL EPOCH 3`
 
 事实源是`include/zero/experimental/construction.h`、`construction_syscall.h`和`src/kernel/syscall/syscall.c`。
 本接口未promotion；历史Phase 4 V1编号和layout只存在于checkpoint。低端段不再分配给任何入口（迁移见
@@ -22,12 +22,13 @@
 | resource-domain create | `0x7f000209` | descriptor -> domain handle |
 | memory map into process | `0x7f00020a` | memory, process, VA, protections -> 0 |
 
-Kobject types are process 2, thread 3 and resource domain 7. Construction does not allocate new object type values.
+Kobject types are process 2, thread 3 and resource domain 7. Epoch 3 additionally delivers a `FIRMWARE_WINDOW`
+object type 29 through the `FWMW` attachment; it is not a new construction syscall.
 
 ## Descriptor Framing
 
-All descriptors are 8-byte aligned fixed-width little-endian C layouts. `size` must be at least the epoch 2 size and no
-larger than `SYSCALL_DESCRIPTOR_MAX_SIZE`; `version == 2`; flags and reserved fields are zero. Wrong epoch returns
+All descriptors are 8-byte aligned fixed-width little-endian C layouts. `size` must be at least the epoch 3 size and no
+larger than `SYSCALL_DESCRIPTOR_MAX_SIZE`; `version == 3`; flags and reserved fields are zero. Wrong epoch returns
 `-EABIEPOCH`, malformed framing returns`-EINVAL`, oversized descriptors return`-E2BIG`, and user-copy failure
 returns`-EFAULT`.
 
@@ -37,7 +38,7 @@ returns`-EFAULT`.
 | process inspect | 64 | state 16, process identity 24, audit 32 |
 | thread create | 96 | process 16, RIP 24, RSP 32, stack base/size 40/48, rights 56, args 72/80, FS 88 |
 | resource-domain create | 136 | parent 16, quotas 24..96, rights 104, audit 120 |
-| production bootstrap | 24 + entries | attachment_list header 24, entry 16, BASE payload 112, FWTB payload 56; CRC32 |
+| production bootstrap | 24 + entries | attachment_list header 24, entry 16, BASE payload 112, FWTB payload 56, FWMW payload 40; CRC32 |
 
 ## Production bootstrap identity
 
@@ -46,10 +47,13 @@ entry_count<=8、crc32），entry 16 bytes（4CC key、offset、length），payl
 `BASE` payload 112 bytes：process self 8、thread self 16、root domain 24、boot timestamp 32、
 boot generation 40、page size 48、vaddr min/max 56/64、audit 72、bundle address 80、bundle bytes 88。
 `FWTB` payload 56 bytes：address 8、bytes 16、generation 24、table count 32、flags 36。
+`FWMW` payload 40 bytes：handle 8、region count 16、flags 20、reserved 24..40；它交付
+`FIRMWARE_WINDOW` capability 的 handle，不交付物理地址或 EFI 类型。`handle` 只在该 root
+process 的 capability namespace 内有效。
 `address` 是 Kernel 预映射的选择，由 payload 交付，不是固定 ABI；root 必须使用该字段，
 不得硬编码 VA。当前实现保留的具体窗口和连续前提由 `doc/roadmap/device-publication.md`
 的“FWTB 指向的快照映射窗口与连续前提”维护。
-启动参数为argument0=list地址、argument1=list逻辑字节数（BASE-only 152）。旧144-byte布局与parser删除，
+启动参数为argument0=list地址、argument1=list逻辑字节数。旧144-byte布局与parser删除，
 所有消费者同步重建。CRC32覆盖header（crc字段置0）+entries+内联payloads，只作完整性，不是认证或authority。
 本迁移不改变initial capability rights、DEV-005 DEBUG_WRITE、VT-d或终止报告。
 

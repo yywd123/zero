@@ -385,22 +385,29 @@ static int64_t test_firmware_window_map(void) {
 	if(process_create(&process) != 0)
 		panic("test: firmware window process create failed");
 	const uintptr_t vaddr = 0x50000000ULL;
-	int ret = firmware_window_map(window, &process->address_space, 0, 0,
-		MEM_4K, vaddr);
+	cap_handle_t window_handle = CAP_HANDLE_INVALID;
+	if(capability_install(&process->capabilities, &window->object,
+			ZERO_EXPERIMENTAL_FIRMWARE_WINDOW_RIGHT_MASK,
+			CAP_ENTRY_REVOCABLE, &window_handle) != 0)
+		panic("test: firmware window capability install failed");
+	int ret = firmware_window_map_syscall(process, window_handle, 0, 0,
+		MEM_4K, vaddr, 0);
 	if(ret != 0)
-		panic("test: firmware window map failed ret=%d", ret);
+		panic("test: firmware window map syscall failed ret=%d", ret);
 	uintptr_t translated = 0;
 	if(paging_translate(process->address_space.pgd, vaddr, &translated) != 0
 			|| translated != region->physical_start)
 		panic("test: firmware window translation mismatch");
-	if(firmware_window_map(window, &process->address_space, 0, 0,
-			MEM_4K, vaddr) != -EEXIST)
+	if(firmware_window_map_syscall(process, window_handle, 0, 0,
+			MEM_4K, vaddr, 0) != -EEXIST)
 		panic("test: firmware window duplicate map accepted");
-	if(firmware_window_unmap(window, &process->address_space, vaddr,
+	if(firmware_window_unmap_syscall(process, window_handle, vaddr,
 			MEM_4K) != 0
 			|| paging_translate(process->address_space.pgd, vaddr,
 				&translated) == 0)
-		panic("test: firmware window unmap failed");
+		panic("test: firmware window unmap syscall failed");
+	if(capability_close(&process->capabilities, window_handle) != 0)
+		panic("test: firmware window capability close failed");
 	if(kobject_begin_close(&window->object) != 0)
 		panic("test: firmware window close failed");
 	kobject_put(&window->object);

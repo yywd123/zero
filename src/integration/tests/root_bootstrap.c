@@ -54,7 +54,9 @@ void integration_test_root_bootstrap_stage(root_bootstrap_observation_t point, u
 		pte_installs++;
 	} else if(point == ROOT_BOOTSTRAP_BEFORE_CAP_CLEANUP) {
 		unsigned expected = fault >= 4 && fault <= 6 ? fault - 4 : fault == 7 ? 3 : 0;
-		if(observed_process->capabilities.occupied != expected)
+		unsigned occupied = observed_process->capabilities.occupied;
+		/* firmware window cap 在 thread 前安装；没有 ACPI ledger 时不存在。 */
+		if(occupied != expected && occupied != expected + 1)
 			panic("test: root partial capability install window not reached");
 	} else if(point == ROOT_BOOTSTRAP_ROLLBACK_SETTLED) {
 		rollback_seen = true;

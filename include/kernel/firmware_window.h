@@ -5,9 +5,11 @@
 #include <stdint.h>
 
 #include <kernel/address_space.h>
+#include <kernel/capability.h>
 #include <kernel/kobject.h>
 #include <mm/firmware_memory.h>
 #include <utils/lock.h>
+#include <zero/experimental/firmware_window.h>
 
 /*
  * Firmware window 的 Kernel 内部阶段。
@@ -55,6 +57,15 @@ int firmware_window_unmap(firmware_window_t *window,
 size_t firmware_window_region_count(const firmware_window_t *window);
 const firmware_memory_region_t *firmware_window_region_at(
 		const firmware_window_t *window, size_t index);
+
+int64_t firmware_window_describe_syscall(process_t *process,
+		cap_handle_t window_handle, uint64_t region_index,
+		uintptr_t user_buffer, uint64_t capacity, uint64_t flags);
+int64_t firmware_window_map_syscall(process_t *process,
+		cap_handle_t window_handle, uint64_t region_index, uint64_t offset,
+		uint64_t length, uint64_t vaddr, uint64_t flags);
+int64_t firmware_window_unmap_syscall(process_t *process,
+		cap_handle_t window_handle, uint64_t vaddr, uint64_t length);
 
 #ifdef ZERO_HOST_TEST
 /* 仅测试：用显式区域建立窗口，不依赖 boot ledger。 */

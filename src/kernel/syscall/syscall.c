@@ -10,6 +10,7 @@
 #include <kernel/intr.h>
 #include <kernel/io.h>
 #include <kernel/futex.h>
+#include <kernel/firmware_window.h>
 #include <kernel/log.h>
 #include <kernel/panic.h>
 #include <kernel/process.h>
@@ -628,6 +629,20 @@ static struct intr_regs_frame *syscall_handler(
 		case ZERO_EXPERIMENTAL_DEVICE_SYSCALL_IRQ_MASK:
 			frame->regs.rax = device_claim_irq_mask_syscall(process,
 				frame->regs.rdi);
+			break;
+		case ZERO_EXPERIMENTAL_FIRMWARE_WINDOW_SYSCALL_DESCRIBE:
+			frame->regs.rax = firmware_window_describe_syscall(process,
+				frame->regs.rdi, frame->regs.rsi, frame->regs.rdx,
+				frame->regs.r10, frame->regs.r8);
+			break;
+		case ZERO_EXPERIMENTAL_FIRMWARE_WINDOW_SYSCALL_MAP:
+			frame->regs.rax = firmware_window_map_syscall(process,
+				frame->regs.rdi, frame->regs.rsi, frame->regs.rdx,
+				frame->regs.r10, frame->regs.r8, frame->regs.r9);
+			break;
+		case ZERO_EXPERIMENTAL_FIRMWARE_WINDOW_SYSCALL_UNMAP:
+			frame->regs.rax = firmware_window_unmap_syscall(process,
+				frame->regs.rdi, frame->regs.rsi, frame->regs.rdx);
 			break;
 		default:
 			frame->regs.rax = (uint64_t)-ENOSYS;

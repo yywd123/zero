@@ -50,7 +50,7 @@ bool bootstrap_attachment_test(void) {
 
 	/* BASE only。 */
 	boot_attachment_base_t base = sample_base();
-	TEST_CHECK(boot_attachment_build(&base, NULL, buffer, sizeof(buffer),
+	TEST_CHECK(boot_attachment_build(&base, NULL, NULL, buffer, sizeof(buffer),
 		&size) == 0);
 	TEST_CHECK(size == 152);
 	TEST_CHECK(zero_experimental_construction_bootstrap_validate(buffer, size)
@@ -69,7 +69,7 @@ bool bootstrap_attachment_test(void) {
 
 	/* BASE + FWTB。 */
 	boot_attachment_fwtb_t fwtb_in = sample_fwtb();
-	TEST_CHECK(boot_attachment_build(&base, &fwtb_in, buffer, sizeof(buffer),
+	TEST_CHECK(boot_attachment_build(&base, &fwtb_in, NULL, buffer, sizeof(buffer),
 		&size) == 0);
 	TEST_CHECK(size == 224);
 	TEST_CHECK(zero_experimental_construction_bootstrap_validate(buffer, size)
@@ -84,11 +84,31 @@ bool bootstrap_attachment_test(void) {
 		ZERO_EXPERIMENTAL_CONSTRUCTION_BOOTSTRAP_ATTACHMENT_FWTB, NULL)
 		== fwtb);
 
+	/* BASE + FWTB + FWMW：window handle 与 region_count 原样交付。 */
+	boot_attachment_fwmem_t fwmem_in = {
+		.handle = 0x1234,
+		.region_count = 2,
+	};
+	TEST_CHECK(boot_attachment_build(&base, &fwtb_in, &fwmem_in, buffer,
+		sizeof(buffer), &size) == 0);
+	TEST_CHECK(size == boot_attachment_size(true, true));
+	TEST_CHECK(zero_experimental_construction_bootstrap_validate(buffer, size)
+		== 0);
+	const zero_experimental_construction_bootstrap_firmware_window_payload_t
+		*fwmem = zero_experimental_construction_bootstrap_find(buffer,
+			ZERO_EXPERIMENTAL_CONSTRUCTION_BOOTSTRAP_ATTACHMENT_FWMW, NULL);
+	TEST_CHECK(fwmem && fwmem->handle == fwmem_in.handle
+		&& fwmem->region_count == fwmem_in.region_count
+		&& !(fwmem->flags
+			& ZERO_EXPERIMENTAL_CONSTRUCTION_BOOTSTRAP_FLAG_ABSENT));
+	TEST_CHECK(boot_attachment_build(&base, &fwtb_in, &fwmem_in, buffer,
+		boot_attachment_size(true, true) - 1, &size) == -ENOSPC);
+
 	/* ABSENT FWTB：address/bytes 必须为 0。 */
 	boot_attachment_fwtb_t absent = {
 		.flags = ZERO_EXPERIMENTAL_CONSTRUCTION_BOOTSTRAP_FLAG_ABSENT,
 	};
-	TEST_CHECK(boot_attachment_build(&base, &absent, buffer, sizeof(buffer),
+	TEST_CHECK(boot_attachment_build(&base, &absent, NULL, buffer, sizeof(buffer),
 		&size) == 0);
 	TEST_CHECK(zero_experimental_construction_bootstrap_open(buffer, size,
 		&facts, &fwtb) == 0);
@@ -96,18 +116,18 @@ bool bootstrap_attachment_test(void) {
 		& ZERO_EXPERIMENTAL_CONSTRUCTION_BOOTSTRAP_FLAG_ABSENT);
 
 	/* 容量不足。 */
-	TEST_CHECK(boot_attachment_build(&base, &fwtb_in, buffer, 223, &size)
+	TEST_CHECK(boot_attachment_build(&base, &fwtb_in, NULL, buffer, 223, &size)
 		== -ENOSPC);
 
 	/* 坏 CRC。 */
-	TEST_CHECK(boot_attachment_build(&base, &fwtb_in, buffer, sizeof(buffer),
+	TEST_CHECK(boot_attachment_build(&base, &fwtb_in, NULL, buffer, sizeof(buffer),
 		&size) == 0);
 	buffer[100] ^= 1;
 	TEST_CHECK(zero_experimental_construction_bootstrap_validate(buffer, size)
 		!= 0);
 
 	/* 坏 key / 重叠：重算 CRC 以隔离结构检查。 */
-	TEST_CHECK(boot_attachment_build(&base, &fwtb_in, buffer, sizeof(buffer),
+	TEST_CHECK(boot_attachment_build(&base, &fwtb_in, NULL, buffer, sizeof(buffer),
 		&size) == 0);
 	zero_experimental_construction_bootstrap_attachment_list_t *list
 		= (void *)buffer;
@@ -118,7 +138,7 @@ bool bootstrap_attachment_test(void) {
 	TEST_CHECK(zero_experimental_construction_bootstrap_validate(buffer, size)
 		!= 0);
 
-	TEST_CHECK(boot_attachment_build(&base, &fwtb_in, buffer, sizeof(buffer),
+	TEST_CHECK(boot_attachment_build(&base, &fwtb_in, NULL, buffer, sizeof(buffer),
 		&size) == 0);
 	list = (void *)buffer;
 	entries = (void *)(buffer + sizeof(*list));

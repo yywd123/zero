@@ -100,6 +100,7 @@ struct zero_bootstrap_payload {
 |---|---|---|
 | `BASE` | 旧固定块的事实：process/thread/domain、boot timestamp、generation、page size、vaddr 边界、audit cookie、bundle address/bytes | 每个 list 恰好一条 |
 | `FWTB` | `{address, bytes, generation, table_count, flags}` | firmware table snapshot；可 `ABSENT` |
+| `FWMW` | `{handle, region_count, flags}` | firmware window capability；handle 仅在 root capability namespace 有效；可 `ABSENT` |
 | `TIME` 等 | 后续按真实消费者增加 | 现在不预留空项 |
 
 - 查询用 key 线性扫描（最多 8 条），不需要 hash 或固定序号。固定序号的问题不是性能，而是
@@ -161,12 +162,15 @@ ones root 等全部消费者，删除旧固定布局。维护者已于 2026-10-2
 替代（未选）：EFI 阶段直接构造快照并作为 root bundle 成员；或新增 `ACPI_SNAPSHOT_MAP` syscall。
 前者需要 EFI 侧解析完整表闭包，后者把启动前提变成运行期服务，二者都比预映射多一层状态。
 
-实现状态（2026-10-25）：attachment_list 类型、CRC32、builder 与 host 单测已落地；
-`production_init` 已改写为 attachment_list（BASE + FWTB）：Kernel 把 ACPI 快照建为 2 MiB
+实现状态（2026-11-07）：attachment_list 类型、CRC32、builder 与 host 单测已落地；
+`production_init` 已改写为 attachment_list（BASE + FWTB + FWMW）：Kernel 把 ACPI 快照建为 2 MiB
 memory object，封存 NO_WRITE 后预映射到 root 保留 VA `0x20000000`，root 打开 bootstrap
-时校验 FWTB 地址与快照 magic。快照建立失败只写 `FWTB ABSENT`，不阻塞 root 启动。
-`user/init`、`user/playground` 与 19 个 `user/integration/root_bundle/*` 消费者已同步迁移，
-construction ABI epoch 为 2；设备发布 syscall 仍未接线。
+时校验 FWTB 地址与快照 magic。同时 Kernel 从 firmware ledger 建立
+`FIRMWARE_WINDOW` 对象、以 non-delegatable capability 安装到 root，并把 handle 经
+`FWMW` 交付；window 的 `MAP/DESCRIBE/UNMAP` syscall 已实现，root 消费留到 T-FW-4。
+快照建立失败只写 `FWTB ABSENT`，不阻塞 root 启动。`user/init`、`user/playground` 与 19 个
+`user/integration/root_bundle/*` 消费者已同步迁移，construction ABI epoch 为 3；
+设备发布 syscall 仍未接线。
 
 ## 发布：syscall
 

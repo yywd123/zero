@@ -16,6 +16,7 @@
 #include <kernel/log.h>
 #include <utils/memutils.h>
 #include <kernel/integration_test.h>
+#include <kernel/firmware_window.h>
 #include <acpi/table.h>
 #include <kernel/acpi_snapshot.h>
 
@@ -191,11 +192,32 @@ static int production_init_launch(root_bundle_launch_source_t *input, const char
 			printk("acpi: FWTB ABSENT\n");
 		}
 	}
+	firmware_window_t *fw_window = NULL;
+	cap_handle_t fwmem_handle = CAP_HANDLE_INVALID;
+	uint32_t fwmem_regions = 0;
+	bool fwmem_present = false;
+	if(firmware_window_create_from_ledger(&fw_window) == 0) {
+		fwmem_regions = (uint32_t)firmware_window_region_count(fw_window);
+		cap_handle_t handle = CAP_HANDLE_INVALID;
+		if(capability_install(&process->capabilities, &fw_window->object,
+				ZERO_EXPERIMENTAL_FIRMWARE_WINDOW_RIGHT_MASK,
+				CAP_ENTRY_REVOCABLE, &handle) == 0) {
+			fwmem_present = true;
+			fwmem_handle = handle;
+		}
+		kobject_put(&fw_window->object);
+		fw_window = NULL;
+	}
+	if(fwmem_present)
+		printk("firmware window: regions=%u handle=%lu\n", fwmem_regions,
+			(unsigned long)fwmem_handle);
+	else
+		printk("firmware window: absent\n");
 	thread_start_context_t context = {
 		.instruction_pointer = plan->entry, .stack_pointer = plan->stack_pointer,
 		.stack_base = plan->stack_base, .stack_size = plan->stack_bytes,
 		.initial_argument0 = plan->bootstrap_address,
-		.initial_argument1 = boot_attachment_size(fwtb_present),
+		.initial_argument1 = boot_attachment_size(fwtb_present, fwmem_present),
 		.fs_base = 0,
 	};
 	stage = "thread-create";
@@ -241,11 +263,18 @@ static int production_init_launch(root_bundle_launch_source_t *input, const char
 		.table_count = fwtb_tables,
 		.flags = 0,
 	};
+	boot_attachment_fwmem_t fwmem = {
+		.handle = fwmem_handle,
+		.region_count = fwmem_regions,
+		.flags = 0,
+	};
 	size_t bootstrap_bytes = 0;
 	stage = "bootstrap-list";
 	if(boot_attachment_build(&bootstrap_base, fwtb_present ? &fwtb : NULL,
-			bootstrap_page, MEM_4K, &bootstrap_bytes) != 0
-			|| bootstrap_bytes != boot_attachment_size(fwtb_present)) {
+			fwmem_present ? &fwmem : NULL, bootstrap_page, MEM_4K,
+			&bootstrap_bytes) != 0
+			|| bootstrap_bytes != boot_attachment_size(fwtb_present,
+				fwmem_present)) {
 		ret = -EIO;
 		goto fail;
 	}

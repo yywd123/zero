@@ -206,7 +206,8 @@ T-FW-5 删除 snapshot 路径
 
 `T-FW-2a` 已落地：
 
-- `firmware_window` 内部 kobject（type 30，无 capability 导出）；
+- `firmware_window` kobject；T-FW-3 起是公共 object type 29，初始由 Kernel 安装为
+  root 的 non-delegatable capability；
 - 从完整 ledger 建立 window，区域按值复制，不引用 buddy 页；
 - `firmware_window_validate_map` 校验 region、4 KiB 对齐、范围溢出和 user VA；
 - host suite `firmware window` 覆盖合法/越界/未对齐/空长度/closed 对象。
@@ -221,7 +222,17 @@ T-FW-5 删除 snapshot 路径
   duplicate map、unmap，并检查 buddy 基线；
 - 该用例在临时并入 root-bootstrap lane 时执行 11 项、0 failure；当前 profile 已恢复。
 
-尚未实现：用户可见 cap/rights、construction attachment 和 root uACPI OSL。
+`T-FW-3` 已落地：
+
+- 公共 `include/zero/experimental/firmware_window.h`：`DESCRIBE/MAP/UNMAP` syscall
+  `0x7f000c00..c02`，rights 为 `DESCRIBE/MAP/UNMAP`；
+- `FIRMWARE_WINDOW` 对象 type 29；Kernel 在 production root 启动时从 ledger 建立
+  window、以 non-delegatable capability 安装，并把 handle/region_count 经 `FWMW`
+  attachment 交付；
+- construction ABI epoch 3；`FWMW` payload 40 bytes，旧 FWTB snapshot 保持过渡；
+- host 测试覆盖 FWMEM 编码、CRC、space 不足和 root 侧解析校验。
+
+尚未实现：root 侧消费 window（T-FW-4）和删除 snapshot 路径（T-FW-5）。
 当前 snapshot 仍是运行基线。
 
 ## 暴露边界与可移植性

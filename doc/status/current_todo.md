@@ -22,10 +22,11 @@
   （`include/kernel/acpi_snapshot.h`、`src/arch/x86_64/acpi/snapshot.c`）已覆盖 RSDP、XSDT/RSDT
   根表、FADT DSDT、32 记录/1 MiB、页尾清零与签名/对齐/别名检查；host 单测补齐根表、DSDT 字段、
   rev0、32/33 记录边界与溢出守卫。首轮 fresh review 的 2 个 BLOCKER 已修；snapshot 交付改为
-  bootstrap attachment_list + Kernel 预映射（construction ABI epoch 已递增到 2），PUBLISH syscall 与公共
+  bootstrap attachment_list + Kernel 预映射（construction ABI epoch 已递增到 3），PUBLISH syscall 与公共
   header 仍待实现/确认。attachment_list 的类型、CRC32、builder（`include/kernel/boot_attachment.h`、
   `src/kernel/boot_attachment.c`）与 host 单测已完成；`production_init`、`user/init`、`user/playground`
-  与 19 个 integration root 消费者已迁移到 epoch 2，FWTB 预映射待接入。
+  与 19 个 integration root 消费者已迁移到 epoch 3，FWTB 预映射已接入，FWMW 已交付
+  non-delegatable `FIRMWARE_WINDOW` capability；root 侧 window 消费仍待 T-FW-4。
 - `DSN-001` 执行许可与不可变性：设计见 `doc/roadmap/dsn-001-execution-permit.md`；
   等维护者裁决，不激活实现。
 - 下一个 gate：P3a 已用 COM2 与 host 单测验证；P2a 的 protect 由 guest isolation lane 验证
