@@ -294,9 +294,12 @@ int64_t device_claim_mmio_map(process_t *process,
 	if(claim->owner_identity != process->address_space.identity
 			|| atomic_load(&claim->state, ATOMIC_ACQUIRE)
 				!= DEVICE_CLAIM_AUTHORITY_ACTIVE
-			|| !claim->physical_lease.active) ret = -EKEYREVOKED;
+			|| resource->lease_slot < 0
+			|| (uint16_t)resource->lease_slot >= claim->mmio_lease_count
+			|| !claim->mmio_leases[resource->lease_slot].lease.active)
+		ret = -EKEYREVOKED;
 	if(ret == 0) ret = physical_resource_registry_validate_claim(
-		&claim->physical_claim);
+		&claim->mmio_leases[resource->lease_slot].claim);
 	if(ret == 0 && (request->resource_offset > resource->resource.granted_length
 			|| request->length > resource->resource.granted_length
 				- request->resource_offset)) ret = -ERANGE;

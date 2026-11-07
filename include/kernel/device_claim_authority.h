@@ -11,6 +11,12 @@ typedef enum {
 	DEVICE_CLAIM_AUTHORITY_RELEASED,
 } device_claim_authority_state_t;
 
+typedef struct device_claim_mmio_lease {
+	physical_resource_lease_t lease;
+	physical_resource_claim_t claim;
+	struct device_claim_authority *owner;
+} device_claim_mmio_lease_t;
+
 typedef struct device_claim_authority {
 	kobject_t object;
 	volatile uint32_t state;
@@ -24,8 +30,14 @@ typedef struct device_claim_authority {
 	uint64_t topology_generation;
 	device_discovery_private_binding_t private_binding;
 	uint64_t owner_identity;
-	physical_resource_claim_t physical_claim;
-	physical_resource_lease_t physical_lease;
+	/*
+	 * 一个 device claim 可以覆盖多个 MMIO aperture（例如 VGA 的 LFB 与
+	 * register BAR）。每个 aperture 有独立 physical lease；map 只允许
+	 * 已租约的 aperture。primary_mmio 的“唯一可 map aperture”语义已由
+	 * 每资源 lease_slot 取代。
+	 */
+	device_claim_mmio_lease_t mmio_leases[DEVICE_CLAIM_PROFILE_MAX_RESOURCES];
+	uint16_t mmio_lease_count;
 	lifetime_subscription_t owner_subscription;
 	raw_spinlock_t operation_lock;
 	list_node_t mappings;
@@ -61,6 +73,8 @@ typedef struct device_claim_mmio_resource_object {
 	device_claim_authority_t *claim;
 	zero_experimental_device_proposal_resource_record_t resource;
 	zero_experimental_device_mmio_detail_record_t detail;
+	/* 指向 claim->mmio_leases 的槽位；-1 表示尚未建立租约。 */
+	int16_t lease_slot;
 	uint8_t pool_slot;
 } device_claim_mmio_resource_object_t;
 
@@ -96,7 +110,10 @@ typedef struct device_claim_staged_resources {
 	device_claim_control_object_t *control;
 	device_claim_bundle_object_t *bundle;
 	kobject_t *objects[DEVICE_CLAIM_PROFILE_MAX_RESOURCES];
+	/* mmio 是第一个 MMIO aperture，保留给只需要单 aperture 的调用者。 */
 	device_claim_mmio_resource_object_t *mmio;
+	device_claim_mmio_resource_object_t *mmios[DEVICE_CLAIM_PROFILE_MAX_RESOURCES];
+	uint16_t mmio_count;
 	device_claim_pio_resource_object_t *pio;
 	device_claim_irq_resource_object_t *irq;
 } device_claim_staged_resources_t;
@@ -106,7 +123,9 @@ int device_claim_authority_stage(device_claim_transaction_t *transaction,
 	const zero_experimental_device_identity_t *claim_identity,
 	device_claim_staged_resources_t *out_resources);
 int device_claim_authority_prepare_mmio(device_claim_authority_t *claim,
-	const device_claim_mmio_resource_object_t *mmio);
+	device_claim_mmio_resource_object_t *mmio);
+bool device_claim_authority_mmio_leases_pinned(device_claim_authority_t *claim);
+void device_claim_authority_mmio_lease_unpin(device_claim_authority_t *claim);
 int device_claim_authority_prepare_isa_irq(device_claim_authority_t *claim,
 	device_claim_irq_resource_object_t *irq, uint8_t isa_irq);
 int device_claim_authority_catalog_reserve(device_claim_authority_t *claim);

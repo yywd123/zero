@@ -530,6 +530,25 @@ def _validate_diagnostic_dump(dump: dict[str, object]) -> str:
     return _ring_text(dump)
 
 
+def _screendump_if_requested(qmp: Path, run_dir: Path) -> None:
+    """
+    可选视觉证据：root 终止事实到达后、QEMU 退出前截一帧 framebuffer。
+    只写调用者显式给出的路径，不改变完成判定。
+    """
+    target = os.environ.get("ZERO_QEMU_SCREENDUMP")
+    if not target:
+        return
+    path = Path(target)
+    if not path.is_absolute():
+        path = run_dir / path
+    path.parent.mkdir(parents=True, exist_ok=True)
+    with QmpSession(qmp) as qmp_session:
+        result = qmp_session.execute("screendump", {"filename": str(path)},
+                                     side_effecting=True, timeout=5)
+        if not result.accepted:
+            raise RuntimeError(f"QEMU screendump failed: {result.error}")
+
+
 def _quit_and_wait(process: subprocess.Popen[bytes], qmp: Path,
                    qmp_journal: Path, attempt: AttemptJournal,
                    attempt_journal_path: Path) -> int:
@@ -1024,6 +1043,7 @@ def run(
                 raise RuntimeError("root main terminal facts mismatch")
             # 外置 ABI case 的 status 预期由 host profile 消费；这里只验完成类别，不把任意失败当红证人。
             # 只验证收到的最小事实，不声称全机停止或业务PASS。
+            _screendump_if_requested(qmp, run_dir)
             _quit_and_wait(process, qmp, qmp_journal, attempt, attempt_journal_path)
             (run_dir / "runner-terminal.txt").write_text(
                 "qemu_status=0\nexit_reason=root-main-thread-exit\nrunner_exit_status=0\n", encoding="ascii")

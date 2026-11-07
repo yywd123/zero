@@ -80,14 +80,27 @@ static bool pci_mmio_publication_valid(
 		const device_discovery_publication_t *publication) {
 	if(publication->locator.kind
 			!= DEVICE_DISCOVERY_LOCATOR_PCI_FUNCTION
-			|| publication->resource_count != 1)
+			|| publication->resource_count == 0
+			|| publication->resource_count > DEVICE_CLAIM_PROFILE_MAX_RESOURCES)
 		return false;
-	const device_discovery_resource_t *resource = &publication->resources[0];
-	return resource->type == DEVICE_DISCOVERY_RESOURCE_MMIO
-		&& resource->operation_rights == ZERO_EXPERIMENTAL_DEVICE_MMIO_RIGHT_MAP
-		&& resource->length != 0
-		&& resource->detail.mmio.length == resource->length
-		&& resource->detail.mmio.page_granularity == resource->minimum_granularity;
+	/*
+	 * 一个 PCI function 可以有多个 MMIO aperture（例如 VGA 的 LFB 与
+	 * register BAR）。这里只要求全部是 MMIO；每个 aperture 在 prepare
+	 * 时各自建立 physical lease，map 时按资源自己的 lease_slot 验证。
+	 */
+	for(uint16_t i = 0; i < publication->resource_count; i++) {
+		const device_discovery_resource_t *resource
+			= &publication->resources[i];
+		if(resource->type != DEVICE_DISCOVERY_RESOURCE_MMIO
+				|| resource->operation_rights
+					!= ZERO_EXPERIMENTAL_DEVICE_MMIO_RIGHT_MAP
+				|| resource->length == 0
+				|| resource->detail.mmio.length != resource->length
+				|| resource->detail.mmio.page_granularity
+					!= resource->minimum_granularity)
+			return false;
+	}
+	return true;
 }
 
 int device_claim_profile_select(
@@ -128,8 +141,17 @@ static int prepare_com2(device_claim_authority_t *claim,
 
 static int prepare_pci_mmio(device_claim_authority_t *claim,
 		const device_claim_staged_resources_t *resources) {
-	if(!claim || !resources || !resources->mmio) return -EPERM;
-	return device_claim_authority_prepare_mmio(claim, resources->mmio);
+	if(!claim || !resources || resources->mmio_count == 0) return -EPERM;
+	/*
+	 * 每个 MMIO aperture 单独建立 physical lease；map 时按资源自己的
+	 * lease_slot 验证，不再只允许“第一个 aperture”。
+	 */
+	for(uint16_t i = 0; i < resources->mmio_count; i++) {
+		int ret = device_claim_authority_prepare_mmio(claim,
+			resources->mmios[i]);
+		if(ret != 0) return ret;
+	}
+	return 0;
 }
 
 static int quiesce_pci_mmio(device_claim_authority_t *claim) {

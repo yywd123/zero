@@ -13,13 +13,13 @@
 static device_claim_authority_t claim_pool[DEVICE_CLAIM_MAX_TRANSACTIONS];
 static device_claim_control_object_t control_pool[DEVICE_CLAIM_MAX_TRANSACTIONS];
 static device_claim_bundle_object_t bundle_pool[DEVICE_CLAIM_MAX_TRANSACTIONS];
-static device_claim_mmio_resource_object_t mmio_pool[DEVICE_CLAIM_MAX_TRANSACTIONS];
+static device_claim_mmio_resource_object_t mmio_pool[DEVICE_CLAIM_MAX_TRANSACTIONS * 2U];
 static device_claim_pio_resource_object_t pio_pool[DEVICE_CLAIM_MAX_TRANSACTIONS];
 static device_claim_irq_resource_object_t irq_pool[DEVICE_CLAIM_MAX_TRANSACTIONS];
 static volatile uint32_t claim_used[DEVICE_CLAIM_MAX_TRANSACTIONS];
 static volatile uint32_t control_used[DEVICE_CLAIM_MAX_TRANSACTIONS];
 static volatile uint32_t bundle_used[DEVICE_CLAIM_MAX_TRANSACTIONS];
-static volatile uint32_t mmio_used[DEVICE_CLAIM_MAX_TRANSACTIONS];
+static volatile uint32_t mmio_used[DEVICE_CLAIM_MAX_TRANSACTIONS * 2U];
 static volatile uint32_t pio_used[DEVICE_CLAIM_MAX_TRANSACTIONS];
 static volatile uint32_t irq_used[DEVICE_CLAIM_MAX_TRANSACTIONS];
 
@@ -141,8 +141,8 @@ static void catalog_unregister(device_claim_authority_t *claim) {
 }
 
 static void *pool_take(void *pool, size_t stride, volatile uint32_t *used,
-		uint8_t *out_slot) {
-	for(uint8_t i = 0; i < DEVICE_CLAIM_MAX_TRANSACTIONS; i++) {
+		size_t capacity, uint8_t *out_slot) {
+	for(uint8_t i = 0; i < capacity; i++) {
 		uint32_t expected = 0;
 		if(!atomic_compare_exchange_strong(&used[i], &expected, 1,
 				ATOMIC_ACQ_REL, ATOMIC_ACQUIRE)) continue;
@@ -154,29 +154,46 @@ static void *pool_take(void *pool, size_t stride, volatile uint32_t *used,
 	return NULL;
 }
 
-static void pool_release(volatile uint32_t *used, uint8_t slot) {
+static void pool_release(volatile uint32_t *used, uint8_t slot,
+		size_t capacity) {
 	uint32_t expected = 1;
-	if(slot >= DEVICE_CLAIM_MAX_TRANSACTIONS
+	if(slot >= capacity
 			|| !atomic_compare_exchange_strong(&used[slot], &expected, 0,
 				ATOMIC_RELEASE, ATOMIC_RELAXED))
 		panic("device claim authority: pool release mismatch");
 }
 
 static bool lease_retain(void *context) {
-	device_claim_authority_t *claim = context;
-	return kobject_try_get(&claim->object);
+	device_claim_mmio_lease_t *slot = context;
+	return kobject_try_get(&slot->owner->object);
 }
 
 static void lease_release(void *context) {
-	device_claim_authority_t *claim = context;
-	kobject_put(&claim->object);
+	device_claim_mmio_lease_t *slot = context;
+	kobject_put(&slot->owner->object);
 }
 
 static int lease_revoke(void *context,
 		const physical_resource_publication_t *pending) {
 	(void)pending;
-	device_claim_authority_t *claim = context;
-	return device_claim_authority_revoke(claim, 1);
+	device_claim_mmio_lease_t *slot = context;
+	return device_claim_authority_revoke(slot->owner, 1);
+}
+
+bool device_claim_authority_mmio_leases_pinned(device_claim_authority_t *claim) {
+	if(!claim) return false;
+	for(uint16_t i = 0; i < claim->mmio_lease_count; i++)
+		if(claim->mmio_leases[i].lease.active
+				&& claim->mmio_leases[i].lease.pins != 0)
+			return true;
+	return false;
+}
+
+void device_claim_authority_mmio_lease_unpin(device_claim_authority_t *claim) {
+	if(!claim) return;
+	for(uint16_t i = 0; i < claim->mmio_lease_count; i++)
+		if(claim->mmio_leases[i].lease.active)
+			physical_resource_registry_lease_unpin(&claim->mmio_leases[i].lease);
 }
 
 static lifetime_death_result_t owner_died(kobject_t *subscriber,
@@ -191,11 +208,13 @@ static lifetime_death_result_t owner_died(kobject_t *subscriber,
 static void claim_release(kobject_t *base) {
 	device_claim_authority_t *claim = container_of(base,
 		device_claim_authority_t, object);
-	if(claim->physical_lease.active)
-		physical_resource_registry_lease_release(&claim->physical_lease);
+	for(uint16_t i = 0; i < claim->mmio_lease_count; i++)
+		if(claim->mmio_leases[i].lease.active)
+			physical_resource_registry_lease_release(
+				&claim->mmio_leases[i].lease);
 	lifetime_subscription_unbind(&claim->owner_subscription);
 	device_claim_transaction_put(claim->transaction);
-	pool_release(claim_used, claim->pool_slot);
+	pool_release(claim_used, claim->pool_slot, DEVICE_CLAIM_MAX_TRANSACTIONS);
 }
 
 static void control_release(kobject_t *base) {
@@ -204,28 +223,28 @@ static void control_release(kobject_t *base) {
 	device_claim_authority_t *claim = control->claim;
 	if(claim->published) (void)device_claim_authority_revoke(claim, 2);
 	kobject_put(&claim->object);
-	pool_release(control_used, control->pool_slot);
+	pool_release(control_used, control->pool_slot, DEVICE_CLAIM_MAX_TRANSACTIONS);
 }
 
 static void bundle_release(kobject_t *base) {
 	device_claim_bundle_object_t *bundle = container_of(base,
 		device_claim_bundle_object_t, object);
 	kobject_put(&bundle->claim->object);
-	pool_release(bundle_used, bundle->pool_slot);
+	pool_release(bundle_used, bundle->pool_slot, DEVICE_CLAIM_MAX_TRANSACTIONS);
 }
 
 static void mmio_release(kobject_t *base) {
 	device_claim_mmio_resource_object_t *resource = container_of(base,
 		device_claim_mmio_resource_object_t, object);
 	kobject_put(&resource->claim->object);
-	pool_release(mmio_used, resource->pool_slot);
+	pool_release(mmio_used, resource->pool_slot, DEVICE_CLAIM_MAX_TRANSACTIONS * 2U);
 }
 
 static void pio_release(kobject_t *base) {
 	device_claim_pio_resource_object_t *resource = container_of(base,
 		device_claim_pio_resource_object_t, object);
 	kobject_put(&resource->claim->object);
-	pool_release(pio_used, resource->pool_slot);
+	pool_release(pio_used, resource->pool_slot, DEVICE_CLAIM_MAX_TRANSACTIONS);
 }
 
 static void irq_release(kobject_t *base) {
@@ -234,7 +253,7 @@ static void irq_release(kobject_t *base) {
 	if(resource->registered || resource->vector_allocated)
 		panic("device claim authority: releasing live IRQ resource");
 	kobject_put(&resource->claim->object);
-	pool_release(irq_used, resource->pool_slot);
+	pool_release(irq_used, resource->pool_slot, DEVICE_CLAIM_MAX_TRANSACTIONS);
 }
 
 int device_claim_authority_stage(device_claim_transaction_t *transaction,
@@ -249,7 +268,7 @@ int device_claim_authority_stage(device_claim_transaction_t *transaction,
 	memset(out_resources, 0, sizeof(*out_resources));
 	uint8_t claim_slot;
 	device_claim_authority_t *claim = pool_take(claim_pool, sizeof(*claim),
-		claim_used, &claim_slot);
+		claim_used, DEVICE_CLAIM_MAX_TRANSACTIONS, &claim_slot);
 	if(!claim) return -ENOSPC;
 	claim->pool_slot = claim_slot;
 	claim->state = DEVICE_CLAIM_AUTHORITY_STAGED;
@@ -269,7 +288,7 @@ int device_claim_authority_stage(device_claim_transaction_t *transaction,
 	lifetime_subscription_init(&claim->owner_subscription);
 	if(!transaction->target_process) {
 		device_claim_transaction_put(transaction);
-		pool_release(claim_used, claim_slot);
+		pool_release(claim_used, claim_slot, DEVICE_CLAIM_MAX_TRANSACTIONS);
 		return -EOBJCLOSED;
 	}
 	claim->owner_identity = transaction->target_process_identity;
@@ -282,39 +301,57 @@ int device_claim_authority_stage(device_claim_transaction_t *transaction,
 	}
 	uint8_t control_slot;
 	device_claim_control_object_t *control = pool_take(control_pool,
-		sizeof(*control), control_used, &control_slot);
+		sizeof(*control), control_used, DEVICE_CLAIM_MAX_TRANSACTIONS,
+		&control_slot);
 	uint8_t bundle_slot;
 	device_claim_bundle_object_t *bundle = control ? pool_take(bundle_pool,
-		sizeof(*bundle), bundle_used, &bundle_slot) : NULL;
-	uint8_t mmio_slot = 0, pio_slot = 0, irq_slot = 0;
-	device_claim_mmio_resource_object_t *mmio = NULL;
+		sizeof(*bundle), bundle_used, DEVICE_CLAIM_MAX_TRANSACTIONS,
+		&bundle_slot) : NULL;
+	uint8_t pio_slot = 0, irq_slot = 0;
+	uint8_t mmio_slots[DEVICE_CLAIM_PROFILE_MAX_RESOURCES];
+	device_claim_mmio_resource_object_t *mmios[
+		DEVICE_CLAIM_PROFILE_MAX_RESOURCES];
+	uint16_t mmio_count = 0;
 	device_claim_pio_resource_object_t *pio = NULL;
 	device_claim_irq_resource_object_t *irq = NULL;
 	bool resources_valid = bundle != NULL;
 	for(uint16_t i = 0; resources_valid
 			&& i < transaction->manifest.resource_count; i++) {
 		uint16_t type = transaction->manifest.resources[i].resource.resource_type;
-		if(type == ZERO_EXPERIMENTAL_DEVICE_RESOURCE_MMIO && !mmio)
-			mmio = pool_take(mmio_pool, sizeof(*mmio), mmio_used, &mmio_slot);
-		else if(type == ZERO_EXPERIMENTAL_DEVICE_RESOURCE_PIO && !pio)
-			pio = pool_take(pio_pool, sizeof(*pio), pio_used, &pio_slot);
+		if(type == ZERO_EXPERIMENTAL_DEVICE_RESOURCE_MMIO
+				&& mmio_count < DEVICE_CLAIM_PROFILE_MAX_RESOURCES) {
+			mmios[mmio_count] = pool_take(mmio_pool, sizeof(*mmios[0]),
+				mmio_used, DEVICE_CLAIM_MAX_TRANSACTIONS * 2U,
+				&mmio_slots[mmio_count]);
+			if(!mmios[mmio_count]) resources_valid = false;
+			else mmio_count++;
+		} else if(type == ZERO_EXPERIMENTAL_DEVICE_RESOURCE_PIO && !pio)
+			pio = pool_take(pio_pool, sizeof(*pio), pio_used,
+				DEVICE_CLAIM_MAX_TRANSACTIONS, &pio_slot);
 		else if(type == ZERO_EXPERIMENTAL_DEVICE_RESOURCE_IRQ && !irq)
-			irq = pool_take(irq_pool, sizeof(*irq), irq_used, &irq_slot);
+			irq = pool_take(irq_pool, sizeof(*irq), irq_used,
+				DEVICE_CLAIM_MAX_TRANSACTIONS, &irq_slot);
 		else resources_valid = false;
-		if((type == ZERO_EXPERIMENTAL_DEVICE_RESOURCE_MMIO && !mmio)
-				|| (type == ZERO_EXPERIMENTAL_DEVICE_RESOURCE_PIO && !pio)
+		if((type == ZERO_EXPERIMENTAL_DEVICE_RESOURCE_PIO && !pio)
 				|| (type == ZERO_EXPERIMENTAL_DEVICE_RESOURCE_IRQ && !irq))
 			resources_valid = false;
 	}
 	if(!control || !bundle || !resources_valid) {
-		if(control) pool_release(control_used, control_slot);
-		if(bundle) pool_release(bundle_used, bundle_slot);
-		if(mmio) pool_release(mmio_used, mmio_slot);
-		if(pio) pool_release(pio_used, pio_slot);
-		if(irq) pool_release(irq_used, irq_slot);
+		if(control) pool_release(control_used, control_slot,
+			DEVICE_CLAIM_MAX_TRANSACTIONS);
+		if(bundle) pool_release(bundle_used, bundle_slot,
+			DEVICE_CLAIM_MAX_TRANSACTIONS);
+		for(uint16_t i = 0; i < mmio_count; i++)
+			if(mmios[i]) pool_release(mmio_used, mmio_slots[i],
+				DEVICE_CLAIM_MAX_TRANSACTIONS * 2U);
+		if(pio) pool_release(pio_used, pio_slot,
+			DEVICE_CLAIM_MAX_TRANSACTIONS);
+		if(irq) pool_release(irq_used, irq_slot,
+			DEVICE_CLAIM_MAX_TRANSACTIONS);
 		kobject_put(&claim->object);
 		return -ENOTSUP;
 	}
+	out_resources->mmio_count = mmio_count;
 	control->pool_slot = control_slot;
 	control->claim = claim;
 	kobject_init(&control->object, KOBJECT_TYPE_DEVICE_CLAIM_CONTROL,
@@ -325,20 +362,26 @@ int device_claim_authority_stage(device_claim_transaction_t *transaction,
 	kobject_init(&bundle->object, KOBJECT_TYPE_DEVICE_RESOURCE_BUNDLE,
 		bundle_release);
 	kobject_try_get(&claim->object);
+	uint16_t mmio_index = 0;
 	for(uint16_t i = 0; i < transaction->manifest.resource_count; i++) {
 		device_claim_manifest_resource_t *source
 			= &transaction->manifest.resources[i];
 		if(source->resource.resource_type
 				== ZERO_EXPERIMENTAL_DEVICE_RESOURCE_MMIO) {
-			mmio->pool_slot = mmio_slot;
+			device_claim_mmio_resource_object_t *mmio
+				= mmios[mmio_index];
+			mmio->pool_slot = mmio_slots[mmio_index];
 			mmio->claim = claim;
+			mmio->lease_slot = -1;
 			mmio->resource = source->resource;
 			mmio->detail = source->detail.mmio;
 			kobject_init(&mmio->object, KOBJECT_TYPE_DEVICE_CLAIM_MMIO_RESOURCE,
 				mmio_release);
 			kobject_try_get(&claim->object);
 			out_resources->objects[i] = &mmio->object;
-			out_resources->mmio = mmio;
+			out_resources->mmios[mmio_index] = mmio;
+			if(mmio_index == 0) out_resources->mmio = mmio;
+			mmio_index++;
 		} else if(source->resource.resource_type
 				== ZERO_EXPERIMENTAL_DEVICE_RESOURCE_PIO) {
 			pio->pool_slot = pio_slot;
@@ -372,7 +415,7 @@ int device_claim_authority_stage(device_claim_transaction_t *transaction,
 }
 
 int device_claim_authority_prepare_mmio(device_claim_authority_t *claim,
-		const device_claim_mmio_resource_object_t *mmio) {
+		device_claim_mmio_resource_object_t *mmio) {
 	if(!claim || !mmio || mmio->claim != claim
 			|| atomic_load(&claim->state, ATOMIC_ACQUIRE)
 				!= DEVICE_CLAIM_AUTHORITY_STAGED)
@@ -382,12 +425,23 @@ int device_claim_authority_prepare_mmio(device_claim_authority_t *claim,
 	flags = PHYSICAL_RESOURCE_FLAG_TEST_ONLY
 		| PHYSICAL_RESOURCE_FLAG_NON_DEREFERENCEABLE;
 #endif
-	return physical_resource_registry_claim_mmio_range_subscribe_pinned(
+	if(mmio->lease_slot >= 0 || claim->mmio_lease_count
+			>= DEVICE_CLAIM_PROFILE_MAX_RESOURCES)
+		return -EINVAL;
+	device_claim_mmio_lease_t *slot
+		= &claim->mmio_leases[claim->mmio_lease_count];
+	slot->owner = claim;
+	int ret = physical_resource_registry_claim_mmio_range_subscribe_pinned(
 		mmio->detail.physical_base, mmio->detail.length,
 		mmio->detail.page_granularity, mmio->detail.cache_policy,
 		flags,
-		&claim->physical_lease, lease_retain, lease_release, lease_revoke,
-		claim, &claim->physical_claim);
+		&slot->lease, lease_retain, lease_release, lease_revoke,
+		slot, &slot->claim);
+	if(ret == 0) {
+		mmio->lease_slot = (int16_t)claim->mmio_lease_count;
+		claim->mmio_lease_count++;
+	}
+	return ret;
 }
 
 int device_claim_authority_prepare_isa_irq(device_claim_authority_t *claim,
@@ -509,10 +563,15 @@ int device_claim_authority_revoke(device_claim_authority_t *claim,
 	}
 	if(cleanup == 0 && claim->backend && claim->backend->quiesce)
 		cleanup = claim->backend->quiesce(claim);
-	if(cleanup == 0) cleanup = claim->physical_lease.pins != 0 ? -EBUSY
-		: device_claim_mmio_revoke_mappings(claim);
-	if(cleanup == 0 && claim->physical_lease.active)
-		physical_resource_registry_lease_release(&claim->physical_lease);
+	if(cleanup == 0 && device_claim_authority_mmio_leases_pinned(claim))
+		cleanup = -EBUSY;
+	if(cleanup == 0) cleanup = device_claim_mmio_revoke_mappings(claim);
+	if(cleanup == 0) {
+		for(uint16_t i = 0; i < claim->mmio_lease_count; i++)
+			if(claim->mmio_leases[i].lease.active)
+				physical_resource_registry_lease_release(
+					&claim->mmio_leases[i].lease);
+	}
 	if(cleanup != 0) {
 		raw_spinlock_acquire(&claim->operation_lock);
 		claim->cleanup_running = false;

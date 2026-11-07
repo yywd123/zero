@@ -148,14 +148,17 @@ static int pci_publication_add_bars(device_discovery_publication_t *publication)
 		if(!pci_function_query_bar_info(&identity, bar, &info))
 			continue;
 		if((info.flags & PCI_BAR_INFO_IO) || info.size == 0
-				|| info.addr == 0 || (info.size & 4095))
+				|| info.addr == 0 || (info.addr & 4095))
 			continue;
-		if(info.size > UINT64_MAX || info.addr > UINTPTR_MAX - info.size)
+		/* 租约按页粒度仲裁；BAR 实际长度向上取整到页，避免小 BAR 被拒绝。 */
+		uint64_t length = ((uint64_t)info.size + 4095) & ~UINT64_C(4095);
+		if(length == 0) continue;
+		if(info.addr > UINTPTR_MAX - (size_t)info.size)
 			continue;
 		if(count >= DEVICE_DISCOVERY_MAX_RESOURCES) return -E2BIG;
 		publication->resources[count++] = (device_discovery_resource_t) {
 			.key = UINT64_C(0x100) + bar,
-			.length = (uint64_t)info.size,
+			.length = length,
 			.operation_rights = ZERO_EXPERIMENTAL_DEVICE_MMIO_RIGHT_MAP,
 			.minimum_granularity = 4096,
 			.resource_epoch = 1,
@@ -164,7 +167,7 @@ static int pci_publication_add_bars(device_discovery_publication_t *publication)
 			.type = DEVICE_DISCOVERY_RESOURCE_MMIO,
 			.detail.mmio = {
 				.physical_base = (uint64_t)info.addr,
-				.length = (uint64_t)info.size,
+				.length = length,
 				.page_granularity = 4096,
 				.cache_policy = ZERO_EXPERIMENTAL_DEVICE_MMIO_CACHE_UC,
 			},
