@@ -66,7 +66,7 @@ static long inspect(unsigned long handle, const void *d) {
 void common_abi_main(const void *b,
                      unsigned long size) {
     zero_experimental_construction_bootstrap_facts_t facts;
-    if (zero_experimental_construction_bootstrap_open(b, size, &facts, NULL) != 0)
+    if (zero_experimental_construction_bootstrap_open(b, size, &facts) != 0)
         finish(96);
     entered = 1;
     if (common_registers_ok(22, -SYSCALL_ENOSYS) != 0

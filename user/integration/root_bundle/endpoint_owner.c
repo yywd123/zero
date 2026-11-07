@@ -63,7 +63,7 @@ void owner_worker(unsigned long endpoint, unsigned long unused) {
 }
 void endpoint_owner_main(const void *b, unsigned long size) {
     zero_experimental_construction_bootstrap_facts_t facts;
-    if (zero_experimental_construction_bootstrap_open(b, size, &facts, NULL) != 0)
+    if (zero_experimental_construction_bootstrap_open(b, size, &facts) != 0)
         finish(96);
     zero_experimental_construction_process_create_descriptor_t process = {
         .size = sizeof(process), .version = ZERO_EXPERIMENTAL_CONSTRUCTION_ABI_EPOCH,

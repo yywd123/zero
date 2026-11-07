@@ -133,7 +133,7 @@ static int production_init_launch(root_bundle_launch_source_t *input, const char
 		.instruction_pointer = plan->entry, .stack_pointer = plan->stack_pointer,
 		.stack_base = plan->stack_base, .stack_size = plan->stack_bytes,
 		.initial_argument0 = plan->bootstrap_address,
-		.initial_argument1 = boot_attachment_size(false, fwmem_present),
+		.initial_argument1 = boot_attachment_size(fwmem_present),
 		.fs_base = 0,
 	};
 	stage = "thread-create";
@@ -180,11 +180,10 @@ static int production_init_launch(root_bundle_launch_source_t *input, const char
 	};
 	size_t bootstrap_bytes = 0;
 	stage = "bootstrap-list";
-	if(boot_attachment_build(&bootstrap_base, NULL,
+	if(boot_attachment_build(&bootstrap_base,
 			fwmem_present ? &fwmem : NULL, bootstrap_page, MEM_4K,
 			&bootstrap_bytes) != 0
-			|| bootstrap_bytes != boot_attachment_size(false,
-				fwmem_present)) {
+			|| bootstrap_bytes != boot_attachment_size(fwmem_present)) {
 		ret = -EIO;
 		goto fail;
 	}

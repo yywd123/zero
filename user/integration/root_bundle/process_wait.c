@@ -23,7 +23,7 @@ static __attribute__((noreturn)) void finish(unsigned long status) {
 void process_wait_main(const void *b,
                        unsigned long size) {
     zero_experimental_construction_bootstrap_facts_t facts;
-    if (zero_experimental_construction_bootstrap_open(b, size, &facts, NULL) != 0)
+    if (zero_experimental_construction_bootstrap_open(b, size, &facts) != 0)
         finish(96);
     entered = 1;
     zero_experimental_construction_process_create_descriptor_t create = {

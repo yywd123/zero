@@ -135,7 +135,7 @@ static void run(unsigned long domain, int attachment) {
 void endpoint_nonblocking_main(const void *b,
                                unsigned long size) {
     zero_experimental_construction_bootstrap_facts_t facts;
-    if (zero_experimental_construction_bootstrap_open(b, size, &facts, NULL) != 0)
+    if (zero_experimental_construction_bootstrap_open(b, size, &facts) != 0)
         finish(96);
     run(facts.root_resource_domain, 1);
     run(facts.root_resource_domain, 0);

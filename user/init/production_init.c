@@ -2126,20 +2126,12 @@ static void production_experimental_com2_supervised(production_state_t *state) {
 __attribute__((noreturn)) void init_main(
 		const void *block, size_t size) {
 	zero_experimental_construction_bootstrap_facts_t facts;
-	const zero_experimental_construction_bootstrap_firmware_tables_payload_t *probe_fwtb = NULL;
-	if(zero_experimental_construction_bootstrap_open(block, size, &facts, &probe_fwtb)
+	if(zero_experimental_construction_bootstrap_open(block, size, &facts)
 			!= 0 || facts.audit_cookie != BOOTSTRAP_AUDIT_COOKIE
 			|| facts.page_size != ZERO_PAGE_SIZE
 			|| facts.user_vaddr_min != ZERO_USER_VADDR_MIN
 			|| facts.user_vaddr_max != ZERO_USER_VADDR_MAX)
 		fail(1);
-	if(probe_fwtb
-			&& !(probe_fwtb->flags
-				& ZERO_EXPERIMENTAL_CONSTRUCTION_BOOTSTRAP_FLAG_ABSENT)
-			&& (!probe_fwtb->address || !probe_fwtb->bytes
-				|| *(const volatile uint32_t *)probe_fwtb->address
-					!= UINT32_C(0x5043415a)))
-		fail(0xe1);
 	uint64_t arena_size = PRODUCTION_REGISTRY_ARENA_PAGES * ZERO_PAGE_SIZE;
 	int64_t arena = zero_memory_create(arena_size,
 		CAP_RIGHT_MEMORY_MAP | CAP_RIGHT_CLOSE, 0);

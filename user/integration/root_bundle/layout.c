@@ -43,7 +43,7 @@ void layout_main(const void *b,
     /* 外部 fixture 固定的预期地址，不是 Kernel 布局事实；先比较再解引用。 */
     if ((unsigned long)b != 0x1a00000) finish(9);
     zero_experimental_construction_bootstrap_facts_t facts;
-    if (zero_experimental_construction_bootstrap_open(b, size, &facts, NULL) != 0)
+    if (zero_experimental_construction_bootstrap_open(b, size, &facts) != 0)
         finish(1);
     if (facts.page_size != ZERO_PAGE_SIZE
         || facts.user_vaddr_min != ZERO_USER_VADDR_MIN

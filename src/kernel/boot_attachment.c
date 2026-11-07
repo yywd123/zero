@@ -29,24 +29,14 @@ static bool base_valid(const boot_attachment_base_t *base) {
 	return true;
 }
 
-static bool fwtb_valid(const boot_attachment_fwtb_t *fwtb,
-		uint64_t page_size) {
-	if(fwtb->flags & ZERO_EXPERIMENTAL_CONSTRUCTION_BOOTSTRAP_FLAG_ABSENT)
-		return fwtb->address == 0 && fwtb->bytes == 0;
-	return fwtb->address && fwtb->bytes
-		&& !(fwtb->address & (page_size - 1))
-		&& fwtb->bytes
-			<= ZERO_EXPERIMENTAL_CONSTRUCTION_BOOTSTRAP_MAX_FIRMWARE_TABLE_BYTES;
-}
-
 static bool fwmem_valid(const boot_attachment_fwmem_t *fwmem) {
 	if(fwmem->flags & ZERO_EXPERIMENTAL_CONSTRUCTION_BOOTSTRAP_FLAG_ABSENT)
 		return fwmem->handle == 0 && fwmem->region_count == 0;
 	return fwmem->handle && fwmem->region_count && fwmem->rsdp_physical;
 }
 
-size_t boot_attachment_size(bool with_fwtb, bool with_fwmem) {
-	size_t count = 1 + (with_fwtb ? 1 : 0) + (with_fwmem ? 1 : 0);
+size_t boot_attachment_size(bool with_fwmem) {
+	size_t count = 1 + (with_fwmem ? 1 : 0);
 	size_t header_end = sizeof(
 		zero_experimental_construction_bootstrap_attachment_list_t)
 		+ count * sizeof(
@@ -55,11 +45,6 @@ size_t boot_attachment_size(bool with_fwtb, bool with_fwmem) {
 	size_t base_length = sizeof(
 		zero_experimental_construction_bootstrap_base_payload_t);
 	size_t total = base_offset + base_length;
-	if(with_fwtb) {
-		size_t offset = align8(total);
-		total = offset + sizeof(
-			zero_experimental_construction_bootstrap_firmware_tables_payload_t);
-	}
 	if(with_fwmem) {
 		size_t offset = align8(total);
 		total = offset + sizeof(
@@ -69,16 +54,13 @@ size_t boot_attachment_size(bool with_fwtb, bool with_fwmem) {
 }
 
 int boot_attachment_build(const boot_attachment_base_t *base,
-		const boot_attachment_fwtb_t *fwtb,
 		const boot_attachment_fwmem_t *fwmem,
 		void *buffer, size_t capacity, size_t *out_size) {
 	if(!buffer || !out_size || !base_valid(base))
 		return -EINVAL;
-	if(fwtb && !fwtb_valid(fwtb, base->page_size))
-		return -EINVAL;
 	if(fwmem && !fwmem_valid(fwmem))
 		return -EINVAL;
-	size_t count = 1 + (fwtb ? 1 : 0) + (fwmem ? 1 : 0);
+	size_t count = 1 + (fwmem ? 1 : 0);
 	size_t header_end = sizeof(
 		zero_experimental_construction_bootstrap_attachment_list_t)
 		+ count * sizeof(
@@ -86,13 +68,8 @@ int boot_attachment_build(const boot_attachment_base_t *base,
 	size_t base_offset = align8(header_end);
 	size_t base_length = sizeof(
 		zero_experimental_construction_bootstrap_base_payload_t);
-	size_t fwtb_offset = 0, fwmem_offset = 0;
+	size_t fwmem_offset = 0;
 	size_t total = base_offset + base_length;
-	if(fwtb) {
-		fwtb_offset = align8(total);
-		total = fwtb_offset + sizeof(
-			zero_experimental_construction_bootstrap_firmware_tables_payload_t);
-	}
 	if(fwmem) {
 		fwmem_offset = align8(total);
 		total = fwmem_offset + sizeof(
@@ -134,24 +111,6 @@ int boot_attachment_build(const boot_attachment_base_t *base,
 	base_payload->bundle_address = base->bundle_address;
 	base_payload->bundle_bytes = base->bundle_bytes;
 
-	if(fwtb) {
-		entries[entry].key
-			= ZERO_EXPERIMENTAL_CONSTRUCTION_BOOTSTRAP_ATTACHMENT_FWTB;
-		entries[entry].offset = (uint32_t)fwtb_offset;
-		entries[entry].length = (uint32_t)sizeof(
-			zero_experimental_construction_bootstrap_firmware_tables_payload_t);
-		entry++;
-		zero_experimental_construction_bootstrap_firmware_tables_payload_t *payload
-			= (void *)(bytes + fwtb_offset);
-		payload->header.version = 1;
-		payload->header.size = (uint16_t)sizeof(*payload);
-		payload->header.flags = fwtb->flags;
-		payload->address = fwtb->address;
-		payload->bytes = fwtb->bytes;
-		payload->generation = fwtb->generation;
-		payload->table_count = fwtb->table_count;
-		payload->flags = fwtb->flags;
-	}
 	if(fwmem) {
 		entries[entry].key
 			= ZERO_EXPERIMENTAL_CONSTRUCTION_BOOTSTRAP_ATTACHMENT_FWMW;

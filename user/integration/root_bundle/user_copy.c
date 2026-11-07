@@ -24,7 +24,7 @@ static __attribute__((noreturn)) void finish(unsigned long status) {
 void user_copy_main(const void *b,
                     unsigned long size) {
     zero_experimental_construction_bootstrap_facts_t facts;
-    if (zero_experimental_construction_bootstrap_open(b, size, &facts, NULL) != 0)
+    if (zero_experimental_construction_bootstrap_open(b, size, &facts) != 0)
         finish(96);
     long catalog = invoke(ZERO_EXPERIMENTAL_DEVICE_SYSCALL_CATALOG_OPEN, 0, 0, 0, 0, 0);
     if (catalog < 0) finish(268);

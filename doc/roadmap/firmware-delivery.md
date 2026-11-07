@@ -229,7 +229,7 @@ T-FW-5 删除 snapshot 路径
 - `FIRMWARE_WINDOW` 对象 type 29；Kernel 在 production root 启动时从 ledger 建立
   window、以 non-delegatable capability 安装，并把 handle/region_count 经 `FWMW`
   attachment 交付；
-- construction ABI epoch 3；`FWMW` payload 40 bytes，旧 FWTB snapshot 保持过渡；
+- construction ABI epoch 4；`FWMW` payload 40 bytes，FWTB 已删除；
 - host 测试覆盖 FWMEM 编码、CRC、space 不足和 root 侧解析校验。
 
 `T-FW-4a`（root window 消费）已落地：
@@ -256,11 +256,11 @@ T-FW-5 删除 snapshot 路径
 - 删除 `include/kernel/acpi_snapshot.h`、`src/arch/x86_64/acpi/snapshot.c`、
   `acpi_snapshot_from_tables` 及其 host suite；
 - `production_init` 不再创建 2 MiB snapshot object、不建立 FWTB mapping；
-- FWTB attachment 仅作为 `ABSENT` 的 epoch 3 兼容 key 保留，没有生产者；
+- FWTB key/payload 在 T-FW-5b 中已连同 `out_fwtb` 参数删除，construction ABI 为 epoch 4；
 - QEMU root-bootstrap 与 ones uACPI smoke 在无 snapshot 下通过。
 
-剩余 T-FW-5b：删除 FWTB key/payload 本身。它会改变 construction epoch 3 的
-公共 attachment 集合，需要单独确认后再做；当前不把它伪装成已完成。
+`T-FW-5b` 已完成：FWTB key/payload 和 `bootstrap_open` 的 `out_fwtb` 参数已删除，
+construction ABI 递增到 epoch 4；所有 root 消费者和 host 测试同步迁移。
 
 ## 暴露边界与可移植性
 

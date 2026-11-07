@@ -178,7 +178,7 @@ static void run(const zero_experimental_construction_bootstrap_facts_t *facts, u
 }
 void endpoint_wake_main(const void *b, unsigned long size) {
     zero_experimental_construction_bootstrap_facts_t facts;
-    if (zero_experimental_construction_bootstrap_open(b, size, &facts, NULL) != 0)
+    if (zero_experimental_construction_bootstrap_open(b, size, &facts) != 0)
         finish(96);
     /* 每个worker使用独立栈；EXITED快照不作为可以复用旧栈的证明。 */
     run(&facts, WAKE_RECEIVE);

@@ -18,9 +18,8 @@
 - root 组成已登记（`device-authority.md`“Root 组成”，PROPOSED）：firmware discovery（uACPI）与
   device_manager 都在 root 内，root 自己 publish；独立 firmware_service 延后。
 - S2/P3b 实现基线保留在 `doc/roadmap/device-publication.md`。Kernel 的 ACPI snapshot
-  builder、2 MiB snapshot object 和 FWTB 生产路径已删除（T-FW-5a）；FWTB 只保留
-  `ABSENT` 兼容 key。production root 的实际输入是 `FIRMWARE_WINDOW` + `FWMW`
-  （construction epoch 3）；ones root 已完成 T-FW-4a/T-FW-4b，uACPI
+  builder、2 MiB snapshot object 和 FWTB key/payload 已删除（T-FW-5a/T-FW-5b）；
+  production root 的实际输入是 `FIRMWARE_WINDOW` + `FWMW`（construction epoch 4）；ones root 已完成 T-FW-4a/T-FW-4b，uACPI
   `initialize/namespace_load` 在 QEMU 返回 0 并找到 `\_SB`。PUBLISH syscall 与公共
   header 仍待实现/确认。
 - `DSN-001` 执行许可与不可变性：设计见 `doc/roadmap/dsn-001-execution-permit.md`；

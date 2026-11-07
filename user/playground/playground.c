@@ -47,7 +47,7 @@ void playground_main(
 	report(banner, sizeof(banner) - 1);
 
 	zero_experimental_construction_bootstrap_facts_t facts;
-	if(zero_experimental_construction_bootstrap_open(block, size, &facts, NULL)
+	if(zero_experimental_construction_bootstrap_open(block, size, &facts)
 			!= 0 || facts.page_size != ZERO_PAGE_SIZE
 			|| facts.user_vaddr_min != ZERO_USER_VADDR_MIN
 			|| facts.user_vaddr_max != ZERO_USER_VADDR_MAX)

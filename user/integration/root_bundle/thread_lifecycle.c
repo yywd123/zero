@@ -162,7 +162,7 @@ static void cross_process_thread_control(unsigned long domain) {
 void thread_lifecycle_main(const void *b,
                            unsigned long size) {
     zero_experimental_construction_bootstrap_facts_t facts;
-    if (zero_experimental_construction_bootstrap_open(b, size, &facts, NULL) != 0)
+    if (zero_experimental_construction_bootstrap_open(b, size, &facts) != 0)
         finish(96);
     /* 此地址不在fixture的用户映射中；只检查descriptor输入拒绝，不充当copyout fixup probe。 */
     long pointer_error = -SYSCALL_EFAULT;

@@ -6,7 +6,7 @@
 #include <zero/abi.h>
 #include <zero/experimental/memory_object.h>
 
-#define ZERO_EXPERIMENTAL_CONSTRUCTION_ABI_EPOCH 3U
+#define ZERO_EXPERIMENTAL_CONSTRUCTION_ABI_EPOCH 4U
 
 #define ZERO_EXPERIMENTAL_CONSTRUCTION_SYSCALL_PROCESS_CREATE \
 	UINT64_C(0x7f000200)
@@ -181,20 +181,17 @@ typedef struct zero_experimental_construction_resource_domain_create_descriptor 
 	136U
 
 /*
- * Construction ABI epoch 3：bootstrap attachment_list。
+ * Construction ABI epoch 4：bootstrap attachment_list。
  *
- * epoch 3 在 epoch 2 的 attachment_list 上新增 FWMEM（firmware window
- * capability）。旧 FWTB snapshot attachment 在 cutover 期间仍可存在；
- * root 必须按 key 查询，不假设 entry 数量或顺序。
+ * epoch 4 删除 FWTB snapshot attachment；root 的固件输入是 FWMW
+ * （firmware window capability）。root 必须按 key 查询，不假设 entry
+ * 数量或顺序。
  */
 #define ZERO_EXPERIMENTAL_CONSTRUCTION_BOOTSTRAP_MAGIC UINT32_C(0x5a414c54) /* 'ZALT' */
 #define ZERO_EXPERIMENTAL_CONSTRUCTION_BOOTSTRAP_VERSION 1U
 #define ZERO_EXPERIMENTAL_CONSTRUCTION_BOOTSTRAP_MAX_ENTRIES 8U
 #define ZERO_EXPERIMENTAL_CONSTRUCTION_BOOTSTRAP_MAX_BYTES 4096U
-#define ZERO_EXPERIMENTAL_CONSTRUCTION_BOOTSTRAP_MAX_FIRMWARE_TABLE_BYTES \
-	(1024U * 1024U)
 #define ZERO_EXPERIMENTAL_CONSTRUCTION_BOOTSTRAP_ATTACHMENT_BASE UINT32_C(0x45534142) /* 'BASE' */
-#define ZERO_EXPERIMENTAL_CONSTRUCTION_BOOTSTRAP_ATTACHMENT_FWTB UINT32_C(0x42545746) /* 'FWTB' */
 #define ZERO_EXPERIMENTAL_CONSTRUCTION_BOOTSTRAP_ATTACHMENT_FWMW UINT32_C(0x574d5746) /* 'FWMW' */
 #define ZERO_EXPERIMENTAL_CONSTRUCTION_BOOTSTRAP_FLAG_ABSENT (UINT32_C(1) << 0)
 
@@ -239,16 +236,6 @@ typedef struct zero_experimental_construction_bootstrap_base_payload {
 	uint64_t bundle_bytes;
 	uint64_t reserved[2];
 } zero_experimental_construction_bootstrap_base_payload_t;
-
-typedef struct zero_experimental_construction_bootstrap_firmware_tables_payload {
-	zero_experimental_construction_bootstrap_attachment_payload_t header;
-	uint64_t address;
-	uint64_t bytes;
-	uint64_t generation;
-	uint32_t table_count;
-	uint32_t flags;
-	uint64_t reserved[2];
-} zero_experimental_construction_bootstrap_firmware_tables_payload_t;
 
 typedef struct zero_experimental_construction_bootstrap_firmware_window_payload {
 	zero_experimental_construction_bootstrap_attachment_payload_t header;
@@ -412,21 +399,6 @@ static inline int zero_experimental_construction_bootstrap_validate(
 				|| base->bundle_bytes
 					> base->user_vaddr_max - base->bundle_address))
 		return -1;
-	const zero_experimental_construction_bootstrap_firmware_tables_payload_t *fwtb
-		= NULL;
-	for(uint16_t i = 0; i < list->entry_count; i++) {
-		if(entries[i].key != ZERO_EXPERIMENTAL_CONSTRUCTION_BOOTSTRAP_ATTACHMENT_FWTB)
-			continue;
-		if(fwtb) return -1;
-		fwtb = (const zero_experimental_construction_bootstrap_firmware_tables_payload_t *)
-			(bytes + entries[i].offset);
-		if(entries[i].length < sizeof(*fwtb) || fwtb->header.size < sizeof(*fwtb))
-			return -1;
-	}
-	if(fwtb && !(fwtb->flags & ZERO_EXPERIMENTAL_CONSTRUCTION_BOOTSTRAP_FLAG_ABSENT)
-			&& (!fwtb->address || !fwtb->bytes
-				|| (fwtb->address & (base->page_size - 1))))
-		return -1;
 	const zero_experimental_construction_bootstrap_firmware_window_payload_t *fw
 		= NULL;
 	for(uint16_t i = 0; i < list->entry_count; i++) {
@@ -447,9 +419,7 @@ static inline int zero_experimental_construction_bootstrap_validate(
 
 static inline int zero_experimental_construction_bootstrap_open(
 		const void *buffer, size_t size,
-		zero_experimental_construction_bootstrap_facts_t *out_facts,
-		const zero_experimental_construction_bootstrap_firmware_tables_payload_t
-			**out_fwtb) {
+		zero_experimental_construction_bootstrap_facts_t *out_facts) {
 	if(!out_facts
 			|| zero_experimental_construction_bootstrap_validate(buffer, size) != 0)
 		return -1;
@@ -470,12 +440,6 @@ static inline int zero_experimental_construction_bootstrap_open(
 		.bundle_address = base->bundle_address,
 		.bundle_bytes = base->bundle_bytes,
 	};
-	if(out_fwtb)
-		*out_fwtb
-			= (const zero_experimental_construction_bootstrap_firmware_tables_payload_t *)
-				zero_experimental_construction_bootstrap_find(buffer,
-					ZERO_EXPERIMENTAL_CONSTRUCTION_BOOTSTRAP_ATTACHMENT_FWTB,
-					NULL);
 	return 0;
 }
 
@@ -524,6 +488,4 @@ static_assert(offsetof(zero_experimental_construction_bootstrap_base_payload_t,
 	process_self) == 8);
 static_assert(offsetof(zero_experimental_construction_bootstrap_base_payload_t,
 	bundle_address) == 80);
-static_assert(sizeof(
-	zero_experimental_construction_bootstrap_firmware_tables_payload_t) == 56);
 static_assert(sizeof(zero_experimental_construction_bootstrap_facts_t) == 88);

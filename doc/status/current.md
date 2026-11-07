@@ -691,7 +691,7 @@
   分配数据页和 4 KiB metadata chunk；`MEMORY_OBJECT_MAX_PAGES` 只是 host fixture 容量。
   完整且对齐的 2 MiB extent 已映射为 PMD leaf，其余（小对象、碎片、partial range）回退 4K。
 - Kernel 不再生成 ACPI snapshot：`acpi_snapshot` builder、2 MiB snapshot 对象和
-  FWTB 生产路径已删除。`FWTB` attachment 只保留为 `ABSENT` 的 epoch 3 兼容 key；
+  FWTB key/payload/生产路径已删除；construction ABI 为 epoch 4。
   root 的实际输入是 firmware ledger 建立的 `FIRMWARE_WINDOW`（type 29），以
   non-delegatable capability 安装，并经 `FWMW` 交付 handle/region_count/RSDP physical。
   window `DESCRIBE/MAP/UNMAP` syscall 已实现。ones root 已在 guest 中完成

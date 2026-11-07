@@ -27,7 +27,7 @@ static __attribute__((noreturn)) void finish(unsigned long status) {
 void futex_abi_main(const void *b,
                     unsigned long size) {
     zero_experimental_construction_bootstrap_facts_t facts;
-    if (zero_experimental_construction_bootstrap_open(b, size, &facts, NULL) != 0)
+    if (zero_experimental_construction_bootstrap_open(b, size, &facts) != 0)
         finish(96);
     entered = 1;
     volatile uint32_t word = 7;

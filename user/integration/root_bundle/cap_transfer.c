@@ -65,7 +65,7 @@ static __attribute__((noreturn)) void finish(unsigned long status) {
 void cap_transfer_main(const void *b,
                        unsigned long size) {
     zero_experimental_construction_bootstrap_facts_t facts;
-    if (zero_experimental_construction_bootstrap_open(b, size, &facts, NULL) != 0)
+    if (zero_experimental_construction_bootstrap_open(b, size, &facts) != 0)
         finish(96);
     const unsigned long reduced = CAP_RIGHT_MEMORY_MAP | CAP_RIGHT_DUPLICATE | CAP_RIGHT_CLOSE;
     source = invoke(SYSCALL_MEMORY_CREATE, ZERO_PAGE_SIZE,

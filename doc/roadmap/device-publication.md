@@ -74,7 +74,7 @@ struct zero_bootstrap_attachment_list {
 };                         // 24 bytes
 
 struct zero_bootstrap_attachment {
-    uint8_t  key[4];       // 4CC，例如 'BASE'、'FWTB'
+    uint8_t  key[4];       // 4CC，例如 'BASE'、'FWMW'
     uint8_t  flags;
     uint8_t  reserved0;
     uint16_t reserved1;
@@ -102,7 +102,6 @@ struct zero_bootstrap_payload {
 | key | payload | 说明 |
 |---|---|---|
 | `BASE` | 旧固定块的事实：process/thread/domain、boot timestamp、generation、page size、vaddr 边界、audit cookie、bundle address/bytes | 每个 list 恰好一条 |
-| `FWTB` | `{address, bytes, generation, table_count, flags}` | firmware table snapshot；可 `ABSENT` |
 | `FWMW` | `{handle, region_count, flags, rsdp_physical}` | firmware window capability + RSDP 物理查找键；handle 仅在 root capability namespace 有效；可 `ABSENT` |
 | `TIME` 等 | 后续按真实消费者增加 | 现在不预留空项 |
 
@@ -143,7 +142,7 @@ resource 在认领时才授予，才适合 memory object cap + 受限 map。快�
 发布设备，也不得回退到 raw physical 或 Kernel AML。是否在 `production_init_launch` 里直接拒绝
 root 属于未裁决项。
 
-#### FWTB 指向的快照映射窗口与连续前提
+#### FWTB 指向的快照映射窗口与连续前提（SUPERSEDED）
 
 `FWTB` 是 attachment_list 里的一个 key，不是第二份表。它的 payload 携带 `address/bytes`；
 Kernel 当前把该 `address` 指向的快照映射放在 root 的 `[0x20000000, 0x20200000)`，大小 2 MiB，
@@ -166,8 +165,8 @@ ones root 等全部消费者，删除旧固定布局。维护者已于 2026-10-2
 前者需要 EFI 侧解析完整表闭包，后者把启动前提变成运行期服务，二者都比预映射多一层状态。
 
 实现状态（2026-11-07，T-FW-5a）：attachment_list 类型、CRC32、builder 与 host 单测仍在；
-Kernel 已删除 ACPI snapshot builder、2 MiB snapshot object 和 FWTB 生产路径，FWTB
-只保留为 `ABSENT` 的 epoch 3 兼容 key。root 的实际输入是 firmware ledger 建立的
+Kernel 已删除 ACPI snapshot builder、2 MiB snapshot object 和 FWTB key/payload，
+construction ABI 为 epoch 4。root 的实际输入是 firmware ledger 建立的
 `FIRMWARE_WINDOW` 对象，以 non-delegatable capability 安装，并经 `FWMW` 交付
 handle/RSDP physical；window 的 `MAP/DESCRIBE/UNMAP` syscall 已实现。ones root 已在
 guest 中完成 T-FW-4a/T-FW-4b，uACPI `initialize/namespace_load` 返回 0 并找到
