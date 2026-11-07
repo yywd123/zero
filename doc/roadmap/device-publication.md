@@ -100,7 +100,7 @@ struct zero_bootstrap_payload {
 |---|---|---|
 | `BASE` | 旧固定块的事实：process/thread/domain、boot timestamp、generation、page size、vaddr 边界、audit cookie、bundle address/bytes | 每个 list 恰好一条 |
 | `FWTB` | `{address, bytes, generation, table_count, flags}` | firmware table snapshot；可 `ABSENT` |
-| `FWMW` | `{handle, region_count, flags}` | firmware window capability；handle 仅在 root capability namespace 有效；可 `ABSENT` |
+| `FWMW` | `{handle, region_count, flags, rsdp_physical}` | firmware window capability + RSDP 物理查找键；handle 仅在 root capability namespace 有效；可 `ABSENT` |
 | `TIME` 等 | 后续按真实消费者增加 | 现在不预留空项 |
 
 - 查询用 key 线性扫描（最多 8 条），不需要 hash 或固定序号。固定序号的问题不是性能，而是
@@ -167,7 +167,8 @@ ones root 等全部消费者，删除旧固定布局。维护者已于 2026-10-2
 memory object，封存 NO_WRITE 后预映射到 root 保留 VA `0x20000000`，root 打开 bootstrap
 时校验 FWTB 地址与快照 magic。同时 Kernel 从 firmware ledger 建立
 `FIRMWARE_WINDOW` 对象、以 non-delegatable capability 安装到 root，并把 handle 经
-`FWMW` 交付；window 的 `MAP/DESCRIBE/UNMAP` syscall 已实现，root 消费留到 T-FW-4。
+`FWMW` 交付；window 的 `MAP/DESCRIBE/UNMAP` syscall 已实现。ones root 已在 guest
+中用 FWMW 的 RSDP 物理键映射并校验 RSDP（T-FW-4a）；uACPI OSL 尚未接入。
 快照建立失败只写 `FWTB ABSENT`，不阻塞 root 启动。`user/init`、`user/playground` 与 19 个
 `user/integration/root_bundle/*` 消费者已同步迁移，construction ABI epoch 为 3；
 设备发布 syscall 仍未接线。

@@ -255,7 +255,9 @@ typedef struct zero_experimental_construction_bootstrap_firmware_window_payload 
 	uint64_t handle;
 	uint32_t region_count;
 	uint32_t flags;
-	uint64_t reserved[2];
+	/* RSDP 的物理地址；只作为 window 内的查找键，不是可映射 authority。 */
+	uint64_t rsdp_physical;
+	uint64_t reserved;
 } zero_experimental_construction_bootstrap_firmware_window_payload_t;
 
 typedef struct zero_experimental_construction_bootstrap_facts {

@@ -693,8 +693,9 @@
 - ACPI 表闭包已由 Kernel 建为 2 MiB sealed memory object，预映射到 root `0x20000000`；
   `FWTB` attachment 携带地址/长度/代次/表数，root 打开 bootstrap 时校验快照 magic。
   同时 Kernel 从 firmware ledger 建立 `FIRMWARE_WINDOW`（type 29），以 non-delegatable
-  capability 安装到 root，并通过 `FWMW` attachment 交付 handle/region_count；window
-  `DESCRIBE/MAP/UNMAP` syscall 已实现，root 消费仍待 T-FW-4。
+  capability 安装到 root，并通过 `FWMW` attachment 交付 handle/region_count/RSDP physical；
+  window `DESCRIBE/MAP/UNMAP` syscall 已实现。ones root 已在 guest 中用 FWMW 的 RSDP
+  键映射并校验 RSDP（T-FW-4a）；uACPI OSL 仍未接入。
   快照失败时 FWTB 为 `ABSENT`，root 仍启动但不具备设备发布输入。
 - TLB shootdown仍逐页、逐target同步；`paging_lock`使用保存并关闭本地中断的`irq_spinlock_t`，尚未进入ranked lockdep。
 - `address_space_t`仍暴露PGD；resident mask、per-AS generation、range batching、PCID、CPU hotplug和动态kernel顶层传播尚未实现。

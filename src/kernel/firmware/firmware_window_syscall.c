@@ -77,5 +77,6 @@ int64_t firmware_window_unmap_syscall(process_t *process,
 	if(ret == 0) ret = firmware_window_unmap(window, &process->address_space,
 		(uintptr_t)vaddr, length);
 	kobject_put(base);
+	if(ret == 0) kobject_reap(FIRMWARE_WINDOW_MAPPING_POOL_CAPACITY);
 	return ret;
 }

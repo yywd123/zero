@@ -36,6 +36,13 @@ void firmware_memory_reset(void);
  */
 int firmware_memory_capture(const boot_memory_entry_t *entry);
 
+/*
+ * 把已由 ACPI 读取器验证的 RSDP 所在页纳入 ledger。它可能落在已有的
+ * ACPI reclaim/NVS 区域内（no-op），也可能由 boot firmware 单独保留。
+ * 只接受 4 KiB 对齐地址；成功后 ledger 仍保持 complete。
+ */
+int firmware_memory_include_rsdp(uintptr_t physical);
+
 size_t firmware_memory_region_count(void);
 const firmware_memory_region_t *firmware_memory_region_at(size_t index);
 bool firmware_memory_ledger_complete(void);

@@ -69,6 +69,20 @@ bool firmware_memory_test(void) {
 	TEST_CHECK(firmware_memory_capture(&empty) == -EINVAL);
 	TEST_CHECK(!firmware_memory_ledger_complete());
 
+	/* RSDP 页：已在区域内是 no-op，区域外新增一页，重复也 no-op。 */
+	firmware_memory_reset();
+	TEST_CHECK(firmware_memory_capture(&reclaim) == 0);
+	TEST_CHECK(firmware_memory_include_rsdp(0x2000) == 0);
+	TEST_CHECK(firmware_memory_region_count() == 1);
+	TEST_CHECK(firmware_memory_include_rsdp(0x4000) == 0);
+	TEST_CHECK(firmware_memory_region_count() == 2);
+	TEST_CHECK(firmware_memory_region_at(1)->physical_start == 0x4000
+		&& firmware_memory_region_at(1)->page_count == 1);
+	TEST_CHECK(firmware_memory_include_rsdp(0x4000) == 0);
+	TEST_CHECK(firmware_memory_region_count() == 2);
+	TEST_CHECK(firmware_memory_include_rsdp(0x3001) == -EINVAL);
+	TEST_CHECK(firmware_memory_ledger_complete());
+
 	firmware_memory_reset();
 	return true;
 }

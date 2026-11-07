@@ -47,9 +47,10 @@ entry_count<=8、crc32），entry 16 bytes（4CC key、offset、length），payl
 `BASE` payload 112 bytes：process self 8、thread self 16、root domain 24、boot timestamp 32、
 boot generation 40、page size 48、vaddr min/max 56/64、audit 72、bundle address 80、bundle bytes 88。
 `FWTB` payload 56 bytes：address 8、bytes 16、generation 24、table count 32、flags 36。
-`FWMW` payload 40 bytes：handle 8、region count 16、flags 20、reserved 24..40；它交付
-`FIRMWARE_WINDOW` capability 的 handle，不交付物理地址或 EFI 类型。`handle` 只在该 root
-process 的 capability namespace 内有效。
+`FWMW` payload 40 bytes：handle 8、region count 16、flags 20、RSDP physical 24、
+reserved 32；它交付 `FIRMWARE_WINDOW` capability 的 handle 和 RSDP 物理地址，不交付
+EFI 类型或其它 physical authority。`handle` 只在该 root process 的 capability namespace
+内有效；RSDP physical 只作为 window region 内的查找键。
 `address` 是 Kernel 预映射的选择，由 payload 交付，不是固定 ABI；root 必须使用该字段，
 不得硬编码 VA。当前实现保留的具体窗口和连续前提由 `doc/roadmap/device-publication.md`
 的“FWTB 指向的快照映射窗口与连续前提”维护。

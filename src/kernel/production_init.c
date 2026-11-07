@@ -192,6 +192,9 @@ static int production_init_launch(root_bundle_launch_source_t *input, const char
 			printk("acpi: FWTB ABSENT\n");
 		}
 	}
+	uint64_t rsdp_physical = acpi_rsdp_physical();
+	if(rsdp_physical && firmware_memory_include_rsdp(rsdp_physical) != 0)
+		printk("firmware: RSDP page not admitted to ledger\n");
 	firmware_window_t *fw_window = NULL;
 	cap_handle_t fwmem_handle = CAP_HANDLE_INVALID;
 	uint32_t fwmem_regions = 0;
@@ -267,6 +270,7 @@ static int production_init_launch(root_bundle_launch_source_t *input, const char
 		.handle = fwmem_handle,
 		.region_count = fwmem_regions,
 		.flags = 0,
+		.rsdp_physical = rsdp_physical,
 	};
 	size_t bootstrap_bytes = 0;
 	stage = "bootstrap-list";

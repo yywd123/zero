@@ -84,6 +84,41 @@ int firmware_memory_capture(const boot_memory_entry_t *entry) {
 	return 0;
 }
 
+int firmware_memory_include_rsdp(uintptr_t physical) {
+	if(!g_complete || physical == 0 || (physical & MEM_4KMASK))
+		return -EINVAL;
+	uintptr_t end = physical + MEM_4K;
+	if(end < physical) {
+		g_complete = false;
+		return -EOVERFLOW;
+	}
+	for(size_t i = 0; i < g_region_count; i++) {
+		uintptr_t start = g_regions[i].physical_start;
+		if(g_regions[i].page_count > (UINTPTR_MAX >> MEM_4KSHIFT)) {
+			g_complete = false;
+			return -EOVERFLOW;
+		}
+		uintptr_t bytes = (uintptr_t)g_regions[i].page_count << MEM_4KSHIFT;
+		uintptr_t region_end = start + bytes;
+		if(physical >= start && end <= region_end)
+			return 0;
+		if(!(end <= start || physical >= region_end)) {
+			g_complete = false;
+			return -EINVAL;
+		}
+	}
+	if(g_region_count >= FIRMWARE_MEMORY_REGION_CAPACITY) {
+		g_complete = false;
+		return -ENOSPC;
+	}
+	g_regions[g_region_count++] = (firmware_memory_region_t) {
+		.physical_start = physical,
+		.page_count = 1,
+		.firmware_class = BOOT_MEMORY_FIRMWARE_ACPI_RECLAIM,
+	};
+	return 0;
+}
+
 size_t firmware_memory_region_count(void) {
 	return g_region_count;
 }

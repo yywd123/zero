@@ -36,6 +36,7 @@ typedef struct boot_attachment_fwmem {
 	uint64_t handle;
 	uint32_t region_count;
 	uint32_t flags;
+	uint64_t rsdp_physical;
 } boot_attachment_fwmem_t;
 
 /*

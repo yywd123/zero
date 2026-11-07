@@ -42,7 +42,7 @@ static bool fwtb_valid(const boot_attachment_fwtb_t *fwtb,
 static bool fwmem_valid(const boot_attachment_fwmem_t *fwmem) {
 	if(fwmem->flags & ZERO_EXPERIMENTAL_CONSTRUCTION_BOOTSTRAP_FLAG_ABSENT)
 		return fwmem->handle == 0 && fwmem->region_count == 0;
-	return fwmem->handle && fwmem->region_count;
+	return fwmem->handle && fwmem->region_count && fwmem->rsdp_physical;
 }
 
 size_t boot_attachment_size(bool with_fwtb, bool with_fwmem) {
@@ -166,6 +166,7 @@ int boot_attachment_build(const boot_attachment_base_t *base,
 		payload->handle = fwmem->handle;
 		payload->region_count = fwmem->region_count;
 		payload->flags = fwmem->flags;
+		payload->rsdp_physical = fwmem->rsdp_physical;
 	}
 
 	list->crc32 = zero_experimental_construction_bootstrap_crc(buffer, total);

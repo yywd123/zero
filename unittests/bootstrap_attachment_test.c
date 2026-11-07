@@ -88,6 +88,7 @@ bool bootstrap_attachment_test(void) {
 	boot_attachment_fwmem_t fwmem_in = {
 		.handle = 0x1234,
 		.region_count = 2,
+		.rsdp_physical = 0x7fea0000,
 	};
 	TEST_CHECK(boot_attachment_build(&base, &fwtb_in, &fwmem_in, buffer,
 		sizeof(buffer), &size) == 0);
@@ -99,6 +100,7 @@ bool bootstrap_attachment_test(void) {
 			ZERO_EXPERIMENTAL_CONSTRUCTION_BOOTSTRAP_ATTACHMENT_FWMW, NULL);
 	TEST_CHECK(fwmem && fwmem->handle == fwmem_in.handle
 		&& fwmem->region_count == fwmem_in.region_count
+		&& fwmem->rsdp_physical == fwmem_in.rsdp_physical
 		&& !(fwmem->flags
 			& ZERO_EXPERIMENTAL_CONSTRUCTION_BOOTSTRAP_FLAG_ABSENT));
 	TEST_CHECK(boot_attachment_build(&base, &fwtb_in, &fwmem_in, buffer,

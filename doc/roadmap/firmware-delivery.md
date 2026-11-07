@@ -232,8 +232,16 @@ T-FW-5 删除 snapshot 路径
 - construction ABI epoch 3；`FWMW` payload 40 bytes，旧 FWTB snapshot 保持过渡；
 - host 测试覆盖 FWMEM 编码、CRC、space 不足和 root 侧解析校验。
 
-尚未实现：root 侧消费 window（T-FW-4）和删除 snapshot 路径（T-FW-5）。
-当前 snapshot 仍是运行基线。
+`T-FW-4a`（root window 消费）已落地：
+
+- ones root 从 FWMW 取 window handle/region count/RSDP physical；
+- 只对包含 RSDP 的 window region 做 4 KiB RO 映射，校验 RSDP v1 signature/checksum，
+  再 unmap；不读取 FWTB 目录，也不使用 snapshot offset；
+- QEMU TCG SMP1 联合 smoke 通过，root 以 `thread-exit` 结束；
+- 这证明 guest 消费了真实 window，不证明 uACPI namespace 已加载。
+
+尚未实现：uACPI OSL 接线（T-FW-4b）和删除 snapshot 路径（T-FW-5）。
+当前 snapshot 仍是 Kernel 生成 FWTB 的过渡路径，但 ones root 已不再依赖它。
 
 ## 暴露边界与可移植性
 

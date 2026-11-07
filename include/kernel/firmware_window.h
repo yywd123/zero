@@ -19,6 +19,7 @@
  * 不释放页，也不允许写/执行映射。
  */
 
+#define FIRMWARE_WINDOW_MAPPING_POOL_CAPACITY 8U
 #define FIRMWARE_WINDOW_MAX_REGIONS FIRMWARE_MEMORY_REGION_CAPACITY
 
 typedef struct firmware_window {

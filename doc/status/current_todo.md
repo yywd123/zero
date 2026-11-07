@@ -26,7 +26,8 @@
   header 仍待实现/确认。attachment_list 的类型、CRC32、builder（`include/kernel/boot_attachment.h`、
   `src/kernel/boot_attachment.c`）与 host 单测已完成；`production_init`、`user/init`、`user/playground`
   与 19 个 integration root 消费者已迁移到 epoch 3，FWTB 预映射已接入，FWMW 已交付
-  non-delegatable `FIRMWARE_WINDOW` capability；root 侧 window 消费仍待 T-FW-4。
+  non-delegatable `FIRMWARE_WINDOW` capability；ones root 已完成 T-FW-4a 的 RSDP
+  window 消费，uACPI OSL 接线仍待 T-FW-4b。
 - `DSN-001` 执行许可与不可变性：设计见 `doc/roadmap/dsn-001-execution-permit.md`；
   等维护者裁决，不激活实现。
 - 下一个 gate：P3a 已用 COM2 与 host 单测验证；P2a 的 protect 由 guest isolation lane 验证

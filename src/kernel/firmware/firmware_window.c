@@ -8,7 +8,6 @@
 #include <utils/memutils.h>
 
 #define FIRMWARE_WINDOW_POOL_CAPACITY 4U
-#define FIRMWARE_WINDOW_MAPPING_POOL_CAPACITY 8U
 
 static firmware_window_t window_pool[FIRMWARE_WINDOW_POOL_CAPACITY];
 static uint32_t window_pool_used[FIRMWARE_WINDOW_POOL_CAPACITY];
@@ -267,6 +266,8 @@ int firmware_window_unmap(firmware_window_t *window,
 	for(size_t i = 0; i < FIRMWARE_WINDOW_MAPPING_POOL_CAPACITY; i++) {
 		firmware_window_mapping_t *mapping = &mapping_pool[i];
 		if(!atomic_load(&mapping_pool_used[i], ATOMIC_ACQUIRE))
+			continue;
+		if(atomic_load(&mapping->object.strong_refs, ATOMIC_RELAXED) == 0)
 			continue;
 		if(mapping->window != window || mapping->address_space != address_space
 				|| mapping->vaddr != vaddr || mapping->length != length)
