@@ -45,10 +45,19 @@ static void window_pool_release(pci_window_t *window) {
 
 static int mapping_unmap_window(pci_window_t *window);
 
+static void pci_window_close_wake(void *context, int error) {
+	(void)error;
+	pci_window_t *window = context;
+	if(mapping_unmap_window(window) != 0)
+		panic("pci window: close-wake left a mapping");
+}
+
 static void pci_window_release(kobject_t *base) {
 	pci_window_t *window = container_of(base, pci_window_t, object);
 	if(mapping_unmap_window(window) != 0)
 		panic("pci window: close left a mapping");
+	(void)capability_dependency_try_detach(&window->close_dependency);
+	capability_authority_ref_release(&window->close_authority);
 	window_pool_release(window);
 }
 
@@ -273,6 +282,23 @@ static int mapping_unmap_window(pci_window_t *window) {
 		if(ret != 0 && ret != -EKEYREVOKED) return ret;
 	}
 	return 0;
+}
+
+int pci_window_bind_close(pci_window_t *window, capability_table_t *table,
+		cap_handle_t handle) {
+	if(!window || !table || handle == CAP_HANDLE_INVALID) return -EINVAL;
+	capability_dependency_init(&window->close_dependency);
+	int ret = capability_authority_ref_acquire(table, handle,
+		&window->close_authority);
+	if(ret == 0) ret = capability_dependency_attach(table, handle,
+		&window->close_authority, pci_window_close_wake, window,
+		&window->close_dependency);
+	/*
+	 * dependency 只在 cap node 存活期内使用 authority；cap node 自己持对象引用。
+	 * 不能把 authority ref 留在 window 里，否则 window 会持有自身引用而永不 release。
+	 */
+	capability_authority_ref_release(&window->close_authority);
+	return ret;
 }
 
 int pci_window_map(pci_window_t *window, address_space_t *address_space,

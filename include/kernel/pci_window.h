@@ -35,6 +35,8 @@ typedef struct pci_window {
 	kobject_t object;
 	uint32_t window_index;
 	size_t region_count;
+	capability_dependency_t close_dependency;
+	capability_authority_ref_t close_authority;
 	pci_window_region_t regions[PCI_WINDOW_MAX_REGIONS];
 } pci_window_t;
 
@@ -60,6 +62,8 @@ int pci_window_create(const pci_window_region_t *regions, size_t count,
  */
 int pci_window_create_from_mcfg(uint32_t index, pci_window_t **out_window);
 void pci_window_put(pci_window_t *window);
+int pci_window_bind_close(pci_window_t *window, capability_table_t *table,
+		cap_handle_t handle);
 int pci_window_map(pci_window_t *window, address_space_t *address_space,
 		uint64_t offset, uint64_t length, uintptr_t vaddr);
 int pci_window_unmap(pci_window_t *window, address_space_t *address_space,

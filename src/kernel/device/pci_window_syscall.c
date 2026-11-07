@@ -39,6 +39,8 @@ int64_t pci_window_open_syscall(process_t *process, cap_handle_t catalog_handle,
 	ret = capability_install(&process->capabilities, &window->object,
 		ZERO_EXPERIMENTAL_PCI_WINDOW_RIGHT_MASK, CAP_ENTRY_REVOCABLE,
 		&handle);
+	if(ret == 0) ret = pci_window_bind_close(window,
+		&process->capabilities, handle);
 	if(ret == 0) ret = copy_to_user((void *)user_handle, &handle,
 		sizeof(handle));
 	if(ret != 0 && handle != CAP_HANDLE_INVALID)
