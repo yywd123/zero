@@ -15,9 +15,9 @@
   Kernel 路径已落；首次发布、重复 `-EEXIST`、expected_generation update/ESTALE/
   evidence 变化的 `-ENOTSUP` 已有 host 覆盖。Kernel 静态 COM2 发布已删除；
   ones 已跑通 uACPI discovery -> PUBLISH -> claim -> 0x2f8（"G"）。production root
-  仍使用显式 bootstrap COM2 candidate；P2b T-WIN-2a 已提供 PCI_WINDOW
-  OPEN/DESCRIBE/MAP/UNMAP 4K，但 2 MiB 分块和 production root 的发现输入仍未收口，
-  P7 不激活。
+  仍使用显式 bootstrap COM2 candidate；P2b T-WIN-2a/2b 已提供 PCI_WINDOW
+  OPEN/DESCRIBE/MAP/UNMAP 4K/2M，但 authority 吊销和 production root 的发现输入
+  仍未收口，P7 不激活。
 - ones 已用公开 ABI 完成 COM2 动态链路：uACPI discovery -> PUBLISH -> catalog -> claim，
   INERT child 写 0x2f8 并由 QEMU COM2 捕获到字节；缺 `INSTALL_CAPABILITY`、错 resource key
   两个负例分别命中 201/202，stale generation 由 host 单测覆盖。证据归 ones `doc/progress.md`；
@@ -59,8 +59,8 @@
   `-ENOTSUP`。
 - P2b T-WIN-0/T-WIN-1/T-WIN-2a 已完成：内部 window 范围模型、公共
   PCI_WINDOW OPEN/DESCRIBE/MAP/UNMAP（4K、UC/RO/NX、close 拆 PTE）、catalog
-  authority 和 ones ECAM probe 已通过；T-WIN-2b 的 2 MiB 分块、authority
-  吊销联调和 alias/close 负例仍未实现。P2a 已完成。
+  authority 和 ones ECAM probe 已通过；T-WIN-2c 的 authority 吊销联调、
+  close-with-mapping 和 alias 负例仍未实现。P2a 已完成。
 - catalog 是否需要跨记录资源区间排他（当前不做）。
 
 ## 暂停 / 未激活候选

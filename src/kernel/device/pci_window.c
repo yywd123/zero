@@ -172,6 +172,7 @@ typedef struct pci_window_mapping {
 	uintptr_t vaddr;
 	size_t length;
 	bool mapped;
+	bool uses_2m;
 	bool operation_held;
 	uint8_t pool_slot;
 } pci_window_mapping_t;
@@ -228,9 +229,13 @@ static int mapping_unmap(pci_window_mapping_t *mapping) {
 	paging_reclaim_batch_t reclaim;
 	paging_reclaim_batch_init(&reclaim);
 	int ret = 0;
-	for(size_t offset = 0; offset < mapping->length; offset += MEM_4K) {
-		int page_ret = paging_unmap_unlocked(space->pgd,
-			mapping->vaddr + offset, &reclaim);
+	size_t step = mapping->uses_2m ? MEM_2M : MEM_4K;
+	for(size_t offset = 0; offset < mapping->length; offset += step) {
+		int page_ret = mapping->uses_2m
+			? paging_unmap_2m_unlocked(space->pgd, mapping->vaddr + offset,
+				&reclaim)
+			: paging_unmap_unlocked(space->pgd, mapping->vaddr + offset,
+				&reclaim);
 		if(page_ret != 0 && page_ret != -ENOENT && ret == 0) ret = page_ret;
 	}
 	if(ret == 0) {
@@ -239,7 +244,7 @@ static int mapping_unmap(pci_window_mapping_t *mapping) {
 	}
 	ranked_spinlock_release(&space->page_table_lock, flags);
 	if(ret == 0) {
-		for(size_t offset = 0; offset < mapping->length; offset += MEM_4K)
+		for(size_t offset = 0; offset < mapping->length; offset += step)
 			paging_flush_tlb(space->pgd, mapping->vaddr + offset);
 		if(mapping->operation_held) {
 			mapping->operation_held = false;
@@ -292,12 +297,20 @@ int pci_window_map(pci_window_t *window, address_space_t *address_space,
 		mapping_release_common, mapping_unmap_common);
 	uintptr_t physical = (uintptr_t)window->regions[0].physical_start
 		+ (uintptr_t)offset;
+	bool use_2m = !((offset | length | vaddr | physical) & (MEM_2M - 1))
+		&& length >= MEM_2M;
+	mapping->uses_2m = use_2m;
+	size_t step = use_2m ? MEM_2M : MEM_4K;
 	size_t mapped = 0;
-	for(; mapped < length; mapped += MEM_4K) {
+	for(; mapped < length; mapped += step) {
 		irq_flags_t flags = ranked_spinlock_acquire(
 			&address_space->page_table_lock);
-		ret = paging_map_user_physical_uc_nx_unlocked(address_space->pgd,
-			vaddr + mapped, physical + mapped, false);
+		ret = use_2m
+			? paging_map_2m_noreplace_unlocked(address_space->pgd,
+				vaddr + mapped, physical + mapped,
+				PAGE_US | PAGE_NX | PAGE_CD | PAGE_WT)
+			: paging_map_user_physical_uc_nx_unlocked(address_space->pgd,
+				vaddr + mapped, physical + mapped, false);
 		ranked_spinlock_release(&address_space->page_table_lock, flags);
 		if(ret != 0) break;
 	}
@@ -305,11 +318,14 @@ int pci_window_map(pci_window_t *window, address_space_t *address_space,
 		paging_reclaim_batch_t reclaim;
 		paging_reclaim_batch_init(&reclaim);
 		while(mapped != 0) {
-			mapped -= MEM_4K;
+			mapped -= step;
 			irq_flags_t flags = ranked_spinlock_acquire(
 				&address_space->page_table_lock);
-			int rollback = paging_unmap_unlocked(address_space->pgd,
-				vaddr + mapped, &reclaim);
+			int rollback = use_2m
+				? paging_unmap_2m_unlocked(address_space->pgd,
+					vaddr + mapped, &reclaim)
+				: paging_unmap_unlocked(address_space->pgd,
+					vaddr + mapped, &reclaim);
 			ranked_spinlock_release(&address_space->page_table_lock, flags);
 			if(rollback != 0 && rollback != -ENOENT)
 				panic("pci window: rollback failed");
@@ -326,7 +342,7 @@ int pci_window_map(pci_window_t *window, address_space_t *address_space,
 	mapping->mapped = true;
 	address_space_mapping_publish_locked(&mapping->common);
 	ranked_spinlock_release(&address_space->page_table_lock, flags);
-	for(size_t page = 0; page < length; page += MEM_4K)
+	for(size_t page = 0; page < length; page += step)
 		paging_flush_tlb(address_space->pgd, vaddr + page);
 	kobject_put(&mapping->object);
 	return 0;

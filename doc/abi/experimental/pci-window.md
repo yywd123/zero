@@ -26,8 +26,8 @@ capability 安装给请求打开它的 root；当前切片使用 `CAP_ENTRY_REVO
     RIGHT_UNMAP    = bit 2
     CAP_RIGHT_CLOSE = 公共 close 权限
 
-`MAP` 当前只走 4 KiB 页，固定 UC、只读、NX；2 MiB 分块仍待 T-WIN-2b。
-窗口 close 会拆除该窗口仍存在的映射。
+`MAP` 在 offset、length、vaddr 和 physical 都按 2 MiB 对齐时使用 2 MiB leaf；
+否则回退 4 KiB。映射固定 UC、只读、NX。窗口 close 会拆除该窗口仍存在的映射。
 
 ## 2. 系统调用
 
@@ -58,7 +58,8 @@ capability 安装给请求打开它的 root；当前切片使用 `CAP_ENTRY_REVO
 
 - 需要 `RIGHT_MAP`；
 - `offset/length/vaddr` 均按 4 KiB 对齐，范围必须完全落在该 allocation 内；
-- 把调用者提供的 VA 映射为 UC、只读、NX 的 4 KiB 页；
+- 把调用者提供的 VA 映射为 UC、只读、NX；对齐条件满足时使用 2 MiB leaf，
+  否则使用 4 KiB 页；
 - 不使用调用者提供的物理地址；physical 由 Kernel 的 MCFG allocation 计算；
 - 任一页失败时回滚已安装页并返回错误；不留下成功返回的部分映射；
 - 当前 mapping pool 上限为 8；同一窗口可建立多个不相交映射，但本 epoch

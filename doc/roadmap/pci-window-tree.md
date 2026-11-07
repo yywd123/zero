@@ -224,11 +224,23 @@ PCI_FUNCTION 的 publish、claim、VT-d requester 审计和 P7 退休不在本�
       MAP 4K -> read vendor != 0xffff -> UNMAP -> CLOSE；
       runner exit 0，`main_source=thread-exit`。
 
-### T-WIN-2b 2 MiB 分块、authority 吊销和负例（下一步）
+### T-WIN-2b 2 MiB 分块（完成）
 
-    目标：256 MiB 级 allocation 按 2 MiB 叶子/分块安装，避免一次装 64K PTE；
-    补齐部分失败回滚、catalog authority 吊销后 MAP、close-with-mapping 和
-    alias 负例。当前不得声称 R-WIN-3/R-WIN-4 已完成。
+    内容：
+      - offset/length/vaddr/physical 均 2 MiB 对齐时使用 PMD.PS；
+      - 256 MiB allocation 映射为 128 个 2 MiB leaf，而不是 64K 个 PTE；
+      - 任一块失败回滚已安装 2 MiB leaf；
+      - 不对齐范围回退 4 KiB。
+
+    证据：
+      ones production EFI/QEMU `pci-window-probe` 映射 2 MiB ECAM、
+      读取 vendor、UNMAP/CLOSE，runner exit 0。
+
+### T-WIN-2c authority 吊销、close-with-mapping 和 alias 负例（下一步）
+
+    目标：catalog authority 吊销后 window MAP 失败；close-with-mapping 的
+    独立证人；重复 VA/alias 负例；部分 2 MiB 安装失败的 guest/host 证据。
+    当前不得声称 R-WIN-4 已完成。
 
 ## 与全局索引的关系
 
