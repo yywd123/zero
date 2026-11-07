@@ -211,8 +211,18 @@ T-FW-5 删除 snapshot 路径
 - `firmware_window_validate_map` 校验 region、4 KiB 对齐、范围溢出和 user VA；
 - host suite `firmware window` 覆盖合法/越界/未对齐/空长度/closed 对象。
 
-尚未实现：PTE 安装、mapping 生命周期、用户可见 cap/rights、construction attachment
-和 root uACPI OSL。当前 snapshot 仍是运行基线。
+`T-FW-2b` 已落地：
+
+- `firmware_window_map/unmap` 安装/撤销 RO、NX、WB 的 4 KiB 用户 PTE；
+- 每个 mapping 持有 address-space active reference，并注册
+  `address_space_mapping_t`，随 address-space teardown 撤销；
+- window/mapping 使用内部静态池，不拥有或释放 firmware 页；
+- 集成用例 `firmware_window_map` 映射 ledger 第一个 region，验证 translate、
+  duplicate map、unmap，并检查 buddy 基线；
+- 该用例在临时并入 root-bootstrap lane 时执行 11 项、0 failure；当前 profile 已恢复。
+
+尚未实现：用户可见 cap/rights、construction attachment 和 root uACPI OSL。
+当前 snapshot 仍是运行基线。
 
 ## 暴露边界与可移植性
 

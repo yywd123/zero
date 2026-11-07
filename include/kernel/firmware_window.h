@@ -4,6 +4,7 @@
 #include <stddef.h>
 #include <stdint.h>
 
+#include <kernel/address_space.h>
 #include <kernel/kobject.h>
 #include <mm/firmware_memory.h>
 #include <utils/lock.h>
@@ -40,6 +41,16 @@ int firmware_window_create_from_ledger(firmware_window_t **out_window);
  */
 int firmware_window_validate_map(firmware_window_t *window, size_t region_index,
 		uint64_t offset, uint64_t length, uintptr_t vaddr);
+
+/*
+ * 安装只读、NX、WB 的用户 PTE。window 保留 region 的 firmware 页，不拥有/
+ * 释放它们；mapping 随 address_space teardown 或显式 unmap 撤销。
+ */
+int firmware_window_map(firmware_window_t *window, address_space_t *address_space,
+		size_t region_index, uint64_t offset, uint64_t length,
+		uintptr_t vaddr);
+int firmware_window_unmap(firmware_window_t *window,
+		address_space_t *address_space, uintptr_t vaddr, uint64_t length);
 
 size_t firmware_window_region_count(const firmware_window_t *window);
 const firmware_memory_region_t *firmware_window_region_at(

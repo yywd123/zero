@@ -6,6 +6,7 @@
 #include <kernel/capability.h>
 #include <kernel/process.h>
 #include <kernel/sched.h>
+#include <kernel/firmware_window.h>
 #include <kernel/memory_capability.h>
 #include <mm/memory_object.h>
 #include <mm/buddy.h>
@@ -372,6 +373,45 @@ static int64_t test_large_page_translate(void) {
 	return 0;
 }
 
+static int64_t test_firmware_window_map(void) {
+	uint64_t baseline = buddy_allocated_pages();
+	firmware_window_t *window = NULL;
+	if(firmware_window_create_from_ledger(&window) != 0)
+		panic("test: firmware window ledger unavailable");
+	if(firmware_window_region_count(window) == 0)
+		panic("test: firmware window has no regions");
+	const firmware_memory_region_t *region = firmware_window_region_at(window, 0);
+	process_t *process;
+	if(process_create(&process) != 0)
+		panic("test: firmware window process create failed");
+	const uintptr_t vaddr = 0x50000000ULL;
+	int ret = firmware_window_map(window, &process->address_space, 0, 0,
+		MEM_4K, vaddr);
+	if(ret != 0)
+		panic("test: firmware window map failed ret=%d", ret);
+	uintptr_t translated = 0;
+	if(paging_translate(process->address_space.pgd, vaddr, &translated) != 0
+			|| translated != region->physical_start)
+		panic("test: firmware window translation mismatch");
+	if(firmware_window_map(window, &process->address_space, 0, 0,
+			MEM_4K, vaddr) != -EEXIST)
+		panic("test: firmware window duplicate map accepted");
+	if(firmware_window_unmap(window, &process->address_space, vaddr,
+			MEM_4K) != 0
+			|| paging_translate(process->address_space.pgd, vaddr,
+				&translated) == 0)
+		panic("test: firmware window unmap failed");
+	if(kobject_begin_close(&window->object) != 0)
+		panic("test: firmware window close failed");
+	kobject_put(&window->object);
+	if(!process_begin_exit(process, 0)
+			|| process_finalize_if_quiescent(process) != 0)
+		panic("test: firmware window process exit failed");
+	kobject_put(&process->object);
+	kobject_reap(CAP_TABLE_DEFAULT_QUOTA * 2);
+	return buddy_allocated_pages() == baseline ? 0 : -ENOMEM;
+}
+
 static const integration_test_case_t tests[] = {
 	{ "remote_tlb", test_remote_tlb_shootdown, 2 },
 	{ "cooperative_tlb", test_cooperative_tlb_service, 1 },
@@ -383,6 +423,7 @@ static const integration_test_case_t tests[] = {
 	{ "pt_alloc_rollback", test_page_table_allocation_rollback, 1 },
 	{ "large_pt_translate", test_large_page_translate, 1 },
 	{ "2m_leaf_map_unmap", test_2m_leaf_map_unmap, 1 },
+	{ "firmware_window_map", test_firmware_window_map, 1 },
 };
 
 const integration_test_suite_t integration_test_address_space_suite = {

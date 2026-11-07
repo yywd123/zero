@@ -368,7 +368,7 @@ class DebugRunSpecTests(unittest.TestCase):
         active = catalog.discover(common.REPO_ROOT, "active")
         endpoint = catalog.discover(common.REPO_ROOT, "endpoint-only")
         # 公共ABI case逐片转为外置bundle consumer；此处核对剩余内部active集合。
-        self.assertEqual(active.discovered_count, 51)
+        self.assertEqual(active.discovered_count, 52)
         self.assertEqual(endpoint.discovered_count, 2)
         self.assertNotEqual(active.identity, endpoint.identity)
 
