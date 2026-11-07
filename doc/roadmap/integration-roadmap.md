@@ -133,7 +133,7 @@ FWMW + uACPI namespace 的已交付路径。`ONS-007-A1` 的暂停状态不变�
     `DEC-RM-002-1`：P2b window 的公共对象/rights/OPEN-DESCRIBE-MAP 形状，
     以及 2 MiB 分块/分配失败的回滚语义。
 
-需求树：P2b 设计先补 `G-DEV-1` 的 PCI 子支；当前尚未建立。
+需求树：`pci-window-tree.md`（R-WIN-1..6）；公共 ABI 仍由 `DEC-RM-002-1` 冻结。
 
 ### RM-003 ones 第一个 PCI/输入设备服务
 

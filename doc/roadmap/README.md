@@ -92,6 +92,9 @@ observability-tree.md
 root-role-tree.md
     production root 的职责边界与可替换性（PROPOSED）
 
+pci-window-tree.md
+    P2b ECAM window 的需求、约束和生命周期（PROPOSED）
+
 integration-roadmap.md
     Zero/ones 联调主线和内部修复的唯一顺序来源（PROPOSED）
 

@@ -1,0 +1,152 @@
+# PCI 配置空间窗口依赖树：P2b ECAM window
+
+状态：`PROPOSED`
+
+父目标：`G-DEV-1`（正文在 `../engineering/requirement-index.md`）。
+
+本树只展开 **P2b：MCFG allocation -> 有界只读 ECAM window -> root 枚举/BAR 事实**。
+PCI_FUNCTION 的 publish、claim、VT-d requester 审计和 P7 退休不在本树内；它们分别由
+`device-publication-tree.md`、`device-authority.md` 和后续树拥有。
+
+## 当前缺口
+
+    Kernel 已能把每个 MCFG allocation 登记为 protected interval（P2a）
+    但没有 userspace window object，也没有 OPEN/DESCRIBE/MAP
+    root 不能按 allocation 读取 config space，也不能从真实 BAR 构造 PCI locator
+    因而 PCI_FUNCTION 的发布方仍然没有生产输入
+
+## 需求
+
+### R-WIN-1 每个 MCFG allocation 派生一个只读窗口
+
+    父：G-DEV-1
+    状态：PROPOSED
+    验收：Kernel 从 MCFG allocation 派生窗口，identity 只由
+          (segment, start_bus, end_bus) 与本次启动的 allocation 记录确定；
+          index 只作为 bootstrap 选择器，不是 device locator 或 authority。
+    反例：按物理基址、BDF 或调用者提供的 segment/bus 猜窗口；把 index 当
+          稳定设备身份。
+    证据：P2a protected interval；`pci_init_ecam`；待 P2b 对象。
+    未覆盖：多 MCFG allocation、同一 segment 多窗口、热插拔。
+
+### R-WIN-2 root 只能读窗口内、严格属于 allocation 的范围
+
+    父：G-DEV-1
+    状态：PROPOSED
+    验收：root 得到窗口 capability 后，可通过 OPEN/DESCRIBE/MAP 操作；DESCRIBE
+          只返回 segment/start_bus/end_bus、长度和 identity，不返回物理基址；
+          MAP 只允许窗口内范围，且映射为 UC、只读、NX。
+    反例：越界映射、窗口外 alias、可写/可执行映射、把物理基址写入用户可见字段。
+    证据：D11；P2a protected interval；MMIO map 的权限检查。
+    未覆盖：256 MiB 以上 allocation 的分块边界、IOMMU 页表组合。
+
+### R-WIN-3 大窗口按 2 MiB 分块安装，失败不留下半成品
+
+    父：G-DEV-1
+    状态：PROPOSED
+    验收：256 MiB 级 allocation 不会一次性建立 64K 个 PTE；按 2 MiB 叶子/分块
+          安装，任一块失败时保留原映射或整体回滚，返回 typed error。
+          部分 unmap/protect 失败不得丢弃原 mapping。
+    反例：中途失败留下 present 的 PMD；用户看到部分窗口却被告知成功；
+          忽略 `paging_unmap` 的 `-ENOENT`。
+    证据：`2m_leaf_map_unmap`；P0a/P6；memory_object 2 MiB 条件。
+    未覆盖：NUMA、跨 allocation 的连续 VA 合并。
+
+### R-WIN-4 窗口与 discovery authority 同生命周期
+
+    父：G-DEV-1
+    状态：PROPOSED
+    验收：窗口由 root 持有；root 终止、catalog authority 吊销或显式 close 时，
+          映射立即拆除；不存在“还能读 config space 但已无 discovery 权”的状态。
+          close 后再次 MAP 返回明确终态错误，不静默重新建立权限。
+    反例：catalog 冻结/吊销后窗口仍可写；close 只释放对象不拆 PTE；
+          子进程继承窗口 authority。
+    证据：D10/D11；catalog 吊销路径；待 P2b 生命周期实现。
+    未覆盖：独立 device_manager 的持有者模型；P7 退休。
+
+### R-WIN-5 窗口不成为设备 authority
+
+    父：G-DEV-1
+    状态：PROPOSED
+    验收：窗口只允许读 config space；不能据窗口内容直接 claim、建立 DMA/IRQ、
+          修改设备或伪造 PCI locator。root 仍必须按 PCI evidence 复核后
+          publish/claim。
+    反例：从窗口读到的 BDF 无复核就发布；窗口 capability 被当作
+          PCI_FUNCTION claim cap；窗口范围被用作 BAR 授权。
+    证据：D11；device authority D7/D9。
+    未覆盖：Kernel 侧 PCI 复核适配器的具体实现。
+
+### R-WIN-6 负例与 oracle 可独立复现
+
+    父：G-DEV-1
+    状态：PROPOSED
+    验收：host/guest 至少覆盖：非 holder OPEN、越界/未对齐 MAP、窗口外范围、
+          可写/可执行请求、部分安装失败、close 后 MAP、authority 吊销后 MAP。
+          每个负例命中具体 errno；timeout/panic 不算证人。
+    证据：P2b host 负例矩阵；QEMU isolation lane。
+    未覆盖：真机 MCFG 多段、热插拔和 fault remapping。
+
+## 约束
+
+- `C-WIN-1` 不把物理基址、raw bus/segment 选择权或任意 physical-map 权限交给 root；
+  identity 由 Kernel 的 MCFG allocation 记录派生。
+- `C-WIN-2` 映射固定 UC、只读、NX；不提供 write/protect-to-writable/free/physical
+  alias；窗口不是 memory_object 的通用可写对象。
+- `C-WIN-3` 窗口不创建 device record、claim、IRQ/DMA authority 或第二份 catalog；
+  PCI_FUNCTION 的发布仍由 P3b 的复核和 publish 路径完成。
+- `C-WIN-4` 256 MiB 级窗口必须分块；失败回滚或保留原映射，不留下 present 的
+  partial mapping。
+- `C-WIN-5` close/吊销必须拆映射；不能只释放对象而留下可读 PTE。
+
+## 假设与失效条件
+
+- `A-WIN-1` 每个 MCFG allocation 能由 (segment, start_bus, end_bus) 唯一区分；
+  若存在重叠/重复 allocation，Kernel 必须拒绝而不是让 index 决定。
+- `A-WIN-2` root 是唯一初始 window holder，且不需要委派给子进程；若未来需要
+  device_manager，重新审 authority transfer。
+- `A-WIN-3` P2a 的 protected interval 覆盖窗口来源；若 MCFG allocation 与保护区间
+  不一致，窗口 fail closed。
+- `A-WIN-4` 2 MiB 叶子足以覆盖主要窗口；碎片/不对齐范围回退 4 KiB，不声称全大页。
+
+## 非目标
+
+- `N-WIN-1` 不实现 PCI_FUNCTION 的 publish/claim 或设备匹配。
+- `N-WIN-2` 不实现 VT-d/DMA/IRQ、P7 replacement/remove 或 hotplug rescan。
+- `N-WIN-3` 不建立通用 PCI driver、MMIO broker 或第二份 PCI topology。
+- `N-WIN-4` 不把窗口范围当 BAR 或 resource authority；BAR 仍需 claim/复核。
+- `N-WIN-5` 不在本树决定 userspace PCI 扫描器的服务拆分。
+
+## 依赖
+
+```text
+上游：
+  P2a：MCFG allocation -> protected interval
+  G-CAP-1：window capability、OPEN/DESCRIBE/MAP rights
+  G-MEM-1：映射/paging 与 2 MiB 回滚
+  G-DEV-1：locator/P3b 的 PCI 复核与 publish
+
+下游：
+  root PCI 枚举/BAR 事实
+  P3b PCI_FUNCTION 发布
+  RM-003 Bochs/PS2 设备服务
+
+不依赖：
+  VT-d Stage 1B/DMA
+  P7 replacement/remove
+```
+
+## 待裁决
+
+- `DEC-RM-002-1`：window 是独立 kobject + capability，还是 root 启动时预映射的
+  固定 VA 区域；推荐独立对象，因为 close/revoke 需要拆映射，且不能把物理基址
+  或固定 VA 写成构造 ABI。
+- `DEC-RM-002-2`：OPEN/DESCRIBE/MAP 的精确 right/epoch；是否复用 MMIO mapping
+  语义，还是使用 window-local right。
+- `DEC-RM-002-3`：无 MCFG、allocation 重叠、窗口数耗尽时的 fail-closed 分类。
+- `DEC-RM-002-4`：root 是否能在同一窗口上多次 MAP 到不同 VA；推荐禁止或限制为
+  单次映射，避免 alias 与生命周期歧义。
+
+## 与全局索引的关系
+
+本树是 `G-DEV-1` 的 PCI 子支，不新增 G。P2b 的对象/公共 ABI 在 `DEC-RM-002-1`
+确认前只做 host 模型和负例，不写死公共 header 或 syscall 编号。
