@@ -63,8 +63,8 @@
   authority 和 ones ECAM probe 已通过；T-WIN-2c 覆盖 close/catalog 吊销，
   T-WIN-2d 覆盖 256 MiB 全窗口和部分 2M 回滚；T-WIN-3 已在 guest 枚举
   bus0 并核对 Bochs VGA `1234:1111/0x030000`；PCI_FUNCTION 已由 Kernel
-  config 复核后 PUBLISH；root 已读取 BAR 事实但未发布 MMIO resource。
-  P2a 已完成；下一步是 BAR 长度/资源复核与 claim。
+  config 复核后 PUBLISH，错误 vendor 被拒绝且记录可 scan；root 已读取 BAR
+  事实但未发布 MMIO resource。P2a 已完成；下一步是 BAR 长度/资源复核与 claim。
 - catalog 是否需要跨记录资源区间排他（当前不做）。
 
 ## 暂停 / 未激活候选

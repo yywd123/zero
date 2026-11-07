@@ -258,7 +258,8 @@ PCI_FUNCTION 的 publish、claim、VT-d requester 审计和 P7 退休不在本�
 
     证据：
       ones production EFI/QEMU `pci-window-probe`，runner exit 0，
-      `main_source=thread-exit`。
+      `main_source=thread-exit`；错误 vendor 的 update 返回 `-EINVAL`，
+      正确记录可从 catalog scan 取得。
 
 ### T-WIN-5 root 读取 BAR 事实（完成，未发布 resource）
 
