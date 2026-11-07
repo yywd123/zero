@@ -198,7 +198,7 @@ D12 退休/换代协议（已确认 2026-10-25；本 epoch 不实现，remove/re
 | P2a | 把每个 MCFG allocation 登记为 protected interval（allocation 事实导出留给 P2b 的消费者） | 已完成（2026-10-24）：`pci_init_ecam` 在 UC direct-map 后逐条 protect，失败即 panic；host 无 MCFG fixture，guest isolation lane 证明启动不受影响 | D11 |
 | P2b | 窗口对象与 OPEN/DESCRIBE/MAP；分块安装；close/吊销即拆 | OPEN/DESCRIBE/MAP/UNMAP 4K/2M 已实现，close/catalog dependency 拆 PTE；全窗口与部分 2M 回滚已联调 | D11 |
 | P3a | locator 记录（epoch 2）+ 槽位键改 locator + identity 内核派生 + generation/incarnation + view/snapshot/manifest 带 locator+incarnation + claim 键改 `(locator, incarnation)` | 已完成（2026-10-24）；PCI 发布仍 `-ENOTSUP`，`private_binding` 仍为输入 | D7、D9 |
-| P3b | publish syscall + update 分类（evidence/resources 相等校验，变化即 `-ENOTSUP`）+ PCI 配置空间复核 + `private_binding` 改为内核派生 | publish syscall、LEGACY_IO/PCI_FUNCTION locator 复核已实现；BAR/resource、PCI claim backend 和 P7 未完成 | D7、P6 |
+| P3b | publish syscall + update 分类（evidence/resources 相等校验，变化即 `-ENOTSUP`）+ PCI 配置空间复核 + `private_binding` 改为内核派生 | publish syscall、LEGACY_IO/PCI_FUNCTION locator 复核、Kernel BAR sizing/resource 已实现；PCI claim backend 和 P7 未完成 | D7、P6 |
 | P7 | 退休/换代协议实现：publication_gate + STAGED claim 线性化点 + 锁序 + 期望 generation 检查 + 重试入口（协议已裁决，见 D12） | 本 epoch 未实现；remove/replacement 返回 `-ENOTSUP`；无 rescan 消费者 | D12 实现前置，不是排期项 |
 | P5 | authority 绑定 bundle 的 main process，不是 bundle policy 选择 | `production_init.c` → `catalog_bootstrap.c` | 记录性，不阻塞 |
 | P6-0 | arch adapter + host stub（core 不直接依赖 vtd） | `vtd_requester_audit()` 无调用者且被 host 构建排除 | P6 |

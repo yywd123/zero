@@ -34,8 +34,8 @@
   等维护者裁决，不激活实现。
 - 下一个 gate：P3a 已用 COM2 与 host 单测验证；P2a 的 protect 由 guest isolation lane 验证
   （host 无 MCFG fixture，未做直连单测）；P3b 的 LEGACY_IO 发布由 firmware window 解锁，
-  PCI_FUNCTION locator publish 已接入并复核；root 仅读取 BAR 事实，未建立
-  BAR 长度 authority；resource/claim backend 和 P7 仍需实现。
+  PCI_FUNCTION locator publish 已接入并复核；Kernel 已生成 BAR MMIO resource，
+  claim backend 和 P7 仍需实现。
 - `REPO-001`（过程目标）：以依赖树形式重新审视仓库目前内容。入口是
   `doc/engineering/requirement-index.md`；已有 CONFIRMED/owner 正文只链接，不搬家。
   唯一执行顺序见 `doc/roadmap/integration-roadmap.md`；`current_todo` 只保留当前
@@ -63,8 +63,9 @@
   authority 和 ones ECAM probe 已通过；T-WIN-2c 覆盖 close/catalog 吊销，
   T-WIN-2d 覆盖 256 MiB 全窗口和部分 2M 回滚；T-WIN-3 已在 guest 枚举
   bus0 并核对 Bochs VGA `1234:1111/0x030000`；PCI_FUNCTION 已由 Kernel
-  config 复核后 PUBLISH，错误 vendor 被拒绝且记录可 scan；root 已读取 BAR
-  事实但未发布 MMIO resource。P2a 已完成；下一步是 BAR 长度/资源复核与 claim。
+  config 复核后 PUBLISH，错误 vendor 被拒绝且记录可 scan；Kernel 用
+  `pci_function_query_bar_info` 生成 BAR 的 MMIO resource，sizing 失败按 0。
+  P2a 已完成；下一步是 PCI claim backend。
 - catalog 是否需要跨记录资源区间排他（当前不做）。
 
 ## 暂停 / 未激活候选

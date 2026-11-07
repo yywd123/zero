@@ -2377,7 +2377,9 @@ static bool discovery_publish_request_test(void) {
 	request.locator.kind = ZERO_EXPERIMENTAL_DEVICE_LOCATOR_KIND_PCI_FUNCTION;
 	request.locator.legacy_base = 0;
 	request.locator.legacy_length = 0;
+	request.resource_count = 0;
 	TEST_CHECK(device_publish_request_decode(&request, &decoded) == 0);
+	request.resource_count = 2;
 	request.locator.device = 32;
 	TEST_CHECK(device_publish_request_decode(&request, &decoded) == -EINVAL);
 	request.locator.device = 0;

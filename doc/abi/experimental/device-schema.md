@@ -266,7 +266,9 @@ Must immediately follow `DEVICE_SUMMARY`; exactly one per view.
 | 40 | 8 | legacy I/O length |
 
 Epoch 2 发布 `LEGACY_IO` 和经过 Kernel config 复核的 `PCI_FUNCTION`。
-`PCI_FUNCTION` 的 resource/BAR 仍由发布方提供，本切片只验证 locator fact。
+`PCI_FUNCTION` 的 caller `resource_count` 必须为 0；Kernel 用自身 PCI fact
+的 `pci_function_query_bar_info` 生成有效 MMIO BAR 资源。sizing 失败或 size=0
+时按 0 处理，不发布该 BAR。
 summary 中的 `identity` 由内核从该 locator 派生，发布方不提供；claim 绑定并排他于
 `(locator, incarnation)`，`incarnation` 由内核分配，本 epoch 恒为 1。
 

@@ -9,7 +9,9 @@ syscall `0x7f000118` 和 Catalog `PUBLISH=bit4`；Kernel 已有 `device_publish_
 device-acceptance root 和 ones claim probe 都通过公开 PUBLISH 提交 COM2。ones 已跑通
 uACPI discovery -> PUBLISH -> claim -> 0x2f8 字节；production root 的 COM2 输入仍是
 显式 bootstrap candidate。`PCI_FUNCTION` 已由 Kernel config 复核后允许发布；Bochs VGA
-`1234:1111/0x030000` 已由 ones probe 发布。P7 仍未完成。
+`1234:1111/0x030000` 已由 ones probe 发布。PCI BAR resource 由 Kernel 的
+`pci_function_query_bar_info` 生成，caller 不提供 resource；sizing 失败按 0
+处理。P7 仍未完成。
 
 范围：root 如何取得 immutable ACPI 表快照、如何把 firmware discovery 的结果发布进 Kernel catalog，
 以及第一个真实设备（COM2）的发布与认领链路。本文只定义 root 与 Kernel 之间的新接口候选；
@@ -218,8 +220,9 @@ struct zero_experimental_device_publish_request {
 - `class_identity` 是匹配提示；Kernel 不用它建立 authority。
 - `resources` 的 PIO/IRQ/MMIO 语义沿用 epoch 2 记录；`LEGACY_IO` 的 locator 范围必须恰好等于
   某一个 PIO resource 的 `[base, base+length)`，否则 `-EINVAL`。
-- `PCI_FUNCTION` 已打开，但 Kernel 必须用自身 config 读取复核 BDF/vendor/device/class；
-  resource/BAR 和 claim backend 仍未完成。
+- `PCI_FUNCTION` 已打开，Kernel 用自身 config 读取复核 BDF/vendor/device/class；
+  caller 不提供 resource，Kernel 用 `pci_function_query_bar_info` 生成 MMIO BAR；
+  claim backend 仍未完成。
 - 请求内资源不得互相重叠；数量、大小、right/policy mask 全部有界。
 
 ### Kernel 检查与提交

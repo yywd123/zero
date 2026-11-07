@@ -1,5 +1,7 @@
 #include <kernel/device_publish.h>
 
+#include <drv/pci.h>
+
 #include <kernel/device_discovery_object.h>
 #include <kernel/panic.h>
 #include <kernel/user_copy.h>
@@ -78,7 +80,8 @@ int device_publish_request_decode(
 			&& (request->locator.legacy_base != 0
 				|| request->locator.legacy_length != 0
 				|| request->locator.device > 31
-				|| request->locator.function > 7))
+				|| request->locator.function > 7
+				|| request->resource_count != 0))
 		return -EINVAL;
 	if(request->class_identity.low == 0 && request->class_identity.high == 0)
 		return -EINVAL;
@@ -116,6 +119,61 @@ int device_publish_request_decode(
 	return 0;
 }
 
+static int pci_publication_add_bars(device_discovery_publication_t *publication) {
+	if(!publication
+			|| publication->locator.kind
+				!= DEVICE_DISCOVERY_LOCATOR_PCI_FUNCTION)
+		return 0;
+	pci_function_location_t location = {
+		.segment = publication->locator.segment,
+		.bus = publication->locator.bus,
+		.device = publication->locator.device,
+		.function = publication->locator.function,
+	};
+	pci_function_fact_t fact;
+	if(pci_function_current_fact(&location, &fact) != 0) {
+		/*
+		 * PUBLISH 是 discovery authority 的提交点；Kernel 自己建立一次
+		 * 有界 PCI fact 视图，不依赖 root 的 ECAM 枚举结果。
+		 */
+		if(pci_enumerate_mcfg() < 0
+				|| pci_function_current_fact(&location, &fact) != 0)
+			return 0;
+	}
+	pci_function_identity_t identity = pci_function_identity_from_fact(&fact);
+	uint16_t count = publication->resource_count;
+	for(uint8_t bar = 0; bar < 6; bar++) {
+		pci_bar_info_t info;
+		/* sizing failure或空 BAR: 0-length fallback，不发布该 BAR。 */
+		if(!pci_function_query_bar_info(&identity, bar, &info))
+			continue;
+		if((info.flags & PCI_BAR_INFO_IO) || info.size == 0
+				|| info.addr == 0 || (info.size & 4095))
+			continue;
+		if(info.size > UINT64_MAX || info.addr > UINTPTR_MAX - info.size)
+			continue;
+		if(count >= DEVICE_DISCOVERY_MAX_RESOURCES) return -E2BIG;
+		publication->resources[count++] = (device_discovery_resource_t) {
+			.key = UINT64_C(0x100) + bar,
+			.length = (uint64_t)info.size,
+			.operation_rights = ZERO_EXPERIMENTAL_DEVICE_MMIO_RIGHT_MAP,
+			.minimum_granularity = 4096,
+			.resource_epoch = 1,
+			.policy0 = 4096,
+			.policy1 = ZERO_EXPERIMENTAL_DEVICE_MMIO_CACHE_UC,
+			.type = DEVICE_DISCOVERY_RESOURCE_MMIO,
+			.detail.mmio = {
+				.physical_base = (uint64_t)info.addr,
+				.length = (uint64_t)info.size,
+				.page_granularity = 4096,
+				.cache_policy = ZERO_EXPERIMENTAL_DEVICE_MMIO_CACHE_UC,
+			},
+		};
+	}
+	publication->resource_count = count;
+	return 0;
+}
+
 int64_t device_publish_syscall(process_t *process, cap_handle_t catalog_handle,
 		uintptr_t user_request) {
 	if(!process || !user_request) return -EINVAL;
@@ -133,6 +191,11 @@ int64_t device_publish_syscall(process_t *process, cap_handle_t catalog_handle,
 	if(ret != 0) return ret;
 	device_discovery_catalog_object_t *catalog = container_of(catalog_object,
 		device_discovery_catalog_object_t, object);
+	ret = pci_publication_add_bars(&publication);
+	if(ret != 0) {
+		kobject_put(catalog_object);
+		return ret;
+	}
 	ret = device_discovery_catalog_object_publish_checked(catalog,
 		&publication, request.expected_generation);
 	kobject_put(catalog_object);

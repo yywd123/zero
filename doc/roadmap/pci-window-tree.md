@@ -261,6 +261,19 @@ PCI_FUNCTION 的 publish、claim、VT-d requester 审计和 P7 退休不在本�
       `main_source=thread-exit`；错误 vendor 的 update 返回 `-EINVAL`，
       正确记录可从 catalog scan 取得。
 
+### T-WIN-6 Kernel 生成 BAR 资源（完成）
+
+    内容：
+      - PCI_FUNCTION PUBLISH 的 caller resource_count 必须为 0；
+      - Kernel 从自己的 PCI fact 调 `pci_function_query_bar_info` 做 sizing；
+      - 对每个有效 MMIO BAR 生成 UC/RO 可用 MMIO resource；
+      - sizing 返回 false 或 size=0 时按 0 处理，不发布该 BAR；
+      - BAR 长度不由 root 提供。
+
+    证据：
+      ones production EFI/QEMU：PUBLISH 后 scan/view 中出现 Bochs VGA
+      BAR 的 MMIO detail，physical_base 与 root 读取的 BAR base 一致。
+
 ### T-WIN-5 root 读取 BAR 事实（完成，未发布 resource）
 
     内容：
