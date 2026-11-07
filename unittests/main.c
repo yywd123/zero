@@ -53,6 +53,7 @@ bool external_vector_test(void);
 bool address_space_mapping_test(void);
 bool physical_resource_registry_test(void);
 bool firmware_memory_test(void);
+bool firmware_window_test(void);
 bool user_output_transaction_test(void);
 bool diagnostic_record_test(void);
 bool formatted_message_record_test(void);
@@ -95,6 +96,7 @@ int main(int argc, char **argv) {
 		{"address-space mapping lifetime", address_space_mapping_test},
 		{"physical resource registry", physical_resource_registry_test},
 		{"firmware memory ledger", firmware_memory_test},
+		{"firmware window", firmware_window_test},
 		{"bounded user output transaction", user_output_transaction_test},
 		{"boot command line", boot_cmdline_test},
 		{"boot environment", boot_env_test},

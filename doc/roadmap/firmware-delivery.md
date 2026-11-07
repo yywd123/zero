@@ -204,8 +204,15 @@ T-FW-5 删除 snapshot 路径
 - host suite `firmware memory ledger` 覆盖分类、合并、重叠、未对齐和 incomplete；
 - QEMU root-bootstrap 启动日志为 `firmware: ledger regions=5 complete=1`。
 
-尚未实现：`firmware_window` 对象、只读映射、construction 交付和 root uACPI OSL；
-当前 snapshot 仍是运行基线。
+`T-FW-2a` 已落地：
+
+- `firmware_window` 内部 kobject（type 30，无 capability 导出）；
+- 从完整 ledger 建立 window，区域按值复制，不引用 buddy 页；
+- `firmware_window_validate_map` 校验 region、4 KiB 对齐、范围溢出和 user VA；
+- host suite `firmware window` 覆盖合法/越界/未对齐/空长度/closed 对象。
+
+尚未实现：PTE 安装、mapping 生命周期、用户可见 cap/rights、construction attachment
+和 root uACPI OSL。当前 snapshot 仍是运行基线。
 
 ## 暴露边界与可移植性
 
