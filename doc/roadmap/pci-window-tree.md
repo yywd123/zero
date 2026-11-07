@@ -11,6 +11,7 @@ PCI_FUNCTION 的 publish、claim、VT-d requester 审计和 P7 退休不在本�
 ## 当前缺口
 
     Kernel 已能把每个 MCFG allocation 登记为 protected interval（P2a）
+    T-WIN-0 已有 Kernel 内部 window identity/范围模型和 host 负例
     但没有 userspace window object，也没有 OPEN/DESCRIBE/MAP
     root 不能按 allocation 读取 config space，也不能从真实 BAR 构造 PCI locator
     因而 PCI_FUNCTION 的发布方仍然没有生产输入
@@ -26,7 +27,8 @@ PCI_FUNCTION 的 publish、claim、VT-d requester 审计和 P7 退休不在本�
           index 只作为 bootstrap 选择器，不是 device locator 或 authority。
     反例：按物理基址、BDF 或调用者提供的 segment/bus 猜窗口；把 index 当
           稳定设备身份。
-    证据：P2a protected interval；`pci_init_ecam`；待 P2b 对象。
+    证据：P2a protected interval；`pci_init_ecam`；T-WIN-0
+          `include/kernel/pci_window.h`。
     未覆盖：多 MCFG allocation、同一 segment 多窗口、热插拔。
 
 ### R-WIN-2 root 只能读窗口内、严格属于 allocation 的范围
@@ -83,7 +85,7 @@ PCI_FUNCTION 的 publish、claim、VT-d requester 审计和 P7 退休不在本�
     验收：host/guest 至少覆盖：非 holder OPEN、越界/未对齐 MAP、窗口外范围、
           可写/可执行请求、部分安装失败、close 后 MAP、authority 吊销后 MAP。
           每个负例命中具体 errno；timeout/panic 不算证人。
-    证据：P2b host 负例矩阵；QEMU isolation lane。
+    证据：T-WIN-0 host 负例矩阵；QEMU isolation lane 待 P2b 公共路径。
     未覆盖：真机 MCFG 多段、热插拔和 fault remapping。
 
 ## 约束
@@ -158,13 +160,39 @@ PCI_FUNCTION 的 publish、claim、VT-d requester 审计和 P7 退休不在本�
 ## 待裁决
 
 - `DEC-RM-002-1`：window 是独立 kobject + capability，还是 root 启动时预映射的
-  固定 VA 区域；推荐独立对象，因为 close/revoke 需要拆映射，且不能把物理基址
-  或固定 VA 写成构造 ABI。
+  固定 VA 区域。维护者已确认 P2b 可做；实现采用独立对象，因为 close/revoke
+  需要拆映射，且不能把物理基址或固定 VA 写成构造 ABI。公共 OPEN 的具体
+  selector 仍未冻结，T-WIN-1 先接 catalog authority。
 - `DEC-RM-002-2`：OPEN/DESCRIBE/MAP 的精确 right/epoch；是否复用 MMIO mapping
   语义，还是使用 window-local right。
 - `DEC-RM-002-3`：无 MCFG、allocation 重叠、窗口数耗尽时的 fail-closed 分类。
 - `DEC-RM-002-4`：root 是否能在同一窗口上多次 MAP 到不同 VA；推荐禁止或限制为
   单次映射，避免 alias 与生命周期歧义。
+
+## 当前实现切片
+
+### T-WIN-0 Kernel 内部 window 模型（完成）
+
+    文件：
+      include/kernel/pci_window.h
+      src/kernel/device/pci_window.c
+      unittests/pci_window_test.c
+
+    内容：
+      - window identity = segment/start_bus/end_bus
+      - 只接受与 bus 区间一致的 1 MiB/总线长度
+      - 拒绝未对齐、溢出、重叠 allocation
+      - DESCRIBE 不暴露 physical base
+      - validate_map 只校验范围和用户 VA，不安装 PTE
+
+    证据：
+      host-unittest PASS（“PCI config window model”）
+      不含公共 header、syscall 或 capability
+
+### T-WIN-1 公共 OPEN/DESCRIBE/MAP（下一步）
+
+    目标：把 T-WIN-0 接到 MCFG/catalog authority，建立非委派 capability；
+    在 R-WIN-3 的分块/回滚和 R-WIN-4 的吊销语义通过负例后再冻结 syscall 编号。
 
 ## 与全局索引的关系
 
