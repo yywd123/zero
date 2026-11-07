@@ -17,17 +17,18 @@
   ones 已跑通 uACPI discovery -> PUBLISH -> claim -> 0x2f8（"G"）。production root
   仍使用显式 bootstrap COM2 candidate；下一步是 P2b 或替换 production root 的
   发现输入，P7 不激活。
-- ones 已用公开 ABI 完成 COM2 claim 窄切片（G1）：root 为 INERT child 认领 COM2，child 写 0x2f8
-  并由 QEMU COM2 捕获到字节；缺 `INSTALL_CAPABILITY`、错 resource key 两个负例分别命中 201/202，
-  stale generation 由 host 单测覆盖。证据归 ones `doc/progress.md`；publish/PCI/IRQ 投递/退休仍未覆盖。
+- ones 已用公开 ABI 完成 COM2 动态链路：uACPI discovery -> PUBLISH -> catalog -> claim，
+  INERT child 写 0x2f8 并由 QEMU COM2 捕获到字节；缺 `INSTALL_CAPABILITY`、错 resource key
+  两个负例分别命中 201/202，stale generation 由 host 单测覆盖。证据归 ones `doc/progress.md`；
+  PCI/IRQ 投递/退休仍未覆盖。
 - root 组成已登记（`device-authority.md`“Root 组成”，PROPOSED）：firmware discovery（uACPI）与
   device_manager 都在 root 内，root 自己 publish；独立 firmware_service 延后。
 - S2/P3b 实现基线保留在 `doc/roadmap/device-publication.md`。Kernel 的 ACPI snapshot
   builder、2 MiB snapshot object 和 FWTB key/payload 已删除（T-FW-5a/T-FW-5b）；
   production root 的实际输入是 `FIRMWARE_WINDOW` + `FWMW`（construction epoch 4）；ones root 已完成 T-FW-4a/T-FW-4b，uACPI
   `initialize/namespace_load` 在 QEMU 返回 0 并找到 `\_SB`。PUBLISH 的公共 request/syscall
-  已实现首次 LEGACY_IO 路径；COM2 仍由 Kernel 静态 profile 发布，动态目录迁移和 claim
-  端到端尚未完成。
+  已实现首次 LEGACY_IO 路径和 update；Kernel 静态 COM2 发布已删除，ones 已跑通动态
+  discovery -> publish -> claim。production root 的 COM2 candidate 仍是显式 bootstrap 数据。
 - `DSN-001` 执行许可与不可变性：设计见 `doc/roadmap/dsn-001-execution-permit.md`；
   等维护者裁决，不激活实现。
 - 下一个 gate：P3a 已用 COM2 与 host 单测验证；P2a 的 protect 由 guest isolation lane 验证

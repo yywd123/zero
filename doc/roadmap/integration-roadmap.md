@@ -51,6 +51,8 @@ P2b ECAM window、IRQ 投递和 P7 退休都还没有完成。
 
 ### RM-001 LEGACY_IO 发布闭环（COM2）
 
+状态：`COMPLETE`（ones uACPI 链路；production root 的显式 candidate 见残余项）
+
 目的：让 ones 从真实 uACPI namespace 发现 COM2，由 root 发布到 catalog，再由 child
 claim 并产生可观测的 PIO effect。
 
@@ -91,7 +93,8 @@ claim 并产生可观测的 PIO effect。
 Catalog `PUBLISH=bit4`、首次 `LEGACY_IO` 以及 expected_generation update 已落。
 Kernel 静态 COM2 发布已删除；ones 已跑通 uACPI discovery -> PUBLISH -> claim ->
 0x2f8（"G"）；device-acceptance root 使用显式 bootstrap COM2 candidate。
-PCI_FUNCTION 和 P7 仍未完成。
+PCI_FUNCTION 和 P7 仍未完成。production root 的 COM2 输入仍是显式 bootstrap
+candidate，不属于本里程碑已证明的 uACPI 发现链。
 
 本里程碑不重新打开 `ONS-007-A1` 的 table directory/private copy；只使用当前
 FWMW + uACPI namespace 的已交付路径。`ONS-007-A1` 的暂停状态不变。
