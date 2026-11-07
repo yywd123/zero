@@ -45,6 +45,7 @@
 - 设备发布与 ACPI 快照（S2 候选）：`roadmap/device-publication.md`
 - 设备发布需求树（LEGACY_IO/COM2）：`roadmap/device-publication-tree.md`
 - Zero/ones 联调主线路图：`roadmap/integration-roadmap.md`
+- production root 角色树：`roadmap/root-role-tree.md`
 - ABI 生命周期：`abi/lifecycle.md`
 - 历史 ABI checkpoint：`abi/checkpoints/`
 - Phase 推进流程：`engineering/phase-workflow.md`

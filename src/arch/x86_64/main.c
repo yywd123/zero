@@ -9,9 +9,7 @@
 #include <kernel/sched.h>
 #include <kernel/syscall.h>
 #include <kernel/deferred_cleanup.h>
-#include <kernel/device_catalog_bootstrap.h>
 #include <kernel/device_graph.h>
-#include <kernel/device_claim_profile_backend.h>
 #include <kernel/boot_dump.h>
 #include <kernel/boot_nonce.h>
 #include <kernel/diagnostic_record.h>
@@ -176,11 +174,6 @@ void show_mem_usage(const char *msg) {
 		panic("kernel: root bundle import failed error=%d", root_bundle_ret);
 #endif
 #endif
-	device_discovery_publication_t com2_publication;
-	device_claim_profile_com2_publication(&com2_publication);
-	if(device_catalog_bootstrap_publish(&com2_publication) != 0)
-		panic("kernel: failed to publish x86 COM2 device profile");
-
 	sched_init();
 	syscall_init();
 	sched_init_cpu();

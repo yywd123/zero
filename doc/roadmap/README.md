@@ -89,6 +89,9 @@ device-publication-tree.md
 observability-tree.md
     root 终止证据子树（PROPOSED）
 
+root-role-tree.md
+    production root 的职责边界与可替换性（PROPOSED）
+
 integration-roadmap.md
     Zero/ones 联调主线和内部修复的唯一顺序来源（PROPOSED）
 

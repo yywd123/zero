@@ -22,7 +22,7 @@
 
 | G | 目标（结果语言） | 状态 | owner / tree | 主要上游 | 当前验收入口 |
 |---|---|---|---|---|---|
-| `G-BOOT-1` | 系统能从受控固件启动到可验证的 root，并在失败时留下有界、可复现的诊断 | ACTIVE | `roadmap/boot-environment.md`、`architecture/root-bundle-and-kernel-closure.md`；tree 未建立 | firmware/boot environment、Kernel closure、root bundle | `scaffold debug qemu-root-bootstrap`；`scaffold check repository` |
+| `G-BOOT-1` | 系统能从受控固件启动到可验证的 root，并在失败时留下有界、可复现的诊断 | ACTIVE | `roadmap/root-role-tree.md`（root 角色子支；启动/closure 正文仍归 `boot-environment.md`/KARCH-012） | firmware/boot environment、Kernel closure、root bundle | `scaffold debug qemu-root-bootstrap`；`scaffold check repository` |
 | `G-MEM-1` | 进程只能通过受管内存对象和映射获得内存；大页、seal、配额与回收可独立验证 | ACTIVE | `roadmap/memory.md`、`roadmap/resource-account.md`；tree 未建立 | capability/address space、buddy、resource domain | host-unittest；`2m_leaf_map_unmap`；memory integration |
 | `G-CAP-1` | 跨对象 authority 只能经 capability 显式授予、衰减、转移和撤销，不能由 handle 数值推断 | ACTIVE | `roadmap/capability.md`；tree 未建立 | process/thread、object lifecycle、resource account | capability/escrow host 与 integration suites |
 | `G-IPC-1` | 进程间请求/回复、completion 和取消有界；owner death 有终止语义，不留下无限等待 | ACTIVE | `roadmap/ipc.md`；tree 未建立 | endpoint、waitset、process lifetime | IPC/endpoint host 与 integration suites |
@@ -43,7 +43,8 @@
 | `roadmap/device-publication.md`、`device-authority.md`、`device-graph.md` | `G-DEV-1` 的架构/authority owner；本索引不复制其正文 |
 | `roadmap/memory.md`、`resource-account.md` | 先作为 `G-MEM-1` owner；已有 D/P 条目继续归原文 |
 | `roadmap/capability.md`、`ipc.md` | 先作为 `G-CAP-1`/`G-IPC-1` owner；tree 未建立 |
-| `roadmap/boot-environment.md`、`architecture/root-bundle-and-kernel-closure.md` | `G-BOOT-1` owner；启动顺序与 closure 仍归原文 |
+| `roadmap/root-role-tree.md` | `G-BOOT-1` 的 root 角色子支；判断 production root 的可替换性 |
+| `roadmap/boot-environment.md`、`architecture/root-bundle-and-kernel-closure.md` | `G-BOOT-1` 的启动/closure owner；本索引不复制正文 |
 | `roadmap/observability-tree.md` | `G-OBS-1` 的 root 终止证据子树；只登记 R/C/A/N，不复制 terminal schema |
 | `status/current.md`、`status/current_todo.md` | 当前事实与执行队列，不并入需求树；只从 G 行链接入口 |
 | `creed/` | 方针投影，不产生 G/R 裁决；冲突时以 architecture/roadmap 为准 |

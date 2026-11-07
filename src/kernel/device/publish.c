@@ -57,12 +57,14 @@ int device_publish_request_decode(
 	if(!request || !publication) return -EINVAL;
 	if(request->size != sizeof(*request)
 			|| request->epoch != ZERO_EXPERIMENTAL_DEVICE_ABI_EPOCH
-			|| request->flags != 0 || request->reserved0 != 0)
+			|| request->reserved0 != 0)
 		return -EINVAL;
 	if(request->property_count > ZERO_EXPERIMENTAL_DEVICE_PUBLISH_MAX_PROPERTIES
 			|| request->resource_count
 				> ZERO_EXPERIMENTAL_DEVICE_PUBLISH_MAX_RESOURCES)
 		return -E2BIG;
+	if(request->flags & ~ZERO_EXPERIMENTAL_DEVICE_FLAG_MASK)
+		return -EINVAL;
 	if(request->locator.reserved0 != 0 || request->locator.reserved1 != 0
 			|| request->locator.reserved2 != 0
 			|| request->locator.reserved3 != 0
@@ -75,6 +77,7 @@ int device_publish_request_decode(
 		return -EINVAL;
 
 	memset(publication, 0, sizeof(*publication));
+	publication->flags = request->flags;
 	publication->class_identity = request->class_identity;
 	publication->locator.kind = request->locator.kind;
 	publication->locator.segment = request->locator.segment;

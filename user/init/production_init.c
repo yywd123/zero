@@ -1111,6 +1111,52 @@ static bool device_view_is_com2(const production_device_view_t *view) {
 		&& view->irq.polarity == ZERO_EXPERIMENTAL_DEVICE_IRQ_POLARITY_HIGH;
 }
 
+static void production_publish_com2(uint64_t catalog) {
+	zero_experimental_device_publish_request_t request = {0};
+	request.size = sizeof(request);
+	request.epoch = ZERO_EXPERIMENTAL_DEVICE_ABI_EPOCH;
+	request.flags = ZERO_EXPERIMENTAL_DEVICE_FLAG_PRESENT
+		| ZERO_EXPERIMENTAL_DEVICE_FLAG_CLAIMABLE;
+	request.class_identity.low
+		= ZERO_EXPERIMENTAL_DEVICE_CLASS_LEGACY_UART_16550_LOW;
+	request.class_identity.high
+		= ZERO_EXPERIMENTAL_DEVICE_CLASS_LEGACY_UART_16550_HIGH;
+	request.locator.kind = ZERO_EXPERIMENTAL_DEVICE_LOCATOR_KIND_LEGACY_IO;
+	request.locator.legacy_base = 0x2f8;
+	request.locator.legacy_length = 8;
+	request.property_count = 1;
+	request.properties[0].namespace_id
+		= ZERO_EXPERIMENTAL_DEVICE_PROPERTY_NAMESPACE_PLATFORM;
+	request.properties[0].key
+		= ZERO_EXPERIMENTAL_DEVICE_PROPERTY_PLATFORM_INSTANCE;
+	request.properties[0].value
+		= ZERO_EXPERIMENTAL_DEVICE_PLATFORM_INSTANCE_COM2;
+	request.resource_count = 2;
+	request.resources[0].key = 11;
+	request.resources[0].length = 8;
+	request.resources[0].operation_rights
+		= ZERO_EXPERIMENTAL_DEVICE_PIO_RIGHT_MASK;
+	request.resources[0].minimum_granularity = 1;
+	request.resources[0].policy0 = ZERO_EXPERIMENTAL_DEVICE_PIO_WIDTH_MASK;
+	request.resources[0].type = ZERO_EXPERIMENTAL_DEVICE_RESOURCE_PIO;
+	request.resources[0].detail0 = 0x2f8;
+	request.resources[0].detail1 = 8;
+	request.resources[0].detail2 = ZERO_EXPERIMENTAL_DEVICE_PIO_WIDTH_MASK;
+	request.resources[1].key = 12;
+	request.resources[1].length = 1;
+	request.resources[1].operation_rights
+		= ZERO_EXPERIMENTAL_DEVICE_IRQ_RIGHT_MASK;
+	request.resources[1].minimum_granularity = 1;
+	request.resources[1].policy0
+		= ZERO_EXPERIMENTAL_DEVICE_IRQ_POLICY_LEVEL_SERVICE;
+	request.resources[1].type = ZERO_EXPERIMENTAL_DEVICE_RESOURCE_IRQ;
+	request.resources[1].detail0 = ZERO_EXPERIMENTAL_DEVICE_IRQ_ROUTE_GSI;
+	request.resources[1].detail1 = 3;
+	request.resources[1].detail2 = ZERO_EXPERIMENTAL_DEVICE_IRQ_TRIGGER_LEVEL;
+	request.resources[1].detail3 = ZERO_EXPERIMENTAL_DEVICE_IRQ_POLARITY_HIGH;
+	if(zero_experimental_device_publish(catalog, &request) != 0) fail(0xd3);
+}
+
 static production_device_view_t device_find_com2(uint64_t catalog) {
 	int64_t scan_result = zero_experimental_device_catalog_scan(catalog);
 	if(scan_result < 0) fail(0x120);
@@ -2179,6 +2225,7 @@ __attribute__((noreturn)) void init_main(
 	int64_t device_catalog = zero_experimental_device_catalog_open();
 	if(device_catalog < 0) fail(0xd1);
 	state->device_catalog = (uint64_t)device_catalog;
+	production_publish_com2(state->device_catalog);
 	static const char device_catalog_ready[] =
 		"zero: production experimental device catalog opened\n";
 	if(zero_syscall6(SYSCALL_DEBUG_WRITE, (uintptr_t)device_catalog_ready,

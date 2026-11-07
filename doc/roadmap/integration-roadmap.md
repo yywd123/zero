@@ -88,9 +88,10 @@ claim 并产生可观测的 PIO effect。
 需求树：`device-publication-tree.md`（R-DEV-1..6）。
 
 当前实现（2026-11-07）：公共 `PUBLISH` request（920 B）、syscall `0x7f000118`、
-Catalog `PUBLISH=bit4` 和首次 `LEGACY_IO` Kernel 路径已落；host 解析/边界测试与
-ones `publish-probe`（首次成功、重复 `-EEXIST`）通过。静态 COM2 profile 的动态目录
-迁移、发布后 COM2 claim 端到端、update/expected_generation 语义仍未完成。
+Catalog `PUBLISH=bit4`、首次 `LEGACY_IO` 以及 expected_generation update 已落。
+Kernel 静态 COM2 发布已删除；device-acceptance root 和 ones claim probe 通过
+PUBLISH 提交 COM2，ones 的 PUBLISH -> claim -> 0x2f8 已跑通。uACPI discovery
+与 publish 的同一 guest 链、PCI_FUNCTION 和 P7 仍未完成。
 
 本里程碑不重新打开 `ONS-007-A1` 的 table directory/private copy；只使用当前
 FWMW + uACPI namespace 的已交付路径。`ONS-007-A1` 的暂停状态不变。

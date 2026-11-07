@@ -3,6 +3,12 @@
 #include <zero/experimental/device.h>
 #include <zero/runtime.h>
 
+static inline int64_t zero_experimental_device_publish(uint64_t catalog,
+		const zero_experimental_device_publish_request_t *request) {
+	return zero_syscall6(ZERO_EXPERIMENTAL_DEVICE_SYSCALL_PUBLISH, catalog,
+		(uintptr_t)request, 0, 0, 0, 0);
+}
+
 static inline int64_t zero_experimental_device_catalog_scan(uint64_t catalog) {
 	return zero_syscall6(ZERO_EXPERIMENTAL_DEVICE_SYSCALL_CATALOG_SCAN,
 		catalog, 0, 0, 0, 0, 0);
