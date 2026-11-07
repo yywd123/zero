@@ -260,6 +260,21 @@ PCI_FUNCTION 的 publish、claim、VT-d requester 审计和 P7 退休不在本�
       ones production EFI/QEMU `pci-window-probe`，runner exit 0，
       `main_source=thread-exit`。
 
+### T-WIN-5 root 读取 BAR 事实（完成，未发布 resource）
+
+    内容：
+      - 在 ECAM 中读取 Bochs VGA 的 BAR0/BAR1；
+      - 识别 MMIO BAR、处理 64-bit BAR 拼接；
+      - 校验非零、页对齐、type 不为保留值；
+      - 不写 config space、不做 BAR sizing、不发布 MMIO resource。
+
+    理由：当前没有 BAR 长度 authority；直接把 BAR 范围写成 resource 会让
+    root 单方面决定长度，跳过资源复核。
+
+    证据：
+      ones production EFI/QEMU `pci-window-probe`，runner exit 0，
+      `main_source=thread-exit`。
+
 ### T-WIN-4 root 发布经过复核的 PCI_FUNCTION（完成）
 
     内容：
