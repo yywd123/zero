@@ -2442,7 +2442,128 @@ static bool pci_mmio_backend_select_test(void) {
 	return true;
 }
 
+/*
+ * PS/2 键盘形状：两个不连续单字节端口（0x60/0x64）+ edge IRQ 1。
+ * 这里只验证 backend 选择；prepare 的端口租约由 pio_lease 与
+ * 集成路径覆盖。
+ */
+static device_discovery_publication_t ps2_keyboard_publication(void) {
+	device_discovery_publication_t publication = {
+		.locator = {
+			.kind = DEVICE_DISCOVERY_LOCATOR_LEGACY_IO,
+			.legacy_base = 0x60,
+			.legacy_length = 1,
+		},
+		.class_identity = {
+			.low = ZERO_EXPERIMENTAL_DEVICE_CLASS_LEGACY_PS2_KEYBOARD_LOW,
+			.high = ZERO_EXPERIMENTAL_DEVICE_CLASS_LEGACY_PS2_KEYBOARD_HIGH,
+		},
+		.flags = ZERO_EXPERIMENTAL_DEVICE_FLAG_PRESENT
+			| ZERO_EXPERIMENTAL_DEVICE_FLAG_CLAIMABLE,
+		.property_count = 1,
+		.resource_count = 3,
+	};
+	publication.properties[0] = (device_discovery_property_t) {
+		.namespace_id = ZERO_EXPERIMENTAL_DEVICE_PROPERTY_NAMESPACE_PLATFORM,
+		.key = ZERO_EXPERIMENTAL_DEVICE_PROPERTY_PLATFORM_INSTANCE,
+		.value = ZERO_EXPERIMENTAL_DEVICE_PLATFORM_INSTANCE_PS2_KEYBOARD,
+	};
+	publication.resources[0] = (device_discovery_resource_t) {
+		.key = 11,
+		.length = 1,
+		.operation_rights = ZERO_EXPERIMENTAL_DEVICE_PIO_RIGHT_MASK,
+		.minimum_granularity = 1,
+		.resource_epoch = 1,
+		.policy0 = ZERO_EXPERIMENTAL_DEVICE_PIO_WIDTH_8,
+		.type = DEVICE_DISCOVERY_RESOURCE_PIO,
+		.detail.pio = {
+			.base = 0x60,
+			.length = 1,
+			.width_mask = ZERO_EXPERIMENTAL_DEVICE_PIO_WIDTH_8,
+		},
+	};
+	publication.resources[1] = (device_discovery_resource_t) {
+		.key = 12,
+		.length = 1,
+		.operation_rights = ZERO_EXPERIMENTAL_DEVICE_IRQ_RIGHT_MASK,
+		.minimum_granularity = 1,
+		.resource_epoch = 1,
+		.policy0 = ZERO_EXPERIMENTAL_DEVICE_IRQ_POLICY_EDGE_COUNT,
+		.type = DEVICE_DISCOVERY_RESOURCE_IRQ,
+		.detail.irq = {
+			.route_kind = ZERO_EXPERIMENTAL_DEVICE_IRQ_ROUTE_GSI,
+			.source = 1,
+			.trigger = ZERO_EXPERIMENTAL_DEVICE_IRQ_TRIGGER_EDGE,
+			.polarity = ZERO_EXPERIMENTAL_DEVICE_IRQ_POLARITY_HIGH,
+		},
+	};
+	publication.resources[2] = (device_discovery_resource_t) {
+		.key = 13,
+		.length = 1,
+		.operation_rights = ZERO_EXPERIMENTAL_DEVICE_PIO_RIGHT_MASK,
+		.minimum_granularity = 1,
+		.resource_epoch = 1,
+		.policy0 = ZERO_EXPERIMENTAL_DEVICE_PIO_WIDTH_8,
+		.type = DEVICE_DISCOVERY_RESOURCE_PIO,
+		.detail.pio = {
+			.base = 0x64,
+			.length = 1,
+			.width_mask = ZERO_EXPERIMENTAL_DEVICE_PIO_WIDTH_8,
+		},
+	};
+	return publication;
+}
+
+static bool ps2_keyboard_backend_select_test(void) {
+	device_discovery_publication_t publication = ps2_keyboard_publication();
+	device_claim_backend_kind_t kind = DEVICE_CLAIM_BACKEND_NONE;
+	TEST_CHECK(device_claim_profile_select(&publication, &kind) == 0
+		&& kind == DEVICE_CLAIM_BACKEND_PS2_KEYBOARD);
+
+	/* 端口必须是 0x60 与 0x64；换成别的地址就不是这个设备。 */
+	publication.resources[0].detail.pio.base = 0x61;
+	TEST_CHECK(device_claim_profile_select(&publication, &kind) != 0);
+	publication.resources[0].detail.pio.base = 0x60;
+
+	/* 两个端口必须同时存在：少一个就拒绝，不允许半个控制器。 */
+	publication.resource_count = 2;
+	TEST_CHECK(device_claim_profile_select(&publication, &kind) != 0);
+	publication.resource_count = 3;
+
+	/* IRQ 必须是 edge；level 是另一类设备（例如 COM2）。 */
+	publication.resources[1].detail.irq.trigger
+		= ZERO_EXPERIMENTAL_DEVICE_IRQ_TRIGGER_LEVEL;
+	publication.resources[1].policy0
+		= ZERO_EXPERIMENTAL_DEVICE_IRQ_POLICY_LEVEL_SERVICE;
+	TEST_CHECK(device_claim_profile_select(&publication, &kind) != 0);
+	publication.resources[1].detail.irq.trigger
+		= ZERO_EXPERIMENTAL_DEVICE_IRQ_TRIGGER_EDGE;
+	publication.resources[1].policy0
+		= ZERO_EXPERIMENTAL_DEVICE_IRQ_POLICY_EDGE_COUNT;
+
+	/* platform instance 是身份的一部分：换成 COM2 就不匹配。 */
+	publication.properties[0].value
+		= ZERO_EXPERIMENTAL_DEVICE_PLATFORM_INSTANCE_COM2;
+	TEST_CHECK(device_claim_profile_select(&publication, &kind) != 0);
+	publication.properties[0].value
+		= ZERO_EXPERIMENTAL_DEVICE_PLATFORM_INSTANCE_PS2_KEYBOARD;
+
+	/* 端口长度必须是 1：控制器端口是单字节，不是窗口。 */
+	publication.resources[0].length = 2;
+	publication.resources[0].detail.pio.length = 2;
+	TEST_CHECK(device_claim_profile_select(&publication, &kind) != 0);
+
+	/* 恢复后仍然成立，确认前面没有把状态改坏。 */
+	publication.resources[0].length = 1;
+	publication.resources[0].detail.pio.length = 1;
+	TEST_CHECK(device_claim_profile_select(&publication, &kind) == 0
+		&& kind == DEVICE_CLAIM_BACKEND_PS2_KEYBOARD);
+	return true;
+}
+
 bool device_discovery_test(void) {
+	TEST_CHECK(pci_mmio_backend_select_test());
+	TEST_CHECK(ps2_keyboard_backend_select_test());
 	TEST_CHECK(pci_mmio_backend_select_test());
 	return discovery_describe_and_stale_test()
 		&& discovery_quota_and_retry_test()
