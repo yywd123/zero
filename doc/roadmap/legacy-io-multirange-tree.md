@@ -123,6 +123,15 @@
 T-LIO-1/T-LIO-2 是 Kernel 内部形状，风险中等。T-LIO-3 改公共 locator
 语义，必须先给候选、等确认。
 
+## 进展：PS/2 backend 已落地（2026-11-08）
+
+`DEVICE_CLAIM_BACKEND_PS2_KEYBOARD` 已实现：识别两个单字节端口
+（0x60/0x64）+ edge IRQ 1 的 publication，prepare 时两段端口各自
+建立租约、IRQ 按资源记录的 edge/high 路由，失败整体回滚。
+
+这同时解决了"多 PIO 端到端无处验证"的问题——多 PIO 的形状现在
+有一个真实设备 backend 承载，不再需要在 COM2 backend 上造抽象。
+
 ## 已知阻塞：backend 选择按设备形状写死
 
 2026-11-08 尝试给多 PIO 形状写 host 端到端测试时发现：
