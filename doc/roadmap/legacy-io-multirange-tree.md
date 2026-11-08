@@ -108,12 +108,13 @@
 
     门禁：host 覆盖两种组合；COM2 不回归。
 
-### T-LIO-3 多段 locator（R-LIO-4）
+### T-LIO-3 locator 身份换代（R-LIO-4）
 
-    内容：扩展 `LEGACY_IO` 或新增 locator kind 表达多段；拒绝填洞式表示。
+    结论（2026-11-08 维护者确认方向）：locator 认设备，resources 认资源；
+    不再用端口范围当设备身份。方案与迁移面见
+    `legacy-locator-identity.md`（D-LIO-2，待确认细节）。
 
-    **这是公共 ABI 变化，需要维护者确认后再动。** 备选是先让 publication
-    携带多资源、locator 只做粗选择，复核全在 Kernel 侧。
+    本切片是公共 ABI 变化，必须先完成该文档里的三个确认点。
 
 ## 顺序
 
