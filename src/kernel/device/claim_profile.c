@@ -112,8 +112,10 @@ int device_claim_profile_parse(const void *records, uint32_t bytes,
 					return -ENOTSUP;
 				break;
 			case ZERO_EXPERIMENTAL_DEVICE_RESOURCE_IRQ:
-				if(request.type_request_word0
-						!= ZERO_EXPERIMENTAL_DEVICE_IRQ_POLICY_LEVEL_SERVICE
+				if((request.type_request_word0
+							!= ZERO_EXPERIMENTAL_DEVICE_IRQ_POLICY_LEVEL_SERVICE
+						&& request.type_request_word0
+							!= ZERO_EXPERIMENTAL_DEVICE_IRQ_POLICY_EDGE_COUNT)
 						|| request.type_request_word1 != 0)
 					return -ENOTSUP;
 				break;

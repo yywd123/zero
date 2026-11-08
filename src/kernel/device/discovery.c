@@ -223,8 +223,10 @@ static int validate_resource(const device_discovery_resource_t *resource) {
 			if(resource->operation_rights
 					& ~ZERO_EXPERIMENTAL_DEVICE_IRQ_RIGHT_MASK
 					|| resource->minimum_granularity != 1
-					|| resource->policy0
-						!= ZERO_EXPERIMENTAL_DEVICE_IRQ_POLICY_LEVEL_SERVICE
+					|| (resource->policy0
+							!= ZERO_EXPERIMENTAL_DEVICE_IRQ_POLICY_LEVEL_SERVICE
+						&& resource->policy0
+							!= ZERO_EXPERIMENTAL_DEVICE_IRQ_POLICY_EDGE_COUNT)
 					|| resource->policy1 != 0
 					|| resource->detail.irq.route_kind
 						!= ZERO_EXPERIMENTAL_DEVICE_IRQ_ROUTE_GSI

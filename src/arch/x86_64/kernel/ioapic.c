@@ -11,8 +11,6 @@
 #include <utils/memutils.h>
 
 #define IOAPIC_CTRL_GSI_MASK UINT32_MAX
-#define IOAPIC_CTRL_ACTIVE_LOW BIT(32)
-#define IOAPIC_CTRL_LEVEL BIT(33)
 
 struct ioapic_instance {
 	uintptr_t base;
