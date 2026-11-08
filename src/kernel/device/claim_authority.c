@@ -572,7 +572,13 @@ int device_claim_authority_prepare_isa_irq(device_claim_authority_t *claim,
 		device_claim_irq_resource_object_t *irq, uint8_t isa_irq) {
 	if(!claim || !irq || irq->claim != claim || claim->irq_resource != irq)
 		return -EINVAL;
-	int ret = device_irq_route_isa(isa_irq, &irq->ctrl_data, &irq->gsi);
+	/*
+	 * 路由按设备自己的 evidence 走：trigger/polarity 来自该资源的记录，
+	 * 不由 backend 或总线默认值决定。MADT 只提供 GSI 映射。
+	 */
+	int ret = device_irq_route_isa_typed(isa_irq,
+		irq->detail.trigger, irq->detail.polarity,
+		&irq->ctrl_data, &irq->gsi);
 	if(ret == 0 && irq->gsi != irq->detail.source) ret = -EPERM;
 	if(ret == 0) ret = external_vector_allocate(&irq->vector);
 	if(ret == 0) irq->vector_allocated = true;
