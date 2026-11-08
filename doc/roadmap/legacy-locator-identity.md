@@ -70,6 +70,33 @@ authority 证明。`LEGACY_IO` 恰好违反这一条。
     - 填洞式资源声明（把间隙一起声明）被拒绝；
     - `LEGACY_IO` 从 header、Kernel、ones、文档中完全消失。
 
+## 关键约束：Kernel 无法独立复核固件身份
+
+已核对源码：Kernel 的 ACPI 支持只有 `table.c`、`madt.c`、`dmar.c`、`acpi.c`
+四类**定长结构表**解析（FADT/MADT/DMAR/MCFG/HPET），**没有 AML 解释器，
+没有 namespace 遍历**。这是刻意的边界（`G-FW-1`：Kernel 不成为 ACPI/AML
+解释器）。
+
+后果直接决定方案形状：
+
+    PCI_FUNCTION locator    Kernel 能自己读 config 复核 → evidence = KERNEL_VERIFIED
+    LEGACY_IO locator       端口范围是 root 声称的 → evidence = PROVIDER_ATTESTED
+    FIRMWARE_DEVICE locator Kernel 读不了 _CRS → 只能 PROVIDER_ATTESTED
+
+所以 `FIRMWARE_DEVICE` **不可能**做到和 `PCI_FUNCTION` 同级的 Kernel 复核。
+它只能做到：
+
+1. 校验 HID/UID 字段格式与范围（结构合法性）；
+2. 校验声明的资源与**其它已发布记录**不冲突（跨记录排他）；
+3. 承认 evidence 是 provider-attested，并在 view 里如实标注。
+
+这比现状好在哪：现状是"用端口范围当设备身份"，端口一变身份就变，
+而且没有端口的设备表达不了。换成固件身份后，身份由固件命名空间给定，
+端口只是资源——即使 Kernel 复核不了，身份也不再依赖资源数值。
+
+但必须诚实：**这不是 Kernel 独立验证**。`FIRMWARE_DEVICE` 的信任根是
+root 的 uACPI 读取结果，和 `LEGACY_IO` 同级，不因为换了字段而提升。
+
 ## 需要维护者确认的点
 
 1. HID/UID 是否足以当固件身份（有些设备 `_UID` 缺失，需要定义缺省规则）。
