@@ -114,7 +114,10 @@ typedef struct device_claim_staged_resources {
 	device_claim_mmio_resource_object_t *mmio;
 	device_claim_mmio_resource_object_t *mmios[DEVICE_CLAIM_PROFILE_MAX_RESOURCES];
 	uint16_t mmio_count;
+	/* pio 是第一个 PIO 范围，保留给只需要单范围的调用者。 */
 	device_claim_pio_resource_object_t *pio;
+	device_claim_pio_resource_object_t *pios[DEVICE_CLAIM_PROFILE_MAX_RESOURCES];
+	uint16_t pio_count;
 	device_claim_irq_resource_object_t *irq;
 } device_claim_staged_resources_t;
 

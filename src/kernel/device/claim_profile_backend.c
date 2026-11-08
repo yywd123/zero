@@ -3,6 +3,7 @@
 #include <kernel/device_claim_authority.h>
 #include <kernel/device_claim_manifest.h>
 #include <kernel/io.h>
+#include <kernel/pio_lease.h>
 #ifdef ZERO_HOST_TEST
 #include <kernel/device_test_backend.h>
 #endif
@@ -135,8 +136,14 @@ static int prepare_com2(device_claim_authority_t *claim,
 			|| resources->irq->detail.polarity
 				!= ZERO_EXPERIMENTAL_DEVICE_IRQ_POLARITY_HIGH)
 		return -EPERM;
-	return device_claim_authority_prepare_isa_irq(claim, resources->irq,
+	/* 端口范围独占：第二个 claim 拿同一段必须在这里失败。 */
+	int ret = pio_lease_acquire((uint16_t)resources->pio->detail.base,
+		(uint16_t)resources->pio->detail.length, claim);
+	if(ret != 0) return ret;
+	ret = device_claim_authority_prepare_isa_irq(claim, resources->irq,
 		COM2_ISA_IRQ);
+	if(ret != 0) pio_lease_release_owner(claim);
+	return ret;
 }
 
 static int prepare_pci_mmio(device_claim_authority_t *claim,

@@ -1391,7 +1391,8 @@ int device_claim_commit_at(process_t *manager, cap_handle_t proposal_handle,
 	capability_authority_ref_release(&authority);
 	for(uint16_t i = 0; i < staged.mmio_count; i++)
 		device_claim_mmio_resource_object_put(staged.mmios[i]);
-	device_claim_pio_resource_object_put(staged.pio);
+	for(uint16_t i = 0; i < staged.pio_count; i++)
+		device_claim_pio_resource_object_put(staged.pios[i]);
 	device_claim_irq_resource_object_put(staged.irq);
 	device_claim_bundle_object_put(bundle);
 	device_claim_control_object_put(control);
