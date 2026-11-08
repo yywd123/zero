@@ -12,6 +12,10 @@
 
 #define COM2_PIO_BASE UINT16_C(0x2f8)
 #define COM2_PIO_LENGTH UINT64_C(8)
+#define PS2_DATA_PORT UINT16_C(0x60)
+#define PS2_STATUS_PORT UINT16_C(0x64)
+#define PS2_ISA_IRQ UINT8_C(1)
+
 #define COM2_ISA_IRQ UINT8_C(3)
 
 static bool identity_equal(zero_experimental_device_identity_t a,
@@ -104,6 +108,62 @@ static bool pci_mmio_publication_valid(
 	return true;
 }
 
+/*
+ * PS/2 键盘控制器：两个不连续单字节端口（0x60 数据、0x64 命令/状态）
+ * 加一个 edge IRQ。class identity 与 platform instance 是设备身份，
+ * 端口范围只是资源——两者不互相代替。
+ */
+static bool ps2_keyboard_publication_valid(
+		const device_discovery_publication_t *publication) {
+	if(!identity_equal(publication->class_identity,
+			(zero_experimental_device_identity_t) {
+				.low = ZERO_EXPERIMENTAL_DEVICE_CLASS_LEGACY_PS2_KEYBOARD_LOW,
+				.high = ZERO_EXPERIMENTAL_DEVICE_CLASS_LEGACY_PS2_KEYBOARD_HIGH,
+			})
+			|| !property_is(publication,
+				ZERO_EXPERIMENTAL_DEVICE_PROPERTY_NAMESPACE_PLATFORM,
+				ZERO_EXPERIMENTAL_DEVICE_PROPERTY_PLATFORM_INSTANCE,
+				ZERO_EXPERIMENTAL_DEVICE_PLATFORM_INSTANCE_PS2_KEYBOARD)
+			|| publication->resource_count != 3)
+		return false;
+	uint16_t data = 0, status = 0;
+	bool irq = false;
+	for(uint16_t i = 0; i < publication->resource_count; i++) {
+		const device_discovery_resource_t *resource
+			= &publication->resources[i];
+		if(resource->type == DEVICE_DISCOVERY_RESOURCE_PIO
+				&& resource->operation_rights
+					== ZERO_EXPERIMENTAL_DEVICE_PIO_RIGHT_MASK
+				&& resource->length == 1
+				&& resource->minimum_granularity == 1
+				&& resource->policy0
+					== ZERO_EXPERIMENTAL_DEVICE_PIO_WIDTH_8
+				&& resource->policy1 == 0
+				&& resource->detail.pio.length == 1) {
+			if(resource->detail.pio.base == PS2_DATA_PORT) data++;
+			else if(resource->detail.pio.base == PS2_STATUS_PORT) status++;
+			else return false;
+		} else if(resource->type == DEVICE_DISCOVERY_RESOURCE_IRQ
+				&& resource->operation_rights
+					== ZERO_EXPERIMENTAL_DEVICE_IRQ_RIGHT_MASK
+				&& resource->length == 1
+				&& resource->minimum_granularity == 1
+				&& resource->policy0
+					== ZERO_EXPERIMENTAL_DEVICE_IRQ_POLICY_EDGE_COUNT
+				&& resource->policy1 == 0
+				&& resource->detail.irq.route_kind
+					== ZERO_EXPERIMENTAL_DEVICE_IRQ_ROUTE_GSI
+				&& resource->detail.irq.source == PS2_ISA_IRQ
+				&& resource->detail.irq.trigger
+					== ZERO_EXPERIMENTAL_DEVICE_IRQ_TRIGGER_EDGE
+				&& resource->detail.irq.polarity
+					== ZERO_EXPERIMENTAL_DEVICE_IRQ_POLARITY_HIGH)
+			irq = true;
+		else return false;
+	}
+	return data == 1 && status == 1 && irq;
+}
+
 int device_claim_profile_select(
 		const device_discovery_publication_t *publication,
 		device_claim_backend_kind_t *out_kind) {
@@ -111,6 +171,10 @@ int device_claim_profile_select(
 	*out_kind = DEVICE_CLAIM_BACKEND_NONE;
 	if(pci_mmio_publication_valid(publication)) {
 		*out_kind = DEVICE_CLAIM_BACKEND_PCI_MMIO;
+		return 0;
+	}
+	if(ps2_keyboard_publication_valid(publication)) {
+		*out_kind = DEVICE_CLAIM_BACKEND_PS2_KEYBOARD;
 		return 0;
 	}
 	if(!com2_publication_valid(publication)) return -ENOTSUP;
@@ -161,6 +225,46 @@ static int prepare_pci_mmio(device_claim_authority_t *claim,
 	return 0;
 }
 
+static int prepare_ps2_keyboard(device_claim_authority_t *claim,
+		const device_claim_staged_resources_t *resources) {
+	if(!claim || !resources || resources->pio_count != 2 || !resources->irq)
+		return -EPERM;
+	/*
+	 * 两个端口必须由同一个 claim 同时持有：键盘与鼠标共用这条通道，
+	 * 拆开就会互相吃字节。租约在 prepare 建立，revoke 时统一释放。
+	 */
+	bool data = false, status = false;
+	for(uint16_t i = 0; i < resources->pio_count; i++) {
+		uint16_t base = (uint16_t)resources->pios[i]->detail.base;
+		if(resources->pios[i]->detail.length != 1) return -EPERM;
+		int ret = pio_lease_acquire(base, 1, claim);
+		if(ret != 0) {
+			pio_lease_release_owner(claim);
+			return ret;
+		}
+		if(base == PS2_DATA_PORT) data = true;
+		else if(base == PS2_STATUS_PORT) status = true;
+		else {
+			pio_lease_release_owner(claim);
+			return -EPERM;
+		}
+	}
+	if(!data || !status) {
+		pio_lease_release_owner(claim);
+		return -EPERM;
+	}
+	int ret = device_claim_authority_prepare_isa_irq(claim, resources->irq,
+		PS2_ISA_IRQ);
+	if(ret != 0) pio_lease_release_owner(claim);
+	return ret;
+}
+
+static int quiesce_ps2_keyboard(device_claim_authority_t *claim) {
+	(void)claim;
+	/* 控制器状态由 driver 负责；Kernel 只保证端口与 IRQ 授权已收回。 */
+	return 0;
+}
+
 static int quiesce_pci_mmio(device_claim_authority_t *claim) {
 	(void)claim;
 	return 0;
@@ -197,6 +301,11 @@ static const device_claim_profile_backend_t backends[] = {
 		.kind = DEVICE_CLAIM_BACKEND_COM2_UART,
 		.prepare = prepare_com2,
 		.quiesce = quiesce_com2,
+	},
+	[DEVICE_CLAIM_BACKEND_PS2_KEYBOARD] = {
+		.kind = DEVICE_CLAIM_BACKEND_PS2_KEYBOARD,
+		.prepare = prepare_ps2_keyboard,
+		.quiesce = quiesce_ps2_keyboard,
 	},
 	[DEVICE_CLAIM_BACKEND_PCI_MMIO] = {
 		.kind = DEVICE_CLAIM_BACKEND_PCI_MMIO,

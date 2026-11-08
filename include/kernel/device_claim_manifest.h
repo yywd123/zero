@@ -11,6 +11,7 @@ typedef enum {
 	DEVICE_CLAIM_BACKEND_NONE,
 	DEVICE_CLAIM_BACKEND_COM2_UART,
 	DEVICE_CLAIM_BACKEND_PCI_MMIO,
+	DEVICE_CLAIM_BACKEND_PS2_KEYBOARD,
 } device_claim_backend_kind_t;
 
 typedef struct device_claim_manifest_install {
