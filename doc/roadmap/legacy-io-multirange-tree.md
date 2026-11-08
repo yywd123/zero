@@ -123,6 +123,23 @@
 T-LIO-1/T-LIO-2 是 Kernel 内部形状，风险中等。T-LIO-3 改公共 locator
 语义，必须先给候选、等确认。
 
+## 已知阻塞：backend 选择按设备形状写死
+
+2026-11-08 尝试给多 PIO 形状写 host 端到端测试时发现：
+
+`device_claim_profile_select()` 只认 COM2 的形状——恰好 2 个资源、
+PIO + level IRQ、class 为 16550。多 PIO 的 publication 会被判成
+`-ENOTSUP`，走不到 `prepare_com2` 里的多 PIO 路径。
+
+这不是 bug，是 backends 表按设备写的：每个 backend 自己判断
+"这个 publication 是不是我的设备"。多 PIO 只是资源形状，不是设备类型，
+所以多 PIO 的验证必须落在**某个具体设备的 backend** 上（PS/2 键盘），
+而不是造一个抽象的"多 PIO backend"。
+
+结论：T-LIO-1 的结构改动（多 PIO 池、端口租约）已经落地并有独立
+`pio_lease` host 测试覆盖；但"多 PIO 端到端"要等 PS/2 backend 出现，
+不能在 COM2 backend 上验证。
+
 ## 不做
 
 - PS/2 驱动、控制器初始化、扫描码解析、按键事件：归 ones `ONS-003-D`。
