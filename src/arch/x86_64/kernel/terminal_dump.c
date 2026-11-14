@@ -1,6 +1,6 @@
 #include <kernel/terminal_dump.h>
 
-#include <drv/early_serial.h>
+#include <drv/emergency_serial.h>
 #include <kernel/cpu.h>
 #include <kernel/boot_nonce.h>
 #include <kernel/diagnostic_record.h>
@@ -121,7 +121,7 @@ static void write_line(const char *prefix, const char *value) {
 	size_t length = append_text(line, 0, sizeof(line), prefix);
 	length = append_text(line, length, sizeof(line), value);
 	if(length < sizeof(line)) line[length++] = '\n';
-	early_serial_emergency_write(line, length);
+	emergency_serial_write(line, length);
 }
 
 static void dump_boot_nonce(void) {
@@ -143,7 +143,7 @@ static void dump_boot_nonce(void) {
 		length = append_text(line, length, sizeof(line), "unavailable");
 	}
 	if(length < sizeof(line)) line[length++] = '\n';
-	early_serial_emergency_write(line, length);
+	emergency_serial_write(line, length);
 }
 
 static void write_hex_payload(const char *data, size_t length) {
@@ -156,13 +156,13 @@ static void write_hex_payload(const char *data, size_t length) {
 		line[output++] = digits[value & 0xf];
 		if(output == sizeof(line) - 1) {
 			line[output++] = '\n';
-			early_serial_emergency_write(line, output);
+			emergency_serial_write(line, output);
 			output = 0;
 		}
 	}
 	if(output != 0) {
 		line[output++] = '\n';
-		early_serial_emergency_write(line, output);
+		emergency_serial_write(line, output);
 	}
 }
 
@@ -210,7 +210,7 @@ void x86_terminal_dump_begin(x86_terminal_dump_kind_t kind) {
 		length = append_text(line, length, sizeof(line), "unknown");
 	}
 	if(length < sizeof(line)) line[length++] = '\n';
-	early_serial_emergency_write(line, length);
+	emergency_serial_write(line, length);
 	dump_boot_nonce();
 }
 
@@ -218,9 +218,9 @@ void x86_terminal_dump_section(const char *schema, const char *data,
 		size_t length) {
 	write_line(schema, " begin");
 	if(data && length != 0) {
-		early_serial_emergency_write(data, length);
+		emergency_serial_write(data, length);
 		if(data[length - 1] != '\n')
-			early_serial_emergency_write("\n", 1);
+			emergency_serial_write("\n", 1);
 	}
 	write_line(schema, " end");
 }
@@ -229,7 +229,7 @@ void x86_terminal_dump_section(const char *schema, const char *data,
 	asm volatile("cli" : : : "memory");
 	apic_fatal_stop_result_t stop = apic_fatal_stop_others();
 	if(stop.owner) {
-		early_serial_terminal_seize();
+		emergency_serial_terminal_seize();
 		x86_terminal_dump_begin(X86_TERMINAL_DUMP_ROOT_MAIN_EXIT);
 		static const char *const sources[] = {
 			"unknown", "thread-exit", "process-exit", "process-terminate",
@@ -363,7 +363,7 @@ void x86_terminal_dump_stack(uintptr_t frame_pointer, uintptr_t stack_pointer,
 		length = append_hex(line, length, sizeof(line),
 			address >= image_base ? address - image_base : UINT64_MAX);
 		if(length < sizeof(line)) line[length++] = '\n';
-		early_serial_emergency_write(line, length);
+		emergency_serial_write(line, length);
 		terminal_frames_remaining--;
 		if(next == 0) break;
 		if(!paging_vaddr_canonical(next) || next <= frame_pointer) {
@@ -400,16 +400,16 @@ void x86_terminal_dump_stop(const apic_fatal_stop_result_t *result) {
 		result->delivery_failed || result->acknowledgements < result->targets
 			? "incomplete" : "complete");
 	if(length < sizeof(line)) line[length++] = '\n';
-	early_serial_emergency_write(line, length);
+	emergency_serial_write(line, length);
 
 	if(result->delivery_failed || result->acknowledgements < result->targets) {
 		static const char warning[] =
 			"terminal-stop incomplete: one or more CPUs did not enter NMI stop\n";
-		early_serial_emergency_write(warning, sizeof(warning) - 1);
+		emergency_serial_write(warning, sizeof(warning) - 1);
 	} else {
 		static const char complete[] =
 			"terminal-stop complete: all started remote CPUs acknowledged\n";
-		early_serial_emergency_write(complete, sizeof(complete) - 1);
+		emergency_serial_write(complete, sizeof(complete) - 1);
 	}
 }
 
@@ -435,10 +435,10 @@ static void dump_ring(char *buffer, size_t capacity) {
 	length = append_text(line, length, sizeof(line), " copied_bytes=");
 	length = append_hex(line, length, sizeof(line), snapshot.copied_bytes);
 	if(length < sizeof(line)) line[length++] = '\n';
-	early_serial_emergency_write(line, length);
+	emergency_serial_write(line, length);
 	if(snapshot.status == LOG_FATAL_SNAPSHOT_OK && snapshot.copied_bytes != 0)
 		write_hex_payload(buffer, snapshot.copied_bytes);
-	early_serial_emergency_write("zero.dump.ring.v1 end\n",
+	emergency_serial_write("zero.dump.ring.v1 end\n",
 		sizeof("zero.dump.ring.v1 end\n") - 1);
 }
 
@@ -464,7 +464,7 @@ static void dump_diagnostic_records(void) {
 	length = append_text(line, length, sizeof(line), " truncated=");
 	length = append_hex(line, length, sizeof(line), snapshot.truncated);
 	if(length < sizeof(line)) line[length++] = '\n';
-	early_serial_emergency_write(line, length);
+	emergency_serial_write(line, length);
 	for(size_t i = 0; i < snapshot.copied_records; ++i) {
 		const diagnostic_record_t *record = &terminal_diagnostic_records[i];
 		length = append_text(line, 0, sizeof(line),
@@ -486,9 +486,9 @@ static void dump_diagnostic_records(void) {
 		length = append_text(line, length, sizeof(line), " integrity=");
 		length = append_hex(line, length, sizeof(line), record->integrity);
 		if(length < sizeof(line)) line[length++] = '\n';
-		early_serial_emergency_write(line, length);
+		emergency_serial_write(line, length);
 	}
-	early_serial_emergency_write("zero.dump.sidecar.v1 end\n",
+	emergency_serial_write("zero.dump.sidecar.v1 end\n",
 		sizeof("zero.dump.sidecar.v1 end\n") - 1);
 }
 
@@ -524,7 +524,7 @@ static void dump_formatted_message_records(void) {
 	length = append_text(line, length, sizeof(line), " truncated=");
 	length = append_hex(line, length, sizeof(line), snapshot.truncated);
 	if(length < sizeof(line)) line[length++] = '\n';
-	early_serial_emergency_write(line, length);
+	emergency_serial_write(line, length);
 	for(size_t i = 0; i < snapshot.copied_records; ++i) {
 		const formatted_message_record_t *record =
 			&terminal_formatted_message_records[i];
@@ -547,9 +547,9 @@ static void dump_formatted_message_records(void) {
 		length = append_text(line, length, sizeof(line), " integrity=");
 		length = append_hex(line, length, sizeof(line), record->integrity);
 		if(length < sizeof(line)) line[length++] = '\n';
-		early_serial_emergency_write(line, length);
+		emergency_serial_write(line, length);
 	}
-	early_serial_emergency_write("zero.dump.messages.v1 end\n",
+	emergency_serial_write("zero.dump.messages.v1 end\n",
 		sizeof("zero.dump.messages.v1 end\n") - 1);
 }
 
@@ -682,7 +682,7 @@ static void dump_crash_capture(void) {
 	length = append_text(line, length, sizeof(line), " local_rip=");
 	length = append_hex(line, length, sizeof(line), local.rip);
 	if(length < sizeof(line)) line[length++] = '\n';
-	early_serial_emergency_write(line, length);
+	emergency_serial_write(line, length);
 
 	size_t payload_bytes = 0;
 	for(size_t index = 0; index < serialized_cpus; ++index)
@@ -699,9 +699,9 @@ static void dump_crash_capture(void) {
 	length = append_text(line, length, sizeof(line), " payload_bytes=");
 	length = append_hex(line, length, sizeof(line), payload_bytes);
 	if(length < sizeof(line)) line[length++] = '\n';
-	early_serial_emergency_write(line, length);
+	emergency_serial_write(line, length);
 	write_hex_payload((const char *)terminal_cpu_payload, payload_bytes);
-	early_serial_emergency_write("zero.dump.cpus.v1 end\n",
+	emergency_serial_write("zero.dump.cpus.v1 end\n",
 		sizeof("zero.dump.cpus.v1 end\n") - 1);
 }
 
@@ -716,6 +716,6 @@ void x86_terminal_dump_ring(void) {
 }
 
 void x86_terminal_dump_end(void) {
-	early_serial_emergency_write("zero.dump.envelope.v1 end\n",
+	emergency_serial_write("zero.dump.envelope.v1 end\n",
 		sizeof("zero.dump.envelope.v1 end\n") - 1);
 }

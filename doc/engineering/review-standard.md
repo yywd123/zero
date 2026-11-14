@@ -128,7 +128,7 @@ architecture integration、userspace guest和service分别列出自己的根。�
 两者由`check-restricted-flag`类检查交叉约束。该标志组是一个受限编译闭包，`Makefile`对10个`.o`显式设置
 `$(FATAL_CFLAGS)`（= `$(filter-out -flto,$(CFLAGS)) -mgeneral-regs-only`）：
 `arch/kernel/`下`intr.c.o`、`apic.c.o`、`terminal_dump.c.o`、`fatal_capture.c.o`、`boot_nonce.c.o`，
-`arch/drv/`下`early_serial.c.o`，以及`debug/`下`panic.c.o`、`log.c.o`、`diagnostic_record.c.o`、
+`arch/drv/`下`emergency_serial.c.o`，以及`debug/`下`panic.c.o`、`log.c.o`、`diagnostic_record.c.o`、
 `formatted_message_record.c.o`。`checkers.py`逐项校验这10个object都带有该规则。
 
 **零工具牵连（移动只需更新license-inventory路径摘要）**

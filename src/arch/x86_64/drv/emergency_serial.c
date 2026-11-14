@@ -1,4 +1,9 @@
-#include <drv/early_serial.h>
+/*
+ * 终态串口：只在 kernel terminal state（fatal/panic/dump）抢占 COM1 并输出。
+ * 正常启动不配置、不写入；seize 之前的写入一律返回失败，所以运行期这个端口
+ * 不属于内核，用户态可以持有它。
+ */
+#include <drv/emergency_serial.h>
 
 #include <kernel/io.h>
 #include <kernel/integration_test.h>
@@ -36,7 +41,7 @@ static_assert((115200 / SERIAL_BAUDRATE) <= UINT16_MAX);
 typedef struct serial_dump_budget {
 	uint32_t bytes_remaining;
 	uint32_t polls_remaining;
-	early_serial_emergency_status_t status;
+	emergency_serial_status_t status;
 	bool force_busy;
 } serial_dump_budget_t;
 
@@ -56,7 +61,7 @@ static void serial_configure(void) {
 		MODEMCTL_DATA_TERMINAL_READY | MODEMCTL_REQUEST_TO_SEND);
 }
 
-void early_serial_terminal_seize(void) {
+void emergency_serial_terminal_seize(void) {
 	serial_dump_budget = (serial_dump_budget_t) {
 		.bytes_remaining = SERIAL_DUMP_BYTE_LIMIT,
 		.polls_remaining = SERIAL_DUMP_POLL_LIMIT,
@@ -67,16 +72,16 @@ void early_serial_terminal_seize(void) {
 }
 
 static bool serial_write_byte_with_budget(uint8_t byte) {
-	if(serial_dump_budget.status != EARLY_SERIAL_EMERGENCY_READY) return false;
+	if(serial_dump_budget.status != EMERGENCY_SERIAL_READY) return false;
 	if(serial_dump_budget.bytes_remaining == 0) {
 		serial_dump_budget.status =
-			EARLY_SERIAL_EMERGENCY_BYTE_BUDGET_EXHAUSTED;
+			EMERGENCY_SERIAL_BYTE_BUDGET_EXHAUSTED;
 		return false;
 	}
 	while(1) {
 		if(serial_dump_budget.polls_remaining == 0) {
 			serial_dump_budget.status =
-				EARLY_SERIAL_EMERGENCY_POLL_BUDGET_EXHAUSTED;
+				EMERGENCY_SERIAL_POLL_BUDGET_EXHAUSTED;
 			return false;
 		}
 		serial_dump_budget.polls_remaining--;
@@ -91,8 +96,8 @@ static bool serial_write_byte_with_budget(uint8_t byte) {
 	return true;
 }
 
-bool early_serial_emergency_write(const char *data, size_t length) {
-	if(!data || serial_dump_budget.status != EARLY_SERIAL_EMERGENCY_READY)
+bool emergency_serial_write(const char *data, size_t length) {
+	if(!data || serial_dump_budget.status != EMERGENCY_SERIAL_READY)
 		return false;
 	for(size_t i = 0; i < length; i++) {
 		if(data[i] == '\n' && !serial_write_byte_with_budget('\r')) return false;
@@ -101,6 +106,6 @@ bool early_serial_emergency_write(const char *data, size_t length) {
 	return true;
 }
 
-early_serial_emergency_status_t early_serial_emergency_status(void) {
+emergency_serial_status_t emergency_serial_status(void) {
 	return serial_dump_budget.status;
 }

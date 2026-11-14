@@ -254,7 +254,7 @@ make
 ./scaffold debug-matrix host-unittest
 ./scaffold check repository
 ./scaffold debug-matrix topology
-./scaffold debug production-efi-ready-smoke
+./scaffold debug production-kernel-fatal-smoke
 ./scaffold debug production-vtd-deny-all-smoke
 ```
 

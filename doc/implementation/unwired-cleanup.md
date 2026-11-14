@@ -95,7 +95,7 @@
   **误报修正（本批又两类）**：`vtd_production_register_{read,write}{32,64}`4个**不是**零引用——
   它们经`.read32 = vtd_production_register_read32`赋值进backend函数指针表（`vtd.c:1589/1860`）；
   `integration_hook_emit`/`integration_hook_query`也不是——它们经`INTEGRATION_HOOK_*`宏在
-  生产代码`intr.c`/`sched.c`/`early_serial.c`被使用。
+  生产代码`intr.c`/`sched.c`/`emergency_serial.c`被使用。
   由此确立一条操作纪律：**零引用结论必须再过一遍引用数反查**（引用数>2即"定义+声明"之外还有引用形式），
   已写进工具头部。
 - **"仅测试驱动"那一组（86个）不是待清理项**：项目的测试策略是直接驱动 production 状态机

@@ -263,7 +263,7 @@ def _integration_hook_boundary(context: CheckContext) -> CheckResult:
     callers = (
         "src/kernel/syscall/syscall.c", "src/kernel/debug/panic.c", "src/kernel/address_space/address_space.c",
         "src/kernel/capability/capability.c", "src/kernel/process/process.c", "src/arch/x86_64/kernel/intr.c",
-        "src/arch/x86_64/kernel/sched.c", "src/arch/x86_64/drv/early_serial.c",
+        "src/arch/x86_64/kernel/sched.c", "src/arch/x86_64/drv/emergency_serial.c",
     )
     forbidden = (
         "integration_test_inject(", "integration_test_syscall_override(", "integration_test_panic_exit(",
@@ -619,7 +619,7 @@ def _ap_fatal_entry(context: CheckContext) -> CheckResult:
         "fatal_capture": root / "src/arch/x86_64/kernel/fatal_capture.c",
         "boot_nonce": root / "src/arch/x86_64/kernel/boot_nonce.c",
         "panic": root / "src/kernel/debug/panic.c", "log": root / "src/kernel/debug/log.c",
-        "serial": root / "src/arch/x86_64/drv/early_serial.c", "makefile": root / "mk/kernel.mk",
+        "serial": root / "src/arch/x86_64/drv/emergency_serial.c", "makefile": root / "mk/kernel.mk",
         "diagnostic": root / "src/kernel/debug/diagnostic_record.c",
         "diagnostic_header": root / "include/kernel/diagnostic_record.h",
         "messages": root / "src/kernel/debug/formatted_message_record.c",
@@ -674,11 +674,11 @@ def _ap_fatal_entry(context: CheckContext) -> CheckResult:
     errors.extend(f"per-CPU {field} state missing" for field in
                   ("fatal_stop_targeted", "fatal_stop_acknowledged", "fatal_ist_active", "crash_slot")
                   if field not in text["cpu_header"])
-    if "early_serial" in text["apic"]:
+    if "emergency_serial" in text["apic"]:
         errors.append("APIC stop path writes serial")
     errors.extend(f"missing fatal state {state}" for state in ("APIC_FATAL_STOP_PREPARING", "APIC_FATAL_STOP_STOPPING", "APIC_FATAL_STOP_TERMINAL") if state not in text["apic"])
     for source, label in ((text["intr_c"], "interrupt"), (text["panic"], "panic")):
-        stop, seize = source.find("apic_fatal_stop_others()"), source.find("early_serial_terminal_seize()")
+        stop, seize = source.find("apic_fatal_stop_others()"), source.find("emergency_serial_terminal_seize()")
         if stop < 0 or seize < 0 or stop > seize:
             errors.append(f"{label} serial seizure precedes CPU stop")
     ist_capture = text["intr_c"].find("x86_crash_capture_ist(")
@@ -701,7 +701,7 @@ def _ap_fatal_entry(context: CheckContext) -> CheckResult:
             errors.append(f"{label} diagnostic readiness precedes IDT")
     if "apic_fatal_stop_owner_is_self" not in text["apic"] or "fatal_stop_owner" not in text["apic"]:
         errors.append("resumable terminal owner identity missing")
-    if "void early_serial_terminal_seize(void)" not in text["serial"]:
+    if "void emergency_serial_terminal_seize(void)" not in text["serial"]:
         errors.append("terminal COM1 seizure missing")
     errors.extend(f"missing dump schema {schema}" for schema in
                    ("zero.dump.envelope.v1", "zero.dump.stack.v1", "zero.dump.stop.v1", "zero.dump.ring.v1",
@@ -787,7 +787,7 @@ def _ap_fatal_entry(context: CheckContext) -> CheckResult:
     errors.extend("dump-wide UART budget missing" for token in
                   ("SERIAL_DUMP_BYTE_LIMIT", "SERIAL_DUMP_POLL_LIMIT",
                    "serial_dump_budget.polls_remaining--",
-                   "EARLY_SERIAL_EMERGENCY_POLL_BUDGET_EXHAUSTED")
+                   "EMERGENCY_SERIAL_POLL_BUDGET_EXHAUSTED")
                   if token not in text["serial"])
     errors.extend("UART busy injection seam missing" for token in
                   ("INTEGRATION_TEST_INJECTION_FATAL_UART_BUSY", "INTEGRATION_HOOK_FAULT_ENABLED(",
@@ -802,7 +802,7 @@ def _ap_fatal_entry(context: CheckContext) -> CheckResult:
         errors.append("ring bytes are not atomically sampled")
     errors.extend(f"restricted flags missing for {obj}" for obj in
                   ("kernel/intr.c.o", "kernel/apic.c.o", "kernel/terminal_dump.c.o", "kernel/fatal_capture.c.o",
-                    "kernel/boot_nonce.c.o", "drv/early_serial.c.o", "src/kernel/debug/panic.c.o",
+                    "kernel/boot_nonce.c.o", "drv/emergency_serial.c.o", "src/kernel/debug/panic.c.o",
                     "src/kernel/debug/log.c.o", "src/kernel/debug/diagnostic_record.c.o",
                     "src/kernel/debug/formatted_message_record.c.o")
                   if obj not in text["makefile"])
@@ -810,7 +810,7 @@ def _ap_fatal_entry(context: CheckContext) -> CheckResult:
         errors.append("fatal C closure is not restricted")
     diagnostic = text["diagnostic"]
     errors.extend(f"diagnostic publisher uses forbidden dependency {token}" for token in
-                  ("clocksource", "printk", "early_serial", "kmalloc", "spinlock") if token in diagnostic)
+                  ("clocksource", "printk", "emergency_serial", "kmalloc", "spinlock") if token in diagnostic)
     errors.extend(f"diagnostic fixed-slot contract missing {token}" for token in
                   ("DIAGNOSTIC_RECORD_CAPACITY", "begin_commit", "end_commit", "diagnostic_record_integrity")
                   if token not in diagnostic + text["diagnostic_header"])
@@ -820,7 +820,7 @@ def _ap_fatal_entry(context: CheckContext) -> CheckResult:
         errors.append("sidecar producer and decoder capacity mismatch")
     messages = text["messages"]
     errors.extend(f"formatted message publisher uses forbidden dependency {token}" for token in
-                  ("clocksource", "printk", "early_serial", "kmalloc", "spinlock")
+                  ("clocksource", "printk", "emergency_serial", "kmalloc", "spinlock")
                   if token in messages)
     errors.extend(f"formatted message fixed-slot contract missing {token}" for token in
                   ("FORMATTED_MESSAGE_RECORD_CAPACITY", "begin_commit", "end_commit",

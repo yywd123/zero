@@ -1,6 +1,6 @@
 #include "qemu_backend.h"
 
-#include <drv/early_serial.h>
+#include <drv/emergency_serial.h>
 #include <kernel/apic.h>
 #include <kernel/io.h>
 #include <kernel/terminal_dump.h>
@@ -24,7 +24,7 @@ static void terminal_fault_or_exit(bool fault) {
 			&& config->terminal_policy == INTEGRATION_TEST_TERMINAL_HANG_ON_FAULT) {
 		static const char message[] =
 			"terminal: fault hanging for gdb (qemu -s :1234)\n";
-		early_serial_emergency_write(message, sizeof(message) - 1);
+		emergency_serial_write(message, sizeof(message) - 1);
 		terminal_hang_loop();
 	}
 }
@@ -33,7 +33,7 @@ static void terminal_fault_or_exit(bool fault) {
 	asm volatile("cli");
 	apic_fatal_stop_result_t stop = apic_fatal_stop_others();
 	if(!stop.owner) while(1) asm volatile("hlt");
-	early_serial_terminal_seize();
+	emergency_serial_terminal_seize();
 	x86_terminal_dump_begin(passed
 		? X86_TERMINAL_DUMP_COMPLETION_TEST_PASS
 		: X86_TERMINAL_DUMP_COMPLETION_TEST_FAIL);
@@ -54,7 +54,7 @@ static void terminal_fault_or_exit(bool fault) {
 [[noreturn]] static void qemu_panic_exit(uintptr_t transport_status) {
 	terminal_fault_or_exit(true);
 	io_write32(QEMU_DEBUG_EXIT_PORT,
-		transport_status == EARLY_SERIAL_EMERGENCY_POLL_BUDGET_EXHAUSTED
+		transport_status == EMERGENCY_SERIAL_POLL_BUDGET_EXHAUSTED
 			? QEMU_TEST_UART_POLL_EXHAUSTED : QEMU_TEST_PANIC);
 	while(1) asm volatile("hlt");
 }

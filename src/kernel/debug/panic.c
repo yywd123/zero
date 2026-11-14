@@ -1,6 +1,6 @@
 #include <kernel/panic.h>
 
-#include <drv/early_serial.h>
+#include <drv/emergency_serial.h>
 #include <kernel/apic.h>
 #include <kernel/cpu.h>
 #include <kernel/fatal_capture.h>
@@ -27,7 +27,7 @@
 	apic_fatal_stop_result_t stop = apic_fatal_stop_others();
 	if(!stop.owner) panic_halt();
 	INTEGRATION_HOOK_FATAL_OWNER_READY();
-	early_serial_terminal_seize();
+	emergency_serial_terminal_seize();
 
 	char record[1024];
 	int prefix = npf_snprintf(record, sizeof(record), "panic: ");
@@ -66,6 +66,6 @@
 	x86_terminal_dump_ring();
 	x86_terminal_dump_end();
 
-	INTEGRATION_HOOK_PANIC_EXIT(early_serial_emergency_status());
+	INTEGRATION_HOOK_PANIC_EXIT(emergency_serial_status());
 	panic_halt();
 }

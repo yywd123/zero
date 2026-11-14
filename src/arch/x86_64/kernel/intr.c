@@ -29,7 +29,7 @@
 
 #include <kernel/panic.h>
 
-#include <drv/early_serial.h>
+#include <drv/emergency_serial.h>
 #include <utils/memutils.h>
 
 #define INTR_HANDLER_MAX 256
@@ -86,7 +86,7 @@ static apic_fatal_stop_result_t fatal_begin(void) {
 	asm volatile("cli");
 	apic_fatal_stop_result_t stop = apic_fatal_stop_others();
 	if(!stop.owner) fatal_halt();
-	early_serial_terminal_seize();
+	emergency_serial_terminal_seize();
 	return stop;
 }
 
@@ -158,7 +158,7 @@ void arch_fatal_ist_entry(uint64_t vector, uint64_t error_code,
 	x86_terminal_dump_stack(0, rsp, false);
 	x86_terminal_dump_ring();
 	x86_terminal_dump_end();
-	INTEGRATION_HOOK_PANIC_EXIT(early_serial_emergency_status());
+	INTEGRATION_HOOK_PANIC_EXIT(emergency_serial_status());
 	fatal_halt();
 }
 
@@ -238,7 +238,7 @@ void arch_fatal_ist_entry(uint64_t vector, uint64_t error_code,
 	x86_terminal_dump_stack(frame->regs.rbp, stack_pointer, true);
 	x86_terminal_dump_ring();
 	x86_terminal_dump_end();
-	INTEGRATION_HOOK_PANIC_EXIT(early_serial_emergency_status());
+	INTEGRATION_HOOK_PANIC_EXIT(emergency_serial_status());
 	fatal_halt();
 }
 
