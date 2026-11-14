@@ -530,6 +530,24 @@ def _validate_diagnostic_dump(dump: dict[str, object]) -> str:
     return _ring_text(dump)
 
 
+def _input_injection_settings() -> tuple[list[str], float, int] | None:
+    """
+    可选输入注入：按间隔用 QMP send-key 打键，默认关闭。注入借用 runner 自己那一条
+    QMP session（一个 chardev 同时只服务一个客户端），并在 screendump/quit 之前断开。
+    """
+    raw = os.environ.get("ZERO_QEMU_SEND_KEYS")
+    if not raw:
+        return None
+    keys = [item.strip() for item in raw.split(",") if item.strip()]
+    if not keys:
+        return None
+    interval = float(os.environ.get("ZERO_QEMU_SEND_KEY_INTERVAL", "1.0"))
+    limit = int(os.environ.get("ZERO_QEMU_SEND_KEY_LIMIT", "20"))
+    if interval <= 0 or limit <= 0:
+        raise RuntimeError("production EFI input injection configuration is invalid")
+    return keys, interval, limit
+
+
 def _screendump_if_requested(qmp: Path, run_dir: Path) -> None:
     """
     可选视觉证据：root 终止事实到达后、QEMU 退出前截一帧 framebuffer。
@@ -931,56 +949,93 @@ def run(
         qemu_started = True
         deadline = time.monotonic() + timeout
         completion: dict[str, object] | None = None
-        while time.monotonic() < deadline:
-            completion = _terminal_dump(serial)
-            if completion is not None:
-                break
-            if process.poll() is not None:
-                raise RuntimeError("production EFI exited before terminal completion")
-            time.sleep(1)
-        else:
-            if expected_outcome == "deadline-nmi":
-                runner_status = _deadline_nmi(
-                    process, qmp, qmp_journal, serial, attempt,
-                    attempt_journal_path, run_dir,
-                    time.monotonic() + diagnostic_timeout, live_capture,
-                    gdb_endpoint, gdb_capture, smp)
-                status = 0 if runner_status == 0 else 1
-                return status
-            if expected_outcome != "timeout":
-                (run_dir / "host-timeout").touch()
-            cleanup_error: BaseException | None = None
-            try:
-                session = QmpSession(
-                    qmp, timeout=3, journal_path=qmp_journal,
-                    attempt_id=attempt.attempt_uuid,
-                    attempt_journal_path=attempt_journal_path)
-                session.connect()
-                live_capture.update(_quiesce_live_vm(session))
-                if live_capture["host_capture"] == "post-event-quiescent":
-                    gdb_capture.update(_capture_gdb_batch(
-                        gdb_endpoint, run_dir, smp))
-                result = session.quit(timeout=3)
-                if not result.accepted:
-                    raise QmpError(f"QMP quit was {result.outcome.value}")
-                session.close()
-                process.wait(timeout=10)
-            except (OSError, QmpError, subprocess.TimeoutExpired) as error:
-                cleanup_error = error
-            qemu_status = process.returncode if process.returncode is not None else "unknown"
-            (run_dir / "runner-terminal.txt").write_text(
-                f"qemu_status={qemu_status}\n"
-                f"exit_reason={'expected-timeout' if expected_outcome == 'timeout' else 'timeout'}\n"
-                f"runner_exit_status={0 if expected_outcome == 'timeout' else 1}\n",
-                encoding="ascii")
-            if cleanup_error is not None:
-                raise RuntimeError(
-                    f"production EFI ready smoke timed out after {timeout}s; "
-                    f"QMP cleanup failed: {cleanup_error}") from cleanup_error
-            if expected_outcome == "timeout":
-                status = 0
-                return status
-            raise RuntimeError(f"production EFI ready smoke timed out after {timeout}s")
+        injection = _input_injection_settings()
+        injection_session: QmpSession | None = None
+        injected = 0
+        try:
+            while time.monotonic() < deadline:
+                completion = _terminal_dump(serial)
+                if completion is not None:
+                    break
+                if process.poll() is not None:
+                    raise RuntimeError("production EFI exited before terminal completion")
+                pause = 1.0
+                if injection is not None and injected < injection[2]:
+                    if injection_session is None:
+                        injection_session = QmpSession(
+                            qmp, timeout=3, journal_path=qmp_journal,
+                            attempt_id=attempt.attempt_uuid,
+                            attempt_journal_path=attempt_journal_path)
+                        injection_session.connect()
+                    keys, interval, _limit = injection
+                    sent = injection_session.execute(
+                        "send-key",
+                        {"keys": [{"type": "qcode", "data": key}
+                                  for key in keys],
+                         "hold-time": 50},
+                        side_effecting=True, timeout=3)
+                    injected += 1
+                    attempt.append("input-key-sent", count=injected,
+                                   keys=keys, outcome=sent.outcome.value)
+                    if not sent.accepted:
+                        print(f"production EFI input injection: rejected keys={keys}")
+                    if injected >= injection[2]:
+                        injection_session.close()
+                        injection_session = None
+                    pause = interval
+                time.sleep(pause)
+            else:
+                # 超时/诊断路径要自己开 QMP session，注入必须先断开。
+                if injection_session is not None:
+                    injection_session.close()
+                    injection_session = None
+                if expected_outcome == "deadline-nmi":
+                    runner_status = _deadline_nmi(
+                        process, qmp, qmp_journal, serial, attempt,
+                        attempt_journal_path, run_dir,
+                        time.monotonic() + diagnostic_timeout, live_capture,
+                        gdb_endpoint, gdb_capture, smp)
+                    status = 0 if runner_status == 0 else 1
+                    return status
+                if expected_outcome != "timeout":
+                    (run_dir / "host-timeout").touch()
+                cleanup_error: BaseException | None = None
+                try:
+                    session = QmpSession(
+                        qmp, timeout=3, journal_path=qmp_journal,
+                        attempt_id=attempt.attempt_uuid,
+                        attempt_journal_path=attempt_journal_path)
+                    session.connect()
+                    live_capture.update(_quiesce_live_vm(session))
+                    if live_capture["host_capture"] == "post-event-quiescent":
+                        gdb_capture.update(_capture_gdb_batch(
+                            gdb_endpoint, run_dir, smp))
+                    result = session.quit(timeout=3)
+                    if not result.accepted:
+                        raise QmpError(f"QMP quit was {result.outcome.value}")
+                    session.close()
+                    process.wait(timeout=10)
+                except (OSError, QmpError, subprocess.TimeoutExpired) as error:
+                    cleanup_error = error
+                qemu_status = process.returncode if process.returncode is not None else "unknown"
+                (run_dir / "runner-terminal.txt").write_text(
+                    f"qemu_status={qemu_status}\n"
+                    f"exit_reason={'expected-timeout' if expected_outcome == 'timeout' else 'timeout'}\n"
+                    f"runner_exit_status={0 if expected_outcome == 'timeout' else 1}\n",
+                    encoding="ascii")
+                if cleanup_error is not None:
+                    raise RuntimeError(
+                        f"production EFI ready smoke timed out after {timeout}s; "
+                        f"QMP cleanup failed: {cleanup_error}") from cleanup_error
+                if expected_outcome == "timeout":
+                    status = 0
+                    return status
+                raise RuntimeError(f"production EFI ready smoke timed out after {timeout}s")
+        finally:
+            # 完成路径、异常路径都必须先断开注入 session，才能让后续
+            # screendump/quit 建自己的 QMP 连接。
+            if injection_session is not None:
+                injection_session.close()
         assert completion is not None
         if expected_outcome == "timeout":
             raise RuntimeError("production timeout expectation observed a terminal dump")
