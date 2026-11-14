@@ -98,6 +98,9 @@
 - 新建文件的门槛：内容不到一屏且属于现有文档职责时，追加到现有文件；只有出现新的
   owner、生命周期或消费者时才新建。
 - 不把会话日志、review 全文或命令输出粘进 `doc/`；需要时放 `.scratch/` 或引用 artifact 路径。
+- 演示包、截图、临时脚本、QEMU ESP 这类产物放仓库内 `.scratch/`（已在 `.gitignore` 内），
+  不散落在 `$HOME` 或仓库根目录。只有"不跟随仓库、随时可丢"的东西才用 `/tmp`。
+  判断标准：还需要被后续会话或维护者找到的用 `.scratch/`，纯中间结果用 `/tmp`。
 - 改完文档后：grep 路径与 ID 引用，跑 `./scaffold check repository`；新增文件同步
   `compliance/license-inventory.toml`。
 
