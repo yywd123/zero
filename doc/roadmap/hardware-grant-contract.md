@@ -92,7 +92,10 @@ G4  删除 claim/catalog/PUBLISH 记录与 backend 形状表（含 class_identit
 ### 根 grant 从哪来：三条架构事实，不放固件范围表
 
 ```text
-PIO    0 .. 0xFFFF 减去内核保留端口（当前 0x3F8-0x3FF early serial、0xCF8-0xCFF PCI config）
+PIO    0 .. 0xFFFF 减去内核保留端口：
+       0x3F8-0x3FF  内核 terminal transport（fatal seize + dump 走的就是它；
+                    文件名 `early_serial.c` 里的 "early" 是历史命名，机制是当前生产路径）
+       0xCF8-0xCFF  PCI config（ECAM 缺失时的 legacy 回退路径）
 IRQ    0 .. GSI_MAX-1（GSI_MAX 来自内核已消费的 MADT 事实）减去内核保留
 MMIO   整个物理地址空间；派生时内核拒绝与 physical_resource_registry 里
        RAM / BUDDY / KERNEL / FIRMWARE / DIRECT_MAP_ALIAS 重叠的范围
@@ -101,6 +104,8 @@ MMIO   整个物理地址空间；派生时内核拒绝与 physical_resource_reg
 理由：把固件 `_CRS` 的范围表放进 boot，等于把设备事实重新塞回 ring0——uACPI 已经移出
 ring0，内核读不了它。而"root 拥有全部、自己分发"正是已确认的权利模型。副作用是
 "发布者谎报设备"这个攻击面消失了：没有发布者，只有 grant 持有者。
+
+这也解释了 ones 的串口驱动为什么用 COM2：COM1 属于内核 terminal transport，不能再有第二个 owner。
 
 残余风险：root 若把 0xCF9（reset）派给某个驱动，机器会重启。这是 root 的 policy 责任；
 内核只保留自己真正在用的那几段，并把这层关系写成实现常量而不是 ABI。
