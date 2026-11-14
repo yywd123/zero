@@ -39,12 +39,18 @@
   claim；claim 生命周期绑 target process，driver 退出即收回端口/IRQ（`device-authority.md`
   已记）。未覆盖：input dispatcher/布局、鼠标、coalesce 的实际行为、退休/换代。证据归 ones
   `doc/progress.md`。
+- 未定裁决：PS/2 指针推进时发现 `device_claim_profile_select()` 用 `class_identity` 选
+  backend（与 `device-publication.md` 的"只作匹配提示"冲突），且扫描视图连 `PROPOSE`
+  一起派发使 claim 的 cap 检查不构成约束。维护者给出方向：内核只做资源仲裁，设备描述与
+  匹配归用户态注册表，范围授权用 cap 表达。候选与承重问题见
+  `doc/roadmap/kernel-resource-arbitration.md`（`PROPOSED`）；鼠标的 Kernel backend 已回退，
+  待该裁决确认后再动。
 - Scaffold production runner 增加可选 QMP `send-key` 注入（`ZERO_QEMU_SEND_KEYS` /
   `ZERO_QEMU_SEND_KEY_INTERVAL` / `ZERO_QEMU_SEND_KEY_LIMIT`，默认关闭）：注入借用 runner
   自己那一条 QMP session，且在 screendump/quit 之前必须断开。guest 侧没有可观测的就绪
   通道，因此用周期性注入 + child 有界轮询覆盖启动抖动，不建立 host 侧 readiness marker。
 - root 组成已登记（`device-authority.md`“Root 组成”，PROPOSED）：firmware discovery（uACPI）与
-  device_manager 都在 root 内，root 自己 publish；独立 firmware_service 延后。
+  grant 分发都在 root 内，root 自己 publish；独立 firmware_service 延后。
 - S2/P3b 实现基线保留在 `doc/roadmap/device-publication.md`。Kernel 的 ACPI snapshot
   builder、2 MiB snapshot object 和 FWTB key/payload 已删除（T-FW-5a/T-FW-5b）；
   production root 的实际输入是 `FIRMWARE_WINDOW` + `FWMW`（construction epoch 4）；ones root 已完成 T-FW-4a/T-FW-4b，uACPI

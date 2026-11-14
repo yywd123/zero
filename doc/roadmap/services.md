@@ -9,7 +9,7 @@
 当前已运行服务和实现边界见`doc/status/current.md`。`CONFIRMED`只表示本节责任边界已确认，不表示所有列出的service已经实现、
 建立稳定分叉或形成硬件发布。
 
-- `system_manager`（init/supervisor）、loader/spawn manager、service registry、`device_manager`、debug manager、observability service、VFS、
+- `init`（supervisor）、loader/spawn manager、service registry、debug manager、observability service、VFS、
   block/filesystem provider和外部ABI compatibility provider都是普通 ring 3 process。
 - 内核只提供 process/thread、memory、capability、IPC、wait、device resource 和安全 revoke mechanism。
 - 服务名称、PID、路径和 descriptor 只用于发现；实际访问必须取得 capability/session。
@@ -18,17 +18,15 @@
 - 内核不实现 service restart、dependency selection、driver matching、package verification和crash-loop policy；但内核仍是
   manager authority以及具体device/DMA/VT-d claim authority的唯一issuer和enforcer。
 
-`system_manager`与Linux systemd只在职责上相似：二者都编排服务启动、依赖、重启和降级；Zero的`system_manager`是普通
+`init`与Linux systemd只在职责上相似：二者都编排服务启动、依赖、重启和降级；Zero的`init`是普通
 Ring 3 process，依赖spawn transaction、capability、Endpoint、Registry和Waitset工作，不是kernel特殊PID 1，不实现cgroup、
 Linux namespace、socket activation、journald、udev或POSIX service-unit兼容层，也不代理所有服务数据面。
 
 长期服务分类固定为：
 
 ```text
-system_manager       系统服务生命周期、依赖、restart和degraded mode
-module_manager       已验证system component选择、依赖编排、版本和启用策略
+init                 启动编排与系统服务生命周期、依赖、restart和degraded mode
 firmware_service     ACPI/DT等firmware解释、事件和provider attachment publication
-device_manager       已验证driver选择、匹配、claim和driver lifecycle
 registry              service discovery、publication和generation
 provider              block/filesystem等具体数据服务
 vfs                   namespace、mount、path和open控制平面
@@ -36,33 +34,45 @@ observability         事件、日志、receipt和诊断数据收集
 ordinary application  普通用户程序
 ```
 
-`module_manager`按root选择的userspace policy编排system component、依赖、启用与恢复，而不是通用应用包管理。
+命名裁决（2026-11-15）：`system_manager` 与 `module_manager` 两个名字都弃用。仓库里都没有实现；后者连
+"module"这个对象都不存在——Root Bundle 的用语是 member/bundle，内核不解释 member policy，代码里也没有构件格式
+或版本概念。它们描述的两件事现在各有其主：启动谁由 root 的 boot policy 决定（Root Bundle manifest 与启动授权
+就是它的表达），怎么启动、失败怎么办由 `init` 执行。等真出现带版本或签名的构件格式时再为它单独命名，那时它
+才会有一个可以登记的真实对象。
+
+`device_manager` 同样弃用（2026-11-15）：匹配不设集中方——驱动自己按注册表里"已发现但未绑定"的表项
+判断是不是自己的设备；grant 由 root 分发；进程与驱动生命周期由 `init` 监督。剩下的是三件事：事实、
+绑定发布、授权，分别归 `firmware_service`/registry、registry、root。
+
+`registry` 不按类别拆成多个服务：记录带 kind（service / device），键和字段按 kind 分派（service 用名字，device 用
+class identity + instance），值都是 cap + 代际 + 有效期。拆成两个服务会立刻出现第二份数据库和跨 owner 的 revoke；
+权限隔离用查询 right 表达即可。出现独立故障域或独立权限需求时才重新考虑拆分。
+
+system component 的选择由 root 的 userspace policy 决定，编排、启用与失败处理由 `init` 执行，不是通用应用包管理。
 若该系统要求Signature、key domain、generation floor及candidate真实性，其解释属于该系统指定的userspace policy owner；
-Kernel不要求验证器或专用启动授权。可选`ver_controller`负责staging、atomic activation和rollback policy，但不能自报硬件authority。
-`module_manager`不直接持有hardware authority，driver匹配和claim仍由`device_manager`完成。
+Kernel不要求验证器或专用启动授权。等构件格式真的出现时，可选`ver_controller`负责staging、atomic activation和
+rollback policy，但不能自报硬件authority。选择构件不直接产生hardware authority，driver 匹配由驱动自己完成，
+grant 由 root 派生。
 
 `observability service`负责日志、事件、receipt、metrics和crash evidence收集，不决定restart、不持有driver authority，也不能
 阻塞kernel fault path。它只取得attenuated kernel-log-read capability，按sequence读取kernel diagnostic ring；普通用户态日志
 通过IPC直接进入该服务。串口发布依赖用户态UART driver发布的serial service，并由配置选择COM1、其他UART、file、network或无
-发布后端。内核不为observability保留普通console或UART ownership。`module_manager`和observability在出现独立权限、生命周期或
-故障隔离需求前，可以先作为受限模块或普通service实现，不预先扩大manager数量。普通应用包不自动进入system module namespace，
+发布后端。内核不为observability保留普通console或UART ownership。`init`与observability在出现独立权限、生命周期或
+故障隔离需求前，可以先作为受限helper或普通service实现，不预先扩大manager数量。普通应用包不自动进入system module namespace，
 除非被明确纳入system component policy。
 
-`firmware_service`是由root或其委托服务启动的独立system component，不并入`device_manager`。完整uACPI/AML、
+`firmware_service`是由root或其委托服务启动的独立system component，不并入驱动。完整uACPI/AML、
 namespace、GPE/Notify worker和firmware语义事件在该服务运行；kernel只提供immutable table snapshots、
 boot-critical typed facts、scoped OpRegion broker、SCI/interrupt-event和最终power transition authority。
 Firmware service可以提出device graph attachment、relation和resource candidate，但不能自报裸physical、PIO、
 GSI、PCI config或DMA authority。其死亡使SCI/GPE source保持masked并停止新firmware publication；是否restart、
-degraded或reboot由`system_manager` policy决定。
+degraded或reboot由`init` policy决定。
 
 ## 命名约定
 
 正式概念使用完整名称；代码、目录和内部symbol可以只缩写领域词，职责词保持完整。约定如下：
 
 ```text
-module_manager       -> mod_manager
-system_manager       -> sys_manager
-device_manager       -> dev_manager
 version_controller   -> ver_controller
 service_registry     -> svc_registry
 block_provider       -> blk_provider
@@ -93,15 +103,16 @@ Provider READY、Publication及Session实例；旧session按自己的terminal co
 权限层次固定为：
 
 ```text
-system_manager -> device_manager/service lifecycle authority
-device_manager -> driver claim requests
+init           -> service lifecycle authority
+driver         -> self-match against unbound registry entries
+root           -> grant distribution
 kernel         -> actual capability/resource issuer and revoke enforcer
 ```
 
 manager不能凭自身policy铸造硬件权限；driver、provider和普通service都必须通过kernel验证精确operational-graph source/entity
 incarnation、bounded resource/relation dependency或owner-issued validation token、resource bound和claim/effect incarnation。
 manager负责控制面，provider和filesystem负责数据面；成功取得session后client直连数据面，不经
-`system_manager`、`device_manager`或VFS逐请求代理。
+`init` 或 VFS 逐请求代理。
 
 这里的kernel `resource policy`仅指不可绕过的graph facts、ownership/isolation、range、generation和revoke safety
 constraints，不包括driver选择、profile匹配、restart、publication或用户可见resource preference。后续文档统一使用
@@ -121,7 +132,7 @@ Call completion、driver/provider restart和service-local cleanup；不得用无
 
 状态：`CONFIRMED`
 
-Production与测试均把`init`/`system_manager`、Registry、
+Production与测试均把`init`、Registry、
 Supervisor、driver/provider和test dispatcher作为Root Bundle中的userspace component；它们不得embedded进Kernel或反向成为Kernel build/link输入。
 Root Bundle统一基本索引和transport，不统一production/test authority或artifact identity。Kernel只安全启动指定root；
 root内部可以包含loader、Registry或Supervisor，也可以将其拆为后继普通进程，不要求固定首验证器或成员认证。
@@ -132,11 +143,10 @@ root-selected system process
     supervisor
     loader/spawn manager
     service registry
-    device_manager
 ```
 
 该合并不属于kernel引导执行闭包。协议和capability边界仍按独立服务设计，稳定后可以拆成多个process，而不修改内核ABI。
-`system_manager`按本系统dependency policy决定service启动顺序、restart和degraded mode；`device_manager`负责driver选择、匹配、
+`init`按本系统dependency policy决定service启动顺序、restart和degraded mode；driver 自己匹配未绑定的表项、
 claim编排和READY，具体成员验证是可选userspace policy，不是Kernel启动前置。
 
 debug manager 只在 debug boot mode 启动并单独接收 `DEBUG_ROOT`。observability service 可以独立启动；其死亡不得阻塞 kernel logging。
@@ -150,12 +160,12 @@ kernel initializes CPU/memory/interrupt and activates VT-d deny-all
     -> constructs selected root process and initial main thread
     -> exposes immutable bundle source to root
 
-root-selected system_manager (one possible userspace organization)
+root-selected init (one possible userspace organization)
     -> optionally validates members according to its own policy
     -> starts registry module/service through ordinary construction capabilities
     -> starts firmware_service with immutable firmware snapshots and attenuated controller authority
     -> waits for required reconciliation-domain snapshot/barrier and boot-critical reconciliation
-    -> starts device_manager
+    -> starts driver set（各自匹配未绑定表项，没有集中 matcher）
     -> starts configured UART driver and publishes serial service
     -> starts observability service with attenuated kernel-log-read capability
     -> starts block/filesystem providers after device sessions are READY
@@ -291,12 +301,12 @@ read graph Catalog projection with operational-graph source identity/incarnation
 ## 可信启动与管理
 
 - Component/driver验证及dependency/configuration解释由root选择的userspace policy组织，Kernel不要求首验证器或专用授权链。
-- `module_manager`与`device_manager`按本系统policy选择构件与驱动，不得把验证结论当作硬件authority。
+- 构件与驱动集合由 root 的 policy 组织；driver 自己匹配设备，grant 由 root 派生，不得把验证结论当作硬件authority。
 - Kernel构建闭包不包含root或其任何服务代码；root内部组合自由，后继组件通过普通construction/capability机制启动。
 - 普通manager恢复需要故障前委托给独立故障域的受限监督者；初始root main thread终止则进入全局终态，不尝试替换root继续执行。
 - 管理器替换必须原子关闭旧管理租约和提交入口，再发布新实例；旧发布、会话、作用和未声明跨管理器存活的委托不能透明继承。
 
-Atomic launch commit对初始root、`init`/`system_manager`、system
+Atomic launch commit对初始root、`init`、system
 process和ordinary process使用同一Kernel机制；差异只来自逐项typed、bounded、attenuated initial capability plan，不来自名称、PID或隐式process类别。
 `init`不持有`CAP_ALL`或任意target install authority；后续capability只能通过正式derive/move、service session/broker或独立typed Kernel transaction
 取得。普通process死亡形成Process terminal并分别结算descendant/session/claim/effect；初始root main thread终止触发

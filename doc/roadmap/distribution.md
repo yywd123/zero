@@ -43,7 +43,7 @@ zero-distribution
 
 - 同仓外部component和Root Bundle member不进入Kernel production closure。Kernel、Root Bundle、component package和最终distribution分别拥有
   各自技术source/artifact identity；只有Distribution Release Manifest聚合license/SBOM closure，Root Bundle/System不拥有该事实。
-- `init`/`system_manager`、service、driver、provider和test dispatcher是Root Bundle中的userspace package，不因官方维护、共同release或GPL
+- `init`、service、driver、provider和test dispatcher是Root Bundle中的userspace package，不因官方维护、共同release或GPL
   许可成为Kernel member。
 - 文件路径不决定ABI或license owner。Kernel public ABI候选由逐文件typed inventory及未来明确stable目录拥有；当前位于`include/zero/**`的service
   protocol/wire schema继续服从KARCH-011责任域。Service protocol/SDK由component package维护技术identity及未来独立stable-baseline lifecycle；license expression由

@@ -13,7 +13,8 @@
 ### 长期Driver Authority边界
 
 - 任何driver image、provider或profile均是外部数据；文件来源、ESP路径或manifest存在本身不授予执行权或设备权。
-- `device_manager`是每个受权管理域中的userspace driver-orchestrator role：读取graph projection、按本系统policy选择候选，
+- driver-orchestrator 这个 role 已按 2026-11-15 的裁决拆开：匹配由驱动自己读 graph projection 后判断，
+  选择不是集中 policy；授权由 root 派生，生命周期由 `init` 监督。旧描述：读取graph projection、按本系统policy选择候选，
   通过普通construction/capability机制创建INERT child、申请claim、验证READY并发布service。成员验证由userspace自行组织，
   不要求首验证器或专用启动授权，不要求全系统只有一个固定process，kernel graph也不依赖其存活。
 - manager只有不可转授的manager authority；kernel将manager authority、operational-graph source/entity incarnation、精确有界

@@ -2,6 +2,9 @@
 
 状态：`PROPOSED`（P3b 实现基线已收口；首轮 fresh review 已处理根表/DSDT 两个 BLOCKER；公共 syscall/header 与映射实现仍需维护者确认）
 
+方向变更候选：`PUBLISH`/catalog/claim 这套设备发布模型已被"内核只做资源仲裁"取代
+（`kernel-resource-arbitration.md`，方向 2026-11-15 确认，全迁移）。以下描述当前实现事实。
+
 当前实现事实：`include/zero/experimental/device.h` 已增加 `PUBLISH` request（920 bytes）、
 syscall `0x7f000118` 和 Catalog `PUBLISH=bit4`；Kernel 已有 `device_publish_syscall` 与
 首次 `LEGACY_IO` 发布路径；Host 已覆盖首次发布、重复 `-EEXIST`、generation 匹配 update、
@@ -21,7 +24,7 @@ ACPI 表来源与 boot environment 的既有裁决仍由 `doc/roadmap/boot-envir
 
 现行 Kernel 在 `main.c` 里硬编码发布 COM2，`device_discovery_publication_t` 只被单测使用；
 userspace 既没有表输入，也没有 publish 入口。root all-in-one 后，firmware discovery（uACPI）
-与 device_manager 都在 root 内，root 同时持有 discovery authority 与 manager authority。
+与 grant 分发都在 root 内，root 同时持有 discovery authority 与 grant 分发权。
 因此需要两个新接口，而不是新的 service 或 proposal IPC：
 
 1. 一份 Kernel 校验并封存的 immutable ACPI 快照，只读交给 root；

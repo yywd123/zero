@@ -2,6 +2,10 @@
 
 状态：`CONFIRMED`
 
+方向变更候选：Catalog 投影与"内核认设备类别"的部分已被 `kernel-resource-arbitration.md`
+（内核只做资源仲裁、设备描述归用户态注册表，2026-11-15 方向确认）取代；本文的
+firmware 解释、driver 在 ring 3、interrupt event 边界仍然成立。
+
 本文冻结Zero跨架构设备发现、firmware解释、设备关系、用户态driver、interrupt event和Catalog投影的
 长期边界。精确syscall编号、record layout及阶段实现仍须在各ABI/implementation contract中单独冻结。
 
@@ -14,7 +18,7 @@
 - HPET、APIC、IOAPIC、VT-d等仍属kernel foundation的机制使用显式typed初始化入口，不改名为
   foundation driver来延续旧driver模型。
 - PCI发现保留一个kernel trusted scanner，用于boot期BME deny-all、requester identity、IOMMU和资源
-  真实性。完整匹配、driver选择和业务配置属于userspace `device_manager`及driver。
+  真实性。匹配由驱动自己按 graph projection 判断，业务配置属于 userspace driver 与 root 的 policy。
 
 ## Firmware Provider
 
@@ -215,7 +219,7 @@ Route provider提供kernel-only的resolve、lease、install-masked、mask/unmask
 ## uACPI与ACPI Service
 
 完整uACPI、AML interpreter、namespace、GPE worker、Notify和firmware policy最终运行在独立userspace
-`firmware_service`，不放入`device_manager`或普通OEM driver。Kernel保留：
+`firmware_service`，不放入驱动或 root 的业务层。Kernel保留：
 
 - validated immutable ACPI table snapshots及boot-critical typed facts；
 - APIC/IOAPIC、PCI requester、IOMMU及early timer启动所需的窄parser；
@@ -252,7 +256,7 @@ method，不能遍历全namespace或执行任意AML path。
 当前收口范围见`../status/current_todo.md`的`DSN-004`：Kernel不再执行ACPI电源管理或初始化AML。
 下述长期受限transition机制不构成本轮实现授权。
 
-`system_manager`/power policy service先请求service和driver quiesce，kernel随后完成device claim revoke、DMA/
+`init`/power policy service先请求service和driver quiesce，kernel随后完成device claim revoke、DMA/
 BME stop和interrupt-event drain。`firmware_service`在中断及OpRegion依赖仍可用时执行`_PTS/_SST`等AML；只有
 最终PM1/sleep-control write和CPU terminal stop进入kernel narrow transition。超时或firmware failure进入明确的
 forced reset/poweroff fallback及evidence，不在`cli`后busy-wait AML。

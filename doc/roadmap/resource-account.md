@@ -5,7 +5,7 @@
 本文提出把 `resource_account` 的 per-category quota 从“创建后不可变”改为“受权可调整”，
 并明确 `memory_object` 的 committed pages 在 commit 时 charge、在对象释放时 debit。
 它只定义 resource account/domain 的配额生命周期和 authority；谁在什么时机申请更多内存
-属于 userspace 策略（system_manager、broker 或启动 manifest），不进入内核。
+属于 userspace 策略（`init`、broker 或启动 manifest），不进入内核。
 
 本文为候选，尚未经独立复审；未实现的条目不得当作现状引用。
 
@@ -159,7 +159,7 @@ c. 明确声明 consumer 的映射增长不再受 domain quota 约束，并给�
 
 ```text
 launch:
-    system_manager 创建 child domain，给默认 quota（具体值由策略决定）
+    init 创建 child domain，给默认 quota（具体值由策略决定）
     process 获得 domain cap / 或直接绑定该 domain
 
 normal:
@@ -168,7 +168,7 @@ normal:
 
 grow:
     commit 返回 -EDQUOT
-    process 通过 IPC 向 system_manager/broker 请求更多 committed pages
+    process 通过 IPC 向 `init`/broker 请求更多 committed pages
     manager 检查系统余量、进程历史、策略
     manager 调用 resource_domain_resize（或创建新 domain + 新对象）
     process 重试 commit
@@ -218,7 +218,7 @@ shrink:
 | P4 | 有效上限 min(chain)；parent 收缩不遍历 descendant；`child.quota > parent.quota` 的用户态解释 | `resource_domain.c:106-136`；`resource_account.c:133-146` | D2/D3 |
 | P5 | mapping/PTE 的 consumer-side 上限：新 category、保留 map charge，或给出替代 bound | `memory_object.c:493-500` | D5b |
 | P6 | mandatory audit 事件；引用 `doc/roadmap/observability.md:203-213`，预留失败则 resize 不提交 | 现有 audit_cookie 只是标签，无 sink | D7 |
-| P7 | userspace 申请协议（system_manager 或 broker） | 尚未定义 | D6 |
+| P7 | userspace 申请协议（`init` 或 broker） | 尚未定义 | D6 |
 | P8 | construction ABI/epoch 复审；列出 create/commit/map 旧/新错误表；确认 RESIZE 全量授予的兼容性 | `doc/abi/lifecycle.md` | D8a/D8b |
 
 ## 复审处置（2026-10-25）
@@ -239,12 +239,12 @@ shrink:
 
 ## 未决问题
 
-- RESIZE right 由谁持有：parent domain、root/system_manager，还是专门的 memory broker。
+- RESIZE right 由谁持有：parent domain、root/`init`，还是专门的 memory broker。
 - 用户态如何展示 effective quota（min chain）与 child 自己申请的 quota；是否需要一个只读的 effective-limit 查询。
 - resize 是 per-category，还是允许一次提交整个 quota 数组；后者更容易做原子策略，但 ABI 更大。
 - manager 如何观察 usage：拉取查询、事件通知，还是只在 `-EDQUOT` 后被动处理。
 - 共享 memory object 的 charge 归属：提供者 domain 付费一次，还是每个 consumer 的 domain 分别计费。
-- 运行时申请协议放在 system_manager、独立 broker，还是由启动 manifest 预授权一组 domain。
+- 运行时申请协议放在 `init`、独立 broker，还是由启动 manifest 预授权一组 domain。
 - 新增 right/syscall 是否构成 construction 接口纪元变化；按“旧消费者会不会在混跑中失败”判断，而不是按改动大小。
 - account 锁尚未纳入 ranked lock；resize 与 release 期 debit 的锁序（capability → account，禁止持 account 锁做 kobject_put）需要单独登记和审计。
 - resize 是否需要 expected-old/CAS 语义，避免两个 manager 的批准被后到的 shrink 静默覆盖。

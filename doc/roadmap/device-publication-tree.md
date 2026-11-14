@@ -4,6 +4,10 @@
 
 父目标：`G-DEV-1`（正文在 `../engineering/requirement-index.md`）。
 
+方向变更候选：本树描述的 `PUBLISH → catalog → claim` 模型将被"内核只做资源仲裁"取代
+（`kernel-resource-arbitration.md`，2026-11-15 方向确认，全迁移）。迁移完成前条目保持现状，
+迁移时统一归档为 `SUPERSEDED`；新增需求不要再往本树里加 claim 形状条目。
+
 本树只展开 **LEGACY_IO 发布 → claim → 第一个字节** 这一支，作为 `RM-001` 的需求树。
 PCI_FUNCTION、P2b ECAM window、替换/退休（P7）不在本树内；它们各自拥有后续树或设计文档。
 机制细节仍归 `device-publication.md`、`device-authority.md` 和 `device.h`，本文件只记录
@@ -46,7 +50,7 @@ PCI_FUNCTION、P2b ECAM window、替换/退休（P7）不在本树内；它们�
           和新增 PUBLISH right；普通 child、伪造 capability 或仅凭 bundle
           自述的进程调用时得到 -EPERM，catalog 不变。
     证据：device-publication.md 的调用者/权限；待公共 header 和实现。
-    未覆盖：未来 system_manager 或独立 device_manager 的授权模型。
+    未覆盖：未来 init/registry 的授权模型（匹配归驱动，不再有集中 matcher）。
 
 ### R-DEV-2 root 能发布一个 LEGACY_IO 设备候选
 
@@ -120,7 +124,7 @@ PCI_FUNCTION、P2b ECAM window、替换/退休（P7）不在本树内；它们�
 ## 假设与失效条件
 
 - `A-DEV-1` production root 是最终 holder（拓扑 A），firmware discovery 和
-  device_manager 都在 root 内；若引入独立 device_manager，需重审授权来源。
+  grant 分发都在 root 内；若把 grant 分发拆出 root，需重审授权来源。
 - `A-DEV-2` FWMW window 足以让 ones 得到 COM2 的 `_HID/_UID/_CRS`；
   若表/namespace 不完整，根因归 firmware 树，不在此伪造候选。
 - `A-DEV-3` 首个设备仍是 COM2，且已有 LEGACY_IO claim backend；

@@ -16,7 +16,7 @@ production root 目前仍有意义，但它的意义正在从“系统 root 的�
 manager 等越来越多的业务逻辑。正确做法是：
 
     A. 现在保留一个最小 production root，冻结功能范围
-    B. ones/system_manager 接管相应职责后，逐步用它替换 production root
+    B. ones 的 init 角色接管相应职责后，逐步用它替换 production root
     C. 只有 Kernel Root Bundle transport、terminal 和真实 production gates 继续需要它
 
 ## 当前事实
@@ -53,7 +53,7 @@ manager 等越来越多的业务逻辑。正确做法是：
     验收：root 只能通过公开 construction/capability/device ABI 创建和授权成员；
           Kernel 不解释 supervisor/registry/device policy。
     证据：production root 的 spawn/supervisor 路径；ones 的 process/device probe。
-    未覆盖：ones 成为完整 system_manager。
+    未覆盖：ones 成为完整的 init/supervisor。
 
 ### R-ROOT-3 production 与 test 共用 Root Bundle transport
 
@@ -100,13 +100,13 @@ manager 等越来越多的业务逻辑。正确做法是：
 - `A-ROOT-2` ones 目前还没有完整替代 production root 的 supervisor/registry/
   device acceptance 能力。失效：ones 能运行同一组 production gates。
 - `A-ROOT-3` production root 的 COM2/registry 逻辑是 acceptance/reference policy，
-  不是 Kernel 必需机制。失效：出现无法由 ones/system_manager 解释的 Kernel 需求。
+  不是 Kernel 必需机制。失效：出现无法由 ones 的 init 角色解释的 Kernel 需求。
 
 ## 非目标
 
 - `N-ROOT-1` 不把 production root 变成新的 Kernel 内部模块或 ring 0 组件。
 - `N-ROOT-2` 不为保留 production root 而阻止 ones 接管 root 职责。
-- `N-ROOT-3` 不在本树决定具体 system_manager 服务拆分；那属于 G-USER-1。
+- `N-ROOT-3` 不在本树决定具体 init/service 拆分；那属于 G-USER-1。
 - `N-ROOT-4` 不把 production root 当前的 COM2 静态候选当成 Kernel authority 或
   长期 firmware discovery 方案。
 
@@ -116,9 +116,9 @@ manager 等越来越多的业务逻辑。正确做法是：
 
 1. **现在**：保留 production root，但只作为最小 reference/acceptance root；
    冻结新增业务功能。COM2 由 root 通过公开 `PUBLISH` 提交，Kernel 不再静态发布。
-2. **迁移**：把可复用的 supervisor/registry/device 逻辑迁入 ones 或
-   system_manager；为等价的 production gates 建立新的 root owner。
-3. **收口**：当 ones/system_manager 能覆盖 Root Bundle 启动、terminal、device
+2. **迁移**：把可复用的 supervisor/registry/device 逻辑迁入 ones；
+   为等价的 production gates 建立新的 root owner。
+3. **收口**：当 ones 的 init 角色能覆盖 Root Bundle 启动、terminal、device
    acceptance 和必要 smoke 后，删除或降级 production root；Kernel 只保留 Root Bundle
    transport 与 root 启动契约。
 

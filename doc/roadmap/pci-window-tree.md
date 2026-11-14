@@ -64,7 +64,7 @@ PCI_FUNCTION 的 publish、claim、VT-d requester 审计和 P7 退休不在本�
     反例：catalog 冻结/吊销后窗口仍可写；close 只释放对象不拆 PTE；
           子进程继承窗口 authority。
     证据：D10/D11；catalog 吊销路径；待 P2b 生命周期实现。
-    未覆盖：独立 device_manager 的持有者模型；P7 退休。
+    未覆盖：grant 分发拆出 root 后的持有者模型；P7 退休。
 
 ### R-WIN-5 窗口不成为设备 authority
 
@@ -123,7 +123,7 @@ PCI_FUNCTION 的 publish、claim、VT-d requester 审计和 P7 退休不在本�
 - `A-WIN-1` 每个 MCFG allocation 能由 (segment, start_bus, end_bus) 唯一区分；
   若存在重叠/重复 allocation，Kernel 必须拒绝而不是让 index 决定。
 - `A-WIN-2` root 是唯一初始 window holder，且不需要委派给子进程；若未来需要
-  device_manager，重新审 authority transfer。
+  root 之外的 grant 分发者，重新审 authority transfer。
 - `A-WIN-3` P2a 的 protected interval 覆盖窗口来源；若 MCFG allocation 与保护区间
   不一致，窗口 fail closed。
 - `A-WIN-4` 2 MiB 叶子足以覆盖主要窗口；碎片/不对齐范围回退 4 KiB，不声称全大页。

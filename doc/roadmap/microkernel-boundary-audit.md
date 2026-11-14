@@ -35,7 +35,7 @@ initial authority root
 
 - 组件认证可以作为root选择的userspace policy，但不由Kernel强制。签名、manifest、profile、firmware evidence或package来源
   不能替代实际组件实例与委托证明，也不授予硬件authority。
-- `firmware_service`、`module_manager`、`device_manager`和compatibility server都是受限委托，不是新的root。
+- `firmware_service`、registry 和 compatibility server 都是受限委托，不是新的root。
 - Kernel不解释system-component业务策略；只验证root绑定、generation、rights、resource bounds和不可绕过的
   safety predicate。
 - Debug boot的`DEBUG_ROOT`是显式独立authority，不得因普通boot、package签名或compatibility profile隐式出现。
@@ -172,7 +172,7 @@ type、target binding和quota组成的小型claim/launch plan。Kernel仍必须�
 
 ## Blocker 6：Manager、Registry与Service Framework过度中心化
 
-- `device_manager`是每个授权管理域中的逻辑role，不是不可替代的全局singleton process。
+- 驱动自匹配不是集中决策：任何授权域都可以运行自己的驱动集合，不存在"唯一匹配进程"。
 - Kernel graph、object identity和resource authority不依赖任何manager实例存活。
 - Registry只负责name/interface/publication incarnation/namespace visibility和返回已授权、可attenuate的connect authority；
   它不能铸造硬件authority，也不能成为第二套service admission root。
@@ -181,7 +181,7 @@ type、target binding和quota组成的小型claim/launch plan。Kernel仍必须�
   session incarnation。它不拥有这些事实，也不把它们压成一个可独立裁决的统一generation/lifecycle state。
   Profile、claim/session handles、restart policy、cleanup debt及service-specific payload使用typed extension或owner-local
   state，不能强迫所有service进入大而全framework。
-- `system_manager`、`module_manager`、`device_manager`和registry死亡只撤销其自身authority和publication；不能
+- `init` 和 registry 死亡只撤销其自身authority和publication；不能
   破坏kernel canonical facts或静默接管旧session。
 
 ## Required Review：不自动判错但必须收口的边界

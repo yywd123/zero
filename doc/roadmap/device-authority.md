@@ -2,6 +2,9 @@
 
 状态：`PROPOSED`（D12 退休协议已确认 2026-10-25；其余待确认；未确认前不改公共记录格式与 claim 契约）
 
+方向变更候选：内核只做资源仲裁、设备描述归用户态注册表（`kernel-resource-arbitration.md`，
+方向已于 2026-11-15 确认，机制待定）。本文其余内容描述当前实现与已知缺陷，迁移完成前仍是现状事实。
+
 本文分三层：**不变量**、**落地前置**（当前机制不具备）、**独立缺陷**（已发现但不属于本专题）。
 本文已经过四份分项复审（P2/P3/P4/P6）与一份全局一致性复审；未实现的条目不得当作现状引用。
 
@@ -22,7 +25,7 @@
     discovery authority  把物理设备描述发布进 catalog 的唯一权限。bootstrap 时安装给
                          production process，由它作为最终 holder（拓扑 A）。
 
-    device_manager       受权管理域内的 userspace driver-orchestrator。创建 INERT child、
+    driver-orchestrator  已拆分（2026-11-15）：匹配归驱动自己，创建 INERT child 与派生 grant 归 root，
                          申请 claim、验证 READY 并发布 service；持有不可转授的 manager authority。
                          见 `roadmap/device.md`。
 
@@ -64,7 +67,7 @@ D3 平台基线内的总线，其拓扑应由发现 authority 在不认领任何
 D4 派生设备不进入 Kernel catalog，也不产生新的 Kernel 资源 authority。
    它由拥有其父设备的 driver 维护，携带 parent 链；出现、消失、重新枚举都是 driver 事件。
 
-D5 物理设备的授予由 device_manager 发起，Kernel 验证：
+D5 物理设备的授予由 root 发起（不再经 device_manager），Kernel 验证：
    manager 的不可转授 manager authority、目标进程的 construction/install authority、目标处于 INERT、
    资源与 claim 边界，以及 `PCI_FUNCTION` locator 的 requester 隔离事实（P6）。
    `FIRMWARE_DEVICE` 在 claim 期显式记为 provider-attested，不静默跳过。
@@ -243,7 +246,7 @@ claim registry 的唯一键是 `(locator, incarnation)`，generation 不进入�
 状态：`PROPOSED`（维护者 2026-10-24 确认方向；落成独立条目后再 supersede `services.md`
 的独立 firmware_service 描述）
 
-- root 是一个进程、一个失败域：firmware discovery（uACPI）与 device_manager 都在 root 内。
+- root 是一个进程、一个失败域：firmware discovery（uACPI）与 grant 分发都在 root 内。
   前者消费 boot environment 交付的 immutable ACPI 表快照，产出设备记录草案；后者创建 INERT
   driver、代 claim、装 caps 并启动。
 - discovery authority 与 manager authority 都归 root，且都不可复制、委派或转交。firmware discovery
@@ -264,7 +267,7 @@ claim registry 的唯一键是 `(locator, incarnation)`，generation 不进入�
 
 ## 与其它文档的关系
 
-- `roadmap/device.md`：device_manager 的不可转授 manager authority 与 INERT child 模型；D5 服从它。
+- `roadmap/device.md`：manager authority 的不可转授与 INERT child 模型；D5 服从它。
 - `roadmap/device-graph.md`：firmware provider 可多；D1/D3 只针对发布 authority，并提议取代其中
   "kernel trusted scanner" 一条；确认前以 device-graph 为准。
 - `architecture/kernel-architecture.md:31-32` 禁止 Kernel 保存"设备目录"。本文的 catalog 只有
