@@ -1,6 +1,6 @@
 # 硬件 grant：资源授权的契约
 
-状态：`PROPOSED`（含公共 ABI 影响，需维护者确认形状后才实现）
+状态：`PROPOSED`（含公共 ABI 影响；三处形状已按理由定下并写在"已决"，实现前仍需确认）
 
 方向 owner 是 `kernel-resource-arbitration.md`。本文定 grant 的记录、派生与撤销语义。
 **本文件不含实现**；实现顺序见文末。
@@ -82,13 +82,46 @@ G3  把 PS/2 键盘改成"驱动自匹配 + root 派生 grant"，旧 claim 路�
 G4  删除 claim/catalog/PUBLISH 记录与 backend 形状表（含 class_identity 的 authority 用法）
 ```
 
-## 未定项
+## 已决（按理由定，维护者可推翻）
 
-1. **根 grant 怎么进 boot**：bootstrap attachment 新增一段"范围集合"，还是 root 从固件
-   自己算出范围后向内核"登记"？前者把事实固化在启动数据里，后者需要一条"登记根 grant"
-   的 syscall 且内核无从验证——两者信任结构不同，需维护者定。
-2. **`DERIVE` 权与"谁能派生"**：是否允许转授链无限深；是否需要每域上限。
-3. **MMIO 的 length 语义**：映射字节数还是 BAR 原始长度，取决于 P2b 现有窗口记录，不在这里定。
+### 根 grant 是什么
+
+派生树的根：启动时内核交给 root 的那份"这些硬件范围归你"的授权，带 `DERIVE` 权。
+没有它，派生就无从开始，"谁先来谁得"会成为唯一仲裁规则。它只描述**空间**，不描述设备。
+
+### 根 grant 从哪来：三条架构事实，不放固件范围表
+
+```text
+PIO    0 .. 0xFFFF 减去内核保留端口（当前 0x3F8-0x3FF early serial、0xCF8-0xCFF PCI config）
+IRQ    0 .. GSI_MAX-1（GSI_MAX 来自内核已消费的 MADT 事实）减去内核保留
+MMIO   整个物理地址空间；派生时内核拒绝与 physical_resource_registry 里
+       RAM / BUDDY / KERNEL / FIRMWARE / DIRECT_MAP_ALIAS 重叠的范围
+```
+
+理由：把固件 `_CRS` 的范围表放进 boot，等于把设备事实重新塞回 ring0——uACPI 已经移出
+ring0，内核读不了它。而"root 拥有全部、自己分发"正是已确认的权利模型。副作用是
+"发布者谎报设备"这个攻击面消失了：没有发布者，只有 grant 持有者。
+
+残余风险：root 若把 0xCF9（reset）派给某个驱动，机器会重启。这是 root 的 policy 责任；
+内核只保留自己真正在用的那几段，并把这层关系写成实现常量而不是 ABI。
+
+### DERIVE 链
+
+不设深度上限，改成三条可验证的约束：
+
+1. 权利只能衰减，子范围必须 ⊆ 父范围。
+2. 撤销必须级联；父必须始终能追溯自己的全部子（否则撤不掉）。
+3. 数量预算：`resource_domain` 增加 `RESOURCE_HW_GRANTS` 类别，按域记账。
+
+理由：真实需求存在（驱动要给子服务一块窗口、总线驱动要给下游设备窗口），限死一层会
+逼出"整块设备窗口直接给出"的更差做法。风险（账目爆炸、撤销级联）用预算与后置条件管，
+不用深度限制管。
+
+### MMIO length
+
+grant 的 `length` 是**物理范围长度**（BAR 或窗口的原始长度）；映射是另一件事，
+`MAP` 的长度 ≤ grant 长度且页对齐。把两者分开，避免用"映射字节数"当授权上限。
+同理：PIO `length` 是端口个数，IRQ `length` 是 1（将来 MSI 按向量数）。
 
 ## 不做
 
