@@ -346,5 +346,8 @@ struct zero_experimental_device_publish_request {
 | 旧 root 收到 attachment_list | 拒绝启动（construction epoch 不匹配），不得静默按旧布局解释 |
 | update 后旧 view claim commit | `-ESTALE`，已成立 claim 不被 update 撤销 |
 
-每个负例必须命中具体断言；timeout/panic 不算证人。S5 依赖 P2b ECAM window，S6 依赖 QMP
-`send-key` 与 readiness marker。
+每个负例必须命中具体断言；timeout/panic 不算证人。S5 依赖 P2b ECAM window。S6 的输入刺激
+由 Scaffold runner 的可选 QMP `send-key` 注入提供（`ZERO_QEMU_SEND_KEYS` /
+`ZERO_QEMU_SEND_KEY_INTERVAL` / `ZERO_QEMU_SEND_KEY_LIMIT`，默认关闭，且必须借用 runner
+自己那一条 QMP session）。guest 没有对 host 可观测的就绪通道（`printk` 只进 Kernel ring），
+所以不用 readiness marker，改用周期性注入 + guest 有界轮询覆盖启动抖动。

@@ -192,6 +192,11 @@ D12 退休/换代协议（已确认 2026-10-25；本 epoch 不实现，remove/re
     不撤销已成立 claim。当前 view 谓词有 present/generation/incarnation，snapshot 谓词有
     present/generation/incarnation/topology_generation/private_binding；P7 必须补 state==LIVE。
     锁序：domain->lock → claim_lock；注册点必须按这个顺序持锁后复查。
+    当前实现事实（2026-11-14 实测，不是新裁决）：claim 的 authority 生命周期绑在
+    **target process** 上（`claim_authority.c` 的 `lifetime_anchor_bind(&target->lifetime_anchor…)`）。
+    target 终止即触发 revoke（fault 6），端口租约与 IRQ 随回收；因此"设备端口仍被占据"的
+    负例必须在 target 存活时观察，driver 退出后端口已经可用。重试用同一 `request_identity`
+    再 propose 会得 `-EEXIST`（失败提案的身份不复用）。
 
 ## 落地前置
 

@@ -21,7 +21,28 @@
 - ones 已用公开 ABI 完成 COM2 动态链路：uACPI discovery -> PUBLISH -> catalog -> claim，
   INERT child 写 0x2f8 并由 QEMU COM2 捕获到字节；缺 `INSTALL_CAPABILITY`、错 resource key
   两个负例分别命中 201/202，stale generation 由 host 单测覆盖。证据归 ones `doc/progress.md`；
-  PCI/IRQ 投递/退休仍未覆盖。
+  该设备的 IRQ 投递/退休仍未覆盖。
+- PS/2 键盘走同一公开 claim ABI 已跑通（ones `ps2-probe`）：locator 是 `FIRMWARE_DEVICE`
+  （`PNP0303`、固件没声明 `_UID` 故 uid=0、`evidence=PROVIDER_ATTESTED`），root 发布后从
+  catalog 复核，再用 `CLAIM_PROPOSE/COMMIT` 认领 `0x60`/`0x64` + IRQ 1；Kernel `prepare`
+  逐段 `pio_lease` 并 route edge/high IRQ，child 只消费安装到它表里的三个 cap。
+  IRQ 投递已验证：child 初始化 i8042 后 `IRQ_ARM` → 阻塞 `IRQ_WAIT` → 读投递记录
+  （`delivery_sequence` 与 `delivery_identity.high` 一致）→ 之后才读数据端口，把字节喂给
+  生产解析器 `drivers/ps2/src/decode.c`，要求同一个键先 press 再 release（中间 `F0` 前缀
+  须 `ACK+REARM`）→ 收尾 `ACK(KEEP_MASKED)`。读端口排在 WAIT 返回之后，所以成功即证明
+  收到过真实投递。负例阶梯：不注入 → `main_status=0x3c`（60，一次投递都没有），注入 `b`
+  → `0x41`（65，有投递但没配出期望键）。一条实测约束：edge IRQ 下中断处理必须一次把
+  输出缓冲读干，只读一个字节会让队列常非空、IRQ 线常高、不再产生新边沿（表象正是
+  `0x41`）。键盘事件已跨进程：root 建 endpoint、给 driver 派生 SEND、给独立 client 派生
+  RECEIVE，client 断言同一键 press+release 后退出（ones `doc/ps2-input-tree.md`）。生命周期：
+  端口仍被持有时第二个 claim 的 commit 得 `-EEXIST`，revoke 到 `TERMINAL_RELEASED` 后可重新
+  claim；claim 生命周期绑 target process，driver 退出即收回端口/IRQ（`device-authority.md`
+  已记）。未覆盖：input dispatcher/布局、鼠标、coalesce 的实际行为、退休/换代。证据归 ones
+  `doc/progress.md`。
+- Scaffold production runner 增加可选 QMP `send-key` 注入（`ZERO_QEMU_SEND_KEYS` /
+  `ZERO_QEMU_SEND_KEY_INTERVAL` / `ZERO_QEMU_SEND_KEY_LIMIT`，默认关闭）：注入借用 runner
+  自己那一条 QMP session，且在 screendump/quit 之前必须断开。guest 侧没有可观测的就绪
+  通道，因此用周期性注入 + child 有界轮询覆盖启动抖动，不建立 host 侧 readiness marker。
 - root 组成已登记（`device-authority.md`“Root 组成”，PROPOSED）：firmware discovery（uACPI）与
   device_manager 都在 root 内，root 自己 publish；独立 firmware_service 延后。
 - S2/P3b 实现基线保留在 `doc/roadmap/device-publication.md`。Kernel 的 ACPI snapshot
@@ -35,7 +56,7 @@
 - 下一个 gate：P3a 已用 COM2 与 host 单测验证；P2a 的 protect 由 guest isolation lane 验证
   （host 无 MCFG fixture，未做直连单测）；P3b 的 LEGACY_IO 发布由 firmware window 解锁，
   PCI_FUNCTION locator publish 已接入并复核；Kernel 已生成 BAR MMIO resource，
-  claim backend 和 P7 仍需实现。
+  PCI MMIO claim backend 的 prepare 已实现、ones VGA claim 未接线，P7 仍未激活。
 - `REPO-001`（过程目标）：以依赖树形式重新审视仓库目前内容。入口是
   `doc/engineering/requirement-index.md`；已有 CONFIRMED/owner 正文只链接，不搬家。
   唯一执行顺序见 `doc/roadmap/integration-roadmap.md`；`current_todo` 只保留当前
