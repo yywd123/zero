@@ -103,7 +103,9 @@ static int locator_validate(const device_discovery_locator_t *locator) {
 	if(locator->kind == DEVICE_DISCOVERY_LOCATOR_PCI_FUNCTION) {
 		if(locator->segment != 0 || locator->device > 31
 				|| locator->function > 7
-				|| locator->legacy_base != 0 || locator->legacy_length != 0)
+				|| locator->firmware_hid != 0
+				|| locator->firmware_uid != 0
+				|| locator->firmware_flags != 0)
 			return -EINVAL;
 		uint32_t id = pci_read_config_segment(locator->segment, locator->bus,
 			locator->device, locator->function, 0, 4);
@@ -122,13 +124,35 @@ static int locator_validate(const device_discovery_locator_t *locator) {
 			return -EINVAL;
 		return 0;
 	}
-	if(locator->kind == DEVICE_DISCOVERY_LOCATOR_LEGACY_IO) {
-		if(locator->legacy_length == 0
-				|| locator->legacy_base > UINT16_MAX
-				|| locator->legacy_length > UINT32_C(0x10000)
-				|| locator->legacy_base + locator->legacy_length
-					> UINT32_C(0x10000))
+	if(locator->kind == DEVICE_DISCOVERY_LOCATOR_FIRMWARE_DEVICE) {
+		/*
+		 * Kernel 没有 AML 解释器，读不了 _HID/_UID，所以这里只校验结构：
+		 * HID 是 8 个可打印 ASCII，UID 与"是否声明过"自洽，PCI 字段必须空。
+		 * 该设备在固件里是否真的拥有这些资源由 root 的 uACPI 结果担保，
+		 * evidence 因此只能是 PROVIDER_ATTESTED。
+		 */
+		if(locator->segment != 0 || locator->bus != 0 || locator->device != 0
+				|| locator->function != 0 || locator->vendor_id != 0
+				|| locator->device_id != 0 || locator->revision != 0
+				|| locator->class_code != 0 || locator->subclass != 0
+				|| locator->prog_if != 0)
 			return -EINVAL;
+		if(locator->firmware_flags
+				& ~ZERO_EXPERIMENTAL_DEVICE_FIRMWARE_FLAG_UID_DECLARED)
+			return -EINVAL;
+		if((locator->firmware_flags
+				& ZERO_EXPERIMENTAL_DEVICE_FIRMWARE_FLAG_UID_DECLARED) == 0
+				&& locator->firmware_uid != 0)
+			return -EINVAL;
+		uint64_t hid = locator->firmware_hid;
+		if(hid == 0) return -EINVAL;
+		/* 短 HID（如 7 字符 PNP0501）用 0 右填充；0 之后不允许再出现字符。 */
+		bool padding = false;
+		for(unsigned i = 0; i < 8; i++) {
+			uint8_t c = (uint8_t)(hid >> (56 - i * 8));
+			if(c == 0) { padding = true; continue; }
+			if(padding || c < 0x20 || c > 0x7e) return -EINVAL;
+		}
 		return 0;
 	}
 	return -EINVAL;
@@ -144,10 +168,13 @@ static zero_experimental_device_identity_t locator_identity(
 				| locator->function,
 			.high = DEVICE_DISCOVERY_LOCATOR_PCI_FUNCTION,
 		};
-	return (zero_experimental_device_identity_t) {
-		.low = (locator->legacy_base << 17) | locator->legacy_length,
-		.high = DEVICE_DISCOVERY_LOCATOR_LEGACY_IO,
-	};
+	if(locator->kind == DEVICE_DISCOVERY_LOCATOR_FIRMWARE_DEVICE)
+		return (zero_experimental_device_identity_t) {
+			.low = locator->firmware_hid,
+			.high = ((uint64_t)DEVICE_DISCOVERY_LOCATOR_FIRMWARE_DEVICE << 32)
+				| locator->firmware_uid,
+		};
+	return (zero_experimental_device_identity_t) { 0 };
 }
 
 void device_discovery_domain_init(device_discovery_domain_t *domain) {
@@ -593,8 +620,9 @@ static int build_view(device_discovery_domain_t *domain,
 		.class_code = slot->publication.locator.class_code,
 		.subclass = slot->publication.locator.subclass,
 		.prog_if = slot->publication.locator.prog_if,
-		.legacy_base = slot->publication.locator.legacy_base,
-		.legacy_length = slot->publication.locator.legacy_length,
+		.firmware_hid = slot->publication.locator.firmware_hid,
+		.firmware_uid = slot->publication.locator.firmware_uid,
+		.firmware_flags = slot->publication.locator.firmware_flags,
 	};
 	ret = append_record(view, &locator_record, sizeof(locator_record));
 	if(ret != 0) return ret;

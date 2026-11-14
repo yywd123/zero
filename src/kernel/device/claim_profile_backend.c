@@ -335,9 +335,12 @@ void device_claim_profile_com2_publication(
 	*publication = (device_discovery_publication_t) {
 		.identity = identity(1),
 		.locator = {
-			.kind = DEVICE_DISCOVERY_LOCATOR_LEGACY_IO,
-			.legacy_base = COM2_PIO_BASE,
-			.legacy_length = COM2_PIO_LENGTH,
+			.kind = DEVICE_DISCOVERY_LOCATOR_FIRMWARE_DEVICE,
+			.firmware_hid = ZERO_EXPERIMENTAL_DEVICE_FIRMWARE_HID(
+				'P', 'N', 'P', '0', '5', '0', '1', 0),
+			.firmware_uid = 2,
+			.firmware_flags
+				= ZERO_EXPERIMENTAL_DEVICE_FIRMWARE_FLAG_UID_DECLARED,
 		},
 		.class_identity = {
 			.low = ZERO_EXPERIMENTAL_DEVICE_CLASS_LEGACY_UART_16550_LOW,

@@ -28,9 +28,10 @@
 
     driver               被 manager 创建并接收 claim 的 INERT child，运行后成为设备服务。
 
-    physical device      平台可直接寻址的设备。locator 只有两类：
-                           PCI_FUNCTION  segment/bus/device/function
-                           LEGACY_IO     I/O 端口范围（如 COM2 的 0x2f8..0x2ff）
+    physical device      平台可直接寻址的设备。locator 有三类：
+                           PCI_FUNCTION     segment/bus/device/function
+                           FIRMWARE_DEVICE  _HID + _UID（如 COM2 的 PNP0501/2）
+                           （LEGACY_IO 已退役：它用端口范围当设备身份）
                          只有物理设备进入 Kernel catalog。
 
     derived device       位于某个物理设备（或其 driver）之下、只能通过该 driver 访问的设备。
@@ -66,7 +67,7 @@ D4 派生设备不进入 Kernel catalog，也不产生新的 Kernel 资源 autho
 D5 物理设备的授予由 device_manager 发起，Kernel 验证：
    manager 的不可转授 manager authority、目标进程的 construction/install authority、目标处于 INERT、
    资源与 claim 边界，以及 `PCI_FUNCTION` locator 的 requester 隔离事实（P6）。
-   `LEGACY_IO` 在 claim 期显式记为 not-applicable，不静默跳过。
+   `FIRMWARE_DEVICE` 在 claim 期显式记为 provider-attested，不静默跳过。
    Kernel 没有"driver"这一身份，也不应假装有。
    普通用户进程没有 claim right；它与设备的关系是持有 driver 端点 capability 并调用其协议。
 
@@ -84,9 +85,11 @@ D7 locator 是标识符，不是验证结论。每条 locator 带 kind；evidenc
    revision/class/subclass/prog_if 由 Kernel 记入 evidence。发布方不提供这些字段，所以没有"与声明比对"
    这一步；与已有记录比较只用于分类 update/replacement（不同即换代）。
    evidence 是**发布时刻的观测**，不是持续事实，不因 revalidate 刷新。
-   `LEGACY_IO` 只能是 `PROVIDER_ATTESTED`；其区间必须恰好等于该记录中某一个 PIO resource 的
-   `[base, base+length)`，否则拒绝（PIO resource 是 authority owner，locator 是位置 owner；
-   identity 由 Kernel 从 locator 派生，发布方不提供）。
+   `FIRMWARE_DEVICE` 只能是 `PROVIDER_ATTESTED`：Kernel 没有 AML 解释器，读不了 `_HID`/`_UID`/`_CRS`，
+   只能校验 HID 是 8 字节可打印 ASCII、UID 与"是否声明过 `_UID`"自洽、PCI 字段为空。
+   该设备在固件里是否真的拥有这些资源由发布方的 uACPI 结果担保，Kernel 不作此声明。
+   端口、MMIO、IRQ 全部只出现在 resources 里；identity 由 Kernel 从 locator 派生（`low` = HID，
+   `high` = kind<<32 | UID），发布方不提供。
    不存在 "NONE" 这种 locator；没有地址的设备不应被发布。
    DMA 事实（requester_id、unit_index、explicit_scope、direct_root_endpoint、`dmar_generation`）的 owner
    是 DMAR/VT-d；provider 不得提交，catalog 只保存 Kernel 派生的快照。claim 期只验证该快照与当前
@@ -123,18 +126,18 @@ D9 locator 表示位置，是槽位键；identity 由 Kernel 从 locator 派生�
    incarnation 的全部 claim 后，新记录才 LIVE。publish 进 RETIRED/空槽同样建立新住户，incarnation
    递增。
    evidence 相等不证明同一住户（同型号换卡不可检出）；Kernel 只保证"声明换代就撤旧 effect"，
-   不保证"没声明就没换"。LEGACY_IO 只能靠显式声明。
+   不保证"没声明就没换"。固件身份只能靠显式声明。
    换代与 remove 本 epoch 不实现，一律 `-ENOTSUP`；协议见 D12 与 P7。P3 系列只做首次 publish 与
    update，不实现 remove——当前没有 publish syscall（P3b 加），`device_discovery_remove` 返回
    `-ENOTSUP` 且不撤销任何 effect。
    唯一性：同一 locator 只允许一个 LIVE/RETIRING/QUARANTINED 记录；PCI 按 segment+BDF 相等，
-   LEGACY_IO 按区间重叠（全平台 64K PIO）。跨 kind 的同一物理设备（PCI + ISA 兼容解码）是非目标。
+   FIRMWARE_DEVICE 按 (HID, UID) 相等。跨 kind 的同一物理设备（PCI + ISA 兼容解码）是非目标。
    实现：槽位键改 locator（P3a 已完成）；墓碑保留 generation/incarnation floor，P7 落地后下一次
    publish 的 generation 与下一次占用的 incarnation 各取 floor+1，永不回退/重置，scan 只返回 LIVE；
    任何被接受的 publish 递增 `publication_ticket`
    （scan 可见性）与 topology_generation（快照/在途 claim 失效）；replacement 额外递增 incarnation。
-   catalog 不做跨记录资源区间排他：MMIO 由 physical_resource_registry 租约保证，`LEGACY_IO`
-   的独占由 locator 唯一性保证，PIO 目前没有区间仲裁——不得写成已有。
+   catalog 不做跨记录资源区间排他：MMIO 由 physical_resource_registry 租约保证，PIO 由
+   `pio_lease` 独占租约保证（T-LIO-1 已实现），固件设备的身份唯一性由 locator 相等保证。
 
 D10 发现 authority 不可用时，平台没有描述：catalog 被吊销，配置空间窗口一并拆除，所有 claim 失败。
     不得留下"能读配置空间但无发布权"的状态。当前只有 catalog 整体吊销，没有"冻结"状态。
@@ -198,11 +201,11 @@ D12 退休/换代协议（已确认 2026-10-25；本 epoch 不实现，remove/re
 | P2a | 把每个 MCFG allocation 登记为 protected interval（allocation 事实导出留给 P2b 的消费者） | 已完成（2026-10-24）：`pci_init_ecam` 在 UC direct-map 后逐条 protect，失败即 panic；host 无 MCFG fixture，guest isolation lane 证明启动不受影响 | D11 |
 | P2b | 窗口对象与 OPEN/DESCRIBE/MAP；分块安装；close/吊销即拆 | OPEN/DESCRIBE/MAP/UNMAP 4K/2M 已实现，close/catalog dependency 拆 PTE；全窗口与部分 2M 回滚已联调 | D11 |
 | P3a | locator 记录（epoch 2）+ 槽位键改 locator + identity 内核派生 + generation/incarnation + view/snapshot/manifest 带 locator+incarnation + claim 键改 `(locator, incarnation)` | 已完成（2026-10-24）；PCI 发布仍 `-ENOTSUP`，`private_binding` 仍为输入 | D7、D9 |
-| P3b | publish syscall + update 分类（evidence/resources 相等校验，变化即 `-ENOTSUP`）+ PCI 配置空间复核 + `private_binding` 改为内核派生 | publish syscall、LEGACY_IO/PCI_FUNCTION locator 复核、Kernel BAR sizing/resource、PCI MMIO claim backend 的 prepare 已实现；ones VGA claim 和 P7 未完成 | D7、P6 |
+| P3b | publish syscall + update 分类（evidence/resources 相等校验，变化即 `-ENOTSUP`）+ PCI 配置空间复核 + `private_binding` 改为内核派生 | publish syscall、FIRMWARE_DEVICE/PCI_FUNCTION locator 复核、Kernel BAR sizing/resource、PCI MMIO claim backend 的 prepare 已实现；ones VGA claim 和 P7 未完成 | D7、P6 |
 | P7 | 退休/换代协议实现：publication_gate + STAGED claim 线性化点 + 锁序 + 期望 generation 检查 + 重试入口（协议已裁决，见 D12） | 本 epoch 未实现；remove/replacement 返回 `-ENOTSUP`；无 rescan 消费者 | D12 实现前置，不是排期项 |
 | P5 | authority 绑定 bundle 的 main process，不是 bundle policy 选择 | `production_init.c` → `catalog_bootstrap.c` | 记录性，不阻塞 |
 | P6-0 | arch adapter + host stub（core 不直接依赖 vtd） | `vtd_requester_audit()` 无调用者且被 host 构建排除 | P6 |
-| P6-1 | commit 期审计：PCI_FUNCTION 必须通过、LEGACY_IO 显式 N/A、transient/permanent 分开 | claim 无地址入参；审计入口不查 runtime ACTIVE | D5 |
+| P6-1 | commit 期审计：PCI_FUNCTION 必须通过、固件身份显式 provider-attested、transient/permanent 分开 | claim 无地址入参；审计入口不查 runtime ACTIVE | D5 |
 | P6-2 | 记录 binding 与审计结果交叉校验；singleton 改用内核组键 | 组键当前取自 provider 字段 | D7、D8 |
 | P6-3 | proposal 流新增 REQUESTER_EVIDENCE 记录（需 P3 epoch） | proposal 在 propose 期封存 | 可观测性 |
 
@@ -269,7 +272,8 @@ claim registry 的唯一键是 `(locator, incarnation)`，generation 不进入�
 
 ## 失败语义
 
-- 发布被拒：locator 无法复核、BDF 不在 MCFG allocation 内、`LEGACY_IO` 与 PIO resource 区间不等、
+- 发布被拒：locator 无法复核、BDF 不在 MCFG allocation 内、固件身份字段非法（HID 非可打印 ASCII、
+  UID 与 `_UID` 声明位不自洽、混入 PCI 字段）、
   发布方自带 identity/generation、update 中 resources 变化、remove/replacement（本 epoch 未实现，
   `-ENOTSUP`）、authority 不匹配 → 拒绝该条，不静默降级。本 epoch 不存在 RETIRING/QUARANTINED；
   它们只在退休协议落地后出现；落地后 locator 处于 RETIRING 时只有携带匹配期望 generation 的同一
@@ -301,7 +305,8 @@ claim registry 的唯一键是 `(locator, incarnation)`，generation 不进入�
    不覆盖"这台是 UART"这类语义。
 5. claim 期不做当前硬件回读，接受"发布时刻观测 + generation/topology_generation 等值"；该等值只约束
    claim 成立，不再用于已成立 claim 的有效性；update 不撤销已成立 claim；TOCTOU 限制在 D7 写明。
-6. `LEGACY_IO` 本 epoch 只允许恰好一个 PIO resource，且与 locator 区间相等；多窗口设备不表达。
+6. `FIRMWARE_DEVICE` 的资源条数不受限：端口、MMIO、IRQ 各自独立记录，多段端口因此可表达
+   （PS/2 键盘的 0x60 与 0x64 就是两个单字节 PIO resource）。
 7. `REQUESTER_EVIDENCE` 记录暂不进入 proposal 流，列为 P6-3 / 下个 epoch 的候选。
 8. "requester 未被覆盖"本阶段用 `-ENOTSUP`，与"平台无 DMAR"的 `-ENODEV` 区分；此取值是临时的。
 9. locator 是位置与槽位键；identity 由内核从 locator 派生；generation/incarnation 均由内核分配，

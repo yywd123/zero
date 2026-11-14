@@ -72,13 +72,14 @@ int device_publish_request_decode(
 			|| request->locator.reserved3 != 0
 			|| request->locator.pci_reserved != 0)
 		return -EINVAL;
-	if(request->locator.kind != DEVICE_DISCOVERY_LOCATOR_LEGACY_IO
+	if(request->locator.kind != DEVICE_DISCOVERY_LOCATOR_FIRMWARE_DEVICE
 			&& request->locator.kind
 				!= DEVICE_DISCOVERY_LOCATOR_PCI_FUNCTION)
 		return -ENOTSUP;
 	if(request->locator.kind == DEVICE_DISCOVERY_LOCATOR_PCI_FUNCTION
-			&& (request->locator.legacy_base != 0
-				|| request->locator.legacy_length != 0
+			&& (request->locator.firmware_hid != 0
+				|| request->locator.firmware_uid != 0
+				|| request->locator.firmware_flags != 0
 				|| request->locator.device > 31
 				|| request->locator.function > 7
 				|| request->resource_count != 0))
@@ -100,8 +101,9 @@ int device_publish_request_decode(
 	publication->locator.class_code = request->locator.class_code;
 	publication->locator.subclass = request->locator.subclass;
 	publication->locator.prog_if = request->locator.prog_if;
-	publication->locator.legacy_base = request->locator.legacy_base;
-	publication->locator.legacy_length = request->locator.legacy_length;
+	publication->locator.firmware_hid = request->locator.firmware_hid;
+	publication->locator.firmware_uid = request->locator.firmware_uid;
+	publication->locator.firmware_flags = request->locator.firmware_flags;
 	publication->property_count = request->property_count;
 	publication->resource_count = request->resource_count;
 	for(uint16_t i = 0; i < request->property_count; i++) {

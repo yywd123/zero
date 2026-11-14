@@ -1121,9 +1121,17 @@ static void production_publish_com2(uint64_t catalog) {
 		= ZERO_EXPERIMENTAL_DEVICE_CLASS_LEGACY_UART_16550_LOW;
 	request.class_identity.high
 		= ZERO_EXPERIMENTAL_DEVICE_CLASS_LEGACY_UART_16550_HIGH;
-	request.locator.kind = ZERO_EXPERIMENTAL_DEVICE_LOCATOR_KIND_LEGACY_IO;
-	request.locator.legacy_base = 0x2f8;
-	request.locator.legacy_length = 8;
+	/*
+	 * COM2 的固件身份：_HID = PNP0501、_UID = 1（QEMU DSDT 的第二个 16550）。
+	 * 端口 0x2f8 在 resources 里，不参与身份。
+	 */
+	request.locator.kind
+		= ZERO_EXPERIMENTAL_DEVICE_LOCATOR_KIND_FIRMWARE_DEVICE;
+	request.locator.firmware_hid = ZERO_EXPERIMENTAL_DEVICE_FIRMWARE_HID(
+		'P', 'N', 'P', '0', '5', '0', '1', 0);
+	request.locator.firmware_uid = 2;
+	request.locator.firmware_flags
+		= ZERO_EXPERIMENTAL_DEVICE_FIRMWARE_FLAG_UID_DECLARED;
 	request.property_count = 1;
 	request.properties[0].namespace_id
 		= ZERO_EXPERIMENTAL_DEVICE_PROPERTY_NAMESPACE_PLATFORM;

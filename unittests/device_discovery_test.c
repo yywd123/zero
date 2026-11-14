@@ -304,9 +304,12 @@ static device_discovery_publication_t com2_publication(uint64_t generation) {
 	device_discovery_publication_t publication = {
 		.identity = discovery_identity(1),
 		.locator = {
-			.kind = DEVICE_DISCOVERY_LOCATOR_LEGACY_IO,
-			.legacy_base = 0x2f8,
-			.legacy_length = 8,
+			.kind = DEVICE_DISCOVERY_LOCATOR_FIRMWARE_DEVICE,
+			.firmware_hid = ZERO_EXPERIMENTAL_DEVICE_FIRMWARE_HID(
+				'P', 'N', 'P', '0', '5', '0', '1', 0),
+			.firmware_uid = 2,
+			.firmware_flags
+				= ZERO_EXPERIMENTAL_DEVICE_FIRMWARE_FLAG_UID_DECLARED,
 		},
 		.class_identity = {
 			.low = ZERO_EXPERIMENTAL_DEVICE_CLASS_LEGACY_UART_16550_LOW,
@@ -2169,7 +2172,8 @@ static bool device_catalog_bootstrap_test(void) {
 	}
 	TEST_CHECK(device_catalog_bootstrap_publish_graph(&graph, 1) == -ENOSPC);
 	device_discovery_publication_t legacy = com2_publication(1);
-	legacy.locator.legacy_base = 0x3f8;
+	legacy.locator.firmware_uid = 0;
+	legacy.locator.firmware_flags = 0;
 	legacy.resources[0].detail.pio.base = 0x3f8;
 	TEST_CHECK(device_catalog_bootstrap_publish(&legacy) == 0);
 	device_discovery_publication_t publication = com2_publication(1);
@@ -2191,12 +2195,18 @@ static bool device_catalog_bootstrap_test(void) {
 	device_discovery_view_t view;
 	TEST_CHECK(device_discovery_scan_open(&opened->domain, true, &scan) == 0);
 	TEST_CHECK(device_discovery_scan_next(&scan, &view) == 1);
-	TEST_CHECK(view.identity.low == (((uint64_t)0x3f8 << 17) | 8)
-		&& view.identity.high == 2);
+	TEST_CHECK(view.identity.low
+			== ZERO_EXPERIMENTAL_DEVICE_FIRMWARE_HID('P', 'N', 'P', '0',
+				'5', '0', '1', 0)
+		&& view.identity.high
+			== (((uint64_t)DEVICE_DISCOVERY_LOCATOR_FIRMWARE_DEVICE << 32) | 0));
 	device_discovery_view_close(&view);
 	TEST_CHECK(device_discovery_scan_next(&scan, &view) == 1);
-	TEST_CHECK(view.identity.low == (((uint64_t)0x2f8 << 17) | 8)
-		&& view.identity.high == 2);
+	TEST_CHECK(view.identity.low
+			== ZERO_EXPERIMENTAL_DEVICE_FIRMWARE_HID('P', 'N', 'P', '0',
+				'5', '0', '1', 0)
+		&& view.identity.high
+			== (((uint64_t)DEVICE_DISCOVERY_LOCATOR_FIRMWARE_DEVICE << 32) | 2));
 	device_discovery_view_close(&view);
 	TEST_CHECK(device_discovery_scan_next(&scan, &view) == 0);
 	device_discovery_scan_close(&scan);
@@ -2326,8 +2336,9 @@ static bool discovery_publish_request_test(void) {
 	request.locator.class_code = basis.locator.class_code;
 	request.locator.subclass = basis.locator.subclass;
 	request.locator.prog_if = basis.locator.prog_if;
-	request.locator.legacy_base = basis.locator.legacy_base;
-	request.locator.legacy_length = basis.locator.legacy_length;
+	request.locator.firmware_hid = basis.locator.firmware_hid;
+	request.locator.firmware_uid = basis.locator.firmware_uid;
+	request.locator.firmware_flags = basis.locator.firmware_flags;
 	request.property_count = 1;
 	request.properties[0] = (zero_experimental_device_publish_property_t) {
 		.namespace_id = ZERO_EXPERIMENTAL_DEVICE_PROPERTY_NAMESPACE_PLATFORM,
@@ -2363,8 +2374,10 @@ static bool discovery_publish_request_test(void) {
 	device_discovery_publication_t decoded;
 	TEST_CHECK(device_publish_request_decode(&request, &decoded) == 0);
 	TEST_CHECK(decoded.resource_count == 2 && decoded.property_count == 1);
-	TEST_CHECK(decoded.locator.legacy_base == 0x2f8
-		&& decoded.locator.legacy_length == 8);
+	TEST_CHECK(decoded.locator.firmware_hid
+			== ZERO_EXPERIMENTAL_DEVICE_FIRMWARE_HID('P', 'N', 'P', '0',
+				'5', '0', '1', 0)
+		&& decoded.locator.firmware_uid == 2);
 	TEST_CHECK(decoded.resources[0].detail.pio.base == 0x2f8
 		&& decoded.resources[0].detail.pio.length == 8);
 	TEST_CHECK(decoded.resources[1].detail.irq.source == 3
@@ -2375,17 +2388,21 @@ static bool discovery_publish_request_test(void) {
 	TEST_CHECK(device_publish_request_decode(&request, &decoded) == -EINVAL);
 	request.size++;
 	request.locator.kind = ZERO_EXPERIMENTAL_DEVICE_LOCATOR_KIND_PCI_FUNCTION;
-	request.locator.legacy_base = 0;
-	request.locator.legacy_length = 0;
+	request.locator.firmware_hid = 0;
+	request.locator.firmware_uid = 0;
+	request.locator.firmware_flags = 0;
 	request.resource_count = 0;
 	TEST_CHECK(device_publish_request_decode(&request, &decoded) == 0);
 	request.resource_count = 2;
 	request.locator.device = 32;
 	TEST_CHECK(device_publish_request_decode(&request, &decoded) == -EINVAL);
 	request.locator.device = 0;
-	request.locator.kind = ZERO_EXPERIMENTAL_DEVICE_LOCATOR_KIND_LEGACY_IO;
-	request.locator.legacy_base = 0x2f8;
-	request.locator.legacy_length = 8;
+	request.locator.kind
+		= ZERO_EXPERIMENTAL_DEVICE_LOCATOR_KIND_FIRMWARE_DEVICE;
+	request.locator.firmware_hid = basis.locator.firmware_hid;
+	request.locator.firmware_uid = 2;
+	request.locator.firmware_flags
+		= ZERO_EXPERIMENTAL_DEVICE_FIRMWARE_FLAG_UID_DECLARED;
 	request.resources[1].detail4 = 1;
 	TEST_CHECK(device_publish_request_decode(&request, &decoded) == -EINVAL);
 
@@ -2450,9 +2467,11 @@ static bool pci_mmio_backend_select_test(void) {
 static device_discovery_publication_t ps2_keyboard_publication(void) {
 	device_discovery_publication_t publication = {
 		.locator = {
-			.kind = DEVICE_DISCOVERY_LOCATOR_LEGACY_IO,
-			.legacy_base = 0x60,
-			.legacy_length = 1,
+			.kind = DEVICE_DISCOVERY_LOCATOR_FIRMWARE_DEVICE,
+			.firmware_hid = ZERO_EXPERIMENTAL_DEVICE_FIRMWARE_HID(
+				'P', 'N', 'P', '0', '3', '0', '3', 0),
+			.firmware_uid = 0,
+			.firmware_flags = 0,
 		},
 		.class_identity = {
 			.low = ZERO_EXPERIMENTAL_DEVICE_CLASS_LEGACY_PS2_KEYBOARD_LOW,

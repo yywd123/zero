@@ -87,25 +87,34 @@ static int parse_view(device_discovery_view_t *view, parsed_view_t *parsed) {
 				.class_code = locator->class_code,
 				.subclass = locator->subclass,
 				.prog_if = locator->prog_if,
-				.legacy_base = locator->legacy_base,
-				.legacy_length = locator->legacy_length,
+				.firmware_hid = locator->firmware_hid,
+				.firmware_uid = locator->firmware_uid,
+				.firmware_flags = locator->firmware_flags,
 			};
 			if(locator->kind == ZERO_EXPERIMENTAL_DEVICE_LOCATOR_KIND_PCI_FUNCTION) {
 				if(locator->evidence
 						!= ZERO_EXPERIMENTAL_DEVICE_LOCATOR_EVIDENCE_KERNEL_VERIFIED
 						|| locator->segment != 0 || locator->device > 31
 						|| locator->function > 7
-						|| locator->legacy_base != 0 || locator->legacy_length != 0)
+						|| locator->firmware_hid != 0
+						|| locator->firmware_uid != 0
+						|| locator->firmware_flags != 0)
 					return -EINVAL;
 			} else if(locator->kind
-					== ZERO_EXPERIMENTAL_DEVICE_LOCATOR_KIND_LEGACY_IO) {
+					== ZERO_EXPERIMENTAL_DEVICE_LOCATOR_KIND_FIRMWARE_DEVICE) {
 				if(locator->evidence
 						!= ZERO_EXPERIMENTAL_DEVICE_LOCATOR_EVIDENCE_PROVIDER_ATTESTED
-						|| locator->legacy_length == 0
-						|| locator->legacy_base > UINT16_MAX
-						|| locator->legacy_length > UINT32_C(0x10000)
-						|| locator->legacy_base + locator->legacy_length
-							> UINT32_C(0x10000))
+						|| locator->firmware_hid == 0
+						|| locator->segment != 0 || locator->bus != 0
+						|| locator->device != 0 || locator->function != 0
+						|| locator->vendor_id != 0 || locator->device_id != 0
+						|| locator->revision != 0 || locator->class_code != 0
+						|| locator->subclass != 0 || locator->prog_if != 0
+						|| (locator->firmware_flags
+							& ~ZERO_EXPERIMENTAL_DEVICE_FIRMWARE_FLAG_UID_DECLARED)
+						|| (((locator->firmware_flags
+							& ZERO_EXPERIMENTAL_DEVICE_FIRMWARE_FLAG_UID_DECLARED) == 0)
+							&& locator->firmware_uid != 0))
 					return -EINVAL;
 			} else return -EINVAL;
 			if(!device_discovery_locator_equal(&parsed_locator, &view->locator))

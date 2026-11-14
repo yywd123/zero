@@ -88,7 +88,22 @@
 #define ZERO_EXPERIMENTAL_DEVICE_RECORD_DEVICE_LOCATOR UINT16_C(19)
 
 #define ZERO_EXPERIMENTAL_DEVICE_LOCATOR_KIND_PCI_FUNCTION UINT16_C(1)
-#define ZERO_EXPERIMENTAL_DEVICE_LOCATOR_KIND_LEGACY_IO UINT16_C(2)
+/* 2 曾用于 LEGACY_IO（用端口范围当设备身份），已退役，不复用。 */
+#define ZERO_EXPERIMENTAL_DEVICE_LOCATOR_KIND_FIRMWARE_DEVICE UINT16_C(3)
+
+/*
+ * 固件身份：_HID 打包成 8 字节 ASCII（大端，首字节最高位），_UID 是固件给的
+ * 实例号。端口、MMIO、IRQ 全部只出现在 resources 里，不参与身份。
+ *
+ * UID_DECLARED 区分"固件写了 _UID 0"与"没写 _UID"：ACPI 里两者取值相同，
+ * 但排障时必须能分辨。
+ */
+#define ZERO_EXPERIMENTAL_DEVICE_FIRMWARE_FLAG_UID_DECLARED UINT32_C(1)
+#define ZERO_EXPERIMENTAL_DEVICE_FIRMWARE_HID(a, b, c, d, e, f, g, h) \
+	(((uint64_t)(uint8_t)(a) << 56) | ((uint64_t)(uint8_t)(b) << 48) \
+	 | ((uint64_t)(uint8_t)(c) << 40) | ((uint64_t)(uint8_t)(d) << 32) \
+	 | ((uint64_t)(uint8_t)(e) << 24) | ((uint64_t)(uint8_t)(f) << 16) \
+	 | ((uint64_t)(uint8_t)(g) << 8) | (uint64_t)(uint8_t)(h))
 
 #define ZERO_EXPERIMENTAL_DEVICE_LOCATOR_EVIDENCE_KERNEL_VERIFIED UINT16_C(1)
 #define ZERO_EXPERIMENTAL_DEVICE_LOCATOR_EVIDENCE_PROVIDER_ATTESTED UINT16_C(2)
@@ -302,8 +317,10 @@ typedef struct zero_experimental_device_publish_locator {
 	uint8_t subclass;
 	uint8_t prog_if;
 	uint16_t reserved2;
-	uint64_t legacy_base;
-	uint64_t legacy_length;
+	/* 固件身份字段，含义同 zero_experimental_device_locator_record_t。 */
+	uint64_t firmware_hid;
+	uint32_t firmware_uid;
+	uint32_t firmware_flags;
 	uint64_t reserved3;
 } zero_experimental_device_publish_locator_t;
 
@@ -469,8 +486,9 @@ typedef struct zero_experimental_device_locator_record {
 	uint8_t subclass;
 	uint8_t prog_if;
 	uint16_t reserved2;
-	uint64_t legacy_base;
-	uint64_t legacy_length;
+	uint64_t firmware_hid;
+	uint32_t firmware_uid;
+	uint32_t firmware_flags;
 } zero_experimental_device_locator_record_t;
 
 typedef struct zero_experimental_device_property_u32_record {
@@ -593,7 +611,9 @@ static_assert(offsetof(zero_experimental_device_receipt_status_record_t,
 	state) == 88);
 static_assert(sizeof(zero_experimental_device_summary_record_t) == 72);
 static_assert(sizeof(zero_experimental_device_locator_record_t) == 48);
-static_assert(offsetof(zero_experimental_device_locator_record_t, legacy_base) == 32);
+static_assert(offsetof(zero_experimental_device_locator_record_t, firmware_hid) == 32);
+static_assert(offsetof(zero_experimental_device_locator_record_t, firmware_uid) == 40);
+static_assert(offsetof(zero_experimental_device_locator_record_t, firmware_flags) == 44);
 static_assert(sizeof(zero_experimental_device_property_u32_record_t) == 40);
 static_assert(offsetof(zero_experimental_device_property_u32_record_t, value)
 	== 32);

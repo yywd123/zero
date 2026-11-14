@@ -111,17 +111,20 @@
 ### T-LIO-3 locator 身份换代（R-LIO-4）
 
     结论（2026-11-08 维护者确认方向）：locator 认设备，resources 认资源；
-    不再用端口范围当设备身份。方案与迁移面见
-    `legacy-locator-identity.md`（D-LIO-2，待确认细节）。
+    不再用端口范围当设备身份。方案见 `legacy-locator-identity.md`（D-LIO-2）。
 
-    本切片是公共 ABI 变化，必须先完成该文档里的三个确认点。
+    已完成（2026-11-14）：新增 `FIRMWARE_DEVICE` locator（HID + UID +
+    uid_declared 位），删除 `LEGACY_IO`，同一次迁移 COM2 的
+    production root、ones 的 device_probe/device_claim_probe/publish_probe
+    与 Kernel 的 COM2 fixture。kind 2 标为退役、不复用。
+    COM2 的 `_UID` 由 ones 的 producer 从真实 DSDT 读出，取值 2。
 
 ## 顺序
 
-    T-LIO-0 → T-LIO-1 → T-LIO-2 → T-LIO-3（需确认）
+    T-LIO-0 → T-LIO-1 → T-LIO-2 → T-LIO-3（已完成）
 
-T-LIO-1/T-LIO-2 是 Kernel 内部形状，风险中等。T-LIO-3 改公共 locator
-语义，必须先给候选、等确认。
+T-LIO-1/T-LIO-2 是 Kernel 内部形状。T-LIO-3 改公共 locator 语义，
+已在同一次变更内迁移全部消费者，旧 kind 不复用、不保留兼容层。
 
 ## 进展：PS/2 backend 已落地（2026-11-08）
 

@@ -87,7 +87,8 @@ typedef struct device_discovery_resource {
 
 typedef enum {
 	DEVICE_DISCOVERY_LOCATOR_PCI_FUNCTION = 1,
-	DEVICE_DISCOVERY_LOCATOR_LEGACY_IO = 2,
+	/* 2 曾用于 LEGACY_IO，已退役，不复用。 */
+	DEVICE_DISCOVERY_LOCATOR_FIRMWARE_DEVICE = 3,
 } device_discovery_locator_kind_t;
 
 typedef struct device_discovery_locator {
@@ -106,8 +107,9 @@ typedef struct device_discovery_locator {
 	uint8_t subclass;
 	uint8_t prog_if;
 	uint16_t reserved2;
-	uint64_t legacy_base;
-	uint64_t legacy_length;
+	uint64_t firmware_hid;
+	uint32_t firmware_uid;
+	uint32_t firmware_flags;
 } device_discovery_locator_t;
 
 static inline bool device_discovery_locator_equal(
@@ -118,8 +120,9 @@ static inline bool device_discovery_locator_equal(
 		&& left->bus == right->bus
 		&& left->device == right->device
 		&& left->function == right->function
-		&& left->legacy_base == right->legacy_base
-		&& left->legacy_length == right->legacy_length;
+		&& left->firmware_hid == right->firmware_hid
+		&& left->firmware_uid == right->firmware_uid
+		&& left->firmware_flags == right->firmware_flags;
 }
 
 typedef struct device_discovery_publication {
