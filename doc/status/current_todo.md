@@ -45,6 +45,10 @@
   匹配归用户态注册表，范围授权用 cap 表达。候选与承重问题见
   `doc/roadmap/kernel-resource-arbitration.md`（`PROPOSED`）；鼠标的 Kernel backend 已回退，
   待该裁决确认后再动。
+- 资源仲裁方向的两份形状文档已写、未实现：`roadmap/device-registry-record.md`（表项=事实段+绑定段，
+  枚举方建、驱动只完善，`DISCOVERED` 是一等状态）与 `roadmap/hardware-grant-contract.md`
+  （grant 记录/派生/撤销后置条件，含公共 ABI 影响）。ones 侧已有参考实现
+  `registry/src/entry.{h,c}` 与 host 状态机测试，尚未接入 guest。
 - Scaffold production runner 增加可选 QMP `send-key` 注入（`ZERO_QEMU_SEND_KEYS` /
   `ZERO_QEMU_SEND_KEY_INTERVAL` / `ZERO_QEMU_SEND_KEY_LIMIT`，默认关闭）：注入借用 runner
   自己那一条 QMP session，且在 screendump/quit 之前必须断开。guest 侧没有可观测的就绪
