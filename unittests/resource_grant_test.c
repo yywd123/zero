@@ -151,12 +151,36 @@ static bool injected_lease_blocks_revoke_test(void) {
 	return true;
 }
 
+static bool stale_handle_generation_test(void) {
+	resource_grant_table_reset();
+	uint32_t space = make_pio_space(
+		ZERO_EXPERIMENTAL_RESOURCE_GRANT_PIO_RIGHT_MASK);
+	uint32_t leaf = 0;
+	TEST_CHECK(resource_grant_create(space, 0x60, 1,
+		ZERO_EXPERIMENTAL_RESOURCE_GRANT_PIO_RIGHT_READ, &leaf) == 0);
+	uint64_t generation = 0;
+	TEST_CHECK(resource_grant_describe(leaf, NULL, NULL, NULL, NULL, NULL,
+		&generation) == 0);
+	/* 句柄里的代际仍有效。 */
+	TEST_CHECK(resource_grant_generation_valid(leaf, generation));
+	/* 撤销后同一个下标不再代表那个 grant。 */
+	TEST_CHECK(resource_grant_release(leaf) == 0);
+	TEST_CHECK(!resource_grant_generation_valid(leaf, generation));
+	/* 复用同一个 slot 建立新 grant，旧代际必须仍然无效。 */
+	uint32_t reused = 0;
+	TEST_CHECK(resource_grant_create(space, 0x64, 1,
+		ZERO_EXPERIMENTAL_RESOURCE_GRANT_PIO_RIGHT_READ, &reused) == 0);
+	TEST_CHECK(!resource_grant_generation_valid(reused, generation));
+	return true;
+}
+
 bool resource_grant_test(void) {
 	TEST_CHECK(pio_leaf_and_shape_test());
 	TEST_CHECK(no_chain_test());
 	TEST_CHECK(irq_and_mmio_shape_test());
 	TEST_CHECK(revoke_and_lease_test());
 	TEST_CHECK(injected_lease_blocks_revoke_test());
+	TEST_CHECK(stale_handle_generation_test());
 	resource_grant_table_reset();
 	return true;
 }

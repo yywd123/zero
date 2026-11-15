@@ -77,9 +77,7 @@ static int lookup_grant(process_t *process, cap_handle_t handle,
 	resource_grant_object_t *grant = container_of(base,
 		resource_grant_object_t, object);
 	/* slot 复用防护：generation 不是当前代际就当作已失效。 */
-	uint64_t generation = 0;
-	if(resource_grant_describe(grant->slot, NULL, NULL, NULL, NULL, NULL,
-			&generation) != 0 || generation != grant->generation) {
+	if(!resource_grant_generation_valid(grant->slot, grant->generation)) {
 		kobject_put(base);
 		return -EKEYREVOKED;
 	}

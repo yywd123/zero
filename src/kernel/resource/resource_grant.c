@@ -165,6 +165,14 @@ int resource_grant_release(uint32_t index) {
 	return release_tree(index);
 }
 
+bool resource_grant_generation_valid(uint32_t slot, uint64_t generation) {
+	uint64_t current = 0;
+	if(resource_grant_describe(slot, NULL, NULL, NULL, NULL, NULL,
+			&current) != 0)
+		return false;
+	return current == generation;
+}
+
 int resource_grant_describe(uint32_t index, uint16_t *kind, uint64_t *base,
 		uint64_t *length, uint64_t *rights, uint64_t *parent_identity,
 		uint64_t *generation) {

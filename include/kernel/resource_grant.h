@@ -62,6 +62,12 @@ int resource_grant_unlease(uint32_t index);
  */
 int resource_grant_release(uint32_t index);
 
+/*
+ * 句柄里记的 (slot, generation) 是否仍指向同一个 grant。
+ * slot 会被复用，所以只比 slot 不够；generation 在建立与撤销时递增。
+ */
+bool resource_grant_generation_valid(uint32_t slot, uint64_t generation);
+
 /* 读回形状；用于 describe syscall 与测试。 */
 int resource_grant_describe(uint32_t index, uint16_t *kind, uint64_t *base,
 		uint64_t *length, uint64_t *rights, uint64_t *parent_identity,
