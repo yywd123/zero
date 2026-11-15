@@ -43,6 +43,10 @@
 /*
  * 只有根空间能创建 leaf grant，因此没有"派生权"位：授权不是可转授的东西。
  * 需要再分一块给别人时，由 root 重新创建一份 leaf，而不是把已有 grant 拆开。
+ *
+ * 这是"暂时不做"而不是"设计上禁止"：触发条件与重开时的收窄形状写在
+ * `doc/roadmap/resource-grant-contract.md` —— 只对 MMIO 恢复，并且必须同时补上
+ * 转授链预算、级联撤销后置条件和 "-EBUSY 挡住撤销" 的终态。
  */
 #define ZERO_EXPERIMENTAL_RESOURCE_GRANT_RIGHT_CLOSE (UINT64_C(1) << 63)
 
