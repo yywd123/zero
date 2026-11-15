@@ -20,8 +20,16 @@ delivery_sequence/delivery_identity/delivery_timestamp_ns/outstanding/wait_opera
 ```text
 A2-a  resource_grant_irq.c：按 grant slot 维护上面那张状态表（一把 per-slot irq 锁），
       提供 arm/mask/deliver/ack 的纯状态迁移，host 覆盖所有迁移与非法迁移
-A2-b  把等待挂到 slot 上：等待操作持有 (slot, generation)，participant 的 detach 回调改成
-      release_grant_irq_wait；投递时按 slot 唤醒。host 覆盖"撤销中有等待者"的情形
+A2-b  把等待挂到 slot 上。用到的就是现有 API，不需要新机制：
+
+        wait_operation_create(account, sizeof(entry), release_cb, &base)
+        wait_operation_participant_attach(&base->operation, &w->participant, detach)
+        wait_operation_complete(&base->operation, result, detail)   ← 投递时唤醒
+
+      detach 回调负责把 entry->wait 清空（撤销/超时/关闭三条路径都会走它）；
+      投递与撤销都要在 per-slot 锁内判定 wait 是否还在，避免"唤醒已经撤掉的等待者"。
+      host 覆盖需要先构造 quota account（参考 unittests/wait_operation_test.c 的搭法），
+      必须先写"撤销时有等待者"这一例，它才是这一步存在的理由。
 A2-c  接线五个 syscall（ARM/WAIT/DELIVERY_READ/ACK/MASK）到 A2-a/b，句柄从 claim 资源换成 grant；
       撤销后置条件：OUTSTANDING 时撤根 → 先 mask 并清 outstanding，否则 -EBUSY
 ```
