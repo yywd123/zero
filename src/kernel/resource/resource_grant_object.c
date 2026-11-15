@@ -168,7 +168,9 @@ int64_t resource_grant_describe_syscall(process_t *process, uint64_t grant_handl
 		return -EINVAL;
 	raw_spinlock_acquire(&grant_lock);
 	resource_grant_object_t *grant = NULL;
-	int ret = lookup_grant(process, (cap_handle_t)grant_handle, 0, &grant);
+	/* capability_lookup 不接受"零权利"，用每个 grant cap 都带的 CLOSE 作持有证明。 */
+	int ret = lookup_grant(process, (cap_handle_t)grant_handle,
+		ZERO_EXPERIMENTAL_RESOURCE_GRANT_RIGHT_CLOSE, &grant);
 	zero_experimental_resource_grant_description_t description = {0};
 	if(ret == 0) {
 		description.size = sizeof(description);
