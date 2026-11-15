@@ -1,5 +1,6 @@
 #include <kernel/resource_grant_irq.h>
 
+#include <kernel/wait_operation.h>
 #include <zero/errno.h>
 
 /*
@@ -15,7 +16,14 @@ typedef struct resource_grant_irq_entry {
 	uint64_t sequence;
 } resource_grant_irq_entry_t;
 
+typedef struct resource_grant_irq_wait {
+	wait_operation_t operation;
+	wait_operation_participant_t participant;
+	uint32_t slot;
+} resource_grant_irq_wait_t;
+
 static resource_grant_irq_entry_t entries[RESOURCE_GRANT_IRQ_CAPACITY];
+static wait_operation_t *waiters[RESOURCE_GRANT_IRQ_CAPACITY];
 
 static resource_grant_irq_entry_t *find(uint32_t slot) {
 	for(uint32_t i = 0; i < RESOURCE_GRANT_IRQ_CAPACITY; i++)
@@ -41,9 +49,63 @@ int resource_grant_irq_attach(uint32_t slot, uint64_t generation, uint32_t gsi,
 	return -ENOSPC;
 }
 
+static uint32_t index_of(uint32_t slot) {
+	resource_grant_irq_entry_t *e = find(slot);
+	return e ? (uint32_t)(e - entries) : RESOURCE_GRANT_IRQ_CAPACITY;
+}
+
+static void grant_irq_wait_detach(wait_operation_participant_t *participant) {
+	resource_grant_irq_wait_t *wait = container_of(participant,
+		resource_grant_irq_wait_t, participant);
+	uint32_t index = index_of(wait->slot);
+	if(index < RESOURCE_GRANT_IRQ_CAPACITY && waiters[index] == &wait->operation)
+		waiters[index] = 0;
+}
+
+static void grant_irq_wait_release(wait_operation_t *operation) {
+	(void)operation;
+}
+
+int resource_grant_irq_wait_attach(uint32_t slot, quota_account_t *account,
+		wait_operation_t **out_operation) {
+	if(!account || !out_operation) return -EINVAL;
+	uint32_t index = index_of(slot);
+	if(index >= RESOURCE_GRANT_IRQ_CAPACITY) return -EKEYREVOKED;
+	if(waiters[index]) return -EBUSY;
+	wait_operation_t *base = NULL;
+	int ret = wait_operation_create(account, sizeof(resource_grant_irq_wait_t),
+		grant_irq_wait_release, &base);
+	if(ret != 0) return ret;
+	resource_grant_irq_wait_t *wait = container_of(base,
+		resource_grant_irq_wait_t, operation);
+	wait->slot = slot;
+	ret = wait_operation_participant_attach(&wait->operation,
+		&wait->participant, grant_irq_wait_detach);
+	if(ret != 0) {
+		(void)wait_operation_complete(&wait->operation, WAIT_RESULT_CLOSED, 0);
+		return ret;
+	}
+	waiters[index] = &wait->operation;
+	*out_operation = &wait->operation;
+	return 0;
+}
+
+bool resource_grant_irq_wait_signal(uint32_t slot, wait_result_t result,
+		int32_t detail) {
+	uint32_t index = index_of(slot);
+	if(index >= RESOURCE_GRANT_IRQ_CAPACITY) return false;
+	wait_operation_t *operation = waiters[index];
+	if(!operation) return false;
+	/* 先摘再唤醒：唤醒会同步走 detach。 */
+	waiters[index] = 0;
+	return wait_operation_complete(operation, result, detail);
+}
+
 int resource_grant_irq_detach(uint32_t slot) {
 	resource_grant_irq_entry_t *e = find(slot);
 	if(!e) return -EINVAL;
+	if(waiters[(uint32_t)(e - entries)])
+		(void)resource_grant_irq_wait_signal(slot, WAIT_RESULT_CLOSED, 0);
 	e->state = RESOURCE_GRANT_IRQ_FREE;
 	return 0;
 }
@@ -65,6 +127,7 @@ int resource_grant_irq_mask(uint32_t slot, const resource_grant_irq_ops_t *ops) 
 	/* mask 成功才清 outstanding：否则"没投递却记为已处理"。 */
 	e->sequence = 0;
 	e->state = RESOURCE_GRANT_IRQ_MASKED;
+	(void)resource_grant_irq_wait_signal(slot, WAIT_RESULT_REVOKED, 0);
 	return 0;
 }
 
@@ -77,6 +140,8 @@ int resource_grant_irq_deliver(uint32_t slot, uint64_t *out_sequence) {
 	e->sequence++;
 	e->state = RESOURCE_GRANT_IRQ_OUTSTANDING;
 	if(out_sequence) *out_sequence = e->sequence;
+	(void)resource_grant_irq_wait_signal(slot, WAIT_RESULT_CONDITION,
+		(int32_t)e->sequence);
 	return 0;
 }
 

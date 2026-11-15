@@ -1,5 +1,8 @@
 #pragma once
 
+#include <kernel/quota_account.h>
+#include <kernel/wait.h>
+#include <kernel/wait_operation.h>
 #include <stdbool.h>
 #include <stdint.h>
 
@@ -41,6 +44,12 @@ int resource_grant_irq_deliver(uint32_t slot, uint64_t *out_sequence);
 /* 确认：REARM 回到 ARMED（unmask 失败则 MASKED），KEEP 停在 MASKED。 */
 int resource_grant_irq_ack(uint32_t slot, bool rearm,
 		const resource_grant_irq_ops_t *ops);
+
+/* 等待挂到 slot：投递/撤销都会唤醒；detach 负责清掉 slot 上的指针。 */
+int resource_grant_irq_wait_attach(uint32_t slot, quota_account_t *account,
+		wait_operation_t **out_operation);
+bool resource_grant_irq_wait_signal(uint32_t slot, wait_result_t result,
+		int32_t detail);
 
 /* 撤销前的后置条件：没有残留 outstanding 才允许撤（否则调用者返回 -EBUSY）。 */
 bool resource_grant_irq_releasable(uint32_t slot);

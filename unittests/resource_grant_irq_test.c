@@ -1,6 +1,11 @@
 #include "test.h"
 
+#include <stdlib.h>
+
+#include <kernel/quota_account.h>
+#include <kernel/quota_domain.h>
 #include <kernel/resource_grant_irq.h>
+#include <kernel/wait_operation.h>
 
 static int unmask_ok(uint8_t vector) {
 	(void)vector;
@@ -91,10 +96,98 @@ static bool arm_failure_and_detach_test(void) {
 	return true;
 }
 
+static uint32_t probe_account_releases = 0;
+
+static void probe_account_release(quota_account_t *account) {
+	(void)account;
+	probe_account_releases++;
+}
+
+static void *probe_allocate(size_t size) {
+	return calloc(1, size);
+}
+
+static void probe_free(void *allocation) {
+	free(allocation);
+}
+
+static void probe_operation_release(wait_operation_t *operation) {
+	(void)operation;
+}
+
+static bool probe_account(quota_account_t *account, uint64_t waiters) {
+	uint64_t quotas[QUOTA_CATEGORY_COUNT];
+	for(size_t i = 0; i < QUOTA_CATEGORY_COUNT; i++) quotas[i] = UINT64_MAX;
+	quotas[QUOTA_WAITERS] = waiters;
+	return quota_account_init(account, quotas, QUOTA_CATEGORY_COUNT,
+		probe_account_release) == 0;
+}
+
+/* 只验证 harness：一个 account 能不能建出一个 wait_operation。 */
+static bool harness_probe_test(void) {
+	quota_account_t account;
+	TEST_CHECK(probe_account(&account, 1));
+	/* host 里没有 slab：必须先装 test backend，否则 create 直接失败。 */
+	wait_operation_set_test_backend(&(wait_operation_test_backend_t) {
+		.allocate = probe_allocate,
+		.free = probe_free,
+	});
+	wait_operation_t *operation = NULL;
+	TEST_CHECK(wait_operation_create(&account, sizeof(wait_operation_t),
+		probe_operation_release, &operation) == 0);
+	wait_operation_put(operation);
+	wait_operation_reap(8);
+	quota_account_release(&account);
+	return true;
+}
+
+static bool wait_attach_and_wake_test(void) {
+	const resource_grant_irq_ops_t ops = { .mask = mask_ok, .unmask = unmask_ok };
+	quota_account_t account;
+	TEST_CHECK(probe_account(&account, 2));
+	TEST_CHECK(resource_grant_irq_attach(5, 50, 6, 38) == 0);
+	TEST_CHECK(resource_grant_irq_arm(5, &ops) == 0);
+	wait_operation_t *operation = NULL;
+	TEST_CHECK(resource_grant_irq_wait_attach(5, &account, &operation) == 0);
+	/* 一路 IRQ 同时只允许一个等待者。 */
+	wait_operation_t *second = NULL;
+	TEST_CHECK(resource_grant_irq_wait_attach(5, &account, &second) == -EBUSY);
+	uint64_t sequence = 0;
+	TEST_CHECK(resource_grant_irq_deliver(5, &sequence) == 0);
+	int32_t detail = 0;
+	TEST_CHECK(wait_operation_result(operation, &detail) == WAIT_RESULT_CONDITION);
+	TEST_CHECK(detail == 1);
+	wait_operation_put(operation);
+	wait_operation_reap(8);
+	quota_account_release(&account);
+	return true;
+}
+
+static bool wait_revoked_on_mask_test(void) {
+	/* 撤销路径必须把等待者唤醒成 REVOKED，不能静默丢唤醒。 */
+	const resource_grant_irq_ops_t ops = { .mask = mask_ok, .unmask = unmask_ok };
+	quota_account_t account;
+	TEST_CHECK(probe_account(&account, 1));
+	TEST_CHECK(resource_grant_irq_attach(6, 60, 7, 39) == 0);
+	TEST_CHECK(resource_grant_irq_arm(6, &ops) == 0);
+	wait_operation_t *operation = NULL;
+	TEST_CHECK(resource_grant_irq_wait_attach(6, &account, &operation) == 0);
+	TEST_CHECK(resource_grant_irq_mask(6, &ops) == 0);
+	int32_t detail = 0;
+	TEST_CHECK(wait_operation_result(operation, &detail) == WAIT_RESULT_REVOKED);
+	wait_operation_put(operation);
+	wait_operation_reap(8);
+	quota_account_release(&account);
+	return true;
+}
+
 bool resource_grant_irq_test(void) {
 	TEST_CHECK(transitions_test());
 	TEST_CHECK(revoke_postcondition_test());
 	TEST_CHECK(mask_failure_keeps_state_test());
 	TEST_CHECK(arm_failure_and_detach_test());
+	TEST_CHECK(harness_probe_test());
+	TEST_CHECK(wait_attach_and_wake_test());
+	TEST_CHECK(wait_revoked_on_mask_test());
 	return true;
 }
