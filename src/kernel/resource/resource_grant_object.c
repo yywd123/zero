@@ -120,7 +120,7 @@ int64_t resource_grant_root_open_syscall(process_t *process, uint64_t kind) {
 	if(ret == 0) ret = resource_grant_object_create(slot, generation, &grant);
 	cap_handle_t handle = CAP_HANDLE_INVALID;
 	if(ret == 0) ret = install_grant(process, grant,
-		rights | ZERO_EXPERIMENTAL_RESOURCE_GRANT_RIGHT_CLOSE, &handle);
+		CAP_RIGHT_CLOSE, &handle);
 	if(grant) kobject_put(&grant->object);
 	raw_spinlock_release(&grant_lock);
 	return ret == 0 ? (int64_t)handle : ret;
@@ -140,7 +140,7 @@ int64_t resource_grant_create_syscall(process_t *process, uint64_t space_handle,
 	raw_spinlock_acquire(&grant_lock);
 	resource_grant_object_t *space = NULL;
 	int ret = lookup_grant(process, (cap_handle_t)space_handle,
-		ZERO_EXPERIMENTAL_RESOURCE_GRANT_RIGHT_CLOSE, &space);
+		CAP_RIGHT_CLOSE, &space);
 	uint32_t slot = RESOURCE_GRANT_CAPACITY;
 	if(ret == 0)
 		ret = resource_grant_create(space->slot, request.base, request.length,
@@ -153,9 +153,7 @@ int64_t resource_grant_create_syscall(process_t *process, uint64_t space_handle,
 	if(ret == 0) ret = resource_grant_object_create(slot, generation, &grant);
 	cap_handle_t handle = CAP_HANDLE_INVALID;
 	if(ret == 0)
-		ret = install_grant(process, grant,
-			request.rights | ZERO_EXPERIMENTAL_RESOURCE_GRANT_RIGHT_CLOSE,
-			&handle);
+		ret = install_grant(process, grant, CAP_RIGHT_CLOSE, &handle);
 	if(grant) kobject_put(&grant->object);
 	if(space) kobject_put(&space->object);
 	raw_spinlock_release(&grant_lock);
@@ -170,7 +168,7 @@ int64_t resource_grant_describe_syscall(process_t *process, uint64_t grant_handl
 	resource_grant_object_t *grant = NULL;
 	/* capability_lookup 不接受"零权利"，用每个 grant cap 都带的 CLOSE 作持有证明。 */
 	int ret = lookup_grant(process, (cap_handle_t)grant_handle,
-		ZERO_EXPERIMENTAL_RESOURCE_GRANT_RIGHT_CLOSE, &grant);
+		CAP_RIGHT_CLOSE, &grant);
 	zero_experimental_resource_grant_description_t description = {0};
 	if(ret == 0) {
 		description.size = sizeof(description);
@@ -198,7 +196,7 @@ int64_t resource_grant_install_syscall(process_t *process,
 	resource_grant_object_t *grant = NULL;
 	if(ret == 0)
 		ret = lookup_grant(process, (cap_handle_t)grant_handle,
-			ZERO_EXPERIMENTAL_RESOURCE_GRANT_RIGHT_CLOSE, &grant);
+			CAP_RIGHT_CLOSE, &grant);
 	cap_handle_t installed = CAP_HANDLE_INVALID;
 	if(ret == 0) {
 		uint64_t rights = 0;
@@ -207,7 +205,7 @@ int64_t resource_grant_install_syscall(process_t *process,
 			NULL, NULL);
 		if(ret == 0)
 			ret = install_grant(target, grant,
-				rights | ZERO_EXPERIMENTAL_RESOURCE_GRANT_RIGHT_CLOSE,
+				CAP_RIGHT_CLOSE,
 				&installed);
 	}
 	if(grant) kobject_put(&grant->object);
@@ -221,7 +219,7 @@ int64_t resource_grant_release_syscall(process_t *process, uint64_t grant_handle
 	raw_spinlock_acquire(&grant_lock);
 	resource_grant_object_t *grant = NULL;
 	int ret = lookup_grant(process, (cap_handle_t)grant_handle,
-		ZERO_EXPERIMENTAL_RESOURCE_GRANT_RIGHT_CLOSE, &grant);
+		CAP_RIGHT_CLOSE, &grant);
 	if(ret == 0) ret = resource_grant_release(grant->slot);
 	if(grant) kobject_put(&grant->object);
 	raw_spinlock_release(&grant_lock);

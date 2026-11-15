@@ -24,8 +24,9 @@ int resource_grant_pio_resolve(process_t *process, uint64_t handle,
 		uint64_t need_right, uint32_t *out_slot, uint16_t *out_base,
 		uint64_t *out_length) {
 	kobject_t *base = NULL;
+	/* cap 层只验证"持有"，grant 自己的读/写权在下面按引擎记录判定。 */
 	int ret = capability_lookup(&process->capabilities, (cap_handle_t)handle,
-		KOBJECT_TYPE_RESOURCE_GRANT, need_right, &base);
+		KOBJECT_TYPE_RESOURCE_GRANT, CAP_RIGHT_CLOSE, &base);
 	if(ret != 0) return ret;
 	/* 句柄指向的对象里记着 slot 与代际；这里只认规则引擎里的当前状态。 */
 	resource_grant_object_t *grant = container_of(base,
