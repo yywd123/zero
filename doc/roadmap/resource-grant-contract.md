@@ -101,7 +101,11 @@ device.h 的 claim/PUBLISH/catalog 记录       → 删除；这个头瘦成资�
 G1  根 resource grant：boot 把范围集合交给 root（先只 PIO + IRQ，MMIO 跟随 P2b 现状）
 G2  派生与撤销：子集/衰减/不重叠/后置条件，host 全覆盖
 G3  把 PS/2 键盘改成"驱动自匹配 + root 派生 resource grant"，旧 claim 路径在同一次变更删除
-G4  删除 claim/catalog/PUBLISH 记录与 backend 形状表（含 class_identity 的 authority 用法）
+G4  删除 claim/catalog/PUBLISH 记录与 backend 形状表（含 class_identity 的 authority 用法），
+    并收掉同一模型留在别处的手尾：
+      - `physical_resource_registry` 的 `device_identity` / `device_generation`：唯一消费者是
+        `claim_authority.c`（同批删除），改成 grant/owner identity 或删除；
+      - 内核里任何还能回答"这台设备是什么"的字段，都必须在这次变更里消失。
 ```
 
 ## 已决（按理由定，维护者可推翻）
