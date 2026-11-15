@@ -185,6 +185,35 @@ int64_t resource_grant_describe_syscall(process_t *process, uint64_t grant_handl
 	return ret;
 }
 
+int64_t resource_grant_install_syscall(process_t *process,
+		uint64_t process_handle, uint64_t grant_handle) {
+	if(!process) return -EINVAL;
+	raw_spinlock_acquire(&grant_lock);
+	process_t *target = NULL;
+	int ret = process_capability_lookup(process, (cap_handle_t)process_handle,
+		ZERO_EXPERIMENTAL_CONSTRUCTION_PROCESS_RIGHT_INSTALL_CAPABILITY,
+		&target);
+	resource_grant_object_t *grant = NULL;
+	if(ret == 0)
+		ret = lookup_grant(process, (cap_handle_t)grant_handle,
+			ZERO_EXPERIMENTAL_RESOURCE_GRANT_RIGHT_CLOSE, &grant);
+	cap_handle_t installed = CAP_HANDLE_INVALID;
+	if(ret == 0) {
+		uint64_t rights = 0;
+		uint16_t kind = 0;
+		ret = resource_grant_describe(grant->slot, &kind, NULL, NULL, &rights,
+			NULL, NULL);
+		if(ret == 0)
+			ret = install_grant(target, grant,
+				rights | ZERO_EXPERIMENTAL_RESOURCE_GRANT_RIGHT_CLOSE,
+				&installed);
+	}
+	if(grant) kobject_put(&grant->object);
+	if(target) kobject_put(&target->object);
+	raw_spinlock_release(&grant_lock);
+	return ret == 0 ? (int64_t)installed : ret;
+}
+
 int64_t resource_grant_release_syscall(process_t *process, uint64_t grant_handle) {
 	if(!process) return -EINVAL;
 	raw_spinlock_acquire(&grant_lock);

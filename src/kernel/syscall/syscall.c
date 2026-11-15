@@ -603,6 +603,10 @@ static struct intr_regs_frame *syscall_handler(
 			frame->regs.rax = resource_grant_describe_syscall(process,
 				frame->regs.rdi, frame->regs.rsi);
 			break;
+		case ZERO_EXPERIMENTAL_RESOURCE_GRANT_SYSCALL_INSTALL:
+			frame->regs.rax = resource_grant_install_syscall(process,
+				frame->regs.rdi, frame->regs.rsi);
+			break;
 		case ZERO_EXPERIMENTAL_RESOURCE_GRANT_SYSCALL_RELEASE:
 			frame->regs.rax = resource_grant_release_syscall(process,
 				frame->regs.rdi);

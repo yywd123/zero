@@ -30,3 +30,5 @@ int64_t resource_grant_create_syscall(process_t *process, uint64_t space_handle,
 int64_t resource_grant_describe_syscall(process_t *process, uint64_t grant_handle,
 		uintptr_t user_description);
 int64_t resource_grant_release_syscall(process_t *process, uint64_t grant_handle);
+int64_t resource_grant_install_syscall(process_t *process,
+		uint64_t process_handle, uint64_t grant_handle);
