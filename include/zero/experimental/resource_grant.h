@@ -25,6 +25,12 @@
  * 不是调用者声明的身份；每种 kind 只成功一次，重复调用返回 -EEXIST。
  */
 #define ZERO_EXPERIMENTAL_RESOURCE_GRANT_SYSCALL_ROOT_OPEN UINT64_C(0x7f000123)
+/*
+ * INSTALL：spawner 把 grant 装进它创建、且持有 INSTALL 权的进程。
+ * 这是 grant 进入另一个进程的唯一途径：不是转授，是"父进程往子进程装"。
+ * 进程之间通过消息/endpoint 互相传递 grant 不被支持。
+ */
+#define ZERO_EXPERIMENTAL_RESOURCE_GRANT_SYSCALL_INSTALL UINT64_C(0x7f000124)
 
 /* grant 覆盖的资源类别。编号只增不改。 */
 #define ZERO_EXPERIMENTAL_RESOURCE_GRANT_KIND_PIO UINT16_C(1)
