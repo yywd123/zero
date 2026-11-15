@@ -3,7 +3,7 @@
 状态：`PROPOSED`
 
 方向 owner 是 `kernel-resource-arbitration.md`（内核只做资源仲裁、设备描述归用户态注册表）。
-本文只定**表项的形状**；这张表不产生任何 authority，grant 见 `hardware-grant-contract.md`。
+本文只定**表项的形状**；这张表不产生任何 authority，resource grant 见 `resource-grant-contract.md`。
 
 参考实现：ones `registry/src/entry.{h,c}`（host 已覆盖状态机，见 `ones:tests/test_registry_entry.py`）。
 
@@ -65,7 +65,7 @@ DISCOVERED/BOUND --publish(gen 更高)--> DISCOVERED（绑定失效，必须通�
 ## 查询语义
 
 驱动自匹配只查 `DISCOVERED` 且 class 相同的行。它不需要任何 authority 就能查；
-查到之后要资源仍要走 root 的 grant 分发——查询不产生权限。
+查到之后要资源仍要走 root 的 resource grant 分发——查询不产生权限。
 
 ## 撤销面
 

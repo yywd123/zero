@@ -45,7 +45,7 @@
 | `roadmap/device-publication.md`、`device-authority.md`、`device-graph.md` | `G-DEV-1` 的架构/authority owner；本索引不复制其正文 |
 | `roadmap/kernel-resource-arbitration.md` | `G-DEV-1` 的方向变更候选 owner：内核只做资源仲裁、设备描述归用户态注册表（2026-11-15 方向确认，机制待定）；迁移完成后取代上面三份的机制选择 |
 | `roadmap/device-registry-record.md` | 设备表项形状（事实段/绑定段/状态机）；`G-DEV-1` 方向变更后的描述载体 |
-| `roadmap/hardware-grant-contract.md` | 硬件 grant 的记录、派生与撤销契约（含公共 ABI 影响，待确认） |
+| `roadmap/resource-grant-contract.md` | 硬件 resource grant 的记录、派生与撤销契约（含公共 ABI 影响，待确认） |
 | `roadmap/memory.md`、`resource-account.md` | 先作为 `G-MEM-1` owner；已有 D/P 条目继续归原文 |
 | `roadmap/capability.md`、`ipc.md` | 先作为 `G-CAP-1`/`G-IPC-1` owner；tree 未建立 |
 | `roadmap/root-role-tree.md` | `G-BOOT-1` 的 root 角色子支；判断 production root 的可替换性 |

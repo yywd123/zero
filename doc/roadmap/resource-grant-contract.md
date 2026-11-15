@@ -1,18 +1,18 @@
-# 硬件 grant：资源授权的契约
+# resource grant：硬件范围的授权契约
 
 状态：`PROPOSED`（含公共 ABI 影响；三处形状已按理由定下并写在"已决"，实现前仍需确认）
 
-方向 owner 是 `kernel-resource-arbitration.md`。本文定 grant 的记录、派生与撤销语义。
+方向 owner 是 `kernel-resource-arbitration.md`。本文定 resource grant 的记录、派生与撤销语义。
 **本文件不含实现**；实现顺序见文末。
 
 ## 一句话
 
-资源授权用 cap 表达：持有 fragment 的一方可以派生子范围，内核只验"子集、未占用、形状良构、
+资源授权用 cap 表达：持有父 resource grant 的一方可以派生子范围，内核只验"子集、未占用、形状良构、
 撤销已收回"。内核不知道端口/地址上是什么设备。
 
-## grant 不描述设备
+## resource grant 不描述设备
 
-grant 的对象是**范围**（PIO 端口、GSI、物理 MMIO），不是设备。内核不知道也不应该知道
+resource grant 的对象是**范围**（PIO 端口、GSI、物理 MMIO），不是设备。内核不知道也不应该知道
 "这段端口上是键盘还是鼠标"。写成"用户态报告设备 → 内核给这台设备生成一份权限"会让内核
 重新需要设备概念，等于把已删除的 class 形状表请回来。
 
@@ -21,15 +21,15 @@ grant 的对象是**范围**（PIO 端口、GSI、物理 MMIO），不是设备�
 ```text
 平台/firmware_service   读 _CRS / PCI BAR，写 registry 事实段（不经过内核）
 驱动                     自匹配未绑定表项并 bind（不经过内核）
-root                     按事实段派生 grant：从根 grant 切出这些范围给该驱动
+root                     按事实段派生 resource grant：从根 resource grant 切出这些范围给该驱动
 内核                     只验子集、权利衰减、同父不重叠、形状良构、撤销后置条件
 ```
 
 两个推论：
 
-- 一台设备的范围可以拆成多份 grant，多台设备的范围也可以合给一个进程；
-  **没有"一设备一 grant"的不变量**——那会让设备身份重新进入内核。
-- 驱动从不向内核报告设备，只跟内核谈范围。审计判据是"派生出的 grant ⊆ 该表项的事实段"，
+- 一台设备的范围可以拆成多份 resource grant，多台设备的范围也可以合给一个进程；
+  **没有"一设备一 resource grant"的不变量**——那会让设备身份重新进入内核。
+- 驱动从不向内核报告设备，只跟内核谈范围。审计判据是"派生出的 resource grant ⊆ 该表项的事实段"，
   超出部分就是 root 的 policy 越界。
 
 ## 记录
@@ -37,14 +37,14 @@ root                     按事实段派生 grant：从根 grant 切出这些范
 按 `tagged record + 按 kind 分派`，不用 union（与现有记录风格一致）：
 
 ```text
-header.type        GRANT_DERIVE | GRANT_DESCRIBE | GRANT_RELEASE
+header.type        RESOURCE_GRANT_DERIVE | RESOURCE_GRANT_DESCRIBE | RESOURCE_GRANT_RELEASE
 header.size        记录字节数
 kind               PIO | MMIO | IRQ
 flags              kind 相关的修饰位
 rights             按 kind 分派的权利位（见下）
 base               端口号 / 物理地址 / GSI
 length             端口长度 / 映射字节数 / 1
-parent             父 grant identity（根 grant 为 0）
+parent             父 resource grant identity（根 resource grant 为 0）
 generation         派生或撤销时递增，用于失效判定
 ```
 
@@ -64,12 +64,12 @@ IRQ   ROUTE | ARM | WAIT | READ_DELIVERY | ACK | MASK
 4. **形状良构**：PIO 必须落在 ISA 端口空间；IRQ 的 GSI 在合法范围且 trigger/polarity 有值；
    MMIO 必须页对齐。这些是"形状"，不是"设备语义"。
 
-派生需要一个额外的 `DERIVE` 权，且只能由持有父 grant 的一方派生。谁能派生是 authority；
+派生需要一个额外的 `DERIVE` 权，且只能由持有父 resource grant 的一方派生。谁能派生是 authority；
 派生给谁是 policy，归 root。
 
 ## 撤销后置条件
 
-撤 grant（无论撤父还是撤子）是一次**带前置条件的转移**，不是 flag 翻转：
+撤 resource grant（无论撤父还是撤子）是一次**带前置条件的转移**，不是 flag 翻转：
 
 | kind | 后置条件 |
 |---|---|
@@ -77,41 +77,41 @@ IRQ   ROUTE | ARM | WAIT | READ_DELIVERY | ACK | MASK
 | IRQ | 已 mask、route 拆除、pending 投递收回或丢弃；之后 `ARM` 返回引用失效而不是静默成功 |
 | MMIO | 映射已撤销；访问按缺页/故障处理，不留半映射 |
 
-撤父必须连带所有子 grant；**子 grant 的持有者必须能观察到自己的 grant 终止**，否则
+撤父必须连带所有子 resource grant；**子 resource grant 的持有者必须能观察到自己的 resource grant 终止**，否则
 "撤销"只是账面上的。
 
 ## 与现有零件的映射（迁移参考，不是并行保留）
 
 ```text
-pio_lease_acquire(base,length,claim)        → 对 PIO grant 的占用登记（claim 退化成 owner tag）
-device_claim_authority_prepare_isa_irq()    → IRQ grant 派生 + route 形状校验
+pio_lease_acquire(base,length,claim)        → 对 PIO resource grant 的占用登记（claim 退化成 owner tag）
+device_claim_authority_prepare_isa_irq()    → IRQ resource grant 派生 + route 形状校验
 resource_domain                             → 只有配额（进程/线程/页/cap），不承载硬件范围；不复用
 device.h 的 claim/PUBLISH/catalog 记录       → 删除；这个头瘦成资源与 IRQ 操作
 ```
 
 ## epoch
 
-这次是公共 ABI 的破坏性变化（删 claim/PUBLISH/catalog 记录，加 grant 记录）。按
+这次是公共 ABI 的破坏性变化（删 claim/PUBLISH/catalog 记录，加 resource grant 记录）。按
 `doc/abi/lifecycle.md`：只在旧、新消费者可能混跑时才递增 epoch。仓库内所有消费者在同一
 变更里迁移，因此**不递增**，但要在同一次提交里删除旧记录与旧 syscall，不保留兼容层。
 
 ## 实现顺序（等确认后）
 
 ```text
-G1  根 grant：boot 把范围集合交给 root（先只 PIO + IRQ，MMIO 跟随 P2b 现状）
+G1  根 resource grant：boot 把范围集合交给 root（先只 PIO + IRQ，MMIO 跟随 P2b 现状）
 G2  派生与撤销：子集/衰减/不重叠/后置条件，host 全覆盖
-G3  把 PS/2 键盘改成"驱动自匹配 + root 派生 grant"，旧 claim 路径在同一次变更删除
+G3  把 PS/2 键盘改成"驱动自匹配 + root 派生 resource grant"，旧 claim 路径在同一次变更删除
 G4  删除 claim/catalog/PUBLISH 记录与 backend 形状表（含 class_identity 的 authority 用法）
 ```
 
 ## 已决（按理由定，维护者可推翻）
 
-### 根 grant 是什么
+### 根 resource grant 是什么
 
 派生树的根：启动时内核交给 root 的那份"这些硬件范围归你"的授权，带 `DERIVE` 权。
 没有它，派生就无从开始，"谁先来谁得"会成为唯一仲裁规则。它只描述**空间**，不描述设备。
 
-### 根 grant 从哪来：三条架构事实，不放固件范围表
+### 根 resource grant 从哪来：三条架构事实，不放固件范围表
 
 ```text
 PIO    0 .. 0xFFFF 减去内核保留端口：
@@ -126,7 +126,7 @@ MMIO   整个物理地址空间；派生时内核拒绝与 physical_resource_reg
 
 理由：把固件 `_CRS` 的范围表放进 boot，等于把设备事实重新塞回 ring0——uACPI 已经移出
 ring0，内核读不了它。而"root 拥有全部、自己分发"正是已确认的权利模型。副作用是
-"发布者谎报设备"这个攻击面消失了：没有发布者，只有 grant 持有者。
+"发布者谎报设备"这个攻击面消失了：没有发布者，只有 resource grant 持有者。
 
 ones 的串口驱动现在用 COM2，那是测试编排的选择（把驱动输出与内核 dump 的证据分开），
 不是 authority 限制；COM1 与 COM2 在运行期都可用。
@@ -148,12 +148,12 @@ ones 的串口驱动现在用 COM2，那是测试编排的选择（把驱动输�
 
 ### MMIO length
 
-grant 的 `length` 是**物理范围长度**（BAR 或窗口的原始长度）；映射是另一件事，
-`MAP` 的长度 ≤ grant 长度且页对齐。把两者分开，避免用"映射字节数"当授权上限。
+resource grant 的 `length` 是**物理范围长度**（BAR 或窗口的原始长度）；映射是另一件事，
+`MAP` 的长度 ≤ resource grant 长度且页对齐。把两者分开，避免用"映射字节数"当授权上限。
 同理：PIO `length` 是端口个数，IRQ `length` 是 1（将来 MSI 按向量数）。
 
 ## 不做
 
 - 不做"按设备类别校验资源形状"（那是被本文取代的旧机制）。
-- 不做 grant 的配额预算（属于 resource_domain 的职责，不是硬件范围）。
-- 不把 grant 记录放进 registry（registry 只有描述，没有 authority）。
+- 不做 resource grant 的配额预算（属于 resource_domain 的职责，不是硬件范围）。
+- 不把 resource grant 记录放进 registry（registry 只有描述，没有 authority）。

@@ -46,15 +46,15 @@
   `doc/roadmap/kernel-resource-arbitration.md`（`PROPOSED`）；鼠标的 Kernel backend 已回退，
   待该裁决确认后再动。
 - 资源仲裁方向的两份形状文档已写、未实现：`roadmap/device-registry-record.md`（表项=事实段+绑定段，
-  枚举方建、驱动只完善，`DISCOVERED` 是一等状态）与 `roadmap/hardware-grant-contract.md`
-  （grant 记录/派生/撤销后置条件，含公共 ABI 影响）。ones 侧已有参考实现
+  枚举方建、驱动只完善，`DISCOVERED` 是一等状态）与 `roadmap/resource-grant-contract.md`
+  （resource grant 记录/派生/撤销后置条件，含公共 ABI 影响）。ones 侧已有参考实现
   `registry/src/entry.{h,c}` 与 host 状态机测试，尚未接入 guest。
 - Scaffold production runner 增加可选 QMP `send-key` 注入（`ZERO_QEMU_SEND_KEYS` /
   `ZERO_QEMU_SEND_KEY_INTERVAL` / `ZERO_QEMU_SEND_KEY_LIMIT`，默认关闭）：注入借用 runner
   自己那一条 QMP session，且在 screendump/quit 之前必须断开。guest 侧没有可观测的就绪
   通道，因此用周期性注入 + child 有界轮询覆盖启动抖动，不建立 host 侧 readiness marker。
 - root 组成已登记（`device-authority.md`“Root 组成”，PROPOSED）：firmware discovery（uACPI）与
-  grant 分发都在 root 内，root 自己 publish；独立 firmware_service 延后。
+  resource grant 分发都在 root 内，root 自己 publish；独立 firmware_service 延后。
 - S2/P3b 实现基线保留在 `doc/roadmap/device-publication.md`。Kernel 的 ACPI snapshot
   builder、2 MiB snapshot object 和 FWTB key/payload 已删除（T-FW-5a/T-FW-5b）；
   production root 的实际输入是 `FIRMWARE_WINDOW` + `FWMW`（construction epoch 4）；ones root 已完成 T-FW-4a/T-FW-4b，uACPI
