@@ -63,7 +63,7 @@ static int integration_wait_create(wait_token_object_t *token,
 		integration_wait_operation_t **out_wait) {
 	wait_operation_t *base = NULL;
 	int ret = wait_operation_create(
-		per_cpu->current_thread->process->resource_account,
+		per_cpu->current_thread->process->quota_account,
 		sizeof(integration_wait_operation_t), integration_wait_release, &base);
 	if(ret != 0) return ret;
 	integration_wait_operation_t *wait = container_of(base,
@@ -240,7 +240,7 @@ static int64_t test_registration_wake_before_switch(void) {
 		&& address_space_state_load(&process->address_space) == ADDRESS_SPACE_DEAD
 		&& atomic_load(&process->thread_count, ATOMIC_ACQUIRE) == 0
 		&& atomic_load(&process->address_space.active_refs, ATOMIC_ACQUIRE) == 0
-		&& !process->address_space.pgd && !process->resource_account
+		&& !process->address_space.pgd && !process->quota_account
 		&& list_empty(&process->address_space.mappings);
 	printk("test: early-wake early=%u dead=%u status=%ld\n",
 		early_valid, dead_valid, status);

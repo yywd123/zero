@@ -20,8 +20,8 @@ typedef enum endpoint_message_kind {
 
 struct endpoint_message {
 	struct endpoint_message *discard_next;
-	resource_account_t *owner_account;
-	resource_account_t *sender_account;
+	quota_account_t *owner_account;
+	quota_account_t *sender_account;
 	size_t owner_category;
 	size_t sender_category;
 	uint64_t charge;
@@ -41,7 +41,7 @@ struct endpoint_message {
 struct endpoint {
 	kobject_t object;
 	ranked_spinlock_t lock;
-	resource_account_t *owner_account;
+	quota_account_t *owner_account;
 	size_t fixed_storage_category;
 	size_t queued_message_category;
 	uint64_t fixed_storage_charge;
@@ -211,9 +211,9 @@ static void endpoint_collect_all_locked(endpoint_t *endpoint,
 	}
 }
 
-static void endpoint_account_debit(resource_account_t *account,
+static void endpoint_account_debit(quota_account_t *account,
 		size_t category, uint64_t amount) {
-	if(resource_account_debit(account, category, amount) != 0)
+	if(quota_account_debit(account, category, amount) != 0)
 		panic("endpoint: resource account debit mismatch");
 }
 
@@ -229,8 +229,8 @@ static void endpoint_message_destroy(endpoint_message_t *message) {
 		message->charge);
 	endpoint_account_debit(message->sender_account, message->sender_category,
 		message->charge);
-	resource_account_release(message->owner_account);
-	resource_account_release(message->sender_account);
+	quota_account_release(message->owner_account);
+	quota_account_release(message->sender_account);
 	endpoint_free(message);
 }
 
@@ -288,7 +288,7 @@ static void endpoint_release(kobject_t *base) {
 	endpoint_message_list_release(messages);
 	endpoint_account_debit(endpoint->owner_account,
 		endpoint->fixed_storage_category, endpoint->fixed_storage_charge);
-	resource_account_release(endpoint->owner_account);
+	quota_account_release(endpoint->owner_account);
 	endpoint_free(endpoint->ring);
 	endpoint_free(endpoint);
 }
@@ -321,7 +321,7 @@ static int endpoint_limits_validate(const endpoint_limits_t *limits) {
 	return 0;
 }
 
-int endpoint_create(resource_account_t *owner_account,
+int endpoint_create(quota_account_t *owner_account,
 		size_t fixed_storage_category, size_t queued_message_category,
 		const endpoint_limits_t *limits, endpoint_t **out_endpoint) {
 	if(!out_endpoint) return -EINVAL;
@@ -330,17 +330,17 @@ int endpoint_create(resource_account_t *owner_account,
 	int ret = endpoint_limits_validate(limits);
 	if(ret != 0) return ret;
 	uint64_t queued_quota;
-	ret = resource_account_read(owner_account, queued_message_category, NULL,
+	ret = quota_account_read(owner_account, queued_message_category, NULL,
 		&queued_quota);
 	if(ret != 0) return ret;
 
 	size_t ring_size = limits->queue_depth * sizeof(endpoint_message_t *);
 	uint64_t fixed_charge = sizeof(endpoint_t) + ring_size;
-	if(!resource_account_try_get(owner_account)) return -EOBJCLOSED;
-	ret = resource_account_charge(owner_account, fixed_storage_category,
+	if(!quota_account_try_get(owner_account)) return -EOBJCLOSED;
+	ret = quota_account_charge(owner_account, fixed_storage_category,
 		fixed_charge);
 	if(ret != 0) {
-		resource_account_release(owner_account);
+		quota_account_release(owner_account);
 		return ret;
 	}
 
@@ -351,7 +351,7 @@ int endpoint_create(resource_account_t *owner_account,
 		endpoint_free(endpoint);
 		endpoint_account_debit(owner_account, fixed_storage_category,
 			fixed_charge);
-		resource_account_release(owner_account);
+		quota_account_release(owner_account);
 		return -ENOMEM;
 	}
 
@@ -422,7 +422,7 @@ static int endpoint_escrow_slice_bytes(cap_escrow_t *escrow,
 }
 
 static int endpoint_send_internal(endpoint_t *endpoint,
-		resource_account_t *sender_account,
+		quota_account_t *sender_account,
 		size_t sender_message_category, const endpoint_message_header_t *header,
 		const void *payload, uint32_t payload_length,
 		cap_escrow_t **escrow_owner) {
@@ -457,30 +457,30 @@ static int endpoint_send_internal(endpoint_t *endpoint,
 		endpoint_object_put(endpoint);
 		return -ENOMEM;
 	}
-	if(!resource_account_try_get(endpoint->owner_account)) {
+	if(!quota_account_try_get(endpoint->owner_account)) {
 		endpoint_free(message);
 		endpoint_object_put(endpoint);
 		return -EOBJCLOSED;
 	}
-	if(!resource_account_try_get(sender_account)) {
-		resource_account_release(endpoint->owner_account);
+	if(!quota_account_try_get(sender_account)) {
+		quota_account_release(endpoint->owner_account);
 		endpoint_free(message);
 		endpoint_object_put(endpoint);
 		return -EOBJCLOSED;
 	}
 
-	int ret = resource_account_charge(endpoint->owner_account,
+	int ret = quota_account_charge(endpoint->owner_account,
 		endpoint->queued_message_category, charge);
 	if(ret == 0) {
-		ret = resource_account_charge(sender_account, sender_message_category,
+		ret = quota_account_charge(sender_account, sender_message_category,
 			charge);
 		if(ret != 0)
 			endpoint_account_debit(endpoint->owner_account,
 				endpoint->queued_message_category, charge);
 	}
 	if(ret != 0) {
-		resource_account_release(sender_account);
-		resource_account_release(endpoint->owner_account);
+		quota_account_release(sender_account);
+		quota_account_release(endpoint->owner_account);
 		endpoint_free(message);
 		endpoint_object_put(endpoint);
 		return ret;
@@ -544,7 +544,7 @@ static int endpoint_send_internal(endpoint_t *endpoint,
 	return ret;
 }
 
-int endpoint_send(endpoint_t *endpoint, resource_account_t *sender_account,
+int endpoint_send(endpoint_t *endpoint, quota_account_t *sender_account,
 		size_t sender_message_category, const endpoint_message_header_t *header,
 		const void *payload, uint32_t payload_length) {
 	return endpoint_send_internal(endpoint, sender_account,
@@ -552,7 +552,7 @@ int endpoint_send(endpoint_t *endpoint, resource_account_t *sender_account,
 }
 
 int endpoint_send_prepared(endpoint_t *endpoint,
-		resource_account_t *sender_account, size_t sender_message_category,
+		quota_account_t *sender_account, size_t sender_message_category,
 		const endpoint_message_header_t *header, const void *payload,
 		uint32_t payload_length, cap_escrow_t **escrow) {
 	if(!escrow || !*escrow) return -EINVAL;
@@ -561,7 +561,7 @@ int endpoint_send_prepared(endpoint_t *endpoint,
 }
 
 int endpoint_call_submit_prepared(endpoint_t *endpoint,
-		resource_account_t *sender_account, size_t sender_message_category,
+		quota_account_t *sender_account, size_t sender_message_category,
 		const endpoint_message_header_t *header, const void *payload,
 		uint32_t payload_length, call_completion_t *completion,
 		capability_publication_transaction_t *completion_publication) {
@@ -581,28 +581,28 @@ int endpoint_call_submit_prepared(endpoint_t *endpoint,
 		endpoint_object_put(endpoint);
 		return -ENOMEM;
 	}
-	if(!resource_account_try_get(endpoint->owner_account)) {
+	if(!quota_account_try_get(endpoint->owner_account)) {
 		endpoint_free(message);
 		endpoint_object_put(endpoint);
 		return -EOBJCLOSED;
 	}
-	if(!resource_account_try_get(sender_account)) {
-		resource_account_release(endpoint->owner_account);
+	if(!quota_account_try_get(sender_account)) {
+		quota_account_release(endpoint->owner_account);
 		endpoint_free(message);
 		endpoint_object_put(endpoint);
 		return -EOBJCLOSED;
 	}
 	if(!call_completion_get(completion)) {
-		resource_account_release(sender_account);
-		resource_account_release(endpoint->owner_account);
+		quota_account_release(sender_account);
+		quota_account_release(endpoint->owner_account);
 		endpoint_free(message);
 		endpoint_object_put(endpoint);
 		return -EOBJCLOSED;
 	}
-	int ret = resource_account_charge(endpoint->owner_account,
+	int ret = quota_account_charge(endpoint->owner_account,
 		endpoint->queued_message_category, charge);
 	if(ret == 0) {
-		ret = resource_account_charge(sender_account, sender_message_category,
+		ret = quota_account_charge(sender_account, sender_message_category,
 			charge);
 		if(ret != 0)
 			endpoint_account_debit(endpoint->owner_account,
@@ -610,8 +610,8 @@ int endpoint_call_submit_prepared(endpoint_t *endpoint,
 	}
 	if(ret != 0) {
 		call_completion_put(completion);
-		resource_account_release(sender_account);
-		resource_account_release(endpoint->owner_account);
+		quota_account_release(sender_account);
+		quota_account_release(endpoint->owner_account);
 		endpoint_free(message);
 		endpoint_object_put(endpoint);
 		return ret;

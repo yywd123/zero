@@ -35,7 +35,7 @@ typedef struct waitset_private_registration {
 
 struct waitset_private {
 	kobject_t object;
-	resource_account_t *account;
+	quota_account_t *account;
 	waitset_core_t core;
 	uint32_t capacity;
 	waitset_core_registration_t *slots[];
@@ -179,7 +179,7 @@ static const waitset_core_source_ops_t process_source_ops = {
 	.is_ready = process_source_is_ready,
 };
 
-int waitset_private_create(resource_account_t *account, uint32_t capacity,
+int waitset_private_create(quota_account_t *account, uint32_t capacity,
 		waitset_private_t **out_waitset) {
 	if(out_waitset) *out_waitset = NULL;
 	if(!account || !out_waitset || capacity == 0) return -EINVAL;
@@ -190,10 +190,10 @@ int waitset_private_create(resource_account_t *account, uint32_t capacity,
 			|| __builtin_add_overflow(sizeof(waitset_private_t), slot_bytes,
 				&allocation_size))
 		return -EOVERFLOW;
-	if(!resource_account_try_get(account)) return -EOBJCLOSED;
+	if(!quota_account_try_get(account)) return -EOBJCLOSED;
 	waitset_private_t *waitset = waitset_allocate(allocation_size);
 	if(!waitset) {
-		resource_account_release(account);
+		quota_account_release(account);
 		return -ENOMEM;
 	}
 	memset(waitset, 0, allocation_size);
@@ -203,7 +203,7 @@ int waitset_private_create(resource_account_t *account, uint32_t capacity,
 	int ret = waitset_core_init(&waitset->core, waitset->slots, capacity);
 	if(ret != 0) {
 		waitset_free(waitset);
-		resource_account_release(account);
+		quota_account_release(account);
 		return ret;
 	}
 	*out_waitset = waitset;
@@ -224,7 +224,7 @@ static void registration_release(waitset_private_t *waitset,
 		endpoint_put(registration->endpoint.endpoint);
 	else
 		kobject_put(&registration->process.process->object);
-	if(resource_account_debit(waitset->account, RESOURCE_WAITERS, 1) != 0)
+	if(quota_account_debit(waitset->account, QUOTA_WAITERS, 1) != 0)
 		panic("waitset private: registration charge mismatch");
 	waitset_free(registration);
 }
@@ -239,7 +239,7 @@ static void waitset_private_release(kobject_t *object) {
 		registration_release(waitset, container_of(core_registration,
 			waitset_private_registration_t, core));
 	}
-	resource_account_release(waitset->account);
+	quota_account_release(waitset->account);
 	waitset_free(waitset);
 }
 
@@ -258,11 +258,11 @@ waitset_private_t *waitset_private_from_kobject(kobject_t *object) {
 
 static int registration_publish(waitset_private_t *waitset,
 		waitset_private_registration_t *registration) {
-	int ret = resource_account_charge(waitset->account, RESOURCE_WAITERS, 1);
+	int ret = quota_account_charge(waitset->account, QUOTA_WAITERS, 1);
 	if(ret != 0) return ret;
 	ret = waitset_core_add(&waitset->core, &registration->core);
 	if(ret != 0)
-		resource_account_debit(waitset->account, RESOURCE_WAITERS, 1);
+		quota_account_debit(waitset->account, QUOTA_WAITERS, 1);
 	return ret;
 }
 

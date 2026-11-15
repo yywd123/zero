@@ -1,7 +1,7 @@
 #include <kernel/wait_operation.h>
 
 #include <kernel/kobject.h>
-#include <kernel/resource_domain.h>
+#include <kernel/quota_domain.h>
 #include <kernel/sched.h>
 #include <mm/kmalloc.h>
 #include <utils/atomic.h>
@@ -117,22 +117,22 @@ static wait_operation_t *wait_operation_pop(list_node_t *queue,
 	return node ? (wait_operation_t *)((uintptr_t)node - node_offset) : NULL;
 }
 
-int wait_operation_create(resource_account_t *account, size_t allocation_size,
+int wait_operation_create(quota_account_t *account, size_t allocation_size,
 		wait_operation_release_t release, wait_operation_t **out_operation) {
 	if(!account || allocation_size < sizeof(wait_operation_t) || !release
 			|| !out_operation)
 		return -EINVAL;
 	*out_operation = NULL;
-	int ret = resource_account_charge(account, RESOURCE_WAITERS, 1);
+	int ret = quota_account_charge(account, QUOTA_WAITERS, 1);
 	if(ret != 0) return ret;
-	if(!resource_account_try_get(account)) {
-		resource_account_debit(account, RESOURCE_WAITERS, 1);
+	if(!quota_account_try_get(account)) {
+		quota_account_debit(account, QUOTA_WAITERS, 1);
 		return -EOBJCLOSED;
 	}
 	wait_operation_t *operation = wait_operation_allocate(allocation_size);
 	if(!operation) {
-		resource_account_debit(account, RESOURCE_WAITERS, 1);
-		resource_account_release(account);
+		quota_account_debit(account, QUOTA_WAITERS, 1);
+		quota_account_release(account);
 		return -ENOMEM;
 	}
 	memset(operation, 0, allocation_size);
@@ -355,9 +355,9 @@ void wait_operation_reap(size_t budget) {
 			panic("wait operation: retire with references");
 		if(operation->thread) kobject_put(&operation->thread->object);
 		operation->release(operation);
-		if(resource_account_debit(operation->account, RESOURCE_WAITERS, 1) != 0)
+		if(quota_account_debit(operation->account, QUOTA_WAITERS, 1) != 0)
 			panic("wait operation: quota charge mismatch");
-		resource_account_release(operation->account);
+		quota_account_release(operation->account);
 		wait_operation_free(operation);
 		atomic_sub_fetch(&wait_operation_reap_active, 1, ATOMIC_RELEASE);
 	}

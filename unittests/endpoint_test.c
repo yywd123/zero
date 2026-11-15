@@ -16,7 +16,7 @@ enum {
 };
 
 typedef struct test_account {
-	resource_account_t account;
+	quota_account_t account;
 	size_t *release_count;
 } test_account_t;
 
@@ -61,7 +61,7 @@ static void endpoint_test_escrow_cleanup_finish(void) {
 	escrow_cleanup_finish_outside_endpoint_lock = endpoint_lock_depth == 0;
 }
 
-static void test_account_release(resource_account_t *base) {
+static void test_account_release(quota_account_t *base) {
 	test_account_t *account = container_of(base, test_account_t, account);
 	(*account->release_count)++;
 }
@@ -74,12 +74,12 @@ static bool account_init(test_account_t *account, size_t *release_count,
 	};
 	memset(account, 0, sizeof(*account));
 	account->release_count = release_count;
-	return resource_account_init(&account->account, quotas,
+	return quota_account_init(&account->account, quotas,
 		TEST_ACCOUNT_CATEGORIES, test_account_release) == 0;
 }
 
 static bool account_init_child(test_account_t *account, size_t *release_count,
-		resource_account_t *parent, uint64_t fixed_quota,
+		quota_account_t *parent, uint64_t fixed_quota,
 		uint64_t queued_quota) {
 	uint64_t quotas[TEST_ACCOUNT_CATEGORIES] = {
 		[TEST_FIXED] = fixed_quota,
@@ -87,13 +87,13 @@ static bool account_init_child(test_account_t *account, size_t *release_count,
 	};
 	memset(account, 0, sizeof(*account));
 	account->release_count = release_count;
-	return resource_account_init_child(&account->account, parent, quotas,
+	return quota_account_init_child(&account->account, parent, quotas,
 		TEST_ACCOUNT_CATEGORIES, test_account_release) == 0;
 }
 
 static bool process_account_init(test_account_t *account,
 		size_t *release_count, uint64_t waiter_quota, uint64_t deadline_quota) {
-	uint64_t quotas[PROCESS_RESOURCE_CATEGORY_COUNT] = {
+	uint64_t quotas[PROCESS_QUOTA_CATEGORY_COUNT] = {
 		[PROCESS_RESOURCE_ENDPOINT_FIXED] = UINT64_MAX,
 		[PROCESS_RESOURCE_QUEUED_MESSAGE] = UINT64_MAX,
 		[PROCESS_RESOURCE_WAITER] = waiter_quota,
@@ -102,13 +102,13 @@ static bool process_account_init(test_account_t *account,
 	};
 	memset(account, 0, sizeof(*account));
 	account->release_count = release_count;
-	return resource_account_init(&account->account, quotas,
-		PROCESS_RESOURCE_CATEGORY_COUNT, test_account_release) == 0;
+	return quota_account_init(&account->account, quotas,
+		PROCESS_QUOTA_CATEGORY_COUNT, test_account_release) == 0;
 }
 
-static uint64_t account_usage(resource_account_t *account, size_t category) {
+static uint64_t account_usage(quota_account_t *account, size_t category) {
 	uint64_t usage = UINT64_MAX;
-	if(resource_account_read(account, category, &usage, NULL) != 0) abort();
+	if(quota_account_read(account, category, &usage, NULL) != 0) abort();
 	return usage;
 }
 
@@ -252,7 +252,7 @@ static bool endpoint_waiter_test(void) {
 	endpoint_waiter_detach(&send_waiter);
 	endpoint_waiter_detach(&close_waiter);
 	endpoint_put(endpoint);
-	resource_account_release(&account.account);
+	quota_account_release(&account.account);
 	TEST_CHECK(releases == 1);
 	return true;
 }
@@ -279,7 +279,7 @@ static void endpoint_test_wait_detach(
 }
 
 static int endpoint_test_wait_create(endpoint_t *endpoint,
-		resource_account_t *account, endpoint_wait_kind_t kind,
+		quota_account_t *account, endpoint_wait_kind_t kind,
 		endpoint_test_wait_operation_t **out_wait, size_t *releases) {
 	wait_operation_t *base = NULL;
 	int ret = wait_operation_create(account,
@@ -389,7 +389,7 @@ static bool endpoint_wait_operation_test(void) {
 	endpoint_put(terminal_endpoint);
 
 	endpoint_put(endpoint);
-	resource_account_release(&account.account);
+	quota_account_release(&account.account);
 	TEST_CHECK(releases == 1);
 	return true;
 }
@@ -457,8 +457,8 @@ static bool endpoint_fifo_and_limits_test(void) {
 	TEST_CHECK(endpoint_inspect(endpoint, &(endpoint_inspect_t){0}) == 0);
 	endpoint_put(endpoint);
 	TEST_CHECK(account_usage(&owner.account, TEST_FIXED) == 0);
-	resource_account_release(&owner.account);
-	resource_account_release(&sender.account);
+	quota_account_release(&owner.account);
+	quota_account_release(&sender.account);
 	TEST_CHECK(owner_releases == 1 && sender_releases == 1);
 	return true;
 }
@@ -516,8 +516,8 @@ static bool endpoint_shutdown_and_inspect_test(void) {
 		&length) == -EOBJCLOSED);
 
 	endpoint_put(endpoint);
-	resource_account_release(&owner.account);
-	resource_account_release(&sender.account);
+	quota_account_release(&owner.account);
+	quota_account_release(&sender.account);
 	TEST_CHECK(owner_releases == 1 && sender_releases == 1);
 
 	owner_releases = 0;
@@ -537,8 +537,8 @@ static bool endpoint_shutdown_and_inspect_test(void) {
 		| ENDPOINT_STATE_RECEIVE_CLOSED
 		| ENDPOINT_STATE_DISCARD_COMPLETED));
 	endpoint_put(endpoint);
-	resource_account_release(&owner.account);
-	resource_account_release(&sender.account);
+	quota_account_release(&owner.account);
+	quota_account_release(&sender.account);
 	TEST_CHECK(owner_releases == 1 && sender_releases == 1);
 
 	owner_releases = 0;
@@ -566,8 +566,8 @@ static bool endpoint_shutdown_and_inspect_test(void) {
 	TEST_CHECK(endpoint_receive(endpoint, payload, sizeof(payload), &header,
 		&length) == -EOBJCLOSED);
 	endpoint_put(endpoint);
-	resource_account_release(&owner.account);
-	resource_account_release(&sender.account);
+	quota_account_release(&owner.account);
+	quota_account_release(&sender.account);
 	TEST_CHECK(owner_releases == 1 && sender_releases == 1);
 	return true;
 }
@@ -585,7 +585,7 @@ static bool endpoint_accounting_and_lifecycle_test(void) {
 	TEST_CHECK(endpoint_create(&account.account, TEST_FIXED, TEST_QUEUED,
 		&limits, &endpoint) == -EDQUOT);
 	TEST_CHECK(account_usage(&account.account, TEST_FIXED) == 0);
-	resource_account_release(&account.account);
+	quota_account_release(&account.account);
 	TEST_CHECK(releases == 1);
 
 	releases = 0;
@@ -601,7 +601,7 @@ static bool endpoint_accounting_and_lifecycle_test(void) {
 	endpoint_put(endpoint);
 	TEST_CHECK(account_usage(&account.account, TEST_FIXED) == 0);
 	TEST_CHECK(releases == 0);
-	resource_account_release(&account.account);
+	quota_account_release(&account.account);
 	TEST_CHECK(releases == 1);
 
 	releases = 0;
@@ -611,7 +611,7 @@ static bool endpoint_accounting_and_lifecycle_test(void) {
 		&limits, &endpoint) == -ENOMEM);
 	allocation_fail_after = SIZE_MAX;
 	TEST_CHECK(account_usage(&account.account, TEST_FIXED) == 0);
-	resource_account_release(&account.account);
+	quota_account_release(&account.account);
 	TEST_CHECK(releases == 1);
 	return true;
 }
@@ -745,8 +745,8 @@ static bool endpoint_attachment_transaction_test(void) {
 	capability_table_destroy(&source);
 	capability_table_destroy(&target);
 	endpoint_put(endpoint);
-	resource_account_release(&owner.account);
-	resource_account_release(&sender.account);
+	quota_account_release(&owner.account);
+	quota_account_release(&sender.account);
 	kobject_put(&copy_slice.slice.object);
 	kobject_put(&move_slice.slice.object);
 	kobject_put(&oversized_slice.slice.object);
@@ -808,7 +808,7 @@ static bool endpoint_partial_copy_publish_failure_test(void) {
 	endpoint_test_escrow_abort_put(&escrow);
 	capability_table_destroy(&source);
 	endpoint_put(endpoint);
-	resource_account_release(&account.account);
+	quota_account_release(&account.account);
 	kobject_put(&first.slice.object);
 	kobject_put(&second.slice.object);
 	TEST_CHECK(first.releases == 1 && second.releases == 1 && releases == 1);
@@ -863,7 +863,7 @@ static bool endpoint_discard_move_test(void) {
 	capability_table_destroy(&source);
 	capability_table_destroy(&target);
 	endpoint_put(endpoint);
-	resource_account_release(&account.account);
+	quota_account_release(&account.account);
 	kobject_put(&slice.slice.object);
 	TEST_CHECK(slice.releases == 1 && releases == 1);
 	return true;
@@ -901,9 +901,9 @@ static bool endpoint_move_accounting_test(void) {
 	capability_table_t target;
 	capability_table_init(&source, 2);
 	capability_table_init(&target, 2);
-	capability_table_bind_resource_account(&source, &source_account.account,
+	capability_table_bind_quota_account(&source, &source_account.account,
 		TEST_FIXED);
-	capability_table_bind_resource_account(&target, &target_account.account,
+	capability_table_bind_quota_account(&target, &target_account.account,
 		TEST_FIXED);
 	endpoint_test_slice_t slice;
 	endpoint_test_slice_init(&slice, MEM_4K);
@@ -937,10 +937,10 @@ static bool endpoint_move_accounting_test(void) {
 	capability_table_destroy(&source);
 	capability_table_destroy(&target);
 	endpoint_put(endpoint);
-	resource_account_release(&source_account.account);
-	resource_account_release(&target_account.account);
-	resource_account_release(&root.account);
-	resource_account_release(&endpoint_account.account);
+	quota_account_release(&source_account.account);
+	quota_account_release(&target_account.account);
+	quota_account_release(&root.account);
+	quota_account_release(&endpoint_account.account);
 	kobject_put(&slice.slice.object);
 	TEST_CHECK(root_releases == 1 && source_releases == 1
 		&& target_releases == 1 && endpoint_releases == 1 && slice.releases == 1);
@@ -1043,7 +1043,7 @@ static bool endpoint_call_transaction_test(void) {
 	capability_table_destroy(&server);
 	call_completion_put(completion);
 	endpoint_put(endpoint);
-	resource_account_release(&account.account);
+	quota_account_release(&account.account);
 	endpoint_test_drain_call_operations();
 	TEST_CHECK(releases == 1);
 	return true;

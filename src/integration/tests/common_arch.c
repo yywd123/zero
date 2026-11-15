@@ -85,17 +85,17 @@ static int bootstrap_descriptor_validate(
 static thread_t *create_test_process_internal(const void *image,
 		size_t image_size, process_t **process_out, bool install_self_caps,
 		memory_object_t **code_out, bool needs_domain) {
-	resource_domain_t *root_domain = NULL;
-	resource_domain_t *test_domain = NULL;
-	uint64_t quotas[RESOURCE_CATEGORY_COUNT];
-	for(size_t category = 0; category < RESOURCE_CATEGORY_COUNT; category++)
+	quota_domain_t *root_domain = NULL;
+	quota_domain_t *test_domain = NULL;
+	uint64_t quotas[QUOTA_CATEGORY_COUNT];
+	for(size_t category = 0; category < QUOTA_CATEGORY_COUNT; category++)
 		quotas[category] = 1024 * 1024;
-	quotas[RESOURCE_CHILD_DOMAINS] = 64;
-	quotas[RESOURCE_PROCESSES] = 64;
-	quotas[RESOURCE_THREADS] = 64;
-	quotas[RESOURCE_CAP_ENTRIES] = CAP_TABLE_DEFAULT_QUOTA;
-	if(resource_domain_create_root(&root_domain) != 0
-			|| resource_domain_create_child(root_domain, quotas,
+	quotas[QUOTA_CHILD_DOMAINS] = 64;
+	quotas[QUOTA_PROCESSES] = 64;
+	quotas[QUOTA_THREADS] = 64;
+	quotas[QUOTA_CAP_ENTRIES] = CAP_TABLE_DEFAULT_QUOTA;
+	if(quota_domain_create_root(&root_domain) != 0
+			|| quota_domain_create_child(root_domain, quotas,
 				0x54455354, &test_domain) != 0)
 		panic("test: failed to create resource domain");
 	process_t *process;
@@ -346,28 +346,28 @@ process_t *integration_test_platform_start_supervised_smoke(const void *payload,
 	if(!payload || payload_length == 0
 			|| payload_length > INTEGRATION_SMOKE_PAYLOAD_MAX_SIZE)
 		panic("test: invalid supervised smoke payload");
-	resource_domain_t *root_domain = NULL;
-	resource_domain_t *supervisor_domain = NULL;
-	resource_domain_t *child_domain = NULL;
-	uint64_t child_quotas[RESOURCE_CATEGORY_COUNT];
-	uint64_t supervisor_quotas[RESOURCE_CATEGORY_COUNT];
-	for(size_t category = 0; category < RESOURCE_CATEGORY_COUNT; category++) {
+	quota_domain_t *root_domain = NULL;
+	quota_domain_t *supervisor_domain = NULL;
+	quota_domain_t *child_domain = NULL;
+	uint64_t child_quotas[QUOTA_CATEGORY_COUNT];
+	uint64_t supervisor_quotas[QUOTA_CATEGORY_COUNT];
+	for(size_t category = 0; category < QUOTA_CATEGORY_COUNT; category++) {
 		child_quotas[category] = 1024 * 1024;
 		supervisor_quotas[category] = 2 * 1024 * 1024;
 	}
-	child_quotas[RESOURCE_CHILD_DOMAINS] = 64;
-	child_quotas[RESOURCE_PROCESSES] = 64;
-	child_quotas[RESOURCE_THREADS] = 64;
-	child_quotas[RESOURCE_CAP_ENTRIES] = 32;
-	supervisor_quotas[RESOURCE_CHILD_DOMAINS] = 65;
-	supervisor_quotas[RESOURCE_PROCESSES] = 65;
-	supervisor_quotas[RESOURCE_THREADS] = 65;
-	supervisor_quotas[RESOURCE_CAP_ENTRIES]
-		= child_quotas[RESOURCE_CAP_ENTRIES] + CAP_TABLE_DEFAULT_QUOTA;
-	if(resource_domain_create_root(&root_domain) != 0
-			|| resource_domain_create_child(root_domain, supervisor_quotas,
+	child_quotas[QUOTA_CHILD_DOMAINS] = 64;
+	child_quotas[QUOTA_PROCESSES] = 64;
+	child_quotas[QUOTA_THREADS] = 64;
+	child_quotas[QUOTA_CAP_ENTRIES] = 32;
+	supervisor_quotas[QUOTA_CHILD_DOMAINS] = 65;
+	supervisor_quotas[QUOTA_PROCESSES] = 65;
+	supervisor_quotas[QUOTA_THREADS] = 65;
+	supervisor_quotas[QUOTA_CAP_ENTRIES]
+		= child_quotas[QUOTA_CAP_ENTRIES] + CAP_TABLE_DEFAULT_QUOTA;
+	if(quota_domain_create_root(&root_domain) != 0
+			|| quota_domain_create_child(root_domain, supervisor_quotas,
 				0x5355504552564953ULL, &supervisor_domain) != 0
-			|| resource_domain_create_child(supervisor_domain, child_quotas,
+			|| quota_domain_create_child(supervisor_domain, child_quotas,
 				0x534d4f4b45444f4dULL, &child_domain) != 0)
 		panic("test: failed to create supervised smoke domains");
 

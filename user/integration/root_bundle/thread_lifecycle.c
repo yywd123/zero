@@ -79,7 +79,7 @@ static unsigned long child_now(void) {
 static void cross_process_thread_control(unsigned long domain) {
     zero_experimental_construction_process_create_descriptor_t create = {
         .size = sizeof(create), .version = ZERO_EXPERIMENTAL_CONSTRUCTION_ABI_EPOCH,
-        .resource_domain = domain,
+        .quota_domain = domain,
         .rights = ZERO_EXPERIMENTAL_CONSTRUCTION_PROCESS_RIGHT_CREATE_THREAD
             | ZERO_EXPERIMENTAL_CONSTRUCTION_PROCESS_RIGHT_MAP_MEMORY
             | ZERO_EXPERIMENTAL_CONSTRUCTION_PROCESS_RIGHT_WAIT
@@ -234,6 +234,6 @@ void thread_lifecycle_main(const void *b,
         yield_before(deadline);
     }
     if (invoke(SYSCALL_CAP_CLOSE, thread, 0) != 0) finish(154);
-    cross_process_thread_control(facts.root_resource_domain);
+    cross_process_thread_control(facts.root_quota_domain);
     finish(0);
 }

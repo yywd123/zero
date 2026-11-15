@@ -253,22 +253,22 @@ static void process_release(kobject_t *base) {
 	process_retire_unreferenced(process);
 }
 
-static int process_create_in_domain_internal(resource_domain_t *domain,
+static int process_create_in_domain_internal(quota_domain_t *domain,
 		uint64_t audit_cookie, bool bootstrap_debug_write_authorized,
 		process_t **out_process) {
 	if(!out_process) return -EINVAL;
 	*out_process = NULL;
 	if(!domain) return -EINVAL;
-	int ret = resource_account_charge(&domain->account, RESOURCE_PROCESSES, 1);
+	int ret = quota_account_charge(&domain->account, QUOTA_PROCESSES, 1);
 	if(ret != 0) return ret;
-	if(!resource_account_try_get(&domain->account)) {
-		resource_account_debit(&domain->account, RESOURCE_PROCESSES, 1);
+	if(!quota_account_try_get(&domain->account)) {
+		quota_account_debit(&domain->account, QUOTA_PROCESSES, 1);
 		return -EOBJCLOSED;
 	}
 	process_t *process = kmalloc(sizeof(*process), 0);
 	if(!process) {
-		resource_account_debit(&domain->account, RESOURCE_PROCESSES, 1);
-		resource_account_release(&domain->account);
+		quota_account_debit(&domain->account, QUOTA_PROCESSES, 1);
+		quota_account_release(&domain->account);
 		return -ENOMEM;
 	}
 
@@ -293,19 +293,19 @@ static int process_create_in_domain_internal(resource_domain_t *domain,
 	list_init(&process->exit_completion_node);
 	list_init(&process->reap_node);
 	capability_table_init(&process->capabilities, CAP_TABLE_DEFAULT_QUOTA);
-	process->resource_account = &domain->account;
+	process->quota_account = &domain->account;
 	process->audit_cookie = audit_cookie;
 	process->bootstrap_debug_write_authorized
 		= bootstrap_debug_write_authorized;
 	process->production_init_root = false;
 	process->process_charge_held = true;
-	capability_table_bind_resource_account(&process->capabilities,
-		process->resource_account, RESOURCE_CAP_ENTRIES);
+	capability_table_bind_quota_account(&process->capabilities,
+		process->quota_account, QUOTA_CAP_ENTRIES);
 	if(address_space_identity_allocate(&process->address_space.identity) != 0) {
-		resource_account_debit(process->resource_account, RESOURCE_PROCESSES, 1);
+		quota_account_debit(process->quota_account, QUOTA_PROCESSES, 1);
 		process->process_charge_held = false;
-		resource_account_release(process->resource_account);
-		process->resource_account = NULL;
+		quota_account_release(process->quota_account);
+		process->quota_account = NULL;
 		process_state_store(process, PROCESS_DEAD);
 		atomic_store(&process->object.lifecycle, KOBJECT_DEAD, ATOMIC_RELEASE);
 		kobject_put(&process->object);
@@ -318,10 +318,10 @@ static int process_create_in_domain_internal(resource_domain_t *domain,
 	atomic_store(&process->address_space.active_refs, 0, ATOMIC_RELAXED);
 	atomic_store(&process->address_space.user_return_gate, 0, ATOMIC_RELAXED);
 	if(!process->address_space.pgd) {
-		resource_account_debit(process->resource_account, RESOURCE_PROCESSES, 1);
+		quota_account_debit(process->quota_account, QUOTA_PROCESSES, 1);
 		process->process_charge_held = false;
-		resource_account_release(process->resource_account);
-		process->resource_account = NULL;
+		quota_account_release(process->quota_account);
+		process->quota_account = NULL;
 		atomic_store(&process->address_space.state, ADDRESS_SPACE_DEAD,
 			ATOMIC_RELAXED);
 		process_state_store(process, PROCESS_DEAD);
@@ -334,13 +334,13 @@ static int process_create_in_domain_internal(resource_domain_t *domain,
 	return 0;
 }
 
-int process_create_in_domain(resource_domain_t *domain, uint64_t audit_cookie,
+int process_create_in_domain(quota_domain_t *domain, uint64_t audit_cookie,
 		process_t **out_process) {
 	return process_create_in_domain_internal(domain, audit_cookie, false,
 		out_process);
 }
 
-int process_create_production_bootstrap(resource_domain_t *domain,
+int process_create_production_bootstrap(quota_domain_t *domain,
 		uint64_t audit_cookie, process_t **out_process) {
 	int ret = process_create_in_domain_internal(domain, audit_cookie, true,
 		out_process);
@@ -352,8 +352,8 @@ int process_create_production_bootstrap(resource_domain_t *domain,
 }
 
 int process_create(process_t **out_process) {
-	resource_domain_t *root = NULL;
-	int ret = resource_domain_create_root(&root);
+	quota_domain_t *root = NULL;
+	int ret = quota_domain_create_root(&root);
 	if(ret != 0) return ret;
 	ret = process_create_in_domain(root, 0, out_process);
 	kobject_put(&root->object);
@@ -401,8 +401,8 @@ int64_t process_capability_create_syscall(process_t *creator,
 	if(descriptor.abi_identity
 			!= ZERO_EXPERIMENTAL_CONSTRUCTION_ABI_IDENTITY_ZERO_NATIVE)
 		return -ENOTSUP;
-	resource_domain_t *domain = NULL;
-	ret = resource_domain_lookup(creator, descriptor.resource_domain,
+	quota_domain_t *domain = NULL;
+	ret = quota_domain_lookup(creator, descriptor.quota_domain,
 		ZERO_EXPERIMENTAL_CONSTRUCTION_RESOURCE_DOMAIN_RIGHT_CREATE_PROCESS,
 		&domain);
 	if(ret != 0) return ret;
@@ -578,13 +578,13 @@ int process_finalize_if_quiescent(process_t *process) {
 
 	capability_table_destroy(&process->capabilities);
 	if(process->process_charge_held) {
-		if(resource_account_debit(process->resource_account,
-				RESOURCE_PROCESSES, 1) != 0)
+		if(quota_account_debit(process->quota_account,
+				QUOTA_PROCESSES, 1) != 0)
 			panic("process: process charge underflow");
 		process->process_charge_held = false;
 	}
-	resource_account_release(process->resource_account);
-	process->resource_account = NULL;
+	quota_account_release(process->quota_account);
+	process->quota_account = NULL;
 
 	paging_destroy_user_root(process->address_space.pgd);
 	state_irq_flags = ranked_spinlock_acquire(&process->state_lock);

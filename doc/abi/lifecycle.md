@@ -304,7 +304,7 @@ claim profile/manifest记录上限和buddy最大block；EFI `EFI_BUFFER_TOO_SMAL
 `wait_token_capability.c`）。这是`ZERO_EXPERIMENTAL_*_ABI_EPOCH`机制产生的失败态，与POSIX的套接字协议族没有共同概念。
 
 `ELOOP`的两个语义是：遍历中重复访问同一节点（`src/drv/bus/pci.c`的枚举路径，同一bus被到达两次）与派生/嵌套深度超限
-（`capability.c`、`resource_account.c`）。`pci_topology_validate`里的两处`ELOOP`在当前路由规则下不可达：
+（`capability.c`、`quota_account.c`）。`pci_topology_validate`里的两处`ELOOP`在当前路由规则下不可达：
 `pci_function_bridge_routing_valid`要求bridge的`secondary > primary == location.bus`，祖先链的bus严格递增，
 既不会回到起点也不会超过view内的function数，因此它们目前是防御分支。
 
@@ -384,7 +384,7 @@ endpoint方向关闭算第一类而不是第二类：SEND shutdown只置`ENDPOIN
 #### 10.8.2 `ELOOP`收窄
 
 `ELOOP`保留，但只表示遍历中重复访问同一节点（`src/drv/bus/pci.c`的PCI bridge父子链）。深度超限改用`EDEPTH`，
-`ELOOP`因此从"两个失败态共用一个码"恢复为单一语义。`resource_account.c`的一行两义需要拆开。
+`ELOOP`因此从"两个失败态共用一个码"恢复为单一语义。`quota_account.c`的一行两义需要拆开。
 
 #### 10.8.3 内部不可达状态改 fail-stop
 
@@ -455,12 +455,12 @@ userspace消费点：`user/service/registry_backend.c`（用`-SYSCALL_EPIPE`判�
 
 - `ELOOP`：`pci_topology_validate`的两处在当前路由规则下不可达（见10.4），写不出回归断言；可达的是
   `pci_enumerate_bus_inner`的"同一bus被到达两次"，需要PCI拓扑fixture。`ELOOP`本次没有改变语义归属
-  （只有`capability`/`resource_account`的深度部分改用`EDEPTH`），所以这一项属于加固而非回归防线。
+  （只有`capability`/`quota_account`的深度部分改用`EDEPTH`），所以这一项属于加固而非回归防线。
 
 验证入口：`make`（`-Werror`覆盖遗漏）、`./scaffold debug-matrix host-unittest`（`unittests/`含errno断言）、
 `./scaffold check repository`、`make all QEMU_INTEGRATION_TEST=1`（覆盖`user/integration/`，它不在host测试里），
 以及`capability_batch_test`、`call_completion_test`、`device_discovery_test`、`physical_resource_registry_test`、
-`endpoint_test`、`resource_account_test`定向。
+`endpoint_test`、`quota_account_test`定向。
 
 #### 10.8.8 复审处置
 
@@ -478,7 +478,7 @@ userspace消费点：`user/service/registry_backend.c`（用`-SYSCALL_EPIPE`判�
 | 新码未登记进`entry-abi.md`显式集合 | `ACCEPTED`，见10.8.6 |
 | `EBADKIND`/`EDEPTH`/`ELOOP`收窄零测试覆盖 | `ACCEPTED`，`EBADKIND`/`EDEPTH`已补测试并做反向验证，`ELOOP`见10.8.7 |
 | `EOBJECTDEAD`比实际条件窄、`EABIVERSION`与`*_ABI_EPOCH`不统一 | `ACCEPTED`，已定为`EOBJCLOSED`/`EABIEPOCH` |
-| `resource_account.c`一行两义 | `ACCEPTED`，见10.8.2 |
+| `quota_account.c`一行两义 | `ACCEPTED`，见10.8.2 |
 | `pci.c`的成环判据是鸽笼上界而非深度上限 | `ACCEPTED`，措辞已改 |
 
 #### 10.8.9 尚未覆盖

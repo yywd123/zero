@@ -20,7 +20,7 @@ static int64_t test_call_completion_terminal_core(void) {
 	process_t *account_owner = NULL;
 	if(process_create(&account_owner) != 0)
 		panic("test: call completion account owner create failed");
-	resource_account_t *account = account_owner->resource_account;
+	quota_account_t *account = account_owner->quota_account;
 	call_completion_t *completion = NULL;
 	if(call_completion_create(account, &completion) != 0)
 		panic("test: call completion create failed");
@@ -67,8 +67,8 @@ static int64_t test_call_completion_userspace_abi(void) {
 	thread_t *thread = integration_test_platform_create_guest_process(
 		&__ring3_call_completion, incbin_sizeof(ring3_call_completion), &caller);
 	endpoint_t *endpoint = NULL;
-	if(endpoint_create(caller->resource_account, RESOURCE_ENDPOINT_FIXED_BYTES,
-			RESOURCE_QUEUED_MESSAGE_BYTES, &(endpoint_limits_t) {
+	if(endpoint_create(caller->quota_account, QUOTA_ENDPOINT_FIXED_BYTES,
+			QUOTA_QUEUED_MESSAGE_BYTES, &(endpoint_limits_t) {
 				.queue_depth = 2,
 				.maximum_inline_bytes = 8,
 				.maximum_queued_inline_bytes = 16,

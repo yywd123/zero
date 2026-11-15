@@ -1,7 +1,7 @@
 #include <pthread.h>
 #include <stdlib.h>
 
-#include <kernel/resource_domain.h>
+#include <kernel/quota_domain.h>
 #include <kernel/wait.h>
 #include <kernel/wait_operation.h>
 
@@ -34,7 +34,7 @@ static void test_free(void *allocation) {
 	free(allocation);
 }
 
-static void test_account_release(resource_account_t *account) {
+static void test_account_release(quota_account_t *account) {
 	(void)account;
 }
 
@@ -61,15 +61,15 @@ static void test_participant_detach(
 		(void)wait_operation_participant_settle(participant);
 }
 
-static bool account_init(resource_account_t *account, uint64_t waiter_quota) {
-	uint64_t quotas[RESOURCE_CATEGORY_COUNT];
-	for(size_t i = 0; i < RESOURCE_CATEGORY_COUNT; i++) quotas[i] = UINT64_MAX;
-	quotas[RESOURCE_WAITERS] = waiter_quota;
-	return resource_account_init(account, quotas, RESOURCE_CATEGORY_COUNT,
+static bool account_init(quota_account_t *account, uint64_t waiter_quota) {
+	uint64_t quotas[QUOTA_CATEGORY_COUNT];
+	for(size_t i = 0; i < QUOTA_CATEGORY_COUNT; i++) quotas[i] = UINT64_MAX;
+	quotas[QUOTA_WAITERS] = waiter_quota;
+	return quota_account_init(account, quotas, QUOTA_CATEGORY_COUNT,
 		test_account_release) == 0;
 }
 
-static bool operation_create(resource_account_t *account, uint32_t *releases,
+static bool operation_create(quota_account_t *account, uint32_t *releases,
 		test_operation_t **out_operation) {
 	wait_operation_t *base = NULL;
 	int ret = wait_operation_create(account, sizeof(test_operation_t),
@@ -83,7 +83,7 @@ static bool operation_create(resource_account_t *account, uint32_t *releases,
 }
 
 static bool test_terminal_winner_and_detail(void) {
-	resource_account_t account;
+	quota_account_t account;
 	TEST_CHECK(account_init(&account, 1));
 	uint32_t releases = 0;
 	test_operation_t *test;
@@ -110,12 +110,12 @@ static bool test_terminal_winner_and_detail(void) {
 	TEST_CHECK(releases == 0);
 	wait_operation_reap(8);
 	TEST_CHECK(releases == 1);
-	resource_account_release(&account);
+	quota_account_release(&account);
 	return true;
 }
 
 static bool test_completion_before_block_and_release_once(void) {
-	resource_account_t account;
+	quota_account_t account;
 	TEST_CHECK(account_init(&account, 1));
 	uint32_t releases = 0;
 	test_operation_t *test;
@@ -131,12 +131,12 @@ static bool test_completion_before_block_and_release_once(void) {
 	wait_operation_reap(8);
 	wait_operation_reap(8);
 	TEST_CHECK(releases == 1);
-	resource_account_release(&account);
+	quota_account_release(&account);
 	return true;
 }
 
 static bool test_participant_callback_vs_detach(void) {
-	resource_account_t account;
+	quota_account_t account;
 	TEST_CHECK(account_init(&account, 1));
 	uint32_t releases = 0;
 	test_operation_t *test;
@@ -156,12 +156,12 @@ static bool test_participant_callback_vs_detach(void) {
 	TEST_CHECK(callback.detach_calls == 0);
 	TEST_CHECK(deferred.detach_calls == 1);
 	TEST_CHECK(releases == 1);
-	resource_account_release(&account);
+	quota_account_release(&account);
 	return true;
 }
 
 static bool test_deferred_put_and_attach_failure_unwind(void) {
-	resource_account_t account;
+	quota_account_t account;
 	TEST_CHECK(account_init(&account, 1));
 	uint32_t releases = 0;
 	test_operation_t *test;
@@ -192,7 +192,7 @@ static bool test_deferred_put_and_attach_failure_unwind(void) {
 	wait_operation_put(&quota_failure->operation);
 	wait_operation_reap(8);
 	TEST_CHECK(releases == 2);
-	resource_account_release(&account);
+	quota_account_release(&account);
 	return true;
 }
 
@@ -207,7 +207,7 @@ static void handoff_producer(void) {
 }
 
 static bool test_association_handoff_race(void) {
-	resource_account_t account;
+	quota_account_t account;
 	TEST_CHECK(account_init(&account, 1));
 	uint32_t releases = 0;
 	test_operation_t *test;
@@ -233,12 +233,12 @@ static bool test_association_handoff_race(void) {
 	wait_operation_reap(16);
 	TEST_CHECK(releases == 1);
 	TEST_CHECK(wait_operation_pending() == 0);
-	resource_account_release(&account);
+	quota_account_release(&account);
 	return true;
 }
 
 static bool test_token_operation_unlink_handoff(void) {
-	resource_account_t account;
+	quota_account_t account;
 	TEST_CHECK(account_init(&account, 1));
 	uint32_t releases = 0;
 	test_operation_t *test;
@@ -259,7 +259,7 @@ static bool test_token_operation_unlink_handoff(void) {
 	wait_operation_put(&test->operation);
 	wait_operation_reap(8);
 	TEST_CHECK(releases == 1);
-	resource_account_release(&account);
+	quota_account_release(&account);
 	return true;
 }
 

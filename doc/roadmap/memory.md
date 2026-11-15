@@ -1076,7 +1076,7 @@ create(size) / create_accounted(size, account)
 
 commit(object)
     1. delta = nr_pages - object->charged_pages
-       resource_account_charge(account, RESOURCE_COMMITTED_PAGES, delta)
+       quota_account_charge(account, QUOTA_COMMITTED_PAGES, delta)
        失败 -> -EDQUOT，尚未分配任何页
        object->charged_pages = nr_pages
     2. 分配 seal 元数据和 extent 元数据（小对象 inline/kmalloc，大对象 chunk）
@@ -1179,7 +1179,7 @@ seal 是 4K 粒度；不能为了大页把不同 seal 的页合并成一个 PTE�
 | P2 | 大 order 分配、逐级 fallback、zero-fill、失败回滚；碎片化测试 | `buddy.h:20`、`buddy.c:279-286` | D2/D3/D4 |
 | P3 | extent 元数据 inline/kmalloc/chunk 分层；删除 `MEMORY_OBJECT_MAX_PAGES`/`METADATA_MAX_BYTES`，同时替换 host fixture 对该宏的数组长度依赖 | `memory_object.h:31-32`；`memory_object.c:92-94` | D1/D5 |
 | P4 | seal 元数据 kmalloc/chunk 分层与 `seal_at`；seal_range 不分配 | `memory_object.c:301-322`、`:847-864` | D7 |
-| P5 | `memory_object_create_accounted` / boot account 绑定；对象保存 `charged_pages`；commit 先 charge、release 精确 debit；移除 map/unmap 的 committed-page charge | `memory_object.c:494`、`:781`；`memory_capability.c:47-49`；`resource_account.c:73-100` | D6/D10 |
+| P5 | `memory_object_create_accounted` / boot account 绑定；对象保存 `charged_pages`；commit 先 charge、release 精确 debit；移除 map/unmap 的 committed-page charge | `memory_object.c:494`、`:781`；`memory_capability.c:47-49`；`quota_account.c:73-100` | D6/D10 |
 | P6 | memory_object 对合格 extent 优先 2 MiB、条件不满足回退 4 KiB；map/unmap/protect 使用 P0a 的 PMD 路径 | P0a；`memory_object.c:534-535`、`:756-758` | D8 |
 | P7 | 导出 `page_at`/`seal_at`/extent cursor；迁移 guest_loader、root_bundle_import、production_init、integration tests 与 4 个按值构造的 host fixture；fixture 增加 order 建模 | `guest_loader.c:16,27`；`root_bundle_import.c:105-111`；`unittests/*_test.c` 的 `.pages/.page_seals` | 全部 |
 | P8 | 已迁移 `src/integration/tests/memory.c:207` 的 -E2BIG 断言；同步 `doc/status/current.md`、`doc/learning/virtual-memory.md`、`doc/implementation/root-bundle-index.md`；错误码矩阵仍待补 -EDQUOT | 上述文件 | D9 |

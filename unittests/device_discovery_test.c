@@ -1421,7 +1421,7 @@ static bool device_claim_com2_commit_test(void) {
 }
 
 typedef struct active_claim_fixture {
-	resource_account_t account;
+	quota_account_t account;
 	process_t manager;
 	process_t target;
 	device_discovery_catalog_object_t *catalog;
@@ -1433,7 +1433,7 @@ typedef struct active_claim_fixture {
 	cap_handle_t futures[CAP_PUBLICATION_MAX_RESERVATIONS];
 } active_claim_fixture_t;
 
-static void active_claim_account_release(resource_account_t *account) {
+static void active_claim_account_release(quota_account_t *account) {
 	(void)account;
 }
 
@@ -1454,17 +1454,17 @@ static void active_claim_process_init(process_t *process, uint64_t identity,
 static bool active_claim_prepare(active_claim_fixture_t *fixture,
 		uint64_t identity) {
 	memset(fixture, 0, sizeof(*fixture));
-	uint64_t quotas[RESOURCE_CATEGORY_COUNT];
-	for(size_t i = 0; i < RESOURCE_CATEGORY_COUNT; i++) quotas[i] = UINT64_MAX;
-	TEST_CHECK(resource_account_init(&fixture->account, quotas,
-		RESOURCE_CATEGORY_COUNT, active_claim_account_release) == 0);
+	uint64_t quotas[QUOTA_CATEGORY_COUNT];
+	for(size_t i = 0; i < QUOTA_CATEGORY_COUNT; i++) quotas[i] = UINT64_MAX;
+	TEST_CHECK(quota_account_init(&fixture->account, quotas,
+		QUOTA_CATEGORY_COUNT, active_claim_account_release) == 0);
 	fixture->proposal = fixture->receipt = CAP_HANDLE_INVALID;
 	active_claim_process_init(&fixture->manager, identity + 1000,
 		"test.active.manager.state");
 	active_claim_process_init(&fixture->target, identity,
 		"test.active.target.state");
-	fixture->manager.resource_account = &fixture->account;
-	fixture->target.resource_account = &fixture->account;
+	fixture->manager.quota_account = &fixture->account;
+	fixture->target.quota_account = &fixture->account;
 	TEST_CHECK(device_discovery_catalog_object_create(&fixture->catalog) == 0);
 	device_discovery_publication_t publication = com2_publication(1);
 	publication.private_binding = (device_discovery_private_binding_t) {
@@ -1522,7 +1522,7 @@ static void active_claim_destroy(active_claim_fixture_t *fixture) {
 	kobject_put(&fixture->target.object);
 	kobject_put(&fixture->manager.object);
 	wait_operation_reap(64);
-	resource_account_release(&fixture->account);
+	quota_account_release(&fixture->account);
 }
 
 static bool device_claim_commit_revalidate_test(void) {
@@ -1588,7 +1588,7 @@ static bool device_claim_singleton_exclusion_test(void) {
 	process_t second_target;
 	active_claim_process_init(&second_target, 192,
 		"test.singleton.second.state");
-	second_target.resource_account = &first.account;
+	second_target.quota_account = &first.account;
 	claim_profile_fixture_t request = claim_profile_valid();
 	request.header.request_identity.low += 192;
 	device_claim_profile_snapshot_t profile;
@@ -2096,12 +2096,12 @@ static bool active_device_authority_and_wait_winners_test(void) {
 	TEST_CHECK(active_irq_resource_lookup(&fixture, &irq));
 	wait_operation_t *operation = NULL;
 	uint64_t waiter_usage = 0;
-	TEST_CHECK(resource_account_read(fixture.target.resource_account,
-		RESOURCE_WAITERS, &waiter_usage, NULL) == 0 && waiter_usage == 0);
+	TEST_CHECK(quota_account_read(fixture.target.quota_account,
+		QUOTA_WAITERS, &waiter_usage, NULL) == 0 && waiter_usage == 0);
 	TEST_CHECK(device_claim_irq_test_attach_wait_operation(irq,
-		fixture.target.resource_account, &operation) == 0);
-	TEST_CHECK(resource_account_read(fixture.target.resource_account,
-		RESOURCE_WAITERS, &waiter_usage, NULL) == 0 && waiter_usage == 1);
+		fixture.target.quota_account, &operation) == 0);
+	TEST_CHECK(quota_account_read(fixture.target.quota_account,
+		QUOTA_WAITERS, &waiter_usage, NULL) == 0 && waiter_usage == 1);
 	TEST_CHECK(device_claim_control_revoke_syscall(&fixture.manager,
 		fixture.futures[0], 37, 0) == 0);
 	int32_t detail = 0;
@@ -2111,23 +2111,23 @@ static bool active_device_authority_and_wait_winners_test(void) {
 	TEST_CHECK(wait_operation_result(operation, NULL) == WAIT_RESULT_REVOKED);
 	wait_operation_put(operation);
 	wait_operation_reap(8);
-	TEST_CHECK(resource_account_read(fixture.target.resource_account,
-		RESOURCE_WAITERS, &waiter_usage, NULL) == 0 && waiter_usage == 0);
+	TEST_CHECK(quota_account_read(fixture.target.quota_account,
+		QUOTA_WAITERS, &waiter_usage, NULL) == 0 && waiter_usage == 0);
 	kobject_put(&irq->object);
 	active_irq_backend_end(&fixture);
 
 	TEST_CHECK(active_irq_backend_begin(&fixture, 209));
 	TEST_CHECK(active_irq_resource_lookup(&fixture, &irq));
 	TEST_CHECK(device_claim_irq_test_attach_wait_operation(irq,
-		fixture.target.resource_account, &operation) == 0);
+		fixture.target.quota_account, &operation) == 0);
 	device_claim_irq_wake_waiter(irq, WAIT_RESULT_CONDITION);
 	device_claim_irq_wake_waiter(irq, WAIT_RESULT_CANCELED);
 	TEST_CHECK(wait_operation_result(operation, NULL) == WAIT_RESULT_CONDITION
 		&& irq->wait_operation == NULL);
 	wait_operation_put(operation);
 	wait_operation_reap(8);
-	TEST_CHECK(resource_account_read(fixture.target.resource_account,
-		RESOURCE_WAITERS, &waiter_usage, NULL) == 0 && waiter_usage == 0);
+	TEST_CHECK(quota_account_read(fixture.target.quota_account,
+		QUOTA_WAITERS, &waiter_usage, NULL) == 0 && waiter_usage == 0);
 	kobject_put(&irq->object);
 	TEST_CHECK(device_claim_control_revoke_syscall(&fixture.manager,
 		fixture.futures[0], 38, 0) == 0);

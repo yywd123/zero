@@ -48,7 +48,7 @@ static int64_t test_copyout_reclaim(void) {
 		&& address_space_state_load(&process->address_space) == ADDRESS_SPACE_DEAD
 		&& !process->address_space.pgd
 		&& list_empty(&process->address_space.mappings)
-		&& !process->resource_account
+		&& !process->quota_account
 		&& atomic_load(&process->thread_count, ATOMIC_ACQUIRE) == 0
 		&& atomic_load(&process->address_space.active_refs, ATOMIC_ACQUIRE) == 0;
 	printk("test: copyout-reclaim recovered=%u dead=%u status=%lld\n",
@@ -91,7 +91,7 @@ static int64_t test_sealed_fault_reclaim(void) {
 			&& address_space_state_load(&process->address_space) == ADDRESS_SPACE_DEAD
 			&& atomic_load(&process->thread_count, ATOMIC_ACQUIRE) == 0
 			&& atomic_load(&process->address_space.active_refs, ATOMIC_ACQUIRE) == 0
-			&& !process->address_space.pgd && !process->resource_account
+			&& !process->address_space.pgd && !process->quota_account
 			&& list_empty(&process->address_space.mappings);
 		bool code_valid = true;
 		if(code) {
@@ -141,7 +141,7 @@ static int64_t test_nx_fault_reclaim(void) {
 		&& address_space_state_load(&process->address_space) == ADDRESS_SPACE_DEAD
 		&& atomic_load(&process->thread_count, ATOMIC_ACQUIRE) == 0
 		&& atomic_load(&process->address_space.active_refs, ATOMIC_ACQUIRE) == 0
-		&& !process->address_space.pgd && !process->resource_account
+		&& !process->address_space.pgd && !process->quota_account
 		&& list_empty(&process->address_space.mappings);
 	printk("test: nx-fault fault=%u dead=%u\n", fault_valid, dead_valid);
 	kobject_put(&process->object);
@@ -179,7 +179,7 @@ static int64_t run_self_return_reclaim(const void *image, size_t image_size) {
 		&& address_space_state_load(&process->address_space) == ADDRESS_SPACE_DEAD
 		&& atomic_load(&process->thread_count, ATOMIC_ACQUIRE) == 0
 		&& atomic_load(&process->address_space.active_refs, ATOMIC_ACQUIRE) == 0
-		&& !process->address_space.pgd && !process->resource_account
+		&& !process->address_space.pgd && !process->quota_account
 		&& list_empty(&process->address_space.mappings);
 	const char *kind = image == &__ring3_self_unmap_code ? "code" : "stack";
 	printk("test: self-return kind=%s return=%u dead=%u rip=%lx\n",
@@ -246,7 +246,7 @@ static int64_t test_mapped_cap_exit(void) {
 				== ADDRESS_SPACE_DEAD
 			&& !process->address_space.pgd
 			&& list_empty(&process->address_space.mappings)
-			&& !process->resource_account;
+			&& !process->quota_account;
 		if(probe) {
 			memory_object_t *object = container_of(probe, memory_object_t, object);
 			irq_flags_t flags = ranked_spinlock_acquire(&object->lock);

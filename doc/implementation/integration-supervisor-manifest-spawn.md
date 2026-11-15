@@ -70,7 +70,7 @@ root test domain
     -> smoke child domain
 ```
 
-Supervisor process记账到supervisor domain；smoke child domain保持原smoke约束，特别是`RESOURCE_CAP_ENTRIES = 32`。
+Supervisor process记账到supervisor domain；smoke child domain保持原smoke约束，特别是`QUOTA_CAP_ENTRIES = 32`。
 Supervisor自身的capability、memory和thread消耗不得侵占child的32-entry quota，否则原smoke resource boundary语义会变化。
 Child usage仍向supervisor/root祖先累计，因此supervisor/root每类quota必须覆盖自身bootstrap headroom与child最大用量之和，
 不能只复制child的32-entry上限。
@@ -163,7 +163,7 @@ PROCESS_CREATE
 固定`zero_spawn_context`：
 
 ```text
-resource_domain          = 0x100000001
+quota_domain          = 0x100000001
 process_rights           = CREATE_THREAD | MAP_MEMORY | INSTALL_CAPABILITY |
                            TERMINATE | INSPECT | WAIT | BIND_LIFETIME |
                            DUPLICATE | REVOKE | CLOSE

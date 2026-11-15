@@ -1,7 +1,7 @@
 #include <pthread.h>
 #include <stdlib.h>
 
-#include <kernel/resource_domain.h>
+#include <kernel/quota_domain.h>
 #include <kernel/waitset_core.h>
 
 #include "test.h"
@@ -41,15 +41,15 @@ static void test_free(void *allocation) {
 	free(allocation);
 }
 
-static void account_release(resource_account_t *account) {
+static void account_release(quota_account_t *account) {
 	(void)account;
 }
 
-static bool account_init(resource_account_t *account, uint64_t waiter_quota) {
-	uint64_t quotas[RESOURCE_CATEGORY_COUNT];
-	for(size_t i = 0; i < RESOURCE_CATEGORY_COUNT; i++) quotas[i] = UINT64_MAX;
-	quotas[RESOURCE_WAITERS] = waiter_quota;
-	return resource_account_init(account, quotas, RESOURCE_CATEGORY_COUNT,
+static bool account_init(quota_account_t *account, uint64_t waiter_quota) {
+	uint64_t quotas[QUOTA_CATEGORY_COUNT];
+	for(size_t i = 0; i < QUOTA_CATEGORY_COUNT; i++) quotas[i] = UINT64_MAX;
+	quotas[QUOTA_WAITERS] = waiter_quota;
+	return quota_account_init(account, quotas, QUOTA_CATEGORY_COUNT,
 		account_release) == 0;
 }
 
@@ -147,10 +147,10 @@ static bool source_clean(synthetic_source_t *source) {
 	return clean;
 }
 
-static bool waiter_usage(resource_account_t *account, uint64_t expected) {
+static bool waiter_usage(quota_account_t *account, uint64_t expected) {
 	uint64_t usage = 0;
 	uint64_t quota = 0;
-	return resource_account_read(account, RESOURCE_WAITERS, &usage, &quota) == 0
+	return quota_account_read(account, QUOTA_WAITERS, &usage, &quota) == 0
 		&& usage == expected;
 }
 
@@ -183,7 +183,7 @@ static bool test_registration_mutation(void) {
 }
 
 static bool test_ready_before_arm_and_active_exclusion(void) {
-	resource_account_t account;
+	quota_account_t account;
 	TEST_CHECK(account_init(&account, 1));
 	waitset_core_t core;
 	waitset_core_registration_t *slots[1];
@@ -208,12 +208,12 @@ static bool test_ready_before_arm_and_active_exclusion(void) {
 	drain_wait_operations();
 	TEST_CHECK(wait_operation_pending() == 0 && waiter_usage(&account, 0));
 	TEST_CHECK(source_clean(&source));
-	resource_account_release(&account);
+	quota_account_release(&account);
 	return true;
 }
 
 static bool test_signal_and_external_terminal_cleanup(void) {
-	resource_account_t account;
+	quota_account_t account;
 	TEST_CHECK(account_init(&account, 1));
 	waitset_core_t core;
 	waitset_core_registration_t *slots[2];
@@ -255,12 +255,12 @@ static bool test_signal_and_external_terminal_cleanup(void) {
 	TEST_CHECK(wait_operation_pending() == 0 && waiter_usage(&account, 0));
 	TEST_CHECK(source_clean(&first_source));
 	TEST_CHECK(source_clean(&second_source));
-	resource_account_release(&account);
+	quota_account_release(&account);
 	return true;
 }
 
 static bool test_concurrent_sources_and_stale_end(void) {
-	resource_account_t account;
+	quota_account_t account;
 	TEST_CHECK(account_init(&account, 2));
 	waitset_core_t core;
 	waitset_core_registration_t *slots[2];
@@ -325,12 +325,12 @@ static bool test_concurrent_sources_and_stale_end(void) {
 	drain_wait_operations();
 	TEST_CHECK(wait_operation_pending() == 0 && waiter_usage(&account, 0));
 	for(uint32_t i = 0; i < 2; i++) TEST_CHECK(source_clean(&sources[i]));
-	resource_account_release(&account);
+	quota_account_release(&account);
 	return true;
 }
 
 static bool test_arm_failure_and_resource_failures(void) {
-	resource_account_t account;
+	quota_account_t account;
 	TEST_CHECK(account_init(&account, 1));
 	waitset_core_t core;
 	waitset_core_registration_t *slots[2];
@@ -357,7 +357,7 @@ static bool test_arm_failure_and_resource_failures(void) {
 	drain_wait_operations();
 	TEST_CHECK(waiter_usage(&account, 0));
 
-	resource_account_t no_quota;
+	quota_account_t no_quota;
 	TEST_CHECK(account_init(&no_quota, 0));
 	TEST_CHECK(waitset_core_wait_begin(&core, &no_quota, &wait) == -EDQUOT
 		&& wait == NULL);
@@ -366,15 +366,15 @@ static bool test_arm_failure_and_resource_failures(void) {
 		&& wait == NULL);
 	fail_allocation = false;
 	TEST_CHECK(core.active == 0 && waiter_usage(&account, 0));
-	resource_account_release(&no_quota);
+	quota_account_release(&no_quota);
 	TEST_CHECK(source_clean(&first_source));
 	TEST_CHECK(source_clean(&second_source));
-	resource_account_release(&account);
+	quota_account_release(&account);
 	return true;
 }
 
 static bool test_more_and_cursor_commit(void) {
-	resource_account_t account;
+	quota_account_t account;
 	TEST_CHECK(account_init(&account, 1));
 	waitset_core_t core;
 	waitset_core_registration_t *slots[3];
@@ -416,12 +416,12 @@ static bool test_more_and_cursor_commit(void) {
 	drain_wait_operations();
 	TEST_CHECK(wait_operation_pending() == 0 && waiter_usage(&account, 0));
 	for(uint32_t i = 0; i < 3; i++) TEST_CHECK(source_clean(&sources[i]));
-	resource_account_release(&account);
+	quota_account_release(&account);
 	return true;
 }
 
 static bool test_owned_release_fallback(void) {
-	resource_account_t account;
+	quota_account_t account;
 	TEST_CHECK(account_init(&account, 1));
 	waitset_core_t core;
 	waitset_core_registration_t *slots[1];
@@ -448,7 +448,7 @@ static bool test_owned_release_fallback(void) {
 		&& core.active_wait == NULL && waiter_usage(&account, 0));
 	TEST_CHECK(waitset_core_active_operation_get(&core) == NULL);
 	TEST_CHECK(source_clean(&source));
-	resource_account_release(&account);
+	quota_account_release(&account);
 	return true;
 }
 

@@ -199,7 +199,7 @@ escrow内部拥有：
 ```text
 move_count
 move_source_account
-move_resource_category
+move_quota_category
 move_transfer_ticket
 ```
 
@@ -210,17 +210,17 @@ move_transfer_ticket
 - install commit消费ticket并结束source provenance。
 - discard先撤销active ticket，再debit source-held MOVE usage，MOVE永不退回sender。
 
-现有`resource_account_transfer_commit()`和`resource_account_transfer_abort()`会同步释放ticket持有的account
+现有`quota_account_transfer_commit()`和`quota_account_transfer_abort()`会同步释放ticket持有的account
 reference，最后一个reference可能执行owner callback。为避免在capability rank 60/70锁内执行callback，本阶段新增
 拆分接口：
 
 ```c
-void resource_account_transfer_commit_deferred(
-	resource_account_transfer_ticket_t *ticket);
-void resource_account_transfer_abort_deferred(
-	resource_account_transfer_ticket_t *ticket);
-void resource_account_transfer_finish(
-	resource_account_transfer_ticket_t *ticket);
+void quota_account_transfer_commit_deferred(
+	quota_account_transfer_ticket_t *ticket);
+void quota_account_transfer_abort_deferred(
+	quota_account_transfer_ticket_t *ticket);
+void quota_account_transfer_finish(
+	quota_account_transfer_ticket_t *ticket);
 ```
 
 - `commit_deferred()`和`abort_deferred()`完成不可失败的数值结算，保留source/target references。

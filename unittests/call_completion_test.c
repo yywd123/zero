@@ -7,7 +7,7 @@
 #include <kernel/deadline.h>
 #include <kernel/endpoint.h>
 #include <kernel/process.h>
-#include <kernel/resource_domain.h>
+#include <kernel/quota_domain.h>
 #include <kernel/user_copy.h>
 #include <kernel/user_output_transaction.h>
 
@@ -42,7 +42,7 @@ static void test_free(void *allocation) {
 	free(allocation);
 }
 
-static void account_release(resource_account_t *account) {
+static void account_release(quota_account_t *account) {
 	(void)account;
 }
 
@@ -50,10 +50,10 @@ static void process_release(kobject_t *object) {
 	(void)object;
 }
 
-static bool account_init(resource_account_t *account) {
-	uint64_t quotas[RESOURCE_CATEGORY_COUNT];
-	for(size_t i = 0; i < RESOURCE_CATEGORY_COUNT; i++) quotas[i] = UINT64_MAX;
-	return resource_account_init(account, quotas, RESOURCE_CATEGORY_COUNT,
+static bool account_init(quota_account_t *account) {
+	uint64_t quotas[QUOTA_CATEGORY_COUNT];
+	for(size_t i = 0; i < QUOTA_CATEGORY_COUNT; i++) quotas[i] = UINT64_MAX;
+	return quota_account_init(account, quotas, QUOTA_CATEGORY_COUNT,
 		account_release) == 0;
 }
 
@@ -137,9 +137,9 @@ static void publication_fault_before_commit(process_t *process) {
 	capability_table_stop_accepting(&process->capabilities);
 }
 
-static uint64_t usage(resource_account_t *account, size_t category) {
+static uint64_t usage(quota_account_t *account, size_t category) {
 	uint64_t value = UINT64_MAX;
-	if(resource_account_read(account, category, &value, NULL) != 0) abort();
+	if(quota_account_read(account, category, &value, NULL) != 0) abort();
 	return value;
 }
 
@@ -152,7 +152,7 @@ static void *race_worker(void *opaque) {
 	return NULL;
 }
 
-static bool test_reply_and_read(resource_account_t *account) {
+static bool test_reply_and_read(quota_account_t *account) {
 	call_completion_t *completion = NULL;
 	TEST_CHECK(call_completion_create(account, &completion) == 0);
 	TEST_CHECK(call_completion_read(completion,
@@ -173,7 +173,7 @@ static bool test_reply_and_read(resource_account_t *account) {
 	return true;
 }
 
-static bool test_terminal_matrix(resource_account_t *account) {
+static bool test_terminal_matrix(quota_account_t *account) {
 	struct {
 		bool (*complete)(call_completion_t *);
 		call_completion_terminal_t terminal;
@@ -199,7 +199,7 @@ static bool test_terminal_matrix(resource_account_t *account) {
 	return true;
 }
 
-static bool test_reply_cancel_race(resource_account_t *account) {
+static bool test_reply_cancel_race(quota_account_t *account) {
 	for(uint32_t iteration = 0; iteration < 64; iteration++) {
 		call_completion_t *completion = NULL;
 		TEST_CHECK(call_completion_create(account, &completion) == 0);
@@ -226,12 +226,12 @@ static bool test_reply_cancel_race(resource_account_t *account) {
 	return true;
 }
 
-static bool test_deadline_terminals(resource_account_t *account) {
-	uint64_t baseline = usage(account, RESOURCE_DEADLINES);
+static bool test_deadline_terminals(quota_account_t *account) {
+	uint64_t baseline = usage(account, QUOTA_DEADLINES);
 	call_completion_t *timeout = NULL;
 	TEST_CHECK(call_completion_create(account, &timeout) == 0);
 	TEST_CHECK(call_completion_deadline_arm(timeout, 50) == 0);
-	TEST_CHECK(usage(account, RESOURCE_DEADLINES) == baseline + 1);
+	TEST_CHECK(usage(account, QUOTA_DEADLINES) == baseline + 1);
 	TEST_CHECK(deadline_process_expired(49) == 0);
 	TEST_CHECK(deadline_process_expired(50) == 1);
 	call_completion_record_t record;
@@ -240,7 +240,7 @@ static bool test_deadline_terminals(resource_account_t *account) {
 		&& record.error == -ETIMEDOUT);
 	call_completion_put(timeout);
 	drain();
-	TEST_CHECK(usage(account, RESOURCE_DEADLINES) == baseline);
+	TEST_CHECK(usage(account, QUOTA_DEADLINES) == baseline);
 
 	call_completion_t *reply = NULL;
 	TEST_CHECK(call_completion_create(account, &reply) == 0);
@@ -252,12 +252,12 @@ static bool test_deadline_terminals(resource_account_t *account) {
 		&& record.terminal == CALL_COMPLETION_REPLIED && record.status == 9);
 	call_completion_put(reply);
 	drain();
-	TEST_CHECK(usage(account, RESOURCE_DEADLINES) == baseline);
+	TEST_CHECK(usage(account, QUOTA_DEADLINES) == baseline);
 	return true;
 }
 
-static bool test_deadline_waits_for_acceptance(resource_account_t *account) {
-	uint64_t baseline = usage(account, RESOURCE_DEADLINES);
+static bool test_deadline_waits_for_acceptance(quota_account_t *account) {
+	uint64_t baseline = usage(account, QUOTA_DEADLINES);
 	call_completion_t *completion = NULL;
 	TEST_CHECK(call_completion_create(account, &completion) == 0);
 	TEST_CHECK(call_completion_deadline_reserve(completion, 60) == 0);
@@ -271,24 +271,24 @@ static bool test_deadline_waits_for_acceptance(resource_account_t *account) {
 		&& record.terminal == CALL_COMPLETION_TIMED_OUT);
 	call_completion_put(completion);
 	drain();
-	TEST_CHECK(usage(account, RESOURCE_DEADLINES) == baseline);
+	TEST_CHECK(usage(account, QUOTA_DEADLINES) == baseline);
 	return true;
 }
 
-static bool test_duplicate_registrations(resource_account_t *account) {
-	uint64_t baseline = usage(account, RESOURCE_DEADLINES);
+static bool test_duplicate_registrations(quota_account_t *account) {
+	uint64_t baseline = usage(account, QUOTA_DEADLINES);
 	call_completion_t *deadline = NULL;
 	TEST_CHECK(call_completion_create(account, &deadline) == 0);
 	TEST_CHECK(call_completion_deadline_arm(deadline, 80) == 0);
 	TEST_CHECK(call_completion_deadline_arm(deadline, 90) == -EALREADY);
-	TEST_CHECK(usage(account, RESOURCE_DEADLINES) == baseline + 1);
+	TEST_CHECK(usage(account, QUOTA_DEADLINES) == baseline + 1);
 	TEST_CHECK(deadline_process_expired(80) == 1);
 	call_completion_record_t record;
 	TEST_CHECK(call_completion_read(deadline, &record) == 0
 		&& record.terminal == CALL_COMPLETION_TIMED_OUT);
 	call_completion_put(deadline);
 	drain();
-	TEST_CHECK(usage(account, RESOURCE_DEADLINES) == baseline);
+	TEST_CHECK(usage(account, QUOTA_DEADLINES) == baseline);
 
 	process_t first = {0};
 	process_t second = {0};
@@ -320,7 +320,7 @@ static bool test_duplicate_registrations(resource_account_t *account) {
 	return true;
 }
 
-static bool test_server_lifetime(resource_account_t *account) {
+static bool test_server_lifetime(quota_account_t *account) {
 	process_t server = {0};
 	kobject_init(&server.object, KOBJECT_TYPE_PROCESS, process_release);
 	lifetime_anchor_init(&server.lifetime_anchor, &server.object);
@@ -341,10 +341,10 @@ static bool test_server_lifetime(resource_account_t *account) {
 	return true;
 }
 
-static bool test_reply_authority_death(resource_account_t *account) {
+static bool test_reply_authority_death(quota_account_t *account) {
 	endpoint_t *endpoint = NULL;
-	TEST_CHECK(endpoint_create(account, RESOURCE_ENDPOINT_FIXED_BYTES,
-		RESOURCE_QUEUED_MESSAGE_BYTES, &(endpoint_limits_t) {
+	TEST_CHECK(endpoint_create(account, QUOTA_ENDPOINT_FIXED_BYTES,
+		QUOTA_QUEUED_MESSAGE_BYTES, &(endpoint_limits_t) {
 			.queue_depth = 1,
 			.maximum_inline_bytes = 1,
 			.maximum_queued_inline_bytes = 1,
@@ -365,7 +365,7 @@ static bool test_reply_authority_death(resource_account_t *account) {
 	cap_handle_t futures[CAP_PUBLICATION_MAX_RESERVATIONS];
 	TEST_CHECK(capability_publication_prepare(&submit, installs, futures) == 0);
 	TEST_CHECK(endpoint_call_submit_prepared(endpoint, account,
-		RESOURCE_QUEUED_MESSAGE_BYTES, &(endpoint_message_header_t){0},
+		QUOTA_QUEUED_MESSAGE_BYTES, &(endpoint_message_header_t){0},
 		NULL, 0, completion, &submit) == 0);
 
 	endpoint_call_receive_transaction_t receive;
@@ -405,13 +405,13 @@ static void publish_committing_server_death(void *context) {
 		publish->completion);
 }
 
-static bool test_committing_server_death(resource_account_t *account) {
+static bool test_committing_server_death(quota_account_t *account) {
 	process_t server_process = {0};
 	kobject_init(&server_process.object, KOBJECT_TYPE_PROCESS, process_release);
 	lifetime_anchor_init(&server_process.lifetime_anchor, &server_process.object);
 	endpoint_t *endpoint = NULL;
-	TEST_CHECK(endpoint_create(account, RESOURCE_ENDPOINT_FIXED_BYTES,
-		RESOURCE_QUEUED_MESSAGE_BYTES, &(endpoint_limits_t) {
+	TEST_CHECK(endpoint_create(account, QUOTA_ENDPOINT_FIXED_BYTES,
+		QUOTA_QUEUED_MESSAGE_BYTES, &(endpoint_limits_t) {
 			.queue_depth = 1,
 			.maximum_inline_bytes = 1,
 			.maximum_queued_inline_bytes = 1,
@@ -431,7 +431,7 @@ static bool test_committing_server_death(resource_account_t *account) {
 	cap_handle_t futures[CAP_PUBLICATION_MAX_RESERVATIONS];
 	TEST_CHECK(capability_publication_prepare(&submit, installs, futures) == 0);
 	TEST_CHECK(endpoint_call_submit_prepared(endpoint, account,
-		RESOURCE_QUEUED_MESSAGE_BYTES, &(endpoint_message_header_t){0}, NULL, 0,
+		QUOTA_QUEUED_MESSAGE_BYTES, &(endpoint_message_header_t){0}, NULL, 0,
 		completion, &submit) == 0);
 	endpoint_call_receive_transaction_t receive;
 	endpoint_call_receive_result_t result;
@@ -464,19 +464,19 @@ static bool test_committing_server_death(resource_account_t *account) {
 }
 
 static bool test_public_receive_publication_rollback(
-		resource_account_t *account) {
+		quota_account_t *account) {
 	process_t server = {0};
 	kobject_init(&server.object, KOBJECT_TYPE_PROCESS, process_release);
 	lifetime_anchor_init(&server.lifetime_anchor, &server.object);
 	process_state_store(&server, PROCESS_ACTIVE);
-	server.resource_account = account;
+	server.quota_account = account;
 	capability_table_init(&server.capabilities, 8);
-	capability_table_bind_resource_account(&server.capabilities, account,
-		RESOURCE_CAP_ENTRIES);
+	capability_table_bind_quota_account(&server.capabilities, account,
+		QUOTA_CAP_ENTRIES);
 
 	endpoint_t *endpoint = NULL;
-	TEST_CHECK(endpoint_create(account, RESOURCE_ENDPOINT_FIXED_BYTES,
-		RESOURCE_QUEUED_MESSAGE_BYTES, &(endpoint_limits_t) {
+	TEST_CHECK(endpoint_create(account, QUOTA_ENDPOINT_FIXED_BYTES,
+		QUOTA_QUEUED_MESSAGE_BYTES, &(endpoint_limits_t) {
 			.queue_depth = 1,
 			.maximum_inline_bytes = 8,
 			.maximum_queued_inline_bytes = 8,
@@ -498,11 +498,11 @@ static bool test_public_receive_publication_rollback(
 	cap_handle_t futures[CAP_PUBLICATION_MAX_RESERVATIONS];
 	TEST_CHECK(capability_publication_prepare(&submit, installs, futures) == 0);
 	TEST_CHECK(endpoint_call_submit_prepared(endpoint, account,
-		RESOURCE_QUEUED_MESSAGE_BYTES, &(endpoint_message_header_t) {
+		QUOTA_QUEUED_MESSAGE_BYTES, &(endpoint_message_header_t) {
 			.user_cookie = 31,
 			.opcode = 32,
 		}, "call", 4, completion, &submit) == 0);
-	uint64_t capability_baseline = usage(account, RESOURCE_CAP_ENTRIES);
+	uint64_t capability_baseline = usage(account, QUOTA_CAP_ENTRIES);
 
 	uint8_t receive_storage[72] = {0};
 	zero_experimental_call_receive_descriptor_t *receive
@@ -528,7 +528,7 @@ static bool test_public_receive_publication_rollback(
 	TEST_CHECK(receive_ret == -EOBJCLOSED);
 	TEST_CHECK(memcmp(receive_storage, original_storage,
 		sizeof(receive_storage)) == 0);
-	TEST_CHECK(usage(account, RESOURCE_CAP_ENTRIES) == capability_baseline);
+	TEST_CHECK(usage(account, QUOTA_CAP_ENTRIES) == capability_baseline);
 	TEST_CHECK(endpoint_inspect(endpoint, &inspect) == 0
 		&& inspect.queue_count == 1 && inspect.queued_inline_bytes == 4);
 	TEST_CHECK(call_completion_pending(completion));
@@ -551,19 +551,19 @@ static bool test_public_receive_publication_rollback(
  * 而不是把它当普通 datagram 交付。
  */
 static bool test_datagram_receive_rejects_call_message(
-		resource_account_t *account) {
+		quota_account_t *account) {
 	process_t server = {0};
 	kobject_init(&server.object, KOBJECT_TYPE_PROCESS, process_release);
 	lifetime_anchor_init(&server.lifetime_anchor, &server.object);
 	process_state_store(&server, PROCESS_ACTIVE);
-	server.resource_account = account;
+	server.quota_account = account;
 	capability_table_init(&server.capabilities, 8);
-	capability_table_bind_resource_account(&server.capabilities, account,
-		RESOURCE_CAP_ENTRIES);
+	capability_table_bind_quota_account(&server.capabilities, account,
+		QUOTA_CAP_ENTRIES);
 
 	endpoint_t *endpoint = NULL;
-	TEST_CHECK(endpoint_create(account, RESOURCE_ENDPOINT_FIXED_BYTES,
-		RESOURCE_QUEUED_MESSAGE_BYTES, &(endpoint_limits_t) {
+	TEST_CHECK(endpoint_create(account, QUOTA_ENDPOINT_FIXED_BYTES,
+		QUOTA_QUEUED_MESSAGE_BYTES, &(endpoint_limits_t) {
 			.queue_depth = 1,
 			.maximum_inline_bytes = 8,
 			.maximum_queued_inline_bytes = 8,
@@ -586,7 +586,7 @@ static bool test_datagram_receive_rejects_call_message(
 	TEST_CHECK(capability_publication_prepare(&submit, installs,
 		futures) == 0);
 	TEST_CHECK(endpoint_call_submit_prepared(endpoint, account,
-		RESOURCE_QUEUED_MESSAGE_BYTES, &(endpoint_message_header_t) {
+		QUOTA_QUEUED_MESSAGE_BYTES, &(endpoint_message_header_t) {
 			.user_cookie = 31,
 			.opcode = 32,
 		}, "call", 4, completion, &submit) == 0);
@@ -651,7 +651,7 @@ bool call_completion_test(void) {
 			.release = publication_fault_release,
 		});
 	deadline_init();
-	resource_account_t account;
+	quota_account_t account;
 	TEST_CHECK(account_init(&account));
 	TEST_CHECK(test_reply_and_read(&account));
 	TEST_CHECK(test_terminal_matrix(&account));
@@ -666,7 +666,7 @@ bool call_completion_test(void) {
 	TEST_CHECK(test_datagram_receive_rejects_call_message(&account));
 	drain();
 	TEST_CHECK(wait_operation_pending() == 0 && allocations == frees);
-	resource_account_release(&account);
+	quota_account_release(&account);
 	address_space_set_test_user_range_backend(NULL);
 	call_capability_set_test_backend(NULL);
 	user_output_transaction_set_test_backend(NULL);

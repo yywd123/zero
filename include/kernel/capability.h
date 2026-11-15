@@ -26,7 +26,7 @@
 #include <zero/abi.h>
 #include <zero/experimental/construction.h>
 #include <kernel/kobject.h>
-#include <kernel/resource_account.h>
+#include <kernel/quota_account.h>
 #include <utils/lock.h>
 #include <utils/list.h>
 
@@ -96,8 +96,8 @@ typedef struct capability_table {
 	uint32_t quota;
 	uint32_t allocation_hint;
 	bool accepting; /* false 后不再允许 reserve 新 slot */
-	struct resource_account *resource_account;
-	size_t resource_category;
+	struct quota_account *quota_account;
+	size_t quota_category;
 } capability_table_t;
 
 typedef enum {
@@ -265,8 +265,8 @@ static inline cap_handle_t cap_handle_make(uint32_t slot,
 }
 
 void capability_table_init(capability_table_t *table, uint32_t quota);
-void capability_table_bind_resource_account(capability_table_t *table,
-	struct resource_account *account, size_t category);
+void capability_table_bind_quota_account(capability_table_t *table,
+	struct quota_account *account, size_t category);
 /*
  * 关闭新 slot reserve；已经安装的 entry 和已经取得的 operation reference 保持有效。
  * 返回后，所有尚未提交的 install/derive/move 都会失败为 -EOBJCLOSED。

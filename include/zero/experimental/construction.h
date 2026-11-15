@@ -109,7 +109,7 @@ typedef struct zero_experimental_construction_process_create_descriptor {
 	uint16_t version;
 	uint16_t flags;
 	uint64_t reserved0;
-	uint64_t resource_domain;
+	uint64_t quota_domain;
 	uint64_t rights;
 	uint32_t capability_flags;
 	uint32_t process_policy_flags;
@@ -154,7 +154,7 @@ typedef struct zero_experimental_construction_thread_create_request {
 
 #define ZERO_EXPERIMENTAL_CONSTRUCTION_THREAD_CREATE_REQUEST_SIZE 96U
 
-typedef struct zero_experimental_construction_resource_domain_create_descriptor {
+typedef struct zero_experimental_construction_quota_domain_create_descriptor {
 	uint32_t size;
 	uint16_t version;
 	uint16_t flags;
@@ -175,7 +175,7 @@ typedef struct zero_experimental_construction_resource_domain_create_descriptor 
 	uint32_t reserved1;
 	uint64_t audit_cookie;
 	uint64_t reserved2;
-} zero_experimental_construction_resource_domain_create_descriptor_t;
+} zero_experimental_construction_quota_domain_create_descriptor_t;
 
 #define ZERO_EXPERIMENTAL_CONSTRUCTION_RESOURCE_DOMAIN_CREATE_DESCRIPTOR_SIZE \
 	136U
@@ -225,7 +225,7 @@ typedef struct zero_experimental_construction_bootstrap_base_payload {
 	zero_experimental_construction_bootstrap_attachment_payload_t header;
 	uint64_t process_self;
 	uint64_t thread_self;
-	uint64_t root_resource_domain;
+	uint64_t root_quota_domain;
 	uint64_t boot_timestamp_ns;
 	uint64_t boot_generation;
 	uint64_t page_size;
@@ -250,7 +250,7 @@ typedef struct zero_experimental_construction_bootstrap_firmware_window_payload 
 typedef struct zero_experimental_construction_bootstrap_facts {
 	uint64_t process_self;
 	uint64_t thread_self;
-	uint64_t root_resource_domain;
+	uint64_t root_quota_domain;
 	uint64_t boot_timestamp_ns;
 	uint64_t boot_generation;
 	uint64_t page_size;
@@ -385,7 +385,7 @@ static inline int zero_experimental_construction_bootstrap_validate(
 			return -1;
 	}
 	if(!base || !base->process_self || !base->thread_self
-			|| !base->root_resource_domain || !base->page_size
+			|| !base->root_quota_domain || !base->page_size
 			|| (base->page_size & (base->page_size - 1))
 			|| base->user_vaddr_min >= base->user_vaddr_max
 			|| !base->audit_cookie)
@@ -430,7 +430,7 @@ static inline int zero_experimental_construction_bootstrap_open(
 	*out_facts = (zero_experimental_construction_bootstrap_facts_t) {
 		.process_self = base->process_self,
 		.thread_self = base->thread_self,
-		.root_resource_domain = base->root_resource_domain,
+		.root_quota_domain = base->root_quota_domain,
 		.boot_timestamp_ns = base->boot_timestamp_ns,
 		.boot_generation = base->boot_generation,
 		.page_size = base->page_size,
@@ -446,7 +446,7 @@ static inline int zero_experimental_construction_bootstrap_open(
 static_assert(sizeof(zero_experimental_construction_process_create_descriptor_t)
 	== ZERO_EXPERIMENTAL_CONSTRUCTION_PROCESS_CREATE_DESCRIPTOR_SIZE);
 static_assert(offsetof(zero_experimental_construction_process_create_descriptor_t,
-	resource_domain) == 16);
+	quota_domain) == 16);
 static_assert(offsetof(zero_experimental_construction_process_create_descriptor_t,
 	abi_identity) == 48);
 static_assert(sizeof(zero_experimental_construction_process_inspect_descriptor_t)
@@ -466,13 +466,13 @@ static_assert(offsetof(zero_experimental_construction_thread_create_request_t,
 static_assert(offsetof(zero_experimental_construction_thread_create_request_t,
 	fs_base) == 88);
 static_assert(sizeof(
-	zero_experimental_construction_resource_domain_create_descriptor_t)
+	zero_experimental_construction_quota_domain_create_descriptor_t)
 	== ZERO_EXPERIMENTAL_CONSTRUCTION_RESOURCE_DOMAIN_CREATE_DESCRIPTOR_SIZE);
 static_assert(offsetof(
-	zero_experimental_construction_resource_domain_create_descriptor_t,
+	zero_experimental_construction_quota_domain_create_descriptor_t,
 	parent_domain) == 16);
 static_assert(offsetof(
-	zero_experimental_construction_resource_domain_create_descriptor_t,
+	zero_experimental_construction_quota_domain_create_descriptor_t,
 	rights) == 104);
 static_assert(sizeof(zero_experimental_construction_bootstrap_attachment_list_t)
 	== 24);

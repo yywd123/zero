@@ -88,7 +88,7 @@ static uint64_t endpoint_create(uint64_t owner) {
 		.maximum_queued_inline_bytes = 4 * ZERO_EXPERIMENTAL_REGISTRY_WIRE_V1_INLINE_MAX,
 		.rights = ZERO_EXPERIMENTAL_ENDPOINT_RIGHT_MASK,
 		.capability_flags = CAP_ENTRY_DELEGATABLE | CAP_ENTRY_REVOCABLE,
-		.resource_domain = DOMAIN_HANDLE,
+		.quota_domain = DOMAIN_HANDLE,
 		.lifetime_owner_process = owner,
 	};
 	int64_t handle = zero_experimental_endpoint_create(&descriptor);
@@ -118,7 +118,7 @@ static spawn_result_t spawn_child(const zero_experimental_native_image_t *image,
 		.source = SPAWN_CAP_SOURCE_HANDLE,
 	};
 	zero_spawn_context_t context = {
-		.resource_domain = DOMAIN_HANDLE,
+		.quota_domain = DOMAIN_HANDLE,
 		.process_rights = ZERO_EXPERIMENTAL_CONSTRUCTION_PROCESS_RIGHT_CREATE_THREAD
 			| ZERO_EXPERIMENTAL_CONSTRUCTION_PROCESS_RIGHT_MAP_MEMORY
 			| ZERO_EXPERIMENTAL_CONSTRUCTION_PROCESS_RIGHT_INSTALL_CAPABILITY
@@ -196,7 +196,7 @@ static void verify_spawn_rollback(const zero_experimental_native_image_t *image,
 		const void *wire, size_t wire_size) {
 	child_bootstrap_t bootstrap = { .role = BROKER_CHILD_ROLE_ROLLBACK };
 	rollback_verify_context_t context = { .spawn = {
-		.resource_domain = DOMAIN_HANDLE,
+		.quota_domain = DOMAIN_HANDLE,
 		.process_rights = ZERO_EXPERIMENTAL_CONSTRUCTION_PROCESS_RIGHT_CREATE_THREAD
 			| ZERO_EXPERIMENTAL_CONSTRUCTION_PROCESS_RIGHT_MAP_MEMORY
 			| ZERO_EXPERIMENTAL_CONSTRUCTION_PROCESS_RIGHT_INSTALL_CAPABILITY

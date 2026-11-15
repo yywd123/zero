@@ -67,7 +67,7 @@ static void run(unsigned long domain, int attachment) {
         .maximum_slice_bytes_per_message = attachment ? 4096 : 0,
         .rights = ZERO_EXPERIMENTAL_ENDPOINT_RIGHT_SEND | ZERO_EXPERIMENTAL_ENDPOINT_RIGHT_RECEIVE
             | ZERO_EXPERIMENTAL_ENDPOINT_RIGHT_SHUTDOWN | ZERO_EXPERIMENTAL_ENDPOINT_RIGHT_INSPECT | CAP_RIGHT_CLOSE,
-        .resource_domain = domain,
+        .quota_domain = domain,
     };
     long endpoint = call(ZERO_EXPERIMENTAL_ENDPOINT_SYSCALL_CREATE, (unsigned long)&create, 0);
     if (endpoint < 0) finish(7);
@@ -137,7 +137,7 @@ void endpoint_nonblocking_main(const void *b,
     zero_experimental_construction_bootstrap_facts_t facts;
     if (zero_experimental_construction_bootstrap_open(b, size, &facts) != 0)
         finish(96);
-    run(facts.root_resource_domain, 1);
-    run(facts.root_resource_domain, 0);
+    run(facts.root_quota_domain, 1);
+    run(facts.root_quota_domain, 0);
     finish(0);
 }

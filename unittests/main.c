@@ -28,8 +28,8 @@ bool pmem_test(void);
 bool log_format_test(void);
 bool syscall_abi_test(void);
 bool clocksource_test(void);
-bool resource_account_test(void);
-bool resource_domain_test(void);
+bool quota_account_test(void);
+bool quota_domain_test(void);
 bool wait_operation_test(void);
 bool waitset_core_test(void);
 bool waitset_private_test(void);
@@ -117,8 +117,8 @@ int main(int argc, char **argv) {
 		{"syscall ABI", syscall_abi_test},
 		{"lifetime anchor", lifetime_anchor_test},
 		{"clocksource monotonic", clocksource_test},
-		{"resource account", resource_account_test},
-		{"resource domain", resource_domain_test},
+		{"resource account", quota_account_test},
+		{"resource domain", quota_domain_test},
 		{"wait operation", wait_operation_test},
 		{"waitset core", waitset_core_test},
 		{"private waitset", waitset_private_test},

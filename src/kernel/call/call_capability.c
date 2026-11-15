@@ -129,7 +129,7 @@ int64_t call_capability_submit_syscall(process_t *process,
 	ret = call_endpoint_lookup(process, endpoint_handle,
 		ZERO_EXPERIMENTAL_ENDPOINT_RIGHT_CALL_SUBMIT, &endpoint);
 	call_completion_t *completion = NULL;
-	if(ret == 0) ret = call_completion_create(process->resource_account,
+	if(ret == 0) ret = call_completion_create(process->quota_account,
 		&completion);
 	capability_publication_transaction_t publication;
 	capability_publication_init(&publication);
@@ -147,8 +147,8 @@ int64_t call_capability_submit_syscall(process_t *process,
 			.user_cookie = request->user_cookie,
 			.opcode = request->opcode,
 		};
-		ret = endpoint_call_submit_prepared(endpoint, process->resource_account,
-			RESOURCE_QUEUED_MESSAGE_BYTES, &header,
+		ret = endpoint_call_submit_prepared(endpoint, process->quota_account,
+			QUOTA_QUEUED_MESSAGE_BYTES, &header,
 			request->inline_length ? snapshot + request->inline_offset : NULL,
 			request->inline_length, completion, &publication);
 	}

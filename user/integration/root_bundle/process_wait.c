@@ -28,7 +28,7 @@ void process_wait_main(const void *b,
     entered = 1;
     zero_experimental_construction_process_create_descriptor_t create = {
         .size = sizeof(create), .version = ZERO_EXPERIMENTAL_CONSTRUCTION_ABI_EPOCH,
-        .resource_domain = facts.root_resource_domain,
+        .quota_domain = facts.root_quota_domain,
         .rights = ZERO_EXPERIMENTAL_CONSTRUCTION_PROCESS_RIGHT_TERMINATE
             | ZERO_EXPERIMENTAL_CONSTRUCTION_PROCESS_RIGHT_WAIT | CAP_RIGHT_CLOSE,
         .audit_cookie = 0x5754494154,

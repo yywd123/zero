@@ -2,7 +2,7 @@
 
 #include <kernel/capability.h>
 #include <kernel/kobject.h>
-#include <kernel/resource_account.h>
+#include <kernel/quota_account.h>
 #include <kernel/wait_operation.h>
 
 #define CALL_COMPLETION_MAX_INLINE_BYTES 256U
@@ -27,7 +27,7 @@ typedef struct call_completion_record {
 	uint8_t inline_bytes[CALL_COMPLETION_MAX_INLINE_BYTES];
 } call_completion_record_t;
 
-int call_completion_create(resource_account_t *account,
+int call_completion_create(quota_account_t *account,
 	call_completion_t **out_completion);
 bool call_completion_get(call_completion_t *completion);
 void call_completion_put(call_completion_t *completion);

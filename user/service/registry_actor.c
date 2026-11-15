@@ -268,7 +268,7 @@ static zero_experimental_registry_wire_v1_status_t actor_prepare_publish(
 			= plan.listener.limits.maximum_slice_bytes_per_message,
 		.rights = plan.listener.source_rights,
 		.capability_flags = plan.listener.source_flags,
-		.resource_domain = actor->resource_domain,
+		.quota_domain = actor->quota_domain,
 		.lifetime_owner_process = enrollment->process_install_capability,
 	};
 	zero_experimental_endpoint_create_descriptor_t lease = {
@@ -284,7 +284,7 @@ static zero_experimental_registry_wire_v1_status_t actor_prepare_publish(
 			= plan.lease.limits.maximum_slice_bytes_per_message,
 		.rights = plan.lease.source_rights,
 		.capability_flags = plan.lease.source_flags,
-		.resource_domain = actor->resource_domain,
+		.quota_domain = actor->quota_domain,
 		.lifetime_owner_process = enrollment->process_install_capability,
 	};
 	int64_t result = zero_experimental_endpoint_create(&listener);
@@ -457,10 +457,10 @@ static zero_experimental_registry_wire_v1_status_t actor_dispatch(
 }
 
 void zero_experimental_registry_actor_init(zero_experimental_registry_actor_t *actor,
-		uint64_t epoch, uint64_t resource_domain) {
+		uint64_t epoch, uint64_t quota_domain) {
 	if(!actor) return;
 	memset(actor, 0, sizeof(*actor));
-	actor->resource_domain = resource_domain;
+	actor->quota_domain = quota_domain;
 	registry_init(&actor->core, epoch);
 	registry_set_owner_assert(&actor->core, actor_owner_assert, actor);
 	zero_experimental_registry_backend_init(&actor->backend, NULL, NULL, 0, 0);

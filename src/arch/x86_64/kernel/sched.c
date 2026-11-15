@@ -252,8 +252,8 @@ static void thread_release(kobject_t *base) {
 		process_t *process = thread->process;
 		/* Settle the charge before thread_count can make the process finalizable. */
 		if(thread->resource_charge_held) {
-			if(resource_account_debit(process->resource_account,
-					RESOURCE_THREADS, 1) != 0)
+			if(quota_account_debit(process->quota_account,
+					QUOTA_THREADS, 1) != 0)
 				panic("sched: inert thread resource charge underflow");
 			thread->resource_charge_held = false;
 		}
@@ -368,7 +368,7 @@ static int thread_create_internal(process_t *process,
 	bool process_ref_held = false;
 	bool kernel_stack_held = false;
 	thread_t *thread = NULL;
-	resource_account_t *account = process->resource_account;
+	quota_account_t *account = process->quota_account;
 	irq_flags_t state_irq_flags = ranked_spinlock_acquire(&process->state_lock);
 	process_state_t process_state = process_state_load(process);
 	bool reserved = (process_state == PROCESS_INERT
@@ -380,7 +380,7 @@ static int thread_create_internal(process_t *process,
 
 	int ret = thread_start_context_validate(process, start_context);
 	if(ret != 0) goto unwind;
-	ret = resource_account_charge(account, RESOURCE_THREADS, 1);
+	ret = quota_account_charge(account, QUOTA_THREADS, 1);
 	if(ret != 0) goto unwind;
 	resource_charge_held = true;
 
@@ -475,7 +475,7 @@ unwind:
 		paging_guarded_stack_release(&thread->kernel_stack);
 	if(process_ref_held) kobject_put(&process->object);
 	if(resource_charge_held) {
-		if(resource_account_debit(account, RESOURCE_THREADS, 1) != 0)
+		if(quota_account_debit(account, QUOTA_THREADS, 1) != 0)
 			panic("sched: thread create resource charge underflow");
 		if(thread) thread->resource_charge_held = false;
 	}
@@ -1531,8 +1531,8 @@ void sched_reap_threads(size_t budget) {
 		ranked_spinlock_release(&sched_lock, irq_flags);
 		atomic_store(&thread->object.lifecycle, KOBJECT_DEAD, ATOMIC_RELEASE);
 		if(thread->resource_charge_held) {
-			if(resource_account_debit(process->resource_account,
-					RESOURCE_THREADS, 1) != 0)
+			if(quota_account_debit(process->quota_account,
+					QUOTA_THREADS, 1) != 0)
 				panic("sched: thread resource charge underflow");
 			thread->resource_charge_held = false;
 		}

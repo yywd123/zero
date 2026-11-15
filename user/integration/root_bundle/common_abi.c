@@ -98,7 +98,7 @@ void common_abi_main(const void *b,
     if (inspect(limited, &d) != -SYSCALL_EPERM) finish(98);
     zero_experimental_construction_process_create_descriptor_t create = {
         .size = sizeof(create), .version = ZERO_EXPERIMENTAL_CONSTRUCTION_ABI_EPOCH,
-        .resource_domain = facts.root_resource_domain,
+        .quota_domain = facts.root_quota_domain,
         .rights = ZERO_EXPERIMENTAL_CONSTRUCTION_PROCESS_RIGHT_INSPECT | CAP_RIGHT_CLOSE,
         .audit_cookie = UINT64_C(0x434f4d4d4f4e4142),
         .abi_identity = ZERO_EXPERIMENTAL_CONSTRUCTION_ABI_IDENTITY_ZERO_NATIVE,

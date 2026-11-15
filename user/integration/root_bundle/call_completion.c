@@ -52,7 +52,7 @@ void call_completion_main(const void *b,
         .queue_depth = 2, .maximum_inline_bytes = 8, .maximum_queued_inline_bytes = 16,
         .rights = ZERO_EXPERIMENTAL_ENDPOINT_RIGHT_CALL_SUBMIT
             | ZERO_EXPERIMENTAL_ENDPOINT_RIGHT_CALL_RECEIVE | CAP_RIGHT_CLOSE,
-        .resource_domain = facts.root_resource_domain,
+        .quota_domain = facts.root_quota_domain,
     };
     long source = invoke(ZERO_EXPERIMENTAL_ENDPOINT_SYSCALL_CREATE, (unsigned long)&endpoint, 0);
     if (source < 0) finish(97);

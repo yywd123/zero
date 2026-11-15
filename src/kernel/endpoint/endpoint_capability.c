@@ -1,5 +1,5 @@
 #include <kernel/endpoint_capability.h>
-#include <kernel/resource_domain.h>
+#include <kernel/quota_domain.h>
 
 #include <kernel/syscall_descriptor.h>
 #include <kernel/user_output_transaction.h>
@@ -110,7 +110,7 @@ static void endpoint_wait_operation_release(wait_operation_t *operation) {
 	endpoint_wait_operation_t *wait = container_of(operation,
 		endpoint_wait_operation_t, operation);
 	if(wait->deadline_charged) {
-		if(resource_account_debit(operation->account, RESOURCE_DEADLINES, 1) != 0)
+		if(quota_account_debit(operation->account, QUOTA_DEADLINES, 1) != 0)
 			panic("endpoint wait: deadline charge mismatch");
 	}
 	for(uint32_t i = 0; i < wait->dependency_count; i++) {
@@ -183,7 +183,7 @@ static int endpoint_syscall_wait_once(endpoint_t **endpoint_owner,
 		endpoint_wait_kind_t kind, uint32_t inline_length,
 		uint32_t attachment_count, uint64_t slice_bytes,
 		uint64_t deadline_ns, wait_token_object_t **token_owner,
-		resource_account_t *account, uint8_t **snapshot_owner,
+		quota_account_t *account, uint8_t **snapshot_owner,
 		capability_table_t *source_table, const capability_batch_item_t *items,
 		capability_authority_ref_t *authorities, uint32_t dependency_count) {
 	endpoint_t *endpoint = *endpoint_owner;
@@ -217,7 +217,7 @@ static int endpoint_syscall_wait_once(endpoint_t **endpoint_owner,
 		authorities[i] = (capability_authority_ref_t){0};
 	}
 	if(deadline_ns != UINT64_MAX) {
-		ret = resource_account_charge(account, RESOURCE_DEADLINES, 1);
+		ret = quota_account_charge(account, QUOTA_DEADLINES, 1);
 		if(ret != 0) goto fail;
 		wait->deadline_charged = true;
 	}
@@ -401,13 +401,13 @@ int64_t endpoint_capability_create_syscall(process_t *process,
 		.maximum_slice_bytes_per_message
 			= descriptor.maximum_slice_bytes_per_message,
 	};
-	resource_domain_t *domain = NULL;
-	if(descriptor.resource_domain == 0) return -EINVAL;
-	ret = resource_domain_lookup(process, descriptor.resource_domain,
+	quota_domain_t *domain = NULL;
+	if(descriptor.quota_domain == 0) return -EINVAL;
+	ret = quota_domain_lookup(process, descriptor.quota_domain,
 		ZERO_EXPERIMENTAL_CONSTRUCTION_RESOURCE_DOMAIN_RIGHT_CREATE_ENDPOINT,
 		&domain);
 	if(ret != 0) return ret;
-	resource_account_t *account = &domain->account;
+	quota_account_t *account = &domain->account;
 	process_t *owner = NULL;
 	if(descriptor.lifetime_owner_process != 0) {
 		ret = process_capability_lookup(process,
@@ -438,7 +438,7 @@ int64_t endpoint_capability_create_syscall(process_t *process,
 #include <kernel/integration_test.h>
 
 int endpoint_test_fault_transaction(process_t *installer,
-		resource_account_t *account, process_t *owner, uint32_t fault_point) {
+		quota_account_t *account, process_t *owner, uint32_t fault_point) {
 	if(!installer || !account || !owner) return -EINVAL;
 	if(fault_point == TEST_ENDPOINT_FAULT_DOMAIN) {
 		integration_test_phase4_fault_hit(PHASE4_FAULT_ENDPOINT_DOMAIN);
@@ -450,8 +450,8 @@ int endpoint_test_fault_transaction(process_t *installer,
 		.maximum_queued_inline_bytes = 1,
 	};
 	endpoint_t *endpoint = NULL;
-	int ret = endpoint_create(account, RESOURCE_ENDPOINT_FIXED_BYTES,
-		RESOURCE_QUEUED_MESSAGE_BYTES, &limits, &endpoint);
+	int ret = endpoint_create(account, QUOTA_ENDPOINT_FIXED_BYTES,
+		QUOTA_QUEUED_MESSAGE_BYTES, &limits, &endpoint);
 	if(ret != 0) return ret;
 	if(fault_point == TEST_ENDPOINT_FAULT_OWNER_BIND) {
 		integration_test_phase4_fault_hit(PHASE4_FAULT_ENDPOINT_OWNER_BIND);
@@ -613,11 +613,11 @@ int64_t endpoint_capability_send_syscall(process_t *process,
 			}
 		}
 		if(ret == 0 && descriptor->attachment_count != 0)
-			ret = endpoint_send_prepared(endpoint, process->resource_account,
+			ret = endpoint_send_prepared(endpoint, process->quota_account,
 				PROCESS_RESOURCE_QUEUED_MESSAGE, &message_header, payload,
 				descriptor->inline_length, &escrow);
 		else if(ret == 0)
-			ret = endpoint_send(endpoint, process->resource_account,
+			ret = endpoint_send(endpoint, process->quota_account,
 				PROCESS_RESOURCE_QUEUED_MESSAGE, &message_header, payload,
 				descriptor->inline_length);
 		if(escrow) {
@@ -640,7 +640,7 @@ int64_t endpoint_capability_send_syscall(process_t *process,
 		ret = endpoint_syscall_wait_once(&endpoint, ENDPOINT_WAIT_SEND,
 			descriptor->inline_length, descriptor->attachment_count, slice_bytes,
 			descriptor->deadline_ns,
-			&token, process->resource_account, &snapshot,
+			&token, process->quota_account, &snapshot,
 			&process->capabilities, items, frozen,
 			descriptor->attachment_count);
 		if(ret == 0) {
@@ -734,7 +734,7 @@ int endpoint_capability_receive_syscall(process_t *process,
 			if(ret != 0) break;
 		}
 		ret = endpoint_syscall_wait_once(&endpoint, ENDPOINT_WAIT_RECEIVE,
-			0, 0, 0, request->deadline_ns, &token, process->resource_account,
+			0, 0, 0, request->deadline_ns, &token, process->quota_account,
 			&snapshot, NULL, NULL, NULL, 0);
 		if(ret == 0) request = (void *)snapshot;
 		if(ret != 0) break;

@@ -164,13 +164,13 @@ static void futex_operation_release(wait_operation_t *operation) {
 	futex_wait_operation_t *wait = container_of(operation,
 		futex_wait_operation_t, operation);
 	if(wait->deadline_charged) {
-		if(resource_account_debit(operation->account, RESOURCE_DEADLINES, 1) != 0)
+		if(quota_account_debit(operation->account, QUOTA_DEADLINES, 1) != 0)
 			panic("futex: deadline charge mismatch");
 		wait->deadline_charged = false;
 	}
 	if(wait->futex_charged) {
-		if(resource_account_debit(operation->account,
-				RESOURCE_FUTEX_REGISTRATIONS, 1) != 0)
+		if(quota_account_debit(operation->account,
+				QUOTA_FUTEX_REGISTRATIONS, 1) != 0)
 			panic("futex: registration charge mismatch");
 		wait->futex_charged = false;
 	}
@@ -191,7 +191,7 @@ static int futex_operation_create(process_t *process, uintptr_t address,
 		futex_wait_operation_t **out_wait) {
 	*out_wait = NULL;
 	wait_operation_t *base = NULL;
-	int ret = wait_operation_create(process->resource_account,
+	int ret = wait_operation_create(process->quota_account,
 		sizeof(futex_wait_operation_t), futex_operation_release, &base);
 	if(ret != 0) return ret;
 	futex_wait_operation_t *wait = container_of(base,
@@ -211,11 +211,11 @@ static int futex_operation_create(process_t *process, uintptr_t address,
 		goto fail;
 	}
 	wait->address_space_reserved = true;
-	ret = resource_account_charge(base->account, RESOURCE_FUTEX_REGISTRATIONS, 1);
+	ret = quota_account_charge(base->account, QUOTA_FUTEX_REGISTRATIONS, 1);
 	if(ret != 0) goto fail;
 	wait->futex_charged = true;
 	if(deadline_ns != UINT64_MAX) {
-		ret = resource_account_charge(base->account, RESOURCE_DEADLINES, 1);
+		ret = quota_account_charge(base->account, QUOTA_DEADLINES, 1);
 		if(ret != 0) goto fail;
 		wait->deadline_charged = true;
 	}

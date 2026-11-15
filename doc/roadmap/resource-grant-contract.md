@@ -85,7 +85,7 @@ IRQ   ROUTE | ARM | WAIT | READ_DELIVERY | ACK | MASK
 ```text
 pio_lease_acquire(base,length,claim)        → 对 PIO resource grant 的占用登记（claim 退化成 owner tag）
 device_claim_authority_prepare_isa_irq()    → IRQ resource grant 派生 + route 形状校验
-resource_domain                             → 只有配额（进程/线程/页/cap），不承载硬件范围；不复用
+quota_domain                             → 只有配额（进程/线程/页/cap），不承载硬件范围；不复用
 device.h 的 claim/PUBLISH/catalog 记录       → 删除；这个头瘦成资源与 IRQ 操作
 ```
 
@@ -140,7 +140,7 @@ ones 的串口驱动现在用 COM2，那是测试编排的选择（把驱动输�
 
 1. 权利只能衰减，子范围必须 ⊆ 父范围。
 2. 撤销必须级联；父必须始终能追溯自己的全部子（否则撤不掉）。
-3. 数量预算：`resource_domain` 增加 `RESOURCE_HW_GRANTS` 类别，按域记账。
+3. 数量预算：`quota_domain` 增加 `RESOURCE_HW_GRANTS` 类别，按域记账。
 
 理由：真实需求存在（驱动要给子服务一块窗口、总线驱动要给下游设备窗口），限死一层会
 逼出"整块设备窗口直接给出"的更差做法。风险（账目爆炸、撤销级联）用预算与后置条件管，
@@ -155,5 +155,5 @@ resource grant 的 `length` 是**物理范围长度**（BAR 或窗口的原始�
 ## 不做
 
 - 不做"按设备类别校验资源形状"（那是被本文取代的旧机制）。
-- 不做 resource grant 的配额预算（属于 resource_domain 的职责，不是硬件范围）。
+- 不做 resource grant 的配额预算（属于 quota_domain 的职责，不是硬件范围）。
 - 不把 resource grant 记录放进 registry（registry 只有描述，没有 authority）。

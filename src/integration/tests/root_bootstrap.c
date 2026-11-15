@@ -5,7 +5,7 @@
 #include <kernel/capability.h>
 #include <kernel/process.h>
 #include <kernel/sched.h>
-#include <kernel/resource_domain.h>
+#include <kernel/quota_domain.h>
 #include <kernel/device_catalog_bootstrap.h>
 #include <kernel/deferred_cleanup.h>
 #include <kernel/paging.h>
@@ -18,7 +18,7 @@
 /* 此 suite 执行同一 bootstrap；只在 integration allocator/stage hook 决定故障。 */
 static unsigned fault;
 static process_t *observed_process;
-static resource_account_t *observed_account;
+static quota_account_t *observed_account;
 static unsigned maps, fault_hits;
 static bool rollback_seen, start_seen;
 static memory_object_t *mapped_objects[8];
@@ -29,13 +29,13 @@ void integration_test_root_bootstrap_stage(root_bootstrap_observation_t point, u
 	if(!fault) return;
 	if(point == ROOT_BOOTSTRAP_QUOTAS) {
 		uint64_t *quotas = (uint64_t *)subject;
-		if(fault == 2) quotas[RESOURCE_COMMITTED_PAGES] = 2;
-		if(fault >= 4 && fault <= 6) quotas[RESOURCE_CAP_ENTRIES] = fault - 4;
+		if(fault == 2) quotas[QUOTA_COMMITTED_PAGES] = 2;
+		if(fault >= 4 && fault <= 6) quotas[QUOTA_CAP_ENTRIES] = fault - 4;
 	} else if(point == ROOT_BOOTSTRAP_PROCESS_CREATED) {
 		observed_process = (process_t *)subject;
-		observed_account = observed_process->resource_account;
+		observed_account = observed_process->quota_account;
 		if(!kobject_try_get(&observed_process->object)
-				|| !resource_account_try_get(observed_account))
+				|| !quota_account_try_get(observed_account))
 			panic("test: root observation retain failed");
 	} else if(point == ROOT_BOOTSTRAP_MAPPING_INSTALLED) {
 		maps++;
@@ -82,8 +82,8 @@ void integration_test_root_bootstrap_stage(root_bootstrap_observation_t point, u
 				|| process_state_load(observed_process) != PROCESS_INERT)
 			panic("test: root rollback mapping/active ownership retained");
 		uint64_t usage;
-		if(resource_account_read(observed_account, RESOURCE_COMMITTED_PAGES, &usage, NULL)
-				|| usage || resource_account_read(observed_account, RESOURCE_CAP_ENTRIES, &usage, NULL)
+		if(quota_account_read(observed_account, QUOTA_COMMITTED_PAGES, &usage, NULL)
+				|| usage || quota_account_read(observed_account, QUOTA_CAP_ENTRIES, &usage, NULL)
 				|| usage)
 			panic("test: root rollback charge retained");
 	}
@@ -136,18 +136,18 @@ static int64_t test_root_bootstrap_rollback(void) {
 		/* caller creator 已结算；binding 后另有不可回滚 catalog process 引用。 */
 		for(unsigned pass = 0; pass < 8; ++pass) kernel_reap_deferred(256);
 		uint64_t processes, threads, pages, caps;
-		resource_account_read(observed_account, RESOURCE_PROCESSES, &processes, NULL);
-		resource_account_read(observed_account, RESOURCE_THREADS, &threads, NULL);
-		resource_account_read(observed_account, RESOURCE_COMMITTED_PAGES, &pages, NULL);
-		resource_account_read(observed_account, RESOURCE_CAP_ENTRIES, &caps, NULL);
+		quota_account_read(observed_account, QUOTA_PROCESSES, &processes, NULL);
+		quota_account_read(observed_account, QUOTA_THREADS, &threads, NULL);
+		quota_account_read(observed_account, QUOTA_COMMITTED_PAGES, &pages, NULL);
+		quota_account_read(observed_account, QUOTA_CAP_ENTRIES, &caps, NULL);
 		if(threads || pages || caps || processes != 1
 				|| observed_process->object.strong_refs != (window == 7 ? 2U : 1U))
 			panic("test: root deferred account/reference mismatch window=%u", window);
 		if(window == 7) {
 			/* 不 reset live catalog；通过正常 delivery 释放不可回滚绑定。 */
 			capability_table_init(&observed_process->capabilities, CAP_TABLE_DEFAULT_QUOTA);
-			capability_table_bind_resource_account(&observed_process->capabilities,
-				observed_account, RESOURCE_CAP_ENTRIES);
+			capability_table_bind_quota_account(&observed_process->capabilities,
+				observed_account, QUOTA_CAP_ENTRIES);
 			int64_t handle = device_catalog_bootstrap_open(observed_process);
 			if(handle < 0 || capability_close(&observed_process->capabilities, handle))
 				panic("test: root catalog fixture delivery failed");
@@ -155,12 +155,12 @@ static int64_t test_root_bootstrap_rollback(void) {
 		}
 		kobject_put(&observed_process->object); observed_process = NULL;
 		for(unsigned pass = 0; pass < 8; ++pass) kernel_reap_deferred(256);
-		for(size_t category = 0; category < RESOURCE_CATEGORY_COUNT; ++category) {
+		for(size_t category = 0; category < QUOTA_CATEGORY_COUNT; ++category) {
 			uint64_t usage;
-			if(resource_account_read(observed_account, category, &usage, NULL) || usage)
+			if(quota_account_read(observed_account, category, &usage, NULL) || usage)
 				panic("test: root final account debt window=%u category=%lu", window, category);
 		}
-		resource_account_release(observed_account); observed_account = NULL;
+		quota_account_release(observed_account); observed_account = NULL;
 		fault = 0;
 		for(unsigned pass = 0; pass < 8; ++pass) kernel_reap_deferred(256);
 		if(buddy_allocated_pages() != baseline)

@@ -1,6 +1,6 @@
 #pragma once
 
-#include <kernel/resource_account.h>
+#include <kernel/quota_account.h>
 #include <kernel/wait.h>
 #include <utils/list.h>
 
@@ -39,7 +39,7 @@ struct wait_operation {
 	volatile uint64_t terminal;
 	wait_operation_participant_t *participants;
 	struct thread *thread;
-	resource_account_t *account;
+	quota_account_t *account;
 	wait_operation_release_t release;
 	size_t allocation_size;
 	list_node_t terminal_node;
@@ -47,7 +47,7 @@ struct wait_operation {
 	list_node_t association_put_node;
 };
 
-int wait_operation_create(resource_account_t *account, size_t allocation_size,
+int wait_operation_create(quota_account_t *account, size_t allocation_size,
 	wait_operation_release_t release, wait_operation_t **out_operation);
 bool wait_operation_get(wait_operation_t *operation);
 void wait_operation_put(wait_operation_t *operation);

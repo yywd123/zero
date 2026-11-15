@@ -121,7 +121,7 @@ WBF只证明table更新可见性，当前不带DR/DW的IOTLB命令不能独立�
 以及Stage 1A能否为这个范围提供充分证据，是进入R5b前必须确认的硬件条件；不在R5内悄悄重构VT-d或宣称Stage 1B通过。
 
 Provider页沿用现有boot-lifetime `NEVER_RECLAIM`保留并归boot ledger；未映射copy由有界bootstrap owner承担，
-不能把只在map发生的root `RESOURCE_COMMITTED_PAGES` charge当作import backing保护。
+不能把只在map发生的root `QUOTA_COMMITTED_PAGES` charge当作import backing保护。
 root映射建立后由mapping持有reference并承担既有mapping charge，bootstrap owner释放creator reference。
 可回滚失败先解除已建立mapping，再释放所有creator reference；用buddy页、object引用与mapping charge各自基线验证。
 不可回滚catalog绑定后的terminal分支单列保留费用，不声称资源回到基线。R5不新建通用provider回收协议或修复全系统backing账。

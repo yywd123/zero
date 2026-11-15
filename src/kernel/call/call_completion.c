@@ -56,7 +56,7 @@ static void call_release(wait_operation_t *operation) {
 	call_completion_t *completion = container_of(operation, call_completion_t,
 		operation);
 	if(completion->deadline_charged
-			&& resource_account_debit(operation->account, RESOURCE_DEADLINES, 1)
+			&& quota_account_debit(operation->account, QUOTA_DEADLINES, 1)
 				!= 0)
 		panic("call completion: deadline charge mismatch");
 }
@@ -114,7 +114,7 @@ static void call_object_release(kobject_t *object) {
 	wait_operation_put(&completion->operation);
 }
 
-int call_completion_create(resource_account_t *account,
+int call_completion_create(quota_account_t *account,
 		call_completion_t **out_completion) {
 	if(out_completion) *out_completion = NULL;
 	if(!account || !out_completion) return -EINVAL;
@@ -254,8 +254,8 @@ int call_completion_deadline_reserve(call_completion_t *completion,
 	}
 	completion->deadline_reserved = true;
 	call_unlock(completion, flags);
-	int ret = resource_account_charge(completion->operation.account,
-		RESOURCE_DEADLINES, 1);
+	int ret = quota_account_charge(completion->operation.account,
+		QUOTA_DEADLINES, 1);
 	if(ret != 0) goto rollback_reservation;
 	completion->deadline_charged = true;
 	completion->deadline_generation = 1;
@@ -269,8 +269,8 @@ int call_completion_deadline_reserve(call_completion_t *completion,
 		if(participant_attached)
 			(void)wait_operation_participant_settle(
 				&completion->deadline_participant);
-		if(resource_account_debit(completion->operation.account,
-				RESOURCE_DEADLINES, 1) != 0)
+		if(quota_account_debit(completion->operation.account,
+				QUOTA_DEADLINES, 1) != 0)
 			panic("call completion: deadline rollback mismatch");
 		completion->deadline_charged = false;
 		completion->deadline_generation = 0;

@@ -44,7 +44,7 @@ typedef struct zero_experimental_wait_waitset_create_descriptor {
 	uint64_t rights;
 	uint32_t capability_flags;
 	uint32_t reserved2;
-	uint64_t resource_domain;
+	uint64_t quota_domain;
 } zero_experimental_wait_waitset_create_descriptor_t;
 
 #define ZERO_EXPERIMENTAL_WAIT_WAITSET_CREATE_DESCRIPTOR_SIZE 48U
@@ -183,7 +183,7 @@ static_assert(sizeof(zero_experimental_wait_waitset_create_descriptor_t)
 static_assert(offsetof(zero_experimental_wait_waitset_create_descriptor_t,
 	rights) == 24);
 static_assert(offsetof(zero_experimental_wait_waitset_create_descriptor_t,
-	resource_domain) == 40);
+	quota_domain) == 40);
 static_assert(sizeof(zero_experimental_wait_waitset_add_descriptor_t)
 	== ZERO_EXPERIMENTAL_WAIT_WAITSET_ADD_DESCRIPTOR_SIZE);
 static_assert(offsetof(zero_experimental_wait_waitset_add_descriptor_t,

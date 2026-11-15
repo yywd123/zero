@@ -8,7 +8,7 @@
 #include <kernel/integration_test.h>
 #include <kernel/log.h>
 #include <kernel/process.h>
-#include <kernel/resource_account.h>
+#include <kernel/quota_account.h>
 #include <kernel/sched.h>
 #include <mm/buddy.h>
 #include <kernel/memory_capability.h>
@@ -107,7 +107,7 @@ static int64_t test_remote_stop(void) {
 		&& address_space_state_load(&process->address_space) == ADDRESS_SPACE_DEAD
 		&& atomic_load(&process->thread_count, ATOMIC_ACQUIRE) == 0
 		&& atomic_load(&process->address_space.active_refs, ATOMIC_ACQUIRE) == 0
-		&& !process->address_space.pgd && !process->resource_account
+		&& !process->address_space.pgd && !process->quota_account
 		&& list_empty(&process->address_space.mappings);
 	printk("test: remote-stop dead=%u status=%ld\n", dead_valid, status);
 	kobject_put(&process->object);
@@ -267,7 +267,7 @@ static int64_t test_thread_capability_install_failure_reap(void) {
 		.stack_size = INTEGRATION_TEST_STACK_PAGES * MEM_4K,
 	};
 	uint64_t thread_usage_baseline;
-	if(resource_account_read(target->resource_account, RESOURCE_THREADS,
+	if(quota_account_read(target->quota_account, QUOTA_THREADS,
 			&thread_usage_baseline, NULL) != 0)
 		panic("test: failed to read thread usage baseline");
 	cap_handle_t rejected = CAP_HANDLE_INVALID;
@@ -280,7 +280,7 @@ static int64_t test_thread_capability_install_failure_reap(void) {
 	kernel_reap_deferred(INTEGRATION_TEST_REAPER_BUDGET);
 	kobject_reap(CAP_TABLE_DEFAULT_QUOTA);
 	uint64_t thread_usage;
-	if(resource_account_read(target->resource_account, RESOURCE_THREADS,
+	if(quota_account_read(target->quota_account, QUOTA_THREADS,
 			&thread_usage, NULL) != 0
 			|| thread_usage != thread_usage_baseline
 			|| atomic_load(&target->thread_count, ATOMIC_ACQUIRE) != 1)
@@ -313,7 +313,7 @@ static int64_t test_thread_create_failure_unwind(void) {
 		.stack_size = INTEGRATION_TEST_STACK_PAGES * MEM_4K,
 	};
 	uint64_t usage_baseline;
-	if(resource_account_read(process->resource_account, RESOURCE_THREADS,
+	if(quota_account_read(process->quota_account, QUOTA_THREADS,
 			&usage_baseline, NULL) != 0)
 		panic("test: failed to read create unwind baseline");
 
@@ -322,7 +322,7 @@ static int64_t test_thread_create_failure_unwind(void) {
 	if(thread_create(process, &context, &rejected) != -ENOMEM || rejected)
 		panic("test: kernel stack failure injection did not fail create");
 	uint64_t usage;
-	if(resource_account_read(process->resource_account, RESOURCE_THREADS,
+	if(quota_account_read(process->quota_account, QUOTA_THREADS,
 			&usage, NULL) != 0 || usage != usage_baseline)
 		panic("test: kernel stack failure leaked thread charge");
 	kernel_reap_deferred(INTEGRATION_TEST_REAPER_BUDGET);
@@ -332,7 +332,7 @@ static int64_t test_thread_create_failure_unwind(void) {
 	if(thread_create(process, &context, &rejected) != -EPERM || rejected
 			|| process_state_load(process) != PROCESS_DYING)
 		panic("test: process DYING revalidation injection did not fail create");
-	if(resource_account_read(process->resource_account, RESOURCE_THREADS,
+	if(quota_account_read(process->quota_account, QUOTA_THREADS,
 			&usage, NULL) != 0 || usage != usage_baseline
 			|| atomic_load(&process->thread_count, ATOMIC_ACQUIRE) != 1)
 		panic("test: process DYING revalidation leaked thread ownership");

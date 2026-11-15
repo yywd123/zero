@@ -70,7 +70,7 @@ static void process_wait_operation_release(wait_operation_t *operation) {
 	process_wait_operation_t *wait = container_of(operation,
 		process_wait_operation_t, operation);
 	if(wait->deadline_charged) {
-		if(resource_account_debit(operation->account, RESOURCE_DEADLINES, 1) != 0)
+		if(quota_account_debit(operation->account, QUOTA_DEADLINES, 1) != 0)
 			panic("process wait: deadline charge mismatch");
 		wait->deadline_charged = false;
 	}
@@ -106,7 +106,7 @@ static int process_wait_operation_create(process_t *target, process_t *caller,
 		process_wait_operation_t **out_wait) {
 	*out_wait = NULL;
 	wait_operation_t *base = NULL;
-	int ret = wait_operation_create(caller->resource_account,
+	int ret = wait_operation_create(caller->quota_account,
 		sizeof(process_wait_operation_t), process_wait_operation_release, &base);
 	if(ret != 0) return ret;
 	process_wait_operation_t *wait = container_of(base,
@@ -119,8 +119,8 @@ static int process_wait_operation_create(process_t *target, process_t *caller,
 	wait->authority = *authority;
 	wait->token = token;
 	if(deadline_ns != UINT64_MAX) {
-		ret = resource_account_charge(caller->resource_account,
-			RESOURCE_DEADLINES, 1);
+		ret = quota_account_charge(caller->quota_account,
+			QUOTA_DEADLINES, 1);
 		if(ret != 0) goto fail;
 		wait->deadline_charged = true;
 	}

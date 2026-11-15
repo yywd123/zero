@@ -59,8 +59,8 @@ static inline int64_t zero_experimental_construction_thread_inspect(
 		thread, 0, 0, 0, 0, 0);
 }
 
-static inline int64_t zero_experimental_construction_resource_domain_create(
-		const zero_experimental_construction_resource_domain_create_descriptor_t
+static inline int64_t zero_experimental_construction_quota_domain_create(
+		const zero_experimental_construction_quota_domain_create_descriptor_t
 			*descriptor) {
 	return zero_syscall6(
 		ZERO_EXPERIMENTAL_CONSTRUCTION_SYSCALL_RESOURCE_DOMAIN_CREATE,

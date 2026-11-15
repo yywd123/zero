@@ -4,7 +4,7 @@
 #include <pthread.h>
 
 #include <kernel/capability.h>
-#include <kernel/resource_account.h>
+#include <kernel/quota_account.h>
 
 #include "test.h"
 
@@ -17,14 +17,14 @@ typedef struct test_slice {
 } test_slice_t;
 
 typedef struct batch_account {
-	resource_account_t account;
+	quota_account_t account;
 	bool released;
 	bool release_outside_lock;
 	uint64_t usage_at_release;
 	uint64_t reservations_at_release;
 } batch_account_t;
 
-static void batch_account_release(resource_account_t *account) {
+static void batch_account_release(quota_account_t *account) {
 	batch_account_t *record = container_of(account, batch_account_t, account);
 	record->released = true;
 	record->release_outside_lock = capability_lock_depth == 0;
@@ -34,9 +34,9 @@ static void batch_account_release(resource_account_t *account) {
 		&account->reservations[0], __ATOMIC_RELAXED);
 }
 
-static uint64_t batch_account_usage(resource_account_t *account) {
+static uint64_t batch_account_usage(quota_account_t *account) {
 	uint64_t usage = UINT64_MAX;
-	if(resource_account_read(account, 0, &usage, NULL) != 0) abort();
+	if(quota_account_read(account, 0, &usage, NULL) != 0) abort();
 	return usage;
 }
 
@@ -352,16 +352,16 @@ static bool capability_destroy_aborts_reserved_receive_test(
 	const uint64_t quota[] = {2};
 	batch_account_t source_account = {0};
 	batch_account_t target_account = {0};
-	TEST_CHECK(resource_account_init(&source_account.account, quota, 1,
+	TEST_CHECK(quota_account_init(&source_account.account, quota, 1,
 		batch_account_release) == 0);
-	TEST_CHECK(resource_account_init(&target_account.account, quota, 1,
+	TEST_CHECK(quota_account_init(&target_account.account, quota, 1,
 		batch_account_release) == 0);
 	capability_table_t source;
 	capability_table_t target;
 	capability_table_init(&source, 2);
 	capability_table_init(&target, 2);
-	capability_table_bind_resource_account(&source, &source_account.account, 0);
-	capability_table_bind_resource_account(&target, &target_account.account, 0);
+	capability_table_bind_quota_account(&source, &source_account.account, 0);
+	capability_table_bind_quota_account(&target, &target_account.account, 0);
 	test_slice_t slice;
 	test_slice_init(&slice);
 	cap_handle_t handle;
@@ -387,8 +387,8 @@ static bool capability_destroy_aborts_reserved_receive_test(
 	escrow_discard_put(&escrow);
 	capability_table_destroy(&source);
 	kobject_put(&slice.object);
-	resource_account_release(&source_account.account);
-	resource_account_release(&target_account.account);
+	quota_account_release(&source_account.account);
+	quota_account_release(&target_account.account);
 	TEST_CHECK(source_account.released && target_account.released
 		&& slice.releases == 1);
 	return true;
@@ -1318,18 +1318,18 @@ static bool cap_escrow_destroy_discard_merge_test(uint64_t rights,
 	batch_account_t root = {0};
 	batch_account_t source_account = {0};
 	batch_account_t target_account = {0};
-	TEST_CHECK(resource_account_init(&root.account, quota, 1,
+	TEST_CHECK(quota_account_init(&root.account, quota, 1,
 		batch_account_release) == 0);
-	TEST_CHECK(resource_account_init_child(&source_account.account,
+	TEST_CHECK(quota_account_init_child(&source_account.account,
 		&root.account, quota, 1, batch_account_release) == 0);
-	TEST_CHECK(resource_account_init_child(&target_account.account,
+	TEST_CHECK(quota_account_init_child(&target_account.account,
 		&root.account, quota, 1, batch_account_release) == 0);
 	capability_table_t source;
 	capability_table_t target;
 	capability_table_init(&source, 4);
 	capability_table_init(&target, 4);
-	capability_table_bind_resource_account(&source, &source_account.account, 0);
-	capability_table_bind_resource_account(&target, &target_account.account, 0);
+	capability_table_bind_quota_account(&source, &source_account.account, 0);
+	capability_table_bind_quota_account(&target, &target_account.account, 0);
 	test_slice_t slice;
 	test_slice_init(&slice);
 	cap_handle_t handle;
@@ -1353,11 +1353,11 @@ static bool cap_escrow_destroy_discard_merge_test(uint64_t rights,
 		&& batch_account_usage(&target_account.account) == 1);
 	/* The prepared ticket and MOVE provenance now own every account reference
 	 * needed by terminal cleanup; the test tables no longer borrow them. */
-	source.resource_account = NULL;
-	target.resource_account = NULL;
-	resource_account_release(&source_account.account);
-	resource_account_release(&target_account.account);
-	resource_account_release(&root.account);
+	source.quota_account = NULL;
+	target.quota_account = NULL;
+	quota_account_release(&source_account.account);
+	quota_account_release(&target_account.account);
+	quota_account_release(&root.account);
 	destroy_discard_race_t race = {.escrow = escrow};
 	TEST_CHECK(pthread_mutex_init(&race.mutex, NULL) == 0);
 	TEST_CHECK(pthread_cond_init(&race.condition, NULL) == 0);
@@ -1438,19 +1438,19 @@ bool capability_batch_test(void) {
 	batch_account_t cap_root = {0};
 	batch_account_t cap_source = {0};
 	batch_account_t cap_target = {0};
-	TEST_CHECK(resource_account_init(&cap_root.account, cap_quota, 1,
+	TEST_CHECK(quota_account_init(&cap_root.account, cap_quota, 1,
 		batch_account_release) == 0);
-	TEST_CHECK(resource_account_init_child(&cap_source.account,
+	TEST_CHECK(quota_account_init_child(&cap_source.account,
 		&cap_root.account, cap_quota, 1, batch_account_release) == 0);
-	TEST_CHECK(resource_account_init_child(&cap_target.account,
+	TEST_CHECK(quota_account_init_child(&cap_target.account,
 		&cap_root.account, cap_quota, 1, batch_account_release) == 0);
 	capability_table_t accounted_source;
 	capability_table_t accounted_target;
 	capability_table_init(&accounted_source, 2);
 	capability_table_init(&accounted_target, 2);
-	capability_table_bind_resource_account(&accounted_source,
+	capability_table_bind_quota_account(&accounted_source,
 		&cap_source.account, 0);
-	capability_table_bind_resource_account(&accounted_target,
+	capability_table_bind_quota_account(&accounted_target,
 		&cap_target.account, 0);
 	test_slice_t accounted_slice;
 	test_slice_init(&accounted_slice);
@@ -1505,9 +1505,9 @@ bool capability_batch_test(void) {
 	capability_table_destroy(&accounted_source);
 	capability_table_destroy(&accounted_target);
 	kobject_put(&accounted_slice.object);
-	resource_account_release(&cap_source.account);
-	resource_account_release(&cap_target.account);
-	resource_account_release(&cap_root.account);
+	quota_account_release(&cap_source.account);
+	quota_account_release(&cap_target.account);
+	quota_account_release(&cap_root.account);
 	TEST_CHECK(cap_root.released && cap_source.released && cap_target.released
 		&& accounted_slice.releases == 1);
 

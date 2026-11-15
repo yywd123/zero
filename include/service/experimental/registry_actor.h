@@ -62,13 +62,13 @@ typedef struct zero_experimental_registry_actor {
 	registry_dispatch_output_t dispatch_output;
 	zero_experimental_registry_actor_cleanup_debt_t
 		cleanup_debts[ZERO_EXPERIMENTAL_REGISTRY_ACTOR_MAX_CLEANUP_DEBTS];
-	uint64_t resource_domain;
+	uint64_t quota_domain;
 	bool dispatching;
 	bool failed;
 } zero_experimental_registry_actor_t;
 
 void zero_experimental_registry_actor_init(zero_experimental_registry_actor_t *actor,
-	uint64_t epoch, uint64_t resource_domain);
+	uint64_t epoch, uint64_t quota_domain);
 registry_status_t zero_experimental_registry_actor_enroll(
 	zero_experimental_registry_actor_t *actor,
 	const zero_experimental_registry_actor_enrollment_t *enrollment);

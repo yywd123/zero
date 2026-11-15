@@ -83,7 +83,7 @@ void cap_transfer_main(const void *b,
     if (attenuated < 0 || invoke(SYSCALL_CAP_CLOSE, attenuated, 0, 0, 0, 0) != 0) finish(143);
     zero_experimental_construction_process_create_descriptor_t create = {
         .size = sizeof(create), .version = ZERO_EXPERIMENTAL_CONSTRUCTION_ABI_EPOCH,
-        .resource_domain = facts.root_resource_domain,
+        .quota_domain = facts.root_quota_domain,
         .rights = ZERO_EXPERIMENTAL_CONSTRUCTION_PROCESS_RIGHT_MAP_MEMORY
             | ZERO_EXPERIMENTAL_CONSTRUCTION_PROCESS_RIGHT_CREATE_THREAD
             | ZERO_EXPERIMENTAL_CONSTRUCTION_PROCESS_RIGHT_WAIT

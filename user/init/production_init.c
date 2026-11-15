@@ -105,7 +105,7 @@ struct production_state {
 	void (*actor_loop)(zero_experimental_registry_actor_t *, uint64_t);
 	supervisor_runtime_token_t provider_token;
 	uint64_t child_wire_size;
-	uint64_t root_resource_domain;
+	uint64_t root_quota_domain;
 	uint64_t boot_timestamp_ns;
 	uint64_t next_client_identity;
 	uint64_t next_descriptor_token;
@@ -267,7 +267,7 @@ static uint64_t endpoint_create(production_state_t *state, uint64_t owner) {
 		.maximum_queued_inline_bytes = ZERO_EXPERIMENTAL_REGISTRY_WIRE_V1_INLINE_MAX,
 		.rights = ZERO_EXPERIMENTAL_ENDPOINT_RIGHT_MASK,
 		.capability_flags = CAP_ENTRY_DELEGATABLE | CAP_ENTRY_REVOCABLE,
-		.resource_domain = state->root_resource_domain,
+		.quota_domain = state->root_quota_domain,
 		.lifetime_owner_process = owner,
 	};
 	int64_t handle = zero_experimental_endpoint_create(&descriptor);
@@ -378,7 +378,7 @@ static int child_spawn(production_state_t *state, production_child_t *child,
 	child->request_receive = endpoint_create(state, 0);
 	child->reply_send = endpoint_create(state, 0);
 	zero_spawn_context_t context = {
-		.resource_domain = state->root_resource_domain,
+		.quota_domain = state->root_quota_domain,
 		.process_rights = ZERO_EXPERIMENTAL_CONSTRUCTION_PROCESS_RIGHT_CREATE_THREAD
 			| ZERO_EXPERIMENTAL_CONSTRUCTION_PROCESS_RIGHT_MAP_MEMORY
 			| ZERO_EXPERIMENTAL_CONSTRUCTION_PROCESS_RIGHT_INSTALL_CAPABILITY
@@ -719,7 +719,7 @@ static uint64_t service_waitset_create(production_state_t *state) {
 		.capacity = ZERO_PRODUCTION_DEVICE_ACCEPTANCE ? 4 : 2,
 		.rights = ZERO_EXPERIMENTAL_WAIT_WAITSET_RIGHT_CONTROL
 			| ZERO_EXPERIMENTAL_WAIT_WAITSET_RIGHT_WAIT | CAP_RIGHT_CLOSE,
-		.resource_domain = state->root_resource_domain,
+		.quota_domain = state->root_quota_domain,
 	};
 	int64_t waitset = zero_experimental_wait_waitset_create(&create);
 	if(waitset < 0) fail(51);
@@ -1862,7 +1862,7 @@ static int production_com2_spawn(production_state_t *state,
 		};
 		service->context = (device_com2_spawn_context_t) {
 			.spawn = {
-				.resource_domain = state->root_resource_domain,
+				.quota_domain = state->root_quota_domain,
 				.process_rights
 					= ZERO_EXPERIMENTAL_CONSTRUCTION_PROCESS_RIGHT_CREATE_THREAD
 					| ZERO_EXPERIMENTAL_CONSTRUCTION_PROCESS_RIGHT_MAP_MEMORY
@@ -2194,13 +2194,13 @@ __attribute__((noreturn)) void init_main(
 	if(zero_cap_close((uint64_t)arena) != 0) fail(3);
 	production_state_t *state = (void *)PRODUCTION_REGISTRY_ARENA_VADDR;
 	memset(state, 0, sizeof(*state));
-	state->root_resource_domain = facts.root_resource_domain;
+	state->root_quota_domain = facts.root_quota_domain;
 	state->boot_timestamp_ns = facts.boot_timestamp_ns;
 	state->next_client_identity = 0x2000;
 	state->next_descriptor_token = 0x9000;
 	state->actor_loop = zero_experimental_registry_actor_loop;
 	zero_experimental_registry_actor_init(&state->actor, facts.boot_generation,
-		facts.root_resource_domain);
+		facts.root_quota_domain);
 	build_child_image(state);
 	zero_experimental_supervisor_backend_init(&state->supervisor_backend, NULL,
 		NULL);

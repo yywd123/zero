@@ -292,7 +292,7 @@ bool syscall_abi_test(void) {
 		rights) == 16);
 	TEST_CHECK(sizeof(zero_experimental_wait_waitset_create_descriptor_t) == 48);
 	TEST_CHECK(offsetof(zero_experimental_wait_waitset_create_descriptor_t,
-		resource_domain) == 40);
+		quota_domain) == 40);
 	TEST_CHECK(sizeof(zero_experimental_wait_waitset_add_descriptor_t) == 64);
 	TEST_CHECK(offsetof(zero_experimental_wait_waitset_add_descriptor_t,
 		source_kind) == 32);
@@ -301,19 +301,19 @@ bool syscall_abi_test(void) {
 	TEST_CHECK(offsetof(zero_experimental_wait_waitset_wait_descriptor_t,
 		records_address) == 32);
 	TEST_CHECK(sizeof(
-		zero_experimental_construction_resource_domain_create_descriptor_t)
+		zero_experimental_construction_quota_domain_create_descriptor_t)
 		== 136);
 	TEST_CHECK(offsetof(
-		zero_experimental_construction_resource_domain_create_descriptor_t,
+		zero_experimental_construction_quota_domain_create_descriptor_t,
 		parent_domain) == 16);
 	TEST_CHECK(offsetof(
-		zero_experimental_construction_resource_domain_create_descriptor_t,
+		zero_experimental_construction_quota_domain_create_descriptor_t,
 		rights) == 104);
 	TEST_CHECK(sizeof(zero_experimental_construction_process_create_descriptor_t)
 		== 64);
 	TEST_CHECK(offsetof(
 		zero_experimental_construction_process_create_descriptor_t,
-		resource_domain) == 16);
+		quota_domain) == 16);
 	TEST_CHECK(sizeof(zero_experimental_wait_process_exit_record_t) == 80);
 	TEST_CHECK(alignof(zero_experimental_wait_process_exit_record_t) == 8);
 	TEST_CHECK(offsetof(zero_experimental_wait_process_exit_record_t,

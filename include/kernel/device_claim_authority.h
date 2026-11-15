@@ -165,7 +165,7 @@ void device_claim_irq_wake_waiter(device_claim_irq_resource_object_t *resource,
 	wait_result_t result);
 #ifdef ZERO_HOST_TEST
 int device_claim_irq_test_attach_wait_operation(
-	device_claim_irq_resource_object_t *resource, resource_account_t *account,
+	device_claim_irq_resource_object_t *resource, quota_account_t *account,
 	struct wait_operation **out_operation);
 #endif
 int device_claim_control_read(device_claim_control_object_t *control,

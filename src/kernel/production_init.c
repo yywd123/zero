@@ -5,7 +5,7 @@
 #include <kernel/capability.h>
 #include <kernel/clocksource.h>
 #include <kernel/process.h>
-#include <kernel/resource_domain.h>
+#include <kernel/quota_domain.h>
 #include <kernel/root_image_binding.h>
 #include <kernel/root_bundle_import.h>
 #include <kernel/sched.h>
@@ -54,7 +54,7 @@ void production_init_bootstrap(void) {
 static int production_init_launch(root_bundle_launch_source_t *input, const char **failure_stage) {
 	root_bundle_launch_source_t launch = *input;
 	root_bundle_plan_t *plan = &launch.plan;
-	resource_domain_t *root_domain = NULL;
+	quota_domain_t *root_domain = NULL;
 	process_t *process = NULL;
 	thread_t *thread = NULL;
 	memory_object_t *objects[ROOT_BUNDLE_INDEX_MAX_SEGMENTS + 4] = {0};
@@ -64,7 +64,7 @@ static int production_init_launch(root_bundle_launch_source_t *input, const char
 	const size_t source_slot = stack_slot + 2;
 	objects[source_slot] = launch.source;
 	const char *stage = "root-domain";
-	int ret = resource_domain_create_root(&root_domain);
+	int ret = quota_domain_create_root(&root_domain);
 	if(ret != 0) goto fail;
 	stage = "process-create";
 	ret = process_create_production_bootstrap(root_domain, ROOT_IMAGE_AUDIT_COOKIE, &process);
@@ -166,7 +166,7 @@ static int production_init_launch(root_bundle_launch_source_t *input, const char
 	memset(bootstrap_page, 0, MEM_4K);
 	boot_attachment_base_t bootstrap_base = {
 		.process_self = process_self, .thread_self = thread_self,
-		.root_resource_domain = root_handle,
+		.root_quota_domain = root_handle,
 		.boot_timestamp_ns = clocksource_ns(), .boot_generation = 1,
 		.page_size = MEM_4K, .user_vaddr_min = USER_VADDR_MIN,
 		.user_vaddr_max = USER_VADDR_MAX, .audit_cookie = ROOT_IMAGE_AUDIT_COOKIE,

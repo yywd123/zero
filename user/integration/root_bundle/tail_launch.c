@@ -46,7 +46,7 @@ static __attribute__((noreturn)) void fail(unsigned long status) {
 #ifdef ZERO_TAIL_SUPERVISOR
 static long create_domain(unsigned long parent, int supervisor) {
     unsigned long quota = supervisor ? 2 * 1024 * 1024 : 1024 * 1024;
-    zero_experimental_construction_resource_domain_create_descriptor_t descriptor = {
+    zero_experimental_construction_quota_domain_create_descriptor_t descriptor = {
         .size = sizeof(descriptor), .version = ZERO_EXPERIMENTAL_CONSTRUCTION_ABI_EPOCH,
         .parent_domain = parent, .child_domain_quota = supervisor ? 65 : 64,
         .process_quota = supervisor ? 65 : 64, .thread_quota = supervisor ? 65 : 64,
@@ -90,7 +90,7 @@ void tail_launch(unsigned long domain, const volatile unsigned char *bytes, unsi
     unsigned long code_extent = (code_size + ZERO_PAGE_SIZE - 1) & ~(ZERO_PAGE_SIZE - 1);
     zero_experimental_construction_process_create_descriptor_t create = {
         .size = sizeof(create), .version = ZERO_EXPERIMENTAL_CONSTRUCTION_ABI_EPOCH,
-        .resource_domain = domain,
+        .quota_domain = domain,
         .rights = ZERO_EXPERIMENTAL_CONSTRUCTION_PROCESS_RIGHT_CREATE_THREAD
             | ZERO_EXPERIMENTAL_CONSTRUCTION_PROCESS_RIGHT_MAP_MEMORY
             | ZERO_EXPERIMENTAL_CONSTRUCTION_PROCESS_RIGHT_INSTALL_CAPABILITY

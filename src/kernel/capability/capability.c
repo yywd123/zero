@@ -20,7 +20,7 @@
  */
 #include <kernel/capability.h>
 #include <kernel/integration_test.h>
-#include <kernel/resource_account.h>
+#include <kernel/quota_account.h>
 
 #include <mm/kmalloc.h>
 #include <mm/memory_slice.h>
@@ -70,11 +70,11 @@ typedef struct cap_escrow_record {
 } cap_escrow_record_t;
 
 typedef struct cap_escrow_pending_cleanup {
-	resource_account_transfer_ticket_t ticket;
+	quota_account_transfer_ticket_t ticket;
 	list_node_t nodes;
 	kobject_t *objects[CAP_BATCH_MAX_ATTACHMENTS];
 	capability_node_t *allocated_nodes[CAP_BATCH_MAX_ATTACHMENTS];
-	resource_account_t *source_account;
+	quota_account_t *source_account;
 	size_t source_category;
 	uint32_t source_count;
 	uint64_t generation;
@@ -90,8 +90,8 @@ struct cap_escrow {
 	volatile uint32_t references;
 	capability_table_t *source_table;
 	capability_table_t *target_table;
-	resource_account_t *move_source_account;
-	size_t move_resource_category;
+	quota_account_t *move_source_account;
+	size_t move_quota_category;
 	uint32_t move_count;
 	uint32_t count;
 	uint32_t reservation_count;
@@ -100,7 +100,7 @@ struct cap_escrow {
 	cap_escrow_state_t state;
 	bool revoked;
 	cap_handle_t handles[CAP_BATCH_MAX_ATTACHMENTS];
-	resource_account_transfer_ticket_t move_transfer;
+	quota_account_transfer_ticket_t move_transfer;
 	cap_escrow_record_t records[CAP_BATCH_MAX_ATTACHMENTS];
 	cap_escrow_pending_cleanup_t pending;
 };
@@ -340,9 +340,9 @@ static int capability_reserve_slot_locked(capability_table_t *table,
 			entry->state = CAP_SLOT_RETIRED;
 			continue;
 		}
-		if(charge_account && table->resource_account) {
-			int ret = resource_account_charge(table->resource_account,
-				table->resource_category, 1);
+		if(charge_account && table->quota_account) {
+			int ret = quota_account_charge(table->quota_account,
+				table->quota_category, 1);
 			if(ret != 0) return ret;
 		}
 		uint32_t generation = entry->generation + 1;
@@ -377,9 +377,9 @@ static void capability_release_slot_locked(capability_table_t *table,
 	entry->state = entry->generation >= CAP_GENERATION_MAX
 		? CAP_SLOT_RETIRED : CAP_SLOT_FREE;
 	table->occupied--;
-	if(debit_account && table->resource_account
-			&& resource_account_debit(table->resource_account,
-				table->resource_category, 1) != 0)
+	if(debit_account && table->quota_account
+			&& quota_account_debit(table->quota_account,
+				table->quota_category, 1) != 0)
 		panic("capability: resource entry underflow");
 }
 
@@ -639,12 +639,12 @@ void capability_table_init(capability_table_t *table, uint32_t quota) {
 	table->accepting = true;
 }
 
-void capability_table_bind_resource_account(capability_table_t *table,
-		resource_account_t *account, size_t category) {
+void capability_table_bind_quota_account(capability_table_t *table,
+		quota_account_t *account, size_t category) {
 	if(!table || !account || category >= account->category_count)
 		panic("capability: invalid resource account binding");
-	table->resource_account = account;
-	table->resource_category = category;
+	table->quota_account = account;
+	table->quota_category = category;
 }
 
 void capability_table_stop_accepting(capability_table_t *table) {
@@ -1093,17 +1093,17 @@ int capability_move(capability_table_t *source_table, cap_handle_t source,
 	if(ret == 0) ret = capability_reserve_slot_locked(target_table,
 		CAP_SLOT_OCCUPIED, false, &target_entry, &target_slot);
 	if(ret == 0) {
-		if(!source_table->resource_account && !target_table->resource_account) {
+		if(!source_table->quota_account && !target_table->quota_account) {
 			ret = 0;
-		} else if(source_table->resource_account && target_table->resource_account
-				&& source_table->resource_category
-					!= target_table->resource_category)
+		} else if(source_table->quota_account && target_table->quota_account
+				&& source_table->quota_category
+					!= target_table->quota_category)
 			ret = -EINVAL;
 		else {
-			size_t category = source_table->resource_account
-				? source_table->resource_category : target_table->resource_category;
-			ret = resource_account_transfer(category, 1,
-				source_table->resource_account, target_table->resource_account);
+			size_t category = source_table->quota_account
+				? source_table->quota_category : target_table->quota_category;
+			ret = quota_account_transfer(category, 1,
+				source_table->quota_account, target_table->quota_account);
 		}
 	}
 	if(ret == 0) {
@@ -1459,13 +1459,13 @@ void cap_escrow_cleanup_finish(cap_escrow_cleanup_t *cleanup) {
 #endif
 	if(local.ticket.state == RESOURCE_ACCOUNT_TRANSFER_COMMIT_PENDING_FINISH
 			|| local.ticket.state == RESOURCE_ACCOUNT_TRANSFER_ABORT_PENDING_FINISH)
-		resource_account_transfer_finish(&local.ticket);
+		quota_account_transfer_finish(&local.ticket);
 	if(local.debit_source && local.source_account
-			&& resource_account_debit(local.source_account,
+			&& quota_account_debit(local.source_account,
 				local.source_category, local.source_count) != 0)
 		panic("capability: escrow source accounting underflow");
 	if(local.release_source && local.source_account)
-		resource_account_release(local.source_account);
+		quota_account_release(local.source_account);
 	if(local.release_authorities) cap_escrow_release_authorities(escrow);
 	for(uint32_t i = 0; i < CAP_BATCH_MAX_ATTACHMENTS; i++) {
 		if(local.objects[i]) kobject_put(local.objects[i]);
@@ -1670,11 +1670,11 @@ int cap_escrow_publish(cap_escrow_t *escrow,
 		node->escrow_index = i;
 		record->node = node;
 	}
-	if(escrow->move_count && source->resource_account) {
-		if(!resource_account_try_get(source->resource_account))
+	if(escrow->move_count && source->quota_account) {
+		if(!quota_account_try_get(source->quota_account))
 			panic("capability: live source account lost during escrow");
-		escrow->move_source_account = source->resource_account;
-		escrow->move_resource_category = source->resource_category;
+		escrow->move_source_account = source->quota_account;
+		escrow->move_quota_category = source->quota_category;
 	}
 	escrow->state = CAP_ESCROW_PUBLISHED;
 	publish(context);
@@ -1711,23 +1711,23 @@ int cap_escrow_reserve_receive(cap_escrow_t *escrow,
 		? 0 : escrow->state == CAP_ESCROW_PUBLISHED ? -EBUSY : -ESTALE;
 	uint32_t count = escrow->count;
 	uint32_t move_count = escrow->move_count;
-	resource_account_t *source_account = escrow->move_source_account;
-	size_t source_category = escrow->move_resource_category;
-	if(ret == 0 && source_account && !resource_account_try_get(source_account))
+	quota_account_t *source_account = escrow->move_source_account;
+	size_t source_category = escrow->move_quota_category;
+	if(ret == 0 && source_account && !quota_account_try_get(source_account))
 		panic("capability: escrow source account lost");
 	ranked_spinlock_release(&capability_derivation_lock, flags);
 	if(ret != 0) return ret;
 	ret = capability_prepare_slots(target_table, count);
-	resource_account_transfer_ticket_t ticket = {0};
+	quota_account_transfer_ticket_t ticket = {0};
 	if(ret == 0 && move_count && (source_account
-			|| target_table->resource_account)) {
-		if(source_account && target_table->resource_account
-				&& source_category != target_table->resource_category) ret = -EINVAL;
-		else ret = resource_account_transfer_prepare(&ticket,
-			source_account ? source_category : target_table->resource_category,
-			move_count, source_account, target_table->resource_account);
+			|| target_table->quota_account)) {
+		if(source_account && target_table->quota_account
+				&& source_category != target_table->quota_category) ret = -EINVAL;
+		else ret = quota_account_transfer_prepare(&ticket,
+			source_account ? source_category : target_table->quota_category,
+			move_count, source_account, target_table->quota_account);
 	}
-	if(source_account) resource_account_release(source_account);
+	if(source_account) quota_account_release(source_account);
 	if(ret != 0) return ret;
 	flags = ranked_spinlock_acquire(&capability_derivation_lock);
 	irq_flags_t table_flags = ranked_spinlock_acquire(&target_table->lock);
@@ -1776,7 +1776,7 @@ int cap_escrow_reserve_receive(cap_escrow_t *escrow,
 	if(ret != 0) {
 		if(pin_acquired) cap_escrow_put(escrow);
 		if(ticket.state == RESOURCE_ACCOUNT_TRANSFER_PREPARED)
-			resource_account_transfer_abort(&ticket);
+			quota_account_transfer_abort(&ticket);
 	}
 	return ret;
 }
@@ -1805,7 +1805,7 @@ static void cap_escrow_abort_reservation_locked(cap_escrow_t *escrow,
 		panic("capability: invalid receive reservation winner");
 	cap_escrow_pending_begin_locked(escrow, cleanup);
 	if(escrow->move_transfer.state == RESOURCE_ACCOUNT_TRANSFER_PREPARED) {
-		resource_account_transfer_abort_deferred(&escrow->move_transfer);
+		quota_account_transfer_abort_deferred(&escrow->move_transfer);
 		escrow->pending.ticket = escrow->move_transfer;
 		memset(&escrow->move_transfer, 0, sizeof(escrow->move_transfer));
 	}
@@ -1871,7 +1871,7 @@ int cap_escrow_install_receive(cap_escrow_t *escrow,
 	if(ret == 0) {
 		cap_escrow_pending_begin_locked(escrow, cleanup);
 		if(escrow->move_transfer.state == RESOURCE_ACCOUNT_TRANSFER_PREPARED) {
-			resource_account_transfer_commit_deferred(&escrow->move_transfer);
+			quota_account_transfer_commit_deferred(&escrow->move_transfer);
 			escrow->pending.ticket = escrow->move_transfer;
 			memset(&escrow->move_transfer, 0, sizeof(escrow->move_transfer));
 		}
@@ -1897,7 +1897,7 @@ int cap_escrow_install_receive(cap_escrow_t *escrow,
 		escrow->pending.drop_reservation_pin = true;
 		if(escrow->move_source_account) {
 			escrow->pending.source_account = escrow->move_source_account;
-			escrow->pending.source_category = escrow->move_resource_category;
+			escrow->pending.source_category = escrow->move_quota_category;
 			escrow->pending.source_count = escrow->move_count;
 			escrow->pending.release_source = true;
 			escrow->move_source_account = NULL;
@@ -1938,7 +1938,7 @@ void cap_escrow_discard(cap_escrow_t *escrow,
 		escrow->pending.release_authorities = true;
 		if(escrow->move_source_account) {
 			escrow->pending.source_account = escrow->move_source_account;
-			escrow->pending.source_category = escrow->move_resource_category;
+			escrow->pending.source_category = escrow->move_quota_category;
 			escrow->pending.source_count = escrow->move_count;
 			escrow->pending.debit_source = true;
 			escrow->pending.release_source = true;

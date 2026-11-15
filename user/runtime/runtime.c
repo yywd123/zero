@@ -98,7 +98,7 @@ static int spawn_process_create(void *opaque, uint64_t audit_cookie,
 	zero_experimental_construction_process_create_descriptor_t descriptor = {
 		.size = sizeof(descriptor),
 		.version = ZERO_EXPERIMENTAL_CONSTRUCTION_ABI_EPOCH,
-		.resource_domain = context->resource_domain,
+		.quota_domain = context->quota_domain,
 		.rights = context->process_rights,
 		.capability_flags = context->process_capability_flags,
 		.process_policy_flags = context->process_policy_flags,

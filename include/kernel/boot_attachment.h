@@ -13,7 +13,7 @@
 typedef struct boot_attachment_base {
 	uint64_t process_self;
 	uint64_t thread_self;
-	uint64_t root_resource_domain;
+	uint64_t root_quota_domain;
 	uint64_t boot_timestamp_ns;
 	uint64_t boot_generation;
 	uint64_t page_size;

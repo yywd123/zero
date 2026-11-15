@@ -116,4 +116,4 @@ claim 就是出示 resource grant。于是"0x60 归谁"是 authority 问题，"0
 - `doc/roadmap/device-publication.md`：PUBLISH 记录与 `class_identity` 的定位
 - `src/kernel/device/claim_profile_backend.c`：现状矛盾所在
 - `src/kernel/device/discovery_capability.c:154`：扫描视图连 `PROPOSE` 一起派发
-- `include/kernel/resource_domain.h`：现有 domain 只有配额，不含硬件范围
+- `include/kernel/quota_domain.h`：现有 domain 只有配额，不含硬件范围

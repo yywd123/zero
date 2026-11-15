@@ -137,13 +137,13 @@ int waitset_core_remove(waitset_core_t *core, uint64_t registration_id,
 	return -ENOENT;
 }
 
-int waitset_core_wait_begin(waitset_core_t *core, resource_account_t *account,
+int waitset_core_wait_begin(waitset_core_t *core, quota_account_t *account,
 		waitset_core_wait_t **out_wait) {
 	return waitset_core_wait_begin_owned(core, account, NULL, NULL, out_wait);
 }
 
 int waitset_core_wait_begin_owned(waitset_core_t *core,
-		resource_account_t *account, void *owner,
+		quota_account_t *account, void *owner,
 		waitset_core_owner_release_t owner_release,
 		waitset_core_wait_t **out_wait) {
 	int ret = waitset_core_wait_prepare_owned(core, account, owner,
@@ -153,7 +153,7 @@ int waitset_core_wait_begin_owned(waitset_core_t *core,
 }
 
 int waitset_core_wait_prepare_owned(waitset_core_t *core,
-		resource_account_t *account, void *owner,
+		quota_account_t *account, void *owner,
 		waitset_core_owner_release_t owner_release,
 		waitset_core_wait_t **out_wait) {
 	if(out_wait) *out_wait = NULL;

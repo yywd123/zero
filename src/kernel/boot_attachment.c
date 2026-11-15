@@ -12,7 +12,7 @@ static size_t align8(size_t value) {
 
 static bool base_valid(const boot_attachment_base_t *base) {
 	if(!base || !base->process_self || !base->thread_self
-			|| !base->root_resource_domain || !base->page_size
+			|| !base->root_quota_domain || !base->page_size
 			|| (base->page_size & (base->page_size - 1))
 			|| base->user_vaddr_min >= base->user_vaddr_max
 			|| !base->audit_cookie)
@@ -101,7 +101,7 @@ int boot_attachment_build(const boot_attachment_base_t *base,
 	base_payload->header.size = (uint16_t)sizeof(*base_payload);
 	base_payload->process_self = base->process_self;
 	base_payload->thread_self = base->thread_self;
-	base_payload->root_resource_domain = base->root_resource_domain;
+	base_payload->root_quota_domain = base->root_quota_domain;
 	base_payload->boot_timestamp_ns = base->boot_timestamp_ns;
 	base_payload->boot_generation = base->boot_generation;
 	base_payload->page_size = base->page_size;

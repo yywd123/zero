@@ -1167,10 +1167,10 @@ waiter、deadline、futex注册与子域。它不适用于物理地址区间（�
 
 #### Canonical owner
 
-逻辑量的**唯一记账owner**是`resource_account`：它拥有不可变的per-category quota、可变的usage与reservation状态。任何模块要表达
+逻辑量的**唯一记账owner**是`quota_account`：它拥有不可变的per-category quota、可变的usage与reservation状态。任何模块要表达
 "消耗了一个X"必须经它，不得自建计数器或维护第二份账本。
 
-**授权owner**是`resource_domain`：它把账本绑定到可派生、可衰减、可撤销的capability对象上。配额不足是**拒绝创建的依据**，
+**授权owner**是`quota_domain`：它把账本绑定到可派生、可衰减、可撤销的capability对象上。配额不足是**拒绝创建的依据**，
 不是事后追认的记录。domain的identity与kobject的generation/incarnation绑定并有独立审计标识，配额决策必须可归因到具体domain，
 不得只记在进程或全局计数器上。
 

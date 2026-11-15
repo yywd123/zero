@@ -105,7 +105,7 @@ void layout_main(const void *b,
     storage[0] = 0x42;
     if (storage[0] != 0x42) finish(7);
 #ifdef ZERO_ROOT_TAIL_LAUNCH
-    tail_launch(facts.root_resource_domain, bundle + tail_offset, actual - tail_offset);
+    tail_launch(facts.root_quota_domain, bundle + tail_offset, actual - tail_offset);
 #endif
 #ifdef ZERO_ROOT_LAYOUT_BAD_EXPECTATION
     /* 反向证人只改变 guest 断言；不改变 Kernel/terminal 或合法输入结构。 */

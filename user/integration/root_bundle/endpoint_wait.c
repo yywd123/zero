@@ -37,7 +37,7 @@ void endpoint_wait_main(const void *b,
         .queue_depth = 1, .maximum_inline_bytes = 8, .maximum_queued_inline_bytes = 8,
         .rights = ZERO_EXPERIMENTAL_ENDPOINT_RIGHT_SEND
             | ZERO_EXPERIMENTAL_ENDPOINT_RIGHT_RECEIVE | CAP_RIGHT_CLOSE,
-        .resource_domain = facts.root_resource_domain,
+        .quota_domain = facts.root_quota_domain,
     };
     long endpoint = invoke(ZERO_EXPERIMENTAL_ENDPOINT_SYSCALL_CREATE, (unsigned long)&create, 0);
     if (endpoint < 0) finish(110);

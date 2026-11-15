@@ -1,13 +1,13 @@
 #include <pthread.h>
 #include <stdlib.h>
 
-#include <kernel/resource_domain.h>
+#include <kernel/quota_domain.h>
 #include <kernel/waitset_private.h>
 
 #include "test.h"
 
 typedef struct private_test_account {
-	resource_account_t account;
+	quota_account_t account;
 	size_t releases;
 } private_test_account_t;
 
@@ -46,7 +46,7 @@ static void test_unlock(void) {
 	if(pthread_mutex_unlock(&endpoint_lock) != 0) abort();
 }
 
-static void account_release(resource_account_t *base) {
+static void account_release(quota_account_t *base) {
 	private_test_account_t *account = container_of(base,
 		private_test_account_t, account);
 	account->releases++;
@@ -54,17 +54,17 @@ static void account_release(resource_account_t *base) {
 
 static bool account_init(private_test_account_t *account,
 		uint64_t waiter_quota) {
-	uint64_t quotas[RESOURCE_CATEGORY_COUNT];
-	for(size_t i = 0; i < RESOURCE_CATEGORY_COUNT; i++) quotas[i] = UINT64_MAX;
-	quotas[RESOURCE_WAITERS] = waiter_quota;
+	uint64_t quotas[QUOTA_CATEGORY_COUNT];
+	for(size_t i = 0; i < QUOTA_CATEGORY_COUNT; i++) quotas[i] = UINT64_MAX;
+	quotas[QUOTA_WAITERS] = waiter_quota;
 	*account = (private_test_account_t){0};
-	return resource_account_init(&account->account, quotas,
-		RESOURCE_CATEGORY_COUNT, account_release) == 0;
+	return quota_account_init(&account->account, quotas,
+		QUOTA_CATEGORY_COUNT, account_release) == 0;
 }
 
-static uint64_t waiter_usage(resource_account_t *account) {
+static uint64_t waiter_usage(quota_account_t *account) {
 	uint64_t usage = UINT64_MAX;
-	if(resource_account_read(account, RESOURCE_WAITERS, &usage, NULL) != 0)
+	if(quota_account_read(account, QUOTA_WAITERS, &usage, NULL) != 0)
 		abort();
 	return usage;
 }
@@ -90,9 +90,9 @@ static void drain_operations(void) {
 		wait_operation_reap(64);
 }
 
-static bool create_endpoint(resource_account_t *account, endpoint_t **out) {
-	return endpoint_create(account, RESOURCE_ENDPOINT_FIXED_BYTES,
-		RESOURCE_QUEUED_MESSAGE_BYTES, &(endpoint_limits_t) {
+static bool create_endpoint(quota_account_t *account, endpoint_t **out) {
+	return endpoint_create(account, QUOTA_ENDPOINT_FIXED_BYTES,
+		QUOTA_QUEUED_MESSAGE_BYTES, &(endpoint_limits_t) {
 			.queue_depth = 2,
 			.maximum_inline_bytes = 8,
 			.maximum_attachments = 1,
@@ -123,7 +123,7 @@ static bool test_endpoint_reuse_and_shape(void) {
 		waitset_core_wait_t *wait = NULL;
 		TEST_CHECK(waitset_private_wait_begin(waitset, &wait) == 0 && wait);
 		TEST_CHECK(endpoint_send(endpoint, &account.account,
-			RESOURCE_QUEUED_MESSAGE_BYTES, &(endpoint_message_header_t){0},
+			QUOTA_QUEUED_MESSAGE_BYTES, &(endpoint_message_header_t){0},
 			"x", 1) == 0);
 		drain_operations();
 		waitset_core_record_t record;
@@ -142,7 +142,7 @@ static bool test_endpoint_reuse_and_shape(void) {
 	TEST_CHECK(waiter_usage(&account.account) == 0);
 	waitset_private_put(waitset);
 	endpoint_put(endpoint);
-	resource_account_release(&account.account);
+	quota_account_release(&account.account);
 	TEST_CHECK(account.releases == 1);
 	return true;
 }
@@ -182,7 +182,7 @@ static bool test_heterogeneous_and_owner_fallback(void) {
 	TEST_CHECK(waiter_usage(&account.account) == 0);
 	endpoint_put(endpoint);
 	kobject_put(&process.process.object);
-	resource_account_release(&account.account);
+	quota_account_release(&account.account);
 	TEST_CHECK(process.releases == 1 && account.releases == 1);
 	return true;
 }
@@ -208,7 +208,7 @@ static bool test_allocation_and_quota_rollback(void) {
 	TEST_CHECK(waitset_private_remove(waitset, 1) == 0);
 	waitset_private_put(waitset);
 	endpoint_put(endpoint);
-	resource_account_release(&account.account);
+	quota_account_release(&account.account);
 	TEST_CHECK(account.releases == 1);
 	return true;
 }
@@ -255,7 +255,7 @@ static bool test_authority_revoke(void) {
 	waitset_private_put(waitset);
 	capability_table_destroy(&table);
 	endpoint_put(endpoint);
-	resource_account_release(&account.account);
+	quota_account_release(&account.account);
 	TEST_CHECK(account.releases == 1);
 	return true;
 }

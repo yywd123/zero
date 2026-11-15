@@ -1,6 +1,6 @@
 #pragma once
 
-#include <kernel/resource_account.h>
+#include <kernel/quota_account.h>
 #include <kernel/wait_operation.h>
 #include <utils/lock.h>
 
@@ -66,14 +66,14 @@ int waitset_core_add(waitset_core_t *core,
 int waitset_core_remove(waitset_core_t *core, uint64_t registration_id,
 	waitset_core_registration_t **out_registration);
 
-int waitset_core_wait_begin(waitset_core_t *core, resource_account_t *account,
+int waitset_core_wait_begin(waitset_core_t *core, quota_account_t *account,
 	waitset_core_wait_t **out_wait);
 int waitset_core_wait_begin_owned(waitset_core_t *core,
-	resource_account_t *account, void *owner,
+	quota_account_t *account, void *owner,
 	waitset_core_owner_release_t owner_release,
 	waitset_core_wait_t **out_wait);
 int waitset_core_wait_prepare_owned(waitset_core_t *core,
-	resource_account_t *account, void *owner,
+	quota_account_t *account, void *owner,
 	waitset_core_owner_release_t owner_release,
 	waitset_core_wait_t **out_wait);
 int waitset_core_wait_arm(waitset_core_wait_t *wait);

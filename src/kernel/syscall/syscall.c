@@ -17,7 +17,7 @@
 #include <kernel/panic.h>
 #include <kernel/process.h>
 #include <kernel/process_wait.h>
-#include <kernel/resource_domain.h>
+#include <kernel/quota_domain.h>
 #include <kernel/sched.h>
 #include <kernel/syscall_descriptor.h>
 #include <kernel/user_copy.h>
@@ -494,7 +494,7 @@ static struct intr_regs_frame *syscall_handler(
 				frame->regs.rsi, frame->regs.rdx);
 			break;
 		case ZERO_EXPERIMENTAL_CONSTRUCTION_SYSCALL_RESOURCE_DOMAIN_CREATE:
-			frame->regs.rax = resource_domain_capability_create_syscall(process,
+			frame->regs.rax = quota_domain_capability_create_syscall(process,
 				frame->regs.rdi);
 			break;
 		case ZERO_EXPERIMENTAL_CONSTRUCTION_SYSCALL_PROCESS_CREATE:

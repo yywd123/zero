@@ -3,7 +3,7 @@
 #include <kernel/clocksource.h>
 #include <kernel/deadline.h>
 #include <kernel/endpoint.h>
-#include <kernel/resource_domain.h>
+#include <kernel/quota_domain.h>
 #include <kernel/sched.h>
 #include <kernel/syscall_descriptor.h>
 #include <kernel/user_copy.h>
@@ -65,7 +65,7 @@ static void waitset_context_release(void *opaque) {
 	waitset_execution_context_t *context = opaque;
 	if(context->deadline_charged) {
 		wait_operation_t *operation = waitset_core_wait_operation(context->wait);
-		if(resource_account_debit(operation->account, RESOURCE_DEADLINES, 1) != 0)
+		if(quota_account_debit(operation->account, QUOTA_DEADLINES, 1) != 0)
 			panic("waitset: deadline charge mismatch");
 	}
 	if(context->token) wait_token_object_put(context->token);
@@ -138,8 +138,8 @@ int64_t waitset_capability_create_syscall(process_t *process,
 			|| (descriptor.rights & ~ZERO_EXPERIMENTAL_WAIT_WAITSET_RIGHT_MASK)
 			|| (descriptor.capability_flags & ~CAP_ENTRY_REVOCABLE))
 		return -EINVAL;
-	resource_domain_t *domain = NULL;
-	ret = resource_domain_lookup(process, descriptor.resource_domain,
+	quota_domain_t *domain = NULL;
+	ret = quota_domain_lookup(process, descriptor.quota_domain,
 		ZERO_EXPERIMENTAL_CONSTRUCTION_RESOURCE_DOMAIN_RIGHT_CREATE_WAITSET,
 		&domain);
 	waitset_private_t *waitset = NULL;
@@ -274,8 +274,8 @@ static int waitset_execute(process_t *process, cap_handle_t handle,
 		goto abandon_association;
 	}
 	if(descriptor->deadline_ns != UINT64_MAX) {
-		ret = resource_account_charge(operation->account,
-			RESOURCE_DEADLINES, 1);
+		ret = quota_account_charge(operation->account,
+			QUOTA_DEADLINES, 1);
 		if(ret != 0) goto abandon_association;
 		context->deadline_charged = true;
 		context->deadline_generation = 1;

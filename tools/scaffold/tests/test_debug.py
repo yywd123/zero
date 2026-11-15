@@ -195,7 +195,7 @@ class DebugRunSpecTests(unittest.TestCase):
 
     def test_cross_process_thread_control_has_public_consumer(self) -> None:
         fixture = (common.REPO_ROOT / "user/integration/root_bundle/thread_lifecycle.c").read_text()
-        self.assertIn("cross_process_thread_control(facts.root_resource_domain);", fixture)
+        self.assertIn("cross_process_thread_control(facts.root_quota_domain);", fixture)
         self.assertIn(".process = child_process", fixture)
         self.assertIn(".initial_argument1 = CHILD_STACK", fixture)
         self.assertIn("ZERO_EXPERIMENTAL_WAIT_SYSCALL_PROCESS_WAIT", fixture)
@@ -239,7 +239,7 @@ class DebugRunSpecTests(unittest.TestCase):
         self.assertIn("return status;", smoke)
         supervisor = source.split("static int64_t run_supervisor_reclaim", 1)[1].split("static int64_t test_thread_control_reclaim", 1)[0]
         self.assertIn("bool dead_valid = process_state_load(process) == PROCESS_DEAD", supervisor)
-        self.assertIn("!process->address_space.pgd && !process->resource_account", supervisor)
+        self.assertIn("!process->address_space.pgd && !process->quota_account", supervisor)
         self.assertIn("status == 0 && dead_valid", supervisor)
 
     def test_supervisor_reclaim_is_owned_by_common_consumer(self) -> None:
@@ -250,7 +250,7 @@ class DebugRunSpecTests(unittest.TestCase):
         self.assertIn("integration_test_platform_wait_process_death(process)", observer)
         for assertion in ("PROCESS_DEAD", "ADDRESS_SPACE_DEAD", "process->thread_count",
                           "process->address_space.active_refs", "!process->address_space.pgd",
-                          "!process->resource_account", "list_empty(&process->address_space.mappings)"):
+                          "!process->quota_account", "list_empty(&process->address_space.mappings)"):
             self.assertIn(assertion, observer)
         self.assertLess(observer.index("bool dead_valid"), observer.index("kobject_put(&process->object)"))
         for name in ("thread_control", "debug_write", "ownership"):
@@ -291,7 +291,7 @@ class DebugRunSpecTests(unittest.TestCase):
         self.assertIn("bool dead_valid", consumer)
         for value in ("PROCESS_DEAD", "ADDRESS_SPACE_DEAD", "process->thread_count",
                       "process->address_space.active_refs", "!process->address_space.pgd",
-                      "!process->resource_account", "list_empty(&process->address_space.mappings)",
+                      "!process->quota_account", "list_empty(&process->address_space.mappings)",
                       "thread_resume(thread, token_a) != -ESTALE", "thread_resume(thread, token_b)"):
             self.assertIn(value, consumer)
         self.assertLess(consumer.index("bool dead_valid"), consumer.index("kobject_put(&process->object)"))

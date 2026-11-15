@@ -314,7 +314,7 @@ typedef struct memory_mapping {
 	uintptr_t vaddr;
 	size_t parent_offset;
 	size_t page_count;
-	resource_account_t *resource_account;
+	quota_account_t *quota_account;
 	bool page_charge_held;
 	uint32_t protections;
 	list_node_t object_node;
@@ -673,8 +673,8 @@ int memory_object_map_range_fixed(address_space_t *address_space,
 		memory_mapping_retain, memory_mapping_release,
 		memory_mapping_unmap_common);
 	process_t *process = address_space->owner;
-	ret = resource_account_charge(process->resource_account,
-		RESOURCE_COMMITTED_PAGES, page_count);
+	ret = quota_account_charge(process->quota_account,
+		QUOTA_COMMITTED_PAGES, page_count);
 	if(ret != 0) {
 		kfree(mapping);
 		address_space_release_active(address_space);
@@ -685,8 +685,8 @@ int memory_object_map_range_fixed(address_space_t *address_space,
 	process_state_t state = process_state_load(process);
 	if(state != PROCESS_INERT && state != PROCESS_ACTIVE) {
 		ranked_spinlock_release(&process->state_lock, state_irq_flags);
-		resource_account_debit(process->resource_account,
-			RESOURCE_COMMITTED_PAGES, page_count);
+		quota_account_debit(process->quota_account,
+			QUOTA_COMMITTED_PAGES, page_count);
 		kfree(mapping);
 		address_space_release_active(address_space);
 		memory_object_end_operation(object);
@@ -701,8 +701,8 @@ int memory_object_map_range_fixed(address_space_t *address_space,
 		ranked_spinlock_release(&address_space->page_table_lock, page_table_irq_flags);
 		ranked_spinlock_release(&object->lock, object_irq_flags);
 		ranked_spinlock_release(&process->state_lock, state_irq_flags);
-		resource_account_debit(process->resource_account,
-			RESOURCE_COMMITTED_PAGES, page_count);
+		quota_account_debit(process->quota_account,
+			QUOTA_COMMITTED_PAGES, page_count);
 		kfree(mapping);
 		address_space_release_active(address_space);
 		memory_object_end_operation(object);
@@ -755,8 +755,8 @@ map_fail:
 			ranked_spinlock_release(&object->lock, object_irq_flags);
 			ranked_spinlock_release(&process->state_lock, state_irq_flags);
 			kfree(mapping);
-			resource_account_debit(process->resource_account,
-				RESOURCE_COMMITTED_PAGES, page_count);
+			quota_account_debit(process->quota_account,
+				QUOTA_COMMITTED_PAGES, page_count);
 			for(size_t j = 0; j < page - first_page; j++)
 				paging_flush_tlb(address_space->pgd, vaddr + j * MEM_4K);
 			paging_reclaim_batch_release(&reclaim);
@@ -772,7 +772,7 @@ map_fail:
 	mapping->vaddr = vaddr;
 	mapping->parent_offset = parent_offset;
 	mapping->page_count = page_count;
-	mapping->resource_account = process->resource_account;
+	mapping->quota_account = process->quota_account;
 	mapping->page_charge_held = true;
 	mapping->protections = protections;
 	if(!kobject_try_get(&object->object))
@@ -987,8 +987,8 @@ static int memory_object_unmap_in_mode(memory_object_t *object,
 	}
 	paging_reclaim_batch_release(&reclaim);
 	if(mapping->page_charge_held
-			&& resource_account_debit(mapping->resource_account,
-				RESOURCE_COMMITTED_PAGES, nr_pages) != 0)
+			&& quota_account_debit(mapping->quota_account,
+				QUOTA_COMMITTED_PAGES, nr_pages) != 0)
 		panic("memory_object: committed page charge underflow");
 	if(reserve_operation) address_space_allow_user_return(address_space);
 	if(reserve_operation) address_space_release_active(address_space);

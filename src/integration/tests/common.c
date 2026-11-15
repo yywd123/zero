@@ -25,7 +25,7 @@ static int64_t run_supervisor_reclaim(const void *payload, size_t payload_length
 		&& address_space_state_load(&process->address_space) == ADDRESS_SPACE_DEAD
 		&& atomic_load(&process->thread_count, ATOMIC_ACQUIRE) == 0
 		&& atomic_load(&process->address_space.active_refs, ATOMIC_ACQUIRE) == 0
-		&& !process->address_space.pgd && !process->resource_account
+		&& !process->address_space.pgd && !process->quota_account
 		&& list_empty(&process->address_space.mappings);
 	printk("test: smoke supervisor dead=%u status=%ld\n", dead_valid, status);
 	if(status == 0 && dead_valid)
@@ -77,7 +77,7 @@ static int64_t test_supervisor_child_fault_reclaim(void) {
 		&& address_space_state_load(&process->address_space) == ADDRESS_SPACE_DEAD
 		&& atomic_load(&process->thread_count, ATOMIC_ACQUIRE) == 0
 		&& atomic_load(&process->address_space.active_refs, ATOMIC_ACQUIRE) == 0
-		&& !process->address_space.pgd && !process->resource_account
+		&& !process->address_space.pgd && !process->quota_account
 		&& list_empty(&process->address_space.mappings);
 	/* child的UD2经WAIT交给Ring 3 supervisor；121是其异常child分类，不是Kernel错误码。 */
 	bool exit_valid = status == 121 && dead_valid
@@ -111,7 +111,7 @@ static int64_t test_syscall_frame_reclaim(void) {
 		&& address_space_state_load(&process->address_space) == ADDRESS_SPACE_DEAD
 		&& atomic_load(&process->thread_count, ATOMIC_ACQUIRE) == 0
 		&& atomic_load(&process->address_space.active_refs, ATOMIC_ACQUIRE) == 0
-		&& !process->address_space.pgd && !process->resource_account
+		&& !process->address_space.pgd && !process->quota_account
 		&& list_empty(&process->address_space.mappings);
 	printk("test: syscall-frame frame=%u dead=%u status=%ld\n",
 		frame_valid, dead_valid, status);
@@ -141,7 +141,7 @@ static int64_t run_instruction_fault_reclaim(const void *image,
 		&& address_space_state_load(&process->address_space) == ADDRESS_SPACE_DEAD
 		&& atomic_load(&process->thread_count, ATOMIC_ACQUIRE) == 0
 		&& atomic_load(&process->address_space.active_refs, ATOMIC_ACQUIRE) == 0
-		&& !process->address_space.pgd && !process->resource_account
+		&& !process->address_space.pgd && !process->quota_account
 		&& list_empty(&process->address_space.mappings);
 	printk("test: instruction-fault vector=%u fault=%u dead=%u rip=%lx\n",
 		vector, fault_valid, dead_valid, process->exit_record.fault_instruction_pointer);

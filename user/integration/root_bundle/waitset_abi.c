@@ -31,7 +31,7 @@ void waitset_abi_main(const void *b,
         .size = sizeof(endpoint), .version = ZERO_EXPERIMENTAL_ENDPOINT_ABI_EPOCH,
         .queue_depth = 1, .maximum_inline_bytes = 1, .maximum_queued_inline_bytes = 1,
         .rights = ZERO_EXPERIMENTAL_ENDPOINT_RIGHT_SEND | ZERO_EXPERIMENTAL_ENDPOINT_RIGHT_RECEIVE | CAP_RIGHT_CLOSE,
-        .resource_domain = facts.root_resource_domain,
+        .quota_domain = facts.root_quota_domain,
     };
     long source = invoke(ZERO_EXPERIMENTAL_ENDPOINT_SYSCALL_CREATE, (unsigned long)&endpoint, 0);
     if (source < 0) finish(97);
@@ -47,7 +47,7 @@ void waitset_abi_main(const void *b,
     if (invoke(ZERO_EXPERIMENTAL_ENDPOINT_SYSCALL_SEND, source, (unsigned long)&send) != 0) finish(97);
     zero_experimental_construction_process_create_descriptor_t process = {
         .size = sizeof(process), .version = ZERO_EXPERIMENTAL_CONSTRUCTION_ABI_EPOCH,
-        .resource_domain = facts.root_resource_domain,
+        .quota_domain = facts.root_quota_domain,
         .rights = ZERO_EXPERIMENTAL_CONSTRUCTION_PROCESS_RIGHT_WAIT
             | ZERO_EXPERIMENTAL_CONSTRUCTION_PROCESS_RIGHT_TERMINATE | CAP_RIGHT_CLOSE,
         .abi_identity = ZERO_EXPERIMENTAL_CONSTRUCTION_ABI_IDENTITY_ZERO_NATIVE,
@@ -63,7 +63,7 @@ void waitset_abi_main(const void *b,
         .size = sizeof(create), .version = ZERO_EXPERIMENTAL_WAIT_ABI_EPOCH, .capacity = 2,
         .rights = ZERO_EXPERIMENTAL_WAIT_WAITSET_RIGHT_CONTROL
             | ZERO_EXPERIMENTAL_WAIT_WAITSET_RIGHT_WAIT | CAP_RIGHT_CLOSE,
-        .resource_domain = facts.root_resource_domain,
+        .quota_domain = facts.root_quota_domain,
     };
     long waitset = invoke(ZERO_EXPERIMENTAL_WAIT_SYSCALL_WAITSET_CREATE, (unsigned long)&create, 0);
     if (waitset < 0) finish(106);

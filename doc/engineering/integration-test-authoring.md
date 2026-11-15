@@ -279,7 +279,7 @@ constructor每取得一项资源立即记录ownership flag；destructor必须接
 fixture应通过该模块的production accounting API保存并分别比较：
 
 ```c
-fixture->waiter_baseline = module_resource_usage(account, RESOURCE_WAITERS);
+fixture->waiter_baseline = module_resource_usage(account, QUOTA_WAITERS);
 fixture->cap_baseline = module_resource_usage(account, RESOURCE_CAPABILITIES);
 fixture->quota_baseline = module_resource_usage(account, RESOURCE_QUOTA);
 ```

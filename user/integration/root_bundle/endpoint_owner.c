@@ -67,7 +67,7 @@ void endpoint_owner_main(const void *b, unsigned long size) {
         finish(96);
     zero_experimental_construction_process_create_descriptor_t process = {
         .size = sizeof(process), .version = ZERO_EXPERIMENTAL_CONSTRUCTION_ABI_EPOCH,
-        .resource_domain = facts.root_resource_domain,
+        .quota_domain = facts.root_quota_domain,
         .rights =
 #ifdef ZERO_ENDPOINT_OWNER_LAST_THREAD
             ZERO_EXPERIMENTAL_CONSTRUCTION_PROCESS_RIGHT_CREATE_THREAD
@@ -113,7 +113,7 @@ void endpoint_owner_main(const void *b, unsigned long size) {
         .queue_depth = 1, .maximum_inline_bytes = 8, .maximum_queued_inline_bytes = 8,
         .rights = ZERO_EXPERIMENTAL_ENDPOINT_RIGHT_RECEIVE
             | ZERO_EXPERIMENTAL_ENDPOINT_RIGHT_INSPECT | CAP_RIGHT_CLOSE,
-        .resource_domain = facts.root_resource_domain, .lifetime_owner_process = owner,
+        .quota_domain = facts.root_quota_domain, .lifetime_owner_process = owner,
     };
     long endpoint = invoke(ZERO_EXPERIMENTAL_ENDPOINT_SYSCALL_CREATE, (unsigned long)&create, 0);
     if (endpoint < 0) finish(128);

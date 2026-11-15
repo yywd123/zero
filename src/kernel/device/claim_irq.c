@@ -351,7 +351,7 @@ static void claim_irq_operation_release(wait_operation_t *operation) {
 	claim_irq_wait_operation_t *wait = container_of(operation,
 		claim_irq_wait_operation_t, operation);
 	if(wait->deadline_charged
-			&& resource_account_debit(operation->account, RESOURCE_DEADLINES, 1) != 0)
+			&& quota_account_debit(operation->account, QUOTA_DEADLINES, 1) != 0)
 		panic("device claim IRQ wait: deadline charge mismatch");
 	if(wait->token) wait_token_object_put(wait->token);
 	capability_authority_ref_release(&wait->authority);
@@ -360,7 +360,7 @@ static void claim_irq_operation_release(wait_operation_t *operation) {
 
 #ifdef ZERO_HOST_TEST
 int device_claim_irq_test_attach_wait_operation(
-		device_claim_irq_resource_object_t *resource, resource_account_t *account,
+		device_claim_irq_resource_object_t *resource, quota_account_t *account,
 		wait_operation_t **out_operation) {
 	if(!resource || !account || !out_operation) return -EINVAL;
 	*out_operation = NULL;
@@ -416,7 +416,7 @@ static int claim_irq_wait_once(process_t *process, cap_handle_t handle,
 		device_claim_irq_resource_object_t *resource, uint64_t deadline_ns,
 		wait_token_object_t *token) {
 	wait_operation_t *base = NULL;
-	int ret = wait_operation_create(process->resource_account,
+	int ret = wait_operation_create(process->quota_account,
 		sizeof(claim_irq_wait_operation_t), claim_irq_operation_release, &base);
 	if(ret != 0) return ret;
 	claim_irq_wait_operation_t *wait = container_of(base,
@@ -430,8 +430,8 @@ static int claim_irq_wait_once(process_t *process, cap_handle_t handle,
 	if(token && !kobject_try_get(&token->object)) { ret = -EOBJCLOSED; goto fail; }
 	wait->token = token;
 	if(deadline_ns != UINT64_MAX) {
-		ret = resource_account_charge(process->resource_account,
-			RESOURCE_DEADLINES, 1);
+		ret = quota_account_charge(process->quota_account,
+			QUOTA_DEADLINES, 1);
 		if(ret != 0) goto fail;
 		wait->deadline_charged = true;
 	}

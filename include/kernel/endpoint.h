@@ -10,7 +10,7 @@
 #include <kernel/kobject.h>
 #include <kernel/capability.h>
 #include <kernel/call_completion.h>
-#include <kernel/resource_account.h>
+#include <kernel/quota_account.h>
 #include <kernel/wait.h>
 #include <utils/list.h>
 
@@ -145,23 +145,23 @@ typedef struct endpoint_call_receive_transaction {
  * Fixed storage remains charged until physical endpoint release. Queued
  * message storage is charged once to both owner and sender policy accounts.
  */
-int endpoint_create(resource_account_t *owner_account,
+int endpoint_create(quota_account_t *owner_account,
 	size_t fixed_storage_category, size_t queued_message_category,
 	const endpoint_limits_t *limits, endpoint_t **out_endpoint);
 
-int endpoint_send(endpoint_t *endpoint, resource_account_t *sender_account,
+int endpoint_send(endpoint_t *endpoint, quota_account_t *sender_account,
 	size_t sender_message_category, const endpoint_message_header_t *header,
 	const void *payload, uint32_t payload_length);
 
 /* transaction must be PREPARED; success transfers it into message escrow. */
 int endpoint_send_prepared(endpoint_t *endpoint,
-	resource_account_t *sender_account, size_t sender_message_category,
+	quota_account_t *sender_account, size_t sender_message_category,
 	const endpoint_message_header_t *header, const void *payload,
 	uint32_t payload_length, cap_escrow_t **escrow);
 
 /* The queue retains its own completion reference on success. */
 int endpoint_call_submit_prepared(endpoint_t *endpoint,
-	resource_account_t *sender_account, size_t sender_message_category,
+	quota_account_t *sender_account, size_t sender_message_category,
 	const endpoint_message_header_t *header, const void *payload,
 	uint32_t payload_length, call_completion_t *completion,
 	capability_publication_transaction_t *completion_publication);

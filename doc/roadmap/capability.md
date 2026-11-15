@@ -409,7 +409,7 @@ Fitting receive任意错误返回保持descriptor不变。更大、可重复读�
 结果使用immutable result/completion object，不扩大普通用户buffer事务承诺。精确内部契约见
 `doc/implementation/user-output-transaction.md`。
 
-MOVE authority跨resource account时，现有`resource_account_transfer()`不能直接留在publish后的commit路径。
+MOVE authority跨resource account时，现有`quota_account_transfer()`不能直接留在publish后的commit路径。
 Capability receive必须在precommit前准备有界transfer ticket：只reserve target-exclusive hierarchy delta，
 不临时双计共享ancestor；abort释放reservation，commit消费ticket并执行不可失败source-exclusive debit。COPY
 继续使用target slot charge。Ticket ownership、account references和depth必须由capability transaction持有。

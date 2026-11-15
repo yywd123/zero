@@ -80,7 +80,7 @@ static void run(const zero_experimental_construction_bootstrap_facts_t *facts, u
         .queue_depth = 1, .maximum_inline_bytes = 8, .maximum_queued_inline_bytes = 8,
         .rights = ZERO_EXPERIMENTAL_ENDPOINT_RIGHT_SEND | ZERO_EXPERIMENTAL_ENDPOINT_RIGHT_RECEIVE
             | ZERO_EXPERIMENTAL_ENDPOINT_RIGHT_INSPECT | ZERO_EXPERIMENTAL_ENDPOINT_RIGHT_SHUTDOWN | CAP_RIGHT_CLOSE,
-        .resource_domain = facts->root_resource_domain,
+        .quota_domain = facts->root_quota_domain,
     };
     long endpoint = invoke(ZERO_EXPERIMENTAL_ENDPOINT_SYSCALL_CREATE, (unsigned long)&create, 0);
     if (endpoint < 0) finish(120);

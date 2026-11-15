@@ -12,7 +12,7 @@ static boot_attachment_base_t sample_base(void) {
 	return (boot_attachment_base_t) {
 		.process_self = 0x11,
 		.thread_self = 0x22,
-		.root_resource_domain = 0x33,
+		.root_quota_domain = 0x33,
 		.boot_timestamp_ns = 0x44,
 		.boot_generation = 1,
 		.page_size = 4096,
@@ -49,7 +49,7 @@ bool bootstrap_attachment_test(void) {
 		&facts) == 0);
 	TEST_CHECK(facts.process_self == base.process_self
 		&& facts.thread_self == base.thread_self
-		&& facts.root_resource_domain == base.root_resource_domain
+		&& facts.root_quota_domain == base.root_quota_domain
 		&& facts.bundle_address == base.bundle_address
 		&& facts.audit_cookie == base.audit_cookie);
 

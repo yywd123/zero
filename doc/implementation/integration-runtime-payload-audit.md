@@ -97,7 +97,7 @@ ownership和DEBUG_WRITE用各自嵌入guest。共有机制不等于三者都依�
 
 - launcher将已有supervisor `process_t` creator引用交付给`common.c:20`的`run_supervisor_reclaim`，不额外get。
   consumer在`:23–29`观察该supervisor的`PROCESS_DEAD`、`ADDRESS_SPACE_DEAD`、
-  thread_count/active_refs归零、pgd/resource_account为空及mapping list为空；不是逐个检查它启动的child终态。
+  thread_count/active_refs归零、pgd/quota_account为空及mapping list为空；不是逐个检查它启动的child终态。
 - `common.c:36`释放持有的supervisor检查引用后，`:48/57/66`分别以case开始时的buddy页数作有界drain目标。
   它是净页数观察，不单证每个child的terminal record、全部quota/ref来源或hardware effect。
 - launcher创建root→supervisor→child三个domain，child cap额度32，supervisor额度额外包含其默认cap表；
@@ -144,7 +144,7 @@ DEAD→DYING负证均对应case/-22，页目标+1各自为case/-12，无外层�
 
 既有`thread.remote_stop`现在以双suspend token执行真实production scheduler方法，消费第一token后仍SUSPENDED，重复消费为ESTALE，
 最后resume后终止唯一线程。在原process creator引用仍持有时，核与supervisor consumer相同的DEAD、address-space teardown、
-thread/active refs、pgd/resource_account和mapping list；最后put后再以原case buddy基线有界drain。
+thread/active refs、pgd/quota_account和mapping list；最后put后再以原case buddy基线有界drain。
 
 `output/remote-stop-private-reclaim/evidence.json`核GCC Debug/TCG/SMP2正常和还原49项、页92/92；DEAD→DYING为`remote_stop/-22`，
 页目标+1为`remote_stop/-12`，两坏例39项后fail-fast，无外层超时。SMP1总体39项加10跳过、页71/71，remote_stop自身跳过，不作该case的

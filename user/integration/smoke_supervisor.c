@@ -55,7 +55,7 @@ static int smoke_spawn(void *opaque,
 		return -SYSCALL_EINVAL;
 
 	context->spawn_context = (zero_spawn_context_t) {
-		.resource_domain = context->child_domain,
+		.quota_domain = context->child_domain,
 		.process_rights
 			= ZERO_EXPERIMENTAL_CONSTRUCTION_PROCESS_RIGHT_CREATE_THREAD
 			| ZERO_EXPERIMENTAL_CONSTRUCTION_PROCESS_RIGHT_MAP_MEMORY

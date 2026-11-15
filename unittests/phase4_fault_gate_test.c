@@ -1,7 +1,7 @@
 #include <stdlib.h>
 #include <string.h>
 
-#include <kernel/resource_domain.h>
+#include <kernel/quota_domain.h>
 #include <service/experimental/registry.h>
 
 #include "test.h"
@@ -34,9 +34,9 @@ static void *fault_domain_allocate(size_t size) {
 	return malloc(size);
 }
 
-static uint64_t usage(resource_account_t *account, size_t category) {
+static uint64_t usage(quota_account_t *account, size_t category) {
 	uint64_t value = UINT64_MAX;
-	if(resource_account_read(account, category, &value, NULL) != 0) abort();
+	if(quota_account_read(account, category, &value, NULL) != 0) abort();
 	return value;
 }
 
@@ -50,33 +50,33 @@ static registry_key_t fault_key(unsigned index) {
 }
 
 static bool resource_faults(void) {
-	resource_domain_set_test_backend(&(resource_domain_test_backend_t) {
+	quota_domain_set_test_backend(&(quota_domain_test_backend_t) {
 		.allocate = fault_domain_allocate,
 		.free = free,
 	});
-	resource_domain_t *root = NULL;
-	TEST_CHECK(resource_domain_create_root(&root) == 0);
-	uint64_t quotas[RESOURCE_CATEGORY_COUNT];
-	for(size_t i = 0; i < RESOURCE_CATEGORY_COUNT; i++) quotas[i] = 4;
-	uint64_t baseline = usage(&root->account, RESOURCE_CHILD_DOMAINS);
+	quota_domain_t *root = NULL;
+	TEST_CHECK(quota_domain_create_root(&root) == 0);
+	uint64_t quotas[QUOTA_CATEGORY_COUNT];
+	for(size_t i = 0; i < QUOTA_CATEGORY_COUNT; i++) quotas[i] = 4;
+	uint64_t baseline = usage(&root->account, QUOTA_CHILD_DOMAINS);
 	fail_domain_allocation = true;
-	resource_domain_t *child = NULL;
-	TEST_CHECK(resource_domain_create_child(root, quotas, 0, &child) == -ENOMEM);
-	TEST_CHECK(child == NULL && usage(&root->account, RESOURCE_CHILD_DOMAINS)
+	quota_domain_t *child = NULL;
+	TEST_CHECK(quota_domain_create_child(root, quotas, 0, &child) == -ENOMEM);
+	TEST_CHECK(child == NULL && usage(&root->account, QUOTA_CHILD_DOMAINS)
 		== baseline);
-	root->account.quotas[RESOURCE_CHILD_DOMAINS] = 1;
-	quotas[RESOURCE_CHILD_DOMAINS] = 1;
-	TEST_CHECK(resource_domain_create_child(root, quotas, 0, &child) == 0);
-	baseline = usage(&root->account, RESOURCE_CHILD_DOMAINS);
-	resource_domain_t *rejected = NULL;
-	TEST_CHECK(resource_domain_create_child(root, quotas, 0, &rejected)
+	root->account.quotas[QUOTA_CHILD_DOMAINS] = 1;
+	quotas[QUOTA_CHILD_DOMAINS] = 1;
+	TEST_CHECK(quota_domain_create_child(root, quotas, 0, &child) == 0);
+	baseline = usage(&root->account, QUOTA_CHILD_DOMAINS);
+	quota_domain_t *rejected = NULL;
+	TEST_CHECK(quota_domain_create_child(root, quotas, 0, &rejected)
 		== -EDQUOT);
-	TEST_CHECK(rejected == NULL && usage(&root->account, RESOURCE_CHILD_DOMAINS)
+	TEST_CHECK(rejected == NULL && usage(&root->account, QUOTA_CHILD_DOMAINS)
 		== baseline);
 	hook_hits |= HOST_RESOURCE_CHILD_QUOTA;
 	kobject_put(&child->object);
 	kobject_put(&root->object);
-	resource_domain_set_test_backend(NULL);
+	quota_domain_set_test_backend(NULL);
 	return true;
 }
 

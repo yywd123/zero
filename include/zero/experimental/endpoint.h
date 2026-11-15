@@ -65,7 +65,7 @@ typedef struct zero_experimental_endpoint_create_descriptor {
 	uint64_t rights;
 	uint32_t capability_flags;
 	uint32_t reserved2;
-	uint64_t resource_domain;
+	uint64_t quota_domain;
 	uint64_t lifetime_owner_process;
 } zero_experimental_endpoint_create_descriptor_t;
 
@@ -164,7 +164,7 @@ static_assert(offsetof(zero_experimental_endpoint_create_descriptor_t,
 static_assert(offsetof(zero_experimental_endpoint_create_descriptor_t,
 	rights) == 48);
 static_assert(offsetof(zero_experimental_endpoint_create_descriptor_t,
-	resource_domain) == 64);
+	quota_domain) == 64);
 static_assert(sizeof(zero_experimental_endpoint_send_descriptor_t)
 	== ZERO_EXPERIMENTAL_ENDPOINT_SEND_DESCRIPTOR_SIZE);
 static_assert(offsetof(zero_experimental_endpoint_send_descriptor_t,

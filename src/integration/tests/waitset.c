@@ -6,7 +6,7 @@
 #include <kernel/deferred_cleanup.h>
 #include <kernel/endpoint.h>
 #include <kernel/process.h>
-#include <kernel/resource_domain.h>
+#include <kernel/quota_domain.h>
 #include <kernel/sched.h>
 #include <kernel/wait_token_capability.h>
 #include <kernel/wait_operation.h>
@@ -20,10 +20,10 @@ incbin_extern(ring3_waitset_block);
 #define TEST_REAPER_BUDGET 8
 #define TEST_WAITSET_TIMEOUT TIME_1S
 
-static uint64_t test_resource_usage(resource_account_t *account,
+static uint64_t test_resource_usage(quota_account_t *account,
 		size_t category) {
 	uint64_t usage = UINT64_MAX;
-	if(resource_account_read(account, category, &usage, NULL) != 0)
+	if(quota_account_read(account, category, &usage, NULL) != 0)
 		panic("test: resource usage read failed category=%zu", category);
 	return usage;
 }
@@ -48,7 +48,7 @@ static void test_waitset_wait_until_blocked(thread_t *thread,
 }
 
 static void test_waitset_drain(size_t wait_operation_baseline,
-		resource_account_t *account, uint64_t waiter_baseline,
+		quota_account_t *account, uint64_t waiter_baseline,
 		endpoint_t *endpoint) {
 	uint64_t deadline = clocksource_ns() + TEST_WAITSET_TIMEOUT;
 	while(clocksource_ns() < deadline) {
@@ -56,7 +56,7 @@ static void test_waitset_drain(size_t wait_operation_baseline,
 		if(endpoint_inspect(endpoint, &inspect) != 0)
 			panic("test: waitset cleanup endpoint inspect failed");
 		if(wait_operation_pending() == wait_operation_baseline
-				&& test_resource_usage(account, RESOURCE_WAITERS) == waiter_baseline
+				&& test_resource_usage(account, QUOTA_WAITERS) == waiter_baseline
 				&& inspect.receive_waiter_count == 0
 				&& inspect.send_waiter_count == 0)
 			return;
@@ -79,11 +79,11 @@ static int64_t test_waitset_blocked_case(test_waitset_block_action_t action) {
 	process_t *caller = NULL;
 	thread_t *thread = integration_test_platform_create_guest_process(
 		&__ring3_waitset_block, incbin_sizeof(ring3_waitset_block), &caller);
-	resource_account_t *account = caller->resource_account;
-	uint64_t waiter_baseline = test_resource_usage(account, RESOURCE_WAITERS);
+	quota_account_t *account = caller->quota_account;
+	uint64_t waiter_baseline = test_resource_usage(account, QUOTA_WAITERS);
 	endpoint_t *endpoint = NULL;
-	if(endpoint_create(account, RESOURCE_ENDPOINT_FIXED_BYTES,
-			RESOURCE_QUEUED_MESSAGE_BYTES, &(endpoint_limits_t) {
+	if(endpoint_create(account, QUOTA_ENDPOINT_FIXED_BYTES,
+			QUOTA_QUEUED_MESSAGE_BYTES, &(endpoint_limits_t) {
 				.queue_depth = 1,
 				.maximum_inline_bytes = 1,
 				.maximum_queued_inline_bytes = 1,
@@ -142,7 +142,7 @@ static int64_t test_waitset_blocked_case(test_waitset_block_action_t action) {
 		if(endpoint_inspect(endpoint, &inspect) != 0
 				|| inspect.receive_waiter_count != 1)
 			panic("test: source close detached waitset registration");
-		if(endpoint_send(endpoint, account, RESOURCE_QUEUED_MESSAGE_BYTES,
+		if(endpoint_send(endpoint, account, QUOTA_QUEUED_MESSAGE_BYTES,
 				&(endpoint_message_header_t){0}, "x", 1) != 0)
 			panic("test: source close waitset wake failed");
 	} else if(thread_terminate(thread) != 0) {
@@ -179,7 +179,7 @@ static int64_t test_waitset_blocked_case(test_waitset_block_action_t action) {
 	waitset_private_put(waitset);
 	test_waitset_drain(wait_operation_baseline, account, waiter_baseline, endpoint);
 	endpoint_inspect_t inspect;
-	uint64_t waiter_usage = test_resource_usage(account, RESOURCE_WAITERS);
+	uint64_t waiter_usage = test_resource_usage(account, QUOTA_WAITERS);
 	size_t wait_operations = wait_operation_pending();
 	if(endpoint_inspect(endpoint, &inspect) != 0
 			|| inspect.receive_waiter_count != 0
@@ -221,11 +221,11 @@ static int64_t test_waitset_endpoint_process_sources(void) {
 	process_t *target = NULL;
 	if(process_create(&target) != 0)
 		panic("test: waitset process create failed");
-	resource_account_t *account = target->resource_account;
-	uint64_t waiter_baseline = test_resource_usage(account, RESOURCE_WAITERS);
+	quota_account_t *account = target->quota_account;
+	uint64_t waiter_baseline = test_resource_usage(account, QUOTA_WAITERS);
 	endpoint_t *endpoint = NULL;
-	if(endpoint_create(account, RESOURCE_ENDPOINT_FIXED_BYTES,
-			RESOURCE_QUEUED_MESSAGE_BYTES, &(endpoint_limits_t) {
+	if(endpoint_create(account, QUOTA_ENDPOINT_FIXED_BYTES,
+			QUOTA_QUEUED_MESSAGE_BYTES, &(endpoint_limits_t) {
 				.queue_depth = 2,
 				.maximum_inline_bytes = 8,
 				.maximum_queued_inline_bytes = 16,
@@ -241,7 +241,7 @@ static int64_t test_waitset_endpoint_process_sources(void) {
 	waitset_core_wait_t *wait = NULL;
 	if(waitset_private_wait_begin(waitset, &wait) != 0)
 		panic("test: waitset endpoint wait begin failed");
-	if(endpoint_send(endpoint, account, RESOURCE_QUEUED_MESSAGE_BYTES,
+	if(endpoint_send(endpoint, account, QUOTA_QUEUED_MESSAGE_BYTES,
 			&(endpoint_message_header_t){0}, "x", 1) != 0)
 		panic("test: waitset endpoint signal failed");
 	for(uint32_t pass = 0; pass < 64 && wait_operation_pending(); pass++)
@@ -282,7 +282,7 @@ static int64_t test_waitset_endpoint_process_sources(void) {
 	kobject_put(&target->object);
 	kernel_reap_deferred(CAP_TABLE_DEFAULT_QUOTA);
 	if(wait_operation_pending() != 0
-			|| test_resource_usage(account, RESOURCE_WAITERS) != waiter_baseline)
+			|| test_resource_usage(account, QUOTA_WAITERS) != waiter_baseline)
 		panic("test: waitset deferred/quota baseline failed");
 	printk("test: phase6 waitset Endpoint+Process sources verified\n");
 	return buddy_allocated_pages() == page_baseline ? 0 : -ENOMEM;
@@ -294,8 +294,8 @@ static int64_t test_waitset_userspace_timeout(void) {
 	thread_t *thread = integration_test_platform_create_guest_process(
 		&__ring3_waitset_timeout, incbin_sizeof(ring3_waitset_timeout), &caller);
 	endpoint_t *endpoint = NULL;
-	if(endpoint_create(caller->resource_account, RESOURCE_ENDPOINT_FIXED_BYTES,
-			RESOURCE_QUEUED_MESSAGE_BYTES, &(endpoint_limits_t) {
+	if(endpoint_create(caller->quota_account, QUOTA_ENDPOINT_FIXED_BYTES,
+			QUOTA_QUEUED_MESSAGE_BYTES, &(endpoint_limits_t) {
 				.queue_depth = 1,
 				.maximum_inline_bytes = 1,
 				.maximum_queued_inline_bytes = 1,

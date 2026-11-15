@@ -22,8 +22,8 @@
 #include <kernel/capability.h>
 #include <kernel/kobject.h>
 #include <kernel/lifetime_anchor.h>
-#include <kernel/resource_account.h>
-#include <kernel/resource_domain.h>
+#include <kernel/quota_account.h>
+#include <kernel/quota_domain.h>
 #include <kernel/syscall.h>
 #include <kernel/wait.h>
 #include <utils/list.h>
@@ -67,12 +67,12 @@ typedef struct process_exit_info {
 	uint64_t fault_instruction_pointer;
 } process_exit_info_t;
 
-#define PROCESS_RESOURCE_ENDPOINT_FIXED RESOURCE_ENDPOINT_FIXED_BYTES
-#define PROCESS_RESOURCE_QUEUED_MESSAGE RESOURCE_QUEUED_MESSAGE_BYTES
-#define PROCESS_RESOURCE_WAITER RESOURCE_WAITERS
-#define PROCESS_RESOURCE_DEADLINE RESOURCE_DEADLINES
-#define PROCESS_RESOURCE_FUTEX_REGISTRATION RESOURCE_FUTEX_REGISTRATIONS
-#define PROCESS_RESOURCE_CATEGORY_COUNT RESOURCE_CATEGORY_COUNT
+#define PROCESS_RESOURCE_ENDPOINT_FIXED QUOTA_ENDPOINT_FIXED_BYTES
+#define PROCESS_RESOURCE_QUEUED_MESSAGE QUOTA_QUEUED_MESSAGE_BYTES
+#define PROCESS_RESOURCE_WAITER QUOTA_WAITERS
+#define PROCESS_RESOURCE_DEADLINE QUOTA_DEADLINES
+#define PROCESS_RESOURCE_FUTEX_REGISTRATION QUOTA_FUTEX_REGISTRATIONS
+#define PROCESS_QUOTA_CATEGORY_COUNT QUOTA_CATEGORY_COUNT
 
 struct process {
 	kobject_t object;              /* process capability 与 thread ownership */
@@ -91,7 +91,7 @@ struct process {
 	lifetime_anchor_t lifetime_anchor;
 	struct process_construction_token *construction_token;
 	capability_table_t capabilities; /* 本 process 独立的 capability namespace */
-	resource_account_t *resource_account;
+	quota_account_t *quota_account;
 	uint64_t audit_cookie;
 	/* Set only while an unpublished kernel bootstrap process is constructed. */
 	bool bootstrap_debug_write_authorized;
@@ -128,13 +128,13 @@ static inline void process_state_store(process_t *process,
  * 返回: 0 成功,-EINVAL 参数无效,-ENOMEM 内存不足
  */
 int process_create(process_t **out_process);
-int process_create_in_domain(resource_domain_t *domain, uint64_t audit_cookie,
+int process_create_in_domain(quota_domain_t *domain, uint64_t audit_cookie,
 	process_t **out_process);
 #if defined(QEMU_INTEGRATION_TEST) || defined(ZERO_HOST_TEST)
 bool process_integration_smoke_child_debug_authorized(
 	const process_t *creator, uint64_t audit_cookie);
 #endif
-int process_create_production_bootstrap(resource_domain_t *domain,
+int process_create_production_bootstrap(quota_domain_t *domain,
 	uint64_t audit_cookie, process_t **out_process);
 
 /*

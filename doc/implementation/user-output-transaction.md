@@ -109,8 +109,8 @@ syscall成功前解释output。Kernel不承诺用户bytes与kernel state对所�
 - precommit publish后不再存在可恢复错误路径。
 - authority和dequeue可见时，完整output已经写入prepared backing。
 
-Endpoint MOVE attachment现使用有界`resource_account_transfer_ticket_t`，不在receive state commit中调用仍可失败的
-`resource_account_transfer()`：
+Endpoint MOVE attachment现使用有界`quota_account_transfer_ticket_t`，不在receive state commit中调用仍可失败的
+`quota_account_transfer()`：
 
 ```text
 prepare ticket before commit exclusion
@@ -129,7 +129,7 @@ commit after output publication
     cannot fail
 ```
 
-Ticket最大层级继续受`RESOURCE_ACCOUNT_MAX_DEPTH`限制，并持有必要account references。COPY attachment仍在slot
+Ticket最大层级继续受`QUOTA_ACCOUNT_MAX_DEPTH`限制，并持有必要account references。COPY attachment仍在slot
 reservation阶段完成普通target charge；MOVE使用ticket，不能在publish后调用现有fallible transfer API。
 
 禁止以下顺序：
@@ -273,7 +273,7 @@ Host必须确定性覆盖：
 - Device scan capability commit失败保持descriptor/cursor不变；成功路径在view authority可见前完成output。
 - Endpoint output prepare失败、target quota失败和prepare后commit失败均保持descriptor/FIFO不变。
 - Endpoint MOVE transfer ticket覆盖source不足、target quota、共享祖先、abort和commit；publish后不得调用
-  fallible `resource_account_transfer()`。
+  fallible `quota_account_transfer()`。
 - Endpoint成功时全部attachment handles可lookup，FIFO只dequeue一次。
 - Call output prepare、server binding prepare和capability final validation各失败点均保持descriptor/request不变。
 - Call binding在`PREPARED`期间server death后可在publish前失败并由其他server重试；`COMMITTING`期间death只

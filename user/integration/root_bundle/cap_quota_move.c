@@ -107,9 +107,9 @@ void cap_quota_move_main(const void *b,
     zero_experimental_construction_bootstrap_facts_t facts;
     if (zero_experimental_construction_bootstrap_open(b, size, &facts) != 0)
         finish(96);
-    zero_experimental_construction_resource_domain_create_descriptor_t quota = {
+    zero_experimental_construction_quota_domain_create_descriptor_t quota = {
         .size = sizeof(quota), .version = ZERO_EXPERIMENTAL_CONSTRUCTION_ABI_EPOCH,
-        .parent_domain = facts.root_resource_domain,
+        .parent_domain = facts.root_quota_domain,
         .child_domain_quota = 1, .process_quota = 2, .thread_quota = 2, .cap_entry_quota = 8,
         .committed_page_quota = 32, .endpoint_fixed_byte_quota = 1, .queued_message_byte_quota = 1,
         .waiter_quota = 1, .deadline_quota = 1, .futex_registration_quota = 1,
@@ -121,7 +121,7 @@ void cap_quota_move_main(const void *b,
     if (domain < 0) finish(170);
     zero_experimental_construction_process_create_descriptor_t create = {
         .size = sizeof(create), .version = ZERO_EXPERIMENTAL_CONSTRUCTION_ABI_EPOCH,
-        .resource_domain = domain,
+        .quota_domain = domain,
         .rights = ZERO_EXPERIMENTAL_CONSTRUCTION_PROCESS_RIGHT_INSTALL_CAPABILITY
             | ZERO_EXPERIMENTAL_CONSTRUCTION_PROCESS_RIGHT_CREATE_THREAD
             | ZERO_EXPERIMENTAL_CONSTRUCTION_PROCESS_RIGHT_MAP_MEMORY

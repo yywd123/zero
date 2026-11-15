@@ -244,7 +244,7 @@
 - **已闭合：`resource`/`time` 的架构层归属已由 KARCH-013/014 补齐**。
   原登记指出 `kernel-architecture.md` 的 11 个领域没有覆盖"逻辑配额/记账"或"时钟与 deadline"，
   是架构空缺而非实现偏差（因此不进 DEV 表）。现已补第 12/13 节并转 CONFIRMED：
-  KARCH-013（资源配额与授权边界，owner 为 `resource_account` 记账与 `resource_domain` 授权，
+  KARCH-013（资源配额与授权边界，owner 为 `quota_account` 记账与 `quota_domain` 授权，
   含层级守恒、子域只收紧、净零迁移不被祖先否决、用量不回绕四条硬不变量）、
   KARCH-014（时间基 owner 为 `clocksource`，任何模块不得直接读硬件计数器或自建时间线；
   当前单源、无升级驱动，per-CPU 与运行时校准属接口换代而非新增源）。

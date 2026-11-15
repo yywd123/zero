@@ -34,7 +34,7 @@ static int64_t test_fault_dead_reclaim(void) {
 		&& atomic_load(&process->address_space.active_refs, ATOMIC_ACQUIRE) == 0
 		&& !process->address_space.pgd
 		&& list_empty(&process->address_space.mappings)
-		&& !process->resource_account;
+		&& !process->quota_account;
 	if(!fault_valid || !dead_valid)
 		printk("test: fault-dead postcondition fault=%u dead=%u state=%u as=%u "
 			"threads=%u refs=%u pgd=%p\n", fault_valid, dead_valid,

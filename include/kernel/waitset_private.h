@@ -6,7 +6,7 @@
 
 typedef struct waitset_private waitset_private_t;
 
-int waitset_private_create(resource_account_t *account, uint32_t capacity,
+int waitset_private_create(quota_account_t *account, uint32_t capacity,
 	waitset_private_t **out_waitset);
 bool waitset_private_try_get(waitset_private_t *waitset);
 void waitset_private_put(waitset_private_t *waitset);

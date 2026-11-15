@@ -854,7 +854,7 @@ static void claim_state_operation_release(wait_operation_t *operation) {
 	claim_state_wait_operation_t *wait = container_of(operation,
 		claim_state_wait_operation_t, operation);
 	if(wait->deadline_charged
-			&& resource_account_debit(operation->account, RESOURCE_DEADLINES, 1) != 0)
+			&& quota_account_debit(operation->account, QUOTA_DEADLINES, 1) != 0)
 		panic("device claim state wait: deadline charge mismatch");
 	if(wait->token) wait_token_object_put(wait->token);
 	capability_authority_ref_release(&wait->authority);
@@ -880,7 +880,7 @@ static int claim_state_wait_once(process_t *process, cap_handle_t handle,
 		uint64_t observed_sequence, uint64_t deadline_ns,
 		wait_token_object_t *token, wait_operation_t **object_slot) {
 	wait_operation_t *base = NULL;
-	int ret = wait_operation_create(process->resource_account,
+	int ret = wait_operation_create(process->quota_account,
 		sizeof(claim_state_wait_operation_t), claim_state_operation_release, &base);
 	if(ret != 0) return ret;
 	claim_state_wait_operation_t *wait = container_of(base,
@@ -898,8 +898,8 @@ static int claim_state_wait_once(process_t *process, cap_handle_t handle,
 	wait->token = token;
 	wait->observed_sequence = observed_sequence;
 	if(deadline_ns != UINT64_MAX) {
-		ret = resource_account_charge(process->resource_account,
-			RESOURCE_DEADLINES, 1);
+		ret = quota_account_charge(process->quota_account,
+			QUOTA_DEADLINES, 1);
 		if(ret != 0) goto fail;
 		wait->deadline_charged = true;
 	}
