@@ -152,6 +152,17 @@ resource grant 的 `length` 是**物理范围长度**（BAR 或窗口的原始�
 `MAP` 的长度 ≤ resource grant 长度且页对齐。把两者分开，避免用"映射字节数"当授权上限。
 同理：PIO `length` 是端口个数，IRQ `length` 是 1（将来 MSI 按向量数）。
 
+### 根 grant 的交付方式（下一步实现时的形状）
+
+沿用现有"构造期装 cap、bootstrap facts 交句柄"的模式：production root 构造时创建三个根
+grant 并装进它的 cap 表，句柄随 `zero_experimental_construction_bootstrap_facts_t` 一起交出
+（与 `root_quota_domain` 同一类事实）。理由：root 是普通 ring 3 进程，句柄必须走 cap 表，
+而 facts 是它唯一能在启动前拿到句柄的通道。
+
+代价与注意点：facts 结构追加字段会改变它的字节数，`ones` 侧所有读 facts 的 probe 必须同批
+迁移（`tests/process_probe`、`device_claim_probe`、`ps2_probe` 等），并按 `doc/abi/lifecycle.md`
+判断是否需要 epoch 递增——仓库内消费者同批迁移，倾向不递增。
+
 ## 现状（2026-11-15）
 
 - 规则引擎已落地：`include/kernel/resource_grant.h` + `src/kernel/resource/resource_grant.c`，
