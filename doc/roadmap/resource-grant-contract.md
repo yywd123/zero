@@ -5,6 +5,30 @@
 方向 owner 是 `kernel-resource-arbitration.md`。本文定 resource grant 的记录、派生与撤销语义。
 **本文件不含实现**；实现顺序见文末。
 
+## IRQ 迁到 grant 的落法（A2 的形状，未实现）
+
+现状的运行时状态挂在 `device_claim_irq_resource_object_t` 上：`gsi/vector/registered/state/
+delivery_sequence/delivery_identity/delivery_timestamp_ns/outstanding/wait_operation`，
+每一步再验 claim 的 owner_identity。
+
+读代码后的结论：**WAIT 的挂接点不需要重新设计。** 等待走的是通用机制
+`wait_operation_create` + `wait_operation_participant_attach(..., 源端 detach 回调)`，
+它只要求有一个"源对象"能记住 `wait_operation`。claim 的 IRQ resource 只是恰好充当这个宿主。
+
+因此 A2 是三小步，每步都能独立验证：
+
+```text
+A2-a  resource_grant_irq.c：按 grant slot 维护上面那张状态表（一把 per-slot irq 锁），
+      提供 arm/mask/deliver/ack 的纯状态迁移，host 覆盖所有迁移与非法迁移
+A2-b  把等待挂到 slot 上：等待操作持有 (slot, generation)，participant 的 detach 回调改成
+      release_grant_irq_wait；投递时按 slot 唤醒。host 覆盖"撤销中有等待者"的情形
+A2-c  接线五个 syscall（ARM/WAIT/DELIVERY_READ/ACK/MASK）到 A2-a/b，句柄从 claim 资源换成 grant；
+      撤销后置条件：OUTSTANDING 时撤根 → 先 mask 并清 outstanding，否则 -EBUSY
+```
+
+判据与证据：ps2_probe 迁完后仍能拿到 press+release（thread-exit），
+并且"撤销时有等待者"必须能观察到终止而不是静默丢唤醒。
+
 ## 一句话
 
 资源授权用 cap 表达：持有父 resource grant 的一方可以派生子范围，内核只验"子集、未占用、形状良构、
