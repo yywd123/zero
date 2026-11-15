@@ -49,6 +49,7 @@ bool supervisor_runtime_test(void);
 bool device_discovery_test(void);
 bool pio_lease_test(void);
 bool resource_grant_test(void);
+bool resource_grant_irq_test(void);
 bool lifetime_anchor_test(void);
 bool external_vector_test(void);
 bool address_space_mapping_test(void);
@@ -138,6 +139,7 @@ int main(int argc, char **argv) {
 		{"phase4 fault gate", phase4_fault_gate_test},
 		{"pio lease", pio_lease_test},
 		{"resource grant", resource_grant_test},
+		{"resource grant irq", resource_grant_irq_test},
 		{"experimental device discovery", device_discovery_test},
 	};
 
