@@ -1,0 +1,191 @@
+#include <kernel/resource_grant.h>
+
+#include <zero/errno.h>
+
+#include <zero/experimental/resource_grant.h>
+
+static resource_grant_t grants[RESOURCE_GRANT_CAPACITY];
+static uint64_t generation_counter;
+
+static uint64_t kind_rights_mask(uint16_t kind) {
+	switch(kind) {
+	case ZERO_EXPERIMENTAL_RESOURCE_GRANT_KIND_PIO:
+		return ZERO_EXPERIMENTAL_RESOURCE_GRANT_PIO_RIGHT_MASK;
+	case ZERO_EXPERIMENTAL_RESOURCE_GRANT_KIND_MMIO:
+		return ZERO_EXPERIMENTAL_RESOURCE_GRANT_MMIO_RIGHT_MASK;
+	case ZERO_EXPERIMENTAL_RESOURCE_GRANT_KIND_IRQ:
+		return ZERO_EXPERIMENTAL_RESOURCE_GRANT_IRQ_RIGHT_MASK;
+	default:
+		return 0;
+	}
+}
+
+static bool rights_valid(uint16_t kind, uint64_t rights) {
+	uint64_t allowed = kind_rights_mask(kind)
+		| ZERO_EXPERIMENTAL_RESOURCE_GRANT_RIGHT_DERIVE
+		| ZERO_EXPERIMENTAL_RESOURCE_GRANT_RIGHT_CLOSE;
+	return rights != 0 && (rights & ~allowed) == 0;
+}
+
+/*
+ * 形状规则。根 grant 描述的是**空间**（例如整段 GSI 编号空间），派生出来的是
+ * **具体资源**；两者的形状要求不同，混成一条规则会让 IRQ 根无法建立。
+ */
+static bool shape_valid(uint16_t kind, uint64_t base, uint64_t length,
+		bool is_root) {
+	if(length == 0) return false;
+	if(base > UINT64_MAX - length) return false;
+	switch(kind) {
+	case ZERO_EXPERIMENTAL_RESOURCE_GRANT_KIND_PIO:
+		return base + length <= 0x10000ULL;
+	case ZERO_EXPERIMENTAL_RESOURCE_GRANT_KIND_IRQ:
+		if(is_root) return base == 0 && length <= RESOURCE_GRANT_ISA_IRQ_LIMIT;
+		/* 一条 GSI 一项；ISA 号必须落在内核承认的范围里。 */
+		return length == 1 && base < RESOURCE_GRANT_ISA_IRQ_LIMIT;
+	case ZERO_EXPERIMENTAL_RESOURCE_GRANT_KIND_MMIO:
+		return base % RESOURCE_GRANT_MMIO_PAGE_SIZE == 0
+			&& length % RESOURCE_GRANT_MMIO_PAGE_SIZE == 0;
+	default:
+		return false;
+	}
+}
+
+static bool overlaps(uint64_t a_base, uint64_t a_length, uint64_t b_base,
+		uint64_t b_length) {
+	return a_base < b_base + b_length && b_base < a_base + a_length;
+}
+
+static int slot_alloc(uint16_t kind, uint64_t base, uint64_t length,
+		uint64_t rights, uint16_t parent, uint32_t *out_index) {
+	for(uint32_t i = 0; i < RESOURCE_GRANT_CAPACITY; i++) {
+		if(grants[i].state == RESOURCE_GRANT_STATE_ACTIVE) continue;
+		grants[i] = (resource_grant_t) {
+			.state = RESOURCE_GRANT_STATE_ACTIVE,
+			.kind = kind,
+			.parent = parent,
+			.base = base,
+			.length = length,
+			.rights = rights,
+			.generation = ++generation_counter,
+		};
+		*out_index = i;
+		return 0;
+	}
+	return -ENOSPC;
+}
+
+void resource_grant_table_reset(void) {
+	for(uint32_t i = 0; i < RESOURCE_GRANT_CAPACITY; i++)
+		grants[i] = (resource_grant_t) {0};
+	generation_counter = 0;
+}
+
+int resource_grant_root_create(uint16_t kind, uint64_t base, uint64_t length,
+		uint64_t rights, uint32_t *out_index) {
+	if(!out_index || !rights_valid(kind, rights)
+			|| !shape_valid(kind, base, length, true))
+		return -EINVAL;
+	/* 根之间也不能重叠：三种空间各自只有一个根。 */
+	for(uint32_t i = 0; i < RESOURCE_GRANT_CAPACITY; i++) {
+		if(grants[i].state != RESOURCE_GRANT_STATE_ACTIVE) continue;
+		if(grants[i].parent != RESOURCE_GRANT_NO_PARENT) continue;
+		if(grants[i].kind == kind
+				&& overlaps(base, length, grants[i].base, grants[i].length))
+			return -EEXIST;
+	}
+	return slot_alloc(kind, base, length, rights, RESOURCE_GRANT_NO_PARENT,
+		out_index);
+}
+
+int resource_grant_derive(uint32_t parent, uint64_t base, uint64_t length,
+		uint64_t rights, uint32_t *out_index) {
+	if(!out_index || parent >= RESOURCE_GRANT_CAPACITY)
+		return -EINVAL;
+	resource_grant_t *p = &grants[parent];
+	if(p->state != RESOURCE_GRANT_STATE_ACTIVE) return -EKEYREVOKED;
+	if(!(p->rights & ZERO_EXPERIMENTAL_RESOURCE_GRANT_RIGHT_DERIVE))
+		return -EPERM;
+	if(!rights_valid(p->kind, rights))
+		return -EINVAL;
+	/* 1. 子集：先于形状判断，因为"越出父范围"是更准确的诊断。 */
+	if(base < p->base || base - p->base > p->length
+			|| length > p->length - (base - p->base))
+		return -ERANGE;
+	/* 2. 权利衰减 */
+	if((rights & p->rights) != rights) return -EPERM;
+	if(!shape_valid(p->kind, base, length, false))
+		return -EINVAL;
+	/* 3. 同一父下活跃子不得重叠 */
+	for(uint32_t i = 0; i < RESOURCE_GRANT_CAPACITY; i++) {
+		if(grants[i].state != RESOURCE_GRANT_STATE_ACTIVE) continue;
+		if(grants[i].parent != parent) continue;
+		if(overlaps(base, length, grants[i].base, grants[i].length))
+			return -EBUSY;
+	}
+	return slot_alloc(p->kind, base, length, rights, (uint16_t)parent,
+		out_index);
+}
+
+int resource_grant_lease(uint32_t index) {
+	if(index >= RESOURCE_GRANT_CAPACITY) return -EINVAL;
+	resource_grant_t *g = &grants[index];
+	if(g->state != RESOURCE_GRANT_STATE_ACTIVE) return -EKEYREVOKED;
+	if(g->leases == UINT32_MAX) return -EOVERFLOW;
+	g->leases++;
+	return 0;
+}
+
+int resource_grant_unlease(uint32_t index) {
+	if(index >= RESOURCE_GRANT_CAPACITY) return -EINVAL;
+	resource_grant_t *g = &grants[index];
+	if(g->state == RESOURCE_GRANT_STATE_FREE) return -EINVAL;
+	if(g->leases == 0) return -EINVAL;
+	g->leases--;
+	return 0;
+}
+
+static int release_tree(uint32_t index) {
+	resource_grant_t *g = &grants[index];
+	if(g->state != RESOURCE_GRANT_STATE_ACTIVE) return 0;
+	if(g->leases != 0) return -EBUSY;
+	/* 先撤后代，再撤自己：后置条件必须由深到浅都成立。 */
+	for(uint32_t i = 0; i < RESOURCE_GRANT_CAPACITY; i++) {
+		if(grants[i].state != RESOURCE_GRANT_STATE_ACTIVE) continue;
+		if(grants[i].parent != index) continue;
+		int ret = release_tree(i);
+		if(ret != 0) return ret;
+	}
+	g->state = RESOURCE_GRANT_STATE_RELEASED;
+	g->generation = ++generation_counter;
+	return 0;
+}
+
+int resource_grant_release(uint32_t index) {
+	if(index >= RESOURCE_GRANT_CAPACITY) return -EINVAL;
+	if(grants[index].state == RESOURCE_GRANT_STATE_FREE) return -EINVAL;
+	return release_tree(index);
+}
+
+int resource_grant_describe(uint32_t index, uint16_t *kind, uint64_t *base,
+		uint64_t *length, uint64_t *rights, uint64_t *parent_identity,
+		uint64_t *generation) {
+	if(index >= RESOURCE_GRANT_CAPACITY) return -EINVAL;
+	resource_grant_t *g = &grants[index];
+	if(g->state == RESOURCE_GRANT_STATE_FREE) return -EINVAL;
+	if(kind) *kind = g->kind;
+	if(base) *base = g->base;
+	if(length) *length = g->length;
+	if(rights) *rights = g->rights;
+	if(parent_identity)
+		*parent_identity = g->parent == RESOURCE_GRANT_NO_PARENT ? 0
+			: g->parent + 1;
+	if(generation) *generation = g->generation;
+	return 0;
+}
+
+int resource_grant_test_inject_lease(uint32_t index) {
+	if(index >= RESOURCE_GRANT_CAPACITY) return -EINVAL;
+	if(grants[index].state != RESOURCE_GRANT_STATE_ACTIVE) return -EINVAL;
+	grants[index].leases++;
+	return 0;
+}

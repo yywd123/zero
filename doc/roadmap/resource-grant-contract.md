@@ -152,6 +152,15 @@ resource grant 的 `length` 是**物理范围长度**（BAR 或窗口的原始�
 `MAP` 的长度 ≤ resource grant 长度且页对齐。把两者分开，避免用"映射字节数"当授权上限。
 同理：PIO `length` 是端口个数，IRQ `length` 是 1（将来 MSI 按向量数）。
 
+## 现状（2026-11-15）
+
+- 规则引擎已落地：`include/kernel/resource_grant.h` + `src/kernel/resource/resource_grant.c`，
+  host 覆盖子集/衰减/同父不重叠/形状/级联撤销/占用阻断撤销，并用"抽掉级联"的变异确认测试会红。
+- 还缺 capability 包装、boot 交接、三个 syscall 的实现与 kernel 路由；
+  也就是说 `0x7f000120..122` 目前只有记录与号段，没有入口。
+- 根 grant 的形状已按"根描述空间、派生描述资源"区分：IRQ 根可以是整段 GSI 空间，
+  派生出来的每一项必须是单条 GSI。
+
 ## 不做
 
 - 不做"按设备类别校验资源形状"（那是被本文取代的旧机制）。
