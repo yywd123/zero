@@ -16,6 +16,7 @@
 #include <kernel/log.h>
 #include <kernel/panic.h>
 #include <kernel/process.h>
+#include <kernel/resource_grant_object.h>
 #include <kernel/process_wait.h>
 #include <kernel/quota_domain.h>
 #include <kernel/sched.h>
@@ -33,6 +34,7 @@
 #include <kernel/panic.h>
 
 #include <zero/experimental/device.h>
+#include <zero/experimental/resource_grant.h>
 #include <zero/experimental/pci_window.h>
 
 static process_t *syscall_current_process(void) {
@@ -587,6 +589,22 @@ static struct intr_regs_frame *syscall_handler(
 			break;
 		case ZERO_EXPERIMENTAL_DEVICE_SYSCALL_MMIO_UNMAP:
 			frame->regs.rax = device_claim_mmio_unmap_syscall(process,
+				frame->regs.rdi);
+			break;
+		case ZERO_EXPERIMENTAL_RESOURCE_GRANT_SYSCALL_ROOT_OPEN:
+			frame->regs.rax = resource_grant_root_open_syscall(process,
+				frame->regs.rdi);
+			break;
+		case ZERO_EXPERIMENTAL_RESOURCE_GRANT_SYSCALL_CREATE:
+			frame->regs.rax = resource_grant_create_syscall(process,
+				frame->regs.rdi, frame->regs.rsi);
+			break;
+		case ZERO_EXPERIMENTAL_RESOURCE_GRANT_SYSCALL_DESCRIBE:
+			frame->regs.rax = resource_grant_describe_syscall(process,
+				frame->regs.rdi, frame->regs.rsi);
+			break;
+		case ZERO_EXPERIMENTAL_RESOURCE_GRANT_SYSCALL_RELEASE:
+			frame->regs.rax = resource_grant_release_syscall(process,
 				frame->regs.rdi);
 			break;
 		case ZERO_EXPERIMENTAL_DEVICE_SYSCALL_CATALOG_OPEN:

@@ -181,23 +181,32 @@ resource grant 的 `length` 是**物理范围长度**（BAR 或窗口的原始�
 `MAP` 的长度 ≤ resource grant 长度且页对齐。把两者分开，避免用"映射字节数"当授权上限。
 同理：PIO `length` 是端口个数，IRQ `length` 是 1（将来 MSI 按向量数）。
 
-### 根 grant 的交付方式（下一步实现时的形状）
+### 根空间的交付方式：ROOT_OPEN，而不是改 bootstrap facts
 
-沿用现有"构造期装 cap、bootstrap facts 交句柄"的模式：production root 构造时创建三个根
-grant 并装进它的 cap 表，句柄随 `zero_experimental_construction_bootstrap_facts_t` 一起交出
-（与 `root_quota_domain` 同一类事实）。理由：root 是普通 ring 3 进程，句柄必须走 cap 表，
-而 facts 是它唯一能在启动前拿到句柄的通道。
+原先写的是"构造期装 cap + bootstrap facts 交句柄"。实现时改成一条 syscall：
 
-代价与注意点：facts 结构追加字段会改变它的字节数，`ones` 侧所有读 facts 的 probe 必须同批
-迁移（`tests/process_probe`、`device_claim_probe`、`ps2_probe` 等），并按 `doc/abi/lifecycle.md`
-判断是否需要 epoch 递增——仓库内消费者同批迁移，倾向不递增。
+```text
+ROOT_OPEN(kind) -> grant 句柄
+闸门：process->production_init_root（内核自己认识的 root 身份，不是调用者声明）
+语义：每种 kind 只成功一次，重复调用返回 -EEXIST
+```
+
+理由：facts 结构是公共记录，追加三个句柄字段会改字节数，`ones` 侧所有读 facts 的 probe
+都要同批迁移——为了"启动时就有句柄"付出一次跨仓破坏性改动，不值得。ROOT_OPEN 的授权来源
+仍然是内核（root 身份由内核维护），只是把"何时建立"从 boot 挪到 root 第一次调用。
+
+代价：root 必须显式调用一次；如果它不调，之后创建 leaf 会因为没有空间而失败（fail closed，
+不会静默降级）。
 
 ## 现状（2026-11-15）
 
 - 规则引擎已落地：`include/kernel/resource_grant.h` + `src/kernel/resource/resource_grant.c`，
   host 覆盖子集/衰减/同父不重叠/形状/级联撤销/占用阻断撤销，并用"抽掉级联"的变异确认测试会红。
-- 还缺 capability 包装、boot 交接、三个 syscall 的实现与 kernel 路由；
-  也就是说 `0x7f000120..122` 目前只有记录与号段，没有入口。
+- capability 包装与四个 syscall 已接线：`include/kernel/resource_grant_object.h` +
+  `src/kernel/resource/resource_grant_object.c`，dispatch 在 `syscall.c`；对象句柄带 generation，
+  slot 复用后的陈旧句柄返回 -EKEYREVOKED。
+- 并发：规则引擎本身无锁，串行化由对象层的 `grant_lock` 提供（所有变更来自 syscall 与对象
+  释放回调）。
 - 根 grant 的形状已按"根描述空间、派生描述资源"区分：IRQ 根可以是整段 GSI 空间，
   派生出来的每一项必须是单条 GSI。
 

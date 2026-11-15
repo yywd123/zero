@@ -1,6 +1,7 @@
 #include <kernel/syscall.h>
 #include <zero/experimental/call.h>
 #include <zero/experimental/device.h>
+#include <zero/experimental/resource_grant.h>
 #include <zero/experimental/endpoint.h>
 #include <service/experimental/serial.h>
 #include <zero/experimental/memory_slice.h>
@@ -137,7 +138,15 @@ bool syscall_abi_test(void) {
 	TEST_CHECK(KOBJECT_TYPE_CALL_COMPLETION == 28);
 	TEST_CHECK(KOBJECT_TYPE_FIRMWARE_WINDOW == 29);
 	TEST_CHECK(KOBJECT_TYPE_PCI_WINDOW == 30);
-	TEST_CHECK(KOBJECT_TYPE_LAST == 30);
+	TEST_CHECK(KOBJECT_TYPE_RESOURCE_GRANT == 31);
+	TEST_CHECK(KOBJECT_TYPE_LAST == 31);
+	TEST_CHECK(ZERO_EXPERIMENTAL_RESOURCE_GRANT_ABI_EPOCH == 1);
+	TEST_CHECK(sizeof(zero_experimental_resource_grant_create_request_t) == 40);
+	TEST_CHECK(sizeof(zero_experimental_resource_grant_description_t) == 48);
+	TEST_CHECK(ZERO_EXPERIMENTAL_RESOURCE_GRANT_SYSCALL_DESCRIBE == 0x7f000120);
+	TEST_CHECK(ZERO_EXPERIMENTAL_RESOURCE_GRANT_SYSCALL_CREATE == 0x7f000121);
+	TEST_CHECK(ZERO_EXPERIMENTAL_RESOURCE_GRANT_SYSCALL_RELEASE == 0x7f000122);
+	TEST_CHECK(ZERO_EXPERIMENTAL_RESOURCE_GRANT_SYSCALL_ROOT_OPEN == 0x7f000123);
 	TEST_CHECK(ZERO_EXPERIMENTAL_PCI_WINDOW_ABI_EPOCH == 1);
 	TEST_CHECK(sizeof(zero_experimental_pci_window_descriptor_t) == 32);
 	TEST_CHECK(ZERO_EXPERIMENTAL_PCI_WINDOW_SYSCALL_OPEN == 0x7f000d00);

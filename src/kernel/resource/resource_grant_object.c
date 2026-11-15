@@ -1,0 +1,200 @@
+#include <kernel/resource_grant_object.h>
+
+#include <kernel/capability.h>
+#include <kernel/resource_grant.h>
+#include <kernel/user_copy.h>
+#include <mm/kmalloc.h>
+#include <utils/lock.h>
+
+#include <zero/experimental/resource_grant.h>
+
+#define RESOURCE_GRANT_CAP_RIGHTS_MASK (ZERO_EXPERIMENTAL_RESOURCE_GRANT_PIO_RIGHT_MASK \
+	| ZERO_EXPERIMENTAL_RESOURCE_GRANT_MMIO_RIGHT_MASK \
+	| ZERO_EXPERIMENTAL_RESOURCE_GRANT_IRQ_RIGHT_MASK \
+	| ZERO_EXPERIMENTAL_RESOURCE_GRANT_RIGHT_CLOSE)
+
+static raw_spinlock_t grant_lock;
+
+static void grant_publish_noop(void *context) {
+	(void)context;
+}
+
+static void grant_object_release(kobject_t *object) {
+	resource_grant_object_t *grant = container_of(object, resource_grant_object_t,
+		object);
+	/*
+	 * 能力关闭不等于撤销授权：先尝试按后置条件撤销，若还有 effect 占用则保持原状
+	 * （调用者应当先 unlease 再关 cap；顺序写错时这里不会静默吞掉范围）。
+	 */
+	raw_spinlock_acquire(&grant_lock);
+	(void)resource_grant_release(grant->slot);
+	raw_spinlock_release(&grant_lock);
+	kfree(grant);
+}
+
+int resource_grant_object_create(uint32_t slot, uint64_t generation,
+		resource_grant_object_t **out_grant) {
+	if(!out_grant) return -EINVAL;
+	resource_grant_object_t *grant = kmalloc(sizeof(*grant), 0);
+	if(!grant) return -ENOMEM;
+	kobject_init(&grant->object, KOBJECT_TYPE_RESOURCE_GRANT,
+		grant_object_release);
+	grant->slot = slot;
+	grant->reserved = 0;
+	grant->generation = generation;
+	*out_grant = grant;
+	return 0;
+}
+
+static int install_grant(process_t *process, resource_grant_object_t *grant,
+		uint64_t rights, cap_handle_t *out_handle) {
+	capability_publication_transaction_t publication;
+	cap_handle_t installs[CAP_PUBLICATION_MAX_INSTALLS];
+	cap_handle_t futures[CAP_PUBLICATION_MAX_RESERVATIONS];
+	capability_publication_init(&publication);
+	int ret = capability_publication_add_install(&publication,
+		&process->capabilities, &grant->object, rights, 0);
+	if(ret == 0)
+		ret = capability_publication_prepare(&publication, installs, futures);
+	if(ret == 0)
+		ret = capability_publication_commit(&publication, grant_publish_noop,
+			NULL);
+	if(ret != 0) {
+		capability_publication_abort(&publication, ret < 0 ? ret : -EIO);
+		return ret;
+	}
+	*out_handle = installs[0];
+	return 0;
+}
+
+/* 取一个 grant 句柄并把它的 slot/generation 与规则引擎对齐。 */
+static int lookup_grant(process_t *process, cap_handle_t handle,
+		uint64_t required_rights, resource_grant_object_t **out_grant) {
+	kobject_t *base = NULL;
+	int ret = capability_lookup(&process->capabilities, handle,
+		KOBJECT_TYPE_RESOURCE_GRANT, required_rights, &base);
+	if(ret != 0) return ret;
+	resource_grant_object_t *grant = container_of(base,
+		resource_grant_object_t, object);
+	/* slot 复用防护：generation 不是当前代际就当作已失效。 */
+	uint64_t generation = 0;
+	if(resource_grant_describe(grant->slot, NULL, NULL, NULL, NULL, NULL,
+			&generation) != 0 || generation != grant->generation) {
+		kobject_put(base);
+		return -EKEYREVOKED;
+	}
+	*out_grant = grant;
+	return 0;
+}
+
+int64_t resource_grant_root_open_syscall(process_t *process, uint64_t kind) {
+	if(!process) return -EINVAL;
+	/* 只有 kernel 认识的 production root 能取得根空间。 */
+	if(!process->production_init_root) return -EPERM;
+	if(kind != ZERO_EXPERIMENTAL_RESOURCE_GRANT_KIND_PIO
+			&& kind != ZERO_EXPERIMENTAL_RESOURCE_GRANT_KIND_MMIO
+			&& kind != ZERO_EXPERIMENTAL_RESOURCE_GRANT_KIND_IRQ)
+		return -EINVAL;
+	uint64_t base = 0, length = 0, rights = 0;
+	if(kind == ZERO_EXPERIMENTAL_RESOURCE_GRANT_KIND_PIO) {
+		base = 0;
+		length = 0x10000ULL;
+		rights = ZERO_EXPERIMENTAL_RESOURCE_GRANT_PIO_RIGHT_MASK;
+	} else if(kind == ZERO_EXPERIMENTAL_RESOURCE_GRANT_KIND_IRQ) {
+		base = 0;
+		length = RESOURCE_GRANT_ISA_IRQ_LIMIT;
+		rights = ZERO_EXPERIMENTAL_RESOURCE_GRANT_IRQ_RIGHT_MASK;
+	} else {
+		/* MMIO 根覆盖物理地址空间；派生时再按 RAM/内核映射做排除，这里只建立空间。 */
+		base = 0;
+		length = 0x100000000ULL;
+		rights = ZERO_EXPERIMENTAL_RESOURCE_GRANT_MMIO_RIGHT_MASK;
+	}
+	raw_spinlock_acquire(&grant_lock);
+	uint32_t slot = RESOURCE_GRANT_CAPACITY;
+	int ret = resource_grant_root_create((uint16_t)kind, base, length,
+		rights | ZERO_EXPERIMENTAL_RESOURCE_GRANT_RIGHT_CLOSE, &slot);
+	uint64_t generation = 0;
+	if(ret == 0)
+		ret = resource_grant_describe(slot, NULL, NULL, NULL, NULL, NULL,
+			&generation);
+	resource_grant_object_t *grant = NULL;
+	if(ret == 0) ret = resource_grant_object_create(slot, generation, &grant);
+	cap_handle_t handle = CAP_HANDLE_INVALID;
+	if(ret == 0) ret = install_grant(process, grant,
+		rights | ZERO_EXPERIMENTAL_RESOURCE_GRANT_RIGHT_CLOSE, &handle);
+	if(grant) kobject_put(&grant->object);
+	raw_spinlock_release(&grant_lock);
+	return ret == 0 ? (int64_t)handle : ret;
+}
+
+int64_t resource_grant_create_syscall(process_t *process, uint64_t space_handle,
+		uintptr_t user_request) {
+	if(!process || user_request == 0 || (user_request & 7)) return -EINVAL;
+	zero_experimental_resource_grant_create_request_t request;
+	if(copy_from_user(&request, (const void *)user_request,
+			sizeof(request)) != 0)
+		return -EFAULT;
+	if(request.size != sizeof(request)
+			|| request.epoch != ZERO_EXPERIMENTAL_RESOURCE_GRANT_ABI_EPOCH
+			|| request.flags != 0 || request.reserved0 != 0)
+		return -EINVAL;
+	raw_spinlock_acquire(&grant_lock);
+	resource_grant_object_t *space = NULL;
+	int ret = lookup_grant(process, (cap_handle_t)space_handle,
+		ZERO_EXPERIMENTAL_RESOURCE_GRANT_RIGHT_CLOSE, &space);
+	uint32_t slot = RESOURCE_GRANT_CAPACITY;
+	if(ret == 0)
+		ret = resource_grant_create(space->slot, request.base, request.length,
+			request.rights, &slot);
+	uint64_t generation = 0;
+	if(ret == 0)
+		ret = resource_grant_describe(slot, NULL, NULL, NULL, NULL, NULL,
+			&generation);
+	resource_grant_object_t *grant = NULL;
+	if(ret == 0) ret = resource_grant_object_create(slot, generation, &grant);
+	cap_handle_t handle = CAP_HANDLE_INVALID;
+	if(ret == 0)
+		ret = install_grant(process, grant,
+			request.rights | ZERO_EXPERIMENTAL_RESOURCE_GRANT_RIGHT_CLOSE,
+			&handle);
+	if(grant) kobject_put(&grant->object);
+	if(space) kobject_put(&space->object);
+	raw_spinlock_release(&grant_lock);
+	return ret == 0 ? (int64_t)handle : ret;
+}
+
+int64_t resource_grant_describe_syscall(process_t *process, uint64_t grant_handle,
+		uintptr_t user_description) {
+	if(!process || user_description == 0 || (user_description & 7))
+		return -EINVAL;
+	raw_spinlock_acquire(&grant_lock);
+	resource_grant_object_t *grant = NULL;
+	int ret = lookup_grant(process, (cap_handle_t)grant_handle, 0, &grant);
+	zero_experimental_resource_grant_description_t description = {0};
+	if(ret == 0) {
+		description.size = sizeof(description);
+		description.epoch = ZERO_EXPERIMENTAL_RESOURCE_GRANT_ABI_EPOCH;
+		ret = resource_grant_describe(grant->slot, &description.kind,
+			&description.base, &description.length, &description.rights,
+			&description.parent_identity, &description.generation);
+	}
+	if(ret == 0)
+		ret = copy_to_user((void *)user_description, &description,
+			sizeof(description));
+	if(grant) kobject_put(&grant->object);
+	raw_spinlock_release(&grant_lock);
+	return ret;
+}
+
+int64_t resource_grant_release_syscall(process_t *process, uint64_t grant_handle) {
+	if(!process) return -EINVAL;
+	raw_spinlock_acquire(&grant_lock);
+	resource_grant_object_t *grant = NULL;
+	int ret = lookup_grant(process, (cap_handle_t)grant_handle,
+		ZERO_EXPERIMENTAL_RESOURCE_GRANT_RIGHT_CLOSE, &grant);
+	if(ret == 0) ret = resource_grant_release(grant->slot);
+	if(grant) kobject_put(&grant->object);
+	raw_spinlock_release(&grant_lock);
+	return ret;
+}
