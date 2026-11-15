@@ -1,6 +1,7 @@
 #include <errno.h>
 
 #include <kernel/resource_grant.h>
+#include <kernel/resource_grant_pio.h>
 #include <zero/experimental/resource_grant.h>
 
 #include "test.h"
@@ -174,6 +175,24 @@ static bool stale_handle_generation_test(void) {
 	return true;
 }
 
+static bool pio_segment_rule_test(void) {
+	uint16_t port = 0;
+	/* 合法：0x2f8..0x300 内的单字节访问。 */
+	TEST_CHECK(resource_grant_pio_segment_ok(0x2f8, 8, 0, 1, &port));
+	TEST_CHECK(port == 0x2f8);
+	TEST_CHECK(resource_grant_pio_segment_ok(0x2f8, 8, 7, 1, &port));
+	TEST_CHECK(port == 0x2ff);
+	/* 越界：offset 落在末尾之外。 */
+	TEST_CHECK(!resource_grant_pio_segment_ok(0x2f8, 8, 8, 1, &port));
+	/* 跨出末尾：offset 7 + width 2。 */
+	TEST_CHECK(!resource_grant_pio_segment_ok(0x2f8, 8, 7, 2, &port));
+	/* 宽度非法。 */
+	TEST_CHECK(!resource_grant_pio_segment_ok(0x2f8, 8, 0, 3, &port));
+	/* 端口号溢出。 */
+	TEST_CHECK(!resource_grant_pio_segment_ok(0xffff, 2, 1, 2, &port));
+	return true;
+}
+
 bool resource_grant_test(void) {
 	TEST_CHECK(pio_leaf_and_shape_test());
 	TEST_CHECK(no_chain_test());
@@ -181,6 +200,7 @@ bool resource_grant_test(void) {
 	TEST_CHECK(revoke_and_lease_test());
 	TEST_CHECK(injected_lease_blocks_revoke_test());
 	TEST_CHECK(stale_handle_generation_test());
+	TEST_CHECK(pio_segment_rule_test());
 	resource_grant_table_reset();
 	return true;
 }
