@@ -17,6 +17,7 @@
 #include <kernel/panic.h>
 #include <kernel/process.h>
 #include <kernel/resource_grant_object.h>
+#include <kernel/resource_grant_pio.h>
 #include <kernel/process_wait.h>
 #include <kernel/quota_domain.h>
 #include <kernel/sched.h>
@@ -629,11 +630,11 @@ static struct intr_regs_frame *syscall_handler(
 				frame->regs.r10, frame->regs.r8);
 			break;
 		case ZERO_EXPERIMENTAL_DEVICE_SYSCALL_PIO_READ:
-			frame->regs.rax = device_claim_pio_read_syscall(process,
+			frame->regs.rax = resource_grant_pio_read(process,
 				frame->regs.rdi, frame->regs.rsi, frame->regs.rdx);
 			break;
 		case ZERO_EXPERIMENTAL_DEVICE_SYSCALL_PIO_WRITE:
-			frame->regs.rax = device_claim_pio_write_syscall(process,
+			frame->regs.rax = resource_grant_pio_write(process,
 				frame->regs.rdi, frame->regs.rsi, frame->regs.rdx,
 				frame->regs.r10);
 			break;
