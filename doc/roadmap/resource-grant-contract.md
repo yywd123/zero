@@ -30,7 +30,18 @@ A2-b  把等待挂到 slot 上。用到的就是现有 API，不需要新机制�
       投递与撤销都要在 per-slot 锁内判定 wait 是否还在，避免"唤醒已经撤掉的等待者"。
       host 覆盖需要先构造 quota account（参考 unittests/wait_operation_test.c 的搭法），
       必须先写"撤销时有等待者"这一例，它才是这一步存在的理由。
-A2-c  接线五个 syscall（ARM/WAIT/DELIVERY_READ/ACK/MASK）到 A2-a/b，句柄从 claim 资源换成 grant；
+A2-c  接线五个 syscall（ARM/WAIT/DELIVERY_READ/ACK/MASK），句柄从 claim 资源换成 grant。
+
+      读 claim_irq_wait_once 后发现：真正的 WAIT 不止"挂到源对象"这一件事，
+      它还要四件今天 A2-b 没做的事：
+
+        wait_operation_create(process->quota_account, ...)        按进程配额计费
+        sched_wait_operation_install_current(&operation)          让当前线程可被这个操作唤醒
+        capability_dependency_attach(..., claim_irq_dependency_wake)  撤 cap/关 cap 也要唤醒
+        quota_account_charge(QUOTA_DEADLINES, 1) + deadline_node  带超时的等待
+
+      所以 A2-b 现在这版是 host 上的近似（只有 source participant），A2-c 要把它换成
+      完整形状；API（wait_attach / wait_signal）不用改，改的是 body 与唤醒来源。
       撤销后置条件：OUTSTANDING 时撤根 → 先 mask 并清 outstanding，否则 -EBUSY
 ```
 
