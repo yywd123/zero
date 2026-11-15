@@ -39,14 +39,17 @@ typedef struct resource_grant {
 void resource_grant_table_reset(void);
 
 /*
- * 根 grant：由启动路径一次性建立（PIO/IRQ/MMIO 各一段），没有父。
+ * 根空间：由启动路径一次性建立（PIO/IRQ/MMIO 各一段），没有父。
  * 权利必须落在该 kind 的掩码内；形状必须良构。
  */
 int resource_grant_root_create(uint16_t kind, uint64_t base, uint64_t length,
 		uint64_t rights, uint32_t *out_index);
 
-/* 派生：四条规则全在这里。kind 必须与父一致。 */
-int resource_grant_derive(uint32_t parent, uint64_t base, uint64_t length,
+/*
+ * 从根空间创建 leaf：子集、权利衰减、同根不重叠、形状良构。
+ * 只允许 depth 1——leaf 不能再创建 leaf（没有转授链）；需要再分一块时由 root 再来一次。
+ */
+int resource_grant_create(uint32_t space, uint64_t base, uint64_t length,
 		uint64_t rights, uint32_t *out_index);
 
 /* 上层登记/注销"这段范围正在被用"（PIO 租约、IRQ route、MMIO 映射）。 */
@@ -54,8 +57,8 @@ int resource_grant_lease(uint32_t index);
 int resource_grant_unlease(uint32_t index);
 
 /*
- * 撤销：撤自身与全部后代。自身或任意后代 leases 非零时返回 -EBUSY
- * （后置条件未满足），不静默丢弃占用记录。
+ * 撤销：撤 leaf 本身；撤根空间时连带它的全部 leaf（深度固定 2）。
+ * 任意被撤对象 leases 非零时返回 -EBUSY（后置条件未满足）。
  */
 int resource_grant_release(uint32_t index);
 

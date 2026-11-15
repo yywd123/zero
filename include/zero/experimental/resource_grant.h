@@ -9,8 +9,8 @@
  * `doc/roadmap/resource-grant-contract.md`；本头只冻结记录形状与号段。
  *
  * 三条不变量（实现和测试都必须守住）：
- *   1. 子范围 ⊆ 父范围，权利只能衰减；
- *   2. 同一父下同时活跃的子 grant 不能重叠；
+ *   1. leaf 必须落在根空间内，权利只能衰减；
+ *   2. 同一根空间下同时活跃的 leaf 不能重叠；
  *   3. 撤销是带后置条件的转移：PIO 不得留下有效租约、IRQ 必须已 mask 且拆路、
  *      MMIO 必须已撤映射；撤父连带全部子，子持有者必须能观察到终止。
  */
@@ -18,7 +18,7 @@
 #define ZERO_EXPERIMENTAL_RESOURCE_GRANT_ABI_EPOCH UINT16_C(1)
 
 #define ZERO_EXPERIMENTAL_RESOURCE_GRANT_SYSCALL_DESCRIBE UINT64_C(0x7f000120)
-#define ZERO_EXPERIMENTAL_RESOURCE_GRANT_SYSCALL_DERIVE UINT64_C(0x7f000121)
+#define ZERO_EXPERIMENTAL_RESOURCE_GRANT_SYSCALL_CREATE UINT64_C(0x7f000121)
 #define ZERO_EXPERIMENTAL_RESOURCE_GRANT_SYSCALL_RELEASE UINT64_C(0x7f000122)
 
 /* grant 覆盖的资源类别。编号只增不改。 */
@@ -40,8 +40,10 @@
 #define ZERO_EXPERIMENTAL_RESOURCE_GRANT_IRQ_RIGHT_ACK (UINT64_C(1) << 4)
 #define ZERO_EXPERIMENTAL_RESOURCE_GRANT_IRQ_RIGHT_MASK_OPERATION (UINT64_C(1) << 5)
 
-/* 派生权单独一位：持有 range 不等于能把它分出去。 */
-#define ZERO_EXPERIMENTAL_RESOURCE_GRANT_RIGHT_DERIVE (UINT64_C(1) << 62)
+/*
+ * 只有根空间能创建 leaf grant，因此没有"派生权"位：授权不是可转授的东西。
+ * 需要再分一块给别人时，由 root 重新创建一份 leaf，而不是把已有 grant 拆开。
+ */
 #define ZERO_EXPERIMENTAL_RESOURCE_GRANT_RIGHT_CLOSE (UINT64_C(1) << 63)
 
 #define ZERO_EXPERIMENTAL_RESOURCE_GRANT_PIO_RIGHT_MASK \
@@ -58,8 +60,8 @@
 		| ZERO_EXPERIMENTAL_RESOURCE_GRANT_IRQ_RIGHT_ACK \
 		| ZERO_EXPERIMENTAL_RESOURCE_GRANT_IRQ_RIGHT_MASK_OPERATION)
 
-/* 派生请求：从 parent 切出 [base, base+length)。 */
-typedef struct zero_experimental_resource_grant_derive_request {
+/* 创建请求：root 从自己的空间里取 [base, base+length) 给某个持有者。 */
+typedef struct zero_experimental_resource_grant_create_request {
 	uint32_t size;
 	uint16_t epoch;
 	uint16_t kind;
@@ -68,7 +70,7 @@ typedef struct zero_experimental_resource_grant_derive_request {
 	uint64_t rights;
 	uint32_t flags;
 	uint32_t reserved0;
-} zero_experimental_resource_grant_derive_request_t;
+} zero_experimental_resource_grant_create_request_t;
 
 /* 描述：读回一个 grant 的当前形状。parent_identity 为 0 表示根 grant。 */
 typedef struct zero_experimental_resource_grant_description {
@@ -85,7 +87,7 @@ typedef struct zero_experimental_resource_grant_description {
 /* 故障注入：撤销后置条件未满足时必须失败，而不是"看起来收回了"。 */
 #define ZERO_EXPERIMENTAL_RESOURCE_GRANT_FAULT_REVOKE_LEGACY_LEAK (UINT64_C(1) << 0)
 
-static_assert(sizeof(zero_experimental_resource_grant_derive_request_t) == 40,
-	"derive request must stay 40 bytes");
+static_assert(sizeof(zero_experimental_resource_grant_create_request_t) == 40,
+	"create request must stay 40 bytes");
 static_assert(sizeof(zero_experimental_resource_grant_description_t) == 48,
 	"grant description must stay 48 bytes");

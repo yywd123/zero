@@ -22,7 +22,6 @@ static uint64_t kind_rights_mask(uint16_t kind) {
 
 static bool rights_valid(uint16_t kind, uint64_t rights) {
 	uint64_t allowed = kind_rights_mask(kind)
-		| ZERO_EXPERIMENTAL_RESOURCE_GRANT_RIGHT_DERIVE
 		| ZERO_EXPERIMENTAL_RESOURCE_GRANT_RIGHT_CLOSE;
 	return rights != 0 && (rights & ~allowed) == 0;
 }
@@ -97,14 +96,14 @@ int resource_grant_root_create(uint16_t kind, uint64_t base, uint64_t length,
 		out_index);
 }
 
-int resource_grant_derive(uint32_t parent, uint64_t base, uint64_t length,
+int resource_grant_create(uint32_t space, uint64_t base, uint64_t length,
 		uint64_t rights, uint32_t *out_index) {
-	if(!out_index || parent >= RESOURCE_GRANT_CAPACITY)
+	if(!out_index || space >= RESOURCE_GRANT_CAPACITY)
 		return -EINVAL;
-	resource_grant_t *p = &grants[parent];
+	resource_grant_t *p = &grants[space];
 	if(p->state != RESOURCE_GRANT_STATE_ACTIVE) return -EKEYREVOKED;
-	if(!(p->rights & ZERO_EXPERIMENTAL_RESOURCE_GRANT_RIGHT_DERIVE))
-		return -EPERM;
+	/* 没有转授链：只有根空间能创建 leaf。 */
+	if(p->parent != RESOURCE_GRANT_NO_PARENT) return -EPERM;
 	if(!rights_valid(p->kind, rights))
 		return -EINVAL;
 	/* 1. 子集：先于形状判断，因为"越出父范围"是更准确的诊断。 */
@@ -115,14 +114,14 @@ int resource_grant_derive(uint32_t parent, uint64_t base, uint64_t length,
 	if((rights & p->rights) != rights) return -EPERM;
 	if(!shape_valid(p->kind, base, length, false))
 		return -EINVAL;
-	/* 3. 同一父下活跃子不得重叠 */
+	/* 3. 同一根空间下活跃 leaf 不得重叠 */
 	for(uint32_t i = 0; i < RESOURCE_GRANT_CAPACITY; i++) {
 		if(grants[i].state != RESOURCE_GRANT_STATE_ACTIVE) continue;
-		if(grants[i].parent != parent) continue;
+		if(grants[i].parent != space) continue;
 		if(overlaps(base, length, grants[i].base, grants[i].length))
 			return -EBUSY;
 	}
-	return slot_alloc(p->kind, base, length, rights, (uint16_t)parent,
+	return slot_alloc(p->kind, base, length, rights, (uint16_t)space,
 		out_index);
 }
 

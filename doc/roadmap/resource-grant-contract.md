@@ -37,7 +37,7 @@ root                     按事实段派生 resource grant：从根 resource gra
 按 `tagged record + 按 kind 分派`，不用 union（与现有记录风格一致）：
 
 ```text
-header.type        RESOURCE_GRANT_DERIVE | RESOURCE_GRANT_DESCRIBE | RESOURCE_GRANT_RELEASE
+header.type        RESOURCE_GRANT_CREATE | RESOURCE_GRANT_DESCRIBE | RESOURCE_GRANT_RELEASE
 header.size        记录字节数
 kind               PIO | MMIO | IRQ
 flags              kind 相关的修饰位
@@ -64,8 +64,8 @@ IRQ   ROUTE | ARM | WAIT | READ_DELIVERY | ACK | MASK
 4. **形状良构**：PIO 必须落在 ISA 端口空间；IRQ 的 GSI 在合法范围且 trigger/polarity 有值；
    MMIO 必须页对齐。这些是"形状"，不是"设备语义"。
 
-派生需要一个额外的 `DERIVE` 权，且只能由持有父 resource grant 的一方派生。谁能派生是 authority；
-派生给谁是 policy，归 root。
+只有 root 能从根空间创建 leaf；创建不需要额外的权位（root 自己就是授权来源）。
+分成哪几块、给谁，是 policy，归 root。
 
 ## 撤销后置条件
 
@@ -108,7 +108,7 @@ G4  删除 claim/catalog/PUBLISH 记录与 backend 形状表（含 class_identit
 
 ### 根 resource grant 是什么
 
-派生树的根：启动时内核交给 root 的那份"这些硬件范围归你"的授权，带 `DERIVE` 权。
+根空间：启动时内核交给 root 的那份"这些硬件范围归你"的授权，root 从它里面创建 leaf。
 没有它，派生就无从开始，"谁先来谁得"会成为唯一仲裁规则。它只描述**空间**，不描述设备。
 
 ### 根 resource grant 从哪来：三条架构事实，不放固件范围表
@@ -134,17 +134,25 @@ ones 的串口驱动现在用 COM2，那是测试编排的选择（把驱动输�
 残余风险：root 若把 0xCF9（reset）派给某个驱动，机器会重启。这是 root 的 policy 责任；
 内核只保留自己真正在用的那几段，并把这层关系写成实现常量而不是 ABI。
 
-### DERIVE 链
+### 只有根能创建 leaf：不做任意深度转授
 
-不设深度上限，改成三条可验证的约束：
+两级权限模型：
 
-1. 权利只能衰减，子范围必须 ⊆ 父范围。
-2. 撤销必须级联；父必须始终能追溯自己的全部子（否则撤不掉）。
-3. 数量预算：`quota_domain` 增加 `RESOURCE_HW_GRANTS` 类别，按域记账。
+```text
+根空间（PIO 0..0xFFFF、GSI 空间、物理地址空间）  由 root 持有，不能再被别人细分
+leaf（一段具体范围）                            由 root 创建并交给某一个持有者
+```
 
-理由：真实需求存在（驱动要给子服务一块窗口、总线驱动要给下游设备窗口），限死一层会
-逼出"整块设备窗口直接给出"的更差做法。风险（账目爆炸、撤销级联）用预算与后置条件管，
-不用深度限制管。
+理由：真实需求只有"root 把某段范围交给某个驱动"。剩下的两个候选场景——总线驱动给下游设备
+窗口、服务给客户端共享窗口——一个消费者都没有；而支持它们要付出：任意深度转授、级联撤销、
+"别的进程的 lease 挡住撤销"这一类终态。按"不为假想消费者留机制"，这些先不要。
+
+推论：
+
+- 没有 `DERIVE` 权位，也没有转授链；需要再分一块给别人时，由 root 再创建一份 leaf。
+- 级联撤销只剩一种：撤根空间时连带它的 leaf，深度固定为 2。
+- **grant 不可转移**（cap 不随消息传给别的进程）。否则"移交后原作者死掉、lease 记在谁名下"
+  会把已消掉的复杂度请回来。重开条件：出现真实的"驱动把窗口传给子设备/客户端"需求。
 
 ### MMIO length
 
