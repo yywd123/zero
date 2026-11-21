@@ -545,7 +545,7 @@ number = 0x7f000000 | (area_id << 8) | operation_id
 
 | `area_id` | Band | Area | 当前已分配operation |
 |---:|---|---|---|
-| `0x01` | `0x7f000100..0x7f0001ff` | Device | `0x00..0x18`（其中 `0x20..0x24` 暂被 Resource Grant 占用，见下） |
+| `0x01` | `0x7f000100..0x7f0001ff` | Device | `0x00..0x18` |
 | `0x02` | `0x7f000200..0x7f0002ff` | Construction | `0x00..0x0a` |
 | `0x03` | `0x7f000300..0x7f0003ff` | Wait/Waitset | `0x00..0x08` |
 | `0x04` | `0x7f000400..0x7f0004ff` | Memory Slice | `0x00` |
@@ -558,16 +558,15 @@ number = 0x7f000000 | (area_id << 8) | operation_id
 | `0x0b` | `0x7f000b00..0x7f000bff` | Debug | `0x00` |
 | `0x0c` | `0x7f000c00..0x7f000cff` | Firmware Window | `0x00..0x02` |
 | `0x0d` | `0x7f000d00..0x7f000dff` | PCI Window | `0x00..0x03` |
-| `0x0e` | `0x7f000e00..0x7f000eff` | Resource Grant | 预留（迁移目标） |
+| `0x0e` | `0x7f000e00..0x7f000eff` | Resource Grant | `0x00..0x04` |
 
 `0x0c`（Firmware Window）和 `0x0d`（PCI Window）本来就带独立descriptor并已实现，
-此前漏登记；`0x0e` 是为 Resource Grant 预留的区域，**当前尚未迁入**。
+此前漏登记；`0x0e` 是 Resource Grant 的正式区域。
 
-**已知违规（待收口）**：`resource grant` 的五个编号（`DESCRIBE`/`CREATE`/`RELEASE`/`ROOT_OPEN`/`INSTALL`）
-目前落在 `0x01` 段的 `0x20..0x24`，违反上面的"每个area独占256个编号"规则；这五个编号是
-"内核只做资源仲裁"改造过程中先落地的，迁移目标就是 `0x0e`。收口条件：把五个编号搬到
-`0x0e00..0x0e04`，并同步公共header、dispatcher、ones侧消费者与ABI行为测试；
-完成前不得再往 `0x01` 的 `0x19..0x3f` 里加任何编号。
+`resource grant` 的五个编号曾短暂落在 `0x01` 的 `0x20..0x24`（违反area独占规则），现已迁到
+自己的 `0x0e` 段：`DESCRIBE 0x0e00`、`CREATE 0x0e01`、`RELEASE 0x0e02`、`ROOT_OPEN 0x0e03`、
+`INSTALL 0x0e04`。迁移时同步了公共header、dispatcher、ones侧消费者与ABI行为测试；
+`0x01` 段的 `0x19..0x3f` 仍空闲，未被占用。
 
 `0x07..0x0b`这五个区域承载从低端段迁入的已实现编号：Capability（`cap_close`/`cap_duplicate`/`cap_revoke`/`cap_derive`/`cap_move`）、
 Memory Object（`memory_create`/`memory_map`/`memory_unmap`/`memory_protect`/`memory_seal`）、Execution（`thread_yield`/`thread_exit`/`process_exit`）、
