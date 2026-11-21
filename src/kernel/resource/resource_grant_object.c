@@ -185,7 +185,7 @@ int64_t resource_grant_describe_syscall(process_t *process, uint64_t grant_handl
 		description.epoch = ZERO_EXPERIMENTAL_RESOURCE_GRANT_ABI_EPOCH;
 		ret = resource_grant_describe(grant->slot, &description.kind,
 			&description.base, &description.length, &description.rights,
-			&description.parent_identity, &description.generation);
+			&description.parent_slot, &description.generation);
 	}
 	if(ret == 0)
 		ret = copy_to_user((void *)user_description, &description,

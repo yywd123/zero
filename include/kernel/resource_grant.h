@@ -77,7 +77,7 @@ bool resource_grant_generation_valid(uint32_t slot, uint64_t generation);
 
 /* 读回形状；用于 describe syscall 与测试。 */
 int resource_grant_describe(uint32_t index, uint16_t *kind, uint64_t *base,
-		uint64_t *length, uint64_t *rights, uint64_t *parent_identity,
+		uint64_t *length, uint64_t *rights, uint64_t *parent_slot,
 		uint64_t *generation);
 
 /* host 测试注入：让某个 grant 的撤销后置条件失败，验证它不是空转。 */

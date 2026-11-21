@@ -89,7 +89,13 @@ typedef struct zero_experimental_resource_grant_create_request {
 	uint64_t rights;
 } zero_experimental_resource_grant_create_request_t;
 
-/* 描述：读回一个 grant 的当前形状。parent_identity 为 0 表示根 grant。 */
+/*
+ * 描述：读回一个 grant 的当前形状。
+ *
+ * `parent_slot` 是父 grant 在引擎表里的槽位（0 表示根 grant），**不是身份**：
+ * 槽位会被复用，所以它不能说明"还是不是原来那个父"。要判身份得把父的
+ * `generation` 一起比对，或者重新 create 一份。
+ */
 typedef struct zero_experimental_resource_grant_description {
 	uint32_t size;
 	uint16_t epoch;
@@ -97,7 +103,7 @@ typedef struct zero_experimental_resource_grant_description {
 	uint64_t base;
 	uint64_t length;
 	uint64_t rights;
-	uint64_t parent_identity;
+	uint64_t parent_slot;
 	uint64_t generation;
 } zero_experimental_resource_grant_description_t;
 

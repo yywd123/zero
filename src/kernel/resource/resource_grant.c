@@ -191,7 +191,7 @@ bool resource_grant_generation_valid(uint32_t slot, uint64_t generation) {
 }
 
 int resource_grant_describe(uint32_t index, uint16_t *kind, uint64_t *base,
-		uint64_t *length, uint64_t *rights, uint64_t *parent_identity,
+		uint64_t *length, uint64_t *rights, uint64_t *parent_slot,
 		uint64_t *generation) {
 	if(index >= RESOURCE_GRANT_CAPACITY) return -EINVAL;
 	resource_grant_t *g = &grants[index];
@@ -200,8 +200,8 @@ int resource_grant_describe(uint32_t index, uint16_t *kind, uint64_t *base,
 	if(base) *base = g->base;
 	if(length) *length = g->length;
 	if(rights) *rights = g->rights;
-	if(parent_identity)
-		*parent_identity = g->parent == RESOURCE_GRANT_NO_PARENT ? 0
+	if(parent_slot)
+		*parent_slot = g->parent == RESOURCE_GRANT_NO_PARENT ? 0
 			: g->parent + 1;
 	if(generation) *generation = g->generation;
 	return 0;
