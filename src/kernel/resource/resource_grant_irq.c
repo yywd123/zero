@@ -1,7 +1,9 @@
 #include <kernel/resource_grant_irq.h>
 
 #include <kernel/deadline.h>
+#include <kernel/capability.h>
 #include <kernel/external_vector.h>
+#include <kernel/sched.h>
 #include <kernel/panic.h>
 #include <kernel/quota_domain.h>
 #include <kernel/sched.h>
@@ -28,6 +30,9 @@ typedef struct resource_grant_irq_wait {
 	deadline_node_t deadline;
 	wait_operation_participant_t source_participant;
 	wait_operation_participant_t deadline_participant;
+	wait_operation_participant_t cap_participant;
+	capability_dependency_t cap_dependency;
+	capability_authority_ref_t cap_authority;
 	uint32_t slot;
 	uint64_t deadline_ns;
 	uint64_t deadline_generation;
@@ -138,6 +143,48 @@ static void grant_irq_wait_release(wait_operation_t *operation) {
 	if(wait->deadline_charged
 			&& quota_account_debit(operation->account, QUOTA_DEADLINES, 1) != 0)
 		panic("resource grant IRQ wait: deadline charge mismatch");
+}
+
+/*
+ * 关 cap / 撤 cap 也要唤醒等待者：否则驱动在等中断时被撤销，会永远睡下去。
+ * 这条依赖挂在 cap 表项上，投递与撤销是两条独立来源，谁先到都可以。
+ */
+static void grant_irq_cap_wake(void *context, int error) {
+	resource_grant_irq_wait_t *wait = context;
+	if(wait_operation_complete(&wait->operation, WAIT_RESULT_REVOKED, error))
+		(void)sched_wait_operation_wake(&wait->operation);
+	(void)wait_operation_participant_settle(&wait->cap_participant);
+}
+
+static void grant_irq_cap_detach(wait_operation_participant_t *participant) {
+	resource_grant_irq_wait_t *wait = container_of(participant,
+		resource_grant_irq_wait_t, cap_participant);
+	if(capability_dependency_try_detach(&wait->cap_dependency))
+		(void)wait_operation_participant_settle(participant);
+}
+
+int resource_grant_irq_wait_bind_cap(wait_operation_t *operation,
+		process_t *process, cap_handle_t handle) {
+	if(!operation || !process) return -EINVAL;
+	resource_grant_irq_wait_t *wait = container_of(operation,
+		resource_grant_irq_wait_t, operation);
+	int ret = capability_authority_ref_acquire(&process->capabilities, handle,
+		&wait->cap_authority);
+	if(ret != 0) return ret;
+	capability_dependency_init(&wait->cap_dependency);
+	ret = wait_operation_participant_attach(&wait->operation,
+		&wait->cap_participant, grant_irq_cap_detach);
+	if(ret != 0) {
+		capability_authority_ref_release(&wait->cap_authority);
+		return ret;
+	}
+	ret = capability_dependency_attach(&process->capabilities, handle,
+		&wait->cap_authority, grant_irq_cap_wake, wait, &wait->cap_dependency);
+	if(ret != 0) {
+		(void)wait_operation_participant_settle(&wait->cap_participant);
+		capability_authority_ref_release(&wait->cap_authority);
+	}
+	return ret;
 }
 
 int resource_grant_irq_wait_prepare(quota_account_t *account,

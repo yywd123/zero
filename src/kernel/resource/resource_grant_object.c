@@ -421,11 +421,19 @@ static int grant_irq_wait_result(wait_result_t result) {
  * 不能裹在 grant_lock 里；反过来投递路径持 grant_lock 再取 sched_lock 是允许的。
  */
 static int grant_irq_wait_once(process_t *process, uint32_t slot,
-		uint64_t deadline_ns) {
+		uint64_t handle, uint64_t deadline_ns) {
 	wait_operation_t *operation = NULL;
 	int ret = resource_grant_irq_wait_prepare(process->quota_account,
 		deadline_ns, &operation);
 	if(ret != 0) return ret;
+	/* 关 cap / 撤 cap 也要能唤醒：这条依赖必须在阻塞之前挂好。 */
+	ret = resource_grant_irq_wait_bind_cap(operation, process,
+		(cap_handle_t)handle);
+	if(ret != 0) {
+		(void)wait_operation_complete(operation, WAIT_RESULT_CANCELED, 0);
+		wait_operation_put(operation);
+		return ret;
+	}
 	ret = sched_wait_operation_install_current(operation);
 	if(ret != 0) {
 		(void)wait_operation_complete(operation, WAIT_RESULT_CANCELED, 0);
@@ -482,7 +490,7 @@ int64_t resource_grant_irq_wait_syscall(process_t *process, uint64_t handle,
 		if(nonblock) return -EAGAIN;
 		if(deadline_ns != UINT64_MAX && clocksource_ns() >= deadline_ns)
 			return -ETIMEDOUT;
-		ret = grant_irq_wait_once(process, slot, deadline_ns);
+		ret = grant_irq_wait_once(process, slot, handle, deadline_ns);
 		if(ret != 0) return ret;
 	}
 }

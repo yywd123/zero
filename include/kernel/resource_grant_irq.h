@@ -1,5 +1,7 @@
 #pragma once
 
+#include <kernel/capability.h>
+#include <kernel/process.h>
 #include <kernel/quota_account.h>
 #include <kernel/wait.h>
 #include <kernel/wait_operation.h>
@@ -82,6 +84,10 @@ int resource_grant_irq_ack(uint32_t slot, bool rearm,
  * 返回 0 表示已挂上。prepare 出来的操作无论走得通哪条路都由调用者 put 收尾。 */
 int resource_grant_irq_wait_prepare(quota_account_t *account,
 		uint64_t deadline_ns, wait_operation_t **out_operation);
+/* 把等待也挂到 cap 上：关 cap / 撤 cap 时唤醒（WAIT_RESULT_REVOKED）。 */
+int resource_grant_irq_wait_bind_cap(wait_operation_t *operation,
+		process_t *process, cap_handle_t handle);
+
 int resource_grant_irq_wait_attach(uint32_t slot,
 		wait_operation_t *operation);
 bool resource_grant_irq_wait_signal(uint32_t slot, wait_result_t result,
