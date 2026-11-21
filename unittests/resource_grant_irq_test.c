@@ -181,6 +181,18 @@ static bool wait_revoked_on_mask_test(void) {
 	return true;
 }
 
+static bool gsi_conflict_test(void) {
+	/* 同一 GSI 不允许两路活跃 grant 同时路由（不共享中断）。 */
+	TEST_CHECK(!resource_grant_irq_gsi_in_use(9));
+	TEST_CHECK(resource_grant_irq_attach(7, 70, 9, 40) == 0);
+	TEST_CHECK(resource_grant_irq_gsi_in_use(9));
+	TEST_CHECK(resource_grant_irq_attach(8, 80, 10, 41) == 0);
+	TEST_CHECK(!resource_grant_irq_gsi_in_use(9) == false);
+	TEST_CHECK(resource_grant_irq_detach(7) == 0);
+	TEST_CHECK(!resource_grant_irq_gsi_in_use(9));
+	return true;
+}
+
 bool resource_grant_irq_test(void) {
 	TEST_CHECK(transitions_test());
 	TEST_CHECK(revoke_postcondition_test());
@@ -189,5 +201,6 @@ bool resource_grant_irq_test(void) {
 	TEST_CHECK(harness_probe_test());
 	TEST_CHECK(wait_attach_and_wake_test());
 	TEST_CHECK(wait_revoked_on_mask_test());
+	TEST_CHECK(gsi_conflict_test());
 	return true;
 }

@@ -1,4 +1,5 @@
 #include <kernel/resource_grant.h>
+#include <kernel/resource_grant_irq.h>
 
 #include <zero/errno.h>
 
@@ -154,6 +155,9 @@ static int release_tree(uint32_t index) {
 		int ret = release_tree(i);
 		if(ret != 0) return ret;
 	}
+	/* IRQ leaf 带着向量与路由：撤销时必须一起归还，否则向量泄漏。 */
+	if(g->kind == ZERO_EXPERIMENTAL_RESOURCE_GRANT_KIND_IRQ)
+		(void)resource_grant_irq_release_slot(index);
 	g->state = RESOURCE_GRANT_STATE_RELEASED;
 	g->generation = ++generation_counter;
 	return 0;

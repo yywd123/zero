@@ -1,6 +1,9 @@
 #include <kernel/resource_grant_object.h>
 
 #include <kernel/capability.h>
+#include <kernel/device_irq_route.h>
+#include <kernel/external_vector.h>
+#include <kernel/resource_grant_irq.h>
 #include <kernel/syscall_descriptor.h>
 #include <kernel/resource_grant.h>
 #include <kernel/user_copy.h>
@@ -150,6 +153,27 @@ int64_t resource_grant_create_syscall(process_t *process, uint64_t space_handle,
 	if(ret == 0)
 		ret = resource_grant_describe(slot, NULL, NULL, NULL, NULL, NULL,
 			&generation);
+	/*
+	 * IRQ leaf：立刻把向量与平台路由定下来。用不带 typed 的 route，原样保留
+	 * MADT 覆写后的 LEVEL/ACTIVE_LOW 位——typed 版本会按调用者的值重写它们。
+	 * trigger/polarity 因此不进入 grant 记录（见契约：少一个可写的坏值）。
+	 */
+	uint8_t vector = 0;
+	if(ret == 0 && request.kind == ZERO_EXPERIMENTAL_RESOURCE_GRANT_KIND_IRQ) {
+		if(request.base > UINT8_MAX || request.length != 1) ret = -EINVAL;
+		uintptr_t ctrl = 0;
+		uint32_t gsi = 0;
+		if(ret == 0) ret = device_irq_route_isa((uint8_t)request.base, &ctrl, &gsi);
+		if(ret == 0 && resource_grant_irq_gsi_in_use(gsi)) ret = -EBUSY;
+		if(ret == 0) ret = external_vector_allocate(&vector);
+		if(ret == 0)
+			ret = resource_grant_irq_attach(slot, generation, gsi, vector);
+		if(ret != 0) {
+			if(vector) (void)external_vector_retire(vector);
+			(void)resource_grant_release(slot);
+			slot = RESOURCE_GRANT_CAPACITY;
+		}
+	}
 	resource_grant_object_t *grant = NULL;
 	if(ret == 0) ret = resource_grant_object_create(slot, generation, &grant);
 	cap_handle_t handle = CAP_HANDLE_INVALID;

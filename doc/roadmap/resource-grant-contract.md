@@ -47,6 +47,12 @@ A2-c  接线五个 syscall（ARM/WAIT/DELIVERY_READ/ACK/MASK），句柄从 clai
 ### A2-c 的落地顺序（每步独立可验，不许跨步合并）
 
 ```text
+**IRQ kind 的 base 是 ISA irq，不是 GSI**（已定）。理由：`device_irq_route_isa()` 的入参是
+ISA irq，平台可能把 ISA irq N 路由到 GSI M≠N；而 `device_irq_route_isa_typed()` 会**清掉**
+MADT 覆写后的 LEVEL/ACTIVE_LOW 位再按调用者给的值重写——所以 c1 用不带 typed 的版本，
+原样保留平台路由。trigger/polarity 不给 grant 加字段：字段一存在，总会有人填出与 MADT/_CRS
+不一致的值，少一个可写的坏值比多一个可信来源更可靠。等 PCI INTx/MSI 真有消费者时再谈。
+
 **c1 开工前必须先定的一件事**：`device_irq_route_isa_typed()` 要求调用者给出
 trigger/polarity，并在组合不受支持时返回 -ENOTSUP、明令"不得降级"；
 而当前 IRQ grant 的 CREATE 请求里**没有任何 trigger/polarity 字段**，只有 base/length/rights。

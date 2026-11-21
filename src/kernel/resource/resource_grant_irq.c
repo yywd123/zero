@@ -1,5 +1,6 @@
 #include <kernel/resource_grant_irq.h>
 
+#include <kernel/external_vector.h>
 #include <kernel/wait_operation.h>
 #include <zero/errno.h>
 
@@ -31,6 +32,24 @@ static resource_grant_irq_entry_t *find(uint32_t slot) {
 				&& entries[i].slot == slot)
 			return &entries[i];
 	return 0;
+}
+
+int resource_grant_irq_release_slot(uint32_t slot) {
+	resource_grant_irq_entry_t *e = find(slot);
+	if(!e) return -EINVAL;
+	uint8_t vector = e->vector;
+	uint32_t gsi = e->gsi;
+	(void)gsi;
+	int ret = resource_grant_irq_detach(slot);
+	if(ret == 0 && vector) (void)external_vector_retire(vector);
+	return ret;
+}
+
+bool resource_grant_irq_gsi_in_use(uint32_t gsi) {
+	for(uint32_t i = 0; i < RESOURCE_GRANT_IRQ_CAPACITY; i++)
+		if(entries[i].state != RESOURCE_GRANT_IRQ_FREE && entries[i].gsi == gsi)
+			return true;
+	return false;
 }
 
 int resource_grant_irq_attach(uint32_t slot, uint64_t generation, uint32_t gsi,

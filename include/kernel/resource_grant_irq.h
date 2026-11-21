@@ -31,9 +31,14 @@ typedef struct resource_grant_irq_ops {
 } resource_grant_irq_ops_t;
 
 /* 建立一路状态：slot 由 grant 引擎分配，gsi/vector 由 route 阶段给出。 */
+/* 同一 GSI 不允许被两路活跃 grant 路由（不共享中断）。 */
+bool resource_grant_irq_gsi_in_use(uint32_t gsi);
+
 int resource_grant_irq_attach(uint32_t slot, uint64_t generation, uint32_t gsi,
 		uint8_t vector);
 int resource_grant_irq_detach(uint32_t slot);
+/* 释放 grant slot 时调用：解绑该 slot 的 IRQ 状态并归还向量。 */
+int resource_grant_irq_release_slot(uint32_t slot);
 
 /* MASKED → ARMED：unmask 成功才算数，失败保持 MASKED。 */
 int resource_grant_irq_arm(uint32_t slot, const resource_grant_irq_ops_t *ops);
