@@ -113,7 +113,7 @@ evidence = "musl"
 paths = ["include/third-party/musl/COPYRIGHT", "include/third-party/musl/elf.h"]
 expected_path_count = 2
 expected_path_digest = "df29a578c3a9db2bc76c5b7a3b3364d4105ad9e4fabca8cfdddab8691b12fa6d"
-expected_identity_digest = "5f93c413a545ab435cefb980343bf405b31c17ffe2147cc1a1b6685db4efaa6c"
+expected_identity_digest = "56e1852ab0280e85f503a8d512d8bb081511e916b7c2e24d3d1224fe17307d84"
 
 [[rules]]
 id = "nanoprintf-upstream"
