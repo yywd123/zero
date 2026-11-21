@@ -56,3 +56,23 @@ class InputInjectionSettingsTests(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+class MouseInjectionSettingsTests(unittest.TestCase):
+    """鼠标注入同样是 opt-in：没有真实输入源时，AUX 解析只能靠 host 近似。"""
+
+    def test_disabled_by_default(self):
+        with mock.patch.dict(os.environ, {}, clear=True):
+            self.assertIsNone(production_runner._mouse_injection_settings())
+
+    def test_parses_relative_offset(self):
+        with mock.patch.dict(os.environ, {"ZERO_QEMU_SEND_MOUSE": "8,-3"},
+                             clear=True):
+            self.assertEqual(
+                production_runner._mouse_injection_settings(), (8, -3))
+
+    def test_rejects_malformed_offset(self):
+        with mock.patch.dict(os.environ, {"ZERO_QEMU_SEND_MOUSE": "8"},
+                             clear=True):
+            with self.assertRaises(RuntimeError):
+                production_runner._mouse_injection_settings()

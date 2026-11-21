@@ -548,6 +548,21 @@ def _input_injection_settings() -> tuple[list[str], float, int] | None:
     return keys, interval, limit
 
 
+def _mouse_injection_settings() -> tuple[int, int] | None:
+    """
+    可选鼠标注入：每轮送一次相对位移。PS/2 鼠标的验证绕不过真实输入源，
+    否则 driver 里的 AUX 解析只能靠 host 近似。
+    格式 "dx,dy"，例如 "8,0" 或 "0,-8"。
+    """
+    raw = os.environ.get("ZERO_QEMU_SEND_MOUSE")
+    if not raw:
+        return None
+    parts = [item.strip() for item in raw.split(",") if item.strip()]
+    if len(parts) != 2:
+        raise RuntimeError("production EFI mouse injection configuration is invalid")
+    return int(parts[0]), int(parts[1])
+
+
 def _screendump_if_requested(qmp: Path, run_dir: Path) -> None:
     """
     可选视觉证据：root 终止事实到达后、QEMU 退出前截一帧 framebuffer。
@@ -950,8 +965,10 @@ def run(
         deadline = time.monotonic() + timeout
         completion: dict[str, object] | None = None
         injection = _input_injection_settings()
+        mouse = _mouse_injection_settings()
         injection_session: QmpSession | None = None
         injected = 0
+        mouse_sent = 0
         try:
             while time.monotonic() < deadline:
                 completion = _terminal_dump(serial)
@@ -960,6 +977,29 @@ def run(
                 if process.poll() is not None:
                     raise RuntimeError("production EFI exited before terminal completion")
                 pause = 1.0
+                want_injection = (injection is not None and injected < injection[2]) \
+                    or (mouse is not None and mouse_sent < 20)
+                if want_injection and injection_session is None:
+                    injection_session = QmpSession(
+                        qmp, timeout=3, journal_path=qmp_journal,
+                        attempt_id=attempt.attempt_uuid,
+                        attempt_journal_path=attempt_journal_path)
+                    injection_session.connect()
+                if mouse is not None and mouse_sent < 20:
+                    sent = injection_session.execute(
+                        "input-send-event",
+                        {"events": [
+                            {"type": "rel", "data": {"axis": "x", "value": mouse[0]}},
+                            {"type": "rel", "data": {"axis": "y", "value": mouse[1]}},
+                        ]},
+                        side_effecting=True, timeout=3)
+                    mouse_sent += 1
+                    attempt.append("input-mouse-sent", count=mouse_sent,
+                                   dx=mouse[0], dy=mouse[1],
+                                   outcome=sent.outcome.value)
+                    if not sent.accepted:
+                        print(f"production EFI mouse injection: rejected {mouse}")
+                    pause = float(os.environ.get("ZERO_QEMU_SEND_KEY_INTERVAL", "1.0"))
                 if injection is not None and injected < injection[2]:
                     if injection_session is None:
                         injection_session = QmpSession(
