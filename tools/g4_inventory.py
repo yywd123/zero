@@ -29,6 +29,12 @@ def macros(zero):
     return found
 
 
+def wrapper_name(macro):
+    """ZERO_EXPERIMENTAL_DEVICE_SYSCALL_PIO_READ → zero_experimental_device_pio_read"""
+    short = macro.replace("ZERO_EXPERIMENTAL_DEVICE_SYSCALL_", "").lower()
+    return "zero_experimental_device_" + short
+
+
 def count(paths, name):
     total = 0
     for root in paths:
@@ -55,8 +61,12 @@ def main():
     for name, number in sorted(macros(zero).items(), key=lambda kv: kv[1]):
         if not (0x7F000100 <= number <= 0x7F0001FF):
             continue  # 只看 Device 区
-        cells = {zone: count([(zero if p.startswith("zero/") else ones)
-                              / p.split("/", 1)[1] for p in paths], name)
+        # 宏名和包装名都要数：生产 init 用的是内联包装（view_revalidate 这种），
+        # 只数宏会把"有人用"误判成零消费者（踩过，撤销过一次提交）。
+        names = (name, wrapper_name(name))
+        cells = {zone: sum(count([(zero if p.startswith("zero/") else ones)
+                                  / p.split("/", 1)[1] for p in paths], n)
+                          for n in names)
                  for zone, paths in ZONE.items()}
         rows.append((number, name.replace("ZERO_EXPERIMENTAL_DEVICE_SYSCALL_", ""), cells))
 

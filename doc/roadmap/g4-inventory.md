@@ -2,43 +2,46 @@
 
 生成：`python3 tools/g4_inventory.py --zero . --ones ../ones`
 
-判据只看"谁在使用宏"：生产 init 在用 → 最后删；只有探针在用 → 先迁消费者；
-只有 ABI 测试引用 → 可立即删（删时同步那条测试）。
+判据：**宏名与内联包装名都要数**。生产 init 调的是包装
+（`zero_experimental_device_view_revalidate` 这种），只数宏会把
+"生产在用"误判成"零消费者"——这个错我犯过一次，撤销了提交 f7f5c48。
+
+只有 ABI 测试引用 → 可立即删；只有探针/驱动在用 → 先迁消费者；
+生产 init 在用 → 最后删。
 
 | 编号 | 宏 | 生产 | zero单测 | ones运行时 | ones驱动 | ones探针 | 判定 |
 |---|---|---|---|---|---|---|---|
-| 0x7f000100 | CATALOG_SCAN | 1 | 1 | 0 | 0 | 2 | 生产在用 → 最后删 |
-| 0x7f000101 | SCAN_NEXT | 1 | 1 | 0 | 0 | 2 | 生产在用 → 最后删 |
-| 0x7f000102 | VIEW_DESCRIBE | 1 | 1 | 0 | 0 | 2 | 生产在用 → 最后删 |
-| 0x7f000103 | VIEW_REVALIDATE | 0 | 1 | 0 | 0 | 0 | **无消费者 → 可立即删** |
-| 0x7f000104 | CLAIM_PROPOSE | 0 | 1 | 0 | 0 | 1 | 仅探针/驱动在用 → 先迁消费者 |
-| 0x7f000105 | PROPOSAL_DESCRIBE | 0 | 1 | 0 | 0 | 1 | 仅探针/驱动在用 → 先迁消费者 |
+| 0x7f000100 | CATALOG_SCAN | 2 | 1 | 0 | 0 | 2 | 生产在用 → 最后删 |
+| 0x7f000101 | SCAN_NEXT | 4 | 8 | 0 | 0 | 4 | 生产在用 → 最后删 |
+| 0x7f000102 | VIEW_DESCRIBE | 2 | 1 | 0 | 0 | 2 | 生产在用 → 最后删 |
+| 0x7f000103 | VIEW_REVALIDATE | 1 | 1 | 0 | 0 | 0 | 生产在用 → 最后删 |
+| 0x7f000104 | CLAIM_PROPOSE | 1 | 1 | 0 | 0 | 1 | 生产在用 → 最后删 |
+| 0x7f000105 | PROPOSAL_DESCRIBE | 1 | 1 | 0 | 0 | 1 | 生产在用 → 最后删 |
 | 0x7f000106 | RECEIPT_OPEN | 0 | 1 | 0 | 0 | 0 | **无消费者 → 可立即删** |
-| 0x7f000107 | RECEIPT_STATE_READ | 0 | 1 | 0 | 0 | 1 | 仅探针/驱动在用 → 先迁消费者 |
+| 0x7f000107 | RECEIPT_STATE_READ | 2 | 1 | 0 | 0 | 1 | 生产在用 → 最后删 |
 | 0x7f000108 | RECEIPT_STATE_WAIT | 0 | 1 | 0 | 0 | 1 | 仅探针/驱动在用 → 先迁消费者 |
-| 0x7f000109 | RECEIPT_FORGET | 0 | 1 | 0 | 0 | 0 | **无消费者 → 可立即删** |
-| 0x7f00010a | CLAIM_COMMIT | 0 | 1 | 0 | 0 | 1 | 仅探针/驱动在用 → 先迁消费者 |
-| 0x7f00010b | MMIO_MAP | 0 | 1 | 0 | 0 | 2 | 仅探针/驱动在用 → 先迁消费者 |
+| 0x7f000109 | RECEIPT_FORGET | 1 | 1 | 0 | 0 | 0 | 生产在用 → 最后删 |
+| 0x7f00010a | CLAIM_COMMIT | 1 | 1 | 0 | 0 | 1 | 生产在用 → 最后删 |
+| 0x7f00010b | MMIO_MAP | 0 | 13 | 0 | 0 | 4 | 仅探针/驱动在用 → 先迁消费者 |
 | 0x7f00010c | MMIO_UNMAP | 0 | 1 | 0 | 0 | 2 | 仅探针/驱动在用 → 先迁消费者 |
-| 0x7f00010d | CATALOG_OPEN | 1 | 1 | 0 | 0 | 5 | 生产在用 → 最后删 |
-| 0x7f00010e | CONTROL_STATE_READ | 0 | 1 | 0 | 0 | 0 | **无消费者 → 可立即删** |
-| 0x7f00010f | CONTROL_REVOKE | 0 | 1 | 0 | 0 | 1 | 仅探针/驱动在用 → 先迁消费者 |
+| 0x7f00010d | CATALOG_OPEN | 2 | 1 | 0 | 0 | 5 | 生产在用 → 最后删 |
+| 0x7f00010e | CONTROL_STATE_READ | 1 | 1 | 0 | 0 | 0 | 生产在用 → 最后删 |
+| 0x7f00010f | CONTROL_REVOKE | 1 | 1 | 0 | 0 | 1 | 生产在用 → 最后删 |
 | 0x7f000110 | BUNDLE_DESCRIBE | 0 | 1 | 0 | 0 | 0 | **无消费者 → 可立即删** |
 | 0x7f000111 | PIO_READ | 0 | 1 | 0 | 1 | 2 | 仅探针/驱动在用 → 先迁消费者 |
 | 0x7f000112 | PIO_WRITE | 0 | 1 | 0 | 1 | 4 | 仅探针/驱动在用 → 先迁消费者 |
 | 0x7f000113 | IRQ_ARM | 0 | 1 | 0 | 1 | 4 | 仅探针/驱动在用 → 先迁消费者 |
-| 0x7f000114 | IRQ_WAIT | 0 | 1 | 0 | 2 | 3 | 仅探针/驱动在用 → 先迁消费者 |
+| 0x7f000114 | IRQ_WAIT | 0 | 7 | 0 | 2 | 3 | 仅探针/驱动在用 → 先迁消费者 |
 | 0x7f000115 | IRQ_DELIVERY_READ | 0 | 1 | 0 | 1 | 3 | 仅探针/驱动在用 → 先迁消费者 |
 | 0x7f000116 | IRQ_ACK | 0 | 1 | 0 | 1 | 3 | 仅探针/驱动在用 → 先迁消费者 |
 | 0x7f000117 | IRQ_MASK | 0 | 1 | 0 | 0 | 0 | **无消费者 → 可立即删** |
-| 0x7f000118 | PUBLISH | 0 | 1 | 0 | 0 | 8 | 仅探针/驱动在用 → 先迁消费者 |
+| 0x7f000118 | PUBLISH | 2 | 5 | 0 | 0 | 11 | 生产在用 → 最后删 |
 
-## 结论
+## 结论（修正后）
 
-1. **现在能删的只有 6 个**（上面标"可立即删"的），它们只被 ABI 测试引用，删掉要同步
-   `unittests/syscall_abi_test.c` 与 `doc/roadmap/entry-abi.md` 的号段表。
-2. **真正的阻塞是生产链**：`CATALOG_OPEN → CATALOG_SCAN → SCAN_NEXT → VIEW_DESCRIBE`
-   四个仍在 `user/init/production_init.c` 里（propose/receipt/control 也还在用）。
-   在把生产 COM2 的 claim 生命周期迁到 grant 之前，claim 的 4504 行一行都不能删。
-3. 顺序：先迁生产链（P1）→ 再迁探针（device_probe / publish_probe / pci_window_probe）
-   → 最后删 syscall + 文件 + object 类型。
+1. **真正零消费者的只有 3 个**：`RECEIPT_OPEN 0x106`、`BUNDLE_DESCRIBE 0x110`、
+   `IRQ_MASK 0x117`。删它们要同步 `unittests/syscall_abi_test.c` 与 entry-abi 号段表。
+2. 生产 init 用到的比第一版清单多：还包含 `VIEW_REVALIDATE`、`PROPOSAL_DESCRIBE`、
+   `CLAIM_COMMIT`、`RECEIPT_STATE_READ`、`CONTROL_REVOKE`、`PUBLISH`。
+3. 所以 G4 的 P1 不只是"迁 COM2 的 PIO/IRQ"，还要处理 **PUBLISH 与 receipt/control
+   这组状态机**——生产链的 claim 生命周期比探针重。
