@@ -1,4 +1,5 @@
 #include <kernel/resource_grant_object.h>
+#include <kernel/resource_grant_mmio.h>
 
 #include <kernel/capability.h>
 #include <kernel/clocksource.h>
@@ -226,6 +227,68 @@ int64_t resource_grant_describe_syscall(process_t *process, uint64_t grant_handl
 		ret = copy_to_user((void *)user_description, &description,
 			sizeof(description));
 	if(grant) kobject_put(&grant->object);
+	raw_spinlock_release(&grant_lock);
+	return ret;
+}
+
+int64_t resource_grant_mmio_map_syscall(process_t *process, uint64_t handle,
+		uintptr_t user_request) {
+	if(!process || user_request == 0 || (user_request & 7)) return -EINVAL;
+	zero_experimental_resource_grant_mmio_map_request_t request;
+	int ret = syscall_descriptor_copy_fixed_version(user_request, &request,
+		sizeof(request), ZERO_EXPERIMENTAL_RESOURCE_GRANT_ABI_EPOCH,
+		ZERO_EXPERIMENTAL_RESOURCE_GRANT_MMIO_MAP_FIXED_NOREPLACE);
+	if(ret != 0) return ret;
+	raw_spinlock_acquire(&grant_lock);
+	resource_grant_object_t *grant = NULL;
+	ret = lookup_grant(process, (cap_handle_t)handle, CAP_RIGHT_CLOSE, &grant);
+	uint32_t slot = RESOURCE_GRANT_CAPACITY;
+	if(ret == 0) slot = grant->slot;
+	if(grant) kobject_put(&grant->object);
+	uint16_t kind = 0;
+	uint64_t base = 0, length = 0, rights = 0;
+	if(ret == 0)
+		ret = resource_grant_describe(slot, &kind, &base, &length, &rights,
+			NULL, NULL);
+	if(ret == 0 && (kind != ZERO_EXPERIMENTAL_RESOURCE_GRANT_KIND_MMIO
+			|| !(rights & ZERO_EXPERIMENTAL_RESOURCE_GRANT_MMIO_RIGHT_MAP)))
+		ret = -EPERM;
+	/* 必须落在自己这份 grant 里：这是范围授权，不是"整段 MMIO 可用"。 */
+	if(ret == 0 && (request.offset > length
+			|| request.length > length - request.offset))
+		ret = -ERANGE;
+	if(ret == 0)
+		ret = resource_grant_mmio_map(process, slot, base, request.offset,
+			request.length, (uintptr_t)request.target_virtual_address,
+			request.protections, request.flags);
+	raw_spinlock_release(&grant_lock);
+	return ret;
+}
+
+int64_t resource_grant_mmio_unmap_syscall(process_t *process, uint64_t handle,
+		uintptr_t user_request) {
+	if(!process || user_request == 0 || (user_request & 7)) return -EINVAL;
+	zero_experimental_resource_grant_mmio_unmap_request_t request;
+	int ret = syscall_descriptor_copy_fixed_version(user_request, &request,
+		sizeof(request), ZERO_EXPERIMENTAL_RESOURCE_GRANT_ABI_EPOCH, 0);
+	if(ret != 0) return ret;
+	if(request.reserved0 != 0 || request.reserved1 != 0) return -EINVAL;
+	raw_spinlock_acquire(&grant_lock);
+	resource_grant_object_t *grant = NULL;
+	ret = lookup_grant(process, (cap_handle_t)handle, CAP_RIGHT_CLOSE, &grant);
+	uint32_t slot = RESOURCE_GRANT_CAPACITY;
+	if(ret == 0) slot = grant->slot;
+	if(grant) kobject_put(&grant->object);
+	uint16_t kind = 0;
+	uint64_t rights = 0;
+	if(ret == 0) ret = resource_grant_describe(slot, &kind, NULL, NULL, &rights,
+		NULL, NULL);
+	if(ret == 0 && (kind != ZERO_EXPERIMENTAL_RESOURCE_GRANT_KIND_MMIO
+			|| !(rights & ZERO_EXPERIMENTAL_RESOURCE_GRANT_MMIO_RIGHT_UNMAP)))
+		ret = -EPERM;
+	if(ret == 0)
+		ret = resource_grant_mmio_unmap(process, slot,
+			(uintptr_t)request.target_virtual_address, request.length);
 	raw_spinlock_release(&grant_lock);
 	return ret;
 }

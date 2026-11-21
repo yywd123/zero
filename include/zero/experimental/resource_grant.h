@@ -145,6 +145,50 @@ typedef struct zero_experimental_resource_grant_irq_delivery {
 static_assert(sizeof(zero_experimental_resource_grant_irq_delivery_t) == 32,
 	"grant irq delivery must stay 32 bytes");
 
+/*
+ * MMIO_MAP / MMIO_UNMAP：把 grant 范围内的一段窗口映射进调用者的地址空间。
+ *
+ * 映射与 grant 一起受约束：有活映射时撤根返回 -EBUSY（映射按 lease 记账），
+ * 所以撤销成功意味着"这段物理内存已经没人能写"。cache class 不在请求里：
+ * 它来自 physical_resource_registry 对该范围记录的事实，驱动不能自报。
+ */
+#define ZERO_EXPERIMENTAL_RESOURCE_GRANT_SYSCALL_MMIO_MAP UINT64_C(0x7f000e05)
+#define ZERO_EXPERIMENTAL_RESOURCE_GRANT_SYSCALL_MMIO_UNMAP UINT64_C(0x7f000e06)
+
+#define ZERO_EXPERIMENTAL_RESOURCE_GRANT_MMIO_MAP_FIXED_NOREPLACE (UINT16_C(1) << 0)
+
+#define ZERO_EXPERIMENTAL_RESOURCE_GRANT_PROT_READ (UINT64_C(1) << 0)
+#define ZERO_EXPERIMENTAL_RESOURCE_GRANT_PROT_WRITE (UINT64_C(1) << 1)
+#define ZERO_EXPERIMENTAL_RESOURCE_GRANT_PROT_MASK \
+	(ZERO_EXPERIMENTAL_RESOURCE_GRANT_PROT_READ \
+		| ZERO_EXPERIMENTAL_RESOURCE_GRANT_PROT_WRITE)
+
+typedef struct zero_experimental_resource_grant_mmio_map_request {
+	/* 与 syscall_descriptor_header_t 同形：size/epoch/flags。 */
+	uint32_t size;
+	uint16_t epoch;
+	uint16_t flags;   /* 只认 FIXED_NOREPLACE */
+	uint64_t offset;  /* grant 内偏移，页对齐 */
+	uint64_t length;  /* 页对齐，offset+length 不出 grant */
+	uint64_t target_virtual_address; /* 页对齐 */
+	uint64_t protections;            /* 必须含 READ */
+} zero_experimental_resource_grant_mmio_map_request_t;
+
+static_assert(sizeof(zero_experimental_resource_grant_mmio_map_request_t) == 40,
+	"grant mmio map request must stay 40 bytes");
+
+typedef struct zero_experimental_resource_grant_mmio_unmap_request {
+	uint32_t size;
+	uint16_t epoch;
+	uint16_t reserved0;
+	uint64_t target_virtual_address;
+	uint64_t length;
+	uint64_t reserved1;
+} zero_experimental_resource_grant_mmio_unmap_request_t;
+
+static_assert(sizeof(zero_experimental_resource_grant_mmio_unmap_request_t) == 32,
+	"grant mmio unmap request must stay 32 bytes");
+
 /* 故障注入：撤销后置条件未满足时必须失败，而不是"看起来收回了"。 */
 #define ZERO_EXPERIMENTAL_RESOURCE_GRANT_FAULT_REVOKE_LEGACY_LEAK (UINT64_C(1) << 0)
 

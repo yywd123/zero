@@ -558,14 +558,14 @@ number = 0x7f000000 | (area_id << 8) | operation_id
 | `0x0b` | `0x7f000b00..0x7f000bff` | Debug | `0x00` |
 | `0x0c` | `0x7f000c00..0x7f000cff` | Firmware Window | `0x00..0x02` |
 | `0x0d` | `0x7f000d00..0x7f000dff` | PCI Window | `0x00..0x03` |
-| `0x0e` | `0x7f000e00..0x7f000eff` | Resource Grant | `0x00..0x04` |
+| `0x0e` | `0x7f000e00..0x7f000eff` | Resource Grant | `0x00..0x06` |
 
 `0x0c`（Firmware Window）和 `0x0d`（PCI Window）本来就带独立descriptor并已实现，
 此前漏登记；`0x0e` 是 Resource Grant 的正式区域。
 
 `resource grant` 的五个编号曾短暂落在 `0x01` 的 `0x20..0x24`（违反area独占规则），现已迁到
 自己的 `0x0e` 段：`DESCRIBE 0x0e00`、`CREATE 0x0e01`、`RELEASE 0x0e02`、`ROOT_OPEN 0x0e03`、
-`INSTALL 0x0e04`。迁移时同步了公共header、dispatcher、ones侧消费者与ABI行为测试；
+`INSTALL 0x0e04`；MMIO 映射补 `MMIO_MAP 0x0e05`、`MMIO_UNMAP 0x0e06`。迁移时同步了公共header、dispatcher、ones侧消费者与ABI行为测试；
 `0x01` 段的 `0x19..0x3f` 仍空闲，未被占用。
 
 `0x07..0x0b`这五个区域承载从低端段迁入的已实现编号：Capability（`cap_close`/`cap_duplicate`/`cap_revoke`/`cap_derive`/`cap_move`）、

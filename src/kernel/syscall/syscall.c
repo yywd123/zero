@@ -638,6 +638,14 @@ static struct intr_regs_frame *syscall_handler(
 				frame->regs.rdi, frame->regs.rsi, frame->regs.rdx,
 				frame->regs.r10);
 			break;
+		case ZERO_EXPERIMENTAL_RESOURCE_GRANT_SYSCALL_MMIO_MAP:
+			frame->regs.rax = resource_grant_mmio_map_syscall(process,
+				frame->regs.rdi, frame->regs.rsi);
+			break;
+		case ZERO_EXPERIMENTAL_RESOURCE_GRANT_SYSCALL_MMIO_UNMAP:
+			frame->regs.rax = resource_grant_mmio_unmap_syscall(process,
+				frame->regs.rdi, frame->regs.rsi);
+			break;
 		case ZERO_EXPERIMENTAL_DEVICE_SYSCALL_IRQ_ARM:
 			frame->regs.rax = resource_grant_irq_arm_syscall(process,
 				frame->regs.rdi);

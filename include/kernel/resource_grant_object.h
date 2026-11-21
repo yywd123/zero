@@ -40,5 +40,10 @@ int64_t resource_grant_irq_wait_syscall(process_t *process, uint64_t handle,
 		uintptr_t user_request);
 int64_t resource_grant_irq_ack_syscall(process_t *process, uint64_t handle,
 		uint64_t sequence, uint64_t reserved, uint64_t flags);
+/* MMIO：把 grant 内的窗口映进调用者地址空间；撤销受 lease 记账约束。 */
+int64_t resource_grant_mmio_map_syscall(process_t *process, uint64_t handle,
+		uintptr_t user_request);
+int64_t resource_grant_mmio_unmap_syscall(process_t *process, uint64_t handle,
+		uintptr_t user_request);
 int64_t resource_grant_install_syscall(process_t *process,
 		uint64_t process_handle, uint64_t grant_handle);

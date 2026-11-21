@@ -1,6 +1,7 @@
 #include <errno.h>
 
 #include <kernel/resource_grant.h>
+#include <kernel/resource_grant_mmio.h>
 #include <kernel/resource_grant_pio.h>
 #include <zero/experimental/resource_grant.h>
 
@@ -223,6 +224,28 @@ static bool orphan_accounting_test(void) {
 	return true;
 }
 
+/* MMIO 映射请求的六条拒绝条件（纯形状，不碰地址空间）。 */
+static bool mmio_map_shape_test(void) {
+	const uint64_t R = ZERO_EXPERIMENTAL_RESOURCE_GRANT_PROT_READ;
+	const uint64_t RW = R | ZERO_EXPERIMENTAL_RESOURCE_GRANT_PROT_WRITE;
+	const uint16_t N = ZERO_EXPERIMENTAL_RESOURCE_GRANT_MMIO_MAP_FIXED_NOREPLACE;
+	uint64_t page = RESOURCE_GRANT_MMIO_PAGE_SIZE;
+	/* 合法：一个页，可读可写，目标页对齐，flags 只带 NOREPLACE。 */
+	TEST_CHECK(resource_grant_mmio_shape_ok(0, page, 0x400000, RW, N) == 0);
+	/* 偏移、长度、目标任一未对齐都拒绝。 */
+	TEST_CHECK(resource_grant_mmio_shape_ok(1, page, 0x400000, RW, N) == -EINVAL);
+	TEST_CHECK(resource_grant_mmio_shape_ok(0, page - 1, 0x400000, RW, N) == -EINVAL);
+	TEST_CHECK(resource_grant_mmio_shape_ok(0, page, 0x400001, RW, N) == -EINVAL);
+	/* 长度 0、未知 flags、没有读权、越界保护位都拒绝。 */
+	TEST_CHECK(resource_grant_mmio_shape_ok(0, 0, 0x400000, RW, N) == -EINVAL);
+	TEST_CHECK(resource_grant_mmio_shape_ok(0, page, 0x400000, RW, 0) == -EINVAL);
+	TEST_CHECK(resource_grant_mmio_shape_ok(0, page, 0x400000,
+		ZERO_EXPERIMENTAL_RESOURCE_GRANT_PROT_WRITE, N) == -EINVAL);
+	TEST_CHECK(resource_grant_mmio_shape_ok(0, page, 0x400000,
+		RW | (UINT64_C(1) << 40), N) == -EINVAL);
+	return true;
+}
+
 bool resource_grant_test(void) {
 	TEST_CHECK(pio_leaf_and_shape_test());
 	TEST_CHECK(no_chain_test());
@@ -231,6 +254,7 @@ bool resource_grant_test(void) {
 	TEST_CHECK(injected_lease_blocks_revoke_test());
 	TEST_CHECK(stale_handle_generation_test());
 	TEST_CHECK(pio_segment_rule_test());
+	TEST_CHECK(mmio_map_shape_test());
 	TEST_CHECK(orphan_accounting_test());
 	resource_grant_table_reset();
 	return true;

@@ -1,4 +1,5 @@
 #include <kernel/resource_grant.h>
+#include <kernel/resource_grant_mmio.h>
 #include <kernel/resource_grant_irq.h>
 
 #include <zero/errno.h>
@@ -158,6 +159,9 @@ static int release_tree(uint32_t index) {
 	/* IRQ leaf 带着向量与路由：撤销时必须一起归还，否则向量泄漏。 */
 	if(g->kind == ZERO_EXPERIMENTAL_RESOURCE_GRANT_KIND_IRQ)
 		(void)resource_grant_irq_release_slot(index);
+	/* MMIO 的活映射由 lease 挡住撤销；到这里还有残留就是记账错了。 */
+	if(g->kind == ZERO_EXPERIMENTAL_RESOURCE_GRANT_KIND_MMIO)
+		resource_grant_mmio_release_slot(index);
 	g->state = RESOURCE_GRANT_STATE_RELEASED;
 	g->generation = ++generation_counter;
 	return 0;
