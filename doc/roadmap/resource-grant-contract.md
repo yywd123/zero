@@ -82,7 +82,30 @@ A2-c2  ARM / MASK / DELIVERY_READ / ACK 接线
          键盘注入能拿到 press+release；负例：未 ARM 就 DELIVERY_READ → -EAGAIN。
    不做：一次投递多次 ACK 的语义（ACK 幂等，二次 ACK → -EINVAL）。
 
-A2-c3  WAIT 的完整形状
+A2-c3  WAIT 的完整形状——分三小步，每步一个 gate
+
+  c3-1 进程配额与操作创建
+    wait_operation_create(process->quota_account, ...) 取代 A2-b 里的“随便一个 account”。
+    gate：同一进程建两个 WAIT，第二个在配额不足时 -ENOMEM/-EAGAIN，而不是 OOM。
+    这一小步不动调度，先把“谁付费”钉死。
+
+  c3-2 调度安装与唤醒
+    sched_wait_operation_install_current(&operation)：当前线程可被该操作唤醒；
+    投递/撤销/关闭三条路径都通过 wait_operation_complete 结束它。
+    gate：host 里模拟“投递先到、等待后到”与“等待先到、投递后到”两个顺序都要正确完成；
+    撤销时等待者必须观察 REVOKED（这条在 A2-b 已有，需在新形状下复跑）。
+    风险点：install_current 在 syscall 路径里带调度语义，锁序必须与 grant_lock 分离——
+    先 install 再取 grant_lock，或反过来，二者只能有一个顺序，写进注释并加注释断言。
+
+  c3-3 cap 依赖与 deadline
+    capability_dependency_attach(cap, wake)：关 cap / 撤 cap 也唤醒等待者；
+    deadline_ns != 0 时 charge(QUOTA_DEADLINES) 并挂 deadline_node（超时观察 TIMEOUT）。
+    gate：三条唤醒来源各一个用例（投递 CONDITION / 撤销 REVOKED / 关 cap CLOSED），
+    外加超时 TIMEOUT；撤销那条要有红证人。
+
+  不做：多个等待者共享同一路 IRQ（第二个等待者 -EBUSY 已定死）；
+        等待期间迁移到另一路 IRQ（要重新 route，没有消费者）。
+
    在 A2-b 的 wait_attach 上补三件（A2-b 那版只是 host 近似）：
      wait_operation_create(process->quota_account, ...)         按进程配额
      sched_wait_operation_install_current(&operation)           当前线程可被唤醒
