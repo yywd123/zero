@@ -47,12 +47,14 @@ static bool transitions_test(void) {
 
 	TEST_CHECK(resource_grant_irq_ack(1, false, &ops) == 0);
 	TEST_CHECK(resource_grant_irq_state(1) == RESOURCE_GRANT_IRQ_MASKED);
-	TEST_CHECK(resource_grant_irq_sequence(1) == 0);
+	/* 序号单调：ACK 不归零，否则第二次投递的水位判断会永远相等。 */
+	TEST_CHECK(resource_grant_irq_sequence(1) == 2);
 	/* 没有 outstanding 时 ack 非法。 */
 	TEST_CHECK(resource_grant_irq_ack(1, false, &ops) == -EINVAL);
 	/* MASKED 时投递不该被记成一次投递。 */
 	TEST_CHECK(resource_grant_irq_deliver(1, &sequence) == -EAGAIN);
-	TEST_CHECK(resource_grant_irq_sequence(1) == 0);
+	/* MASKED 的投递被拒，序号保持上次的值（单调，不回退）。 */
+	TEST_CHECK(resource_grant_irq_sequence(1) == 2);
 	return true;
 }
 
@@ -64,7 +66,11 @@ static bool revoke_postcondition_test(void) {
 	TEST_CHECK(resource_grant_irq_deliver(2, &sequence) == 0);
 	/* 有未确认投递时不允许撤：这是撤销后置条件的判定点。 */
 	TEST_CHECK(!resource_grant_irq_releasable(2));
+	/* mask 只表示"别再送来"，未确认投递还在：仍不可撤销。 */
 	TEST_CHECK(resource_grant_irq_mask(2, &ops) == 0);
+	TEST_CHECK(!resource_grant_irq_releasable(2));
+	/* ACK 之后才真正放得掉。 */
+	TEST_CHECK(resource_grant_irq_ack(2, false, &ops) == 0);
 	TEST_CHECK(resource_grant_irq_releasable(2));
 	TEST_CHECK(resource_grant_irq_state(2) == RESOURCE_GRANT_IRQ_MASKED);
 	return true;
@@ -129,6 +135,11 @@ static void probe_operation_release(wait_operation_t *operation) {
 }
 
 static bool probe_account(quota_account_t *account, uint64_t waiters) {
+	/* host 没有 slab：任何用到 wait_operation 的用例都必须先装 test backend。 */
+	wait_operation_set_test_backend(&(wait_operation_test_backend_t) {
+		.allocate = probe_allocate,
+		.free = probe_free,
+	});
 	uint64_t quotas[QUOTA_CATEGORY_COUNT];
 	for(size_t i = 0; i < QUOTA_CATEGORY_COUNT; i++) quotas[i] = UINT64_MAX;
 	quotas[QUOTA_WAITERS] = waiters;
@@ -183,31 +194,6 @@ static bool wait_attach_and_wake_test(void) {
 	return true;
 }
 
-static bool delivery_first_test(void) {
-	/* 投递先到、等待后到：attach 返回 1，表示"不要阻塞"。
-	   这条与上一条成对，才是"两个顺序都要正确完成"的完整判据。 */
-	const resource_grant_irq_ops_t ops = { .mask = mask_ok, .unmask = unmask_ok };
-	quota_account_t account;
-	TEST_CHECK(probe_account(&account, 1));
-	TEST_CHECK(resource_grant_irq_attach(11, 110, 13, 44, 0) == 0);
-	TEST_CHECK(resource_grant_irq_arm(11, &ops) == 0);
-	uint64_t sequence = 0;
-	TEST_CHECK(resource_grant_irq_deliver(11, &sequence) == 0);
-	wait_operation_t *operation = NULL;
-	TEST_CHECK(resource_grant_irq_wait_prepare(&account, UINT64_MAX,
-		&operation) == 0);
-	TEST_CHECK(resource_grant_irq_wait_attach(11, operation) == 1);
-	/* 调用者的收尾形状与 syscall 一致：先按 CONDITION 结束，再 put。 */
-	(void)wait_operation_complete(operation, WAIT_RESULT_CONDITION, 0);
-	wait_operation_put(operation);
-	wait_operation_reap(8);
-	/* 投递仍然在，等待没有把它吃掉。 */
-	TEST_CHECK(resource_grant_irq_sequence(11) == sequence);
-	TEST_CHECK(resource_grant_irq_delivery_read(11, &sequence, NULL, NULL) == 0);
-	TEST_CHECK(resource_grant_irq_ack(11, false, &ops) == 0);
-	quota_account_release(&account);
-	return true;
-}
 
 static bool wait_revoked_on_mask_test(void) {
 	/* 撤销路径必须把等待者唤醒成 REVOKED，不能静默丢唤醒。 */
@@ -220,7 +206,8 @@ static bool wait_revoked_on_mask_test(void) {
 	TEST_CHECK(resource_grant_irq_wait_prepare(&account, UINT64_MAX,
 		&operation) == 0);
 	TEST_CHECK(resource_grant_irq_wait_attach(6, operation) == 0);
-	TEST_CHECK(resource_grant_irq_mask(6, &ops) == 0);
+	/* 撤销（释放 slot）才唤醒；单纯 mask 不该让等待者以为 IRQ 消失了。 */
+	TEST_CHECK(resource_grant_irq_release_slot(6) == 0);
 	int32_t detail = 0;
 	TEST_CHECK(wait_operation_result(operation, &detail) == WAIT_RESULT_REVOKED);
 	wait_operation_put(operation);
@@ -345,14 +332,60 @@ static bool route_registration_test(void) {
 	return true;
 }
 
+
+/*
+ * 投递先后与 ACK 之后的第二次投递。
+ *
+ * 两个语义一起钉住：
+ *   1) 投递先到、等待后到：wait_attach 应返回 1（"已经有一次投递，别阻塞"）
+ *   2) read→ack 之后第二次投递必须还能读到——PS/2 的 press/release 是两次边沿；
+ *      曾经的 bug 是 ACK 把序号归零，导致 last_read == sequence 永远 -EAGAIN
+ */
+static bool delivery_and_ack_regression_test(void) {
+	const resource_grant_irq_ops_t ops = { .mask = mask_ok, .unmask = unmask_ok };
+	TEST_CHECK(resource_grant_irq_attach(21, 210, 21, 51, 0) == 0);
+	TEST_CHECK(resource_grant_irq_arm(21, &ops) == 0);
+
+	/* 1) 投递先到 */
+	uint64_t sequence = 0;
+	TEST_CHECK(resource_grant_irq_deliver(21, &sequence) == 0);
+	TEST_CHECK(sequence == 1);
+	quota_account_t account;
+	TEST_CHECK(probe_account(&account, 1));
+	wait_operation_t *operation = NULL;
+	TEST_CHECK(resource_grant_irq_wait_prepare(&account, UINT64_MAX,
+		&operation) == 0);
+	TEST_CHECK(resource_grant_irq_wait_attach(21, operation) == 1);
+	wait_operation_put(operation);
+	wait_operation_reap(8);
+	TEST_CHECK(resource_grant_irq_pending(21));
+	TEST_CHECK(resource_grant_irq_delivery_read(21, &sequence, NULL, NULL) == 0);
+	TEST_CHECK(resource_grant_irq_ack(21, true, &ops) == 0);
+	/* WAIT 的判据是"有未确认投递"；ACK 之后必须能重新阻塞，否则会把旧投递当新事件。 */
+	TEST_CHECK(!resource_grant_irq_pending(21));
+	/* 同一次投递不能重复读 */
+	TEST_CHECK(resource_grant_irq_delivery_read(21, &sequence, NULL, NULL) == -EAGAIN);
+
+	/* 2) ACK 之后第二次投递仍可读 */
+	uint64_t next = 0;
+	TEST_CHECK(resource_grant_irq_deliver(21, &next) == 0);
+	TEST_CHECK(next > sequence);
+	TEST_CHECK(resource_grant_irq_delivery_read(21, &next, NULL, NULL) == 0);
+	TEST_CHECK(resource_grant_irq_ack(21, false, &ops) == 0);
+	TEST_CHECK(resource_grant_irq_detach(21) == 0);
+	quota_account_release(&account);
+	return true;
+}
+
 bool resource_grant_irq_test(void) {
+	TEST_CHECK(delivery_and_ack_regression_test());
 	TEST_CHECK(transitions_test());
 	TEST_CHECK(revoke_postcondition_test());
 	TEST_CHECK(mask_failure_keeps_state_test());
 	TEST_CHECK(arm_failure_and_detach_test());
 	TEST_CHECK(harness_probe_test());
 	TEST_CHECK(wait_attach_and_wake_test());
-	TEST_CHECK(delivery_first_test());
+
 	TEST_CHECK(wait_revoked_on_mask_test());
 	TEST_CHECK(gsi_conflict_test());
 	TEST_CHECK(wait_quota_test());

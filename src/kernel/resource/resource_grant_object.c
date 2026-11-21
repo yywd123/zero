@@ -482,8 +482,7 @@ int64_t resource_grant_irq_wait_syscall(process_t *process, uint64_t handle,
 	raw_spinlock_release(&grant_lock);
 	if(ret != 0) return ret;
 	for(;;) {
-		uint64_t sequence = resource_grant_irq_sequence(slot);
-		if(sequence != 0) return 0;
+		if(resource_grant_irq_pending(slot)) return 0;
 		/* 撤掉的 slot 不能再等：sequence 归零也可能是撤销，用 lookup 复核。 */
 		if(resource_grant_irq_lookup(slot, NULL, NULL) != 0)
 			return -EKEYREVOKED;

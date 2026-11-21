@@ -95,5 +95,7 @@ bool resource_grant_irq_wait_signal(uint32_t slot, wait_result_t result,
 
 /* 撤销前的后置条件：没有残留 outstanding 才允许撤（否则调用者返回 -EBUSY）。 */
 bool resource_grant_irq_releasable(uint32_t slot);
+/* 有未被 ACK 的投递：WAIT 的判据。序号是单调的，不能用它当"有新事件"。 */
+bool resource_grant_irq_pending(uint32_t slot);
 resource_grant_irq_state_t resource_grant_irq_state(uint32_t slot);
 uint64_t resource_grant_irq_sequence(uint32_t slot);

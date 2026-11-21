@@ -21,7 +21,9 @@ typedef struct resource_grant_irq_entry {
 	uint8_t vector;
 	uint8_t state;
 	uint64_t sequence;
-	uint64_t last_read; /* 上次 DELIVERY_READ 看到的序号，用于算合并次数 */
+	uint64_t last_read;
+	/* 独立于 state：mask 是"别再来中断"，outstanding 是"有一次没确认的投递"。 */
+	bool outstanding; /* 上次 DELIVERY_READ 看到的序号，用于算合并次数 */
 	uintptr_t ctrl_data; /* route 阶段给出的 IOAPIC 控制字，注销时要原样交回 */
 } resource_grant_irq_entry_t;
 
@@ -61,6 +63,7 @@ int resource_grant_irq_release_slot(uint32_t slot) {
 	uint8_t vector = e->vector;
 	uint32_t gsi = e->gsi;
 	(void)gsi;
+	(void)resource_grant_irq_wait_signal(slot, WAIT_RESULT_REVOKED, 0);
 	int ret = resource_grant_irq_detach(slot);
 	if(ret == 0 && vector) (void)external_vector_retire(vector);
 	return ret;
@@ -97,7 +100,7 @@ int resource_grant_irq_attach(uint32_t slot, uint64_t generation, uint32_t gsi,
 		entries[i] = (resource_grant_irq_entry_t) {
 			.slot = slot, .generation = generation, .gsi = gsi,
 			.vector = vector, .state = RESOURCE_GRANT_IRQ_MASKED,
-			.sequence = 0, .ctrl_data = ctrl_data,
+			.sequence = 0, .outstanding = false, .ctrl_data = ctrl_data,
 		};
 		return 0;
 	}
@@ -235,7 +238,7 @@ int resource_grant_irq_wait_attach(uint32_t slot, wait_operation_t *operation) {
 	 * 投递先到、等待后到：不挂等待，让调用者按"已投递"返回。
 	 * 这一步和下面的挂接同在一个 grant_lock 临界区里，所以不会与投递竞争。
 	 */
-	if(entries[index].sequence != 0) return 1;
+	if(entries[index].outstanding) return 1;
 	waiters[index] = operation;
 	wait->slot = slot;
 	if(wait->deadline_ns != UINT64_MAX) {
@@ -301,10 +304,11 @@ int resource_grant_irq_mask(uint32_t slot, const resource_grant_irq_ops_t *ops) 
 	if(!e) return -EKEYREVOKED;
 	if(e->state == RESOURCE_GRANT_IRQ_MASKED) return 0;
 	if(ops && ops->mask && ops->mask(e->vector) != 0) return -EIO;
-	/* mask 成功才清 outstanding：否则"没投递却记为已处理"。 */
-	e->sequence = 0;
+	/*
+	 * mask 只管"别再送来"，不动 outstanding：ISR 里必须先 mask（电平设备不 mask 就是
+	 * 风暴），但那次投递仍然等着被读、被 ACK。撤销才清 outstanding 并唤醒等待者。
+	 */
 	e->state = RESOURCE_GRANT_IRQ_MASKED;
-	(void)resource_grant_irq_wait_signal(slot, WAIT_RESULT_REVOKED, 0);
 	return 0;
 }
 
@@ -315,6 +319,7 @@ int resource_grant_irq_deliver(uint32_t slot, uint64_t *out_sequence) {
 			&& e->state != RESOURCE_GRANT_IRQ_OUTSTANDING)
 		return -EAGAIN;
 	e->sequence++;
+	e->outstanding = true;
 	e->state = RESOURCE_GRANT_IRQ_OUTSTANDING;
 	if(out_sequence) *out_sequence = e->sequence;
 	(void)resource_grant_irq_wait_signal(slot, WAIT_RESULT_CONDITION,
@@ -326,7 +331,8 @@ int resource_grant_irq_delivery_read(uint32_t slot, uint64_t *out_sequence,
 		uint32_t *out_gsi, uint32_t *out_coalesced) {
 	resource_grant_irq_entry_t *e = find(slot);
 	if(!e) return -EKEYREVOKED;
-	if(e->sequence == 0 || e->last_read == e->sequence) return -EAGAIN;
+	/* 未确认投递是独立事实：ISR 已经把它 mask 掉了，但记录还在。 */
+	if(!e->outstanding || e->sequence <= e->last_read) return -EAGAIN;
 	if(out_sequence) *out_sequence = e->sequence;
 	if(out_gsi) *out_gsi = e->gsi;
 	if(out_coalesced)
@@ -339,8 +345,12 @@ int resource_grant_irq_ack(uint32_t slot, bool rearm,
 		const resource_grant_irq_ops_t *ops) {
 	resource_grant_irq_entry_t *e = find(slot);
 	if(!e) return -EKEYREVOKED;
-	if(e->state != RESOURCE_GRANT_IRQ_OUTSTANDING) return -EINVAL;
-	e->sequence = 0;
+	if(!e->outstanding) return -EINVAL;
+	e->outstanding = false;
+	/*
+	 * 序号不归零：它是"这路 IRQ 建立以来第几次投递"，单调递增。
+	 * 归零会让 DELIVERY_READ 的水位判断永远相等（PS/2 第二次边沿读不出来）。
+	 */
 	if(!rearm) {
 		e->state = RESOURCE_GRANT_IRQ_MASKED;
 		return 0;
@@ -353,10 +363,16 @@ int resource_grant_irq_ack(uint32_t slot, bool rearm,
 	return 0;
 }
 
+bool resource_grant_irq_pending(uint32_t slot) {
+	uint32_t index = index_of(slot);
+	return index < RESOURCE_GRANT_IRQ_CAPACITY && entries[index].slot
+		&& entries[index].outstanding;
+}
+
 bool resource_grant_irq_releasable(uint32_t slot) {
 	resource_grant_irq_entry_t *e = find(slot);
 	if(!e) return true;
-	return e->state != RESOURCE_GRANT_IRQ_OUTSTANDING;
+	return !e->outstanding;
 }
 
 resource_grant_irq_state_t resource_grant_irq_state(uint32_t slot) {
