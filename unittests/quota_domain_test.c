@@ -16,7 +16,7 @@ bool quota_domain_test(void) {
 	});
 	quota_domain_t *root = NULL;
 	TEST_CHECK(quota_domain_create_root(&root) == 0);
-	TEST_CHECK(root->object.type == KOBJECT_TYPE_RESOURCE_DOMAIN);
+	TEST_CHECK(root->object.type == KOBJECT_TYPE_QUOTA_DOMAIN);
 	TEST_CHECK(root->identity != 0 && root->account.depth == 0);
 
 	uint64_t quotas[QUOTA_CATEGORY_COUNT];

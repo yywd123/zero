@@ -85,7 +85,7 @@ static int quota_domain_allocate(quota_account_t *parent,
 		quota_domain_free_storage(domain);
 		return ret;
 	}
-	kobject_init(&domain->object, KOBJECT_TYPE_RESOURCE_DOMAIN,
+	kobject_init(&domain->object, KOBJECT_TYPE_QUOTA_DOMAIN,
 		quota_domain_release);
 	ranked_spinlock_init(&domain->lock, LOCK_RANK_RESOURCE_DOMAIN,
 		"quota_domain");
@@ -141,7 +141,7 @@ int quota_domain_lookup(process_t *caller, cap_handle_t handle,
 	*out_domain = NULL;
 	kobject_t *object = NULL;
 	int ret = capability_lookup(&caller->capabilities, handle,
-		KOBJECT_TYPE_RESOURCE_DOMAIN, rights, &object);
+		KOBJECT_TYPE_QUOTA_DOMAIN, rights, &object);
 	if(ret == 0)
 		*out_domain = container_of(object, quota_domain_t, object);
 	return ret;

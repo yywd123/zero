@@ -111,11 +111,11 @@ void tail_launch(unsigned long domain, const volatile unsigned char *bytes, unsi
     /* 先装一份不同用途的domain，避免固定slot 1恰好掩盖bootstrap未消费。 */
     long unused_domain = invoke(SYSCALL_CAP_DERIVE, domain, child,
         ZERO_EXPERIMENTAL_CONSTRUCTION_RESOURCE_DOMAIN_RIGHT_CREATE_PROCESS | CAP_RIGHT_CLOSE,
-        0, ZERO_ABI_OBJECT_RESOURCE_DOMAIN);
+        0, ZERO_ABI_OBJECT_QUOTA_DOMAIN);
     if (unused_domain < 0) fail(289);
 #endif
     long target_domain = invoke(SYSCALL_CAP_DERIVE, source_domain, child,
-        domain_rights, domain_flags, ZERO_ABI_OBJECT_RESOURCE_DOMAIN);
+        domain_rights, domain_flags, ZERO_ABI_OBJECT_QUOTA_DOMAIN);
     if (target_domain < 0) fail(289);
     long code = invoke(SYSCALL_MEMORY_CREATE, code_extent,
         CAP_RIGHT_MEMORY_MAP | CAP_RIGHT_MEMORY_PROTECT | CAP_RIGHT_MEMORY_SEAL | CAP_RIGHT_CLOSE, 0, 0, 0);
