@@ -5,8 +5,8 @@
 #include <kernel/quota_account.h>
 #include <utils/lock.h>
 
-#define RESOURCE_DOMAIN_MAX_DEPTH QUOTA_ACCOUNT_MAX_DEPTH
-#define RESOURCE_DOMAIN_IMPLEMENTATION_MAX_QUOTA (1ULL << 52)
+#define QUOTA_DOMAIN_MAX_DEPTH QUOTA_ACCOUNT_MAX_DEPTH
+#define QUOTA_DOMAIN_IMPLEMENTATION_MAX_QUOTA (1ULL << 52)
 
 struct process;
 

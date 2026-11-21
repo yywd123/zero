@@ -14,7 +14,7 @@ static bool valid_ops(const spawn_ops_t *ops) {
 static spawn_status_t request_support_status(const spawn_request_t *request) {
 	for(uint32_t i = 0; i < request->cap_install_count; i++) {
 		const spawn_cap_install_t *install = &request->cap_installs[i];
-		if(install->expected_object_type > SPAWN_OBJECT_RESOURCE_DOMAIN)
+		if(install->expected_object_type > SPAWN_OBJECT_QUOTA_DOMAIN)
 			return SPAWN_INVALID_ARGUMENT;
 		if(install->source == SPAWN_CAP_SOURCE_PROCESS_SELF
 				&& install->expected_object_type != 0

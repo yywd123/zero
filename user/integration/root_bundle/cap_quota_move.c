@@ -113,10 +113,10 @@ void cap_quota_move_main(const void *b,
         .child_domain_quota = 1, .process_quota = 2, .thread_quota = 2, .cap_entry_quota = 8,
         .committed_page_quota = 32, .endpoint_fixed_byte_quota = 1, .queued_message_byte_quota = 1,
         .waiter_quota = 1, .deadline_quota = 1, .futex_registration_quota = 1,
-        .rights = ZERO_EXPERIMENTAL_CONSTRUCTION_RESOURCE_DOMAIN_RIGHT_CREATE_PROCESS | CAP_RIGHT_CLOSE,
+        .rights = ZERO_EXPERIMENTAL_CONSTRUCTION_QUOTA_DOMAIN_RIGHT_CREATE_PROCESS | CAP_RIGHT_CLOSE,
         .audit_cookie = UINT64_C(0x51554f5441444f4d),
     };
-    long domain = invoke(ZERO_EXPERIMENTAL_CONSTRUCTION_SYSCALL_RESOURCE_DOMAIN_CREATE,
+    long domain = invoke(ZERO_EXPERIMENTAL_CONSTRUCTION_SYSCALL_QUOTA_DOMAIN_CREATE,
                          (unsigned long)&quota, 0, 0, 0, 0);
     if (domain < 0) finish(170);
     zero_experimental_construction_process_create_descriptor_t create = {

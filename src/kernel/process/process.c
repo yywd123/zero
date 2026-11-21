@@ -403,7 +403,7 @@ int64_t process_capability_create_syscall(process_t *creator,
 		return -ENOTSUP;
 	quota_domain_t *domain = NULL;
 	ret = quota_domain_lookup(creator, descriptor.quota_domain,
-		ZERO_EXPERIMENTAL_CONSTRUCTION_RESOURCE_DOMAIN_RIGHT_CREATE_PROCESS,
+		ZERO_EXPERIMENTAL_CONSTRUCTION_QUOTA_DOMAIN_RIGHT_CREATE_PROCESS,
 		&domain);
 	if(ret != 0) return ret;
 	process_t *process = NULL;

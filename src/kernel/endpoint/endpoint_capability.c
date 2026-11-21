@@ -404,7 +404,7 @@ int64_t endpoint_capability_create_syscall(process_t *process,
 	quota_domain_t *domain = NULL;
 	if(descriptor.quota_domain == 0) return -EINVAL;
 	ret = quota_domain_lookup(process, descriptor.quota_domain,
-		ZERO_EXPERIMENTAL_CONSTRUCTION_RESOURCE_DOMAIN_RIGHT_CREATE_ENDPOINT,
+		ZERO_EXPERIMENTAL_CONSTRUCTION_QUOTA_DOMAIN_RIGHT_CREATE_ENDPOINT,
 		&domain);
 	if(ret != 0) return ret;
 	quota_account_t *account = &domain->account;

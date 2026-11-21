@@ -140,7 +140,7 @@ int64_t waitset_capability_create_syscall(process_t *process,
 		return -EINVAL;
 	quota_domain_t *domain = NULL;
 	ret = quota_domain_lookup(process, descriptor.quota_domain,
-		ZERO_EXPERIMENTAL_CONSTRUCTION_RESOURCE_DOMAIN_RIGHT_CREATE_WAITSET,
+		ZERO_EXPERIMENTAL_CONSTRUCTION_QUOTA_DOMAIN_RIGHT_CREATE_WAITSET,
 		&domain);
 	waitset_private_t *waitset = NULL;
 	if(ret == 0) ret = waitset_private_create(&domain->account,

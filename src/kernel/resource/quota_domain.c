@@ -87,7 +87,7 @@ static int quota_domain_allocate(quota_account_t *parent,
 	}
 	kobject_init(&domain->object, KOBJECT_TYPE_QUOTA_DOMAIN,
 		quota_domain_release);
-	ranked_spinlock_init(&domain->lock, LOCK_RANK_RESOURCE_DOMAIN,
+	ranked_spinlock_init(&domain->lock, LOCK_RANK_QUOTA_DOMAIN,
 		"quota_domain");
 	domain->audit_cookie = audit_cookie;
 	*out_domain = domain;
@@ -98,7 +98,7 @@ int quota_domain_create_root(quota_domain_t **out_domain) {
 	if(!out_domain) return -EINVAL;
 	uint64_t quotas[QUOTA_CATEGORY_COUNT];
 	for(size_t category = 0; category < QUOTA_CATEGORY_COUNT; category++)
-		quotas[category] = RESOURCE_DOMAIN_IMPLEMENTATION_MAX_QUOTA;
+		quotas[category] = QUOTA_DOMAIN_IMPLEMENTATION_MAX_QUOTA;
 	INTEGRATION_HOOK_ROOT_BOOTSTRAP_STAGE(ROOT_BOOTSTRAP_QUOTAS, quotas);
 	return quota_domain_allocate(NULL, quotas, 0, out_domain);
 }
@@ -112,7 +112,7 @@ int quota_domain_create_child(quota_domain_t *parent,
 		uint64_t parent_quota;
 		if(quotas[category] == 0 || quotas[category] == UINT64_MAX)
 			return -EINVAL;
-		if(quotas[category] > RESOURCE_DOMAIN_IMPLEMENTATION_MAX_QUOTA)
+		if(quotas[category] > QUOTA_DOMAIN_IMPLEMENTATION_MAX_QUOTA)
 			return -ERANGE;
 		if(quota_account_read(&parent->account, category, NULL,
 				&parent_quota) != 0 || quotas[category] > parent_quota)
@@ -151,18 +151,18 @@ int64_t quota_domain_capability_create_syscall(process_t *caller,
 		uintptr_t user_descriptor) {
 	zero_experimental_construction_quota_domain_create_descriptor_t descriptor;
 	int ret = syscall_descriptor_copy_fixed_version(user_descriptor, &descriptor,
-		ZERO_EXPERIMENTAL_CONSTRUCTION_RESOURCE_DOMAIN_CREATE_DESCRIPTOR_SIZE,
+		ZERO_EXPERIMENTAL_CONSTRUCTION_QUOTA_DOMAIN_CREATE_DESCRIPTOR_SIZE,
 		ZERO_EXPERIMENTAL_CONSTRUCTION_ABI_EPOCH, 0);
 	if(ret != 0) return ret;
 	if(descriptor.reserved0 != 0 || descriptor.reserved1 != 0
 			|| descriptor.reserved2 != 0 || descriptor.rights == 0
 			|| (descriptor.rights
-				& ~ZERO_EXPERIMENTAL_CONSTRUCTION_RESOURCE_DOMAIN_RIGHT_MASK)
+				& ~ZERO_EXPERIMENTAL_CONSTRUCTION_QUOTA_DOMAIN_RIGHT_MASK)
 			|| (descriptor.capability_flags & ~CAP_ENTRY_FLAGS_MASK))
 		return -EINVAL;
 	quota_domain_t *parent = NULL;
 	ret = quota_domain_lookup(caller, descriptor.parent_domain,
-		ZERO_EXPERIMENTAL_CONSTRUCTION_RESOURCE_DOMAIN_RIGHT_CREATE_CHILD,
+		ZERO_EXPERIMENTAL_CONSTRUCTION_QUOTA_DOMAIN_RIGHT_CREATE_CHILD,
 		&parent);
 	if(ret != 0) return ret;
 	const uint64_t quotas[QUOTA_CATEGORY_COUNT] = {

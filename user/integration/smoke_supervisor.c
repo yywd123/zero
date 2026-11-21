@@ -79,10 +79,10 @@ static int smoke_spawn(void *opaque,
 	spawn_cap_install_t domain_install = {
 		.source_handle = context->child_domain,
 		.rights
-			= ZERO_EXPERIMENTAL_CONSTRUCTION_RESOURCE_DOMAIN_RIGHT_CREATE_PROCESS
+			= ZERO_EXPERIMENTAL_CONSTRUCTION_QUOTA_DOMAIN_RIGHT_CREATE_PROCESS
 			| CAP_RIGHT_CLOSE,
 		.operation = SPAWN_CAP_DERIVE,
-		.expected_object_type = SPAWN_OBJECT_RESOURCE_DOMAIN,
+		.expected_object_type = SPAWN_OBJECT_QUOTA_DOMAIN,
 		.source = SPAWN_CAP_SOURCE_HANDLE,
 		.bootstrap_tag = sizeof(uint64_t),
 	};

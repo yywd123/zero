@@ -105,7 +105,7 @@ static thread_t *create_test_process_internal(const void *image,
 	if(needs_domain) {
 		cap_handle_t domain_handle;
 		if(capability_install(&process->capabilities, &test_domain->object,
-				ZERO_EXPERIMENTAL_CONSTRUCTION_RESOURCE_DOMAIN_RIGHT_MASK,
+				ZERO_EXPERIMENTAL_CONSTRUCTION_QUOTA_DOMAIN_RIGHT_MASK,
 				CAP_ENTRY_DELEGATABLE,
 				&domain_handle) != 0 || domain_handle != cap_handle_make(1, 1))
 			panic("test: failed to install smoke resource domain");
@@ -377,7 +377,7 @@ process_t *integration_test_platform_start_supervised_smoke(const void *payload,
 	process->integration_smoke_child_factory_authorized = true;
 	cap_handle_t domain_handle;
 	uint64_t domain_rights
-		= ZERO_EXPERIMENTAL_CONSTRUCTION_RESOURCE_DOMAIN_RIGHT_CREATE_PROCESS
+		= ZERO_EXPERIMENTAL_CONSTRUCTION_QUOTA_DOMAIN_RIGHT_CREATE_PROCESS
 			| CAP_RIGHT_DUPLICATE | CAP_RIGHT_REVOKE | CAP_RIGHT_CLOSE;
 	if(capability_install(&process->capabilities, &child_domain->object,
 			domain_rights, CAP_ENTRY_DELEGATABLE | CAP_ENTRY_REVOCABLE,

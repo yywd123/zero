@@ -496,7 +496,7 @@ static struct intr_regs_frame *syscall_handler(
 			frame->regs.rax = futex_wake_syscall(process, frame->regs.rdi,
 				frame->regs.rsi, frame->regs.rdx);
 			break;
-		case ZERO_EXPERIMENTAL_CONSTRUCTION_SYSCALL_RESOURCE_DOMAIN_CREATE:
+		case ZERO_EXPERIMENTAL_CONSTRUCTION_SYSCALL_QUOTA_DOMAIN_CREATE:
 			frame->regs.rax = quota_domain_capability_create_syscall(process,
 				frame->regs.rdi);
 			break;

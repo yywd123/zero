@@ -158,7 +158,7 @@ static int production_init_launch(root_bundle_launch_source_t *input, const char
 		|| (ret = capability_install(&process->capabilities, &thread->object, thread_rights,
 			CAP_ENTRY_DELEGATABLE | CAP_ENTRY_REVOCABLE, &thread_self)) != 0
 		|| (ret = capability_install(&process->capabilities, &root_domain->object,
-			ZERO_EXPERIMENTAL_CONSTRUCTION_RESOURCE_DOMAIN_RIGHT_MASK,
+			ZERO_EXPERIMENTAL_CONSTRUCTION_QUOTA_DOMAIN_RIGHT_MASK,
 			CAP_ENTRY_DELEGATABLE | CAP_ENTRY_REVOCABLE, &root_handle)) != 0) goto fail;
 	uint8_t *bootstrap_page
 		= (uint8_t *)vmem_higher_half_from_page(

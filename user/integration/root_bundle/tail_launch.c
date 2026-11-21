@@ -54,13 +54,13 @@ static long create_domain(unsigned long parent, int supervisor) {
         .cap_entry_quota = supervisor ? 288 : 32, .committed_page_quota = quota,
         .endpoint_fixed_byte_quota = quota, .queued_message_byte_quota = quota,
         .waiter_quota = quota, .deadline_quota = quota, .futex_registration_quota = quota,
-        .rights = ZERO_EXPERIMENTAL_CONSTRUCTION_RESOURCE_DOMAIN_RIGHT_CREATE_CHILD
-            | ZERO_EXPERIMENTAL_CONSTRUCTION_RESOURCE_DOMAIN_RIGHT_CREATE_PROCESS
+        .rights = ZERO_EXPERIMENTAL_CONSTRUCTION_QUOTA_DOMAIN_RIGHT_CREATE_CHILD
+            | ZERO_EXPERIMENTAL_CONSTRUCTION_QUOTA_DOMAIN_RIGHT_CREATE_PROCESS
             | CAP_RIGHT_DUPLICATE | CAP_RIGHT_REVOKE | CAP_RIGHT_CLOSE,
         .capability_flags = CAP_ENTRY_DELEGATABLE | CAP_ENTRY_REVOCABLE,
         .audit_cookie = supervisor ? UINT64_C(0x5355504552564953) : UINT64_C(0x534d4f4b45444f4d),
     };
-    return invoke(ZERO_EXPERIMENTAL_CONSTRUCTION_SYSCALL_RESOURCE_DOMAIN_CREATE,
+    return invoke(ZERO_EXPERIMENTAL_CONSTRUCTION_SYSCALL_QUOTA_DOMAIN_CREATE,
                   (unsigned long)&descriptor, 0, 0, 0, 0);
 }
 #endif
@@ -102,7 +102,7 @@ void tail_launch(unsigned long domain, const volatile unsigned char *bytes, unsi
     child = invoke(ZERO_EXPERIMENTAL_CONSTRUCTION_SYSCALL_PROCESS_CREATE, (unsigned long)&create, 0, 0, 0, 0);
     if (child < 0) fail(288);
     long source_domain = domain;
-    unsigned long domain_rights = ZERO_EXPERIMENTAL_CONSTRUCTION_RESOURCE_DOMAIN_RIGHT_CREATE_PROCESS | CAP_RIGHT_CLOSE;
+    unsigned long domain_rights = ZERO_EXPERIMENTAL_CONSTRUCTION_QUOTA_DOMAIN_RIGHT_CREATE_PROCESS | CAP_RIGHT_CLOSE;
     unsigned long domain_flags = 0;
 #ifdef ZERO_TAIL_SUPERVISOR
     source_domain = payload_domain;
@@ -110,7 +110,7 @@ void tail_launch(unsigned long domain, const volatile unsigned char *bytes, unsi
     domain_flags = CAP_ENTRY_DELEGATABLE | CAP_ENTRY_REVOCABLE;
     /* 先装一份不同用途的domain，避免固定slot 1恰好掩盖bootstrap未消费。 */
     long unused_domain = invoke(SYSCALL_CAP_DERIVE, domain, child,
-        ZERO_EXPERIMENTAL_CONSTRUCTION_RESOURCE_DOMAIN_RIGHT_CREATE_PROCESS | CAP_RIGHT_CLOSE,
+        ZERO_EXPERIMENTAL_CONSTRUCTION_QUOTA_DOMAIN_RIGHT_CREATE_PROCESS | CAP_RIGHT_CLOSE,
         0, ZERO_ABI_OBJECT_QUOTA_DOMAIN);
     if (unused_domain < 0) fail(289);
 #endif

@@ -63,7 +63,7 @@ static inline int64_t zero_experimental_construction_quota_domain_create(
 		const zero_experimental_construction_quota_domain_create_descriptor_t
 			*descriptor) {
 	return zero_syscall6(
-		ZERO_EXPERIMENTAL_CONSTRUCTION_SYSCALL_RESOURCE_DOMAIN_CREATE,
+		ZERO_EXPERIMENTAL_CONSTRUCTION_SYSCALL_QUOTA_DOMAIN_CREATE,
 		(uintptr_t)descriptor, 0, 0, 0, 0, 0);
 }
 
