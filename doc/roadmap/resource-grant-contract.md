@@ -43,6 +43,40 @@ A2-c  接线五个 syscall（ARM/WAIT/DELIVERY_READ/ACK/MASK），句柄从 clai
       所以 A2-b 现在这版是 host 上的近似（只有 source participant），A2-c 要把它换成
       完整形状；API（wait_attach / wait_signal）不用改，改的是 body 与唤醒来源。
       撤销后置条件：OUTSTANDING 时撤根 → 先 mask 并清 outstanding，否则 -EBUSY
+
+### A2-c 的落地顺序（每步独立可验，不许跨步合并）
+
+```text
+A2-c1  路由与向量归属
+   grant CREATE(kind=IRQ) 时：从 grant 的 base 取 GSI（一律单条），分配 vector，
+   ioapic 路由到该 vector，然后 resource_grant_irq_attach(slot, generation, gsi, vector)。
+   冲突：同一 GSI 已被别的活跃 grant 路由 → -EBUSY（不共享中断，与 claim 时代一致）。
+   gate：host 覆盖 attach 冲突/向量 0 拒绝；guest 侧 CREATE(IRQ) 成功且 DESCRIBE 回读一致。
+   不做：MSI/MSI-X（PCI 驱动切片才有消费者）。
+
+A2-c2  ARM / MASK / DELIVERY_READ / ACK 接线
+   ARM  → resource_grant_irq_arm(slot, ops{device_irq_unmask/mask})
+   MASK → resource_grant_irq_mask(...)（OUTSTANDING 时先清再 mask）
+   DELIVERY_READ → 读 (sequence, gsi, timestamp)，无投递时 -EAGAIN
+   ACK  → REARM | KEEP，rearm 的 unmask 失败落到 MASKED 而不是假装成功
+   gate：ps2 探针在 A2-c2 后不再需要 claim 的 IRQ（PIO 已走 grant），
+         键盘注入能拿到 press+release；负例：未 ARM 就 DELIVERY_READ → -EAGAIN。
+   不做：一次投递多次 ACK 的语义（ACK 幂等，二次 ACK → -EINVAL）。
+
+A2-c3  WAIT 的完整形状
+   在 A2-b 的 wait_attach 上补三件（A2-b 那版只是 host 近似）：
+     wait_operation_create(process->quota_account, ...)         按进程配额
+     sched_wait_operation_install_current(&operation)           当前线程可被唤醒
+     capability_dependency_attach(..., wake)                    关 cap / 撤 cap 也唤醒
+     deadline：deadline_ns != 0 时 charge(QUOTA_DEADLINES) 并挂 deadline_node
+   gate：撤销时有等待者必须观察 REVOKED；超时观察 TIMEOUT；关 cap 观察 CLOSED。
+         这三条都要有 host 用例，并且"撤销唤醒"要有红证人。
+   不做：等待者共享 token（PIO/IRQ 一次一个等待者，第二个 -EBUSY 已经定死）。
+```
+
+顺序理由：c1 与 c2 不碰调度与 cap 依赖，风险低且能被 guest 观察；c3 才动
+`sched_wait_operation_install_current` 与 capability dependency，这两处属于核心纪律，
+必须在 c1/c2 已经稳定之后再改，否则出问题分不清是状态机还是调度。
 ```
 
 判据与证据：ps2_probe 迁完后仍能拿到 press+release（thread-exit），
