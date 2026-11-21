@@ -47,6 +47,19 @@ A2-c  接线五个 syscall（ARM/WAIT/DELIVERY_READ/ACK/MASK），句柄从 clai
 ### A2-c 的落地顺序（每步独立可验，不许跨步合并）
 
 ```text
+**c1 开工前必须先定的一件事**：`device_irq_route_isa_typed()` 要求调用者给出
+trigger/polarity，并在组合不受支持时返回 -ENOTSUP、明令"不得降级"；
+而当前 IRQ grant 的 CREATE 请求里**没有任何 trigger/polarity 字段**，只有 base/length/rights。
+所以 c1 不是纯接线，它要先回答"IRQ grant 怎么表达边沿/电平与极性"：
+
+    甲  给 grant 记录加 trigger/polarity（并把它们纳入 DESCRIBE 回读）
+    乙  规定 IRQ grant 的 base 是 ISA irq、由平台事实（ACPI _CRS）决定 trigger/polarity，
+        驱动不能自己声明——这与"资源值来自平台事实"一致，但要求 grant 携带来源凭证
+    丙  只支持 level/high，其余 -ENOTSUP（等于把"不得降级"变成"不支持"）
+
+我倾乙，因为 trigger/polarity 是平台事实而不是驱动偏好；但它需要 registry 事实段
+把该字段交给 root，属于跨仓改动，不再是一次小切片。**这属于要你裁决的类型**，不是我能自己定的。
+
 A2-c1  路由与向量归属
    grant CREATE(kind=IRQ) 时：从 grant 的 base 取 GSI（一律单条），分配 vector，
    ioapic 路由到该 vector，然后 resource_grant_irq_attach(slot, generation, gsi, vector)。
