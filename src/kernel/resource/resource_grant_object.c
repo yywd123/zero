@@ -11,6 +11,8 @@
 #include <utils/lock.h>
 
 #include <zero/experimental/resource_grant.h>
+/* ACK 的 REARM/KEEP_MASKED 位沿用 Device 区的既有定义，不另造一份。 */
+#include <zero/experimental/device.h>
 
 #define RESOURCE_GRANT_CAP_RIGHTS_MASK (ZERO_EXPERIMENTAL_RESOURCE_GRANT_PIO_RIGHT_MASK \
 	| ZERO_EXPERIMENTAL_RESOURCE_GRANT_MMIO_RIGHT_MASK \
@@ -246,6 +248,96 @@ int64_t resource_grant_install_syscall(process_t *process,
 	if(target) kobject_put(&target->object);
 	raw_spinlock_release(&grant_lock);
 	return ret == 0 ? (int64_t)installed : ret;
+}
+
+
+/* ---------------- IRQ：ARM / MASK / ACK（A2-c2 第一半） ---------------- */
+
+static struct intr_regs_frame *grant_irq_dispatch(struct intr_regs_frame *frame,
+		void *data) {
+	uint32_t slot = (uint32_t)(uintptr_t)data;
+	uint64_t sequence = 0;
+	(void)resource_grant_irq_deliver(slot, &sequence);
+	/*
+	 * 进中断就先 mask：电平触发在设备被服务前会持续拉高，不 mask 就是风暴。
+	 * ACK(KEEP) 保持 masked，ACK(REARM) 重新 unmask。
+	 */
+	uint8_t vector = 0;
+	uint32_t gsi = 0;
+	if(resource_grant_irq_lookup(slot, &gsi, &vector) == 0 && vector)
+		(void)device_irq_mask(vector, grant_irq_dispatch, data);
+	return frame;
+}
+
+/* 取 kind==IRQ 的 grant slot；顺带给出 vector。 */
+static int irq_grant_lookup(process_t *process, uint64_t handle, uint32_t *out_slot,
+		uint8_t *out_vector) {
+	resource_grant_object_t *grant = NULL;
+	int ret = lookup_grant(process, (cap_handle_t)handle, CAP_RIGHT_CLOSE, &grant);
+	if(ret != 0) return ret;
+	uint32_t slot = grant->slot;
+	kobject_put(&grant->object);
+	uint32_t gsi = 0;
+	uint8_t vector = 0;
+	ret = resource_grant_irq_lookup(slot, &gsi, &vector);
+	if(ret != 0) return -EKEYREVOKED;
+	if(out_slot) *out_slot = slot;
+	if(out_vector) *out_vector = vector;
+	return 0;
+}
+
+int64_t resource_grant_irq_arm_syscall(process_t *process, uint64_t handle) {
+	if(!process) return -EINVAL;
+	uint32_t slot = 0;
+	uint8_t vector = 0;
+	raw_spinlock_acquire(&grant_lock);
+	int ret = irq_grant_lookup(process, handle, &slot, &vector);
+	if(ret == 0) ret = resource_grant_irq_arm(slot, 0);
+	if(ret == 0) {
+		ret = device_irq_unmask(vector, grant_irq_dispatch,
+			(void *)(uintptr_t)slot);
+		if(ret != 0) (void)resource_grant_irq_mask(slot, 0);
+	}
+	raw_spinlock_release(&grant_lock);
+	return ret;
+}
+
+int64_t resource_grant_irq_mask_syscall(process_t *process, uint64_t handle) {
+	if(!process) return -EINVAL;
+	uint32_t slot = 0;
+	uint8_t vector = 0;
+	raw_spinlock_acquire(&grant_lock);
+	int ret = irq_grant_lookup(process, handle, &slot, &vector);
+	if(ret == 0) {
+		ret = resource_grant_irq_mask(slot, 0);
+		if(ret == 0 && vector)
+			ret = device_irq_mask(vector, grant_irq_dispatch,
+				(void *)(uintptr_t)slot);
+	}
+	raw_spinlock_release(&grant_lock);
+	return ret;
+}
+
+int64_t resource_grant_irq_ack_syscall(process_t *process, uint64_t handle,
+		uint64_t sequence, uint64_t reserved, uint64_t flags) {
+	if(!process || reserved != 0) return -EINVAL;
+	bool rearm = false;
+	if(flags == ZERO_EXPERIMENTAL_DEVICE_IRQ_ACK_REARM) rearm = true;
+	else if(flags != ZERO_EXPERIMENTAL_DEVICE_IRQ_ACK_KEEP_MASKED) return -EINVAL;
+	uint32_t slot = 0;
+	uint8_t vector = 0;
+	raw_spinlock_acquire(&grant_lock);
+	int ret = irq_grant_lookup(process, handle, &slot, &vector);
+	if(ret == 0) {
+		/* 序号必须是当前这次投递，否则是在 ACK 别人的中断。 */
+		if(sequence != resource_grant_irq_sequence(slot)) ret = -EINVAL;
+		else ret = resource_grant_irq_ack(slot, rearm, 0);
+	}
+	if(ret == 0 && rearm && vector)
+		ret = device_irq_unmask(vector, grant_irq_dispatch,
+			(void *)(uintptr_t)slot);
+	raw_spinlock_release(&grant_lock);
+	return ret;
 }
 
 int64_t resource_grant_release_syscall(process_t *process, uint64_t grant_handle) {

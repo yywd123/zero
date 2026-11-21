@@ -45,6 +45,15 @@ int resource_grant_irq_release_slot(uint32_t slot) {
 	return ret;
 }
 
+int resource_grant_irq_lookup(uint32_t slot, uint32_t *out_gsi,
+		uint8_t *out_vector) {
+	resource_grant_irq_entry_t *e = find(slot);
+	if(!e) return -EKEYREVOKED;
+	if(out_gsi) *out_gsi = e->gsi;
+	if(out_vector) *out_vector = e->vector;
+	return 0;
+}
+
 bool resource_grant_irq_gsi_in_use(uint32_t gsi) {
 	for(uint32_t i = 0; i < RESOURCE_GRANT_IRQ_CAPACITY; i++)
 		if(entries[i].state != RESOURCE_GRANT_IRQ_FREE && entries[i].gsi == gsi)

@@ -639,7 +639,7 @@ static struct intr_regs_frame *syscall_handler(
 				frame->regs.r10);
 			break;
 		case ZERO_EXPERIMENTAL_DEVICE_SYSCALL_IRQ_ARM:
-			frame->regs.rax = device_claim_irq_arm_syscall(process,
+			frame->regs.rax = resource_grant_irq_arm_syscall(process,
 				frame->regs.rdi);
 			break;
 		case ZERO_EXPERIMENTAL_DEVICE_SYSCALL_IRQ_WAIT:
@@ -652,12 +652,12 @@ static struct intr_regs_frame *syscall_handler(
 				frame->regs.r10);
 			break;
 		case ZERO_EXPERIMENTAL_DEVICE_SYSCALL_IRQ_ACK:
-			frame->regs.rax = device_claim_irq_ack_syscall(process,
+			frame->regs.rax = resource_grant_irq_ack_syscall(process,
 				frame->regs.rdi, frame->regs.rsi, frame->regs.rdx,
 				frame->regs.r10);
 			break;
 		case ZERO_EXPERIMENTAL_DEVICE_SYSCALL_IRQ_MASK:
-			frame->regs.rax = device_claim_irq_mask_syscall(process,
+			frame->regs.rax = resource_grant_irq_mask_syscall(process,
 				frame->regs.rdi);
 			break;
 		case ZERO_EXPERIMENTAL_FIRMWARE_WINDOW_SYSCALL_DESCRIBE:
