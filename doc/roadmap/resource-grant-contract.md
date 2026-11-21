@@ -5,7 +5,30 @@
 方向 owner 是 `kernel-resource-arbitration.md`。本文定 resource grant 的记录、派生与撤销语义。
 **本文件不含实现**；实现顺序见文末。
 
-## IRQ 迁到 grant 的落法（A2 的形状，未实现）
+## 已落地与证据（2026-11-21）
+
+A1/A2 已实现并通过 guest 验证，两条真实消费者：
+
+```
+COM2（device_claim_probe）   PIO 0x2F8 + IRQ 3   真实 UART THRE 中断驱动一次 WAIT
+PS/2（ps2_probe）            两个 PIO leaf（0x60/0x64，各长 1）+ IRQ 1 一条 leaf
+                             press+release 由真实键盘边沿产生，驱动/客户端都以 0 退出
+```
+
+撤销面的三条后置条件都有 guest 观测：撤根连带 leaf（DESCRIBE 得 `-EKEYREVOKED`）、
+撤销唤醒正在阻塞的持有者（红证人：不撤则 `-ETIMEDOUT`，`main_status=0x16e`）、
+撤销时有未确认投递则 `-EBUSY`（host）。
+
+**等待判据（实现时定下的一条重要细节）**：投递序号是单调递增的，只作 DELIVERY_READ 的
+水位与合并计数，**不归零**；WAIT 的"有新事件"必须用"存在未确认投递"（`outstanding`）
+判定。若用序号判，ACK 之后再等待会立即返回，把旧投递当成新事件（PS/2 的第二条边沿
+永远读不到——这是实际踩到的 bug）。
+
+**mask 与 outstanding 是两件事**：ISR 里必须先 mask（电平设备不 mask 就是风暴），
+但 mask 不改"有一次未确认投递"这个事实；只有撤销才清 outstanding 并唤醒 `REVOKED`。
+
+
+## IRQ 迁到 grant 的落法（A2 的形状与落地顺序）
 
 现状的运行时状态挂在 `device_claim_irq_resource_object_t` 上：`gsi/vector/registered/state/
 delivery_sequence/delivery_identity/delivery_timestamp_ns/outstanding/wait_operation`，
@@ -102,6 +125,9 @@ A2-c3  WAIT 的完整形状——分三小步，每步一个 gate
     deadline_ns != 0 时 charge(QUOTA_DEADLINES) 并挂 deadline_node（超时观察 TIMEOUT）。
     gate：三条唤醒来源各一个用例（投递 CONDITION / 撤销 REVOKED / 关 cap CLOSED），
     外加超时 TIMEOUT；撤销那条要有红证人。
+    观测：撤销 REVOKED 与超时 TIMEOUT 在 device_claim_probe 第二阶段都拿到了 guest 证据
+    （撤 IRQ 根 → child 以 -EKEYREVOKED 醒来；去掉撤销 → -ETIMEDOUT）。关 cap CLOSED
+    与 TD 的 case 仍只有 host。
 
   不做：多个等待者共享同一路 IRQ（第二个等待者 -EBUSY 已定死）；
         等待期间迁移到另一路 IRQ（要重新 route，没有消费者）。
