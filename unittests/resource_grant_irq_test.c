@@ -193,6 +193,31 @@ static bool gsi_conflict_test(void) {
 	return true;
 }
 
+static bool wait_quota_test(void) {
+	/* 等待要付进程配额：额度只有 1 时，第二路等待必须被拒（-EDQUOT），
+	   而不是悄悄建出来。 */
+	const resource_grant_irq_ops_t ops = { .mask = mask_ok, .unmask = unmask_ok };
+	quota_account_t account;
+	TEST_CHECK(probe_account(&account, 1));
+	TEST_CHECK(resource_grant_irq_attach(9, 90, 11, 42) == 0);
+	TEST_CHECK(resource_grant_irq_attach(10, 100, 12, 43) == 0);
+	TEST_CHECK(resource_grant_irq_arm(9, &ops) == 0);
+	TEST_CHECK(resource_grant_irq_arm(10, &ops) == 0);
+	wait_operation_t *first = NULL;
+	TEST_CHECK(resource_grant_irq_wait_attach(9, &account, &first) == 0);
+	wait_operation_t *second = NULL;
+	/* 不同 slot，所以拒绝只能来自配额（额度 1 已被第一路占用）。 */
+	TEST_CHECK(resource_grant_irq_wait_attach(10, &account, &second) == -EDQUOT);
+	/* 配额的归还走 wait_operation 的释放路径（wait_operation_test 已有覆盖），
+	   这里只断言 grant 侧确实向账户收费，不重复测那条路径。 */
+	TEST_CHECK(resource_grant_irq_mask(9, &ops) == 0);
+	TEST_CHECK(resource_grant_irq_mask(10, &ops) == 0);
+	wait_operation_put(first);
+	wait_operation_reap(8);
+	quota_account_release(&account);
+	return true;
+}
+
 bool resource_grant_irq_test(void) {
 	TEST_CHECK(transitions_test());
 	TEST_CHECK(revoke_postcondition_test());
@@ -202,5 +227,6 @@ bool resource_grant_irq_test(void) {
 	TEST_CHECK(wait_attach_and_wake_test());
 	TEST_CHECK(wait_revoked_on_mask_test());
 	TEST_CHECK(gsi_conflict_test());
+	TEST_CHECK(wait_quota_test());
 	return true;
 }
