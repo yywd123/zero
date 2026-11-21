@@ -363,6 +363,17 @@ int resource_grant_irq_ack(uint32_t slot, bool rearm,
 	return 0;
 }
 
+void resource_grant_irq_wait_abandon(uint32_t slot) {
+	uint32_t index = index_of(slot);
+	if(index >= RESOURCE_GRANT_IRQ_CAPACITY) return;
+	/*
+	 * 只摘指针，不动投递记账：outstanding 仍然为真，下一次 WAIT 会立刻返回，
+	 * 所以摘掉不会丢事件。不摘的话 waiters[slot] 要等操作被回收才清空，
+	 * 周期性 tick 的驱动每次超时后重等同一路 IRQ 都会撞 -EBUSY。
+	 */
+	waiters[index] = 0;
+}
+
 bool resource_grant_irq_pending(uint32_t slot) {
 	uint32_t index = index_of(slot);
 	return index < RESOURCE_GRANT_IRQ_CAPACITY && entries[index].slot

@@ -377,10 +377,44 @@ static bool delivery_and_ack_regression_test(void) {
 	return true;
 }
 
+/*
+ * 等待返回后同一 slot 必须能立刻再等：不摘等待者指针的话，第二次 attach 会撞 -EBUSY
+ * （面板那类 100ms tick 的驱动就会一直 busy）。摘的是指针，不动 outstanding。
+ */
+static bool rewait_after_abandon_test(void) {
+	const resource_grant_irq_ops_t ops = { .mask = mask_ok, .unmask = unmask_ok };
+	quota_account_t account;
+	TEST_CHECK(probe_account(&account, 2));
+	TEST_CHECK(resource_grant_irq_attach(31, 310, 61, 61, 0) == 0);
+	TEST_CHECK(resource_grant_irq_arm(31, &ops) == 0);
+
+	wait_operation_t *first = NULL;
+	TEST_CHECK(resource_grant_irq_wait_prepare(&account, UINT64_MAX, &first) == 0);
+	TEST_CHECK(resource_grant_irq_wait_attach(31, first) == 0);
+	resource_grant_irq_wait_abandon(31);
+
+	wait_operation_t *second = NULL;
+	TEST_CHECK(resource_grant_irq_wait_prepare(&account, UINT64_MAX, &second) == 0);
+	TEST_CHECK(resource_grant_irq_wait_attach(31, second) == 0);
+
+	/* 投递记账独立于等待者：摘掉之后仍能看到未确认投递。 */
+	uint64_t sequence = 0;
+	TEST_CHECK(resource_grant_irq_deliver(31, &sequence) == 0);
+	TEST_CHECK(resource_grant_irq_pending(31));
+
+	/* 与既有用例同形的收尾：撤销唤醒第二个等待者，然后放掉它。 */
+	TEST_CHECK(resource_grant_irq_release_slot(31) == 0);
+	wait_operation_put(second);
+	wait_operation_reap(8);
+	quota_account_release(&account);
+	return true;
+}
+
 bool resource_grant_irq_test(void) {
 	TEST_CHECK(delivery_and_ack_regression_test());
 	TEST_CHECK(transitions_test());
 	TEST_CHECK(revoke_postcondition_test());
+	TEST_CHECK(rewait_after_abandon_test());
 	TEST_CHECK(mask_failure_keeps_state_test());
 	TEST_CHECK(arm_failure_and_detach_test());
 	TEST_CHECK(harness_probe_test());

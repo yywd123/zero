@@ -521,6 +521,10 @@ static int grant_irq_wait_once(process_t *process, uint32_t slot,
 		&detail);
 	ret = grant_irq_wait_result(result);
 	sched_wait_operation_frame_complete(operation);
+	/* 让同一路 IRQ 立刻可以再等（超时是常态：tick 驱动每 100ms 一次）。 */
+	raw_spinlock_acquire(&grant_lock);
+	resource_grant_irq_wait_abandon(slot);
+	raw_spinlock_release(&grant_lock);
 	return ret;
 }
 
