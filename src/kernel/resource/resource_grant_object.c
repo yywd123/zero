@@ -1,12 +1,15 @@
 #include <kernel/resource_grant_object.h>
 
 #include <kernel/capability.h>
+#include <kernel/clocksource.h>
 #include <kernel/device_irq_route.h>
 #include <kernel/external_vector.h>
 #include <kernel/resource_grant_irq.h>
+#include <kernel/sched.h>
 #include <kernel/syscall_descriptor.h>
 #include <kernel/resource_grant.h>
 #include <kernel/user_copy.h>
+#include <kernel/wait_operation.h>
 #include <mm/kmalloc.h>
 #include <utils/lock.h>
 
@@ -20,6 +23,9 @@
 	| ZERO_EXPERIMENTAL_RESOURCE_GRANT_RIGHT_CLOSE)
 
 static raw_spinlock_t grant_lock;
+
+/* 定义在 IRQ 部分：把 handler 注册/注销接进状态机（CREATE 时用）。 */
+static void grant_irq_route_ensure(void);
 
 static void grant_publish_noop(void *context) {
 	(void)context;
@@ -143,6 +149,7 @@ int64_t resource_grant_create_syscall(process_t *process, uint64_t space_handle,
 	if(ret != 0) return ret;
 	if(request.flags != 0 || request.reserved0 != 0 || request.reserved1 != 0)
 		return -EINVAL;
+	grant_irq_route_ensure();
 	raw_spinlock_acquire(&grant_lock);
 	resource_grant_object_t *space = NULL;
 	ret = lookup_grant(process, (cap_handle_t)space_handle,
@@ -168,8 +175,10 @@ int64_t resource_grant_create_syscall(process_t *process, uint64_t space_handle,
 		if(ret == 0) ret = device_irq_route_isa((uint8_t)request.base, &ctrl, &gsi);
 		if(ret == 0 && resource_grant_irq_gsi_in_use(gsi)) ret = -EBUSY;
 		if(ret == 0) ret = external_vector_allocate(&vector);
+		/* attach 里顺手把 handler 注册到该向量（A2-c2 缺的那一步）。 */
 		if(ret == 0)
-			ret = resource_grant_irq_attach(slot, generation, gsi, vector);
+			ret = resource_grant_irq_attach(slot, generation, gsi, vector,
+				ctrl);
 		if(ret != 0) {
 			if(vector) (void)external_vector_retire(vector);
 			(void)resource_grant_release(slot);
@@ -269,6 +278,34 @@ static struct intr_regs_frame *grant_irq_dispatch(struct intr_regs_frame *frame,
 	return frame;
 }
 
+/*
+ * 路由注册/注销：`device_irq_unmask()` 只接受已注册的 (handler, data)，所以 handler
+ * 必须在 ARM 之前挂到这个向量上。数据是 slot 本身（中断路径不带 grant 对象）。
+ */
+static int grant_irq_route_install(uint32_t slot, uint8_t vector,
+		uintptr_t ctrl_data) {
+	return device_irq_register_masked(vector, grant_irq_dispatch,
+		(void *)(uintptr_t)slot, ctrl_data);
+}
+
+static int grant_irq_route_uninstall(uint32_t slot, uint8_t vector) {
+	return device_irq_unregister(vector, grant_irq_dispatch,
+		(void *)(uintptr_t)slot);
+}
+
+static const resource_grant_irq_route_ops_t grant_irq_route_ops = {
+	.install = grant_irq_route_install,
+	.uninstall = grant_irq_route_uninstall,
+};
+
+/* 一次性把路由注册/注销接进 IRQ 状态机；幂等。 */
+static void grant_irq_route_ensure(void) {
+	static bool ready;
+	if(ready) return;
+	resource_grant_irq_set_route_ops(&grant_irq_route_ops);
+	ready = true;
+}
+
 /* 取 kind==IRQ 的 grant slot；顺带给出 vector。 */
 static int irq_grant_lookup(process_t *process, uint64_t handle, uint32_t *out_slot,
 		uint8_t *out_vector) {
@@ -362,6 +399,92 @@ int64_t resource_grant_irq_ack_syscall(process_t *process, uint64_t handle,
 			(void *)(uintptr_t)slot);
 	raw_spinlock_release(&grant_lock);
 	return ret;
+}
+
+/* 结果映射与 claim 时代的 WAIT 一致：撤销/关闭在驱动看来都是"这路 IRQ 没了"。 */
+static int grant_irq_wait_result(wait_result_t result) {
+	switch(result) {
+		case WAIT_RESULT_CONDITION: return 0;
+		case WAIT_RESULT_TIMEOUT: return -ETIMEDOUT;
+		case WAIT_RESULT_REVOKED:
+		case WAIT_RESULT_CLOSED: return -EKEYREVOKED;
+		case WAIT_RESULT_CANCELED:
+		case WAIT_RESULT_THREAD_DEATH:
+		default: return -ECANCELED;
+	}
+}
+
+/*
+ * 一次阻塞等待。
+ *
+ * 锁序（全文只有这一个顺序）：install_current → grant_lock。调度安装带调度语义，
+ * 不能裹在 grant_lock 里；反过来投递路径持 grant_lock 再取 sched_lock 是允许的。
+ */
+static int grant_irq_wait_once(process_t *process, uint32_t slot,
+		uint64_t deadline_ns) {
+	wait_operation_t *operation = NULL;
+	int ret = resource_grant_irq_wait_prepare(process->quota_account,
+		deadline_ns, &operation);
+	if(ret != 0) return ret;
+	ret = sched_wait_operation_install_current(operation);
+	if(ret != 0) {
+		(void)wait_operation_complete(operation, WAIT_RESULT_CANCELED, 0);
+		wait_operation_put(operation);
+		return ret;
+	}
+	raw_spinlock_acquire(&grant_lock);
+	ret = resource_grant_irq_wait_attach(slot, operation);
+	raw_spinlock_release(&grant_lock);
+	if(ret != 0) {
+		/* 投递先到（ret==1）也走这里：不阻塞，按"已投递"返回 0。 */
+		if(ret == 1)
+			(void)wait_operation_complete(operation,
+				WAIT_RESULT_CONDITION, 0);
+		(void)sched_wait_operation_abandon(operation);
+		wait_operation_put(operation);
+		return ret == 1 ? 0 : ret;
+	}
+	if(sched_wait_operation_block_current(operation)) sched_yield();
+	int32_t detail = 0;
+	wait_result_t result = sched_wait_operation_finish_current(operation,
+		&detail);
+	ret = grant_irq_wait_result(result);
+	sched_wait_operation_frame_complete(operation);
+	return ret;
+}
+
+int64_t resource_grant_irq_wait_syscall(process_t *process, uint64_t handle,
+		uintptr_t user_request) {
+	if(!process || user_request == 0) return -EINVAL;
+	zero_experimental_resource_grant_irq_wait_request_t request;
+	int ret = syscall_descriptor_copy_fixed_version(user_request, &request,
+		sizeof(request), ZERO_EXPERIMENTAL_RESOURCE_GRANT_ABI_EPOCH,
+		ZERO_EXPERIMENTAL_RESOURCE_GRANT_IRQ_WAIT_NONBLOCK);
+	if(ret != 0) return ret;
+	if(request.reserved0 != 0) return -EINVAL;
+	bool nonblock = (request.flags
+		& ZERO_EXPERIMENTAL_RESOURCE_GRANT_IRQ_WAIT_NONBLOCK) != 0;
+	/* 非阻塞没有"期限"可言：两者同时出现是调用者写错了。 */
+	if(nonblock && request.deadline_ns != 0) return -EINVAL;
+	uint64_t deadline_ns = nonblock ? UINT64_MAX : request.deadline_ns;
+	uint32_t slot = 0;
+	uint8_t vector = 0;
+	raw_spinlock_acquire(&grant_lock);
+	ret = irq_grant_lookup(process, handle, &slot, &vector);
+	raw_spinlock_release(&grant_lock);
+	if(ret != 0) return ret;
+	for(;;) {
+		uint64_t sequence = resource_grant_irq_sequence(slot);
+		if(sequence != 0) return 0;
+		/* 撤掉的 slot 不能再等：sequence 归零也可能是撤销，用 lookup 复核。 */
+		if(resource_grant_irq_lookup(slot, NULL, NULL) != 0)
+			return -EKEYREVOKED;
+		if(nonblock) return -EAGAIN;
+		if(deadline_ns != UINT64_MAX && clocksource_ns() >= deadline_ns)
+			return -ETIMEDOUT;
+		ret = grant_irq_wait_once(process, slot, deadline_ns);
+		if(ret != 0) return ret;
+	}
 }
 
 int64_t resource_grant_release_syscall(process_t *process, uint64_t grant_handle) {

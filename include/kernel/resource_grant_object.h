@@ -35,6 +35,9 @@ int64_t resource_grant_irq_delivery_read_syscall(process_t *process,
 		uint64_t handle, uintptr_t user_buffer, uint64_t capacity,
 		uint64_t flags);
 int64_t resource_grant_irq_mask_syscall(process_t *process, uint64_t handle);
+/* WAIT：阻塞等一次投递（A2-c3-2）。请求记录见 zero/experimental/resource_grant.h。 */
+int64_t resource_grant_irq_wait_syscall(process_t *process, uint64_t handle,
+		uintptr_t user_request);
 int64_t resource_grant_irq_ack_syscall(process_t *process, uint64_t handle,
 		uint64_t sequence, uint64_t reserved, uint64_t flags);
 int64_t resource_grant_install_syscall(process_t *process,

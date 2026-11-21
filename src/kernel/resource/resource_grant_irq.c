@@ -1,6 +1,10 @@
 #include <kernel/resource_grant_irq.h>
 
+#include <kernel/deadline.h>
 #include <kernel/external_vector.h>
+#include <kernel/panic.h>
+#include <kernel/quota_domain.h>
+#include <kernel/sched.h>
 #include <kernel/wait_operation.h>
 #include <zero/errno.h>
 
@@ -16,16 +20,27 @@ typedef struct resource_grant_irq_entry {
 	uint8_t state;
 	uint64_t sequence;
 	uint64_t last_read; /* 上次 DELIVERY_READ 看到的序号，用于算合并次数 */
+	uintptr_t ctrl_data; /* route 阶段给出的 IOAPIC 控制字，注销时要原样交回 */
 } resource_grant_irq_entry_t;
 
 typedef struct resource_grant_irq_wait {
 	wait_operation_t operation;
-	wait_operation_participant_t participant;
+	deadline_node_t deadline;
+	wait_operation_participant_t source_participant;
+	wait_operation_participant_t deadline_participant;
 	uint32_t slot;
+	uint64_t deadline_ns;
+	uint64_t deadline_generation;
+	bool deadline_charged;
 } resource_grant_irq_wait_t;
 
 static resource_grant_irq_entry_t entries[RESOURCE_GRANT_IRQ_CAPACITY];
 static wait_operation_t *waiters[RESOURCE_GRANT_IRQ_CAPACITY];
+static resource_grant_irq_route_ops_t route_ops;
+
+void resource_grant_irq_set_route_ops(const resource_grant_irq_route_ops_t *ops) {
+	route_ops = ops ? *ops : (resource_grant_irq_route_ops_t){0};
+}
 
 static resource_grant_irq_entry_t *find(uint32_t slot) {
 	for(uint32_t i = 0; i < RESOURCE_GRANT_IRQ_CAPACITY; i++)
@@ -63,15 +78,21 @@ bool resource_grant_irq_gsi_in_use(uint32_t gsi) {
 }
 
 int resource_grant_irq_attach(uint32_t slot, uint64_t generation, uint32_t gsi,
-		uint8_t vector) {
+		uint8_t vector, uintptr_t ctrl_data) {
 	if(vector == 0) return -EINVAL;
 	if(find(slot)) return -EBUSY;
 	for(uint32_t i = 0; i < RESOURCE_GRANT_IRQ_CAPACITY; i++) {
 		if(entries[i].state != RESOURCE_GRANT_IRQ_FREE) continue;
+		/*
+		 * 先把 handler 注册到该向量（masked），再记账：`irq_unmask()` 只接受
+		 * 已注册的 (handler, data)，没注册的话 ARM 必然 -ENOENT。
+		 */
+		if(route_ops.install && route_ops.install(slot, vector, ctrl_data) != 0)
+			return -EIO;
 		entries[i] = (resource_grant_irq_entry_t) {
 			.slot = slot, .generation = generation, .gsi = gsi,
 			.vector = vector, .state = RESOURCE_GRANT_IRQ_MASKED,
-			.sequence = 0,
+			.sequence = 0, .ctrl_data = ctrl_data,
 		};
 		return 0;
 	}
@@ -85,37 +106,104 @@ static uint32_t index_of(uint32_t slot) {
 
 static void grant_irq_wait_detach(wait_operation_participant_t *participant) {
 	resource_grant_irq_wait_t *wait = container_of(participant,
-		resource_grant_irq_wait_t, participant);
+		resource_grant_irq_wait_t, source_participant);
 	uint32_t index = index_of(wait->slot);
 	if(index < RESOURCE_GRANT_IRQ_CAPACITY && waiters[index] == &wait->operation)
 		waiters[index] = 0;
+	/* 每个 participant 自己归还引用；漏了这一步操作永远释放不掉。 */
+	(void)wait_operation_participant_settle(participant);
+}
+
+static void grant_irq_wait_deadline_detach(
+		wait_operation_participant_t *participant) {
+	resource_grant_irq_wait_t *wait = container_of(participant,
+		resource_grant_irq_wait_t, deadline_participant);
+	if(deadline_try_detach(&wait->deadline, wait->deadline_generation))
+		(void)wait_operation_participant_settle(participant);
+}
+
+/* 期限到：与撤销一样只结束操作，真正的状态清理留给 detach/release。 */
+static void grant_irq_wait_deadline_expire(void *context, uint64_t generation) {
+	resource_grant_irq_wait_t *wait = context;
+	if(wait->deadline_generation == generation
+			&& wait_operation_complete(&wait->operation,
+				WAIT_RESULT_TIMEOUT, 0))
+		(void)sched_wait_operation_wake(&wait->operation);
 }
 
 static void grant_irq_wait_release(wait_operation_t *operation) {
-	(void)operation;
+	resource_grant_irq_wait_t *wait = container_of(operation,
+		resource_grant_irq_wait_t, operation);
+	/* 配额按"谁付费谁归还"配对；账户已经记账而这里没退，等于泄漏。 */
+	if(wait->deadline_charged
+			&& quota_account_debit(operation->account, QUOTA_DEADLINES, 1) != 0)
+		panic("resource grant IRQ wait: deadline charge mismatch");
 }
 
-int resource_grant_irq_wait_attach(uint32_t slot, quota_account_t *account,
-		wait_operation_t **out_operation) {
+int resource_grant_irq_wait_prepare(quota_account_t *account,
+		uint64_t deadline_ns, wait_operation_t **out_operation) {
 	if(!account || !out_operation) return -EINVAL;
-	uint32_t index = index_of(slot);
-	if(index >= RESOURCE_GRANT_IRQ_CAPACITY) return -EKEYREVOKED;
-	if(waiters[index]) return -EBUSY;
+	*out_operation = NULL;
 	wait_operation_t *base = NULL;
 	int ret = wait_operation_create(account, sizeof(resource_grant_irq_wait_t),
 		grant_irq_wait_release, &base);
 	if(ret != 0) return ret;
 	resource_grant_irq_wait_t *wait = container_of(base,
 		resource_grant_irq_wait_t, operation);
-	wait->slot = slot;
+	deadline_node_init(&wait->deadline);
+	wait->slot = RESOURCE_GRANT_IRQ_CAPACITY;
+	wait->deadline_ns = deadline_ns;
+	wait->deadline_generation = 0;
+	wait->deadline_charged = false;
 	ret = wait_operation_participant_attach(&wait->operation,
-		&wait->participant, grant_irq_wait_detach);
-	if(ret != 0) {
-		(void)wait_operation_complete(&wait->operation, WAIT_RESULT_CLOSED, 0);
-		return ret;
+		&wait->source_participant, grant_irq_wait_detach);
+	if(ret != 0) goto fail;
+	if(deadline_ns != UINT64_MAX) {
+		/* 带期限的等待单独计费；不带期限的不占 QUOTA_DEADLINES。 */
+		ret = quota_account_charge(account, QUOTA_DEADLINES, 1);
+		if(ret != 0) goto fail;
+		wait->deadline_charged = true;
+		ret = wait_operation_participant_attach(&wait->operation,
+			&wait->deadline_participant, grant_irq_wait_deadline_detach);
+		if(ret != 0) goto fail;
 	}
-	waiters[index] = &wait->operation;
 	*out_operation = &wait->operation;
+	return 0;
+
+fail:
+	/* 只结束操作；participant 的 settle 与配额归还都走释放路径。 */
+	(void)wait_operation_complete(&wait->operation, WAIT_RESULT_CANCELED, 0);
+	wait_operation_put(&wait->operation);
+	return ret;
+}
+
+int resource_grant_irq_wait_attach(uint32_t slot, wait_operation_t *operation) {
+	if(!operation) return -EINVAL;
+	resource_grant_irq_wait_t *wait = container_of(operation,
+		resource_grant_irq_wait_t, operation);
+	uint32_t index = index_of(slot);
+	if(index >= RESOURCE_GRANT_IRQ_CAPACITY) return -EKEYREVOKED;
+	if(waiters[index]) return -EBUSY;
+	/*
+	 * 投递先到、等待后到：不挂等待，让调用者按"已投递"返回。
+	 * 这一步和下面的挂接同在一个 grant_lock 临界区里，所以不会与投递竞争。
+	 */
+	if(entries[index].sequence != 0) return 1;
+	waiters[index] = operation;
+	wait->slot = slot;
+	if(wait->deadline_ns != UINT64_MAX) {
+		wait->deadline_generation = 1;
+		int ret = deadline_attach(&wait->deadline, wait->deadline_ns,
+			wait->deadline_generation, grant_irq_wait_deadline_expire,
+			wait);
+		if(ret != 0) {
+			waiters[index] = 0;
+			wait->slot = RESOURCE_GRANT_IRQ_CAPACITY;
+			(void)wait_operation_participant_settle(
+				&wait->deadline_participant);
+			return ret;
+		}
+	}
 	return 0;
 }
 
@@ -127,7 +215,14 @@ bool resource_grant_irq_wait_signal(uint32_t slot, wait_result_t result,
 	if(!operation) return false;
 	/* 先摘再唤醒：唤醒会同步走 detach。 */
 	waiters[index] = 0;
-	return wait_operation_complete(operation, result, detail);
+	bool won = wait_operation_complete(operation, result, detail);
+	/*
+	 * 只有装进调度之后才需要唤醒；host 里没有 current thread，install 从未发生
+	 * （operation->thread 为空），这一步是 no-op。锁序：调用者可能持 grant_lock，
+	 * 所以这里只能取 sched_lock，不能再回头取 grant_lock。
+	 */
+	(void)sched_wait_operation_wake(operation);
+	return won;
 }
 
 int resource_grant_irq_detach(uint32_t slot) {
@@ -136,6 +231,12 @@ int resource_grant_irq_detach(uint32_t slot) {
 	if(waiters[(uint32_t)(e - entries)])
 		(void)resource_grant_irq_wait_signal(slot, WAIT_RESULT_CLOSED, 0);
 	e->state = RESOURCE_GRANT_IRQ_FREE;
+	/*
+	 * 注销 handler 必须排在归还向量之前：否则向量被下一路 grant 复用时会撞上
+	 * 旧的 intr_entry（`irq_register_masked` 返回 -EBUSY）。注销失败只可能是
+	 * 还有 active 投递在 drain，handler 会被摘掉、向量由 release_slot 归还。
+	 */
+	if(route_ops.uninstall) (void)route_ops.uninstall(slot, e->vector);
 	return 0;
 }
 

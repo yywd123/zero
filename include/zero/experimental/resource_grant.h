@@ -108,6 +108,26 @@ typedef struct zero_experimental_resource_grant_description {
 } zero_experimental_resource_grant_description_t;
 
 /*
+ * IRQ_WAIT：阻塞等一次投递。
+ *
+ * flags 只允许 NONBLOCK 一位（非阻塞时 deadline_ns 必须为 0）；deadline_ns 是
+ * 单调时钟的绝对时间，UINT64_MAX 表示不设期限——与 claim 时代的取值约定一致。
+ */
+#define ZERO_EXPERIMENTAL_RESOURCE_GRANT_IRQ_WAIT_NONBLOCK (UINT16_C(1) << 0)
+
+typedef struct zero_experimental_resource_grant_irq_wait_request {
+	/* 与 syscall_descriptor_header_t 同形：size/epoch/flags。 */
+	uint32_t size;
+	uint16_t epoch;
+	uint16_t flags;
+	uint64_t deadline_ns;
+	uint64_t reserved0; /* 必须为 0 */
+} zero_experimental_resource_grant_irq_wait_request_t;
+
+static_assert(sizeof(zero_experimental_resource_grant_irq_wait_request_t) == 24,
+	"grant irq wait request must stay 24 bytes");
+
+/*
  * IRQ 投递记录（grant 侧）：驱动判断"这次中断是不是我的、是不是最新一次"。
  * 与 claim 侧的记录相比去掉 delivery_identity/concurrency 字段：句柄本身已经
  * 标识了 grant，identity 是多余的；timeocode 也不给，避免填一个我们还没记账的值。
