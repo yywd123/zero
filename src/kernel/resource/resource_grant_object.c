@@ -24,11 +24,12 @@ static void grant_object_release(kobject_t *object) {
 	resource_grant_object_t *grant = container_of(object, resource_grant_object_t,
 		object);
 	/*
-	 * 能力关闭不等于撤销授权：先尝试按后置条件撤销，若还有 effect 占用则保持原状
-	 * （调用者应当先 unlease 再关 cap；顺序写错时这里不会静默吞掉范围）。
+	 * 关闭 cap 与撤销授权是两件事：这里只尝试按后置条件收尾。
+	 * 若仍有 lease 未清，范围保持 ACTIVE 且再没有句柄能撤它——记一次 orphan，
+	 * 由 resource_grant_orphan_count() 暴露，不让"顺序写错"消失。
 	 */
 	raw_spinlock_acquire(&grant_lock);
-	(void)resource_grant_release(grant->slot);
+	resource_grant_release_or_orphan(grant->slot);
 	raw_spinlock_release(&grant_lock);
 	kfree(grant);
 }

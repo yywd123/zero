@@ -193,6 +193,36 @@ static bool pio_segment_rule_test(void) {
 	return true;
 }
 
+static bool orphan_accounting_test(void) {
+	resource_grant_table_reset();
+	uint32_t root_index = 0, leaf_index = 0;
+	TEST_CHECK(resource_grant_root_create(1, 0x2f8, 8,
+		ZERO_EXPERIMENTAL_RESOURCE_GRANT_PIO_RIGHT_MASK
+			| ZERO_EXPERIMENTAL_RESOURCE_GRANT_RIGHT_CLOSE, &root_index) == 0);
+	TEST_CHECK(resource_grant_create(root_index, 0x2f8, 8,
+		ZERO_EXPERIMENTAL_RESOURCE_GRANT_PIO_RIGHT_MASK, &leaf_index) == 0);
+	/* 占用未清时关 cap：不能静默丢，必须计一次 orphan 且范围仍活着。 */
+	TEST_CHECK(resource_grant_lease(leaf_index) == 0);
+	uint32_t before = resource_grant_orphan_count();
+	resource_grant_release_or_orphan(leaf_index);
+	TEST_CHECK(resource_grant_orphan_count() == before + 1);
+	/* 还能 describe 出来 == 范围仍然 ACTIVE（没有句柄，但没有消失）。 */
+	TEST_CHECK(resource_grant_describe(leaf_index, NULL, NULL, NULL, NULL,
+		NULL, NULL) == 0);
+	/* 同一范围重复记账只算一次。 */
+	resource_grant_release_or_orphan(leaf_index);
+	TEST_CHECK(resource_grant_orphan_count() == before + 1);
+	/* 放掉占用后可以正常撤销：判据是旧代际失效，而不是槽位变 FREE。 */
+	uint64_t generation = 0;
+	TEST_CHECK(resource_grant_describe(leaf_index, NULL, NULL, NULL, NULL, NULL,
+		&generation) == 0);
+	TEST_CHECK(resource_grant_unlease(leaf_index) == 0);
+	resource_grant_release_or_orphan(leaf_index);
+	TEST_CHECK(!resource_grant_generation_valid(leaf_index, generation));
+	TEST_CHECK(resource_grant_orphan_count() == before + 1);
+	return true;
+}
+
 bool resource_grant_test(void) {
 	TEST_CHECK(pio_leaf_and_shape_test());
 	TEST_CHECK(no_chain_test());
@@ -201,6 +231,7 @@ bool resource_grant_test(void) {
 	TEST_CHECK(injected_lease_blocks_revoke_test());
 	TEST_CHECK(stale_handle_generation_test());
 	TEST_CHECK(pio_segment_rule_test());
+	TEST_CHECK(orphan_accounting_test());
 	resource_grant_table_reset();
 	return true;
 }

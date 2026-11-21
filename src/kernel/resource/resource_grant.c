@@ -165,6 +165,23 @@ int resource_grant_release(uint32_t index) {
 	return release_tree(index);
 }
 
+/* 引擎本地的故障位：范围被占但已无句柄可撤时标记，供 orphan 计数使用。 */
+#define RESOURCE_GRANT_ORPHANED (UINT32_C(1) << 0)
+
+static uint32_t orphaned;
+
+void resource_grant_release_or_orphan(uint32_t index) {
+	if(index < RESOURCE_GRANT_CAPACITY && release_tree(index) == -EBUSY) {
+		/* 保持 ACTIVE：范围确实还被占用，只是再没有句柄能撤它。 */
+		if(!(grants[index].fault_flags & RESOURCE_GRANT_ORPHANED)) orphaned++;
+		grants[index].fault_flags |= RESOURCE_GRANT_ORPHANED;
+	}
+}
+
+uint32_t resource_grant_orphan_count(void) {
+	return orphaned;
+}
+
 bool resource_grant_generation_valid(uint32_t slot, uint64_t generation) {
 	uint64_t current = 0;
 	if(resource_grant_describe(slot, NULL, NULL, NULL, NULL, NULL,

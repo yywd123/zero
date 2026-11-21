@@ -53,6 +53,13 @@ int resource_grant_create(uint32_t space, uint64_t base, uint64_t length,
 		uint64_t rights, uint32_t *out_index);
 
 /* 上层登记/注销"这段范围正在被用"（PIO 租约、IRQ route、MMIO 映射）。 */
+/*
+ * 最后一个 cap 关闭时撤销仍然失败（还有 lease 未清）——这时范围既没有持有者也没有
+ * 可再调用的句柄。不能静默丢掉：计一次 orphan，让"顺序写错"变成可观测的数字。
+ */
+void resource_grant_release_or_orphan(uint32_t index);
+uint32_t resource_grant_orphan_count(void);
+
 int resource_grant_lease(uint32_t index);
 int resource_grant_unlease(uint32_t index);
 
