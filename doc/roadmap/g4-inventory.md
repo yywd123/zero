@@ -42,3 +42,15 @@
    在把生产 COM2 的 claim 生命周期迁到 grant 之前，claim 的 4504 行一行都不能删。
 3. 顺序：先迁生产链（P1）→ 再迁探针（device_probe / publish_probe / pci_window_probe）
    → 最后删 syscall + 文件 + object 类型。
+
+## 已完成：6 个零消费者 syscall 的**表面**已删除（2026-11-21）
+
+`VIEW_REVALIDATE 0x103`、`RECEIPT_OPEN 0x106`、`RECEIPT_FORGET 0x109`、
+`CONTROL_STATE_READ 0x10e`、`BUNDLE_DESCRIBE 0x110`、`IRQ_MASK 0x117`
+
+删的是"表面"：公共宏、内联包装、dispatcher case、ABI 断言、entry-abi 号段表。
+用户态已经不可能再调用它们；实现函数（如 `device_claim_irq_mask_syscall`）还在，
+等 P1 迁完生产链之后随文件一起删——那时删文件是自然的，而不是把函数切成孤儿。
+
+syscall 编号总数 85 → 79（Device 区 25 → 19），audit 脚本的"零消费者"归零。
+号段留空不复用：这三个号以后若要复用，必须先显式登记（与"编号不复用"的既有裁决一致）。

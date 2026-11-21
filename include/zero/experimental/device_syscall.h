@@ -26,10 +26,6 @@ static inline int64_t zero_experimental_device_view_describe(uint64_t view,
 		view, cursor, (uintptr_t)buffer, capacity, flags, 0);
 }
 
-static inline int64_t zero_experimental_device_view_revalidate(uint64_t view) {
-	return zero_syscall6(ZERO_EXPERIMENTAL_DEVICE_SYSCALL_VIEW_REVALIDATE,
-		view, 0, 0, 0, 0, 0);
-}
 
 static inline int64_t zero_experimental_device_claim_propose(uint64_t catalog,
 		uint64_t view, uint64_t target_process, const void *profile_records,
@@ -46,11 +42,6 @@ static inline int64_t zero_experimental_device_proposal_describe(
 		proposal, cursor, (uintptr_t)buffer, capacity, flags, 0);
 }
 
-static inline int64_t zero_experimental_device_receipt_open(uint64_t catalog,
-		zero_experimental_device_identity_t request_identity) {
-	return zero_syscall6(ZERO_EXPERIMENTAL_DEVICE_SYSCALL_RECEIPT_OPEN,
-		catalog, request_identity.low, request_identity.high, 0, 0, 0);
-}
 
 static inline int64_t zero_experimental_device_receipt_state_read(
 		uint64_t receipt, void *buffer, uint32_t capacity, uint32_t flags) {
@@ -58,11 +49,6 @@ static inline int64_t zero_experimental_device_receipt_state_read(
 		receipt, (uintptr_t)buffer, capacity, flags, 0, 0);
 }
 
-static inline int64_t zero_experimental_device_receipt_forget(
-		uint64_t receipt) {
-	return zero_syscall6(ZERO_EXPERIMENTAL_DEVICE_SYSCALL_RECEIPT_FORGET,
-		receipt, 0, 0, 0, 0, 0);
-}
 
 static inline int64_t zero_experimental_device_claim_commit(uint64_t proposal) {
 	return zero_syscall6(ZERO_EXPERIMENTAL_DEVICE_SYSCALL_CLAIM_COMMIT,
@@ -85,11 +71,6 @@ static inline int64_t zero_experimental_device_catalog_open(void) {
 		0, 0, 0, 0, 0, 0);
 }
 
-static inline int64_t zero_experimental_device_control_state_read(
-		uint64_t control, void *buffer, uint32_t capacity, uint32_t flags) {
-	return zero_syscall6(ZERO_EXPERIMENTAL_DEVICE_SYSCALL_CONTROL_STATE_READ,
-		control, (uintptr_t)buffer, capacity, flags, 0, 0);
-}
 
 static inline int64_t zero_experimental_device_state_wait(uint64_t object,
 		uint64_t observed_sequence, uint64_t deadline_ns, uint64_t wait_token,
@@ -104,12 +85,6 @@ static inline int64_t zero_experimental_device_control_revoke(
 		control, reason, flags, 0, 0, 0);
 }
 
-static inline int64_t zero_experimental_device_bundle_describe(
-		uint64_t bundle, uint32_t cursor, void *buffer, uint32_t capacity,
-		uint32_t flags) {
-	return zero_syscall6(ZERO_EXPERIMENTAL_DEVICE_SYSCALL_BUNDLE_DESCRIBE,
-		bundle, cursor, (uintptr_t)buffer, capacity, flags, 0);
-}
 
 static inline int64_t zero_experimental_device_pio_read(uint64_t resource,
 		uint64_t offset, uint32_t width) {
@@ -146,7 +121,3 @@ static inline int64_t zero_experimental_device_irq_ack(uint64_t irq,
 		irq, identity.low, identity.high, flags, 0, 0);
 }
 
-static inline int64_t zero_experimental_device_irq_mask(uint64_t irq) {
-	return zero_syscall6(ZERO_EXPERIMENTAL_DEVICE_SYSCALL_IRQ_MASK,
-		irq, 0, 0, 0, 0, 0);
-}
