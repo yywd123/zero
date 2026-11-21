@@ -1,6 +1,7 @@
 #include <kernel/resource_grant_object.h>
 
 #include <kernel/capability.h>
+#include <kernel/syscall_descriptor.h>
 #include <kernel/resource_grant.h>
 #include <kernel/user_copy.h>
 #include <mm/kmalloc.h>
@@ -130,16 +131,15 @@ int64_t resource_grant_create_syscall(process_t *process, uint64_t space_handle,
 		uintptr_t user_request) {
 	if(!process || user_request == 0 || (user_request & 7)) return -EINVAL;
 	zero_experimental_resource_grant_create_request_t request;
-	if(copy_from_user(&request, (const void *)user_request,
-			sizeof(request)) != 0)
-		return -EFAULT;
-	if(request.size != sizeof(request)
-			|| request.epoch != ZERO_EXPERIMENTAL_RESOURCE_GRANT_ABI_EPOCH
-			|| request.flags != 0 || request.reserved0 != 0)
+	/* 走统一 descriptor 规则：允许已知前缀的更大结构，超长/错 epoch 分别拒绝。 */
+	int ret = syscall_descriptor_copy_fixed_version(user_request, &request,
+		sizeof(request), ZERO_EXPERIMENTAL_RESOURCE_GRANT_ABI_EPOCH, 0);
+	if(ret != 0) return ret;
+	if(request.flags != 0 || request.reserved0 != 0 || request.reserved1 != 0)
 		return -EINVAL;
 	raw_spinlock_acquire(&grant_lock);
 	resource_grant_object_t *space = NULL;
-	int ret = lookup_grant(process, (cap_handle_t)space_handle,
+	ret = lookup_grant(process, (cap_handle_t)space_handle,
 		CAP_RIGHT_CLOSE, &space);
 	uint32_t slot = RESOURCE_GRANT_CAPACITY;
 	if(ret == 0)
@@ -163,6 +163,15 @@ int64_t resource_grant_create_syscall(process_t *process, uint64_t space_handle,
 int64_t resource_grant_describe_syscall(process_t *process, uint64_t grant_handle,
 		uintptr_t user_description) {
 	if(!process || user_description == 0 || (user_description & 7))
+		return -EINVAL;
+	/* 输出记录也要协商：调用者先报 size/epoch，内核只写自己认识的那份。 */
+	syscall_descriptor_header_t header;
+	if(copy_from_user(&header, (const void *)user_description,
+			sizeof(header)) != 0)
+		return -EFAULT;
+	if(header.version != ZERO_EXPERIMENTAL_RESOURCE_GRANT_ABI_EPOCH)
+		return -EABIEPOCH;
+	if(header.size < sizeof(zero_experimental_resource_grant_description_t))
 		return -EINVAL;
 	raw_spinlock_acquire(&grant_lock);
 	resource_grant_object_t *grant = NULL;

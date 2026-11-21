@@ -77,14 +77,16 @@
 
 /* 创建请求：root 从自己的空间里取 [base, base+length) 给某个持有者。 */
 typedef struct zero_experimental_resource_grant_create_request {
+	/* 与 syscall_descriptor_header_t 同形：size/epoch/flags。 */
 	uint32_t size;
 	uint16_t epoch;
+	uint16_t flags;
 	uint16_t kind;
+	uint16_t reserved0;
+	uint32_t reserved1;
 	uint64_t base;
 	uint64_t length;
 	uint64_t rights;
-	uint32_t flags;
-	uint32_t reserved0;
 } zero_experimental_resource_grant_create_request_t;
 
 /* 描述：读回一个 grant 的当前形状。parent_identity 为 0 表示根 grant。 */
