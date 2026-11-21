@@ -586,6 +586,28 @@ Clock（`clock_monotonic`）和Debug（`debug_write`）。它们的owner头文�
 
 syscall ABI 是独立的 kernel entry ABI，不等同于用户态 C 函数调用 ABI。用户 runtime stub 负责在普通函数调用约定和 syscall register ABI 之间搬运寄存器。
 
+### 预留族与消费者归属
+
+`ones` 是唯一有真实驱动的仓库。按宏名统计，下列族在 `ones` 里零命中——但"零命中"
+不等于"该删"，必须先归类。**注意口径**：这里的计数是宏名命中，通过 runtime wrapper
+调用的族会漏计（Firmware Window 就是这种），所以逐条确认过才填表。
+
+| 族 | 编号 | 归类 | 消费者与验收 gate |
+|---|---|---|---|
+| View revalidate / Receipt open / Receipt forget / Control state read / Bundle describe | `0x01` `0x03` `0x06` `0x09` `0x0e` `0x10` | **随 claim 退役** | 不补消费者。随 G4 删除 claim/catalog/PUBLISH 一起移除，编号回收 |
+| IRQ mask | `0x01` `0x17` | 现有消费者将改写 | `ones/drivers/ps2` 的驱动在 A2-c 接线后通过 grant 句柄调用 |
+| Wait token create / cancel、futex wait / wake、waitset create / add / delete / wait | `0x03` `0x00..0x08` | 有 gate | 事件循环与调度等待：dispatcher 切片需要 waitset；futex 供用户态同步库。gate = dispatcher 或用户态线程库落地 |
+| Memory slice create | `0x04` `0x00` | 有 gate | 设备窗口直通（framebuffer/队列）或大块共享内存；gate = 第一个"直写窗口"消费者出现 |
+| Call submit / receive / reply / completion read / cancel | `0x06` `0x00..0x04` | 有 gate | 跨进程请求-回复框架（registry/supervisor 的服务端）。gate = 第一个跨进程服务上线；此前它只是 ABI 形状 |
+| Cap duplicate / revoke / move | `0x07` `0x01` `0x02` `0x04` | 有 gate | init/registry 的授权管理；gate = 出现跨进程撤销需求（grant RELEASE 落地后才会出现） |
+| Thread yield | `0x09` `0x00` | 有 gate | 用户态调度礼节；gate = 第一个长跑用户态循环（dispatcher） |
+| Firmware window describe / map / unmap | `0x0c` `0x00..0x02` | **实为在用（wrapper 漏计）** | `ones/runtime/src/uacpi_osl.c` 通过 wrapper 调用；不出现在宏名统计里 |
+| PCI window open / describe / map / unmap | `0x0d` `0x00..0x03` | 有 gate | PCI 设备驱动；当前只有 `ones/tests/pci_window_probe` 探针，不进入生产链。gate = 第一个 PCI 驱动 |
+| Quota domain create | `0x02` `0x09` | 有 gate | init 给服务分域；gate = 服务隔离需求（当前所有进程共享根域） |
+
+三类只有三种处理：**随退役删除**、**写明 gate 与消费者**、**降低到"无 gate"则删**。
+不允许停留在"没有消费者也没有归属"的状态——那与死接口在设计上等价。
+
 ### 参数设计原则
 
 最多六个寄存器参数不表示应该设计复杂的多标量 syscall。公共 syscall 优先接受：
