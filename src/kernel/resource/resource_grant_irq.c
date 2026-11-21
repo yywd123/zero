@@ -15,6 +15,7 @@ typedef struct resource_grant_irq_entry {
 	uint8_t vector;
 	uint8_t state;
 	uint64_t sequence;
+	uint64_t last_read; /* 上次 DELIVERY_READ 看到的序号，用于算合并次数 */
 } resource_grant_irq_entry_t;
 
 typedef struct resource_grant_irq_wait {
@@ -170,6 +171,19 @@ int resource_grant_irq_deliver(uint32_t slot, uint64_t *out_sequence) {
 	if(out_sequence) *out_sequence = e->sequence;
 	(void)resource_grant_irq_wait_signal(slot, WAIT_RESULT_CONDITION,
 		(int32_t)e->sequence);
+	return 0;
+}
+
+int resource_grant_irq_delivery_read(uint32_t slot, uint64_t *out_sequence,
+		uint32_t *out_gsi, uint32_t *out_coalesced) {
+	resource_grant_irq_entry_t *e = find(slot);
+	if(!e) return -EKEYREVOKED;
+	if(e->sequence == 0 || e->last_read == e->sequence) return -EAGAIN;
+	if(out_sequence) *out_sequence = e->sequence;
+	if(out_gsi) *out_gsi = e->gsi;
+	if(out_coalesced)
+		*out_coalesced = (uint32_t)(e->sequence - e->last_read);
+	e->last_read = e->sequence;
 	return 0;
 }
 

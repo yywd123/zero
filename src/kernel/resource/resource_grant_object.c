@@ -286,6 +286,30 @@ static int irq_grant_lookup(process_t *process, uint64_t handle, uint32_t *out_s
 	return 0;
 }
 
+
+int64_t resource_grant_irq_delivery_read_syscall(process_t *process,
+		uint64_t handle, uintptr_t user_buffer, uint64_t capacity,
+		uint64_t flags) {
+	if(!process || user_buffer == 0 || (user_buffer & 7)) return -EINVAL;
+	if(flags != 0) return -EINVAL;
+	if(capacity < sizeof(zero_experimental_resource_grant_irq_delivery_t))
+		return -E2BIG;
+	uint32_t slot = 0;
+	uint8_t vector = 0;
+	raw_spinlock_acquire(&grant_lock);
+	int ret = irq_grant_lookup(process, handle, &slot, &vector);
+	zero_experimental_resource_grant_irq_delivery_t record = {0};
+	if(ret == 0) {
+		record.size = sizeof(record);
+		record.epoch = ZERO_EXPERIMENTAL_RESOURCE_GRANT_ABI_EPOCH;
+		ret = resource_grant_irq_delivery_read(slot, &record.sequence,
+			&record.gsi, &record.coalesced);
+	}
+	raw_spinlock_release(&grant_lock);
+	if(ret != 0) return ret;
+	return copy_to_user((void *)user_buffer, &record, sizeof(record));
+}
+
 int64_t resource_grant_irq_arm_syscall(process_t *process, uint64_t handle) {
 	if(!process) return -EINVAL;
 	uint32_t slot = 0;

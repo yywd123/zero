@@ -49,6 +49,10 @@ int resource_grant_irq_mask(uint32_t slot, const resource_grant_irq_ops_t *ops);
 /* 投递：返回本次投递序号；不在 ARMED/OUTSTANDING 时返回 -EAGAIN。 */
 int resource_grant_irq_deliver(uint32_t slot, uint64_t *out_sequence);
 /* 确认：REARM 回到 ARMED（unmask 失败则 MASKED），KEEP 停在 MASKED。 */
+/* 读一次投递：无未读投递时 -EAGAIN；coalesced 是自上次读取以来合并的次数。 */
+int resource_grant_irq_delivery_read(uint32_t slot, uint64_t *out_sequence,
+		uint32_t *out_gsi, uint32_t *out_coalesced);
+
 int resource_grant_irq_ack(uint32_t slot, bool rearm,
 		const resource_grant_irq_ops_t *ops);
 

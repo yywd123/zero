@@ -107,6 +107,24 @@ typedef struct zero_experimental_resource_grant_description {
 	uint64_t generation;
 } zero_experimental_resource_grant_description_t;
 
+/*
+ * IRQ 投递记录（grant 侧）：驱动判断"这次中断是不是我的、是不是最新一次"。
+ * 与 claim 侧的记录相比去掉 delivery_identity/concurrency 字段：句柄本身已经
+ * 标识了 grant，identity 是多余的；timeocode 也不给，避免填一个我们还没记账的值。
+ */
+typedef struct zero_experimental_resource_grant_irq_delivery {
+	uint32_t size;
+	uint16_t epoch;
+	uint16_t flags;      /* 必须为 0 */
+	uint64_t sequence;   /* 与 IRQ_ACK 的 sequence 同源 */
+	uint32_t gsi;        /* 内核路由后的 GSI */
+	uint32_t coalesced;  /* 上次读取以来合并的投递次数 */
+	uint64_t reserved0;  /* 必须为 0 */
+} zero_experimental_resource_grant_irq_delivery_t;
+
+static_assert(sizeof(zero_experimental_resource_grant_irq_delivery_t) == 32,
+	"grant irq delivery must stay 32 bytes");
+
 /* 故障注入：撤销后置条件未满足时必须失败，而不是"看起来收回了"。 */
 #define ZERO_EXPERIMENTAL_RESOURCE_GRANT_FAULT_REVOKE_LEGACY_LEAK (UINT64_C(1) << 0)
 

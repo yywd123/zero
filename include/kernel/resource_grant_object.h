@@ -31,6 +31,9 @@ int64_t resource_grant_describe_syscall(process_t *process, uint64_t grant_handl
 		uintptr_t user_description);
 int64_t resource_grant_release_syscall(process_t *process, uint64_t grant_handle);
 int64_t resource_grant_irq_arm_syscall(process_t *process, uint64_t handle);
+int64_t resource_grant_irq_delivery_read_syscall(process_t *process,
+		uint64_t handle, uintptr_t user_buffer, uint64_t capacity,
+		uint64_t flags);
 int64_t resource_grant_irq_mask_syscall(process_t *process, uint64_t handle);
 int64_t resource_grant_irq_ack_syscall(process_t *process, uint64_t handle,
 		uint64_t sequence, uint64_t reserved, uint64_t flags);

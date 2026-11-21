@@ -647,7 +647,7 @@ static struct intr_regs_frame *syscall_handler(
 				frame->regs.rdi, frame->regs.rsi);
 			break;
 		case ZERO_EXPERIMENTAL_DEVICE_SYSCALL_IRQ_DELIVERY_READ:
-			frame->regs.rax = device_claim_irq_delivery_read_syscall(process,
+			frame->regs.rax = resource_grant_irq_delivery_read_syscall(process,
 				frame->regs.rdi, frame->regs.rsi, frame->regs.rdx,
 				frame->regs.r10);
 			break;
