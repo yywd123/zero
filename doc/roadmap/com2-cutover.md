@@ -70,6 +70,10 @@
 ## 实施切片
 
     P1-2a  init 侧换 grant（PIO + IRQ 两 leaf，INSTALL 给 child），保留状态页逻辑
+           实测尺寸比最初估计大：`production_com2_spawn` 是一台 spawn-transaction 状态机
+           （`production_com2_pre_start_cleanup` 有 5 段 cleanup、`device_child_bootstrap_t`
+           128 字节握手、ready_nonce/audit_cookie/generation），claim 只是其中一段。
+           要动的是 prepare/abort/commit 三个回调 + bootstrap 字段语义，不是替换一次调用。
            oracle：`./scaffold debug production-kernel-fatal-smoke` 仍 PASS（2026-11-28 实测
                    干净 master PASS）——它要求 init 跑到注入点并打出同一条 panic record，
                    COM2 拿不到端口就到不了那一步

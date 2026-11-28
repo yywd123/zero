@@ -45,3 +45,14 @@
    `CLAIM_COMMIT`、`RECEIPT_STATE_READ`、`CONTROL_REVOKE`、`PUBLISH`。
 3. 所以 G4 的 P1 不只是"迁 COM2 的 PIO/IRQ"，还要处理 **PUBLISH 与 receipt/control
    这组状态机**——生产链的 claim 生命周期比探针重。
+
+## 已完成：3 个零消费者 syscall 表面已删除（2026-11-28）
+
+`RECEIPT_OPEN 0x106`、`BUNDLE_DESCRIBE 0x110`、`IRQ_MASK 0x117`：宏、内联包装、dispatcher
+case、ABI 断言一并删除，编号总数 85 → 82（Device 区 25 → 22）。
+
+判据这次是对的：`tools/g4_inventory.py` 同时数宏名与包装名，并在 zero 全部源码（含 `user/`）
+与 ones 两侧确认零引用；验证不只是 `make`，还跑了 `production-kernel-fatal-smoke`（它会编译
+production bundle 并让 init 跑到注入点），PASS。
+
+实现函数（`device_claim_receipt_open_syscall` 等）仍在，随 P1-4 删文件时一起消失。

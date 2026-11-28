@@ -46,11 +46,6 @@ static inline int64_t zero_experimental_device_proposal_describe(
 		proposal, cursor, (uintptr_t)buffer, capacity, flags, 0);
 }
 
-static inline int64_t zero_experimental_device_receipt_open(uint64_t catalog,
-		zero_experimental_device_identity_t request_identity) {
-	return zero_syscall6(ZERO_EXPERIMENTAL_DEVICE_SYSCALL_RECEIPT_OPEN,
-		catalog, request_identity.low, request_identity.high, 0, 0, 0);
-}
 
 static inline int64_t zero_experimental_device_receipt_state_read(
 		uint64_t receipt, void *buffer, uint32_t capacity, uint32_t flags) {
@@ -104,12 +99,6 @@ static inline int64_t zero_experimental_device_control_revoke(
 		control, reason, flags, 0, 0, 0);
 }
 
-static inline int64_t zero_experimental_device_bundle_describe(
-		uint64_t bundle, uint32_t cursor, void *buffer, uint32_t capacity,
-		uint32_t flags) {
-	return zero_syscall6(ZERO_EXPERIMENTAL_DEVICE_SYSCALL_BUNDLE_DESCRIBE,
-		bundle, cursor, (uintptr_t)buffer, capacity, flags, 0);
-}
 
 static inline int64_t zero_experimental_device_pio_read(uint64_t resource,
 		uint64_t offset, uint32_t width) {
@@ -146,7 +135,3 @@ static inline int64_t zero_experimental_device_irq_ack(uint64_t irq,
 		irq, identity.low, identity.high, flags, 0, 0);
 }
 
-static inline int64_t zero_experimental_device_irq_mask(uint64_t irq) {
-	return zero_syscall6(ZERO_EXPERIMENTAL_DEVICE_SYSCALL_IRQ_MASK,
-		irq, 0, 0, 0, 0, 0);
-}

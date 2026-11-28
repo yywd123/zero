@@ -562,10 +562,6 @@ static struct intr_regs_frame *syscall_handler(
 				frame->regs.rdi, frame->regs.rsi, frame->regs.rdx,
 				frame->regs.r10, frame->regs.r8);
 			break;
-		case ZERO_EXPERIMENTAL_DEVICE_SYSCALL_RECEIPT_OPEN:
-			frame->regs.rax = device_claim_receipt_open_syscall(process,
-				frame->regs.rdi, frame->regs.rsi, frame->regs.rdx);
-			break;
 		case ZERO_EXPERIMENTAL_DEVICE_SYSCALL_RECEIPT_STATE_READ:
 			frame->regs.rax = device_claim_receipt_state_read_syscall(process,
 				frame->regs.rdi, frame->regs.rsi, frame->regs.rdx,
@@ -624,11 +620,6 @@ static struct intr_regs_frame *syscall_handler(
 			frame->regs.rax = device_claim_control_revoke_syscall(process,
 				frame->regs.rdi, frame->regs.rsi, frame->regs.rdx);
 			break;
-		case ZERO_EXPERIMENTAL_DEVICE_SYSCALL_BUNDLE_DESCRIBE:
-			frame->regs.rax = device_claim_bundle_describe_syscall(process,
-				frame->regs.rdi, frame->regs.rsi, frame->regs.rdx,
-				frame->regs.r10, frame->regs.r8);
-			break;
 		case ZERO_EXPERIMENTAL_DEVICE_SYSCALL_PIO_READ:
 			frame->regs.rax = resource_grant_pio_read(process,
 				frame->regs.rdi, frame->regs.rsi, frame->regs.rdx);
@@ -663,10 +654,6 @@ static struct intr_regs_frame *syscall_handler(
 			frame->regs.rax = resource_grant_irq_ack_syscall(process,
 				frame->regs.rdi, frame->regs.rsi, frame->regs.rdx,
 				frame->regs.r10);
-			break;
-		case ZERO_EXPERIMENTAL_DEVICE_SYSCALL_IRQ_MASK:
-			frame->regs.rax = resource_grant_irq_mask_syscall(process,
-				frame->regs.rdi);
 			break;
 		case ZERO_EXPERIMENTAL_FIRMWARE_WINDOW_SYSCALL_DESCRIBE:
 			frame->regs.rax = firmware_window_describe_syscall(process,
