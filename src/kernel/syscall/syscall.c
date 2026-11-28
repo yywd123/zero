@@ -655,6 +655,10 @@ static struct intr_regs_frame *syscall_handler(
 				frame->regs.rdi, frame->regs.rsi, frame->regs.rdx,
 				frame->regs.r10);
 			break;
+		case ZERO_EXPERIMENTAL_DEVICE_SYSCALL_IRQ_MASK:
+			frame->regs.rax = resource_grant_irq_mask_syscall(process,
+				frame->regs.rdi);
+			break;
 		case ZERO_EXPERIMENTAL_FIRMWARE_WINDOW_SYSCALL_DESCRIBE:
 			frame->regs.rax = firmware_window_describe_syscall(process,
 				frame->regs.rdi, frame->regs.rsi, frame->regs.rdx,

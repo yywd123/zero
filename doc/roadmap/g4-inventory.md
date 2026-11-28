@@ -46,13 +46,22 @@
 3. 所以 G4 的 P1 不只是"迁 COM2 的 PIO/IRQ"，还要处理 **PUBLISH 与 receipt/control
    这组状态机**——生产链的 claim 生命周期比探针重。
 
-## 已完成：3 个零消费者 syscall 表面已删除（2026-11-28）
+## 已完成：2 个零消费者 syscall 表面已删除（2026-11-28）
 
-`RECEIPT_OPEN 0x106`、`BUNDLE_DESCRIBE 0x110`、`IRQ_MASK 0x117`：宏、内联包装、dispatcher
-case、ABI 断言一并删除，编号总数 85 → 82（Device 区 25 → 22）。
+`RECEIPT_OPEN 0x106`、`BUNDLE_DESCRIBE 0x110`：宏、内联包装、dispatcher case、ABI 断言一并
+删除，编号总数 85 → 83（Device 区 25 → 23）。
 
-判据这次是对的：`tools/g4_inventory.py` 同时数宏名与包装名，并在 zero 全部源码（含 `user/`）
-与 ones 两侧确认零引用；验证不只是 `make`，还跑了 `production-kernel-fatal-smoke`（它会编译
-production bundle 并让 init 跑到注入点），PASS。
+`IRQ_MASK 0x117` **不能删**：NASM 成员 `src/arch/x86_64/bin/member/com2_child.nasm` 在
+176/367 行直接调 `0x7f000117`（字面数字，`%define` 本地宏），任何按源码符号统计的办法都
+看不见它。恢复后 `make` 回到 83 个编号。
+
+### 统计口径的三个盲区（都踩过）
+
+1. 只数 `ZERO_..._SYSCALL_*` 宏 → 漏掉生产 init 用的内联包装；
+2. 只数 C/H → 漏掉 NASM 成员里的字面 syscall 号（`src/arch/*/bin/member/*.nasm`）；
+3. `make` 不编 production bundle 与 device-acceptance 成员 → 删错了也能绿。
+
+判"零消费者"必须同时过这三层，并用 `./scaffold debug production-kernel-fatal-smoke`
+（至少覆盖 init）兜底。
 
 实现函数（`device_claim_receipt_open_syscall` 等）仍在，随 P1-4 删文件时一起消失。

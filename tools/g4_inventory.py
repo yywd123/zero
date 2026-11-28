@@ -35,6 +35,16 @@ def wrapper_name(macro):
     return "zero_experimental_device_" + short
 
 
+def nasm_hits(zero, number):
+    """NASM 成员把 syscall 号写成字面量（0x7f0001xx），符号扫描看不到。"""
+    literal = "0x%x" % number
+    hits = []
+    for p in (zero / "src").rglob("*.nasm"):
+        if literal in p.read_text(errors="replace"):
+            hits.append(str(p.relative_to(zero)))
+    return hits
+
+
 def count(paths, name):
     total = 0
     for root in paths:
@@ -68,21 +78,25 @@ def main():
                                   / p.split("/", 1)[1] for p in paths], n)
                           for n in names)
                  for zone, paths in ZONE.items()}
-        rows.append((number, name.replace("ZERO_EXPERIMENTAL_DEVICE_SYSCALL_", ""), cells))
+        nasm = nasm_hits(zero, number)
+        rows.append((number, name.replace("ZERO_EXPERIMENTAL_DEVICE_SYSCALL_", ""), cells, nasm))
 
-    print("| 编号 | 宏 | 生产 | zero单测 | ones运行时 | ones驱动 | ones探针 | 判定 |")
-    print("|---|---|---|---|---|---|---|---|")
-    for number, short, cells in rows:
+    print("| 编号 | 宏 | 生产 | zero单测 | ones运行时 | ones驱动 | ones探针 | NASM成员 | 判定 |")
+    print("|---|---|---|---|---|---|---|---|---|")
+    for number, short, cells, nasm in rows:
         prod = cells["zero/prod"]
         probes = cells["ones/test"]
-        if prod:
+        if nasm:
+            verdict = "NASM 成员在用（字面号）→ 不能删"
+        elif prod:
             verdict = "生产在用 → 最后删"
         elif probes or cells["ones/drv"] or cells["ones/rt"]:
             verdict = "仅探针/驱动在用 → 先迁消费者"
         else:
             verdict = "**无消费者 → 可立即删**"
+        nasm_cell = ",".join(Path(n).name for n in nasm) or "—"
         print(f"| 0x{number:x} | {short} | {prod} | {cells['zero/test']} | "
-              f"{cells['ones/rt']} | {cells['ones/drv']} | {probes} | {verdict} |")
+              f"{cells['ones/rt']} | {cells['ones/drv']} | {probes} | {nasm_cell} | {verdict} |")
 
 
 if __name__ == "__main__":

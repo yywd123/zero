@@ -100,6 +100,11 @@ static inline int64_t zero_experimental_device_control_revoke(
 }
 
 
+static inline int64_t zero_experimental_device_irq_mask(uint64_t irq) {
+	return zero_syscall6(ZERO_EXPERIMENTAL_DEVICE_SYSCALL_IRQ_MASK,
+		irq, 0, 0, 0, 0, 0);
+}
+
 static inline int64_t zero_experimental_device_pio_read(uint64_t resource,
 		uint64_t offset, uint32_t width) {
 	return zero_syscall6(ZERO_EXPERIMENTAL_DEVICE_SYSCALL_PIO_READ,
