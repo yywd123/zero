@@ -304,25 +304,18 @@ class ConfigTests(unittest.TestCase):
         )
 
     def test_q35_production_profile_is_artifact_isolated(self) -> None:
+        # device-acceptance 这条 userspace 设备 lane 已删除（见 doc/roadmap/com2-cutover.md）：
+        # 内核仓不再承载用户态 COM2 驱动，设备路径只在 ones 侧用 grant 验证。
         generic = config.build_profile("production-generic")
-        device = config.build_profile("production-device-acceptance")
-        self.assertEqual(device["make_vars"]["PRODUCTION_INIT_PROFILE"], "device-acceptance")
-        roles = {item["role"] for item in device["artifacts"]}
+        roles = {item["role"] for item in generic["artifacts"]}
         self.assertEqual(roles, {"symbols", "efi", "root-bundle"})
         self.assertNotIn("production-init", roles)
-        self.assertNotEqual(
-            config.profile_identity("build", "production-generic"),
-            config.profile_identity("build", "production-device-acceptance"),
-        )
         self.assertIn("release-artifacts", generic["release_validation"])
 
     def test_acceptance_completion_profiles_are_artifact_isolated(self) -> None:
         generic = config.build_profile("production-generic-acceptance")
-        device = config.build_profile("production-device-acceptance-completion")
         self.assertEqual(generic["personality"], "production")
         self.assertEqual(generic["make_vars"]["ROOT_FIXTURE_EXIT_AFTER_READY"], "1")
-        self.assertEqual(device["make_vars"]["ROOT_FIXTURE_EXIT_AFTER_READY"], "1")
-        self.assertEqual(device["make_vars"]["PRODUCTION_INIT_PROFILE"], "device-acceptance")
         self.assertNotEqual(
             config.profile_identity("build", "production-generic"),
             config.profile_identity("build", "production-generic-acceptance"),
@@ -332,7 +325,6 @@ class ConfigTests(unittest.TestCase):
         expected = {
             "production-init-fail-smoke": ("production-generic-acceptance-init-fail", "init-fail"),
             "production-kernel-fatal-smoke": ("production-generic-acceptance-kernel-fatal", "kernel-fatal"),
-            "production-com2-mismatch-smoke": ("production-device-acceptance-com2-mismatch", "com2-mismatch"),
             "production-qmp-unknown-smoke": ("production-generic-acceptance", "qmp-unknown"),
             "production-shipping-timeout": ("production-generic", "timeout"),
         }
@@ -349,10 +341,7 @@ class ConfigTests(unittest.TestCase):
             config.build_profile("production-generic-acceptance-kernel-fatal")
             ["make_vars"]["PRODUCTION_SMOKE_INJECT_MASK"], "2",
         )
-        self.assertEqual(
-            config.build_profile("production-device-acceptance-com2-mismatch")
-            ["make_vars"]["PRODUCTION_SMOKE_INJECT_MASK"], "4",
-        )
+        # com2-mismatch 场景随 device-acceptance lane 一起删除（同一条不可达路径）。
 
     def test_vtd_deny_all_profile_is_artifact_isolated(self) -> None:
         generic = config.build_profile("production-generic")
@@ -401,7 +390,6 @@ class ConfigTests(unittest.TestCase):
             [step["target_profile"] for step in release["steps"] if step["kind"] == "production-artifacts"],
             [
                 "production-generic", "production-generic-acceptance",
-                "production-device-acceptance", "production-device-acceptance-completion",
                 "production-vtd-deny-all",
             ],
         )

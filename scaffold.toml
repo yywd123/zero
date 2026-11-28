@@ -73,10 +73,7 @@ steps = [
   # generic/device 不建立 VT-d deny-all 时在 bootstrap 入口 fail closed；步骤名必须显式写 isolation-reject，
   # 该 PASS 表示“按隔离拒绝合同拒绝”，不能被读成“生产 ready 并启动 root”。
   { id = "production-isolation-reject-smoke", kind = "debug", target_profile = "production-isolation-reject-smoke", execution_inputs = { firmware = { input_owner = "release-readonly-prepared-resource", resource = "ovmf", consumer_role = "qemu-pflash-code" } }, timeout_seconds = 300 },
-  { id = "production-device-artifacts", kind = "production-artifacts", target_profile = "production-device-acceptance", timeout_seconds = 1800 },
-  { id = "production-device-completion-artifacts", kind = "production-artifacts", target_profile = "production-device-acceptance-completion", timeout_seconds = 1800 },
   # 同 generic lane：device 无隔离时同样在入口 fail closed，步骤名显式写 isolation-reject。
-  { id = "production-isolation-reject-device-smoke", kind = "debug", target_profile = "production-isolation-reject-device-smoke", execution_inputs = { firmware = { input_owner = "release-readonly-prepared-resource", resource = "ovmf", consumer_role = "qemu-pflash-code" } }, timeout_seconds = 300 },
   { id = "production-vtd-deny-all-artifacts", kind = "production-artifacts", target_profile = "production-vtd-deny-all", timeout_seconds = 1800 },
 ]
 excluded = [
@@ -96,33 +93,10 @@ artifacts = [
   { role = "root-bundle", path = "{bundle_object_dir}/root.bnd" },
 ]
 
-[build.production-device-acceptance]
-personality = "production"
-make_target = "all root-bundle kernel-closure"
-make_vars = { PRODUCTION_INIT_PROFILE = "device-acceptance" }
-validation = ["lto", "efi-reproducible"]
-release_validation = ["release-artifacts"]
-artifacts = [
-  { role = "symbols", path = "{object_dir}/libzero.so" },
-  { role = "efi", path = "{object_dir}/zero.efi" },
-  { role = "root-bundle", path = "{bundle_object_dir}/root.bnd" },
-]
-
 [build.production-generic-acceptance]
 personality = "production"
 make_target = "all root-bundle kernel-closure"
 make_vars = { PRODUCTION_INIT_PROFILE = "generic", ROOT_FIXTURE_EXIT_AFTER_READY = "1" }
-validation = ["lto", "efi-reproducible"]
-artifacts = [
-  { role = "symbols", path = "{object_dir}/libzero.so" },
-  { role = "efi", path = "{object_dir}/zero.efi" },
-  { role = "root-bundle", path = "{bundle_object_dir}/root.bnd" },
-]
-
-[build.production-device-acceptance-completion]
-personality = "production"
-make_target = "all root-bundle kernel-closure"
-make_vars = { PRODUCTION_INIT_PROFILE = "device-acceptance", ROOT_FIXTURE_EXIT_AFTER_READY = "1" }
 validation = ["lto", "efi-reproducible"]
 artifacts = [
   { role = "symbols", path = "{object_dir}/libzero.so" },
@@ -145,17 +119,6 @@ artifacts = [
 personality = "production"
 make_target = "all root-bundle kernel-closure"
 make_vars = { PRODUCTION_INIT_PROFILE = "generic", ROOT_FIXTURE_EXIT_AFTER_READY = "1", PRODUCTION_SMOKE_INJECT_MASK = "2", VTD_DENY_ALL_ACTIVATION = "1" }
-validation = ["lto", "efi-reproducible"]
-artifacts = [
-  { role = "symbols", path = "{object_dir}/libzero.so" },
-  { role = "efi", path = "{object_dir}/zero.efi" },
-  { role = "root-bundle", path = "{bundle_object_dir}/root.bnd" },
-]
-
-[build.production-device-acceptance-com2-mismatch]
-personality = "production"
-make_target = "all root-bundle kernel-closure"
-make_vars = { PRODUCTION_INIT_PROFILE = "device-acceptance", ROOT_FIXTURE_EXIT_AFTER_READY = "1", PRODUCTION_SMOKE_INJECT_MASK = "4", VTD_DENY_ALL_ACTIVATION = "1" }
 validation = ["lto", "efi-reproducible"]
 artifacts = [
   { role = "symbols", path = "{object_dir}/libzero.so" },
@@ -548,64 +511,6 @@ match_data = 1
 [debug.production-isolation-reject-bundle-missing]
 extends = "production-isolation-reject-smoke"
 environment = { ZERO_PRODUCTION_EXPECT = "isolation-reject", ZERO_PRODUCTION_ROOT_BUNDLE_FIXTURE = "missing" }
-[debug.production-isolation-reject-device-smoke]
-kind = "production-smoke"
-backend = "production-efi-ready"
-build = "production-device-acceptance-completion"
-build_policy = "ensure"
-timeout_seconds = 1800
-environment = { PRODUCTION_INIT_PROFILE = "device-acceptance", ZERO_PRODUCTION_EXPECT = "isolation-reject" }
-
-[debug.production-isolation-reject-device-smoke.conditions.terminal_reason]
-source = "terminal.dump"
-parser = "terminal-dump.v1"
-field = "envelope.reason"
-match_policy = "equals"
-match_data = "panic"
-
-[debug.production-isolation-reject-device-smoke.conditions.rejection]
-source = "terminal.dump"
-parser = "dump-text.v1"
-section = "zero.dump.panic.v1"
-record = "panic: production init: stage=source-isolation errno=-95"
-record_match_policy = "exact"
-match_policy = "equals"
-match_data = 1
-
-# 无 root completion：ring 中不得出现 production ready 标记（section 存在但计数为 0）。
-[debug.production-isolation-reject-device-smoke.conditions.no_root_completion]
-source = "terminal.dump"
-parser = "dump-text.v1"
-section = "zero.dump.ring.v1"
-record = "zero: production init ready"
-match_policy = "equals"
-match_data = 0
-
-[debug.production-isolation-reject-device-smoke.conditions.kernel_enter]
-source = "terminal.dump"
-parser = "diagnostic-record.v1"
-event = "BOOT_KERNEL_ENTER"
-status = 0
-match_policy = "equals"
-match_data = 1
-
-[debug.production-isolation-reject-device-smoke.conditions.runtime_ready]
-source = "terminal.dump"
-parser = "diagnostic-record.v1"
-event = "BOOT_RUNTIME_READY"
-status = 0
-match_policy = "equals"
-match_data = 1
-
-[debug.production-isolation-reject-device-smoke.conditions.init_begin]
-source = "terminal.dump"
-parser = "diagnostic-record.v1"
-event = "PRODUCTION_INIT_BEGIN"
-status = 0
-match_policy = "equals"
-match_data = 1
-# 挂起登记：保留原VT-d诊断命题与全部conditions；最小termination不得加入ring。
-# 此profile及release派生不在active milestone；手动运行仍不得得到削弱后的同名PASS。
 [debug.production-vtd-deny-all-smoke]
 kind = "production-smoke"
 backend = "production-efi-ready"
@@ -786,47 +691,6 @@ record = "panic: production init: stage=smoke-injected-kernel-fatal errno=-5"
 match_policy = "greater-than"
 match_data = 0
 
-# 【就地挂起，勿按名读作“支持”】以下 production-com2-mismatch-smoke 及其 release 变体已从
-# [release.milestone] 活跃清单移除：原场景要求 device-acceptance lane 走到 completion 后校验 com2 mismatch，
-# 而 device lane 不建立 VT-d deny-all 时在 bootstrap 入口即 fail closed（早于 create_root），该 completion
-# 路径当前不可达，且未能在 VT-d device lane 复验。此处保留原 expectation，不把场景改写成 fatal。
-# 重新启用前须先建立 device 隔离 lane 与 completion owner（对应登记见 doc/status/current_todo.md）。
-[debug.production-com2-mismatch-smoke]
-kind = "production-smoke"
-backend = "production-efi-ready"
-build = "production-device-acceptance-com2-mismatch"
-build_policy = "ensure"
-timeout_seconds = 1800
-environment = { PRODUCTION_INIT_PROFILE = "device-acceptance", ZERO_PRODUCTION_REQUIRE_VTD_DENY_ALL = "1", ZERO_PRODUCTION_EXPECT = "com2-mismatch" }
-
-[debug.production-com2-mismatch-smoke.conditions.terminal_reason]
-source = "terminal.dump"
-parser = "terminal-dump.v1"
-field = "envelope.reason"
-match_policy = "equals"
-match_data = "root-main-thread-exit"
-
-[debug.production-com2-mismatch-smoke.conditions.profile]
-source = "terminal.dump"
-parser = "dump-text.v1"
-section = "zero.dump.production.v1"
-record = "profile=device-acceptance"
-match_policy = "greater-than"
-match_data = 0
-
-# 【就地挂起，勿按名读作“支持”】production-qmp-unknown-smoke / production-shipping-timeout /
-# production-deadline-nmi-smoke 及其 release 变体已从 [release.milestone] 活跃清单移除：原场景要求
-# generic/device lane 完成 completion 或运行到 timeout/NMI 快照，而无隔离的 generic/device 在 bootstrap
-# 入口即 fail closed，这些终态当前不可达。保留原 expectation，不把场景改写成 fatal。
-# 重新启用前须先有满足前提的隔离 lane（对应登记见 doc/status/current_todo.md）。
-[debug.production-qmp-unknown-smoke]
-kind = "production-smoke"
-backend = "production-efi-ready"
-build = "production-generic-acceptance"
-build_policy = "ensure"
-timeout_seconds = 1800
-environment = { ZERO_PRODUCTION_EXPECT = "qmp-unknown" }
-
 [debug.production-shipping-timeout]
 kind = "production-smoke"
 backend = "production-efi-ready"
@@ -881,9 +745,14 @@ build_mode = "release"
 
 # 【就地挂起，同上】以下 release 变体继承上面已挂起的 profile，同样不在活跃 milestone 内；
 # build_mode=release 不改变其运行阻断状态，profile 名不代表该场景当前受支持。
-[debug.production-release-com2-mismatch-smoke]
-extends = "production-com2-mismatch-smoke"
-build_mode = "release"
+[debug.production-qmp-unknown-smoke]
+kind = "production-smoke"
+backend = "production-efi-ready"
+build = "production-generic-acceptance"
+build_policy = "ensure"
+timeout_seconds = 1800
+environment = { ZERO_PRODUCTION_EXPECT = "qmp-unknown" }
+
 
 [debug.production-release-qmp-unknown-smoke]
 extends = "production-qmp-unknown-smoke"
