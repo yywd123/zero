@@ -76,6 +76,16 @@
   （`capture.py:75`、`config.py:462`、`release.py:852/856/927`、
   `production_runner.py:441/822/829/1148-1187`）。
 
+- **G4 前置（复审 2026-11-28 新增，全部为阻塞项）**：
+  1. ones 用 grant 在 root 内跑通 COM2（PIO+IRQ）与 owner-death 回收并归档 run id——这是删除
+     device-acceptance lane 的能力净损失的补偿，必须先于"删 claim"存在；
+  2. `src/integration/tests/device.c`（794 行）仍消费 claim 内部 API 并注册为
+     `integration_test_device_suite`（`src/integration/catalog.c:35,89`，`debug.qemu-active-device`），
+     `tools/g4_inventory.py` 不扫 `zero/src` 所以看不见它——删 claim 实现前必须先删这条 suite；
+  3. `resource_grant` 的 MMIO 派生/映射不检查 `PHYSICAL_RESOURCE_PROTECTED_KERNEL`：
+     `src/arch/x86_64/drv/bus/pci.c` 把 ECAM 登记为 Kernel 独占，但 root 仍可
+     `CREATE(MMIO, ECAM)+MAP` 造成第二个可写持有者（契约 `resource-grant-contract.md` 声称已拒绝，
+     实际未实现）。必须先补 `-EPERM` 检查与 host 用例，再考虑任何"用户态自己映射 ECAM"的方案。
 - `REPO-001`（过程目标）：以依赖树形式重新审视仓库目前内容。入口是
   `doc/engineering/requirement-index.md`；已有 CONFIRMED/owner 正文只链接，不搬家。
   唯一执行顺序见 `doc/roadmap/integration-roadmap.md`；`current_todo` 只保留当前

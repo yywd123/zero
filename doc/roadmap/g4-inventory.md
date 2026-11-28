@@ -65,3 +65,20 @@
 （至少覆盖 init）兜底。
 
 实现函数（`device_claim_receipt_open_syscall` 等）仍在，随 P1-4 删文件时一起消失。
+
+## 第四层（复审 2026-11-28 发现）
+
+前三条判据都是"**syscall 表面**有没有人调"。但实现删除还多一类消费者：内核集成 suite
+`src/integration/tests/device.c`（794 行）直接调 `device_claim_*` / `catalog_bootstrap_open`
+内部 API，并在 `src/integration/catalog.c:35,89` 注册为 `integration_test_device_suite`
+（`debug.qemu-active-device` 的唯一条目）。删 claim 实现前必须先删这条 suite。
+
+工具已加两处：`zero/int` 列（`src/integration`）与末尾的"实现消费者"表——后者用内部符号前缀
+（`device_claim_`、`ownership` 等）扫描 `src/integration`、`unittests`、`user`，所以
+"表面零消费者但实现有人用"会直接显示出来，例如：
+
+    unittests/device_discovery_test.c     643 处
+    src/integration/tests/device.c         58 处
+
+另外 NASM 成员已改为引用生成的符号（`zero_syscall_numbers.inc`），不再只写字面号；
+按字面号扫描同样会漏，需要连同符号名一起数。

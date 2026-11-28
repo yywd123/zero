@@ -10,6 +10,9 @@ from pathlib import Path
 ZONE = {
     "zero/prod": ("zero/user",),
     "zero/test": ("zero/unittests",),
+    # 内核集成 suite 也消费 claim 内部 API，且不在 user/ 下（复审 2026-11-28 发现）：
+    # src/integration/tests/device.c 注册为 integration_test_device_suite。
+    "zero/int": ("zero/src/integration",),
     "ones/rt": ("ones/runtime",),
     "ones/drv": ("ones/drivers",),
     "ones/test": ("ones/tests",),
@@ -81,8 +84,8 @@ def main():
         nasm = nasm_hits(zero, number)
         rows.append((number, name.replace("ZERO_EXPERIMENTAL_DEVICE_SYSCALL_", ""), cells, nasm))
 
-    print("| 编号 | 宏 | 生产 | zero单测 | ones运行时 | ones驱动 | ones探针 | NASM成员 | 判定 |")
-    print("|---|---|---|---|---|---|---|---|---|")
+    print("| 编号 | 宏 | 生产 | zero单测 | zero集成 | ones运行时 | ones驱动 | ones探针 | NASM成员 | 判定 |")
+    print("|---|---|---|---|---|---|---|---|---|---|")
     for number, short, cells, nasm in rows:
         prod = cells["zero/prod"]
         probes = cells["ones/test"]
@@ -90,14 +93,52 @@ def main():
             verdict = "NASM 成员在用（字面号）→ 不能删"
         elif prod:
             verdict = "生产在用 → 最后删"
+        elif cells["zero/int"]:
+            verdict = "内核集成 suite 在用 → 先删 suite"
         elif probes or cells["ones/drv"] or cells["ones/rt"]:
             verdict = "仅探针/驱动在用 → 先迁消费者"
         else:
             verdict = "**无消费者 → 可立即删**"
         nasm_cell = ",".join(Path(n).name for n in nasm) or "—"
         print(f"| 0x{number:x} | {short} | {prod} | {cells['zero/test']} | "
-              f"{cells['ones/rt']} | {cells['ones/drv']} | {probes} | {nasm_cell} | {verdict} |")
+              f"{cells['zero/int']} | {cells['ones/rt']} | {cells['ones/drv']} | {probes} | "
+              f"{nasm_cell} | {verdict} |")
+
+
+def implementation_consumers(zero):
+    """syscall 表面为零消费者 ≠ 实现可以删：内核集成 suite 调的是内部 API。"""
+    roots = [zero / "src/integration", zero / "unittests", zero / "user"]
+    patterns = ("device_claim_", "device_catalog_", "device_publication_",
+                "device_discovery_", "claim_authority_", "claim_pio_", "claim_irq_",
+                "claim_mmio_", "claim_profile_", "catalog_bootstrap_")
+    hits = {}
+    for root in roots:
+        if not root.is_dir():
+            continue
+        for source in root.rglob("*"):
+            if source.suffix not in (".c", ".h"):
+                continue
+            text = source.read_text(errors="replace")
+            count = sum(text.count(p) for p in patterns)
+            if count:
+                hits[str(source.relative_to(zero))] = count
+    return hits
+
+
+def print_implementation_consumers(zero):
+    hits = implementation_consumers(zero)
+    print()
+    print("## 实现消费者（syscall 表面为零也会出现在这里）")
+    print()
+    if not hits:
+        print("（无）")
+        return
+    print("| 文件 | 内部 API 引用数 |")
+    print("|---|---|")
+    for path, count in sorted(hits.items(), key=lambda kv: -kv[1]):
+        print(f"| {path} | {count} |")
 
 
 if __name__ == "__main__":
     main()
+    print_implementation_consumers(Path(__file__).resolve().parent.parent)

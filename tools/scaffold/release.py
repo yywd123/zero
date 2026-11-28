@@ -922,9 +922,10 @@ def _write_milestone_receipt(result_dir: Path, manifest: dict[str, object]) -> P
         for item in production
         if isinstance(item, dict)
     }
+    # device-acceptance lane 已于 2026-11-28 整条删除（doc/roadmap/com2-cutover.md）：
+    # 内核仓不再承载用户态设备实现，这里只要求仍然存在的两个 production set。
     required = {
         "production-generic", "production-generic-acceptance",
-        "production-device-acceptance", "production-device-acceptance-completion",
     }
     if set(by_profile) != required:
         raise ValueError("full milestone release requires shipping and acceptance-completion ProductionArtifactSets")
@@ -938,11 +939,7 @@ def _write_milestone_receipt(result_dir: Path, manifest: dict[str, object]) -> P
         "steps": manifest["steps"],
         "excluded": manifest["excluded"],
         "production_artifact_set": by_profile["production-generic"],
-        "production_device_artifact_set": by_profile["production-device-acceptance"],
-        "acceptance_artifact_sets": [
-            by_profile["production-generic-acceptance"],
-            by_profile["production-device-acceptance-completion"],
-        ],
+        "acceptance_artifact_sets": [by_profile["production-generic-acceptance"]],
         "formal_hardware_release": False,
     })
     return path

@@ -5,22 +5,27 @@
 
 ## 结论
 
-内核仓不再承载用户态设备实现。production init 里唯一的生产 claim 消费者（COM2 设备服务）
-只存在于 `ZERO_PRODUCTION_DEVICE_ACCEPTANCE=1` 时，而那个宏只有 `PRODUCTION_INIT_PROFILE=
-device-acceptance`（`mk/bundle-config.mk:78`）会置 1，该 lane 本身早已不可达：
+删除的正当性来自维护者裁定：内核仓不承载用户态设备实现，内核只留 `emergency_serial`，
+用户态 COM2 归 ones。**不是**因为这条 lane 从来没跑通。
 
-- `production-com2-mismatch-smoke` 就地挂起：device lane 不建立 VT-d deny-all 时在 bootstrap
-  入口即 fail closed（早于 `create_root`），completion 路径不可达；
-- `production-vtd-deny-all-smoke` 在干净 master 上就是 ERROR（`capture: partial`），
-  `output/scaffold-runs/` 里 6 次运行同样 partial，`com2.log` 停在 UEFI boot，从未覆盖 COM2。
+### 修正：lane 曾经是绿的（2026-11-28 复审纠正）
 
-所以不存在"运行中的 claim 消费者"，迁移它反而是给死支路续命。维护者裁定：内核只要
-`emergency_serial`，用户态 COM2 归 ones（`tests/device_claim_probe` 已用 grant 跑绿：
-PIO 0x2F8/8 + IRQ 3）。
+    2026-08-18T070346Z-debug-381331  build=production-device-acceptance-completion
+      dump.txt 含四条标记：COM2 claim verified / COM2 driver READY verified /
+      COM2 serial service verified / COM2 owner-death recovery verified
+    2026-10-01、2026-10-02 另有三次同 profile 运行
 
-被否决的原方案（留档）：init 里 ROOT_OPEN + CREATE + INSTALL 两 leaf 给 child。它需要动
-`production_com2_spawn` 那台 spawn-transaction 状态机（5 段 cleanup、128 字节 bootstrap 握手、
-ready_nonce/audit_cookie/generation），而唯一能验证它的 lane 又是死的。
+真正的现状是：**它自 2026-10-02 起没有再被执行**。近期尝试（含 2026-11-28）在
+`com2.log` 末尾停在 `BdsDxe: starting Boot0001`、`capture: partial`、
+`runner_terminal.exit_reason=timeout`——内核根本没起来，属于运行环境/启动失败，
+不能读作"设备路径不可达"。初版文档写"早已不可达"是错的，已改。
+
+### 能力净损失（必须补偿）
+
+删除后仓库里不再有"production root 内 spawn 用户态设备驱动 + owner-death 回收"的证明。
+ones 的 `device_claim_probe` 走 claim（将随 G4 删除），`ps2_probe` 只覆盖 grant PIO/IRQ。
+补偿验收：ones 侧用 grant 在 root 内跑通 COM2（PIO+IRQ）与 owner-death 回收并归档 run id，
+**必须在 G4 删 claim 之前存在**。已登记在 `current_todo.md`。
 
 ## 原来的调用链（已删除，留作 G4 参照）
 
@@ -59,6 +64,16 @@ ready_nonce/audit_cookie/generation），而唯一能验证它的 lane 又是死
 
 基线本身有 2 failure（`test_checkers` EarlyDirectMap 两条）与一批 import error
 （`test_integration_oracle`、`test_production_runner`、`test_root_terminal`），预先存在。
+
+## 残留（复审发现，待单独清理）
+
+    user/init/production_init.c:11          #include <service/experimental/device_claim_spawn.h>
+    user/init/production_init.c:549,819     ZERO_PRODUCTION_DEVICE_ACCEPTANCE ? 4 : 2 等三元残留
+    mk/bundle-config.mk                     USERSPACE_SERVICE_OBJS 仍编 device_claim_spawn.c；
+                                            仍发 -DZERO_PRODUCTION_DEVICE_ACCEPTANCE
+    mk/kernel.mk                            device-acceptance profile 分支与 smoke-mask 报错
+    scripts/check-production-init.py:21     profile 白名单仍接受 device-acceptance
+    tools/scaffold/release.py               milestone required 集合（已修）
 
 ## 未完成（登记在 current_todo）
 
