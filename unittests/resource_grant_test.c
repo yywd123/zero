@@ -1,6 +1,7 @@
 #include <errno.h>
 
 #include <kernel/resource_grant.h>
+#include <kernel/physical_resource_registry.h>
 #include <kernel/resource_grant_mmio.h>
 #include <kernel/resource_grant_pio.h>
 #include <zero/experimental/resource_grant.h>
@@ -107,6 +108,28 @@ static bool irq_and_mmio_shape_test(void) {
 	/* 长度也要按页对齐。 */
 	TEST_CHECK(resource_grant_create(mmio_space, 0x102000, 0x1800,
 		ZERO_EXPERIMENTAL_RESOURCE_GRANT_MMIO_RIGHT_MAP, &scratch) == -EINVAL);
+	return true;
+}
+
+/* protected 区间（ECAM 这类 Kernel 独占窗口）不得被 root 再派发一次。 */
+static bool mmio_protected_range_test(void) {
+	resource_grant_table_reset();
+	physical_resource_registry_test_reset();
+	TEST_CHECK(physical_resource_registry_protect(0x200000, 0x100000,
+		PHYSICAL_RESOURCE_PROTECTED_KERNEL) == 0);
+	uint32_t space = 0;
+	TEST_CHECK(resource_grant_root_create(
+		ZERO_EXPERIMENTAL_RESOURCE_GRANT_KIND_MMIO, 0x100000, 0x200000,
+		ZERO_EXPERIMENTAL_RESOURCE_GRANT_MMIO_RIGHT_MAP, &space) == 0);
+	uint32_t scratch = 0;
+	/* 与 Kernel 独占窗口重叠 → -EPERM，而不是发一份可写租约。 */
+	TEST_CHECK(resource_grant_create(space, 0x200000, 0x1000,
+		ZERO_EXPERIMENTAL_RESOURCE_GRANT_MMIO_RIGHT_MAP, &scratch) == -EPERM);
+	/* 相邻页边界：不重叠就照常放行。 */
+	TEST_CHECK(resource_grant_create(space, 0x1ff000, 0x1000,
+		ZERO_EXPERIMENTAL_RESOURCE_GRANT_MMIO_RIGHT_MAP, &scratch) == 0);
+	physical_resource_registry_test_reset();
+	resource_grant_table_reset();
 	return true;
 }
 
@@ -255,6 +278,7 @@ bool resource_grant_test(void) {
 	TEST_CHECK(stale_handle_generation_test());
 	TEST_CHECK(pio_segment_rule_test());
 	TEST_CHECK(mmio_map_shape_test());
+	TEST_CHECK(mmio_protected_range_test());
 	TEST_CHECK(orphan_accounting_test());
 	resource_grant_table_reset();
 	return true;

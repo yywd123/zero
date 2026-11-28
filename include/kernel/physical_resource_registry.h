@@ -78,6 +78,12 @@ struct physical_resource_lease {
 /* Trusted-kernel publication API. It is fixed-capacity and performs no allocation. */
 int physical_resource_registry_protect(uint64_t base, uint64_t length,
 	uint32_t kinds);
+/*
+ * 只读查询：range 与任一 protected interval（且 kinds 相交）重叠时返回 -EPERM。
+ * 给资源仲裁用——protected 区间是 Kernel/Firmware 独占的，任何"再派发一次"都必须先问过它。
+ */
+int physical_resource_registry_check_protected(uint64_t base, uint64_t length,
+	uint32_t kinds);
 int physical_resource_registry_publish(
 	const physical_resource_publication_t *publication);
 int physical_resource_registry_claim_mmio(

@@ -271,6 +271,9 @@ PIO    0 .. 0xFFFF 减去内核保留端口：
 IRQ    0 .. GSI_MAX-1（GSI_MAX 来自内核已消费的 MADT 事实）减去内核保留
 MMIO   整个物理地址空间；派生时内核拒绝与 physical_resource_registry 里
        RAM / BUDDY / KERNEL / FIRMWARE / DIRECT_MAP_ALIAS 重叠的范围
+       （2026-11-28 才真正实现：`resource_grant_create()` 调
+       `physical_resource_registry_check_protected()`，红证人=关掉比较后
+       `mmio_protected_range_test` 变红、`host-unittest` 1/4 FAIL）
 ```
 
 理由：把固件 `_CRS` 的范围表放进 boot，等于把设备事实重新塞回 ring0——uACPI 已经移出

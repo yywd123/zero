@@ -122,6 +122,23 @@ int physical_resource_registry_protect(uint64_t base, uint64_t length,
 	return -ENOSPC;
 }
 
+int physical_resource_registry_check_protected(uint64_t base, uint64_t length,
+		uint32_t kinds) {
+	if(!interval_valid(base, length) || kinds == 0) return -EINVAL;
+	int ret = 0;
+	irq_flags_t flags = registry_lock_acquire();
+	for(size_t i = 0; i < PHYSICAL_RESOURCE_PROTECTED_CAPACITY; i++) {
+		const protected_interval_t *interval = &protected_intervals[i];
+		if(!interval->occupied || (interval->kinds & kinds) == 0) continue;
+		if(intervals_overlap(base, length, interval->base, interval->length)) {
+			ret = -EPERM;
+			break;
+		}
+	}
+	registry_lock_release(flags);
+	return ret;
+}
+
 int physical_resource_registry_publish(
 		const physical_resource_publication_t *publication) {
 	int validation = publication_validate(publication);

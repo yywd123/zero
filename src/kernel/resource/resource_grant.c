@@ -1,3 +1,4 @@
+#include <kernel/physical_resource_registry.h>
 #include <kernel/resource_grant.h>
 #include <kernel/resource_grant_mmio.h>
 #include <kernel/resource_grant_irq.h>
@@ -116,6 +117,19 @@ int resource_grant_create(uint32_t space, uint64_t base, uint64_t length,
 	if((rights & p->rights) != rights) return -EPERM;
 	if(!shape_valid(p->kind, base, length, false))
 		return -EINVAL;
+	/*
+	 * protected 区间（ECAM 等 Kernel 独占窗口、RAM/BUDDY、firmware）不得再派发一次：
+	 * 否则 root 可以把同一段物理内存造出第二个可写持有者。
+	 * 锁序：此处持 grant_lock，再取 registry 锁；registry 侧不得回调 grant。
+	 */
+	if(p->kind == ZERO_EXPERIMENTAL_RESOURCE_GRANT_KIND_MMIO) {
+		int protected = physical_resource_registry_check_protected(base, length,
+			PHYSICAL_RESOURCE_PROTECTED_RAM | PHYSICAL_RESOURCE_PROTECTED_BUDDY
+			| PHYSICAL_RESOURCE_PROTECTED_KERNEL
+			| PHYSICAL_RESOURCE_PROTECTED_FIRMWARE
+			| PHYSICAL_RESOURCE_PROTECTED_DIRECT_MAP_ALIAS);
+		if(protected != 0) return protected;
+	}
 	/* 3. 同一根空间下活跃 leaf 不得重叠 */
 	for(uint32_t i = 0; i < RESOURCE_GRANT_CAPACITY; i++) {
 		if(grants[i].state != RESOURCE_GRANT_STATE_ACTIVE) continue;
