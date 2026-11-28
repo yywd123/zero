@@ -233,13 +233,10 @@ class ReleaseTests(unittest.TestCase):
                 external.unlink(missing_ok=True)
 
     def test_milestone_receipt_requires_shipping_and_completion_profiles(self) -> None:
+        # device-acceptance lane 已删除（doc/roadmap/com2-cutover.md）：只剩两个 production set。
         generic = {"build_profile": "production-generic", "identity": "generic"}
-        device = {"build_profile": "production-device-acceptance", "identity": "device"}
         generic_acceptance = {
             "build_profile": "production-generic-acceptance", "identity": "generic-acceptance",
-        }
-        device_completion = {
-            "build_profile": "production-device-acceptance-completion", "identity": "device-completion",
         }
         manifest = {
             "profile": "milestone",
@@ -250,18 +247,16 @@ class ReleaseTests(unittest.TestCase):
             "steps": [
                 {"production_artifact_set": generic},
                 {"production_artifact_set": generic_acceptance},
-                {"production_artifact_set": device},
-                {"production_artifact_set": device_completion},
             ],
         }
         with tempfile.TemporaryDirectory() as directory:
             path = release._write_milestone_receipt(Path(directory), manifest)
             receipt = json.loads(path.read_text())
         self.assertEqual(receipt["production_artifact_set"]["identity"], "generic")
-        self.assertEqual(receipt["production_device_artifact_set"]["identity"], "device")
+        self.assertNotIn("production_device_artifact_set", receipt)
         self.assertEqual(
             [item["identity"] for item in receipt["acceptance_artifact_sets"]],
-            ["generic-acceptance", "device-completion"],
+            ["generic-acceptance"],
         )
 
     def test_debug_receipt_retains_uart_transport_evidence(self) -> None:
