@@ -67,6 +67,14 @@
   （host 无 MCFG fixture，未做直连单测）；P3b 的 LEGACY_IO 发布由 firmware window 解锁，
   PCI_FUNCTION locator publish 已接入并复核；Kernel 已生成 BAR MMIO resource，
   PCI MMIO claim backend 的 prepare 已实现、ones VGA claim 未接线，P7 仍未激活。
+- G4 的前置 P1（`doc/roadmap/com2-cutover.md`，PROPOSED）：production init 的 COM2 走
+  catalog -> claim -> receipt/control（12 个 device syscall、约 600 行），是 claim 唯一的生产
+  消费者。选定方案甲：init 直接向 root 申请 COM2 范围（PIO 0x2F8/8、IRQ 4）并 INSTALL 给 child，
+  整段 claim 生命周期删除。切片 P1-2a/2b（迁移）、P1-3（探针与共享编排器）、P1-4（删文件）。
+  阻塞记录：production COM2 没有绿色验收 gate——`production-vtd-deny-all-smoke` 在干净 master
+  上即为 ERROR（历史 6 次 partial，com2.log 停在 UefiShell/boot），`production-com2-mismatch-smoke`
+  已就地挂起；P1-2a 暂用 `production-kernel-fatal-smoke` 当回归门，另需建立 device isolation
+  lane 才能补上真验收，不阻塞本次迁移。
 - `REPO-001`（过程目标）：以依赖树形式重新审视仓库目前内容。入口是
   `doc/engineering/requirement-index.md`；已有 CONFIRMED/owner 正文只链接，不搬家。
   唯一执行顺序见 `doc/roadmap/integration-roadmap.md`；`current_todo` 只保留当前
