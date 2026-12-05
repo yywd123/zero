@@ -37,6 +37,7 @@ bool waitset_core_test(void);
 bool waitset_private_test(void);
 bool call_completion_test(void);
 bool deadline_test(void);
+bool cpu_start_coverage_test(void);
 bool wait_token_test(void);
 bool memory_slice_test(void);
 bool endpoint_test(void);
@@ -130,6 +131,7 @@ int main(int argc, char **argv) {
 		{"private waitset", waitset_private_test},
 		{"call completion", call_completion_test},
 		{"deadline", deadline_test},
+		{"cpu start coverage", cpu_start_coverage_test},
 		{"wait token kobject", wait_token_test},
 		{"memory slice", memory_slice_test},
 		{"endpoint", endpoint_test},

@@ -22,6 +22,8 @@ void x86_terminal_dump_section(const char *schema, const char *data,
 void x86_terminal_dump_stack(uintptr_t frame_pointer, uintptr_t stack_pointer,
 	bool cpu_state_available);
 void x86_terminal_dump_stop(const apic_fatal_stop_result_t *result);
+const char *x86_terminal_stop_status(bool coverage_known,
+		const apic_fatal_stop_result_t *stop);
 void x86_terminal_dump_capture(void);
 void x86_terminal_dump_ring(void);
 void x86_terminal_dump_end(void);

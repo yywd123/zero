@@ -303,6 +303,28 @@ static void cpu_test_after_ap_start(void) {
 }
 #endif
 
+/*
+ * AP 启动是串行同步的：cpu_wakeup_ap() 等到 is_ready，超时就 panic，所以循环正常
+ * 跑完即意味着每个被尝试的 CPU 都到了 READY。这里只记“循环跑完了”这一个事实；
+ * 覆盖的强度（只对已尝试集合负责，不声称硬件全集）见 cpu.h。
+ */
+static bool ap_start_attempts_complete;
+
+cpu_start_coverage_t cpu_start_coverage_snapshot(void) {
+	cpu_start_coverage_t coverage = {
+		.attempts_complete = ap_start_attempts_complete,
+	};
+	cpu_t *cpu = NULL;
+	list_for_each_entry(cpu, &cpu_list, node) {
+		if(cpu->flags & CPU_BSP) continue;
+		uint64_t flags = atomic_load(&cpu->flags, ATOMIC_ACQUIRE);
+		if(flags & CPU_DIAG_READY) coverage.started++;
+		else if((flags & CPU_USABLE_FLAGS) == 0) coverage.skipped_unusable++;
+		else coverage.pending++;
+	}
+	return coverage;
+}
+
 void cpu_wakeup_all_ap() {
 	if(g_kernel_pgd_paddr > UINT32_MAX)
 		panic("cpu: AP bootstrap CR3 is above 4 GiB: 0x%lx",
@@ -338,6 +360,7 @@ void cpu_wakeup_all_ap() {
 #endif
 		}
 	}
+	ap_start_attempts_complete = true;
 	paging_ap_bootstrap_finalize_rx();
 	const boot_resource_record_t *trampoline =
 		boot_env_resource_find_kind(BOOT_RESOURCE_AP_TRAMPOLINE);

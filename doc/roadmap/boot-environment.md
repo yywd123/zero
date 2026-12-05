@@ -214,6 +214,10 @@ R5 的内核侧工作只有两件：去掉 `src/arch/x86_64/bin/container.S` 的
     传播期间允许远端继续操作，不加admission封口，不等待普通cleanup、逐线程EXITED或reap。
   - **各级后代不需要级联机制**：不走thread/process tree；stop不足时远端及后代可能继续执行，
     不以“终结”声称瞬间全部停止。全机停止声明须独立证明availability、delivery、ACK与started CPU coverage。
+  - **started CPU coverage 的强度（2026-12-05 定稿）**：只对**我们尝试启动的那批 CPU**负责——
+    `proven` 表示启动循环跑完且每个非 BSP CPU 要么已 `CPU_DIAG_READY`、要么被显式记为不可用跳过；
+    不声称覆盖硬件全集（MADT 漏报、热插拔、离线 CPU 不在内）。dump 同时给出 `started` 与
+    `skipped_unusable` 计数，供核对这个集合。启动循环没跑完（例如中途 panic）时仍是 `unknown`。
   - **纪律**：这个动作**不能**被当作"effect已回收"的证明（`./architecture/root-bundle-and-kernel-closure.md`的
     Fail Closed明写不得用process死亡、timeout或日志替代containment证明）。逐个进程的terminate/revoke/资源回收是
     root活着时的职责，终态路径上不做。

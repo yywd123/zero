@@ -225,6 +225,20 @@ void x86_terminal_dump_section(const char *schema, const char *data,
 	write_line(schema, " end");
 }
 
+/*
+ * stop_status 的三个取值按证据强度分档：
+ *   unknown    — 连“启动了哪些 CPU”都没有确定答案，谈停止覆盖没有意义
+ *   incomplete — 覆盖已知，但 availability/delivery/ACK 明说有缺口
+ *   complete   — 覆盖已知，且每个目标 CPU 都确认了
+ */
+const char *x86_terminal_stop_status(bool coverage_known,
+		const apic_fatal_stop_result_t *stop) {
+	if(!coverage_known || !stop) return "unknown";
+	if(!stop->stop_available || stop->delivery_failed
+			|| stop->acknowledgements < stop->targets) return "incomplete";
+	return "complete";
+}
+
 [[noreturn]] void x86_terminal_root_main_exit(const root_terminal_facts_t *facts) {
 	asm volatile("cli" : : : "memory");
 	apic_fatal_stop_result_t stop = apic_fatal_stop_others();
@@ -270,10 +284,17 @@ void x86_terminal_dump_section(const char *schema, const char *data,
 		n = append_hex(line, n, sizeof(line), stop.targets);
 		n = append_text(line, n, sizeof(line), " acknowledgements=");
 		n = append_hex(line, n, sizeof(line), stop.acknowledgements);
-		/* 现APIC返回值不证明全部started CPU覆盖，不能用0==0补造complete。 */
-		n = append_text(line, n, sizeof(line), " started_cpu_coverage=unknown stop_status=");
-		n = append_text(line, n, sizeof(line), !stop.stop_available || stop.delivery_failed
-			|| stop.acknowledgements < stop.targets ? "incomplete" : "unknown");
+		cpu_start_coverage_t coverage = cpu_start_coverage_snapshot();
+		bool coverage_known = cpu_start_coverage_known(&coverage);
+		n = append_text(line, n, sizeof(line), " started_cpu_coverage=");
+		n = append_text(line, n, sizeof(line), coverage_known ? "proven" : "unknown");
+		n = append_text(line, n, sizeof(line), " started=");
+		n = append_hex(line, n, sizeof(line), coverage.started);
+		n = append_text(line, n, sizeof(line), " skipped_unusable=");
+		n = append_hex(line, n, sizeof(line), coverage.skipped_unusable);
+		n = append_text(line, n, sizeof(line), " stop_status=");
+		n = append_text(line, n, sizeof(line),
+				x86_terminal_stop_status(coverage_known, &stop));
 		line[n++] = '\n';
 		x86_terminal_dump_section("zero.dump.root-terminal.experimental", line, n);
 		x86_terminal_dump_end();

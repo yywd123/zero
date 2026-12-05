@@ -241,4 +241,21 @@ void cpu_mark_diagnostic_ready(void);
 void cpu_wakeup_all_ap(void);
 extern list_node_t cpu_list;
 
+/*
+ * AP 启动覆盖：只对“我们尝试启动的那批 CPU”有确定答案，不声称硬件全集。
+ * 未知的来源是启动循环没跑完，或还有 CPU 既没 READY 也没被显式记为不可用。
+ */
+typedef struct {
+	uint32_t started;
+	uint32_t skipped_unusable;
+	uint32_t pending;
+	bool attempts_complete;
+} cpu_start_coverage_t;
+
+cpu_start_coverage_t cpu_start_coverage_snapshot(void);
+
+static inline bool cpu_start_coverage_known(const cpu_start_coverage_t *coverage) {
+	return coverage && coverage->attempts_complete && coverage->pending == 0;
+}
+
 #endif

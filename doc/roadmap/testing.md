@@ -77,6 +77,7 @@ Scaffold transaction profile声明；guest profile/suite membership最终必须�
 | root envelope夹带image_base、capture/stack/ring/secondary私有字段；原始输入完全无ring | 默认披露拒绝越权附加字段；无ring独立解析事实，本片root不接收附加ring，其他kind/internal test原契约不变 |
 | guest nonce/build unknown与host attempt/artifact binding混用；source/artifact/receipt精确快照错配 | 不伪称guest nonce/build；unknown只支持声明范围内事实；需要guest incarnation/exact build的profile为ERROR；不支持的schema或错配的host内容identity拒绝对应声明 |
 | stop unavailable、delivery failed、ACK不足、0==0或started CPU coverage未知 | availability/delivery/ACK/coverage分别required；unknown coverage ERROR、已知不足INCOMPLETE；不得声称全机冻结/完整PASS，有界退出 |
+| started CPU coverage 的证明强度 | `proven` 只覆盖"我们尝试启动的集合"（启动循环跑完 + 每个非BSP CPU 已 READY 或显式跳过），并带 `started`/`skipped_unusable` 计数；不主张硬件全集。循环中途 panic 仍为 `unknown` |
 
 先用production seam的host反例验证latch/冻结scalar与parser拒绝，再在隔离target真实scheduler路径验证危险窗口。
 最小后续矩阵为GCC/Clang × Debug/Release的host/focused构建；focused QEMU分别singleCPU与SMP（至少双CPU），

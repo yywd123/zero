@@ -14,7 +14,8 @@ def root_terminal(record: str | None = None) -> bytes:
             "main_state=exited main_source=thread-exit main_status_state=not-applicable "
             "primary_state=absent stop_available=0000000000000001 "
             "delivery_failed=0000000000000000 targets=0000000000000000 "
-            "acknowledgements=0000000000000000 started_cpu_coverage=unknown stop_status=unknown"
+            "acknowledgements=0000000000000000 started_cpu_coverage=unknown "
+            "started=0000000000000000 skipped_unusable=0000000000000000 stop_status=unknown"
         )
     return (
         "zero.dump.envelope.v1 begin kind=termination reason=root-main-thread-exit trigger=guest build_id=unknown\n"
@@ -60,6 +61,37 @@ class RootTerminalTests(unittest.TestCase):
         self.decode(root_terminal())
         with self.assertRaises(DumpDecodeError):
             decode_dump(root_terminal().replace(b"stop_status=unknown", b"stop_status=complete"))
+
+    def test_proven_coverage_allows_complete_stop(self):
+        raw = (root_terminal()
+               .replace(b"targets=0000000000000000", b"targets=0000000000000003")
+               .replace(b"acknowledgements=0000000000000000",
+                        b"acknowledgements=0000000000000003")
+               .replace(b"started_cpu_coverage=unknown", b"started_cpu_coverage=proven")
+               .replace(b"started=0000000000000000", b"started=0000000000000003")
+               .replace(b"stop_status=unknown", b"stop_status=complete"))
+        fields = self.decode(raw)["sections"][1]["fields"]
+        self.assertEqual(fields["started_cpu_coverage"], "proven")
+        self.assertEqual(fields["stop_status"], "complete")
+
+    def test_proven_coverage_still_rejects_missing_acknowledgement(self):
+        raw = (root_terminal()
+               .replace(b"targets=0000000000000000", b"targets=0000000000000003")
+               .replace(b"started_cpu_coverage=unknown", b"started_cpu_coverage=proven")
+               .replace(b"started=0000000000000000", b"started=0000000000000003")
+               .replace(b"stop_status=unknown", b"stop_status=complete"))
+        with self.assertRaises(DumpDecodeError):
+            decode_dump(raw)
+
+    def test_proven_coverage_requires_evidence_of_started_cpus(self):
+        raw = (root_terminal()
+               .replace(b"targets=0000000000000000", b"targets=0000000000000003")
+               .replace(b"acknowledgements=0000000000000000",
+                        b"acknowledgements=0000000000000003")
+               .replace(b"started_cpu_coverage=unknown", b"started_cpu_coverage=proven")
+               .replace(b"stop_status=unknown", b"stop_status=complete"))
+        with self.assertRaises(DumpDecodeError):
+            decode_dump(raw)
 
     def test_bare_exit_does_not_fabricate_zero_status(self):
         self.decode(root_terminal())
