@@ -54,6 +54,17 @@
 迁移到 PXE 不降低也不提高这个性质；若要收紧，属于新裁决（需要签名格式、密钥分发与
 撤销语义），不在本次范围内。
 
+## 自造件的落点（都可 host 测试）
+
+    include/efi/initrd_path.h             24 字节 vendor+End 路径的唯一构造
+    include/efi/load_file2.h              取字节接口
+    src/arch/x86_64/boot/efi/load_file2.c 实现（独立 TU，自动进入 host 测试库）
+    unittests/efi_initrd_path_test.c      路径逐字节
+    unittests/efi_load_file2_test.c       假 boot services：成功 / provider 缺失 /
+                                          尺寸越界 / 读回不一致（含 free_pages 被调用）
+
+红证人：去掉 `length > maximum_bytes` 判断 → `host-unittest` 1/4 FAIL；恢复 4/4 PASS。
+
 ## 设备路径布局已用 host 测试钉住
 
 `include/efi/initrd_path.h` 的 `efi_initrd_media_path()` 是 boot_env 与测试共用的唯一构造。
