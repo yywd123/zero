@@ -355,9 +355,10 @@ class ConfigTests(unittest.TestCase):
         debug = config.debug_profile("production-vtd-deny-all-smoke")
         self.assertEqual(debug["build"], "production-vtd-deny-all-acceptance")
         self.assertEqual(debug["environment"]["ZERO_PRODUCTION_REQUIRE_VTD_DENY_ALL"], "1")
-        condition = debug["conditions"]["structured_vtd_active"]
-        self.assertEqual(condition["parser"], "diagnostic-record.v1")
-        self.assertEqual(condition["event"], "VTD_ACTIVE")
+        # clean-exit dump 不携带 sidecar/messages，所以这个 profile 断言的是它真能证明的事实。
+        self.assertEqual(debug["conditions"]["started_cpu_coverage"]["match_data"], "proven")
+        self.assertEqual(debug["conditions"]["stop_status"]["match_data"], "complete")
+        self.assertNotIn("structured_vtd_active", debug["conditions"])
 
         reject = config.debug_profile("production-isolation-reject-smoke")
         self.assertEqual(reject["build"], "production-generic-acceptance")
@@ -373,15 +374,23 @@ class ConfigTests(unittest.TestCase):
         with self.assertRaises(config.ConfigError):
             config.debug_profile("production-isolation-reject-smoke-forward-ovmf")
 
-    def test_legacy_vtd_diagnostic_gate_is_suspended_not_weakened(self) -> None:
+    def test_legacy_vtd_diagnostic_gate_is_removed_and_recorded_uncovered(self) -> None:
+        """旧的 VTD 结构化断言依赖 sidecar/messages，而 clean-exit 的 root envelope
+        按契约不接收这些段——留着它们只会让门永远不可满足。移除后由
+        doc/implementation/vtd-deny-all-activation.md 的"未覆盖"一节记录去向，
+        不允许静默消失。"""
         release = config.release_profile("milestone")
         self.assertNotIn("production-release-vtd-deny-all-smoke",
                          [step.get("target_profile") for step in release["steps"]])
         self.assertTrue(any(item["id"] == "production-vtd-deny-all-release"
                             for item in release["excluded"]))
         debug = config.debug_profile("production-vtd-deny-all-smoke")
-        self.assertIn("structured_vtd_active", debug["conditions"])
-        self.assertIn("root_bundle_source_verified", debug["conditions"])
+        for removed in ("structured_vtd_active", "root_bundle_source_verified",
+                        "structured_dmar_summary", "structured_iommu_active"):
+            self.assertNotIn(removed, debug["conditions"])
+        activation = (Path(__file__).resolve().parents[3]
+                      / "doc/implementation/vtd-deny-all-activation.md").read_text()
+        self.assertIn("未覆盖（2026-12-05）", activation)
 
     def test_release_has_no_raw_command_steps(self) -> None:
         release = config.release_profile("milestone")
