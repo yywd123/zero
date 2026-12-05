@@ -531,12 +531,32 @@ static int efi_capture_fixed_file(efi_boot_context_t *context,
  * 取不到返回 -ENODEV，由 efi_capture_root_bundle 回退 SFS。
  * BootPolicy 传 0：数据文件不是启动策略的一部分。
  */
+static int efi_load_file2_allocate(void *opaque, uint64_t pages, void **out) {
+	efi_boot_context_t *context = opaque;
+	if(!context || !out || pages == 0) return -EINVAL;
+	efi_status_t status = context->boot_services->allocate_pages(
+			EfiAllocateAnyPages, EfiLoaderData, pages, out);
+	return EFI_ERROR(status) || !*out ? -ENOMEM : 0;
+}
+
+static void efi_load_file2_free(void *opaque, void *address, uint64_t pages) {
+	efi_boot_context_t *context = opaque;
+	if(!context || !address) return;
+	(void)context->boot_services->free_pages(address, pages);
+}
+
 static int efi_capture_load_file2(efi_boot_context_t *context, size_t maximum_bytes,
 		const void **out_bytes, size_t *out_length, uintptr_t *out_physical,
 		uint64_t *out_page_count) {
 	if(!context) return -EINVAL;
+	const efi_load_file2_allocator_t allocator = {
+		.allocate = efi_load_file2_allocate,
+		.free = efi_load_file2_free,
+		.context = context,
+	};
 	return efi_load_file2_capture(context->boot_services, context->image_handle,
-			maximum_bytes, out_bytes, out_length, out_physical, out_page_count);
+			&allocator, maximum_bytes, out_bytes, out_length, out_physical,
+			out_page_count);
 }
 
 /* LoadFile2 优先（iPXE/GRUB initrd），SFS 兜底（USB/HDD/虚拟介质）。 */

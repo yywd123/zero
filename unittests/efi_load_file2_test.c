@@ -67,19 +67,17 @@ static efi_status_t EFIAPI fake_open_protocol(efi_handle_t handle, guid_t *guid,
 	return EFI_SUCCESS;
 }
 
-static efi_status_t EFIAPI fake_allocate_pages(enum efi_allocation_type_t type,
-		enum efi_memory_type_t memory_type, uint64_t count, void **out) {
-	(void)type; (void)memory_type;
+static int fake_allocate(void *context, uint64_t count, void **out) {
+	(void)context;
 	fake.allocate_calls++;
-	TEST_CHECK(count == 1);
+	if(count != 1) return -EINVAL;
 	*out = buffer;
-	return EFI_SUCCESS;
+	return 0;
 }
 
-static efi_status_t EFIAPI fake_free_pages(void *addr, uint64_t count) {
-	(void)addr; (void)count;
+static void fake_free(void *context, void *addr, uint64_t count) {
+	(void)context; (void)addr; (void)count;
 	fake.free_calls++;
-	return EFI_SUCCESS;
 }
 
 static void reset_fake(efi_status_t locate_result, size_t length,
@@ -97,9 +95,13 @@ static void fill_services(efi_boot_services_t *services) {
 	for(size_t i = 0; i < sizeof(*services); i++) ((uint8_t *)services)[i] = 0;
 	services->locate_device_path = fake_locate_device_path;
 	services->open_protocol = fake_open_protocol;
-	services->allocate_pages = fake_allocate_pages;
-	services->free_pages = fake_free_pages;
 }
+
+static const efi_load_file2_allocator_t allocator = {
+	.allocate = fake_allocate,
+	.free = fake_free,
+	.context = NULL,
+};
 
 static bool file2_success_test(void) {
 	reset_fake(0, FAKE_PAYLOAD_BYTES, 0);
@@ -109,7 +111,7 @@ static bool file2_success_test(void) {
 	size_t length = 0;
 	uintptr_t physical = 0;
 	uint64_t pages = 0;
-	TEST_CHECK(efi_load_file2_capture(&services, (efi_handle_t)0x99,
+	TEST_CHECK(efi_load_file2_capture(&services, (efi_handle_t)0x99, &allocator,
 		FAKE_PAYLOAD_BYTES, &bytes, &length, &physical, &pages) == 0);
 	TEST_CHECK(bytes == buffer);
 	TEST_CHECK(physical == (uintptr_t)buffer);
@@ -131,7 +133,7 @@ static bool file2_provider_absent_test(void) {
 	size_t length = 0;
 	uintptr_t physical = 0;
 	uint64_t pages = 0;
-	TEST_CHECK(efi_load_file2_capture(&services, (efi_handle_t)0x99,
+	TEST_CHECK(efi_load_file2_capture(&services, (efi_handle_t)0x99, &allocator,
 		FAKE_PAYLOAD_BYTES, &bytes, &length, &physical, &pages) == -ENODEV);
 	TEST_CHECK(fake.open_calls == 0);
 	TEST_CHECK(fake.allocate_calls == 0);
@@ -146,7 +148,7 @@ static bool file2_oversized_test(void) {
 	size_t length = 0;
 	uintptr_t physical = 0;
 	uint64_t pages = 0;
-	TEST_CHECK(efi_load_file2_capture(&services, (efi_handle_t)0x99,
+	TEST_CHECK(efi_load_file2_capture(&services, (efi_handle_t)0x99, &allocator,
 		FAKE_PAYLOAD_BYTES, &bytes, &length, &physical, &pages) == -EINVAL);
 	TEST_CHECK(fake.allocate_calls == 0);
 	TEST_CHECK(fake.load_calls == 1);
@@ -161,7 +163,7 @@ static bool file2_short_read_test(void) {
 	size_t length = 0;
 	uintptr_t physical = 0;
 	uint64_t pages = 0;
-	TEST_CHECK(efi_load_file2_capture(&services, (efi_handle_t)0x99,
+	TEST_CHECK(efi_load_file2_capture(&services, (efi_handle_t)0x99, &allocator,
 		FAKE_PAYLOAD_BYTES, &bytes, &length, &physical, &pages) == -EIO);
 	TEST_CHECK(fake.allocate_calls == 1);
 	TEST_CHECK(fake.free_calls == 1);

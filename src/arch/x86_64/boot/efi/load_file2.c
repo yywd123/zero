@@ -9,13 +9,14 @@
  * provider 缺失、尺寸越界、读回不一致三种失败都必须能被观察到。
  */
 int efi_load_file2_capture(efi_boot_services_t *services,
-		efi_handle_t image_handle, size_t maximum_bytes, const void **out_bytes,
-		size_t *out_length, uintptr_t *out_physical, uint64_t *out_page_count) {
-	if(!services || !out_bytes || !out_length || !out_physical || !out_page_count
+		efi_handle_t image_handle, const efi_load_file2_allocator_t *allocator,
+		size_t maximum_bytes, const void **out_bytes, size_t *out_length,
+		uintptr_t *out_physical, uint64_t *out_page_count) {
+	if(!services || !allocator || !allocator->allocate || !allocator->free
+			|| !out_bytes || !out_length || !out_physical || !out_page_count
 			|| maximum_bytes == 0)
 		return -EINVAL;
-	if(!services->locate_device_path || !services->open_protocol
-			|| !services->allocate_pages || !services->free_pages)
+	if(!services->locate_device_path || !services->open_protocol)
 		return -ENODEV;
 	uint8_t path[sizeof(efi_device_path_vendor_t)
 		+ sizeof(efi_device_path_header_t)];
@@ -36,13 +37,12 @@ int efi_load_file2_capture(efi_boot_services_t *services,
 		return -EINVAL;
 	uint64_t page_count = math_roundup(length, MEM_4K) >> MEM_4KSHIFT;
 	void *buffer = NULL;
-	status = services->allocate_pages(EfiAllocateAnyPages, EfiLoaderData,
-			page_count, &buffer);
-	if(EFI_ERROR(status) || !buffer) return -ENOMEM;
+	int allocated = allocator->allocate(allocator->context, page_count, &buffer);
+	if(allocated != 0 || !buffer) return allocated != 0 ? allocated : -ENOMEM;
 	size_t actual = length;
 	status = file2->load_file(file2, walk, 0, &actual, buffer);
 	if(EFI_ERROR(status) || actual != length) {
-		(void)services->free_pages(buffer, page_count);
+		allocator->free(allocator->context, buffer, page_count);
 		return -EIO;
 	}
 	*out_bytes = buffer;
