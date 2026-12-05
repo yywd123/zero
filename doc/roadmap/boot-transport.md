@@ -73,6 +73,16 @@ GUID 小端 16 字节/End 0x7f 0xff 04 00）、越界不写、缓冲区不足返
 
 红证人：把 Length 改成 `sizeof(*vendor) - 4` → `host-unittest` 1/4 FAIL；改回 4/4 PASS。
 
+## 端到端 fixture：卡在 EFI 镜像构造（2026-12-05）
+
+自造 provider（`.scratch/pxe-provider/`，未提交）已经写出：读 ROOT.BND → 安装 LoadFile2
+（vendor initrd 路径）→ LoadImage + StartImage zero.efi。OVMF 能 LoadImage、入口也执行了
+（串口探针字符可证），但随后 `#UD @ RIP=0xB0001`，崩在第一条 Boot Services 调用之前——
+是"手工用 objcopy 把 ELF 转成第二个 EFI 应用"的映像布局问题，不是 File2 逻辑。
+
+本机没有 gnu-efi、没有 lld-link。后续三选一：装 gnu-efi 用它的 crt/ld script；
+改走 iPXE 脚本路线（dnsmasq + `#!ipxe`）；或只在真机 PXE 上验证。
+
 ## 未验证 / 风险
 
 1. LoadFile2 路径从未真实跑过：需要 iPXE 或 GRUB 提供 initrd，或写一个集成 fixture

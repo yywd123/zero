@@ -128,14 +128,28 @@ typedef struct {
 	efi_status_t(EFIAPI *allocate_pool)(enum efi_memory_type_t type, uint64_t size, void **buffer);
 	efi_status_t(EFIAPI *free_pool)(void *buffer);
 
-	/* CreateEvent..LocateHandle（13 项，保留占位） */
-	void *unused2a[13];
+	/* CreateEvent..CheckEvent（6 项：8..13，保留占位） */
+	void *unused2a[6];
+	/* InstallProtocolInterface(Handle*, Guid*, InterfaceType, Interface) */
+	efi_status_t(EFIAPI *install_protocol_interface)(efi_handle_t *handle,
+																			guid_t *protocol_guid, uint32_t interface_type,
+																			void *interface);
+	/* Reinstall/Uninstall/HandleProtocol/Reserved/RegisterProtocolNotify/LocateHandle（6 项：15..20） */
+	void *unused2c[6];
 	/* LocateDevicePath(Protocol, DevicePath, Device) —— 找实现了某协议的设备句柄。 */
 	efi_status_t(EFIAPI *locate_device_path)(guid_t *protocol_guid,
 																			void **device_path,
 																			efi_handle_t *device);
-	/* InstallConfigurationTable / LoadImage / StartImage（3 项） */
-	void *unused2b[3];
+	/* InstallConfigurationTable（1 项，22） */
+	void *unused2d;
+	/* LoadImage(BootPolicy, Parent, DevicePath, SourceBuffer, SourceSize, Image*) */
+	efi_status_t(EFIAPI *load_image)(uint8_t boot_policy,
+																			efi_handle_t parent_image_handle, void *device_path,
+																			void *source_buffer, size_t source_size,
+																			efi_handle_t *image_handle);
+	/* StartImage(Image, ExitDataSize*, ExitData**) */
+	efi_status_t(EFIAPI *start_image)(efi_handle_t image_handle,
+																			size_t *exit_data_size, char16_t **exit_data);
 
 	efi_status_t(EFIAPI *exit)(efi_handle_t image_handle, efi_status_t status, uint64_t exit_data_size, void *exit_data);
 	void *unused3;

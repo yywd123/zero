@@ -105,3 +105,6 @@ typedef struct efi_load_file2_protocol {
 /* GRUB / systemd-boot / iPXE 把 initrd 暴露在这条 vendor 设备路径上。 */
 #define LINUX_EFI_INITRD_MEDIA_GUID                                            \
 	{0x5568e427, 0x68fc, 0x4f3d, {0xac, 0x74, 0x2b, 0xc3, 0x5f, 0xa7, 0x9c, 0x73}}
+
+#define EFI_DEVICE_PATH_PROTOCOL_GUID                                          \
+	{0x09576e91, 0x6d3f, 0x11d2, {0x8e, 0x39, 0x00, 0xa0, 0xc9, 0x69, 0x72, 0x3b}}
