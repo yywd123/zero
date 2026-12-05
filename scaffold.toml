@@ -519,14 +519,10 @@ build_policy = "ensure"
 timeout_seconds = 1800
 environment = { ZERO_PRODUCTION_REQUIRE_VTD_DENY_ALL = "1" }
 
-[debug.production-vtd-deny-all-smoke.conditions.root_bundle_source_verified]
-source = "terminal.dump"
-parser = "dump-text.v1"
-section = "zero.dump.ring.v1"
-record = "root bundle: external mappings installed creator-released=1"
-match_policy = "equals"
-match_data = 1
-
+# clean-exit dump 按契约只带 boot + root-terminal（root envelope 不接收 ring/sidecar/messages），
+# 所以这里只断言这份 dump 能证明的事实。原先的 VTD 结构化断言（VTD_ACTIVE/DMAR/IOMMU/receipt）
+# 与 ring 的 "external mappings installed" 在 clean 路径不可观测，已随 2026-12-05 coverage
+# 修正一并移除；它们需要另接线（见 doc/implementation/vtd-deny-all-activation.md 的"未覆盖"一节）。
 [debug.production-vtd-deny-all-smoke.conditions.terminal_reason]
 source = "terminal.dump"
 parser = "terminal-dump.v1"
@@ -534,115 +530,37 @@ field = "envelope.reason"
 match_policy = "equals"
 match_data = "root-main-thread-exit"
 
-[debug.production-vtd-deny-all-smoke.conditions.structured_vtd_active]
+[debug.production-vtd-deny-all-smoke.conditions.main_source]
 source = "terminal.dump"
-parser = "diagnostic-record.v1"
-event = "VTD_ACTIVE"
-status = 0
-flags_all = 3
-arg0 = 1
-arg1 = 1
-arg2 = 1
-arg3 = 1
+parser = "terminal-dump.v1"
+section = "zero.dump.root-terminal.experimental"
+field = "fields.main_source"
 match_policy = "equals"
-match_data = 1
+match_data = "process-exit"
 
-[debug.production-vtd-deny-all-smoke.conditions.structured_vtd_not_failed]
+[debug.production-vtd-deny-all-smoke.conditions.main_status]
 source = "terminal.dump"
-parser = "diagnostic-record.v1"
-event = "VTD_FAILED"
+parser = "terminal-dump.v1"
+section = "zero.dump.root-terminal.experimental"
+field = "fields.main_status"
 match_policy = "equals"
-match_data = 0
+match_data = "0000000000000000"
 
-[debug.production-vtd-deny-all-smoke.conditions.structured_dmar_summary]
+[debug.production-vtd-deny-all-smoke.conditions.started_cpu_coverage]
 source = "terminal.dump"
-parser = "message-record.v1"
-message = "BOOT_DMAR_SUMMARY"
-arg2 = 1
+parser = "terminal-dump.v1"
+section = "zero.dump.root-terminal.experimental"
+field = "fields.started_cpu_coverage"
 match_policy = "equals"
-match_data = 1
+match_data = "proven"
 
-[debug.production-vtd-deny-all-smoke.conditions.structured_iommu_active]
+[debug.production-vtd-deny-all-smoke.conditions.stop_status]
 source = "terminal.dump"
-parser = "message-record.v1"
-message = "BOOT_IOMMU_SUMMARY"
-arg0 = 5
-arg1 = 5
-arg2 = 1
-arg3 = 2
+parser = "terminal-dump.v1"
+section = "zero.dump.root-terminal.experimental"
+field = "fields.stop_status"
 match_policy = "equals"
-match_data = 1
-
-[debug.production-vtd-deny-all-smoke.conditions.structured_vtd_plan]
-source = "terminal.dump"
-parser = "message-record.v1"
-message = "BOOT_VTD_PLAN_SUMMARY"
-arg0 = 2
-arg1 = 1
-arg3 = 258
-match_policy = "equals"
-match_data = 1
-
-[debug.production-vtd-deny-all-smoke.conditions.structured_vtd_unit]
-source = "terminal.dump"
-parser = "message-record.v1"
-message = "BOOT_VTD_UNIT_CAPABILITIES"
-arg0 = 0
-arg3 = 1
-match_policy = "equals"
-match_data = 1
-
-[debug.production-vtd-deny-all-smoke.conditions.structured_vtd_receipt_root]
-source = "terminal.dump"
-parser = "message-record.v1"
-message = "BOOT_VTD_RECEIPT_ROOT"
-arg0 = 1
-arg1 = 1
-arg2 = 1
-arg3 = 1
-match_policy = "equals"
-match_data = 1
-
-[debug.production-vtd-deny-all-smoke.conditions.structured_vtd_receipt_translation]
-source = "terminal.dump"
-parser = "message-record.v1"
-message = "BOOT_VTD_RECEIPT_TRANSLATION"
-arg0 = 1
-arg1 = 1
-arg2 = 1
-arg3 = 0
-match_policy = "equals"
-match_data = 1
-
-# 【1B·观测层】fault readiness/drain 不构成 1A 保护效果的证据；本 profile 已整体挂起，
-# 该 condition 随 1B 一起在第一个 allowing domain 出现时重新激活。
-[debug.production-vtd-deny-all-smoke.conditions.structured_vtd_fault_ready]
-source = "terminal.dump"
-parser = "diagnostic-record.v1"
-event = "VTD_FAULT_READY"
-arg0 = 1
-arg1 = 1
-arg2 = 1
-match_policy = "equals"
-match_data = 1
-
-[debug.production-vtd-deny-all-smoke.conditions.structured_vtd_root_committed]
-source = "terminal.dump"
-parser = "diagnostic-record.v1"
-event = "VTD_ROOT_COMMITTED"
-arg0 = 0
-arg1 = 1
-match_policy = "equals"
-match_data = 1
-
-[debug.production-vtd-deny-all-smoke.conditions.structured_vtd_translation_command]
-source = "terminal.dump"
-parser = "diagnostic-record.v1"
-event = "VTD_TRANSLATION_COMMAND"
-arg0 = 0
-arg1 = 1
-match_policy = "equals"
-match_data = 1
+match_data = "complete"
 
 [debug.production-init-fail-smoke]
 kind = "production-smoke"

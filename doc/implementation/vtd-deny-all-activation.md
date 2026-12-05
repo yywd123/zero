@@ -376,6 +376,14 @@ tables/vectors/windows，不得发布AHCI、继续generic init或启动productio
 
 ### Production QEMU
 
+> **未覆盖（2026-12-05）**：下面这些结构化事实（VTD_ACTIVE / DMAR / IOMMU / receipt / ring 的
+> "external mappings installed"）只出现在 fatal dump 的 sidecar/messages/ring 段里；clean-exit 的
+> root envelope 按契约不接收附加 ring/sidecar。所以 `production-vtd-deny-all-smoke` 在此之前只
+> 断言 `root-main-thread-exit` + `main_source=process-exit` + `main_status=0` +
+> `started_cpu_coverage=proven` + `stop_status=complete`，**不构成 VT-d 激活的验收**。
+> 要补上，二选一：跑一个"到达 ready 后主动触发 panic"的 VTD profile（dump 带 sidecar/messages），
+> 或改契约允许 clean dump 携带 sidecar。两者都需要单独裁定，不在此文的既有范围内。
+
 使用独立`./scaffold debug production-vtd-deny-all-smoke`；capability-only lane继续独立。冻结QEMU `9.2.1`并在运行前检查
 `-device intel-iommu,help`参数surface；显式固定39-bit HAW、interrupt remapping/scalable/PASID关闭、DMA translation/drain
 开启。QEMU即使发布`ECAP.QI`也只要求`GSTS.QIES=0`，不得写IQA/IQH/IQT或`GCMD.QIE`。要求：
