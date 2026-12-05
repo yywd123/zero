@@ -1,5 +1,6 @@
 #include <boot/efi_environment.h>
 
+#include <efi/initrd_path.h>
 #include <efi/protocols.h>
 
 #include <acpi/table.h>
@@ -534,19 +535,10 @@ static int efi_capture_load_file2(efi_boot_context_t *context, size_t maximum_by
 		uint64_t *out_page_count) {
 	if(!context || !context->boot_services) return -EINVAL;
 	if(!context->boot_services->locate_device_path) return -ENODEV;
-	struct {
-		efi_device_path_vendor_t vendor;
-		efi_device_path_header_t end;
-	} path;
-	memset(&path, 0, sizeof(path));
-	path.vendor.header.type = EFI_DEVICE_PATH_TYPE_MEDIA;
-	path.vendor.header.sub_type = EFI_DEVICE_PATH_SUBTYPE_MEDIA_VENDOR;
-	path.vendor.header.length[0] = (uint8_t)sizeof(path.vendor);
-	path.vendor.vendor_guid = (guid_t)LINUX_EFI_INITRD_MEDIA_GUID;
-	path.end.type = EFI_DEVICE_PATH_TYPE_END;
-	path.end.sub_type = EFI_DEVICE_PATH_SUBTYPE_END_ENTIRE;
-	path.end.length[0] = (uint8_t)sizeof(path.end);
-	efi_device_path_header_t *walk = (efi_device_path_header_t *)&path;
+	uint8_t path[sizeof(efi_device_path_vendor_t)
+		+ sizeof(efi_device_path_header_t)];
+	if(efi_initrd_media_path(path, sizeof(path)) != sizeof(path)) return -EINVAL;
+	efi_device_path_header_t *walk = (efi_device_path_header_t *)path;
 	efi_handle_t device = NULL;
 	guid_t file2_guid = EFI_LOAD_FILE2_PROTOCOL_GUID;
 	efi_status_t status = context->boot_services->locate_device_path(

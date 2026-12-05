@@ -38,6 +38,30 @@
                                                         都含 root-main-thread-exit）
     → QEMU 里没有 LoadFile2 provider，走的就是 SFS 兜底，行为未变
 
+## bundle 认证：契约明写不做
+
+查证结论（不要重复找）：bundle **没有密码学身份校验，这是 KARCH-012 的明确裁决**。
+
+    doc/architecture/root-bundle-and-kernel-closure.md:48
+      "Kernel不要求bundle经过签名、外层认证、首验证器或member准入验证"
+    :55
+      "Seal只证明适用边界内的不可变性，不证明认证"
+
+`root_bundle_index_verify()` 做的是结构验证：magic、尺寸算术、页对齐、段范围、entry 落在
+可执行段内。它回答"这份字节是不是一个形状合法的 bundle"，不回答"谁做的"。
+
+因此 PXE 的信任边界就是：**能启动你的人能决定你运行什么**（与 PC 平台一致）。
+迁移到 PXE 不降低也不提高这个性质；若要收紧，属于新裁决（需要签名格式、密钥分发与
+撤销语义），不在本次范围内。
+
+## 设备路径布局已用 host 测试钉住
+
+`include/efi/initrd_path.h` 的 `efi_initrd_media_path()` 是 boot_env 与测试共用的唯一构造。
+`unittests/efi_initrd_path_test.c` 逐字节断言 24 字节布局（Type=0x04/SubType=0x03/Length=20/
+GUID 小端 16 字节/End 0x7f 0xff 04 00）、越界不写、缓冲区不足返回 0。
+
+红证人：把 Length 改成 `sizeof(*vendor) - 4` → `host-unittest` 1/4 FAIL；改回 4/4 PASS。
+
 ## 未验证 / 风险
 
 1. LoadFile2 路径从未真实跑过：需要 iPXE 或 GRUB 提供 initrd，或写一个集成 fixture
@@ -46,7 +70,6 @@
    这是按 GRUB 的用法写的，但没有第二份实现对照。
 3. open_protocol 没有对应 close_protocol（绑定里没声明）：一次性启动路径可接受，
    但不能复用。
-4. **bundle 身份校验点仍待查清**：`boot/efi` 与 `root_bundle_index` 里都没有 sha256/digest，
-   需要确认"字节到齐 → 校验 → 解析"这条顺序真实成立，且与来源无关。
-5. PXE 引入"谁提供字节"（DHCP/TFTP 服务器）的信任问题，必须显式裁决；
-   目前没有任何机制把来源绑定到可验证身份上。
+4. 来源 3（派生 LoadFile）未实现：若固件自带 PXE/HTTP Boot 而不用 iPXE/GRUB，
+   需要从 loaded image 的设备路径派生兄弟路径。当前不做，理由是 File2 已覆盖
+   iPXE/GRUB 这条主路；等真实硬件上确认固件不提供 initrd 再加。

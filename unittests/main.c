@@ -5,6 +5,7 @@
 #include "test.h"
 
 bool memutils_test(void);
+bool efi_initrd_path_test(void);
 bool buddy_test(void);
 bool atomic_test(void);
 bool capability_handle_test(void);
@@ -103,6 +104,7 @@ int main(int argc, char **argv) {
 		{"bounded user output transaction", user_output_transaction_test},
 		{"boot command line", boot_cmdline_test},
 		{"boot environment", boot_env_test},
+		{"efi initrd media path", efi_initrd_path_test},
 		{"early firmware page-table projection", early_pagetable_test},
 		{"integration runtime manifest", integration_manifest_test},
 		{"integration smoke supervisor plan", smoke_supervisor_plan_test},
