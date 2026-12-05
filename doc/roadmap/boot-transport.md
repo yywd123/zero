@@ -73,25 +73,32 @@ GUID 小端 16 字节/End 0x7f 0xff 04 00）、越界不写、缓冲区不足返
 
 红证人：把 Length 改成 `sizeof(*vendor) - 4` → `host-unittest` 1/4 FAIL；改回 4/4 PASS。
 
-## 端到端 fixture：卡在 EFI 镜像构造（2026-12-05）
+## 端到端 fixture：已跑通（2026-12-05）
 
-自造 provider（`.scratch/pxe-provider/`，未提交）已经写出：读 ROOT.BND → 安装 LoadFile2
-（vendor initrd 路径）→ LoadImage + StartImage zero.efi。OVMF 能 LoadImage、入口也执行了
-（串口探针字符可证），但随后 `#UD @ RIP=0xB0001`，崩在第一条 Boot Services 调用之前——
-是"手工用 objcopy 把 ELF 转成第二个 EFI 应用"的映像布局问题，不是 File2 逻辑。
+`tools/dev/pxe_provider/` 提供替身 provider：读 `\ROOT.BND` → 装 LoadFile2（vendor initrd
+路径）→ LoadImage + StartImage zero.efi，让内核走真实的 File2 取字节路径。QEMU 下实测：
 
-后续取证（2026-12-05）：分段串口探针显示两个 install 与 load_image 都成功，崩在 StartImage
-内部（zero.efi 尚无任何输出）；把被启动对象换成打印一个字符就 exit 的 MINI.EFI 则一切正常。
-结构体偏移也逐项核对通过（install=128 / load=200 / start=208 / exit=216）。所以卡点不是
-fixture，而是 **zero.efi 不支持被父 EFI 应用链式启动**（很可能依赖自己是固件加载的 image，
-例如 ImageBase 固定 0x1000000、LoadedImage->DeviceHandle/FilePath 非空）。
+    provider 探针 P a b c d a b c d 5 6 7 8
+    内核 dump: kind=termination reason=root-main-thread-exit
+               boot source available, targets=3 acknowledgements=3
 
-两条后续：改内核入口对"被链式启动"的假设；或改走 iPXE（真 provider，不 chainload）。
+与生产基线（SFS 取 bundle）的终端 dump 逐行一致，差别只有 provider 自己的探针字节。
+
+排障结论（都写进了那份 README）：
+
+- `#UD @ RIP=0xB0001` 不是内核问题。objcopy 的 ELF→efi-app 转换不生成可用的 PE `.reloc`，
+  静态初始化器里的函数地址原样留成段内偏移（实测 `file2.load_file` = `0x1300`），
+  子镜像一调就跳到低地址。改成运行期赋值 `file2.load_file = serve_bundle` 即可。
+- 内核本来就支持被链式启动：入口用 ELF `.rela` 自重定位到任意基址，不依赖
+  `LoadedImage->DeviceHandle`/`FilePath`（链式启动下两者都是 NULL，实测 ImageBase 0x3d31000）。
+  A/B 过：跳过内核第一跳重定位与不跳过，两种都跑到 `root-main-thread-exit`——所以内核侧不需要改动。
+- 装 LoadFile2 的句柄必须同时带 device path，否则 `locate_device_path` 找不到。
+- bundle 要用 acceptance 变体；普通 profile 的 bundle 会让内核在 init 里等 members 挂住。
 
 ## 未验证 / 风险
 
-1. LoadFile2 路径从未真实跑过：需要 iPXE 或 GRUB 提供 initrd，或写一个集成 fixture
-   安装 LoadFile2 的 provider。真实 PXE 要在维护者的硬件上跑一次才算证据。
+1. LoadFile2 路径已在 QEMU + 替身 provider 下跑通；真实 iPXE/GRUB 与维护者硬件仍需各跑一次，
+   才算传输层的独立证据（替身只证明"内核能消费 File2 交来的字节"）。
 2. `walk` 指针（locate_device_path 前进后的剩余路径）直接当 FilePath 传给 load_file。
    这是按 GRUB 的用法写的，但没有第二份实现对照。
 3. open_protocol 没有对应 close_protocol（绑定里没声明）：一次性启动路径可接受，
