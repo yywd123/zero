@@ -523,6 +523,73 @@ static int efi_capture_fixed_file(efi_boot_context_t *context,
 	return 0;
 }
 
+/*
+ * root bundle 的来源一：LoadFile2 + Linux initrd vendor 设备路径。
+ * iPXE / GRUB 把 bundle 当 initrd 交进来（PXE 场景），boot_env 不需要网络代码。
+ * 取不到返回 -ENODEV，由 efi_capture_root_bundle 回退 SFS。
+ * BootPolicy 传 0：数据文件不是启动策略的一部分。
+ */
+static int efi_capture_load_file2(efi_boot_context_t *context, size_t maximum_bytes,
+		const void **out_bytes, size_t *out_length, uintptr_t *out_physical,
+		uint64_t *out_page_count) {
+	if(!context || !context->boot_services) return -EINVAL;
+	if(!context->boot_services->locate_device_path) return -ENODEV;
+	struct {
+		efi_device_path_vendor_t vendor;
+		efi_device_path_header_t end;
+	} path;
+	memset(&path, 0, sizeof(path));
+	path.vendor.header.type = EFI_DEVICE_PATH_TYPE_MEDIA;
+	path.vendor.header.sub_type = EFI_DEVICE_PATH_SUBTYPE_MEDIA_VENDOR;
+	path.vendor.header.length[0] = (uint8_t)sizeof(path.vendor);
+	path.vendor.vendor_guid = (guid_t)LINUX_EFI_INITRD_MEDIA_GUID;
+	path.end.type = EFI_DEVICE_PATH_TYPE_END;
+	path.end.sub_type = EFI_DEVICE_PATH_SUBTYPE_END_ENTIRE;
+	path.end.length[0] = (uint8_t)sizeof(path.end);
+	efi_device_path_header_t *walk = (efi_device_path_header_t *)&path;
+	efi_handle_t device = NULL;
+	guid_t file2_guid = EFI_LOAD_FILE2_PROTOCOL_GUID;
+	efi_status_t status = context->boot_services->locate_device_path(
+			&file2_guid, (void **)&walk, &device);
+	if(EFI_ERROR(status) || !device) return -ENODEV;
+	efi_load_file2_protocol_t *file2 = NULL;
+	status = context->boot_services->open_protocol(device, &file2_guid,
+			(void **)&file2, context->image_handle, NULL,
+			EFI_OPEN_PROTOCOL_GET_PROTOCOL);
+	if(EFI_ERROR(status) || !file2 || !file2->load_file) return -ENODEV;
+	size_t length = 0;
+	status = file2->load_file(file2, walk, 0, &length, NULL);
+	if(status != EFI_BUFFER_TOO_SMALL || length == 0 || length > maximum_bytes)
+		return -EINVAL;
+	uint64_t page_count = math_roundup(length, MEM_4K) >> MEM_4KSHIFT;
+	void *buffer = NULL;
+	status = context->boot_services->allocate_pages(EfiAllocateAnyPages,
+			EfiLoaderData, page_count, &buffer);
+	if(EFI_ERROR(status) || !buffer) return -ENOMEM;
+	size_t actual = length;
+	status = file2->load_file(file2, walk, 0, &actual, buffer);
+	if(EFI_ERROR(status) || actual != length) {
+		(void)context->boot_services->free_pages(buffer, page_count);
+		return -EIO;
+	}
+	*out_bytes = buffer;
+	*out_length = length;
+	*out_physical = (uintptr_t)buffer;
+	*out_page_count = page_count;
+	return 0;
+}
+
+/* LoadFile2 优先（iPXE/GRUB initrd），SFS 兜底（USB/HDD/虚拟介质）。 */
+static int efi_capture_root_bundle(efi_boot_context_t *context,
+		const char16_t *sfs_path, size_t maximum_bytes, const void **out_bytes,
+		size_t *out_length, uintptr_t *out_physical, uint64_t *out_page_count) {
+	int ret = efi_capture_load_file2(context, maximum_bytes, out_bytes, out_length,
+			out_physical, out_page_count);
+	if(ret == 0) return 0;
+	return efi_capture_fixed_file(context, sfs_path, maximum_bytes, out_bytes,
+			out_length, out_physical, out_page_count);
+}
+
 #ifdef QEMU_INTEGRATION_TEST
 static int efi_capture_boot_payload(efi_boot_context_t *context,
 		const void **out_bytes, size_t *out_length, uintptr_t *out_physical,
@@ -656,7 +723,7 @@ int efi_boot_env_begin(efi_handle_t image_handle,
 	if(ret != 0) goto fail;
 #endif
 #if defined(VTD_DENY_ALL_ACTIVATION) && !defined(QEMU_INTEGRATION_TEST)
-	ret = efi_capture_fixed_file(&context, production_root_bundle_path,
+	ret = efi_capture_root_bundle(&context, production_root_bundle_path,
 		ROOT_BUNDLE_MAX_BYTES, &runtime_payload, &runtime_payload_length,
 		&runtime_payload_physical, &runtime_payload_page_count);
 	if(ret != 0) goto fail;

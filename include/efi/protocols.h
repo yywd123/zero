@@ -65,3 +65,43 @@ struct efi_file_protocol {
 	{0xeb9d2d30, 0x2d88, 0x11d3, {0x9a, 0x16, 0x00, 0x90, 0x27, 0x3f, 0xc1, 0x4d}}
 #define EFI_ACPI_2_TABLE_GUID                                                  \
 	{0x8868e871, 0xe4f1, 0x11d3, {0xbc, 0x22, 0x00, 0x80, 0xc7, 0x3c, 0x88, 0x81}}
+
+/*
+ * Device path：只声明够用的节点。Type/SubType/Length 是规范布局，
+ * Length 覆盖节点头，节点之间按 Length 前进，0x7f/0xff 表示整条路径结束。
+ */
+#define EFI_DEVICE_PATH_TYPE_MEDIA 0x04
+#define EFI_DEVICE_PATH_SUBTYPE_MEDIA_VENDOR 0x03
+#define EFI_DEVICE_PATH_SUBTYPE_MEDIA_FILEPATH 0x04
+#define EFI_DEVICE_PATH_TYPE_END 0x7f
+#define EFI_DEVICE_PATH_SUBTYPE_END_ENTIRE 0xff
+
+typedef struct {
+	uint8_t type;
+	uint8_t sub_type;
+	uint8_t length[2];
+} efi_device_path_header_t;
+
+typedef struct {
+	efi_device_path_header_t header;
+	guid_t vendor_guid;
+	/* 后面跟 vendor data，长度由 header.length 决定 */
+} efi_device_path_vendor_t;
+
+/*
+ * LoadFile2：与 LoadFile 同签名，但规范明确它永不被 LoadImage 使用，
+ * 只用来取"调用者点名的数据文件"（initrd 走这条）。
+ * 使用前先用 BufferSize=0 查询：返回 EFI_BUFFER_TOO_SMALL 且带出真实长度。
+ */
+#define EFI_LOAD_FILE2_PROTOCOL_GUID                                           \
+	{0x4006c0c1, 0xfcb3, 0x403e, {0x99, 0x6d, 0x4a, 0x6c, 0x87, 0x24, 0xe0, 0x6d}}
+
+typedef struct efi_load_file2_protocol {
+	efi_status_t(EFIAPI *load_file)(struct efi_load_file2_protocol *this,
+		efi_device_path_header_t *file_path, uint8_t boot_policy,
+		size_t *buffer_size, void *buffer);
+} efi_load_file2_protocol_t;
+
+/* GRUB / systemd-boot / iPXE 把 initrd 暴露在这条 vendor 设备路径上。 */
+#define LINUX_EFI_INITRD_MEDIA_GUID                                            \
+	{0x5568e427, 0x68fc, 0x4f3d, {0xac, 0x74, 0x2b, 0xc3, 0x5f, 0xa7, 0x9c, 0x73}}

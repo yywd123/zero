@@ -128,7 +128,14 @@ typedef struct {
 	efi_status_t(EFIAPI *allocate_pool)(enum efi_memory_type_t type, uint64_t size, void **buffer);
 	efi_status_t(EFIAPI *free_pool)(void *buffer);
 
-	void *unused2[17];
+	/* CreateEvent..LocateHandle（13 项，保留占位） */
+	void *unused2a[13];
+	/* LocateDevicePath(Protocol, DevicePath, Device) —— 找实现了某协议的设备句柄。 */
+	efi_status_t(EFIAPI *locate_device_path)(guid_t *protocol_guid,
+																			void **device_path,
+																			efi_handle_t *device);
+	/* InstallConfigurationTable / LoadImage / StartImage（3 项） */
+	void *unused2b[3];
 
 	efi_status_t(EFIAPI *exit)(efi_handle_t image_handle, efi_status_t status, uint64_t exit_data_size, void *exit_data);
 	void *unused3;
