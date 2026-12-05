@@ -3,8 +3,8 @@ snapshot_semantics = "index-post-cutover"
 annotation_kind = "inventory-projection"
 historical_mit_through_commit = "0d81eb6912a96b611e6366bb129ac41108d2c193"
 license_cutover_commit = "528011d6330baa57b14ccb8fcaecc9700573d8b4"
-expected_path_count = 730
-expected_path_digest = "785899cf6a045c52baba3168c2a46bd0e314c50ea61953c6b5005a4b3f393937"
+expected_path_count = 733
+expected_path_digest = "e5e51607acba540cb2fcdea971c2f60b222bbbc5d1789ab9086154841758db1a"
 
 [evidence.zero-project]
 git_origin = "Zero repository history through the atomic license cutover"
@@ -145,5 +145,5 @@ id = "zero-gpl-owned"
 class = "ZERO_GPL_OWNED"
 evidence = "zero-project"
 fallback = true
-expected_path_count = 709
-expected_path_digest = "57d07292feb0712ab3a08b474076a14b6cabdc5738049aa348c1b02b99cd3753"
+expected_path_count = 712
+expected_path_digest = "51a0e846f4bfba4383c76750aef44394d84de68cad7c8906362f03f2f00af9cd"
