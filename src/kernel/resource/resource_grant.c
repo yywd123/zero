@@ -120,14 +120,19 @@ int resource_grant_create(uint32_t space, uint64_t base, uint64_t length,
 	/*
 	 * protected 区间（ECAM 等 Kernel 独占窗口、RAM/BUDDY、firmware）不得再派发一次：
 	 * 否则 root 可以把同一段物理内存造出第二个可写持有者。
+	 *
+	 * 这里**不查** DIRECT_MAP_ALIAS：那条区间是 [0, direct_map_phys_limit) 的整段
+	 * 别名窗口，连 PCI MMIO hole 一起盖住，而 MMIO hole 恰恰是要派发给设备的
+	 * （framebuffer BAR0 在 0xfd000000）。真正的"同一段内存不能被两个持有者写"
+	 * 已由逐条的 RAM/BUDDY/KERNEL/FIRMWARE 区间承担。
+	 *
 	 * 锁序：此处持 grant_lock，再取 registry 锁；registry 侧不得回调 grant。
 	 */
 	if(p->kind == ZERO_EXPERIMENTAL_RESOURCE_GRANT_KIND_MMIO) {
 		int protected = physical_resource_registry_check_protected(base, length,
 			PHYSICAL_RESOURCE_PROTECTED_RAM | PHYSICAL_RESOURCE_PROTECTED_BUDDY
 			| PHYSICAL_RESOURCE_PROTECTED_KERNEL
-			| PHYSICAL_RESOURCE_PROTECTED_FIRMWARE
-			| PHYSICAL_RESOURCE_PROTECTED_DIRECT_MAP_ALIAS);
+			| PHYSICAL_RESOURCE_PROTECTED_FIRMWARE);
 		if(protected != 0) return protected;
 	}
 	/* 3. 同一根空间下活跃 leaf 不得重叠 */

@@ -270,10 +270,17 @@ PIO    0 .. 0xFFFF 减去内核保留端口：
        用户态可以持有（见 `src/arch/x86_64/drv/emergency_serial.c` 的文件头）
 IRQ    0 .. GSI_MAX-1（GSI_MAX 来自内核已消费的 MADT 事实）减去内核保留
 MMIO   整个物理地址空间；派生时内核拒绝与 physical_resource_registry 里
-       RAM / BUDDY / KERNEL / FIRMWARE / DIRECT_MAP_ALIAS 重叠的范围
+       RAM / BUDDY / KERNEL / FIRMWARE 重叠的范围
        （2026-11-28 才真正实现：`resource_grant_create()` 调
        `physical_resource_registry_check_protected()`，红证人=关掉比较后
        `mmio_protected_range_test` 变红、`host-unittest` 1/4 FAIL）
+       刻意**不查** DIRECT_MAP_ALIAS（2026-12-05）：那条区间是
+       [0, direct_map_phys_limit) 的整段别名窗口，连 PCI MMIO hole 一起盖住，
+       而 hole 正是要派发给设备 BAR 的部分（framebuffer 在 0xfd000000）。
+       查它会挡住全部设备 MMIO；RAM/BUDDY/KERNEL/FIRMWARE 逐条登记已覆盖
+       "同一段内存不得有两个可写持有者" 这个目的。
+       红证人=`mmio_direct_map_alias_test`（别名窗口内的非 RAM 窗口放行、
+       RAM 上的重叠仍 -EPERM），把它加回 mask 后该用例变红。
 ```
 
 理由：把固件 `_CRS` 的范围表放进 boot，等于把设备事实重新塞回 ring0——uACPI 已经移出

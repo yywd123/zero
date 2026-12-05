@@ -133,6 +133,35 @@ static bool mmio_protected_range_test(void) {
 	return true;
 }
 
+/*
+ * direct-map 别名区间盖的是整段物理窗口（连 PCI MMIO hole 一起），所以它不能
+ * 当作"这段不能被派发"的判据：framebuffer BAR 就在里面，而它必须能派发。
+ * 真正要挡的是落在 RAM/BUDDY/KERNEL/FIRMWARE 上的窗口。
+ */
+static bool mmio_direct_map_alias_test(void) {
+	resource_grant_table_reset();
+	physical_resource_registry_test_reset();
+	TEST_CHECK(physical_resource_registry_protect(0, 0x1000000,
+		PHYSICAL_RESOURCE_PROTECTED_DIRECT_MAP_ALIAS) == 0);
+	TEST_CHECK(physical_resource_registry_protect(0, 0x200000,
+		PHYSICAL_RESOURCE_PROTECTED_RAM | PHYSICAL_RESOURCE_PROTECTED_BUDDY) == 0);
+	uint32_t space = 0;
+	TEST_CHECK(resource_grant_root_create(
+		ZERO_EXPERIMENTAL_RESOURCE_GRANT_KIND_MMIO, 0, 0x1000000,
+		ZERO_EXPERIMENTAL_RESOURCE_GRANT_MMIO_RIGHT_MAP, &space) == 0);
+	uint32_t bar = 0;
+	/* 别名窗口内、但不是 RAM/固件/内核：必须放行（设备 BAR 的常态）。 */
+	TEST_CHECK(resource_grant_create(space, 0x800000, 0x1000,
+		ZERO_EXPERIMENTAL_RESOURCE_GRANT_MMIO_RIGHT_MAP, &bar) == 0);
+	/* 同样的别名窗口下，落到 RAM 上仍然 -EPERM。 */
+	uint32_t scratch = 0;
+	TEST_CHECK(resource_grant_create(space, 0x1000, 0x1000,
+		ZERO_EXPERIMENTAL_RESOURCE_GRANT_MMIO_RIGHT_MAP, &scratch) == -EPERM);
+	physical_resource_registry_test_reset();
+	resource_grant_table_reset();
+	return true;
+}
+
 static bool revoke_and_lease_test(void) {
 	resource_grant_table_reset();
 	uint32_t space = make_pio_space(
@@ -279,6 +308,7 @@ bool resource_grant_test(void) {
 	TEST_CHECK(pio_segment_rule_test());
 	TEST_CHECK(mmio_map_shape_test());
 	TEST_CHECK(mmio_protected_range_test());
+	TEST_CHECK(mmio_direct_map_alias_test());
 	TEST_CHECK(orphan_accounting_test());
 	resource_grant_table_reset();
 	return true;
