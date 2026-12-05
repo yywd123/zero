@@ -142,6 +142,7 @@ def decode_root_terminal(section: dict[str, object]) -> None:
         "main_state", "main_source", "main_status_state", "primary_state",
         "stop_available", "delivery_failed", "targets", "acknowledgements",
         "started_cpu_coverage", "started", "skipped_unusable", "stop_status",
+        "report_delivery",
     }
     source = fields.get("main_source")
     state = fields.get("main_status_state")
@@ -182,6 +183,7 @@ def decode_root_terminal(section: dict[str, object]) -> None:
     failed = _hex64(fields["delivery_failed"], "stop delivery")
     targets = _hex64(fields["targets"], "stop targets")
     acknowledgements = _hex64(fields["acknowledgements"], "stop acknowledgements")
+    report_delivery = _hex64(fields["report_delivery"], "terminal report delivery")
     started = _hex64(fields["started"], "started CPUs")
     skipped = _hex64(fields["skipped_unusable"], "skipped unusable CPUs")
     coverage = fields["started_cpu_coverage"]
@@ -190,7 +192,7 @@ def decode_root_terminal(section: dict[str, object]) -> None:
             or (not available and (failed or targets or acknowledgements)) \
             or coverage not in {"proven", "unknown", "incomplete"} \
             or (coverage == "proven" and started == 0 and targets != 0) \
-            or started + skipped > 0xffffffff:
+            or report_delivery == 0 or started + skipped > 0xffffffff:
         raise DumpSchemaError("root terminal stop observations are invalid")
     status = "incomplete" if (not available or failed or acknowledgements < targets
                               or coverage == "incomplete") else (

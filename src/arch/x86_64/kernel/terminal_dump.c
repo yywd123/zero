@@ -239,67 +239,86 @@ const char *x86_terminal_stop_status(bool coverage_known,
 	return "complete";
 }
 
+/*
+ * 终态报告按需重发：状态已冻结，重发只是同一份事实的第 N 次投递，
+ * 所以除 delivery 计数外必须逐字节相同——这本身就是"真的停住了"的自证。
+ * 不能用 hlt 等下一次触发：cli 之后没有可依赖的中断源，而开 timer 会把时钟
+ * 和普通工作重新请回来，与终态语义冲突。
+ */
+static void root_main_dump_emit(const root_terminal_facts_t *facts,
+		const apic_fatal_stop_result_t *stop, uint32_t report_delivery) {
+	emergency_serial_terminal_seize();
+	x86_terminal_dump_begin(X86_TERMINAL_DUMP_ROOT_MAIN_EXIT);
+	static const char *const sources[] = {
+		"unknown", "thread-exit", "process-exit", "process-terminate",
+		"thread-terminate", "user-fault", "process-dying", "address-space-unavailable",
+	};
+	static const char *const reasons[] = {
+		"unknown", "normal", "terminated", "user-fault", "last-thread", "construction",
+	};
+	char line[768];
+	size_t n = append_text(line, 0, sizeof(line), "main_state=exited main_source=");
+	n = append_text(line, n, sizeof(line), sources[facts->main.source]);
+	n = append_text(line, n, sizeof(line), " main_status_state=");
+	bool na = facts->main.source == ROOT_MAIN_THREAD_EXIT
+		|| facts->main.source == ROOT_MAIN_THREAD_TERMINATE;
+	n = append_text(line, n, sizeof(line), na ? "not-applicable"
+		: facts->main.status_known ? "known" : "unknown");
+	if(!na && facts->main.status_known) {
+		n = append_text(line, n, sizeof(line), " main_status=");
+		n = append_hex(line, n, sizeof(line), (uint64_t)facts->main.status);
+	}
+	n = append_text(line, n, sizeof(line), " primary_state=");
+	n = append_text(line, n, sizeof(line), facts->primary_present ? "present" : "absent");
+	if(facts->primary_present) {
+		n = append_text(line, n, sizeof(line), " primary_reason=");
+		n = append_text(line, n, sizeof(line), reasons[facts->primary_reason]);
+		n = append_text(line, n, sizeof(line), " primary_status_state=");
+		n = append_text(line, n, sizeof(line), facts->primary_status_known ? "known" : "unknown");
+		if(facts->primary_status_known) {
+			n = append_text(line, n, sizeof(line), " primary_status=");
+			n = append_hex(line, n, sizeof(line), (uint64_t)facts->primary_status);
+		}
+	}
+	n = append_text(line, n, sizeof(line), " stop_available=");
+	n = append_hex(line, n, sizeof(line), stop->stop_available);
+	n = append_text(line, n, sizeof(line), " delivery_failed=");
+	n = append_hex(line, n, sizeof(line), stop->delivery_failed);
+	n = append_text(line, n, sizeof(line), " targets=");
+	n = append_hex(line, n, sizeof(line), stop->targets);
+	n = append_text(line, n, sizeof(line), " acknowledgements=");
+	n = append_hex(line, n, sizeof(line), stop->acknowledgements);
+	cpu_start_coverage_t coverage = cpu_start_coverage_snapshot();
+	bool coverage_known = cpu_start_coverage_known(&coverage);
+	n = append_text(line, n, sizeof(line), " started_cpu_coverage=");
+	n = append_text(line, n, sizeof(line), coverage_known ? "proven" : "unknown");
+	n = append_text(line, n, sizeof(line), " started=");
+	n = append_hex(line, n, sizeof(line), coverage.started);
+	n = append_text(line, n, sizeof(line), " skipped_unusable=");
+	n = append_hex(line, n, sizeof(line), coverage.skipped_unusable);
+	n = append_text(line, n, sizeof(line), " stop_status=");
+	n = append_text(line, n, sizeof(line),
+			x86_terminal_stop_status(coverage_known, stop));
+	n = append_text(line, n, sizeof(line), " report_delivery=");
+	n = append_hex(line, n, sizeof(line), report_delivery);
+	line[n++] = '\n';
+	x86_terminal_dump_section("zero.dump.root-terminal.experimental", line, n);
+	x86_terminal_dump_end();
+}
+
 [[noreturn]] void x86_terminal_root_main_exit(const root_terminal_facts_t *facts) {
 	asm volatile("cli" : : : "memory");
 	apic_fatal_stop_result_t stop = apic_fatal_stop_others();
 	if(stop.owner) {
-		emergency_serial_terminal_seize();
-		x86_terminal_dump_begin(X86_TERMINAL_DUMP_ROOT_MAIN_EXIT);
-		static const char *const sources[] = {
-			"unknown", "thread-exit", "process-exit", "process-terminate",
-			"thread-terminate", "user-fault", "process-dying", "address-space-unavailable",
-		};
-		static const char *const reasons[] = {
-			"unknown", "normal", "terminated", "user-fault", "last-thread", "construction",
-		};
-		char line[768];
-		size_t n = append_text(line, 0, sizeof(line), "main_state=exited main_source=");
-		n = append_text(line, n, sizeof(line), sources[facts->main.source]);
-		n = append_text(line, n, sizeof(line), " main_status_state=");
-		bool na = facts->main.source == ROOT_MAIN_THREAD_EXIT
-			|| facts->main.source == ROOT_MAIN_THREAD_TERMINATE;
-		n = append_text(line, n, sizeof(line), na ? "not-applicable"
-			: facts->main.status_known ? "known" : "unknown");
-		if(!na && facts->main.status_known) {
-			n = append_text(line, n, sizeof(line), " main_status=");
-			n = append_hex(line, n, sizeof(line), (uint64_t)facts->main.status);
+		for(uint32_t report_delivery = 1;; report_delivery++) {
+			root_main_dump_emit(facts, &stop, report_delivery);
+			if(emergency_serial_status() != EMERGENCY_SERIAL_READY) break;
+			uint8_t pending = 0;
+			while(!emergency_serial_try_read(&pending))
+				asm volatile("pause");
 		}
-		n = append_text(line, n, sizeof(line), " primary_state=");
-		n = append_text(line, n, sizeof(line), facts->primary_present ? "present" : "absent");
-		if(facts->primary_present) {
-			n = append_text(line, n, sizeof(line), " primary_reason=");
-			n = append_text(line, n, sizeof(line), reasons[facts->primary_reason]);
-			n = append_text(line, n, sizeof(line), " primary_status_state=");
-			n = append_text(line, n, sizeof(line), facts->primary_status_known ? "known" : "unknown");
-			if(facts->primary_status_known) {
-				n = append_text(line, n, sizeof(line), " primary_status=");
-				n = append_hex(line, n, sizeof(line), (uint64_t)facts->primary_status);
-			}
-		}
-		n = append_text(line, n, sizeof(line), " stop_available=");
-		n = append_hex(line, n, sizeof(line), stop.stop_available);
-		n = append_text(line, n, sizeof(line), " delivery_failed=");
-		n = append_hex(line, n, sizeof(line), stop.delivery_failed);
-		n = append_text(line, n, sizeof(line), " targets=");
-		n = append_hex(line, n, sizeof(line), stop.targets);
-		n = append_text(line, n, sizeof(line), " acknowledgements=");
-		n = append_hex(line, n, sizeof(line), stop.acknowledgements);
-		cpu_start_coverage_t coverage = cpu_start_coverage_snapshot();
-		bool coverage_known = cpu_start_coverage_known(&coverage);
-		n = append_text(line, n, sizeof(line), " started_cpu_coverage=");
-		n = append_text(line, n, sizeof(line), coverage_known ? "proven" : "unknown");
-		n = append_text(line, n, sizeof(line), " started=");
-		n = append_hex(line, n, sizeof(line), coverage.started);
-		n = append_text(line, n, sizeof(line), " skipped_unusable=");
-		n = append_hex(line, n, sizeof(line), coverage.skipped_unusable);
-		n = append_text(line, n, sizeof(line), " stop_status=");
-		n = append_text(line, n, sizeof(line),
-				x86_terminal_stop_status(coverage_known, &stop));
-		line[n++] = '\n';
-		x86_terminal_dump_section("zero.dump.root-terminal.experimental", line, n);
-		x86_terminal_dump_end();
 	}
-	while(1) asm volatile("hlt");
+	for(;;) asm volatile("hlt");
 }
 
 static bool stack_contains(uintptr_t bottom, uintptr_t top, uintptr_t address,

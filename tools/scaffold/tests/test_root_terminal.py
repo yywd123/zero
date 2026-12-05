@@ -15,7 +15,8 @@ def root_terminal(record: str | None = None) -> bytes:
             "primary_state=absent stop_available=0000000000000001 "
             "delivery_failed=0000000000000000 targets=0000000000000000 "
             "acknowledgements=0000000000000000 started_cpu_coverage=unknown "
-            "started=0000000000000000 skipped_unusable=0000000000000000 stop_status=unknown"
+            "started=0000000000000000 skipped_unusable=0000000000000000 stop_status=unknown "
+            "report_delivery=0000000000000001"
         )
     return (
         "zero.dump.envelope.v1 begin kind=termination reason=root-main-thread-exit trigger=guest build_id=unknown\n"
@@ -92,6 +93,11 @@ class RootTerminalTests(unittest.TestCase):
                .replace(b"stop_status=unknown", b"stop_status=complete"))
         with self.assertRaises(DumpDecodeError):
             decode_dump(raw)
+
+    def test_delivery_zero_is_rejected(self):
+        with self.assertRaises(DumpDecodeError):
+            decode_dump(root_terminal().replace(
+                b"report_delivery=0000000000000001", b"delivery=0000000000000000"))
 
     def test_bare_exit_does_not_fabricate_zero_status(self):
         self.decode(root_terminal())

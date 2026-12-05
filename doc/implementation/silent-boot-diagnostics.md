@@ -106,10 +106,23 @@ Host一旦持久化`diagnostic_intent`，本次attempt永久禁止PASS。随后�
 zero.dump.envelope.v1 begin kind=termination reason=root-main-thread-exit trigger=guest build_id=unknown
 zero.dump.boot.v1 status=unavailable source=none nonce=unavailable
 zero.dump.root-terminal.experimental begin
-main_state=exited main_source=thread-exit main_status_state=not-applicable primary_state=absent stop_available=0000000000000001 delivery_failed=0000000000000000 targets=0000000000000001 acknowledgements=0000000000000001 started_cpu_coverage=unknown stop_status=unknown
+main_state=exited main_source=thread-exit main_status_state=not-applicable primary_state=absent stop_available=0000000000000001 delivery_failed=0000000000000000 targets=0000000000000001 acknowledgements=0000000000000001 started_cpu_coverage=unknown started=0000000000000000 skipped_unusable=0000000000000000 stop_status=unknown report_delivery=0000000000000001
 zero.dump.root-terminal.experimental end
 zero.dump.envelope.v1 end
 ```
+
+#### 按需重发（report_delivery）
+
+`report_delivery` 是这次终态报告的第几次投递，16 位 hex、从 1 开始，**不是**新的 generation：
+事实在第一次之后就冻结了，重发只能是同一份事实的再次投递。它与 `delivery_failed`（停止指令
+投递失败）是两个概念，命名上必须分开。
+
+- 触发：seize 之后轮询 UART 的 RX（LSR bit0），收到任意字节就整份重发一次。
+  不用定时器——`cli` 之后没有可依赖的中断源，开 timer 会把时钟和普通工作请回终态路径。
+- 判据：两次投递去掉 `report_delivery` 后**逐字节相同**。这条同时是"真的停住了"的自证；
+  若不一致，说明还有 CPU 在改变被观测的事实，必须当缺陷处理，而不是当成"多了一次采样"。
+- 两个边界：串口预算按每次投递重置（`emergency_serial_terminal_seize()`）；seize 之前
+  内核不读该端口（运行期它属于用户态）。
 
 #### 字段、条件缺失与拒绝边界
 

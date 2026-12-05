@@ -28,6 +28,7 @@
 #define MODEMCTL_DATA_TERMINAL_READY BIT(0)
 #define MODEMCTL_REQUEST_TO_SEND BIT(1)
 
+#define LINE_STATUS_DATA_READY BIT(0)
 #define LINE_STATUS_ABLE_TO_Tx BIT(5)
 #define SERIAL_DUMP_BYTE_LIMIT (384U * 1024U)
 #define SERIAL_DUMP_POLL_LIMIT (2U * 1024U * 1024U)
@@ -46,6 +47,8 @@ typedef struct serial_dump_budget {
 } serial_dump_budget_t;
 
 static serial_dump_budget_t serial_dump_budget;
+/* seize 之后内核才拥有这个端口；之前一律不读，否则等于偷看用户态的 COM1。 */
+static bool serial_seized;
 
 static void serial_configure(void) {
 	uint32_t divisor = 115200 / SERIAL_BAUDRATE;
@@ -69,6 +72,15 @@ void emergency_serial_terminal_seize(void) {
 			INTEGRATION_TEST_INJECTION_FATAL_UART_BUSY),
 	};
 	serial_configure();
+	serial_seized = true;
+}
+
+bool emergency_serial_try_read(uint8_t *out) {
+	if(!out || !serial_seized) return false;
+	if(!(io_read8(SERIAL_PORT + REG_LINE_STATUS) & LINE_STATUS_DATA_READY))
+		return false;
+	*out = io_read8(SERIAL_PORT);
+	return true;
 }
 
 static bool serial_write_byte_with_budget(uint8_t byte) {
