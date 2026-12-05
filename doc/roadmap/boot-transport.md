@@ -80,8 +80,13 @@ GUID 小端 16 字节/End 0x7f 0xff 04 00）、越界不写、缓冲区不足返
 （串口探针字符可证），但随后 `#UD @ RIP=0xB0001`，崩在第一条 Boot Services 调用之前——
 是"手工用 objcopy 把 ELF 转成第二个 EFI 应用"的映像布局问题，不是 File2 逻辑。
 
-本机没有 gnu-efi、没有 lld-link。后续三选一：装 gnu-efi 用它的 crt/ld script；
-改走 iPXE 脚本路线（dnsmasq + `#!ipxe`）；或只在真机 PXE 上验证。
+后续取证（2026-12-05）：分段串口探针显示两个 install 与 load_image 都成功，崩在 StartImage
+内部（zero.efi 尚无任何输出）；把被启动对象换成打印一个字符就 exit 的 MINI.EFI 则一切正常。
+结构体偏移也逐项核对通过（install=128 / load=200 / start=208 / exit=216）。所以卡点不是
+fixture，而是 **zero.efi 不支持被父 EFI 应用链式启动**（很可能依赖自己是固件加载的 image，
+例如 ImageBase 固定 0x1000000、LoadedImage->DeviceHandle/FilePath 非空）。
+
+两条后续：改内核入口对"被链式启动"的假设；或改走 iPXE（真 provider，不 chainload）。
 
 ## 未验证 / 风险
 
