@@ -58,10 +58,9 @@ class RootBundlePackerTests(unittest.TestCase):
         self.assertEqual(struct.unpack_from("<Q", result, 24)[0], len(result))
         self.assertEqual(result[:24], base[:24])
         self.assertEqual(result[32:len(base)], base[32:])
-        maximum = self.module.BUNDLE_LIMIT - len(base)
-        self.assertEqual(len(self.pack(image, opaque_tail=bytes(maximum))), self.module.BUNDLE_LIMIT)
-        with self.assertRaisesRegex(ValueError, "source budget"):
-            self.pack(image, opaque_tail=bytes(maximum + 1))
+        # 没有字节预算：4 MiB 的 opaque 尾巴照样通过，且字节原样保留。
+        big = bytes(range(256)) * (3 * 1024)      # 768 KiB：超过旧的 512 KiB 预算
+        self.assertEqual(len(self.pack(image, opaque_tail=big)), len(base) + len(big))
         with self.assertRaisesRegex(ValueError, "overlap"):
             self.module.pack(image, stack_base=0x601000, stack_bytes=4096,
                              bootstrap_address=0x500000, bundle_address=0x600000,
@@ -86,18 +85,16 @@ class RootBundlePackerTests(unittest.TestCase):
             "filesz-over-memsz": elf_image(memory=0),
             "entry-bss": elf_image(entry=0x400001),
             "entry-padding": elf_image(entry=0x401000),
-            "image-budget": elf_image(memory=128 * 1024 + 1),
             "bootstrap-overlap": elf_image(address=0x500000),
         }
         for name, image in cases.items():
             with self.subTest(name=name), self.assertRaises(ValueError):
                 self.pack(image)
 
-    def test_budget_edges_and_bss_segment(self):
-        result = self.pack(elf_image(memory=128 * 1024))
-        self.assertEqual(struct.unpack_from("<Q", result, 104)[0], 128 * 1024)
-        with self.assertRaises(ValueError):
-            self.pack(elf_image(memory=128 * 1024 + 1))
+    def test_mapping_edges_and_bss_segment(self):
+        # 段映射没有字节预算：2 MiB 的段照样打包，记录的大小就是它自己。
+        result = self.pack(elf_image(memory=1024 * 1024))
+        self.assertEqual(struct.unpack_from("<Q", result, 104)[0], 1024 * 1024)
         result = self.module.pack(elf_image(), stack_base=0x700000,
                                  stack_bytes=32 * 4096,
                                  bootstrap_address=0x500000,
@@ -128,14 +125,15 @@ class RootBundlePackerTests(unittest.TestCase):
             valid = target.read_bytes()
             self.assertTrue(valid.endswith(tail.read_bytes()))
             self.assertEqual(struct.unpack_from("<Q", valid, 24)[0], len(valid))
-            for invalid in (b"x" * (self.module.BUNDLE_LIMIT + 1), None):
-                if invalid is None:
-                    tail.unlink()
-                else:
-                    tail.write_bytes(invalid)
-                completed = subprocess.run(argv, capture_output=True, text=True)
-                self.assertNotEqual(completed.returncode, 0)
-                self.assertEqual(target.read_bytes(), valid)
+            # 仍然被拒的两条：包不进用户窗口、尾巴文件不存在。
+            outside = argv + ["--bundle-address", str(0x00007fffffdf0000)]
+            completed = subprocess.run(outside, capture_output=True, text=True)
+            self.assertNotEqual(completed.returncode, 0)
+            self.assertEqual(target.read_bytes(), valid)
+            tail.unlink()
+            completed = subprocess.run(argv, capture_output=True, text=True)
+            self.assertNotEqual(completed.returncode, 0)
+            self.assertEqual(target.read_bytes(), valid)
 
     def test_cli_defaults_fit_actual_public_user_window(self):
         with tempfile.TemporaryDirectory() as d:
@@ -168,7 +166,7 @@ class RootBundlePackerTests(unittest.TestCase):
             verify.restype = ctypes.c_int
             for address, tail in ((0x400000, b""), (0x800000, b""),
                                   (0x400000, bytes(range(256)) * 33),
-                                  (0x800000, bytes(self.module.BUNDLE_LIMIT - 121))):
+                                  (0x800000, bytes(768 * 1024))):
                 data = self.pack(elf_image(address=address), opaque_tail=tail)
                 source = ctypes.create_string_buffer(data)
                 plan = ctypes.create_string_buffer(1024)

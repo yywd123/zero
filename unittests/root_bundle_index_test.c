@@ -3,6 +3,9 @@
 #include <string.h>
 #include "test.h"
 
+/* 只是"一个够大的样本"：内核不再有 bundle 字节预算，这个数字不参与判据。 */
+#define SAMPLE_BYTES (512u * 1024u)
+
 static void put32(uint8_t *p, uint32_t v) {
 	for(unsigned i = 0; i < 4; i++) p[i] = (uint8_t)(v >> (8 * i));
 }
@@ -87,15 +90,18 @@ bool root_bundle_index_test(void) {
 		159, USER_VADDR_MIN, USER_VADDR_MAX, ROOT_BUNDLE_INDEX_INPUT_INVALID));
 	TEST_CHECK(expect_prefix("actual bundle length mismatch", index, sizeof(index),
 		4095, USER_VADDR_MIN, USER_VADDR_MAX, ROOT_BUNDLE_INDEX_INPUT_INVALID));
-	put64(index + 24, ROOT_BUNDLE_MAX_BYTES);
-	put64(index + 80, ROOT_BUNDLE_MAX_BYTES - 16);
+	put64(index + 24, SAMPLE_BYTES);
+	put64(index + 80, SAMPLE_BYTES - 16);
 	TEST_CHECK(expect_prefix("source eof uses actual bundle not prefix", index, sizeof(index),
-		ROOT_BUNDLE_MAX_BYTES, USER_VADDR_MIN, USER_VADDR_MAX, ROOT_BUNDLE_INDEX_OK));
-	put64(index + 80, ROOT_BUNDLE_MAX_BYTES - 15);
+		SAMPLE_BYTES, USER_VADDR_MIN, USER_VADDR_MAX, ROOT_BUNDLE_INDEX_OK));
+	put64(index + 80, SAMPLE_BYTES - 15);
 	TEST_CHECK(expect_prefix("source past actual bundle eof", index, sizeof(index),
-		ROOT_BUNDLE_MAX_BYTES, USER_VADDR_MIN, USER_VADDR_MAX, ROOT_BUNDLE_INDEX_INPUT_INVALID));
-	TEST_CHECK(expect_prefix("actual bundle over budget", index, sizeof(index),
-		ROOT_BUNDLE_MAX_BYTES + 1, USER_VADDR_MIN, USER_VADDR_MAX, ROOT_BUNDLE_INDEX_INPUT_INVALID));
+		SAMPLE_BYTES, USER_VADDR_MIN, USER_VADDR_MAX, ROOT_BUNDLE_INDEX_INPUT_INVALID));
+	/* 没有字节预算：4 MiB 的 bundle 只要"索引自报 == 实际"且窗口装得下就通过。 */
+	put64(index + 24, 4u * 1024u * 1024u);
+	put64(index + 80, 4u * 1024u * 1024u - 16u);
+	TEST_CHECK(expect_prefix("multi-megabyte bundle accepted", index, sizeof(index),
+		4u * 1024u * 1024u, USER_VADDR_MIN, USER_VADDR_MAX, ROOT_BUNDLE_INDEX_OK));
 
 	TEST_CHECK(expect("null source", NULL, 4096, USER_VADDR_MIN, USER_VADDR_MAX,
 		ROOT_BUNDLE_INDEX_INVALID_ARGUMENT));
@@ -157,7 +163,6 @@ bool root_bundle_index_test(void) {
 		{"stack bootstrap overlap", 56, 8, 0x700000},
 		{"stack bundle overlap", 64, 8, 0x700000},
 		{"bootstrap bundle overlap", 64, 8, 0x800000},
-		{"image cumulative over budget", 144, 8, 128 * 1024},
 	};
 	for(size_t i = 0; i < TEST_ARRAY_SIZE(bad); i++) {
 		fixture(bytes, sizeof(bytes));
@@ -218,19 +223,20 @@ bool root_bundle_index_test(void) {
 		USER_VADDR_MAX, ROOT_BUNDLE_INDEX_INPUT_INVALID));
 
 	fixture(bytes, sizeof(bytes));
+	/* 段大小同样没有字节预算：界只有窗口和页取整。 */
 	put64(bytes + 144, 31 * 4096);
 	put64(bytes + 48, 32 * 4096);
 	TEST_CHECK(root_bundle_index_verify(bytes, sizeof(bytes), sizeof(bytes), USER_VADDR_MIN,
 		USER_VADDR_MAX, &plan) == ROOT_BUNDLE_INDEX_OK);
-	TEST_CHECK(plan.image_mapping_bytes == 128 * 1024);
+	TEST_CHECK(plan.image_mapping_bytes == 32 * 4096);
 	TEST_CHECK(plan.stack_pointer == 0x720000 - 16);
 	put64(bytes + 144, 31 * 4096 + 1);
-	TEST_CHECK(expect("rounded cumulative budget", bytes, sizeof(bytes), USER_VADDR_MIN,
-		USER_VADDR_MAX, ROOT_BUNDLE_INDEX_INPUT_INVALID));
+	TEST_CHECK(expect("segment rounded up without byte budget", bytes, sizeof(bytes),
+		USER_VADDR_MIN, USER_VADDR_MAX, ROOT_BUNDLE_INDEX_OK));
 
 	/* 512 KiB 的真实 buffer、最大段表、无序段与完整 bundle 页尾冲突。 */
-	static uint8_t large[ROOT_BUNDLE_MAX_BYTES + 1];
-	fixture(large, ROOT_BUNDLE_MAX_BYTES);
+	static uint8_t large[SAMPLE_BYTES + 1];
+	fixture(large, SAMPLE_BYTES);
 	put32(large + 16, 400);
 	put32(large + 20, 8);
 	for(unsigned i = 0; i < 8; i++) {
@@ -242,21 +248,22 @@ bool root_bundle_index_test(void) {
 		put32(record + 32, i == 7 ? 5 : 4);
 		put32(record + 36, 0);
 	}
-	TEST_CHECK(root_bundle_index_verify(large, ROOT_BUNDLE_MAX_BYTES, ROOT_BUNDLE_MAX_BYTES, USER_VADDR_MIN,
+	TEST_CHECK(root_bundle_index_verify(large, SAMPLE_BYTES, SAMPLE_BYTES, USER_VADDR_MIN,
 		USER_VADDR_MAX, &plan) == ROOT_BUNDLE_INDEX_OK);
 	TEST_CHECK(plan.segment_count == 8 && plan.index_bytes == 400);
 	TEST_CHECK(plan.image_mapping_bytes == 8 * 4096);
-	TEST_CHECK(plan.bundle_mapping_bytes == ROOT_BUNDLE_MAX_BYTES);
+	TEST_CHECK(plan.bundle_mapping_bytes == SAMPLE_BYTES);
 	uint8_t max_index[ROOT_BUNDLE_INDEX_MAX_BYTES];
 	memcpy(max_index, large, sizeof(max_index));
-	TEST_CHECK(root_bundle_index_verify(max_index, sizeof(max_index), ROOT_BUNDLE_MAX_BYTES,
+	TEST_CHECK(root_bundle_index_verify(max_index, sizeof(max_index), SAMPLE_BYTES,
 		USER_VADDR_MIN, USER_VADDR_MAX, &plan) == ROOT_BUNDLE_INDEX_OK);
-	TEST_CHECK(plan.bundle_bytes == ROOT_BUNDLE_MAX_BYTES && plan.segment_count == 8);
+	TEST_CHECK(plan.bundle_bytes == SAMPLE_BYTES && plan.segment_count == 8);
 	TEST_CHECK(expect_prefix("max index truncated", max_index, sizeof(max_index) - 1,
-		ROOT_BUNDLE_MAX_BYTES, USER_VADDR_MIN, USER_VADDR_MAX, ROOT_BUNDLE_INDEX_INPUT_INVALID));
-	put64(large + 24, sizeof(large));
-	TEST_CHECK(expect("bundle over budget by one", large, sizeof(large), USER_VADDR_MIN,
-		USER_VADDR_MAX, ROOT_BUNDLE_INDEX_INPUT_INVALID));
+		SAMPLE_BYTES, USER_VADDR_MIN, USER_VADDR_MAX, ROOT_BUNDLE_INDEX_INPUT_INVALID));
+	/* 索引自报比实际小一个字节：判据是"自报 == 实际"，不是"别超预算"。 */
+	put64(large + 24, sizeof(large) - 1);
+	TEST_CHECK(expect("declared size disagrees with actual", large, sizeof(large),
+		USER_VADDR_MIN, USER_VADDR_MAX, ROOT_BUNDLE_INDEX_INPUT_INVALID));
 	fixture(large, 4097);
 	TEST_CHECK(root_bundle_index_verify(large, 4097, 4097, USER_VADDR_MIN,
 		USER_VADDR_MAX, &plan) == ROOT_BUNDLE_INDEX_OK);

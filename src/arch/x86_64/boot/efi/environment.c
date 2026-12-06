@@ -705,8 +705,9 @@ int efi_boot_env_begin(efi_handle_t image_handle,
 	if(ret != 0) goto fail;
 #endif
 #if defined(VTD_DENY_ALL_ACTIVATION) && !defined(QEMU_INTEGRATION_TEST)
+	/* 不设字节上限：界来自 LoadFile2/SFS 报出的文件大小与随后分配的页数。 */
 	ret = efi_capture_root_bundle(&context, production_root_bundle_path,
-		ROOT_BUNDLE_MAX_BYTES, &runtime_payload, &runtime_payload_length,
+		(size_t)-1, &runtime_payload, &runtime_payload_length,
 		&runtime_payload_physical, &runtime_payload_page_count);
 	if(ret != 0) goto fail;
 #endif

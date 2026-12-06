@@ -9,8 +9,7 @@ from pathlib import Path
 import struct
 
 PAGE = 4096
-BUNDLE_LIMIT = 512 * 1024
-IMAGE_LIMIT = 128 * 1024
+
 # 窗口由 public ABI owner 读取，避免 packer 抄一份较宽的 canonical window。
 import re
 _ABI = (Path(__file__).resolve().parents[1] / "include/zero/abi.h").read_text()
@@ -52,7 +51,6 @@ def pack(image, *, stack_base, stack_bytes, bootstrap_address, bundle_address,
     ranges = [page_range(stack_base, stack_bytes),
               page_range(bootstrap_address, PAGE)]
     segments = []
-    mapped = 0
     entry_valid = False
     for i in range(count):
         ptype, protection, offset, address, _, filesz, memsz, alignment = struct.unpack_from(
@@ -63,9 +61,6 @@ def pack(image, *, stack_base, stack_bytes, bootstrap_address, bundle_address,
                     (alignment & (alignment - 1) or address % alignment != offset % alignment))):
             raise ValueError("ELF program segment has invalid type, protection or extent")
         interval = page_range(address, memsz)
-        mapped += interval[1] - interval[0]
-        if mapped > IMAGE_LIMIT:
-            raise ValueError("root image exceeds mapping budget")
         ranges.append(interval)
         entry_valid |= protection == 5 and address <= entry < address + filesz
         segments.append((address, memsz, protection, image[offset:offset + filesz]))
@@ -73,9 +68,8 @@ def pack(image, *, stack_base, stack_bytes, bootstrap_address, bundle_address,
         raise ValueError("ELF entry is not in file-backed RX bytes")
     index_bytes = 80 + 40 * len(segments)
     # 非root成员的布局由init的producer拥有；不增加Kernel索引字段或成员解释。
+    # 没有字节预算：bundle 大小由内容决定，kernel 侧只按窗口与源大小判。
     bundle_bytes = index_bytes + sum(len(s[3]) for s in segments) + len(opaque_tail)
-    if bundle_bytes > BUNDLE_LIMIT:
-        raise ValueError("bundle exceeds source budget")
     ranges.append(page_range(bundle_address, bundle_bytes))
     for i, (start, end) in enumerate(ranges):
         if any(start < other_end and other_start < end
@@ -114,8 +108,7 @@ def main():
         tail = b""
         if args.opaque_tail is not None:
             # 只读预算+1即可拒绝大文件，不先把整个不受限输入装进host内存。
-            with args.opaque_tail.open("rb") as stream:
-                tail = stream.read(BUNDLE_LIMIT + 1)
+            tail = args.opaque_tail.read_bytes()
         result = pack(args.elf.read_bytes(), stack_base=args.stack_base,
                       stack_bytes=args.stack_bytes,
                       bootstrap_address=args.bootstrap_address,

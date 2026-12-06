@@ -20,7 +20,6 @@ static bool provider_valid(const boot_payload_view_t *view,
 		const boot_resource_record_t *record) {
 	if(!view || !record || !view->physical_start
 			|| (view->physical_start & MEM_4KMASK) || !view->byte_length
-			|| view->byte_length > ROOT_BUNDLE_MAX_BYTES
 			|| view->page_count != (view->byte_length + MEM_4KMASK) / MEM_4K
 			|| record->released || record->kind != BOOT_RESOURCE_RUNTIME_PAYLOAD
 			|| record->reclaim_policy != BOOT_RESOURCE_NEVER_RECLAIM
@@ -101,7 +100,7 @@ int root_bundle_capture_boot_source(void) {
 int root_bundle_source_read(const memory_object_t *source, size_t actual_bytes,
 		size_t offset, uint8_t *destination, size_t length) {
 	if(!source || !destination || !actual_bytes
-			|| actual_bytes > ROOT_BUNDLE_MAX_BYTES || actual_bytes > source->size
+			|| actual_bytes > source->size
 			|| offset > actual_bytes || length > actual_bytes - offset
 			|| !source->committed
 			|| source->nr_pages != (actual_bytes + MEM_4KMASK) / MEM_4K)

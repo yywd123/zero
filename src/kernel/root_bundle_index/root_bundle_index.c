@@ -27,8 +27,7 @@ root_bundle_index_status_t root_bundle_index_verify(const uint8_t *index,
 			|| (user_max & (ROOT_BUNDLE_PAGE_BYTES - 1)))
 		return ROOT_BUNDLE_INDEX_INVALID_ARGUMENT;
 	if(index_readable_bytes < ROOT_BUNDLE_INDEX_HEADER_BYTES
-			|| actual_bytes < ROOT_BUNDLE_INDEX_HEADER_BYTES
-			|| actual_bytes > ROOT_BUNDLE_MAX_BYTES)
+			|| actual_bytes < ROOT_BUNDLE_INDEX_HEADER_BYTES)
 		return ROOT_BUNDLE_INDEX_INPUT_INVALID;
 	const uint8_t *bytes = index;
 	static const uint8_t magic[16] = ROOT_BUNDLE_INDEX_MAGIC;
@@ -93,9 +92,7 @@ root_bundle_index_status_t root_bundle_index_verify(const uint8_t *index,
 			return ROOT_BUNDLE_INDEX_INPUT_INVALID;
 		starts[i + 3] = segment->virtual_address;
 		if(!page_range(starts[i + 3], segment->memory_bytes, user_min, user_max,
-				&segment->mapping_bytes, &ends[i + 3])
-				|| segment->mapping_bytes > ROOT_BUNDLE_IMAGE_MAX_BYTES
-					- plan.image_mapping_bytes)
+				&segment->mapping_bytes, &ends[i + 3]))
 			return ROOT_BUNDLE_INDEX_INPUT_INVALID;
 		plan.image_mapping_bytes += segment->mapping_bytes;
 		if(segment->protection == ROOT_BUNDLE_PROTECTION_RX

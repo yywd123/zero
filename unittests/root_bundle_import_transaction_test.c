@@ -52,7 +52,10 @@ static bool transaction_fixture(unsigned fail_stage) {
  CHECK(syscall(SYS_arch_prctl, ARCH_GET_GS, &saved_gs) == 0);
  CHECK(syscall(SYS_arch_prctl, ARCH_SET_GS, &cpu) == 0);
  gs_installed = true;
- /* 暂停既有同步 host retire adapter，执行真实 production queue/reaper。 */
+ /* 只是"一个够大的样本"：bundle 没有字节预算了，这个数字不参与判据。 */
+#define SAMPLE_BYTES (512u * 1024u)
+
+/* 暂停既有同步 host retire adapter，执行真实 production queue/reaper。 */
  kobject_set_test_retire(NULL);
  retire_installed = true;
  CHECK(fail_stage != 1);
@@ -65,7 +68,7 @@ static bool transaction_fixture(unsigned fail_stage) {
 	saved_lm = lm->vmem_higher_half_mask;
 	saved_m = g_machine_conf.vmem_higher_half_mask;
 	/* 128 倒序非相邻 copy 页；provider 另放后面的连续 physical extent。 */
-	const size_t capacity = 4 * ROOT_BUNDLE_MAX_BYTES;
+	const size_t capacity = 4 * SAMPLE_BYTES;
 	backing = aligned_alloc(capacity, capacity);
 	metadata = calloc(capacity / MEM_4K, sizeof(*metadata));
 	CHECK(backing && metadata);
@@ -73,7 +76,7 @@ static bool transaction_fixture(unsigned fail_stage) {
 	lm->vmem_higher_half_mask = g_machine_conf.vmem_higher_half_mask = (uintptr_t)backing;
 	directmap_installed = true;
  CHECK(fail_stage != 2);
-	uint8_t *provider = backing + 3 * ROOT_BUNDLE_MAX_BYTES;
+	uint8_t *provider = backing + 3 * SAMPLE_BYTES;
 	const size_t bytes = 2 * MEM_4K + 7;
 	fixture(provider, bytes);
     /* 段消费者独立 creator：只替换页/metadata设施，执行真实 create/commit/read/seal/destroy。 */
@@ -110,7 +113,7 @@ static bool transaction_fixture(unsigned fail_stage) {
 	for(int failure = 0; failure < 1; ++failure) {
 		CHECK(memory_object_host_test_begin(failure, -1, false) == 0);
         allocator_installed = true;
-		CHECK(root_bundle_import_host_test_reset(3 * ROOT_BUNDLE_MAX_BYTES, bytes) == 0);
+		CHECK(root_bundle_import_host_test_reset(3 * SAMPLE_BYTES, bytes) == 0);
 		CHECK(root_bundle_import_host_test_run() == -ENOMEM);
 		CHECK(root_bundle_import_host_test_source() == NULL);
 		memory_object_t *retired = memory_object_host_test_last_object();
@@ -130,7 +133,7 @@ static bool transaction_fixture(unsigned fail_stage) {
 	for(int failure = 0; failure < 3; ++failure) {
 		CHECK(memory_object_host_test_begin(-1, failure, false) == 0);
         allocator_installed = true;
-		CHECK(root_bundle_import_host_test_reset(3 * ROOT_BUNDLE_MAX_BYTES, bytes) == 0);
+		CHECK(root_bundle_import_host_test_reset(3 * SAMPLE_BYTES, bytes) == 0);
 		CHECK(root_bundle_import_host_test_run() == -ENOMEM);
 		CHECK(root_bundle_import_host_test_source() == NULL);
 		memory_object_t *retired = memory_object_host_test_last_object();
@@ -152,7 +155,7 @@ static bool transaction_fixture(unsigned fail_stage) {
 		if(failure) provider[0] ^= 1;
 		CHECK(memory_object_host_test_begin(-1, -1, failure == 0) == 0);
         allocator_installed = true;
-		CHECK(root_bundle_import_host_test_reset(3 * ROOT_BUNDLE_MAX_BYTES, bytes) == 0);
+		CHECK(root_bundle_import_host_test_reset(3 * SAMPLE_BYTES, bytes) == 0);
 		CHECK(root_bundle_import_host_test_run() == (failure ? -EINVAL : -EIO));
         CHECK(memory_object_host_test_stats().pages_live == 3);
         CHECK(memory_object_host_test_stats().metadata_live == 1);
@@ -173,12 +176,12 @@ static bool transaction_fixture(unsigned fail_stage) {
 		CHECK(s.invalid_page_frees == 0 && s.metadata_live == 0 && s.pages_live == 0);
 		CHECK(s.released_refs == 0 && s.released_closing);
 	}
-	const size_t sizes[] = {bytes, ROOT_BUNDLE_MAX_BYTES};
+	const size_t sizes[] = {bytes, SAMPLE_BYTES};
 	for(size_t n = 0; n < TEST_ARRAY_SIZE(sizes); ++n) {
 		fixture(provider, sizes[n]);
 		CHECK(memory_object_host_test_begin(-1, -1, false) == 0);
         allocator_installed = true;
-		CHECK(root_bundle_import_host_test_reset(3 * ROOT_BUNDLE_MAX_BYTES, sizes[n]) == 0);
+		CHECK(root_bundle_import_host_test_reset(3 * SAMPLE_BYTES, sizes[n]) == 0);
 		CHECK(root_bundle_import_host_test_run() == 0);
         CHECK(fail_stage != 3);
 		memory_object_t *source = root_bundle_import_host_test_source();

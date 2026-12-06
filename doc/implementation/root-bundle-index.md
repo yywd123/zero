@@ -64,13 +64,20 @@ Schema发生破坏性变化时同步替换所有生产者/消费者与缓存，�
 
 ## 预算与完整拒绝规则
 
-首切片已确认预算：bundle最多512 KiB；段数1..8；索引最多400 bytes；
-段映射页向上取整后的总和最多128 KiB；stack为1..32个4 KiB页；bootstrap为1个4 KiB页。
-Bundle上限限制opaque数据的读取与映射，不限制root内部member数量。更大bundle需求必须显式调预算，不猜测扩容。
+预算只剩结构性约束：段数1..8；索引最多400 bytes；stack为1..32个4 KiB页；bootstrap为1个4 KiB页。
 
-当前已存在artifact的支持性观察：GCC Debug generic root ELF为76384 bytes，唯一RX段文件/内存长度均为`0xefb8`；
-这是已有output产物，不冒充本轮重建或全部variant预算验证。128 KiB继承当前root上限；512 KiB是root
-bundle策略值，不再是单个memory object的硬上限（memory object已改为extent+metadata chunk）。
+**bundle 与 root 映像没有字节上限**（2026-12-06 删除 `ROOT_BUNDLE_MAX_BYTES` /
+`ROOT_BUNDLE_IMAGE_MAX_BYTES`）。原先那两个数（512 KiB、128 KiB）没有任何机制撑着：它们既不
+保护 RAM（段对象在 create 时就按页记入配额，超了就是 `-EDQUOT`/`-ENOMEM`），也不保护地址空间
+（每个区间都要过用户窗口检查），更不保护信任（能改 bundle 的人就是启动权持有者）。实际留下的界
+全部是从物理事实推出来的：
+
+- bundle 字节数必须与索引自报的 `bundle_bytes` 相等，且等于来源对象的 `size` 与页数；
+- 每个区间（stack / bootstrap / bundle / 各段）页对齐、无溢出、在用户窗口内、互不重叠；
+- EFI 取字节时不再传上限：界是 LoadFile2/SFS 报出的文件大小，以及随后按该大小分配页是否成功。
+
+代价是启动期能读多大的 bundle 取决于机器内存与那块盘，而不是内核里的常数——这正是想要的形状：
+模块的体量由"能不能装进物理内存"和"读它要多久"决定，由 IO 记账去观察，不该由常数先砍一刀。
 
 Kernel先在局部plan验证全部内容，再分配root执行映像：
 
@@ -125,7 +132,8 @@ Provider页沿用现有boot-lifetime `NEVER_RECLAIM`保留并归boot ledger；�
 root映射建立后由mapping持有reference并承担既有mapping charge，bootstrap owner释放creator reference。
 可回滚失败先解除已建立mapping，再释放所有creator reference；用buddy页、object引用与mapping charge各自基线验证。
 不可回滚catalog绑定后的terminal分支单列保留费用，不声称资源回到基线。R5不新建通用provider回收协议或修复全系统backing账。
-512 KiB上限时provider与copy共1 MiB，root映像及stack各最多128 KiB，bootstrap4 KiB：数据页上限1314816 bytes；
+数据页部分：provider 与未映射 copy 各占 bundle 大小（最多 2×bundle），root 映像为各段映射页之和，
+stack ≤32 页，bootstrap 1 页；
 不含页表、object metadata、线程Kernel stack等费用，这些仍须使用既有account/allocator并处理ENOMEM。资源账不能把该数据页估算当完整预算。
 
 ## 初始上下文与authority：不增加可编程plan
@@ -162,9 +170,9 @@ Root必须取得bundle用户地址与精确长度。现有128-byte production bo
 ## 反例与实现门禁
 
 R5b的最小host反例必须覆盖：header截断、未知magic、段数0/9、长度失配、reserved非零、加法/roundup溢出、source越界、
-纯BSS entry、entry落padding、RWX、段页重叠、stack/bootstrap/bundle view冲突、128 KiB累计边界、512 KiB边界、
+纯BSS entry、entry落padding、RWX、段页重叠、stack/bootstrap/bundle view冲突、来源大小与索引自报不一致、
 零source tuple、完整physical页范围越界和source发布前失败不留半状态。
-实际source构造必须覆盖512 KiB成功及超一字节拒绝；commit、seal、发布、段copy与map各失败窗口分别检查reference、buddy页和charge。
+实际source构造必须覆盖多 MiB bundle（没有字节上限，只有"自报 == 实际"与窗口）；commit、seal、发布、段copy与map各失败窗口分别检查reference、buddy页和charge。
 真实target须证明finalize/CPU初始化后的首次commit/seal时序，以及source隔离条件不成立时拒绝启动；host CPU空值豁免不能作证。
 
 Host packer负责实际binfmt符合性；Kernel host seam必须调用production索引验证逻辑，不另写平行判据。
@@ -188,7 +196,7 @@ ledger、seal、source lifetime与DMA隔离证明。kernel侧`elf_image`/embedde
 
 `unittests/root_bundle_index_test.c`直接调用同一个production函数；`unittests/main.c`注册独立测试组。
 本切片的host证据覆盖wire拒绝、完整页窗口及相交、entry、预算边界和失败不发布plan；另用真正160/400字节
-前缀验证独立的实际bundle长度、索引截断与source EOF边界，不要求复制整个512 KiB为连续buffer。
+前缀验证独立的实际bundle长度、索引截断与source EOF边界，不要求复制整个 bundle 为连续 buffer。
 索引固定在offset 0，400字节不跨4 KiB页；已seal source第一页即可提供该前缀，后续页无需连续。
 此前纯索引切片尚无importer；当前生产接线见下节。不新增页集合API或分页copy框架。
 `memory_object_commit()`逐页分配order-0 backing，现有`memory_object_range_acquire()`是页对齐operation guard，
