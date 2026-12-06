@@ -65,6 +65,13 @@ DEFINE = re.compile(
     r"^#define[ \t]+([A-Za-z_][A-Za-z0-9_]*)[ \t]+UINT64_C[ \t]*\([ \t]*(0[xX][0-9a-fA-F]+)[ \t]*\)",
     re.MULTILINE,
 )
+# 接口纪元也要生成：nasm fixture 手写 version 字面量就注定在换代时静默失效
+# （实测 ring3_smoke 停在 version=1，而 construction 已到 4 → PROCESS_CREATE -EABIEPOCH）。
+EPOCH = re.compile(
+    r"^#define[ \t]+(ZERO_EXPERIMENTAL_[A-Z0-9_]*EPOCH)[ \t]+"
+    r"(?:UINT16_C[ \t]*\([ \t]*([0-9]+)[ \t]*\)|([0-9]+)U?)",
+    re.MULTILINE,
+)
 ERROR_ENUM = re.compile(r"enum\s+syscall_error_number\s*\{(.*?)\}", re.DOTALL)
 ERROR_MEMBER = re.compile(
     r"^[ \t]*(SYSCALL_E[A-Z0-9_]*)[ \t]*=[ \t]*(0[xX][0-9a-fA-F]+|[0-9]+)[ \t]*,",
@@ -116,6 +123,20 @@ def collect_errors() -> list[tuple[str, int, str]]:
             sorted(entries.items(), key=lambda item: (item[1][0], item[0]))]
 
 
+def collect_epochs() -> list[tuple[str, int, str]]:
+    """接口纪元：(宏名, 数值, 来源文件)，按名字排序。"""
+
+    entries: dict[str, tuple[int, str]] = {}
+    for path in sorted(glob.glob(SOURCE_GLOB)):
+        with open(path, "r", encoding="utf-8") as handle:
+            text = handle.read()
+        for name, wrapped, plain in EPOCH.findall(text):
+            value = int(wrapped or plain)
+            _unique(entries, name, value, os.path.basename(path))
+    return [(name, value, source) for name, (value, source) in
+            sorted(entries.items())]
+
+
 def _render_section(title: str, entries: list[tuple[str, int, str]],
                     lines: list[str]) -> None:
     lines.append(f"; --- {title} ---")
@@ -130,12 +151,15 @@ def _render_section(title: str, entries: list[tuple[str, int, str]],
 
 
 def render(numbers: list[tuple[str, int, str]],
-           errors: list[tuple[str, int, str]]) -> str:
+           errors: list[tuple[str, int, str]],
+           epochs: list[tuple[str, int, str]]) -> str:
     lines = [HEADER, "%ifndef ZERO_SYSCALL_NUMBERS_INC",
              "%define ZERO_SYSCALL_NUMBERS_INC", ""]
     _render_section("系统调用编号", numbers, lines)
     _render_section("错误码（负数形式在调用点书写：cmp rax, -SYSCALL_EXXX）",
                     errors, lines)
+    _render_section("接口纪元（descriptor.version 必须用这里，不要写字面量）",
+                    epochs, lines)
     lines += ["%endif ; ZERO_SYSCALL_NUMBERS_INC", ""]
     return "\n".join(lines)
 
@@ -149,21 +173,23 @@ def main() -> int:
 
     numbers = collect_numbers()
     errors = collect_errors()
-    if not numbers or not errors:
+    epochs = collect_epochs()
+    if not numbers or not errors or not epochs:
         print("错误: 编号或错误码提取为空", file=sys.stderr)
         return 1
 
     if arguments.check or not arguments.output:
         print(f"提取到 {len(numbers)} 个系统调用编号"
               f"（{len({source for _, _, source in numbers})} 个头文件）"
-              f"和 {len(errors)} 个错误码")
+              f"、{len(errors)} 个错误码和 {len(epochs)} 个接口纪元")
         return 0
 
-    content = render(numbers, errors)
+    content = render(numbers, errors, epochs)
     os.makedirs(os.path.dirname(os.path.abspath(arguments.output)), exist_ok=True)
     with open(arguments.output, "w", encoding="utf-8") as handle:
         handle.write(content)
-    print(f"  GEN {arguments.output} ({len(numbers)} 个编号, {len(errors)} 个错误码)")
+    print(f"  GEN {arguments.output} ({len(numbers)} 个编号, {len(errors)} 个错误码,"
+          f" {len(epochs)} 个纪元)")
     return 0
 
 

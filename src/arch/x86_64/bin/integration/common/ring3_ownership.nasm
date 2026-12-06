@@ -56,7 +56,7 @@ start:
 	; 创建 inert process，并验证跨 process map/derive/move 和 inspect。
 	sub rsp, 64
 	mov dword [rsp + 0], 64
-	mov word [rsp + 4], 1
+	mov word [rsp + 4], ZERO_EXPERIMENTAL_CONSTRUCTION_ABI_EPOCH
 	mov word [rsp + 6], 0
 	mov qword [rsp + 8], 0
 	mov rax, 0x100000001

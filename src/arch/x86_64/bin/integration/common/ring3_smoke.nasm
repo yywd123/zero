@@ -43,7 +43,7 @@ start:
 	mov r15, 30
 	sub rsp, 64
 	mov dword [rsp + 0], 64
-	mov word [rsp + 4], 1
+	mov word [rsp + 4], ZERO_EXPERIMENTAL_CONSTRUCTION_ABI_EPOCH
 	mov word [rsp + 6], 0
 	mov qword [rsp + 8], 0
 	mov [rsp + 16], r9
@@ -146,7 +146,7 @@ start:
 	mov r15, 33
 	sub rsp, 96
 	mov dword [rsp + 0], 96
-	mov word [rsp + 4], 1
+	mov word [rsp + 4], ZERO_EXPERIMENTAL_CONSTRUCTION_ABI_EPOCH
 	mov word [rsp + 6], 0
 	mov qword [rsp + 8], 0
 	mov [rsp + 16], r13
