@@ -15,7 +15,7 @@ extern const integration_test_suite_t integration_test_address_space_suite;
 extern const integration_test_suite_t integration_test_capability_suite;
 extern const integration_test_suite_t integration_test_scheduler_suite;
 extern const integration_test_suite_t integration_test_registry_suite;
-extern const integration_test_suite_t integration_test_device_suite;
+extern const integration_test_suite_t integration_test_lifetime_suite;
 extern const integration_test_suite_t integration_test_waitset_suite;
 extern const integration_test_suite_t integration_test_call_completion_suite;
 extern const integration_test_suite_t integration_test_root_bootstrap_suite;
@@ -32,7 +32,7 @@ __maybe_unused static const integration_test_suite_t *const active_suites[] = {
 	&integration_test_capability_suite,
 	&integration_test_scheduler_suite,
 	&integration_test_registry_suite,
-	&integration_test_device_suite,
+	&integration_test_lifetime_suite,
 };
 
 __maybe_unused static const char *const active_order[] = {
@@ -44,7 +44,6 @@ __maybe_unused static const char *const active_order[] = {
 	"futex_fifo_count",
 	"futex_unmap_remap", "futex_as_isolation", "futex_death_cleanup",
 	"endpoint_blocking", "endpoint_owner_exit",
-	"active_epoch1_com2_irq_revoke", "active_epoch1_owner_death",
 	"lifetime_debt_finalizer", "fault_dead_reclaim", "sealed_fault_reclaim",
 	"nx_fault_reclaim", "self_unmap_reclaim", "self_stack_reclaim",
 	"ud_fault_reclaim", "gp_fault_reclaim",
@@ -86,13 +85,6 @@ static const integration_test_suite_t *const endpoint_suites[] = {
 static const char *const endpoint_order[] = {
 	"endpoint_blocking", "endpoint_owner_exit",
 };
-static const integration_test_suite_t *const active_device_suites[] = {
-	&integration_test_device_suite,
-};
-static const char *const active_device_order[] = {
-	"active_epoch1_com2_irq_revoke", "active_epoch1_owner_death",
-};
-
 #define PROFILE(name_value, suites_value, order_value, final_pass_value) \
 	{ \
 		.name = name_value, \
@@ -105,8 +97,6 @@ static const char *const active_device_order[] = {
 
 static const integration_test_profile_t active_profile =
 	PROFILE("active", active_suites, active_order, active_profile_pass);
-static const integration_test_profile_t active_device_profile =
-	PROFILE("active-device-only", active_device_suites, active_device_order, NULL);
 static const integration_test_profile_t endpoint_profile =
 	PROFILE("endpoint-only", endpoint_suites, endpoint_order, NULL);
 static const integration_test_profile_t wait_operation_profile =
@@ -139,8 +129,6 @@ const integration_test_profile_t *integration_test_catalog_selected_profile(void
 			return &root_bootstrap_profile;
 		case INTEGRATION_TEST_PROFILE_ACTIVE:
 			return &active_profile;
-		case INTEGRATION_TEST_PROFILE_ACTIVE_DEVICE:
-			return &active_device_profile;
 		case INTEGRATION_TEST_PROFILE_ENDPOINT:
 			return &endpoint_profile;
 		case INTEGRATION_TEST_PROFILE_WAIT_OPERATION:

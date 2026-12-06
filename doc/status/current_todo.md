@@ -76,13 +76,21 @@
   （`capture.py:75`、`config.py:462`、`release.py:852/856/927`、
   `production_runner.py:441/822/829/1148-1187`）。
 
-- **G4 前置（复审 2026-11-28 新增，全部为阻塞项）**：
+- **G4 前置（复审 2026-11-28 新增；2026-12-06 状态更新见每条）**：
   1. ones 用 grant 在 root 内跑通 COM2（PIO+IRQ）与 owner-death 回收并归档 run id——这是删除
      device-acceptance lane 的能力净损失的补偿，必须先于"删 claim"存在；
-  2. `src/integration/tests/device.c`（794 行）仍消费 claim 内部 API 并注册为
-     `integration_test_device_suite`（`src/integration/catalog.c:35,89`，`debug.qemu-active-device`），
-     `tools/g4_inventory.py` 不扫 `zero/src` 所以看不见它——删 claim 实现前必须先删这条 suite；
-  3. `resource_grant` 的 MMIO 派生/映射不检查 `PHYSICAL_RESOURCE_PROTECTED_KERNEL`：
+  2. ~~`device.c` 的 suite 挡住删 claim~~ **已处理（2026-12-06）**：两条 claim/publication 用例随
+     lane 退役（case 表清空并移出 `active_order`），`lifetime_debt_finalizer` 搬到新 `lifetime` suite，
+     `active-device-only` profile 从 catalog/manifest/scaffold 三处清单删除。
+     **但文件本身必须保留**：把 `device.c` 整份删掉会让 integration kernel 在 AP 唤醒时
+     #PF（`intr_handler` 里 handler 跳到非可执行页，rip 随镜像漂移 0x8f7d6/0x8f176），
+     保留文件（空 case 表）则 16 iterations × 51 cases 全绿。根因未定，**登记为
+     `DEV-009`（见下），删文件前必须先查清这条布局依赖**。
+  3. ~~`resource_grant` 的 MMIO 派生不检查 protected 区间~~ **已落地（2026-11-28 `10be1bd`，
+     2026-12-06 `6a8a3ab` 修正判据）**：派生时拒绝与 RAM/BUDDY/KERNEL/FIRMWARE 重叠；
+     刻意不查 DIRECT_MAP_ALIAS（那条区间覆盖 PCI MMIO hole，会挡住所有设备 BAR，
+     实测把 fb-panel 拦住一周）。红证人 `mmio_protected_range_test` + `mmio_direct_map_alias_test`。
+     以下为当时的原始描述，保留作背景：
      `src/arch/x86_64/drv/bus/pci.c` 把 ECAM 登记为 Kernel 独占，但 root 仍可
      `CREATE(MMIO, ECAM)+MAP` 造成第二个可写持有者（契约 `resource-grant-contract.md` 声称已拒绝，
      实际未实现）。必须先补 `-EPERM` 检查与 host 用例，再考虑任何"用户态自己映射 ECAM"的方案。
@@ -129,6 +137,10 @@
 - `DEV-003`：process lifetime scope 未激活；动之前先审契约。
 - `DEV-005/006/007/008`：kernel-log-read、Scaffold 生命周期、root/transport 迁移、
   guest catalog；见 `doc/engineering/` 与 `doc/roadmap/boot-environment.md`。
+- `DEV-009`：integration kernel 的启动依赖 `src/integration/tests/device.c` 的存在。
+  删掉该文件后，`debug qemu-integration` 在 AP 唤醒时 #PF（`intr_handler` 调 handler
+  跳到非可执行页，rip 随镜像变化：0x8f7d6 / 0x8f176），保留文件（case 表留空）则
+  16×51 全绿。根因未定；先查"handler 表/中断注册是否依赖该 TU 的布局"，再谈删文件。
 - `DSN-002` 可控执行环境、`DSN-003` 慢/坏设备 IO 边界：暂停，细节见 archive。
 - ones `ONS-007-A1`：真实 ACPI 输入已由 `FWMW` window 交付；userspace table directory、
   private copy 和动态表身份仍未完成；

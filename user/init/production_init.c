@@ -8,7 +8,6 @@
 #include <zero/experimental/wait_syscall.h>
 #include <service/experimental/spawn.h>
 #include <service/experimental/spawn_runtime.h>
-#include <service/experimental/device_claim_spawn.h>
 #include <service/experimental/serial.h>
 #include <zero/experimental/native_image.h>
 #include <service/experimental/supervisor_runtime.h>

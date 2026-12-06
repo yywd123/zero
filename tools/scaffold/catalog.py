@@ -84,7 +84,7 @@ def discover(root: Path, profile: str) -> TestCatalog:
 
 def discover_all(root: Path) -> dict[str, dict[str, object]]:
     profiles = (
-        "active", "active-device-only", "endpoint-only", "wait-operation-only",
+        "active", "endpoint-only", "wait-operation-only",
         "phase6-waitset", "phase6-call-completion", "root-bootstrap-only",
     )
     return {

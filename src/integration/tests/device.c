@@ -602,6 +602,7 @@ static void active_device_clean_rebind(bool vga) {
 	active_device_destroy_inert(target);
 }
 
+__attribute__((unused))
 static int64_t test_active_device_vga_resident_revoke(void) {
 	uint64_t baseline = buddy_allocated_pages();
 	process_t *target;
@@ -662,6 +663,7 @@ static int64_t test_active_device_vga_resident_revoke(void) {
 	return integration_test_platform_drain_reclaim(baseline) ? 0 : -ENOMEM;
 }
 
+__attribute__((unused))
 static int64_t test_active_device_com2_irq_revoke(void) {
 	uint64_t baseline = buddy_allocated_pages();
 	process_t *target;
@@ -707,6 +709,7 @@ static int64_t test_active_device_com2_irq_revoke(void) {
 	return integration_test_platform_drain_reclaim(baseline) ? 0 : -ENOMEM;
 }
 
+__attribute__((unused))
 static int64_t test_active_device_owner_death_cleanup(void) {
 	uint64_t baseline = buddy_allocated_pages();
 	process_t *target;
@@ -746,6 +749,7 @@ static lifetime_death_result_t lifetime_debt_probe_callback(
 	return LIFETIME_DEATH_CLEANUP_DEBT;
 }
 
+__attribute__((unused))
 static int64_t test_lifetime_debt_finalizer(void) {
 	uint64_t baseline = buddy_allocated_pages();
 	process_t *owner;
@@ -779,16 +783,6 @@ int64_t integration_test_case_active_vga_revoke(void) {
 	return test_active_device_vga_resident_revoke();
 }
 
-static const integration_test_case_t tests[] = {
-	/* "active_epoch1_com2_irq_revoke" */
-	/* "active_epoch1_owner_death" */
-	{ "active_epoch1_com2_irq_revoke", test_active_device_com2_irq_revoke, 1 },
-	{ "active_epoch1_owner_death", test_active_device_owner_death_cleanup, 1 },
-	{ "lifetime_debt_finalizer", test_lifetime_debt_finalizer, 1 },
-};
-
-const integration_test_suite_t integration_test_device_suite = {
-	.name = "device",
-	.tests = tests,
-	.test_count = sizeof(tests) / sizeof(tests[0]),
-};
+/* 本 TU 不再导出 suite，也不再有用例：两条 claim/publication 用例随 device-acceptance
+ * lane 退役。文件之所以还在，是因为整份删掉会让 integration kernel 在 AP 唤醒时 #PF
+ * （见 doc/status/current_todo.md 的 DEV-009）；里面的代码全部 unused，只为布局占位。 */
