@@ -456,8 +456,9 @@ static int efi_capture_fixed_file(efi_boot_context_t *context,
 		const char16_t *path, size_t maximum_bytes,
 		const void **out_bytes, size_t *out_length, uintptr_t *out_physical,
 		uint64_t *out_page_count) {
+	/* maximum_bytes 只是上限；production bundle 传"无上限"，界是文件自己的大小。 */
 	if(!context || !context->loaded_image || !path || maximum_bytes == 0
-			|| maximum_bytes > SIZE_MAX - MEM_4K || !out_bytes || !out_length
+			|| !out_bytes || !out_length
 			|| !out_physical || !out_page_count)
 		return -EINVAL;
 	guid_t filesystem_guid = EFI_SIMPLE_FILE_SYSTEM_PROTOCOL_GUID;
