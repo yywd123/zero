@@ -67,6 +67,9 @@ typedef struct memory_object {
 	memory_object_seal_chunk_t *seal_chunks;
 	bool committed;                /* 是否已分配物理页 */
 	bool committing;               /* 某个调用者正在锁外准备全部物理页 */
+	/* 物理页配额记在谁头上；NULL = 由首次映射按页记（内核自建对象）。 */
+	quota_account_t *charged_account;
+	size_t charged_pages;
 	size_t active_operations;      /* 已在线性化到 destroy 之前的公开操作 */
 	ranked_spinlock_t lock;        /* 保护 commit、seal 和 mapping 状态 */
 	list_node_t mappings;          /* memory_mapping_t::object_node 链表 */
@@ -80,6 +83,13 @@ struct memory_slice;
  * 返回: 0 成功,-EINVAL 参数无效,-ENOMEM 内存不足
  */
 int memory_object_create(size_t size, memory_object_t **out_object);
+/*
+ * 把 object 的物理页记到 account 上（立即 charge，失败返回 charge 的错误码）。
+ * 给"创建时就已知拥有者"的路径用（用户记忆对象）；此后映射不再为该 object charge，
+ * release 时自动 debit。未调用过的对象保持旧形状：由第一次映射按页 charge。
+ */
+int memory_object_charge_account(memory_object_t *object,
+		quota_account_t *account);
 /*
  * 为 object 的每个页分配 buddy 物理 frame 并清零
  * 已 commit 的 object 不可重复 commit

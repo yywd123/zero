@@ -35,18 +35,16 @@ src/kernel/resource/quota_domain.c:106-136
 AI/编译/浏览器/数据库都会在运行中增长。如果只能启动时声明，用户只能给一个远大于
 实际需要的配额，或者在 `-EDQUOT` 后重启/迁移；两者都不可接受。
 
-同时，`QUOTA_COMMITTED_PAGES` 现在是在 mapping 时 charge、unmap 时 debit：
+`QUOTA_COMMITTED_PAGES` 曾经在 mapping 时 charge、unmap 时 debit，于是
+commit 但未 map 的页完全绕过配额（可以一直 create 到整机物理内存耗尽），
+同一对象 map 两次还会重复计费。
 
-```text
-src/mm/memory/memory_object.c:494
-    quota_account_charge(process->quota_account, QUOTA_COMMITTED_PAGES, page_count)
-
-src/mm/memory/memory_object.c:781
-    quota_account_debit(..., QUOTA_COMMITTED_PAGES, nr_pages)
-```
-
-这会让 commit 但未 map 的页绕过配额，同一对象 map 两次会重复计费，共享对象跨进程各算各的。
-如果配额要作为“实际占用”的限制，charge 点必须移到 commit，而不是 mapping。
+**2026-12-06 已落地**：用户记忆对象在 `memory_object_commit` 之前按 `nr_pages`
+一次性 charge，对象 release 时按 `charged_pages` 精确 debit；mapping 只做权限、
+地址空间和 seal 校验。内核自建对象（root bundle 导入等）创建时没有拥有者，
+仍由首次 mapping 记一次 —— 判据是 `object->charged_account == NULL`。
+红证人：`create_quota`（integration/memory.c）—— 关掉 create 时 charge，
+3 页对象在 2 页配额下返回 0 而不是 -EDQUOT。
 
 ## 提议模型
 

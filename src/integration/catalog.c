@@ -51,6 +51,7 @@ __maybe_unused static const char *const active_order[] = {
 	"multithread", "remote_stop", "thread_reap_resident", "remote_tlb",
 	"cooperative_tlb", "capability_probe", "mapped_cap_exit",
 	"remote_map_gate", "protect_rollback", "memory_op_gate",
+	"create_quota",
 	"inert_terminate", "inert_cap_close", "start_revalidate",
 	"cap_install_fail", "thread_create_unwind", "dead_inspect",
 	"as_last_release", "sched_commit_exit", "wait_early_wake",

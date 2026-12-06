@@ -2,6 +2,7 @@
 #include <integration/platform.h>
 
 #include <kernel/process.h>
+#include <kernel/quota_domain.h>
 #include <kernel/sched.h>
 #include <kernel/log.h>
 #include <mm/buddy.h>
@@ -268,6 +269,82 @@ static int64_t test_mapped_cap_exit(void) {
 	return 0;
 }
 
+/*
+ * MEMORY_CREATE 的配额在 commit 之前记：超额的创建必须在分配物理页之前失败，
+ * 而不是"先占内存、映射时才 EDQUOT"（那会让配额挡不住囤内存）。
+ */
+static int64_t test_create_quota(void) {
+	uint64_t baseline = buddy_allocated_pages();
+	quota_domain_t *root = NULL;
+	quota_domain_t *domain = NULL;
+	uint64_t quotas[QUOTA_CATEGORY_COUNT];
+	for(size_t category = 0; category < QUOTA_CATEGORY_COUNT; category++)
+		quotas[category] = 1024 * 1024;
+	quotas[QUOTA_CHILD_DOMAINS] = 1;
+	quotas[QUOTA_PROCESSES] = 2;
+	quotas[QUOTA_THREADS] = 2;
+	quotas[QUOTA_CAP_ENTRIES] = 8;
+	quotas[QUOTA_COMMITTED_PAGES] = 2;
+	if(quota_domain_create_root(&root) != 0)
+		panic("test: create-quota root domain");
+	if(quota_domain_create_child(root, quotas, 0x51554f54, &domain) != 0)
+		panic("test: create-quota child domain");
+	process_t *process = NULL;
+	if(process_create_in_domain(domain, 0, &process) != 0)
+		panic("test: create-quota process");
+
+	cap_handle_t handle = CAP_HANDLE_INVALID;
+	uint64_t rights = CAP_RIGHT_MEMORY_MAP | CAP_RIGHT_CLOSE;
+	/* 记账点要卡在 create 之前：domain/process 自己的页不参与这条断言。 */
+	uint64_t before_create = buddy_allocated_pages();
+	int64_t ret = memory_capability_create(process, 3 * MEM_4K, rights, 0,
+		&handle);
+	if(ret != -EDQUOT)
+		panic("test: over-quota create rc=%ld (want -EDQUOT)", (long)ret);
+	if(buddy_allocated_pages() != before_create)
+		panic("test: over-quota create consumed physical pages");
+
+	uint64_t usage = 0;
+	if(quota_account_read(process->quota_account, QUOTA_COMMITTED_PAGES,
+			&usage, NULL) != 0 || usage != 0)
+		panic("test: rejected create charged usage=%lu", (unsigned long)usage);
+
+	/* 配额之内：创建成功，且记账发生在 create 而不是 map。 */
+	if(memory_capability_create(process, 2 * MEM_4K, rights, 0, &handle) != 0)
+		panic("test: within-quota create failed");
+	if(quota_account_read(process->quota_account, QUOTA_COMMITTED_PAGES,
+			&usage, NULL) != 0 || usage != 2)
+		panic("test: create did not charge usage=%lu", (unsigned long)usage);
+	if(memory_capability_map(process, handle, INTEGRATION_TEST_REMAP_PROBE_VADDR,
+			MEMORY_PROT_READ | MEMORY_PROT_WRITE) != 0)
+		panic("test: within-quota map failed");
+	if(quota_account_read(process->quota_account, QUOTA_COMMITTED_PAGES,
+			&usage, NULL) != 0 || usage != 2)
+		panic("test: map double-charged usage=%lu", (unsigned long)usage);
+
+	/* 收尾：关 cap → 对象 release → debit 回到 0。 */
+	if(memory_capability_unmap(process, handle) != 0)
+		panic("test: create-quota unmap failed");
+	if(capability_close(&process->capabilities, handle) != 0)
+		panic("test: create-quota close failed");
+	kobject_reap(CAP_TABLE_DEFAULT_QUOTA);
+	if(quota_account_read(process->quota_account, QUOTA_COMMITTED_PAGES,
+			&usage, NULL) != 0 || usage != 0)
+		panic("test: release did not debit usage=%lu", (unsigned long)usage);
+
+	if(!process_begin_exit(process, 0))
+		panic("test: create-quota begin exit");
+	process_retire(process);
+	(void)process_finalize_if_quiescent(process);
+	process_reap(CAP_TABLE_DEFAULT_QUOTA);
+	kobject_put(&process->object);
+	kobject_put(&domain->object);
+	kobject_put(&root->object);
+	if(!integration_test_platform_drain_reclaim(baseline)) return -ENOMEM;
+	printk("test: create-quota over-quota rejected, create charged, map not double-charged PASS\n");
+	return 0;
+}
+
 static const integration_test_case_t tests[] = {
 	{ "copyout_reclaim", test_copyout_reclaim, 1 },
 	{ "sealed_fault_reclaim", test_sealed_fault_reclaim, 1 },
@@ -275,6 +352,7 @@ static const integration_test_case_t tests[] = {
 	{ "self_unmap_reclaim", test_self_unmap_reclaim, 1 },
 	{ "self_stack_reclaim", test_self_stack_reclaim, 1 },
 	{ "mapped_cap_exit", test_mapped_cap_exit, 1 },
+	{ "create_quota", test_create_quota, 1 },
 };
 
 const integration_test_suite_t integration_test_memory_suite = {

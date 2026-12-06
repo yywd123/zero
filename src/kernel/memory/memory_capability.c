@@ -46,6 +46,12 @@ int memory_capability_create(process_t *process, size_t size,
 	memory_object_t *object;
 	ret = memory_object_create(size, &object);
 	if(ret != 0) return ret;
+	/* 配额在 commit 之前记：不够就在分配物理页之前失败，不会先吃内存再回滚。 */
+	ret = memory_object_charge_account(object, process->quota_account);
+	if(ret != 0) {
+		memory_object_destroy(object);
+		return ret;
+	}
 	ret = memory_object_commit(object);
 	if(ret == 0) ret = capability_install(&process->capabilities,
 		&object->object, rights, flags, out_handle);

@@ -425,6 +425,13 @@ static void memory_object_release(kobject_t *base) {
 		panic("memory_object: releasing an object while commit is active");
 	if(object->active_operations)
 		panic("memory_object: releasing an object with active operations");
+	if(object->charged_account) {
+		if(quota_account_debit(object->charged_account,
+				QUOTA_COMMITTED_PAGES, object->charged_pages) != 0)
+			panic("memory_object: committed page charge underflow");
+		quota_account_release(object->charged_account);
+		object->charged_account = NULL;
+	}
 	if(object->committed) {
 		memory_object_free_extents(object);
 		memory_object_free_seals(object);
@@ -605,6 +612,22 @@ int memory_object_commit(memory_object_t *object) {
 	return 0;
 }
 
+int memory_object_charge_account(memory_object_t *object,
+		quota_account_t *account) {
+	if(!object || !account) return -EINVAL;
+	if(object->charged_account) return -EBUSY;
+	size_t pages = object->nr_pages;
+	int ret = quota_account_charge(account, QUOTA_COMMITTED_PAGES, pages);
+	if(ret != 0) return ret;
+	if(!quota_account_try_get(account)) {
+		(void)quota_account_debit(account, QUOTA_COMMITTED_PAGES, pages);
+		return -EINVAL;
+	}
+	object->charged_account = account;
+	object->charged_pages = pages;
+	return 0;
+}
+
 int memory_object_range_acquire(memory_object_t *object, size_t offset,
 		size_t length, uint32_t protections) {
 	int ret = memory_object_begin_operation(object);
@@ -673,20 +696,25 @@ int memory_object_map_range_fixed(address_space_t *address_space,
 		memory_mapping_retain, memory_mapping_release,
 		memory_mapping_unmap_common);
 	process_t *process = address_space->owner;
-	ret = quota_account_charge(process->quota_account,
-		QUOTA_COMMITTED_PAGES, page_count);
-	if(ret != 0) {
-		kfree(mapping);
-		address_space_release_active(address_space);
-		memory_object_end_operation(object);
-		return ret;
+	/* 已按 commit 记账的对象（用户记忆对象）这里不再记，避免同一批页记两次。 */
+	bool charge_here = object->charged_account == NULL;
+	if(charge_here) {
+		ret = quota_account_charge(process->quota_account,
+			QUOTA_COMMITTED_PAGES, page_count);
+		if(ret != 0) {
+			kfree(mapping);
+			address_space_release_active(address_space);
+			memory_object_end_operation(object);
+			return ret;
+		}
 	}
 	irq_flags_t state_irq_flags = ranked_spinlock_acquire(&process->state_lock);
 	process_state_t state = process_state_load(process);
 	if(state != PROCESS_INERT && state != PROCESS_ACTIVE) {
 		ranked_spinlock_release(&process->state_lock, state_irq_flags);
-		quota_account_debit(process->quota_account,
-			QUOTA_COMMITTED_PAGES, page_count);
+		if(charge_here)
+			quota_account_debit(process->quota_account,
+				QUOTA_COMMITTED_PAGES, page_count);
 		kfree(mapping);
 		address_space_release_active(address_space);
 		memory_object_end_operation(object);
@@ -701,8 +729,9 @@ int memory_object_map_range_fixed(address_space_t *address_space,
 		ranked_spinlock_release(&address_space->page_table_lock, page_table_irq_flags);
 		ranked_spinlock_release(&object->lock, object_irq_flags);
 		ranked_spinlock_release(&process->state_lock, state_irq_flags);
-		quota_account_debit(process->quota_account,
-			QUOTA_COMMITTED_PAGES, page_count);
+		if(charge_here)
+			quota_account_debit(process->quota_account,
+				QUOTA_COMMITTED_PAGES, page_count);
 		kfree(mapping);
 		address_space_release_active(address_space);
 		memory_object_end_operation(object);
@@ -755,8 +784,9 @@ map_fail:
 			ranked_spinlock_release(&object->lock, object_irq_flags);
 			ranked_spinlock_release(&process->state_lock, state_irq_flags);
 			kfree(mapping);
-			quota_account_debit(process->quota_account,
-				QUOTA_COMMITTED_PAGES, page_count);
+			if(charge_here)
+				quota_account_debit(process->quota_account,
+					QUOTA_COMMITTED_PAGES, page_count);
 			for(size_t j = 0; j < page - first_page; j++)
 				paging_flush_tlb(address_space->pgd, vaddr + j * MEM_4K);
 			paging_reclaim_batch_release(&reclaim);
@@ -772,8 +802,8 @@ map_fail:
 	mapping->vaddr = vaddr;
 	mapping->parent_offset = parent_offset;
 	mapping->page_count = page_count;
-	mapping->quota_account = process->quota_account;
-	mapping->page_charge_held = true;
+	mapping->quota_account = charge_here ? process->quota_account : NULL;
+	mapping->page_charge_held = charge_here;
 	mapping->protections = protections;
 	if(!kobject_try_get(&object->object))
 		panic("memory_object: failed to retain mapping reference");
