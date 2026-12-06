@@ -36,16 +36,18 @@ capability 安装给请求打开它的 root；当前切片使用 `CAP_ENTRY_REVO
     PCI_WINDOW_MAP      0x7f000d02
     PCI_WINDOW_UNMAP    0x7f000d03
 
-`OPEN(catalog_handle, window_index)`：
+`OPEN(authority_handle, window_index)`：
 
-- 调用者必须持有 `DEVICE_DISCOVERY_CATALOG` capability，并具有
-  `CATALOG_RIGHT_DESCRIBE_HARDWARE`；
+- 调用者必须持有 `FIRMWARE_WINDOW` capability，并具有
+  `RIGHT_DESCRIBE`——ECAM 由固件描述，配置空间窗口的 authority 随固件窗口走，
+  不再经过设备目录；
+- 窗口的生命周期绑在这枚 authority cap 上：authority 关闭后窗口被吊销，不能继续 MAP；
 - `window_index` 只是当前启动的 MCFG allocation 选择器，不是稳定的设备
   locator，也不是跨启动身份；
 - Kernel 从已经校验的 MCFG 表读取 allocation，不接受调用者提供的物理地址；
 - 成功时返回新的窗口 handle；index 不存在返回 `-ENOENT`，MCFG 缺失或损坏
   返回 `-ENODEV`；
-- 未持有正确 catalog authority 返回 `-EPERM`。
+- 未持有正确 authority 返回 `-EPERM`。
 
 `DESCRIBE(window_handle, descriptor, capacity, flags)`：
 

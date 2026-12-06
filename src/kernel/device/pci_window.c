@@ -52,7 +52,7 @@ static void pci_window_close_wake(void *context, int error) {
 		panic("pci window: close-wake left a mapping");
 }
 
-static void pci_window_catalog_wake(void *context, int error) {
+static void pci_window_authority_wake(void *context, int error) {
 	(void)error;
 	pci_window_t *window = context;
 	if(window->owner_table && window->window_handle != CAP_HANDLE_INVALID)
@@ -63,7 +63,7 @@ static void pci_window_release(kobject_t *base) {
 	pci_window_t *window = container_of(base, pci_window_t, object);
 	if(mapping_unmap_window(window) != 0)
 		panic("pci window: close left a mapping");
-	(void)capability_dependency_try_detach(&window->catalog_dependency);
+	(void)capability_dependency_try_detach(&window->authority_dependency);
 	(void)capability_dependency_try_detach(&window->close_dependency);
 	capability_authority_ref_release(&window->close_authority);
 	window_pool_release(window);
@@ -309,20 +309,20 @@ int pci_window_bind_close(pci_window_t *window, capability_table_t *table,
 	return ret;
 }
 
-int pci_window_bind_catalog(pci_window_t *window, capability_table_t *table,
-		cap_handle_t catalog_handle, cap_handle_t window_handle) {
-	if(!window || !table || catalog_handle == CAP_HANDLE_INVALID
+int pci_window_bind_authority(pci_window_t *window, capability_table_t *table,
+		cap_handle_t authority_handle, cap_handle_t window_handle) {
+	if(!window || !table || authority_handle == CAP_HANDLE_INVALID
 			|| window_handle == CAP_HANDLE_INVALID)
 		return -EINVAL;
 	window->owner_table = table;
 	window->window_handle = window_handle;
-	capability_dependency_init(&window->catalog_dependency);
+	capability_dependency_init(&window->authority_dependency);
 	capability_authority_ref_t authority = {0};
-	int ret = capability_authority_ref_acquire(table, catalog_handle,
+	int ret = capability_authority_ref_acquire(table, authority_handle,
 		&authority);
-	if(ret == 0) ret = capability_dependency_attach(table, catalog_handle,
-		&authority, pci_window_catalog_wake, window,
-		&window->catalog_dependency);
+	if(ret == 0) ret = capability_dependency_attach(table, authority_handle,
+		&authority, pci_window_authority_wake, window,
+		&window->authority_dependency);
 	capability_authority_ref_release(&authority);
 	return ret;
 }

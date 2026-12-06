@@ -37,7 +37,7 @@ typedef struct pci_window {
 	size_t region_count;
 	capability_dependency_t close_dependency;
 	capability_authority_ref_t close_authority;
-	capability_dependency_t catalog_dependency;
+	capability_dependency_t authority_dependency;
 	capability_table_t *owner_table;
 	cap_handle_t window_handle;
 	pci_window_region_t regions[PCI_WINDOW_MAX_REGIONS];
@@ -67,8 +67,8 @@ int pci_window_create_from_mcfg(uint32_t index, pci_window_t **out_window);
 void pci_window_put(pci_window_t *window);
 int pci_window_bind_close(pci_window_t *window, capability_table_t *table,
 		cap_handle_t handle);
-int pci_window_bind_catalog(pci_window_t *window, capability_table_t *table,
-		cap_handle_t catalog_handle, cap_handle_t window_handle);
+int pci_window_bind_authority(pci_window_t *window, capability_table_t *table,
+		cap_handle_t authority_handle, cap_handle_t window_handle);
 int pci_window_map(pci_window_t *window, address_space_t *address_space,
 		uint64_t offset, uint64_t length, uintptr_t vaddr);
 int pci_window_unmap(pci_window_t *window, address_space_t *address_space,
@@ -90,7 +90,7 @@ int pci_window_validate_map(const pci_window_t *window, size_t index,
 		uint64_t offset, uint64_t length, uintptr_t vaddr);
 
 int64_t pci_window_open_syscall(process_t *process,
-		cap_handle_t catalog_handle, uint64_t window_index,
+		cap_handle_t authority_handle, uint64_t window_index,
 		uintptr_t user_handle);
 int64_t pci_window_describe_syscall(process_t *process,
 		cap_handle_t window_handle, uintptr_t user_descriptor,
