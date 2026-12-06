@@ -15,7 +15,7 @@ Kernel只依赖自身source/depfile输入、机制配置、AP trampoline和link�
 工具记录含实际producer解释器/已载入模块与compiler查询的实现路径，但coverage仍为`PARTIAL`，不构成完整工具闭包证明。
 普通member、acceptance member与root布局实际build mutation证据见`output/r5c-closure-evidence/green-mutations.json`。
 全部production lane已删除embedded root与root派生generated布局输入；generic/device-acceptance不建立VT-d deny-all时在bootstrap入口fail closed（该前提从`TE`起只覆盖设备DMA这一路，范围见`vtd-deny-all-activation.md`）。integration fixture保留为未迁移偏差，不宣称全DEV-007闭合。
-generic cutover复审F1-F4已做最小修复（release步骤名显式isolation-reject、删除C侧`-I$(OBJ_DIR)`/`generated/`允许面seam、`scaffold.toml`就地挂起注释、`test_release.py`fixture退役角色改`root-bundle`），待fresh复审；F5（milestone 5个artifact set vs receipt只收4个）与F6（`check-active-device-integration-artifacts`要求已删除符号`integration_test_case_active_com2_revoke`）为预存项，登记`DEFERRED`，证据`output/r5c-generic-cutover-evidence/review-*`。
+generic cutover复审F1-F4已做最小修复（release步骤名显式isolation-reject、删除C侧`-I$(OBJ_DIR)`/`generated/`允许面seam、`scaffold.toml`就地挂起注释、`test_release.py`fixture退役角色改`root-bundle`），待fresh复审；F5（milestone 5个artifact set vs receipt只收4个）登记`DEFERRED`，证据`output/r5c-generic-cutover-evidence/review-*`；F6（`check-active-device-integration-artifacts`要求已删除符号`integration_test_case_active_com2_revoke`）已于2026-12-06关闭——device-acceptance lane退役后该脚本与它的调用点、`qemu-active-device` debug spec、`catalog.py`里`active-device-only`的映射一起删除。
 定向fresh复审`deleg_045bd0a8`确认R5c P2-1/2/4/5受限闭合；P2-3仍`ACCEPTED`/`PARTIAL`。
 当前manifest显式排除runtime library、未执行dynamic import、compiler subprocess trace、非compiler shell/build工具与完整build执行观测；
 GCC/Clang Debug/Release定向重生成与Clang合法member mutation/恢复证据归`output/r5c-closure-evidence/final-*`。

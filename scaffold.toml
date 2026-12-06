@@ -222,13 +222,6 @@ match_data = ["declared_sha256", "observed_sha256"]
 [debug.qemu-integration.run]
 iterations = 16
 
-[debug.qemu-active-device]
-extends = "qemu-integration"
-
-[debug.qemu-active-device.run]
-test_profile = "active-device-only"
-iterations = 1
-
 [debug.qemu-root-bootstrap]
 extends = "qemu-integration"
 

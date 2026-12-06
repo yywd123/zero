@@ -49,7 +49,6 @@ def discover(root: Path, profile: str) -> TestCatalog:
 
     profile_suites = {
         "active": "active_suites",
-        "active-device-only": "active_device_suites",
         "endpoint-only": "endpoint_suites",
         "wait-operation-only": "wait_operation_suites",
         "phase6-waitset": "waitset_suites",
@@ -58,7 +57,6 @@ def discover(root: Path, profile: str) -> TestCatalog:
     }
     profile_orders = {
         "active": "active_order",
-        "active-device-only": "active_device_order",
         "endpoint-only": "endpoint_order",
         "wait-operation-only": "wait_operation_order",
     }

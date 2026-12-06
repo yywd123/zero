@@ -124,7 +124,6 @@ def run(validation_id: str, metadata: dict[str, str], *, result_dir: Path,
                 ["python3", "scripts/check-ring3-smoke-supervisor.py",
                  str(_path(metadata, "smoke_supervisor_elf")),
                  str(_path(metadata, "smoke_supervisor_bin")), elf, efi],
-                ["python3", "scripts/check-active-device-integration-artifacts.py", elf, efi],
                 ), 1):
             result = _run(checker, f"{validation_id}-{index}", result_dir, output_mode)
             if result.exit_code != 0 or result.timed_out:
