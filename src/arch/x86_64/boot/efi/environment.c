@@ -525,6 +525,7 @@ static int efi_capture_fixed_file(efi_boot_context_t *context,
 	return 0;
 }
 
+#if defined(VTD_DENY_ALL_ACTIVATION) && !defined(QEMU_INTEGRATION_TEST)
 /*
  * root bundle 的来源一：LoadFile2 + Linux initrd vendor 设备路径。
  * iPXE / GRUB 把 bundle 当 initrd 交进来（PXE 场景），boot_env 不需要网络代码。
@@ -569,6 +570,7 @@ static int efi_capture_root_bundle(efi_boot_context_t *context,
 	return efi_capture_fixed_file(context, sfs_path, maximum_bytes, out_bytes,
 			out_length, out_physical, out_page_count);
 }
+#endif
 
 #ifdef QEMU_INTEGRATION_TEST
 static int efi_capture_boot_payload(efi_boot_context_t *context,
