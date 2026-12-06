@@ -195,6 +195,9 @@ void paging_direct_map_finalize_nx(void);
 void paging_ap_bootstrap_prepare_rwx(void);
 void paging_ap_bootstrap_finalize_rx(void);
 pte_t *paging_lookup_pte(pgd_t *pgd, uintptr_t vaddr);
+/* 只读的生效权限（含大页叶子）；不拆分、不分配。 */
+bool paging_user_effective_flags(pgd_t *pgd, uintptr_t vaddr,
+		page_entry_t *flags);
 /*
  * 自动锁定入口只用于共享 kernel 高半，或尚未发布给 address_space_t 的独立 PGD。
  * 受管理的用户低半必须持有 address_space_t::page_table_lock 并调用下方 unlocked

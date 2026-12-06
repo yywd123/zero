@@ -308,9 +308,9 @@ thread_start_context_validate(process_t *process,
 			&& !address_space_user_range_allowed(context->fs_base, 1))
 		return -EFAULT;
 	if(!address_space_user_access_ok_under_active_ref(
-				 &process->address_space, entry, USER_ACCESS_EXECUTE)
+			 &process->address_space, entry, USER_ACCESS_EXECUTE)
 		 || !address_space_user_stack_range_ok_under_active_ref(
-				 &process->address_space, stack_base, stack_size))
+			 &process->address_space, stack_base, stack_size))
 		return -EFAULT;
 	return 0;
 }

@@ -611,6 +611,38 @@ pte_t *paging_lookup_pte(pgd_t *pgd, uintptr_t vaddr) {
 		vaddr < USER_CANONICAL_TOP);
 }
 
+/*
+ * 只读地取一个 4 KiB 页的生效权限：命中 2 MiB / 1 GiB 叶子时按叶子算，
+ * 不拆分、也不分配页表。
+ *
+ * paging_lookup_pte() 是给"要改这一页"的人用的，它在叶子上返回 NULL；
+ * 拿那个 NULL 判"可访问"，就会把合法的大页映射判成不存在。
+ */
+bool paging_user_effective_flags(pgd_t *pgd, uintptr_t vaddr,
+		page_entry_t *flags) {
+	if(!pgd || !flags || !paging_vaddr_canonical(vaddr)) return false;
+	pgd_t *pgd_e = paging_pgd_offset(pgd, vaddr);
+	p4d_t *p4d = paging_pgde_to_p4d(pgd_e);
+	p4d_t *p4d_e = paging_p4d_offset(p4d, vaddr);
+	if(!(*p4d_e & PAGE_P)) return false;
+	pud_t *pud = paging_p4de_to_pud(p4d_e);
+	pud_t *pud_e = paging_pud_offset(pud, vaddr);
+	if(!(*pud_e & PAGE_P)) return false;
+	if(*pud_e & PAGE_PS) {
+		*flags = *pud_e;
+		return true;
+	}
+	pmd_t *pmd = paging_pude_to_pmd(pud_e);
+	pmd_t *pmd_e = paging_pmd_offset(pmd, vaddr);
+	if(!(*pmd_e & PAGE_P)) return false;
+	if(*pmd_e & PAGE_PS) {
+		*flags = *pmd_e;
+		return true;
+	}
+	*flags = *paging_pte_offset(paging_pmde_to_pte(pmd_e), vaddr);
+	return (*flags & PAGE_P) != 0;
+}
+
 int paging_map_unlocked(pgd_t *pgd, uintptr_t vaddr, uintptr_t phys, page_entry_t flags) {
 	if(!pgd || !paging_vaddr_canonical(vaddr)
 			|| !paging_phys_addr_valid(phys)
@@ -1068,10 +1100,11 @@ invalid:
 bool paging_user_is_accessible(pgd_t *pgd, uintptr_t vaddr, uint32_t access) {
 	if(access == 0 || (access & ~USER_ACCESS_MASK)) return false;
 
-	pte_t *pte = paging_lookup_pte(pgd, vaddr);
-	if(!pte || !(*pte & PAGE_P) || !(*pte & PAGE_US)) return false;
-	if((access & USER_ACCESS_WRITE) && !(*pte & PAGE_RW)) return false;
-	if((access & USER_ACCESS_EXECUTE) && (*pte & PAGE_NX)) return false;
+	page_entry_t entry;
+	if(!paging_user_effective_flags(pgd, vaddr, &entry)) return false;
+	if(!(entry & PAGE_US)) return false;
+	if((access & USER_ACCESS_WRITE) && !(entry & PAGE_RW)) return false;
+	if((access & USER_ACCESS_EXECUTE) && (entry & PAGE_NX)) return false;
 	return true;
 }
 
@@ -1083,11 +1116,10 @@ bool paging_user_stack_check_range(pgd_t *pgd, uintptr_t vaddr, size_t size) {
 	for(uintptr_t addr = begin; addr <= end; addr += MEM_4K) {
 		if (addr > UINTPTR_MAX - MEM_4K) return false;
 
-		pte_t *pte = paging_lookup_pte(pgd, addr);
+		page_entry_t entry;
 
-		if(!pte
-			|| !(*pte & PAGE_P) || !(*pte & PAGE_US)
-			|| !(*pte & PAGE_RW) || !(*pte & PAGE_NX))
+		if(!paging_user_effective_flags(pgd, addr, &entry)
+			|| !(entry & PAGE_US) || !(entry & PAGE_RW) || !(entry & PAGE_NX))
 			return false;
 	}
 

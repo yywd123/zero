@@ -315,6 +315,19 @@ static int64_t test_2m_leaf_map_unmap(void) {
 			|| translated != paddr + 0x1234
 			|| paging_map_2m_noreplace(pgd, vaddr, paddr, flags) != -EEXIST)
 		panic("test: 2m leaf map/translate failed");
+	/*
+	 * 访问判据必须认得大页叶子：paging_lookup_pte() 在叶子上返回 NULL，
+	 * 用它判"可访问"会把合法映射判成不存在（THREAD_CREATE 因此返回 -EFAULT）。
+	 */
+	page_entry_t leaf = 0;
+	if(!paging_user_effective_flags(pgd, vaddr + 0x1234, &leaf)
+			|| !(leaf & PAGE_PS) || !(leaf & PAGE_US)
+			|| !paging_user_is_accessible(pgd, vaddr + 0x1234,
+					USER_ACCESS_WRITE)
+			|| paging_user_is_accessible(pgd, vaddr + 0x1234,
+					USER_ACCESS_EXECUTE)
+			|| !paging_user_stack_check_range(pgd, vaddr, 2 * MEM_4K))
+		panic("test: 2m leaf 未被访问判据认出来");
 	if(paging_unmap_2m(pgd, vaddr) != 0
 			|| paging_translate(pgd, vaddr, &translated) == 0)
 		panic("test: 2m leaf unmap failed");
