@@ -430,21 +430,6 @@ class ProductionRunnerTests(unittest.TestCase):
             self.assertEqual(len(good_elf), len(bad_elf))
             self.assertEqual([(a, b) for a, b in zip(good_elf, bad_elf) if a != b], [(0x95, 0x94)])
 
-    def test_user_copy_fixtures_only_change_external_member(self) -> None:
-        import struct
-        with tempfile.TemporaryDirectory() as directory:
-            root = Path(directory)
-            good = production_runner.prepare_root_bundle_fixture("user-copy", root / "unused", root / "good")
-            bad = production_runner.prepare_root_bundle_fixture("user-copy-bad", root / "unused", root / "bad")
-            assert good is not None and bad is not None
-            self.assertNotEqual(good.read_bytes(), bad.read_bytes())
-            self.assertEqual(struct.unpack_from("<Q", good.read_bytes(), 32)[0],
-                             struct.unpack_from("<Q", bad.read_bytes(), 32)[0])
-            good_elf = (root / "good/layout.elf").read_bytes()
-            bad_elf = (root / "bad/layout.elf").read_bytes()
-            self.assertEqual(len(good_elf), len(bad_elf))
-            self.assertEqual([(a, b) for a, b in zip(good_elf, bad_elf) if a != b], [(0x95, 0x94)])
-
     def test_thread_context_fixtures_only_change_external_member(self) -> None:
         import struct
         with tempfile.TemporaryDirectory() as directory:

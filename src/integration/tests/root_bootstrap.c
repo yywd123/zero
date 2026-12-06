@@ -6,7 +6,6 @@
 #include <kernel/process.h>
 #include <kernel/sched.h>
 #include <kernel/quota_domain.h>
-#include <kernel/device_catalog_bootstrap.h>
 #include <kernel/deferred_cleanup.h>
 #include <kernel/paging.h>
 #include <kernel/panic.h>
@@ -133,7 +132,7 @@ static int64_t test_root_bootstrap_rollback(void) {
 				|| (window == 3 && (pte_installs != 1 || maps != 0)))
 			panic("test: root rollback window=%u ret=%d expected=%d stage=%s",
 				window, ret, expected, stage ? stage : "none");
-		/* caller creator 已结算；binding 后另有不可回滚 catalog process 引用。 */
+		/* caller creator 已结算；bootstrap 里没有不可回滚的额外 process 引用。 */
 		for(unsigned pass = 0; pass < 8; ++pass) kernel_reap_deferred(256);
 		uint64_t processes, threads, pages, caps;
 		quota_account_read(observed_account, QUOTA_PROCESSES, &processes, NULL);
@@ -141,18 +140,8 @@ static int64_t test_root_bootstrap_rollback(void) {
 		quota_account_read(observed_account, QUOTA_COMMITTED_PAGES, &pages, NULL);
 		quota_account_read(observed_account, QUOTA_CAP_ENTRIES, &caps, NULL);
 		if(threads || pages || caps || processes != 1
-				|| observed_process->object.strong_refs != (window == 7 ? 2U : 1U))
+				|| observed_process->object.strong_refs != 1U)
 			panic("test: root deferred account/reference mismatch window=%u", window);
-		if(window == 7) {
-			/* 不 reset live catalog；通过正常 delivery 释放不可回滚绑定。 */
-			capability_table_init(&observed_process->capabilities, CAP_TABLE_DEFAULT_QUOTA);
-			capability_table_bind_quota_account(&observed_process->capabilities,
-				observed_account, QUOTA_CAP_ENTRIES);
-			int64_t handle = device_catalog_bootstrap_open(observed_process);
-			if(handle < 0 || capability_close(&observed_process->capabilities, handle))
-				panic("test: root catalog fixture delivery failed");
-			capability_table_destroy(&observed_process->capabilities);
-		}
 		kobject_put(&observed_process->object); observed_process = NULL;
 		for(unsigned pass = 0; pass < 8; ++pass) kernel_reap_deferred(256);
 		for(size_t category = 0; category < QUOTA_CATEGORY_COUNT; ++category) {

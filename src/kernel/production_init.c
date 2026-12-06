@@ -9,7 +9,6 @@
 #include <kernel/root_image_binding.h>
 #include <kernel/root_bundle_import.h>
 #include <kernel/sched.h>
-#include <kernel/device_catalog_bootstrap.h>
 #include <mm/memory_object.h>
 #include <mm/vmem.h>
 #include <kernel/panic.h>
@@ -197,9 +196,6 @@ static int production_init_launch(root_bundle_launch_source_t *input, const char
 	if(ret != 0) goto fail;
 	mapped[bootstrap_slot] = true;
 	INTEGRATION_HOOK_ROOT_BOOTSTRAP_STAGE(ROOT_BOOTSTRAP_MAPPING_INSTALLED, bootstrap);
-	/* 不可回滚 catalog 绑定尽量晚；此后失败保留 catalog 自身及其 process 引用。 */
-	stage = "device-catalog";
-	if((ret = device_catalog_bootstrap_init(process)) != 0) goto fail;
 	if(ZERO_PRODUCTION_SMOKE_INJECT_MASK & PRODUCTION_SMOKE_INJECT_KERNEL_FATAL) {
 		stage = "smoke-injected-kernel-fatal"; ret = -EIO; goto fail;
 	}

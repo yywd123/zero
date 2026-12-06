@@ -86,13 +86,13 @@ def prepare_root_bundle_fixture(kind: str, source: Path, destination: Path,
     owner_last_thread = kind in ("endpoint-owner-exit", "endpoint-owner-exit-bad")
     if owner_last_thread:
         kind = "endpoint-owner-bad" if kind == "endpoint-owner-exit-bad" else "endpoint-owner"
-    if kind not in ("user-copy", "user-copy-bad", "thread-lifecycle-pointer-bad", "memory-object-validation-bad", "user-fault", "user-fault-bad", "cap-quota-move-close-bad", "thread-lifecycle-request-bad", "cap-quota-move", "cap-quota-move-bad", "thread-lifecycle", "thread-lifecycle-bad", "cap-transfer", "cap-transfer-bad", "memory-object", "memory-object-bad", "process-inspect-cookie-bad", "process-inspect-operation-bad", "process-inspect", "process-inspect-bad", "missing", "invalid", "oversize", "layout", "layout-bad", "layout-alternate", "main-exit", "nonmain-process-exit", "process-wait", "process-wait-bad", "futex-abi", "futex-abi-bad", "thread-context", "thread-context-bad", "common-abi", "common-abi-bad", "waitset-timeout", "waitset-timeout-bad", "waitset-abi", "waitset-abi-bad", "call-completion", "call-completion-bad", "endpoint-nonblocking", "endpoint-nonblocking-bad", "endpoint-wait", "endpoint-wait-bad", "endpoint-wake", "endpoint-wake-bad", "endpoint-wake-cancel-bad", "endpoint-owner", "endpoint-owner-bad", "endpoint-wake-shutdown-bad"):
+    if kind not in ("thread-lifecycle-pointer-bad", "memory-object-validation-bad", "user-fault", "user-fault-bad", "cap-quota-move-close-bad", "thread-lifecycle-request-bad", "cap-quota-move", "cap-quota-move-bad", "thread-lifecycle", "thread-lifecycle-bad", "cap-transfer", "cap-transfer-bad", "memory-object", "memory-object-bad", "process-inspect-cookie-bad", "process-inspect-operation-bad", "process-inspect", "process-inspect-bad", "missing", "invalid", "oversize", "layout", "layout-bad", "layout-alternate", "main-exit", "nonmain-process-exit", "process-wait", "process-wait-bad", "futex-abi", "futex-abi-bad", "thread-context", "thread-context-bad", "common-abi", "common-abi-bad", "waitset-timeout", "waitset-timeout-bad", "waitset-abi", "waitset-abi-bad", "call-completion", "call-completion-bad", "endpoint-nonblocking", "endpoint-nonblocking-bad", "endpoint-wait", "endpoint-wait-bad", "endpoint-wake", "endpoint-wake-bad", "endpoint-wake-cancel-bad", "endpoint-owner", "endpoint-owner-bad", "endpoint-wake-shutdown-bad"):
         raise ValueError(f"unknown root bundle fixture: {kind}")
     if kind == "missing":
         return None
     destination.mkdir(parents=True, exist_ok=True)
     target = destination / "root.bnd"
-    if kind in ("user-copy", "user-copy-bad", "thread-lifecycle-pointer-bad", "memory-object-validation-bad", "user-fault", "user-fault-bad", "cap-quota-move-close-bad", "thread-lifecycle-request-bad", "cap-quota-move", "cap-quota-move-bad", "thread-lifecycle", "thread-lifecycle-bad", "cap-transfer", "cap-transfer-bad", "memory-object", "memory-object-bad", "process-inspect-cookie-bad", "process-inspect-operation-bad", "process-inspect", "process-inspect-bad", "layout", "layout-bad", "layout-alternate", "main-exit", "nonmain-process-exit", "process-wait", "process-wait-bad", "futex-abi", "futex-abi-bad", "thread-context", "thread-context-bad", "common-abi", "common-abi-bad", "waitset-timeout", "waitset-timeout-bad", "waitset-abi", "waitset-abi-bad", "call-completion", "call-completion-bad", "endpoint-nonblocking", "endpoint-nonblocking-bad", "endpoint-wait", "endpoint-wait-bad", "endpoint-wake", "endpoint-wake-bad", "endpoint-wake-cancel-bad", "endpoint-owner", "endpoint-owner-bad", "endpoint-wake-shutdown-bad"):
+    if kind in ("thread-lifecycle-pointer-bad", "memory-object-validation-bad", "user-fault", "user-fault-bad", "cap-quota-move-close-bad", "thread-lifecycle-request-bad", "cap-quota-move", "cap-quota-move-bad", "thread-lifecycle", "thread-lifecycle-bad", "cap-transfer", "cap-transfer-bad", "memory-object", "memory-object-bad", "process-inspect-cookie-bad", "process-inspect-operation-bad", "process-inspect", "process-inspect-bad", "layout", "layout-bad", "layout-alternate", "main-exit", "nonmain-process-exit", "process-wait", "process-wait-bad", "futex-abi", "futex-abi-bad", "thread-context", "thread-context-bad", "common-abi", "common-abi-bad", "waitset-timeout", "waitset-timeout-bad", "waitset-abi", "waitset-abi-bad", "call-completion", "call-completion-bad", "endpoint-nonblocking", "endpoint-nonblocking-bad", "endpoint-wait", "endpoint-wait-bad", "endpoint-wake", "endpoint-wake-bad", "endpoint-wake-cancel-bad", "endpoint-owner", "endpoint-owner-bad", "endpoint-wake-shutdown-bad"):
         owner = common.REPO_ROOT / "user/integration/root_bundle"
         obj, elf = destination / "layout.o", destination / "layout.elf"
         tail = destination / "ring3.bin"
@@ -107,8 +107,6 @@ def prepare_root_bundle_fixture(kind: str, source: Path, destination: Path,
             member = "cap_quota_move.c"
         if kind.startswith("user-fault"):
             member = "user_fault.c"
-        if kind.startswith("user-copy"):
-            member = "user_copy.c"
         argv = [compiler, "-std=gnu2x", "-I", str(common.REPO_ROOT / "include"), "-ffreestanding",
                 "-fno-pic", "-fno-pie", "-fno-stack-protector", "-mno-red-zone",
                 "-O2", "-c", str(owner / member), "-o", str(obj)]
@@ -143,8 +141,6 @@ def prepare_root_bundle_fixture(kind: str, source: Path, destination: Path,
             argv.insert(1, "-DZERO_ROOT_TAIL_LAUNCH=1")
         if owner_last_thread:
             argv.insert(1, "-DZERO_ENDPOINT_OWNER_LAST_THREAD=1")
-        if kind == "user-copy-bad":
-            argv.insert(1, "-DZERO_USER_COPY_BAD_EXPECTATION=1")
         if futex_argument_width_bad:
             argv.insert(1, "-DZERO_FUTEX_ARGUMENT_WIDTH_BAD_EXPECTATION=1")
         if futex_token_rights_bad:
@@ -1118,7 +1114,7 @@ def run(
             external_abi = os.environ.get("ZERO_PRODUCTION_ROOT_BUNDLE_FIXTURE") in ("process-inspect-cookie-bad", "process-inspect-operation-bad", "process-inspect", "process-inspect-bad", "process-wait", "process-wait-bad", "futex-abi", "futex-abi-bad", "thread-context", "thread-context-bad", "common-abi", "common-abi-bad", "waitset-timeout", "waitset-timeout-bad", "waitset-abi", "waitset-abi-bad", "call-completion", "call-completion-bad", "endpoint-nonblocking", "endpoint-nonblocking-bad", "endpoint-wait", "endpoint-wait-bad", "endpoint-wake", "endpoint-wake-bad", "endpoint-wake-cancel-bad", "endpoint-owner", "endpoint-owner-bad", "endpoint-wake-shutdown-bad")
             external_abi = external_abi or os.environ.get("ZERO_PRODUCTION_ROOT_BUNDLE_FIXTURE") in ("common-register-bad", "thread-lifecycle-pointer-bad", "memory-object-validation-bad", "user-fault", "user-fault-bad", "cap-quota-move-close-bad", "thread-lifecycle-request-bad", "memory-object", "memory-object-bad", "cap-transfer", "cap-transfer-bad", "thread-lifecycle", "thread-lifecycle-bad", "cap-quota-move", "cap-quota-move-bad")
             external_abi = external_abi or os.environ.get("ZERO_PRODUCTION_ROOT_BUNDLE_FIXTURE") in ("futex-argument-width-bad", "futex-token-rights-bad")
-            external_abi = external_abi or os.environ.get("ZERO_PRODUCTION_ROOT_BUNDLE_FIXTURE") in ("user-copy", "user-copy-bad", "common-unallocated-bad")
+            external_abi = external_abi or os.environ.get("ZERO_PRODUCTION_ROOT_BUNDLE_FIXTURE") in ("common-unallocated-bad",)
             external_abi = external_abi or os.environ.get("ZERO_PRODUCTION_ROOT_BUNDLE_FIXTURE") in ("bundle-tail", "bundle-tail-bad", "bundle-tail-launch", "bundle-tail-launch-bad")
             external_abi = external_abi or os.environ.get("ZERO_PRODUCTION_ROOT_BUNDLE_FIXTURE") in ("supervisor-launch", "supervisor-launch-bad", "supervisor-launch-domain-bad")
             expected_fields = ({"main_source": "process-exit", "main_status_state": "known",

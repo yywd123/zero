@@ -1546,25 +1546,6 @@ field = "fields.main_status"
 match_policy = "equals"
 match_data = "0000000000000113"
 
-[debug.root-user-copy]
-extends = "root-process-wait"
-environment = { ZERO_PRODUCTION_REQUIRE_VTD_DENY_ALL = "1", ZERO_PRODUCTION_EXPECT = "root-terminal-facts", ZERO_PRODUCTION_ROOT_BUNDLE_FIXTURE = "user-copy", ZERO_QEMU_SMP = "1" }
-
-[debug.root-user-copy-bad]
-extends = "root-user-copy"
-environment = { ZERO_PRODUCTION_REQUIRE_VTD_DENY_ALL = "1", ZERO_PRODUCTION_EXPECT = "root-terminal-facts", ZERO_PRODUCTION_ROOT_BUNDLE_FIXTURE = "user-copy-bad", ZERO_QEMU_SMP = "1" }
-
-[debug.root-user-copy-bad-witness]
-extends = "root-user-copy-bad"
-
-[debug.root-user-copy-bad-witness.conditions.main_status]
-source = "terminal.dump"
-parser = "terminal-dump.v1"
-section = "zero.dump.root-terminal.experimental"
-field = "fields.main_status"
-match_policy = "equals"
-match_data = "000000000000010f"
-
 [debug.root-common-abi-bad-witness.conditions.main_status]
 source = "terminal.dump"
 parser = "terminal-dump.v1"
