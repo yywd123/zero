@@ -553,7 +553,6 @@ struct intr_regs_frame *intr_handler(struct intr_regs_frame *frame) {
 		if(vector >= INTERRUPT_VECTOR_EXTERNAL_BASE
 				&& vector != APIC_SPURIOUS_VECTOR)
 			apic_write32(APIC_REG_EOI, 0);
-		INTEGRATION_HOOK_INTERRUPT_POST_EOI(vector);
 		uint32_t active = atomic_sub_fetch(&entry->active, 1, ATOMIC_RELEASE);
 		if(active == 0 && entry->unregistering) sched_reschedule_all();
 		if(interrupt_frame_from_user(frame)) frame = validate_user_return(frame);
