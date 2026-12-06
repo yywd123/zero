@@ -142,6 +142,16 @@
   （`rip == cr2 == 0x8f7d6`，与实测 dump 一致）。保留文件时符号有定义，压根没有 PLT，
   所以"看起来依赖"。修法：删掉两处死调用点 + 内核链接加 `-z,defs`
   （未定义符号在链接期报错，不再变成运行期跳低地址）。
+- ~~`DEV-010`：2 MiB 及以上的段装进 guest 后 `THREAD_CREATE` 返回 `-EFAULT`（运行期加载 M1c）~~
+  **已关闭（2026-12-06）**。不是资源上限，是访问判据只认得 4 KiB 叶子：
+  `memory_object_map_range_fixed()` 对 order≥9 且 2 MiB 对齐连续的区间走
+  `paging_map_2m_noreplace_unlocked()` 装 PMD 叶子，而 `paging_lookup_pte()`
+  （给"要改这一页"的人用的）遇到 `PAGE_PS` 直接返回 NULL；
+  `thread_start_context_validate()` 经 `paging_user_is_accessible()` 用它判 entry，
+  于是合法的大页映射被判成不存在。修法：新增只读、叶感知的
+  `paging_user_effective_flags()`，`paging_user_is_accessible()` 与
+  `paging_user_stack_check_range()` 改用它。证人：integration 的 2 MiB 叶子用例加一条
+  "访问判据要认出叶子"（换回旧路径即 panic）；真 guest 里 2 MiB / 4 MiB 成员装载并跑通。
 - `DSN-002` 可控执行环境、`DSN-003` 慢/坏设备 IO 边界：暂停，细节见 archive。
 - ones `ONS-007-A1`：真实 ACPI 输入已由 `FWMW` window 交付；userspace table directory、
   private copy 和动态表身份仍未完成；
