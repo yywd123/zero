@@ -168,7 +168,8 @@ def _integration_vector_budget(context: CheckContext) -> CheckResult:
     root = context.root
     try:
         header = (root / "include/kernel/external_vector.h").read_text()
-        device = (root / "src/integration/tests/device.c").read_text()
+        device_path = root / "src/integration/tests/device.c"
+        device = device_path.read_text() if device_path.exists() else ""
         makefile = (root / "mk/kernel.mk").read_text()
         scaffold = tomllib.loads((root / "scaffold.toml").read_text())
         first = int(re.search(r"^#define EXTERNAL_VECTOR_DYNAMIC_FIRST UINT8_C\((0x[0-9a-fA-F]+)\)$", header, re.M).group(1), 16)
@@ -181,7 +182,12 @@ def _integration_vector_budget(context: CheckContext) -> CheckResult:
     iterations = run.get("iterations")
     safe = available // routes if routes else 0
     errors = []
-    if routes == 0 or not isinstance(iterations, int):
+    if routes == 0:
+        # 没有动态向量消费者时预算约束是空的：迭代次数不再由向量数量决定。
+        return CheckResult("check-integration-vector-budget", "PASS",
+                           {"available_vectors": available, "routes_per_iteration": 0,
+                            "safe_iterations": None})
+    if not isinstance(iterations, int):
         errors.append("missing active route budget")
     elif iterations != safe:
         errors.append(f"release iterations {iterations} != safe iterations {safe}")

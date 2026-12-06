@@ -34,9 +34,6 @@ void integration_hook_emit(integration_hook_event_t event,
 			integration_test_wait_formal_callback(argument0
 				== INTEGRATION_HOOK_WAIT_CAPABILITY_DEPENDENCY);
 			break;
-		case INTEGRATION_HOOK_EVENT_INTERRUPT_POST_EOI:
-			integration_test_device_interrupt_eoi((uint8_t)argument0);
-			break;
 		case INTEGRATION_HOOK_EVENT_FATAL_OWNER_READY:
 			if(integration_test_injection_enabled(
 					INTEGRATION_TEST_INJECTION_FATAL_OWNER_NMI)) {

@@ -473,8 +473,6 @@ static void integration_test_inject_boundary(void) {
 }
 
 [[noreturn]] void integration_test_common_arch_run(void) {
-	if(integration_test_runtime_config()->profile_id != INTEGRATION_TEST_PROFILE_ROOT_BOOTSTRAP)
-		integration_test_device_init();
 	if(slub_create_cache(16, 0, ZONE_NORMAL, NULL, NULL) != NULL
 			|| slub_create_cache(16, 8, ZONE_MAX + 1, NULL, NULL) != NULL)
 		panic("test: SLUB accepted an invalid cache contract");

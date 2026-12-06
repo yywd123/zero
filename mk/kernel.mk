@@ -274,7 +274,9 @@ $(OBJ_DIR)/zero.efi: $(OBJ_DIR)/libzero.so
 
 $(OBJ_DIR)/libzero.so: $(BIN_OBJS) $(OBJS) src/arch/$(ARCH)/linker.ld
 	@echo "  LINK $@"
-	@$(CC) $(LDFLAGS) -o $@ $(OBJS)
+	@# -z,defs：内核自重定位只处理 DT_RELA，不管 DT_JMPREL。出现未定义符号时链接器会
+	@# 生成 PLT，GOT 槽停在 PLT+6，运行期跳到低地址 NX 页（DEV-009）。宁可链接期报错。
+	@$(CC) $(LDFLAGS) -Wl,-z,defs -o $@ $(OBJS)
 
 $(CONFIG_STAMP): FORCE
 	@mkdir -p $(dir $@)
@@ -327,8 +329,6 @@ $(HOST_TEST_OBJ_DIR)/src/arch/$(ARCH)/bin/container.S.o: $(BIN_OBJS) \
 	$(REGISTRY_BROKER_BIN) $(RING3_SMOKE_SUPERVISOR_BIN)
 $(OBJ_DIR)/src/integration/tests/common_arch.c.o: $(BIN_OBJS)
 $(HOST_TEST_OBJ_DIR)/src/integration/tests/common_arch.c.o: $(BIN_OBJS)
-$(OBJ_DIR)/src/integration/tests/device.c.o: $(BIN_OBJS)
-$(HOST_TEST_OBJ_DIR)/src/integration/tests/device.c.o: $(BIN_OBJS)
 $(OBJ_DIR)/src/integration/tests/thread.c.o: $(BIN_OBJS)
 $(HOST_TEST_OBJ_DIR)/src/integration/tests/thread.c.o: $(BIN_OBJS)
 $(OBJ_DIR)/src/integration/tests/waitset.c.o: $(BIN_OBJS)

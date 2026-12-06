@@ -79,13 +79,9 @@
 - **G4 前置（复审 2026-11-28 新增；2026-12-06 状态更新见每条）**：
   1. ones 用 grant 在 root 内跑通 COM2（PIO+IRQ）与 owner-death 回收并归档 run id——这是删除
      device-acceptance lane 的能力净损失的补偿，必须先于"删 claim"存在；
-  2. ~~`device.c` 的 suite 挡住删 claim~~ **已处理（2026-12-06）**：两条 claim/publication 用例随
-     lane 退役（case 表清空并移出 `active_order`），`lifetime_debt_finalizer` 搬到新 `lifetime` suite，
-     `active-device-only` profile 从 catalog/manifest/scaffold 三处清单删除。
-     **但文件本身必须保留**：把 `device.c` 整份删掉会让 integration kernel 在 AP 唤醒时
-     #PF（`intr_handler` 里 handler 跳到非可执行页，rip 随镜像漂移 0x8f7d6/0x8f176），
-     保留文件（空 case 表）则 16 iterations × 51 cases 全绿。根因未定，**登记为
-     `DEV-009`（见下），删文件前必须先查清这条布局依赖**。
+  2. ~~`device.c` 的 suite 挡住删 claim~~ **已完成（2026-12-06）**：两条 claim/publication 用例随
+     lane 退役，`lifetime_debt_finalizer` 搬到新 `lifetime` suite，`active-device-only` profile
+     从 catalog/manifest/scaffold 三处清单删除；文件随后整份删除成功（见 `DEV-009` 关闭记录）。
   3. ~~`resource_grant` 的 MMIO 派生不检查 protected 区间~~ **已落地（2026-11-28 `10be1bd`，
      2026-12-06 `6a8a3ab` 修正判据）**：派生时拒绝与 RAM/BUDDY/KERNEL/FIRMWARE 重叠；
      刻意不查 DIRECT_MAP_ALIAS（那条区间覆盖 PCI MMIO hole，会挡住所有设备 BAR，
@@ -137,10 +133,15 @@
 - `DEV-003`：process lifetime scope 未激活；动之前先审契约。
 - `DEV-005/006/007/008`：kernel-log-read、Scaffold 生命周期、root/transport 迁移、
   guest catalog；见 `doc/engineering/` 与 `doc/roadmap/boot-environment.md`。
-- `DEV-009`：integration kernel 的启动依赖 `src/integration/tests/device.c` 的存在。
-  删掉该文件后，`debug qemu-integration` 在 AP 唤醒时 #PF（`intr_handler` 调 handler
-  跳到非可执行页，rip 随镜像变化：0x8f7d6 / 0x8f176），保留文件（case 表留空）则
-  16×51 全绿。根因未定；先查"handler 表/中断注册是否依赖该 TU 的布局"，再谈删文件。
+- ~~`DEV-009`：integration kernel 的启动依赖 `src/integration/tests/device.c` 的存在~~
+  **已关闭（2026-12-06）**。根因不是布局：device.c 退役后
+  `integration_test_device_init` / `integration_test_device_interrupt_eoi` 变成未定义符号，
+  内核以 `-shared` 链接，链接器为它们生成 PLT + `R_X86_64_JUMP_SLOT`；而自重定位
+  （`src/arch/x86_64/boot/relocation.c`）只处理 `DT_RELA`，从不读 `DT_JMPREL`，
+  GOT 槽停在链接期占位值 `PLT+6`，第一次调用就跳到低地址 NX 页
+  （`rip == cr2 == 0x8f7d6`，与实测 dump 一致）。保留文件时符号有定义，压根没有 PLT，
+  所以"看起来依赖"。修法：删掉两处死调用点 + 内核链接加 `-z,defs`
+  （未定义符号在链接期报错，不再变成运行期跳低地址）。
 - `DSN-002` 可控执行环境、`DSN-003` 慢/坏设备 IO 边界：暂停，细节见 archive。
 - ones `ONS-007-A1`：真实 ACPI 输入已由 `FWMW` window 交付；userspace table directory、
   private copy 和动态表身份仍未完成；
