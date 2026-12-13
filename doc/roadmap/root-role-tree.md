@@ -110,6 +110,13 @@ manager 等越来越多的业务逻辑。正确做法是：
   判据三条：① 每个文件能指出它证明的内核契约；② 同一职责只允许一个 owner，zero 与 ones
   各一份即视为 bug，登记后要么迁走要么删；③ 新增目录必须先登记角色，否则 `check repository` 红。
   文档只解释理由，可执行判据在 `tools/scaffold/checkers.py:USERSPACE_SCOPE`。
+- `C-ROOT-6` Kernel 闭包不认识任何用户态协议：`<service/...>` 只允许 userspace 实现
+  （`user/**`）、它自己的头（`include/service/**`）和驱动它们的测试 owner（`integration`）
+  包含。Kernel TU 一旦包含它就说明内核认识了某个用户态协议，也就是 ones 与内核开始耦合。
+  判据在 `check-production-includes`（`service header outside userspace/test owner`），
+  反例单测在 `tests/test_checkers.py:ServiceHeaderOwnershipTests`。
+  这一条只覆盖**路径级**耦合；常量抄写、字符串、为某个用户态特设的 syscall 不在它的射程内，
+  那些靠 syscall/ABI 评审与人来判断——故意耦合不是能靠扫描器拦住的类别。
 
 ## 假设与失效条件
 

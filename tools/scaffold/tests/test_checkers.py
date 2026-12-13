@@ -849,5 +849,35 @@ class UserspaceScopeTests(unittest.TestCase):
             self.assertIn("registers missing user/root_template", result.failure_reason or "")
 
 
+class ServiceHeaderOwnershipTests(unittest.TestCase):
+    """`<service/...>` 是 userspace policy ABI；Kernel 闭包一旦包含它，就说明内核认识了
+    某个用户态协议。判据由 check-production-includes 承担，这里只固定它的两个方向。"""
+
+    @staticmethod
+    def _root(directory: str) -> Path:
+        root = Path(directory)
+        (root / "include/third-party/musl").mkdir(parents=True)
+        (root / "include/third-party/musl/COPYRIGHT").write_text("permission notice\n")
+        (root / "include/third-party/nanoprintf.h").write_text("Zero-Clause BSD\n")
+        return root
+
+    def test_kernel_translation_unit_may_not_include_service_header(self) -> None:
+        with tempfile.TemporaryDirectory() as directory:
+            root = self._root(directory)
+            (root / "src/kernel").mkdir(parents=True)
+            (root / "src/kernel/probe.c").write_text("#include <service/experimental/spawn.h>\n")
+            result = run("check-production-includes", CheckContext(root, 10))
+            self.assertEqual(result.status, "FAIL")
+            reasons = [item["reason"] for item in result.observed["violations"]]
+            self.assertIn("service header outside userspace/test owner", reasons)
+
+    def test_userspace_owner_may_include_service_header(self) -> None:
+        with tempfile.TemporaryDirectory() as directory:
+            root = self._root(directory)
+            (root / "user/service").mkdir(parents=True)
+            (root / "user/service/probe.c").write_text("#include <service/experimental/spawn.h>\n")
+            self.assertEqual(run("check-production-includes", CheckContext(root, 10)).status, "PASS")
+
+
 if __name__ == "__main__":
     unittest.main()

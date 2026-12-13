@@ -936,6 +936,13 @@ def _production_includes(context: CheckContext) -> CheckResult:
                 or relative.is_relative_to(Path("user/integration"))
                 or (len(parts) >= 4 and parts[0] == "src" and parts[1] == "arch"
                     and parts[3] == "integration"))
+    def service_consumer_owned(path: Path) -> bool:
+        # <service/...> 是 userspace policy ABI：只有用户态实现、它自己的头，以及驱动它们的
+        # 测试 owner 可以包含。Kernel 闭包出现它就说明"内核认识了某个用户态协议"。
+        relative = path.relative_to(root)
+        return (relative.is_relative_to(Path("user"))
+                or relative.is_relative_to(Path("include/service"))
+                or integration_owned(path))
     for base in source_roots:
         if not base.exists():
             continue
@@ -950,6 +957,8 @@ def _production_includes(context: CheckContext) -> CheckResult:
                     violations.append({"path": str(path.relative_to(root)), "include": include, "reason": "integration header outside owner"})
                 elif include.startswith("integration/"):
                     continue
+                elif include.startswith("service/") and not service_consumer_owned(path):
+                    violations.append({"path": str(path.relative_to(root)), "include": include, "reason": "service header outside userspace/test owner"})
                 elif include not in compiler_headers and not include.startswith(project_prefixes):
                     violations.append({"path": str(path.relative_to(root)), "include": include, "reason": "not in production allowlist"})
     return CheckResult("check-production-includes", "FAIL" if violations else "PASS",
