@@ -65,22 +65,29 @@ ones 的 `device_claim_probe` 走 claim（将随 G4 删除），`ps2_probe` 只�
 基线本身有 2 failure（`test_checkers` EarlyDirectMap 两条）与一批 import error
 （`test_integration_oracle`、`test_production_runner`、`test_root_terminal`），预先存在。
 
-## 残留（复审发现，待单独清理）
+## 残留（2026-12-13 已清理 Makefile/init/checker 侧）
 
-    user/init/production_init.c:11          #include <service/experimental/device_claim_spawn.h>
-    user/init/production_init.c:549,819     ZERO_PRODUCTION_DEVICE_ACCEPTANCE ? 4 : 2 等三元残留
-    mk/bundle-config.mk                     USERSPACE_SERVICE_OBJS 仍编 device_claim_spawn.c；
-                                            仍发 -DZERO_PRODUCTION_DEVICE_ACCEPTANCE
-    mk/kernel.mk                            device-acceptance profile 分支与 smoke-mask 报错
-    scripts/check-production-init.py:21     profile 白名单仍接受 device-acceptance
-    tools/scaffold/release.py               milestone required 集合（已修）
+    user/init/production_init.c           ZERO_PRODUCTION_DEVICE_ACCEPTANCE 三元 → 常量
+                                          （slot_count=1、waitset capacity=2）
+    mk/kernel.mk                          device-acceptance profile 分支、两个 inject-mask
+                                          守卫、-DZERO_PRODUCTION_DEVICE_ACCEPTANCE 全部删除；
+                                          profile 白名单只剩 generic
+    mk/bundle-config.mk                   两处 -DZERO_PRODUCTION_DEVICE_ACCEPTANCE 删除；
+                                          SMOKE_INJECT_MASK 保留（registry_child.nasm 用它造注入点）
+    scripts/check-production-init.py      profile 白名单 → generic
+    scripts/check-member-artifacts.py     变体排除注释同步为“成员无条件进映像”
 
-## 未完成（登记在 current_todo）
+判据：`build production-generic` PASS、`check repository` 19/19、
+五个 production smoke 全 PASS。`grep -rn ZERO_PRODUCTION_DEVICE_ACCEPTANCE src include user mk scripts`
+零命中。
+
+## 仍未完成
 
 `tools/scaffold` 里仍有 lane 的字符串分支：`capture.py:75`、`config.py:462`、
-`release.py:852/856/927`、`production_runner.py:441/822/829/1148-1187`。清理要连带改
-`test_production_runner.py` / `test_dump_decode.py`，而这两个测试文件在基线里本来就 import
-失败，所以必须单独一片做。
+`release.py:852/856/927`、`production_runner.py:441/822/829/1148-1187`，以及
+`tests/test_production_runner.py`、`tests/test_release.py` 里的 `"device-acceptance"` 夹具参数。
+它们是**校验器/夹具的 profile 形参**，与构建面已解耦：即使把这些字符串删掉，也不改变任何
+现有 gate 的判据。清理要连带改三个测试文件，单独一片做。
 
 ## 与 G4 的关系
 

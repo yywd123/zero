@@ -40,7 +40,7 @@ DIAGNOSTIC_COLOR_CFLAGS := -fdiagnostics-color=always
 endif
 endif
 
-ifeq ($(filter $(PRODUCTION_INIT_PROFILE),generic device-acceptance),)
+ifeq ($(filter $(PRODUCTION_INIT_PROFILE),generic),)
 $(error Invalid PRODUCTION_INIT_PROFILE: $(PRODUCTION_INIT_PROFILE))
 endif
 
@@ -157,21 +157,6 @@ CFLAGS += -DQEMU_INTEGRATION_TEST \
 	-DREGISTRY_BROKER_BIN=\"$(abspath $(REGISTRY_BROKER_BIN))\"
 endif
 
-ifeq ($(PRODUCTION_INIT_PROFILE),device-acceptance)
-CFLAGS += -DZERO_PRODUCTION_DEVICE_ACCEPTANCE=$(if $(filter 1,$(EXTERNAL_ROOT)),0,1)
-else
-CFLAGS += -DZERO_PRODUCTION_DEVICE_ACCEPTANCE=0
-endif
-ifneq ($(filter 4 5 6 7,$(PRODUCTION_SMOKE_INJECT_MASK)),)
-ifneq ($(PRODUCTION_INIT_PROFILE),device-acceptance)
-$(error PRODUCTION_SMOKE_INJECT_MASK bit 2 requires device-acceptance profile)
-endif
-endif
-ifneq ($(PRODUCTION_ADAPTER_INJECT_MASK),0)
-ifneq ($(PRODUCTION_INIT_PROFILE),device-acceptance)
-$(error PRODUCTION_ADAPTER_INJECT_MASK requires PRODUCTION_INIT_PROFILE=device-acceptance)
-endif
-endif
 $(shell mkdir -p $(OBJ_DIR) $(ESP_DIR)/efi/boot)
 
 default: all

@@ -558,7 +558,7 @@ static uint64_t service_waitset_create(production_state_t *state) {
 	zero_experimental_wait_waitset_create_descriptor_t create = {
 		.size = ZERO_EXPERIMENTAL_WAIT_WAITSET_CREATE_DESCRIPTOR_SIZE,
 		.version = ZERO_EXPERIMENTAL_WAIT_ABI_EPOCH,
-		.capacity = ZERO_PRODUCTION_DEVICE_ACCEPTANCE ? 4 : 2,
+		.capacity = 2,
 		.rights = ZERO_EXPERIMENTAL_WAIT_WAITSET_RIGHT_CONTROL
 			| ZERO_EXPERIMENTAL_WAIT_WAITSET_RIGHT_WAIT | CAP_RIGHT_CLOSE,
 		.quota_domain = state->root_quota_domain,
@@ -834,7 +834,7 @@ __attribute__((noreturn)) void init_main(
 	};
 	supervisor_runtime_config_t config = {
 		.contract_identity = production_contract_identity,
-		.slot_count = ZERO_PRODUCTION_DEVICE_ACCEPTANCE ? 2 : 1,
+		.slot_count = 1,
 		.restart_budget = 2,
 		.base_backoff_ns = 0,
 		.maximum_backoff_ns = 0,

@@ -577,11 +577,12 @@
   supervisor incarnation；迟到或失配结果进入orphan reconcile并fail closed。
 - Registry actor enrollment、provider publication和publish transaction绑定同一有效契约身份；publish commit重新核对当前enrollment，
   过期或不匹配时撤销准备状态。Provider死亡和unenroll继续关闭publication、watch和endpoint关系。
-- Production init使用Waitset驱动provider Endpoint和Process lifecycle；COM2 UART service已经形成真实Experimental Device consumer闭环。
+- Production init使用Waitset驱动provider Endpoint和Process lifecycle。device-acceptance userspace 设备 lane 已删除
+  （`doc/roadmap/com2-cutover.md`），COM2 的用户态消费者只剩 ones 侧的 grant/PUBLISH 路径。
 - Registry watch/overflow/rescan core已存在，但production ready smoke尚未实际发送`WATCH_CREATE`/`RESCAN`；Supervisor仍以nonblocking
   `PROCESS_WAIT` poll推进部分lifecycle并管理有界cleanup debt。
 - 受限`VTD_DENY_ALL_ACTIVATION=1` production bootstrap已消费外置sealed bundle索引并实际启动root；
-  generic/device-acceptance不建立VT-d deny-all（即没有“TE之后设备不能DMA写source”这一前提），Kernel在bootstrap入口fail closed（`stage=source-isolation`、`-ENOTSUP`），
+  generic production lane不建立VT-d deny-all（即没有“TE之后设备不能DMA写source”这一前提），Kernel在bootstrap入口fail closed（`stage=source-isolation`、`-ENOTSUP`），
   早于create_root，不建立半成品root/process/thread。embedded root便利路径与root派生generated布局输入已从Kernel构建删除，
   `container.S`只保留Kernel-owned AP trampoline（integration fixture保留）；全部production lane的bundle（root.bnd）作为独立artifact交付。
   GCC Debug实际重建root布局、普通member及bundle-only config均保持Kernel ELF/EFI与closure identity不变、bundle摘要变化；定向fresh复审`deleg_045bd0a8`确认P2-1/2/4/5在受限scope闭合。
@@ -637,7 +638,7 @@
   Kernel internal dump所需的schema owner、semantic-result owner、parser condition和verdict尚未分离。
 - Production PASS只来自diagnostic intent之前的显式guest completion；deadline NMI只产生`architectural-nmi/origin=unknown`诊断证据，
   不能提升为guest PASS。
-- Generic production和`device-acceptance`使用独立artifact personality；普通production artifact不携带Device acceptance marker或测试payload。
+- 只剩 generic production 一个 artifact personality；`ZERO_PRODUCTION_DEVICE_ACCEPTANCE`、其注入 mask 与 device-acceptance profile 已从构建面删除。
 
 ### 构建、Scaffold与供应链
 

@@ -9,8 +9,9 @@ R3-2（见 doc/roadmap/boot-environment.md 的 `## Bundle内容与成员独立�
   · 该对象的 section 字节 == 该成员 objcopy 出来的二进制；
   · 父映像里这对符号的 vaddr 区间长度 == 该 section 长度，且映像内那段文件字节逐字节相同。
 
-成员在通用变体里被 `%if ZERO_PRODUCTION_DEVICE_ACCEPTANCE` 排除，此时对象里没有成员 section、
-二进制为空，脚本要求两者一致（\"这个变体里没有该成员\"必须两处一致）。
+成员现在无条件进映像：`device-acceptance` lane 已删除（`doc/roadmap/com2-cutover.md`），
+不再有 `%if ZERO_PRODUCTION_DEVICE_ACCEPTANCE` 之类的变体排除。若将来重新引入按变体裁剪，
+两处事实（对象 section 与映像字节段）仍必须同时为空或同时存在。
 
 断言的是\"成员产物就是被链接进映像的那段字节\"，不是\"成员是独立可执行的\"；后者要等启动路径改造
 （R3-3）与交付路径（R5）。本脚本不判断成员该不该存在，只判断两处事实是否一致。

@@ -18,7 +18,7 @@ adapter_inject_mask = int(sys.argv[4], 0) if len(sys.argv) >= 5 else 0
 external_root = len(sys.argv) == 6 and sys.argv[5] == "external-root"
 if len(sys.argv) == 6 and not external_root:
     fail("unknown root delivery contract")
-if profile not in ("generic", "device-acceptance"):
+if profile not in ("generic",):
     fail(f"unknown profile {profile}")
 program_headers = subprocess.check_output(
     ["readelf", "-W", "-l", str(elf)], text=True
