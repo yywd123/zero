@@ -23,7 +23,7 @@ ROOT_FIXTURE_EXIT_AFTER_READY ?= 0
 PRODUCTION_SMOKE_INJECT_MASK ?= 0
 PRODUCTION_ADAPTER_INJECT_MASK ?= 0
 VTD_DENY_ALL_ACTIVATION ?= 0
-PLAYGROUND ?= 0
+ROOT_TEMPLATE ?= 0
 SCAFFOLD_TERM_COLOR ?= auto
 
 COLOR_ENABLED := 0
@@ -71,7 +71,7 @@ OVMF_PATH ?= ./output/scaffold-inputs/ovmf/OVMF_CODE_4M.fd
 
 OUTPUT_DIR := output
 EXTERNAL_ROOT := $(if $(filter 1,$(VTD_DENY_ALL_ACTIVATION)),$(if $(filter 1,$(QEMU_INTEGRATION_TEST)),0,1),0)
-OBJ_VARIANT := -$(TOOLCHAIN_ID)$(if $(filter 1,$(QEMU_INTEGRATION_TEST)),-qemu-integration,-production-$(PRODUCTION_INIT_PROFILE)$(if $(filter 1,$(ROOT_FIXTURE_EXIT_AFTER_READY)),-acceptance-completion,)$(if $(filter-out 0,$(PRODUCTION_SMOKE_INJECT_MASK)),-smoke-i$(PRODUCTION_SMOKE_INJECT_MASK),)$(if $(filter 1,$(VTD_DENY_ALL_ACTIVATION)),-vtd-deny-all,)$(if $(filter-out 0,$(PRODUCTION_ADAPTER_INJECT_MASK)),-adapter-i$(PRODUCTION_ADAPTER_INJECT_MASK),)$(if $(filter 1,$(PLAYGROUND)),-playground,))
+OBJ_VARIANT := -$(TOOLCHAIN_ID)$(if $(filter 1,$(QEMU_INTEGRATION_TEST)),-qemu-integration,-production-$(PRODUCTION_INIT_PROFILE)$(if $(filter 1,$(ROOT_FIXTURE_EXIT_AFTER_READY)),-acceptance-completion,)$(if $(filter-out 0,$(PRODUCTION_SMOKE_INJECT_MASK)),-smoke-i$(PRODUCTION_SMOKE_INJECT_MASK),)$(if $(filter 1,$(VTD_DENY_ALL_ACTIVATION)),-vtd-deny-all,)$(if $(filter-out 0,$(PRODUCTION_ADAPTER_INJECT_MASK)),-adapter-i$(PRODUCTION_ADAPTER_INJECT_MASK),)$(if $(filter 1,$(ROOT_TEMPLATE)),-root-template,))
 BUNDLE_OBJ_DIR := $(OUTPUT_DIR)/bundle/$(BUILD_MODE)/$(ARCH)$(OBJ_VARIANT)
 ifneq ($(EXTERNAL_ROOT),1)
 BUNDLE_OBJ_DIR = $(OBJ_DIR)
@@ -235,7 +235,7 @@ BIN_SRCS := $(filter-out %/production_init.nasm \
 		%/integration/registry/ring3_registry_broker.nasm \
 		%/integration/common/ring3_smoke_supervisor.nasm \
 		$(MEMBER_NASM_SRCS) \
-		%/playground.nasm,$(BIN_SRCS))
+		%/root_template.nasm,$(BIN_SRCS))
 endif
 BIN_OBJS := $(patsubst %.nasm,$(OBJ_DIR)/%.bin,$(BIN_SRCS))
 INTEGRATION_RUNTIME_PAYLOAD_BIN :=
@@ -378,6 +378,14 @@ SCAFFOLD_BUILD_DEPENDENCY_RECORDS += \
 	$(RING3_SMOKE_SUPERVISOR_PLAN_OBJ)|user/integration/smoke_supervisor_plan.c|$(RING3_SMOKE_SUPERVISOR_PLAN_OBJ:.o=.d) \
 	$(foreach source,user/runtime/runtime.c user/service/registry_backend.c user/service/registry_actor.c user/service/supervisor_backend.c,$(OBJ_DIR)/$(source).o|$(source)|$(OBJ_DIR)/$(source).d) \
 	$(foreach source,$(patsubst $(BUNDLE_OBJ_DIR)/%.c.o,%.c,$(USERSPACE_SERVICE_OBJS)),$(OBJ_DIR)/$(source).o|$(source)|$(OBJ_DIR)/$(source).d)
+else ifeq ($(ROOT_TEMPLATE),1)
+# 模板 root 的 source/dependency 集合只有它自己那几个文件；production init 不参与本构建，
+# 若把它列进 input，closure 会找不到从未生成的对象。
+SCAFFOLD_BUILD_SOURCE_INPUTS += src/arch/$(ARCH)/bin/root_template.nasm \
+	user/root_template/root_template.c user/runtime/runtime.c \
+	src/arch/$(ARCH)/bin/production_init.ld
+SCAFFOLD_BUILD_DEPENDENCY_RECORDS += \
+	$(foreach source,user/root_template/root_template.c user/runtime/runtime.c,$(BUNDLE_OBJ_DIR)/$(source).o|$(source)|$(BUNDLE_OBJ_DIR)/$(source).d)
 else
 SCAFFOLD_BUILD_SOURCE_INPUTS += src/arch/$(ARCH)/bin/production_init.nasm \
 	user/init/production_init.c user/runtime/runtime.c \

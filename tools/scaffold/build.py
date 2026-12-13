@@ -124,6 +124,7 @@ def _resolved_build(
         "PRODUCTION_ADAPTER_INJECT_MASK": "0",
         "QEMU_INTEGRATION_TEST": "0",
         "VTD_DENY_ALL_ACTIVATION": "0",
+        "ROOT_TEMPLATE": "0",
     }
     make_variables.update({str(key): str(value) for key, value in configured_vars.items()})
     namespace = build_output.resolve_namespace(make_variables, toolchain)

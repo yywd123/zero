@@ -45,16 +45,16 @@ PRODUCTION_INIT_USER_OBJS := $(PRODUCTION_INIT_RUNTIME_OBJ) \
 #
 # The kernel boot path is generic over the slot (container.S incbins whatever
 # PRODUCTION_INIT_ELF points at), so selecting a different root image needs no
-# kernel source change.  PLAYGROUND=1 redirects the slot and puts every object
+# kernel source change.  ROOT_TEMPLATE=1 redirects the slot and puts every object
 # under its own OBJ_VARIANT, so production artifacts are neither rebuilt nor
 # affected.  The production init image is not built at all in this mode.
-ifeq ($(PLAYGROUND),1)
-PLAYGROUND_BIN := $(BUNDLE_OBJ_DIR)/src/arch/$(ARCH)/bin/playground.bin
-PLAYGROUND_ELF := $(BUNDLE_OBJ_DIR)/src/arch/$(ARCH)/bin/playground.elf
-PLAYGROUND_START_OBJ := $(BUNDLE_OBJ_DIR)/src/arch/$(ARCH)/bin/playground.nasm.o
-PLAYGROUND_C_OBJ := $(BUNDLE_OBJ_DIR)/user/playground/playground.c.o
-PRODUCTION_INIT_BIN := $(PLAYGROUND_BIN)
-PRODUCTION_INIT_ELF := $(PLAYGROUND_ELF)
+ifeq ($(ROOT_TEMPLATE),1)
+ROOT_TEMPLATE_BIN := $(BUNDLE_OBJ_DIR)/src/arch/$(ARCH)/bin/root_template.bin
+ROOT_TEMPLATE_ELF := $(BUNDLE_OBJ_DIR)/src/arch/$(ARCH)/bin/root_template.elf
+ROOT_TEMPLATE_START_OBJ := $(BUNDLE_OBJ_DIR)/src/arch/$(ARCH)/bin/root_template.nasm.o
+ROOT_TEMPLATE_C_OBJ := $(BUNDLE_OBJ_DIR)/user/root_template/root_template.c.o
+PRODUCTION_INIT_BIN := $(ROOT_TEMPLATE_BIN)
+PRODUCTION_INIT_ELF := $(ROOT_TEMPLATE_ELF)
 endif
 
 PRODUCTION_INIT_CFLAGS = -c -std=c23 -O2 -ffreestanding -nostdlib \

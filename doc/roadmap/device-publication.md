@@ -172,7 +172,7 @@ stack 或段范围与它重叠，Kernel 不建立快照并写 `FWTB ABSENT`，�
 
 迁移代价：旧 root 严格检查 `size == 144` 且 `reserved1[0..3] == 0`
 （`user/init/production_init.c:255`、`user/playground/playground.c:44`），所以 attachment_list
-是**不兼容构造 ABI 变化**：递增 construction ABI epoch，迁移 `user/init`、`user/playground`、
+是**不兼容构造 ABI 变化**：递增 construction ABI epoch，迁移 `user/init`、`user/playground`（现名 `user/root_template`）、
 ones root 等全部消费者，删除旧固定布局。维护者已于 2026-10-25 确认这次换代。
 
 替代（未选）：EFI 阶段直接构造快照并作为 root bundle 成员；或新增 `ACPI_SNAPSHOT_MAP` syscall。

@@ -176,6 +176,8 @@
   失败时因此能看到最后到达点而不只是一个十六进制退出码。未覆盖：跨 CPU 冻结协议仍是候选
   （只靠 main thread 终止线性化点保证"之后不再变"）；report 内容的 schema/verdict 仍归 producer
   与 host parser，本片只交付 transport、前缀、容量与 section 名。
+  第一个非 production 消费者是模板 root（`user/root_template/`）：它证明“另一个 occupant 也能吃同一份
+  启动描述并把话写进槽位”，由 `production-root-template-smoke` 断言。
 - `DSN-002` 可控执行环境、`DSN-003` 慢/坏设备 IO 边界：暂停，细节见 archive。
 - ones `ONS-007-A1`：真实 ACPI 输入已由 `FWMW` window 交付；userspace table directory、
   private copy 和动态表身份仍未完成；
@@ -248,8 +250,10 @@
   （`doc/abi/lifecycle.md:199-204`），有既定的"迁入 component-owned SDK"计划且要求许可证审计先行；
   抢跑会让两侧都失去 owner。
 - **Kernel不做：ELF成员装载器。** Kernel不规定binfmt，成员由root处理；R5同时将首个映像的格式判据移到描述生产者。
-- **不做：为 playground 等 lane 保留绕过 gate 的 root 映像通道。** 理由：`mk/userspace.mk:42` 当前刻意
-  不过 gate —— 那正是 R2 要收敛的旁路。
+- **已收敛：root 映像的第二 occupant 不再是绕过 gate 的 playground。** 它已更名为模板 root
+  （`user/root_template/`），只做“吃同一份启动描述 → 往终止自述槽位写一句话 → 干净退出”，
+  由 `production-root-template-smoke` 断言（启动、`main_status=0`、report record 恰好一次）。
+  这条 lane 不借用 production init 的 gate 结论，但也不再无判据地存在。
 
 任何一条要动“不做清单”里的项，先写明真实需求与职责变更理由。
 

@@ -149,6 +149,20 @@ artifacts = [
   { role = "root-bundle", path = "{bundle_object_dir}/root.bnd" },
 ]
 
+# root 映像槽的模板 occupant：证明"另一个 root 也能启动"这件事可构建、可运行。
+[build.production-root-template]
+personality = "production"
+make_target = "all root-bundle kernel-closure"
+# 没有 VT-d deny-all 时内核按设计拒绝交付 root（source-isolation/-ENOTSUP），
+# 所以模板 root 也必须走隔离前提，而不是偷偷放宽判据。
+make_vars = { ROOT_TEMPLATE = "1", VTD_DENY_ALL_ACTIVATION = "1" }
+validation = ["lto", "efi-reproducible"]
+artifacts = [
+  { role = "symbols", path = "{object_dir}/libzero.so" },
+  { role = "efi", path = "{object_dir}/zero.efi" },
+  { role = "root-bundle", path = "{bundle_object_dir}/root.bnd" },
+]
+
 [build.integration]
 personality = "integration"
 make_target = "all"
@@ -495,6 +509,47 @@ match_data = 1
 [debug.production-isolation-reject-bundle-missing]
 extends = "production-isolation-reject-smoke"
 environment = { ZERO_PRODUCTION_EXPECT = "isolation-reject", ZERO_PRODUCTION_ROOT_BUNDLE_FIXTURE = "missing" }
+# 模板 root 的声明：能启动、能通过 RPRT 自述、能干净退出。它是"root 映像可替换"的唯一运行期证人。
+[debug.production-root-template-smoke]
+kind = "production-smoke"
+backend = "production-efi-ready"
+build = "production-root-template"
+build_policy = "ensure"
+timeout_seconds = 1800
+environment = { ZERO_PRODUCTION_REQUIRE_VTD_DENY_ALL = "1" }
+
+[debug.production-root-template-smoke.conditions.terminal_reason]
+source = "terminal.dump"
+parser = "terminal-dump.v1"
+field = "envelope.reason"
+match_policy = "equals"
+match_data = "root-main-thread-exit"
+
+[debug.production-root-template-smoke.conditions.main_source]
+source = "terminal.dump"
+parser = "terminal-dump.v1"
+section = "zero.dump.root-terminal.experimental"
+field = "fields.main_source"
+match_policy = "equals"
+match_data = "process-exit"
+
+[debug.production-root-template-smoke.conditions.main_status]
+source = "terminal.dump"
+parser = "terminal-dump.v1"
+section = "zero.dump.root-terminal.experimental"
+field = "fields.main_status"
+match_policy = "equals"
+match_data = "0000000000000000"
+
+# 自述槽位真的收到了模板写的那句话：这是 RPRT 端到端的运行期证人。
+[debug.production-root-template-smoke.conditions.root_report]
+source = "terminal.dump"
+parser = "dump-text.v1"
+section = "zero.dump.root-report.experimental"
+record = "root-template: boot ok"
+match_policy = "equals"
+match_data = 1
+
 [debug.production-vtd-deny-all-smoke]
 kind = "production-smoke"
 backend = "production-efi-ready"

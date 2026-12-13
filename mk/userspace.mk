@@ -35,28 +35,29 @@ $(BUNDLE_OBJ_DIR)/user/%.c.o: user/%.c $(BUNDLE_CONFIG_STAMP)
 	@mkdir -p $(dir $@)
 	@$(CC) $(PRODUCTION_INIT_CFLAGS) -o $@ $<
 
-# 生产 init 镜像与 playground root 镜像互斥地占用同一个 root image 槽
+# 生产 init 镜像与模板 root 镜像互斥地占用同一个 root image 槽
 # （PRODUCTION_INIT_BIN），所以每次构建只定义其中一套规则。
-ifeq ($(PLAYGROUND),1)
+ifeq ($(ROOT_TEMPLATE),1)
 
-$(PLAYGROUND_START_OBJ): src/arch/$(ARCH)/bin/playground.nasm \
+$(ROOT_TEMPLATE_START_OBJ): src/arch/$(ARCH)/bin/root_template.nasm \
 		$(BUNDLE_CONFIG_STAMP) $(NASM_SYSCALL_INC)
 	@echo "  USER-NASM $@"
 	@mkdir -p $(dir $@)
 	@$(NASM) $(PRODUCTION_INIT_NASM_FLAGS) \
 		-I $(dir $(NASM_SYSCALL_INC)) -f elf64 -o $@ $<
 
-$(PLAYGROUND_ELF): $(PLAYGROUND_START_OBJ) $(PLAYGROUND_C_OBJ) \
+$(ROOT_TEMPLATE_ELF): $(ROOT_TEMPLATE_START_OBJ) $(ROOT_TEMPLATE_C_OBJ) \
 		$(PRODUCTION_INIT_RUNTIME_OBJ) \
 		src/arch/$(ARCH)/bin/production_init.ld
 	@echo "  USER-LINK $@"
-	@$(LD) $(PRODUCTION_INIT_LDFLAGS) -o $@ $(PLAYGROUND_START_OBJ) \
-		$(PLAYGROUND_C_OBJ) $(PRODUCTION_INIT_RUNTIME_OBJ)
+	@$(LD) $(PRODUCTION_INIT_LDFLAGS) -o $@ $(ROOT_TEMPLATE_START_OBJ) \
+		$(ROOT_TEMPLATE_C_OBJ) $(PRODUCTION_INIT_RUNTIME_OBJ)
 
 # 这里刻意不调用 scripts/check-production-init.py：那个 gate 断言的是
 # production init 自己的职责（registry/supervisor core、profile=generic）。
-# playground 自己的声明还没写；在它存在之前，这条 lane 不得借用生产 gate 的结论。
-$(PLAYGROUND_BIN): $(PLAYGROUND_ELF)
+# 模板 root 自己的声明就是 scaffold 的 production-root-template-smoke：能启动、能把
+# 一句话写进终止自述槽位、能干净退出。这条 lane 不借用生产 gate 的结论。
+$(ROOT_TEMPLATE_BIN): $(ROOT_TEMPLATE_ELF)
 	@echo "  USER-BIN $@"
 	@mkdir -p $(dir $@)
 	@$(OBJCOPY) -O binary $< $@
