@@ -23,7 +23,7 @@ efi = pathlib.Path(sys.argv[3])
 epoch = int(sys.argv[4])
 expected_image_base = int(sys.argv[5], 0) if len(sys.argv) == 6 else 0x1000000
 # production-init flat image 不是 Kernel 输入；它由外部 bundle 生产者拥有，
-# 单独由 scripts/check-production-init.py / pack-root-bundle.py 校验。
+# 单独由 scripts/check-root-image.py / pack-root-bundle.py 校验。
 data = efi.read_bytes()
 if len(data) < 0x40 or data[:2] != b"MZ":
     fail(f"{efi} is not a DOS/PE image")

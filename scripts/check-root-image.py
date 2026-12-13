@@ -5,21 +5,17 @@ import sys
 
 
 def fail(message: str) -> None:
-    raise SystemExit(f"production init artifact gate: {message}")
+    raise SystemExit(f"root image artifact gate: {message}")
 
 
-if len(sys.argv) not in (4, 5, 6):
-    fail("usage: check-production-init.py ELF BIN PROFILE [ADAPTER_INJECT_MASK]")
+if len(sys.argv) not in (3, 4):
+    fail("usage: check-root-image.py ELF BIN [external-root]")
 
 elf = pathlib.Path(sys.argv[1])
 binary = pathlib.Path(sys.argv[2])
-profile = sys.argv[3]
-adapter_inject_mask = int(sys.argv[4], 0) if len(sys.argv) >= 5 else 0
-external_root = len(sys.argv) == 6 and sys.argv[5] == "external-root"
-if len(sys.argv) == 6 and not external_root:
+external_root = len(sys.argv) == 4 and sys.argv[3] == "external-root"
+if len(sys.argv) == 4 and not external_root:
     fail("unknown root delivery contract")
-if profile not in ("generic",):
-    fail(f"unknown profile {profile}")
 program_headers = subprocess.check_output(
     ["readelf", "-W", "-l", str(elf)], text=True
 )
@@ -51,7 +47,7 @@ symbols = subprocess.check_output(
 )
 required = (
     "_start",
-    "init_main",
+    "reference_root_main",
     "registry_init",
     "registry_set_owner_assert",
     "registry_enroll_with_contract",
@@ -109,6 +105,6 @@ if b"zero: unauthorized child debug marker" in flat:
 	fail("flat binary still contains the retired debug_child witness")
 
 print(
-    "production init artifact gate: fixed RX flat image, NASM entry, "
-    f"registry/supervisor core, profile={profile}, no bss/relocations/undefined PASS"
+    "root image artifact gate: fixed RX flat image, NASM entry, "
+    "registry/supervisor core, no bss/relocations/undefined PASS"
 )

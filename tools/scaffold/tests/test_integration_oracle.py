@@ -12,7 +12,7 @@ from integration_oracle import (
     OracleError, evaluate, evaluate_failure_text, evaluate_fatal,
     evaluate_fatal_uart_busy, main,
 )
-from tools.scaffold.tests.test_dump_decode import catalog_messages_dump, test_dump
+from tools.scaffold.tests.test_dump_decode import build_dump, catalog_messages_dump
 
 
 def _u64(value: int) -> bytes:
@@ -71,7 +71,7 @@ def serial(completion: str, extra: str = "") -> bytes:
     begin = message_dump.index(b"zero.dump.messages.v1 begin")
     end_marker = b"zero.dump.messages.v1 end\n"
     end = message_dump.index(end_marker, begin) + len(end_marker)
-    return test_dump("pass", ring).replace(
+    return build_dump("pass", ring).replace(
         b"zero.dump.envelope.v1 end\n",
         message_dump[begin:end] + b"zero.dump.envelope.v1 end\n",
     )

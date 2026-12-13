@@ -18,10 +18,9 @@ ifneq ($(filter run-only build-run copy-esp,$(MAKECMDGOALS)),)
 $(error integration runs are not part of the Make surface: use `scaffold run <profile>`; QEMU_INTEGRATION_TEST=1 is build-only for `make all`)
 endif
 endif
-PRODUCTION_INIT_PROFILE ?= generic
+ROOT_IMAGE_PROFILE ?= generic
 ROOT_FIXTURE_EXIT_AFTER_READY ?= 0
 PRODUCTION_SMOKE_INJECT_MASK ?= 0
-PRODUCTION_ADAPTER_INJECT_MASK ?= 0
 VTD_DENY_ALL_ACTIVATION ?= 0
 ROOT_TEMPLATE ?= 0
 SCAFFOLD_TERM_COLOR ?= auto
@@ -40,8 +39,8 @@ DIAGNOSTIC_COLOR_CFLAGS := -fdiagnostics-color=always
 endif
 endif
 
-ifeq ($(filter $(PRODUCTION_INIT_PROFILE),generic),)
-$(error Invalid PRODUCTION_INIT_PROFILE: $(PRODUCTION_INIT_PROFILE))
+ifeq ($(filter $(ROOT_IMAGE_PROFILE),generic),)
+$(error Invalid ROOT_IMAGE_PROFILE: $(ROOT_IMAGE_PROFILE))
 endif
 
 GIT_DESCRIBE := $(shell git describe --tags --always --dirty 2>/dev/null || echo unknown)
@@ -71,7 +70,7 @@ OVMF_PATH ?= ./output/scaffold-inputs/ovmf/OVMF_CODE_4M.fd
 
 OUTPUT_DIR := output
 EXTERNAL_ROOT := $(if $(filter 1,$(VTD_DENY_ALL_ACTIVATION)),$(if $(filter 1,$(QEMU_INTEGRATION_TEST)),0,1),0)
-OBJ_VARIANT := -$(TOOLCHAIN_ID)$(if $(filter 1,$(QEMU_INTEGRATION_TEST)),-qemu-integration,-production-$(PRODUCTION_INIT_PROFILE)$(if $(filter 1,$(ROOT_FIXTURE_EXIT_AFTER_READY)),-acceptance-completion,)$(if $(filter-out 0,$(PRODUCTION_SMOKE_INJECT_MASK)),-smoke-i$(PRODUCTION_SMOKE_INJECT_MASK),)$(if $(filter 1,$(VTD_DENY_ALL_ACTIVATION)),-vtd-deny-all,)$(if $(filter-out 0,$(PRODUCTION_ADAPTER_INJECT_MASK)),-adapter-i$(PRODUCTION_ADAPTER_INJECT_MASK),)$(if $(filter 1,$(ROOT_TEMPLATE)),-root-template,))
+OBJ_VARIANT := -$(TOOLCHAIN_ID)$(if $(filter 1,$(QEMU_INTEGRATION_TEST)),-qemu-integration,-production-$(ROOT_IMAGE_PROFILE)$(if $(filter 1,$(ROOT_FIXTURE_EXIT_AFTER_READY)),-acceptance-completion,)$(if $(filter-out 0,$(PRODUCTION_SMOKE_INJECT_MASK)),-smoke-i$(PRODUCTION_SMOKE_INJECT_MASK),)$(if $(filter 1,$(VTD_DENY_ALL_ACTIVATION)),-vtd-deny-all,)$(if $(filter 1,$(ROOT_TEMPLATE)),-root-template,))
 BUNDLE_OBJ_DIR := $(OUTPUT_DIR)/bundle/$(BUILD_MODE)/$(ARCH)$(OBJ_VARIANT)
 ifneq ($(EXTERNAL_ROOT),1)
 BUNDLE_OBJ_DIR = $(OBJ_DIR)
@@ -216,7 +215,7 @@ BIN_SRCS := $(call find_files,src/arch/$(ARCH)/bin/,,".*\.nasm$$")
 ifneq ($(QEMU_INTEGRATION_TEST),1)
 BIN_SRCS := $(filter %/ap_boot.nasm,$(BIN_SRCS))
 else
-BIN_SRCS := $(filter-out %/production_init.nasm \
+BIN_SRCS := $(filter-out %/reference_root.nasm \
 		%/integration/registry/ring3_registry_broker.nasm \
 		%/integration/common/ring3_smoke_supervisor.nasm \
 		$(MEMBER_NASM_SRCS) \
@@ -334,12 +333,12 @@ $(OBJ_DIR)/%.S.o: %.S $(CONFIG_STAMP)
 DEPS = $(OBJS:.o=.d)
 DEPS += $(AS_OBJS:.o=.o.d)
 DEPS += $(BIN_OBJS:%=%.d)
-DEPS += $(PRODUCTION_INIT_C_OBJ:.o=.d) $(PRODUCTION_INIT_USER_OBJS:.o=.d) \
+DEPS += $(ROOT_IMAGE_C_OBJ:.o=.d) $(ROOT_IMAGE_USER_OBJS:.o=.d) \
 	$(USERSPACE_SERVICE_OBJS:.o=.d) $(REGISTRY_BROKER_C_OBJ:.o=.d) \
 	$(RING3_SMOKE_SUPERVISOR_C_OBJ:.o=.d) \
 	$(RING3_SMOKE_SUPERVISOR_PLAN_OBJ:.o=.d)
 SCAFFOLD_BUILD_SOURCE_INPUTS := $(C_SRCS) $(AS_SRCS) $(BIN_SRCS) \
-	src/arch/$(ARCH)/bin/production_init.nasm $(MEMBER_NASM_SRCS) $(MEMBER_INCS) \
+	src/arch/$(ARCH)/bin/reference_root.nasm $(MEMBER_NASM_SRCS) $(MEMBER_INCS) \
 	Makefile mk/kernel.mk mk/bundle-config.mk mk/hosttest.mk mk/userspace.mk scaffold.toml tools/scaffold/build.py \
 	tools/scaffold/common.py tools/scaffold/config.py \
 	tools/scaffold/artifact_validation.py tools/scaffold/license_compliance.py \
@@ -360,7 +359,7 @@ SCAFFOLD_BUILD_SOURCE_INPUTS += \
 	user/runtime/runtime.c user/service/registry_backend.c \
 	user/service/registry_actor.c user/service/supervisor_backend.c \
 	$(patsubst $(BUNDLE_OBJ_DIR)/%.c.o,%.c,$(USERSPACE_SERVICE_OBJS)) \
-	src/arch/$(ARCH)/bin/production_init.ld
+	src/arch/$(ARCH)/bin/reference_root.ld
 SCAFFOLD_BUILD_DEPENDENCY_RECORDS += \
 	$(REGISTRY_BROKER_C_OBJ)|user/integration/registry_broker.c|$(REGISTRY_BROKER_C_OBJ:.o=.d) \
 	$(RING3_SMOKE_SUPERVISOR_C_OBJ)|user/integration/smoke_supervisor.c|$(RING3_SMOKE_SUPERVISOR_C_OBJ:.o=.d) \
@@ -372,18 +371,18 @@ else ifeq ($(ROOT_TEMPLATE),1)
 # 若把它列进 input，closure 会找不到从未生成的对象。
 SCAFFOLD_BUILD_SOURCE_INPUTS += src/arch/$(ARCH)/bin/root_template.nasm \
 	user/root_template/root_template.c user/runtime/runtime.c \
-	src/arch/$(ARCH)/bin/production_init.ld
+	src/arch/$(ARCH)/bin/reference_root.ld
 SCAFFOLD_BUILD_DEPENDENCY_RECORDS += \
 	$(foreach source,user/root_template/root_template.c user/runtime/runtime.c,$(BUNDLE_OBJ_DIR)/$(source).o|$(source)|$(BUNDLE_OBJ_DIR)/$(source).d)
 else
-SCAFFOLD_BUILD_SOURCE_INPUTS += src/arch/$(ARCH)/bin/production_init.nasm \
-	user/init/production_init.c user/runtime/runtime.c \
+SCAFFOLD_BUILD_SOURCE_INPUTS += src/arch/$(ARCH)/bin/reference_root.nasm \
+	user/init/reference_root.c user/runtime/runtime.c \
 	user/service/registry_backend.c user/service/registry_actor.c \
 	user/service/supervisor_backend.c \
 	$(patsubst $(BUNDLE_OBJ_DIR)/%.c.o,%.c,$(USERSPACE_SERVICE_OBJS)) \
-	src/arch/$(ARCH)/bin/production_init.ld scripts/check-production-init.py
+	src/arch/$(ARCH)/bin/reference_root.ld scripts/check-root-image.py
 SCAFFOLD_BUILD_DEPENDENCY_RECORDS += \
-	$(foreach source,user/init/production_init.c user/runtime/runtime.c user/service/registry_backend.c user/service/registry_actor.c user/service/supervisor_backend.c,$(BUNDLE_OBJ_DIR)/$(source).o|$(source)|$(BUNDLE_OBJ_DIR)/$(source).d) \
+	$(foreach source,user/init/reference_root.c user/runtime/runtime.c user/service/registry_backend.c user/service/registry_actor.c user/service/supervisor_backend.c,$(BUNDLE_OBJ_DIR)/$(source).o|$(source)|$(BUNDLE_OBJ_DIR)/$(source).d) \
 	$(foreach source,$(patsubst $(BUNDLE_OBJ_DIR)/%.c.o,%.c,$(USERSPACE_SERVICE_OBJS)),$(BUNDLE_OBJ_DIR)/$(source).o|$(source)|$(BUNDLE_OBJ_DIR)/$(source).d)
 endif
 -include $(DEPS)

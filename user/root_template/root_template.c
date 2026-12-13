@@ -2,7 +2,7 @@
  * 官方可构建的模板 root 映像。
  *
  * 它不是产品：存在的唯一理由是证明 root 映像槽可被替换——在同样的固定启动描述、
- * 同样的 `production_init.ld` 约束（无 .data / 无 .bss / 无 relocation）下，另一个
+ * 同样的 `reference_root.ld` 约束（无 .data / 无 .bss / 无 relocation）下，另一个
  * occupant 也能启动并把结论写进 root 终止自述槽位，然后干净退出。
  *
  * 因此这里刻意只做三件事：校验启动描述够用、往自述槽位写一句话、`process_exit(0)`。

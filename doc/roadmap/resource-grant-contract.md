@@ -358,7 +358,7 @@ resource grant 的 `length` 是**物理范围长度**（BAR 或窗口的原始�
 
 ```text
 ROOT_OPEN(kind) -> grant 句柄
-闸门：process->production_init_root（内核自己认识的 root 身份，不是调用者声明）
+闸门：process->root_occupant（内核自己认识的 root 身份，不是调用者声明）
 语义：每种 kind 只成功一次，重复调用返回 -EEXIST
 ```
 

@@ -1036,7 +1036,7 @@ Root自述fallback及bounded memory-object提案仍不激活；恢复讨论须�
   `production_contract_identity`，三处引用。**修复保留**（它是对的；回退等于重新引入缺陷）。
 - **第二层（已定位到行，不修）**：修复后该 lane 变成**静默挂起**：4 个 CPU 全 idle（CPU0 在
   `src/arch/x86_64/main.c:226` 的内核 idle loop，AP 在 `kernel/cpu.c:237`），串口零输出、无终态。
-  机制在 `user/init/production_init.c:2276-2290` 的主循环：`progressed == 0` 且
+  机制在 `user/init/reference_root.c:2276-2290` 的主循环：`progressed == 0` 且
   `!supervisor_has_active_spawn()` 时调 `service_waitset_block()`，而它构造的等待描述符是
   `.deadline_ns = UINT64_MAX`。**只要 COM2 子进程的事件不来，它就永远睡在那里：既不 ready 也不
   fail，且没有任何输出** —— 与观测完全一致。
@@ -1053,8 +1053,8 @@ Root自述fallback及bounded memory-object提案仍不激活；恢复讨论须�
 当前剩余是integration迁移与完整工具closure等未闭合范围，不重新裁定已实施的cutover。
 
 原偏差分两层。
-(a) **内容越界**：`src/arch/x86_64/bin/container.S:45`以`.incbin PRODUCTION_INIT_ELF`把`production_init.elf`嵌进Kernel artifact，
-而该镜像含`src/arch/x86_64/bin/production_init.nasm`里4个`*_child_start`/`*_end`字节区间（`production_debug_child` 81 B、
+(a) **内容越界**：`src/arch/x86_64/bin/container.S:45`以`.incbin ROOT_IMAGE_ELF`把`production_init.elf`嵌进Kernel artifact，
+而该镜像含`src/arch/x86_64/bin/reference_root.nasm`里4个`*_child_start`/`*_end`字节区间（`production_debug_child` 81 B、
 `production_registry_child` 1497 B，另两个在acceptance变体）以及整个服务组合 —— Kernel closure因此含KARCH-007排除的
 manager/service/provider职责。
 (b) **identity未隔离**：改任一个userspace服务的字节会改变`zero.efi`的字节，即外部component变化被吸收进Kernel artifact identity，
@@ -1095,8 +1095,8 @@ R编号保持不变；以下R1/R2/R3记录既有实现和旧方案的追溯证�
         构建失败并报 `ELF entry 0x400000 != ROOT_IMAGE_ENTRY_POINT 0x600000`
         （改动前同一改动：`make` 退出码 0、故障只在运行期）。
    R2   ✅ 已实测：布局事实收敛为两个 owner（人拥有的 ABI 头 + 从链接产物生成的 layout 头），
-        生成器在构建期断言两者一致；`check-production-init.py` 原有的 `0x400000` 字面量保留为第二道。
-   R3   证人：改任一个成员源文件（例如 `production_init.nasm` 里 `production_registry_child`
+        生成器在构建期断言两者一致；`check-root-image.py` 原有的 `0x400000` 字面量保留为第二道。
+   R3   证人：改任一个成员源文件（例如 `reference_root.nasm` 里 `production_registry_child`
         那一节）而**不改任何内核源** → 当前 `zero.efi` 的字节就会变。这就是 DEV-007(b) 的反例，
         当前为红；完成后必须不再发生。
    R5   证人：内核镜像当前含 userspace 字节（`container.S:45` 的 `.incbin`）；且
@@ -1116,25 +1116,25 @@ R编号保持不变；以下R1/R2/R3记录既有实现和旧方案的追溯证�
     与`## 启动信任链`两条`CONFIRMED`条款冲突，已改判。
   - 门禁：装载器验证逻辑有host单测，且含"可执行段/flags/entry被改坏即拒"的反例；真QEMU启动到ready。
   - **必须先红的证人**（2026-10-01已实测确认成立）：只把`src/kernel/production_init.c:18`的
-    `PRODUCTION_INIT_CODE_VADDR`改成另一个值（实测改成`0x600000`），`env -u CONDA_PREFIX make` **退出码0**、
+    `ROOT_IMAGE_CODE_VADDR`改成另一个值（实测改成`0x600000`），`env -u CONDA_PREFIX make` **退出码0**、
     含gate的recipe确实执行并通过 —— 该常量在两个产物中零引用，故障只在运行期（反汇编显示镜像非位置无关，
     映射到新地址会访问未映射地址）。R1落地后这条反例必须由gate抓住。
   - 证人入口写清楚：不存在名为`check production-init`的scaffold profile（`scaffold.toml`只有`check.repository`）；
-    真实gate是`mk/userspace.mk:64`在构建`production_init.bin`时内联调用的`scripts/check-production-init.py`。
+    真实gate是`mk/userspace.mk:64`在构建`production_init.bin`时内联调用的`scripts/check-root-image.py`。
   - 依赖与风险：动内核boot路径。R1只替换"root映像如何被加载"，**不引入首验证器实体**、不依赖Root Bundle envelope
     （外层root policy的载体当前不存在），因此仍可独立推进；但契约须声明该映像在KARCH-012下就是首验证器这一角色。
-- **R2｜把布局事实收敛为单一来源**：`src/kernel/production_init.c:18-22`、`src/arch/x86_64/bin/production_init.ld`的
-  `. = 0x400000`、`scripts/check-production-init.py:30-31/:95-96`。
+- **R2｜把布局事实收敛为单一来源**：`src/kernel/production_init.c:18-22`、`src/arch/x86_64/bin/reference_root.ld`的
+  `. = 0x400000`、`scripts/check-root-image.py:30-31/:95-96`。
   - 注意现状（2026-10-01核实）：三处里**有两处已经互校** —— 改链接脚本会让gate的vaddr/entry断言变红；
     真正零校验的只有内核C常量。**因此R2不得简单删除gate的断言**（那是删掉一层现有保护），
     而是让三处收敛到一个可核对的来源，使"内核常量 == 映像自述 == 链接产物"成为构建期可见的事实。
   - 门禁：只改内核C常量时gate变红（即R1的证人反例被抓住）；链接脚本与gate的现有互校不丢失。
-  - 不在本项内：`PRODUCTION_INIT_BOOTSTRAP_VADDR` —— 它属launch description，已作为`initial_argument0`传给userspace，
+  - 不在本项内：`ROOT_IMAGE_BOOTSTRAP_VADDR` —— 它属launch description，已作为`initial_argument0`传给userspace，
     由Kernel继续提供，不由映像自述取代。
-  - 同源问题（复审附带发现）：`Makefile:107-120`的`PLAYGROUND=1`会把`PRODUCTION_INIT_BIN`重定向到playground镜像，
-    而`mk/userspace.mk:42`注释明说该lane**刻意不调用**`scripts/check-production-init.py` ——
+  - 同源问题（复审附带发现）：`Makefile:107-120`的`PLAYGROUND=1`会把`ROOT_IMAGE_BIN`重定向到playground镜像，
+    而`mk/userspace.mk:42`注释明说该lane**刻意不调用**`scripts/check-root-image.py` ——
     即存在第二条不经gate的root image通道，其链接基址可任意。R2的收敛要覆盖全部root image lane。
-- **R3｜member独立化**：把`user/init/production_init.c`承载的服务组合与4个`*_child_start`/`*_end`区间拆成具有各自
+- **R3｜member独立化**：把`user/init/reference_root.c`承载的服务组合与4个`*_child_start`/`*_end`区间拆成具有各自
   content identity的member产物，经Root Bundle envelope交付。
   - **候选契约已草成（2026-10-01）**：`doc/roadmap/boot-environment.md`的`## Bundle内容与成员独立化候选契约`
     （`PROPOSED`，待独立复审与维护者确认）。本节其余内容是它的执行面。
@@ -1153,7 +1153,7 @@ R编号保持不变；以下R1/R2/R3记录既有实现和旧方案的追溯证�
        Kernel只enforce映射安全不变量同样满足KARCH-012）。
     3. **风险类别**：R3**不动内核ABI**。`native_image`是service公共契约
        （`include/service/experimental/spawn.h`）加userspace实现
-       （`user/service/core/native_image.c` 7处、`user/integration/*` 9处、`user/init/production_init.c` 5处）。
+       （`user/service/core/native_image.c` 7处、`user/integration/*` 9处、`user/init/reference_root.c` 5处）。
        附带异常：`include/zero/experimental/native_image.h`挂在内核命名空间却只有userspace消费者（R4会删它，
        不必单独处理，但要知道它在那里）。
     4. **成员分类（原文本漏项）**：4个区间不是同一类 —— `production_registry_child`是production成员，
@@ -1176,7 +1176,7 @@ R编号保持不变；以下R1/R2/R3记录既有实现和旧方案的追溯证�
     **内核侧只剩 R5**：bundle 索引/transport 与移除 `.incbin` —— 它才是关闭 `DEV-007(a)/(b)` 的那一步。
   - **R3-2 已实施（2026-10-01）**：四个成员从"父镜像的文本切片"变成各自独立装配的产物 ——
     `src/arch/x86_64/bin/member/{debug,registry,com2,vga}_child.nasm`（各自 section、各自
-    `global *_start/_end`）、各自对象与二进制，`production_init.ld` 显式分段；构建期由
+    `global *_start/_end`）、各自对象与二进制，`reference_root.ld` 显式分段；构建期由
     `scripts/check-member-artifacts.py` 断言"成员产物就是被链接进映像的那段字节"（两个变体都跑，
     含"该变体里没有这个成员"的一致性）。实测身份：通用 debug 81 B / registry 1497 B；
     验收另加 com2 2120 B / vga 449 B。
@@ -1192,8 +1192,8 @@ R编号保持不变；以下R1/R2/R3记录既有实现和旧方案的追溯证�
        `playground.nasm` 同一类）。已在 integration 的 `filter-out` 里按变量排除 —— 注意 make 的
        pattern 只认一个 `%`，`%/member/%.nasm` 是无效模式（第二个 `%` 被当字面量）。
     3. **nasm 不做依赖跟踪**：共享 `.inc` 不写进成员装配规则就不会触发重建 —— 已作为显式前置，并与
-       成员源、`production_init.nasm` 一起登记进 `SCAFFOLD_BUILD_SOURCE_INPUTS`。
-    另：既有 gate `check-production-init.py` 的 "flat binary must contain exactly one denied child marker"
+       成员源、`reference_root.nasm` 一起登记进 `SCAFFOLD_BUILD_SOURCE_INPUTS`。
+    另：既有 gate `check-root-image.py` 的 "flat binary must contain exactly one denied child marker"
     已覆盖 debug 成员的负向断言 —— 第一次做证人时改 marker 文本正是被它拦下（gate 在正常工作）。
   - **独立复审（2026-10-01，两个fresh context，17条finding）**：已并入候选契约 —— 成员绑定事实的authority归属
     （不得沿用root的构建期常量；候选=首验证器给出的launch typed描述）、"绑定"与pre-boot"已认证外层"的术语区分、
@@ -1204,7 +1204,7 @@ R编号保持不变；以下R1/R2/R3记录既有实现和旧方案的追溯证�
     **未做（本轮未处置）**：`doc/implementation/elf-image-loading.md`的作用域从"root单例绑定"扩到"多成员绑定"——
     待"结构符合性判定归属"裁定后再改，避免两次改写。另：`include/kernel/elf_image.h:18`曾残留"未接线"注释，已同步。
 - **R4｜`native_image`退休**（R3完成后）：删除`user/service/core/native_image.c`、`include/zero/experimental/native_image.h`、
-  `unittests/native_image_wire_v1_test.c`、两处手工写wire头的代码（`user/init/production_init.c:963-977`、
+  `unittests/native_image_wire_v1_test.c`、两处手工写wire头的代码（`user/init/reference_root.c:963-977`、
   `user/integration/registry_broker.c:528-545`），以及ABI登记（`doc/abi/lifecycle.md:198/:205`、
   `doc/abi/experimental/native-image.md`）。不保留wrapper、别名或旧parser。
   - 门禁：全树`native_image`零命中；`lifecycle.md`的两个身份行删除；`license-inventory`总数与digest同步。
@@ -1268,7 +1268,7 @@ R1/R2/R3已做的ELF与布局工作是过渡实现，R5需要解除其Kernel依�
 - 工作树：本任务的改动全部staged、无未跟踪杂项、**未commit**（维护者明确：milestone不在日常开发里跑，开发期可以是dirty的）。
 - 验证入口（按改动范围选跑）：`make` · `./scaffold debug production-efi-ready-smoke`（真OVMF/QEMU）·
   `./scaffold debug-matrix host-unittest` · `make QEMU_INTEGRATION_TEST=1` ·
-  `make PRODUCTION_INIT_PROFILE=device-acceptance PRODUCTION_ACCEPTANCE_COMPLETION=1` ·
+  `make ROOT_IMAGE_PROFILE=device-acceptance PRODUCTION_ACCEPTANCE_COMPLETION=1` ·
   `make CC=clang BUILD_MODE=release` · `make PLAYGROUND=1 PRODUCTION_ACCEPTANCE_COMPLETION=1` ·
   `./scaffold check repository`。注意：`release.milestone` 要求clean tree，开发期跑不了。
 
@@ -1436,7 +1436,7 @@ R1/R2/R3已做的ELF与布局工作是过渡实现，R5需要解除其Kernel依�
   `production_init_fail("source-isolation", -ENOTSUP)`，早于`resource_domain_create_root`，不建立半成品root/process/thread，
   不伪root exit、不改报告。删除production embedded root链：`container.S`的`.production_init` incbin、`elf_image`
   （`include/kernel/elf_image.h`/`src/kernel/elf_image/`/`unittests/elf_image_test.c`）、`scripts/gen-root-image-layout.py`、
-  generated布局头、linker `.production_init` KEEP、objcopy `-j .production_init`、`-DPRODUCTION_INIT_ELF`及`BIN_OBJS += PRODUCTION_INIT_BIN`；
+  generated布局头、linker `.production_init` KEEP、objcopy `-j .production_init`、`-DROOT_IMAGE_ELF`及`BIN_OBJS += ROOT_IMAGE_BIN`；
   `root_image_binding.h`收敛为audit cookie（唯一消费者`production_init_launch`）。危害ELF反例保留在真实packer测试
   `tools/scaffold/tests/test_root_bundle_packer.py`；integration fixture与AP trampoline保留。全部production build profile
   （含故障注入）改交付独立`root-bundle` role并`make all root-bundle kernel-closure`；Kernel config只保留terminal personality与

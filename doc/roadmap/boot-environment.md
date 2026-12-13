@@ -62,7 +62,7 @@ Root启动索引的字段级schema由R5a建立唯一implementation owner；本�
 - 打包器必须产生可直接映射的启动描述；Kernel不做ELF解析、动态链接或重定位。需要这些处理的输入由打包方预处理，
   后续成员的格式处理则由root完成。
 - 拒绝规则必须**有界且在任何映射之前完成**，且每个上界都要有显式数值与唯一 owner，不得留成散落常量
-  （当前 `src/kernel/production_init.c` 的 128 KiB 与 `scripts/check-production-init.py` 的同名上限
+  （当前 `src/kernel/production_init.c` 的 128 KiB 与 `scripts/check-root-image.py` 的同名上限
   就是这样一对）。
 - stack 区间、bootstrap block 区间与初始 `rsp` 所在页必须作为显式保留区间输入，任何段不得与其相交；
   否则 `map_fixed` 会因 `EEXIST` 失败并 panic。
@@ -168,7 +168,7 @@ R5 的内核侧工作只有两件：去掉 `src/arch/x86_64/bin/container.S` 的
   不得为测试建立Kernel侧test-only启动入口或embedded fallback。
 - 成员分类（**更正**）：`production_registry_child`是production成员；两个`ZERO_PRODUCTION_DEVICE_ACCEPTANCE`下的device child
   是验收成员；而`production_debug_child`**当前没有任何launcher**（全树只命中它自身的定义，对比`production_registry_child`
-  被`user/init/production_init.c`使用），且它断言的是**production安全不变量**（`DEBUG_WRITE`在production下只对内核bootstrap
+  被`user/init/reference_root.c`使用），且它断言的是**production安全不变量**（`DEBUG_WRITE`在production下只对内核bootstrap
   创建的init开放，普通child必须被拒，见`../learning/interrupt-and-syscall.md`）。其分类待其成员化后确定，不得仅当测试成员处理。
 
 ### 可验证要求

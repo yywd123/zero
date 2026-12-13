@@ -166,7 +166,7 @@ def production_dump(profile: bytes = b"generic", device_profile: bytes = b"none"
     )
 
 
-def test_dump(result: str, ring: bytes = b"ok\n") -> bytes:
+def build_dump(result: str, ring: bytes = b"ok\n") -> bytes:
     reason = "test-pass" if result == "pass" else "test-fail"
     primary = (
         b"zero.dump.test.v1 begin\n"
@@ -245,7 +245,7 @@ class DumpDecodeTests(unittest.TestCase):
         self.assertNotIn("payload_text", json_ring)
 
     def test_decodes_pass_dump_with_generic_schema_namespace(self) -> None:
-        parsed = decode_dump(test_dump("pass"))
+        parsed = decode_dump(build_dump("pass"))
 
         self.assertEqual(parsed["envelope"]["reason"], "test-pass")
         self.assertEqual(parsed["sections"][1]["schema"], "zero.dump.test.v1")
@@ -265,27 +265,27 @@ class DumpDecodeTests(unittest.TestCase):
 
     def test_rejects_test_result_mismatch_or_extra_fields(self) -> None:
         with self.assertRaisesRegex(DumpDecodeError, "contradicts"):
-            decode_dump(test_dump("pass").replace(
+            decode_dump(build_dump("pass").replace(
                 b"reason=test-pass", b"reason=test-fail", 1,
             ))
         with self.assertRaisesRegex(DumpDecodeError, "test fields"):
-            decode_dump(test_dump("pass").replace(
+            decode_dump(build_dump("pass").replace(
                 b"test_result=pass", b"test_result=pass extra=value", 1,
             ))
 
     def test_rejects_missing_duplicate_or_wrong_primary_section(self) -> None:
         primary = b"zero.dump.test.v1 begin\ntest_result=pass\nzero.dump.test.v1 end\n"
         with self.assertRaisesRegex(DumpDecodeError, "exactly one"):
-            decode_dump(test_dump("pass").replace(primary, b"", 1))
+            decode_dump(build_dump("pass").replace(primary, b"", 1))
         with self.assertRaisesRegex(DumpDecodeError, "exactly one"):
-            decode_dump(test_dump("pass").replace(primary, primary + primary, 1))
+            decode_dump(build_dump("pass").replace(primary, primary + primary, 1))
         with self.assertRaisesRegex(DumpDecodeError, "primary section"):
-            decode_dump(test_dump("pass").replace(
+            decode_dump(build_dump("pass").replace(
                 b"zero.dump.test.v1", b"zero.dump.panic.v1",
             ))
 
     def test_preserves_secondary_sections_for_completion(self) -> None:
-        parsed = decode_dump(test_dump("pass"))
+        parsed = decode_dump(build_dump("pass"))
         schemas = [section["schema"] for section in parsed["sections"]]
         self.assertIn("zero.dump.stack.v1", schemas)
         self.assertIn("zero.dump.ring.v1", schemas)

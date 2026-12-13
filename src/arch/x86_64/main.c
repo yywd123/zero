@@ -189,7 +189,7 @@ void show_mem_usage(const char *msg) {
 #ifdef QEMU_INTEGRATION_TEST
 	integration_test_run();
 #else
-	diagnostic_record_publish(DIAGNOSTIC_EVENT_PRODUCTION_INIT_BEGIN, 0,
+	diagnostic_record_publish(DIAGNOSTIC_EVENT_ROOT_IMAGE_BEGIN, 0,
 		DIAGNOSTIC_RECORD_FLAG_TIMESTAMP_UNAVAILABLE,
 		per_cpu->apic_id, 0, 0, 0);
 	production_init_bootstrap();

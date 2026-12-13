@@ -30,7 +30,7 @@
   relocation type 的 PE Base Relocation Directory。
 - integration object variant包含compiler和mode；seed、iterations、named injection selection和focused
   profile由runtime manifest提供。Scaffold integration run使用私有ESP staging，GCC/Clang或不同测试运行不共享可变的`TEST.MF`。
-- production init只由Git跟踪的`production_init.nasm`确定生成到当前`OBJ_DIR`；`container.S`显式
+- production init只由Git跟踪的`reference_root.nasm`确定生成到当前`OBJ_DIR`；`container.S`显式
   依赖并`incbin`该variant路径。artifact Gate接收本次生成的bin，拒绝把ignored源码树bin作为输入或
   oracle，并验证start/end符号精确覆盖整个`.production_init` section。
 - `clean` 清理整个 generated `output/` 与 NASM `.bin`。仓库不再生成`.gdbinit`或写入开发机绝对路径；

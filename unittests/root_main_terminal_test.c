@@ -52,7 +52,7 @@ bool root_main_terminal_test(void) {
 	main.running_cpu = 0;
 	cpu.current_thread = &main;
 	process.live_thread_count = 2;
-	process.production_init_root = true;
+	process.root_occupant = true;
 	kobject_init(&main.object, KOBJECT_TYPE_THREAD, fixture_release);
 	kobject_init(&process.object, KOBJECT_TYPE_PROCESS, fixture_release);
 	ranked_spinlock_init(&process.state_lock, LOCK_RANK_PROCESS_STATE, "root.test");

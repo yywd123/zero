@@ -4,7 +4,7 @@
 
 父目标：`G-BOOT-1`（正文在 `../engineering/requirement-index.md`）。
 
-本文只分析当前 `user/init/production_init.c`（下称 production root）在需求树中的位置，
+本文只分析当前 `user/init/reference_root.c`（下称 production root）在需求树中的位置，
 不重新定义 KARCH-012 的 Root Bundle 契约，也不把某个具体 init 程序写成 Kernel 依赖。
 
 ## 结论先行

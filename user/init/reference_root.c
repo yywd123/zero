@@ -1,3 +1,11 @@
+/*
+ * 参考 root（reference root）：root 映像槽的默认 occupant，同时是 public ABI 的端到端
+ * 证人 — 它只包含 <zero/experimental> 与 <service/experimental> 下的头文件，因此任何
+ * 需要改内核才能启动的破坏都会先在这里编不过或跑不通。
+ *
+ * 它不是产品 init：boot 之后的 provider/client/重启编排是验收剧本（ROOT_FIXTURE_EXIT_AFTER_READY
+ * 打开时只跑到 ready 就退出），真正的服务编排归 ones。
+ */
 #include <service/experimental/registry_actor.h>
 #include <zero/runtime.h>
 #include <service/experimental/supervisor_backend.h>
@@ -18,22 +26,18 @@
 #define CHILD_DESCRIPTOR_VADDR 0x0000000000600000ULL
 #define CHILD_LOADER_STAGING_VADDR 0x0000000000610000ULL
 #define CHILD_STACK_BASE 0x00007fffffdfc000ULL
-#define PRODUCTION_REGISTRY_ARENA_VADDR 0x0000000000700000ULL
-#define PRODUCTION_REGISTRY_ARENA_PAGES 32ULL
-#define COM2_SERVICE_VADDR \
-	(PRODUCTION_REGISTRY_ARENA_VADDR + (PRODUCTION_REGISTRY_ARENA_PAGES - 1) * ZERO_PAGE_SIZE)
+#define ROOT_REGISTRY_ARENA_VADDR 0x0000000000700000ULL
+#define ROOT_REGISTRY_ARENA_PAGES 32ULL
 #define ACTOR_DESCRIPTOR_BUILD 0x0000000000880000ULL
 #define ACTOR_DESCRIPTOR_SCRATCH_BASE 0x0000000000890000ULL
 
 #define PROVIDER_SERVICE_COOKIE 0x50524f565f5631ULL
-#define COM2_SERVICE_COOKIE 0x434f4d325f5631ULL
-#define PRODUCTION_SUPERVISOR_SLOT_PING 0U
-#define PRODUCTION_SUPERVISOR_SLOT_COM2 1U
-#define PRODUCTION_WAITSET_ENDPOINT_KIND 1U
-#define PRODUCTION_WAITSET_PROCESS_KIND 2U
+#define ROOT_SUPERVISOR_SLOT_PING 0U
+#define ROOT_WAITSET_ENDPOINT_KIND 1U
+#define ROOT_WAITSET_PROCESS_KIND 2U
 #define PROVIDER_ENROLLMENT_SEED 0x1000ULL
 #define PROVIDER_NONCE_SEED 0x7000ULL
-#define PRODUCTION_POLL_LIMIT 100000U
+#define ROOT_POLL_LIMIT 100000U
 
 typedef struct production_child {
 	spawn_result_t spawn;
@@ -45,9 +49,9 @@ typedef struct production_child {
 	uint64_t enrollment_identity;
 	uintptr_t descriptor_scratch_address;
 	uint16_t role;
-} production_child_t;
+} root_child_t;
 
-typedef struct production_state production_state_t;
+typedef struct production_state root_state_t;
 
 
 struct production_state {
@@ -56,10 +60,10 @@ struct production_state {
 	zero_experimental_supervisor_backend_t supervisor_backend;
 	zero_experimental_native_image_t child_image;
 	alignas(8) uint8_t child_wire[ZERO_PAGE_SIZE];
-	production_child_t provider;
-	production_child_t client;
-	production_child_t new_client;
-	production_child_t *active_child;
+	root_child_t provider;
+	root_child_t client;
+	root_child_t new_client;
+	root_child_t *active_child;
 	void (*actor_loop)(zero_experimental_registry_actor_t *, uint64_t);
 	supervisor_runtime_token_t provider_token;
 	uint64_t child_wire_size;
@@ -72,16 +76,15 @@ struct production_state {
 	uint64_t service_waitset;
 	uint64_t report_address;
 	uint64_t report_capacity;
-	bool provider_spawned;
 };
 
 extern const uint8_t production_registry_child_start[];
 extern const uint8_t production_registry_child_end[];
 
 
-static_assert(sizeof(production_state_t)
-	<= (PRODUCTION_REGISTRY_ARENA_PAGES - 1) * ZERO_PAGE_SIZE);
-static_assert(PRODUCTION_REGISTRY_ARENA_VADDR + PRODUCTION_REGISTRY_ARENA_PAGES * ZERO_PAGE_SIZE
+static_assert(sizeof(root_state_t)
+	<= (ROOT_REGISTRY_ARENA_PAGES - 1) * ZERO_PAGE_SIZE);
+static_assert(ROOT_REGISTRY_ARENA_VADDR + ROOT_REGISTRY_ARENA_PAGES * ZERO_PAGE_SIZE
 	<= ACTOR_DESCRIPTOR_BUILD);
 static_assert(ACTOR_DESCRIPTOR_BUILD + ZERO_PAGE_SIZE
 	<= ACTOR_DESCRIPTOR_SCRATCH_BASE);
@@ -95,7 +98,7 @@ static bool actor_cleanup_pending(const zero_experimental_registry_actor_t *acto
  * 清零，零值身份会被 zero_contract_identity_valid() 拒绝，使
  * spawn_transaction_begin() 直接返回 SPAWN_INVALID_ARGUMENT。
  * 见 doc/status/current_todo.md 的"已知红 Gate"。 */
-static const zero_experimental_contract_identity_t production_contract_identity = {
+static const zero_experimental_contract_identity_t root_contract_identity = {
 	.api_epoch = ZERO_EXPERIMENTAL_CONTRACT_API_EPOCH,
 	.registry_api_epoch = ZERO_EXPERIMENTAL_REGISTRY_API_EPOCH,
 	.registry_protocol_epoch = ZERO_EXPERIMENTAL_REGISTRY_PROTOCOL_EPOCH,
@@ -113,7 +116,7 @@ static __attribute__((noreturn)) void fail(uint64_t status) {
  * 自述槽位：写"最后到达的阶段"，Kernel 在 main thread 终止时原样带出。
  * size 必须最后写，Kernel 以 acquire 读，前面的字节由 release 保证可比。
  */
-static void report_stage(production_state_t *state, const char *text,
+static void report_stage(root_state_t *state, const char *text,
 		size_t length) {
 	if(!state || !state->report_address
 			|| state->report_capacity < ZERO_EXPERIMENTAL_CONSTRUCTION_ROOT_REPORT_TEXT_OFFSET + 1)
@@ -133,12 +136,12 @@ static void report_stage(production_state_t *state, const char *text,
 #define REPORT_STAGE(state, text) report_stage((state), (text), sizeof(text) - 1)
 
 static uint64_t monotonic_now(void *opaque) {
-	production_state_t *state = opaque;
+	root_state_t *state = opaque;
 	int64_t now = zero_syscall6(SYSCALL_CLOCK_MONOTONIC, 0, 0, 0, 0, 0, 0);
 	return now >= 0 ? (uint64_t)now : state->boot_timestamp_ns;
 }
 
-static uint64_t endpoint_create(production_state_t *state, uint64_t owner) {
+static uint64_t endpoint_create(root_state_t *state, uint64_t owner) {
 	zero_experimental_endpoint_create_descriptor_t descriptor = {
 		.size = sizeof(descriptor),
 		.version = ZERO_EXPERIMENTAL_ENDPOINT_ABI_EPOCH,
@@ -155,7 +158,7 @@ static uint64_t endpoint_create(production_state_t *state, uint64_t owner) {
 	return (uint64_t)handle;
 }
 
-static void registry_descriptor_create(production_state_t *state,
+static void registry_descriptor_create(root_state_t *state,
 		uint64_t *descriptor_memory, uint64_t *descriptor_slice,
 		uint64_t *descriptor_token, uintptr_t *descriptor_scratch_address,
 		bool provider, const registry_key_t *key, uint32_t maximum_inline_bytes,
@@ -216,8 +219,8 @@ static void registry_descriptor_create(production_state_t *state,
 	*descriptor_token = ++state->next_descriptor_token;
 }
 
-static void child_descriptor_create(production_state_t *state,
-		production_child_t *child, uint16_t role, uint64_t expected_generation,
+static void child_descriptor_create(root_state_t *state,
+		root_child_t *child, uint16_t role, uint64_t expected_generation,
 		uint64_t nonce) {
 	registry_key_t key;
 	uint32_t maximum_inline_bytes;
@@ -248,7 +251,7 @@ static void child_descriptor_create(production_state_t *state,
 		maximum_inline_bytes, expected_generation, nonce);
 }
 
-static int child_spawn(production_state_t *state, production_child_t *child,
+static int child_spawn(root_state_t *state, root_child_t *child,
 		uint16_t role, uint64_t enrollment_identity, uint64_t expected_generation,
 		uint64_t nonce, bool accept_post_start_error) {
 	memset(child, 0, sizeof(*child));
@@ -317,7 +320,7 @@ static int child_spawn(production_state_t *state, production_child_t *child,
 	};
 	state->active_child = child;
 	spawn_request_t request = {
-		.contract_identity = production_contract_identity,
+		.contract_identity = root_contract_identity,
 		.image_bytes = state->child_wire,
 		.image_size = state->child_wire_size,
 		.image = &state->child_image,
@@ -365,11 +368,8 @@ static int child_spawn(production_state_t *state, production_child_t *child,
 static int supervisor_spawn(void *opaque,
 		const supervisor_runtime_spawn_request_t *request,
 		supervisor_runtime_spawn_result_t *out_result) {
-	production_state_t *state = opaque;
-	if(request->token.slot == PRODUCTION_SUPERVISOR_SLOT_COM2
-			&& request->service_cookie == COM2_SERVICE_COOKIE) {
-	}
-	if(request->token.slot != PRODUCTION_SUPERVISOR_SLOT_PING
+	root_state_t *state = opaque;
+	if(request->token.slot != ROOT_SUPERVISOR_SLOT_PING
 			|| request->service_cookie != PROVIDER_SERVICE_COOKIE)
 		return -SYSCALL_EINVAL;
 	uint16_t role = request->listener_plan.previous_generation == 0
@@ -389,7 +389,6 @@ static int supervisor_spawn(void *opaque,
 		out_result->process_identity;
 	memcpy(out_result->handles, state->provider.spawn.cleanup_handles,
 		out_result->handle_count * sizeof(out_result->handles[0]));
-	state->provider_spawned = true;
 	return operation_error != 0 ? operation_error
 		: SUPERVISOR_RUNTIME_OP_COMPLETE;
 }
@@ -432,14 +431,14 @@ static int supervisor_wait_poll(void *opaque, uint64_t process_handle,
 		supervisor_runtime_token_t token,
 		uint64_t wait_generation,
 		supervisor_exit_record_t *out_record) {
-	production_state_t *state = opaque;
+	root_state_t *state = opaque;
 	return zero_experimental_supervisor_process_wait_poll(&state->supervisor_backend,
 		process_handle, token, wait_generation, out_record);
 }
 
 static int supervisor_provider_dead(void *opaque, uint64_t identity,
 		uint32_t reason) {
-	production_state_t *state = opaque;
+	root_state_t *state = opaque;
 	if(zero_experimental_registry_actor_maintenance(&state->actor) != 0)
 		return -SYSCALL_EIO;
 	if(state->provider_dead_cleanup_identity != 0) {
@@ -460,7 +459,7 @@ static int supervisor_provider_dead(void *opaque, uint64_t identity,
 }
 
 static int supervisor_unenroll(void *opaque, uint64_t identity) {
-	production_state_t *state = opaque;
+	root_state_t *state = opaque;
 	if(zero_experimental_registry_actor_maintenance(&state->actor) != 0)
 		return -SYSCALL_EIO;
 	if(state->unenroll_cleanup_identity != 0) {
@@ -482,9 +481,9 @@ static int supervisor_unenroll(void *opaque, uint64_t identity) {
 
 static int supervisor_service_reconcile(void *opaque,
 		const supervisor_runtime_reconcile_request_t *request) {
-	production_state_t *state = opaque;
+	root_state_t *state = opaque;
 	(void)state;
-	if(request->token.slot == PRODUCTION_SUPERVISOR_SLOT_PING
+	if(request->token.slot == ROOT_SUPERVISOR_SLOT_PING
 			&& request->service_cookie == PROVIDER_SERVICE_COOKIE)
 		return SUPERVISOR_RUNTIME_OP_COMPLETE;
 	return -SYSCALL_EINVAL;
@@ -495,9 +494,9 @@ static int supervisor_close(void *opaque, uint64_t handle) {
 	return (int)zero_cap_close(handle);
 }
 
-static void supervisor_poll_until(production_state_t *state, uint32_t slot_index,
+static void supervisor_poll_until(root_state_t *state, uint32_t slot_index,
 		supervisor_runtime_state_t expected) {
-	for(uint32_t i = 0; i < PRODUCTION_POLL_LIMIT; i++) {
+	for(uint32_t i = 0; i < ROOT_POLL_LIMIT; i++) {
 		if(supervisor_runtime_step(&state->supervisor, slot_index, NULL)
 				!= SUPERVISOR_RUNTIME_OK) fail(40);
 		if(state->supervisor.slots[slot_index].state == expected) return;
@@ -512,8 +511,8 @@ static bool actor_cleanup_pending(const zero_experimental_registry_actor_t *acto
 	return false;
 }
 
-static void actor_cleanup_drain(production_state_t *state, uint64_t failure) {
-	for(uint32_t i = 0; i < PRODUCTION_POLL_LIMIT; i++) {
+static void actor_cleanup_drain(root_state_t *state, uint64_t failure) {
+	for(uint32_t i = 0; i < ROOT_POLL_LIMIT; i++) {
 		if(zero_experimental_registry_actor_maintenance(&state->actor) != 0) fail(failure);
 		if(!actor_cleanup_pending(&state->actor)) return;
 		(void)zero_syscall6(SYSCALL_THREAD_YIELD, 0, 0, 0, 0, 0, 0);
@@ -528,8 +527,8 @@ static void close_handle(uint64_t *handle, uint64_t failure) {
 }
 
 static zero_experimental_wait_process_exit_record_t child_wait(
-		production_state_t *state,
-		production_child_t *child, uint64_t failure) {
+		root_state_t *state,
+		root_child_t *child, uint64_t failure) {
 	(void)state;
 	zero_experimental_wait_process_wait_descriptor_t wait = {
 		.size = sizeof(wait),
@@ -554,7 +553,7 @@ static zero_experimental_wait_process_exit_record_t child_wait(
 	return wait.exit_record;
 }
 
-static uint64_t service_waitset_create(production_state_t *state) {
+static uint64_t service_waitset_create(root_state_t *state) {
 	zero_experimental_wait_waitset_create_descriptor_t create = {
 		.size = ZERO_EXPERIMENTAL_WAIT_WAITSET_CREATE_DESCRIPTOR_SIZE,
 		.version = ZERO_EXPERIMENTAL_WAIT_ABI_EPOCH,
@@ -572,50 +571,33 @@ static uint64_t service_waitset_registration(uint32_t slot, uint32_t kind) {
 	return ((uint64_t)slot << 32) | kind;
 }
 
-static int service_waitset_bind_result(production_state_t *state, uint32_t slot,
-		uint64_t request_receive, uint64_t process, bool *endpoint_bound,
-		bool *process_bound) {
-	if(!*endpoint_bound) {
-		zero_experimental_wait_waitset_add_descriptor_t add = {
+static void service_waitset_bind(root_state_t *state, uint32_t slot,
+		uint64_t request_receive, uint64_t process) {
+	const zero_experimental_wait_waitset_add_descriptor_t adds[2] = {
+		{
 			.size = ZERO_EXPERIMENTAL_WAIT_WAITSET_ADD_DESCRIPTOR_SIZE,
 			.version = ZERO_EXPERIMENTAL_WAIT_ABI_EPOCH,
 			.registration_id = service_waitset_registration(slot,
-				PRODUCTION_WAITSET_ENDPOINT_KIND),
+				ROOT_WAITSET_ENDPOINT_KIND),
 			.source = request_receive,
 			.source_kind = ZERO_EXPERIMENTAL_WAIT_WAITSET_ENDPOINT_READABLE,
-		};
-		int error = (int)zero_experimental_wait_waitset_add(state->service_waitset,
-			&add);
-		if(error != 0) return error;
-		*endpoint_bound = true;
-	}
-	if(!*process_bound) {
-		zero_experimental_wait_waitset_add_descriptor_t add = {
+		},
+		{
 			.size = ZERO_EXPERIMENTAL_WAIT_WAITSET_ADD_DESCRIPTOR_SIZE,
 			.version = ZERO_EXPERIMENTAL_WAIT_ABI_EPOCH,
 			.registration_id = service_waitset_registration(slot,
-				PRODUCTION_WAITSET_PROCESS_KIND),
+				ROOT_WAITSET_PROCESS_KIND),
 			.source = process,
 			.source_kind = ZERO_EXPERIMENTAL_WAIT_WAITSET_PROCESS_EXITED,
-		};
-		int error = (int)zero_experimental_wait_waitset_add(state->service_waitset,
-			&add);
-		if(error != 0) return error;
-		*process_bound = true;
-	}
-	return 0;
-}
-
-static void service_waitset_bind(production_state_t *state, uint32_t slot,
-		uint64_t request_receive, uint64_t process) {
-	bool endpoint_bound = false;
-	bool process_bound = false;
-	if(service_waitset_bind_result(state, slot, request_receive, process,
-			&endpoint_bound, &process_bound) != 0) fail(52);
+		},
+	};
+	for(size_t index = 0; index < 2; index++)
+		if((int)zero_experimental_wait_waitset_add(state->service_waitset,
+				&adds[index]) != 0) fail(52);
 }
 
 
-static void service_waitset_block(production_state_t *state) {
+static void service_waitset_block(root_state_t *state) {
 	zero_experimental_wait_waitset_record_t records[2];
 	zero_experimental_wait_waitset_wait_descriptor_t wait = {
 		.size = ZERO_EXPERIMENTAL_WAIT_WAITSET_WAIT_DESCRIPTOR_SIZE,
@@ -630,18 +612,16 @@ static void service_waitset_block(production_state_t *state) {
 		uint32_t slot = (uint32_t)(records[i].registration_id >> 32);
 		uint32_t kind = (uint32_t)records[i].registration_id;
 		if(slot >= state->supervisor.slot_count) fail(56);
-		if(kind == PRODUCTION_WAITSET_ENDPOINT_KIND
-				&& slot == PRODUCTION_SUPERVISOR_SLOT_PING) {
+		if(kind == ROOT_WAITSET_ENDPOINT_KIND
+				&& slot == ROOT_SUPERVISOR_SLOT_PING) {
 			int ret = zero_experimental_registry_actor_process_one(&state->actor,
 				state->provider.enrollment_identity);
 			if(ret != 0 && ret != -EAGAIN) fail(55);
-		} else if(kind == PRODUCTION_WAITSET_ENDPOINT_KIND
-				&& slot == PRODUCTION_SUPERVISOR_SLOT_COM2) {
-		} else if(kind != PRODUCTION_WAITSET_PROCESS_KIND) fail(56);
+		} else if(kind != ROOT_WAITSET_PROCESS_KIND) fail(56);
 	}
 }
 
-static bool supervisor_has_active_spawn(const production_state_t *state) {
+static bool supervisor_has_active_spawn(const root_state_t *state) {
 	for(uint32_t i = 0; i < state->supervisor.slot_count; i++)
 		if(state->supervisor.slots[i].occupied
 				&& state->supervisor.slots[i].state
@@ -650,8 +630,8 @@ static bool supervisor_has_active_spawn(const production_state_t *state) {
 	return false;
 }
 
-static void production_child_finish(production_state_t *state,
-		production_child_t *child, uint64_t failure) {
+static void production_child_finish(root_state_t *state,
+		root_child_t *child, uint64_t failure) {
 	(void)child_wait(state, child, failure);
 	if(zero_experimental_registry_actor_unenroll(&state->actor,
 			child->enrollment_identity) != REGISTRY_OK) fail(failure + 1);
@@ -666,7 +646,7 @@ static void production_child_finish(production_state_t *state,
 	memset(child, 0, sizeof(*child));
 }
 
-static void child_terminate(production_child_t *child, uint64_t failure) {
+static void child_terminate(root_child_t *child, uint64_t failure) {
 	int64_t result = zero_experimental_construction_process_terminate(
 		child->spawn.process_handle, 0);
 	if(result != 0 && result != -SYSCALL_EALREADY
@@ -676,22 +656,22 @@ static void child_terminate(production_child_t *child, uint64_t failure) {
 }
 
 static supervisor_runtime_token_t supervisor_wait_restart_provider(
-		production_state_t *state) {
+		root_state_t *state) {
 	supervisor_runtime_slot_t *slot
-		= &state->supervisor.slots[PRODUCTION_SUPERVISOR_SLOT_PING];
+		= &state->supervisor.slots[ROOT_SUPERVISOR_SLOT_PING];
 	supervisor_runtime_token_t token = {
-		.slot = PRODUCTION_SUPERVISOR_SLOT_PING,
+		.slot = ROOT_SUPERVISOR_SLOT_PING,
 		.incarnation = slot->incarnation,
 	};
 	if(supervisor_runtime_fault(&state->supervisor, token,
 			SUPERVISOR_EXIT_REASON_TERMINATED) != SUPERVISOR_RUNTIME_OK)
 		fail(0x6f);
-	for(uint32_t i = 0; i < PRODUCTION_POLL_LIMIT; i++) {
+	for(uint32_t i = 0; i < ROOT_POLL_LIMIT; i++) {
 		uint32_t progressed;
 		if(supervisor_runtime_poll(&state->supervisor, 1, &progressed)
 				!= SUPERVISOR_RUNTIME_OK) fail(0x70);
 		if(slot->state == SUPERVISOR_RUNTIME_RECONCILING) break;
-		if(i + 1 == PRODUCTION_POLL_LIMIT) fail(0x71);
+		if(i + 1 == ROOT_POLL_LIMIT) fail(0x71);
 		(void)zero_syscall6(SYSCALL_THREAD_YIELD, 0, 0, 0, 0, 0, 0);
 	}
 	if(!slot->exit_recorded
@@ -704,7 +684,7 @@ static supervisor_runtime_token_t supervisor_wait_restart_provider(
 	return token;
 }
 
-static void supervisor_finish_restart_provider(production_state_t *state,
+static void supervisor_finish_restart_provider(root_state_t *state,
 		supervisor_runtime_token_t token) {
 	supervisor_runtime_slot_t *slot = &state->supervisor.slots[token.slot];
 	supervisor_poll_until(state, token.slot, SUPERVISOR_RUNTIME_STOPPED);
@@ -712,20 +692,20 @@ static void supervisor_finish_restart_provider(production_state_t *state,
 	if(slot->occupied || slot->process_handle != 0) fail(0x76);
 }
 
-static void supervisor_provider_dead_only(production_state_t *state) {
+static void supervisor_provider_dead_only(root_state_t *state) {
 	supervisor_runtime_slot_t *slot
-		= &state->supervisor.slots[PRODUCTION_SUPERVISOR_SLOT_PING];
-	for(uint32_t i = 0; i < PRODUCTION_POLL_LIMIT; i++) {
+		= &state->supervisor.slots[ROOT_SUPERVISOR_SLOT_PING];
+	for(uint32_t i = 0; i < ROOT_POLL_LIMIT; i++) {
 		uint32_t progressed;
 		if(supervisor_runtime_poll(&state->supervisor, 1, &progressed)
 				!= SUPERVISOR_RUNTIME_OK) fail(0x77);
 		if(slot->provider_dead_done) return;
-		if(i + 1 == PRODUCTION_POLL_LIMIT) fail(0x78);
+		if(i + 1 == ROOT_POLL_LIMIT) fail(0x78);
 		(void)zero_syscall6(SYSCALL_THREAD_YIELD, 0, 0, 0, 0, 0, 0);
 	}
 }
 
-static void wait_for_request(const production_child_t *child) {
+static void wait_for_request(const root_child_t *child) {
 	uint64_t request_receive = child->request_receive;
 	for(uint32_t i = 0; i < 10000; i++) {
 		zero_experimental_endpoint_inspect_descriptor_t inspect = {
@@ -740,7 +720,7 @@ static void wait_for_request(const production_child_t *child) {
 	fail(44);
 }
 
-static bool registry_provider_generation(const production_state_t *state,
+static bool registry_provider_generation(const root_state_t *state,
 		uint64_t provider_identity, uint64_t generation) {
 	for(size_t i = 0; i < REGISTRY_MAX_PUBLICATIONS; i++) {
 		const registry_publication_t *publication
@@ -752,7 +732,7 @@ static bool registry_provider_generation(const production_state_t *state,
 	return false;
 }
 
-static void build_child_image(production_state_t *state) {
+static void build_child_image(root_state_t *state) {
 	size_t child_size = production_registry_child_end
 		- production_registry_child_start;
 	size_t data_offset = ZERO_EXPERIMENTAL_NATIVE_IMAGE_WIRE_V1_HEADER_SIZE
@@ -787,7 +767,7 @@ static void build_child_image(production_state_t *state) {
 }
 
 
-__attribute__((noreturn)) void init_main(
+__attribute__((noreturn)) void reference_root_main(
 		const void *block, size_t size) {
 	zero_experimental_construction_bootstrap_facts_t facts;
 	if(zero_experimental_construction_bootstrap_open(block, size, &facts)
@@ -796,13 +776,13 @@ __attribute__((noreturn)) void init_main(
 			|| facts.user_vaddr_min != ZERO_USER_VADDR_MIN
 			|| facts.user_vaddr_max != ZERO_USER_VADDR_MAX)
 		fail(1);
-	uint64_t arena_size = PRODUCTION_REGISTRY_ARENA_PAGES * ZERO_PAGE_SIZE;
+	uint64_t arena_size = ROOT_REGISTRY_ARENA_PAGES * ZERO_PAGE_SIZE;
 	int64_t arena = zero_memory_create(arena_size,
 		CAP_RIGHT_MEMORY_MAP | CAP_RIGHT_CLOSE, 0);
-	if(arena < 0 || zero_memory_map((uint64_t)arena, PRODUCTION_REGISTRY_ARENA_VADDR,
+	if(arena < 0 || zero_memory_map((uint64_t)arena, ROOT_REGISTRY_ARENA_VADDR,
 			MEMORY_PROT_READ | MEMORY_PROT_WRITE) != 0) fail(2);
 	if(zero_cap_close((uint64_t)arena) != 0) fail(3);
-	production_state_t *state = (void *)PRODUCTION_REGISTRY_ARENA_VADDR;
+	root_state_t *state = (void *)ROOT_REGISTRY_ARENA_VADDR;
 	memset(state, 0, sizeof(*state));
 	uint64_t report_address = 0, report_capacity = 0;
 	if(zero_experimental_construction_bootstrap_root_report(block, size,
@@ -833,7 +813,7 @@ __attribute__((noreturn)) void init_main(
 		.monotonic_now_ns = monotonic_now,
 	};
 	supervisor_runtime_config_t config = {
-		.contract_identity = production_contract_identity,
+		.contract_identity = root_contract_identity,
 		.slot_count = 1,
 		.restart_budget = 2,
 		.base_backoff_ns = 0,
@@ -845,10 +825,10 @@ __attribute__((noreturn)) void init_main(
 	if(supervisor_runtime_init(&state->supervisor, &config, &ops, state)
 			!= SUPERVISOR_RUNTIME_OK) fail(4);
 	if(supervisor_runtime_start(&state->supervisor,
-				PRODUCTION_SUPERVISOR_SLOT_PING,
+				ROOT_SUPERVISOR_SLOT_PING,
 				PROVIDER_SERVICE_COOKIE, &state->provider_token)
 				!= SUPERVISOR_RUNTIME_OK) fail(4);
-	supervisor_poll_until(state, PRODUCTION_SUPERVISOR_SLOT_PING,
+	supervisor_poll_until(state, ROOT_SUPERVISOR_SLOT_PING,
 		SUPERVISOR_RUNTIME_RUNNING_UNPUBLISHED);
 	wait_for_request(&state->provider);
 	if(zero_experimental_registry_actor_process_one(&state->actor,
@@ -864,7 +844,7 @@ __attribute__((noreturn)) void init_main(
 	if(supervisor_runtime_fault(&state->supervisor, state->provider_token,
 			SUPERVISOR_EXIT_REASON_TERMINATED) != SUPERVISOR_RUNTIME_OK)
 		fail(7);
-	supervisor_poll_until(state, PRODUCTION_SUPERVISOR_SLOT_PING,
+	supervisor_poll_until(state, ROOT_SUPERVISOR_SLOT_PING,
 		SUPERVISOR_RUNTIME_RUNNING_UNPUBLISHED);
 	wait_for_request(&state->provider);
 	if(zero_experimental_registry_actor_process_one(&state->actor,
@@ -885,10 +865,10 @@ __attribute__((noreturn)) void init_main(
 	production_child_finish(state, &state->client, 0x68);
 	supervisor_finish_restart_provider(state, restart_token);
 	if(supervisor_runtime_start(&state->supervisor,
-			PRODUCTION_SUPERVISOR_SLOT_PING,
+			ROOT_SUPERVISOR_SLOT_PING,
 			PROVIDER_SERVICE_COOKIE, &state->provider_token)
 			!= SUPERVISOR_RUNTIME_OK) fail(0x79);
-	supervisor_poll_until(state, PRODUCTION_SUPERVISOR_SLOT_PING,
+	supervisor_poll_until(state, ROOT_SUPERVISOR_SLOT_PING,
 		SUPERVISOR_RUNTIME_RUNNING_UNPUBLISHED);
 	wait_for_request(&state->provider);
 	if(zero_experimental_registry_actor_process_one(&state->actor,
@@ -898,7 +878,7 @@ __attribute__((noreturn)) void init_main(
 			|| supervisor_runtime_mark_published(&state->supervisor,
 				state->provider_token) != SUPERVISOR_RUNTIME_OK) fail(0x7a);
 	state->service_waitset = service_waitset_create(state);
-	service_waitset_bind(state, PRODUCTION_SUPERVISOR_SLOT_PING,
+	service_waitset_bind(state, ROOT_SUPERVISOR_SLOT_PING,
 		state->provider.request_receive, state->provider.spawn.process_handle);
 	/* 启动完成的可观测事实是下面 fixture 的退出码，不是串口文本：
 	 * 内核不再提供日志通道，init 也没有理由替内核向 console 写格式。 */

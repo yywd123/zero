@@ -1,6 +1,6 @@
 bits 64
 
-section .text.production_init_start
+section .text.root_start
 global _start
 global ring3_smoke_supervisor_artifact_v1
 extern ring3_smoke_supervisor_main

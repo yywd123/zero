@@ -52,7 +52,7 @@ def resolve_namespace(make_variables: dict[str, str], toolchain: str) -> BuildOu
         suffix += "-qemu-integration"
     else:
         external = make_variables["VTD_DENY_ALL_ACTIVATION"] == "1"
-        terminal_profile = make_variables['PRODUCTION_INIT_PROFILE'] if not external else "generic"
+        terminal_profile = make_variables['ROOT_IMAGE_PROFILE'] if not external else "generic"
         suffix += f"-production-{terminal_profile}"
         if not external and make_variables["ROOT_FIXTURE_EXIT_AFTER_READY"] == "1":
             suffix += "-acceptance-completion"
@@ -63,24 +63,19 @@ def resolve_namespace(make_variables: dict[str, str], toolchain: str) -> BuildOu
             suffix += f"-smoke-i{smoke}"
         if make_variables["VTD_DENY_ALL_ACTIVATION"] == "1":
             suffix += "-vtd-deny-all"
-        adapter_mask = make_variables.get("PRODUCTION_ADAPTER_INJECT_MASK", "0")
-        if adapter_mask != "0" and not external:
-            suffix += f"-adapter-i{adapter_mask}"
         # root 映像槽换成模板 occupant 时必须换目录，否则会覆盖同 variant 的
         # production 产物（zero.efi / root.bnd 是同一路径）。
         if make_variables.get("ROOT_TEMPLATE", "0") == "1":
             suffix += "-root-template"
     relative = Path("output") / "obj" / mode / suffix
     _validate_relative_path(relative)
-    bundle_suffix = f"{architecture}-{toolchain}-production-{make_variables['PRODUCTION_INIT_PROFILE']}"
+    bundle_suffix = f"{architecture}-{toolchain}-production-{make_variables['ROOT_IMAGE_PROFILE']}"
     if make_variables["ROOT_FIXTURE_EXIT_AFTER_READY"] == "1":
         bundle_suffix += "-acceptance-completion"
     if make_variables["PRODUCTION_SMOKE_INJECT_MASK"] != "0":
         bundle_suffix += f"-smoke-i{make_variables['PRODUCTION_SMOKE_INJECT_MASK']}"
     if make_variables["VTD_DENY_ALL_ACTIVATION"] == "1":
         bundle_suffix += "-vtd-deny-all"
-    if make_variables.get("PRODUCTION_ADAPTER_INJECT_MASK", "0") != "0":
-        bundle_suffix += f"-adapter-i{make_variables['PRODUCTION_ADAPTER_INJECT_MASK']}"
     if make_variables.get("ROOT_TEMPLATE", "0") == "1":
         bundle_suffix += "-root-template"
     bundle_relative = (Path("output") / "bundle" / mode / bundle_suffix

@@ -281,7 +281,7 @@ static int process_create_in_domain_internal(quota_domain_t *domain,
 	list_init(&process->reap_node);
 	capability_table_init(&process->capabilities, CAP_TABLE_DEFAULT_QUOTA);
 	process->quota_account = &domain->account;
-	process->production_init_root = false;
+	process->root_occupant = false;
 	process->process_charge_held = true;
 	capability_table_bind_quota_account(&process->capabilities,
 		process->quota_account, QUOTA_CAP_ENTRIES);
@@ -326,7 +326,7 @@ int process_create_production_bootstrap(quota_domain_t *domain,
 		process_t **out_process) {
 	int ret = process_create_in_domain_internal(domain, out_process);
 	if(ret == 0) {
-		(*out_process)->production_init_root = true;
+		(*out_process)->root_occupant = true;
 
 	}
 	return ret;

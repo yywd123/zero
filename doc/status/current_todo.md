@@ -196,6 +196,23 @@
   属于用户态自己的编号，不进内核。
   判据：`check repository` 19/19、`host-unittest` 4/4、`qemu-integration` 全绿、
   五个 production smoke 与 13 个 root-bundle 正/反例 profile 全 PASS。
+- `DEV-014`：参考 root 的命名与瘦身（**已关闭 2026-12-13**）。`user/init/production_init.c` 是 root 槽
+  的参考 occupant，不是产品 init；名字与内容都按这个事实重写：
+  文件/nasm/ld 改为 `reference_root.*`，入口 `init_main` → `reference_root_main`，映像段
+  `.text.production_init_start` → `.text.root_start`，内核布尔 `process->production_init_root` →
+  `root_occupant`，诊断事件 `DIAGNOSTIC_EVENT_PRODUCTION_INIT_BEGIN` → `ROOT_IMAGE_BEGIN`，
+  构建变量前缀 `PRODUCTION_INIT_*` → `ROOT_IMAGE_*`，artifact gate
+  `check-production-init.py` → `check-root-image.py`（同时删掉恒为 `generic` 的 `PROFILE` 形参与
+  `ADAPTER_INJECT_MASK` 形参，后者是 device-acceptance lane 的最后一个构建面）。
+  *删掉的非必要内容*：COM2 槽位三个常量与 `supervisor_spawn`/`service_waitset_block` 里两处空分支、
+  `provider_spawned`（只写不读）、`service_waitset_bind_result` 的假幂等 out-param（唯一调用者传入的
+  两个 bool 恒为 false）、ld 脚本里 `debug_child`/`com2_child`/`vga_child` 三个已删成员的 `KEEP`。
+  *未覆盖*：所有 gate 的构建都带 `ROOT_FIXTURE_EXIT_AFTER_READY=1`，所以 ready 之后的
+  provider/client/重启编排在任何 gate 里都不执行——它既不能算“已验证”，也不该继续扩充；
+  下一步只有两条路：加一条真跑该编排的 gate，或等 ones 接管服务编排后整段删除。
+  判据：`check repository` 19/19、`host-unittest` 4/4、`qemu-integration` PASS、五个 production smoke
+  全 PASS；`pytest tools/scaffold/tests` 584 passed（同时修掉两个把 helper 命名成 `test_dump` 导致的
+  collection error）。
 - `DSN-002` 可控执行环境、`DSN-003` 慢/坏设备 IO 边界：暂停，细节见 archive。
 - ones `ONS-007-A1`：真实 ACPI 输入已由 `FWMW` window 交付；userspace table directory、
   private copy 和动态表身份仍未完成；

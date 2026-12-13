@@ -44,14 +44,14 @@ ones 的 `device_claim_probe` 走 claim（将随 G4 删除），`ps2_probe` 只�
 
 ## 删除了什么
 
-    user/init/production_init.c     2334 → 906 行
+    user/init/reference_root.c     2334 → 906 行
       16 个 #if ZERO_PRODUCTION_DEVICE_ACCEPTANCE 块（主块 975-2178，1204 行）
       production_com2_* / device_com2_* 全部实现
       device_child_bootstrap_t / device_driver_status_t / production_device_view_t
     src/arch/x86_64/bin/member/com2_child.nasm   547 行（claim-era COM2 驱动成员）
     src/arch/x86_64/bin/member/vga_child.nasm    （没有任何 init 引用，孤儿成员）
     mk/bundle-config.mk                          MEMBER_NASM_SRCS 去掉两者
-    scripts/check-production-init.py             device marker 与 device symbol 断言
+    scripts/check-root-image.py             device marker 与 device symbol 断言
     scaffold.toml                                3 个 build、3 个 debug、matrix 2 条、release 1 条
     tools/scaffold/tests/test_config.py          4 条断言改成新现实
 
@@ -67,14 +67,14 @@ ones 的 `device_claim_probe` 走 claim（将随 G4 删除），`ps2_probe` 只�
 
 ## 残留（2026-12-13 已清理 Makefile/init/checker 侧）
 
-    user/init/production_init.c           ZERO_PRODUCTION_DEVICE_ACCEPTANCE 三元 → 常量
+    user/init/reference_root.c           ZERO_PRODUCTION_DEVICE_ACCEPTANCE 三元 → 常量
                                           （slot_count=1、waitset capacity=2）
     mk/kernel.mk                          device-acceptance profile 分支、两个 inject-mask
                                           守卫、-DZERO_PRODUCTION_DEVICE_ACCEPTANCE 全部删除；
                                           profile 白名单只剩 generic
     mk/bundle-config.mk                   两处 -DZERO_PRODUCTION_DEVICE_ACCEPTANCE 删除；
                                           SMOKE_INJECT_MASK 保留（registry_child.nasm 用它造注入点）
-    scripts/check-production-init.py      profile 白名单 → generic
+    scripts/check-root-image.py      profile 白名单 → generic
     scripts/check-member-artifacts.py     变体排除注释同步为“成员无条件进映像”
 
 判据：`build production-generic` PASS、`check repository` 19/19、

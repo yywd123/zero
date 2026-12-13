@@ -10,7 +10,7 @@ bits 64
 ;
 ; 只有 ROOT_TEMPLATE=1 时才选择本映像；production init 仍是 root 映像槽的默认 occupant。
 
-section .text.production_init_start
+section .text.root_start
 global _start
 extern root_template_main
 

@@ -6,7 +6,7 @@ bits 64
 %define BROKER_CHILD_ROLE_CLIENT 0x102
 %define BROKER_CHILD_ROLE_ROLLBACK 0x103
 
-section .text.production_init_start
+section .text.root_start
 global _start
 global registry_broker_child_start
 global registry_broker_child_end

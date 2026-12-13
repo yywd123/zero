@@ -411,7 +411,7 @@ syscall编号的处理原则一致。
 `ESRCH`的处置（已实施）：supervisor/registry/init把`-ESRCH`作为"terminal process error"接受集合的成员之一
 （`user/service/core/supervisor/supervisor_runtime.c`、`user/service/registry_actor.c`、
 `user/integration/registry_broker.c`、`user/integration/smoke_supervisor.c`、
-`user/init/production_init.c`，以及`unittests/supervisor_runtime_test.c`）。核算确认kernel侧不再有任何`ESRCH`
+`user/init/reference_root.c`，以及`unittests/supervisor_runtime_test.c`）。核算确认kernel侧不再有任何`ESRCH`
 生产者（`syscall_process_terminate()`只返回`-EALREADY`、`0`或capability lookup错误；`wait_process_wait`只返回
 `0`/`-ETIMEDOUT`/`-ECANCELED`或wait结果错误），这些分支均不可达，因此按不可达分支删除，没有用别的值顶替。
 
@@ -426,7 +426,7 @@ syscall编号的处理原则一致。
 源码（除用点本身）：`include/kernel/kobject.h`、`include/mm/memory_object.h`、`include/kernel/capability.h`的契约注释，
 `include/zero/experimental/device.h`的receipt字段注释，`include/zero/experimental/call.h`的`error`字段。
 userspace消费点：`user/service/registry_backend.c`（用`-SYSCALL_EPIPE`判别`CLOSED`）、10.8.4列出的supervisor/registry/init
-各文件，以及`user/init/production_init.c`中少数用无前缀`-EAGAIN`的位置（同一文件其余处用带前缀拼写，顺手统一；
+各文件，以及`user/init/reference_root.c`中少数用无前缀`-EAGAIN`的位置（同一文件其余处用带前缀拼写，顺手统一；
 `include/zero/errno.h`自称"只提供内核代码使用的无前缀别名"却被`-include include/base.h`带进userspace的泄漏问题
 另立登记项，不在本次范围）。
 

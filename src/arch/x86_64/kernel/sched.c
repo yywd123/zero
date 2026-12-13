@@ -492,7 +492,7 @@ int thread_create(process_t *process,
 }
 
 static int root_main_arm_unlocked(thread_t *thread) {
-	if(root_main.thread || !thread->process->production_init_root
+	if(root_main.thread || !thread->process->root_occupant
 			|| thread->state != THREAD_INERT || thread->suspend_token_mask) return -EPERM;
 	if(!kobject_try_get(&thread->process->object)) return -EOBJCLOSED;
 	if(!kobject_try_get(&thread->object)) {
@@ -531,7 +531,7 @@ static int thread_start_internal(thread_t *thread, bool bind_root) {
 		ranked_spinlock_release(&sched_lock, sched_irq_flags);
 		return -EPERM;
 	}
-	if(bind_root && (root_main.thread || !thread->process->production_init_root
+	if(bind_root && (root_main.thread || !thread->process->root_occupant
 			|| thread->suspend_token_mask)) {
 		ranked_spinlock_release(&sched_lock, sched_irq_flags);
 		return -EPERM;

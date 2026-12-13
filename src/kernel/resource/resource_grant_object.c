@@ -102,7 +102,7 @@ static int lookup_grant(process_t *process, cap_handle_t handle,
 int64_t resource_grant_root_open_syscall(process_t *process, uint64_t kind) {
 	if(!process) return -EINVAL;
 	/* 只有 kernel 认识的 production root 能取得根空间。 */
-	if(!process->production_init_root) return -EPERM;
+	if(!process->root_occupant) return -EPERM;
 	if(kind != ZERO_EXPERIMENTAL_RESOURCE_GRANT_KIND_PIO
 			&& kind != ZERO_EXPERIMENTAL_RESOURCE_GRANT_KIND_MMIO
 			&& kind != ZERO_EXPERIMENTAL_RESOURCE_GRANT_KIND_IRQ)

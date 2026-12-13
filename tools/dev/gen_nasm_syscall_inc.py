@@ -31,7 +31,7 @@ nasm 不能包含 C 头文件，所以每个 `.nasm` 原先各自手工 `%define
 
 不能写成两个连续 `cmp` 再跟两个 `je`：第二个 `cmp` 会覆盖标志位，使第一个 `je`
 成为死代码，被拆出的第一个码就静默地不再被容忍。本仓已踩过一次——
-`production_init.nasm` 的两个 wait-closed 循环把"对端关闭→正常退出 0"的路径
+`reference_root.nasm` 的两个 wait-closed 循环把"对端关闭→正常退出 0"的路径
 变成了 `.registry_bad` 退出，production smoke 报 `production init fail 68`。
 
 用法

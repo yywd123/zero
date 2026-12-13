@@ -205,7 +205,7 @@ Device fixture/payload等其他已隔离测试边界不借此合并。以下真�
   receipt/classification消费者：`tools/scaffold/capture.py`、`tools/scaffold/production_runner.py`、`tools/scaffold/release.py`。
   `tools/scaffold/checkers.py:_ap_fatal_entry`仍要求旧kind/production decoder，必须同步替换而非旁路Gate。
 - Build/profile：`mk/kernel.mk`取消Kernel `ZERO_PRODUCTION_ACCEPTANCE_COMPLETION`分支，`mk/bundle-config.mk`与
-  `user/init/production_init.c`保留外部root内容选择退出/常驻的职责；`scaffold.toml`迁移terminal predicates与expected outcome。
+  `user/init/reference_root.c`保留外部root内容选择退出/常驻的职责；`scaffold.toml`迁移terminal predicates与expected outcome。
   `tools/scaffold/config.py/conditions.py`按现typed通用配置/condition入口接线，不新增第二parser。
 - 现有回归消费者：`tools/scaffold/tests/test_dump_decode.py`、`test_capture.py`、`test_production_runner.py`、
   `test_config.py`、`test_conditions.py`、`test_qemu_process.py`、`test_release.py`；以及现terminal相关profile/Gate文档。
@@ -277,7 +277,7 @@ BOOT_GUARDED_STACK
 BOOT_ACPI_READY
 BOOT_BSP_DIAGNOSTIC_READY
 BOOT_RUNTIME_READY
-PRODUCTION_INIT_BEGIN
+ROOT_IMAGE_BEGIN
 PRODUCTION_READY
 ```
 

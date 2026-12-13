@@ -93,7 +93,7 @@ struct process {
 	capability_table_t capabilities; /* 本 process 独立的 capability namespace */
 	quota_account_t *quota_account;
 	/* boot root标识；只有scheduler绑定的main实际EXITED触发终态。 */
-	bool production_init_root;
+	bool root_occupant;
 	/* Integration-only authority; process creation never inherits it. */
 	bool integration_smoke_child_factory_authorized;
 	bool process_charge_held;

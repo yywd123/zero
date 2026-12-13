@@ -849,7 +849,7 @@ def _ap_fatal_entry(context: CheckContext) -> CheckResult:
                   ("DIAGNOSTIC_EVENT_BOOT_KERNEL_ENTER", "DIAGNOSTIC_EVENT_BOOT_MEMORY_READY",
                    "DIAGNOSTIC_EVENT_BOOT_GUARDED_STACK", "DIAGNOSTIC_EVENT_BOOT_BSP_DIAGNOSTIC_READY",
                    "DIAGNOSTIC_EVENT_BOOT_ACPI_READY", "DIAGNOSTIC_EVENT_BOOT_RUNTIME_READY",
-                   "DIAGNOSTIC_EVENT_PRODUCTION_INIT_BEGIN", "DIAGNOSTIC_EVENT_PRODUCTION_READY")
+                   "DIAGNOSTIC_EVENT_ROOT_IMAGE_BEGIN", "DIAGNOSTIC_EVENT_PRODUCTION_READY")
                   if event not in text["main"])
     errors.extend(f"VT-d diagnostic event missing {event}" for event in
                   ("DIAGNOSTIC_EVENT_VTD_ACTIVATION_BEGIN", "DIAGNOSTIC_EVENT_VTD_PREFLIGHT_COMPLETE",

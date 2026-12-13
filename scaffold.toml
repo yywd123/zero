@@ -85,7 +85,7 @@ excluded = [
 [build.production-generic]
 personality = "production"
 make_target = "all root-bundle kernel-closure"
-make_vars = { PRODUCTION_INIT_PROFILE = "generic" }
+make_vars = { ROOT_IMAGE_PROFILE = "generic" }
 validation = ["lto", "efi-reproducible"]
 release_validation = ["release-artifacts"]
 artifacts = [
@@ -97,7 +97,7 @@ artifacts = [
 [build.production-generic-acceptance]
 personality = "production"
 make_target = "all root-bundle kernel-closure"
-make_vars = { PRODUCTION_INIT_PROFILE = "generic", ROOT_FIXTURE_EXIT_AFTER_READY = "1" }
+make_vars = { ROOT_IMAGE_PROFILE = "generic", ROOT_FIXTURE_EXIT_AFTER_READY = "1" }
 validation = ["lto", "efi-reproducible"]
 artifacts = [
   { role = "symbols", path = "{object_dir}/libzero.so" },
@@ -108,7 +108,7 @@ artifacts = [
 [build.production-generic-acceptance-init-fail]
 personality = "production"
 make_target = "all root-bundle kernel-closure"
-make_vars = { PRODUCTION_INIT_PROFILE = "generic", ROOT_FIXTURE_EXIT_AFTER_READY = "1", PRODUCTION_SMOKE_INJECT_MASK = "1", VTD_DENY_ALL_ACTIVATION = "1" }
+make_vars = { ROOT_IMAGE_PROFILE = "generic", ROOT_FIXTURE_EXIT_AFTER_READY = "1", PRODUCTION_SMOKE_INJECT_MASK = "1", VTD_DENY_ALL_ACTIVATION = "1" }
 validation = ["lto", "efi-reproducible"]
 artifacts = [
   { role = "symbols", path = "{object_dir}/libzero.so" },
@@ -119,7 +119,7 @@ artifacts = [
 [build.production-generic-acceptance-kernel-fatal]
 personality = "production"
 make_target = "all root-bundle kernel-closure"
-make_vars = { PRODUCTION_INIT_PROFILE = "generic", ROOT_FIXTURE_EXIT_AFTER_READY = "1", PRODUCTION_SMOKE_INJECT_MASK = "2", VTD_DENY_ALL_ACTIVATION = "1" }
+make_vars = { ROOT_IMAGE_PROFILE = "generic", ROOT_FIXTURE_EXIT_AFTER_READY = "1", PRODUCTION_SMOKE_INJECT_MASK = "2", VTD_DENY_ALL_ACTIVATION = "1" }
 validation = ["lto", "efi-reproducible"]
 artifacts = [
   { role = "symbols", path = "{object_dir}/libzero.so" },
@@ -130,7 +130,7 @@ artifacts = [
 [build.production-vtd-deny-all]
 personality = "production"
 make_target = "all root-bundle kernel-closure"
-make_vars = { PRODUCTION_INIT_PROFILE = "generic", VTD_DENY_ALL_ACTIVATION = "1" }
+make_vars = { ROOT_IMAGE_PROFILE = "generic", VTD_DENY_ALL_ACTIVATION = "1" }
 validation = ["lto", "efi-reproducible"]
 release_validation = ["release-artifacts"]
 artifacts = [
@@ -142,7 +142,7 @@ artifacts = [
 [build.production-vtd-deny-all-acceptance]
 personality = "production"
 make_target = "all root-bundle kernel-closure"
-make_vars = { PRODUCTION_INIT_PROFILE = "generic", ROOT_FIXTURE_EXIT_AFTER_READY = "1", VTD_DENY_ALL_ACTIVATION = "1" }
+make_vars = { ROOT_IMAGE_PROFILE = "generic", ROOT_FIXTURE_EXIT_AFTER_READY = "1", VTD_DENY_ALL_ACTIVATION = "1" }
 validation = ["lto", "efi-reproducible"]
 artifacts = [
   { role = "symbols", path = "{object_dir}/libzero.so" },
@@ -501,7 +501,7 @@ match_data = 1
 [debug.production-isolation-reject-smoke.conditions.init_begin]
 source = "terminal.dump"
 parser = "diagnostic-record.v1"
-event = "PRODUCTION_INIT_BEGIN"
+event = "ROOT_IMAGE_BEGIN"
 status = 0
 match_policy = "equals"
 match_data = 1

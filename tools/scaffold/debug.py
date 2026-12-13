@@ -29,7 +29,7 @@ if TYPE_CHECKING:
 
 
 DEBUG_ENV_KEYS = (
-    "BUILD_MODE", "CC", "OVMF_PATH", "PRODUCTION_INIT_PROFILE",
+    "BUILD_MODE", "CC", "OVMF_PATH", "ROOT_IMAGE_PROFILE",
     "SCAFFOLD_ATTEMPT_UUID", "SCAFFOLD_BUILD_IDENTITY",
     "ZERO_QEMU_ACCEL", "ZERO_QEMU_CPU", "ZERO_QEMU_SMP", "ZERO_QEMU_TIMEOUT",
     "ZERO_QEMU_DIAGNOSTIC_DEADLINE",
@@ -205,7 +205,7 @@ def _run_backend(
             prepared_firmware=firmware_input,
             efi=efi,
             expected_hash=common.sha256_file(efi),
-            profile=str(environment.get("PRODUCTION_INIT_PROFILE", "generic")),
+            profile=str(environment.get("ROOT_IMAGE_PROFILE", "generic")),
             environment=environment,
             log_path=log_path,
             output_mode=output_mode,

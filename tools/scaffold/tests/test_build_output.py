@@ -16,10 +16,9 @@ def make_variables(**overrides: str) -> dict[str, str]:
     values = {
         "ARCH": "x86_64",
         "BUILD_MODE": "debug",
-        "PRODUCTION_INIT_PROFILE": "generic",
+        "ROOT_IMAGE_PROFILE": "generic",
         "ROOT_FIXTURE_EXIT_AFTER_READY": "0",
         "PRODUCTION_SMOKE_INJECT_MASK": "0",
-        "PRODUCTION_ADAPTER_INJECT_MASK": "0",
         "QEMU_INTEGRATION_TEST": "0",
         "VTD_DENY_ALL_ACTIVATION": "0",
     }

@@ -34,7 +34,7 @@ def build(destination: Path, compiler: str) -> bytes:
     binary = destination / "supervisor.bin"
     commands.extend([
         ["ld", "-nostdlib", "--gc-sections", "-z", "noexecstack", "-T",
-         "src/arch/x86_64/bin/production_init.ld", "-o", str(elf),
+         "src/arch/x86_64/bin/reference_root.ld", "-o", str(elf),
          *(str(obj) for obj in objects)],
         ["objcopy", "-O", "binary", str(elf), str(binary)],
     ])

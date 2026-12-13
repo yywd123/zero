@@ -2,12 +2,12 @@ bits 64
 
 %include "zero_syscall_numbers.inc"
 
-section .text.production_init_start
+section .text.root_start
 global _start
-extern init_main
+extern reference_root_main
 
 _start:
-	call init_main
+	call reference_root_main
 	ud2
 
 section .note.GNU-stack noalloc noexec nowrite progbits
