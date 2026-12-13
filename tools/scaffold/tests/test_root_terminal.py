@@ -130,7 +130,7 @@ class RootTerminalTests(unittest.TestCase):
     def test_production_consumer_rejects_unknown_stop_without_ring_fallback(self):
         from production_runner import _validate_root_layout_completion
         with self.assertRaisesRegex(RuntimeError, "coverage unknown"):
-            _validate_root_layout_completion(self.decode(root_terminal()), "generic")
+            _validate_root_layout_completion(self.decode(root_terminal()))
 
     def test_terminal_rejects_ring_and_capture_sections(self):
         self.decode(root_terminal())

@@ -353,7 +353,7 @@ class DumpDecodeTests(unittest.TestCase):
                 b"kind=fatal reason=panic trigger=guest", 1,
             ))
         with self.assertRaises(DumpDecodeError):
-            decode_dump(production_dump(b"device-acceptance", b"none"))
+            decode_dump(production_dump(b"unknown-profile", b"none"))
 
     def test_rejects_production_completion_without_complete_stop_or_ring(self) -> None:
         without_stop = production_dump().replace(

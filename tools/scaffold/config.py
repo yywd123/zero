@@ -457,10 +457,10 @@ def release_profile(name: str) -> dict[str, object]:
                     f"release.{name}.step {step_id} has unknown prerequisite {prerequisite}"
                 )
         if step["kind"] == "production-smoke":
-            expected_build = {
-                "generic": "production-generic-acceptance",
-                "device-acceptance": "production-device-acceptance-completion",
-            }.get(str(step["target_profile"]))
+            expected_build = (
+                "production-generic-acceptance"
+                if str(step["target_profile"]) == "generic" else None
+            )
             matching = [
                 prerequisite for prerequisite in step["prerequisites"]
                 if by_id[prerequisite]["kind"] == "production-artifacts"

@@ -81,13 +81,23 @@ ones 的 `device_claim_probe` 走 claim（将随 G4 删除），`ps2_probe` 只�
 五个 production smoke 全 PASS。`grep -rn ZERO_PRODUCTION_DEVICE_ACCEPTANCE src include user mk scripts`
 零命中。
 
-## 仍未完成
+## tools/scaffold 侧（2026-12-13 已清理）
 
-`tools/scaffold` 里仍有 lane 的字符串分支：`capture.py:75`、`config.py:462`、
-`release.py:852/856/927`、`production_runner.py:441/822/829/1148-1187`，以及
-`tests/test_production_runner.py`、`tests/test_release.py` 里的 `"device-acceptance"` 夹具参数。
-它们是**校验器/夹具的 profile 形参**，与构建面已解耦：即使把这些字符串删掉，也不改变任何
-现有 gate 的判据。清理要连带改三个测试文件，单独一片做。
+删除：`config.py` 的 profile→build 映射条目、`release.py` 的 `_production_smoke_argv` 白名单与
+映射、`production_runner.py` 的 `COM2_PAYLOAD`/`expected_devices`/`profile` 形参
+（`_validate_completion`、`_validate_com2`、`_validate_root_layout_completion` 现在只认
+production 的单一事实：**root 不写 COM2**，出现任何 `uart-` 行即红）。
+
+测试同步：`test_production_runner`（删“错 profile 也接受”的用例，换成“uart 字节泄漏即红”
+的反例）、`test_release`（`device-acceptance` 现在必须在白名单处失败）、
+`test_root_terminal`/`test_dump_decode` 的形参与夹具字面量。
+
+## 顺带修的构建陷阱
+
+`zero.efi` 原来只依赖 `libzero.so`。当 `.so` 与 `.efi` 落在同一秒，make 会认为 EFI 更新而
+跳过转换，留下用旧对象生成的 EFI；可复现性 gate 随后以 `differ: byte 137`（PE header）
+报红，看起来像构建不确定。修法：给 EFI 规则加 `FORCE_EFI`（objcopy 幂等、几十毫秒），
+让转换每次重跑。
 
 ## 与 G4 的关系
 

@@ -849,12 +849,9 @@ def _artifact_path(artifact_set: dict[str, object], role: str) -> str:
 def _production_smoke_argv(profile: str, artifact_set: dict[str, object],
                            qemu_path: str) -> list[str]:
     del qemu_path
-    if profile not in ("generic", "device-acceptance"):
+    if profile != "generic":
         raise ValueError(f"unsupported archived production smoke profile: {profile}")
-    expected_build = {
-        "generic": "production-generic-acceptance",
-        "device-acceptance": "production-device-acceptance-completion",
-    }[profile]
+    expected_build = "production-generic-acceptance"
     if artifact_set.get("build_profile") != expected_build:
         raise ValueError("ProductionArtifactSet profile does not match smoke profile")
     efi = _artifact(artifact_set, "efi")

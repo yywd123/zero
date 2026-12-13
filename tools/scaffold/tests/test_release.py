@@ -142,8 +142,12 @@ class ReleaseTests(unittest.TestCase):
             "build_profile": "production-generic-acceptance",
             "artifacts": [{"role": "efi", "path": "output/archive/zero.efi", "sha256": "abc"}],
         }
-        argv = release._production_smoke_argv(
-            "generic", artifact_set, "qemu-system-x86_64")
+        argv = release._production_smoke_argv("generic", artifact_set, "qemu-system-x86_64")
+        self.assertIn("abc", argv)
+        # 已删除的 lane 不再被接受，且不能因为“名字像 profile”就绑定到别的 artifact set。
+        with self.assertRaisesRegex(ValueError, "unsupported archived production smoke profile"):
+            release._production_smoke_argv(
+                "device-acceptance", artifact_set, "qemu-system-x86_64")
         self.assertEqual(argv[-1], "abc")
         self.assertEqual(argv[:3], ["internal", "production-efi-ready", "generic"])
         self.assertTrue(argv[3].endswith("output/archive/zero.efi"))
@@ -156,7 +160,7 @@ class ReleaseTests(unittest.TestCase):
         }
         with self.assertRaisesRegex(ValueError, "does not match"):
             release._production_smoke_argv(
-                "device-acceptance", artifact_set, "qemu-system-x86_64")
+                "generic", artifact_set, "qemu-system-x86_64")
 
     def test_production_artifact_firmware_observation_has_no_path_or_membership(self) -> None:
         inputs = release._production_execution_inputs()

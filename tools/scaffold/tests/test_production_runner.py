@@ -16,7 +16,7 @@ import prepared_input
 import production_runner
 from prepare_model import ResourceIdentity
 from production_runner import (
-    COM2_PAYLOAD, MARKERS, _count_text, _validate_com2, _validate_completion,
+    MARKERS, _count_text, _validate_com2, _validate_completion,
     _capture_gdb_batch, _quiesce_live_vm, _validate_diagnostic_dump,
     _validate_failure_dump, _validate_vtd_messages,
 )
@@ -257,11 +257,7 @@ class ProductionRunnerTests(unittest.TestCase):
 
     def test_completion_oracle_uses_typed_envelope_and_retained_ring(self) -> None:
         with self.assertRaisesRegex(RuntimeError, "coverage unknown"):
-            _validate_completion(decode_dump(root_terminal()), "generic")
-
-    def test_completion_oracle_rejects_wrong_profile(self) -> None:
-        with self.assertRaisesRegex(RuntimeError, "coverage unknown"):
-            _validate_completion(decode_dump(root_terminal()), "device-acceptance")
+            _validate_completion(decode_dump(root_terminal()))
 
     def test_vtd_oracle_uses_capability_only_message_records(self) -> None:
         records = [
@@ -291,14 +287,12 @@ class ProductionRunnerTests(unittest.TestCase):
             _validate_vtd_messages(decoded, False)
 
     def test_com2_oracle_ignores_firmware_preamble(self) -> None:
-        preamble = b"BdsDxe: starting firmware\n"
-        _validate_com2(preamble, "generic")
-        _validate_com2(preamble + COM2_PAYLOAD, "device-acceptance")
+        _validate_com2(b"BdsDxe: starting firmware\n")
 
-    def test_com2_oracle_rejects_guest_payload_mismatch(self) -> None:
+    def test_com2_oracle_rejects_guest_uart_bytes(self) -> None:
+        # lane 删除后 production root 不写 COM2；任何 uart- 行都是泄漏。
         with self.assertRaisesRegex(RuntimeError, "COM2 output mismatch"):
-            _validate_com2(COM2_PAYLOAD.replace(b"uart-u4", b"uart-x4"),
-                           "device-acceptance")
+            _validate_com2(b"uart-u2-pass\n")
 
     def test_root_bundle_fixture_selection_is_closed(self) -> None:
         self.assertTrue(hasattr(production_runner, "prepare_root_bundle_fixture"))
@@ -844,11 +838,11 @@ class ProductionRunnerTests(unittest.TestCase):
         completion = decode_dump(root_terminal())
         self.assertIn("root-layout", production_runner.EXPECTED_OUTCOMES)
         with self.assertRaisesRegex(RuntimeError, "coverage unknown"):
-            production_runner._validate_root_layout_completion(completion, "generic")
+            production_runner._validate_root_layout_completion(completion)
         with self.assertRaisesRegex(RuntimeError, "terminal failure"):
-            production_runner._validate_root_layout_completion(decode_dump(dump()), "generic")
+            production_runner._validate_root_layout_completion(decode_dump(dump()))
         with self.assertRaisesRegex(RuntimeError, "coverage unknown"):
-            production_runner._validate_root_layout_completion(completion, "device-acceptance")
+            production_runner._validate_root_layout_completion(completion)
 
     def test_root_layout_raw_decode_still_requires_readable_ring(self) -> None:
         import re

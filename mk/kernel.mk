@@ -248,7 +248,11 @@ UNITTEST_LDFLAGS := -L$(OBJ_DIR) -lzero-host-test -Wl,-z,origin,-rpath,'$$ORIGIN
 
 include mk/hosttest.mk
 
-$(OBJ_DIR)/zero.efi: $(OBJ_DIR)/libzero.so
+# objcopy 转换是幂等的且只花几十毫秒，所以让它每次都重跑：否则 .so 与 .efi 落在同一秒时
+# make 会认为 .efi 比 .so 新而跳过转换，留下由旧对象生成的 EFI，事后由可复现性 gate
+# 以 "differ: byte 137"（PE header）报出来，看起来像构建不确定。
+.PHONY: FORCE_EFI
+$(OBJ_DIR)/zero.efi: $(OBJ_DIR)/libzero.so FORCE_EFI
 	@echo "  EFI $@"
 	@SOURCE_DATE_EPOCH=$(SOURCE_DATE_EPOCH) $(OBJCOPY) \
 		-j .text -j .data -j .rodata -j .note.gnu.build-id \

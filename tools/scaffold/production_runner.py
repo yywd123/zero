@@ -33,7 +33,6 @@ MARKERS = {
     "com2-ready": "zero: production experimental COM2 driver READY verified",
     "com2-service": "zero: production experimental COM2 serial service verified",
 }
-COM2_PAYLOAD = b"uart-u2-pass\nuart-u3-pass\nuart-u4\n"
 EXPECTED_OUTCOMES = {
     "pass", "init-fail", "isolation-reject", "kernel-fatal", "com2-mismatch", "qmp-unknown", "timeout",
     "deadline-nmi", "root-layout", "root-terminal-facts",
@@ -426,18 +425,16 @@ def _validate_vtd_messages(dump: dict[str, object], deny_all: bool) -> None:
         raise RuntimeError("production EFI VT-d message lane mismatch")
 
 
-def _validate_com2(data: bytes, profile: str) -> None:
+def _validate_com2(data: bytes) -> None:
+    """production lane 的 root 不写 COM2；出现任何 uart- 行都说明有设备字节漏进串口。"""
     guest_lines = b"\n".join(
         line for line in data.splitlines() if line.startswith(b"uart-")
     )
     if guest_lines:
-        guest_lines += b"\n"
-    expected = COM2_PAYLOAD if profile == "device-acceptance" else b""
-    if guest_lines != expected:
         raise RuntimeError("production EFI COM2 output mismatch")
 
 
-def _validate_completion(dump: dict[str, object], profile: str) -> str:
+def _validate_completion(dump: dict[str, object]) -> str:
     envelope = dump.get("envelope")
     observed = (
         envelope.get("kind"), envelope.get("reason")
@@ -460,9 +457,9 @@ def _validate_completion(dump: dict[str, object], profile: str) -> str:
     return ""
 
 
-def _validate_root_layout_completion(dump: dict[str, object], profile: str) -> None:
+def _validate_root_layout_completion(dump: dict[str, object]) -> None:
     # public ABI fixture自行决定status；Kernel日志、ring和profile字面量不作oracle。
-    _validate_completion(dump, profile)
+    _validate_completion(dump)
 
 
 def _validate_failure_dump(dump: dict[str, object], expected: str) -> None:
@@ -813,14 +810,13 @@ def run(
     *,
     prepared_firmware: prepared_input.PreparedInput | None = None,
 ) -> int:
-    if profile not in ("generic", "device-acceptance"):
+    if profile != "generic":
         raise ValueError(f"invalid production init profile: {profile}")
     if (ovmf is None) == (prepared_firmware is None):
         raise ValueError("manual and prepared production firmware are mutually exclusive")
     actual_hash = common.sha256_file(efi)
     if actual_hash != expected_hash:
         raise ValueError(f"production EFI hash mismatch: expected={expected_hash} artifact={actual_hash}")
-    expected_devices = 1 if profile == "device-acceptance" else 0
     expected_outcome = os.environ.get("ZERO_PRODUCTION_EXPECT", "pass")
     if expected_outcome not in EXPECTED_OUTCOMES:
         raise ValueError(f"invalid production expected outcome: {expected_outcome}")
@@ -1098,8 +1094,8 @@ def run(
             status = 0
             return status
         if expected_outcome == "root-layout":
-            _validate_root_layout_completion(completion, profile)
-            _validate_com2(com2.read_bytes(), profile)
+            _validate_root_layout_completion(completion)
+            _validate_com2(com2.read_bytes())
             _quit_and_wait(process, qmp, qmp_journal, attempt, attempt_journal_path)
             (run_dir / "runner-terminal.txt").write_text(
                 "qemu_status=0\nexit_reason=root-main-thread-exit\nrunner_exit_status=0\n",
@@ -1139,20 +1135,20 @@ def run(
                 "qemu_status=0\nexit_reason=root-main-thread-exit\nrunner_exit_status=0\n", encoding="ascii")
             status = 0
             return status
-        _validate_completion(completion, profile)
+        _validate_completion(completion)
         if expected_outcome not in ("pass", "com2-mismatch", "qmp-unknown"):
             raise RuntimeError("production failure expectation observed acceptance completion")
 
         if expected_outcome == "com2-mismatch":
             try:
-                _validate_com2(com2.read_bytes(), profile)
+                _validate_com2(com2.read_bytes())
             except RuntimeError as error:
                 if str(error) != "production EFI COM2 output mismatch":
                     raise
             else:
                 raise RuntimeError("production COM2 mismatch expectation unexpectedly matched")
         else:
-            _validate_com2(com2.read_bytes(), profile)
+            _validate_com2(com2.read_bytes())
         if expected_outcome == "qmp-unknown":
             try:
                 quit_qemu(
