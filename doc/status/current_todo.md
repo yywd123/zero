@@ -72,9 +72,8 @@
   lane 会编——该 lane 已整条删除（init 2334→906 行、com2/vga 成员、3 build + 3 debug profile、
   release/matrix 条目）。内核只留 `emergency_serial`，用户态 COM2 归 ones。
   剩余：G4 纯删除 `claim*.c`/`catalog*.c`/`publish.c`/class 形状表/`physical_resource_registry`
-  的 device_identity+generation；`tools/scaffold` 里 lane 的字符串分支待单独一片清理
-  （`capture.py:75`、`config.py:462`、`release.py:852/856/927`、
-  `production_runner.py:441/822/829/1148-1187`）。
+  的 device_identity+generation。`tools/scaffold` 里 lane 的字符串分支已清完
+  （`8b7afd9` 清 build 面、`8f08a75` 清校验器分支与 EFI 转换的同秒陈旧问题）。
 
 - **G4 前置（复审 2026-11-28 新增；2026-12-06 状态更新见每条）**：
   1. ones 用 grant 在 root 内跑通 COM2（PIO+IRQ）与 owner-death 回收并归档 run id——这是删除
