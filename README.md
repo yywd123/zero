@@ -10,6 +10,23 @@ Zero 是一个可以认真尝试这些想法的 hobby OS：不只关心程序能
 项目目前仍处于 pre-production 阶段。代码、ABI、设备接口和文档都会随着实现和验证结果调整，不提供稳定的
 原生 ABI 或真实硬件兼容承诺。
 
+## 先看一眼它能做什么
+
+不需要真实硬件，QEMU q35 + OVMF 就够（依赖见下文“构建与验证”）：
+
+```sh
+make                                   # 内核 + 外置 root bundle
+./scaffold check repository            # 仓库静态 Gate（当前 19/19）
+./scaffold debug production-root-template-smoke
+```
+
+第三条是这个项目现在最能说明问题的一条：它启动一个**不为内核所知、只在零仓里当示例存在**的模板 root，
+让它在终止自述槽位里写一句话，再干净退出；然后由 host 侧断言 `main_status=0` 和那句原文。
+换掉 `user/init/reference_root.c` 或 `user/root_template/root_template.c` 里任何东西，它都会红。
+
+再往下一条链是 `./scaffold debug qemu-integration`（public ABI 的集成用例）和
+`./scaffold debug-matrix host-unittest`（内核机制在 host 上的单元测试，GCC/Clang × Debug/Release 四实例）。
+
 ## 想做成什么
 
 以下是项目的取向，不是已实现功能清单。权限与微内核边界已有机制和架构依据；执行控制、seal取舍和IO时间隔离
@@ -26,8 +43,9 @@ Zero 是一个可以认真尝试这些想法的 hobby OS：不只关心程序能
 - **失败不应该绑架整机。** 慢设备可以等待与重试，但不依赖它的启动和运行路径不应陪着停摆。
   目标是约束等待链、资源占用和恢复影响范围，而不只是把driver搬到ring 3；共享硬件与延迟保证的前提必须说清楚。
 
-这些方向的设计入口是[`当前设计任务`](doc/status/current_todo.md#本轮设计任务仅讨论不激活实现)中的
-`DSN-001`（执行与seal）、`DSN-002`（可控执行环境）和`DSN-003`（IO影响边界）。它们尚未激活实现，
+这些方向的设计入口分别是
+[`DSN-001`](doc/roadmap/dsn-001-execution-permit.md)（执行与seal）、`DSN-002`（可控执行环境）和
+`DSN-003`（IO影响边界），后两者暂停中的细节见 `doc/status/current_todo.md`。它们尚未激活实现，
 不是启动普通程序之前必须全部完成的一套框架。
 
 ## 项目现状
@@ -38,7 +56,8 @@ Zero 是一个可以认真尝试这些想法的 hobby OS：不只关心程序能
 - 物理内存、buddy、SLUB、kmalloc、memory object 和用户地址空间管理。
 - 进程、线程、抢占式调度、用户态执行、syscall、user-copy 和异常隔离。
 - capability、resource domain、endpoint、wait operation、waitset、call/completion 和 futex 等内核机制。
-- 受限的用户态 runtime、production init、registry 和 supervisor 服务骨架。
+- 受限的用户态 runtime、参考 root（`user/init/reference_root.c`，root 槽的默认 occupant 兼 public ABI 证人）
+  与模板 root（`user/root_template/`，root 槽可替换性的示例），以及 registry/supervisor 服务骨架。
 - Experimental Device epoch 1 的设备发现、resource claim、typed PIO/MMIO/IRQ authority 和事务化清理机制。
 - 启动环境交接、EFI memory ownership、firmware mapping membership 和物理资源归属记录。
 
@@ -46,7 +65,9 @@ Zero 是一个可以认真尝试这些想法的 hobby OS：不只关心程序能
 稳定的用户空间发行版。
 
 用户态不是空白：受限外置启动路径已实际运行init，再由普通supervisor通过spawn启动payload及其下级线程。
-但目前不少用户程序仍服务于机制验证；storage、用户态firmware/device manager与VFS链路尚未闭合，
+不过现有 gate 只在“跑到 ready”那一刻收尾，ready 之后的服务编排还没有 gate 覆盖（登记在
+`doc/status/current_todo.md` 的 `DEV-014`），所以那一段既不算已验证，也不作为能力声明。
+目前不少用户程序仍服务于机制验证；storage、用户态firmware/device manager与VFS链路尚未闭合，
 距离可以日常使用的用户空间仍有明显缺口。执行控制与兼容层愿景也不等于已有可用的分析环境或应用兼容能力。
 
 VT-d/DMA 目前处在能力发现和隔离基础建设阶段：已经有 DMAR topology proof、逐unit capability snapshot、table image
