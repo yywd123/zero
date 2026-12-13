@@ -167,6 +167,15 @@
   FXSAVE/FXRSTOR 隔离）。判据：`check repository` 18/18、`debug-matrix host-unittest`
   4/4、`qemu-integration` 全绿，ones 四个 probe 的总结改走 COM2 且
   `grep SYSCALL_DEBUG_WRITE` 在 ones 侧零命中。
+- `DEV-012`：root 终止自述槽位落地（**最小片已实现 2026-12-13**）。按 `observability.md`
+  的 `## Termination Report`：Kernel 在 bootstrap 建 4 页 RW/NX `memory_object`，映射进 root 且不装
+  capability；`RPRT` attachment 交付 `address`/`capacity`；布局为 `u64 size` 在前、其后的 `size` 字节
+  为自由文本，写方最后以 release 写 `size`，Kernel 在 root main thread 终止时 acquire 读一次，只校验
+  `0 < size <= capacity - 8`，原文以 `zero.dump.root-report.experimental` section 带出。
+  root 侧当前写"最后到达的阶段"（`stage=state` / `stage=lifecycle-verified` / `ready`），
+  失败时因此能看到最后到达点而不只是一个十六进制退出码。未覆盖：跨 CPU 冻结协议仍是候选
+  （只靠 main thread 终止线性化点保证"之后不再变"）；report 内容的 schema/verdict 仍归 producer
+  与 host parser，本片只交付 transport、前缀、容量与 section 名。
 - `DSN-002` 可控执行环境、`DSN-003` 慢/坏设备 IO 边界：暂停，细节见 archive。
 - ones `ONS-007-A1`：真实 ACPI 输入已由 `FWMW` window 交付；userspace table directory、
   private copy 和动态表身份仍未完成；

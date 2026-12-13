@@ -35,8 +35,8 @@ static bool fwmem_valid(const boot_attachment_fwmem_t *fwmem) {
 	return fwmem->handle && fwmem->region_count && fwmem->rsdp_physical;
 }
 
-size_t boot_attachment_size(bool with_fwmem) {
-	size_t count = 1 + (with_fwmem ? 1 : 0);
+size_t boot_attachment_size(bool with_fwmem, bool with_report) {
+	size_t count = 1 + (with_fwmem ? 1 : 0) + (with_report ? 1 : 0);
 	size_t header_end = sizeof(
 		zero_experimental_construction_bootstrap_attachment_list_t)
 		+ count * sizeof(
@@ -50,17 +50,25 @@ size_t boot_attachment_size(bool with_fwmem) {
 		total = offset + sizeof(
 			zero_experimental_construction_bootstrap_firmware_window_payload_t);
 	}
+	if(with_report) {
+		size_t offset = align8(total);
+		total = offset + sizeof(
+			zero_experimental_construction_bootstrap_root_report_payload_t);
+	}
 	return total;
 }
 
 int boot_attachment_build(const boot_attachment_base_t *base,
 		const boot_attachment_fwmem_t *fwmem,
+		const boot_attachment_report_t *report,
 		void *buffer, size_t capacity, size_t *out_size) {
 	if(!buffer || !out_size || !base_valid(base))
 		return -EINVAL;
 	if(fwmem && !fwmem_valid(fwmem))
 		return -EINVAL;
-	size_t count = 1 + (fwmem ? 1 : 0);
+	if(report && (report->capacity < 9 || (report->address & 7)))
+		return -EINVAL;
+	size_t count = 1 + (fwmem ? 1 : 0) + (report ? 1 : 0);
 	size_t header_end = sizeof(
 		zero_experimental_construction_bootstrap_attachment_list_t)
 		+ count * sizeof(
@@ -74,6 +82,12 @@ int boot_attachment_build(const boot_attachment_base_t *base,
 		fwmem_offset = align8(total);
 		total = fwmem_offset + sizeof(
 			zero_experimental_construction_bootstrap_firmware_window_payload_t);
+	}
+	size_t report_offset = 0;
+	if(report) {
+		report_offset = align8(total);
+		total = report_offset + sizeof(
+			zero_experimental_construction_bootstrap_root_report_payload_t);
 	}
 	if(total > ZERO_EXPERIMENTAL_CONSTRUCTION_BOOTSTRAP_MAX_BYTES
 			|| capacity < total)
@@ -126,6 +140,21 @@ int boot_attachment_build(const boot_attachment_base_t *base,
 		payload->region_count = fwmem->region_count;
 		payload->flags = fwmem->flags;
 		payload->rsdp_physical = fwmem->rsdp_physical;
+		entry++;
+	}
+
+	if(report) {
+		entries[entry].key
+			= ZERO_EXPERIMENTAL_CONSTRUCTION_BOOTSTRAP_ATTACHMENT_RPRT;
+		entries[entry].offset = (uint32_t)report_offset;
+		entries[entry].length = (uint32_t)sizeof(
+			zero_experimental_construction_bootstrap_root_report_payload_t);
+		zero_experimental_construction_bootstrap_root_report_payload_t *payload
+			= (void *)(bytes + report_offset);
+		payload->header.version = 1;
+		payload->header.size = (uint16_t)sizeof(*payload);
+		payload->address = report->address;
+		payload->capacity = report->capacity;
 	}
 
 	list->crc32 = zero_experimental_construction_bootstrap_crc(buffer, total);

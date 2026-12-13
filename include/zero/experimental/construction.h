@@ -193,6 +193,16 @@ typedef struct zero_experimental_construction_quota_domain_create_descriptor {
 #define ZERO_EXPERIMENTAL_CONSTRUCTION_BOOTSTRAP_MAX_BYTES 4096U
 #define ZERO_EXPERIMENTAL_CONSTRUCTION_BOOTSTRAP_ATTACHMENT_BASE UINT32_C(0x45534142) /* 'BASE' */
 #define ZERO_EXPERIMENTAL_CONSTRUCTION_BOOTSTRAP_ATTACHMENT_FWMW UINT32_C(0x574d5746) /* 'FWMW' */
+/*
+ * RPRT：root 的终止自述槽位。Kernel 建 object、映射进 root、不给 capability；
+ * root 写自由文本，Kernel 在 main thread 终止时读一次并作为 terminal evidence 输出。
+ * 布局：offset 0 是 u64 size（release 最后写），其后是 size 个字节的文本。
+ * 容量由启动描述固定；Kernel 只校验 0 < size <= capacity - 8，不解析文本。
+ */
+#define ZERO_EXPERIMENTAL_CONSTRUCTION_BOOTSTRAP_ATTACHMENT_RPRT UINT32_C(0x54525052) /* 'RPRT' */
+#define ZERO_EXPERIMENTAL_CONSTRUCTION_ROOT_REPORT_BYTES 16384U
+#define ZERO_EXPERIMENTAL_CONSTRUCTION_ROOT_REPORT_SIZE_OFFSET 0U
+#define ZERO_EXPERIMENTAL_CONSTRUCTION_ROOT_REPORT_TEXT_OFFSET 8U
 #define ZERO_EXPERIMENTAL_CONSTRUCTION_BOOTSTRAP_FLAG_ABSENT (UINT32_C(1) << 0)
 
 typedef struct zero_experimental_construction_bootstrap_attachment_list {
@@ -246,6 +256,12 @@ typedef struct zero_experimental_construction_bootstrap_firmware_window_payload 
 	uint64_t rsdp_physical;
 	uint64_t reserved;
 } zero_experimental_construction_bootstrap_firmware_window_payload_t;
+
+typedef struct zero_experimental_construction_bootstrap_root_report_payload {
+	zero_experimental_construction_bootstrap_attachment_payload_t header;
+	uint64_t address;
+	uint64_t capacity;
+} zero_experimental_construction_bootstrap_root_report_payload_t;
 
 typedef struct zero_experimental_construction_bootstrap_facts {
 	uint64_t process_self;
@@ -316,6 +332,32 @@ static inline const void *zero_experimental_construction_bootstrap_find(
 		}
 	}
 	return NULL;
+}
+
+/*
+ * 取 RPRT。返回 0 表示存在且合法；-1 表示缺失或字段不合规（缺失不是错误，
+ * 调用方应把它当作"这次启动没有自述槽位"）。
+ */
+static inline int zero_experimental_construction_bootstrap_root_report(
+		const void *buffer, size_t size, uint64_t *out_address,
+		uint64_t *out_capacity) {
+	const zero_experimental_construction_bootstrap_root_report_payload_t *report
+		= (const zero_experimental_construction_bootstrap_root_report_payload_t *)
+			zero_experimental_construction_bootstrap_find(buffer,
+				ZERO_EXPERIMENTAL_CONSTRUCTION_BOOTSTRAP_ATTACHMENT_RPRT, NULL);
+	if(!report || !out_address || !out_capacity)
+		return -1;
+	if(report->header.size < sizeof(*report)
+			|| report->capacity < ZERO_EXPERIMENTAL_CONSTRUCTION_ROOT_REPORT_TEXT_OFFSET + 1
+			|| (report->address & 7) || report->address == 0)
+		return -1;
+	if(report->address < ZERO_USER_VADDR_MIN || report->address >= ZERO_USER_VADDR_MAX
+			|| report->capacity > ZERO_USER_VADDR_MAX - report->address)
+		return -1;
+	*out_address = report->address;
+	*out_capacity = report->capacity;
+	(void)size;
+	return 0;
 }
 
 static inline int zero_experimental_construction_bootstrap_validate(
@@ -489,3 +531,4 @@ static_assert(offsetof(zero_experimental_construction_bootstrap_base_payload_t,
 static_assert(offsetof(zero_experimental_construction_bootstrap_base_payload_t,
 	bundle_address) == 80);
 static_assert(sizeof(zero_experimental_construction_bootstrap_facts_t) == 88);
+static_assert(sizeof(zero_experimental_construction_bootstrap_root_report_payload_t) == 24);

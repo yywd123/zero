@@ -39,7 +39,7 @@ bool bootstrap_attachment_test(void) {
 
 	/* BASE only。 */
 	boot_attachment_base_t base = sample_base();
-	TEST_CHECK(boot_attachment_build(&base, NULL, buffer, sizeof(buffer),
+	TEST_CHECK(boot_attachment_build(&base, NULL, NULL, buffer, sizeof(buffer),
 		&size) == 0);
 	TEST_CHECK(size == 152);
 	TEST_CHECK(zero_experimental_construction_bootstrap_validate(buffer, size)
@@ -59,9 +59,9 @@ bool bootstrap_attachment_test(void) {
 		.region_count = 2,
 		.rsdp_physical = 0x7fea0000,
 	};
-	TEST_CHECK(boot_attachment_build(&base, &fwmem_in, buffer, sizeof(buffer),
+	TEST_CHECK(boot_attachment_build(&base, &fwmem_in, NULL, buffer, sizeof(buffer),
 		&size) == 0);
-	TEST_CHECK(size == boot_attachment_size(true));
+	TEST_CHECK(size == boot_attachment_size(true, false));
 	TEST_CHECK(zero_experimental_construction_bootstrap_validate(buffer, size)
 		== 0);
 	const zero_experimental_construction_bootstrap_firmware_window_payload_t
@@ -72,18 +72,18 @@ bool bootstrap_attachment_test(void) {
 		&& fwmem->rsdp_physical == fwmem_in.rsdp_physical
 		&& !(fwmem->flags
 			& ZERO_EXPERIMENTAL_CONSTRUCTION_BOOTSTRAP_FLAG_ABSENT));
-	TEST_CHECK(boot_attachment_build(&base, &fwmem_in, buffer,
-		boot_attachment_size(true) - 1, &size) == -ENOSPC);
+	TEST_CHECK(boot_attachment_build(&base, &fwmem_in, NULL, buffer,
+		boot_attachment_size(true, false) - 1, &size) == -ENOSPC);
 
 	/* 坏 CRC。 */
-	TEST_CHECK(boot_attachment_build(&base, &fwmem_in, buffer, sizeof(buffer),
+	TEST_CHECK(boot_attachment_build(&base, &fwmem_in, NULL, buffer, sizeof(buffer),
 		&size) == 0);
 	buffer[100] ^= 1;
 	TEST_CHECK(zero_experimental_construction_bootstrap_validate(buffer, size)
 		!= 0);
 
 	/* 坏 key / 重叠：重算 CRC 以隔离结构检查。 */
-	TEST_CHECK(boot_attachment_build(&base, &fwmem_in, buffer, sizeof(buffer),
+	TEST_CHECK(boot_attachment_build(&base, &fwmem_in, NULL, buffer, sizeof(buffer),
 		&size) == 0);
 	zero_experimental_construction_bootstrap_attachment_list_t *list
 		= (void *)buffer;
@@ -94,7 +94,7 @@ bool bootstrap_attachment_test(void) {
 	TEST_CHECK(zero_experimental_construction_bootstrap_validate(buffer, size)
 		!= 0);
 
-	TEST_CHECK(boot_attachment_build(&base, &fwmem_in, buffer, sizeof(buffer),
+	TEST_CHECK(boot_attachment_build(&base, &fwmem_in, NULL, buffer, sizeof(buffer),
 		&size) == 0);
 	list = (void *)buffer;
 	entries = (void *)(buffer + sizeof(*list));
@@ -102,6 +102,28 @@ bool bootstrap_attachment_test(void) {
 	refresh_crc(buffer, size);
 	TEST_CHECK(zero_experimental_construction_bootstrap_validate(buffer, size)
 		!= 0);
+
+	/* BASE + FWMW + RPRT：自述槽位的地址与容量原样交付，且按 key 可查。 */
+	boot_attachment_report_t report_in = {
+		.address = 0x700000, .capacity = 16384,
+	};
+	TEST_CHECK(boot_attachment_build(&base, &fwmem_in, &report_in, buffer,
+		boot_attachment_size(true, true), &size) == 0);
+	TEST_CHECK(size == boot_attachment_size(true, true));
+	TEST_CHECK(zero_experimental_construction_bootstrap_validate(buffer, size)
+		== 0);
+	uint64_t report_address = 0, report_capacity = 0;
+	TEST_CHECK(zero_experimental_construction_bootstrap_root_report(buffer, size,
+		&report_address, &report_capacity) == 0);
+	TEST_CHECK(report_address == report_in.address
+		&& report_capacity == report_in.capacity);
+	/* 缺 RPRT 不是错误：调用方按“没有槽位”处理。 */
+	TEST_CHECK(zero_experimental_construction_bootstrap_root_report(buffer, size,
+		NULL, &report_capacity) != 0);
+	TEST_CHECK(boot_attachment_build(&base, &fwmem_in, NULL, buffer,
+		boot_attachment_size(true, false), &size) == 0);
+	TEST_CHECK(zero_experimental_construction_bootstrap_root_report(buffer, size,
+		&report_address, &report_capacity) != 0);
 
 	/* 旧 144 字节布局不能通过。 */
 	memset(buffer, 0, sizeof(buffer));

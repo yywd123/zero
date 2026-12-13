@@ -184,7 +184,9 @@ Host artifact绑定仅声明本attempt使用该输入，不替代guest执行身�
 thread create/start/inspect确认另一线程仍RUNNABLE/RUNNING，再执行bare `SYSCALL_THREAD_EXIT`。
 它不依赖Kernel日志作为ABI oracle。现APIC未提供started CPU覆盖证明，producer固定报告
 `started_cpu_coverage=unknown`；需要全机停止的旧acceptance profile必须ERROR，不能从0==0升级PASS。
-Root自述memory_object、业务ready/authority/PASS、DMA终止与其他未实现项不在本片。
+Root自述memory_object 已按 `doc/roadmap/observability.md` 的最小片落地（4 页 object + `RPRT`
+attachment + `zero.dump.root-report.experimental` section，见 `current_todo.md` 的 `DEV-012`）；
+业务ready/authority/PASS 的解释、DMA终止与其他未实现项不在本片。
 Dirty工作树证据不是clean milestone；fresh独立review仍为交付前置。
 
 ### 同步迁移范围（本片；不做全仓文档收口）

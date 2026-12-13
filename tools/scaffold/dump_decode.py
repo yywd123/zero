@@ -18,8 +18,8 @@ class DumpDecodeError(ValueError):
 
 ENVELOPE_BEGIN = "zero.dump.envelope.v1 begin "
 ENVELOPE_END = "zero.dump.envelope.v1 end"
-SECTION_BEGIN = re.compile(r"^(zero\.dump\.(?:[a-z]+\.v1|root-terminal\.experimental)) begin(?: (.*))?$")
-SECTION_END = re.compile(r"^(zero\.dump\.(?:[a-z]+\.v1|root-terminal\.experimental)) end(?: (.*))?$")
+SECTION_BEGIN = re.compile(r"^(zero\.dump\.(?:[a-z]+\.v1|root-terminal\.experimental|root-report\.experimental)) begin(?: (.*))?$")
+SECTION_END = re.compile(r"^(zero\.dump\.(?:[a-z]+\.v1|root-terminal\.experimental|root-report\.experimental)) end(?: (.*))?$")
 
 TERMINAL_CLASSIFICATIONS = {
     "termination": {"root-main-thread-exit"},
@@ -228,6 +228,10 @@ def format_dump(dump: dict[str, object]) -> str:
             lines.extend(f"    {line}" for line in payload.decode(
                 "utf-8", errors="replace",
             ).splitlines())
+        root_report = section.get("root_report")
+        if isinstance(root_report, str) and root_report:
+            lines.append("  root report:")
+            lines.extend(f"    {line}" for line in root_report.splitlines())
         frames = section.get("frames")
         if isinstance(frames, list):
             for frame in frames:

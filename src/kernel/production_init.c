@@ -5,6 +5,7 @@
 #include <kernel/capability.h>
 #include <kernel/clocksource.h>
 #include <kernel/process.h>
+#include <kernel/root_report.h>
 #include <kernel/quota_domain.h>
 #include <kernel/root_image_binding.h>
 #include <kernel/root_bundle_import.h>
@@ -57,10 +58,11 @@ static int production_init_launch(root_bundle_launch_source_t *input, const char
 	process_t *process = NULL;
 	thread_t *thread = NULL;
 	memory_object_t *objects[ROOT_BUNDLE_INDEX_MAX_SEGMENTS + 4] = {0};
-	bool mapped[ROOT_BUNDLE_INDEX_MAX_SEGMENTS + 4] = {0};
+	bool mapped[ROOT_BUNDLE_INDEX_MAX_SEGMENTS + 5] = {0};
 	const size_t stack_slot = plan->segment_count;
 	const size_t bootstrap_slot = stack_slot + 1;
 	const size_t source_slot = stack_slot + 2;
+	const size_t report_slot = stack_slot + 3;
 	objects[source_slot] = launch.source;
 	const char *stage = "root-domain";
 	int ret = quota_domain_create_root(&root_domain);
@@ -132,7 +134,7 @@ static int production_init_launch(root_bundle_launch_source_t *input, const char
 		.instruction_pointer = plan->entry, .stack_pointer = plan->stack_pointer,
 		.stack_base = plan->stack_base, .stack_size = plan->stack_bytes,
 		.initial_argument0 = plan->bootstrap_address,
-		.initial_argument1 = boot_attachment_size(fwmem_present),
+		.initial_argument1 = boot_attachment_size(fwmem_present, true),
 		.fs_base = 0,
 	};
 	stage = "thread-create";
@@ -159,6 +161,35 @@ static int production_init_launch(root_bundle_launch_source_t *input, const char
 		|| (ret = capability_install(&process->capabilities, &root_domain->object,
 			ZERO_EXPERIMENTAL_CONSTRUCTION_QUOTA_DOMAIN_RIGHT_MASK,
 			CAP_ENTRY_DELEGATABLE | CAP_ENTRY_REVOCABLE, &root_handle)) != 0) goto fail;
+	/*
+	 * root 终止自述槽位：4 页只读不到的 RW/NX 内存，映射进 root，不给 capability。
+	 * Kernel 只在 main thread 终止时读一次 size 前缀和其后的文本。
+	 */
+	const size_t report_bytes
+		= ZERO_EXPERIMENTAL_CONSTRUCTION_ROOT_REPORT_BYTES;
+	uint64_t report_address = 0;
+	stage = "root-report-create";
+	ret = memory_object_create(report_bytes, &objects[report_slot]);
+	if(ret == 0) ret = memory_object_commit(objects[report_slot]);
+	if(ret != 0) goto fail;
+	/* 紧跟 bootstrap 页往后找一段空 VA；被判占用就顺延，不猜单一地址。 */
+	stage = "root-report-map";
+	ret = -EEXIST;
+	for(size_t attempt = 0; attempt < 64; ++attempt) {
+		uint64_t candidate = plan->bootstrap_address
+			+ ROOT_BUNDLE_PAGE_BYTES * (attempt + 1);
+		if(candidate & (MEM_4K - 1)) continue;
+		ret = memory_object_map_fixed(&process->address_space,
+			objects[report_slot], candidate,
+			MEMORY_PROT_READ | MEMORY_PROT_WRITE);
+		if(ret == 0) { report_address = candidate; break; }
+		if(ret != -EEXIST) break;
+	}
+	if(ret == 0) ret = root_report_bind(objects[report_slot], report_bytes);
+	if(ret != 0) goto fail;
+	mapped[report_slot] = true;
+	INTEGRATION_HOOK_ROOT_BOOTSTRAP_STAGE(ROOT_BOOTSTRAP_MAPPING_INSTALLED,
+		objects[report_slot]);
 	uint8_t *bootstrap_page
 		= (uint8_t *)vmem_higher_half_from_page(
 			memory_object_page_at(bootstrap, 0));
@@ -179,10 +210,13 @@ static int production_init_launch(root_bundle_launch_source_t *input, const char
 	};
 	size_t bootstrap_bytes = 0;
 	stage = "bootstrap-list";
+	boot_attachment_report_t report = {
+		.address = report_address, .capacity = report_bytes,
+	};
 	if(boot_attachment_build(&bootstrap_base,
-			fwmem_present ? &fwmem : NULL, bootstrap_page, MEM_4K,
+			fwmem_present ? &fwmem : NULL, &report, bootstrap_page, MEM_4K,
 			&bootstrap_bytes) != 0
-			|| bootstrap_bytes != boot_attachment_size(fwmem_present)) {
+			|| bootstrap_bytes != boot_attachment_size(fwmem_present, true)) {
 		ret = -EIO;
 		goto fail;
 	}
@@ -200,14 +234,14 @@ static int production_init_launch(root_bundle_launch_source_t *input, const char
 		stage = "smoke-injected-kernel-fatal"; ret = -EIO; goto fail;
 	}
 	/* mapping 已持有引用，先释放 creator，避免首次运行的退出终态截断交接。 */
-	for(size_t i = 0; i <= source_slot; ++i)
+	for(size_t i = 0; i <= report_slot; ++i)
 		if(objects[i]) kobject_put(&objects[i]->object);
 	if(launch.source) printk("root bundle: external mappings installed creator-released=1\n");
 	INTEGRATION_HOOK_ROOT_BOOTSTRAP_STAGE(ROOT_BOOTSTRAP_BEFORE_START, thread);
 	if((ret = root_main_start(thread)) != 0) {
 		int start_error = ret;
 		/* INERT 且 mapping 引用仍存活。unmap 后指针不再可用，不 destroy。 */
-		for(size_t i = 0; i <= source_slot; ++i)
+		for(size_t i = 0; i <= report_slot; ++i)
 			if(mapped[i] && memory_object_unmap_in(objects[i], &process->address_space) != 0)
 				production_init_fail("thread-start-unmap", -EIO);
 		INTEGRATION_HOOK_ROOT_BOOTSTRAP_STAGE(ROOT_BOOTSTRAP_BEFORE_CAP_CLEANUP, process);
@@ -226,7 +260,7 @@ static int production_init_launch(root_bundle_launch_source_t *input, const char
 fail:
 	/* 尚未 thread_start；按成功 map 的账先撤映射，再 destroy creator。
 	 * terminal 前不执行 deferred reap，不能据此声称 target buddy 基线。 */
-	for(size_t i = 0; i <= source_slot; ++i) {
+	for(size_t i = 0; i <= report_slot; ++i) {
 		if(mapped[i] && memory_object_unmap_in(objects[i], &process->address_space) != 0)
 			production_init_fail("rollback-unmap", -EIO);
 		if(objects[i] && memory_object_destroy(objects[i]) != 0)

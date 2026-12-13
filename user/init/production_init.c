@@ -73,6 +73,8 @@ struct production_state {
 	uint64_t provider_dead_cleanup_identity;
 	uint64_t unenroll_cleanup_identity;
 	uint64_t service_waitset;
+	uint64_t report_address;
+	uint64_t report_capacity;
 	bool provider_spawned;
 };
 
@@ -109,6 +111,29 @@ static __attribute__((noreturn)) void fail(uint64_t status) {
 	/* 失败证据是 exit status(typed main_status)，不是串口文本：内核已无日志通道。 */
 	process_exit(status);
 }
+
+/*
+ * 自述槽位：写"最后到达的阶段"，Kernel 在 main thread 终止时原样带出。
+ * size 必须最后写，Kernel 以 acquire 读，前面的字节由 release 保证可比。
+ */
+static void report_stage(production_state_t *state, const char *text,
+		size_t length) {
+	if(!state || !state->report_address
+			|| state->report_capacity < ZERO_EXPERIMENTAL_CONSTRUCTION_ROOT_REPORT_TEXT_OFFSET + 1)
+		return;
+	uint8_t *base = (uint8_t *)(uintptr_t)state->report_address;
+	size_t capacity = state->report_capacity
+		- ZERO_EXPERIMENTAL_CONSTRUCTION_ROOT_REPORT_TEXT_OFFSET;
+	if(length > capacity) length = capacity;
+	for(size_t index = 0; index < length; ++index)
+		base[ZERO_EXPERIMENTAL_CONSTRUCTION_ROOT_REPORT_TEXT_OFFSET + index]
+			= (uint8_t)text[index];
+	__atomic_store_n(
+		(uint64_t *)(base + ZERO_EXPERIMENTAL_CONSTRUCTION_ROOT_REPORT_SIZE_OFFSET),
+		(uint64_t)length, __ATOMIC_RELEASE);
+}
+
+#define REPORT_STAGE(state, text) report_stage((state), (text), sizeof(text) - 1)
 
 static uint64_t monotonic_now(void *opaque) {
 	production_state_t *state = opaque;
@@ -787,6 +812,13 @@ __attribute__((noreturn)) void init_main(
 	if(zero_cap_close((uint64_t)arena) != 0) fail(3);
 	production_state_t *state = (void *)PRODUCTION_REGISTRY_ARENA_VADDR;
 	memset(state, 0, sizeof(*state));
+	uint64_t report_address = 0, report_capacity = 0;
+	if(zero_experimental_construction_bootstrap_root_report(block, size,
+			&report_address, &report_capacity) == 0) {
+		state->report_address = report_address;
+		state->report_capacity = report_capacity;
+	}
+	REPORT_STAGE(state, "stage=state");
 	state->root_quota_domain = facts.root_quota_domain;
 	state->boot_timestamp_ns = facts.boot_timestamp_ns;
 	state->next_client_identity = 0x2000;
@@ -878,6 +910,7 @@ __attribute__((noreturn)) void init_main(
 		state->provider.request_receive, state->provider.spawn.process_handle);
 	/* 启动完成的可观测事实是下面 fixture 的退出码，不是串口文本：
 	 * 内核不再提供日志通道，init 也没有理由替内核向 console 写格式。 */
+	REPORT_STAGE(state, "ready");
 #if ZERO_ROOT_FIXTURE_EXIT_AFTER_READY
 	process_exit(0);
 #endif

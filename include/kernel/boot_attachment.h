@@ -24,6 +24,12 @@ typedef struct boot_attachment_base {
 	uint64_t bundle_bytes;
 } boot_attachment_base_t;
 
+/* root 终止自述槽位；address 必须已映射进 root 且按 8 对齐。 */
+typedef struct boot_attachment_report {
+	uint64_t address;
+	uint64_t capacity;
+} boot_attachment_report_t;
+
 typedef struct boot_attachment_fwmem {
 	uint64_t handle;
 	uint32_t region_count;
@@ -37,7 +43,8 @@ typedef struct boot_attachment_fwmem {
  */
 int boot_attachment_build(const boot_attachment_base_t *base,
 		const boot_attachment_fwmem_t *fwmem,
+		const boot_attachment_report_t *report,
 		void *buffer, size_t capacity, size_t *out_size);
 
 /* list 的逻辑字节数；与 build 的布局计算保持同一来源。 */
-size_t boot_attachment_size(bool with_fwmem);
+size_t boot_attachment_size(bool with_fwmem, bool with_report);

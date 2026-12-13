@@ -1,3 +1,4 @@
+#include <kernel/root_report.h>
 #include <kernel/terminal_dump.h>
 
 #include <drv/emergency_serial.h>
@@ -303,6 +304,26 @@ static void root_main_dump_emit(const root_terminal_facts_t *facts,
 	n = append_hex(line, n, sizeof(line), report_delivery);
 	line[n++] = '\n';
 	x86_terminal_dump_section("zero.dump.root-terminal.experimental", line, n);
+	/*
+	 * root 自述：Kernel 只搬运字节，不解析、不格式化。size 非零即视为已提交；
+	 * 读取发生在 root main thread 终止之后的这条路径上，只读一次。
+	 */
+	size_t report_size = root_report_size();
+	if(report_size != 0) {
+		write_line("zero.dump.root-report.experimental", " begin");
+		char chunk[256];
+		for(size_t offset = 0; offset < report_size;) {
+			size_t take = sizeof(chunk);
+			if(take > report_size - offset) take = report_size - offset;
+			size_t got = root_report_read(offset, chunk, take);
+			if(got == 0) break;
+			emergency_serial_write(chunk, got);
+			offset += got;
+		}
+		/* 分隔换行属于 framing，不改变 root 写的字节内容。 */
+		emergency_serial_write("\n", 1);
+		write_line("zero.dump.root-report.experimental", " end");
+	}
 	x86_terminal_dump_end();
 }
 

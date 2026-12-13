@@ -379,8 +379,10 @@ def validate_sections(
     if kind == "termination":
         roots = [section for section in sections
                  if section.get("schema") == "zero.dump.root-terminal.experimental"]
-        if len(sections) != 2 or len(roots) != 1:
-            raise DumpSchemaError("root terminal permits only boot and unique root primary")
+        reports = [section for section in sections
+                   if section.get("schema") == "zero.dump.root-report.experimental"]
+        if len(roots) != 1 or len(reports) > 1 or len(sections) != 2 + len(reports):
+            raise DumpSchemaError("root terminal permits only boot, unique root primary and optional root report")
         return
 
     primary_schemas = {
@@ -803,6 +805,13 @@ def decode_messages(section: dict[str, object]) -> None:
     section["records"] = []
 
 
+def decode_root_report(section: dict[str, object]) -> None:
+    """root 自述是自由文本：Kernel 原样搬运，这里也只做拼接，不解析语义。"""
+    records = section.get("records")
+    section["root_report"] = "\n".join(
+        str(record) for record in records) if isinstance(records, list) else ""
+
+
 SECTION_DECODERS: dict[str, SectionDecoder] = {
     "zero.dump.boot.v1": decode_boot,
     "zero.dump.capture.v1": decode_capture,
@@ -811,6 +820,7 @@ SECTION_DECODERS: dict[str, SectionDecoder] = {
     "zero.dump.messages.v1": decode_messages,
 
     "zero.dump.root-terminal.experimental": decode_root_terminal,
+    "zero.dump.root-report.experimental": decode_root_report,
     "zero.dump.ring.v1": decode_ring,
     "zero.dump.sidecar.v1": decode_sidecar,
     "zero.dump.stack.v1": decode_stack,
