@@ -36,7 +36,7 @@ __maybe_unused static const integration_test_suite_t *const active_suites[] = {
 };
 
 __maybe_unused static const char *const active_order[] = {
-	"thread_control_reclaim", "debug_write_reclaim",
+	"thread_control_reclaim",
 	"ownership_reclaim", "supervisor_child_fault_reclaim",
 	"syscall_frame_reclaim",
 	"process_wait_dead_terminate", "process_wait_revoke_terminate",

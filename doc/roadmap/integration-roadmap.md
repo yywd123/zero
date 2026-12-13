@@ -240,6 +240,8 @@ RM-001 的 LEGACY_IO publish 不依赖完整 firmware_service，也不得把它�
 | INTERRUPT_EVENT / IRQ exact ACK | RM-003 | Bochs/PS2 前置 |
 | P7 replacement/remove | RM-002 之后 | 当前保持 `-ENOTSUP` |
 | DEV-005 DEBUG_WRITE | RM-005 | 不删除；等 reader/service |
+
+`SUPERSEDED`（2026-12-13）：`DEV-005` 已由 `DEV-011` 关闭，删除已完成；替代路径是 userspace 自有 COM2 授权而非 reader/service。替代：`doc/status/current_todo.md`。
 | DEV-001/002/004 | RM-007 | 深迁移，不阻塞 RM-001 |
 | VT-d Stage 1B | RM-006 | 不阻塞 MMIO/PIO |
 | DEV-006/007/008 Scaffold/transport | 暂不激活 | 不进入 mainline |

@@ -254,8 +254,7 @@ static void process_release(kobject_t *base) {
 }
 
 static int process_create_in_domain_internal(quota_domain_t *domain,
-		uint64_t audit_cookie, bool bootstrap_debug_write_authorized,
-		process_t **out_process) {
+		uint64_t audit_cookie, process_t **out_process) {
 	if(!out_process) return -EINVAL;
 	*out_process = NULL;
 	if(!domain) return -EINVAL;
@@ -295,8 +294,6 @@ static int process_create_in_domain_internal(quota_domain_t *domain,
 	capability_table_init(&process->capabilities, CAP_TABLE_DEFAULT_QUOTA);
 	process->quota_account = &domain->account;
 	process->audit_cookie = audit_cookie;
-	process->bootstrap_debug_write_authorized
-		= bootstrap_debug_write_authorized;
 	process->production_init_root = false;
 	process->process_charge_held = true;
 	capability_table_bind_quota_account(&process->capabilities,
@@ -336,13 +333,13 @@ static int process_create_in_domain_internal(quota_domain_t *domain,
 
 int process_create_in_domain(quota_domain_t *domain, uint64_t audit_cookie,
 		process_t **out_process) {
-	return process_create_in_domain_internal(domain, audit_cookie, false,
+	return process_create_in_domain_internal(domain, audit_cookie,
 		out_process);
 }
 
 int process_create_production_bootstrap(quota_domain_t *domain,
 		uint64_t audit_cookie, process_t **out_process) {
-	int ret = process_create_in_domain_internal(domain, audit_cookie, true,
+	int ret = process_create_in_domain_internal(domain, audit_cookie,
 		out_process);
 	if(ret == 0) {
 		(*out_process)->production_init_root = true;
@@ -407,13 +404,8 @@ int64_t process_capability_create_syscall(process_t *creator,
 		&domain);
 	if(ret != 0) return ret;
 	process_t *process = NULL;
-	bool debug_write_authorized = false;
-#ifdef QEMU_INTEGRATION_TEST
-	debug_write_authorized = process_integration_smoke_child_debug_authorized(
-		creator, descriptor.audit_cookie);
-#endif
 	ret = process_create_in_domain_internal(domain, descriptor.audit_cookie,
-		debug_write_authorized, &process);
+		&process);
 	if(ret == 0) ret = process_construction_bind(process, creator);
 	cap_handle_t handle = CAP_HANDLE_INVALID;
 	if(ret == 0) ret = capability_install(&creator->capabilities,

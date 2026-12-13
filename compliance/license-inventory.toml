@@ -3,8 +3,8 @@ snapshot_semantics = "index-post-cutover"
 annotation_kind = "inventory-projection"
 historical_mit_through_commit = "0d81eb6912a96b611e6366bb129ac41108d2c193"
 license_cutover_commit = "528011d6330baa57b14ccb8fcaecc9700573d8b4"
-expected_path_count = 733
-expected_path_digest = "b457fcb3c9901af96f133fa63c1474d6e3c5faf5b1065f41024390b6362db5f8"
+expected_path_count = 730
+expected_path_digest = "0338a9a761ad8cbdd18a4e1e0f0880c88da6cddf08b16f281ec021a42bfcc39e"
 
 [evidence.zero-project]
 git_origin = "Zero repository history through the atomic license cutover"
@@ -17,7 +17,7 @@ build_distribution_role = "project source, documentation, configuration, tests, 
 relicense_authority = "maintainer declaration recorded on 2026-08-26"
 evidence = "LICENSE and doc/engineering/license-migration.md"
 supporting_paths = ["LICENSE", "doc/engineering/license-migration.md"]
-supporting_digest = "019ad76cadafddb8960ee21cd1233843ce6f7680632c3ec8afcb090f3385d779"
+supporting_digest = "dcfd1cfd14cf4d61e84404ae9174869ed9bf39f5cf2ae16bd2ef45a9cdff7b05"
 
 [evidence.zero-public]
 git_origin = "Zero repository history through the atomic license cutover"
@@ -30,7 +30,7 @@ build_distribution_role = "Kernel ABI public contract"
 relicense_authority = "not applicable; remains MIT"
 evidence = "LICENSE exact allowlist and doc/engineering/license-migration.md L0 confirmation"
 supporting_paths = ["LICENSE", "LICENSES/MIT.txt", "doc/engineering/license-migration.md"]
-supporting_digest = "e0e8a9d35ca9db83fa70c73a95fad7c1381eabe550963254a09826e8306338ba"
+supporting_digest = "77a9f0f03abfde4bda8d64aaa1933cd62b233fc5ad0b8c4229368d3b70465953"
 
 [evidence.compliance-project]
 git_origin = "Zero repository atomic license cutover"
@@ -43,7 +43,7 @@ build_distribution_role = "repository licensing notice, attributes, submodule me
 relicense_authority = "maintainer declaration recorded on 2026-08-26"
 evidence = "LICENSE and doc/engineering/license-migration.md"
 supporting_paths = ["LICENSE", "doc/engineering/license-migration.md"]
-supporting_digest = "019ad76cadafddb8960ee21cd1233843ce6f7680632c3ec8afcb090f3385d779"
+supporting_digest = "dcfd1cfd14cf4d61e84404ae9174869ed9bf39f5cf2ae16bd2ef45a9cdff7b05"
 
 [evidence.standard-license-texts]
 git_origin = "verbatim standard license texts"
@@ -56,7 +56,7 @@ build_distribution_role = "standard license terms referenced by the root notice"
 relicense_authority = "not applicable; verbatim license documents"
 evidence = "root LICENSE references both exact paths"
 supporting_paths = ["LICENSE", "LICENSES/GPL-3.0-only.txt", "LICENSES/MIT.txt"]
-supporting_digest = "93556c5b8d0c098694e223f2a1e24e6b07a5ca4e99b6b395d82bc66346b6b22e"
+supporting_digest = "bb042c8bb0d62b6a58020df09e046e9e0bc576ec926183da53150b0159863626"
 
 [evidence.musl]
 git_origin = "musl upstream commit f21a96538f78fa8e2040831b4209b35f2fb581da"
@@ -101,10 +101,9 @@ paths = [
   "include/zero/experimental/memory_object.h",
   "include/zero/experimental/execution.h",
   "include/zero/experimental/clock.h",
-  "include/zero/experimental/debug.h",
 ]
-expected_path_count = 13
-expected_path_digest = "5a2c3e607ec0e678309c9658a7fbe37e897e77389a94a1cf3b1a453a43afd470"
+expected_path_count = 12
+expected_path_digest = "7e6f8c5ffc7145af5ccdba69c11977e50601add04c689d66b57505c399c2ba5a"
 
 [[rules]]
 id = "musl-upstream"
@@ -145,5 +144,5 @@ id = "zero-gpl-owned"
 class = "ZERO_GPL_OWNED"
 evidence = "zero-project"
 fallback = true
-expected_path_count = 712
-expected_path_digest = "d2dfe33fd028627156bb4ea21455356b360502fcdc160a27d4622c46dfa60282"
+expected_path_count = 710
+expected_path_digest = "f1e76846098ec12d71161cc17385fd478f232a71ead65c09cbf2fb1010130588"

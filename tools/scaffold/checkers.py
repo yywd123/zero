@@ -370,7 +370,6 @@ MIT_PUBLIC_HEADER_PATHS = (
     "include/zero/experimental/memory_object.h",
     "include/zero/experimental/execution.h",
     "include/zero/experimental/clock.h",
-    "include/zero/experimental/debug.h",
 )
 
 CONFIRMED_THIRD_PARTY_RULES = {

@@ -576,6 +576,8 @@ Clock（`clock_monotonic`）和Debug（`debug_write`）。它们的owner头文�
 `process->bootstrap_debug_write_authorized` 这个不可撤、不可审计的 bool 放行；
 要么在待办里登记"删除该入口"，要么把它改成可撤销的能力，二选一，不得悬空。
 
+`SUPERSEDED`（2026-12-13）：按第一支关闭。`doc/status/current_todo.md` 的 `DEV-011` 登记并完成删除，`process->bootstrap_debug_write_authorized` 随之消失，area `0x0b` 整段回收。替代：`doc/status/current_todo.md`。
+
 当前artifact模型不会把旧用户程序与新内核组合：测试guest、production init和service image都随kernel一起构建。因此
 历史experimental编号不需要生产dispatcher维护显式tombstone。未来一旦支持外置程序或独立升级，编号误复用会使旧调用
 被新kernel解释成不同操作，可能形成silent semantic aliasing；届时必须冻结已分发编号，并为版本不匹配保留fail-closed

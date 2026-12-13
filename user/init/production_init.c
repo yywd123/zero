@@ -106,12 +106,7 @@ static const zero_experimental_contract_identity_t production_contract_identity 
 };
 
 static __attribute__((noreturn)) void fail(uint64_t status) {
-	char message[] = "zero: production init fail 00\n";
-	static const char digits[] = "0123456789abcdef";
-	message[27] = digits[(status >> 4) & 15];
-	message[28] = digits[status & 15];
-	(void)zero_syscall6(SYSCALL_DEBUG_WRITE, (uintptr_t)message,
-		sizeof(message) - 1, 0, 0, 0, 0);
+	/* 失败证据是 exit status(typed main_status)，不是串口文本：内核已无日志通道。 */
 	process_exit(status);
 }
 
@@ -881,13 +876,8 @@ __attribute__((noreturn)) void init_main(
 	state->service_waitset = service_waitset_create(state);
 	service_waitset_bind(state, PRODUCTION_SUPERVISOR_SLOT_PING,
 		state->provider.request_receive, state->provider.spawn.process_handle);
-	static const char lifecycle[] = "zero: production lifecycle verified\n";
-	if(zero_syscall6(SYSCALL_DEBUG_WRITE, (uintptr_t)lifecycle,
-			sizeof(lifecycle) - 1, 0, 0, 0, 0)
-			!= (int64_t)(sizeof(lifecycle) - 1)) fail(49);
-	static const char ready[] = "zero: production init ready\n";
-	if(zero_syscall6(SYSCALL_DEBUG_WRITE, (uintptr_t)ready, sizeof(ready) - 1,
-			0, 0, 0, 0) != (int64_t)(sizeof(ready) - 1)) fail(50);
+	/* 启动完成的可观测事实是下面 fixture 的退出码，不是串口文本：
+	 * 内核不再提供日志通道，init 也没有理由替内核向 console 写格式。 */
 #if ZERO_ROOT_FIXTURE_EXIT_AFTER_READY
 	process_exit(0);
 #endif

@@ -185,8 +185,6 @@ else:
     for symbol in production_symbols:
         if symbol in symbols:
             fail(f"integration ELF contains production init symbol {symbol}")
-    if b"zero: production init ready\n" in elf.read_bytes():
-        fail("integration ELF contains the production init ready marker")
 
 undefined = []
 for line in symbols.splitlines():

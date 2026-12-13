@@ -167,20 +167,6 @@ class DebugRunSpecTests(unittest.TestCase):
         self.assertIn("run_supervisor_reclaim", ownership)
         self.assertIn("integration_test_platform_drain_reclaim(baseline)", ownership)
 
-    def test_thread_control_and_debug_write_have_separate_consumers(self) -> None:
-        active = catalog.discover(common.REPO_ROOT, "active")
-        self.assertNotIn("smoke", active.tests)
-        for name in ("thread_control_reclaim", "debug_write_reclaim"):
-            self.assertIn(name, active.tests)
-        guest = (common.REPO_ROOT / "src/arch/x86_64/bin/integration/common/ring3_smoke.nasm").read_text()
-        self.assertNotIn("SYSCALL_DEBUG_WRITE", guest)
-        source = (common.REPO_ROOT / "src/integration/tests/common.c").read_text()
-        self.assertIn("incbin_extern(ring3_debug_write);", source)
-        for name in ("thread_control", "debug_write"):
-            consumer = source.split("static int64_t test_" + name + "_reclaim(void) {", 1)[1].split("\n}", 1)[0]
-            self.assertIn("run_supervisor_reclaim", consumer)
-            self.assertIn("integration_test_platform_drain_reclaim(baseline)", consumer)
-
     def test_smoke_runnable_state_check_is_external(self) -> None:
         smoke = (common.REPO_ROOT / "src/arch/x86_64/bin/integration/common/ring3_smoke.nasm").read_text()
         self.assertNotIn("ZERO_EXPERIMENTAL_CONSTRUCTION_SYSCALL_THREAD_INSPECT", smoke)
@@ -253,7 +239,7 @@ class DebugRunSpecTests(unittest.TestCase):
                           "!process->quota_account", "list_empty(&process->address_space.mappings)"):
             self.assertIn(assertion, observer)
         self.assertLess(observer.index("bool dead_valid"), observer.index("kobject_put(&process->object)"))
-        for name in ("thread_control", "debug_write", "ownership"):
+        for name in ("thread_control", "ownership"):
             consumer = source.split("static int64_t test_" + name + "_reclaim(void) {", 1)[1].split("\n}", 1)[0]
             self.assertIn("run_supervisor_reclaim(", consumer)
             self.assertLess(consumer.index("run_supervisor_reclaim("), consumer.index("integration_test_platform_drain_reclaim(baseline)"))
@@ -274,16 +260,6 @@ class DebugRunSpecTests(unittest.TestCase):
         self.assertLess(consumer.index("bool dead_valid"), consumer.index("kobject_put(&process->object)"))
         self.assertLess(consumer.index("kobject_put(&process->object)"), consumer.index("integration_test_platform_drain_reclaim(baseline)"))
         self.assertIn("supervisor_child_fault_reclaim", catalog.discover(common.REPO_ROOT, "active").tests)
-
-    def test_debug_write_uses_production_authorization(self) -> None:
-        transport = (common.REPO_ROOT / "src/arch/x86_64/integration/syscall_transport.c").read_text()
-        self.assertNotIn("SYSCALL_DEBUG_WRITE", transport)
-        self.assertNotIn("integration_test_debug_write", transport)
-        for probe in ("QEMU_COPY_TO_USER_PROBE", "QEMU_SYSCALL_ABI_PROBE"):
-            self.assertIn(probe, transport)
-        worker = (common.REPO_ROOT / "src/arch/x86_64/bin/integration/thread/ring3_thread_exit.nasm").read_text()
-        self.assertIn("cmp rax, -SYSCALL_EPERM", worker)
-        self.assertIn("jne debug_authorization_failed", worker)
 
     def test_remote_stop_has_private_last_thread_reclaim_consumer(self) -> None:
         source = (common.REPO_ROOT / "src/integration/tests/thread.c").read_text()
@@ -368,7 +344,7 @@ class DebugRunSpecTests(unittest.TestCase):
         active = catalog.discover(common.REPO_ROOT, "active")
         endpoint = catalog.discover(common.REPO_ROOT, "endpoint-only")
         # 公共ABI case逐片转为外置bundle consumer；此处核对剩余内部active集合。
-        self.assertEqual(active.discovered_count, 51)
+        self.assertEqual(active.discovered_count, 50)
         self.assertEqual(endpoint.discovered_count, 2)
         self.assertNotEqual(active.identity, endpoint.identity)
 

@@ -93,8 +93,6 @@ struct process {
 	capability_table_t capabilities; /* 本 process 独立的 capability namespace */
 	quota_account_t *quota_account;
 	uint64_t audit_cookie;
-	/* Set only while an unpublished kernel bootstrap process is constructed. */
-	bool bootstrap_debug_write_authorized;
 	/* boot root标识；只有scheduler绑定的main实际EXITED触发终态。 */
 	bool production_init_root;
 	/* Integration-only authority; process creation never inherits it. */

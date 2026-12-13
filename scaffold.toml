@@ -467,15 +467,6 @@ record_match_policy = "exact"
 match_policy = "equals"
 match_data = 1
 
-# 无 root completion：ring 中不得出现 production ready 标记（section 存在但计数为 0）。
-[debug.production-isolation-reject-smoke.conditions.no_root_completion]
-source = "terminal.dump"
-parser = "dump-text.v1"
-section = "zero.dump.ring.v1"
-record = "zero: production init ready"
-match_policy = "equals"
-match_data = 0
-
 [debug.production-isolation-reject-smoke.conditions.kernel_enter]
 source = "terminal.dump"
 parser = "diagnostic-record.v1"

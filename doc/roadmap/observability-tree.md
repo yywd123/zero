@@ -145,6 +145,8 @@ root 的启动和终止事实可被独立验证；诊断不得变成 ABI 或安�
 `DEV-005` 的删除不由本树完成；它需要 runtime ring reader 和 observability service
 先有替代消费者。不能因为报告子树存在就删除 DEBUG_WRITE。
 
+`SUPERSEDED`（2026-12-13）：`DEV-005` 已由 `DEV-011` 关闭（`doc/status/current_todo.md`）。替代消费者不是本树的 ring reader，而是 userspace 自有资源授权：ones 直接拿 COM2 PIO 写授权记录日志，Kernel 不再提供日志入口。替代：`doc/status/current_todo.md`。
+
 ## 待冻结项
 
 - 报告的精确前缀/容量/提交点：`observability.md` 仍是 `PROPOSED`。

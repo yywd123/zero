@@ -17,23 +17,12 @@
 #include <zero/abi.h>
 #include <zero/runtime.h>
 #include <zero/experimental/construction.h>
-#include <zero/experimental/debug.h>
 
 #define PLAYGROUND_AUDIT_COOKIE 0x504c415947524e44ULL /* "PLAYGRND" */
 
+/* 证据是 exit status，不是串口文本：内核不提供日志通道。 */
 static __attribute__((noreturn)) void fail(uint64_t status) {
-	char message[] = "zero: playground fail 00\n";
-	static const char digits[] = "0123456789abcdef";
-	message[22] = digits[(status >> 4) & 15];
-	message[23] = digits[status & 15];
-	(void)zero_syscall6(SYSCALL_DEBUG_WRITE, (uintptr_t)message,
-		sizeof(message) - 1, 0, 0, 0, 0);
 	process_exit(status);
-}
-
-static void report(const char *message, size_t length) {
-	(void)zero_syscall6(SYSCALL_DEBUG_WRITE, (uintptr_t)message, length,
-		0, 0, 0, 0);
 }
 
 /*
@@ -43,9 +32,6 @@ static void report(const char *message, size_t length) {
  */
 void playground_main(
 		const void *block, size_t size) {
-	static const char banner[] = "zero: playground up\n";
-	report(banner, sizeof(banner) - 1);
-
 	zero_experimental_construction_bootstrap_facts_t facts;
 	if(zero_experimental_construction_bootstrap_open(block, size, &facts)
 			!= 0 || facts.page_size != ZERO_PAGE_SIZE
@@ -61,9 +47,6 @@ void playground_main(
 	 * 提供而非编译期常量"记为 DEV-007/KARCH-012 范围的 finding。
 	 */
 	if(facts.audit_cookie == 0) fail(0x02);
-
-	static const char ready[] = "zero: playground ready\n";
-	report(ready, sizeof(ready) - 1);
 
 	/* 干净退出即 acceptance completion；root 未干净退出会被内核 panic。 */
 	process_exit(0);

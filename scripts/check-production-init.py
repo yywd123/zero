@@ -101,14 +101,12 @@ if not external_root and entry_line.split()[-1:] != ["0x400000"]:
 flat = binary.read_bytes()
 if not flat or len(flat) > 128 * 1024:
     fail("flat binary is empty or exceeds 128 KiB")
-if flat.count(b"zero: production init ready\n") != 1:
-    fail("flat binary must contain exactly one ready marker")
-if flat.count(b"zero: production lifecycle verified\n") != 1:
-	fail("flat binary must contain exactly one lifecycle marker")
+if b"zero: production init ready" in flat or b"zero: production lifecycle verified" in flat:
+	fail("flat binary still contains retired boot-console markers")
 if b"zero: production phase5 synthetic" in flat:
 	fail("flat binary still contains superseded synthetic Device marker")
-if flat.count(b"zero: unauthorized child debug marker\n") != 1:
-    fail("flat binary must contain exactly one denied child marker")
+if b"zero: unauthorized child debug marker" in flat:
+	fail("flat binary still contains the retired debug_child witness")
 
 print(
     "production init artifact gate: fixed RX flat image, NASM entry, "

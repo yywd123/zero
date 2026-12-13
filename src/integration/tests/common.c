@@ -15,7 +15,6 @@ incbin_extern(ring3_ud);
 incbin_extern(ring3_gp);
 incbin_extern(ring3_syscall_frame);
 incbin_extern(ring3_ownership);
-incbin_extern(ring3_debug_write);
 
 static int64_t run_supervisor_reclaim(const void *payload, size_t payload_length) {
 	process_t *process = integration_test_platform_start_supervised_smoke(payload,
@@ -47,15 +46,6 @@ static int64_t test_thread_control_reclaim(void) {
 		payload_length);
 	if(!integration_test_platform_drain_reclaim(baseline)) return -ENOMEM;
 	if(status == 0) printk("test: thread-control case-local page-baseline PASS\n");
-	return status;
-}
-
-static int64_t test_debug_write_reclaim(void) {
-	uint64_t baseline = buddy_allocated_pages();
-	int64_t status = run_supervisor_reclaim(
-		&__ring3_debug_write, incbin_sizeof(ring3_debug_write));
-	if(!integration_test_platform_drain_reclaim(baseline)) return -ENOMEM;
-	if(status == 0) printk("test: debug-write case-local page-baseline PASS\n");
 	return status;
 }
 
@@ -164,7 +154,6 @@ static int64_t test_gp_fault_reclaim(void) {
 
 static const integration_test_case_t tests[] = {
 	{ "thread_control_reclaim", test_thread_control_reclaim, 1 },
-	{ "debug_write_reclaim", test_debug_write_reclaim, 1 },
 	{ "ownership_reclaim", test_ownership_reclaim, 1 },
 	{ "supervisor_child_fault_reclaim", test_supervisor_child_fault_reclaim, 1 },
 	{ "syscall_frame_reclaim", test_syscall_frame_reclaim, 1 },

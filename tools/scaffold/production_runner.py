@@ -28,8 +28,6 @@ if TYPE_CHECKING:
 
 
 MARKERS = {
-    "ready": "zero: production init ready",
-    "lifecycle": "zero: production lifecycle verified",
     "catalog": "zero: production experimental device catalog opened",
     "com2": "zero: production experimental COM2 claim verified",
     "com2-ready": "zero: production experimental COM2 driver READY verified",

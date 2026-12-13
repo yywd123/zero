@@ -152,6 +152,21 @@
   `paging_user_effective_flags()`，`paging_user_is_accessible()` 与
   `paging_user_stack_check_range()` 改用它。证人：integration 的 2 MiB 叶子用例加一条
   "访问判据要认出叶子"（换回旧路径即 panic）；真 guest 里 2 MiB / 4 MiB 成员装载并跑通。
+- `DEV-011`：`SYSCALL_DEBUG_WRITE` 退役（**已关闭 2026-12-13**）。替代消费者不是内核内日志通道，
+  而是用户态自有资源：ones 在 `runtime/src/serial.c` 里用现有 `ROOT_OPEN(PIO)` + `CREATE_GRANT`
+  自己取得 COM2 `0x2f8` 的写授权，模块没有 capability 时把日志写进共享控制页由 root 泵出；
+  Kernel 不需要任何日志策略。随入口一并回收：area `0x0b` 整段编号
+  （`0x7f000b00` 记回“未分配、可复用”，复用须显式登记）、`DEBUG_WRITE_MAX`、
+  `process->bootstrap_debug_write_authorized`（含 `QEMU_INTEGRATION_TEST` 下的 smoke 旁路）、
+  `include/zero/experimental/debug.h` 及其在 `LICENSE`/`compliance/license-inventory.toml`
+  的 MIT 公开头清单条目、ring-3 证人 `ring3_debug_write`（其 `common.c` 的
+  `debug_write_reclaim` 归还用例一并删；同类页基线覆盖仍在 `thread_control_reclaim`、
+  `ownership_reclaim`、`fault_reclaim` 等 6 个用例里）、交付成员 `debug_child`
+  （它在 `ZERO_PRODUCTION_DEVICE_ACCEPTANCE` 变体里只是字节，没有任何启动器引用，
+  从未执行过）。`ring3_thread_exit` 保留，只删其中 DEBUG_WRITE 那段（该文件的主体是
+  FXSAVE/FXRSTOR 隔离）。判据：`check repository` 18/18、`debug-matrix host-unittest`
+  4/4、`qemu-integration` 全绿，ones 四个 probe 的总结改走 COM2 且
+  `grep SYSCALL_DEBUG_WRITE` 在 ones 侧零命中。
 - `DSN-002` 可控执行环境、`DSN-003` 慢/坏设备 IO 边界：暂停，细节见 archive。
 - ones `ONS-007-A1`：真实 ACPI 输入已由 `FWMW` window 交付；userspace table directory、
   private copy 和动态表身份仍未完成；

@@ -10,8 +10,7 @@ PRODUCTION_INIT_START_OBJ := $(BUNDLE_OBJ_DIR)/src/arch/$(ARCH)/bin/production_i
 # 同一张映像。内容身份由 scripts/check-member-artifacts.py 在构建期断言，见
 # doc/roadmap/boot-environment.md 的 `## Member装载与独立化候选契约`（R3）。
 # VT-d production 成员只随 root.bnd 交付；generic 的 embedded 偏差仍登记。
-MEMBER_NASM_SRCS := src/arch/$(ARCH)/bin/member/debug_child.nasm \
-	src/arch/$(ARCH)/bin/member/registry_child.nasm
+MEMBER_NASM_SRCS := src/arch/$(ARCH)/bin/member/registry_child.nasm
 MEMBER_OBJS := $(patsubst src/%.nasm,$(BUNDLE_OBJ_DIR)/src/%.nasm.o,$(MEMBER_NASM_SRCS))
 MEMBER_BINS := $(patsubst src/%.nasm,$(BUNDLE_OBJ_DIR)/src/%.bin,$(MEMBER_NASM_SRCS))
 # 成员共享的汇编 include（wire 布局等）。nasm 不做依赖跟踪，所以它必须显式出现在

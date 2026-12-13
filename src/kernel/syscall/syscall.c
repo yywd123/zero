@@ -43,26 +43,6 @@ static process_t *syscall_current_process(void) {
 	return thread ? thread->process : NULL;
 }
 
-#define DEBUG_WRITE_MAX 4096U
-
-static int64_t syscall_debug_write(process_t *process, uintptr_t user_buffer,
-		size_t size) {
-	if(!process->bootstrap_debug_write_authorized) return -EPERM;
-	if(size > DEBUG_WRITE_MAX) return -E2BIG;
-	char buffer[128];
-	size_t copied = 0;
-	while(copied < size) {
-		size_t chunk = size - copied;
-		if(chunk > sizeof(buffer) - 1) chunk = sizeof(buffer) - 1;
-		int ret = copy_from_user(buffer, (const void *)(user_buffer + copied),
-			chunk);
-		if(ret != 0) return ret;
-		buffer[chunk] = '\0';
-		printk("%s", buffer);
-		copied += chunk;
-	}
-	return (int64_t)size;
-}
 
 static int64_t syscall_cap_duplicate(process_t *process, cap_handle_t source,
 	uint64_t rights, uint32_t flags) {
@@ -333,10 +313,6 @@ static struct intr_regs_frame *syscall_handler(
 	if(INTEGRATION_HOOK_SYSCALL_OVERRIDE(frame)) return frame;
 
 	switch(frame->regs.rax) {
-		case SYSCALL_DEBUG_WRITE:
-			frame->regs.rax = syscall_debug_write(process, frame->regs.rdi,
-				frame->regs.rsi);
-			break;
 		case SYSCALL_THREAD_YIELD:
 			frame->regs.rax = 0;
 			sched_yield();

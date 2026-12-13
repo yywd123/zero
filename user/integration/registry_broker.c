@@ -69,11 +69,6 @@ extern const uint8_t registry_broker_child_end[];
 
 static volatile uint64_t *const control = (void *)CONTROL_VADDR;
 
-static void trace(const char *message, size_t size) {
-	(void)zero_syscall6(SYSCALL_DEBUG_WRITE, (uintptr_t)message, size,
-		0, 0, 0, 0);
-}
-
 static void fail(uint64_t status) {
 	control[0] = status;
 	process_exit(status);
@@ -342,7 +337,6 @@ static void actor_request(zero_experimental_registry_actor_t *actor,
 	request.message.size = sizeof(request.message);
 	request.message.request_id = request_id;
 	request.message.descriptor_handle = channel->token;
-	trace("phase4-user: request-send\n", 26);
 	if(zero_experimental_endpoint_send(channel->request, &request.descriptor)
 			!= 0)
 		fail(73);
@@ -353,10 +347,8 @@ static void actor_request(zero_experimental_registry_actor_t *actor,
 	if(zero_experimental_endpoint_inspect(channel->request, &inspect) != 0
 			|| inspect.queue_count != 1)
 		fail(78);
-	trace("phase4-user: actor-enter\n", 25);
 	if(zero_experimental_registry_actor_process_one(actor, channel->identity) != 0)
 		fail(73);
-	trace("phase4-user: actor-return\n", 26);
 	struct {
 		zero_experimental_endpoint_receive_descriptor_t descriptor;
 		uint8_t bytes[72];
@@ -371,7 +363,6 @@ static void actor_request(zero_experimental_registry_actor_t *actor,
 			!= 0
 			|| response.descriptor.inline_length != 72)
 		fail(74);
-	trace("phase4-user: reply-recv\n", 24);
 	memcpy(reply, response.bytes, 72);
 }
 
@@ -546,7 +537,6 @@ __attribute__((noreturn)) void registry_broker_main(void) {
 			data_offset + child_size, &policy, &image)
 			!= ZERO_EXPERIMENTAL_NATIVE_IMAGE_OK) fail(3);
 	verify_spawn_rollback(&image, wire, data_offset + child_size);
-	trace("phase4-user: rollback\n", 22);
 
 	int64_t arena = zero_memory_create(ACTOR_PAGES * ZERO_PAGE_SIZE,
 		CAP_RIGHT_MEMORY_MAP | CAP_RIGHT_CLOSE, 0);
@@ -617,14 +607,12 @@ __attribute__((noreturn)) void registry_broker_main(void) {
 				!= SUPERVISOR_RUNTIME_OK)
 		fail(6);
 	supervisor_until(runtime, SUPERVISOR_RUNTIME_RUNNING_UNPUBLISHED, 1);
-	trace("phase4-user: spawned-1\n", 23);
 
 	uint8_t reply[72];
 	actor_request(actor, &provider_channel, ZERO_EXPERIMENTAL_REGISTRY_WIRE_V1_PUBLISH, 0x1001,
 		reply);
 	if(reply_status(reply) != REGISTRY_OK || reply_u64(reply, 40) != 1)
 		fail(7);
-	trace("phase4-user: published-1\n", 25);
 	uint64_t old_listener = actor->core.publications[0].listener;
 	uint64_t old_lease = actor->core.publications[0].lease;
 	control[5] = reply_u64(reply, 56);
@@ -640,14 +628,11 @@ __attribute__((noreturn)) void registry_broker_main(void) {
 	actor_request(actor, &client_channel, ZERO_EXPERIMENTAL_REGISTRY_WIRE_V1_CONNECT, 0x2001, reply);
 	if(reply_status(reply) != REGISTRY_OK || reply_u64(reply, 48) != 1)
 		fail(9);
-	trace("phase4-user: connected\n", 23);
 	control[4] = reply_u64(reply, 40);
 	wait_process(client.process_handle, 0);
-	trace("phase4-user: client-dead\n", 25);
 	/* Provider reply handles are local to one child capability table. */
 	control[5] = 0;
 	supervisor_until(runtime, SUPERVISOR_RUNTIME_RUNNING_UNPUBLISHED, 2);
-	trace("phase4-user: spawned-2\n", 23);
 	if(actor->core.publications[0].state != REGISTRY_PUBLICATION_FREE)
 		fail(10);
 
@@ -655,7 +640,6 @@ __attribute__((noreturn)) void registry_broker_main(void) {
 		reply);
 	if(reply_status(reply) != REGISTRY_OK || reply_u64(reply, 40) != 2)
 		fail(11);
-	trace("phase4-user: published-2\n", 25);
 	uint64_t new_listener = actor->core.publications[0].listener;
 	uint64_t new_lease = actor->core.publications[0].lease;
 	if(new_listener == old_listener) fail(12);
@@ -673,7 +657,6 @@ __attribute__((noreturn)) void registry_broker_main(void) {
 				!= SUPERVISOR_RUNTIME_OK)
 		fail(13);
 	supervisor_until(runtime, SUPERVISOR_RUNTIME_BACKOFF, 2);
-	trace("phase4-user: reconciled-2\n", 26);
 	if(zero_experimental_registry_actor_unenroll(actor, client.process_identity)
 			!= REGISTRY_OK)
 		fail(14);
