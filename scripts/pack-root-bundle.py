@@ -55,6 +55,10 @@ def pack(image, *, stack_base, stack_bytes, bootstrap_address, bundle_address,
     for i in range(count):
         ptype, protection, offset, address, _, filesz, memsz, alignment = struct.unpack_from(
             "<IIQQQQQQ", image, phoff + i * phsize)
+        # 空段不映射任何字节：.bss 为空时 ld 仍会发一个 VMA 0 的 PT_LOAD 头，
+        # 它既无内容也无地址语义，登记进索引只会制造一条零长度 region。
+        if filesz == 0 and memsz == 0:
+            continue
         if (ptype != 1 or protection not in (4, 6, 5) or filesz > memsz
                 or offset > len(image) or filesz > len(image) - offset
                 or (alignment not in (0, 1) and

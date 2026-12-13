@@ -35,7 +35,7 @@ static long inspect(unsigned long handle) {
                   handle, (unsigned long)&inspection);
 }
 /* 有效只读descriptor使copy_from_user成功，失败来自后续真实copy_to_user写入。 */
-static void inspect_read_only_output(unsigned long handle, unsigned long identity, unsigned long cookie) {
+static void inspect_read_only_output(unsigned long handle, unsigned long identity) {
     const unsigned long address = 0x3000000;
     long object = invoke_three(SYSCALL_MEMORY_CREATE, ZERO_PAGE_SIZE,
                               CAP_RIGHT_MEMORY_MAP | CAP_RIGHT_MEMORY_PROTECT | CAP_RIGHT_CLOSE, 0);
@@ -62,12 +62,12 @@ static void inspect_read_only_output(unsigned long handle, unsigned long identit
     const volatile zero_experimental_construction_process_inspect_descriptor_t *output =
         (const volatile zero_experimental_construction_process_inspect_descriptor_t *)address;
     if (output->state != ZERO_EXPERIMENTAL_CONSTRUCTION_PROCESS_STATE_INERT
-        || output->process_identity != identity || output->audit_cookie != cookie) finish(233);
+        || output->process_identity != identity) finish(233);
     if (invoke(SYSCALL_MEMORY_UNMAP, object, 0) != 0 || invoke(SYSCALL_CAP_CLOSE, object, 0) != 0)
         finish(234);
 }
 /* RX与R的权限组合分开验证；descriptor不执行，只供真实copyout写入恢复路径使用。 */
-static void inspect_rx_output(unsigned long handle, unsigned long identity, unsigned long cookie) {
+static void inspect_rx_output(unsigned long handle, unsigned long identity) {
     const unsigned long address = 0x3000000;
     long object = invoke_three(SYSCALL_MEMORY_CREATE, ZERO_PAGE_SIZE,
                               CAP_RIGHT_MEMORY_MAP | CAP_RIGHT_MEMORY_PROTECT
@@ -99,7 +99,7 @@ static void inspect_rx_output(unsigned long handle, unsigned long identity, unsi
         if (bytes[i] != ((const unsigned char *)&input)[i]) finish(260);
     /* RX已封印，成功copyout改用正常可写descriptor，不恢复该对象的WRITE。 */
     if (inspect(handle) != 0 || inspection.state != ZERO_EXPERIMENTAL_CONSTRUCTION_PROCESS_STATE_INERT
-        || inspection.process_identity != identity || inspection.audit_cookie != cookie) finish(260);
+        || inspection.process_identity != identity) finish(260);
     if (invoke(SYSCALL_MEMORY_UNMAP, object, 0) != 0 || invoke(SYSCALL_CAP_CLOSE, object, 0) != 0)
         finish(261);
 }
@@ -114,17 +114,16 @@ void process_inspect_main(const void *b,
         .rights = ZERO_EXPERIMENTAL_CONSTRUCTION_PROCESS_RIGHT_INSPECT
             | ZERO_EXPERIMENTAL_CONSTRUCTION_PROCESS_RIGHT_TERMINATE
             | ZERO_EXPERIMENTAL_CONSTRUCTION_PROCESS_RIGHT_WAIT | CAP_RIGHT_CLOSE,
-        .audit_cookie = UINT64_C(0x494e5350454354),
         .abi_identity = ZERO_EXPERIMENTAL_CONSTRUCTION_ABI_IDENTITY_ZERO_NATIVE,
     };
     long target = invoke(ZERO_EXPERIMENTAL_CONSTRUCTION_SYSCALL_PROCESS_CREATE,
                          (unsigned long)&create, 0);
     if (target < 0 || inspect(target) != 0
         || inspection.state != ZERO_EXPERIMENTAL_CONSTRUCTION_PROCESS_STATE_INERT
-        || !inspection.process_identity || inspection.audit_cookie != create.audit_cookie) finish(97);
+        || !inspection.process_identity) finish(97);
     unsigned long identity = inspection.process_identity;
-    inspect_read_only_output(target, identity, create.audit_cookie);
-    inspect_rx_output(target, identity, create.audit_cookie);
+    inspect_read_only_output(target, identity);
+    inspect_rx_output(target, identity);
     if (invoke(ZERO_EXPERIMENTAL_CONSTRUCTION_SYSCALL_PROCESS_TERMINATE, target, 37) != 0) finish(98);
     long now = invoke(SYSCALL_CLOCK_MONOTONIC, 0, 0);
     if (now < 0) finish(99);
@@ -135,13 +134,11 @@ void process_inspect_main(const void *b,
     if (invoke(ZERO_EXPERIMENTAL_WAIT_SYSCALL_PROCESS_WAIT, target, (unsigned long)&wait) != 0
         || wait.exit_record.reason != ZERO_EXPERIMENTAL_WAIT_PROCESS_EXIT_REASON_TERMINATED
         || wait.exit_record.status != 37 || wait.exit_record.process_identity != identity) finish(100);
-#ifdef ZERO_PROCESS_INSPECT_COOKIE_BAD_EXPECTATION
-    if (wait.exit_record.audit_cookie != (create.audit_cookie ^ UINT64_C(1))) finish(100);
-#else
-    if (wait.exit_record.audit_cookie != create.audit_cookie) finish(100);
+#ifdef ZERO_PROCESS_INSPECT_IDENTITY_BAD_EXPECTATION
+    /* 变异构建：翻转期望的 identity，证明这条相等判据真的绑定在内核填写的字段上。 */
+    if (wait.exit_record.process_identity != (identity ^ UINT64_C(1))) finish(100);
 #endif
-    if (inspect(target) != 0 || inspection.process_identity != identity
-        || inspection.audit_cookie != create.audit_cookie) finish(133);
+    if (inspect(target) != 0 || inspection.process_identity != identity) finish(133);
 #ifdef ZERO_PROCESS_INSPECT_BAD_EXPECTATION
     if (inspection.state != ZERO_EXPERIMENTAL_CONSTRUCTION_PROCESS_STATE_INERT) finish(134);
 #else
@@ -154,8 +151,7 @@ void process_inspect_main(const void *b,
         != -SYSCALL_EOBJCLOSED) finish(135);
 #endif
     if (inspect(target) != 0 || inspection.process_identity != identity
-        || inspection.state != ZERO_EXPERIMENTAL_CONSTRUCTION_PROCESS_STATE_EXITED
-        || inspection.audit_cookie != create.audit_cookie) finish(136);
+        || inspection.state != ZERO_EXPERIMENTAL_CONSTRUCTION_PROCESS_STATE_EXITED) finish(136);
     if (invoke(SYSCALL_CAP_CLOSE, target, 0) != 0) finish(99);
     finish(0);
 }

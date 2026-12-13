@@ -78,7 +78,6 @@ void endpoint_owner_main(const void *b, unsigned long size) {
 #endif
             | ZERO_EXPERIMENTAL_CONSTRUCTION_PROCESS_RIGHT_BIND_LIFETIME | CAP_RIGHT_CLOSE,
         .abi_identity = ZERO_EXPERIMENTAL_CONSTRUCTION_ABI_IDENTITY_ZERO_NATIVE,
-        .audit_cookie = UINT64_C(0x4f574e4552455849),
     };
     long owner = invoke(ZERO_EXPERIMENTAL_CONSTRUCTION_SYSCALL_PROCESS_CREATE, (unsigned long)&process, 0);
     if (owner < 0) finish(128);
@@ -149,8 +148,7 @@ void endpoint_owner_main(const void *b, unsigned long size) {
         || wait.exit_record.record_version != ZERO_EXPERIMENTAL_WAIT_PROCESS_EXIT_RECORD_VERSION
         || wait.exit_record.reason != ZERO_EXPERIMENTAL_WAIT_PROCESS_EXIT_REASON_LAST_THREAD
         || !(wait.exit_record.flags & ZERO_EXPERIMENTAL_WAIT_PROCESS_EXIT_FLAG_LAST_THREAD)
-        || !wait.exit_record.process_identity || !wait.exit_record.winning_thread_identity
-        || wait.exit_record.audit_cookie != process.audit_cookie) finish(216);
+        || !wait.exit_record.process_identity || !wait.exit_record.winning_thread_identity) finish(216);
 #else
     if (invoke(ZERO_EXPERIMENTAL_CONSTRUCTION_SYSCALL_PROCESS_TERMINATE, owner, 17) != 0) finish(128);
 #endif

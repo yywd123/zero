@@ -823,5 +823,31 @@ class PublicHeaderMutationTests(unittest.TestCase):
             result = run("check-public-headers", CheckContext(root, 60))
             self.assertEqual(result.status, "FAIL")
 
+class UserspaceScopeTests(unittest.TestCase):
+    """check-userspace-scope 必须真的会红，否则“划定界限”只是文档口号。"""
+
+    def test_unregistered_directory_fails(self) -> None:
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            for name in ("init", "root_template", "runtime", "integration", "service"):
+                (root / "user" / name).mkdir(parents=True)
+            self.assertEqual(run("check-userspace-scope", CheckContext(root, 10)).status, "PASS")
+            (root / "user" / "playground").mkdir()
+            result = run("check-userspace-scope", CheckContext(root, 10))
+            self.assertEqual(result.status, "FAIL")
+            self.assertIn("user/playground is not registered", result.failure_reason or "")
+
+    def test_missing_registered_directory_fails(self) -> None:
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            for name in ("init", "root_template", "runtime", "integration", "service"):
+                (root / "user" / name).mkdir(parents=True)
+            self.assertEqual(run("check-userspace-scope", CheckContext(root, 10)).status, "PASS")
+            (root / "user" / "root_template").rmdir()
+            result = run("check-userspace-scope", CheckContext(root, 10))
+            self.assertEqual(result.status, "FAIL")
+            self.assertIn("registers missing user/root_template", result.failure_reason or "")
+
+
 if __name__ == "__main__":
     unittest.main()

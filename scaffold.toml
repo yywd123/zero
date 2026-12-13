@@ -33,6 +33,7 @@ checks = [
   "check-public-headers",
   "check-production-includes",
   "check-license-inventory",
+  "check-userspace-scope",
   "check-diff",
   "check-shell-syntax",
   "check-no-generated-source-artifacts",
@@ -1023,14 +1024,14 @@ field = "fields.main_status"
 match_policy = "equals"
 match_data = "0000000000000087"
 
-[debug.root-process-inspect-cookie-bad]
+[debug.root-process-inspect-identity-bad]
 extends = "root-process-inspect"
-environment = { ZERO_PRODUCTION_REQUIRE_VTD_DENY_ALL = "1", ZERO_PRODUCTION_EXPECT = "root-terminal-facts", ZERO_PRODUCTION_ROOT_BUNDLE_FIXTURE = "process-inspect-cookie-bad", ZERO_QEMU_SMP = "1" }
+environment = { ZERO_PRODUCTION_REQUIRE_VTD_DENY_ALL = "1", ZERO_PRODUCTION_EXPECT = "root-terminal-facts", ZERO_PRODUCTION_ROOT_BUNDLE_FIXTURE = "process-inspect-identity-bad", ZERO_QEMU_SMP = "1" }
 
-[debug.root-process-inspect-cookie-bad-witness]
-extends = "root-process-inspect-cookie-bad"
+[debug.root-process-inspect-identity-bad-witness]
+extends = "root-process-inspect-identity-bad"
 
-[debug.root-process-inspect-cookie-bad-witness.conditions.main_status]
+[debug.root-process-inspect-identity-bad-witness.conditions.main_status]
 source = "terminal.dump"
 parser = "terminal-dump.v1"
 section = "zero.dump.root-terminal.experimental"

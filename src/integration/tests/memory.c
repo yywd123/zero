@@ -287,10 +287,10 @@ static int64_t test_create_quota(void) {
 	quotas[QUOTA_COMMITTED_PAGES] = 2;
 	if(quota_domain_create_root(&root) != 0)
 		panic("test: create-quota root domain");
-	if(quota_domain_create_child(root, quotas, 0x51554f54, &domain) != 0)
+	if(quota_domain_create_child(root, quotas, &domain) != 0)
 		panic("test: create-quota child domain");
 	process_t *process = NULL;
-	if(process_create_in_domain(domain, 0, &process) != 0)
+	if(process_create_in_domain(domain, &process) != 0)
 		panic("test: create-quota process");
 
 	cap_handle_t handle = CAP_HANDLE_INVALID;

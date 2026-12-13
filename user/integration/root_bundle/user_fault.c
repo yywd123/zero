@@ -43,21 +43,21 @@ static __attribute__((naked, used)) void self_protect_payload(void) {
 /* vector是x86架构编号；instruction地址属于我们指定的child用户映射，不依赖Kernel布局。 */
 static const struct {
     const unsigned char *begin, *end, *instruction;
-    unsigned long vector, address, cookie;
+    unsigned long vector, address;
 } cases[] = {
     { memory_payload, memory_payload_end, memory_instruction, 14,
-      UINT64_C(0xffff800000000000), UINT64_C(0x4641554c545046) },
-    { ud_payload, ud_payload_end, ud_payload, 6, 0, UINT64_C(0x4641554c545544) },
-    { gp_payload, gp_payload_end, gp_payload, 13, 0, UINT64_C(0x4641554c544750) },
+      UINT64_C(0xffff800000000000) },
+    { ud_payload, ud_payload_end, ud_payload, 6, 0 },
+    { gp_payload, gp_payload_end, gp_payload, 13, 0 },
     { sealed_payload, sealed_payload_end, sealed_instruction, 14,
-      UINT64_C(0x3100000), UINT64_C(0x5345414c57524954) },
+      UINT64_C(0x3100000) },
     /* instruction为空表示从栈取指，预期RIP与fault address均为call的目标。 */
     { nx_payload, nx_payload_end, NULL, 14,
-      UINT64_C(0x3201fe0), UINT64_C(0x4e58535441434b) },
+      UINT64_C(0x3201fe0) },
     { (const unsigned char *)self_unmap_payload, self_unmap_end, self_unmap_return,
-      0, 0, UINT64_C(0x53454c46554e4d) },
+      0, 0 },
     { (const unsigned char *)self_protect_payload, self_protect_end, self_protect_return,
-      0, 0, UINT64_C(0x53454c4653544b) },
+      0, 0 },
 };
 static zero_experimental_wait_process_exit_record_t previous;
 static long invoke(unsigned long n, unsigned long a, unsigned long b,
@@ -89,7 +89,6 @@ void user_fault_main(const void *b,
                 | ZERO_EXPERIMENTAL_CONSTRUCTION_PROCESS_RIGHT_WAIT | CAP_RIGHT_CLOSE
                 | (self_return ? ZERO_EXPERIMENTAL_CONSTRUCTION_PROCESS_RIGHT_INSTALL_CAPABILITY : 0),
             .abi_identity = ZERO_EXPERIMENTAL_CONSTRUCTION_ABI_IDENTITY_ZERO_NATIVE,
-            .audit_cookie = cases[i].cookie,
         };
         long process = invoke(ZERO_EXPERIMENTAL_CONSTRUCTION_SYSCALL_PROCESS_CREATE,
                               (unsigned long)&create, 0, 0, 0, 0);
@@ -212,9 +211,9 @@ void user_fault_main(const void *b,
             || wait.exit_record.status != (self_return ? -SYSCALL_EFAULT : -(long)cases[i].vector)
             || wait.exit_record.fault_address != cases[i].address
             || wait.exit_record.fault_instruction_pointer != instruction_address
-            || wait.exit_record.audit_cookie != cases[i].cookie
             || wait.exit_record.process_identity == 0 || wait.exit_record.winning_thread_identity == 0
-            || wait.exit_record.timestamp_ns == 0 || wait.exit_record.reserved != 0) finish(204);
+            || wait.exit_record.timestamp_ns == 0
+            || wait.exit_record.reserved[0] != 0 || wait.exit_record.reserved[1] != 0) finish(204);
         previous = wait.exit_record;
         if (invoke(ZERO_EXPERIMENTAL_WAIT_SYSCALL_PROCESS_WAIT, process, (unsigned long)&wait, 0, 0, 0) != 0)
             finish(205);

@@ -469,12 +469,13 @@ class ConfigTests(unittest.TestCase):
 
     def test_repository_check_profile_uses_checker_ids(self) -> None:
         checks = config.check_profile("repository")["checks"]
-        self.assertEqual(len(checks), 18)
+        self.assertEqual(len(checks), 19)
         self.assertEqual(set(checks), set(checkers.REGISTRY))
         self.assertTrue({
             "check-integration-layout",
             "check-public-headers",
             "check-license-inventory",
+            "check-userspace-scope",
             "check-scaffold",
         }.issubset(checks))
         self.assertTrue({

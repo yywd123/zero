@@ -91,8 +91,7 @@ static uint64_t native_protections(uint32_t protection) {
 	}
 }
 
-static int spawn_process_create(void *opaque, uint64_t audit_cookie,
-		uint64_t *out_process) {
+static int spawn_process_create(void *opaque, uint64_t *out_process) {
 	zero_spawn_context_t *context = opaque;
 	if(!context || !out_process) return -SYSCALL_EINVAL;
 	zero_experimental_construction_process_create_descriptor_t descriptor = {
@@ -102,7 +101,6 @@ static int spawn_process_create(void *opaque, uint64_t audit_cookie,
 		.rights = context->process_rights,
 		.capability_flags = context->process_capability_flags,
 		.process_policy_flags = context->process_policy_flags,
-		.audit_cookie = audit_cookie,
 		.abi_identity = context->abi_identity,
 	};
 	int64_t handle = zero_experimental_construction_process_create(&descriptor);

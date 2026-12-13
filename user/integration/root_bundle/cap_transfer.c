@@ -89,7 +89,6 @@ void cap_transfer_main(const void *b,
             | ZERO_EXPERIMENTAL_CONSTRUCTION_PROCESS_RIGHT_WAIT
             | ZERO_EXPERIMENTAL_CONSTRUCTION_PROCESS_RIGHT_INSTALL_CAPABILITY
             | CAP_RIGHT_CLOSE,
-        .audit_cookie = UINT64_C(0x4341505452414e53),
         .abi_identity = ZERO_EXPERIMENTAL_CONSTRUCTION_ABI_IDENTITY_ZERO_NATIVE,
     };
     target = invoke(ZERO_EXPERIMENTAL_CONSTRUCTION_SYSCALL_PROCESS_CREATE,
@@ -148,8 +147,7 @@ void cap_transfer_main(const void *b,
     if (invoke(ZERO_EXPERIMENTAL_WAIT_SYSCALL_PROCESS_WAIT, target, (unsigned long)&wait, 0, 0, 0) != 0
         || wait.exit_record.record_size != sizeof(wait.exit_record)
         || wait.exit_record.record_version != ZERO_EXPERIMENTAL_WAIT_PROCESS_EXIT_RECORD_VERSION
-        || wait.exit_record.reason != ZERO_EXPERIMENTAL_WAIT_PROCESS_EXIT_REASON_NORMAL
-        || wait.exit_record.audit_cookie != create.audit_cookie) finish(222);
+        || wait.exit_record.reason != ZERO_EXPERIMENTAL_WAIT_PROCESS_EXIT_REASON_NORMAL) finish(222);
     if (wait.exit_record.status != 0) finish((unsigned long)wait.exit_record.status);
     if (invoke(SYSCALL_CAP_CLOSE, thread, 0, 0, 0, 0) != 0
         || invoke(SYSCALL_MEMORY_UNMAP, code, 0, 0, 0, 0) != 0

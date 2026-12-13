@@ -91,7 +91,6 @@ typedef struct spawn_request {
 	const void *image_bytes;
 	size_t image_size;
 	const zero_experimental_native_image_t *image;
-	uint64_t audit_cookie;
 	uint64_t stack_address;
 	uint64_t stack_size;
 	uint64_t stack_pointer;
@@ -108,8 +107,7 @@ typedef struct spawn_request {
 } spawn_request_t;
 
 typedef struct spawn_ops {
-	int (*process_create)(void *context, uint64_t audit_cookie,
-		uint64_t *out_process);
+	int (*process_create)(void *context, uint64_t *out_process);
 	int (*segment_create)(void *context, uint64_t process,
 		const void *image_bytes, size_t image_size,
 		const zero_experimental_native_image_segment_t *segment,

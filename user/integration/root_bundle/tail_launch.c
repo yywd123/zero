@@ -58,7 +58,6 @@ static long create_domain(unsigned long parent, int supervisor) {
             | ZERO_EXPERIMENTAL_CONSTRUCTION_QUOTA_DOMAIN_RIGHT_CREATE_PROCESS
             | CAP_RIGHT_DUPLICATE | CAP_RIGHT_REVOKE | CAP_RIGHT_CLOSE,
         .capability_flags = CAP_ENTRY_DELEGATABLE | CAP_ENTRY_REVOCABLE,
-        .audit_cookie = supervisor ? UINT64_C(0x5355504552564953) : UINT64_C(0x534d4f4b45444f4d),
     };
     return invoke(ZERO_EXPERIMENTAL_CONSTRUCTION_SYSCALL_QUOTA_DOMAIN_CREATE,
                   (unsigned long)&descriptor, 0, 0, 0, 0);
@@ -96,7 +95,6 @@ void tail_launch(unsigned long domain, const volatile unsigned char *bytes, unsi
             | ZERO_EXPERIMENTAL_CONSTRUCTION_PROCESS_RIGHT_INSTALL_CAPABILITY
             | ZERO_EXPERIMENTAL_CONSTRUCTION_PROCESS_RIGHT_WAIT
             | ZERO_EXPERIMENTAL_CONSTRUCTION_PROCESS_RIGHT_TERMINATE | CAP_RIGHT_CLOSE,
-        .audit_cookie = CHILD_COOKIE,
         .abi_identity = ZERO_EXPERIMENTAL_CONSTRUCTION_ABI_IDENTITY_ZERO_NATIVE,
     };
     child = invoke(ZERO_EXPERIMENTAL_CONSTRUCTION_SYSCALL_PROCESS_CREATE, (unsigned long)&create, 0, 0, 0, 0);
@@ -178,8 +176,7 @@ void tail_launch(unsigned long domain, const volatile unsigned char *bytes, unsi
     if (wait_child(&wait) != 0 || wait.exit_record.record_size != sizeof(wait.exit_record)
         || wait.exit_record.record_version != ZERO_EXPERIMENTAL_WAIT_PROCESS_EXIT_RECORD_VERSION
         || wait.exit_record.reason != ZERO_EXPERIMENTAL_WAIT_PROCESS_EXIT_REASON_NORMAL
-        || !wait.exit_record.process_identity || !wait.exit_record.winning_thread_identity
-        || wait.exit_record.audit_cookie != CHILD_COOKIE) fail(292);
+        || !wait.exit_record.process_identity || !wait.exit_record.winning_thread_identity) fail(292);
     long expected = 0;
 #ifdef ZERO_TAIL_CHILD_STATUS_BAD_EXPECTATION
     expected = 1;

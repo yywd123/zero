@@ -78,8 +78,7 @@ typedef struct supervisor_exit_record {
 	uint64_t timestamp_ns;
 	uint64_t fault_address;
 	uint64_t fault_instruction_pointer;
-	uint64_t audit_cookie;
-	uint64_t reserved;
+	uint64_t reserved[2];
 } supervisor_exit_record_t;
 
 typedef struct supervisor_runtime_reconcile_request {

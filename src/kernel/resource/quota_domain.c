@@ -65,7 +65,7 @@ static void quota_domain_release(kobject_t *object) {
 }
 
 static int quota_domain_allocate(quota_account_t *parent,
-		const uint64_t quotas[QUOTA_CATEGORY_COUNT], uint64_t audit_cookie,
+		const uint64_t quotas[QUOTA_CATEGORY_COUNT],
 		quota_domain_t **out_domain) {
 	*out_domain = NULL;
 	quota_domain_t *domain = quota_domain_allocate_storage(sizeof(*domain));
@@ -89,7 +89,6 @@ static int quota_domain_allocate(quota_account_t *parent,
 		quota_domain_release);
 	ranked_spinlock_init(&domain->lock, LOCK_RANK_QUOTA_DOMAIN,
 		"quota_domain");
-	domain->audit_cookie = audit_cookie;
 	*out_domain = domain;
 	return 0;
 }
@@ -100,11 +99,11 @@ int quota_domain_create_root(quota_domain_t **out_domain) {
 	for(size_t category = 0; category < QUOTA_CATEGORY_COUNT; category++)
 		quotas[category] = QUOTA_DOMAIN_IMPLEMENTATION_MAX_QUOTA;
 	INTEGRATION_HOOK_ROOT_BOOTSTRAP_STAGE(ROOT_BOOTSTRAP_QUOTAS, quotas);
-	return quota_domain_allocate(NULL, quotas, 0, out_domain);
+	return quota_domain_allocate(NULL, quotas, out_domain);
 }
 
 int quota_domain_create_child(quota_domain_t *parent,
-		const uint64_t quotas[QUOTA_CATEGORY_COUNT], uint64_t audit_cookie,
+		const uint64_t quotas[QUOTA_CATEGORY_COUNT],
 		quota_domain_t **out_domain) {
 	if(!parent || !quotas || !out_domain) return -EINVAL;
 	*out_domain = NULL;
@@ -122,8 +121,7 @@ int quota_domain_create_child(quota_domain_t *parent,
 		QUOTA_CHILD_DOMAINS, 1);
 	if(ret != 0) return ret;
 	quota_domain_t *child = NULL;
-	ret = quota_domain_allocate(&parent->account, quotas, audit_cookie,
-		&child);
+	ret = quota_domain_allocate(&parent->account, quotas, &child);
 	if(ret != 0) {
 		if(quota_account_debit(&parent->account,
 				QUOTA_CHILD_DOMAINS, 1) != 0)
@@ -155,7 +153,8 @@ int64_t quota_domain_capability_create_syscall(process_t *caller,
 		ZERO_EXPERIMENTAL_CONSTRUCTION_ABI_EPOCH, 0);
 	if(ret != 0) return ret;
 	if(descriptor.reserved0 != 0 || descriptor.reserved1 != 0
-			|| descriptor.reserved2 != 0 || descriptor.rights == 0
+			|| descriptor.reserved2[0] != 0 || descriptor.reserved2[1] != 0
+			|| descriptor.rights == 0
 			|| (descriptor.rights
 				& ~ZERO_EXPERIMENTAL_CONSTRUCTION_QUOTA_DOMAIN_RIGHT_MASK)
 			|| (descriptor.capability_flags & ~CAP_ENTRY_FLAGS_MASK))
@@ -174,8 +173,7 @@ int64_t quota_domain_capability_create_syscall(process_t *caller,
 		descriptor.deadline_quota, descriptor.futex_registration_quota,
 	};
 	quota_domain_t *child = NULL;
-	ret = quota_domain_create_child(parent, quotas, descriptor.audit_cookie,
-		&child);
+	ret = quota_domain_create_child(parent, quotas, &child);
 	cap_handle_t handle = CAP_HANDLE_INVALID;
 	if(ret == 0) ret = capability_install(&caller->capabilities, &child->object,
 		descriptor.rights, descriptor.capability_flags,

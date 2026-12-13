@@ -92,7 +92,6 @@ struct process {
 	struct process_construction_token *construction_token;
 	capability_table_t capabilities; /* 本 process 独立的 capability namespace */
 	quota_account_t *quota_account;
-	uint64_t audit_cookie;
 	/* boot root标识；只有scheduler绑定的main实际EXITED触发终态。 */
 	bool production_init_root;
 	/* Integration-only authority; process creation never inherits it. */
@@ -126,14 +125,9 @@ static inline void process_state_store(process_t *process,
  * 返回: 0 成功,-EINVAL 参数无效,-ENOMEM 内存不足
  */
 int process_create(process_t **out_process);
-int process_create_in_domain(quota_domain_t *domain, uint64_t audit_cookie,
-	process_t **out_process);
-#if defined(QEMU_INTEGRATION_TEST) || defined(ZERO_HOST_TEST)
-bool process_integration_smoke_child_debug_authorized(
-	const process_t *creator, uint64_t audit_cookie);
-#endif
+int process_create_in_domain(quota_domain_t *domain, process_t **out_process);
 int process_create_production_bootstrap(quota_domain_t *domain,
-	uint64_t audit_cookie, process_t **out_process);
+	process_t **out_process);
 
 /*
  * 开始退出流程,将 PROCESS_INERT/PROCESS_ACTIVE 转换为 PROCESS_DYING

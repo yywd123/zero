@@ -50,14 +50,6 @@ void root_template_main(const void *block, size_t size) {
 			|| facts.user_vaddr_max != ZERO_USER_VADDR_MAX)
 		fail(1);
 
-	/*
-	 * 只要求非零，不比对具体值：当前 launch cookie 是内核侧写死的常量
-	 * ROOT_IMAGE_AUDIT_COOKIE=0x5048494e49543031，名字绑在 production init 上，
-	 * 任何第二个 occupant 都只能拿到同一个值。这正是 DEV-007 / KARCH-012 的缺口——
-	 * cookie 应由启动描述提供，而不是编译期常量按某个 occupant 命名。
-	 */
-	if(facts.audit_cookie == 0) fail(2);
-
 	uint64_t report_address = 0, report_capacity = 0;
 	if(zero_experimental_construction_bootstrap_root_report(block, size,
 			&report_address, &report_capacity) != 0)

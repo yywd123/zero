@@ -31,17 +31,6 @@
 
 #include <utils/memutils.h>
 
-#if defined(QEMU_INTEGRATION_TEST) || defined(ZERO_HOST_TEST)
-#define PROCESS_INTEGRATION_SMOKE_CHILD_AUDIT_COOKIE \
-	UINT64_C(0x534d4f4b45434844)
-
-bool process_integration_smoke_child_debug_authorized(
-		const process_t *creator, uint64_t audit_cookie) {
-	return creator && creator->integration_smoke_child_factory_authorized
-		&& audit_cookie == PROCESS_INTEGRATION_SMOKE_CHILD_AUDIT_COOKIE;
-}
-#endif
-
 static_assert(PROCESS_ALLOCATION_SIZE <= KMALLOC_MAX_OBJECT_SIZE,
 	"process allocation class is unavailable");
 
@@ -121,7 +110,6 @@ static void process_exit_record_freeze_locked(process_t *process,
 		.timestamp_ns = clocksource_ns(),
 		.fault_address = info->fault_address,
 		.fault_instruction_pointer = info->fault_instruction_pointer,
-		.audit_cookie = process->audit_cookie,
 	};
 	process->exit_status = info->status;
 	process->exit_record_frozen = true;
@@ -254,7 +242,7 @@ static void process_release(kobject_t *base) {
 }
 
 static int process_create_in_domain_internal(quota_domain_t *domain,
-		uint64_t audit_cookie, process_t **out_process) {
+		process_t **out_process) {
 	if(!out_process) return -EINVAL;
 	*out_process = NULL;
 	if(!domain) return -EINVAL;
@@ -293,7 +281,6 @@ static int process_create_in_domain_internal(quota_domain_t *domain,
 	list_init(&process->reap_node);
 	capability_table_init(&process->capabilities, CAP_TABLE_DEFAULT_QUOTA);
 	process->quota_account = &domain->account;
-	process->audit_cookie = audit_cookie;
 	process->production_init_root = false;
 	process->process_charge_held = true;
 	capability_table_bind_quota_account(&process->capabilities,
@@ -331,16 +318,13 @@ static int process_create_in_domain_internal(quota_domain_t *domain,
 	return 0;
 }
 
-int process_create_in_domain(quota_domain_t *domain, uint64_t audit_cookie,
-		process_t **out_process) {
-	return process_create_in_domain_internal(domain, audit_cookie,
-		out_process);
+int process_create_in_domain(quota_domain_t *domain, process_t **out_process) {
+	return process_create_in_domain_internal(domain, out_process);
 }
 
 int process_create_production_bootstrap(quota_domain_t *domain,
-		uint64_t audit_cookie, process_t **out_process) {
-	int ret = process_create_in_domain_internal(domain, audit_cookie,
-		out_process);
+		process_t **out_process) {
+	int ret = process_create_in_domain_internal(domain, out_process);
 	if(ret == 0) {
 		(*out_process)->production_init_root = true;
 
@@ -352,7 +336,7 @@ int process_create(process_t **out_process) {
 	quota_domain_t *root = NULL;
 	int ret = quota_domain_create_root(&root);
 	if(ret != 0) return ret;
-	ret = process_create_in_domain(root, 0, out_process);
+	ret = process_create_in_domain(root, out_process);
 	kobject_put(&root->object);
 	return ret;
 }
@@ -390,6 +374,7 @@ int64_t process_capability_create_syscall(process_t *creator,
 		ZERO_EXPERIMENTAL_CONSTRUCTION_ABI_EPOCH, 0);
 	if(ret != 0) return ret;
 	if(descriptor.reserved0 != 0 || descriptor.reserved1 != 0
+			|| descriptor.reserved2 != 0
 			|| descriptor.process_policy_flags != 0 || descriptor.rights == 0
 			|| (descriptor.rights
 				& ~ZERO_EXPERIMENTAL_CONSTRUCTION_PROCESS_RIGHT_MASK)
@@ -404,7 +389,7 @@ int64_t process_capability_create_syscall(process_t *creator,
 		&domain);
 	if(ret != 0) return ret;
 	process_t *process = NULL;
-	ret = process_create_in_domain_internal(domain, descriptor.audit_cookie,
+	ret = process_create_in_domain_internal(domain,
 		&process);
 	if(ret == 0) ret = process_construction_bind(process, creator);
 	cap_handle_t handle = CAP_HANDLE_INVALID;

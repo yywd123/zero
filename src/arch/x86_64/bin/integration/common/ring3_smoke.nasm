@@ -51,7 +51,8 @@ start:
 	mov [rsp + 24], rax
 	mov dword [rsp + 32], 0
 	mov dword [rsp + 36], 0
-	mov qword [rsp + 40], 0x30
+	; 退役的 audit cookie 槽位现在是 reserved，必须为零。
+	mov qword [rsp + 40], 0
 	mov qword [rsp + 48], 1
 	mov qword [rsp + 56], 0
 	mov rax, ZERO_EXPERIMENTAL_CONSTRUCTION_SYSCALL_PROCESS_CREATE

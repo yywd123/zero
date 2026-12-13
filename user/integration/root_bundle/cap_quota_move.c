@@ -114,7 +114,6 @@ void cap_quota_move_main(const void *b,
         .committed_page_quota = 32, .endpoint_fixed_byte_quota = 1, .queued_message_byte_quota = 1,
         .waiter_quota = 1, .deadline_quota = 1, .futex_registration_quota = 1,
         .rights = ZERO_EXPERIMENTAL_CONSTRUCTION_QUOTA_DOMAIN_RIGHT_CREATE_PROCESS | CAP_RIGHT_CLOSE,
-        .audit_cookie = UINT64_C(0x51554f5441444f4d),
     };
     long domain = invoke(ZERO_EXPERIMENTAL_CONSTRUCTION_SYSCALL_QUOTA_DOMAIN_CREATE,
                          (unsigned long)&quota, 0, 0, 0, 0);
@@ -129,12 +128,10 @@ void cap_quota_move_main(const void *b,
             | CAP_RIGHT_DUPLICATE | CAP_RIGHT_CLOSE,
         .capability_flags = CAP_ENTRY_DELEGATABLE,
         .abi_identity = ZERO_EXPERIMENTAL_CONSTRUCTION_ABI_IDENTITY_ZERO_NATIVE,
-        .audit_cookie = UINT64_C(0x51554f5441544754),
     };
     long target = invoke(ZERO_EXPERIMENTAL_CONSTRUCTION_SYSCALL_PROCESS_CREATE,
                          (unsigned long)&create, 0, 0, 0, 0);
     create.capability_flags = 0;
-    create.audit_cookie = UINT64_C(0x51554f5441434c49);
     long client = invoke(ZERO_EXPERIMENTAL_CONSTRUCTION_SYSCALL_PROCESS_CREATE,
                          (unsigned long)&create, 0, 0, 0, 0);
     if (target < 0 || client < 0) finish(171);
@@ -208,8 +205,7 @@ void cap_quota_move_main(const void *b,
     if (invoke(ZERO_EXPERIMENTAL_WAIT_SYSCALL_PROCESS_WAIT, client, (unsigned long)&wait, 0, 0, 0) != 0
         || wait.exit_record.record_size != sizeof(wait.exit_record)
         || wait.exit_record.record_version != ZERO_EXPERIMENTAL_WAIT_PROCESS_EXIT_RECORD_VERSION
-        || wait.exit_record.reason != ZERO_EXPERIMENTAL_WAIT_PROCESS_EXIT_REASON_NORMAL
-        || wait.exit_record.audit_cookie != create.audit_cookie) finish(176);
+        || wait.exit_record.reason != ZERO_EXPERIMENTAL_WAIT_PROCESS_EXIT_REASON_NORMAL) finish(176);
     if (wait.exit_record.status != 0) finish((unsigned long)wait.exit_record.status);
     if (__atomic_load_n((unsigned long *)0x3300018, __ATOMIC_ACQUIRE) != 1) finish(227);
     unsigned long moved = ((volatile unsigned long *)0x3300000)[2];
@@ -231,8 +227,7 @@ void cap_quota_move_main(const void *b,
     if (invoke(ZERO_EXPERIMENTAL_WAIT_SYSCALL_PROCESS_WAIT, target, (unsigned long)&wait, 0, 0, 0) != 0
         || wait.exit_record.record_size != sizeof(wait.exit_record)
         || wait.exit_record.record_version != ZERO_EXPERIMENTAL_WAIT_PROCESS_EXIT_RECORD_VERSION
-        || wait.exit_record.reason != ZERO_EXPERIMENTAL_WAIT_PROCESS_EXIT_REASON_NORMAL
-        || wait.exit_record.audit_cookie != UINT64_C(0x51554f5441544754)) finish(227);
+        || wait.exit_record.reason != ZERO_EXPERIMENTAL_WAIT_PROCESS_EXIT_REASON_NORMAL) finish(227);
     if (wait.exit_record.status != 0) finish((unsigned long)wait.exit_record.status);
     if (invoke(SYSCALL_CAP_CLOSE, thread, 0, 0, 0, 0) != 0
         || invoke(SYSCALL_CAP_CLOSE, target_thread, 0, 0, 0, 0) != 0

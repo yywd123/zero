@@ -19,7 +19,6 @@ typedef struct boot_attachment_base {
 	uint64_t page_size;
 	uint64_t user_vaddr_min;
 	uint64_t user_vaddr_max;
-	uint64_t audit_cookie;
 	uint64_t bundle_address;
 	uint64_t bundle_bytes;
 } boot_attachment_base_t;

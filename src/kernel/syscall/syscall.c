@@ -240,7 +240,6 @@ static int64_t syscall_process_inspect(process_t *caller,
 	if(ret == 0) ret = syscall_process_state_abi(target, &descriptor.state);
 	if(ret == 0) {
 		descriptor.process_identity = target->address_space.identity;
-		descriptor.audit_cookie = target->audit_cookie;
 		ret = copy_to_user((void *)user_descriptor, &descriptor,
 			sizeof(descriptor));
 	}

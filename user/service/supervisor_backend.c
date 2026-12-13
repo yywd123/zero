@@ -57,8 +57,8 @@ int zero_experimental_supervisor_process_wait_poll(void *context,
 		.fault_address = descriptor.exit_record.fault_address,
 		.fault_instruction_pointer =
 			descriptor.exit_record.fault_instruction_pointer,
-		.audit_cookie = descriptor.exit_record.audit_cookie,
-		.reserved = descriptor.exit_record.reserved,
+		.reserved = { descriptor.exit_record.reserved[0],
+			descriptor.exit_record.reserved[1] },
 	};
 	return SUPERVISOR_RUNTIME_OP_COMPLETE;
 }

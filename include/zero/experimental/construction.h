@@ -113,9 +113,9 @@ typedef struct zero_experimental_construction_process_create_descriptor {
 	uint64_t rights;
 	uint32_t capability_flags;
 	uint32_t process_policy_flags;
-	uint64_t audit_cookie;
-	uint64_t abi_identity;
 	uint64_t reserved1;
+	uint64_t abi_identity;
+	uint64_t reserved2;
 } zero_experimental_construction_process_create_descriptor_t;
 
 #define ZERO_EXPERIMENTAL_CONSTRUCTION_PROCESS_CREATE_DESCRIPTOR_SIZE 64U
@@ -128,8 +128,7 @@ typedef struct zero_experimental_construction_process_inspect_descriptor {
 	uint32_t state;
 	uint32_t reserved1;
 	uint64_t process_identity;
-	uint64_t audit_cookie;
-	uint64_t reserved2[3];
+	uint64_t reserved2[4];
 } zero_experimental_construction_process_inspect_descriptor_t;
 
 #define ZERO_EXPERIMENTAL_CONSTRUCTION_PROCESS_INSPECT_DESCRIPTOR_SIZE 64U
@@ -173,8 +172,7 @@ typedef struct zero_experimental_construction_quota_domain_create_descriptor {
 	uint64_t rights;
 	uint32_t capability_flags;
 	uint32_t reserved1;
-	uint64_t audit_cookie;
-	uint64_t reserved2;
+	uint64_t reserved2[2];
 } zero_experimental_construction_quota_domain_create_descriptor_t;
 
 #define ZERO_EXPERIMENTAL_CONSTRUCTION_QUOTA_DOMAIN_CREATE_DESCRIPTOR_SIZE \
@@ -241,7 +239,6 @@ typedef struct zero_experimental_construction_bootstrap_base_payload {
 	uint64_t page_size;
 	uint64_t user_vaddr_min;
 	uint64_t user_vaddr_max;
-	uint64_t audit_cookie;
 	uint64_t bundle_address;
 	uint64_t bundle_bytes;
 	uint64_t reserved[2];
@@ -272,7 +269,6 @@ typedef struct zero_experimental_construction_bootstrap_facts {
 	uint64_t page_size;
 	uint64_t user_vaddr_min;
 	uint64_t user_vaddr_max;
-	uint64_t audit_cookie;
 	uint64_t bundle_address;
 	uint64_t bundle_bytes;
 } zero_experimental_construction_bootstrap_facts_t;
@@ -429,8 +425,7 @@ static inline int zero_experimental_construction_bootstrap_validate(
 	if(!base || !base->process_self || !base->thread_self
 			|| !base->root_quota_domain || !base->page_size
 			|| (base->page_size & (base->page_size - 1))
-			|| base->user_vaddr_min >= base->user_vaddr_max
-			|| !base->audit_cookie)
+			|| base->user_vaddr_min >= base->user_vaddr_max)
 		return -1;
 	if((base->bundle_address == 0) != (base->bundle_bytes == 0))
 		return -1;
@@ -478,7 +473,6 @@ static inline int zero_experimental_construction_bootstrap_open(
 		.page_size = base->page_size,
 		.user_vaddr_min = base->user_vaddr_min,
 		.user_vaddr_max = base->user_vaddr_max,
-		.audit_cookie = base->audit_cookie,
 		.bundle_address = base->bundle_address,
 		.bundle_bytes = base->bundle_bytes,
 	};
@@ -525,10 +519,10 @@ static_assert(sizeof(zero_experimental_construction_bootstrap_attachment_t)
 static_assert(sizeof(zero_experimental_construction_bootstrap_attachment_payload_t)
 	== 8);
 static_assert(sizeof(zero_experimental_construction_bootstrap_base_payload_t)
-	== 112);
+	== 104);
 static_assert(offsetof(zero_experimental_construction_bootstrap_base_payload_t,
 	process_self) == 8);
 static_assert(offsetof(zero_experimental_construction_bootstrap_base_payload_t,
-	bundle_address) == 80);
-static_assert(sizeof(zero_experimental_construction_bootstrap_facts_t) == 88);
+	bundle_address) == 72);
+static_assert(sizeof(zero_experimental_construction_bootstrap_facts_t) == 80);
 static_assert(sizeof(zero_experimental_construction_bootstrap_root_report_payload_t) == 24);

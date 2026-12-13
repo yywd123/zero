@@ -223,15 +223,15 @@ static int64_t test_phase4_resource_endpoint_faults(void) {
 	quotas[QUOTA_ENDPOINT_FIXED_BYTES] = 4096;
 	quotas[QUOTA_QUEUED_MESSAGE_BYTES] = 4096;
 	if(quota_domain_create_root(&root) != 0
-			|| quota_domain_create_child(root, quotas, 0, &domain) != 0)
+			|| quota_domain_create_child(root, quotas, &domain) != 0)
 		panic("test: phase4 fault resource setup failed");
 	quota_domain_t *held_domain = NULL;
 	quota_domain_t *rejected_domain = NULL;
-	if(quota_domain_create_child(domain, quotas, 0, &held_domain) != 0)
+	if(quota_domain_create_child(domain, quotas, &held_domain) != 0)
 		panic("test: phase4 child quota fill failed");
 	uint64_t child_baseline = resource_usage(&domain->account,
 		QUOTA_CHILD_DOMAINS);
-	if(quota_domain_create_child(domain, quotas, 0, &rejected_domain) != -EDQUOT
+	if(quota_domain_create_child(domain, quotas, &rejected_domain) != -EDQUOT
 			|| rejected_domain
 			|| resource_usage(&domain->account, QUOTA_CHILD_DOMAINS)
 				!= child_baseline)
@@ -240,11 +240,11 @@ static int64_t test_phase4_resource_endpoint_faults(void) {
 	process_t *owner = NULL;
 	process_t *installer = NULL;
 	process_t *rejected_process = NULL;
-	if(process_create_in_domain(domain, 0, &owner) != 0
-			|| process_create_in_domain(domain, 0, &installer) != 0)
+	if(process_create_in_domain(domain, &owner) != 0
+			|| process_create_in_domain(domain, &installer) != 0)
 		panic("test: phase4 fault process setup failed");
 	uint64_t process_usage = resource_usage(&domain->account, QUOTA_PROCESSES);
-	if(process_create_in_domain(domain, 0, &rejected_process) != -EDQUOT
+	if(process_create_in_domain(domain, &rejected_process) != -EDQUOT
 			|| rejected_process
 			|| resource_usage(&domain->account, QUOTA_PROCESSES) != process_usage)
 		panic("test: phase4 process quota rollback failed");

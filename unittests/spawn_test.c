@@ -64,11 +64,10 @@ static uint64_t fake_handle(spawn_fake_t *fake, spawn_resource_type_t type) {
 	return handle;
 }
 
-static int fake_process_create(void *opaque, uint64_t audit_cookie,
-		uint64_t *out) {
+static int fake_process_create(void *opaque, uint64_t *out) {
 	spawn_fake_t *fake = opaque;
 	fake->operation_calls++;
-	if(audit_cookie != 0x55 || fake->fail_stage == SPAWN_STAGE_PROCESS)
+	if(fake->fail_stage == SPAWN_STAGE_PROCESS)
 		return -10;
 	fake->process_exists = true;
 	*out = fake_handle(fake, SPAWN_RESOURCE_PROCESS);
@@ -375,7 +374,6 @@ static spawn_request_t fake_request(zero_experimental_native_image_t *image,
 		.image_bytes = image_bytes,
 		.image_size = 32,
 		.image = image,
-		.audit_cookie = 0x55,
 		.stack_address = 0x700000,
 		.stack_size = 0x4000,
 		.stack_pointer = 0x704000,

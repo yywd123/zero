@@ -178,6 +178,24 @@
   与 host parser，本片只交付 transport、前缀、容量与 section 名。
   第一个非 production 消费者是模板 root（`user/root_template/`）：它证明“另一个 occupant 也能吃同一份
   启动描述并把话写进槽位”，由 `production-root-template-smoke` 断言。
+- `DEV-013`：`audit_cookie` 全链退役（**已关闭 2026-12-13**）。它是 2026-10-11 把“内核嵌入 root 布局事实”
+  拆掉之后留下的唯一关联值，定义处自己写明“只用于对账，不建立 authority”；实测它三个性质都不成立：
+  值在两处硬编码（`root_image_binding.h` 与 `production_init.c` 各一份 `PHINIT01`）、不区分启动实例、
+  exit record 里已有内核生成的 `process_identity` 承担同一件事（且创建者无法指定）。唯一按 cookie 值
+  判断授权的地方是 `process_integration_smoke_child_debug_authorized()`——上一轮删 DEBUG_WRITE 时的残留，
+  除单测外零调用者，本轮一并删除。
+  随之删除：`include/kernel/root_image_binding.h`、`process_t->audit_cookie`、`quota_domain_t->audit_cookie`
+  与其创建参数、`boot_attachment` 的 BASE 字段（payload 112→104B）、`PROCESS_INSPECT` 的描述符字段、
+  各 `PROCESS_CREATE`/`QUOTA_DOMAIN_CREATE` 描述符槽位（改为 reserved，尺寸不变）、`spawn_request`/
+  `supervisor_runtime`/`supervisor_exit_record` 的字段。退出记录 80B 布局不变，`audit_cookie` 槽位改为
+  `reserved[2]`。
+  *归因判据迁移*：root_bundle 的 9 个用例改用 `process_identity`（内核生成、不可伪造，判据变强），
+  `process-inspect-cookie-bad` 变异构型改名为 `process-inspect-identity-bad`，翻转 identity 期望证明该判据仍然有效。
+  *对账需求*：若将来要“把一份 dump 归属到某次启动”，内核已有 `boot_nonce`（`src/arch/x86_64/kernel/boot_nonce.c`，
+  只进 dump、零 authority，fatal boot 时用户态还没跑，故这一半只能留在内核）；而“某个进程/某条记录我叫它什么”
+  属于用户态自己的编号，不进内核。
+  判据：`check repository` 19/19、`host-unittest` 4/4、`qemu-integration` 全绿、
+  五个 production smoke 与 13 个 root-bundle 正/反例 profile 全 PASS。
 - `DSN-002` 可控执行环境、`DSN-003` 慢/坏设备 IO 边界：暂停，细节见 archive。
 - ones `ONS-007-A1`：真实 ACPI 输入已由 `FWMW` window 交付；userspace table directory、
   private copy 和动态表身份仍未完成；

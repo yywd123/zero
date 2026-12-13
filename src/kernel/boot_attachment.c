@@ -14,8 +14,7 @@ static bool base_valid(const boot_attachment_base_t *base) {
 	if(!base || !base->process_self || !base->thread_self
 			|| !base->root_quota_domain || !base->page_size
 			|| (base->page_size & (base->page_size - 1))
-			|| base->user_vaddr_min >= base->user_vaddr_max
-			|| !base->audit_cookie)
+			|| base->user_vaddr_min >= base->user_vaddr_max)
 		return false;
 	if((base->bundle_address == 0) != (base->bundle_bytes == 0))
 		return false;
@@ -121,7 +120,6 @@ int boot_attachment_build(const boot_attachment_base_t *base,
 	base_payload->page_size = base->page_size;
 	base_payload->user_vaddr_min = base->user_vaddr_min;
 	base_payload->user_vaddr_max = base->user_vaddr_max;
-	base_payload->audit_cookie = base->audit_cookie;
 	base_payload->bundle_address = base->bundle_address;
 	base_payload->bundle_bytes = base->bundle_bytes;
 

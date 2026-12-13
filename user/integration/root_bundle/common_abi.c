@@ -100,7 +100,6 @@ void common_abi_main(const void *b,
         .size = sizeof(create), .version = ZERO_EXPERIMENTAL_CONSTRUCTION_ABI_EPOCH,
         .quota_domain = facts.root_quota_domain,
         .rights = ZERO_EXPERIMENTAL_CONSTRUCTION_PROCESS_RIGHT_INSPECT | CAP_RIGHT_CLOSE,
-        .audit_cookie = UINT64_C(0x434f4d4d4f4e4142),
         .abi_identity = ZERO_EXPERIMENTAL_CONSTRUCTION_ABI_IDENTITY_ZERO_NATIVE,
     };
     long child = invoke(ZERO_EXPERIMENTAL_CONSTRUCTION_SYSCALL_PROCESS_CREATE, (unsigned long)&create, 0, 0);
@@ -109,9 +108,10 @@ void common_abi_main(const void *b,
     if (inspect(child, &d) != 0 || !d.process_identity
         || d.state != ZERO_EXPERIMENTAL_CONSTRUCTION_PROCESS_STATE_INERT) finish(98);
 #ifdef ZERO_COMMON_ABI_BAD_EXPECTATION
-    if (d.audit_cookie != UINT64_C(0x434f4d4d4f4e4143)) finish(98);
+    /* 变异构建期望 identity 为 0，用同一断言证明该字段确实由 Kernel 填写。 */
+    if (d.process_identity != 0) finish(98);
 #else
-    if (d.audit_cookie != UINT64_C(0x434f4d4d4f4e4142)) finish(98);
+    if (!d.process_identity) finish(98);
 #endif
     if (invoke(SYSCALL_CAP_CLOSE, child, 0, 0) != 0
         || invoke(SYSCALL_CAP_CLOSE, limited, 0, 0) != 0) finish(99);

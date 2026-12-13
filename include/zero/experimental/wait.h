@@ -120,8 +120,7 @@ typedef struct zero_experimental_wait_process_exit_record {
 	uint64_t timestamp_ns;
 	uint64_t fault_address;
 	uint64_t fault_instruction_pointer;
-	uint64_t audit_cookie;
-	uint64_t reserved;
+	uint64_t reserved[2];
 } zero_experimental_wait_process_exit_record_t;
 
 #define ZERO_EXPERIMENTAL_WAIT_PROCESS_EXIT_RECORD_SIZE 80U
@@ -163,8 +162,6 @@ static_assert(offsetof(zero_experimental_wait_process_exit_record_t,
 	timestamp_ns) == 40);
 static_assert(offsetof(zero_experimental_wait_process_exit_record_t,
 	fault_address) == 48);
-static_assert(offsetof(zero_experimental_wait_process_exit_record_t,
-	audit_cookie) == 64);
 static_assert(sizeof(zero_experimental_wait_process_wait_descriptor_t)
 	== ZERO_EXPERIMENTAL_WAIT_PROCESS_WAIT_DESCRIPTOR_SIZE);
 static_assert(alignof(zero_experimental_wait_process_wait_descriptor_t) == 8);

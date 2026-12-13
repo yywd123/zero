@@ -61,15 +61,15 @@ static bool resource_faults(void) {
 	uint64_t baseline = usage(&root->account, QUOTA_CHILD_DOMAINS);
 	fail_domain_allocation = true;
 	quota_domain_t *child = NULL;
-	TEST_CHECK(quota_domain_create_child(root, quotas, 0, &child) == -ENOMEM);
+	TEST_CHECK(quota_domain_create_child(root, quotas, &child) == -ENOMEM);
 	TEST_CHECK(child == NULL && usage(&root->account, QUOTA_CHILD_DOMAINS)
 		== baseline);
 	root->account.quotas[QUOTA_CHILD_DOMAINS] = 1;
 	quotas[QUOTA_CHILD_DOMAINS] = 1;
-	TEST_CHECK(quota_domain_create_child(root, quotas, 0, &child) == 0);
+	TEST_CHECK(quota_domain_create_child(root, quotas, &child) == 0);
 	baseline = usage(&root->account, QUOTA_CHILD_DOMAINS);
 	quota_domain_t *rejected = NULL;
-	TEST_CHECK(quota_domain_create_child(root, quotas, 0, &rejected)
+	TEST_CHECK(quota_domain_create_child(root, quotas, &rejected)
 		== -EDQUOT);
 	TEST_CHECK(rejected == NULL && usage(&root->account, QUOTA_CHILD_DOMAINS)
 		== baseline);

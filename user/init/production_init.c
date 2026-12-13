@@ -25,9 +25,6 @@
 #define ACTOR_DESCRIPTOR_BUILD 0x0000000000880000ULL
 #define ACTOR_DESCRIPTOR_SCRATCH_BASE 0x0000000000890000ULL
 
-#define BOOTSTRAP_AUDIT_COOKIE 0x5048494e49543031ULL
-#define PROVIDER_AUDIT_COOKIE 0x50524f5649444552ULL
-#define CLIENT_AUDIT_COOKIE 0x434c49454e543031ULL
 #define PROVIDER_SERVICE_COOKIE 0x50524f565f5631ULL
 #define COM2_SERVICE_COOKIE 0x434f4d325f5631ULL
 #define PRODUCTION_SUPERVISOR_SLOT_PING 0U
@@ -324,9 +321,6 @@ static int child_spawn(production_state_t *state, production_child_t *child,
 		.image_bytes = state->child_wire,
 		.image_size = state->child_wire_size,
 		.image = &state->child_image,
-		.audit_cookie = role == ZERO_EXPERIMENTAL_REGISTRY_CHILD_ROLE_PROVIDER
-			|| role == ZERO_EXPERIMENTAL_REGISTRY_CHILD_ROLE_PROVIDER_RESTART
-			? PROVIDER_AUDIT_COOKIE : CLIENT_AUDIT_COOKIE,
 		.stack_address = CHILD_STACK_BASE,
 		.stack_size = ZERO_PAGE_SIZE,
 		.stack_pointer = CHILD_STACK_BASE + ZERO_PAGE_SIZE - 16,
@@ -535,7 +529,7 @@ static void close_handle(uint64_t *handle, uint64_t failure) {
 
 static zero_experimental_wait_process_exit_record_t child_wait(
 		production_state_t *state,
-		production_child_t *child, uint64_t audit_cookie, uint64_t failure) {
+		production_child_t *child, uint64_t failure) {
 	(void)state;
 	zero_experimental_wait_process_wait_descriptor_t wait = {
 		.size = sizeof(wait),
@@ -557,7 +551,6 @@ static zero_experimental_wait_process_exit_record_t child_wait(
 	if(wait.exit_record.status != 0) fail(failure);
 	if(wait.exit_record.process_identity != child->spawn.process_identity)
 		fail(0xc9);
-	if(wait.exit_record.audit_cookie != audit_cookie) fail(0xca);
 	return wait.exit_record;
 }
 
@@ -658,8 +651,8 @@ static bool supervisor_has_active_spawn(const production_state_t *state) {
 }
 
 static void production_child_finish(production_state_t *state,
-		production_child_t *child, uint64_t audit_cookie, uint64_t failure) {
-	(void)child_wait(state, child, audit_cookie, failure);
+		production_child_t *child, uint64_t failure) {
+	(void)child_wait(state, child, failure);
 	if(zero_experimental_registry_actor_unenroll(&state->actor,
 			child->enrollment_identity) != REGISTRY_OK) fail(failure + 1);
 	actor_cleanup_drain(state, failure + 2);
@@ -704,8 +697,7 @@ static supervisor_runtime_token_t supervisor_wait_restart_provider(
 	if(!slot->exit_recorded
 			|| slot->exit_record.reason != SUPERVISOR_EXIT_REASON_TERMINATED
 			|| slot->exit_record.status != 0
-			|| slot->exit_record.process_identity != slot->process_identity
-			|| slot->exit_record.audit_cookie != PROVIDER_AUDIT_COOKIE)
+			|| slot->exit_record.process_identity != slot->process_identity)
 		fail(0x72);
 	if(supervisor_runtime_stop(&state->supervisor, token)
 			!= SUPERVISOR_RUNTIME_OK) fail(0x73);
@@ -799,7 +791,7 @@ __attribute__((noreturn)) void init_main(
 		const void *block, size_t size) {
 	zero_experimental_construction_bootstrap_facts_t facts;
 	if(zero_experimental_construction_bootstrap_open(block, size, &facts)
-			!= 0 || facts.audit_cookie != BOOTSTRAP_AUDIT_COOKIE
+			!= 0
 			|| facts.page_size != ZERO_PAGE_SIZE
 			|| facts.user_vaddr_min != ZERO_USER_VADDR_MIN
 			|| facts.user_vaddr_max != ZERO_USER_VADDR_MAX)
@@ -885,12 +877,12 @@ __attribute__((noreturn)) void init_main(
 	wait_for_request(&state->new_client);
 	if(zero_experimental_registry_actor_process_one(&state->actor,
 			state->new_client.enrollment_identity) != 0) fail(9);
-	production_child_finish(state, &state->new_client, CLIENT_AUDIT_COOKIE, 0x60);
+	production_child_finish(state, &state->new_client, 0x60);
 	supervisor_runtime_token_t restart_token =
 		supervisor_wait_restart_provider(state);
 	supervisor_provider_dead_only(state);
 	child_terminate(&state->client, 0x67);
-	production_child_finish(state, &state->client, CLIENT_AUDIT_COOKIE, 0x68);
+	production_child_finish(state, &state->client, 0x68);
 	supervisor_finish_restart_provider(state, restart_token);
 	if(supervisor_runtime_start(&state->supervisor,
 			PRODUCTION_SUPERVISOR_SLOT_PING,

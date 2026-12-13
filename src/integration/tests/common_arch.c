@@ -95,11 +95,10 @@ static thread_t *create_test_process_internal(const void *image,
 	quotas[QUOTA_THREADS] = 64;
 	quotas[QUOTA_CAP_ENTRIES] = CAP_TABLE_DEFAULT_QUOTA;
 	if(quota_domain_create_root(&root_domain) != 0
-			|| quota_domain_create_child(root_domain, quotas,
-				0x54455354, &test_domain) != 0)
+			|| quota_domain_create_child(root_domain, quotas, &test_domain) != 0)
 		panic("test: failed to create resource domain");
 	process_t *process;
-	if(process_create_in_domain(test_domain, 0, &process) != 0)
+	if(process_create_in_domain(test_domain, &process) != 0)
 		panic("test: failed to create process");
 	needs_domain = needs_domain || image == &__ring3_registry_broker;
 	if(needs_domain) {
@@ -366,13 +365,13 @@ process_t *integration_test_platform_start_supervised_smoke(const void *payload,
 		= child_quotas[QUOTA_CAP_ENTRIES] + CAP_TABLE_DEFAULT_QUOTA;
 	if(quota_domain_create_root(&root_domain) != 0
 			|| quota_domain_create_child(root_domain, supervisor_quotas,
-				0x5355504552564953ULL, &supervisor_domain) != 0
+				&supervisor_domain) != 0
 			|| quota_domain_create_child(supervisor_domain, child_quotas,
-				0x534d4f4b45444f4dULL, &child_domain) != 0)
+				&child_domain) != 0)
 		panic("test: failed to create supervised smoke domains");
 
 	process_t *process;
-	if(process_create_in_domain(supervisor_domain, 0, &process) != 0)
+	if(process_create_in_domain(supervisor_domain, &process) != 0)
 		panic("test: failed to create smoke supervisor process");
 	process->integration_smoke_child_factory_authorized = true;
 	cap_handle_t domain_handle;

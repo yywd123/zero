@@ -52,16 +52,5 @@ bool smoke_supervisor_plan_test(void) {
 		&& integration_smoke_supervisor_close_complete(-SYSCALL_EKEYREVOKED)
 		&& !integration_smoke_supervisor_close_complete(-SYSCALL_EIO));
 
-	process_t creator = {0};
-	process_t child = {0};
-	TEST_CHECK(!process_integration_smoke_child_debug_authorized(&creator,
-		INTEGRATION_SMOKE_CHILD_AUDIT_COOKIE));
-	creator.integration_smoke_child_factory_authorized = true;
-	TEST_CHECK(process_integration_smoke_child_debug_authorized(&creator,
-		INTEGRATION_SMOKE_CHILD_AUDIT_COOKIE));
-	TEST_CHECK(!process_integration_smoke_child_debug_authorized(&creator,
-		INTEGRATION_SMOKE_CHILD_AUDIT_COOKIE + 1));
-	TEST_CHECK(!process_integration_smoke_child_debug_authorized(&child,
-		INTEGRATION_SMOKE_CHILD_AUDIT_COOKIE));
 	return true;
 }

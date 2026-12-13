@@ -582,12 +582,12 @@ class ProductionRunnerTests(unittest.TestCase):
             self.assertEqual(struct.unpack_from("<Q", good.read_bytes(), 32)[0],
                              struct.unpack_from("<Q", bad.read_bytes(), 32)[0])
 
-    def test_process_inspect_cookie_fixtures_only_change_external_member(self) -> None:
+    def test_process_inspect_identity_fixtures_only_change_external_member(self) -> None:
         import struct
         with tempfile.TemporaryDirectory() as directory:
             root = Path(directory)
             good = production_runner.prepare_root_bundle_fixture("process-inspect", root / "unused", root / "good")
-            bad = production_runner.prepare_root_bundle_fixture("process-inspect-cookie-bad", root / "unused", root / "bad")
+            bad = production_runner.prepare_root_bundle_fixture("process-inspect-identity-bad", root / "unused", root / "bad")
             assert good is not None and bad is not None
             self.assertNotEqual(good.read_bytes(), bad.read_bytes())
             self.assertEqual(struct.unpack_from("<Q", good.read_bytes(), 32)[0],

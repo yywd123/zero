@@ -243,10 +243,7 @@ bool syscall_abi_test(void) {
 		process_identity) == 24);
 	TEST_CHECK(offsetof(
 		zero_experimental_construction_process_inspect_descriptor_t,
-		audit_cookie) == 32);
-	TEST_CHECK(offsetof(
-		zero_experimental_construction_process_inspect_descriptor_t,
-		reserved2) == 40);
+		reserved2) == 32);
 
 	TEST_CHECK(sizeof(zero_experimental_memory_slice_create_descriptor_t) == 56);
 	TEST_CHECK(offsetof(zero_experimental_memory_slice_create_descriptor_t,
@@ -332,8 +329,6 @@ bool syscall_abi_test(void) {
 		timestamp_ns) == 40);
 	TEST_CHECK(offsetof(zero_experimental_wait_process_exit_record_t,
 		fault_address) == 48);
-	TEST_CHECK(offsetof(zero_experimental_wait_process_exit_record_t,
-		audit_cookie) == 64);
 	TEST_CHECK(sizeof(zero_experimental_wait_process_wait_descriptor_t) == 112);
 	TEST_CHECK(alignof(zero_experimental_wait_process_wait_descriptor_t) == 8);
 	TEST_CHECK(offsetof(zero_experimental_wait_process_wait_descriptor_t,

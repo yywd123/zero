@@ -18,7 +18,6 @@ static boot_attachment_base_t sample_base(void) {
 		.page_size = 4096,
 		.user_vaddr_min = 0x1000,
 		.user_vaddr_max = 0x7ffffffff000,
-		.audit_cookie = 0x55,
 		.bundle_address = 0x400000,
 		.bundle_bytes = 0x1000,
 	};
@@ -41,7 +40,7 @@ bool bootstrap_attachment_test(void) {
 	boot_attachment_base_t base = sample_base();
 	TEST_CHECK(boot_attachment_build(&base, NULL, NULL, buffer, sizeof(buffer),
 		&size) == 0);
-	TEST_CHECK(size == 152);
+	TEST_CHECK(size == 144);
 	TEST_CHECK(zero_experimental_construction_bootstrap_validate(buffer, size)
 		== 0);
 	zero_experimental_construction_bootstrap_facts_t facts = {0};
@@ -50,8 +49,7 @@ bool bootstrap_attachment_test(void) {
 	TEST_CHECK(facts.process_self == base.process_self
 		&& facts.thread_self == base.thread_self
 		&& facts.root_quota_domain == base.root_quota_domain
-		&& facts.bundle_address == base.bundle_address
-		&& facts.audit_cookie == base.audit_cookie);
+		&& facts.bundle_address == base.bundle_address);
 
 	/* BASE + FWMW：window handle、region_count、RSDP physical 原样交付。 */
 	boot_attachment_fwmem_t fwmem_in = {

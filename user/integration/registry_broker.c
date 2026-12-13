@@ -103,7 +103,7 @@ static void wait_process(uint64_t process, int64_t expected_status) {
 }
 
 static spawn_result_t spawn_child(const zero_experimental_native_image_t *image,
-		const void *wire, size_t wire_size, uint64_t audit_cookie,
+		const void *wire, size_t wire_size,
 		uint64_t role, bool accept_post_start_error) {
 	child_bootstrap_t bootstrap = { .role = role };
 	spawn_cap_install_t control_install = {
@@ -145,7 +145,6 @@ static spawn_result_t spawn_child(const zero_experimental_native_image_t *image,
 		.image_bytes = wire,
 		.image_size = wire_size,
 		.image = image,
-		.audit_cookie = audit_cookie,
 		.stack_address = CHILD_STACK_BASE,
 		.stack_size = ZERO_PAGE_SIZE,
 		.stack_pointer = CHILD_STACK_BASE + ZERO_PAGE_SIZE - 16,
@@ -229,7 +228,7 @@ static void verify_spawn_rollback(const zero_experimental_native_image_t *image,
 			.package_digest = { 0x71, 0x72, 0x73, 0x74 },
 		},
 		.image_bytes = wire, .image_size = wire_size, .image = image,
-		.audit_cookie = 0x3001, .stack_address = CHILD_STACK_BASE,
+		.stack_address = CHILD_STACK_BASE,
 		.stack_size = ZERO_PAGE_SIZE,
 		.stack_pointer = CHILD_STACK_BASE + ZERO_PAGE_SIZE - 16,
 		.bootstrap_address = CHILD_BOOTSTRAP_VADDR,
@@ -382,9 +381,9 @@ static int supervisor_spawn(void *opaque,
 		const supervisor_runtime_spawn_request_t *request,
 		supervisor_runtime_spawn_result_t *out_result) {
 	phase4_context_t *context = opaque;
-	uint64_t audit = context->spawn_count++ == 0 ? 0x1001 : 0x1002;
+	context->spawn_count++;
 	*context->provider_spawn = spawn_child(context->image, context->image_wire,
-		context->image_size, audit, BROKER_CHILD_ROLE_PROVIDER, true);
+		context->image_size, BROKER_CHILD_ROLE_PROVIDER, true);
 	out_result->process_handle = context->provider_spawn->process_handle;
 	out_result->process_identity = context->provider_spawn->process_identity;
 	out_result->contract_identity = request->contract_identity;
@@ -557,7 +556,7 @@ __attribute__((noreturn)) void registry_broker_main(void) {
 	};
 
 	spawn_result_t client = spawn_child(&image, wire,
-		data_offset + child_size, 0x2001, BROKER_CHILD_ROLE_CLIENT, false);
+		data_offset + child_size, BROKER_CHILD_ROLE_CLIENT, false);
 	registry_key_t key = registry_key();
 	uint8_t connect_descriptor[sizeof(zero_experimental_registry_wire_v1_connect_descriptor_t)] = {0};
 	size_t connect_size = 0;

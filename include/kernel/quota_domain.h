@@ -29,13 +29,12 @@ typedef struct quota_domain {
 	quota_account_t account;
 	ranked_spinlock_t lock;
 	uint64_t identity;
-	uint64_t audit_cookie;
 	bool child_charge_held;
 } quota_domain_t;
 
 int quota_domain_create_root(quota_domain_t **out_domain);
 int quota_domain_create_child(quota_domain_t *parent,
-	const uint64_t quotas[QUOTA_CATEGORY_COUNT], uint64_t audit_cookie,
+	const uint64_t quotas[QUOTA_CATEGORY_COUNT],
 	quota_domain_t **out_domain);
 int quota_domain_lookup(struct process *caller, cap_handle_t handle,
 	uint64_t rights, quota_domain_t **out_domain);

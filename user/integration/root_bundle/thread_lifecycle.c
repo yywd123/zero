@@ -84,7 +84,6 @@ static void cross_process_thread_control(unsigned long domain) {
             | ZERO_EXPERIMENTAL_CONSTRUCTION_PROCESS_RIGHT_MAP_MEMORY
             | ZERO_EXPERIMENTAL_CONSTRUCTION_PROCESS_RIGHT_WAIT
             | ZERO_EXPERIMENTAL_CONSTRUCTION_PROCESS_RIGHT_TERMINATE | CAP_RIGHT_CLOSE,
-        .audit_cookie = UINT64_C(0x5448524541444354),
         .abi_identity = ZERO_EXPERIMENTAL_CONSTRUCTION_ABI_IDENTITY_ZERO_NATIVE,
     };
     child_process = invoke(ZERO_EXPERIMENTAL_CONSTRUCTION_SYSCALL_PROCESS_CREATE, (unsigned long)&create, 0);
@@ -151,8 +150,7 @@ static void cross_process_thread_control(unsigned long domain) {
         || wait.exit_record.record_version != ZERO_EXPERIMENTAL_WAIT_PROCESS_EXIT_RECORD_VERSION
         || wait.exit_record.reason != ZERO_EXPERIMENTAL_WAIT_PROCESS_EXIT_REASON_LAST_THREAD
         || !(wait.exit_record.flags & ZERO_EXPERIMENTAL_WAIT_PROCESS_EXIT_FLAG_LAST_THREAD)
-        || !wait.exit_record.process_identity || !wait.exit_record.winning_thread_identity
-        || wait.exit_record.audit_cookie != create.audit_cookie) child_fail(285);
+        || !wait.exit_record.process_identity || !wait.exit_record.winning_thread_identity) child_fail(285);
     /* WAIT只消费公开退出事实，不是join或最终回收；close也不提升这个保证。 */
     if (invoke(SYSCALL_CAP_CLOSE, thread, 0) != 0 || invoke(SYSCALL_MEMORY_UNMAP, code, 0) != 0
         || invoke(SYSCALL_CAP_CLOSE, code, 0) != 0 || invoke(SYSCALL_CAP_CLOSE, stack, 0) != 0

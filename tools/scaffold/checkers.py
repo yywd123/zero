@@ -1970,7 +1970,37 @@ def _test_manifest_source(context: CheckContext) -> CheckResult:
                        None if not errors else "; ".join(errors))
 
 
+# user/ 目录的角色登记：新目录必须在这里出现，否则 check-userspace-scope 红。
+# 判据与理由见 doc/roadmap/root-role-tree.md 的 R-ROOT-6 / C-ROOT-5。
+USERSPACE_SCOPE = {
+    # ABI 证人：证明某条内核契约在 ring 3 可用；runtime 是 syscall 的可执行形状。
+    "init": "abi-witness",
+    "root_template": "abi-witness",
+    "runtime": "abi-witness",
+    "integration": "functional-test",
+    # 策略层实例：只修 bug，新需求进 ones（同一职责两份实现即视为 bug）。
+    "service": "frozen-policy",
+}
+
+
+def _userspace_scope(context: CheckContext) -> CheckResult:
+    directory = context.root / "user"
+    if not directory.is_dir():
+        errors = ["user/ is missing"]
+        return CheckResult("check-userspace-scope", "FAIL", {"errors": errors},
+                           "; ".join(errors))
+    present = {entry.name for entry in directory.iterdir() if entry.is_dir()}
+    errors = [f"user/{name} is not registered in USERSPACE_SCOPE"
+              for name in sorted(present - USERSPACE_SCOPE.keys())]
+    errors += [f"USERSPACE_SCOPE registers missing user/{name}"
+               for name in sorted(USERSPACE_SCOPE.keys() - present)]
+    return CheckResult("check-userspace-scope", "FAIL" if errors else "PASS",
+                       {"directories": sorted(present), "roles": dict(USERSPACE_SCOPE)},
+                       None if not errors else "; ".join(errors))
+
+
 REGISTRY: dict[str, Checker] = {
+    "check-userspace-scope": _userspace_scope,
     "check-diff": _diff,
     "check-shell-syntax": _shell_syntax,
     "check-scaffold": _scaffold,

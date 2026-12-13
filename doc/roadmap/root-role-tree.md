@@ -84,6 +84,19 @@ manager 等越来越多的业务逻辑。正确做法是：
           选择逻辑重新塞回 Kernel。
     未覆盖：迁移完成后的 gate identity。
 
+### R-ROOT-6 zero 仓内 userspace 只保留 ABI 证人与功能性测试
+
+    父：G-USER-1 / G-BOOT-1
+    状态：PROPOSED
+    验收：`user/` 下每个目录都能回答“它证明哪条内核契约”；答不出的进 `user/integration/` 或迁往 ones。
+          每个目录必须在 `tools/scaffold/checkers.py` 的 `USERSPACE_SCOPE` 登记角色，未登记时
+          `check repository` 直接红（`check-userspace-scope`）。
+    反例：为“跑起来好看”“先方便”在 `user/` 新增产品化组件；同一职责在 zero 与 ones 各有一份实现
+          并长期并存（例如 subprocess 装载：zero 的 `user/service/core/spawn.c` 与 ones 的
+          `elf_loader.c` + allocator）。
+    证据：`check-userspace-scope`（含两条反例单测：未登记目录、登记了不存在的目录）。
+    未覆盖：逐个文件的“证明哪条契约”仍需人读，checker 只保证目录级登记不漂移。
+
 ## 约束
 
 - `C-ROOT-1` 不把 `production_init.c` 的成员、路径、名称或 supervisor 策略写进
@@ -92,6 +105,11 @@ manager 等越来越多的业务逻辑。正确做法是：
   选择或 semantic result。
 - `C-ROOT-3` 不新增 test-only Kernel 启动入口、`test_mode` 或 embedded fallback。
 - `C-ROOT-4` Root 退出是 terminal，不是“系统还要继续运行”的故障；不自动重启。
+- `C-ROOT-5` `user/` 按三档收口：**ABI 证人**（`init`、`root_template`、`runtime`）、
+  **功能性测试**（`integration`）、**冻结的策略实例**（`service` 只修 bug，新需求进 ones）。
+  判据三条：① 每个文件能指出它证明的内核契约；② 同一职责只允许一个 owner，zero 与 ones
+  各一份即视为 bug，登记后要么迁走要么删；③ 新增目录必须先登记角色，否则 `check repository` 红。
+  文档只解释理由，可执行判据在 `tools/scaffold/checkers.py:USERSPACE_SCOPE`。
 
 ## 假设与失效条件
 
@@ -129,7 +147,7 @@ manager 等越来越多的业务逻辑。正确做法是：
 
 ```text
 G-BOOT-1 -> R-ROOT-1..4
-G-USER-1 -> R-ROOT-2 / R-ROOT-5
+G-USER-1 -> R-ROOT-2 / R-ROOT-5 / R-ROOT-6
 G-OBS-1  -> R-ROOT-4
 G-DEV-1  -> device acceptance (消费，不是 root 需求)
 

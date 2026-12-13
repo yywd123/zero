@@ -23,8 +23,8 @@ bool quota_domain_test(void) {
 	fill_quotas(quotas, 8);
 	quota_domain_t *left = NULL;
 	quota_domain_t *right = NULL;
-	TEST_CHECK(quota_domain_create_child(root, quotas, 1, &left) == 0);
-	TEST_CHECK(quota_domain_create_child(root, quotas, 2, &right) == 0);
+	TEST_CHECK(quota_domain_create_child(root, quotas, &left) == 0);
+	TEST_CHECK(quota_domain_create_child(root, quotas, &right) == 0);
 	TEST_CHECK(left->identity != right->identity && left->account.depth == 1);
 
 	/* Lower the common ancestor to exercise sibling contention. */
@@ -42,7 +42,7 @@ bool quota_domain_test(void) {
 	uint64_t excessive[QUOTA_CATEGORY_COUNT];
 	fill_quotas(excessive, 9);
 	quota_domain_t *rejected = NULL;
-	TEST_CHECK(quota_domain_create_child(left, excessive, 0, &rejected)
+	TEST_CHECK(quota_domain_create_child(left, excessive, &rejected)
 		== -EPERM);
 	TEST_CHECK(rejected == NULL);
 	TEST_CHECK(quota_account_read(&left->account, QUOTA_CHILD_DOMAINS,

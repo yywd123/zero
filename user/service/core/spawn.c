@@ -234,7 +234,7 @@ spawn_status_t spawn_transaction_step(spawn_transaction_t *transaction,
 
 	switch(transaction->state) {
 	case SPAWN_TRANSACTION_PROCESS_CREATE:
-		error = ops->process_create(context, request->audit_cookie, &handle);
+		error = ops->process_create(context, &handle);
 		if(error != 0) {
 			transaction->result.failure_stage = SPAWN_STAGE_PROCESS;
 			transaction->result.operation_error = error;
