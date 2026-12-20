@@ -7,6 +7,7 @@
 #include <kernel/diagnostic_record.h>
 #include <kernel/fatal_capture.h>
 #include <kernel/formatted_message_record.h>
+#include <kernel/io.h>
 #include <kernel/log.h>
 #include <kernel/meta.h>
 #include <kernel/paging.h>
@@ -327,6 +328,45 @@ static void root_main_dump_emit(const root_terminal_facts_t *facts,
 	x86_terminal_dump_end();
 }
 
+typedef struct terminal_idtr {
+	uint16_t limit;
+	uint64_t base;
+} __attribute__((packed)) terminal_idtr_t;
+
+[[noreturn]] static void terminal_platform_reboot(void) {
+	/* 先走 8042 reset，再走 chipset reset control，最后用 triple fault 兜底。 */
+	for(uint32_t spin = 0; spin < 100000; spin++) {
+		if((io_read8(0x64) & 0x02) == 0) break;
+		asm volatile("pause");
+	}
+	io_write8(0x64, 0xfe);
+	io_write8(0xcf9, 0x02);
+	io_write8(0xcf9, 0x06);
+	terminal_idtr_t idtr = { .limit = 0, .base = 0 };
+	asm volatile("cli\n	lidt %0\n	int3" : : "m"(idtr) : "memory");
+	for(;;) asm volatile("hlt");
+}
+
+x86_terminal_serial_event_t x86_terminal_serial_wait_event(void) {
+	uint8_t byte = 0;
+	while(!emergency_serial_try_read(&byte))
+		asm volatile("pause");
+	if(byte != 0x1b)
+		return X86_TERMINAL_SERIAL_EVENT_REDUMP;
+	while(!emergency_serial_try_read(&byte))
+		asm volatile("pause");
+	if(byte == 'r' || byte == 'R')
+		return X86_TERMINAL_SERIAL_EVENT_REBOOT;
+	return X86_TERMINAL_SERIAL_EVENT_REDUMP;
+}
+
+[[noreturn]] void x86_terminal_wait_reboot(void) {
+	for(;;) {
+		if(x86_terminal_serial_wait_event() == X86_TERMINAL_SERIAL_EVENT_REBOOT)
+			terminal_platform_reboot();
+	}
+}
+
 [[noreturn]] void x86_terminal_root_main_exit(const root_terminal_facts_t *facts) {
 	asm volatile("cli" : : : "memory");
 	apic_fatal_stop_result_t stop = apic_fatal_stop_others();
@@ -334,10 +374,10 @@ static void root_main_dump_emit(const root_terminal_facts_t *facts,
 		for(uint32_t report_delivery = 1;; report_delivery++) {
 			root_main_dump_emit(facts, &stop, report_delivery);
 			if(emergency_serial_status() != EMERGENCY_SERIAL_READY) break;
-			uint8_t pending = 0;
-			while(!emergency_serial_try_read(&pending))
-				asm volatile("pause");
+			if(x86_terminal_serial_wait_event() == X86_TERMINAL_SERIAL_EVENT_REBOOT)
+				terminal_platform_reboot();
 		}
+		x86_terminal_wait_reboot();
 	}
 	for(;;) asm volatile("hlt");
 }

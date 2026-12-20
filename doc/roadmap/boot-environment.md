@@ -253,7 +253,10 @@ R5 的内核侧工作只有两件：去掉 `src/arch/x86_64/bin/container.S` 的
   Kernel在这件事里的角色只有**资源授权**（谁拿到了那段资源），没有"关机"这个syscall。
 - 两件事必须分开：**Kernel终结**（main实际退出，平台使命结束，有界attempt stop后本地halt）与**关机**（用户态要断电，写ACPI寄存器）。
   前者是Kernel的事，后者是服务的事。Kernel终结不替关机负责：CPU停了不等于断电，在飞的DMA仍会继续写内存，
-  所以只承诺claimant不再返回或提交普通状态；远端停止由独立stop事实限定，不承诺"内存不再变化"。
+  所以只承诺claimant不再返回或提交普通状态；远端停止由独立stop事实限定，不承诺“内存不再变化”。
+- 终态例外（2026-12-20维护者确认）：Kernel terminal owner接管COM1后，操作者可通过串口`ESC r`
+  （`0x1b`后跟`r`或`R`）触发机器重启（8042/`0xcf9`/triple-fault兜底）。该命令只存在于不可返回的
+  terminal路径，不进入正常syscall/ABI或资源授权路径，也不提供关机/断电。
 
 ### 仍未裁定
 

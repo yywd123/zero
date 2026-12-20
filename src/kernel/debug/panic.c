@@ -65,7 +65,7 @@
 	x86_terminal_dump_stack(frame_pointer, stack_pointer, cpu != NULL);
 	x86_terminal_dump_ring();
 	x86_terminal_dump_end();
-
+	/* panic 后的终态由 terminal owner 接管并保持可观测。 */
 	INTEGRATION_HOOK_PANIC_EXIT(emergency_serial_status());
-	panic_halt();
+	x86_terminal_wait_reboot();
 }

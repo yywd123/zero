@@ -27,4 +27,10 @@ const char *x86_terminal_stop_status(bool coverage_known,
 void x86_terminal_dump_capture(void);
 void x86_terminal_dump_ring(void);
 void x86_terminal_dump_end(void);
+typedef enum x86_terminal_serial_event {
+	X86_TERMINAL_SERIAL_EVENT_REDUMP,
+	X86_TERMINAL_SERIAL_EVENT_REBOOT,
+} x86_terminal_serial_event_t;
+x86_terminal_serial_event_t x86_terminal_serial_wait_event(void);
+[[noreturn]] void x86_terminal_wait_reboot(void);
 [[noreturn]] void x86_terminal_root_main_exit(const root_terminal_facts_t *facts);

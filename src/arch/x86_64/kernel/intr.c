@@ -127,7 +127,7 @@ void arch_fatal_ist_entry(uint64_t vector, uint64_t error_code,
 		x86_terminal_dump_stack(0, rsp, false);
 		x86_terminal_dump_ring();
 		x86_terminal_dump_end();
-		fatal_halt();
+		x86_terminal_wait_reboot();
 	}
 	apic_fatal_stop_result_t stop = fatal_begin();
 	char record[160];
@@ -159,7 +159,7 @@ void arch_fatal_ist_entry(uint64_t vector, uint64_t error_code,
 	x86_terminal_dump_ring();
 	x86_terminal_dump_end();
 	INTEGRATION_HOOK_PANIC_EXIT(emergency_serial_status());
-	fatal_halt();
+	x86_terminal_wait_reboot();
 }
 
 [[noreturn]] static void fatal_kernel_exception(
@@ -239,7 +239,7 @@ void arch_fatal_ist_entry(uint64_t vector, uint64_t error_code,
 	x86_terminal_dump_ring();
 	x86_terminal_dump_end();
 	INTEGRATION_HOOK_PANIC_EXIT(emergency_serial_status());
-	fatal_halt();
+	x86_terminal_wait_reboot();
 }
 
 /* Only recover faults against the user-side range published by user-copy. */
