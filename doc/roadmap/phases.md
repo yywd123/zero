@@ -118,8 +118,8 @@ Experimental Device历史实现和当前偏差见ABI checkpoint及`doc/status/cu
 4. 冻结AHCI claim、Bus Master最后开启、quiesce/reset、revoke及单扇区只读Block Service。
 5. 只有第二个真实异构consumer证明需求后，才泛化多BAR/IRQ、MSI/MSI-X、WC、optional resource或复杂safe group。
 
-停止条件：无法唯一证明requester、group、IOMMU ownership、fault delivery、quiesce或commit后hardware postcondition时fail closed；不提供
-`TRUSTED_UNISOLATED` fallback。
+停止条件：无法唯一证明requester、group、IOMMU ownership、fault delivery、quiesce或commit后hardware postcondition时fail closed；
+不提供把 `TRUSTED_UNISOLATED` 冒充隔离或绕过受信 driver 边界的 fallback（KARCH-015）。
 
 ## Phase 8：Storage、VFS与Native Runtime
 

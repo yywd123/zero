@@ -212,6 +212,14 @@
   判据：`check repository` 19/19、`host-unittest` 4/4、`qemu-integration` PASS、五个 production smoke
   全 PASS；`pytest tools/scaffold/tests` 584 passed（同时修掉两个把 helper 命名成 `test_dump` 导致的
   collection error）。
+- `DEV-015`：integration 启动统一走 Root Bundle（**已定方向，待做，2026-12-20**）。目标：消除
+  `QEMU_INTEGRATION_TEST` 的固定路径交付（`TEST.MF`/`RING3.BIN`，`environment.c`/`main.c`/`production_init.c`
+  的 integration 分叉），integration lane 也经 LoadFile2 交付同一 Root Bundle envelope；test dispatcher/fixtures
+  作为 integration-mode userspace 成员经同一首验证器/verified launch 路径启动（Kernel 不解析 test role、无
+  test-only launch 入口），退役 kernel 侧 `integration_test_run`/runner 与固定路径捕获；QEMU 侧只换 bundle/initrd
+  与结果 oracle，KARCH-010 的 result/diagnostic/transport 分离不变。前置：先完成 production 未隔离启动（EXTERNAL_ROOT
+  从 VTD_DENY_ALL_ACTIVATION 解耦 + TRUSTED_UNISOLATED 路径）并取得真机结果。边界：不能只把固定路径文件塞进 bundle
+  而保留 kernel test runner；迁移时同步 `integration_runner.py`、QEMU profiles、dump/completion 协议与相关 gate。
 - `DSN-002` 可控执行环境、`DSN-003` 慢/坏设备 IO 边界：暂停，细节见 archive。
 - ones `ONS-007-A1`：真实 ACPI 输入已由 `FWMW` window 交付；userspace table directory、
   private copy 和动态表身份仍未完成；
@@ -301,4 +309,5 @@
 | RT-003 | 暂停 | archive |
 | R1..R5 | 历史 | archive |
 | DEV-001..008 | 候选 | 各自 owner 或 archive |
+| DEV-015 | 已定方向，待做 | `doc/status/current_todo.md`（本条） |
 | P7（退休协议） | 协议已裁决，未实现 | `doc/roadmap/device-authority.md` |

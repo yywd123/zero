@@ -112,7 +112,7 @@ void show_mem_usage(const char *msg) {
 		panic("kernel: integration manifest is unavailable or invalid");
 #endif
 	/* BUILDING 只取得 ledger 描述；首次 memory-object commit 留到 CPU/隔离 ready。 */
-#if defined(VTD_DENY_ALL_ACTIVATION) && !defined(QEMU_INTEGRATION_TEST)
+#if defined(EXTERNAL_ROOT) && !defined(QEMU_INTEGRATION_TEST)
 	if(root_bundle_capture_boot_source() != 0)
 		panic("kernel: root bundle physical source invalid");
 #endif
@@ -161,15 +161,23 @@ void show_mem_usage(const char *msg) {
 	diagnostic_record_publish(DIAGNOSTIC_EVENT_BOOT_ACPI_READY, 0,
 		DIAGNOSTIC_RECORD_FLAG_TIMESTAMP_UNAVAILABLE,
 		per_cpu->apic_id, 0, 0, 0);
-#if defined(VTD_DENY_ALL_ACTIVATION) && !defined(ZERO_HOST_TEST)
+#if defined(EXTERNAL_ROOT) && !defined(ZERO_HOST_TEST)
+#if defined(VTD_DENY_ALL_ACTIVATION)
 	const vtd_activation_plan_t *vtd_plan = vtd_runtime_activation_plan();
 	const dmar_register_windows_t *vtd_windows = dmar_runtime_register_windows();
 	int vtd_activation_ret = (!vtd_plan || !vtd_windows) ? -EINVAL
 		: vtd_runtime_activate_deny_all(vtd_plan, NULL, vtd_windows);
-	if(vtd_activation_ret != 0)
-		panic("kernel: VT-d deny-all activation failed error=%d", vtd_activation_ret);
+	if(vtd_activation_ret != 0) {
+		vtd_runtime_state_t state = vtd_runtime_state();
+		printk("vtd: activation failed error=%d plan=%d windows=%d plan_state=%d dmar_state=%d isolation=off mode=TRUSTED_UNISOLATED\n",
+			vtd_activation_ret, vtd_plan != NULL, vtd_windows != NULL,
+			(int)vtd_runtime_plan_state(), (int)dmar_runtime_state());
+		if(state == VTD_RUNTIME_FATAL_STOP)
+			panic("kernel: VT-d deny-all activation fatal error=%d", vtd_activation_ret);
+	}
+#endif
 #ifndef QEMU_INTEGRATION_TEST
-	int root_bundle_ret = root_bundle_import_isolated_source();
+	int root_bundle_ret = root_bundle_import_source();
 	if(root_bundle_ret != 0)
 		panic("kernel: root bundle import failed error=%d", root_bundle_ret);
 #endif

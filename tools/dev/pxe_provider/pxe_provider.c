@@ -136,29 +136,34 @@ efi_status_t EFIAPI efi_main(efi_handle_t image_handle,
 	void *kernel_bytes = NULL;
 	size_t kernel_length = 0;
 	if(read_file_on(image->device_handle, bundle_path, 4 * 1024 * 1024,
-			&bundle_bytes, &bundle_length) != 0)
-		return __EFI_MAKE_ERR(3);
+			&bundle_bytes, &bundle_length) != 0) {
+		/* 缺 bundle 也继续启动内核：由它自己的 boot env 报告取不到 bundle。 */
+		bundle_bytes = NULL;
+		bundle_length = 0;
+	}
 	if(read_file_on(image->device_handle, kernel_path, 32 * 1024 * 1024,
 			&kernel_bytes, &kernel_length) != 0)
 		return __EFI_MAKE_ERR(4);
 
 	uint8_t path[sizeof(efi_device_path_vendor_t) + sizeof(efi_device_path_header_t)];
-	if(efi_initrd_media_path(path, sizeof(path)) != sizeof(path))
-		return __EFI_MAKE_ERR(5);
 	static efi_load_file2_protocol_t file2;
-	file2.load_file = serve_bundle; /* 运行期赋值，理由见文件头注释 */
 	guid_t path_guid = EFI_DEVICE_PATH_PROTOCOL_GUID;
 	guid_t file2_guid = EFI_LOAD_FILE2_PROTOCOL_GUID;
 	efi_handle_t provider_handle = NULL;
-	probe('5');
-	status = boot_services->install_protocol_interface(
-			&provider_handle, &path_guid, 0 /* EFI_NATIVE_INTERFACE */, path);
-	if(EFI_ERROR(status)) return __EFI_MAKE_ERR(6);
-	probe('6');
-	status = boot_services->install_protocol_interface(&provider_handle, &file2_guid,
-			0, &file2);
-	if(EFI_ERROR(status)) return __EFI_MAKE_ERR(7);
-	probe('7');
+	if(bundle_bytes) {
+		if(efi_initrd_media_path(path, sizeof(path)) != sizeof(path))
+			return __EFI_MAKE_ERR(5);
+		file2.load_file = serve_bundle; /* 运行期赋值，理由见文件头注释 */
+		probe('5');
+		status = boot_services->install_protocol_interface(
+				&provider_handle, &path_guid, 0 /* EFI_NATIVE_INTERFACE */, path);
+		if(EFI_ERROR(status)) return __EFI_MAKE_ERR(6);
+		probe('6');
+		status = boot_services->install_protocol_interface(&provider_handle, &file2_guid,
+				0, &file2);
+		if(EFI_ERROR(status)) return __EFI_MAKE_ERR(7);
+		probe('7');
+	}
 
 	efi_handle_t kernel_handle = NULL;
 	status = boot_services->load_image(0, image_handle, NULL, kernel_bytes,

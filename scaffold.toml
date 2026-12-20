@@ -150,6 +150,31 @@ artifacts = [
   { role = "root-bundle", path = "{bundle_object_dir}/root.bnd" },
 ]
 
+# 未隔离生产启动（KARCH-015 TRUSTED_UNISOLATED）：外部 root bundle 经 LoadFile2 交付，
+# 不尝试 VT-d deny-all 激活。EXTERNAL_ROOT 与 VTD_DENY_ALL_ACTIVATION 解耦。
+[build.production-unisolated]
+personality = "production"
+make_target = "all root-bundle kernel-closure"
+make_vars = { ROOT_IMAGE_PROFILE = "generic", EXTERNAL_ROOT = "1" }
+validation = ["lto", "efi-reproducible"]
+release_validation = ["release-artifacts"]
+artifacts = [
+  { role = "symbols", path = "{object_dir}/libzero.so" },
+  { role = "efi", path = "{object_dir}/zero.efi" },
+  { role = "root-bundle", path = "{bundle_object_dir}/root.bnd" },
+]
+
+[build.production-unisolated-acceptance]
+personality = "production"
+make_target = "all root-bundle kernel-closure"
+make_vars = { ROOT_IMAGE_PROFILE = "generic", ROOT_FIXTURE_EXIT_AFTER_READY = "1", EXTERNAL_ROOT = "1" }
+validation = ["lto", "efi-reproducible"]
+artifacts = [
+  { role = "symbols", path = "{object_dir}/libzero.so" },
+  { role = "efi", path = "{object_dir}/zero.efi" },
+  { role = "root-bundle", path = "{bundle_object_dir}/root.bnd" },
+]
+
 # root 映像槽的模板 occupant：证明"另一个 root 也能启动"这件事可构建、可运行。
 [build.production-root-template]
 personality = "production"
@@ -602,6 +627,53 @@ field = "fields.stop_status"
 match_policy = "equals"
 match_data = "complete"
 
+[debug.production-unisolated-smoke]
+kind = "production-smoke"
+backend = "production-efi-ready"
+build = "production-unisolated-acceptance"
+build_policy = "ensure"
+timeout_seconds = 1800
+environment = { ZERO_PRODUCTION_EXTERNAL_ROOT = "1" }
+
+[debug.production-unisolated-smoke.conditions.terminal_reason]
+source = "terminal.dump"
+parser = "terminal-dump.v1"
+field = "envelope.reason"
+match_policy = "equals"
+match_data = "root-main-thread-exit"
+
+[debug.production-unisolated-smoke.conditions.main_source]
+source = "terminal.dump"
+parser = "terminal-dump.v1"
+section = "zero.dump.root-terminal.experimental"
+field = "fields.main_source"
+match_policy = "equals"
+match_data = "process-exit"
+
+[debug.production-unisolated-smoke.conditions.main_status]
+source = "terminal.dump"
+parser = "terminal-dump.v1"
+section = "zero.dump.root-terminal.experimental"
+field = "fields.main_status"
+match_policy = "equals"
+match_data = "0000000000000000"
+
+[debug.production-unisolated-smoke.conditions.started_cpu_coverage]
+source = "terminal.dump"
+parser = "terminal-dump.v1"
+section = "zero.dump.root-terminal.experimental"
+field = "fields.started_cpu_coverage"
+match_policy = "equals"
+match_data = "proven"
+
+[debug.production-unisolated-smoke.conditions.stop_status]
+source = "terminal.dump"
+parser = "terminal-dump.v1"
+section = "zero.dump.root-terminal.experimental"
+field = "fields.stop_status"
+match_policy = "equals"
+match_data = "complete"
+
 [debug.production-init-fail-smoke]
 kind = "production-smoke"
 backend = "production-efi-ready"
@@ -759,7 +831,7 @@ environment = { ZERO_PRODUCTION_REQUIRE_VTD_DENY_ALL = "1", ZERO_PRODUCTION_EXPE
 source = "terminal.dump"
 parser = "dump-text.v1"
 section = "zero.dump.panic.v1"
-record = "panic: efi: boot environment begin failed: -2"
+record = "panic: efi: boot environment begin failed: -19"
 record_match_policy = "exact"
 match_policy = "equals"
 match_data = 1
@@ -785,7 +857,7 @@ environment = { ZERO_PRODUCTION_REQUIRE_VTD_DENY_ALL = "1", ZERO_PRODUCTION_EXPE
 source = "terminal.dump"
 parser = "dump-text.v1"
 section = "zero.dump.panic.v1"
-record = "panic: efi: boot environment begin failed: -22"
+record = "panic: kernel: root bundle import failed error=-22"
 record_match_policy = "exact"
 match_policy = "equals"
 match_data = 1

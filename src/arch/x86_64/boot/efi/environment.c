@@ -7,6 +7,7 @@
 #include <acpi/table.h>
 #include <boot/environment.h>
 #include <kernel/io.h>
+#include <kernel/log.h>
 #include <kernel/machine_conf.h>
 #include <kernel/paging.h>
 #include <kernel/root_bundle_index.h>
@@ -38,12 +39,6 @@ static const char16_t integration_manifest_path[] = {
 static const char16_t integration_runtime_payload_path[] = {
 	'\\', 'E', 'F', 'I', '\\', 'Z', 'E', 'R', 'O', '\\',
 	'R', 'I', 'N', 'G', '3', '.', 'B', 'I', 'N', 0,
-};
-#endif
-#if defined(VTD_DENY_ALL_ACTIVATION) && !defined(QEMU_INTEGRATION_TEST)
-static const char16_t production_root_bundle_path[] = {
-	'\\', 'E', 'F', 'I', '\\', 'Z', 'E', 'R', 'O', '\\',
-	'R', 'O', 'O', 'T', '.', 'B', 'N', 'D', 0,
 };
 #endif
 typedef struct efi_boot_memory_snapshot {
@@ -420,7 +415,8 @@ static int efi_capture_command_line(efi_boot_context_t *context,
 	return 0;
 }
 
-#if defined(QEMU_INTEGRATION_TEST) || defined(VTD_DENY_ALL_ACTIVATION)
+/* 仅 integration 构建保留固定路径读取（TEST.MF/RING3.BIN）；production 只走 LoadFile2。 */
+#ifdef QEMU_INTEGRATION_TEST
 static int efi_file_size(efi_boot_context_t *context,
 		efi_file_protocol_t *file, size_t maximum_bytes, size_t *out_size) {
 	if(!context || !file || !file->get_info || maximum_bytes == 0 || !out_size)
@@ -526,11 +522,12 @@ static int efi_capture_fixed_file(efi_boot_context_t *context,
 	return 0;
 }
 
-#if defined(VTD_DENY_ALL_ACTIVATION) && !defined(QEMU_INTEGRATION_TEST)
+#endif
+
+#if defined(EXTERNAL_ROOT) && !defined(QEMU_INTEGRATION_TEST)
 /*
- * root bundle 的来源一：LoadFile2 + Linux initrd vendor 设备路径。
- * iPXE / GRUB 把 bundle 当 initrd 交进来（PXE 场景），boot_env 不需要网络代码。
- * 取不到返回 -ENODEV，由 efi_capture_root_bundle 回退 SFS。
+ * root bundle 的唯一来源：LoadFile2 + Linux initrd vendor 设备路径。
+ * iPXE / GRUB 把 bundle 当 initrd 交进来（PXE 场景），boot_env 不需要网络代码或 SFS。
  * BootPolicy 传 0：数据文件不是启动策略的一部分。
  */
 static int efi_load_file2_allocate(void *opaque, uint64_t pages, void **out) {
@@ -561,15 +558,12 @@ static int efi_capture_load_file2(efi_boot_context_t *context, size_t maximum_by
 			out_page_count);
 }
 
-/* LoadFile2 优先（iPXE/GRUB initrd），SFS 兜底（USB/HDD/虚拟介质）。 */
+/* 只认 LoadFile2（iPXE/GRUB initrd）；没有 SFS 兜底。 */
 static int efi_capture_root_bundle(efi_boot_context_t *context,
-		const char16_t *sfs_path, size_t maximum_bytes, const void **out_bytes,
+		size_t maximum_bytes, const void **out_bytes,
 		size_t *out_length, uintptr_t *out_physical, uint64_t *out_page_count) {
-	int ret = efi_capture_load_file2(context, maximum_bytes, out_bytes, out_length,
+	return efi_capture_load_file2(context, maximum_bytes, out_bytes, out_length,
 			out_physical, out_page_count);
-	if(ret == 0) return 0;
-	return efi_capture_fixed_file(context, sfs_path, maximum_bytes, out_bytes,
-			out_length, out_physical, out_page_count);
 }
 #endif
 
@@ -590,7 +584,6 @@ static int efi_capture_integration_runtime_payload(
 		RUNTIME_PAYLOAD_MAX_BYTES, out_bytes, out_length, out_physical,
 		out_page_count);
 }
-#endif
 #endif
 
 static int efi_find_rsdp(efi_boot_context_t *context,
@@ -654,7 +647,10 @@ int efi_boot_env_begin(efi_handle_t image_handle,
 								 uintptr_t linker_image_end) {
 	efi_boot_context_t context;
 	int ret = efi_context_init(&context, image_handle, system_table);
-	if(ret != 0) return ret;
+	if(ret != 0) {
+		printk("efi: context init failed: %d\n", ret);
+		return ret;
+	}
 	efi_loaded_image_protocol_t *loaded_image = context.loaded_image;
 	if(!loaded_image || linker_image_start >= linker_image_end
 		 || loaded_image->image_base != (void *)linker_image_start
@@ -670,8 +666,10 @@ int efi_boot_env_begin(efi_handle_t image_handle,
 	if(image_page_end < image_end)
 		return -EOVERFLOW;
 	ret = efi_validate_bootstrap_prerequisites();
-	if(ret != 0)
+	if(ret != 0) {
+		printk("efi: bootstrap prerequisites failed: %d\n", ret);
 		return ret;
+	}
 
 	const char *command_line = NULL;
 	size_t command_line_length = 0;
@@ -690,36 +688,57 @@ int efi_boot_env_begin(efi_handle_t image_handle,
 	size_t rsdp_length = 0;
 	uint64_t rsdp_page_count = 0;
 	ret = efi_capture_command_line(&context,
-																 &command_line,
-																 &command_line_length,
-																 &command_line_physical,
-																 &command_line_page_count);
-	if(ret != 0) goto fail;
+																																 &command_line,
+																																 &command_line_length,
+																																 &command_line_physical,
+																																 &command_line_page_count);
+	if(ret != 0) {
+		printk("efi: command line capture failed: %d\n", ret);
+		goto fail;
+	}
 
 #ifdef QEMU_INTEGRATION_TEST
 	ret = efi_capture_boot_payload(&context, &boot_payload,
 		&boot_payload_length, &boot_payload_physical, &boot_payload_page_count);
-	if(ret != 0) goto fail;
+	if(ret != 0) {
+		printk("efi: boot payload capture failed: %d\n", ret);
+		goto fail;
+	}
 	ret = efi_capture_integration_runtime_payload(&context, &runtime_payload,
 		&runtime_payload_length, &runtime_payload_physical,
 		&runtime_payload_page_count);
-	if(ret != 0) goto fail;
+	if(ret != 0) {
+		printk("efi: integration runtime payload capture failed: %d\n", ret);
+		goto fail;
+	}
 #endif
-#if defined(VTD_DENY_ALL_ACTIVATION) && !defined(QEMU_INTEGRATION_TEST)
-	/* 不设字节上限：界来自 LoadFile2/SFS 报出的文件大小与随后分配的页数。 */
-	ret = efi_capture_root_bundle(&context, production_root_bundle_path,
-		(size_t)-1, &runtime_payload, &runtime_payload_length,
-		&runtime_payload_physical, &runtime_payload_page_count);
-	if(ret != 0) goto fail;
+#if defined(EXTERNAL_ROOT) && !defined(QEMU_INTEGRATION_TEST)
+	/* 不设字节上限：界来自 LoadFile2 报出的文件大小与随后分配的页数。 */
+	ret = efi_capture_root_bundle(&context, (size_t)-1, &runtime_payload,
+		&runtime_payload_length, &runtime_payload_physical,
+		&runtime_payload_page_count);
+	if(ret != 0) {
+		printk("efi: root bundle capture failed: %d\n", ret);
+		goto fail;
+	}
 #endif
 
 	ret = efi_capture_rsdp(&context, &rsdp, &rsdp_physical, &rsdp_length,
 		&rsdp_page_count);
-	if(ret != 0) goto fail;
+	if(ret != 0) {
+		printk("efi: rsdp capture failed: %d\n", ret);
+		goto fail;
+	}
 	ret = efi_allocate_final_map_buffer(&context);
-	if(ret != 0) goto fail;
+	if(ret != 0) {
+		printk("efi: final memory map buffer allocation failed: %d\n", ret);
+		goto fail;
+	}
 	ret = efi_audit_preliminary_memory_map(&context);
-	if(ret != 0) goto fail;
+	if(ret != 0) {
+		printk("efi: preliminary memory map audit failed: %d\n", ret);
+		goto fail;
+	}
 
 	boot_env_begin_input_t input = {
 			.kernel_image_start = image_page_start,

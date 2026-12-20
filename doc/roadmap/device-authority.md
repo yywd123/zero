@@ -96,17 +96,18 @@ D7 locator 是标识符，不是验证结论。每条 locator 带 kind；evidenc
    不存在 "NONE" 这种 locator；没有地址的设备不应被发布。
    DMA 事实（requester_id、unit_index、explicit_scope、direct_root_endpoint、`dmar_generation`）的 owner
    是 DMAR/VT-d；provider 不得提交，catalog 只保存 Kernel 派生的快照。claim 期只验证该快照与当前
-   VT-d 拓扑同 generation，不重新建立该事实。
+   VT-d 拓扑同 generation，不重新建立该事实。无 DMAR 或未启用隔离时，该快照不是隔离前提，设备组按 KARCH-015
+   归类为 `TRUSTED_UNISOLATED`，claim 不因此被拒。
    `class_identity` 是匹配提示，不是 evidence。
    claim backend 对具体设备类型的常量校验（例如 COM2 的 PIO/IRQ 值）是类型判定，与 locator 复核不是
    同一事实；两者不合并。
    落地前置见 P3。
 
-D8 VT-d 自 `TE` 起、在 deny-all 覆盖下拒绝该 requester 的 DMA。它不覆盖 `TE` 之前，也不覆盖 CPU 侧；
-   下游设备不获得独立隔离，其可达内存上界等于控制器 requester；对下游的限制是 driver 协议层策略，
-   不是硬件隔离。
-   未被任何 DRHD scope 覆盖的 requester 不在 deny-all 覆盖内：其 DMA 不经过 IOMMU，必须拒绝其 claim，
-   不得当作已隔离。"平台无 DMAR"与"无唯一 owner"必须用可区分错误码表达。
+D8 隔离模式下，VT-d 自 `TE` 起在 deny-all 覆盖下拒绝该 requester 的 DMA；它不覆盖 `TE` 之前，也不覆盖 CPU 侧；
+   下游设备不获得独立隔离，其可达内存上界等于控制器 requester；对下游的限制是 driver 协议层策略，不是硬件隔离。
+   未被任何 DRHD scope 覆盖的 requester 不在 deny-all 覆盖内：隔离模式下必须拒绝其 claim，不得当作已隔离；
+   未隔离模式（KARCH-015 `TRUSTED_UNISOLATED`）下该 requester 属受信 TCB 路径、设备组按 KARCH-015 归类并显式登记
+   authority 归属，只能授予 root/userspace 策略显式授权的受信 driver，不声称隔离。"平台无 DMAR"与"无唯一 owner"必须用可区分错误码表达。
 
 D9 locator 表示位置，是槽位键；identity 由 Kernel 从 locator 派生，发布方不提供。
    generation 与 incarnation 都由 Kernel 分配，均 per-locator 单调、永不回退/重置：
@@ -290,8 +291,8 @@ claim registry 的唯一键是 `(locator, incarnation)`，generation 不进入�
   publish 必须携带期望的 generation，不匹配返回 `-ESTALE`。
 - 授予被拒：manager authority 不足、目标不是 INERT、记录不是 LIVE 或 incarnation 不匹配（`-ESTALE`）、
   快照 generation/topology_generation 已过期（`-ESTALE`，仅成立期）、singleton 的
-  `(locator, incarnation)` 已被 claim（`-EBUSY`）、资源不匹配、requester 未被任何 DRHD 覆盖（永久
-  拒绝）、VT-d 拓扑 generation 与记录不符（拒绝，不重试）→ claim 失败。
+  `(locator, incarnation)` 已被 claim（`-EBUSY`）、资源不匹配、隔离模式下 requester 未被任何 DRHD 覆盖（永久
+  拒绝；未隔离模式按 KARCH-015 的 `TRUSTED_UNISOLATED` 分组路径处理）、VT-d 拓扑 generation 与记录不符（拒绝，不重试）→ claim 失败。
 - authority 失效：见 D10（吊销，不冻结）。
 
 ## 对用户态的期望（guideline，非契约）
@@ -316,7 +317,8 @@ claim registry 的唯一键是 `(locator, incarnation)`，generation 不进入�
 6. `FIRMWARE_DEVICE` 的资源条数不受限：端口、MMIO、IRQ 各自独立记录，多段端口因此可表达
    （PS/2 键盘的 0x60 与 0x64 就是两个单字节 PIO resource）。
 7. `REQUESTER_EVIDENCE` 记录暂不进入 proposal 流，列为 P6-3 / 下个 epoch 的候选。
-8. "requester 未被覆盖"本阶段用 `-ENOTSUP`，与"平台无 DMAR"的 `-ENODEV` 区分；此取值是临时的。
+8. "requester 未被覆盖"在隔离模式下本阶段用 `-ENOTSUP`，与"平台无 DMAR"的 `-ENODEV` 区分；此取值是临时的；
+   未隔离模式按 KARCH-015 的 `TRUSTED_UNISOLATED` 分组路径处理。
 9. locator 是位置与槽位键；identity 由内核从 locator 派生；generation/incarnation 均由内核分配，
    分别是记录 revision 与住户 epoch（本 epoch 每个 locator 恒为 1，P7 落地后每次占用递增）；
    claim 绑定 `(locator, incarnation)`。

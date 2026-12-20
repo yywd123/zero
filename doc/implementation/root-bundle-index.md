@@ -14,7 +14,7 @@ Kernel只依赖自身source/depfile输入、机制配置、AP trampoline和link�
 汇编preprocessing/GAS depfile成对纳入记录，NASM用实际`-MD/-MT`；release归档独立closure并验证ELF/EFI摘要绑定。
 工具记录含实际producer解释器/已载入模块与compiler查询的实现路径，但coverage仍为`PARTIAL`，不构成完整工具闭包证明。
 普通member、acceptance member与root布局实际build mutation证据见`output/r5c-closure-evidence/green-mutations.json`。
-全部production lane已删除embedded root与root派生generated布局输入；generic/device-acceptance不建立VT-d deny-all时在bootstrap入口fail closed（该前提从`TE`起只覆盖设备DMA这一路，范围见`vtd-deny-all-activation.md`）。integration fixture保留为未迁移偏差，不宣称全DEV-007闭合。
+全部production lane已删除embedded root与root派生generated布局输入；`EXTERNAL_ROOT=1`的production构建（隔离lane及`production-unisolated`未隔离lane）经LoadFile2捕获bundle，并在source import时按模式处理：隔离模式要求VT-d deny-all ACTIVE，未隔离模式显式登记受信TCB DMA路径（KARCH-015）后继续；`EXTERNAL_ROOT=0`的generic/device-acceptance无external root交付路径，仍在bootstrap入口fail closed（`TE`前提从`TE`起只覆盖设备DMA这一路，范围见`vtd-deny-all-activation.md`）。integration fixture保留为未迁移偏差（DEV-015），不宣称全DEV-007闭合。
 generic cutover复审F1-F4已做最小修复（release步骤名显式isolation-reject、删除C侧`-I$(OBJ_DIR)`/`generated/`允许面seam、`scaffold.toml`就地挂起注释、`test_release.py`fixture退役角色改`root-bundle`），待fresh复审；F5（milestone 5个artifact set vs receipt只收4个）登记`DEFERRED`，证据`output/r5c-generic-cutover-evidence/review-*`；F6（`check-active-device-integration-artifacts`要求已删除符号`integration_test_case_active_com2_revoke`）已于2026-12-06关闭——device-acceptance lane退役后该脚本与它的调用点、`qemu-active-device` debug spec、`catalog.py`里`active-device-only`的映射一起删除。
 定向fresh复审`deleg_045bd0a8`确认R5c P2-1/2/4/5受限闭合；P2-3仍`ACCEPTED`/`PARTIAL`。
 当前manifest显式排除runtime library、未执行dynamic import、compiler subprocess trace、非compiler shell/build工具与完整build执行观测；
@@ -74,7 +74,7 @@ Schema发生破坏性变化时同步替换所有生产者/消费者与缓存，�
 
 - bundle 字节数必须与索引自报的 `bundle_bytes` 相等，且等于来源对象的 `size` 与页数；
 - 每个区间（stack / bootstrap / bundle / 各段）页对齐、无溢出、在用户窗口内、互不重叠；
-- EFI 取字节时不再传上限：界是 LoadFile2/SFS 报出的文件大小，以及随后按该大小分配页是否成功。
+- EFI 取字节时不再传上限：界是 LoadFile2 报出的文件大小，以及随后按该大小分配页是否成功。
 
 代价是启动期能读多大的 bundle 取决于机器内存与那块盘，而不是内核里的常数——这正是想要的形状：
 模块的体量由"能不能装进物理内存"和"读它要多久"决定，由 IO 记账去观察，不该由常数先砍一刀。
@@ -103,29 +103,37 @@ EFI在退出固件前读满文件、验证EOF和长度，保留独占`EfiLoaderD
 
 在canonical direct map完成且boot environment仍为BUILDING时，只取得并验证physical tuple及对应ledger resource身份，保存Kernel-owned
 有界描述；不在此时调用memory-object commit/seal。当前`cpu_init_self()`在finalize后才建立ranked lock所需per_cpu。
-Finalize后、CPU初始化完成且平台source隔离前提成立时，Importer重新验证保存范围可达与resource未释放，
+Finalize后、CPU初始化完成且平台source保护前提成立时（隔离模式要求隔离机制生效；未隔离模式要求按KARCH-015完成TCB路径登记），Importer重新验证保存范围可达与resource未释放，
 在私有memory object中清零全部页后复制实际bytes，seal整个范围`NO_WRITE`，成功后一次发布source object与实际长度。
 禁止在finalize后调用BUILDING accessor；禁止保留或解引用EFI virtual pointer。
 索引读取和全部段copy只消费这一份已seal source，不再读取provider指针。
 Kernel-owned写alias不作为公开写入口，import提交后禁止修改copy；任何进程均不能获得该object的写或重新映射authority。
-NO_WRITE不是对DMA的证明，仍依赖平台现有隔离前置条件，不能据seal声称设备已静默。
+NO_WRITE不是对DMA的证明：隔离模式下仍依赖实际生效的隔离机制，未隔离模式下设备DMA属显式登记的TCB路径；
+都不能据seal声称设备已静默或已隔离。
 
-首次索引校验之前直到全部段copy完成，必须能证明DMA不能写source copy或执行目标页；copy前亦须建立这一保护，
-避免边copy边写入。当前条件编译的VT-d Stage 1A路径只是候选证明入口，不是所有平台已满足的证据；
-R5b须绑定实际`vtd_runtime_activate_deny_all()`成功结果、requester覆盖与未开放allowing domain的事实。
-实际调用点为`src/arch/x86_64/main.c:184-195`，只有`VTD_DENY_ALL_ACTIVATION`构建启用；普通production路径不能据此声称已隔离。
-当前root构造在`:219`，位于scheduler/timer/AP启动之后。source import必须安排在deny-all成功之后且scheduler/timer/AP启动之前，
-不能简单在现有root构造函数开头晚取BUILDING view，也不能在BUILDING阶段提前commit。
+首次索引校验之前直到全部段copy完成，必须针对实际生效的模式满足source保护：
+
+- **隔离模式**：必须能证明DMA不能写source copy或执行目标页；copy前亦须建立这一保护，避免边copy边写入。R5b的隔离候选路径
+  须绑定实际`vtd_runtime_activate_deny_all()`成功结果、requester覆盖与未开放allowing domain的事实（当前条件编译的VT-d Stage 1A
+  路径只是候选证明入口，不是所有平台已满足的证据；实际调用点`src/arch/x86_64/main.c:184-195`，只有`VTD_DENY_ALL_ACTIVATION`构建启用；
+  普通production路径不能据此声称已隔离）。
+- **未隔离模式（KARCH-015 `TRUSTED_UNISOLATED`）**：不要求证明“DMA不能写source copy”；要求设备组按KARCH-015归类、
+  受信driver由root/userspace策略显式授权、该设备DMA作为TCB路径显式登记authority归属，并不得声称source对DMA不可写或已隔离。
+
+当前root构造在`:219`，位于scheduler/timer/AP启动之后。source import必须安排在隔离模式deny-all成功之后（未隔离模式在对应
+TCB路径登记之后）且scheduler/timer/AP启动之前，不能简单在现有root构造函数开头晚取BUILDING view，也不能在BUILDING阶段提前commit。
 硬件依据已核对Intel VT-d Rev.5.0（D51397-017）§6.5.4：disabled→enabled转换必须在设置`GSTS.TES`前排空
 untranslated（AT=00b）读写，写排空表示效果已对CPU可见。现有`vtd.c:988-1018`逐unit验证TES并再次全体验证后发布ACTIVE。
-在规范适用、全部相关DMA经过已覆盖DRHD、deny-all tables有效且无translated/ATS或绕过DMA的环境内，
+隔离模式下，在规范适用、全部相关DMA经过已覆盖DRHD、deny-all tables有效且无translated/ATS或绕过DMA的环境内，
 该转换完成可作为TE前写事务的cut；之后才分配、清零并复制source与执行页，无需新增全机设备quiesce框架。
 WBF只证明table更新可见性，当前不带DR/DW的IOTLB命令不能独立充当排空证明；孤立TES状态也不能替代上述转换和环境前提。
 此结论不覆盖AT=10b、peer destinations或TE前恶意DMA篡改table backing，不能追溯证明整个preboot环境安全。
 首切片建议限定现有无passthrough、`device-iotlb=off`的QEMU q35 lane并核对实际执行配置；这是受限环境，不承诺任意真机。
 现有默认smoke没有制造迟到写窗口，不将启动PASS当作物理posted-write drain实验；物理排空结论依据规范，运行证据分别标注。
-无该路径或仍有无法证明受限的requester时不能用NO_WRITE或QEMU默认行为代替证明。是否将首切片限定于该平台路径，
-以及Stage 1A能否为这个范围提供充分证据，是进入R5b前必须确认的硬件条件；不在R5内悄悄重构VT-d或宣称Stage 1B通过。
+隔离模式下无该路径或仍有无法证明受限的requester时不能用NO_WRITE或QEMU默认行为代替证明，也不能据此路径启动root；
+未隔离模式按KARCH-015的`TRUSTED_UNISOLATED` TCB路径登记处理（不要求本段的DMA不可写证明，也不得宣称已隔离）。
+是否将首切片限定于该平台路径，以及Stage 1A能否为这个范围提供充分证据，是进入R5b前必须确认的硬件条件；
+不在R5内悄悄重构VT-d或宣称Stage 1B通过。
 
 Provider页沿用现有boot-lifetime `NEVER_RECLAIM`保留并归boot ledger；未映射copy由有界bootstrap owner承担，
 不能把只在map发生的root `QUOTA_COMMITTED_PAGES` charge当作import backing保护。

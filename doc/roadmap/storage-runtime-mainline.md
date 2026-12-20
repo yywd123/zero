@@ -11,15 +11,16 @@ hardware sequence必须在进入实现前由独立`CONFIRMED` ABI/implementation
 
 ## 确认决策
 
-- 首个block backend是隔离的独立次级ICH9 AHCI readonly consumer；第二个backend在Storage/VFS和native runtime MVP后使用modern
-  virtio-blk readonly consumer。
+- 首个block backend是隔离的独立次级ICH9 AHCI readonly consumer（这是隔离consumer定义；无IOMMU的受信AHCI路径若需要应另立
+  受信契约/gate，不属于该隔离consumer）；第二个backend在Storage/VFS和native runtime MVP后使用modern virtio-blk readonly consumer。
 - Production Kernel artifact不包含builtin driver image。EFI交接指定bundle的不可变source；Kernel只安全启动其root，不要求认证链。
 - Root及Firmware service、manager、driver、block/filesystem provider均在Kernel构建闭包之外。Kernel只消费有界root索引和必要启动上下文，
   成员验证及依赖图由root自行处理。
 - 第一版disk layout是GPT加单个readonly FAT32 partition；production manifest验证成功后才能启动storage-backed Native Image。
 - Kernel只拥有不可绕过的process/memory/capability/IPC、device resource、DMA/IOMMU、interrupt和revoke safety mechanism；block、partition、
   filesystem、VFS、fd和service policy均在Ring 3。
-- 无IOMMU时首个DMA consumer拒绝claim，不提供`TRUSTED_UNISOLATED` fallback。
+- 无IOMMU时设备组标记`TRUSTED_UNISOLATED`：受信driver可运行（driver在TCB，按KARCH-015），要求隔离的claim仍拒绝；
+  不提供隔离consumer的降级fallback。
 
 ## 最终路径
 
@@ -149,6 +150,6 @@ ledger和fault identity；unknown identity或unsupported feature fail closed。
 出现以下任一项时停止当前阶段并回到对应architecture/roadmap/ABI owner review：
 
 - 需要扩大kernel引导执行闭包、引入kernel VFS或让manager成为第二信任验证器。
-- 需要无IOMMU fallback、raw BDF/PCI config、driver自报requester authority或无法证明DMA/fault quiescence。
+- 需要把`TRUSTED_UNISOLATED`冒充隔离或绕过受信driver边界、raw BDF/PCI config、driver自报requester authority或无法证明DMA/fault quiescence。
 - 需要write、journal repair、pager、dynamic linking、active exec、通用scatter/gather、MSI-X或多queue才能完成更早阶段。
 - 需要弱化现有resource/page/capability/artifact baseline，或具体密码学/identity/license无法独立审计。

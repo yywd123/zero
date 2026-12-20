@@ -33,7 +33,7 @@ G-FW-1
 约束：
 
 ```text
-C-FW-1 VT-d deny-all 在 root 运行前已建立；设备 DMA 不能写表页。
+C-FW-1 隔离模式下 VT-d deny-all 在 root 运行前已建立，设备 DMA 不能写表页；未隔离模式（`TRUSTED_UNISOLATED`）下设备驱动属 TCB 路径且显式登记，不得宣称表页对 DMA 不可写（KARCH-015）。
 C-FW-2 不新增任意 physical read；窗口只能覆盖 boot 已声明的 firmware 区域。
 C-FW-3 表页不能进入 buddy；不能通过 memory_object_release 释放。
 C-FW-4 任何 construction ABI/attachment 变化必须单独确认 epoch 和迁移。

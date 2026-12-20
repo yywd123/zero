@@ -126,27 +126,41 @@ int root_bundle_source_read(const memory_object_t *source, size_t actual_bytes,
 	return 0;
 }
 
-#if defined(ZERO_HOST_TEST) || (defined(VTD_DENY_ALL_ACTIVATION) && !defined(QEMU_INTEGRATION_TEST))
+#if defined(ZERO_HOST_TEST) || (defined(EXTERNAL_ROOT) && !defined(QEMU_INTEGRATION_TEST))
 static int import_source_transaction(void);
 #endif
 
-int root_bundle_import_isolated_source(void) {
-#if !defined(VTD_DENY_ALL_ACTIVATION) || defined(QEMU_INTEGRATION_TEST)
+int root_bundle_import_source(void) {
+#if !defined(EXTERNAL_ROOT) || defined(QEMU_INTEGRATION_TEST)
 	return -ENOTSUP;
 #else
-	/* 实际调用者只在 vtd_runtime_activate_deny_all() 成功分支进入。
+	/* 实际调用点在 CPU 初始化之后、scheduler/AP 启动之前。
+	 * 隔离模式要求 VT-d deny-all 已 ACTIVE；未隔离模式按 KARCH-015 登记显式 TCB DMA 路径。
 	 * ranked lock 不能在 BUILDING/per_cpu 尚未建立时使用。 */
-	if(!per_cpu || vtd_runtime_state() != VTD_RUNTIME_ACTIVE
-			|| !bootstrap_owner.resource_id || bootstrap_owner.source || bootstrap_owner.transferred)
+	if(!per_cpu || !bootstrap_owner.resource_id || bootstrap_owner.source
+			|| bootstrap_owner.transferred)
+		return -EPERM;
+	vtd_runtime_state_t state = vtd_runtime_state();
+	bool isolated = state == VTD_RUNTIME_ACTIVE;
+	if(state == VTD_RUNTIME_FATAL_STOP
+			|| (!isolated && state != VTD_RUNTIME_UNAVAILABLE
+				&& state != VTD_RUNTIME_PLAN_READY
+				&& state != VTD_RUNTIME_FAILED_PRE_ROOT))
 		return -EPERM;
 	const boot_resource_record_t *record = boot_env_resource_find(
 		bootstrap_owner.resource_id);
 	if(!provider_valid(&bootstrap_owner.provider, record)) return -EINVAL;
+	#ifndef ZERO_HOST_TEST
+	if(isolated)
+		printk("isolation: mode=isolated vtd=active root-source=hardware-contains-dma\n");
+	else
+		printk("isolation: mode=TRUSTED_UNISOLATED root-source=explicit-tcb-dma-path dma=not-contained\n");
+	#endif
 	return import_source_transaction();
 #endif
 }
 
-#if defined(ZERO_HOST_TEST) || (defined(VTD_DENY_ALL_ACTIVATION) && !defined(QEMU_INTEGRATION_TEST))
+#if defined(ZERO_HOST_TEST) || (defined(EXTERNAL_ROOT) && !defined(QEMU_INTEGRATION_TEST))
 static int import_source_transaction(void) {
 	const size_t bytes = bootstrap_owner.provider.byte_length;
 	const size_t mapping_bytes = bootstrap_owner.provider.page_count * MEM_4K;

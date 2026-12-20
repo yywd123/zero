@@ -260,6 +260,40 @@ def prepare_root_bundle_fixture(kind: str, source: Path, destination: Path,
     return target
 
 
+def build_pxe_provider(destination: Path) -> Path:
+    """编译 tools/dev/pxe_provider 并转成 efi-app：QEMU production lane 用它装 LoadFile2 递 bundle。
+
+    OVMF 没有 LoadFile2 provider，内核又不再读 SFS，所以 QEMU 测试用仓库自带的
+    替身当 BOOTX64.EFI（同样的 ESP 布局：\\ROOT.BND / \\ZERO.EFI / \\EFI\\BOOT）。
+    """
+    destination.mkdir(parents=True, exist_ok=True)
+    so = destination / "pxe_provider.so"
+    efi = destination / "pxe_provider.efi"
+    root = common.REPO_ROOT
+    compile_command = [
+        "gcc", "-std=c23", "-O2", "-ffreestanding", "-fshort-wchar",
+        "-fno-stack-protector", "-mno-red-zone", "-fPIC", "-nostdlib",
+        "-nostartfiles", "-shared",
+        f"-Wl,-T{root / 'src/arch/x86_64/linker.ld'},-Bsymbolic,-Bstatic,-gc-sections",
+        "-Wl,--build-id=sha1,--defsym=_start=efi_main",
+        "-I", str(root / "include"), "-include", str(root / "include/base.h"),
+        "-o", str(so), str(root / "tools/dev/pxe_provider/pxe_provider.c"),
+    ]
+    convert_command = [
+        "objcopy", "-j", ".text", "-j", ".data", "-j", ".rodata",
+        "-j", ".dynamic", "-j", ".rela*", "-j", ".reloc",
+        "--target", "efi-app-x86_64", "--subsystem", "efi-app",
+        "--change-addresses=0x1000000", "--image-base=0x1000000",
+        str(so), str(efi),
+    ]
+    strip_command = ["objcopy", "--strip-all", str(efi)]
+    with (destination / "build.log").open("wb") as log:
+        for command in (compile_command, convert_command, strip_command):
+            subprocess.run(command, cwd=root, stdout=log, stderr=subprocess.STDOUT,
+                           check=True, timeout=60)
+    return efi
+
+
 def _unavailable_live_capture() -> dict[str, str]:
     return {
         "host_capture": "unavailable",
@@ -824,6 +858,7 @@ def run(
         "deadline-nmi-pending" if expected_outcome == DIAGNOSTIC_EXPECTED_OUTCOME
         else "deadline-nmi-disabled")
     deny_all = os.environ.get("ZERO_PRODUCTION_REQUIRE_VTD_DENY_ALL") == "1"
+    external_root = deny_all or os.environ.get("ZERO_PRODUCTION_EXTERNAL_ROOT") == "1"
     dmar = deny_all or os.environ.get("ZERO_PRODUCTION_REQUIRE_DMAR_TOPOLOGY") == "1"
     adapter = os.environ.get("ZERO_PRODUCTION_ADAPTER_REGRESSION") == "1"
     accel = os.environ.get("ZERO_QEMU_ACCEL", "tcg")
@@ -885,17 +920,27 @@ def run(
         esp = run_dir / "esp/efi/boot"
         esp.mkdir(parents=True)
         esp_efi = esp / "bootx64.efi"
-        shutil.copyfile(efi, esp_efi)
-        if common.sha256_file(esp_efi) != expected_hash:
-            raise RuntimeError("production EFI private ESP hash mismatch")
+        if external_root:
+            # 内核不再读 SFS：QEMU 没有原生 LoadFile2 provider，用 dev 替身当 BOOTX64.EFI。
+            shutil.copyfile(build_pxe_provider(run_dir / "pxe-provider"), esp_efi)
+            kernel_esp = run_dir / "esp/ZERO.EFI"
+            shutil.copyfile(efi, kernel_esp)
+            if common.sha256_file(kernel_esp) != expected_hash:
+                raise RuntimeError("production EFI private ESP hash mismatch")
+            bundle_target = run_dir / "esp/ROOT.BND"
+        else:
+            shutil.copyfile(efi, esp_efi)
+            if common.sha256_file(esp_efi) != expected_hash:
+                raise RuntimeError("production EFI private ESP hash mismatch")
+            bundle_target = run_dir / "esp/efi/zero/root.bnd"
+        esp_efi_hash = common.sha256_file(esp_efi)
         bundle_input = os.environ.get("ZERO_PRODUCTION_ROOT_BUNDLE")
         if bundle_input:
             bundle = Path(bundle_input)
             bundle_hash = os.environ.get("ZERO_PRODUCTION_ROOT_BUNDLE_SHA256")
             if not bundle_hash or common.sha256_file(bundle) != bundle_hash:
                 raise RuntimeError("production root bundle input identity mismatch")
-            bundle_target = run_dir / "esp/efi/zero/root.bnd"
-            bundle_target.parent.mkdir(parents=True)
+            bundle_target.parent.mkdir(parents=True, exist_ok=True)
             shutil.copyfile(bundle, bundle_target)
             if common.sha256_file(bundle_target) != bundle_hash:
                 raise RuntimeError("production root bundle private ESP identity mismatch")
@@ -1230,7 +1275,9 @@ def run(
                         "kind": "production",
                         "profile": profile,
                         "expected_outcome": expected_outcome,
-                        "oracle": "vtd-deny-all" if deny_all else "capability-only",
+                        "oracle": ("vtd-deny-all" if deny_all else
+                                   "external-root-unisolated" if external_root else
+                                   "capability-only"),
                         "run_spec_identity": os.environ.get(
                             "SCAFFOLD_RUN_SPEC_IDENTITY", "legacy-unbound"),
                         "artifact_set_identity": os.environ.get(
@@ -1246,7 +1293,7 @@ def run(
                         "efi_path": str(efi),
                         "efi_sha256": expected_hash,
                         "private_esp_efi": str(run_dir / "esp/efi/boot/bootx64.efi"),
-                        "private_esp_sha256": expected_hash,
+                        "private_esp_sha256": esp_efi_hash,
                         "qemu_version": qemu_identity,
                         "qemu_accel": accel,
                         "qemu_cpu": cpu,

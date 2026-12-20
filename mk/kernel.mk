@@ -69,8 +69,8 @@ endif
 OVMF_PATH ?= ./output/scaffold-inputs/ovmf/OVMF_CODE_4M.fd
 
 OUTPUT_DIR := output
-EXTERNAL_ROOT := $(if $(filter 1,$(VTD_DENY_ALL_ACTIVATION)),$(if $(filter 1,$(QEMU_INTEGRATION_TEST)),0,1),0)
-OBJ_VARIANT := -$(TOOLCHAIN_ID)$(if $(filter 1,$(QEMU_INTEGRATION_TEST)),-qemu-integration,-production-$(ROOT_IMAGE_PROFILE)$(if $(filter 1,$(ROOT_FIXTURE_EXIT_AFTER_READY)),-acceptance-completion,)$(if $(filter-out 0,$(PRODUCTION_SMOKE_INJECT_MASK)),-smoke-i$(PRODUCTION_SMOKE_INJECT_MASK),)$(if $(filter 1,$(VTD_DENY_ALL_ACTIVATION)),-vtd-deny-all,)$(if $(filter 1,$(ROOT_TEMPLATE)),-root-template,))
+EXTERNAL_ROOT ?= $(if $(filter 1,$(VTD_DENY_ALL_ACTIVATION)),$(if $(filter 1,$(QEMU_INTEGRATION_TEST)),0,1),0)
+OBJ_VARIANT := -$(TOOLCHAIN_ID)$(if $(filter 1,$(QEMU_INTEGRATION_TEST)),-qemu-integration,-production-$(ROOT_IMAGE_PROFILE)$(if $(filter 1,$(ROOT_FIXTURE_EXIT_AFTER_READY)),-acceptance-completion,)$(if $(filter-out 0,$(PRODUCTION_SMOKE_INJECT_MASK)),-smoke-i$(PRODUCTION_SMOKE_INJECT_MASK),)$(if $(filter 1,$(VTD_DENY_ALL_ACTIVATION)),-vtd-deny-all,$(if $(filter 1,$(EXTERNAL_ROOT)),-external-root,))$(if $(filter 1,$(ROOT_TEMPLATE)),-root-template,))
 BUNDLE_OBJ_DIR := $(OUTPUT_DIR)/bundle/$(BUILD_MODE)/$(ARCH)$(OBJ_VARIANT)
 ifneq ($(EXTERNAL_ROOT),1)
 BUNDLE_OBJ_DIR = $(OBJ_DIR)
@@ -80,7 +80,7 @@ endif
 KERNEL_SMOKE_MASK := $(if $(filter 0 4,$(PRODUCTION_SMOKE_INJECT_MASK)),0,$(if $(filter 1 5,$(PRODUCTION_SMOKE_INJECT_MASK)),1,$(if $(filter 2 6,$(PRODUCTION_SMOKE_INJECT_MASK)),2,3)))
 ifeq ($(EXTERNAL_ROOT),1)
 # 只有Kernel机制故障注入低两位进入配置；root是否退出属于bundle内容。
-OBJ_VARIANT := -$(TOOLCHAIN_ID)-production-generic$(if $(filter-out 0,$(KERNEL_SMOKE_MASK)),-smoke-i$(KERNEL_SMOKE_MASK),)-vtd-deny-all
+OBJ_VARIANT := -$(TOOLCHAIN_ID)-production-generic$(if $(filter-out 0,$(KERNEL_SMOKE_MASK)),-smoke-i$(KERNEL_SMOKE_MASK),)$(if $(filter 1,$(VTD_DENY_ALL_ACTIVATION)),-vtd-deny-all,-external-root)
 BUILD_TRIPLE := $(BUILD_PLATFORM)-$(ARCH)-kernel$(if $(filter debug,$(BUILD_MODE)),\#debug,)
 endif
 OBJ_DIR := $(OUTPUT_DIR)/obj/$(BUILD_MODE)/$(ARCH)$(OBJ_VARIANT)
@@ -149,6 +149,18 @@ ifeq ($(VTD_DENY_ALL_ACTIVATION),1)
 CFLAGS += -DVTD_DENY_ALL_ACTIVATION
 else ifneq ($(VTD_DENY_ALL_ACTIVATION),0)
 $(error VTD_DENY_ALL_ACTIVATION must be 0 or 1)
+endif
+
+ifneq ($(filter-out 0 1,$(EXTERNAL_ROOT)),)
+$(error EXTERNAL_ROOT must be 0 or 1)
+endif
+ifeq ($(QEMU_INTEGRATION_TEST),1)
+ifneq ($(EXTERNAL_ROOT),0)
+$(error EXTERNAL_ROOT must be 0 for QEMU_INTEGRATION_TEST)
+endif
+endif
+ifeq ($(EXTERNAL_ROOT),1)
+CFLAGS += -DEXTERNAL_ROOT
 endif
 
 ifeq ($(QEMU_INTEGRATION_TEST),1)

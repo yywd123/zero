@@ -1,5 +1,13 @@
 #include <kernel/vtd.h>
 
+#include <kernel/log.h>
+
+#ifndef ZERO_HOST_TEST
+#define VTD_PLAN_DIAG(...) printk(__VA_ARGS__)
+#else
+#define VTD_PLAN_DIAG(...) ((void)0)
+#endif
+
 #include <kernel/cache.h>
 #include <kernel/clocksource.h>
 #include <kernel/diagnostic_record.h>
@@ -486,19 +494,23 @@ static int range_end(uint32_t offset, uint32_t count, uint32_t element_size,
 	return 0;
 }
 
-static int select_agaw(uint64_t capability, uint8_t host_address_width,
+/*
+ * AGAW 只看 CAP.SAGAW：硬件报告支持的调整后 guest 宽即可用。
+ * 实测 Skylake(HD 530/Q270) CAP.SAGAW=0x04(仅 48-bit) 且 MGAW=HAW=39，
+ * Linux 同样用 48-bit AGAW 4-level 表；MGAW/HAW 只约束物理输出宽度，不限制表深。
+ * 优先 39-bit（3-level，更省表页）。
+ */
+static int select_agaw(uint64_t capability,
 		uint8_t *agaw_bits, uint8_t *levels, uint8_t *context_aw) {
 	uint8_t sagaw = (capability >> VTD_CAP_SAGAW_SHIFT)
 		& VTD_CAP_SAGAW_MASK;
-	uint8_t mgaw = ((capability >> VTD_CAP_MGAW_SHIFT)
-		& VTD_CAP_MGAW_MASK) + 1;
-	if((sagaw & BIT(1)) && mgaw >= 39 && host_address_width >= 39) {
+	if(sagaw & BIT(1)) {
 		*agaw_bits = 39;
 		*levels = 3;
 		*context_aw = 1;
 		return 0;
 	}
-	if((sagaw & BIT(2)) && mgaw >= 48 && host_address_width >= 48) {
+	if(sagaw & BIT(2)) {
 		*agaw_bits = 48;
 		*levels = 4;
 		*context_aw = 2;
@@ -539,7 +551,8 @@ int vtd_interpret_unit_capability(const dmar_drhd_capability_t *raw,
 			& VTD_CAP_NFR_MASK) + 1,
 	};
 	if(interpreted.version_major == 0) return -ENOTSUP;
-	int ret = select_agaw(raw->capability, host_address_width,
+	(void)host_address_width;
+	int ret = select_agaw(raw->capability,
 		&interpreted.selected_agaw_bits, &interpreted.second_level_levels,
 		&interpreted.context_aw);
 	if(ret != 0) return ret;
@@ -591,14 +604,27 @@ int vtd_build_activation_plan(const dmar_topology_t *topology,
 			|| topology->drhd_count > DMAR_MAX_DRHDS
 			|| capabilities->drhd_count > DMAR_MAX_DRHDS
 			|| capabilities->topology_generation != topology->proof_generation
-			|| capabilities->drhd_count != topology->drhd_count
-			|| topology->rmrr_count != 0)
+			|| capabilities->drhd_count != topology->drhd_count) {
+		VTD_PLAN_DIAG("vtd: plan input invalid drhds=%u cap_drhds=%u gen=%u cap_gen=%u supported=%d\n",
+			(unsigned)(topology ? topology->drhd_count : 0),
+			(unsigned)(capabilities ? capabilities->drhd_count : 0),
+			(unsigned)(topology ? topology->proof_generation : 0),
+			(unsigned)(capabilities ? capabilities->topology_generation : 0),
+			topology ? (int)topology->proof_supported : -1);
 		return -EINVAL;
+	}
 	int ret = 0;
 	if(pci) {
 		ret = pci_topology_validate(pci);
-		if(ret != 0) return ret;
+		if(ret != 0) {
+			VTD_PLAN_DIAG("vtd: plan pci validate failed ret=%d\n", ret);
+			return ret;
+		}
 	}
+	/*
+	 * RMRR 存在不阻止 deny-all：本阶段不给任何 requester 授权，也不 identity-map RMRR；
+	 * 覆盖到的 requester 在认领期由 dmar_resolve_requester 返回 -EPERM 拒绝。
+	 */
 	vtd_activation_plan_t built = {
 		.topology_generation = topology->proof_generation,
 		.pci_generation = pci ? pci->generation : 0,
@@ -607,20 +633,34 @@ int vtd_build_activation_plan(const dmar_topology_t *topology,
 		.all_units_translation_disabled = true,
 		.all_requesters_uniquely_owned = pci != NULL,
 		.requester_audit_deferred = pci == NULL,
-		.rmrr_absent = true,
+		.rmrr_absent = topology->rmrr_count == 0,
 		.fault_handling_required = true,
 		.invalidation_required = true,
 	};
 	for(size_t i = 0; i < topology->drhd_count; i++) {
 		size_t raw_index;
 		ret = capability_index(capabilities, &topology->drhds[i], &raw_index);
-		if(ret != 0) return ret;
-		ret = vtd_interpret_unit_capability(&capabilities->drhds[raw_index],
+		if(ret != 0) {
+			VTD_PLAN_DIAG("vtd: plan capability index failed unit=%zu ret=%d\n", i, ret);
+			return ret;
+		}
+		const dmar_drhd_capability_t *raw_cap = &capabilities->drhds[raw_index];
+		ret = vtd_interpret_unit_capability(raw_cap,
 			topology->host_address_width, &built.units[i]);
-		if(ret != 0) return ret;
+		if(ret != 0) {
+			VTD_PLAN_DIAG("vtd: plan unit %zu interpret failed ret=%d haw=%u ver=%x cap=%llx ecap=%llx gsts=%x\n",
+				i, ret, (unsigned)topology->host_address_width,
+				(unsigned)raw_cap->version,
+				(unsigned long long)raw_cap->capability,
+				(unsigned long long)raw_cap->extended_capability,
+				(unsigned)raw_cap->global_status);
+			return ret;
+		}
 		if(built.units[i].table_writeback_required
-				&& !x86_cache_writeback_available())
+				&& !x86_cache_writeback_available()) {
+			VTD_PLAN_DIAG("vtd: plan unit %zu requires table writeback but cache writeback unavailable\n", i);
 			return -ENOTSUP;
+		}
 		built.tables[i] = (vtd_unit_table_plan_t) {
 			.blocked_domain_id = built.units[i].blocked_domain_id,
 			.selected_agaw_bits = built.units[i].selected_agaw_bits,

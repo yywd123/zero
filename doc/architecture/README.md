@@ -1,6 +1,6 @@
 # Zero Architecture
 
-状态：`ACTIVE; KARCH-001 THROUGH KARCH-012 CONFIRMED`
+状态：`ACTIVE; KARCH-001 THROUGH KARCH-015 CONFIRMED`
 
 本目录拥有Zero跨专题Kernel/System trust boundary、职责分配和长期高层不变量。
 架构正文直接表达当前有效语义；详细演进历史由Git保存。
@@ -10,6 +10,7 @@
 - `document-authority.md`：authority层次、条目状态、冲突处理、共同理解和修改规则。
 - `kernel-architecture.md`：KARCH-001至KARCH-011的整体内核架构总纲。
 - `root-bundle-and-kernel-closure.md`：KARCH-012 Root Bundle与Kernel production closure边界。
+- `isolation-optionality.md`：KARCH-015（CONFIRMED）DMA隔离机制可选性与TRUSTED_UNISOLATED边界。
 - `decision-register.md`：条目状态、语义基线和当前正文位置的索引。
 
 一条KARCH只拥有必须跨专题统一的职责与高层不变量。

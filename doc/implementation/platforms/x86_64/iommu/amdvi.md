@@ -11,7 +11,7 @@
 
 - `boot_dump` 只报告 IVRS 表存在性（`src/arch/x86_64/kernel/boot_dump.c:27,212-222`）。
 - `src/` 中不存在 IVRS 解析或 AMD IOMMU 激活路径。
-- 结果：无受支持的 IOMMU 条目匹配 → 平台基线的要求不成立 → 不发布 root。
+- 结果：无受支持的 IOMMU 条目匹配 → 隔离模式不启用，设备组标记 `TRUSTED_UNISOLATED` 并继续启动（要求隔离的 claim 仍拒绝；KARCH-015）。
 
 ## 启动这一条目时需要补什么
 
@@ -22,5 +22,5 @@
 
 ## 实现之前的现行行为
 
-IVRS 机器不满足 `vtd.md` 的判据（无 DMAR），也不满足本条目（尚无实现），按平台基线规则不发布 root；
-不按"最接近的条目"推断。
+IVRS 机器不满足 `vtd.md` 的判据（无 DMAR），也不满足本条目（尚无实现）：按平台基线与 KARCH-015 转入 `TRUSTED_UNISOLATED`
+并继续启动（隔离模式不启用，要求隔离的 claim 仍拒绝）；不按"最接近的条目"推断。

@@ -366,7 +366,11 @@ bool vtd_test(void) {
 	TEST_CHECK(vtd_interpret_unit_capability(&raw, 48, &profile) == 0
 		&& profile.selected_agaw_bits == 48
 		&& profile.second_level_levels == 4 && profile.context_aw == 2);
-	TEST_CHECK(vtd_interpret_unit_capability(&raw, 39, &profile) == -ENOTSUP);
+	/* Skylake 实测：SAGAW 只有 48-bit，MGAW=HAW=39；仍选 48-bit AGAW（Linux 同）。 */
+	raw = test_raw_capability(0, 0xfed90000, BIT(2), 39);
+	TEST_CHECK(vtd_interpret_unit_capability(&raw, 39, &profile) == 0
+		&& profile.selected_agaw_bits == 48
+		&& profile.second_level_levels == 4 && profile.context_aw == 2);
 	raw.capability = test_capability(BIT(0), 48);
 	TEST_CHECK(vtd_interpret_unit_capability(&raw, 48, &profile) == -ENOTSUP);
 	raw = test_raw_capability(0, 0xfed90000, BIT(1), 48);
@@ -910,9 +914,11 @@ bool vtd_test(void) {
 		&& memcmp(&unchanged, &expected, sizeof(unchanged)) == 0);
 	topology.drhd_count = 2;
 	topology.rmrr_count = 1;
+	vtd_activation_plan_t with_rmrr;
+	memset(&with_rmrr, 0x5a, sizeof(with_rmrr));
 	TEST_CHECK(vtd_build_activation_plan(&topology, &capabilities, &pci,
-		&unchanged) == -EINVAL
-		&& memcmp(&unchanged, &expected, sizeof(unchanged)) == 0);
+		&with_rmrr) == 0 && !with_rmrr.rmrr_absent
+		&& with_rmrr.unit_count == 2);
 	topology.rmrr_count = 0;
 	capabilities.topology_generation = 8;
 	TEST_CHECK(vtd_build_activation_plan(&topology, &capabilities, &pci,

@@ -66,8 +66,8 @@ topology计算出的minimum safe group恰好只有该function；任一结果不�
   `256/256`和一个4 KiB data page；data command只允许修改该页`[0, 511]`，其余字节由canary Gate验证。
 - direction固定为command table `memory-to-device`、received FIS和read data `device-to-memory`、command list
   `bidirectional`。direction是IOMMU permission，不是日志metadata。
-- 无IOMMU时D2 claim必须拒绝，PCI bus master不得开启，BAR不得安装到不可信driver；D2不提供
-  `TRUSTED_UNISOLATED` fallback。
+- 无IOMMU时D2 claim必须拒绝，PCI bus master不得开启，BAR不得安装到不可信driver；D2隔离consumer契约不降级，
+  无IOMMU的受信AHCI路径若存在是独立受信契约与gate，不属于D2（KARCH-015）。
 - bus master只能在blocked domain、requester attach、全部IOVA map和IOTLB completion之后最后开启。revoke时先阻止driver
   继续执行或撤销其BAR访问，再mask interrupt、关闭并readback bus master、停止/reset HBA、block/detach requester、等待
   IOTLB completion，最后才unmap、unpin并发布terminal receipt。
@@ -87,7 +87,7 @@ syscall编号、rights位或wire record布局。
 - minimum safe group至少覆盖该consumer的IOMMU/reset/shared-resource依赖；proposal必须展示扩大原因和risk。
 - 受控PCI config最小surface，只允许该profile需要的bus-master、BAR验证、interrupt mode和reset操作；不暴露raw config。
 - revoke顺序必须覆盖停止新I/O、mask interrupt、disable bus master、quiesce/reset、detach/block domain、unpin和terminal receipt。
-- 无IOMMU时D2拒绝claim，不提供`TRUSTED_UNISOLATED` fallback。
+- 无IOMMU时D2拒绝claim；D2隔离consumer契约不降级，无IOMMU受信AHCI路径若存在另立受信契约与gate，不属于D2（KARCH-015）。
 
 退出Gate：
 
@@ -678,7 +678,8 @@ deliver GSI Z to me
 - group descriptor 的最终序列化格式。
 - 一个 group 内由单 process 还是同 supervisor 下多个 process 协作。
 - SR-IOV、PASID、SVA 等高级隔离模型。
-- 无 IOMMU 平台的最终 trusted-driver policy。
+- 无 IOMMU 平台的具体 trusted-driver 策略；设备组 `TRUSTED_UNISOLATED` 归类归 Kernel 设备隔离/authority 层（KARCH-015），
+  driver 信任判定归 root/userspace 策略。
 
 ### 决策
 
@@ -805,7 +806,8 @@ driver death / revoke / remove / reset
 
 - atomic claim commit 如何与 inert process/spawn capability installation 组合，同时避免 unknown-commit。
 - group member driver protocol 不同的情况下，是启动一个复合 driver process 还是同一受信任 domain 中多个 process。
-- trusted no-IOMMU group 如何在 UI、日志和 capability metadata 中明确标记。
+- trusted no-IOMMU group 在 UI、日志中的具体呈现（归类与 `DEVICE_SUMMARY`/`PROPOSAL_RISK` 标记 owner 已由 KARCH-015/D 系列固定；
+  用户可见展示归 userspace）。
 - hotplug 导致 group topology 改变时，是否强制 revoke 全 group。
 - isolation group 与 reset group 不完全相同时，内部使用一个合并 claim group还是多个关联 group object。
 

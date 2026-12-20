@@ -18,7 +18,7 @@ hardware capability snapshot，不建立DMA containment。
 - Machine evidence逐unit记录segment、register base和raw `VER/CAP/ECAP`，summary必须保持
   `implementation=capability-only translation=disabled`。
 - Capability interpretation和activation plan属于只读纯逻辑：首版选择legacy 39/48-bit AGAW，要求coherent table walk或
-  可用的显式cache maintenance、无RMRR，并证明全部枚举PCI requester唯一归属。每unit计划1张root、256张context和1张
+  可用的显式cache maintenance、RMRR存在不阻止（不identity-map），并证明全部枚举PCI requester唯一归属。每unit计划1张root、256张context和1张
   全零second-level root，覆盖全部RID；plan中不保存物理页地址，也不代表table已分配。
 - table backing、legacy deny-all image、noncoherent writeback、fault readiness、root install、WBF、context/IOTLB invalidation及
   `TE/TES`事务首先在Host注入backend中冻结；这些步骤现已由独立deny-all production profile复用并形成`ACTIVE`证据。
@@ -42,7 +42,7 @@ hardware capability snapshot，不建立DMA containment。
 ## 自动化证据
 
 - Host unit test使用注入式只读reader验证32/64-bit offset与宽度、多DRHD、部分失败不发布和`TES=1`拒绝；固定capability
-  向量另行验证39/48-bit选择、coherency、register span、多unit配对、requester ownership、RMRR/generation拒绝和事务输出。
+  向量另行验证39/48-bit选择（含SAGAW只有48-bit时选48-bit）、coherency、register span、多unit配对、requester ownership、RMRR容忍、generation拒绝和事务输出。
 - Repository checker `check-vtd-capability-source`禁止capability-only lane写VT-d寄存器，并锁定AHCI production prepare仍为
   `-ENOTSUP`、test publication仍在`ZERO_HOST_TEST`下、production main不发布AHCI；入口为`./scaffold check repository`。
 - `./scaffold debug production-efi-ready-smoke`在QEMU q35 `intel-iommu`、39-bit HAW、interrupt remapping关闭配置下要求恰好一个

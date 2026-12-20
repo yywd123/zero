@@ -61,8 +61,8 @@ Linux不审计“每个requester唯一DRHD归属”，本阶段审计并拒绝�
 
 ## 进入条件
 
-- DMAR topology proof、全部requester唯一DRHD归属、RMRR拒绝和capability snapshot成功；
-- 全部unit新鲜readback `GSTS.TES=0`、`GSTS.QIES=0`、`GSTS.IRES=0`，legacy 39-bit AGAW可用，required register
+- DMAR topology proof、全部requester唯一DRHD归属和capability snapshot成功；RMRR存在不阻止activation（不identity-map；RMRR覆盖的requester在认领期由`dmar_resolve_requester`以`-EPERM`拒绝）；
+- 全部unit新鲜readback `GSTS.TES=0`、`GSTS.QIES=0`、`GSTS.IRES=0`，legacy 39-bit 或 48-bit AGAW可用（优先39-bit，以`CAP.SAGAW`为准；MGAW/HAW只约束物理输出宽度、不限制表深），required register
   windows完整建立UC alias；
 - `ECAP.C=0`时BSP已验证并发布cache writeback primitive，activation期间只有BSP执行writeback；每个AP在启动并可能使用
   该primitive前必须通过既有per-CPU兼容验证，不一致立即fail-stop；
@@ -70,7 +70,10 @@ Linux不审计“每个requester唯一DRHD归属”，本阶段审计并拒绝�
 - Activation 不消费 PCI 拓扑：requester 审计已移到设备认领时刻（见下节）。本阶段只要求 DMAR 拓扑证明、
   unit 寄存器 readback 与结构全量的 deny-all 表；不尝试接管、清除或猜测已经 active 的 Bus Master。
 
-任一条件不满足时不得写VT-d寄存器。Capability-only evidence lane保持原样，不由本阶段静默接管已启用translation的机器。
+任一条件不满足时不得写VT-d寄存器。以上是隔离模式激活的进入条件；隔离模式启用条件不满足或plan在任何硬件状态改写前
+被拒绝时，按KARCH-015可回退到未隔离状态并继续启动（结果为`TRUSTED_UNISOLATED`，必须可观察）。Capability-only evidence lane保持原样，不由本阶段静默接管已启用translation的机器。
+一旦发生fault/root/TE commit，后续失败仍按本文fatal-stop，不得返回调用者或记为“未启用/无隔离”。激活后未授予allowing domain的
+设备DMA被deny-all拒绝是隔离模式的运行时结果，不是启动失败条件。
 首个QEMU production lane冻结QEMU `9.2.1`及reset tuple：`FECTL=0x80000000`、`FEUADDR=0`、`FEADDR=0`、`FEDATA=0`。
 Fault-event preflight必须读取这些原始寄存器并exact匹配；否则在任何fault register改写前拒绝activation。后续QEMU版本或其他
 硬件的accepted reset tuple必须另立review，不能由实现自行扩大。该限制防止
@@ -348,6 +351,7 @@ Machine evidence从receipt和实际readback生成，不能把command前marker当
 - fault mask/vector/register/program/drain失败且全部source/handler/vector成功清理。
 
 这些失败发布`FAILED_PRE_ROOT`并要求buddy和handler回到基线；vector允许按上述规则进入retired mask，但不能仍allocated。
+boot层可按KARCH-015据此转入`TRUSTED_UNISOLATED`继续启动。
 
 ### Commit后Fatal-stop
 
@@ -430,7 +434,7 @@ production artifact。
 
 ## 停止条件
 
-- 需要queued invalidation、interrupt remapping、RMRR、scalable mode或BSP APIC ID大于255；
+- 需要queued invalidation、interrupt remapping、scalable mode或BSP APIC ID大于255；
 - 任一RID不能在enable前由blocked context覆盖；
 - fault source、handler quiescence、root ownership commit或invalidation completion不能有界证明；
 - 需要启用任意production Bus Master才能宣称activation成功；

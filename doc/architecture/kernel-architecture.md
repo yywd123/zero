@@ -1,6 +1,6 @@
 # Zero 整体内核架构
 
-状态：`ACTIVE; KARCH-001 THROUGH KARCH-011 CONFIRMED; KARCH-013/014 CONFIRMED`
+状态：`ACTIVE; KARCH-001 THROUGH KARCH-015 CONFIRMED`
 
 本文是Zero整体内核模型的唯一总纲，直接表达KARCH-001至KARCH-011当前有效的跨专题职责边界和高层不变量。
 下层roadmap、ABI和implementation必须服从本文对应条目，不得建立平行架构authority。
@@ -20,7 +20,7 @@
 
 ### 1. Kernel使命、TCB与职责边界
 状态：`CONFIRMED`
-上次语义基线：`fffc78db39b4`
+上次语义基线：`a00d532`
 
 #### 使命与边界
 
@@ -48,6 +48,7 @@ Kernel可以提供完成上述安全机制所需的窄接口和有界事实，�
   它们可以自行验证系统输入、解释policy和委托authority；Kernel不保证其善意，且它们仍受Kernel机制约束。
 - **普通隔离userspace**：driver、service、manager、应用及其他只持有显式capability的组件。组件之间默认互不信任，
   其失效不得绕过Kernel隔离。
+- **TRUSTED_UNISOLATED driver**：在无可用或未启用硬件DMA隔离机制时，持有无隔离设备组设备控制权（device claim含DMA能力）的受信driver；由root/userspace策略显式授权，在硬件DMA隔离维度进入Kernel等价TCB，但其软件authority仍受Kernel capability、mapping、entry等机制约束（见KARCH-015）。
 - **外部输入与外部主体**：firmware资料、设备输入、持久介质、网络对端、包内容、manifest及其他尚未由相应
   trust domain验证的来源。
 
@@ -65,8 +66,8 @@ Kernel可以提供完成上述安全机制所需的窄接口和有界事实，�
    Kernel等价的强制执行权限；普通可靠性、延迟或往返成本不足以满足本项。
 3. **Small、typed、bounded输入**：输入、状态和输出是小型、有类型、有明确范围及资源上限的事实、selector或plan，
    不接受开放式语言、无限扩展对象图或由输入驱动的无界工作。
-4. **失败fail closed**：拒绝、资源不足、超时、硬件异常和无法证明后置条件时保持或恢复安全隔离；不得猜测、
-   静默放宽authority或退化为未隔离运行。
+4. **失败fail closed**：拒绝、资源不足、超时、硬件异常和无法证明后置条件时保持或恢复安全隔离；不得猜测或静默放宽authority；
+   启动期明确选择的未隔离模式与无隔离机制平台的`TRUSTED_UNISOLATED`路径（KARCH-015）不属于静默降级。
 5. **Owner与生命周期完整**：该职责涉及的authority、lifetime、revoke、已建立作用和安全结算具有明确owner、
    终止条件及不依赖失效userspace继续执行的后置条件。
 6. **不解释rich policy**：该职责不选择driver、service、package、配置、布局、重启方式、兼容行为或用户可见结果，
@@ -601,7 +602,7 @@ Retention可以有界。详细观察信息退役后，仍必须保持足以拒�
 
 ### 6. 内存、映射与硬件作用
 状态：`CONFIRMED`
-上次语义基线：`fffc78db39b4`
+上次语义基线：`a00d532`
 
 #### Canonical owner与typed effect
 Memory与hardware可达性按事实域分配canonical owner，不能由统一资源目录或driver workflow共同裁决：
@@ -681,6 +682,10 @@ containment、translation invalidation、historical write completion和fault/del
 无法证明device不再访问旧page、IOVA或domain时，相关page、pin、IOVA、requester和domain identity必须保持隔离；局部证明只能释放
 其实际覆盖的资源，不能把retained解释为released。
 
+以上translation/containment型DMA effect仅在隔离模式（实际生效的硬件隔离机制，见KARCH-015）成立。无可用隔离机制或
+未启用隔离时，DMA与设备执行/MMIO控制不可分离：只保留typed DMA授权记录、范围/方向检查（safety）与owner/generation撤销记录，
+不得声称隔离、containment或未授权requester不可写；依赖translation隔离的条款仅适用于隔离模式。
+
 #### MMIO与PIO边界
 MMIO effect必须绑定typed physical resource、target address space、range、rights、cache属性、owner和generation。Cache alias、RAM或
 firmware冲突以及target lifetime必须由canonical owner验证；普通memory object authority不能隐式授权MMIO。
@@ -721,7 +726,7 @@ Cannot prove means do not reuse。无法证明完整安全后置条件时，Kern
 
 ### 7. Root启动与系统交接
 状态：`CONFIRMED`
-上次语义基线：`3d48df6`
+上次语义基线：`a00d532`
 
 #### Authority边界
 Kernel是Zero authority的强制发行者。每次boot只能建立一个初始authority根；root及其委托的loader、supervisor、manager、
@@ -743,9 +748,10 @@ Root可以自行承担验证职责，也可以不验证；Kernel不保证所选�
 启动交接不证明driver已绑定、service已ready或业务成功。后续创建与启动复用public Kernel ABI及其普通安全机制。
 
 #### 配置与隔离
-Production、test、debug或recovery用途不要求外层认证，也不能关闭capability validation、NX/W^X、address-space isolation、
-CPU ownership、IOMMU/DMA safety和effect settlement。Kernel可识别的权限或诊断配置必须有明确来源与边界，
-不能从bundle自述、名称或运行时flag取得额外特权。
+Production、test、debug或recovery用途不要求外层认证，也不能绕过capability validation、NX/W^X、address-space isolation、
+CPU ownership、已生效的硬件隔离机制和effect settlement。Kernel可识别的权限或诊断配置必须有明确来源与边界，
+不能从bundle自述、名称、bundle内容或运行时flag取得额外特权；DMA隔离机制的可选性、`TRUSTED_UNISOLATED`信任归类与
+fail-closed边界归KARCH-015：隔离模式/平台策略选择只能由启动链/平台配置持有，选择绑定本次boot identity且不跨boot继承。
 
 #### Cross-boot rollback protection
 跨boot rollback protection必须由位于易失启动component故障域之外的durable canonical owner证明。该owner必须能够区分boot lineage、
@@ -774,7 +780,7 @@ KARCH-012拥有统一Root Bundle、production/test共同transport、root启动�
 
 #### Failure与容量
 启动输入、authority根、target identity、mapping、initial authority、result和settlement必须在提交前满足有界容量。
-任一必要identity、范围、ownership、isolation prerequisite或容量无法证明时，不执行root。
+任一必要identity、范围、ownership、isolation prerequisite或容量无法证明时，不执行root。此处isolation prerequisite指CPU/memory/ACPI等启动必要前置，不包括DMA remapping机制（归KARCH-015）。
 启动失败不得扩大解析范围、把输入自述当安全证明、寻找替代root、放宽基础隔离或创建第二root。安全但不可用是允许结果；
 无法证明安全时继续启动不是允许的恢复方式。
 

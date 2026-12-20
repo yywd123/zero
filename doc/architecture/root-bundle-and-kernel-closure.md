@@ -1,6 +1,6 @@
 # KARCH-012 Root Bundle与Kernel Production Closure
 状态：`CONFIRMED`
-上次语义基线：`db75f95`
+上次语义基线：`a00d532`
 
 本文是Root Bundle与Kernel production closure的唯一精确高层owner。
 本文只规定职责、信任边界、identity、authority、launch提交和失败语义，不复制KARCH-007的完整启动模型。
@@ -137,15 +137,22 @@ KARCH-012不规定具体工具、记录编码、构建拓扑、验证流程或�
 
 无法证明启动source不可变、范围与ownership、target identity、映射安全或初始authority预算时，不得启动root。
 
-本条的“不可变”与KARCH-007 §7的`immutability`同义，按写入者类别与提交点分解，不表示“从未被写过”：
+本条的“不可变”与KARCH-007 §7的`immutability`同义，按写入者类别与提交点分解，不表示“从未被写过”，
+并按KARCH-015的生效机制与信任归类分支：
 
-- 每一类可到达该source的不受信写入者，都必须有由已存在机制完成的提交点：受管映射上的CPU写由`seal(NO_WRITE)`消除；
-  设备DMA由`GCMD.TE`的disabled→enabled转换完成消除，其排空与环境前提见`doc/implementation/root-bundle-index.md:112-118`
-  （Intel VT-d Rev.5.0 §6.5.4；全部相关DMA经已覆盖DRHD；deny-all tables有效；无AT=10b、ATS或绕过DMA）。
-  仅`GSTS.TES=1` readback、单独WBF或无DR/DW的IOTLB命令不得替代该转换。平台不具备某类机制时，该类写入者视为仍可达。
+- **隔离模式**（KARCH-015隔离模式启用条件满足，硬件隔离机制已生效）：每一类可到达该source的不受信写入者，都必须有由
+  已存在机制完成的提交点：受管映射上的CPU写由`seal(NO_WRITE)`消除；设备DMA由`GCMD.TE`的disabled→enabled转换完成消除，
+  其排空与环境前提见`doc/implementation/root-bundle-index.md:112-118`（Intel VT-d Rev.5.0 §6.5.4；全部相关DMA经已覆盖DRHD；
+  deny-all tables有效；无AT=10b、ATS或绕过DMA）。仅`GSTS.TES=1` readback、单独WBF或无DR/DW的IOTLB命令不得替代该转换。
+  平台不具备某类机制时不进入本分支。
+- **未隔离模式（`TRUSTED_UNISOLATED`）**：设备DMA属于KARCH-015 §2的受信TCB路径；其driver由root/userspace策略显式授权，
+  设备组按KARCH-015归类，该DMA路径的authority归属必须显式登记；不表述为“不可写”，也不要求用隔离机制提交点证明source
+  对所有写入者不可变。未被显式归入该TCB路径的写入者仍须按可用的已存在机制逐一消除。
 - 提交点不得晚于该source的首次映射与首次读取；仅声明一个时刻不构成该事实。
-- 必须逐项列出全部可到达类别，并区分不受信写入者与TCB自身持有的路径：前者必须全部消除，仍有可达类别时本条不成立；
-  后者（内核直连映射与内核自建alias）必须显式列出其authority归属，不因本条被消除，且不得被表述为“不可写”。
+- 必须逐项列出全部可到达类别，并区分不受信写入者、按KARCH-015显式登记的TCB DMA路径与TCB自身持有的路径：
+  不受信写入者必须全部消除（未隔离模式下经显式登记归入TCB路径的设备DMA除外），仍有可达写入者时本条不成立；
+  TCB自身持有的路径（内核直连映射与内核自建alias，以及未隔离模式下显式登记的受信设备DMA）必须显式列出其authority归属，
+  不因本条被消除，且不得被表述为“不可写”。
 - 提交点之前的窗口不因任何声明而成为可信来源；在途translated请求（AT=10b）、peer destinations、TE前对table backing的篡改，
   以及上述环境前提之外的情形，均按未覆盖项登记于implementation层与`doc/status/current_todo.md`，
   不得据此推断窗口内未发生过写入。

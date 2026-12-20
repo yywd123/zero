@@ -3,6 +3,7 @@
 #include <acpi/table.h>
 
 #include <kernel/io.h>
+#include <kernel/log.h>
 #include <kernel/paging.h>
 #include <kernel/vtd.h>
 
@@ -426,16 +427,34 @@ void dmar_runtime_capture(void) {
 	runtime_state = DMAR_RUNTIME_ABSENT;
 	const void *table;
 	size_t table_length;
-	if(acpi_table_find("DMAR", &table, &table_length) != 0)
+	int ret = acpi_table_find("DMAR", &table, &table_length);
+	if(ret != 0) {
+		printk("dmar: no DMAR table ret=%d\n", ret);
 		return;
+	}
 	const uint8_t *bytes = table;
 	size_t mapped_size = table_length;
-	if(!bytes || mapped_size < DMAR_HEADER_SIZE
-			|| dmar_parse(bytes, mapped_size, &runtime_topology) != 0
-			|| !runtime_topology.proof_supported)
+	if(!bytes || mapped_size < DMAR_HEADER_SIZE) {
+		printk("dmar: table too small length=%u\n", (unsigned)table_length);
 		runtime_state = DMAR_RUNTIME_TOPOLOGY_REJECTED;
-	else
-		runtime_state = DMAR_RUNTIME_TOPOLOGY_ONLY;
+		return;
+	}
+	ret = dmar_parse(bytes, mapped_size, &runtime_topology);
+	if(ret != 0) {
+		printk("dmar: parse failed ret=%d length=%u\n", ret,
+			(unsigned)table_length);
+		runtime_state = DMAR_RUNTIME_TOPOLOGY_REJECTED;
+		return;
+	}
+	if(!runtime_topology.proof_supported) {
+		printk("dmar: unsupported entries entries=%u drhds=%u rmrrs=%u\n",
+			(unsigned)runtime_topology.entry_count,
+			(unsigned)runtime_topology.drhd_count,
+			(unsigned)runtime_topology.rmrr_count);
+		runtime_state = DMAR_RUNTIME_TOPOLOGY_REJECTED;
+		return;
+	}
+	runtime_state = DMAR_RUNTIME_TOPOLOGY_ONLY;
 }
 
 /*
@@ -443,14 +462,25 @@ void dmar_runtime_capture(void) {
  * 不消费 PCI 拓扑：requester 审计已移到设备认领时刻（A2）。
  */
 void dmar_runtime_prepare(void) {
-	if(runtime_state != DMAR_RUNTIME_TOPOLOGY_ONLY) return;
+	if(runtime_state != DMAR_RUNTIME_TOPOLOGY_ONLY) {
+		printk("dmar: prepare skipped state=%d\n", (int)runtime_state);
+		return;
+	}
 #ifndef ZERO_HOST_TEST
 	memset(&runtime_register_windows, 0, sizeof(runtime_register_windows));
-	if(dmar_map_register_windows(&runtime_topology, NULL, runtime_map_register,
-			NULL, &runtime_register_windows) != 0
-			|| dmar_discover_capabilities(&runtime_topology,
+	int ret = dmar_map_register_windows(&runtime_topology, NULL,
+			runtime_map_register, NULL, &runtime_register_windows);
+	if(ret != 0)
+		printk("dmar: map register windows failed ret=%d\n", ret);
+	else {
+		ret = dmar_discover_capabilities(&runtime_topology,
 				dmar_read_register_windows, &runtime_register_windows,
-				&runtime_capabilities) != 0) {
+				&runtime_capabilities);
+		if(ret != 0)
+			printk("dmar: capability discovery failed ret=%d units=%u\n",
+				ret, (unsigned)runtime_topology.drhd_count);
+	}
+	if(ret != 0) {
 		memset(&runtime_capabilities, 0, sizeof(runtime_capabilities));
 		memset(&runtime_register_windows, 0, sizeof(runtime_register_windows));
 		vtd_runtime_plan_invalidate();
@@ -466,11 +496,17 @@ void dmar_runtime_prepare(void) {
 			lengths[i] = plan->units[i].required_register_bytes;
 		if(dmar_map_register_windows(&runtime_topology, lengths,
 				runtime_map_register, NULL, &runtime_register_windows) != 0) {
+			printk("dmar: plan-sized register mapping failed\n");
 			memset(&runtime_capabilities, 0, sizeof(runtime_capabilities));
 			memset(&runtime_register_windows, 0, sizeof(runtime_register_windows));
 			vtd_runtime_plan_invalidate();
 			runtime_state = DMAR_RUNTIME_CAPABILITY_REJECTED;
 		}
+	} else {
+		printk("vtd: activation plan rejected state=%d drhds=%u rmrrs=%u\n",
+			(int)vtd_runtime_plan_state(),
+			(unsigned)runtime_topology.drhd_count,
+			(unsigned)runtime_topology.rmrr_count);
 	}
 #endif
 }

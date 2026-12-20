@@ -63,6 +63,18 @@ class BuildOutputTests(unittest.TestCase):
         )
         self.assertNotEqual(production.identity, integration.identity)
         self.assertNotEqual(production.identity, clang.identity)
+        unisolated = build_output.resolve_namespace(
+            make_variables(EXTERNAL_ROOT="1"), "gcc",
+        )
+        self.assertEqual(
+            unisolated.relative_object_dir,
+            "output/obj/debug/x86_64-gcc-production-generic-external-root",
+        )
+        self.assertEqual(
+            unisolated.record["bundle_object_dir"],
+            "output/bundle/debug/x86_64-gcc-production-generic-external-root",
+        )
+        self.assertNotEqual(unisolated.identity, production.identity)
 
     def test_writer_excludes_consumer(self) -> None:
         with tempfile.TemporaryDirectory() as directory:

@@ -12,22 +12,17 @@
 
 不内嵌 bundle 的理由：固件对单个 image 的大小有实现限制，且 bundle 与 EFI 分开分发更方便。
 
-## 来源（按尝试顺序）
+## 来源（唯一）：LoadFile2 + LINUX_EFI_INITRD_MEDIA_GUID（vendor 设备路径）
 
-    1  LoadFile2 + LINUX_EFI_INITRD_MEDIA_GUID（vendor 设备路径）
        iPXE / GRUB / systemd-boot 把 bundle 当 initrd 交进来。
        与 LoadFile 的区别：LoadFile 属于 LoadImage 的镜像发现路径，
        LoadFile2 永不被 LoadImage 使用，专给"调用者点名的数据文件"。
        BootPolicy 传 0。先用 BufferSize=0 查询，拿 EFI_BUFFER_TOO_SMALL + 真实长度。
-       → 已实现（2026-12-05）
+       → 已实现（2026-12-05）；2026-12-19 删掉 SFS 兜底后是 production 的唯一来源。
 
-    2  SFS + \EFI\ZERO\ROOT.BND
-       USB / HDD / 虚拟介质。已有路径，作为兜底。
-       → 已实现
-
-    3  LoadFile + 从 loaded image 设备路径派生的兄弟路径（未实现）
-       把最后一个 file 节点换成 ROOT.BND，向"提供本镜像的同一台服务器"要 bundle。
-       适用于 HTTP Boot / 固件自带 PXE：不需要额外配置，但依赖该设备驱动认路径。
+    不再有 SFS 兜底：内核不按固定路径读 `\EFI\ZERO\ROOT.BND`（"SFS 只是固定路径读"）。
+    固定路径读取只留在 `QEMU_INTEGRATION_TEST` 构建里读 TEST.MF / RING3.BIN。
+    QEMU production lane 用 `tools/dev/pxe_provider` 当 BOOTX64.EFI 装 LoadFile2 递 bundle。
 
 ## 已验证
 
@@ -36,7 +31,7 @@
                                                        （serial.log 屏蔽 id 后 diff 为空，
                                                         com2.log 332B / serial 1044B 相同，
                                                         都含 root-main-thread-exit）
-    → QEMU 里没有 LoadFile2 provider，走的就是 SFS 兜底，行为未变
+    → QEMU 里没有原生 LoadFile2 provider；production lane 现在用 tools/dev/pxe_provider 当 BOOTX64.EFI
 
 ## bundle 认证：契约明写不做
 
@@ -82,7 +77,7 @@ GUID 小端 16 字节/End 0x7f 0xff 04 00）、越界不写、缓冲区不足返
     内核 dump: kind=termination reason=root-main-thread-exit
                boot source available, targets=3 acknowledgements=3
 
-与生产基线（SFS 取 bundle）的终端 dump 逐行一致，差别只有 provider 自己的探针字节。
+与生产 lane（同样经 pxe_provider 递 bundle）的终端 dump 逐行一致，差别只有 provider 自己的探针字节。
 
 排障结论（都写进了那份 README）：
 

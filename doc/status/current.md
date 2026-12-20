@@ -581,8 +581,11 @@
   （`doc/roadmap/com2-cutover.md`），COM2 的用户态消费者只剩 ones 侧的 grant/PUBLISH 路径。
 - Registry watch/overflow/rescan core已存在，但production ready smoke尚未实际发送`WATCH_CREATE`/`RESCAN`；Supervisor仍以nonblocking
   `PROCESS_WAIT` poll推进部分lifecycle并管理有界cleanup debt。
-- 受限`VTD_DENY_ALL_ACTIVATION=1` production bootstrap已消费外置sealed bundle索引并实际启动root；
-  generic production lane不建立VT-d deny-all（即没有“TE之后设备不能DMA写source”这一前提），Kernel在bootstrap入口fail closed（`stage=source-isolation`、`-ENOTSUP`），
+- `VTD_DENY_ALL_ACTIVATION=1` production bootstrap已消费外置sealed bundle索引并实际启动root；
+  `production-unisolated`（`EXTERNAL_ROOT=1`、`VTD_DENY_ALL_ACTIVATION=0`）已实现未隔离启动：EFI经LoadFile2捕获bundle，
+  `root_bundle_import_source()`按KARCH-015显式登记`TRUSTED_UNISOLATED` TCB DMA路径后启动root（不声称隔离/不声称source对DMA不可写）；
+  QEMU `production-unisolated-smoke` PASS（root-main-thread-exit、main_status=0、started_cpu_coverage=proven、stop_status=complete），真机未验。
+  generic production lane（`EXTERNAL_ROOT=0`）无external root交付路径，仍在bootstrap入口fail closed（`stage=source-isolation`、`-ENOTSUP`），
   早于create_root，不建立半成品root/process/thread。embedded root便利路径与root派生generated布局输入已从Kernel构建删除，
   `container.S`只保留Kernel-owned AP trampoline（integration fixture保留）；全部production lane的bundle（root.bnd）作为独立artifact交付。
   GCC Debug实际重建root布局、普通member及bundle-only config均保持Kernel ELF/EFI与closure identity不变、bundle摘要变化；定向fresh复审`deleg_045bd0a8`确认P2-1/2/4/5在受限scope闭合。

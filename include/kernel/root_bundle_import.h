@@ -16,8 +16,9 @@ int root_bundle_create_segment(const root_bundle_launch_source_t *launch,
 
 /* BSP 独占 bootstrap owner；BUILDING 只保存 ledger identity，不分配 backing。 */
 int root_bundle_capture_boot_source(void);
-/* 仅在 CPU 初始化和成功 deny-all 后、scheduler/AP 启动前调用。 */
-int root_bundle_import_isolated_source(void);
+/* 在 CPU 初始化和 source import 时点、scheduler/AP 启动前调用。
+ * 隔离模式要求 VT-d deny-all 已 ACTIVE；未隔离模式按 KARCH-015 显式登记受信 TCB DMA 路径。 */
+int root_bundle_import_source(void);
 /* 调用方持有私有 sealed object 的 creator reference；只读逐页访问。 */
 int root_bundle_source_read(const memory_object_t *source, size_t actual_bytes,
 	size_t offset, uint8_t *destination, size_t length);

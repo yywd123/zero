@@ -50,8 +50,16 @@ def resolve_namespace(make_variables: dict[str, str], toolchain: str) -> BuildOu
     suffix = f"{architecture}-{toolchain}"
     if make_variables["QEMU_INTEGRATION_TEST"] == "1":
         suffix += "-qemu-integration"
+        external = False
     else:
-        external = make_variables["VTD_DENY_ALL_ACTIVATION"] == "1"
+        external_value = make_variables.get("EXTERNAL_ROOT")
+        if external_value is None:
+            external = (make_variables["VTD_DENY_ALL_ACTIVATION"] == "1"
+                        and make_variables["QEMU_INTEGRATION_TEST"] != "1")
+        elif external_value in ("0", "1"):
+            external = external_value == "1"
+        else:
+            raise BuildOutputError("EXTERNAL_ROOT must be 0 or 1")
         terminal_profile = make_variables['ROOT_IMAGE_PROFILE'] if not external else "generic"
         suffix += f"-production-{terminal_profile}"
         if not external and make_variables["ROOT_FIXTURE_EXIT_AFTER_READY"] == "1":
@@ -63,6 +71,8 @@ def resolve_namespace(make_variables: dict[str, str], toolchain: str) -> BuildOu
             suffix += f"-smoke-i{smoke}"
         if make_variables["VTD_DENY_ALL_ACTIVATION"] == "1":
             suffix += "-vtd-deny-all"
+        elif external:
+            suffix += "-external-root"
         # root 映像槽换成模板 occupant 时必须换目录，否则会覆盖同 variant 的
         # production 产物（zero.efi / root.bnd 是同一路径）。
         if make_variables.get("ROOT_TEMPLATE", "0") == "1":
@@ -76,11 +86,13 @@ def resolve_namespace(make_variables: dict[str, str], toolchain: str) -> BuildOu
         bundle_suffix += f"-smoke-i{make_variables['PRODUCTION_SMOKE_INJECT_MASK']}"
     if make_variables["VTD_DENY_ALL_ACTIVATION"] == "1":
         bundle_suffix += "-vtd-deny-all"
+    elif external:
+        bundle_suffix += "-external-root"
     if make_variables.get("ROOT_TEMPLATE", "0") == "1":
         bundle_suffix += "-root-template"
     bundle_relative = (Path("output") / "bundle" / mode / bundle_suffix
-                       if make_variables["VTD_DENY_ALL_ACTIVATION"] == "1"
-                       and make_variables["QEMU_INTEGRATION_TEST"] != "1" else relative)
+                       if external and make_variables["QEMU_INTEGRATION_TEST"] != "1"
+                       else relative)
     record: dict[str, object] = {
         "schema": "scaffold.build-output-namespace.v1",
         "scope": "anchored-repository-root",

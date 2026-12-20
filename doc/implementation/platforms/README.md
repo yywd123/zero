@@ -13,15 +13,15 @@ platforms/
 ```
 
 - 目录名只与架构有关；不把固件、IOMMU 等特性组合写进路径。
-- `baseline.md` 对能力类别提要求（如"存在受支持的 IOMMU 实现"），不点名具体实现。
+- `baseline.md` 对必需能力类别提要求，不点名具体实现；可选能力（如 IOMMU）同时登记缺失后果：有匹配实现时启用隔离，无匹配时标记 `TRUSTED_UNISOLATED` 并继续启动（KARCH-015）。
 - 能力目录下的文件对具体实现提要求（如 `vtd.md`、`amdvi.md`）。
 - 机制仍归 `doc/implementation/` 中对应 owner，条目只引用，不复制。
 
 ## 判定规则
 
 - 先按架构匹配目录：机器运行的架构决定读哪个 `baseline.md`。
-- `baseline.md` 的每条要求都必须成立；能力类要求以"该能力目录下存在一个判据成立且要求全部满足的条目"为准。
-- 不匹配任何架构，或某条能力要求没有匹配条目 → 不发布 root；不得按"最接近的"推断。
+- `baseline.md` 的必需要求都必须成立；可选能力要求：该能力目录下存在判据成立且要求全部满足的条目时启用该能力，否则按该能力的缺失后果处理。
+- 不匹配任何架构，或某条必需能力要求没有匹配条目 → 不发布 root；可选能力没有匹配条目按缺失后果处理（IOMMU 为标记 `TRUSTED_UNISOLATED` 并继续启动）；不得按"最接近的"推断。
 - 判据必须能从运行时事实判定，不使用型号、厂商名或市场名称。
 
 ## 索引
@@ -45,7 +45,7 @@ iommu implementation=absent|…
 通用失败签名：
 
 - CPU 缺项 → `panic: cpu: … is required`
-- 无受支持 IOMMU 实现 → 无 activation plan，不发布 root
+- 无受支持 IOMMU 实现 → 无 activation plan，标记 `TRUSTED_UNISOLATED` 并继续启动（隔离模式不启用；要求隔离的 claim 仍拒绝）
 - 无 UEFI root 来源 → `panic: production init: stage=source-isolation errno=-95`
 
 ## 变异规则

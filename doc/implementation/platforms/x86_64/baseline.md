@@ -4,7 +4,7 @@
 
 ## 适用判据
 
-运行在 x86_64 long mode。这是本目录的身份条件；固件、表、总线、IOMMU 都属于下面的要求。
+运行在 x86_64 long mode。这是本目录的身份条件；固件、表、总线是必需要求，IOMMU 是可选能力要求（见 KARCH-015）。
 
 ## 要求
 
@@ -14,7 +14,7 @@
 | 固件 | UEFI 2.x；EFI 阶段能取到 PCI Root Bridge I/O Protocol 且 `Configuration()` 成功 | EFI 阶段 `locate_handle_buffer` + `open_protocol` + `Configuration()` | 取不到 root 来源，不发布 root |
 | ACPI 表 | MADT、MCFG、HPET 存在且通过各自校验；IOMMU 描述表（DMAR/IVRS）由对应实现条目负责 | 表管理器 + 各消费者解析 | 对应消费者拒绝 |
 | 总线 | MCFG 描述的 ECAM 可访问 | `pci_topology_init()` + 枚举 | 无法枚举 requester，不发布 root |
-| IOMMU | **存在 `iommu/` 下某个条目：其判据在本机成立，且其要求全部满足** | 各实现条目自己的判据 | 无匹配实现，不发布 root |
+| IOMMU | 可选能力：存在 `iommu/` 下某个条目且其判据在本机成立、要求全部满足时启用隔离 | 各实现条目自己的判据 | 无匹配实现时标记 `TRUSTED_UNISOLATED` 并继续启动（隔离模式不启用） |
 
 本文件只说"需要什么能力"，不说"由哪家实现、以什么条件提供"。后者见 `iommu/`。
 
@@ -40,7 +40,7 @@ CPU 的 PAT layout 处理、xstate 策略、AVX 检测规则和构建参数归
 ## 失败签名
 
 - CPU 缺项 → `panic: cpu: … is required`
-- 无受支持 IOMMU 实现 → 无 activation plan，不发布 root
+- 无受支持 IOMMU 实现 → 无 activation plan，标记 `TRUSTED_UNISOLATED` 并继续启动（隔离模式不启用；要求隔离的 claim 仍拒绝）
 - 无 UEFI root 来源 → `panic: production init: stage=source-isolation errno=-95`
 
 ## 与其它文档

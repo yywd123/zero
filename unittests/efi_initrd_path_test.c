@@ -17,10 +17,10 @@ static bool initrd_path_layout_test(void) {
 	TEST_CHECK(path[1] == 0x03);   /* SubType: Vendor */
 	TEST_CHECK(path[2] == 20);     /* Length：只覆盖 vendor 节点 */
 	TEST_CHECK(path[3] == 0);
-	/* GUID 5568e427-68fc-4f3d-ac74-2bc35fa79c73，字段按小端落盘。 */
+	/* GUID 5568e427-68fc-4f3d-ac74-ca555231cc68，字段按小端落盘。 */
 	const uint8_t guid[16] = {
 		0x27, 0xe4, 0x68, 0x55, 0xfc, 0x68, 0x3d, 0x4f,
-		0xac, 0x74, 0x2b, 0xc3, 0x5f, 0xa7, 0x9c, 0x73,
+		0xac, 0x74, 0xca, 0x55, 0x52, 0x31, 0xcc, 0x68,
 	};
 	for(size_t i = 0; i < sizeof(guid); i++) TEST_CHECK(path[4 + i] == guid[i]);
 	TEST_CHECK(path[20] == 0x7f);  /* End of entire device path */
