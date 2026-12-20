@@ -684,7 +684,9 @@ int thread_suspend(thread_t *thread, thread_suspend_token_t *out_token) {
 	*out_token = thread_suspend_token_make(slot, generation);
 
 	if(thread->state == THREAD_READY) {
-		sched_remove_ready_unlocked(thread);
+		/* READY 且 owner 尚未在 finish 清除时，线程还不在 ready queue。 */
+		if(thread->running_cpu == THREAD_CPU_NONE)
+			sched_remove_ready_unlocked(thread);
 		thread->state = THREAD_SUSPENDED;
 	}
 
@@ -805,9 +807,14 @@ int thread_terminate_event(thread_t *thread, root_main_event_t event) {
 				&& thread == per_cpu->current_thread)))
 		root_main_exit_unlocked(thread);
 	if(thread->state == THREAD_READY) {
-		sched_remove_ready_unlocked(thread);
-		thread_mark_exited_unlocked(thread, &exit_completions);
-		sched_reaper_enqueue_unlocked(thread);
+		if(thread->running_cpu == THREAD_CPU_NONE) {
+			sched_remove_ready_unlocked(thread);
+			thread_mark_exited_unlocked(thread, &exit_completions);
+			sched_reaper_enqueue_unlocked(thread);
+		} else {
+			/* wake 与 switch finish 之间：线程尚未入 ready queue，由 owner 的 finish 处理终止。 */
+			reschedule = true;
+		}
 	} else if(thread->state == THREAD_SUSPENDED) {
 		thread_mark_exited_unlocked(thread, &exit_completions);
 		sched_reaper_enqueue_unlocked(thread);
@@ -1037,7 +1044,8 @@ static void sched_enqueue_unlocked(thread_t *thread) {
 }
 
 static void sched_remove_ready_unlocked(thread_t *thread) {
-	if(thread->state != THREAD_READY || list_empty(&thread->run_queue_node))
+	if(thread->state != THREAD_READY || thread->running_cpu != THREAD_CPU_NONE
+			|| list_empty(&thread->run_queue_node))
 		panic("sched: removing thread not present in ready queue");
 
 	uint32_t prio = thread->priority;

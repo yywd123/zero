@@ -154,7 +154,47 @@ bool root_main_terminal_test(void) {
 	int result = thread_terminate_event(&other,
 		(root_main_event_t){ .source = ROOT_MAIN_THREAD_TERMINATE });
 	bool ordinary = result == 0 && !saw_stop && other.state == THREAD_EXITED;
-	TEST_CHECK(syscall(SYS_arch_prctl, ARCH_SET_GS, saved_gs) == 0);
 	TEST_CHECK(ordinary);
+	/*
+	 * READY + running_cpu!=NONE 是 wait wake 与 switch finish 之间的合法瞬态：
+	 * 线程尚未入 ready queue，由原 CPU 在 finish 阶段入队或处理终止。
+	 * terminate/suspend 不得把它当作“READY 必在队列里”。
+	 */
+	static thread_t ready_owned;
+	memset(&ready_owned, 0, sizeof(ready_owned));
+	ready_owned.process = &process;
+	ready_owned.state = THREAD_READY;
+	ready_owned.running_cpu = 0;
+	list_init(&ready_owned.run_queue_node);
+	list_init(&ready_owned.process_node);
+	list_init(&ready_owned.reap_queue_node);
+	kobject_init(&ready_owned.object, KOBJECT_TYPE_THREAD, fixture_release);
+	extern list_node_t cpu_list;
+	list_init(&cpu_list);
+	TEST_CHECK(syscall(SYS_arch_prctl, ARCH_SET_GS, &cpu) == 0);
+	result = thread_terminate_event(&ready_owned,
+		(root_main_event_t){ .source = ROOT_MAIN_THREAD_TERMINATE });
+	bool deferred_terminate = result == 0 && !saw_stop
+		&& ready_owned.terminate_requested
+		&& ready_owned.state == THREAD_READY
+		&& ready_owned.running_cpu == 0
+		&& list_empty(&ready_owned.run_queue_node);
+	TEST_CHECK(deferred_terminate);
+	static thread_t ready_to_suspend;
+	memset(&ready_to_suspend, 0, sizeof(ready_to_suspend));
+	ready_to_suspend.process = &process;
+	ready_to_suspend.state = THREAD_READY;
+	ready_to_suspend.running_cpu = 0;
+	list_init(&ready_to_suspend.run_queue_node);
+	list_init(&ready_to_suspend.process_node);
+	kobject_init(&ready_to_suspend.object, KOBJECT_TYPE_THREAD, fixture_release);
+	thread_suspend_token_t token = 0;
+	result = thread_suspend(&ready_to_suspend, &token);
+	bool deferred_suspend = result == 0 && token != 0 && !saw_stop
+		&& ready_to_suspend.state == THREAD_SUSPENDED
+		&& ready_to_suspend.running_cpu == 0
+		&& list_empty(&ready_to_suspend.run_queue_node);
+	TEST_CHECK(deferred_suspend);
+	TEST_CHECK(syscall(SYS_arch_prctl, ARCH_SET_GS, saved_gs) == 0);
 	return true;
 }
