@@ -1,7 +1,6 @@
 #include <kernel/device_graph.h>
 #include <kernel/device_graph_pci.h>
 #include <kernel/device_graph_firmware.h>
-#include <kernel/device_graph_catalog.h>
 
 #include "test.h"
 
@@ -111,33 +110,12 @@ bool device_graph_test(void) {
 		projection.entity_id, &projection) == 0);
 	TEST_CHECK(device_graph_project_entity_by_id(&graph, UINT64_C(0xdead),
 		&projection) == -ENODEV);
-	device_discovery_publication_t publication;
-	TEST_CHECK(device_graph_catalog_publication(&graph, 1, &publication) == 0
-		&& publication.identity.low == graph.entities[1].entity_id
-		&& publication.identity.high == (graph.entities[1].entity_id
-			^ UINT64_C(0xa5a55a5af0f00f0f))
-		&& publication.class_identity.low == DEVICE_GRAPH_CATALOG_CLASS_PCI_SUMMARY_LOW
-		&& publication.class_identity.high == DEVICE_GRAPH_CATALOG_CLASS_PCI_SUMMARY_HIGH
-		&& publication.generation == graph.generation
-		&& publication.resource_count == 0
-		&& publication.flags == ZERO_EXPERIMENTAL_DEVICE_FLAG_PRESENT
-		&& publication.property_count == 5
-		&& publication.properties[0].key
-			== ZERO_EXPERIMENTAL_DEVICE_PROPERTY_PCI_VENDOR_ID
-		&& publication.properties[0].value == pci.vendor_id
-		&& publication.properties[1].value == pci.device_id
-		&& publication.properties[2].value == pci.class_code
-		&& publication.properties[3].value == pci.subclass
-		&& publication.properties[4].value == pci.prog_if);
 	firmware.device = 31;
 	TEST_CHECK(device_graph_attach_acpi_fact(&graph, &firmware) == -ENODEV);
 	TEST_CHECK(device_graph_advance_generation(&graph, 11) == 0);
 	TEST_CHECK(graph.entities[0].state == DEVICE_GRAPH_ENTITY_STALE
 		&& device_graph_validate(&graph) == 0);
 	TEST_CHECK(device_graph_project_entity(&graph, 0, &projection) == -ESTALE);
-	TEST_CHECK(device_graph_catalog_publication(&graph, 0, &publication) == -ESTALE);
-	TEST_CHECK(device_graph_catalog_publication(&graph, graph.entity_count,
-		&publication) == -EINVAL);
 	TEST_CHECK(device_graph_attach_firmware(&graph, entity->entity_id,
 		&relation) == -ESTALE);
 	pci_function_fact_t replacement = pci;

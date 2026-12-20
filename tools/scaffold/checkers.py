@@ -246,7 +246,7 @@ def _interrupt_lifecycle(context: CheckContext) -> CheckResult:
         apic = (context.root / "src/arch/x86_64/kernel/apic.c").read_text()
         intr = (context.root / "src/arch/x86_64/kernel/intr.c").read_text()
         vector = (context.root / "src/kernel/external_vector.c").read_text()
-        claim = (context.root / "src/kernel/device/claim_authority.c").read_text()
+        grant_irq = (context.root / "src/kernel/resource/resource_grant_irq.c").read_text()
     except OSError as error:
         return CheckResult("check-interrupt-lifecycle-source", "ERROR", {}, str(error))
     errors = [f"xAPIC transaction lacks {token}" for token in
@@ -257,9 +257,9 @@ def _interrupt_lifecycle(context: CheckContext) -> CheckResult:
         errors.append("IRQ slot quarantine missing")
     if "external_vector_quarantined" not in vector:
         errors.append("vector quarantine bitmap missing")
-    if "external_vector_retire(irq->vector)" not in claim:
+    if "external_vector_retire(" not in grant_irq:
         errors.append("installed device IRQ is not retired")
-    if "external_vector_release(" in claim:
+    if "external_vector_release(" in grant_irq:
         errors.append("ambiguous vector release API returned")
     return CheckResult("check-interrupt-lifecycle-source", "FAIL" if errors else "PASS", {"errors": errors},
                        None if not errors else "; ".join(errors))

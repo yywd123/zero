@@ -3,10 +3,6 @@
 #include <kernel/cpu.h>
 #include <kernel/clocksource.h>
 #include <kernel/call_capability.h>
-#include <kernel/device_discovery_capability.h>
-#include <kernel/device_publish.h>
-#include <kernel/device_claim.h>
-#include <kernel/device_catalog_bootstrap.h>
 #include <kernel/endpoint_capability.h>
 #include <kernel/intr.h>
 #include <kernel/io.h>
@@ -506,63 +502,6 @@ static struct intr_regs_frame *syscall_handler(
 			frame->regs.rax = syscall_process_inspect(process, frame->regs.rdi,
 				frame->regs.rsi);
 			break;
-		case ZERO_EXPERIMENTAL_DEVICE_SYSCALL_PUBLISH:
-			frame->regs.rax = device_publish_syscall(process,
-				(cap_handle_t)frame->regs.rdi, frame->regs.rsi);
-			break;
-		case ZERO_EXPERIMENTAL_DEVICE_SYSCALL_CATALOG_SCAN:
-			frame->regs.rax = device_discovery_catalog_scan_syscall(process,
-				frame->regs.rdi);
-			break;
-		case ZERO_EXPERIMENTAL_DEVICE_SYSCALL_SCAN_NEXT:
-			frame->regs.rax = device_discovery_scan_next_syscall(process,
-				frame->regs.rdi, frame->regs.rsi);
-			break;
-		case ZERO_EXPERIMENTAL_DEVICE_SYSCALL_VIEW_DESCRIBE:
-			frame->regs.rax = device_discovery_view_describe_syscall(process,
-				frame->regs.rdi, frame->regs.rsi, frame->regs.rdx,
-				frame->regs.r10, frame->regs.r8);
-			break;
-		case ZERO_EXPERIMENTAL_DEVICE_SYSCALL_VIEW_REVALIDATE:
-			frame->regs.rax = device_discovery_view_revalidate_syscall(process,
-				frame->regs.rdi);
-			break;
-		case ZERO_EXPERIMENTAL_DEVICE_SYSCALL_CLAIM_PROPOSE:
-			frame->regs.rax = device_claim_propose_syscall(process,
-				frame->regs.rdi, frame->regs.rsi, frame->regs.rdx,
-				frame->regs.r10, frame->regs.r8, frame->regs.r9);
-			break;
-		case ZERO_EXPERIMENTAL_DEVICE_SYSCALL_PROPOSAL_DESCRIBE:
-			frame->regs.rax = device_claim_proposal_describe_syscall(process,
-				frame->regs.rdi, frame->regs.rsi, frame->regs.rdx,
-				frame->regs.r10, frame->regs.r8);
-			break;
-		case ZERO_EXPERIMENTAL_DEVICE_SYSCALL_RECEIPT_STATE_READ:
-			frame->regs.rax = device_claim_receipt_state_read_syscall(process,
-				frame->regs.rdi, frame->regs.rsi, frame->regs.rdx,
-				frame->regs.r10);
-			break;
-		case ZERO_EXPERIMENTAL_DEVICE_SYSCALL_RECEIPT_STATE_WAIT:
-			frame->regs.rax = device_claim_state_wait_syscall(process,
-				frame->regs.rdi, frame->regs.rsi, frame->regs.rdx,
-				frame->regs.r10, frame->regs.r8);
-			break;
-		case ZERO_EXPERIMENTAL_DEVICE_SYSCALL_RECEIPT_FORGET:
-			frame->regs.rax = device_claim_receipt_forget_syscall(process,
-				frame->regs.rdi);
-			break;
-		case ZERO_EXPERIMENTAL_DEVICE_SYSCALL_CLAIM_COMMIT:
-			frame->regs.rax = device_claim_commit_syscall(process,
-				frame->regs.rdi);
-			break;
-		case ZERO_EXPERIMENTAL_DEVICE_SYSCALL_MMIO_MAP:
-			frame->regs.rax = device_claim_mmio_map_syscall(process,
-				frame->regs.rdi, frame->regs.rsi);
-			break;
-		case ZERO_EXPERIMENTAL_DEVICE_SYSCALL_MMIO_UNMAP:
-			frame->regs.rax = device_claim_mmio_unmap_syscall(process,
-				frame->regs.rdi);
-			break;
 		case ZERO_EXPERIMENTAL_RESOURCE_GRANT_SYSCALL_ROOT_OPEN:
 			frame->regs.rax = resource_grant_root_open_syscall(process,
 				frame->regs.rdi);
@@ -582,18 +521,6 @@ static struct intr_regs_frame *syscall_handler(
 		case ZERO_EXPERIMENTAL_RESOURCE_GRANT_SYSCALL_RELEASE:
 			frame->regs.rax = resource_grant_release_syscall(process,
 				frame->regs.rdi);
-			break;
-		case ZERO_EXPERIMENTAL_DEVICE_SYSCALL_CATALOG_OPEN:
-			frame->regs.rax = device_catalog_bootstrap_open(process);
-			break;
-		case ZERO_EXPERIMENTAL_DEVICE_SYSCALL_CONTROL_STATE_READ:
-			frame->regs.rax = device_claim_control_state_read_syscall(process,
-				frame->regs.rdi, frame->regs.rsi, frame->regs.rdx,
-				frame->regs.r10);
-			break;
-		case ZERO_EXPERIMENTAL_DEVICE_SYSCALL_CONTROL_REVOKE:
-			frame->regs.rax = device_claim_control_revoke_syscall(process,
-				frame->regs.rdi, frame->regs.rsi, frame->regs.rdx);
 			break;
 		case ZERO_EXPERIMENTAL_DEVICE_SYSCALL_PIO_READ:
 			frame->regs.rax = resource_grant_pio_read(process,

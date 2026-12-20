@@ -285,46 +285,6 @@ int dmar_resolve_requester(const dmar_topology_t *topology,
 	return 0;
 }
 
-int dmar_ahci_d2_binding(const dmar_topology_t *topology,
-		const pci_topology_snapshot_t *pci, const pci_function_fact_t *target,
-		device_discovery_private_binding_t *binding) {
-	if(!pci || !target || !binding)
-		return -EINVAL;
-	pci_function_identity_t identity = pci_function_identity_from_fact(target);
-	const pci_function_fact_t *current_target = NULL;
-	int ret = pci_topology_resolve_identity(pci, &identity, &current_target);
-	if(ret != 0)
-		return ret == -ENODEV ? -ESTALE : ret;
-	target = current_target;
-	if(target->location.segment != 0
-			|| target->location.bus != 0 || target->location.device != 4
-			|| target->location.function != 0
-			|| target->vendor_id != 0x8086 || target->device_id != 0x2922
-			|| target->class_code != 0x01 || target->subclass != 0x06
-			|| target->prog_if != 0x01
-			|| PCI_HEADER_TYPE(target->header_type) != PCI_HEADER_TYPE_NORMAL
-			|| PCI_HEADER_TYPE_IS_MULTIFN(target->header_type)
-			|| pci_topology_has_sibling_function(pci, target))
-		return -ENODEV;
-	dmar_requester_proof_t proof;
-	ret = dmar_resolve_requester(topology, pci, target, &proof);
-	if(ret != 0) return ret;
-	if(proof.requester_id != 0x0020 || !proof.direct_root_endpoint)
-		return -EPERM;
-	*binding = (device_discovery_private_binding_t) {
-		.group_generation = proof.dmar_generation,
-		.flags = DEVICE_DISCOVERY_PRIVATE_PCI_BINDING
-			| DEVICE_DISCOVERY_PRIVATE_VERIFIED_SINGLETON,
-		.segment = proof.function.location.segment,
-		.requester_id = proof.requester_id,
-		.group_member_count = 1,
-		.bus = proof.function.location.bus,
-		.device = proof.function.location.device,
-		.function = proof.function.location.function,
-	};
-	return 0;
-}
-
 int dmar_discover_capabilities(const dmar_topology_t *topology,
 		dmar_register_read_t read_register, void *context,
 		dmar_capability_snapshot_t *snapshot) {

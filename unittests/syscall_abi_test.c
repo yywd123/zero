@@ -12,41 +12,6 @@
 
 bool syscall_abi_test(void) {
 	TEST_CHECK(ZERO_EXPERIMENTAL_DEVICE_ABI_EPOCH == 2);
-	TEST_CHECK(sizeof(zero_experimental_device_identity_t) == 16);
-	TEST_CHECK(alignof(zero_experimental_device_identity_t) == 8);
-	TEST_CHECK(sizeof(zero_experimental_device_record_header_t) == 8);
-	TEST_CHECK(offsetof(zero_experimental_device_record_header_t, type) == 0);
-	TEST_CHECK(offsetof(zero_experimental_device_record_header_t, flags) == 2);
-	TEST_CHECK(offsetof(zero_experimental_device_record_header_t, size) == 4);
-	TEST_CHECK(sizeof(zero_experimental_device_mmio_map_request_t) == 64);
-	TEST_CHECK(alignof(zero_experimental_device_mmio_map_request_t) == 8);
-	TEST_CHECK(offsetof(zero_experimental_device_mmio_map_request_t, epoch) == 4);
-	TEST_CHECK(offsetof(zero_experimental_device_mmio_map_request_t,
-		resource_offset) == 8);
-	TEST_CHECK(offsetof(zero_experimental_device_mmio_map_request_t,
-		request_identity) == 32);
-	TEST_CHECK(offsetof(zero_experimental_device_mmio_map_request_t,
-		protections) == 48);
-	TEST_CHECK(sizeof(zero_experimental_device_irq_delivery_t) == 64);
-	TEST_CHECK(alignof(zero_experimental_device_irq_delivery_t) == 8);
-	TEST_CHECK(offsetof(zero_experimental_device_irq_delivery_t,
-		delivery_identity) == 8);
-	TEST_CHECK(offsetof(zero_experimental_device_irq_delivery_t,
-		resource_epoch) == 24);
-	TEST_CHECK(offsetof(zero_experimental_device_irq_delivery_t,
-		delivery_sequence) == 32);
-	TEST_CHECK(offsetof(zero_experimental_device_irq_delivery_t,
-		timestamp_ns) == 48);
-	TEST_CHECK(sizeof(zero_experimental_device_irq_wait_request_t) == 48);
-	TEST_CHECK(alignof(zero_experimental_device_irq_wait_request_t) == 8);
-	TEST_CHECK(offsetof(zero_experimental_device_irq_wait_request_t,
-		deadline_ns) == 8);
-	TEST_CHECK(offsetof(zero_experimental_device_irq_wait_request_t,
-		wait_token) == 16);
-	TEST_CHECK(offsetof(zero_experimental_device_irq_wait_request_t,
-		reserved1) == 32);
-	TEST_CHECK(ZERO_EXPERIMENTAL_DEVICE_MMIO_PROT_MASK == 3);
-	TEST_CHECK(ZERO_EXPERIMENTAL_DEVICE_IRQ_DELIVERY_OVERFLOW == 4);
 	TEST_CHECK(ZERO_EXPERIMENTAL_CONSTRUCTION_THREAD_CREATE_REQUEST_SIZE == 96);
 	TEST_CHECK(sizeof(zero_experimental_construction_thread_create_request_t)
 		== 96);
@@ -121,17 +86,6 @@ bool syscall_abi_test(void) {
 	TEST_CHECK(KOBJECT_TYPE_ENDPOINT == 5);
 	TEST_CHECK(KOBJECT_TYPE_WAIT_TOKEN == 6);
 	TEST_CHECK(KOBJECT_TYPE_QUOTA_DOMAIN == 7);
-	TEST_CHECK(KOBJECT_TYPE_DEVICE_DISCOVERY_CATALOG == 15);
-	TEST_CHECK(KOBJECT_TYPE_DEVICE_DISCOVERY_SCAN == 16);
-	TEST_CHECK(KOBJECT_TYPE_DEVICE_DISCOVERY_VIEW == 17);
-	TEST_CHECK(KOBJECT_TYPE_DEVICE_CLAIM_PROPOSAL == 18);
-	TEST_CHECK(KOBJECT_TYPE_DEVICE_CLAIM_RECEIPT == 19);
-	TEST_CHECK(KOBJECT_TYPE_DEVICE_CLAIM_CONTROL == 20);
-	TEST_CHECK(KOBJECT_TYPE_DEVICE_RESOURCE_BUNDLE == 21);
-	TEST_CHECK(KOBJECT_TYPE_DEVICE_CLAIM_MMIO_RESOURCE == 23);
-	TEST_CHECK(KOBJECT_TYPE_DEVICE_CLAIM_MMIO_MAPPING == 24);
-	TEST_CHECK(KOBJECT_TYPE_DEVICE_CLAIM_IRQ_RESOURCE == 25);
-	TEST_CHECK(KOBJECT_TYPE_DEVICE_CLAIM_PIO_RESOURCE == 26);
 	TEST_CHECK(KOBJECT_TYPE_WAITSET == 27);
 	TEST_CHECK(KOBJECT_TYPE_CALL_COMPLETION == 28);
 	TEST_CHECK(KOBJECT_TYPE_FIRMWARE_WINDOW == 29);
@@ -160,21 +114,6 @@ bool syscall_abi_test(void) {
 	TEST_CHECK(sizeof(zero_experimental_call_reply_descriptor_t) == 48);
 	TEST_CHECK(sizeof(zero_experimental_call_completion_read_descriptor_t)
 		== 64);
-	TEST_CHECK(ZERO_EXPERIMENTAL_DEVICE_SYSCALL_CATALOG_SCAN == 0x7f000100);
-	TEST_CHECK(ZERO_EXPERIMENTAL_DEVICE_SYSCALL_SCAN_NEXT == 0x7f000101);
-	TEST_CHECK(ZERO_EXPERIMENTAL_DEVICE_SYSCALL_VIEW_DESCRIBE == 0x7f000102);
-	TEST_CHECK(ZERO_EXPERIMENTAL_DEVICE_SYSCALL_VIEW_REVALIDATE == 0x7f000103);
-	TEST_CHECK(ZERO_EXPERIMENTAL_DEVICE_SYSCALL_CLAIM_PROPOSE == 0x7f000104);
-	TEST_CHECK(ZERO_EXPERIMENTAL_DEVICE_SYSCALL_PROPOSAL_DESCRIBE == 0x7f000105);
-	TEST_CHECK(ZERO_EXPERIMENTAL_DEVICE_SYSCALL_RECEIPT_STATE_READ == 0x7f000107);
-	TEST_CHECK(ZERO_EXPERIMENTAL_DEVICE_SYSCALL_RECEIPT_STATE_WAIT == 0x7f000108);
-	TEST_CHECK(ZERO_EXPERIMENTAL_DEVICE_SYSCALL_RECEIPT_FORGET == 0x7f000109);
-	TEST_CHECK(ZERO_EXPERIMENTAL_DEVICE_SYSCALL_CLAIM_COMMIT == 0x7f00010a);
-	TEST_CHECK(ZERO_EXPERIMENTAL_DEVICE_SYSCALL_MMIO_MAP == 0x7f00010b);
-	TEST_CHECK(ZERO_EXPERIMENTAL_DEVICE_SYSCALL_MMIO_UNMAP == 0x7f00010c);
-	TEST_CHECK(ZERO_EXPERIMENTAL_DEVICE_SYSCALL_CATALOG_OPEN == 0x7f00010d);
-	TEST_CHECK(ZERO_EXPERIMENTAL_DEVICE_SYSCALL_CONTROL_STATE_READ == 0x7f00010e);
-	TEST_CHECK(ZERO_EXPERIMENTAL_DEVICE_SYSCALL_CONTROL_REVOKE == 0x7f00010f);
 	TEST_CHECK(ZERO_EXPERIMENTAL_DEVICE_SYSCALL_PIO_READ == 0x7f000111);
 	TEST_CHECK(ZERO_EXPERIMENTAL_DEVICE_SYSCALL_PIO_WRITE == 0x7f000112);
 	TEST_CHECK(ZERO_EXPERIMENTAL_DEVICE_SYSCALL_IRQ_ARM == 0x7f000113);
@@ -182,7 +121,6 @@ bool syscall_abi_test(void) {
 	TEST_CHECK(ZERO_EXPERIMENTAL_DEVICE_SYSCALL_IRQ_DELIVERY_READ == 0x7f000115);
 	TEST_CHECK(ZERO_EXPERIMENTAL_DEVICE_SYSCALL_IRQ_ACK == 0x7f000116);
 	TEST_CHECK(ZERO_EXPERIMENTAL_DEVICE_SYSCALL_IRQ_MASK == 0x7f000117);
-	TEST_CHECK(ZERO_EXPERIMENTAL_DEVICE_SYSCALL_PUBLISH == 0x7f000118);
 	TEST_CHECK(ZERO_EXPERIMENTAL_WAIT_ABI_EPOCH == 1);
 	TEST_CHECK(ZERO_EXPERIMENTAL_WAIT_SYSCALL_TOKEN_CREATE == 0x7f000300);
 	TEST_CHECK(ZERO_EXPERIMENTAL_WAIT_SYSCALL_CANCEL == 0x7f000301);
@@ -193,17 +131,6 @@ bool syscall_abi_test(void) {
 	TEST_CHECK(ZERO_EXPERIMENTAL_WAIT_SYSCALL_WAITSET_ADD == 0x7f000306);
 	TEST_CHECK(ZERO_EXPERIMENTAL_WAIT_SYSCALL_WAITSET_DELETE == 0x7f000307);
 	TEST_CHECK(ZERO_EXPERIMENTAL_WAIT_SYSCALL_WAITSET_WAIT == 0x7f000308);
-	TEST_CHECK(ZERO_EXPERIMENTAL_DEVICE_SCAN_NEXT_DESCRIPTOR_SIZE == 16);
-	TEST_CHECK(sizeof(zero_experimental_device_scan_next_descriptor_t) == 16);
-	TEST_CHECK(offsetof(zero_experimental_device_scan_next_descriptor_t,
-		view_handle) == 8);
-	TEST_CHECK(ZERO_EXPERIMENTAL_DEVICE_DISCOVERY_RECORD_SPAN_MAX == 96);
-	TEST_CHECK(sizeof(zero_experimental_device_profile_header_record_t) == 64);
-	TEST_CHECK(sizeof(zero_experimental_device_profile_resource_request_record_t)
-		== 80);
-	TEST_CHECK(sizeof(zero_experimental_device_proposal_summary_record_t) == 128);
-	TEST_CHECK(sizeof(zero_experimental_device_proposal_resource_record_t) == 104);
-	TEST_CHECK(sizeof(zero_experimental_device_receipt_status_record_t) == 128);
 	TEST_CHECK(SYSCALL_ENODEV == 19);
 	TEST_CHECK(SYSCALL_EINPROGRESS == 115);
 	TEST_CHECK(ZERO_EXPERIMENTAL_MEMORY_SLICE_MEMORY_RIGHT_CREATE_SLICE

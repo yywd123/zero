@@ -1,7 +1,6 @@
 #pragma once
 
 #include <drv/pci.h>
-#include <kernel/device_discovery.h>
 
 #define DMAR_MAX_ENTRIES 64U
 #define DMAR_MAX_DRHDS 16U
@@ -103,9 +102,6 @@ int dmar_parse(const void *table, size_t mapped_size,
 int dmar_resolve_requester(const dmar_topology_t *topology,
 	const pci_topology_snapshot_t *pci, const pci_function_fact_t *target,
 	dmar_requester_proof_t *proof);
-int dmar_ahci_d2_binding(const dmar_topology_t *topology,
-	const pci_topology_snapshot_t *pci, const pci_function_fact_t *target,
-	device_discovery_private_binding_t *binding);
 int dmar_discover_capabilities(const dmar_topology_t *topology,
 	dmar_register_read_t read_register, void *context,
 	dmar_capability_snapshot_t *snapshot);

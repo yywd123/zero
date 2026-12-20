@@ -23,6 +23,7 @@
 
 #include <utils/memutils.h>
 #include <utils/lock.h>
+#include <utils/atomic.h>
 #include <kernel/panic.h>
 
 #define VTD_CAP_ND_MASK UINT64_C(0x7)

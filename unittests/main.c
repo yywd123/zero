@@ -48,14 +48,11 @@ bool phase4_fault_gate_test(void);
 bool native_image_wire_v1_test(void);
 bool spawn_test(void);
 bool supervisor_runtime_test(void);
-bool device_discovery_test(void);
-bool pio_lease_test(void);
 bool resource_grant_test(void);
 bool resource_grant_irq_test(void);
 bool lifetime_anchor_test(void);
 bool external_vector_test(void);
 bool address_space_mapping_test(void);
-bool physical_resource_registry_test(void);
 bool firmware_memory_test(void);
 bool firmware_window_test(void);
 bool pci_window_test(void);
@@ -98,7 +95,6 @@ int main(int argc, char **argv) {
 		{"x86 cache writeback", cache_test},
 		{"external IRQ vector allocator", external_vector_test},
 		{"address-space mapping lifetime", address_space_mapping_test},
-		{"physical resource registry", physical_resource_registry_test},
 		{"firmware memory ledger", firmware_memory_test},
 		{"firmware window", firmware_window_test},
 		{"PCI config window model", pci_window_test},
@@ -141,10 +137,8 @@ int main(int argc, char **argv) {
 		{"supervisor runtime", supervisor_runtime_test},
 		{"registry wire V1/core/supervisor", registry_wire_v1_and_core_test},
 		{"phase4 fault gate", phase4_fault_gate_test},
-		{"pio lease", pio_lease_test},
 		{"resource grant", resource_grant_test},
 		{"resource grant irq", resource_grant_irq_test},
-		{"experimental device discovery", device_discovery_test},
 	};
 
 	printf("zero host unit tests (%s)\n", kmeta_get_build_triple());

@@ -6,7 +6,7 @@
  * resource grant 的规则引擎（内核内部，尚无 capability/boot 接线）。
  *
  * 这是 grant 语义的唯一实现点：子集、权利衰减、同父不重叠、形状良构、
- * 撤销的级联与后置条件。上层（capability、pio_lease、IRQ route）只负责
+ * 撤销的级联与后置条件。上层（capability、IRQ route）只负责
  * 把"谁在用这段范围"记进 leases 计数，不要在这里重复判断语义。
  *
  * 与公共记录的关系：`zero_experimental_resource_grant_description_t` 是

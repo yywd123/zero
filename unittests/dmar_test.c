@@ -493,38 +493,6 @@ bool dmar_test(void) {
 		== 0 && proof.requester_id == 0x118 && !proof.direct_root_endpoint);
 
 	topology = include_all_topology(0);
-	topology.proof_generation = 12;
-	device_discovery_private_binding_t binding;
-	TEST_CHECK(dmar_ahci_d2_binding(&topology, &pci, &target, &binding) == 0);
-	TEST_CHECK(binding.flags == (DEVICE_DISCOVERY_PRIVATE_PCI_BINDING
-		| DEVICE_DISCOVERY_PRIVATE_VERIFIED_SINGLETON)
-		&& binding.group_member_count == 1 && binding.group_generation == 12
-		&& binding.requester_id == 0x20 && binding.reserved8 == 0
-		&& binding.reserved32 == 0);
-	pci.functions[0].device_id = 0x2923;
-	TEST_CHECK(dmar_ahci_d2_binding(&topology, &pci, &target, &binding)
-		== -ENODEV);
-	pci.functions[0].device_id = 0x2922;
-	pci_function_fact_t sibling = target;
-	sibling.location.function = 1;
-	pci.functions[1] = sibling;
-	pci.count = 2;
-	TEST_CHECK(dmar_ahci_d2_binding(&topology, &pci, &target, &binding)
-		== -ENODEV);
-	pci.count = 1;
-	pci.functions[0].header_type |= PCI_HEADER_TYPE_MULTIFN;
-	TEST_CHECK(dmar_ahci_d2_binding(&topology, &pci, &target, &binding)
-		== -ENODEV);
-	pci.functions[0].header_type = PCI_HEADER_TYPE_NORMAL;
-	pci.functions[0].device_id = 0x2923;
-	TEST_CHECK(dmar_ahci_d2_binding(&topology, &pci, &target, &binding)
-		== -ENODEV);
-	pci.functions[0].device_id = 0x2922;
-	target.location.segment = 1;
-	TEST_CHECK(dmar_ahci_d2_binding(&topology, &pci, &target, &binding)
-		== -ESTALE);
-
-	topology = include_all_topology(0);
 	topology.proof_generation = 13;
 	topology.drhd_count = 2;
 	topology.drhds[1] = (dmar_drhd_t) {

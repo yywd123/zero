@@ -9,7 +9,6 @@
 #include <service/experimental/registry_actor.h>
 #include <zero/runtime.h>
 #include <service/experimental/supervisor_backend.h>
-#include <zero/experimental/device_syscall.h>
 #include <zero/experimental/construction_syscall.h>
 #include <zero/experimental/endpoint_syscall.h>
 #include <zero/experimental/memory_slice_syscall.h>
