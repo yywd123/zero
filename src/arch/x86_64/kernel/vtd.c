@@ -216,7 +216,7 @@ static int vtd_activation_fail(vtd_activation_authority_t *authority,
 	return error;
 }
 
-static int vtd_production_register_window(const vtd_production_register_io_t *io,
+static int vtd_register_window(const vtd_register_window_io_t *io,
 		size_t unit, uint32_t offset, uint8_t width) {
 	if(!io || !io->plan || !io->windows || unit >= io->plan->unit_count
 			|| unit >= io->windows->count || (width != 4 && width != 8))
@@ -270,7 +270,7 @@ static bool vtd_fault_record_offset(const vtd_unit_profile_t *profile,
 	return (relative & 7U) == 0 && (!high_only || (relative & 15U) == 8U);
 }
 
-static bool vtd_production_read_allowed(const vtd_unit_profile_t *profile,
+static bool vtd_register_read_allowed(const vtd_unit_profile_t *profile,
 		uint32_t offset, uint8_t width) {
 	uint32_t iotlb_command = VTD_REGISTER_IOTLB_COMMAND_OFFSET(profile);
 	return (width == 4 && (offset == 0x00 || offset == VTD_REG_GLOBAL_COMMAND
@@ -287,7 +287,7 @@ static bool vtd_production_read_allowed(const vtd_unit_profile_t *profile,
 		|| vtd_fault_record_offset(profile, offset, false)));
 }
 
-static bool vtd_production_write_allowed(const vtd_unit_profile_t *profile,
+static bool vtd_register_write_allowed(const vtd_unit_profile_t *profile,
 		uint32_t offset, uint8_t width, uint64_t value) {
 	uint32_t iotlb_command = VTD_REGISTER_IOTLB_COMMAND_OFFSET(profile);
 	return (width == 4 && (offset == VTD_REG_GLOBAL_COMMAND
@@ -304,7 +304,7 @@ static bool vtd_production_write_allowed(const vtd_unit_profile_t *profile,
 			&& value == VTD_LEGACY_FAULT_RECORD_VALID)));
 }
 
-static int vtd_production_register_write(const vtd_production_register_io_t *io,
+static int vtd_register_write(const vtd_register_window_io_t *io,
 		size_t unit, uint32_t offset, uint8_t width, uint64_t value) {
 	const dmar_register_window_t *window = &io->windows->units[unit];
 	if(offset > window->byte_length || width > window->byte_length - offset)
@@ -314,33 +314,33 @@ static int vtd_production_register_write(const vtd_production_register_io_t *io,
 	return 0;
 }
 
-int vtd_production_register_read64(void *private, size_t unit,
+int vtd_register_read64(void *private, size_t unit,
 		uint32_t offset, uint64_t *value) {
-	vtd_production_register_io_t *io = private;
-	int ret = vtd_production_register_window(io, unit, offset, 8);
-	if(ret != 0 || !value || !vtd_production_read_allowed(
+	vtd_register_window_io_t *io = private;
+	int ret = vtd_register_window(io, unit, offset, 8);
+	if(ret != 0 || !value || !vtd_register_read_allowed(
 			&io->plan->units[unit], offset, 8))
 		return ret != 0 ? ret : -EPERM;
 	return dmar_read_register_windows((void *)io->windows,
 		io->plan->units[unit].register_base, offset, 8, value);
 }
 
-int vtd_production_register_write64(void *private, size_t unit,
+int vtd_register_write64(void *private, size_t unit,
 		uint32_t offset, uint64_t value) {
-	vtd_production_register_io_t *io = private;
-	int ret = vtd_production_register_window(io, unit, offset, 8);
-	if(ret != 0 || !vtd_production_write_allowed(
+	vtd_register_window_io_t *io = private;
+	int ret = vtd_register_window(io, unit, offset, 8);
+	if(ret != 0 || !vtd_register_write_allowed(
 			&io->plan->units[unit], offset, 8, value))
 		return ret != 0 ? ret : -EPERM;
-	return vtd_production_register_write(io, unit, offset, 8, value);
+	return vtd_register_write(io, unit, offset, 8, value);
 }
 
-int vtd_production_register_read32(void *private, size_t unit,
+int vtd_register_read32(void *private, size_t unit,
 		uint32_t offset, uint32_t *value) {
-	vtd_production_register_io_t *io = private;
-	int ret = vtd_production_register_window(io, unit, offset, 4);
+	vtd_register_window_io_t *io = private;
+	int ret = vtd_register_window(io, unit, offset, 4);
 	uint64_t raw;
-	if(ret != 0 || !value || !vtd_production_read_allowed(
+	if(ret != 0 || !value || !vtd_register_read_allowed(
 			&io->plan->units[unit], offset, 4))
 		return ret != 0 ? ret : -EPERM;
 	ret = dmar_read_register_windows((void *)io->windows,
@@ -349,14 +349,14 @@ int vtd_production_register_read32(void *private, size_t unit,
 	return ret;
 }
 
-int vtd_production_register_write32(void *private, size_t unit,
+int vtd_register_write32(void *private, size_t unit,
 		uint32_t offset, uint32_t value) {
-	vtd_production_register_io_t *io = private;
-	int ret = vtd_production_register_window(io, unit, offset, 4);
-	if(ret != 0 || !vtd_production_write_allowed(
+	vtd_register_window_io_t *io = private;
+	int ret = vtd_register_window(io, unit, offset, 4);
+	if(ret != 0 || !vtd_register_write_allowed(
 			&io->plan->units[unit], offset, 4, value))
 		return ret != 0 ? ret : -EPERM;
-	return vtd_production_register_write(io, unit, offset, 4, value);
+	return vtd_register_write(io, unit, offset, 4, value);
 }
 
 int vtd_preflight_requesters(const vtd_activation_plan_t *plan,
@@ -454,7 +454,7 @@ int vtd_preflight_registers(const vtd_activation_plan_t *plan,
 	return 0;
 }
 
-static int vtd_production_table_page_allocate(void *private,
+static int vtd_table_page_allocate(void *private,
 		uintptr_t *out_physical, void **out_virtual) {
 	(void)private;
 	if(!out_physical || !out_virtual) return -EINVAL;
@@ -471,7 +471,7 @@ static int vtd_production_table_page_allocate(void *private,
 	return 0;
 }
 
-static void vtd_production_table_page_free(void *private,
+static void vtd_table_page_free(void *private,
 		uintptr_t physical, void *virtual_address) {
 	(void)private;
 	(void)virtual_address;
@@ -480,10 +480,10 @@ static void vtd_production_table_page_free(void *private,
 	buddy_free(pmem_pfn_to_page(physical >> MEM_4KSHIFT));
 }
 
-vtd_table_page_allocator_t vtd_production_table_page_allocator(void) {
+vtd_table_page_allocator_t vtd_table_page_allocator(void) {
 	return (vtd_table_page_allocator_t) {
-		.allocate = vtd_production_table_page_allocate,
-		.free = vtd_production_table_page_free,
+		.allocate = vtd_table_page_allocate,
+		.free = vtd_table_page_free,
 	};
 }
 
@@ -1734,7 +1734,7 @@ int vtd_fault_runtime_handle(vtd_fault_runtime_t *runtime,
 }
 
 #ifndef ZERO_HOST_TEST
-static struct intr_regs_frame *vtd_production_fault_handler(
+static struct intr_regs_frame *vtd_fault_handler(
 		struct intr_regs_frame *frame, void *data) {
 	vtd_fault_runtime_t *runtime = data;
 	int ret = vtd_fault_runtime_handle(runtime, clocksource_ns());
@@ -1749,8 +1749,8 @@ static struct intr_regs_frame *vtd_production_fault_handler(
 	return frame;
 }
 
-static int vtd_production_fault_mask(void *private, size_t unit) {
-	vtd_production_fault_context_t *context = private;
+static int vtd_fault_mask(void *private, size_t unit) {
+	vtd_fault_backend_context_t *context = private;
 	uint32_t control;
 	int ret = context->register32_io.read32(context->register32_io.private,
 		unit, VTD_FAULT_EVENT_CONTROL_OFFSET, &control);
@@ -1766,23 +1766,23 @@ static int vtd_production_fault_mask(void *private, size_t unit) {
 		: (readback & VTD_FAULT_EVENT_MASKED) ? 0 : -EIO;
 }
 
-static int vtd_production_fault_allocate(void *private, size_t unit,
+static int vtd_fault_allocate(void *private, size_t unit,
 		uint8_t *vector) {
 	(void)private;
 	(void)unit;
 	return external_vector_allocate(vector);
 }
 
-static int vtd_production_fault_register(void *private, size_t unit,
+static int vtd_fault_register(void *private, size_t unit,
 		uint8_t vector) {
-	vtd_production_fault_context_t *context = private;
-	return intr_register_handler(vector, vtd_production_fault_handler,
+	vtd_fault_backend_context_t *context = private;
+	return intr_register_handler(vector, vtd_fault_handler,
 		&context->runtimes[unit]);
 }
 
-static int vtd_production_fault_program(void *private, size_t unit,
+static int vtd_fault_program(void *private, size_t unit,
 		uint8_t vector) {
-	vtd_production_fault_context_t *context = private;
+	vtd_fault_backend_context_t *context = private;
 	vtd_fault_msi_t msi;
 	int ret = vtd_fault_msi_build(context->destination_apic_id, vector, &msi);
 	if(ret != 0) return ret;
@@ -1808,8 +1808,8 @@ static int vtd_production_fault_program(void *private, size_t unit,
 		&& address == msi.address && data == msi.data ? 0 : -EIO;
 }
 
-static int vtd_production_fault_drain(void *private, size_t unit) {
-	vtd_production_fault_context_t *context = private;
+static int vtd_fault_drain(void *private, size_t unit) {
+	vtd_fault_backend_context_t *context = private;
 	vtd_fault_drain_receipt_t receipt;
 	int ret = vtd_fault_drain_legacy(&context->runtimes[unit].log,
 		context->plan, unit, clocksource_ns(), &context->register32_io,
@@ -1817,8 +1817,8 @@ static int vtd_production_fault_drain(void *private, size_t unit) {
 	return ret != 0 ? ret : receipt.fail_stop_required ? -EIO : 0;
 }
 
-static int vtd_production_fault_unmask(void *private, size_t unit) {
-	vtd_production_fault_context_t *context = private;
+static int vtd_fault_unmask(void *private, size_t unit) {
+	vtd_fault_backend_context_t *context = private;
 	uint32_t control;
 	int ret = context->register32_io.read32(context->register32_io.private,
 		unit, VTD_FAULT_EVENT_CONTROL_OFFSET, &control);
@@ -1842,9 +1842,9 @@ static int vtd_production_fault_unmask(void *private, size_t unit) {
 		: (control & VTD_FAULT_EVENT_MASKED) ? -EIO : 0;
 }
 
-static int vtd_production_fault_read_epoch(void *private, size_t unit,
+static int vtd_fault_read_epoch(void *private, size_t unit,
 		uint64_t *epoch) {
-	vtd_production_fault_context_t *context = private;
+	vtd_fault_backend_context_t *context = private;
 	if(!context || !context->plan || !epoch
 			|| unit >= context->plan->unit_count)
 		return -EINVAL;
@@ -1852,9 +1852,9 @@ static int vtd_production_fault_read_epoch(void *private, size_t unit,
 	return 0;
 }
 
-static int vtd_production_fault_wait_quiet(void *private, size_t unit,
+static int vtd_fault_wait_quiet(void *private, size_t unit,
 		uint8_t vector) {
-	vtd_production_fault_context_t *context = private;
+	vtd_fault_backend_context_t *context = private;
 	int ret = vtd_fault_event_wait_quiet(&context->register32_io, unit,
 		VTD_POLL_TIMEOUT_NS);
 	if(ret != 0) return ret;
@@ -1869,28 +1869,28 @@ static int vtd_production_fault_wait_quiet(void *private, size_t unit,
 	return -ETIMEDOUT;
 }
 
-static int vtd_production_fault_unregister(void *private, size_t unit,
+static int vtd_fault_unregister(void *private, size_t unit,
 		uint8_t vector) {
-	vtd_production_fault_context_t *context = private;
-	return irq_unregister(vector, vtd_production_fault_handler,
+	vtd_fault_backend_context_t *context = private;
+	return irq_unregister(vector, vtd_fault_handler,
 		&context->runtimes[unit]);
 }
 
-static int vtd_production_fault_cancel(void *private, size_t unit,
+static int vtd_fault_cancel(void *private, size_t unit,
 		uint8_t vector) {
 	(void)private;
 	(void)unit;
 	return external_vector_cancel(vector);
 }
 
-static int vtd_production_fault_retire(void *private, size_t unit,
+static int vtd_fault_retire(void *private, size_t unit,
 		uint8_t vector) {
 	(void)private;
 	(void)unit;
 	return external_vector_retire(vector);
 }
 
-int vtd_production_fault_backend_init(vtd_production_fault_context_t *context,
+int vtd_fault_backend_init(vtd_fault_backend_context_t *context,
 		const vtd_activation_plan_t *plan,
 		const dmar_register_windows_t *windows,
 		vtd_fault_readiness_backend_t *backend) {
@@ -1903,18 +1903,18 @@ int vtd_production_fault_backend_init(vtd_production_fault_context_t *context,
 	memset(context, 0, sizeof(*context));
 	context->plan = plan;
 	context->destination_apic_id = apic_id;
-	context->register_context = (vtd_production_register_io_t) {
+	context->register_context = (vtd_register_window_io_t) {
 		.plan = plan,
 		.windows = windows,
 	};
 	context->register64_io = (vtd_register_io_t) {
-		.read64 = vtd_production_register_read64,
-		.write64 = vtd_production_register_write64,
+		.read64 = vtd_register_read64,
+		.write64 = vtd_register_write64,
 		.private = &context->register_context,
 	};
 	context->register32_io = (vtd_register32_io_t) {
-		.read32 = vtd_production_register_read32,
-		.write32 = vtd_production_register_write32,
+		.read32 = vtd_register_read32,
+		.write32 = vtd_register_write32,
 		.private = &context->register_context,
 	};
 	for(size_t unit = 0; unit < plan->unit_count; ++unit) {
@@ -1926,36 +1926,36 @@ int vtd_production_fault_backend_init(vtd_production_fault_context_t *context,
 		if(ret != 0) return ret;
 	}
 	*backend = (vtd_fault_readiness_backend_t) {
-		.mask = vtd_production_fault_mask,
-		.allocate_vector = vtd_production_fault_allocate,
-		.register_handler = vtd_production_fault_register,
-		.program_msi = vtd_production_fault_program,
-		.initial_drain = vtd_production_fault_drain,
-		.unmask = vtd_production_fault_unmask,
-		.wait_quiet = vtd_production_fault_wait_quiet,
-		.read_epoch = vtd_production_fault_read_epoch,
-		.post_drain = vtd_production_fault_drain,
-		.unregister_handler = vtd_production_fault_unregister,
-		.cancel_vector = vtd_production_fault_cancel,
-		.retire_vector = vtd_production_fault_retire,
+		.mask = vtd_fault_mask,
+		.allocate_vector = vtd_fault_allocate,
+		.register_handler = vtd_fault_register,
+		.program_msi = vtd_fault_program,
+		.initial_drain = vtd_fault_drain,
+		.unmask = vtd_fault_unmask,
+		.wait_quiet = vtd_fault_wait_quiet,
+		.read_epoch = vtd_fault_read_epoch,
+		.post_drain = vtd_fault_drain,
+		.unregister_handler = vtd_fault_unregister,
+		.cancel_vector = vtd_fault_cancel,
+		.retire_vector = vtd_fault_retire,
 		.private = context,
 	};
 	return 0;
 }
 
-typedef struct vtd_production_activation_context {
+typedef struct vtd_activation_context {
 	const vtd_activation_plan_t *plan;
-	vtd_production_register_io_t register_context;
+	vtd_register_window_io_t register_context;
 	vtd_register_io_t register64;
 	vtd_register32_io_t register32;
 	vtd_table_storage_t storage;
 	vtd_table_publication_t publication;
 	vtd_fault_readiness_backend_t fault_backend;
 	vtd_fault_readiness_receipt_t fault_receipt;
-	vtd_production_fault_context_t fault;
-} vtd_production_activation_context_t;
+	vtd_fault_backend_context_t fault;
+} vtd_activation_context_t;
 
-static vtd_production_activation_context_t production_activation;
+static vtd_activation_context_t activation_context;
 
 static int vtd_pci_read_command(void *private, uint16_t segment, uint8_t bus,
 		uint8_t device, uint8_t function, uint16_t *command) {
@@ -2033,7 +2033,7 @@ static int vtd_poll64(const vtd_register_io_t *io, size_t unit,
 }
 
 static int vtd_activation_fault_ready(void *private, size_t unit) {
-	vtd_production_activation_context_t *context = private;
+	vtd_activation_context_t *context = private;
 	(void)unit;
 	return context->fault_receipt.unmasked_mask
 		== ((UINT32_C(1) << context->plan->unit_count) - 1U)
@@ -2042,7 +2042,7 @@ static int vtd_activation_fault_ready(void *private, size_t unit) {
 
 static int vtd_activation_install_root(void *private, size_t unit,
 		uintptr_t root_physical) {
-	vtd_production_activation_context_t *context = private;
+	vtd_activation_context_t *context = private;
 	int ret = context->register64.write64(context->register64.private, unit,
 		VTD_REG_ROOT_TABLE_ADDRESS, root_physical);
 	if(ret != 0) return ret;
@@ -2066,7 +2066,7 @@ static int vtd_activation_install_root(void *private, size_t unit,
 }
 
 static int vtd_activation_flush_write_buffer(void *private, size_t unit) {
-	vtd_production_activation_context_t *context = private;
+	vtd_activation_context_t *context = private;
 	if(!context->plan->units[unit].write_buffer_flush_required) return 0;
 	uint32_t command;
 	int ret = context->register32.read32(context->register32.private, unit,
@@ -2080,7 +2080,7 @@ static int vtd_activation_flush_write_buffer(void *private, size_t unit) {
 }
 
 static int vtd_activation_invalidate_context(void *private, size_t unit) {
-	vtd_production_activation_context_t *context = private;
+	vtd_activation_context_t *context = private;
 	int ret = context->register64.write64(context->register64.private, unit,
 		VTD_REG_CONTEXT_COMMAND, VTD_CONTEXT_COMMAND_ICC
 			| VTD_CONTEXT_COMMAND_GLOBAL);
@@ -2097,7 +2097,7 @@ static int vtd_activation_invalidate_context(void *private, size_t unit) {
 }
 
 static int vtd_activation_invalidate_iotlb(void *private, size_t unit) {
-	vtd_production_activation_context_t *context = private;
+	vtd_activation_context_t *context = private;
 	uint32_t offset = VTD_REGISTER_IOTLB_COMMAND_OFFSET(
 		&context->plan->units[unit]);
 	int ret = context->register64.write64(context->register64.private, unit,
@@ -2115,7 +2115,7 @@ static int vtd_activation_invalidate_iotlb(void *private, size_t unit) {
 }
 
 static int vtd_activation_enable_translation(void *private, size_t unit) {
-	vtd_production_activation_context_t *context = private;
+	vtd_activation_context_t *context = private;
 	uint32_t command;
 	int ret = context->register32.read32(context->register32.private, unit,
 		VTD_REG_GLOBAL_COMMAND, &command);
@@ -2125,7 +2125,7 @@ static int vtd_activation_enable_translation(void *private, size_t unit) {
 }
 
 static int vtd_activation_requesters_ready(void *private) {
-	vtd_production_activation_context_t *context = private;
+	vtd_activation_context_t *context = private;
 	if(context->plan->requester_audit_deferred) return 0;
 	vtd_pci_command_reader_t reader = { .read = vtd_pci_read_command };
 	vtd_preflight_receipt_t receipt;
@@ -2134,7 +2134,7 @@ static int vtd_activation_requesters_ready(void *private) {
 
 static int vtd_activation_translation_enabled(void *private, size_t unit,
 		bool *enabled) {
-	vtd_production_activation_context_t *context = private;
+	vtd_activation_context_t *context = private;
 	if(!enabled) return -EINVAL;
 	int ret = vtd_poll32(&context->register32, unit, VTD_REG_GLOBAL_STATUS,
 		VTD_GLOBAL_STATUS_TE, VTD_GLOBAL_STATUS_TE);
@@ -2148,14 +2148,14 @@ static int vtd_activation_writeback(void *private, const void *address,
 	return x86_cache_writeback_range(address, size);
 }
 
-static int vtd_production_activation_panic(int error,
+static int vtd_activation_panic(int error,
 		const vtd_activation_receipt_t *receipt) {
 	panic("vtd: deny-all activation fatal error=%d fault=0x%x root_commit=0x%x root=0x%x",
 		error, receipt->fault_ready_mask, receipt->root_committed_mask,
 		receipt->root_installed_mask);
 }
 
-static int vtd_production_precommit_fail(int error) {
+static int vtd_activation_precommit_fail(int error) {
 	vtd_activation_receipt_t receipt;
 	if(vtd_activation_authority_receipt_read(&runtime_authority, &receipt) == 0)
 		vtd_activation_fail(&runtime_authority, &receipt, error);
@@ -2178,20 +2178,20 @@ int vtd_runtime_activate_deny_all(const vtd_activation_plan_t *plan,
 	diagnostic_record_publish(DIAGNOSTIC_EVENT_VTD_ACTIVATION_BEGIN, 0,
 		VTD_DIAGNOSTIC_FLAGS, plan->unit_count, plan->requester_count,
 		plan->topology_generation, 0);
-	memset(&production_activation, 0, sizeof(production_activation));
-	production_activation.plan = plan;
-	production_activation.register_context = (vtd_production_register_io_t) {
+	memset(&activation_context, 0, sizeof(activation_context));
+	activation_context.plan = plan;
+	activation_context.register_context = (vtd_register_window_io_t) {
 		.plan = plan, .windows = windows,
 	};
-	production_activation.register64 = (vtd_register_io_t) {
-		.read64 = vtd_production_register_read64,
-		.write64 = vtd_production_register_write64,
-		.private = &production_activation.register_context,
+	activation_context.register64 = (vtd_register_io_t) {
+		.read64 = vtd_register_read64,
+		.write64 = vtd_register_write64,
+		.private = &activation_context.register_context,
 	};
-	production_activation.register32 = (vtd_register32_io_t) {
-		.read32 = vtd_production_register_read32,
-		.write32 = vtd_production_register_write32,
-		.private = &production_activation.register_context,
+	activation_context.register32 = (vtd_register32_io_t) {
+		.read32 = vtd_register_read32,
+		.write32 = vtd_register_write32,
+		.private = &activation_context.register_context,
 	};
 	vtd_pci_command_reader_t pci_reader = {
 		.read = vtd_pci_read_command,
@@ -2200,25 +2200,25 @@ int vtd_runtime_activate_deny_all(const vtd_activation_plan_t *plan,
 	if(!plan->requester_audit_deferred) {
 		ret = vtd_preflight_requesters(plan, &pci_reader,
 			&requester_preflight);
-		if(ret != 0) return vtd_production_precommit_fail(ret);
+		if(ret != 0) return vtd_activation_precommit_fail(ret);
 	}
 	vtd_preflight_receipt_t preflight;
-	ret = vtd_preflight_registers(plan, &production_activation.register32,
-		&production_activation.register64, &preflight);
+	ret = vtd_preflight_registers(plan, &activation_context.register32,
+		&activation_context.register64, &preflight);
 	if(ret != 0) {
 		if(ret == -EBUSY) {
 			for(size_t unit = 0; unit < plan->unit_count; ++unit) {
 				uint32_t status;
 				uint64_t context_command;
 				uint64_t iotlb_command;
-				if(production_activation.register32.read32(
-						production_activation.register32.private, unit,
+				if(activation_context.register32.read32(
+						activation_context.register32.private, unit,
 						VTD_REGISTER_GLOBAL_STATUS_OFFSET, &status) == 0
-						&& production_activation.register64.read64(
-						production_activation.register64.private, unit,
+						&& activation_context.register64.read64(
+						activation_context.register64.private, unit,
 						VTD_REGISTER_CONTEXT_COMMAND_OFFSET, &context_command) == 0
-						&& production_activation.register64.read64(
-						production_activation.register64.private, unit,
+						&& activation_context.register64.read64(
+						activation_context.register64.private, unit,
 						VTD_REGISTER_IOTLB_COMMAND_OFFSET(&plan->units[unit]),
 						&iotlb_command) == 0)
 					panic("vtd: register engine busy unit=%u status=0x%x ccmd=0x%llx iotlb=0x%llx",
@@ -2226,61 +2226,61 @@ int vtd_runtime_activate_deny_all(const vtd_activation_plan_t *plan,
 						iotlb_command);
 			}
 		}
-		return vtd_production_precommit_fail(ret);
+		return vtd_activation_precommit_fail(ret);
 	}
 	diagnostic_record_publish(DIAGNOSTIC_EVENT_VTD_PREFLIGHT_COMPLETE, 0,
 		VTD_DIAGNOSTIC_FLAGS, preflight.unit_checked_mask,
 		requester_preflight.requester_checked_mask[0], plan->unit_count,
 		plan->requester_count);
-	vtd_table_page_allocator_t allocator = vtd_production_table_page_allocator();
+	vtd_table_page_allocator_t allocator = vtd_table_page_allocator();
 	ret = vtd_table_storage_allocate(plan, &allocator,
-		&production_activation.storage);
-	if(ret != 0) return vtd_production_precommit_fail(ret);
-	ret = vtd_table_image_build(plan, &production_activation.storage);
+		&activation_context.storage);
+	if(ret != 0) return vtd_activation_precommit_fail(ret);
+	ret = vtd_table_image_build(plan, &activation_context.storage);
 	if(ret == 0) {
 		vtd_table_publisher_t publisher = {
 			.writeback = vtd_activation_writeback,
 		};
-		ret = vtd_table_image_publish(plan, &production_activation.storage,
-			&publisher, &production_activation.publication);
+		ret = vtd_table_image_publish(plan, &activation_context.storage,
+			&publisher, &activation_context.publication);
 	}
 	if(ret != 0) {
-		vtd_table_storage_release(&allocator, &production_activation.storage);
-		return vtd_production_precommit_fail(ret);
+		vtd_table_storage_release(&allocator, &activation_context.storage);
+		return vtd_activation_precommit_fail(ret);
 	}
 	diagnostic_record_publish(DIAGNOSTIC_EVENT_VTD_TABLES_PUBLISHED, 0,
-		VTD_DIAGNOSTIC_FLAGS, production_activation.publication.unit_count,
+		VTD_DIAGNOSTIC_FLAGS, activation_context.publication.unit_count,
 		plan->unit_count, VTD_BLOCKED_TABLE_PAGES, 0);
 	if(!plan->requester_audit_deferred) {
 		ret = vtd_preflight_requesters(plan, &pci_reader, &preflight);
 		if(ret != 0) {
 			vtd_table_storage_release(&allocator,
-				&production_activation.storage);
-			return vtd_production_precommit_fail(ret);
+				&activation_context.storage);
+			return vtd_activation_precommit_fail(ret);
 		}
 	}
-	ret = vtd_production_fault_backend_init(&production_activation.fault,
-		plan, windows, &production_activation.fault_backend);
+	ret = vtd_fault_backend_init(&activation_context.fault,
+		plan, windows, &activation_context.fault_backend);
 	if(ret != 0) {
-		vtd_table_storage_release(&allocator, &production_activation.storage);
-		return vtd_production_precommit_fail(ret);
+		vtd_table_storage_release(&allocator, &activation_context.storage);
+		return vtd_activation_precommit_fail(ret);
 	}
-	ret = vtd_fault_readiness_prepare(plan, &production_activation.fault_backend,
-		&runtime_authority, &production_activation.fault_receipt);
+	ret = vtd_fault_readiness_prepare(plan, &activation_context.fault_backend,
+		&runtime_authority, &activation_context.fault_receipt);
 	if(ret != 0) {
 		if(vtd_runtime_state() == VTD_RUNTIME_FATAL_STOP) {
 			vtd_activation_receipt_t fatal_receipt;
 			if(vtd_runtime_activation_receipt_read(&fatal_receipt) != 0)
 				fatal_receipt = (vtd_activation_receipt_t) {0};
-			return vtd_production_activation_panic(ret, &fatal_receipt);
+			return vtd_activation_panic(ret, &fatal_receipt);
 		}
-		vtd_table_storage_release(&allocator, &production_activation.storage);
+		vtd_table_storage_release(&allocator, &activation_context.storage);
 		return ret;
 	}
 	diagnostic_record_publish(DIAGNOSTIC_EVENT_VTD_FAULT_READY, 0,
-		VTD_DIAGNOSTIC_FLAGS, production_activation.fault_receipt.unmasked_mask,
-		production_activation.fault_receipt.post_drain_mask,
-		production_activation.fault_receipt.msi_programmed_mask, 0);
+		VTD_DIAGNOSTIC_FLAGS, activation_context.fault_receipt.unmasked_mask,
+		activation_context.fault_receipt.post_drain_mask,
+		activation_context.fault_receipt.msi_programmed_mask, 0);
 	vtd_activation_backend_t activation_backend = {
 		.fault_ready = vtd_activation_fault_ready,
 		.install_root = vtd_activation_install_root,
@@ -2290,37 +2290,37 @@ int vtd_runtime_activate_deny_all(const vtd_activation_plan_t *plan,
 		.requesters_ready = vtd_activation_requesters_ready,
 		.enable_translation = vtd_activation_enable_translation,
 		.translation_enabled = vtd_activation_translation_enabled,
-		.private = &production_activation,
+		.private = &activation_context,
 	};
 	vtd_activation_receipt_t receipt;
-	ret = vtd_activate_published_tables(plan, &production_activation.storage,
-		&production_activation.publication, &activation_backend,
+	ret = vtd_activate_published_tables(plan, &activation_context.storage,
+		&activation_context.publication, &activation_backend,
 		&runtime_authority, &receipt);
 	if(ret != 0 && vtd_runtime_state() == VTD_RUNTIME_FATAL_STOP)
-		return vtd_production_activation_panic(ret, &receipt);
+		return vtd_activation_panic(ret, &receipt);
 	return ret;
 }
 const vtd_fault_readiness_backend_t *vtd_runtime_fault_backend(void) {
-	if(!production_activation.fault_backend.mask)
+	if(!activation_context.fault_backend.mask)
 		return NULL;
-	return &production_activation.fault_backend;
+	return &activation_context.fault_backend;
 }
 
 int vtd_runtime_fault_readiness_receipt_read(
 		vtd_fault_readiness_receipt_t *receipt) {
-	if(!receipt || !production_activation.fault_backend.mask)
+	if(!receipt || !activation_context.fault_backend.mask)
 		return -EINVAL;
-	*receipt = production_activation.fault_receipt;
+	*receipt = activation_context.fault_receipt;
 	return 0;
 }
 
 int vtd_runtime_fault_runtime_read(size_t unit,
 		vtd_fault_runtime_t *runtime) {
-	if(!runtime || !production_activation.plan
-			|| unit >= production_activation.plan->unit_count
-			|| !production_activation.fault_backend.mask)
+	if(!runtime || !activation_context.plan
+			|| unit >= activation_context.plan->unit_count
+			|| !activation_context.fault_backend.mask)
 		return -EINVAL;
-	*runtime = production_activation.fault.runtimes[unit];
+	*runtime = activation_context.fault.runtimes[unit];
 	return 0;
 }
 #endif

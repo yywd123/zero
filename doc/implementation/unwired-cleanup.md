@@ -92,8 +92,8 @@
   已把这条局限写进工具头部（第4条）。
 - **已处置（零引用批第三批）**：删除`apic_read_lvt`（与已删的`apic_mask_lvt`成对）、
   `paging_protect`（同族的`paging_map`/`paging_unmap`仍在用）。零引用组从21降到19。
-  **误报修正（本批又两类）**：`vtd_production_register_{read,write}{32,64}`4个**不是**零引用——
-  它们经`.read32 = vtd_production_register_read32`赋值进backend函数指针表（`vtd.c:1589/1860`）；
+  **误报修正（本批又两类）**：`vtd_register_{read,write}{32,64}`4个**不是**零引用——
+  它们经`.read32 = vtd_register_read32`赋值进backend函数指针表（`vtd.c:1589/1860`）；
   `integration_hook_emit`/`integration_hook_query`也不是——它们经`INTEGRATION_HOOK_*`宏在
   生产代码`intr.c`/`sched.c`/`emergency_serial.c`被使用。
   由此确立一条操作纪律：**零引用结论必须再过一遍引用数反查**（引用数>2即"定义+声明"之外还有引用形式），
@@ -193,7 +193,7 @@
   `physical_resource_registry_lease_pin`、`process_begin_exit_deferred`、`process_waiter_attach`、
   `process_waiter_detach`，另有 `dmar_runtime_pci` 的 getter 已删、`arch_fatal_ist_entry` 属汇编误报）。
   13 个里 7 个是脚本头部已登记的误报（`__pmem_validate_pfn` 宏、`integration_hook_*` 宏、
-  `vtd_production_register_*` 函数指针表），**真候选 6 个**：本节已登记的 5 个（`prepare_mmio`、
+  `vtd_register_*` 函数指针表），**真候选 6 个**：本节已登记的 5 个（`prepare_mmio`、
   `device_discovery_remove`、`paging_direct_map_quarantine_mmio`、`claim_mmio_subscribe` 及其
   `_range_` 变体）加上本节新增的 `wait_token_object_consume`。
 - **交叉验证结论：两个工具的候选池不该合并**。`tools/audit/unwired_candidates.py` 要求

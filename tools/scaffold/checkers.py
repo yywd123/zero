@@ -347,7 +347,7 @@ def _vtd_capability_source(context: CheckContext) -> CheckResult:
     errors.extend(f"activation plan misses {token}" for token in (
         "vtd_interpret_unit_capability(", "vtd_build_activation_plan(", "all_units_translation_disabled = true",
         "fault_handling_required = true", "invalidation_required = true", "x86_cache_writeback_available()",
-        "vtd_production_register_read64(", "vtd_production_register_write64(", "vtd_production_register_write(",
+        "vtd_register_read64(", "vtd_register_write64(", "vtd_register_write(",
     ) if token not in vtd)
     if "device_claim_profile_ahci" in main:
         errors.append("production main publishes retired AHCI")

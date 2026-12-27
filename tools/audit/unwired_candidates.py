@@ -23,7 +23,7 @@
 (1) 把 owner 文件的整行都当调用者排除；(2) "只有定义行"没先剔除；(3) 漏掉 `unittests/` 与 `hosttests/`；
 (4) **宏包装**（`__pmem_validate_pfn` 经 `#ifndef NDEBUG` 的宏在 Debug 构建里活的；
 `integration_hook_emit/query` 经 `INTEGRATION_HOOK_*` 宏在生产代码 intr.c/sched.c/emergency_serial.c 里被使用）；
-(5) **函数指针表**（`vtd_production_register_read32` 等 4 个经 `.read32 = ...` 赋值进 backend 表）；
+(5) **函数指针表**（`vtd_register_read32` 等 4 个经 `.read32 = ...` 赋值进 backend 表）；
 (6) 取地址 `&name` 与字符串形式的名字。
 对策：任何"零引用"结论都要再做一遍**引用数反查** —— 引用数 > 2（定义+声明）就说明有第三种引用形式，
 逐个人工看过再决定，不要把脚本输出直接当选结论。

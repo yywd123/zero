@@ -100,8 +100,8 @@ typedef struct vtd_table_page_allocator {
 	void *private;
 } vtd_table_page_allocator_t;
 
-/* Production allocator: exact DMA32 pages with direct-map aliases. */
-vtd_table_page_allocator_t vtd_production_table_page_allocator(void);
+/* Kernel table-page allocator: exact DMA32 pages with direct-map aliases. */
+vtd_table_page_allocator_t vtd_table_page_allocator(void);
 
 typedef struct vtd_table_storage {
 	uint8_t unit_count;
@@ -243,10 +243,10 @@ typedef struct vtd_register32_io {
 	void *private;
 } vtd_register32_io_t;
 
-typedef struct vtd_production_register_io {
+typedef struct vtd_register_window_io {
 	const vtd_activation_plan_t *plan;
 	const dmar_register_windows_t *windows;
-} vtd_production_register_io_t;
+} vtd_register_window_io_t;
 
 typedef struct vtd_pci_command_reader {
 	int (*read)(void *private, uint16_t segment, uint8_t bus, uint8_t device,
@@ -317,16 +317,16 @@ typedef struct vtd_fault_runtime {
 } vtd_fault_runtime_t;
 
 #ifndef ZERO_HOST_TEST
-typedef struct vtd_production_fault_context {
+typedef struct vtd_fault_backend_context {
 	const vtd_activation_plan_t *plan;
-	vtd_production_register_io_t register_context;
+	vtd_register_window_io_t register_context;
 	vtd_register_io_t register64_io;
 	vtd_register32_io_t register32_io;
 	vtd_fault_runtime_t runtimes[DMAR_MAX_DRHDS];
 	uint32_t destination_apic_id;
-} vtd_production_fault_context_t;
+} vtd_fault_backend_context_t;
 
-int vtd_production_fault_backend_init(vtd_production_fault_context_t *context,
+int vtd_fault_backend_init(vtd_fault_backend_context_t *context,
 	const vtd_activation_plan_t *plan, const dmar_register_windows_t *windows,
 	vtd_fault_readiness_backend_t *backend);
 #endif
@@ -340,13 +340,13 @@ typedef enum vtd_plan_state {
 
 int vtd_interpret_unit_capability(const dmar_drhd_capability_t *raw,
 	uint8_t host_address_width, vtd_unit_profile_t *profile);
-int vtd_production_register_read64(void *private, size_t unit,
+int vtd_register_read64(void *private, size_t unit,
 	uint32_t offset, uint64_t *value);
-int vtd_production_register_write64(void *private, size_t unit,
+int vtd_register_write64(void *private, size_t unit,
 	uint32_t offset, uint64_t value);
-int vtd_production_register_read32(void *private, size_t unit,
+int vtd_register_read32(void *private, size_t unit,
 	uint32_t offset, uint32_t *value);
-int vtd_production_register_write32(void *private, size_t unit,
+int vtd_register_write32(void *private, size_t unit,
 	uint32_t offset, uint32_t value);
 int vtd_register_windows_validate(const vtd_activation_plan_t *plan,
 	const dmar_register_windows_t *windows);
