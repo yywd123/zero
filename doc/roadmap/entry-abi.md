@@ -533,6 +533,8 @@ number = 0x7f000000 | (area_id << 8) | operation_id
 ```
 
 - `area_id`和`operation_id`都是8-bit；每个area独占256个编号，不得借用相邻area的空槽。
+- 公共band是`area_id 0x01..0x7f`：所有Zero原生架构对同一编号必须表示同一操作和语义；公共操作不得放进架构私有band。
+- 架构私有band是`area_id 0x80..0xff`（共128个area、32768个编号）：它是每个架构的本地命名空间，每个架构的syscall表独立定义自己的area/操作，不要求跨架构的area_id或编号唯一。当前架构未定义的编号走unknown-syscall路径返回`-ENOSYS`。x86_64当前只用`0x80`（`0x7f008000..0x7f0080ff`）；需要更多操作时可继续使用`0x81..0xff`，不受其他架构占用影响。
 - `operation_id`只标识area内操作，不编码ABI epoch、descriptor version、object type或rights。
 - ABI epoch放在area header和descriptor中。同一编号若改变不兼容语义，必须经过显式ABI重置审查；不得仅提高
   descriptor epoch后让旧调用被静默解释成另一项操作。
@@ -545,7 +547,7 @@ number = 0x7f000000 | (area_id << 8) | operation_id
 
 | `area_id` | Band | Area | 当前已分配operation |
 |---:|---|---|---|
-| `0x01` | `0x7f000100..0x7f0001ff` | Device | `0x00..0x18`（0x06/0x10 已退役，号段留空不复用） |
+| `0x01` | `0x7f000100..0x7f0001ff` | Device | `0x00..0x18`（0x06/0x10 已退役；0x11/0x12 PIO 已迁至 x86_64 `0x80`） |
 | `0x02` | `0x7f000200..0x7f0002ff` | Construction | `0x00..0x0a` |
 | `0x03` | `0x7f000300..0x7f0003ff` | Wait/Waitset | `0x00..0x08` |
 | `0x04` | `0x7f000400..0x7f0004ff` | Memory Slice | `0x00` |
@@ -559,6 +561,14 @@ number = 0x7f000000 | (area_id << 8) | operation_id
 | `0x0c` | `0x7f000c00..0x7f000cff` | Firmware Window | `0x00..0x02` |
 | `0x0d` | `0x7f000d00..0x7f000dff` | PCI Window | `0x00..0x03` |
 | `0x0e` | `0x7f000e00..0x7f000eff` | Resource Grant | `0x00..0x06` |
+| `0x80` | `0x7f008000..0x7f0080ff` | x86_64 local: PIO | `0x00` PIO read, `0x01` PIO write |
+| `0x81..0xff` | — | x86_64 local | 空闲，留给后续 x86_64 操作族 |
+
+`x86_64` 的 `PIO_READ`/`PIO_WRITE` 原先在 Device 区 `0x11`/`0x12`，现已迁到架构私有区
+`0x80` 的 `0x00`/`0x01`（`include/zero/experimental/x86_64.h`）；旧槽不再由 dispatcher 处理。
+后续其他架构的私有 area 各自维护本地表，不需要跨架构登记或避让；同一 `area_id`/`operation_id` 在不同架构的私有band中可以是不同操作。公共band和私有band都不得跨区借用槽位。
+
+架构私有区在单个架构内按操作族分配：一个操作族占一个 `area_id`（超过256个操作时可连续占多个area），新族从下一个未使用的 `area_id` 开始；`0x80` 只属于 x86_64 的 PIO 族，其余 `0x81..0xff` 仍空闲。这样两个 PIO 编号不会挡住后续已成组的 syscall。
 
 `0x0c`（Firmware Window）和 `0x0d`（PCI Window）本来就带独立descriptor并已实现，
 此前漏登记；`0x0e` 是 Resource Grant 的正式区域。

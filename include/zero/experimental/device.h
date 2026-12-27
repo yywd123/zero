@@ -5,11 +5,11 @@
 #define ZERO_EXPERIMENTAL_DEVICE_ABI_EPOCH 2U
 
 /*
- * PIO/IRQ 兼容 syscall 号，当前由 resource grant 引擎实现。
+ * IRQ 兼容 syscall 号，当前由 resource grant 引擎实现。
+ * PIO 操作与 x86 port I/O 的语义强绑定，已迁到 x86_64 架构私有 band
+ * （`zero/experimental/x86_64.h`）；不要在本头重新引入。
  * catalog/claim/publish 家族已退役；不要在本头重新引入。
  */
-#define ZERO_EXPERIMENTAL_DEVICE_SYSCALL_PIO_READ UINT64_C(0x7f000111)
-#define ZERO_EXPERIMENTAL_DEVICE_SYSCALL_PIO_WRITE UINT64_C(0x7f000112)
 #define ZERO_EXPERIMENTAL_DEVICE_SYSCALL_IRQ_ARM UINT64_C(0x7f000113)
 #define ZERO_EXPERIMENTAL_DEVICE_SYSCALL_IRQ_WAIT UINT64_C(0x7f000114)
 #define ZERO_EXPERIMENTAL_DEVICE_SYSCALL_IRQ_DELIVERY_READ UINT64_C(0x7f000115)

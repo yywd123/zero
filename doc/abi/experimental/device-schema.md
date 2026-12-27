@@ -39,8 +39,8 @@ allocation和hard limit是experimental epoch 1事实；实现与header不支持�
 | `0x7f00010e` | control state read |
 | `0x7f00010f` | control revoke |
 | `0x7f000110` | bundle describe |
-| `0x7f000111` | PIO read |
-| `0x7f000112` | PIO write |
+| `0x7f000111` | 已空出；PIO read 迁至 x86_64 私有区 `0x7f008000` |
+| `0x7f000112` | 已空出；PIO write 迁至 x86_64 私有区 `0x7f008001` |
 | `0x7f000113` | IRQ arm |
 | `0x7f000114` | IRQ wait |
 | `0x7f000115` | IRQ delivery read |

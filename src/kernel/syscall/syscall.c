@@ -31,6 +31,7 @@
 #include <kernel/panic.h>
 
 #include <zero/experimental/device.h>
+#include <zero/experimental/x86_64.h>
 #include <zero/experimental/resource_grant.h>
 #include <zero/experimental/pci_window.h>
 
@@ -522,11 +523,11 @@ static struct intr_regs_frame *syscall_handler(
 			frame->regs.rax = resource_grant_release_syscall(process,
 				frame->regs.rdi);
 			break;
-		case ZERO_EXPERIMENTAL_DEVICE_SYSCALL_PIO_READ:
+		case ZERO_EXPERIMENTAL_X86_64_SYSCALL_PIO_READ:
 			frame->regs.rax = resource_grant_pio_read(process,
 				frame->regs.rdi, frame->regs.rsi, frame->regs.rdx);
 			break;
-		case ZERO_EXPERIMENTAL_DEVICE_SYSCALL_PIO_WRITE:
+		case ZERO_EXPERIMENTAL_X86_64_SYSCALL_PIO_WRITE:
 			frame->regs.rax = resource_grant_pio_write(process,
 				frame->regs.rdi, frame->regs.rsi, frame->regs.rdx,
 				frame->regs.r10);

@@ -1,6 +1,7 @@
 #include <kernel/syscall.h>
 #include <zero/experimental/call.h>
 #include <zero/experimental/device.h>
+#include <zero/experimental/x86_64.h>
 #include <zero/experimental/resource_grant.h>
 #include <zero/experimental/endpoint.h>
 #include <service/experimental/serial.h>
@@ -114,8 +115,8 @@ bool syscall_abi_test(void) {
 	TEST_CHECK(sizeof(zero_experimental_call_reply_descriptor_t) == 48);
 	TEST_CHECK(sizeof(zero_experimental_call_completion_read_descriptor_t)
 		== 64);
-	TEST_CHECK(ZERO_EXPERIMENTAL_DEVICE_SYSCALL_PIO_READ == 0x7f000111);
-	TEST_CHECK(ZERO_EXPERIMENTAL_DEVICE_SYSCALL_PIO_WRITE == 0x7f000112);
+	TEST_CHECK(ZERO_EXPERIMENTAL_X86_64_SYSCALL_PIO_READ == 0x7f008000);
+	TEST_CHECK(ZERO_EXPERIMENTAL_X86_64_SYSCALL_PIO_WRITE == 0x7f008001);
 	TEST_CHECK(ZERO_EXPERIMENTAL_DEVICE_SYSCALL_IRQ_ARM == 0x7f000113);
 	TEST_CHECK(ZERO_EXPERIMENTAL_DEVICE_SYSCALL_IRQ_WAIT == 0x7f000114);
 	TEST_CHECK(ZERO_EXPERIMENTAL_DEVICE_SYSCALL_IRQ_DELIVERY_READ == 0x7f000115);
