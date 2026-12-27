@@ -23,6 +23,8 @@ int irq_register_masked(uint8_t vector, intr_handler_t handler, void *data,
 int irq_unregister(uint8_t vector, intr_handler_t handler, void *data);
 int irq_mask(uint8_t vector, intr_handler_t handler, void *data);
 int irq_unmask(uint8_t vector, intr_handler_t handler, void *data);
+/* 最近一次 external vector EOI 的单调代次，用于验证 handler/dispatcher 完成。 */
+int intr_eoi_generation(uint8_t vector, uint64_t *generation);
 
 void intr_init(void);
 

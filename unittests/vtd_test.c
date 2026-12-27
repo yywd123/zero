@@ -18,13 +18,20 @@ static int activation_fail_event = -1;
 static uint16_t fault_present_mask;
 static int fault_ack_count;
 static int fault_ack_fail_after = -1;
+static uint32_t fault_status_value;
+static uint32_t fault_status_after_ack;
+static int fault_status_read_fail;
+static int fault_clear_overflow_fail;
+static size_t fault_read_order[8];
+static size_t fault_read_order_count;
+static uint32_t legacy_fault_status;
 static uint32_t register_offsets[16];
 static uint64_t register_values[16];
 static size_t register_event_count;
 static uint64_t legacy_fault_low[8];
 static uint64_t legacy_fault_high[8];
-static uint32_t register32_offsets[8];
-static uint32_t register32_values[8];
+static uint32_t register32_offsets[64];
+static uint32_t register32_values[64];
 static size_t register32_event_count;
 static uint32_t fault_event_control;
 static uint32_t fault_event_upper_address;
@@ -75,8 +82,11 @@ static int register_read32(void *private, size_t unit, uint32_t offset,
 	uint32_t *value) {
 	(void)private;
 	(void)unit;
-	register32_offsets[register32_event_count] = offset;
-	register32_values[register32_event_count++] = UINT32_MAX;
+	if(register32_event_count < TEST_ARRAY_SIZE(register32_offsets)) {
+		register32_offsets[register32_event_count] = offset;
+		register32_values[register32_event_count] = UINT32_MAX;
+		register32_event_count++;
+	}
 	if(offset == VTD_FAULT_EVENT_CONTROL_OFFSET)
 		*value = fault_event_control;
 	else if(offset == VTD_FAULT_EVENT_UPPER_ADDRESS_OFFSET)
@@ -85,6 +95,8 @@ static int register_read32(void *private, size_t unit, uint32_t offset,
 		*value = fault_event_address;
 	else if(offset == VTD_FAULT_EVENT_DATA_OFFSET)
 		*value = fault_event_data;
+	else if(offset == VTD_REGISTER_FAULT_STATUS_OFFSET)
+		*value = legacy_fault_status;
 	else return -EINVAL;
 	return 0;
 }
@@ -93,14 +105,21 @@ static int register_write32(void *private, size_t unit, uint32_t offset,
 	uint32_t value) {
 	(void)private;
 	(void)unit;
-	register32_offsets[register32_event_count] = offset;
-	register32_values[register32_event_count++] = value;
+	if(register32_event_count < TEST_ARRAY_SIZE(register32_offsets)) {
+		register32_offsets[register32_event_count] = offset;
+		register32_values[register32_event_count] = value;
+		register32_event_count++;
+	}
 	if(offset == VTD_FAULT_EVENT_CONTROL_OFFSET) fault_event_control = value;
+	else if(offset == VTD_REGISTER_FAULT_STATUS_OFFSET
+			&& value == VTD_FAULT_STATUS_PFO)
+		legacy_fault_status &= ~VTD_FAULT_STATUS_PFO;
 	return 0;
 }
 static uint8_t readiness_events[64];
 static size_t readiness_event_count;
 static int readiness_fail_event = -1;
+static uint64_t readiness_epoch_values[DMAR_MAX_DRHDS];
 
 static int readiness_event(uint8_t phase, size_t unit) {
 	if(readiness_fail_event >= 0
@@ -144,6 +163,19 @@ static int readiness_drain(void *private, size_t unit) {
 static int readiness_unmask(void *private, size_t unit) {
 	(void)private;
 	return readiness_event(5, unit);
+}
+
+static int readiness_wait_quiet(void *private, size_t unit, uint8_t vector) {
+	(void)private;
+	if(vector != 0x40 + unit) return -EINVAL;
+	return readiness_event(6, unit);
+}
+
+static int readiness_read_epoch(void *private, size_t unit, uint64_t *epoch) {
+	(void)private;
+	if(unit >= DMAR_MAX_DRHDS || !epoch) return -EINVAL;
+	*epoch = readiness_epoch_values[unit];
+	return 0;
 }
 
 static int readiness_post_drain(void *private, size_t unit) {
@@ -199,9 +231,27 @@ static int register_write64(void *private, size_t unit, uint32_t offset,
 	return 0;
 }
 
-static int fault_read_record(void *private, size_t unit, size_t record,
-	bool *present, uint64_t *raw_low, uint64_t *raw_high) {
+static int fault_read_status(void *private, size_t unit, uint32_t *status) {
 	(void)private;
+	(void)unit;
+	if(fault_status_read_fail) return -EIO;
+	*status = fault_status_value;
+	return 0;
+}
+
+static int fault_clear_overflow(void *private, size_t unit) {
+	(void)private;
+	(void)unit;
+	if(fault_clear_overflow_fail) return -EIO;
+	fault_status_value &= ~VTD_FAULT_STATUS_PFO;
+	return 0;
+}
+
+static int fault_read_record(void *private, size_t unit, size_t record,
+		bool *present, uint64_t *raw_low, uint64_t *raw_high) {
+	(void)private;
+	if(fault_read_order_count < TEST_ARRAY_SIZE(fault_read_order))
+		fault_read_order[fault_read_order_count++] = record;
 	*present = (fault_present_mask & BIT(record)) != 0;
 	*raw_low = ((uint64_t)unit << 32) | record;
 	*raw_high = UINT64_C(0x8000000000000000) | record;
@@ -217,6 +267,8 @@ static int fault_ack_record(void *private, size_t unit, size_t record,
 	if(fault_ack_fail_after >= 0 && fault_ack_count >= fault_ack_fail_after)
 		return -EIO;
 	fault_ack_count++;
+	fault_present_mask &= (uint16_t)~BIT(record);
+	fault_status_value = fault_status_after_ack;
 	return 0;
 }
 
@@ -667,44 +719,137 @@ bool vtd_test(void) {
 		&& activation_receipt.context_invalidated_mask == 0
 		&& activation_receipt.iotlb_invalidated_mask == 0
 		&& activation_receipt.translation_enabled_mask == 0
+		&& activation_receipt.first_error == -EIO
 		&& activation_receipt.quarantine_required
 		&& vtd_activation_authority_state(&authority)
 			== VTD_RUNTIME_FATAL_STOP);
+	vtd_activation_receipt_t retained_receipt;
+	TEST_CHECK(vtd_activation_authority_receipt_read(&authority,
+		&retained_receipt) == 0
+		&& retained_receipt.first_error == -EIO
+		&& retained_receipt.quarantine_required
+		&& vtd_activation_authority_begin(&authority) == -EBUSY);
 	activation_fail_event = -1;
 	vtd_fault_log_t fault_log;
 	vtd_fault_log_init(&fault_log);
+	fault_log.current_epoch = 9;
 	TEST_CHECK(vtd_fault_log_append(&fault_log, &plan, 1, 1234,
+		VTD_FAULT_STATUS_PPF | (2U << VTD_FAULT_STATUS_FRI_SHIFT),
 		UINT64_C(0x1122334455667788), UINT64_C(0x99aabbccddeeff00)) == 0);
 	const vtd_fault_record_t *fault = vtd_fault_log_at(&fault_log, 0);
-	TEST_CHECK(fault && fault->sequence == 1
+	TEST_CHECK(fault && fault->sequence == 1 && fault->epoch == 9
 		&& fault->topology_generation == plan.topology_generation
 		&& fault->timestamp_ns == 1234
 		&& fault->register_base == plan.units[1].register_base
 		&& fault->segment == plan.units[1].segment && fault->unit == 1
+		&& fault->fault_status ==
+			(VTD_FAULT_STATUS_PPF | (2U << VTD_FAULT_STATUS_FRI_SHIFT))
 		&& fault->raw_low == UINT64_C(0x1122334455667788)
 		&& fault->raw_high == UINT64_C(0x99aabbccddeeff00));
 	for(size_t i = 1; i < VTD_FAULT_LOG_CAPACITY; ++i)
-		TEST_CHECK(vtd_fault_log_append(&fault_log, &plan, 0, i, i, i) == 0);
-	TEST_CHECK(vtd_fault_log_append(&fault_log, &plan, 0, 0, 0, 0)
+		TEST_CHECK(vtd_fault_log_append(&fault_log, &plan, 0, i, 0, i, i) == 0);
+	TEST_CHECK(vtd_fault_log_append(&fault_log, &plan, 0, 0, 0, 0, 0)
 		== -ENOSPC && fault_log.overflowed
 		&& fault_log.count == VTD_FAULT_LOG_CAPACITY
 		&& vtd_fault_log_at(&fault_log, VTD_FAULT_LOG_CAPACITY) == NULL);
 	vtd_fault_log_init(&fault_log);
 	vtd_fault_drain_backend_t fault_backend = {
+		.read_status = fault_read_status,
 		.read_record = fault_read_record,
 		.ack_record = fault_ack_record,
+		.clear_overflow = fault_clear_overflow,
 	};
 	vtd_fault_drain_receipt_t fault_receipt;
 	fault_present_mask = BIT(0) | BIT(2);
+	fault_status_value = 0;
+	fault_status_after_ack = 0;
+	fault_status_read_fail = 0;
+	fault_clear_overflow_fail = 0;
+	fault_read_order_count = 0;
 	fault_ack_count = 0;
 	fault_ack_fail_after = -1;
 	TEST_CHECK(vtd_fault_drain_unit(&fault_log, &plan, 0, 5678,
 		&fault_backend, &fault_receipt) == 0);
-	TEST_CHECK(fault_receipt.inspected == plan.units[0].fault_record_count
+	TEST_CHECK(fault_receipt.scans == 2
+		&& fault_receipt.inspected == 2 * plan.units[0].fault_record_count
 		&& fault_receipt.persisted == 2 && fault_receipt.acknowledged == 2
+		&& !fault_receipt.overflow_observed
 		&& !fault_receipt.fail_stop_required && fault_log.count == 2
 		&& fault_ack_count == 2);
+	/* PPF=1 以 FRI 为起点，全环扫描（回绕）。 */
 	vtd_fault_log_init(&fault_log);
+	fault_read_order_count = 0;
+	fault_ack_count = 0;
+	fault_status_value = VTD_FAULT_STATUS_PPF
+		| (2U << VTD_FAULT_STATUS_FRI_SHIFT);
+	fault_status_after_ack = 0;
+	fault_present_mask = BIT(0) | BIT(2);
+	TEST_CHECK(vtd_fault_drain_unit(&fault_log, &plan, 0, 5679,
+		&fault_backend, &fault_receipt) == 0);
+	TEST_CHECK(fault_receipt.scans == 2 && fault_receipt.inspected == 8
+		&& fault_receipt.persisted == 2
+		&& fault_receipt.acknowledged == 2 && fault_log.count == 2);
+	TEST_CHECK(fault_read_order_count == 8
+		&& fault_read_order[0] == 2 && fault_read_order[1] == 3
+		&& fault_read_order[2] == 0 && fault_read_order[3] == 1
+		&& fault_read_order[4] == 0 && fault_read_order[5] == 1);
+	/* FRI 越界、未知 status bit、PPF 持续不清都 fail-stop。 */
+	vtd_fault_log_init(&fault_log);
+	fault_status_value = VTD_FAULT_STATUS_PPF
+		| ((uint32_t)plan.units[0].fault_record_count
+			<< VTD_FAULT_STATUS_FRI_SHIFT);
+	fault_present_mask = 0;
+	fault_read_order_count = 0;
+	TEST_CHECK(vtd_fault_drain_unit(&fault_log, &plan, 0, 5680,
+		&fault_backend, &fault_receipt) == -EIO);
+	TEST_CHECK(fault_receipt.fail_stop_required && fault_receipt.scans == 1
+		&& fault_receipt.inspected == 0);
+	fault_status_value = BIT(3);
+	TEST_CHECK(vtd_fault_drain_unit(&fault_log, &plan, 0, 5681,
+		&fault_backend, &fault_receipt) == -EIO);
+	TEST_CHECK(fault_receipt.fail_stop_required && fault_receipt.scans == 1);
+	fault_status_value = VTD_FAULT_STATUS_PPF;
+	fault_present_mask = 0;
+	TEST_CHECK(vtd_fault_drain_unit(&fault_log, &plan, 0, 5682,
+		&fault_backend, &fault_receipt) == -EIO);
+	TEST_CHECK(fault_receipt.fail_stop_required
+		&& fault_receipt.scans == VTD_FAULT_DRAIN_MAX_SCANS);
+	/* PFO：先持久化永久 overflow event、exact-bit W1C，再 fail-stop。 */
+	vtd_fault_log_init(&fault_log);
+	fault_present_mask = BIT(0);
+	fault_status_value = VTD_FAULT_STATUS_PFO | VTD_FAULT_STATUS_PPF;
+	fault_status_after_ack = VTD_FAULT_STATUS_PFO;
+	fault_ack_count = 0;
+	TEST_CHECK(vtd_fault_drain_unit(&fault_log, &plan, 0, 5683,
+		&fault_backend, &fault_receipt) == -EIO);
+	TEST_CHECK(fault_receipt.overflow_observed
+		&& fault_receipt.fail_stop_required && fault_receipt.persisted == 1
+		&& fault_receipt.acknowledged == 1
+		&& fault_log.hardware_overflow_count == 1
+		&& fault_log.last_overflow_fault_status
+			== VTD_FAULT_STATUS_PFO
+		&& fault_log.last_overflow_timestamp_ns == 5683
+		&& fault_log.last_overflow_unit == 0
+		&& fault_status_value == 0);
+	vtd_fault_log_init(&fault_log);
+	fault_status_value = VTD_FAULT_STATUS_PFO;
+	fault_clear_overflow_fail = 1;
+	TEST_CHECK(vtd_fault_drain_unit(&fault_log, &plan, 0, 5684,
+		&fault_backend, &fault_receipt) == -EIO);
+	TEST_CHECK(fault_receipt.overflow_observed
+		&& fault_receipt.fail_stop_required
+		&& fault_log.hardware_overflow_count == 1
+		&& fault_status_value == VTD_FAULT_STATUS_PFO);
+	fault_clear_overflow_fail = 0;
+	fault_status_read_fail = 1;
+	TEST_CHECK(vtd_fault_drain_unit(&fault_log, &plan, 0, 5685,
+		&fault_backend, &fault_receipt) == -EIO);
+	TEST_CHECK(fault_receipt.fail_stop_required && fault_receipt.scans == 0);
+	fault_status_read_fail = 0;
+	vtd_fault_log_init(&fault_log);
+	fault_status_value = 0;
+	fault_status_after_ack = 0;
+	fault_present_mask = BIT(0) | BIT(2);
 	fault_ack_count = 0;
 	fault_ack_fail_after = 1;
 	TEST_CHECK(vtd_fault_drain_unit(&fault_log, &plan, 0, 5678,
@@ -721,15 +866,21 @@ bool vtd_test(void) {
 	legacy_fault_low[2] = UINT64_C(0x6789a000);
 	legacy_fault_high[2] = VTD_LEGACY_FAULT_RECORD_VALID | 0x40;
 	register_event_count = 0;
+	vtd_register32_io_t register32_io = {
+		.read32 = register_read32,
+		.write32 = register_write32,
+	};
 	vtd_register_io_t register_io = {
 		.read64 = register_read64,
 		.write64 = register_write64,
 		.private = &plan,
 	};
+	legacy_fault_status = 0;
 	TEST_CHECK(vtd_fault_drain_legacy(&fault_log, &plan, 0, 9012,
-		&register_io, &fault_receipt) == 0);
+		&register32_io, &register_io, &fault_receipt) == 0);
 	uint32_t fault_base = plan.units[0].fault_record_offset;
-	TEST_CHECK(register_event_count == 8
+	TEST_CHECK(fault_receipt.scans == 2
+		&& register_event_count == 12
 		&& register_offsets[0] == fault_base + 8
 		&& register_offsets[1] == fault_base
 		&& register_offsets[2] == fault_base + 8
@@ -748,30 +899,37 @@ bool vtd_test(void) {
 		.program_msi = readiness_program,
 		.initial_drain = readiness_drain,
 		.unmask = readiness_unmask,
+		.wait_quiet = readiness_wait_quiet,
+		.read_epoch = readiness_read_epoch,
 		.post_drain = readiness_post_drain,
 		.unregister_handler = readiness_unregister,
 		.cancel_vector = readiness_cancel,
 		.retire_vector = readiness_retire,
 	};
+	readiness_epoch_values[0] = 0x1234;
+	readiness_epoch_values[1] = 0x5678;
 	vtd_fault_readiness_receipt_t readiness_receipt;
 	vtd_activation_authority_init(&authority, &plan);
 	readiness_event_count = 0;
 	readiness_fail_event = -1;
 	TEST_CHECK(vtd_fault_readiness_prepare(&plan, &readiness_backend,
 		&authority, &readiness_receipt) == 0);
-	TEST_CHECK(readiness_receipt.masked_mask == 0x3
+	TEST_CHECK(readiness_receipt.fault_epoch[0] == 0x1234
+		&& readiness_receipt.fault_epoch[1] == 0x5678
+		&& readiness_receipt.masked_mask == 0x3
 		&& readiness_receipt.vector_allocated_mask == 0x3
 		&& readiness_receipt.handler_registered_mask == 0x3
 		&& readiness_receipt.msi_programmed_mask == 0x3
 		&& readiness_receipt.initial_drain_mask == 0x3
 		&& readiness_receipt.unmasked_mask == 0x3
+		&& readiness_receipt.quiet_mask == 0x3
 		&& readiness_receipt.post_drain_mask == 0x3
 		&& !readiness_receipt.quarantine_required
-		&& readiness_event_count == 14
+		&& readiness_event_count == 16
 		&& vtd_activation_authority_state(&authority)
 			== VTD_RUNTIME_FAULT_COMMITTED);
 	const uint8_t expected_readiness_events[] = {
-		0, 1, 8, 9, 16, 17, 24, 25, 32, 33, 40, 41, 72, 73,
+		0, 1, 8, 9, 16, 17, 24, 25, 32, 33, 40, 41, 48, 49, 72, 73,
 	};
 	TEST_CHECK(memcmp(readiness_events, expected_readiness_events,
 		sizeof(expected_readiness_events)) == 0);
@@ -781,6 +939,8 @@ bool vtd_test(void) {
 	TEST_CHECK(vtd_activate_published_tables(&plan, &storage, &publication,
 		&activation_backend, &authority, &activation_receipt) == 0);
 	TEST_CHECK(vtd_activation_authority_state(&authority) == VTD_RUNTIME_ACTIVE
+		&& activation_receipt.fault_epoch[0] == 0x1234
+		&& activation_receipt.fault_epoch[1] == 0x5678
 		&& activation_receipt.fault_unmask_attempted_mask == 0x3
 		&& activation_receipt.final_translation_enabled_mask == 0x3);
 	vtd_activation_authority_init(&authority, &plan);
@@ -822,6 +982,18 @@ bool vtd_test(void) {
 		&& readiness_receipt.quarantine_required
 		&& vtd_activation_authority_state(&authority)
 			== VTD_RUNTIME_FATAL_STOP);
+	vtd_activation_authority_init(&authority, &plan);
+	readiness_event_count = 0;
+	readiness_fail_event = 12;
+	TEST_CHECK(vtd_fault_readiness_prepare(&plan, &readiness_backend,
+		&authority, &readiness_receipt) == -EIO);
+	TEST_CHECK(readiness_receipt.unmasked_mask == 0x3
+		&& readiness_receipt.quiet_mask == 0
+		&& readiness_receipt.post_drain_mask == 0
+		&& readiness_receipt.remasked_mask == 0x3
+		&& readiness_receipt.quarantine_required
+		&& vtd_activation_authority_state(&authority)
+			== VTD_RUNTIME_FATAL_STOP);
 	readiness_fail_event = -1;
 	vtd_fault_msi_t fault_msi;
 	TEST_CHECK(vtd_fault_msi_build(3, 0x40, &fault_msi) == 0);
@@ -840,10 +1012,6 @@ bool vtd_test(void) {
 		&& decoded_fault.fault_information == UINT64_C(0x123456789abcd000));
 	TEST_CHECK(vtd_fault_decode(0, 0, &decoded_fault) == -EINVAL);
 	TEST_CHECK(vtd_fault_msi_build(256, 0x40, &fault_msi) == -EINVAL);
-	vtd_register32_io_t register32_io = {
-		.read32 = register_read32,
-		.write32 = register_write32,
-	};
 	fault_event_control = BIT(30);
 	register32_event_count = 0;
 	TEST_CHECK(vtd_fault_msi_build(3, 0x40, &fault_msi) == 0);
@@ -875,13 +1043,25 @@ bool vtd_test(void) {
 		&& register32_offsets[5] == VTD_FAULT_EVENT_CONTROL_OFFSET
 		&& register32_offsets[6] == VTD_FAULT_EVENT_CONTROL_OFFSET
 		&& register32_values[6] == BIT(30));
+	fault_event_control = VTD_FAULT_EVENT_PENDING;
+	register32_event_count = 0;
+	TEST_CHECK(vtd_fault_event_wait_quiet(&register32_io, 0, 1) == -ETIMEDOUT
+		&& register32_event_count >= 1
+		&& register32_offsets[0] == VTD_FAULT_EVENT_CONTROL_OFFSET);
+	fault_event_control = 0;
+	register32_event_count = 0;
+	TEST_CHECK(vtd_fault_event_wait_quiet(&register32_io, 0, 100000000) == 0
+		&& vtd_fault_event_wait_quiet(NULL, 0, 1) == -EINVAL
+		&& vtd_fault_event_wait_quiet(&register32_io, 0, 0) == -EINVAL
+		&& register32_event_count == 1);
 	legacy_fault_low[0] = UINT64_C(0x12345000);
 	legacy_fault_high[0] = VTD_LEGACY_FAULT_RECORD_VALID | 0x20;
 	legacy_fault_low[2] = UINT64_C(0x6789a000);
 	legacy_fault_high[2] = VTD_LEGACY_FAULT_RECORD_VALID | 0x40;
+	legacy_fault_status = 0;
 	vtd_fault_runtime_t fault_runtime;
-	TEST_CHECK(vtd_fault_runtime_init(&fault_runtime, &plan, &register_io,
-		0) == 0 && fault_runtime.log.count == 0);
+	TEST_CHECK(vtd_fault_runtime_init(&fault_runtime, &plan, &register32_io,
+		&register_io, 0) == 0 && fault_runtime.log.count == 0);
 	register_event_count = 0;
 	TEST_CHECK(vtd_fault_runtime_handle(&fault_runtime, 10001) == 0
 		&& fault_runtime.interrupt_count == 1
@@ -891,6 +1071,24 @@ bool vtd_test(void) {
 	TEST_CHECK(vtd_fault_runtime_handle(&fault_runtime, 10002) == 0
 		&& fault_runtime.interrupt_count == 2
 		&& fault_runtime.log.count == 2);
+	uint64_t runtime_epoch = 0;
+	TEST_CHECK(vtd_fault_runtime_begin_epoch(&fault_runtime,
+		&runtime_epoch) == 0 && runtime_epoch == 1
+		&& fault_runtime.log.current_epoch == 1);
+	legacy_fault_high[0] = VTD_LEGACY_FAULT_RECORD_VALID | 0x20;
+	legacy_fault_high[2] = VTD_LEGACY_FAULT_RECORD_VALID | 0x40;
+	register_event_count = 0;
+	TEST_CHECK(vtd_fault_runtime_handle(&fault_runtime, 10004) == 0
+		&& fault_runtime.log.count == 4
+		&& fault_runtime.log.records[2].epoch == 1
+		&& fault_runtime.log.records[3].epoch == 1);
+	vtd_fault_runtime_t overflow_runtime;
+	TEST_CHECK(vtd_fault_runtime_init(&overflow_runtime, &plan,
+		&register32_io, &register_io, 0) == 0);
+	overflow_runtime.log.current_epoch = UINT64_MAX;
+	TEST_CHECK(vtd_fault_runtime_begin_epoch(&overflow_runtime,
+		&runtime_epoch) == -EOVERFLOW && overflow_runtime.fail_stop
+		&& overflow_runtime.log.current_epoch == UINT64_MAX);
 	legacy_fault_high[0] = VTD_LEGACY_FAULT_RECORD_VALID;
 	fault_runtime.register_io = NULL;
 	TEST_CHECK(vtd_fault_runtime_handle(&fault_runtime, 10003) == -EPERM

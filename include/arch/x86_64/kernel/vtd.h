@@ -6,12 +6,21 @@
 #define VTD_CONTEXT_TABLE_COUNT 256U
 #define VTD_BLOCKED_TABLE_PAGES (1U + VTD_CONTEXT_TABLE_COUNT + 1U)
 #define VTD_FAULT_LOG_CAPACITY 64U
+#define VTD_FAULT_DRAIN_MAX_SCANS 4U
+#define VTD_FAULT_DRAIN_MAX_RECORDS 64U
 #define VTD_LEGACY_FAULT_RECORD_VALID BIT(63)
+#define VTD_FAULT_STATUS_PFO BIT(0)
+#define VTD_FAULT_STATUS_PPF BIT(1)
+#define VTD_FAULT_STATUS_FRI_SHIFT 8U
+#define VTD_FAULT_STATUS_FRI_MASK UINT32_C(0xff00)
+#define VTD_FAULT_STATUS_SUPPORTED_MASK \
+	(VTD_FAULT_STATUS_PFO | VTD_FAULT_STATUS_PPF | VTD_FAULT_STATUS_FRI_MASK)
 #define VTD_FAULT_EVENT_CONTROL_OFFSET 0x38U
 #define VTD_FAULT_EVENT_DATA_OFFSET 0x3cU
 #define VTD_FAULT_EVENT_ADDRESS_OFFSET 0x40U
 #define VTD_FAULT_EVENT_UPPER_ADDRESS_OFFSET 0x44U
 #define VTD_FAULT_EVENT_MASKED BIT(31)
+#define VTD_FAULT_EVENT_PENDING BIT(24)
 #define VTD_GLOBAL_STATUS_TRANSLATION_ENABLED BIT(31)
 #define VTD_GLOBAL_STATUS_QUEUED_INVALIDATION_ENABLED BIT(26)
 #define VTD_GLOBAL_STATUS_INTERRUPT_REMAP_ENABLED BIT(25)
@@ -21,6 +30,7 @@
 #define VTD_REGISTER_GLOBAL_COMMAND_OFFSET 0x18U
 #define VTD_REGISTER_ROOT_TABLE_ADDRESS_OFFSET 0x20U
 #define VTD_REGISTER_CONTEXT_COMMAND_OFFSET 0x28U
+#define VTD_REGISTER_FAULT_STATUS_OFFSET 0x34U
 
 typedef struct vtd_unit_profile {
 	uint16_t segment;
@@ -130,6 +140,7 @@ typedef struct vtd_activation_receipt {
 	uint64_t topology_generation;
 	uint8_t unit_count;
 	int first_error;
+	uint64_t fault_epoch[DMAR_MAX_DRHDS];
 	uint32_t fault_unmask_attempted_mask;
 	uint32_t fault_ready_mask;
 	uint32_t root_committed_mask;
@@ -164,6 +175,7 @@ typedef struct vtd_activation_authority {
 
 typedef struct vtd_fault_record {
 	uint64_t sequence;
+	uint64_t epoch;
 	uint64_t topology_generation;
 	uint64_t timestamp_ns;
 	uint64_t register_base;
@@ -171,6 +183,7 @@ typedef struct vtd_fault_record {
 	uint64_t raw_high;
 	uint16_t segment;
 	uint8_t unit;
+	uint32_t fault_status;
 } vtd_fault_record_t;
 
 typedef struct vtd_fault_decoded {
@@ -185,23 +198,32 @@ typedef struct vtd_fault_decoded {
 
 typedef struct vtd_fault_log {
 	uint64_t next_sequence;
+	uint64_t current_epoch;
 	size_t count;
 	bool overflowed;
+	uint32_t hardware_overflow_count;
+	uint32_t last_overflow_fault_status;
+	uint64_t last_overflow_timestamp_ns;
+	uint8_t last_overflow_unit;
 	vtd_fault_record_t records[VTD_FAULT_LOG_CAPACITY];
 } vtd_fault_log_t;
 
 typedef struct vtd_fault_drain_backend {
+	int (*read_status)(void *private, size_t unit, uint32_t *status);
 	int (*read_record)(void *private, size_t unit, size_t record,
 		bool *present, uint64_t *raw_low, uint64_t *raw_high);
 	int (*ack_record)(void *private, size_t unit, size_t record,
 		uint64_t raw_low, uint64_t raw_high);
+	int (*clear_overflow)(void *private, size_t unit);
 	void *private;
 } vtd_fault_drain_backend_t;
 
 typedef struct vtd_fault_drain_receipt {
+	uint16_t scans;
 	uint16_t inspected;
 	uint16_t persisted;
 	uint16_t acknowledged;
+	bool overflow_observed;
 	bool fail_stop_required;
 } vtd_fault_drain_receipt_t;
 
@@ -255,6 +277,8 @@ typedef struct vtd_fault_readiness_backend {
 	int (*program_msi)(void *private, size_t unit, uint8_t vector);
 	int (*initial_drain)(void *private, size_t unit);
 	int (*unmask)(void *private, size_t unit);
+	int (*wait_quiet)(void *private, size_t unit, uint8_t vector);
+	int (*read_epoch)(void *private, size_t unit, uint64_t *epoch);
 	int (*post_drain)(void *private, size_t unit);
 	int (*unregister_handler)(void *private, size_t unit, uint8_t vector);
 	int (*cancel_vector)(void *private, size_t unit, uint8_t vector);
@@ -273,15 +297,18 @@ typedef struct vtd_fault_readiness_receipt {
 	uint32_t initial_drain_mask;
 	uint32_t unmask_attempted_mask;
 	uint32_t unmasked_mask;
+	uint32_t quiet_mask;
 	uint32_t remasked_mask;
 	uint32_t post_drain_mask;
 	uint32_t vector_retired_mask;
+	uint64_t fault_epoch[DMAR_MAX_DRHDS];
 	uint8_t vectors[DMAR_MAX_DRHDS];
 	bool quarantine_required;
 } vtd_fault_readiness_receipt_t;
 
 typedef struct vtd_fault_runtime {
 	const vtd_activation_plan_t *plan;
+	const vtd_register32_io_t *register32_io;
 	const vtd_register_io_t *register_io;
 	vtd_fault_log_t log;
 	uint8_t unit;
@@ -381,7 +408,7 @@ int vtd_fault_decode(uint64_t raw_low, uint64_t raw_high,
 	vtd_fault_decoded_t *decoded);
 int vtd_fault_log_append(vtd_fault_log_t *log,
 	const vtd_activation_plan_t *plan, size_t unit, uint64_t timestamp_ns,
-	uint64_t raw_low, uint64_t raw_high);
+	uint32_t fault_status, uint64_t raw_low, uint64_t raw_high);
 const vtd_fault_record_t *vtd_fault_log_at(const vtd_fault_log_t *log,
 	size_t index);
 int vtd_fault_drain_unit(vtd_fault_log_t *log,
@@ -390,6 +417,7 @@ int vtd_fault_drain_unit(vtd_fault_log_t *log,
 	vtd_fault_drain_receipt_t *receipt);
 int vtd_fault_drain_legacy(vtd_fault_log_t *log,
 	const vtd_activation_plan_t *plan, size_t unit, uint64_t timestamp_ns,
+	const vtd_register32_io_t *register32_io,
 	const vtd_register_io_t *register_io,
 	vtd_fault_drain_receipt_t *receipt);
 int vtd_fault_readiness_prepare(const vtd_activation_plan_t *plan,
@@ -404,9 +432,14 @@ int vtd_fault_event_program_masked(const vtd_register32_io_t *register_io,
 	size_t unit, const vtd_fault_msi_t *msi);
 int vtd_fault_event_unmask(const vtd_register32_io_t *register_io,
 	size_t unit);
+int vtd_fault_event_wait_quiet(const vtd_register32_io_t *register_io,
+	size_t unit, uint64_t timeout_ns);
 int vtd_fault_runtime_init(vtd_fault_runtime_t *runtime,
-	const vtd_activation_plan_t *plan, const vtd_register_io_t *register_io,
-	size_t unit);
+	const vtd_activation_plan_t *plan,
+	const vtd_register32_io_t *register32_io,
+	const vtd_register_io_t *register_io, size_t unit);
+int vtd_fault_runtime_begin_epoch(vtd_fault_runtime_t *runtime,
+	uint64_t *epoch);
 int vtd_fault_runtime_handle(vtd_fault_runtime_t *runtime,
 	uint64_t timestamp_ns);
 
@@ -426,3 +459,9 @@ int vtd_activation_authority_receipt_read(
 	vtd_activation_receipt_t *receipt);
 vtd_runtime_state_t vtd_runtime_state(void);
 int vtd_runtime_activation_receipt_read(vtd_activation_receipt_t *receipt);
+#ifndef ZERO_HOST_TEST
+const vtd_fault_readiness_backend_t *vtd_runtime_fault_backend(void);
+int vtd_runtime_fault_readiness_receipt_read(
+	vtd_fault_readiness_receipt_t *receipt);
+int vtd_runtime_fault_runtime_read(size_t unit, vtd_fault_runtime_t *runtime);
+#endif

@@ -270,6 +270,15 @@ def run(arguments: argparse.Namespace) -> int:
             "-serial", "chardev:serial1", "-device", "isa-debug-exit,iobase=0xf4,iosize=0x04",
             "-qmp", f"unix:{qmp},server=on,wait=off",
         ]
+        if profile == "vtd-fault-only":
+            ahci_disk = run_dir / "vtd-ahci.img"
+            with ahci_disk.open("wb") as disk:
+                disk.truncate(1024 * 1024)
+            qemu_argv.extend([
+                "-device", "ich9-ahci,id=vtd-ahci",
+                "-drive", f"id=vtd-ahci-disk,if=none,format=raw,file={ahci_disk}",
+                "-device", "ide-hd,drive=vtd-ahci-disk,bus=vtd-ahci.0",
+            ])
         launch_gdb = terminal_policy == "hang-on-fault" \
             and os.environ.get("ZERO_LAUNCH_GDB_ON_FAULT") == "1"
         gdb_skip_reason = None

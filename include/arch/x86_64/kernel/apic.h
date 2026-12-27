@@ -26,6 +26,8 @@
 #define APIC_REG_ID (0x20)
 #define APIC_REG_SVR (0xf0)
 #define APIC_REG_EOI (0xb0)
+#define APIC_REG_ISR_BASE (0x100)
+#define APIC_REG_IRR_BASE (0x200)
 #define APIC_REG_ESR (0x280)
 #define APIC_REG_ICR (0x300)
 #define APIC_REG_LVT_BASE (0x320)
@@ -49,6 +51,9 @@ uint32_t apic_ap_init(void);
 void apic_write32(uint32_t reg, uint32_t val);
 void apic_write64(uint32_t reg, uint64_t val);
 uint32_t apic_read32(uint32_t reg);
+bool apic_vector_pending(uint8_t vector);
+bool apic_vector_in_service(uint8_t vector);
+bool apic_vector_quiescent(uint8_t vector);
 
 void apic_write_lvt(uint32_t index, uint32_t val);
 

@@ -605,7 +605,9 @@
   hotplug、generation发布锁和runtime resource generation尚未实现。
 - VT-d Stage 1A deny-all production happy path已闭合：DMAR proof、requester归属、blocked tables、fault MSI基础路径、root install、global
   context/IOTLB invalidation和translation enable/readback已接入独立production artifact。
-- VT-d Stage 1B尚未完成完整`FSTS/FRI/PPF/PFO`稳定drain、`FECTL.IP`/APIC quiet、final drain和双epoch真实fault delivery。
+- VT-d Stage 1B 的 `FSTS/FRI/PPF/PFO` 稳定drain、unmask 后 `FECTL.IM/IP` bounded wait 及 readiness 阶段 assigned vector 的 APIC IRR/ISR quiescent wait 已实现，并通过 host 单测及 QEMU production smoke；
+  dispatcher 已增加 per-vector EOI generation 观测（`intr_eoi_generation`）。新增 `integration-vtd-fault` / `vtd-fault-only` 集成 lane，用 QEMU 次级 `ich9-ahci` 触发真实 DMA translation fault：注入前校验 `PxCMD.ST/PxCI/PxSACT` 并保持 Bus Master 关闭，触发后完成 `PxCMD.ST=0` / `GHC.HR` bounded reset / idle readback / Bus Master disable readback / UC status readback，再以 unmasked 状态验证 handler 排空、EOI generation 递增、`FECTL.PENDING=0` 与 APIC IRR/ISR quiescent，随后 mask/readback、final drain、unmask wait_quiet；同一 vector 上连续两个 epoch 均验证每 epoch 至少一条匹配 RID/access/IOVA 的 fault、所有额外 record 同 requester 可解释、两次独立 delivery 与最终 50 ms bounded quiet window（PPF/PFO=0 且无 late record）。fault epoch identity 由 fault runtime 的 `log.current_epoch` 拥有，生产 `unmask` 仅在 `FECTL.MASKED=1/PENDING=0` 的静默状态推进 epoch（handoff 线性化点），每条 fault record 记录所属 epoch，readiness/activation receipt 记录每 unit 的 `fault_epoch`；QEMU 两个 epoch 分别记录为 epoch 1/2，receipt epoch=1。QEMU 9.2.1 PASS，页基线 289/289（AHCI BAR 的 UC 重映射在 runner 页基线前完成）。该 lane 仍不等于真机VT-d/IRQ证明。
+  commit 后 hardware uncertainty 的 production fault-handler fatal sink 尚未由独立 lane 触发验收；host 单测已覆盖 fatal receipt 的 `first_error`/`quarantine_required`/`FATAL_STOP` 不可重开。
   Stage 1B闭合前不得开放AHCI requester attach、DMA/pin/IOVA、allowing domain或userspace DMA claim。
 - Hardware IRQ unregister后的vector和entry在本次启动内永久quarantine；只有从未安装route的reservation可取消。当前有界压力轮数受该
   安全预算约束，尚无certified reclaim。

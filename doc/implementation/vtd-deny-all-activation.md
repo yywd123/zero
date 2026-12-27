@@ -6,8 +6,7 @@
 完成后全部枚举PCI requester在首次translation enable前由legacy deny-all tables覆盖，全部DRHD fault delivery ready，translation
 在所有unit统一enable并readback。
 
-当前状态边界：Stage 1A无fault deny-all activation happy path已经实现；Stage 1B完整fault-status稳定drain、APIC quiet/final drain和
-双epoch真实fault delivery尚未闭合。当前事实和关闭动作分别见`doc/status/current.md`与`doc/status/current_todo.md`，本文只冻结完整Stage 1契约。
+当前状态和关闭动作以`doc/status/current.md`与`doc/status/current_todo.md`为准，本文只冻结完整Stage 1契约。
 
 本阶段不创建可用DMA domain，不attach AHCI到allowing domain，不发布AHCI、不开放DMA/pin/IOVA ABI。未知设备可以继续保持
 PCI Bus Master，但只能命中VT-d deny-all上下文。

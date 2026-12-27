@@ -77,7 +77,7 @@
 #define VTD_POLL_MAX_ITERATIONS UINT64_C(1000000)
 #define VTD_DIAGNOSTIC_FLAGS (DIAGNOSTIC_RECORD_FLAG_PERCPU_UNAVAILABLE \
 	| DIAGNOSTIC_RECORD_FLAG_TIMESTAMP_UNAVAILABLE)
-#define VTD_FAULT_STATUS_W1C_MASK UINT32_C(0x80000003)
+#define VTD_FAULT_STATUS_W1C_MASK VTD_FAULT_STATUS_PFO
 #define VTD_REGISTER_IOTLB_COMMAND_OFFSET(profile) \
 	((profile)->iotlb_register_offset + 8U)
 
@@ -291,7 +291,7 @@ static bool vtd_production_write_allowed(const vtd_unit_profile_t *profile,
 		uint32_t offset, uint8_t width, uint64_t value) {
 	uint32_t iotlb_command = VTD_REGISTER_IOTLB_COMMAND_OFFSET(profile);
 	return (width == 4 && (offset == VTD_REG_GLOBAL_COMMAND
-		|| offset == VTD_REG_FAULT_STATUS
+		|| (offset == VTD_REG_FAULT_STATUS && value == VTD_FAULT_STATUS_PFO)
 		|| offset == VTD_REG_FAULT_EVENT_CONTROL
 		|| offset == VTD_REG_FAULT_EVENT_DATA
 		|| offset == VTD_REG_FAULT_EVENT_ADDRESS
@@ -1159,7 +1159,7 @@ int vtd_fault_decode(uint64_t raw_low, uint64_t raw_high,
 
 int vtd_fault_log_append(vtd_fault_log_t *log,
 		const vtd_activation_plan_t *plan, size_t unit, uint64_t timestamp_ns,
-		uint64_t raw_low, uint64_t raw_high) {
+		uint32_t fault_status, uint64_t raw_low, uint64_t raw_high) {
 	if(!log || !plan || plan->topology_generation == 0
 			|| unit >= plan->unit_count || unit >= DMAR_MAX_DRHDS)
 		return -EINVAL;
@@ -1172,6 +1172,7 @@ int vtd_fault_log_append(vtd_fault_log_t *log,
 	const vtd_unit_profile_t *profile = &plan->units[unit];
 	log->records[log->count++] = (vtd_fault_record_t) {
 		.sequence = ++log->next_sequence,
+		.epoch = log->current_epoch,
 		.topology_generation = plan->topology_generation,
 		.timestamp_ns = timestamp_ns,
 		.register_base = profile->register_base,
@@ -1179,6 +1180,7 @@ int vtd_fault_log_append(vtd_fault_log_t *log,
 		.raw_high = raw_high,
 		.segment = profile->segment,
 		.unit = (uint8_t)unit,
+		.fault_status = fault_status,
 	};
 	return 0;
 }
@@ -1193,48 +1195,140 @@ int vtd_fault_drain_unit(vtd_fault_log_t *log,
 		const vtd_fault_drain_backend_t *backend,
 		vtd_fault_drain_receipt_t *receipt) {
 	if(!log || !plan || unit >= plan->unit_count || !backend
-			|| !backend->read_record || !backend->ack_record || !receipt)
+			|| !backend->read_status || !backend->read_record
+			|| !backend->ack_record || !backend->clear_overflow
+			|| !receipt)
 		return -EINVAL;
 	vtd_fault_drain_receipt_t result = {0};
-	for(size_t record = 0; record < plan->units[unit].fault_record_count;
-			record++) {
-		bool present = false;
-		uint64_t raw_low = 0;
-		uint64_t raw_high = 0;
-		int ret = backend->read_record(backend->private, unit, record,
-			&present, &raw_low, &raw_high);
-		if(ret != 0) {
-			result.fail_stop_required = true;
-			*receipt = result;
-			return ret;
-		}
-		result.inspected++;
-		if(!present) continue;
-		ret = vtd_fault_log_append(log, plan, unit, timestamp_ns,
-			raw_low, raw_high);
-		if(ret != 0) {
-			result.fail_stop_required = true;
-			*receipt = result;
-			return ret;
-		}
-		result.persisted++;
-		ret = backend->ack_record(backend->private, unit, record,
-			raw_low, raw_high);
-		if(ret != 0) {
-			result.fail_stop_required = true;
-			*receipt = result;
-			return ret;
-		}
-		result.acknowledged++;
+	const size_t record_count = plan->units[unit].fault_record_count;
+	if(record_count == 0 || record_count > VTD_FAULT_DRAIN_MAX_RECORDS) {
+		result.fail_stop_required = true;
+		*receipt = result;
+		return -EINVAL;
 	}
+	for(size_t scan = 0; scan < VTD_FAULT_DRAIN_MAX_SCANS; ++scan) {
+		uint32_t status = 0;
+		int ret = backend->read_status(backend->private, unit, &status);
+		if(ret != 0) {
+			result.fail_stop_required = true;
+			*receipt = result;
+			return ret;
+		}
+		result.scans++;
+		if(status & ~VTD_FAULT_STATUS_SUPPORTED_MASK) {
+			result.fail_stop_required = true;
+			*receipt = result;
+			return -EIO;
+		}
+		size_t start = 0;
+		if(status & VTD_FAULT_STATUS_PPF) {
+			size_t index = (status & VTD_FAULT_STATUS_FRI_MASK)
+				>> VTD_FAULT_STATUS_FRI_SHIFT;
+			if(index >= record_count) {
+				result.fail_stop_required = true;
+				*receipt = result;
+				return -EIO;
+			}
+			start = index;
+		}
+		bool saw_record = false;
+		for(size_t i = 0; i < record_count; ++i) {
+			size_t record = (start + i) % record_count;
+			bool present = false;
+			uint64_t raw_low = 0;
+			uint64_t raw_high = 0;
+			ret = backend->read_record(backend->private, unit, record,
+				&present, &raw_low, &raw_high);
+			if(ret != 0) {
+				result.fail_stop_required = true;
+				*receipt = result;
+				return ret;
+			}
+			result.inspected++;
+			if(!present) continue;
+			saw_record = true;
+			ret = vtd_fault_log_append(log, plan, unit, timestamp_ns,
+				status, raw_low, raw_high);
+			if(ret != 0) {
+				result.fail_stop_required = true;
+				*receipt = result;
+				return ret;
+			}
+			result.persisted++;
+			ret = backend->ack_record(backend->private, unit, record,
+				raw_low, raw_high);
+			if(ret != 0) {
+				result.fail_stop_required = true;
+				*receipt = result;
+				return ret;
+			}
+			result.acknowledged++;
+		}
+		uint32_t after = 0;
+		ret = backend->read_status(backend->private, unit, &after);
+		if(ret != 0) {
+			result.fail_stop_required = true;
+			*receipt = result;
+			return ret;
+		}
+		if(after & ~VTD_FAULT_STATUS_SUPPORTED_MASK) {
+			result.fail_stop_required = true;
+			*receipt = result;
+			return -EIO;
+		}
+		if(after & VTD_FAULT_STATUS_PFO) {
+			result.overflow_observed = true;
+			result.fail_stop_required = true;
+			if(log->hardware_overflow_count != UINT32_MAX)
+				log->hardware_overflow_count++;
+			log->last_overflow_fault_status = after;
+			log->last_overflow_timestamp_ns = timestamp_ns;
+			log->last_overflow_unit = (uint8_t)unit;
+			ret = backend->clear_overflow(backend->private, unit);
+			if(ret != 0) {
+				*receipt = result;
+				return ret;
+			}
+			ret = backend->read_status(backend->private, unit, &after);
+			if(ret != 0 || (after & VTD_FAULT_STATUS_PFO)) {
+				*receipt = result;
+				return ret != 0 ? ret : -EIO;
+			}
+			*receipt = result;
+			return -EIO;
+		}
+		if((after & VTD_FAULT_STATUS_PPF) || saw_record) continue;
+		*receipt = result;
+		return 0;
+	}
+	result.fail_stop_required = true;
 	*receipt = result;
-	return 0;
+	return -EIO;
 }
 
 typedef struct vtd_legacy_fault_context {
 	const vtd_activation_plan_t *plan;
+	const vtd_register32_io_t *register32_io;
 	const vtd_register_io_t *register_io;
 } vtd_legacy_fault_context_t;
+
+static int vtd_legacy_fault_read_status(void *private, size_t unit,
+		uint32_t *status) {
+	vtd_legacy_fault_context_t *context = private;
+	return context->register32_io->read32(context->register32_io->private,
+		unit, VTD_REG_FAULT_STATUS, status);
+}
+
+static int vtd_legacy_fault_clear_overflow(void *private, size_t unit) {
+	vtd_legacy_fault_context_t *context = private;
+	int ret = context->register32_io->write32(context->register32_io->private,
+		unit, VTD_REG_FAULT_STATUS, VTD_FAULT_STATUS_PFO);
+	if(ret != 0) return ret;
+	uint32_t status;
+	ret = context->register32_io->read32(context->register32_io->private,
+		unit, VTD_REG_FAULT_STATUS, &status);
+	return ret != 0 ? ret : (status & VTD_FAULT_STATUS_PFO) ? -EIO : 0;
+}
 
 static int vtd_legacy_fault_offset(const vtd_activation_plan_t *plan,
 		size_t unit, size_t record, uint32_t *low, uint32_t *high) {
@@ -1287,17 +1381,22 @@ static int vtd_legacy_fault_ack(void *private, size_t unit, size_t record,
 
 int vtd_fault_drain_legacy(vtd_fault_log_t *log,
 		const vtd_activation_plan_t *plan, size_t unit, uint64_t timestamp_ns,
+		const vtd_register32_io_t *register32_io,
 		const vtd_register_io_t *register_io,
 		vtd_fault_drain_receipt_t *receipt) {
-	if(!register_io || !register_io->read64 || !register_io->write64)
+	if(!register32_io || !register32_io->read32 || !register32_io->write32
+			|| !register_io || !register_io->read64 || !register_io->write64)
 		return -EINVAL;
 	vtd_legacy_fault_context_t context = {
 		.plan = plan,
+		.register32_io = register32_io,
 		.register_io = register_io,
 	};
 	vtd_fault_drain_backend_t backend = {
+		.read_status = vtd_legacy_fault_read_status,
 		.read_record = vtd_legacy_fault_read,
 		.ack_record = vtd_legacy_fault_ack,
+		.clear_overflow = vtd_legacy_fault_clear_overflow,
 		.private = &context,
 	};
 	return vtd_fault_drain_unit(log, plan, unit, timestamp_ns,
@@ -1385,7 +1484,7 @@ int vtd_fault_readiness_prepare(const vtd_activation_plan_t *plan,
 			|| !backend || !backend->mask || !backend->allocate_vector
 			|| !backend->register_handler || !backend->program_msi
 			|| !backend->initial_drain || !backend->unmask
-			|| !backend->post_drain
+			|| !backend->wait_quiet || !backend->post_drain
 			|| !backend->unregister_handler || !backend->cancel_vector
 			|| !backend->retire_vector || !authority || !receipt)
 		return -EINVAL;
@@ -1453,6 +1552,35 @@ int vtd_fault_readiness_prepare(const vtd_activation_plan_t *plan,
 			return ret;
 		}
 		result.unmasked_mask |= bit;
+		if(backend->read_epoch) {
+			uint64_t epoch = 0;
+			int epoch_ret = backend->read_epoch(backend->private, unit,
+				&epoch);
+			if(epoch_ret != 0 || epoch == 0) {
+				int error = epoch_ret != 0 ? epoch_ret : -EIO;
+				result.quarantine_required = true;
+				vtd_fault_readiness_remask_attempted(plan, backend,
+					&result);
+				vtd_activation_claim_fatal(authority, &activation,
+					error);
+				*receipt = result;
+				return error;
+			}
+			result.fault_epoch[unit] = epoch;
+			activation.fault_epoch[unit] = epoch;
+		}
+	}
+	for(size_t unit = 0; unit < plan->unit_count; ++unit) {
+		int ret = backend->wait_quiet(backend->private, unit,
+			result.vectors[unit]);
+		if(ret != 0) {
+			result.quarantine_required = true;
+			vtd_fault_readiness_remask_attempted(plan, backend, &result);
+			vtd_activation_claim_fatal(authority, &activation, ret);
+			*receipt = result;
+			return ret;
+		}
+		result.quiet_mask |= UINT32_C(1) << unit;
 	}
 	for(size_t unit = 0; unit < plan->unit_count; ++unit) {
 		int ret = backend->post_drain(backend->private, unit);
@@ -1539,29 +1667,68 @@ int vtd_fault_event_unmask(const vtd_register32_io_t *register_io,
 		VTD_FAULT_EVENT_CONTROL_OFFSET, control & ~VTD_FAULT_EVENT_MASKED);
 }
 
+int vtd_fault_event_wait_quiet(const vtd_register32_io_t *register_io,
+		size_t unit, uint64_t timeout_ns) {
+	if(!register_io || !register_io->read32 || timeout_ns == 0)
+		return -EINVAL;
+	uint64_t started = clocksource_ns();
+	for(uint64_t iteration = 0; iteration < VTD_POLL_MAX_ITERATIONS;
+			++iteration) {
+		uint32_t control;
+		int ret = register_io->read32(register_io->private, unit,
+			VTD_FAULT_EVENT_CONTROL_OFFSET, &control);
+		if(ret != 0) return ret;
+		if(!(control & (VTD_FAULT_EVENT_MASKED | VTD_FAULT_EVENT_PENDING)))
+			return 0;
+		if(clocksource_ns() - started >= timeout_ns) return -ETIMEDOUT;
+		asm volatile("pause");
+	}
+	return -ETIMEDOUT;
+}
+
 int vtd_fault_runtime_init(vtd_fault_runtime_t *runtime,
-		const vtd_activation_plan_t *plan, const vtd_register_io_t *register_io,
-		size_t unit) {
-	if(!runtime || !plan || !register_io || !register_io->read64
-			|| !register_io->write64 || unit >= plan->unit_count)
+		const vtd_activation_plan_t *plan,
+		const vtd_register32_io_t *register32_io,
+		const vtd_register_io_t *register_io, size_t unit) {
+	if(!runtime || !plan || !register32_io || !register32_io->read32
+			|| !register32_io->write32 || !register_io
+			|| !register_io->read64 || !register_io->write64
+			|| unit >= plan->unit_count)
 		return -EINVAL;
 	memset(runtime, 0, sizeof(*runtime));
 	runtime->plan = plan;
+	runtime->register32_io = register32_io;
 	runtime->register_io = register_io;
 	runtime->unit = (uint8_t)unit;
 	vtd_fault_log_init(&runtime->log);
 	return 0;
 }
 
+int vtd_fault_runtime_begin_epoch(vtd_fault_runtime_t *runtime,
+		uint64_t *epoch) {
+	if(!runtime || !runtime->plan || !runtime->register32_io
+			|| !runtime->register_io)
+		return -EINVAL;
+	if(runtime->fail_stop) return -EPERM;
+	if(runtime->log.current_epoch == UINT64_MAX) {
+		runtime->fail_stop = true;
+		return -EOVERFLOW;
+	}
+	runtime->log.current_epoch++;
+	if(epoch) *epoch = runtime->log.current_epoch;
+	return 0;
+}
+
 int vtd_fault_runtime_handle(vtd_fault_runtime_t *runtime,
 		uint64_t timestamp_ns) {
-	if(!runtime || !runtime->plan || !runtime->register_io
-			|| runtime->fail_stop)
+	if(!runtime || !runtime->plan || !runtime->register32_io
+			|| !runtime->register_io || runtime->fail_stop)
 		return -EPERM;
 	runtime->interrupt_count++;
 	vtd_fault_drain_receipt_t receipt;
 	int ret = vtd_fault_drain_legacy(&runtime->log, runtime->plan,
-		runtime->unit, timestamp_ns, runtime->register_io, &receipt);
+		runtime->unit, timestamp_ns, runtime->register32_io,
+		runtime->register_io, &receipt);
 	if(ret != 0 || receipt.fail_stop_required) runtime->fail_stop = true;
 	return ret;
 }
@@ -1645,20 +1812,61 @@ static int vtd_production_fault_drain(void *private, size_t unit) {
 	vtd_production_fault_context_t *context = private;
 	vtd_fault_drain_receipt_t receipt;
 	int ret = vtd_fault_drain_legacy(&context->runtimes[unit].log,
-		context->plan, unit, clocksource_ns(), &context->register64_io,
-		&receipt);
+		context->plan, unit, clocksource_ns(), &context->register32_io,
+		&context->register64_io, &receipt);
 	return ret != 0 ? ret : receipt.fail_stop_required ? -EIO : 0;
 }
 
 static int vtd_production_fault_unmask(void *private, size_t unit) {
 	vtd_production_fault_context_t *context = private;
-	int ret = vtd_fault_event_unmask(&context->register32_io, unit);
-	if(ret != 0) return ret;
 	uint32_t control;
+	int ret = context->register32_io.read32(context->register32_io.private,
+		unit, VTD_FAULT_EVENT_CONTROL_OFFSET, &control);
+	if(ret != 0) return ret;
+	/*
+	 * epoch handoff 线性化点：只允许从已 mask、无 pending 的静默状态
+	 * 开启新 epoch；旧 epoch 的 late record 仍归旧 epoch。
+	 */
+	if((control & VTD_FAULT_EVENT_MASKED) == 0
+			|| (control & VTD_FAULT_EVENT_PENDING) != 0)
+		return -EIO;
+	uint64_t epoch = 0;
+	ret = vtd_fault_runtime_begin_epoch(&context->runtimes[unit], &epoch);
+	if(ret != 0) return ret;
+	asm volatile("mfence" ::: "memory");
+	ret = vtd_fault_event_unmask(&context->register32_io, unit);
+	if(ret != 0) return ret;
 	ret = context->register32_io.read32(context->register32_io.private,
 		unit, VTD_FAULT_EVENT_CONTROL_OFFSET, &control);
 	return ret != 0 ? ret
 		: (control & VTD_FAULT_EVENT_MASKED) ? -EIO : 0;
+}
+
+static int vtd_production_fault_read_epoch(void *private, size_t unit,
+		uint64_t *epoch) {
+	vtd_production_fault_context_t *context = private;
+	if(!context || !context->plan || !epoch
+			|| unit >= context->plan->unit_count)
+		return -EINVAL;
+	*epoch = context->runtimes[unit].log.current_epoch;
+	return 0;
+}
+
+static int vtd_production_fault_wait_quiet(void *private, size_t unit,
+		uint8_t vector) {
+	vtd_production_fault_context_t *context = private;
+	int ret = vtd_fault_event_wait_quiet(&context->register32_io, unit,
+		VTD_POLL_TIMEOUT_NS);
+	if(ret != 0) return ret;
+	uint64_t started = clocksource_ns();
+	for(uint64_t iteration = 0; iteration < VTD_POLL_MAX_ITERATIONS;
+			++iteration) {
+		if(apic_vector_quiescent(vector)) return 0;
+		if(clocksource_ns() - started >= VTD_POLL_TIMEOUT_NS)
+			return -ETIMEDOUT;
+		asm volatile("pause");
+	}
+	return -ETIMEDOUT;
 }
 
 static int vtd_production_fault_unregister(void *private, size_t unit,
@@ -1714,7 +1922,7 @@ int vtd_production_fault_backend_init(vtd_production_fault_context_t *context,
 			&context->register32_io, unit);
 		if(ret != 0) return ret;
 		ret = vtd_fault_runtime_init(&context->runtimes[unit], plan,
-			&context->register64_io, unit);
+			&context->register32_io, &context->register64_io, unit);
 		if(ret != 0) return ret;
 	}
 	*backend = (vtd_fault_readiness_backend_t) {
@@ -1724,6 +1932,8 @@ int vtd_production_fault_backend_init(vtd_production_fault_context_t *context,
 		.program_msi = vtd_production_fault_program,
 		.initial_drain = vtd_production_fault_drain,
 		.unmask = vtd_production_fault_unmask,
+		.wait_quiet = vtd_production_fault_wait_quiet,
+		.read_epoch = vtd_production_fault_read_epoch,
 		.post_drain = vtd_production_fault_drain,
 		.unregister_handler = vtd_production_fault_unregister,
 		.cancel_vector = vtd_production_fault_cancel,
@@ -2089,6 +2299,29 @@ int vtd_runtime_activate_deny_all(const vtd_activation_plan_t *plan,
 	if(ret != 0 && vtd_runtime_state() == VTD_RUNTIME_FATAL_STOP)
 		return vtd_production_activation_panic(ret, &receipt);
 	return ret;
+}
+const vtd_fault_readiness_backend_t *vtd_runtime_fault_backend(void) {
+	if(!production_activation.fault_backend.mask)
+		return NULL;
+	return &production_activation.fault_backend;
+}
+
+int vtd_runtime_fault_readiness_receipt_read(
+		vtd_fault_readiness_receipt_t *receipt) {
+	if(!receipt || !production_activation.fault_backend.mask)
+		return -EINVAL;
+	*receipt = production_activation.fault_receipt;
+	return 0;
+}
+
+int vtd_runtime_fault_runtime_read(size_t unit,
+		vtd_fault_runtime_t *runtime) {
+	if(!runtime || !production_activation.plan
+			|| unit >= production_activation.plan->unit_count
+			|| !production_activation.fault_backend.mask)
+		return -EINVAL;
+	*runtime = production_activation.fault.runtimes[unit];
+	return 0;
 }
 #endif
 

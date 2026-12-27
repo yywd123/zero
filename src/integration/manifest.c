@@ -117,18 +117,24 @@ static int physical_view_alias(const boot_payload_view_t *view,
 }
 
 static int manifest_parse_profile(const boot_cmdline_kv_t *record,
-	integration_test_profile_id_t *profile) {
-	static const char *const names[] = {
-		"active", "endpoint-only", "wait-operation-only",
-		"phase6-waitset", "phase6-call-completion", "root-bootstrap-only",
-	};
-	for(uint32_t index = 0; index < INTEGRATION_TEST_PROFILE_COUNT; ++index) {
-		if(manifest_value_is(record, names[index])) {
-			*profile = (integration_test_profile_id_t)index;
-			return 0;
-		}
-	}
-	return -EINVAL;
+		integration_test_profile_id_t *profile) {
+	if(manifest_value_is(record, "active"))
+		*profile = INTEGRATION_TEST_PROFILE_ACTIVE;
+	else if(manifest_value_is(record, "endpoint-only"))
+		*profile = INTEGRATION_TEST_PROFILE_ENDPOINT;
+	else if(manifest_value_is(record, "wait-operation-only"))
+		*profile = INTEGRATION_TEST_PROFILE_WAIT_OPERATION;
+	else if(manifest_value_is(record, "phase6-waitset"))
+		*profile = INTEGRATION_TEST_PROFILE_WAITSET;
+	else if(manifest_value_is(record, "phase6-call-completion"))
+		*profile = INTEGRATION_TEST_PROFILE_CALL_COMPLETION;
+	else if(manifest_value_is(record, "root-bootstrap-only"))
+		*profile = INTEGRATION_TEST_PROFILE_ROOT_BOOTSTRAP;
+	else if(manifest_value_is(record, "vtd-fault-only"))
+		*profile = INTEGRATION_TEST_PROFILE_VTD_FAULT;
+	else
+		return -EINVAL;
+	return 0;
 }
 
 static int manifest_parse_terminal_policy(const boot_cmdline_kv_t *record,

@@ -161,7 +161,7 @@ void show_mem_usage(const char *msg) {
 	diagnostic_record_publish(DIAGNOSTIC_EVENT_BOOT_ACPI_READY, 0,
 		DIAGNOSTIC_RECORD_FLAG_TIMESTAMP_UNAVAILABLE,
 		per_cpu->apic_id, 0, 0, 0);
-#if defined(EXTERNAL_ROOT) && !defined(ZERO_HOST_TEST)
+#if (defined(EXTERNAL_ROOT) || defined(VTD_DENY_ALL_ACTIVATION)) && !defined(ZERO_HOST_TEST)
 #if defined(VTD_DENY_ALL_ACTIVATION)
 	const vtd_activation_plan_t *vtd_plan = vtd_runtime_activation_plan();
 	const dmar_register_windows_t *vtd_windows = dmar_runtime_register_windows();
@@ -176,7 +176,7 @@ void show_mem_usage(const char *msg) {
 			panic("kernel: VT-d deny-all activation fatal error=%d", vtd_activation_ret);
 	}
 #endif
-#ifndef QEMU_INTEGRATION_TEST
+#if defined(EXTERNAL_ROOT) && !defined(QEMU_INTEGRATION_TEST)
 	int root_bundle_ret = root_bundle_import_source();
 	if(root_bundle_ret != 0)
 		panic("kernel: root bundle import failed error=%d", root_bundle_ret);

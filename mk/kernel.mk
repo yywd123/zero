@@ -70,7 +70,7 @@ OVMF_PATH ?= ./output/scaffold-inputs/ovmf/OVMF_CODE_4M.fd
 
 OUTPUT_DIR := output
 EXTERNAL_ROOT ?= $(if $(filter 1,$(VTD_DENY_ALL_ACTIVATION)),$(if $(filter 1,$(QEMU_INTEGRATION_TEST)),0,1),0)
-OBJ_VARIANT := -$(TOOLCHAIN_ID)$(if $(filter 1,$(QEMU_INTEGRATION_TEST)),-qemu-integration,-production-$(ROOT_IMAGE_PROFILE)$(if $(filter 1,$(ROOT_FIXTURE_EXIT_AFTER_READY)),-acceptance-completion,)$(if $(filter-out 0,$(PRODUCTION_SMOKE_INJECT_MASK)),-smoke-i$(PRODUCTION_SMOKE_INJECT_MASK),)$(if $(filter 1,$(VTD_DENY_ALL_ACTIVATION)),-vtd-deny-all,$(if $(filter 1,$(EXTERNAL_ROOT)),-external-root,))$(if $(filter 1,$(ROOT_TEMPLATE)),-root-template,))
+OBJ_VARIANT := -$(TOOLCHAIN_ID)$(if $(filter 1,$(QEMU_INTEGRATION_TEST)),-qemu-integration$(if $(filter 1,$(VTD_DENY_ALL_ACTIVATION)),-vtd-deny-all,),-production-$(ROOT_IMAGE_PROFILE)$(if $(filter 1,$(ROOT_FIXTURE_EXIT_AFTER_READY)),-acceptance-completion,)$(if $(filter-out 0,$(PRODUCTION_SMOKE_INJECT_MASK)),-smoke-i$(PRODUCTION_SMOKE_INJECT_MASK),)$(if $(filter 1,$(VTD_DENY_ALL_ACTIVATION)),-vtd-deny-all,$(if $(filter 1,$(EXTERNAL_ROOT)),-external-root,))$(if $(filter 1,$(ROOT_TEMPLATE)),-root-template,))
 BUNDLE_OBJ_DIR := $(OUTPUT_DIR)/bundle/$(BUILD_MODE)/$(ARCH)$(OBJ_VARIANT)
 ifneq ($(EXTERNAL_ROOT),1)
 BUNDLE_OBJ_DIR = $(OBJ_DIR)

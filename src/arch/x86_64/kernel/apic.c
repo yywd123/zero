@@ -210,6 +210,24 @@ uint32_t apic_read32(uint32_t reg) {
 	}
 }
 
+static bool apic_vector_bit(uint32_t base, uint8_t vector) {
+	uint32_t reg = base + ((uint32_t)(vector >> 5) << 4);
+	uint32_t bit = UINT32_C(1) << (vector & 31U);
+	return (apic_read32(reg) & bit) != 0;
+}
+
+bool apic_vector_pending(uint8_t vector) {
+	return apic_vector_bit(APIC_REG_IRR_BASE, vector);
+}
+
+bool apic_vector_in_service(uint8_t vector) {
+	return apic_vector_bit(APIC_REG_ISR_BASE, vector);
+}
+
+bool apic_vector_quiescent(uint8_t vector) {
+	return !apic_vector_pending(vector) && !apic_vector_in_service(vector);
+}
+
 
 
 

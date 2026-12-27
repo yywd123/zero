@@ -199,6 +199,16 @@ artifacts = [
   { role = "runtime-payload", path = "{object_dir}/src/arch/x86_64/bin/integration/common/ring3_smoke.bin" },
 ]
 
+[build.integration-vtd-fault]
+personality = "integration"
+make_target = "all"
+make_vars = { QEMU_INTEGRATION_TEST = "1", VTD_DENY_ALL_ACTIVATION = "1" }
+artifacts = [
+  { role = "symbols", path = "{object_dir}/libzero.so" },
+  { role = "efi", path = "{object_dir}/zero.efi" },
+  { role = "runtime-payload", path = "{object_dir}/src/arch/x86_64/bin/integration/common/ring3_smoke.bin" },
+]
+
 [build.integration-validated]
 personality = "integration"
 make_target = "all"
@@ -222,11 +232,33 @@ members = [
   { member_role = "runtime-payload", source_role = "runtime-payload", image_path = "EFI/zero/ring3.bin" },
 ]
 
+[image.qemu-integration-vtd-fault]
+build = "integration-vtd-fault"
+debug_profile = "qemu-integration-vtd-fault"
+format = "fat32-esp"
+capacity_bytes = 67108864
+label = "ZEROESP"
+members = [
+  { member_role = "efi", source_role = "efi", image_path = "EFI/boot/bootx64.efi" },
+  { member_role = "runtime-manifest", generator = "integration-manifest", image_path = "EFI/zero/test.mf" },
+  { member_role = "runtime-payload", source_role = "runtime-payload", image_path = "EFI/zero/ring3.bin" },
+]
+
 [debug.qemu-integration]
 kind = "integration"
 backend = "integration-qemu"
 build = "integration"
 timeout_seconds = 1800
+
+[debug.qemu-integration-vtd-fault]
+extends = "qemu-integration"
+build = "integration-vtd-fault"
+timeout_seconds = 1800
+
+[debug.qemu-integration-vtd-fault.run]
+test_profile = "vtd-fault-only"
+iterations = 1
+qemu_smp = 1
 
 [debug.qemu-integration.execution_inputs.firmware]
 input_owner = "manual-workspace"

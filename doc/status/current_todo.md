@@ -228,6 +228,8 @@
   顺序归 ones `PLAN.md`。
 - Storage / partition、VFS、完整 Native Runtime：未激活，顺序见
   `doc/roadmap/storage-runtime-mainline.md`；本文件不复制远期阶段。
+- 维护者已确认当前方向调整为：VT-d Stage 1B → xHCI USB HID 键鼠输入 → 单目标 NIC 最小收发包路径；
+  Storage/partition、VFS 与 USB mass storage 暂不激活。`storage-runtime-mainline.md` 的长期 `CONFIRMED` 方向保留，不据此宣称存储阶段已完成。
 
 ### Device Graph 与 firmware provider
 
@@ -257,11 +259,9 @@
 
 当前Stage 1A只证明无fault deny-all activation及失败矩阵。Stage 1B必须完成：
 
-- 稳定读取并drain `FSTS/FRI/PPF/PFO`，保持fault record persist-before-ack。
-- 证明`FECTL.IP`、APIC pending/in-service和final drain达到quiet，所有等待均有明确timeout和commit后fail-stop策略。
-- 冻结独立fault epoch identity和handoff线性化点，并用QEMU 9.2.1双epochfault-delivery acceptance验证late record不会误归属，
-  新fault不会在unmask、drain或terminal窗口丢失；该结果不等于真机VT-d/IRQ验证。
-- 将overflow、drain failure和commit后hardware uncertainty绑定现有activation authority、receipt及sticky fatal/quarantine终态。
+- `FSTS/FRI/PPF/PFO` 稳定drain与persist-before-ack实现已落并有host单测；QEMU 9.2.1 `qemu-integration-vtd-fault` 已覆盖真实次级AHCI DMA fault下的注入前 `PxCMD.ST/PxCI/PxSACT` 预检、Bus Master 开关与 readback、触发后 `PxCMD.ST=0` / `GHC.HR` bounded reset / idle readback / UC status readback、handler排空、EOI generation、mask/readback、APIC静默、final drain、unmask wait_quiet，以及同一 vector 的双 epoch delivery（每 epoch 至少一条匹配 RID/access/IOVA 的 fault、全部额外 record 同 requester 可解释、最终 50 ms bounded quiet window 无 late record 且 PPF/PFO=0）。
+- fault epoch identity 由 fault runtime 的 `log.current_epoch` 拥有，生产 `unmask` 仅在 `FECTL.MASKED=1/PENDING=0` 的静默状态推进 epoch（handoff 线性化点），每条 fault record 记录所属 epoch，readiness/activation receipt 记录每 unit 的 `fault_epoch`；QEMU 双 epoch 验证两批 record 分别归属 epoch 1/2，且 handoff 前由 masked quiet/final drain 确认旧 epoch 无 pending record；该结果不等于真机VT-d/IRQ验证。
+- overflow、drain failure和commit后hardware uncertainty已绑定现有activation authority/receipt及sticky fatal/quarantine终态；host 单测已覆盖 `first_error`/`quarantine_required`/`FATAL_STOP` 不可重开。仍需由独立lane验收production fault-handler的fatal sink（noreturn panic路径），并保持所有等待的明确timeout和commit后fail-stop策略。
 
 停止条件：Stage 1B闭合前继续禁止AHCI requester attach、DMA/pin/IOVA、allowing domain和userspace DMA claim。
 

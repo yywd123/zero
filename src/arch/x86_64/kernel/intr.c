@@ -57,6 +57,7 @@ typedef struct {
 	struct irq_controller *controller;
 	uintptr_t ctrl_data;
 	uint32_t active;
+	uint64_t eoi_generation;
 	bool unregistering;
 	bool quarantined;
 } intr_entry_t;
@@ -516,6 +517,13 @@ int irq_unmask(uint8_t vector, intr_handler_t handler, void *data) {
 	return irq_set_masked(vector, handler, data, false);
 }
 
+int intr_eoi_generation(uint8_t vector, uint64_t *generation) {
+	if(!generation) return -EINVAL;
+	*generation = atomic_load(&intr_entries[vector].eoi_generation,
+		ATOMIC_ACQUIRE);
+	return 0;
+}
+
 struct intr_regs_frame *intr_handler(struct intr_regs_frame *frame) {
 	uint8_t vector = (uint8_t)frame->vector;
 	bool exception_path = vector < INTERRUPT_VECTOR_EXTERNAL_BASE;
@@ -551,8 +559,10 @@ struct intr_regs_frame *intr_handler(struct intr_regs_frame *frame) {
 		if(controller && controller->ack)
 			controller->ack(controller, ctrl_data, vector);
 		if(vector >= INTERRUPT_VECTOR_EXTERNAL_BASE
-				&& vector != APIC_SPURIOUS_VECTOR)
+				&& vector != APIC_SPURIOUS_VECTOR) {
 			apic_write32(APIC_REG_EOI, 0);
+			atomic_fetch_add(&entry->eoi_generation, 1, ATOMIC_ACQ_REL);
+		}
 		uint32_t active = atomic_sub_fetch(&entry->active, 1, ATOMIC_RELEASE);
 		if(active == 0 && entry->unregistering) sched_reschedule_all();
 		if(interrupt_frame_from_user(frame)) frame = validate_user_return(frame);
@@ -563,8 +573,10 @@ struct intr_regs_frame *intr_handler(struct intr_regs_frame *frame) {
 	}
 	/* IRQ 卸载与硬件 mask 之间仍可能有已投递向量，只需 EOI。 */
 	if(vector >= INTERRUPT_VECTOR_EXTERNAL_BASE) {
-		if(vector != APIC_SPURIOUS_VECTOR)
+		if(vector != APIC_SPURIOUS_VECTOR) {
 			apic_write32(APIC_REG_EOI, 0);
+			atomic_fetch_add(&entry->eoi_generation, 1, ATOMIC_ACQ_REL);
+		}
 		uint32_t active = atomic_sub_fetch(&entry->active, 1, ATOMIC_RELEASE);
 		if(active == 0 && entry->unregistering) sched_reschedule_all();
 		return frame;

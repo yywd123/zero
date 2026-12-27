@@ -50,6 +50,8 @@ def resolve_namespace(make_variables: dict[str, str], toolchain: str) -> BuildOu
     suffix = f"{architecture}-{toolchain}"
     if make_variables["QEMU_INTEGRATION_TEST"] == "1":
         suffix += "-qemu-integration"
+        if make_variables["VTD_DENY_ALL_ACTIVATION"] == "1":
+            suffix += "-vtd-deny-all"
         external = False
     else:
         external_value = make_variables.get("EXTERNAL_ROOT")

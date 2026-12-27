@@ -516,6 +516,13 @@ static void integration_test_inject_boundary(void) {
 		.online_cpus = online_cpus,
 	};
 	integration_test_environment_install(&g_test_environment);
+	if(runtime_config->profile_id == INTEGRATION_TEST_PROFILE_VTD_FAULT) {
+		extern int integration_test_vtd_fault_prepare(void);
+		int prepare_result = integration_test_vtd_fault_prepare();
+		if(prepare_result != 0)
+			panic("test: VT-d fault injector prepare failed rc=%d",
+				prepare_result);
+	}
 	char injections[INTEGRATION_TEST_INJECTION_FORMAT_MAX];
 	if(!integration_test_injections_format(&g_test_environment.injections,
 			injections, sizeof(injections)))
