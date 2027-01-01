@@ -98,6 +98,9 @@ pci-window-tree.md
 integration-roadmap.md
     Zero/ones 联调主线和内部修复的唯一顺序来源（PROPOSED）
 
+dma-iova-contract.md
+    DMA object、pin、IOVA/domain 和 requester attach 的双后端候选（PROPOSED）
+
 services.md
     init、service registry、driver manager、服务生命周期和启动关系
 

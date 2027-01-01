@@ -263,7 +263,9 @@
 - fault epoch identity 由 fault runtime 的 `log.current_epoch` 拥有，生产 `unmask` 仅在 `FECTL.MASKED=1/PENDING=0` 的静默状态推进 epoch（handoff 线性化点），每条 fault record 记录所属 epoch，readiness/activation receipt 记录每 unit 的 `fault_epoch`；QEMU 双 epoch 验证两批 record 分别归属 epoch 1/2，且 handoff 前由 masked quiet/final drain 确认旧 epoch 无 pending record；该结果不等于真机VT-d/IRQ验证。
 - overflow、drain failure和commit后hardware uncertainty已绑定现有activation authority/receipt及sticky fatal/quarantine终态；host 单测已覆盖 `first_error`/`quarantine_required`/`FATAL_STOP` 不可重开。仍需由独立lane验收production fault-handler的fatal sink（noreturn panic路径），并保持所有等待的明确timeout和commit后fail-stop策略。
 
-停止条件：Stage 1B闭合前继续禁止AHCI requester attach、DMA/pin/IOVA、allowing domain和userspace DMA claim。
+停止条件：Stage 1B 闭合前仍禁止 AHCI/xHCI requester attach、allowing domain、真实 bus master/设备 DMA、
+公共 DMA/IOVA syscall 和 userspace DMA claim；无硬件路径、不占公共 ABI、不接入 production 控制流的
+host-only 状态机候选和契约细化可以推进（2027-01-01 维护者确认）。
 
 ### Scaffold 与供应链
 

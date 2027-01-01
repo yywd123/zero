@@ -257,6 +257,8 @@ THREAD_TERMINATE
 - PIO policy以 interval set为真相，并缓存 bitmap+generation。
 - 先实现 mediated PIO。direct IOPB 等 active-CPU targeted IPI revoke测试稳定后再实现。
 - direct PIO 首版只支持单次 8/16/32-bit访问，不开放 string/REP I/O。
+- direct PIO 的 IOPB 只对同时持有 `PIO_RIGHT_READ` 和 `PIO_RIGHT_WRITE` 的端口开放；
+  只有单方向权利的 grant 保持 mediated，避免 IOPB 单 bit 无法表达方向权限。
 - direct PIO revoke使用 targeted IPI safe point并等待 acknowledgement。
 
 ## 明确 Deferred 的高级机制

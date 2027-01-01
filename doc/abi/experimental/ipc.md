@@ -2,6 +2,8 @@
 
 状态：`IMPLEMENTED EXPERIMENTAL EPOCH 1`
 
+开发者调用速查见 `../../reference/endpoint.md`；本文保留规范契约，速查页不建立新语义。
+
 Memory Slice与Endpoint原生ABI已从stable `zero/abi.h`和`zero/runtime.h`迁入experimental namespace。
 迁移不保留旧typedef、macro、runtime wrapper或低位syscall入口；低端段此后不再分配给任何入口（迁移见
 `doc/abi/lifecycle.md`第3.1节）。Historical Phase 3 V1只由checkpoint描述；其中的编号没有active定义，按unknown syscall返回`-ENOSYS`。
@@ -30,11 +32,11 @@ close/revoke不追溯撤销已经提交、由address space拥有的mapping。Map
 主要错误：malformed`-EINVAL`、epoch`-EABIEPOCH`、overflow/range`-ERANGE`、rights`-EPERM`、
 uncommitted/bad mapping state的具体memory error、quota/slot/allocation错误以及`-EFAULT` user copy。
 
-## Endpoint Epoch 1 Allocation
+## Endpoint epoch 1 分配
 
 事实源：`include/zero/experimental/endpoint.h`、`endpoint_syscall.h`、`include/kernel/endpoint.h`。
 
-| Syscall | Value |
+| Syscall | 编号 |
 |---|---:|
 | create | `0x7f000500` |
 | send | `0x7f000501` |
@@ -42,56 +44,55 @@ uncommitted/bad mapping state的具体memory error、quota/slot/allocation错误
 | shutdown | `0x7f000503` |
 | inspect | `0x7f000504` |
 
-Endpoint object type is 5. Rights are SEND bit 32, RECEIVE 33, SHUTDOWN 34 and INSPECT 35 plus explicitly granted
-generic duplicate/transfer/close/revoke. A capability close drops one entry; it is not peer-visible shutdown.
+Endpoint 对象类型是 5。权利包括 bit 32 的 `SEND`、bit 33 的 `RECEIVE`、bit 34 的 `SHUTDOWN` 和
+bit 35 的 `INSPECT`，以及显式授予的通用 duplicate/transfer/close/revoke。capability `close` 只删除一个
+entry，不是对端可见的 shutdown。
 
-## Endpoint Descriptors
+## Endpoint descriptor
 
-| Layout | Size | Key fields |
+| 布局 | 大小 | 关键字段 |
 |---|---:|---|
-| create | 80 | queue/inline/attachment limits 16..47, rights 48, domain 64, lifetime owner 72 |
-| send fixed prefix | 80 | deadline/token 16/24, transaction tag/cookie 32/40, opcode 48, inline/attachment metadata 56..71 |
-| attachment | 32 | source 0, rights 8, flags 16, COPY/MOVE 20, expected type 22 |
-| receive fixed prefix | 88 | deadline/token 16/24, capacities/offsets 32..47, result metadata 48..83 |
-| attachment result | 24 | receiver-local handle 0, rights 8, object type 16 |
-| inspect | 64 | lifecycle/state 16, queue counters 24, bytes 32/40, waiters 48/52, sequence 56 |
+| create | 80 | queue/inline/attachment 限制 16..47，rights 48，domain 64，lifetime owner 72 |
+| send 固定前缀 | 80 | deadline/token 16/24，transaction tag/cookie 32/40，opcode 48，inline/attachment 元数据 56..71 |
+| attachment | 32 | source 0，rights 8，flags 16，COPY/MOVE 20，expected type 22 |
+| receive 固定前缀 | 88 | deadline/token 16/24，capacities/offsets 32..47，结果元数据 48..83 |
+| attachment 结果 | 24 | receiver-local handle 0，rights 8，object type 16 |
+| inspect | 64 | lifecycle/state 16，queue 计数 24，bytes 32/40，waiters 48/52，sequence 56 |
 
-Descriptors are 8-byte aligned and bounded by`SYSCALL_DESCRIPTOR_MAX_SIZE`. Variable sections use 8-byte aligned
-offsets at or after the fixed prefix, must fit the supplied descriptor size and must not overlap. Unknown flags,
-message flags, reserved fields, attachment operations or object types return`-EINVAL`. Epoch mismatch returns
-`-EABIEPOCH`.
+Descriptor 按 8 字节对齐，并受 `SYSCALL_DESCRIPTOR_MAX_SIZE` 限制。可变区使用位于固定前缀之后且按 8 字节
+对齐的 offset，必须落在提供的 descriptor size 内且不得重叠。未知的 flags、message flags、reserved 字段、
+attachment operation 或 object type 返回 `-EINVAL`。epoch 不匹配返回 `-EABIEPOCH`。
 
-Epoch 1 attachments accept only memory-slice object type 4. The expected type may be zero or 4; successful receive always
-reports 4. COPY creates attenuated child authority; MOVE transfers the existing lineage location. Requested rights and
-entry flags must attenuate the source.
+Epoch 1 的 attachment 只接受 object type 4 的 memory slice。expected type 可以是 0 或 4；成功的
+receive 总是报告 4。COPY 创建衰减后的子 authority；MOVE 转移已有 lineage 位置。请求的 rights 和 entry
+flags 必须衰减于 source。
 
-## Send Linearization
+## Send 线性化
 
-Send snapshots the complete user descriptor and inline bytes before operating. For attachments it prepares a bounded
-capability batch and computes total slice bytes. The linearization point, under endpoint/capability synchronization, is:
+Send 在开始操作前先快照完整用户 descriptor 和 inline bytes。对于 attachment，它准备有界 capability batch
+并计算总 slice bytes。在 endpoint/capability 同步下，线性化点是：
 
 ```text
 source COPY/MOVE authority -> message escrow
 + complete message publication at FIFO tail
 ```
 
-Before that point, failure leaves source capabilities and queue unchanged. After it, MOVE authority never returns to the
-sender, including later receive shutdown/discard. The message becomes visible only with complete inline data and all
-attachments.
+在该点之前失败，source capability 和 queue 保持不变。在该点之后，MOVE authority 永不返回给 sender，包括
+之后 receive shutdown/discard 的情况。只有 inline data 和所有 attachment 都完整时，消息才可见。
 
-Nonblocking full/capacity failure is`-EAGAIN`. WAIT retries only after releasing temporary capability preparation and user
-snapshot ownership not safe across sleep. Deadline, token cancel, source close/move/revoke, endpoint shutdown and thread
-death race through one formal-wait terminal result. A wake is only permission to retry; it does not reserve queue capacity.
+非阻塞 full/capacity 失败返回 `-EAGAIN`。只有在释放临时 capability 准备和不能在 sleep 间保留的 user
+snapshot ownership 后才重试；WAIT 只是重试许可，不预留 queue capacity。deadline、token cancel、source
+close/move/revoke、endpoint shutdown 和 thread death 通过同一个 formal-wait terminal result 竞争。
 
-## Receive Linearization And Delivery
+## Receive 线性化与投递
 
 状态：`IMPLEMENTED; NON-FAILING OUTPUT CORE GATE CLOSED`
 
-Receive examines FIFO head and reports`-EMSGSIZE` without consuming it when inline or attachment capacity is insufficient.
-It fills `inline_length`, `attachment_count` and `required_size`; output failure leaves the message queued.
+Receive 检查 FIFO head；inline 或 attachment capacity 不足时报告 `-EMSGSIZE` 且不消费它。它会写入
+`inline_length`、`attachment_count` 和 `required_size`；输出失败时消息仍留在 queue 中。
 
-For a fitting request, receive reserves invisible target capability slots, builds the complete kernel-owned output and
-prepares the bounded writable output transaction before commit. Its state commit is:
+对于能放下的请求，receive 在 commit 前预留不可见的 target capability slots，构造完整 kernel-owned output，
+并准备有界可写 output transaction。它的状态 commit 是：
 
 ```text
 all escrow attachments -> receiver table
@@ -106,8 +107,8 @@ output已经发布。
 
 除`-EMSGSIZE`fixed-prefix回写外，fitting receive任意非零返回都必须保持完整descriptor逐字节不变。
 Output prepare、reservation、slot、quota或final commit失败
-均abort reservations并保持FIFO head。Blocking retry不得跨sleep保留output transaction。Returned handles
-are receiver-local and cannot be interpreted in the sender table。内部精确契约见
+均abort reservations并保持FIFO head。Blocking retry不得跨sleep保留output transaction。返回的 handle 是
+receiver-local，不能在 sender table 中解释。内部精确契约见
 `../../implementation/user-output-transaction.md`。
 
 `-EMSGSIZE`当前回写完整fixed prefix；其中`inline_length`、`attachment_count`、`result_flags`和
@@ -119,40 +120,40 @@ Endpoint fitting path现由`cap_escrow_install_receive()`在receive cookie最终
 precommit、capability install和FIFO dequeue；MOVE accounting通过escrow持有并在锁外finish的transfer ticket
 闭合。`-EMSGSIZE`继续使用独立fixed-prefix普通copy路径。
 
-## Close, Shutdown, Revoke And Death
+## Close、Shutdown、Revoke 与 Death
 
-- `SHUTDOWN_SEND` forbids new send. Queued messages remain drainable; empty receive then returns`-EOBJCLOSED`.
-- `SHUTDOWN_RECEIVE` forbids new send/receive, discards the queue and closes all escrow authority. It wakes blocked
-  senders/receivers with closed semantics.
-- Owner death is implemented through the generic lifetime anchor/death subscription. It triggers receive-side shutdown,
-  queue discard and bounded cleanup debt; handle transfer does not change the lifetime owner.
-- Capability revoke prevents new operations and wakes waits whose authority dependency is revoked. It does not silently
-  reinterpret ordinary close as endpoint shutdown.
-- Lifecycle is LIVE, CLOSING, DEAD. Inspect remains available through inspect authority and reports state flags,
-  queue/byte/waiter counts and monotonic state sequence.
+- `SHUTDOWN_SEND` 禁止新的 send。已排队消息仍可 drain；队列为空时 receive 返回 `-EOBJCLOSED`。
+- `SHUTDOWN_RECEIVE` 禁止新的 send/receive，丢弃队列并关闭所有 escrow authority。它用 closed 语义唤醒阻塞的
+  sender/receiver。
+- owner death 通过通用 lifetime anchor/death subscription 实现。它触发 receive 侧 shutdown、丢弃队列并形成
+  有界 cleanup debt；handle transfer 不改变 lifetime owner。
+- capability revoke 阻止新操作，并唤醒 authority dependency 已被撤销的 wait。它不会把普通 close 静默重解释为
+  endpoint shutdown。
+- 生命周期是 `LIVE`、`CLOSING`、`DEAD`。只要持有 inspect authority，`Inspect` 仍可用，并报告 state flags、
+  queue/byte/waiter 计数和单调递增的 state sequence。
 
-## Errors And Limits
+## 错误与限制
 
-| Condition | Result |
+| 情况 | 结果 |
 |---|---|
-| malformed descriptor/section/flag/type | `-EINVAL` |
-| wrong epoch | `-EABIEPOCH` |
-| bad user range/copy | `-EFAULT` |
-| message exceeds endpoint per-message limit | `-EMSGSIZE` |
-| queue or aggregate byte capacity unavailable | `-EAGAIN` |
-| timeout / token cancel | `-ETIMEDOUT` / `-ECANCELED` |
-| shutdown/dead endpoint | `-EOBJCLOSED` |
-| source authority revoked while waiting | capability error, normally `-EKEYREVOKED` |
-| target/source quota, slot or allocation | `-EDQUOT`, `-ENOSPC`, `-ENOMEM` |
+| descriptor/section/flag/type 格式错误 | `-EINVAL` |
+| epoch 错误 | `-EABIEPOCH` |
+| 用户范围/copy 错误 | `-EFAULT` |
+| 消息超过 endpoint 的 per-message 上限 | `-EMSGSIZE` |
+| queue 或总 byte capacity 不可用 | `-EAGAIN` |
+| 超时 / token cancel | `-ETIMEDOUT` / `-ECANCELED` |
+| endpoint 已 shutdown/dead | `-EOBJCLOSED` |
+| 等待期间 source authority 被撤销 | capability 错误，通常为 `-EKEYREVOKED` |
+| target/source quota、slot 或分配失败 | `-EDQUOT`、`-ENOSPC`、`-ENOMEM` |
 
-Hard maxima are queue depth 64, inline bytes/message 256, attachments/message 8, queued inline bytes 16 KiB, slice bytes
-per message 4 MiB, queued slice bytes 256 MiB and attached endpoint waiters 64. Create may select lower limits. Fixed
-endpoint storage is charged to its resource domain; queued message storage is charged to both owner and sender policy
-accounts; waiters and finite deadlines are separately charged.
+硬性上限是 queue depth 64、inline bytes/message 256、attachments/message 8、queued inline bytes 16 KiB、
+slice bytes per message 4 MiB、queued slice bytes 256 MiB 和 attached endpoint waiters 64。Create 可以选择
+更低的上限。固定 endpoint storage 记入其 resource domain；queued message storage 同时记入 owner 和 sender
+的 policy accounts；waiters 和 finite deadlines 分别计费。
 
-## Epoch Boundaries
+## Epoch 边界
 
 Waitset和Call/Completion已作为独立Experimental epoch 1 contract实现，不属于Endpoint message epoch的扩展；分别见
-`waitset-design.md`和`call-design.md`。Notification、arbitrary attachment object types、capability-owned generic
-transport escrow和multiple active waits per thread仍为后续工作。Registry Wire V1是独立serialized-byte format；
-它不是Endpoint V1，也不promote Endpoint epoch 1。
+`waitset-design.md`和`call-design.md`。Notification、任意 attachment object type、capability-owned generic
+transport escrow和每 thread 多个 active wait仍为后续工作。Registry Wire V1是独立serialized-byte format；
+它不是Endpoint V1，也不提升Endpoint epoch 1。

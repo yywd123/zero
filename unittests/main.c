@@ -50,6 +50,10 @@ bool spawn_test(void);
 bool supervisor_runtime_test(void);
 bool resource_grant_test(void);
 bool resource_grant_irq_test(void);
+bool irq_route_test(void);
+bool dma_iova_test(void);
+bool dma_domain_test(void);
+bool dma_object_test(void);
 bool lifetime_anchor_test(void);
 bool external_vector_test(void);
 bool address_space_mapping_test(void);
@@ -139,6 +143,10 @@ int main(int argc, char **argv) {
 		{"phase4 fault gate", phase4_fault_gate_test},
 		{"resource grant", resource_grant_test},
 		{"resource grant irq", resource_grant_irq_test},
+		{"device irq route", irq_route_test},
+		{"dma iova ledger", dma_iova_test},
+		{"dma domain state", dma_domain_test},
+		{"dma object pin", dma_object_test},
 	};
 
 	printf("zero host unit tests (%s)\n", kmeta_get_build_triple());

@@ -16,6 +16,7 @@
 | `implementation/` | 当前内核子系统具体依赖哪些不变量 | 描述当前实现契约，不承担长期路线规划 |
 | `gates/` | 某类验证如何执行，证据边界是什么 | 区分规则、当前结果和正式硬件发布 |
 | `learning/` | 新读者如何理解当前实现 | 解释代码，不建立新的架构或 ABI 决策 |
+| `reference/` | 如何调用当前实验 API、字段怎么填和最小示例是什么 | 派生速查，不建立新契约；规范以对应 `abi/`/`roadmap/`/`implementation/` 为准 |
 | `archive/` | 历史上讨论、验证或采用过什么 | 永不作为当前事实源 |
 
 发生冲突时：
@@ -53,6 +54,7 @@
 - 需求树与方案决策流程：`engineering/requirement-tree-workflow.md`
 - 全局 G 级需求索引：`engineering/requirement-index.md`
 - 文档与实现双向约束：`engineering/document-centered-development.md`
+- 实验 API 速查（Endpoint 试点）：`reference/endpoint.md`
 - Scaffold构建与调试框架：`engineering/build-test-framework.md`
 - Scaffold工作区准备事务契约：`engineering/workspace-preparation.md`
 - Scaffold Prepare与Build输入隔离已确认修订：`engineering/workspace-preparation-revision.md`
