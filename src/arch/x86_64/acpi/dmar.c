@@ -217,9 +217,9 @@ static int scope_matches(const dmar_scope_t *scope,
 	return pci_function_location_equal(&resolved->location, &target->location);
 }
 
-int dmar_resolve_requester(const dmar_topology_t *topology,
+static int dmar_resolve_requester_internal(const dmar_topology_t *topology,
 		const pci_topology_snapshot_t *pci, const pci_function_fact_t *target,
-		dmar_requester_proof_t *proof) {
+		dmar_requester_proof_t *proof, bool allow_rmrr) {
 	if(!topology || !pci || !target || !proof || topology->proof_generation == 0
 			|| !topology->proof_supported || topology->drhd_count == 0
 			|| topology->drhd_count > DMAR_MAX_DRHDS
@@ -268,7 +268,7 @@ int dmar_resolve_requester(const dmar_topology_t *topology,
 		for(size_t j = 0; j < rmrr->scope_count; j++) {
 			ret = scope_matches(&rmrr->scopes[j], pci, target);
 			if(ret < 0) return ret;
-			if(ret != 0) return -EPERM;
+			if(ret != 0 && !allow_rmrr) return -EPERM;
 		}
 	}
 
@@ -283,6 +283,46 @@ int dmar_resolve_requester(const dmar_topology_t *topology,
 			&& PCI_HEADER_TYPE(target->header_type) == PCI_HEADER_TYPE_NORMAL,
 	};
 	return 0;
+}
+
+int dmar_rmrr_ranges_for_requester(const dmar_topology_t *topology,
+		const pci_topology_snapshot_t *pci,
+		const pci_function_fact_t *target, uint64_t *bases,
+		uint64_t *limits, size_t capacity, size_t *count) {
+	if(!topology || !pci || !target || !bases || !limits || !count
+			|| topology->proof_generation == 0
+			|| !topology->proof_supported
+			|| topology->rmrr_count > DMAR_MAX_RMRRS)
+		return -EINVAL;
+	*count = 0;
+	for(size_t i = 0; i < topology->rmrr_count; i++) {
+		const dmar_rmrr_t *rmrr = &topology->rmrrs[i];
+		if(rmrr->segment != target->location.segment) continue;
+		bool matched = false;
+		for(size_t j = 0; j < rmrr->scope_count; j++) {
+			int ret = scope_matches(&rmrr->scopes[j], pci, target);
+			if(ret < 0) return ret;
+			if(ret != 0) matched = true;
+		}
+		if(!matched) continue;
+		if(*count == capacity) return -ENOSPC;
+		bases[*count] = rmrr->base;
+		limits[*count] = rmrr->limit;
+		(*count)++;
+	}
+	return 0;
+}
+
+int dmar_resolve_requester(const dmar_topology_t *topology,
+		const pci_topology_snapshot_t *pci, const pci_function_fact_t *target,
+		dmar_requester_proof_t *proof) {
+	return dmar_resolve_requester_internal(topology, pci, target, proof, false);
+}
+
+int dmar_resolve_boot_rmrr_requester(const dmar_topology_t *topology,
+		const pci_topology_snapshot_t *pci, const pci_function_fact_t *target,
+		dmar_requester_proof_t *proof) {
+	return dmar_resolve_requester_internal(topology, pci, target, proof, true);
 }
 
 int dmar_discover_capabilities(const dmar_topology_t *topology,

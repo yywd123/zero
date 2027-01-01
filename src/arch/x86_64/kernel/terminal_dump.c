@@ -334,6 +334,9 @@ typedef struct terminal_idtr {
 } __attribute__((packed)) terminal_idtr_t;
 
 [[noreturn]] static void terminal_platform_reboot(void) {
+	static const char resetting[] = "resetting...\n";
+	emergency_serial_write(resetting, sizeof(resetting) - 1);
+	emergency_serial_flush();
 	/* 先走 8042 reset，再走 chipset reset control，最后用 triple fault 兜底。 */
 	for(uint32_t spin = 0; spin < 100000; spin++) {
 		if((io_read8(0x64) & 0x02) == 0) break;

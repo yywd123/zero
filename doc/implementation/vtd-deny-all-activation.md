@@ -20,6 +20,8 @@ PCI Bus Master，但只能命中VT-d deny-all上下文。
 
 - `TE`之前发生的DMA：已完成的访问不会被撤销，已取得翻译而在途的请求不保证被拦；本阶段不以BME清零充当producer
   quiescence，也不接管已active的Bus Master（见“Bus Master进入条件”）；
+  （2027-01-01 修订：`doc/roadmap/boot-pci-quiesce.md` 在 activation 外层增加 boot endpoint
+  Bus Master quiesce；本阶段事务本身仍不负责该步骤。）
 - `TE`之前建立、之后继续被使用的Kernel状态：映像、页表、内核堆、per-CPU/IDT、DMAR拓扑、PCI快照与activation plan
   均不在`TE`之后重建或校验，而activation本身消费这些输入；
 - CPU侧访问：驱动写BAR、写PCI config、修改CPU页表都不经过本机制；
@@ -60,7 +62,7 @@ Linux不审计“每个requester唯一DRHD归属”，本阶段审计并拒绝�
 
 ## 进入条件
 
-- DMAR topology proof、全部requester唯一DRHD归属和capability snapshot成功；RMRR存在不阻止activation（不identity-map；RMRR覆盖的requester在认领期由`dmar_resolve_requester`以`-EPERM`拒绝）；
+- DMAR topology proof、全部requester唯一DRHD归属和capability snapshot成功；RMRR存在不阻止activation。全部 RMRR scope 对应的 requester 由 boot preserve domain identity-map（见`doc/roadmap/boot-rmrr-preserve.md`，按 requester 合并 ranges，不按 class 筛选）；device_lease 认领时显式携带并 identity-map 其 RMRR 范围，并可替换匹配的 boot context，普通 `dmar_resolve_requester` 仍以 `-EPERM` 拒绝；
 - 全部unit新鲜readback `GSTS.TES=0`、`GSTS.QIES=0`、`GSTS.IRES=0`，legacy 39-bit 或 48-bit AGAW可用（优先39-bit，以`CAP.SAGAW`为准；MGAW/HAW只约束物理输出宽度、不限制表深），required register
   windows完整建立UC alias；
 - `ECAP.C=0`时BSP已验证并发布cache writeback primitive，activation期间只有BSP执行writeback；每个AP在启动并可能使用

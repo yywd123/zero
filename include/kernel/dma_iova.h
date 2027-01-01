@@ -23,6 +23,7 @@ typedef struct dma_iova_mapping {
 	uint64_t iova;
 	uint64_t length;
 	uint64_t owner_generation;
+	uint64_t binding_identity;
 	dma_iova_direction_t direction;
 } dma_iova_mapping_t;
 
@@ -40,6 +41,9 @@ int dma_iova_allocate(dma_iova_allocator_t *allocator, uint64_t length,
 		dma_iova_direction_t direction, uint64_t *out_iova);
 int dma_iova_release(dma_iova_allocator_t *allocator, uint64_t iova,
 		uint64_t length, uint64_t owner_generation);
+int dma_iova_bind(dma_iova_allocator_t *allocator, uint64_t iova,
+		uint64_t length, uint64_t owner_generation,
+		uint64_t binding_identity);
 bool dma_iova_contains(const dma_iova_allocator_t *allocator, uint64_t iova,
 		uint64_t length, uint64_t owner_generation,
 		dma_iova_direction_t required_direction);

@@ -25,6 +25,9 @@ int device_irq_route_install(const device_irq_route_t *route, uint8_t vector,
 		intr_handler_t handler, void *data);
 int device_irq_route_uninstall(const device_irq_route_t *route, uint8_t vector,
 		intr_handler_t handler, void *data);
+/* 撤销顺序固定为 mask → uninstall；mask 失败时不拆 handler，返回错误。 */
+int device_irq_route_revoke(const device_irq_route_t *route, uint8_t vector,
+		intr_handler_t handler, void *data);
 int device_irq_route_mask(const device_irq_route_t *route, uint8_t vector,
 		intr_handler_t handler, void *data);
 int device_irq_route_unmask(const device_irq_route_t *route, uint8_t vector,

@@ -1,4 +1,6 @@
 #include <kernel/vtd.h>
+#include <kernel/vtd_allowing_runtime.h>
+#include <kernel/vtd_boot_rmrr.h>
 
 #include <kernel/log.h>
 
@@ -532,6 +534,8 @@ int vtd_interpret_unit_capability(const dmar_drhd_capability_t *raw,
 		.register_base = raw->register_base,
 		.version_major = (raw->version >> 4) & 0xf,
 		.version_minor = raw->version & 0xf,
+		.physical_address_width_bits = host_address_width > 52U
+			? 52U : host_address_width,
 		.domain_count = UINT32_C(1)
 			<< (4 + 2 * (raw->capability & VTD_CAP_ND_MASK)),
 		.blocked_domain_id = 1,
@@ -552,7 +556,6 @@ int vtd_interpret_unit_capability(const dmar_drhd_capability_t *raw,
 			& VTD_CAP_NFR_MASK) + 1,
 	};
 	if(interpreted.version_major == 0) return -ENOTSUP;
-	(void)host_address_width;
 	int ret = select_agaw(raw->capability,
 		&interpreted.selected_agaw_bits, &interpreted.second_level_levels,
 		&interpreted.context_aw);
@@ -870,12 +873,51 @@ int vtd_requester_audit_resolve(const dmar_topology_t *topology,
 	return 0;
 }
 
+int vtd_requester_audit_resolve_with_rmrr(const dmar_topology_t *topology,
+		const pci_topology_snapshot_t *pci,
+		const pci_function_fact_t *target, vtd_requester_audit_t *audit) {
+	if(!audit) return -EINVAL;
+	dmar_requester_proof_t proof;
+	int ret = dmar_resolve_boot_rmrr_requester(topology, pci, target, &proof);
+	if(ret != 0) return ret;
+	size_t unit_index;
+	for(unit_index = 0; unit_index < topology->drhd_count; unit_index++) {
+		if(topology->drhds[unit_index].register_base
+				== proof.drhd_register_base
+				&& topology->drhds[unit_index].segment
+				== proof.function.location.segment)
+			break;
+	}
+	if(unit_index == topology->drhd_count) return -ENODEV;
+	uint64_t bases[DMAR_MAX_RMRRS];
+	uint64_t limits[DMAR_MAX_RMRRS];
+	size_t count = 0;
+	ret = dmar_rmrr_ranges_for_requester(topology, pci, target, bases,
+		limits, DMAR_MAX_RMRRS, &count);
+	if(ret != 0) return ret;
+	*audit = (vtd_requester_audit_t) {
+		.topology_generation = proof.dmar_generation,
+		.function = proof.function,
+		.requester_id = proof.requester_id,
+		.unit_index = (uint8_t)unit_index,
+		.explicit_scope = proof.explicit_scope,
+		.direct_root_endpoint = proof.direct_root_endpoint,
+		.rmrr_count = (uint8_t)count,
+	};
+	for(size_t i = 0; i < count; i++) {
+		audit->rmrrs[i].base = bases[i];
+		audit->rmrrs[i].limit = limits[i];
+	}
+	return 0;
+}
+
 #ifndef ZERO_HOST_TEST
 static irq_spinlock_t requester_audit_lock;
 static pci_topology_snapshot_t requester_audit_snapshot;
 
-int vtd_requester_audit(uint16_t segment, uint8_t bus, uint8_t device,
-		uint8_t function, vtd_requester_audit_t *audit) {
+static int vtd_requester_audit_common(uint16_t segment, uint8_t bus,
+		uint8_t device, uint8_t function, bool allow_rmrr,
+		vtd_requester_audit_t *audit) {
 	if(!audit) return -EINVAL;
 	const dmar_topology_t *topology = dmar_runtime_topology();
 	if(!topology) return -ENODEV;
@@ -886,33 +928,57 @@ int vtd_requester_audit(uint16_t segment, uint8_t bus, uint8_t device,
 		.device = device,
 		.function = function,
 	};
-	pci_function_fact_t target;
-	int ret = pci_function_current_fact(&location, &target);
-	if(ret != 0) return ret;
 
 	/*
-	 * 审计需要 target 的 bridge 链事实。启动期不再枚举，所以第一次认领时
-	 * 做一次有界 MCFG 枚举，并在锁内复用同一份快照。
+	 * 认领时 boot topology 可能只保留 MCFG 访问能力而非全量设备表；
+	 * 第一次审计需要在锁内做一次有界 MCFG 枚举，再取得 target/bridge 事实。
 	 */
 	irq_flags_t irq_flags = irq_spinlock_acquire(&requester_audit_lock);
-	ret = pci_topology_snapshot_capture(&requester_audit_snapshot);
+	pci_function_fact_t target;
+	int ret = pci_function_current_fact(&location, &target);
+	if(ret == -ENODEV) {
+		int count = pci_enumerate_mcfg();
+		if(count < 0) {
+			irq_spinlock_release(&requester_audit_lock, irq_flags);
+			return count;
+		}
+		ret = pci_function_current_fact(&location, &target);
+	}
 	if(ret == 0) {
-		pci_function_identity_t identity =
-			pci_function_identity_from_fact(&target);
-		const pci_function_fact_t *resolved = NULL;
-		if(pci_topology_resolve_identity(&requester_audit_snapshot,
-				&identity, &resolved) != 0) {
-			int count = pci_enumerate_mcfg();
-			ret = count < 0 ? count
-				: pci_topology_snapshot_capture(
+		ret = pci_topology_snapshot_capture(&requester_audit_snapshot);
+		if(ret == 0) {
+			pci_function_identity_t identity =
+				pci_function_identity_from_fact(&target);
+			const pci_function_fact_t *resolved = NULL;
+			if(pci_topology_resolve_identity(&requester_audit_snapshot,
+					&identity, &resolved) != 0) {
+				int count = pci_enumerate_mcfg();
+				if(count < 0) ret = count;
+				else ret = pci_topology_snapshot_capture(
 					&requester_audit_snapshot);
+			}
 		}
 	}
 	if(ret == 0)
-		ret = vtd_requester_audit_resolve(topology,
-			&requester_audit_snapshot, &target, audit);
+		ret = allow_rmrr
+			? vtd_requester_audit_resolve_with_rmrr(topology,
+				&requester_audit_snapshot, &target, audit)
+			: vtd_requester_audit_resolve(topology,
+				&requester_audit_snapshot, &target, audit);
 	irq_spinlock_release(&requester_audit_lock, irq_flags);
 	return ret;
+}
+
+int vtd_requester_audit(uint16_t segment, uint8_t bus, uint8_t device,
+		uint8_t function, vtd_requester_audit_t *audit) {
+	return vtd_requester_audit_common(segment, bus, device, function, false,
+		audit);
+}
+
+int vtd_requester_audit_with_rmrr(uint16_t segment, uint8_t bus,
+		uint8_t device, uint8_t function, vtd_requester_audit_t *audit) {
+	return vtd_requester_audit_common(segment, bus, device, function, true,
+		audit);
 }
 #endif
 
@@ -969,6 +1035,8 @@ int vtd_table_image_publish(const vtd_activation_plan_t *plan,
 		}
 		result.unit_published[unit] = true;
 	}
+	ret = vtd_boot_rmrr_publish(publisher);
+	if(ret != 0) return ret;
 	*publication = result;
 	return 0;
 }
@@ -2148,6 +2216,118 @@ static int vtd_activation_writeback(void *private, const void *address,
 	return x86_cache_writeback_range(address, size);
 }
 
+#ifndef ZERO_HOST_TEST
+static int vtd_allowing_prod_ready(void *private, size_t unit) {
+	(void)private;
+	if(!activation_context.plan
+			|| unit >= activation_context.plan->unit_count)
+		return -EINVAL;
+	if(vtd_activation_authority_state(&runtime_authority)
+			!= VTD_RUNTIME_ACTIVE)
+		return -EPERM;
+	vtd_activation_receipt_t receipt;
+	if(vtd_activation_authority_receipt_read(&runtime_authority, &receipt)
+			!= 0 || receipt.quarantine_required)
+		return -EPERM;
+	bool enabled = false;
+	int ret = vtd_activation_translation_enabled(&activation_context,
+		unit, &enabled);
+	if(ret != 0) return ret;
+	return enabled ? 0 : -EIO;
+}
+
+static int vtd_allowing_prod_context_entry(size_t unit,
+		uint16_t requester_id, uint64_t **out_entry) {
+	if(!activation_context.plan
+			|| unit >= activation_context.plan->unit_count
+			|| !out_entry)
+		return -EINVAL;
+	uint8_t bus = (uint8_t)(requester_id >> 8);
+	uint8_t devfn = (uint8_t)requester_id;
+	uint64_t *page = activation_context.storage.virtual_address[unit][1 + bus];
+	if(!page) return -EINVAL;
+	*out_entry = page + (size_t)devfn * 2U;
+	return 0;
+}
+
+static int vtd_allowing_prod_read_context(void *private, size_t unit,
+		uint16_t requester_id, uint64_t *low, uint64_t *high) {
+	(void)private;
+	if(!low || !high) return -EINVAL;
+	uint64_t *entry;
+	int ret = vtd_allowing_prod_context_entry(unit, requester_id, &entry);
+	if(ret != 0) return ret;
+	*low = entry[0];
+	*high = entry[1];
+	return 0;
+}
+
+static int vtd_allowing_prod_write_context(void *private, size_t unit,
+		uint16_t requester_id, uint64_t low, uint64_t high) {
+	(void)private;
+	uint64_t *entry;
+	int ret = vtd_allowing_prod_context_entry(unit, requester_id, &entry);
+	if(ret != 0) return ret;
+	entry[0] = low;
+	entry[1] = high;
+	if(activation_context.plan->units[unit].table_writeback_required) {
+		ret = x86_cache_writeback_range(entry,
+			sizeof(uint64_t) * 2U);
+		if(ret != 0) return ret;
+	}
+	return 0;
+}
+
+static int vtd_allowing_prod_blocked_context(void *private, size_t unit,
+		uint16_t requester_id, uint64_t *low, uint64_t *high) {
+	(void)private;
+	(void)requester_id;
+	if(!activation_context.plan || !low || !high
+			|| unit >= activation_context.plan->unit_count)
+		return -EINVAL;
+	uintptr_t blocked = activation_context.storage.physical[unit]
+		[VTD_BLOCKED_TABLE_PAGES - 1];
+	if(!blocked || (blocked & MEM_4KMASK)) return -EINVAL;
+	*low = (uint64_t)blocked | VTD_CONTEXT_PRESENT;
+	*high = ((uint64_t)activation_context.plan->tables[unit].blocked_domain_id
+			<< VTD_CONTEXT_DOMAIN_SHIFT)
+		| activation_context.plan->units[unit].context_aw;
+	return 0;
+}
+
+static int vtd_allowing_prod_invalidate_context(void *private, size_t unit) {
+	(void)private;
+	return vtd_activation_invalidate_context(&activation_context, unit);
+}
+
+static int vtd_allowing_prod_invalidate_iotlb(void *private, size_t unit,
+		uint16_t domain_id) {
+	(void)private;
+	(void)domain_id;
+	return vtd_activation_invalidate_iotlb(&activation_context, unit);
+}
+
+int vtd_runtime_allowing_runtime_init(vtd_allowing_runtime_t *runtime,
+		const vtd_activation_plan_t *plan, size_t unit,
+		vtd_allowing_backend_t *backend) {
+	if(!runtime || !backend || !plan) return -EINVAL;
+	if(!activation_context.plan || activation_context.plan != plan)
+		return -EPERM;
+	vtd_allowing_context_ops_t ops = {
+		.runtime_ready = vtd_allowing_prod_ready,
+		.read_context = vtd_allowing_prod_read_context,
+		.write_context = vtd_allowing_prod_write_context,
+		.blocked_context = vtd_allowing_prod_blocked_context,
+		.writeback = vtd_activation_writeback,
+		.invalidate_context = vtd_allowing_prod_invalidate_context,
+		.invalidate_iotlb = vtd_allowing_prod_invalidate_iotlb,
+		.private = NULL,
+	};
+	return vtd_allowing_runtime_backend_init(runtime, plan, unit, &ops,
+		backend);
+}
+#endif
+
 static int vtd_activation_panic(int error,
 		const vtd_activation_receipt_t *receipt) {
 	panic("vtd: deny-all activation fatal error=%d fault=0x%x root_commit=0x%x root=0x%x",
@@ -2237,6 +2417,8 @@ int vtd_runtime_activate_deny_all(const vtd_activation_plan_t *plan,
 		&activation_context.storage);
 	if(ret != 0) return vtd_activation_precommit_fail(ret);
 	ret = vtd_table_image_build(plan, &activation_context.storage);
+	if(ret == 0)
+		ret = vtd_boot_rmrr_install(plan, &activation_context.storage);
 	if(ret == 0) {
 		vtd_table_publisher_t publisher = {
 			.writeback = vtd_activation_writeback,

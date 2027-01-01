@@ -96,6 +96,107 @@ static void pci_probe_test_write(uint16_t segment, uint8_t bus, uint8_t dev,
 	}
 }
 
+typedef struct pci_quiesce_test_state {
+	uint16_t commands[8];
+	uint32_t writes;
+	bool ignore_write;
+	bool bad_read;
+} pci_quiesce_test_state_t;
+
+static uint32_t pci_quiesce_test_read(void *context,
+		const pci_function_location_t *location, uint16_t offset, int width) {
+	pci_quiesce_test_state_t *state = context;
+	if(state->bad_read)
+		return UINT32_MAX;
+	if(offset != PCI_CONFIG_COMMAND || width != 2 || !location
+			|| location->device >= 8)
+		return UINT32_MAX;
+	return state->commands[location->device];
+}
+
+static void pci_quiesce_test_write(void *context,
+		const pci_function_location_t *location, uint16_t offset,
+		uint32_t value, int width) {
+	pci_quiesce_test_state_t *state = context;
+	if(offset != PCI_CONFIG_COMMAND || width != 2 || !location
+			|| location->device >= 8)
+		return;
+	state->writes++;
+	if(!state->ignore_write)
+		state->commands[location->device] = (uint16_t)value;
+}
+
+static pci_function_fact_t pci_quiesce_test_fact(uint8_t device,
+		uint8_t class_code, uint8_t header_type) {
+	pci_function_fact_t fact = {0};
+	fact.location = (pci_function_location_t) {
+		.segment = 0, .bus = 0, .device = device, .function = 0,
+	};
+	fact.generation = 1;
+	fact.incarnation = 1;
+	fact.vendor_id = 0x8086;
+	fact.device_id = 0x1234;
+	fact.class_code = class_code;
+	fact.header_type = header_type;
+	if(header_type == PCI_HEADER_TYPE_BRIDGE) {
+		fact.bridge_primary_bus = 0;
+		fact.bridge_secondary_bus = 1;
+		fact.bridge_subordinate_bus = 1;
+		fact.bridge_bus_valid = true;
+	}
+	return fact;
+}
+
+static bool pci_quiesce_unit(void) {
+	pci_topology_snapshot_t snapshot = {0};
+	snapshot.generation = 1;
+	snapshot.count = 3;
+	snapshot.functions[0] = pci_quiesce_test_fact(2, 0x03,
+		PCI_HEADER_TYPE_NORMAL); /* iGPU-like endpoint */
+	snapshot.functions[1] = pci_quiesce_test_fact(3, 0x0c,
+		PCI_HEADER_TYPE_NORMAL); /* xHCI-like endpoint */
+	snapshot.functions[2] = pci_quiesce_test_fact(1, 0x06,
+		PCI_HEADER_TYPE_BRIDGE); /* bridge-like */
+	pci_quiesce_test_state_t state = {0};
+	state.commands[2] = PCI_COMMAND_MEMORY_SPACE
+		| PCI_COMMAND_BUS_MASTER;
+	state.commands[3] = PCI_COMMAND_MEMORY_SPACE;
+	state.commands[1] = PCI_COMMAND_MEMORY_SPACE
+		| PCI_COMMAND_BUS_MASTER;
+	pci_config_access_ops_t ops = {
+		.read = pci_quiesce_test_read,
+		.write = pci_quiesce_test_write,
+		.context = &state,
+	};
+	pci_endpoint_quiesce_receipt_t receipt = {0};
+	TEST_CHECK(pci_endpoint_quiesce(&snapshot, &ops, &receipt) == 0);
+	TEST_CHECK(receipt.functions_checked == 3);
+	TEST_CHECK(receipt.endpoints_checked == 2);
+	TEST_CHECK(receipt.non_endpoints_skipped == 1);
+	TEST_CHECK(receipt.bus_master_cleared == 1);
+	TEST_CHECK(receipt.first_error == 0);
+	TEST_CHECK(state.writes == 1);
+	TEST_CHECK(state.commands[2] == PCI_COMMAND_MEMORY_SPACE);
+	TEST_CHECK(state.commands[3] == PCI_COMMAND_MEMORY_SPACE);
+	TEST_CHECK(state.commands[1] == (PCI_COMMAND_MEMORY_SPACE
+		| PCI_COMMAND_BUS_MASTER));
+
+	pci_quiesce_test_state_t read_fail = state;
+	read_fail.bad_read = true;
+	ops.context = &read_fail;
+	TEST_CHECK(pci_endpoint_quiesce(&snapshot, &ops, &receipt) == -EIO);
+	TEST_CHECK(receipt.first_error == -EIO);
+
+	pci_quiesce_test_state_t write_ignored = state;
+	write_ignored.commands[2] = PCI_COMMAND_MEMORY_SPACE
+		| PCI_COMMAND_BUS_MASTER;
+	write_ignored.ignore_write = true;
+	ops.context = &write_ignored;
+	TEST_CHECK(pci_endpoint_quiesce(&snapshot, &ops, &receipt) == -EIO);
+	TEST_CHECK(receipt.first_error == -EIO);
+	return true;
+}
+
 bool pci_test(void) {
 	pci_function_location_t first_location = {
 		.segment = 0, .bus = 2, .device = 3, .function = 0,
@@ -269,5 +370,6 @@ bool pci_test(void) {
 	TEST_CHECK(runtime.bar_probed_mask == BIT(0) && runtime.bar_valid_mask == 0);
 	pci_probe_set_test_backend(NULL);
 
+	TEST_CHECK(pci_quiesce_unit());
 	return true;
 }

@@ -31,6 +31,7 @@
 #include <acpi/acpi.h>
 #include <acpi/dmar.h>
 #include <kernel/vtd.h>
+#include <kernel/vtd_boot_rmrr.h>
 
 #define IDLE_REAPER_BUDGET 16
 
@@ -163,8 +164,26 @@ void show_mem_usage(const char *msg) {
 		per_cpu->apic_id, 0, 0, 0);
 #if (defined(EXTERNAL_ROOT) || defined(VTD_DENY_ALL_ACTIVATION)) && !defined(ZERO_HOST_TEST)
 #if defined(VTD_DENY_ALL_ACTIVATION)
+	pci_endpoint_quiesce_receipt_t pci_quiesce_receipt;
+	int pci_quiesce_ret = pci_quiesce_endpoints_before_vtd(
+		&pci_quiesce_receipt);
+	if(pci_quiesce_ret != 0)
+		panic("pci: pre-VT-d endpoint quiesce failed error=%d",
+			pci_quiesce_ret);
+	printk("pci: pre-vtd quiesce endpoints=%u cleared=%u skipped=%u\n",
+		pci_quiesce_receipt.endpoints_checked,
+		pci_quiesce_receipt.bus_master_cleared,
+		pci_quiesce_receipt.non_endpoints_skipped);
 	const vtd_activation_plan_t *vtd_plan = vtd_runtime_activation_plan();
 	const dmar_register_windows_t *vtd_windows = dmar_runtime_register_windows();
+	static pci_topology_snapshot_t boot_rmrr_pci_snapshot;
+	int snapshot_ret = pci_topology_snapshot_capture(&boot_rmrr_pci_snapshot);
+	if(snapshot_ret != 0)
+		panic("pci: boot snapshot failed error=%d", snapshot_ret);
+	int rmrr_ret = vtd_boot_rmrr_prepare(vtd_plan,
+		dmar_runtime_topology(), &boot_rmrr_pci_snapshot);
+	if(rmrr_ret != 0)
+		panic("vtd: boot rmrr preserve prepare failed error=%d", rmrr_ret);
 	int vtd_activation_ret = (!vtd_plan || !vtd_windows) ? -EINVAL
 		: vtd_runtime_activate_deny_all(vtd_plan, NULL, vtd_windows);
 	if(vtd_activation_ret != 0) {

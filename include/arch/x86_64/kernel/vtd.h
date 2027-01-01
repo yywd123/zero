@@ -40,6 +40,7 @@ typedef struct vtd_unit_profile {
 	uint8_t selected_agaw_bits;
 	uint8_t second_level_levels;
 	uint8_t context_aw;
+	uint8_t physical_address_width_bits;
 	uint32_t domain_count;
 	uint16_t blocked_domain_id;
 	bool coherent;
@@ -371,6 +372,11 @@ typedef struct vtd_requester_audit {
 	uint8_t unit_index;
 	bool explicit_scope;
 	bool direct_root_endpoint;
+	uint8_t rmrr_count;
+	struct {
+		uint64_t base;
+		uint64_t limit;
+	} rmrrs[DMAR_MAX_RMRRS];
 } vtd_requester_audit_t;
 
 /*
@@ -380,10 +386,15 @@ typedef struct vtd_requester_audit {
 int vtd_requester_audit_resolve(const dmar_topology_t *topology,
 	const pci_topology_snapshot_t *pci, const pci_function_fact_t *target,
 	vtd_requester_audit_t *audit);
+int vtd_requester_audit_resolve_with_rmrr(const dmar_topology_t *topology,
+	const pci_topology_snapshot_t *pci, const pci_function_fact_t *target,
+	vtd_requester_audit_t *audit);
 #ifndef ZERO_HOST_TEST
 /* 认领期入口：读取目标配置空间并在需要时做一次有界 MCFG 枚举。 */
 int vtd_requester_audit(uint16_t segment, uint8_t bus, uint8_t device,
 	uint8_t function, vtd_requester_audit_t *audit);
+int vtd_requester_audit_with_rmrr(uint16_t segment, uint8_t bus,
+	uint8_t device, uint8_t function, vtd_requester_audit_t *audit);
 #endif
 
 int vtd_table_storage_allocate(const vtd_activation_plan_t *plan,

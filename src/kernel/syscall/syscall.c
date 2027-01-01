@@ -11,6 +11,7 @@
 #include <kernel/pci_window.h>
 #include <kernel/log.h>
 #include <kernel/panic.h>
+#include <kernel/device_lease.h>
 #include <kernel/process.h>
 #include <kernel/resource_grant_object.h>
 #include <kernel/resource_grant_pio.h>
@@ -32,6 +33,7 @@
 
 #include <zero/experimental/device.h>
 #include <zero/experimental/x86_64.h>
+#include <zero/experimental/device_lease.h>
 #include <zero/experimental/resource_grant.h>
 #include <zero/experimental/pci_window.h>
 
@@ -502,6 +504,36 @@ static struct intr_regs_frame *syscall_handler(
 		case ZERO_EXPERIMENTAL_CONSTRUCTION_SYSCALL_PROCESS_INSPECT:
 			frame->regs.rax = syscall_process_inspect(process, frame->regs.rdi,
 				frame->regs.rsi);
+			break;
+		case ZERO_EXPERIMENTAL_DEVICE_LEASE_SYSCALL_OPEN:
+			frame->regs.rax = device_lease_open_syscall(process,
+				frame->regs.rdi);
+			break;
+		case ZERO_EXPERIMENTAL_DEVICE_LEASE_SYSCALL_DMA_ROLE:
+			frame->regs.rax = device_lease_dma_role_syscall(process,
+				frame->regs.rdi, frame->regs.rsi, frame->regs.rdx,
+				frame->regs.r10, frame->regs.r8);
+			break;
+		case ZERO_EXPERIMENTAL_DEVICE_LEASE_SYSCALL_ALLOW:
+			frame->regs.rax = device_lease_allow_syscall(process,
+				frame->regs.rdi);
+			break;
+		case ZERO_EXPERIMENTAL_DEVICE_LEASE_SYSCALL_MSIX_ROUTE:
+			frame->regs.rax = device_lease_msix_route_syscall(process,
+				frame->regs.rdi);
+			break;
+		case ZERO_EXPERIMENTAL_DEVICE_LEASE_SYSCALL_ARM:
+			frame->regs.rax = device_lease_arm_syscall(process,
+				frame->regs.rdi);
+			break;
+		case ZERO_EXPERIMENTAL_DEVICE_LEASE_SYSCALL_REVOKE:
+			frame->regs.rax = device_lease_revoke_syscall(process,
+				frame->regs.rdi);
+			break;
+		case ZERO_EXPERIMENTAL_DEVICE_LEASE_SYSCALL_WAIT_IRQ:
+			frame->regs.rax = device_lease_wait_irq_syscall(process,
+				frame->regs.rdi, frame->regs.rsi, frame->regs.rdx,
+				frame->regs.r10, frame->regs.r8);
 			break;
 		case ZERO_EXPERIMENTAL_RESOURCE_GRANT_SYSCALL_ROOT_OPEN:
 			frame->regs.rax = resource_grant_root_open_syscall(process,

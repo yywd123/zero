@@ -40,12 +40,15 @@ SECTIONS
     KEEP(*(.__glob_list))
     __global_list_heads_end = .;
 
+    *(.rel.local)
+  }
+  .bss :
+  {
     *(.sbss)
     *(.scommon)
     *(.dynbss)
     *(.bss*)
     *(COMMON)
-    *(.rel.local)
   }
   .note.gnu.build-id :
   {

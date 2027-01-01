@@ -47,6 +47,7 @@
 | `roadmap/device-registry-record.md` | 设备表项形状（事实段/绑定段/状态机）；`G-DEV-1` 方向变更后的描述载体 |
 | `roadmap/resource-grant-contract.md` | 硬件 resource grant 的记录、派生与撤销契约（含公共 ABI 影响，待确认） |
 | `roadmap/dma-iova-contract.md` | DMA object、pin、IOVA/domain、requester attach 的双后端契约候选（PROPOSED，待确认） |
+| `roadmap/xhci-hid-profile.md` | xHCI USB HID 首个 consumer 的最小 DMA/IRQ profile（CONFIRMED，2027-01-01；不定义公共 ABI） |
 | `roadmap/memory.md`、`resource-account.md` | 先作为 `G-MEM-1` owner；已有 D/P 条目继续归原文 |
 | `roadmap/capability.md`、`ipc.md` | 先作为 `G-CAP-1`/`G-IPC-1` owner；tree 未建立 |
 | `roadmap/root-role-tree.md` | `G-BOOT-1` 的 root 角色子支；判断 production root 的可替换性 |

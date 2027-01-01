@@ -261,11 +261,28 @@
 
 - `FSTS/FRI/PPF/PFO` 稳定drain与persist-before-ack实现已落并有host单测；QEMU 9.2.1 `qemu-integration-vtd-fault` 已覆盖真实次级AHCI DMA fault下的注入前 `PxCMD.ST/PxCI/PxSACT` 预检、Bus Master 开关与 readback、触发后 `PxCMD.ST=0` / `GHC.HR` bounded reset / idle readback / UC status readback、handler排空、EOI generation、mask/readback、APIC静默、final drain、unmask wait_quiet，以及同一 vector 的双 epoch delivery（每 epoch 至少一条匹配 RID/access/IOVA 的 fault、全部额外 record 同 requester 可解释、最终 50 ms bounded quiet window 无 late record 且 PPF/PFO=0）。
 - fault epoch identity 由 fault runtime 的 `log.current_epoch` 拥有，生产 `unmask` 仅在 `FECTL.MASKED=1/PENDING=0` 的静默状态推进 epoch（handoff 线性化点），每条 fault record 记录所属 epoch，readiness/activation receipt 记录每 unit 的 `fault_epoch`；QEMU 双 epoch 验证两批 record 分别归属 epoch 1/2，且 handoff 前由 masked quiet/final drain 确认旧 epoch 无 pending record；该结果不等于真机VT-d/IRQ验证。
-- overflow、drain failure和commit后hardware uncertainty已绑定现有activation authority/receipt及sticky fatal/quarantine终态；host 单测已覆盖 `first_error`/`quarantine_required`/`FATAL_STOP` 不可重开。仍需由独立lane验收production fault-handler的fatal sink（noreturn panic路径），并保持所有等待的明确timeout和commit后fail-stop策略。
+- overflow、drain failure和commit后hardware uncertainty已绑定现有activation authority/receipt及sticky fatal/quarantine终态；host 单测已覆盖 `first_error`/`quarantine_required`/`FATAL_STOP` 不可重开；`vtd-fault-fatal-only` 独立 fatal-stop lane 已验收production fault-handler的noreturn panic路径（QEMU 9.2.1 controlled-fatal-pass，panic symbol `vtd_fault_handler`），所有等待保留明确timeout和commit后fail-stop策略。
 
-停止条件：Stage 1B 闭合前仍禁止 AHCI/xHCI requester attach、allowing domain、真实 bus master/设备 DMA、
-公共 DMA/IOVA syscall 和 userspace DMA claim；无硬件路径、不占公共 ABI、不接入 production 控制流的
-host-only 状态机候选和契约细化可以推进（2027-01-01 维护者确认）。
+Stage 1B 已闭合；xHCI USB HID 最小 DMA/IRQ profile 已冻结（2027-01-01），allowing-domain
+runtime 候选契约（`doc/implementation/vtd-allowing-domain.md`）、host-only 生命周期状态机、
+runtime backend 适配层及 `vtd.c` production ops 已形成；QEMU xHCI probe lane 已实际完成
+allowing domain 下的 controller reset、command/event ring、No-Op Command、真实 MSI-X 向量
+中断（event type=33 code=1，irq=1）和 Bus Master/route 撤销顺序。该 lane 仍是 Zero test-only
+probe，由 10 个虚拟 DMA 页验证通用机制；xHCI controller reset、rings/DCBAA/ERST、slot/EP 和
+HID 解析已作为 ones userspace driver host core 实现（尚未接真实 BAR/DMA/IRQ）；typed DMA
+mapping token 已有 host-only 候选（domains/requester/object/IOVA binding、stale token 与
+direction 校验），但尚未与 production claim/requester generation 接线。host-unittest 74/74。
+lease 的进程 finalizer 异常退出回收已补上；`DEVICE_LEASE WAIT_IRQ` 已提供单 lease
+单调 MSI-X/MSI 序号等待（驱动 xHCI wait_event 已实际阻塞在此，QEMU 路径通过；真机
+`8086:a2af` 无 MSI-X capability，已通过单 vector MSI route 实测鼠标中断与滚轮）；
+`MSIX_ROUTE` 在 MSI-X 缺失时回退到单 vector MSI。USB HID report 已跨 endpoint
+进入独立 client 进程并接入通用 input broker；真机验证使用临时 iGPU pass-through /
+RMRR-bypass 诊断内核；生产 fail-closed 真机启动现已由 boot RMRR-preserve 与 device_lease
+RMRR 映射验证通过 activation/root 启动（见 `doc/roadmap/boot-rmrr-preserve.md`），
+igfx 驱动已在 `igfx_gen9_display_open()` 内通过 device_lease 接管自己的
+VT-d domain；boot preserve domain context 替换后的 retire/表页回收已接入
+allow 成功路径（失败保留 entry），xHCI 与 igfx 真机路径均已验证。
+尚无通用 waitset IRQ source、多向量队列或多等待者广播。
 
 ### Scaffold 与供应链
 

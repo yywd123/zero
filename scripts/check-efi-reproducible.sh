@@ -13,7 +13,7 @@ trap 'find "$tmp_dir" -mindepth 1 -delete 2>/dev/null || true; rmdir "$tmp_dir" 
 convert() {
 	out=$1
 	SOURCE_DATE_EPOCH=$epoch "$objcopy" \
-		-j .text -j .data -j .rodata -j .note.gnu.build-id \
+		-j .text -j .data -j .bss -j .rodata -j .note.gnu.build-id \
 		-j .dynamic -j .rela* -j .reloc \
 		--target efi-app-x86_64 --subsystem efi-app \
 		--change-addresses=0x1000000 --image-base=0x1000000 \

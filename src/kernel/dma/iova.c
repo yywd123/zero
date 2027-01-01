@@ -85,11 +85,30 @@ int dma_iova_allocate(dma_iova_allocator_t *allocator, uint64_t length,
 		.iova = candidate,
 		.length = length,
 		.owner_generation = owner_generation,
+		.binding_identity = 0,
 		.direction = direction,
 	};
 	allocator->count++;
 	*out_iova = candidate;
 	return 0;
+}
+
+int dma_iova_bind(dma_iova_allocator_t *allocator, uint64_t iova,
+		uint64_t length, uint64_t owner_generation,
+		uint64_t binding_identity) {
+	if(!allocator || !page_aligned(iova) || !page_aligned(length)
+			|| length == 0 || binding_identity == 0)
+		return -EINVAL;
+	for(uint32_t i = 0; i < allocator->count; ++i) {
+		dma_iova_mapping_t *mapping = &allocator->mappings[i];
+		if(mapping->iova != iova || mapping->length != length) continue;
+		if(mapping->owner_generation != owner_generation)
+			return -EKEYREVOKED;
+		if(mapping->binding_identity != 0) return -EEXIST;
+		mapping->binding_identity = binding_identity;
+		return 0;
+	}
+	return -ENOENT;
 }
 
 int dma_iova_release(dma_iova_allocator_t *allocator, uint64_t iova,

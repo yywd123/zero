@@ -11,6 +11,7 @@
 - `x86-64-cpu-baseline.md`：CPU 相关的机制与策略（PAT layout、xstate、AVX 检测、构建参数）。
 - `silent-boot-diagnostics.md`：silent boot、typed completion、diagnostic NMI和terminal dump契约。
 - `vtd-deny-all-activation.md`：VT-d deny-all完整Stage 1事务、硬件commit和失败终态。
+- `vtd-allowing-domain.md`：VT-d allowing-domain runtime 候选状态机、context/IOTLB 顺序和失败语义（PROPOSED）。
 - `boot-environment.md`：当前Boot Environment状态机、provider边界、ledger和early paging限制。
 - `storage-manifest-bootstrap.md`：当前integration manifest、EFI resource handoff和payload生命周期边界。
 - `lifetime-anchor.md`：当前owner-death anchor/subscription与cleanup debt协议。

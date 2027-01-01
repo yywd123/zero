@@ -770,6 +770,88 @@ static int64_t test_vtd_fault_delivery(void) {
 	return 0;
 }
 
+static int wait_fault_consumed(uint8_t vector, uint64_t baseline_eoi,
+		size_t baseline_log_count, vtd_fault_runtime_t *runtime) {
+	uint64_t deadline = clocksource_ns() + VTD_FAULT_WAIT_NS;
+	for(;;) {
+		if(vtd_runtime_fault_runtime_read(0, runtime) != 0)
+			return -EIO;
+		if(runtime->fail_stop || runtime->log.overflowed
+				|| runtime->log.count < baseline_log_count)
+			return -EIO;
+		uint64_t generation = 0;
+		if(intr_eoi_generation(vector, &generation) != 0)
+			return -EIO;
+		uint32_t control = 0;
+		if(read_fault_event_control(&control) != 0)
+			return -EIO;
+		if(generation > baseline_eoi
+				&& runtime->log.count > baseline_log_count
+				&& apic_vector_quiescent(vector)
+				&& (control & VTD_FAULT_EVENT_MASKED) == 0
+				&& (control & VTD_FAULT_EVENT_PENDING) == 0)
+			return 0;
+		if(clocksource_ns() >= deadline)
+			return -ETIMEDOUT;
+		asm volatile("pause");
+	}
+}
+
+static int64_t test_vtd_fault_fatal_sink(void) {
+	int64_t ret = test_vtd_deny_all_active();
+	if(ret != 0) return ret;
+	if(!g_ahci_prepared || !g_ahci_base) {
+		printk("vtd-fault: AHCI injector was not prepared\n");
+		return -ENODEV;
+	}
+	vtd_fault_readiness_receipt_t readiness;
+	ret = vtd_runtime_fault_readiness_receipt_read(&readiness);
+	if(ret != 0 || readiness.unit_count == 0)
+		return -EINVAL;
+	uint8_t vector = readiness.vectors[0];
+	/*
+	 * 连续注入真实 DMA fault，直到一次 drain 越过 64-slot 软件
+	 * fault log 容量：production fault handler 的 append 返回 -ENOSPC，
+	 * 必须走 vtd_activation_claim_fatal() 并 panic；若它仍返回，调用方
+	 * 会在 fatal-stop oracle 中判失败。
+	 */
+	printk("vtd-fault: triggering fatal drain sink vector=%x capacity=%u\n",
+		(unsigned)vector, (unsigned)VTD_FAULT_LOG_CAPACITY);
+	uint64_t started = clocksource_ns();
+	for(unsigned attempt = 0; attempt < VTD_FAULT_LOG_CAPACITY + 8; ++attempt) {
+		vtd_fault_runtime_t *snapshot = &g_snapshot;
+		if(vtd_runtime_fault_runtime_read(0, snapshot) != 0)
+			return -EIO;
+		if(snapshot->fail_stop || snapshot->log.overflowed
+				|| snapshot->log.count > VTD_FAULT_LOG_CAPACITY)
+			return -EIO;
+		size_t log_before = snapshot->log.count;
+		uint64_t eoi_before = 0;
+		if(intr_eoi_generation(vector, &eoi_before) != 0)
+			return -EINVAL;
+		uintptr_t expected_iova = 0;
+		ret = trigger_one_epoch(&vector, &expected_iova);
+		if(ret != 0) return ret;
+		if(log_before == VTD_FAULT_LOG_CAPACITY) {
+			printk("vtd-fault: log full but overflow fault returned "
+				"without fatal sink\n");
+			return -EIO;
+		}
+		ret = wait_fault_consumed(vector, eoi_before, log_before,
+			snapshot);
+		if(ret != 0)
+			return ret;
+		if((attempt % 8U) == 0
+				|| snapshot->log.count == VTD_FAULT_LOG_CAPACITY) {
+			printk("vtd-fault: sink fill attempt=%u log=%zu elapsed=%lu ms\n",
+				attempt, snapshot->log.count,
+				(unsigned long)((clocksource_ns() - started)
+					/ 1000000ULL));
+		}
+	}
+	return -EIO;
+}
+
 static const integration_test_case_t tests[] = {
 	{ "vtd_deny_all_active", test_vtd_deny_all_active, 1 },
 	{ "vtd_fault_delivery", test_vtd_fault_delivery, 1 },
@@ -778,4 +860,13 @@ static const integration_test_case_t tests[] = {
 const integration_test_suite_t integration_test_vtd_fault_suite = {
 	.name = "vtd_fault", .tests = tests,
 	.test_count = sizeof(tests) / sizeof(tests[0]),
+};
+
+static const integration_test_case_t fatal_tests[] = {
+	{ "vtd_fault_fatal_sink", test_vtd_fault_fatal_sink, 1 },
+};
+
+const integration_test_suite_t integration_test_vtd_fault_fatal_suite = {
+	.name = "vtd_fault_fatal", .tests = fatal_tests,
+	.test_count = sizeof(fatal_tests) / sizeof(fatal_tests[0]),
 };

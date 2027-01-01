@@ -30,8 +30,10 @@
 
 #define LINE_STATUS_DATA_READY BIT(0)
 #define LINE_STATUS_ABLE_TO_Tx BIT(5)
+#define LINE_STATUS_TRANSMITTER_EMPTY BIT(6)
 #define SERIAL_DUMP_BYTE_LIMIT (384U * 1024U)
 #define SERIAL_DUMP_POLL_LIMIT (2U * 1024U * 1024U)
+#define SERIAL_FLUSH_POLL_LIMIT 100000U
 
 #define SERIAL_PORT 0x3f8
 #define SERIAL_BAUDRATE 115200
@@ -116,6 +118,18 @@ bool emergency_serial_write(const char *data, size_t length) {
 		if(!serial_write_byte_with_budget((uint8_t)data[i])) return false;
 	}
 	return true;
+}
+
+bool emergency_serial_flush(void) {
+	if(!serial_seized || serial_dump_budget.status != EMERGENCY_SERIAL_READY)
+		return false;
+	for(uint32_t spin = 0; spin < SERIAL_FLUSH_POLL_LIMIT; spin++) {
+		if(io_read8(SERIAL_PORT + REG_LINE_STATUS)
+				& LINE_STATUS_TRANSMITTER_EMPTY)
+			return true;
+		asm volatile("pause");
+	}
+	return false;
 }
 
 emergency_serial_status_t emergency_serial_status(void) {

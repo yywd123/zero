@@ -99,9 +99,19 @@ typedef enum dmar_runtime_state {
 
 int dmar_parse(const void *table, size_t mapped_size,
 	dmar_topology_t *topology);
+int dmar_rmrr_ranges_for_requester(const dmar_topology_t *topology,
+		const pci_topology_snapshot_t *pci,
+		const pci_function_fact_t *target, uint64_t *bases,
+		uint64_t *limits, size_t capacity, size_t *count);
+
 int dmar_resolve_requester(const dmar_topology_t *topology,
 	const pci_topology_snapshot_t *pci, const pci_function_fact_t *target,
 	dmar_requester_proof_t *proof);
+/* boot display RMRR preserve 专用：跳过 RMRR 拒绝，只解析 unit/requester 归属。 */
+int dmar_resolve_boot_rmrr_requester(const dmar_topology_t *topology,
+		const pci_topology_snapshot_t *pci, const pci_function_fact_t *target,
+		dmar_requester_proof_t *proof);
+
 int dmar_discover_capabilities(const dmar_topology_t *topology,
 	dmar_register_read_t read_register, void *context,
 	dmar_capability_snapshot_t *snapshot);

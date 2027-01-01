@@ -209,6 +209,16 @@ artifacts = [
   { role = "runtime-payload", path = "{object_dir}/src/arch/x86_64/bin/integration/common/ring3_smoke.bin" },
 ]
 
+[build.integration-xhci-probe]
+personality = "integration"
+make_target = "all"
+make_vars = { QEMU_INTEGRATION_TEST = "1", VTD_DENY_ALL_ACTIVATION = "1" }
+artifacts = [
+  { role = "symbols", path = "{object_dir}/libzero.so" },
+  { role = "efi", path = "{object_dir}/zero.efi" },
+  { role = "runtime-payload", path = "{object_dir}/src/arch/x86_64/bin/integration/common/ring3_smoke.bin" },
+]
+
 [build.integration-validated]
 personality = "integration"
 make_target = "all"
@@ -244,6 +254,18 @@ members = [
   { member_role = "runtime-payload", source_role = "runtime-payload", image_path = "EFI/zero/ring3.bin" },
 ]
 
+[image.qemu-integration-xhci-probe]
+build = "integration-xhci-probe"
+debug_profile = "qemu-integration-xhci-probe"
+format = "fat32-esp"
+capacity_bytes = 67108864
+label = "ZEROESP"
+members = [
+  { member_role = "efi", source_role = "efi", image_path = "EFI/boot/bootx64.efi" },
+  { member_role = "runtime-manifest", generator = "integration-manifest", image_path = "EFI/zero/test.mf" },
+  { member_role = "runtime-payload", source_role = "runtime-payload", image_path = "EFI/zero/ring3.bin" },
+]
+
 [debug.qemu-integration]
 kind = "integration"
 backend = "integration-qemu"
@@ -257,6 +279,30 @@ timeout_seconds = 1800
 
 [debug.qemu-integration-vtd-fault.run]
 test_profile = "vtd-fault-only"
+iterations = 1
+qemu_smp = 1
+
+[debug.qemu-integration-vtd-fault-fatal]
+extends = "qemu-integration-vtd-fault"
+
+[debug.qemu-integration-vtd-fault-fatal.run]
+test_profile = "vtd-fault-fatal-only"
+iterations = 1
+qemu_smp = 1
+qemu_timeout_seconds = 300
+oracle_kind = "fatal-stop"
+fatal_trigger = "vtd-fault: triggering fatal drain sink"
+fatal_panic = "panic: vtd: fault drain failed unit=0 error=-28"
+require_fatal_ack = false
+fatal_target_policy = "none"
+
+[debug.qemu-integration-xhci-probe]
+extends = "qemu-integration"
+build = "integration-xhci-probe"
+timeout_seconds = 1800
+
+[debug.qemu-integration-xhci-probe.run]
+test_profile = "xhci-probe-only"
 iterations = 1
 qemu_smp = 1
 

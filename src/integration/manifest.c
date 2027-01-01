@@ -132,6 +132,10 @@ static int manifest_parse_profile(const boot_cmdline_kv_t *record,
 		*profile = INTEGRATION_TEST_PROFILE_ROOT_BOOTSTRAP;
 	else if(manifest_value_is(record, "vtd-fault-only"))
 		*profile = INTEGRATION_TEST_PROFILE_VTD_FAULT;
+	else if(manifest_value_is(record, "vtd-fault-fatal-only"))
+		*profile = INTEGRATION_TEST_PROFILE_VTD_FAULT_FATAL;
+	else if(manifest_value_is(record, "xhci-probe-only"))
+		*profile = INTEGRATION_TEST_PROFILE_XHCI_PROBE;
 	else
 		return -EINVAL;
 	return 0;

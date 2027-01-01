@@ -835,3 +835,48 @@ int pci_function_current_fact(
 	*out = record->fact;
 	return 0;
 }
+
+int pci_endpoint_quiesce(const pci_topology_snapshot_t *snapshot,
+		const pci_config_access_ops_t *ops,
+		pci_endpoint_quiesce_receipt_t *receipt) {
+	if(!snapshot || !ops || !ops->read || !ops->write || !receipt)
+		return -EINVAL;
+	memset(receipt, 0, sizeof(*receipt));
+	int ret = pci_topology_validate(snapshot);
+	if(ret != 0) {
+		receipt->first_error = ret;
+		return ret;
+	}
+	for(size_t i = 0; i < snapshot->count; ++i) {
+		const pci_function_fact_t *fact = &snapshot->functions[i];
+		receipt->functions_checked++;
+		if(fact->class_code == 0x06
+				|| PCI_HEADER_TYPE(fact->header_type) != PCI_HEADER_TYPE_NORMAL) {
+			receipt->non_endpoints_skipped++;
+			continue;
+		}
+		receipt->endpoints_checked++;
+		uint32_t raw = ops->read(ops->context, &fact->location,
+			PCI_CONFIG_COMMAND, 2);
+		if(raw == UINT32_MAX || (raw & 0xffffu) == 0xffffu) {
+			receipt->first_error = -EIO;
+			return -EIO;
+		}
+		uint16_t command = (uint16_t)raw;
+		if(!(command & PCI_COMMAND_BUS_MASTER))
+			continue;
+		uint16_t wanted =
+			(uint16_t)(command & ~PCI_COMMAND_BUS_MASTER);
+		ops->write(ops->context, &fact->location,
+			PCI_CONFIG_COMMAND, wanted, 2);
+		uint32_t readback = ops->read(ops->context, &fact->location,
+			PCI_CONFIG_COMMAND, 2);
+		if(readback == UINT32_MAX
+				|| (readback & 0xffffu) != wanted) {
+			receipt->first_error = -EIO;
+			return -EIO;
+		}
+		receipt->bus_master_cleared++;
+	}
+	return 0;
+}

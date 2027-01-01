@@ -10,7 +10,7 @@ from structured_kv import StructuredKVError, format_value, parse_fields
 PROFILES = (
     "active", "endpoint-only", "wait-operation-only",
     "phase6-waitset", "phase6-call-completion", "root-bootstrap-only",
-    "vtd-fault-only",
+    "vtd-fault-only", "vtd-fault-fatal-only", "xhci-probe-only",
 )
 INJECTIONS = (
     "boundary",

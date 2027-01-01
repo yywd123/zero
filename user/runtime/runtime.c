@@ -32,54 +32,6 @@ void *memcpy(void *destination, const void *source, size_t size) {
 	return destination;
 }
 
-__attribute__((noreturn)) void process_exit(uint64_t status) {
-	(void)zero_syscall6(SYSCALL_PROCESS_EXIT, status, 0, 0, 0, 0, 0);
-	__builtin_trap();
-}
-
-int64_t zero_memory_create(uint64_t size, uint64_t rights, uint64_t flags) {
-	return zero_syscall6(SYSCALL_MEMORY_CREATE, size, rights, flags, 0, 0, 0);
-}
-
-int64_t zero_memory_map(uint64_t memory, uintptr_t address,
-		uint64_t protections) {
-	return zero_syscall6(SYSCALL_MEMORY_MAP, memory, address, protections,
-		0, 0, 0);
-}
-
-int64_t zero_memory_protect(uint64_t memory, uint64_t protections) {
-	return zero_syscall6(SYSCALL_MEMORY_PROTECT, memory, protections,
-		0, 0, 0, 0);
-}
-
-int64_t zero_memory_seal(uint64_t memory, uint64_t offset, uint64_t size,
-		uint64_t seals) {
-	return zero_syscall6(SYSCALL_MEMORY_SEAL, memory, offset, size, seals,
-		0, 0);
-}
-
-int64_t zero_memory_unmap(uint64_t memory) {
-	return zero_syscall6(SYSCALL_MEMORY_UNMAP, memory, 0, 0, 0, 0, 0);
-}
-
-int64_t zero_cap_close(uint64_t handle) {
-	return zero_syscall6(SYSCALL_CAP_CLOSE, handle, 0, 0, 0, 0, 0);
-}
-
-int64_t zero_cap_duplicate(uint64_t source, uint64_t rights, uint32_t flags) {
-	return zero_syscall6(SYSCALL_CAP_DUPLICATE, source, rights, flags, 0, 0, 0);
-}
-
-int64_t zero_cap_derive(uint64_t source, uint64_t target_process,
-		uint64_t rights, uint32_t flags, uint16_t expected_object_type) {
-	return zero_syscall6(SYSCALL_CAP_DERIVE, source, target_process, rights,
-		flags, expected_object_type, 0);
-}
-
-int64_t zero_cap_revoke(uint64_t handle) {
-	return zero_syscall6(SYSCALL_CAP_REVOKE, handle, 0, 0, 0, 0, 0);
-}
-
 static uint64_t native_protections(uint32_t protection) {
 	switch(protection) {
 		case ZERO_EXPERIMENTAL_NATIVE_IMAGE_PROT_R: return MEMORY_PROT_READ;

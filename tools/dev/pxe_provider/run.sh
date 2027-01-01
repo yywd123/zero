@@ -38,7 +38,7 @@ gcc $debug -std=c23 -O2 -ffreestanding -fshort-wchar -fno-stack-protector \
 	-Wl,--build-id=sha1,--defsym=_start=efi_main \
 	-Iinclude -include include/base.h \
 	-o /tmp/pxe_provider.so tools/dev/pxe_provider/pxe_provider.c
-objcopy -j .text -j .data -j .rodata -j .dynamic -j '.rela*' -j .reloc \
+objcopy -j .text -j .data -j .bss -j .rodata -j .dynamic -j '.rela*' -j .reloc \
 	--target efi-app-x86_64 --subsystem efi-app \
 	--change-addresses=0x1000000 --image-base=0x1000000 \
 	/tmp/pxe_provider.so /tmp/pxe_provider.efi

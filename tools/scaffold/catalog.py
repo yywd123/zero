@@ -55,6 +55,8 @@ def discover(root: Path, profile: str) -> TestCatalog:
         "phase6-call-completion": "call_completion_suites",
         "root-bootstrap-only": "root_bootstrap_suites",
         "vtd-fault-only": "vtd_fault_suites",
+        "vtd-fault-fatal-only": "vtd_fault_fatal_suites",
+        "xhci-probe-only": "xhci_probe_suites",
     }
     profile_orders = {
         "active": "active_order",
@@ -85,7 +87,7 @@ def discover_all(root: Path) -> dict[str, dict[str, object]]:
     profiles = (
         "active", "endpoint-only", "wait-operation-only",
         "phase6-waitset", "phase6-call-completion", "root-bootstrap-only",
-        "vtd-fault-only",
+        "vtd-fault-only", "vtd-fault-fatal-only", "xhci-probe-only",
     )
     return {
         profile: {

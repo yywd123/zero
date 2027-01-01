@@ -1,5 +1,7 @@
 #pragma once
 
+#include <drv/pci.h>
+
 typedef struct pci_function_fact pci_function_fact_t;
 typedef struct pci_function_identity pci_function_identity_t;
 typedef struct pci_topology_resolve_step pci_topology_resolve_step_t;
@@ -8,6 +10,9 @@ typedef struct pci_topology_snapshot pci_topology_snapshot_t;
 int pci_topology_snapshot_capture(pci_topology_snapshot_t *snapshot);
 /* 认领期有界枚举：遍历 MCFG 声明的全部 segment/bus，供 requester 审计使用。 */
 int pci_enumerate_mcfg(void);
+
+/* 生产 VT-d deny-all 激活前的 endpoint Bus Master quiesce。 */
+int pci_quiesce_endpoints_before_vtd(pci_endpoint_quiesce_receipt_t *receipt);
 
 int pci_topology_validate(const pci_topology_snapshot_t *snapshot);
 

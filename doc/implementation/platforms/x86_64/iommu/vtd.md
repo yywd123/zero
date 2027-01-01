@@ -34,5 +34,7 @@ interrupt remapping、scalable mode、PASID、ATS、queued invalidation。
   任何硬件状态改写前（pre-commit）的资格/plan 拒绝可按 KARCH-015 回退到未隔离并继续启动；fault/root/TE commit
   后的失败仍按 `doc/implementation/vtd-deny-all-activation.md` fatal-stop，不得记为“未启用/无隔离”。
 - 隔离模式激活后，未授予 allowing domain 的设备 DMA 被 deny-all 拒绝是隔离模式的运行时结果，不是启动失败条件。
+- allowing-domain runtime 候选契约见 `doc/implementation/vtd-allowing-domain.md`（PROPOSED）；在
+  production 接线和 QEMU xHCI guest lane 验证前不创建真实 allowing domain。
 - 固件已开启 `GSTS.TES` 时当前选择拒绝激活，而不是接管；备选（关→重建→重开）登记在 TODO，未定。
 - Linux 的对照（rootfs_initcall 时机、接管策略）见 `doc/implementation/vtd-deny-all-activation.md` 的"与 Linux 对照"。

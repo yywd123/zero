@@ -101,6 +101,12 @@ integration-roadmap.md
 dma-iova-contract.md
     DMA object、pin、IOVA/domain 和 requester attach 的双后端候选（PROPOSED）
 
+xhci-hid-profile.md
+    xHCI USB HID 首个 consumer 的最小 DMA/IRQ profile（CONFIRMED）
+
+boot-pci-quiesce.md
+    VT-d activation 前 endpoint Bus Master quiesce（CONFIRMED）
+
 services.md
     init、service registry、driver manager、服务生命周期和启动关系
 

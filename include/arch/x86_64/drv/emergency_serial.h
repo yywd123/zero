@@ -11,4 +11,5 @@ void emergency_serial_terminal_seize(void);
  * seize 之前返回 false —— 运行期这个端口属于用户态，内核不得偷读。 */
 bool emergency_serial_try_read(uint8_t *out);
 bool emergency_serial_write(const char *data, size_t length);
+bool emergency_serial_flush(void);
 emergency_serial_status_t emergency_serial_status(void);

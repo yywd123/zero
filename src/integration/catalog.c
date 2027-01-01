@@ -20,6 +20,8 @@ extern const integration_test_suite_t integration_test_waitset_suite;
 extern const integration_test_suite_t integration_test_call_completion_suite;
 extern const integration_test_suite_t integration_test_root_bootstrap_suite;
 extern const integration_test_suite_t integration_test_vtd_fault_suite;
+extern const integration_test_suite_t integration_test_vtd_fault_fatal_suite;
+extern const integration_test_suite_t integration_test_xhci_probe_suite;
 
 __maybe_unused static const integration_test_suite_t *const active_suites[] = {
 	&integration_test_common_suite,
@@ -81,6 +83,24 @@ static const integration_test_profile_t vtd_fault_profile = {
 	.name = "vtd-fault-only",
 	.suites = vtd_fault_suites,
 	.suite_count = sizeof(vtd_fault_suites) / sizeof(vtd_fault_suites[0]),
+};
+static const integration_test_suite_t *const vtd_fault_fatal_suites[] = {
+	&integration_test_vtd_fault_fatal_suite,
+};
+static const integration_test_profile_t vtd_fault_fatal_profile = {
+	.name = "vtd-fault-fatal-only",
+	.suites = vtd_fault_fatal_suites,
+	.suite_count = sizeof(vtd_fault_fatal_suites)
+		/ sizeof(vtd_fault_fatal_suites[0]),
+};
+static const integration_test_suite_t *const xhci_probe_suites[] = {
+	&integration_test_xhci_probe_suite,
+};
+static const integration_test_profile_t xhci_probe_profile = {
+	.name = "xhci-probe-only",
+	.suites = xhci_probe_suites,
+	.suite_count = sizeof(xhci_probe_suites)
+		/ sizeof(xhci_probe_suites[0]),
 };
 static const integration_test_suite_t *const wait_operation_suites[] = {
 	&integration_test_wait_operation_suite,
@@ -148,6 +168,10 @@ const integration_test_profile_t *integration_test_catalog_selected_profile(void
 			return &call_completion_profile;
 		case INTEGRATION_TEST_PROFILE_VTD_FAULT:
 			return &vtd_fault_profile;
+		case INTEGRATION_TEST_PROFILE_VTD_FAULT_FATAL:
+			return &vtd_fault_fatal_profile;
+		case INTEGRATION_TEST_PROFILE_XHCI_PROBE:
+			return &xhci_probe_profile;
 		default:
 			return NULL;
 	}

@@ -12,6 +12,7 @@
  * 详见 doc/learning/process-and-thread.md
  */
 #include <kernel/process.h>
+#include <kernel/device_lease.h>
 
 #include <mm/kmalloc.h>
 #include <mm/memory_object.h>
@@ -542,6 +543,7 @@ int process_finalize_if_quiescent(process_t *process) {
 		lifecycle_irq_flags);
 	ranked_spinlock_release(&process->state_lock, state_irq_flags);
 
+	device_lease_process_exit(process);
 	while(1) {
 		int ret = address_space_unmap_first_quiescent(&process->address_space);
 		if(ret == -ENOENT) break;

@@ -404,6 +404,7 @@ bool vtd_test(void) {
 	TEST_CHECK(profile.version_major == 1 && profile.version_minor == 0
 		&& profile.selected_agaw_bits == 39
 		&& profile.second_level_levels == 3 && profile.context_aw == 1
+		&& profile.physical_address_width_bits == 48
 		&& profile.domain_count == 256 && profile.blocked_domain_id == 1
 		&& profile.coherent && profile.caching_mode
 		&& profile.write_buffer_flush_required
@@ -422,7 +423,8 @@ bool vtd_test(void) {
 	raw = test_raw_capability(0, 0xfed90000, BIT(2), 39);
 	TEST_CHECK(vtd_interpret_unit_capability(&raw, 39, &profile) == 0
 		&& profile.selected_agaw_bits == 48
-		&& profile.second_level_levels == 4 && profile.context_aw == 2);
+		&& profile.second_level_levels == 4 && profile.context_aw == 2
+		&& profile.physical_address_width_bits == 39);
 	raw.capability = test_capability(BIT(0), 48);
 	TEST_CHECK(vtd_interpret_unit_capability(&raw, 48, &profile) == -ENOTSUP);
 	raw = test_raw_capability(0, 0xfed90000, BIT(1), 48);

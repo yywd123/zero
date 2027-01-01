@@ -270,7 +270,7 @@ def run(arguments: argparse.Namespace) -> int:
             "-serial", "chardev:serial1", "-device", "isa-debug-exit,iobase=0xf4,iosize=0x04",
             "-qmp", f"unix:{qmp},server=on,wait=off",
         ]
-        if profile == "vtd-fault-only":
+        if profile in ("vtd-fault-only", "vtd-fault-fatal-only"):
             ahci_disk = run_dir / "vtd-ahci.img"
             with ahci_disk.open("wb") as disk:
                 disk.truncate(1024 * 1024)
@@ -279,6 +279,12 @@ def run(arguments: argparse.Namespace) -> int:
                 "-drive", f"id=vtd-ahci-disk,if=none,format=raw,file={ahci_disk}",
                 "-device", "ide-hd,drive=vtd-ahci-disk,bus=vtd-ahci.0",
             ])
+        elif profile == "xhci-probe-only":
+            # OVMF may place qemu-xhci's 64-bit BAR above 4 GiB; this OVMF/Zero
+            # boot path faults when probing that high MMIO BAR, so keep the
+            # 64-bit window small and the BAR below 4 GiB for this lane.
+            qemu_argv.extend(["-device", "qemu-xhci,id=zero-xhci"])
+            qemu_argv.extend(["-fw_cfg", "name=opt/ovmf/X-PciMmio64Mb,string=0"])
         launch_gdb = terminal_policy == "hang-on-fault" \
             and os.environ.get("ZERO_LAUNCH_GDB_ON_FAULT") == "1"
         gdb_skip_reason = None

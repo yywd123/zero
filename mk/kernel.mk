@@ -266,7 +266,7 @@ include mk/hosttest.mk
 $(OBJ_DIR)/zero.efi: $(OBJ_DIR)/libzero.so FORCE_EFI
 	@echo "  EFI $@"
 	@SOURCE_DATE_EPOCH=$(SOURCE_DATE_EPOCH) $(OBJCOPY) \
-		-j .text -j .data -j .rodata -j .note.gnu.build-id \
+		-j .text -j .data -j .bss -j .rodata -j .note.gnu.build-id \
 		-j .dynamic -j .rela* -j .reloc \
 		--target efi-app-x86_64 --subsystem efi-app \
 		--change-addresses=0x1000000 --image-base=0x1000000 $< $@

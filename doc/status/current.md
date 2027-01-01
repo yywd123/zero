@@ -607,10 +607,132 @@
   context/IOTLB invalidation和translation enable/readback已接入独立production artifact。
 - VT-d Stage 1B 的 `FSTS/FRI/PPF/PFO` 稳定drain、unmask 后 `FECTL.IM/IP` bounded wait 及 readiness 阶段 assigned vector 的 APIC IRR/ISR quiescent wait 已实现，并通过 host 单测及 QEMU production smoke；
   dispatcher 已增加 per-vector EOI generation 观测（`intr_eoi_generation`）。新增 `integration-vtd-fault` / `vtd-fault-only` 集成 lane，用 QEMU 次级 `ich9-ahci` 触发真实 DMA translation fault：注入前校验 `PxCMD.ST/PxCI/PxSACT` 并保持 Bus Master 关闭，触发后完成 `PxCMD.ST=0` / `GHC.HR` bounded reset / idle readback / Bus Master disable readback / UC status readback，再以 unmasked 状态验证 handler 排空、EOI generation 递增、`FECTL.PENDING=0` 与 APIC IRR/ISR quiescent，随后 mask/readback、final drain、unmask wait_quiet；同一 vector 上连续两个 epoch 均验证每 epoch 至少一条匹配 RID/access/IOVA 的 fault、所有额外 record 同 requester 可解释、两次独立 delivery 与最终 50 ms bounded quiet window（PPF/PFO=0 且无 late record）。fault epoch identity 由 fault runtime 的 `log.current_epoch` 拥有，生产 `unmask` 仅在 `FECTL.MASKED=1/PENDING=0` 的静默状态推进 epoch（handoff 线性化点），每条 fault record 记录所属 epoch，readiness/activation receipt 记录每 unit 的 `fault_epoch`；QEMU 两个 epoch 分别记录为 epoch 1/2，receipt epoch=1。QEMU 9.2.1 PASS，页基线 289/289（AHCI BAR 的 UC 重映射在 runner 页基线前完成）。该 lane 仍不等于真机VT-d/IRQ证明。
-  commit 后 hardware uncertainty 的 production fault-handler fatal sink 尚未由独立 lane 触发验收；host 单测已覆盖 fatal receipt 的 `first_error`/`quarantine_required`/`FATAL_STOP` 不可重开。
-  Stage 1B 闭合前仍不得开放会产生硬件 effect 或对外 authority 的路径：AHCI/xHCI requester attach、allowing
-  domain、真实 bus master/设备 DMA、公共 DMA/IOVA syscall 或 userspace DMA claim。无硬件路径、不占公共 ABI、
-  不接入 production 控制流的 host-only 状态机候选和契约细化不受此条限制（2027-01-01 维护者确认）。
+  Stage 1B 的 production fault-handler fatal sink 已由独立 `qemu-integration-vtd-fault-fatal` /
+  `vtd-fault-fatal-only` lane 验收：连续注入真实次级 AHCI DMA fault，直到一次 drain 尝试越过
+  64-slot 软件 fault log 容量（该 fault 的后续 `vtd_fault_log_append()` 返回 `-ENOSPC`），
+  production `vtd_fault_handler()` 调用 `vtd_activation_claim_fatal()` 并走 noreturn panic；QEMU 9.2.1 / TCG / SMP1 为
+  `controlled-fatal-pass`（QEMU status 7，panic `vtd: fault drain failed unit=0 error=-28`，
+  panic symbol 为 `vtd_fault_handler`，`vtd.c:1749`），启动 receipt 保持 `state=active` /
+  `quarantine=0`。host 单测仍覆盖 fatal receipt 的 `first_error`/`quarantine_required`/`FATAL_STOP`
+  不可重开；该 lane 仍不等于真机 VT-d/IRQ 证明。
+  Stage 1B 已闭合；xHCI USB HID 最小 DMA/IRQ profile 已 `CONFIRMED`。QEMU `xhci-probe-only`
+  lane 允许对虚拟 `qemu-xhci` 执行真实虚拟 DMA、Bus Master 和 MSI-X 路由验证（仍为 test-only
+  probe，不是 production driver）；真机 hardware effect、公共 DMA/IOVA syscall 或 userspace DMA
+  claim 仍未开放。无硬件路径、不占公共 ABI 的 host-only 状态机候选和契约细化不受限制。
+- 纯 host DMA 状态机切片已推进到撤销顺序：`dma_iova`、`dma_domain`、`dma_object` 与 `dma_revoke`
+  覆盖固定 teardown 顺序、逐步 backend 失败注入、quarantine 保留 pins/mapping 和不可重开；`device_irq_route`
+  增加显式 `mask → uninstall` 撤销入口及失败顺序测试。均未接硬件、production 控制流或公共 ABI。
+- typed DMA mapping token 的 host-only 候选已加入：`dma_mapping_token_bind/validate/invalidate`
+  绑定 domain、requester、DMA object identity、IOVA mapping、direction 和 owner generation；
+  `dma_iova_mapping_t.binding_identity` 使 unmap/remap 后的旧 token 不能仅凭相同 IOVA 继续生效。
+  direction 必须被 object pin 权限覆盖，requester 消失、mapping 丢失、object identity/generation
+  变化、quarantine 或 release 均 fail closed。未接硬件、production 控制流或公共 ABI。
+- Production VT-d deny-all 激活前新增 kernel endpoint Bus Master quiesce（`pci_quiesce_endpoints_before_vtd`）：MCFG 枚举、跳过 bridge/class 0x06、endpoint clear BME + readback，失败 panic；契约见 `doc/roadmap/boot-pci-quiesce.md`。真机实测 iGPU 显示引擎无视 BME，单靠 quiesce 仍会产生 fault；随后加入 boot 期 RMRR-preserve allowing domain（`doc/roadmap/boot-rmrr-preserve.md`），按 DMAR RMRR scope 为每个 requester 合并映射其 RMRR ranges（不按 class/BDF 手工白名单），lease 认领时替换其 boot context。
+- 单 PCI function 窄 `device_lease` 公共 ABI 已加入（area `0x0f`，6 个 operation）：
+  production root 用 `OPEN(bdf)` 取得 lease，建立 VT-d allowing domain 和最多 80 个 4 KiB
+  DMA role（返回 memory cap + low 4 GiB IOVA），通过 `ALLOW → MSIX_ROUTE → 现有
+  resource grant BAR0 MMIO → ARM` 安装 MSI-X entry0；无 MSI-X capability 时回退到
+  单 vector MSI（写入/回读 address/data，ARM 时置 Enable），开启 Bus Master 并 unmask；
+  `REVOKE` 按 mask → unregister/quiescent → route revoke → MSI-X disable → Bus Master
+  off → block/detach → unmap → destroy 收尾。契约见 `doc/roadmap/device-lease.md`。
+- 原生 igfx 驱动（`ones/drivers/igfx/src/gen9/igfx_gen9_display.c`）现在在
+  `igfx_gen9_display_open()` 内直接持有 device_lease：OPEN/ALLOW/ARM 建立
+  并接管 iGPU VT-d domain，RMRR 40 MiB identity-map 覆盖其 surface 物理页；
+  allow 成功后 boot preserve entry 退休并释放表页。真机默认 igfx-probe 日志
+  `probe: igfx domain lease=257`，完整 probe 退出状态 0，无 VT-d fault。
+- 真机（Intel Q270 xHCI `8086:a2af`，无 MSI-X、仅 MSI；34 个 scratchpad 页）曾在
+  临时 iGPU pass-through / RMRR-bypass 诊断内核下完成 xhci-monitor：枚举键盘/鼠标，
+  经单 vector MSI 中断收到 `kbdstate`、`mousestate`、滚轮和按键事件。该临时绕过已从
+  生产树移除；随后 boot 期 RMRR-preserve（`doc/roadmap/boot-rmrr-preserve.md`）与
+  device_lease 自身 RMRR 映射进入生产树，clean fail-closed 真机启动成功 activation 并
+  进入 root xHCI monitor（本轮键鼠未接，monitor scan 后 `fail 160`；无 iGPU fault panic）；维护者已确认真机屏幕仍点亮。
+- ones 侧 `xhci-probe` 已作为首个真实 userspace consumer 接入该 lease：从 FWMW/ECAM
+  找 `qemu-xhci`，消费 10 个 DMA role，加载现有 `drivers/xhci` 控制器完成 reset、
+  port/slot/Address Device、HID descriptor 枚举、EP1 boot keyboard report。QEMU
+  TCG/SMP1 实测 `com2.log` 记录 `enumerated slot=1 proto=1`、`press usage=04 char='a'`、
+  `release usage=04`、`PASS usage=04`；这是 QEMU 虚拟设备上的真实 userspace 路径，
+  不是 host 夹具或真机结果。HID report 转换已收在 `ones/drivers/hid/src/boot_keyboard.c`，
+  但尚未接入 input broker/终端消费者。
+- xHCI QEMU probe lane 已实际使用 QEMU `qemu-xhci` 完成一次 controller reset、command/event ring
+  和 No-Op Command：10 个 4 KiB role 页经 `vtd_allowing_domain` allowing 映射，MSI-X entry0
+  masked 安装/回读后开启 Bus Master 再 unmask；实际收到 Command Completion event
+  `type=33 code=1 trb=0x100000` 和 MSI-X 向量中断 `irq=1`，随后按 mask → unregister → route
+  revoke → MSI-X disable → Bus Master off → controller stop → domain block/detach → unmap 顺序
+  撤销，页基线恢复。该证据仅属于 test-only QEMU probe lane，不是 ones userspace driver、
+  public DMA/IOVA authority 或真机证据；HID slot/EP 枚举尚未在该 QEMU lane 执行。
+- xHCI profile 的 host-only 夹具已加入：`xhci_profile_test` 覆盖 10 个核心 4 KiB DMA role 的低 4 GiB
+  IOVA、方向、非重叠、单页 pin/unpin 和 scratchpad 上限（≤16）；`device_irq_route_msix` host 状态机
+  覆盖 install-masked、unmask、mask、revoke 的 address/data/mask readback 校验及失败注入，revoke
+  在 mask/readback 失败时不调用 uninstall。两者均未接 PCI/硬件/production 控制流或公共 ABI。
+- `dma_domain_revoke` 已补同一 domain 的全量多 object/mapping teardown 候选：先按固定顺序执行一次
+  hardware 步骤（含可选 MSI-X mask 回调），IOTLB 完成后统一 unmap 全部 mapping 再 unpin 全部
+  object；hardware 步骤/只读 mask 失败保留全部 pins/mapping 并 quarantine，unmap/unpin 阶段失败也
+  不发布 `RELEASED`。xHCI profile 夹具使用真实 `device_irq_route_msix` 作为 mask 步骤，覆盖正常
+  teardown、5 个 hardware 注入点、MSI-X mask 写失败和 unpin 阶段失败。
+- VT-d allowing-domain 第二级页表 host-only 候选已加入：`vtd_allowing.c` 支持 3-level/39-bit 和
+  4-level/48-bit legacy 第二级表、4 KiB leaf 的 direction→R/W 权限映射、未映射/重复/畸形条目
+  拒绝、逐级页表分配失败回滚、unmap 只清 leaf，以及 allowing domain context entry 编码；表页
+  分配、HAW 物理地址上限和 domain id 排除 blocked/0/越界均有负例。只构造/查询内存页表，不改
+  production activation 的 root/context、不写 IOMMU 寄存器，也不发布公共 ABI；host-unittest
+  到 70/70。
+- 独立复审发现并修复 VT-d allowing 表页所有权缺陷：表页记录 level，非叶条目目标必须是预期
+  下一层，leaf 映射拒绝命中任一 table page；补了 root/祖先自引用、table-page leaf、4-level
+  逐级分配失败、非法 allocator 和畸形 leaf 负例。xHCI profile 按复审补齐 claim 前置、
+  pinned/map→attach→allowing→Bus Master→控制器命令顺序、handler quiescence/route
+  uninstall-drain、QEMU `intel-iommu` 参数、DCBAA/scratchpad 和 BAR surface 约束，并冻结为
+  `CONFIRMED`（2027-01-01）；xhci host 夹具补 scratchpad 角色集合和 profile 级部分失败回滚。
+- VT-d allowing-domain host-only 生命周期状态机已加入（`vtd_allowing_domain.c`）：per-unit 单调
+  domain id pool（不复用、耗尽 fail closed）、requester 跨 domain 排他归属、attach/detach、map 仅限
+  `CREATED` 且 attach 前完成、`publish_table → install_context → invalidate_context → invalidate_iotlb`
+  的 allowing 顺序、`block_context → context → IOTLB` 的 block 顺序，以及全部状态变更的
+  `owner_generation` 校验。复审后修正：allow 部分 install/invalid 失败对所有 attempted requester
+  执行 cleanup（全部成功回 `ATTACHED`，cleanup 失败才 `QUARANTINED`），block 即使某个 requester 失败也
+  继续其余 requester 和 invalidations，quarantine 记录 `receipt`（失败步骤、attempted/installed/
+  blocked/cleanup-failed mask、invalidate 完成标志）；非 `RELEASED` 对象拒绝 re-init，backend 回调携带
+  domain id 用于旧 owner/readback 校验，plan 校验 legacy/topology generation。host 测试覆盖单/多
+  requester、coherent/noncoherent、domain id/requester 归属、re-init、publish/install/context/IOTLB/
+  block 失败注入与 cleanup 成败、quarantine 拒绝释放和参数边界；该切片 host-unittest 到 71/71。候选 runtime
+  契约已写入 `doc/implementation/vtd-allowing-domain.md`（PROPOSED），尚未接 production backend 或硬件。
+- VT-d allowing runtime backend 适配层已加入（`vtd_allowing_runtime.c`）：read/write/blocked
+ context、旧 domain owner 与 readback 校验、表页 writeback、context/IOTLB invalidation 编排，
+ 并接入 host 状态机完成 allow/block 正反例和 cleanup 注入；`vtd.c` 实现 production ops
+ （activation `ACTIVE` + `GSTS.TES=1`、activation storage context page 写入与非 coherent
+ writeback、既有 ICC/IOTLB 寄存器 invalidation）和 `vtd_runtime_allowing_runtime_init`。
+ host-unittest 到 72/72；production ops 已由 QEMU xHCI probe lane 的
+ `xhci_vtd_allowing_attach` 以 Bus Master off 执行一次 blocked→allowing→blocked（publish/
+ context_invalidated/iotlb_invalidated 为真）；尚未证明真实设备 DMA 或公共 ABI。
+- xHCI QEMU probe lane 已加入（`xhci-probe-only` / `qemu-integration-xhci-probe`）：QEMU 9.2.1
+  `q35` + TCG + SMP1 + 显式 `qemu-xhci` + `intel-iommu`，lane 使用 `X-PciMmio64Mb=0` 避免
+  OVMF/Zero 启动路径访问高于 4 GiB 的 64-bit BAR 时 fault。host 侧 `xhci_probe.c` 在 prepare
+  阶段校验唯一 `1b36:000d` / class `0c/03/30`、BAR0 64-bit 16 KiB UC 映射、capability 读回
+  （caplength/version/HCSPARAMS1/HCCPARAMS1/DBOFF/RTSOFF）并保持 Bus Master 关闭；测试验证
+  VT-d `ACTIVE` + requester audit 唯一 DRHD/topology generation、`GSTS.TES` 和 BAR0 读回。
+  QEMU debug lane PASS；新增 `xhci_pci_msix_capability` 复用通用 PCI MSI-X
+  capability/table helper：QEMU 实测 cap=0x90、control=0xf、size=16、table BIR0
+  offset=0x3000、PBA BIR0 offset=0x3800，entry0 masked readback 与原始 entry 恢复
+  通过；尚未执行 controller reset、rings/DCBAA/ERST 或 HID。
+- `vtd_requester_audit()` 修复 boot 未预先枚举 PCI 时直接返回 `-ENODEV` 的路径：在持有审计锁时
+  先做一次有界 MCFG 枚举再取 target/bridge 事实，xHCI probe 在 QEMU 中验证 `final ret=0`。
+- VT-d allowing-domain attach 已支持 A2 deferred requester audit：启动 plan 在
+  `dmar_runtime_prepare()` 中以 `requester_audit_deferred=true`、`requester_count=0` 构建；
+  `vtd_allowing_domain_attach(domain, requester_id, const vtd_requester_audit_t *audit,
+  owner_generation)` 在 deferred plan 下校验调用者提供的 audit 的 topology_generation/unit/
+  requester_id/function.location，非 deferred plan 仍要求 audit 为 NULL；pool 的 requester
+  归属改为 per-unit requester_id 槽。host 正反例覆盖缺 audit、generation/unit/segment/
+  requester_id/location 不符、跨域排他、槽耗尽、非 deferred 拒 audit 和 plan 混用，72/72。
+  QEMU xHCI probe lane 已加入 `xhci_vtd_allowing_attach`：用 `vtd_requester_audit()` 结果
+  attach xHCI requester，执行 blocked→allowing→blocked，receipt 显示 publish/context/iotlb
+  invalidation 完成，Bus Master 全程保持 0；真实设备 DMA 仍未开启。
+- 通用 PCI MSI-X route helper 已加入：`device_irq_route_msix_pci.c` 解析 capability chain、
+  记录 table/PBA BIR/offset、验证 allowed BIR 与 BAR 范围，并提供 entry read/write 和
+  MSI-X enable readback；host 测试覆盖缺失/成环/未对齐/BIR 不符/越界/entry 保留位/写失败/
+  enable readback。QEMU xHCI lane 已验证上述 MSI-X capability 与 masked entry readback/
+  restore，但不等于设备已经 unmask 或注册 handler。host-unittest 73/73。
+- xHCI controller reset、rings/DCBAA/ERST、slot/EP 与 HID 解析归 ones userspace driver：
+  `ones/drivers/xhci/src/xhci_controller.c` 已有纯逻辑 host core（注入 MMIO/时钟/DMA 页，
+  不碰 syscall 和硬件），覆盖 bounded reset/program/start/stop、No-Op command/event ring、
+  link/cycle wrap、scratchpad 角色集合和错误路径；尚未接真实 BAR/DMA/IRQ，也尚未在 guest
+  执行。
 - Hardware IRQ unregister后的vector和entry在本次启动内永久quarantine；只有从未安装route的reservation可取消。当前有界压力轮数受该
   安全预算约束，尚无certified reclaim。
 
@@ -624,6 +746,10 @@
 - AP trampoline在第一次普通C调用前建立CR0/CR4、x87/MXCSR和terminal early IDT；共享低页在全部AP ready前保持RWX，之后收紧为RX并
   对所有started CPU失效identity/direct-map alias。
 - EFI relocator有界扫描dynamic/RELA表，验证source和destination均位于loaded image，并与Loaded Image protocol的base/size交叉检查。
+- EFI `.bss` 已从 `.data` 拆为独立虚拟段（原虚拟地址位置不变，`__image_link_end` 仍覆盖；objcopy 转换列表包含 `.bss`）；
+  UEFI/EDK2 LoadImage 按 PE/COFF `VirtualSize > SizeOfRawData` 语义清零，production-unisolated `zero.efi`
+  从 1,287,201 B 降到 484,897 B（`.bss` VirtualSize=0xc3c90、raw size=0）；QEMU
+  `production-unisolated-smoke` 与 `qemu-integration-xhci-probe` PASS，真机未复测。
 
 ### 诊断与production完成
 

@@ -194,3 +194,38 @@ void pci_write_config_segment(uint16_t segment, uint8_t bus, uint8_t dev,
 	io_write32(0xcfc, val);
 	irq_spinlock_release(&pci_legacy_config_lock, irq_flags);
 }
+
+static uint32_t pci_quiesce_read_config(void *context,
+		const pci_function_location_t *location, uint16_t offset, int width) {
+	(void)context;
+	return pci_read_config_segment(location->segment, location->bus,
+		location->device, location->function, offset, width);
+}
+
+static void pci_quiesce_write_config(void *context,
+		const pci_function_location_t *location, uint16_t offset,
+		uint32_t value, int width) {
+	(void)context;
+	pci_write_config_segment(location->segment, location->bus,
+		location->device, location->function, offset, value, width);
+}
+
+int pci_quiesce_endpoints_before_vtd(pci_endpoint_quiesce_receipt_t *receipt) {
+	if(!receipt)
+		return -EINVAL;
+	int count = pci_enumerate_mcfg();
+	if(count < 0)
+		return count;
+	if(count == 0)
+		return -ENODEV;
+	static pci_topology_snapshot_t snapshot;
+	int ret = pci_topology_snapshot_capture(&snapshot);
+	if(ret != 0)
+		return ret;
+	pci_config_access_ops_t ops = {
+		.read = pci_quiesce_read_config,
+		.write = pci_quiesce_write_config,
+		.context = NULL,
+	};
+	return pci_endpoint_quiesce(&snapshot, &ops, receipt);
+}

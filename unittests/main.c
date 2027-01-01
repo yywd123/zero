@@ -19,6 +19,9 @@ bool firmware_fact_test(void);
 bool device_graph_test(void);
 bool dmar_test(void);
 bool vtd_test(void);
+bool vtd_allowing_test(void);
+bool vtd_allowing_domain_test(void);
+bool vtd_allowing_runtime_test(void);
 bool cache_test(void);
 bool boot_cmdline_test(void);
 bool boot_env_test(void);
@@ -51,9 +54,15 @@ bool supervisor_runtime_test(void);
 bool resource_grant_test(void);
 bool resource_grant_irq_test(void);
 bool irq_route_test(void);
+bool irq_route_msix_test(void);
+bool irq_route_msix_pci_test(void);
 bool dma_iova_test(void);
 bool dma_domain_test(void);
 bool dma_object_test(void);
+bool dma_revoke_test(void);
+bool dma_domain_revoke_test(void);
+bool dma_mapping_test(void);
+bool xhci_profile_test(void);
 bool lifetime_anchor_test(void);
 bool external_vector_test(void);
 bool address_space_mapping_test(void);
@@ -96,6 +105,9 @@ int main(int argc, char **argv) {
 		{"device graph", device_graph_test},
 		{"DMAR topology and capability", dmar_test},
 		{"VT-d activation plan", vtd_test},
+		{"VT-d allowing table", vtd_allowing_test},
+		{"VT-d allowing domain", vtd_allowing_domain_test},
+		{"VT-d allowing runtime", vtd_allowing_runtime_test},
 		{"x86 cache writeback", cache_test},
 		{"external IRQ vector allocator", external_vector_test},
 		{"address-space mapping lifetime", address_space_mapping_test},
@@ -144,9 +156,15 @@ int main(int argc, char **argv) {
 		{"resource grant", resource_grant_test},
 		{"resource grant irq", resource_grant_irq_test},
 		{"device irq route", irq_route_test},
+		{"device irq route msix", irq_route_msix_test},
+		{"device irq route msix pci", irq_route_msix_pci_test},
 		{"dma iova ledger", dma_iova_test},
 		{"dma domain state", dma_domain_test},
 		{"dma object pin", dma_object_test},
+		{"dma revoke order", dma_revoke_test},
+		{"dma domain revoke", dma_domain_revoke_test},
+		{"dma mapping token", dma_mapping_test},
+		{"xhci profile roles", xhci_profile_test},
 	};
 
 	printf("zero host unit tests (%s)\n", kmeta_get_build_triple());

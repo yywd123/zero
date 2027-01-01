@@ -178,6 +178,31 @@ static inline int pci_function_fact_validate(const pci_function_fact_t *fact) {
 	return 0;
 }
 
+typedef struct pci_config_access_ops {
+	uint32_t (*read)(void *context, const pci_function_location_t *location,
+			uint16_t offset, int width);
+	void (*write)(void *context, const pci_function_location_t *location,
+			uint16_t offset, uint32_t value, int width);
+	void *context;
+} pci_config_access_ops_t;
+
+typedef struct pci_endpoint_quiesce_receipt {
+	uint32_t functions_checked;
+	uint32_t endpoints_checked;
+	uint32_t non_endpoints_skipped;
+	uint32_t bus_master_cleared;
+	int32_t first_error;
+} pci_endpoint_quiesce_receipt_t;
+
+/*
+ * 清除快照中每个 endpoint function 的 PCI_COMMAND.BUS_MASTER，写后 readback。
+ * bridge/class 0x06 function 不在此切片处理范围内，保留其 command。
+ * 读/写/readback 失败返回 -EIO 并记录 first_error。
+ */
+int pci_endpoint_quiesce(const pci_topology_snapshot_t *snapshot,
+		const pci_config_access_ops_t *ops,
+		pci_endpoint_quiesce_receipt_t *receipt);
+
 bool pci_requester_id_checked(uint8_t bus, uint8_t dev, uint8_t func,
 	uint16_t *out_requester_id);
 

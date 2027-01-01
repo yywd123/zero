@@ -18,12 +18,13 @@ IOMMU domain、requester attach/detach，以及隔离与 `TRUSTED_UNISOLATED` �
   domain、requester attach 和 IOVA mapping 的候选，不改变 deny-all 的提交边界和停止条件。
 - 接口编号、对象编号、rights bit、descriptor 布局和 wire record 不在本文件冻结；确认前不占公共 ABI。
 
-## 当前阻塞
+## 当前门禁
 
-`doc/status/current_todo.md` 仍登记 Stage 1B 停止条件：在 Stage 1B 闭合前禁止会产生硬件 effect 或对外
-authority 的路径（AHCI/xHCI requester attach、allowing domain、真实 bus master/设备 DMA、公共
-DMA/IOVA syscall、userspace DMA claim）。无硬件路径、不占公共 ABI、不接入 production 控制流的 host-only
-状态机候选和测试可以推进；公共 syscall 和 guest lane 仍等 Stage 1B 闭合后再开始。
+VT-d Stage 1B 已闭合，xHCI USB HID 最小 DMA/IRQ profile 已冻结（2027-01-01）。在
+allowing-domain runtime 契约、requester attach 和 QEMU xHCI guest lane 验证前，仍禁止产生真实
+hardware effect 或对外 authority 的路径（AHCI/xHCI requester attach、allowing domain 硬件切换、
+真实 bus master/设备 DMA、公共 DMA/IOVA syscall、userspace DMA claim）。无硬件路径、不占公共
+ABI、不接入 production 控制流的 host-only 状态机候选和测试可以推进。
 
 ## 模型
 
@@ -134,4 +135,5 @@ DMA/IOVA 核心，不按设备复制状态机。
 - domain 的 canonical owner 是 claim generation、DMA object 还是 process 生命周期 scope；谁负责最后
   teardown 和重启后的 generation 递增。
 - host-only DMA 状态机已获准在 Stage 1B 闭合前推进（不触硬件、不占公共 ABI、不接入 production 控制流）；
-  公共 syscall、allowing domain 和 guest lane 仍等 Stage 1B 闭合。
+  Stage 1B 已闭合，公共 syscall、allowing domain 和 guest lane 仍需先冻结 xHCI USB HID 最小 DMA/IRQ
+  profile 后再开始。

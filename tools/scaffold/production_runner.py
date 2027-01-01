@@ -280,7 +280,7 @@ def build_pxe_provider(destination: Path) -> Path:
         "-o", str(so), str(root / "tools/dev/pxe_provider/pxe_provider.c"),
     ]
     convert_command = [
-        "objcopy", "-j", ".text", "-j", ".data", "-j", ".rodata",
+        "objcopy", "-j", ".text", "-j", ".data", "-j", ".bss", "-j", ".rodata",
         "-j", ".dynamic", "-j", ".rela*", "-j", ".reloc",
         "--target", "efi-app-x86_64", "--subsystem", "efi-app",
         "--change-addresses=0x1000000", "--image-base=0x1000000",
@@ -965,6 +965,14 @@ def run(
         ]
         if dmar:
             qemu[9:9] = ["-device", "intel-iommu,aw-bits=39,intremap=off,caching-mode=off,device-iotlb=off"]
+        xhci_device = os.environ.get("ZERO_PRODUCTION_XHCI")
+        if xhci_device in ("1", "keyboard", "mouse", "both"):
+            usb_devices = (["usb-kbd", "usb-mouse"] if xhci_device == "both"
+                else ["usb-mouse" if xhci_device == "mouse" else "usb-kbd"])
+            qemu += ["-device", "qemu-xhci,id=zero-xhci"]
+            for usb_device in usb_devices:
+                qemu += ["-device", usb_device + ",bus=zero-xhci.0"]
+            qemu += ["-fw_cfg", "name=opt/ovmf/X-PciMmio64Mb,string=0"]
         resolved_qemu = shutil.which(qemu_path)
         if resolved_qemu is None:
             raise RuntimeError(f"configured QEMU executable is unavailable: {qemu_path}")

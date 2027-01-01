@@ -110,6 +110,14 @@ int device_irq_route_unmask(const device_irq_route_t *route, uint8_t vector,
 #endif
 }
 
+int device_irq_route_revoke(const device_irq_route_t *route, uint8_t vector,
+		intr_handler_t handler, void *data) {
+	if(!handler) return -EINVAL;
+	int ret = device_irq_route_mask(route, vector, handler, data);
+	if(ret != 0) return ret;
+	return device_irq_route_uninstall(route, vector, handler, data);
+}
+
 int device_irq_route_isa(uint8_t isa_irq, uintptr_t *ctrl_data, uint32_t *gsi) {
 	if(!ctrl_data || !gsi) return -EINVAL;
 	device_irq_route_t route;
@@ -127,8 +135,8 @@ int device_irq_register_masked(uint8_t vector, intr_handler_t handler,
 }
 
 int device_irq_unregister(uint8_t vector, intr_handler_t handler, void *data) {
-	device_irq_route_t route = { .kind = DEVICE_IRQ_ROUTE_KIND_ISA };
-	return device_irq_route_uninstall(&route, vector, handler, data);
+	device_irq_route_t route = isa_route_from_ctrl_data(0);
+	return device_irq_route_revoke(&route, vector, handler, data);
 }
 
 int device_irq_mask(uint8_t vector, intr_handler_t handler, void *data) {
